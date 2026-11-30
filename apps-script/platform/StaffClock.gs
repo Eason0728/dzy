@@ -2629,11 +2629,20 @@ function clkAfterDisable_(empNo, byLabel) {
 // 新人、該停用、姓名不一致。按「帶入／停用」才由薪酬頁自己用 payroll_master_set 寫入，這支只讀、不碰薪資。
 // 判斷「這個人屬於哪家薪酬門市」一律看同仁名單的所屬單位（不看打卡名冊）：去別店支援、共用打卡機的人才不會被列成新人。
 
-/** 共用總部打卡（hq）的單位，薪資分屬不同薪酬門市：單位 → 薪酬店代碼，優先於 clock_stores.payroll_store。
+/** 共用總部打卡（hq）的單位，薪資分屬不同薪酬門市：單位 → 「依規則」的計薪單位，優先於 clock_stores.payroll_store。
+ *  計薪單位跟所屬單位是兩件事（主管 2026-11-30 定案）：所屬單位＝組織歸屬，不因薪水算在哪而改；
+ *  總部的人預設算墨竹亭總部（dzy-hq、mzt-hq → MZTHQ），小辛辣品牌辦公室算小辛辣總部（mala-hq → SSLHQ），
+ *  少數人個別指定（見 PAY_EMP_STORE_SEED）。門市、央廚不在這張表，照 clock_stores.payroll_store（跟改版前一字不差）。
  *  yiwu-hq（一悟品牌辦公室）薪資先不建立（Eason 2026-10-28）：列在 PAY_UNIT_NONE＝不出現在任何一家的名單，
  *  ids 標 pay_none，薪酬頁顯示「一悟品牌辦公室尚未設薪資門市」。不要建薪酬門市、不要建主檔。 */
-var PAY_UNIT_STORE = { 'dzy-hq': 'HQ', 'mala-hq': 'SSLHQ', 'mzt-hq': 'MZTHQ' };
+var PAY_UNIT_STORE = { 'dzy-hq': 'MZTHQ', 'mala-hq': 'SSLHQ', 'mzt-hq': 'MZTHQ' };
 var PAY_UNIT_NONE = ['yiwu-hq'];
+/** 個別指定的計薪單位只能選這三個總部薪酬門市（第二階段同仁名單「計薪單位」欄的值域；空白＝依規則） */
+var PAY_STORE_CHOICES = ['HQ', 'MZTHQ', 'SSLHQ'];
+/** 個別指定的種子表（主管 2026-11-30 定案：董事長、執行長、總經理與財務部兩位的薪水算鼎兆元總部）。
+ *  第一階段先寫在這裡、部署即生效；第二階段同仁名單加「計薪單位」欄後，欄位有值以欄位為準，這張表只當沒填時的預設。
+ *  只在所屬單位是總部三單位（PAY_UNIT_STORE 有的）時生效：調到門市或央廚就照門市算，不會被這張表留在總部。 */
+var PAY_EMP_STORE_SEED = { DZY001: 'HQ', DZY002: 'HQ', DZY007: 'HQ', DZY009: 'HQ', DZY027: 'HQ' };
 
 /** 打卡店的薪酬店代碼：clock_stores.payroll_store；空白時退回 CLK_DEFAULT_STORES 的預設（正式表 mztgf 曾是空白） */
 function clkPayStoreOf_(st) {
@@ -2653,6 +2662,26 @@ function payStoreOfUnit_(unit, stores) {
     if (stores[i].enabled && clkUnitsOf_(stores[i]).indexOf(u) !== -1) return clkPayStoreOf_(stores[i]);
   }
   return '';
+}
+
+/** 同仁的計薪單位（純函式；差異清單、跨店對照、之後的同仁名單畫面都只用這一支，不另寫第二套）：
+ *  ① 所屬單位空白或在 PAY_UNIT_NONE → ''（同改版前）
+ *  ② 所屬單位是總部三單位時：個別指定（override，第二階段的欄位值；只收 PAY_STORE_CHOICES，其他值當沒填）→ 種子表 → 依規則
+ *  ③ 其他單位（門市、央廚）一律照 payStoreOfUnit_，override 與種子表都不看 */
+function payStoreOfStaffCore_(empNo, unit, override, stores) {
+  var u = stfStr_(unit);
+  if (!u || PAY_UNIT_NONE.indexOf(u) !== -1) return '';
+  if (Object.prototype.hasOwnProperty.call(PAY_UNIT_STORE, u)) {
+    var o = stfStr_(override).toUpperCase();
+    if (PAY_STORE_CHOICES.indexOf(o) !== -1) return o;
+    var seed = PAY_EMP_STORE_SEED[stfNormEmp_(empNo)];
+    if (seed && PAY_STORE_CHOICES.indexOf(seed) !== -1) return seed;
+  }
+  return payStoreOfUnit_(u, stores);
+}
+/** clkStaffAll_() 的一列 → 計薪單位（第一階段沒有個別指定欄，override 一律空白） */
+function payStoreOfStaff_(s, stores) {
+  return payStoreOfStaffCore_(s && s.emp, clkStaffUnit_(s), '', stores);
 }
 
 /** 薪酬店代碼 → 去哪家打卡店找打卡編號（純函式）：payroll_store 相同的店優先，否則找含有「對照到這家薪酬店的單位」的店 */
@@ -2694,7 +2723,7 @@ function payStaffRosterBuild_(pay, staffAll, maps, stores, org, today) {
     var unit = clkStaffUnit_(s), u = org.unit[unit], tc = stfStr_(s.values[STF_COL.title]), t = org.title[tc];
     return { emp_no: s.emp, name: clkStaffName_(s), state: payStaffState_(clkStaffStatus_(s), s.last, today),
       last_day: s.last || '', hire_date: s.hire || '', unit: unit, unit_name: u ? u.name : unit, title: tc, title_name: t ? t.name : tc,
-      pay_store: payStoreOfUnit_(unit, stores) };
+      pay_store: payStoreOfStaff_(s, stores) };
   }
   var staff = [];
   staffAll.forEach(function (s) {
@@ -2795,7 +2824,7 @@ function handlePayrollStaffRoster_(token, payload) {
  *   today＝'yyyy-MM-dd'、scopeList＝null（admin，全部）或薪酬店代碼陣列（pay_store 或 acct_store 在清單內就回：
  *   負責打卡店的人要看得到「別店同仁在本店有打卡帳號」，才能提醒「在本店有打卡、沒有主檔」；仍只回六欄、不含姓名）
  * 回 rows：[{ emp_no, pay_store, acct_store, emp_id, state, not_support }]
- *   - state 只收 confirmed／suggested；pay_store＝同仁目前單位的薪酬門市（payStoreOfUnit_）；
+ *   - state 只收 confirmed／suggested；pay_store＝同仁的計薪單位（payStoreOfStaff_：個別指定／種子表／依所屬單位）；
  *     acct_store＝對照 store_code 在 clock_stores 的薪酬代碼（clkPayStoreOf_）；任一為空 → 不出
  *   - not_support＝個人例外 STORE_NOT_SUPPORT_EX 指定的打卡店
  *   - 最後上班日早於本月 1 號的離職同仁不出（本月才離職的照出，當月還要算薪）
@@ -2814,7 +2843,7 @@ function payXmapBuild_(staffAll, maps, stores, org, today, scopeList) {
   var exMap = (typeof STORE_NOT_SUPPORT_EX !== 'undefined' && STORE_NOT_SUPPORT_EX) || {};
   var payCache = {};
   function payOf(s) {
-    if (!Object.prototype.hasOwnProperty.call(payCache, s.emp)) payCache[s.emp] = payStoreOfUnit_(clkStaffUnit_(s), stores);
+    if (!Object.prototype.hasOwnProperty.call(payCache, s.emp)) payCache[s.emp] = payStoreOfStaff_(s, stores);
     return payCache[s.emp];
   }
   var rows = [];
