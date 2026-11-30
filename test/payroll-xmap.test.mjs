@@ -91,7 +91,8 @@ ok(!byId.MZTJS33, '1e2: 單位空白（未認領）→ pay_store 空不出');
 ok(!byId.ZZ01 && !byId.NO01, '1f: acct_store 空（打卡店沒有薪酬代碼、clock_stores 沒這家）不出');
 ok(!byId.MZTJS99, '1g: 同仁名單沒有這人不出');
 ok(byId.CF27.not_support === true && byId['HQ-27'].not_support === false, '1h: 個人例外 DZY027 在央廚的帳號 not_support=true，總部帳號 false', [byId.CF27, byId['HQ-27']]);
-ok(byId.CF10.not_support === false && byId.CF10.pay_store === 'HQ' && byId.CF10.acct_store === 'CF', '1i: 一般總部同仁在央廚＝支援（not_support=false），pay_store HQ、acct_store CF', byId.CF10);
+ok(byId.CF10.not_support === false && byId.CF10.pay_store === 'MZTHQ' && byId.CF10.acct_store === 'CF', '1i: 一般總部同仁在央廚＝支援（not_support=false），pay_store 依規則 MZTHQ（2026-11-30 計薪單位與所屬單位分開）、acct_store CF', byId.CF10);
+ok(byId['HQ-27'].pay_store === 'HQ' && byId.CF27.pay_store === 'HQ', '1i2: 種子表個別指定 HQ 的同仁（DZY027）兩個帳號的 pay_store 都是 HQ', [byId['HQ-27'], byId.CF27]);
 ok(byId.MZTJS12.pay_store === 'SSLGF' && byId.MZTJS12.acct_store === 'MZTJS', '1j: 光復正職在金山的帳號：pay_store SSLGF、acct_store MZTJS', byId.MZTJS12);
 ok(!byId.MZTJS30, '1k: 最後上班日在上上個月（9/30）→ 不出');
 ok(byId.MZTJS34, '1k2: 上個月（10/31）離職 → 照出（上個月薪資次月初才算，保留到離職月份的下個月底）');
@@ -111,7 +112,7 @@ ok(!sb.payXmapBuild_(staffAll, maps, stores, org, '2027-01-01', null).some((r) =
 const sc = build(['SSLGF']);
 ok(sc.map((r) => r.emp_id).sort().join() === 'GF03,MZTJS12', '1s: scope [SSLGF] → pay_store 或 acct_store＝SSLGF 的列（含他在金山的帳號；別店同仁在光復的 GF99 是 rejected 不出）', sc.map((r) => r.emp_id));
 ok(build([]).length === 0, '1t: scope 空陣列 → 一列都沒有');
-ok(build(['HQ', 'MZTJS']).every((r) => ['HQ', 'MZTJS'].includes(r.pay_store) || ['HQ', 'MZTJS'].includes(r.acct_store)) && build(['HQ', 'MZTJS']).length === 10, '1u: scope 兩家 → pay_store 或 acct_store 在這兩家才回');
+ok(build(['HQ', 'MZTJS']).every((r) => ['HQ', 'MZTJS'].includes(r.pay_store) || ['HQ', 'MZTJS'].includes(r.acct_store)) && build(['HQ', 'MZTJS']).length === 9 && !build(['HQ', 'MZTJS']).some((r) => r.emp_id === 'CF10'), '1u: scope 兩家 → pay_store 或 acct_store 在這兩家才回（DZY010 計薪改 MZTHQ 後，他在央廚的 CF10 兩邊都不在這兩家 → 不回；改版前 10 列）');
 // 1v～1x（上線前審查 2026-11-05）：負責打卡店的人要看得到「別店同仁在本店有打卡帳號」（才能提醒在本店有打卡、沒有主檔）
 const js = build(['MZTJS']);
 const jsIds = js.map((r) => r.emp_id).sort().join();
@@ -141,7 +142,7 @@ ok(rs.ok && rs.data.rows.every((r) => r.pay_store === 'SSLGF' || r.acct_store ==
 perms = ['payroll.write', 'payroll.store@CF'];
 const rc = sb.handlePayrollXmap_('good', {});
 const rcIds = rc.data.rows.map((r) => r.emp_id).sort().join();
-ok(rc.ok && rcIds === 'CF10,CF27' && rc.data.rows.every((r) => r.pay_store === 'HQ' && r.acct_store === 'CF'), '2g2: 只負責 CF（沒人薪資歸 CF）→ 看得到總部同仁在央廚的帳號，看不到他們的總部帳號', rcIds);
+ok(rc.ok && rcIds === 'CF10,CF27' && rc.data.rows.every((r) => r.acct_store === 'CF') && rc.data.rows.find((r) => r.emp_id === 'CF10').pay_store === 'MZTHQ' && rc.data.rows.find((r) => r.emp_id === 'CF27').pay_store === 'HQ', '2g2: 只負責 CF（沒人薪資歸 CF）→ 看得到總部同仁在央廚的帳號（依規則 MZTHQ、種子表 HQ），看不到他們的總部帳號', rcIds);
 ok(!JSON.stringify(rc).includes('癸十') && !JSON.stringify(rc).includes('例外甲'), '2g3: 回應不含姓名');
 perms = ['payroll.write', 'payroll.store@SSLGF'];
 perms = ['payroll.write'];

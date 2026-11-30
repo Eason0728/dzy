@@ -23,6 +23,9 @@ function ok(c, label, extra) {
 const sb = { console };
 vm.createContext(sb);
 ['Auth.gs', 'Users.gs', 'Staff.gs', 'Perms.gs', 'StaffClock.gs', 'Code.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), sb, { filename: f }));
+// 這支測「依規則」與名單裁切；假資料的員工編號會跟計薪單位種子表（個別指定 HQ）撞號，先清空，個別指定另見 pay-unit.test.mjs
+ok(Object.keys(sb.PAY_EMP_STORE_SEED).length === 5, '0: 種子表存在（5 筆）');
+sb.PAY_EMP_STORE_SEED = {};
 
 // ── 假資料 ─────────────────────────────────────────────
 const stores = [
@@ -71,7 +74,7 @@ const build = (p) => sb.payStaffRosterBuild_(p, staffAll, maps, stores, org, TOD
 // ── 1. 對照 ─────────────────────────────────────────────
 ok(sb.clkPayStoreOf_(stores[2]) === 'MZTGF', '1a: mztgf 的 payroll_store 空白 → 退回預設 MZTGF');
 ok(sb.CLK_DEFAULT_STORES.filter((r) => r[0] === 'mztgf')[0][3] === 'MZTGF', '1b: CLK_DEFAULT_STORES 的 mztgf 已補 MZTGF');
-ok(sb.payStoreOfUnit_('mala-hq', stores) === 'SSLHQ' && sb.payStoreOfUnit_('mzt-hq', stores) === 'MZTHQ' && sb.payStoreOfUnit_('dzy-hq', stores) === 'HQ', '1c: 總部三單位各歸 HQ／SSLHQ／MZTHQ（不跟 hq 打卡店的 HQ）');
+ok(sb.payStoreOfUnit_('mala-hq', stores) === 'SSLHQ' && sb.payStoreOfUnit_('mzt-hq', stores) === 'MZTHQ' && sb.payStoreOfUnit_('dzy-hq', stores) === 'MZTHQ', '1c: 總部三單位依規則：鼎兆元總部、墨竹亭品牌辦公室 → MZTHQ，小辛辣品牌辦公室 → SSLHQ（2026-11-30 主管定案；個別指定 HQ 見 pay-unit.test.mjs）');
 ok(sb.payStoreOfUnit_('yiwu-hq', stores) === '', '1d: 一悟品牌辦公室不歸任何一家');
 ok(sb.payStoreOfUnit_('ck', stores) === 'CF' && sb.payStoreOfUnit_('mzt-gf', stores) === 'MZTGF', '1e: 央廚→CF、墨竹亭光復→MZTGF');
 ok(['SSLHQ', 'MZTHQ', 'HQ'].every((p) => sb.payClockStoreOf_(p, stores).store_code === 'hq'), '1f: 三個總部薪酬門市都去 hq 打卡店找編號');
@@ -87,10 +90,10 @@ ok(st.DZY001.emp_id === 'MZTJS05' && st.DZY011.emp_id === '', '2c: emp_id＝該�
 ok(js.ids.MZTJS12 && js.ids.MZTJS12.pay_store === 'SSLGF' && js.ids.MZTJS12.here === true, '2d: 支援帳號查得到、標出薪資歸光復');
 ok(!js.ids.GF99, '2e: rejected 對照不列');
 ok(js.ids.GF03 && js.ids.GF03.here === false, '2f: 別家打卡店的編號也查得到（here=false）');
-ok(build('SSLHQ').staff.map((s) => s.emp_no).join() === 'DZY007' && build('MZTHQ').staff.map((s) => s.emp_no).join() === 'DZY008'
-  && build('HQ').staff.map((s) => s.emp_no).join() === 'DZY010', '2g: 總部三家各自只有自己的人，一悟那位哪裡都不出現');
+ok(build('SSLHQ').staff.map((s) => s.emp_no).join() === 'DZY007' && build('MZTHQ').staff.map((s) => s.emp_no).join() === 'DZY008,DZY010'
+  && build('HQ').staff.length === 0, '2g: 總部三家依計薪單位分（鼎兆元總部依規則併入 MZTHQ；沒有個別指定時 HQ 沒有人），一悟那位哪裡都不出現');
 ok(build('HQ').ids['HQ-09'].pay_none === true && build('HQ').ids['HQ-09'].pay_store === '' && build('HQ').ids['HQ-10'].pay_none === false, '2g2: 一悟那位的編號標 pay_none（薪酬頁顯示尚未設薪資門市）');
-ok(build('SSLHQ').staff[0].emp_id === 'HQ-07', '2h: SSLHQ 的人用 hq 打卡店的編號');
+ok(build('SSLHQ').staff[0].emp_id === 'HQ-07' && build('MZTHQ').staff.every((s) => /^HQ-/.test(s.emp_id)), '2h: 總部薪酬門市的人用 hq 打卡店的編號');
 ok(build('MZTGF').staff.map((s) => s.emp_no + ':' + s.emp_id).join() === 'DZY006:MZTGF01', '2i: 墨竹亭光復用 MZTGF 編號（不是金山那個）');
 ok(build('HQ').ids['HQ-10'].here === true, '2j: 同一編號在兩店都有時以這家打卡店優先');
 const keys = Object.keys(js.staff[0]).sort().join(',');
@@ -139,8 +142,8 @@ const cfrE = sb.handlePayrollStaffRoster_('good', { store: 'CF', emp_ids: ['GF03
 const cfJson = JSON.stringify(cfrE);
 ok(cfrE.data.ids.GF03 && Object.keys(cfrE.data.ids.GF03).sort().join() === THIN && cfrE.data.ids.GF03.pay_store === 'SSLGF' && cfrE.data.ids.GF03.state === 'active',
   '13n-3: 帶 emp_ids → 別店編號只留 state／pay_store／pay_none（差異清單判斷用），沒有 name／emp_no／unit_name／store_code／here', cfrE.data.ids.GF03);
-ok(cfrE.data.ids['HQ-10'] && Object.keys(cfrE.data.ids['HQ-10']).sort().join() === THIN && cfrE.data.ids['HQ-10'].pay_store === 'HQ',
-  '13n-4: 帶 emp_ids → 在本打卡店支援、薪資歸別店（HQ）的人也只留三欄', cfrE.data.ids['HQ-10']);
+ok(cfrE.data.ids['HQ-10'] && Object.keys(cfrE.data.ids['HQ-10']).sort().join() === THIN && cfrE.data.ids['HQ-10'].pay_store === 'MZTHQ',
+  '13n-4: 帶 emp_ids → 在本打卡店支援、薪資歸別店（MZTHQ）的人也只留三欄', cfrE.data.ids['HQ-10']);
 ok(!cfJson.includes('鼎兆元總部') && !cfJson.includes('"here"'), '13n-4b: 只負責 CF → 回應沒有別店單位名稱、沒有 here 欄', cfJson.match(/.{0,30}(鼎兆元總部|"here").{0,30}/g));
 perms = ['payroll.write', 'payroll.store@MZTJS', 'payroll.store@SSLGF'];
 const jsr = sb.handlePayrollStaffRoster_('good', { store: 'MZTJS', emp_ids: ['GF03', 'MZTGF01', 'HQ-07', 'MZTJS01'] });
@@ -153,7 +156,7 @@ const hqr = sb.handlePayrollStaffRoster_('good', { store: 'SSLHQ', emp_ids: ['HQ
 const hqJson = JSON.stringify(hqr);
 ok(hqr.ok && ['辛八', '壬九', '癸十', 'DZY008', 'DZY009', 'DZY010'].every((n) => !hqJson.includes(n)) && hqr.data.ids['HQ-07'].name === '庚七',
   '13n-8: 只負責 SSLHQ → 看不到同打卡店 HQ／MZTHQ／一悟同仁的姓名員編；自己的人完整', ['辛八', '壬九', '癸十', 'DZY008', 'DZY009', 'DZY010'].filter((n) => hqJson.includes(n)));
-ok(hqr.data.ids['HQ-08'].pay_store === 'MZTHQ' && hqr.data.ids['HQ-09'].pay_none === true && hqr.data.ids['HQ-10'].pay_store === 'HQ', '13n-9: 別店只回 pay_store／pay_none（可能看到別店代碼，不會看到人）');
+ok(hqr.data.ids['HQ-08'].pay_store === 'MZTHQ' && hqr.data.ids['HQ-09'].pay_none === true && hqr.data.ids['HQ-10'].pay_store === 'MZTHQ', '13n-9: 別店只回 pay_store／pay_none（可能看到別店代碼，不會看到人）');
 // 13n-10：payload.emp_ids 是陣列 → ids 只回這些編號（＋本店名單的打卡編號，帶入後重算不會變「對不到」）；沒帶 → 照舊
 perms = ['payroll.write', 'payroll.store@MZTJS'];
 const eir = sb.handlePayrollStaffRoster_('good', { store: 'MZTJS', emp_ids: ['MZTJS12', ' MZTJS05 ', 'NOPE', 5] });
