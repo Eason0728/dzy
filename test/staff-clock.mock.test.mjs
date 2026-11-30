@@ -2527,7 +2527,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   // 本人主檔停用、只剩支援帳號在打卡 → 沒人算得到，報
   const payJoff = [M('MZTJS', 'J05', '金山人', false), M('MZTJS', 'J77', '別人', true), M('MZTGF', 'N01', '舊同事', true)];
   run('mztgf', [R('N01', '舊同事'), R('N13', '金山人')], payJoff);
-  ok(ids() === 'mztgf:N13', 'NM8 對照組：本人主檔已停用（計薪店只剩別人的）、支援帳號還在打卡 → 報');
+  ok(nm().length === 0, 'NM8 對照組：本人主檔已停用（計薪店只剩別人的）、只剩支援帳號在打卡 → 仍不報（支援帳號一律不報，只報主店帳號）');
   // ── 反例 ②：計薪單位不在這家（計薪店是別家）──
   const hqp = mk('總部人', 'mzt-hq');
   giveMap(app, hqp, 'mztgf', 'N03', 'home');
@@ -2558,6 +2558,16 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   giveMap(app, hintee, 'mztgf', 'N55', 'home');
   run('mztgf', [R('N01', '舊同事'), R('N55', '提示人')], pay1.concat([M('MZTGF', 'N56', '提示人', true)]));
   ok(nm().length === 0, 'NM12 已被 missing 的「改成 N55」提示涵蓋 → 不重複報', post(sb, 'clockAlerts', {}, tok).data.payroll_diff);
+
+  // ── 只報主店帳號、同一人最多一筆 ──
+  const both = mk('主店加支援', 'mzt-gf'), onlySup = mk('只有支援', 'mzt-gf');
+  giveMap(app, both, 'mztgf', 'N60', 'home'); giveMap(app, both, 'mztjs', 'J60', 'support');
+  giveMap(app, onlySup, 'mztgf', 'N61', 'support');
+  const payB = pay1.concat([M('MZTJS', 'J01', '金山某人', true)]);
+  run('mztgf', [R('N01', '舊同事'), R('N60', '主店加支援', dayT(-1)), R('N61', '只有支援', dayT(-1))], payB);
+  run('mztjs', [R('J01', '金山某人'), R('J60', '主店加支援', dayT(-1))], payB);
+  ok(ids() === 'mztgf:N60', 'NM14 ★同一人主店＋支援帳號都有近期打卡、計薪店有別人的主檔但沒有他 → 只報主店一筆（支援帳號不報）', nm());
+  ok(nm().filter((x) => x.emp_no === both).length === 1 && !nm().some((x) => x.emp_no === onlySup), 'NM14 同一人最多一筆；只有支援帳號有對照的人 → 不報');
 })();
 
 // 上線第一天（2026-11-30 真資料的 8＋4 筆「有在職打卡帳號、沒有直接主檔」的形狀，去識別化）：這一類必須是 0 筆

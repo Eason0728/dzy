@@ -1804,7 +1804,7 @@ var CLK_NOMASTER_DAYS = 35;
  *   1. 這個打卡帳號在這家店的薪酬代碼（codes）裡有主檔列（不論在職或停用）→ 不報（停用的屬於另一類，不在這裡處理）。
  *   2. 近期有打卡：roster 該列的 last_punch 在 today 往前 35 天內。⚠ last_punch 空白、讀不到或不是日期 → 不報（寧可不報，不亂響）。
  *      用最近打卡日代替「近期有核定工時」，因為平台拿不到核定工時。
- *   3. 帳號要對得到人：有 confirmed／suggested 對照、同仁在名單內、狀態是在職（離職或停用的另有「離職卻還在職」提醒）。沒對照的另有「打卡上有、沒對照」提醒。
+ *   3. 帳號要對得到人：有 confirmed／suggested 對照、對照的 role 是 home（主店；**支援帳號一律不報**，同一人最多一筆）、同仁在名單內、狀態是在職（離職或停用的另有「離職卻還在職」提醒）。沒對照的另有「打卡上有、沒對照」提醒。
  *   4. 他的計薪店（payStoreOfStaff_，與薪酬頁的差異清單同一支）空白（單位未填、未認領）→ 不報。
  *   5. 他的計薪店在薪資主檔完全沒有任何一筆（美村、瑞光、文心的現況）→ 不報。
  *   6. 計薪店有在職主檔（沒帶 active＝在職未知，也算）而且工號是他任一個打卡帳號（含別店的支援帳號、主店帳號）或姓名和他相同 → 有人算得到他，不報。
@@ -1824,7 +1824,7 @@ function clkNoMasterCheck_(roster, pay, codes, store, maps, staffIdx, stores, to
   masters.forEach(function (m) { anyOfPay[m.ps] = true; if (codes.indexOf(m.ps) !== -1) direct[m.eid] = true; });
   var hinted = {};
   (skipItems || []).forEach(function (it) { (it.hint_emp_ids || []).forEach(function (e) { hinted[e] = true; }); });
-  var out = [];
+  var out = [], seenEmp = {};
   (Array.isArray(roster) ? roster : []).forEach(function (r) {
     var eid = clkEid_(r && r.emp_id);
     if (!eid || !clkTruthy_(r.active) || direct[eid] || hinted[eid]) return;
@@ -1834,7 +1834,8 @@ function clkNoMasterCheck_(roster, pay, codes, store, maps, staffIdx, stores, to
     for (var i = 0; i < maps.length; i++) {
       if (maps[i].store_code === store && maps[i].emp_id === eid && (maps[i].state === 'confirmed' || maps[i].state === 'suggested')) { m = maps[i]; break; }
     }
-    var s = m ? staffIdx[m.emp_no] : null;
+    if (!m || m.role !== 'home' || seenEmp[m.emp_no]) return;   // 只報主店帳號；支援帳號一律不報（他的時數靠跨店支援帶入）；同一人最多一筆
+    var s = staffIdx[m.emp_no];
     if (!s || payStaffState_(clkStaffStatus_(s), s.last, today) !== 'active') return;
     var ps = payStoreOfStaff_(s, stores);
     if (!ps || !anyOfPay[ps]) return;
@@ -1843,6 +1844,7 @@ function clkNoMasterCheck_(roster, pay, codes, store, maps, staffIdx, stores, to
     var nn = clkNormName_(clkStaffName_(s));
     var covered = masters.some(function (x) { return x.ps === ps && x.act !== false && (ids[x.eid] === true || (nn && x.nn === nn)); });
     if (covered) return;
+    seenEmp[m.emp_no] = true;
     out.push({ kind: 'nomaster', emp_id: eid, emp_no: m.emp_no, pay_store: ps, roster_name: stfStr_(r.name), payroll_name: '',
       roster_active: true, master_active: null, hint_emp_ids: [], last_punch: lp });
   });
