@@ -13,7 +13,7 @@ import { esc } from './esc.js';
 import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './org-fields.js';
 import {
   ymd, leaveMinDate, leaveDateError, leaveLabel, stoppedLabel, personActions, addFormErrors,
-  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction
+  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText
 } from './clock-lib.js';
 
 const domOf = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d; };
@@ -338,7 +338,7 @@ const KIND_TEXT = {
 };
 const ROLE_TEXT = { home: '主店', support: '支援' };
 const SOURCE_TEXT = { auto_support_map: '自動（已確認身分的跨店支援）', auto_support: '自動（LINE 首次支援）' };
-const HQ_TABS = [['all', '全部對照'], ['needs', '需總部處理'], ['cand', '候選新人'], ['oldhome', '舊主店'], ['jobs', '待辦單']];
+const HQ_TABS = [['all', '全部對照'], ['needs', '需總部處理'], ['cand', '候選新人'], ['oldhome', '舊主店'], ['jobs', '待辦單'], ['paydiff', '薪資對照']];
 
 /** env = { ctx, mod, viewer, org, tab? } */
 export function mountClockMap(el, env) {
@@ -437,8 +437,26 @@ export function mountClockMap(el, env) {
       </div>`).join('');
   }
 
+  function payDiffHtml() {
+    const rows = alerts.payroll_diff || [];
+    const miss = alerts.payroll_check_missing || [];
+    const head = `<div class="card"><p class="text-muted">薪資主檔（薪酬管理 → 員工設定）每一筆在職的工號，都要對得到打卡名冊上同一個人。對不上時，這位同仁的打卡工時進不了薪資。這裡只提醒，不會擋任何操作；改好後隔天自動消失。</p></div>`;
+    const missHtml = miss.length ? `<div class="card" data-role="paydiff-missing"><div class="card-title">這次沒檢查到</div>
+        <p class="text-muted">${miss.map((m) => esc(m.store_name || m.store_code)).join('、')} 這次沒讀到薪資主檔，下面顯示的是上次的結果，不代表沒問題。${miss.some((m) => m.at) ? '（上次檢查：' + esc(miss.filter((m) => m.at).map((m) => m.at)[0]) + '）' : ''}</p></div>` : '';
+    if (!rows.length) return head + missHtml + '<div class="card" data-role="cm-empty"><p class="text-muted">薪資主檔和打卡名冊目前沒有對不上的</p></div>';
+    return head + missHtml + rows.map((x) => {
+      const t = payDiffText(x);
+      return `<div class="card stack" data-role="paydiff-row" data-kind="${esc(x.kind || 'name')}" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
+        <div class="card-row"><div class="card-title">${esc(t.title)}</div><span class="tag tag-warn">${esc(x.emp_id)}</span></div>
+        <div>${esc(t.what)}</div>
+        <div class="text-muted">${esc(t.fix)}</div>
+        ${t.note ? `<div class="text-muted">${esc(t.note)}</div>` : ''}
+      </div>`;
+    }).join('');
+  }
+
   function draw() {
-    const counts = { all: (data.suggested || []).length + (data.confirmed || []).length, needs: (data.needs_hq || []).length, cand: (data.candidates || []).length, oldhome: (alerts.transfer_ask || []).length, jobs: (alerts.outbox_failed || []).length };
+    const counts = { paydiff: (alerts.payroll_diff || []).length, all: (data.suggested || []).length + (data.confirmed || []).length, needs: (data.needs_hq || []).length, cand: (data.candidates || []).length, oldhome: (alerts.transfer_ask || []).length, jobs: (alerts.outbox_failed || []).length };
     const head = isHq
       ? `<div class="card stack" data-role="cm-head">
           <div class="card-row"><div class="card-title">打卡對照</div><span class="text-muted">已生效 ${esc(data.confirmed_count)} 筆${data.built_at ? `｜上次建立 ${esc(data.built_at)}` : ''}</span></div>
@@ -448,7 +466,7 @@ export function mountClockMap(el, env) {
         </div>`
       : `<div class="card"><div class="card-title">打卡對照</div>
           <p class="text-muted">打卡系統裡的人，系統猜他是你單位的哪位同仁。請核對：是本人按「對」，不是按「不對」（會轉給總部處理）。</p></div>`;
-    const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, needs: needsHtml, cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml }[tab] || suggestedHtml)();
+    const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, needs: needsHtml, cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml, paydiff: payDiffHtml }[tab] || suggestedHtml)();
     el.innerHTML = head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
   }
 

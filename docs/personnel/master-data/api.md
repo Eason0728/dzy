@@ -167,7 +167,8 @@
   - `home_stopped:[{emp_no,store_code,emp_id}]`：DZY 在職、沒登記離職，但主店 confirmed 對照 `roster_active=FALSE`（例如打卡端店長用舊按鈕停用）。
   - `transfer_failed:[emp_no]`：調店確認時開 add 單失敗（總部才有；他有主店或進行中的 add 單後消失；同時寫 staff_log `transfer_add_failed`）。
   - `name_diff:[{emp_no,store_code,emp_id}]`：打卡名冊姓名≠管理系統姓名（改名後）。
-  - `payroll_diff:[{store_code,emp_id,roster_name,payroll_name}]`：薪資主檔姓名≠打卡名冊姓名，請會計改成一致（總部才有）。
+  - `payroll_diff:[{store_code,emp_id,kind,pay_store,roster_name,payroll_name,roster_active,master_active,hint_emp_ids[],pay_stores[]}]`（總部才有；2026-11-30 擴到全店）：在職薪資主檔對不上打卡名冊。`kind`：`missing`＝主檔工號在打卡名冊找不到帳號、`name`＝同工號姓名不同（打卡帳號停用中也算）、`dup`＝同一個打卡帳號被兩筆在職主檔使用（總部 HQ／MZTHQ／SSLHQ 共用一張打卡表，合併看；`pay_stores` 列出是哪幾家）；`hint_emp_ids`＝打卡名冊上同名、在職、還沒被別筆主檔正確對上的帳號（主檔工號可能填錯，最多 3 個）；`master_active`＝true 或 null（null＝這次沒讀到主檔的在職狀態）；主檔明確停用的不列。舊格式（只有 emp_id／姓名）讀出來時 `kind` 補 `name`。
+  - `payroll_check_missing:[{store_code,store_name,at}]`（總部才有）：這家店最近一次同步沒拿到薪資主檔（沒給、null 或空名單），`payroll_diff` 顯示的是上次的結果，**不可當成沒問題**；`at`＝上次成功檢查的時間。主檔在這家店沒有任何一筆（美村、瑞光、文心的現況）不算。
   - `transfer_ask:[{emp_no,name,store_code}]`、`needs_hq_count`、`candidates_count`（總部才有）。
   - `last_sync:{store_code:'yyyy-MM-dd HH:mm:ss'}`：每店最後一次名冊同步時間（health 用）。
   - `counts`：以上各類的筆數物件。
@@ -223,7 +224,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - 對照表有的列：更新 `roster_active`、`last_punch`；名冊完全沒有的編號 → `roster_active=FALSE`。
 - 名冊在職、對照表沒有的新列：有 `src_store/src_emp_id` 且來源對照是 confirmed → 新增 `support／auto_support／confirmed`（同人同店已有 confirmed 時不加，列為沒對照）；否則列入該店「打卡上有、沒對照」。
 - 首次支援（`source=auto_support`）的對照，名冊已停用、而 DZY 仍在職且沒登記離職 → 對照標 `rejected`（之後不會再被自動加回）。
-- 重算該店三份狀態並整份取代：`unmapped`、`name_diff`（confirmed 且名冊姓名≠管理系統姓名；比對去空白）、`payroll_diff`（同店同 emp_id，名冊姓名≠薪資主檔姓名）；並記 `at`。
+- 重算該店三份狀態並整份取代：`unmapped`、`name_diff`（confirmed 且名冊姓名≠管理系統姓名；比對去空白）、`payroll_diff`（薪資主檔對打卡名冊，見 clockAlerts 的 `payroll_diff`；`payrollNames`＝整個薪資主檔，每家店只取自己對應的薪酬店代碼，總部取 HQ／MZTHQ／SSLHQ；沒給或空陣列＝保留上次結果並記 `pay_state:'unavailable'`）；並記 `at`。
 - 輸出：`{ok:true, data:{updated, created, rejected, unmapped, name_diff, payroll_diff, conflicts}}`（皆為筆數）。錯誤：`bad_input`（店代碼不認得、rows 不是陣列）。
 
 ### 3.6 clockDailyApply_(today)
