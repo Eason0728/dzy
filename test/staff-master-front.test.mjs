@@ -135,6 +135,8 @@ ok(L.staleSyncStores({ gf: '2026-10-13 00:10:00', cf: '2026-10-11 00:10:00' }, D
   ok(/甲/.test(t3.what) && /乙/.test(t3.what) && /停用/.test(t3.what) && /已是不同的人/.test(t3.fix) && /墨竹亭總部/.test(t3.title), 'NC 說明（同工號不同人）：兩邊姓名都寫出來、說明打卡帳號停用中');
   const t4 = L.payDiffText({ kind: 'dup', emp_id: 'H05', pay_store: 'HQ', pay_stores: ['HQ', 'MZTHQ'] });
   ok(/鼎兆元總部、墨竹亭總部/.test(t4.what) && /只留/.test(t4.fix), 'NC 說明（兩家搶同一帳號）：列出兩家');
+  const t6 = L.payDiffText({ kind: 'nomaster', emp_id: 'N90', pay_store: 'MZTGF', roster_name: '新同事', store_name: '墨竹亭 新竹光復', last_punch: '2026-11-28', hint_emp_ids: [], master_active: null });
+  ok(t6.title === '新同事（N90）：有打卡、沒有薪資主檔' && t6.what === '這位同仁在墨竹亭 新竹光復有在職的打卡帳號 N90、最近有打卡（2026-11-28），但沒有任何薪資主檔會算到他。' && t6.fix === '請會計到「薪酬管理 → 差異清單」把他帶入「墨竹亭光復」，或確認他不經系統發薪。' && t6.note === '', 'NC 說明（有打卡、沒有主檔）：白話、寫出怎麼處理', t6);
   const t5 = L.payDiffText({ emp_id: 'E5', pay_store: 'SSLGF', payroll_name: 'x', roster_name: 'y' });
   ok(/小辛辣光復/.test(t5.title), 'NC 舊格式（沒有 kind）當姓名不同、店名轉白話');
   const ui = fs.readFileSync(path.join(ROOT, 'modules/staff-shared/clock-ui.js'), 'utf8');
@@ -290,6 +292,7 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
     payroll_diff: [
       { store_code: 'mztgf', emp_id: 'T19', kind: 'missing', pay_store: 'MZTGF', roster_name: '', payroll_name: '丙丙', roster_active: null, master_active: true, hint_emp_ids: ['T12'], pay_stores: [] },
       { store_code: 'hq', emp_id: 'H13', kind: 'name', pay_store: 'MZTHQ', roster_name: '乙乙', payroll_name: '甲甲', roster_active: true, master_active: null, hint_emp_ids: [], pay_stores: [] },
+      { store_code: 'mztgf', store_name: '墨竹亭 新竹光復', emp_id: 'N90', kind: 'nomaster', pay_store: 'MZTGF', roster_name: '新同事', payroll_name: '', last_punch: '2026-11-28', roster_active: true, master_active: null, hint_emp_ids: [], pay_stores: [] },
       { store_code: 'hq', emp_id: 'H05', kind: 'dup', pay_store: 'HQ', roster_name: '丁丁', payroll_name: '丁丁', roster_active: true, master_active: true, hint_emp_ids: [], pay_stores: ['HQ', 'MZTHQ'] }
     ],
     payroll_check_missing: [{ store_code: 'cf', store_name: '中央廚房', at: '2026-11-29 00:10:00' }]
@@ -300,10 +303,10 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   const stop1 = mountClockMap(e1, { ctx: e1.ctx, mod: 'staff', viewer: { isHq: true } });
   await new Promise((r) => setTimeout(r, 20));
   const h = e1.innerHTML;
-  ok((h.match(/data-role="paydiff-row"/g) || []).length === 3 && /data-kind="missing"/.test(h) && /data-kind="dup"/.test(h) && /data-kind="name"/.test(h), 'NC 薪資對照分頁：三筆各一張卡', h.slice(0, 300));
+  ok((h.match(/data-role="paydiff-row"/g) || []).length === 4 && /data-kind="missing"/.test(h) && /data-kind="dup"/.test(h) && /data-kind="name"/.test(h) && /data-kind="nomaster"/.test(h) && h.includes('有打卡、沒有薪資主檔'), 'NC 薪資對照分頁：四筆各一張卡（含有打卡沒主檔）', h.slice(0, 300));
   ok(h.includes('T12') && h.includes('薪酬管理 → 員工設定') && h.includes('墨竹亭總部') && h.includes('沒讀到'), 'NC 薪資對照分頁：寫出該改成的代號、去哪改、在職狀態沒讀到的加註');
   ok(h.includes('data-role="paydiff-missing"') && h.includes('中央廚房') && h.includes('不代表沒問題'), 'NC 薪資對照分頁：沒讀到薪資主檔的店另有提示');
-  ok(/薪資對照（3）/.test(h), 'NC 分頁標籤帶件數');
+  ok(/薪資對照（4）/.test(h), 'NC 分頁標籤帶件數');
   if (typeof stop1 === 'function') stop1();
   const e2 = mk('paydiff', { payroll_diff: [], payroll_check_missing: [] });
   const stop2 = mountClockMap(e2, { ctx: e2.ctx, mod: 'staff', viewer: { isHq: true } });

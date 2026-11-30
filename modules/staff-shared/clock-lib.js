@@ -210,7 +210,7 @@ export function alertRows(d, viewer) {
   add('no_home_map', 'warn', n(d.no_home_map), '{n} 位同仁還沒有主店打卡編號（沒有打卡對照的人無法考勤）', go('list', 'team'), { f: 'nohome' });
   add('name_diff', 'warn', n(d.name_diff), '{n} 筆打卡姓名和管理系統不同，請到打卡端改成一致', go('list', 'team'), { f: 'namediff' });
   if (v.isHq) {
-    add('payroll_diff', 'warn', n(d.payroll_diff), '{n} 筆薪資主檔和打卡名冊對不上（工號找不到、姓名不同或兩家搶同一帳號），請會計核對', 'clockmap', { t: 'paydiff' });
+    add('payroll_diff', 'warn', n(d.payroll_diff), '{n} 筆薪資主檔和打卡名冊對不上（工號找不到、姓名不同、兩家搶同一帳號，或有打卡卻沒有主檔），請會計核對', 'clockmap', { t: 'paydiff' });
     add('payroll_check_missing', 'warn', n(d.payroll_check_missing), '{n} 家店這次沒檢查到薪資主檔（資料沒讀到，不代表沒問題）', 'clockmap', { t: 'paydiff' });
     add('transfer_ask', 'warn', n(d.transfer_ask), '{n} 位調店的同仁，舊主店要不要停用？', 'clockmap', { t: 'oldhome' });
     add('needs_hq', 'warn', Number(d.needs_hq_count) || 0, '{n} 筆打卡對照需要總部處理', 'clockmap', { t: 'needs' });
@@ -228,7 +228,7 @@ export function payStoreName(code) { const c = String(code || '').toUpperCase();
 
 /**
  * 薪資主檔對打卡名冊的一筆差異 → 白話說明（給會計、總部看；只說發生什麼、該怎麼處理）。
- * x＝clockAlerts.payroll_diff 的一筆：{ kind:'missing'|'name'|'dup', emp_id, pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores[] }
+ * x＝clockAlerts.payroll_diff 的一筆：{ kind:'missing'|'name'|'dup'|'nomaster', emp_id, pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores[] }
  * 回 { title, what, fix, note }：title＝一行標題；what＝發生什麼；fix＝怎麼處理；note＝補充（主檔在職狀態沒讀到時才有）。
  */
 export function payDiffText(x) {
@@ -244,6 +244,12 @@ export function payDiffText(x) {
     fix = hints.length
       ? `打卡上有同名的在職帳號 ${hints.join('、')}，主檔工號可能填錯：請${where}把工號改成 ${hints.length > 1 ? '其中正確的一個（' + hints.join('、') + '）' : hints[0]}。`
       : `請確認：這位已離職就把主檔停用；還在職就${where}改成他的打卡代號，或請店長到打卡端補建帳號。`;
+  } else if (kind === 'nomaster') {
+    const who = x && x.roster_name ? x.roster_name : id;
+    const at = (x && x.store_name) || ps;
+    title = `${who}（${id}）：有打卡、沒有薪資主檔`;
+    what = `這位同仁在${at}有在職的打卡帳號 ${id}、最近有打卡${x && x.last_punch ? '（' + x.last_punch + '）' : ''}，但沒有任何薪資主檔會算到他。`;
+    fix = `請會計到「薪酬管理 → 差異清單」把他帶入${ps ? '「' + ps + '」' : ''}，或確認他不經系統發薪。`;
   } else if (kind === 'dup') {
     const list = Array.isArray(x.pay_stores) && x.pay_stores.length ? x.pay_stores.map(payStoreName).join('、') : ps;
     title = `打卡帳號 ${id}：同時被兩筆在職主檔使用`;
@@ -257,7 +263,7 @@ export function payDiffText(x) {
       ? `打卡上有同名的在職帳號 ${hints.join('、')}，主檔工號可能填錯：請${where}把工號改成 ${hints.length > 1 ? '其中正確的一個（' + hints.join('、') + '）' : hints[0]}。`
       : `同一個人只是寫法不同：請${where}把姓名改成和打卡一樣；已是不同的人：請改成這位同仁自己的打卡代號。`;
   }
-  const note = x && x.master_active === null ? '薪資主檔的在職狀態這次沒讀到；如果這位同仁已離職，把主檔停用就會消失。' : '';
+  const note = kind !== 'nomaster' && x && x.master_active === null ? '薪資主檔的在職狀態這次沒讀到；如果這位同仁已離職，把主檔停用就會消失。' : '';
   return { title, what, fix, note };
 }
 
