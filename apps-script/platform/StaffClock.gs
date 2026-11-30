@@ -1716,7 +1716,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
     var payrollDiff, payState, payAt;
     if (Array.isArray(payrollNames) && payrollNames.length > 0) {
       var chk = clkPayrollCheck_(rows, payrollNames, clkPayCodesOf_(st));
-      payrollDiff = chk.items;
+      payrollDiff = chk.items.concat(clkNoMasterCheck_(rows, payrollNames, clkPayCodesOf_(st), store, maps, staff, clkStores_(), clkTodayOf_(d), chk.items));
       payState = chk.master_n > 0 ? 'ok' : 'none';   // none＝這家店在薪資主檔沒有任何一筆（例如還沒建薪資的新店），沒東西可比
       payAt = nowText;
     } else {
@@ -1794,6 +1794,59 @@ function clkPayrollCheck_(roster, pay, codes) {
       master_active: l.every(function (m) { return m.act === true; }) ? true : null, hint_emp_ids: [] });
   });
   return { items: items, master_n: masterN, skipped: skipped };
+}
+
+/** 「近期有打卡」的天數（35 天）。⚠ 這是「近期有核定工時」的替代：平台拿不到核定工時，只有打卡端回的最近打卡日（staff_clock.last_punch） */
+var CLK_NOMASTER_DAYS = 35;
+
+/**
+ * 打卡帳號在職、近期有打卡，卻沒有任何薪資主檔會算到他（純函式，2026-12-01）。只報這種人（kind 'nomaster'）：
+ *   1. 這個打卡帳號在這家店的薪酬代碼（codes）裡有主檔列（不論在職或停用）→ 不報（停用的屬於另一類，不在這裡處理）。
+ *   2. 近期有打卡：roster 該列的 last_punch 在 today 往前 35 天內。⚠ last_punch 空白、讀不到或不是日期 → 不報（寧可不報，不亂響）。
+ *      用最近打卡日代替「近期有核定工時」，因為平台拿不到核定工時。
+ *   3. 帳號要對得到人：有 confirmed／suggested 對照、同仁在名單內、狀態是在職（離職或停用的另有「離職卻還在職」提醒）。沒對照的另有「打卡上有、沒對照」提醒。
+ *   4. 他的計薪店（payStoreOfStaff_，與薪酬頁的差異清單同一支）空白（單位未填、未認領）→ 不報。
+ *   5. 他的計薪店在薪資主檔完全沒有任何一筆（美村、瑞光、文心的現況）→ 不報。
+ *   6. 計薪店有在職主檔（沒帶 active＝在職未知，也算）而且工號是他任一個打卡帳號（含別店的支援帳號、主店帳號）或姓名和他相同 → 有人算得到他，不報。
+ *      （同名但工號填錯的，另由 a／b 類報，不重複）
+ *   7. 這個帳號已經是 a／b 類某筆的「改成這個工號」提示對象（skipItems.hint_emp_ids）→ 不重複報。
+ * 其餘才報。回 [{ kind:'nomaster', emp_id, emp_no, pay_store, roster_name, payroll_name:'', roster_active:true, master_active:null, hint_emp_ids:[], last_punch }]
+ */
+function clkNoMasterCheck_(roster, pay, codes, store, maps, staffIdx, stores, today, skipItems) {
+  var since = clkAddDays_(today, -CLK_NOMASTER_DAYS);
+  var masters = [];
+  (Array.isArray(pay) ? pay : []).forEach(function (p) {
+    if (!p) return;
+    var act = (p.active === undefined || p.active === null || p.active === '') ? null : clkTruthy_(p.active);
+    masters.push({ ps: stfStr_(p.store).toUpperCase(), eid: clkEid_(p.emp_id), nn: clkNormName_(p.name), act: act });
+  });
+  var direct = {}, anyOfPay = {};
+  masters.forEach(function (m) { anyOfPay[m.ps] = true; if (codes.indexOf(m.ps) !== -1) direct[m.eid] = true; });
+  var hinted = {};
+  (skipItems || []).forEach(function (it) { (it.hint_emp_ids || []).forEach(function (e) { hinted[e] = true; }); });
+  var out = [];
+  (Array.isArray(roster) ? roster : []).forEach(function (r) {
+    var eid = clkEid_(r && r.emp_id);
+    if (!eid || !clkTruthy_(r.active) || direct[eid] || hinted[eid]) return;
+    var lp = stfDate_(r.last_punch || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lp) || lp < since || lp > today) return;
+    var m = null;
+    for (var i = 0; i < maps.length; i++) {
+      if (maps[i].store_code === store && maps[i].emp_id === eid && (maps[i].state === 'confirmed' || maps[i].state === 'suggested')) { m = maps[i]; break; }
+    }
+    var s = m ? staffIdx[m.emp_no] : null;
+    if (!s || payStaffState_(clkStaffStatus_(s), s.last, today) !== 'active') return;
+    var ps = payStoreOfStaff_(s, stores);
+    if (!ps || !anyOfPay[ps]) return;
+    var ids = {};
+    maps.forEach(function (x) { if (x.emp_no === m.emp_no && x.emp_id && (x.state === 'confirmed' || x.state === 'suggested')) ids[x.emp_id] = true; });
+    var nn = clkNormName_(clkStaffName_(s));
+    var covered = masters.some(function (x) { return x.ps === ps && x.act !== false && (ids[x.eid] === true || (nn && x.nn === nn)); });
+    if (covered) return;
+    out.push({ kind: 'nomaster', emp_id: eid, emp_no: m.emp_no, pay_store: ps, roster_name: stfStr_(r.name), payroll_name: '',
+      roster_active: true, master_active: null, hint_emp_ids: [], last_punch: lp });
+  });
+  return out;
 }
 
 /** 「打卡上有、沒對照」的一筆；打卡端說他是值班主管就多 duty:true（值班主管沒對照＝打卡端開關開了也沒人能核，docs/req-upper） */
@@ -2447,7 +2500,7 @@ function handleStaffUnitList_(token, payload) {
  * 首頁「待辦與異常」資料。總部看全部；店長只看自己單位的人相關項目。
  * data：{ counts:{…}, outbox_failed[], unmapped[], left_but_active[], pending_confirm{count,items[]},
  *         no_home_map[], name_diff[], payroll_diff[], payroll_check_missing[], transfer_ask[], needs_hq_count, candidates_count, last_sync{store:at} }
- *   payroll_diff[i]：{ store_code, emp_id, kind:'missing'|'name'|'dup', pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores? }
+ *   payroll_diff[i]：{ store_code, store_name, emp_id, emp_no, last_punch, kind:'missing'|'name'|'dup'|'nomaster', pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores? }
  *   payroll_check_missing[i]：{ store_code, store_name, at }＝這家店最近一次同步沒拿到薪資主檔（payroll_diff 顯示的是上次的結果）
  */
 function handleClockAlerts_(token) {
@@ -2524,7 +2577,7 @@ function handleClockAlerts_(token) {
     if (a.isHq) {
       ss.unmapped.forEach(function (u) { out.unmapped.push({ store_code: st.store_code, emp_id: u.emp_id, name: u.name }); });
       (ss.payroll_diff || []).forEach(function (p) {
-        out.payroll_diff.push({ store_code: st.store_code, emp_id: p.emp_id, kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
+        out.payroll_diff.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), emp_id: p.emp_id, emp_no: p.emp_no || '', last_punch: p.last_punch || '', kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
           roster_active: p.roster_active === undefined ? null : p.roster_active, master_active: p.master_active === undefined ? null : p.master_active,
           hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] });
       });

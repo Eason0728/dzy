@@ -2467,5 +2467,135 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   ok(rg.data.payroll_diff === 1 && g19.kind === 'missing' && g19.emp_id === 'G19' && g19.hint_emp_ids.join() === 'G12', 'NC18 ★今天的真實形狀（工號不存在、同名帳號換了號）→ missing＋提示改成 G12', g19);
 })();
 
+// ============================================================
+// 薪資主檔：有在職打卡帳號、近期有打卡，卻沒有任何主檔會算到他（kind 'nomaster'，2026-12-01）——全部假資料
+// ============================================================
+(() => {
+  const app = fresh();
+  const { sb, tok } = app;
+  const sCol = (h) => app.sheets.staff._data[0].indexOf(h);
+  const setStaff = (emp, h, v) => { app.sheets.staff._data.find((y) => y[sCol('emp_no')] === emp)[sCol(h)] = v; };
+  const mk = (name, unit) => { const e = claimApprove(app, name, 'pw-' + name + '-0001', MZT_GF('pt')).emp; setStaff(e, 'unit', unit); return e; };
+  const R = (eid, name, lp, active) => rosterRow(eid, name, { last_punch: lp === undefined ? dayT(-3) : lp, active: active === undefined ? true : active });
+  const M = (store, eid, name, active) => (active === undefined ? { store, emp_id: eid, name } : { store, emp_id: eid, name, active });
+  let t = 0;
+  const run = (store, roster, pay) => sb.clockRosterApply_(store, roster, pay, nowT(++t));
+  const nm = () => post(sb, 'clockAlerts', {}, tok).data.payroll_diff.filter((x) => x.kind === 'nomaster');
+  const ids = () => nm().map((x) => x.store_code + ':' + x.emp_id).sort().join(',');
+
+  // ── 正例：新人有主店打卡帳號、近 35 天有打卡、計薪店有別人的主檔但沒有他 → 報 ──
+  const other = mk('舊同事', 'mzt-gf'), fresh1 = mk('新同事', 'mzt-gf');
+  giveMap(app, other, 'mztgf', 'N01', 'home'); giveMap(app, fresh1, 'mztgf', 'N90', 'home');
+  const pay1 = [M('MZTGF', 'N01', '舊同事', true)];
+  const ros1 = [R('N01', '舊同事'), R('N90', '新同事', dayT(-3))];
+  const r1 = run('mztgf', ros1, pay1);
+  const x1 = nm()[0];
+  ok(r1.data.payroll_diff === 1 && x1 && x1.emp_id === 'N90' && x1.store_code === 'mztgf' && x1.pay_store === 'MZTGF' && x1.emp_no === fresh1 && x1.last_punch === dayT(-3) && x1.roster_name === '新同事' && x1.store_name !== '', 'NM1 ★正例：新人有主店打卡帳號、3 天前有打卡、計薪店有別人的主檔但沒有他 → 報 nomaster', nm());
+  // 同一人建了主檔（工號就是他的打卡帳號）→ 不報
+  run('mztgf', ros1, pay1.concat([M('MZTGF', 'N90', '新同事', true)]));
+  ok(nm().length === 0, 'NM2 ★同一人建了主檔後 → 不報');
+  // 主檔工號填錯但姓名對得上 → 有人算得到（工號錯另由 a／b 類報），這裡不重複
+  run('mztgf', ros1, pay1.concat([M('MZTGF', 'N99', '新同事', true)]));
+  ok(nm().length === 0 && post(sb, 'clockAlerts', {}, tok).data.payroll_diff.some((x) => x.kind === 'missing' && x.emp_id === 'N99'), 'NM3 姓名對得上的主檔（工號填錯）→ 不重複報，由 missing 報');
+  // 主檔存在但已停用 → 沒人算得到 → 仍報
+  run('mztgf', ros1, pay1.concat([M('MZTGF', 'N98', '新同事', false)]));
+  ok(ids() === 'mztgf:N90', 'NM4 他的主檔已停用（沒有在職的）→ 仍報');
+  // 主檔沒帶 active（在職未知）算在職
+  run('mztgf', ros1, pay1.concat([M('MZTGF', 'N98', '新同事')]));
+  ok(nm().length === 0, 'NM4 主檔沒帶 active（在職未知）→ 算有人算得到');
+
+  // ── 邊界與讀不到 ──
+  const edge = (lp) => { run('mztgf', [R('N01', '舊同事'), R('N90', '新同事', lp)], pay1); return nm().length; };
+  ok(edge(dayT(-35)) === 1, 'NM5 剛好 35 天前有打卡 → 報');
+  ok(edge(dayT(-36)) === 0, 'NM5 36 天前才打卡 → 不報');
+  ok(edge('') === 0, 'NM5 last_punch 空白 → 不報（寧可不報）');
+  ok(edge('不是日期') === 0 && edge(dayT(1)) === 0 && edge(dayT(0)) === 1, 'NM5 last_punch 不是日期、或是未來 → 不報；今天有打卡 → 報');
+  run('mztgf', [R('N01', '舊同事'), R('N90', '新同事', dayT(-1), false)], pay1);
+  ok(nm().length === 0, 'NM6 打卡帳號已停用 → 不報');
+  // 資料讀不到：保留上次、不重算新類別
+  run('mztgf', ros1, pay1);
+  run('mztgf', [R('N01', '舊同事')], null);
+  ok(nm().length === 1 && post(sb, 'clockAlerts', {}, tok).data.payroll_check_missing.some((x) => x.store_code === 'mztgf'), 'NM7 薪資主檔讀不到 → 保留上次結果並標沒檢查到');
+
+  // ── 反例 ①：支援帳號（本人主檔在別店、時數靠跨店支援帶入）──
+  const js = mk('金山人', 'mzt-js');
+  giveMap(app, js, 'mztjs', 'J05', 'home'); giveMap(app, js, 'mztgf', 'N13', 'support');
+  const payJ = [M('MZTJS', 'J05', '金山人', true), M('MZTGF', 'N01', '舊同事', true)];
+  run('mztjs', [R('J05', '金山人')], payJ);
+  run('mztgf', [R('N01', '舊同事'), R('N13', '金山人')], payJ);
+  ok(nm().length === 0, 'NM8 ①支援帳號：本人主檔在別店（計薪店有他的主檔）→ 不報');
+  // 本人主檔停用、只剩支援帳號在打卡 → 沒人算得到，報
+  const payJoff = [M('MZTJS', 'J05', '金山人', false), M('MZTJS', 'J77', '別人', true), M('MZTGF', 'N01', '舊同事', true)];
+  run('mztgf', [R('N01', '舊同事'), R('N13', '金山人')], payJoff);
+  ok(ids() === 'mztgf:N13', 'NM8 對照組：本人主檔已停用（計薪店只剩別人的）、支援帳號還在打卡 → 報');
+  // ── 反例 ②：計薪單位不在這家（計薪店是別家）──
+  const hqp = mk('總部人', 'mzt-hq');
+  giveMap(app, hqp, 'mztgf', 'N03', 'home');
+  const payH = [M('MZTHQ', 'HQ-15', '總部人', true), M('MZTGF', 'N01', '舊同事', true)];
+  run('mztgf', [R('N01', '舊同事'), R('N03', '總部人', dayT(-2))], payH);
+  ok(nm().length === 0, 'NM9 ②計薪店是別家（總部），那邊有他的主檔（工號填成別的，姓名對得上）→ 不報');
+  run('mztgf', [R('N01', '舊同事'), R('N03', '總部人', '')], [M('MZTHQ', 'HQ-15', '別人', true), M('MZTGF', 'N01', '舊同事', true)]);
+  ok(nm().length === 0, 'NM9 ②沒打卡紀錄 → 不報');
+  // ── 反例 ③：計薪店在薪資主檔完全沒有任何一筆 ──
+  const mc = mk('美村人', 'mzt-mc');
+  giveMap(app, mc, 'mztmc', 'MC1', 'home');
+  run('mztmc', [R('MC1', '美村人', dayT(-1))], payJ);
+  ok(nm().length === 0, 'NM10 ③計薪店（美村）在主檔沒有任何一筆 → 不報');
+  // ── 反例：單位空白（未認領）、對不到人、離職、已有直接主檔 ──
+  const nou = mk('無單位', '');
+  giveMap(app, nou, 'mztgf', 'N12', 'home');
+  run('mztgf', [R('N01', '舊同事'), R('N12', '無單位')], pay1);
+  ok(nm().length === 0, 'NM11 單位空白的未認領同仁 → 不報（不加額外提示）');
+  run('mztgf', [R('N01', '舊同事'), R('Z99', '沒對照的人')], pay1);
+  ok(nm().length === 0, 'NM11 沒有對照的打卡帳號 → 不報（另有「打卡上有、沒對照」）');
+  const gone = mk('已離職', 'mzt-gf'); giveMap(app, gone, 'mztgf', 'N77', 'home'); setStaff(gone, 'status', 'disabled');
+  run('mztgf', [R('N01', '舊同事'), R('N77', '已離職')], pay1);
+  ok(nm().length === 0, 'NM11 同仁已停用 → 不報（另有「離職卻還在職」）');
+  run('mztgf', [R('N01', '舊同事'), R('N90', '新同事')], pay1.concat([M('MZTGF', 'N90', '別名', false)]));
+  ok(nm().length === 0, 'NM11 他有直接的主檔列（工號相同，即使已停用）→ 不報這一類（停用屬另一類，不在這次範圍）');
+  // 帳號已是 a／b 類「改成這個工號」的提示對象 → 不重複報
+  const hintee = mk('提示人', 'mzt-gf'); setStaff(hintee, 'name', '提示人甲');
+  giveMap(app, hintee, 'mztgf', 'N55', 'home');
+  run('mztgf', [R('N01', '舊同事'), R('N55', '提示人')], pay1.concat([M('MZTGF', 'N56', '提示人', true)]));
+  ok(nm().length === 0, 'NM12 已被 missing 的「改成 N55」提示涵蓋 → 不重複報', post(sb, 'clockAlerts', {}, tok).data.payroll_diff);
+})();
+
+// 上線第一天（2026-11-30 真資料的 8＋4 筆「有在職打卡帳號、沒有直接主檔」的形狀，去識別化）：這一類必須是 0 筆
+(() => {
+  const app = fresh();
+  const { sb, tok } = app;
+  const sCol = (h) => app.sheets.staff._data[0].indexOf(h);
+  const setUnit = (emp, unit) => { app.sheets.staff._data.find((y) => y[sCol('emp_no')] === emp)[sCol('unit')] = unit; };
+  const mk = (name, unit) => { const e = claimApprove(app, name, 'pw-' + name + '-0001', MZT_GF('pt')).emp; setUnit(e, unit); return e; };
+  const R = (eid, name, lp) => rosterRow(eid, name, { last_punch: lp === undefined ? dayT(-2) : lp });
+  const M = (store, eid, name) => ({ store, emp_id: eid, name, active: true });
+  const a = mk('甲總部', 'mzt-hq'), b = mk('乙總部', 'dzy-hq'), c = mk('丙總部', 'dzy-hq'), d = mk('丁未認領', ''), e5 = mk('戊金山', 'mzt-js'), e6 = mk('己金山', 'mzt-js'), e10 = mk('庚金山', 'mzt-js');
+  const f = mk('辛央廚', 'dzy-hq'), g = mk('壬美村', 'mzt-mc'), h = mk('癸總部', 'mzt-hq');
+  giveMap(app, a, 'hq', 'HQ-03', 'home'); giveMap(app, a, 'mztgf', 'GF01', 'support'); giveMap(app, a, 'mztjs', 'JS14', 'support');
+  giveMap(app, b, 'hq', 'HQ-04', 'home'); giveMap(app, b, 'mztgf', 'GF02', 'support'); giveMap(app, b, 'mztmc', 'MC03', 'support'); giveMap(app, b, 'mztrg', 'RG-E01', 'support');
+  giveMap(app, c, 'mztgf', 'GF03', 'home');
+  giveMap(app, d, 'mztgf', 'GF12', 'home');
+  giveMap(app, e5, 'mztjs', 'JS05', 'home'); giveMap(app, e5, 'mztgf', 'GF13', 'support');
+  giveMap(app, e6, 'mztjs', 'JS06', 'home'); giveMap(app, e6, 'mztgf', 'GF14', 'support');
+  giveMap(app, e10, 'mztjs', 'JS10', 'home'); giveMap(app, e10, 'mztgf', 'GF15', 'support');
+  giveMap(app, f, 'cf', 'HQ-01', 'home');
+  giveMap(app, g, 'mztmc', 'MC01', 'home');
+  giveMap(app, h, 'hq', 'HQ-05', 'home'); giveMap(app, h, 'mztmc', 'MC02', 'support');
+  const pay = [M('MZTHQ', 'HQ-03', '甲總部'), M('MZTHQ', 'HQ-04', '乙總部'), M('MZTHQ', 'HQ-15', '丙總部'), M('MZTGF', 'GF19', '丁未認領'),
+    M('MZTJS', 'JS05', '戊金山'), M('MZTJS', 'JS06', '己金山'), M('MZTJS', 'JS10', '庚金山'), M('MZTHQ', 'HQ-01', '辛央廚'), M('MZTHQ', 'HQ-05', '癸總部')];
+  const go = (store, rows) => sb.clockRosterApply_(store, rows, pay, nowT(1));
+  const rs = [
+    go('mztgf', [R('GF01', '甲總部'), R('GF02', '乙總部', dayT(-19)), R('GF03', '丙總部', ''), R('GF12', '丁未認領', dayT(0)), R('GF13', '戊金山'), R('GF14', '己金山', ''), R('GF15', '庚金山', '')]),
+    go('mztjs', [R('JS05', '戊金山'), R('JS06', '己金山'), R('JS10', '庚金山'), R('JS14', '甲總部', '')]),
+    go('mztmc', [R('MC01', '壬美村', dayT(-2)), R('MC02', '癸總部', dayT(-17)), R('MC03', '乙總部', dayT(-6))]),
+    go('mztrg', [R('RG-E01', '乙總部', dayT(0))]),
+    go('cf', [R('HQ-01', '辛央廚', dayT(0))]),
+    go('hq', [R('HQ-03', '甲總部'), R('HQ-04', '乙總部'), R('HQ-05', '癸總部')])
+  ];
+  ok(rs.every((r) => r.ok), 'NM13 第一天：六家店同步都成功', rs);
+  const al = post(sb, 'clockAlerts', {}, tok).data;
+  ok(al.payroll_diff.filter((x) => x.kind === 'nomaster').length === 0, 'NM13 ★上線第一天：8＋4 筆各種「沒有直接主檔」的形狀（支援帳號、計薪店在別家、本人主檔工號對不上、未認領單位空白、央廚帳號、美村沒主檔）全不報 → nomaster ＝ 0 筆', al.payroll_diff);
+})();
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);
