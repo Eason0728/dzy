@@ -2369,5 +2369,103 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   ok(nc.ok && nc.data.store_code === 'gf', 'XB 新增同仁開在本人單位那家', nc);
 })();
 
+// ============================================================
+// 薪資主檔對打卡名冊：全店擴充（2026-11-30）——全部假資料
+// ============================================================
+(() => {
+  const J = (x) => JSON.parse(JSON.stringify(x));
+  const app = fresh();
+  const { sb, tok } = app;
+  const R = (eid, name, active) => rosterRow(eid, name, active === undefined ? {} : { active });
+  const M = (store, eid, name, active) => (active === undefined ? { store, emp_id: eid, name } : { store, emp_id: eid, name, active });
+  const chk = (roster, pay, codes) => J(sb.clkPayrollCheck_(roster, pay, codes));
+  const kinds = (c) => c.items.map((x) => x.kind + ':' + x.emp_id).sort().join(',');
+
+  // ── 各店對應的薪酬店代碼（共用一張打卡表的合併）──
+  const codesOf = (code) => J(sb.clkPayCodesOf_(sb.clkStoreByCode_(code))).join(',');
+  ok(codesOf('gf') === 'SSLGF' && codesOf('mztjs') === 'MZTJS' && codesOf('mztgf') === 'MZTGF' && codesOf('mztlzl') === 'MZTLZL' && codesOf('cf') === 'CF', 'NC0 各門市／央廚只對自己的薪酬店代碼');
+  ok(codesOf('hq') === 'HQ,MZTHQ,SSLHQ', 'NC0 ★總部打卡表合併看：HQ、MZTHQ、SSLHQ 三個計薪代號共用', codesOf('hq'));
+  ok(codesOf('mztmc') === 'MZTMC' && codesOf('mztrg') === 'MZTRG' && codesOf('mztwx') === 'MZTWX', 'NC0 美村、瑞光、文心有自己的代號（目前薪資主檔沒有列也不報錯）');
+
+  // ── a：主檔工號在打卡名冊不存在 ──
+  let c = chk([R('T01', '甲甲'), R('T02', '乙乙')], [M('MZTGF', 'T01', '甲甲'), M('MZTGF', 'T09', '丙丙')], ['MZTGF']);
+  ok(kinds(c) === 'missing:T09' && c.items[0].hint_emp_ids.length === 0 && c.master_n === 2, 'NC1 a：主檔工號在打卡名冊不存在 → missing（沒有同名帳號就沒有提示）', c);
+  // ── a＋c：打卡上有同名在職帳號、代號不同 ──
+  c = chk([R('T01', '甲甲'), R('T12', '丙 丙')], [M('MZTGF', 'T01', '甲甲'), M('MZTGF', 'T19', '丙丙')], ['MZTGF']);
+  ok(kinds(c) === 'missing:T19' && c.items[0].hint_emp_ids.join() === 'T12', 'NC2 a＋c：主檔 T19 不存在，同名在職帳號 T12（比對去空白）→ 提示改成 T12', c);
+  // ── b：同代號、姓名不同（打卡帳號在職／停用都算）──
+  c = chk([R('T01', '甲甲'), R('T02', '乙乙', false)], [M('MZTGF', 'T01', '丁丁'), M('MZTGF', 'T02', '戊戊')], ['MZTGF']);
+  ok(kinds(c) === 'name:T01,name:T02', 'NC3 b：同代號姓名不同；打卡帳號停用中也算', c);
+  ok(c.items.find((x) => x.emp_id === 'T02').roster_active === false && c.items.find((x) => x.emp_id === 'T01').roster_active === true, 'NC3 帶出打卡帳號是否在職');
+  // ── b＋c ──
+  c = chk([R('T01', '甲甲'), R('T05', '丁丁')], [M('MZTGF', 'T01', '丁丁')], ['MZTGF']);
+  ok(kinds(c) === 'name:T01' && c.items[0].hint_emp_ids.join() === 'T05', 'NC4 b＋c：同代號是別人，同名在職帳號是 T05 → 提示', c);
+  // ── 已正確對上的帳號不當提示 ──
+  c = chk([R('T20', '丙丙'), R('T12', '丙丙')], [M('MZTGF', 'T20', '丙丙'), M('MZTGF', 'T19', '丙丙')], ['MZTGF']);
+  ok(kinds(c) === 'missing:T19' && c.items[0].hint_emp_ids.join() === 'T12', 'NC5 同名兩個帳號時，已被別筆主檔正確對上的 T20 不列進提示', c);
+  c = chk([R('T20', '丙丙')], [M('MZTGF', 'T20', '丙丙'), M('MZTGF', 'T19', '丙丙')], ['MZTGF']);
+  ok(kinds(c) === 'missing:T19' && c.items[0].hint_emp_ids.length === 0, 'NC5 同名者已有一筆正確的 → 另一筆孤兒主檔只報不給提示（不亂建議）', c);
+  // ── 同名多人：提示列出全部候選（最多 3 個）──
+  c = chk([R('T31', '己己'), R('T32', '己己'), R('T33', '己己'), R('T34', '己己')], [M('MZTGF', 'T39', '己己')], ['MZTGF']);
+  ok(kinds(c) === 'missing:T39' && c.items[0].hint_emp_ids.join() === 'T31,T32,T33', 'NC6 同名多人：提示列出候選、最多 3 個', c);
+  // ── 打卡帳號停用的同名者不當提示 ──
+  c = chk([R('T41', '庚庚', false)], [M('MZTGF', 'T49', '庚庚')], ['MZTGF']);
+  ok(c.items[0].hint_emp_ids.length === 0, 'NC7 同名但打卡已停用的帳號不當提示', c);
+  // ── 停用的主檔：不列 ──
+  c = chk([R('T01', '甲甲')], [M('MZTGF', 'T08', '辛辛', false), M('MZTGF', 'T07', '壬壬', 'FALSE'), M('MZTGF', 'T06', '癸癸', 'false')], ['MZTGF']);
+  ok(c.items.length === 0 && c.skipped === 3 && c.master_n === 3, 'NC8 主檔已停用（false／FALSE／false 字串）→ 不列，只計入略過', c);
+  c = chk([R('T01', '甲甲', false)], [M('MZTGF', 'T01', '別人', false)], ['MZTGF']);
+  ok(c.items.length === 0, 'NC8 兩邊都停用、姓名不同 → 不列');
+  // ── 沒給 active（舊資料）：照樣檢查，標在職未知 ──
+  c = chk([R('T01', '甲甲')], [M('MZTGF', 'T09', '丙丙'), M('MZTGF', 'T08', '辛辛', true)], ['MZTGF']);
+  ok(c.items.find((x) => x.emp_id === 'T09').master_active === null && c.items.find((x) => x.emp_id === 'T08').master_active === true, 'NC9 主檔沒帶 active → master_active＝null（畫面提示「在職狀態沒讀到」）；明確在職＝true', c);
+  // ── 只取自己店的代號 ──
+  c = chk([R('T01', '甲甲')], [M('CF', 'T09', '丙丙'), M('MZTJS', 'T01', '別人')], ['MZTGF']);
+  ok(c.items.length === 0 && c.master_n === 0, 'NC10 別家店的主檔列不比', c);
+  // ── 總部：三個計薪代號共用一張表，同一個帳號只能對到一筆在職主檔 ──
+  c = chk([R('H05', '甲甲'), R('H06', '乙乙')], [M('HQ', 'H05', '甲甲'), M('MZTHQ', 'H05', '甲甲'), M('SSLHQ', 'H06', '乙乙')], ['HQ', 'MZTHQ', 'SSLHQ']);
+  ok(kinds(c) === 'dup:H05' && c.items[0].pay_stores.join() === 'HQ,MZTHQ', 'NC11 ★總部兩個代號都填了同一個打卡帳號 → dup', c);
+  c = chk([R('H05', '甲甲')], [M('HQ', 'H05', '甲甲'), M('MZTHQ', 'H05', '甲甲', false)], ['HQ', 'MZTHQ', 'SSLHQ']);
+  ok(c.items.length === 0, 'NC11 其中一筆已停用 → 不算搶帳號');
+  c = chk([R('H13', '甲甲'), R('H15', '乙乙', false)], [M('MZTHQ', 'H13', '丙丙', true), M('MZTHQ', 'H14', '丁丁', false), M('MZTHQ', 'H15', '戊戊', true)], ['HQ', 'MZTHQ', 'SSLHQ']);
+  ok(kinds(c) === 'name:H13,name:H15', 'NC12 總部：同代號不同人（含打卡帳號已停用）要抓；主檔停用的 H14 不列', c);
+
+  // ── 進 clockRosterApply_ ＋ clockAlerts：全店、保留、讀不到 ──
+  const hqRoster = [R('H05', '甲甲'), R('H13', '乙乙')];
+  const rA = sb.clockRosterApply_('hq', hqRoster, [M('MZTHQ', 'H13', '丙丙', true), M('HQ', 'H99', '丁丁', true), M('MZTGF', 'T01', '別店不看', true)], nowT(0));
+  ok(rA.ok && rA.data.payroll_diff === 2, 'NC13 全店：總部打卡店吃到整份主檔，只取自己三個代號 → 2 筆', rA);
+  let al = post(sb, 'clockAlerts', {}, tok).data;
+  const dHq = al.payroll_diff.filter((x) => x.store_code === 'hq');
+  ok(dHq.length === 2 && dHq.some((x) => x.kind === 'name' && x.emp_id === 'H13' && x.pay_store === 'MZTHQ') && dHq.some((x) => x.kind === 'missing' && x.emp_id === 'H99'), 'NC13 alerts 帶 kind／pay_store／emp_id', dHq);
+  ok(al.counts.payroll_diff === 2 && al.payroll_check_missing.length === 0 && al.counts.payroll_check_missing === 0, 'NC13 counts.payroll_diff＝2、沒有「沒檢查到」');
+  // 另一家店：沒有任何主檔列 → 沒東西可比，不是「沒檢查到」
+  sb.clockRosterApply_('mztmc', [R('MC1', '美甲')], [M('MZTHQ', 'H13', '丙丙', true)], nowT(1));
+  al = post(sb, 'clockAlerts', {}, tok).data;
+  ok(al.payroll_diff.filter((x) => x.store_code === 'mztmc').length === 0 && !al.payroll_check_missing.some((x) => x.store_code === 'mztmc'), 'NC14 這家店在主檔沒有任何一筆（美村、瑞光、文心的現況）→ 不報錯、不算沒檢查到');
+  // 讀不到：沒給、null、空陣列 → 保留上次的結果＋標「沒檢查到」，不可當沒問題
+  for (const [label, v] of [['undefined', undefined], ['null', null], ['空陣列', []]]) {
+    sb.clockRosterApply_('hq', hqRoster, v, nowT(2));
+    al = post(sb, 'clockAlerts', {}, tok).data;
+    ok(al.payroll_diff.filter((x) => x.store_code === 'hq').length === 2 && al.payroll_check_missing.some((x) => x.store_code === 'hq') && al.counts.payroll_check_missing >= 1,
+      'NC15 ★資料讀不到（' + label + '）：保留上次 2 筆、並列入 payroll_check_missing', al.payroll_check_missing);
+  }
+  ok(al.payroll_check_missing.find((x) => x.store_code === 'hq').store_name === '鼎兆元 總部' && al.payroll_check_missing.find((x) => x.store_code === 'hq').at !== '', 'NC15 帶店名與上次檢查時間');
+  // 讀回來、會計改好 → 消失
+  sb.clockRosterApply_('hq', hqRoster, [M('MZTHQ', 'H13', '乙乙', true), M('MZTHQ', 'H05', '甲甲', true)], nowT(3));
+  al = post(sb, 'clockAlerts', {}, tok).data;
+  ok(al.payroll_diff.filter((x) => x.store_code === 'hq').length === 0 && !al.payroll_check_missing.some((x) => x.store_code === 'hq'), 'NC16 讀回來、主檔改成一致 → 異常與「沒檢查到」都消失');
+  // 舊格式的同步結果（沒有 pay_state、payroll_diff 只有 emp_id／姓名）也讀得出來
+  const oldState = { at: '2026-11-29 00:10:00', unmapped: [], name_diff: [], payroll_diff: [{ emp_id: 'OLD1', roster_name: '舊甲', payroll_name: '舊乙' }] };
+  app.sb.PropertiesService.getScriptProperties().setProperty('CLOCK_SYNC_cf', JSON.stringify(oldState));
+  al = post(sb, 'clockAlerts', {}, tok).data;
+  const oldItem = al.payroll_diff.find((x) => x.store_code === 'cf');
+  ok(oldItem && oldItem.kind === 'name' && oldItem.emp_id === 'OLD1' && Array.isArray(oldItem.hint_emp_ids) && !al.payroll_check_missing.some((x) => x.store_code === 'cf'), 'NC17 舊格式同步結果相容（kind 補 name、沒有 pay_state 不算沒檢查到）', oldItem);
+  // 完整一輪：用 MZTGF19／MZTGF12 同形狀的假資料
+  const rg = sb.clockRosterApply_('mztgf', [R('G01', '甲甲'), R('G12', '丙丙')], [M('MZTGF', 'G01', '甲甲', true), M('MZTGF', 'G19', '丙丙', true)], nowT(4));
+  al = post(sb, 'clockAlerts', {}, tok).data;
+  const g19 = al.payroll_diff.find((x) => x.store_code === 'mztgf');
+  ok(rg.data.payroll_diff === 1 && g19.kind === 'missing' && g19.emp_id === 'G19' && g19.hint_emp_ids.join() === 'G12', 'NC18 ★今天的真實形狀（工號不存在、同名帳號換了號）→ missing＋提示改成 G12', g19);
+})();
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);

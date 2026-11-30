@@ -1617,16 +1617,16 @@ function clkApplyLineCols_(m, r) {
   return changed;
 }
 
-function clkSyncState_(store) { return clkGetState_(CLK_PROP_SYNC_PREFIX + store, { at: '', unmapped: [], name_diff: [], payroll_diff: [] }); }
+function clkSyncState_(store) { return clkGetState_(CLK_PROP_SYNC_PREFIX + store, { at: '', unmapped: [], name_diff: [], payroll_diff: [], pay_state: '', pay_at: '' }); }
 
 /**
  * 每日／建對照共用：一家店的完整名冊（svc_roster 的陣列）套進 staff_clock。
  * rows：[{emp_id,name,active,created_at,removed_at,line_bound,last_punch,src_store,src_emp_id}]
- * payrollNames（選填，光復）：[{store,emp_id,name}]
+ * payrollNames（選填；2026-11-30 起全店）：整個薪資主檔 [{store,emp_id,name,active?}]，每家店只取自己對應的薪酬店代碼（見 clkPayrollCheck_）；沒給或空陣列＝這次沒檢查到
  * 做的事：更新 roster_active／last_punch；名冊沒有的對照列 roster_active＝FALSE；
  * 新出現的在職列：有 src_* 且來源對照 confirmed → support／auto_support／confirmed；否則記入「打卡上有、沒對照」；
  * 首次支援的人被 B 店主管移除（名冊停用、DZY 仍在職）→ 對照標 rejected；
- * 重算「打卡姓名≠管理系統姓名」「薪資主檔姓名≠打卡名冊姓名」。
+ * 重算「打卡姓名≠管理系統姓名」「薪資主檔對不上打卡名冊」（工號不存在／姓名不同／兩家主檔搶同一個帳號）。
  */
 function clockRosterApply_(store_code, rows, payrollNames, now) {
   return clkWithLock_(function () {
@@ -1709,21 +1709,91 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
         m.roster_active = 'FALSE'; clkMapSave_(m, d); summary.updated++;
       }
     });
-    // 薪資主檔姓名一致檢查（B8b）
-    var payrollDiff = [];
-    (Array.isArray(payrollNames) ? payrollNames : []).forEach(function (p) {
-      // 薪資模組的門市代碼（如 SSLGF）≠ 契約 store_code（gf）：用 clock_stores.payroll_store 對；該店沒填才退回比 store_code
-      var want = stfStr_(st.payroll_store).toUpperCase() || store.toUpperCase();
-      if (!p || stfStr_(p.store).toUpperCase() !== want) return;
-      var r = inRoster[clkEid_(p.emp_id)];
-      if (r && clkTruthy_(r.active) && clkNormName_(r.name) !== clkNormName_(p.name)) {
-        payrollDiff.push({ emp_id: clkEid_(p.emp_id), roster_name: stfStr_(r.name), payroll_name: stfStr_(p.name) });
-      }
-    });
-    clkSetState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff });
+    // 薪資主檔對打卡名冊檢查（B8b；2026-11-30 擴到全店）：payrollNames 是整個薪資主檔（全店，同步員從光復打卡端的 payroll_master 拿來），
+    // 這家店只取自己對應的薪酬店代碼（clkPayCodesOf_，總部打卡共用一張表＝HQ、MZTHQ、SSLHQ 合併看）。
+    // 沒給名單（null／undefined／空陣列＝這次沒讀到）：保留上次的結果並標「這次沒檢查到」，不可當成沒問題。
+    var prevSync = clkSyncState_(store);
+    var payrollDiff, payState, payAt;
+    if (Array.isArray(payrollNames) && payrollNames.length > 0) {
+      var chk = clkPayrollCheck_(rows, payrollNames, clkPayCodesOf_(st));
+      payrollDiff = chk.items;
+      payState = chk.master_n > 0 ? 'ok' : 'none';   // none＝這家店在薪資主檔沒有任何一筆（例如還沒建薪資的新店），沒東西可比
+      payAt = nowText;
+    } else {
+      payrollDiff = Array.isArray(prevSync.payroll_diff) ? prevSync.payroll_diff : [];
+      payState = 'unavailable';
+      payAt = stfStr_(prevSync.pay_at);
+    }
+    clkSetState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
     summary.unmapped = unmapped.length; summary.name_diff = nameDiff.length; summary.payroll_diff = payrollDiff.length;
     return { ok: true, data: summary };
   });
+}
+
+/**
+ * 這家打卡店對應的薪酬店代碼（大寫，不重複）：clock_stores.payroll_store（空白退回預設、再退回店代碼）＋
+ * 這家店的單位在 PAY_UNIT_STORE 對到的總部薪酬店。總部打卡（hq）共用一張表 → HQ、MZTHQ、SSLHQ 都算它的。
+ */
+function clkPayCodesOf_(st) {
+  var out = [];
+  var add = function (c) { c = stfStr_(c).toUpperCase(); if (c && out.indexOf(c) === -1) out.push(c); };
+  add(clkPayStoreOf_(st) || (st && st.store_code));
+  clkUnitsOf_(st).forEach(function (u) { if (Object.prototype.hasOwnProperty.call(PAY_UNIT_STORE, u)) add(PAY_UNIT_STORE[u]); });
+  return out;
+}
+
+/**
+ * 薪資主檔對打卡名冊（純函式，2026-11-30）：
+ *   roster＝這家店 svc_roster 的列；pay＝薪資主檔 [{store,emp_id,name,active?}]（全店都可以給，這裡只取 codes 內的）；codes＝clkPayCodesOf_
+ * 只看「在職」的主檔列：active 明確是 false 的略過（離職者主檔留著是正常的）；沒給 active（舊資料）當在職未知、照樣檢查，item.master_active＝null。
+ * 回 { items, master_n（這家店的主檔筆數，含已停用）, skipped（略過的已停用筆數） }；items 每筆：
+ *   kind 'missing'：主檔工號在打卡名冊找不到這個帳號；'name'：同工號、姓名不同（打卡帳號停用中也算）；
+ *   'dup'：同一個打卡帳號被兩筆在職主檔認領（例如 HQ 與 MZTHQ 都填了同一個工號）；
+ *   hint_emp_ids：打卡名冊上有在職帳號、姓名和這筆主檔一樣、工號不同、而且還沒被別筆主檔正確對上 → 主檔工號可能填錯（最多 3 個）。
+ * 只比較不寫入、不擋任何操作；姓名比對去空白（同 clkNormName_）。
+ */
+function clkPayrollCheck_(roster, pay, codes) {
+  var byId = {};
+  (Array.isArray(roster) ? roster : []).forEach(function (r) { var e = clkEid_(r && r.emp_id); if (e) byId[e] = r; });
+  var rows = [], masterN = 0, skipped = 0;
+  (Array.isArray(pay) ? pay : []).forEach(function (p) {
+    if (!p) return;
+    var ps = stfStr_(p.store).toUpperCase();
+    var eid = clkEid_(p.emp_id);
+    if (codes.indexOf(ps) === -1 || !eid) return;
+    masterN++;
+    var act = (p.active === undefined || p.active === null || p.active === '') ? null : clkTruthy_(p.active);
+    if (act === false) { skipped++; return; }
+    rows.push({ ps: ps, eid: eid, name: stfStr_(p.name), nn: clkNormName_(p.name), act: act });
+  });
+  var paired = {}, byEid = {};
+  rows.forEach(function (m) {
+    var r = byId[m.eid];
+    if (r && clkNormName_(r.name) === m.nn) paired[m.eid] = true;
+    (byEid[m.eid] = byEid[m.eid] || []).push(m);
+  });
+  var items = [];
+  rows.forEach(function (m) {
+    var r = byId[m.eid];
+    var kind = !r ? 'missing' : (clkNormName_(r.name) !== m.nn ? 'name' : '');
+    if (!kind) return;
+    var hints = [];
+    if (m.nn) (Array.isArray(roster) ? roster : []).forEach(function (x) {
+      var e = clkEid_(x && x.emp_id);
+      if (e && e !== m.eid && clkTruthy_(x.active) && clkNormName_(x.name) === m.nn && !paired[e] && hints.indexOf(e) === -1) hints.push(e);
+    });
+    items.push({ kind: kind, emp_id: m.eid, pay_store: m.ps, roster_name: r ? stfStr_(r.name) : '', payroll_name: m.name,
+      roster_active: r ? clkTruthy_(r.active) : null, master_active: m.act, hint_emp_ids: hints.slice(0, 3) });
+  });
+  Object.keys(byEid).forEach(function (e) {
+    var l = byEid[e];
+    if (l.length < 2) return;
+    var r = byId[e];
+    items.push({ kind: 'dup', emp_id: e, pay_store: l[0].ps, pay_stores: l.map(function (m) { return m.ps; }),
+      roster_name: r ? stfStr_(r.name) : '', payroll_name: l[0].name, roster_active: r ? clkTruthy_(r.active) : null,
+      master_active: l.every(function (m) { return m.act === true; }) ? true : null, hint_emp_ids: [] });
+  });
+  return { items: items, master_n: masterN, skipped: skipped };
 }
 
 /** 「打卡上有、沒對照」的一筆；打卡端說他是值班主管就多 duty:true（值班主管沒對照＝打卡端開關開了也沒人能核，docs/req-upper） */
@@ -2376,13 +2446,15 @@ function handleStaffUnitList_(token, payload) {
 /**
  * 首頁「待辦與異常」資料。總部看全部；店長只看自己單位的人相關項目。
  * data：{ counts:{…}, outbox_failed[], unmapped[], left_but_active[], pending_confirm{count,items[]},
- *         no_home_map[], name_diff[], payroll_diff[], transfer_ask[], needs_hq_count, candidates_count, last_sync{store:at} }
+ *         no_home_map[], name_diff[], payroll_diff[], payroll_check_missing[], transfer_ask[], needs_hq_count, candidates_count, last_sync{store:at} }
+ *   payroll_diff[i]：{ store_code, emp_id, kind:'missing'|'name'|'dup', pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores? }
+ *   payroll_check_missing[i]：{ store_code, store_name, at }＝這家店最近一次同步沒拿到薪資主檔（payroll_diff 顯示的是上次的結果）
  */
 function handleClockAlerts_(token) {
   var a = clkNeedActor_(token);
   if (!a.ok) return a;
   var empty = { counts: {}, outbox_failed: [], unmapped: [], left_but_active: [], pending_confirm: { count: 0, items: [] }, no_home_map: [],
-    name_diff: [], name_diff_items: [], no_home_map_items: [], payroll_diff: [], leave_overdue: [], home_stopped: [], transfer_failed: [], transfer_ask: [], needs_hq_count: 0, candidates_count: 0, last_sync: {} };
+    name_diff: [], name_diff_items: [], no_home_map_items: [], payroll_diff: [], payroll_check_missing: [], leave_overdue: [], home_stopped: [], transfer_failed: [], transfer_ask: [], needs_hq_count: 0, candidates_count: 0, last_sync: {} };
   if (!clkSheetsReady_()) return { ok: true, data: empty };
   var staff = clkStaffIndex_(), maps = clkMaps_(), jobs = clkJobs_(), stores = clkStores_();
   var today = clkTodayOf_(new Date());
@@ -2451,7 +2523,12 @@ function handleClockAlerts_(token) {
     if (ss.at) out.last_sync[st.store_code] = ss.at;
     if (a.isHq) {
       ss.unmapped.forEach(function (u) { out.unmapped.push({ store_code: st.store_code, emp_id: u.emp_id, name: u.name }); });
-      ss.payroll_diff.forEach(function (p) { out.payroll_diff.push({ store_code: st.store_code, emp_id: p.emp_id, roster_name: p.roster_name, payroll_name: p.payroll_name }); });
+      (ss.payroll_diff || []).forEach(function (p) {
+        out.payroll_diff.push({ store_code: st.store_code, emp_id: p.emp_id, kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
+          roster_active: p.roster_active === undefined ? null : p.roster_active, master_active: p.master_active === undefined ? null : p.master_active,
+          hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] });
+      });
+      if (st.enabled && ss.at && ss.pay_state === 'unavailable') out.payroll_check_missing.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), at: stfStr_(ss.pay_at) });
     }
     ss.name_diff.forEach(function (n) {
       if (!mine(n.emp_no)) return;
@@ -2477,7 +2554,7 @@ function handleClockAlerts_(token) {
     pending_confirm: out.pending_confirm.count, no_home_map: out.no_home_map.length, leave_overdue: out.leave_overdue.length,
     home_stopped: out.home_stopped.length, transfer_failed: out.transfer_failed.length,
     rejected_active: rejectedActive.length, left_suggested: leftSuggested.length, compensations: compJobs.length, name_diff: out.name_diff.length,
-    payroll_diff: out.payroll_diff.length, transfer_ask: out.transfer_ask.length, needs_hq: out.needs_hq_count, candidates: out.candidates_count
+    payroll_diff: out.payroll_diff.length, payroll_check_missing: out.payroll_check_missing.length, transfer_ask: out.transfer_ask.length, needs_hq: out.needs_hq_count, candidates: out.candidates_count
   };
   return { ok: true, data: out };
 }

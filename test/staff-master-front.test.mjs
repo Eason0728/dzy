@@ -114,11 +114,32 @@ ok(rowsHq.length === 10, '總部：每一類一列（共 10 類）：' + rowsHq.
 ok(rowsHq.find((r) => r.key === 'outbox_failed').retry === true && rowsHq.find((r) => r.key === 'outbox_failed').view === 'clockmap' && rowsHq.find((r) => r.key === 'outbox_failed').params.t === 'jobs', '失敗待辦單那列帶重試、導到打卡對照');
 ok(rowsHq.find((r) => r.key === 'pending_confirm').count === 4 && rowsHq.find((r) => r.key === 'unmapped').text.includes('2'), '件數寫進文字');
 const rowsLead = L.alertRows({ ...A, needs_hq_count: 0, candidates_count: 0 }, lead);
-ok(!rowsLead.some((r) => ['payroll_diff', 'transfer_ask', 'needs_hq', 'candidates'].includes(r.key)), '店長看不到總部才有的類別');
+ok(!rowsLead.some((r) => ['payroll_diff', 'payroll_check_missing', 'transfer_ask', 'needs_hq', 'candidates'].includes(r.key)), '店長看不到總部才有的類別');
 ok(rowsLead.find((r) => r.key === 'pending_confirm').view === 'clock' && rowsLead.find((r) => r.key === 'outbox_failed').view === 'team', '店長的提醒導到「打卡對照」「我的單位」分頁');
 ok(L.alertRows({}, hq).length === 0 && L.alertRows(null, hq).length === 0, '全零異常 → 沒有任何提醒列');
 ok(L.staleSyncStores({ gf: '2026-10-13 00:10:00', cf: '2026-10-11 00:10:00' }, Date.parse('2026-10-13T12:00:00+08:00')).join() === 'cf', '超過 26 小時沒同步的店會被點名');
 
+
+// ---- 薪資主檔對打卡名冊：全店擴充（2026-11-30）----
+{
+  const rows = L.alertRows({ payroll_diff: [{}, {}], payroll_check_missing: [{ store_code: 'cf' }] }, hq);
+  const pd = rows.find((r) => r.key === 'payroll_diff'), pm = rows.find((r) => r.key === 'payroll_check_missing');
+  ok(pd && pd.count === 2 && pd.view === 'clockmap' && pd.params.t === 'paydiff' && pd.text.includes('2'), 'NC 首頁：薪資主檔對不上 → 導到打卡對照「薪資對照」分頁、件數寫進文字', pd);
+  ok(pm && pm.count === 1 && pm.level === 'warn' && pm.params.t === 'paydiff' && /沒檢查到/.test(pm.text) && /不代表沒問題/.test(pm.text), 'NC 首頁：資料沒讀到有獨立一列「沒檢查到（不代表沒問題）」', pm);
+  ok(!/姓名不同，請會計改成一致/.test(pd.text), 'NC 首頁：提醒文字不再只講姓名');
+  const t1 = L.payDiffText({ kind: 'missing', emp_id: 'T19', pay_store: 'MZTGF', hint_emp_ids: ['T12'], master_active: true });
+  ok(/T19/.test(t1.what) && /T12/.test(t1.fix) && /薪酬管理 → 員工設定/.test(t1.fix) && t1.note === '', 'NC 說明（工號不存在＋同名帳號）：寫出該改成哪個代號、去哪改');
+  const t2 = L.payDiffText({ kind: 'missing', emp_id: 'T19', pay_store: 'MZTGF', hint_emp_ids: [], master_active: null });
+  ok(/離職就把主檔停用/.test(t2.fix) && /沒讀到/.test(t2.note), 'NC 說明（工號不存在、沒有同名帳號）：請確認是否離職；在職狀態沒讀到會加註');
+  const t3 = L.payDiffText({ kind: 'name', emp_id: 'H13', pay_store: 'MZTHQ', payroll_name: '甲', roster_name: '乙', roster_active: false, hint_emp_ids: [] });
+  ok(/甲/.test(t3.what) && /乙/.test(t3.what) && /停用/.test(t3.what) && /已是不同的人/.test(t3.fix) && /墨竹亭總部/.test(t3.title), 'NC 說明（同工號不同人）：兩邊姓名都寫出來、說明打卡帳號停用中');
+  const t4 = L.payDiffText({ kind: 'dup', emp_id: 'H05', pay_store: 'HQ', pay_stores: ['HQ', 'MZTHQ'] });
+  ok(/鼎兆元總部、墨竹亭總部/.test(t4.what) && /只留/.test(t4.fix), 'NC 說明（兩家搶同一帳號）：列出兩家');
+  const t5 = L.payDiffText({ emp_id: 'E5', pay_store: 'SSLGF', payroll_name: 'x', roster_name: 'y' });
+  ok(/小辛辣光復/.test(t5.title), 'NC 舊格式（沒有 kind）當姓名不同、店名轉白話');
+  const ui = fs.readFileSync(path.join(ROOT, 'modules/staff-shared/clock-ui.js'), 'utf8');
+  ok(/\['paydiff', '薪資對照'\]/.test(ui) && /paydiff: payDiffHtml/.test(ui) && /payDiffText/.test(ui), 'NC 打卡對照畫面有「薪資對照」分頁、用 payDiffText 逐筆畫');
+}
 
 // ---- 缺口補強（2026-10-13）：is_self、dryrun 白名單、結案 ----
 ok(L.isSelf({ emp_no: 'DZY010', is_self: true }, {}) === true && L.isSelf({ emp_no: 'DZY010', is_self: false }, { username: 'DZY010' }) === false, 'isSelf：後端給的 is_self 優先');
@@ -171,7 +192,7 @@ ok(L.personFilter('nohome', { status: 'active', clock_total: 0 }, '2026-10-14') 
     const rk = ROW_KEY[k] || k;
     const hqRows = L.alertRows({ [k]: feed(k) }, hq);
     ok(hqRows.length === 1 && hqRows[0].key === rk, `#15 總部：${k} 有對應的一列`, hqRows);
-    if (!['unmapped', 'payroll_diff', 'transfer_ask', 'needs_hq_count', 'candidates_count', 'transfer_failed'].includes(k)) {
+    if (!['unmapped', 'payroll_diff', 'payroll_check_missing', 'transfer_ask', 'needs_hq_count', 'candidates_count', 'transfer_failed'].includes(k)) {
       ok(L.alertRows({ [k]: feed(k) }, lead).length === 1, `#15 店長：${k} 有對應的一列`);
     }
   }
@@ -260,6 +281,35 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   el._l.change && el._l.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit-filter' : null), value: 'u-hq' } });
   ok(el.innerHTML.includes('人B1') && !el.innerHTML.includes('人A1'), '#10 選單位後只列該單位的人');
   if (typeof stop === 'function') stop();
+}
+
+// 薪資對照分頁實際畫出來（總部、t=paydiff）：每筆差異一張卡，講清楚發生什麼、怎麼處理；讀不到的店另外一張提示
+{
+  const { mountClockMap } = await import('../modules/staff-shared/clock-ui.js');
+  const alertsData = {
+    payroll_diff: [
+      { store_code: 'mztgf', emp_id: 'T19', kind: 'missing', pay_store: 'MZTGF', roster_name: '', payroll_name: '丙丙', roster_active: null, master_active: true, hint_emp_ids: ['T12'], pay_stores: [] },
+      { store_code: 'hq', emp_id: 'H13', kind: 'name', pay_store: 'MZTHQ', roster_name: '乙乙', payroll_name: '甲甲', roster_active: true, master_active: null, hint_emp_ids: [], pay_stores: [] },
+      { store_code: 'hq', emp_id: 'H05', kind: 'dup', pay_store: 'HQ', roster_name: '丁丁', payroll_name: '丁丁', roster_active: true, master_active: true, hint_emp_ids: [], pay_stores: ['HQ', 'MZTHQ'] }
+    ],
+    payroll_check_missing: [{ store_code: 'cf', store_name: '中央廚房', at: '2026-11-29 00:10:00' }]
+  };
+  const mk = (t, al) => ({ innerHTML: '', _l: {}, addEventListener(ty, f) { this._l[ty] = f; }, removeEventListener() {},
+    ctx: { params: { t }, ui: {}, api: { call: async (m, a) => (a === 'clockMapList' ? { ok: true, data: { suggested: [], confirmed: [], needs_hq: [], candidates: [], confirmed_count: 0, built_at: '' } } : { ok: true, data: al }) } } });
+  const e1 = mk('paydiff', alertsData);
+  const stop1 = mountClockMap(e1, { ctx: e1.ctx, mod: 'staff', viewer: { isHq: true } });
+  await new Promise((r) => setTimeout(r, 20));
+  const h = e1.innerHTML;
+  ok((h.match(/data-role="paydiff-row"/g) || []).length === 3 && /data-kind="missing"/.test(h) && /data-kind="dup"/.test(h) && /data-kind="name"/.test(h), 'NC 薪資對照分頁：三筆各一張卡', h.slice(0, 300));
+  ok(h.includes('T12') && h.includes('薪酬管理 → 員工設定') && h.includes('墨竹亭總部') && h.includes('沒讀到'), 'NC 薪資對照分頁：寫出該改成的代號、去哪改、在職狀態沒讀到的加註');
+  ok(h.includes('data-role="paydiff-missing"') && h.includes('中央廚房') && h.includes('不代表沒問題'), 'NC 薪資對照分頁：沒讀到薪資主檔的店另有提示');
+  ok(/薪資對照（3）/.test(h), 'NC 分頁標籤帶件數');
+  if (typeof stop1 === 'function') stop1();
+  const e2 = mk('paydiff', { payroll_diff: [], payroll_check_missing: [] });
+  const stop2 = mountClockMap(e2, { ctx: e2.ctx, mod: 'staff', viewer: { isHq: true } });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(e2.innerHTML.includes('沒有對不上的') && !e2.innerHTML.includes('paydiff-missing'), 'NC 薪資對照分頁：全部一致顯示「沒有對不上的」');
+  if (typeof stop2 === 'function') stop2();
 }
 
 // ---- 接線：manifest／檔案存在／分層 ----
