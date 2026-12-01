@@ -59,7 +59,8 @@ export const READ_ACTIONS = {
   payroll: ['payroll_month', 'payroll_get', 'payroll_group', 'payroll_trend', 'payroll_inputs', 'payroll_punch',
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
-    'payroll_status'],   // payroll_status（2026-11-22）：月結狀態唯讀查詢；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取
+    'payroll_status',
+    'payroll_mirror_status'],   // payroll_mirror_status（2026-12-01 立刻同步，mala-clock-in#265）：純讀取；payroll_status（2026-11-22）：月結狀態唯讀查詢；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：必須與 Auth.gs PROXY_READ_ACTIONS.attendance 一致；只回件數的純讀取
   attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending'],   // 2026-11-06 手機「待處理」三支讀取
   // 收支管理（2026-10-24）：必須與 Auth.gs PROXY_READ_ACTIONS.cashbook 一致（test/proxy-authorize.test.mjs 比對）
@@ -90,7 +91,8 @@ export const WRITE_ACTIONS = {
   dorm: ['create', 'terminate', 'handoverCreate', 'handoverSign', 'handoverPdf'],
   payroll: ['payroll_calc', 'payroll_finalize', 'payroll_bootstrap', 'payroll_master_set', 'payroll_config_set', 'payroll_holiday_sync',
     'payroll_input_set', 'payroll_bonus_set', 'payroll_store_set', 'payroll_leave_type_set', 'payroll_leave_event_set',
-    'payroll_xmap_set', 'payroll_support_decide', 'payroll_hol_emp_set'],   // 2026-11-22 選舉假名單（mala-clock-in#209）
+    'payroll_xmap_set', 'payroll_support_decide', 'payroll_hol_emp_set',   // 2026-11-22 選舉假名單（mala-clock-in#209）
+    'payroll_mirror_now'],   // 2026-12-01 立刻同步（mala-clock-in#265）：寫入（試跑模式攔下不送）
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   attendance: ['reqDecide'],   // 2026-11-06 手機「待處理」清單直接核准／退回
   pnl: ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
