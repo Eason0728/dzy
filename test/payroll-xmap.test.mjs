@@ -135,7 +135,7 @@ perms = ['*'];
 const ra = sb.handlePayrollXmap_('good', { store: 'SSLGF', scope: ['x'], emp_ids: ['GF03'] });
 ok(ra.ok && JSON.stringify(ra.data.rows) === JSON.stringify(all), '2d: admin 回全部，payload 其他欄位一律忽略', ra.data && ra.data.rows.length);
 ok(typeof ra.data.generated_at === 'string' && !isNaN(Date.parse(ra.data.generated_at)) && /T.*Z$/.test(ra.data.generated_at), '2e: generated_at 是 ISO 字串', ra.data.generated_at);
-ok(Object.keys(ra.data).sort().join() === 'generated_at,rows', '2f: data 只有 rows、generated_at');
+ok(Object.keys(ra.data).sort().join() === 'directors,generated_at,rows' && Array.isArray(ra.data.directors) && ra.data.directors.length === 0, '2f: data 只有 rows、generated_at、directors（2026-12-01 起；這份假名冊沒有總監＝空陣列）');
 perms = ['payroll.write', 'payroll.store@SSLGF'];
 const rs = sb.handlePayrollXmap_('good', {});
 ok(rs.ok && rs.data.rows.every((r) => r.pay_store === 'SSLGF' || r.acct_store === 'SSLGF') && rs.data.rows.length === 2, '2g: 非 admin 只回負責門市', rs.data && rs.data.rows);
@@ -153,6 +153,43 @@ ok(sb.handlePayrollXmap_('good', { scope: '*' }).data.rows.length === 2, '2i: pa
 sb.clkSheetsReady_ = () => false;
 ok(sb.handlePayrollXmap_('good', {}).ok === false, '2j: 分頁沒準備好 → not_ready');
 sb.clkSheetsReady_ = () => true;
+
+// ── 5. 總監名單（2026-12-01 總監排班第一包）────────────────
+// 名單＝總部三個單位（dzy-hq／mala-hq／mzt-hq）在職、職稱 hm／odir／bd／ceo／gm／chair；廚藝總監 rdd 不算。只回四欄。
+{
+  const dirStaff = [
+    person('DZY101', '董事長甲', 'active', 'dzy-hq', 'chair'), person('DZY102', '總經理乙', 'active', 'dzy-hq', 'gm'),
+    person('DZY103', '執行長丙', 'active', 'dzy-hq', 'ceo'), person('DZY104', '部門總監丁', 'active', 'dzy-hq', 'hm'),
+    person('DZY105', '品牌總監戊', 'active', 'mala-hq', 'odir'), person('DZY106', '品牌總監己', 'active', 'mzt-hq', 'odir'),
+    person('DZY107', '廚藝總監庚', 'active', 'ck', 'rdd'),            // 廚藝總監：不算（主管「廚藝總監不用」）
+    person('DZY108', '總部廚藝辛', 'active', 'dzy-hq', 'rdd'),        // 就算掛總部也不算（職稱擋）
+    person('DZY109', '一悟總監壬', 'active', 'yiwu-hq', 'odir'),      // 一悟品牌辦公室不在三個單位
+    person('DZY110', '停用總監癸', 'disabled', 'dzy-hq', 'hm'),       // 停用：不算
+    person('DZY111', '部門同仁子', 'active', 'dzy-hq', 'hs'),         // 不是總監職稱
+    person('DZY112', '門市品牌總監丑', 'active', 'sxl-gf', 'bd'),     // 門市單位：不算
+    person('DZY113', '', 'active', 'dzy-hq', 'hm'),                   // 沒姓名：不出（薪資端只能用姓名認）
+    { emp: '', values: null }, null
+  ];
+  const d = sb.payDirBuild_(dirStaff, null);
+  ok(JSON.stringify(d.map((x) => x.emp_no)) === JSON.stringify(['DZY101', 'DZY102', 'DZY103', 'DZY104', 'DZY105', 'DZY106']), '5a: 只出總部三個單位在職的總監層級；廚藝總監、一悟、停用、非總監、門市、沒姓名、壞列都不出', d);
+  ok(d.every((x) => Object.keys(x).sort().join() === 'emp_no,name,title,unit') && d[4].name === '品牌總監戊' && d[4].unit === 'mala-hq' && d[4].title === 'odir', '5b: 每列只有四欄 emp_no／name／title／unit', d[4]);
+  ok(sb.payDirBuild_(dirStaff, ['SSLGF', 'MZTJS']) === null && sb.payDirBuild_(dirStaff, []) === null, '5c: 負責門市不含總部計薪單位（或沒有任何負責門市）→ null（不給名單）');
+  ok(sb.payDirBuild_(dirStaff, ['SSLGF', 'MZTHQ']).length === 6 && sb.payDirBuild_(dirStaff, ['SSLHQ']).length === 6 && sb.payDirBuild_(dirStaff, ['HQ']).length === 6, '5d: 負責門市含 HQ／MZTHQ／SSLHQ 任一 → 給整份名單（薪資端要在三個總部單位一起比同名）');
+  ok(JSON.stringify(sb.payDirBuild_([], null)) === '[]' && JSON.stringify(sb.payDirBuild_(null, null)) === '[]', '5e: 名冊是空的 → 空陣列（薪資端會存成「沒有總監」，卸任的人不會一直留著）');
+  // handler
+  sb.clkStaffAll_ = () => staffAll.concat(dirStaff.slice(0, 7));
+  perms = ['*'];
+  const h1 = sb.handlePayrollXmap_('good', {});
+  ok(h1.ok && h1.data.directors.map((x) => x.emp_no).join() === 'DZY101,DZY102,DZY103,DZY104,DZY105,DZY106' && JSON.stringify(h1.data.rows) === JSON.stringify(all), '5f: admin：回應多 directors，打卡對照 rows 跟以前相同', h1.data && h1.data.directors);
+  perms = ['payroll.write', 'payroll.store@SSLGF'];
+  const h2 = sb.handlePayrollXmap_('good', {});
+  ok(h2.ok && Object.keys(h2.data).sort().join() === 'generated_at,rows' && !JSON.stringify(h2).includes('董事長甲'), '5g: 只負責光復 → 沒有 directors 欄、回應不含任何總監姓名（跟改版前一樣）');
+  perms = ['payroll.write', 'payroll.store@MZTHQ'];
+  const h3 = sb.handlePayrollXmap_('good', {});
+  ok(h3.ok && h3.data.directors.length === 6, '5h: 負責 MZTHQ → 有 directors');
+  sb.clkStaffAll_ = () => staffAll;
+  perms = ['*'];
+}
 
 // ── 3. 白名單 ────────────────────────────────────────────
 const code = fs.readFileSync(path.join(DIR, 'Code.gs'), 'utf8');

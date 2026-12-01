@@ -3004,7 +3004,7 @@ function payXmapBuild_(staffAll, maps, stores, org, today, scopeList) {
 /**
  * 讀取 action payrollXmap {}（payload 其他欄位一律忽略）：要 payroll.write；
  * admin（perms 有 *）回全部，否則只回 pay_store 或 acct_store 在 payroll.store@ 負責門市清單內的列。
- * 回 { ok:true, data:{ rows:[…], generated_at:'<ISO>' } }
+ * 回 { ok:true, data:{ rows:[…], generated_at:'<ISO>', directors?:[…] } }（directors 見下方 payDirBuild_；不給的人回應跟改版前相同）
  */
 function handlePayrollXmap_(token, payload) {
   var me = handleMe_(token);
@@ -3013,6 +3013,40 @@ function handlePayrollXmap_(token, payload) {
   var scopeList = permPayrollAll_(me.data.perms) ? null : permPayrollStoresOf_(me.data.perms);
   if (!clkSheetsReady_()) return clkErr_('not_ready', '同仁名單還沒和打卡系統對照');
   var now = new Date();
-  var rows = payXmapBuild_(clkStaffAll_(), clkMaps_(), clkStores_(), stfReadOrg_(), clkTodayOf_(now), scopeList);
-  return { ok: true, data: { rows: rows, generated_at: now.toISOString() } };
+  var staffAll = clkStaffAll_();
+  var rows = payXmapBuild_(staffAll, clkMaps_(), clkStores_(), stfReadOrg_(), clkTodayOf_(now), scopeList);
+  var data = { rows: rows, generated_at: now.toISOString() };
+  var dirs = payDirBuild_(staffAll, scopeList);   // 總監名單（2026-12-01 總監排班第一包）：負責範圍不含總部計薪單位＝不給
+  if (dirs) data.directors = dirs;
+  return { ok: true, data: data };
+}
+
+// ============================================================
+// 總監名單（2026-12-01 總監排班第一包；對應 mala-clock-in Payroll.gs payDirSave_／payDirMatch_）
+// ============================================================
+// 薪資頁對總監以上（廚藝總監除外）顯示「免打卡」、不列「有排班沒來」（只顯示，不改金額）。名單跟打卡對照同一條路送過去
+// （payroll_dzy_xmap → 薪資頁 → payroll_xmap_set 的 directors），薪資端用「姓名＋三個總部計薪單位」對主檔認人。
+// 名單＝總部三個單位在職、職稱是總監層級：同營運系統 att-digest.js 的 HQ_DIRECTOR_TITLES／HQ_ROSTER_UNITS，但不含廚藝總監 rdd（主管 2026-12-01「廚藝總監不用」）。
+// 這裡要回姓名（薪資端只有姓名能對主檔）：只回四欄 emp_no／name／title／unit，而且只給「全部門市」或負責門市含總部計薪單位的人。
+var PAY_DIR_UNITS = ['dzy-hq', 'mala-hq', 'mzt-hq'];
+var PAY_DIR_TITLES = ['hm', 'odir', 'bd', 'ceo', 'gm', 'chair'];
+var PAY_DIR_PAY_STORES = ['HQ', 'MZTHQ', 'SSLHQ'];
+
+/**
+ * 組總監名單（純函式，測試直接呼叫）：staffAll＝clkStaffAll_()、scopeList＝null（全部）或薪酬店代碼陣列。
+ * scopeList 是陣列、而且不含 HQ／MZTHQ／SSLHQ 任一個 → 回 null（不給名單）。否則回 [{emp_no,name,title,unit}]（依工號排序，可能是空陣列）。
+ */
+function payDirBuild_(staffAll, scopeList) {
+  if (Array.isArray(scopeList) && !scopeList.some(function (c) { return PAY_DIR_PAY_STORES.indexOf(c) !== -1; })) return null;
+  var out = [];
+  (staffAll || []).forEach(function (s) {
+    var v = s && s.values;
+    if (!v || !s.emp) return;
+    if (stfStr_(v[STF_COL.status]) !== 'active') return;
+    var unit = stfStr_(v[STF_COL.unit]), title = stfStr_(v[STF_COL.title]), name = stfStr_(v[STF_COL.name]);
+    if (PAY_DIR_UNITS.indexOf(unit) === -1 || PAY_DIR_TITLES.indexOf(title) === -1 || !name) return;
+    out.push({ emp_no: s.emp, name: name, title: title, unit: unit });
+  });
+  out.sort(function (a, b) { return a.emp_no < b.emp_no ? -1 : 1; });
+  return out;
 }
