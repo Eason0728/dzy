@@ -2867,12 +2867,13 @@ function payStaffRosterBuild_(pay, staffAll, maps, stores, org, today) {
     mine.sort(function (a, b) { return (a.role === 'home' ? 0 : 1) - (b.role === 'home' ? 0 : 1); });
     v.emp_id = mine.length ? mine[0].emp_id : '';
     // 本店沒有打卡編號、但在別家打卡店有 confirmed 對照（例：央廚打卡、總部發薪）→ 多帶 clock_elsewhere＝那些打卡店代碼（去重、排序）。
+    // 別店帳號已停用（roster_active＝FALSE）＝當作沒有帳號，不算（照列提示）；空白（不知道）照算。
     // 薪資頁「同仁名單→主檔自動同步」看到就不列「還沒有本店打卡編號」。只有真的有時才加這個欄位（沒有＝跟改版前一字不差）；
     // 本店有編號、或這家薪酬門市沒有對到打卡店（csCode 空白）時都不加。
     if (!mine.length && csCode) {
       var elsewhere = [];
       maps.forEach(function (m) {
-        if (m.emp_no === s.emp && m.state === 'confirmed' && m.emp_id && m.store_code && m.store_code !== csCode && elsewhere.indexOf(m.store_code) === -1) elsewhere.push(m.store_code);
+        if (m.emp_no === s.emp && m.state === 'confirmed' && m.roster_active !== 'FALSE' && m.emp_id && m.store_code && m.store_code !== csCode && elsewhere.indexOf(m.store_code) === -1) elsewhere.push(m.store_code);
       });
       if (elsewhere.length) v.clock_elsewhere = elsewhere.sort();
     }

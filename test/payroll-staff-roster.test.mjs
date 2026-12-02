@@ -109,6 +109,9 @@ ok(['MZTJS', 'SSLGF', 'MZTGF', 'SSLHQ', 'MZTHQ', 'HQ', 'CF'].every((p) => !JSON.
     person('DZY022', '只有待審丙', 'active', 'mzt-js', 'pt', '', '2025-05-01'),   // 別店只有待確認（suggested）
     person('DZY023', '只有被拒丁', 'active', 'mzt-js', 'pt', '', '2025-05-01'),   // 別店只有被拒（rejected）
     person('DZY024', '本店有帳號戊', 'active', 'mzt-js', 'pt', '', '2025-05-01'), // 本店有，別店也有
+    person('DZY032', '別店停用辛', 'active', 'mzt-js', 'pt', '', '2025-05-01'),  // 別店帳號已停用（roster_active FALSE）
+    person('DZY033', '別店停用一個壬', 'active', 'mzt-js', 'pt', '', '2025-05-01'), // 一個停用、一個在職
+    person('DZY034', '別店狀態空白癸', 'active', 'mzt-js', 'pt', '', '2025-05-01'), // roster_active 空白（不知道）
     person('DZY030', '總部央廚己', 'active', 'dzy-hq', 'hs', '', '2025-05-01'),   // 計薪 HQ（個別指定）、央廚打卡
     person('DZY031', '總部沒帳號庚', 'active', 'dzy-hq', 'hs', '', '2025-05-01')  // 計薪 HQ、完全沒有任何打卡帳號
   ]);
@@ -116,8 +119,10 @@ ok(['MZTJS', 'SSLGF', 'MZTGF', 'SSLHQ', 'MZTHQ', 'HQ', 'CF'].every((p) => !JSON.
     ['DZY020', 'cf', 'CF01', 'home'], ['DZY021', 'gf', 'GF21', 'home'], ['DZY021', 'cf', 'CF02', 'support'],
     ['DZY022', 'cf', 'CF03', 'home', 'suggested'], ['DZY023', 'gf', 'GF23', 'home', 'rejected'],
     ['DZY024', 'mztjs', 'MZTJS24', 'home'], ['DZY024', 'cf', 'CF04', 'support'],
-    ['DZY030', 'cf', 'HQ-30', 'home']
-  ].map(([emp_no, store_code, emp_id, role, state]) => ({ emp_no, store_code, emp_id, role, state: state || 'confirmed' })));
+    ['DZY030', 'cf', 'HQ-30', 'home'],
+    ['DZY032', 'cf', 'CF32', 'home', 'confirmed', 'FALSE'], ['DZY033', 'cf', 'CF33', 'home', 'confirmed', 'FALSE'], ['DZY033', 'gf', 'GF33', 'support', 'confirmed', 'TRUE'],
+    ['DZY034', 'cf', 'CF34', 'home', 'confirmed', '']
+  ].map(([emp_no, store_code, emp_id, role, state, roster_active]) => ({ emp_no, store_code, emp_id, role, state: state || 'confirmed', roster_active: roster_active || '' })));
   const b2 = (p) => sb.payStaffRosterBuild_(p, sa2, mp2, stores, org, TODAY);
   const m2 = Object.fromEntries(b2('MZTJS').staff.map((x) => [x.emp_no, x]));
   ok(m2.DZY020.emp_id === '' && JSON.stringify(m2.DZY020.clock_elsewhere) === '["cf"]', '2x2: 本店沒編號、只有央廚 confirmed 對照 → emp_id 空、clock_elsewhere＝["cf"]', m2.DZY020);
@@ -125,6 +130,9 @@ ok(['MZTJS', 'SSLGF', 'MZTGF', 'SSLHQ', 'MZTHQ', 'HQ', 'CF'].every((p) => !JSON.
   ok(m2.DZY022.emp_id === '' && !('clock_elsewhere' in m2.DZY022), '2x4: 別店只有待確認（suggested）→ 不算，沒有欄位（照列）', m2.DZY022);
   ok(m2.DZY023.emp_id === '' && !('clock_elsewhere' in m2.DZY023), '2x5: 別店只有被拒（rejected）→ 不算，沒有欄位（照列）', m2.DZY023);
   ok(m2.DZY024.emp_id === 'MZTJS24' && !('clock_elsewhere' in m2.DZY024), '2x6: 本店有編號 → emp_id 照舊、不帶欄位（別店也有對照也一樣）', m2.DZY024);
+  ok(m2.DZY032.emp_id === '' && !('clock_elsewhere' in m2.DZY032), '2x4b: 別店帳號已停用（roster_active＝FALSE）→ 當作沒有帳號，沒有欄位（照列）', m2.DZY032);
+  ok(JSON.stringify(m2.DZY033.clock_elsewhere) === '["gf"]', '2x4c: 別店一個停用、一個在職 → 只算在職那家', m2.DZY033);
+  ok(JSON.stringify(m2.DZY034.clock_elsewhere) === '["cf"]', '2x4d: 別店 roster_active 空白（不知道）→ 照算', m2.DZY034);
   ok(m2.DZY011.emp_id === '' && !('clock_elsewhere' in m2.DZY011), '2x7: 完全沒有任何對照（原本的子十一）→ 沒有欄位（照列）', m2.DZY011);
   ok(m2.DZY001.emp_id === 'MZTJS05' && !('clock_elsewhere' in m2.DZY001), '2x8: 原本有本店編號的人不變', m2.DZY001);
   // 總部：個別指定計薪 HQ 的人（主管 2026-11-30：董事長等算鼎兆元總部）
@@ -135,7 +143,7 @@ ok(['MZTJS', 'SSLGF', 'MZTGF', 'SSLHQ', 'MZTHQ', 'HQ', 'CF'].every((p) => !JSON.
   ok(hq.DZY031 && hq.DZY031.emp_id === '' && !('clock_elsewhere' in hq.DZY031), '2x10: 計薪 HQ、完全沒有打卡帳號的人 → 沒有欄位（照列）', hq.DZY031);
   // 其他欄位不變：拿掉 clock_elsewhere 後跟「沒加這段」的輸出一模一樣（原有欄位、ids 都沒動）
   const strip = (d) => JSON.parse(JSON.stringify(d, (k, v) => (k === 'clock_elsewhere' ? undefined : v)));
-  const noExtra = { staff: b2('MZTJS').staff.filter((x) => !['DZY020', 'DZY021', 'DZY022', 'DZY023', 'DZY024'].includes(x.emp_no)), ids: null };
+  const noExtra = { staff: b2('MZTJS').staff.filter((x) => !['DZY020', 'DZY021', 'DZY022', 'DZY023', 'DZY024', 'DZY032', 'DZY033', 'DZY034'].includes(x.emp_no)), ids: null };
   ok(JSON.stringify(strip(noExtra.staff)) === JSON.stringify(build('MZTJS').staff), '2x11: 其他人的欄位與原本逐字相同', null);
   // 沒有對到打卡店的薪酬門市（csCode 空白）→ 不帶欄位（跟改版前一樣）
   ok(!JSON.stringify(b2('NOPE')).includes('clock_elsewhere'), '2x12: 薪酬門市沒對到打卡店 → 不帶欄位', null);
