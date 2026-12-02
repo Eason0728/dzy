@@ -2841,7 +2841,8 @@ function payStaffState_(status, last, today) {
  * 組名單（純函式，測試直接呼叫）：
  *   staffAll＝clkStaffAll_() 形狀、maps＝clkMaps_()、stores＝clkStores_()、org＝stfReadOrg_()、today＝'yyyy-MM-dd'
  * 回 { store, clock_store, clock_store_name, staff:[…歸這家薪酬門市的人], ids:{打卡編號: …} }
- *   staff[i]：{ emp_no, name, state, last_day, hire_date, unit, unit_name, title, title_name, emp_id }（emp_id＝該打卡店 confirmed 對照；沒有＝''）
+ *   staff[i]：{ emp_no, name, state, last_day, hire_date, unit, unit_name, title, title_name, emp_id[, clock_elsewhere] }（emp_id＝該打卡店 confirmed 對照；沒有＝''；
+ *     clock_elsewhere＝emp_id 空白、但別家打卡店有 confirmed 對照時的打卡店代碼陣列，其他情況沒有這個欄位）
  *   ids：該打卡店（不含 rejected）＋其他店的對照，薪資主檔的編號拿來查「這個人現在在哪、還在不在職」；同編號以該打卡店優先
  *   ids[eid]：{ emp_no, name, state, unit_name, pay_store, pay_none, store_code, here }（here＝在這家打卡店；pay_none＝單位在 PAY_UNIT_NONE）
  */
@@ -2865,6 +2866,16 @@ function payStaffRosterBuild_(pay, staffAll, maps, stores, org, today) {
     var mine = maps.filter(function (m) { return m.emp_no === s.emp && m.store_code === csCode && m.state === 'confirmed'; });
     mine.sort(function (a, b) { return (a.role === 'home' ? 0 : 1) - (b.role === 'home' ? 0 : 1); });
     v.emp_id = mine.length ? mine[0].emp_id : '';
+    // 本店沒有打卡編號、但在別家打卡店有 confirmed 對照（例：央廚打卡、總部發薪）→ 多帶 clock_elsewhere＝那些打卡店代碼（去重、排序）。
+    // 薪資頁「同仁名單→主檔自動同步」看到就不列「還沒有本店打卡編號」。只有真的有時才加這個欄位（沒有＝跟改版前一字不差）；
+    // 本店有編號、或這家薪酬門市沒有對到打卡店（csCode 空白）時都不加。
+    if (!mine.length && csCode) {
+      var elsewhere = [];
+      maps.forEach(function (m) {
+        if (m.emp_no === s.emp && m.state === 'confirmed' && m.emp_id && m.store_code && m.store_code !== csCode && elsewhere.indexOf(m.store_code) === -1) elsewhere.push(m.store_code);
+      });
+      if (elsewhere.length) v.clock_elsewhere = elsewhere.sort();
+    }
     delete v.pay_store;
     staff.push(v);
   });

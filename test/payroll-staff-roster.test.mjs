@@ -99,6 +99,48 @@ ok(build('HQ').ids['HQ-10'].here === true, '2j: 同一編號在兩店都有時�
 const keys = Object.keys(js.staff[0]).sort().join(',');
 ok(keys === 'emp_id,emp_no,hire_date,last_day,name,state,title,title_name,unit,unit_name', '2k: 只回這幾欄（沒有手機、生日、地址）', keys);
 
+// ── 2x. 跨單位打卡：本店沒有編號、別家打卡店有 confirmed 對照 → clock_elsewhere（2026-12-03 主管：央廚打卡、總部發薪不要再列「還沒有本店打卡編號」）──
+// 原本的假資料（上面）沒有這種人 → 每一家的輸出一字不差、沒有這個欄位
+ok(['MZTJS', 'SSLGF', 'MZTGF', 'SSLHQ', 'MZTHQ', 'HQ', 'CF'].every((p) => !JSON.stringify(build(p)).includes('clock_elsewhere')), '2x1: 原本沒有跨單位打卡的資料：輸出完全沒有 clock_elsewhere（跟改版前一樣）');
+{
+  const sa2 = staffAll.concat([
+    person('DZY020', '跨單位甲', 'active', 'mzt-js', 'ft', '', '2025-05-01'),     // 只有央廚帳號
+    person('DZY021', '跨單位乙', 'active', 'mzt-js', 'pt', '', '2025-05-01'),     // 光復＋央廚兩個帳號
+    person('DZY022', '只有待審丙', 'active', 'mzt-js', 'pt', '', '2025-05-01'),   // 別店只有待確認（suggested）
+    person('DZY023', '只有被拒丁', 'active', 'mzt-js', 'pt', '', '2025-05-01'),   // 別店只有被拒（rejected）
+    person('DZY024', '本店有帳號戊', 'active', 'mzt-js', 'pt', '', '2025-05-01'), // 本店有，別店也有
+    person('DZY030', '總部央廚己', 'active', 'dzy-hq', 'hs', '', '2025-05-01'),   // 計薪 HQ（個別指定）、央廚打卡
+    person('DZY031', '總部沒帳號庚', 'active', 'dzy-hq', 'hs', '', '2025-05-01')  // 計薪 HQ、完全沒有任何打卡帳號
+  ]);
+  const mp2 = maps.concat([
+    ['DZY020', 'cf', 'CF01', 'home'], ['DZY021', 'gf', 'GF21', 'home'], ['DZY021', 'cf', 'CF02', 'support'],
+    ['DZY022', 'cf', 'CF03', 'home', 'suggested'], ['DZY023', 'gf', 'GF23', 'home', 'rejected'],
+    ['DZY024', 'mztjs', 'MZTJS24', 'home'], ['DZY024', 'cf', 'CF04', 'support'],
+    ['DZY030', 'cf', 'HQ-30', 'home']
+  ].map(([emp_no, store_code, emp_id, role, state]) => ({ emp_no, store_code, emp_id, role, state: state || 'confirmed' })));
+  const b2 = (p) => sb.payStaffRosterBuild_(p, sa2, mp2, stores, org, TODAY);
+  const m2 = Object.fromEntries(b2('MZTJS').staff.map((x) => [x.emp_no, x]));
+  ok(m2.DZY020.emp_id === '' && JSON.stringify(m2.DZY020.clock_elsewhere) === '["cf"]', '2x2: 本店沒編號、只有央廚 confirmed 對照 → emp_id 空、clock_elsewhere＝["cf"]', m2.DZY020);
+  ok(m2.DZY021.emp_id === '' && JSON.stringify(m2.DZY021.clock_elsewhere) === '["cf","gf"]', '2x3: 兩家別店都有 → 去重、排序', m2.DZY021);
+  ok(m2.DZY022.emp_id === '' && !('clock_elsewhere' in m2.DZY022), '2x4: 別店只有待確認（suggested）→ 不算，沒有欄位（照列）', m2.DZY022);
+  ok(m2.DZY023.emp_id === '' && !('clock_elsewhere' in m2.DZY023), '2x5: 別店只有被拒（rejected）→ 不算，沒有欄位（照列）', m2.DZY023);
+  ok(m2.DZY024.emp_id === 'MZTJS24' && !('clock_elsewhere' in m2.DZY024), '2x6: 本店有編號 → emp_id 照舊、不帶欄位（別店也有對照也一樣）', m2.DZY024);
+  ok(m2.DZY011.emp_id === '' && !('clock_elsewhere' in m2.DZY011), '2x7: 完全沒有任何對照（原本的子十一）→ 沒有欄位（照列）', m2.DZY011);
+  ok(m2.DZY001.emp_id === 'MZTJS05' && !('clock_elsewhere' in m2.DZY001), '2x8: 原本有本店編號的人不變', m2.DZY001);
+  // 總部：個別指定計薪 HQ 的人（主管 2026-11-30：董事長等算鼎兆元總部）
+  sb.PAY_EMP_STORE_SEED = { DZY030: 'HQ', DZY031: 'HQ' };
+  const hq = Object.fromEntries(b2('HQ').staff.map((x) => [x.emp_no, x]));
+  sb.PAY_EMP_STORE_SEED = {};
+  ok(hq.DZY030 && hq.DZY030.emp_id === '' && JSON.stringify(hq.DZY030.clock_elsewhere) === '["cf"]', '2x9: 計薪 HQ、央廚打卡的人（央廚打卡、總部發薪型）→ clock_elsewhere＝["cf"]', hq.DZY030);
+  ok(hq.DZY031 && hq.DZY031.emp_id === '' && !('clock_elsewhere' in hq.DZY031), '2x10: 計薪 HQ、完全沒有打卡帳號的人 → 沒有欄位（照列）', hq.DZY031);
+  // 其他欄位不變：拿掉 clock_elsewhere 後跟「沒加這段」的輸出一模一樣（原有欄位、ids 都沒動）
+  const strip = (d) => JSON.parse(JSON.stringify(d, (k, v) => (k === 'clock_elsewhere' ? undefined : v)));
+  const noExtra = { staff: b2('MZTJS').staff.filter((x) => !['DZY020', 'DZY021', 'DZY022', 'DZY023', 'DZY024'].includes(x.emp_no)), ids: null };
+  ok(JSON.stringify(strip(noExtra.staff)) === JSON.stringify(build('MZTJS').staff), '2x11: 其他人的欄位與原本逐字相同', null);
+  // 沒有對到打卡店的薪酬門市（csCode 空白）→ 不帶欄位（跟改版前一樣）
+  ok(!JSON.stringify(b2('NOPE')).includes('clock_elsewhere'), '2x12: 薪酬門市沒對到打卡店 → 不帶欄位', null);
+}
+
 // ── 3. handler 守門 ───────────────────────────────────────
 sb.clkSheetsReady_ = () => true;
 sb.clkStaffAll_ = () => staffAll; sb.clkMaps_ = () => maps; sb.clkStores_ = () => stores; sb.stfReadOrg_ = () => org;
