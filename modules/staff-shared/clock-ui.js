@@ -635,6 +635,17 @@ export function mountClockMap(el, env) {
 // 店長「我的單位」：staffUnitList（沒有手機、生日、地址）
 // ============================================================
 
+// 管理系統帳號狀態：字樣與人資「同仁名單」（modules/staff/views/list.js STATUS）完全相同，不發明新字
+const ACCT_STATUS = {
+  unclaimed: ['tag', '未開通'],
+  pending: ['tag tag-warn', '待確認'],
+  rejected: ['tag tag-danger', '已退回'],
+  active: ['tag tag-ok', '已開通'],
+  disabled: ['tag', '已停用']
+};
+/** 還沒開通管理系統帳號＝未開通、待確認、已退回（已開通、已停用不算）；沒帶 status 的舊回應不算 */
+export function isUnopened(p) { return p.status === 'unclaimed' || p.status === 'pending' || p.status === 'rejected'; }
+
 /** env = { ctx, mod, viewer }；店長版名單，含新增、離職、打卡連結 */
 export function mountTeam(el, env) {
   const { ctx, mod, viewer } = env;
@@ -647,6 +658,7 @@ export function mountTeam(el, env) {
   let filterUnit = '';   // 全部單位時的單位篩選
   let myUnits = [];      // 管兩家以上（兼任店長）時後端回 [{code,name}]，畫門市切換
   let pickUnit = '';     // 目前切換到的門市（空＝後端預設第一家）
+  let onlyUnopened = false; // 一鍵只看還沒開通管理系統帳號的人
   let org = { brands: [], units: [], depts: [], titles: [] };
   let failed = [];
   el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
@@ -666,9 +678,14 @@ export function mountTeam(el, env) {
     draw();
   }
 
+  // 單位範圍內的人（總部全部單位時看單位篩選），不含「只看未開通」與提醒篩選：統計用這份
+  function inScope() {
+    return isAll && filterUnit ? people.filter((p) => p.unit === filterUnit) : people;
+  }
+
   function visible() {
-    let list = people;
-    if (isAll && filterUnit) list = list.filter((p) => p.unit === filterUnit);
+    let list = inScope();
+    if (onlyUnopened) list = list.filter(isUnopened);
     if (f) list = list.filter((p) => personFilter(f, p, ymd(new Date())));
     return list;
   }
@@ -687,11 +704,29 @@ export function mountTeam(el, env) {
     return `<select class="input" data-role="unit-filter" aria-label="單位篩選"><option value="">全部單位</option>${org.units.map((u) => `<option value="${esc(u.code)}"${u.code === filterUnit ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`;
   }
 
+  function acctTagHtml(p) {
+    const t = ACCT_STATUS[p.status];
+    return t ? `<span class="text-muted">管理系統</span> <span class="${t[0]}" data-role="acct-tag" data-status="${esc(p.status)}">${t[1]}</span>` : '';
+  }
+
+  function unopenedBarHtml() {
+    const scope = inScope();
+    const c = { unclaimed: 0, pending: 0, rejected: 0 };
+    scope.forEach((p) => { if (isUnopened(p)) c[p.status]++; });
+    const n = c.unclaimed + c.pending + c.rejected;
+    if (!n) return '';
+    const parts = [['unclaimed', '未開通'], ['pending', '待確認'], ['rejected', '已退回']].filter((x) => c[x[0]]).map((x) => `${x[1]} ${c[x[0]]}`).join('・');
+    return `<div class="card-row" data-role="unopened-bar"><span data-role="unopened-count"><b>${isAll ? '目前列出的' : '本單位'} ${n} 位未開通</b>
+        <span class="text-muted">（還沒開通管理系統帳號：${parts}）</span></span>
+      <button type="button" class="btn btn-secondary" data-act="toggle-unopened" data-role="unopened-toggle" aria-pressed="${onlyUnopened}">${onlyUnopened ? '看全部' : '只看未開通'}</button></div>`;
+  }
+
   function cardHtml(p) {
     const tags = clockTagsHtml(p);
     return `<div class="card stack" data-role="team-row" data-emp="${esc(p.emp_no)}">
       <div class="card-row"><div class="card-title">${esc(p.name)}　${esc(p.emp_no)}</div>
-        <span class="tag ${p.status === 'disabled' ? '' : 'tag-ok'}">${p.status === 'disabled' ? '已離職' : (p.status === 'active' ? '在職' : '未開通')}</span></div>
+        <span class="tag ${p.status === 'disabled' ? '' : 'tag-ok'}">${p.status === 'disabled' ? '已離職' : '在職'}</span></div>
+      <div data-role="acct-row">${acctTagHtml(p)}</div>
       <div class="text-muted">${esc(p.title_name || '—')}｜到職 ${esc(p.hire_date || '—')}</div>
       ${(p.clocks || []).length ? `<div class="text-muted">打卡：${p.clocks.map((c) => `${esc(c.store_name || c.store_code)} ${esc(c.emp_id)}${c.role === 'home' ? '（主店）' : ''}`).join('、')}</div>` : ''}
       ${tags ? `<div class="btn-row">${tags}</div>` : ''}
@@ -699,6 +734,7 @@ export function mountTeam(el, env) {
   }
 
   function draw() {
+    if (onlyUnopened && !inScope().some(isUnopened)) onlyUnopened = false; // 全開通了（或換單位後沒有）→ 自動回全部，不留空畫面
     const list = visible();
     const failRows = failed.length ? `<div class="card stack" data-role="team-failed">
         <div class="card-title">打卡待辦單失敗（${failed.length}）</div>
@@ -709,6 +745,7 @@ export function mountTeam(el, env) {
         <div class="card-row"><div class="card-title">我的單位｜${esc(titleUnitText())}</div>
           <button type="button" class="btn btn-primary" data-act="add" data-role="add-staff">新增同仁</button></div>
         ${unitFilterHtml()}
+        ${unopenedBarHtml()}
         <p class="text-muted">只列你單位的同仁，不含手機、生日、地址。新增同仁會當場建好打卡編號。${f ? '（已套用提醒篩選）' : ''}</p>
       </div>${failRows}
       ${list.map(cardHtml).join('') || '<div class="card"><p class="text-muted">沒有符合的同仁</p></div>'}`;
@@ -721,6 +758,7 @@ export function mountTeam(el, env) {
     if (!btn) return;
     const a = btn.getAttribute('data-act');
     if (a === 'add') { await openAddFlow(envOf()); return; }
+    if (a === 'toggle-unopened') { onlyUnopened = !onlyUnopened; draw(); return; }
     const p = people.find((x) => x.emp_no === btn.getAttribute('data-emp'));
     if (p && isClockAct(a)) await handleClockAct(a, p, envOf());
   }
