@@ -14,9 +14,9 @@ export function fmtInt(n) {
   return (r < 0 ? '−' : '') + String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** 「沿用」送出的 addEntry 內容：帶 reuse:true 與畫面上顯示的月份；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
+/** 「沿用」送出的 addEntry 內容：帶 reuse:true、畫面上的月份與合計（後端比對，不符就不寫）；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
 export function prefillEntry(store, month, acc, p) {
-  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month };
+  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month, reuse_total: p.amount, reuse_split: p.split_months };
 }
 
 /** 這個科目已有薪資自動帶入（後端 payroll_fed）時，新增表單上方的提醒；沒有回空字串 */
