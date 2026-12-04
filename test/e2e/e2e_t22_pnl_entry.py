@@ -278,8 +278,11 @@ def run():
             check(count(pg, '[data-role="pnl-block"][data-block="人事"]') == 1, '人事頁')
             go(pg, 'controllable', 'S02', '2026-07')
             txt = pg.locator(KEEP).inner_text()
-            check('固定科目，金額由門市設定值決定' in txt and '公式科目' in txt and '此科目由「匯入」功能寫入整月彙總' in txt and '選填' in txt,
-                  '可控頁：固定／公式唯讀、匯入科目說明、選填標示')
+            check('公式科目' in txt and '此科目由「匯入」功能寫入整月彙總' in txt and '選填' in txt, '可控頁：公式唯讀、匯入科目說明、選填標示')
+            check(count(pg, '[data-act="add-toggle"][data-acc="A064"]') == 1, '固定科目：沒有設定固定金額的門市（S02）可以自己填')
+            go(pg, 'controllable', 'S01', '2026-08')
+            check(count(pg, '[data-act="add-toggle"][data-acc="A064"]') == 0 and '固定科目，金額由門市設定值決定' in pg.locator(acc('A064')).inner_text(), '固定科目：有設定的門市（S01）唯讀')
+            go(pg, 'controllable', 'S02', '2026-07')
             check(count(pg, '[data-role="pnl-acc"] [data-act="add-toggle"]') > 0, '可控頁：手動科目有新增鈕')
             go(pg, 'uncontrollable', 'S02', '2026-07')
             blocks = pg.locator(KEEP + ' [data-role="pnl-block"]').evaluate_all("els => els.map(e => e.getAttribute('data-block'))")

@@ -100,9 +100,10 @@ export function categoryBlocks(accounts, pending, entries, catKey) {
   return cat.blocks.map((b) => ({ block: b, accs: sortOptionalLast(byBlock[b] || [], ps, ls) })).filter((x) => x.accs.length);
 }
 
-/** 連接器寫入的明細來源是「連接器:<名稱>」→「現金帳（連接器）」 */
+/** 連接器寫入的明細來源是「連接器:<名稱>」→「現金帳（連接器）」；各單位共用薪資寫的是獨立標記「系統帶入:薪資計算」→「薪資計算（連接器）」 */
 export function sourceLabel(src) {
   const s = String(src || '');
+  if (s === '系統帶入:薪資計算') return '薪資計算（連接器）';
   return s.indexOf('連接器:') === 0 ? s.slice(4) + '（連接器）' : s;
 }
 
@@ -122,6 +123,39 @@ export function showConfirmZero(account, isPending, canEdit, monthExists, month,
   if (!isPending || !canEdit || !monthExists) return false;
   if (!ADD_ALLOWED_MODES[account.mode]) return false;
   return !(account.mode === '連接器' && month >= thisMonth);
+}
+
+/** 固定科目：這個單位沒有設定固定金額（後端 manual_fixed）就當手動科目，可以自己填 */
+export function effectiveAccount(account, manualFixed) {
+  return account.mode === '固定' && (manualFixed || []).indexOf(account.acc_id) !== -1 ? Object.assign({}, account, { mode: '手動' }) : account;
+}
+
+/** 沿用上次輸入的一行字（後端 prefill：同單位、同科目最近一次輸入）；沒有回空字串 */
+export function prefillText(p) {
+  if (!p || typeof p.amount !== 'number') return '';
+  return p.month + ' 填過 NT$ ' + fmtInt(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 月）' : '') + '，按「沿用」才會計入本月。';
+}
+
+/** 「沿用」送出的 addEntry 內容：帶 reuse:true、畫面上顯示的月份與合計（reuse_total、reuse_split）；後端比對合計，不符就不寫（PREFILL_CHANGED）；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
+export function prefillEntry(store, month, acc, p) {
+  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month, reuse_total: p.amount, reuse_split: p.split_months };
+}
+
+/** 「沿用」的結果提示：{text, kind}；後端回 ALREADY_EXISTS＝別的畫面或同事剛輸入過，沒有重複計入 */
+export function prefillResultToast(data) {
+  if (data && data.skipped === 'ALREADY_EXISTS') return { text: '這個科目本月已經有金額了（可能是另一個畫面或同事剛輸入），已重新整理，沒有重複計入', kind: 'warn' };
+  if (data && (data.skipped === 'PREFILL_CHANGED' || data.skipped === 'NO_PREFILL')) return { text: '上次輸入的內容已經變動，已重新整理，請看過新的金額再按沿用', kind: 'warn' };
+  return { text: '已計入本月', kind: 'ok' };
+}
+
+/** 這個科目已有薪資自動帶入（後端 payroll_fed）時，新增表單上方的提醒；沒有回空字串 */
+export function payrollFedHint(accId, payrollFed) {
+  return (payrollFed || []).indexOf(accId) === -1 ? '' : '這個科目已自動帶入薪資。新增後以你輸入的金額為準，自動帶入的數字會作廢、不會相加；要調整請直接輸入調整後的總額。';
+}
+
+/** 「新增一筆」成功的提示：後端有作廢薪資帶入那筆（superseded）時說清楚 */
+export function addResultToast(data) {
+  return data && Array.isArray(data.superseded) && data.superseded.length ? '已新增；這個科目原本自動帶入的薪資數字已改以你輸入的為準' : '已新增';
 }
 
 /** 新增表單驗證；回 {ok, error?, amount, split_months} */
