@@ -10,7 +10,7 @@ import { call, errText, newClientId } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { monthList, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
-import { fmtInt, prefillEntry, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
+import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
 import { buildSheet, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
 
 const STYLE = `
@@ -151,7 +151,7 @@ export function mountMonth(el, ctx) {
       if (editable) h += `<div class="pm-more" data-add="${esc(g.key + '|' + s.key)}">${addBtn(g, s)}${last ? newSub : ''}</div>`;
       if (last) return;
     });
-    if (g.key === '人事' && data.payroll_link && data.payroll_link.message && data.payroll_link.state !== 'ready') h += `<p class="pm-note" data-role="pnl-payroll-link">${esc(data.payroll_link.message)}</p>`;
+    if (g.key === '人事' && data.payroll_link && data.payroll_link.message) h += `<p class="pm-note" data-role="pnl-payroll-link">${esc(data.payroll_link.message)}</p>`;
     return `<section class="pm-grp" data-role="pm-group" data-group="${esc(g.key)}">${head}${h}</section>`;
   }
 
@@ -300,7 +300,7 @@ export function mountMonth(el, ctx) {
       : prefillEntry(store, month, id, p) });
     if (!alive) return;
     if (!r.ok) { btn.disabled = false; ctx.ui.toast(errText(r), 'danger'); return; }
-    if (r.data && r.data.skipped) ctx.ui.toast(r.data.skipped === 'ALREADY_EXISTS' ? '這一格剛有人填過，沒有重複算' : '上次填的數字剛改過，請看過再按一次', 'warn');
+    if (r.data && r.data.skipped) ctx.ui.toast(prefillBlocked(r.data), 'warn');
     else savedId = id;
     if (here(store, month)) await load({ keep: true });
   }

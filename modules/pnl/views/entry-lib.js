@@ -19,6 +19,14 @@ export function prefillEntry(store, month, acc, p) {
   return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month, reuse_total: p.amount, reuse_split: p.split_months };
 }
 
+/** 「沿用」被後端擋下時的提示（畫面會同時換成最新的數字）；沒有被擋回空字串 */
+export function prefillBlocked(data) {
+  const s = data && data.skipped;
+  if (!s) return '';
+  if (s === 'ALREADY_EXISTS') return '這一格剛有人填過，沒有重複算';
+  return s === 'NO_PREFILL' ? '上次填的數字已經不在了，請自己填' : '上次填的數字剛改過，請看過再按一次';
+}
+
 /** 這個科目已有薪資自動帶入（後端 payroll_fed）時，新增表單上方的提醒；沒有回空字串 */
 export function payrollFedHint(accId, payrollFed) {
   return (payrollFed || []).indexOf(accId) === -1 ? '' : '薪酬計算已經帶入。你再填一筆，就改用你填的數字，不會相加。';

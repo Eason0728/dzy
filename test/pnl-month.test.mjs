@@ -25,7 +25,7 @@ t('名稱與來源用看得懂的字', () => {
   assert.equal(showName('管理者改過的名字'), '管理者改過的名字');
   assert.equal(stockName('制服－上個月'), '制服');
   assert.equal(stockName('食材-本月庫存'), '食材庫存');
-  assert.deepEqual(['匯入:POS自動', '連接器:薪資計算', '連接器:現金帳', '匯入:T02', '匯入:費用請款', '固定'].map(sourceName), ['POS', '薪酬計算', '現金帳', '匯入檔案', '費用請款', '每月固定']);
+  assert.deepEqual(['匯入:POS自動', '連接器:薪資計算', '系統帶入:薪資計算', '連接器:現金帳', '匯入:T02', '匯入:費用請款', '固定'].map(sourceName), ['POS', '薪酬計算', '薪酬計算', '現金帳', '匯入檔案', '費用請款', '每月固定']);
   assert.equal(monthShortText('2026-10', M), '10 月');
   assert.equal(monthShortText('2025-12', M), '2025 年 12 月');
   assert.equal(nextMonth('2026-12'), '2027-01');
