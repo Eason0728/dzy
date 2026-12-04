@@ -2,6 +2,9 @@
  * modules/me/views/settings.js — 我的資料 → 設定：每個功能的提醒開關（2026-11-17 Eason；docs/alert-prefs/spec.md）
  * 清單、存檔都走殼給的 ctx.alertPrefs（manifest alertSettings）：list() 只列這個人看得到、會跳提醒的功能。
  * 一按就存（跟著帳號走，手機電腦一樣）；存失敗開關退回原狀並說明。試跑模式不存。
+ *
+ * 最上面多一張「字體大小」卡（2026-12-04 Eason「字體大小設定」）：標準／大／特大，點了立刻生效、不用存檔；走殼給的 ctx.fontSize。
+ * 字體卡標 data-fz-ui（改前改後截圖比對時整張拿掉）。
  */
 'use strict';
 
@@ -53,19 +56,52 @@ function hhmm(s) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** 字體大小卡：三顆按鈕＝ctx.fontSize（殼）；回 {card, off}。換字體時（含別處的「字體」鈕改的）按下狀態跟著變 */
+function fontCard(ctx, esc) {
+  const fs = ctx.fontSize;
+  if (!fs) return null;
+  const names = fs.names || { 1: '標準', 2: '大', 3: '特大' };
+  const card = document.createElement('div');
+  card.className = 'card fz-card';
+  card.setAttribute('data-fz-ui', '');
+  card.setAttribute('data-role', 'fz-card');
+  card.innerHTML = `<div class="card-title">字體大小</div>
+    <p class="text-muted">選「大」或「特大」，畫面上的字會一起放大（按鈕和版面不變）。點了立刻生效、不用存檔；跟著帳號走，手機、電腦一樣。列印固定用標準大小。</p>
+    <div class="fz-seg" role="group" aria-label="字體大小">${[1, 2, 3].map((c) => `<button type="button" class="fz-a fz-a${c}" data-fz-set="${c}" aria-pressed="${fs.get() === c}">${esc(names[c])}</button>`).join('')}</div>
+    <div class="fz-st" data-role="fz-status" aria-live="polite"></div>`;
+  const btns = [...card.querySelectorAll('button[data-fz-set]')];
+  const status = card.querySelector('[data-role=fz-status]');
+  const paint = () => btns.forEach((b) => b.setAttribute('aria-pressed', String(fs.get() === Number(b.getAttribute('data-fz-set')))));
+  btns.forEach((b) => b.addEventListener('click', async () => {
+    status.className = 'fz-st';
+    const r = await fs.set(Number(b.getAttribute('data-fz-set')));
+    if (!card.isConnected) return;
+    if (r && r.dryrun) status.textContent = '試跑模式：只在這次畫面生效，不會存到帳號';
+    else if (r && r.ok) status.textContent = `已套用，已存到帳號（${hhmm('')}）`;
+    else { status.className = 'fz-st err'; status.textContent = '已套用在這台，但還沒存到帳號（' + ((r && r.error) || '連不上伺服器') + '），之後打開會再試'; }
+  }));
+  const off = fs.onChange ? fs.onChange(paint) : () => {};
+  return { card, off };
+}
+
 export function mountSettings(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true;
   const ap = ctx.alertPrefs;
+  const fz = fontCard(ctx, esc);
+  const body = document.createElement('div');
+  if (fz) el.appendChild(fz.card);
+  el.appendChild(body);
+  const stop = () => { alive = false; if (fz) fz.off(); };
   if (!ap) {
-    el.innerHTML = '<div class="card"><p class="text-muted">這個版本還不支援提醒設定，請重新整理頁面。</p></div>';
-    return () => { alive = false; };
+    body.innerHTML = '<div class="card"><p class="text-muted">這個版本還不支援提醒設定，請重新整理頁面。</p></div>';
+    return stop;
   }
-  el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+  body.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
   ap.list().then((items) => {
     if (!alive) return;
     if (!items.length) {
-      el.innerHTML = '<div class="card"><p class="text-muted">你目前用得到的功能都不會跳提醒，沒有要設定的。</p></div>';
+      body.innerHTML = '<div class="card"><p class="text-muted">你目前用得到的功能都不會跳提醒，沒有要設定的。</p></div>';
       return;
     }
     const groups = [];
@@ -82,14 +118,14 @@ export function mountSettings(el, ctx) {
         <span class="ap-sw"><input type="checkbox" role="switch" id="${id}" data-mod="${esc(it.id)}"${it.off ? '' : ' checked'} aria-label="${esc(it.name)}提醒"><span aria-hidden="true"></span></span>
       </label>`;
     };
-    el.innerHTML = `<style>${STYLE}</style><div class="ap-wrap">
+    body.innerHTML = `<style>${STYLE}</style><div class="ap-wrap">
       <div class="card"><div class="card-title">提醒設定</div>
         <p class="text-muted">關掉的功能不會在首頁、待處理和側邊欄跳提醒，功能本身照常可以用。設定跟著帳號走，手機、電腦一樣。</p>
         <div class="ap-st" data-role="ap-status" aria-live="polite"></div></div>
       ${groups.map((g) => `<div class="card ap-grp"><h3>${esc(g.name)}</h3>${g.items.map(row).join('')}</div>`).join('')}
     </div>`;
-    const status = el.querySelector('[data-role=ap-status]');
-    const boxes = [...el.querySelectorAll('input[data-mod]')];
+    const status = body.querySelector('[data-role=ap-status]');
+    const boxes = [...body.querySelectorAll('input[data-mod]')];
     let saving = Promise.resolve();
     boxes.forEach((box) => box.addEventListener('change', () => {
       saving = saving.then(async () => {
@@ -111,7 +147,7 @@ export function mountSettings(el, ctx) {
       });
     }));
   }).catch(() => {
-    if (alive) el.innerHTML = '<div class="card"><p class="text-muted">讀不到功能清單，請重新整理頁面。</p></div>';
+    if (alive) body.innerHTML = '<div class="card"><p class="text-muted">讀不到功能清單，請重新整理頁面。</p></div>';
   });
-  return () => { alive = false; };
+  return stop;
 }

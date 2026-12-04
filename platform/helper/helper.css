@@ -112,7 +112,7 @@
 .aih-fallback { align-self: flex-start; max-width: 92%; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius, 10px); background: var(--card); }
 .aih-fa { margin-top: 6px; font-size: var(--fs-sm, 13px); color: var(--muted); }
 .aih-fb { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
-.aih-fb-btn { min-width: 36px; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm, 6px); background: var(--card); font-size: 16px; cursor: pointer; }
+.aih-fb-btn { min-width: 36px; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm, 6px); background: var(--card); font-size: calc(16px * var(--fz)); cursor: pointer; }
 .aih-fb-btn[aria-pressed="true"] { background: var(--brand-light); border-color: var(--brand); }
 .aih-fb-btn:disabled { opacity: .6; cursor: default; }
 .aih-fb-note { font-size: var(--fs-xs, 12px); color: var(--muted); }
@@ -130,7 +130,7 @@
   background: var(--card);
   color: var(--ink);
   font: inherit;
-  font-size: 16px;   /* ≥16px：iOS 不會因為聚焦自動放大畫面 */
+  font-size: calc(16px * var(--fz));   /* ≥16px：iOS 不會因為聚焦自動放大畫面 */
 }
 .aih-form-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 .aih-count { font-size: var(--fs-xs, 12px); color: var(--muted); }

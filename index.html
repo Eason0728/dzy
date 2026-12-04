@@ -26,6 +26,15 @@
   <link rel="stylesheet" href="platform/css/components.css">
   <link rel="stylesheet" href="platform/css/ui-new.css">
   <script>
+  // 字體大小（2026-12-04，platform/font-size.js）：畫面出來前先套這台上次用的大小（dzy.fz），不會先閃一下標準再變大；
+  // 登入頁也用它。登入後由殼換成該帳號自己的設定。只收 1／2／3，其他（沒有、壞掉）一律標準。
+  (function () {
+    var fz = '1';
+    try { var v = localStorage.getItem('dzy.fz'); if (v === '2' || v === '3') fz = v; } catch (e) { /* 存取不了就標準 */ }
+    document.documentElement.setAttribute('data-fz', fz);
+  })();
+  </script>
+  <script>
   // 新外觀開關（2026-11-16，docs/ui-new/progress.md）：要在畫面出來前決定，所以寫在這裡、不放 config.js。
   // ?ui=new 打開、?ui=old 關掉（記進這個分頁的 sessionStorage）；都沒有就照 UI_NEW_DEFAULT。
   // 嵌入的子系統（營運系統、佈告欄、貨單、薪酬、調撥）由各模組讀 <html data-ui> 把 ui=new 帶過去。
@@ -85,6 +94,7 @@
   <link rel="modulepreload" href="platform/config.js">
   <link rel="modulepreload" href="platform/dryrun.js">
   <link rel="modulepreload" href="platform/fmt.js">
+  <link rel="modulepreload" href="platform/font-size.js">
   <link rel="modulepreload" href="platform/home-cache.js">
   <link rel="modulepreload" href="platform/manifest-check.js">
   <link rel="modulepreload" href="platform/preload-map.js">

@@ -56,7 +56,7 @@ for (const [label, mod, query] of [['門市營運', storeops, ''], ['考勤管�
   const frame = root.all((n) => n.tagName === 'iframe')[0];
   const ready = { type: 'dzy-store-ready', v: 1 };
 
-  await t(label + '：iframe 網址寫死營運系統＋?embed=dzy' + query, () => assert.equal(frame.src, ORIGIN + '/dzy-store/?embed=dzy' + query));
+  await t(label + '：iframe 網址寫死營運系統＋?embed=dzy' + query, () => assert.equal(frame.src, ORIGIN + '/dzy-store/?embed=dzy' + query + '&fz=1'));
   await t(label + '：「在新分頁開啟」帶與 iframe 相同的查詢參數', () => {
     const a = root.all((n) => n.tagName === 'a')[0];
     assert.equal(a.href, ORIGIN + '/dzy-store/' + (query ? '?' + query.slice(1) : ''));

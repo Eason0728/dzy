@@ -110,14 +110,20 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang TC", "Heiti TC",
     "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif;
 
-  /* ---- 字級階梯 ---- */
-  --fs-xs: 12px;
-  --fs-sm: 13px;
-  --fs-base: 15px;
-  --fs-md: 16px;
-  --fs-lg: 18px;
-  --fs-xl: 22px;
-  --fs-2xl: 28px;
+  /* ---- 字體大小倍率（2026-12-04 Eason「字體大小設定」；platform/font-size.js 依帳號設定改 <html data-fz>）----
+     標準 1／大 1.15／特大 1.3。全系統的字級都是「原本 px × var(--fz)」，標準段算出來跟改之前一模一樣；
+     只放大字，按鈕、間距、欄寬照舊。--fz-tbl＝框內左右滑的密集表格用，最多只放到「大」（1.15，開工確認第 6 題 B）。 */
+  --fz: 1;
+  --fz-tbl: 1;
+
+  /* ---- 字級階梯（原本 12／13／15／16／18／22／28px，乘 --fz） ---- */
+  --fs-xs: calc(12px * var(--fz));
+  --fs-sm: calc(13px * var(--fz));
+  --fs-base: calc(15px * var(--fz));
+  --fs-md: calc(16px * var(--fz));
+  --fs-lg: calc(18px * var(--fz));
+  --fs-xl: calc(22px * var(--fz));
+  --fs-2xl: calc(28px * var(--fz));
 
   /* ---- 字重 ---- */
   --fw-normal: 400;
@@ -139,4 +145,15 @@
   --z-nav: 100;
   --z-toast: 200;
   --z-dialog: 300;
+}
+
+/* 字體大小：代號 2＝大、3＝特大（沒有 data-fz 或其他值＝標準 1）。
+   --fs-* 等字級在 :root 就乘好了，所以這兩條必須寫在 :root 本身（不是 body 底下）。 */
+:root[data-fz="2"] { --fz: 1.15; --fz-tbl: 1.15; }
+:root[data-fz="3"] { --fz: 1.3; --fz-tbl: 1.15; }
+
+/* 列印一律標準大小（排班表等列印版面固定，不隨螢幕上的字體設定變）。
+   用 :root[data-fz] 的同樣權重、寫在後面，蓋得過上面兩條。 */
+@media print {
+  :root, :root[data-fz="2"], :root[data-fz="3"] { --fz: 1; --fz-tbl: 1; }
 }

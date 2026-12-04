@@ -64,7 +64,7 @@
 :root[data-ui="new"] .nav-label { letter-spacing: .02em; font-weight: 600; }
 :root[data-ui="new"] .side-nav .nav-item,
 :root[data-ui="new"] .nav-dept-items .nav-item {
-  font-size: 15px;
+  font-size: calc(15px * var(--fz));
   font-weight: 500;
   padding: 7px 10px;
   border-radius: 9px;
@@ -76,7 +76,7 @@
 :root[data-ui="new"] .nav-item .ic { width: 24px; height: 24px; }
 :root[data-ui="new"] .nav-item .ic img { width: 24px; height: 24px; border-radius: 6px; }
 :root[data-ui="new"] .nav-dept-head {
-  font-size: 13px;
+  font-size: calc(13px * var(--fz));
   font-weight: 600;
   color: var(--side-label);
   padding: 12px 10px 4px;
@@ -88,7 +88,7 @@
 
 /* ---------- 頁首與分頁列 ---------- */
 :root[data-ui="new"] .topbar { padding: 28px 32px 6px; }
-:root[data-ui="new"] .topbar .page-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+:root[data-ui="new"] .topbar .page-title { font-size: calc(28px * var(--fz)); font-weight: 700; letter-spacing: -.02em; }
 :root[data-ui="new"] .topbar .sub { color: var(--muted); font-weight: 500; }
 :root[data-ui="new"] .app-main .page { padding: 14px 32px 70px; }
 :root[data-ui="new"] [data-role="view-nav"] {
@@ -119,7 +119,7 @@
   background: #fafafa;
   color: var(--muted);
   font-weight: 600;
-  font-size: var(--fs-xs);
+  font-size: calc(12px * var(--fz-tbl));   /* 表頭跟表身同一個表格倍率（最多放到「大」），不然特大時表頭比表身大 */
   letter-spacing: .02em;
   border-bottom: 1px solid var(--line);
 }
@@ -146,7 +146,7 @@
   gap: 4px;
 }
 :root[data-ui="new"] .hn-stat b {
-  font-size: 40px;
+  font-size: calc(40px * var(--fz));
   font-weight: 600;
   line-height: 1;
   letter-spacing: -.02em;
@@ -155,7 +155,7 @@
 :root[data-ui="new"] .hn-stat span { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
 :root[data-ui="new"] .hn-stat.hot b { color: var(--danger); }
 :root[data-ui="new"] .hn-stat.idle b { color: #aeaeb2; }
-:root[data-ui="new"] .hn-h { font-size: 20px; font-weight: 700; letter-spacing: -.01em; margin: 12px 0 0; }
+:root[data-ui="new"] .hn-h { font-size: calc(20px * var(--fz)); font-weight: 700; letter-spacing: -.01em; margin: 12px 0 0; }
 :root[data-ui="new"] .hn-home .m-todo { display: flex; flex-direction: column; gap: 6px; }
 
 /* 各功能卡：白色圓角群組清單，提醒列＝細線分隔＋左邊圓點 */
@@ -200,7 +200,7 @@
 :root[data-ui="new"] .todo-empty { padding: 0 16px 14px; }
 
 /* ---------- 手機與首頁共用的清單 ---------- */
-:root[data-ui="new"] .m-h { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+:root[data-ui="new"] .m-h { font-size: calc(20px * var(--fz)); font-weight: 700; letter-spacing: -.01em; }
 :root[data-ui="new"] .m-list,
 :root[data-ui="new"] .m-card { border: 0; border-radius: 14px; box-shadow: var(--shadow); }
 :root[data-ui="new"] .m-row { border-top-color: var(--hairline); border-left: 0; padding-left: 14px; }
@@ -242,7 +242,7 @@
 @media (max-width: 860px) {
   :root[data-ui="new"] .m-home .hn-stats { gap: 8px; margin: 4px 0 6px; }
   :root[data-ui="new"] .m-home .hn-stat { padding: 12px 12px 10px; border-radius: 12px; }
-  :root[data-ui="new"] .m-home .hn-stat b { font-size: 30px; }
+  :root[data-ui="new"] .m-home .hn-stat b { font-size: calc(30px * var(--fz)); }
   :root[data-ui="new"] .m-home .hn-stat span { font-size: var(--fs-xs); }
 }
 

@@ -3,12 +3,16 @@
  * 只理會「這個 iframe 本身」且 origin 正確的訊息；回覆時 targetOrigin 寫死會計頁網址。
  */
 'use strict';
+import { fzParam, bindFrameFz } from '../../platform/font-size.js';
+
 
 import { transferTarget, parseCall, toPageResult, navMessage } from './bridge.js';
 
-/** 新外觀（管理系統 <html data-ui="new">，2026-11-16）：帶 ui=new 給嵌入頁，讓子系統跟著換外觀 */
+/** 新外觀（管理系統 <html data-ui="new">，2026-11-16）＋字體大小（2026-12-04，&fz=1|2|3）：帶給嵌入頁，讓子系統跟著換 */
 function uiParam() {
-  try { return document.documentElement.getAttribute('data-ui') === 'new' ? '&ui=new' : ''; } catch (e) { return ''; }
+  let ui = '';
+  try { ui = document.documentElement.getAttribute('data-ui') === 'new' ? '&ui=new' : ''; } catch (e) { ui = ''; }
+  return ui + fzParam();
 }
 
 const LOAD_TIMEOUT_MS = 20000;
@@ -62,6 +66,7 @@ export default {
     frame.setAttribute('data-role', 'transfer-frame');
     frame.addEventListener('error', () => showDown());
     state = { el, ctx, frame, target, down: null, timer: null, ready: false };
+    state.offFz = bindFrameFz(frame, target.origin);   // 字體大小（2026-12-04）：切換時送 {type:'dzy-fz', fz}
     window.addEventListener('message', onMessage);
     el.appendChild(bar);
     el.appendChild(frame);
@@ -70,6 +75,7 @@ export default {
     return function unmount() {
       window.removeEventListener('message', onMessage);
       clearDown();
+      if (state && state.offFz) state.offFz();
       state = null;
       while (el.firstChild) el.removeChild(el.firstChild);
     };

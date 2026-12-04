@@ -66,7 +66,7 @@ const un2 = bulletin.mount(root2, ctx2);
 const fr2 = root2.all((n) => n.tagName === 'iframe')[0];
 fr2.contentWindow = fakeWin;
 const src0 = fr2.src;
-t('重新整理停在歷史區：iframe 載的是一般佈告欄頁', () => assert.equal(src0, BACKENDS.bulletin + '/?embed=dzy'));
+t('重新整理停在歷史區：iframe 載的是一般佈告欄頁', () => assert.equal(src0, BACKENDS.bulletin + '/?embed=dzy&fz=1'));
 t('佈告欄還沒回應前不送切換訊息', () => { bulletin.onRoute({ ...ctx2, viewId: 'hist' }); assert.equal(posted.length, 0); });
 const fire = (data, origin = BACKENDS.bulletin, source = fakeWin) => winListeners.message({ data, origin, source });
 await fire({ type: 'dzyb-sso-ready' }, 'https://evil.example');
@@ -87,7 +87,7 @@ t('歷史區 → 公告：不重新載入 iframe，只送切換訊息', () => {
 posted.length = 0;
 bulletin.onRoute({ ...ctx2, viewId: 'manage' });
 t('公告 → 公告管理：換成管理頁、不送切換訊息', () => {
-  assert.equal(fr2.src, BACKENDS.bulletin + '/?embed=dzy&view=posts');
+  assert.equal(fr2.src, BACKENDS.bulletin + '/?embed=dzy&view=posts&fz=1');
   assert.equal(posted.length, 0);
 });
 bulletin.onRoute({ ...ctx2, viewId: 'hist' });

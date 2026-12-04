@@ -42,7 +42,8 @@ def skip(label, reason):
 
 
 def no_ui(url):
-    """拿掉新外觀的 &ui=new（管理系統 data-ui=new 時，嵌入子系統的網址會多帶；2026-11-16 起，如 modules/storeops/embed.js）後再比，其餘網址一字不差"""
+    """拿掉新外觀的 &ui=new 與字體大小的 &fz=<1|2|3>（管理系統 data-ui=new 時、或 2026-12-04 起一律帶；如 modules/storeops/embed.js uiParam）後再比，其餘網址一字不差"""
+    url = re.sub(r'&fz=[123]$', '', url)
     return url[:-len('&ui=new')] if url.endswith('&ui=new') else url
 
 
@@ -440,11 +441,25 @@ class MockBackend:
                 prefs = self.prefs = {}
             key = body.get('token') or ''
             if action == 'myPrefsSave':
-                off = payload.get('alerts_off')
-                if not isinstance(off, list) or getattr(self, 'prefs_fail', False):
-                    return {'ok': False, 'error': '設定格式不正確，請重新整理後再試' if not isinstance(off, list) else '系統忙碌中，請稍後再試'}
-                prefs[key] = {'alerts_off': list(dict.fromkeys(off)), 'updated_at': '2026-11-17 14:32:00'}
-            return {'ok': True, 'data': prefs.get(key, {'alerts_off': [], 'updated_at': ''})}
+                # 照 Prefs.gs（2026-12-04 起）：alerts_off、font_size 各自獨立，只帶哪個就只改哪個；兩個都沒帶＝格式錯
+                cur = dict(prefs.get(key) or {'alerts_off': [], 'font_size': None, 'updated_at': ''})
+                self.pref_saves = getattr(self, 'pref_saves', []) + [dict(payload)]
+                has_font = 'font_size' in payload
+                if has_font:
+                    f = payload.get('font_size')
+                    if isinstance(f, bool) or f not in (1, 2, 3, '1', '2', '3'):
+                        return {'ok': False, 'error': '設定格式不正確，請重新整理後再試'}
+                    cur['font_size'] = int(f)
+                if 'alerts_off' in payload or not has_font:
+                    off = payload.get('alerts_off')
+                    if not isinstance(off, list) or getattr(self, 'prefs_fail', False):
+                        return {'ok': False, 'error': '設定格式不正確，請重新整理後再試' if not isinstance(off, list) else '系統忙碌中，請稍後再試'}
+                    cur['alerts_off'] = list(dict.fromkeys(off))
+                elif getattr(self, 'prefs_fail', False):
+                    return {'ok': False, 'error': '系統忙碌中，請稍後再試'}
+                cur['updated_at'] = '2026-11-17 14:32:00'
+                prefs[key] = cur
+            return {'ok': True, 'data': prefs.get(key, {'alerts_off': [], 'font_size': None, 'updated_at': ''})}
         staff_res = self.staff_action(action, body)
         if staff_res is not None:
             return staff_res
