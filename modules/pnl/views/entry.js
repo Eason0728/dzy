@@ -16,7 +16,7 @@ import { currentMonth } from '../bridge.js';
 import { storeSelectHtml, monthSelectHtml, loadingHtml, noticeHtml, errorHtml } from './common.js';
 import {
   ADD_ALLOWED_MODES, catOf, fmtInt, pendingSetOf, liveSetOf, pendingGroups, categoryBlocks,
-  sourceLabel, sourceSummary, effectiveAccount, prefillText, showConfirmZero, validateAdd, splitHint, feeHint, attachFileId, attachKind,
+  sourceLabel, sourceSummary, effectiveAccount, prefillText, prefillEntry, prefillResultToast, payrollFedHint, addResultToast, showConfirmZero, validateAdd, splitHint, feeHint, attachFileId, attachKind,
   base64ToObjectUrl, prepareUpload
 } from './entry-lib.js';
 
@@ -100,7 +100,9 @@ export function mountEntry(el, ctx, category) {
   function addFormHtml(a) {
     const hint = feeHint(a);
     const p = (data.prefill || {})[a.acc_id] || { amount: '', split_months: 1 };   // 有上次金額就先帶入，改完再送出
+    const fedHint = payrollFedHint(a.acc_id, data.payroll_fed);
     return `<form class="stack pnl-add-form" data-role="pnl-add-form" data-acc="${esc(a.acc_id)}" novalidate>
+      ${fedHint ? `<div class="card" role="status" data-role="pnl-payroll-fed-hint">${esc(fedHint)}</div>` : ''}
       <div class="field"><label class="field-label">金額</label><input class="input" type="number" min="0" step="any" value="${esc(p.amount)}" data-role="pnl-amount">${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}</div>
       <div class="field"><label class="field-label">分攤月數</label><input class="input" type="number" min="1" step="1" value="${esc(p.split_months)}" data-role="pnl-split"><div class="field-hint" data-role="pnl-split-hint"></div></div>
       <div class="field"><label class="field-label">備註</label><input class="input" type="text" data-role="pnl-note"></div>
@@ -221,10 +223,11 @@ export function mountEntry(el, ctx, category) {
     const p = (data.prefill || {})[id];
     if (!writer || btn.disabled || !p) return;
     btn.disabled = true;
-    const r = await act(() => call(ctx, 'addEntry', { entry: { store_id: sel.store, month: sel.month, acc_id: id, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '' } }));
+    const r = await act(() => call(ctx, 'addEntry', { entry: prefillEntry(sel.store, sel.month, id, p) }));
     if (!alive) return;
     if (!r.ok) { btn.disabled = false; ctx.ui.toast(errText(r), 'danger'); return; }
-    ctx.ui.toast('已計入本月', 'ok');
+    const note = prefillResultToast(r.data);
+    ctx.ui.toast(note.text, note.kind);
     await load({ keep: true });
   }
 
@@ -265,7 +268,7 @@ export function mountEntry(el, ctx, category) {
       const r = await call(ctx, 'addEntry', { entry: { store_id: store, month, acc_id: acc, amount: v.amount, split_months: v.split_months, note: q('pnl-note').value || '', attach_url: url } });
       if (!r.ok) throw Object.assign(new Error(errText(r)), { friendly: true });
       if (!alive) return;
-      ctx.ui.toast('已新增', 'ok');
+      ctx.ui.toast(addResultToast(r.data), 'ok');
       if (store === sel.store && month === sel.month) await load({ keep: true });
     } catch (e) {
       if (!alive) return;

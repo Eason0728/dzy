@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {
   CATS, catOf, fmtInt, accountsByBlock, isFilled, isOptionalEmpty, sortOptionalLast, pendingGroups, categoryBlocks,
   sourceLabel, sourceSummary, showConfirmZero, validateAdd, splitHint, feeHint, fitSize, classifyFile, checkBase64,
-  attachFileId, attachKind, ATTACH_MAX_BASE64, effectiveAccount, prefillText
+  attachFileId, attachKind, ATTACH_MAX_BASE64, effectiveAccount, prefillText,
+  prefillEntry, prefillResultToast, payrollFedHint, addResultToast
 } from '../modules/pnl/views/entry-lib.js';
 import { mountEntry } from '../modules/pnl/views/entry.js';
 
@@ -135,3 +136,18 @@ t('附件 id：pnlfile 整串、drive 網址取 ID、其他 null', () => {
 });
 
 console.log('\n' + n + ' passed');
+t('沿用：送出時帶 reuse:true；後端說已有就提示別重複、不說「已計入」', () => {
+  assert.deepEqual(prefillEntry('S30', '2026-12', 'A065', { month: '2026-11', amount: 800, split_months: 1 }),
+    { store_id: 'S30', month: '2026-12', acc_id: 'A065', amount: 800, split_months: 1, note: '沿用 2026-11', attach_url: '', reuse: true });
+  assert.deepEqual(prefillResultToast({ row_id: 'x' }), { text: '已計入本月', kind: 'ok' });
+  const dup = prefillResultToast({ skipped: 'ALREADY_EXISTS', existing: 1 });
+  assert.equal(dup.kind, 'warn');
+  assert.ok(dup.text.includes('已經有金額') && dup.text.includes('沒有重複計入'));
+});
+t('薪資已帶入的科目：新增前先提醒、新增後說明已取代', () => {
+  assert.equal(payrollFedHint('A031', ['A031', 'A037']).includes('不會相加'), true);
+  assert.equal(payrollFedHint('A065', ['A031']), '');
+  assert.equal(payrollFedHint('A031', undefined), '');
+  assert.equal(addResultToast({ row_id: 'x' }), '已新增');
+  assert.equal(addResultToast({ row_id: 'x', superseded: [{ acc_id: 'A031', amount: 50000 }] }), '已新增；這個科目原本自動帶入的薪資數字已改以你輸入的為準');
+});

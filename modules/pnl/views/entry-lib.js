@@ -135,6 +135,27 @@ export function prefillText(p) {
   return p.month + ' 填過 NT$ ' + fmtInt(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 月）' : '') + '，按「沿用」才會計入本月。';
 }
 
+/** 「沿用」送出的 addEntry 內容：帶 reuse:true，後端同單位、同月份、同科目已有明細就不再寫 */
+export function prefillEntry(store, month, acc, p) {
+  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true };
+}
+
+/** 「沿用」的結果提示：{text, kind}；後端回 ALREADY_EXISTS＝別的畫面或同事剛輸入過，沒有重複計入 */
+export function prefillResultToast(data) {
+  if (data && data.skipped === 'ALREADY_EXISTS') return { text: '這個科目本月已經有金額了（可能是另一個畫面或同事剛輸入），已重新整理，沒有重複計入', kind: 'warn' };
+  return { text: '已計入本月', kind: 'ok' };
+}
+
+/** 這個科目已有薪資自動帶入（後端 payroll_fed）時，新增表單上方的提醒；沒有回空字串 */
+export function payrollFedHint(accId, payrollFed) {
+  return (payrollFed || []).indexOf(accId) === -1 ? '' : '這個科目已自動帶入薪資。新增後以你輸入的金額為準，自動帶入的數字會作廢、不會相加；要調整請直接輸入調整後的總額。';
+}
+
+/** 「新增一筆」成功的提示：後端有作廢薪資帶入那筆（superseded）時說清楚 */
+export function addResultToast(data) {
+  return data && Array.isArray(data.superseded) && data.superseded.length ? '已新增；這個科目原本自動帶入的薪資數字已改以你輸入的為準' : '已新增';
+}
+
 /** 新增表單驗證；回 {ok, error?, amount, split_months} */
 export function validateAdd(amountStr, splitStr) {
   const amount = parseFloat(amountStr);
