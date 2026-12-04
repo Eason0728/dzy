@@ -138,7 +138,7 @@ t('附件 id：pnlfile 整串、drive 網址取 ID、其他 null', () => {
 console.log('\n' + n + ' passed');
 t('沿用：送出時帶 reuse:true；後端說已有就提示別重複、不說「已計入」', () => {
   assert.deepEqual(prefillEntry('S30', '2026-12', 'A065', { month: '2026-11', amount: 800, split_months: 1 }),
-    { store_id: 'S30', month: '2026-12', acc_id: 'A065', amount: 800, split_months: 1, note: '沿用 2026-11', attach_url: '', reuse: true, reuse_month: '2026-11' });
+    { store_id: 'S30', month: '2026-12', acc_id: 'A065', amount: 800, split_months: 1, note: '沿用 2026-11', attach_url: '', reuse: true, reuse_month: '2026-11', reuse_total: 800, reuse_split: 1 });
   assert.deepEqual(prefillResultToast({ row_id: 'x' }), { text: '已計入本月', kind: 'ok' });
   const dup = prefillResultToast({ skipped: 'ALREADY_EXISTS', existing: 1 });
   assert.equal(dup.kind, 'warn');

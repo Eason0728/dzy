@@ -135,9 +135,9 @@ export function prefillText(p) {
   return p.month + ' 填過 NT$ ' + fmtInt(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 月）' : '') + '，按「沿用」才會計入本月。';
 }
 
-/** 「沿用」送出的 addEntry 內容：帶 reuse:true 與畫面上顯示的月份；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
+/** 「沿用」送出的 addEntry 內容：帶 reuse:true、畫面上顯示的月份與合計（reuse_total、reuse_split）；後端比對合計，不符就不寫（PREFILL_CHANGED）；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
 export function prefillEntry(store, month, acc, p) {
-  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month };
+  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month, reuse_total: p.amount, reuse_split: p.split_months };
 }
 
 /** 「沿用」的結果提示：{text, kind}；後端回 ALREADY_EXISTS＝別的畫面或同事剛輸入過，沒有重複計入 */
