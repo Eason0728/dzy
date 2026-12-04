@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   CATS, catOf, fmtInt, accountsByBlock, isFilled, isOptionalEmpty, sortOptionalLast, pendingGroups, categoryBlocks,
   sourceLabel, sourceSummary, showConfirmZero, validateAdd, splitHint, feeHint, fitSize, classifyFile, checkBase64,
-  attachFileId, attachKind, ATTACH_MAX_BASE64
+  attachFileId, attachKind, ATTACH_MAX_BASE64, effectiveAccount, prefillText
 } from '../modules/pnl/views/entry-lib.js';
 import { mountEntry } from '../modules/pnl/views/entry.js';
 
@@ -73,6 +73,19 @@ t('確認為 0：只給待補的手動／連接器；連接器當月（含未來
   assert.equal(showConfirmZero(man, false, true, true, '2026-08', '2026-11'), false);
   assert.equal(showConfirmZero(man, true, false, true, '2026-08', '2026-11'), false);
   assert.equal(showConfirmZero(A('A8', '營收', '匯入'), true, true, true, '2026-08', '2026-11'), false);
+});
+t('沿用上次輸入：只在後端有給金額時顯示，寫明月份；沒有就空白', () => {
+  assert.equal(prefillText(undefined), '');
+  assert.equal(prefillText({ month: '2026-10', amount: 1200, split_months: 1 }), '2026-10 填過 NT$ 1,200，按「沿用」才會計入本月。');
+  assert.equal(prefillText({ month: '2026-10', amount: 12000, split_months: 12 }), '2026-10 填過 NT$ 12,000（分 12 月），按「沿用」才會計入本月。');
+});
+t('固定科目：這個單位沒有設定固定金額才可以自己填；有設定的維持唯讀', () => {
+  const fixed = A('A84', '不可控', '固定');
+  assert.equal(effectiveAccount(fixed, ['A84']).mode, '手動');
+  assert.equal(effectiveAccount(fixed, []).mode, '固定');
+  assert.equal(effectiveAccount(fixed, undefined).mode, '固定');
+  assert.equal(effectiveAccount(A('A8', '營收', '匯入'), ['A8']).mode, '匯入');
+  assert.equal(fixed.mode, '固定', '不改到共用的科目表');
 });
 t('新增驗證與分攤提示', () => {
   assert.deepEqual(validateAdd('1000', '2'), { ok: true, amount: 1000, split_months: 2 });

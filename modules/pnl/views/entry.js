@@ -16,14 +16,14 @@ import { currentMonth } from '../bridge.js';
 import { storeSelectHtml, monthSelectHtml, loadingHtml, noticeHtml, errorHtml } from './common.js';
 import {
   ADD_ALLOWED_MODES, catOf, fmtInt, pendingSetOf, liveSetOf, pendingGroups, categoryBlocks,
-  sourceLabel, sourceSummary, showConfirmZero, validateAdd, splitHint, feeHint, attachFileId, attachKind,
+  sourceLabel, sourceSummary, effectiveAccount, prefillText, showConfirmZero, validateAdd, splitHint, feeHint, attachFileId, attachKind,
   base64ToObjectUrl, prepareUpload
 } from './entry-lib.js';
 
 const STYLE = `.pnl-entry-row{border-top:1px solid var(--border,#e5e5e5);padding:8px 0}
 .pnl-entry-row:first-child{border-top:0}.pnl-acc-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
 .pnl-acc-card.is-pending{border-left:4px solid var(--warn,#d97706)}.pnl-photo{max-width:100%;max-height:360px;margin-top:6px}
-.pnl-group-title{margin:12px 0 4px;font-weight:600}.pnl-add-form{margin-top:8px}.pnl-btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}`;
+.pnl-group-title{margin:12px 0 4px;font-weight:600}.pnl-add-form{margin-top:8px}.pnl-btnrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}`;
 
 export function mountEntry(el, ctx, category) {
   const esc = ctx.fmt.esc;
@@ -68,7 +68,8 @@ export function mountEntry(el, ctx, category) {
   }
 
   // ---------- 科目卡片 ----------
-  function accountCardHtml(a, ps, canEdit, monthExists) {
+  function accountCardHtml(acc, ps, canEdit, monthExists) {
+    const a = effectiveAccount(acc, data.manual_fixed);
     const entries = (data.entries || []).filter((e) => e.acc_id === a.acc_id && e.void !== true);
     const pending = ps[a.acc_id] === true;
     const optional = !pending && a.params && a.params.optional === true && entries.length === 0;
@@ -84,6 +85,8 @@ export function mountEntry(el, ctx, category) {
         inner += entries.map((e) => entryRowHtml(e, canEdit)).join('');
       }
       const canAdd = canEdit && ADD_ALLOWED_MODES[a.mode];
+      const last = canAdd && !entries.length ? prefillText((data.prefill || {})[a.acc_id]) : '';
+      if (last) inner += `<div class="pnl-btnrow" data-role="pnl-prefill"><span>${esc(last)}</span><button type="button" class="btn btn-primary" data-act="use-prefill" data-acc="${esc(a.acc_id)}">沿用</button></div>`;
       if (a.mode === '匯入' && canEdit) inner += '<p class="text-muted">此科目由「匯入」功能寫入整月彙總，本頁僅能查看與作廢單筆，新增請至匯入頁</p>';
       else if (canAdd) inner += `<div class="pnl-btnrow"><button type="button" class="btn" data-act="add-toggle" data-acc="${esc(a.acc_id)}">＋ 新增一筆</button>${
         showConfirmZero(a, pending, canEdit, monthExists, sel.month, currentMonth())
@@ -96,9 +99,10 @@ export function mountEntry(el, ctx, category) {
 
   function addFormHtml(a) {
     const hint = feeHint(a);
+    const p = (data.prefill || {})[a.acc_id] || { amount: '', split_months: 1 };   // 有上次金額就先帶入，改完再送出
     return `<form class="stack pnl-add-form" data-role="pnl-add-form" data-acc="${esc(a.acc_id)}" novalidate>
-      <div class="field"><label class="field-label">金額</label><input class="input" type="number" min="0" step="any" data-role="pnl-amount">${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}</div>
-      <div class="field"><label class="field-label">分攤月數</label><input class="input" type="number" min="1" step="1" value="1" data-role="pnl-split"><div class="field-hint" data-role="pnl-split-hint"></div></div>
+      <div class="field"><label class="field-label">金額</label><input class="input" type="number" min="0" step="any" value="${esc(p.amount)}" data-role="pnl-amount">${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}</div>
+      <div class="field"><label class="field-label">分攤月數</label><input class="input" type="number" min="1" step="1" value="${esc(p.split_months)}" data-role="pnl-split"><div class="field-hint" data-role="pnl-split-hint"></div></div>
       <div class="field"><label class="field-label">備註</label><input class="input" type="text" data-role="pnl-note"></div>
       <div class="field"><label class="field-label">附件（選填，圖片或 PDF）</label><input class="input" type="file" accept="image/*,application/pdf" data-role="pnl-file"></div>
       <div class="field-hint" data-role="pnl-photo-status"></div><div class="text-muted" data-role="pnl-add-error"></div>
@@ -141,6 +145,8 @@ export function mountEntry(el, ctx, category) {
         html += x.accs.map((a) => accountCardHtml(a, ps, canEdit, monthExists)).join('');
       });
     } else {
+      const link = category === 'labor' && data.payroll_link;
+      if (link && link.message) html += `<div class="card" role="status" data-role="pnl-payroll-link" data-state="${esc(link.state)}">${esc(link.message)}</div>`;
       const blocks = categoryBlocks(accounts, pend, data.entries, category);
       blocks.forEach((x) => {
         html += `<div class="pnl-group-title" data-role="pnl-block" data-block="${esc(x.block)}">${esc(x.block)}</div>`;
@@ -207,6 +213,18 @@ export function mountEntry(el, ctx, category) {
     if (!alive) return;
     if (!r.ok) { btn.disabled = false; ctx.ui.toast(errText(r), 'danger'); return; }
     ctx.ui.toast('已確認為 0：' + a.name, 'ok');
+    await load({ keep: true });
+  }
+
+  async function usePrefill(btn) {
+    const id = btn.getAttribute('data-acc');
+    const p = (data.prefill || {})[id];
+    if (!writer || btn.disabled || !p) return;
+    btn.disabled = true;
+    const r = await act(() => call(ctx, 'addEntry', { entry: { store_id: sel.store, month: sel.month, acc_id: id, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '' } }));
+    if (!alive) return;
+    if (!r.ok) { btn.disabled = false; ctx.ui.toast(errText(r), 'danger'); return; }
+    ctx.ui.toast('已計入本月', 'ok');
     await load({ keep: true });
   }
 
@@ -321,6 +339,7 @@ export function mountEntry(el, ctx, category) {
     else if (!writer) return;
     else if (a === 'void') doVoid(t);
     else if (a === 'confirm-zero') doConfirmZero(t);
+    else if (a === 'use-prefill') usePrefill(t);
     else if (a === 'add-toggle') toggleAddForm(t);
     else if (a === 'add-cancel') { const f = t.closest('form'); if (f && f.dataset.busy !== '1') f.parentNode.innerHTML = ''; }
     else if (admin && a === 'finalize') doFinalize();

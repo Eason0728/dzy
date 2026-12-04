@@ -124,6 +124,17 @@ export function showConfirmZero(account, isPending, canEdit, monthExists, month,
   return !(account.mode === '連接器' && month >= thisMonth);
 }
 
+/** 固定科目：這個單位沒有設定固定金額（後端 manual_fixed）就當手動科目，可以自己填 */
+export function effectiveAccount(account, manualFixed) {
+  return account.mode === '固定' && (manualFixed || []).indexOf(account.acc_id) !== -1 ? Object.assign({}, account, { mode: '手動' }) : account;
+}
+
+/** 沿用上次輸入的一行字（後端 prefill：同單位、同科目最近一次輸入）；沒有回空字串 */
+export function prefillText(p) {
+  if (!p || typeof p.amount !== 'number') return '';
+  return p.month + ' 填過 NT$ ' + fmtInt(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 月）' : '') + '，按「沿用」才會計入本月。';
+}
+
 /** 新增表單驗證；回 {ok, error?, amount, split_months} */
 export function validateAdd(amountStr, splitStr) {
   const amount = parseFloat(amountStr);
