@@ -225,5 +225,61 @@ ok(/myPrefsSave: 1/.test(code), '8b: myPrefsSave 在 MUTATING_ACTIONS');
   ok((meIdx.match(/keep: true/g) || []).length === 3, '9n: 帳號狀態三種提醒都標 keep:true');
 }
 
+// 10. 字體大小 font_size（2026-12-04）：同一個 user_prefs 多一欄；alerts_off 與 font_size 各自獨立
+{
+  const w2 = world();
+  const t1 = w2.login('ACCA');
+  const t2 = w2.login('ACCB');
+  let r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(r.ok && r.data.font_size === null, '10a: 沒設過 → font_size null（前端當標準）', r);
+  r = post(w2.sb, 'myPrefsSave', { font_size: 3 }, t1);
+  ok(r.ok && r.data.font_size === 3 && eq(r.data.alerts_off, []), '10b: 只存字體 → 存成功、提醒清單仍是空', r);
+  ok(!!w2.sheets.user_prefs && w2.sheets.user_prefs._rows().length === 2, '10c: 第一次存檔自動建 user_prefs（表頭＋1 列）');
+  r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(r.ok && r.data.font_size === 3, '10d: 讀回特大', r);
+  // 提醒開關與字體互不覆蓋
+  r = post(w2.sb, 'myPrefsSave', { alerts_off: ['eval', 'dorm'] }, t1);
+  ok(r.ok && eq(r.data.alerts_off, ['eval', 'dorm']) && r.data.font_size === 3, '10e: 只存提醒 → 字體原樣保留', r);
+  r = post(w2.sb, 'myPrefsSave', { font_size: 2 }, t1);
+  ok(r.ok && r.data.font_size === 2 && eq(r.data.alerts_off, ['eval', 'dorm']), '10f: 只存字體 → 提醒原樣保留', r);
+  r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(eq(r.data.alerts_off, ['eval', 'dorm']) && r.data.font_size === 2, '10g: 讀回兩個都在', r);
+  r = post(w2.sb, 'myPrefsSave', { font_size: '1', alerts_off: [] }, t1);
+  ok(r.ok && r.data.font_size === 1 && eq(r.data.alerts_off, []), '10h: 兩個一起存、字串 "1" 也收', r);
+  ok(w2.sheets.user_prefs._rows().length === 2, '10i: 一人一列（覆寫不新增）');
+  // 每人分開、夾帶 uid 無效
+  r = post(w2.sb, 'myPrefsGet', {}, t2);
+  ok(r.ok && r.data.font_size === null, '10j: 乙讀不到甲的字體', r);
+  r = post(w2.sb, 'myPrefsSave', { font_size: 2, uid: 'u1', id: 'u1' }, t2);
+  ok(r.ok, '10k: 乙存自己的');
+  r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(r.data.font_size === 1, '10l: payload 夾帶 uid 不會改到甲', r);
+  // 非法值全部擋下、不寫
+  const before = J(w2.sheets.user_prefs._rows());
+  for (const [lb, bad] of [['0', 0], ['4', 4], ['小數 1.15', 1.15], ['文字', 'big'], ['"2.5"', '2.5'], ['空字串', ''], ['null', null], ['布林 true', true], ['陣列', [2]], ['物件', { a: 1 }]]) {
+    r = post(w2.sb, 'myPrefsSave', { font_size: bad }, t1);
+    ok(!r.ok && /格式/.test(r.error), '10m: 字體非法值擋下（' + lb + '）', r);
+  }
+  ok(J(w2.sheets.user_prefs._rows()) === before, '10n: 非法值沒有寫入');
+  // 兩個都沒帶＝格式錯（跟改動前一樣）
+  r = post(w2.sb, 'myPrefsSave', {}, t1);
+  ok(!r.ok && /格式/.test(r.error), '10o: 兩個都沒帶 → 格式錯', r);
+  // 帶了 font_size 但 alerts_off 壞掉：整筆擋下，字體也不寫
+  r = post(w2.sb, 'myPrefsSave', { font_size: 3, alerts_off: 'x' }, t1);
+  ok(!r.ok && post(w2.sb, 'myPrefsGet', {}, t1).data.font_size === 1, '10p: alerts_off 壞掉＝整筆擋、字體不變', r);
+  // 沒登入、壞 token
+  ok(!post(w2.sb, 'myPrefsSave', { font_size: 2 }, '').ok && !post(w2.sb, 'myPrefsSave', { font_size: 2 }, 'bad.token').ok, '10q: 沒登入／壞 token 不能存字體');
+  // 儲存格壞掉（JSON 壞、font_size 被手改成怪值）→ 讀不出來當 null，不讓首頁壞
+  w2.sheets.user_prefs._data[1][1] = JSON.stringify({ alerts_off: ['eval'], font_size: 7 });
+  r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(r.ok && r.data.font_size === null && eq(r.data.alerts_off, ['eval']), '10r: 儲存格裡的字體被改成怪值 → 當 null、提醒照讀', r);
+  w2.sheets.user_prefs._data[1][1] = '{壞掉';
+  r = post(w2.sb, 'myPrefsGet', {}, t1);
+  ok(r.ok && r.data.font_size === null && eq(r.data.alerts_off, []), '10s: 壞 JSON → 字體 null、提醒空陣列', r);
+  // 沒有新增 action：Code.gs 分派表、MUTATING、dryrun 白名單、minikit 讀取清單都沒多東西
+  const code2 = fs.readFileSync(path.join(DIR, 'Code.gs'), 'utf8');
+  ok(!/fontSizeSave|myFontSave|fontSizeGet/.test(code2 + fs.readFileSync(path.join(ROOT, 'platform', 'dryrun.js'), 'utf8')), '10t: 沒有新增 action（字體走既有的 myPrefsGet／myPrefsSave）');
+}
+
 console.log(`\n結果：${passed} 通過、${failed} 失敗`);
 if (failed) process.exit(1);
