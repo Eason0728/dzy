@@ -284,7 +284,8 @@ textarea.input:disabled {
   min-width: 480px;
   border-collapse: collapse;
   background: var(--card);
-  font-size: var(--fs-sm);
+  /* 框內左右滑的密集表格：最多只放到「大」（--fz-tbl；開工確認第 6 題 B）。標準段仍是 13px */
+  font-size: calc(13px * var(--fz-tbl));
 }
 
 .table th,
@@ -431,7 +432,7 @@ textarea.input:disabled {
   width: 100%;
   text-align: left;
   color: var(--side-txt);
-  font-size: 15px;
+  font-size: calc(15px * var(--fz));
   font-weight: var(--fw-bold);
   padding: 9px 14px;
   border: none;
@@ -445,7 +446,7 @@ textarea.input:disabled {
 }
 .nav-dept-head .arrow {
   width: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--fz));
   color: var(--side-label);
 }
 .nav-dept-head .lb {
@@ -465,7 +466,7 @@ textarea.input:disabled {
   display: flex;
 }
 .nav-dept-items .nav-item {
-  font-size: 15px;
+  font-size: calc(15px * var(--fz));
   padding: 9px 12px;
 }
 .nav-dept-empty {
@@ -481,7 +482,7 @@ textarea.input:disabled {
   width: 100%;
   text-align: left;
   color: var(--side-txt);
-  font-size: 16.5px;
+  font-size: calc(16.5px * var(--fz));
   font-weight: var(--fw-bold);
   padding: 11px 14px;
   border: none;
@@ -506,7 +507,7 @@ textarea.input:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: calc(18px * var(--fz));
   line-height: 1;
 }
 .nav-item .ic img {
@@ -522,7 +523,7 @@ textarea.input:disabled {
   flex: none;
   min-width: 20px;
   height: 20px;
-  line-height: 20px;
+  line-height: calc(20px * var(--fz));
   padding: 0 6px;
   border-radius: var(--radius-pill);
   background: var(--brand);
@@ -550,7 +551,7 @@ textarea.input:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
+  font-size: calc(15px * var(--fz));
   flex: none;
 }
 .side-user .su-main {
@@ -565,7 +566,7 @@ textarea.input:disabled {
   overflow-wrap: anywhere;
 }
 .side-user .rl {
-  font-size: 11px;
+  font-size: calc(11px * var(--fz));
   color: var(--side-role);
 }
 .su-act {
@@ -574,7 +575,7 @@ textarea.input:disabled {
   gap: 8px;
 }
 .su-act button {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--fz));
   font-weight: var(--fw-bold);
   color: var(--ink-inverse);
   background: var(--sidebar-2);
@@ -592,7 +593,7 @@ textarea.input:disabled {
   padding: 24px 30px 4px;
 }
 .topbar .page-title {
-  font-size: 23px;
+  font-size: calc(23px * var(--fz));
   font-weight: 900;
   letter-spacing: -.01em;
   margin: 0;
@@ -708,7 +709,7 @@ textarea.input:disabled {
 }
 .todo-row .go {
   color: var(--muted);
-  font-size: 20px;
+  font-size: calc(20px * var(--fz));
   line-height: 1;
   flex: none;
 }
@@ -1381,7 +1382,7 @@ textarea.input:disabled {
 @media (max-width: 860px) {
   input, select, textarea,
   .input, select.input, textarea.input {
-    font-size: 16px;
+    font-size: calc(16px * var(--fz));
   }
 }
 
@@ -1435,7 +1436,7 @@ textarea.input:disabled {
   .m-bar .m-title {
     flex: 1;
     min-width: 0;
-    font-size: 17px;
+    font-size: calc(17px * var(--fz));
     font-weight: var(--fw-bold);
     white-space: nowrap;
     overflow: hidden;
@@ -1445,7 +1446,7 @@ textarea.input:disabled {
     width: 30px;
     height: 30px;
     border-radius: 8px;
-    font-size: 9px;
+    font-size: calc(9px * var(--fz));
     letter-spacing: -.04em;
     white-space: nowrap;
     flex: none;
@@ -1461,7 +1462,7 @@ textarea.input:disabled {
     background: none;
     border: 0;
     color: inherit;
-    font-size: 30px;
+    font-size: calc(30px * var(--fz));
     line-height: 1;
     padding: 0 6px 4px 0;
     min-width: 34px;
@@ -1477,7 +1478,7 @@ textarea.input:disabled {
     border: 1.5px solid var(--side-txt);
     background: none;
     color: var(--ink-inverse);
-    font-size: 15px;
+    font-size: calc(15px * var(--fz));
     font-weight: var(--fw-bold);
     cursor: pointer;
   }
@@ -1501,7 +1502,7 @@ textarea.input:disabled {
     padding: 4px 0 2px;
     color: var(--muted);
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--fz));
     cursor: pointer;
     display: flex;
     flex-direction: column;
@@ -1518,8 +1519,8 @@ textarea.input:disabled {
     left: calc(50% + 8px);
     min-width: 18px;
     height: 18px;
-    line-height: 18px;
-    font-size: 11px;
+    line-height: calc(18px * var(--fz));
+    font-size: calc(11px * var(--fz));
     padding: 0 5px;
   }
   .m-tabs .badge[hidden] { display: none; }
@@ -1534,7 +1535,7 @@ textarea.input:disabled {
 }
 
 .m-page { display: flex; flex-direction: column; gap: 6px; }
-.m-h { font-size: 17px; font-weight: 900; margin: 6px 0 2px; }
+.m-h { font-size: calc(17px * var(--fz)); font-weight: 900; margin: 6px 0 2px; }
 .m-h + .m-todo, .m-h + [data-role="m-grid"] { margin-top: 0; }
 .m-grp {
   display: flex;
@@ -1582,7 +1583,7 @@ textarea.input:disabled {
 .m-row .m-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .m-row .m-t { font-weight: var(--fw-bold); overflow-wrap: anywhere; }
 .m-row small { color: var(--muted); font-size: var(--fs-xs); }
-.m-row .go { color: var(--muted); font-size: 20px; line-height: 1; flex: none; }
+.m-row .go { color: var(--muted); font-size: calc(20px * var(--fz)); line-height: 1; flex: none; }
 .m-empty { color: var(--muted); padding: 12px 2px; }
 .m-empty.ok { color: var(--ok); background: var(--ok-light); border-radius: 10px; padding: 12px 14px; }
 .m-note { color: var(--muted); font-size: var(--fs-sm); padding: 6px 2px 0; }
@@ -1634,7 +1635,7 @@ textarea.input:disabled {
   color: var(--ink-inverse);
   display: grid;
   place-items: center;
-  font-size: 19px;
+  font-size: calc(19px * var(--fz));
   font-weight: var(--fw-bold);
   flex: none;
 }
@@ -1643,12 +1644,12 @@ textarea.input:disabled {
 .m-tabs .badge, .m-tile .badge, .m-grp .badge {
   display: inline-block;
   min-width: 18px;
-  line-height: 18px;
+  line-height: calc(18px * var(--fz));
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--danger);
   color: var(--ink-inverse);
-  font-size: 11px;
+  font-size: calc(11px * var(--fz));
   font-weight: var(--fw-bold);
   text-align: center;
 }
@@ -1704,3 +1705,56 @@ textarea.input:disabled {
 }
 .module-badge.stale::after { content: ' 更新中'; font-size: var(--fs-xs); font-weight: normal; }
 .module-badge.stale.off::after { content: ' 未更新'; }
+
+/* ---------------------------------------------------------- */
+/* 字體大小設定（2026-12-04）：電腦左下「字體」小視窗、手機「我」分頁一列、我的資料 → 設定最上面一張卡  */
+/* 三處共用 .fz-seg（標準／大／特大三顆）；字級照「原本 px × --fz」，標準段 --fz:1 時就是下面寫的 px         */
+/* ---------------------------------------------------------- */
+.fz-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.fz-a {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 4px;
+  line-height: 1.1;
+  font: inherit;
+  cursor: pointer;
+}
+.fz-a1 { font-size: calc(14px * var(--fz)); }
+.fz-a2 { font-size: calc(16px * var(--fz)); }
+.fz-a3 { font-size: calc(18px * var(--fz)); }
+.fz-a[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--ink-inverse); font-weight: var(--fw-bold); }
+.fz-a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.fz-card { margin-bottom: var(--gap); }
+.fz-card .fz-seg { max-width: 360px; margin-top: var(--space-2); }
+.fz-st { font-size: var(--fs-sm); color: var(--muted); min-height: 1.4em; margin-top: var(--space-2); }
+.fz-st.err { color: var(--danger); }
+
+/* 電腦左下「字體」鈕＋小視窗（帳號區） */
+.side-user { position: relative; }
+.su-act { flex-wrap: wrap; }
+.fz-pop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  z-index: 5;
+}
+.fz-pop-t { font-size: calc(14px * var(--fz)); font-weight: var(--fw-bold); }
+.fz-pop small { color: var(--muted); font-size: calc(12px * var(--fz)); }
+.su-act .fz-open { border: 1px solid var(--brand); color: var(--brand); font-weight: var(--fw-bold); }
+
+/* 手機「我」分頁：帳號區最上面一列 */
+.m-fs { padding: 12px 14px; display: grid; gap: 8px; background: var(--brand-light); }
+.m-fs-t { display: flex; justify-content: space-between; align-items: baseline; font-weight: var(--fw-bold); }
+.m-fs-t small { font-weight: 400; color: var(--muted); font-size: var(--fs-xs); }

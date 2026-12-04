@@ -15,24 +15,24 @@ import { getToken } from '../../platform/auth.js';
 
 export const STYLE = `
 .ip-wrap{display:flex;flex-direction:column;gap:14px;max-width:900px}
-.ip-note{color:var(--muted);font-size:14px;line-height:1.6}
+.ip-note{color:var(--muted);font-size:calc(14px*var(--fz));line-height:1.6}
 .ip-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .ip-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ip-tabs{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0}
-.ip-tab{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:15px;cursor:pointer}
+.ip-tab{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:calc(15px*var(--fz));cursor:pointer}
 .ip-tab.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
-.ip-tab .n{font-size:12px;margin-left:4px;color:var(--danger)}
+.ip-tab .n{font-size:calc(12px*var(--fz));margin-left:4px;color:var(--danger)}
 .ip-tab.on .n{color:inherit}
 .ip-score{display:flex;gap:10px;flex-wrap:wrap}
 .ip-score>div{flex:1;min-width:120px;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);padding:10px 12px}
-.ip-score b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.ip-score b{display:block;font-size:calc(24px*var(--fz));font-variant-numeric:tabular-nums}
 .ip-score small{color:var(--muted)}
 .ip-cat{font-weight:700;margin:6px 0 2px}
 .ip-item{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .ip-item.bad{border-color:var(--danger)}
 .ip-text{white-space:pre-wrap;line-height:1.55}
 .ip-pts{display:flex;gap:6px;flex-wrap:wrap}
-.ip-pt{min-width:42px;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:17px;cursor:pointer;font-variant-numeric:tabular-nums}
+.ip-pt{min-width:42px;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:calc(17px*var(--fz));cursor:pointer;font-variant-numeric:tabular-nums}
 .ip-pt.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .ip-pt.on.low{background:var(--danger);border-color:var(--danger)}
 .ip-ev{display:flex;flex-direction:column;gap:6px}
@@ -40,8 +40,8 @@ export const STYLE = `
 .ip-photos{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .ip-thumb{position:relative;width:72px;height:72px;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--bg)}
 .ip-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.ip-thumb .x{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;line-height:22px;padding:0}
-.ip-thumb.busy{display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted)}
+.ip-thumb .x{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;line-height:calc(22px*var(--fz));padding:0}
+.ip-thumb.busy{display:flex;align-items:center;justify-content:center;font-size:calc(12px*var(--fz));color:var(--muted)}
 .ip-bigphotos{display:flex;gap:8px;flex-wrap:wrap}
 .ip-bigphotos img{width:160px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .ip-table td.num,.ip-table th.num{text-align:right;font-variant-numeric:tabular-nums}
