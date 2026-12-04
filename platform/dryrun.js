@@ -94,6 +94,7 @@ export const WRITE_ACTIONS = {
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   attendance: ['reqDecide'],   // 2026-11-06 手機「待處理」清單直接核准／退回
   pnl: ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
+    'replaceEntry', 'saveUnitItem', 'loadUnitAccounts',
     'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01'],
   transfer: ['buildMonthlyReport', 'adminUpdate']
 };

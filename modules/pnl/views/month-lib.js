@@ -1,0 +1,230 @@
+/**
+ * modules/pnl/views/month-lib.js — 「本月損益」頁的純函式（不碰 DOM，node 可直接測）
+ * buildSheet：getMonth 回應＋科目清單 → 大項、中項、每一列要怎麼顯示、還缺哪些、四個數字。
+ * 金額一律用後端算好的 result，這裡只加總與排版，不重算規則。
+ */
+'use strict';
+
+import { estimatedBlocks } from './dashboard-lib.js';
+
+/** 共用科目的大項（區塊 → 畫面名稱），照這個順序 */
+export const SHARED_GROUPS = [['營收', '營業收入'], ['食材', '食材'], ['包材', '包材'], ['人事', '人事'], ['可控', '可控費用'],
+  ['不可控', '不可控費用'], ['營業稅', '營業稅'], ['營業外收入', '其他收入']];
+const COST_BLOCKS = ['食材', '包材', '人事', '可控', '不可控'];
+
+/** 共用科目裡只拿來計算、不用給人看的三格（營業額合計、總公司包材淨額、LINE Pay 營收） */
+const HIDDEN_SHARED = { A006: true, A024: true, A070: true };
+
+/** 共用科目的顯示名稱（照原名對照；管理者改過名稱就照他改的顯示） */
+const SHORT_NAMES = {
+  '內用外帶其他': '內用、外帶', 'UE 營收': 'Uber Eats', 'Panda 營收': 'foodpanda', 'foodomo 營收': 'foodomo', '你訂 ND 營收': '你訂',
+  '鮮味嘉-火鍋料類+油條': '鮮味嘉', '青品-蔬菜': '青品（蔬菜）', '龍江興-食材': '龍江興', '龍國興-食材': '龍國興', '三易-冰淇淋': '三易（冰淇淋）', '宜浤-蔬菜': '宜浤（蔬菜）',
+  '金采-包材': '金采', '旺旺來-包材': '旺旺來', '現金包材': '現金包材',
+  '薪資-正職': '正職薪資', '薪資-加班/正職': '正職加班', '全勤獎金/正職': '全勤獎金', '夜間津貼/職能津貼/正職': '夜間、職能津貼', '計時薪資/PT': '計時薪資', '領現PT薪資': '領現計時薪資',
+  '保險-勞保': '勞保費', '保險-健保': '健保費', '保險-退休金': '退休金',
+  '支援MDSSL收入': '支援小辛辣的收入', '支援DZY收入': '支援鼎兆元的收入', '支援MZTGF收入': '支援墨竹亭光復店', '支援MZTJS收入': '支援墨竹亭金山店', '支援墨竹亭六張犁收入': '支援墨竹亭六張犁店',
+  '雜費(現金)': '雜費', '職工福利(現金)': '職工福利', '瓦斯(現金)': '瓦斯', '天然氣(扣繳)': '天然氣', '中華電信電話/網路費': '電話、網路費',
+  'foodpanda-抽成(32%)': 'foodpanda 抽成', 'ubereats-抽成(34%)': 'Uber Eats 抽成', 'LinePay手續費': 'LINE Pay 手續費', '保險費(產品/公共/火險)': '保險費'
+};
+
+export function showName(name) {
+  const n = String(name || '');
+  if (Object.prototype.hasOwnProperty.call(SHORT_NAMES, n)) return SHORT_NAMES[n];
+  return n.replace(/^請款-/, '費用請款－');
+}
+
+/** 庫存兩格合成一列：「制服－上個月」「食材-上月庫存」→「制服」「食材庫存」 */
+export function stockName(name) {
+  return String(name || '').replace(/－(上個月|這個月)$/, '').replace(/-(上月|本月)庫存$/, '庫存');
+}
+
+/** 明細來源 → 畫面上的來源名稱 */
+export function sourceName(src) {
+  const s = String(src || '');
+  if (/POS/.test(s)) return 'POS';
+  if (/薪資/.test(s)) return '薪酬計算';
+  if (/現金帳/.test(s)) return '現金帳';
+  if (/調撥/.test(s)) return '調撥系統';
+  if (/進貨系統/.test(s)) return '貨單系統';
+  if (/費用請款/.test(s)) return '費用請款';
+  if (/^匯入:/.test(s)) return '匯入檔案';
+  if (s === '固定') return '每月固定';
+  if (s === '上月結轉') return '上個月帶來';
+  if (s === '手動' || s === '確認為0') return '自己填';
+  return s.replace(/^連接器:/, '');
+}
+
+/** 人填的明細（格子裡可以直接改）；跟後端 isHumanEntrySource_ 一致，另加上個月帶來的庫存 */
+export function isHuman(src) { return src === '手動' || src === '確認為0' || src === '上月結轉' || /^匯入:T\d/.test(String(src || '')); }
+
+/** '2026-11' → '2026 年 11 月' */
+export function monthText(m) { return m.slice(0, 4) + ' 年 ' + Number(m.slice(5, 7)) + ' 月'; }
+
+/** 同一年只寫月份：'10 月'；不同年：'2025 年 12 月' */
+export function monthShortText(m, cur) { return String(m).slice(0, 4) === String(cur).slice(0, 4) ? Number(m.slice(5, 7)) + ' 月' : monthText(m); }
+
+export function nextMonth(m) {
+  const y = Number(m.slice(0, 4)), n = Number(m.slice(5, 7));
+  return n === 12 ? (y + 1) + '-01' : y + '-' + String(n + 1).padStart(2, '0');
+}
+
+/** 格子裡打的字 → {empty}｜{amount}｜{error}（全形、千分位、NT$ 都收） */
+export function parseAmount(text) {
+  const s = String(text || '').normalize('NFKC').replace(/NT\$|[$,\s元]/gi, '');
+  if (!s) return { empty: true };
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { error: '請輸入數字，不能是負數' };
+  return { amount: Number(s) };
+}
+
+/** 輸入格顯示的數字（千分位、最多兩位小數） */
+export function cellText(n) { return typeof n === 'number' && isFinite(n) ? (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) : ''; }
+
+const bySort = (a, b) => (a.sort || 0) - (b.sort || 0);
+const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+
+/**
+ * 還缺的科目：後端算的待補，去掉「這個單位從來沒用過」和「本月系統還會自動帶入」的。
+ * 首頁提醒、畫面上的「還缺 N 項」都用這一個。
+ */
+export function missingIds(data, accounts, month, thisMonth) {
+  const res = (data && data.result) || {};
+  const prev = (data.prev && data.prev.accounts) || {};
+  const manualFixed = data.manual_fixed || [];
+  const byId = {};
+  (data.accounts || accounts || []).forEach((a) => { byId[a.acc_id] = a; });
+  return (Array.isArray(res.pending) ? res.pending : []).filter((id) => {
+    const a = byId[id];
+    if (!a) return false;
+    const p = a.params || {};
+    const used = data.own_accounts === true || p.custom === true || !!(data.prefill || {})[id] || !!(data.suggest || {})[id] || !!prev[id];
+    const auto = a.mode === '連接器' || a.mode === '匯入' || (a.mode === '固定' && manualFixed.indexOf(id) === -1);
+    return used && (!auto || month < thisMonth);
+  });
+}
+
+/**
+ * 整頁的內容。shown：這次開頁已經顯示過的列（填完不會突然消失）。
+ * 列的 kind：input 直接填｜multi 兩筆以上或有分攤（點開看）｜auto 系統帶入｜wait 系統還沒帶入｜calc 算出來的｜stock 庫存（上個月、這個月）
+ */
+export function buildSheet({ data, accounts, month, thisMonth, shown }) {
+  const own = data.own_accounts === true;
+  const list = (data.accounts || accounts || []).filter((a) => a && a.active === true && (own || !HIDDEN_SHARED[a.acc_id])).sort(bySort);
+  const res = data.result || {}, vals = res.accounts || {}, blocks = res.blocks || {};
+  const prev = (data.prev && data.prev.accounts) || {}, prefill = data.prefill || {}, suggest = data.suggest || {};
+  const manualFixed = data.manual_fixed || [];
+  const est = Object.assign({}, res.estimates || {}, res.cost_estimate_basis || {});
+  const estBlocks = estimatedBlocks(res, list);
+  const miss = {};
+  missingIds(data, accounts, month, thisMonth).forEach((id) => { miss[id] = true; });
+  const live = {};
+  (data.entries || []).forEach((e) => { if (e.void !== true) (live[e.acc_id] = live[e.acc_id] || []).push(e); });
+  const byId = {};
+  list.forEach((a) => { byId[a.acc_id] = a; });
+  // 以前的月份有沒有填過東西；完全沒有＝第一次用，手動科目全部列出來
+  const history = own || Object.keys(prefill).length > 0 || Object.keys(prev).some((k) => prev[k]);
+
+  const groups = [], groupOf = {};
+  function group(key, title, block) {
+    if (!groupOf[key]) { groupOf[key] = { key, title, block, stock: false, sections: [], sum: 0, accs: [] }; groups.push(groupOf[key]); }
+    return groupOf[key];
+  }
+  if (!own) SHARED_GROUPS.forEach((g) => group(g[0], g[1], g[0]));
+  function section(g, key, name, custom) {
+    let s = g.sections.filter((x) => x.key === key)[0];
+    if (!s) { s = { key, name: name || key, custom: custom === true, rows: [], hidden: [], sum: 0 }; g.sections.push(s); }
+    return s;
+  }
+  const place = (a) => (own || (a.params || {}).custom ? a.params.group : a.block);
+  const lastOf = {};   // 這個月那一格 → 上個月那一格
+  list.forEach((a) => { const t = byId[(a.params || {}).carry_from]; if (t && (t.params || {}).sign === -1) lastOf[t.acc_id] = a; });
+  const isLast = {};
+  Object.keys(lastOf).forEach((k) => { isLast[lastOf[k].acc_id] = true; });
+
+  list.forEach((a) => {
+    const p = a.params || {}, last = lastOf[a.acc_id] || null;
+    const g = group(place(a), place(a), a.block);
+    g.accs.push(a.acc_id);
+    const subKey = p.sub || (!own && !p.custom && (last || isLast[a.acc_id]) ? '庫存' : '');
+    const s = section(g, subKey);
+    if (a.in_pnl) s.sum += num(vals[a.acc_id]);
+    if (isLast[a.acc_id]) return;
+    if (last && own && !subKey) g.stock = true;
+
+    const entries = live[a.acc_id] || [], lastEntries = last ? live[last.acc_id] || [] : [];
+    const manual = a.mode === '手動' || (a.mode === '固定' && manualFixed.indexOf(a.acc_id) !== -1);
+    const one = entries.length === 1 && isHuman(entries[0].source) && !(Number(entries[0].split_months) > 1) ? entries[0] : null;
+    const value = num(vals[a.acc_id]);
+    const row = {
+      id: a.acc_id, ids: last ? [last.acc_id, a.acc_id] : [a.acc_id], name: last ? stockName(a.name) : showName(a.name), note: p.note || '', custom: p.custom === true, sub: subKey, group: g.key,
+      count: entries.length, value, entry: one, amount: one ? Number(one.amount) : null, miss: miss[a.acc_id] === true, estimated: !!est[a.acc_id] && !entries.length,
+      source: '', last: null
+    };
+    if (last) {
+      const l1 = lastEntries.length === 1 && isHuman(lastEntries[0].source) && !(Number(lastEntries[0].split_months) > 1) ? lastEntries[0] : null;
+      row.last = { id: last.acc_id, entry: l1, count: lastEntries.length, amount: lastEntries.length ? lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null };
+      row.miss = row.miss || miss[last.acc_id] === true;
+      row.kind = entries.length > 1 || (entries.length === 1 && !one) ? 'multi' : 'stock';
+    } else if (a.mode === '公式' || (a.mode === '固定' && !manual)) {
+      row.kind = 'calc';
+      row.source = a.mode === '固定' ? '每月固定' : (p.note || '照營收算');
+      if (p.note) row.note = '';
+    } else if (one) row.kind = 'input';
+    else if (entries.length && entries.every((e) => !isHuman(e.source))) {
+      row.kind = 'auto';
+      row.source = entries.map((e) => sourceName(e.source)).filter((x, i, arr) => arr.indexOf(x) === i).join('、');
+    } else if (entries.length) row.kind = 'multi';
+    else if (manual) row.kind = 'input';
+    else {
+      row.kind = 'wait';
+      row.source = a.block === '人事' ? '薪酬計算' : '';
+    }
+    if (row.kind === 'input' && !entries.length) {
+      row.suggest = suggest[a.acc_id] || null;
+      row.prefill = row.suggest ? null : prefill[a.acc_id] || null;
+    }
+
+    const addable = manual || a.mode === '連接器';
+    const usedBefore = !!(prefill[a.acc_id] || suggest[a.acc_id] || prev[a.acc_id] || (last && prev[last.acc_id]));
+    const optional = p.optional === true;
+    const visible = entries.length > 0 || lastEntries.length > 0 || value !== 0 || row.miss || usedBefore && manual || row.custom || (shown && shown.has(a.acc_id)) ||
+      (own ? !(optional && !manual) : manual && !optional && !history);
+    if (visible) s.rows.push(row);
+    else if (addable) s.hidden.push({ id: a.acc_id, name: row.name });
+  });
+
+  (data.subs || []).forEach((x) => { if (groupOf[x.group]) { const s = section(groupOf[x.group], x.sub, x.name, true); s.name = x.name; s.custom = true; } });
+
+  const rev = num(blocks['營收']);
+  let stockUsed = 0;
+  groups.forEach((g) => {
+    // 有中項的大項：沒分組的項目排最後（例：人事的「減：支援收入」）
+    if (g.sections.length && g.sections[0].key) g.sections = g.sections.filter((s) => s.key).concat(g.sections.filter((s) => !s.key));
+    g.sum = own ? g.sections.reduce((t, s) => t + s.sum, 0) : num(blocks[g.block]);
+    g.estimated = !own && estBlocks[g.block] === true;
+    g.pct = !own && rev > 0 && COST_BLOCKS.indexOf(g.block) !== -1 ? Math.round(g.sum / rev * 100) : null;
+    if (!g.sections.some((s) => !s.key)) g.sections.push({ key: '', name: '', custom: false, rows: [], hidden: [], sum: 0 });
+    if (own && g.stock) stockUsed += g.sum;
+  });
+
+  const net = num(res.net_profit);
+  const missing = [];
+  groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { if (r.miss) missing.push({ id: r.id, name: r.name }); })));
+  const out = { own, groups, missing, estimated: Object.keys(estBlocks).length > 0, income: rev };
+  if (own) {
+    const plain = net + stockUsed;
+    out.expense = rev - plain; out.net = plain; out.real = groups.some((g) => g.stock) ? net : null;
+    out.lines = [['收入', rev], ['支出', -out.expense], ['淨利', plain, true]];
+    if (out.real !== null) out.lines.push(['這個月用掉的庫存', -stockUsed], ['實際耗用淨利', net, true]);
+  } else {
+    out.expense = COST_BLOCKS.reduce((t, b) => t + num(blocks[b]), 0); out.net = net; out.real = null;
+    out.lines = [['收入', rev], ['支出', -out.expense], ['營業稅', -num(blocks['營業稅'])], ['其他收入', num(blocks['營業外收入'])], ['淨利', net, true]];
+  }
+  return out;
+}
+
+/** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */
+export function finalizeLists(data, accounts) {
+  const ask = missingIds(data, accounts, '', '9');   // 定稿當下系統還沒帶入的也要問
+  const pending = (data.result && data.result.pending) || [];
+  return { ask, rest: pending.filter((id) => ask.indexOf(id) === -1) };
+}

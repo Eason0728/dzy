@@ -7,7 +7,7 @@
 
 import { toPageResult } from '../bridge.js';
 
-const WRITE_ACTIONS = ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings',
+const WRITE_ACTIONS = ['addEntry', 'replaceEntry', 'saveUnitItem', 'loadUnitAccounts', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings',
   'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01'];
 
 export function newClientId() {
