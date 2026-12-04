@@ -16,7 +16,9 @@ t('輸入：千分位、全形、NT$ 都收；負數與文字擋；空白＝清�
   assert.deepEqual(parseAmount('ＮＴ＄１２０元'), { amount: 120 });
   assert.deepEqual(parseAmount('0'), { amount: 0 });
   assert.deepEqual(parseAmount('  '), { empty: true });
-  ['-5', 'abc', '1.234', '1e5'].forEach((x) => assert.ok(parseAmount(x).error, x));
+  // 小數照原樣存（跟引擎、舊輸入表單一樣不進位），畫面才取兩位；改到一半的千分位（1,0000）也收
+  [['20395.0666', 20395.0666], ['20,395.0666', 20395.0666], ['1.234', 1.234], ['.5', 0.5], ['100.', 100], ['1,0000', 10000]].forEach(([x, v]) => assert.deepEqual(parseAmount(x), { amount: v }, x));
+  [['-5', '負數'], ['(500)', '負數'], ['abc', '「a」'], ['1e5', '「e」'], ['120塊', '「塊」'], ['1.2.3', '小數點只能有一個'], ['1.234,5', '小數點後面'], ['.', '請輸入數字']].forEach(([x, m]) => assert.ok(parseAmount(x).error.includes(m), x));
 });
 t('名稱與來源用看得懂的字', () => {
   assert.equal(showName('請款-雜支'), '費用請款－雜支');

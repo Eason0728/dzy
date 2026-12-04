@@ -47,6 +47,7 @@ if (process.env.PNL_E2E_HQ === '1') {
   await r.runGas('__testAddStore', 'S30');
   const rows = { base_ft: 36000, bonus_sales: 12000, bonus_proj: 2000, co_labor: 3100, co_health: 1700, co_pension: 2200 };
   const pay = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const j = JSON.parse(b);
+    if (process.env.PNL_E2E_PAY_DOWN && fs.existsSync(process.env.PNL_E2E_PAY_DOWN)) { res.statusCode = 500; res.end('x'); return; }   // 這個檔案在＝假薪資端壞掉
     res.end(JSON.stringify({ ok: true, ym: j.ym, store: j.store, rows, support: {}, as_of: '11/30', days_elapsed: 30 })); }); });
   await new Promise((x) => pay.listen(0, '127.0.0.1', x));
   pay.unref();

@@ -68,12 +68,17 @@ export function nextMonth(m) {
   return n === 12 ? (y + 1) + '-01' : y + '-' + String(n + 1).padStart(2, '0');
 }
 
-/** 格子裡打的字 → {empty}｜{amount}｜{error}（全形、千分位、NT$ 都收） */
+/** 格子裡打的字 → {empty}｜{amount}｜{error}（全形、千分位、NT$ 都收；小數照原樣存，畫面才取兩位） */
 export function parseAmount(text) {
-  const s = String(text || '').normalize('NFKC').replace(/NT\$|[$,\s元]/gi, '');
+  const s = String(text || '').normalize('NFKC').replace(/NT\$|[$\s元]/gi, '');
   if (!s) return { empty: true };
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { error: '請輸入數字，不能是負數' };
-  return { amount: Number(s) };
+  if (/^[-−–(]/.test(s)) return { error: '不能填負數' };
+  const odd = s.match(/[^\d.,]/);
+  if (odd) return { error: '只能填數字，請拿掉「' + odd[0] + '」' };
+  if (s.split('.').length > 2) return { error: '小數點只能有一個' };
+  if (/\..*,/.test(s)) return { error: '小數點後面不能有逗號' };
+  const n = s.replace(/,/g, '');
+  return /\d/.test(n) ? { amount: Number(n) } : { error: '請輸入數字' };
 }
 
 /** 輸入格顯示的數字（千分位、最多兩位小數） */
@@ -120,6 +125,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   (data.entries || []).forEach((e) => { if (e.void !== true) (live[e.acc_id] = live[e.acc_id] || []).push(e); });
   const byId = {};
   list.forEach((a) => { byId[a.acc_id] = a; });
+  const paid = (data.entries || []).some((e) => e.void !== true && sourceName(e.source) === '薪酬計算');
   // 以前的月份有沒有填過東西；完全沒有＝第一次用，手動科目全部列出來
   const history = own || Object.keys(prefill).length > 0 || Object.keys(prev).some((k) => prev[k]);
 
@@ -174,6 +180,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       row.source = entries.map((e) => sourceName(e.source)).filter((x, i, arr) => arr.indexOf(x) === i).join('、');
     } else if (entries.length) row.kind = 'multi';
     else if (manual) row.kind = 'input';
+    else if (own && paid && a.block === '人事') { row.kind = 'auto'; row.source = '薪酬計算'; }   // 薪資已帶入、這一項沒有金額＝0
     else {
       row.kind = 'wait';
       row.source = a.block === '人事' ? '薪酬計算' : '';
@@ -187,7 +194,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     const usedBefore = !!(prefill[a.acc_id] || suggest[a.acc_id] || prev[a.acc_id] || (last && prev[last.acc_id]));
     const optional = p.optional === true;
     const visible = entries.length > 0 || lastEntries.length > 0 || value !== 0 || row.miss || usedBefore && manual || row.custom || (shown && shown.has(a.acc_id)) ||
-      (own ? !(optional && !manual) : manual && !optional && !history);
+      (own ? p.hide_empty !== true : manual && !optional && !history);
     if (visible) s.rows.push(row);
     else if (addable) s.hidden.push({ id: a.acc_id, name: row.name });
   });

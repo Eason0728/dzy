@@ -29,6 +29,7 @@ PORT = pick_port(8832)
 BPORT = pick_port(18922)
 KEY = 'test-dzy-key-0123456789abcdef'
 K = '[data-keep="pnl"] '
+DOWN = os.path.join(tempfile.mkdtemp(), 'pay-down')   # 建這個檔＝假薪資端壞掉
 SHOTS = os.environ.get('PNL_SHOTS', '')
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 
@@ -40,7 +41,7 @@ def backend(action, payload, level='admin'):
 
 
 def main():
-    env = dict(os.environ, PNL_E2E_HQ='1')
+    env = dict(os.environ, PNL_E2E_HQ='1', PNL_E2E_PAY_DOWN=DOWN)
     proc = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pnl_backend.mjs'), str(BPORT)],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     try:
@@ -89,6 +90,20 @@ def run():
 
     def live(store, acc, m=M):
         return [e for e in month(store, m)['entries'] if e['acc_id'] == acc and not e['void']]
+
+    def wait_for(f, sec=20):
+        for _ in range(sec * 5):
+            if f():
+                return True
+            time.sleep(0.2)
+        return False
+
+    backend('refreshConnectors', {'store_id': 'S30', 'month': M})
+    check(wait_for(lambda: live('S30', 'A031') and live('S30', 'A031', PREV)), '準備：總部先有薪資帶入')
+    st = backend('getSettings', {})['data']
+    r = backend('saveSettings', {'table': 'templates', 'base_version': (st.get('versions') or {}).get('templates'), 'rows': st['templates'] + [
+        {'tpl_id': 'T90', 'name': '科目代號', 'file_type': 'csv', 'header_row': 1, 'date_col': '', 'amount_col': '金額', 'group_col': '代號', 'mapping': {'@ACC_ID': '@ACC_ID'}}]})
+    check(r['ok'], '準備：匯入範本 %s' % r)
 
     errors = []
     try:
@@ -150,15 +165,24 @@ def run():
             pg.wait_for_selector('.dialog:has-text("換成這 39 項")')
             shot(pg, '01-設定-換成總部的項目', False)
             check(not month('S30').get('own_accounts'), '只看還沒換')
+            before = month('S30')['result']
+            open(DOWN, 'w').close()
             pg.click('.dialog .btn-primary')
-            toast(pg, '換好了')
+            pg.wait_for_selector('.dialog:has-text("數字都沒變")', timeout=30000)
+            shot(pg, '30-設定-薪資連不上', False)
+            check(month('S30')['result'] == before and not month('S30').get('own_accounts'), '薪資連不上：沒有換，數字不變')
+            os.remove(DOWN)
+            pg.click('.dialog button:has-text("再試一次")')
+            pg.wait_for_selector('.toast:has-text("換好了")', timeout=30000)
+            check([e['amount'] for e in live('S30', 'A036') + live('S30', 'A223') + live('S30', 'A036', PREV)] == [12000, 2000, 12000], '再試一次：換好，薪資同時補回')
             check(month('S30').get('own_accounts') is True and not month('S01').get('own_accounts'), '只有小辛辣總部換了')
-            backend('refreshConnectors', {'store_id': 'S30', 'month': M})
-            pg.wait_for_timeout(2500)
 
             # ---------- ② 打字即存 ----------
             go(pg, 'S30')
             shot(pg, '02-總部-電腦-剛開始')
+            check('2,000' in pg.locator(row('A223')).inner_text() and pg.locator(row('A097')).count() == 0, '專案津貼看得到；其他薪資沒金額不顯示')
+            vis = pg.locator(K + '[data-role="pm-row"]').count()
+            check(vis == 28, '檔案的項目全部列出（庫存兩格一列）：%d' % vis)
             heads = pg.locator(K + '.pm-gh h3').all_inner_texts()
             check(heads == ['營業收入', '雜項支出', '人事', '庫存'], '大項照檔案：%s' % heads)
             subs = pg.locator(group('人事') + '[data-role="pm-sub"]').all_inner_texts()
@@ -191,15 +215,21 @@ def run():
             type_in(pg, 'A202', '0')
             check([e['amount'] for e in live('S30', 'A202')] == [0] and pg.locator(row('A202') + '.miss').count() == 0, '打 0＝這個月是 0，不算還缺')
             type_in(pg, 'A204', 'abc')
-            check('請輸入數字' in pg.locator(row('A204')).inner_text() and pg.input_value(cell('A204')) == 'abc', '打錯字：有提示、字還在')
+            check('只能填數字，請拿掉「a」' in pg.locator(row('A204')).inner_text() and pg.input_value(cell('A204')) == 'abc', '打錯字：有提示、字還在')
             shot(pg, '03-總部-打錯字', False)
+
+            type_in(pg, 'A205', '20,395.0666')
+            check([e['amount'] for e in live('S30', 'A205')] == [20395.0666] and pg.input_value(cell('A205')) == '20,395.07', '多位小數照原樣存，畫面取兩位')
+            pg.click(cell('A205')); pg.keyboard.press('Tab'); saved(pg)
+            check([e['amount'] for e in live('S30', 'A205')] == [20395.0666], '點進去又離開，不會變成兩位小數')
+            type_in(pg, 'A205', '')
 
             # 存檔失敗 → 留著 → 再試
             pg.fill(cell('A204'), '1000')
             real_proxy = mock.proxy
             mock.proxy = lambda body: (502, {'ok': False, 'error': '主機暫時沒有回應'})
             pg.keyboard.press('Tab')
-            pg.wait_for_selector(row('A204') + ' .msg.bad:not(:has-text("請輸入數字"))', timeout=70000)
+            pg.wait_for_selector(row('A204') + ' .msg.bad:not(:has-text("只能填數字"))', timeout=70000)
             check(pg.input_value(cell('A204')) == '1000', '存失敗：數字留在格子裡：%s' % pg.locator(row('A204') + ' .msg').inner_text())
             shot(pg, '04-總部-存檔失敗', False)
             mock.proxy = real_proxy
@@ -296,7 +326,8 @@ def run():
             pg.fill(panel + '[data-role="pm-rename"]', '外部課程費')
             pg.click(panel + '[data-act="rename"]')
             toast(pg, '已改名')
-            check('外部課程費' in pg.locator(row(uid)).inner_text(), '改名')
+            pg.wait_for_selector(row(uid) + ':has-text("外部課程費")')
+            check(True, '改名')
             pg.click(panel + '[data-act="remove"]')
             pg.click('.dialog .btn-primary, .dialog .btn-danger')
             toast(pg, '只能停用')
@@ -359,6 +390,19 @@ def run():
                 pg.click(K + '[data-act="download"]')
             txt = pathlib.Path(dl.value.path()).read_text('utf-8-sig')
             check('益誠代墊' in txt and '外部課程費' in txt, '下載明細有總部自己的項目名稱')
+            pg.click(K + '[data-act="import"]')
+            pg.wait_for_selector(K + '[data-role="pnl-import"]')
+            pg.select_option(K + '[data-role="pnl-import-tpl"]', 'T90')
+            csv = os.path.join(tempfile.mkdtemp(), '總部.csv')
+            pathlib.Path(csv).write_text('代號,名稱,金額\nA206,直營店獲利,3210\n', 'utf-8-sig')
+            pg.set_input_files(K + '[data-role="pnl-import-file"]', csv)
+            pg.wait_for_selector(K + '[data-role="pnl-import-row"]:has-text("直營店獲利")')
+            shot(pg, '31-總部-匯入', False)
+            pg.click(K + '[data-act="import-confirm"]')
+            if pg.locator('.dialog').count():
+                pg.click('.dialog .btn-primary')
+            toast(pg, '匯入完成')
+            check([e['amount'] for e in live('S30', 'A206')] == [3210], '小辛辣總部可以匯入檔案')
             go(pg, 'S01')
             pg.click(K + '[data-act="import"]')
             pg.wait_for_selector(K + '[data-role="pnl-import"]')
@@ -379,8 +423,14 @@ def run():
             shot(pg, '10-定稿確認', False)
             pg.click('.dialog .btn-danger')
             toast(pg, '沒勾')
-            for c in pg.locator('.dialog input[type=checkbox]').all():
-                c.check()
+            cbs = pg.locator('.dialog [data-role="pnl-zero-cb"]')
+            cnt = lambda: pg.locator('.dialog [data-role="pnl-zero-count"]').inner_text()
+            check(cnt() == '已選 0／%d 項' % cbs.count(), '定稿：顯示已選幾項：%s' % cnt())
+            cbs.first.check()
+            check(cnt().startswith('已選 1／'), '勾一項就更新')
+            pg.check('.dialog [data-role="pnl-zero-all"]')
+            check(cnt() == '已選 %d／%d 項' % (cbs.count(), cbs.count()) and month('S30')['status'] != '定稿', '全選：還沒按確認不算')
+            shot(pg, '32-定稿全選', False)
             pg.click('.dialog .btn-danger')
             toast(pg, '已定稿')
             pg.wait_for_function("() => document.querySelector('[data-keep=pnl] [data-role=pnl-month-status]').textContent === '已定稿'")
@@ -455,6 +505,9 @@ def run():
             for s, nm in [('S30', '總部'), ('S01', '光復')]:
                 go(mb, s)
                 check(wide(mb) <= 0, '手機 %s：沒有橫向捲動（%s）' % (nm, wide(mb)))
+                cut = mb.locator(K + '[data-cell]').evaluate_all("""els => { const c = document.createElement('canvas').getContext('2d'); return els.filter(e => {
+                  const s = getComputedStyle(e); c.font = s.font; return c.measureText(e.value || e.placeholder).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }).map(e => (e.value || e.placeholder) + ' ' + e.clientWidth).slice(0, 3); }""")
+                check(not cut, '手機 %s：格子裡的字沒有被截斷：%s' % (nm, cut))
                 small = mb.locator(K + '.pm button, ' + K + '.pm select, ' + K + '.pm input').evaluate_all("els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => e.textContent || e.dataset.cell).slice(0,5)")
                 check(not small, '手機 %s：按鈕與格子都夠高：%s' % (nm, small))
                 shot(mb, '2%d-%s-手機' % (0 if s == 'S30' else 1, nm))
@@ -473,6 +526,24 @@ def run():
             mb.evaluate("() => { location.hash = '#/pnl/dashboard'; }")
             mb.wait_for_selector(K + '[data-role="pnl-metric"]')
             check(wide(mb) <= 0, '手機比較走勢：沒有橫向捲動')
+
+            # ---------- ⑨ 退回共用科目 ----------
+            hq, rows0 = month('S30'), sorted((e['acc_id'], e['amount']) for e in month('S30')['entries'] if not e['void'] and not e['source'].startswith(('連接器', '系統帶入')))
+            pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
+            pg.click(K + '[data-act="unit-restore"]')
+            pg.wait_for_selector('.dialog:has-text("退回共用科目")')
+            shot(pg, '33-設定-退回共用科目', False)
+            check(month('S30')['own_accounts'] is True, '退回：只看還沒退')
+            pg.click('.dialog .btn-primary')
+            pg.wait_for_selector('.toast:has-text("退回共用科目了")', timeout=30000)
+            now = month('S30')
+            rows1 = sorted((e['acc_id'], e['amount']) for e in now['entries'] if not e['void'] and not e['source'].startswith(('連接器', '系統帶入')))
+            check(now['own_accounts'] is False and rows0 == rows1, '退回：填過的金額一筆不少（%d 筆）' % len(rows1))
+            people = lambda d: d['result']['blocks']['人事']
+            check(round(hq['result']['net_profit'] + people(hq), 2) == round(now['result']['net_profit'] + people(now), 2), '退回：人事以外的淨利不變')
+            go(pg, 'S30')
+            check('食材' in pg.locator(K + '.pm-gh h3').all_inner_texts() and pg.locator(K + '.pm-r:has-text("新竹光復店")').count() == 1, '退回：畫面變回共用科目，原本的項目還在')
+            shot(pg, '34-總部-退回後')
 
             check(not errors, '沒有程式錯誤：%s' % errors[:3])
             check(not mock.leaked, '沒有送出不該送的欄位：%s' % mock.leaked[:3])

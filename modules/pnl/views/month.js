@@ -123,7 +123,7 @@ export function mountMonth(el, ctx) {
       if (s && editable) { mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">使用 ${esc(cellText(s.amount))}</button>`; note = storeName(s.from) + '已經填了這筆'; }
       else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">沿用 ${esc(monthShortText(p.month, sel.month))} ${esc(cellText(p.amount))}</button>`;
       if (r.estimated) note = (note ? note + '，' : '') + '先估 ' + fmtInt(r.value) + '，填了就換掉';
-      val = cellHtml(r.id, r.entry, r.amount, r.name, r.miss ? '還沒填' : '沒有免填');
+      val = cellHtml(r.id, r.entry, r.amount, r.name, r.miss ? '還沒填' : '沒有就不用填');
     } else if (r.kind === 'multi') {
       val = `<button type="button" class="v" data-act="open" data-acc="${esc(r.id)}">${esc(fmtInt(r.value))}<small>${r.count} 筆</small></button>`;
     } else {
@@ -172,7 +172,7 @@ export function mountMonth(el, ctx) {
       h += locked ? '<div class="pm-box"><button type="button" class="btn soft wide" data-act="unlock">解除定稿</button></div>'
         : '<div class="pm-box"><button type="button" class="btn btn-primary wide" data-act="finalize">定稿</button><p>填完再按。定稿後數字鎖住，管理者可以解開。</p></div>';
     }
-    return h + `<div class="pm-box"><h4>其他</h4>${sheet.own ? '' : '<button type="button" class="pm-link" data-act="import">匯入檔案</button>'}<button type="button" class="pm-link" data-act="download">下載明細</button></div></aside></div>`;
+    return h + `<div class="pm-box"><h4>其他</h4><button type="button" class="pm-link" data-act="import">匯入檔案</button><button type="button" class="pm-link" data-act="download">下載明細</button></div></aside></div>`;
   }
 
   /** 整頁重畫；正在打的字、游標、打開的面板都留著 */
@@ -535,12 +535,24 @@ export function mountMonth(el, ctx) {
     if (bad || waiting) { ctx.ui.toast('還有數字沒存好，先處理再定稿', 'warn'); return; }
     const fl = finalizeLists(data, accounts), box = document.createElement('div');
     const name = (id) => { const r = findRow(id); const a = accOf(id); return r ? r.name + (r.last ? (r.last.id === id ? '（上個月）' : '（這個月）') : '') : a ? showName(a.name) : id; };
-    box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>' + fl.ask.map((id) => `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pnl-zero-cb" value="${esc(id)}"> ${esc(name(id))}</label>`).join('') : '<p>都填好了，可以定稿。</p>')
+    box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
+      + '<label style="display:flex;gap:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--line)"><input type="checkbox" data-role="pnl-zero-all"> <b>全選</b><span data-role="pnl-zero-count" aria-live="polite" style="margin-left:auto"></span></label>'
+      + fl.ask.map((id) => `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pnl-zero-cb" value="${esc(id)}"> ${esc(name(id))}</label>`).join('') : '<p>都填好了，可以定稿。</p>')
       + (fl.rest.length ? `<p class="text-muted">另外 ${fl.rest.length} 項從來沒有用過，會當成 0。</p>` : '');
+    const cbs = Array.from(box.querySelectorAll('[data-role="pnl-zero-cb"]')), all = box.querySelector('[data-role="pnl-zero-all"]');
+    const count = () => {
+      const n = cbs.filter((c) => c.checked).length;
+      all.checked = n === cbs.length; all.indeterminate = n > 0 && n < cbs.length;
+      box.querySelector('[data-role="pnl-zero-count"]').textContent = '已選 ' + n + '／' + cbs.length + ' 項';
+    };
+    if (all) {
+      box.addEventListener('change', (e) => { if (e.target === all) cbs.forEach((c) => { c.checked = all.checked; }); count(); });
+      count();
+    }
     for (;;) {
       const v = await ctx.ui.dialog({ title: '定稿 ' + monthText(sel.month), body: box, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '確認定稿', value: 'ok', variant: 'danger' }] });
       if (v !== 'ok' || !alive) return;
-      const zero = Array.from(box.querySelectorAll('input:checked')).map((c) => c.value);
+      const zero = cbs.filter((c) => c.checked).map((c) => c.value);
       if (zero.length < fl.ask.length) { ctx.ui.toast('還有 ' + (fl.ask.length - zero.length) + ' 項沒勾', 'warn'); continue; }
       await run('finalize', { store_id: sel.store, month: sel.month, zero_confirm: zero.concat(fl.rest) }, '已定稿');
       return;

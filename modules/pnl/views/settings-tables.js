@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { call, errText } from '../lib/api.js';
+import { call, errText, settleQueued } from '../lib/api.js';
 import {
   MODES, BLOCKS, STORE_BRANDS, UNIT_TYPES, CONNECTOR_TYPES, CONNECTOR_KNOWN_KEYS, CUSTOM_KEY, STRING_VALUE_KEYS,
   clone, nextId, computeDiff, sanitizeAccountParamsForMode, validateAccounts, validationLabel, accountImpactWarnings,
@@ -55,8 +55,9 @@ const stores = {
         <div><button type="button" class="btn btn-secondary" data-act="group-units">載入集團單位清單</button></div></div>` : '';
     const unit = rows.some((r) => r.store_id === UNIT_LIST_STORE) ? `<div class="card stack" data-role="pnl-set-unit">
         <div class="card-title">小辛辣總部的科目</div>
-        <p class="field-hint">換成跟總部損益檔案一樣的項目，其他單位不變。按下去先看會換什麼，再確認。</p>
-        <div><button type="button" class="btn btn-secondary" data-act="unit-accounts">換成總部的項目</button></div></div>` : '';
+        <p class="field-hint">換成跟總部損益檔案一樣的項目，其他單位不變。兩個按鈕都會先列出會變什麼，再確認。</p>
+        <div><button type="button" class="btn btn-secondary" data-act="unit-accounts">換成總部的項目</button>
+          <button type="button" class="btn btn-secondary" data-act="unit-restore">退回共用科目</button></div></div>` : '';
     return `<div class="card stack" data-role="pnl-set-stores">
       <div class="card-title">門市</div>
       <p class="field-hint">品牌（鼎兆元／墨竹亭／小辛辣，或留空）與類型（總部／門市／央廚）給儀表板「全部門市」的品牌篩選與各店比較用；舊資料若不是這三個品牌，下拉會標「（無效，請改選）」，不改也能存檔。</p>
@@ -89,25 +90,37 @@ const stores = {
         await S.reload();
         break;
       }
-      case 'unit-accounts': {
+      case 'unit-accounts':
+      case 'unit-restore': {
+        const back = t.dataset.act === 'unit-restore';
         const send = async (apply) => {
           S.ctx.ui.loading(true);
-          try { return await call(S.ctx, 'loadUnitAccounts', Object.assign({ store_id: UNIT_LIST_STORE }, apply ? { apply: true } : {})); } finally { S.ctx.ui.loading(false); }
+          try { return await settleQueued(S.ctx, await call(S.ctx, 'loadUnitAccounts', Object.assign({ store_id: UNIT_LIST_STORE }, back ? { restore: true } : {}, apply ? { apply: true } : {}))); } finally { S.ctx.ui.loading(false); }
         };
         const pv = await send(false);
         if (!pv.ok) return S.toast(errText(pv), 'danger');
-        const d = pv.data, byGroup = {};
-        d.items.forEach((x) => { (byGroup[x.group] = byGroup[x.group] || []).push(x.name); });
-        const lines = Object.keys(byGroup).map((g) => g + '：' + byGroup[g].join('、'));
-        if (d.refeed) lines.push('薪酬計算已帶入的 ' + d.refeed + ' 筆會作廢，照新項目重新帶入。');
-        if (d.conflicts.length) {
-          await S.ask('還不能換', S.lines(['這些金額的科目不在新清單，先作廢或改到別的科目：'].concat(d.conflicts.map((c) => c.month + ' ' + c.name))), '知道了');
-          return undefined;
+        const d = pv.data, lines = [];
+        if (back) {
+          lines.push('項目改回跟其他單位一樣。');
+          if (d.keep.length) lines.push('填過金額的這 ' + d.keep.length + ' 項會留著，金額照算：' + d.keep.join('、'));
+          d.computed.forEach((c) => lines.push(c.month + ' ' + c.name + ' 留下 ' + c.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })));
+        } else {
+          const byGroup = {};
+          d.items.forEach((x) => { (byGroup[x.group] = byGroup[x.group] || []).push(x.name); });
+          Object.keys(byGroup).forEach((g) => lines.push(g + '：' + byGroup[g].join('、')));
+          if (d.conflicts.length) {
+            await S.ask('還不能換', S.lines(['這些金額的科目不在新清單，先作廢或改到別的科目：'].concat(d.conflicts.map((c) => c.month + ' ' + c.name))), '知道了');
+            return undefined;
+          }
         }
-        if (!(await S.ask('換成這 ' + d.count + ' 項？', S.lines(lines), '確認換'))) return undefined;
-        const r = await send(true);
-        if (!r.ok) return S.toast(errText(r), 'danger');
-        S.toast('小辛辣總部的科目換好了', 'ok');
+        if (d.refeed) lines.push('薪酬計算帶入的 ' + d.refeed + ' 筆會照新的項目重新帶入，帶不進來就不換。');
+        if (!(await S.ask(back ? '退回共用科目？' : '換成這 ' + d.count + ' 項？', S.lines(lines), back ? '確認退回' : '確認換'))) return undefined;
+        for (;;) {
+          const r = await send(true);
+          if (r.ok) break;
+          if (!(await S.ask(back ? '沒有退回' : '沒有換', S.lines([errText(r)]), '再試一次'))) return undefined;
+        }
+        S.toast(back ? '小辛辣總部退回共用科目了' : '小辛辣總部的科目換好了', 'ok');
         await S.reload();
         break;
       }
