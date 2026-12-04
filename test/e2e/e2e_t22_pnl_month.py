@@ -164,7 +164,7 @@ def run():
             pg.click(K + '[data-act="unit-accounts"]')
             pg.wait_for_selector('.dialog:has-text("換成這 39 項")')
             shot(pg, '01-設定-換成總部的項目', False)
-            check(not month('S30').get('own_accounts'), '只看還沒換')
+            check(not month('S30').get('own_accounts') and '不能自己換回來' in pg.inner_text('.dialog'), '只看還沒換，寫明不能換回來')
             before = month('S30')['result']
             open(DOWN, 'w').close()
             pg.click('.dialog .btn-primary')
@@ -175,12 +175,16 @@ def run():
             pg.click('.dialog button:has-text("再試一次")')
             pg.wait_for_selector('.toast:has-text("換好了")', timeout=30000)
             check([e['amount'] for e in live('S30', 'A036') + live('S30', 'A223') + live('S30', 'A036', PREV)] == [12000, 2000, 12000], '再試一次：換好，薪資同時補回')
+            n = len(month('S30')['entries']) + len(month('S30', PREV)['entries'])
+            pg.click(K + '[data-act="unit-accounts"]')
+            pg.wait_for_selector('.toast:has-text("已經換好了")')
+            check(pg.locator('.dialog').count() == 0 and n == len(month('S30')['entries']) + len(month('S30', PREV)['entries']), '再按一次：什麼都不動')
             check(month('S30').get('own_accounts') is True and not month('S01').get('own_accounts'), '只有小辛辣總部換了')
 
             # ---------- ② 打字即存 ----------
             go(pg, 'S30')
             shot(pg, '02-總部-電腦-剛開始')
-            check('2,000' in pg.locator(row('A223')).inner_text() and pg.locator(row('A097')).count() == 0, '專案津貼看得到；其他薪資沒金額不顯示')
+            check('2,000' in pg.locator(row('A223')).inner_text() and pg.locator(row('A225')).count() == 0, '專案津貼看得到；其他薪資沒金額不顯示')
             vis = pg.locator(K + '[data-role="pm-row"]').count()
             check(vis == 28, '檔案的項目全部列出（庫存兩格一列）：%d' % vis)
             heads = pg.locator(K + '.pm-gh h3').all_inner_texts()
@@ -532,24 +536,6 @@ def run():
             mb.evaluate("() => { location.hash = '#/pnl/dashboard'; }")
             mb.wait_for_selector(K + '[data-role="pnl-metric"]')
             check(wide(mb) <= 0, '手機比較走勢：沒有橫向捲動')
-
-            # ---------- ⑨ 退回共用科目 ----------
-            hq, rows0 = month('S30'), sorted((e['acc_id'], e['amount']) for e in month('S30')['entries'] if not e['void'] and not e['source'].startswith(('連接器', '系統帶入')))
-            pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
-            pg.click(K + '[data-act="unit-restore"]')
-            pg.wait_for_selector('.dialog:has-text("退回共用科目")')
-            shot(pg, '33-設定-退回共用科目', False)
-            check(month('S30')['own_accounts'] is True, '退回：只看還沒退')
-            pg.click('.dialog .btn-primary')
-            pg.wait_for_selector('.toast:has-text("退回共用科目了")', timeout=30000)
-            now = month('S30')
-            rows1 = sorted((e['acc_id'], e['amount']) for e in now['entries'] if not e['void'] and not e['source'].startswith(('連接器', '系統帶入')))
-            check(now['own_accounts'] is False and rows0 == rows1, '退回：填過的金額一筆不少（%d 筆）' % len(rows1))
-            people = lambda d: d['result']['blocks']['人事']
-            check(round(hq['result']['net_profit'] + people(hq), 2) == round(now['result']['net_profit'] + people(now), 2), '退回：人事以外的淨利不變')
-            go(pg, 'S30')
-            check('食材' in pg.locator(K + '.pm-gh h3').all_inner_texts() and pg.locator(K + '.pm-r:has-text("新竹光復店")').count() == 1, '退回：畫面變回共用科目，原本的項目還在')
-            shot(pg, '34-總部-退回後')
 
             check(not errors, '沒有程式錯誤：%s' % errors[:3])
             check(not mock.leaked, '沒有送出不該送的欄位：%s' % mock.leaked[:3])
