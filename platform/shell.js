@@ -38,7 +38,7 @@
 
 import * as auth from './auth.js';
 import { call as backendCall, setSessionExpiredHandler, beginHomeBatch } from './api.js';
-import { setDryRunNotifier } from './dryrun.js';
+import { setDryRunNotifier, isDryRun } from './dryrun.js';
 import * as ui from './ui.js';
 import * as fmt from './fmt.js';
 import { loadManifests } from './registry.js';
@@ -49,6 +49,7 @@ import { render as renderLogin } from './views/login.js';
 import { sanitizeTabs, pickDynamicView, alertViewId } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday } from './todo.js';
 import * as alertPrefs from './alert-prefs.js';
+import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
 
 /** spec §4.6：badge() 逾時上限 5 秒，逾時視同 null（不得讓首頁壞掉）。 */
@@ -291,7 +292,9 @@ function buildCtx(manifest, viewId, params) {
     // 動態分頁（2026-10-20）：只有 manifest.dynamicTabs 的模組才有，回傳 true＝已更新
     ...(manifest.dynamicTabs ? { tabs: (list) => setModuleTabs(manifest.id, list) } : {}),
     // 提醒開關（2026-11-17，docs/alert-prefs/spec.md）：只有 manifest.alertSettings 的模組（我的資料 → 設定）拿得到
-    ...(manifest.alertSettings ? { alertPrefs: alertPrefsCtx(manifest) } : {})
+    ...(manifest.alertSettings ? { alertPrefs: alertPrefsCtx(manifest) } : {}),
+    // 字體大小（2026-12-04）：同一個旗標（我的資料 → 設定）；設定頁最上面那張卡用
+    ...(manifest.alertSettings ? { fontSize: fontSizeCtx() } : {})
   };
 }
 
@@ -307,11 +310,107 @@ function initAlertPrefs() {
   const user = auth.getUser();
   if (!user || !user.id) return;
   alertPrefs.loadFor(prefStorage(), user.id);
+  fontSize.setDryRun(isDryRun());
+  fontSize.loadFor(user.id);   // 字體大小：換成這個帳號自己的本機快取（沒有＝標準，不沿用上一個人的）
   backendCall('platform', 'myPrefsGet', {}).then((res) => {
     const now = auth.getUser();
     if (!res || !res.ok || !res.data || !now || now.id !== user.id) return;
     if (alertPrefs.apply(prefStorage(), res.data.alerts_off)) afterAlertPrefsChanged();
+    // 字體大小：後端有這個欄位（沒設過是 null）才以後端為準；舊後端沒有這個鍵＝不動本機。
+    // 上次沒存成功（dirty）的以本機為準，補存一次
+    if (Object.prototype.hasOwnProperty.call(res.data, 'font_size')) {
+      if (fontSize.applyServer(res.data.font_size) === 'dirty') saveFontSize();
+    }
   }).catch(() => { /* 讀不到就照本機快取 */ });
+}
+
+// ============================================================
+// 字體大小（2026-12-04 Eason「字體大小設定」；platform/font-size.js 管資料與 <html data-fz>）
+// 三個放的地方：我的資料 → 設定最上面（modules/me/views/settings.js，走 ctx.fontSize）、電腦左下帳號區「字體」小視窗、手機「我」分頁一列。
+// 點了立刻換（先換畫面、再背景存帳號）；存不進去不退回，標記 dirty，下次進來補存。新增的元件都標 data-fz-ui（改前改後截圖比對時整個拿掉）。
+// ============================================================
+
+let fzSaving = Promise.resolve();
+
+/** 背景存到帳號：連續按只會依序存，最後一次的值為準；試跑模式不存 */
+function saveFontSize() {
+  if (isDryRun()) return Promise.resolve({ ok: true, dryrun: true });
+  const who = auth.getUser() && auth.getUser().id;
+  fzSaving = fzSaving.then(async () => {
+    const want = fontSize.getFz();
+    const nowUser = auth.getUser();
+    if (!nowUser || nowUser.id !== who) return { ok: false, error: '已換人登入' };   // 排隊期間換了帳號：不替別人存
+    let res = null;
+    try { res = await backendCall('platform', 'myPrefsSave', { font_size: want }); } catch (e) { res = null; }
+    if (res && res.dryrun) return { ok: true, dryrun: true };
+    if (res && res.ok) {
+      if (fontSize.getFz() === want) fontSize.markSaved();
+      return { ok: true };
+    }
+    fontSize.markDirty();
+    return { ok: false, error: (res && res.error) || '連不上伺服器' };
+  });
+  return fzSaving;
+}
+
+/** 使用者選了一個大小：立刻生效，背景存；回 Promise<{ok, dryrun?, error?}> */
+async function chooseFontSize(code) {
+  const next = fontSize.cleanFz(code);
+  fontSize.choose(next);
+  const r = await saveFontSize();
+  if (r.dryrun) ui.toast('試跑模式：字體大小只在這次畫面生效，不會存到帳號', 'warn');
+  else if (!r.ok) ui.toast('字體已換，但還沒存到帳號（' + r.error + '），換裝置不會帶過去；之後打開會再試', 'warn');
+  return r;
+}
+
+function fontSizeCtx() {
+  return {
+    get: () => fontSize.getFz(),
+    names: fontSize.FZ_NAMES,
+    set: chooseFontSize,
+    onChange: (cb) => fontSize.onFzChange(cb)
+  };
+}
+
+const fzBtnLists = { desk: [], mobile: [] };
+
+/** 三顆「標準／大／特大」；kind 決定登記到哪一組（換字體時一起更新按下狀態） */
+function fzSegment(kind, actAttr) {
+  const list = fzBtnLists[kind] = [];
+  return el('div', { class: 'fz-seg', role: 'group', 'aria-label': '字體大小' }, fontSize.FZ_CODES.map((c) => {
+    const b = el('button', Object.assign({
+      type: 'button', class: `fz-a fz-a${c}`, 'data-fz-set': String(c),
+      'aria-pressed': fontSize.getFz() === c ? 'true' : 'false', text: fontSize.FZ_NAMES[c]
+    }, actAttr ? { 'data-m-act': `fz-${c}` } : {}));
+    list.push(b);
+    return b;
+  }));
+}
+
+function syncFzButtons() {
+  for (const list of Object.values(fzBtnLists)) {
+    for (const b of list) b.setAttribute('aria-pressed', String(fontSize.getFz() === Number(b.getAttribute('data-fz-set'))));
+  }
+}
+fontSize.onFzChange(syncFzButtons);
+
+let fzPopEl = null;
+let fzOutsideWatched = false;
+function closeFzPop() {
+  if (fzPopEl && fzPopEl.parentNode) fzPopEl.parentNode.removeChild(fzPopEl);
+  fzPopEl = null;
+  fzBtnLists.desk = [];
+}
+
+/** 電腦版左下「字體」小視窗：再按一次「字體」收起 */
+function toggleFzPop() {
+  if (fzPopEl) { closeFzPop(); return; }
+  fzPopEl = el('div', { class: 'fz-pop', role: 'dialog', 'aria-label': '字體大小', 'data-fz-ui': '', 'data-role': 'fz-pop' }, [
+    el('div', { class: 'fz-pop-t', text: '字體大小' }),
+    fzSegment('desk'),
+    el('small', { text: '點了立刻換，手機登入也會一樣。' })
+  ]);
+  sideUserEl.appendChild(fzPopEl);
 }
 
 /** 開關變了：清掉舊結果、重算全部提醒（側邊欄數字立刻跟著變）；在首頁就整頁重畫 */
@@ -802,7 +901,9 @@ function renderTopNav() {
     el('div', { class: 'rl', text: roleLabel(user) })
   ]));
   // 修改密碼是平台層自己的功能（不是模組），所有登入者都看得到，不需要任何權限碼。
+  closeFzPop();   // 側邊欄重畫會一起清掉小視窗
   sideUserEl.appendChild(el('div', { class: 'su-act' }, [
+    el('button', { type: 'button', class: 'fz-open', 'data-nav': '__font__', 'data-fz-ui': '', 'aria-haspopup': 'dialog', text: '字體' }),
     el('button', { type: 'button', 'data-nav': '__password__', text: '改密碼' }),
     el('button', { type: 'button', 'data-nav': '__logout__', text: '登出' })
   ]));
@@ -908,6 +1009,8 @@ function renderHomeCards() {
 // ============================================================
 
 function onTopNavClick(e) {
+  const fzBtn = findAncestorWithAttr(e.target, 'data-fz-set');
+  if (fzBtn) { chooseFontSize(fzBtn.getAttribute('data-fz-set')); return; }
   const deptBtn = findAncestorWithAttr(e.target, 'data-nav-dept');
   if (deptBtn) {
     const d = deptBtn.getAttribute('data-nav-dept');
@@ -925,6 +1028,10 @@ function onTopNavClick(e) {
   }
   if (id === '__password__') {
     openChangePassword();
+    return;
+  }
+  if (id === '__font__') {
+    toggleFzPop();
     return;
   }
   if (id === '__home__') {
@@ -1681,6 +1788,11 @@ function renderAccountPage() {
   }
   parts.push(el('div', { class: 'm-grp', text: '帳號' }));
   parts.push(el('div', { class: 'm-list' }, [
+    // 字體大小（2026-12-04）：帳號區最上面一列；點了立刻換
+    el('div', { class: 'm-fs', 'data-fz-ui': '', 'data-role': 'm-fs' }, [
+      el('div', { class: 'm-fs-t' }, [el('span', { text: '字體大小' }), el('small', { text: '手機電腦同步' })]),
+      fzSegment('mobile', true)
+    ]),
     accountRow('修改密碼', { 'data-m-act': 'password' }),
     accountRow('問小幫手', { 'data-m-act': 'help' }),
     accountRow('畫面怪怪的？重新整理', { 'data-m-act': 'reload' }),
@@ -1739,6 +1851,7 @@ function onMobileAct(a) {
   else if (a === 'reload') { try { window.location.reload(); } catch (e) { /* ignore */ } }
   else if (a === 'fav-edit') editFav();
   else if (a === 'alert-settings') navigateTo('#/me/settings');
+  else if (/^fz-[123]$/.test(a)) chooseFontSize(a.slice(3));
   else if (a.startsWith('tab-')) navigateTo(`#/${a.slice(4)}`);
 }
 
@@ -1838,6 +1951,12 @@ function ensureShellDom() {
   mountHelperSafe(shellEl);
 
   navDesktopEl.addEventListener('click', onTopNavClick);
+  if (!fzOutsideWatched && typeof document.addEventListener === 'function') {
+    fzOutsideWatched = true;
+    // 字體小視窗：點別處或按 Esc 收起（小視窗與「字體」鈕都標 data-fz-ui，點它們自己不算「別處」）
+    document.addEventListener('click', (e) => { if (fzPopEl && !findAncestorWithAttr(e.target, 'data-fz-ui')) closeFzPop(); });
+    document.addEventListener('keydown', (e) => { if (fzPopEl && e.key === 'Escape') closeFzPop(); });
+  }
   viewNavEl.addEventListener('click', onViewNavClick);
   viewContentEl.addEventListener('click', onViewContentClick);
   viewContentEl.addEventListener('keydown', (e) => {
@@ -2117,6 +2236,8 @@ async function doLogout(opts) {
   const expired = !!(opts && opts.expired);
   const leavingUser = auth.getUser();   // 先記下是誰（teardown／logout 之後就拿不到了）
   unmountHelperSafe();
+  closeFzPop();
+  fontSize.leave();   // 畫面與 dzy.fz 留著（登入頁用這台上次的大小）；下一個人登入時換成他自己的
   await teardownCurrent({ destroy: true });
   await destroyAllParked();   // 保留中的嵌入頁一起卸載（營運系統等會收到登出）
   // 主動登出與被踢登出（代轉 401）都先清本人的表單簽核草稿（spec approvals §14.7「登出時清掉」；稽核草稿刻意保留，見 auth.purgeLogoutDrafts；2026-10-29 對抗驗證 A）

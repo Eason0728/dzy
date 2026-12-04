@@ -16,10 +16,14 @@
  *   已登入 → 取券 → location.replace(return + '#sso=' + 券)；return 只允許營運系統網址（本機網址僅限管理系統跑在 localhost／127.0.0.1 時），其他一律忽略。
  */
 'use strict';
+import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
-/** 新外觀（管理系統 <html data-ui="new">，2026-11-16）：帶 ui=new 給嵌入頁，讓子系統跟著換外觀 */
+
+/** 新外觀（管理系統 <html data-ui="new">，2026-11-16）＋字體大小（2026-12-04，&fz=1|2|3）：帶給嵌入頁，讓子系統跟著換 */
 function uiParam() {
-  try { return document.documentElement.getAttribute('data-ui') === 'new' ? '&ui=new' : ''; } catch (e) { return ''; }
+  let ui = '';
+  try { ui = document.documentElement.getAttribute('data-ui') === 'new' ? '&ui=new' : ''; } catch (e) { ui = ''; }
+  return ui + fzParam();
 }
 
 export const STORE_ORIGIN = 'https://dzy-bulletin.github.io';
@@ -173,6 +177,7 @@ export function createEmbed(cfg) {
     state.frame = frame;
     state.el.appendChild(frame);
     state.timer = setTimeout(showDown, LOAD_TIMEOUT_MS); // 營運系統頁載好會送 ready；逾時沒收到就提示
+    state.offFz = bindFrameFz(frame, STORE_ORIGIN);   // 字體大小：切換時送 {type:'dzy-fz', fz}（含切走保留中的）
     frame.src = STORE_BASE + '?embed=dzy' + cfg.query + uiParam();
   }
 
@@ -227,6 +232,7 @@ export function createEmbed(cfg) {
         window.removeEventListener('message', onMessage);
         clearDown();
         const frame = state && state.frame;
+        if (state && state.offFz) state.offFz();
         state = null;
         if (frame && frame.contentWindow) {
           try { frame.contentWindow.postMessage({ type: 'dzy-store-logout', v: 1 }, STORE_ORIGIN); } catch (err) { /* iframe 已不在 */ }

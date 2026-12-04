@@ -84,7 +84,7 @@ const ready = { type: 'dzy-purchase-ready', v: 1 };
 const msg = (data, o) => winListeners.message(Object.assign({ origin: ORIGIN, source: frame.contentWindow, data }, o || {}));
 
 await t('iframe 開 review.html?embed=dzy；「在新分頁開啟」不帶 embed', () => {
-  assert.equal(frame.src, ORIGIN + '/dzy-purchase/review.html?embed=dzy');
+  assert.equal(frame.src, ORIGIN + '/dzy-purchase/review.html?embed=dzy&fz=1');
   assert.equal(root.all((n) => n.tagName === 'a')[0].href, ORIGIN + '/dzy-purchase/review.html');
 });
 await t('★origin 不對、source 不對、type／v 不對的 ready 一律不理', async () => {
