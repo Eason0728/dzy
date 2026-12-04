@@ -7,6 +7,7 @@
 'use strict';
 
 import { call, errText, settleQueued } from '../lib/api.js';
+import { showName } from './month-lib.js';
 import {
   MODES, BLOCKS, STORE_BRANDS, UNIT_TYPES, CONNECTOR_TYPES, CONNECTOR_KNOWN_KEYS, CUSTOM_KEY, STRING_VALUE_KEYS,
   clone, nextId, computeDiff, sanitizeAccountParamsForMode, validateAccounts, validationLabel, accountImpactWarnings,
@@ -99,12 +100,11 @@ const stores = {
         const d = pv.data, byGroup = {};
         if (d.already) return S.toast('已經換好了，不用再換', 'ok');
         if (d.conflicts.length) {
-          await S.ask('還不能換', S.lines(['這些金額的科目不在新清單，先作廢或改到別的科目：'].concat(d.conflicts.map((c) => c.month + ' ' + c.name))), '知道了');
+          await S.ask('還不能換', S.lines(['先到本月損益作廢這幾筆：'].concat(d.conflicts.map((c) => c.month + ' ' + showName(c.name) + ' ' + Number(c.amount).toLocaleString('en-US') + '。' + c.next + '。'))), '知道了');
           return undefined;
         }
         d.items.forEach((x) => { (byGroup[x.group] = byGroup[x.group] || []).push(x.name); });
-        const lines = ['換了之後不能自己換回來。'].concat(Object.keys(byGroup).map((g) => g + '：' + byGroup[g].join('、')),
-          d.covered.map((c) => c.month + ' 的' + c.name + '記 0，已經算在' + c.into + '裡。'));
+        const lines = ['換了之後不能自己換回來。'].concat(Object.keys(byGroup).map((g) => g + '：' + byGroup[g].join('、')));
         if (d.payroll) lines.push('薪資會照新的項目重新帶入，帶不進來就不換。');
         if (!(await S.ask('換成這 ' + d.count + ' 項？', S.lines(lines), '確認換'))) return undefined;
         for (;;) {

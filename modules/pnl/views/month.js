@@ -478,7 +478,7 @@ export function mountMonth(el, ctx) {
     shown[sel.store + '|' + sel.month].add(id);
     closeSlot();
     render();
-    if (findRow(id) && findRow(id).kind === 'wait') openPanel(id); else focusRow(id);
+    if (['wait', 'auto'].indexOf((findRow(id) || {}).kind) !== -1) openPanel(id); else focusRow(id);
   }
 
   async function submitAdd(form) {

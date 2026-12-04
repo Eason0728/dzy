@@ -160,7 +160,24 @@ def run():
             settle(pg)
             tabs = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
             check(tabs == ['本月損益', '比較走勢', '設定'], '三個分頁：%s' % tabs)
+            # 有人自己填過、換過去會算錯的先擋：寫出哪幾筆、換好後填到哪裡
+            for a, n in [('A036', 14200), ('A097', 500), ('A065', 300)]:
+                check(put('S30', M, a, n)['ok'], '準備：總部自己填了 ' + a)
             pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
+            pg.click(K + '[data-act="unit-accounts"]')
+            pg.wait_for_selector('.dialog:has-text("還不能換")')
+            shot(pg, '31-設定-還不能換', False)
+            txt = pg.inner_text('.dialog')
+            check(all(x in txt for x in ['14,200', '換好後填到「業績獎金」、「專案津貼」', '換好後填到「其他薪資」，看不到時在人事的「薪資」按「＋新增項目」叫出來', '水費 300']), '寫出哪幾筆與下一步：%s' % txt)
+            check(not backend('loadUnitAccounts', {'store_id': 'S30', 'apply': True})['ok'] and not month('S30').get('own_accounts'), '後端一樣擋下，沒有換')
+            gone = backend('loadUnitAccounts', {'store_id': 'S30', 'apply': True, 'restore': True})
+            check(gone['error'] == 'BAD_INPUT' and 'restore' in gone['message'], '已經拿掉的參數直接報錯：%s' % gone)
+            pg.click('.dialog button:has-text("知道了")')
+            for a in ['A036', 'A097', 'A065']:
+                for e in live('S30', a):
+                    check(backend('voidEntry', {'row_id': e['row_id'], 'reason': '換清單'})['ok'], '作廢 ' + a)
+            backend('refreshConnectors', {'store_id': 'S30', 'month': M})
+            check(wait_for(lambda: [e['amount'] for e in live('S30', 'A036')] == [14000]), '作廢後薪資帶回來')
             pg.click(K + '[data-act="unit-accounts"]')
             pg.wait_for_selector('.dialog:has-text("換成這 39 項")')
             shot(pg, '01-設定-換成總部的項目', False)
@@ -208,6 +225,15 @@ def run():
             check('10,000' in pg.locator(row('A207')).inner_text(), '央廚退佣自動算 5%')
             type_in(pg, 'A202', '6,500')
             check([e['amount'] for e in live('S30', 'A202')] == [6500], '改數字只留一筆')
+            # 照「還不能換」的提示，找得到「其他薪資」也填得進去
+            pg.click(group('人事') + '[data-act="add-item"][data-sub="薪資"]')
+            pg.click(K + '[data-act="show"][data-acc="A225"]')
+            pg.wait_for_selector(K + '[data-role="pm-form"]')
+            shot(pg, '32-總部-叫出其他薪資', False)
+            pg.fill(K + '[data-role="pm-amount"]', '500')
+            pg.click(K + '[data-role="pm-form"] [type=submit]')
+            check(wait_for(lambda: [e['amount'] for e in live('S30', 'A225')] == [500]), '其他薪資叫得出來、填得進去')
+            check(backend('voidEntry', {'row_id': live('S30', 'A225')[0]['row_id'], 'reason': 'x'})['ok'], '作廢其他薪資')
             pg.reload()
             pg.wait_for_timeout(1500)
             if pg.locator('#login-username').count():
