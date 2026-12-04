@@ -90,7 +90,9 @@ def main():
                 inner['result']['estimates'] = {'A1': 100}
                 inner['result']['estimate_basis'] = {'label': '近三月平均'}
             elif mock.fake_pending and act == 'getMonth' and payload.get('store_id') == 'S01' and isinstance(inner.get('result'), dict):
-                inner['result']['pending'] = [{'acc_id': 'X%d' % i} for i in range(mock.fake_pending)]
+                ids = ['A021', 'A022', 'A023'][:mock.fake_pending]   # 這家店用過（有上次金額可沿用）的手動科目才算還缺
+                inner['result']['pending'] = ids
+                inner['prefill'] = {i: {'amount': 100, 'month': '2026-07'} for i in ids}
             return status, resp
         mock.proxy = hooked
 
@@ -122,6 +124,8 @@ def main():
             def open_dash(pg, user):
                 do_login(pg, user)
                 pg.click('[data-nav="pnl"]')
+                pg.wait_for_selector('[data-role="view-nav"]', timeout=15000)
+                pg.evaluate("location.hash = '#/pnl/dashboard'")
                 pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
 
             def no_login_form(pg, label):
@@ -142,10 +146,12 @@ def main():
             pg = new_page()
             do_login(pg, 'pnladm')
             pg.click('[data-nav="pnl"]')
+            pg.wait_for_selector('[data-role="view-nav"]', timeout=15000)
+            pg.evaluate("location.hash = '#/pnl/dashboard'")
             pg.wait_for_selector(KEEP + ' [data-role="pnl-skeleton"], ' + KEEP + ' [data-role="pnl-loading"], ' + KEEP + ' [data-role="pnl-metric"]', timeout=20000)
             pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['儀表板', '待補', '食材', '人事', '可控', '不可控', '營業收入', '匯入', '設定'], 'admin 頁頂九個分頁：%s' % names)
+            check(names == ['本月損益', '比較走勢', '設定'], 'admin 頁頂三個分頁：%s' % names)
             no_login_form(pg, 'admin 儀表板')
             opts = pg.locator(KEEP + ' [data-role="pnl-store"] option').all_inner_texts()
             check(opts[0] == '全部門市' and len(opts) == 3, '門市選單：全部門市＋兩家店（%s）' % opts)
@@ -216,11 +222,11 @@ def main():
             pick(pg, 'S01', '2026-08')
             if n_pending:
                 hint = pg.locator(KEEP + ' [data-role="pnl-pending-hint"]').inner_text()
-                check(hint == '本月待補 %d 項 → 前往填資料' % n_pending, '待補提示：%s' % hint)
+                check(hint == '還缺 %d 項，去填' % n_pending, '待補提示：%s' % hint)
                 pg.click(KEEP + ' [data-act="pnl-goto-pending"]')
-                pg.wait_for_function("() => location.hash.startsWith('#/pnl/pending')", timeout=5000)
-                check('store=S01' in pg.evaluate('location.hash') and 'month=2026-08' in pg.evaluate('location.hash'), '點「前往填資料」：到待補分頁並帶店別與月份：%s' % pg.evaluate('location.hash'))
-                pg.click('[data-role="view-nav"] .nav-item:has-text("儀表板")')
+                pg.wait_for_function("() => location.hash.startsWith('#/pnl/month')", timeout=5000)
+                check('store=S01' in pg.evaluate('location.hash') and 'month=2026-08' in pg.evaluate('location.hash'), '點「還缺 N 項，去填」：到本月損益並帶店別與月份：%s' % pg.evaluate('location.hash'))
+                pg.click('[data-role="view-nav"] .nav-item:has-text("比較走勢")')
                 pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
             else:
                 check(pg.locator(KEEP + ' [data-role="pnl-pending-hint"]').is_hidden(), '沒有待補：不顯示提示')
@@ -270,7 +276,7 @@ def main():
             ap = sum(len(v) for v in all_exp['pending'].values())
             check(ap > 0, '後端全部門市有待補合計（%d）' % ap)
             if ap:
-                check(ht == '本月各店合計待補 %d 項' % ap and pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 0, '全部門市：只顯示各店合計、不附連結：%s' % ht)
+                check(pg.locator(KEEP + ' [data-role="pnl-pending-hint"]').is_hidden(), '全部門市：不顯示還缺幾項（看首頁提醒）：%s' % ht)
             check('光復' in pg.locator(KEEP + ' [data-role="pnl-month-status"]').inner_text() or ':' in pg.locator(KEEP + ' [data-role="pnl-month-status"]').inner_text() or '：' in pg.locator(KEEP + ' [data-role="pnl-month-status"]').inner_text(), '全部門市：狀態列逐店')
             check(pg.locator(KEEP + ' [data-role="pnl-metric"] svg').count() >= 1, '全部門市：走勢圖（多店）')
             with pg.expect_download(timeout=15000) as d:
@@ -286,9 +292,7 @@ def main():
             # ====== ② 品牌篩選、圖例、超過 6 條：把後端的店補到 9 家（7 家有資料）（用 saveSettings 不會；改用攔截 getSettings／getTrendMulti 擴充）======
             pg = new_page()
             mock.many = True
-            do_login(pg, 'pnladm')
-            pg.click('[data-nav="pnl"]')
-            pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
+            open_dash(pg, 'pnladm')
             pick(pg, 'ALL', '2026-08')
             leg = pg.locator(KEEP + ' [data-act="pnl-legend"]')
             check(leg.count() == 7, '全部門市：圖例 7 家（S02 近 12 月沒資料不入圖）：%d' % leg.count())
@@ -320,11 +324,11 @@ def main():
             open_dash(pg, 'pnlwr')
             no_login_form(pg, 'write 儀表板')
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['儀表板', '待補', '食材', '人事', '可控', '不可控', '營業收入', '匯入'], 'write 看得到填資料各頁但沒有設定：%s' % names)
+            check(names == ['本月損益', '比較走勢'], 'write 沒有設定：%s' % names)
             pick(pg, 'S01', '2026-08')
             check(vals(pg)['revenue'] == 'NT$ ' + money(rev), 'write：營業額與後端一致')
             if n_pending:
-                check(pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 1, 'write：有「前往填資料」連結')
+                check(pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 1, 'write：有「去填」連結')
             pg.context.close()
 
             # ====== ④ read（檢視者）======
@@ -332,12 +336,12 @@ def main():
             open_dash(pg, 'pnlrd')
             no_login_form(pg, 'read 儀表板')
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['儀表板'], 'read 只看得到儀表板：%s' % names)
+            check(names == ['本月損益', '比較走勢'], 'read 兩個分頁、沒有設定：%s' % names)
             pick(pg, 'S01', '2026-08')
             check(vals(pg)['revenue'] == 'NT$ ' + money(rev), 'read：營業額與後端一致')
-            check(pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 0, 'read：待補只有數字、沒有前往填資料連結')
+            check(pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 0, 'read：待補只有數字、沒有「去填」連結')
             if n_pending:
-                check(pg.locator(KEEP + ' [data-role="pnl-pending-hint"]').inner_text() == '本月待補 %d 項' % n_pending, 'read：只顯示待補數字')
+                check(pg.locator(KEEP + ' [data-role="pnl-pending-hint"]').inner_text() == '還缺 %d 項' % n_pending, 'read：只顯示待補數字')
             pg.goto(base + '/index.html#/pnl/settings')
             pg.wait_for_timeout(1200)
             check(pg.locator(KEEP + ' .pnl-metric').count() == 0 or '#/pnl/settings' not in pg.evaluate('location.hash'), 'read 直接輸入 #/pnl/settings：進不了設定頁（hash=%s）' % pg.evaluate('location.hash'))

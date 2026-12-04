@@ -10,7 +10,7 @@ import { call, errText, newClientId } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { monthList, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
-import { fmtInt, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
+import { fmtInt, prefillEntry, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
 import { buildSheet, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
 
 const STYLE = `
@@ -43,7 +43,7 @@ const STYLE = `
 .pm-gh+.pm-r,.pm-sh+.pm-r{border-top:0}
 .pm-r .nm{min-width:0;overflow-wrap:anywhere}.pm-r .nm small,.pm-r .msg{display:block;color:var(--muted);font-size:14px;line-height:1.4}.pm-r .msg{grid-column:1/-1;text-align:right}.pm-r .msg.bad{color:var(--danger)}
 .pm-nm{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:44px;text-align:left;cursor:pointer;overflow-wrap:anywhere}.pm-nm:hover{color:var(--brand)}
-.pm-r.au{min-height:46px}
+.pm-r.au{min-height:46px;padding-top:1px;padding-bottom:1px}
 .pm-r .v,.pm-r .in{grid-column:3}.pm-r .v{text-align:right;font-variant-numeric:tabular-nums;font-size:17px;padding-right:13px}
 .pm-r button.v{font:inherit;font-size:17px;color:var(--ink);background:none;border:1px solid transparent;border-radius:10px;min-height:44px;cursor:pointer}.pm-r button.v:hover{border-color:var(--line)}.pm-r button.v small{display:block;font-size:13px;color:var(--muted)}
 .pm .in{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%;text-align:right;font-variant-numeric:tabular-nums;font-size:17px}
@@ -58,7 +58,7 @@ const STYLE = `
 .pm-note{margin:0;padding:10px 20px;border-top:1px solid var(--pm-hair);color:var(--muted);font-size:14px}
 .pm-panel{padding:16px 20px;background:var(--bg);border-top:1px solid var(--pm-hair)}
 .pm-panel h4{margin:0 0 4px;font-size:17px}.pm-panel .e{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;border-top:1px solid var(--line);padding:10px 0}.pm-panel .e small{display:block;color:var(--muted);font-size:14px}.pm-panel .e .b{display:flex;gap:8px;flex-wrap:wrap}.pm-panel .e .pic{grid-column:1/-1}.pm-panel img{max-width:100%;max-height:360px}
-.pm-panel label{display:block;margin-top:10px;font-size:15px;color:var(--muted)}.pm-panel .in{text-align:left;margin-top:4px;font-size:16px}.pm-panel .in[type=file]{padding-top:9px;height:auto}
+.pm-panel label{display:block;margin-top:10px;font-size:15px;color:var(--muted)}.pm-panel .in{color:var(--ink);text-align:left;margin-top:4px;font-size:16px}.pm-panel .in[type=file]{padding-top:9px;height:auto}
 .pm-panel .two{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.pm-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.pm-err{color:var(--danger);font-size:15px;margin:8px 0 0}.pm-err:empty{display:none}
 .pm-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .pm-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -80,8 +80,9 @@ export function mountMonth(el, ctx) {
   let settings = null, accounts = [], data = null, sheet = null;
   let writer = false, admin = false, editable = false;
   let slot = null;              // 目前打開的一塊（明細面板或新增表單）：{anchor, el, kind, id}
-  let queue = Promise.resolve(), waiting = 0;
-  let savedId = '';
+  let queue = Promise.resolve(), waiting = 0, reloadTimer = 0;
+  let savedId = '', dataKey = '';
+  let pressing = false, wantRender = false;   // 手指或滑鼠按著時先不重畫，不然按下去的按鈕會被換掉、點了沒反應
   const rowOf = {};             // 剛存過的格子現在是哪一筆（重讀前再改一次時用）
   const shown = {};             // 單位|月份 → 已經顯示過的列
   const blobUrls = [], attachOf = {};
@@ -150,7 +151,7 @@ export function mountMonth(el, ctx) {
       if (editable) h += `<div class="pm-more" data-add="${esc(g.key + '|' + s.key)}">${addBtn(g, s)}${last ? newSub : ''}</div>`;
       if (last) return;
     });
-    if (g.key === '人事' && data.payroll_link && data.payroll_link.message) h += `<p class="pm-note" data-role="pnl-payroll-link">${esc(data.payroll_link.message)}</p>`;
+    if (g.key === '人事' && data.payroll_link && data.payroll_link.message && data.payroll_link.state !== 'ready') h += `<p class="pm-note" data-role="pnl-payroll-link">${esc(data.payroll_link.message)}</p>`;
     return `<section class="pm-grp" data-role="pm-group" data-group="${esc(g.key)}">${head}${h}</section>`;
   }
 
@@ -171,13 +172,15 @@ export function mountMonth(el, ctx) {
       h += locked ? '<div class="pm-box"><button type="button" class="btn soft wide" data-act="unlock">解除定稿</button></div>'
         : '<div class="pm-box"><button type="button" class="btn btn-primary wide" data-act="finalize">定稿</button><p>填完再按。定稿後數字鎖住，管理者可以解開。</p></div>';
     }
-    return h + '<div class="pm-box"><h4>其他</h4><button type="button" class="pm-link" data-act="import">匯入檔案</button><button type="button" class="pm-link" data-act="download">下載明細</button></div></aside></div>';
+    return h + `<div class="pm-box"><h4>其他</h4>${sheet.own ? '' : '<button type="button" class="pm-link" data-act="import">匯入檔案</button>'}<button type="button" class="pm-link" data-act="download">下載明細</button></div></aside></div>`;
   }
 
   /** 整頁重畫；正在打的字、游標、打開的面板都留著 */
   function render() {
     const b = q('[data-role="pm-body"]');
-    if (!b || !data) return;
+    if (!b || !data || dataKey !== sel.store + '|' + sel.month) return;
+    if (pressing) { wantRender = true; return; }
+    wantRender = false;
     const k = sel.store + '|' + sel.month;
     shown[k] = shown[k] || new Set();
     sheet = buildSheet({ data, accounts, month: sel.month, thisMonth: currentMonth(), shown: shown[k] });
@@ -204,17 +207,20 @@ export function mountMonth(el, ctx) {
     rendering = false;
   }
 
+  const renderSoon = () => setTimeout(() => { if (alive) render(); }, 0);   // 等游標移到下一格再重畫
+
   async function load(opts) {
     const mine = ++seq, store = sel.store, month = sel.month;
     if (!(opts && opts.keep)) { closeSlot(); savedId = ''; q('[data-role="pm-body"]').innerHTML = loadingHtml(); q('[data-role="pnl-month-status"]').textContent = ''; }
     const r = await call(ctx, 'getMonth', { store_id: store, month });
     if (!alive || mine !== seq) return;
     if (!r.ok || !r.data || !r.data.result) {
-      if (opts && opts.keep) ctx.ui.toast('畫面沒有更新：' + errText(r), 'warn');
+      if (opts && opts.keep && dataKey === store + '|' + month) { ctx.ui.toast('合計還沒更新：' + errText(r), 'warn'); render(); }
       else q('[data-role="pm-body"]').innerHTML = errorHtml(esc, errText(r));
       return;
     }
     data = r.data;
+    dataKey = store + '|' + month;
     Object.keys(rowOf).forEach((k) => { delete rowOf[k]; });
     render();
   }
@@ -225,22 +231,31 @@ export function mountMonth(el, ctx) {
     const d = drafts[k];
     if (!d && text === input.dataset.saved) return;
     if (d && !d.err && d.text === text) return;                       // 同一個數字已經在存
-    if (text === input.dataset.saved && d && d.err) { delete drafts[k]; render(); return; }   // 改回原本的數字
+    if (text === input.dataset.saved && d && d.err) { delete drafts[k]; renderSoon(); return; }   // 改回原本的數字
     drafts[k] = { text, cid: newClientId(), store: sel.store, month: sel.month, id, row: input.dataset.row };
     enqueue(k);
   }
 
+  /** 有東西還沒存好或合計還沒更新 */
+  function busy() {
+    const root = q('[data-role="pm-root"]');
+    if (root) root.setAttribute('aria-busy', String(waiting > 0 || reloadTimer !== 0));
+  }
+
   function enqueue(k) {
     waiting++;
+    clearTimeout(reloadTimer); reloadTimer = 0;
     seq++;                                                             // 還在路上的舊資料不要蓋回來
     const d = drafts[k];
     d.err = ''; d.busy = true;
     queue = queue.then(() => saveOne(k, d)).catch(() => { d.busy = false; d.err = '請再試一次'; }).then(() => {
       waiting--;
-      if (alive && !waiting) load({ keep: true });
-      else if (alive) render();
+      if (!alive) return;
+      render();
+      if (!waiting) reloadTimer = setTimeout(async () => { reloadTimer = 0; await load({ keep: true }); busy(); }, 900);   // 停一下才重算合計，連著打不會一格重讀一次
     });
-    render();
+    busy();
+    renderSoon();
   }
 
   async function saveOne(k, d) {
@@ -252,7 +267,7 @@ export function mountMonth(el, ctx) {
     else if (v.empty && !row) r = { ok: true, data: {} };
     else if (v.empty) r = await call(ctx, 'voidEntry', { row_id: row, reason: '清空格子', client_id: d.cid });
     else if (row) r = await call(ctx, 'replaceEntry', Object.assign({ row_id: row, amount: v.amount, client_id: d.cid }, base));
-    else r = await call(ctx, 'addEntry', { entry: Object.assign({ amount: v.amount, split_months: 1, note: '', attach_url: '', reuse: true }, base), client_id: d.cid });
+    else r = await call(ctx, 'addEntry', { entry: Object.assign({ amount: v.amount, split_months: 1, note: '', attach_url: '', only_if_empty: true }, base), client_id: d.cid });
     d.busy = false;
     if (!r.ok) {
       if (r.error !== 'BUSY') d.cid = newClientId();
@@ -261,7 +276,13 @@ export function mountMonth(el, ctx) {
       return;
     }
     if (r.data && r.data.skipped) { if (drafts[k] === d) delete drafts[k]; if (alive) ctx.ui.toast('這一格剛有人填過，已換成最新的數字；要改請再輸入一次', 'warn'); return; }
-    rowOf[k] = v.empty ? '' : (r.data && r.data.row_id) || '';
+    const newRow = v.empty ? '' : (r.data && r.data.row_id) || '';
+    rowOf[k] = newRow;
+    if (dataKey === d.store + '|' + d.month) {                          // 合計等重讀；格子先照剛存的顯示
+      const old = data.entries.filter((e) => e.row_id === row)[0] || {};
+      data.entries = data.entries.filter((e) => e.row_id !== row);
+      if (newRow) data.entries.push(Object.assign({}, old, { row_id: newRow, acc_id: d.id, amount: v.amount, split_months: old.split_months || 1, source: '手動', void: false }));
+    }
     if (drafts[k] !== d) return;
     delete drafts[k];
     savedId = d.id;
@@ -274,11 +295,13 @@ export function mountMonth(el, ctx) {
     if (btn.disabled || (!s && !p)) return;
     btn.disabled = true;
     const store = sel.store, month = sel.month;
-    const r = await call(ctx, 'addEntry', { entry: { store_id: store, month, acc_id: id, amount: (s || p).amount, split_months: s ? 1 : p.split_months, note: s ? '照' + storeName(s.from) + '填的' : '沿用 ' + p.month, attach_url: '', reuse: true } });
+    const r = await call(ctx, 'addEntry', { entry: s
+      ? { store_id: store, month, acc_id: id, amount: s.amount, split_months: 1, note: '照' + storeName(s.from) + '填的', attach_url: '', only_if_empty: true }
+      : prefillEntry(store, month, id, p) });
     if (!alive) return;
     if (!r.ok) { btn.disabled = false; ctx.ui.toast(errText(r), 'danger'); return; }
-    if (r.data && r.data.skipped) ctx.ui.toast('這一格剛有人填過，沒有重複算', 'warn');
-    savedId = id;
+    if (r.data && r.data.skipped) ctx.ui.toast(r.data.skipped === 'ALREADY_EXISTS' ? '這一格剛有人填過，沒有重複算' : '上次填的數字剛改過，請看過再按一次', 'warn');
+    else savedId = id;
     if (here(store, month)) await load({ keep: true });
   }
 
@@ -573,7 +596,7 @@ export function mountMonth(el, ctx) {
   }
   function onInput(e) {
     const f = e.target.closest ? e.target.closest('[data-role="pm-form"]') : null;
-    if (f) f.querySelector('[data-role="pm-split-hint"]').textContent = splitHint(parseAmount(f.querySelector('[data-role="pm-amount"]').value).amount, f.querySelector('[data-role="pm-split"]').value).replace('本月認列＝金額÷月數＝NT$ ', '這個月算 ');
+    if (f) f.querySelector('[data-role="pm-split-hint"]').textContent = splitHint(parseAmount(f.querySelector('[data-role="pm-amount"]').value).amount, f.querySelector('[data-role="pm-split"]').value);
   }
   function onChange(e) {
     const role = e.target.getAttribute('data-role');
@@ -605,17 +628,21 @@ export function mountMonth(el, ctx) {
     await load();
   }
 
-  const on = [['click', onClick], ['submit', onSubmit], ['focusout', onFocusOut], ['keydown', onKeydown], ['input', onInput], ['change', onChange]];
+  const onDown = () => { pressing = true; };
+  const onUp = () => { pressing = false; setTimeout(() => { if (alive && wantRender) render(); }, 0); };
+  const on = [['pointerdown', onDown], ['click', onClick], ['submit', onSubmit], ['focusout', onFocusOut], ['keydown', onKeydown], ['input', onInput], ['change', onChange]];
   on.forEach((x) => el.addEventListener(x[0], x[1]));
-  window.addEventListener('beforeunload', onLeave);
+  const onWin = [['beforeunload', onLeave], ['pointerup', onUp], ['pointercancel', onUp]];
+  onWin.forEach((x) => window.addEventListener(x[0], x[1]));
   init();
 
   return function unmount() {
     const act = document.activeElement;
     if (act && el.contains(act) && act.dataset.cell) commit(act);      // 還停在格子裡就切走：照樣存
     alive = false;
+    clearTimeout(reloadTimer);
     on.forEach((x) => el.removeEventListener(x[0], x[1]));
-    window.removeEventListener('beforeunload', onLeave);
+    onWin.forEach((x) => window.removeEventListener(x[0], x[1]));
     blobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } });
   };
 }

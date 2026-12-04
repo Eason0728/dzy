@@ -9,11 +9,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const HOME = os.homedir();
-const KIT = path.join(HOME, 'dzy-minikit');
+// 後端執行器：環境變數 DZY_KIT_DIR（分支測試用）> ~/dzy-minikit
+const KIT = process.env.DZY_KIT_DIR || path.join(HOME, 'dzy-minikit');
 // 損益系統開發副本：環境變數 PNL_AUTO_DIR > ~/mala-pnl-auto（MacBook）> ~/dev/mala-pnl-auto（mini，docs/path-map.md）
 const PNL = [process.env.PNL_AUTO_DIR, path.join(HOME, 'mala-pnl-auto'), path.join(HOME, 'dev', 'mala-pnl-auto')].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'gas'))) || path.join(HOME, 'mala-pnl-auto');
 const KEY = 'test-dzy-key-0123456789abcdef';
@@ -24,11 +26,11 @@ const gas = real.gasSource.map((p) => (/^~\/mala-pnl-auto\//.test(p) ? path.join
 gas.push(path.join(KIT, 'test/apps/pnl-fixtures/TestHelpers.js'));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pnl-e2e-app-'));
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'pnl-e2e-data-'));
-fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({ name: 'pnl', port, path: '/pnl', dataDir: data, gas, props: ['PNL_DZY_KEY'], tz: 'Asia/Taipei', maxBodyBytes: 4194304, files: { dir: 'files' } }));
+fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({ name: 'pnl', port, path: '/pnl', dataDir: data, gas, props: real.props || ['PNL_DZY_KEY'], tz: 'Asia/Taipei', maxBodyBytes: 4194304, files: { dir: 'files' } }));
 
 const { loadApp } = require(path.join(KIT, 'kit/lib/config'));
 const { createRunner } = require(path.join(KIT, 'kit/runner/server'));
-const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY });
+const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY, ...(process.env.PNL_E2E_HQ === '1' ? { GAS_PROP_PNL_PAYROLL_UNITS: 'S30' } : {}) });
 const r = createRunner(dir, { config: cfg, log: () => {} });
 await r.listen(port);
 await r.runGas('initSystem');
@@ -40,6 +42,16 @@ const q = await post({ action: 'dzyProxy', key: KEY, level: 'admin', account: 'S
 if (q.ok && q.data && q.data.queued) { const j = await r.runGas('pnlJobClaim_'); await r.runGas('pnlJobRun_', j.job_id, {}); }
 const fx = JSON.parse(fs.readFileSync(path.join(PNL, 'test/fixtures/202608-S01.json'), 'utf8'));
 await r.runGas('__testAppendEntries', fx.entries);
+// PNL_E2E_HQ=1：多一個小辛辣總部（S30）＋假薪資端（本月損益的 e2e 用，全部假資料）
+if (process.env.PNL_E2E_HQ === '1') {
+  await r.runGas('__testAddStore', 'S30');
+  const rows = { base_ft: 36000, bonus_sales: 12000, bonus_proj: 2000, co_labor: 3100, co_health: 1700, co_pension: 2200 };
+  const pay = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const j = JSON.parse(b);
+    res.end(JSON.stringify({ ok: true, ym: j.ym, store: j.store, rows, support: {}, as_of: '11/30', days_elapsed: 30 })); }); });
+  await new Promise((x) => pay.listen(0, '127.0.0.1', x));
+  pay.unref();
+  await r.runGas('__testAddPayrollConnector', 'http://127.0.0.1:' + pay.address().port + '/p', 'k');
+}
 // 排隊工作（建立草稿／立即拉取／建上月草稿）：用 mini 正式的 jobs.js 每秒撿一次單（沒有連接器就不連網）
 const { createJobs } = require(path.join(KIT, 'apps/pnl/jobs.js'));
 const jobs = createJobs({ runGas: r.runGas, env: { PNL_JOBS_ON: '1' }, log: () => {}, setTimer: (fn, ms) => { const t = setTimeout(fn, ms); return { clear: () => clearTimeout(t) }; } });

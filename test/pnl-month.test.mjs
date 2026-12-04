@@ -1,0 +1,90 @@
+/**
+ * 損益試算「本月損益」純函式（modules/pnl/views/month-lib.js）：排版分組、還缺哪些、庫存兩格、淨利拆法、輸入檢查
+ */
+import assert from 'node:assert/strict';
+import { buildSheet, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth } from '../modules/pnl/views/month-lib.js';
+
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
+const A = (acc_id, block, name, mode, params, in_pnl) => ({ acc_id, block, name, mode, params: params || {}, active: true, in_pnl: in_pnl !== false, sort: Number(acc_id.slice(1)) });
+const E = (acc_id, amount, source, extra) => Object.assign({ row_id: 'r' + acc_id, acc_id, amount, source: source || '手動', split_months: 1, void: false }, extra || {});
+const rowsOf = (sheet) => Object.fromEntries(sheet.groups.flatMap((g) => g.sections.flatMap((s) => s.rows.map((r) => [r.id, r]))));
+const M = '2026-11';
+
+t('輸入：千分位、全形、NT$ 都收；負數與文字擋；空白＝清空', () => {
+  assert.deepEqual(parseAmount('1,234.5'), { amount: 1234.5 });
+  assert.deepEqual(parseAmount('ＮＴ＄１２０元'), { amount: 120 });
+  assert.deepEqual(parseAmount('0'), { amount: 0 });
+  assert.deepEqual(parseAmount('  '), { empty: true });
+  ['-5', 'abc', '1.234', '1e5'].forEach((x) => assert.ok(parseAmount(x).error, x));
+});
+t('名稱與來源用看得懂的字', () => {
+  assert.equal(showName('請款-雜支'), '費用請款－雜支');
+  assert.equal(showName('管理者改過的名字'), '管理者改過的名字');
+  assert.equal(stockName('制服－上個月'), '制服');
+  assert.equal(stockName('食材-本月庫存'), '食材庫存');
+  assert.deepEqual(['匯入:POS自動', '連接器:薪資計算', '連接器:現金帳', '匯入:T02', '匯入:費用請款', '固定'].map(sourceName), ['POS', '薪酬計算', '現金帳', '匯入檔案', '費用請款', '每月固定']);
+  assert.equal(monthShortText('2026-10', M), '10 月');
+  assert.equal(monthShortText('2025-12', M), '2025 年 12 月');
+  assert.equal(nextMonth('2026-12'), '2027-01');
+});
+
+const SHARED = [A('A001', '營收', '內用外帶其他', '匯入'), A('A006', '營收', '營業額', '公式', {}, false), A('A007', '食材', '鮮味嘉', '手動'), A('A008', '食材', '沒用過', '手動'),
+  A('A020', '食材', '食材-上月庫存', '手動', { carry_from: 'A021' }), A('A021', '食材', '食材-本月庫存', '手動', { sign: -1 }),
+  A('A031', '人事', '薪資-正職', '連接器'), A('A084', '不可控', '租金', '固定'), A('A085', '不可控', '自己填的固定', '固定')];
+const shop = (extra) => Object.assign({
+  status: '草稿', manual_fixed: ['A085'], prefill: { A085: { month: '2026-10', amount: 900, split_months: 1 } }, prev: { accounts: { A007: 50, A031: 10 } },
+  entries: [E('A001', 1000, '匯入:POS自動'), E('A007', 100), E('A084', 200, '固定')],
+  result: { accounts: { A001: 1000, A006: 1000, A007: 100, A008: 0, A020: 0, A021: 0, A031: 0, A084: 200, A085: 0 }, blocks: { 營收: 1000, 食材: 100, 包材: 0, 人事: 0, 可控: 0, 不可控: 200, 營業稅: 50, 營業外收入: 10 }, net_profit: 660, pending: ['A008', 'A031', 'A020', 'A021', 'A085'] }
+}, extra || {});
+
+t('一般門市：自己填／自動分開，沒用過的收起來，還缺只算用過的', () => {
+  const s = buildSheet({ data: shop(), accounts: SHARED, month: M, thisMonth: M });
+  const r = rowsOf(s);
+  assert.equal(r.A001.kind, 'auto'); assert.equal(r.A001.source, 'POS');
+  assert.equal(r.A007.kind, 'input'); assert.equal(r.A007.amount, 100);
+  assert.equal(r.A084.kind, 'calc');
+  assert.equal(r.A085.kind, 'input'); assert.equal(r.A085.prefill.amount, 900); assert.equal(r.A085.miss, true);
+  assert.ok(!r.A006 && !r.A008);
+  assert.deepEqual(s.groups[1].sections[0].hidden.map((x) => x.id), ['A008']);
+  assert.deepEqual(s.missing.map((x) => x.id), ['A085']);
+  assert.deepEqual([s.income, s.expense, s.net], [1000, 300, 660]);
+  assert.deepEqual(s.lines.map((l) => l[1]), [1000, -300, -50, 10, 660]);
+});
+t('系統還會帶入的：本月不算還缺，過了這個月還沒帶入才算', () => {
+  assert.deepEqual(missingIds(shop(), SHARED, M, M), ['A085']);
+  assert.deepEqual(missingIds(shop(), SHARED, M, '2026-12'), ['A031', 'A085']);
+  const f = finalizeLists(shop(), SHARED);
+  assert.deepEqual(f.ask, ['A031', 'A085']);
+  assert.deepEqual(f.rest, ['A008', 'A020', 'A021']);
+});
+t('第一次用的單位：手動科目全部列出來，不算還缺；填過的列不會突然消失', () => {
+  const d = shop({ prefill: {}, prev: null, entries: [], result: { accounts: {}, blocks: {}, net_profit: 0, pending: ['A007', 'A008'] } });
+  const r = rowsOf(buildSheet({ data: d, accounts: SHARED, month: M, thisMonth: M }));
+  assert.ok(r.A007 && r.A008 && r.A021);
+  assert.equal(missingIds(d, SHARED, M, M).length, 0);
+  assert.ok(rowsOf(buildSheet({ data: shop(), accounts: SHARED, month: M, thisMonth: M, shown: new Set(['A008']) })).A008);
+});
+
+const OWN = [A('A201', '營收', '新竹光復店', '手動', { group: '營業收入' }), A('A211', '可控', '中鼎系統', '手動', { group: '雜項支出', fee: 1 }),
+  A('A223', '人事', '底薪', '連接器', { group: '人事', sub: '薪資' }), A('A224', '人事', '減：支援收入', '手動', { group: '人事', optional: true, sign: -1 }),
+  A('A231', '包材', '制服－上個月', '手動', { group: '庫存', carry_from: 'A232', pair: 'A232' }), A('A232', '包材', '制服－這個月', '手動', { group: '庫存', sign: -1, pair: 'A231' })];
+t('自己清單的單位：淨利與實際耗用淨利分開，庫存兩格一列，中項照檔案', () => {
+  const s = buildSheet({ data: {
+    status: '草稿', own_accounts: true, accounts: OWN, entries: [E('A201', 5000), E('A211', 400), E('A231', 1000, '上月結轉'), E('A232', 900)], suggest: {}, prefill: {}, prev: null,
+    subs: [{ sub: 'G001', group: '人事', name: '教育訓練' }],
+    result: { accounts: { A201: 5000, A211: 401, A223: 0, A224: 0, A231: 1000, A232: -900 }, blocks: { 營收: 5000, 可控: 401, 包材: 100 }, net_profit: 4499, pending: ['A223'] }
+  }, accounts: SHARED, month: M, thisMonth: M });
+  assert.deepEqual(s.groups.map((g) => [g.title, g.sum]), [['營業收入', 5000], ['雜項支出', 401], ['人事', 0], ['庫存', 100]]);
+  assert.deepEqual([s.income, s.expense, s.net, s.real], [5000, 401, 4599, 4499]);
+  assert.deepEqual(s.groups[2].sections.map((x) => x.name || '（沒分組）'), ['薪資', '教育訓練', '（沒分組）']);
+  const r = rowsOf(s).A232;
+  assert.equal(r.kind, 'stock'); assert.equal(r.name, '制服'); assert.equal(r.last.amount, 1000); assert.equal(r.amount, 900);
+});
+t('兩筆以上、分攤的要點開看；手動科目被系統寫入的不給直接改', () => {
+  const d = shop({ entries: [E('A007', 100), E('A007', 50, '手動', { row_id: 'x' }), E('A085', 1200, '手動', { split_months: 12 }), E('A008', 30, '匯入:進貨系統')] });
+  const r = rowsOf(buildSheet({ data: d, accounts: SHARED, month: M, thisMonth: M }));
+  assert.equal(r.A007.kind, 'multi'); assert.equal(r.A085.kind, 'multi');
+  assert.equal(r.A008.kind, 'auto'); assert.equal(r.A008.source, '貨單系統');
+});
+console.log('\n' + n + ' passed');

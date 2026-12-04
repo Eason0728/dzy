@@ -37,12 +37,12 @@ t('manifest：財務部門、backend＝ns、keepAlive 30 分鐘、驗證通過',
   assert.equal(manifest.keepAlive, 30 * 60 * 1000);
   assert.deepEqual(manifest.requires, ['pnl.read', 'pnl.write', 'pnl.admin']);
 });
-t('分頁：manifest.views 與 PNL_PAGES 一致；看級只剩儀表板、設定只給管', () => {
+t('分頁：manifest.views 與 PNL_PAGES 一致；看級看得到本月損益與比較走勢、設定只給管', () => {
   assert.deepEqual(manifest.views.map((v) => [v.id, v.name]), PNL_PAGES);
   const canSee = (perm) => manifest.views.filter((v) => v.requires.includes(perm)).map((v) => v.id);
-  assert.deepEqual(canSee('pnl.read'), ['dashboard']);
+  assert.deepEqual(canSee('pnl.read'), ['month', 'dashboard']);
   assert.ok(!canSee('pnl.write').includes('settings'));
-  assert.equal(canSee('pnl.admin').length, 9);
+  assert.equal(canSee('pnl.admin').length, 3);
 });
 t('白名單：bridge PNL_ACTIONS ＝ dryrun 讀＋寫；Auth.gs 兩份清單與 dryrun 逐字一致', () => {
   assert.deepEqual(PNL_ACTIONS.slice().sort(), READ_ACTIONS.pnl.concat(WRITE_ACTIONS.pnl).sort());
@@ -55,13 +55,15 @@ t('白名單：bridge PNL_ACTIONS ＝ dryrun 讀＋寫；Auth.gs 兩份清單與
   assert.deepEqual(grab('PROXY_READ_ACTIONS'), READ_ACTIONS.pnl);
   assert.deepEqual(grab('PROXY_WRITE_ACTIONS'), WRITE_ACTIONS.pnl);
 });
-t('分頁名＝PNL_PAGES：dashboard／import／settings＋待補 pending＋五類', () => {
-  const ids = PNL_PAGES.map((x) => x[0]);
-  assert.deepEqual(ids, ['dashboard', 'pending', 'food', 'labor', 'controllable', 'uncontrollable', 'revenue', 'import', 'settings']);
+t('舊網址都有新的去處', () => {
+  ['pending', 'food', 'labor', 'controllable', 'uncontrollable', 'revenue', 'import'].forEach((id) => {
+    const to = manifest.viewAliases[id];
+    assert.ok(to && manifest.views.some((v) => v.id === to.split('?')[0]), id);
+  });
 });
-t('首頁提醒：只列有待補的店，文字含店名與月份', () => {
+t('首頁提醒：只列還缺的單位，文字含店名與月份', () => {
   assert.equal(currentMonth(Date.UTC(2026, 9, 31, 17, 0)), '2026-11');   // 台北 11/1 01:00
   assert.deepEqual(buildAlerts([{ store_id: 'S01', name: '新竹光復', count: 2 }, { store_id: 'S02', name: '台中美村', count: 0 }], '2026-10'),
-    [{ level: 'warn', text: '新竹光復 10 月損益還有 2 項待補', view: 'pending', params: { store: 'S01' } }]);
+    [{ level: 'warn', text: '新竹光復 10 月損益還缺 2 項', view: 'month', params: { store: 'S01' } }]);
 });
 console.log(`pnl-module：${n} 項全部通過`);

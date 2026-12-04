@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""e2e T22：損益試算「本月損益」（2026-12-04 新畫面）。
+
+後端是本機真的損益後端（pnl_backend.mjs），全部假資料假金鑰。逐顆按鈕實按：
+  ① 設定頁換成小辛辣總部的科目（先看再確認）；② 打字即存、Enter 換格、重新整理仍在、清空、存檔失敗留著數字再試；
+  ③ 庫存兩格、使用別單位的數字、沿用；④ 點名稱：第二筆、備註、分攤、附件、作廢；
+  ⑤ 大項與中項的「＋新增項目」「＋新增分組」、改名、停用、移除、重名擋下、別的單位看不到；
+  ⑥ 定稿、解除定稿、匯入、下載、跳到還缺的項目、舊網址；⑦ 只能看的人、可看單位受限的人；⑧ 1280 與 390 無橫向捲動、按鈕夠大。
+分支測試時用環境變數 PNL_AUTO_DIR、DZY_KIT_DIR 指到要測的後端；PNL_SHOTS 指定資料夾就留截圖。
+"""
+import base64
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import USERS, MockBackend, check, finish, start_server, pick_port
+
+from playwright.sync_api import sync_playwright
+
+PORT = pick_port(8832)
+BPORT = pick_port(18922)
+KEY = 'test-dzy-key-0123456789abcdef'
+K = '[data-keep="pnl"] '
+SHOTS = os.environ.get('PNL_SHOTS', '')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+
+
+def backend(action, payload, level='admin'):
+    body = {'action': 'dzyProxy', 'key': KEY, 'level': level, 'account': 'E2EPREP', 'operator': 'prep', 'inner': action, 'payload': payload}
+    req = urllib.request.Request('http://127.0.0.1:%d/pnl/api' % BPORT, data=json.dumps(body).encode(), headers={'Content-Type': 'text/plain'})
+    return json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+
+
+def main():
+    env = dict(os.environ, PNL_E2E_HQ='1')
+    proc = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pnl_backend.mjs'), str(BPORT)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    try:
+        seen = []
+        for line in proc.stdout:
+            seen.append(line)
+            if line.startswith('READY'):
+                break
+        else:
+            raise SystemExit('損益後端沒有起來：' + ''.join(seen)[-800:])
+        os.environ['PNL_RUNNER'] = 'http://127.0.0.1:%d/pnl/api' % BPORT
+        run()
+    finally:
+        proc.terminate()
+    finish()
+
+
+def run():
+    tw = time.gmtime(time.time() + 8 * 3600)
+    M = '%04d-%02d' % (tw.tm_year, tw.tm_mon)
+    shift = lambda m, d: ('%04d-%02d' % ((int(m[:4]) * 12 + int(m[5:]) - 1 + d) // 12, (int(m[:4]) * 12 + int(m[5:]) - 1 + d) % 12 + 1))
+    PREV, NEXT = shift(M, -1), shift(M, 1)
+
+    httpd, base = start_server(PORT)
+    mock = MockBackend(base)
+    mk = lambda name, perms: {'password': 'e2e-pw', 'perms': perms, 'user': {'id': 'u-' + name, 'name': name, 'role': 'staff', 'node': ''}}
+    USERS['pnladm'] = mk('損益管理', ['platform.self', 'pnl.admin'])
+    USERS['pnlwr'] = mk('損益填寫', ['platform.self', 'pnl.write'])
+    USERS['pnlrd'] = mk('損益檢視', ['platform.self', 'pnl.read'])
+    png = pathlib.Path(tempfile.mkdtemp(prefix='pnl-month-')) / 'a.png'
+    png.write_bytes(PNG)
+
+    # 準備：單位名稱；上個月填過的東西（沿用）、光復這個月填了總公司帳單
+    st = backend('getSettings', {})['data']
+    names = {'S01': '新竹光復店', 'S30': '小辛辣總部'}
+    rows = [dict(x, name=names.get(x['store_id'], x['name'])) for x in st['stores']]
+    r = backend('saveSettings', {'table': 'stores', 'rows': rows, 'base_version': (st.get('versions') or {}).get('stores')})
+    check(r['ok'], '準備：單位名稱')
+    put = lambda s, m, a, n: backend('addEntry', {'entry': {'store_id': s, 'month': m, 'acc_id': a, 'amount': n, 'split_months': 1}})
+    for a, n in [('A065', 900), ('A066', 15000), ('A014', 6000)]:
+        check(put('S01', PREV, a, n)['ok'], '準備：光復上個月 ' + a)
+    check(put('S01', M, 'A023', 20000)['ok'], '準備：光復總公司帳單')
+
+    def month(store, m=M):
+        return backend('getMonth', {'store_id': store, 'month': m})['data']
+
+    def live(store, acc, m=M):
+        return [e for e in month(store, m)['entries'] if e['acc_id'] == acc and not e['void']]
+
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+
+            def new_page(user, w=1280, h=900):
+                ctx = browser.new_context(viewport={'width': w, 'height': h}, accept_downloads=True, has_touch=w < 500, is_mobile=w < 500)
+                pg = ctx.new_page()
+                pg.on('pageerror', lambda e: errors.append(str(e)))
+                mock.install(pg)
+                pg.goto(base + '/index.html')
+                pg.fill('#login-username', user)
+                pg.fill('#login-password', USERS[user]['password'])
+                pg.click('[data-role="submit"]')
+                pg.wait_for_selector('[data-role="module-card"],[data-role="m-tabs"]', state='attached', timeout=15000)
+                return pg
+
+            def settle(pg):
+                pg.wait_for_function("() => { const b = document.querySelector('[data-keep=pnl] [data-role=pm-body]'); return b && b.children.length && !b.querySelector('[data-role=pnl-loading]'); }", timeout=20000)
+                pg.wait_for_timeout(120)
+
+            def go(pg, store, m=M, view='month'):
+                pg.evaluate("(h) => { location.hash = h; }", '#/pnl/%s?store=%s&month=%s' % (view, store, m))
+                pg.wait_for_function("(a) => { const s = document.querySelector('[data-keep=pnl] [data-role=pnl-store]'), m = document.querySelector('[data-keep=pnl] [data-role=pnl-month]'); return s && m && s.value === a[0] && m.value === a[1]; }", arg=[store, m], timeout=20000)
+                settle(pg)
+
+            def saved(pg, n=1):
+                pg.wait_for_timeout(60)
+                pg.wait_for_function("() => document.querySelector('[data-keep=pnl] [data-role=pm-root]').getAttribute('aria-busy') !== 'true'", timeout=70000)
+                pg.wait_for_timeout(60)
+
+            cell = lambda a: K + '[data-cell="%s"]' % a
+            row = lambda a: K + '#pm-' + a
+            tile = lambda pg, k: pg.locator(K + '[data-role="pm-sum"] [data-k="%s"] b' % k).inner_text()
+            toast = lambda pg, t: pg.wait_for_selector('.toast:has-text("%s")' % t, timeout=10000)
+            group = lambda g: K + '[data-role="pm-group"][data-group="%s"] ' % g
+
+            def type_in(pg, acc, text):
+                pg.fill(cell(acc), text)
+                pg.keyboard.press('Tab')
+                saved(pg)
+
+            def wide(pg):
+                return pg.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+            def shot(pg, name, full=True):
+                if SHOTS:
+                    pg.screenshot(path=os.path.join(SHOTS, name + '.png'), full_page=full)
+
+            # ---------- ① 設定頁換科目 ----------
+            pg = new_page('pnladm')
+            pg.click('[data-nav="pnl"]')
+            settle(pg)
+            tabs = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
+            check(tabs == ['本月損益', '比較走勢', '設定'], '三個分頁：%s' % tabs)
+            pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
+            pg.click(K + '[data-act="unit-accounts"]')
+            pg.wait_for_selector('.dialog:has-text("換成這 39 項")')
+            shot(pg, '01-設定-換成總部的項目', False)
+            check(not month('S30').get('own_accounts'), '只看還沒換')
+            pg.click('.dialog .btn-primary')
+            toast(pg, '換好了')
+            check(month('S30').get('own_accounts') is True and not month('S01').get('own_accounts'), '只有小辛辣總部換了')
+            backend('refreshConnectors', {'store_id': 'S30', 'month': M})
+            pg.wait_for_timeout(2500)
+
+            # ---------- ② 打字即存 ----------
+            go(pg, 'S30')
+            shot(pg, '02-總部-電腦-剛開始')
+            heads = pg.locator(K + '.pm-gh h3').all_inner_texts()
+            check(heads == ['營業收入', '雜項支出', '人事', '庫存'], '大項照檔案：%s' % heads)
+            subs = pg.locator(group('人事') + '[data-role="pm-sub"]').all_inner_texts()
+            check([x.split('\n')[0] for x in subs] == ['薪資', '保險費用', '其他費用'], '人事的中項：%s' % subs)
+            filled = pg.locator(K + '[data-cell]').evaluate_all("els => els.filter(e => e.value).length")
+            check(filled == 0, '沒填過的都是空白')
+            pg.click(cell('A202'))
+            pg.keyboard.type('6000')
+            pg.keyboard.press('Enter')
+            check(pg.evaluate("() => document.activeElement.dataset.cell") == 'A203', 'Enter 換到下一格')
+            pg.keyboard.type('8,000')
+            pg.keyboard.press('Enter')
+            saved(pg)
+            check([e['amount'] for e in live('S30', 'A202') + live('S30', 'A203')] == [6000, 8000], '兩格都存了（連著打不會漏）')
+            check(pg.evaluate("() => document.activeElement.dataset.cell") == 'A204', '存檔重畫後游標還在下一格')
+            check(tile(pg, 'income') == '14,000', '收入馬上更新：%s' % tile(pg, 'income'))
+            type_in(pg, 'A208', '150000')
+            type_in(pg, 'A209', '50000')
+            check('10,000' in pg.locator(row('A207')).inner_text(), '央廚退佣自動算 5%')
+            type_in(pg, 'A202', '6,500')
+            check([e['amount'] for e in live('S30', 'A202')] == [6500], '改數字只留一筆')
+            pg.reload()
+            pg.wait_for_timeout(1500)
+            if pg.locator('#login-username').count():
+                pg.fill('#login-username', 'pnladm'); pg.fill('#login-password', 'e2e-pw'); pg.click('[data-role="submit"]')
+            go(pg, 'S30')
+            check(pg.input_value(cell('A202')) == '6,500', '重新整理後還在')
+            type_in(pg, 'A202', '')
+            check(live('S30', 'A202') == [] and '還沒填' == pg.get_attribute(cell('A202'), 'placeholder'), '清空就回到還沒填')
+            type_in(pg, 'A202', '0')
+            check([e['amount'] for e in live('S30', 'A202')] == [0] and pg.locator(row('A202') + '.miss').count() == 0, '打 0＝這個月是 0，不算還缺')
+            type_in(pg, 'A204', 'abc')
+            check('請輸入數字' in pg.locator(row('A204')).inner_text() and pg.input_value(cell('A204')) == 'abc', '打錯字：有提示、字還在')
+            shot(pg, '03-總部-打錯字', False)
+
+            # 存檔失敗 → 留著 → 再試
+            pg.fill(cell('A204'), '1000')
+            real_proxy = mock.proxy
+            mock.proxy = lambda body: (502, {'ok': False, 'error': '主機暫時沒有回應'})
+            pg.keyboard.press('Tab')
+            pg.wait_for_selector(row('A204') + ' .msg.bad:not(:has-text("請輸入數字"))', timeout=70000)
+            check(pg.input_value(cell('A204')) == '1000', '存失敗：數字留在格子裡：%s' % pg.locator(row('A204') + ' .msg').inner_text())
+            shot(pg, '04-總部-存檔失敗', False)
+            mock.proxy = real_proxy
+            pg.click(row('A204') + ' [data-act="retry"]')
+            saved(pg)
+            check([e['amount'] for e in live('S30', 'A204')] == [1000], '再試一次：存好，只有一筆')
+
+            # ---------- ③ 使用、庫存、沿用 ----------
+            check(pg.locator(row('A201') + ' [data-act="use"]').inner_text() == '使用 20,000' and live('S30', 'A201') == [], '光復帳單只提示，不算')
+            pg.click(row('A201') + ' [data-act="use"]')
+            saved(pg)
+            check([e['amount'] for e in live('S30', 'A201')] == [20000], '按「使用」才算')
+            net0 = tile(pg, 'net')
+            type_in(pg, 'A231', '10000')
+            check(tile(pg, 'net') == net0 and month('S30')['result']['accounts']['A231'] == 0, '庫存只填上個月：先不算')
+            type_in(pg, 'A232', '9000')
+            check('1,000' in pg.locator(group('庫存') + '.pm-gh b').inner_text(), '兩格都填：用掉 1,000')
+            check(tile(pg, 'net') == net0 and '算進庫存後' in pg.locator(K + '[data-k="net"] small').inner_text(), '淨利與實際耗用淨利分開')
+            check('薪酬計算' in pg.locator(row('A031')).inner_text() and '36,000' in pg.locator(row('A031')).inner_text(), '底薪自動帶入')
+
+            # ---------- ④ 點名稱 ----------
+            pg.click(row('A213') + ' [data-act="open"]')
+            panel = K + '[data-role="pm-panel"] '
+            pg.wait_for_selector(panel)
+            pg.click(panel + '[type=submit]')
+            check('請輸入金額' in pg.locator(panel + '[data-role="pm-err"]').inner_text(), '沒金額：擋下')
+            pg.fill(panel + '[data-role="pm-amount"]', '1200')
+            pg.fill(panel + '[data-role="pm-split"]', '3')
+            check('400' in pg.locator(panel + '[data-role="pm-split-hint"]').inner_text(), '分 3 個月：這個月算 400')
+            pg.fill(panel + '[data-role="pm-note"]', '買餐具')
+            pg.set_input_files(panel + '[data-role="pm-file"]', str(png))
+            pg.click(panel + '[type=submit]')
+            pg.wait_for_selector(panel + '[data-role="pm-entry"]')
+            e = live('S30', 'A213')[0]
+            check((e['amount'], e['split_months'], e['note'], e['attach_url'][:8]) == (1200, 3, '買餐具', 'pnlfile:'), '金額、分攤、備註、附件都存了')
+            pg.fill(panel + '[data-role="pm-amount"]', '800')
+            pg.click(panel + '[type=submit]')
+            pg.wait_for_function("() => document.querySelectorAll('[data-keep=pnl] [data-role=pm-entry]').length === 2")
+            check('1,200' in pg.locator(row('A213') + ' button.v').inner_text() and '2 筆' in pg.locator(row('A213') + ' button.v').inner_text(), '兩筆：400＋800＝1,200')
+            pg.click(panel + '[data-act="attach"]')
+            pg.wait_for_selector(panel + 'img')
+            check(pg.get_attribute(panel + 'img', 'src').startswith('blob:'), '附件看得到')
+            shot(pg, '05-總部-點項目名稱', False)
+            pg.locator(panel + '[data-act="void"]').last.click()
+            pg.wait_for_selector('.dialog [data-role="pnl-reason"]')
+            pg.click('.dialog .btn-danger')
+            toast(pg, '請填原因')
+            pg.fill('.dialog [data-role="pnl-reason"]', '重複')
+            pg.click('.dialog .btn-danger')
+            toast(pg, '已作廢')
+            check(len(live('S30', 'A213')) == 1, '作廢一筆')
+            pg.click(panel + '[data-act="close"]')
+            check(pg.locator(panel).count() == 0 and pg.evaluate("() => document.activeElement.dataset.act") == 'open', '關閉後游標回到項目名稱')
+
+            # ---------- ⑤ 新增項目、分組 ----------
+            def add(pg, g, sub, name, kind='add-item'):
+                sel = group(g) + '[data-act="%s"]' % kind + ('[data-sub="%s"]' % sub if kind == 'add-item' else '')
+                pg.click(sel)
+                pg.wait_for_selector(K + '[data-role="pm-new-name"]')
+                pg.keyboard.type(name)
+                pg.keyboard.press('Enter')
+
+            for g, sub in [('營業收入', ''), ('雜項支出', ''), ('人事', '薪資'), ('人事', '保險費用'), ('人事', '其他費用'), ('人事', ''), ('庫存', '')]:
+                check(pg.locator(group(g) + '[data-act="add-item"][data-sub="%s"]' % sub).count() == 1, '有「＋新增項目」：%s %s' % (g, sub))
+            check(pg.locator(K + '[data-act="add-sub"]').count() == 4, '四個大項都有「＋新增分組」')
+            add(pg, '人事', '', '教育訓練', 'add-sub')
+            pg.wait_for_selector(group('人事') + '[data-role="pm-sub"]:has-text("教育訓練")')
+            gid = pg.locator(group('人事') + '[data-role="pm-sub"]:has-text("教育訓練")').get_attribute('data-sub')
+            base_people = int(pg.locator(group('人事') + '.pm-gh b').inner_text().split('\n')[-1].replace(',', ''))
+            net1 = int(tile(pg, 'net').replace(',', '').replace('−', '-'))
+            add(pg, '人事', gid, '外部課程')
+            pg.wait_for_function("() => (document.activeElement.dataset.cell || '').startsWith('U')", timeout=15000)
+            uid = pg.evaluate("() => document.activeElement.dataset.cell")
+            pg.keyboard.type('500')
+            pg.keyboard.press('Tab')
+            saved(pg)
+            check(int(pg.locator(group('人事') + '.pm-gh b').inner_text().split('\n')[-1].replace(',', '')) == base_people + 500, '新項目算進人事合計')
+            check('500' in pg.locator(group('人事') + '[data-sub="%s"][data-role="pm-sub"]' % gid).inner_text(), '新項目算進教育訓練合計')
+            check(int(tile(pg, 'net').replace(',', '').replace('−', '-')) == net1 - 500, '淨利少 500')
+            add(pg, '庫存', '', '酒精膏')
+            pg.wait_for_function("() => (document.activeElement.dataset.cell || '').startsWith('U')", timeout=15000)
+            sid = pg.evaluate("() => document.activeElement.dataset.cell")
+            check(pg.locator(K + '.pm-r:has([data-cell="%s"]) [data-cell]' % sid).count() == 2, '庫存新項目有上個月、這個月兩格')
+            add(pg, '人事', gid, '外部課程')
+            pg.wait_for_function("() => { const e = document.querySelector('[data-keep=pnl] [data-role=pm-add-form] [data-role=pm-err]'); return e && e.textContent; }")
+            check('已經有「外部課程」' in pg.locator(K + '[data-role="pm-add-form"] [data-role="pm-err"]').inner_text(), '同一組不能重名')
+            shot(pg, '06-總部-新增項目-電腦', False)
+            pg.keyboard.press('Escape')
+            check(pg.locator(K + '[data-role="pm-add-form"]').count() == 0, 'Esc 關掉新增')
+            shot(pg, '07-總部-電腦-填了一些')
+
+            # 改名、移除（有金額擋）、停用
+            pg.click(row(uid) + ' [data-act="open"]')
+            pg.fill(panel + '[data-role="pm-rename"]', '外部課程費')
+            pg.click(panel + '[data-act="rename"]')
+            toast(pg, '已改名')
+            check('外部課程費' in pg.locator(row(uid)).inner_text(), '改名')
+            pg.click(panel + '[data-act="remove"]')
+            pg.click('.dialog .btn-primary, .dialog .btn-danger')
+            toast(pg, '只能停用')
+            pg.click(panel + '[data-act="stop"]')
+            pg.click('.dialog button:has-text("%d 年 %d 月")' % (int(NEXT[:4]), int(NEXT[5:])))
+            toast(pg, '已停用')
+            check(any(a['acc_id'] == uid for a in month('S30')['accounts']) and not any(a['acc_id'] == uid for a in month('S30', NEXT)['accounts']), '停用：這個月還在，下個月起不見')
+            srow = pg.locator(K + '.pm-r:has([data-cell="%s"])' % sid).get_attribute('data-acc')
+            pg.click(row(srow) + ' .nm [data-act="open"]')
+            pg.click(panel + '[data-act="remove"]')
+            pg.click('.dialog .btn-primary, .dialog .btn-danger')
+            toast(pg, '已移除')
+            pg.wait_for_function("(a) => !document.querySelector('#pm-' + a)", arg=srow)
+            check(True, '沒有金額的可以移除')
+            pg.click(group('人事') + '[data-act="open-sub"]')
+            pg.fill(panel + '[data-role="pm-rename"]', '進修')
+            pg.click(panel + '[data-act="rename"]')
+            pg.wait_for_selector(group('人事') + '[data-role="pm-sub"]:has-text("進修")')
+            check(True, '分組可以改名')
+            pg.click(panel + '[data-act="close"]')
+
+            # 新竹光復：共用科目照舊，加自己的
+            go(pg, 'S01')
+            shot(pg, '08-光復-電腦')
+            check('教育訓練' not in pg.inner_text(K) and '進修' not in pg.inner_text(K) and '外部課程' not in pg.inner_text(K), '總部的項目光復看不到')
+            check(pg.locator(row('A065') + ' [data-act="use"]').inner_text().startswith('沿用'), '沿用按鈕：%s' % pg.locator(row('A065') + ' [data-act="use"]').inner_text())
+            check(live('S01', 'A065') == [], '不按沿用就不算')
+            pg.click(row('A065') + ' [data-act="use"]')
+            saved(pg)
+            check([e['amount'] for e in live('S01', 'A065')] == [900], '按沿用才算')
+            add(pg, '可控', '', '活動費', 'add-sub')
+            pg.wait_for_selector(group('可控') + '[data-role="pm-sub"]:has-text("活動費")')
+            g1 = pg.locator(group('可控') + '[data-role="pm-sub"]:has-text("活動費")').get_attribute('data-sub')
+            n1 = month('S01')['result']['net_profit']
+            add(pg, '可控', g1, '開幕花籃')
+            pg.wait_for_function("() => (document.activeElement.dataset.cell || '').startsWith('U')", timeout=15000)
+            pg.keyboard.type('300')
+            pg.keyboard.press('Tab')
+            saved(pg)
+            check(round(n1 - month('S01')['result']['net_profit'], 2) == 300, '光復淨利少 300')
+            check('開幕花籃' not in json.dumps(month('S30'), ensure_ascii=False), '光復的項目總部看不到')
+            pg.click(group('食材') + '[data-act="add-item"][data-sub=""]')
+            chips = pg.locator(K + '.pm-chips button').count()
+            if chips:
+                first = pg.locator(K + '.pm-chips button').first
+                hid = first.get_attribute('data-acc')
+                first.click()
+                pg.wait_for_selector(row(hid))
+                check(True, '沒用到的現成項目可以叫出來：%s' % hid)
+            go(pg, 'S02')
+            check('開幕花籃' not in pg.inner_text(K) and pg.locator(K + '[data-cell]').count() > 20, '第一次用的單位：手動項目都列出來')
+
+            # ---------- ⑥ 跳到還缺、匯入、下載、定稿、舊網址 ----------
+            go(pg, 'S30')
+            n = int(tile(pg, 'missing').split()[0])
+            check(n == pg.locator(K + '[data-role="pm-missing"] [data-act="jump"]').count() == pg.locator(K + '.pm-r.miss').count(), '還缺 %d 項：數字、清單、底色一致' % n)
+            pg.click(K + '[data-k="missing"] [data-act="jump"]')
+            check(bool(pg.evaluate("() => document.activeElement.dataset.cell")), '「從第一項開始填」跳到那一格')
+            with pg.expect_download() as dl:
+                pg.click(K + '[data-act="download"]')
+            txt = pathlib.Path(dl.value.path()).read_text('utf-8-sig')
+            check('益誠代墊' in txt and '外部課程費' in txt, '下載明細有總部自己的項目名稱')
+            go(pg, 'S01')
+            pg.click(K + '[data-act="import"]')
+            pg.wait_for_selector(K + '[data-role="pnl-import"]')
+            shot(pg, '09-匯入', False)
+            pg.click(K + '[data-role="pnl-back"]')
+            settle(pg)
+            for old in ['pending', 'food', 'revenue']:
+                pg.evaluate("(h) => { location.hash = h; }", '#/pnl/%s?store=S02' % old)
+                pg.wait_for_function("() => location.hash.startsWith('#/pnl/month')")
+                settle(pg)
+                check(pg.input_value(K + '[data-role="pnl-store"]') == 'S02', '舊網址 %s 轉到本月損益、單位照舊' % old)
+            pg.evaluate("() => { location.hash = '#/pnl/import'; }")
+            pg.wait_for_selector(K + '[data-role="pnl-import"]')
+            check(True, '舊網址 import 轉到匯入')
+            go(pg, 'S30')
+            pg.click(K + '[data-act="finalize"]')
+            pg.wait_for_selector('.dialog')
+            shot(pg, '10-定稿確認', False)
+            pg.click('.dialog .btn-danger')
+            toast(pg, '沒勾')
+            for c in pg.locator('.dialog input[type=checkbox]').all():
+                c.check()
+            pg.click('.dialog .btn-danger')
+            toast(pg, '已定稿')
+            pg.wait_for_function("() => document.querySelector('[data-keep=pnl] [data-role=pnl-month-status]').textContent === '已定稿'")
+            check(pg.locator(K + '[data-cell]:not([disabled])').count() == 0 and pg.locator(K + '[data-act="add-item"]').count() == 0, '定稿後不能改、不能新增')
+            shot(pg, '11-總部-已定稿')
+            pg.click(K + '[data-act="unlock"]')
+            pg.fill('.dialog [data-role="pnl-reason"]', '改一筆')
+            pg.click('.dialog .btn-danger')
+            toast(pg, '已解除定稿')
+            pg.wait_for_selector(K + '[data-cell]:not([disabled])')
+            pg.evaluate("() => { location.hash = '#/pnl/dashboard?store=S30'; }")
+            pg.wait_for_selector(K + '[data-role="pnl-metric"]')
+            shot(pg, '12-比較走勢', False)
+            check(pg.locator(K + '[data-role="pnl-pending-link"]').count() <= 1, '比較走勢打得開')
+            check(wide(pg) <= 0, '電腦版沒有橫向捲動')
+
+            # ---------- ⑦ 權限 ----------
+            rd = new_page('pnlrd')
+            rd.click('[data-nav="pnl"]')
+            settle(rd)
+            check(rd.locator(K + 'input').count() == 0 and rd.locator(K + '[data-act="add-item"]').count() == 0 and rd.locator(K + '[data-role="pm-row"]').count() == 0, '只能看的人：沒有輸入格、沒有新增、沒有逐項')
+            check(rd.locator(K + '[data-k]').count() == 3, '只能看的人：收入、支出、淨利')
+            shot(rd, '13-只能看的人', False)
+            wr = new_page('pnlwr')
+            wr.click('[data-nav="pnl"]')
+            settle(wr)
+            check(wr.locator(K + '[data-act="finalize"]').count() == 0 and wr.locator(K + '[data-act="add-item"]').count() > 5, '填寫的人：能新增、不能定稿')
+            wr.context.close()
+
+            # 主管在設定頁把「損益檢視」「損益填寫」改成看不到小辛辣總部
+            pg.evaluate("() => { location.hash = '#/pnl/settings?tab=users'; }")
+            pg.wait_for_selector(K + '[data-role="pnl-settings"]')
+            pg.click(K + '[data-tab="users"]')
+            for who in ['PNLRD', 'PNLWR']:
+                tr = K + '[data-role="pnl-set-row"][data-id="管理系統:%s"] ' % who
+                pg.wait_for_selector(tr)
+                pg.locator(tr + '[data-f="uall"]').uncheck()
+                for s in ['S01', 'S02']:
+                    pg.locator(tr + '[data-v="%s"]' % s).check()
+            shot(pg, '14-設定-可看單位', False)
+            check('小辛辣總部' in pg.locator(K + '[data-role="pnl-set-users"]').inner_text(), '設定頁看得到單位名稱')
+            pg.click(K + '[data-act="user-save"]')
+            pg.wait_for_selector('.dialog')
+            pg.click('.dialog .btn-primary')
+            toast(pg, '使用者已存檔')
+            rd.reload()
+            if rd.locator('#login-username').count():
+                rd.fill('#login-username', 'pnlrd'); rd.fill('#login-password', 'e2e-pw'); rd.click('[data-role="submit"]')
+            rd.wait_for_selector('[data-nav="pnl"]', state='attached')
+            rd.click('[data-nav="pnl"]')
+            settle(rd)
+            opts = rd.locator(K + '[data-role="pnl-store"] option').all_inner_texts()
+            check('小辛辣總部' not in opts and '新竹光復店' in opts, '看不到的單位不在選單：%s' % opts)
+            rd.evaluate("() => { location.hash = '#/pnl/month?store=S30'; }")
+            settle(rd)
+            check(rd.input_value(K + '[data-role="pnl-store"]') != 'S30', '直接打網址也進不去')
+            rd.evaluate("() => { location.hash = '#/pnl/dashboard'; }")
+            rd.wait_for_selector(K + '[data-role="pnl-metric"]')
+            check('全部門市' not in rd.locator(K + '[data-role="pnl-store"]').inner_text(), '沒有「全部門市」合計')
+            for a, pl in [('getMonth', {'store_id': 'S30', 'month': M}), ('getMonth', {'store_id': 'ALL', 'month': M}), ('getTrend', {'store_id': 'S30', 'month': M, 'n': 3}), ('getTrend', {'store_id': 'ALL', 'month': M, 'n': 3}),
+                          ('getTrendMulti', {'store_ids': ['S01', 'S30'], 'month': M, 'n': 3}), ('exportEntries', {'store_id': 'S30', 'month': M})]:
+                body = {'action': 'dzyProxy', 'key': KEY, 'level': 'read', 'account': 'PNLRD', 'operator': 'x', 'inner': a, 'payload': pl}
+                req = urllib.request.Request('http://127.0.0.1:%d/pnl/api' % BPORT, data=json.dumps(body).encode())
+                res = json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+                check(res['ok'] is False, '後端也擋：%s %s → %s' % (a, pl.get('store_id') or pl.get('store_ids'), res.get('error')))
+            rd.context.close()
+
+            # ---------- ⑧ 手機 ----------
+            mb = new_page('pnladm', 390, 844)
+            mb.evaluate("() => { location.hash = '#/pnl/month'; }")
+            settle(mb)
+            for s, nm in [('S30', '總部'), ('S01', '光復')]:
+                go(mb, s)
+                check(wide(mb) <= 0, '手機 %s：沒有橫向捲動（%s）' % (nm, wide(mb)))
+                small = mb.locator(K + '.pm button, ' + K + '.pm select, ' + K + '.pm input').evaluate_all("els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => e.textContent || e.dataset.cell).slice(0,5)")
+                check(not small, '手機 %s：按鈕與格子都夠高：%s' % (nm, small))
+                shot(mb, '2%d-%s-手機' % (0 if s == 'S30' else 1, nm))
+            go(mb, 'S30')
+            mb.tap(group('雜項支出') + '[data-act="add-item"]')
+            mb.wait_for_selector(K + '[data-role="pm-new-name"]')
+            mb.fill(K + '[data-role="pm-new-name"]', '文宣印刷')
+            check(wide(mb) <= 0, '手機新增項目：沒有橫向捲動')
+            shot(mb, '22-總部-新增項目-手機', False)
+            mb.tap(K + '[data-role="pm-add-form"] [type=submit]')
+            mb.wait_for_selector(K + '.pm-r:has-text("文宣印刷")')
+            mb.tap(row('A213') + ' .nm [data-act="open"]')
+            mb.wait_for_selector(K + '[data-role="pm-panel"]')
+            check(wide(mb) <= 0, '手機點項目名稱：沒有橫向捲動')
+            shot(mb, '23-總部-點項目名稱-手機', False)
+            mb.evaluate("() => { location.hash = '#/pnl/dashboard'; }")
+            mb.wait_for_selector(K + '[data-role="pnl-metric"]')
+            check(wide(mb) <= 0, '手機比較走勢：沒有橫向捲動')
+
+            check(not errors, '沒有程式錯誤：%s' % errors[:3])
+            check(not mock.leaked, '沒有送出不該送的欄位：%s' % mock.leaked[:3])
+            browser.close()
+    finally:
+        httpd.shutdown()
+
+
+if __name__ == '__main__':
+    main()

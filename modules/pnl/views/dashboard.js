@@ -1,6 +1,6 @@
 /**
- * modules/pnl/views/dashboard.js — 儀表板（原生化 P3 T14；行為對照舊網站 ~/mala-pnl-auto/gas/dashboard.html）
- * 門市（可看全部時多「全部門市」）＋月份；頁首「本月待補 N 項 → 前往填資料」（全部門市只顯示各店合計、不附連結）；
+ * modules/pnl/views/dashboard.js — 比較走勢（原名儀表板；行為對照舊網站 ~/mala-pnl-auto/gas/dashboard.html）
+ * 門市（可看全部時多「全部門市」）＋月份；頁首「還缺 N 項，去填」（單店）；
  * 六列（營業額、稅後淨利、食材、人事、可控、不可控）：本月金額＋佔營收＋較上月＋12 個月走勢（自繪 SVG）。
  * 沒有科目明細與待補清單（Eason 2026-09-29 拿掉）。純函式在 dashboard-lib.js。
  */
@@ -9,13 +9,14 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml } from './common.js';
+import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, downloadCsvFile, downloadEntriesCsv } from './common.js';
 import {
-  METRICS, LEGEND_DEFAULT_MAX, safeNum, fmtInt, fmtPct1, sameStringSet, metricValue, deltaInfo, monthIsEmpty, countPending,
+  METRICS, LEGEND_DEFAULT_MAX, safeNum, fmtInt, fmtPct1, sameStringSet, metricValue, deltaInfo, monthIsEmpty,
   statusText, statusTextAll, estimatedBlocks, estimateNotes, metricTitle, brandOptions, assignSeriesColors, visibleStoreIds,
   defaultHidden, sumMultiAt, chartGeometry, chartSvg, tooltipRows, buildStoreSeries, buildMultiSeries,
-  buildPnlCsvRows, buildEntriesCsvRows, buildCsv, withBom, csvFilename, threeLinesHtml
+  buildPnlCsvRows, buildCsv, withBom, csvFilename, threeLinesHtml
 } from './dashboard-lib.js';
+import { missingIds } from './month-lib.js';
 
 const STYLE = `
 .pnl-filters{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
@@ -49,18 +50,6 @@ const STYLE = `
 @media (max-width:767px){.pnl-metric{grid-template-columns:1fr;padding:12px}.pnl-metric-value{font-size:22px}}
 `;
 
-function downloadCsvFile(filename, csvWithBom) {
-  const url = URL.createObjectURL(new Blob([csvWithBom], { type: 'text/csv;charset=utf-8;' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.setAttribute('data-role', 'pnl-download');
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 export function mountDashboard(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true;
@@ -77,6 +66,7 @@ export function mountDashboard(el, ctx) {
   let lastW = 0;
 
   const nowMonth = () => currentMonth();
+  const accountsNow = () => (cur && cur.data.accounts) || (settings && settings.accounts) || [];   // 單位有自己的科目就用它的
   const nameOf = (sid) => nameMap[sid] || sid;
   const q = (s) => el.querySelector(s);
 
@@ -123,21 +113,7 @@ export function mountDashboard(el, ctx) {
   function setCsv(on) { el.querySelectorAll('[data-act^="pnl-csv-"]').forEach((b) => { b.disabled = !on; }); }
   const csvLabel = (sid) => (sid === 'ALL' ? '全部' : nameOf(sid));
 
-  async function downloadEntries(btn) {
-    const { store, month } = cur;
-    btn.disabled = true;
-    const r = await call(ctx, 'exportEntries', { store_id: store, month });
-    if (!alive) return;
-    btn.disabled = false;
-    if (!r.ok) { ctx.ui.toast(errText(r), 'error'); return; }
-    const meta = {}; storeList.forEach((x) => { meta[x.store_id] = x; });
-    const rows = buildEntriesCsvRows((r.data && r.data.entries) || [], {
-      accountName: (id) => { const a = ((settings && settings.accounts) || []).find((x) => x.acc_id === id); return a ? a.name : id; },
-      storeName: (sid) => (meta[sid] && meta[sid].name) || sid,
-      storeBrand: (sid) => (meta[sid] && meta[sid].brand) || ''
-    });
-    downloadCsvFile(csvFilename('明細', csvLabel(store), month), withBom(buildCsv(rows)));
-  }
+  const downloadEntries = (btn) => downloadEntriesCsv(ctx, btn, { store: cur.store, month: cur.month, label: csvLabel(cur.store), settings, isAlive: () => alive });
 
   function skeleton() {
     setCsv(false);
@@ -189,22 +165,17 @@ export function mountDashboard(el, ctx) {
     const isAll = store === 'ALL';
     const empty = monthIsEmpty(data, isAll);
     const result = data.result || null;
-    const accounts = (settings && settings.accounts) || [];
+    const accounts = accountsNow();
 
     setCsv(true);
     setThreeLines(data.three_lines);
     q('[data-role="pnl-month-status"]').textContent = isAll ? statusTextAll(data, nameOf) : statusText(data);
 
-    // 本月待補 N 項
+    // 還缺 N 項（單店才有；全部門市看首頁提醒）
     const hint = q('[data-role="pnl-pending-hint"]');
-    const n = empty ? 0 : countPending(result, isAll);
-    hint.textContent = '';
+    const n = empty || isAll ? 0 : missingIds(data, accounts, month, nowMonth()).length;
     hint.hidden = !n;
-    if (n) {
-      const text = (isAll ? '本月各店合計待補 ' : '本月待補 ') + n + ' 項';
-      if (isAll || !canWrite(settings)) hint.textContent = text;
-      else hint.innerHTML = `<a href="#/pnl/pending" data-act="pnl-goto-pending" data-role="pnl-pending-link">${esc(text)} → 前往填資料</a>`;
-    }
+    hint.innerHTML = !n ? '' : canWrite(settings) ? `<a href="#/pnl/month" data-act="pnl-goto-pending" data-role="pnl-pending-link">還缺 ${n} 項，去填</a>` : `還缺 ${n} 項`;
 
     // 圖例／品牌
     const brands = isAll ? brandOptions(storeList) : [];
@@ -374,12 +345,12 @@ export function mountDashboard(el, ctx) {
     if (act === 'pnl-retry') { ev.preventDefault(); if (settings) load(); else boot(); return; }
     if (!cur) return;
     if (act === 'pnl-csv-pnl') {
-      const rows = buildPnlCsvRows((settings && settings.accounts) || [], cur.data.result || {});
+      const rows = buildPnlCsvRows(accountsNow(), cur.data.result || {});
       downloadCsvFile(csvFilename('損益', csvLabel(cur.store), cur.month), withBom(buildCsv(rows)));
       return;
     }
     if (act === 'pnl-csv-entries') { downloadEntries(t); return; }
-    if (act === 'pnl-goto-pending') { ev.preventDefault(); ctx.nav('pending', { store: cur.store, month: cur.month }); return; }
+    if (act === 'pnl-goto-pending') { ev.preventDefault(); ctx.nav('month', { store: cur.store, month: cur.month }); return; }
     if (act === 'pnl-brand') { brandFilter = t.getAttribute('data-brand'); render(); return; }
     if (act === 'pnl-legend') {
       legendTouched = true;

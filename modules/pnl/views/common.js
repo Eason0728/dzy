@@ -4,6 +4,10 @@
  */
 'use strict';
 
+import { call, errText } from '../lib/api.js';
+import { storeOptions } from '../state.js';
+import { buildEntriesCsvRows, buildCsv, withBom, csvFilename } from './dashboard-lib.js';
+
 /** 最近 n 個月（含本月，新到舊）'YYYY-MM' */
 export function monthList(cur, n) {
   const out = [];
@@ -46,4 +50,35 @@ export function money(n) {
   if (typeof n !== 'number' || !isFinite(n)) return '';
   const r = Math.round(n * 100) / 100;
   return r.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
+}
+
+export function downloadCsvFile(filename, csvWithBom) {
+  const url = URL.createObjectURL(new Blob([csvWithBom], { type: 'text/csv;charset=utf-8;' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.setAttribute('data-role', 'pnl-download');
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 下載明細 CSV（本月損益、比較走勢共用）；單位自己的科目名稱由後端 unit_accounts 帶回 */
+export async function downloadEntriesCsv(ctx, btn, o) {
+  btn.disabled = true;
+  const r = await call(ctx, 'exportEntries', { store_id: o.store, month: o.month });
+  if (!o.isAlive()) return;
+  btn.disabled = false;
+  if (!r.ok) { ctx.ui.toast(errText(r), 'error'); return; }
+  const stores = {}, names = {};
+  storeOptions(o.settings, false).forEach((x) => { stores[x.store_id] = x; });
+  ((o.settings && o.settings.accounts) || []).forEach((a) => { names[a.acc_id] = a.name; });
+  ((r.data && r.data.unit_accounts) || []).forEach((a) => { names[a.store_id + '|' + a.acc_id] = a.name; });
+  const rows = buildEntriesCsvRows((r.data && r.data.entries) || [], {
+    accountName: (id, sid) => names[sid + '|' + id] || names[id] || id,
+    storeName: (sid) => (stores[sid] && stores[sid].name) || sid,
+    storeBrand: (sid) => (stores[sid] && stores[sid].brand) || ''
+  });
+  downloadCsvFile(csvFilename('明細', o.label, o.month), withBom(buildCsv(rows)));
 }

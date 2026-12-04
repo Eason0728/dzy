@@ -29,6 +29,7 @@ export async function call(ctx, action, payload) {
 export function errText(r) {
   if (!r) return '發生錯誤，請稍後再試';
   if (r.error === 'AUTH') return '登入已過期，請重新登入管理系統';
+  if (r.error === 'RATE_LIMIT') return '現在太多人在用，過一分鐘再試';
   if (r.error === 'FORBIDDEN') return '沒有權限做這件事';
   if (r.error === 'BUSY') return r.message && r.message !== 'BUSY' ? r.message : '系統忙碌中，請稍後再試';
   return r.message || r.error || '發生錯誤，請稍後再試';

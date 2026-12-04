@@ -12,7 +12,7 @@ import urllib.request
 
 KEY = 'test-dzy-key-0123456789abcdef'
 READ = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getJob']
-ADMIN = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits',
+ADMIN = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'loadUnitAccounts',
          'getJob', 'adminSelfCheck', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01']
 FORBIDDEN_FIELDS = ('key', 'token', 'operator', 'level', 'inner', 'account')
 
@@ -42,6 +42,6 @@ def proxy(mock, body):
             mock.leaked.append('PNL FIELD %s in %s' % (k, action))
     mock.pnl_calls = getattr(mock, 'pnl_calls', []) + [(action, level)]
     out = {'action': 'dzyProxy', 'key': KEY, 'level': level, 'account': who.upper()[:40], 'operator': u['user']['name'], 'inner': action, 'payload': payload}
-    req = urllib.request.Request(os.environ['PNL_RUNNER'], data=json.dumps(out).encode('utf-8'), headers={'Content-Type': 'text/plain'})
+    req = urllib.request.Request(os.environ['PNL_RUNNER'], data=json.dumps(out).encode('utf-8'), headers={'Content-Type': 'text/plain', 'X-Forwarded-For': 'e2e-%d' % (len(mock.pnl_calls) // 60)})   # 執行器每個來源每分鐘 120 次，測試跑得比人快
     with urllib.request.urlopen(req, timeout=60) as resp:
         return 200, json.loads(resp.read().decode('utf-8'))

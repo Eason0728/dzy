@@ -42,7 +42,7 @@ P_READ = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries
 P_WRITE = ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits']
 P_ADMIN = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits']
 SENSITIVE = ('pin_master', 'token', 'operator', 'key', 'level', 'inner', 'adminKey', 'code', 'pass', 'password')
-PNL_TABS = [('dashboard', '儀表板'), ('pending', '待補'), ('food', '食材'), ('labor', '人事'), ('controllable', '可控'), ('uncontrollable', '不可控'), ('revenue', '營業收入'), ('import', '匯入'), ('settings', '設定')]
+PNL_TABS = [('month', '本月損益'), ('dashboard', '比較走勢'), ('settings', '設定')]
 PURCHASE_TAB_POOL = [('review', '待核對'), ('confirmed', '已入帳'), ('failed', '辨識失敗'), ('alerts', '價格提醒'), ('price', '單價走勢'), ('cost', '食材成本'), ('daily', '每日進貨'), ('items', '品項廠商'), ('users', '帳號')]
 STORE_POOL = [('gf', '新竹光復'), ('mc', '台中美村'), ('nc', '員林南昌'), ('ck', '中央廚房')]
 
@@ -175,7 +175,9 @@ class MockEmbeds(MockBackend):
             return 200, {'ok': True, 'data': {'months': [], 'stores': {}}}
         if ns == 'pnl' and action == 'getMonth':
             n = self.ds['pending'].get(payload.get('store_id'), 0)
-            return 200, {'ok': True, 'data': {'result': {'pending': [{'k': i} for i in range(n)]}}}
+            ids = ['X%d' % i for i in range(n)]
+            return 200, {'ok': True, 'data': {'status': '草稿', 'entries': [], 'result': {'pending': ids, 'accounts': {}, 'blocks': {}}, 'prefill': {i: {'amount': 1, 'month': '2026-01'} for i in ids},
+                                              'accounts': [{'acc_id': i, 'name': i, 'block': '可控', 'mode': '手動', 'active': True, 'in_pnl': True, 'params': {}, 'sort': 1} for i in ids]}}
         if action == 'getDoc' and payload.get('no') == 'MISSING':
             return 200, {'ok': False, 'error': 'NOT_FOUND', 'code': 'NOT_FOUND'}
         return 200, {'ok': True, 'data': {'echo': action, 'payload': payload, 'operator': '%s（%s）（管理系統）' % (u['user']['name'], who)}}
@@ -289,7 +291,7 @@ def main():
             check(badge == (str(ds['counts']['review']) if ds['counts']['review'] > 0 else ''), '貨單核對卡片件數＝待核對張數（0 不顯示）：%r' % badge)
             check(len(mock.counts_hits) == 1 and mock.counts_hits[0] == {'ticket': ds['ticket']} and len([c for c in mock.sso_calls if c[0] == 'finall']) == 1, 'badge 與 alerts 共用一張券、/sso/counts 只打一次且只帶 ticket：%s' % mock.counts_hits)
             m_num = int(pg.evaluate("() => new Date(Date.now() + 8*3600*1000).getUTCMonth() + 1"))
-            want_pnl = ['%s %d 月損益還有 %d 項待補' % (n, m_num, ds['pending'][c]) for c, n in ds['stores'] if ds['pending'][c] > 0]
+            want_pnl = ['%s %d 月損益還缺 %d 項' % (n, m_num, ds['pending'][c]) for c, n in ds['stores'] if ds['pending'][c] > 0]
             got_pnl = alert_lines(pg, 'pnl')
             pnltxt = pg.locator('[data-role="alert-list"][data-module="pnl"]').inner_text()
             check(got_pnl == want_pnl if want_pnl else '沒有待辦' in pnltxt, '損益首頁提醒 預期 %s 實際 %s' % (want_pnl or '沒有待辦', got_pnl or pnltxt))
@@ -303,7 +305,7 @@ def main():
                 tgt = next(c for c, _ in ds['stores'] if ds['pending'][c] > 0)
                 pg.locator('[data-role="alert-list"][data-module="pnl"] [data-role="alert-row"]').first.click()
                 pg.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
-                check(pg.evaluate('location.hash') == '#/pnl/pending?store=%s' % tgt, '點損益提醒 → #/pnl/pending?store=%s：%s' % (tgt, pg.evaluate('location.hash')))
+                check(pg.evaluate('location.hash') == '#/pnl/month?store=%s' % tgt, '點損益提醒 → #/pnl/month?store=%s：%s' % (tgt, pg.evaluate('location.hash')))
                 pg.goto(SITE + '/index.html#/home')
                 wait_home_loaded(pg, 'purchase')
             pre_tab = None   # 點過提醒就已掛載（keepAlive），之後從側欄進來會停在那個分頁
@@ -421,12 +423,12 @@ def main():
             tfr2 = frame_of(pg, TRANSFER_ORIGIN)
             check(tfr2.evaluate('window.__mark') == 'kept' and pg.locator('[data-keep="transfer-fin"] iframe').count() == 1, '切走再回來：調撥 iframe 沒重載（keepAlive）、只有一個 iframe')
 
-            # ====== ⑤ 損益試算（填級，原生畫面）：八分頁、沒有 iframe／密碼框、不外洩金鑰 ======
+            # ====== ⑤ 損益試算（填級，原生畫面）：兩個分頁、沒有 iframe／密碼框、不外洩金鑰 ======
             pg.click('[data-role="nav-desktop"] [data-nav="pnl"]')
             pg.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(pg, '填級')
-            check([t['id'] for t in tabs(pg)] == [t for t, _ in PNL_TABS[:8]], '填級（pnl.write）：八個分頁、沒有「設定」：%s' % [t['id'] for t in tabs(pg)])
-            for tid, _ in R.sample(PNL_TABS[:8], 8):
+            check([t['id'] for t in tabs(pg)] == [t for t, _ in PNL_TABS[:2]], '填級（pnl.write）：兩個分頁、沒有「設定」：%s' % [t['id'] for t in tabs(pg)])
+            for tid, _ in R.sample(PNL_TABS[:2], 2):
                 pg.locator('[data-role="view-nav"] .nav-item[data-view="%s"]' % tid).click()
                 pg.wait_for_function("(h) => location.hash.split('?')[0] === h", arg='#/pnl/%s' % tid, timeout=5000)
                 pg.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=8000)
@@ -435,7 +437,7 @@ def main():
                 pg.wait_for_function("(t) => { const a = document.querySelector('[data-role=view-nav] .nav-item.is-active'); return a && a.getAttribute('data-view') === t; }", arg=tid, timeout=5000)
                 check(pg.locator('[data-role="view-nav"] .nav-item.is-active').get_attribute('data-view') == tid, '損益分頁 %s：頁頂高亮跟著換' % tid)
             check(any(c[0] == 'pnl' and c[1] == 'getTrend' for c in mock.ns_calls) and any(c[0] == 'pnl' and c[1] == 'getSettings' for c in mock.ns_calls), '原生儀表板經代轉讀到 getSettings／getTrend（ctx.api.call(pnl)）')
-            check(not [c for c in mock.ns_calls if c[1] in P_WRITE], '填級只瀏覽八個分頁：沒有任何寫入代轉')
+            check(not [c for c in mock.ns_calls if c[1] in P_WRITE], '填級只瀏覽兩個分頁：沒有任何寫入代轉')
             pg.screenshot(path=os.path.join(ART, 'embeds-pnl.png'))
             pg.context.close()
 
@@ -447,11 +449,11 @@ def main():
             wait_home_loaded(rd, 'pnl')
             check('沒有待辦' in rd.locator('[data-role="alert-list"][data-module="pnl"]').inner_text() and not [c for c in mock.ns_calls if c[3] == 'pnlread'], '看級：首頁提醒不算待補（沒打 getMonth）')
             rd.click('[data-role="nav-desktop"] [data-nav="pnl"]')
-            rd.wait_for_selector('[data-keep="pnl"] [data-role="pnl-dash-head"]', timeout=10000)
+            rd.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(rd, '看級')
-            check([t['id'] for t in tabs(rd)] == ['dashboard'], '看級：只剩儀表板分頁：%s' % [t['id'] for t in tabs(rd)])
+            check([t['id'] for t in tabs(rd)] == ['month', 'dashboard'], '看級：兩個分頁：%s' % [t['id'] for t in tabs(rd)])
             rd.wait_for_function("() => !document.querySelector('[data-keep=pnl] [data-role=pnl-loading]') && !document.querySelector('[data-keep=pnl] [data-role=pnl-skeleton]')", timeout=10000)
-            check(any(c[1] == 'getMonth' and c[3] == 'pnlread' for c in mock.ns_calls), '看級：儀表板 getMonth（讀）放行')
+            check(any(c[1] == 'getMonth' and c[3] == 'pnlread' for c in mock.ns_calls), '看級：本月損益 getMonth（讀）放行')
             check(not [c for c in mock.ns_calls if c[3] == 'pnlread' and c[1] in P_WRITE], '看級：沒有任何寫入代轉')
             rd.goto(SITE + '/index.html#/pnl/settings')
             rd.wait_for_timeout(800)
@@ -461,9 +463,9 @@ def main():
             am = new_page()
             do_login(am, 'pnladm')
             am.click('[data-role="nav-desktop"] [data-nav="pnl"]')
-            am.wait_for_selector('[data-keep="pnl"] [data-role="pnl-dash-head"]', timeout=10000)
+            am.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(am, '管級')
-            check([t['id'] for t in tabs(am)] == [t for t, _ in PNL_TABS], '管級（pnl.admin）：九個分頁含設定：%s' % [t['id'] for t in tabs(am)])
+            check([t['id'] for t in tabs(am)] == [t for t, _ in PNL_TABS], '管級（pnl.admin）：三個分頁含設定：%s' % [t['id'] for t in tabs(am)])
             am.locator('[data-role="view-nav"] .nav-item[data-view="settings"]').click()
             am.wait_for_function("() => location.hash === '#/pnl/settings'", timeout=5000)
             am.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-set"], [data-keep="pnl"] [data-role="pnl-error"], [data-keep="pnl"] .tabs, [data-keep="pnl"] .card', timeout=8000)
@@ -491,7 +493,7 @@ def main():
             r3 = dtf.evaluate("() => window.__call('d3', 'adminUpdate', {op:'memoryEdit'})")
             check(r1.get('ok') is True and r2 == {'ok': False, 'error': '試跑模式，未寫入', 'code': 'DRYRUN'} and r3 == {'ok': False, 'error': '試跑模式，未寫入', 'code': 'DRYRUN'}, '試跑：調撥讀取照常、buildMonthlyReport／adminUpdate 回 DRYRUN：%s' % [r2, r3])
             dr.click('[data-role="nav-desktop"] [data-nav="pnl"]')
-            dr.wait_for_selector('[data-keep="pnl"] [data-role="pnl-dash-head"]', timeout=10000)
+            dr.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(dr, '試跑')
             dr.wait_for_function("() => !document.querySelector('[data-keep=pnl] [data-role=pnl-skeleton]')", timeout=10000)
             check(any(c[1] == 'getSettings' and c[3] == 'finall' for c in mock.ns_calls), '試跑：損益原生畫面讀取照常（getSettings 放行）')

@@ -1,19 +1,19 @@
 /**
  * modules/pnl/index.js — 損益試算（原生化 P3，2026-11-03；規格 ~/dzy/docs/pnl-native/spec.md §2）
- * 四頁原生畫面：儀表板、填資料（待補＋五類）、匯入、設定。每次讀寫經平台代轉（ns pnl）到 Mac mini 的損益後端；
- * 不再嵌 mala-pnl.github.io，也沒有任何登入表單。首頁提醒 alerts()：有「填」以上權限才算本月待補。
+ * 三個分頁：本月損益（含匯入）、比較走勢、設定。每次讀寫經平台代轉（ns pnl）到 Mac mini 的損益後端；
+ * 不再嵌 mala-pnl.github.io，也沒有任何登入表單。首頁提醒 alerts()：有「填」以上權限才算本月還缺幾項。
  */
 'use strict';
 
 import { mountDashboard } from './views/dashboard.js';
-import { mountEntry } from './views/entry.js';
+import { mountMonth } from './views/month.js';
+import { missingIds } from './views/month-lib.js';
 import { mountImport } from './views/import.js';
 import { mountSettings } from './views/settings.js';
 import { reset } from './state.js';
 import { call } from './lib/api.js';
 import { currentMonth, buildAlerts } from './bridge.js';
 
-const ENTRY_VIEWS = ['pending', 'food', 'labor', 'controllable', 'uncontrollable', 'revenue'];
 const ALERT_CACHE_MS = 10 * 60 * 1000;
 
 let currentEl = null;
@@ -26,11 +26,25 @@ function renderView(el, ctx) {
   while (el.firstChild) el.removeChild(el.firstChild);
   const v = ctx.viewId;
   let r;
-  if (ENTRY_VIEWS.indexOf(v) !== -1) r = mountEntry(el, ctx, v);
-  else if (v === 'import') r = mountImport(el, ctx);
-  else if (v === 'settings') r = mountSettings(el, ctx);
-  else r = mountDashboard(el, ctx);
+  if (v === 'settings') r = mountSettings(el, ctx);
+  else if (v === 'dashboard') r = mountDashboard(el, ctx);
+  else if (ctx.params && ctx.params.tool === 'import') r = mountImportTool(el, ctx);
+  else r = mountMonth(el, ctx);
   viewUnmount = typeof r === 'function' ? r : null;
+}
+
+/** 匯入檔案：從「本月損益」進來，上面有一個回去的按鈕 */
+function mountImportTool(el, ctx) {
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'btn btn-secondary';
+  back.setAttribute('data-role', 'pnl-back');
+  back.style.marginBottom = '12px';
+  back.textContent = '回本月損益';
+  back.addEventListener('click', () => ctx.nav('month', {}));
+  const box = document.createElement('div');
+  el.append(back, box);
+  return mountImport(box, ctx);
 }
 
 async function loadPending(ctx) {
@@ -40,8 +54,7 @@ async function loadPending(ctx) {
   const month = currentMonth();
   const rows = await Promise.all(stores.map(async (st) => {
     const r = await call(ctx, 'getMonth', { store_id: st.store_id, month });
-    const p = r.ok && r.data && r.data.result ? r.data.result.pending : null;
-    return { store_id: st.store_id, name: st.name || st.store_id, count: Array.isArray(p) ? p.length : 0 };
+    return { store_id: st.store_id, name: st.name || st.store_id, count: r.ok && r.data && r.data.result ? missingIds(r.data, s.data.accounts, month, month).length : 0 };
   }));
   return buildAlerts(rows, month);
 }
