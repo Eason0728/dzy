@@ -60,6 +60,8 @@ t('類別完整資料：待補、已填、選填、固定全列；選填排最�
 });
 t('來源標示與多來源加總', () => {
   assert.equal(sourceLabel('連接器:現金帳'), '現金帳（連接器）');
+  assert.equal(sourceLabel('系統帶入:薪資計算'), '薪資計算（連接器）');
+  assert.equal(sourceLabel('連接器:薪資計算'), '薪資計算（連接器）');
   assert.equal(sourceLabel('手動'), '手動');
   assert.equal(sourceSummary([{ source: '手動', amount: 1 }, { source: '手動', amount: 2 }]), '');
   assert.equal(sourceSummary([{ source: '連接器:現金帳', amount: 1300 }, { source: '連接器:薪資', amount: 500 }]), '來源：現金帳（連接器） NT$ 1,300＋薪資（連接器） NT$ 500');

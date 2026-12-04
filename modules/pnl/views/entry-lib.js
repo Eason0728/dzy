@@ -100,9 +100,10 @@ export function categoryBlocks(accounts, pending, entries, catKey) {
   return cat.blocks.map((b) => ({ block: b, accs: sortOptionalLast(byBlock[b] || [], ps, ls) })).filter((x) => x.accs.length);
 }
 
-/** 連接器寫入的明細來源是「連接器:<名稱>」→「現金帳（連接器）」 */
+/** 連接器寫入的明細來源是「連接器:<名稱>」→「現金帳（連接器）」；各單位共用薪資寫的是獨立標記「系統帶入:薪資計算」→「薪資計算（連接器）」 */
 export function sourceLabel(src) {
   const s = String(src || '');
+  if (s === '系統帶入:薪資計算') return '薪資計算（連接器）';
   return s.indexOf('連接器:') === 0 ? s.slice(4) + '（連接器）' : s;
 }
 
