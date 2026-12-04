@@ -68,7 +68,7 @@ const STYLE = `
 .pm-sum,.pm-sum.three{grid-template-columns:1fr 1fr}.pm-sum>div{padding:12px 14px}.pm-sum b{font-size:25px}.pm-sum>div:nth-child(3){border-left:0}.pm-sum>div:nth-child(n+3){border-top:1px solid var(--pm-hair)}.pm-sum.three>div:nth-child(3){grid-column:1/-1}
 .pm-gh,.pm-sh,.pm-r,.pm-more,.pm-res,.pm-note,.pm-panel{padding-left:14px;padding-right:14px}
 .pm-r{grid-template-columns:minmax(0,1fr) 126px}.pm-r .v,.pm-r>.in{grid-column:2;grid-row:1}.pm-r .nm{grid-column:1;grid-row:1}
-.pm-r>.btn,.pm-r>.pm-prev,.pm-r>.pm-last{grid-column:1/-1;grid-row:2;justify-self:end}.pm-r.au{gap:0 12px}.pm-r.au>.pm-prev{grid-column:1;justify-self:start;font-size:14px;white-space:normal}.pm-r.au>.v{grid-row:1/3}
+.pm-r>.btn,.pm-r>.pm-prev,.pm-r>.pm-last{grid-column:1/-1;grid-row:2;justify-self:end}.pm-r.au{gap:0 12px;padding-top:6px;padding-bottom:8px}.pm-r.au>.pm-prev{grid-column:1;justify-self:start;font-size:14px;white-space:normal}.pm-r.au>.v{grid-row:1/3}
 .pm-panel .two{grid-template-columns:1fr}.pm-legend{padding:0 4px}}
 `;
 

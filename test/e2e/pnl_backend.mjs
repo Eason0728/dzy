@@ -54,7 +54,9 @@ if (process.env.PNL_E2E_HQ === '1') {
 }
 // 排隊工作（建立草稿／立即拉取／建上月草稿）：用 mini 正式的 jobs.js 每秒撿一次單（沒有連接器就不連網）
 const { createJobs } = require(path.join(KIT, 'apps/pnl/jobs.js'));
-const jobs = createJobs({ runGas: r.runGas, env: { PNL_JOBS_ON: '1' }, log: () => {}, setTimer: (fn, ms) => { const t = setTimeout(fn, ms); return { clear: () => clearTimeout(t) }; } });
+// 本月損益的 e2e 要有每日更新帶入的薪資：凌晨跑測試時，把工作程式的時鐘往後撥到同一天 06:30 以後
+const early = process.env.PNL_E2E_HQ === '1' && (Date.now() + 8 * 3600000) % 86400000 < 7 * 3600000 ? 7 * 3600000 : 0;
+const jobs = createJobs({ now: () => Date.now() + early, runGas: r.runGas, env: { PNL_JOBS_ON: '1' }, log: () => {}, setTimer: (fn, ms) => { const t = setTimeout(fn, ms); return { clear: () => clearTimeout(t) }; } });
 await jobs.ready;
 setInterval(() => { jobs._.drainQueue(); }, 1000);
 // 結束時刪掉暫存資料夾（夜審 #14：不在 $TMPDIR 累積）
