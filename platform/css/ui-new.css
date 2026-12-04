@@ -119,7 +119,7 @@
   background: #fafafa;
   color: var(--muted);
   font-weight: 600;
-  font-size: var(--fs-xs);
+  font-size: calc(12px * var(--fz-tbl));   /* 表頭跟表身同一個表格倍率（最多放到「大」），不然特大時表頭比表身大 */
   letter-spacing: .02em;
   border-bottom: 1px solid var(--line);
 }

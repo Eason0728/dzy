@@ -327,6 +327,11 @@ textarea.input:disabled {
   max-width: 100%;
 }
 
+/* 表格裡的狀態小標籤跟表格同一個倍率（最多放到「大」）；表格外的 .tag 照常跟 --fz。標準段仍是 12px */
+.table .tag {
+  font-size: calc(12px * var(--fz-tbl));
+}
+
 .tag-ok {
   color: var(--ok);
   background: var(--ok-light);

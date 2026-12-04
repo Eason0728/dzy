@@ -352,6 +352,34 @@ def main():
             check(fz(page8) == '3' and pv == ['1', B, '1'], '⑩ 特大時列印：--fz 與 --fz-tbl 都是 1、body 回到原本的 %spx（%s）' % (B, pv))
             ctx8.close()
 
+            # ⑫ 表格裡的表頭與狀態標籤＝表格倍率（最多「大」）；表格外的 .tag 照全頁倍率
+            mock.prefs = {}
+            ctx9, page9, errs9 = new_page(browser, mock, base)
+            login(page9, base, 'admin')
+            page9.wait_for_selector('[data-nav=__font__]')
+            sizes_js = """() => {
+              const host = document.querySelector('[data-role=view-content]');
+              let box = document.getElementById('fz-t12');
+              if (!box) {
+                box = document.createElement('div'); box.id = 'fz-t12';
+                box.innerHTML = '<div class="table-wrap"><table class="table"><thead><tr><th>店別</th></tr></thead><tbody><tr><td><span class="tag tag-ok">正常</span> 內文</td></tr></tbody></table></div><span class="tag tag-warn" id="fz-out">表格外</span>';
+                host.prepend(box);
+              }
+              const px = (e) => parseFloat(getComputedStyle(e).fontSize);
+              return { th: px(box.querySelector('th')), td: px(box.querySelector('td')), tag: px(box.querySelector('td .tag')), out: px(box.querySelector('#fz-out')) };
+            }"""
+            for hsh, label in (('#/users/list', '人員管理'), ('#/staff/list', '同仁名單'), ('#/cashbook/rows', '收支登記')):
+                page9.evaluate("(h) => { location.hash = h; }", hsh)
+                page9.wait_for_timeout(1200)
+                for code, tbl, full in ((1, 1.0, 1.0), (2, 1.15, 1.15), (3, 1.15, 1.3)):
+                    page9.evaluate("(c) => document.documentElement.setAttribute('data-fz', String(c))", code)
+                    r = page9.evaluate(sizes_js)
+                    check(abs(r['th'] - 12 * tbl) < 0.01 and abs(r['tag'] - 12 * tbl) < 0.01 and abs(r['td'] - 13 * tbl) < 0.01,
+                          '⑫ %s 第 %d 段：表頭 %.2f＝12×%s、表內標籤 %.2f＝12×%s、表身 %.2f＝13×%s' % (label, code, r['th'], tbl, r['tag'], tbl, r['td'], tbl))
+                    check(abs(r['out'] - 12 * full) < 0.01, '⑫ %s 第 %d 段：表格外的標籤 %.2f＝12×%s（照全頁倍率）' % (label, code, r['out'], full))
+                page9.evaluate("() => document.getElementById('fz-t12') && document.getElementById('fz-t12').remove()")
+            ctx9.close()
+
             check(mock.leaked == [], '沒有請求流到真後端：%s' % mock.leaked)
             browser.close()
     finally:

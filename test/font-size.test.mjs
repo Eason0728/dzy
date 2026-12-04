@@ -237,6 +237,27 @@ await t('6c 列印固定標準：@media print 把 --fz、--fz-tbl 設回 1，且
   assert.match(tokens.slice(i), /--fz: 1;\s*--fz-tbl: 1;/);
 });
 
+// ---- 6d. 表格裡的表頭與狀態標籤跟表格倍率（最多「大」），不是全頁倍率 ----
+const newCss = fs.readFileSync(path.join(ROOT, 'platform/css/ui-new.css'), 'utf8');
+const compCss = fs.readFileSync(path.join(ROOT, 'platform/css/components.css'), 'utf8');
+await t('6d 新外觀 .table th 字級＝calc(12px * var(--fz-tbl))（標準仍 12px），不用 --fs-xs', () => {
+  const m = /:root\[data-ui="new"\] \.table th \{([^}]*)\}/.exec(newCss);
+  assert.ok(m, '找得到 .table th 規則');
+  assert.match(m[1], /font-size:\s*calc\(12px \* var\(--fz-tbl\)\)/);
+  assert.ok(!/var\(--fs-/.test(m[1]));
+});
+await t('6e 表格裡的 .tag 用表格倍率；表格外的 .tag 仍跟 --fz', () => {
+  assert.match(compCss, /\.table \.tag \{\s*font-size: calc\(12px \* var\(--fz-tbl\)\);\s*\}/);
+  const base = /\n\.tag \{([^}]*)\}/.exec(compCss)[1];
+  assert.match(base, /font-size: var\(--fs-xs\)/);
+});
+await t('6f 全部 [data-ui="new"] 規則裡，.table 底下沒有還在用 --fs-* 的字級', () => {
+  const bad = newCss.split('\n').filter((l) => /\.table\b/.test(l) && /--fs-/.test(l));
+  assert.deepEqual(bad, []);
+  const block = /:root\[data-ui="new"\] \.table[^{]*\{[^}]*\}/g;
+  for (const b of newCss.match(block) || []) assert.ok(!/font-size:\s*var\(--fs-/.test(b), b);
+});
+
 // ---- 7. 自動掃描腳本本身要能跑、現況要 0 ----
 await t('7 掃描腳本 tools/fz-scan.mjs：寫死、不會跟著變的字級 0 處', async () => {
   const { scan } = await import('../tools/fz-scan.mjs');
