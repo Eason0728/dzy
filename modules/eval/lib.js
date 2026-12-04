@@ -6,7 +6,7 @@
 
 export const STYLE = `
 .ev-wrap{display:flex;flex-direction:column;gap:16px;max-width:860px}
-.ev-note{color:var(--muted);font-size:14px;line-height:1.6}
+.ev-note{color:var(--muted);font-size:calc(14px*var(--fz));line-height:1.6}
 .ev-person{border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
 .ev-person>summary{cursor:pointer;padding:12px 14px;font-weight:600;display:flex;gap:8px;align-items:center;list-style:none}
 .ev-person>summary::-webkit-details-marker{display:none}
@@ -16,12 +16,12 @@ export const STYLE = `
 .ev-item{display:flex;flex-direction:column;gap:6px}
 .ev-item-label{font-weight:600}
 .ev-stars{display:flex;gap:4px}
-.ev-star{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:22px;line-height:1;cursor:pointer;color:#bbb}
+.ev-star{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:calc(22px*var(--fz));line-height:1;cursor:pointer;color:#bbb}
 .ev-star.on{color:var(--warn);border-color:var(--warn);background:var(--warn-light)}
 .ev-star:disabled{cursor:default}
-.ev-levels{font-size:13px;color:var(--muted);margin:0;padding-left:0;list-style:none}
+.ev-levels{font-size:calc(13px*var(--fz));color:var(--muted);margin:0;padding-left:0;list-style:none}
 .ev-levels li.on{color:var(--ink);font-weight:600}
-.ev-state{font-size:13px;color:var(--muted);font-weight:400;margin-left:auto}
+.ev-state{font-size:calc(13px*var(--fz));color:var(--muted);font-weight:400;margin-left:auto}
 .ev-state.done{color:var(--ok)}
 .ev-table td.num,.ev-table th.num{text-align:right;font-variant-numeric:tabular-nums}
 .ev-table tr.sub td{font-weight:700;background:var(--bg)}
@@ -34,7 +34,7 @@ export const STYLE = `
 .ev-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 @media (max-width:640px){.ev-grid2{grid-template-columns:1fr}.ev-star{width:36px;height:36px}}
 @media print{.ev-noprint{display:none!important}.ev-print-head{display:block!important}}
-.ev-print-head{display:none;font-size:18px;font-weight:700;margin-bottom:8px}
+.ev-print-head{display:none;font-size:calc(18px*var(--fz));font-weight:700;margin-bottom:8px}
 `;
 
 export function addStyle(el) {

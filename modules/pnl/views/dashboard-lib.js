@@ -297,12 +297,12 @@ export function chartSvg(esc, opts) {
   g.dom.ticks.forEach((t) => {
     const y = g.yFor(t);
     s += `<line x1="${g.padL}" x2="${g.W - g.padR}" y1="${f1(y)}" y2="${f1(y)}" stroke="var(--line)" stroke-width="${t === 0 ? 1.5 : 1}"/>`;
-    s += `<text x="${g.padL - 6}" y="${f1(y + 3.5)}" text-anchor="end" font-size="11" fill="var(--muted)">${esc(fmtAxis(t))}</text>`;
+    s += `<text x="${g.padL - 6}" y="${f1(y + 3.5)}" text-anchor="end" style="font-size:calc(11px*var(--fz))" fill="var(--muted)">${esc(fmtAxis(t))}</text>`;
   });
   const every = g.W < 420 ? 3 : g.W < 640 ? 2 : 1;
   months.forEach((m, i) => {
     if (i !== g.n - 1 && (g.n - 1 - i) % every !== 0) return;
-    s += `<text x="${f1(g.xFor(i))}" y="${g.H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(monthShort(m))}</text>`;
+    s += `<text x="${f1(g.xFor(i))}" y="${g.H - 6}" text-anchor="middle" style="font-size:calc(11px*var(--fz))" fill="var(--muted)">${esc(monthShort(m))}</text>`;
   });
   g.lines.forEach((l) => {
     const dash = l.dash ? ` stroke-dasharray="${l.dash}"` : '';

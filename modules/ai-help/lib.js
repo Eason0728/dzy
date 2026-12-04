@@ -100,13 +100,13 @@ export function lockIfDryrun(btn) {
 const STYLE = `
 .aim-wrap{max-width:960px}
 .aim-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
-.aim-chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;background:var(--ok-light);color:var(--ok)}
+.aim-chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:calc(13px*var(--fz));background:var(--ok-light);color:var(--ok)}
 .aim-chip.is-paused{background:var(--warn-light);color:var(--warn)}
 .aim-chip.is-off{background:var(--line);color:var(--muted)}
 .aim-item{border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:8px 0;background:var(--card);min-width:0}
 .aim-q{font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere}
 .aim-a{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
-.aim-meta{font-size:13px;color:var(--muted);margin:4px 0;overflow-wrap:anywhere}
+.aim-meta{font-size:calc(13px*var(--fz));color:var(--muted);margin:4px 0;overflow-wrap:anywhere}
 .aim-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .aim-edit{border-top:1px dashed var(--line);margin-top:10px;padding-top:10px}
 .aim-edit .field{margin-bottom:10px}
@@ -116,14 +116,14 @@ const STYLE = `
 .aim-hist-row{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .aim-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
 .aim-stat{border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;background:var(--card)}
-.aim-stat b{display:block;font-size:22px}
+.aim-stat b{display:block;font-size:calc(22px*var(--fz))}
 .aim-bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden;margin-top:6px}
 .aim-bar i{display:block;height:100%;background:var(--brand)}
-.aim-day{display:flex;align-items:center;gap:8px;font-size:13px;margin:2px 0}
+.aim-day{display:flex;align-items:center;gap:8px;font-size:calc(13px*var(--fz));margin:2px 0}
 .aim-day span:first-child{flex:none;width:92px;color:var(--muted)}
 .aim-day .aim-bar{flex:1 1 auto;margin:0}
-.aim-note{color:var(--muted);font-size:13px}
-.aim-more{padding:2px 10px;font-size:13px;min-height:0}
+.aim-note{color:var(--muted);font-size:calc(13px*var(--fz))}
+.aim-more{padding:2px 10px;font-size:calc(13px*var(--fz));min-height:0}
 @media (max-width:640px){.aim-act .btn{flex:1 1 auto}}
 `;
 
