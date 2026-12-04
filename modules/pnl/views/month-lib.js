@@ -222,8 +222,9 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   const out = { own, groups, missing, estimated: Object.keys(estBlocks).length > 0, income: rev };
   if (own) {
     const plain = net + stockUsed;
-    out.expense = rev - plain; out.net = plain; out.real = groups.some((g) => g.stock) ? net : null;
-    out.lines = [['收入', rev], ['支出', -out.expense], ['淨利', plain, true]];
+    out.income = rev + num(blocks['營業外收入']);   // 換清單前自己加的其他收入，也列在「營業收入」這個大項
+    out.expense = out.income - plain; out.net = plain; out.real = groups.some((g) => g.stock) ? net : null;
+    out.lines = [['收入', out.income], ['支出', -out.expense], ['淨利', plain, true]];
     if (out.real !== null) out.lines.push(['這個月用掉的庫存', -stockUsed], ['實際耗用淨利', net, true]);
   } else {
     out.expense = COST_BLOCKS.reduce((t, b) => t + num(blocks[b]), 0); out.net = net; out.real = null;

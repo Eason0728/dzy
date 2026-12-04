@@ -7,7 +7,6 @@
 'use strict';
 
 import { call, errText, settleQueued } from '../lib/api.js';
-import { showName } from './month-lib.js';
 import {
   MODES, BLOCKS, STORE_BRANDS, UNIT_TYPES, CONNECTOR_TYPES, CONNECTOR_KNOWN_KEYS, CUSTOM_KEY, STRING_VALUE_KEYS,
   clone, nextId, computeDiff, sanitizeAccountParamsForMode, validateAccounts, validationLabel, accountImpactWarnings,
@@ -100,7 +99,7 @@ const stores = {
         const d = pv.data, byGroup = {};
         if (d.already) return S.toast('已經換好了，不用再換', 'ok');
         if (d.conflicts.length) {
-          await S.ask('還不能換', S.lines(['先到本月損益作廢這幾筆：'].concat(d.conflicts.map((c) => c.month + ' ' + showName(c.name) + ' ' + Number(c.amount).toLocaleString('en-US') + '。' + c.next + '。'))), '知道了');
+          await S.ask('還不能換', S.lines(['先記下金額，再到本月損益作廢這幾筆：'].concat(d.conflicts.map((c) => c.text))), '知道了');
           return undefined;
         }
         d.items.forEach((x) => { (byGroup[x.group] = byGroup[x.group] || []).push(x.name); });

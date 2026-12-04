@@ -83,6 +83,13 @@ t('自己清單的單位：淨利與實際耗用淨利分開，庫存兩格一�
   const r = rowsOf(s).A232;
   assert.equal(r.kind, 'stock'); assert.equal(r.name, '制服'); assert.equal(r.last.amount, 1000); assert.equal(r.amount, 900);
 });
+t('自己清單的單位：換清單前自己加的其他收入列在營業收入，收入合計也算進去', () => {
+  const s = buildSheet({ data: {
+    status: '草稿', own_accounts: true, accounts: OWN.concat(A('U001', '營業外收入', '利息', '手動', { group: '營業收入', custom: true })), entries: [E('A201', 5000), E('U001', 50)], suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: { A201: 5000, U001: 50 }, blocks: { 營收: 5000, 營業外收入: 50 }, net_profit: 5050, pending: [] }
+  }, accounts: SHARED, month: M, thisMonth: M });
+  assert.deepEqual([s.groups[0].sum, s.income, s.expense, s.net], [5050, 5050, 0, 5050]);
+});
 t('兩筆以上、分攤的要點開看；手動科目被系統寫入的不給直接改', () => {
   const d = shop({ entries: [E('A007', 100), E('A007', 50, '手動', { row_id: 'x' }), E('A085', 1200, '手動', { split_months: 12 }), E('A008', 30, '匯入:進貨系統')] });
   const r = rowsOf(buildSheet({ data: d, accounts: SHARED, month: M, thisMonth: M }));
