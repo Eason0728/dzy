@@ -68,7 +68,7 @@ export function nextMonth(m) {
   return n === 12 ? (y + 1) + '-01' : y + '-' + String(n + 1).padStart(2, '0');
 }
 
-/** 格子裡打的字 → {empty}｜{amount}｜{error}（全形、千分位、NT$ 都收；小數照原樣存，畫面才取兩位） */
+/** 格子裡打的字 → {empty}｜{amount}｜{error}（全形、正確的千分位、NT$ 都收；逗號位置不對的擋下；小數照原樣存，畫面才取兩位） */
 export function parseAmount(text) {
   const s = String(text || '').normalize('NFKC').replace(/NT\$|[$\s元]/gi, '');
   if (!s) return { empty: true };
@@ -77,6 +77,9 @@ export function parseAmount(text) {
   if (odd) return { error: '只能填數字，請拿掉「' + odd[0] + '」' };
   if (s.split('.').length > 2) return { error: '小數點只能有一個' };
   if (/\..*,/.test(s)) return { error: '小數點後面不能有逗號' };
+  // 逗號只能是正確的千分位（每三位一組：1,234、12,345.6）；「1,5」「1,23」「12,34」「1,0000」不是千分位，擋下，不猜它是 15、123 或 1234。
+  const intPart = s.split('.')[0];
+  if (intPart.indexOf(',') !== -1 && !/^[1-9]\d{0,2}(,\d{3})+$/.test(intPart)) return { error: '逗號要每三位一組（例如 1,234），或直接拿掉逗號' };
   const n = s.replace(/,/g, '');
   return /\d/.test(n) ? { amount: Number(n) } : { error: '請輸入數字' };
 }

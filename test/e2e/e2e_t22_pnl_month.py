@@ -217,6 +217,12 @@ def run():
             type_in(pg, 'A204', 'abc')
             check('只能填數字，請拿掉「a」' in pg.locator(row('A204')).inner_text() and pg.input_value(cell('A204')) == 'abc', '打錯字：有提示、字還在')
             shot(pg, '03-總部-打錯字', False)
+            for bad in ['1,5', '12,34', '1,0000']:
+                type_in(pg, 'A204', bad)
+                check('每三位一組' in pg.locator(row('A204')).inner_text() and pg.input_value(cell('A204')) == bad and live('S30', 'A204') == [], '逗號位置不對（%s）：擋下並說明、字還在、不存成別的數字' % bad)
+            type_in(pg, 'A204', '1,234')
+            check([e['amount'] for e in live('S30', 'A204')] == [1234], '正確的千分位 1,234 照存')
+            type_in(pg, 'A204', '')
 
             type_in(pg, 'A205', '20,395.0666')
             check([e['amount'] for e in live('S30', 'A205')] == [20395.0666] and pg.input_value(cell('A205')) == '20,395.07', '多位小數照原樣存，畫面取兩位')
