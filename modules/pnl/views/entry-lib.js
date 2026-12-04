@@ -135,14 +135,15 @@ export function prefillText(p) {
   return p.month + ' 填過 NT$ ' + fmtInt(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 月）' : '') + '，按「沿用」才會計入本月。';
 }
 
-/** 「沿用」送出的 addEntry 內容：帶 reuse:true，後端同單位、同月份、同科目已有明細就不再寫 */
+/** 「沿用」送出的 addEntry 內容：帶 reuse:true 與畫面上顯示的月份；後端照上次輸入的原本各筆重填（金額以後端為準），同單位、同月份、同科目已有明細就不再寫 */
 export function prefillEntry(store, month, acc, p) {
-  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true };
+  return { store_id: store, month, acc_id: acc, amount: p.amount, split_months: p.split_months, note: '沿用 ' + p.month, attach_url: '', reuse: true, reuse_month: p.month };
 }
 
 /** 「沿用」的結果提示：{text, kind}；後端回 ALREADY_EXISTS＝別的畫面或同事剛輸入過，沒有重複計入 */
 export function prefillResultToast(data) {
   if (data && data.skipped === 'ALREADY_EXISTS') return { text: '這個科目本月已經有金額了（可能是另一個畫面或同事剛輸入），已重新整理，沒有重複計入', kind: 'warn' };
+  if (data && (data.skipped === 'PREFILL_CHANGED' || data.skipped === 'NO_PREFILL')) return { text: '上次輸入的內容已經變動，已重新整理，請看過新的金額再按沿用', kind: 'warn' };
   return { text: '已計入本月', kind: 'ok' };
 }
 
