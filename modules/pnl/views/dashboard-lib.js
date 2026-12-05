@@ -93,13 +93,6 @@ export function monthIsEmpty(data, isAll) {
   return data.status === '無';
 }
 
-/** 待補項數：單店＝陣列長度；全部＝各店加總 */
-export function countPending(result, isAll) {
-  if (!result || !result.pending) return 0;
-  if (!isAll) return Array.isArray(result.pending) ? result.pending.length : 0;
-  return Object.keys(result.pending).reduce((n, sid) => n + (Array.isArray(result.pending[sid]) ? result.pending[sid].length : 0), 0);
-}
-
 /** 「M/D」取自 ISO 字串（來源已是台北時間，不做時區換算） */
 export function isoToMD(iso) {
   if (typeof iso !== 'string' || iso.length < 10) return '';
@@ -647,7 +640,7 @@ function buildEntriesCsvRows(entries, opts) {
     var statusText = !amountOk ? '金額格式錯' : (isBadSplitMonths(e.split_months) ? '分攤月數格式錯（已當 1）' : '');
 
     rows.push([
-      textCell(storeName(e.store_id)), textCell(e.month), textCell(e.acc_id), textCell(accountName(e.acc_id)),
+      textCell(storeName(e.store_id)), textCell(e.month), textCell(e.acc_id), textCell(accountName(e.acc_id, e.store_id)),
       amountCell, numCell(splitMonths, 0), recognizedCell,
       textCell(e.source), textCell(e.note), textCell(e.created_by), textCell(e.created_at),
       textCell(e.void === true ? '是' : '否'), textCell(statusText), textCell(storeBrand(e.store_id))

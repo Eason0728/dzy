@@ -47,7 +47,7 @@ Mac mini 新 app「pnl」（dzy-minikit kit 執行器）
 - 薪資仍在 Apps Script，照舊用 https。
 
 ## 2. 前端：`~/dzy/modules/pnl` 原生改寫
-- 結構比照 `modules/cashbook`：`index.js`（掛載、路由）、`state.js`、`views/{dashboard,entry,import,settings,common}.js`、`lib/`。manifest 九個分頁（儀表板、待補、食材、人事、可控、不可控、營業收入、匯入、設定）與權限 `pnl.read／write／admin` **不變**。
+- 結構比照 `modules/cashbook`：`index.js`（掛載、路由）、`state.js`、`views/{month,month-lib,dashboard,import,settings,common}.js`、`lib/`。manifest 三個分頁（2026-12-04 起：本月損益、比較走勢、設定；舊網址由 `viewAliases` 轉到本月損益，匯入在本月損益右側「匯入檔案」）與權限 `pnl.read／write／admin` **不變**。
 - 呼叫：全部 `ctx.api.call('pnl', action, payload)`；`bridge.js` 的 PNL_ACTIONS 白名單＋新的 admin 維護動作，與 `platform/dryrun.js`、mini proxy `inner` 白名單三處一致（測試比對）。
 - 匯入：POS／範本 xlsx 在瀏覽器解析，沿用 `modules/cashbook/lib/load-xlsx.js` 載 SheetJS（版本與損益現用 0.20.3 一致）；`importLogic.html` 的解析規則搬成 `lib/import-logic.js`，加對照測試（同一份 POS 檔新舊解析結果逐列相同）。
 - 走勢圖：照損益現有畫法（SVG 自繪，has_entries 斷線、估算空心虛線），改用管理系統色票；不引入圖表套件。

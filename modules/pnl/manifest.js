@@ -7,7 +7,6 @@
 'use strict';
 
 const ANY = ['pnl.read', 'pnl.write', 'pnl.admin'];
-const FILL = ['pnl.write', 'pnl.admin'];
 const ADMIN = ['pnl.admin'];
 
 export default {
@@ -21,17 +20,13 @@ export default {
   keepAlive: 30 * 60 * 1000,   // 切走後保留 30 分鐘不重載（比照薪酬管理；登出管理系統時一起卸載）
   dept: 'fin',
   requires: ANY,
-  // 頁頂分頁（Eason 2026-10-24 Q4：九個都在頁頂同一列）；要與 bridge.js PNL_PAGES 一致（test/pnl-module.test.mjs 比對）
+  // 頁頂分頁（2026-12-04 由 9 個併成 3 個）；要與 bridge.js PNL_PAGES 一致（test/pnl-module.test.mjs 比對）
   views: [
-    { id: 'dashboard', name: '儀表板', requires: ANY },
-    { id: 'pending', name: '待補', requires: FILL },
-    { id: 'food', name: '食材', requires: FILL },
-    { id: 'labor', name: '人事', requires: FILL },
-    { id: 'controllable', name: '可控', requires: FILL },
-    { id: 'uncontrollable', name: '不可控', requires: FILL },
-    { id: 'revenue', name: '營業收入', requires: FILL },
-    { id: 'import', name: '匯入', requires: FILL },
+    { id: 'month', name: '本月損益', requires: ANY },
+    { id: 'dashboard', name: '比較走勢', requires: ANY },
     { id: 'settings', name: '設定', requires: ADMIN }
   ],
+  // 舊網址（書籤、以前的提醒）轉到新的位置
+  viewAliases: { pending: 'month', food: 'month', labor: 'month', controllable: 'month', uncontrollable: 'month', revenue: 'month', import: 'month?tool=import' },
   entry: () => import('./index.js')
 };

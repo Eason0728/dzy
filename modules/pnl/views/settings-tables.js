@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { call, errText } from '../lib/api.js';
+import { call, errText, settleQueued } from '../lib/api.js';
 import {
   MODES, BLOCKS, STORE_BRANDS, UNIT_TYPES, CONNECTOR_TYPES, CONNECTOR_KNOWN_KEYS, CUSTOM_KEY, STRING_VALUE_KEYS,
   clone, nextId, computeDiff, sanitizeAccountParamsForMode, validateAccounts, validationLabel, accountImpactWarnings,
@@ -31,6 +31,8 @@ async function confirmAndSave(S, title, table, rows, diff, notes, warnings, onSa
   return true;
 }
 
+const UNIT_LIST_STORE = 'S30';   // 有準備好自己科目清單的單位（後端 UNIT_ACCOUNT_SEEDS_）
+
 // ================================================================ 門市
 const stores = {
   id: 'stores', label: '門市',
@@ -51,11 +53,15 @@ const stores = {
     const group = S.data.group_units_available ? `<div class="card stack" data-role="pnl-set-group">
         <p class="field-hint">載入集團單位清單：一次補上鼎兆元總部、央廚、墨竹亭總部與六家門市、小辛辣總部，並替 S01 補品牌＝小辛辣、類型＝門市。新單位一律「預設停用」，要開始算損益的單位請在上方表格勾「啟用」後存檔。已存在的（同代號或同名稱）一律跳過，不改既有資料；按幾次都一樣。不會建立任何月份資料。</p>
         <div><button type="button" class="btn btn-secondary" data-act="group-units">載入集團單位清單</button></div></div>` : '';
+    const unit = rows.some((r) => r.store_id === UNIT_LIST_STORE) ? `<div class="card stack" data-role="pnl-set-unit">
+        <div class="card-title">小辛辣總部的科目</div>
+        <p class="field-hint">換成跟總部損益檔案一樣的項目，其他單位不變。按下去先看會換什麼，再確認。</p>
+        <div><button type="button" class="btn btn-secondary" data-act="unit-accounts">換成總部的項目</button></div></div>` : '';
     return `<div class="card stack" data-role="pnl-set-stores">
       <div class="card-title">門市</div>
       <p class="field-hint">品牌（鼎兆元／墨竹亭／小辛辣，或留空）與類型（總部／門市／央廚）給儀表板「全部門市」的品牌篩選與各店比較用；舊資料若不是這三個品牌，下拉會標「（無效，請改選）」，不改也能存檔。</p>
       <div class="table-wrap"><table class="table"><thead><tr><th>store_id</th><th>名稱</th><th>啟用</th><th>品牌</th><th>類型</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
-      <div class="card-row"><button type="button" class="btn btn-secondary" data-act="store-add">新增門市</button>${saveBtn('store-save')}</div>${errLine()}</div>${group}`;
+      <div class="card-row"><button type="button" class="btn btn-secondary" data-act="store-add">新增門市</button>${saveBtn('store-save')}</div>${errLine()}</div>${group}${unit}`;
   },
   async event(S, kind, t) {
     const rows = S.draft.stores, i = Number(t.dataset.i);
@@ -83,8 +89,35 @@ const stores = {
         await S.reload();
         break;
       }
+      case 'unit-accounts': {
+        const send = async (apply) => {
+          S.ctx.ui.loading(true);
+          try { return await settleQueued(S.ctx, await call(S.ctx, 'loadUnitAccounts', Object.assign({ store_id: UNIT_LIST_STORE }, apply ? { apply: true } : {}))); } finally { S.ctx.ui.loading(false); }
+        };
+        const pv = await send(false);
+        if (!pv.ok) return S.toast(errText(pv), 'danger');
+        const d = pv.data, byGroup = {};
+        if (d.already) return S.toast('已經換好了，不用再換', 'ok');
+        if (d.conflicts.length) {
+          await S.ask('還不能換', S.lines(['先記下金額，再到本月損益作廢這幾筆：'].concat(d.conflicts.map((c) => c.text))), '知道了');
+          return undefined;
+        }
+        d.items.forEach((x) => { (byGroup[x.group] = byGroup[x.group] || []).push(x.name); });
+        const lines = ['換了之後不能自己換回來。'].concat(Object.keys(byGroup).map((g) => g + '：' + byGroup[g].join('、')));
+        if (d.payroll) lines.push('薪資會照新的項目重新帶入，帶不進來就不換。');
+        if (!(await S.ask('換成這 ' + d.count + ' 項？', S.lines(lines), '確認換'))) return undefined;
+        for (;;) {
+          const r = await send(true);
+          if (r.ok) break;
+          if (!(await S.ask('沒有換', S.lines([errText(r)]), '再試一次'))) return undefined;
+        }
+        S.toast('小辛辣總部的科目換好了', 'ok');
+        await S.reload();
+        break;
+      }
       default:
     }
+    return undefined;
   }
 };
 
@@ -430,12 +463,13 @@ const users = {
   render(S) {
     const esc = S.esc, rows = S.draft.users;
     const ids = S.draft.stores.map((s) => s.store_id);
+    const nameOf = (id) => { const s = S.draft.stores.filter((x) => x.store_id === id)[0]; return (s && s.name) || id; };
     const body = rows.length ? rows.map((r, i) => {
       const isAdminRole = r.role === '管理者';
       const hasAll = (r.stores || []).indexOf('ALL') !== -1;
-      const note = scopeNote(r.role, r.stores, ids);
+      const note = scopeNote(r.role, r.stores, ids, nameOf);
       const boxes = isAdminRole ? '' : `<label><input type="checkbox" data-f="uall" data-i="${i}"${hasAll ? ' checked' : ''}> 全部門市</label> `
-        + ids.map((id) => `<label style="margin-right:8px"><input type="checkbox" data-f="ustore" data-i="${i}" data-v="${esc(id)}"${(r.stores || []).indexOf(id) !== -1 ? ' checked' : ''}${hasAll ? ' disabled' : ''}> ${esc(id)}</label>`).join('');
+        + ids.map((id) => `<label style="margin-right:8px"><input type="checkbox" data-f="ustore" data-i="${i}" data-v="${esc(id)}"${(r.stores || []).indexOf(id) !== -1 ? ' checked' : ''}${hasAll ? ' disabled' : ''}> ${esc(nameOf(id))}</label>`).join('');
       return `<tr data-role="pnl-set-row" data-id="${esc(r.name)}"><td>${esc(r.name)}<div class="field-hint">管理系統的同仁帳號：角色與能不能進由管理系統的權限設定決定，這裡只能改可看門市</div></td>
         <td>${esc(r.role)}</td><td>${boxes}${note ? `<div class="field-hint" data-role="pnl-user-note">${esc(note)}</div>` : ''}</td></tr>`;
     }).join('') : '<tr><td colspan="3" class="text-muted" data-role="pnl-set-empty">目前沒有「管理系統:」開頭的帳號（同仁第一次進損益試算時系統會自動建立）</td></tr>';

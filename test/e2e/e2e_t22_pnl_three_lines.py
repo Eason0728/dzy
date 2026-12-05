@@ -107,7 +107,7 @@ def main():
             check(pg.locator(LINES).count() == 3, '切回光復：三行重新出現')
 
             mock.bad_finalize = True
-            pg.evaluate("location.hash = '#/pnl/food'")
+            pg.evaluate("location.hash = '#/pnl/month?store=S01&month=2026-08'")
             pg.wait_for_selector(KEEP + ' [data-act="finalize"]', timeout=15000)
             pg.click(KEEP + ' [data-act="finalize"]')
             pg.wait_for_selector('.dialog')

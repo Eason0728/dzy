@@ -30,9 +30,8 @@ t('monthHasData：has_entries=false／狀態無＝沒資料；全部門市要有
   assert.equal(L.monthHasData({ status: { a: '無', b: '草稿' } }, true), true);
   assert.equal(L.monthHasData({ status: { a: '無' } }, true), false);
 });
-t('monthIsEmpty／countPending', () => {
+t('monthIsEmpty', () => {
   assert.equal(L.monthIsEmpty({ status: '無' }, false), true); assert.equal(L.monthIsEmpty({ status: { a: '無', b: '無' } }, true), true); assert.equal(L.monthIsEmpty({ status: { a: '草稿' } }, true), false);
-  assert.equal(L.countPending({ pending: [1, 2, 3] }, false), 3); assert.equal(L.countPending({ pending: { a: [1, 2], b: [3] } }, true), 3); assert.equal(L.countPending(null, false), 0);
 });
 t('本月累計至 M/D：取 POS自動 備註「；」前；手動上傳優先；日期取字串', () => {
   const mtd = { source: '匯入:POS自動', note: '本月累計至 9/15；來源 POS', created_at: '2026-09-15T05:15:00+08:00' };

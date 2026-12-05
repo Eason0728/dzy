@@ -389,11 +389,11 @@ export function validateShadowUsers(edited) {
 export const userLabel = (r) => r.name + '（' + r.role + '，' + ((r.stores || []).join(',') || '無') + '）';
 
 /** 可看門市旁的提示（檢視者勾個別門市＝看不到全部合計…） */
-export function scopeNote(role, stores, allStoreIds) {
+export function scopeNote(role, stores, allStoreIds, nameOf) {
   if (role === '管理者') return '管理者一律看全部門市';
   const list = Array.isArray(stores) ? stores : [];
   const msgs = [];
-  if (role === '檢視者' && list.length && list.indexOf('ALL') === -1) msgs.push('只看得到：' + list.join('、') + '（看不到全部合計）');
+  if (role === '檢視者' && list.length && list.indexOf('ALL') === -1) msgs.push('只看得到：' + list.map(nameOf || ((x) => x)).join('、') + '（看不到全部合計）');
   if (list.indexOf('ALL') === -1 && allStoreIds.length && allStoreIds.every((id) => list.indexOf(id) !== -1)) msgs.push('要看全部合計請改勾「全部門市」');
   return msgs.join('；');
 }

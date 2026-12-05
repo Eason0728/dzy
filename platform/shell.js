@@ -2164,6 +2164,14 @@ function route() {
     return;
   }
 
+  // 模組改過分頁：舊的分頁網址轉到新的（manifest.viewAliases，選填）
+  const moved = viewId && manifest.viewAliases && !manifest.views.some((v) => v.id === viewId) ? manifest.viewAliases[viewId] : '';
+  if (moved) {
+    const query = window.location.hash.split('?')[1];
+    window.location.replace(`#/${manifest.id}/${moved}${query ? (moved.includes('?') ? '&' : '?') + query : ''}`);
+    return;
+  }
+
   let view = viewId ? manifest.views.find((v) => v.id === viewId) : manifest.views.find(isViewPermitted);
   if (manifest.dynamicTabs) {
     // 動態分頁：進得了模組（第一個有權限的 view）就收網址上的分頁 id，內容由模組自己決定

@@ -30,6 +30,7 @@ export function mountImport(el, ctx) {
   let alive = true;
   let settings = null;
   let accounts = [];
+  let unitAccounts = null;      // 這個單位有自己的科目時用它（getMonth 回的）；沒有就用共用科目
   let templates = [];
   let storeNameMap = {};
   let currentTpl = null;
@@ -55,7 +56,7 @@ export function mountImport(el, ctx) {
   }
   injectStyle();
 
-  const accountName = (id) => { const a = accounts.find((x) => x.acc_id === id); return a ? a.name : id; };
+  const accountName = (id) => { const a = (unitAccounts || accounts).find((x) => x.acc_id === id); return a ? a.name : id; };
   const toast = (m, t) => ctx.ui.toast(m, t || 'info');
   const monthNow = () => (sel.month || currentMonth());
 
@@ -225,18 +226,18 @@ export function mountImport(el, ctx) {
       return;
     }
     const failed = [];
-    const existingP = ImportLogic.isAccIdDirect(tpl)
-      ? call(ctx, 'getMonth', { store_id: store, month }).then((r) => (r.ok && r.data && Array.isArray(r.data.entries) ? r.data.entries : null)).catch(() => null)
-      : Promise.resolve([]);
+    const monthP = call(ctx, 'getMonth', { store_id: store, month }).then((r) => (r.ok && r.data ? r.data : {})).catch(() => ({}));
     const list = files.map((f) => {
       try {
         if (!f.buf) throw new Error('read');
         return { name: f.name, rows2D: sheetToRows2D(XLSX, readWorkbookBuf(XLSX, f.buf, tpl)) };
       } catch (e) { failed.push(f.name); return { name: f.name, rows2D: [] }; }
     });
-    const existing = await existingP;
+    const cur = await monthP;
+    const existing = !ImportLogic.isAccIdDirect(tpl) ? [] : Array.isArray(cur.entries) ? cur.entries : null;
     if (seq !== previewSeq || !alive) return;     // 讀檔期間又改了選檔／範本／月份／門市，這批結果已過期
     lastExisting = existing;
+    unitAccounts = cur.accounts || null;
     lastFileList = list;
     failedFiles = failed;
     includedOverride = {};
@@ -281,7 +282,7 @@ export function mountImport(el, ctx) {
     }
 
     const direct = ImportLogic.isAccIdDirect(currentTpl);
-    const invalidCodes = direct ? ImportLogic.validateDirectCodes(agg, accounts) : [];
+    const invalidCodes = direct || unitAccounts ? ImportLogic.validateDirectCodes(agg, unitAccounts || accounts) : [];
     const skippedRows = direct ? (agg.skippedRows || []) : [];
     const invalidSet = {};
     invalidCodes.forEach((v) => { invalidSet[v.code] = true; });
@@ -310,7 +311,7 @@ export function mountImport(el, ctx) {
     }
 
     const accMode = {};
-    accounts.forEach((a) => { accMode[a.acc_id] = a.mode; });
+    (unitAccounts || accounts).forEach((a) => { accMode[a.acc_id] = a.mode; });
     const rowsHtml = entries.map((en) => {
       let label = en.acc_id + ' ' + accountName(en.acc_id);
       if (direct) label += '（' + (agg.rowCounts[en.acc_id] || 0) + ' 列）';
@@ -357,7 +358,7 @@ export function mountImport(el, ctx) {
       if (!(await ctx.ui.confirm(msg))) return;
     }
     const directMode = ImportLogic.isAccIdDirect(currentTpl);
-    if (directMode && (ImportLogic.validateDirectCodes(agg, accounts).length > 0 || (agg.skippedRows || []).length > 0 || lastExisting === null)) {
+    if (directMode && (ImportLogic.validateDirectCodes(agg, unitAccounts || accounts).length > 0 || (agg.skippedRows || []).length > 0 || lastExisting === null)) {
       toast('有無法對應的科目代號或被略過的列，不能匯入', 'warn');
       return;
     }

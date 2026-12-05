@@ -198,7 +198,7 @@ ok(eq(M.MONEY_COLS, [5, 6, 7]) && eq(M.COL_WIDTHS, [10, 12, 8, 14, 22, 10, 8, 10
   ok(JSON.parse(adminActs.replace(/'/g, '"')).every((a) => DR.WRITE_ACTIONS.pnl.includes(a)), '7d: 損益「管」級動作都在寫入清單內');
   // ssoTicket 刻意在前端試跑白名單（試跑也要能自動登入嵌入系統，dryrun.js 註解）；PurchaseSso.gs 檔頭說的「不可列入」指 minikit readActions 與 svc* 服務動作
   ok(!DR.READ_ACTIONS.platform.some((a) => /^svc/.test(a)) && DR.READ_ACTIONS.platform.includes('ssoTicket'), '7e: svc* 服務動作不在試跑讀取白名單；ssoTicket 在（試跑也能換券）');
-  ok(eq(TB.TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'overview']) && eq(PB.PNL_PAGES.map((x) => x[0]), ['dashboard', 'pending', 'food', 'labor', 'controllable', 'uncontrollable', 'revenue', 'import', 'settings']), '7f: 分頁對照表');
+  ok(eq(TB.TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'overview']) && eq(PB.PNL_PAGES.map((x) => x[0]), ['month', 'dashboard', 'settings']), '7f: 分頁對照表');
 }
 
 // ---------- 8. transfer bridge：parseCall 刪敏感欄位、toPageResult 還原 ----------

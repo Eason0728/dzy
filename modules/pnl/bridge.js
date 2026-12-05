@@ -10,6 +10,7 @@
 /** 允許代轉的 action（P2 起加 getJob 與五個維護動作，見 ~/dzy/docs/pnl-native/plan.md C4、C7） */
 export const PNL_ACTIONS = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment',
   'addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
+  'replaceEntry', 'saveUnitItem', 'loadUnitAccounts',
   'refreshConnectors', 'refreshFixed', 'loadGroupUnits',
   'getJob', 'adminSelfCheck', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01'];
 
@@ -33,11 +34,8 @@ export function toPageResult(r) {
   return { ok: false, error: /^[A-Z_]{2,20}$/.test(msg) ? msg : 'BUSY', message: inner || msg };
 }
 
-/** 頁頂分頁（id＝損益網頁 embedGo_ 認得的頁名；順序＝manifest.views） */
-export const PNL_PAGES = [
-  ['dashboard', '儀表板'], ['pending', '待補'], ['food', '食材'], ['labor', '人事'], ['controllable', '可控'],
-  ['uncontrollable', '不可控'], ['revenue', '營業收入'], ['import', '匯入'], ['settings', '設定']
-];
+/** 頁頂分頁（順序＝manifest.views） */
+export const PNL_PAGES = [['month', '本月損益'], ['dashboard', '比較走勢'], ['settings', '設定']];
 
 /** 本月（台北時間）'YYYY-MM' */
 export function currentMonth(now) {
@@ -45,10 +43,10 @@ export function currentMonth(now) {
   return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
 }
 
-/** 首頁提醒：每家店本月待補項數 → [{level,text,view,params}]（0 項的店不列） */
+/** 首頁提醒：每個單位本月還缺幾項 → [{level,text,view,params}]（0 項的店不列） */
 export function buildAlerts(rows, month) {
   const m = Number(String(month).slice(5, 7));
   return rows
     .filter((x) => x && typeof x.count === 'number' && x.count > 0)
-    .map((x) => ({ level: 'warn', text: `${x.name} ${m} 月損益還有 ${x.count} 項待補`, view: 'pending', params: { store: x.store_id } }));
+    .map((x) => ({ level: 'warn', text: `${x.name} ${m} 月損益還缺 ${x.count} 項`, view: 'month', params: { store: x.store_id } }));
 }
