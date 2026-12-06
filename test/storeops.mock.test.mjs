@@ -212,8 +212,8 @@ const has = (arr, x) => arr.indexOf(x) !== -1;
  *  先驗兩欄是預設值 []／false，再拿掉兩欄跟舊範例逐欄比（不是總監的人兩欄必為預設值） */
 function noDirSched(id) {
   if (!id || typeof id !== 'object') return id;
-  const { sched_units: su, sched_hq_shift: sh, ...rest } = id;
-  return eq(su, []) && sh === false ? rest : Object.assign({ __dirSchedNotDefault: [su, sh] }, rest);
+  const { sched_units: su, sched_hq_shift: sh, hr_sched: hs, ...rest } = id;   // 2026-12-06 起多 hr_sched（契約 rules.hr_sched）：舊範例沒有，不是人資部的人必為 false
+  return eq(su, []) && sh === false && hs === false ? rest : Object.assign({ __dirSchedNotDefault: [su, sh, hs] }, rest);
 }
 
 // ============================================================
@@ -1192,7 +1192,7 @@ function noDirSched(id) {
   ok(eq(self('DZY001'), []), '7d 只有門市打卡、沒有 hq 對照 → []');
   ok(eq(self('DZY020'), [{ clock: 'hq', emp_id: 'H020', approval: false }, { clock: 'hq', emp_id: 'H020B', approval: false }]), '7d 人資主管（hm）approval false；多筆 hq 依 emp_id 排序、非 hq（gf）不列', self('DZY020'));
   ok(eq(self('U:u_admin01'), []), '7d admin 沒有同仁編號 → []');
-  ok(Array.isArray(app.ident('DZY023').self) && keysOf(app.ident('DZY023')).slice(-5).join() === 'att,self,sched_units,sched_hq_shift,own_clocks', '7d self 在 att 之後；2026-10-30 起 sched_units／sched_hq_shift 接在 self 之後；2026-11-06 own_clocks 排最後（同契約欄位順序）');
+  ok(Array.isArray(app.ident('DZY023').self) && keysOf(app.ident('DZY023')).slice(-6).join() === 'att,self,sched_units,sched_hq_shift,own_clocks,hr_sched', '7d self 在 att 之後；2026-10-30 起 sched_units／sched_hq_shift 接在 self 之後；2026-11-06 own_clocks、2026-12-06 hr_sched 接在最後（同契約欄位順序）');
   // 2026-11-06 own_clocks（契約 rules.own_clocks）：本人全部已確認、名冊在職的打卡對照，不論店、不受試點
   ok(eq(app.ident('DZY020').own_clocks.map((x) => x.clock + '|' + x.emp_id).filter((k) => k.startsWith('hq|')), ['hq|H020', 'hq|H020B']), '7e own_clocks 依 clock|emp_id 排序列出本人對照', app.ident('DZY020').own_clocks);
   ok(eq(app.ident('DZY015').own_clocks.filter((x) => x.clock === 'hq'), []), '7e roster_active＝FALSE 的對照不列');
