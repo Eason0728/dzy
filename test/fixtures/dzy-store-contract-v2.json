@@ -249,7 +249,55 @@
             "clock": "hq",
             "emp_id": "HQ02"
           }
-        ]
+        ],
+        "hr_sched": false
+      }
+    },
+    "ident_hr_sched": {
+      "ok": true,
+      "data": {
+        "sub": "DZY063",
+        "active": true,
+        "emp_no": "DZY063",
+        "name": "吳人資",
+        "admin": false,
+        "hr_head": false,
+        "unit": "dzy-hq",
+        "title": "hs",
+        "epoch": "2026-01-01",
+        "token_after": 0,
+        "pilot_units": [
+          "ck",
+          "dzy-hq",
+          "mzt-gf",
+          "mzt-hq",
+          "mzt-js"
+        ],
+        "units_managed": [],
+        "void_units": [],
+        "att": {
+          "people": [],
+          "req_people": [],
+          "view_people": [],
+          "void_hours": [],
+          "void_req": []
+        },
+        "self": [
+          {
+            "clock": "hq",
+            "emp_id": "HQ03",
+            "approval": true
+          }
+        ],
+        "sched_units": [],
+        "sched_hq_shift": false,
+        "own_clocks": [
+          {
+            "clock": "hq",
+            "emp_id": "HQ03"
+          }
+        ],
+        "hr_sched": true
       }
     },
     "ident_support": {
@@ -404,7 +452,8 @@
     "own_clocks": "2026-11-06 起 ident 最後多一欄 own_clocks:[{clock,emp_id}]＝本人 staff_clock 中 state=confirmed、roster_active 不是 FALSE 的全部對照（不論 clock、不受試點限制；依 clock|emp_id 排序；沒有＝[]）。只給營運系統 reqMine（手機「待處理 → 我送出的」）過濾本人申請，不代表任何核定或功能權限。營運系統收到沒有 own_clocks 的舊 ident 時當 []；型別不合格＝當 []（不擋整份身分）。",
     "att_void": "2026-11-13 起 att 多兩個選填欄位 void_hours、void_req（形狀同 people）：只有持有個別例外 att.void「考勤作廢」的人（在職、身分有效、不是 admin／人資主管）才有內容＝人資主管同一份工時／申請名單（全集團、不含自己）；其他人一律空陣列，admin／人資主管持有也沒有效果。people／req_people／view_people 三份名單不因此改變；持有人另多 platform.att 與 platform.sched（唯讀看門市班表）。營運系統：忘刷單看 void_hours、加班／請假／出差看 void_req；2026-11-17 起持有人跟人資主管一樣能核定工時、核准／退回／作廢申請（本人的不行，本人＝名單裡 sub 是自己的列＋self＋own_clocks）；主管代開的單照舊只有總監層級。舊版管理系統沒有這兩欄＝沒有作廢權；格式不合格整份身分不收（同 req_people）。規則正本 docs/att-void-hr/spec.md",
     "att_left": "2026-11-19 起 att.people（與 void_hours）的一筆可多選填欄位 last_day＝'YYYY-MM-DD'：這個人已停用（離職），停用後第 1～7 天（離職日＝staff last_day，沒有就用最近一次停用紀錄那天；台北今天減離職日 ≤ 7）照原本會核他工時的人（打卡店店長／廠長、人資主管、admin…）列進工時名單，名冊已停用的打卡帳號也列（最後打卡在離職日前 62 天內）；2026-11-20 起 last_day 在未來的停用同仁，離職日＝min(last_day, 最近一次停用那天)（找不到停用紀錄＝不列），送出的 last_day 一定 ≤ 台北今天；req_people、view_people、void_req 不列。營運系統：有 last_day 的帳號只准核定／檢查／代開／等補單／人資退回 date ≤ last_day 的日子，忘刷單日期 > last_day 不准核准，綁定碼、裝置核准、恢復在職一律擋（後端擋，不只畫面）；待核定提醒裡 date > last_day 的列拿掉。格式不對（不是 YYYY-MM-DD）＝整份身分不收（同其他名單欄位）。舊版營運系統不認得這欄會丟掉＝不設限，所以營運系統要先上線、管理系統後上",
-    "att_off": "2026-11-20 起 att.people（與 void_hours）可以有名冊已停用（打卡端 active=false）的帳號、不帶 last_day：帳號主人在職，只是這個打卡帳號被店端設成離職（或管理系統復職沒勾那家），帳號停用約 62 天內。req_people、view_people、void_req 不列。營運系統：照一般工時名單處理（同仁異動的已離職清單看得到、恢復在職不擋）；帶 last_day 的（管理系統已停用）恢復在職照擋，畫面請主管到管理系統復職"
+    "att_off": "2026-11-20 起 att.people（與 void_hours）可以有名冊已停用（打卡端 active=false）的帳號、不帶 last_day：帳號主人在職，只是這個打卡帳號被店端設成離職（或管理系統復職沒勾那家），帳號停用約 62 天內。req_people、view_people、void_req 不列。營運系統：照一般工時名單處理（同仁異動的已離職清單看得到、恢復在職不擋）；帶 last_day 的（管理系統已停用）恢復在職照擋，畫面請主管到管理系統復職",
+    "hr_sched": "2026-12-06 起 ident 最後多一欄 hr_sched（布林，接在 own_clocks 之後）：人資部同仁＝同仁名單主要部門 hr、在職（任何職稱，含人資主管；兼任部門不算）為 true，其他人與 admin（無同仁編號）為 false；管理系統同時讓這些人有 platform.sched（排班管理選單）。營運系統：hr_sched=true 的人排班能力比照人資主管——可進的店多全部試點門市（pilot_units 內）＋總部自填／央廚固定排班的店；這些店 scheduleAdmin（排班、自動排班、鎖定、解鎖、重送、帶入實際出勤）、總部自填看全部同仁、可代改總監的格子。只有排班：不給出勤核定入口、不算店長（isManager）、不能作廢、不改 approveAll，總部正職／計時仍只有人資主管與管理員。範圍仍受 pilot_units（STORE_SSO_UNITS）限制。選填：舊版管理系統沒有這欄＝false；型別不是布林＝整份身分不收；營運系統解析後只在 true 時保留這欄（false／沒給的身分與舊版逐位元組相同）。"
   },
   "postMessage": {
     "embed_origin": "https://dzy.mozhuting.com",
