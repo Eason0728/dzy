@@ -10,7 +10,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { READ_ACTIONS, WRITE_ACTIONS } from '../platform/dryrun.js';
+import { READ_ACTIONS, WRITE_ACTIONS, isReadAction } from '../platform/dryrun.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -516,11 +516,17 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   // 月結狀態唯讀查詢（2026-11-22，mala-clock-in 待辦 10）：讀取清單（試跑也能用）、權限同 payroll_month（要 payroll.write）
   ok(READ_ACTIONS.payroll.includes('payroll_status') && sb.PROXY_READ_ACTIONS.payroll.indexOf('payroll_status') !== -1 && sb.PROXY_WRITE_ACTIONS.payroll.indexOf('payroll_status') === -1, '13g4: payroll_status 只列在讀取清單（Auth.gs＝dryrun.js）');
   { const ps = sb.proxyAuthorize_(boss, 'payroll', 'payroll_status'); ok(ps.ok === true && ps.isWrite === false && ps.secret === PAY, '13g5: 有 payroll.write 的人查月結狀態 → 放行、算讀取', ps); }
+  // 立刻同步（2026-12-01，mala-clock-in#265）：查詢＝讀取清單（試跑也能看按鈕與上次同步）、執行＝寫入清單（試跑攔下）；兩支都要 payroll.write、操作人由平台決定、帶 scope
+  ok(READ_ACTIONS.payroll.includes('payroll_mirror_status') && sb.PROXY_READ_ACTIONS.payroll.indexOf('payroll_mirror_status') !== -1 && sb.PROXY_WRITE_ACTIONS.payroll.indexOf('payroll_mirror_status') === -1, '13g6: payroll_mirror_status 只列在讀取清單（Auth.gs＝dryrun.js）');
+  ok(WRITE_ACTIONS.payroll.includes('payroll_mirror_now') && sb.PROXY_WRITE_ACTIONS.payroll.indexOf('payroll_mirror_now') !== -1 && sb.PROXY_READ_ACTIONS.payroll.indexOf('payroll_mirror_now') === -1, '13g7: payroll_mirror_now 只列在寫入清單（Auth.gs＝dryrun.js）');
+  { const ms = sb.proxyAuthorize_(boss, 'payroll', 'payroll_mirror_status'); ok(ms.ok === true && ms.isWrite === false && ms.secret === PAY && ms.scope === '*', '13g8: 有 payroll.write 的人查同步狀態 → 放行、算讀取', ms); }
+  { const mn = sb.proxyAuthorize_(boss, 'payroll', 'payroll_mirror_now'); ok(mn.ok === true && mn.isWrite === true && mn.secret === PAY && typeof mn.operator === 'string' && mn.operator !== '', '13g9: 有 payroll.write 的人按立刻同步 → 放行、算寫入、帶操作人', mn); }
+  ok(isReadAction('payroll', 'payroll_mirror_status', {}) === true && isReadAction('payroll', 'payroll_mirror_now', {}) === false, '13g10: 試跑模式：查同步狀態照送、立刻同步攔下');
   ok(sb.proxyAuthorize_(boss, 'audit', 'getAll').operator === undefined, '13h: 其他系統不帶 operator（舊後端不認）');
 
   for (const [u, pw] of [['acc1', PW.acc], ['lead1', PW.lead], ['mgr1', PW.mgr], ['viewer1', PW.viewer]]) {
     const t = tokenOf(sb, u, pw);
-    for (const act of ['payroll_month', 'payroll_calc', 'payroll_status']) {
+    for (const act of ['payroll_month', 'payroll_calc', 'payroll_status', 'payroll_mirror_status', 'payroll_mirror_now']) {
       const r = sb.proxyAuthorize_(t, 'payroll', act);
       ok(r.ok === false && r.code === 'FORBIDDEN' && !hasPay(r), '13i: 沒有 payroll.write 的 ' + u + ' ' + act + ' → FORBIDDEN、不含金鑰', r);
     }

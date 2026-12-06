@@ -351,7 +351,8 @@ var PROXY_READ_ACTIONS = {
   payroll: ['payroll_month', 'payroll_get', 'payroll_group', 'payroll_trend', 'payroll_inputs', 'payroll_punch',
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
-    'payroll_status'],   // payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
+    'payroll_status',
+    'payroll_mirror_status'],   // payroll_mirror_status（2026-12-01，mala-clock-in#265 立刻同步）：能不能同步＋上次同步時間＋查某張同步單的結果，純讀取（讀總部打卡表 mirror_req 分頁，不寫）；payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：與 platform/dryrun.js READ_ACTIONS.attendance 一致
   // reqMine／reqDecided／reqPending（2026-11-06 手機「待處理」：我送出的、已處理、清單核准）：與 dryrun.js 一致
   attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending'],
@@ -379,7 +380,8 @@ var PROXY_WRITE_ACTIONS = {
   payroll: ['payroll_calc', 'payroll_finalize', 'payroll_bootstrap', 'payroll_master_set', 'payroll_config_set', 'payroll_holiday_sync',
     'payroll_input_set', 'payroll_bonus_set', 'payroll_store_set', 'payroll_leave_type_set', 'payroll_leave_event_set',
     'payroll_xmap_set', 'payroll_support_decide',   // 2026-11-05 跨店支援自動帶入：存打卡對照快照、差異決定（support-auto spec §2、§7-4）
-    'payroll_hol_emp_set'],   // 2026-11-22 選舉假逐人名單（mala-clock-in#209）；讀取併在 payroll_master_get／payroll_month，不另加讀清單
+    'payroll_hol_emp_set',   // 2026-11-22 選舉假逐人名單（mala-clock-in#209）；讀取併在 payroll_master_get／payroll_month，不另加讀清單
+    'payroll_mirror_now'],   // 2026-12-01 立刻同步（mala-clock-in#265）：在總部打卡表開一張同步單、叫總部把在央廚打卡的總部同仁出勤同步過來；寫入，同其他薪資寫入要 payroll.write
   // 收支管理：不含改通行碼（adminSave 帶 newStorePass／newAdminPass 由 mini 現金帳伺服器拒絕）
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   // 損益試算：「管」級動作另由 PROXY_PNL_ADMIN_ACTIONS 要求 pnl.admin，損益後端也依角色擋
