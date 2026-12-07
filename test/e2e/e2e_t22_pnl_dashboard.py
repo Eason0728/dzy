@@ -200,13 +200,18 @@ def main():
                 f = d.value
                 path = f.path()
                 return f.suggested_filename, open(path, 'rb').read()
-            fn, raw = dl('pnl-csv-pnl')
-            txt = raw.decode('utf-8')
-            lines = txt.split('\r\n')
-            check(fn == '損益_新竹光復_2026-08.csv', '損益表 CSV 檔名：%s' % fn)
-            check(raw[:3] == b'\xef\xbb\xbf' and lines[0].lstrip('\ufeff') == '區塊,acc_id,科目,取值方式,金額,佔營收%,是否估算', '損益表 CSV：UTF-8 BOM、表頭含「是否估算」：%s' % lines[0].lstrip('\ufeff'))
-            check(lines[-1].startswith(',,稅後淨利,,' + ('%.2f' % res['net_profit'])), '損益表 CSV：最後一列稅後淨利 = 後端：%s' % lines[-1])
-            check(sum(1 for l in lines if ',小計,' in l) == 8, '損益表 CSV：8 個區塊小計')
+            fn, raw = dl('pnl-xlsx-pnl')
+            import openpyxl, io
+            wbx = openpyxl.load_workbook(io.BytesIO(raw))
+            check(fn == '損益_新竹光復_2026-08.xlsx', '損益表 Excel 檔名：%s' % fn)
+            check(wbx.sheetnames == ['本月損益', '損益表'], '損益表 Excel 分頁：%s' % wbx.sheetnames)
+            t1 = list(wbx['損益表'].iter_rows(values_only=True))
+            check(list(t1[0]) == ['區塊', 'acc_id', '科目', '取值方式', '金額', '佔營收%', '是否估算'], '損益表分頁：表頭含「是否估算」：%s' % (t1[0],))
+            check(t1[-1][2] == '稅後淨利' and abs(t1[-1][4] - res['net_profit']) < 0.006, '損益表分頁：最後一列稅後淨利 = 後端：%s' % (t1[-1],))
+            check(sum(1 for r in t1 if r[2] == '小計') == 8, '損益表分頁：8 個區塊小計')
+            m1 = list(wbx['本月損益'].iter_rows(values_only=True))
+            tot = [r for r in m1 if r[0] == '總計' and r[2] == '淨利']
+            check('本月損益' in str(m1[0][0]) and len(tot) == 1, '本月損益分頁：標題與淨利總計列')
             fn, raw = dl('pnl-csv-entries')
             txt = raw.decode('utf-8'); lines = [l for l in txt.split('\r\n') if l]
             ex = backend('exportEntries', {'store_id': 'S01', 'month': '2026-08'})['data']['entries']
@@ -257,7 +262,7 @@ def main():
             check(pg.locator(KEEP + ' [data-role="pnl-error"]').count() == 0, '按「重新整理」重讀成功')
             mock.fake_est = False
 
-            check(pg.locator(KEEP + ' [data-act="pnl-csv-pnl"]').is_enabled(), '載入完成：下載鈕可按')
+            check(pg.locator(KEEP + ' [data-act="pnl-xlsx-pnl"]').is_enabled(), '載入完成：下載鈕可按')
             # 其他店、其他月（沒草稿）
             pick(pg, 'S02', '2026-07')
             check(pg.locator(KEEP + ' [data-role="pnl-empty-month"]').count() == 1, '沒草稿的月份：顯示「本月尚未建立草稿」')
@@ -285,8 +290,11 @@ def main():
             ex_all = backend('exportEntries', {'store_id': 'ALL', 'month': '2026-08'})['data']['entries']
             check(len([l for l in open(d.value.path(), encoding='utf-8', newline='').read().split('\r\n') if l]) - 1 == len(ex_all), '全部門市明細 CSV 列數 = 後端（%d）：%d' % (len(ex_all), len([l for l in open(d.value.path(), encoding='utf-8', newline='').read().split('\r\n') if l]) - 1))
             with pg.expect_download(timeout=15000) as d:
-                pg.click(KEEP + ' [data-act="pnl-csv-pnl"]')
-            check(d.value.suggested_filename == '損益_全部_2026-08.csv', '全部門市損益表 CSV 檔名：%s' % d.value.suggested_filename)
+                pg.click(KEEP + ' [data-act="pnl-xlsx-pnl"]')
+            check(d.value.suggested_filename == '損益_全部_2026-08.xlsx', '全部門市損益表 Excel 檔名：%s' % d.value.suggested_filename)
+            import openpyxl as _ox
+            names_all = _ox.load_workbook(io.BytesIO(open(d.value.path(), 'rb').read())).sheetnames
+            check(names_all[-1] == '損益表' and len(names_all) > 2 and all(n.startswith('本月損益-') for n in names_all[:-1]), '全部門市：每店一頁本月損益、最後損益表（%d 頁）' % len(names_all))
             pg.context.close()
 
             # ====== ② 品牌篩選、圖例、超過 6 條：把後端的店補到 9 家（7 家有資料）（用 saveSettings 不會；改用攔截 getSettings／getTrendMulti 擴充）======

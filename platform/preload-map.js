@@ -183,6 +183,7 @@ export const PRELOAD = {
   "modules/pnl/views/dashboard.js",
   "modules/pnl/views/entry-lib.js",
   "modules/pnl/views/export-xlsx-lib.js",
+  "modules/pnl/views/export-xlsx.js",
   "modules/pnl/views/import.js",
   "modules/pnl/views/month-lib.js",
   "modules/pnl/views/month.js",

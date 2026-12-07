@@ -9,12 +9,15 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, downloadCsvFile, downloadEntriesCsv } from './common.js';
+import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, downloadEntriesCsv } from './common.js';
+import { loadXlsx } from '../lib/load-xlsx.js';
+import { buildPnlTableAoa, buildWorkbook, workbookBytes, xlsxFilename, PNL_TABLE_LAST } from './export-xlsx-lib.js';
+import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
 import {
   METRICS, LEGEND_DEFAULT_MAX, safeNum, fmtInt, fmtPct1, sameStringSet, metricValue, deltaInfo, monthIsEmpty,
   statusText, statusTextAll, estimatedBlocks, estimateNotes, metricTitle, brandOptions, assignSeriesColors, visibleStoreIds,
   defaultHidden, sumMultiAt, chartGeometry, chartSvg, tooltipRows, buildStoreSeries, buildMultiSeries,
-  buildPnlCsvRows, buildCsv, withBom, csvFilename, threeLinesHtml
+  buildPnlCsvRows, threeLinesHtml
 } from './dashboard-lib.js';
 import { missingIds } from './month-lib.js';
 
@@ -96,7 +99,7 @@ export function mountDashboard(el, ctx) {
       <div class="card stack" data-role="pnl-dash-head">
         <div class="pnl-filters">${storeSelectHtml(esc, options, sel.store, 'pnl-dash-store')}${monthSelectHtml(esc, sel.month, nowMonth(), 'pnl-dash-month')}</div>
         <div class="pnl-bar" data-role="pnl-downloads">
-          <button type="button" class="btn" data-act="pnl-csv-pnl" disabled>下載損益表 CSV</button>
+          <button type="button" class="btn" data-act="pnl-xlsx-pnl" disabled>下載損益表 Excel</button>
           <button type="button" class="btn" data-act="pnl-csv-entries" disabled>下載明細 CSV</button>
         </div>
         <p class="pnl-status" data-role="pnl-month-status"></p>
@@ -110,10 +113,31 @@ export function mountDashboard(el, ctx) {
 
   function setBody(html) { const b = q('[data-role="pnl-dash-body"]'); if (b) b.innerHTML = html; return b; }
 
-  function setCsv(on) { el.querySelectorAll('[data-act^="pnl-csv-"]').forEach((b) => { b.disabled = !on; }); }
+  function setCsv(on) { el.querySelectorAll('[data-act^="pnl-csv-"],[data-act^="pnl-xlsx-"]').forEach((b) => { b.disabled = !on; }); }
   const csvLabel = (sid) => (sid === 'ALL' ? '全部' : nameOf(sid));
 
   const downloadEntries = (btn) => downloadEntriesCsv(ctx, btn, { store: cur.store, month: cur.month, label: csvLabel(cur.store), settings, isAlive: () => alive });
+
+  // 下載損益表 Excel：第一個分頁「本月損益」（同「本月損益」頁；單店一頁，全部門市每店一頁「本月損益-店名」），最後「損益表」＝原損益表 CSV 的內容
+  async function downloadPnlXlsx(btn) {
+    const c = cur, accounts = accountsNow();
+    btn.disabled = true;
+    try {
+      const rows = buildPnlCsvRows(accounts, c.data.result || {});
+      const got = await collectMonthSheets(ctx, {
+        ids: c.store === 'ALL' ? storeList.map((x) => x.store_id) : [c.store], month: c.month, accounts: (settings && settings.accounts) || [], labelOf: nameOf,
+        first: c.store === 'ALL' ? null : { id: c.store, data: c.data }, isAlive: () => alive,
+        onProgress: (i, n) => { btn.textContent = '讀取 ' + i + '／' + n + '…'; }
+      });
+      if (!got) return;
+      if (!got.ok) { ctx.ui.toast('讀不到本月損益：' + got.error, 'error'); return; }
+      let XLSX;
+      try { XLSX = await loadXlsx(); } catch (e) { ctx.ui.toast('載入 Excel 元件失敗，請重新整理再試', 'error'); return; }
+      if (!alive) return;
+      downloadXlsxFile(xlsxFilename('損益', csvLabel(c.store), c.month), workbookBytes(XLSX, buildWorkbook(XLSX, got.sheets, buildPnlTableAoa(rows), PNL_TABLE_LAST)));
+      if (got.failed.length) ctx.ui.toast(got.failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）', 'warn');
+    } finally { if (alive) { btn.disabled = false; btn.textContent = '下載損益表 Excel'; } }
+  }
 
   function skeleton() {
     setCsv(false);
@@ -344,11 +368,7 @@ export function mountDashboard(el, ctx) {
     const act = t.getAttribute('data-act');
     if (act === 'pnl-retry') { ev.preventDefault(); if (settings) load(); else boot(); return; }
     if (!cur) return;
-    if (act === 'pnl-csv-pnl') {
-      const rows = buildPnlCsvRows(accountsNow(), cur.data.result || {});
-      downloadCsvFile(csvFilename('損益', csvLabel(cur.store), cur.month), withBom(buildCsv(rows)));
-      return;
-    }
+    if (act === 'pnl-xlsx-pnl') { downloadPnlXlsx(t); return; }
     if (act === 'pnl-csv-entries') { downloadEntries(t); return; }
     if (act === 'pnl-goto-pending') { ev.preventDefault(); ctx.nav('month', { store: cur.store, month: cur.month }); return; }
     if (act === 'pnl-brand') { brandFilter = t.getAttribute('data-brand'); render(); return; }

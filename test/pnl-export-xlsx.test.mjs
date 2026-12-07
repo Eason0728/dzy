@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildSheet } from '../modules/pnl/views/month-lib.js';
 import { buildEntriesCsvRows, numCell } from '../modules/pnl/views/settings-lib.js';
-import { buildMonthAoa, buildDetailAoa, buildWorkbook, workbookBytes, sheetNameOf, xlsxFilename, statusLabel } from '../modules/pnl/views/export-xlsx-lib.js';
+import { buildPnlCsvRows } from '../modules/pnl/views/dashboard-lib.js';
+import { buildMonthAoa, buildDetailAoa, buildWorkbook, workbookBytes, sheetNameOf, xlsxFilename, statusLabel, buildPnlTableAoa, PNL_TABLE_LAST, unprefix } from '../modules/pnl/views/export-xlsx-lib.js';
 
 const XLSX = (() => { const m = { exports: {} }; new Function('module', 'exports', fs.readFileSync(new URL('../modules/pnl/vendor/xlsx.full.min.js', import.meta.url), 'utf8'))(m, m.exports); return m.exports; })();
 
@@ -49,6 +50,10 @@ const csvRows = buildEntriesCsvRows(entries, { accountName: (id) => names[id] ||
 const build = (monthSheets) => {
   const bytes = workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(csvRows)));
   assert.ok(bytes.byteLength > 0);
+  return { bytes, wb: XLSX.read(bytes, { type: 'array', cellNF: true }) };
+};
+const build2 = (monthSheets, lastAoa, last) => {
+  const bytes = workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, lastAoa, last));
   return { bytes, wb: XLSX.read(bytes, { type: 'array', cellNF: true }) };
 };
 const aoaOf = (wb, name) => XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
@@ -122,13 +127,43 @@ t('明細：表頭與逐列內容＝舊 CSV（buildEntriesCsvRows）；金額、
     const got = r[i][j];
     if (i > 0 && (j === 4 || j === 6) && c !== '') assert.equal(numCell(got, 2), c, `第 ${i} 列第 ${j} 欄`);
     else if (i > 0 && j === 5 && c !== '') assert.equal(String(got), c);
-    else assert.equal(got, c, `第 ${i} 列第 ${j} 欄`);
+    else assert.equal(got, unprefix(c), `第 ${i} 列第 ${j} 欄`);   // 文字格：只差 CSV 防注入前綴
   }));
   assert.equal(r[3][4], '');          // 金額壞掉的那筆：金額、認列金額留空
   assert.equal(r[3][12], '金額格式錯');
-  assert.equal(r[2][8], "'=危險");   // CSV 防注入的前綴照舊（原封不動）
+  assert.equal(csvRows[2][8], "'=危險");   // CSV 版有防注入前綴
+  assert.equal(r[2][8], '=危險');          // xlsx 版拿掉前綴，讀回仍是文字
   const ws = one.wb.Sheets['明細'];
   assert.equal(ws.E2.t, 'n'); assert.equal(ws.F2.t, 'n'); assert.equal(ws.G2.t, 'n'); assert.equal(ws.A2.t, 's');
+});
+t('文字以 = + - @ 開頭：xlsx 寫成字串儲存格（t=s，不是公式），讀回原文字，沒有多的單引號', () => {
+  const bad = ['=SUM(A1)', '+1', '-5 補差額', '@cmd', ' =x', '|x'];
+  const rows = [['備註']].concat(bad.map((x) => { const e = buildEntriesCsvRows([{ store_id: 'S01', month: M, acc_id: 'A050', amount: 1, split_months: 1, source: '手動', note: x, created_by: '', created_at: '', void: false }], { storeName: (id) => id })[1]; return e; }));
+  const noteCol = 8;
+  const aoa = buildDetailAoa([buildEntriesCsvRows([], {})[0]].concat(rows.slice(1)));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'x');
+  const back = XLSX.read(workbookBytes(XLSX, wb), { type: 'array' }).Sheets.x;
+  bad.forEach((x, i) => {
+    const cell = back[XLSX.utils.encode_cell({ r: i + 1, c: noteCol })];
+    assert.equal(cell.t, 's', x); assert.equal(cell.v, x); assert.equal(cell.f, undefined);
+  });
+  assert.equal(unprefix("'已經有的單引號"), "'已經有的單引號");
+});
+t('損益表下載（比較走勢頁）：第一頁本月損益，最後一頁「損益表」＝原損益表 CSV 的列，金額欄是數值', () => {
+  const pr = buildPnlCsvRows(ACCS, data.result);
+  const b = build2([{ name: '本月損益', aoa: buildMonthAoa(sheet, { storeName: '光復店', month: M, status: data.status, values: data.result.accounts }) }], buildPnlTableAoa(pr), PNL_TABLE_LAST);
+  assert.deepEqual(b.wb.SheetNames, ['本月損益', '損益表']);
+  const r = aoaOf(b.wb, '損益表');
+  assert.equal(r.length, pr.length);
+  assert.deepEqual(r[0], pr[0]);
+  pr.forEach((row, i) => row.forEach((c, j) => {
+    if (i > 0 && j === 4 && c !== '') assert.equal(numCell(r[i][j], 2), c);
+    else assert.equal(r[i][j], unprefix(c));
+  }));
+  assert.equal(b.wb.Sheets['損益表'].E2.t, 'n');
+  assert.equal(r[r.length - 1][2], '稅後淨利'); assert.equal(r[r.length - 1][4], 41984.5);
+  // 第一頁與設定頁匯出的第一頁是同一份
+  assert.deepEqual(aoaOf(b.wb, '本月損益'), aoaOf(one.wb, '本月損益'));
 });
 t('全部門市：每家門市一個「本月損益-店名」分頁，放在明細前面；Excel 不能用的字元換掉、超長截斷、重名加序號', () => {
   const s2 = buildSheet({ data: Object.assign({}, data, { status: '定稿' }), accounts: ACCS, month: M, thisMonth: M });

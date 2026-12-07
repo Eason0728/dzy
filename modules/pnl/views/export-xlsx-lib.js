@@ -69,12 +69,26 @@ export function buildMonthAoa(sheet, meta) {
   return aoa;
 }
 
-/** 「明細」分頁：把 buildEntriesCsvRows 的列原樣放進去，金額、分攤月數、認列金額轉成數值（空字串維持空白） */
+// CSV 防注入前綴（textCell 在「= + - @ |」或 tab／CR 開頭的文字前面加一個單引號）。xlsx 的文字儲存格（t:'s'）不會被當公式，
+// 前綴只會變成看得見的多餘字元，所以寫進 xlsx 前拿掉；拿掉後仍寫成文字格。
+const INJECTION_RE = /^\s*[=+\-@|]|^[\t\r]/;
+export function unprefix(c) {
+  const s = c === null || c === undefined ? '' : String(c);
+  return s.charAt(0) === "'" && INJECTION_RE.test(s.slice(1)) ? s.slice(1) : s;
+}
+const TX = (c) => T(unprefix(c));
+
+/** 「明細」分頁：把 buildEntriesCsvRows 的列放進去（欄位、順序不變），金額、分攤月數、認列金額轉成數值（空字串維持空白），文字拿掉 CSV 防注入前綴 */
 export function buildDetailAoa(csvRows) {
   return csvRows.map((row, i) => row.map((c, j) => {
     if (i > 0 && DETAIL_NUM_COLS[j] && c !== '' && c !== null && c !== undefined && isFinite(Number(c))) return { t: 'n', v: Number(c), z: DETAIL_NUM_COLS[j] };
-    return T(c);
+    return TX(c);
   }));
+}
+
+/** 「損益表」分頁：buildPnlCsvRows 的列（區塊、acc_id、科目、取值方式、金額、佔營收%、是否估算），金額欄（第 5 欄）轉成數值 */
+export function buildPnlTableAoa(csvRows) {
+  return csvRows.map((row, i) => row.map((c, j) => (i > 0 && j === 4 && c !== '' && isFinite(Number(c)) ? { t: 'n', v: Number(c), z: '#,##0.00;-#,##0.00' } : TX(c))));
 }
 
 /** 分頁名稱：去掉 Excel 不允許的字元（[]:*?/\）、最長 31 字、不重複 */
@@ -98,16 +112,20 @@ function toSheet(XLSX, aoa, widths) {
 }
 
 /**
- * 組活頁簿。monthSheets：[{ name: '本月損益'｜'本月損益-店名', aoa }]（放在最前面，照順序）；detailAoa：明細分頁。
+ * 組活頁簿。monthSheets：[{ name: '本月損益'｜'本月損益-店名', aoa }]（放在最前面，照順序）；lastAoa：最後一個分頁的內容；last：{ name, widths }，預設「明細」（損益表下載傳 { name: '損益表', widths }）。
  * 回傳 SheetJS workbook。
  */
-export function buildWorkbook(XLSX, monthSheets, detailAoa) {
+export function buildWorkbook(XLSX, monthSheets, lastAoa, last) {
+  last = last || { name: '明細', widths: [14, 9, 9, 22, 14, 9, 14, 14, 20, 12, 20, 6, 14, 10] };
   const wb = XLSX.utils.book_new();
   const used = {};
   monthSheets.forEach((m) => XLSX.utils.book_append_sheet(wb, toSheet(XLSX, m.aoa, [10, 14, 24, 14, 9, 36]), sheetNameOf(m.name, used)));
-  XLSX.utils.book_append_sheet(wb, toSheet(XLSX, detailAoa, [14, 9, 9, 22, 14, 9, 14, 14, 20, 12, 20, 6, 14, 10]), sheetNameOf('明細', used));
+  XLSX.utils.book_append_sheet(wb, toSheet(XLSX, lastAoa, last.widths), sheetNameOf(last.name, used));
   return wb;
 }
+
+/** 損益表下載的最後一個分頁設定 */
+export const PNL_TABLE_LAST = { name: '損益表', widths: [10, 8, 24, 10, 14, 9, 9] };
 
 /** 活頁簿 → xlsx 位元組（Uint8Array） */
 export function workbookBytes(XLSX, wb) {
