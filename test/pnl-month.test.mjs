@@ -2,7 +2,7 @@
  * 損益試算「本月損益」純函式（modules/pnl/views/month-lib.js）：排版分組、還缺哪些、庫存兩格、淨利拆法、輸入檢查
  */
 import assert from 'node:assert/strict';
-import { buildSheet, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth } from '../modules/pnl/views/month-lib.js';
+import { buildSheet, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth } from '../modules/pnl/views/month-lib.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
@@ -82,6 +82,25 @@ t('自己清單的單位：淨利與實際耗用淨利分開，庫存兩格一�
   assert.deepEqual(s.groups[2].sections.map((x) => x.name || '（沒分組）'), ['薪資', '教育訓練', '（沒分組）']);
   const r = rowsOf(s).A232;
   assert.equal(r.kind, 'stock'); assert.equal(r.name, '制服'); assert.equal(r.last.amount, 1000); assert.equal(r.amount, 900);
+});
+t('淨利卡片：有庫存資料→大字耗用淨利（算進庫存後）、小字「淨利 …」；負數大字紅；沒庫存資料→維持原本淨利', () => {
+  const fmt = (n) => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  const own = (accounts, entries, res) => buildSheet({ data: { status: '草稿', own_accounts: true, accounts, entries, suggest: {}, prefill: {}, prev: null, subs: [], result: res }, accounts: SHARED, month: M, thisMonth: M });
+  // 主管範例：淨利 −65,035、算進庫存後 −85,117
+  const neg = own(OWN, [E('A201', 100000), E('A211', 165035), E('A231', 30000), E('A232', 9918)], { accounts: { A201: 100000, A211: 165035, A231: 30000, A232: -9918 }, blocks: { 營收: 100000, 可控: 165035, 包材: 20082 }, net_profit: -85117, pending: [] });
+  assert.deepEqual([neg.net, neg.real], [-65035, -85117]);
+  assert.deepEqual(netCard(neg, fmt), { title: '耗用淨利', big: '−85,117', small: '淨利 −65,035', neg: true });
+  const pos = own(OWN, [E('A201', 5000), E('A211', 400), E('A231', 1000, '上月結轉'), E('A232', 900)], { accounts: { A201: 5000, A211: 401, A231: 1000, A232: -900 }, blocks: { 營收: 5000, 可控: 401, 包材: 100 }, net_profit: 4499, pending: [] });
+  assert.deepEqual(netCard(pos, fmt), { title: '耗用淨利', big: '4,499', small: '淨利 4,599', neg: false });
+  // 耗用淨利是負、淨利是正：顏色跟著大字（耗用淨利）
+  assert.equal(netCard({ own: true, net: 500, real: -200, estimated: false }, fmt).neg, true);
+  assert.equal(netCard({ own: true, net: -500, real: 200, estimated: false }, fmt).neg, false);
+  assert.equal(netCard({ own: true, net: 500, real: 400, estimated: true }, fmt).small, '淨利 500，含估算');
+  // 沒有庫存資料：維持淨利
+  const noStock = own(OWN.filter((a) => !a.params.pair), [E('A201', 5000), E('A211', 400)], { accounts: { A201: 5000, A211: 401 }, blocks: { 營收: 5000, 可控: 401 }, net_profit: 4599, pending: [] });
+  assert.equal(noStock.real, null);
+  assert.deepEqual(netCard(noStock, fmt), { title: '淨利', big: '4,599', small: '', neg: false });
+  assert.deepEqual(netCard({ own: false, net: -3, real: null, estimated: true }, fmt), { title: '淨利', big: '−3', small: '已扣營業稅、加其他收入，含估算', neg: true });
 });
 t('自己清單的單位：換清單前自己加的其他收入列在營業收入，收入合計也算進去', () => {
   const s = buildSheet({ data: {

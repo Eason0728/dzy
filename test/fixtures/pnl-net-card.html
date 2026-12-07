@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>損益卡片夾具（耗用淨利）</title>
+<style>:root{--fz:1;--fz-tbl:1;--card:#fff;--ink:#222;--muted:#777;--line:#ddd;--hairline:#e5e5e5;--danger:#c62828;--warn:#b26a00;--brand:#7a1f1f}body{font-family:-apple-system,"PingFang TC",sans-serif;background:#f4f2ee;margin:0;padding:24px;color:var(--ink)}</style>
+</head><body><div id="root"></div>
+<script type="module">
+// 夾具：用真的 modules/pnl/views/month.js 掛起來，後端換成假資料（?case=stock 有庫存｜?case=nostock 沒庫存資料）
+import { mountMonth } from '../../modules/pnl/views/month.js';
+const q = new URLSearchParams(location.search).get('case') || 'stock';
+const A = (acc_id, block, name, mode, params) => ({ acc_id, block, name, mode, params: params || {}, active: true, in_pnl: true, sort: Number(acc_id.slice(1)) });
+const E = (acc_id, amount) => ({ row_id: 'r' + acc_id, acc_id, amount, source: '手動', split_months: 1, void: false });
+const month = new Date().toISOString().slice(0, 7);
+const own = [A('A201', '營收', '新竹光復店', '手動', { group: '營業收入' }), A('A211', '可控', '雜項支出', '手動', { group: '雜項支出' })];
+const stock = [A('A231', '包材', '制服－上個月', '手動', { group: '庫存', carry_from: 'A232', pair: 'A232' }), A('A232', '包材', '制服－這個月', '手動', { group: '庫存', sign: -1, pair: 'A231' })];
+const cases = {
+  stock: { accounts: own.concat(stock), entries: [E('A201', 100000), E('A211', 165035), E('A231', 30000), E('A232', 9918)],
+    result: { accounts: { A201: 100000, A211: 165035, A231: 30000, A232: -9918 }, blocks: { 營收: 100000, 可控: 165035, 包材: 20082 }, net_profit: -85117, pending: [] } },
+  nostock: { accounts: own, entries: [E('A201', 100000), E('A211', 165035)],
+    result: { accounts: { A201: 100000, A211: 165035 }, blocks: { 營收: 100000, 可控: 165035 }, net_profit: -65035, pending: [] } }
+};
+const c = cases[q];
+const settings = { me: { name: '測試', role: '填寫者' }, stores: [{ store_id: 'S30', name: '測試單位', brand: '' }], accounts: [], can_see_all: false };
+const getMonth = Object.assign({ status: '草稿', own_accounts: true, suggest: {}, prefill: {}, prev: null, subs: [], month }, c);
+const ctx = { fmt: { esc: (s) => String(s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])) }, params: { store: 'S30', month },
+  ui: { toast() {}, dialog: async () => null, confirm: async () => false, loading() {} }, nav() {},
+  api: { call: async (ns, action) => ({ ok: true, data: { data: action === 'getSettings' ? settings : action === 'getMonth' ? getMonth : {} } }) } };
+mountMonth(document.getElementById('root'), ctx);
+</script></body></html>

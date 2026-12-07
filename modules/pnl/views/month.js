@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthList, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
+import { buildSheet, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -157,11 +157,11 @@ export function mountMonth(el, ctx) {
 
   function bodyHtml() {
     const miss = sheet.missing, locked = data.status === '定稿';
-    const net = sheet.real === null ? (sheet.own ? '' : '已扣營業稅、加其他收入') : '算進庫存後 ' + fmtInt(sheet.real);
+    const card = netCard(sheet, fmtInt);
     let h = `<div class="pm-sum${writer ? '' : ' three'}" data-role="pm-sum">
       <div data-k="income"><span>收入</span><b>${esc(fmtInt(sheet.income))}</b></div>
       <div data-k="expense"><span>支出</span><b>${esc(fmtInt(sheet.expense))}</b>${!sheet.own && sheet.income > 0 ? `<small>占收入 ${Math.round(sheet.expense / sheet.income * 100)}%</small>` : ''}</div>
-      <div data-k="net"${sheet.net < 0 ? ' class="neg"' : ''}><span>淨利</span><b>${esc(fmtInt(sheet.net))}</b><small>${esc(net + (sheet.estimated ? (net ? '，' : '') + '含估算' : ''))}</small></div>
+      <div data-k="net"${card.neg ? ' class="neg"' : ''}><span>${esc(card.title)}</span><b>${esc(card.big)}</b><small>${esc(card.small)}</small></div>
       ${writer ? `<div data-k="missing"${miss.length ? ' class="todo"' : ''}><span>還缺</span><b>${miss.length} 項</b>${miss.length && editable ? `<button type="button" class="pm-link" data-act="jump" data-acc="${esc(miss[0].id)}">從第一項開始填</button>` : ''}</div>` : ''}</div>`;
     const lines = `<div class="pm-grp" data-role="pm-result">${sheet.lines.map((l) => `<div class="pm-res${l[2] ? ' t' : ''}"><span>${esc(l[0])}</span><span>${esc(fmtInt(l[1]))}</span></div>`).join('')}</div>`;
     const groups = sheet.groups.filter((g) => writer || g.sum).map(groupHtml).join('');
