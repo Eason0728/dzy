@@ -112,6 +112,13 @@ export function mountMonth(el, ctx) {
     const open = r.kind !== 'calc' && (editable || r.count > 0);
     const name = open ? `<button type="button" class="pm-nm" data-act="open" data-acc="${esc(r.id)}" aria-expanded="${slot && slot.id === r.id && slot.kind === 'panel'}">${esc(r.name)}</button>` : esc(r.name);
     let note = r.note, mid = '', val = '', auto = false;
+    if (r.kind === 'inv') {
+      const l = r.last;
+      return `<div class="pm-r au" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="inv">
+        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small></span>
+        <span class="pm-prev"><span class="pm-auto">自動</span>${esc(r.source)}</span>
+        <span class="v">${r.nowAmount === null ? `<small>${esc(r.nowNote)}</small>` : esc(cellText(r.nowAmount))}</span></div>`;
+    }
     if (r.kind === 'stock') {
       const l = r.last;
       mid = l.count && (!l.entry || !editable || l.amount) && !(drafts[key(l.id)])
@@ -570,6 +577,7 @@ export function mountMonth(el, ctx) {
     if (!t || !el.contains(t)) return;
     const a = t.dataset.act;
     if (a === 'pnl-retry') { if (settings) load(); else init(); return; }
+    if (a === 'inv') { ctx.nav('inventory', { store: sel.store, month: sel.month }); return; }
     if (!writer) return;
     if (a === 'open') openPanel(t.dataset.acc);
     else if (a === 'close') closeSlot(true);

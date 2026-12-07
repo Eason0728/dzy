@@ -360,7 +360,7 @@ var PROXY_READ_ACTIONS = {
   // 排班管理首頁待辦（2026-10-24，營運系統 docs/autoschedule/hr-move-spec.md §5）：與 platform/dryrun.js READ_ACTIONS.schedule 一致
   schedule: ['schedAlerts'],
   // 損益試算（2026-10-24，損益 Apps Script 的 dzyProxy 入口；損益後端 gas/dzyProxy.js DZY_PROXY_ACTIONS_ 另有一份第二道白名單）
-  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getJob', 'adminSelfCheck'],
+  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getJob', 'adminSelfCheck'],
   // 調撥管理（2026-10-24）：只有 transfer.write，讀寫都要它；分讀寫只為了試跑模式能照常讀。與 platform/dryrun.js READ_ACTIONS.transfer 一致
   transfer: ['bootstrap', 'adminData', 'adminOverview', 'getDoc']
 };
@@ -383,8 +383,9 @@ var PROXY_WRITE_ACTIONS = {
   // 收支管理：不含改通行碼（adminSave 帶 newStorePass／newAdminPass 由 mini 現金帳伺服器拒絕）
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   // 損益試算：「管」級動作另由 PROXY_PNL_ADMIN_ACTIONS 要求 pnl.admin，損益後端也依角色擋
+  // saveInventory（2026-12-07 庫存盤點）：填級可寫；其中 op saveMap（門市盤點分類對照）由損益後端再要求管理者
   pnl: ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
-    'replaceEntry', 'saveUnitItem', 'loadUnitAccounts',
+    'replaceEntry', 'saveUnitItem', 'loadUnitAccounts', 'saveInventory',
     'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01'],
   // 調撥管理：adminUpdate 只准 op＝memoryEdit／memoryDelete／catAdd／catEdit／catToggle／catOrder（2026-11-17 品項類別），由 mini 的 proxy-hook 再限（其餘 op 一律 OP_FORBIDDEN）
   transfer: ['buildMonthlyReport', 'adminUpdate']

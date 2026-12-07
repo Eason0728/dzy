@@ -159,7 +159,7 @@ def run():
             pg.click('[data-nav="pnl"]')
             settle(pg)
             tabs = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(tabs == ['本月損益', '比較走勢', '設定'], '三個分頁：%s' % tabs)
+            check(tabs == ['本月損益', '庫存盤點', '比較走勢', '設定'], '四個分頁：%s' % tabs)
             # 達標獎金自己填過的先擋：寫出哪幾筆、換好後怎麼填；其他填過的（其他津貼、水費）原樣帶過去
             for a, n in [('A036', 14200), ('A097', 500), ('A065', 300)]:
                 check(put('S30', M, a, n)['ok'], '準備：總部自己填了 ' + a)

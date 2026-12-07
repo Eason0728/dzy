@@ -8,9 +8,9 @@
 'use strict';
 
 /** 允許代轉的 action（P2 起加 getJob 與五個維護動作，見 ~/dzy/docs/pnl-native/plan.md C4、C7） */
-export const PNL_ACTIONS = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment',
+export const PNL_ACTIONS = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory',
   'addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
-  'replaceEntry', 'saveUnitItem', 'loadUnitAccounts',
+  'replaceEntry', 'saveUnitItem', 'loadUnitAccounts', 'saveInventory',
   'refreshConnectors', 'refreshFixed', 'loadGroupUnits',
   'getJob', 'adminSelfCheck', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01'];
 
@@ -35,7 +35,7 @@ export function toPageResult(r) {
 }
 
 /** 頁頂分頁（順序＝manifest.views） */
-export const PNL_PAGES = [['month', '本月損益'], ['dashboard', '比較走勢'], ['settings', '設定']];
+export const PNL_PAGES = [['month', '本月損益'], ['inventory', '庫存盤點'], ['dashboard', '比較走勢'], ['settings', '設定']];
 
 /** 本月（台北時間）'YYYY-MM' */
 export function currentMonth(now) {
