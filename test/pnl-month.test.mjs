@@ -24,7 +24,9 @@ t('名稱與來源用看得懂的字', () => {
   assert.equal(showName('請款-雜支'), '費用請款－雜支');
   assert.equal(showName('管理者改過的名字'), '管理者改過的名字');
   assert.equal(stockName('制服－上個月'), '制服');
-  assert.equal(stockName('食材-本月庫存'), '食材庫存');
+  assert.equal(stockName('食材-本月庫存'), '食材庫存盤點');   // 2026-12-07 庫存→庫存盤點（只改顯示）
+  assert.equal(stockName('包材-上月庫存'), '包材庫存盤點');
+  assert.equal(stockName('影印費-本月庫存盤點'), '影印費庫存盤點');
   assert.deepEqual(['匯入:POS自動', '連接器:薪資計算', '系統帶入:薪資計算', '連接器:現金帳', '匯入:T02', '匯入:費用請款', '固定'].map(sourceName), ['POS', '薪酬計算', '薪酬計算', '現金帳', '匯入檔案', '費用請款', '每月固定']);
   assert.equal(monthShortText('2026-10', M), '10 月');
   assert.equal(monthShortText('2025-12', M), '2025 年 12 月');
@@ -77,7 +79,7 @@ t('自己清單的單位：淨利與實際耗用淨利分開，庫存兩格一�
     subs: [{ sub: 'G001', group: '人事', name: '教育訓練' }],
     result: { accounts: { A201: 5000, A211: 401, A223: 0, A224: 0, A231: 1000, A232: -900 }, blocks: { 營收: 5000, 可控: 401, 包材: 100 }, net_profit: 4499, pending: ['A223'] }
   }, accounts: SHARED, month: M, thisMonth: M });
-  assert.deepEqual(s.groups.map((g) => [g.title, g.sum]), [['營業收入', 5000], ['雜項支出', 401], ['人事', 0], ['庫存', 100]]);
+  assert.deepEqual(s.groups.map((g) => [g.title, g.sum]), [['營業收入', 5000], ['雜項支出', 401], ['人事', 0], ['庫存盤點', 100]]);
   assert.deepEqual([s.income, s.expense, s.net, s.real], [5000, 401, 4599, 4499]);
   assert.deepEqual(s.groups[2].sections.map((x) => x.name || '（沒分組）'), ['薪資', '教育訓練', '（沒分組）']);
   const r = rowsOf(s).A232;

@@ -174,7 +174,7 @@ def run(tmp, F, exp, full, half):
             pg.click('[data-nav="pnl"]')
             pg.wait_for_selector(KEEP + ' [data-role="view-nav"], [data-role="view-nav"]', timeout=15000)
             tabs = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(tabs == ['本月損益', '比較走勢'], 'write 的頁頂分頁：本月損益、比較走勢：%s' % tabs)
+            check(tabs == ['本月損益', '庫存盤點', '比較走勢'], 'write 的頁頂分頁：本月損益、庫存盤點、比較走勢：%s' % tabs)
             pg.wait_for_selector(KEEP + ' [data-act="import"]', timeout=20000)
             pg.click(KEEP + ' [data-act="import"]')
             pg.wait_for_selector(KEEP + ' [data-role="pnl-import"]', timeout=15000)
@@ -332,7 +332,7 @@ def run(tmp, F, exp, full, half):
             rd.click('[data-nav="pnl"]')
             rd.wait_for_selector('[data-role="view-nav"]', timeout=15000)
             tabs = [x.replace('\n', '') for x in rd.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(tabs == ['本月損益', '比較走勢'], 'read 的頁頂分頁：%s' % tabs)
+            check(tabs == ['本月損益', '庫存盤點', '比較走勢'], 'read 的頁頂分頁：%s' % tabs)
             before = n_calls('importEntries')
             rd.goto(base + '/index.html#/pnl/import')
             rd.wait_for_timeout(1500)

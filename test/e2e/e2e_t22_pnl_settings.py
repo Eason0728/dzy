@@ -105,11 +105,11 @@ def main():
             pg = new_page('pnladm')
             open_pnl(pg)
             names = tabs(pg)
-            check(names == ['本月損益', '比較走勢', '設定'], 'admin 三個分頁：%s' % names)
+            check(names == ['本月損益', '庫存盤點', '比較走勢', '設定'], 'admin 四個分頁：%s' % names)
             open_settings(pg)
             no_login_form(pg, 'admin 設定頁')
             sec_tabs = pg.locator(SET + ' [data-role="pnl-set-tab"]').all_inner_texts()
-            check(sec_tabs == ['門市', '科目', '門市科目', '連接器', '匯入範本', '系統設定', '使用者', '月份作業', '匯出 CSV', '維護'], '設定十個區塊：%s' % sec_tabs)
+            check(sec_tabs == ['門市', '科目', '門市科目', '連接器', '匯入範本', '系統設定', '使用者', '門市盤點分類對照', '月份作業', '匯出 CSV', '維護'], '設定十一個區塊：%s' % sec_tabs)
 
             # ====== ③ 門市 ======
             rows = pg.locator(SET + ' [data-role="pnl-set-stores"] [data-role="pnl-set-row"]')

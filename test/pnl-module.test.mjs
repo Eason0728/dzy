@@ -37,12 +37,12 @@ t('manifest：財務部門、backend＝ns、keepAlive 30 分鐘、驗證通過',
   assert.equal(manifest.keepAlive, 30 * 60 * 1000);
   assert.deepEqual(manifest.requires, ['pnl.read', 'pnl.write', 'pnl.admin']);
 });
-t('分頁：manifest.views 與 PNL_PAGES 一致；看級看得到本月損益與比較走勢、設定只給管', () => {
+t('分頁：manifest.views 與 PNL_PAGES 一致；看級看得到本月損益、庫存盤點與比較走勢、設定只給管', () => {
   assert.deepEqual(manifest.views.map((v) => [v.id, v.name]), PNL_PAGES);
   const canSee = (perm) => manifest.views.filter((v) => v.requires.includes(perm)).map((v) => v.id);
-  assert.deepEqual(canSee('pnl.read'), ['month', 'dashboard']);
+  assert.deepEqual(canSee('pnl.read'), ['month', 'inventory', 'dashboard']);
   assert.ok(!canSee('pnl.write').includes('settings'));
-  assert.equal(canSee('pnl.admin').length, 3);
+  assert.equal(canSee('pnl.admin').length, 4);
 });
 t('白名單：bridge PNL_ACTIONS ＝ dryrun 讀＋寫；Auth.gs 兩份清單與 dryrun 逐字一致', () => {
   assert.deepEqual(PNL_ACTIONS.slice().sort(), READ_ACTIONS.pnl.concat(WRITE_ACTIONS.pnl).sort());
