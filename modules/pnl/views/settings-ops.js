@@ -1,5 +1,5 @@
 /**
- * modules/pnl/views/settings-ops.js — 設定頁的作業區塊：月份作業、匯出 CSV、維護
+ * modules/pnl/views/settings-ops.js — 設定頁的作業區塊：月份作業、匯出 Excel、維護
  * 對照 settings.html 的 buildCreateDraftPanel／buildRefreshConnectorsPanel、entry.html 的定稿區、dashboard.html 的「下載明細 CSV」，
  * 以及試算表選單搬來的維護動作（後端 adminMaint.js，規格 plan.md C7）。
  * 建立草稿／立即拉取／建上月草稿在 mini 上回 {queued, job_id}：用 settleQueued／waitJob 等做完，畫面顯示「排隊中／執行中」。
@@ -9,10 +9,13 @@
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
 import { monthList } from './common.js';
+import { loadXlsx } from '../lib/load-xlsx.js';
 import {
   formatRefreshFixedResult, formatConnectorIssues, describeDraftResult, describeRefreshConnectors, jobProgressText,
-  describeSelfCheck, describeSeedPreview, describeConnectorPreview, buildEntriesCsvRows, buildCsv, withBom, csvFilename
+  describeSelfCheck, describeSeedPreview, describeConnectorPreview, buildEntriesCsvRows
 } from './settings-lib.js';
+import { buildDetailAoa, buildWorkbook, workbookBytes, xlsxFilename } from './export-xlsx-lib.js';
+import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
 
 const opt = (esc, value, text, cur) => `<option value="${esc(value)}"${String(value) === String(cur) ? ' selected' : ''}>${esc(text)}</option>`;
 const say = (key, cls) => `<p class="field-hint${cls ? ' ' + cls : ''}" data-say="${key}" data-role="pnl-say-${key}" role="status"></p>`;
@@ -21,15 +24,6 @@ const say = (key, cls) => `<p class="field-hint${cls ? ' ' + cls : ''}" data-say
 async function busy(t, fn) {
   t.disabled = true;
   try { return await fn(); } finally { if (t.isConnected) t.disabled = false; }
-}
-
-export function downloadCsv(filename, text) {
-  const blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function storeSelect(S, id, role, key, list) {
@@ -178,22 +172,24 @@ async function loadFin(S) {
   S.redraw();
 }
 
-// ================================================================ 匯出 CSV
+// ================================================================ 匯出 Excel
+// 檔案 .xlsx：第一個分頁「本月損益」（畫面同一份排版）、最後「明細」（原 CSV 的逐筆明細）。
+// 選「全部門市」：畫面上本月損益沒有全部門市版，所以每家門市各一個「本月損益-店名」分頁，放在明細前面。
 const exportTab = {
-  id: 'export', label: '匯出 CSV',
+  id: 'export', label: '匯出 Excel',
   render(S) {
     const esc = S.esc, o = S.ops;
     const list = [{ store_id: 'ALL', name: '全部門市' }].concat(S.data.stores);
-    return `<div class="card stack" data-role="pnl-set-export"><div class="card-title">匯出明細 CSV</div>
-      <p class="field-hint">匯出該店該月的逐筆明細（含作廢；UTF-8、可直接用 Excel 開啟）。月份明細超過上限時，後端會請你改由資料庫匯出。</p>
+    return `<div class="card stack" data-role="pnl-set-export"><div class="card-title">匯出損益與明細 Excel</div>
+      <p class="field-hint">匯出該店該月的 Excel（.xlsx）：第一個分頁「本月損益」與畫面相同，列出營業收入、各項費用的細項與小計、淨利；最後一個分頁「明細」是逐筆明細（含作廢）。選「全部門市」時，每家門市各有一個「本月損益」分頁。月份明細超過上限時，後端會請你改由資料庫匯出。</p>
       <div class="form-grid-2"><div class="field"><label class="field-label" for="pnl-export-store">門市</label><select class="input" id="pnl-export-store" data-f="exportStore" data-role="pnl-export-store">${list.map((s) => opt(esc, s.store_id, (s.name || s.store_id) + (s.store_id === 'ALL' ? '' : '（' + s.store_id + '）'), o.exportStore)).join('')}</select></div>
         <div class="field"><label class="field-label" for="pnl-export-month">月份</label><select class="input" id="pnl-export-month" data-f="exportMonth" data-role="pnl-export-month">${monthList(currentMonth(), 24).map((m) => opt(esc, m, m, o.exportMonth)).join('')}</select></div></div>
-      <div class="card-row"><button type="button" class="btn btn-primary" data-act="export-csv" data-role="pnl-export-csv">下載明細 CSV</button></div>${say('export')}</div>`;
+      <div class="card-row"><button type="button" class="btn btn-primary" data-act="export-xlsx" data-role="pnl-export-xlsx">下載 Excel</button></div>${say('export')}</div>`;
   },
   async event(S, kind, t) {
     const o = S.ops;
     if (kind === 'input') { o[t.dataset.f] = t.value; return; }
-    if (t.dataset.act !== 'export-csv') return;
+    if (t.dataset.act !== 'export-xlsx') return;
     return busy(t, async () => {
       const sid = o.exportStore, mon = o.exportMonth;
       S.say('export', '匯出中…');
@@ -202,17 +198,30 @@ const exportTab = {
       if (!r.ok) { S.say('export', errText(r), true); return S.toast(errText(r), 'danger'); }
       const names = {}; S.data.accounts.forEach((a) => { names[a.acc_id] = a.name; });
       const meta = {}; S.data.stores.forEach((s) => { meta[s.store_id] = s; });
+      const storeLabel = (id) => (meta[id] && meta[id].name) || id;
       const entries = (r.data && r.data.entries) || [];
       const rows = buildEntriesCsvRows(entries, {
         accountName: (id) => names[id] || id,
-        storeName: (id) => (meta[id] && meta[id].name) || id,
+        storeName: storeLabel,
         storeBrand: (id) => (meta[id] && meta[id].brand) || ''
       });
-      const label = sid === 'ALL' ? '全部' : ((meta[sid] && meta[sid].name) || sid);
-      const filename = csvFilename('明細', label, mon);
-      downloadCsv(filename, withBom(buildCsv(rows)));
-      S.say('export', '已下載 ' + filename + '（' + entries.length + ' 筆）');
-      S.toast('已下載 ' + filename, 'ok');
+      // 本月損益分頁：一家一頁，資料與「本月損益」頁同一支 getMonth、同一支 buildSheet
+      const got = await collectMonthSheets(S.ctx, {
+        ids: sid === 'ALL' ? S.data.stores.map((s) => s.store_id) : [sid], month: mon, accounts: S.data.accounts, labelOf: storeLabel, isAlive: () => S.alive,
+        onProgress: (i, n) => S.say('export', '讀取本月損益 ' + i + '／' + n + '…')
+      });
+      if (!got) return;
+      if (!got.ok) { S.say('export', '讀不到本月損益：' + got.error, true); return S.toast('讀不到本月損益：' + got.error, 'danger'); }
+      const monthSheets = got.sheets, failed = got.failed;
+      let XLSX;
+      try { XLSX = await loadXlsx(); } catch (e) { S.say('export', '載入 Excel 元件失敗，請重新整理再試', true); return S.toast('載入 Excel 元件失敗', 'danger'); }
+      if (!S.alive) return;
+      const label = sid === 'ALL' ? '全部' : storeLabel(sid);
+      const filename = xlsxFilename('明細', label, mon);
+      downloadXlsxFile(filename, workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(rows))));
+      const warn = failed.length ? '；' + failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）' : '';
+      S.say('export', '已下載 ' + filename + '（本月損益 ' + monthSheets.length + ' 頁、明細 ' + entries.length + ' 筆）' + warn, failed.length > 0);
+      S.toast('已下載 ' + filename, failed.length ? 'warn' : 'ok');
     });
   }
 };
