@@ -296,7 +296,10 @@ def run():
             check(tile(pg, 'net') == net0 and month('S30')['result']['accounts']['A231'] == 0, '庫存只填上個月：先不算')
             type_in(pg, 'A232', '9000')
             check('1,000' in pg.locator(group('庫存') + '.pm-gh b').inner_text(), '兩格都填：用掉 1,000')
-            check(tile(pg, 'net') == net0 and '算進庫存後' in pg.locator(K + '[data-k="net"] small').inner_text(), '淨利與實際耗用淨利分開')
+            n2i = lambda x: int(x.replace(',', '').replace('−', '-'))
+            card_t = pg.locator(K + '[data-k="net"] span').inner_text()
+            card_s = pg.locator(K + '[data-k="net"] small').inner_text()
+            check(card_t == '耗用淨利' and n2i(tile(pg, 'net')) == n2i(net0) - 1000 and card_s.startswith('淨利 ') and n2i(card_s[3:].split('，')[0]) == n2i(net0), '預設大字是耗用淨利（算進庫存後），小字才是淨利：%s / %s / %s' % (card_t, tile(pg, 'net'), card_s))
             check('薪酬計算' in pg.locator(row('A031')).inner_text() and '36,000' in pg.locator(row('A031')).inner_text(), '底薪自動帶入')
 
             # ---------- ④ 點名稱 ----------
