@@ -233,7 +233,6 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   return out;
 }
 
-/** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */
 /**
  * 「淨利」卡片的呈現（2026-12-07 主管指示：預設顯示耗用淨利，下方才是淨利）。
  * 有庫存資料（sheet.real 不是 null）：標題「耗用淨利」、大字＝算進庫存後（sheet.real）、小字「淨利 <sheet.net>」。
@@ -245,6 +244,7 @@ export function netCard(sheet, fmt) {
   return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
 }
 
+/** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */
 export function finalizeLists(data, accounts) {
   const ask = missingIds(data, accounts, '', '9');   // 定稿當下系統還沒帶入的也要問
   const pending = (data.result && data.result.pending) || [];
