@@ -20,9 +20,10 @@ export default {
   keepAlive: 30 * 60 * 1000,   // 切走後保留 30 分鐘不重載（比照薪酬管理；登出管理系統時一起卸載）
   dept: 'fin',
   requires: ANY,
-  // 頁頂分頁（2026-12-04 由 9 個併成 3 個）；要與 bridge.js PNL_PAGES 一致（test/pnl-module.test.mjs 比對）
+  // 頁頂分頁（2026-12-04 由 9 個併成 3 個；2026-12-07 加庫存盤點）；要與 bridge.js PNL_PAGES 一致（test/pnl-module.test.mjs 比對）
   views: [
     { id: 'month', name: '本月損益', requires: ANY },
+    { id: 'inventory', name: '庫存盤點', requires: ANY },   // 2026-12-07：總部／央廚自己盤、門市由門市營運帶入（views/inventory.js）
     { id: 'dashboard', name: '比較走勢', requires: ANY },
     { id: 'settings', name: '設定', requires: ADMIN }
   ],

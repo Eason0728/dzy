@@ -11,7 +11,7 @@ import os
 import urllib.request
 
 KEY = 'test-dzy-key-0123456789abcdef'
-READ = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getJob']
+READ = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getJob']
 ADMIN = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'loadUnitAccounts',
          'getJob', 'adminSelfCheck', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01']
 FORBIDDEN_FIELDS = ('key', 'token', 'operator', 'level', 'inner', 'account')

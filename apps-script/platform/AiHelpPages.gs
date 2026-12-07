@@ -80,6 +80,7 @@ var AIH_PAGES = [
   {"m":"transfer-fin","v":"overview","name":"調撥管理","view_name":"卡關總覽","dept":"fin","requires_module":["transfer.write"],"requires":["transfer.write"]},
   {"m":"transfer-fin","v":"cats","name":"調撥管理","view_name":"類別設定","dept":"fin","requires_module":["transfer.write"],"requires":["transfer.write"]},
   {"m":"pnl","v":"month","name":"損益試算","view_name":"本月損益","dept":"fin","requires_module":["pnl.read","pnl.write","pnl.admin"],"requires":["pnl.read","pnl.write","pnl.admin"]},
+  {"m":"pnl","v":"inventory","name":"損益試算","view_name":"庫存盤點","dept":"fin","requires_module":["pnl.read","pnl.write","pnl.admin"],"requires":["pnl.read","pnl.write","pnl.admin"]},
   {"m":"pnl","v":"dashboard","name":"損益試算","view_name":"比較走勢","dept":"fin","requires_module":["pnl.read","pnl.write","pnl.admin"],"requires":["pnl.read","pnl.write","pnl.admin"]},
   {"m":"pnl","v":"settings","name":"損益試算","view_name":"設定","dept":"fin","requires_module":["pnl.read","pnl.write","pnl.admin"],"requires":["pnl.admin"]},
   {"m":"remit","v":"list","name":"匯款清單","view_name":"匯款清單","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]},

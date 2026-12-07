@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { cellText } from './month-lib.js';
+import { cellText, netCard } from './month-lib.js';
 
 const NUM_FMT = '#,##0;-#,##0';
 const DETAIL_NUM_COLS = { 4: '#,##0.00;-#,##0.00', 5: '0', 6: '#,##0.00;-#,##0.00' };   // 金額、分攤月數、認列金額（0 起算的欄）
@@ -18,10 +18,10 @@ const P = (frac) => (typeof frac === 'number' && isFinite(frac) ? { t: 'n', v: f
 /** 「本月損益」畫面最上面那行狀態文字（與 month.js 一致） */
 export function statusLabel(status) { return status === '定稿' ? '已定稿' : status === '無' ? '還沒開始填' : '填寫中，尚未定稿'; }
 
-/** 淨利那一格底下的小字（與 month.js bodyHtml 一致） */
+/** 「淨利」卡片的小字（與畫面同一支 netCard）：沒有庫存資料＝畫面小字；有庫存資料畫面主數字是耗用淨利，淨利那一列只留「含估算」 */
 export function netNote(sheet) {
-  const net = sheet.real === null ? (sheet.own ? '' : '已扣營業稅、加其他收入') : '算進庫存後 ' + Math.round(sheet.real).toLocaleString('en-US');
-  return net + (sheet.estimated ? (net ? '，' : '') + '含估算' : '');
+  if (sheet.real === null) return netCard(sheet, (n) => Math.round(n).toLocaleString('en-US')).small;
+  return sheet.estimated ? '含估算' : '';
 }
 
 function rowNote(r) {
@@ -31,7 +31,10 @@ function rowNote(r) {
     bits.push('上個月 ' + (l.amount === null || l.amount === undefined ? '—' : cellText(l.amount)) + '，這個月 ' + (r.amount === null || r.amount === undefined ? '—' : cellText(r.amount)));
   } else if (r.kind === 'multi') bits.push(r.count + ' 筆');
   else if (r.kind === 'input') { if (r.note) bits.push(r.note); if (r.estimated) bits.push('先估 ' + Math.round(r.value).toLocaleString('en-US') + '，填了就換掉'); }
-  else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
+  else if (r.kind === 'inv') {   // 庫存盤點帶入：兩格都只能看，到庫存盤點頁改（畫面同款文字）
+    const l = r.last || {};
+    bits.push('上個月 ' + (l.count ? cellText(l.amount) : r.lastNote) + '，這個月 ' + (r.nowAmount === null ? r.nowNote : cellText(r.nowAmount)) + '；自動：' + (r.source || '庫存盤點'));
+  } else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
   else bits.push('自動：' + (r.source || '系統帶入'));
   if (r.miss) bits.push('還缺');
   return bits.join('；');
@@ -64,7 +67,7 @@ export function buildMonthAoa(sheet, meta) {
   aoa.push([]);
   sheet.lines.forEach((l) => {
     const isExpense = l[0] === '支出';
-    aoa.push([T('總計'), T(''), T(l[0]), N(l[1]), isExpense && !sheet.own && inc > 0 ? P(Math.round(sheet.expense / inc * 100) / 100) : T(''), T(l[0] === '淨利' ? netNote(sheet) : '')]);
+    aoa.push([T('總計'), T(''), T(l[0]), N(l[1]), isExpense && !sheet.own && inc > 0 ? P(Math.round(sheet.expense / inc * 100) / 100) : T(''), T(l[0] === '淨利' ? netNote(sheet) : l[0] === '實際耗用淨利' ? '畫面上的「耗用淨利」（算進庫存後）' : '')]);
   });
   return aoa;
 }

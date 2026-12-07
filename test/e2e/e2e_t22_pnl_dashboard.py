@@ -151,7 +151,7 @@ def main():
             pg.wait_for_selector(KEEP + ' [data-role="pnl-skeleton"], ' + KEEP + ' [data-role="pnl-loading"], ' + KEEP + ' [data-role="pnl-metric"]', timeout=20000)
             pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['本月損益', '比較走勢', '設定'], 'admin 頁頂三個分頁：%s' % names)
+            check(names == ['本月損益', '庫存盤點', '比較走勢', '設定'], 'admin 頁頂四個分頁：%s' % names)
             no_login_form(pg, 'admin 儀表板')
             opts = pg.locator(KEEP + ' [data-role="pnl-store"] option').all_inner_texts()
             check(opts[0] == '全部門市' and len(opts) == 3, '門市選單：全部門市＋兩家店（%s）' % opts)
@@ -332,7 +332,7 @@ def main():
             open_dash(pg, 'pnlwr')
             no_login_form(pg, 'write 儀表板')
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['本月損益', '比較走勢'], 'write 沒有設定：%s' % names)
+            check(names == ['本月損益', '庫存盤點', '比較走勢'], 'write 沒有設定：%s' % names)
             pick(pg, 'S01', '2026-08')
             check(vals(pg)['revenue'] == 'NT$ ' + money(rev), 'write：營業額與後端一致')
             if n_pending:
@@ -344,7 +344,7 @@ def main():
             open_dash(pg, 'pnlrd')
             no_login_form(pg, 'read 儀表板')
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
-            check(names == ['本月損益', '比較走勢'], 'read 兩個分頁、沒有設定：%s' % names)
+            check(names == ['本月損益', '庫存盤點', '比較走勢'], 'read 三個分頁、沒有設定：%s' % names)
             pick(pg, 'S01', '2026-08')
             check(vals(pg)['revenue'] == 'NT$ ' + money(rev), 'read：營業額與後端一致')
             check(pg.locator(KEEP + ' [data-act="pnl-goto-pending"]').count() == 0, 'read：待補只有數字、沒有「去填」連結')

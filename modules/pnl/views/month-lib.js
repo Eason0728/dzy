@@ -33,10 +33,13 @@ export function showName(name) {
   return n.replace(/^請款-/, '費用請款－');
 }
 
-/** 庫存兩格合成一列：「制服－上個月」「食材-上月庫存」→「制服」「食材庫存」 */
+/** 庫存兩格合成一列：「制服－上個月」「食材-上月庫存」「影印費-本月庫存盤點」→「制服」「食材庫存盤點」「影印費庫存盤點」（2026-12-07 庫存→庫存盤點，只改顯示） */
 export function stockName(name) {
-  return String(name || '').replace(/－(上個月|這個月)$/, '').replace(/-(上月|本月)庫存$/, '庫存');
+  return String(name || '').replace(/－(上個月|這個月)$/, '').replace(/-(上月|本月)庫存(盤點)?$/, '庫存盤點');
 }
+
+/** 中項、自己清單的大項名稱「庫存」顯示成「庫存盤點」（2026-12-07；資料裡的鍵不變） */
+export function partName(key) { return key === '庫存' ? '庫存盤點' : key; }
 
 /** 明細來源 → 畫面上的來源名稱 */
 export function sourceName(src) {
@@ -112,7 +115,7 @@ export function missingIds(data, accounts, month, thisMonth) {
 
 /**
  * 整頁的內容。shown：這次開頁已經顯示過的列（填完不會突然消失）。
- * 列的 kind：input 直接填｜multi 兩筆以上或有分攤（點開看）｜auto 系統帶入｜wait 系統還沒帶入｜calc 算出來的｜stock 庫存（上個月、這個月）
+ * 列的 kind：input 直接填｜multi 兩筆以上或有分攤（點開看）｜auto 系統帶入｜wait 系統還沒帶入｜calc 算出來的｜stock 庫存（上個月、這個月）｜inv 庫存盤點帶入（兩格都只能看，到庫存盤點頁改）
  */
 export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   const own = data.own_accounts === true;
@@ -134,16 +137,17 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
 
   const groups = [], groupOf = {};
   function group(key, title, block) {
-    if (!groupOf[key]) { groupOf[key] = { key, title, block, stock: false, sections: [], sum: 0, accs: [] }; groups.push(groupOf[key]); }
+    if (!groupOf[key]) { groupOf[key] = { key, title: partName(title), block, stock: false, sections: [], sum: 0, accs: [] }; groups.push(groupOf[key]); }
     return groupOf[key];
   }
   if (!own) SHARED_GROUPS.forEach((g) => group(g[0], g[1], g[0]));
   function section(g, key, name, custom) {
     let s = g.sections.filter((x) => x.key === key)[0];
-    if (!s) { s = { key, name: name || key, custom: custom === true, rows: [], hidden: [], sum: 0 }; g.sections.push(s); }
+    if (!s) { s = { key, name: name || partName(key), custom: custom === true, rows: [], hidden: [], sum: 0 }; g.sections.push(s); }
     return s;
   }
   const place = (a) => (own || (a.params || {}).custom ? a.params.group : a.block);
+  const inv = data.inventory || null;   // 庫存盤點：這個單位這個月由盤點帶入的組（{driven:{本月格: 來源}, prev_status}）
   const lastOf = {};   // 這個月那一格 → 上個月那一格
   list.forEach((a) => { const t = byId[(a.params || {}).carry_from]; if (t && (t.params || {}).sign === -1) lastOf[t.acc_id] = a; });
   const isLast = {};
@@ -173,6 +177,13 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       row.last = { id: last.acc_id, entry: l1, count: lastEntries.length, amount: lastEntries.length ? lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null };
       row.miss = row.miss || miss[last.acc_id] === true;
       row.kind = entries.length > 1 || (entries.length === 1 && !one) ? 'multi' : 'stock';
+      if (inv && inv.driven && inv.driven[a.acc_id]) {   // 由庫存盤點帶入：兩格都不能在這裡填
+        row.kind = 'inv';
+        row.source = inv.driven[a.acc_id];
+        row.nowAmount = entries.length ? entries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null;
+        row.nowNote = entries.length ? '' : (row.source === '門市盤點' ? '本月尚未完成盤點' : '還沒盤點');
+        row.lastNote = lastEntries.length ? '' : (inv.prev_status === '定稿' ? '還沒帶入（第一次使用到庫存盤點填期初）' : '上月尚未定稿');
+      }
     } else if (a.mode === '公式' || (a.mode === '固定' && !manual)) {
       row.kind = 'calc';
       row.source = a.mode === '固定' ? '每月固定' : (p.note || '照營收算');
@@ -231,6 +242,17 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     out.lines = [['收入', rev], ['支出', -out.expense], ['營業稅', -num(blocks['營業稅'])], ['其他收入', num(blocks['營業外收入'])], ['淨利', net, true]];
   }
   return out;
+}
+
+/**
+ * 「淨利」卡片的呈現（2026-12-07 主管指示：預設顯示耗用淨利，下方才是淨利）。
+ * 有庫存資料（sheet.real 不是 null）：標題「耗用淨利」、大字＝算進庫存後（sheet.real）、小字「淨利 <sheet.net>」。
+ * 沒庫存資料：維持原樣，標題「淨利」、大字＝sheet.net，小字是原本的說明。只換呈現，不改任何計算。
+ */
+export function netCard(sheet, fmt) {
+  const est = (t) => t + (sheet.estimated ? (t ? '，' : '') + '含估算' : '');
+  if (sheet.real === null) return { title: '淨利', big: fmt(sheet.net), small: est(sheet.own ? '' : '已扣營業稅、加其他收入'), neg: sheet.net < 0 };
+  return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
 }
 
 /** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */

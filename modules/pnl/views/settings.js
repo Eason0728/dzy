@@ -1,6 +1,6 @@
 /**
  * modules/pnl/views/settings.js — 損益試算「設定」頁（只有 pnl.admin 看得到；T17＋T18）
- * 分頁：門市｜科目｜門市科目｜連接器｜匯入範本｜系統設定｜使用者｜月份作業｜匯出 Excel｜維護
+ * 分頁：門市｜科目｜門市科目｜連接器｜匯入範本｜系統設定｜使用者｜門市盤點分類對照｜月份作業｜匯出 Excel｜維護
  *   表格編輯（settings-tables.js）：存檔 → saveSettings 帶 base_version（樂觀鎖），CONFLICT 時重讀。
  *   月份作業／匯出／維護（settings-ops.js）。純函式在 settings-lib.js。
  * 行為正本：~/mala-pnl-auto/gas/settings.html（不要外觀、登入、邀請碼、通行碼、登出所有裝置）。
@@ -14,8 +14,9 @@ import { loadingHtml, noticeHtml, errorHtml } from './common.js';
 import { clone, shiftMonth, mapRowsFrom, shadowUsers, diffIsEmpty } from './settings-lib.js';
 import { TABLE_SECTIONS } from './settings-tables.js';
 import { OPS_SECTIONS } from './settings-ops.js';
+import { invMapSection } from './settings-inventory.js';
 
-const SECTIONS = TABLE_SECTIONS.concat(OPS_SECTIONS);
+const SECTIONS = TABLE_SECTIONS.concat([invMapSection], OPS_SECTIONS);
 
 const CSS = `.pnl-set-nav{display:flex;flex-wrap:wrap;gap:8px}
 .pnl-secret{-webkit-text-security:disc;text-security:disc}

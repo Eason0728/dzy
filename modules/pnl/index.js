@@ -1,12 +1,13 @@
 /**
  * modules/pnl/index.js — 損益試算（原生化 P3，2026-11-03；規格 ~/dzy/docs/pnl-native/spec.md §2）
- * 三個分頁：本月損益（含匯入）、比較走勢、設定。每次讀寫經平台代轉（ns pnl）到 Mac mini 的損益後端；
+ * 四個分頁：本月損益（含匯入）、庫存盤點、比較走勢、設定。每次讀寫經平台代轉（ns pnl）到 Mac mini 的損益後端；
  * 不再嵌 mala-pnl.github.io，也沒有任何登入表單。首頁提醒 alerts()：有「填」以上權限才算本月還缺幾項。
  */
 'use strict';
 
 import { mountDashboard } from './views/dashboard.js';
 import { mountMonth } from './views/month.js';
+import { mountInventory } from './views/inventory.js';
 import { missingIds } from './views/month-lib.js';
 import { mountImport } from './views/import.js';
 import { mountSettings } from './views/settings.js';
@@ -28,6 +29,7 @@ function renderView(el, ctx) {
   let r;
   if (v === 'settings') r = mountSettings(el, ctx);
   else if (v === 'dashboard') r = mountDashboard(el, ctx);
+  else if (v === 'inventory') r = mountInventory(el, ctx);
   else if (ctx.params && ctx.params.tool === 'import') r = mountImportTool(el, ctx);
   else r = mountMonth(el, ctx);
   viewUnmount = typeof r === 'function' ? r : null;

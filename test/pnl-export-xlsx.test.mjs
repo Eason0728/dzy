@@ -100,7 +100,7 @@ t('本月損益：每個大項的「小計」＝畫面上同月同店的大項�
 t('本月損益：隱藏的空科目照畫面規則（沒用過的、營業額合計）不出現；細項名稱用畫面顯示名', () => {
   const names2 = aoaOf(one.wb, '本月損益').map((x) => x[2]);
   assert.ok(!names2.includes('沒用過') && !names2.includes('營業額'));
-  assert.ok(names2.includes('鮮味嘉') && names2.includes('foodpanda 抽成') && names2.includes('食材庫存'));
+  assert.ok(names2.includes('鮮味嘉') && names2.includes('foodpanda 抽成') && names2.includes('食材庫存盤點'));
 });
 t('本月損益：總計列＝畫面「收入、支出、營業稅、其他收入、淨利」', () => {
   const r = aoaOf(one.wb, '本月損益').filter((x) => x[0] === '總計');
@@ -188,10 +188,25 @@ t('自己清單的單位（庫存兩格、實際耗用淨利）：總計列多�
   const tot = r.filter((x) => x[0] === '總計');
   assert.deepEqual(tot.map((x) => [x[2], x[3]]), so.lines.map((l) => [l[0], l[1]]));
   assert.ok(tot.some((x) => x[2] === '實際耗用淨利' && x[3] === 4499));
-  assert.equal(tot.find((x) => x[2] === '淨利')[5], '算進庫存後 4,499');
+  assert.equal(tot.find((x) => x[2] === '淨利')[5], '');   // 有庫存資料：畫面主數字是耗用淨利，淨利列不再重複說明
+  assert.equal(tot.find((x) => x[2] === '實際耗用淨利')[5], '畫面上的「耗用淨利」（算進庫存後）');
+  assert.equal(r.find((x) => x[0] === '庫存盤點' && x[2] === '小計')[3], 100);   // 自己清單的「庫存」大項畫面顯示「庫存盤點」
   assert.equal(r.find((x) => x[2] === '制服')[5], '上個月 1,000，這個月 900');
   assert.equal(r.find((x) => x[2] === '制服')[3], 100);   // 庫存兩格相加＝這個月用掉的
-  assert.equal(aoaOf(one.wb, '本月損益').find((x) => x[2] === '食材庫存')[3], 500);
+  assert.equal(aoaOf(one.wb, '本月損益').find((x) => x[2] === '食材庫存盤點')[3], 500);
+});
+
+t('庫存盤點帶入的列（#172，kind=inv）：分頁上的文字與畫面一致，金額＝兩格相加', () => {
+  const d = Object.assign({}, data, { inventory: { driven: { A021: '門市盤點' }, prev_status: '定稿' } });
+  const sh = buildSheet({ data: d, accounts: ACCS, month: M, thisMonth: M });
+  const row = sh.groups.flatMap((g) => g.sections.flatMap((x) => x.rows)).find((x) => x.id === 'A021');
+  assert.equal(row.kind, 'inv');
+  const b = build([{ name: '本月損益', aoa: buildMonthAoa(sh, { storeName: '光復店', month: M, status: '草稿', values: d.result.accounts }) }]);
+  const r = aoaOf(b.wb, '本月損益').find((x) => x[2] === '食材庫存盤點');
+  assert.equal(r[3], 500);
+  assert.equal(r[5], '上個月 3,000，這個月 2,500；自動：門市盤點');
+  // 沒有庫存資料的店：淨利列沿用畫面小字
+  assert.equal(aoaOf(one.wb, '本月損益').find((x) => x[0] === '總計' && x[2] === '淨利')[5], '已扣營業稅、加其他收入');
 });
 
 const keep = process.argv.indexOf('--keep');
