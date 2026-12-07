@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """e2e ㉒：損益試算原生化 — 設定頁（T17＋T18）。真的損益後端（pnl_backend.mjs，埠 18924）＋站台埠 8834，零真實資料。
 驗：write／read 看不到設定分頁；admin 十個區塊每顆按鈕都點過（門市、科目、門市科目、連接器、匯入範本、系統設定、使用者、
-月份作業含排隊進度、匯出 CSV、維護區預覽→確認）；金鑰欄不是 password；沒有登入框；mock.leaked == []。"""
+月份作業含排隊進度、匯出 Excel、維護區預覽→確認）；金鑰欄不是 password；沒有登入框；mock.leaked == []。"""
 import csv
 import io
 import json
@@ -109,7 +109,7 @@ def main():
             open_settings(pg)
             no_login_form(pg, 'admin 設定頁')
             sec_tabs = pg.locator(SET + ' [data-role="pnl-set-tab"]').all_inner_texts()
-            check(sec_tabs == ['門市', '科目', '門市科目', '連接器', '匯入範本', '系統設定', '使用者', '月份作業', '匯出 CSV', '維護'], '設定十個區塊：%s' % sec_tabs)
+            check(sec_tabs == ['門市', '科目', '門市科目', '連接器', '匯入範本', '系統設定', '使用者', '月份作業', '匯出 Excel', '維護'], '設定十個區塊：%s' % sec_tabs)
 
             # ====== ③ 門市 ======
             rows = pg.locator(SET + ' [data-role="pnl-set-stores"] [data-role="pnl-set-row"]')
@@ -399,25 +399,31 @@ def main():
             pg.wait_for_selector('[data-role="pnl-fin-status"]:has-text("尚無這個月份")')
             check(True, '沒建過的月份：提示先建草稿')
 
-            # ====== ⑫ 匯出 CSV ======
-            tab(pg, '匯出 CSV')
+            # ====== ⑫ 匯出 Excel ======
+            tab(pg, '匯出 Excel')
             pg.select_option('[data-role="pnl-export-store"]', 'S01'); pg.select_option('[data-role="pnl-export-month"]', '2026-08')
             with pg.expect_download() as dl:
-                pg.click('[data-act="export-csv"]')
+                pg.click('[data-act="export-xlsx"]')
             d = dl.value
             path = os.path.join(out_dir, d.suggested_filename)
             d.save_as(path)
-            raw = open(path, 'rb').read()
-            text = raw.decode('utf-8')
-            rows_csv = list(csv.reader(io.StringIO(text.lstrip('\ufeff'))))
+            import openpyxl
+            wb = openpyxl.load_workbook(path)
             exp = backend('exportEntries', {'store_id': 'S01', 'month': '2026-08'})['data']['entries']
-            check(d.suggested_filename.startswith('明細_') and d.suggested_filename.endswith('_2026-08.csv'), 'CSV 檔名：%s' % d.suggested_filename)
-            check(raw[:3] == b'\xef\xbb\xbf' and b'\r\n' in raw and rows_csv[0][0] == '門市' and len(rows_csv[0]) == 14, 'CSV：BOM、CRLF、14 欄表頭')
-            check(len(rows_csv) - 1 == len(exp) and len(exp) > 0, 'CSV 筆數＝後端 exportEntries（%d 筆）' % len(exp))
+            check(d.suggested_filename.startswith('明細_') and d.suggested_filename.endswith('_2026-08.xlsx'), 'Excel 檔名：%s' % d.suggested_filename)
+            check(wb.sheetnames == ['本月損益', '明細'], '分頁順序：%s' % wb.sheetnames)
+            det = list(wb['明細'].iter_rows(values_only=True))
+            check(det[0][0] == '門市' and len(det[0]) == 14, '明細分頁：14 欄表頭')
+            check(len(det) - 1 == len(exp) and len(exp) > 0, '明細筆數＝後端 exportEntries（%d 筆）' % len(exp))
+            m1 = list(wb['本月損益'].iter_rows(values_only=True))
+            check('本月損益' in str(m1[0][0]) and any(r[2] == '小計' for r in m1), '本月損益分頁有標題與各大項小計')
             pg.select_option('[data-role="pnl-export-store"]', 'ALL')
             with pg.expect_download() as dl2:
-                pg.click('[data-act="export-csv"]')
+                pg.click('[data-act="export-xlsx"]')
             check('全部' in dl2.value.suggested_filename, '全部門市也能匯出：%s' % dl2.value.suggested_filename)
+            p2 = os.path.join(out_dir, dl2.value.suggested_filename); dl2.value.save_as(p2)
+            names2 = openpyxl.load_workbook(p2).sheetnames
+            check(names2[-1] == '明細' and len(names2) > 2 and all(n.startswith('本月損益-') for n in names2[:-1]), '全部門市：每店一個本月損益分頁、明細在最後（%d 頁）' % len(names2))
 
             # ====== ⑬ 維護 ======
             tab(pg, '維護')
