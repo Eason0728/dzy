@@ -92,7 +92,11 @@ try {
   ok(s.template_from === M1 && !s.materialized, '2026-11 沿用 2026-10 的分類與品項', [s.template_from, s.materialized]);
   ok(s.cats[0].items.every((i) => i.qty === null) && s.cats[0].items[0].price === 250 && s.cats[0].items[0].unit === '公斤', '品項與單價帶入、數量清空', s.cats[0].items);
   ok(s.groups.filter((g) => g.now_id === food.acc_id)[0].last_amount === 1275, '上月庫存盤點＝1,275（跟 10 月本月庫存盤點同數）', s.groups);
-  s = await save(M2, { op: 'saveItem', item_id: s.cats[0].items[0].item_id, cat_id: s.cats[0].cat_id, name: '牛肉', unit: '公斤', price: 250, qty: 2, note: '冷凍庫' });
+  const tplBeef = s.cats[0].items[0];
+  s = await save(M2, { op: 'saveItem', item_id: tplBeef.item_id, base_ver: tplBeef.ver, cat_id: s.cats[0].cat_id, name: '牛肉', unit: '公斤', price: 250, qty: 2, note: '冷凍庫' });
+  let stale = '';
+  try { await save(M2, { op: 'saveItem', item_id: tplBeef.item_id, base_ver: tplBeef.ver, cat_id: s.cats[0].cat_id, name: '牛肉', unit: '公斤', price: 250, qty: 9, note: '冷凍庫' }); } catch (x) { stale = String(x.message); }
+  ok(/CONFLICT/.test(stale), '拿舊版本再存同一品項 → CONFLICT（不靜默覆蓋）', stale);
   e = await live(M2);
   const lastOf = (acc) => e.filter((x) => x.acc_id === acc).map((x) => [x.amount, x.source]);
   ok(JSON.stringify(lastOf(lastF)) === '[[1275,"上月結轉"]]' && JSON.stringify(lastOf(lastP)) === '[[650,"上月結轉"]]', '2026-11 上月欄：1,275／650（上月結轉）', [lastOf(lastF), lastOf(lastP)]);
@@ -103,6 +107,11 @@ try {
   await call('unlock', { store_id: 'S10', month: M1, reason: '整合實跑' });
   s = await save(M1, { op: 'saveItem', cat_id: cf, name: '豬肉', price: 100, qty: 1 });
   ok(s.cats[0].total === 1375, '解除定稿後可以改（食材 1,375）', s.cats[0].total);
+  const m1b = await call('getMonth', { store_id: 'S10', month: M1 });
+  const fin2 = await call('finalize', { store_id: 'S10', month: M1, zero_confirm: m1b.result.pending });
+  ok(fin2.status === '定稿', '2026-10 重新定稿', fin2);
+  e = await live(M2);
+  ok(JSON.stringify(lastOf(lastF)) === '[[1375,"上月結轉"]]', '2026-11（草稿）上月欄跟著更新成 1,375', lastOf(lastF));
 } catch (x) {
   fails++;
   console.log('FAIL 例外：' + (x && x.message));

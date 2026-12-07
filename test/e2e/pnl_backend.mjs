@@ -28,9 +28,21 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pnl-e2e-app-'));
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'pnl-e2e-data-'));
 fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({ name: 'pnl', port, path: '/pnl', dataDir: data, gas, props: real.props || ['PNL_DZY_KEY'], tz: 'Asia/Taipei', maxBodyBytes: 4194304, files: { dir: 'files' } }));
 
+// PNL_E2E_STORE_INV=1：假的門市營運盤點端（庫存盤點 e2e 用；光復 MDGF 每個月都有一次完成盤點，全部假資料、假金鑰）
+const storeInv = {};
+if (process.env.PNL_E2E_STORE_INV === '1') {
+  const inv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const j = JSON.parse(b);
+    if (j.svcKey !== 'test-store-inv-key') { res.statusCode = 403; res.end('{"ok":false,"error":"FORBIDDEN"}'); return; }
+    const finish = j.store === 'MDGF' ? { id: 1, at: j.month + '-28T12:00:00Z', total: 1540, cats: [{ name: '蔬菜', total: 420 }, { name: '火鍋料', total: 1000 }, { name: '包材', total: 120 }] } : null;
+    res.end(JSON.stringify({ ok: true, data: { store: j.store, month: j.month, finish } })); }); });
+  await new Promise((x) => inv.listen(0, '127.0.0.1', x));
+  inv.unref();
+  Object.assign(storeInv, { GAS_PROP_PNL_STORE_INV_KEY: 'test-store-inv-key', GAS_PROP_PNL_STORE_INV_URL: 'http://127.0.0.1:' + inv.address().port + '/inv' });
+}
+
 const { loadApp } = require(path.join(KIT, 'kit/lib/config'));
 const { createRunner } = require(path.join(KIT, 'kit/runner/server'));
-const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY, ...(process.env.PNL_E2E_HQ === '1' ? { GAS_PROP_PNL_PAYROLL_UNITS: 'S30' } : {}) });
+const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY, ...storeInv, ...(process.env.PNL_E2E_HQ === '1' ? { GAS_PROP_PNL_PAYROLL_UNITS: 'S30' } : {}) });
 const r = createRunner(dir, { config: cfg, log: () => {} });
 await r.listen(port);
 await r.runGas('initSystem');

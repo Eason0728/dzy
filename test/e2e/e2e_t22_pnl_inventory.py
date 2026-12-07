@@ -8,6 +8,7 @@
   ③ 匯出 Excel、列印按鈕；定稿後整頁鎖住
   ④ 下個月沿用品項、數量空白、上月帶入；差超過 30% 標黃
   ⑤ 只能看的人；設定 → 門市盤點分類對照（管理者）；390 寬無橫向捲動
+  ⑥（第二輪）新增分類沒選科目擋下；別人改過同一品項 → 已被他人更新；門市沒有上月資料 → 門市分頁可填期初、淨利扣減
 分支測試時用環境變數 PNL_AUTO_DIR、DZY_KIT_DIR 指到要測的後端；PNL_SHOTS 指定資料夾就留截圖。
 """
 import json
@@ -38,7 +39,7 @@ def backend(action, payload, level='admin'):
 
 def main():
     proc = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pnl_backend.mjs'), str(BPORT)],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ))
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, PNL_E2E_STORE_INV='1'))
     try:
         seen = []
         for line in proc.stdout:
@@ -67,9 +68,9 @@ def run():
     USERS['pnlrd'] = mk('損益檢視', ['platform.self', 'pnl.read'])
 
     st = backend('getSettings', {})['data']
-    rows = [dict(x, name='鼎兆元總部', unit_type='總部') if x['store_id'] == 'S02' else x for x in st['stores']]
+    rows = [dict(x, name='鼎兆元總部', unit_type='總部') if x['store_id'] == 'S02' else dict(x, unit_type='門市') if x['store_id'] == 'S01' else x for x in st['stores']]
     r = backend('saveSettings', {'table': 'stores', 'rows': rows, 'base_version': (st.get('versions') or {}).get('stores')})
-    check(r['ok'], '準備：S02 設成總部：%s' % r.get('error'))
+    check(r['ok'], '準備：S02 設成總部、S01 門市：%s' % r.get('error'))
 
     errors = []
     try:
@@ -137,6 +138,11 @@ def run():
             go(pg, 'S02', M1)
             check(pg.locator(K + '[data-role="pv-empty"]').count() == 1, '還沒有分類：提示先新增分類')
             opts = pg.locator(K + '[data-role="pv-new-acc"] option').all_inner_texts()
+            check(pg.locator(K + '[data-role="pv-new-acc"]').input_value() == '' and opts[0] == '請選擇算到哪個科目', '新增分類：科目預設空白「請選擇」')
+            pg.fill(K + '[data-role="pv-new-name"]', '沒選科目')
+            pg.click(K + '[data-role="pv-add-cat"] [type=submit]')
+            pg.wait_for_selector('.toast:has-text("請選擇這個分類要算到哪個損益科目")', timeout=10000)
+            check(pg.locator(K + '[data-role="pv-cat"]').count() == 0 and pg.locator(K + '[data-role="pv-new-acc"].bad').count() == 1, '沒選科目不能存（紅框、沒有新增）')
             check('食材庫存盤點' in opts and '包材庫存盤點' in opts and any('新建一組庫存盤點' in o for o in opts), '下拉選單：已有的兩組＋可新建的科目：%s' % opts[:4])
             add_cat(pg, '食材', '食材庫存盤點')
             add_item(pg, '食材', '牛肉', '公斤', '250', '3.5', '冷凍庫')
@@ -215,6 +221,19 @@ def run():
             check(res.get('A020') == 1275 and res.get('A021') == -500, '後端：%s 食材 1,275−500：%s %s' % (M2, res.get('A020'), res.get('A021')))
             shot(pg, '43-庫存盤點-下個月')
 
+            # ---------- ⑥-1 別人改過同一品項 → 不靜默覆蓋 ----------
+            inv = backend('getInventory', {'store_id': 'S02', 'month': M2})['data']
+            beef = [i for i in inv['cats'][0]['items'] if i['name'] == '牛肉'][0]
+            r = backend('saveInventory', {'store_id': 'S02', 'month': M2, 'op': 'saveItem', 'item_id': beef['item_id'], 'base_ver': beef['ver'], 'cat_id': inv['cats'][0]['cat_id'],
+                                          'name': '牛肉', 'unit': '公斤', 'price': 250, 'qty': 4, 'note': '冷凍庫'})
+            check(r['ok'], '準備：別人把牛肉改成 4')
+            q.fill('3')
+            pg.click(PICK, position={'x': 2, 'y': 2})
+            pg.wait_for_selector('.toast:has-text("已被他人更新，請重新整理")', timeout=15000)
+            pg.wait_for_function("() => { const x = document.querySelector('[data-keep=pnl] [data-role=pv-cat] [data-role=pv-item] [data-f=qty]'); return x && x.value === '4'; }", timeout=15000)
+            res = backend('getMonth', {'store_id': 'S02', 'month': M2})['data']['result']['accounts']
+            check(res.get('A021') == -1000, '別人改的 4 沒被蓋掉（−1,000），畫面重新載入成 4：%s' % res.get('A021'))
+
             # ---------- ⑤ 設定對照表、只能看的人、手機 ----------
             pg.evaluate("() => { location.hash = '#/pnl/settings?tab=invmap'; }")
             pg.wait_for_selector(K + '[data-role="pnl-invmap-row"]', timeout=20000)
@@ -241,6 +260,26 @@ def run():
             mb.wait_for_timeout(300)
             check(wide(mb) <= 0, '手機庫存盤點：沒有橫向捲動（%s）' % wide(mb))
             shot(mb, '44-庫存盤點-手機')
+
+            # ---------- ⑥-2 門市：沒有上月資料 → 門市分頁填期初 ----------
+            SM = max(M2, '2026-12')   # 門市 2026-12 起才自動帶入
+            go(pg, 'S01', SM)
+            pg.click(K + '[data-act="sync"]')
+            pg.wait_for_selector(K + '[data-role="pv-store-cats"]', timeout=40000)
+            settle(pg)
+            gs = K + '[data-role="pv-group"]:has([data-open])'
+            check(pg.locator(gs).count() >= 1, '門市沒有上月資料：有期初輸入格')
+            now_id = pg.locator(gs).first.get_attribute('data-now')
+            m0 = backend('getMonth', {'store_id': 'S01', 'month': SM})['data']
+            last_id = [k for k, v in m0['inventory']['last_of'].items() if v == now_id][0]
+            before = m0['result']
+            pg.fill(gs + ' [data-open]', '3000')
+            pg.keyboard.press('Tab')
+            saved(pg, '期初已存')
+            after = backend('getMonth', {'store_id': 'S01', 'month': SM})['data']['result']
+            check(after['accounts'].get(last_id) == 3000, '門市期初寫進上月格：%s' % after['accounts'].get(last_id))
+            check(after['net_profit'] < before['net_profit'], '門市填期初後淨利有扣減：%s → %s' % (before['net_profit'], after['net_profit']))
+            shot(pg, '45-庫存盤點-門市期初')
 
             check(not errors, '沒有程式錯誤：%s' % errors[:3])
             check(not mock.leaked, '沒有送出不該送的欄位：%s' % mock.leaked[:3])

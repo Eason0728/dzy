@@ -57,11 +57,12 @@ export function mountInventory(el, ctx) {
   const stores = () => storeOptions(settings, false).filter((x) => x.active !== false);
   const unitName = () => { const s = stores().filter((x) => x.store_id === sel.store)[0]; return s ? s.name || s.store_id : sel.store; };
   const editable = () => !!(state && state.can_write && state.mode === 'hq');
+  const canOpening = () => !!(state && state.can_write && (state.mode === 'hq' || state.mode === 'store'));   // 期初所有單位都能填（上月沒有資料時才出現）
 
   // ---------- 畫面 ----------
   function groupsHtml(s) {
     if (!s.groups || !s.groups.length) return '';
-    const open = editable();
+    const open = canOpening();
     return `<div class="pv-card" data-role="pv-groups"><div class="pv-ch"><h3>寫進本月損益</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
       <table class="pv-g"><thead><tr><th>損益科目</th><th class="n">上月庫存盤點</th><th class="n">本月庫存盤點</th></tr></thead><tbody>${s.groups.map((g) => {
         const opening = open && g.opening_allowed
@@ -108,7 +109,7 @@ export function mountInventory(el, ctx) {
     if (editable()) {
       h += `<form class="pv-card pv-noprint" data-role="pv-add-cat"><div class="pv-ch"><h3>新增分類</h3></div><div class="pv-foot" style="border-top:0">
         <input class="in" style="max-width:220px" data-role="pv-new-name" maxlength="30" placeholder="分類名稱（例如：制服）" aria-label="新分類名稱">
-        <select class="in" style="max-width:280px" data-role="pv-new-acc" aria-label="算到哪個損益科目">${optionsHtml(s, '')}</select>
+        <select class="in" style="max-width:280px" data-role="pv-new-acc" aria-label="算到哪個損益科目"><option value="" selected>請選擇算到哪個科目</option>${optionsHtml(s, '')}</select>
         <button type="submit" class="btn btn-primary">新增</button></div></form>`;
     }
     return h;
@@ -204,7 +205,12 @@ export function mountInventory(el, ctx) {
     const old = cat && id ? cat.items.filter((it) => it.item_id === id)[0] : null;
     const next = { name, unit: v('unit'), price: price.value === null ? 0 : price.value, qty: qty.value, note: v('note') };
     if (old && old.name === next.name && (old.unit || '') === next.unit && old.price === next.price && old.qty === next.qty && (old.note || '') === next.note) return;
-    save(Object.assign({ op: 'saveItem', cat_id: tr.dataset.cat }, id ? { item_id: id } : {}, next), '', force);
+    save(Object.assign({ op: 'saveItem', cat_id: tr.dataset.cat }, id ? { item_id: id, base_ver: old ? old.ver || '' : '' } : {}, next), '', force);   // base_ver：別人先改過 → CONFLICT，重新載入
+  }
+
+  function itemVer(id) {
+    for (const c of (state && state.cats) || []) for (const it of c.items || []) if (it.item_id === id) return it.ver || '';
+    return '';
   }
 
   async function confirmDanger(title, line) {
@@ -265,21 +271,25 @@ export function mountInventory(el, ctx) {
     else if (a === 'print') window.print();
     else if (a === 'sync') doSync(t);
     else if (!editable()) return;
-    else if (a === 'del-item') { if (await confirmDanger('刪除這個品項？', '刪除後要重新新增才會回來。')) save({ op: 'deleteItem', item_id: t.dataset.item }, '已刪除'); }
+    else if (a === 'del-item') { if (await confirmDanger('刪除這個品項？', '刪除後要重新新增才會回來。')) save({ op: 'deleteItem', item_id: t.dataset.item, base_ver: itemVer(t.dataset.item) }, '已刪除'); }
     else if (a === 'del-cat') { if (await confirmDanger('刪除這個分類？', '分類裡的品項會一起刪除，這個月那一組的本月庫存盤點也會清掉。')) save({ op: 'deleteCat', cat_id: t.dataset.cat }, '已刪除'); }
   }
   function onFocusOut(e) {
     const x = e.target;
-    if (!editable() || !x.classList || !x.classList.contains('in')) return;
+    if (!x.classList || !x.classList.contains('in')) return;
+    if (x.dataset.open !== undefined) {   // 期初：總部、央廚、門市都可以
+      if (!canOpening() || x.value.trim() === x.dataset.saved) return;
+      const v = parseAmount(x.value);
+      if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
+      save({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, '期初已存');
+      return;
+    }
+    if (!editable()) return;
     const tr = x.closest('[data-role="pv-item"]');
     if (tr) { if (!tr.contains(e.relatedTarget)) saveItemRow(tr); return; }   // 同一列換格子先不存，離開這一列才存
     if (x.dataset.catName !== undefined && x.value.trim() !== x.dataset.saved) {
       const c = state.cats.filter((k) => k.cat_id === x.dataset.catName)[0];
       if (c) save({ op: 'saveCat', cat_id: c.cat_id, name: x.value.trim(), acc_id: c.acc_id });
-    } else if (x.dataset.open !== undefined && x.value.trim() !== x.dataset.saved) {
-      const v = parseAmount(x.value);
-      if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
-      save({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, '期初已存');
     }
   }
   function onChange(e) {
@@ -295,6 +305,7 @@ export function mountInventory(el, ctx) {
     e.preventDefault();
     const name = e.target.querySelector('[data-role="pv-new-name"]').value.trim(), acc = e.target.querySelector('[data-role="pv-new-acc"]').value;
     if (!name) { ctx.ui.toast('請輸入分類名稱', 'warn'); return; }
+    if (!acc) { e.target.querySelector('[data-role="pv-new-acc"]').classList.add('bad'); ctx.ui.toast('請選擇這個分類要算到哪個損益科目', 'warn'); return; }
     save({ op: 'saveCat', name, acc_id: acc }, '已新增分類');
   }
   function onKeydown(e) {
