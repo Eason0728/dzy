@@ -108,7 +108,7 @@ t('本月損益：總計列＝畫面「收入、支出、營業稅、其他收�
   assert.deepEqual(r.map((x) => x[3]), sheet.lines.map((l) => l[1]));
   assert.deepEqual(r.map((x) => x[3]), [100000, -53045.5, -5000, 30, 41984.5]);
   assert.equal(r[4][5], '已扣營業稅、加其他收入');
-  assert.equal(r[1][4], 0.53);   // 支出占收入（畫面 53%）
+  assert.deepEqual(r.map((x) => x[4]), [1, -0.53, -0.05, 0, 0.42], '總計列占收入：收入100%、支出與營業稅是負比例、淨利 41984.5/100000＝0.42（留到 0.1%）');
 });
 t('本月損益：金額是數值格式（千分位），不是文字', () => {
   const ws = one.wb.Sheets['本月損益'];
@@ -339,9 +339,9 @@ t('版面：總計區——淨利是主數字時粗體加大、雙線上框、�
   const inc = rowNo('本月損益', (x) => x[0] === '總計' && x[2] === '收入'), exp = rowNo('本月損益', (x) => x[0] === '總計' && x[2] === '支出');
   assert.equal(R.style('D' + inc).fill, COLORS.brandLight);
   assert.equal(R.style('D' + exp).numFmt, '#,##0;[Red]-#,##0');
-  assert.deepEqual([R.style('E' + exp).numFmt, R.style('E' + exp).align], ['0%', 'right']);
+  assert.deepEqual([R.style('E' + exp).numFmt, R.style('E' + exp).align], ['0.0%', 'right']);
   const g = aoaOf(sbook, '本月損益').findLastIndex((x) => x[2] === '小計' && x[0] === '食材') + 1;
-  assert.deepEqual([R.style('E' + g).numFmt, R.style('E' + g).align], ['0%', 'right']);
+  assert.deepEqual([R.style('E' + g).numFmt, R.style('E' + g).align], ['0.0%', 'right']);
 });
 t('版面：有庫存資料的單位——耗用淨利最醒目（14pt、深色實心），淨利降成 12pt 淺色底；負數換紅色系', () => {
   const O = styleReader(FX.all, 3), ob = XS.read(FX.all, { type: 'array' });
@@ -433,6 +433,63 @@ t('「計入損益」沒勾的科目：共用科目表的店（POS 各通路營�
   assert.ok(out.some((r) => r[2] === '內用、外帶' && r[3] === 7000), '共用科目店的 A001 仍列');
   assert.ok(out.some((r) => r[2] === '金采' && r[3] === 800));
   assert.equal(out.find((r) => r[0] === '營業收入' && r[2] === '小計')[3], 7000);
+});
+
+t('占收入（2026-12-08）：一般門市每個細項、小計、總計都算，分母＝營業收入小計（＝畫面 sheet.income）；0.0% 格式', () => {
+  const aoa = aoaOf(one.wb, '本月損益');
+  const inc = sheet.groups.find((g) => g.title === '營業收入');
+  assert.equal(inc.sum, sheet.income, '一般門市：營業收入大項小計＝sheet.income');
+  const pct = (f) => aoa.find(f)[4];
+  assert.equal(pct((x) => x[0] === '營業收入' && x[2] === '小計'), 1);
+  assert.equal(pct((x) => x[2] === '內用、外帶'), 0.9, '營業收入細項也算：90000/100000');
+  assert.equal(pct((x) => x[2] === '雜費'), 0.012);
+  assert.equal(pct((x) => x[0] === '包材' && x[2] === '小計'), 0.008);
+  assert.equal(aoa.findLast((x) => x[0] === '食材' && x[2] === '小計')[4], Math.round(12845.5 / 100000 * 1000) / 1000, '大項小計');
+  assert.equal(pct((x) => x[0] === '食材' && x[1] === '庫存盤點' && x[2] === '小計'), 0.005, '中項（庫存）小計');
+  assert.equal(pct((x) => x[0] === '總計' && x[2] === '收入'), 1);
+  assert.equal(one.wb.Sheets['本月損益'][XLSX.utils.encode_cell({ r: aoa.findIndex((x) => x[2] === '雜費'), c: 4 })].z, '0.0%');
+  // 每個有金額的細項列、小計列都有比例（沒有金額的空白列才留空）
+  aoa.forEach((x) => { if ((x[2] === '小計' || x[0] === '總計') && typeof x[3] === 'number') assert.equal(typeof x[4], 'number', x[0] + x[2]); });
+});
+t('占收入：負金額照算（負比例）；分母 0 或負數整欄留空，沒有 NaN／Infinity', () => {
+  const aoa = aoaOf(one.wb, '本月損益');
+  assert.ok(aoa.filter((x) => typeof x[4] === 'number').every((x) => isFinite(x[4])));
+  [0, -500].forEach((rev) => {
+    const sh0 = buildSheet({ data: { ...data, result: { ...data.result, blocks: { ...data.result.blocks, 營收: rev } } }, accounts: ACCS, month: M, thisMonth: M });
+    const out = buildMonthAoa(sh0, { storeName: '光復店', month: M, status: '草稿', values: data.result.accounts });
+    const cells = out.slice(4).map((r) => r[4]).filter(Boolean);
+    assert.ok(cells.length > 0);
+    cells.forEach((c) => { assert.equal(c.t, 's'); assert.equal(c.v, '', '分母 ' + rev + '：占收入留空'); });
+    assert.ok(out.some((r) => r[2] && r[2].v === '小計' && typeof r[3].v === 'number'), '金額照列');
+  });
+});
+t('占收入：自己清單的單位（小辛辣總部）也算；分母＝營業收入大項小計；央廚退佣有比例、叫貨列不出現', () => {
+  const HQ = [A('A201', '營收', '新竹光復店', '手動', { group: '營業收入' }), A('A207', '營收', '央廚退佣', '公式', { group: '營業收入', formula: '(A208 + A209) * 0.05' }),
+    A('A208', '營收', '央廚叫貨－新竹光復', '手動', { group: '營業收入', note: '只用來算退佣' }, false),
+    A('A211', '可控', '中鼎系統', '手動', { group: '雜項支出', fee: 1 }), A('A212', '可控', '虧損項', '手動', { group: '雜項支出' })];
+  const vals = { A201: 8000, A207: 2000, A208: 40000, A211: 1000, A212: -500 };
+  const sh = buildSheet({ data: { status: '草稿', own_accounts: true, accounts: HQ, entries: [E('A201', 8000), E('A208', 40000), E('A211', 1000), E('A212', -500)], suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: vals, blocks: { 營收: 10000, 可控: 500 }, net_profit: 9500, pending: [] } }, accounts: [], month: M, thisMonth: M });
+  assert.equal(sh.groups.find((g) => g.title === '營業收入').sum, sh.income, '這個例子：營業收入大項小計＝sheet.income（沒有營業外收入時相同）');
+  const aoa = buildMonthAoa(sh, { storeName: '小辛辣總部', month: M, status: '草稿', values: vals }).map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
+  const pct = (f) => aoa.find(f)[4];
+  assert.equal(pct((x) => x[2] === '新竹光復店'), 0.8);
+  assert.equal(pct((x) => x[2] === '央廚退佣'), 0.2);
+  assert.equal(pct((x) => x[0] === '營業收入' && x[2] === '小計'), 1);
+  assert.equal(pct((x) => x[2] === '虧損項'), -0.05, '負金額＝負比例');
+  assert.equal(pct((x) => x[0] === '雜項支出' && x[2] === '小計'), 0.05);
+  assert.equal(pct((x) => x[0] === '總計' && x[2] === '收入'), 1);
+  assert.equal(pct((x) => x[0] === '總計' && x[2] === '淨利'), 0.95);
+  assert.ok(!aoa.some((x) => String(x[2]).includes('央廚叫貨')));
+});
+t('占收入：自己清單的單位——營業外收入併入「收入」時，收入列仍是 100%（分母用營業收入大項小計）', () => {
+  const O = [A('A201', '營收', '店', '手動', { group: '營業收入' }), A('A215', '營業外收入', '利息', '手動', { group: '營業收入' })];
+  const sh = buildSheet({ data: { status: '草稿', own_accounts: true, accounts: O, entries: [E('A201', 1000), E('A215', 100)], suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: { A201: 1000, A215: 100 }, blocks: { 營收: 1000, 營業外收入: 100 }, net_profit: 1100, pending: [] } }, accounts: [], month: M, thisMonth: M });
+  const grp = sh.groups.find((g) => g.title === '營業收入');
+  console.log('  [info] own：營業收入大項小計 ' + grp.sum + '／sheet.income ' + sh.income);
+  const aoa = buildMonthAoa(sh, { storeName: '小辛辣總部', month: M, status: '草稿', values: { A201: 1000, A215: 100 } }).map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
+  assert.equal(aoa.find((x) => x[0] === '總計' && x[2] === '收入')[4], 1);
 });
 
 const keep = process.argv.indexOf('--keep');
