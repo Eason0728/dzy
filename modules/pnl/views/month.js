@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -354,9 +354,14 @@ export function mountMonth(el, ctx) {
     return `<div class="pm-acts"><button type="button" class="btn soft" data-act="inpnl" data-to="${r.notInPnl ? '1' : '0'}">${r.notInPnl ? '改回計入費用' : '不計入費用'}</button></div>
       <p class="pm-prev" style="white-space:normal">${r.notInPnl ? '目前不計入小計、總費用與營業淨利（金額照樣記著）。改回只動' + esc(monthText(sel.month)) + '起，之前的月份不變。' : '代扣代繳等不是公司成本的錢，按了就不進小計、總費用與營業淨利，金額照樣記著。只動' + esc(monthText(sel.month)) + '起，之前的月份不變。'}</p>`;
   }
+  const ACT_BTN = { rename: '<button type="button" class="btn soft" data-act="rename">改名</button>', stop: '<button type="button" class="btn soft" data-act="stop">停用</button>', remove: '<button type="button" class="btn soft red" data-act="remove">移除</button>' };
   function customHtml(name, r) {
     return `<label>項目名稱<input class="in" data-role="pm-rename" maxlength="30" value="${esc(name)}"></label>
-      <div class="pm-acts"><button type="button" class="btn soft" data-act="rename">改名</button><button type="button" class="btn soft" data-act="stop">停用</button><button type="button" class="btn soft red" data-act="remove">移除</button></div>${inPnlHtml(r)}`;
+      <div class="pm-acts">${itemActions({ custom: true }).map((k) => ACT_BTN[k]).join('')}</div>${inPnlHtml(r)}`;
+  }
+  // 清單裡的項目（換成總部的項目帶進來的）：只有停用、移除，沒有改名、不計入費用
+  function listItemHtml(r) {
+    return `<div class="pm-acts">${itemActions(r).map((k) => ACT_BTN[k]).join('')}</div>`;
   }
 
   function openPanel(id) {
@@ -376,7 +381,7 @@ export function mountMonth(el, ctx) {
       <p class="pm-err" role="alert" data-role="pm-err"></p>
       <div class="pm-acts"><button type="submit" class="btn btn-primary">存檔</button><button type="button" class="btn soft" data-act="close">關閉</button></div></form>`
     : `<div class="pm-acts"><button type="button" class="btn soft" data-act="close">關閉</button></div>`}
-      ${r.custom && editable ? customHtml(r.name, r) : ''}`;
+      ${editable ? (r.custom ? customHtml(r.name, r) : itemActions(r).length ? listItemHtml(r) : '') : ''}`;
     openSlot({ kind: 'panel', id, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
       fill() {
         const box = this.el.querySelector('[data-role="pm-entries"]');
