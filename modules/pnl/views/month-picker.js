@@ -62,7 +62,9 @@ export function monthForYear(year, month, r) {
 }
 
 const WRAP_STYLE = 'display:flex;gap:8px;align-items:center;min-width:0;max-width:100%';
-const SEL_STYLE = 'flex:1 1 0;min-width:0;width:auto';
+// 年下拉要完整顯示「2026 年」、月下拉「12 月」：不能再用 min-width:0（會被擠到只剩「2026 ⌄」）。
+// 先給 em 保底（舊瀏覽器不認 max-content 時用），再用 max-content 讓選單至少跟最長的選項一樣寬；放不下時由外層換行，不截字。
+const SEL_STYLE = 'flex:1 1 auto;min-width:6.5em;min-width:max-content;width:auto';
 
 function monthOptionsHtml(year, r, curM) {
   return pickerMonths(year, r).map((x) => `<option value="${pad2(x.m)}"${x.ok ? '' : ' disabled'}${x.m === curM ? ' selected' : ''}>${x.m} 月</option>`).join('');
