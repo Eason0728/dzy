@@ -188,6 +188,7 @@ export const PRELOAD = {
   "modules/pnl/views/inventory-lib.js",
   "modules/pnl/views/inventory.js",
   "modules/pnl/views/month-lib.js",
+  "modules/pnl/views/month-picker.js",
   "modules/pnl/views/month.js",
   "modules/pnl/views/settings-inventory.js",
   "modules/pnl/views/settings-lib.js",

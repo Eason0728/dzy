@@ -8,7 +8,7 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, invalidateSettings, storeOptions, settle, sel, isAdmin, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { storeSelectHtml, monthSelectHtml, loadingHtml, noticeHtml, errorHtml } from './common.js';
+import { storeSelectHtml, monthSelectHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml } from './common.js';
 import { loadXlsx } from '../lib/load-xlsx.js';
 import {
   ImportLogic, ACC_ID_DIRECT_KEY, fmtInt, sheetToRows2D, readWorkbookBuf, canConfirmImport
@@ -433,6 +433,7 @@ export function mountImport(el, ctx) {
 
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
+  const offMp = bindMonthPickers(el);
 
   /* ------------------------------ 開機 ------------------------------ */
   async function start(force) {
@@ -458,6 +459,7 @@ export function mountImport(el, ctx) {
   return function unmount() {
     alive = false;
     previewSeq++;
+    offMp();
     el.removeEventListener('click', onClick);
     el.removeEventListener('change', onChange);
   };

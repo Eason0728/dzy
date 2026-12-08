@@ -9,7 +9,7 @@
 import { call, errText, newClientId } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { monthList, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
+import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
 import { buildSheet, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
 
@@ -639,11 +639,9 @@ export function mountMonth(el, ctx) {
     const stores = storeOptions(settings, false).filter((x) => x.active !== false);
     if (!stores.length) { el.innerHTML = noticeHtml(esc, '目前沒有你可以看的單位', 'pnl-nostore'); return; }
     settle(stores, ctx.params);
-    const months = monthList(currentMonth(), 24);
-    if (months.indexOf(sel.month) === -1) months.push(sel.month);
     el.innerHTML = `<style data-pnl="month">${STYLE}</style><div class="pm" data-role="pm-root"><div class="pm-pick">
       <select aria-label="單位" data-role="pnl-store">${stores.map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
-      <select aria-label="月份" data-role="pnl-month">${months.map((m) => `<option value="${esc(m)}"${m === sel.month ? ' selected' : ''}>${esc(monthText(m))}</option>`).join('')}</select>
+      ${monthPickerHtml(esc, { value: sel.month, max: currentMonth(), role: 'pnl-month', cls: '' })}
       <span class="st" data-role="pnl-month-status"></span></div><span class="pm-live" role="status" data-role="pm-live"></span><div data-role="pm-body"></div></div>`;
     await load();
   }
@@ -652,6 +650,7 @@ export function mountMonth(el, ctx) {
   const onUp = () => { pressing = false; setTimeout(() => { if (alive && wantRender) render(); }, 0); };
   const on = [['pointerdown', onDown], ['click', onClick], ['submit', onSubmit], ['focusout', onFocusOut], ['keydown', onKeydown], ['input', onInput], ['change', onChange]];
   on.forEach((x) => el.addEventListener(x[0], x[1]));
+  const offMp = bindMonthPickers(el);
   const onWin = [['beforeunload', onLeave], ['pointerup', onUp], ['pointercancel', onUp]];
   onWin.forEach((x) => window.addEventListener(x[0], x[1]));
   init();
@@ -661,6 +660,7 @@ export function mountMonth(el, ctx) {
     if (act && el.contains(act) && act.dataset.cell) commit(act);      // 還停在格子裡就切走：照樣存
     alive = false;
     clearTimeout(reloadTimer);
+    offMp();
     on.forEach((x) => el.removeEventListener(x[0], x[1]));
     onWin.forEach((x) => window.removeEventListener(x[0], x[1]));
     blobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } });

@@ -9,7 +9,7 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, downloadEntriesCsv } from './common.js';
+import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, bindMonthPickers, downloadEntriesCsv } from './common.js';
 import { loadXlsx } from '../lib/load-xlsx.js';
 import { buildPnlTableAoa, buildWorkbook, workbookBytes, xlsxFilename, PNL_TABLE_LAST } from './export-xlsx-lib.js';
 import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
@@ -50,6 +50,7 @@ const STYLE = `
 .pnl-skel{display:block;border-radius:6px;background:var(--line);animation:pnl-pulse 1.2s ease-in-out infinite}
 .pnl-skel-v{height:28px;width:150px;margin-bottom:8px}.pnl-skel-l{height:12px;width:110px;margin-top:8px}.pnl-skel-c{height:168px;width:100%}
 @keyframes pnl-pulse{50%{opacity:.4}}
+@media (max-width:480px){.pnl-filters{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:767px){.pnl-metric{grid-template-columns:1fr;padding:12px}.pnl-metric-value{font-size:calc(22px*var(--fz))}}
 `;
 
@@ -401,12 +402,14 @@ export function mountDashboard(el, ctx) {
 
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
+  const offMp = bindMonthPickers(el);
   window.addEventListener('resize', onResize);
   boot();
 
   return function unmount() {
     alive = false;
     clearTimeout(resizeTimer);
+    offMp();
     el.removeEventListener('click', onClick);
     el.removeEventListener('change', onChange);
     window.removeEventListener('resize', onResize);

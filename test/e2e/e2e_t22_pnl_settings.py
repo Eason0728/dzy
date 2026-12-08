@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import USERS, MockBackend, check, finish, start_server, pick_port
+from common import USERS, MockBackend, check, finish, start_server, pick_port, pick_month
 
 from playwright.sync_api import sync_playwright
 
@@ -350,7 +350,7 @@ def main():
             tab(pg, '月份作業')
             # 建立草稿（S02 2026-09，排隊）
             pg.select_option('[data-role="pnl-create-store"]', 'S02')
-            pg.fill('[data-role="pnl-create-month"]', '2026-09')
+            pick_month(pg, '[data-role="pnl-create-month"]', '2026-09')
             pg.click('[data-act="create-draft"]')
             pg.wait_for_function("() => /排隊中|執行中/.test(document.querySelector('[data-role=pnl-say-create]').textContent)", timeout=10000)
             check(True, '建立草稿：畫面顯示「排隊中／執行中」進度')
@@ -367,13 +367,13 @@ def main():
             check('S02 2026-09' in pg.locator('[data-role="pnl-say-fixed"]').inner_text(), '重新帶入固定值結果：%s' % pg.locator('[data-role="pnl-say-fixed"]').inner_text()[:80])
             # 立即拉取連接器
             pg.select_option('[data-role="pnl-refresh-store"]', 'S01')
-            pg.fill('[data-role="pnl-refresh-month"]', '2026-08')
+            pick_month(pg, '[data-role="pnl-refresh-month"]', '2026-08')
             pg.click('[data-act="refresh-conn"]')
             pg.wait_for_function("() => /排隊中|執行中/.test(document.querySelector('[data-role=pnl-say-refresh]').textContent)", timeout=10000)
             pg.wait_for_function("() => /共 \\d+ 個連接器/.test(document.querySelector('[data-role=pnl-say-refresh]').textContent)", timeout=60000)
             check('S01 2026-08' in pg.locator('[data-role="pnl-say-refresh"]').inner_text(), '立即拉取完成：%s' % pg.locator('[data-role="pnl-say-refresh"]').inner_text())
             # 定稿／解除
-            pg.select_option('[data-role="pnl-fin-store"]', 'S02'); pg.select_option('[data-role="pnl-fin-month"]', '2026-09')
+            pg.select_option('[data-role="pnl-fin-store"]', 'S02'); pick_month(pg, '[data-role="pnl-fin-month"]', '2026-09')
             pg.click('[data-act="fin-load"]')
             pg.wait_for_selector('[data-role="pnl-fin-status"]')
             check('草稿' in pg.locator('[data-role="pnl-fin-status"]').inner_text(), '查看狀態：草稿')
@@ -395,13 +395,13 @@ def main():
             pg.fill('.dialog [data-role="pnl-set-reason"]', 'e2e 測試'); dlg(pg, '確定')
             toast_has(pg, '已解除定稿')
             check(backend('getMonth', {'store_id': 'S02', 'month': '2026-09'})['data']['status'] == '草稿', '後端狀態＝草稿（已解除）')
-            pg.select_option('[data-role="pnl-fin-month"]', '2026-01'); pg.click('[data-act="fin-load"]')
+            pick_month(pg, '[data-role="pnl-fin-month"]', '2026-01'); pg.click('[data-act="fin-load"]')
             pg.wait_for_selector('[data-role="pnl-fin-status"]:has-text("尚無這個月份")')
             check(True, '沒建過的月份：提示先建草稿')
 
             # ====== ⑫ 匯出 Excel ======
             tab(pg, '匯出 Excel')
-            pg.select_option('[data-role="pnl-export-store"]', 'S01'); pg.select_option('[data-role="pnl-export-month"]', '2026-08')
+            pg.select_option('[data-role="pnl-export-store"]', 'S01'); pick_month(pg, '[data-role="pnl-export-month"]', '2026-08')
             with pg.expect_download() as dl:
                 pg.click('[data-act="export-xlsx"]')
             d = dl.value
