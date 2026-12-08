@@ -61,6 +61,23 @@ def dev_copy(env_name, *candidates):
     return None
 
 
+def pick_month(pg, hidden_sel, ym):
+    """損益模組的「年＋月」月份選擇器（modules/pnl/views/month-picker.js）：hidden_sel＝它的隱藏欄位（data-role="pnl-month" 之類），
+    ym＝'YYYY-MM'。先選年、再選月（換年時月份可能被自動夾到該年最後一個可選月），跟使用者操作一樣。"""
+    wrap = pg.locator(hidden_sel).locator('xpath=..')
+    y, m = ym.split('-')
+    wrap.locator('[data-mp="y"]').select_option(y)
+    wrap.locator('[data-mp="m"]').select_option(m)
+
+
+def month_picker_state(pg, hidden_sel):
+    """回傳 {value, years:[新到舊], months:[(MM, disabled)…]（目前選的那一年）}"""
+    return pg.locator(hidden_sel).evaluate("""(h) => { const w = h.parentElement;
+      return { value: h.value,
+        years: Array.from(w.querySelectorAll('[data-mp=y] option')).map((o) => o.value),
+        months: Array.from(w.querySelectorAll('[data-mp=m] option')).map((o) => [o.value, o.disabled]) }; }""")
+
+
 def check(cond, label):
     if cond:
         _passed[0] += 1

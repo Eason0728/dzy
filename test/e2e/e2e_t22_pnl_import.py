@@ -15,7 +15,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import ROOT, USERS, MockBackend, check, finish, start_server
+from common import ROOT, USERS, MockBackend, check, finish, start_server, pick_month
 
 from playwright.sync_api import sync_playwright
 
@@ -138,7 +138,7 @@ def run(tmp, F, exp, full, half):
             def open_import(pg, month='2026-08'):
                 pg.goto(base + '/index.html#/pnl/import')
                 pg.wait_for_selector(KEEP + ' [data-role="pnl-import"]', timeout=15000)
-                pg.select_option(KEEP + ' [data-role="pnl-month"]', month)
+                pick_month(pg, KEEP + ' [data-role="pnl-month"]', month)
 
             def pick(pg, paths):
                 pg.evaluate("() => { document.querySelector('[data-keep=pnl] [data-role=pnl-import-preview]').innerHTML = ''; }")   # 清掉舊預覽，等新的解析結果
@@ -188,7 +188,7 @@ def run(tmp, F, exp, full, half):
             check(pg.locator(KEEP + ' [data-act="tpl-toggle"]').count() == 0, '填寫者看不到範本進階設定（只有管理者）')
             no_login_form(pg, '匯入頁')
             check(pg.locator(KEEP + ' [data-act="import-confirm"]').count() == 0, '還沒選檔：沒有確認匯入鈕')
-            pg.select_option(KEEP + ' [data-role="pnl-month"]', '2026-08')
+            pick_month(pg, KEEP + ' [data-role="pnl-month"]', '2026-08')
             pg.select_option(KEEP + ' [data-role="pnl-store"]', 'S01')
 
             # ====== ② 兩個半月檔 → 整月；預覽；送出 ======
@@ -256,10 +256,10 @@ def run(tmp, F, exp, full, half):
                 print('DBG', pg.locator(KEEP + ' ' + PRE).inner_html()[-400:], pg.locator(KEEP + ' [data-act="import-confirm"]').count())
             check(pg.locator(KEEP + ' [data-act="import-confirm"]').is_disabled(), '表頭不符：確認匯入停用')
             pick(pg, [F('d1', 'POS-0801-0815.xls')])
-            pg.select_option(KEEP + ' [data-role="pnl-month"]', '2026-07')
+            pick_month(pg, KEEP + ' [data-role="pnl-month"]', '2026-07')
             pg.wait_for_function("() => { const e = document.querySelector('[data-keep=pnl] [data-role=pnl-import-coverage]'); return e && e.textContent.includes('0/31'); }", timeout=10000)
             check(pg.locator(KEEP + ' [data-act="import-confirm"]').is_disabled(), '換成 2026-07：沒有任何列落在該月（0/31 天），確認匯入停用')
-            pg.select_option(KEEP + ' [data-role="pnl-month"]', '2026-08')
+            pick_month(pg, KEEP + ' [data-role="pnl-month"]', '2026-08')
             pg.wait_for_function("() => { const e = document.querySelector('[data-keep=pnl] [data-role=pnl-import-coverage]'); return e && e.textContent.includes('15/31'); }", timeout=10000)
             check(True, '換回 2026-08：預覽重算（15/31 天）')
             no_login_form(pg, '預覽後')

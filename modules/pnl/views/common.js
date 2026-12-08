@@ -6,6 +6,7 @@
 
 import { call, errText } from '../lib/api.js';
 import { storeOptions } from '../state.js';
+import { monthPickerHtml, bindMonthPickers } from './month-picker.js';
 import { buildEntriesCsvRows, buildCsv, withBom, csvFilename } from './dashboard-lib.js';
 
 /** 最近 n 個月（含本月，新到舊）'YYYY-MM' */
@@ -24,13 +25,13 @@ export function storeSelectHtml(esc, options, cur, id) {
     <select class="input" id="${id}" data-role="pnl-store">${options.map((s) => `<option value="${esc(s.store_id)}"${s.store_id === cur ? ' selected' : ''}>${esc(s.name || s.store_id)}</option>`).join('')}</select></div>`;
 }
 
-/** 月份選單：本月往前 24 個月；目前選的月份若不在清單（網址帶來的）一併列出 */
+/** 月份選單（年＋月兩個下拉）：可選範圍＝本月往前 24 個月；目前選的月份若不在範圍（網址帶來的）一併可選。隱藏欄位 data-role="pnl-month" 帶 'YYYY-MM'。 */
 export function monthSelectHtml(esc, cur, thisMonth, id) {
-  const list = monthList(thisMonth, 24);
-  if (cur && list.indexOf(cur) === -1) list.push(cur);
   return `<div class="field"><label class="field-label" for="${id}">月份</label>
-    <select class="input" id="${id}" data-role="pnl-month">${list.map((m) => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>`;
+    ${monthPickerHtml(esc, { value: cur, max: thisMonth, id, role: 'pnl-month' })}</div>`;
 }
+
+export { monthPickerHtml, bindMonthPickers };
 
 /** 讀取中（管理系統樣式；任何畫面都不會出現登入表單） */
 export function loadingHtml(text) {

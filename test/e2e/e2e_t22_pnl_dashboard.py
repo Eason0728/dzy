@@ -11,7 +11,7 @@ import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import USERS, MockBackend, check, finish, start_server, pick_port
+from common import USERS, MockBackend, check, finish, start_server, pick_port, pick_month, month_picker_state
 
 from playwright.sync_api import sync_playwright
 
@@ -135,7 +135,7 @@ def main():
                 if store:
                     pg.select_option(KEEP + ' [data-role="pnl-store"]', store)
                 if month:
-                    pg.select_option(KEEP + ' [data-role="pnl-month"]', month)
+                    pick_month(pg, KEEP + ' [data-role="pnl-month"]', month)
                 pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
                 pg.wait_for_function("() => !document.querySelector('[data-keep=pnl] [data-role=pnl-skeleton]')", timeout=20000)
 
@@ -156,6 +156,21 @@ def main():
             opts = pg.locator(KEEP + ' [data-role="pnl-store"] option').all_inner_texts()
             check(opts[0] == '全部門市' and len(opts) == 3, '門市選單：全部門市＋兩家店（%s）' % opts)
             check(pg.locator(KEEP + ' [data-role="pnl-month"]').input_value() == pg.evaluate("() => { const d = new Date(Date.now() + 8*3600*1000); return d.getUTCFullYear() + '-' + String(d.getUTCMonth()+1).padStart(2,'0'); }"), '月份預設本月')
+            # 年＋月選單：可選範圍＝本月往前 24 個月，跟原本長下拉一致；範圍外 disabled；換年夾到最後一個可選月
+            MP = KEEP + ' [data-role="pnl-month"]'
+            cur = pg.evaluate("() => { const d = new Date(Date.now() + 8*3600*1000); return [d.getUTCFullYear(), d.getUTCMonth()+1]; }")
+            st = month_picker_state(pg, MP)
+            win = [(cur[0] * 12 + cur[1] - 1 - k) for k in range(24)]
+            want_years = sorted({str(x // 12) for x in win}, reverse=True)
+            check(st['years'] == want_years, '年選單由新到舊、涵蓋 24 個月範圍：%s' % st['years'])
+            check([m for m, d in st['months'] if not d] == ['%02d' % i for i in range(1, cur[1] + 1)], '本年超過本月的月份 disabled（本月＝%d）：%s' % (cur[1], st['months']))
+            pick_month(pg, MP, '%d-12' % (cur[0] - 1))
+            pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"], ' + KEEP + ' [data-role="pnl-empty-month"]', timeout=20000)
+            check(pg.locator(MP).input_value() == '%d-12' % (cur[0] - 1), '選上一年 12 月：隱藏值＝%s' % pg.locator(MP).input_value())
+            pg.locator(MP).locator('xpath=..').locator('[data-mp="y"]').select_option(str(cur[0]))
+            pg.wait_for_timeout(200)
+            check(pg.locator(MP).input_value() == '%d-%02d' % (cur[0], cur[1]), '換到本年：12 月不可選 → 自動改成最後一個可選月份（%s）' % pg.locator(MP).input_value())
+            pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"], ' + KEEP + ' [data-role="pnl-empty-month"]', timeout=20000)
             pg.screenshot(path='/tmp/pnl-dash-admin-all.png')
 
             # 切到光復＋2026-08
@@ -253,7 +268,7 @@ def main():
             check(pg.locator(KEEP + ' ' + rv + '[data-role="pnl-chart-svg"]').evaluate('e => e.querySelectorAll("[data-role=pnl-dot]").length') == 1, '沒資料的月份沒有點；實線中間不畫點，只有尾端 8 月空心點')
             mock.fake_est = False
             mock.fail = True
-            pg.select_option(KEEP + ' [data-role="pnl-month"]', '2026-07')
+            pick_month(pg, KEEP + ' [data-role="pnl-month"]', '2026-07')
             pg.wait_for_selector(KEEP + ' [data-role="pnl-error"]', timeout=10000)
             check('系統忙碌中' in pg.locator(KEEP + ' [data-role="pnl-error"]').inner_text() and pg.locator('input[type=password]').count() == 0, '後端失敗：顯示錯誤卡，不是登入框')
             mock.fail = False
