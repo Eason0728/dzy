@@ -49,8 +49,8 @@ export async function openRuleForm(ctx, opts, rule) {
     </div>
     <div class="form-grid-2">
       <div class="field"><label class="field-label" for="xf-day">每月幾號付</label><input class="input" id="xf-day" type="number" min="1" max="31" inputmode="numeric" value="${esc(String(v.pay_day))}"></div>
-      <div class="field"><label class="field-label" for="xf-start">從哪個月開始</label><input class="input" id="xf-start" type="month" value="${esc(v.start_month)}"></div>
-      <div class="field"><label class="field-label" for="xf-end">到哪個月結束（空白＝不結束）</label><input class="input" id="xf-end" type="month" value="${esc(v.end_month || '')}"></div>
+      <div class="field"><label class="field-label" for="xf-start">從哪個月開始</label><input class="input" id="xf-start" type="month" placeholder="YYYY-MM" value="${esc(v.start_month)}"></div>
+      <div class="field"><label class="field-label" for="xf-end">到哪個月結束（空白＝不結束）</label><input class="input" id="xf-end" type="month" placeholder="YYYY-MM（空白＝不結束）" value="${esc(v.end_month || '')}"></div>
     </div>
     <div class="field"><label class="field-label" for="xf-desc">說明（每月那筆會自動加上月份，例：12 月店面租金）</label><input class="input" id="xf-desc" maxlength="40" value="${esc(v.desc || '')}"></div>
     <p class="field-hint">${isEdit ? '改了之後只影響還沒排進匯款清單的月份；已排進來的那筆照舊，要改請在那筆上改。' : '每月 1 號起，這筆會自動出現在匯款清單「待出帳」，不用再送單。小月沒有 31 號就排在月底。'}</p>

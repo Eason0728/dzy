@@ -62,10 +62,10 @@ export function mountList(el, ctx) {
     const accts = r.accountants && r.accountants.length ? r.accountants.map((a) => a.name).join('、') : '還沒設定';
     const status = r.state === 'paid'
       ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="remit-sub">${esc(r.paid.by_name)}</div>` : ''}`
-      : `<span class="tag tag-warn">待出帳</span>${r.overdue ? '<div class="remit-due">已過希望付款日</div>' : ''}`;
+      : `<span class="tag tag-warn">待出帳</span>${r.overdue ? `<div class="remit-due">${r.extra ? '已過付款日' : '已過希望付款日'}</div>` : ''}`;
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}">
       <td class="remit-nw" data-label="${esc(r.date_label)}">${esc(r.date || '—')}${r.own ? '<div class="remit-sub">本人的單</div>' : ''}</td>
-      <td class="remit-nw" data-label="種類">${r.extra ? `<span class="tag tag-info" data-role="kind">${esc(KIND_TAG[r.kind] || '')}</span> ` : ''}${esc(r.type_name)}<div class="remit-sub">${esc(r.category)}</div></td>
+      <td class="remit-nw" data-label="種類">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}<div class="remit-sub">${esc(r.category)}</div></td>
       <td data-label="單位">${esc(r.unit_name)}<div class="remit-sub">會計：${esc(accts)}</div></td>
       <td class="remit-payee" data-label="對象">${esc(r.payee)}</td>
       <td data-label="說明">${esc(r.desc)}</td>
