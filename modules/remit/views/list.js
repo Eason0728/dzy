@@ -34,9 +34,7 @@ export function mountList(el, ctx) {
   function toolbar() {
     const chip = (id, label) => `<button type="button" class="remit-chip" data-state="${id}" aria-pressed="${state === id}">${esc(label)}</button>`;
     const unitRows = rowsOfUnit((data && data.rows) || [], unit);
-    const sm = (data && data.summary) || {};
-    // 分頁按鈕的總筆數用後端 summary 的完整數字（列數可能被後端截在 500 筆）；沒有 summary 才退回算列
-    const pendN = Number.isFinite(sm.pending) ? sm.pending : unitRows.filter((r) => r.state === 'pending').length;
+    const pendN = unitRows.filter((r) => r.state === 'pending').length;   // 目前單位的待出帳筆數（跟清單、選單一致）
     const unitOpts = unitsOf((data && data.rows) || [], known).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(u.unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     return `<div class="card stack">
