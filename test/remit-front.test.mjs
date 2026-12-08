@@ -38,7 +38,12 @@ ok(totalOf(rows) === 157, '合計');
 ok(checkPaidDate('2026-11-18', '2026-11-18') === '' && checkPaidDate('2026-11-19', '2026-11-18') !== '' && checkPaidDate('', '2026-11-18') !== '', '匯款日：今天可、未來不行、空的不行');
 const V = { name: '甲', bank_code: '004', bank_name: '臺銀', acct_name: '甲', acct_no: '012-345678' };
 ok(checkVendor(V) === '', '廠商帳戶合法');
-ok(checkVendor({ ...V, bank_code: '04' }) !== '' && checkVendor({ ...V, acct_no: '12345' }) !== '' && checkVendor({ ...V, acct_no: '1--2345678' }) !== '' && checkVendor({ ...V, acct_name: '' }) !== '', '廠商帳戶：代碼、帳號、戶名檢查');
+ok(checkVendor({ ...V, bank_code: '04' }) !== '' && checkVendor({ ...V, acct_no: '12345' }) !== '' && checkVendor({ ...V, acct_no: '1--2345678' }) !== '', '廠商帳戶：有填的代碼、帳號仍檢查');
+ok(checkVendor({ name: '甲' }) === '' && checkVendor({ name: '甲', bank_code: '', bank_name: '', branch: '', acct_name: '', acct_no: '', note: '' }) === '', '廠商帳戶：只填廠商名稱就合法（其他選填）');
+ok(checkVendor({ name: '' }) !== '' && checkVendor({ name: '  ' }) !== '', '廠商帳戶：廠商名稱仍必填');
+ok(checkVendor({ name: '甲', bank_code: '04' }) !== '' && checkVendor({ name: '甲', bank_code: '0040' }) !== '', '廠商帳戶：只填 2 碼／4 碼銀行代碼仍被擋');
+ok(checkVendor({ ...V, acct_name: '' }) === '' && checkVendor({ ...V, bank_name: '' }) === '', '廠商帳戶：戶名、銀行名稱沒填也可以');
+ok(bankText({ bank: { bank_code: '', bank_name: '', branch: '', acct_name: '', acct_no: '0123456' } }) === '0123456', 'bankText：只有帳號時不留空白的戶名');
 
 // 前後端廠商規則一致：用後端同一組例子
 const gs = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'platform', 'Approvals.gs'), 'utf8');
