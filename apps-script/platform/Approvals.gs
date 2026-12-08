@@ -1758,7 +1758,7 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
   var acc = apvAcctLive_(c, accts[f.unit] ? accts[f.unit].emps : []);
   var bank = null;
   if (f.type === 'unitpay') {
-    if (paid && rm && rm.o.bank_json) bank = apvParseJson_(rm.o.bank_json, null);
+    if (paid && rm && rm.o.state === 'paid') bank = rm.o.bank_json ? apvParseJson_(rm.o.bank_json, null) : null;   // 已匯款＝只看標記當時的快照；沒帳號就標記的，之後廠商補了帳號也不回頭顯示（2026-12-09）
     else bank = apvBankView_(bankIdx[apvVendorKey_(b.vendor_name)] || null);
   }
   var today = apvTodayYmd_(c.now);
@@ -1883,8 +1883,7 @@ function handleApvRemitMark_(token, payload) {
   var bank = null;
   if (f.type === 'unitpay') {
     var v = apvVendorIndex_(apvReadVendors_())[apvVendorKey_(apvBodyOf_(f).vendor_name)];
-    bank = apvBankView_(v || null);   // 找不到廠商、或廠商還沒填帳號，都不能標記
-    if (!bank) return apvFail_('no_account', '這家廠商還沒設定銀行帳戶，請先設定再標記');
+    bank = apvBankView_(v || null);   // 找不到廠商、或廠商還沒填帳號＝沒有帳戶快照（bank_json 留空）；2026-12-09 主管：沒有帳號也要能標記已匯款
   }
   var rm = apvReadRemit_()[f.id] || null;
   f.status = 'done';
@@ -2280,7 +2279,7 @@ function apvExtraRow_(c, o, vById, accts, mg, logs, pnlById) {
   var paid = o.state === 'paid';
   var acc = apvAcctLive_(c, accts[o.unit] ? accts[o.unit].emps : []);
   var v = vById[o.vendor_id] || null;
-  var bank = paid && o.bank_json ? apvParseJson_(o.bank_json, null) : (v && v.active ? apvBankView_(v) : null);
+  var bank = paid ? (o.bank_json ? apvParseJson_(o.bank_json, null) : null) : (v && v.active ? apvBankView_(v) : null);   // 已匯款＝只看標記當時的快照（沒帳號就標記的＝null）
   var amt = o.amount === null || o.amount === undefined || o.amount === '' || !isFinite(Number(o.amount)) ? null : Number(o.amount);
   var row = {
     id: o.id, rev: o.virtual ? 0 : o.rev, type: o.kind, type_name: APV_EXTRA_KIND_NAME[o.kind], unit: o.unit, unit_name: apvUnitName_(c, o.unit),
@@ -2620,7 +2619,7 @@ function apvExtraIdOf_(id) {
   return apvReadExtra_().some(function (x) { return x.o.id === id; });
 }
 
-/** apvRemitMark 的例行款／手動款版：要有金額、廠商帳戶啟用中；存帳戶快照（之後推損益） */
+/** apvRemitMark 的例行款／手動款版：要有金額；有完整帳戶就存帳戶快照，沒帳號也能標記（快照留空）（之後推損益） */
 function apvExtraMark_(token, payload) {
   var op = apvExtraOpen_(token, payload, false);
   if (!op.ok) return op;
@@ -2635,11 +2634,10 @@ function apvExtraMark_(token, payload) {
   if (old) return old;
   var note = apvStr_(payload.note);
   if (note.length > APV_NOTE_MAX) return apvFail_('bad_request', '備註最多 200 字');
+  // 2026-12-09 主管「沒有帳號也要能標記已匯款」：廠商找不到、停用、或還沒填帳號都照樣標記，快照 bank_json 留空；完整帳戶的廠商存快照（同以前）
   var v = apvVendorById_(apvReadVendors_())[x.o.vendor_id];
-  if (!v || !v.active) return apvFail_('no_account', '這家廠商的帳戶沒有啟用，請先到廠商帳戶設定再標記');
-  var bankNow = apvBankView_(v);
-  if (!bankNow) return apvFail_('no_account', '這家廠商還沒設定銀行帳戶，請先到廠商帳戶補上再標記');
-  var o = apvExtraSave_(c, x, { state: 'paid', paid_date: pd, paid_by: c.actor, paid_at: c.now, bank_json: JSON.stringify(bankNow), note: note });
+  var bankNow = v && v.active ? apvBankView_(v) : null;
+  var o = apvExtraSave_(c, x, { state: 'paid', paid_date: pd, paid_by: c.actor, paid_at: c.now, bank_json: bankNow ? JSON.stringify(bankNow) : '', note: note });
   apvExtraLog_(c, o.id, 'paid', null, { paid_date: pd, amount: o.amount }, note);
   return { ok: true, data: { status: 'done', paid_date: pd, id: o.id } };
 }
