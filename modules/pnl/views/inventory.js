@@ -53,6 +53,7 @@ const STYLE = `
 export function mountInventory(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true, seq = 0, settings = null, state = null, queue = Promise.resolve(), pollTimer = 0;
+  const adding = { item: false, cat: false };   // 新增品項／新增分類送出中：回應回來前再按（連點、Enter）一律忽略
   const q = (s) => el.querySelector(s);
   const stores = () => storeOptions(settings, false).filter((x) => x.active !== false);
   const unitName = () => { const s = stores().filter((x) => x.store_id === sel.store)[0]; return s ? s.name || s.store_id : sel.store; };
@@ -118,11 +119,11 @@ export function mountInventory(el, ctx) {
         <input class="in" style="max-width:90px" data-role="pv-item-unit" maxlength="10" placeholder="單位" aria-label="新品項單位">
         <input class="in n" style="max-width:110px" data-role="pv-item-price" inputmode="decimal" placeholder="單價" aria-label="新品項單價">
         <select class="in" style="max-width:220px" data-role="pv-item-cat" aria-label="這個品項屬於哪個分類"><option value="" selected>請選擇分類</option>${catOptionsHtml(s)}</select>
-        <button type="submit" class="btn btn-primary">新增品項</button></div></form>`;
+        <button type="submit" class="btn btn-primary"${adding.item ? ' disabled' : ''}>新增品項</button></div></form>`;
       h += `<form class="pv-card pv-noprint" data-role="pv-add-cat"><div class="pv-ch"><h3>新增分類</h3></div><div class="pv-foot" style="border-top:0">
         <input class="in" style="max-width:220px" data-role="pv-new-name" maxlength="30" placeholder="分類名稱（例如：制服）" aria-label="新分類名稱">
         <select class="in" style="max-width:280px" data-role="pv-new-acc" aria-label="算到哪一組"><option value="" selected>請選擇算到哪一組</option>${optionsHtml(s, '')}</select>
-        <button type="submit" class="btn btn-primary">新增分類</button></div></form>`;
+        <button type="submit" class="btn btn-primary"${adding.cat ? ' disabled' : ''}>新增分類</button></div></form>`;
     }
     return h;
   }
@@ -189,14 +190,33 @@ export function mountInventory(el, ctx) {
         ctx.ui.toast(errText(r), 'danger');
         if (r.error === 'LOCKED' || r.error === 'NOT_FOUND' || r.error === 'CONFLICT') await load();
         else render();
-        return;
+        return false;
       }
       state = r.data;
       render();
       const l2 = q('[data-role="pv-live"]');
       if (l2) l2.textContent = okText || '已存';
-    }).catch(() => { if (alive) ctx.ui.toast('沒存成功，請再試一次', 'danger'); });
-    return queue;
+      return true;
+    }).catch(() => { if (alive) ctx.ui.toast('沒存成功，請再試一次', 'danger'); return false; });
+    return queue;   // 解析成 true＝存成功、false＝失敗（已提示）、undefined＝已切走沒送
+  }
+
+  /** 新增品項／分類表單送出：送出中擋住再次送出；失敗時把剛填的內容放回重畫後的表單，讓人直接再送 */
+  const FORM_FIELDS = { item: ['pv-item-name', 'pv-item-unit', 'pv-item-price', 'pv-item-cat'], cat: ['pv-new-name', 'pv-new-acc'] };
+  function submitOnce(kind, form, payload, okText) {
+    if (adding[kind]) return;
+    adding[kind] = true;
+    const btn = form.querySelector('[type=submit]');
+    if (btn) btn.disabled = true;
+    const vals = FORM_FIELDS[kind].map((r) => { const x = form.querySelector(`[data-role="${r}"]`); return [r, x ? x.value : '']; });
+    save(payload, okText).then((ok) => {
+      adding[kind] = false;
+      const f = q(`[data-role="${kind === 'item' ? 'pv-add-item' : 'pv-add-cat'}"]`);
+      if (!f) return;
+      if (ok === false) vals.forEach((v) => { const x = f.querySelector(`[data-role="${v[0]}"]`); if (x) x.value = v[1]; });
+      const b2 = f.querySelector('[type=submit]');
+      if (b2) b2.disabled = false;
+    });
   }
 
   // ---------- 動作 ----------
@@ -322,7 +342,7 @@ export function mountInventory(el, ctx) {
       if (!name) { f('pv-item-name').classList.add('bad'); ctx.ui.toast('請輸入品名', 'warn'); return; }
       if (!catId) { f('pv-item-cat').classList.add('bad'); ctx.ui.toast(state.cats && state.cats.length ? '請選擇這個品項屬於哪個分類' : '還沒有分類，請先在下面新增分類', 'warn'); return; }
       if (price.error) { f('pv-item-price').classList.add('bad'); ctx.ui.toast(price.error, 'warn'); return; }
-      save({ op: 'saveItem', cat_id: catId, name, unit: f('pv-item-unit').value.trim(), price: price.value === null ? 0 : price.value, qty: null, note: '' }, '已新增品項');
+      submitOnce('item', e.target, { op: 'saveItem', cat_id: catId, name, unit: f('pv-item-unit').value.trim(), price: price.value === null ? 0 : price.value, qty: null, note: '' }, '已新增品項');
       return;
     }
     if (role !== 'pv-add-cat') return;
@@ -330,7 +350,7 @@ export function mountInventory(el, ctx) {
     const name = f('pv-new-name').value.trim(), acc = f('pv-new-acc').value;
     if (!name) { ctx.ui.toast('請輸入分類名稱', 'warn'); return; }
     if (!acc) { f('pv-new-acc').classList.add('bad'); ctx.ui.toast('請選擇這個分類要算到哪一組', 'warn'); return; }
-    save({ op: 'saveCat', name, acc_id: acc }, '已新增分類');
+    submitOnce('cat', e.target, { op: 'saveCat', name, acc_id: acc }, '已新增分類');
   }
   function onKeydown(e) {
     const x = e.target;
