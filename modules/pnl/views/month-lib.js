@@ -168,7 +168,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     const one = entries.length === 1 && isHuman(entries[0].source) && !(Number(entries[0].split_months) > 1) ? entries[0] : null;
     const value = num(vals[a.acc_id]);
     const row = {
-      id: a.acc_id, ids: last ? [last.acc_id, a.acc_id] : [a.acc_id], name: last ? stockName(a.name) : showName(a.name), note: p.note || '', custom: p.custom === true, sub: subKey, group: g.key,
+      id: a.acc_id, ids: last ? [last.acc_id, a.acc_id] : [a.acc_id], name: last ? stockName(a.name) : showName(a.name), note: [p.note, p.custom === true && !a.in_pnl ? '不計入費用' : ''].filter(Boolean).join('，'), custom: p.custom === true, sub: subKey, group: g.key,
       count: entries.length, value, entry: one, amount: one ? Number(one.amount) : null, miss: miss[a.acc_id] === true, estimated: !!est[a.acc_id] && !entries.length,
       source: '', last: null
     };
