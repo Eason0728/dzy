@@ -73,6 +73,19 @@ t('系統還會帶入的：本月不算還缺，過了這個月還沒帶入才�
   assert.deepEqual(f.ask, ['A031', 'A085']);
   assert.deepEqual(f.rest, ['A008', 'A020', 'A021']);
 });
+t('公式科目待補（requires，例：總公司-包材等總公司帳單）：不列還缺、定稿不另外問', () => {
+  const accs = SHARED.concat([A('A023', '包材', '總公司帳單', '手動', { fee: 0 }, false), A('A024', '包材', '總公司-包材', '公式', { formula: 'A023 - A087 - A085', requires: ['A023'] })]);
+  const d = shop({ prev: { accounts: { A007: 50, A031: 10, A023: 19430, A024: 11650 } } });
+  d.result.pending = d.result.pending.concat(['A023', 'A024']);
+  d.result.accounts.A023 = 0; d.result.accounts.A024 = 0;
+  assert.deepEqual(missingIds(d, accs, M, M), ['A085', 'A023']);
+  const f = finalizeLists(d, accs);
+  assert.ok(f.ask.includes('A023') && !f.ask.includes('A024'));
+  assert.ok(f.rest.includes('A024'));
+  const r = rowsOf(buildSheet({ data: d, accounts: accs, month: M, thisMonth: M }));
+  assert.equal(r.A023.miss, true);
+  assert.ok(!r.A024, '總公司-包材照舊不顯示（計算用）');
+});
 t('第一次用的單位：手動科目全部列出來，不算還缺；填過的列不會突然消失', () => {
   const d = shop({ prefill: {}, prev: null, entries: [], result: { accounts: {}, blocks: {}, net_profit: 0, pending: ['A007', 'A008'] } });
   const r = rowsOf(buildSheet({ data: d, accounts: SHARED, month: M, thisMonth: M }));
