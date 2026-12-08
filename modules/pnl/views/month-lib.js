@@ -127,6 +127,23 @@ export function missingIds(data, accounts, month, thisMonth) {
 }
 
 /**
+ * 單位自己清單裡「換成總部的項目」帶進來的（非自訂）項目，能不能在畫面上停用、移除。規則跟後端 unitListItemBlock_ 一樣
+ * （後端才是正本，這裡只決定要不要顯示按鈕）：手動填的選填項目，不是庫存兩格，也沒被清單裡別的公式用到。
+ * 全域科目（沒有自己清單的單位）不可以。
+ */
+export function listItemRemovable(a, list, own) {
+  const p = (a && a.params) || {};
+  if (own !== true || p.custom === true || a.mode !== '手動' || p.optional !== true || p.pair || p.carry_from || p.from_payroll) return false;
+  const re = new RegExp('(^|[^A-Za-z0-9_])' + a.acc_id + '($|[^A-Za-z0-9_])');
+  return !(list || []).some((x) => x && x.acc_id !== a.acc_id && x.mode === '公式' && re.test(String((x.params || {}).formula || '')));
+}
+
+/** 點開一列後可以做的維護動作：自己加的＝改名、停用、移除；清單裡的項目＝停用、移除（改名這次不開放）；其餘沒有 */
+export function itemActions(r) {
+  return !r ? [] : r.custom ? ['rename', 'stop', 'remove'] : r.removable ? ['stop', 'remove'] : [];
+}
+
+/**
  * 整頁的內容。shown：這次開頁已經顯示過的列（填完不會突然消失）。
  * 列的 kind：input 直接填｜multi 兩筆以上或有分攤（點開看）｜auto 系統帶入｜wait 系統還沒帶入｜calc 算出來的｜stock 庫存（上個月、這個月）｜inv 庫存盤點帶入（兩格都只能看，到庫存盤點頁改）
  */
@@ -181,7 +198,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     const one = entries.length === 1 && isHuman(entries[0].source) && !(Number(entries[0].split_months) > 1) ? entries[0] : null;
     const value = num(vals[a.acc_id]);
     const row = {
-      id: a.acc_id, ids: last ? [last.acc_id, a.acc_id] : [a.acc_id], name: last ? stockName(a.name) : showName(a.name), note: [p.note, p.custom === true && !a.in_pnl ? '不計入費用' : ''].filter(Boolean).join('，'), custom: p.custom === true, sub: subKey, group: g.key,
+      id: a.acc_id, ids: last ? [last.acc_id, a.acc_id] : [a.acc_id], name: last ? stockName(a.name) : showName(a.name), note: [p.note, p.custom === true && !a.in_pnl ? '不計入費用' : ''].filter(Boolean).join('，'), custom: p.custom === true, removable: listItemRemovable(a, list, own), sub: subKey, group: g.key,
       count: entries.length, value, entry: one, amount: one ? Number(one.amount) : null, miss: miss[a.acc_id] === true, estimated: !!est[a.acc_id] && !entries.length,
       source: '', last: null
     };

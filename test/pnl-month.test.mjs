@@ -2,7 +2,7 @@
  * 損益試算「本月損益」純函式（modules/pnl/views/month-lib.js）：排版分組、還缺哪些、庫存兩格、淨利拆法、輸入檢查
  */
 import assert from 'node:assert/strict';
-import { buildSheet, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText } from '../modules/pnl/views/month-lib.js';
+import { buildSheet, itemActions, listItemRemovable, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText } from '../modules/pnl/views/month-lib.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
@@ -147,5 +147,31 @@ t('同仁自負額（代扣代繳）不計入費用：保險費用小計 5,935�
   assert.equal(row.notInPnl, true); assert.equal(row.value, 1228); assert.equal(row.kind, 'input'); assert.equal(row.amount, 1228);   // 還看得到、還能改
   assert.equal(row.note, '不計入費用');
   assert.equal(rowsOf(before).U001.notInPnl, undefined); assert.equal(rowsOf(before).U001.note, '');
+});
+t('單位清單裡「換成總部的項目」帶進來的選填手動項目（例：S30 的 A224）：能停用、移除，不能改名；自己加的三個都有；其他類型沒有', () => {
+  const list = [A('A031', '人事', '底薪', '連接器', { group: '人事', sub: '薪資', from_payroll: ['base_ft'] }),
+    A('A224', '人事', 'AI 工具補助', '手動', { group: '人事', sub: '其他費用', optional: true, estimate: 'none' }),
+    A('A211', '可控', '中鼎系統', '手動', { group: '雜項支出', fee: 1 }),
+    A('A208', '營收', '央廚叫貨－新竹光復', '手動', { group: '營業收入', optional: true }, false),
+    A('A207', '營收', '央廚退佣', '公式', { group: '營業收入', formula: '(A208 + A209) * 0.05' }),
+    A('A231', '包材', '制服－上個月', '手動', { group: '庫存', carry_from: 'A232', pair: 'A232' }), A('A232', '包材', '制服－這個月', '手動', { group: '庫存', sign: -1, pair: 'A231' }),
+    A('U004', '人事', 'AI工具補助gpt pro', '手動', { group: '人事', sub: '其他費用', custom: true })];
+  const sheet = buildSheet({ data: { status: '草稿', own_accounts: true, accounts: list, entries: [E('A224', 3000), E('A211', 5), E('A208', 7), E('U004', 100)], suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: { A224: 3000, A211: 5, A208: 7, U004: 100 }, blocks: { 人事: 3100 }, net_profit: 0, pending: [] } }, accounts: SHARED, month: M, thisMonth: M });
+  const r = rowsOf(sheet);
+  assert.deepEqual(itemActions(r.A224), ['stop', 'remove']);           // 停用、移除，沒有改名
+  assert.deepEqual(itemActions(r.U004), ['rename', 'stop', 'remove']);  // 自己加的：照舊三個
+  assert.deepEqual(itemActions(r.A031), []);                            // 系統帶入
+  assert.deepEqual(itemActions(r.A211), []);                            // 固定項目（不是選填）
+  assert.deepEqual(itemActions(r.A208), []);                            // 被別的公式用到
+  assert.equal(r.A224.removable, true); assert.equal(r.A224.custom, false);
+  assert.deepEqual(itemActions(null), []);
+  // 沒有自己清單的單位（共用科目）：一個都不給
+  const sharedOnly = [A('A901', '可控', '雜支', '手動', { optional: true })];
+  assert.equal(listItemRemovable(sharedOnly[0], sharedOnly, false), false);
+  assert.equal(listItemRemovable(sharedOnly[0], sharedOnly, true), true);
+  // 公式裡寫的 A2240 不算用到 A224（代碼整個比對）
+  const f = A('A300', '營收', '算式', '公式', { formula: 'A2240 * 2' });
+  assert.equal(listItemRemovable(list[1], list.concat(f), true), true);
 });
 console.log('\n' + n + ' passed');
