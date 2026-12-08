@@ -72,6 +72,16 @@ t('設定頁建立草稿／拉取：下限 2020-01、上限＝本月（原 type=
   assert.equal(allowedYm('2020-01', r), true);
 });
 
+t('HTML：年／月下拉不可被壓到比內容窄（min-width 不是 0，要 max-content 保底），否則「2026 年」被截成「2026 ⌄」', () => {
+  const h = monthPickerHtml(esc, { value: '2026-11', max: '2026-11' });
+  const styles = [...h.matchAll(/<select[^>]*style="([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(styles.length, 2);
+  for (const st of styles) {
+    assert.ok(!/min-width:\s*0(?![\d.])/.test(st), '不可 min-width:0：' + st);
+    assert.match(st, /min-width:max-content/);
+  }
+});
+
 t('HTML：隱藏欄位帶原 data-role／data-f／值，年月兩個 select 沿用 .input，月份 disabled 標在選項上', () => {
   const h = monthPickerHtml(esc, { id: 'x-month', f: 'finMonth', role: 'pnl-fin-month', value: '2026-11', max: '2026-11' });
   assert.match(h, /<input type="hidden" data-role="pnl-fin-month" data-f="finMonth" value="2026-11">/);
