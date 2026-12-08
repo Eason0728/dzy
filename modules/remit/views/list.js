@@ -59,7 +59,7 @@ export function mountList(el, ctx) {
     if (r.state === 'pending' && r.extra) {
       if (r.need_amount) {
         if (r.can_manage) acts.push(`<button type="button" class="btn btn-primary" data-act="fill" data-id="${esc(r.id)}">填金額</button>`);
-      } else if (r.bank) acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);
+      } else acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);   // 沒有帳號也能標記（2026-12-09 主管）；「還沒設定帳戶」紅字照留
       if (r.can_manage) {
         acts.push(`<button type="button" class="btn btn-secondary" data-act="edit" data-id="${esc(r.id)}">修改</button>`);
         acts.push(r.kind === 'recur'
@@ -68,7 +68,7 @@ export function mountList(el, ctx) {
       }
     } else if (r.state === 'pending') {
       if (!r.self_pay && !r.bank) acts.push(`<button type="button" class="btn btn-secondary" data-act="set-bank" data-id="${esc(r.id)}">設定帳戶</button>`);
-      else acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);
+      acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);   // 沒有帳號也能標記（2026-12-09 主管）
     } else {
       acts.push(`<button type="button" class="btn btn-secondary" data-act="unmark" data-id="${esc(r.id)}">取消已匯款</button>`);
     }
@@ -144,7 +144,7 @@ export function mountList(el, ctx) {
   async function onMark(r) {
     const box = domOf(`<div class="stack">
       <p>${esc(r.payee)}　NT$ ${esc(money(r.amount))}</p>
-      ${r.self_pay ? '<p class="text-muted">個人代墊：匯到送件同仁的帳戶。</p>' : `<p class="remit-bank">${esc(bankText(r) || '')}</p>`}
+      ${r.self_pay ? '<p class="text-muted">個人代墊：匯到送件同仁的帳戶。</p>' : bankText(r) ? `<p class="remit-bank">${esc(bankText(r))}</p>` : '<p class="text-muted">這家廠商還沒設定帳戶，也可以先標記已匯款。</p>'}
       <div class="field"><label class="field-label" for="remit-pd">匯款日</label><input class="input" id="remit-pd" type="date" max="${today}" value="${today}"></div>
       <div class="field"><label class="field-label" for="remit-note">備註（選填）</label><input class="input" id="remit-note" maxlength="200"></div>
       <p class="field-hint" data-role="dlg-msg"></p></div>`);

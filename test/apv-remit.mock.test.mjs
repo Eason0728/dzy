@@ -373,7 +373,13 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   decide(app, 'DZY903', id, 'approve'); decide(app, 'DZY912', id, 'approve');
   let r = rowOf(app, 'DZY909', id);
   ok(r && r.bank === null && r.self_pay === false && r.payee === '範例冷凍行' && r.date === '2026-11-25' && r.date_label === '希望付款日', 'R7 單位請款待出帳、還沒有帳戶', r);
-  ok(post(app, 'DZY909', 'apvRemitMark', { id, rev: 1, paid_date: TODAY }).error === 'no_account', 'R7 沒帳戶不能標記已匯款');
+  // 2026-12-09 主管「沒有帳號也要能標記已匯款」：沒帳戶照樣可標記（用另一張單，不影響下面的流程）
+  const uN = send(app, 'DZY901', 'unitpay', upBody({ vendor_name: '還沒建帳戶的廠商' }));
+  decide(app, 'DZY903', uN.data.id, 'approve'); decide(app, 'DZY912', uN.data.id, 'approve');
+  ok(rowOf(app, 'DZY909', uN.data.id).bank === null, 'R7 另一家完全沒建帳戶的廠商：待出帳 bank=null');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: uN.data.id, rev: 1, paid_date: TODAY }).ok, 'R7 沒帳戶也可以標記已匯款（不再回 no_account）');
+  const pN = rowOf(app, 'DZY909', uN.data.id, { state: 'paid', month: TODAY.slice(0, 7) });
+  ok(pN && pN.state === 'paid' && pN.bank === null && pN.paid.date === TODAY, 'R7 沒帳戶標記後：已匯款列 bank=null（快照空）、匯款日正確', pN);
   const vs = (p) => post(app, 'DZY909', 'apvVendorSave', Object.assign({ name: '範例冷凍行', bank_code: '004', bank_name: '臺灣銀行', branch: '新竹分行', acct_name: '範例冷凍行', acct_no: '012-345-678901', note: '' }, p || {}));
   ok(vs({ bank_code: '4' }).error === 'bad_request', 'R7 銀行代碼不是 3 碼 → bad_request');
   ok(vs({ acct_no: '12ab' }).error === 'bad_request' && vs({ acct_no: '12345' }).error === 'bad_request' && vs({ acct_no: '-1234567' }).error === 'bad_request', 'R7 帳號格式不對 → bad_request');
@@ -422,7 +428,11 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   decide(app, 'DZY903', u.data.id, 'approve'); decide(app, 'DZY912', u.data.id, 'approve');
   let r = rowOf(app, 'DZY909', u.data.id);
   ok(r && r.bank === null && r.self_pay === false, 'R7b 廠商沒填帳號 → 單位請款顯示還沒設定帳戶（bank=null）', r);
-  ok(post(app, 'DZY909', 'apvRemitMark', { id: u.data.id, rev: 1, paid_date: TODAY }).error === 'no_account', 'R7b 廠商沒填帳號不能標記已匯款');
+  const uM = send(app, 'DZY901', 'unitpay', upBody({ vendor_name: '另一家只有名稱' }));
+  ok(post(app, 'DZY909', 'apvVendorSave', { name: '另一家只有名稱' }).ok, 'R7b 另一家也只填名稱');
+  decide(app, 'DZY903', uM.data.id, 'approve'); decide(app, 'DZY912', uM.data.id, 'approve');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: uM.data.id, rev: 1, paid_date: TODAY }).ok, 'R7b 廠商沒填帳號也可以標記已匯款（不再回 no_account）');
+  ok(rowOf(app, 'DZY909', uM.data.id, { state: 'paid', month: TODAY.slice(0, 7) }).bank === null, 'R7b 標記後已匯款列 bank=null');
   const exp = post(app, 'DZY909', 'apvExport', { month: TODAY.slice(0, 7) });
   ok(exp.ok, 'R7b 沒帳戶的待出帳列不影響匯出');
   const log0 = post(app, 'DZY909', 'apvVendorList', {}).data.vendors[0].log;
@@ -451,6 +461,34 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   ok(READS.concat(WRITES).every((a) => post(app, 'DZY914', a, {}).error !== 'bad_request' || a === 'apvVendorNames'), 'R8 十支都接在分派表');
   ok(app.sb.PERM_GRANTABLE.indexOf('platform.remit') !== -1 && app.sb.PERM_LOCKED.indexOf('platform.remit') === -1 && app.sb.permName_('platform.remit') === '匯款清單', 'R8 platform.remit 可給、不鎖碼、中文名匯款清單');
   ok(app.sb.PERM_DEFAULT_RULES.some((r) => r.join() === 'hq,fin,*,platform.remit'), 'R8 預設規則：總部財務部全部職稱');
+}
+
+// ---- R7c 沒有帳號也能標記已匯款（2026-12-09 主管原話）：快照空、之後補帳號不回頭改、匯出不壞、有完整帳戶的行為不變 ----
+{
+  const app = freshApp();
+  const nv = post(app, 'DZY909', 'apvVendorSave', { name: '補帳號前的廠商' });
+  const uA = send(app, 'DZY901', 'unitpay', upBody({ vendor_name: '補帳號前的廠商' }));
+  decide(app, 'DZY903', uA.data.id, 'approve'); decide(app, 'DZY912', uA.data.id, 'approve');
+  const mk = post(app, 'DZY909', 'apvRemitMark', { id: uA.data.id, rev: 1, paid_date: TODAY, note: '現金付' });
+  ok(mk.ok && mk.data.status === 'done', 'R7c 只有名稱的廠商：標記已匯款成功', mk);
+  const rmRow = app.sb.apvReadRemit_()[uA.data.id];
+  ok(rmRow && rmRow.o.state === 'paid' && rmRow.o.bank_json === '' && rmRow.o.paid_date === TODAY, 'R7c 匯款紀錄 state=paid、bank_json 空字串', rmRow && rmRow.o);
+  const exp = post(app, 'DZY909', 'apvExport', { month: TODAY.slice(0, 7) });
+  ok(exp.ok && exp.data.rows.some((x) => x.id === uA.data.id), 'R7c 匯出（apvExport）含沒帳號就標記的那筆', exp.ok && exp.data.rows.length);
+  // 之後廠商補上帳號：已匯款那筆維持標記當時（沒帳號），不回頭帶出新帳戶
+  const cur = post(app, 'DZY909', 'apvVendorList', {}).data.vendors.find((x) => x.id === nv.data.id);
+  ok(post(app, 'DZY909', 'apvVendorSave', { id: cur.id, expected_updated_at: cur.updated_at, name: cur.name, bank_code: '004', bank_name: '臺灣銀行', acct_name: cur.name, acct_no: '5555666677' }).ok, 'R7c 之後補上帳號');
+  ok(rowOf(app, 'DZY909', uA.data.id, { state: 'paid', month: TODAY.slice(0, 7) }).bank === null, 'R7c 已匯款列仍是 bank=null（快照不隨之後補的帳號改）');
+  // 取消已匯款 → 回待出帳，這時廠商有帳號就帶出
+  const un = post(app, 'DZY909', 'apvRemitUnmark', { id: uA.data.id, rev: post(app, 'DZY909', 'apvRemitList', { state: 'paid', month: TODAY.slice(0, 7) }).data.rows.find((x) => x.id === uA.data.id).rev, reason: '標錯' });
+  ok(un.ok && rowOf(app, 'DZY909', uA.data.id).bank && rowOf(app, 'DZY909', uA.data.id).bank.acct_no === '5555666677', 'R7c 取消已匯款回待出帳：現在有帳號就帶出', un);
+  // 有完整帳戶：行為同以前（快照存起來）
+  const uB = send(app, 'DZY901', 'unitpay', upBody({ vendor_name: '補帳號前的廠商' }));
+  decide(app, 'DZY903', uB.data.id, 'approve'); decide(app, 'DZY912', uB.data.id, 'approve');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: uB.data.id, rev: 1, paid_date: TODAY }).ok && JSON.parse(app.sb.apvReadRemit_()[uB.data.id].o.bank_json).acct_no === '5555666677', 'R7c 有完整帳戶：照樣存帳戶快照');
+  // 權限、重複標記、未來日期的檢查沒被拿掉
+  ok(post(app, 'DZY914', 'apvRemitMark', { id: uB.data.id, rev: 2, paid_date: TODAY }).error === 'forbidden', 'R7c 沒權限仍是 forbidden');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: uB.data.id, rev: 2, paid_date: TODAY }).error === 'conflict', 'R7c 已標記的再標 → conflict');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

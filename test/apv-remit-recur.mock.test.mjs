@@ -509,8 +509,8 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
 {
   const app = setup('2026-12-08');
   const cats = post(app, 'DZY909', 'apvRecurList', {}).data.categories;
-  ok(J(cats.map((c) => c.id)) === J(['repair', 'food', 'misc', 'transport', 'supplies', 'other', 'rent', 'water', 'power', 'ngas'])
-    && J(cats.slice(6).map((c) => c.name)) === J(['店舖租金', '水費', '電費', '天然氣(扣繳)']), 'X11 選單：六類＋店舖租金、水費、電費、天然氣(扣繳)（名稱同損益）', cats);
+  ok(J(cats.map((c) => c.id)) === J(['repair', 'food', 'misc', 'transport', 'supplies', 'other', 'rent', 'water', 'power', 'ngas', 'pack'])
+    && J(cats.slice(6).map((c) => c.name)) === J(['店舖租金', '水費', '電費', '天然氣(扣繳)', '包材']), 'X11 選單：六類＋店舖租金、水費、電費、天然氣(扣繳)、包材（名稱同損益）', cats);
   ok(saveRule(app, 'DZY909', { category: 'rent', amount: 50000, pay_day: 1 }).ok, 'X11 例行款可選店舖租金');
   const ms = ['water', 'power', 'ngas'].map((k, i) => post(app, 'DZY909', 'apvRemitAdd', manual(app, { category: k, amount: 1000 + i, desc: k })));
   ok(ms.every((m) => m.ok), 'X11 手動款可選水費、電費、天然氣(扣繳)');
@@ -614,7 +614,9 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   const vrow = (v2.vendors || v2.rows || v2).find ? (v2.vendors || v2.rows || v2).find((v) => v.id === app.V2) : null;
   const tg = post(app, 'DZY909', 'apvVendorToggle', { id: app.V2, active: false, updated_at: vrow ? vrow.updated_at : 0, expected_updated_at: vrow ? vrow.updated_at : 0, rev: vrow ? vrow.rev : 1 });
   if (tg.ok) {
-    ok(post(app, 'DZY909', 'apvRemitMark', { id: m2.data.id, rev: 1, paid_date: '2026-12-08' }).error === 'no_account', 'X14 廠商帳戶停用 → no_account');
+    // 2026-12-09 主管「沒有帳號也要能標記已匯款」：廠商帳戶停用也能標記，快照留空
+    ok(post(app, 'DZY909', 'apvRemitMark', { id: m2.data.id, rev: 1, paid_date: '2026-12-08' }).ok, 'X14 廠商帳戶停用也可以標記已匯款（不再回 no_account）');
+    ok(extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).find((r) => r.id === m2.data.id).bank === null && EXTRAS(app).find((x) => x.id === m2.data.id).bank_json === '', 'X14 停用廠商標記後：已匯款列 bank=null、快照空');
     post(app, 'DZY909', 'apvVendorToggle', { id: app.V2, active: true, updated_at: tg.data && tg.data.updated_at, expected_updated_at: tg.data && tg.data.updated_at, rev: tg.data && tg.data.rev });
   } else ok(false, 'X14 廠商帳戶停用（測試準備失敗）', tg);
   // 已匯款階段
@@ -907,7 +909,7 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   ok(a4.sb.apvPnlClaim_(a4.sb.apvNow_(), 20).some((c) => c.form_id === x4.id) && !PNLROWS(a4).some((r) => r.form_id === x4.id && r.state === 'failed'), 'X19 隔天跨月才推 → 照推，不 BAD_MONTH');
 }
 
-// ---- X20 廠商只有名稱、還沒填帳號（2026-12-08）：例行款／手動款帶不出帳戶，不能標記已匯款，補上後可以 ----
+// ---- X20 廠商只有名稱、還沒填帳號（2026-12-08）：例行款／手動款帶不出帳戶；2026-12-09 起沒帳號也可以標記已匯款（快照空），補上後標記存完整快照 ----
 {
   const app = setup();
   const nv = post(app, 'DZY909', 'apvVendorSave', { name: '只有名稱的廠商' });
@@ -916,11 +918,42 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   ok(m.ok, 'X20 手動款可以選沒帳戶的廠商', m);
   const row = () => post(app, 'DZY909', 'apvRemitList', { state: 'pending' }).data.rows.find((r) => r.id === m.data.id);
   ok(row() && row().bank === null && row().vendor_inactive === false, 'X20 清單顯示還沒設定帳戶（bank=null、不是停用）', row());
-  ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-01' }).error === 'no_account', 'X20 沒帳號不能標記已匯款');
+  // 2026-12-09 主管「沒有帳號也要能標記已匯款」：沒帳號照樣標記，快照空；之後補帳號不回頭改已匯款列
+  const mk0 = post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-01' });
+  ok(mk0.ok, 'X20 沒帳號也可以標記已匯款（不再回 no_account）', mk0);
+  const paidRow = () => extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).find((r) => r.id === m.data.id);
+  ok(paidRow() && paidRow().bank === null && EXTRAS(app).find((x) => x.id === m.data.id).bank_json === '' && paidRow().state === 'paid', 'X20 已匯款列 bank=null、快照空', paidRow());
   const cur = post(app, 'DZY909', 'apvVendorList', {}).data.vendors.find((v) => v.id === nv.data.id);
   ok(post(app, 'DZY909', 'apvVendorSave', { id: cur.id, expected_updated_at: cur.updated_at, name: cur.name, bank_code: '004', bank_name: '臺灣銀行', acct_name: cur.name, acct_no: '5555666677' }).ok, 'X20 補上帳戶');
-  ok(row() && row().bank && row().bank.acct_no === '5555666677', 'X20 補上後清單帶出帳戶');
-  ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-01' }).ok, 'X20 補上後可以標記已匯款');
+  ok(paidRow().bank === null, 'X20 補上帳戶後，已匯款那筆維持標記當時（沒帳號），不回頭改');
+  // 另一筆：補上帳戶後標記 → 存完整快照（行為同以前）
+  const m3 = post(app, 'DZY909', 'apvRemitAdd', manual(app, { vendor_id: nv.data.id, pay_date: '2026-12-13', desc: '補帳戶後' }));
+  ok(m3.ok && post(app, 'DZY909', 'apvRemitMark', { id: m3.data.id, rev: 1, paid_date: '2026-12-01' }).ok, 'X20 補上帳戶後新的一筆可以標記已匯款');
+  const x3 = EXTRAS(app).find((x) => x.id === m3.data.id);
+  ok(JSON.parse(x3.bank_json).acct_no === '5555666677', 'X20 有完整帳戶：快照存起來（同以前）');
+  ok(extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).find((r) => r.id === m3.data.id).bank.acct_no === '5555666677', 'X20 該筆已匯款列帶出快照帳戶');
+}
+
+// ---- X21 科目「包材」（2026-12-09 主管定案）：例行款／手動款可選，推損益記 A108「請款-包材」；單位請款不加；其他科目推送不變 ----
+{
+  const app = setup('2026-12-09');
+  const cats = post(app, 'DZY909', 'apvRecurList', {}).data.categories;
+  ok(cats.length === 11 && cats[10].id === 'pack' && cats[10].name === '包材', 'X21 選單最後一項＝包材', cats);
+  ok(saveRule(app, 'DZY909', { category: 'pack', amount: 4200, pay_day: 5, desc: '紙袋' }).ok, 'X21 例行款可選包材');
+  const mp = post(app, 'DZY909', 'apvRemitAdd', manual(app, { category: 'pack', amount: 1800, desc: '手動包材' }));
+  const mw = post(app, 'DZY909', 'apvRemitAdd', manual(app, { category: 'water', amount: 900, desc: '水費對照' }));
+  ok(mp.ok && mw.ok, 'X21 手動款可選包材（水費照舊）', mp);
+  ok(send(app, 'DZY901', 'unitpay', upBody({ category: 'pack' })).error === 'bad_request' && send(app, 'DZY901', 'expense', expenseBody({ category: 'pack' })).error === 'bad_request', 'X21 單位請款／個人代墊選 pack → bad_request（單位請款不動）');
+  const rows = extraRows(app, 'DZY909');
+  const rc = rows.find((r) => r.recur_id === 'RC0001');
+  ok(rc.category === '包材' && rc.category_id === 'pack' && rows.find((r) => r.id === mp.data.id).category === '包材', 'X21 清單科目顯示「包材」', rows);
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-12', rev: 0, paid_date: '2026-12-09' }).ok && post(app, 'DZY909', 'apvRemitMark', { id: mp.data.id, rev: 1, paid_date: '2026-12-09' }).ok && post(app, 'DZY909', 'apvRemitMark', { id: mw.data.id, rev: 1, paid_date: '2026-12-09' }).ok, 'X21 三筆標記已匯款');
+  const claim = app.sb.apvPnlClaim_(app.sb.apvNow_(), 20);
+  const rcx = EXTRAS(app).find((x) => x.recur_id === 'RC0001');
+  const accOf = (id) => (claim.find((c) => c.form_id === id) || {}).acc_id;
+  ok(accOf(rcx.id) === 'A108' && accOf(mp.data.id) === 'A108' && accOf(mw.data.id) === 'A065', 'X21 推損益科目：包材＝A108、水費仍 A065', claim);
+  ok(J(claim.find((c) => c.form_id === mp.data.id)) === J({ form_id: mp.data.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A108', amount: 1800, desc: '手動包材', origin: 'manual', paid_date: '2026-12-09' }), 'X21 推送內容格式同其他匯款（A108、origin、paid_date）', claim);
+  ok(app.sb.APV_PNL_EXTRA_ACC.pack === 'A108' && Object.keys(app.sb.APV_PNL_CATEGORY_ACC).join() === 'repair,food,misc,transport,supplies,other', 'X21 單位請款六類對照表沒變、extra 多 pack');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

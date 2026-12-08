@@ -146,3 +146,16 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 讀取改成固定送 `state: 'all'`（待出帳全部＋當月已匯款），分頁在前端切；後端單次回傳上限 500 列，待出帳排前面。待出帳按鈕筆數、選單旁筆數都是目前單位拿到的列數；summary 的待出帳＋已匯款大於拿到的列數時，清單上方顯示「資料超過 500 筆，僅顯示前 500 筆」。
 - 測試：`test/remit-unit-select.test.mjs`（30，含假 DOM 真的掛載清單）；`test/e2e/e2e_remit_recur.py` 加 ⑤a／⑤b／⑤c，既有情境改成先選好單位。
 - 上線：只發布前端（GitHub Pages），後端、損益不動。
+
+## 2026-12-09 匯款清單科目新增「包材」
+- 主管定案：例行款／手動款的「科目（推損益用）」多一項「包材」（key `pack`），推進損益記到損益包材區新增的一行 **A108「請款-包材」**；不記進金采-包材、總公司-包材、旺旺來-包材、現金包材。單位請款（六類）、個人代墊不動。
+- `Approvals.gs`：`APV_EXTRA_CATEGORIES` 加 `pack`、`APV_EXTRA_CATEGORY_NAME.pack＝包材`、`APV_PNL_EXTRA_ACC.pack＝A108`。前端下拉讀後端回的 categories，不用改。
+- **上線順序**：損益端 A108 要先有（mala-pnl-auto seed v6 → dzy-minikit `update-all.sh --only pnl` → 設定頁「維護」同步科目範本），平台端才推得進去；沒有 A108 時損益回 BAD_INPUT，這筆不會寫進損益。
+- 測試：`test/apv-remit-recur.mock.test.mjs` X11（選單 11 項）、X21（例行款／手動款可選、單位請款不收、推損益 A108、其他科目推送不變）。
+
+## 2026-12-09 沒有帳號也能標記已匯款
+- 主管原話：「沒有帳號也要能標記已匯款」。單位請款（`handleApvRemitMark_`）與例行款／手動款（`apvExtraMark_`）標記時不再因沒帳號回 `no_account`：找不到廠商、廠商還沒填帳號、（例行款／手動款）廠商停用，都照樣標記，匯款紀錄的 `bank_json` 留空字串。
+- 已匯款列的帳戶只看標記當時的快照（`apvRemitRow_`、`apvExtraRow_`）：沒帳號就標記的那筆 `bank=null`，之後廠商補了帳號也不回頭帶出（待出帳列照舊帶現在的帳戶；取消已匯款回待出帳後就帶現在的）。有完整帳戶的標記行為不變（存快照）。
+- 前端 `modules/remit/views/list.js`：沒帳號的待出帳列也有「標記已匯款」按鈕（單位請款同時留「設定帳戶」；例行款／手動款待填金額的仍先「填金額」）；「還沒設定帳戶」「廠商帳戶已停用」紅字照留；標記視窗沒帳號時顯示「這家廠商還沒設定帳戶，也可以先標記已匯款。」。匯出 CSV 沒帳號時帳戶 5 欄為空（`flatRow` 本來就容許）。
+- 測試：`test/apv-remit.mock.test.mjs` R7／R7b／R7c、`test/apv-remit-recur.mock.test.mjs` X14／X20（原本斷言 `no_account` 的改成標記成功）、新增 `test/remit-nobank-front.test.mjs`（15 項）。
+- 上線：只動 Approvals.gs＋前端（dzy-minikit 的 apps/dzy-platform/gas/Approvals.gs 同步副本）；損益、推送內容不變。
