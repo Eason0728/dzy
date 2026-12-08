@@ -172,6 +172,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       count: entries.length, value, entry: one, amount: one ? Number(one.amount) : null, miss: miss[a.acc_id] === true, estimated: !!est[a.acc_id] && !entries.length,
       source: '', last: null
     };
+    if (!a.in_pnl) row.notInPnl = true;   // 科目表「計入損益」沒勾：照樣列在畫面上（輸入欄要留），只是不進小計；下載的 Excel 不列這種列
     if (last) {
       const l1 = lastEntries.length === 1 && isHuman(lastEntries[0].source) && !(Number(lastEntries[0].split_months) > 1) ? lastEntries[0] : null;
       row.last = { id: last.acc_id, entry: l1, count: lastEntries.length, amount: lastEntries.length ? lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null };
