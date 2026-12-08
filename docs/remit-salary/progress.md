@@ -35,5 +35,9 @@
 - 帳號預設遮中段（前 3 碼＋•＋後 4 碼）；「看帳號全碼」一家店一次、薪資後端每次記操作紀錄；匯出 CSV 一律只有遮中段帳號。
 - 「其中獎金」＝薪資單上獎金分頁的業績／績效／專案獎金（bonus_*）加總，滑過看明細；全勤（attend_bonus）不算（主管 2026-12-09 定案）。欄位只是顯示，實付照 run.net。
 
+## 驗收修正（2026-12-09）
+- 薪資後端 payroll_bank_get 改成只回遮中段（mala-clock-in #324）；全碼只能經 payroll_bank_reveal（platform.remit＋薪資門市，每次留紀錄）。這裡只改 Auth.gs 註解。
+- 殘餘風險（不修）：apvSalaryPaidMark 不比對實際 net（只信畫面送來的金額；只有 remit＋該店薪資權限的人能標，影響只在標記表，金額不同會紅字）；同店同工號 run 兩列＝名單兩筆。
+
 ## 測試
 - `node test/remit-salary.mock.test.mjs`（93 項）；`node test/remit-front.test.mjs`、`node test/proxy-authorize.test.mjs` 等全部 112 個檔通過。

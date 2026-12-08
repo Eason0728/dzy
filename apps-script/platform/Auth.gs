@@ -352,7 +352,7 @@ var PROXY_READ_ACTIONS = {
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
     'payroll_status',
-    'payroll_net_list', 'payroll_bank_reveal', 'payroll_bank_get'],   // 2026-12-09 匯款清單「薪資」分頁：net_list／bank_reveal 另走 PROXY_PAYROLL_REMIT_ACTIONS 那條授權（platform.remit＋薪資門市）；bank_reveal 會寫一筆操作紀錄（看了誰的全碼），不寫薪資資料；bank_get＝員工設定讀帳戶（照一般 payroll 讀取）
+    'payroll_net_list', 'payroll_bank_reveal', 'payroll_bank_get'],   // 2026-12-09 匯款清單「薪資」分頁：net_list／bank_reveal 另走 PROXY_PAYROLL_REMIT_ACTIONS 那條授權（platform.remit＋薪資門市）；bank_reveal 會寫一筆操作紀錄（看了誰的全碼），不寫薪資資料；bank_get＝員工設定讀帳戶（照一般 payroll 讀取；薪資後端只回遮中段，全碼只能經 bank_reveal，驗收 12/09）
     // payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：與 platform/dryrun.js READ_ACTIONS.attendance 一致
   // reqMine／reqDecided／reqPending（2026-11-06 手機「待處理」：我送出的、已處理、清單核准）：與 dryrun.js 一致
