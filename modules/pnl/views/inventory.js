@@ -13,7 +13,7 @@ import { loadXlsx } from '../lib/load-xlsx.js';
 import { getSettings, storeOptions, settle, sel } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml } from './common.js';
-import { cellText, monthText, parseAmount } from './month-lib.js';
+import { cellText, parseAmount } from './month-lib.js';
 import { parseQty, visibleOptions, qtyText, diffInfo, lastText, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
 
 const STYLE = `
