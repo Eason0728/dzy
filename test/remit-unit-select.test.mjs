@@ -35,12 +35,13 @@ const { mountList } = await import('../modules/remit/views/list.js');
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
+const summaryOf = (rows) => ({ pending: rows.filter((r) => r.state === 'pending').length, paid: rows.filter((r) => r.state === 'paid').length });
 async function mount(rows, params, extra) {
   const listeners = {};
   const calls = [];
   const el = { innerHTML: '', sum: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector(sel) { const self = this; return sel === '[data-role="sum"]' ? { set textContent(v) { self.sum = v; } } : null; } };
   const ctx = { params: params || {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
-    api: { call: async (mod, action, payload) => { calls.push([action, payload]); return { ok: true, data: Object.assign({ rows, summary: {}, can_add: true, today: '2026-12-08', month: '2026-12' }, extra || {}) }; } } };
+    api: { call: async (mod, action, payload) => { calls.push([action, payload]); return { ok: true, data: Object.assign({ rows, summary: summaryOf(rows), can_add: true, today: '2026-12-08', month: '2026-12' }, extra || {}) }; } } };
   const unmount = mountList(el, ctx);
   await tick();
   const view = {
@@ -61,9 +62,9 @@ let v = await mount(ALL);
 ok(v.options().length === 2 && v.options().map((o) => o.value).sort().join() === 'ua,ub', '掛載：下拉選單有兩個單位', v.options());
 ok(v.calls[0][0] === 'apvRemitList', '掛載：讀的是 apvRemitList（沒有新增後端動作）');
 ok(v.selected() === 'ub' && v.ids().join() === 'B1', '預設：第一個有待出帳的單位（依名稱排序，央廚在前）→ 只看到央廚的 B1', { sel: v.selected(), ids: v.ids() });
-ok(/待出帳 1 筆，合計 70,000 元/.test(v.el.sum) && v.chip() === '待出帳 1', '央廚：待出帳 1 筆、合計 70,000（不含新竹光復的 3,500）', v.el.sum);
+ok(/待出帳 1 筆，合計 70,000 元/.test(v.el.sum) && v.chip() === '待出帳 3', '央廚：清單合計只算央廚 70,000（不含新竹光復的 3,500）；按鈕筆數是後端 summary 的全部待出帳 3', v.el.sum);
 await v.pickUnit('ua');
-ok(v.ids().join() === 'A1,A2' && /待出帳 2 筆，合計 3,500 元/.test(v.el.sum) && v.chip() === '待出帳 2', '切到新竹光復：只看到 A1、A2、合計 3,500，看不到央廚的款項', { ids: v.ids(), sum: v.el.sum });
+ok(v.ids().join() === 'A1,A2' && /待出帳 2 筆，合計 3,500 元/.test(v.el.sum) && v.chip() === '待出帳 3', '切到新竹光復：只看到 A1、A2、合計 3,500，看不到央廚的款項', { ids: v.ids(), sum: v.el.sum });
 ok(!/B1|B2|央廚款|廠商B/.test(v.el.innerHTML.replace(/<option[\s\S]*?<\/option>/g, '')), '新竹光復畫面裡沒有央廚的任何一筆（選單選項除外）');
 await v.pickUnit('ub');
 ok(v.ids().join() === 'B1' && /合計 70,000 元/.test(v.el.sum), '切回央廚：只看到 B1');
@@ -75,6 +76,19 @@ ok(v.ids().join() === 'A3' && /已匯款 1 筆，合計 400 元/.test(v.el.sum),
 await v.pickState('all');
 ok(v.ids().join() === 'A1,A2,A3' && /待出帳 2 筆，合計 3,500 元/.test(v.el.sum) && /已匯款 1 筆，合計 400 元/.test(v.el.sum), '「全部」分頁也只算選的單位（待出帳 3,500、已匯款 400）', { ids: v.ids(), sum: v.el.sum });
 ok(v.options().length === 2 && v.options().every((o) => o.value !== '' && o.value !== 'all'), '選單沒有「全部單位」這一項');
+v.unmount();
+
+// 超過 500 筆：後端 summary 比拿到的列多 → 清單上方提示；按鈕筆數用 summary 的完整數字
+v = await mount(ALL, {}, { summary: { pending: 420, paid: 130 } });
+ok(/data-role="truncated"[^>]*>資料超過 500 筆，僅顯示前 500 筆</.test(v.el.innerHTML) && v.el.innerHTML.indexOf('data-role="truncated"') < v.el.innerHTML.indexOf('data-role="remit-table"'), '截斷：summary 待出帳＋已匯款 550 > 拿到 5 列 → 清單上方顯示「資料超過 500 筆，僅顯示前 500 筆」');
+ok(v.chip() === '待出帳 420', '截斷：待出帳按鈕用 summary 的完整數字 420，不是截過的列數', v.chip());
+ok(!/ACC_|truncated"[^>]*>[^<]*(summary|slice)/.test(v.el.innerHTML), '提示文字不含代碼');
+v.unmount();
+v = await mount(ALL);
+ok(v.el.innerHTML.indexOf('data-role="truncated"') === -1, '沒截斷（summary 筆數＝拿到的列數）→ 不顯示提示');
+v.unmount();
+v = await mount(ALL, {}, { summary: { pending: 3, paid: 2 } });
+ok(v.el.innerHTML.indexOf('data-role="truncated"') === -1, '剛好 5 筆全拿到 → 不顯示提示');
 v.unmount();
 
 // 記住上次選的：下次進來用它（就算它沒有待出帳）

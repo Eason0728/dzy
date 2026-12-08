@@ -34,7 +34,9 @@ export function mountList(el, ctx) {
   function toolbar() {
     const chip = (id, label) => `<button type="button" class="remit-chip" data-state="${id}" aria-pressed="${state === id}">${esc(label)}</button>`;
     const unitRows = rowsOfUnit((data && data.rows) || [], unit);
-    const pendN = unitRows.filter((r) => r.state === 'pending').length;
+    const sm = (data && data.summary) || {};
+    // 分頁按鈕的總筆數用後端 summary 的完整數字（列數可能被後端截在 500 筆）；沒有 summary 才退回算列
+    const pendN = Number.isFinite(sm.pending) ? sm.pending : unitRows.filter((r) => r.state === 'pending').length;
     const unitOpts = unitsOf((data && data.rows) || [], known).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(u.unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     return `<div class="card stack">
@@ -94,6 +96,13 @@ export function mountList(el, ctx) {
     return `${esc([b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' '))}<br>戶名 ${esc(b.acct_name)}<br><span class="remit-no">${esc(b.acct_no)}</span>`;
   }
 
+  /** 後端單次最多回 500 列：summary 的待出帳＋已匯款比拿到的列多，就提醒資料沒有全部顯示 */
+  function truncatedHtml() {
+    const sm = (data && data.summary) || {};
+    const total = (Number(sm.pending) || 0) + (Number(sm.paid) || 0);
+    return data && Array.isArray(data.rows) && total > data.rows.length ? '<div class="card"><p class="text-muted" data-role="truncated">資料超過 500 筆，僅顯示前 500 筆</p></div>' : '';
+  }
+
   /** 目前畫面上的列：選的單位 → 目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 */
   function rowsNow() {
     const inTab = ((data && data.rows) || []).filter((r) => state === 'all' || r.state === state);
@@ -106,7 +115,7 @@ export function mountList(el, ctx) {
       ? `<div class="table-wrap"><table class="table remit-table" data-role="remit-table"><thead><tr><th>日期</th><th>種類</th><th>單位</th><th>對象</th><th>說明</th><th class="num">金額</th><th>銀行帳戶</th><th>狀態</th><th></th></tr></thead>
          <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`
       : `<div class="card"><p class="text-muted" data-role="empty">${state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款經財務部主管核准後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
-    el.innerHTML = toolbar() + body;
+    el.innerHTML = toolbar() + truncatedHtml() + body;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
     const parts = [];
