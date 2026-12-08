@@ -2,7 +2,7 @@
  * 損益試算「本月損益」純函式（modules/pnl/views/month-lib.js）：排版分組、還缺哪些、庫存兩格、淨利拆法、輸入檢查
  */
 import assert from 'node:assert/strict';
-import { buildSheet, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth } from '../modules/pnl/views/month-lib.js';
+import { buildSheet, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText } from '../modules/pnl/views/month-lib.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
@@ -31,6 +31,17 @@ t('名稱與來源用看得懂的字', () => {
   assert.equal(monthShortText('2026-10', M), '10 月');
   assert.equal(monthShortText('2025-12', M), '2025 年 12 月');
   assert.equal(nextMonth('2026-12'), '2027-01');
+});
+
+t('匯款清單推進來的明細（2026-12-08 自動讓位）：來源名稱、備註去單號、被取代那筆的字', () => {
+  assert.deepEqual(['匯入:費用請款:例行款', '匯入:費用請款:手動匯款', '匯入:費用請款'].map(sourceName), ['匯款（例行款）', '匯款（手動）', '費用請款']);
+  assert.equal(entryNote({ source: '匯入:費用請款:例行款', note: '[APV-261208-001] 12 月店面租金，12/05 匯款' }), '12 月店面租金，12/05 匯款');
+  assert.equal(entryNote({ source: '匯入:費用請款', note: '[APV-261101-003] 冷藏櫃' }), '[APV-261101-003] 冷藏櫃', '單位請款照舊留單號');
+  const sx = supersededText({ source: '固定', amount: 85000, by: '已由 12/05 匯款取代' });
+  assert.equal(sx.head + sx.tail, '每月固定 85,000，已由 12/05 匯款取代');
+  const sh = supersededText({ source: '匯入:費用請款:例行款', amount: 1830, by: '已由自己填的金額取代' });
+  assert.equal(sh.head + sh.tail, '匯款（例行款） 1,830，已由自己填的金額取代');
+  assert.equal(supersededText({ source: '手動', amount: 1, note: '打錯 作廢：已由新單取代' }), null, '只看 by，不看備註字');
 });
 
 const SHARED = [A('A001', '營收', '內用外帶其他', '匯入'), A('A006', '營收', '營業額', '公式', {}, false), A('A007', '食材', '鮮味嘉', '手動'), A('A008', '食材', '沒用過', '手動'),

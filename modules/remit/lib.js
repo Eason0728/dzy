@@ -87,7 +87,8 @@ export function csvCell(v) {
 export function flatRow(r) {
   const b = r.bank || {};
   return {
-    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, desc: r.desc, category: r.category, amount: Number(r.amount) || 0,
+    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, desc: r.desc, category: r.category,
+    amount: r.need_amount ? '待填金額' : (Number(r.amount) || 0),
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
     acct_name: b.acct_name || '', acct_no: b.acct_no ? '​' + b.acct_no : '',   // 帳號前加零寬字元：Excel 不會把開頭 0 吃掉、也不會轉成科學記號
     state: r.state === 'paid' ? '已匯款' : '待出帳', paid_date: (r.paid && r.paid.date) || '', id: r.id
@@ -109,10 +110,72 @@ export function errText(res) {
     case 'unauthorized': return '登入已過期，請重新登入';
     case 'not_found': return msg || '找不到這筆資料';
     case 'no_account': return msg || '這家廠商還沒設定銀行帳戶';
+    case 'need_amount': return msg || '這筆要先填金額，才能標記已匯款';
     case 'dup': return msg || '已經有同名的廠商';
     case 'not_inited': return '表單簽核還沒初始化';
     case 'busy': return '系統忙碌，請稍後再試';
     case 'bad_request': return msg || '有欄位沒填對';
     default: return msg || (typeof code === 'string' && code ? code : '操作失敗，請稍後再試');
   }
+}
+
+// ── 例行款＋手動新增匯款（2026-12-08；後端 Approvals.gs 第 12 節，規則同一套）──
+export const KIND_TAG = { recur: '例行', manual: '手動' };
+
+/** 每月幾號 → 某月的付款日（小月沒有那天＝月底；同後端 apvRecurPayDate_） */
+export function payDateOf(month, day) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  if (!m) return '';
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  const d = Math.min(Number(day) || 1, last);
+  return `${month}-${String(d).padStart(2, '0')}`;
+}
+
+/** 金額欄文字：每月填＝「每月填」；固定＝千分位 */
+export function ruleAmountText(r) { return r && r.amount_mode === 'monthly' ? '每月填' : money(r && r.amount); }
+/** 期間：2026/01 – 2028/12、2026/12 起 */
+export function periodText(r) {
+  const f = (m) => String(m || '').replace('-', '/');
+  return r && r.end_month ? `${f(r.start_month)} – ${f(r.end_month)}` : `${f(r && r.start_month)} 起`;
+}
+export const THIS_MONTH_TEXT = { pending: '已排入', paid: '已匯款', skipped: '本月跳過', none: '本月不排' };
+
+const intOk = (v) => /^\d+$/.test(String(v === undefined || v === null ? '' : v).trim()) && Number(v) >= 1 && Number(v) <= 1e9;
+const monthOk = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
+
+/** 例行款表單檢查（與後端 apvRecurClean_ 同規則）：回錯誤文字或 '' */
+export function checkRule(v) {
+  if (!v.vendor_id) return '請從廠商帳戶選對象';
+  if (!v.unit) return '請選單位';
+  if (!v.category) return '請選科目';
+  if (v.amount_mode !== 'fixed' && v.amount_mode !== 'monthly') return '請選固定金額或每月填金額';
+  if (v.amount_mode === 'fixed' && !intOk(v.amount)) return '固定金額要是 1～1,000,000,000 的整數';
+  const d = Number(v.pay_day);
+  if (!(Math.floor(d) === d && d >= 1 && d <= 31)) return '每月幾號要是 1～31';
+  if (!monthOk(v.start_month)) return '請選從哪個月開始';
+  if (v.end_month && (!monthOk(v.end_month) || v.end_month < v.start_month)) return '結束月份不能早於開始月份';
+  const desc = String(v.desc || '').trim();
+  if (!desc || desc.length > 40) return '說明要 1～40 字';
+  return '';
+}
+/** 手動新增匯款表單檢查（與後端 handleApvRemitAdd_ 同規則） */
+export function checkManual(v) {
+  if (!v.vendor_id) return '請從廠商帳戶選對象';
+  if (!v.unit) return '請選單位';
+  if (!v.category) return '請選科目';
+  if (!intOk(v.amount)) return '金額要是 1～1,000,000,000 的整數';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v.pay_date || ''))) return '請選付款日';
+  const desc = String(v.desc || '').trim();
+  if (!desc || desc.length > 60) return '說明要 1～60 字';
+  return '';
+}
+
+export const LOG_ZH = { add: '新增', edit: '修改', fill: '填金額', skip: '本月跳過', delete: '刪除', paid: '標記已匯款', unpaid: '取消已匯款',
+  recur_add: '新增', recur_edit: '修改', recur_disable: '停用', recur_enable: '重新啟用' };
+
+/** 已匯款那筆在損益的狀況（後端 pnl_state）→ 樣式：沒進損益的（已定稿、送不進去）標紅，其他灰字。字由後端給（主管確認頁原句），畫面不出現代碼 */
+export const PNL_BAD = { finalized: true, failed: true };
+export function pnlLineHtml(r, esc) {
+  if (!r || !r.pnl_text) return '';
+  return `<div class="remit-pnl${PNL_BAD[r.pnl_state] ? ' remit-pnl-bad' : ''}" data-role="pnl" data-pnl="${esc(r.pnl_state || '')}">${esc(r.pnl_text)}</div>`;
 }

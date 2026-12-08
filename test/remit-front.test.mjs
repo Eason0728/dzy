@@ -16,8 +16,8 @@ function ok(c, label, extra) { if (c) { passed++; console.log('PASS: ' + label);
 // manifest
 const mv = validateManifest(manifest);
 ok(mv && Array.isArray(mv.errors) && mv.errors.length === 0, 'manifest 驗證沒有錯誤（權限碼前綴＝ns platform）', mv);
-ok(manifest.dept === 'fin' && manifest.work === 'money' && manifest.requires.join() === 'platform.remit' && manifest.views.map((v) => v.id).join() === 'list,vendors,accts', 'manifest：財務部門、錢、platform.remit、三個分頁');
-ok(manifest.views.every((v) => v.requires.join() === 'platform.remit'), '三個分頁都只認 platform.remit');
+ok(manifest.dept === 'fin' && manifest.work === 'money' && manifest.requires.join() === 'platform.remit' && manifest.views.map((v) => v.id).join() === 'list,recur,vendors,accts', 'manifest：財務部門、錢、platform.remit、四個分頁（2026-12-08 加例行款）');
+ok(manifest.views.every((v) => v.requires.join() === 'platform.remit'), '每個分頁都只認 platform.remit');
 ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'icons', 'remit.png')), '選單圖示 assets/icons/remit.png 存在');
 const reg = fs.readFileSync(path.join(__dirname, '..', 'platform', 'registry.js'), 'utf8');
 ok(/modules\/remit\/manifest\.js/.test(reg), 'registry 有匯款清單一列');

@@ -1,11 +1,14 @@
 /**
  * 匯款清單分頁：待出帳／已匯款／全部，依月份（已匯款看匯款日的月份）；「只看我負責的單位」。
  * 每列：標記已匯款（選匯款日、備註）、單位請款沒帳戶 → 設定帳戶、已匯款 → 取消（要寫原因）、明細（收據照片＋簽核紀錄）。
+ * 2026-12-08：例行款（每月自動排入）與手動新增的單次匯款也列在這裡（標「例行」「手動」）；能設定該單位的人多「修改／填金額／本月跳過／刪除」，
+ *   右上「＋ 新增匯款」只給 admin、財務部主管、單位會計（後端每個動作也擋）。
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, checkPaidDate, toCsv, errText } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml } from '../lib.js';
 import { openVendorForm } from './vendors.js';
+import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
 import { domOf, hydrateImages, showBig } from '../../approvals/widgets.js';
 
@@ -31,6 +34,7 @@ export function mountList(el, ctx) {
         <select class="input" id="remit-month" data-role="month" style="width:auto" ${state === 'pending' ? 'hidden' : ''}>${months}</select>
         <span class="checkbox-row"><input type="checkbox" id="remit-mine" data-role="mine"${mineOnly ? ' checked' : ''}><label for="remit-mine">只看我負責的單位</label></span>
         <button type="button" class="btn btn-secondary" data-act="export">匯出（Excel 可開）</button>
+        ${data && data.can_add ? '<button type="button" class="btn btn-primary" data-act="add">＋ 新增匯款</button>' : ''}
       </div>
       <div class="remit-bar"><span class="remit-sum" data-role="sum"></span></div>
     </div>`;
@@ -38,7 +42,17 @@ export function mountList(el, ctx) {
 
   function rowHtml(r) {
     const acts = [];
-    if (r.state === 'pending') {
+    if (r.state === 'pending' && r.extra) {
+      if (r.need_amount) {
+        if (r.can_manage) acts.push(`<button type="button" class="btn btn-primary" data-act="fill" data-id="${esc(r.id)}">填金額</button>`);
+      } else if (r.bank) acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);
+      if (r.can_manage) {
+        acts.push(`<button type="button" class="btn btn-secondary" data-act="edit" data-id="${esc(r.id)}">修改</button>`);
+        acts.push(r.kind === 'recur'
+          ? `<button type="button" class="btn btn-secondary" data-act="skip" data-id="${esc(r.id)}">本月跳過</button>`
+          : `<button type="button" class="btn btn-secondary" data-act="delete" data-id="${esc(r.id)}">刪除</button>`);
+      }
+    } else if (r.state === 'pending') {
       if (!r.self_pay && !r.bank) acts.push(`<button type="button" class="btn btn-secondary" data-act="set-bank" data-id="${esc(r.id)}">設定帳戶</button>`);
       else acts.push(`<button type="button" class="btn btn-primary" data-act="mark" data-id="${esc(r.id)}">標記已匯款</button>`);
     } else {
@@ -47,16 +61,16 @@ export function mountList(el, ctx) {
     acts.push(`<button type="button" class="btn btn-secondary" data-act="detail" data-id="${esc(r.id)}">明細</button>`);
     const accts = r.accountants && r.accountants.length ? r.accountants.map((a) => a.name).join('、') : '還沒設定';
     const status = r.state === 'paid'
-      ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="remit-sub">${esc(r.paid.by_name)}</div>` : ''}`
-      : `<span class="tag tag-warn">待出帳</span>${r.overdue ? '<div class="remit-due">已過希望付款日</div>' : ''}`;
+      ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="remit-sub">${esc(r.paid.by_name)}</div>` : ''}${pnlLineHtml(r, esc)}`
+      : `<span class="tag tag-warn">待出帳</span>${r.overdue ? `<div class="remit-due">${r.extra ? '已過付款日' : '已過希望付款日'}</div>` : ''}`;
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}">
       <td class="remit-nw" data-label="${esc(r.date_label)}">${esc(r.date || '—')}${r.own ? '<div class="remit-sub">本人的單</div>' : ''}</td>
-      <td class="remit-nw" data-label="種類">${esc(r.type_name)}<div class="remit-sub">${esc(r.category)}</div></td>
+      <td class="remit-nw" data-label="種類">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}<div class="remit-sub">${esc(r.category)}</div></td>
       <td data-label="單位">${esc(r.unit_name)}<div class="remit-sub">會計：${esc(accts)}</div></td>
       <td class="remit-payee" data-label="對象">${esc(r.payee)}</td>
       <td data-label="說明">${esc(r.desc)}</td>
-      <td class="num" data-label="金額" data-role="amount">${esc(money(r.amount))}</td>
-      <td data-label="帳戶" class="remit-bank">${r.self_pay ? '<span class="tag tag-info">同仁代墊</span>' : r.bank ? bankHtml(r.bank) : '<span class="tag tag-danger">還沒設定帳戶</span>'}</td>
+      <td class="num" data-label="金額" data-role="amount">${r.need_amount ? '<span class="tag tag-warn">待填金額</span>' : esc(money(r.amount))}</td>
+      <td data-label="帳戶" class="remit-bank">${r.self_pay ? '<span class="tag tag-info">同仁代墊</span>' : r.bank ? bankHtml(r.bank) : `<span class="tag tag-danger">${r.extra ? '廠商帳戶已停用' : '還沒設定帳戶'}</span>`}</td>
       <td data-label="狀態">${status}</td>
       <td><div class="remit-acts">${acts.join('')}</div></td>
     </tr>`;
@@ -73,7 +87,7 @@ export function mountList(el, ctx) {
     const body = rows.length
       ? `<div class="table-wrap"><table class="table remit-table" data-role="remit-table"><thead><tr><th>日期</th><th>種類</th><th>單位</th><th>對象</th><th>說明</th><th class="num">金額</th><th>銀行帳戶</th><th>狀態</th><th></th></tr></thead>
          <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`
-      : `<div class="card"><p class="text-muted" data-role="empty">${state === 'pending' ? '目前沒有待出帳的單。個人代墊、單位請款經財務部主管核准後會自動出現在這裡。' : `${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
+      : `<div class="card"><p class="text-muted" data-role="empty">${state === 'pending' ? '目前沒有待出帳的單。個人代墊、單位請款經財務部主管核准後、例行款每月 1 號，會自動出現在這裡。' : `${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
     el.innerHTML = toolbar() + body;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
@@ -136,6 +150,7 @@ export function mountList(el, ctx) {
   }
 
   async function onDetail(r) {
+    if (r.extra) { onExtraDetail(r); return; }
     ctx.ui.loading(true);
     let res;
     try { res = await ctx.api.call('remit', 'apvGet', { id: r.id }); } finally { ctx.ui.loading(false); }
@@ -145,6 +160,28 @@ export function mountList(el, ctx) {
     box.addEventListener('click', (e) => { const img = e.target && e.target.closest && e.target.closest('img[data-file]'); if (img) showBig(ctx, img.getAttribute('src')); });
     hydrateImages(box);
     await ctx.ui.dialog({ title: `${r.type_name}　${r.id}`, body: box, actions: [{ label: '關閉', value: null, variant: 'primary' }] });
+  }
+
+  async function onExtraDetail(r) {
+    const line = (k, v) => `<div><span class="text-muted">${esc(k)}</span>　${v}</div>`;
+    const logs = (r.log || []).map((l) => `<li>${esc(ctx.fmt.datetime(l.at))}　${esc(l.actor_name)}　${esc(LOG_ZH[l.action] || l.action)}${l.note ? '：' + esc(l.note) : ''}</li>`).join('');
+    const box = domOf(`<div class="stack">
+      ${line('種類', esc(r.type_name) + (r.kind === 'recur' ? `（${esc(r.recur_id)}，每月自動排入）` : '（手動新增，不經簽核）'))}
+      ${line('單位', esc(r.unit_name))}${line('對象', esc(r.payee))}${line('說明', esc(r.desc))}${line('科目', esc(r.category))}
+      ${line('金額', r.need_amount ? '待填金額' : esc(money(r.amount)) + ' 元')}${line('付款日', esc(r.date))}
+      ${r.pnl_text ? line('損益', pnlLineHtml(r, esc)) : ''}
+      ${r.virtual ? '<p class="field-hint">這筆是本月自動排入的例行款，第一次有人操作時才會給單號。</p>' : line('單號', esc(r.id))}
+      ${logs ? `<div><span class="text-muted">紀錄</span><ul class="remit-log">${logs}</ul></div>` : ''}</div>`);
+    await ctx.ui.dialog({ title: `${r.type_name}　${r.desc}`, body: box, actions: [{ label: '關閉', value: null, variant: 'primary' }] });
+  }
+
+  async function withOptions(fn) {
+    ctx.ui.loading(true);
+    let opts;
+    try { opts = await loadOptions(ctx); } finally { ctx.ui.loading(false); }
+    if (!opts || !alive) return;
+    const saved = await fn(opts);
+    if (saved && alive) load();
   }
 
   function onExport() {
@@ -168,11 +205,15 @@ export function mountList(el, ctx) {
     if (!b) return;
     const a = b.getAttribute('data-act');
     if (a === 'export') { onExport(); return; }
+    if (a === 'add') { withOptions((opts) => openManualForm(ctx, opts, null)); return; }
     const r = findRow(b.getAttribute('data-id'));
     if (!r) return;
     if (a === 'mark') onMark(r);
     else if (a === 'unmark') onUnmark(r);
     else if (a === 'detail') onDetail(r);
+    else if (a === 'fill') openFillAmount(ctx, r).then((saved) => { if (saved && alive) load(); });
+    else if (a === 'edit') withOptions((opts) => openManualForm(ctx, opts, r));
+    else if (a === 'skip' || a === 'delete') openReasonAction(ctx, r, a).then((saved) => { if (saved && alive) load(); });
     else if (a === 'set-bank') openVendorForm(ctx, { name: r.vendor_name }).then((saved) => { if (saved && alive) load(); });
   }
   function onChange(e) {
