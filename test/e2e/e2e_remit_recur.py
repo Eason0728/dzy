@@ -154,7 +154,9 @@ def main():
             shot(page, 'm400-add-recur')
             no_hscroll(page, '① 新增例行款表單 400px')
             page.select_option('#xf-vendor', label='範例電力公司')
-            page.select_option('#xf-cat', 'misc')
+            cat_labels = page.eval_on_selector_all('#xf-cat option', 'els => els.map((e) => e.textContent.trim())')
+            check(all(x in cat_labels for x in ['店舖租金', '水費', '電費', '天然氣(扣繳)']) and '瓦斯(現金)' not in cat_labels, '① 例行款科目多店舖租金、水費、電費、天然氣(扣繳)（名稱同損益）')
+            page.select_option('#xf-cat', 'ngas')
             page.check('#xf-mode-monthly')
             page.fill('#xf-day', '31')
             page.fill('#xf-desc', '瓦斯費')
@@ -170,7 +172,7 @@ def main():
             page.fill('#xf-fill', '2345')
             dialog_click(page, '儲存')
             page.wait_for_function("() => { const r = [...document.querySelectorAll('[data-role=remit-row]')].find((x) => x.textContent.includes('瓦斯費')); return r && r.querySelector('[data-act=mark]'); }", timeout=10000)
-            check('2,345' in row(page, '瓦斯費').inner_text(), '① 填好金額後出現「標記已匯款」、金額 2,345')
+            check('2,345' in row(page, '瓦斯費').inner_text() and '天然氣(扣繳)' in row(page, '瓦斯費').inner_text(), '① 填好金額後出現「標記已匯款」、金額 2,345、科目天然氣(扣繳)')
             ctx.close()
 
             # ② 一般 platform.remit（不是會計）

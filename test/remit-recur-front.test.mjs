@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { payDateOf, ruleAmountText, periodText, checkRule, checkManual, flatRow, toCsv, errText, totalOf, KIND_TAG, LOG_ZH } from '../modules/remit/lib.js';
+import { payDateOf, ruleAmountText, periodText, checkRule, checkManual, flatRow, toCsv, errText, totalOf, KIND_TAG, LOG_ZH, PNL_CONFLICT_TEXT } from '../modules/remit/lib.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let passed = 0, failed = 0;
@@ -42,6 +42,8 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'modules', 'remit
 ok(/recur: mountRecur/.test(read('index.js')), 'index.js 接上例行款分頁');
 ok(/data && data\.can_add \?/.test(read('views/list.js')) && /data\.can_add \?/.test(read('views/recur.js')), '「新增」按鈕只在後端說 can_add 時出現');
 ok(/r\.can_manage/.test(read('views/list.js')) && /r\.can_manage/.test(read('views/recur.js')), '修改／跳過／刪除按鈕看 can_manage');
+
+ok(/r\.pnl_conflict \? `<div><span class="tag tag-danger" data-role="pnl-conflict"/.test(read('views/list.js')) && /06:00/.test(PNL_CONFLICT_TEXT) && /不用重標/.test(PNL_CONFLICT_TEXT), '已匯款列：損益回科目衝突時標「未入損益」並說明（錢照常匯、不用重標）');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -172,3 +172,6 @@ export function checkManual(v) {
 
 export const LOG_ZH = { add: '新增', edit: '修改', fill: '填金額', skip: '本月跳過', delete: '刪除', paid: '標記已匯款', unpaid: '取消已匯款',
   recur_add: '新增', recur_edit: '修改', recur_disable: '停用', recur_enable: '重新啟用' };
+
+/** 已匯款但損益回「科目已有其他來源」（ACC_CONFLICT，只有房租水電四類）時的說明；錢照常匯、這邊不用重標 */
+export const PNL_CONFLICT_TEXT = '損益該店該月這個科目已有其他來源（例如門市固定房租、手填或匯入），為避免重複沒有寫進損益。請把重複的那筆處理掉，系統每天 06:00 會再試；這筆匯款不用重標。';

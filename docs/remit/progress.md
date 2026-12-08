@@ -57,7 +57,11 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 綠：「每月填金額」那筆，填金額算「修改」，限能設定該單位的人；標記已匯款仍是所有 platform.remit。
 - 黃：手動新增的單次款，標已匯款前可刪（要寫原因、資料留著 state deleted）；標了只能「取消已匯款」。例行款那筆不能刪，用「本月跳過」。
 - 黃：「同仁本人」當對象**沒做**：平台的同仁資料沒有銀行帳戶欄位（Staff.gs 沒有；個人代墊也只顯示「同仁代墊」），先只支援廠商帳戶。要做得先決定同仁帳戶放哪。
-- 黃（要主管知道）：科目沿用單位請款的六類（設備維修、食材臨時採購、雜支、交通、文具耗材、其他），因為損益收單只收「請款-」開頭的科目；房租、水電要記到損益自己的「租金」「水電」科目，需要損益那邊加科目或放寬白名單（紅燈，沒動損益）。目前房租建議選「其他」。
+- ~~黃（要主管知道）：科目只用六類，房租水電要損益加科目（紅燈）~~ → 2026-12-08 主管回「B：這次一起改損益」，查證後再拍板如下兩行。
+- 主管（2026-12-08）原話「二題都照推薦」＝**問題一選甲**：沿用損益既有科目、不新造；例行款／手動款加四類「店舖租金」A084、「水費」A065、「電費」A066、「天然氣(扣繳)」A068（名稱與損益科目表逐字相同）；瓦斯(現金) A067 走現金帳連接器，不收。損益白名單明列這四個代碼（另驗名稱、啟用）。**單位請款、個人代墊不加**（送單畫面與簽核不動，避免重複算錢的面擴大）。
+- 主管同上＝**問題二選 A**：該店該月該科目已有「其他來源」時損益不寫入、回新錯誤碼 `ACC_CONFLICT`；匯款端放進推送問題清單（stat `conflict:true` 立刻列、mini 寫專用通知、清單已匯款列標「未入損益」），每天 06:00 再試；錢照常匯、照常標已匯款。
+- 「其他來源」定義：目標月（支出月定稿改記當月後實際要寫的月）、同店、同科目，任何**未作廢**、來源**不是**「匯入:費用請款」的明細——固定（門市固定房租）、上月結轉、手動（addEntry 手填）、確認為0（金額 0 也算）、範本匯入 匯入:T0x、連接器:…（現金帳等）、匯入:進貨系統、匯入:POS自動都算。「匯入:費用請款」不算：同一張單號重送＝自己（先走冪等回 dup）；不同單號＝另一筆匯款（例如兩份租約），疊加。六類請款- 科目完全不做這道檢查。
+- 綠（殘餘、主管選 A 的代價）：反過來的順序不擋——先推進去、之後才有人手填同科目或按損益「重算固定」，會重複；每天 06:30 的建立草稿看到該科目已有明細就不帶固定（不重複）。
 
 ## 驗收紀錄（2026-12-08 例行款）
 - node：apv-remit 91／91、remit-front 21／21（分頁清單斷言從三個改四個）、新 apv-remit-recur 136／136、新 remit-recur-front 20／20；全部 107 支 node 測試與 origin/main 同結果（兩邊全綠）。
@@ -67,10 +71,19 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 真執行器（minikit gasshim＋SQLite，全新假資料、埠 0）：登入、權限、虛擬列落地、型別、待填金額擋、claim 13 項全過。
 - e2e `test/e2e/e2e_remit_recur.py`（真 Approvals.gs 放 node vm 當後端，`remit_gas_bridge.mjs`）：手機 400 與電腦 1280 共 25 項全過、零流出；截圖在 mini scratchpad。
 
-## 上線步驟（例行款；大腦做）
-1. 合併 **dzy-minikit PR**（只帶 gas/ 四支 .gs＋SOURCE.sha256＋app.json readActions 加 apvRecurList＋手冊重產）。合併前確認 minikit `apps/dzy-platform/gas/` 其他 18 支與 dzy main 逐字相同。
-2. `~/dzy-minikit/kit/bin/update-all.sh --only dzy-platform --dry-run` → 拿掉 `--dry-run`；另開指令確認 `/platform` health 與 8796 `/store/health` 200（照鐵律）。舊前端相容：新後端的 apvRemitList 只多欄位，正式沒有例行款時列與數字完全一樣。
-3. 合併 **dzy PR**（前端＝GitHub Pages 發布）；輪詢 `modules/remit/views/recur.js?t=亂數` 回 200 再通知，同仁要等 10 分鐘快取或用無痕。
-4. 合併後比對 `~/dzy-minikit/apps/dzy-platform/gas/*.gs` 與 dzy main `apps-script/platform/*.gs` 22 支雜湊相同。
-5. 不預先建任何例行款（紅線）；第一筆由財務部主管自己建。小幫手正式題庫要在管理頁手動加兩題（種子已加）。
-6. 退回：例行款資料在新分頁，退回後端版本（update-all 自動退回或再部署舊 minikit）舊程式不讀這三張分頁、不影響既有單據；已推進損益的例行／手動款留在損益明細（備註 `[APV-…]`）。
+## 上線步驟（例行款＋房租水電；大腦做）
+順序：**損益 → 管理系統後端 → 前端**（損益要先能收四個科目，否則例行款標已匯款後會被回 BAD_INPUT 永久失敗）。
+1. 合併 **mala-pnl-auto PR**（expensePush 正本；不用 clasp，正式在 mini）。
+2. 合併 **dzy-minikit PR**（apps/pnl/gas/expensePush.js＋apps/dzy-platform/gas 四支 .gs＋apv.js 通知文字＋兩個 SOURCE.sha256＋app.json readActions 加 apvRecurList＋手冊重產）。合併前確認 minikit 兩個 app 的 gas/ 其他檔與各自正本 main 逐字相同。
+3. `~/dzy-minikit/kit/bin/update-all.sh --only pnl --dry-run` → 拿掉 `--dry-run`；另開指令確認損益 8804 health 200。冒煙：無金鑰打 expensePush 仍回 AUTH。
+4. `~/dzy-minikit/kit/bin/update-all.sh --only dzy-platform --dry-run` → 拿掉 `--dry-run`；確認 `/platform` health 與 8796 `/store/health` 200（照鐵律）。舊前端相容：新後端只多欄位與選項。
+5. 合併 **dzy PR**（前端＝GitHub Pages 發布）；輪詢 `modules/remit/views/recur.js?t=亂數` 回 200 再通知。sw.js 沒有版本號要改：它以首頁 Last-Modified 判斷新版、每次部署自動整包換；同仁最多等 Pages 10 分鐘快取或用無痕。
+6. 合併後比對 minikit `apps/dzy-platform/gas/*.gs` 與 dzy main、`apps/pnl/gas/*.js` 與 mala-pnl-auto main 雜湊相同。
+7. 不預先建任何例行款（紅線）；第一筆由財務部主管自己建。**光復（S01）已設門市固定房租**：若要改用例行款付房租，先在損益把光復的店舖租金固定金額拿掉，否則推送會回 ACC_CONFLICT（不會重複算，但會一直在問題清單）。水電同理（光復電費、天然氣目前由 T02 匯入、水費手填）。小幫手正式題庫要在管理頁手動加兩題（種子已加）。
+8. 退回：例行款資料在新分頁，退回後端版本舊程式不讀；損益退回舊 expensePush 後四科目回 BAD_INPUT（dzy 端轉 failed，不會亂寫）；已推進損益的列留在明細（備註 `[APV-…]`）。
+
+## 驗收修補（2026-12-08 驗收員回饋）
+- apvExtraOpen_：要「設定權限」的動作先查單位權限再落地（`apvExtraPeekUnit_` 不寫入地查出單位），他單位會計對虛擬代號動作被擋後 apv_remit_extra 不多寫列（X13）。
+- apvRecurSave／apvRecurToggle：沒有任何設定權限的人一律 forbidden，先於找 id（不能探測）（X13）。
+- 補測試 X14：已匯款不能改／再標／跳過、未匯款不能取消、已推損益不能跳過／刪、取消要原因、停用先落地、手動款不能跳過、例行款不能刪、跳過／刪除要原因、rev 不符、沒有要改的欄位、匯款日未來／空、備註超長、廠商帳戶停用；逐條拿掉防線都轉紅。
+- 例行款分頁被手改出重複 id：以最後一列為準（與修改／停用找的那列一致），清單不重複、同月只落地一筆（X15）。
