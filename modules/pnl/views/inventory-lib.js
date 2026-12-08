@@ -17,6 +17,12 @@ export function parseQty(text, what) {
   return { value: v.amount };
 }
 
+/** 總部下拉選單要列的「組」：只列已有的一組（kind pair）；可新建一組的科目（kind new）一律不列。
+ *  例外：這個分類現在算到的（cur）就是 kind new 的科目（舊資料）→ 只留它自己，避免選單空掉。 */
+export function visibleOptions(options, cur) {
+  return (options || []).filter((o) => o.kind !== 'new' || (!!cur && o.acc_id === cur));
+}
+
 /** ISO 時間 → 台北 'YYYY-MM-DD HH:mm'（壞值回 ''） */
 export function taipeiTime(iso) {
   const t = Date.parse(iso);

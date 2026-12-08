@@ -14,7 +14,7 @@ import { getSettings, storeOptions, settle, sel } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { monthList, loadingHtml, noticeHtml, errorHtml } from './common.js';
 import { cellText, monthText, parseAmount } from './month-lib.js';
-import { parseQty, qtyText, diffInfo, lastText, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
+import { parseQty, visibleOptions, qtyText, diffInfo, lastText, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
 
 const STYLE = `
 .pv{font-size:calc(16px*var(--fz));line-height:1.55;container-type:inline-size}
@@ -73,8 +73,14 @@ export function mountInventory(el, ctx) {
       <p class="pv-msg" style="padding:8px 16px;margin:0">上月、本月兩格都有數字才算進損益（只填一格不算）。</p></div>`;
   }
 
+  /** 下拉選單：只列已有的一組（kind pair）；「可新建一組」（kind new）一律不顯示。
+   *  例外：這個分類現在算到的就是 kind new 的科目（舊資料）→ 只留它自己，名稱不帶括號，避免選單空掉 */
   function optionsHtml(s, cur) {
-    return (s.options || []).map((o) => `<option value="${esc(o.acc_id)}"${o.acc_id === cur ? ' selected' : ''}>${esc(o.kind === 'new' ? o.name + '（新建一組庫存盤點）' : o.name)}</option>`).join('');
+    return visibleOptions(s.options, cur).map((o) => `<option value="${esc(o.acc_id)}"${o.acc_id === cur ? ' selected' : ''}>${esc(o.name)}</option>`).join('');
+  }
+
+  function catOptionsHtml(s) {
+    return (s.cats || []).map((c) => `<option value="${esc(c.cat_id)}">${esc(c.name)}</option>`).join('');
   }
 
   function itemRowHtml(c, it, open) {
@@ -92,7 +98,7 @@ export function mountInventory(el, ctx) {
     const open = editable(), d = diffInfo(c);
     const head = open
       ? `<input class="in" style="max-width:220px" data-cat-name="${esc(c.cat_id)}" value="${esc(c.name)}" data-saved="${esc(c.name)}" aria-label="分類名稱">
-         <select class="in" style="max-width:260px" data-cat-acc="${esc(c.cat_id)}" aria-label="${esc(c.name)} 算到哪個損益科目">${optionsHtml(s, c.acc_id)}</select>`
+         <select class="in" style="max-width:260px" data-cat-acc="${esc(c.cat_id)}" aria-label="${esc(c.name)} 算到哪一組">${optionsHtml(s, c.acc_id)}</select>`
       : `<h3>${esc(c.name)}</h3><span class="pv-msg">算到 ${esc(c.acc_name)}</span>`;
     return `<section class="pv-card${d.warn ? ' warn' : ''}" data-role="pv-cat" data-cat="${esc(c.cat_id)}"><div class="pv-ch">${head}
       ${d.text ? `<span class="pv-diff${d.warn ? ' warn' : ''}" data-role="pv-diff">${d.warn ? '差超過 30%，請再確認：' : ''}${esc(d.text)}</span>` : ''}
@@ -105,12 +111,18 @@ export function mountInventory(el, ctx) {
   function hqHtml(s) {
     let h = groupsHtml(s);
     h += (s.cats || []).map((c) => catHtml(s, c)).join('');
-    if (!s.cats || !s.cats.length) h += noticeHtml(esc, editable() ? '還沒有分類。先新增一個分類，選它要算到哪個損益科目（例如：制服 → 制服費）。' : '這個月還沒有盤點。', 'pv-empty');
+    if (!s.cats || !s.cats.length) h += noticeHtml(esc, editable() ? '還沒有分類。先在下面新增一個分類，選它要算到哪一組（例如：制服），再新增品項。' : '這個月還沒有盤點。', 'pv-empty');
     if (editable()) {
+      h += `<form class="pv-card pv-noprint" data-role="pv-add-item"><div class="pv-ch"><h3>新增品項</h3></div><div class="pv-foot" style="border-top:0">
+        <input class="in" style="max-width:200px" data-role="pv-item-name" maxlength="40" placeholder="品名（例如：圍裙）" aria-label="新品項品名">
+        <input class="in" style="max-width:90px" data-role="pv-item-unit" maxlength="10" placeholder="單位" aria-label="新品項單位">
+        <input class="in n" style="max-width:110px" data-role="pv-item-price" inputmode="decimal" placeholder="單價" aria-label="新品項單價">
+        <select class="in" style="max-width:220px" data-role="pv-item-cat" aria-label="這個品項屬於哪個分類"><option value="" selected>請選擇分類</option>${catOptionsHtml(s)}</select>
+        <button type="submit" class="btn btn-primary">新增品項</button></div></form>`;
       h += `<form class="pv-card pv-noprint" data-role="pv-add-cat"><div class="pv-ch"><h3>新增分類</h3></div><div class="pv-foot" style="border-top:0">
         <input class="in" style="max-width:220px" data-role="pv-new-name" maxlength="30" placeholder="分類名稱（例如：制服）" aria-label="新分類名稱">
-        <select class="in" style="max-width:280px" data-role="pv-new-acc" aria-label="算到哪個損益科目"><option value="" selected>請選擇算到哪個科目</option>${optionsHtml(s, '')}</select>
-        <button type="submit" class="btn btn-primary">新增</button></div></form>`;
+        <select class="in" style="max-width:280px" data-role="pv-new-acc" aria-label="算到哪一組"><option value="" selected>請選擇算到哪一組</option>${optionsHtml(s, '')}</select>
+        <button type="submit" class="btn btn-primary">新增分類</button></div></form>`;
     }
     return h;
   }
@@ -301,17 +313,29 @@ export function mountInventory(el, ctx) {
     }
   }
   function onSubmit(e) {
-    if (e.target.getAttribute('data-role') !== 'pv-add-cat') return;
+    const role = e.target.getAttribute('data-role'), f = (r) => e.target.querySelector(`[data-role="${r}"]`);
+    if (role === 'pv-add-item') {
+      e.preventDefault();
+      if (!editable()) return;
+      const name = f('pv-item-name').value.trim(), catId = f('pv-item-cat').value, price = parseQty(f('pv-item-price').value, '單價');
+      f('pv-item-name').classList.remove('bad'); f('pv-item-cat').classList.remove('bad'); f('pv-item-price').classList.remove('bad');
+      if (!name) { f('pv-item-name').classList.add('bad'); ctx.ui.toast('請輸入品名', 'warn'); return; }
+      if (!catId) { f('pv-item-cat').classList.add('bad'); ctx.ui.toast(state.cats && state.cats.length ? '請選擇這個品項屬於哪個分類' : '還沒有分類，請先在下面新增分類', 'warn'); return; }
+      if (price.error) { f('pv-item-price').classList.add('bad'); ctx.ui.toast(price.error, 'warn'); return; }
+      save({ op: 'saveItem', cat_id: catId, name, unit: f('pv-item-unit').value.trim(), price: price.value === null ? 0 : price.value, qty: null, note: '' }, '已新增品項');
+      return;
+    }
+    if (role !== 'pv-add-cat') return;
     e.preventDefault();
-    const name = e.target.querySelector('[data-role="pv-new-name"]').value.trim(), acc = e.target.querySelector('[data-role="pv-new-acc"]').value;
+    const name = f('pv-new-name').value.trim(), acc = f('pv-new-acc').value;
     if (!name) { ctx.ui.toast('請輸入分類名稱', 'warn'); return; }
-    if (!acc) { e.target.querySelector('[data-role="pv-new-acc"]').classList.add('bad'); ctx.ui.toast('請選擇這個分類要算到哪個損益科目', 'warn'); return; }
+    if (!acc) { f('pv-new-acc').classList.add('bad'); ctx.ui.toast('請選擇這個分類要算到哪一組', 'warn'); return; }
     save({ op: 'saveCat', name, acc_id: acc }, '已新增分類');
   }
   function onKeydown(e) {
     const x = e.target;
     if (e.isComposing || e.key !== 'Enter' || !x.classList || !x.classList.contains('in') || x.tagName !== 'INPUT') return;
-    if (x.closest('[data-role="pv-add-cat"]')) return;
+    if (x.closest('[data-role="pv-add-cat"],[data-role="pv-add-item"]')) return;
     e.preventDefault();
     const cells = Array.from(el.querySelectorAll('input.in:not([disabled])')), next = cells[cells.indexOf(x) + (e.shiftKey ? -1 : 1)];
     if (next) { next.focus(); next.select(); } else x.blur();

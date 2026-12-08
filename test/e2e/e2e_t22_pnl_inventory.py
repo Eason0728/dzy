@@ -3,12 +3,12 @@
 """e2e T22：損益試算「庫存盤點」（2026-12-07）。
 
 後端是本機真的損益後端（pnl_backend.mjs），全部假資料假金鑰。逐顆按鈕實按：
-  ① 四個分頁；總部新增分類（下拉選科目）、新增品項（單位、單價、小數數量、備註）、離開一列就存、刪除品項；期初
+  ① 四個分頁；總部新增分類（下拉選一組，不列「（新建一組庫存盤點）」）、新增品項（表單選分類；表格空白列＝單位、單價、小數數量、備註）、離開一列就存、刪除品項；期初
   ② 本月損益那一組變成「自動 庫存盤點」只能看、點名稱回庫存盤點；中項叫「庫存盤點」
   ③ 匯出 Excel、列印按鈕；定稿後整頁鎖住
   ④ 下個月沿用品項、數量空白、上月帶入；差超過 30% 標黃
   ⑤ 只能看的人；設定 → 門市盤點分類對照（管理者）；390 寬無橫向捲動
-  ⑥（第二輪）新增分類沒選科目擋下；別人改過同一品項 → 已被他人更新；門市沒有上月資料 → 門市分頁可填期初、淨利扣減
+  ⑥（第二輪）新增分類沒選組、新增品項沒選分類擋下；別人改過同一品項 → 已被他人更新；門市沒有上月資料 → 門市分頁可填期初、淨利扣減
 分支測試時用環境變數 PNL_AUTO_DIR、DZY_KIT_DIR 指到要測的後端；PNL_SHOTS 指定資料夾就留截圖。
 """
 import json
@@ -138,13 +138,45 @@ def run():
             go(pg, 'S02', M1)
             check(pg.locator(K + '[data-role="pv-empty"]').count() == 1, '還沒有分類：提示先新增分類')
             opts = pg.locator(K + '[data-role="pv-new-acc"] option').all_inner_texts()
-            check(pg.locator(K + '[data-role="pv-new-acc"]').input_value() == '' and opts[0] == '請選擇算到哪個科目', '新增分類：科目預設空白「請選擇」')
+            check(pg.locator(K + '[data-role="pv-new-acc"]').input_value() == '' and opts[0] == '請選擇算到哪一組', '新增分類：算到哪一組預設空白「請選擇算到哪一組」')
             pg.fill(K + '[data-role="pv-new-name"]', '沒選科目')
             pg.click(K + '[data-role="pv-add-cat"] [type=submit]')
-            pg.wait_for_selector('.toast:has-text("請選擇這個分類要算到哪個損益科目")', timeout=10000)
-            check(pg.locator(K + '[data-role="pv-cat"]').count() == 0 and pg.locator(K + '[data-role="pv-new-acc"].bad').count() == 1, '沒選科目不能存（紅框、沒有新增）')
-            check('食材庫存盤點' in opts and '包材庫存盤點' in opts and any('新建一組庫存盤點' in o for o in opts), '下拉選單：已有的兩組＋可新建的科目：%s' % opts[:4])
+            pg.wait_for_selector('.toast:has-text("請選擇這個分類要算到哪一組")', timeout=10000)
+            check(pg.locator(K + '[data-role="pv-cat"]').count() == 0 and pg.locator(K + '[data-role="pv-new-acc"].bad').count() == 1, '沒選組不能存（紅框、沒有新增）')
+            check('食材庫存盤點' in opts and '包材庫存盤點' in opts, '下拉選單：已有的兩組：%s' % opts[:4])
+            body = pg.locator(K + '[data-role="pv-body"]').inner_text()
+            check(not any('新建一組庫存盤點' in o or '（' in o for o in opts) and '新建一組庫存盤點' not in body and '請選擇算到哪個科目' not in body, '總部畫面沒有「（新建一組庫存盤點）」字樣、沒有「請選擇算到哪個科目」')
+            raw = backend('getInventory', {'store_id': 'S02', 'month': M1})['data']['options']
+            check(any(o['kind'] == 'new' for o in raw) and sum(1 for o in raw if o['kind'] == 'pair') == len(opts) - 1, '後端選項仍含 kind=new（%d 個），前端只列 kind=pair（%d 個）' % (sum(1 for o in raw if o['kind'] == 'new'), len(opts) - 1))
+            check(pg.locator(K + '[data-role="pv-add-cat"] h3').inner_text() == '新增分類' and pg.locator(K + '[data-role="pv-add-cat"] [type=submit]').inner_text() == '新增分類'
+                  and pg.locator(K + '[data-role="pv-add-item"] h3').inner_text() == '新增品項' and pg.locator(K + '[data-role="pv-add-item"] [type=submit]').inner_text() == '新增品項', '有「新增品項」「新增分類」兩列')
+            check(pg.locator(K + '[data-role="pv-item-cat"] option').all_inner_texts() == ['請選擇分類'], '還沒有分類：新增品項的下拉只有「請選擇分類」')
+            pg.fill(K + '[data-role="pv-item-name"]', '沒分類的品項')
+            pg.click(K + '[data-role="pv-add-item"] [type=submit]')
+            pg.wait_for_selector('.toast:has-text("還沒有分類，請先在下面新增分類")', timeout=10000)
+            check(pg.locator(K + '[data-role="pv-item-cat"].bad').count() == 1, '還沒有分類：新增品項擋下（紅框）')
             add_cat(pg, '食材', '食材庫存盤點')
+            # 新增品項（表單）：選分類、填品名／單位／單價 → 存進該分類
+            check(pg.locator(K + '[data-role="pv-item-cat"] option').all_inner_texts() == ['請選擇分類', '食材'], '新增分類後：新增品項的下拉出現「食材」')
+            hdr = pg.locator(K + '[data-cat-acc]').first.locator('option').all_inner_texts()
+            check(not any('新建一組庫存盤點' in o or '（' in o for o in hdr), '分類卡片上的下拉也沒有（新建一組庫存盤點）：%s' % hdr[:4])
+            pg.fill(K + '[data-role="pv-item-name"]', '表單新增品項')
+            pg.click(K + '[data-role="pv-add-item"] [type=submit]')
+            pg.wait_for_selector('.toast:has-text("請選擇這個品項屬於哪個分類")', timeout=10000)
+            check(pg.locator(cat('食材') + ' [data-role="pv-item"]:has(input[value="表單新增品項"])').count() == 0, '新增品項沒選分類：擋下、沒有新增')
+            pg.select_option(K + '[data-role="pv-item-cat"]', label='食材')
+            pg.fill(K + '[data-role="pv-item-unit"]', '包')
+            pg.fill(K + '[data-role="pv-item-price"]', '12.5')
+            pg.click(K + '[data-role="pv-add-item"] [type=submit]')
+            pg.wait_for_selector(cat('食材') + ' [data-role="pv-item"]:has(input[value="表單新增品項"])')
+            saved(pg, '已新增品項')
+            fr = cat('食材') + ' [data-role="pv-item"]:has(input[value="表單新增品項"])'
+            check(pg.locator(fr + ' [data-f="unit"]').input_value() == '包' and pg.locator(fr + ' [data-f="price"]').input_value() == '12.5' and pg.locator(fr + ' [data-f="qty"]').input_value() == '', '表單新增的品項：單位包、單價 12.5、數量空白')
+            inv0 = backend('getInventory', {'store_id': 'S02', 'month': M1})['data']
+            check([i['name'] for c in inv0['cats'] for i in c['items']] == ['表單新增品項'], '後端：品項存進食材分類')
+            pg.click(fr + ' [data-act="del-item"]')
+            pg.click('.dialog button:has-text("刪除")')
+            pg.wait_for_selector(fr, state='detached')
             add_item(pg, '食材', '牛肉', '公斤', '250', '3.5', '冷凍庫')
             add_item(pg, '食材', '高麗菜', '顆', '40', '10')
             add_item(pg, '食材', '試算刪除', '包', '1', '1')
