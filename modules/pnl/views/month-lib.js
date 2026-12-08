@@ -119,6 +119,9 @@ export function missingIds(data, accounts, month, thisMonth) {
   return (Array.isArray(res.pending) ? res.pending : []).filter((id) => {
     const a = byId[id];
     if (!a) return false;
+    // 公式科目的待補（params.requires，例：總公司-包材等總公司帳單，2026-12-09）不用人填：
+    // 依賴的那一格（總公司帳單）本身就在待補裡，填了這格就自動算好，所以不另外列、也不在定稿時問。
+    if (a.mode === '公式') return false;
     const p = a.params || {};
     const used = data.own_accounts === true || p.custom === true || !!(data.prefill || {})[id] || !!(data.suggest || {})[id] || !!prev[id];
     const auto = a.mode === '連接器' || a.mode === '匯入' || (a.mode === '固定' && manualFixed.indexOf(id) === -1);
