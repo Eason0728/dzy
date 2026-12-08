@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """e2e：匯款清單「例行款＋手動新增匯款」（2026-12-08，docs/remit/progress.md）。全部假名、零真實網路。
+2026-12-08 起清單頂端有「單位」下拉選單（一次只看一個單位），各情境先選好單位再驗；⑤ 專驗下拉選單本身。
 匯款清單相關的後端動作交給 remit_gas_bridge.mjs（真的 Approvals.gs 放在 node vm 裡、記憶體假資料），其餘照 common.MockBackend。
 
 ① 光復會計（手機 400px）：清單有「例行／手動」標籤、＋新增匯款；別單位（央廚）的那筆沒有修改／填金額；標記已匯款；
@@ -26,6 +27,7 @@ BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'remit_gas_bri
 REMIT_ACTIONS = ('apvRemit', 'apvRecur', 'apvVendor', 'apvAcct')
 
 common.USERS['remitacct'] = {'password': 'e2e-remitacct', 'user': {'id': 'u909', 'name': '王會計', 'role': 'remit', 'node': ''}, 'perms': ['platform.self', 'platform.remit']}
+common.USERS['remitone'] = {'password': 'e2e-remitone', 'user': {'id': 'u921', 'name': '測試戌', 'role': 'remit', 'node': ''}, 'perms': ['platform.self', 'platform.remit']}
 common.USERS['remitview'] = {'password': 'e2e-remitview', 'user': {'id': 'u921', 'name': '測試戌', 'role': 'remit', 'node': ''}, 'perms': ['platform.self', 'platform.remit']}
 
 
@@ -61,7 +63,13 @@ class RemitMock(MockBackend):
 
     def apv_action(self, action, payload, token=''):
         if action.startswith(REMIT_ACTIONS):
-            return self.bridge.call((token or '').replace('e2e-token-', ''), action, payload)
+            who = (token or '').replace('e2e-token-', '')
+            if who == 'remitone':   # 只看得到光復一個單位的人：後端只回光復的列，前端不能多露出別的單位
+                res = self.bridge.call('remitview', action, payload)
+                if action == 'apvRemitList' and res.get('ok'):
+                    res['data']['rows'] = [r for r in res['data']['rows'] if r.get('unit') == 'mala-gf']
+                return res
+            return self.bridge.call(who, action, payload)
         return super().apv_action(action, payload, token)
 
 
@@ -90,6 +98,15 @@ def row(page, text):
     return page.locator('[data-role="remit-row"]', has_text=text)
 
 
+def pick_unit(page, unit):
+    page.select_option('#remit-unit', unit)
+    page.wait_for_timeout(200)
+
+
+def unit_opts(page):
+    return page.eval_on_selector_all('#remit-unit option', 'els => els.map((e) => [e.value, e.textContent.trim()])')
+
+
 def dialog_click(page, label):
     page.locator('.dialog-actions button', has_text=label).click()
 
@@ -108,11 +125,23 @@ def main():
             mock.install(page)
             login(page, base, 'remitacct')
             go(page, '#/remit/list')
-            wait_rows(page, '[data-role="remit-row"]', 4)
-            check(page.locator('[data-role="kind"]', has_text='例行').count() == 2 and page.locator('[data-role="kind"]', has_text='手動').count() == 1, '① 清單：例行 2 筆、手動 1 筆標籤')
+            wait_rows(page, '[data-role="remit-row"]')
+            opts = unit_opts(page)
+            check(sorted(o[0] for o in opts) == ['ck', 'mala-gf'], '① 單位下拉選單：只有清單裡有款項的兩個單位 ' + str(opts))
+            gf_name = [o[1] for o in opts if o[0] == 'mala-gf'][0].split('｜')[0]
+            ck_name = [o[1] for o in opts if o[0] == 'ck'][0].split('｜')[0]
+            check('全部' not in ' '.join(o[1] for o in opts), '① 單位下拉選單沒有「全部」這一項')
+            shot(page, 'm400-list-default-unit')
+            pick_unit(page, 'ck')
+            wait_rows(page, '[data-role="remit-row"]', 1)
+            check(page.locator('[data-role="remit-row"]', has_text='電費').count() == 1 and row(page, '店面租金').count() == 0, '① 選 %s：只看到自己的電費，沒有光復的任何一筆' % ck_name)
+            check('合計 0 元' in page.inner_text('[data-role="sum"]') and '97,100' not in page.inner_text('[data-role="sum"]'), '① 選 %s：合計只算自己的（待填金額不算）' % ck_name)
+            shot(page, 'm400-list-unit-ck')
+            pick_unit(page, 'mala-gf')
+            wait_rows(page, '[data-role="remit-row"]', 3)
+            check('97,100' in page.inner_text('[data-role="sum"]') and row(page, '電費').count() == 0, '① 選 %s：3 筆、合計 97,100，沒有央廚的電費' % gf_name)
+            check(page.locator('[data-role="kind"]', has_text='例行').count() == 1 and page.locator('[data-role="kind"]', has_text='手動').count() == 1, '① 清單：例行 1 筆、手動 1 筆標籤（光復）')
             check(page.locator('[data-act="add"]', has_text='新增匯款').count() == 1, '① 會計看得到「＋ 新增匯款」')
-            elec = row(page, '電費')
-            check(elec.locator('.tag', has_text='待填金額').count() == 1 and elec.locator('[data-act="fill"]').count() == 0 and elec.locator('[data-act="edit"]').count() == 0, '① 央廚電費（不是我負責）：顯示待填金額、沒有填金額／修改按鈕')
             rent = row(page, '店面租金')
             check(rent.locator('[data-act="skip"]').count() == 1 and rent.locator('[data-act="edit"]').count() == 1 and row(page, '臨時清運費').locator('[data-act="delete"]').count() == 1, '① 光復的例行款有本月跳過、手動款有刪除')
             check(row(page, '11 月貨款').locator('[data-act="mark"]').count() == 1, '① 原本的單位請款照舊有「標記已匯款」')
@@ -122,7 +151,7 @@ def main():
             rent.locator('[data-act="mark"]').click()
             page.wait_for_selector('.dialog', timeout=5000)
             dialog_click(page, '確定已匯款')
-            wait_rows(page, '[data-role="remit-row"]', 3)
+            wait_rows(page, '[data-role="remit-row"]', 2)
             check(row(page, '店面租金').count() == 0, '① 租金標記已匯款後離開待出帳')
             check(('remitacct', 'apvRemitMark') in bridge.calls, '① 前端送 apvRemitMark（虛擬列代號）')
             # 新增一筆單次匯款
@@ -136,14 +165,14 @@ def main():
             page.fill('#xf-amount', '1,200')
             page.fill('#xf-desc', 'e2e 臨時繳費')
             dialog_click(page, '儲存')
-            wait_rows(page, '[data-role="remit-row"]', 4)
+            wait_rows(page, '[data-role="remit-row"]', 3)
             check(row(page, 'e2e 臨時繳費').count() == 1 and '1,200' in row(page, 'e2e 臨時繳費').inner_text(), '① 新增的單次匯款出現在待出帳、金額 1,200')
             # 刪除（寫原因）
             row(page, 'e2e 臨時繳費').locator('[data-act="delete"]').click()
             page.wait_for_selector('#xf-reason', timeout=5000)
             page.fill('#xf-reason', '輸入錯誤')
             dialog_click(page, '確定刪除')
-            wait_rows(page, '[data-role="remit-row"]', 3)
+            wait_rows(page, '[data-role="remit-row"]', 2)
             check(row(page, 'e2e 臨時繳費').count() == 0, '① 刪除後不在清單')
             # 例行款分頁
             go(page, '#/remit/recur')
@@ -169,7 +198,8 @@ def main():
             wait_rows(page, '[data-role="recur-row"]', 3)
             check(page.locator('[data-role="recur-row"]', has_text='瓦斯費').locator('[data-act="edit"]').count() == 1, '① 新增的例行款出現、可編輯')
             go(page, '#/remit/list')
-            wait_rows(page, '[data-role="remit-row"]', 4)
+            wait_rows(page, '[data-role="remit-row"]', 3)
+            check(page.input_value('#remit-unit') == 'mala-gf', '① 重新進清單：記住上次選的單位（%s）' % gf_name)
             gas = row(page, '瓦斯費')
             check(gas.locator('[data-act="fill"]').count() == 1 and gas.locator('[data-act="mark"]').count() == 0, '① 新例行款（每月填）本月出現、要先填金額、沒有標記按鈕')
             gas.locator('[data-act="fill"]').click()
@@ -180,6 +210,79 @@ def main():
             check('2,345' in row(page, '瓦斯費').inner_text() and '天然氣(扣繳)' in row(page, '瓦斯費').inner_text(), '① 填好金額後出現「標記已匯款」、金額 2,345、科目天然氣(扣繳)')
             ctx.close()
 
+            # ⑤ 單位下拉選單（2026-12-08 主管：每個單位的匯款清單不混在一起）
+            # ⑤a 兩個單位都看得到的人（手機 400）：預設、切換、已匯款分頁各自合計、記住上次選的
+            ctx = browser.new_context(viewport={'width': 400, 'height': 860})
+            page = ctx.new_page()
+            mock.install(page)
+            login(page, base, 'remitacct')
+            go(page, '#/remit/list')
+            wait_rows(page, '[data-role="remit-row"]')
+            opts = unit_opts(page)
+            # 此時央廚有 1 筆待出帳（電費，待填金額）、光復 2～3 筆；單位名稱排序「中央工廠（央廚）」在「新竹光復」前，兩個都有待出帳 → 預設央廚
+            check(page.input_value('#remit-unit') == 'ck' and len(opts) == 2, '⑤a 預設選第一個有待出帳的單位（央廚）；選單 %s' % [o[1] for o in opts])
+            check(all('｜待出帳 ' in o[1] for o in opts), '⑤a 每個單位旁邊標待出帳筆數')
+            pick_unit(page, 'mala-gf')
+            wait_rows(page, '[data-role="remit-row"]')
+            gf_rows = page.locator('[data-role="remit-row"]').count()
+            page.locator('[data-state="paid"]').click()
+            page.wait_for_function("() => [...document.querySelectorAll('[data-role=remit-row]')].some((x) => x.dataset.state === 'paid')", timeout=10000)
+            paid_gf = page.locator('[data-role="remit-row"]').count()
+            check(page.locator('[data-role="remit-row"][data-state="pending"]').count() == 0 and '已匯款 %d 筆' % paid_gf in page.inner_text('[data-role="sum"]'), '⑤a 已匯款分頁（光復）：%d 筆都是已匯款，合計只算光復' % paid_gf)
+            pick_unit(page, 'ck')
+            check(page.locator('[data-role="remit-row"]').count() == 0 and '央廚' in page.inner_text('[data-role="empty"]'), '⑤a 已匯款分頁切到央廚：這個月央廚沒有已匯款，空訊息帶單位名稱')
+            shot(page, 'm400-paid-unit-ck-empty')
+            page.locator('[data-state="all"]').click()
+            page.wait_for_selector('[data-role="remit-row"]', timeout=10000)
+            check(page.locator('[data-role="remit-row"]', has_text='電費').count() == 1 and page.locator('[data-role="remit-row"]').count() == 1, '⑤a 「全部」分頁選央廚：只有央廚那 1 筆')
+            no_hscroll(page, '⑤a 單位選單＋清單 400px')
+            page.reload()
+            wait_rows(page, '[data-role="remit-row"]')
+            check(page.input_value('#remit-unit') == 'ck', '⑤a 重新整理後記住上次選的單位（央廚）')
+            ctx.close()
+
+            # ⑤b 只看得到光復一個單位的人（手機 400）：選單只有一項、看不到央廚、行為照舊
+            ctx = browser.new_context(viewport={'width': 400, 'height': 860})
+            page = ctx.new_page()
+            mock.install(page)
+            login(page, base, 'remitone')
+            go(page, '#/remit/list')
+            wait_rows(page, '[data-role="remit-row"]')
+            opts = unit_opts(page)
+            check(len(opts) == 1 and opts[0][0] == 'mala-gf', '⑤b 只看得到光復的人：下拉選單只有一項 ' + str(opts))
+            body = page.inner_text('body')
+            check('電費' not in body and row(page, '11 月貨款').count() == 1, '⑤b 看不到央廚的款項，光復的照常列出')
+            check(page.locator('[data-act="mark"]').count() >= 1, '⑤b 光復的標記已匯款照舊')
+            shot(page, 'm400-list-single-unit')
+            no_hscroll(page, '⑤b 單一單位 400px')
+            ctx.close()
+
+            # ⑤c 電腦 1280：選單位後「＋ 新增匯款」預設帶目前單位；匯出檔名帶單位
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 860})
+            page = ctx.new_page()
+            mock.install(page)
+            login(page, base, 'admin')
+            go(page, '#/remit/list')
+            wait_rows(page, '[data-role="remit-row"]')
+            pick_unit(page, 'ck')
+            page.locator('[data-act="add"]', has_text='新增匯款').click()
+            page.wait_for_selector('[data-role="manual-form"]', timeout=5000)
+            check(page.input_value('#xf-unit') == 'ck', '⑤c 目前選央廚 → 新增匯款的單位預設央廚')
+            shot(page, 'd1280-add-default-unit')
+            dialog_click(page, '取消')
+            pick_unit(page, 'mala-gf')
+            page.locator('[data-act="add"]', has_text='新增匯款').click()
+            page.wait_for_selector('[data-role="manual-form"]', timeout=5000)
+            check(page.input_value('#xf-unit') == 'mala-gf', '⑤c 切到光復 → 新增匯款的單位預設光復')
+            dialog_click(page, '取消')
+            with page.expect_download() as dl:
+                page.locator('[data-act="export"]').click()
+            fname = dl.value.suggested_filename
+            check(gf_name in fname, '⑤c 匯出檔名帶單位名稱：' + fname)
+            csv_text = open(dl.value.path(), encoding='utf-8-sig').read()
+            check('電費' not in csv_text and '臨時清運費' in csv_text, '⑤c 匯出內容只有目前單位（光復）的款項')
+            ctx.close()
+
             # ② 一般 platform.remit（不是會計）
             ctx = browser.new_context(viewport={'width': 400, 'height': 860})
             page = ctx.new_page()
@@ -187,6 +290,7 @@ def main():
             login(page, base, 'remitview')
             go(page, '#/remit/list')
             wait_rows(page, '[data-role="remit-row"]')
+            pick_unit(page, 'mala-gf')
             check(page.locator('[data-act="add"]').count() == 0 and page.locator('[data-act="edit"],[data-act="skip"],[data-act="delete"],[data-act="fill"]').count() == 0, '② 一般匯款清單權限：沒有新增、修改、跳過、刪除、填金額')
             check(page.locator('[data-act="mark"]').count() >= 1, '② 一般匯款清單權限：仍可標記已匯款')
             go(page, '#/remit/recur')
@@ -202,6 +306,9 @@ def main():
             login(page, base, 'admin')
             go(page, '#/remit/list')
             wait_rows(page, '[data-role="remit-row"]')
+            shot(page, 'd1280-list-default')
+            pick_unit(page, 'ck')
+            wait_rows(page, '[data-role="remit-row"]', 1)
             shot(page, 'd1280-list')
             row(page, '電費').locator('[data-act="fill"]').click()
             page.wait_for_selector('#xf-fill', timeout=5000)
@@ -228,6 +335,7 @@ def main():
             login(page, base, 'remitacct')
             go(page, '#/remit/list')
             wait_rows(page, '[data-role="remit-row"]')
+            pick_unit(page, 'mala-gf')
             page.locator('[data-state="paid"]').click()
             page.wait_for_function("() => [...document.querySelectorAll('[data-role=remit-row]')].some((x) => x.textContent.includes('光復店租'))", timeout=10000)
             pnl = lambda t: row(page, t).locator('[data-role="pnl"]').inner_text().strip()
@@ -259,6 +367,7 @@ def main():
             shot(page, 'm400-recur-pnl')
             no_hscroll(page, '④ 例行款分頁（兩行）400px')
             ctx.close()
+
             browser.close()
             check(mock.leaked == [], '全程沒有請求流出到真後端')
     finally:

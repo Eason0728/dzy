@@ -44,6 +44,38 @@ export function visibleRows(rows, mineOnly) {
   return list.filter((r) => r.mine || !(r.accountants && r.accountants.length));
 }
 
+// ── 單位下拉選單（2026-12-08：各單位的匯款清單不混在一起）──
+export const UNIT_KEY = 'dzy.remit.unit';
+const zhCmp = (a, b) => String(a).localeCompare(String(b), 'zh-Hant');
+
+/**
+ * 從後端回的列整理出「看得到款項的單位」：[{ unit, unit_name, pending }]，依單位名稱排序。
+ * known＝這個畫面先前讀過的單位（換月份後該單位當月沒有已匯款也不會從選單消失）；不會多出後端沒回過的單位。
+ */
+export function unitsOf(rows, known) {
+  const map = new Map();
+  (Array.isArray(known) ? known : []).forEach((u) => { if (u && !map.has(u.unit)) map.set(u.unit, { unit: u.unit, unit_name: u.unit_name, pending: 0 }); });
+  (Array.isArray(rows) ? rows : []).forEach((r) => {
+    const key = r.unit || '';
+    if (!map.has(key)) map.set(key, { unit: key, unit_name: r.unit_name || r.unit || '未指定單位', pending: 0 });
+    if (r.state === 'pending') map.get(key).pending++;
+  });
+  return Array.from(map.values()).sort((a, b) => zhCmp(a.unit_name, b.unit_name) || zhCmp(a.unit, b.unit));
+}
+
+/** 預設單位：記住的那個（還在選單裡）→ 第一個有待出帳款項的單位 → 選單第一個；沒有單位回空字串 */
+export function pickUnit(units, saved) {
+  const list = Array.isArray(units) ? units : [];
+  if (saved && list.some((u) => u.unit === saved)) return saved;
+  const first = list.find((u) => u.pending > 0) || list[0];
+  return first ? first.unit : '';
+}
+
+/** 只留這個單位的列（沒有「全部」選項：單位是空字串時什麼都不列） */
+export function rowsOfUnit(rows, unit) {
+  return (Array.isArray(rows) ? rows : []).filter((r) => (r.unit || '') === unit);
+}
+
 export function totalOf(rows) {
   return (rows || []).reduce((t, r) => t + (Number(r.amount) || 0), 0);
 }
