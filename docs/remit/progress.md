@@ -100,8 +100,10 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 例行款分頁被手改出重複 id：以最後一列為準（與修改／停用找的那列一致），清單不重複、同月只落地一筆（X15）。
 
 ## 驗收紀錄（2026-12-08 自動讓位）
-- 損益 `test/expensePushRentUtility.mock.test.js` 14 項（四不變式、兩種順序真流程：先推後手填／上傳／確認為0／建草稿／重算固定、先有固定後推、300 步隨機、載入 main 的 gas 逐位元組比對）；全套 1108 項 1107 過，唯一失敗 posPush through_date 在 main 也失敗。11 道防線逐一拿掉都轉紅。
+- 損益 `test/expensePushRentUtility.mock.test.js` 16 項（驗收第 4 輪後：superseded 改依異動紀錄、補作廢店／月／科目與白名單測試；全套 1110 項 1109 過，失敗同下）；原 14 項（四不變式、兩種順序真流程：先推後手填／上傳／確認為0／建草稿／重算固定、先有固定後推、300 步隨機、載入 main 的 gas 逐位元組比對）；全套 1108 項 1107 過，唯一失敗 posPush through_date 在 main 也失敗。11 道防線逐一拿掉都轉紅。
 - dzy：apv-remit-recur 262／262（X16 確認頁原句、決定 3；X17 驗收第二輪 m04 m05 m14 m16 m17 m18 m19 m23 m32、防探測）；全部 109 支 node 測試全綠；22 個變異（含驗收員清單 9 條）全轉紅。e2e 39 項全過（④ 400px 已匯款＋損益狀況、例行款分頁兩行、畫面無代碼），截圖在 mini scratchpad。
-- minikit：apv-pnl 23／23；`node --test` gasshim lib apps bridge tools backup offsite rollback 539 項 498 過 0 失敗 41 略過（runner、bin 用假 launchctl，未跑）。
+- minikit（兩組數字，範圍不同）：
+  - 資深工程師：`node --test test/gasshim/*.test.js test/lib/*.test.js test/apps/*.test.js test/bridge/*.test.js test/tools/*.test.js test/backup/*.test.js test/offsite/*.test.js test/rollback/*.test.js` → 539 項、498 過、0 失敗、41 略過（不含 test/runner、test/bin：那兩組用假 launchctl，沒跑）。其中 apv-pnl 23／23。
+  - 驗收員：`npm test`（package.json 全部 10 組，含 runner、bin）→ 888 項、845 過、0 失敗、43 略過。
 - 正式資料唯讀副本（損益 sqlite 副本、記憶體裡跑、載入全部 gas）：光復 12 月店舖租金固定 1 筆 → 推例行款後固定作廢、備註「已由 12/05 匯款取代」、紀錄帶 row_id、營業淨利不變、月表帶 superseded、重算固定與建草稿不補回；副本全部 35 個店×月 getMonth 與 main 逐位元組相同；六科目推送回應與明細與 main 相同。11／11。
 - 未做 GPT 審查（這台未裝）。

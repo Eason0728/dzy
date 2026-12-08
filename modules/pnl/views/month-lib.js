@@ -64,10 +64,10 @@ export function entryNote(e) {
   const n = String((e && e.note) || '');
   return /費用請款:(例行款|手動匯款)/.test(String((e && e.source) || '')) ? n.replace(/^\[APV-[\d-]+\]\s*/, '') : n;
 }
-/** 被自動讓位取代（作廢）的那筆：「每月固定 85,000」＋「，已由 12/05 匯款取代」；不是自動讓位的回 null */
+/** 被自動讓位取代（作廢）的那筆：「每月固定 85,000」＋「，已由 12/05 匯款取代」。依後端 getMonth.superseded 的 by（異動紀錄來的，不看備註字）；沒有 by 回 null */
 export function supersededText(e) {
-  const m = /已由.{1,20}取代$/.exec(String((e && e.note) || ''));
-  return m ? { head: sourceName(e.source) + ' ' + cellText(Number(e.amount)), tail: '，' + m[0] } : null;
+  const by = String((e && e.by) || '');
+  return /^已由.{1,20}取代$/.test(by) ? { head: sourceName(e.source) + ' ' + cellText(Number(e.amount)), tail: '，' + by } : null;
 }
 
 /** 人填的明細（格子裡可以直接改）；跟後端 isHumanEntrySource_ 一致，另加上個月帶來的庫存 */
