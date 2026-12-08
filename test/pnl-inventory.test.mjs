@@ -3,7 +3,7 @@
  *   金額一律是後端算好的；這裡驗排版、提醒、匯出表、輸入檢查、改名（只改顯示）。
  */
 import assert from 'node:assert/strict';
-import { parseQty, qtyText, diffInfo, lastText, statusLine, storeCatTarget, exportRows, exportFilename, jobFinished, taipeiTime } from '../modules/pnl/views/inventory-lib.js';
+import { parseQty, visibleOptions, qtyText, diffInfo, lastText, statusLine, storeCatTarget, exportRows, exportFilename, jobFinished, taipeiTime } from '../modules/pnl/views/inventory-lib.js';
 import { buildSheet, stockName, partName } from '../modules/pnl/views/month-lib.js';
 import manifest from '../modules/pnl/manifest.js';
 import { PNL_PAGES, PNL_ACTIONS } from '../modules/pnl/bridge.js';
@@ -23,6 +23,14 @@ t('數量／單價：小數最多 4 位、空白＝沒盤、負數與文字擋',
   assert.equal(qtyText(0.3333), '0.3333');
   assert.equal(qtyText(1000), '1,000');
   assert.equal(qtyText(null), '');
+});
+
+t('總部下拉選單：只列已有的組，kind new（新建一組庫存盤點）不列；舊資料已選的 new 只留它自己', () => {
+  const opts = [{ acc_id: 'A1', name: '食材庫存盤點', kind: 'pair' }, { acc_id: 'A3', name: '制服', kind: 'pair' }, { acc_id: 'X9', name: '影印費', kind: 'new' }, { acc_id: 'X8', name: '郵電費', kind: 'new' }];
+  assert.deepEqual(visibleOptions(opts, '').map((o) => o.name), ['食材庫存盤點', '制服']);
+  assert.deepEqual(visibleOptions(opts, 'A1').map((o) => o.name), ['食材庫存盤點', '制服']);
+  assert.deepEqual(visibleOptions(opts, 'X9').map((o) => o.name), ['食材庫存盤點', '制服', '影印費']);
+  assert.deepEqual(visibleOptions(undefined, ''), []);
 });
 
 t('差異提醒：用後端的 diff_warn；上月沒盤、這個月沒盤不比', () => {
