@@ -399,6 +399,42 @@ t('版面：沒有 xlsx-js-style 的環境（SheetJS 社群版）照樣寫得出
   assert.deepEqual(wb.SheetNames, ['本月損益', '明細']);
 });
 
+t('「計入損益」沒勾的科目（央廚叫貨 A208／A209）：本月損益分頁不列，央廚退佣 A207 照列，小計與總計不變；畫面的 buildSheet 仍有那兩列', () => {
+  const HQ = [A('A201', '營收', '新竹光復店', '手動', { group: '營業收入' }), A('A207', '營收', '央廚退佣', '公式', { group: '營業收入', formula: '(A208 + A209) * 0.05' }),
+    A('A208', '營收', '央廚叫貨－新竹光復', '手動', { group: '營業收入', note: '只用來算退佣' }, false), A('A209', '營收', '央廚叫貨－員林南昌', '手動', { group: '營業收入', note: '只用來算退佣' }, false),
+    A('A211', '可控', '中鼎系統', '手動', { group: '雜項支出', fee: 1 })];
+  const mk = (accounts, vals) => buildSheet({ data: { status: '草稿', own_accounts: true, accounts, entries: [E('A201', 5000), E('A208', 124027), E('A209', 41360), E('A211', 400)], suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: vals, blocks: { 營收: 5000 + 8269.35, 可控: 400 }, net_profit: 12869.35, pending: [] } }, accounts: [], month: M, thisMonth: M });
+  const vals = { A201: 5000, A207: 8269.35, A208: 124027, A209: 41360, A211: 400 };
+  const sh = mk(HQ, vals);
+  const ids = []; sh.groups.forEach((g) => g.sections.forEach((x) => x.rows.forEach((r) => ids.push(r.id))));
+  assert.ok(ids.includes('A208') && ids.includes('A209'), '畫面（buildSheet）仍有兩個輸入列');
+  const rowsOf = (aoa) => aoa.map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
+  const aoa = rowsOf(buildMonthAoa(sh, { storeName: '小辛辣總部', month: M, status: '草稿', values: vals }));
+  const flat = JSON.stringify(aoa);
+  assert.ok(!flat.includes('央廚叫貨') && !flat.includes('只用來算退佣') && !flat.includes('124027') && !flat.includes('41360'), '不出現叫貨列與叫貨金額');
+  assert.ok(aoa.some((r) => r[2] === '央廚退佣' && r[3] === 8269.35), 'A207 照列退佣金額');
+  // 小計、總計與「那兩格本來就沒勾」的版本一致：拿掉 A208／A209 兩個科目重算，Excel 的數字完全相同
+  const without = mk(HQ.filter((a) => a.acc_id !== 'A208' && a.acc_id !== 'A209'), vals);
+  const strip = (a) => a.filter((r) => !JSON.stringify(r).includes('央廚叫貨'));
+  const same = strip(rowsOf(buildMonthAoa(sh, { storeName: '小辛辣總部', month: M, status: '草稿', values: vals })));
+  const base = rowsOf(buildMonthAoa(without, { storeName: '小辛辣總部', month: M, status: '草稿', values: vals }));
+  assert.deepEqual(same, base);
+  const subtotal = (a) => a.find((r) => r[0] === '營業收入' && r[2] === '小計');
+  assert.equal(subtotal(aoa)[3], sh.groups.find((g) => g.title === '營業收入').sum);
+  assert.equal(subtotal(aoa)[3], 5000 + 8269.35, '營業收入小計不含叫貨金額');
+});
+t('「計入損益」沒勾的科目：共用科目表的店（POS 各通路營收 A001）照列，不然營業收入整段空白；有勾的科目也照列', () => {
+  const rows = (aoa) => aoa.map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
+  const accs = [A('A001', '營收', '內用外帶其他', '匯入', {}, false), A('A006', '營收', '營業額', '公式', { formula: 'A001' }, true), A('A030', '包材', '金采-包材', '手動')];
+  const sh2 = buildSheet({ data: { status: '草稿', manual_fixed: [], prefill: {}, suggest: {}, prev: null, accounts: accs, entries: [E('A001', 7000, '匯入:POS自動'), E('A030', 800)],
+    result: { accounts: { A001: 7000, A006: 7000, A030: 800 }, blocks: { 營收: 7000, 包材: 800 }, net_profit: 6200, pending: [] } }, accounts: accs, month: M, thisMonth: M });
+  const out = rows(buildMonthAoa(sh2, { storeName: '光復店', month: M, status: '草稿', values: { A001: 7000, A006: 7000, A030: 800 } }));
+  assert.ok(out.some((r) => r[2] === '內用、外帶' && r[3] === 7000), '共用科目店的 A001 仍列');
+  assert.ok(out.some((r) => r[2] === '金采' && r[3] === 800));
+  assert.equal(out.find((r) => r[0] === '營業收入' && r[2] === '小計')[3], 7000);
+});
+
 const keep = process.argv.indexOf('--keep');
 if (keep > 0) {
   const dir = path.resolve(process.argv[keep + 1]);

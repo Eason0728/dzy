@@ -112,9 +112,10 @@ export function buildMonthAoa(sheet, meta) {
   heights[at()] = 30; merges.push({ s: { r: at(), c: 0 }, e: { r: at(), c: NC - 1 } });
   aoa.push(pad([T((meta.storeName || '') + '　' + meta.month + '　本月損益', titleStyle(pal))], NC, sty({ fill: pal.main, bottom: 'medium', bottomColor: pal.light })));
   // 狀態列：小字灰色（B:E 合併），右邊放下載時間
+  const nMissing = sheet.groups.reduce((t, g) => t + g.sections.reduce((u, s) => u + s.rows.filter((r) => r.miss && !(sheet.own && r.notInPnl)).length, 0), 0);   // 隱藏的列不算「還缺」
   const small = sty({ sz: 9, color: C.muted, border: false });
   merges.push({ s: { r: at(), c: 1 }, e: { r: at(), c: 4 } });
-  aoa.push(pad([T('狀態', small), T(statusLabel(meta.status) + (sheet.missing.length ? '；還缺 ' + sheet.missing.length + ' 項' : '') + (sheet.estimated ? '；含估算' : ''), small)], 5, small)
+  aoa.push(pad([T('狀態', small), T(statusLabel(meta.status) + (nMissing ? '；還缺 ' + nMissing + ' 項' : '') + (sheet.estimated ? '；含估算' : ''), small)], 5, small)
     .concat([T(meta.downloadedAt ? '下載時間 ' + meta.downloadedAt : '', sty({ sz: 9, color: C.muted, h: 'right' }))]));
   aoa.push([]);
   heights[at()] = 26;
@@ -128,13 +129,16 @@ export function buildMonthAoa(sheet, meta) {
     const band = () => sty({ sz: 9, bold: true, color: gc.ink, fill: gc.head, h: 'center' });   // 最左欄：該大項顏色的色條
     const note = (txt) => T(txt, sty({ sz: 9, color: C.muted, wrap: true }));
     g.sections.forEach((s) => {
-      s.rows.forEach((r) => {
+      // 自己清單的單位（小辛辣總部）裡「計入損益」沒勾的科目（例：央廚叫貨只用來算退佣）不列，只留算出來的結果（央廚退佣）。
+      // 共用科目的店不套：那裡沒勾的是 POS 各通路營收（A001–A005，營業額 A006 本來就不顯示），隱藏會讓營業收入整段空白。
+      const shown = s.rows.filter((r) => !(sheet.own && r.notInPnl));
+      shown.forEach((r) => {
         const blank = r.kind === 'wait' && !r.value;
         const amount = r.ids.length > 1 && vals ? r.ids.reduce((t, id) => t + (typeof vals[id] === 'number' && isFinite(vals[id]) ? vals[id] : 0), 0) : r.value;
         aoa.push([T(g.title, band()), T(s.name || '', sty({ sz: 9, color: gc.ink })), T(r.name, sty({ indent: 2 })),
           blank ? T('', sty({ h: 'right' })) : N(amount, NUM_FMT, sty({ h: 'right' })), T('', sty({ h: 'right' })), note(rowNote(r))]);
       });
-      if (s.key && s.rows.length) {   // 分組小計（例：庫存盤點）：該大項的更淡底、不粗體
+      if (s.key && shown.length) {   // 分組小計（例：庫存盤點）：該大項的更淡底、不粗體
         const st = sty({ color: gc.ink, fill: gc.sub, indent: 2 });
         aoa.push([T(g.title, band()), T(s.name, sty({ sz: 9, color: gc.ink, fill: gc.sub })), T('小計', st), N(s.sum, NUM_FMT, sty({ color: gc.ink, fill: gc.sub, h: 'right' })), T('', sty({ fill: gc.sub, h: 'right' })), T('', sty({ fill: gc.sub }))]);
       }
