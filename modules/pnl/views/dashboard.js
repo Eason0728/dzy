@@ -10,7 +10,7 @@ import { call, errText } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, bindMonthPickers, downloadEntriesCsv } from './common.js';
-import { loadXlsx } from '../lib/load-xlsx.js';
+import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import { buildPnlTableAoa, buildWorkbook, workbookBytes, xlsxFilename, PNL_TABLE_LAST } from './export-xlsx-lib.js';
 import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
 import {
@@ -72,6 +72,7 @@ export function mountDashboard(el, ctx) {
   const nowMonth = () => currentMonth();
   const accountsNow = () => (cur && cur.data.accounts) || (settings && settings.accounts) || [];   // 單位有自己的科目就用它的
   const nameOf = (sid) => nameMap[sid] || sid;
+  const brandOf = (sid) => { const s = storeList.find((x) => x.store_id === sid); return (s && s.brand) || ''; };   // Excel 標題列／表頭的品牌色
   const q = (s) => el.querySelector(s);
 
   function buildNames() {
@@ -127,15 +128,15 @@ export function mountDashboard(el, ctx) {
       const rows = buildPnlCsvRows(accounts, c.data.result || {});
       const got = await collectMonthSheets(ctx, {
         ids: c.store === 'ALL' ? storeList.map((x) => x.store_id) : [c.store], month: c.month, accounts: (settings && settings.accounts) || [], labelOf: nameOf,
-        first: c.store === 'ALL' ? null : { id: c.store, data: c.data }, isAlive: () => alive,
+        first: c.store === 'ALL' ? null : { id: c.store, data: c.data }, isAlive: () => alive, brandOf,
         onProgress: (i, n) => { btn.textContent = '讀取 ' + i + '／' + n + '…'; }
       });
       if (!got) return;
       if (!got.ok) { ctx.ui.toast('讀不到本月損益：' + got.error, 'error'); return; }
       let XLSX;
-      try { XLSX = await loadXlsx(); } catch (e) { ctx.ui.toast('載入 Excel 元件失敗，請重新整理再試', 'error'); return; }
+      try { XLSX = await loadXlsxStyle(); } catch (e) { ctx.ui.toast('載入 Excel 元件失敗，請重新整理再試', 'error'); return; }
       if (!alive) return;
-      downloadXlsxFile(xlsxFilename('損益', csvLabel(c.store), c.month), workbookBytes(XLSX, buildWorkbook(XLSX, got.sheets, buildPnlTableAoa(rows), PNL_TABLE_LAST)));
+      downloadXlsxFile(xlsxFilename('損益', csvLabel(c.store), c.month), workbookBytes(XLSX, buildWorkbook(XLSX, got.sheets, buildPnlTableAoa(rows, c.store === 'ALL' ? '' : brandOf(c.store)), PNL_TABLE_LAST)));
       if (got.failed.length) ctx.ui.toast(got.failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）', 'warn');
     } finally { if (alive) { btn.disabled = false; btn.textContent = '下載損益表 Excel'; } }
   }

@@ -176,6 +176,7 @@ export const PRELOAD = {
   "modules/pnl/index.js",
   "modules/pnl/lib/api.js",
   "modules/pnl/lib/import-logic.js",
+  "modules/pnl/lib/load-xlsx-style.js",
   "modules/pnl/lib/load-xlsx.js",
   "modules/pnl/state.js",
   "modules/pnl/views/common.js",

@@ -9,7 +9,7 @@
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml } from './common.js';
-import { loadXlsx } from '../lib/load-xlsx.js';
+import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import {
   formatRefreshFixedResult, formatConnectorIssues, describeDraftResult, describeRefreshConnectors, jobProgressText,
   describeSelfCheck, describeSeedPreview, describeConnectorPreview, buildEntriesCsvRows
@@ -209,18 +209,18 @@ const exportTab = {
       });
       // 本月損益分頁：一家一頁，資料與「本月損益」頁同一支 getMonth、同一支 buildSheet
       const got = await collectMonthSheets(S.ctx, {
-        ids: sid === 'ALL' ? S.data.stores.map((s) => s.store_id) : [sid], month: mon, accounts: S.data.accounts, labelOf: storeLabel, isAlive: () => S.alive,
+        ids: sid === 'ALL' ? S.data.stores.map((s) => s.store_id) : [sid], month: mon, accounts: S.data.accounts, labelOf: storeLabel, brandOf: (id) => (meta[id] && meta[id].brand) || '', isAlive: () => S.alive,
         onProgress: (i, n) => S.say('export', '讀取本月損益 ' + i + '／' + n + '…')
       });
       if (!got) return;
       if (!got.ok) { S.say('export', '讀不到本月損益：' + got.error, true); return S.toast('讀不到本月損益：' + got.error, 'danger'); }
       const monthSheets = got.sheets, failed = got.failed;
       let XLSX;
-      try { XLSX = await loadXlsx(); } catch (e) { S.say('export', '載入 Excel 元件失敗，請重新整理再試', true); return S.toast('載入 Excel 元件失敗', 'danger'); }
+      try { XLSX = await loadXlsxStyle(); } catch (e) { S.say('export', '載入 Excel 元件失敗，請重新整理再試', true); return S.toast('載入 Excel 元件失敗', 'danger'); }
       if (!S.alive) return;
       const label = sid === 'ALL' ? '全部' : storeLabel(sid);
       const filename = xlsxFilename('明細', label, mon);
-      downloadXlsxFile(filename, workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(rows))));
+      downloadXlsxFile(filename, workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(rows, sid === 'ALL' ? '' : (meta[sid] && meta[sid].brand) || ''))));
       const warn = failed.length ? '；' + failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）' : '';
       S.say('export', '已下載 ' + filename + '（本月損益 ' + monthSheets.length + ' 頁、明細 ' + entries.length + ' 筆）' + warn, failed.length > 0);
       S.toast('已下載 ' + filename, failed.length ? 'warn' : 'ok');

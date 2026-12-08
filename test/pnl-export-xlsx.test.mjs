@@ -2,7 +2,7 @@
  * 損益設定頁「匯出 Excel」（modules/pnl/views/export-xlsx-lib.js）：
  * 用 SheetJS（vendor/xlsx.full.min.js）真的寫出 xlsx、再讀回來驗：分頁名與順序、本月損益各類小計＝畫面（buildSheet）同月同店的數、
  * 金額是數值格式、明細分頁＝舊 CSV（buildEntriesCsvRows）逐列相同。全部假資料。
- * 要把範例檔存下來看：node test/pnl-export-xlsx.test.mjs --keep <資料夾>（預設不存）。
+ * 要把範例檔存下來看：node test/pnl-export-xlsx.test.mjs --keep <資料夾>（預設不存；styled-*.xlsx 是有版面、有顏色的版本，可用 Quick Look 看）。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { buildSheet } from '../modules/pnl/views/month-lib.js';
 import { buildEntriesCsvRows, numCell } from '../modules/pnl/views/settings-lib.js';
 import { buildPnlCsvRows } from '../modules/pnl/views/dashboard-lib.js';
-import { buildMonthAoa, buildDetailAoa, buildWorkbook, workbookBytes, sheetNameOf, xlsxFilename, statusLabel, buildPnlTableAoa, PNL_TABLE_LAST, unprefix } from '../modules/pnl/views/export-xlsx-lib.js';
+import { buildMonthAoa, buildDetailAoa, buildWorkbook, workbookBytes, sheetNameOf, xlsxFilename, statusLabel, buildPnlTableAoa, PNL_TABLE_LAST, unprefix, buildErrorAoa, COLORS, GROUP_COLORS, BRANDS, brandPalette } from '../modules/pnl/views/export-xlsx-lib.js';
 
 const XLSX = (() => { const m = { exports: {} }; new Function('module', 'exports', fs.readFileSync(new URL('../modules/pnl/vendor/xlsx.full.min.js', import.meta.url), 'utf8'))(m, m.exports); return m.exports; })();
 
@@ -112,11 +112,11 @@ t('本月損益：總計列＝畫面「收入、支出、營業稅、其他收�
 });
 t('本月損益：金額是數值格式（千分位），不是文字', () => {
   const ws = one.wb.Sheets['本月損益'];
-  const cells = Object.keys(ws).filter((k) => /^D\d+$/.test(k) && Number(k.slice(1)) > 4);
+  const cells = Object.keys(ws).filter((k) => /^D\d+$/.test(k) && Number(k.slice(1)) > 4 && ws[k].v !== '');   // 空白格（大項標題列、沒金額的細項）不算
   assert.ok(cells.length > 10);
   const nums = cells.filter((k) => ws[k].t === 'n');
-  assert.ok(nums.length >= cells.length - 2);
-  nums.forEach((k) => assert.equal(ws[k].z, '#,##0;-#,##0'));
+  assert.equal(nums.length, cells.length);
+  nums.forEach((k) => assert.ok(ws[k].z === '#,##0;[Red]-#,##0' || ws[k].z === '#,##0;-#,##0', k + ' ' + ws[k].z));   // 負數紅字；淨利列改用底色／字色表示正負，不疊紅字
 });
 t('明細：表頭與逐列內容＝舊 CSV（buildEntriesCsvRows）；金額、分攤月數、認列金額是數值，空白維持空白', () => {
   const r = aoaOf(one.wb, '明細');
@@ -209,12 +209,204 @@ t('庫存盤點帶入的列（#172，kind=inv）：分頁上的文字與畫面�
   assert.equal(aoaOf(one.wb, '本月損益').find((x) => x[0] === '總計' && x[2] === '淨利')[5], '已扣營業稅、加其他收入');
 });
 
+
+// ======================================================================= 版面與顏色（xlsx-js-style 才寫得進樣式；上面的測試用 SheetJS 社群版，資料一樣）
+const XS = (() => { const m = { exports: {} }; new Function('module', 'exports', fs.readFileSync(new URL('../modules/pnl/vendor/xlsx-js-style.min.js', import.meta.url), 'utf8'))(m, m.exports); return m.exports; })();
+const dataNeg = Object.assign({}, data, { status: '定稿', result: Object.assign({}, data.result, { net_profit: -12345 }) });
+const sheetNeg = buildSheet({ data: dataNeg, accounts: ACCS, month: M, thisMonth: M });
+const OWN = [A('A201', '營收', '新竹光復店', '手動', { group: '營業收入' }), A('A211', '可控', '中鼎系統', '手動', { group: '雜項支出', fee: 1 }),
+  A('A231', '包材', '制服－上個月', '手動', { group: '庫存', carry_from: 'A232', pair: 'A232' }), A('A232', '包材', '制服－這個月', '手動', { group: '庫存', sign: -1, pair: 'A231' })];
+const ownVals = { A201: 5000, A211: 401, A231: 1000, A232: -900 };
+const sheetOwn = buildSheet({ data: { status: '定稿', own_accounts: true, accounts: OWN, entries: [E('A201', 5000), E('A211', 400), E('A231', 1000, '上月結轉'), E('A232', 900)], suggest: {}, prefill: {}, prev: null, subs: [],
+  result: { accounts: ownVals, blocks: { 營收: 5000, 可控: 401, 包材: 100 }, net_profit: 4499, pending: [] } }, accounts: [], month: M, thisMonth: M });
+const AT = '2026-12-08 15:30';
+const msheet = (name, sh, store, status, vals) => ({ name, aoa: buildMonthAoa(sh, { storeName: store, month: M, status, values: vals, downloadedAt: AT }) });
+const styledBytes = (monthSheets, lastAoa, last) => workbookBytes(XS, buildWorkbook(XS, monthSheets, lastAoa || buildDetailAoa(csvRows), last));
+const msheetB = (name, sh, store, status, vals, brand) => ({ name, aoa: buildMonthAoa(sh, { storeName: store, month: M, status, values: vals, downloadedAt: AT, brand }) });
+const BRAND_FX = { mala: ['麻的小辛辣', '小辛辣'], mzt: ['墨竹亭', '墨竹亭'], dzy: ['鼎兆元', '總部'] };
+const FXB = {};
+Object.keys(BRAND_FX).forEach((k) => { FXB[k] = styledBytes([msheetB('本月損益', sheet, BRAND_FX[k][0], '草稿', data.result.accounts, BRAND_FX[k][1])], buildDetailAoa(csvRows, BRAND_FX[k][1])); });
+const FX = {
+  single: styledBytes([msheet('本月損益', sheet, '光復店', '草稿', data.result.accounts)]),
+  all: styledBytes([msheetB('本月損益-光復店', sheet, '光復店', '草稿', data.result.accounts, '鼎兆元'), msheetB('本月損益-南昌店', sheetNeg, '南昌店', '定稿', dataNeg.result.accounts, '墨竹亭'),
+    msheetB('本月損益-小辛辣總部', sheetOwn, '小辛辣總部', '定稿', ownVals, '小辛辣'), { name: '本月損益-逾時店', aoa: buildErrorAoa('逾時店', M, '逾時', '小辛辣') }]),
+  pnl: styledBytes([msheet('本月損益', sheet, '光復店', '草稿', data.result.accounts)], buildPnlTableAoa(buildPnlCsvRows(ACCS, data.result)), PNL_TABLE_LAST)
+};
+
+// 讀回樣式：直接解 xlsx 裡的 styles.xml 與 sheet xml（不靠函式庫的讀取）
+const zipText = (bytes) => { const z = XS.CFB.read(bytes, { type: 'array' }); const o = {}; z.FullPaths.forEach((p, i) => { if (/\.(xml|rels)$/.test(p)) o[p.replace(/^Root Entry\//, '')] = new TextDecoder('utf-8').decode(z.FileIndex[i].content); }); return o; };
+const blocks = (xml, tag, item) => { const m = xml.match(new RegExp('<' + tag + '[ >][\\s\\S]*?</' + tag + '>')); return m ? (m[0].match(new RegExp('<' + item + '(?: [^>]*?)?(?:/>|>[\\s\\S]*?</' + item + '>)', 'g')) || []) : []; };
+function styleReader(bytes, sheetNo) {
+  const f = zipText(bytes), st = f['xl/styles.xml'], sh = f['xl/worksheets/sheet' + sheetNo + '.xml'];
+  const fonts = blocks(st, 'fonts', 'font'), fills = blocks(st, 'fills', 'fill'), borders = blocks(st, 'borders', 'border'), xfs = blocks(st, 'cellXfs', 'xf');
+  const numFmts = {}; (st.match(/<numFmt [^>]*\/>/g) || []).forEach((x) => { numFmts[x.match(/numFmtId="(\d+)"/)[1]] = x.match(/formatCode="([^"]*)"/)[1].replace(/&amp;/g, '&'); });
+  const attr = (x, a) => { const m = x.match(new RegExp(' ' + a + '="([^"]*)"')); return m ? m[1] : null; };
+  const style = (ref) => {
+    const m = sh.match(new RegExp('<c r="' + ref + '"[^>]*>')); if (!m) return null;
+    const xf = xfs[Number(attr(m[0], 's') || 0)], font = fonts[Number(attr(xf, 'fontId'))], fill = fills[Number(attr(xf, 'fillId'))], border = borders[Number(attr(xf, 'borderId'))];
+    const fg = fill.match(/<fgColor rgb="FF([0-9A-F]{6})"/);
+    return { bold: /<b\/>|<b /.test(font), sz: Number(font.match(/<sz val="([^"]+)"/)[1]), color: (font.match(/<color rgb="FF([0-9A-F]{6})"/) || [])[1] || null, fill: fg ? fg[1] : null,
+      numFmt: numFmts[attr(xf, 'numFmtId')] || ({ 9: '0%' })[attr(xf, 'numFmtId')] || attr(xf, 'numFmtId'), align: (xf.match(/horizontal="(\w+)"/) || [])[1] || null, wrap: /wrapText="(1|true)"/.test(xf), indent: Number((xf.match(/indent="(\d+)"/) || [])[1] || 0),
+      top: (border.match(/<top style="(\w+)"/) || [])[1] || null, bottom: (border.match(/<bottom style="(\w+)"/) || [])[1] || null, left: (border.match(/<left style="(\w+)"/) || [])[1] || null };
+  };
+  return { style, files: f, sheetXml: sh };
+}
+const lum = (hex) => { const c = [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const sbook = XS.read(FX.single, { type: 'array', cellNF: true });
+const R = styleReader(FX.single, 1);
+const rowNo = (name, pred) => aoaOf(sbook, name).findIndex(pred) + 1;   // Excel 列號（1 起算）
+
+t('版面：資料不變——有樣式的檔案讀回的資料，與沒樣式版（SheetJS 社群版寫的）逐格相同（只多了狀態列右邊的下載時間）', () => {
+  const a = aoaOf(sbook, '本月損益'), b = aoaOf(one.wb, '本月損益');
+  assert.equal(a.length, b.length);
+  a.forEach((r, i) => assert.deepEqual(r.slice(0, 5), b[i].slice(0, 5), '第 ' + (i + 1) + ' 列'));
+  assert.equal(a[1][5], '下載時間 ' + AT);
+  assert.deepEqual(aoaOf(sbook, '明細'), aoaOf(one.wb, '明細'));
+  assert.equal(sbook.Sheets['本月損益'].D6.t, 'n');
+});
+t('版面：標題列合併 A1:F1、粗體 16pt、鼎兆元深藍底白字（沒指定品牌）；狀態列小字灰色，下載時間在右邊', () => {
+  assert.ok(sbook.Sheets['本月損益']['!merges'].some((m) => m.s.r === 0 && m.s.c === 0 && m.e.r === 0 && m.e.c === 5));
+  const s = R.style('A1');
+  assert.deepEqual([s.bold, s.sz, s.fill, s.color], [true, 16, '1E4470', 'FFFFFF']);
+  assert.equal(R.style('F1').fill, '1E4470');   // 合併範圍內的格子也上底色
+  const st = R.style('B2'), dl = R.style('F2');
+  assert.ok(st.sz <= 9 && st.color === '5B6672' && dl.sz <= 9 && dl.align === 'right');
+});
+t('版面：表頭列（大項｜分組｜項目｜金額｜占收入｜說明）品牌色底粗體置中（沒指定品牌＝鼎兆元深藍、白字）；明細分頁表頭也是', () => {
+  const h = rowNo('本月損益', (r) => r[0] === '大項');
+  assert.equal(h, 4);
+  'ABCDEF'.split('').forEach((c) => { const s = R.style(c + h); assert.deepEqual([s.bold, s.fill, s.color, s.align], [true, '1E4470', 'FFFFFF', 'center']); });
+  const D = styleReader(FX.single, 2);
+  for (let i = 0; i < 14; i++) { const s = D.style(String.fromCharCode(65 + i) + '1'); assert.deepEqual([s.bold, s.fill, s.color], [true, '1E4470', 'FFFFFF']); }
+  assert.equal(D.style('A2').fill, null);   // 明細的內容列不加底色（只動表頭）
+});
+t('版面：標題列與表頭依門市品牌換色——小辛辣辣椒紅（白字）、墨竹亭薄荷綠（深藍字）、鼎兆元／總部／無品牌／未知品牌深藍（白字）；明細分頁表頭跟著該店', () => {
+  assert.deepEqual([brandPalette('麻的小辛辣').main, brandPalette('小辛辣').main, brandPalette('墨竹亭').main, brandPalette('鼎兆元').main, brandPalette('總部').main, brandPalette('').main, brandPalette(undefined).main, brandPalette('新品牌').main],
+    ['E43D26', 'E43D26', '86C4BE', '1E4470', '1E4470', '1E4470', '1E4470', '1E4470']);
+  const want = { mala: ['E43D26', 'FFFFFF', 'F09C84'], mzt: ['86C4BE', '1F3A6E', 'CDE7E4'], dzy: ['1E4470', 'FFFFFF', '9DB5D1'] };
+  Object.keys(FXB).forEach((k) => {
+    const r = styleReader(FXB[k], 1), d = styleReader(FXB[k], 2);
+    ['A1', 'F1', 'A4', 'C4', 'F4'].forEach((c) => { const s = r.style(c); assert.equal(s.fill, want[k][0], k + ' ' + c); });
+    assert.equal(r.style('A1').color, want[k][1], k + ' 標題字'); assert.equal(r.style('D4').color, want[k][1], k + ' 表頭字');
+    assert.equal(r.style('A1').bottom, 'medium');
+    assert.ok(r.files['xl/styles.xml'].includes('rgb="FF' + want[k][2] + '"'), k + ' 標題下細線色');
+    assert.deepEqual([d.style('A1').fill, d.style('N1').fill, d.style('A1').color], [want[k][0], want[k][0], want[k][1]], k + ' 明細表頭');
+    assert.equal(r.style('A5').fill, GROUP_COLORS.營業收入.head);   // 大項色不隨品牌變
+  });
+  // 全部門市：每店分頁各用自己的品牌色（鼎兆元、墨竹亭、小辛辣、錯誤分頁沿用該店品牌）；明細表頭用鼎兆元深藍
+  const exp = ['1E4470', '86C4BE', 'E43D26', 'E43D26'];
+  exp.forEach((c, i) => assert.equal(styleReader(FX.all, i + 1).style('A1').fill, c, '全部門市第 ' + (i + 1) + ' 頁'));
+  assert.equal(styleReader(FX.all, 5).style('A1').fill, '1E4470');
+});
+t('版面：每個大項一個專屬色——標題列淺底粗體、小計列更淡底粗體＋上框線＋同色字；細項縮排、無底色', () => {
+  const r = aoaOf(sbook, '本月損益');
+  const seen = [];
+  sheet.groups.forEach((g) => {
+    const gc = GROUP_COLORS[g.title];
+    const head = r.findIndex((x, i) => i > 3 && x[0] === g.title && x[2] === '') + 1;
+    const sub = r.findLastIndex((x) => x[0] === g.title && x[2] === '小計') + 1;
+    const hs = R.style('A' + head), ss = R.style('C' + sub), sd = R.style('D' + sub);
+    assert.deepEqual([hs.fill, hs.color, hs.bold], [gc.head, gc.ink, true], g.title + ' 標題列');
+    assert.ok(sbook.Sheets['本月損益']['!merges'].some((m) => m.s.r === head - 1 && m.e.c === 5), g.title + ' 標題列合併');
+    assert.deepEqual([ss.fill, ss.color, ss.bold, ss.top], [gc.sub, gc.ink, true, 'thin'], g.title + ' 小計列');
+    assert.equal(sd.numFmt, '#,##0;[Red]-#,##0');
+    assert.equal(sd.align, 'right');
+    assert.ok(head < sub);
+    seen.push(gc.head);
+    if (sub - head > 1) { const item = R.style('C' + (head + 1)); assert.ok(item.indent >= 1 && item.fill === null, g.title + ' 細項'); }
+  });
+  assert.equal(new Set(seen).size, seen.length, '每個大項的色不同');
+  assert.equal(R.style('F' + rowNo('本月損益', (x) => x[2] === '雜費')).wrap, true);   // 說明欄自動換行
+});
+t('版面：大項的色票淺底上的字對比 ≥ 4.5（WCAG AA）；表頭白字壓深藍、淨利列的字壓底色也一樣', () => {
+  Object.keys(GROUP_COLORS).forEach((k) => { const c = GROUP_COLORS[k]; assert.ok(contrast(c.ink, c.head) >= 4.5, k + ' 標題 ' + contrast(c.ink, c.head).toFixed(2)); assert.ok(contrast(c.ink, c.sub) >= 4.5, k + ' 小計'); assert.ok(contrast('5B6672', 'FFFFFF') >= 4.5); });
+  assert.equal(Object.keys(GROUP_COLORS).length, 8);
+  Object.keys(BRANDS).forEach((k) => { const b = BRANDS[k]; assert.ok(contrast(b.ink, b.main) >= 3, k + ' 大字（標題 16pt、本月損益表頭 14pt 粗體）'); });
+  assert.ok(contrast(BRANDS.mzt.ink, BRANDS.mzt.main) >= 4.5 && contrast(BRANDS.dzy.ink, BRANDS.dzy.main) >= 4.5);   // 這兩色連一般字體也過 AA（辣椒紅上白字 4.2:1，只過大字標準）
+  assert.equal(R.style('D4').sz, 14);
+  assert.ok(contrast(BRANDS.mzt.ink, BRANDS.mzt.main) >= 4.5 && contrast('FFFFFF', BRANDS.mzt.main) < 4.5, '薄荷綠上要用深藍字');
+  assert.ok(contrast(BRANDS.dzy.ink, BRANDS.dzy.main) >= 4.5);
+  assert.ok(contrast(COLORS.white, COLORS.upSolid) >= 4.5 && contrast(COLORS.white, COLORS.downSolid) >= 4.5);
+  assert.ok(contrast(COLORS.up, COLORS.upBg) >= 4.5 && contrast(COLORS.down, COLORS.downBg) >= 4.5);
+  assert.ok(contrast('0F2A44', COLORS.brandLight) >= 4.5 && contrast(COLORS.muted, COLORS.white) >= 4.5 && contrast(COLORS.muted, 'E8F1FC') >= 4.5);
+});
+t('版面：總計區——淨利是主數字時粗體加大、雙線上框、正數綠底；金額數字格式、占收入 0%、右對齊', () => {
+  const n = rowNo('本月損益', (x) => x[0] === '總計' && x[2] === '淨利');
+  ['A', 'C', 'D', 'F'].forEach((c) => { const s = R.style(c + n); assert.equal(s.fill, COLORS.upSolid); assert.equal(s.top, 'double'); });
+  const d = R.style('D' + n);
+  assert.deepEqual([d.bold, d.sz, d.color, d.align, d.numFmt], [true, 14, 'FFFFFF', 'right', '#,##0;-#,##0']);
+  const inc = rowNo('本月損益', (x) => x[0] === '總計' && x[2] === '收入'), exp = rowNo('本月損益', (x) => x[0] === '總計' && x[2] === '支出');
+  assert.equal(R.style('D' + inc).fill, COLORS.brandLight);
+  assert.equal(R.style('D' + exp).numFmt, '#,##0;[Red]-#,##0');
+  assert.deepEqual([R.style('E' + exp).numFmt, R.style('E' + exp).align], ['0%', 'right']);
+  const g = aoaOf(sbook, '本月損益').findLastIndex((x) => x[2] === '小計' && x[0] === '食材') + 1;
+  assert.deepEqual([R.style('E' + g).numFmt, R.style('E' + g).align], ['0%', 'right']);
+});
+t('版面：有庫存資料的單位——耗用淨利最醒目（14pt、深色實心），淨利降成 12pt 淺色底；負數換紅色系', () => {
+  const O = styleReader(FX.all, 3), ob = XS.read(FX.all, { type: 'array' });
+  const rn = (name, pred) => aoaOf(ob, name).findIndex(pred) + 1;
+  const real = rn('本月損益-小辛辣總部', (x) => x[2] === '實際耗用淨利'), net = rn('本月損益-小辛辣總部', (x) => x[0] === '總計' && x[2] === '淨利');
+  const a = O.style('D' + real), b = O.style('D' + net);
+  assert.deepEqual([a.sz, a.bold, a.fill, a.color], [14, true, COLORS.upSolid, 'FFFFFF']);
+  assert.deepEqual([b.sz, b.bold, b.fill, b.color], [12, true, COLORS.upBg, COLORS.up]);
+  assert.ok(O.style('C' + real).top === 'double' && O.style('C' + net).top === 'double');
+  const N2 = styleReader(FX.all, 2), nn = rn('本月損益-南昌店', (x) => x[0] === '總計' && x[2] === '淨利');
+  assert.deepEqual([N2.style('D' + nn).fill, N2.style('D' + nn).color, N2.style('D' + nn).sz], [COLORS.downSolid, 'FFFFFF', 14]);
+  assert.equal(aoaOf(ob, '本月損益-南昌店')[nn - 1][3], -12345);
+});
+t('版面：欄寬（項目 28、金額 14、占收入 9、說明 36）、列高、細框線、錯誤分頁', () => {
+  const x = R.sheetXml;
+  const widths = [...x.matchAll(/<col min="(\d)" max="\d" width="([\d.]+)"/g)].map((m) => Math.round(Number(m[2])));
+  assert.deepEqual(widths.slice(2), [29, 15, 10, 37]);   // 檔案裡的寬度＝字元數 ＋ 邊距（SheetJS 寫法）：28、14、9、36 個字
+  const row = rowNo('本月損益', (r) => r[2] === '雜費');
+  ['A', 'C', 'D', 'F'].forEach((c) => { const s = R.style(c + row); assert.ok(s.top === 'thin' && s.bottom === 'thin' && s.left === 'thin', c); });
+  const ob = XS.read(FX.all, { type: 'array' });
+  assert.deepEqual(ob.SheetNames, ['本月損益-光復店', '本月損益-南昌店', '本月損益-小辛辣總部', '本月損益-逾時店', '明細']);
+  assert.equal(aoaOf(ob, '本月損益-逾時店')[1][0], '讀取失敗：逾時');
+  assert.equal(aoaOf(ob, '本月損益-逾時店')[0][0], '逾時店　2026-11　本月損益');
+});
+t('版面：凍結窗格（本月損益凍到表頭以下、明細／損益表凍首列）、A4 直向寬度一頁、重複列印表頭、頁尾頁碼', () => {
+  const x = R.sheetXml;
+  assert.ok(/<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"\/>/.test(x), 'freeze');
+  assert.ok(/<sheetPr><pageSetUpPr fitToPage="1"\/><\/sheetPr><dimension/.test(x), 'fitToPage');
+  assert.ok(/<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"\/>/.test(x), 'A4 portrait');
+  assert.ok(/<pageMargins left="0\.5" right="0\.5" top="0\.7" bottom="0\.7"/.test(x));
+  assert.ok(/<oddFooter>/.test(x));
+  assert.ok(x.indexOf('<mergeCells') < x.indexOf('<pageMargins') && x.indexOf('<pageMargins') < x.indexOf('<pageSetup') && x.indexOf('<pageSetup') < x.indexOf('<ignoredErrors'), '元素順序');
+  assert.ok(/<definedName name="_xlnm\.Print_Titles" localSheetId="0">(?:'|&apos;)本月損益(?:'|&apos;)!\$4:\$4<\/definedName>/.test(R.files['xl/workbook.xml']), 'print titles');
+  const D = styleReader(FX.single, 2).sheetXml;
+  assert.ok(/<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"\/>/.test(D));
+  assert.ok(!/<pageSetup/.test(D));
+  const P = styleReader(FX.pnl, 2).sheetXml, ps = XS.read(FX.pnl, { type: 'array' });
+  assert.ok(/<pane ySplit="1"/.test(P)); assert.deepEqual(ps.SheetNames, ['本月損益', '損益表']);
+  // 全部門市：每個本月損益分頁都有自己的重複表頭設定
+  const all = styleReader(FX.all, 1).files['xl/workbook.xml'];
+  [0, 1, 2].forEach((i) => assert.ok(all.includes('localSheetId="' + i + '"'), 'localSheetId ' + i));
+  assert.ok(!all.includes('localSheetId="3"'));
+});
+t('版面：防注入字串在有樣式的檔裡仍是字串（t=s、不是公式）、數值仍是數值', () => {
+  const rows = [buildEntriesCsvRows([], {})[0]].concat(['=SUM(A1)', '+1', '-5 補差額', '@cmd'].map((x) => buildEntriesCsvRows([{ store_id: 'S01', month: M, acc_id: 'A050', amount: 1, split_months: 1, source: '手動', note: x, created_by: '', created_at: '', void: false }], { storeName: (id) => id })[1]));
+  const b = XS.read(workbookBytes(XS, buildWorkbook(XS, [msheet('本月損益', sheet, '光復店', '草稿', data.result.accounts)], buildDetailAoa(rows))), { type: 'array' });
+  ['=SUM(A1)', '+1', '-5 補差額', '@cmd'].forEach((x, i) => { const c = b.Sheets['明細'][XLSX.utils.encode_cell({ r: i + 1, c: 8 })]; assert.equal(c.t, 's'); assert.equal(c.v, x); assert.equal(c.f, undefined); });
+  assert.equal(b.Sheets['明細'].E2.t, 'n');
+});
+t('版面：沒有 xlsx-js-style 的環境（SheetJS 社群版）照樣寫得出來，只是沒有樣式；樣式函式庫載入檔不改 window.XLSX', () => {
+  assert.ok(!/xlsx-js-style/.test(fs.readFileSync(new URL('../modules/pnl/lib/load-xlsx.js', import.meta.url), 'utf8')));
+  assert.ok(/window\.XLSX = prev/.test(fs.readFileSync(new URL('../modules/pnl/lib/load-xlsx-style.js', import.meta.url), 'utf8')));
+  assert.ok(!/https?:\/\//.test(fs.readFileSync(new URL('../modules/pnl/lib/load-xlsx-style.js', import.meta.url), 'utf8')), '不連外部網址');
+  const wb = XLSX.read(workbookBytes(XLSX, buildWorkbook(XLSX, [msheet('本月損益', sheet, '光復店', '草稿', data.result.accounts)], buildDetailAoa(csvRows))), { type: 'array' });
+  assert.deepEqual(wb.SheetNames, ['本月損益', '明細']);
+});
+
 const keep = process.argv.indexOf('--keep');
 if (keep > 0) {
   const dir = path.resolve(process.argv[keep + 1]);
   fs.mkdirSync(dir, { recursive: true });
   const f = path.join(dir, xlsxFilename('明細', '光復店', M));
-  fs.writeFileSync(f, one.bytes);
+  fs.writeFileSync(f, one.bytes);   // 沒有樣式的版本（SheetJS 社群版寫的）
   console.log('範例檔已存：' + f);
+  Object.keys(FXB).forEach((k) => { const g = path.join(dir, 'styled-brand-' + k + '.xlsx'); fs.writeFileSync(g, FXB[k]); console.log('品牌色範例檔已存：' + g); });
+  Object.keys(FX).forEach((k) => { const g = path.join(dir, 'styled-' + k + '.xlsx'); fs.writeFileSync(g, FX[k]); console.log('有版面的範例檔已存：' + g); });
 }
 console.log('\n' + n + ' passed');

@@ -417,6 +417,11 @@ def main():
             check(len(det) - 1 == len(exp) and len(exp) > 0, '明細筆數＝後端 exportEntries（%d 筆）' % len(exp))
             m1 = list(wb['本月損益'].iter_rows(values_only=True))
             check('本月損益' in str(m1[0][0]) and any(r[2] == '小計' for r in m1), '本月損益分頁有標題與各大項小計')
+            ws1 = wb['本月損益']
+            check(ws1.freeze_panes == 'A5' and ws1.page_setup.orientation == 'portrait' and ws1.page_setup.fitToWidth == 1, '本月損益：凍結表頭、A4 直向寬度一頁（%s）' % ws1.freeze_panes)
+            check(ws1['A1'].fill.fgColor.rgb not in (None, '00000000') and ws1['A1'].font.sz == 16 and ws1['A1'].font.b, '本月損益：標題列有底色、16pt 粗體（%s）' % ws1['A1'].fill.fgColor.rgb)
+            check(wb['明細']['A1'].fill.fgColor.rgb == ws1['A1'].fill.fgColor.rgb and wb['明細'].freeze_panes == 'A2', '明細：表頭同品牌色、凍結首列')
+            check(pg.evaluate("() => !(window.XLSX && window.XLSX.style_version)"), '載入樣式函式庫後 window.XLSX 沒被蓋掉')
             pg.select_option('[data-role="pnl-export-store"]', 'ALL')
             with pg.expect_download() as dl2:
                 pg.click('[data-act="export-xlsx"]')
