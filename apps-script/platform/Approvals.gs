@@ -1447,13 +1447,20 @@ function apvPnlItemOf_(f, revAmount) {
 }
 
 /**
- * 找出該推的請款單（純讀取，不寫）：type=expense、status=done、單位在對照表內、apv_pnl 沒有 done／failed 列、next_at ≤ nowMs。
- * 回 [{form_id, store_id, spend_month, acc_id, amount, desc}]（最舊的先，最多 limit 筆）。沒建 apv_pnl 分頁（還沒跑 setupApprovals）→ []。
+ * 找出該推的請款單：type=expense、status=done、單位在對照表內、apv_pnl 沒有 done／failed 列、next_at ≤ nowMs。
+ * 回 [{form_id, store_id, spend_month, acc_id, amount, desc}]（最舊的先，最多 limit 筆）。沒建 apv_pnl 分頁（還沒跑 setupApprovals）→ []；鎖忙 → []（下一輪再來）。
+ * 表單（單位請款、個人代墊）照舊不寫任何東西；例行款／手動款把這次送出的內容記在 apv_remit_extra.pnl_json.claim（不改 rev），
+ * mark 回「確定沒寫進去」的碼或 done 才解開；解開前取消已匯款會被擋（2026-12-08 Codex BLOCKER 1）。
  */
 function apvPnlClaim_(nowMs, limit) {
+  if (!apvReady_()) return [];
+  // 例行款、手動款要在同一把鎖裡「讀內容＋記下送出的內容」（apvExtraUnmark_ 在推送結果未明時擋取消已匯款；2026-12-08 Codex BLOCKER 1）
+  var r = apvWithLock_(function () { return { ok: true, list: apvPnlClaimIn_(nowMs, limit) }; });
+  return r.ok ? r.list : [];
+}
+function apvPnlClaimIn_(nowMs, limit) {
   var now = Number(nowMs) || apvNow_();
   var max = Math.min(Math.max(parseInt(limit, 10) || 20, 1), APV_PNL_CLAIM_MAX);
-  if (!apvReady_()) return [];
   var pr = apvPnlRows_();
   if (pr === null) return [];
   var pnl = {};
@@ -1474,21 +1481,37 @@ function apvPnlClaim_(nowMs, limit) {
     list.push({ at: Number(f.updated_at) || 0, item: item });
   });
   // 例行款、手動款（第 12 節）：已匯款那筆，同一張 apv_pnl、同一套欄位；付款日在未來月份的先不推（損益不收未來月份），到那個月才推
+  // 12 個月上限以「標記已匯款那一刻」算（apvExtraMark_ 同一條線擋）：標得起來的就推得出去，不會因為隔天跨月變 BAD_MONTH
   var curMonth = apvMonth_(now);
   apvReadExtra_().forEach(function (x) {
     var item = apvPnlExtraItemOf_(x.o);
     if (!item) return;
     var p = pnl[item.form_id];
     if (p && (apvStr_(p.state) === 'done' || apvStr_(p.state) === 'failed')) return;
-    if (item.spend_month < cutoff) { badMonth.push(item.form_id); return; }
+    if (item.spend_month < apvPnlCutoffMonth_(x.o.paid_at || now)) { badMonth.push(item.form_id); return; }
     if (item.spend_month > curMonth) return;
     if (p && (Number(p.next_at) || 0) > now) return;
-    list.push({ at: x.o.paid_at || 0, item: item });
+    list.push({ at: x.o.paid_at || 0, item: item, x: x });
   });
-  badMonth.forEach(function (id) { apvPnlMark_(id, { code: 'BAD_MONTH' }, now); });
+  badMonth.forEach(function (id) { apvPnlMarkIn_(id, { code: 'BAD_MONTH' }, now); });
   list.sort(function (a, b) { return a.at - b.at; });
-  return list.slice(0, max).map(function (x) { return x.item; });
+  var out = list.slice(0, max);
+  // 例行款、手動款：記下這次送出的內容（不改 rev）；mark 前內容不能變（取消已匯款會被擋），mark 時再核對一次
+  out.forEach(function (e) {
+    if (!e.x) return;
+    var it = e.item;
+    apvPutRow_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS, e.x.row, Object.assign({}, e.x.o, { pnl_json: JSON.stringify({ claim: { at: now, store_id: it.store_id, month: it.spend_month, acc_id: it.acc_id, amount: it.amount } }) }));
+  });
+  return out.map(function (e) { return e.item; });
 }
+
+/** 例行款／手動款這筆「已送出、結果還沒確定」時的送出內容（apvPnlClaim_ 記的）；沒有回 null */
+function apvExtraClaimOf_(o) {
+  var j = apvParseJson_(o && o.pnl_json, null);
+  return j && j.claim && typeof j.claim === 'object' ? j.claim : null;
+}
+/** 損益回這些碼＝確定沒寫進去（在損益寫入前就擋下），送出內容的鎖可以解開；其他（逾時、網路、INTERNAL…）結果未明，照樣鎖住 */
+var APV_PNL_NOT_WRITTEN = { STORE_INACTIVE: 1, MONTH_FINALIZED: 1, BAD_INPUT: 1, BAD_MONTH: 1, AUTH: 1, BUSY: 1, LOCKED: 1 };
 
 /**
  * 記錄一次推送結果（寫 apv_pnl，一單一列）。result：
@@ -1499,9 +1522,13 @@ function apvPnlClaim_(nowMs, limit) {
  * 已是 done／failed 的單不再改（回目前狀態）。第三參數 nowMs 只給測試。回 {ok:true, state, tries, last_code} 或 {ok:false, error}。
  */
 function apvPnlMark_(formId, result, nowMs) {
+  return apvWithLock_(function () { return apvPnlMarkIn_(formId, result, nowMs); });
+}
+/** apvPnlMark_ 本體（呼叫端要已拿到鎖：apvPnlMark_、apvPnlClaimIn_） */
+function apvPnlMarkIn_(formId, result, nowMs) {
   var id = apvStr_(formId);
   var res = result && typeof result === 'object' ? result : {};
-  return apvWithLock_(function () {
+  return (function () {
     if (!apvReady_() || !stfSheet_(APV_SHEET_PNL)) return { ok: false, error: 'not_inited' };
     var fr = apvFindForm_(id);
     var item = null, xr = null;
@@ -1521,7 +1548,15 @@ function apvPnlMark_(formId, result, nowMs) {
     o.store_id = item.store_id; o.acc_id = item.acc_id; o.amount = item.amount;
     if (!apvStr_(o.month)) o.month = item.spend_month;
     var tries = Number(o.tries) || 0;
-    if (res.ok === true && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(res.month || ''))) {
+    var sent = xr ? apvExtraClaimOf_(xr.o) : null;     // 例行款／手動款：claim 時送出的內容
+    var changed = !!sent && (sent.store_id !== item.store_id || sent.month !== item.spend_month || sent.acc_id !== item.acc_id || Number(sent.amount) !== item.amount);
+    if (res.ok === true && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(res.month || '')) && changed) {
+      // 送出後內容被改過（正常畫面擋得住，只有直接改分頁或舊資料會到這）：損益收到的是送出那版，不標 done、不重送（損益以單號去重，重送只會回舊列）→ failed 進問題清單，請人到損益手動改
+      o.state = 'failed'; o.month = String(res.month); o.row_id = apvStr_(res.row_id).slice(0, 60); o.last_code = 'CHANGED'; o.next_at = 0;
+      o.store_id = sent.store_id; o.acc_id = sent.acc_id; o.amount = Number(sent.amount);
+      tries += 1;
+      apvPutRow_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS, xr.row, Object.assign({}, xr.o, { pnl_json: JSON.stringify({ kind: 'changed', month: String(res.month), sent_amount: Number(sent.amount) }) }));
+    } else if (res.ok === true && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(res.month || ''))) {
       o.state = 'done'; o.month = String(res.month); o.row_id = apvStr_(res.row_id).slice(0, 60); o.last_code = ''; o.next_at = 0;
       if (xr) apvPutRow_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS, xr.row, Object.assign({}, xr.o, { pnl_json: JSON.stringify(apvPnlResultInfo_(res)) }));
     } else {
@@ -1539,13 +1574,15 @@ function apvPnlMark_(formId, result, nowMs) {
         tries += 1; o.tries = tries; o.state = 'pending';
         o.next_at = now + Math.min(APV_PNL_BACKOFF_FIRST_MS * Math.pow(2, tries - 1), APV_PNL_BACKOFF_MAX_MS);
       }
+      // 確定沒寫進損益 → 解開送出內容的鎖（會計可以取消已匯款、改金額）；結果未明的照樣鎖住
+      if (sent && APV_PNL_NOT_WRITTEN[code] === 1) apvPutRow_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS, xr.row, Object.assign({}, xr.o, { pnl_json: '' }));
     }
     o.tries = tries;
     o.updated_at = now;
     if (cur) apvPutRow_(APV_SHEET_PNL, APV_PNL_HEADERS, cur.row, o);
     else apvAppendObj_(APV_SHEET_PNL, APV_PNL_HEADERS, o);
     return { ok: true, state: o.state, tries: tries, last_code: apvStr_(o.last_code) };
-  });
+  })();
 }
 
 /** 損益回的 skipped／human_amount／replaced → 清單要顯示的摘要（來源換成看得懂的名稱；不存列號） */
@@ -2040,7 +2077,7 @@ var APV_EXTRA_HEADERS = ['id', 'kind', 'recur_id', 'month', 'unit', 'vendor_id',
 var APV_EXTRA_LOG_HEADERS = ['at', 'actor', 'target', 'action', 'before_json', 'after_json', 'note'];
 var APV_EXTRA_KIND_NAME = { recur: '例行款', manual: '手動匯款' };
 var APV_RECUR_MAX = 500;
-var APV_RECUR_BACKFILL = 24;                          // 最多往回補 24 個月（防呆：from_month 壞掉也不會一次生幾百筆）
+var APV_RECUR_BACKFILL = APV_PNL_MONTH_BACK + 1;      // 最多往回補 13 個月＝推損益收的最舊月（apvPnlCutoffMonth_）到當月；from_month 壞掉也不會一次生幾十筆（2026-12-08 Codex：原 24 個月，超過 12 個月的標得起來卻推不出去）
 var APV_RECUR_DESC_MAX = 40;                          // 每月那筆會加上「12 月」前綴；損益備註上限 60
 var APV_EXTRA_DESC_MAX = 60;
 var APV_EXTRA_AMOUNT_MAX = 1000000000;
@@ -2280,6 +2317,10 @@ function apvExtraPnlText_(c, o, p) {
     var rp = info.kind === 'replaced' && Array.isArray(info.replaced) ? info.replaced : [];
     return { state: 'done', text: '已入損益：' + apvUnitName_(c, o.unit) + ' ' + mm + name + ' ' + apvMoneyText_(item.amount) +
       (rp.length ? '（取代' + rp.map(function (r) { return apvStr_(r.name) + ' ' + apvMoneyText_(r.amount); }).join('、') + '）' : '') };
+  }
+  if (st === 'failed' && apvStr_(p && p.last_code) === 'CHANGED') {
+    var ch = apvParseJson_(o.pnl_json, null) || {};
+    return { state: 'failed', text: '損益記的是送出當時的 ' + apvMoneyText_(ch.sent_amount) + '，跟這筆現在的金額不同：請到損益手動改，已通知系統管理者' };
   }
   if (st === 'failed') return { state: 'failed', text: '沒有入損益：資料送不進損益，已通知系統管理者' };
   if (apvStr_(p && p.last_code) === 'MONTH_FINALIZED') return { state: 'finalized', text: '沒有入損益：' + mm + '損益已定稿，請會計決定要不要記到本月' };
@@ -2567,6 +2608,12 @@ function apvExtraMark_(token, payload) {
   var pd = apvStr_(payload.paid_date);
   if (!apvDateOk_(pd)) return apvFail_('bad_request', '請填匯款日');
   if (apvCmp_(pd, apvTodayYmd_(c.now)) > 0) return apvFail_('bad_request', '匯款日不能是未來的日子');
+  // 推損益只收 12 個月內（apvPnlCutoffMonth_）：太舊的標了也推不出去 → 不讓標（2026-12-08 Codex BLOCKER 2；單位請款規則不變）
+  var would = apvPnlExtraItemOf_(Object.assign({}, x.o, { state: 'paid', paid_date: pd }));
+  if (would && would.spend_month < apvPnlCutoffMonth_(c.now)) {
+    return apvFail_('bad_request', '這筆是 ' + would.spend_month.slice(0, 4) + ' 年 ' + Number(would.spend_month.slice(5, 7)) + ' 月的，超過 12 個月，損益不收，不能標記已匯款。' +
+      (x.o.kind === 'recur' ? '請按「本月跳過」' : '請刪除這筆') + '；要入帳請直接到損益手動記一筆');
+  }
   var note = apvStr_(payload.note);
   if (note.length > APV_NOTE_MAX) return apvFail_('bad_request', '備註最多 200 字');
   var v = apvVendorById_(apvReadVendors_())[x.o.vendor_id];
@@ -2581,6 +2628,8 @@ function apvExtraUnmark_(token, payload) {
   if (!op.ok) return op;
   var c = op.c, x = op.x;
   if (x.o.state !== 'paid') return apvFail_('conflict', '這筆還沒標記匯款');
+  // 已送出、損益結果還沒確定（apvPnlClaim_ 記的送出內容還在）：這時改了，損益記的會是舊金額（2026-12-08 Codex BLOCKER 1）
+  if (apvExtraClaimOf_(x.o)) return apvFail_('conflict', '這筆正在送進損益，請 15 分鐘後再改（一直不能改請找系統管理者）');
   var reason = apvText_(payload.reason, 1, APV_NOTE_MAX);
   if (reason === null) return apvFail_('bad_request', '取消要寫原因');
   var o = apvExtraSave_(c, x, { state: 'pending', paid_date: '', paid_by: '', paid_at: 0, bank_json: '', note: reason });
