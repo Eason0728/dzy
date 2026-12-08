@@ -84,14 +84,14 @@ export function mountList(el, ctx) {
       <td class="remit-payee" data-label="對象">${esc(r.payee)}</td>
       <td data-label="說明">${esc(r.desc)}</td>
       <td class="num" data-label="金額" data-role="amount">${r.need_amount ? '<span class="tag tag-warn">待填金額</span>' : esc(money(r.amount))}</td>
-      <td data-label="帳戶" class="remit-bank">${r.self_pay ? '<span class="tag tag-info">同仁代墊</span>' : r.bank ? bankHtml(r.bank) : `<span class="tag tag-danger">${r.extra ? '廠商帳戶已停用' : '還沒設定帳戶'}</span>`}</td>
+      <td data-label="帳戶" class="remit-bank">${r.self_pay ? '<span class="tag tag-info">同仁代墊</span>' : r.bank ? bankHtml(r.bank) : `<span class="tag tag-danger">${r.extra && r.vendor_inactive ? '廠商帳戶已停用' : '還沒設定帳戶'}</span>`}</td>
       <td data-label="狀態">${status}</td>
       <td><div class="remit-acts">${acts.join('')}</div></td>
     </tr>`;
   }
 
   function bankHtml(b) {
-    return `${esc([b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' '))}<br>戶名 ${esc(b.acct_name)}<br><span class="remit-no">${esc(b.acct_no)}</span>`;
+    return [esc([b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' ')), b.acct_name ? `戶名 ${esc(b.acct_name)}` : '', `<span class="remit-no">${esc(b.acct_no)}</span>`].filter(Boolean).join('<br>');
   }
 
   /** 後端單次最多回 500 列：summary 的待出帳＋已匯款比拿到的列多，就提醒資料沒有全部顯示 */
@@ -246,7 +246,20 @@ export function mountList(el, ctx) {
     else if (a === 'fill') openFillAmount(ctx, r).then((saved) => { if (saved && alive) load(); });
     else if (a === 'edit') withOptions((opts) => openManualForm(ctx, opts, r));
     else if (a === 'skip' || a === 'delete') openReasonAction(ctx, r, a).then((saved) => { if (saved && alive) load(); });
-    else if (a === 'set-bank') openVendorForm(ctx, { name: r.vendor_name }).then((saved) => { if (saved && alive) load(); });
+    else if (a === 'set-bank') onSetBank(r);
+  }
+  /** 設定帳戶：廠商已經建好名稱、只是還沒填帳戶（2026-12-08 起可以）→ 打開那家來修改；真的沒有這家才新增 */
+  async function onSetBank(r) {
+    const key = (n) => String(n || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    let v = null;
+    try {
+      const res = await ctx.api.call('remit', 'apvVendorList', {});
+      const list = res && res.ok && res.data && Array.isArray(res.data.vendors) ? res.data.vendors : [];
+      v = list.find((x) => x.active && key(x.name) === key(r.vendor_name)) || null;
+    } catch (e) { v = null; }
+    if (!alive) return;
+    const saved = await openVendorForm(ctx, v || { name: r.vendor_name });
+    if (saved && alive) load();
   }
   function onChange(e) {
     const t = e.target;

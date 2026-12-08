@@ -377,7 +377,8 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   const vs = (p) => post(app, 'DZY909', 'apvVendorSave', Object.assign({ name: '範例冷凍行', bank_code: '004', bank_name: '臺灣銀行', branch: '新竹分行', acct_name: '範例冷凍行', acct_no: '012-345-678901', note: '' }, p || {}));
   ok(vs({ bank_code: '4' }).error === 'bad_request', 'R7 銀行代碼不是 3 碼 → bad_request');
   ok(vs({ acct_no: '12ab' }).error === 'bad_request' && vs({ acct_no: '12345' }).error === 'bad_request' && vs({ acct_no: '-1234567' }).error === 'bad_request', 'R7 帳號格式不對 → bad_request');
-  ok(vs({ acct_name: '' }).error === 'bad_request', 'R7 沒戶名 → bad_request');
+  ok(vs({ acct_name: '甲'.repeat(61) }).error === 'bad_request' && vs({ bank_name: '銀'.repeat(31) }).error === 'bad_request', 'R7 戶名／銀行名稱太長 → bad_request');
+  ok(vs({ name: '' }).error === 'bad_request' && vs({ name: '   ' }).error === 'bad_request', 'R7 沒有廠商名稱 → bad_request（名稱仍必填）');
   ok(post(app, 'DZY914', 'apvVendorSave', { name: 'x' }).error === 'forbidden', 'R7 沒權限不能存廠商');
   const v1 = vs({ name: ' 範例冷凍行 ' });
   ok(v1.ok && v1.data.id === 'V0001', 'R7 新增廠商帳戶 V0001', v1);
@@ -404,6 +405,37 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   decide(app, 'DZY902', u2.data.id, 'approve'); decide(app, 'DZY912', u2.data.id, 'approve');
   ok(rowOf(app, 'DZY909', u2.data.id).bank === null, 'R7 停用的廠商不帶帳戶');
   ok(vs({ name: '範例冷凍行' }).error === 'dup', 'R7 停用的同名廠商也擋（請重新啟用）');
+}
+
+// ---- R7b 廠商帳戶欄位選填：只有名稱就能存（2026-12-08）----
+{
+  const app = freshApp();
+  const vs = (p) => post(app, 'DZY909', 'apvVendorSave', Object.assign({ name: '範例冷凍行', bank_code: '', bank_name: '', branch: '', acct_name: '', acct_no: '', note: '' }, p || {}));
+  ok(vs({ bank_code: '04' }).error === 'bad_request' && vs({ bank_code: 'abc' }).error === 'bad_request', 'R7b 有填銀行代碼但不是 3 碼 → 仍擋');
+  ok(vs({ acct_no: '12345' }).error === 'bad_request' && vs({ acct_no: '12ab' }).error === 'bad_request', 'R7b 有填帳號但格式不對 → 仍擋');
+  const only = post(app, 'DZY909', 'apvVendorSave', { name: '範例冷凍行' });   // 連空字串欄位都不帶
+  ok(only.ok && only.data.id === 'V0001', 'R7b 只填廠商名稱就能存', only);
+  const vl = post(app, 'DZY909', 'apvVendorList', {}).data.vendors[0];
+  ok(vl.name === '範例冷凍行' && vl.active === true && vl.bank_code === '' && vl.bank_name === '' && vl.acct_name === '' && vl.acct_no === '', 'R7b 清單回的帳戶欄位都是空字串', vl);
+  ok(eq(post(app, 'DZY901', 'apvVendorNames', {}).data.names, ['範例冷凍行']), 'R7b 名稱建議有這家');
+  const u = send(app, 'DZY901', 'unitpay', upBody());
+  decide(app, 'DZY903', u.data.id, 'approve'); decide(app, 'DZY912', u.data.id, 'approve');
+  let r = rowOf(app, 'DZY909', u.data.id);
+  ok(r && r.bank === null && r.self_pay === false, 'R7b 廠商沒填帳號 → 單位請款顯示還沒設定帳戶（bank=null）', r);
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: u.data.id, rev: 1, paid_date: TODAY }).error === 'no_account', 'R7b 廠商沒填帳號不能標記已匯款');
+  const exp = post(app, 'DZY909', 'apvExport', { month: TODAY.slice(0, 7) });
+  ok(exp.ok, 'R7b 沒帳戶的待出帳列不影響匯出');
+  const log0 = post(app, 'DZY909', 'apvVendorList', {}).data.vendors[0].log;
+  ok(log0.length === 1 && log0[0].action === 'add', 'R7b 異動紀錄照寫', log0);
+  const ed = post(app, 'DZY909', 'apvVendorSave', { id: vl.id, expected_updated_at: vl.updated_at, name: vl.name, bank_code: '004', bank_name: '臺灣銀行', branch: '', acct_name: '範例冷凍行', acct_no: '012-345-678901', note: '' });
+  ok(ed.ok, 'R7b 之後補上完整帳戶（修改）');
+  r = rowOf(app, 'DZY909', u.data.id);
+  ok(r.bank && r.bank.acct_no === '012-345-678901' && r.bank.bank_code === '004', 'R7b 補上後清單帶出帳戶', r.bank);
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: u.data.id, rev: 1, paid_date: TODAY }).ok, 'R7b 補上後可標記已匯款');
+  const v2 = post(app, 'DZY909', 'apvVendorSave', { name: '部分帳戶行', bank_code: '', bank_name: '', acct_name: '', acct_no: '987654321' });
+  ok(v2.ok, 'R7b 只填帳號（其他空白）也能存', v2);
+  const full = post(app, 'DZY909', 'apvVendorSave', { name: '完整資料行', bank_code: '822', bank_name: '中國信託', branch: '新竹分行', acct_name: '完整資料行', acct_no: '0123456789', note: '月結' });
+  ok(full.ok, 'R7b 原本完整資料照常存', full);
 }
 
 // ---- R8 試跑清單、分派表、寫入鎖 ----

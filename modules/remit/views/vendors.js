@@ -17,14 +17,14 @@ export async function openVendorForm(ctx, v) {
   const box = domOf(`<div class="stack">
     <div class="field"><label class="field-label" for="vd-name">廠商名稱（跟送單時打的名稱一樣）</label><input class="input" id="vd-name" maxlength="60" value="${val('name')}"></div>
     <div class="form-grid-2">
-      <div class="field"><label class="field-label" for="vd-code">銀行代碼（3 碼）</label><input class="input" id="vd-code" inputmode="numeric" maxlength="3" value="${val('bank_code')}"></div>
-      <div class="field"><label class="field-label" for="vd-bank">銀行名稱</label><input class="input" id="vd-bank" maxlength="30" value="${val('bank_name')}"></div>
+      <div class="field"><label class="field-label" for="vd-code">銀行代碼（3 碼，選填）</label><input class="input" id="vd-code" inputmode="numeric" maxlength="3" value="${val('bank_code')}"></div>
+      <div class="field"><label class="field-label" for="vd-bank">銀行名稱（選填）</label><input class="input" id="vd-bank" maxlength="30" value="${val('bank_name')}"></div>
       <div class="field"><label class="field-label" for="vd-branch">分行（選填）</label><input class="input" id="vd-branch" maxlength="30" value="${val('branch')}"></div>
-      <div class="field"><label class="field-label" for="vd-an">戶名</label><input class="input" id="vd-an" maxlength="60" value="${val('acct_name')}"></div>
+      <div class="field"><label class="field-label" for="vd-an">戶名（選填）</label><input class="input" id="vd-an" maxlength="60" value="${val('acct_name')}"></div>
     </div>
-    <div class="field"><label class="field-label" for="vd-no">帳號</label><input class="input" id="vd-no" inputmode="numeric" maxlength="24" value="${val('acct_no')}"></div>
+    <div class="field"><label class="field-label" for="vd-no">帳號（選填）</label><input class="input" id="vd-no" inputmode="numeric" maxlength="24" value="${val('acct_no')}"></div>
     <div class="field"><label class="field-label" for="vd-note">備註（選填，例：月結、統編）</label><input class="input" id="vd-note" maxlength="100" value="${val('note')}"></div>
-    <p class="field-hint">設定一次，之後同名廠商的單位請款會自動帶出這個帳戶。每次修改都會留紀錄。</p></div>`);
+    <p class="field-hint">只有廠商名稱一定要填，帳戶可以之後再補。設定好帳號後，同名廠商的單位請款會自動帶出這個帳戶；還沒填帳號的，單位請款會顯示「還沒設定帳戶」、不能標記已匯款。每次修改都會留紀錄。</p></div>`);
   for (;;) {
     const go = await ctx.ui.dialog({ title: isEdit ? `修改 ${v.name} 的帳戶` : '設定廠商銀行帳戶', body: box,
       actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '儲存', value: 'ok', variant: 'primary' }] });
@@ -50,6 +50,12 @@ export function mountVendors(el, ctx) {
   let list = [];
   let q = '';
 
+  /** 銀行欄：代碼＋名稱＋分行，全空就顯示 — */
+  function bankCell(v) {
+    const t = [v.bank_code, v.bank_name, v.branch].filter(Boolean).map(esc).join(' ');
+    return t || '—';
+  }
+
   function render() {
     const kw = q.trim().toLowerCase();
     const rows = list.filter((v) => !kw || v.name.toLowerCase().indexOf(kw) !== -1);
@@ -60,9 +66,9 @@ export function mountVendors(el, ctx) {
       ${rows.length ? `<div class="table-wrap"><table class="table remit-table" data-role="vendor-table"><thead><tr><th>廠商</th><th>銀行</th><th>戶名</th><th>帳號</th><th>最近異動</th><th></th></tr></thead><tbody>
         ${rows.map((v) => `<tr data-role="vendor-row" data-id="${esc(v.id)}">
           <td class="remit-payee" data-label="廠商">${esc(v.name)}${v.active ? '' : ' <span class="tag">已停用</span>'}${v.note ? `<div class="remit-sub">${esc(v.note)}</div>` : ''}</td>
-          <td data-label="銀行">${esc(v.bank_code)} ${esc(v.bank_name)}${v.branch ? ` ${esc(v.branch)}` : ''}</td>
-          <td data-label="戶名">${esc(v.acct_name)}</td>
-          <td data-label="帳號" class="num">${esc(v.acct_no)}</td>
+          <td data-label="銀行">${bankCell(v)}</td>
+          <td data-label="戶名">${esc(v.acct_name) || '—'}</td>
+          <td data-label="帳號" class="num">${v.acct_no ? esc(v.acct_no) : '<span class="tag tag-warn" data-role="no-acct">未設定帳戶</span>'}</td>
           <td data-label="最近異動" class="remit-sub">${(v.log || []).slice(0, 3).map((l) => `${esc(ctx.fmt.datetime(l.at))} ${esc(l.actor_name)} ${esc(ACTION_ZH[l.action] || l.action)}`).join('<br>') || '—'}</td>
           <td><div class="remit-acts"><button type="button" class="btn btn-secondary" data-act="edit" data-id="${esc(v.id)}">修改</button>
             <button type="button" class="btn btn-secondary" data-act="toggle" data-id="${esc(v.id)}">${v.active ? '停用' : '重新啟用'}</button></div></td></tr>`).join('')}

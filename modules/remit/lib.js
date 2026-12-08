@@ -34,7 +34,7 @@ export function bankText(row) {
   if (row.self_pay) return '同仁代墊';
   const b = row.bank;
   if (!b) return null;
-  return [b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' ') + `｜戶名 ${b.acct_name}｜${b.acct_no}`;
+  return [[b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' '), b.acct_name ? `戶名 ${b.acct_name}` : '', b.acct_no].filter(Boolean).join('｜');
 }
 
 /** 看得到的列：mineOnly＝只留我負責的單位（我是該單位會計）；沒設定會計的單位也列（誰都能出帳） */
@@ -87,17 +87,17 @@ export function checkPaidDate(date, today) {
   return '';
 }
 
-/** 廠商帳戶表單檢查（與後端 Approvals.gs apvVendorClean_ 同一套規則）：回錯誤文字或 '' */
+/** 廠商帳戶表單檢查（與後端 Approvals.gs apvVendorClean_ 同一套規則）：回錯誤文字或 ''。只有廠商名稱必填；其他欄位沒填不檢查、有填才檢查格式 */
 export function checkVendor(v) {
   const s = (x) => String(x === undefined || x === null ? '' : x).trim();
   if (!s(v.name) || s(v.name).length > 60) return '廠商名稱要 1～60 字';
-  if (!/^\d{3}$/.test(s(v.bank_code))) return '銀行代碼要是 3 位數字';
-  if (!s(v.bank_name) || s(v.bank_name).length > 30) return '請填銀行名稱（最多 30 字）';
+  if (s(v.bank_code) !== '' && !/^\d{3}$/.test(s(v.bank_code))) return '銀行代碼要是 3 位數字（沒有就留空）';
+  if (s(v.bank_name).length > 30) return '銀行名稱最多 30 字';
   if (s(v.branch).length > 30) return '分行最多 30 字';
-  if (!s(v.acct_name) || s(v.acct_name).length > 60) return '請填戶名（最多 60 字）';
+  if (s(v.acct_name).length > 60) return '戶名最多 60 字';
   const no = s(v.acct_no).replace(/\s+/g, '');
   const digits = no.replace(/-/g, '');
-  if (!/^[0-9-]+$/.test(no) || digits.length < 6 || digits.length > 16 || /^-|-$|--/.test(no)) return '帳號只能是 6～16 位數字（可用 - 分段）';
+  if (no !== '' && (!/^[0-9-]+$/.test(no) || digits.length < 6 || digits.length > 16 || /^-|-$|--/.test(no))) return '帳號只能是 6～16 位數字（可用 - 分段）';
   if (s(v.note).length > 100) return '備註最多 100 字';
   return '';
 }

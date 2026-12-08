@@ -1702,8 +1702,16 @@ function apvVendorIndex_(vendors) {
   vendors.forEach(function (v) { if (v.o.active) m[apvVendorKey_(v.o.name)] = v.o; });
   return m;
 }
+/** 廠商帳戶欄位原樣（含空的）：只給異動紀錄用 */
+function apvBankFields_(v) {
+  return { vendor_id: v.id, bank_code: v.bank_code, bank_name: v.bank_name, branch: v.branch, acct_name: v.acct_name, acct_no: v.acct_no, note: v.note };
+}
+/**
+ * 帶進匯款清單／標記匯款快照的帳戶。2026-12-08 起廠商可以只有名稱、帳戶之後再補：
+ * 沒有帳號＝還沒設定帳戶，回 null（畫面顯示「還沒設定帳戶」、不能標記已匯款，跟找不到廠商同一個處理）。
+ */
 function apvBankView_(v) {
-  return v ? { vendor_id: v.id, bank_code: v.bank_code, bank_name: v.bank_name, branch: v.branch, acct_name: v.acct_name, acct_no: v.acct_no, note: v.note } : null;
+  return v && v.acct_no ? apvBankFields_(v) : null;
 }
 
 function apvReadRemit_() {
@@ -1875,8 +1883,8 @@ function handleApvRemitMark_(token, payload) {
   var bank = null;
   if (f.type === 'unitpay') {
     var v = apvVendorIndex_(apvReadVendors_())[apvVendorKey_(apvBodyOf_(f).vendor_name)];
-    if (!v) return apvFail_('no_account', '這家廠商還沒設定銀行帳戶，請先設定再標記');
-    bank = apvBankView_(v);
+    bank = apvBankView_(v || null);   // 找不到廠商、或廠商還沒填帳號，都不能標記
+    if (!bank) return apvFail_('no_account', '這家廠商還沒設定銀行帳戶，請先設定再標記');
   }
   var rm = apvReadRemit_()[f.id] || null;
   f.status = 'done';
@@ -1947,13 +1955,14 @@ function apvVendorClean_(p) {
   var bad = function (f) { return apvFail_('bad_request', f); };
   var name = apvText_(p.name, 1, 60); if (name === null) return bad('廠商名稱要 1～60 字');
   name = name.replace(/\s+/g, ' ');
-  var code = apvStr_(p.bank_code); if (!/^\d{3}$/.test(code)) return bad('銀行代碼要是 3 位數字');
-  var bname = apvText_(p.bank_name, 1, 30); if (bname === null) return bad('請填銀行名稱（最多 30 字）');
+  // 2026-12-08：銀行代碼、銀行名稱、戶名、帳號都改選填（先建廠商名稱、帳戶之後補）；有填才檢查格式
+  var code = apvStr_(p.bank_code); if (code !== '' && !/^\d{3}$/.test(code)) return bad('銀行代碼要是 3 位數字（沒有就留空）');
+  var bname = p.bank_name === undefined || p.bank_name === null ? '' : apvText_(p.bank_name, 0, 30); if (bname === null) return bad('銀行名稱最多 30 字');
   var branch = p.branch === undefined || p.branch === null ? '' : apvText_(p.branch, 0, 30); if (branch === null) return bad('分行最多 30 字');
-  var an = apvText_(p.acct_name, 1, 60); if (an === null) return bad('請填戶名（最多 60 字）');
+  var an = p.acct_name === undefined || p.acct_name === null ? '' : apvText_(p.acct_name, 0, 60); if (an === null) return bad('戶名最多 60 字');
   var no = apvStr_(p.acct_no).replace(/\s+/g, '');
   var digits = no.replace(/-/g, '');
-  if (!/^[0-9-]+$/.test(no) || digits.length < 6 || digits.length > 16 || /^-|-$|--/.test(no)) return bad('帳號只能是 6～16 位數字（可用 - 分段）');
+  if (no !== '' && (!/^[0-9-]+$/.test(no) || digits.length < 6 || digits.length > 16 || /^-|-$|--/.test(no))) return bad('帳號只能是 6～16 位數字（可用 - 分段）');
   var note = p.note === undefined || p.note === null ? '' : apvText_(p.note, 0, 100); if (note === null) return bad('備註最多 100 字');
   return { ok: true, v: { name: name, bank_code: code, bank_name: bname, branch: branch, acct_name: an, acct_no: no, note: note } };
 }
@@ -1977,7 +1986,7 @@ function handleApvVendorSave_(token, payload) {
   if (!cur && vs.length >= APV_VENDOR_MAX) return apvFail_('bad_request', '廠商已達上限 ' + APV_VENDOR_MAX + ' 家');
   apvRemitEnsure_(APV_SHEET_VENDORS, APV_VENDOR_HEADERS);
   apvRemitEnsure_(APV_SHEET_VENDOR_LOG, APV_VENDOR_LOG_HEADERS);
-  var before = cur ? cur.o.name + '｜' + JSON.stringify(apvBankView_(cur.o)) : '';
+  var before = cur ? cur.o.name + '｜' + JSON.stringify(apvBankFields_(cur.o)) : '';
   var o = Object.assign({}, cur ? cur.o : {}, cl.v, { updated_at: c.now, updated_by: c.actor });
   if (!cur) {
     var maxN = 0;
@@ -1992,7 +2001,7 @@ function handleApvVendorSave_(token, payload) {
     apvPutRow_(APV_SHEET_VENDORS, APV_VENDOR_HEADERS, cur.row, o);
   }
   apvAppendObj_(APV_SHEET_VENDOR_LOG, APV_VENDOR_LOG_HEADERS, { at: c.now, actor: c.actor, vendor_id: o.id, action: cur ? 'edit' : 'add',
-    before_json: before, after_json: o.name + '｜' + JSON.stringify(apvBankView_(o)) });
+    before_json: before, after_json: o.name + '｜' + JSON.stringify(apvBankFields_(o)) });
   return { ok: true, data: { id: o.id, updated_at: c.now } };
 }
 
@@ -2277,7 +2286,7 @@ function apvExtraRow_(c, o, vById, accts, mg, logs, pnlById) {
     id: o.id, rev: o.virtual ? 0 : o.rev, type: o.kind, type_name: APV_EXTRA_KIND_NAME[o.kind], unit: o.unit, unit_name: apvUnitName_(c, o.unit),
     sender: null, date: o.pay_date, date_label: '付款日', payee: v ? v.name : o.payee, vendor_name: v ? v.name : o.payee, vendor_id: o.vendor_id,
     desc: o.desc, category: APV_EXTRA_CATEGORY_NAME[o.category] || o.category, category_id: o.category, amount: amt, need_amount: amt === null,
-    state: paid ? 'paid' : 'pending', bank: bank, self_pay: false,
+    state: paid ? 'paid' : 'pending', bank: bank, self_pay: false, vendor_inactive: !!(v && !v.active),
     overdue: !paid && o.pay_date !== '' && apvCmp_(o.pay_date, apvTodayYmd_(c.now)) < 0,
     accountants: acc.map(function (e) { return { emp: e, name: apvName_(c, e) }; }),
     mine: !!c.me && acc.indexOf(c.me.emp) !== -1, own: false,
@@ -2628,7 +2637,9 @@ function apvExtraMark_(token, payload) {
   if (note.length > APV_NOTE_MAX) return apvFail_('bad_request', '備註最多 200 字');
   var v = apvVendorById_(apvReadVendors_())[x.o.vendor_id];
   if (!v || !v.active) return apvFail_('no_account', '這家廠商的帳戶沒有啟用，請先到廠商帳戶設定再標記');
-  var o = apvExtraSave_(c, x, { state: 'paid', paid_date: pd, paid_by: c.actor, paid_at: c.now, bank_json: JSON.stringify(apvBankView_(v)), note: note });
+  var bankNow = apvBankView_(v);
+  if (!bankNow) return apvFail_('no_account', '這家廠商還沒設定銀行帳戶，請先到廠商帳戶補上再標記');
+  var o = apvExtraSave_(c, x, { state: 'paid', paid_date: pd, paid_by: c.actor, paid_at: c.now, bank_json: JSON.stringify(bankNow), note: note });
   apvExtraLog_(c, o.id, 'paid', null, { paid_date: pd, amount: o.amount }, note);
   return { ok: true, data: { status: 'done', paid_date: pd, id: o.id } };
 }

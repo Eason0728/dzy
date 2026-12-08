@@ -907,5 +907,21 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   ok(a4.sb.apvPnlClaim_(a4.sb.apvNow_(), 20).some((c) => c.form_id === x4.id) && !PNLROWS(a4).some((r) => r.form_id === x4.id && r.state === 'failed'), 'X19 隔天跨月才推 → 照推，不 BAD_MONTH');
 }
 
+// ---- X20 廠商只有名稱、還沒填帳號（2026-12-08）：例行款／手動款帶不出帳戶，不能標記已匯款，補上後可以 ----
+{
+  const app = setup();
+  const nv = post(app, 'DZY909', 'apvVendorSave', { name: '只有名稱的廠商' });
+  ok(nv.ok, 'X20 只填名稱的廠商存得進去', nv);
+  const m = post(app, 'DZY909', 'apvRemitAdd', manual(app, { vendor_id: nv.data.id, pay_date: '2026-12-12' }));
+  ok(m.ok, 'X20 手動款可以選沒帳戶的廠商', m);
+  const row = () => post(app, 'DZY909', 'apvRemitList', { state: 'pending' }).data.rows.find((r) => r.id === m.data.id);
+  ok(row() && row().bank === null && row().vendor_inactive === false, 'X20 清單顯示還沒設定帳戶（bank=null、不是停用）', row());
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-01' }).error === 'no_account', 'X20 沒帳號不能標記已匯款');
+  const cur = post(app, 'DZY909', 'apvVendorList', {}).data.vendors.find((v) => v.id === nv.data.id);
+  ok(post(app, 'DZY909', 'apvVendorSave', { id: cur.id, expected_updated_at: cur.updated_at, name: cur.name, bank_code: '004', bank_name: '臺灣銀行', acct_name: cur.name, acct_no: '5555666677' }).ok, 'X20 補上帳戶');
+  ok(row() && row().bank && row().bank.acct_no === '5555666677', 'X20 補上後清單帶出帳戶');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-01' }).ok, 'X20 補上後可以標記已匯款');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
