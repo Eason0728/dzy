@@ -2492,6 +2492,8 @@ function handleApvRemitAdd_(token, payload) {
   if (amount === null) return apvFail_('bad_request', '金額要是 1～1,000,000,000 的整數');
   var pd = apvStr_(payload.pay_date);
   if (!apvDateOk_(pd)) return apvFail_('bad_request', '請選付款日');
+  var tooOld = apvExtraTooOld_({ kind: 'manual', unit: b.unit, category: b.category, amount: amount, pay_date: pd, month: pd.slice(0, 7) }, c.now, '不能新增。');
+  if (tooOld) return tooOld;
   var desc = apvText_(payload.desc, 1, APV_EXTRA_DESC_MAX);
   if (desc === null) return apvFail_('bad_request', '說明要 1～' + APV_EXTRA_DESC_MAX + ' 字');
   apvRemitEnsure_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS);
@@ -2555,6 +2557,10 @@ function handleApvRemitItemEdit_(token, payload) {
   }
   if (p.desc !== undefined) { var d = apvText_(p.desc, 1, APV_EXTRA_DESC_MAX); if (d === null) return apvFail_('bad_request', '說明要 1～' + APV_EXTRA_DESC_MAX + ' 字'); patch.desc = d; }
   if (!Object.keys(patch).length) return apvFail_('bad_request', '沒有要改的欄位');
+  if (patch.pay_date !== undefined || patch.unit !== undefined || patch.category !== undefined) {   // 改付款日（或改成會推損益的單位、科目）：同新增、標記的 12 個月上限
+    var tooOld = apvExtraTooOld_(Object.assign({}, x.o, patch, { amount: patch.amount !== undefined ? patch.amount : (x.o.amount || 1) }), c.now, '不能改成這樣。');
+    if (tooOld) return tooOld;
+  }
   var filled = (x.o.amount === null || x.o.amount === '') && patch.amount !== undefined;
   var o = apvExtraSave_(c, x, patch);
   apvExtraLog_(c, o.id, filled ? 'fill' : 'edit', apvExtraLogView_(x.o), apvExtraLogView_(o), '');
@@ -2591,6 +2597,13 @@ function handleApvRemitItemDelete_(token, payload) {
   return { ok: true, data: { id: o.id, state: 'deleted' } };
 }
 
+/** 會推損益的那筆，所屬月份早於推損益收的最舊月（12 個月）→ 回 bad_request（what＝「不能新增。」等）；沒問題、或不推損益的單位 → null。新增、改付款日、標記已匯款共用 */
+function apvExtraTooOld_(o, now, what) {
+  var would = apvPnlExtraItemOf_(Object.assign({}, o, { id: APV_PNL_FORM_RE.test(o.id || '') ? o.id : 'APV-000000-000', state: 'paid' }));
+  if (!would || would.spend_month >= apvPnlCutoffMonth_(now)) return null;
+  return apvFail_('bad_request', '這筆是 ' + would.spend_month.slice(0, 4) + ' 年 ' + Number(would.spend_month.slice(5, 7)) + ' 月的，超過 12 個月，損益不收，' + what + '要入帳請直接到損益手動記一筆');
+}
+
 /** 是不是例行款／手動款的單號（給 apvRemitMark／Unmark 分流）：虛擬代號，或 apv_forms 沒有、apv_remit_extra 有 */
 function apvExtraIdOf_(id) {
   if (APV_RECUR_VID_RE.test(id)) return true;
@@ -2609,11 +2622,8 @@ function apvExtraMark_(token, payload) {
   if (!apvDateOk_(pd)) return apvFail_('bad_request', '請填匯款日');
   if (apvCmp_(pd, apvTodayYmd_(c.now)) > 0) return apvFail_('bad_request', '匯款日不能是未來的日子');
   // 推損益只收 12 個月內（apvPnlCutoffMonth_）：太舊的標了也推不出去 → 不讓標（2026-12-08 Codex BLOCKER 2；單位請款規則不變）
-  var would = apvPnlExtraItemOf_(Object.assign({}, x.o, { state: 'paid', paid_date: pd }));
-  if (would && would.spend_month < apvPnlCutoffMonth_(c.now)) {
-    return apvFail_('bad_request', '這筆是 ' + would.spend_month.slice(0, 4) + ' 年 ' + Number(would.spend_month.slice(5, 7)) + ' 月的，超過 12 個月，損益不收，不能標記已匯款。' +
-      (x.o.kind === 'recur' ? '請按「本月跳過」' : '請刪除這筆') + '；要入帳請直接到損益手動記一筆');
-  }
+  var old = apvExtraTooOld_(Object.assign({}, x.o, { paid_date: pd }), c.now, '不能標記已匯款。' + (x.o.kind === 'recur' ? '請按「本月跳過」' : '請刪除這筆') + '；');
+  if (old) return old;
   var note = apvStr_(payload.note);
   if (note.length > APV_NOTE_MAX) return apvFail_('bad_request', '備註最多 200 字');
   var v = apvVendorById_(apvReadVendors_())[x.o.vendor_id];

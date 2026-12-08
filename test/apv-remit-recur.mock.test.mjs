@@ -839,6 +839,22 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   ok(post(app, 'DZY909', 'apvRemitUnmark', { id: u.data.id, rev: 1, reason: '標錯' }).ok, 'X18c 單位請款 claim 後取消已匯款照舊可以（進待出帳後金額不能改，見回報）');
 }
 
+// X18d 兩邊同時 claim（驗收第 5 輪）：claim 要拿全域鎖；別人拿著鎖（例如會計正在取消已匯款）時這輪回空、不寫任何東西，下一輪再推
+{
+  const app = setup('2026-12-08');
+  const m = post(app, 'DZY909', 'apvRemitAdd', manual(app, { category: 'misc', amount: 1000, pay_date: '2026-12-05' }));
+  post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-08' });
+  const snap = J(app.sheets.apv_remit_extra._data);
+  const t0 = app.locks.tries;
+  app.locks.busy = true;
+  const c1 = app.sb.apvPnlClaim_(app.sb.apvNow_(), 20);
+  ok(app.locks.tries > t0, 'X18d claim 有去拿鎖');
+  ok(Array.isArray(c1) && c1.length === 0 && J(app.sheets.apv_remit_extra._data) === snap, 'X18d 鎖被占著 → 回空、不寫送出內容', c1);
+  app.locks.busy = false;
+  const c2 = app.sb.apvPnlClaim_(app.sb.apvNow_(), 20);
+  ok(c2.some((c) => c.form_id === m.data.id) && /"claim"/.test(EXTRAS(app).find((x) => x.id === m.data.id).pnl_json), 'X18d 鎖放開 → 下一輪照推、記下送出內容');
+}
+
 // ---- X19 例行款可排、可標記的月份＝推損益收的月份（Codex 第 1 輪 BLOCKER 2）----
 {
   const app = setup('2026-12-08');
@@ -863,11 +879,24 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   const mk = post(a2, 'DZY909', 'apvRemitMark', { id: x.id, rev: x.rev, paid_date: '2027-01-02' });
   ok(mk.error === 'bad_request' && /超過 12 個月/.test(mk.message) && /跳過/.test(mk.message), 'X19 太舊的不能標記，說明原因與怎麼做', mk);
   ok(post(a2, 'DZY909', 'apvRemitItemSkip', { id: x.id, rev: x.rev, reason: '太舊，已人工入帳' }).ok, 'X19 太舊的可以本月跳過');
-  // 手動款：付款日超過 12 個月同樣擋；單位請款規則不變（照舊 BAD_MONTH）
+  // 手動款：新增、改付款日、標記都用同一條 12 個月線（驗收第 5 輪）；單位請款規則不變（照舊 BAD_MONTH）
   const a3 = setup('2026-12-08');
-  const mm = post(a3, 'DZY909', 'apvRemitAdd', manual(a3, { pay_date: '2025-11-30' }));
-  const mk3 = post(a3, 'DZY909', 'apvRemitMark', { id: mm.data.id, rev: 1, paid_date: '2026-12-08' });
-  ok(mk3.error === 'bad_request' && /超過 12 個月/.test(mk3.message), 'X19 手動款付款日超過 12 個月 → 不能標記', mk3);
+  const n0 = EXTRAS(a3).length;
+  const ad = post(a3, 'DZY909', 'apvRemitAdd', manual(a3, { pay_date: '2025-11-30' }));
+  ok(ad.error === 'bad_request' && /2025 年 11 月/.test(ad.message) && /超過 12 個月/.test(ad.message) && /不能新增/.test(ad.message) && /損益手動記/.test(ad.message), 'X19 手動款新增：付款日超過 12 個月 → 擋（白話）', ad);
+  ok(EXTRAS(a3).length === n0, 'X19 被擋時不寫入');
+  ok(post(a3, 'DZY909', 'apvRemitAdd', manual(a3, { pay_date: '2025-12-01' })).ok, 'X19 手動款新增：2025-12（最舊可推的月）可以');
+  { const r = post(a3, 'DZY912', 'apvRemitAdd', manual(a3, { unit: 'yiwu-js', pay_date: '2024-01-05' })); ok(r.ok, 'X19 不推損益的單位不受 12 個月限制（同標記）', r); }
+  const mm = post(a3, 'DZY909', 'apvRemitAdd', manual(a3, { pay_date: '2026-12-05' }));
+  const ed = post(a3, 'DZY909', 'apvRemitItemEdit', { id: mm.data.id, rev: 1, pay_date: '2025-11-30' });
+  ok(ed.error === 'bad_request' && /超過 12 個月/.test(ed.message), 'X19 手動款改付款日超過 12 個月 → 擋', ed);
+  ok(EXTRAS(a3).find((x) => x.id === mm.data.id).pay_date === '2026-12-05', 'X19 被擋時付款日不變');
+  ok(post(a3, 'DZY909', 'apvRemitItemEdit', { id: mm.data.id, rev: 1, desc: '只改說明' }).ok, 'X19 不改付款日的修改照常');
+  // 已存在的舊付款日（跨月變舊、或手改分頁）：標記照樣擋
+  setCell(a3, 'apv_remit_extra', EXTRA_H, mm.data.id, 'pay_date', '2025-11-30');
+  setCell(a3, 'apv_remit_extra', EXTRA_H, mm.data.id, 'month', '2025-11');
+  const mk3 = post(a3, 'DZY909', 'apvRemitMark', { id: mm.data.id, rev: 2, paid_date: '2026-12-08' });
+  ok(mk3.error === 'bad_request' && /超過 12 個月/.test(mk3.message) && /刪除/.test(mk3.message), 'X19 手動款付款日超過 12 個月 → 不能標記', mk3);
   // 標記時在範圍內、推送時剛好跨月：以標記當時為準，照推（不會 BAD_MONTH）
   const a4 = setup('2026-12-31');
   saveRule(a4, 'DZY909', { category: 'rent', start_month: '2026-12', desc: '店面租金' });
