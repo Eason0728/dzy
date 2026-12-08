@@ -146,3 +146,9 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 讀取改成固定送 `state: 'all'`（待出帳全部＋當月已匯款），分頁在前端切；後端單次回傳上限 500 列，待出帳排前面。待出帳按鈕筆數、選單旁筆數都是目前單位拿到的列數；summary 的待出帳＋已匯款大於拿到的列數時，清單上方顯示「資料超過 500 筆，僅顯示前 500 筆」。
 - 測試：`test/remit-unit-select.test.mjs`（30，含假 DOM 真的掛載清單）；`test/e2e/e2e_remit_recur.py` 加 ⑤a／⑤b／⑤c，既有情境改成先選好單位。
 - 上線：只發布前端（GitHub Pages），後端、損益不動。
+
+## 2026-12-09 匯款清單科目新增「包材」
+- 主管定案：例行款／手動款的「科目（推損益用）」多一項「包材」（key `pack`），推進損益記到損益包材區新增的一行 **A108「請款-包材」**；不記進金采-包材、總公司-包材、旺旺來-包材、現金包材。單位請款（六類）、個人代墊不動。
+- `Approvals.gs`：`APV_EXTRA_CATEGORIES` 加 `pack`、`APV_EXTRA_CATEGORY_NAME.pack＝包材`、`APV_PNL_EXTRA_ACC.pack＝A108`。前端下拉讀後端回的 categories，不用改。
+- **上線順序**：損益端 A108 要先有（mala-pnl-auto seed v6 → dzy-minikit `update-all.sh --only pnl` → 設定頁「維護」同步科目範本），平台端才推得進去；沒有 A108 時損益回 BAD_INPUT，這筆不會寫進損益。
+- 測試：`test/apv-remit-recur.mock.test.mjs` X11（選單 11 項）、X21（例行款／手動款可選、單位請款不收、推損益 A108、其他科目推送不變）。

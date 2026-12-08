@@ -2090,11 +2090,11 @@ var APV_RECUR_BACKFILL = APV_PNL_MONTH_BACK + 1;      // 最多往回補 13 個�
 var APV_RECUR_DESC_MAX = 40;                          // 每月那筆會加上「12 月」前綴；損益備註上限 60
 var APV_EXTRA_DESC_MAX = 60;
 var APV_EXTRA_AMOUNT_MAX = 1000000000;
-// 例行款／手動款的科目＝單位請款六類＋房租水電四類（2026-12-08 主管「甲」：沿用損益既有科目，不新造；單位請款不加）
-var APV_EXTRA_CATEGORIES = APV_CATEGORIES.concat(['rent', 'water', 'power', 'ngas']);
-var APV_EXTRA_CATEGORY_NAME = Object.assign({}, APV_CATEGORY_NAME, { rent: '店舖租金', water: '水費', power: '電費', ngas: '天然氣(扣繳)' });
-// 推損益科目：六類同單位請款；四類＝損益既有 A084 店舖租金、A065 水費、A066 電費、A068 天然氣(扣繳)（瓦斯(現金) A067 走現金帳，不收）
-var APV_PNL_EXTRA_ACC = Object.assign({}, APV_PNL_CATEGORY_ACC, { rent: 'A084', water: 'A065', power: 'A066', ngas: 'A068' });
+// 例行款／手動款的科目＝單位請款六類＋房租水電四類＋包材（2026-12-08 主管「甲」：沿用損益既有科目，不新造；單位請款不加。2026-12-09 主管：再加「包材」，記損益包材區新增的「請款-包材」A108，不記進金采／總公司／旺旺來-包材與現金包材）
+var APV_EXTRA_CATEGORIES = APV_CATEGORIES.concat(['rent', 'water', 'power', 'ngas', 'pack']);
+var APV_EXTRA_CATEGORY_NAME = Object.assign({}, APV_CATEGORY_NAME, { rent: '店舖租金', water: '水費', power: '電費', ngas: '天然氣(扣繳)', pack: '包材' });
+// 推損益科目：六類同單位請款；四類＝損益既有 A084 店舖租金、A065 水費、A066 電費、A068 天然氣(扣繳)（瓦斯(現金) A067 走現金帳，不收）；pack＝損益 A108 請款-包材（損益 seed v6，要先在損益有這一行才推得進去）
+var APV_PNL_EXTRA_ACC = Object.assign({}, APV_PNL_CATEGORY_ACC, { rent: 'A084', water: 'A065', power: 'A066', ngas: 'A068', pack: 'A108' });
 var APV_RECUR_VID_RE = /^(RC\d{4,})@(\d{4}-(0[1-9]|1[0-2]))$/;   // 還沒落地的每月那筆（虛擬列）的代號
 var APV_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
