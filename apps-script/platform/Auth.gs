@@ -351,7 +351,9 @@ var PROXY_READ_ACTIONS = {
   payroll: ['payroll_month', 'payroll_get', 'payroll_group', 'payroll_trend', 'payroll_inputs', 'payroll_punch',
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
-    'payroll_status'],   // payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
+    'payroll_status',
+    'payroll_net_list', 'payroll_bank_reveal', 'payroll_bank_get'],   // 2026-12-09 匯款清單「薪資」分頁：net_list／bank_reveal 另走 PROXY_PAYROLL_REMIT_ACTIONS 那條授權（platform.remit＋薪資門市）；bank_reveal 會寫一筆操作紀錄（看了誰的全碼），不寫薪資資料；bank_get＝員工設定讀帳戶（照一般 payroll 讀取）
+    // payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：與 platform/dryrun.js READ_ACTIONS.attendance 一致
   // reqMine／reqDecided／reqPending（2026-11-06 手機「待處理」：我送出的、已處理、清單核准）：與 dryrun.js 一致
   attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending'],
@@ -379,7 +381,9 @@ var PROXY_WRITE_ACTIONS = {
   payroll: ['payroll_calc', 'payroll_finalize', 'payroll_bootstrap', 'payroll_master_set', 'payroll_config_set', 'payroll_holiday_sync',
     'payroll_input_set', 'payroll_bonus_set', 'payroll_store_set', 'payroll_leave_type_set', 'payroll_leave_event_set',
     'payroll_xmap_set', 'payroll_support_decide',   // 2026-11-05 跨店支援自動帶入：存打卡對照快照、差異決定（support-auto spec §2、§7-4）
-    'payroll_hol_emp_set'],   // 2026-11-22 選舉假逐人名單（mala-clock-in#209）；讀取併在 payroll_master_get／payroll_month，不另加讀清單
+    'payroll_hol_emp_set',
+    'payroll_bank_set'],   // 2026-12-09 員工設定改一位同仁的匯款帳戶（後端記 payroll_bank_log＋操作紀錄）
+    // 2026-11-22 選舉假逐人名單（mala-clock-in#209）；讀取併在 payroll_master_get／payroll_month，不另加讀清單
   // 收支管理：不含改通行碼（adminSave 帶 newStorePass／newAdminPass 由 mini 現金帳伺服器拒絕）
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   // 損益試算：「管」級動作另由 PROXY_PNL_ADMIN_ACTIONS 要求 pnl.admin，損益後端也依角色擋
@@ -450,6 +454,20 @@ function proxyAuthorize_(token, ns, action) {
     return { ok: true, secret: attSecret, filterNode: null, isWrite: isWrite, subject: attSubject };
   }
 
+  // 匯款清單「薪資」分頁（2026-12-09，主管定案做法 C 第 2 題）：payroll_net_list／payroll_bank_reveal 只看這兩個條件，
+  // 要 platform.remit「而且」有薪資門市權限（payroll.store@X；系統管理者 * 或財務部 payroll.admin＝全部門市），少一個＝FORBIDDEN。
+  // 不要求 payroll.write（看匯款名單不必能改薪資）；反過來有 payroll.write 沒有 platform.remit 也擋。
+  // 用薪資金鑰（write 級，沒有才 read 級）；scope 由 proxyWithOperator_ 強制帶，薪資後端只回範圍內門市。不落入下面 staff 第二期與通用分支。
+  if (ns === 'payroll' && PROXY_PAYROLL_REMIT_ACTIONS.indexOf(action) !== -1) {
+    if (!hasPerm_(perms, 'platform.remit')) return { ok: false, code: 'FORBIDDEN', error: '沒有權限' };
+    if (!permPayrollAll_(perms) && !permPayrollStoresOf_(perms).length) return { ok: false, code: 'FORBIDDEN', error: '沒有權限' };
+    var remitLv = byBackend.payroll || {};
+    var remitPick = function (v) { return (v === undefined || v === null) ? '' : String(v).trim(); };
+    var remitSecret = remitPick(remitLv.write) || remitPick(remitLv.read);
+    if (!remitSecret) return { ok: false, code: 'NO_SECRET', error: '這個系統尚未設定通行碼，請聯絡管理者' };
+    return proxyWithOperator_({ ok: true, secret: remitSecret, filterNode: null, isWrite: false }, ns, sess.user, perms);
+  }
+
   // 第二期：role staff 且權限開關開（sess.auditScope 非 null）→ 依職稱／部門算出的稽核範圍決定；系統帳號與開關關走下面照舊的路徑
   if (String(sess.user.role) === 'staff' && sess.auditScope !== null && sess.auditScope !== undefined) {
     var sWrite = hasPerm_(perms, ns + '.write');
@@ -501,6 +519,9 @@ function proxyWithOperator_(res, ns, user, perms) {
   if (ns === 'payroll') res.scope = permPayrollAll_(perms) ? '*' : permPayrollStoresOf_(perms);   // 2026-11-17 財務部身分（payroll.admin）也是 '*'
   return res;
 }
+
+/** 匯款清單「薪資」分頁（2026-12-09）走專用授權的薪資 action（都在 PROXY_READ_ACTIONS.payroll 裡；授權見 proxyAuthorize_） */
+var PROXY_PAYROLL_REMIT_ACTIONS = ['payroll_net_list', 'payroll_bank_reveal'];
 
 /** 損益試算「管」級動作（定稿、解除定稿、設定、建草稿、重拉連接器、重帶固定值、載入集團單位） */
 var PROXY_PNL_ADMIN_ACTIONS = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits', 'loadUnitAccounts',

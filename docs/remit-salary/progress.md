@@ -14,8 +14,26 @@
 8 標記存當下金額，之後不同紅字「金額已變動」　9 不做網銀檔　10 薪資單上的獎金都已含在實付（補充：只有沒列進薪資單、另外發的不放）
 
 ## 進度
-- [ ] 薪資後端（mala-clock-in）
-- [ ] 平台後端（dzy apps-script）
-- [ ] 前端 modules/remit 薪資分頁
-- [ ] minikit 副本與清單
-- [ ] 三個 repo 全部測試
+- [x] 薪資後端（mala-clock-in PR #324）
+- [x] 平台後端（dzy apps-script）：Auth.gs 代轉白名單＋專用授權、RemitSalary.gs（apvSalaryPaidList／Mark／Unmark）、Code.gs 註冊
+- [x] 前端 modules/remit 薪資分頁（views/salary.js、salary-lib.js）
+- [x] minikit 副本與清單（dzy-minikit PR #154）
+- [x] 三個 repo 全部測試
+
+## 這個 repo 改了什麼
+- `apps-script/platform/Auth.gs`：PROXY_READ_ACTIONS.payroll 加 payroll_net_list、payroll_bank_reveal、payroll_bank_get；PROXY_WRITE_ACTIONS.payroll 加 payroll_bank_set；
+  proxyAuthorize_ 在 staff 第二期分支前加一條：payroll_net_list／payroll_bank_reveal 要 platform.remit＋（payroll.store@X 或 admin／payroll.admin），用薪資金鑰、scope 照 proxyWithOperator_ 強制帶。
+- `platform/dryrun.js`：READ／WRITE_ACTIONS 同步（test/proxy-authorize 比對）。
+- `apps-script/platform/RemitSalary.gs`（新檔）：apv_salary_paid（ym, store, emp_id, name, amount, paid_date, by, at, state, note, updated_at）＋ apv_salary_paid_log。
+  只能碰自己負責的薪資門市；金額要正整數；匯款日不能未來；整批全有或全無；重複標記 conflict；取消要原因。不寫 apv_pnl、不寫 apv_remit_extra、不對外連線。
+- `apps-script/platform/Code.gs`：三支 action 白名單；Mark／Unmark 上鎖。
+- `modules/remit`：manifest 加 salary 分頁（requires platform.remit；薪資門市權限由後端擋，畫面顯示原因）、views/salary.js、salary-lib.js。
+- 產生檔：AiHelpPages.gs（tools/gen-aihelp-pages.mjs）、platform/preload-map.js（tools/gen-preload.mjs）。
+
+## 畫面
+- 依門市分組；月份預設上個月；沒鎖定的店只一行狀態；負數紅字不能勾；標記後金額不同紅字「金額已變動」（含重算後不在名單的人）。
+- 帳號預設遮中段（前 3 碼＋•＋後 4 碼）；「看帳號全碼」一家店一次、薪資後端每次記操作紀錄；匯出 CSV 一律只有遮中段帳號。
+- 「其中獎金」＝薪資單上 bonus_*（業績／績效／專案獎金）＋ attend_bonus（全勤／績效獎金）加總，滑過看明細。
+
+## 測試
+- `node test/remit-salary.mock.test.mjs`（93 項）；`node test/remit-front.test.mjs`、`node test/proxy-authorize.test.mjs` 等全部 112 個檔通過。
