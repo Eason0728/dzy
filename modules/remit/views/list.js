@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, PNL_CONFLICT_TEXT } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml } from '../lib.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
@@ -61,7 +61,7 @@ export function mountList(el, ctx) {
     acts.push(`<button type="button" class="btn btn-secondary" data-act="detail" data-id="${esc(r.id)}">明細</button>`);
     const accts = r.accountants && r.accountants.length ? r.accountants.map((a) => a.name).join('、') : '還沒設定';
     const status = r.state === 'paid'
-      ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="remit-sub">${esc(r.paid.by_name)}</div>` : ''}${r.pnl_conflict ? `<div><span class="tag tag-danger" data-role="pnl-conflict" title="${esc(PNL_CONFLICT_TEXT)}">未入損益</span></div>` : ''}`
+      ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="remit-sub">${esc(r.paid.by_name)}</div>` : ''}${pnlLineHtml(r, esc)}`
       : `<span class="tag tag-warn">待出帳</span>${r.overdue ? `<div class="remit-due">${r.extra ? '已過付款日' : '已過希望付款日'}</div>` : ''}`;
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}">
       <td class="remit-nw" data-label="${esc(r.date_label)}">${esc(r.date || '—')}${r.own ? '<div class="remit-sub">本人的單</div>' : ''}</td>
@@ -169,7 +169,7 @@ export function mountList(el, ctx) {
       ${line('種類', esc(r.type_name) + (r.kind === 'recur' ? `（${esc(r.recur_id)}，每月自動排入）` : '（手動新增，不經簽核）'))}
       ${line('單位', esc(r.unit_name))}${line('對象', esc(r.payee))}${line('說明', esc(r.desc))}${line('科目', esc(r.category))}
       ${line('金額', r.need_amount ? '待填金額' : esc(money(r.amount)) + ' 元')}${line('付款日', esc(r.date))}
-      ${r.pnl_conflict ? `<p class="field-hint" data-role="pnl-conflict-hint">${esc(PNL_CONFLICT_TEXT)}</p>` : ''}
+      ${r.pnl_text ? line('損益', pnlLineHtml(r, esc)) : ''}
       ${r.virtual ? '<p class="field-hint">這筆是本月自動排入的例行款，第一次有人操作時才會給單號。</p>' : line('單號', esc(r.id))}
       ${logs ? `<div><span class="text-muted">紀錄</span><ul class="remit-log">${logs}</ul></div>` : ''}</div>`);
     await ctx.ui.dialog({ title: `${r.type_name}　${r.desc}`, body: box, actions: [{ label: '關閉', value: null, variant: 'primary' }] });

@@ -222,7 +222,7 @@ function at(app, ymd, hh) {
   app.sb.apvNow_ = () => ms;
 }
 const EXTRA_H = ['id', 'kind', 'recur_id', 'month', 'unit', 'vendor_id', 'payee', 'category', 'amount', 'pay_date', 'desc', 'state',
-  'paid_date', 'paid_by', 'paid_at', 'bank_json', 'note', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev'];
+  'paid_date', 'paid_by', 'paid_at', 'bank_json', 'note', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev', 'pnl_json'];
 const EXTRAS = (app) => (app.sheets.apv_remit_extra ? rowsOf(app, 'apv_remit_extra', EXTRA_H) : []);
 const XLOG = (app) => (app.sheets.apv_remit_extra_log ? rowsOf(app, 'apv_remit_extra_log', ['at', 'actor', 'target', 'action', 'before_json', 'after_json', 'note']) : []);
 const extraRows = (app, who, p) => { const r = remitList(app, who, p); return r.ok ? r.data.rows.filter((x) => x.extra) : null; };
@@ -419,9 +419,12 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   const up = byId[u.data.id], ri = byId[rc.id], mi = byId[m.data.id];
   ok(claim.length === 3 && up && ri && mi && !byId[fut.data.id], 'X7 claim：單位請款＋例行款＋手動款 3 筆；付款日在 1 月的先不推', claim);
   const shape = (o) => Object.keys(o).sort().join() + '|' + Object.keys(o).sort().map((k) => typeof o[k]).join();
-  ok(shape(ri) === shape(up) && shape(mi) === shape(up), 'X7 例行款、手動款推損益的欄位與型別和單位請款完全相同', [shape(up), shape(ri)]);
-  ok(J(ri) === J({ form_id: rc.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A107', amount: 85000, desc: '12 月店面租金' }), 'X7 例行款內容：光復 S01、其他 A107、付款日月份、金額、說明', ri);
-  ok(J(mi) === J({ form_id: m.data.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A102', amount: 3500, desc: '臨時清運費' }), 'X7 手動款內容：設備維修 A102', mi);
+  ok(shape(up) === 'acc_id,amount,desc,form_id,spend_month,store_id|string,number,string,string,string,string', 'X7 單位請款推損益的欄位與型別不變', shape(up));
+  const strip = (o) => { const c = Object.assign({}, o); delete c.origin; delete c.paid_date; return c; };
+  ok(shape(strip(ri)) === shape(up) && shape(strip(mi)) === shape(up) && ri.origin === 'recur' && mi.origin === 'manual' && ri.paid_date === '2026-12-08',
+    'X7 例行款、手動款＝單位請款那幾欄＋origin＋paid_date', [shape(up), shape(ri)]);
+  ok(J(ri) === J({ form_id: rc.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A107', amount: 85000, desc: '12 月店面租金', origin: 'recur', paid_date: '2026-12-08' }), 'X7 例行款內容：光復 S01、其他 A107、所屬月份、金額、說明、匯款日', ri);
+  ok(J(mi) === J({ form_id: m.data.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A102', amount: 3500, desc: '臨時清運費', origin: 'manual', paid_date: '2026-12-08' }), 'X7 手動款內容：設備維修 A102', mi);
   ok(app.sb.apvPnlStat_(app.sb.apvNow_()).pending === 3, 'X7 stat：3 筆待推（未來月份不算）');
   const mk = app.sb.apvPnlMark_(rc.id, { ok: true, month: '2026-12', row_id: 'r-1' }, app.sb.apvNow_());
   ok(mk.ok && mk.state === 'done', 'X7 apvPnlMark_ 認得例行款的單號', mk);
@@ -521,19 +524,24 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   const rc = EXTRAS(app).find((x) => x.recur_id === 'RC0001');
   const accOf = (id) => (claim.find((c) => c.form_id === id) || {}).acc_id;
   ok(accOf(rc.id) === 'A084' && accOf(ms[0].data.id) === 'A065' && accOf(ms[1].data.id) === 'A066' && accOf(ms[2].data.id) === 'A068', 'X11 推損益科目：A084／A065／A066／A068', claim);
-  ok(J(claim.find((c) => c.form_id === rc.id)) === J({ form_id: rc.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A084', amount: 50000, desc: '12 月店面租金' }), 'X11 格式同單位請款');
-  // 損益回 ACC_CONFLICT：待推、tries+1、明天 06:00 再試；stat 立刻列問題（conflict:true）；清單已匯款列帶提醒；錢照常匯、不用重標
+  ok(J(claim.find((c) => c.form_id === rc.id)) === J({ form_id: rc.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A084', amount: 50000, desc: '12 月店面租金', origin: 'recur', paid_date: '2026-12-08' }), 'X11 格式同單位請款＋origin、paid_date');
+  // 損益回 MONTH_FINALIZED（所屬月份已定稿）：待推、tries+1、明天 06:00 再試；stat 立刻列問題（finalized:true）；清單已匯款列寫「沒有入損益」；錢照常匯、不用重標
   const now = app.sb.apvNow_();
-  const mk = app.sb.apvPnlMark_(ms[0].data.id, { code: 'ACC_CONFLICT' }, now);
-  ok(mk.ok && mk.state === 'pending' && mk.tries === 1 && mk.last_code === 'ACC_CONFLICT', 'X11 ACC_CONFLICT → pending、tries 1', mk);
+  const mk = app.sb.apvPnlMark_(ms[0].data.id, { code: 'MONTH_FINALIZED' }, now);
+  ok(mk.ok && mk.state === 'pending' && mk.tries === 1 && mk.last_code === 'MONTH_FINALIZED', 'X11 MONTH_FINALIZED → pending、tries 1', mk);
   ok(![60000, 2 * 3600000, 10 * 3600000].some((d) => app.sb.apvPnlClaim_(now + d, 20).some((c) => c.form_id === ms[0].data.id)), 'X11 當天不再 claim（不走 30 分鐘退避）');
   ok(app.sb.apvPnlClaim_(Date.UTC(2026, 11, 9, 6 - 8, 0, 1), 20).some((c) => c.form_id === ms[0].data.id), 'X11 隔天 06:00 後再 claim');
   const st = app.sb.apvPnlStat_(now);
   const pb = st.problems.find((x) => x.form_id === ms[0].data.id);
-  ok(st.count === 1 && pb && pb.conflict === true && pb.state === 'pending' && pb.aged === false, 'X11 stat 立刻列問題（conflict:true），不等 7 天／6 次', st);
+  ok(st.count === 1 && pb && pb.finalized === true && pb.month === '2026-12' && pb.state === 'pending' && pb.aged === false, 'X11 stat 立刻列問題（finalized:true），不等 7 天／6 次', st);
   const pr = extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' });
-  ok(pr.find((r) => r.id === ms[0].data.id).pnl_conflict === true && pr.filter((r) => r.pnl_conflict).length === 1, 'X11 已匯款列帶 pnl_conflict（只有那筆）');
-  ok(app.sb.apvPnlMark_(ms[0].data.id, { ok: true, month: '2026-12', row_id: 'r9' }, now + 86400000).state === 'done' && !extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).some((r) => r.pnl_conflict), 'X11 之後寫進去 → done、提醒消失');
+  const fz = pr.find((r) => r.id === ms[0].data.id);
+  ok(fz.pnl_state === 'finalized' && fz.pnl_text === '沒有入損益：12 月損益已定稿，請會計決定要不要記到本月' && pr.filter((r) => r.pnl_state === 'finalized').length === 1, 'X11 已匯款列「沒有入損益：12 月損益已定稿…」（只有那筆）', fz);
+  ok(pr.filter((r) => r.id !== ms[0].data.id).every((r) => r.pnl_state === 'wait' && r.pnl_text === '等待入損益（每 15 分鐘自動送）'), 'X11 其他已匯款列「等待入損益（每 15 分鐘自動送）」');
+  ok(app.sb.apvPnlMark_(ms[0].data.id, { ok: true, month: '2026-12', row_id: 'r9' }, now + 86400000).state === 'done', 'X11 會計解除定稿後寫進去 → done');
+  const dn = extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).find((r) => r.id === ms[0].data.id);
+  ok(dn.pnl_state === 'done' && dn.pnl_text === '已入損益：新竹光復 12 月水費 1,000', 'X11 之後列上改「已入損益：新竹光復 12 月水費 1,000」', dn);
+  ok(!/[A-Z_]{4,}|A0\d\d/.test(J(pr.map((r) => r.pnl_text))), 'X11 畫面字不出現代碼（MONTH_FINALIZED、A084…）');
 }
 
 // ---- X12 原六類與單位請款推損益逐位元組不變；既有錯誤碼處理不變 ----
@@ -551,7 +559,7 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   const n = app.sb.apvNow_();
   const r1 = app.sb.apvPnlMark_(six[0].data.id, { code: 'BAD_INPUT' }, n), r2 = app.sb.apvPnlMark_(six[1].data.id, { code: 'STORE_INACTIVE' }, n), r3 = app.sb.apvPnlMark_(six[2].data.id, { code: 'BUSY' }, n);
   ok(r1.state === 'failed' && r2.state === 'pending' && r2.tries === 0 && r3.state === 'pending' && r3.tries === 1, 'X12 BAD_INPUT／STORE_INACTIVE／BUSY 處理照舊', [r1, r2, r3]);
-  ok(!app.sb.apvPnlStat_(n).problems.some((x) => 'conflict' in x), 'X12 沒有 ACC_CONFLICT 時 stat 問題列不多欄位');
+  ok(!app.sb.apvPnlStat_(n).problems.some((x) => 'finalized' in x || 'conflict' in x), 'X12 沒有 MONTH_FINALIZED 時 stat 問題列不多欄位');
 }
 
 // ---- X13 權限先於落地、無權者一律 forbidden（驗收 2026-12-08） ----
@@ -567,14 +575,21 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   ok(post(app, 'DZY921', 'apvRemitItemEdit', { id: 'RC0001@2026-12', rev: 0, amount: 1 }).error === 'forbidden', 'X13 一般 platform.remit 對虛擬代號 → forbidden');
   ok(EXTRAS(app).length === n0 && n0 === 0, 'X13 被擋後 apv_remit_extra 沒有多寫列', EXTRAS(app));
   ok(post(app, 'DZY920', 'apvRemitItemEdit', { id: 'RC0002@2026-12', rev: 0, amount: 1 }).ok && EXTRAS(app).length === 1, 'X13 本單位會計對自己的虛擬代號照常（落地一筆）');
-  ok(post(app, 'DZY909', 'apvRemitItemEdit', { id: 'RC0009@2026-12', rev: 0, amount: 1 }).error === 'not_found' && post(app, 'DZY909', 'apvRemitItemEdit', { id: 'RC0001@2027-03', rev: 0, amount: 1 }).error === 'not_found' && EXTRAS(app).length === 1, 'X13 不存在的例行款／還沒到的月份 → not_found、不寫');
+  ok(post(app, 'DZY912', 'apvRemitItemEdit', { id: 'RC0009@2026-12', rev: 0, amount: 1 }).error === 'not_found' && post(app, 'DZY912', 'apvRemitItemEdit', { id: 'RC0001@2027-03', rev: 0, amount: 1 }).error === 'not_found' && EXTRAS(app).length === 1, 'X13 財務部主管：不存在的例行款／還沒到的月份 → not_found、不寫');
+  // 防探測（驗收第二輪）：單位會計拿別單位的代號、不存在的代號、別單位已落地的單號 → 同一個錯誤、同一句話
+  const probe = ['RC0002@2026-12', 'RC0009@2026-12', 'RC0001@2027-03', EXTRAS(app)[0].id, 'APV-000000-999'].map((id) => post(app, 'DZY909', 'apvRemitItemEdit', { id, rev: 0, amount: 1 }));
+  ok(probe.every((r) => r.error === 'forbidden' && r.message === probe[0].message), 'X13 單位會計探測別單位／不存在的匯款代號 → 全部同一個 forbidden', probe.map((r) => [r.error, r.message]));
+  ok(EXTRAS(app).length === 1, 'X13 探測不寫入');
   // apvRecurSave／Toggle：無權者不論 id 存不存在都是 forbidden（不能探測）
   ['RC0001', 'RC0999', ''].forEach((id) => {
     ok(post(app, 'DZY921', 'apvRecurSave', rule(app, { id, rev: 1 })).error === 'forbidden', 'X13 無權者 apvRecurSave id=' + (id || '(新增)') + ' → forbidden');
     ok(post(app, 'DZY921', 'apvRecurToggle', { id, rev: 1, active: false }).error === 'forbidden', 'X13 無權者 apvRecurToggle id=' + (id || '(空)') + ' → forbidden');
   });
   ok(post(app, 'DZY914', 'apvRecurToggle', { id: 'RC0999', rev: 1, active: 'x' }).error === 'forbidden', 'X13 沒有匯款清單權限 → forbidden');
-  ok(post(app, 'DZY909', 'apvRecurSave', rule(app, { id: 'RC0999', rev: 1 })).error === 'not_found', 'X13 有權者找不到 id → not_found');
+  ok(post(app, 'DZY912', 'apvRecurSave', rule(app, { id: 'RC0999', rev: 1 })).error === 'not_found' && post(app, 'DZY912', 'apvRecurToggle', { id: 'RC0999', rev: 1, active: false }).error === 'not_found', 'X13 財務部主管找不到 id → not_found');
+  const ps = ['RC0002', 'RC0999'].map((id) => post(app, 'DZY909', 'apvRecurSave', rule(app, { id, rev: 1 })));
+  const pt = ['RC0002', 'RC0999'].map((id) => post(app, 'DZY909', 'apvRecurToggle', { id, rev: 1, active: false }));
+  ok(ps.every((r) => r.error === 'forbidden' && r.message === ps[0].message) && pt.every((r) => r.error === 'forbidden' && r.message === pt[0].message), 'X13 單位會計改／停用別單位的例行款與不存在的 id → 同一個 forbidden（不能探測）', [ps, pt]);
 }
 
 // ---- X14 單筆狀態防線（拿掉任一條會轉紅） ----
@@ -639,6 +654,123 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   ok(rules.length === 1 && rules[0].desc === '光復租金（手改）', 'X15 例行款清單只列一筆（最後一列）', rules.map((r) => r.desc));
   ok(extraRows(app, 'DZY909').filter((r) => r.recur_id === 'RC0001').length === 1, 'X15 匯款清單當月只一筆');
   ok(post(app, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-12', rev: 0, paid_date: '2026-12-01' }).ok && EXTRAS(app).filter((x) => x.recur_id === 'RC0001').length === 1, 'X15 落地只寫一筆');
+}
+
+// ---- X16 自動讓位（2026-12-08 主管「開工」）：清單／例行款分頁的字照確認頁、例行款記所屬月份 ----
+{
+  const app = setup('2026-12-08');
+  saveRule(app, 'DZY909', { category: 'rent', amount: 85000, pay_day: 5, desc: '店面租金' });
+  saveRule(app, 'DZY909', { category: 'water', vendor_id: app.V2, amount_mode: 'monthly', amount: '', pay_day: 10, desc: '水費' });
+  const pw = post(app, 'DZY909', 'apvRemitAdd', manual(app, { category: 'power', amount: 6420, pay_date: '2026-12-05', desc: '12 月電費' }));
+  const fill = post(app, 'DZY909', 'apvRemitItemEdit', { id: 'RC0002@2026-12', rev: 0, amount: 1830 });
+  ok(fill.ok, 'X16 水費例行款填金額', fill);
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-12', rev: 0, paid_date: '2026-12-05' }).ok
+    && post(app, 'DZY909', 'apvRemitMark', { id: fill.data.id, rev: fill.data.rev, paid_date: '2026-12-05' }).ok
+    && post(app, 'DZY909', 'apvRemitMark', { id: pw.data.id, rev: 1, paid_date: '2026-12-05' }).ok, 'X16 三筆標記已匯款');
+  const rent = EXTRAS(app).find((x) => x.recur_id === 'RC0001'), water = EXTRAS(app).find((x) => x.recur_id === 'RC0002');
+  const claim = app.sb.apvPnlClaim_(app.sb.apvNow_(), 20);
+  ok(J(claim.find((c) => c.form_id === rent.id)) === J({ form_id: rent.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A084', amount: 85000, desc: '12 月店面租金', origin: 'recur', paid_date: '2026-12-05' }), 'X16 房租推送內容', claim);
+  let r = extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' });
+  ok(r.every((x) => x.pnl_text === '等待入損益（每 15 分鐘自動送）'), 'X16 還沒送：「等待入損益（每 15 分鐘自動送）」');
+  const n = app.sb.apvNow_();
+  app.sb.apvPnlMark_(rent.id, { ok: true, month: '2026-12', row_id: 'r1', replaced: [{ source: '固定', amount: 85000 }] }, n);
+  app.sb.apvPnlMark_(pw.data.id, { ok: true, month: '2026-12', row_id: 'r2' }, n);
+  const hm = app.sb.apvPnlMark_(water.id, { ok: true, month: '2026-12', row_id: '', skipped: 'HUMAN', human_amount: 1900 }, n);
+  ok(hm.state === 'done' && !app.sb.apvPnlClaim_(n, 20).some((c) => c.form_id === water.id), 'X16 損益沿用人填（skipped HUMAN）＝done、不再送', hm);
+  r = extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' });
+  const txt = (id) => r.find((x) => x.id === id).pnl_text;
+  ok(txt(rent.id) === '已入損益：新竹光復 12 月店舖租金 85,000（取代每月固定 85,000）', 'X16 房租：「已入損益：新竹光復 12 月店舖租金 85,000（取代每月固定 85,000）」', txt(rent.id));
+  ok(txt(pw.data.id) === '已入損益：新竹光復 12 月電費 6,420', 'X16 電費：「已入損益：新竹光復 12 月電費 6,420」', txt(pw.data.id));
+  ok(txt(water.id) === '沒有重複入帳：損益已有自己填的 12 月水費 1,900，沿用那筆', 'X16 水費：「沒有重複入帳：損益已有自己填的 12 月水費 1,900，沿用那筆」', txt(water.id));
+  ok(!/row_id|"source"|"r1"/.test(EXTRAS(app).find((x) => x.id === rent.id).pnl_json) && JSON.parse(EXTRAS(app).find((x) => x.id === rent.id).pnl_json).replaced[0].name === '每月固定', 'X16 pnl_json 只存畫面要的名稱與金額', EXTRAS(app).find((x) => x.id === rent.id).pnl_json);
+  // 例行款分頁兩行
+  const rules = post(app, 'DZY909', 'apvRecurList', {}).data.rules;
+  const R1 = rules.find((x) => x.id === 'RC0001'), R2 = rules.find((x) => x.id === 'RC0002');
+  ok(R1.pnl_rule === '推損益：店舖租金，付款當月取代損益的每月固定' && R1.this_month.text === '本月：已匯款、已入損益', 'X16 例行款分頁房租兩行', [R1.pnl_rule, R1.this_month.text]);
+  ok(R2.pnl_rule === '推損益：水費，若損益已有自己填或上傳的金額就沿用那筆' && R2.this_month.text === '本月：已匯款、沿用損益自己填的金額', 'X16 例行款分頁水費兩行', [R2.pnl_rule, R2.this_month.text]);
+  ok(app.sb.apvRecurPnlRule_({ unit: 'mala-mc', category: 'rent' }) === '不推損益：這個單位沒有損益表' && app.sb.apvRecurPnlRule_({ unit: 'mala-gf', category: 'other' }) === '推損益：其他', 'X16 沒有損益表的單位、六類的推損益說明');
+  // 來源名稱：連接器、貨單、POS、上月結轉；多筆用頓號
+  const info = app.sb.apvPnlResultInfo_({ ok: true, month: '2026-12', replaced: [{ source: '連接器:現金帳', amount: 300 }, { source: '匯入:進貨系統', amount: 2 }, { source: '匯入:POS自動', amount: 3 }, { source: '上月結轉', amount: 4 }] });
+  ok(J(info.replaced.map((x) => x.name)) === J(['現金帳', '貨單', 'POS', '上月結轉']), 'X16 來源換成看得懂的名稱', info);
+  // 決定 3：例行款記所屬月份——12/03 才付 11 月房租 → 記 11 月；12/03 補登 11/28 已付的 12 月房租 → 記 12 月
+  const a2 = setup('2026-11-20');
+  saveRule(a2, 'DZY909', { category: 'rent', amount: 85000, pay_day: 5, start_month: '2026-11' });
+  at(a2, '2026-12-03');
+  ok(post(a2, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-11', rev: 0, paid_date: '2026-12-03' }).ok && post(a2, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-12', rev: 0, paid_date: '2026-11-28' }).ok, 'X16 11 月房租 12/03 付、12 月房租 11/28 付');
+  const c2 = a2.sb.apvPnlClaim_(a2.sb.apvNow_(), 20);
+  const byM = (m) => c2.find((c) => c.spend_month === m);
+  ok(c2.length === 2 && byM('2026-11').paid_date === '2026-12-03' && byM('2026-12').paid_date === '2026-11-28', 'X16 延後付記 11 月、提早付記 12 月（例行款所屬月份，不看匯款日）', c2);
+  // 付款日被改到別的月份（例：1 月房租改成 12/28 先付）→ 仍記所屬月份
+  at(a2, '2027-01-02');
+  const jan = post(a2, 'DZY909', 'apvRemitItemEdit', { id: 'RC0001@2027-01', rev: 0, pay_date: '2026-12-28' });
+  ok(jan.ok && post(a2, 'DZY909', 'apvRemitMark', { id: jan.data.id, rev: jan.data.rev, paid_date: '2026-12-28' }).ok, 'X16 1 月房租付款日改 12/28 並標記已匯款', jan);
+  const cj = a2.sb.apvPnlClaim_(a2.sb.apvNow_(), 20).find((c) => c.form_id === jan.data.id);
+  ok(cj && cj.spend_month === '2027-01' && cj.paid_date === '2026-12-28', 'X16 付款日改到 12 月仍記 1 月（所屬月份）', cj);
+  at(a2, '2026-12-03');
+  // 11 月已定稿 → 「沒有入損益：11 月損益已定稿…」；例行款分頁不受影響（本月＝12 月）
+  const late = EXTRAS(a2).find((x) => x.month === '2026-11');
+  a2.sb.apvPnlMark_(late.id, { code: 'MONTH_FINALIZED' }, a2.sb.apvNow_());
+  ok(extraRows(a2, 'DZY909', { state: 'paid', month: '2026-12' }).find((x) => x.id === late.id).pnl_text === '沒有入損益：11 月損益已定稿，請會計決定要不要記到本月', 'X16 「沒有入損益：11 月損益已定稿，請會計決定要不要記到本月」');
+}
+
+// ---- X17 驗收第二輪：存活的防線補測試（拿掉任一條會轉紅） ----
+{
+  const app = setup('2026-12-08');
+  const RECUR_H = ['id', 'unit', 'vendor_id', 'payee', 'category', 'amount_mode', 'amount', 'pay_day', 'start_month', 'end_month', 'desc', 'active', 'from_month', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev'];
+  // m32 說明不能空、不能超過 40 字
+  ok(saveRule(app, 'DZY909', { desc: '' }).error === 'bad_request' && saveRule(app, 'DZY909', { desc: '   ' }).error === 'bad_request' && saveRule(app, 'DZY909', { desc: 'x'.repeat(41) }).error === 'bad_request', 'X17 m32 例行款說明空白／41 字 → bad_request');
+  // m18 停用中的單位不能選（台中文心 mzt-wx 預設停用）
+  ok(saveRule(app, 'admin', { unit: 'mzt-wx' }).error === 'bad_request' && post(app, 'admin', 'apvRemitAdd', manual(app, { unit: 'mzt-wx' })).error === 'bad_request', 'X17 m18 停用單位 → bad_request');
+  // m05 廠商帳戶停用：新增例行款、手動款都擋
+  const v2 = app.sb.apvReadVendors_().find((v) => v.o.id === app.V2).o;
+  ok(post(app, 'DZY909', 'apvVendorToggle', { id: app.V2, active: false, expected_updated_at: v2.updated_at }).ok, 'X17 準備：停用廠商 V2');
+  const r5a = saveRule(app, 'DZY909', { vendor_id: app.V2 }), r5b = post(app, 'DZY909', 'apvRemitAdd', manual(app, { vendor_id: app.V2 }));
+  ok(r5a.error === 'bad_request' && /已停用/.test(r5a.message) && r5b.error === 'bad_request' && /已停用/.test(r5b.message), 'X17 m05 停用的廠商 → 新增例行款／手動款 bad_request', [r5a, r5b]);
+  ok(!app.sheets.apv_recur || rowsOf(app, 'apv_recur', RECUR_H).length === 0, 'X17 m05 沒有寫入例行款');
+  const v2b = app.sb.apvReadVendors_().find((v) => v.o.id === app.V2).o;
+  post(app, 'DZY909', 'apvVendorToggle', { id: app.V2, active: true, expected_updated_at: v2b.updated_at });
+  // m14 手動款的月份＝付款日月份；改付款日跟著改
+  const m = post(app, 'DZY909', 'apvRemitAdd', manual(app, { pay_date: '2026-12-12' }));
+  ok(EXTRAS(app).find((x) => x.id === m.data.id).month === '2026-12', 'X17 m14 手動款 month＝付款日月份');
+  ok(post(app, 'DZY909', 'apvRemitItemEdit', { id: m.data.id, rev: 1, pay_date: '2027-01-05' }).ok && EXTRAS(app).find((x) => x.id === m.data.id).month === '2027-01', 'X17 m14 改付款日 → month 跟著改');
+  // m16 待出帳（還沒匯款）、跳過、刪除的不推損益
+  saveRule(app, 'DZY909', { desc: '光復租金' });
+  ok(post(app, 'DZY909', 'apvRemitItemSkip', { id: 'RC0001@2026-12', rev: 0, reason: '房東說免' }).ok, 'X17 準備：例行款本月跳過');
+  const md = post(app, 'DZY909', 'apvRemitAdd', manual(app, { desc: '要刪的' }));
+  post(app, 'DZY909', 'apvRemitItemDelete', { id: md.data.id, rev: 1, reason: '重複' });
+  ok(app.sb.apvPnlClaim_(app.sb.apvNow_(), 20).length === 0 && app.sb.apvPnlStat_(app.sb.apvNow_()).pending === 0, 'X17 m16 待出帳、跳過、刪除的都不推損益');
+  ok(['pending', 'skipped', 'deleted'].every((st) => app.sb.apvPnlExtraItemOf_({ id: 'APV-261208-001', state: st, unit: 'mala-gf', category: 'misc', pay_date: '2026-12-08', amount: 10, desc: '' }) === null), 'X17 m16 非已匯款 → 不推');
+  // m23 已匯款那筆保留當時的帳戶快照（之後廠商改帳號不影響）
+  const mk = post(app, 'DZY909', 'apvRemitAdd', manual(app, { desc: '快照' }));
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: mk.data.id, rev: 1, paid_date: '2026-12-08' }).ok, 'X17 準備：標記已匯款');
+  const v2c = app.sb.apvReadVendors_().find((v) => v.o.id === app.V2).o;
+  const ed = post(app, 'DZY909', 'apvVendorSave', { id: app.V2, expected_updated_at: v2c.updated_at, name: '範例電力公司', bank_code: '004', bank_name: '臺灣銀行', branch: '', acct_name: '範例電力公司', acct_no: '1111111111', note: '' });
+  ok(ed.ok, 'X17 準備：廠商改帳號', ed);
+  const snap = extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).find((x) => x.id === mk.data.id);
+  const live = extraRows(app, 'DZY909').find((x) => x.id === m.data.id);
+  ok(snap.bank.acct_no === '9876543210' && live.bank.acct_no === '1111111111', 'X17 m23 已匯款列顯示當時帳號、待出帳列顯示新帳號', [snap.bank, live.bank]);
+  // m19 單號同時出現在 apv_forms 與 apv_remit_extra（手改分頁）→ 以表單為準
+  const u = send(app, 'DZY901', 'unitpay', upBody({ vendor_name: '範例房東', pay_date: '2026-12-05' }));
+  decide(app, 'DZY903', u.data.id, 'approve'); decide(app, 'DZY912', u.data.id, 'approve');
+  const ext = app.sheets.apv_remit_extra._data;
+  const clone = ext[ext.length - 1].slice(); clone[0] = u.data.id; clone[11] = 'pending'; ext.push(clone);
+  ok(app.sb.apvExtraIdOf_(u.data.id) === false, 'X17 m19 表單單號 → 不當成例行款／手動款');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: u.data.id, rev: 1, paid_date: '2026-12-08' }).ok && formOf(app, u.data.id).status === 'done' && EXTRAS(app).find((x) => x.id === u.data.id).state === 'pending', 'X17 m19 標記走表單（表單結案、分頁那列不動）');
+  // m17 例行款上限 500 筆：新增擋、修改照常
+  const a3 = setup('2026-12-08');
+  saveRule(a3, 'DZY909', { desc: '第一筆' });
+  const sh = a3.sheets.apv_recur._data;
+  for (let i = 2; i <= 500; i++) { const row = sh[1].slice(); row[0] = 'RC' + String(i).padStart(4, '0'); row[11] = 'FALSE'; sh.push(row); }
+  const over = saveRule(a3, 'DZY909', { desc: '第 501 筆' });
+  ok(over.error === 'bad_request' && /上限 500/.test(over.message), 'X17 m17 第 501 筆 → bad_request', over);
+  ok(saveRule(a3, 'DZY909', { id: 'RC0001', rev: 1, desc: '改名' }).ok, 'X17 m17 到上限仍可修改');
+  // m04 最多往回補 24 個月（from_month 壞掉／被清空也不會一次排幾十筆）
+  const a4 = setup('2026-12-08');
+  saveRule(a4, 'DZY909', { desc: '舊租約' });
+  setCell(a4, 'apv_recur', RECUR_H, 'RC0001', 'start_month', '2020-01');
+  setCell(a4, 'apv_recur', RECUR_H, 'RC0001', 'from_month', '');
+  const months = extraRows(a4, 'DZY909').filter((x) => x.recur_id === 'RC0001').map((x) => x.month).sort();
+  ok(months.length === 24 && months[0] === '2025-01' && months[23] === '2026-12', 'X17 m04 往回最多 24 個月（2025-01～2026-12）', [months.length, months[0], months[23]]);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

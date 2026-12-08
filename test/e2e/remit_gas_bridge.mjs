@@ -82,10 +82,34 @@ post('DZY903', 'apvDecide', { id: up.data.id, rev: g.rev, step: g.step, decision
 const g2 = post('admin', 'apvGet', { id: up.data.id }).data.form;
 post('DZY912', 'apvDecide', { id: up.data.id, rev: g2.rev, step: g2.step, decision: 'approve' });
 
+// ④ 自動讓位（2026-12-08）：房租、水費例行款＋電費、天然氣手動款標記已匯款，假裝損益回了各種結果（取代每月固定、沿用自己填、已定稿、還沒送）
+function seedPnl() {
+  const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const pm = (() => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return mo === 1 ? (y - 1) + '-12' : y + '-' + String(mo - 1).padStart(2, '0'); })();
+  const r1 = post('DZY909', 'apvRecurSave', { unit: 'mala-gf', vendor_id: v1, category: 'rent', amount_mode: 'fixed', amount: 85000, pay_day: 1, start_month: m, end_month: '', desc: '光復店租' }).data.id;
+  const r2 = post('DZY909', 'apvRecurSave', { unit: 'mala-gf', vendor_id: v2, category: 'water', amount_mode: 'fixed', amount: 1830, pay_day: 1, start_month: m, end_month: '', desc: '自來水' }).data.id;
+  const pw = post('DZY909', 'apvRemitAdd', { unit: 'mala-gf', vendor_id: v2, category: 'power', amount: 6420, pay_date: m + '-01', desc: '本月電費' }).data.id;
+  const old = post('DZY909', 'apvRemitAdd', { unit: 'mala-gf', vendor_id: v2, category: 'power', amount: 3100, pay_date: pm + '-20', desc: '上月電費' }).data.id;
+  const ng = post('DZY909', 'apvRemitAdd', { unit: 'mala-gf', vendor_id: v2, category: 'ngas', amount: 2345, pay_date: m + '-01', desc: '天然氣' }).data.id;
+  [r1 + '@' + m, r2 + '@' + m].forEach((id) => post('DZY909', 'apvRemitMark', { id, rev: 0, paid_date: today }));
+  [pw, old, ng].forEach((id) => post('DZY909', 'apvRemitMark', { id, rev: 1, paid_date: today }));
+  const ext = sb.apvReadExtra_();
+  const idOf = (rid) => ext.find((x) => x.o.recur_id === rid && x.o.month === m).o.id;
+  const now = sb.apvNow_();
+  sb.apvPnlMark_(idOf(r1), { ok: true, month: m, row_id: 'e2e-1', replaced: [{ source: '固定', amount: 85000 }] }, now);
+  sb.apvPnlMark_(idOf(r2), { ok: true, month: m, row_id: '', skipped: 'HUMAN', human_amount: 1900 }, now);
+  sb.apvPnlMark_(pw, { ok: true, month: m, row_id: 'e2e-2' }, now);
+  sb.apvPnlMark_(old, { code: 'MONTH_FINALIZED' }, now);
+  return { ok: true, month: m, prev: pm };
+}
+
 const rl = readline.createInterface({ input: process.stdin });
 process.stdout.write(JSON.stringify({ ready: true }) + '\n');
 rl.on('line', (line) => {
   let out;
-  try { const q = JSON.parse(line); out = WHO[q.who] ? post(WHO[q.who], q.action, q.payload) : { ok: false, error: 'unauthorized' }; } catch (e) { out = { ok: false, error: 'bridge: ' + e.message }; }
+  try {
+    const q = JSON.parse(line);
+    out = q.bridge === 'seedPnl' ? seedPnl() : WHO[q.who] ? post(WHO[q.who], q.action, q.payload) : { ok: false, error: 'unauthorized' };
+  } catch (e) { out = { ok: false, error: 'bridge: ' + e.message }; }
   process.stdout.write(JSON.stringify(out) + '\n');
 });

@@ -41,6 +41,11 @@ class Bridge:
         self.p.stdin.flush()
         return json.loads(self.p.stdout.readline())
 
+    def seed_pnl(self):
+        self.p.stdin.write(json.dumps({'bridge': 'seedPnl'}) + '\n')
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
     def close(self):
         try:
             self.p.stdin.close()
@@ -210,6 +215,49 @@ def main():
             wait_rows(page, '[data-role="remit-row"]', n - 1)
             check(row(page, '月電費').count() == 0, '③ admin 填金額後標記已匯款 → 離開待出帳')
             no_hscroll(page, '③ 電腦版 1280')
+            ctx.close()
+
+            # ④ 自動讓位：已匯款列與例行款分頁的字照主管確認頁（手機 400）
+            sd = bridge.seed_pnl()
+            check(sd.get('ok'), '④ 準備：房租、水費例行款＋電費、天然氣手動款已匯款，假裝損益回了結果')
+            mm = '%d 月' % int(sd['month'][5:7])
+            pm = '%d 月' % int(sd['prev'][5:7])
+            ctx = browser.new_context(viewport={'width': 400, 'height': 860})
+            page = ctx.new_page()
+            mock.install(page)
+            login(page, base, 'remitacct')
+            go(page, '#/remit/list')
+            wait_rows(page, '[data-role="remit-row"]')
+            page.locator('[data-state="paid"]').click()
+            page.wait_for_function("() => [...document.querySelectorAll('[data-role=remit-row]')].some((x) => x.textContent.includes('光復店租'))", timeout=10000)
+            pnl = lambda t: row(page, t).locator('[data-role="pnl"]').inner_text().strip()
+            want = {
+                '光復店租': '已入損益：新竹光復 %s店舖租金 85,000（取代每月固定 85,000）' % mm,
+                '本月電費': '已入損益：新竹光復 %s電費 6,420' % mm,
+                '自來水': '沒有重複入帳：損益已有自己填的 %s水費 1,900，沿用那筆' % mm,
+                '天然氣': '等待入損益（每 15 分鐘自動送）',
+                '上月電費': '沒有入損益：%s損益已定稿，請會計決定要不要記到本月' % pm,
+            }
+            for k, v in want.items():
+                got = pnl(k)
+                check(got == v, '④ 已匯款列「%s」：%s' % (k, v) + ('' if got == v else ' ← 實際：' + got))
+            check(row(page, '上月電費').locator('.remit-pnl-bad').count() == 1 and row(page, '光復店租').locator('.remit-pnl-bad').count() == 0, '④ 沒入損益的那筆標紅，其他不標紅')
+            body = page.inner_text('body')
+            check(not any(c in body for c in ['ACC_CONFLICT', 'MONTH_FINALIZED', 'A084', 'A065', 'A066', 'A068', 'HUMAN']), '④ 畫面沒有代碼（ACC_CONFLICT、MONTH_FINALIZED、A084…）')
+            shot(page, 'm400-paid-pnl')
+            no_hscroll(page, '④ 已匯款＋損益狀況 400px')
+            row(page, '光復店租').locator('[data-act="detail"]').click()
+            page.wait_for_selector('.dialog [data-role="pnl"]', timeout=5000)
+            check(page.locator('.dialog [data-role="pnl"]').inner_text().strip() == want['光復店租'], '④ 明細視窗也有同一句')
+            shot(page, 'm400-paid-detail')
+            dialog_click(page, '關閉')
+            go(page, '#/remit/recur')
+            wait_rows(page, '[data-role="recur-row"]')
+            lines = lambda t: page.locator('[data-role="recur-row"]', has_text=t).locator('[data-role="pnl-lines"]').inner_text().strip().split('\n')
+            check(lines('光復店租') == ['推損益：店舖租金，付款當月取代損益的每月固定', '本月：已匯款、已入損益'], '④ 例行款分頁房租兩行 ' + '／'.join(lines('光復店租')))
+            check(lines('自來水') == ['推損益：水費，若損益已有自己填或上傳的金額就沿用那筆', '本月：已匯款、沿用損益自己填的金額'], '④ 例行款分頁水費兩行 ' + '／'.join(lines('自來水')))
+            shot(page, 'm400-recur-pnl')
+            no_hscroll(page, '④ 例行款分頁（兩行）400px')
             ctx.close()
             browser.close()
             check(mock.leaked == [], '全程沒有請求流出到真後端')

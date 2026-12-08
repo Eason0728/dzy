@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthList, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName } from './month-lib.js';
+import { buildSheet, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -337,10 +337,15 @@ export function mountMonth(el, ctx) {
 
   function entryHtml(e) {
     if (e.attach_url) attachOf[e.row_id] = e.attach_url;
-    const meta = [e.note, e.created_by && e.created_by !== e.source ? e.created_by : '', String(e.created_at || '').slice(0, 10), sourceName(e.source), Number(e.split_months) > 1 ? '分 ' + e.split_months + ' 個月算' : ''].filter(Boolean).join('，');
+    const meta = [entryNote(e), e.created_by && e.created_by !== e.source ? e.created_by : '', String(e.created_at || '').slice(0, 10), sourceName(e.source), Number(e.split_months) > 1 ? '分 ' + e.split_months + ' 個月算' : ''].filter(Boolean).join('，');
     return `<div class="e" data-role="pm-entry" data-row="${esc(e.row_id)}"><span>${esc(cellText(Number(e.amount)))}<small>${esc(meta)}</small></span><span class="b">
       ${e.attach_url ? `<button type="button" class="btn soft" data-act="attach" data-row="${esc(e.row_id)}">看附件</button>` : ''}
       ${editable ? `<button type="button" class="btn soft red" data-act="void" data-row="${esc(e.row_id)}" data-amount="${esc(cellText(Number(e.amount)))}">作廢</button>` : ''}</span><div class="pic" data-slot="pic"></div></div>`;
+  }
+
+  function supersededHtml(e) {
+    const t = supersededText(e);
+    return t ? `<div class="e" data-role="pm-superseded" data-row="${esc(e.row_id)}"><span><s>${esc(t.head)}</s>${esc(t.tail)}</span></div>` : '';
   }
 
   function customHtml(name) {
@@ -371,7 +376,8 @@ export function mountMonth(el, ctx) {
         const box = this.el.querySelector('[data-role="pm-entries"]');
         box.innerHTML = targets.map((t) => {
           const es = (data.entries || []).filter((e) => e.acc_id === t[0] && e.void !== true);
-          return es.length && t[1] ? `<b>${t[1]}</b>` + es.map(entryHtml).join('') : es.map(entryHtml).join('');
+          const sup = (data.superseded || []).filter((e) => e.acc_id === t[0]).map(supersededHtml).join('');   // 被匯款／自己填取代的，畫刪除線留著看
+          return (es.length || sup) && t[1] ? `<b>${t[1]}</b>` + es.map(entryHtml).join('') + sup : es.map(entryHtml).join('') + sup;
         }).join('');
       } });
   }

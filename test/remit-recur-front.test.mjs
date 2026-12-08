@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { payDateOf, ruleAmountText, periodText, checkRule, checkManual, flatRow, toCsv, errText, totalOf, KIND_TAG, LOG_ZH, PNL_CONFLICT_TEXT } from '../modules/remit/lib.js';
+import { payDateOf, ruleAmountText, periodText, checkRule, checkManual, flatRow, toCsv, errText, totalOf, KIND_TAG, LOG_ZH, pnlLineHtml } from '../modules/remit/lib.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let passed = 0, failed = 0;
@@ -43,7 +43,14 @@ ok(/recur: mountRecur/.test(read('index.js')), 'index.js 接上例行款分頁')
 ok(/data && data\.can_add \?/.test(read('views/list.js')) && /data\.can_add \?/.test(read('views/recur.js')), '「新增」按鈕只在後端說 can_add 時出現');
 ok(/r\.can_manage/.test(read('views/list.js')) && /r\.can_manage/.test(read('views/recur.js')), '修改／跳過／刪除按鈕看 can_manage');
 
-ok(/r\.pnl_conflict \? `<div><span class="tag tag-danger" data-role="pnl-conflict"/.test(read('views/list.js')) && /06:00/.test(PNL_CONFLICT_TEXT) && /不用重標/.test(PNL_CONFLICT_TEXT), '已匯款列：損益回科目衝突時標「未入損益」並說明（錢照常匯、不用重標）');
+// 損益狀況那行（2026-12-08 自動讓位）：字由後端給、照原樣顯示；沒進損益的標紅；沒有字就不出現
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t1 = '已入損益：新竹光復 12 月店舖租金 85,000（取代每月固定 85,000）';
+ok(pnlLineHtml({ pnl_text: t1, pnl_state: 'done' }, esc).includes(t1) && !pnlLineHtml({ pnl_text: t1, pnl_state: 'done' }, esc).includes('remit-pnl-bad'), '損益行：已入損益原句、不標紅');
+ok(pnlLineHtml({ pnl_text: '沒有入損益：11 月損益已定稿，請會計決定要不要記到本月', pnl_state: 'finalized' }, esc).includes('remit-pnl-bad') && pnlLineHtml({ pnl_text: 'x', pnl_state: 'failed' }, esc).includes('remit-pnl-bad'), '損益行：已定稿、送不進去標紅');
+ok(pnlLineHtml({ state: 'paid' }, esc) === '' && pnlLineHtml({ pnl_text: '<b>', pnl_state: 'wait' }, esc).includes('&lt;b&gt;'), '損益行：沒有字不出現；有跳脫');
+ok((read('views/list.js').match(/pnlLineHtml\(r, esc\)/g) || []).length === 2 && /by_name\)}<\/div>` : ''}\$\{pnlLineHtml\(r, esc\)}/.test(read('views/list.js')) && !/pnl_conflict|ACC_CONFLICT/.test(read('views/list.js') + read('lib.js')), '清單已匯款列與明細接損益行；舊的「未入損益」代碼提醒已拿掉');
+ok(/data-role="pnl-rule"/.test(read('views/recur.js')) && /data-role="month-text"/.test(read('views/recur.js')), '例行款分頁每列兩行：推損益、本月');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

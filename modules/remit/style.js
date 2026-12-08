@@ -17,6 +17,9 @@ const CSS = `
 .remit-bank .remit-no{font-variant-numeric:tabular-nums;font-weight:700}
 .remit-table td.remit-nw{white-space:nowrap}
 .remit-due{color:var(--danger);font-weight:700}
+.remit-pnl{color:var(--muted);font-size:.86em;line-height:1.45;margin-top:2px;max-width:22em}
+.remit-pnl-bad{color:var(--danger);font-weight:700}
+.remit-pnl-lines{color:var(--muted);font-size:.86em;line-height:1.5;margin-top:4px;font-weight:400}
 .remit-log{margin:4px 0 0;padding-left:1.2em;font-size:.9em;line-height:1.6}
 @media (max-width:860px){
   .remit-table thead{display:none}

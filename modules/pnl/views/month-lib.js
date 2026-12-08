@@ -49,12 +49,25 @@ export function sourceName(src) {
   if (/現金帳/.test(s)) return '現金帳';
   if (/調撥/.test(s)) return '調撥系統';
   if (/進貨系統/.test(s)) return '貨單系統';
+  if (/費用請款:例行款/.test(s)) return '匯款（例行款）';   // 匯款清單例行款／手動款（2026-12-08 自動讓位）
+  if (/費用請款:手動匯款/.test(s)) return '匯款（手動）';
   if (/費用請款/.test(s)) return '費用請款';
   if (/^匯入:/.test(s)) return '匯入檔案';
   if (s === '固定') return '每月固定';
   if (s === '上月結轉') return '上個月帶來';
   if (s === '手動' || s === '確認為0') return '自己填';
   return s.replace(/^連接器:/, '');
+}
+
+/** 匯款清單推進來的明細備註去掉開頭單號：「[APV-261208-001] 12 月店面租金，12/05 匯款」→「12 月店面租金，12/05 匯款」（單位請款的照舊留單號） */
+export function entryNote(e) {
+  const n = String((e && e.note) || '');
+  return /費用請款:(例行款|手動匯款)/.test(String((e && e.source) || '')) ? n.replace(/^\[APV-[\d-]+\]\s*/, '') : n;
+}
+/** 被自動讓位取代（作廢）的那筆：「每月固定 85,000」＋「，已由 12/05 匯款取代」；不是自動讓位的回 null */
+export function supersededText(e) {
+  const m = /已由.{1,20}取代$/.exec(String((e && e.note) || ''));
+  return m ? { head: sourceName(e.source) + ' ' + cellText(Number(e.amount)), tail: '，' + m[0] } : null;
 }
 
 /** 人填的明細（格子裡可以直接改）；跟後端 isHumanEntrySource_ 一致，另加上個月帶來的庫存 */

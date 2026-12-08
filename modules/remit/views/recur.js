@@ -42,7 +42,8 @@ export function mountRecur(el, ctx) {
     return `<tr data-role="recur-row" data-id="${esc(r.id)}">
       <td class="remit-nw" data-label="每月">${esc(String(r.pay_day))} 號</td>
       <td data-label="單位">${esc(r.unit_name)}</td>
-      <td class="remit-payee" data-label="對象">${esc(r.payee)}<div class="remit-sub">${esc(r.desc)}</div></td>
+      <td class="remit-payee" data-label="對象">${esc(r.payee)}<div class="remit-sub">${esc(r.desc)}</div>
+        <div class="remit-pnl-lines" data-role="pnl-lines"><div data-role="pnl-rule">${esc(r.pnl_rule || '')}</div>${r.this_month && r.this_month.text ? `<div data-role="month-text">${esc(r.this_month.text)}</div>` : ''}</div></td>
       <td data-label="科目">${esc(r.category_name)}</td>
       <td class="num" data-label="金額">${esc(ruleAmountText(r))}</td>
       <td class="remit-nw" data-label="期間">${esc(periodText(r))}</td>

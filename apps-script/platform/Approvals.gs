@@ -1493,7 +1493,8 @@ function apvPnlClaim_(nowMs, limit) {
 /**
  * 記錄一次推送結果（寫 apv_pnl，一單一列）。result：
  *  {ok:true, month, row_id}（含損益回 dup）→ done；{code:'STORE_INACTIVE'} → pending、明天 06:00 再試（不算失敗次數）；
- *  {code:'ACC_CONFLICT'}（房租水電四類，損益該月該科目已有其他來源）→ pending、tries+1、明天 06:00 再試，stat 立刻列問題（conflict:true）；
+ *  {code:'MONTH_FINALIZED'}（例行款／手動款房租水電四類：所屬月份損益已定稿，損益不寫、不改記當月）→ pending、tries+1、明天 06:00 再試（會計解除定稿後自動補進），stat 立刻列問題（finalized:true）；
+ *  例行款／手動款成功時另把損益回的 skipped／human_amount／replaced 存進 apv_remit_extra.pnl_json（清單顯示「已入損益…取代…」「沿用」用）；
  *  {code:'BAD_INPUT'}（或 claim 自己標的 BAD_MONTH）→ failed（永久）；其他碼（AUTH／BAD_RESPONSE／NETWORK／TIMEOUT／INTERNAL／LOCKED／BUSY…）→ pending、tries+1、指數退避（30 分起、上限 6 小時）。
  * 已是 done／failed 的單不再改（回目前狀態）。第三參數 nowMs 只給測試。回 {ok:true, state, tries, last_code} 或 {ok:false, error}。
  */
@@ -1503,13 +1504,13 @@ function apvPnlMark_(formId, result, nowMs) {
   return apvWithLock_(function () {
     if (!apvReady_() || !stfSheet_(APV_SHEET_PNL)) return { ok: false, error: 'not_inited' };
     var fr = apvFindForm_(id);
-    var item = null;
+    var item = null, xr = null;
     if (fr) {
       var ra;
       apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) { if (apvStr_(r.o.form_id) === id && Number(r.o.rev) === fr.f.rev) ra = r.o.amount; });
       item = apvPnlItemOf_(fr.f, ra);
     } else {
-      apvReadExtra_().forEach(function (x) { if (x.o.id === id) item = apvPnlExtraItemOf_(x.o); });   // 例行款、手動款（第 12 節）
+      apvReadExtra_().forEach(function (x) { if (x.o.id === id) { xr = x; item = apvPnlExtraItemOf_(x.o); } });   // 例行款、手動款（第 12 節）
     }
     if (!item) return { ok: false, error: 'not_found' };
     var now = Number(nowMs) || apvNow_();
@@ -1522,14 +1523,15 @@ function apvPnlMark_(formId, result, nowMs) {
     var tries = Number(o.tries) || 0;
     if (res.ok === true && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(res.month || ''))) {
       o.state = 'done'; o.month = String(res.month); o.row_id = apvStr_(res.row_id).slice(0, 60); o.last_code = ''; o.next_at = 0;
+      if (xr) apvPutRow_(APV_SHEET_EXTRA, APV_EXTRA_HEADERS, xr.row, Object.assign({}, xr.o, { pnl_json: JSON.stringify(apvPnlResultInfo_(res)) }));
     } else {
       var code = res.ok === true ? 'BAD_RESPONSE' : String(res.code === undefined || res.code === null ? '' : res.code).replace(/[^A-Za-z0-9_]/g, '').slice(0, 30);
       if (!code) code = 'INTERNAL';
       o.last_code = code;
       if (code === 'STORE_INACTIVE') {
         o.state = 'pending'; o.next_at = apvPnlTomorrow6_(now);
-      } else if (code === 'ACC_CONFLICT') {
-        // 損益該店該月這個科目已有其他來源（只有房租水電四類會回）：不算資料錯，等人把重複來源處理掉；明天 06:00 再試、立刻進問題清單
+      } else if (code === 'MONTH_FINALIZED') {
+        // 所屬月份損益已定稿（只有房租水電四類會回）：不算資料錯，請會計決定；明天 06:00 再試（解除定稿就自動補進）、立刻進問題清單
         tries += 1; o.tries = tries; o.state = 'pending'; o.next_at = apvPnlTomorrow6_(now);
       } else if (code === 'BAD_INPUT' || code === 'BAD_MONTH') {
         o.state = 'failed'; o.next_at = 0; tries += 1; o.tries = tries;
@@ -1545,6 +1547,26 @@ function apvPnlMark_(formId, result, nowMs) {
     return { ok: true, state: o.state, tries: tries, last_code: apvStr_(o.last_code) };
   });
 }
+
+/** 損益回的 skipped／human_amount／replaced → 清單要顯示的摘要（來源換成看得懂的名稱；不存列號） */
+function apvPnlResultInfo_(res) {
+  var rep = Array.isArray(res.replaced) ? res.replaced.slice(0, 5).map(function (r) {
+    return { name: apvPnlSourceName_(r && r.source), amount: Number(r && r.amount) || 0 };
+  }) : [];
+  if (res.skipped === 'HUMAN') return { kind: 'human', month: String(res.month), human_amount: Number(res.human_amount) || 0 };
+  return { kind: rep.length ? 'replaced' : 'ok', month: String(res.month), replaced: rep };
+}
+/** 損益明細來源 → 畫面名稱（同損益月表）：固定＝每月固定、連接器:現金帳＝現金帳、進貨＝貨單、POS */
+function apvPnlSourceName_(src) {
+  var s = apvStr_(src);
+  if (s === '固定') return '每月固定';
+  if (s === '上月結轉') return '上月結轉';
+  if (/^連接器:/.test(s)) return s.slice(4).slice(0, 20) || '連接器';
+  if (/進貨/.test(s)) return '貨單';
+  if (/POS/.test(s)) return 'POS';
+  return '系統帶入';
+}
+function apvMoneyText_(n) { return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
 /**
  * 有問題的單給 mini 寫通知匣與 health：failed；pending 但 tries ≥ 6；pending 且結案（單的 updated_at）超過 7 天還沒推進去（含 STORE_INACTIVE 一直沒啟用、從沒被標過的）。
@@ -1579,7 +1601,7 @@ function apvPnlStat_(nowMs) {
     if (st === 'failed') { out.push({ form_id: item.form_id, state: 'failed', tries: tries, last_code: apvStr_(p.last_code), aged: false }); return; }
     pending++;
     var aged = now - (x.o.paid_at || now) > APV_PNL_AGED_MS;
-    if (p && apvStr_(p.last_code) === 'ACC_CONFLICT') { out.push({ form_id: item.form_id, state: 'pending', tries: tries, last_code: 'ACC_CONFLICT', aged: aged, conflict: true }); return; }
+    if (p && apvStr_(p.last_code) === 'MONTH_FINALIZED') { out.push({ form_id: item.form_id, state: 'pending', tries: tries, last_code: 'MONTH_FINALIZED', aged: aged, finalized: true, month: item.spend_month }); return; }
     if (tries >= APV_PNL_ALERT_TRIES || aged) out.push({ form_id: item.form_id, state: 'pending', tries: tries, last_code: p ? apvStr_(p.last_code) : '', aged: aged });
   });
   return { count: out.length, pending: pending, problems: out.slice(0, 20) };
@@ -2014,7 +2036,7 @@ var APV_SHEET_EXTRA_LOG = 'apv_remit_extra_log';
 var APV_RECUR_HEADERS = ['id', 'unit', 'vendor_id', 'payee', 'category', 'amount_mode', 'amount', 'pay_day', 'start_month', 'end_month', 'desc',
   'active', 'from_month', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev'];
 var APV_EXTRA_HEADERS = ['id', 'kind', 'recur_id', 'month', 'unit', 'vendor_id', 'payee', 'category', 'amount', 'pay_date', 'desc', 'state',
-  'paid_date', 'paid_by', 'paid_at', 'bank_json', 'note', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev'];
+  'paid_date', 'paid_by', 'paid_at', 'bank_json', 'note', 'created_at', 'created_by', 'updated_at', 'updated_by', 'rev', 'pnl_json'];
 var APV_EXTRA_LOG_HEADERS = ['at', 'actor', 'target', 'action', 'before_json', 'after_json', 'note'];
 var APV_EXTRA_KIND_NAME = { recur: '例行款', manual: '手動匯款' };
 var APV_RECUR_MAX = 500;
@@ -2065,7 +2087,7 @@ function apvReadExtra_() {
       unit: apvStr_(o.unit), vendor_id: apvStr_(o.vendor_id), payee: apvStr_(o.payee), category: apvStr_(o.category), amount: apvNum_(o.amount),
       pay_date: apvStr_(o.pay_date), desc: apvStr_(o.desc), state: apvStr_(o.state) || 'pending', paid_date: apvStr_(o.paid_date), paid_by: apvStr_(o.paid_by),
       paid_at: Number(o.paid_at) || 0, bank_json: apvStr_(o.bank_json), note: apvStr_(o.note), created_at: Number(o.created_at) || 0, created_by: apvStr_(o.created_by),
-      updated_at: Number(o.updated_at) || 0, updated_by: apvStr_(o.updated_by), rev: Number(o.rev) || 1 } };
+      updated_at: Number(o.updated_at) || 0, updated_by: apvStr_(o.updated_by), rev: Number(o.rev) || 1, pnl_json: apvStr_(o.pnl_json) } };
   }).filter(function (r) { return r.o.id !== ''; });
 }
 /** apv_remit_extra 已用掉的單號（表單流水號也要看，免得撞號） */
@@ -2208,7 +2230,7 @@ function apvExtraPushed_(id) {
 }
 
 /** 匯款清單一列（例行款／手動款；欄位與 apvRemitRow_ 同一套，多 kind、extra、virtual、need_amount、can_manage） */
-function apvExtraRow_(c, o, vById, accts, mg, logs, conflicts) {
+function apvExtraRow_(c, o, vById, accts, mg, logs, pnlById) {
   var paid = o.state === 'paid';
   var acc = apvAcctLive_(c, accts[o.unit] ? accts[o.unit].emps : []);
   var v = vById[o.vendor_id] || null;
@@ -2226,18 +2248,50 @@ function apvExtraRow_(c, o, vById, accts, mg, logs, conflicts) {
     can_manage: apvRemitCanManage_(mg, o.unit), log: (logs && logs[o.id]) || []
   };
   if (paid) row.paid = { date: o.paid_date, by: o.paid_by, by_name: apvName_(c, o.paid_by), at: o.paid_at, note: o.note };
-  if (paid && conflicts && conflicts[o.id]) row.pnl_conflict = true;   // 損益回 ACC_CONFLICT、還沒寫進去（錢照常匯，提醒會計處理重複來源）
+  if (paid) { var pt = apvExtraPnlText_(c, o, pnlById ? pnlById[o.id] : null); if (pt) { row.pnl_text = pt.text; row.pnl_state = pt.state; } }
   return row;
 }
 function apvExtraAllRows_(c, accts) {
   var vById = apvVendorById_(apvReadVendors_());
   var mg = apvRemitManage_(c, accts);
   var logs = apvExtraLogs_(c, 10);
-  var conflicts = {};
-  ((apvReady_() ? apvPnlRows_() : null) || []).forEach(function (r) {
-    if (apvStr_(r.o.state) === 'pending' && apvStr_(r.o.last_code) === 'ACC_CONFLICT') conflicts[apvStr_(r.o.form_id)] = true;
-  });
-  return apvExtraItems_(c, apvReadExtra_(), apvReadRecur_(), vById).map(function (o) { return apvExtraRow_(c, o, vById, accts, mg, logs, conflicts); });
+  var pnlById = apvPnlById_();
+  return apvExtraItems_(c, apvReadExtra_(), apvReadRecur_(), vById).map(function (o) { return apvExtraRow_(c, o, vById, accts, mg, logs, pnlById); });
+}
+function apvPnlById_() {
+  var m = {};
+  ((apvReady_() ? apvPnlRows_() : null) || []).forEach(function (r) { m[apvStr_(r.o.form_id)] = r.o; });
+  return m;
+}
+/**
+ * 已匯款那筆在損益的狀況（2026-12-08 主管確認頁的字，畫面不出現代碼）：回 {state, text}；不推損益的單位回 null。
+ * state：done（已入）／human（沿用自己填的）／wait（等待）／finalized（所屬月份已定稿）／failed
+ */
+function apvExtraPnlText_(c, o, p) {
+  var item = apvPnlExtraItemOf_(o);
+  if (!item) return null;
+  var st = p ? apvStr_(p.state) : 'pending';
+  var ym = st === 'done' && APV_MONTH_RE.test(apvStr_(p.month)) ? apvStr_(p.month) : item.spend_month;
+  var mm = Number(ym.slice(5, 7)) + ' 月';
+  var name = APV_EXTRA_CATEGORY_NAME[o.category] || o.category;
+  if (st === 'done') {
+    var info = apvParseJson_(o.pnl_json, null) || {};
+    if (info.kind === 'human') return { state: 'human', text: '沒有重複入帳：損益已有自己填的 ' + mm + name + ' ' + apvMoneyText_(info.human_amount) + '，沿用那筆' };
+    var rp = info.kind === 'replaced' && Array.isArray(info.replaced) ? info.replaced : [];
+    return { state: 'done', text: '已入損益：' + apvUnitName_(c, o.unit) + ' ' + mm + name + ' ' + apvMoneyText_(item.amount) +
+      (rp.length ? '（取代' + rp.map(function (r) { return apvStr_(r.name) + ' ' + apvMoneyText_(r.amount); }).join('、') + '）' : '') };
+  }
+  if (st === 'failed') return { state: 'failed', text: '沒有入損益：資料送不進損益，已通知系統管理者' };
+  if (apvStr_(p && p.last_code) === 'MONTH_FINALIZED') return { state: 'finalized', text: '沒有入損益：' + mm + '損益已定稿，請會計決定要不要記到本月' };
+  return { state: 'wait', text: '等待入損益（每 15 分鐘自動送）' };
+}
+/** 例行款分頁「推損益」那行：依科目說明會怎麼進損益 */
+function apvRecurPnlRule_(r) {
+  if (!APV_PNL_UNIT_STORE.hasOwnProperty(r.unit)) return '不推損益：這個單位沒有損益表';
+  var name = APV_EXTRA_CATEGORY_NAME[r.category] || r.category;
+  if (r.category === 'rent') return '推損益：' + name + '，付款當月取代損益的每月固定';
+  if (r.category === 'water' || r.category === 'power' || r.category === 'ngas') return '推損益：' + name + '，若損益已有自己填或上傳的金額就沿用那筆';
+  return '推損益：' + name;
 }
 
 // ---- 欄位檢查 ----
@@ -2273,14 +2327,20 @@ function apvRecurClean_(c, p, vs) {
   return { ok: true, v: { unit: b.unit, vendor_id: b.vendor.id, payee: b.vendor.name, category: b.category, amount_mode: mode, amount: amount, pay_day: day,
     start_month: start, end_month: end, desc: desc } };
 }
-function apvRecurView_(c, r, mg, cur, taken, logs) {
+function apvRecurView_(c, r, mg, cur, taken, logs, pnlById) {
   var t = taken[r.id + '|' + cur];
   var dueNow = apvRecurDueMonths_(r, cur, taken).indexOf(cur) !== -1;
   var st = t ? t.o.state : (dueNow ? 'pending' : 'none');
+  var pt = t && st === 'paid' ? apvExtraPnlText_(c, t.o, pnlById ? pnlById[t.o.id] : null) : null;
+  var monthText = st === 'paid'
+    ? '本月：已匯款' + (!pt ? '' : pt.state === 'done' ? '、已入損益' : pt.state === 'human' ? '、沿用損益自己填的金額' : pt.state === 'wait' ? '、等待入損益'
+      : pt.state === 'finalized' ? '、沒有入損益（損益已定稿）' : '、沒有入損益')
+    : st === 'pending' ? '本月：待匯款' : st === 'skipped' ? '本月：跳過' : '本月：不排';
   return { id: r.id, rev: r.rev, unit: r.unit, unit_name: apvUnitName_(c, r.unit), vendor_id: r.vendor_id, payee: r.payee, category: r.category,
     category_name: APV_EXTRA_CATEGORY_NAME[r.category] || r.category, amount_mode: r.amount_mode, amount: r.amount, pay_day: r.pay_day, start_month: r.start_month,
     end_month: r.end_month, desc: r.desc, active: r.active, updated_at: r.updated_at, updated_by_name: r.updated_by ? apvName_(c, r.updated_by) : '',
-    this_month: { state: st, id: t ? t.o.id : (dueNow ? r.id + '@' + cur : ''), rev: t ? t.o.rev : 0 }, can_manage: apvRemitCanManage_(mg, r.unit), log: logs[r.id] || [] };
+    this_month: { state: st, id: t ? t.o.id : (dueNow ? r.id + '@' + cur : ''), rev: t ? t.o.rev : 0, text: monthText }, pnl_rule: apvRecurPnlRule_(r),
+    can_manage: apvRemitCanManage_(mg, r.unit), log: logs[r.id] || [] };
 }
 
 // ---- 讀取 action ----
@@ -2296,10 +2356,11 @@ function handleApvRecurList_(token) {
   var cur = apvMonth_(c.now);
   var taken = apvRecurTaken_(apvReadExtra_());
   var logs = apvExtraLogs_(c, 5);
+  var pnlById = apvPnlById_();
   var rules = apvReadRecur_().map(function (r) {
     var o = Object.assign({}, r.o);
     if (vById[o.vendor_id]) o.payee = vById[o.vendor_id].name;
-    return apvRecurView_(c, o, mg, cur, taken, logs);
+    return apvRecurView_(c, o, mg, cur, taken, logs, pnlById);
   });
   rules.sort(function (a, b) { return a.active === b.active ? (a.pay_day - b.pay_day || apvCmp_(a.id, b.id)) : (a.active ? -1 : 1); });
   var units = apvRemitManageUnits_(c, mg);
@@ -2322,7 +2383,7 @@ function handleApvRecurSave_(token, payload) {
   var id = apvStr_(payload.id);
   var cur = null;
   var rules = apvReadRecur_();
-  if (id) { rules.forEach(function (r) { if (r.o.id === id) cur = r; }); if (!cur) return apvFail_('not_found', '找不到這筆例行款'); }
+  if (id) { rules.forEach(function (r) { if (r.o.id === id) cur = r; }); if (!cur) return mg.all ? apvFail_('not_found', '找不到這筆例行款') : apvForbidden_('你不能修改這個單位的例行款'); }   // 單位會計：不存在＝別單位（不能探測）
   if (cur && !apvRemitCanManage_(mg, cur.o.unit)) return apvForbidden_('你不能修改這個單位的例行款');
   var cl = apvRecurClean_(c, payload, vs);
   if (!cl.ok) return cl;
@@ -2364,7 +2425,7 @@ function handleApvRecurToggle_(token, payload) {
   if (typeof payload.active !== 'boolean') return apvFail_('bad_request', 'active 要是 true 或 false');
   var cur = null;
   apvReadRecur_().forEach(function (r) { if (r.o.id === apvStr_(payload.id)) cur = r; });
-  if (!cur) return apvFail_('not_found', '找不到這筆例行款');
+  if (!cur) return tmg.all ? apvFail_('not_found', '找不到這筆例行款') : apvForbidden_('你不能停用或啟用這個單位的例行款');   // 單位會計：不存在＝別單位（不能探測）
   if (!apvRemitCanManage_(tmg, cur.o.unit)) return apvForbidden_('你不能停用或啟用這個單位的例行款');
   if (payload.rev !== cur.o.rev) return apvFail_('conflict', '這筆例行款剛被別人改過，請重新整理');
   if (cur.o.active === payload.active) return { ok: true, data: { id: cur.o.id, rev: cur.o.rev } };
@@ -2413,7 +2474,8 @@ function apvExtraOpen_(token, payload, needManage) {
   if (needManage && !mg.all && !Object.keys(mg.units).length) return apvForbidden_('只有財務部主管、系統管理者或該單位的會計可以做這件事');
   if (needManage) {   // 先查單位權限再落地：他單位的人對虛擬代號動作，不能先寫進 apv_remit_extra（驗收 2026-12-08）
     var pk = apvExtraPeekUnit_(c, apvStr_(payload.id));
-    if (pk === null) return apvFail_('not_found', '匯款清單上找不到這筆');
+    // 單位會計：別單位的、不存在的一律同一個 forbidden（不能拿代號探測別單位有沒有這筆）；admin／財務部主管才分 not_found
+    if (pk === null) return mg.all ? apvFail_('not_found', '匯款清單上找不到這筆') : apvForbidden_('你不能改這個單位的匯款');
     if (!apvRemitCanManage_(mg, pk)) return apvForbidden_('你不能改這個單位的匯款');
   }
   var x = apvExtraResolve_(c, apvStr_(payload.id));
@@ -2444,7 +2506,12 @@ function handleApvRemitItemEdit_(token, payload) {
     patch.unit = b.unit; patch.vendor_id = b.vendor.id; patch.payee = b.vendor.name; patch.category = b.category;
   }
   if (p.amount !== undefined) { var a = apvExtraAmount_(p.amount); if (a === null) return apvFail_('bad_request', '金額要是 1～1,000,000,000 的整數'); patch.amount = a; }
-  if (p.pay_date !== undefined) { var pd = apvStr_(p.pay_date); if (!apvDateOk_(pd)) return apvFail_('bad_request', '請選付款日'); patch.pay_date = pd; }
+  if (p.pay_date !== undefined) {
+    var pd = apvStr_(p.pay_date);
+    if (!apvDateOk_(pd)) return apvFail_('bad_request', '請選付款日');
+    patch.pay_date = pd;
+    if (x.o.kind === 'manual') patch.month = pd.slice(0, 7);   // 手動款的月份跟著付款日（例行款的月份＝所屬月份，不跟）
+  }
   if (p.desc !== undefined) { var d = apvText_(p.desc, 1, APV_EXTRA_DESC_MAX); if (d === null) return apvFail_('bad_request', '說明要 1～' + APV_EXTRA_DESC_MAX + ' 字'); patch.desc = d; }
   if (!Object.keys(patch).length) return apvFail_('bad_request', '沒有要改的欄位');
   var filled = (x.o.amount === null || x.o.amount === '') && patch.amount !== undefined;
@@ -2522,7 +2589,10 @@ function apvExtraUnmark_(token, payload) {
 }
 
 // ---- 推損益（apvPnlClaim_／apvPnlMark_／apvPnlStat_ 呼叫）----
-/** 例行款／手動款已匯款那筆要推的內容（與 apvPnlItemOf_ 同欄位）；月份＝付款日的月份（同單位請款用希望付款日） */
+/**
+ * 例行款／手動款已匯款那筆要推的內容：單位請款那幾欄＋origin（recur／manual）＋paid_date（匯款日，損益備註「，12/05 匯款」）。
+ * 月份：例行款＝所屬月份（主管 12/08：提早或延後付都記那個月）；手動款＝付款日的月份（同單位請款用希望付款日）。
+ */
 function apvPnlExtraItemOf_(o) {
   if (!o || o.state !== 'paid') return null;
   var store = APV_PNL_UNIT_STORE.hasOwnProperty(o.unit) ? APV_PNL_UNIT_STORE[o.unit] : '';
@@ -2530,6 +2600,9 @@ function apvPnlExtraItemOf_(o) {
   if (!store || !acc || !apvDateOk_(o.pay_date) || !APV_PNL_FORM_RE.test(o.id)) return null;
   var amount = Number(o.amount);
   if (!isFinite(amount) || amount < 1 || amount > 1000000000 || Math.floor(amount) !== amount) return null;
-  return { form_id: o.id, store_id: store, spend_month: o.pay_date.slice(0, 7), acc_id: acc, amount: amount, desc: String(o.desc || '').slice(0, 60) };
+  var ym = o.kind === 'recur' && apvMonthOk_(o.month) ? o.month : o.pay_date.slice(0, 7);
+  var item = { form_id: o.id, store_id: store, spend_month: ym, acc_id: acc, amount: amount, desc: String(o.desc || '').slice(0, 60), origin: o.kind === 'recur' ? 'recur' : 'manual' };
+  if (apvDateOk_(o.paid_date)) item.paid_date = o.paid_date;
+  return item;
 }
 var APV_PNL_FORM_RE = /^APV-\d{6}-\d{3,}$/;            // 損益 expensePush 與 mini apv.js 只收這個格式
