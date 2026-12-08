@@ -79,11 +79,11 @@ export async function openRuleForm(ctx, opts, rule) {
 }
 
 /** 單次匯款：新增（row 不給）或修改待出帳那一筆（例行款那筆、手動款都用這個；row＝匯款清單那列） */
-export async function openManualForm(ctx, opts, row) {
+export async function openManualForm(ctx, opts, row, defaultUnit) {
   const esc = ctx.fmt.esc;
   const isEdit = !!(row && row.id);
   const v = isEdit ? { unit: row.unit, unit_name: row.unit_name, vendor_id: row.vendor_id, payee: row.payee, category: row.category_id, amount: row.amount, pay_date: row.date, desc: row.desc }
-    : { pay_date: opts.today };
+    : { pay_date: opts.today, unit: defaultUnit && opts.units.some((u) => u.unit === defaultUnit) ? defaultUnit : '' };   // 新增：單位預設帶清單目前選的單位（要是自己能設的）
   const box = domOf(`<div class="stack" data-role="manual-form">
     ${baseFields(esc, opts, v, isEdit)}
     <div class="form-grid-2">
