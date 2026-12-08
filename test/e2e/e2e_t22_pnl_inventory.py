@@ -177,6 +177,80 @@ def run():
             pg.click(fr + ' [data-act="del-item"]')
             pg.click('.dialog button:has-text("刪除")')
             pg.wait_for_selector(fr, state='detached')
+
+            # 新增品項／新增分類防重複：同一瞬間送出兩次只能有一筆；失敗後按鈕恢復、內容保留、可再送
+            names = lambda nm: [i['name'] for c in backend('getInventory', {'store_id': 'S02', 'month': M1})['data']['cats'] for i in c['items'] if i['name'] == nm]
+            cats_of = lambda nm: [c for c in backend('getInventory', {'store_id': 'S02', 'month': M1})['data']['cats'] if c['name'] == nm]
+            dbl = "(f) => { const b = f.querySelector('[type=submit]'); f.requestSubmit(); const a = b.disabled; f.requestSubmit(); return a; }"
+            pg.fill(K + '[data-role="pv-item-name"]', '連點品項')
+            pg.select_option(K + '[data-role="pv-item-cat"]', label='食材')
+            pg.fill(K + '[data-role="pv-item-price"]', '7')
+            off = pg.locator(K + '[data-role="pv-add-item"]').evaluate(dbl)
+            pg.wait_for_selector(cat('食材') + ' [data-role="pv-item"]:has(input[value="連點品項"])')
+            saved(pg, '已新增品項')
+            check(off is True, '新增品項：第一次送出後按鈕立刻停用')
+            check(len(names('連點品項')) == 1 and pg.locator(cat('食材') + ' [data-role="pv-item"]:has(input[value="連點品項"])').count() == 1, '新增品項：同一瞬間送出兩次，後端只有一筆：%s' % names('連點品項'))
+            check(pg.locator(K + '[data-role="pv-add-item"] [type=submit]').is_enabled() and pg.locator(K + '[data-role="pv-item-name"]').input_value() == '', '新增品項：成功後按鈕恢復、表單清空')
+            pg.click(cat('食材') + ' [data-role="pv-item"]:has(input[value="連點品項"]) [data-act="del-item"]')
+            pg.click('.dialog button:has-text("刪除")')
+            pg.wait_for_selector(cat('食材') + ' [data-role="pv-item"]:has(input[value="連點品項"])', state='detached')
+
+            pg.fill(K + '[data-role="pv-new-name"]', '連點分類')
+            pg.select_option(K + '[data-role="pv-new-acc"]', label='包材庫存盤點')
+            off = pg.locator(K + '[data-role="pv-add-cat"]').evaluate(dbl)
+            pg.wait_for_selector(cat('連點分類'))
+            saved(pg, '已新增分類')
+            pg.wait_for_timeout(800)
+            check(off is True, '新增分類：第一次送出後按鈕立刻停用')
+            check(len(cats_of('連點分類')) == 1 and pg.locator(K + '.toast:has-text("已經有")').count() == 0 and pg.locator('.toast:has-text("已經有")').count() == 0, '新增分類：同一瞬間送出兩次，後端只有一個、第二次沒送出（沒有「已經有」錯誤）')
+            pg.click(cat('連點分類') + ' [data-act="del-cat"]')
+            pg.click('.dialog button:has-text("刪除")')
+            pg.wait_for_selector(cat('連點分類'), state='detached')
+
+            # 失敗（分類同名被擋）：按鈕恢復、剛填的內容還在、改名後可以再送
+            pg.fill(K + '[data-role="pv-new-name"]', '食材')
+            pg.select_option(K + '[data-role="pv-new-acc"]', label='包材庫存盤點')
+            acc0 = pg.locator(K + '[data-role="pv-new-acc"]').input_value()
+            pg.click(K + '[data-role="pv-add-cat"] [type=submit]')
+            pg.wait_for_selector('.toast:has-text("已經有「食材」這個分類")', timeout=15000)
+            pg.wait_for_function("() => { const b = document.querySelector('[data-keep=pnl] [data-role=pv-add-cat] [type=submit]'); return b && !b.disabled; }", timeout=15000)
+            check(pg.locator(K + '[data-role="pv-new-name"]').input_value() == '食材' and pg.locator(K + '[data-role="pv-new-acc"]').input_value() == acc0 != '', '新增分類失敗（同名被擋）：按鈕恢復、名稱與所選組別保留')
+            pg.fill(K + '[data-role="pv-new-name"]', '失敗後再送')
+            pg.click(K + '[data-role="pv-add-cat"] [type=submit]')
+            pg.wait_for_selector(cat('失敗後再送'))
+            saved(pg, '已新增分類')
+            check(len(cats_of('失敗後再送')) == 1, '新增分類：失敗後改名再送成功，後端一個')
+            pg.click(cat('失敗後再送') + ' [data-act="del-cat"]')
+            pg.click('.dialog button:has-text("刪除")')
+            pg.wait_for_selector(cat('失敗後再送'), state='detached')
+
+            # 失敗（品項要放的分類已被別人刪掉）：按鈕恢復、品名單位單價保留、改選分類可再送
+            inv_t = backend('getInventory', {'store_id': 'S02', 'month': M1})['data']
+            acc_ok = [c['acc_id'] for c in inv_t['cats'] if c['name'] == '食材'][0]
+            tmp = backend('saveInventory', {'store_id': 'S02', 'month': M1, 'op': 'saveCat', 'name': '暫存分類', 'acc_id': acc_ok})
+            check(tmp['ok'], '準備：暫存分類：%s' % tmp.get('error'))
+            go(pg, 'S02', M2)   # 換月再換回來＝重新載入，才看得到剛由後端建的分類
+            go(pg, 'S02', M1)
+            pg.wait_for_selector(cat('暫存分類'))
+            pg.select_option(K + '[data-role="pv-item-cat"]', label='暫存分類')
+            pg.fill(K + '[data-role="pv-item-name"]', '失敗再送品項')
+            pg.fill(K + '[data-role="pv-item-unit"]', '箱')
+            pg.fill(K + '[data-role="pv-item-price"]', '9')
+            tmp_id = [c['cat_id'] for c in backend('getInventory', {'store_id': 'S02', 'month': M1})['data']['cats'] if c['name'] == '暫存分類'][0]
+            check(backend('saveInventory', {'store_id': 'S02', 'month': M1, 'op': 'deleteCat', 'cat_id': tmp_id})['ok'], '準備：別人把暫存分類刪掉')
+            pg.click(K + '[data-role="pv-add-item"] [type=submit]')
+            pg.wait_for_selector('.toast:has-text("找不到這個分類")', timeout=15000)
+            pg.wait_for_function("() => { const b = document.querySelector('[data-keep=pnl] [data-role=pv-add-item] [type=submit]'); return b && !b.disabled; }", timeout=15000)
+            check([pg.locator(K + '[data-role="%s"]' % r).input_value() for r in ('pv-item-name', 'pv-item-unit', 'pv-item-price')] == ['失敗再送品項', '箱', '9'], '新增品項失敗（分類已被刪）：按鈕恢復、品名單位單價保留')
+            pg.select_option(K + '[data-role="pv-item-cat"]', label='食材')
+            pg.click(K + '[data-role="pv-add-item"] [type=submit]')
+            pg.wait_for_selector(cat('食材') + ' [data-role="pv-item"]:has(input[value="失敗再送品項"])')
+            saved(pg, '已新增品項')
+            check(len(names('失敗再送品項')) == 1, '新增品項：失敗後改選分類再送成功，後端一筆')
+            pg.click(cat('食材') + ' [data-role="pv-item"]:has(input[value="失敗再送品項"]) [data-act="del-item"]')
+            pg.click('.dialog button:has-text("刪除")')
+            pg.wait_for_selector(cat('食材') + ' [data-role="pv-item"]:has(input[value="失敗再送品項"])', state='detached')
+
             add_item(pg, '食材', '牛肉', '公斤', '250', '3.5', '冷凍庫')
             add_item(pg, '食材', '高麗菜', '顆', '40', '10')
             add_item(pg, '食材', '試算刪除', '包', '1', '1')
