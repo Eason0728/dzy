@@ -17,6 +17,7 @@ const CSS = `
 .remit-bank .remit-no{font-variant-numeric:tabular-nums;font-weight:700}
 .remit-table td.remit-nw{white-space:nowrap}
 .remit-due{color:var(--danger);font-weight:700}
+.remit-log{margin:4px 0 0;padding-left:1.2em;font-size:.9em;line-height:1.6}
 @media (max-width:860px){
   .remit-table thead{display:none}
   .remit-table,.remit-table tbody,.remit-table tr,.remit-table td{display:block;width:100%}

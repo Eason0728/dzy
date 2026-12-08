@@ -32,6 +32,8 @@ export const READ_ACTIONS = {
     'apvThresholdGet', 'apvRoutePreview', 'apvMine', 'apvTodo', 'apvGet', 'apvList', 'apvExport', 'apvFileMeta',
     // 2026-11-18 匯款清單：純讀取（apvRemitMark／apvRemitUnmark／apvVendorSave／apvVendorToggle／apvAcctSave 是寫入，不列）
     'apvRemitList', 'apvRemitSummary', 'apvVendorList', 'apvVendorNames', 'apvAcctGet',
+    // 2026-12-08 例行款：讀取（apvRecurSave／apvRecurToggle／apvRemitAdd／apvRemitItemEdit／apvRemitItemSkip／apvRemitItemDelete 是寫入，不列）
+    'apvRecurList',
     // 區域（2026-10-25，docs/regions/spec.md 第 9 節）：純讀取；regionSave（preview:false）／regionSwitch 不列（寫入，試跑會攔）
     'regionList', 'regionCheck',
     // LINE 認身分（2026-10-25）：同仁名單顯示最近 LINE 紀錄的純讀取；lineRevoke（寫入）不列，試跑會攔
