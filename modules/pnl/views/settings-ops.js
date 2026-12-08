@@ -8,8 +8,8 @@
 
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
-import { monthList } from './common.js';
-import { loadXlsx } from '../lib/load-xlsx.js';
+import { monthPickerHtml } from './common.js';
+import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import {
   formatRefreshFixedResult, formatConnectorIssues, describeDraftResult, describeRefreshConnectors, jobProgressText,
   describeSelfCheck, describeSeedPreview, describeConnectorPreview, buildEntriesCsvRows
@@ -17,6 +17,8 @@ import {
 import { buildDetailAoa, buildWorkbook, workbookBytes, xlsxFilename } from './export-xlsx-lib.js';
 import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
 
+// 原本 <input type="month">（建立草稿、立即拉取連接器）只有上限（當月）、沒有下限：年份往前列到 2020 年
+const MP_FLOOR = '2020-01';
 const opt = (esc, value, text, cur) => `<option value="${esc(value)}"${String(value) === String(cur) ? ' selected' : ''}>${esc(text)}</option>`;
 const say = (key, cls) => `<p class="field-hint${cls ? ' ' + cls : ''}" data-say="${key}" data-role="pnl-say-${key}" role="status"></p>`;
 
@@ -58,18 +60,18 @@ const month = {
       <div class="card stack" data-role="pnl-set-create"><div class="card-title">建立草稿</div>${none}
         <p class="field-hint">月份上限＝當月（每天 06:30 本來就會建當月草稿，1 號 06:30 前或排程沒跑時可以手動補建）。預設上個月（月結最常用）。</p>
         <div class="form-grid-2">${storeSelect(S, 'pnl-create-store', 'pnl-create-store', 'createStore', active)}
-          <div class="field"><label class="field-label" for="pnl-create-month">月份</label><input class="input" type="month" id="pnl-create-month" data-f="createMonth" data-role="pnl-create-month" max="${esc(thisMonth)}" value="${esc(o.createMonth)}"></div></div>
+          <div class="field"><label class="field-label" for="pnl-create-month">月份</label>${monthPickerHtml(esc, { id: 'pnl-create-month', f: 'createMonth', role: 'pnl-create-month', value: o.createMonth, max: thisMonth, min: MP_FLOOR })}</div></div>
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="create-draft" data-role="pnl-create-draft"${none ? ' disabled' : ''}>建立草稿</button>
           <button type="button" class="btn btn-secondary" data-act="refresh-fixed" data-role="pnl-refresh-fixed"${none ? ' disabled' : ''}>重新帶入固定值</button></div>
         ${say('create')}${say('fixed')}</div>
       <div class="card stack" data-role="pnl-set-refresh"><div class="card-title">立即拉取連接器</div>
         <p class="field-hint">只重拉「連接器」取值方式的科目，手動填過的科目不會被覆蓋；調撥連接器建議在每個月定稿前重拉一次（單據可能後補簽收，數字會變動）。月份列必須已經存在（通常是建過草稿之後）。</p>
         <div class="form-grid-2">${storeSelect(S, 'pnl-refresh-store', 'pnl-refresh-store', 'refreshStore', active)}
-          <div class="field"><label class="field-label" for="pnl-refresh-month">月份</label><input class="input" type="month" id="pnl-refresh-month" data-f="refreshMonth" data-role="pnl-refresh-month" max="${esc(thisMonth)}" value="${esc(o.refreshMonth)}"></div></div>
+          <div class="field"><label class="field-label" for="pnl-refresh-month">月份</label>${monthPickerHtml(esc, { id: 'pnl-refresh-month', f: 'refreshMonth', role: 'pnl-refresh-month', value: o.refreshMonth, max: thisMonth, min: MP_FLOOR })}</div></div>
         <div class="card-row"><button type="button" class="btn btn-secondary" data-act="refresh-conn" data-role="pnl-refresh-conn"${none ? ' disabled' : ''}>立即拉取連接器</button></div>${say('refresh')}</div>
       <div class="card stack" data-role="pnl-set-finalize"><div class="card-title">定稿／解除定稿</div>
         <div class="form-grid-2">${storeSelect(S, 'pnl-fin-store', 'pnl-fin-store', 'finStore', active)}
-          <div class="field"><label class="field-label" for="pnl-fin-month">月份</label><select class="input" id="pnl-fin-month" data-f="finMonth" data-role="pnl-fin-month">${monthList(thisMonth, 24).map((m) => opt(esc, m, m, o.finMonth)).join('')}</select></div></div>
+          <div class="field"><label class="field-label" for="pnl-fin-month">月份</label>${monthPickerHtml(esc, { id: 'pnl-fin-month', f: 'finMonth', role: 'pnl-fin-month', value: o.finMonth, max: thisMonth })}</div></div>
         <div class="card-row"><button type="button" class="btn btn-secondary" data-act="fin-load" data-role="pnl-fin-load"${none ? ' disabled' : ''}>查看這個月的狀態</button></div>
         ${finBody}${say('fin')}</div></div>`;
   },
@@ -183,7 +185,7 @@ const exportTab = {
     return `<div class="card stack" data-role="pnl-set-export"><div class="card-title">匯出損益與明細 Excel</div>
       <p class="field-hint">匯出該店該月的 Excel（.xlsx）：第一個分頁「本月損益」與畫面相同，列出營業收入、各項費用的細項與小計、淨利；最後一個分頁「明細」是逐筆明細（含作廢）。選「全部門市」時，每家門市各有一個「本月損益」分頁。月份明細超過上限時，後端會請你改由資料庫匯出。</p>
       <div class="form-grid-2"><div class="field"><label class="field-label" for="pnl-export-store">門市</label><select class="input" id="pnl-export-store" data-f="exportStore" data-role="pnl-export-store">${list.map((s) => opt(esc, s.store_id, (s.name || s.store_id) + (s.store_id === 'ALL' ? '' : '（' + s.store_id + '）'), o.exportStore)).join('')}</select></div>
-        <div class="field"><label class="field-label" for="pnl-export-month">月份</label><select class="input" id="pnl-export-month" data-f="exportMonth" data-role="pnl-export-month">${monthList(currentMonth(), 24).map((m) => opt(esc, m, m, o.exportMonth)).join('')}</select></div></div>
+        <div class="field"><label class="field-label" for="pnl-export-month">月份</label>${monthPickerHtml(esc, { id: 'pnl-export-month', f: 'exportMonth', role: 'pnl-export-month', value: o.exportMonth, max: currentMonth() })}</div></div>
       <div class="card-row"><button type="button" class="btn btn-primary" data-act="export-xlsx" data-role="pnl-export-xlsx">下載 Excel</button></div>${say('export')}</div>`;
   },
   async event(S, kind, t) {
@@ -207,18 +209,18 @@ const exportTab = {
       });
       // 本月損益分頁：一家一頁，資料與「本月損益」頁同一支 getMonth、同一支 buildSheet
       const got = await collectMonthSheets(S.ctx, {
-        ids: sid === 'ALL' ? S.data.stores.map((s) => s.store_id) : [sid], month: mon, accounts: S.data.accounts, labelOf: storeLabel, isAlive: () => S.alive,
+        ids: sid === 'ALL' ? S.data.stores.map((s) => s.store_id) : [sid], month: mon, accounts: S.data.accounts, labelOf: storeLabel, brandOf: (id) => (meta[id] && meta[id].brand) || '', isAlive: () => S.alive,
         onProgress: (i, n) => S.say('export', '讀取本月損益 ' + i + '／' + n + '…')
       });
       if (!got) return;
       if (!got.ok) { S.say('export', '讀不到本月損益：' + got.error, true); return S.toast('讀不到本月損益：' + got.error, 'danger'); }
       const monthSheets = got.sheets, failed = got.failed;
       let XLSX;
-      try { XLSX = await loadXlsx(); } catch (e) { S.say('export', '載入 Excel 元件失敗，請重新整理再試', true); return S.toast('載入 Excel 元件失敗', 'danger'); }
+      try { XLSX = await loadXlsxStyle(); } catch (e) { S.say('export', '載入 Excel 元件失敗，請重新整理再試', true); return S.toast('載入 Excel 元件失敗', 'danger'); }
       if (!S.alive) return;
       const label = sid === 'ALL' ? '全部' : storeLabel(sid);
       const filename = xlsxFilename('明細', label, mon);
-      downloadXlsxFile(filename, workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(rows))));
+      downloadXlsxFile(filename, workbookBytes(XLSX, buildWorkbook(XLSX, monthSheets, buildDetailAoa(rows, sid === 'ALL' ? '' : (meta[sid] && meta[sid].brand) || ''))));
       const warn = failed.length ? '；' + failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）' : '';
       S.say('export', '已下載 ' + filename + '（本月損益 ' + monthSheets.length + ' 頁、明細 ' + entries.length + ' 筆）' + warn, failed.length > 0);
       S.toast('已下載 ' + filename, failed.length ? 'warn' : 'ok');

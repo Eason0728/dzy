@@ -12,8 +12,8 @@ import { call, errText } from '../lib/api.js';
 import { loadXlsx } from '../lib/load-xlsx.js';
 import { getSettings, storeOptions, settle, sel } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { monthList, loadingHtml, noticeHtml, errorHtml } from './common.js';
-import { cellText, monthText, parseAmount } from './month-lib.js';
+import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml } from './common.js';
+import { cellText, parseAmount } from './month-lib.js';
 import { parseQty, visibleOptions, qtyText, diffInfo, lastText, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
 
 const STYLE = `
@@ -371,19 +371,19 @@ export function mountInventory(el, ctx) {
     const list = stores();
     if (!list.length) { el.innerHTML = noticeHtml(esc, '目前沒有你可以看的單位', 'pnl-nostore'); return; }
     settle(list, ctx.params);
-    const months = monthList(currentMonth(), 24);
-    if (months.indexOf(sel.month) === -1) months.push(sel.month);
     el.innerHTML = `<style data-pnl="inventory">${STYLE}</style><div class="pv" data-role="pv-root"><div class="pv-pick">
       <select aria-label="單位" data-role="pnl-store">${list.map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
-      <select aria-label="月份" data-role="pnl-month">${months.map((m) => `<option value="${esc(m)}"${m === sel.month ? ' selected' : ''}>${esc(monthText(m))}</option>`).join('')}</select></div>
+      ${monthPickerHtml(esc, { value: sel.month, max: currentMonth(), role: 'pnl-month', cls: '' })}</div>
       <div data-role="pv-body"></div></div>`;
     await load();
   }
 
   const on = [['click', onClick], ['focusout', onFocusOut], ['change', onChange], ['submit', onSubmit], ['keydown', onKeydown]];
   on.forEach((x) => el.addEventListener(x[0], x[1]));
+  const offMp = bindMonthPickers(el);
   init();
   return function unmount() {
+    offMp();
     const act = document.activeElement;
     if (act && el.contains(act) && act.classList.contains('in')) { const tr = act.closest('[data-role="pv-item"]'); if (tr && editable()) saveItemRow(tr, true); }
     alive = false;

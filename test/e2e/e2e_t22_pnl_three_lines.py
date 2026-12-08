@@ -10,7 +10,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import USERS, MockBackend, check, finish, start_server, pick_port
+from common import USERS, MockBackend, check, finish, start_server, pick_port, pick_month, month_picker_state
 
 from playwright.sync_api import sync_playwright
 
@@ -79,7 +79,7 @@ def main():
                 if store:
                     pg.select_option(KEEP + ' [data-role="pnl-store"]', store)
                 if month:
-                    pg.select_option(KEEP + ' [data-role="pnl-month"]', month)
+                    pick_month(pg, KEEP + ' [data-role="pnl-month"]', month)
                 pg.wait_for_function("() => !document.querySelector('[data-keep=pnl] [data-role=pnl-skeleton]')", timeout=20000)
                 pg.wait_for_selector(KEEP + ' [data-role="pnl-metric"]', timeout=20000)
 
@@ -101,8 +101,8 @@ def main():
             check(pg.locator(CARD).count() == 0, '切到美村：不顯示三行、舊內容不殘留')
             pick(pg, 'ALL')
             check(pg.locator(CARD).count() == 0, '全部門市：不顯示三行')
-            opts = pg.locator(KEEP + ' [data-role="pnl-month"] option').evaluate_all('e => e.map(x => x.value)')
-            check('2026-08' in opts, '月份清單前提')
+            st = month_picker_state(pg, KEEP + ' [data-role="pnl-month"]')
+            check('2026' in st['years'] and ('08', False) in [tuple(x) for x in st['months']], '月份選單前提：年選單有 2026，且 2026 年 8 月可選')
             pick(pg, 'S01', '2026-08')
             check(pg.locator(LINES).count() == 3, '切回光復：三行重新出現')
 

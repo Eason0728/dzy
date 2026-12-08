@@ -10,7 +10,7 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, isAdmin, invalidateSettings } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { loadingHtml, noticeHtml, errorHtml } from './common.js';
+import { loadingHtml, noticeHtml, errorHtml, bindMonthPickers } from './common.js';
 import { clone, shiftMonth, mapRowsFrom, shadowUsers, diffIsEmpty } from './settings-lib.js';
 import { TABLE_SECTIONS } from './settings-tables.js';
 import { OPS_SECTIONS } from './settings-ops.js';
@@ -179,6 +179,7 @@ export function mountSettings(el, ctx) {
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
   el.addEventListener('change', onChange);
+  const offMp = bindMonthPickers(el);
 
   const wanted = ctx.params && ctx.params.tab;
   if (wanted && SECTIONS.some((s) => s.id === wanted)) S.tab = wanted;
@@ -189,6 +190,7 @@ export function mountSettings(el, ctx) {
   return function unmount() {
     S.alive = false;
     loadSeq++;
+    offMp();
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);
     el.removeEventListener('change', onChange);

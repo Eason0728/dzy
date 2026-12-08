@@ -9,8 +9,8 @@
 import { call, errText } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite } from '../state.js';
 import { currentMonth } from '../bridge.js';
-import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, downloadEntriesCsv } from './common.js';
-import { loadXlsx } from '../lib/load-xlsx.js';
+import { loadingHtml, noticeHtml, errorHtml, storeSelectHtml, monthSelectHtml, bindMonthPickers, downloadEntriesCsv } from './common.js';
+import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import { buildPnlTableAoa, buildWorkbook, workbookBytes, xlsxFilename, PNL_TABLE_LAST } from './export-xlsx-lib.js';
 import { collectMonthSheets, downloadXlsxFile } from './export-xlsx.js';
 import {
@@ -50,6 +50,7 @@ const STYLE = `
 .pnl-skel{display:block;border-radius:6px;background:var(--line);animation:pnl-pulse 1.2s ease-in-out infinite}
 .pnl-skel-v{height:28px;width:150px;margin-bottom:8px}.pnl-skel-l{height:12px;width:110px;margin-top:8px}.pnl-skel-c{height:168px;width:100%}
 @keyframes pnl-pulse{50%{opacity:.4}}
+@media (max-width:480px){.pnl-filters{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:767px){.pnl-metric{grid-template-columns:1fr;padding:12px}.pnl-metric-value{font-size:calc(22px*var(--fz))}}
 `;
 
@@ -71,6 +72,7 @@ export function mountDashboard(el, ctx) {
   const nowMonth = () => currentMonth();
   const accountsNow = () => (cur && cur.data.accounts) || (settings && settings.accounts) || [];   // 單位有自己的科目就用它的
   const nameOf = (sid) => nameMap[sid] || sid;
+  const brandOf = (sid) => { const s = storeList.find((x) => x.store_id === sid); return (s && s.brand) || ''; };   // Excel 標題列／表頭的品牌色
   const q = (s) => el.querySelector(s);
 
   function buildNames() {
@@ -126,15 +128,15 @@ export function mountDashboard(el, ctx) {
       const rows = buildPnlCsvRows(accounts, c.data.result || {});
       const got = await collectMonthSheets(ctx, {
         ids: c.store === 'ALL' ? storeList.map((x) => x.store_id) : [c.store], month: c.month, accounts: (settings && settings.accounts) || [], labelOf: nameOf,
-        first: c.store === 'ALL' ? null : { id: c.store, data: c.data }, isAlive: () => alive,
+        first: c.store === 'ALL' ? null : { id: c.store, data: c.data }, isAlive: () => alive, brandOf,
         onProgress: (i, n) => { btn.textContent = '讀取 ' + i + '／' + n + '…'; }
       });
       if (!got) return;
       if (!got.ok) { ctx.ui.toast('讀不到本月損益：' + got.error, 'error'); return; }
       let XLSX;
-      try { XLSX = await loadXlsx(); } catch (e) { ctx.ui.toast('載入 Excel 元件失敗，請重新整理再試', 'error'); return; }
+      try { XLSX = await loadXlsxStyle(); } catch (e) { ctx.ui.toast('載入 Excel 元件失敗，請重新整理再試', 'error'); return; }
       if (!alive) return;
-      downloadXlsxFile(xlsxFilename('損益', csvLabel(c.store), c.month), workbookBytes(XLSX, buildWorkbook(XLSX, got.sheets, buildPnlTableAoa(rows), PNL_TABLE_LAST)));
+      downloadXlsxFile(xlsxFilename('損益', csvLabel(c.store), c.month), workbookBytes(XLSX, buildWorkbook(XLSX, got.sheets, buildPnlTableAoa(rows, c.store === 'ALL' ? '' : brandOf(c.store)), PNL_TABLE_LAST)));
       if (got.failed.length) ctx.ui.toast(got.failed.join('、') + ' 的本月損益讀取失敗（該分頁只有錯誤說明）', 'warn');
     } finally { if (alive) { btn.disabled = false; btn.textContent = '下載損益表 Excel'; } }
   }
@@ -401,12 +403,14 @@ export function mountDashboard(el, ctx) {
 
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
+  const offMp = bindMonthPickers(el);
   window.addEventListener('resize', onResize);
   boot();
 
   return function unmount() {
     alive = false;
     clearTimeout(resizeTimer);
+    offMp();
     el.removeEventListener('click', onClick);
     el.removeEventListener('change', onChange);
     window.removeEventListener('resize', onResize);

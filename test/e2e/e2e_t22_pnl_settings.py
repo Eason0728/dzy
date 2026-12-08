@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import USERS, MockBackend, check, finish, start_server, pick_port
+from common import USERS, MockBackend, check, finish, start_server, pick_port, pick_month
 
 from playwright.sync_api import sync_playwright
 
@@ -350,7 +350,7 @@ def main():
             tab(pg, '月份作業')
             # 建立草稿（S02 2026-09，排隊）
             pg.select_option('[data-role="pnl-create-store"]', 'S02')
-            pg.fill('[data-role="pnl-create-month"]', '2026-09')
+            pick_month(pg, '[data-role="pnl-create-month"]', '2026-09')
             pg.click('[data-act="create-draft"]')
             pg.wait_for_function("() => /排隊中|執行中/.test(document.querySelector('[data-role=pnl-say-create]').textContent)", timeout=10000)
             check(True, '建立草稿：畫面顯示「排隊中／執行中」進度')
@@ -367,13 +367,13 @@ def main():
             check('S02 2026-09' in pg.locator('[data-role="pnl-say-fixed"]').inner_text(), '重新帶入固定值結果：%s' % pg.locator('[data-role="pnl-say-fixed"]').inner_text()[:80])
             # 立即拉取連接器
             pg.select_option('[data-role="pnl-refresh-store"]', 'S01')
-            pg.fill('[data-role="pnl-refresh-month"]', '2026-08')
+            pick_month(pg, '[data-role="pnl-refresh-month"]', '2026-08')
             pg.click('[data-act="refresh-conn"]')
             pg.wait_for_function("() => /排隊中|執行中/.test(document.querySelector('[data-role=pnl-say-refresh]').textContent)", timeout=10000)
             pg.wait_for_function("() => /共 \\d+ 個連接器/.test(document.querySelector('[data-role=pnl-say-refresh]').textContent)", timeout=60000)
             check('S01 2026-08' in pg.locator('[data-role="pnl-say-refresh"]').inner_text(), '立即拉取完成：%s' % pg.locator('[data-role="pnl-say-refresh"]').inner_text())
             # 定稿／解除
-            pg.select_option('[data-role="pnl-fin-store"]', 'S02'); pg.select_option('[data-role="pnl-fin-month"]', '2026-09')
+            pg.select_option('[data-role="pnl-fin-store"]', 'S02'); pick_month(pg, '[data-role="pnl-fin-month"]', '2026-09')
             pg.click('[data-act="fin-load"]')
             pg.wait_for_selector('[data-role="pnl-fin-status"]')
             check('草稿' in pg.locator('[data-role="pnl-fin-status"]').inner_text(), '查看狀態：草稿')
@@ -395,13 +395,13 @@ def main():
             pg.fill('.dialog [data-role="pnl-set-reason"]', 'e2e 測試'); dlg(pg, '確定')
             toast_has(pg, '已解除定稿')
             check(backend('getMonth', {'store_id': 'S02', 'month': '2026-09'})['data']['status'] == '草稿', '後端狀態＝草稿（已解除）')
-            pg.select_option('[data-role="pnl-fin-month"]', '2026-01'); pg.click('[data-act="fin-load"]')
+            pick_month(pg, '[data-role="pnl-fin-month"]', '2026-01'); pg.click('[data-act="fin-load"]')
             pg.wait_for_selector('[data-role="pnl-fin-status"]:has-text("尚無這個月份")')
             check(True, '沒建過的月份：提示先建草稿')
 
             # ====== ⑫ 匯出 Excel ======
             tab(pg, '匯出 Excel')
-            pg.select_option('[data-role="pnl-export-store"]', 'S01'); pg.select_option('[data-role="pnl-export-month"]', '2026-08')
+            pg.select_option('[data-role="pnl-export-store"]', 'S01'); pick_month(pg, '[data-role="pnl-export-month"]', '2026-08')
             with pg.expect_download() as dl:
                 pg.click('[data-act="export-xlsx"]')
             d = dl.value
@@ -417,6 +417,11 @@ def main():
             check(len(det) - 1 == len(exp) and len(exp) > 0, '明細筆數＝後端 exportEntries（%d 筆）' % len(exp))
             m1 = list(wb['本月損益'].iter_rows(values_only=True))
             check('本月損益' in str(m1[0][0]) and any(r[2] == '小計' for r in m1), '本月損益分頁有標題與各大項小計')
+            ws1 = wb['本月損益']
+            check(ws1.freeze_panes == 'A5' and ws1.page_setup.orientation == 'portrait' and ws1.page_setup.fitToWidth == 1, '本月損益：凍結表頭、A4 直向寬度一頁（%s）' % ws1.freeze_panes)
+            check(ws1['A1'].fill.fgColor.rgb not in (None, '00000000') and ws1['A1'].font.sz == 16 and ws1['A1'].font.b, '本月損益：標題列有底色、16pt 粗體（%s）' % ws1['A1'].fill.fgColor.rgb)
+            check(wb['明細']['A1'].fill.fgColor.rgb == ws1['A1'].fill.fgColor.rgb and wb['明細'].freeze_panes == 'A2', '明細：表頭同品牌色、凍結首列')
+            check(pg.evaluate("() => !(window.XLSX && window.XLSX.style_version)"), '載入樣式函式庫後 window.XLSX 沒被蓋掉')
             pg.select_option('[data-role="pnl-export-store"]', 'ALL')
             with pg.expect_download() as dl2:
                 pg.click('[data-act="export-xlsx"]')
