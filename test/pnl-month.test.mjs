@@ -117,4 +117,24 @@ t('兩筆以上、分攤的要點開看；手動科目被系統寫入的不給�
   assert.equal(r.A007.kind, 'multi'); assert.equal(r.A085.kind, 'multi');
   assert.equal(r.A008.kind, 'auto'); assert.equal(r.A008.source, '貨單系統');
 });
+t('同仁自負額（代扣代繳）不計入費用：保險費用小計 5,935，人事與淨利都不含 1,228；項目照樣列出可填', () => {
+  // 畫面這組數字：勞保 2,651、健保 1,466、退休金 1,818、負責人勞健保 0＋自己加的「同仁自負額（代扣代繳）」1,228（後端這個月起不計入損益 → in_pnl:false）
+  const ins = (inPnl) => [A('A031', '人事', '底薪', '連接器', { group: '人事', sub: '薪資' }),
+    A('A041', '人事', '勞保費', '連接器', { group: '人事', sub: '保險費用' }), A('A042', '人事', '健保費', '連接器', { group: '人事', sub: '保險費用' }),
+    A('A043', '人事', '退休金', '連接器', { group: '人事', sub: '保險費用' }), A('A044', '人事', '負責人勞健保費', '連接器', { group: '人事', sub: '保險費用', optional: true, hide_empty: true }),
+    A('U001', '人事', '同仁自負額（代扣代繳）', '手動', { group: '人事', sub: '保險費用', custom: true, not_in_pnl_from: M }, inPnl)];
+  const entries = [E('A031', 36000, '系統帶入:薪資計算'), E('A041', 2651, '系統帶入:薪資計算'), E('A042', 1466, '系統帶入:薪資計算'), E('A043', 1818, '系統帶入:薪資計算'), E('U001', 1228)];
+  const build = (inPnl, labor) => buildSheet({ data: { status: '草稿', own_accounts: true, accounts: ins(inPnl), entries, suggest: {}, prefill: {}, prev: null, subs: [],
+    result: { accounts: { A031: 36000, A041: 2651, A042: 1466, A043: 1818, U001: 1228 }, blocks: { 人事: labor }, net_profit: -labor, pending: [] } }, accounts: SHARED, month: M, thisMonth: M });
+  const sec = (sheet) => sheet.groups.find((g) => g.key === '人事').sections.find((x) => x.key === '保險費用');
+  const before = build(true, 36000 + 7163), after = build(false, 36000 + 5935);
+  assert.equal(sec(before).sum, 7163);                                    // 沒設定：照舊 7,163
+  assert.equal(sec(after).sum, 5935);                                     // 設成不計入：2651＋1466＋1818＋0
+  assert.equal(after.groups.find((g) => g.key === '人事').sum, 36000 + 5935);
+  assert.equal(after.expense, 36000 + 5935); assert.equal(after.net, -(36000 + 5935));
+  const row = rowsOf(after).U001;
+  assert.equal(row.notInPnl, true); assert.equal(row.value, 1228); assert.equal(row.kind, 'input'); assert.equal(row.amount, 1228);   // 還看得到、還能改
+  assert.equal(row.note, '不計入費用');
+  assert.equal(rowsOf(before).U001.notInPnl, undefined); assert.equal(rowsOf(before).U001.note, '');
+});
 console.log('\n' + n + ' passed');

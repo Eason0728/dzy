@@ -343,9 +343,15 @@ export function mountMonth(el, ctx) {
       ${editable ? `<button type="button" class="btn soft red" data-act="void" data-row="${esc(e.row_id)}" data-amount="${esc(cellText(Number(e.amount)))}">作廢</button>` : ''}</span><div class="pic" data-slot="pic"></div></div>`;
   }
 
-  function customHtml(name) {
+  // 不計入費用（代扣代繳等不是公司成本的錢）：只有自己加的、非庫存的項目可以設；從目前看的這個月起生效，之前的月份不變
+  function inPnlHtml(r) {
+    if (!r || r.last) return '';
+    return `<div class="pm-acts"><button type="button" class="btn soft" data-act="inpnl" data-to="${r.notInPnl ? '1' : '0'}">${r.notInPnl ? '改回計入費用' : '不計入費用'}</button></div>
+      <p class="pm-prev" style="white-space:normal">${r.notInPnl ? '目前不計入小計、總費用與營業淨利（金額照樣記著）。改回只動' + esc(monthText(sel.month)) + '起，之前的月份不變。' : '代扣代繳等不是公司成本的錢，按了就不進小計、總費用與營業淨利，金額照樣記著。只動' + esc(monthText(sel.month)) + '起，之前的月份不變。'}</p>`;
+  }
+  function customHtml(name, r) {
     return `<label>項目名稱<input class="in" data-role="pm-rename" maxlength="30" value="${esc(name)}"></label>
-      <div class="pm-acts"><button type="button" class="btn soft" data-act="rename">改名</button><button type="button" class="btn soft" data-act="stop">停用</button><button type="button" class="btn soft red" data-act="remove">移除</button></div>`;
+      <div class="pm-acts"><button type="button" class="btn soft" data-act="rename">改名</button><button type="button" class="btn soft" data-act="stop">停用</button><button type="button" class="btn soft red" data-act="remove">移除</button></div>${inPnlHtml(r)}`;
   }
 
   function openPanel(id) {
@@ -365,7 +371,7 @@ export function mountMonth(el, ctx) {
       <p class="pm-err" role="alert" data-role="pm-err"></p>
       <div class="pm-acts"><button type="submit" class="btn btn-primary">存檔</button><button type="button" class="btn soft" data-act="close">關閉</button></div></form>`
     : `<div class="pm-acts"><button type="button" class="btn soft" data-act="close">關閉</button></div>`}
-      ${r.custom && editable ? customHtml(r.name) : ''}`;
+      ${r.custom && editable ? customHtml(r.name, r) : ''}`;
     openSlot({ kind: 'panel', id, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
       fill() {
         const box = this.el.querySelector('[data-role="pm-entries"]');
@@ -466,9 +472,11 @@ export function mountMonth(el, ctx) {
     const group = sheet.groups.filter((x) => x.key === g)[0];
     const sec = group.sections.filter((s) => s.key === sub)[0];
     const hidden = isSub || !sec ? [] : sec.hidden;
+    const stockSec = group.stock || (sec && (sec.key === '庫存' || sec.rows.some((r) => r.last)));   // 庫存兩格不能設成不計入
+    const notIn = isSub || stockSec ? '' : `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pm-notin"> 不計入費用（代扣代繳等不是公司成本的錢）</label>`;
     const anchor = isSub ? `[data-add="${g}|${group.sections[group.sections.length - 1].key}"]` : `[data-add="${g}|${sub}"]`;
     openSlot({ kind: 'add', id: g + '|' + sub, anchor, from: `[data-act="${btn.dataset.act}"][data-group="${g}"]` + (isSub ? '' : `[data-sub="${sub}"]`), group: g, sub, isSub, cid: newClientId(), focus: 'input',
-      html: `<form data-role="pm-add-form" novalidate><label>${isSub ? '分組名稱' : '項目名稱'}<input class="in" maxlength="30" autocomplete="off" data-role="pm-new-name"></label><p class="pm-err" role="alert" data-role="pm-err"></p>
+      html: `<form data-role="pm-add-form" novalidate><label>${isSub ? '分組名稱' : '項目名稱'}<input class="in" maxlength="30" autocomplete="off" data-role="pm-new-name"></label>${notIn}<p class="pm-err" role="alert" data-role="pm-err"></p>
         <div class="pm-acts"><button type="submit" class="btn btn-primary">新增</button><button type="button" class="btn soft" data-act="close">取消</button></div></form>
         ${hidden.length ? `<p class="pm-prev" style="margin:14px 0 0;white-space:normal">或用現成的</p><div class="pm-chips">${hidden.map((x) => `<button type="button" class="btn soft" data-act="show" data-acc="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div>` : ''}` });
   }
@@ -496,7 +504,8 @@ export function mountMonth(el, ctx) {
     const store = sel.store, month = sel.month;
     form.dataset.busy = '1';
     form.querySelector('[type=submit]').disabled = true;
-    const r = await call(ctx, 'saveUnitItem', { store_id: store, month, op: 'add', kind: s.isSub ? 'sub' : 'item', group: s.group, sub: s.sub, name, client_id: s.cid });
+    const notIn = form.querySelector('[data-role="pm-notin"]');
+    const r = await call(ctx, 'saveUnitItem', Object.assign({ store_id: store, month, op: 'add', kind: s.isSub ? 'sub' : 'item', group: s.group, sub: s.sub, name, client_id: s.cid }, notIn && notIn.checked ? { not_in_pnl: true } : {}));
     form.dataset.busy = '0';
     form.querySelector('[type=submit]').disabled = false;
     if (!alive) return;
@@ -530,6 +539,14 @@ export function mountMonth(el, ctx) {
         { label: '取消', value: null, variant: 'secondary' }, { label: monthText(sel.month), value: sel.month, variant: 'secondary' }, { label: monthText(next), value: next, variant: 'primary' }] });
       if (!v || !alive) return;
       if (await run('saveUnitItem', Object.assign(base, { month: v }), '已停用')) closeSlot();
+      return;
+    }
+    if (op === 'inpnl') {
+      const count = s.el.querySelector('[data-act="inpnl"]').dataset.to === '1';   // 目前不計入 → 這次是改回計入
+      const q = count ? '把「' + s.name + '」改回計入費用？從' + monthText(sel.month) + '起會進小計、總費用與營業淨利，之前的月份不變。'
+        : '把「' + s.name + '」設成不計入費用？從' + monthText(sel.month) + '起不進小計、總費用與營業淨利（金額還在），之前的月份不變。';
+      if (!(await ctx.ui.confirm(q)) || !alive) return;
+      if (await run('saveUnitItem', Object.assign(base, { op: 'setInPnl', in_pnl: count }), count ? '已改回計入費用' : '已設成不計入費用')) closeSlot();
       return;
     }
     if (!(await ctx.ui.confirm('移除「' + s.name + '」？')) || !alive) return;
@@ -593,7 +610,7 @@ export function mountMonth(el, ctx) {
     else if (a === 'add-item' || a === 'add-sub') openAdd(t);
     else if (a === 'show') showHidden(t.dataset.acc);
     else if (a === 'open-sub') openSub(t.dataset.acc);
-    else if (a === 'rename' || a === 'stop' || a === 'remove') itemOp(a);
+    else if (a === 'rename' || a === 'stop' || a === 'remove' || a === 'inpnl') itemOp(a);
     else if (a === 'finalize' && admin) doFinalize();
   }
   function onSubmit(e) {
