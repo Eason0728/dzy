@@ -66,7 +66,8 @@ function sty(o) {
 }
 const T = (s, st) => { const c = { t: 's', v: s == null ? '' : String(s) }; if (st) c.s = st; return c; };
 const N = (v, z, st) => { const c = typeof v === 'number' && isFinite(v) ? { t: 'n', v: Math.round(v * 100) / 100, z: z || NUM_FMT } : { t: 's', v: '' }; if (st) c.s = st; return c; };
-const P = (frac, st) => { const c = typeof frac === 'number' && isFinite(frac) ? { t: 'n', v: frac, z: '0%' } : { t: 's', v: '' }; if (st) c.s = st; return c; };
+const PCT_FMT = '0.0%';
+const P = (frac, st) => { const c = typeof frac === 'number' && isFinite(frac) ? { t: 'n', v: frac, z: PCT_FMT } : { t: 's', v: '' }; if (st) c.s = st; return c; };
 const pad = (row, n, st) => { while (row.length < n) row.push(T('', st)); return row; };
 
 // sz：本月損益的表頭用 14pt 粗體（WCAG 的「大字」，對比只要 3:1——辣椒紅上白字是 4.2:1，一般字體不到 4.5）；明細／損益表欄位窄，維持 11pt
@@ -120,7 +121,11 @@ export function buildMonthAoa(sheet, meta) {
   aoa.push([]);
   heights[at()] = 26;
   aoa.push(['大項', '分組', '項目', '金額', '占收入', '說明'].map((x) => T(x, headerStyle(pal, 14))));
-  const inc = sheet.income, vals = meta.values || null;
+  const vals = meta.values || null;
+  // 占收入的分母＝這個月「營業收入」大項的小計（一般門市＝畫面的 sheet.income；自己清單的單位用營業收入大項小計，找不到才用 sheet.income）。≤0 或不是數字＝整欄留空。
+  const incGroup = sheet.groups.filter((g) => g.title === '營業收入')[0];
+  const den = incGroup && typeof incGroup.sum === 'number' && isFinite(incGroup.sum) ? incGroup.sum : sheet.income;
+  const pctOf = (amount, st) => P(typeof amount === 'number' && isFinite(amount) && typeof den === 'number' && den > 0 ? Math.round(amount / den * 1000) / 1000 : null, st);   // 負數照算（負比例），留到 0.1%
   sheet.groups.forEach((g) => {
     const gc = groupColor(g.title);
     // 大項標題列：該大項的淺色底、粗體、深色字，A:F 合併
@@ -136,25 +141,26 @@ export function buildMonthAoa(sheet, meta) {
         const blank = r.kind === 'wait' && !r.value;
         const amount = r.ids.length > 1 && vals ? r.ids.reduce((t, id) => t + (typeof vals[id] === 'number' && isFinite(vals[id]) ? vals[id] : 0), 0) : r.value;
         aoa.push([T(g.title, band()), T(s.name || '', sty({ sz: 9, color: gc.ink })), T(r.name, sty({ indent: 2 })),
-          blank ? T('', sty({ h: 'right' })) : N(amount, NUM_FMT, sty({ h: 'right' })), T('', sty({ h: 'right' })), note(rowNote(r))]);
+          blank ? T('', sty({ h: 'right' })) : N(amount, NUM_FMT, sty({ h: 'right' })), blank ? T('', sty({ h: 'right' })) : pctOf(amount, sty({ h: 'right' })), note(rowNote(r))]);
       });
       if (s.key && shown.length) {   // 分組小計（例：庫存盤點）：該大項的更淡底、不粗體
         const st = sty({ color: gc.ink, fill: gc.sub, indent: 2 });
-        aoa.push([T(g.title, band()), T(s.name, sty({ sz: 9, color: gc.ink, fill: gc.sub })), T('小計', st), N(s.sum, NUM_FMT, sty({ color: gc.ink, fill: gc.sub, h: 'right' })), T('', sty({ fill: gc.sub, h: 'right' })), T('', sty({ fill: gc.sub }))]);
+        aoa.push([T(g.title, band()), T(s.name, sty({ sz: 9, color: gc.ink, fill: gc.sub })), T('小計', st), N(s.sum, NUM_FMT, sty({ color: gc.ink, fill: gc.sub, h: 'right' })), pctOf(s.sum, sty({ color: gc.ink, fill: gc.sub, h: 'right' })), T('', sty({ fill: gc.sub }))]);
       }
     });
     // 大項小計：粗體、上框線（該大項的深色）、更淡底、該色字
     const bold = (o) => sty(Object.assign({ bold: true, color: gc.ink, fill: gc.sub, top: 'thin', topColor: gc.ink }, o || {}));
     const smallTxt = g.stock ? '這個月用掉（兩格都填才算）' : (g.estimated ? '含估算' : '');
-    aoa.push([T(g.title, Object.assign(band(), { border: bold().border })), T('', bold()), T('小計', bold({ indent: 1 })), N(g.sum, NUM_FMT, bold({ h: 'right' })), g.pct === null ? T('', bold({ h: 'right' })) : P(g.pct / 100, bold({ h: 'right' })), T(smallTxt, bold({ sz: 9, bold: false, wrap: true }))]);
+    aoa.push([T(g.title, Object.assign(band(), { border: bold().border })), T('', bold()), T('小計', bold({ indent: 1 })), N(g.sum, NUM_FMT, bold({ h: 'right' })), pctOf(g.sum, bold({ h: 'right' })), T(smallTxt, bold({ sz: 9, bold: false, wrap: true }))]);
   });
   aoa.push([]);
   // 總計區：收入、支出、營業稅、其他收入、淨利、（有庫存資料時）實際耗用淨利。淨利與耗用淨利加大、上方雙線、依正負上綠／紅色。
   const hasReal = sheet.lines.some((l) => l[0] === '實際耗用淨利');
   const mainLabel = hasReal ? '實際耗用淨利' : '淨利';   // 畫面上的主數字
   sheet.lines.forEach((l) => {
-    const label = l[0], isExpense = label === '支出', isNet = label === '淨利' || label === '實際耗用淨利', value = l[1];
-    const pct = isExpense && !sheet.own && inc > 0 ? P(Math.round(sheet.expense / inc * 100) / 100) : null;
+    const label = l[0], isNet = label === '淨利' || label === '實際耗用淨利', value = l[1];
+    // 收入列＝100%；支出、營業稅取絕對值（與畫面「占收入 53%」一致）；其餘照金額算（負金額＝負比例）
+    const pct = pctOf(label === '收入' && den > 0 ? den : (label === '支出' || label === '營業稅') && typeof value === 'number' ? Math.abs(value) : value);
     const noteText = label === '淨利' ? netNote(sheet) : label === '實際耗用淨利' ? '畫面上的「耗用淨利」（算進庫存後）' : '';
     let st, z = NUM_FMT, rowH = 20;
     if (!isNet) st = (o) => sty(Object.assign({ fill: C.brandLight, color: '0F2A44' }, o || {}));
@@ -168,7 +174,7 @@ export function buildMonthAoa(sheet, meta) {
     heights[at()] = rowH;
     const lab = isNet ? st({ indent: 1 }) : st({ bold: true, indent: 1 });
     aoa.push([T('總計', st({ sz: 9, h: 'center', bold: isNet })), T('', st()), T(label, lab), N(value, z, st({ h: 'right' })),
-      pct ? Object.assign(pct, { s: st({ h: 'right' }) }) : T('', st({ h: 'right' })), T(noteText, st({ sz: 9, bold: false, wrap: true }))]);
+      Object.assign(pct, { s: st({ h: 'right' }) }), T(noteText, st({ sz: 9, bold: false, wrap: true }))]);
   });
   aoa.layout = { kind: 'month', merges, heights, cols: MONTH_COLS, freezeRows: MONTH_HEADER_ROW + 1, printTitleRow: MONTH_HEADER_ROW + 1, print: true };
   return aoa;
