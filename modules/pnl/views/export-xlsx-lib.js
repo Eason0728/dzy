@@ -159,7 +159,8 @@ export function buildMonthAoa(sheet, meta) {
   const mainLabel = hasReal ? '實際耗用淨利' : '淨利';   // 畫面上的主數字
   sheet.lines.forEach((l) => {
     const label = l[0], isNet = label === '淨利' || label === '實際耗用淨利', value = l[1];
-    const pct = pctOf(label === '收入' && den > 0 ? den : value);   // 收入列＝100%；其餘照金額算（支出、營業稅是負數就是負比例）
+    // 收入列＝100%；支出、營業稅取絕對值（與畫面「占收入 53%」一致）；其餘照金額算（負金額＝負比例）
+    const pct = pctOf(label === '收入' && den > 0 ? den : (label === '支出' || label === '營業稅') && typeof value === 'number' ? Math.abs(value) : value);
     const noteText = label === '淨利' ? netNote(sheet) : label === '實際耗用淨利' ? '畫面上的「耗用淨利」（算進庫存後）' : '';
     let st, z = NUM_FMT, rowH = 20;
     if (!isNet) st = (o) => sty(Object.assign({ fill: C.brandLight, color: '0F2A44' }, o || {}));
