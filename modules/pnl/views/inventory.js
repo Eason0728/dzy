@@ -131,11 +131,11 @@ export function mountInventory(el, ctx) {
   function storeHtml(s) {
     const st = s.store || {}, f = st.finish;
     let h = '';
-    if (f) h += `<p class="pv-st" data-role="pv-finish">用的是門市營運 ${esc(taipeiTime(f.at))} 的完成盤點（${esc(taipeiTime(f.fetched_at))} 抓取）</p>`;
+    if (f) h += `<p class="pv-st" data-role="pv-finish">用的是營運工具 ${esc(taipeiTime(f.at))} 的完成盤點（${esc(taipeiTime(f.fetched_at))} 抓取）</p>`;
     if (s.cats && s.cats.length) {
-      h += `<div class="pv-card" data-role="pv-store-cats"><div class="pv-ch"><h3>門市營運的商品類別</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
+      h += `<div class="pv-card" data-role="pv-store-cats"><div class="pv-ch"><h3>營運工具的商品類別</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
         <table><thead><tr><th>商品類別</th><th class="n">金額</th><th>算到</th></tr></thead><tbody>${s.cats.map((c) => `<tr data-role="pv-store-cat"><td>${esc(c.name)}</td><td class="n">${esc(cellText(c.total))}</td><td>${esc(c.acc_id ? c.acc_name : '不計入')}${c.acc_id && c.auto ? '<span class="pv-tag">自動配對</span>' : ''}${!c.acc_id ? '<span class="pv-tag off">沒有對到科目</span>' : ''}</td></tr>`).join('')}</tbody></table>
-        <p class="pv-msg" style="padding:8px 16px;margin:0">金額照門市營運算，這裡不能改；要改請到門市營運重新盤點。${s.is_admin ? '對到哪個科目在 設定 → 門市盤點分類對照 改。' : ''}</p></div>`;
+        <p class="pv-msg" style="padding:8px 16px;margin:0">金額照營運工具算，這裡不能改；要改請到營運工具重新盤點。${s.is_admin ? '對到哪個科目在 設定 → 門市盤點分類對照 改。' : ''}</p></div>`;
     }
     h += groupsHtml(s);
     return h;
@@ -289,7 +289,7 @@ export function mountInventory(el, ctx) {
   }
 
   function syncText(code) {
-    return ({ OK: '已抓到最新的完成盤點', NO_FINISH: '門市營運這個月還沒有完成盤點', NOT_CONFIGURED: '門市營運的盤點連線還沒設定', LOCKED: '這個月已定稿，不再抓取' })[code] || '抓取沒有成功（' + (code || '未知') + '），請稍後再試';
+    return ({ OK: '已抓到最新的完成盤點', NO_FINISH: '營運工具這個月還沒有完成盤點', NOT_CONFIGURED: '營運工具的盤點連線還沒設定', LOCKED: '這個月已定稿，不再抓取' })[code] || '抓取沒有成功（' + (code || '未知') + '），請稍後再試';
   }
 
   // ---------- 事件 ----------

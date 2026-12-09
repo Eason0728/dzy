@@ -70,7 +70,7 @@ export function exportRows(s, unitName) {
   const out = [['庫存盤點', unitName || s.store_id, s.month, s.status === '定稿' ? '已定稿' : '未定稿']];
   if (s.mode === 'store') {
     out.push([]);
-    out.push(['門市營運完成盤點', (s.store && s.store.finish && s.store.finish.at) || '本月尚未完成盤點']);
+    out.push(['營運工具完成盤點', (s.store && s.store.finish && s.store.finish.at) || '本月尚未完成盤點']);
     out.push(['商品類別', '金額', '算到']);
     (s.cats || []).forEach((c) => out.push([c.name, c.total, storeCatTarget(c)]));
   } else {
