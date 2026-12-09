@@ -224,7 +224,7 @@ await t('manifest：dept／requires／名稱符合規格，且過 manifest 驗�
   const { validateManifest } = await import('../platform/manifest-check.js');
   const s = (await import('../modules/storeops/manifest.js')).default;
   const a = (await import('../modules/attendance/manifest.js')).default;
-  assert.equal(s.name, '門市營運'); assert.equal(s.dept, 'ops'); assert.deepEqual(s.requires, ['platform.storeops']);
+  assert.equal(s.name, '營運工具'); assert.equal(s.dept, 'ops'); assert.deepEqual(s.requires, ['platform.storeops']);
   assert.equal(a.name, '考勤管理'); assert.equal(a.dept, 'hr'); assert.deepEqual(a.requires, ['platform.att']);
   [s, a].forEach((m) => { const r = validateManifest(m); assert.ok(r.ok, r.errors.join(';')); });
 });
