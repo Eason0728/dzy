@@ -86,6 +86,36 @@ t('公式科目待補（requires，例：總公司-包材等總公司帳單）�
   assert.equal(r.A023.miss, true);
   assert.ok(!r.A024, '總公司-包材照舊不顯示（計算用）');
 });
+t('總公司帳單手填 0（Eason 2026-12-09：算待補）：總公司帳單列還缺；定稿畫面問它、送給後端的是總公司-包材', () => {
+  const accs = SHARED.concat([A('A023', '包材', '總公司帳單', '手動', { fee: 0 }, false), A('A024', '包材', '總公司-包材', '公式', { formula: 'A023 - A087 - A085', requires: ['A023'] })]);
+  const d = shop({ prev: { accounts: { A007: 50, A031: 10, A023: 19430, A024: 11650 } } });
+  d.entries = d.entries.concat([{ acc_id: 'A023', amount: 0, source: '手動', void: false, store_id: 'S01', month: M }]);
+  d.result.pending = d.result.pending.concat(['A024']);   // 後端：A023 有明細不待補，待補的是 A024
+  d.result.accounts.A023 = 0; d.result.accounts.A024 = 0;
+  assert.deepEqual(missingIds(d, accs, M, M), ['A085', 'A023']);
+  const r = rowsOf(buildSheet({ data: d, accounts: accs, month: M, thisMonth: M }));
+  assert.equal(r.A023.miss, true);
+  const f = finalizeLists(d, accs);
+  assert.ok(f.ask.includes('A023'));
+  assert.ok(f.rest.includes('A024') && !f.restShown.includes('A024'), '總公司-包材不算進「另外 N 項沒用過」');
+  const sent = f.send(f.ask);
+  assert.ok(sent.includes('A024') && !sent.includes('A023'), '只送後端待補清單裡的');
+  assert.ok(sent.every((id) => d.result.pending.includes(id)));
+});
+t('總公司帳單有正數：不列還缺（不受影響）', () => {
+  const accs = SHARED.concat([A('A023', '包材', '總公司帳單', '手動', { fee: 0 }, false), A('A024', '包材', '總公司-包材', '公式', { formula: 'A023 - A087 - A085', requires: ['A023'] })]);
+  const d = shop({ prev: { accounts: { A023: 19430 } } });
+  d.result.accounts.A023 = 19430;
+  assert.ok(!missingIds(d, accs, M, M).includes('A023'));
+});
+t('從沒用過總公司帳單的單位：不列還缺，總公司-包材照樣隨定稿送出', () => {
+  const accs = SHARED.concat([A('A023', '包材', '總公司帳單', '手動', { fee: 0 }, false), A('A024', '包材', '總公司-包材', '公式', { formula: 'A023 - A087 - A085', requires: ['A023'] })]);
+  const d = shop();
+  d.result.pending = d.result.pending.concat(['A023', 'A024']);
+  assert.ok(!missingIds(d, accs, M, M).includes('A023'));
+  const f = finalizeLists(d, accs);
+  assert.ok(f.send([]).includes('A024') && f.send([]).includes('A023'));
+});
 t('第一次用的單位：手動科目全部列出來，不算還缺；填過的列不會突然消失', () => {
   const d = shop({ prefill: {}, prev: null, entries: [], result: { accounts: {}, blocks: {}, net_profit: 0, pending: ['A007', 'A008'] } });
   const r = rowsOf(buildSheet({ data: d, accounts: SHARED, month: M, thisMonth: M }));

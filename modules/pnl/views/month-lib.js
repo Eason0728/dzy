@@ -112,21 +112,35 @@ const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
  */
 export function missingIds(data, accounts, month, thisMonth) {
   const res = (data && data.result) || {};
+  const vals = res.accounts || {};
   const prev = (data.prev && data.prev.accounts) || {};
   const manualFixed = data.manual_fixed || [];
   const byId = {};
   (data.accounts || accounts || []).forEach((a) => { byId[a.acc_id] = a; });
-  return (Array.isArray(res.pending) ? res.pending : []).filter((id) => {
-    const a = byId[id];
-    if (!a) return false;
-    // 公式科目的待補（params.requires，例：總公司-包材等總公司帳單，2026-12-09）不用人填：
-    // 依賴的那一格（總公司帳單）本身就在待補裡，填了這格就自動算好，所以不另外列、也不在定稿時問。
-    if (a.mode === '公式') return false;
-    const p = a.params || {};
+  const keep = (a) => {
+    const p = a.params || {}, id = a.acc_id;
     const used = data.own_accounts === true || p.custom === true || !!(data.prefill || {})[id] || !!(data.suggest || {})[id] || !!prev[id];
     const auto = a.mode === '連接器' || a.mode === '匯入' || (a.mode === '固定' && manualFixed.indexOf(id) === -1);
     return used && (!auto || month < thisMonth);
+  };
+  const out = [];
+  const add = (id) => { if (out.indexOf(id) === -1) out.push(id); };
+  (Array.isArray(res.pending) ? res.pending : []).forEach((id) => {
+    const a = byId[id];
+    if (!a) return;
+    // 公式科目的待補（params.requires，例：總公司-包材等總公司帳單，2026-12-09）：公式那格不用人填、畫面也看不到，
+    // 改列它依賴、本月合計還是 0 的那一格（空白、手填 0、只有確認為0 都算沒填——Eason 2026-12-09）。
+    if (a.mode === '公式') {
+      const req = (a.params || {}).requires;
+      (Array.isArray(req) ? req : []).forEach((d) => {
+        const b = byId[d];
+        if (b && b.active === true && b.mode !== '公式' && !(b.params || {}).optional && !num(vals[d]) && keep(b)) add(d);
+      });
+      return;
+    }
+    if (keep(a)) add(id);
   });
+  return out;
 }
 
 /**
@@ -289,9 +303,20 @@ export function netCard(sheet, fmt) {
   return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
 }
 
-/** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */
+/**
+ * 定稿時還沒有金額的科目：ask＝要一項一項勾的（畫面上的名稱）；rest＝從來沒填過，一次確認；
+ * send＝勾完要送給後端的 zero_confirm（後端只收它待補清單裡的：例如總公司帳單手填 0 時，待補的是總公司-包材，
+ * 畫面問總公司帳單、送的是總公司-包材，它在 rest 裡）；restShown＝rest 裡要算進「另外 N 項」的（公式科目不算）。
+ */
 export function finalizeLists(data, accounts) {
   const ask = missingIds(data, accounts, '', '9');   // 定稿當下系統還沒帶入的也要問
   const pending = (data.result && data.result.pending) || [];
-  return { ask, rest: pending.filter((id) => ask.indexOf(id) === -1) };
+  const byId = {};
+  (data.accounts || accounts || []).forEach((a) => { byId[a.acc_id] = a; });
+  const rest = pending.filter((id) => ask.indexOf(id) === -1);
+  return {
+    ask, rest,
+    restShown: rest.filter((id) => !(byId[id] && byId[id].mode === '公式')),
+    send: (zero) => (zero || []).filter((id) => pending.indexOf(id) !== -1).concat(rest)
+  };
 }

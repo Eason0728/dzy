@@ -573,7 +573,7 @@ export function mountMonth(el, ctx) {
     box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
       + '<label style="display:flex;gap:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--line)"><input type="checkbox" data-role="pnl-zero-all"> <b>全選</b><span data-role="pnl-zero-count" aria-live="polite" style="margin-left:auto"></span></label>'
       + fl.ask.map((id) => `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pnl-zero-cb" value="${esc(id)}"> ${esc(name(id))}</label>`).join('') : '<p>都填好了，可以定稿。</p>')
-      + (fl.rest.length ? `<p class="text-muted">另外 ${fl.rest.length} 項從來沒有用過，會當成 0。</p>` : '');
+      + (fl.restShown.length ? `<p class="text-muted">另外 ${fl.restShown.length} 項從來沒有用過，會當成 0。</p>` : '');
     const cbs = Array.from(box.querySelectorAll('[data-role="pnl-zero-cb"]')), all = box.querySelector('[data-role="pnl-zero-all"]');
     const count = () => {
       const n = cbs.filter((c) => c.checked).length;
@@ -589,7 +589,7 @@ export function mountMonth(el, ctx) {
       if (v !== 'ok' || !alive) return;
       const zero = cbs.filter((c) => c.checked).map((c) => c.value);
       if (zero.length < fl.ask.length) { ctx.ui.toast('還有 ' + (fl.ask.length - zero.length) + ' 項沒勾', 'warn'); continue; }
-      await run('finalize', { store_id: sel.store, month: sel.month, zero_confirm: zero.concat(fl.rest) }, '已定稿');
+      await run('finalize', { store_id: sel.store, month: sel.month, zero_confirm: fl.send(zero) }, '已定稿');
       return;
     }
   }
