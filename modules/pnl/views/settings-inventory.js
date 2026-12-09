@@ -29,7 +29,7 @@ export const invMapSection = {
     if (!m.data) return `<div class="card"><p class="pnl-set-err">${esc(m.err)}</p><button type="button" class="btn" data-act="invmap-reload">重新整理</button></div>`;
     const opts = (cur) => `<option value=""${cur ? '' : ' selected'}>不計入</option>` + m.data.options.map((o) => `<option value="${esc(o.acc_id)}"${o.acc_id === cur ? ' selected' : ''}>${esc(o.name)}</option>`).join('');
     return `<div class="card stack" data-role="pnl-set-invmap"><div class="card-title">門市盤點分類對照</div>
-      <p class="field-hint">門市營運「完成盤點」的商品類別，各算到哪一組庫存盤點。標「自動」的是照名稱自動配的，存檔後就固定下來。改了會重算還沒定稿的月份。</p>
+      <p class="field-hint">營運工具「完成盤點」的商品類別，各算到哪一組庫存盤點。標「自動」的是照名稱自動配的，存檔後就固定下來。改了會重算還沒定稿的月份。</p>
       <table class="table"><thead><tr><th>商品類別</th><th>算到</th></tr></thead><tbody>${m.draft.map((r, i) => `<tr data-role="pnl-invmap-row"><td>${esc(r.cat)}${r.auto ? ' <span class="tag">自動</span>' : ''}</td>
         <td><select class="input" data-fc="invmap" data-i="${i}" aria-label="${esc(r.cat)} 算到">${opts(r.acc_id)}</select></td></tr>`).join('')}</tbody></table>
       <div class="card-row"><input class="input" style="max-width:220px" data-role="pnl-invmap-new" maxlength="30" placeholder="新增商品類別名稱" aria-label="新增商品類別">
