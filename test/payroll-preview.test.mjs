@@ -1,0 +1,210 @@
+// node test/payroll-preview.test.mjs —— 薪酬「先顯示上次的資料」轉接（A2 讀取暫存，2026-12-10）
+// 全程假 fetch、假 DOM（最小可用），一次真實網路都不打；token 是本檔自造的假值。
+// 重點：舊薪酬頁（沒帶 preview）行為不變；偷看的 payload 跟真的讀一樣；預覽只在正式結果之前送；預覽期間寫入與匯出被擋。
+'use strict';
+
+class MemoryStorage {
+  constructor() { this._m = new Map(); }
+  getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }
+  setItem(k, v) { this._m.set(k, String(v)); }
+  removeItem(k) { this._m.delete(k); }
+  clear() { this._m.clear(); }
+}
+globalThis.localStorage = new MemoryStorage();
+globalThis.sessionStorage = new MemoryStorage();
+
+// ── 最小假 DOM（只夠 modules/payroll/index.js mount 用）──
+const winListeners = {};
+globalThis.window = {
+  addEventListener(t, f) { (winListeners[t] = winListeners[t] || []).push(f); },
+  removeEventListener(t, f) { winListeners[t] = (winListeners[t] || []).filter((x) => x !== f); },
+  localStorage: globalThis.localStorage
+};
+globalThis.location = { hostname: 'dzy.mozhuting.com', search: '', pathname: '/', href: 'https://dzy.mozhuting.com/' };
+function fakeEl(tag) {
+  const el = { tag, children: [], attrs: {}, className: '', textContent: '', parentNode: null,
+    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] || null; },
+    addEventListener() {}, removeEventListener() {},
+    appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+    insertBefore(c) { c.parentNode = this; this.children.unshift(c); return c; },
+    removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; return c; },
+    get firstChild() { return this.children[0] || null; } };
+  if (tag === 'iframe') { el.posted = []; el.contentWindow = { postMessage: (m, o) => el.posted.push({ m: JSON.parse(JSON.stringify(m)), o }) }; }
+  return el;
+}
+globalThis.document = { createElement: fakeEl, documentElement: { getAttribute: () => null, setAttribute() {} } };
+
+const { login, logout, __setTransport, getToken } = await import('../platform/auth.js');
+const { call: apiCall } = await import('../platform/api.js');
+const bridge = await import('../modules/payroll/bridge.js');
+const { default: payrollModule } = await import('../modules/payroll/index.js');
+const { isReadAction } = await import('../platform/dryrun.js');
+
+let passed = 0, failed = 0;
+const ok = (cond, label) => { if (cond) { passed++; console.log('PASS ' + label); } else { failed++; console.log('FAIL ' + label); } };
+const eq = (a, b, label) => ok(JSON.stringify(a) === JSON.stringify(b), label + (JSON.stringify(a) === JSON.stringify(b) ? '' : '\n   實際 ' + JSON.stringify(a) + '\n   預期 ' + JSON.stringify(b)));
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+__setTransport(async (req) => (req.action === 'login' ? { ok: true, data: { token: 'tok-pay-1', user: { id: 'u9', name: '會計', role: 'accountant', node: '' }, perms: ['payroll.write'] } } : { ok: false, error: 'x' }));
+await login('u', 'pw');
+__setTransport(null);
+ok(getToken() === 'tok-pay-1', '0: 假登入成功');
+
+// ───────────── 純函式 ─────────────
+eq(bridge.PREVIEW_ACTIONS, ['payroll_month', 'payroll_master_get', 'payroll_store_get', 'payroll_trend', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_group'],
+  '1a: PREVIEW_ACTIONS＝mini proxy-hook.js PAYROLL_CACHE_ACTIONS（兩邊測試都寫死同一份）');
+for (const a of bridge.PREVIEW_ACTIONS) ok(isReadAction('payroll', a), '1b: ' + a + ' 是平台讀清單裡的讀取');
+const base = { type: 'dzy-payroll-call', v: 1, id: 'c1_x', action: 'payroll_month', body: { store: 'CF', ym: '2026-11' } };
+eq(bridge.parseCall(base), { id: 'c1_x', action: 'payroll_month', payload: { store: 'CF', ym: '2026-11' } }, '1c: 沒帶 preview＝回傳跟改版前一模一樣');
+eq(bridge.parseCall({ ...base, preview: 1 }).preview, true, '1d: preview:1 才帶旗標');
+for (const v of [true, '1', 2, 0, null]) ok(bridge.parseCall({ ...base, preview: v }).preview === undefined, '1e: preview=' + JSON.stringify(v) + ' 不算');
+ok(bridge.wantsPreview(bridge.parseCall({ ...base, preview: 1 })), '1f: 清單內＋preview → 偷看');
+ok(!bridge.wantsPreview(bridge.parseCall(base)), '1g: 沒帶 preview 不偷看');
+for (const a of ['payroll_status', 'payroll_calc', 'payroll_attendance_export', 'payroll_xmap_get', 'payroll_dzy_staff', 'payroll_bank_get']) ok(!bridge.wantsPreview(bridge.parseCall({ ...base, action: a, preview: 1 })), '1h: ' + a + ' 不偷看');
+eq(bridge.peekUrlOf('https://x.example/platform/proxy'), 'https://x.example/platform/proxy-peek', '1i: 偷看網址');
+eq(bridge.peekUrlOf('https://x.example/platform/api'), '', '1j: 推不出來＝空');
+eq(bridge.parsePeek({ ok: true, hit: true, age_ms: 1200, res: { ok: true, master: [1], store: 'CF' } }), { result: { master: [1], store: 'CF', ok: true }, ageMs: 1200 }, '1k: 命中→薪酬頁扁平形狀');
+for (const bad of [null, { ok: true, hit: false }, { ok: true, hit: true, age_ms: -1, res: { ok: true } }, { ok: true, hit: true, age_ms: 'x', res: { ok: true } },
+  { ok: true, hit: true, age_ms: 1, res: { ok: false, error: 'x' } }, { ok: true, hit: true, age_ms: 1, res: [1] }, { ok: false, error: 'NO_TOKEN' }]) eq(bridge.parsePeek(bad), null, '1l: 不算命中 ' + JSON.stringify(bad));
+for (const a of ['payroll_calc', 'payroll_finalize', 'payroll_master_set', 'payroll_input_set', 'payroll_bonus_set', 'payroll_holiday_sync', 'payroll_attendance_export', 'payroll_unknown_thing']) ok(bridge.blockedWhileHolding(a), '1m: 預覽中擋 ' + a);
+for (const a of ['payroll_month', 'payroll_status', 'payroll_master_get', 'payroll_dzy_staff', 'payroll_dzy_xmap']) ok(!bridge.blockedWhileHolding(a), '1n: 預覽中不擋讀取 ' + a);
+const tr = bridge.createPreviewTracker();
+tr.start('a'); ok(tr.canPreview('a') && !tr.holding(), '1o: 開始後可預覽、還沒擋');
+tr.markShown('a'); ok(!tr.canPreview('a') && tr.holding(), '1p: 送過預覽＝擋、不再送第二次');
+tr.finish('a'); ok(!tr.canPreview('a') && !tr.holding(), '1q: 正式結果送出＝解除、之後到的預覽丟');
+tr.markShown('zz'); ok(!tr.holding(), '1r: 沒 start 的 id 不會進入擋');
+eq(bridge.previewMessage('c1', { ok: true }, 1500, 10000), { type: 'dzy-payroll-preview', v: 1, id: 'c1', result: { ok: true }, cached_at: 8500 }, '1s: 預覽訊息');
+
+// ───────────── 偷看 payload ＝ 真的讀送出的 payload ─────────────
+{
+  const sent = [];
+  globalThis.fetch = async (url, opt) => { sent.push({ url: String(url), body: JSON.parse(opt.body) }); return { status: 200, ok: true, json: async () => ({ ok: true }) }; };
+  const pageBody = { store: 'CF', ym: '2026-11', inputs: {}, att_fmt: 2, admin_key: 'X', token: 'T', operator: '冒充', scope: '*', level: 'admin', account: 'a', key: 'k', code: 'c', pass: 'p', adminKey: 'K', pin_master: 'P', nested: { scope: 'keep' } };
+  const c = bridge.parseCall({ type: 'dzy-payroll-call', v: 1, id: 'p1', action: 'payroll_month', body: pageBody, preview: 1 });
+  await apiCall('payroll', c.action, c.payload);
+  const real = sent[0].body;
+  const pk = bridge.buildPeekBody(getToken(), c);
+  eq(pk.payload, real.payload, '2a: 偷看的 payload 跟 api.js 真的送出的完全一樣（同一把鍵）');
+  eq([pk.token, pk.ns, pk.action], [real.token, real.ns, real.action], '2b: token／ns／action 一樣');
+  ok(/\/platform\/proxy$/.test(sent[0].url), '2c: 真的讀打 /platform/proxy');
+}
+
+// ───────────── 轉接整合（假 DOM＋假 ctx.api.call＋假 fetch）─────────────
+function deferred() { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; }
+function mountWith() {
+  const calls = [];
+  const pending = [];
+  const ctx = { viewId: 'dash', api: { call: (ns, action, payload) => { const d = deferred(); calls.push({ ns, action, payload }); pending.push(d); return d.p; } } };
+  const el = fakeEl('div');
+  const unmount = payrollModule.mount(el, ctx);
+  const frame = el.children.find((x) => x.tag === 'iframe');
+  const send = async (data) => { for (const f of (winListeners.message || [])) f({ origin: bridge.PAYROLL_ORIGIN, source: frame.contentWindow, data }); await tick(); };
+  return { calls, pending, frame, send, unmount };
+}
+const peekFetch = (responder) => {
+  const log = [];
+  globalThis.fetch = async (url, opt) => {
+    log.push(String(url));
+    if (!/\/proxy-peek$/.test(String(url))) throw new Error('GUARD：不該打 ' + url);
+    return responder(JSON.parse(opt.body));
+  };
+  return log;
+};
+const msg = (id, action, body, extra) => Object.assign({ type: 'dzy-payroll-call', v: 1, id, action, body: body || { store: 'CF', ym: '2026-11' } }, extra || {});
+const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
+
+{ // 3. 舊薪酬頁（沒帶 preview）：不偷看、不送預覽、結果照舊
+  const fetched = peekFetch(async () => { throw new Error('不該偷看'); });
+  const m = mountWith();
+  await m.send(msg('o1', 'payroll_month'));
+  eq(fetched.length, 0, '3a: 沒有偷看請求');
+  eq(m.calls, [{ ns: 'payroll', action: 'payroll_month', payload: { store: 'CF', ym: '2026-11' } }], '3b: 真的讀照舊一次');
+  m.pending[0].resolve({ ok: true, data: { master: [1] } });
+  await tick();
+  eq(m.frame.posted.map((x) => x.m), [{ type: 'dzy-payroll-result', v: 1, id: 'o1', result: { master: [1], ok: true } }], '3c: 只送正式結果，內容同改版前');
+  await m.send(msg('o2', 'payroll_master_set', { store: 'CF', master: [] }));
+  eq(m.calls.length, 2, '3d: 舊頁的寫入照送（永遠不進預覽擋）');
+  m.unmount();
+}
+
+{ // 4. preview:1，偷看先回 → 先送預覽，再送正式；之後的寫入在預覽期間被擋
+  const peekD = deferred();
+  const fetched = peekFetch(async (body) => { await peekD.p; return { status: 200, json: async () => ({ ok: true, hit: true, age_ms: 60000, res: { ok: true, v: 'old', store: body.payload.store } }) }; });
+  const m = mountWith();
+  await m.send(msg('p1', 'payroll_month', null, { preview: 1 }));
+  eq(fetched.length, 1, '4a: 送了一個偷看');
+  eq(m.calls.length, 1, '4b: 真的讀照樣送（對 Google 次數不變）');
+  eq(m.calls[0], { ns: 'payroll', action: 'payroll_month', payload: { store: 'CF', ym: '2026-11' } }, '4c: 真的讀內容跟沒帶 preview 時一樣');
+  peekD.resolve(); await tick(5);
+  const pv = m.frame.posted[0] && m.frame.posted[0].m;
+  ok(pv && pv.type === 'dzy-payroll-preview' && pv.id === 'p1' && pv.result.v === 'old' && pv.result.ok === true, '4d: 預覽送出（上次的資料）');
+  ok(pv && Math.abs(Date.now() - 60000 - pv.cached_at) < 2000, '4e: cached_at＝讀到的時間');
+  await m.send(msg('w1', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 1, '4f: 預覽期間寫入沒送出');
+  eq(m.frame.posted[1].m, { type: 'dzy-payroll-result', v: 1, id: 'w1', result: { ok: false, error: 'preview_pending', message: bridge.PREVIEW_BLOCK_MSG } }, '4g: 寫入直接回失敗＋提示');
+  await m.send(msg('x1', 'payroll_attendance_export', { store: 'CF', ym: '2026-11' }));
+  eq(m.calls.length, 1, '4h: 預覽期間匯出也擋');
+  await m.send(msg('r1', 'payroll_status', { store: 'CF', ym: '2026-11' }));
+  eq(m.calls.length, 2, '4i: 預覽期間讀取照送');
+  m.pending[0].resolve({ ok: true, data: { v: 'new' } }); await tick();
+  eq(m.frame.posted[3].m, { type: 'dzy-payroll-result', v: 1, id: 'p1', result: { v: 'new', ok: true } }, '4j: 正式結果照送');
+  await m.send(msg('w2', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 3, '4k: 正式結果回來後寫入照送');
+  m.unmount();
+}
+
+{ // 5. 正式結果比偷看先回 → 預覽丟掉；正式失敗也解除擋
+  const peekD = deferred();
+  peekFetch(async () => { await peekD.p; return { status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'old' } }) }; });
+  const m = mountWith();
+  await m.send(msg('p2', 'payroll_month', null, { preview: 1 }));
+  m.pending[0].resolve({ ok: true, data: { v: 'new' } }); await tick();
+  peekD.resolve(); await tick(5);
+  eq(types(m.frame), ['dzy-payroll-result:p2'], '5a: 晚到的預覽不送');
+  await m.send(msg('w3', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 2, '5b: 沒有進入擋');
+  m.unmount();
+}
+{
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'old' } }) }));
+  const m = mountWith();
+  await m.send(msg('p3', 'payroll_month', null, { preview: 1 })); await tick(5);
+  eq(types(m.frame), ['dzy-payroll-preview:p3'], '5c: 預覽先送');
+  m.pending[0].resolve({ ok: false, error: '舊系統回應逾時，請稍後再試', status: 504 }); await tick();
+  eq(m.frame.posted[1].m.result.ok, false, '5d: 正式失敗照送失敗（薪酬頁顯示字串 2、自己繼續擋）');
+  await m.send(msg('w4', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 2, '5e: 轉接的第二道擋只管「正式還沒回」，回來（含失敗）就解除，之後交給薪酬頁的讀取失敗守門');
+  m.unmount();
+}
+
+{ // 6. 偷看失敗的各種樣子：一律當沒有、不登出
+  for (const [name, responder] of [
+    ['404（開關關）', async () => ({ status: 404, json: async () => ({ ok: false, error: 'NOT_FOUND' }) })],
+    ['401', async () => ({ status: 401, json: async () => ({ ok: false, code: 'BAD_TOKEN' }) })],
+    ['沒命中', async () => ({ status: 200, json: async () => ({ ok: true, hit: false }) })],
+    ['壞 JSON', async () => ({ status: 200, json: async () => { throw new Error('bad'); } })],
+    ['網路錯誤', async () => { throw new TypeError('Failed to fetch'); }]]) {
+    peekFetch(responder);
+    const m = mountWith();
+    await m.send(msg('f1', 'payroll_month', null, { preview: 1 })); await tick(5);
+    m.pending[0].resolve({ ok: true, data: { v: 'new' } }); await tick();
+    eq(types(m.frame), ['dzy-payroll-result:f1'], '6: ' + name + '＝只有正式結果');
+    ok(getToken() === 'tok-pay-1', '6: ' + name + '＝沒有被登出');
+    m.unmount();
+  }
+}
+
+{ // 7. 清單外的動作帶 preview:1：不偷看
+  const fetched = peekFetch(async () => { throw new Error('不該偷看'); });
+  const m = mountWith();
+  await m.send(msg('s1', 'payroll_status', null, { preview: 1 }));
+  await m.send(msg('s2', 'payroll_calc', null, { preview: 1 }));
+  eq(fetched.length, 0, '7a: payroll_status／payroll_calc 不偷看');
+  eq(m.calls.length, 2, '7b: 照常送出');
+  m.unmount();
+}
+
+__setTransport(async () => ({ ok: true, data: {} }));
+await logout();
+console.log(`\n通過 ${passed}、失敗 ${failed}`);
+if (failed) process.exit(1);

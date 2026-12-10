@@ -6,6 +6,7 @@
  * 再把結果還原成薪酬頁原本認得的扁平形狀 {ok, …} 回傳 {type:'dzy-payroll-result', v:1, id, result}。
  */
 'use strict';
+import { isReadAction } from '../../platform/dryrun.js';
 
 export const PAYROLL_ORIGIN = 'https://eason0728.github.io';
 export const PAYROLL_URL = PAYROLL_ORIGIN + '/mala-clock-in/payroll.html';
@@ -33,7 +34,10 @@ export function parseCall(data) {
   delete payload.action;
   delete payload.admin_key;   // 金鑰只在 mini 那邊帶
   delete payload.token;
-  return { id: data.id, action: data.action, payload };
+  const out = { id: data.id, action: data.action, payload };
+  // 先顯示上次的資料（A2，2026-12-10）：薪酬頁明說 preview:1 才帶旗標；沒帶＝跟改版前完全一樣（回傳物件也一樣）
+  if (data.preview === 1) out.preview = true;
+  return out;
 }
 
 /** 薪酬頁要的「管理系統自己的資料」（2026-10-28 差異清單＋一鍵帶入）：這幾個 action 不送薪資後端，改打平台後端。
@@ -87,3 +91,75 @@ export function navMessage(viewId) {
   const ok = PAYROLL_PAGES.some((x) => x[0] === viewId);
   return { type: 'dzy-payroll-nav', v: 1, p: ok ? viewId : 'dash' };
 }
+
+/* ═════ 先顯示上次的資料（A2 讀取暫存，2026-12-10；設計稿 _brain_out/payroll-a2-1210/design.md）═════
+ * 薪酬頁的呼叫帶 preview:1、而且動作在 PREVIEW_ACTIONS 裡 → 轉接同時送兩個請求：
+ *   真的讀（照舊 ctx.api.call，跟改版前一模一樣）＋偷看（POST <平台>/proxy-peek，mini 只查記憶體、永不打薪資後端）。
+ * 偷看先回而且有資料、真的讀還沒回 → 送 {type:'dzy-payroll-preview', v:1, id, result, cached_at}（舊薪酬頁不認得、直接忽略）；
+ * 真的讀回來照舊送 'dzy-payroll-result'。之後才到的預覽一律丟掉。
+ * 第二道擋：有「預覽已送、正式結果還沒回」的請求時，寫入與匯出直接回失敗（PREVIEW_BLOCK_MSG），不送到 mini。 */
+
+/** 跟 mini apps/dzy-platform/proxy-hook.js PAYROLL_CACHE_ACTIONS 相同（test/payroll-preview.test.mjs 比對；兩邊都列才會用） */
+export const PREVIEW_ACTIONS = ['payroll_month', 'payroll_master_get', 'payroll_store_get', 'payroll_trend',
+  'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_group'];
+export const PREVIEW_BLOCK_MSG = '正在更新最新資料，請稍候再按一次';   // 設計稿 §7 字串 3（主管核字）
+export const PEEK_TIMEOUT_MS = 4000;
+// 同 platform/api.js buildRequestBody_ 對代轉 payload 剝掉的欄位：偷看要算出跟真的讀同一把鍵，送出的 payload 必須一樣
+const PEEK_STRIP = ['action', 'code', 'pass', 'admin_key', 'operator', 'adminKey', 'pin_master', 'key', 'level', 'scope', 'account'];
+
+/** 這次呼叫要不要偷看 */
+export function wantsPreview(call) {
+  return !!(call && call.preview === true && !PLATFORM_ROUTES[call.action] && PREVIEW_ACTIONS.indexOf(call.action) !== -1);
+}
+
+/** 偷看入口網址：代轉網址（…/platform/proxy）換成 …/platform/proxy-peek；推不出來回 '' */
+export function peekUrlOf(proxyUrl) {
+  return typeof proxyUrl === 'string' && /\/proxy$/.test(proxyUrl) ? proxyUrl.replace(/\/proxy$/, '/proxy-peek') : '';
+}
+
+/** 偷看的請求本文（形狀同代轉 {token, ns, action, payload}） */
+export function buildPeekBody(token, call) {
+  const payload = Object.assign({}, call && call.payload && typeof call.payload === 'object' ? call.payload : {});
+  PEEK_STRIP.forEach((k) => { delete payload[k]; });
+  return { token: typeof token === 'string' ? token : '', ns: 'payroll', action: call.action, payload };
+}
+
+/** 偷看的回應 → {result（薪酬頁認得的扁平形狀）, ageMs}；沒有、格式不對、上次不是成功的 → null */
+export function parsePeek(json) {
+  if (!json || typeof json !== 'object' || json.ok !== true || json.hit !== true) return null;
+  const age = json.age_ms;
+  if (typeof age !== 'number' || !isFinite(age) || age < 0) return null;
+  const res = json.res;
+  if (!res || typeof res !== 'object' || Array.isArray(res) || res.ok !== true) return null;
+  const data = Object.assign({}, res);
+  delete data.ok;
+  return { result: toPageResult({ ok: true, data }), ageMs: age };
+}
+
+/** 預覽期間（有預覽已送、正式還沒回）這個動作要不要擋：寫入與匯出擋，讀取與改打平台的不擋 */
+export function blockedWhileHolding(action) {
+  if (PLATFORM_ROUTES[action]) return false;
+  if (action === 'payroll_attendance_export') return true;
+  return !isReadAction('payroll', action);
+}
+
+/** 每個 iframe 一份：記哪些請求在等正式結果、哪些已經送過預覽 */
+export function createPreviewTracker() {
+  const waiting = new Set(), shown = new Set();
+  return {
+    start(id) { waiting.add(id); },
+    /** 正式結果還沒回、也還沒送過預覽才可以送 */
+    canPreview(id) { return waiting.has(id) && !shown.has(id); },
+    markShown(id) { if (waiting.has(id)) shown.add(id); },
+    /** 正式結果要送出前呼叫：之後到的預覽一律丟 */
+    finish(id) { waiting.delete(id); shown.delete(id); },
+    /** 有預覽已送、正式結果還沒回 */
+    holding() { return shown.size > 0; }
+  };
+}
+
+/** 薪酬頁收到的預覽訊息 */
+export function previewMessage(id, result, ageMs, nowMs) {
+  return { type: 'dzy-payroll-preview', v: 1, id, result, cached_at: Math.round(nowMs - ageMs) };
+}
+
