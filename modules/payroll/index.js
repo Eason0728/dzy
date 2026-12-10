@@ -7,7 +7,8 @@ import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
 
 import { payrollTarget, parseCall, toPageResult, navMessage, routeOf,
-  wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, PREVIEW_BLOCK_MSG, PEEK_TIMEOUT_MS } from './bridge.js';
+  wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, PREVIEW_BLOCK_MSG, PEEK_TIMEOUT_MS,
+  callKey, parsePreviewDrop } from './bridge.js';
 import { proxyUrl } from '../../platform/api.js';
 import { getToken } from '../../platform/auth.js';
 
@@ -63,19 +64,22 @@ function showDown() {
 async function onMessage(e) {
   if (!state || e.origin !== state.target.origin || e.source !== state.frame.contentWindow) return;
   const d = e.data;
-  if (d && d.type === 'dzy-payroll-ready' && d.v === 1) { clearDown(); state.ready = true; sendNav(); return; }
+  if (d && d.type === 'dzy-payroll-ready' && d.v === 1) { clearDown(); state.ready = true; state.pv.reset(); sendNav(); return; }   // 頁面（重新）載入：之前的預覽都不在畫面上了
+  const dropId = parsePreviewDrop(d);
+  if (dropId) { state.pv.drop(dropId); return; }
   const call = parseCall(d);
   if (!call) return;
   const frame = state.frame, origin = state.target.origin, ctx = state.ctx, pv = state.pv;
-  // 預覽中（畫面上是上次的資料、最新的還沒回）：寫入與匯出不送（第二道擋；薪酬頁自己也會擋）。沒有人送 preview:1 時永遠不會進來
+  // 預覽中（畫面上是上次的資料、最新的還沒成功回來）：寫入與匯出不送（第二道擋；薪酬頁自己也會擋）。沒有人送 preview:1 時永遠不會進來
   if (pv.holding() && blockedWhileHolding(call.action)) {
     frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: { ok: false, error: 'preview_pending', message: PREVIEW_BLOCK_MSG } }, origin);
     return;
   }
   let r;
   const to = routeOf(call);
+  const key = callKey(call);
   if (wantsPreview(call)) {
-    pv.start(call.id);
+    pv.start(call.id, key);
     peekOnce(call).then((hit) => {
       if (!hit || !state || state.frame !== frame || !frame.contentWindow || !pv.canPreview(call.id)) return;
       pv.markShown(call.id);
@@ -83,9 +87,10 @@ async function onMessage(e) {
     });
   }
   try { r = await ctx.api.call(to.ns, to.action, to.payload); } catch (err) { r = { ok: false, error: '網路連線失敗，請稍後再試', status: 0 }; }
-  pv.finish(call.id);   // 之後才到的預覽一律丟
+  const result = toPageResult(r);
+  pv.finish(call.id, key, result.ok === true);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋；成功＝同一份請求的預覽都解除
   if (!state || state.frame !== frame || !frame.contentWindow) return;   // 已切走
-  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: toPageResult(r) }, origin);
+  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result }, origin);
 }
 
 export default {

@@ -143,19 +143,53 @@ export function blockedWhileHolding(action) {
   return !isReadAction('payroll', action);
 }
 
-/** 每個 iframe 一份：記哪些請求在等正式結果、哪些已經送過預覽 */
+/** 同一份請求的識別（動作＋參數，物件鍵排序）：正式讀取失敗後，要等「同一份」重讀成功才解除擋 */
+export function callKey(call) {
+  const canon = (v) => {
+    if (Array.isArray(v)) return '[' + v.map((x) => (x === undefined ? 'null' : canon(x))).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+    return v === undefined ? 'null' : JSON.stringify(v);
+  };
+  return String(call && call.action) + '|' + canon(call && call.payload && typeof call.payload === 'object' ? call.payload : {});
+}
+
+/**
+ * 每個 iframe 一份的預覽狀態機（設計稿 §6-甲）：
+ *   沒有預覽 ──送出預覽──▶ 預覽中（擋寫入與匯出）
+ *   預覽中 ──同一份請求的正式結果成功──▶ 解除
+ *   預覽中 ──正式結果失敗／逾時──▶ 預覽留著（繼續擋；薪酬頁顯示字串 2）
+ *   預覽留著 ──同一份請求（動作＋參數相同）之後任何一次正式讀取成功──▶ 解除
+ *   預覽留著 ──薪酬頁說「這份預覽我丟掉了」（dzy-payroll-preview-drop）或頁面重新載入（dzy-payroll-ready）──▶ 解除
+ */
 export function createPreviewTracker() {
-  const waiting = new Set(), shown = new Set();
+  const waiting = new Map();   // id → key：正式結果還沒回
+  const shown = new Set();     // 已送過預覽、正式結果還沒回的 id
+  const stale = new Map();     // id → key：送過預覽、正式結果沒成功＝畫面上可能還是預覽
   return {
-    start(id) { waiting.add(id); },
+    start(id, key) { waiting.set(id, typeof key === 'string' ? key : String(id)); },
     /** 正式結果還沒回、也還沒送過預覽才可以送 */
     canPreview(id) { return waiting.has(id) && !shown.has(id); },
     markShown(id) { if (waiting.has(id)) shown.add(id); },
-    /** 正式結果要送出前呼叫：之後到的預覽一律丟 */
-    finish(id) { waiting.delete(id); shown.delete(id); },
-    /** 有預覽已送、正式結果還沒回 */
-    holding() { return shown.size > 0; }
+    /** 正式結果要送出前呼叫（每一次呼叫都要，含沒有預覽的）：ok＝正式讀取成功。之後到的預覽一律丟 */
+    finish(id, key, ok) {
+      if (shown.has(id) && !ok) stale.set(id, waiting.get(id) || key);
+      waiting.delete(id); shown.delete(id);
+      if (ok && typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid);
+    },
+    /** 薪酬頁已不再顯示某個 id 的預覽 */
+    drop(id) { stale.delete(id); },
+    /** 頁面重新載入：全部清掉 */
+    reset() { waiting.clear(); shown.clear(); stale.clear(); },
+    /** 擋：有預覽已送、正式還沒回；或正式沒成功、預覽還留著 */
+    holding() { return shown.size > 0 || stale.size > 0; },
+    staleCount() { return stale.size; }
   };
+}
+
+/** 薪酬頁通知「某個 id 的預覽已經不在畫面上」：{type:'dzy-payroll-preview-drop', v:1, id} */
+export function parsePreviewDrop(data) {
+  if (!data || typeof data !== 'object' || data.type !== 'dzy-payroll-preview-drop' || data.v !== 1) return null;
+  return typeof data.id === 'string' && ID_RE.test(data.id) ? data.id : null;
 }
 
 /** 薪酬頁收到的預覽訊息 */

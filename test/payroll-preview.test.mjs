@@ -69,10 +69,22 @@ for (const bad of [null, { ok: true, hit: false }, { ok: true, hit: true, age_ms
 for (const a of ['payroll_calc', 'payroll_finalize', 'payroll_master_set', 'payroll_input_set', 'payroll_bonus_set', 'payroll_holiday_sync', 'payroll_attendance_export', 'payroll_unknown_thing']) ok(bridge.blockedWhileHolding(a), '1m: 預覽中擋 ' + a);
 for (const a of ['payroll_month', 'payroll_status', 'payroll_master_get', 'payroll_dzy_staff', 'payroll_dzy_xmap']) ok(!bridge.blockedWhileHolding(a), '1n: 預覽中不擋讀取 ' + a);
 const tr = bridge.createPreviewTracker();
-tr.start('a'); ok(tr.canPreview('a') && !tr.holding(), '1o: 開始後可預覽、還沒擋');
+tr.start('a', 'K1'); ok(tr.canPreview('a') && !tr.holding(), '1o: 開始後可預覽、還沒擋');
 tr.markShown('a'); ok(!tr.canPreview('a') && tr.holding(), '1p: 送過預覽＝擋、不再送第二次');
-tr.finish('a'); ok(!tr.canPreview('a') && !tr.holding(), '1q: 正式結果送出＝解除、之後到的預覽丟');
+tr.finish('a', 'K1', true); ok(!tr.canPreview('a') && !tr.holding(), '1q: 正式結果成功＝解除、之後到的預覽丟');
 tr.markShown('zz'); ok(!tr.holding(), '1r: 沒 start 的 id 不會進入擋');
+tr.start('b', 'K2'); tr.markShown('b'); tr.finish('b', 'K2', false);
+ok(tr.holding() && tr.staleCount() === 1, '1r2: 正式失敗＝預覽留著、繼續擋（不變式 C）');
+tr.finish('x', 'K9', true); ok(tr.holding(), '1r3: 別份請求成功不解除');
+tr.finish('y', 'K2', false); ok(tr.holding(), '1r4: 同一份重讀又失敗仍擋');
+tr.finish('z', 'K2', true); ok(!tr.holding(), '1r5: 同一份請求之後讀成功（不論有沒有帶 preview）＝解除');
+tr.start('c', 'K3'); tr.markShown('c'); tr.finish('c', 'K3', false); tr.drop('c'); ok(!tr.holding(), '1r6: 薪酬頁說丟掉預覽＝解除');
+tr.start('d', 'K4'); tr.markShown('d'); tr.finish('d', 'K4', false); tr.reset(); ok(!tr.holding(), '1r7: 頁面重新載入＝解除');
+tr.start('e', 'K5'); tr.finish('e', 'K5', false); ok(!tr.holding(), '1r8: 沒送過預覽的失敗不會擋');
+eq(bridge.callKey({ action: 'payroll_month', payload: { ym: '2026-11', store: 'CF' } }), bridge.callKey({ action: 'payroll_month', payload: { store: 'CF', ym: '2026-11' } }), '1r9: 同一份請求的識別不看鍵順序');
+ok(bridge.callKey({ action: 'payroll_month', payload: { store: 'CF' } }) !== bridge.callKey({ action: 'payroll_month', payload: { store: 'MS' } }), '1r10: 不同店不同識別');
+eq(bridge.parsePreviewDrop({ type: 'dzy-payroll-preview-drop', v: 1, id: 'c1_x' }), 'c1_x', '1r11: 丟掉預覽訊息');
+for (const bad of [null, { type: 'dzy-payroll-preview-drop', v: 2, id: 'a' }, { type: 'dzy-payroll-preview-drop', v: 1, id: '<x>' }, { type: 'x', v: 1, id: 'a' }]) eq(bridge.parsePreviewDrop(bad), null, '1r12: 不合格忽略 ' + JSON.stringify(bad));
 eq(bridge.previewMessage('c1', { ok: true }, 1500, 10000), { type: 'dzy-payroll-preview', v: 1, id: 'c1', result: { ok: true }, cached_at: 8500 }, '1s: 預覽訊息');
 
 // ───────────── 偷看 payload ＝ 真的讀送出的 payload ─────────────
@@ -171,9 +183,40 @@ const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
   await m.send(msg('p3', 'payroll_month', null, { preview: 1 })); await tick(5);
   eq(types(m.frame), ['dzy-payroll-preview:p3'], '5c: 預覽先送');
   m.pending[0].resolve({ ok: false, error: '舊系統回應逾時，請稍後再試', status: 504 }); await tick();
-  eq(m.frame.posted[1].m.result.ok, false, '5d: 正式失敗照送失敗（薪酬頁顯示字串 2、自己繼續擋）');
-  await m.send(msg('w4', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
-  eq(m.calls.length, 2, '5e: 轉接的第二道擋只管「正式還沒回」，回來（含失敗）就解除，之後交給薪酬頁的讀取失敗守門');
+  eq(m.frame.posted[1].m.result.ok, false, '5d: 正式失敗照送失敗（薪酬頁顯示字串 2）');
+  // 不變式 C（驗收第 1 輪缺口）：Google 沒有成功回來就不算回來 → 預覽還在畫面上，寫入與匯出照擋
+  await m.send(msg('w4', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  await m.send(msg('x4', 'payroll_attendance_export', { store: 'CF', ym: '2026-11' }));
+  eq(m.calls.length, 1, '5e: 正式失敗後寫入與匯出都沒送出');
+  eq(m.frame.posted.slice(2).map((x) => x.m.result.error), ['preview_pending', 'preview_pending'], '5f: 直接回 preview_pending');
+  // 出路一：別份請求成功不解除；同一份請求重讀成功＝解除
+  await m.send(msg('r5', 'payroll_month', { store: 'MS', ym: '2026-11' }));
+  m.pending[1].resolve({ ok: true, data: { v: 'ms' } }); await tick();
+  await m.send(msg('w5', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 2, '5g: 別家店讀成功不解除');
+  await m.send(msg('r6', 'payroll_month', { ym: '2026-11', store: 'CF' }));
+  m.pending[2].resolve({ ok: true, data: { v: 'new' } }); await tick();
+  await m.send(msg('w6', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 4, '5h: 同一份請求（不帶 preview 的重讀也算）成功＝解除，寫入照送');
+  m.unmount();
+}
+{ // 5i. 出路二、三：薪酬頁說丟掉預覽、頁面重新載入
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'old' } }) }));
+  const m = mountWith();
+  await m.send(msg('p7', 'payroll_month', null, { preview: 1 })); await tick(5);
+  m.pending[0].resolve({ ok: false, error: '舊系統暫時無法連線', status: 502 }); await tick();
+  await m.send(msg('w7', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 1, '5i: 失敗後擋');
+  await m.send({ type: 'dzy-payroll-preview-drop', v: 1, id: 'p7' });
+  await m.send(msg('w8', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 2, '5j: 薪酬頁丟掉預覽＝解除');
+  await m.send(msg('p8', 'payroll_month', null, { preview: 1 })); await tick(5);
+  m.pending[2].resolve({ ok: false, error: 'x', status: 504 }); await tick();
+  await m.send(msg('w9', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 3, '5k: 又失敗又擋');
+  await m.send({ type: 'dzy-payroll-ready', v: 1 });
+  await m.send(msg('w10', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 4, '5l: 頁面重新載入＝解除');
   m.unmount();
 }
 
