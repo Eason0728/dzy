@@ -1274,6 +1274,75 @@ await at('動態分頁模組的提醒可導到動態分頁；view 格式不合�
 });
 
 // ============================================================
+// 營運工具（真模組本體 modules/storeops/index.js，2026-12-10 開收班巡檢）：
+//   沒有巡檢提醒（沒開功能、空清單、失敗、舊營運系統不認 ckAlerts）時，首頁那組要跟 origin/main（營運工具沒有 badge／alerts）逐字相同；
+//   有提醒時才多出「N 件待處理」那列與卡片數字。
+// ============================================================
+
+await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同；有提醒才出「N 件待處理」', async () => {
+  const soReal = (await import('../modules/storeops/index.js')).default;
+  const OLD_BODY = { mount: async () => undefined };                       // origin/main：營運工具沒有 badge／alerts
+  const NEW_BODY = { mount: async () => undefined, badge: soReal.badge };  // 本分支：只有 badge
+  const dump = (node) => findAllDescendants(node, () => true).map((n) => [n.tagName, n.className, n.textContent || '', n.getAttribute ? n.getAttribute('data-target') : null, n.getAttribute ? n.getAttribute('data-role') : null].join('|'));
+  async function render(body, upstream) {
+    await resetGlobalState();
+    const guard = globalThis.fetch;
+    let ckCalls = 0;
+    globalThis.fetch = async (url, opts) => {
+      let b = {};
+      try { b = JSON.parse(String(opts && opts.body || '{}')); } catch (e) { /* 不是 JSON */ }
+      if (b.ns === 'attendance' && b.action === 'ckAlerts') {
+        ckCalls++;
+        if (upstream === 'throw') throw new TypeError('Failed to fetch');
+        return { status: upstream.status || 200, json: async () => upstream.body };
+      }
+      // 網路錯誤那條：api.js 會先 ping 櫃台確認是不是櫃台壞了（route.js confirmGatewayDown）；回正常＝不改道
+      if (upstream === 'throw' && /\/__gw\/ping$/.test(String(url))) return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => 'ok' };
+      return guard(url, opts);
+    };
+    // id 用 demo-so（真的 storeops 會觸發 platform/preload.js 預載，假 document 沒有 head）；本體是真的營運工具 badge()
+    const so = makeManifest({
+      id: 'demo-so', ns: 'platform', name: '營運工具', desc: '貨單、現金收支、調撥、排班', dynamicTabs: true,
+      requires: ['platform.storeops'], views: [{ id: 'main', name: '營運工具', requires: ['platform.storeops'] }], body
+    });
+    // 代轉 ns attendance 靠 allManifests 找 backend（這位同仁沒有考勤管理權限，那組不會畫）
+    const att = makeManifest({ id: 'attendance', ns: 'attendance', requires: ['platform.att'], views: [{ id: 'approve', name: '核定', requires: ['platform.att'] }], body: { mount: async () => undefined } });
+    MODULES.push({ load: () => Promise.resolve({ default: so }) }, { load: () => Promise.resolve({ default: att }) });
+    seedSession({ id: 'u130', name: '測試員', role: 'manager', node: '' }, ['platform.storeops']);
+    await freshShellImport();
+    await flush(30);
+    const appEl = getAppEl();
+    const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === 'demo-so');
+    const badge = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === 'demo-so');
+    globalThis.fetch = guard;
+    assert.ok(list, '首頁有營運工具那組');
+    return { rows: dump(list), badge: badge ? badge.textContent + '|' + badge.className : null, ckCalls };
+  }
+  const old = await render(OLD_BODY, null);
+  assert.equal(old.ckCalls, 0);
+  assert.deepEqual(old.rows, ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'], 'origin/main：一列功能說明連結');
+  const quiet = [
+    ['空清單（功能沒開／沒有提醒）', { body: { ok: true, data: { items: [], asOf: 'x' } } }],
+    ['舊營運系統不認 ckAlerts（代轉 502）', { status: 502, body: { ok: false, error: 'UPSTREAM_HTTP_400' } }],
+    ['上游 ok:false', { body: { ok: false, error: '不認得的動作', code: 'BAD_INPUT' } }],
+    ['代轉 403', { status: 403, body: { ok: false, error: '沒有權限', code: 'FORBIDDEN' } }],
+    ['網路錯誤', 'throw']
+  ];
+  for (const [label, up] of quiet) {
+    const got = await render(NEW_BODY, up);
+    assert.ok(got.ckCalls >= 1, label + '：有打 ckAlerts（網路錯誤時 api.js 會改道重送一次）');
+    assert.deepEqual(got.rows, old.rows, label + '：首頁那組與 origin/main 逐字相同');
+    assert.equal(got.badge, old.badge, label + '：卡片數字與 origin/main 相同（不顯示）');
+  }
+  const two = await render(NEW_BODY, { body: { ok: true, data: { items: [
+    { code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' },
+    { code: 'GF', name: '光復', kind: 'missed', level: 'warn', text: '昨天收尾：廁所未完成' }], asOf: 'x' } } });
+  assert.deepEqual(two.rows, ['DIV|todo-row lv-warn||#/demo-so/main|alert-row', 'SPAN|tx|2 件待處理||', 'SPAN|go|›||'], '有提醒：該列換成「2 件待處理」並連到營運工具');
+  assert.ok(!two.rows.some((r) => r.includes('沒有待辦') || r.includes('暫時讀不到')), '不會出現「沒有待辦」或「暫時讀不到」');
+  assert.equal(two.badge.split('|')[0], '2', '卡片數字 2');
+});
+
+// ============================================================
 // 收尾
 // ============================================================
 
