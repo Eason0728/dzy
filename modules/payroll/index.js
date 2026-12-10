@@ -6,7 +6,11 @@
 import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
 
-import { payrollTarget, parseCall, toPageResult, navMessage, routeOf } from './bridge.js';
+import { payrollTarget, parseCall, toPageResult, navMessage, routeOf,
+  wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, PREVIEW_BLOCK_MSG, PEEK_TIMEOUT_MS,
+  callKey, parsePreviewDrop } from './bridge.js';
+import { proxyUrl } from '../../platform/api.js';
+import { getToken } from '../../platform/auth.js';
 
 /** 新外觀（管理系統 <html data-ui="new">，2026-11-16）＋字體大小（2026-12-04，&fz=1|2|3）：帶給嵌入頁，讓子系統跟著換 */
 function uiParam() {
@@ -16,7 +20,23 @@ function uiParam() {
 }
 
 const LOAD_TIMEOUT_MS = 20000;
-let state = null;   // { el, ctx, frame, target, down, timer }
+let state = null;   // { el, ctx, frame, target, down, timer, pv }
+
+/** 偷看 mini 記憶體裡上一次的結果（A2）：任何失敗（入口不存在＝開關關、沒登入、逾時、格式不對）一律當沒有，不登出、不提示 */
+async function peekOnce(call) {
+  const url = peekUrlOf(proxyUrl('payroll'));
+  if (!url || typeof fetch !== 'function') return null;
+  let tok = '';
+  try { tok = getToken() || ''; } catch (e) { tok = ''; }
+  if (!tok) return null;
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const tm = ac ? setTimeout(() => ac.abort(), PEEK_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(buildPeekBody(tok, call)), signal: ac ? ac.signal : undefined });
+    if (!res || res.status !== 200) return null;
+    return parsePeek(await res.json());
+  } catch (e) { return null; } finally { if (tm) clearTimeout(tm); }
+}
 
 function clearDown() {
   if (!state) return;
@@ -44,15 +64,33 @@ function showDown() {
 async function onMessage(e) {
   if (!state || e.origin !== state.target.origin || e.source !== state.frame.contentWindow) return;
   const d = e.data;
-  if (d && d.type === 'dzy-payroll-ready' && d.v === 1) { clearDown(); state.ready = true; sendNav(); return; }
+  if (d && d.type === 'dzy-payroll-ready' && d.v === 1) { clearDown(); state.ready = true; state.pv.reset(); sendNav(); return; }   // 頁面（重新）載入：之前的預覽都不在畫面上了
+  const dropId = parsePreviewDrop(d);
+  if (dropId) { state.pv.drop(dropId); return; }
   const call = parseCall(d);
   if (!call) return;
-  const frame = state.frame, origin = state.target.origin, ctx = state.ctx;
+  const frame = state.frame, origin = state.target.origin, ctx = state.ctx, pv = state.pv;
+  // 預覽中（畫面上是上次的資料、最新的還沒成功回來）：寫入與匯出不送（第二道擋；薪酬頁自己也會擋）。沒有人送 preview:1 時永遠不會進來
+  if (pv.holding() && blockedWhileHolding(call.action)) {
+    frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: { ok: false, error: 'preview_pending', message: PREVIEW_BLOCK_MSG } }, origin);
+    return;
+  }
   let r;
   const to = routeOf(call);
+  const key = callKey(call);
+  if (wantsPreview(call)) {
+    pv.start(call.id, key);
+    peekOnce(call).then((hit) => {
+      if (!hit || !state || state.frame !== frame || !frame.contentWindow || !pv.canPreview(call.id)) return;
+      pv.markShown(call.id);
+      frame.contentWindow.postMessage(previewMessage(call.id, hit.result, hit.ageMs, Date.now()), origin);
+    });
+  }
   try { r = await ctx.api.call(to.ns, to.action, to.payload); } catch (err) { r = { ok: false, error: '網路連線失敗，請稍後再試', status: 0 }; }
+  const result = toPageResult(r);
+  pv.finish(call.id, key, result.ok === true);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋；成功＝同一份請求的預覽都解除
   if (!state || state.frame !== frame || !frame.contentWindow) return;   // 已切走
-  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: toPageResult(r) }, origin);
+  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result }, origin);
 }
 
 export default {
@@ -66,7 +104,7 @@ export default {
     frame.className = 'bulletin-frame';
     frame.setAttribute('data-role', 'payroll-frame');
     frame.addEventListener('error', () => showDown());
-    state = { el, ctx, frame, target, down: null, timer: null, ready: false };
+    state = { el, ctx, frame, target, down: null, timer: null, ready: false, pv: createPreviewTracker() };
     state.offFz = bindFrameFz(frame, target.origin);   // 字體大小（2026-12-04）：切換時送 {type:'dzy-fz', fz}
     window.addEventListener('message', onMessage);
     el.appendChild(bar);
