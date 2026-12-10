@@ -354,7 +354,8 @@ var PROXY_READ_ACTIONS = {
     'payroll_status'],   // payroll_status（2026-11-22，mala-clock-in 待辦 10）：鎖定逾時後確認有沒有鎖成功，純讀取（不重算、不寫表）；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取；payroll_xmap_get（2026-11-05）：打卡對照快照（除錯用）
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：與 platform/dryrun.js READ_ACTIONS.attendance 一致
   // reqMine／reqDecided／reqPending（2026-11-06 手機「待處理」：我送出的、已處理、清單核准）：與 dryrun.js 一致
-  attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending'],
+  // ckAlerts（2026-12-10 開收班巡檢首頁提醒）：比照 reqMine 只看自己的（見 proxyAuthorize_ selfOnly）：與 dryrun.js 一致
+  attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending', 'ckAlerts'],
   // 收支管理（2026-10-24，Mac mini 現金帳伺服器的管理代轉通道）：只有 cashbook.write，讀寫都要它；分讀寫只為了試跑模式能照常讀
   cashbook: ['adminStores', 'adminList', 'adminLocks', 'adminGet'],
   // 排班管理首頁待辦（2026-10-24，營運系統 docs/autoschedule/hr-move-spec.md §5）：與 platform/dryrun.js READ_ACTIONS.schedule 一致
@@ -438,9 +439,11 @@ function proxyAuthorize_(token, ns, action) {
   // 排班管理（ns schedule，action 只有 schedAlerts）同規則、用 schedule/read 金鑰，但只認 platform.sched（只給能排班的人；有 platform.att 沒有 sched → 403）。
   // 2026-11-06 手機「待處理」：attendance 多 reqMine（自己送出的申請，任何同仁都可看自己的，不要 platform.att）、
   // reqDecided／reqPending／reqDecide（要 platform.att；能核哪幾筆由營運系統依考勤名單判斷）。
+  // 2026-12-10 開收班巡檢：attendance 多 ckAlerts（登入者本人該看到的巡檢提醒），規則與 reqMine 完全相同——
+  // 不要 platform.att、subject 照舊由平台決定（storeSubForUser_；沒有 DZY 編號的系統帳號仍 FORBIDDEN）；營運系統只算 subject 本人可勾的單位。
   if (ns === 'attendance' || ns === 'schedule') {
     var altCfg = { attendance: { actions: ['attAlerts', 'reqDecided', 'reqPending', 'reqDecide'], perm: 'platform.att' }, schedule: { actions: ['schedAlerts'], perm: 'platform.sched' } }[ns];
-    var selfOnly = ns === 'attendance' && action === 'reqMine';
+    var selfOnly = ns === 'attendance' && (action === 'reqMine' || action === 'ckAlerts');
     if (!selfOnly && (altCfg.actions.indexOf(action) === -1 || !hasPerm_(perms, altCfg.perm))) return { ok: false, code: 'FORBIDDEN', error: '沒有權限' };
     var attSubject = storeSubForUser_(sess.user);
     if (!attSubject) return { ok: false, code: 'FORBIDDEN', error: '沒有權限' };
