@@ -2314,6 +2314,45 @@ function clockAutoSupportRecord_(params, now) {
   });
 }
 
+/**
+ * 總部同仁不到場加入任何店（2026-12-12，mini 路由 auto-support 的 mode:'hq_check'／'hq'）的權威把關。
+ * params：{src_emp_id（他在總部打卡名冊的工號）, store_code?（要加入的店；不帶＝只確認他是不是總部的人）}
+ * 全部成立才 allowed（每一關都是白名單：只認明確的好值，其他字串、空白、未知值一律不過）：總部（hq）的對照 state 恰為 confirmed 且 roster_active 恰為 TRUE、
+ *   對到的 DZY 狀態只認 CLK_HQ_JOIN_STATUSES（active、unclaimed；pending、rejected、disabled、空白、未知字串都不算）且沒登記離職，
+ *   而且他「本人的主要單位」在組織表是 ladder==='hq' 且 active 恰為 true（同 StoreOps.gs storeIsHqTarget_）——品牌辦公室（office）、單位空白（沒認領）都不算。
+ * 有帶 store_code：再接 clockAutoSupportCheck_（7A 全部把關：跨品牌、B 店 rejected／停用／待確認對照…），一個條件都不放寬。
+ * 該店 reason 是 already_mapped 時多帶 existing_emp_id（那家店他本人那一列的工號）與 existing_source（那一列對照的 source）：只有「那家店他的對照剛好一列、state 恰為 confirmed、roster_active 恰為 TRUE」才帶（否則兩個都是空字串）；
+ *   有 rejected／停用／多列的一律不帶。existing_source 讓 mini 判斷是不是 LINE 自動建的（auto_support）。
+ * 回 {ok:true, data:{allowed:boolean, reason?, emp_no?, name?, store_code?, existing_emp_id?, existing_source?}}（唯讀，不鎖不寫）
+ */
+// 總部同仁不到場加入：DZY 同仁狀態白名單。Staff.gs 沒有共用的「有效同仁」判斷；既有做法是 clockMapBuildApply_ 的自動確認「狀態 active／unclaimed」（本檔 st === 'active' || st === 'unclaimed'，身分已被人確認過的在職同仁）——這裡用同一組值。
+var CLK_HQ_JOIN_STATUSES = ['active', 'unclaimed'];
+function clockHqJoinCheck_(params) {
+  var p = params || {};
+  var sid = clkEid_(p.src_emp_id), b = clkCode_(p.store_code);
+  var no = function (reason) { return { ok: true, data: { allowed: false, reason: reason } }; };
+  if (!sid) return no('bad_input');
+  if (!clkSheetsReady_()) return no('not_ready');
+  var maps = clkMaps_();
+  var sm = clkMapFind_(maps, 'hq', sid);
+  if (!sm || sm.state !== 'confirmed') return no('source_not_confirmed');
+  if (sm.roster_active !== 'TRUE') return no('source_stopped');
+  var s = clkStaffByEmp_(sm.emp_no);
+  if (!s || clkStaffStatus_(s) === 'disabled') return no('staff_left');
+  if (CLK_HQ_JOIN_STATUSES.indexOf(clkStaffStatus_(s)) === -1) return no('not_hq');   // pending、rejected、空白、未知字串：不是有效在職同仁＝不當總部的人
+  if (s.last) return no('leave_registered');
+  var org = stfReadOrg_();
+  var u = org.unit[clkStaffUnit_(s)];
+  if (!u || u.ladder !== 'hq' || u.active !== true) return no('not_hq');
+  if (!b) return { ok: true, data: { allowed: true, emp_no: sm.emp_no, name: clkStaffName_(s) } };
+  var chk = clockAutoSupportCheck_({ store_code: b, src_store: 'hq', src_emp_id: sid });
+  if (!chk || !chk.ok || !chk.data) return no('platform_error');
+  if (chk.data.allowed === true || chk.data.reason !== 'already_mapped') return chk;
+  var here = clkMapsOf_(maps, sm.emp_no).filter(function (m) { return m.store_code === b; });
+  var clean = here.length === 1 && here[0].state === 'confirmed' && here[0].roster_active === 'TRUE';
+  return { ok: true, data: { allowed: false, reason: 'already_mapped', existing_emp_id: clean ? here[0].emp_id : '', existing_source: clean ? here[0].source : '' } };
+}
+
 // ============================================================
 // 11. 調店（Staff.gs 確認組織變更後的掛勾）、舊主店決定
 // ============================================================
