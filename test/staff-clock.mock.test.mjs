@@ -1197,6 +1197,23 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   const n = app.sheets.staff_clock._data.length;
   chk({ store_code: 'mztjs' });
   ok(app.sheets.staff_clock._data.length === n, 'HQJ 唯讀：不寫任何對照');
+  // 建列：hq:true → 寫「總部遠端加入」標記；沒帶 hq（到場 7A）→ 舊標籤；hq:true 但來源不是 hq → 拒
+  const ap = claimApprove(app, '總部己', 'hq-e-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, ap.emp, 'hq', 'HQ9', 'home');
+  const rec = sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'hq', src_emp_id: 'HQ9', emp_id: 'LZ1', hq: true }, nowT(0));
+  const rm = maps(app).find((x) => x.store_code === 'mztlzl' && x.emp_id === 'LZ1');
+  ok(rec.ok && rm && rm.source === 'auto_support' && rm.state === 'confirmed' && rm.confirmed_by === 'LINE 自動（總部遠端加入）', 'HQJ ★hq:true 建列 → source auto_support、confirmed_by 是「總部遠端加入」標記', rm);
+  const plain = claimApprove(app, '總部庚', 'hq-f-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, plain.emp, 'hq', 'HQ10', 'home');
+  sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'hq', src_emp_id: 'HQ10', emp_id: 'LZ2' }, nowT(0));
+  ok(maps(app).find((x) => x.emp_id === 'LZ2').confirmed_by === 'LINE 自動（首次支援）', 'HQJ ★沒帶 hq（到場 7A）→ 仍是舊標籤，不會有標記');
+  ok(sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'mztgf', src_emp_id: 'SA1', emp_id: 'LZ3', hq: true }, nowT(0)).code === 'not_allowed', 'HQJ hq:true 但來源不是 hq → 拒');
+  setStaff(app, ap.emp, 'status', 'rejected');
+  const am2 = sb.clockHqJoinCheck_({ src_emp_id: 'HQ9', store_code: 'mztlzl' }).data;
+  ok(am2.allowed === false && am2.reason === 'not_hq', 'HQJ 標記列的主人狀態不是有效在職 → 不是總部的人');
+  setStaff(app, ap.emp, 'status', 'active');
+  const am3 = sb.clockHqJoinCheck_({ src_emp_id: 'HQ9', store_code: 'mztlzl' }).data;
+  ok(am3.reason === 'already_mapped' && am3.existing_emp_id === 'LZ1' && am3.existing_source === 'auto_support' && am3.existing_by === 'LINE 自動（總部遠端加入）', 'HQJ already_mapped 帶 existing_by 標記', am3);
 })();
 
 // ============================================================
