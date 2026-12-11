@@ -205,11 +205,13 @@ export const PRELOAD = {
   "modules/approvals/widgets.js",
   "modules/remit/index.js",
   "modules/remit/lib.js",
+  "modules/remit/salary-lib.js",
   "modules/remit/style.js",
   "modules/remit/views/accts.js",
   "modules/remit/views/extra-form.js",
   "modules/remit/views/list.js",
   "modules/remit/views/recur.js",
+  "modules/remit/views/salary.js",
   "modules/remit/views/vendors.js"
  ]
 };
