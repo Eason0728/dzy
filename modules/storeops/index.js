@@ -99,6 +99,8 @@ function fetchCk(ctx) {
  * 殼在同一個時間點並行呼叫 badge() 與 alerts()（platform/shell.js loadHomeGroup）：讀取中的那一次兩邊共用，讀完就放掉
  * （不留快取：下次回首頁重新讀）。依帳號分開，換人不會拿到上一個人的。
  */
+/** 殼對 alerts() 的逾時是 5 秒（platform/shell.js BADGE_TIMEOUT_MS）；本模組要在那之前收手，所以抓 4 秒 */
+export const CK_ALERTS_GIVEUP_MS = 4000;
 let ckInflight = null;   // { uid, p }
 function fetchCkShared(ctx) {
   const uid = String((ctx && ctx.user && ctx.user.id) || '');
@@ -117,7 +119,14 @@ export default {
     return n && n > 0 ? n : null;
   },
   // 首頁「要處理的事」逐條；沒有可列的回 undefined（殼照沒實作 alerts() 畫：功能說明連結，不寫「沒有待辦」）
+  // 讀太久（超過 CK_ALERTS_GIVEUP_MS）也當讀不到：自己先收手回 undefined，不等殼的 5 秒逾時（殼逾時會畫「暫時讀不到」，與原本不同）；晚到的回應直接丟掉
   async alerts(ctx) {
-    return toCkAlerts(await fetchCkShared(ctx));
+    let timer = null;
+    const giveUp = new Promise((resolve) => { timer = setTimeout(() => resolve(null), CK_ALERTS_GIVEUP_MS); });
+    try {
+      return toCkAlerts(await Promise.race([fetchCkShared(ctx), giveUp]));
+    } finally {
+      clearTimeout(timer);
+    }
   }
 };
