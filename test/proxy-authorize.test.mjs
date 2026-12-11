@@ -636,6 +636,28 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   ok(sb.proxyAuthorize_(sm.token, 'attendance', 'reqPending').ok === true && sb.proxyAuthorize_(sm.token, 'attendance', 'reqDecided').ok === true, '14t: 店長可讀待核與已處理');
   ok(sb.proxyAuthorize_(tokenOf(sb, 'acc1', PW.acc), 'attendance', 'reqMine').code === 'FORBIDDEN', '14u: 沒有 DZY 編號的系統帳號讀不到 reqMine');
   ok(JSON.stringify(sb.PROXY_WRITE_ACTIONS.attendance) === JSON.stringify(WRITE_ACTIONS.attendance), '14v: attendance 寫清單兩邊一致');
+  // 2026-12-10 開收班巡檢首頁提醒：ckAlerts 比照 reqMine（任何有 DZY 編號的同仁只看自己的；不要 platform.att；subject 由平台決定）
+  ok(sb.PROXY_READ_ACTIONS.attendance.indexOf('ckAlerts') !== -1 && READ_ACTIONS.attendance.indexOf('ckAlerts') !== -1 && sb.PROXY_WRITE_ACTIONS.attendance.indexOf('ckAlerts') === -1, '14w: ckAlerts 在兩邊讀清單、不在寫清單');
+  const ckPt = sb.proxyAuthorize_(pt.token, 'attendance', 'ckAlerts');
+  ok(ckPt.ok === true && ckPt.isWrite === false && ckPt.subject === pt.emp && ckPt.secret === ATT && ckPt.filterNode === null, '14x: 沒有 platform.att 的計時同仁可讀自己的巡檢提醒（subject＝本人 DZY 編號、讀、attendance/read 金鑰）', ckPt);
+  const ckSm = sb.proxyAuthorize_(sm.token, 'attendance', 'ckAlerts');
+  ok(ckSm.ok === true && ckSm.isWrite === false && ckSm.subject === sm.emp, '14x2: 店長也是看自己的（subject＝本人，不是整店）', ckSm);
+  ok(sb.proxyAuthorize_(boss, 'attendance', 'ckAlerts').subject === 'U:u001', '14x3: admin → subject＝U:<id>（同 reqMine；營運系統對系統管理者不給巡檢提醒）');
+  ok(sb.proxyAuthorize_(tokenOf(sb, 'acc1', PW.acc), 'attendance', 'ckAlerts').code === 'FORBIDDEN', '14x4: 沒有 DZY 編號的系統帳號讀不到 ckAlerts');
+  ok(sb.proxyAuthorize_('', 'attendance', 'ckAlerts').code === 'NO_TOKEN' && sb.proxyAuthorize_(undefined, 'attendance', 'ckAlerts').code === 'NO_TOKEN', '14x5: 沒帶 token → NO_TOKEN');
+  ok(sb.proxyAuthorize_(pt.token + 'x', 'attendance', 'ckAlerts').code === 'BAD_TOKEN', '14x6: 竄改 token → BAD_TOKEN');
+  // 其他動作行為不變：計時同仁照樣不能 attAlerts／reqPending／reqDecided／reqDecide；形似的名字、別的 ns 都不放行
+  ok(['attAlerts', 'reqPending', 'reqDecided', 'reqDecide'].every((a) => sb.proxyAuthorize_(pt.token, 'attendance', a).code === 'FORBIDDEN'), '14x7: 加了 ckAlerts 後，計時同仁其他 attendance 動作仍 FORBIDDEN');
+  ok(['ckalerts', 'ckAlerts ', 'ckAlert', 'ckSave', 'ckAlertsWrite', 'CKALERTS'].every((a) => sb.proxyAuthorize_(pt.token, 'attendance', a).code === 'FORBIDDEN'), '14x8: 形似 ckAlerts 的名字（大小寫、空白、前後綴）一律 FORBIDDEN');
+  {
+    // selfOnly 只限 ns attendance：另開一份有 schedule/read 金鑰的環境，計時同仁打 schedule 的 ckAlerts／reqMine 一律 FORBIDDEN（不是 UNKNOWN_NS）
+    const sc = fresh({ module_secrets: seed().module_secrets.concat([['schedule', 'read', 'FAKE-SCHED-KEY-77']]) });
+    sc.sb.PropertiesService.getScriptProperties().setProperty('STORE_SSO_UNITS', 'mala-gf');
+    const scPt = mkStaff(sc.sb, tokenOf(sc.sb, 'BOSS', PW.boss), '排班計時', { brand: 'mala', unit: 'mala-gf', title: 'pt' });
+    const codes = ['ckAlerts', 'reqMine', 'schedAlerts'].map((a) => sc.sb.proxyAuthorize_(scPt.token, 'schedule', a).code);
+    ok(codes.every((c) => c === 'FORBIDDEN'), '14x9: schedule ns 不認 ckAlerts／reqMine（selfOnly 只限 attendance）', codes);
+  }
+  { const m2 = sb.proxyAuthorize_(pt.token, 'attendance', 'reqMine'); ok(m2.ok === true && m2.subject === pt.emp, '14x10: reqMine 行為不變', m2); }
   // 即使有 attendance.read 之類的通用權限也不走通用邏輯
   sheets.roles.appendRow(['attrole', '假', 'attendance.read,attendance.write']);
   sheets.users.appendRow(['u090', 'attx', '假', 'attrole', '', 's9', H('fake-attx-pw-01', 's9'), 'TRUE', '', '', '']);
@@ -645,6 +667,8 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   sheets.roles.appendRow(['attsys', '假', 'platform.att']);
   sheets.users.appendRow(['u091', 'sysatt', '假', 'attsys', '', 's9', H('fake-sysatt-pw-01', 's9'), 'TRUE', '', '', '']);
   ok(sb.proxyAuthorize_(tokenOf(sb, 'sysatt', 'fake-sysatt-pw-01'), 'attendance', 'attAlerts').code === 'FORBIDDEN', '14j: 有 platform.att 但沒有 DZY 編號身分（subject 空）→ FORBIDDEN');
+  ok(sb.proxyAuthorize_(tokenOf(sb, 'sysatt', 'fake-sysatt-pw-01'), 'attendance', 'ckAlerts').code === 'FORBIDDEN', '14j2: 有 platform.att 的系統帳號、沒有 DZY 編號 → ckAlerts 也 FORBIDDEN（subject 空）');
+  ok(sb.proxyAuthorize_(tokenOf(sb, 'attx', 'fake-attx-pw-01'), 'attendance', 'ckAlerts').code === 'FORBIDDEN', '14j3: 只有 attendance.read 通用權限、沒有 DZY 編號 → ckAlerts FORBIDDEN（不走通用邏輯）');
 
   // PERMS_ON 開（第二期權限表）：platform.att 由 authPermsWithGate_ 併入、與開關無關 → 店長照樣 ok＋DZY subject，計時照樣 FORBIDDEN（2026-10-24 總審）
   ok(sb.permInit_({ role: 'admin', id: 'u001' }).ok === true, '14n 前置：permInit_ 建表');
@@ -652,6 +676,7 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   const rOn = sb.proxyAuthorize_(sm.token, 'attendance', 'attAlerts');
   ok(rOn.ok === true && rOn.secret === ATT && rOn.isWrite === false && rOn.subject === sm.emp && /^DZY\d+$/.test(String(rOn.subject)), '14n: PERMS_ON 開 → 店長仍 ok、subject＝DZY 編號', rOn);
   ok(sb.proxyAuthorize_(pt.token, 'attendance', 'attAlerts').code === 'FORBIDDEN', '14o: PERMS_ON 開 → 計時同仁仍 FORBIDDEN');
+  { const c = sb.proxyAuthorize_(pt.token, 'attendance', 'ckAlerts'); ok(c.ok === true && c.subject === pt.emp, '14o2: PERMS_ON 開 → 計時同仁 ckAlerts 仍只看自己的', c); }
   ok(sb.proxyAuthorize_(boss, 'attendance', 'attAlerts').subject === 'U:u001', '14p: PERMS_ON 開 → admin 仍 subject＝U:<id>');
 
   // 沒設 attendance/read → NO_SECRET；整個 ns 沒登記 → UNKNOWN_NS
