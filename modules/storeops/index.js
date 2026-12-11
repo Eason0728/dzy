@@ -2,16 +2,18 @@
  * modules/storeops/index.js — 營運工具：把營運系統整頁嵌進內容區（iframe），並自動登入。
  * 握手與 return 導回都在 embed.js（與 modules/attendance/embed.js 逐字相同）。
  *
- * 首頁提醒（2026-12-10）：開收班巡檢（營運系統 mala-store-ops PR 500），**只實作 badge()、刻意不實作 alerts()**。
- *   原因（殼 platform/shell.js fillGroup，spec §4.6）：模組一旦有 alerts()，回空陣列＝「沒有待辦」、回 null／拋錯＝「暫時讀不到」，
- *   首頁「營運工具」那組就不再是原本的功能說明連結——同仁會誤以為營運系統（貨單等）都沒有待辦。
- *   只有 badge() 時：回 null＝跟沒實作一樣（顯示功能說明連結）、回 N＞0＝多一列「N 件待處理」（點了進營運工具）。
- *   所以：有巡檢提醒回件數；沒有提醒、沒開功能、端點失敗、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）一律回 null。
- *   手機「你要處理的事」／待處理＝同一列「N 件待處理」；側邊欄數字＝N；「我的資料 → 設定」靠有 badge() 列出「營運工具」開關。
+ * 首頁提醒（2026-12-10）：開收班巡檢（營運系統 mala-store-ops PR 500）。主管 2026-12-10「A 逐條顯示」：
+ *   有巡檢提醒 → alerts() 逐條回（「店名｜營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
+ *               badge() 回同樣的條數（同一次讀取，不打兩次後端）。
+ *   沒有提醒、沒開功能、端點失敗、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）→ alerts() 回 undefined、badge() 回 null。
+ *     殼（platform/shell.js，spec §4.6）把「alerts() 回 undefined」當成這次沒實作 alerts()：首頁那組照舊是功能說明連結，
+ *     不會出現「沒有待辦」（營運工具還有貨單、排班等功能，顯示「沒有待辦」會誤導）也不會出現「暫時讀不到」。
+ *     回 null／[] 的意思沒變（暫時讀不到／沒有待辦），這個模組刻意不用。
  *   讀取走代轉 ns attendance、action ckAlerts → 營運系統 POST /store/api/svc/att-alerts（body.action='ckAlerts'），
  *   平台 Auth.gs 比照 reqMine：任何有同仁編號的人只看自己的（subject 由平台決定）。
  *   上游 {ok, data:{items:[{code,name,kind:'todo'|'check'|'missed',level,text}], asOf}}：負責人看自己區域沒做完的、
  *   檢查人看等他檢查的、店長看本單位全部。
+ *   直達分頁：營運系統的切店不在 postMessage 契約裡（dzy-store-go 只帶分頁 id），多店的人進到的是營運系統目前那家店的巡檢分頁。
  *   純函式寫在本檔，不另開檔：多一個 import 就要重產 platform/preload-map.js（平台層檔案）。
  */
 'use strict';
@@ -31,6 +33,14 @@ const embed = createEmbed({
 // ============================================================
 
 const CK_KINDS = { todo: true, check: true, missed: true };
+/** 營運系統巡檢分頁的動態分頁 id（營運系統 web/js/registry.js 的模組 id） */
+export const CK_VIEW = 'checklist';
+/** 上游 level → 殼的 level：營運系統的 'todo'（要做的事）算 warn；認不得的也算 warn（每一條都是要處理的事，手機磚與側邊欄才會跟件數一致） */
+const CK_LEVEL = { error: 'error', warn: 'warn', todo: 'warn' };
+/** 上游 kind → 手機「待處理」的段：今天要做／等檢查＝今天；昨天沒做完＝已逾期 */
+const CK_WHEN = { todo: 'today', check: 'today', missed: 'overdue' };
+
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 /**
  * ctx.api.call('attendance','ckAlerts') 的結果 → 上游 data（{items:[…]}）；ok:false／形狀不對回 null。
@@ -47,7 +57,7 @@ export function unwrapCk(r) {
 /** 只留形狀正確的項目：kind 認得、text 是非空字串 */
 function ckValidItems(data) {
   if (!data || !Array.isArray(data.items)) return [];
-  return data.items.filter((it) => it && typeof it === 'object' && Object.prototype.hasOwnProperty.call(CK_KINDS, it.kind)
+  return data.items.filter((it) => it && typeof it === 'object' && own(CK_KINDS, it.kind)
     && typeof it.text === 'string' && it.text.trim() !== '');
 }
 
@@ -57,8 +67,27 @@ export function toCkBadge(data) {
   return ckValidItems(data).length;
 }
 
+/**
+ * 上游 data → alerts() 的陣列；條數與 toCkBadge 相同（同一套過濾）。沒有可列的（讀不到、空清單）回 undefined＝殼當成這次沒實作 alerts()。
+ * 文字＝上游 name（店名）＋「｜」＋上游 text，原樣組，不自己改寫；沒有店名就只放 text。
+ */
+export function toCkAlerts(data) {
+  const list = ckValidItems(data);
+  if (!list.length) return undefined;
+  return list.map((it) => {
+    const name = typeof it.name === 'string' ? it.name.trim() : '';
+    const text = it.text.trim();
+    return {
+      level: own(CK_LEVEL, it.level) ? CK_LEVEL[it.level] : 'warn',
+      text: name ? `${name}｜${text}` : text,
+      view: CK_VIEW,
+      when: CK_WHEN[it.kind]
+    };
+  });
+}
+
 // ============================================================
-// 開收班巡檢提醒：讀取
+// 開收班巡檢提醒：讀取（badge 與 alerts 共用同一次）
 // ============================================================
 
 /** 讀巡檢提醒 → 上游 data（{items}）；讀不到（沒權限、沒設定、舊營運系統回「不認得的動作」、斷線、逾時、形狀不對）回 null */
@@ -66,11 +95,46 @@ function fetchCk(ctx) {
   return Promise.resolve().then(() => ctx.api.call('attendance', 'ckAlerts')).then(unwrapCk, () => null);
 }
 
+/**
+ * 殼在同一個時間點並行呼叫 badge() 與 alerts()（platform/shell.js loadHomeGroup）：讀取中的那一次兩邊共用，讀完就放掉
+ * （不留快取：下次回首頁重新讀）。依帳號分開，換人不會拿到上一個人的。
+ *
+ * 放棄計時器放在這個共用讀取上（不是只包 alerts()）：殼對 alerts() 的逾時是 5 秒（platform/shell.js BADGE_TIMEOUT_MS），
+ * 逾時會畫「暫時讀不到」，與原本（營運工具沒有 alerts，顯示功能說明）不同，所以本模組要在那之前收手；
+ * 超過 CK_ALERTS_GIVEUP_MS 兩邊一起當作沒有（badge 回 null、alerts 回 undefined），件數與逐條提醒永遠來自同一個結果、同進同退。
+ * 放棄後這一筆就從共用位置拿掉，晚到的回應直接丟掉（不會被下一次呼叫、也不會只餵給其中一邊拿去用）。
+ */
+export const CK_ALERTS_GIVEUP_MS = 4000;
+let ckInflight = null;   // { uid, p }
+function fetchCkShared(ctx) {
+  const uid = String((ctx && ctx.user && ctx.user.id) || '');
+  if (ckInflight && ckInflight.uid === uid) return ckInflight.p;
+  const entry = { uid, p: null };
+  entry.p = new Promise((resolve) => {
+    let settled = false;
+    const settle = (v) => {
+      if (settled) return;           // 先到先贏；放棄之後晚到的回應丟掉
+      settled = true;
+      clearTimeout(timer);
+      if (ckInflight === entry) ckInflight = null;
+      resolve(v);
+    };
+    const timer = setTimeout(() => settle(null), CK_ALERTS_GIVEUP_MS);
+    fetchCk(ctx).then(settle, () => settle(null));
+  });
+  ckInflight = entry;
+  return entry.p;
+}
+
 export default {
   ...embed,
-  // 首頁那組、手機待處理、側邊欄數字：有巡檢提醒回件數；其餘一律 null（與沒實作 badge 時的畫面完全相同，見檔頭）
+  // 卡片數字、側邊欄數字：有巡檢提醒回條數；其餘一律 null（與沒實作 badge 時的畫面完全相同）
   async badge(ctx) {
-    const n = toCkBadge(await fetchCk(ctx));
+    const n = toCkBadge(await fetchCkShared(ctx));
     return n && n > 0 ? n : null;
+  },
+  // 首頁「要處理的事」逐條；沒有可列的（含讀太久放棄）回 undefined（殼照沒實作 alerts() 畫：功能說明連結，不寫「沒有待辦」）
+  async alerts(ctx) {
+    return toCkAlerts(await fetchCkShared(ctx));
   }
 };

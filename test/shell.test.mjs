@@ -1274,23 +1274,63 @@ await at('動態分頁模組的提醒可導到動態分頁；view 格式不合�
 });
 
 // ============================================================
-// 營運工具（真模組本體 modules/storeops/index.js，2026-12-10 開收班巡檢）：
-//   沒有巡檢提醒（沒開功能、空清單、失敗、舊營運系統不認 ckAlerts）時，首頁那組要跟 origin/main（營運工具沒有 badge／alerts）逐字相同；
-//   有提醒時才多出「N 件待處理」那列與卡片數字。
+// alerts() 回 undefined（2026-12-10 殼層改動，spec §4.6）：這一次當作模組沒實作 alerts()。
+//   其他模組回 []（沒有待辦）、null（暫時讀不到）、拋錯的意思逐字不變。
 // ============================================================
 
-await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同；有提醒才出「N 件待處理」', async () => {
+await at('alerts() 正常回 undefined＝照沒實作 alerts() 畫（有 badge 出「N 件待處理」、沒有出模組說明）；[]／null 的意思不變', async () => {
+  await resetGlobalState();
+  const mk = (id, body) => makeManifest({ id, ns: id.replace(/-/g, ''), desc: id + ' 的說明', requires: [id.replace(/-/g, '') + '.read'], views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async () => undefined, ...body } });
+  const mods = [
+    mk('demo-un', { alerts: async () => undefined }),                          // 回 undefined、沒有 badge → 模組說明
+    mk('demo-un-b', { badge: async () => 4, alerts: async () => undefined }),  // 回 undefined、badge 4 → 「4 件待處理」
+    mk('demo-un-sync', { alerts: () => undefined }),                           // 同步回 undefined 也一樣
+    mk('demo-nobody', {}),                                                     // 對照組：沒實作 alerts()
+    mk('demo-nobody-b', { badge: async () => 4 }),                             // 對照組：沒實作 alerts()、badge 4
+    mk('demo-empty', { alerts: async () => [] }),                              // 空陣列 → 沒有待辦（不變）
+    mk('demo-null', { alerts: async () => null }),                             // null → 暫時讀不到（不變）
+    mk('demo-throw', { alerts: async () => { throw new Error('x'); } })        // 拋錯 → 暫時讀不到（不變）
+  ];
+  for (const m of mods) MODULES.push({ load: () => Promise.resolve({ default: m }) });
+  seedSession({ id: 'u131', name: '測試員', role: 'manager', node: '' }, mods.map((m) => m.ns + '.read'));
+  await freshShellImport();
+  await flush(30);
+  const appEl = getAppEl();
+  const rows = (id) => findAllDescendants(
+    findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === id),
+    (n) => n.getAttribute && (n.getAttribute('data-role') === 'alert-row' || /todo-empty/.test(n.className || ''))
+  ).map((n) => [n.className, (n.textContent || '') + findAllDescendants(n, () => true).map((c) => c.textContent || '').join(''), n.getAttribute('data-target')].join('|'));
+  const swap = (list, from, to) => list.map((r) => r.split(from).join(to));
+  assert.deepEqual(rows('demo-un'), swap(rows('demo-nobody'), 'demo-nobody', 'demo-un'), 'undefined ＝ 沒實作 alerts()：模組說明連結');
+  assert.deepEqual(rows('demo-un'), ['todo-row lv-note|demo-un 的說明›|#/demo-un/main']);
+  assert.deepEqual(rows('demo-un-b'), swap(rows('demo-nobody-b'), 'demo-nobody-b', 'demo-un-b'), 'undefined＋badge ＝ 沒實作 alerts()＋badge');
+  assert.deepEqual(rows('demo-un-b'), ['todo-row lv-warn|4 件待處理›|#/demo-un-b/main']);
+  assert.deepEqual(rows('demo-un-sync'), ['todo-row lv-note|demo-un-sync 的說明›|#/demo-un-sync/main']);
+  assert.deepEqual(rows('demo-empty'), ['todo-empty|沒有待辦|'], '空陣列照舊「沒有待辦」');
+  assert.deepEqual(rows('demo-null'), ['todo-row lv-note|暫時讀不到|'], 'null 照舊「暫時讀不到」');
+  assert.deepEqual(rows('demo-throw'), ['todo-row lv-note|暫時讀不到|'], '拋錯照舊「暫時讀不到」');
+});
+
+// ============================================================
+// 營運工具（真模組本體 modules/storeops/index.js，2026-12-10 開收班巡檢；主管「A 逐條顯示」）：
+//   沒有巡檢提醒（沒開功能、空清單、失敗、舊營運系統不認 ckAlerts）時，首頁那組要跟 origin/main（營運工具沒有 badge／alerts）逐字相同；
+//   有提醒時逐條列出（店名｜原句），點了直達動態分頁 checklist；卡片數字＝條數；只打一次後端；提醒關掉時不打後端。
+// ============================================================
+
+await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同；有提醒逐條列出並直達巡檢分頁；關掉提醒不打後端', async () => {
   const soReal = (await import('../modules/storeops/index.js')).default;
-  const OLD_BODY = { mount: async () => undefined };                       // origin/main：營運工具沒有 badge／alerts
-  const NEW_BODY = { mount: async () => undefined, badge: soReal.badge };  // 本分支：只有 badge
+  const OLD_BODY = { mount: async () => undefined };                                             // origin/main：營運工具沒有 badge／alerts
+  const NEW_BODY = { mount: async () => undefined, badge: soReal.badge, alerts: soReal.alerts };   // 本分支：badge＋alerts
   const dump = (node) => findAllDescendants(node, () => true).map((n) => [n.tagName, n.className, n.textContent || '', n.getAttribute ? n.getAttribute('data-target') : null, n.getAttribute ? n.getAttribute('data-role') : null].join('|'));
-  async function render(body, upstream) {
+  async function render(body, upstream, opts = {}) {
     await resetGlobalState();
+    fakeWindow.localStorage = localStorage;   // 假 window 預設沒有 localStorage：這條要驗首頁少等的上次件數與提醒開關，接上同一份
+    if (opts.muted) localStorage.setItem('dzy.u.u130.alert_off', JSON.stringify(['demo-so']));
     const guard = globalThis.fetch;
     let ckCalls = 0;
-    globalThis.fetch = async (url, opts) => {
+    globalThis.fetch = async (url, o) => {
       let b = {};
-      try { b = JSON.parse(String(opts && opts.body || '{}')); } catch (e) { /* 不是 JSON */ }
+      try { b = JSON.parse(String(o && o.body || '{}')); } catch (e) { /* 不是 JSON */ }
       if (b.ns === 'attendance' && b.action === 'ckAlerts') {
         ckCalls++;
         if (upstream === 'throw') throw new TypeError('Failed to fetch');
@@ -1298,9 +1338,9 @@ await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同
       }
       // 網路錯誤那條：api.js 會先 ping 櫃台確認是不是櫃台壞了（route.js confirmGatewayDown）；回正常＝不改道
       if (upstream === 'throw' && /\/__gw\/ping$/.test(String(url))) return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => 'ok' };
-      return guard(url, opts);
+      return guard(url, o);
     };
-    // id 用 demo-so（真的 storeops 會觸發 platform/preload.js 預載，假 document 沒有 head）；本體是真的營運工具 badge()
+    // id 用 demo-so（真的 storeops 會觸發 platform/preload.js 預載，假 document 沒有 head）；本體是真的營運工具 badge()／alerts()
     const so = makeManifest({
       id: 'demo-so', ns: 'platform', name: '營運工具', desc: '貨單、現金收支、調撥、排班', dynamicTabs: true,
       requires: ['platform.storeops'], views: [{ id: 'main', name: '營運工具', requires: ['platform.storeops'] }], body
@@ -1314,9 +1354,12 @@ await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同
     const appEl = getAppEl();
     const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === 'demo-so');
     const badge = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === 'demo-so');
+    const navBadge = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'nav-badge' && n.getAttribute('data-module') === 'demo-so');
     globalThis.fetch = guard;
     assert.ok(list, '首頁有營運工具那組');
-    return { rows: dump(list), badge: badge ? badge.textContent + '|' + badge.className : null, ckCalls };
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem('dzy.u.u130.home_badges') || 'null'); } catch (e) { cached = 'bad'; }
+    return { rows: dump(list), badge: badge ? badge.textContent + '|' + badge.className : null, nav: navBadge ? navBadge.textContent : null, ckCalls, cached: cached && cached.n ? (cached.n['demo-so'] ?? null) : null, list };
   }
   const old = await render(OLD_BODY, null);
   assert.equal(old.ckCalls, 0);
@@ -1331,20 +1374,38 @@ await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同
   for (const [label, up] of quiet) {
     const got = await render(NEW_BODY, up);
     assert.ok(got.ckCalls >= 1, label + '：有打 ckAlerts（網路錯誤時 api.js 會改道重送一次）');
-    assert.deepEqual(got.rows, old.rows, label + '：首頁那組與 origin/main 逐字相同');
+    if (up !== 'throw') assert.equal(got.ckCalls, 1, label + '：badge 與 alerts 共用一次讀取');
+    assert.deepEqual(got.rows, old.rows, label + '：首頁那組與 origin/main 逐字相同（不出現「沒有待辦」「暫時讀不到」）');
     assert.equal(got.badge, old.badge, label + '：卡片數字與 origin/main 相同（不顯示）');
+    assert.equal(got.cached, null, label + '：首頁少等的上次件數不留這個模組');
   }
   const two = await render(NEW_BODY, { body: { ok: true, data: { items: [
     { code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' },
-    { code: 'GF', name: '光復', kind: 'missed', level: 'warn', text: '昨天收尾：廁所未完成' }], asOf: 'x' } } });
-  assert.deepEqual(two.rows, ['DIV|todo-row lv-warn||#/demo-so/main|alert-row', 'SPAN|tx|2 件待處理||', 'SPAN|go|›||'], '有提醒：該列換成「2 件待處理」並連到營運工具');
-  assert.ok(!two.rows.some((r) => r.includes('沒有待辦') || r.includes('暫時讀不到')), '不會出現「沒有待辦」或「暫時讀不到」');
-  assert.equal(two.badge.split('|')[0], '2', '卡片數字 2');
+    { code: 'JS', name: '金山', kind: 'missed', level: 'warn', text: '昨天收尾：廁所未完成' }], asOf: 'x' } } });
+  assert.equal(two.ckCalls, 1, '有提醒：badge 與 alerts 共用一次讀取');
+  assert.deepEqual(two.rows, [
+    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復｜開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||',
+    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|金山｜昨天收尾：廁所未完成||', 'SPAN|go|›||'
+  ], '有提醒：逐條列出、店名｜原句、直達動態分頁 checklist');
+  assert.ok(!two.rows.some((r) => r.includes('沒有待辦') || r.includes('暫時讀不到') || r.includes('件待處理')), '不會出現「沒有待辦」「暫時讀不到」或「N 件待處理」');
+  assert.equal(two.badge.split('|')[0], '2', '卡片數字＝條數 2');
+  assert.equal(two.cached, 2, '首頁少等的上次件數記 2');
+  // 點第一條 → 導到營運工具的巡檢分頁
+  const first = findDescendant(two.list, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-row');
+  first.dispatchEvent({ type: 'click', target: first, bubbles: true });
+  await flush();
+  assert.equal(fakeWindow.location.hash, '#/demo-so/checklist', '點提醒列直達 #/<營運工具>/checklist');
+
+  // 提醒關掉（我的資料 → 設定）：不跑 badge／alerts、不打後端，那組顯示「提醒已關閉」
+  const muted = await render(NEW_BODY, { body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: 'x' }] } } }, { muted: true });
+  assert.equal(muted.ckCalls, 0, '關掉提醒：不打 ckAlerts');
+  assert.ok(muted.rows.some((r) => r.includes('提醒已關閉')), '那組顯示提醒已關閉');
+  assert.equal(muted.badge.split('|')[0], '', '卡片沒有數字');
 });
 
 // ============================================================
 // 營運工具：ckAlerts 慢回應（超過殼的 5 秒逾時）。獨立審查擋項（2026-12-12）：
-//   193 只有 badge()：badge() 逾時（殼 5 秒）視同沒有數字，首頁那組要與 origin/main（營運工具沒有 badge）的功能說明相同；晚到的回應不再改畫面。
+//   模組正常結束回 undefined，但殼的 5 秒計時器先到 → 首頁顯示「暫時讀不到」，與 origin/main（營運工具沒有 alerts）的功能說明不同。
 //   用假計時器（只攔 ≥1 秒的，不真的等）：先按時間從小到大放行計時器，再讓慢回應「晚到」，晚到的不得再改畫面。
 // ============================================================
 
@@ -1373,19 +1434,21 @@ function installFakeLongTimers() {
   };
 }
 
-await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() 逾時，首頁那組與 origin/main 相同；晚到的回應不再改畫面', async () => {
+await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那組與 origin/main 相同；晚到的回應不再改畫面；回應在 3.9／4.0／4.5／4.9／5.1 秒才到時件數與逐條提醒同進同退', async () => {
   const soReal = (await import('../modules/storeops/index.js')).default;
   const dump = (node) => findAllDescendants(node, () => true).map((n) => [n.tagName, n.className, n.textContent || '', n.getAttribute ? n.getAttribute('data-target') : null, n.getAttribute ? n.getAttribute('data-role') : null].join('|'));
   const LATE_ITEMS = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：晚到的' }], asOf: 'x' } } };
   const BASE_ROWS = ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'];
-  async function slow(upstreamLate) {
+  async function slow(upstreamLate, at = null) {
     await resetGlobalState();
     const guard = globalThis.fetch;
     let release = null;
+    let ckCalls = 0;
     globalThis.fetch = async (url, o) => {
       let b = {};
       try { b = JSON.parse(String(o && o.body || '{}')); } catch (e) { /* 不是 JSON */ }
       if (b.ns === 'attendance' && b.action === 'ckAlerts') {
+        ckCalls++;
         return new Promise((resolve, reject) => {
           release = () => (upstreamLate === 'throw' ? reject(new TypeError('Failed to fetch')) : resolve({ status: upstreamLate.status || 200, json: async () => upstreamLate.body }));
         });
@@ -1396,7 +1459,7 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() �
     const so = makeManifest({
       id: 'demo-so', ns: 'platform', name: '營運工具', desc: '貨單、現金收支、調撥、排班', dynamicTabs: true,
       requires: ['platform.storeops'], views: [{ id: 'main', name: '營運工具', requires: ['platform.storeops'] }],
-      body: { mount: async () => undefined, badge: soReal.badge }
+      body: { mount: async () => undefined, badge: soReal.badge, alerts: soReal.alerts }
     });
     const att = makeManifest({ id: 'attendance', ns: 'attendance', requires: ['platform.att'], views: [{ id: 'approve', name: '核定', requires: ['platform.att'] }], body: { mount: async () => undefined } });
     MODULES.push({ load: () => Promise.resolve({ default: so }) }, { load: () => Promise.resolve({ default: att }) });
@@ -1405,7 +1468,7 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() �
     try {
       await freshShellImport();
       await flush(30);
-      assert.ok(release, '殼已經打出 ckAlerts（回應還沒到）');
+      assert.ok(release, '殼已經打出 ckAlerts（回應還沒到）：' + JSON.stringify(upstreamLate).slice(0, 40));
       const view = () => {
         const appEl = getAppEl();
         const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === 'demo-so');
@@ -1414,12 +1477,22 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() �
         return { rows: dump(list), badge: badge ? badge.textContent : null };
       };
       assert.ok(timers.captured.some((c) => c.ms === 5000), '殼有掛 5 秒逾時計時器（沒掛就是測不到東西）');
+      if (at !== null) {                           // 指定「第幾毫秒回應才到」：先走到那個時間點、放行回應，再走完所有計時器
+        await timers.advance(at);
+        release();
+        await flush(30);
+        await timers.advance(60000);
+        const final = view();
+        release(); await flush(30);
+        return { final, ckCalls };
+      }
       await timers.advance(5000);                  // 時間走到 5 秒：殼的逾時（與模組自己的計時器，若有）都該已經觸發
       const atTimeout = view();
       release();                                   // 慢回應這時才到
       await flush(30);
       await timers.advance(60000);
       const afterLate = view();
+      release(); await flush(30);                  // 網路錯誤那條 api.js 會改道重送一次，把重送的也放掉，不留未完成的讀取給下一條
       return { atTimeout, afterLate };
     } finally {
       timers.restore();
@@ -1439,6 +1512,52 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() �
     assert.equal(got.atTimeout.badge, '', label + '：卡片沒有數字');
     assert.deepEqual(got.afterLate.rows, BASE_ROWS, label + '：回應晚到後畫面不變');
     assert.equal(got.afterLate.badge, '', label + '：回應晚到後卡片數字不變');
+  }
+  // B-N2（第二輪審查）：回應在放棄時間點前後才到——件數標記與逐條提醒同進同退（4 秒前都有、4 秒起都沒有＝功能說明），同一輪只讀一次
+  const items = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' }], asOf: 'x' } } };
+  const WITH_ALERT = ['DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復｜開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||'];
+  for (const [ms, expectShown] of [[3900, true], [4000, false], [4500, false], [4900, false], [5100, false]]) {
+    const got = await slow(items, ms);
+    const hasBadge = got.final.badge === '1';
+    const hasRow = JSON.stringify(got.final.rows) === JSON.stringify(WITH_ALERT);
+    assert.equal(hasBadge, hasRow, ms + ' ms：件數標記與逐條提醒必須一致（badge=' + got.final.badge + '，rows=' + JSON.stringify(got.final.rows) + '）');
+    if (expectShown) {
+      assert.equal(hasBadge, true, ms + ' ms：4 秒前到：件數 1＋逐條提醒');
+    } else {
+      assert.equal(got.final.badge, '', ms + ' ms：4 秒起放棄：沒有件數');
+      assert.deepEqual(got.final.rows, ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'], ms + ' ms：功能說明（與 origin/main 相同）');
+    }
+    assert.equal(got.ckCalls, 1, ms + ' ms：同一輪 badge 與 alerts 共用一次讀取，沒有各自重打');
+  }
+});
+
+await at('已有 alerts() 的模組逾時：照舊顯示「暫時讀不到」，晚到的回應不再改畫面', async () => {
+  await resetGlobalState();
+  let late = null;
+  const old = makeManifest({
+    id: 'demo-slow-alerts', ns: 'demoslowalerts', requires: ['demoslowalerts.read'], desc: '舊模組的功能說明',
+    views: [{ id: 'overview', name: '總覽', requires: [] }],
+    body: { mount: async () => undefined, alerts: () => new Promise((res) => { late = res; }) }
+  });
+  MODULES.push({ load: () => Promise.resolve({ default: old }) });
+  seedSession({ id: 'u132', name: '測試員', role: 'manager', node: '' }, ['demoslowalerts.read']);
+  const timers = installFakeLongTimers();
+  try {
+    await freshShellImport();
+    await flush(30);
+    const rowsOf = () => findAllDescendants(
+      findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === 'demo-slow-alerts'),
+      (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-row'
+    ).map((n) => findAllDescendants(n, () => true).map((c) => c.textContent || '').join('') + (n.textContent || ''));
+    await timers.advance(5000);
+    assert.deepEqual(rowsOf(), ['暫時讀不到'], '逾時：照舊「暫時讀不到」（與 origin/main 相同，殼對有 alerts() 的模組逾時行為沒變）');
+    assert.ok(late, 'alerts() 有被呼叫');
+    late([{ level: 'warn', text: '晚到的提醒' }]);
+    await flush(30);
+    await timers.advance(60000);
+    assert.deepEqual(rowsOf(), ['暫時讀不到'], '晚到的回應不再改畫面');
+  } finally {
+    timers.restore();
   }
 });
 
