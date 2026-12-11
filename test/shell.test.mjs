@@ -1434,19 +1434,21 @@ function installFakeLongTimers() {
   };
 }
 
-await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那組與 origin/main 相同；晚到的回應不再改畫面', async () => {
+await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那組與 origin/main 相同；晚到的回應不再改畫面；回應在 3.9／4.0／4.5／4.9／5.1 秒才到時件數與逐條提醒同進同退', async () => {
   const soReal = (await import('../modules/storeops/index.js')).default;
   const dump = (node) => findAllDescendants(node, () => true).map((n) => [n.tagName, n.className, n.textContent || '', n.getAttribute ? n.getAttribute('data-target') : null, n.getAttribute ? n.getAttribute('data-role') : null].join('|'));
   const LATE_ITEMS = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：晚到的' }], asOf: 'x' } } };
   const BASE_ROWS = ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'];
-  async function slow(upstreamLate) {
+  async function slow(upstreamLate, at = null) {
     await resetGlobalState();
     const guard = globalThis.fetch;
     let release = null;
+    let ckCalls = 0;
     globalThis.fetch = async (url, o) => {
       let b = {};
       try { b = JSON.parse(String(o && o.body || '{}')); } catch (e) { /* 不是 JSON */ }
       if (b.ns === 'attendance' && b.action === 'ckAlerts') {
+        ckCalls++;
         return new Promise((resolve, reject) => {
           release = () => (upstreamLate === 'throw' ? reject(new TypeError('Failed to fetch')) : resolve({ status: upstreamLate.status || 200, json: async () => upstreamLate.body }));
         });
@@ -1475,6 +1477,15 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那�
         return { rows: dump(list), badge: badge ? badge.textContent : null };
       };
       assert.ok(timers.captured.some((c) => c.ms === 5000), '殼有掛 5 秒逾時計時器（沒掛就是測不到東西）');
+      if (at !== null) {                           // 指定「第幾毫秒回應才到」：先走到那個時間點、放行回應，再走完所有計時器
+        await timers.advance(at);
+        release();
+        await flush(30);
+        await timers.advance(60000);
+        const final = view();
+        release(); await flush(30);
+        return { final, ckCalls };
+      }
       await timers.advance(5000);                  // 時間走到 5 秒：殼的逾時（與模組自己的計時器，若有）都該已經觸發
       const atTimeout = view();
       release();                                   // 慢回應這時才到
@@ -1501,6 +1512,22 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那�
     assert.equal(got.atTimeout.badge, '', label + '：卡片沒有數字');
     assert.deepEqual(got.afterLate.rows, BASE_ROWS, label + '：回應晚到後畫面不變');
     assert.equal(got.afterLate.badge, '', label + '：回應晚到後卡片數字不變');
+  }
+  // B-N2（第二輪審查）：回應在放棄時間點前後才到——件數標記與逐條提醒同進同退（4 秒前都有、4 秒起都沒有＝功能說明），同一輪只讀一次
+  const items = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' }], asOf: 'x' } } };
+  const WITH_ALERT = ['DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復｜開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||'];
+  for (const [ms, expectShown] of [[3900, true], [4000, false], [4500, false], [4900, false], [5100, false]]) {
+    const got = await slow(items, ms);
+    const hasBadge = got.final.badge === '1';
+    const hasRow = JSON.stringify(got.final.rows) === JSON.stringify(WITH_ALERT);
+    assert.equal(hasBadge, hasRow, ms + ' ms：件數標記與逐條提醒必須一致（badge=' + got.final.badge + '，rows=' + JSON.stringify(got.final.rows) + '）');
+    if (expectShown) {
+      assert.equal(hasBadge, true, ms + ' ms：4 秒前到：件數 1＋逐條提醒');
+    } else {
+      assert.equal(got.final.badge, '', ms + ' ms：4 秒起放棄：沒有件數');
+      assert.deepEqual(got.final.rows, ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'], ms + ' ms：功能說明（與 origin/main 相同）');
+    }
+    assert.equal(got.ckCalls, 1, ms + ' ms：同一輪 badge 與 alerts 共用一次讀取，沒有各自重打');
   }
 });
 

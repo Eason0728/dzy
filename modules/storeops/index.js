@@ -98,16 +98,31 @@ function fetchCk(ctx) {
 /**
  * 殼在同一個時間點並行呼叫 badge() 與 alerts()（platform/shell.js loadHomeGroup）：讀取中的那一次兩邊共用，讀完就放掉
  * （不留快取：下次回首頁重新讀）。依帳號分開，換人不會拿到上一個人的。
+ *
+ * 放棄計時器放在這個共用讀取上（不是只包 alerts()）：殼對 alerts() 的逾時是 5 秒（platform/shell.js BADGE_TIMEOUT_MS），
+ * 逾時會畫「暫時讀不到」，與原本（營運工具沒有 alerts，顯示功能說明）不同，所以本模組要在那之前收手；
+ * 超過 CK_ALERTS_GIVEUP_MS 兩邊一起當作沒有（badge 回 null、alerts 回 undefined），件數與逐條提醒永遠來自同一個結果、同進同退。
+ * 放棄後這一筆就從共用位置拿掉，晚到的回應直接丟掉（不會被下一次呼叫、也不會只餵給其中一邊拿去用）。
  */
-/** 殼對 alerts() 的逾時是 5 秒（platform/shell.js BADGE_TIMEOUT_MS）；本模組要在那之前收手，所以抓 4 秒 */
 export const CK_ALERTS_GIVEUP_MS = 4000;
 let ckInflight = null;   // { uid, p }
 function fetchCkShared(ctx) {
   const uid = String((ctx && ctx.user && ctx.user.id) || '');
   if (ckInflight && ckInflight.uid === uid) return ckInflight.p;
-  const entry = { uid, p: fetchCk(ctx) };
+  const entry = { uid, p: null };
+  entry.p = new Promise((resolve) => {
+    let settled = false;
+    const settle = (v) => {
+      if (settled) return;           // 先到先贏；放棄之後晚到的回應丟掉
+      settled = true;
+      clearTimeout(timer);
+      if (ckInflight === entry) ckInflight = null;
+      resolve(v);
+    };
+    const timer = setTimeout(() => settle(null), CK_ALERTS_GIVEUP_MS);
+    fetchCk(ctx).then(settle, () => settle(null));
+  });
   ckInflight = entry;
-  entry.p.then(() => { if (ckInflight === entry) ckInflight = null; });
   return entry.p;
 }
 
@@ -118,15 +133,8 @@ export default {
     const n = toCkBadge(await fetchCkShared(ctx));
     return n && n > 0 ? n : null;
   },
-  // 首頁「要處理的事」逐條；沒有可列的回 undefined（殼照沒實作 alerts() 畫：功能說明連結，不寫「沒有待辦」）
-  // 讀太久（超過 CK_ALERTS_GIVEUP_MS）也當讀不到：自己先收手回 undefined，不等殼的 5 秒逾時（殼逾時會畫「暫時讀不到」，與原本不同）；晚到的回應直接丟掉
+  // 首頁「要處理的事」逐條；沒有可列的（含讀太久放棄）回 undefined（殼照沒實作 alerts() 畫：功能說明連結，不寫「沒有待辦」）
   async alerts(ctx) {
-    let timer = null;
-    const giveUp = new Promise((resolve) => { timer = setTimeout(() => resolve(null), CK_ALERTS_GIVEUP_MS); });
-    try {
-      return toCkAlerts(await Promise.race([fetchCkShared(ctx), giveUp]));
-    } finally {
-      clearTimeout(timer);
-    }
+    return toCkAlerts(await fetchCkShared(ctx));
   }
 };
