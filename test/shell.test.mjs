@@ -1343,6 +1343,106 @@ await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同
 });
 
 // ============================================================
+// 營運工具：ckAlerts 慢回應（超過殼的 5 秒逾時）。獨立審查擋項（2026-12-12）：
+//   193 只有 badge()：badge() 逾時（殼 5 秒）視同沒有數字，首頁那組要與 origin/main（營運工具沒有 badge）的功能說明相同；晚到的回應不再改畫面。
+//   用假計時器（只攔 ≥1 秒的，不真的等）：先按時間從小到大放行計時器，再讓慢回應「晚到」，晚到的不得再改畫面。
+// ============================================================
+
+/** 攔下 ≥1 秒的計時器（記下來、不真的跑）；短的（api.js 批次視窗等）照真的跑 */
+function installFakeLongTimers() {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const captured = [];
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (typeof ms === 'number' && ms >= 1000) { const h = { fn, ms, done: false, fake: true }; captured.push(h); return h; }
+    return realSet(fn, ms, ...rest);
+  };
+  globalThis.clearTimeout = (h) => { if (h && h.fake) h.done = true; else realClear(h); };
+  return {
+    captured,
+    /** 依時間從小到大放行 ≤ upTo 的計時器（每個之間讓微任務跑完），模擬「時間走到 upTo 毫秒」 */
+    async advance(upTo) {
+      for (const h of captured.filter((c) => !c.done && c.ms <= upTo).sort((a, b) => a.ms - b.ms)) {
+        if (h.done) continue;
+        h.done = true;
+        h.fn();
+        await flush(10);
+      }
+    },
+    restore() { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
+  };
+}
+
+await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時 badge() 逾時，首頁那組與 origin/main 相同；晚到的回應不再改畫面', async () => {
+  const soReal = (await import('../modules/storeops/index.js')).default;
+  const dump = (node) => findAllDescendants(node, () => true).map((n) => [n.tagName, n.className, n.textContent || '', n.getAttribute ? n.getAttribute('data-target') : null, n.getAttribute ? n.getAttribute('data-role') : null].join('|'));
+  const LATE_ITEMS = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：晚到的' }], asOf: 'x' } } };
+  const BASE_ROWS = ['DIV|todo-row lv-note||#/demo-so/main|alert-row', 'SPAN|tx|貨單、現金收支、調撥、排班||', 'SPAN|go|›||'];
+  async function slow(upstreamLate) {
+    await resetGlobalState();
+    const guard = globalThis.fetch;
+    let release = null;
+    globalThis.fetch = async (url, o) => {
+      let b = {};
+      try { b = JSON.parse(String(o && o.body || '{}')); } catch (e) { /* 不是 JSON */ }
+      if (b.ns === 'attendance' && b.action === 'ckAlerts') {
+        return new Promise((resolve, reject) => {
+          release = () => (upstreamLate === 'throw' ? reject(new TypeError('Failed to fetch')) : resolve({ status: upstreamLate.status || 200, json: async () => upstreamLate.body }));
+        });
+      }
+      if (/\/__gw\/ping$/.test(String(url))) return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => 'ok' };
+      return guard(url, o);
+    };
+    const so = makeManifest({
+      id: 'demo-so', ns: 'platform', name: '營運工具', desc: '貨單、現金收支、調撥、排班', dynamicTabs: true,
+      requires: ['platform.storeops'], views: [{ id: 'main', name: '營運工具', requires: ['platform.storeops'] }],
+      body: { mount: async () => undefined, badge: soReal.badge }
+    });
+    const att = makeManifest({ id: 'attendance', ns: 'attendance', requires: ['platform.att'], views: [{ id: 'approve', name: '核定', requires: ['platform.att'] }], body: { mount: async () => undefined } });
+    MODULES.push({ load: () => Promise.resolve({ default: so }) }, { load: () => Promise.resolve({ default: att }) });
+    seedSession({ id: 'u131', name: '測試員', role: 'manager', node: '' }, ['platform.storeops']);
+    const timers = installFakeLongTimers();
+    try {
+      await freshShellImport();
+      await flush(30);
+      assert.ok(release, '殼已經打出 ckAlerts（回應還沒到）');
+      const view = () => {
+        const appEl = getAppEl();
+        const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === 'demo-so');
+        const badge = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === 'demo-so');
+        assert.ok(list, '首頁有營運工具那組');
+        return { rows: dump(list), badge: badge ? badge.textContent : null };
+      };
+      assert.ok(timers.captured.some((c) => c.ms === 5000), '殼有掛 5 秒逾時計時器（沒掛就是測不到東西）');
+      await timers.advance(5000);                  // 時間走到 5 秒：殼的逾時（與模組自己的計時器，若有）都該已經觸發
+      const atTimeout = view();
+      release();                                   // 慢回應這時才到
+      await flush(30);
+      await timers.advance(60000);
+      const afterLate = view();
+      return { atTimeout, afterLate };
+    } finally {
+      timers.restore();
+      globalThis.fetch = guard;
+    }
+  }
+  const cases = [
+    ['空清單', { body: { ok: true, data: { items: [], asOf: 'x' } } }],
+    ['舊營運系統（代轉 502）', { status: 502, body: { ok: false, error: 'UPSTREAM_HTTP_400' } }],
+    ['代轉 403', { status: 403, body: { ok: false, error: '沒有權限', code: 'FORBIDDEN' } }],
+    ['網路錯誤', 'throw'],
+    ['晚到時才有提醒', LATE_ITEMS]
+  ];
+  for (const [label, up] of cases) {
+    const got = await slow(up);
+    assert.deepEqual(got.atTimeout.rows, BASE_ROWS, label + '：過了 5 秒，首頁那組與 origin/main 相同（功能說明，不是「暫時讀不到」「沒有待辦」）');
+    assert.equal(got.atTimeout.badge, '', label + '：卡片沒有數字');
+    assert.deepEqual(got.afterLate.rows, BASE_ROWS, label + '：回應晚到後畫面不變');
+    assert.equal(got.afterLate.badge, '', label + '：回應晚到後卡片數字不變');
+  }
+});
+
+// ============================================================
 // 收尾
 // ============================================================
 
