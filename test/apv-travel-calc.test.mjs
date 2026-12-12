@@ -1,0 +1,391 @@
+// node test/apv-travel-calc.test.mjs —— 差旅餐費計算核心（ApprovalTravel.gs 純函式）
+// 規則與手算表：docs/approvals/travel-spec.md 第 5、6 節（M1–M12、D1–D5、T1–T5、P1–P4、1,852 範例）＋第 14.2 節點名邊界。
+// 每個案例在註解或標題寫手算式。⚠ 姓名、工號全是假資料（測試甲、DZY9xx；dzy 是 public repo）。
+
+'use strict';
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIR = path.join(__dirname, '..', 'apps-script', 'platform');
+
+let passed = 0;
+let failed = 0;
+function ok(cond, label, extra) {
+  if (cond) { passed++; console.log('PASS: ' + label); } else { failed++; console.error('FAIL: ' + label + (extra !== undefined ? '\n  ' + JSON.stringify(extra) : '')); }
+}
+const J = (x) => JSON.stringify(x);
+
+const sb = {};
+vm.createContext(sb);
+['ApprovalTravelFare.gs', 'ApprovalTravel.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), sb, { filename: f }));
+
+// ── 共用假資料 ──
+const EMP = 'DZY901';
+const NOW = Date.parse('2026-12-20T10:00:00+08:00');          // 台北今天＝2026-12-20
+const MIN = 60 * 1000;
+const CFG = sb.apvTravelCfgSnap_(null).cfg;                    // 預設：4.5 元、240、100、6 小時、30 天
+const K = (p) => sb.apvTravelPlaceKey_(p);
+const D16 = '2026-12-16', D17 = '2026-12-17', D18 = '2026-12-18';
+
+function tripDay(rows, o) { return Object.assign({ state: rows.length ? 'ok' : 'none', fetched_at: NOW - 5 * MIN, fresh_at: NOW - 10 * MIN, rows }, o || {}); }
+const ap = (place, hours) => ({ place, why: '測試事由', hours, start: '', end: '', status: 'approved', store: 'hq' });
+const pend = (place, hours) => ({ place, why: '測試事由', hours, start: '', end: '', status: 'pending', store: 'hq' });
+const NONE = () => tripDay([]);
+function geo(id, from, to, meters, o) {
+  return Object.assign({ id, owner: EMP, from_key: K(from), to_key: K(to), from_text: from.text || '', to_text: to.text || '', from_label: '地圖起點', to_label: '地圖終點', meters, status: 'ok' }, o || {});
+}
+const HQ = { text: '總部' }, VEND = { text: '某廠商地址' };
+const GEOS = {
+  G1: geo('G1', HQ, VEND, 168000),          // 168.0 km
+  G2: geo('G2', HQ, VEND, 23400),           // 23.4 km
+  G3: geo('G3', { text: 'A地' }, { text: 'B地' }, 23500),   // 23.5 km
+  GF: geo('GF', { text: 'C地' }, { text: 'D地' }, null, { status: 'not_found' }),
+  GQ: geo('GQ', { text: 'C地' }, { text: 'E地' }, null, { status: 'quota' }),
+  GO: geo('GO', { text: 'C地' }, { text: 'D地' }, 1000),    // 同起訖、狀態 ok（不能拿來手填）
+  GX: geo('GX', HQ, VEND, 168000, { owner: 'DZY902' }),      // 別人查的
+  GL: geo('GL', { lm: 'L1' }, VEND, 50000),                  // 地標起點 50.0 km
+  GW: geo('GW', { text: '新竹市光復路1段' }, { text: '竹北市' }, 12000)
+};
+const tripsFor = (map) => map;
+function run(o) {
+  const body = Object.assign({ v: 1, date_from: D16, date_to: D16, desc: '測試出差' }, o.body);
+  const days = {};
+  if (o.trips) Object.assign(days, o.trips);
+  else {
+    // 預設：起訖每天都有「查無出差單」快照
+    for (let ms = Date.parse(body.date_from + 'T00:00:00Z'); !isNaN(ms) && ms <= Date.parse(body.date_to + 'T00:00:00Z'); ms += 86400000) {
+      days[new Date(ms).toISOString().slice(0, 10)] = NONE();
+    }
+  }
+  return sb.apvTravelCalc_(Object.assign({ cfg: CFG, emp: EMP, now_ms: NOW, trips: days, geos: GEOS, others: [] }, o, { body, trips: days }));
+}
+const codes = (r) => r.errors.map((e) => e.code);
+const drive = (geo_id, round, o) => Object.assign({ k: 'drive', date: D16, from: HQ, to: VEND, round, geo_id }, o || {});
+let fileSeq = 0;   // 每筆預設一張不同的照片（同一張不能用兩筆）
+const tra = (mode, a, b, paid, o) => Object.assign({ k: 'transit', date: D16, mode, st_from: a, st_to: b, paid, file: 'FT' + (++fileSeq) }, o || {});
+const park = (paid, o) => Object.assign({ k: 'park', date: D16, paid, file: 'FP' + (++fileSeq) }, o || {});
+
+// ============================================================
+// 設定
+// ============================================================
+ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: ['光復', '金山', '六張犁', '瑞光', '美村', '文心', '總部', '鼎兆元'], fare_ver: 'TDX-2026-10-04' }), '預設快照（含 Q4 推薦的「鼎兆元」、票價版本）', CFG);
+{
+  const n = sb.apvTravelCfgNorm_({ rate: 4.5, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: ['光復', ' 光復 ', '文心'], landmarks: [{ name: '測試地標', lat: 24.8, lng: 121.0 }] });
+  ok(n.ok && n.cfg.rate_c === 450 && J(n.cfg.nomeal_keys) === J(['光復', '文心']) && n.cfg.landmarks[0].on === true, '存設定：4.5 元 → rate_c 450；關鍵字去空白去重', n);
+  ok(sb.apvTravelCfgNorm_({ rate: '4.55', park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [] }).cfg.rate_c === 455, '存設定：4.55 元 → 455（2 位小數）');
+  const bad = sb.apvTravelCfgNorm_({ rate: 4.555, park_cap: -1, meal_amt: 10001, meal_min_h: 25, deadline_days: 0, nomeal_keys: ['一二三四五六七八九十一'], landmarks: [{ name: '海上', lat: 30, lng: 130 }] });
+  ok(!bad.ok && ['rate', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys.0', 'landmarks.0.lat', 'landmarks.0.lng'].every((p) => bad.errors.some((e) => e.path === p)), '存設定：範圍外每欄都回錯（費率 3 位小數、停車負數、餐費超過、門檻 25、期限 0、關鍵字 11 字、座標不在台灣）', bad.errors);
+  const miss = sb.apvTravelCfgSnap_({ ver: 3, cfg: { rate_c: 450, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [] } });
+  ok(!miss.ok && miss.errors.some((e) => e.path === 'cfg.park_cap'), '設定表缺停車上限 → 回錯（不補預設、不當 0、不當無上限）', miss);
+  const s2 = sb.apvTravelCfgSnap_({ ver: '2', cfg: JSON.stringify({ rate_c: 500, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: ['總部'] }) });
+  ok(s2.ok && s2.cfg.ver === 2 && s2.cfg.rate_c === 500, '設定表一列（cfg_json 字串、ver 字串）→ 快照 ver 2、rate_c 500', s2);
+  const r = run({ body: { items: [park(100)] }, cfg: Object.assign({}, CFG, { park_cap: undefined }) });
+  ok(r.calc === null && codes(r).includes('cfg_bad'), '計算時設定缺值 → cfg_bad、不算', r.errors);
+  const r2 = run({ body: { items: [park(100)] }, cfg: Object.assign({}, CFG, { fare_ver: 'TDX-2020-01-01' }) });
+  ok(r2.calc === null && codes(r2).includes('fare_ver_mismatch'), '舊單票價版本≠現在票價表 → 回錯，不偷用新票價重算');
+}
+
+// ============================================================
+// 6.1 開車騎車：amount＝floor((km10×rate_c×legs＋500)÷1000)
+// ============================================================
+{
+  // D1：168.0 km 來回：1680×450×2＝1,512,000；(1,512,000＋500)÷1000＝1512.5 → 1512
+  const r = run({ body: { items: [drive('G1', true)] } });
+  const c = r.calc.items[0].calc;
+  ok(J(c) === J({ src: 'map', km10: 1680, legs: 2, rate_c: 450, amount: 1512, from_label: '地圖起點', to_label: '地圖終點', flags: [] }), 'D1 地圖 168.0 km 來回 → 1,512', c);
+  // D2：23.4 km 單程：234×450＝105,300 → 105.3 → 105
+  ok(run({ body: { items: [drive('G2', false)] } }).calc.items[0].calc.amount === 105, 'D2 23.4 km 單程 → 105');
+  // D3：23.5 km 來回：235×450×2＝211,500 → 211.5 → 四捨五入 212
+  ok(run({ body: { items: [drive('G3', true, { from: { text: 'A地' }, to: { text: 'B地' } })] } }).calc.items[0].calc.amount === 212, 'D3 23.5 km 來回 → 211.5 進位 212');
+  // D4：地圖找不到 → 手填 30.0 km 來回：300×450×2＝270,000 → 270，旗標 manual_km
+  const d4 = run({ body: { items: [{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: 30, geo_fail_id: 'GF' }] } });
+  ok(d4.errors.length === 0 && J(d4.calc.items[0].calc) === J({ src: 'manual', km10: 300, legs: 2, rate_c: 450, amount: 270, from_label: '地圖起點', to_label: '地圖終點', flags: ['manual_km'] }), 'D4 手填 30.0 km 來回 → 270、manual_km', d4);
+  ok(d4.calc.items[0].manual_km === 30 && d4.calc.items[0].geo_fail_id === 'GF', 'D4 正規化明細保留手填公里與失敗紀錄');
+  // 額度用完（quota）也可手填：12.3 km 單程：123×450＝55,350 → 55.35 → 55
+  const q = run({ body: { items: [{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'E地' }, round: false, manual_km: '12.3', geo_fail_id: 'GQ' }] } });
+  ok(q.errors.length === 0 && q.calc.items[0].calc.amount === 55, '額度用完手填 12.3 km 單程 → 55', q.errors);
+  // 地標：50.0 km 單程：500×450＝225,000 → 225，旗標 map_landmark
+  const lm = run({ body: { items: [{ k: 'drive', date: D16, from: { lm: 'L1' }, to: VEND, round: false, geo_id: 'GL' }] } });
+  ok(lm.errors.length === 0 && lm.calc.items[0].calc.src === 'landmark' && lm.calc.items[0].calc.amount === 225 && J(lm.calc.items[0].calc.flags) === J(['map_landmark']), '地標起點 50.0 km 單程 → 225、map_landmark', lm);
+  // 起訖文字全形／空白不同仍認同一筆查詢（比對鍵正規化）：12.0 km 單程 120×450＝54,000 → 54
+  const fw = run({ body: { items: [{ k: 'drive', date: D16, from: { text: '新竹市 光復路１段' }, to: { text: '竹北市' }, round: false, geo_id: 'GW' }] } });
+  ok(fw.errors.length === 0 && fw.calc.items[0].calc.amount === 54, '全形數字＋空白 → 同一比對鍵，54');
+
+  // 公尺 → 0.1 公里四捨五入：168,049 m → 1680.49 → 1680；168,050 m → 1680.5 → 1681（單程 1681×450＝756,450 → 756.45 → 756）
+  const g49 = Object.assign({}, GEOS, { GA: geo('GA', HQ, VEND, 168049), GB: geo('GB', HQ, VEND, 168050) });
+  ok(run({ body: { items: [drive('GA', false)] }, geos: g49 }).calc.items[0].calc.km10 === 1680, '168,049 m → 168.0 km');
+  const gb = run({ body: { items: [drive('GB', false)] }, geos: g49 }).calc.items[0].calc;
+  ok(gb.km10 === 1681 && gb.amount === 756, '168,050 m → 168.1 km，單程 756', gb);
+  // 費率 4.55（455）四捨五入：1.0 km 單程 10×455＝4,550 → 4.55 → 5；0.3 km 3×455＝1,365 → 1.365 → 1
+  const c455 = Object.assign({}, CFG, { rate_c: 455 });
+  const g10 = Object.assign({}, GEOS, { GC: geo('GC', HQ, VEND, 1000), GD: geo('GD', HQ, VEND, 300) });
+  ok(run({ body: { items: [drive('GC', false), park(10)] }, cfg: c455, geos: g10 }).calc.items[0].calc.amount === 5, '費率 4.55 × 1.0 km＝4.55 → 5');
+  ok(run({ body: { items: [drive('GD', false), park(10)] }, cfg: c455, geos: g10 }).calc.items[0].calc.amount === 1, '費率 4.55 × 0.3 km＝1.365 → 1');
+
+  // 地圖紀錄驗證
+  const e = (items, geos) => codes(run({ body: { items }, geos: geos || GEOS }));
+  ok(e([drive('GX', true)]).includes('geo_bad'), '別人查的地圖紀錄 → geo_bad');
+  ok(e([drive('G1', true, { to: { text: '別的地址' } })]).includes('geo_bad'), '查完後改了終點文字 → geo_bad');
+  ok(e([drive('GF', true, { from: { text: 'C地' }, to: { text: 'D地' } })]).includes('geo_bad'), '拿查詢失敗的紀錄當地圖距離 → geo_bad');
+  ok(e([drive('G404', true)]).includes('geo_bad'), '不存在的 geo_id → geo_bad');
+  ok(e([{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: 30, geo_fail_id: 'GO' }]).includes('manual_not_allowed'), '手填但那筆查詢其實成功 → manual_not_allowed');
+  ok(e([{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: 30 }]).includes('manual_not_allowed'), '手填沒有失敗紀錄 → manual_not_allowed');
+  ok(e([{ k: 'drive', date: D16, from: { text: 'X地' }, to: { text: 'D地' }, round: true, manual_km: 30, geo_fail_id: 'GF' }]).includes('manual_not_allowed'), '手填起點跟失敗紀錄不同 → manual_not_allowed');
+  const mk = (km) => e([{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: km, geo_fail_id: 'GF' }]);
+  ok(mk(0.05).includes('bad_km') && mk(500.1).includes('bad_km') && mk(12.34).includes('bad_km') && mk(-3).includes('bad_km') && mk('abc').includes('bad_km'), '手填 0.05／500.1／12.34／負數／文字 → bad_km');
+  ok(mk(0.1).length === 0 && mk(500).length === 0, '手填 0.1 與 500 邊界可以');
+  ok(e([drive('G1', true, { manual_km: 30 })]).includes('drive_both'), '同時帶 geo_id 與手填 → drive_both');
+  ok(e([{ k: 'drive', date: D16, from: HQ, to: VEND, round: true }]).includes('drive_no_km'), '沒查距離 → drive_no_km');
+  ok(e([drive('G1', 'yes')]).includes('bad_round'), 'round 不是 true／false → bad_round');
+  ok(e([drive('G1', true, { from: { text: '總部', lm: 'L1' } })]).includes('bad_place'), '起點同時給文字與地標 → bad_place');
+  ok(e([drive('G1', true, { file: 'F9' })]).includes('no_file'), '開車附照片 → no_file');
+
+  // D5／費率快照：設定改成 5 元後，已送出的單用它自己存的 cfg 重算仍是 1,512；被退回再送用新設定 1680×500×2＝1,680,000 → 1,680
+  const old = run({ body: { items: [drive('G1', true)] } });
+  const NEW = sb.apvTravelCfgSnap_({ ver: 1, cfg: { rate_c: 500, park_cap: 300, meal_amt: 120, meal_min_h: 4, deadline_days: 30, nomeal_keys: [] } }).cfg;
+  const again = run({ body: { items: [drive('G1', true)] }, cfg: old.calc.cfg });
+  ok(again.calc.items[0].calc.amount === 1512 && again.calc.cfg.rate_c === 450 && again.calc.cfg.ver === 0, 'D5 舊單用自己的 cfg 快照重算 → 仍 1,512、ver 0');
+  const resub = run({ body: { items: [drive('G1', true)] }, cfg: NEW });
+  ok(resub.calc.items[0].calc.amount === 1680 && resub.calc.cfg.ver === 1, 'D5 再送用新設定 → 1,680、ver 1');
+  ok(old.calc.cfg !== CFG && J(old.calc.cfg) === J(CFG), 'calc.cfg 是複本（之後改設定物件不會動到已算好的單）');
+}
+
+// ============================================================
+// 6.2 大眾運輸（每筆單程）：granted＝min(實付, 自強號票價)
+// ============================================================
+{
+  const one = (it, o) => run(Object.assign({ body: { items: [it] } }, o || {}));
+  // T1：台鐵 新竹(1210)→臺中(3300) 實付 300 > 278 → 278，cap_cut
+  ok(J(one(tra('tra', '1210', '3300', 300)).calc.items[0].calc) === J({ cap: 278, cap_src: 'tra', granted: 278, flags: ['cap_cut'] }), 'T1 台鐵 新竹→臺中 300 → 278、cap_cut');
+  // T2：實付 250 < 278 → 250
+  ok(J(one(tra('tra', '1210', '3300', 250)).calc.items[0].calc) === J({ cap: 278, cap_src: 'tra', granted: 250, flags: [] }), 'T2 實付 250 → 250');
+  // 剛好等於上限 278 → 278、不標 cap_cut
+  ok(J(one(tra('tra', '3300', '1210', 278)).calc.items[0].calc.flags) === '[]', '實付＝上限 278 → 不標 cap_cut（反方向同價）');
+  // T3：高鐵 新竹→臺北(1000) 實付 290，自強 253 → 253，cap_cut
+  ok(J(one(tra('hsr', '1210', '1000', 290)).calc.items[0].calc) === J({ cap: 253, cap_src: 'tra', granted: 253, flags: ['cap_cut'] }), 'T3 高鐵 新竹→臺北 290 → 253、cap_cut');
+  // 客運 臺北→新竹 200 < 253 → 200
+  ok(one(tra('bus', '1000', '1210', 200)).calc.items[0].calc.granted === 200, '客運 臺北→新竹 200 → 200');
+  // T4：捷運公車 45 → 不設上限 45；帶了起訖站也忽略
+  const t4 = one(tra('metro', '1210', '3300', 45));
+  ok(J(t4.calc.items[0].calc) === J({ cap: null, cap_src: 'none', granted: 45, flags: [] }) && t4.calc.items[0].st_from === '', 'T4 捷運 45 → 45、不套上限、起訖站清空', t4.calc.items[0]);
+  ok(one(tra('metro', '', '', 1500)).calc.items[0].calc.granted === 1500, '捷運公車 1,500（高於任何區間）照給');
+  // T5：計程車 新竹→新竹（同站）180 → Q2 推薦 A：照給＋no_fare
+  ok(J(one(tra('taxi', '1210', '1210', 180)).calc.items[0].calc) === J({ cap: null, cap_src: 'no_fare', granted: 180, flags: ['no_fare'] }), 'T5 計程車同站 180 → 180、no_fare（Q2＝A）');
+  sb.APV_TRAVEL_Q2_SAME_STATION = 'B';
+  const t5b = one(tra('taxi', '1210', '1210', 180));
+  ok(t5b.calc.items[0].calc.granted === 0 && codes(t5b).includes('zero_total'), 'Q2 改 B：同站上限 0 → 0（整張 0 元不能送）');
+  sb.APV_TRAVEL_Q2_SAME_STATION = 'C';
+  ok(J(one(tra('taxi', '1210', '1210', 180)).calc.items[0].calc.flags) === '[]', 'Q2 改 C：同站照給、不標記');
+  sb.APV_TRAVEL_Q2_SAME_STATION = 'A';
+  // 錯誤
+  ok(codes(one(tra('tra', '9999', '3300', 300))).includes('bad_station'), '未知站 → bad_station');
+  ok(codes(one(tra('taxi', '', '3300', 300))).includes('bad_station'), '計程車沒選起站 → bad_station');
+  ok(codes(one(tra('plane', '1210', '3300', 300))).includes('bad_mode'), '不認得的種類 → bad_mode');
+  ok(codes(one(tra('tra', '1210', '3300', 300, { file: '' }))).includes('need_file'), '沒附票根 → need_file');
+  ok(codes(one(tra('tra', '1210', '3300', 0))).includes('bad_paid') && codes(one(tra('tra', '1210', '3300', 100001))).includes('bad_paid') && codes(one(tra('tra', '1210', '3300', 12.5))).includes('bad_paid'), '實付 0／100,001／12.5 → bad_paid');
+  ok(one(tra('tra', '1210', '3300', '300')).calc.items[0].calc.granted === 278, '實付用數字字串也認');
+}
+
+// ============================================================
+// 6.3 停車：每日合計上限，照輸入順序分配；left＝park_cap－這天別張已核給
+// ============================================================
+{
+  // P1：一筆 300 → 240，cap_cut
+  const p1 = run({ body: { items: [park(300)] } });
+  ok(J(p1.calc.items[0].calc) === J({ day_cap_left: 240, granted: 240, flags: ['cap_cut'] }), 'P1 停車 300 → 240、cap_cut', p1.calc.items[0].calc);
+  // P2：同天 150＋150 → 150＋min(150, 240−150＝90)＝90，第二筆 cap_cut
+  const p2 = run({ body: { items: [park(150), park(150)] } });
+  ok(p2.calc.items[0].calc.granted === 150 && J(p2.calc.items[1].calc) === J({ day_cap_left: 90, granted: 90, flags: ['cap_cut'] }) && p2.calc.totals.park === 240, 'P2 同天 150＋150 → 150＋90＝240');
+  // P3：別張（簽核中）那天已核給 200 → left 40 → 40，cap_cut
+  const other = { id: 'APV-OLD1', body: { days: [], items: [{ k: 'park', date: D16, paid: 200, calc: { granted: 200 } }] } };
+  const p3 = run({ body: { items: [park(100)] }, others: [other] });
+  ok(J(p3.calc.items[0].calc) === J({ day_cap_left: 40, granted: 40, flags: ['cap_cut'] }), 'P3 跨張單：240−200＝40 → 40、cap_cut', p3.calc.items[0].calc);
+  // 別張已用滿（240）→ 0 → 整張只有這筆就 0 元不能送
+  const full = run({ body: { items: [park(100)] }, others: [{ id: 'APV-OLD2', body: { days: [], items: [{ k: 'park', date: D16, calc: { granted: 240 } }] } }] });
+  ok(full.calc.items[0].calc.granted === 0 && codes(full).includes('zero_total'), '別張已用滿 240 → 0、整張 0 元不能送');
+  // 別張是 body_json 字串也認
+  ok(run({ body: { items: [park(100)] }, others: [{ id: 'APV-OLD1', body: JSON.stringify(other.body) }] }).calc.items[0].calc.granted === 40, '別張 body 是字串也認');
+  // 再送：原單自己（form_id 相同）不算進「別張」→ 240
+  ok(run({ body: { items: [park(300)] }, others: [Object.assign({}, other, { id: 'APV-SELF' })], form_id: 'APV-SELF' }).calc.items[0].calc.granted === 240, '再送時原單自己不扣（form_id 排除）→ 240');
+  // 別張不同天不影響
+  ok(run({ body: { items: [park(300)] }, others: [{ id: 'X', body: { days: [], items: [{ k: 'park', date: D17, calc: { granted: 200 } }] } }] }).calc.items[0].calc.granted === 240, '別張是別天 → 不影響，240');
+  // P4：12/16 200、12/17 200 → 各自上限，共 400
+  const p4 = run({ body: { date_to: D17, items: [park(200), park(200, { date: D17 })] } });
+  ok(p4.calc.items[0].calc.granted === 200 && p4.calc.items[1].calc.granted === 200 && p4.calc.totals.park === 400, 'P4 跨天 200＋200 → 400');
+  // 別張讀不到停車金額 → 回錯（不可當 0 而多給）
+  ok(codes(run({ body: { items: [park(100)] }, others: [{ id: 'BAD', body: { days: [], items: [{ k: 'park', date: D16 }] } }] })).includes('other_form_bad'), '別張停車沒有核給值 → other_form_bad');
+  ok(codes(run({ body: { items: [park(100)] }, others: [{ id: 'BAD', body: '{壞掉' }] })).includes('other_form_bad'), '別張 body 壞掉 → other_form_bad');
+  ok(codes(run({ body: { items: [park(100, { file: undefined })] } })).includes('need_file'), '停車沒附收據 → need_file');
+  ok(codes(run({ body: { items: [park(100, { file: 'F7' }), tra('tra', '1210', '3300', 100, { file: 'F7' })] } })).includes('file_dup'), '同一張照片用在兩筆 → file_dup（收據不可省）');
+}
+
+// ============================================================
+// 5. 餐費（M1–M12＋邊界）
+// ============================================================
+{
+  const meal = (rows, o) => run(Object.assign({ body: { items: [park(10)] }, trips: { [D16]: tripDay(rows) } }, o || {}));
+  const m = (r) => r.calc.days[0].meal;
+  // M1：已核准「頭份尚順店」8h：非直營 8 ≥ 6 → 100
+  ok(J(m(meal([ap('頭份尚順店', 8)]))) === J({ amount: 100, basis: 'trip', reason: '非直營地點出差滿 6 小時', hours_counted: 8 }), 'M1 頭份 8h → 100');
+  // M2：「台中美村」含「美村」＝直營 → 0
+  ok(J(m(meal([ap('台中美村', 8)]))) === J({ amount: 0, basis: 'none', reason: '直營門市', hours_counted: null }), 'M2 台中美村 → 0、直營門市');
+  // M3：「頭份」5.75h < 6 → 0
+  ok(J(m(meal([ap('頭份', 5.75)]))) === J({ amount: 0, basis: 'none', reason: '未滿 6 小時', hours_counted: 5.75 }), 'M3 頭份 5.75h → 0、未滿 6 小時');
+  // 邊界 5.99 → 0；M4 6（邊界）→ 100；字串 '6' → 100
+  ok(m(meal([ap('頭份', 5.99)])).amount === 0, '5.99h → 0');
+  ok(m(meal([ap('頭份', 6)])).amount === 100 && m(meal([ap('頭份', '6')])).amount === 100, 'M4 6h（邊界，含字串）→ 100');
+  // M5：時數空白＝整天 → 100；0 也算整天
+  ok(J(m(meal([ap('竹北喜來登', '')]))) === J({ amount: 100, basis: 'trip', reason: '出差單沒填時數，視為整天', hours_counted: null }), 'M5 時數空白 → 整天 100');
+  ok(m(meal([ap('竹北喜來登', null)])).amount === 100 && m(meal([ap('竹北喜來登', 0)])).amount === 100, '時數 null、0 → 整天 100');
+  // 同天兩張非直營 5.75＋0.25＝6.00（百分之一小時整數加總，不受浮點影響）→ 100
+  ok(m(meal([ap('頭份', 5.75), ap('竹北', 0.25)])).amount === 100, '非直營 5.75＋0.25＝6 → 100');
+  ok(m(meal([ap('頭份', 3.1), ap('竹北', 2.9)])).amount === 100, '非直營 3.1＋2.9＝6（浮點 5.999… 也算 6）→ 100');
+  // M9：一張出差單地點「台中美村、央廚、頭份」含「美村」＝直營 → 0
+  ok(m(meal([ap('台中美村、央廚、頭份', 8)])).amount === 0, 'M9 地點含美村（多地點同一張）→ 0');
+  // M10：地點空白 → 視為直營 → 0
+  ok(J(m(meal([ap('', 8)]))) === J({ amount: 0, basis: 'none', reason: '出差單沒填地點（視為直營）', hours_counted: null }), 'M10 地點空白 → 0');
+  ok(m(meal([ap('　 ', 8)])).amount === 0, '地點只有全形／半形空白 → 視為空白 → 0');
+  // 關鍵字：Q4「鼎兆元辦公室」→ 直營 0；「員林太平文心」含文心 → 0；「台中 美 村」去空白後含美村 → 0；「中央廚房」→ 100
+  ok(m(meal([ap('鼎兆元辦公室', 8)])).amount === 0, 'Q4 鼎兆元辦公室 → 0');
+  ok(m(meal([ap('員林太平文心', 8)])).amount === 0, '員林太平文心（含文心）→ 0');
+  ok(m(meal([ap('台中 美　村', 8)])).amount === 0, '台中 美　村（中間有空白）→ 0');
+  ok(m(meal([ap('中央廚房', 8)])).amount === 100, '央廚 → 100（照舊規範有補助）');
+  // 關鍵字可改：快照裡沒有「美村」→ 台中美村 8h → 100
+  ok(m(meal([ap('台中美村', 8)], { cfg: Object.assign({}, CFG, { nomeal_keys: ['光復'] }) })).amount === 100, '關鍵字照快照：拿掉美村 → 100');
+  // Q3 同天兩段：直營美村 4h＋非直營頭份 3h
+  //   A（推薦）只算非直營 3 < 6 → 0；非直營 6＋直營 2 → 6 ≥ 6 → 100
+  ok(m(meal([ap('台中美村', 4), ap('頭份', 3)])).amount === 0, 'Q3=A 直營 4＋非直營 3 → 只算 3 → 0');
+  ok(m(meal([ap('台中美村', 2), ap('頭份', 6)])).amount === 100, 'Q3=A 直營 2＋非直營 6 → 100');
+  ok(m(meal([ap('台中美村', ''), ap('頭份', 3)])).amount === 0, 'Q3=A 直營那段空白（整天）不算 → 只算非直營 3 → 0');
+  sb.APV_TRAVEL_Q3_MIXED_DAY = 'B';
+  ok(m(meal([ap('台中美村', 2), ap('頭份', 6)])).amount === 0, 'Q3 改 B：有一段直營就不給 → 0');
+  sb.APV_TRAVEL_Q3_MIXED_DAY = 'C';
+  ok(m(meal([ap('台中美村', 4), ap('頭份', 3)])).amount === 100, 'Q3 改 C：有非直營、總時數 7 → 100');
+  sb.APV_TRAVEL_Q3_MIXED_DAY = 'A';
+  // 門檻照快照：meal_min_h 4 → 頭份 5h → 100；餐費金額照快照 120
+  ok(m(meal([ap('頭份', 5)], { cfg: Object.assign({}, CFG, { meal_min_h: 4, meal_amt: 120 }) })).amount === 120, '門檻 4 小時、餐費 120（快照）→ 120');
+  // 時數壞掉 → 回錯（不猜）
+  ok(codes(meal([ap('頭份', 'abc')])).includes('trip_bad') && codes(meal([ap('頭份', -1)])).includes('trip_bad'), '時數不是數字／負數 → trip_bad');
+  // 被退回、作廢的出差單不算：只有 rejected → 查無
+  ok(m(meal([Object.assign(ap('頭份', 8), { status: 'rejected' })])).reason === '查無出差單', '只有被退回的出差單 → 當查無');
+
+  // M6：查無出差單、沒申請 → 0
+  const m6 = run({ body: { items: [park(10)] } });
+  ok(J(m6.calc.days[0].meal) === J({ amount: 0, basis: 'none', reason: '查無出差單', hours_counted: null }) && m6.calc.days[0].trip.state === 'none', 'M6 查無、沒申請 → 0');
+  // M7：查無＋申請 → 100、no_trip_claim
+  const m7 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] } });
+  ok(m7.errors.length === 0 && J(m7.calc.items[0]) === J({ k: 'meal_claim', date: D16, calc: { amount: 100, flags: ['no_trip_claim'] } }) && m7.calc.days[0].meal.basis === 'claim' && m7.amount === 100, 'M7 查無＋申請 → 100、no_trip_claim', m7);
+  // M8：只有審核中出差單＋申請 → 100、no_trip_claim＋trip_pending
+  const m8 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
+  ok(m8.calc.days[0].trip.state === 'pending' && J(m8.calc.items[0].calc) === J({ amount: 100, flags: ['no_trip_claim', 'trip_pending'] }), 'M8 審核中＋申請 → 100、no_trip_claim＋trip_pending', m8.calc.items[0]);
+  // 讀不到出差單＋申請 → 100、trip_unavailable；沒申請 → 0、讀不到出差單
+  const un = run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: { state: 'unavailable', fetched_at: NOW - MIN, fresh_at: null, rows: [] } } });
+  ok(un.calc.days[0].trip.state === 'unavailable' && J(un.calc.items[0].calc.flags) === J(['no_trip_claim', 'trip_unavailable']), '讀不到＋申請 → 100、trip_unavailable', un.calc);
+  ok(run({ body: { items: [park(10)] }, trips: { [D16]: { state: 'unavailable', fetched_at: NOW - MIN, rows: [] } } }).calc.days[0].meal.reason === '讀不到出差單', '讀不到、沒申請 → 0');
+  // 有已核准出差單不能申請（不管給不給）
+  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: tripDay([ap('台中美村', 8)]) } })).includes('claim_has_trip'), '有已核准（直營）出差單還申請 → claim_has_trip');
+  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D16 }, { k: 'meal_claim', date: D16 }] } })).includes('claim_dup'), '同一天申請兩次 → claim_dup');
+  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D18 }] } })).includes('date_out'), '申請日期不在起訖內 → date_out');
+  // M11：12/16 頭份 8h、12/17 查無 → 100＋0＝100
+  const m11 = run({ body: { date_to: D17, items: [park(10)] }, trips: { [D16]: tripDay([ap('頭份', 8)]), [D17]: NONE() } });
+  ok(m11.calc.days.length === 2 && m11.calc.days[0].meal.amount === 100 && m11.calc.days[1].meal.amount === 0 && m11.calc.totals.meal === 100, 'M11 兩天一有一無 → 餐費合計 100');
+  // M12：同一天別張差旅單（簽核中）已給餐費 → 0、meal_dup
+  const given = { id: 'APV-OLD3', body: { days: [{ date: D16, meal: { amount: 100, basis: 'trip' } }], items: [] } };
+  const m12 = meal([ap('頭份', 8)], { others: [given] });
+  ok(J(m(m12)) === J({ amount: 0, basis: 'none', reason: '重複', hours_counted: 8 }) && m12.calc.warns.some((w) => w.code === 'meal_dup' && w.date === D16 && w.other_form === 'APV-OLD3'), 'M12 別張已給 → 0、meal_dup', m12.calc);
+  // 申請餐費也不重複給
+  const m12c = run({ body: { items: [{ k: 'meal_claim', date: D16 }, park(10)] }, others: [given] });
+  ok(J(m12c.calc.items[0].calc) === J({ amount: 0, flags: ['no_trip_claim', 'meal_dup'] }) && m12c.calc.totals.meal === 0, '申請餐費那天別張已給 → 0、meal_dup');
+  // 別張那天餐費 0 → 不算已給
+  ok(m(meal([ap('頭份', 8)], { others: [{ id: 'Z', body: { days: [{ date: D16, meal: { amount: 0 } }], items: [] } }] })).amount === 100, '別張那天餐費 0 → 不算重複');
+}
+
+// ============================================================
+// 出差單快照時效（spec 4.4）
+// ============================================================
+{
+  const p = { body: { items: [park(10)] } };
+  ok(codes(run(Object.assign({}, p, { trips: {} }))).includes('trip_refresh'), '那天沒有快照 → trip_refresh');
+  ok(codes(run(Object.assign({}, p, { trips: { [D16]: tripDay([], { fetched_at: NOW - 2 * 3600000 - 1 }) } }))).includes('trip_refresh'), '快照 2 小時＋1 毫秒前 → trip_refresh');
+  ok(run(Object.assign({}, p, { trips: { [D16]: tripDay([], { fetched_at: NOW - 2 * 3600000 }) } })).errors.length === 0, '快照剛好 2 小時 → 可用');
+  ok(codes(run(Object.assign({}, p, { trips: { [D16]: tripDay([], { fetched_at: 'abc' }) } }))).includes('trip_refresh'), '快照時間讀不懂 → trip_refresh');
+  const st = (fr) => run(Object.assign({}, p, { trips: { [D16]: tripDay([], { fetched_at: NOW - MIN, fresh_at: fr }) } })).calc.warns.filter((w) => w.code === 'trip_stale').length;
+  ok(st(NOW - MIN - 30 * MIN) === 1, '打卡端資料比快照早 30 分鐘 → trip_stale');
+  ok(st(NOW - MIN - 29 * MIN) === 0, '早 29 分鐘 → 不標');
+  ok(st(new Date(NOW - 40 * MIN).toISOString()) === 1, 'ISO 字串時間也認（早 39 分鐘 → trip_stale）');
+  ok(st(null) === 1, '資料時間不明 → trip_stale');
+  ok(codes(run(Object.assign({}, p, { trips: { [D16]: tripDay([], { state: 'weird' }) } }))).includes('trip_bad'), '快照狀態不認得 → trip_bad');
+}
+
+// ============================================================
+// 日期、期限（今天 2026-12-20；期限 30 天 → 起日最早 2026-11-20）
+// ============================================================
+{
+  const d = (from, to, o) => run(Object.assign({ body: { date_from: from, date_to: to, items: [park(10, { date: from })] } }, o || {}));
+  ok(d('2026-11-20', '2026-11-20').errors.length === 0, '起日＝今天−30（11/20）→ 可以');
+  ok(codes(d('2026-11-19', '2026-11-19')).includes('too_late'), '起日＝今天−31（11/19）→ too_late');
+  ok(d('2026-11-19', '2026-11-19', { base_date: '2026-12-01' }).errors.length === 0, '再送：原單 12/01 送出 → 期限從 12/01 往前算，11/19 可以');
+  ok(codes(d('2026-10-31', '2026-10-31', { base_date: '2026-12-01' })).includes('too_late'), '再送：原單 12/01 → 起日 10/31（−31）→ too_late');
+  ok(codes(d('2026-11-19', '2026-11-19', { base_date: '2026-12-25' })).includes('bad_request'), '原單送出日在未來 → bad_request');
+  ok(d('2026-12-20', '2026-12-20').errors.length === 0, '迄日＝今天 → 可以');
+  ok(codes(d('2026-12-20', '2026-12-21')).includes('future_date'), '迄日＝明天 → future_date');
+  ok(codes(d('2026-12-17', '2026-12-16')).includes('bad_date'), '迄日早於起日 → bad_date');
+  ok(codes(d('2026-02-30', '2026-02-30')).includes('bad_date'), '2/30 不存在 → bad_date');
+  const d31 = d('2026-11-20', '2026-12-20');
+  ok(d31.errors.length === 0 && d31.calc.days.length === 31, '31 天（11/20–12/20）→ 可以、31 天列', d31.errors);
+  ok(codes(d('2026-11-19', '2026-12-20', { base_date: '2026-12-10' })).includes('too_many_days'), '32 天 → too_many_days');
+  ok(codes(run({ body: { items: [park(10, { date: D17 })] } })).includes('date_out'), '明細日期不在起訖內 → date_out');
+  // 台北今天：UTC 12/19 16:30＝台北 12/20 00:30
+  ok(sb.apvTravelToday_(Date.parse('2026-12-19T16:30:00Z')) === '2026-12-20' && sb.apvTravelToday_(Date.parse('2026-12-20T15:59:59Z')) === '2026-12-20', '今天用台北時間');
+}
+
+// ============================================================
+// 6.4 整張：合計、上下限、查重、輸入值一律重算
+// ============================================================
+{
+  // 確認頁示意：D1 1,512＋停車實付 300→240＋M1 100＝1,852
+  const r = run({ body: { items: [drive('G1', true), park(300)] }, trips: { [D16]: tripDay([ap('頭份尚順店', 8)]) } });
+  ok(r.errors.length === 0 && J(r.calc.totals) === J({ drive: 1512, transit: 0, park: 240, meal: 100, total: 1852 }) && r.amount === 1852, '確認頁示意 1,512＋240＋100＝1,852', r.calc && r.calc.totals);
+  ok(J(Object.keys(r.calc)) === J(['v', 'date_from', 'date_to', 'desc', 'cfg', 'days', 'items', 'totals', 'warns']), 'calc 頂層欄位＝spec 1.3');
+  ok(J(Object.keys(r.calc.days[0])) === J(['date', 'trip', 'meal']) && J(Object.keys(r.calc.days[0].trip)) === J(['state', 'fetched_at', 'fresh_at', 'rows']), 'days 形狀＝spec 1.3');
+  // 多筆多天：12/16 開車 1,512＋台鐵 278；12/17 停車 240＋捷運 45＋餐費（頭份空白時數）100；12/18 申請餐費 100
+  //   ＝1,512＋278＋45＋240＋100＋100＝2,275
+  const multi = run({
+    body: { date_to: D18, items: [drive('G1', true), tra('tra', '1210', '3300', 300), park(300, { date: D17 }), tra('metro', '', '', 45, { date: D17 }), { k: 'meal_claim', date: D18 }] },
+    trips: { [D16]: tripDay([ap('台中美村', 8)]), [D17]: tripDay([ap('頭份', '')]), [D18]: NONE() }
+  });
+  ok(multi.errors.length === 0 && J(multi.calc.totals) === J({ drive: 1512, transit: 323, park: 240, meal: 200, total: 2275 }), '多筆多天 → 2,275', multi.calc && multi.calc.totals);
+  // 前端塞的算好的值一律忽略
+  const fake = run({ body: { amount: 999999, totals: { total: 999999 }, items: [Object.assign(drive('G1', true), { km10: 99999, amount: 99999, calc: { amount: 99999 } }), Object.assign(park(300), { granted: 300, calc: { granted: 300 } })] } });
+  ok(fake.amount === 1752 && fake.calc.items[0].calc.amount === 1512 && fake.calc.items[1].calc.granted === 240 && fake.calc.items[0].amount === undefined && fake.calc.items[0].km10 === undefined, '前端塞 amount／km10／granted／calc → 全部忽略，照算 1,512＋240＝1,752');
+  // dup_item：別張同一天同起訖開車、同種類同起訖站台鐵 → 只提醒、照算
+  const ob = { id: 'APV-OLD4', body: { days: [], items: [{ k: 'drive', date: D16, from: { text: ' 總 部 ' }, to: VEND, round: false, calc: { amount: 1 } }, { k: 'transit', date: D16, mode: 'tra', st_from: '1210', st_to: '3300', calc: { granted: 278 } }] } };
+  const dup = run({ body: { items: [drive('G1', true), tra('tra', '1210', '3300', 300), tra('tra', '3300', '1210', 300)] }, others: [ob] });
+  const dw = dup.calc.warns.filter((w) => w.code === 'dup_item');
+  ok(dup.errors.length === 0 && dw.length === 2 && dw[0].k === 'drive' && dw[1].k === 'transit' && dw.every((w) => w.other_form === 'APV-OLD4') && dup.amount === 1512 + 278 + 278, 'dup_item：同起訖開車、同區間台鐵各提醒一次（反方向不算），照算', dw);
+  ok(run({ body: { items: [drive('G1', true, { date: D16 })] }, others: [{ id: 'Y', body: { days: [], items: [Object.assign({}, ob.body.items[0], { date: D17 })] } }] }).calc.warns.length === 0, '別張同起訖但別天 → 不提醒');
+  // 有錯的明細 calc＝null、不進合計
+  const bad = run({ body: { items: [drive('G1', true), park(300, { file: '' })] } });
+  ok(bad.calc.items[1].calc === null && bad.calc.totals.park === 0 && codes(bad).includes('need_file'), '有錯的明細 calc＝null、不進合計');
+  // 筆數、事由、版本、種類
+  ok(codes(run({ body: { items: [] } })).includes('bad_items'), '0 筆 → bad_items');
+  ok(codes(run({ body: { items: Array.from({ length: 31 }, () => park(1)) } })).includes('bad_items'), '31 筆 → bad_items');
+  ok(run({ body: { items: Array.from({ length: 30 }, (_, i) => park(1, { file: 'F' + i })) } }).errors.length === 0, '30 筆 → 可以');
+  ok(codes(run({ body: { desc: '', items: [park(10)] } })).includes('bad_desc') && codes(run({ body: { desc: 'x'.repeat(201), items: [park(10)] } })).includes('bad_desc'), '事由空白／201 字 → bad_desc');
+  ok(codes(run({ body: { v: 2, items: [park(10)] } })).includes('bad_request'), '版本不是 1 → bad_request');
+  ok(codes(run({ body: { items: [{ k: 'hotel', date: D16 }] } })).includes('bad_item'), '不認得的明細種類 → bad_item');
+  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D16, file: 'F1' }] } })).includes('no_file'), '申請餐費附照片 → no_file');
+  ok(codes(run({ body: { items: [park(10)] }, now_ms: undefined })).includes('bad_request'), '沒給現在時間 → bad_request');
+  ok(codes(run({ body: { items: [park(10)] }, emp: '' })).includes('bad_request'), '沒給送件人 → bad_request');
+  // 合計上限 10,000,000：30 筆捷運各 100,000＝3,000,000 → 可以（實付上限擋住單筆）
+  ok(run({ body: { items: Array.from({ length: 30 }, (_, i) => tra('metro', '', '', 100000, { file: 'F' + i })) } }).amount === 3000000, '30 筆捷運各 100,000 → 3,000,000');
+  // 旗標中文齊全
+  ok(['manual_km', 'map_landmark', 'no_fare', 'cap_cut', 'no_trip_claim', 'trip_pending', 'trip_unavailable', 'trip_stale', 'dup_item', 'meal_dup'].every((k) => typeof sb.APV_TRAVEL_FLAG_LABEL[k] === 'string'), '旗標 10 個代碼都有中文');
+}
+
+console.log('\n' + passed + ' passed, ' + failed + ' failed');
+if (failed) process.exit(1);

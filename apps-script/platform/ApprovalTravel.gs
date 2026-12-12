@@ -1,0 +1,598 @@
+/**
+ * 鼎兆元管理系統｜表單簽核：差旅餐費（type＝travel）計算核心（純函式）
+ * 正本規格：docs/approvals/travel-spec.md（1.2 輸入、1.3 輸出、第 5、6 節規則與手算）；決定紀錄 travel-progress.md。
+ *
+ * 本檔不讀、不寫任何試算表、不讀時鐘：所有資料由 Approvals.gs 準備好傳進來（同 ApprovalRoute.gs 模式），
+ * 試算 apvTravelQuote 與送單 apvSubmit／apvResubmit 共用 apvTravelCalc_，前端送來的任何算好的值一律不看。
+ * 依賴 ApprovalTravelFare.gs（apvTraFare_、apvTraStationIdx_、APV_TRA_FARE_VER）。
+ * ⚠ dzy 是 public repo：本檔不得出現真實同仁資料。
+ *
+ * 對外：
+ *   apvTravelCalc_(input)        → {calc, amount, errors}（見函式註解的 input 形狀）
+ *   apvTravelCfgSnap_(stored)    → {ok, cfg} 或 {ok:false, errors}：設定表最新一列（或 null＝用預設）→ 1.3 的 cfg 快照
+ *   apvTravelCfgNorm_(raw)       → {ok, cfg} 或 {ok:false, errors}：管理者存設定時的驗證（spec 第 9 節範圍）
+ *   apvTravelPlaceKey_(p)        → 起訖點的比對鍵（apv_geo.from_key／to_key 必須用這支產生）
+ *   apvTravelItemSig_(item)      → 同項目查重鍵（dup_item）
+ *   APV_TRAVEL_FLAG_LABEL        → 旗標代碼 → 中文
+ */
+
+// ── 預設設定（設定表沒有任何列時用；spec 1.4「沒有人存過設定前不寫任何列」）──
+var APV_TRAVEL_CFG_DEFAULT = {
+  rate_c: 450,          // 每公里 4.5 元 ×100
+  park_cap: 240,        // 停車每個出差日合計上限
+  meal_amt: 100,        // 餐費每個出差日
+  meal_min_h: 6,        // 非直營地點出差時數門檻（≥）
+  deadline_days: 30,    // 出差日後幾天內要送
+  // 舊薪資 payTripNoMealPlace_ 的 6 個＋文心（主管 12/13）＋鼎兆元（spec Q4 推薦，主管未回前先照推薦）
+  nomeal_keys: ['光復', '金山', '六張犁', '瑞光', '美村', '文心', '總部', '鼎兆元'],
+  landmarks: []         // 程式不內建任何座標（spec 2.4）
+};
+
+// ── 需主管決定（spec 第 12 節）：先照推薦，改這裡的字母即可 ──
+var APV_TRAVEL_Q2_SAME_STATION = 'A';  // 起站＝迄站：A 實付照給＋no_fare 旗標／B 不給（上限 0）／C 不設上限、不標記
+var APV_TRAVEL_Q3_MIXED_DAY = 'A';     // 同天直營＋非直營：A 只算非直營時數／B 有一段直營就不給／C 有非直營就看全部時數
+
+var APV_TRAVEL_MODES = ['hsr', 'tra', 'bus', 'taxi', 'metro'];
+var APV_TRAVEL_MODE_NOCAP = ['metro'];          // 捷運、公車：不套上限
+var APV_TRAVEL_ITEMS_MAX = 30;
+var APV_TRAVEL_DAYS_MAX = 31;
+var APV_TRAVEL_PAID_MAX = 100000;
+var APV_TRAVEL_KM_MIN10 = 1;                    // 手填 0.1 公里
+var APV_TRAVEL_KM_MAX10 = 5000;                 // 手填 500 公里
+var APV_TRAVEL_TOTAL_MAX = 10000000;            // 同 APV_AMOUNT_MAX（ApprovalRoute.gs）；本檔獨立可測，所以另寫一份
+var APV_TRAVEL_TRIP_MAX_AGE_MS = 2 * 60 * 60 * 1000;   // 出差單快照超過 2 小時要重抓（spec 4.4）
+var APV_TRAVEL_TRIP_STALE_MS = 30 * 60 * 1000;         // 打卡端資料比快照早 30 分鐘以上＝trip_stale
+var APV_TRAVEL_TZ_MS = 8 * 60 * 60 * 1000;             // 台北 UTC+8（無日光節約）
+var APV_TRAVEL_GEO_FAIL = ['not_found', 'unavailable', 'quota'];
+
+var APV_TRAVEL_FLAG_LABEL = {
+  manual_km: '手填公里',
+  map_landmark: '用地標',
+  no_fare: '查無自強號區間',
+  cap_cut: '超過上限只給上限',
+  no_trip_claim: '查無出差單（同仁申請餐費）',
+  trip_pending: '出差單審核中',
+  trip_unavailable: '出差單讀不到',
+  trip_stale: '出差單資料超過 30 分鐘沒更新',
+  dup_item: '同日同項目在別張單也有',
+  meal_dup: '這天餐費別張單已給'
+};
+
+// ============================================================
+// 1. 小工具
+// ============================================================
+
+function apvTravelErr_(errors, path, code, msg) { errors.push({ path: path, code: code, msg: msg }); }
+
+/** 'YYYY-MM-DD' 而且是真的日期 → UTC 毫秒（當天 00:00）；否則 null。 */
+function apvTravelDayMs_(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  var y = +s.slice(0, 4), m = +s.slice(5, 7), d = +s.slice(8, 10);
+  var ms = Date.UTC(y, m - 1, d);
+  var t = new Date(ms);
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+  return ms;
+}
+function apvTravelYmd_(ms) {
+  var t = new Date(ms);
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return t.getUTCFullYear() + '-' + p(t.getUTCMonth() + 1) + '-' + p(t.getUTCDate());
+}
+function apvTravelAddDays_(ymd, n) { return apvTravelYmd_(apvTravelDayMs_(ymd) + n * 86400000); }
+/** 台北今天 */
+function apvTravelToday_(nowMs) { return apvTravelYmd_(Math.floor((nowMs + APV_TRAVEL_TZ_MS) / 86400000) * 86400000); }
+
+/** 整數元：number 整數或純數字字串；其他回 null。 */
+function apvTravelInt_(v) {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,9}$/.test(v.trim())) return parseInt(v.trim(), 10);
+  return null;
+}
+/** 數字（number 或數字字串）；不是回 null。 */
+function apvTravelNum_(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  if (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v)) return Number(v);
+  return null;
+}
+/** 去掉半形、全形空白（同舊薪資 payTripNoMealPlace_） */
+function apvTravelStripSpace_(s) { return String(s == null ? '' : s).replace(/[\s　]/g, ''); }
+/** 地址比對用：去空白、全形英數符號轉半形、英文小寫 */
+function apvTravelNormText_(s) {
+  return apvTravelStripSpace_(s).replace(/[！-～]/g, function (c) {
+    return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+  }).toLowerCase();
+}
+/** 時刻（毫秒數字或 ISO 字串）→ 毫秒；不能解析回 null。 */
+function apvTravelTimeMs_(v) {
+  if (typeof v === 'number' && isFinite(v) && v > 0) return v;
+  if (typeof v === 'string' && v) { var t = Date.parse(v); return isFinite(t) ? t : null; }
+  return null;
+}
+function apvTravelHas_(o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); }
+
+/** 起訖點 → 比對鍵。{text} → 't:'＋正規化文字；{lm} → 'lm:'＋地標 id；不合格回 ''。 */
+function apvTravelPlaceKey_(p) {
+  if (!p || typeof p !== 'object') return '';
+  var hasT = apvTravelHas_(p, 'text') && p.text != null && p.text !== '';
+  var hasL = apvTravelHas_(p, 'lm') && p.lm != null && p.lm !== '';
+  if (hasT === hasL) return '';
+  if (hasL) return typeof p.lm === 'string' && /^[\w-]{1,40}$/.test(p.lm) ? 'lm:' + p.lm : '';
+  if (typeof p.text !== 'string') return '';
+  var t = apvTravelNormText_(p.text);
+  return t ? 't:' + t : '';
+}
+
+/** 同項目查重鍵（spec 6.4：開車同起訖；大眾運輸同種類同起訖站）；其他種類回 ''（不查重）。 */
+function apvTravelItemSig_(it) {
+  if (!it) return '';
+  if (it.k === 'drive') return 'drive|' + apvTravelPlaceKey_(it.from) + '|' + apvTravelPlaceKey_(it.to);
+  if (it.k === 'transit') return 'transit|' + it.mode + '|' + (it.st_from || '') + '|' + (it.st_to || '');
+  return '';
+}
+
+// ============================================================
+// 2. 設定
+// ============================================================
+
+var APV_TRAVEL_CFG_FIELDS = ['rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys'];
+
+/** 檢查已存的設定（rate_c 形式）是否齊全、在範圍內。回 errors 陣列（空＝合格）。 */
+function apvTravelCfgCheck_(c) {
+  var errors = [];
+  if (!c || typeof c !== 'object') { apvTravelErr_(errors, 'cfg', 'cfg_missing', '差旅設定讀不到'); return errors; }
+  var intIn = function (k, lo, hi) {
+    if (!apvTravelHas_(c, k) || !Number.isInteger(c[k]) || c[k] < lo || c[k] > hi) apvTravelErr_(errors, 'cfg.' + k, 'cfg_bad', '差旅設定「' + k + '」缺值或超出範圍');
+  };
+  intIn('rate_c', 1, 10000);
+  intIn('park_cap', 0, 100000);
+  intIn('meal_amt', 0, 10000);
+  intIn('deadline_days', 1, 365);
+  var h = c.meal_min_h;
+  if (!apvTravelHas_(c, 'meal_min_h') || typeof h !== 'number' || !isFinite(h) || h < 0 || h > 24 || Math.abs(Math.round(h * 100) - h * 100) > 1e-6) {
+    apvTravelErr_(errors, 'cfg.meal_min_h', 'cfg_bad', '差旅設定「meal_min_h」缺值或超出範圍');
+  }
+  var ks = c.nomeal_keys;
+  if (!Array.isArray(ks) || ks.length > 50 || ks.some(function (k) { return typeof k !== 'string' || !apvTravelStripSpace_(k) || k.length > 10; })) {
+    apvTravelErr_(errors, 'cfg.nomeal_keys', 'cfg_bad', '差旅設定「不給餐費關鍵字」缺值或格式不對');
+  }
+  return errors;
+}
+
+/**
+ * 設定表最新一列 → 1.3 的 cfg 快照。stored＝null（表是空的）→ 預設值、ver 0；
+ * stored＝{ver, cfg}（cfg＝cfg_json 解析後，rate_c 形式）→ 欄位缺一個就回錯（不補預設、不當 0）。
+ */
+function apvTravelCfgSnap_(stored) {
+  var src, ver;
+  if (stored == null) { src = APV_TRAVEL_CFG_DEFAULT; ver = 0; }
+  else {
+    src = stored.cfg;
+    ver = typeof stored.ver === 'string' && /^\d{1,9}$/.test(stored.ver) ? parseInt(stored.ver, 10) : stored.ver;
+    if (typeof src === 'string') { try { src = JSON.parse(src); } catch (e) { src = null; } }
+    if (!Number.isInteger(ver) || ver < 1) return { ok: false, errors: [{ path: 'cfg.ver', code: 'cfg_bad', msg: '差旅設定版本號不對' }] };
+  }
+  var errors = apvTravelCfgCheck_(src);
+  if (errors.length) return { ok: false, errors: errors };
+  return {
+    ok: true,
+    cfg: {
+      ver: ver, rate_c: src.rate_c, park_cap: src.park_cap, meal_amt: src.meal_amt, meal_min_h: src.meal_min_h,
+      deadline_days: src.deadline_days, nomeal_keys: src.nomeal_keys.slice(), fare_ver: APV_TRA_FARE_VER
+    }
+  };
+}
+
+/**
+ * 管理者存設定：raw＝{rate（元，最多 2 位小數）, park_cap, meal_amt, meal_min_h, deadline_days, nomeal_keys:[…],
+ * landmarks:[{id?, name, lat, lng, on}]} → {ok, cfg（存進 cfg_json 的形式，rate_c）} 或 {ok:false, errors}。
+ * 範圍照 spec 第 9 節；地標 id 由呼叫端補（沒有 id 的是新地標）。
+ */
+function apvTravelCfgNorm_(raw) {
+  var errors = [];
+  if (!raw || typeof raw !== 'object') return { ok: false, errors: [{ path: 'cfg', code: 'bad_request', msg: '設定格式不對' }] };
+  var rate = apvTravelNum_(raw.rate);
+  var rateC = rate === null ? null : Math.round(rate * 100);
+  if (rate === null || rate < 0.01 || rate > 100 || Math.abs(rateC - rate * 100) > 1e-6) {
+    apvTravelErr_(errors, 'rate', 'bad_range', '每公里費率要 0.01–100 元、最多 2 位小數');
+  }
+  var intField = function (k, lo, hi, label) {
+    var v = apvTravelInt_(raw[k]);
+    if (v === null || v < lo || v > hi) { apvTravelErr_(errors, k, 'bad_range', label + '要 ' + lo + '–' + hi + ' 的整數'); return null; }
+    return v;
+  };
+  var park = intField('park_cap', 0, 100000, '停車每日上限');
+  var meal = intField('meal_amt', 0, 10000, '餐費金額');
+  var dl = intField('deadline_days', 1, 365, '送單期限天數');
+  var mh = apvTravelNum_(raw.meal_min_h);
+  if (mh === null || mh < 0 || mh > 24 || Math.abs(Math.round(mh * 100) - mh * 100) > 1e-6) {
+    apvTravelErr_(errors, 'meal_min_h', 'bad_range', '餐費門檻時數要 0–24、最多 2 位小數');
+  }
+  var keys = [];
+  if (!Array.isArray(raw.nomeal_keys) || raw.nomeal_keys.length > 50) apvTravelErr_(errors, 'nomeal_keys', 'bad_range', '不給餐費關鍵字最多 50 個');
+  else {
+    raw.nomeal_keys.forEach(function (k, i) {
+      var t = apvTravelStripSpace_(k);
+      if (typeof k !== 'string' || !t || t.length > 10) apvTravelErr_(errors, 'nomeal_keys.' + i, 'bad_range', '關鍵字每個 1–10 字');
+      else if (keys.indexOf(t) < 0) keys.push(t);
+    });
+  }
+  var lms = [];
+  var lmIn = raw.landmarks == null ? [] : raw.landmarks;
+  if (!Array.isArray(lmIn) || lmIn.length > 200) apvTravelErr_(errors, 'landmarks', 'bad_range', '地標最多 200 筆');
+  else {
+    var seen = {};
+    lmIn.forEach(function (l, i) {
+      var p = 'landmarks.' + i;
+      if (!l || typeof l !== 'object') { apvTravelErr_(errors, p, 'bad_request', '地標格式不對'); return; }
+      var name = typeof l.name === 'string' ? l.name.trim() : '';
+      var lat = apvTravelNum_(l.lat), lng = apvTravelNum_(l.lng);
+      if (!name || name.length > 40) apvTravelErr_(errors, p + '.name', 'bad_range', '地標名稱 1–40 字');
+      if (lat === null || lat < 21.8 || lat > 25.4) apvTravelErr_(errors, p + '.lat', 'bad_range', '緯度要在台灣範圍（21.8–25.4）');
+      if (lng === null || lng < 119.3 || lng > 122.1) apvTravelErr_(errors, p + '.lng', 'bad_range', '經度要在台灣範圍（119.3–122.1）');
+      var id = l.id == null || l.id === '' ? '' : String(l.id);
+      if (id && (!/^[\w-]{1,40}$/.test(id) || seen[id])) apvTravelErr_(errors, p + '.id', 'bad_request', '地標代碼重複或格式不對');
+      if (id) seen[id] = true;
+      lms.push({ id: id, name: name, lat: lat, lng: lng, on: l.on !== false });
+    });
+  }
+  if (errors.length) return { ok: false, errors: errors };
+  return { ok: true, cfg: { rate_c: rateC, park_cap: park, meal_amt: meal, meal_min_h: mh, deadline_days: dl, nomeal_keys: keys, landmarks: lms } };
+}
+
+// ============================================================
+// 3. 主計算
+// ============================================================
+
+/**
+ * input：
+ *   body      同仁送的 1.2 輸入（原樣；任何算好的值都不看）
+ *   cfg       1.3 cfg 快照（新送／再送＝apvTravelCfgSnap_(設定表最新一列)；重算已送的單＝該單 body_json.cfg）
+ *   emp       送件人工號（token 本人；geo 紀錄 owner 要等於它）
+ *   now_ms    現在（毫秒）；「今天」＝台北日期
+ *   base_date 選填：再送時原單 created_at 的台北日期（期限從這天往前算，spec 6.4）；新送不給
+ *   form_id   選填：再送時原單 id（others 裡同 id 的會被排除，不跟自己比）
+ *   trips     {'YYYY-MM-DD': {state, fetched_at, fresh_at, rows:[{place, why, hours, start, end, status, store}]}}（apv_trip_snap）
+ *   geos      {geo_id: {id, owner, from_key, to_key, from_text, to_text, from_label, to_label, meters, status}}（apv_geo）
+ *   others    [{id, body}]：同一送件人其他「簽核中／待出帳／已結案／例外」的 travel 單（body＝存的 body_json，物件或字串）
+ * 回 {calc（1.3 形狀）, amount（＝calc.totals.total）, errors:[{path, code, msg}]}；errors 非空＝不能送。
+ * 有錯的明細 calc＝null、不算進合計。
+ */
+function apvTravelCalc_(input) {
+  var errors = [];
+  var inp = input || {};
+  var body = inp.body;
+  var out = { calc: null, amount: 0, errors: errors };
+  if (!body || typeof body !== 'object' || Array.isArray(body)) { apvTravelErr_(errors, 'body', 'bad_request', '單據格式不對'); return out; }
+
+  // ── 設定快照 ──
+  var cfg = inp.cfg;
+  var cfgErr = apvTravelCfgCheck_(cfg);
+  if (!cfgErr.length) {
+    if (!Number.isInteger(cfg.ver) || cfg.ver < 0) apvTravelErr_(cfgErr, 'cfg.ver', 'cfg_bad', '差旅設定版本號不對');
+    if (cfg.fare_ver !== APV_TRA_FARE_VER) apvTravelErr_(cfgErr, 'cfg.fare_ver', 'fare_ver_mismatch', '這張單用的票價表版本（' + cfg.fare_ver + '）跟系統現在的（' + APV_TRA_FARE_VER + '）不同，不能用新票價重算');
+  }
+  if (cfgErr.length) { Array.prototype.push.apply(errors, cfgErr); return out; }
+  var snap = {
+    ver: cfg.ver, rate_c: cfg.rate_c, park_cap: cfg.park_cap, meal_amt: cfg.meal_amt, meal_min_h: cfg.meal_min_h,
+    deadline_days: cfg.deadline_days, nomeal_keys: cfg.nomeal_keys.slice(), fare_ver: cfg.fare_ver
+  };
+
+  var nowMs = inp.now_ms;
+  if (typeof nowMs !== 'number' || !isFinite(nowMs) || nowMs <= 0) { apvTravelErr_(errors, 'now_ms', 'bad_request', '缺現在時間'); return out; }
+  var today = apvTravelToday_(nowMs);
+  var emp = String(inp.emp || '');
+  if (!emp) { apvTravelErr_(errors, 'emp', 'bad_request', '缺送件人'); return out; }
+
+  // ── 表頭 ──
+  if (body.v !== 1) apvTravelErr_(errors, 'v', 'bad_request', '單據版本不對');
+  var desc = typeof body.desc === 'string' ? body.desc.trim() : '';
+  if (!desc || desc.length > 200) apvTravelErr_(errors, 'desc', 'bad_desc', '出差事由摘要要 1–200 字');
+  var df = body.date_from, dt = body.date_to;
+  var dfMs = apvTravelDayMs_(df), dtMs = apvTravelDayMs_(dt);
+  if (dfMs === null) apvTravelErr_(errors, 'date_from', 'bad_date', '出差起日格式不對');
+  if (dtMs === null) apvTravelErr_(errors, 'date_to', 'bad_date', '出差迄日格式不對');
+  var datesOk = dfMs !== null && dtMs !== null;
+  if (datesOk && dfMs > dtMs) { apvTravelErr_(errors, 'date_to', 'bad_date', '迄日不能早於起日'); datesOk = false; }
+  if (datesOk && (dtMs - dfMs) / 86400000 + 1 > APV_TRAVEL_DAYS_MAX) { apvTravelErr_(errors, 'date_to', 'too_many_days', '一張單最多 ' + APV_TRAVEL_DAYS_MAX + ' 天'); datesOk = false; }
+  if (datesOk && dt > today) apvTravelErr_(errors, 'date_to', 'future_date', '出差日還沒到，不能先送');
+  var base = today;
+  if (inp.base_date != null && inp.base_date !== '') {
+    if (apvTravelDayMs_(inp.base_date) === null || inp.base_date > today) apvTravelErr_(errors, 'base_date', 'bad_request', '原單送出日不對');
+    else base = inp.base_date;
+  }
+  var earliest = apvTravelAddDays_(base, -snap.deadline_days);
+  if (datesOk && df < earliest) apvTravelErr_(errors, 'date_from', 'too_late', '超過送單期限：出差日後 ' + snap.deadline_days + ' 天內要送（最早 ' + earliest + '）');
+
+  var days = [];
+  var dayIdx = Object.create(null);
+  if (datesOk) {
+    for (var ms = dfMs; ms <= dtMs; ms += 86400000) { var d0 = apvTravelYmd_(ms); dayIdx[d0] = days.length; days.push(d0); }
+  }
+  var inRange = function (d) { return datesOk && apvTravelHas_(dayIdx, d); };
+
+  // ── 其他有效差旅單：已核給的停車（每天）、餐費（每天）、明細查重鍵 ──
+  var otherPark = Object.create(null), otherMeal = Object.create(null), otherSig = Object.create(null);
+  (Array.isArray(inp.others) ? inp.others : []).forEach(function (o, oi) {
+    if (!o || (inp.form_id && o.id === inp.form_id)) return;
+    var ob = o.body;
+    if (typeof ob === 'string') { try { ob = JSON.parse(ob); } catch (e) { ob = null; } }
+    if (!ob || !Array.isArray(ob.items) || !Array.isArray(ob.days)) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）讀不到明細，無法確認停車與餐費有沒有重複，請聯絡管理者'); return; }
+    ob.days.forEach(function (dd) {
+      if (dd && dd.meal && dd.meal.amount > 0 && !otherMeal[dd.date]) otherMeal[dd.date] = o.id;
+    });
+    ob.items.forEach(function (it) {
+      if (!it) return;
+      if (it.k === 'park') {
+        var g = it.calc && it.calc.granted;
+        if (!Number.isInteger(g) || g < 0) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）停車金額讀不到，請聯絡管理者'); return; }
+        otherPark[it.date] = (otherPark[it.date] || 0) + g;
+      }
+      var sig = apvTravelItemSig_(it);
+      if (sig) {
+        var sk = it.date + '#' + sig;
+        if (!otherSig[sk]) otherSig[sk] = o.id;
+      }
+    });
+  });
+
+  // ── 明細 ──
+  var itemsIn = body.items;
+  var items = [];
+  if (!Array.isArray(itemsIn) || itemsIn.length < 1 || itemsIn.length > APV_TRAVEL_ITEMS_MAX) {
+    apvTravelErr_(errors, 'items', 'bad_items', '明細要 1–' + APV_TRAVEL_ITEMS_MAX + ' 筆');
+    itemsIn = Array.isArray(itemsIn) ? itemsIn.slice(0, APV_TRAVEL_ITEMS_MAX) : [];
+  }
+  var geos = inp.geos && typeof inp.geos === 'object' ? inp.geos : {};
+  var parkLeft = Object.create(null);
+  var claimByDate = Object.create(null);
+  var fileSeen = Object.create(null);
+  var warns = [];
+  var totals = { drive: 0, transit: 0, park: 0, meal: 0, total: 0 };
+
+  itemsIn.forEach(function (raw, i) {
+    var p = 'items.' + i;
+    var e0 = errors.length;
+    var err = function (sub, code, msg) { apvTravelErr_(errors, sub ? p + '.' + sub : p, code, msg); };
+    if (!raw || typeof raw !== 'object') { err('', 'bad_item', '這筆格式不對'); items.push({ k: '', date: '', calc: null }); return; }
+    var k = raw.k;
+    var date = raw.date;
+    if (apvTravelDayMs_(date) === null) err('date', 'bad_date', '日期格式不對');
+    else if (!inRange(date)) err('date', 'date_out', '日期要在出差起訖日內');
+    var needFile = k === 'transit' || k === 'park';
+    var file = typeof raw.file === 'string' ? raw.file.trim() : '';
+    if (needFile && (!file || file.length > 64)) err('file', 'need_file', '要附 1 張收據或票根照片');
+    if (!needFile && raw.file != null && raw.file !== '') err('file', 'no_file', '這種明細不用附照片');
+    if (needFile && file && fileSeen[file] !== undefined) err('file', 'file_dup', '同一張照片不能用在兩筆明細（第 ' + (fileSeen[file] + 1) + ' 筆已用過）');
+    else if (needFile && file) fileSeen[file] = i;
+    var note = raw.note == null ? '' : String(raw.note).trim();
+    if (note.length > 100) err('note', 'bad_note', '備註最多 100 字');
+    var it, calc = null;
+
+    if (k === 'drive') {
+      var fk = apvTravelPlaceKey_(raw.from), tk = apvTravelPlaceKey_(raw.to);
+      if (!fk) err('from', 'bad_place', '起點要填地址或選地標');
+      if (!tk) err('to', 'bad_place', '終點要填地址或選地標');
+      if (raw.round !== true && raw.round !== false) err('round', 'bad_round', '要選單程或來回');
+      var place = function (x) { return x && x.lm ? { lm: String(x.lm) } : { text: x && typeof x.text === 'string' ? x.text.trim() : '' }; };
+      it = { k: 'drive', date: date, from: place(raw.from), to: place(raw.to), round: raw.round === true };
+      if (fk && it.from.text && it.from.text.length > 100) err('from', 'bad_place', '起點最多 100 字');
+      if (tk && it.to.text && it.to.text.length > 100) err('to', 'bad_place', '終點最多 100 字');
+      var manual = raw.manual_km != null && raw.manual_km !== '';
+      var hasGeo = raw.geo_id != null && raw.geo_id !== '';
+      var g = null, km10 = null, src = '', flags = [];
+      var geoOf = function (id) { return typeof id === 'string' && apvTravelHas_(geos, id) ? geos[id] : null; };
+      var geoMatch = function (rec) { return rec && String(rec.owner) === emp && rec.from_key === fk && rec.to_key === tk; };
+      if (manual === hasGeo) err('', manual ? 'drive_both' : 'drive_no_km', manual ? '地圖查得與手填公里只能擇一' : '要先按「查距離」');
+      else if (hasGeo) {
+        g = geoOf(raw.geo_id);
+        if (!g || !geoMatch(g)) err('geo_id', 'geo_bad', '地圖查詢紀錄不符（不是你查的、或起訖點改過），請重新查距離');
+        else if (g.status !== 'ok') err('geo_id', 'geo_bad', '這筆地圖查詢沒有成功，不能用');
+        else if (typeof g.meters !== 'number' || !isFinite(g.meters) || g.meters <= 0) err('geo_id', 'geo_bad', '地圖查詢沒有距離，請重新查距離');
+        else {
+          km10 = Math.round(g.meters / 100);
+          if (km10 < 1) { err('geo_id', 'km_zero', '起點終點距離不到 0.1 公里'); km10 = null; }
+          src = (it.from.lm || it.to.lm) ? 'landmark' : 'map';
+          if (src === 'landmark') flags.push('map_landmark');
+          it.geo_id = raw.geo_id;
+        }
+      } else {
+        var mk = apvTravelNum_(raw.manual_km);
+        var mk10 = mk === null ? null : Math.round(mk * 10);
+        g = geoOf(raw.geo_fail_id);
+        if (mk === null || mk10 < APV_TRAVEL_KM_MIN10 || mk10 > APV_TRAVEL_KM_MAX10 || Math.abs(mk10 - mk * 10) > 1e-6) err('manual_km', 'bad_km', '公里數要 0.1–500、最多 1 位小數');
+        else if (!g || !geoMatch(g) || APV_TRAVEL_GEO_FAIL.indexOf(g.status) < 0) err('geo_fail_id', 'manual_not_allowed', '要先用同樣的起訖點查過地圖、而且查不到，才能手填公里數');
+        else {
+          km10 = mk10; src = 'manual'; flags.push('manual_km');
+          it.manual_km = mk10 / 10; it.geo_fail_id = raw.geo_fail_id;
+        }
+      }
+      if (errors.length === e0 && km10 !== null) {
+        var legs = it.round ? 2 : 1;
+        var amt = Math.floor((km10 * snap.rate_c * legs + 500) / 1000);
+        var lab = function (lbl, txt, pl) { return String(lbl || txt || (pl.lm ? pl.lm : pl.text) || ''); };
+        calc = { src: src, km10: km10, legs: legs, rate_c: snap.rate_c, amount: amt,
+          from_label: lab(g.from_label, g.from_text, it.from), to_label: lab(g.to_label, g.to_text, it.to), flags: flags };
+        totals.drive += amt;
+      }
+    } else if (k === 'transit') {
+      var mode = raw.mode;
+      var paid = apvTravelInt_(raw.paid);
+      if (APV_TRAVEL_MODES.indexOf(mode) < 0) err('mode', 'bad_mode', '交通種類不對');
+      if (paid === null || paid < 1 || paid > APV_TRAVEL_PAID_MAX) err('paid', 'bad_paid', '實付金額要 1–' + APV_TRAVEL_PAID_MAX + ' 的整數元');
+      var nocap = APV_TRAVEL_MODE_NOCAP.indexOf(mode) >= 0;
+      var sf = nocap ? '' : String(raw.st_from == null ? '' : raw.st_from);
+      var stt = nocap ? '' : String(raw.st_to == null ? '' : raw.st_to);
+      if (!nocap && APV_TRAVEL_MODES.indexOf(mode) >= 0) {
+        if (apvTraStationIdx_(sf) < 0) err('st_from', 'bad_station', '要選起站（最近的火車站）');
+        if (apvTraStationIdx_(stt) < 0) err('st_to', 'bad_station', '要選迄站（最近的火車站）');
+      }
+      it = { k: 'transit', date: date, mode: mode, st_from: sf, st_to: stt, paid: paid, file: file, note: note };
+      if (errors.length === e0) {
+        var tf = [];
+        if (nocap) calc = { cap: null, cap_src: 'none', granted: paid, flags: tf };
+        else if (sf === stt) {
+          if (APV_TRAVEL_Q2_SAME_STATION === 'B') { tf.push('no_fare'); if (paid > 0) tf.push('cap_cut'); calc = { cap: 0, cap_src: 'no_fare', granted: 0, flags: tf }; }
+          else if (APV_TRAVEL_Q2_SAME_STATION === 'C') calc = { cap: null, cap_src: 'no_fare', granted: paid, flags: tf };
+          else { tf.push('no_fare'); calc = { cap: null, cap_src: 'no_fare', granted: paid, flags: tf }; }
+        } else {
+          var cap = apvTraFare_(sf, stt);
+          if (cap === null) err('st_to', 'fare_missing', '票價表查不到這個區間，請聯絡管理者');
+          else {
+            if (paid > cap) tf.push('cap_cut');
+            calc = { cap: cap, cap_src: 'tra', granted: Math.min(paid, cap), flags: tf };
+          }
+        }
+        if (calc) totals.transit += calc.granted;
+      }
+    } else if (k === 'park') {
+      var pp = apvTravelInt_(raw.paid);
+      if (pp === null || pp < 1 || pp > APV_TRAVEL_PAID_MAX) err('paid', 'bad_paid', '實付金額要 1–' + APV_TRAVEL_PAID_MAX + ' 的整數元');
+      it = { k: 'park', date: date, paid: pp, file: file, note: note };
+      if (errors.length === e0) {
+        if (!apvTravelHas_(parkLeft, date)) parkLeft[date] = snap.park_cap - (otherPark[date] || 0);
+        var left = Math.max(parkLeft[date], 0);
+        var gr = Math.min(pp, left);
+        calc = { day_cap_left: left, granted: gr, flags: gr < pp ? ['cap_cut'] : [] };
+        parkLeft[date] = left - gr;
+        totals.park += gr;
+      }
+    } else if (k === 'meal_claim') {
+      it = { k: 'meal_claim', date: date };
+      if (errors.length === e0) {
+        if (claimByDate[date] !== undefined) err('', 'claim_dup', '同一天只能申請一次餐費');
+        else claimByDate[date] = i;     // calc 在下面逐日判斷時補上
+      }
+    } else {
+      err('k', 'bad_item', '明細種類不對');
+      it = { k: '', date: date };
+    }
+    if (it.k !== 'meal_claim') it.calc = errors.length === e0 ? calc : null;
+    else it.calc = null;
+    items.push(it);
+    if (errors.length === e0 && it.k !== 'meal_claim') {
+      var sig = apvTravelItemSig_(it);
+      var hit = sig && otherSig[date + '#' + sig];
+      if (hit) warns.push({ code: 'dup_item', date: date, k: it.k, other_form: hit });
+    }
+  });
+
+  // ── 逐日：出差單、餐費 ──
+  var trips = inp.trips && typeof inp.trips === 'object' ? inp.trips : {};
+  var dayOut = [];
+  days.forEach(function (d) {
+    var p = 'days.' + d;
+    var ts = apvTravelHas_(trips, d) ? trips[d] : null;
+    var fetched = ts ? apvTravelTimeMs_(ts.fetched_at) : null;
+    if (!ts || fetched === null || nowMs - fetched > APV_TRAVEL_TRIP_MAX_AGE_MS) {
+      apvTravelErr_(errors, p, 'trip_refresh', d + ' 的出差單資料要重新讀取');
+      dayOut.push({ date: d, trip: null, meal: { amount: 0, basis: 'none', reason: '出差單資料要重新讀取', hours_counted: null } });
+      return;
+    }
+    var st = ts.state;
+    if (['ok', 'none', 'pending', 'unavailable'].indexOf(st) < 0 || (st !== 'unavailable' && !Array.isArray(ts.rows))) {
+      apvTravelErr_(errors, p, 'trip_bad', d + ' 的出差單資料格式不對，請重新讀取');
+      dayOut.push({ date: d, trip: null, meal: { amount: 0, basis: 'none', reason: '出差單資料格式不對', hours_counted: null } });
+      return;
+    }
+    var rows = st === 'unavailable' ? [] : ts.rows.map(function (r) {
+      r = r || {};
+      return { place: String(r.place == null ? '' : r.place), why: String(r.why == null ? '' : r.why), hours: r.hours == null ? '' : r.hours,
+        start: String(r.start == null ? '' : r.start), end: String(r.end == null ? '' : r.end), status: String(r.status == null ? '' : r.status), store: String(r.store == null ? '' : r.store) };
+    });
+    var approved = rows.filter(function (r) { return r.status === 'approved'; });
+    var hasPending = rows.some(function (r) { return r.status === 'pending'; });
+    var state = st === 'unavailable' ? 'unavailable' : approved.length ? 'ok' : hasPending ? 'pending' : 'none';
+    var fresh = apvTravelTimeMs_(ts.fresh_at);
+    if (state !== 'unavailable' && (fresh === null || fetched - fresh >= APV_TRAVEL_TRIP_STALE_MS)) warns.push({ code: 'trip_stale', date: d });
+    var trip = { state: state, fetched_at: ts.fetched_at, fresh_at: ts.fresh_at == null ? null : ts.fresh_at, rows: rows };
+    var meal = { amount: 0, basis: 'none', reason: '', hours_counted: null };
+    var ci = claimByDate[d];
+    var claimIt = ci !== undefined ? items[ci] : null;
+
+    if (state === 'ok') {
+      if (claimIt) apvTravelErr_(errors, 'items.' + ci, 'claim_has_trip', d + ' 有已核准的出差單，餐費由系統判斷，不能另外申請');
+      var r = apvTravelMealJudge_(approved, snap);
+      if (r.error) apvTravelErr_(errors, p, 'trip_bad', d + ' 的出差單時數格式不對，請聯絡管理者');
+      else if (r.give) {
+        if (otherMeal[d]) { meal.reason = '重複'; warns.push({ code: 'meal_dup', date: d, other_form: otherMeal[d] }); }
+        else { meal.amount = snap.meal_amt; meal.basis = 'trip'; meal.reason = r.reason; }
+      } else meal.reason = r.reason;
+      meal.hours_counted = r.error ? null : r.hours_counted;
+    } else {
+      var fl = state === 'pending' ? 'trip_pending' : state === 'unavailable' ? 'trip_unavailable' : '';
+      var why = state === 'pending' ? '出差單審核中' : state === 'unavailable' ? '讀不到出差單' : '查無出差單';
+      if (claimIt) {
+        var cf = ['no_trip_claim'];
+        if (fl) cf.push(fl);
+        if (otherMeal[d]) {
+          cf.push('meal_dup');
+          meal.reason = '重複';
+          warns.push({ code: 'meal_dup', date: d, other_form: otherMeal[d] });
+          claimIt.calc = { amount: 0, flags: cf };
+        } else {
+          meal.amount = snap.meal_amt; meal.basis = 'claim'; meal.reason = why + '，同仁申請';
+          claimIt.calc = { amount: snap.meal_amt, flags: cf };
+        }
+      } else meal.reason = why;
+    }
+    totals.meal += meal.amount;
+    dayOut.push({ date: d, trip: trip, meal: meal });
+  });
+
+  totals.total = totals.drive + totals.transit + totals.park + totals.meal;
+  if (!errors.length) {
+    if (totals.total < 1) apvTravelErr_(errors, 'totals', 'zero_total', '這張單沒有可核給的金額');
+    else if (totals.total > APV_TRAVEL_TOTAL_MAX) apvTravelErr_(errors, 'totals', 'too_much', '合計超過上限');
+  }
+  out.calc = { v: 1, date_from: df, date_to: dt, desc: desc, cfg: snap, days: dayOut, items: items, totals: totals, warns: warns };
+  out.amount = totals.total;
+  return out;
+}
+
+/**
+ * 一天的已核准出差單 → 給不給餐費（spec 5.1 第 2、3 點；Q3 照 APV_TRAVEL_Q3_MIXED_DAY）。
+ * 地點去空白後含任一不給餐費關鍵字＝直營；地點空白也算直營。時數空白或 0＝整天。
+ * 時數用百分之一小時整數加總，避免 5.99+0.01 這類浮點誤差。
+ * 回 {give, reason, hours_counted（null＝有整天的出差單或沒算到）} 或 {error:true}。
+ */
+function apvTravelMealJudge_(approved, snap) {
+  var keys = snap.nomeal_keys.map(apvTravelStripSpace_).filter(function (k) { return k; });
+  var minC = Math.round(snap.meal_min_h * 100);
+  var parsed = [];
+  for (var i = 0; i < approved.length; i++) {
+    var r = approved[i];
+    var t = apvTravelStripSpace_(r.place);
+    var direct = !t || keys.some(function (k) { return t.indexOf(k) !== -1; });
+    var h = r.hours;
+    var whole = h === '' || h == null || h === 0 || h === '0';
+    var hc = 0;
+    if (!whole) {
+      var n = apvTravelNum_(typeof h === 'string' ? h.trim() : h);
+      if (n === null || n < 0 || n > 24) return { error: true };
+      hc = Math.round(n * 100);
+      if (hc === 0) whole = true;
+    }
+    parsed.push({ direct: direct, blank: !t, whole: whole, hc: hc });
+  }
+  var nonDirect = parsed.filter(function (x) { return !x.direct; });
+  var directReason = function () {
+    return parsed.every(function (x) { return x.blank; }) ? '出差單沒填地點（視為直營）' : '直營門市';
+  };
+  var count;
+  if (APV_TRAVEL_Q3_MIXED_DAY === 'B') {
+    if (nonDirect.length < parsed.length) return { give: false, reason: directReason(), hours_counted: null };
+    count = parsed;
+  } else if (APV_TRAVEL_Q3_MIXED_DAY === 'C') {
+    if (!nonDirect.length) return { give: false, reason: directReason(), hours_counted: null };
+    count = parsed;
+  } else {
+    if (!nonDirect.length) return { give: false, reason: directReason(), hours_counted: null };
+    count = nonDirect;
+  }
+  var whole = count.some(function (x) { return x.whole; });
+  var sum = count.reduce(function (a, x) { return a + x.hc; }, 0);
+  var hText = String(snap.meal_min_h);
+  if (whole) return { give: true, reason: '出差單沒填時數，視為整天', hours_counted: null };
+  if (sum >= minC) return { give: true, reason: '非直營地點出差滿 ' + hText + ' 小時', hours_counted: sum / 100 };
+  return { give: false, reason: '未滿 ' + hText + ' 小時', hours_counted: sum / 100 };
+}
