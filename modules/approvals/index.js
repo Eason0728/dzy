@@ -10,9 +10,10 @@ import { mountSign } from './views/sign.js';
 import { mountHandle } from './views/handle.js';
 import { mountAll } from './views/all.js';
 import { mountThr } from './views/thr.js';
+import { mountTcfg } from './views/tcfg.js';
 import { buildAlerts, TYPE_LABEL, STATUS } from './lib.js';
 
-const VIEW_MOUNTERS = { submit: mountSubmit, mine: mountMine, sign: mountSign, handle: mountHandle, all: mountAll, thr: mountThr };
+const VIEW_MOUNTERS = { submit: mountSubmit, mine: mountMine, sign: mountSign, handle: mountHandle, all: mountAll, thr: mountThr, tcfg: mountTcfg };
 let currentEl = null;
 let viewUnmount = null;
 

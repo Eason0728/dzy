@@ -18,6 +18,7 @@ TESTS=(
   e2e_t11_perms.py
   e2e_t12_mobile_width.py
   e2e_t13_approvals.py
+  e2e_apv_travel_front.py
   e2e_t13_storeops.py
   e2e_t14_cashbook.py
   e2e_t15_regions.py

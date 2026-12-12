@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""e2e：差旅餐費（type＝travel）前端（C 包；docs/approvals/travel-spec.md 第 8、9 節）。全部假名、全程 mock、零真實網路。
+
+後端（apvTravelQuote／apvTravelCfgGet／apvTravelCfgSave）、mini 路由（apv-trips／apv-geo）都是這支測試裡的假回應，形狀照 spec 第 9 節。
+假後端自己「算」一份金額只是為了讓畫面有東西顯示；被測的是前端：
+  送單頁不自己算錢（金額只出現在假後端回應之後）、試算中／失敗的狀態、必要收據、地圖失敗改手填、申請餐費、開關關閉不出現、
+  明細卡片算式、改完再送、差旅設定頁、390／320／1280 寬度。
+截圖存 TRAVEL_SHOTS（預設 ~/加盟名單平台/_brain_out/travel-exp-1213/shots）。埠：預設隨機高埠（E2E_PORT 可指定）。
+"""
+import base64
+import copy
+import datetime
+import json
+import os
+import random
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import apv_mock
+from common import MockBackend, check, finish, login, open_module, start_server
+
+from playwright.sync_api import sync_playwright
+
+PORT = int(os.environ.get('E2E_PORT') or random.randint(41000, 49000))
+SHOT_DIR = os.environ.get('TRAVEL_SHOTS') or os.path.expanduser('~/加盟名單平台/_brain_out/travel-exp-1213/shots')
+TINY_JPEG = base64.b64decode(apv_mock.TINY_JPEG_B64)
+
+TODAY = datetime.date.today()
+D1 = (TODAY - datetime.timedelta(days=3)).isoformat()   # 有已核准出差單的那天
+D2 = (TODAY - datetime.timedelta(days=2)).isoformat()   # 查無出差單的那天
+
+STATIONS = [['1000', '臺北'], ['1210', '新竹'], ['3300', '臺中']]
+FARE = {frozenset(['1210', '3300']): 278, frozenset(['1000', '1210']): 253, frozenset(['1000', '3300']): 500}
+LANDMARKS = [{'id': 'LM1', 'name': '某廠商'}, {'id': 'LM2', 'name': '台北辦公室'}]
+CFG = {'ver': 1, 'rate_c': 450, 'park_cap': 240, 'meal_amt': 100, 'meal_min_h': 6, 'deadline_days': 30,
+       'nomeal_keys': ['光復', '總部'], 'fare_ver': 'TDX-2026-10-04',
+       'landmarks': [{'id': 'LM1', 'name': '某廠商', 'lat': 24.8, 'lng': 120.97, 'on': True}, {'id': 'LM2', 'name': '台北辦公室', 'lat': 25.04, 'lng': 121.52, 'on': True}]}
+MODE_STATION = ('hsr', 'tra', 'bus', 'taxi')
+
+
+def shot(page, name):
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    page.screenshot(path=os.path.join(SHOT_DIR, name + '.png'), full_page=True)
+
+
+class TravelMock(MockBackend):
+    """在三支後端 mock 上加：差旅的 platform action、兩個 svc 路由（用 page.route 補，見 install_travel）"""
+
+    def __init__(self, base_url):
+        super().__init__(base_url)
+        self.travel_on = False
+        self.quote_fail = False          # 試算一律失敗（網路層：回 ok:false）
+        self.refresh_once = False        # 下一次試算回 trip_refresh
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg_log = []
+        self.tcalls = []
+        self.trip_calls = []
+        self.geo_calls = []
+        self.trips = {D1: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': 8, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]},
+                      D2: {'state': 'none', 'rows': []}}
+
+    # ---- 差旅 platform action ----
+    def apv_action(self, action, payload, token=''):
+        who = (token or '').replace('e2e-token-', '')
+        if action.startswith('apvTravel'):
+            self.tcalls.append((action, copy.deepcopy(payload)))
+        if action == 'apvTravelCfgGet':
+            d = {'on': self.travel_on, 'cfg': self.cfg, 'landmarks': LANDMARKS, 'stations': STATIONS, 'fare_ver': CFG['fare_ver'], 'ver': self.cfg['ver']}
+            if who == 'admin':
+                d['log'] = self.cfg_log
+            return {'ok': True, 'data': d}
+        if action == 'apvTravelCfgSave':
+            if who != 'admin':
+                return {'ok': False, 'error': 'forbidden'}
+            if payload.get('expected_ver') != self.cfg['ver']:
+                return {'ok': False, 'error': 'conflict'}
+            self.cfg = dict(payload['cfg'], ver=self.cfg['ver'] + 1, fare_ver=CFG['fare_ver'])
+            self.cfg_log.insert(0, {'ver': self.cfg['ver'], 'at': apv_mock.NOW, 'by_name': '管理者', 'changes': ['每公里費率已改']})
+            return {'ok': True, 'data': {'ver': self.cfg['ver']}}
+        if action == 'apvTravelQuote':
+            if self.quote_fail:
+                return {'ok': False, 'error': 'busy'}
+            if self.refresh_once:
+                self.refresh_once = False
+                return {'ok': False, 'error': 'trip_refresh'}
+            return {'ok': True, 'data': self.quote(payload['body'])}
+        if action == 'apvSubmit' and payload.get('type') == 'travel':
+            if not hasattr(self, 'apv_state'):
+                self.apv_state = apv_mock.new_state()
+            self.apv_state['calls'].append((action, copy.deepcopy(payload), who))
+            q = self.quote(payload['body'])
+            if q['errors']:
+                return {'ok': False, 'error': 'bad_request', 'data': {'message': q['errors'][0]['msg']}}
+            st = self.apv_state
+            st['seq'] += 1
+            f = {'id': 'APV-261213-%03d' % st['seq'], 'type': 'travel', 'status': 'signing', 'rev': 1, 'step': 0, 'sender': apv_mock.SENDER,
+                 'amount': q['amount'], 'body': q['calc'], 'files': [{'id': i, 'kind': 'receipt', 'bytes': 1} for i in payload.get('files', [])],
+                 'route': q['route'], 'handler_dept': 'fin', 'created_at': apv_mock.NOW, 'updated_at': apv_mock.NOW, 'stuck': False}
+            st['forms'].append(f)
+            return {'ok': True, 'data': {'id': f['id'], 'status': 'signing', 'route': f['route']}}
+        return super().apv_action(action, payload, token)
+
+    # ---- 假後端試算（只為了讓畫面有東西；規則簡化自 spec 第 5、6 節）----
+    def quote(self, body):
+        c = self.cfg
+        days = []
+        d = datetime.date.fromisoformat(body['date_from'])
+        end = datetime.date.fromisoformat(body['date_to'])
+        while d <= end:
+            days.append(d.isoformat())
+            d += datetime.timedelta(days=1)
+        errors, items, flags_by_day = [], [], {}
+        tot = {'drive': 0, 'transit': 0, 'park': 0, 'meal': 0}
+        park_used = {}
+        for i, it in enumerate(body['items']):
+            o = dict(it)
+            k = it['k']
+            if k == 'drive':
+                if it.get('geo_id'):
+                    km10 = 1680 if it['geo_id'] == 'G1' else 100
+                    src = 'landmark' if ('lm' in it['from'] or 'lm' in it['to']) else 'map'
+                elif it.get('manual_km') and it.get('geo_fail_id'):
+                    km10 = int(round(it['manual_km'] * 10))
+                    src = 'manual'
+                else:
+                    errors.append({'path': 'items[%d]' % i, 'code': 'need_geo', 'msg': '開車騎車要先查距離'})
+                    items.append(o)
+                    continue
+                legs = 2 if it.get('round') else 1
+                amt = (km10 * c['rate_c'] * legs + 500) // 1000
+                fl = ['manual_km'] if src == 'manual' else (['map_landmark'] if src == 'landmark' else [])
+                o['calc'] = {'src': src, 'km10': km10, 'legs': legs, 'rate_c': c['rate_c'], 'amount': amt, 'from_label': (it['from'].get('text') or '某廠商'), 'to_label': (it['to'].get('text') or '某廠商'), 'flags': fl}
+                tot['drive'] += amt
+            elif k == 'transit':
+                if not it.get('file'):
+                    errors.append({'path': 'items[%d].file' % i, 'code': 'need_receipt', 'msg': '大眾運輸、計程車要附收據照片'})
+                paid = it.get('paid') if isinstance(it.get('paid'), int) else 0
+                cap = None
+                src = 'none'
+                fl = []
+                if it['mode'] != 'metro':
+                    cap = FARE.get(frozenset([it.get('st_from'), it.get('st_to')]))
+                    src = 'tra' if cap else 'no_fare'
+                    if not cap:
+                        fl.append('no_fare')
+                granted = min(paid, cap) if cap else paid
+                if cap and paid > cap:
+                    fl.append('cap_cut')
+                o['calc'] = {'cap': cap, 'cap_src': src, 'granted': granted, 'flags': fl}
+                tot['transit'] += granted
+            elif k == 'park':
+                if not it.get('file'):
+                    errors.append({'path': 'items[%d].file' % i, 'code': 'need_receipt', 'msg': '停車要附收據照片'})
+                paid = it.get('paid') if isinstance(it.get('paid'), int) else 0
+                left = c['park_cap'] - park_used.get(it['date'], 0)
+                granted = min(paid, max(left, 0))
+                park_used[it['date']] = park_used.get(it['date'], 0) + granted
+                o['calc'] = {'day_cap_left': left, 'granted': granted, 'flags': ['cap_cut'] if paid > granted else []}
+                tot['park'] += granted
+            elif k == 'meal_claim':
+                o['calc'] = {'amount': c['meal_amt'], 'flags': ['no_trip_claim']}
+            items.append(o)
+        out_days = []
+        for dt in days:
+            t = self.trips.get(dt, {'state': 'none', 'rows': []})
+            meal = {'amount': 0, 'basis': 'none', 'reason': '查無出差單', 'hours_counted': 0}
+            if t['state'] == 'ok':
+                good = [r for r in t['rows'] if not any(kw in r['place'] for kw in c['nomeal_keys'])]
+                hrs = sum((r['hours'] or 0) for r in good)
+                if hrs >= c['meal_min_h']:
+                    meal = {'amount': c['meal_amt'], 'basis': 'trip', 'reason': '', 'hours_counted': hrs}
+                else:
+                    meal['reason'] = '未滿 %s 小時' % c['meal_min_h']
+            elif any(x['k'] == 'meal_claim' and x['date'] == dt for x in body['items']):
+                meal = {'amount': c['meal_amt'], 'basis': 'claim', 'reason': '查無出差單', 'hours_counted': 0}
+            tot['meal'] += meal['amount']
+            out_days.append({'date': dt, 'trip': {'state': t['state'], 'fetched_at': apv_mock.NOW, 'fresh_at': apv_mock.NOW, 'rows': t['rows']}, 'meal': meal})
+        total = sum(tot.values())
+        tot['total'] = total
+        if not body.get('desc'):
+            errors.append({'path': 'desc', 'code': 'need_desc', 'msg': '請填出差事由'})
+        calc = {'v': 1, 'date_from': body['date_from'], 'date_to': body['date_to'], 'desc': body.get('desc', ''), 'cfg': {k: c[k] for k in ('ver', 'rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys')} | {'fare_ver': c['fare_ver']},
+                'days': out_days, 'items': items, 'totals': tot, 'warns': []}
+        route = {'steps': [{'role': 'head', 'scope': 'unit', 'status': 'pending', 'candidates': [{'emp': 'DZY902', 'name': '測試店長'}]}], 'handler': 'fin'}
+        return {'calc': calc, 'amount': total, 'errors': errors, 'route': route}
+
+    # ---- 兩個 svc 路由 ----
+    def svc_route(self, route):
+        req = route.request
+        body = json.loads(req.post_data or '{}')
+        if req.url.endswith('apv-trips'):
+            self.trip_calls.append(body)
+            d = datetime.date.fromisoformat(body['from'])
+            end = datetime.date.fromisoformat(body['to'])
+            days = []
+            while d <= end:
+                t = self.trips.get(d.isoformat(), {'state': 'none', 'rows': []})
+                days.append({'date': d.isoformat(), 'state': t['state'], 'rows': t['rows']})
+                d += datetime.timedelta(days=1)
+            resp = {'ok': True, 'data': {'days': days, 'fresh_at': apv_mock.NOW}}
+        else:
+            self.geo_calls.append(body)
+            text = json.dumps(body.get('from'), ensure_ascii=False) + json.dumps(body.get('to'), ensure_ascii=False)
+            if '找不到' in text:
+                resp = {'ok': True, 'data': {'geo_id': 'GF1', 'status': 'not_found', 'from_label': '', 'to_label': ''}}
+            elif '不通' in text:
+                resp = {'ok': True, 'data': {'geo_id': 'GF2', 'status': 'unavailable'}}
+            else:
+                resp = {'ok': True, 'data': {'geo_id': 'G1', 'status': 'ok', 'km10': 1680, 'from_label': '新竹縣竹北市總部', 'to_label': '某廠商（測試）'}}
+        route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*'}, content_type='application/json', body=json.dumps(resp))
+
+    def install_travel(self, page):
+        self.install(page)
+        # 後註冊的 route 優先：兩個差旅 svc 路由由這裡接，不走通用的 _route
+        host = self.urls['platform'][:-len('/api')]
+        for h in (host, host.replace(self.host_new, self.host_old)):
+            page.route(h + '/svc/apv-trips*', self.svc_route)
+            page.route(h + '/svc/apv-geo*', self.svc_route)
+
+
+def calls(mock, action):
+    return [c for c in mock.apv_state['calls'] if c[0] == action]
+
+
+def tcalls(mock, action):
+    return [c for c in mock.tcalls if c[0] == action]
+
+
+def wait_quote(pg, timeout=8000):
+    """等試算做完：合計不再顯示「試算中…」"""
+    pg.wait_for_function("() => { const t = document.querySelector('[data-role=\"totals\"] [data-role=\"total\"]'); return !!t && !/試算中/.test(t.innerText); }", timeout=timeout)
+
+
+def total_text(pg):
+    return pg.inner_text('[data-role="totals"] [data-role="total"]').strip()
+
+
+def overflow(pg):
+    return pg.evaluate('document.documentElement.scrollWidth')
+
+
+def open_submit(pg, base, mock, user='lead'):
+    login(pg, base, user)
+    pg.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
+    open_module(pg, 'approvals')
+    pg.wait_for_selector('[data-role="view-nav"] .nav-item')
+    pg.evaluate("location.hash = '#/approvals/submit'")
+    pg.wait_for_selector('[data-type="advance"]')
+
+
+def item(pg, n):
+    return pg.locator('[data-role="tv-item"]').nth(n)
+
+
+def main():
+    httpd, base = start_server(PORT)
+    mock = TravelMock(base)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+
+            # ── ① 開關關閉：送單頁沒有差旅餐費；既有種類照舊 ──────────
+            c0 = browser.new_context(viewport={'width': 390, 'height': 900})
+            pg0 = c0.new_page()
+            mock.install_travel(pg0)
+            open_submit(pg0, base, mock)
+            pg0.wait_for_timeout(800)
+            tabs = [t.strip() for t in pg0.locator('[data-role="type-tabs"] [data-type]').all_inner_texts()]
+            check(tabs == ['個人代墊', '單位請款', '人事異動'], '★開關關閉：送單頁沒有「差旅餐費」，既有三種照舊：%s' % tabs)
+            check(len(tcalls(mock, 'apvTravelCfgGet')) >= 1, '送單頁有問後端開關（apvTravelCfgGet）')
+            pg0.click('[data-type="personnel"]')
+            pg0.click('[data-type="advance"]')
+            check(pg0.locator('#f-amount').count() == 1 and pg0.locator('[data-role="tv"]').count() == 0, '個人代墊表單照舊（金額欄還在、沒有差旅畫面）')
+            c0.close()
+
+            # ── ② 開關開啟：390 手機寬 ─────────────────────────────
+            mock.travel_on = True
+            ctx = browser.new_context(viewport={'width': 390, 'height': 900})
+            pg = ctx.new_page()
+            mock.install_travel(pg)
+            open_submit(pg, base, mock)
+            pg.wait_for_selector('[data-type="travel"]', timeout=8000)
+            tabs = [t.strip() for t in pg.locator('[data-role="type-tabs"] [data-type]').all_inner_texts()]
+            check(tabs == ['個人代墊', '單位請款', '差旅餐費', '人事異動'], '★開關開啟：送單頁出現「差旅餐費」：%s' % tabs)
+            pg.click('[data-type="travel"]')
+            pg.wait_for_selector('[data-role="tv"]')
+            check(pg.locator('[data-role="send-btn"]').is_disabled(), '★一開始（沒填）送出鍵不能按')
+            # 日期：起訖
+            pg.fill('#tv-from', D1)
+            pg.fill('#tv-to', D2)
+            pg.dispatch_event('#tv-from', 'change')
+            pg.dispatch_event('#tv-to', 'change')
+            pg.wait_for_selector('[data-role="tv-day"][data-date="%s"]' % D1)
+            pg.wait_for_function("() => document.querySelectorAll('[data-role=\"tv-day\"]').length === 2")
+            wait_quote(pg)
+            day1 = pg.locator('[data-role="tv-day"][data-date="%s"]' % D1).inner_text()
+            day2 = pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text()
+            check('已帶入出差單' in day1 and '頭份尚順店' in day1 and '新人訓練' in day1 and '8 小時' in day1, '★第一天：已帶入出差單（地點、事由、時數）：%s' % day1.replace('\n', ' '))
+            check('查無出差單' in day2 and pg.locator('#tv-claim-%s' % D2).count() == 1 and pg.locator('#tv-claim-%s' % D1).count() == 0, '★第二天：查無出差單＋「申請這天的餐費」勾選；有出差單的那天沒有勾選')
+            check('餐費補助' in day1 and '出差地點不是直營門市、當天出差滿 6 小時，系統自動加' in day1 and '100' in day1, '第一天餐費 100：原因一句話（後端回的值）')
+            check(pg.input_value('#tv-desc') == '新人訓練', '事由預設帶第一張出差單的事由')
+            check(total_text(pg) == '100 元', '只有餐費時合計是後端回的 100 元：%s' % total_text(pg))
+            check(pg.locator('[data-role="trip-fresh"], [data-role="fresh"]').count() == 1, '最下面有「出差單資料更新於 HH:MM」')
+            check(len(mock.trip_calls) >= 1 and set(mock.trip_calls[-1].keys()) == {'token', 'from', 'to'}, '改日期會打 apv-trips（只帶 token、from、to）：%s' % mock.trip_calls[-1:])
+            # 開車
+            pg.click('[data-act="add-transit"]')
+            it0 = item(pg, 0)
+            it0.locator('[data-f="date"]').select_option(D1)
+            it0.locator('[data-f="from_text"]').fill('總部')
+            it0.locator('[data-f="to_text"]').fill('某廠商')
+            check(it0.locator('[data-act="geo"]').is_enabled(), '起訖填好後「查距離」可按')
+            check('請按「查距離」' in it0.inner_text() or '請按「查距離」' in pg.inner_text('[data-role="send-problems"]'), '★地圖還沒查：提示請按「查距離」')
+            check(pg.locator('[data-role="send-btn"]').is_disabled(), '地圖沒查：送出鍵不能按')
+            it0.locator('[data-act="geo"]').click()
+            it0.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            wait_quote(pg)
+            check('168.0 公里' in it0.locator('[data-role="geo"]').inner_text(), '★地圖找到：顯示地址解析結果與 168.0 公里')
+            calc0 = it0.locator('[data-role="calc-line"]').inner_text()
+            check('地圖查得 168.0 公里 × 2 × 每公里 4.5 元＝1,512' in calc0 and '系統算，不能改' in calc0, '★開車算式：地圖查得 168.0 公里 × 2 × 每公里 4.5 元＝1,512（系統算，不能改）：%s' % calc0.replace('\n', ' '))
+            check(it0.locator('input[data-f="amount"], [data-f="granted"], [data-f="km"]').count() == 0, '★同仁沒有任何可改金額／公里的欄位（地圖查得的情況）')
+            check(total_text(pg) == '1,612 元', '合計 1,612＝1,512＋餐費 100（後端回的）：%s' % total_text(pg))
+            check(geo_ok(mock), '查距離只送起訖文字（apv-geo 請求只有 token、from、to）：%s' % mock.geo_calls[-1:])
+            # 停車：沒附收據不能送
+            pg.click('[data-act="add-park"]')
+            it1 = item(pg, 1)
+            it1.locator('[data-f="date"]').select_option(D1)
+            it1.locator('[data-f="paid"]').fill('300')
+            wait_quote(pg)
+            check(pg.locator('[data-role="send-btn"]').is_disabled() and '停車一定要附收據' in pg.inner_text('[data-role="send-problems"]'), '★停車沒附收據：送出鍵不能按、錯誤就近顯示')
+            check('收據' in it1.locator('[data-role="item-problems"]').inner_text(), '錯誤就在那一筆下面（紅字）')
+            it1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            it1.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(pg)
+            calc1 = it1.locator('[data-role="calc-line"]').inner_text()
+            check('實付 300，上限 240，核給 240' in calc1 and '超過上限只給上限' in calc1, '★停車算式：實付 300，上限 240，核給 240＋黃色標記：%s' % calc1.replace('\n', ' '))
+            check(total_text(pg) == '1,852 元', '★合計 1,852（1,512＋240＋100，跟確認頁示意一致，數字是後端回的）：%s' % total_text(pg))
+            check(pg.locator('[data-role="send-btn"]').is_enabled() and pg.locator('[data-role="route"] li').count() >= 1, '條件齊了：送出鍵可按；顯示簽核路線（後端回的）')
+            shot(pg, 'submit-390-full')
+            check(overflow(pg) <= 390, '★手機 390 寬沒有橫向捲動：%d' % overflow(pg))
+
+            # 試算中：輸入後立刻只看到「試算中…」、不顯示舊數字
+            it1.locator('[data-f="paid"]').fill('100')
+            check(total_text(pg) == '試算中…' and pg.locator('[data-role="send-btn"]').is_disabled(), '★改了輸入：合計變「試算中…」（不留舊數字）、送出鍵暫停')
+            wait_quote(pg)
+            check(total_text(pg) == '1,712 元', '改實付 100 → 停車核給 100，合計 1,712：%s' % total_text(pg))
+            it1.locator('[data-f="paid"]').fill('300')
+            wait_quote(pg)
+
+            # 試算失敗
+            mock.quote_fail = True
+            it1.locator('[data-f="note"]').fill('地下停車場')
+            pg.wait_for_selector('[data-role="quote-error"]', timeout=8000)
+            check(pg.locator('[data-role="send-btn"]').is_disabled() and total_text(pg) == '—', '★試算失敗：明確顯示失敗原因、合計不顯示數字、送出鍵不能按：%s' % pg.inner_text('[data-role="quote-error"]'))
+            shot(pg, 'submit-390-quote-error')
+            mock.quote_fail = False
+            pg.click('[data-act="retry-quote"]')
+            wait_quote(pg)
+            check(total_text(pg) == '1,852 元' and pg.locator('[data-role="send-btn"]').is_enabled(), '重新試算後恢復')
+
+            # 地圖失敗 → 選地標／手填公里
+            pg.click('[data-act="add-transit"]')
+            it2 = item(pg, 2)
+            it2.locator('[data-f="date"]').select_option(D2)
+            it2.locator('[data-f="from_text"]').fill('找不到的地方')
+            it2.locator('[data-f="to_text"]').fill('某廠商')
+            it2.locator('[data-act="geo"]').click()
+            it2.locator('[data-role="geo-state"]:has-text("地圖找不到")').wait_for(timeout=8000)
+            check('改選地標，或手填公里數' in it2.inner_text() or '可改選地標，或手填公里數' in it2.inner_text(), '★地圖查不到：紅字說明可改選地標或手填公里（簽核人會看到標記）')
+            check(it2.locator('[data-f="manual"]').count() == 1 and it2.locator('[data-f="to_lm"]').count() == 1, '出現「手填公里」欄位與「選地標」')
+            wait_quote(pg)
+            check(pg.locator('[data-role="send-btn"]').is_disabled(), '地圖失敗又沒手填：送出鍵不能按（不會靜默當 0）')
+            it2.locator('[data-f="manual"]').fill('30')
+            wait_quote(pg)
+            calc2 = it2.locator('[data-role="calc-line"]').inner_text()
+            check('手填 30.0 公里' in calc2 and '手填公里' in calc2, '★手填公里：算式與黃色「手填公里」標記：%s' % calc2.replace('\n', ' '))
+            body = tcalls(mock, 'apvTravelQuote')[-1][1]['body']
+            drv = [i for i in body['items'] if i['k'] == 'drive' and 'manual_km' in i][0]
+            check(drv['manual_km'] == 30 and drv['geo_fail_id'] == 'GF1' and 'geo_id' not in drv, '手填的明細帶 manual_km＋失敗紀錄號 geo_fail_id（不帶 geo_id）：%s' % drv)
+            shot(pg, 'submit-390-geo-fail')
+            # 改選地標重查
+            it2.locator('[data-f="from_lm"]').select_option('LM2')
+            it2.locator('[data-act="geo"]').click()
+            it2.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            check(it2.locator('[data-f="manual"]').count() == 0 and mock.geo_calls[-1]['from'] == {'lm': 'LM2'}, '★改選地標後重查：送的是 {lm}、成功後手填欄位消失')
+            wait_quote(pg)
+            check('用地標' in it2.locator('[data-role="calc-line"]').inner_text(), '用地標：灰色說明標記')
+            # 刪掉這一筆
+            it2.locator('[data-act="del"]').click()
+            wait_quote(pg)
+            check(pg.locator('[data-role="tv-item"]').count() == 2 and total_text(pg) == '1,852 元', '刪除一筆後回到 1,852')
+            # 台鐵：選站
+            pg.click('[data-act="add-transit"]')
+            it3 = item(pg, 2)
+            it3.locator('[data-f="date"]').select_option(D2)
+            it3.locator('[data-f="tmode"]').select_option('tra')
+            it3.locator('[data-f="st_from_text"]').fill('新竹')
+            it3.locator('[data-f="st_to_text"]').fill('台中')
+            it3.locator('[data-f="paid"]').fill('300')
+            it3.locator('[data-role="photo-file"]').set_input_files({'name': 't.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            it3.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(pg)
+            calc3 = it3.locator('[data-role="calc-line"]').inner_text()
+            check('實付 300，自強號上限 278，核給 278' in calc3, '★台鐵新竹→臺中：實付 300，自強號上限 278，核給 278：%s' % calc3.replace('\n', ' '))
+            check(body_has(mock, lambda b: any(i['k'] == 'transit' and i['st_from'] == '1210' and i['st_to'] == '3300' and i['file'] for i in b['items'])), '站名換成站代碼 1210／3300 送給後端（台／臺通用）')
+            # 捷運公車：不選站
+            it3.locator('[data-f="tmode"]').select_option('metro')
+            check(item(pg, 2).locator('[data-f="st_from_text"]').count() == 0, '捷運公車沒有起迄站欄位')
+            it3 = item(pg, 2)
+            it3.locator('[data-f="paid"]').fill('45')
+            it3.locator('[data-act="del"]').click()
+            wait_quote(pg)
+            # 申請餐費
+            pg.check('#tv-claim-%s' % D2)
+            wait_quote(pg)
+            check(total_text(pg) == '1,952 元', '★勾「申請這天的餐費」：合計 1,952（後端算）：%s' % total_text(pg))
+            check('申請' in pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text() and '查無出差單' in pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text(), '申請餐費那天顯示「查無出差單」標記')
+            pg.uncheck('#tv-claim-%s' % D2)
+            wait_quote(pg)
+            pg.check('#tv-claim-%s' % D2)
+            wait_quote(pg)
+            # trip_refresh：後端說出差單快照太舊 → 前端自動重打 apv-trips 再試
+            n_trips = len(mock.trip_calls)
+            mock.refresh_once = True
+            it0.locator('[data-f="round"][value="0"]').check()
+            wait_quote(pg)
+            check(len(mock.trip_calls) == n_trips + 1 and total_text(pg).endswith('元') and not pg.locator('[data-role="quote-error"]').count(), '★後端回 trip_refresh：前端自動重新帶入出差單再試一次（apv-trips +1），最後成功')
+            it0.locator('[data-f="round"][value="1"]').check()
+            wait_quote(pg)
+            # 送出
+            check(pg.locator('[data-role="send-btn"]').is_enabled() and total_text(pg) == '1,952 元', '送出前：合計 1,952')
+            shot(pg, 'submit-390-ready')
+            check(pg.evaluate("() => { const b = document.querySelector('[data-role=\"send-btn\"]'); return !b.disabled; }"), '截圖之後送出鍵仍是可按（截圖時淡色是整頁截圖的假象或樣式）')
+            pg.click('[data-act="send"]')
+            pg.wait_for_selector('.dialog-actions')
+            dtext = pg.inner_text('.dialog')
+            check('1,952' in dtext and '差旅餐費' in dtext, '確認視窗：合計與種類（金額是後端的）：%s' % dtext.replace('\n', ' '))
+            pg.locator('.dialog-actions .btn', has_text='確定送出').click()
+            pg.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            sub = calls(mock, 'apvSubmit')[-1][1]
+            b = sub['body']
+            check(sub['type'] == 'travel' and sub['client_id'] and len(sub['files']) == 1, '★apvSubmit：type=travel、files＝需要收據的筆數（只剩停車 1 張）：%s' % json.dumps({k: sub[k] for k in ('type', 'files')}))
+            txt = json.dumps(b, ensure_ascii=False)
+            check(not re.search(r'amount|km10|granted|cap|total|rate|calc', txt), '★送出的 body 沒有任何前端算的金額／公里／上限／合計：%s' % txt)
+            check(b['date_from'] == D1 and b['date_to'] == D2 and b['desc'] == '新人訓練' and [i['k'] for i in b['items']] == ['drive', 'park', 'meal_claim'], 'body 形狀照契約：日期、事由、明細、申請餐費：%s' % [i['k'] for i in b['items']])
+            ls = pg.evaluate("Object.keys(localStorage).filter(k => k.indexOf('apv_draft_travel') !== -1)")
+            check(ls == [], '送成功後草稿清掉：%s' % ls)
+
+            # ── ③ 我的單：卡片與明細 ──────────────────────────────
+            pg.evaluate("location.hash = '#/approvals/mine'")
+            pg.wait_for_selector('[data-role="apv-card"]')
+            tid = [f['id'] for f in mock.apv_state['forms'] if f['type'] == 'travel'][0]
+            card = pg.locator('[data-role="apv-card"][data-id="%s"]' % tid)
+            check('差旅餐費' in card.inner_text() and '1,952' in card.inner_text(), '我的單：卡片顯示種類與合計')
+            card.locator('[data-act="view"]').click()
+            card.locator('[data-role="travel-body"]').wait_for(timeout=8000)
+            det = card.inner_text()
+            check('地圖查得 168.0 公里 × 2 × 每公里 4.5 元＝1,512' in det and '實付 300，上限 240，核給 240' in det, '★明細逐筆列算式（開車、停車）')
+            check('有 2 項要注意' in det and '超過上限只給上限' in det and '查無出差單（同仁申請餐費）' in det, '★明細最上方黃色「有 N 項要注意」＋旗標中文：%s' % det[:120].replace('\n', ' '))
+            check('出差地點不是直營門市' in det and '查無出差單' in det and '本單費率：每公里 4.5 元、停車每日 240、餐費 100、滿 6 小時；票價表 TDX-2026-10-04' in det, '逐天餐費原因、費率快照一行')
+            check('合計' in det and '1,952' in det and '開車騎車' in det and '大眾運輸' in det, '四類小計與合計')
+            shot(pg, 'mine-390-detail')
+            check(overflow(pg) <= 390, '我的單明細 390 寬沒有橫向捲動：%d' % overflow(pg))
+
+            # ── ④ 退回後改完再送 ──────────────────────────────────
+            f = [x for x in mock.apv_state['forms'] if x['id'] == tid][0]
+            f['status'], f['step'] = 'rejected', None
+            pg.evaluate("location.hash = '#/approvals/sign'")
+            pg.evaluate("location.hash = '#/approvals/mine'")
+            pg.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
+            pg.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            pg.wait_for_selector('[data-role="tv"]', timeout=8000)
+            wait_quote(pg)
+            check(len(pg.locator('[data-role="tv-item"]').all()) == 2 and pg.input_value('#tv-from') == D1, '★改完再送：帶入原本的明細與日期')
+            check(pg.locator('[data-role="tv-day"] #tv-claim-%s:checked' % D2).count() == 1, '申請餐費的勾選帶回')
+            check(tcalls(mock, 'apvTravelQuote')[-1][1].get('id') == tid, '再送試算帶原單號 id（後端用原單日期算期限）')
+            check(pg.locator('[data-type]').count() == 0, '改完再送：沒有種類分頁（鎖定同一種）')
+            it0 = item(pg, 0)
+            check('168.0 公里' in it0.locator('[data-role="geo"]').inner_text(), '舊的地圖查詢結果（geo_id）帶回，不用重查')
+            check(pg.locator('[data-role="send-btn"]').is_enabled(), '改完再送：條件齊全可再送出')
+            pg.fill('#tv-desc', '新人訓練（補充）')
+            wait_quote(pg)
+            pg.click('[data-act="send"]')
+            pg.wait_for_selector('.dialog-actions')
+            pg.locator('.dialog-actions .btn', has_text='確定送出').click()
+            pg.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            rs = calls(mock, 'apvResubmit')
+            check(len(rs) == 1 and rs[-1][1]['id'] == tid and rs[-1][1]['body']['desc'] == '新人訓練（補充）' and len(rs[-1][1]['files']) == 1, '★apvResubmit 帶 id／rev／body／files：%s' % {k: v for k, v in rs[-1][1].items() if k != 'body'})
+            ctx.close()
+
+            # ── ⑤ 桌機 1280 ＋ 320 ────────────────────────────────
+            c3 = browser.new_context(viewport={'width': 1280, 'height': 900})
+            pd = c3.new_page()
+            mock.install_travel(pd)
+            open_submit(pd, base, mock)
+            pd.wait_for_selector('[data-type="travel"]')
+            pd.click('[data-type="travel"]')
+            pd.wait_for_selector('[data-role="tv"]')
+            pd.fill('#tv-from', D1)
+            pd.dispatch_event('#tv-from', 'change')
+            pd.wait_for_selector('[data-role="tv-day"]')
+            pd.click('[data-act="add-transit"]')
+            i0 = item(pd, 0)
+            i0.locator('[data-f="date"]').select_option(D1)
+            i0.locator('[data-f="from_text"]').fill('總部')
+            i0.locator('[data-f="to_text"]').fill('某廠商')
+            i0.locator('[data-act="geo"]').click()
+            i0.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            pd.click('[data-act="add-park"]')
+            i1 = item(pd, 1)
+            i1.locator('[data-f="date"]').select_option(D1)
+            i1.locator('[data-f="paid"]').fill('300')
+            i1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            i1.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(pd)
+            check(total_text(pd) == '1,852 元', '桌機 1280：同樣流程合計 1,852：%s' % total_text(pd))
+            check(pd.locator('[data-role="send-btn"]').is_enabled(), '桌機：條件齊了送出鍵可按')
+            shot(pd, 'submit-1280')
+            check(overflow(pd) <= 1280, '桌機沒有橫向捲動')
+            c3.close()
+
+            c4 = browser.new_context(viewport={'width': 320, 'height': 800})
+            ps = c4.new_page()
+            mock.install_travel(ps)
+            open_submit(ps, base, mock)
+            ps.wait_for_selector('[data-type="travel"]')
+            ps.click('[data-type="travel"]')
+            ps.wait_for_selector('[data-role="tv"]')
+            ps.fill('#tv-from', D1)
+            ps.fill('#tv-to', D2)
+            ps.dispatch_event('#tv-from', 'change')
+            ps.dispatch_event('#tv-to', 'change')
+            ps.wait_for_function("() => document.querySelectorAll('[data-role=\"tv-day\"]').length === 2")
+            ps.click('[data-act="add-transit"]')
+            j = item(ps, 0)
+            j.locator('[data-f="tmode"]').select_option('tra')
+            j.locator('[data-f="st_from_text"]').fill('新竹')
+            wait_quote(ps)
+            check(overflow(ps) <= 320, '★320 寬（含站名輸入、日期、明細）沒有橫向捲動：%d' % overflow(ps))
+            shot(ps, 'submit-320')
+            c4.close()
+
+            # ── ⑥ 管理者：差旅設定 ────────────────────────────────
+            c5 = browser.new_context(viewport={'width': 1280, 'height': 900})
+            pa = c5.new_page()
+            mock.install_travel(pa)
+            login(pa, base, 'admin')
+            pa.wait_for_selector('[data-role="module-card"][data-module="approvals"]', timeout=10000)
+            pa.click('[data-nav="approvals"]')
+            pa.wait_for_selector('[data-role="view-nav"] .nav-item')
+            tabs = [t.strip() for t in pa.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
+            check(tabs == ['送單', '我的單', '待我簽', '待我辦', '全部單據', '核決權限', '差旅設定'], '★管理者看得到「差旅設定」（核決權限旁）：%s' % tabs)
+            pa.locator('[data-role="view-nav"] .nav-item', has_text='差旅設定').first.click()
+            pa.wait_for_selector('#tc-rate')
+            check(pa.input_value('#tc-rate') == '4.5' and pa.input_value('#tc-park') == '240' and pa.input_value('#tc-meal') == '100' and pa.input_value('#tc-minh') == '6' and pa.input_value('#tc-dl') == '30', '設定頁帶入後端的值（費率 4.5）')
+            check('光復' in pa.input_value('#tc-keys') and '總部' in pa.input_value('#tc-keys'), '關鍵字一行一個')
+            shot(pa, 'tcfg-1280')
+            pa.fill('#tc-rate', '4.555')
+            pa.click('[data-act="save"]')
+            check('費率' in pa.inner_text('[data-role="tcfg-msg"]') and not calls_exist(mock, 'apvTravelCfgSave'), '費率 3 位小數：前端擋、沒打後端')
+            pa.fill('#tc-rate', '5')
+            pa.click('[data-act="save"]')
+            pa.wait_for_selector('[data-role="tcfg-diff"]')
+            check('每公里費率：4.5 元 → 5 元' in pa.inner_text('[data-role="tcfg-diff"]'), '儲存前列出改了什麼')
+            pa.locator('.dialog-actions .btn', has_text='確定儲存').click()
+            pa.wait_for_function("() => document.querySelector('#tc-rate') && document.querySelector('#tc-rate').value === '5'", timeout=8000)
+            sv = tcalls(mock, 'apvTravelCfgSave')[-1][1]
+            check(sv['expected_ver'] == 1 and sv['cfg']['rate_c'] == 500 and sv['cfg']['nomeal_keys'] == ['光復', '總部'] and len(sv['cfg']['landmarks']) == 2, '★apvTravelCfgSave：帶 expected_ver、費率 rate_c=500：%s' % json.dumps(sv, ensure_ascii=False))
+            check('第 2 版' in pa.inner_text('[data-role="tcfg-log"]'), '修改紀錄列出新的一版')
+            c5.close()
+
+            check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
+            browser.close()
+    finally:
+        httpd.shutdown()
+    finish()
+
+
+def calls_exist(mock, action):
+    return bool(tcalls(mock, action))
+
+
+def geo_ok(mock):
+    return bool(mock.geo_calls) and set(mock.geo_calls[0].keys()) == {'token', 'from', 'to'}
+
+
+def body_has(mock, fn):
+    return any(fn(c[1]['body']) for c in mock.tcalls if c[0] == 'apvTravelQuote')
+
+
+if __name__ == '__main__':
+    main()

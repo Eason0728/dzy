@@ -5,6 +5,8 @@
  * - 單位請款（2026-11-18）：希望付款日、類別、金額、廠商名稱（可從匯款清單的廠商選）、說明、單據照片 1～5 張。
  * - 兩種都照核決權限簽，最後一關財務部主管，簽完進財務部匯款清單。舊「費用請款」只剩退回再送。
  * - 人事異動：離職／調職／調薪；離職要本人簽名（本人送＝簽名板；主管替送＝對象線上簽或附紙本簽名照）。
+ * - 差旅餐費（2026-12-13）：出差起訖日、逐筆交通與停車、餐費由系統依出差單自動給；金額全由後端試算（apvTravelQuote），前端不算錢。畫面在 travel-form.js；
+ *   只有後端開關（apvTravelCfgGet.on）開著才出現這個分頁；已存在的差旅單被退回後仍可改完再送（不看開關）。
  * - 草稿：請購／請款存 localStorage dzy.u.<id>.apv_draft_<type>；人事單不存（含薪資，spec §14.7）。照片檔號不存進草稿（未綁定 24 小時會被清）。
  * - 送出帶 client_id；失敗重試沿用同一個 client_id（後端同 sender＋client_id 回原單），成功後才換新的。
  * - 改完再送：?resubmit=<單號> → apvGet 帶入內容 → apvResubmit {id, rev, body, files}。
@@ -17,6 +19,8 @@ import {
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
 import { uploadSignature } from '../photo.js';
+import { mountTravelForm } from './travel-form.js';
+import { stateFromDraft, stateFromBody } from '../travel-state.js';
 
 function store() { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } }
 
@@ -35,6 +39,8 @@ export function mountSubmit(el, ctx) {
   let saveTimer = null;
   let sending = false;
   let dirty = false;      // 有還沒寫進草稿的修改
+  let travelCfg = null;   // apvTravelCfgGet 的 data（站名、地標、費率快照、開關 on）；null＝還沒讀到或讀不到
+  let tform = null;       // 差旅餐費表單（travel-form.js）
 
   const today = () => ctx.fmt.date(new Date());
 
@@ -161,6 +167,7 @@ export function mountSubmit(el, ctx) {
     const root = formEl();
     if (!root) return {};
     const g = (n) => fieldVal(root, n);
+    if (type === 'travel') return tform ? tform.draft() : {};
     if (type === 'purchase') {
       const items = Array.from(root.querySelectorAll('[data-role="item-row"]')).map((r) => ({
         name: r.querySelector('[data-f="name"]').value.trim(), qty: r.querySelector('[data-f="qty"]').value,
@@ -207,11 +214,28 @@ export function mountSubmit(el, ctx) {
     if (picker) { picker.destroy(); picker = null; }
     if (pad && typeof pad.destroy === 'function') pad.destroy();
     pad = null;
+    if (tform) { tform.destroy(); tform = null; }
+  }
+  function setSendState(st) {
+    const btn = el.querySelector('[data-role="send-btn"]');
+    if (!btn) return;
+    btn.disabled = !(st && st.canSend);
+    const pv = el.querySelector('[data-act="preview"]');
+    if (pv) pv.disabled = !(st && st.canSend);
   }
   function renderForm(v, keepPhotos) {
     const keep = keepPhotos && picker ? picker.ids().map((id) => ({ id })) : (v.__files || []);
     teardownWidgets();
     const root = formEl();
+    if (type === 'travel') {
+      root.innerHTML = '';
+      setSendState({ canSend: false });
+      tform = mountTravelForm(root, ctx, {
+        cfg: travelCfg || {}, state: v.__state || stateFromDraft(v, today()), resub, today: today(),
+        onState: setSendState, onDraft: scheduleSave
+      });
+      return;
+    }
     root.innerHTML = type === 'purchase' ? purchaseHtml(v) : type === 'expense' ? expenseHtml(v) : type === 'advance' ? advanceHtml(v) : type === 'unitpay' ? unitpayHtml(v) : personnelHtml(v);
     if (type === 'unitpay') loadVendorNames();
     const slot = root.querySelector('[data-role="photo-slot"]');
@@ -223,17 +247,29 @@ export function mountSubmit(el, ctx) {
     if (cv) pad = ctx.ui.signaturePad(cv);
     updateTotals();
   }
+  /** 送單分頁：差旅餐費只有後端開關開著才列（舊單再送不走這裡） */
+  function tabsHtml() {
+    return TYPES.filter((t) => t.id !== 'travel' || (travelCfg && travelCfg.on === true))
+      .map((t) => `<button type="button" class="btn ${t.id === type ? 'btn-primary' : 'btn-secondary'}" data-type="${t.id}" aria-pressed="${t.id === type}">${esc(t.name)}</button>`).join('');
+  }
+  async function loadTravelCfg() {
+    let r;
+    try { r = await ctx.api.call('approvals', 'apvTravelCfgGet', {}); } catch (e) { return null; }
+    if (!alive || !r || !r.ok || !r.data || r.dryrun || r.data.dryRun) return null;
+    travelCfg = r.data;
+    return travelCfg;
+  }
   function draw() {
     const locked = !!resub;
     el.innerHTML = `
       <div class="card stack"><div class="card-title">${resub ? `改完再送　${esc(resub.id)}` : '送單'}</div>
-        ${locked ? '<p class="text-muted">這張單被退回了，改好內容後再送出，會從第一關重新簽。</p>' : `<div class="btn-row" data-role="type-tabs">${TYPES.map((t) => `<button type="button" class="btn ${t.id === type ? 'btn-primary' : 'btn-secondary'}" data-type="${t.id}" aria-pressed="${t.id === type}">${esc(t.name)}</button>`).join('')}</div>`}
+        ${locked ? '<p class="text-muted">這張單被退回了，改好內容後再送出，會從第一關重新簽。</p>' : `<div class="btn-row" data-role="type-tabs">${tabsHtml()}</div>`}
         <p class="field-hint" data-role="draft-note"></p>
         ${sysAcct ? '<p class="text-muted" data-role="sys-acct-note">你現在用的是系統帳號，不是同仁帳號：不能送單，也不能上傳收據。要送單請改用 DZY 開頭的同仁帳號登入。</p>' : ''}</div>
       <div class="card stack" data-role="form"></div>
       <div class="card stack"><div class="btn-row">
         <button type="button" class="btn btn-secondary" data-act="preview">預覽簽核路線</button>
-        <button type="button" class="btn btn-primary" data-act="send">${resub ? '再送出' : '送出'}</button>
+        <button type="button" class="btn btn-primary" data-act="send" data-role="send-btn">${resub ? '再送出' : '送出'}</button>
         ${!locked && DRAFT_TYPES.indexOf(type) !== -1 ? '<button type="button" class="btn btn-secondary" data-act="clear-draft">清除草稿</button>' : ''}</div>
         <p class="field-hint" data-role="send-msg"></p></div>`;
   }
@@ -255,6 +291,12 @@ export function mountSubmit(el, ctx) {
     const v = collect();
     const files = picker ? picker.ids() : [];
     const warn = (m) => ({ error: m });
+    if (type === 'travel') {
+      if (!tform) return warn('差旅餐費表單還沒準備好');
+      const t = tform.build();
+      if (t.error) return warn(t.error);
+      return { amount: t.amount, route: t.route, payload: { body: t.body, files: t.files } };   // 金額與路線都是後端試算回來的
+    }
     if (picker && picker.busy()) return warn('照片還在上傳，請稍等');
     if (type === 'purchase') {
       const items = v.items.filter((it) => it.name || it.qty !== '' || it.price !== '' || it.unit);
@@ -348,7 +390,7 @@ export function mountSubmit(el, ctx) {
   async function onPreview() {
     const b = build();
     if (b.error) { ctx.ui.toast(b.error, 'warn'); return; }
-    const r = await previewRoute(b.previewExtra);
+    const r = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);
     if (!alive) return;
     if (!r || !r.ok) { ctx.ui.toast(errText(r), 'danger'); return; }
     await ctx.ui.dialog({ title: '簽核路線', body: domOf(routeText(r.data)), actions: [{ label: '知道了', value: null, variant: 'primary' }] });
@@ -362,7 +404,7 @@ export function mountSubmit(el, ctx) {
     if (b.error) { msg.textContent = b.error; ctx.ui.toast(b.error, 'warn'); return; }
     sending = true;
     try {
-      const pv = await previewRoute(b.previewExtra);
+      const pv = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);   // 差旅單的路線跟著試算一起回來
       if (!alive) return;
       if (!pv || !pv.ok) { msg.textContent = errText(pv); ctx.ui.toast(errText(pv), 'danger'); return; }
       const amountLine = b.amount !== undefined ? `<p>金額 NT$ ${esc(money(b.amount))}</p>` : '';
@@ -453,7 +495,12 @@ export function mountSubmit(el, ctx) {
   // ── 開場 ────────────────────────────────────────────
   async function start() {
     const rid = ctx.params && ctx.params.resubmit;
-    if (!rid) { showType('advance'); return; }
+    if (!rid) {
+      showType('advance');
+      // 差旅餐費分頁要等後端告知開關；讀到開著才補上分頁（不擋第一個畫面）
+      loadTravelCfg().then((c) => { const tabs = el.querySelector('[data-role="type-tabs"]'); if (alive && c && tabs && !resub) tabs.innerHTML = tabsHtml(); });
+      return;
+    }
     el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
     const r = await ctx.api.call('approvals', 'apvGet', { id: rid });
     if (!alive) return;
@@ -468,6 +515,11 @@ export function mountSubmit(el, ctx) {
     }
     resub = { id: f.id, rev: f.rev, step: f.step };
     type = f.type;
+    if (type === 'travel') {
+      el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+      if (!(await loadTravelCfg())) { if (alive) el.innerHTML = '<div class="card" data-role="apv-error"><p class="text-muted">讀不到差旅設定（站名、地標），請稍後再試</p></div>'; return; }
+      if (!alive) return;
+    }
     draw();
     const b = f.body || {};
     let v = b;
@@ -475,6 +527,8 @@ export function mountSubmit(el, ctx) {
       v = { kind: b.kind, effective: b.effective, reason: b.reason, from: b.from || {}, to: b.to || {}, subject: f.subject && f.subject.emp,
         mode: f.subject && f.subject.emp ? 'other' : 'self', signMode: b.paper_files && b.paper_files.length ? 'paper' : 'online' };
       if (b.paper_files) v.__files = b.paper_files.map((id) => ({ id }));
+    } else if (type === 'travel') {
+      v = { __state: stateFromBody(b, travelCfg) };
     } else {
       v = { ...b, __files: (f.files || []).filter((x) => x.kind === 'receipt').map((x) => ({ id: x.id })) };
     }
