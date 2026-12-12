@@ -81,6 +81,7 @@ export function errText(res) {
     case 'busy': return '系統忙碌，請稍後再試';
     case 'bad_amount': return msg || '金額不對，請檢查數量與單價';
     case 'bad_request': return msg || '有欄位沒填對';
+    case 'trip_refresh': return '出差單資料已過期，請改一下日期或按「重新帶入」讓系統重新讀取，試算完成後再送出';   // 差旅單送出時後端發現快照過期（頂層 error＝trip_refresh）
     default: return msg || (typeof code === 'string' && code ? code : '操作失敗，請稍後再試');
   }
 }

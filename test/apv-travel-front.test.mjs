@@ -232,6 +232,9 @@ const BODY = {
   const codes = tc.travelNotes(b2).map((n) => n.code);
   ok(codes.includes('trip_stale') && codes.includes('trip_unavailable') && !codes.includes('map_landmark'), '資料超過 30 分鐘：trip_stale；讀不到：trip_unavailable；用地標不計');
   ok(tc.travelFlagCount({ body: b2 }) === codes.length && tc.travelFlagCount({}) === 0 && tc.travelFlagCount({ body: null }) === 0, '卡片黃色件數＝要注意清單長度；沒有 body＝0');
+  ok(tc.travelFlagCount({ warn_n: 3 }) === 3 && tc.travelFlagCount({ warn_n: 0, body: b2 }) === 0 && tc.travelFlagCount({ warn_n: 2, body: b2 }) === 2, '列表列只帶 warn_n（不帶 body）：卡片用後端算好的件數；warn_n＝0 不顯示');
+  const cardsSrc = fs.readFileSync(path.join(ROOT, 'modules/approvals/cards.js'), 'utf8');
+  ok(/travelFlagCount\(f\)/.test(cardsSrc) && /有 \$\{notes\} 項要注意/.test(cardsSrc), '列表卡片：有 N 項要注意的黃色提示接在 travelFlagCount（讀 warn_n）');
 }
 {
   tc.setStationNames([['1210', '新竹'], ['3300', '臺中']]);

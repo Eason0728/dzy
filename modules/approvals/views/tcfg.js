@@ -153,7 +153,8 @@ export function mountTcfg(el, ctx) {
     if (!alive) return;
     if (!r || !r.ok || !r.data || r.dryrun) { el.innerHTML = `<div class="card" data-role="apv-error"><p class="text-muted">${esc(r && r.dryrun ? '試跑模式不讀差旅設定' : errText(r))}</p></div>`; return; }
     const d = r.data;
-    orig = d.cfg || {};
+    orig = Object.assign({}, d.cfg || {});
+    if (!Array.isArray(orig.landmarks)) orig.landmarks = Array.isArray(d.landmarks) ? d.landmarks : [];   // 後端把地標放在 data.landmarks（cfg 內沒有），合起來才能在「確認要改的地方」比出新增／刪除
     ver = d.ver !== undefined ? d.ver : (orig.ver || 0);
     info = { on: d.on === true, fare_ver: d.fare_ver || orig.fare_ver || '' };
     log = Array.isArray(d.log) ? d.log : [];

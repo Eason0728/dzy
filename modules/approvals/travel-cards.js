@@ -73,8 +73,10 @@ export function travelNotes(body) {
   });
   return out;
 }
-/** 卡片黃色 tag 用的件數（沒有 body＝列表資料沒帶明細，回 0） */
+/** 卡片黃色 tag 用的件數：後端算好的 warn_n（列表列不帶 body，只帶這個數字）優先；沒有才從 body 自己數；兩者都沒有回 0 */
 export function travelFlagCount(form) {
+  if (form && typeof form.warn_n === 'number' && isFinite(form.warn_n) && form.warn_n > 0) return form.warn_n;
+  if (form && typeof form.warn_n === 'number') return 0;
   const b = form && form.body;
   return b && typeof b === 'object' ? travelNotes(b).length : 0;
 }

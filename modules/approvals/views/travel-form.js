@@ -51,7 +51,7 @@ export function mountTravelForm(root, ctx, opts) {
   let tSeq = 0;
   let qTimer = null;
   const q = { state: 'idle', ver: 0, data: null, msg: '' };         // idle｜loading｜ok｜error
-  const trips = { state: 'idle', days: {}, fresh_at: null, msg: '' }; // idle｜loading｜ok｜error
+  const trips = { state: 'idle', days: {}, fresh_at: null, msg: '', noMapping: false }; // idle｜loading｜ok｜error
   const pickers = new Map();   // uid → picker
   const geoBusy = new Set();   // 正在查距離的 uid
 
@@ -208,6 +208,7 @@ export function mountTravelForm(root, ctx, opts) {
     else if (!ds) info = '<span class="text-muted">尚未查詢</span>';
     else if (ds.state === 'ok') info = `<b>已帶入出差單</b>${tripRowsHtml(ds.rows)}`;
     else if (ds.state === 'pending') info = `<b>出差單審核中</b>（還沒核准，不會自動給餐費）${tripRowsHtml(ds.rows)}`;
+    else if (ds.state === 'unavailable' && trips.noMapping) info = `<span style="${RED}">找不到你的打卡帳號對照，出差單帶不進來</span>（請洽人資確認打卡帳號；這天要餐費可勾選申請，簽核人會看到標記）`;
     else if (ds.state === 'unavailable') info = `<span style="${RED}">讀不到出差單</span>（系統暫時讀不到；簽核人會看到標記） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
     else info = '查無出差單';
     const claimable = !!ds && ['none', 'pending', 'unavailable'].indexOf(ds.state) !== -1 || (trips.state === 'error' && !ds);
@@ -241,6 +242,7 @@ export function mountTravelForm(root, ctx, opts) {
       trips.days = {};
       r.data.days.forEach((d) => { if (d && d.date) trips.days[d.date] = d; });
       trips.fresh_at = r.data.fresh_at === undefined ? null : r.data.fresh_at;
+      trips.noMapping = r.data.no_mapping === true;   // 平台沒有這個人已確認的打卡帳號對照（後端把每天標成讀不到）
       // 事由預設帶第一張出差單的事由（同仁沒動過才帶）
       if (!S.descTouched && !String(S.desc || '').trim()) {
         const first = r.data.days.map((d) => (d && Array.isArray(d.rows) ? d.rows.find((x) => x && x.why) : null)).find(Boolean);
