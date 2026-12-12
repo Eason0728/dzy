@@ -372,7 +372,26 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   const bad = run({ body: { items: [drive('G1', true), park(300, { file: '' })] } });
   ok(bad.calc.items[1].calc === null && bad.calc.totals.park === 0 && codes(bad).includes('need_file'), '有錯的明細 calc＝null、不進合計');
   // 筆數、事由、版本、種類
-  ok(codes(run({ body: { items: [] } })).includes('bad_items'), '0 筆 → bad_items');
+  // 2026-12-13 規則調整：明細 0–30 筆；0 筆時至少要有一天的餐費核給金額 > 0，否則回錯（不可送出合計 0 元的單）
+  {
+    const m0 = run({ body: { items: [] }, trips: { [D16]: tripDay([ap('頭份', 8)]) } });
+    ok(m0.errors.length === 0 && m0.amount === 100 && m0.calc.items.length === 0 && m0.calc.totals.meal === 100 && m0.calc.totals.total === 100, '0 筆明細＋有已核准出差單（非直營 8 小時）→ 可送，合計＝餐費 100', m0.errors);
+    const n0 = run({ body: { items: [] } });
+    ok(codes(n0).includes('no_items_no_meal') && n0.errors.length === 1 && n0.amount === 0, '0 筆明細＋當天查無出差單 → 回錯 no_items_no_meal（只一個錯，不重複報 zero_total）', n0.errors);
+    const d0 = run({ body: { items: [] }, trips: { [D16]: tripDay([ap('總部', 8)]) } });
+    ok(codes(d0).includes('no_items_no_meal'), '0 筆明細＋當天出差單是直營地點（不給餐費）→ 回錯', d0.errors);
+    const u0 = run({ body: { items: [] }, trips: { [D16]: tripDay([ap('頭份', 5)]) } });
+    ok(codes(u0).includes('no_items_no_meal'), '0 筆明細＋未滿 6 小時（5 小時）→ 回錯', u0.errors);
+    const o0 = run({ body: { items: [] }, trips: { [D16]: tripDay([ap('頭份', 8)]) }, others: [{ id: 'Z', body: { days: [{ date: D16, meal: { amount: 100, basis: 'trip' } }], items: [] } }] });
+    ok(codes(o0).includes('no_items_no_meal') && o0.calc.days[0].meal.reason === '重複', '0 筆明細＋這天餐費別張單已給（meal_dup 變 0）→ 回錯', o0.errors);
+    const bt = run({ body: { items: [{ k: 'meal_claim', date: D16 }] } });
+    ok(bt.errors.length === 0 && bt.amount === 100, '只有「申請餐費」一筆（查無出差單）→ 可送 100（不是 0 筆的情況）', bt.errors);
+    const ni = run({ body: { items: 'x' } });
+    ok(codes(ni).includes('bad_items'), 'items 不是陣列 → bad_items');
+    // 合計 0：停車那天上限已被別張單用完 → 這筆核給 0、沒有餐費 → zero_total
+    const z = run({ body: { items: [park(100)] }, others: [{ id: 'Z', body: { days: [], items: [{ k: 'park', date: D16, calc: { granted: 240 } }] } }] });
+    ok(codes(z).includes('zero_total') && z.amount === 0, '有 1 筆停車但別張單已用滿當天上限 → 核給 0、合計 0 → 回錯 zero_total', z.errors);
+  }
   ok(codes(run({ body: { items: Array.from({ length: 31 }, () => park(1)) } })).includes('bad_items'), '31 筆 → bad_items');
   ok(run({ body: { items: Array.from({ length: 30 }, (_, i) => park(1, { file: 'F' + i })) } }).errors.length === 0, '30 筆 → 可以');
   ok(codes(run({ body: { desc: '', items: [park(10)] } })).includes('bad_desc') && codes(run({ body: { desc: 'x'.repeat(201), items: [park(10)] } })).includes('bad_desc'), '事由空白／201 字 → bad_desc');

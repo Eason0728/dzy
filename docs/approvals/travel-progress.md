@@ -47,6 +47,11 @@
 | 12-13 | 別張有效差旅單 body 讀不到、停車沒有核給值 → 回錯 other_form_bad（不當 0） | 當 0 會讓停車／餐費多給 | 資深 A1 |
 | 12-13 | Q2、Q3 做成常數 APV_TRAVEL_Q2_SAME_STATION／APV_TRAVEL_Q3_MIXED_DAY（A／B／C 三種都實作，預設 A）；Q4 預設關鍵字已加「鼎兆元」 | 主管回覆後改一個字母 | 資深 A1 |
 | 12-13 | 有錯的明細 calc＝null、不進合計；calc 仍回傳（試算畫面要顯示其他筆） | 試算邊改邊看 | 資深 A1 |
+| 12-13 | 規格調整（大腦決定）：明細可以 0–30 筆；0 筆時至少要有一天的餐費核給金額 > 0（自動或申請皆可），否則回錯 no_items_no_meal；合計 0 一律回錯（zero_total） | 設計 1.2 原規定 1–30 筆，「只想領當天自動餐費、沒有交通或停車」的單送不出去；主管規則是非直營地點滿 6 小時即有 100 元餐費，沒有要求一定要有交通費 | 大腦（A2 實作） |
+| 12-13 | A2：送單／再送／試算共用 apvTravelRun_（Approvals.gs 第 13 節）→ apvTravelCalc_；送件人只認 token（c.me.emp），body／payload 的 sender、amount、files 一律不看；收據檔號由明細的 file 欄取（payload.files 不看） | 前端不可信、權限不放寬 | A2 |
+| 12-13 | A2：開關 APV_TRAVEL_ON 只擋「新送」與「不帶 id 的試算」；apvResubmit、簽核、匯款、作廢、匯出、損益都不看開關；放在 client_id 回原單之後 | spec 1.5、第 10 節 | A2 |
+| 12-13 | A2：設定存檔收 rate（元）或 rate_c（元×100，前端設定頁送這個）；地標代號一律由後端編 LM001…（歷史上用過的不重用）；設定沒有改動不產生新版本；jobs 專用函式一律在 apvWithLock_ 裡寫表 | 與 C、B 包對齊 | A2 |
+| 12-13 | A2：列表列多 warn_n（差旅單：calc.warns 筆數＋各明細旗標數，map_landmark 不算）；匯款列、匯出列多 travel:{drive,transit,park,meal} | 與 C 包對齊 | A2 |
 
 ## 需主管決定（spec 第 12 節）
 Q1 損益科目（推薦整張 A105）／Q2 計程車客運同站（推薦實付照給＋標記）／Q3 一天兩段直營非直營（推薦只算非直營時數）／Q4 關鍵字預設是否加「鼎兆元」（推薦加）／Q5 查無出差單餐費由簽核人整張判斷（推薦照此）。

@@ -34,7 +34,7 @@
 { v:1,
   date_from:'YYYY-MM-DD', date_to:'YYYY-MM-DD',      // 出差起訖日（含），最多 31 天
   desc:'出差事由摘要 1–200 字',
-  items:[                                             // 1–30 筆
+  items:[                                             // 0–30 筆（12/13 調整：0 筆時至少要有一天餐費核給 > 0，見 travel-progress 決定紀錄）
     {k:'drive', date, from:{text}|{lm}, to:{text}|{lm}, round:true|false, geo_id:'G…'}             // 地圖查得
     {k:'drive', date, from, to, round, manual_km:12.3, geo_fail_id:'G…'}                          // 地圖查不到 → 手填
     {k:'transit', date, mode:'hsr'|'tra'|'bus'|'taxi'|'metro', st_from:'1210', st_to:'3300', paid:300, file:'F…', note}

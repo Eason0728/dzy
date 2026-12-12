@@ -338,8 +338,9 @@ function apvTravelCalc_(input) {
   // ── 明細 ──
   var itemsIn = body.items;
   var items = [];
-  if (!Array.isArray(itemsIn) || itemsIn.length < 1 || itemsIn.length > APV_TRAVEL_ITEMS_MAX) {
-    apvTravelErr_(errors, 'items', 'bad_items', '明細要 1–' + APV_TRAVEL_ITEMS_MAX + ' 筆');
+  // 2026-12-13 大腦決定（travel-progress.md 決定紀錄）：明細 0–30 筆；0 筆時至少要有一天的餐費核給金額 > 0（見下方合計檢查）
+  if (!Array.isArray(itemsIn) || itemsIn.length > APV_TRAVEL_ITEMS_MAX) {
+    apvTravelErr_(errors, 'items', 'bad_items', '明細最多 ' + APV_TRAVEL_ITEMS_MAX + ' 筆');
     itemsIn = Array.isArray(itemsIn) ? itemsIn.slice(0, APV_TRAVEL_ITEMS_MAX) : [];
   }
   var geos = inp.geos && typeof inp.geos === 'object' ? inp.geos : {};
@@ -541,7 +542,8 @@ function apvTravelCalc_(input) {
 
   totals.total = totals.drive + totals.transit + totals.park + totals.meal;
   if (!errors.length) {
-    if (totals.total < 1) apvTravelErr_(errors, 'totals', 'zero_total', '這張單沒有可核給的金額');
+    if (items.length === 0 && totals.meal < 1) apvTravelErr_(errors, 'items', 'no_items_no_meal', '沒有交通或停車明細時，至少要有一天的餐費可以核給');
+    else if (totals.total < 1) apvTravelErr_(errors, 'totals', 'zero_total', '這張單沒有可核給的金額');
     else if (totals.total > APV_TRAVEL_TOTAL_MAX) apvTravelErr_(errors, 'totals', 'too_much', '合計超過上限');
   }
   out.calc = { v: 1, date_from: df, date_to: dt, desc: desc, cfg: snap, days: dayOut, items: items, totals: totals, warns: warns };
