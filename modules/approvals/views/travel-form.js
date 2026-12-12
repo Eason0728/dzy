@@ -18,7 +18,7 @@ import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
 import { dateText, flagTags, driveFormula, transitFormula, parkFormula, mealText } from '../travel-cards.js';
 import {
   newState, newItem, newEndpoint, daysBetween, rangeProblem, resolveStation, endpointBody, endpointFilled, geoKey, geoCurrent, manualKm,
-  buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf
+  buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf, tripBadText, tripBadDates
 } from '../travel-state.js';
 
 const TRIP_STATUS = { approved: '已核准', pending: '審核中', ok: '已核准' };
@@ -191,7 +191,7 @@ export function mountTravelForm(root, ctx, opts) {
     return null;
   }
   function tripRowsHtml(rows) {
-    return (rows || []).map((r) => `<div data-role="trip-row">${esc(TRIP_STATUS[r.status] || r.status || '')}　地點 ${esc(r.place || '（未填）')}　事由 ${esc(r.why || '')}　${r.hours !== undefined && r.hours !== null && r.hours !== '' ? `${esc(r.hours)} 小時` : '時數未填'}</div>`).join('');
+    return (rows || []).map((r) => `<div data-role="trip-row">${esc(TRIP_STATUS[r.status] || r.status || '')}　地點 ${esc(r.place || '（未填）')}　事由 ${esc(r.why || '')}　${r.hours_raw_bad === true ? `<span data-role="trip-hours-bad" style="${RED}">${esc(tripBadText(''))}</span>` : r.hours !== undefined && r.hours !== null && r.hours !== '' ? `${esc(r.hours)} 小時` : '時數未填'}</div>`).join('');
   }
   function mealHtml(date, ds) {
     const qd = qDay(date);
@@ -359,6 +359,10 @@ export function mountTravelForm(root, ctx, opts) {
   function stateOk() { return q.state === 'ok' && q.ver === ver && !!q.data; }
   function problems() {
     const out = localProblems(S, today).map((p) => p.msg);
+    if (trips.state === 'ok') {
+      const inRange = daysBetween(S.date_from, S.date_to);
+      tripBadDates(trips.days).filter((d) => inRange.indexOf(d) !== -1).forEach((d) => out.push(tripBadText(d)));   // 後端試算也會回 trip_bad；這裡先擋、同一句不重複
+    }
     if (pickerBusy()) out.push('照片還在上傳，請稍等');
     if (geoBusy.size) out.push('地圖還在查詢，請稍等');
     if (q.state === 'loading' || (q.state === 'ok' && q.ver !== ver)) out.push('試算中，請稍等');
@@ -367,7 +371,7 @@ export function mountTravelForm(root, ctx, opts) {
     else if (stateOk()) {
       const g = groupErrors(q.data.errors, S.items.length);
       Object.keys(g.byItem).forEach((i) => g.byItem[i].forEach((m) => out.push(`第 ${Number(i) + 1} 筆：${m}`)));
-      g.general.forEach((m) => out.push(m));
+      g.general.forEach((m) => { if (out.indexOf(m) === -1) out.push(m); });
       if (!(typeof q.data.amount === 'number' && q.data.amount > 0)) out.push('這張單沒有可核給的金額');
     }
     return out;

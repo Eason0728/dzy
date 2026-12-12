@@ -30,6 +30,7 @@ TINY_JPEG = base64.b64decode(apv_mock.TINY_JPEG_B64)
 TODAY = datetime.date.today()
 D1 = (TODAY - datetime.timedelta(days=3)).isoformat()   # 有已核准出差單的那天
 D2 = (TODAY - datetime.timedelta(days=2)).isoformat()   # 查無出差單的那天
+D3 = (TODAY - datetime.timedelta(days=4)).isoformat()   # 出差單時數資料有問題的那天（第 2 輪）
 
 STATIONS = [['1000', '臺北'], ['1210', '新竹'], ['3300', '臺中']]
 FARE = {frozenset(['1210', '3300']): 278, frozenset(['1000', '1210']): 253, frozenset(['1000', '3300']): 500}
@@ -58,8 +59,11 @@ class TravelMock(MockBackend):
         self.tcalls = []
         self.trip_calls = []
         self.geo_calls = []
+        self.supersede = False           # 第 2 輪：手填公里的前提已失效（這段起訖後來查得到了）→ 假後端回 manual_not_allowed
+        self.geo_all_ok = False          # 第 2 輪：地圖不論起訖都查得到（模擬「之後同一起訖查成功」）
         self.trips = {D1: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': 8, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]},
-                      D2: {'state': 'none', 'rows': []}}
+                      D2: {'state': 'none', 'rows': []},
+                      D3: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': -1, 'hours_raw_bad': True, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]}}
 
     # ---- 差旅 platform action ----
     def apv_action(self, action, payload, token=''):
@@ -112,6 +116,7 @@ class TravelMock(MockBackend):
             days.append(d.isoformat())
             d += datetime.timedelta(days=1)
         errors, items, flags_by_day = [], [], {}
+        dup_seen, warns = {}, []
         tot = {'drive': 0, 'transit': 0, 'park': 0, 'meal': 0}
         park_used = {}
         for i, it in enumerate(body['items']):
@@ -122,6 +127,10 @@ class TravelMock(MockBackend):
                     km10 = 1680 if it['geo_id'] == 'G1' else 100
                     src = 'landmark' if ('lm' in it['from'] or 'lm' in it['to']) else 'map'
                 elif it.get('manual_km') and it.get('geo_fail_id'):
+                    if self.supersede:
+                        errors.append({'path': 'items.%d.geo_fail_id' % i, 'code': 'manual_not_allowed', 'msg': '這段起訖現在地圖查得到了，不能手填公里，請按「重新查」'})
+                        items.append(o)
+                        continue
                     km10 = int(round(it['manual_km'] * 10))
                     src = 'manual'
                 else:
@@ -131,6 +140,17 @@ class TravelMock(MockBackend):
                 legs = 2 if it.get('round') else 1
                 amt = (km10 * c['rate_c'] * legs + 500) // 1000
                 fl = ['manual_km'] if src == 'manual' else (['map_landmark'] if src == 'landmark' else [])
+                # 第 2 輪：同一天同一段路（起訖文字相同）第二筆起要備註（規則簡化自 spec 5.x；真正的方向／來回判斷在後端單元測試）
+                dkey = (it['date'], json.dumps(it['from'], ensure_ascii=False), json.dumps(it['to'], ensure_ascii=False))
+                if dkey in dup_seen:
+                    if not str(it.get('note') or '').strip():
+                        errors.append({'path': 'items.%d.note' % i, 'code': 'dup_need_note', 'msg': '同一天同一段路已經報過了（第 %d 筆），請在備註寫為什麼有第二趟' % (dup_seen[dkey] + 1)})
+                        items.append(o)
+                        continue
+                    fl = fl + ['dup_item']
+                    warns.append({'code': 'dup_item', 'date': it['date'], 'k': 'drive', 'item': i, 'same_item': dup_seen[dkey], 'other_form': '', 'note': it['note']})
+                else:
+                    dup_seen[dkey] = i
                 o['calc'] = {'src': src, 'km10': km10, 'legs': legs, 'rate_c': c['rate_c'], 'amount': amt, 'from_label': (it['from'].get('text') or '某廠商'), 'to_label': (it['to'].get('text') or '某廠商'), 'flags': fl}
                 tot['drive'] += amt
             elif k == 'transit':
@@ -166,6 +186,11 @@ class TravelMock(MockBackend):
         for dt in days:
             t = self.trips.get(dt, {'state': 'none', 'rows': []})
             meal = {'amount': 0, 'basis': 'none', 'reason': '查無出差單', 'hours_counted': 0}
+            if any(r.get('hours_raw_bad') for r in t['rows']):
+                # 真實後端：mini 原樣傳來的壞時數 → trip_bad；平台存回的列不帶 hours_raw_bad
+                errors.append({'path': 'days.' + dt, 'code': 'trip_bad', 'msg': dt + ' 的出差單時數格式不對，請聯絡管理者'})
+                out_days.append({'date': dt, 'trip': None, 'meal': {'amount': 0, 'basis': 'none', 'reason': '出差單時數格式不對', 'hours_counted': None}})
+                continue
             if t['state'] == 'ok':
                 good = [r for r in t['rows'] if not any(kw in r['place'] for kw in c['nomeal_keys'])]
                 hrs = sum((r['hours'] or 0) for r in good)
@@ -182,7 +207,7 @@ class TravelMock(MockBackend):
         if not body.get('desc'):
             errors.append({'path': 'desc', 'code': 'need_desc', 'msg': '請填出差事由'})
         calc = {'v': 1, 'date_from': body['date_from'], 'date_to': body['date_to'], 'desc': body.get('desc', ''), 'cfg': {k: c[k] for k in ('ver', 'rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys')} | {'fare_ver': c['fare_ver']},
-                'days': out_days, 'items': items, 'totals': tot, 'warns': []}
+                'days': out_days, 'items': items, 'totals': tot, 'warns': warns}
         route = {'steps': [{'role': 'head', 'scope': 'unit', 'status': 'pending', 'candidates': [{'emp': 'DZY902', 'name': '測試店長'}]}], 'handler': 'fin'}
         return {'calc': calc, 'amount': total, 'errors': errors, 'route': route}
 
@@ -203,7 +228,7 @@ class TravelMock(MockBackend):
         else:
             self.geo_calls.append(body)
             text = json.dumps(body.get('from'), ensure_ascii=False) + json.dumps(body.get('to'), ensure_ascii=False)
-            if '找不到' in text:
+            if '找不到' in text and not self.geo_all_ok:
                 resp = {'ok': True, 'data': {'geo_id': 'GF1', 'status': 'not_found', 'from_label': '', 'to_label': ''}}
             elif '不通' in text:
                 resp = {'ok': True, 'data': {'geo_id': 'GF2', 'status': 'unavailable'}}
@@ -540,6 +565,90 @@ def main():
             check(overflow(ps) <= 320, '★320 寬（含站名輸入、日期、明細）沒有橫向捲動：%d' % overflow(ps))
             shot(ps, 'submit-320')
             c4.close()
+
+            # ── ⑤b 第 2 輪（2026-12-14）：重複那筆要填備註、手填被拒的「重新查距離」、出差單時數資料有問題 ────
+            c6 = browser.new_context(viewport={'width': 390, 'height': 900})
+            pr = c6.new_page()
+            mock.install_travel(pr)
+            open_submit(pr, base, mock)
+            pr.wait_for_selector('[data-type="travel"]')
+            pr.click('[data-type="travel"]')
+            pr.wait_for_selector('[data-role="tv"]')
+            pr.fill('#tv-from', D1)
+            pr.fill('#tv-to', D1)
+            pr.dispatch_event('#tv-from', 'change')
+            pr.dispatch_event('#tv-to', 'change')
+            pr.wait_for_selector('[data-role="tv-day"][data-date="%s"]' % D1)
+            for n in range(2):
+                pr.click('[data-act="add-transit"]')
+                x = item(pr, n)
+                x.locator('[data-f="date"]').select_option(D1)
+                x.locator('[data-f="from_text"]').fill('總部')
+                x.locator('[data-f="to_text"]').fill('某廠商')
+                x.locator('[data-act="geo"]').click()
+                x.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            wait_quote(pr)
+            second = item(pr, 1)
+            check(item(pr, 0).locator('[data-role="item-problems"]').count() == 0, '★重複：第 1 筆沒有錯誤（要備註的是後面那筆）')
+            probs = second.locator('[data-role="item-problems"]').inner_text()
+            check('備註' in probs and '同一天同一段路' in probs, '★重複：第 2 筆（同一天同一段路）紅字提示要在備註寫原因：%s' % probs.replace('\n', ' '))
+            check(pr.locator('[data-role="send-btn"]').is_disabled() and '第 2 筆' in pr.inner_text('[data-role="send-problems"]') and '備註' in pr.inner_text('[data-role="send-problems"]'), '★重複沒備註：送出鍵不能按、「還不能送出」清單點名第 2 筆')
+            check('備註（選填；同一天同一段路第二筆必填原因）' in second.inner_text(), '備註欄標籤寫明「同一天同一段路第二筆必填原因」')
+            check(total_text(pr) == '1,612 元', '重複那筆不進合計（只有第 1 筆 1,512＋餐費 100）：%s' % total_text(pr))
+            shot(pr, 'r2-dup-need-note-390')
+            second.locator('[data-f="note"]').fill('下午又跑一趟送樣品')
+            wait_quote(pr)
+            check(second.locator('[data-role="item-problems"]').count() == 0 and pr.locator('[data-role="send-btn"]').is_enabled(), '★填了備註：錯誤消失、送出鍵可按')
+            check('同一天同一段路重複（看備註）' in second.inner_text() and total_text(pr) == '3,124 元', '★填了備註：第 2 筆照算（合計 3,124＝1,512×2＋100）並標「同一天同一段路重複（看備註）」：%s' % total_text(pr))
+            check(len([w for w in pr.locator('[data-role="warns"] [data-flag="dup_item"]').all()]) == 1, '整張只出現 1 個 dup_item 標記（不重複算）')
+            shot(pr, 'r2-dup-with-note-390')
+            # 很少見①：手填公里後，這段起訖之後被別人查成功 → 後端回 manual_not_allowed → 就近「重新查距離」
+            pr.click('[data-act="add-transit"]')
+            third = item(pr, 2)
+            third.locator('[data-f="date"]').select_option(D1)
+            third.locator('[data-f="from_text"]').fill('找不到的地方')
+            third.locator('[data-f="to_text"]').fill('某廠商')
+            third.locator('[data-act="geo"]').click()
+            third.locator('[data-role="geo-state"]:has-text("地圖找不到")').wait_for(timeout=8000)
+            third.locator('[data-f="manual"]').fill('30')
+            wait_quote(pr)
+            check(third.locator('[data-role="requery"]').count() == 0 and '手填 30.0 公里' in third.locator('[data-role="calc-line"]').inner_text(), '手填成功（前提還成立）：沒有「重新查距離」鈕')
+            mock.supersede = True
+            third.locator('[data-f="manual"]').fill('31')
+            wait_quote(pr)
+            rq = third.locator('[data-role="requery"] [data-act="geo"]')
+            check(rq.count() == 1 and rq.inner_text().strip() == '重新查距離' and '不能手填公里' in third.locator('[data-role="item-problems"]').inner_text(), '★手填被後端拒絕（manual_not_allowed）：該筆紅字說明＋出現「重新查距離」鈕')
+            check(pr.locator('[data-role="send-btn"]').is_disabled(), '手填被拒：送出鍵不能按')
+            shot(pr, 'r2-manual-requery-390')
+            n_geo = len(mock.geo_calls)
+            mock.supersede = False
+            mock.geo_all_ok = True
+            rq.click()
+            third.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            wait_quote(pr)
+            check(len(mock.geo_calls) == n_geo + 1 and third.locator('[data-role="requery"]').count() == 0 and third.locator('[data-f="manual"]').count() == 0 and '168.0 公里' in third.locator('[data-role="geo"]').inner_text(), '★按「重新查距離」：重打 apv-geo（+1）、查到後手填欄位與按鈕消失、改用地圖距離')
+            mock.geo_all_ok = False
+            third.locator('[data-act="del"]').click()
+            wait_quote(pr)
+            # 出差單時數資料有問題（mini 帶 hours_raw_bad）
+            pr.fill('#tv-from', D3)
+            pr.fill('#tv-to', D3)
+            pr.dispatch_event('#tv-from', 'change')
+            pr.dispatch_event('#tv-to', 'change')
+            pr.wait_for_function("() => /時數資料有問題/.test(document.querySelector('[data-role=\"tv-day\"]').innerText)", timeout=8000)
+            dayb = pr.locator('[data-role="tv-day"][data-date="%s"]' % D3)
+            check(dayb.locator('[data-role="trip-hours-bad"]').count() == 1 and '這張出差單的時數資料有問題，請洽人資或資訊' in dayb.inner_text(), '★hours_raw_bad：出差單那一列顯示「這張出差單的時數資料有問題，請洽人資或資訊」（不顯示 -1 小時）：%s' % dayb.inner_text().replace('\n', ' '))
+            check('-1 小時' not in dayb.inner_text(), '壞時數不原樣顯示')
+            pr.locator('[data-role="tv-item"]').nth(0).locator('[data-f="date"]').select_option(D3)
+            pr.locator('[data-role="tv-item"]').nth(1).locator('[data-f="date"]').select_option(D3)
+            wait_quote(pr)
+            sp = pr.inner_text('[data-role="send-problems"]')
+            check(pr.locator('[data-role="send-btn"]').is_disabled() and '這張出差單的時數資料有問題，請洽人資或資訊' in sp and sp.count('時數資料有問題') == 1, '★試算回 trip_bad＋本機已知：送出鍵不能按、「還不能送出」只出現一句清楚的中文（不重複）：%s' % sp.replace('\n', ' '))
+            ge = pr.locator('[data-role="general-errors"]').inner_text()
+            check('時數資料有問題' in ge and '請聯絡管理者' not in ge, '合計下方錯誤清單也是同一句中文（不是後端原文）：%s' % ge)
+            shot(pr, 'r2-trip-hours-bad-390')
+            check(overflow(pr) <= 390, '第 2 輪畫面 390 寬沒有橫向捲動：%d' % overflow(pr))
+            c6.close()
 
             # ── ⑥ 管理者：差旅設定 ────────────────────────────────
             c5 = browser.new_context(viewport={'width': 1280, 'height': 900})

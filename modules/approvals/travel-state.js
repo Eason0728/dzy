@@ -166,11 +166,28 @@ export function localProblems(S, today) {
 
 // ── 後端回的錯誤 → 就近顯示 ─────────────────────────────
 /** errors:[{path,code,msg}] → {byItem: {<index>: [msg]}, general: [msg]}；path 形如 items[2].file、items.2.date */
+/** 出差單時數資料有問題（mini 帶 hours_raw_bad、或後端試算回 trip_bad 的時數那種）給人看的中文；date 可省略 */
+export function tripBadText(date) {
+  return `${date ? `${date}：` : ''}這張出差單的時數資料有問題，請洽人資或資訊`;
+}
+/** 帶入的出差單裡有 hours_raw_bad 列的日期（升冪）；days＝{日期: {rows}} */
+export function tripBadDates(days) {
+  return Object.keys(days || {}).sort().filter((d) => days[d] && Array.isArray(days[d].rows) && days[d].rows.some((r) => r && r.hours_raw_bad === true));
+}
+/** 後端 trip_bad 錯誤（路徑 days.YYYY-MM-DD；訊息提到時數）→ 清楚的中文；其他 trip_bad 維持後端訊息 */
+function errorText(e) {
+  if (e && e.code === 'trip_bad' && /時數/.test(String(e.msg || ''))) {
+    const m = /^days\.(\d{4}-\d{2}-\d{2})$/.exec(String(e.path || ''));
+    return tripBadText(m ? m[1] : '');
+  }
+  return (e && (e.msg || e.code)) || '有欄位沒填對';
+}
+
 export function groupErrors(errors, itemCount) {
   const byItem = {};
   const general = [];
   (Array.isArray(errors) ? errors : []).forEach((e) => {
-    const text = (e && (e.msg || e.code)) || '有欄位沒填對';
+    const text = errorText(e);
     const m = /^items(?:\[(\d+)\]|\.(\d+))/.exec(String((e && e.path) || ''));
     const idx = m ? Number(m[1] !== undefined ? m[1] : m[2]) : -1;
     if (idx >= 0 && idx < itemCount) (byItem[idx] = byItem[idx] || []).push(text);

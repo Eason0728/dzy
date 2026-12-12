@@ -34,8 +34,8 @@ var APV_TRAVEL_Q3_MIXED_DAY = 'A';     // 同天直營＋非直營：A 只算非
 
 var APV_TRAVEL_MODES = ['hsr', 'tra', 'bus', 'taxi', 'metro'];
 var APV_TRAVEL_MODE_NOCAP = ['metro'];          // 捷運、公車：不套上限
-// 捷運公車沒有起訖站，無法分辨是不是同一段路：true＝同一天第二筆起一律當重複、要填備註（2026-12-14 B1 保守做法，待大腦確認）；false＝捷運公車不查重
-var APV_TRAVEL_METRO_DUP = true;
+// 捷運公車沒有起訖站，無法分辨是不是同一段路：false＝捷運公車不查重（2026-12-14 大腦決定：每一筆都必須附各自的收據，同一張照片用兩筆本來就回 file_dup，所以不另外要求備註）；true＝同一天第二筆起一律當重複、要填備註
+var APV_TRAVEL_METRO_DUP = false;
 var APV_TRAVEL_ITEMS_MAX = 30;
 var APV_TRAVEL_DAYS_MAX = 31;
 var APV_TRAVEL_PAID_MAX = 100000;

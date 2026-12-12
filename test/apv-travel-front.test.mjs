@@ -374,5 +374,20 @@ const BODY = {
   ok(fr.desc === '出差【未入損益：測試】' && fa.desc === '文具' && remit.PNL_BAD.no_store === true, 'B3 匯款清單匯出：差旅單說明後面加註（紅字樣式），其他單不變');
 }
 
+// ── 2026-12-14 第 2 輪：出差單時數資料有問題（mini 帶 hours_raw_bad、後端回 trip_bad）────
+{
+  const T = st.tripBadText('2026-12-16');
+  ok(T === '2026-12-16：這張出差單的時數資料有問題，請洽人資或資訊' && st.tripBadText('') === '這張出差單的時數資料有問題，請洽人資或資訊', 'R2 tripBadText 文字');
+  eq(st.tripBadDates({ '2026-12-17': { rows: [{ hours: 5 }] }, '2026-12-16': { rows: [{ hours: -1, hours_raw_bad: true }] }, '2026-12-18': { rows: [{ hours: 'abc', hours_raw_bad: true }] }, '2026-12-19': { rows: [{ hours_raw_bad: false }] }, '2026-12-20': {} }), ['2026-12-16', '2026-12-18'], 'R2 tripBadDates：只列有 hours_raw_bad 的日子（升冪）');
+  eq(st.tripBadDates(undefined), [], 'R2 tripBadDates 沒資料不當掉');
+  const g = st.groupErrors([
+    { path: 'days.2026-12-16', code: 'trip_bad', msg: '2026-12-16 的出差單時數格式不對，請聯絡管理者' },
+    { path: 'days.2026-12-17', code: 'trip_bad', msg: '2026-12-17 的出差單資料格式不對，請重新讀取' }
+  ], 1);
+  eq(g.general, [T, '2026-12-17 的出差單資料格式不對，請重新讀取'], 'R2 後端 trip_bad（時數）→ 清楚的中文；其他 trip_bad 維持後端訊息');
+  const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+  ok(/hours_raw_bad === true/.test(form) && /data-role="trip-hours-bad"/.test(form) && /tripBadDates\(trips\.days\)/.test(form), 'R2 送單頁：帶入區塊對 hours_raw_bad 的列顯示提示、並擋送出');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -809,7 +809,10 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(t2.ok === false && (t2.errors || []).some((e) => e.code === 'dup_need_note'), 'N5 別張已有同向同區間台鐵 → 要備註', t2);
   ok(sendT(app, 'DZY901', baseBody({ items: [tra('1210', '3300', { mode: 'hsr' })] })).ok === true, 'N5 同區間但種類不同（高鐵）→ 不算重複');
   const mt = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 30, { note: '' }), metroIt(upload(app, 'DZY901'), 30, { note: '' })] }));
-  ok(mt.ok === false && (mt.errors || []).some((e) => e.code === 'dup_need_note' && e.path === 'items.1.note' && /捷運公車/.test(e.msg)), 'N5 捷運公車沒有起訖站：同天第二筆沒備註 → dup_need_note（保守，見 APV_TRAVEL_METRO_DUP）', mt);
+  ok(mt.ok === true && bodyOf(app, mt.data.id).warns.length === 0 && formOf(app, mt.data.id).amount === 60, 'N5 捷運公車同一天兩筆（各自的收據）→ 不查重、不需備註可送（大腦 12-14：APV_TRAVEL_METRO_DUP＝false）', mt);
+  const sameF = upload(app, 'DZY901');
+  const mt2 = sendT(app, 'DZY901', baseBody({ items: [metroIt(sameF, 30, { note: '' }), metroIt(sameF, 30, { note: '' })] }));
+  ok(mt2.ok === false && (mt2.errors || []).some((e) => e.code === 'file_dup') && !(mt2.errors || []).some((e) => e.code === 'dup_need_note'), 'N5 捷運公車同一張收據用兩筆 → 仍回 file_dup', mt2);
   ok(sendT(app, 'DZY901', baseBody({ items: [{ k: 'park', date: TODAY, paid: 50, file: upload(app, 'DZY901') }, { k: 'park', date: TODAY, paid: 50, file: upload(app, 'DZY901') }] })).ok === true, 'N5 停車不適用（已有每日上限）');
 }
 {

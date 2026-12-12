@@ -447,10 +447,11 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(dupOf([ab(false), baD(false), ab(true)]), 'B1 單內：兩筆反向單程＋一筆來回 → 來回那筆重複');
   ok(!codes(run({ body: { date_to: D17, items: [ab(true), ab(true, { date: D17 })] }, geos: G, trips: { [D16]: NONE(), [D17]: NONE() } })).includes('dup_need_note'), 'B1 單內：同一段路但不同天 → 不算');
   ok(dupOf([tra('hsr', '1000', '1210', 300), tra('hsr', '1000', '1210', 300)]) && !dupOf([tra('hsr', '1000', '1210', 300), tra('tra', '1000', '1210', 300)]), 'B1 大眾運輸：同種類同向同站 → 重複；種類不同 → 不算');
-  ok(dupOf([tra('metro', '', '', 30), tra('metro', '', '', 30)]), 'B1 捷運公車沒有起訖站：同一天第二筆 → 重複（保守，APV_TRAVEL_METRO_DUP）');
-  sb.APV_TRAVEL_METRO_DUP = false;
-  ok(!dupOf([tra('metro', '', '', 30), tra('metro', '', '', 30)]), 'B1 APV_TRAVEL_METRO_DUP 改 false → 捷運公車不查重');
+  ok(!dupOf([tra('metro', '', '', 30, { file: 'M1' }), tra('metro', '', '', 30, { file: 'M2' })]), 'B1 捷運公車：同一天兩筆（各自的收據）不查重、不需備註（大腦 12-14 決定）');
+  ok(codes(run({ body: { items: [tra('metro', '', '', 30, { file: 'M1' }), tra('metro', '', '', 30, { file: 'M1' })] }, geos: G })).includes('file_dup'), 'B1 捷運公車：同一張收據用兩筆 → 仍回 file_dup');
   sb.APV_TRAVEL_METRO_DUP = true;
+  ok(dupOf([tra('metro', '', '', 30, { file: 'M1' }), tra('metro', '', '', 30, { file: 'M2' })]), 'B1 APV_TRAVEL_METRO_DUP 改 true → 捷運公車同天第二筆要備註（開關仍可用）');
+  sb.APV_TRAVEL_METRO_DUP = false;
   ok(!dupOf([park(100), park(100)]), 'B1 停車不適用');
   const r2 = run({ body: { items: [ab(true), ab(true)] }, geos: G });
   ok(r2.errors.length === 1 && r2.errors[0].path === 'items.1.note' && /第 1 筆/.test(r2.errors[0].msg) && r2.calc.items[1].calc === null && r2.calc.totals.drive === 1512 && r2.amount === 1512, 'B1 單內沒備註：只回第 2 筆一個錯、第 2 筆不進合計（1,512 不是 3,024）', r2.errors);
