@@ -12,7 +12,7 @@
  *   apvTravelCfgSnap_(stored)    → {ok, cfg} 或 {ok:false, errors}：設定表最新一列（或 null＝用預設）→ 1.3 的 cfg 快照
  *   apvTravelCfgNorm_(raw)       → {ok, cfg} 或 {ok:false, errors}：管理者存設定時的驗證（spec 第 9 節範圍）
  *   apvTravelPlaceKey_(p)        → 起訖點的比對鍵（apv_geo.from_key／to_key 必須用這支產生）
- *   apvTravelItemSig_(item)      → 同項目查重鍵（dup_item）
+ *   apvTravelItemLegs_(item)     → 同一段路查重用的有方向路段清單（dup_item；2026-12-14 B1）
  *   APV_TRAVEL_FLAG_LABEL        → 旗標代碼 → 中文
  */
 
@@ -34,6 +34,8 @@ var APV_TRAVEL_Q3_MIXED_DAY = 'A';     // 同天直營＋非直營：A 只算非
 
 var APV_TRAVEL_MODES = ['hsr', 'tra', 'bus', 'taxi', 'metro'];
 var APV_TRAVEL_MODE_NOCAP = ['metro'];          // 捷運、公車：不套上限
+// 捷運公車沒有起訖站，無法分辨是不是同一段路：true＝同一天第二筆起一律當重複、要填備註（2026-12-14 B1 保守做法，待大腦確認）；false＝捷運公車不查重
+var APV_TRAVEL_METRO_DUP = true;
 var APV_TRAVEL_ITEMS_MAX = 30;
 var APV_TRAVEL_DAYS_MAX = 31;
 var APV_TRAVEL_PAID_MAX = 100000;
@@ -54,7 +56,7 @@ var APV_TRAVEL_FLAG_LABEL = {
   trip_pending: '出差單審核中',
   trip_unavailable: '出差單讀不到',
   trip_stale: '出差單資料超過 30 分鐘沒更新',
-  dup_item: '同日同項目在別張單也有',
+  dup_item: '同一天同一段路重複（看備註）',
   meal_dup: '這天餐費別張單已給'
 };
 
@@ -122,12 +124,30 @@ function apvTravelPlaceKey_(p) {
   return t ? 't:' + t : '';
 }
 
-/** 同項目查重鍵（spec 6.4：開車同起訖；大眾運輸同種類同起訖站）；其他種類回 ''（不查重）。 */
-function apvTravelItemSig_(it) {
-  if (!it) return '';
-  if (it.k === 'drive') return 'drive|' + apvTravelPlaceKey_(it.from) + '|' + apvTravelPlaceKey_(it.to);
-  if (it.k === 'transit') return 'transit|' + it.mode + '|' + (it.st_from || '') + '|' + (it.st_to || '');
-  return '';
+/**
+ * 同一段路的查重鍵（spec 6.4；2026-12-14 外部審查 B1 大腦決定）：回這筆明細「走過的有方向路段」清單，不含日期。
+ *   開車：單程 A→B ＝ ['drive|A>B']；來回 ＝ ['drive|A>B', 'drive|B>A']（A、B＝apvTravelPlaceKey_ 的起訖鍵）。
+ *         兩筆只要同一天、共用任一個有方向路段＝重複：來回 vs 同向單程、來回 vs 反向單程、來回 vs 來回（不論誰當起點）都算；
+ *         「A→B 單程＋B→A 單程」兩筆不共用路段＝正常的去程＋回程，不算重複。
+ *   大眾運輸：['transit|種類|起站>迄站']（有方向；每筆本來就是單程，去回兩筆不算重複）。
+ *         捷運公車沒有起訖站 → 鍵是 'transit|metro|>'：同一天第二筆捷運公車一律算重複（無法分辨是不是同一段，保守處理，要填備註）。
+ *   停車、申請餐費、起訖鍵不合格 → []（不查重；停車已有每日上限）。
+ */
+function apvTravelItemLegs_(it) {
+  if (!it || typeof it !== 'object') return [];
+  if (it.k === 'drive') {
+    var a = apvTravelPlaceKey_(it.from), b = apvTravelPlaceKey_(it.to);
+    if (!a || !b) return [];
+    var out = ['drive|' + a + '>' + b];
+    if (it.round === true && b + '>' + a !== a + '>' + b) out.push('drive|' + b + '>' + a);
+    return out;
+  }
+  if (it.k === 'transit') {
+    if (APV_TRAVEL_MODES.indexOf(it.mode) < 0) return [];
+    if (it.mode === 'metro' && APV_TRAVEL_METRO_DUP !== true) return [];
+    return ['transit|' + it.mode + '|' + String(it.st_from == null ? '' : it.st_from) + '>' + String(it.st_to == null ? '' : it.st_to)];
+  }
+  return [];
 }
 
 // ============================================================
@@ -250,9 +270,13 @@ function apvTravelCfgNorm_(raw) {
  *   emp       送件人工號（token 本人；geo 紀錄 owner 要等於它）
  *   now_ms    現在（毫秒）；「今天」＝台北日期
  *   base_date 選填：再送時原單 created_at 的台北日期（期限從這天往前算，spec 6.4）；新送不給
+ *   base_range 選填：再送時原單「第 1 版」（created_at 那次送出）的 {date_from, date_to}。
+ *             2026-12-14 外部審查 B2：只有這次的起訖日「整段」落在 base_range 內，期限才沿用 base_date；
+ *             有任何一天超出、或沒給 base_range（讀不到第 1 版）→ 整張用今天當基準（等同新送）。
  *   form_id   選填：再送時原單 id（others 裡同 id 的會被排除，不跟自己比）
  *   trips     {'YYYY-MM-DD': {state, fetched_at, fresh_at, rows:[{place, why, hours, start, end, status, store}]}}（apv_trip_snap）
- *   geos      {geo_id: {id, owner, from_key, to_key, from_text, to_text, from_label, to_label, meters, status}}（apv_geo）
+ *   geos      {geo_id: {id, owner, from_key, to_key, from_text, to_text, from_label, to_label, meters, status, superseded?}}（apv_geo）
+ *             superseded＝true：這筆失敗紀錄之後，同起訖已查得到距離（座標對快取命中，或有較新的成功紀錄）→ 不能再拿來手填（2026-12-14 審查很少見①）
  *   others    [{id, body}]：同一送件人其他「簽核中／待出帳／已結案／例外」的 travel 單（body＝存的 body_json，物件或字串）
  * 回 {calc（1.3 形狀）, amount（＝calc.totals.total）, errors:[{path, code, msg}]}；errors 非空＝不能送。
  * 有錯的明細 calc＝null、不算進合計。
@@ -298,7 +322,12 @@ function apvTravelCalc_(input) {
   var base = today;
   if (inp.base_date != null && inp.base_date !== '') {
     if (apvTravelDayMs_(inp.base_date) === null || inp.base_date > today) apvTravelErr_(errors, 'base_date', 'bad_request', '原單送出日不對');
-    else base = inp.base_date;
+    else {
+      // B2：再送只在「同一趟」（起訖日整段落在原單第 1 版的起訖日內）時沿用原單送出日；超出一天就照新送算（不讓原單的寬限借給另一趟）
+      var br = inp.base_range;
+      var brOk = br && typeof br === 'object' && apvTravelDayMs_(br.date_from) !== null && apvTravelDayMs_(br.date_to) !== null && br.date_from <= br.date_to;
+      if (brOk && datesOk && df >= br.date_from && dt <= br.date_to) base = inp.base_date;
+    }
   }
   var earliest = apvTravelAddDays_(base, -snap.deadline_days);
   if (datesOk && df < earliest) apvTravelErr_(errors, 'date_from', 'too_late', '超過送單期限：出差日後 ' + snap.deadline_days + ' 天內要送（最早 ' + earliest + '）');
@@ -311,7 +340,7 @@ function apvTravelCalc_(input) {
   var inRange = function (d) { return datesOk && apvTravelHas_(dayIdx, d); };
 
   // ── 其他有效差旅單：已核給的停車（每天）、餐費（每天）、明細查重鍵 ──
-  var otherPark = Object.create(null), otherMeal = Object.create(null), otherSig = Object.create(null);
+  var otherPark = Object.create(null), otherMeal = Object.create(null), otherLeg = Object.create(null);
   (Array.isArray(inp.others) ? inp.others : []).forEach(function (o, oi) {
     if (!o || (inp.form_id && o.id === inp.form_id)) return;
     var ob = o.body;
@@ -327,11 +356,10 @@ function apvTravelCalc_(input) {
         if (!Number.isInteger(g) || g < 0) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）停車金額讀不到，請聯絡管理者'); return; }
         otherPark[it.date] = (otherPark[it.date] || 0) + g;
       }
-      var sig = apvTravelItemSig_(it);
-      if (sig) {
-        var sk = it.date + '#' + sig;
-        if (!otherSig[sk]) otherSig[sk] = o.id;
-      }
+      apvTravelItemLegs_(it).forEach(function (lg) {
+        var sk = it.date + '#' + lg;
+        if (!otherLeg[sk]) otherLeg[sk] = String(o.id || '?');
+      });
     });
   });
 
@@ -347,6 +375,7 @@ function apvTravelCalc_(input) {
   var parkLeft = Object.create(null);
   var claimByDate = Object.create(null);
   var fileSeen = Object.create(null);
+  var seenLeg = Object.create(null);   // 日期#有方向路段 → 這張單第幾筆（B1 單內查重）
   var warns = [];
   var totals = { drive: 0, transit: 0, park: 0, meal: 0, total: 0 };
 
@@ -375,7 +404,7 @@ function apvTravelCalc_(input) {
       if (!tk) err('to', 'bad_place', '終點要填地址或選地標');
       if (raw.round !== true && raw.round !== false) err('round', 'bad_round', '要選單程或來回');
       var place = function (x) { return x && x.lm ? { lm: String(x.lm) } : { text: x && typeof x.text === 'string' ? x.text.trim() : '' }; };
-      it = { k: 'drive', date: date, from: place(raw.from), to: place(raw.to), round: raw.round === true };
+      it = { k: 'drive', date: date, from: place(raw.from), to: place(raw.to), round: raw.round === true, note: note };
       if (fk && it.from.text && it.from.text.length > 100) err('from', 'bad_place', '起點最多 100 字');
       if (tk && it.to.text && it.to.text.length > 100) err('to', 'bad_place', '終點最多 100 字');
       var manual = raw.manual_km != null && raw.manual_km !== '';
@@ -402,6 +431,7 @@ function apvTravelCalc_(input) {
         g = geoOf(raw.geo_fail_id);
         if (mk === null || mk10 < APV_TRAVEL_KM_MIN10 || mk10 > APV_TRAVEL_KM_MAX10 || Math.abs(mk10 - mk * 10) > 1e-6) err('manual_km', 'bad_km', '公里數要 0.1–500、最多 1 位小數');
         else if (!g || !geoMatch(g) || APV_TRAVEL_GEO_FAIL.indexOf(g.status) < 0) err('geo_fail_id', 'manual_not_allowed', '要先用同樣的起訖點查過地圖、而且查不到，才能手填公里數');
+        else if (g.superseded === true) err('geo_fail_id', 'manual_not_allowed', '這段起訖現在地圖查得到距離了，手填公里不能用，請按「重新查」');
         else {
           km10 = mk10; src = 'manual'; flags.push('manual_km');
           it.manual_km = mk10 / 10; it.geo_fail_id = raw.geo_fail_id;
@@ -470,10 +500,28 @@ function apvTravelCalc_(input) {
     if (it.k !== 'meal_claim') it.calc = errors.length === e0 ? calc : null;
     else it.calc = null;
     items.push(it);
-    if (errors.length === e0 && it.k !== 'meal_claim') {
-      var sig = apvTravelItemSig_(it);
-      var hit = sig && otherSig[date + '#' + sig];
-      if (hit) warns.push({ code: 'dup_item', date: date, k: it.k, other_form: hit });
+    // B1（2026-12-14 外部審查，大腦決定）：同一天同一段路（apvTravelItemLegs_）在這張單前面的明細、或本人其他有效差旅單已經有 →
+    //   這筆一定要填備註說明為什麼有第二趟，沒填回 dup_need_note（不能送）；有填照算，這筆旗標 dup_item＋整張 warns 一筆（簽核人看得到備註）
+    if (errors.length === e0 && it.calc && (it.k === 'drive' || it.k === 'transit')) {
+      var legs = apvTravelItemLegs_(it);
+      var sameIdx = -1, otherId = '';
+      legs.forEach(function (lg) {
+        var key = date + '#' + lg;
+        if (sameIdx < 0 && apvTravelHas_(seenLeg, key)) sameIdx = seenLeg[key];
+        if (!otherId && otherLeg[key]) otherId = otherLeg[key];
+      });
+      legs.forEach(function (lg) { var key = date + '#' + lg; if (!apvTravelHas_(seenLeg, key)) seenLeg[key] = i; });
+      if (sameIdx >= 0 || otherId) {
+        if (!note) {
+          var where = sameIdx >= 0 ? '這張單第 ' + (sameIdx + 1) + ' 筆' : '你的另一張差旅單（' + otherId + '）';
+          err('note', 'dup_need_note', '同一天同一段路' + where + '已經報過' + (it.k === 'transit' && it.mode === 'metro' ? '（捷運公車沒有起訖站，同一天第二筆起都要寫）' : '') + '；若真的跑了第二趟，請在這筆的備註寫明原因，例如「下午再去一次」');
+          if (it.k === 'drive') totals.drive -= it.calc.amount; else totals.transit -= it.calc.granted;
+          it.calc = null;     // 有錯的明細 calc＝null、不算進合計（同其他錯誤）
+        } else {
+          it.calc.flags.push('dup_item');
+          warns.push({ code: 'dup_item', date: date, k: it.k, item: i, same_item: sameIdx >= 0 ? sameIdx : null, other_form: otherId, note: note });
+        }
+      }
     }
   });
 
@@ -553,8 +601,11 @@ function apvTravelCalc_(input) {
 
 /**
  * 一天的已核准出差單 → 給不給餐費（spec 5.1 第 2、3 點；Q3 照 APV_TRAVEL_Q3_MIXED_DAY）。
- * 地點去空白後含任一不給餐費關鍵字＝直營；地點空白也算直營。時數空白或 0＝整天。
- * 時數用百分之一小時整數加總，避免 5.99+0.01 這類浮點誤差。
+ * 地點去空白後含任一不給餐費關鍵字＝直營；地點空白也算直營。
+ * 時數：null／undefined／空字串／數值恰好 0（含 '0'、'0.0'）＝整天；負數、非數字（含只有空白的字串）、超過 24 → {error:true}（呼叫端回 trip_bad，不當成沒填）。
+ * 2026-12-14 外部審查（很少見②）：不先四捨五入再比。各段原始時數相加後「無條件捨去」到百分之一小時再跟門檻比：
+ *   5.999 → 5.99 → 未滿 6；5.995 → 5.99；6 → 6.00 滿。＋1e-9 只吸收二進位浮點誤差（3.1+2.9＝5.999999999999999 仍算 6），
+ *   等於 1e-11 小時，不會讓 5.99x 進位。
  * 回 {give, reason, hours_counted（null＝有整天的出差單或沒算到）} 或 {error:true}。
  */
 function apvTravelMealJudge_(approved, snap) {
@@ -566,15 +617,15 @@ function apvTravelMealJudge_(approved, snap) {
     var t = apvTravelStripSpace_(r.place);
     var direct = !t || keys.some(function (k) { return t.indexOf(k) !== -1; });
     var h = r.hours;
-    var whole = h === '' || h == null || h === 0 || h === '0';
-    var hc = 0;
+    var whole = h === '' || h == null;
+    var hv = 0;
     if (!whole) {
-      var n = apvTravelNum_(typeof h === 'string' ? h.trim() : h);
+      var n = typeof h === 'number' || typeof h === 'string' ? apvTravelNum_(typeof h === 'string' ? h.trim() : h) : null;
       if (n === null || n < 0 || n > 24) return { error: true };
-      hc = Math.round(n * 100);
-      if (hc === 0) whole = true;
+      if (n === 0) whole = true;
+      hv = n;
     }
-    parsed.push({ direct: direct, blank: !t, whole: whole, hc: hc });
+    parsed.push({ direct: direct, blank: !t, whole: whole, hv: hv });
   }
   var nonDirect = parsed.filter(function (x) { return !x.direct; });
   var directReason = function () {
@@ -592,7 +643,7 @@ function apvTravelMealJudge_(approved, snap) {
     count = nonDirect;
   }
   var whole = count.some(function (x) { return x.whole; });
-  var sum = count.reduce(function (a, x) { return a + x.hc; }, 0);
+  var sum = Math.floor(count.reduce(function (a, x) { return a + x.hv; }, 0) * 100 + 1e-9);   // 百分之一小時，無條件捨去
   var hText = String(snap.meal_min_h);
   if (whole) return { give: true, reason: '出差單沒填時數，視為整天', hours_counted: null };
   if (sum >= minC) return { give: true, reason: '非直營地點出差滿 ' + hText + ' 小時', hours_counted: sum / 100 };

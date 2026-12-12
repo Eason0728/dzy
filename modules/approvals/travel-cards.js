@@ -62,7 +62,8 @@ export function travelNotes(body) {
   const has = (code, date) => out.some((o) => o.code === code && o.date === date);
   (Array.isArray(b.items) ? b.items : []).forEach((it) => {
     const fl = (it && it.calc && Array.isArray(it.calc.flags)) ? it.calc.flags : [];
-    fl.forEach((c) => { if (TRAVEL_FLAG_INFO.indexOf(c) === -1) out.push({ code: c, date: it.date, k: it.k }); });
+    // dup_item 每筆在 warns 已有一筆（含備註），明細旗標不重複算（同後端 apvTravelWarnN_）
+    fl.forEach((c) => { if (TRAVEL_FLAG_INFO.indexOf(c) === -1 && c !== 'dup_item') out.push({ code: c, date: it.date, k: it.k }); });
   });
   (Array.isArray(b.warns) ? b.warns : []).forEach((w) => { if (w && w.code) out.push({ code: w.code, date: w.date, k: w.k }); });
   (Array.isArray(b.days) ? b.days : []).forEach((d) => {
@@ -141,6 +142,7 @@ function itemRowHtml(it, cfg, esc) {
   return `<div class="stack" data-role="travel-item" data-k="${esc(it.k)}" style="${BOX}">
     <div style="${SIDE}"><div>${title}</div><div style="${AMT}">${esc(nz(amount))}</div></div>
     <div class="field-hint" data-role="travel-formula">${esc(formula)}</div>
+    ${it.k !== 'park' && it.note ? `<div class="field-hint" data-role="travel-note">備註：${esc(it.note)}</div>` : ''}
     ${flagTags(c.flags, esc) ? `<div class="btn-row">${flagTags(c.flags, esc)}</div>` : ''}
   </div>`;
 }

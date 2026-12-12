@@ -18,7 +18,7 @@ import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
 import { dateText, flagTags, driveFormula, transitFormula, parkFormula, mealText } from '../travel-cards.js';
 import {
   newState, newItem, newEndpoint, daysBetween, rangeProblem, resolveStation, endpointBody, endpointFilled, geoKey, geoCurrent, manualKm,
-  buildBody, filesOf, localProblems, groupErrors, draftOf
+  buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf
 } from '../travel-state.js';
 
 const TRIP_STATUS = { approved: '已核准', pending: '審核中', ok: '已核准' };
@@ -26,6 +26,8 @@ const BOX = 'border:1px solid var(--line);border-radius:var(--radius);padding:va
 const RED = 'color:var(--danger)';
 const SIDE = 'display:flex;justify-content:space-between;gap:var(--space-3);align-items:baseline';
 const AMT = 'white-space:nowrap;font-weight:var(--fw-medium)';
+// 交通備註：同一天同一段路第二筆（含來回與單程重疊、捷運公車同一天第二筆）後端要求寫原因（dup_need_note，2026-12-14 審查 B1）
+const NOTE_LABEL = '備註（選填；同一天同一段路第二筆必填原因）';
 
 function toMs(v) {
   if (typeof v === 'number' && isFinite(v)) return v;
@@ -129,14 +131,15 @@ export function mountTravelForm(root, ctx, opts) {
           <div class="field"><div class="field-label">趟數</div>
             <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r1" value="0" data-f="round" data-uid="${it.uid}"${it.round ? '' : ' checked'}><label for="${it.uid}-r1">單程</label></div>
             <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r2" value="1" data-f="round" data-uid="${it.uid}"${it.round ? ' checked' : ''}><label for="${it.uid}-r2">來回</label></div></div>
-          <div data-role="geo">${geoHtml(it)}</div>`;
+          <div data-role="geo">${geoHtml(it)}</div>
+          <div class="field"><label class="field-label" for="${it.uid}-note">${NOTE_LABEL}</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div>`;
       } else {
         const sts = it.tmode === 'metro' ? '<p class="field-hint">捷運、公車不設上限，照實付金額核給。</p>'
           : `<div class="form-grid-2">${stationHtml(it, 'st_from', '起站（離你最近的火車站）')}${stationHtml(it, 'st_to', '迄站（離你最近的火車站）')}</div>
              <p class="field-hint">超過同區間自強號票價的部分不給；每筆填單程，來回請加兩筆。</p>`;
         body = `${common}${sts}
           <div class="form-grid-2"><div class="field"><label class="field-label" for="${it.uid}-paid">實付金額（元，單程）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
-          <div class="field"><label class="field-label" for="${it.uid}-note">備註（選填）</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="60" value="${esc(it.note)}"></div></div>
+          <div class="field"><label class="field-label" for="${it.uid}-note">${NOTE_LABEL}</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div></div>
           <div class="field"><div class="field-label">票根或收據照片（必填，1 張）</div><div data-role="photo-slot"></div></div>`;
       }
     }
@@ -330,6 +333,10 @@ export function mountTravelForm(root, ctx, opts) {
     }
     const probs = be.concat(loc.filter((m) => be.indexOf(m) === -1));
     if (probs.length) parts.push(`<ul data-role="item-problems" style="${RED};margin:0;padding-left:var(--space-4)">${probs.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>`);
+    // 手填公里被後端拒絕（這段起訖現在地圖查得到了，2026-12-14 審查）：就近給「重新查距離」
+    if (it.tmode === 'drive' && stateOk() && itemErrorCodes(q.data.errors, idx).indexOf('manual_not_allowed') !== -1 && !geoBusy.has(it.uid)) {
+      parts.push(`<div class="btn-row" data-role="requery"><button type="button" class="btn btn-secondary" data-act="geo" data-uid="${it.uid}">重新查距離</button></div>`);
+    }
     return parts.join('');
   }
   function renderCalc(it) {

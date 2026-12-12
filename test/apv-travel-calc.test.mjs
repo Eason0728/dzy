@@ -328,9 +328,21 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   const d = (from, to, o) => run(Object.assign({ body: { date_from: from, date_to: to, items: [park(10, { date: from })] } }, o || {}));
   ok(d('2026-11-20', '2026-11-20').errors.length === 0, '起日＝今天−30（11/20）→ 可以');
   ok(codes(d('2026-11-19', '2026-11-19')).includes('too_late'), '起日＝今天−31（11/19）→ too_late');
-  ok(d('2026-11-19', '2026-11-19', { base_date: '2026-12-01' }).errors.length === 0, '再送：原單 12/01 送出 → 期限從 12/01 往前算，11/19 可以');
-  ok(codes(d('2026-10-31', '2026-10-31', { base_date: '2026-12-01' })).includes('too_late'), '再送：原單 12/01 → 起日 10/31（−31）→ too_late');
-  ok(codes(d('2026-11-19', '2026-11-19', { base_date: '2026-12-25' })).includes('bad_request'), '原單送出日在未來 → bad_request');
+  ok(d('2026-11-19', '2026-11-19', { base_date: '2026-12-01', base_range: { date_from: '2026-11-19', date_to: '2026-11-19' } }).errors.length === 0, '再送：原單 12/01 送出、第 1 版也是 11/19 → 期限從 12/01 往前算，11/19 可以');
+  ok(codes(d('2026-10-31', '2026-10-31', { base_date: '2026-12-01', base_range: { date_from: '2026-10-31', date_to: '2026-10-31' } })).includes('too_late'), '再送：原單 12/01 → 起日 10/31（−31）→ too_late');
+  ok(codes(d('2026-11-19', '2026-11-19', { base_date: '2026-12-25', base_range: { date_from: '2026-11-19', date_to: '2026-11-19' } })).includes('bad_request'), '原單送出日在未來 → bad_request');
+  // B2（2026-12-14 外部審查）：沿用原單送出日只限「同一趟」＝這次起訖日整段落在原單第 1 版的起訖日內；超出一天、或讀不到第 1 版 → 整張用今天
+  //   今天 12/20、期限 30 → 新送最早 11/20；原單 12/01 送 → 最早 11/01
+  const R = (f, t) => ({ base_date: '2026-12-01', base_range: { date_from: f, date_to: t } });
+  ok(d('2026-11-15', '2026-11-16', R('2026-11-15', '2026-11-17')).errors.length === 0, 'B2 再送 11/15–11/16 在原單第 1 版 11/15–11/17 內 → 沿用 12/01 → 可以');
+  ok(codes(d('2026-11-14', '2026-11-16', R('2026-11-15', '2026-11-17'))).includes('too_late'), 'B2 起日往前超出原單 1 天（11/14）→ 改用今天 → too_late');
+  ok(codes(d('2026-11-15', '2026-11-18', R('2026-11-15', '2026-11-17'))).includes('too_late'), 'B2 迄日往後超出原單 1 天（11/18）→ 整張改用今天 → 起日 11/15 too_late');
+  ok(codes(d('2026-11-15', '2026-11-15', { base_date: '2026-12-01' })).includes('too_late'), 'B2 讀不到原單第 1 版（沒給 base_range）→ 當新送 → too_late');
+  ok(codes(d('2026-11-15', '2026-11-15', { base_date: '2026-12-01', base_range: { date_from: '2026-11-17', date_to: '2026-11-15' } })).includes('too_late'), 'B2 第 1 版起訖顛倒（壞資料）→ 當新送 → too_late');
+  ok(d('2026-11-25', '2026-11-25', R('2026-11-01', '2026-11-02')).errors.length === 0, 'B2 超出原單範圍但以今天算仍在期限內（11/25）→ 照新送可以');
+  // 報告重現例（換算到今天 12/20）：原單 11/19 送 11/19 → 退回 → 12/20 改成 11/07 再送 → 11/07 < 11/20 → too_late（借原單期限的話最早 10/20 會過）
+  ok(codes(d('2026-11-07', '2026-11-07', { base_date: '2026-11-19', base_range: { date_from: '2026-11-19', date_to: '2026-11-19' } })).includes('too_late'), 'B2 重現例：退回單改成另一趟（日期在原單之前）→ too_late');
+  ok(d('2026-11-19', '2026-11-19', { base_date: '2026-11-19', base_range: { date_from: '2026-11-19', date_to: '2026-11-19' } }).errors.length === 0, 'B2 重現例對照：同一趟補件（日期不變）→ 可以');
   ok(d('2026-12-20', '2026-12-20').errors.length === 0, '迄日＝今天 → 可以');
   ok(codes(d('2026-12-20', '2026-12-21')).includes('future_date'), '迄日＝明天 → future_date');
   ok(codes(d('2026-12-17', '2026-12-16')).includes('bad_date'), '迄日早於起日 → bad_date');
@@ -362,12 +374,15 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   // 前端塞的算好的值一律忽略
   const fake = run({ body: { amount: 999999, totals: { total: 999999 }, items: [Object.assign(drive('G1', true), { km10: 99999, amount: 99999, calc: { amount: 99999 } }), Object.assign(park(300), { granted: 300, calc: { granted: 300 } })] } });
   ok(fake.amount === 1752 && fake.calc.items[0].calc.amount === 1512 && fake.calc.items[1].calc.granted === 240 && fake.calc.items[0].amount === undefined && fake.calc.items[0].km10 === undefined, '前端塞 amount／km10／granted／calc → 全部忽略，照算 1,512＋240＝1,752');
-  // dup_item：別張同一天同起訖開車、同種類同起訖站台鐵 → 只提醒、照算
+  // dup_item（2026-12-14 審查 B1）：別張有效單同一天同一段路 → 這筆沒備註回 dup_need_note；有備註照算、標 dup_item
   const ob = { id: 'APV-OLD4', body: { days: [], items: [{ k: 'drive', date: D16, from: { text: ' 總 部 ' }, to: VEND, round: false, calc: { amount: 1 } }, { k: 'transit', date: D16, mode: 'tra', st_from: '1210', st_to: '3300', calc: { granted: 278 } }] } };
-  const dup = run({ body: { items: [drive('G1', true), tra('tra', '1210', '3300', 300), tra('tra', '3300', '1210', 300)] }, others: [ob] });
+  const dupN = run({ body: { items: [drive('G1', true), tra('tra', '1210', '3300', 300), tra('tra', '3300', '1210', 300)] }, others: [ob] });
+  ok(J(dupN.errors.map((e) => e.path + ':' + e.code)) === J(['items.0.note:dup_need_note', 'items.1.note:dup_need_note']) && dupN.calc.items[0].calc === null && dupN.calc.items[1].calc === null && dupN.calc.totals.total === 278, 'B1 跨單：同起訖開車（來回含別張的單程）、同向同區間台鐵沒備註 → 各回 dup_need_note、不進合計；反方向台鐵不算', dupN.errors);
+  const dup = run({ body: { items: [drive('G1', true, { note: '下午再跑一趟' }), tra('tra', '1210', '3300', 300, { note: '回程又去' }), tra('tra', '3300', '1210', 300)] }, others: [ob] });
   const dw = dup.calc.warns.filter((w) => w.code === 'dup_item');
-  ok(dup.errors.length === 0 && dw.length === 2 && dw[0].k === 'drive' && dw[1].k === 'transit' && dw.every((w) => w.other_form === 'APV-OLD4') && dup.amount === 1512 + 278 + 278, 'dup_item：同起訖開車、同區間台鐵各提醒一次（反方向不算），照算', dw);
-  ok(run({ body: { items: [drive('G1', true, { date: D16 })] }, others: [{ id: 'Y', body: { days: [], items: [Object.assign({}, ob.body.items[0], { date: D17 })] } }] }).calc.warns.length === 0, '別張同起訖但別天 → 不提醒');
+  ok(dup.errors.length === 0 && dw.length === 2 && dw[0].k === 'drive' && dw[1].k === 'transit' && dw.every((w) => w.other_form === 'APV-OLD4' && w.same_item === null) && dw[0].note === '下午再跑一趟' && dup.amount === 1512 + 278 + 278, 'B1 跨單有備註 → 照算、各標一次 dup_item（反方向不算）', dw);
+  ok(dup.calc.items[0].calc.flags.includes('dup_item') && dup.calc.items[0].note === '下午再跑一趟' && !dup.calc.items[2].calc.flags.includes('dup_item'), 'B1 該筆旗標 dup_item、備註存進明細');
+  ok(run({ body: { items: [drive('G1', true, { date: D16 })] }, others: [{ id: 'Y', body: { days: [], items: [Object.assign({}, ob.body.items[0], { date: D17 })] } }] }).calc.warns.length === 0, '別張同起訖但別天 → 不算');
   // 有錯的明細 calc＝null、不進合計
   const bad = run({ body: { items: [drive('G1', true), park(300, { file: '' })] } });
   ok(bad.calc.items[1].calc === null && bad.calc.totals.park === 0 && codes(bad).includes('need_file'), '有錯的明細 calc＝null、不進合計');
@@ -401,9 +416,74 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(codes(run({ body: { items: [park(10)] }, now_ms: undefined })).includes('bad_request'), '沒給現在時間 → bad_request');
   ok(codes(run({ body: { items: [park(10)] }, emp: '' })).includes('bad_request'), '沒給送件人 → bad_request');
   // 合計上限 10,000,000：30 筆捷運各 100,000＝3,000,000 → 可以（實付上限擋住單筆）
-  ok(run({ body: { items: Array.from({ length: 30 }, (_, i) => tra('metro', '', '', 100000, { file: 'F' + i })) } }).amount === 3000000, '30 筆捷運各 100,000 → 3,000,000');
+  ok(run({ body: { items: Array.from({ length: 30 }, (_, i) => tra('metro', '', '', 100000, { file: 'F' + i, note: '第 ' + (i + 1) + ' 段' })) } }).amount === 3000000, '30 筆捷運各 100,000（同一天第二筆起帶備註）→ 3,000,000');
   // 旗標中文齊全
   ok(['manual_km', 'map_landmark', 'no_fare', 'cap_cut', 'no_trip_claim', 'trip_pending', 'trip_unavailable', 'trip_stale', 'dup_item', 'meal_dup'].every((k) => typeof sb.APV_TRAVEL_FLAG_LABEL[k] === 'string'), '旗標 10 個代碼都有中文');
+}
+
+// ============================================================
+// 2026-12-14 外部審查第 1 輪修正（B1 同一段路、很少見① 手填失效、很少見② 時數邊界）
+// ============================================================
+{
+  // B1 路段鍵：單程一個方向、來回兩個方向；大眾運輸有方向；停車、申請餐費不查重
+  const L = (it) => J(sb.apvTravelItemLegs_(it));
+  const kh = K(HQ), kv = K(VEND);
+  const leg = (a, b) => 'drive|' + a + String.fromCharCode(62) + b;
+  ok(L({ k: 'drive', from: HQ, to: VEND, round: false }) === J([leg(kh, kv)]), 'B1 開車單程 → 一個方向');
+  ok(L({ k: 'drive', from: HQ, to: VEND, round: true }) === J([leg(kh, kv), leg(kv, kh)]), 'B1 開車來回 → 兩個方向');
+  ok(L({ k: 'drive', from: { text: ' 總　部 ' }, to: VEND, round: false }) === L({ k: 'drive', from: HQ, to: VEND, round: false }), 'B1 地址比對鍵去空白（同 apvTravelPlaceKey_）');
+  ok(L({ k: 'transit', mode: 'tra', st_from: '1210', st_to: '3300' }) === J(['transit|tra|1210' + String.fromCharCode(62) + '3300']) && L({ k: 'park' }) === '[]' && L({ k: 'meal_claim' }) === '[]' && L({ k: 'drive', from: {}, to: VEND }) === '[]', 'B1 大眾運輸有方向；停車、申請餐費、起訖不合格 → 不查重');
+  // 單內：兩列查重表（第二列沒備註 → dup_need_note；有備註 → dup_item）
+  const G = Object.assign({}, GEOS, { GBA: geo('GBA', VEND, HQ, 168000) });
+  const ab = (round, o) => drive('G1', round, o);
+  const baD = (round, o) => Object.assign({ k: 'drive', date: D16, from: VEND, to: HQ, round, geo_id: 'GBA' }, o || {});
+  const dupOf = (items) => codes(run({ body: { items }, geos: G })).includes('dup_need_note');
+  ok(dupOf([ab(true), ab(true)]), 'B1 單內：來回＋同一個來回 → 重複');
+  ok(dupOf([ab(true), ab(false)]), 'B1 單內：來回＋同向單程 → 重複');
+  ok(dupOf([ab(true), baD(false)]), 'B1 單內：來回＋反向單程 → 重複（來回已含回程）');
+  ok(dupOf([ab(true), baD(true)]), 'B1 單內：A↔B 來回＋B↔A 來回 → 重複');
+  ok(dupOf([ab(false), ab(false)]), 'B1 單內：同向單程兩筆 → 重複');
+  ok(!dupOf([ab(false), baD(false)]), 'B1 單內：去程單程＋回程單程（反向）→ 正常去回，不算');
+  ok(dupOf([ab(false), baD(false), ab(true)]), 'B1 單內：兩筆反向單程＋一筆來回 → 來回那筆重複');
+  ok(!codes(run({ body: { date_to: D17, items: [ab(true), ab(true, { date: D17 })] }, geos: G, trips: { [D16]: NONE(), [D17]: NONE() } })).includes('dup_need_note'), 'B1 單內：同一段路但不同天 → 不算');
+  ok(dupOf([tra('hsr', '1000', '1210', 300), tra('hsr', '1000', '1210', 300)]) && !dupOf([tra('hsr', '1000', '1210', 300), tra('tra', '1000', '1210', 300)]), 'B1 大眾運輸：同種類同向同站 → 重複；種類不同 → 不算');
+  ok(dupOf([tra('metro', '', '', 30), tra('metro', '', '', 30)]), 'B1 捷運公車沒有起訖站：同一天第二筆 → 重複（保守，APV_TRAVEL_METRO_DUP）');
+  sb.APV_TRAVEL_METRO_DUP = false;
+  ok(!dupOf([tra('metro', '', '', 30), tra('metro', '', '', 30)]), 'B1 APV_TRAVEL_METRO_DUP 改 false → 捷運公車不查重');
+  sb.APV_TRAVEL_METRO_DUP = true;
+  ok(!dupOf([park(100), park(100)]), 'B1 停車不適用');
+  const r2 = run({ body: { items: [ab(true), ab(true)] }, geos: G });
+  ok(r2.errors.length === 1 && r2.errors[0].path === 'items.1.note' && /第 1 筆/.test(r2.errors[0].msg) && r2.calc.items[1].calc === null && r2.calc.totals.drive === 1512 && r2.amount === 1512, 'B1 單內沒備註：只回第 2 筆一個錯、第 2 筆不進合計（1,512 不是 3,024）', r2.errors);
+  ok(codes(run({ body: { items: [ab(true), ab(true, { note: '　 ' })] }, geos: G })).includes('dup_need_note'), 'B1 備註只有空白 → 當沒填');
+  const r3 = run({ body: { items: [ab(true), ab(true, { note: '下午又跑一趟送樣品' })] }, geos: G });
+  const w3 = r3.calc.warns.filter((w) => w.code === 'dup_item');
+  ok(r3.errors.length === 0 && r3.amount === 3024 && r3.calc.items[1].calc.flags.includes('dup_item') && !r3.calc.items[0].calc.flags.includes('dup_item') && w3.length === 1 && w3[0].item === 1 && w3[0].same_item === 0 && w3[0].other_form === '' && w3[0].note === '下午又跑一趟送樣品', 'B1 單內有備註 → 照算 3,024、第 2 筆 dup_item、warns 一筆（同單第 1 筆、帶備註）', r3.calc && r3.calc.warns);
+  // 跨單：作廢、退回的單呼叫端本來就不傳進 others（mock 測試 N3 驗）；這裡驗「別張」與「再送時原單 id 排除」
+  const oth = [{ id: 'APV-X1', body: { days: [], items: [{ k: 'drive', date: D16, from: VEND, to: HQ, round: false, calc: { amount: 1 } }] } }];
+  ok(codes(run({ body: { items: [ab(true)] }, geos: G, others: oth })).includes('dup_need_note'), 'B1 跨單：別張有反向單程、這張來回 → 重複（來回含那段）');
+  ok(!codes(run({ body: { items: [ab(false)] }, geos: G, others: oth })).includes('dup_need_note'), 'B1 跨單：別張反向單程、這張去程單程 → 不算');
+  ok(!codes(run({ body: { items: [ab(true)] }, geos: G, others: oth, form_id: 'APV-X1' })).includes('dup_need_note'), 'B1 再送時原單自己（form_id）不跟自己比');
+}
+{
+  // 很少見①：失敗紀錄被標 superseded（同起訖之後查得到）→ 不能手填
+  const gs = Object.assign({}, GEOS, { GS: geo('GS', { text: 'C地' }, { text: 'D地' }, null, { status: 'not_found', superseded: true }) });
+  const it = (id) => [{ k: 'drive', date: D16, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: 30, geo_fail_id: id }];
+  const r = run({ body: { items: it('GS') }, geos: gs });
+  ok(codes(r).includes('manual_not_allowed') && r.errors.some((e) => e.path === 'items.0.geo_fail_id' && /重新查/.test(e.msg)), '手填：失敗紀錄已失效（之後同起訖查得到）→ manual_not_allowed、提示重新查', r.errors);
+  ok(run({ body: { items: it('GF') }, geos: gs }).errors.length === 0, '手填：沒失效的失敗紀錄照常可用');
+}
+{
+  // 很少見②：時數不先四捨五入再比；只有 null／undefined／空字串／0 是整天；負數、非數字 → trip_bad
+  const meal = (rows) => run({ body: { items: [park(10)] }, trips: { [D16]: tripDay(rows) } });
+  const amt = (h) => meal([ap('頭份', h)]).calc.days[0].meal.amount;
+  ok(amt(5.99) === 0 && amt(5.995) === 0 && amt(5.999) === 0 && amt('5.999') === 0 && amt(6) === 100 && amt('6.00') === 100 && amt(6.001) === 100, '時數邊界：5.99／5.995／5.999（含字串）→ 0；6／6.00／6.001 → 100');
+  ok(meal([ap('頭份', 5.999)]).calc.days[0].meal.hours_counted === 5.99, '5.999 小時記成 5.99（無條件捨去，不會變 6.00）');
+  ok(meal([ap('頭份', 5.995), ap('竹北', 0.004)]).calc.days[0].meal.amount === 0, '兩段 5.995＋0.004＝5.999 → 0');
+  ok(meal([ap('頭份', 3.1), ap('竹北', 2.9)]).calc.days[0].meal.amount === 100 && meal([ap('頭份', 0.7), ap('竹北', 0.1), ap('新竹', 5.2)]).calc.days[0].meal.amount === 100, '浮點誤差（3.1＋2.9、0.7＋0.1＋5.2 算出來 5.999999…）仍算 6 → 100');
+  ok(amt(null) === 100 && amt(undefined) === 100 && amt('') === 100 && amt(0) === 100 && amt('0') === 100 && amt('0.0') === 100, 'null／undefined／空字串／0／"0"／"0.0" → 整天 100');
+  ok(amt(0.004) === 0 && meal([ap('頭份', 0.004)]).calc.days[0].meal.reason === '未滿 6 小時', '0.004 小時不是 0 → 不當整天（以前四捨五入成 0 會變整天）');
+  const bad = (h) => codes(meal([ap('頭份', h)])).includes('trip_bad');
+  ok(bad(-1) && bad('-1') && bad(-0.5) && bad('abc') && bad('  ') && bad('6h') && bad(NaN) && bad(Infinity) && bad(true) && bad({}) && bad(24.5), '負數、負數字串、非數字、只有空白、NaN、Infinity、布林、物件、超過 24 → trip_bad（不當成沒填）');
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

@@ -126,7 +126,8 @@ function travelPart(r, part) {
 export function flatRow(r) {
   const b = r.bank || {};
   return {
-    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, desc: r.desc, category: r.category,
+    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, category: r.category,
+    desc: r.pnl_state === 'no_store' && r.pnl_text ? `${r.desc || ''}【${r.pnl_text}】` : r.desc,   // 差旅單單位沒有損益對照（2026-12-14 審查 B3）：不加欄，加在說明後面
     amount: r.need_amount ? '待填金額' : (Number(r.amount) || 0),
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
     acct_name: b.acct_name || '', acct_no: b.acct_no ? '​' + b.acct_no : '',   // 帳號前加零寬字元：Excel 不會把開頭 0 吃掉、也不會轉成科學記號
@@ -214,7 +215,7 @@ export const LOG_ZH = { add: '新增', edit: '修改', fill: '填金額', skip: 
   recur_add: '新增', recur_edit: '修改', recur_disable: '停用', recur_enable: '重新啟用' };
 
 /** 已匯款那筆在損益的狀況（後端 pnl_state）→ 樣式：沒進損益的（已定稿、送不進去）標紅，其他灰字。字由後端給（主管確認頁原句），畫面不出現代碼 */
-export const PNL_BAD = { finalized: true, failed: true };
+export const PNL_BAD = { finalized: true, failed: true, no_store: true };
 export function pnlLineHtml(r, esc) {
   if (!r || !r.pnl_text) return '';
   return `<div class="remit-pnl${PNL_BAD[r.pnl_state] ? ' remit-pnl-bad' : ''}" data-role="pnl" data-pnl="${esc(r.pnl_state || '')}">${esc(r.pnl_text)}</div>`;

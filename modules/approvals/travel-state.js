@@ -108,6 +108,7 @@ export function itemBody(it) {
       if (it.geo.state === 'ok') o.geo_id = it.geo.id;
       else if (it.geo.state === 'fail' && manualKm(it) !== null) { o.manual_km = manualKm(it); o.geo_fail_id = it.geo.id; }
     }
+    if (String(it.note || '').trim()) o.note = String(it.note).trim();   // 同一天同一段路第二筆要寫原因（後端 dup_need_note）
     return o;
   }
   const o = { k: 'transit', date: it.date, mode: it.tmode };
@@ -178,6 +179,14 @@ export function groupErrors(errors, itemCount) {
   return { byItem, general };
 }
 
+/** 後端 errors 裡第 idx 筆明細的錯誤碼（就近顯示按鈕用，例如 manual_not_allowed → 「重新查距離」） */
+export function itemErrorCodes(errors, idx) {
+  return (Array.isArray(errors) ? errors : []).filter((e) => {
+    const m = /^items(?:\[(\d+)\]|\.(\d+))/.exec(String((e && e.path) || ''));
+    return m && Number(m[1] !== undefined ? m[1] : m[2]) === idx;
+  }).map((e) => String((e && e.code) || ''));
+}
+
 // ── 草稿（不存照片檔號、不存地圖查詢結果：回來要重附、重查）──
 export function draftOf(S) {
   return {
@@ -239,6 +248,7 @@ export function stateFromBody(body, cfg) {
       it.from = ep(x.from, c.from_label); it.to = ep(x.to, c.to_label); it.round = x.round !== false;
       if (x.geo_id) it.geo = { key: geoKey(it), state: 'ok', id: String(x.geo_id), status: 'ok', km10: c.km10, from_label: c.from_label || '', to_label: c.to_label || '' };
       else if (x.geo_fail_id) { it.geo = { key: geoKey(it), state: 'fail', id: String(x.geo_fail_id), status: 'manual' }; it.manual = x.manual_km === undefined ? '' : String(x.manual_km); }
+      it.note = String(x.note || '');
     } else {
       it.tmode = ['hsr', 'tra', 'bus', 'taxi', 'metro'].indexOf(x.mode) !== -1 ? x.mode : 'tra';
       it.st_from = String(x.st_from || ''); it.st_to = String(x.st_to || '');

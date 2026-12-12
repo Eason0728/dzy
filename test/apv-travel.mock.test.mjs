@@ -246,8 +246,8 @@ function snap(app, emp, days, o) {
 }
 const K = (app, p) => app.sb.apvTravelPlaceKey_(p);
 /** 寫地圖查詢紀錄（走 apvTravelGeoPut_）；回 geo id */
-function mkGeo(app, emp, from, to, meters, status) {
-  const r = app.sb.apvTravelGeoPut_(emp, { at: iso(), from_text: from.text || '', to_text: to.text || '', from_key: K(app, from), to_key: K(app, to),
+function mkGeo(app, emp, from, to, meters, status, at) {
+  const r = app.sb.apvTravelGeoPut_(emp, { at: at || iso(), from_text: from.text || '', to_text: to.text || '', from_key: K(app, from), to_key: K(app, to),
     from_label: '地圖起點', to_label: '地圖終點', meters: status && status !== 'ok' ? '' : meters, status: status || 'ok', err: status && status !== 'ok' ? 'test' : '' }, []);
   if (!r.ok) throw new Error('geo 失敗 ' + J(r));
   return r.id;
@@ -257,7 +257,8 @@ const sendT = (app, emp, body, extra) => post(app, emp, 'apvSubmit', Object.assi
 const baseBody = (o) => Object.assign({ v: 1, date_from: TODAY, date_to: TODAY, desc: '測試出差事由', items: [] }, o || {});
 const driveIt = (geo_id, o) => Object.assign({ k: 'drive', date: TODAY, from: HQP, to: VENP, round: true, geo_id }, o || {});
 const parkIt = (file, paid, o) => Object.assign({ k: 'park', date: TODAY, paid: paid === undefined ? 300 : paid, file }, o || {});
-const metroIt = (file, paid, o) => Object.assign({ k: 'transit', date: TODAY, mode: 'metro', paid, file }, o || {});
+// 2026-12-14 B1：捷運公車同一天第二筆起要填備註（不然 dup_need_note）；測試預設每筆都帶備註，查重本身在 N 節另測
+const metroIt = (file, paid, o) => Object.assign({ k: 'transit', date: TODAY, mode: 'metro', paid, file, note: '測試捷運' }, o || {});
 /** 範例 1,852：地圖 168.0 km 來回 1,512＋停車實付 300 → 240＋餐費 100（出差單：非直營 8 小時） */
 function ex1852(app, emp, o) {
   emp = emp || 'DZY901';
@@ -491,22 +492,50 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(rx.ok === false, 'G3 非送件人再送 → 拒收', rx.error);
 }
 {
-  // 期限：新單起日早於今天 30 天 → 拒收；再送用原單送出日起算 → 可以
+  // 期限：新單起日早於今天 30 天 → 拒收；再送用原單送出日起算 → 可以，但只限「同一趟」（2026-12-14 審查 B2：起訖日整段落在原單第 1 版內）
   const app = newApp();
-  const d35 = ymd(-35), d5 = ymd(-5);
-  snap(app, 'DZY901', [{ date: d35, rows: [] }, { date: d5, rows: [] }, { date: TODAY, rows: [] }]);
+  const d35 = ymd(-35), d36 = ymd(-36), d60 = ymd(-60);
+  const real = app.sb.apvNow_;
+  // 原單：20 天前送出，出差日 35 天前（當時是 15 天前，在期限內）
+  app.sb.apvNow_ = () => Date.now() - 20 * DAY;
+  snap(app, 'DZY901', [{ date: d35, rows: [] }], { fetched_at: iso(Date.now() - 20 * DAY), fresh_at: iso(Date.now() - 20 * DAY - 60000) });
+  const first = sendT(app, 'DZY901', baseBody({ date_from: d35, date_to: d35, items: [metroIt(upload(app, 'DZY901'), 100, { date: d35 })] }));
+  app.sb.apvNow_ = real;
+  ok(first.ok && Math.abs(formOf(app, first.data.id).created_at - (Date.now() - 20 * DAY)) < 60000, 'G4 原單 20 天前送出（出差日 35 天前，當時在期限內）', first);
+  snap(app, 'DZY901', [{ date: d36, rows: [] }, { date: d35, rows: [] }, { date: d60, rows: [] }]);
   const late = sendT(app, 'DZY901', baseBody({ date_from: d35, date_to: d35, items: [metroIt(upload(app, 'DZY901'), 100, { date: d35 })] }));
   ok(late.ok === false && (late.errors || []).some((e) => e.code === 'too_late'), 'G4 起日是 35 天前 → 新送拒收（too_late）', late);
-  const first = sendT(app, 'DZY901', baseBody({ date_from: d5, date_to: d5, items: [metroIt(upload(app, 'DZY901'), 100, { date: d5 })] }));
   decide(app, 'DZY902', first.data.id, 'reject', { note: 'x' });
-  setCell(app, 'apv_forms', FORM_H, first.data.id, 'created_at', Date.now() - 20 * DAY);   // 原單 20 天前送出
-  const rs = post(app, 'DZY901', 'apvResubmit', { id: first.data.id, rev: 1, step: null, body: baseBody({ date_from: d35, date_to: d35, items: [metroIt(upload(app, 'DZY901'), 100, { date: d35 })] }) });
-  ok(rs.ok === true && rs.data.rev === 2 && formOf(app, first.data.id).amount === 100, 'G4 原單 20 天前送出：再送起日 35 天前仍可（期限從原單送出日往前 30 天＝50 天前）；新送同樣日期則被擋', rs);
-  const d60 = ymd(-60);
-  snap(app, 'DZY901', [{ date: d60, rows: [] }]);
+  const rs = post(app, 'DZY901', 'apvResubmit', { id: first.data.id, rev: 1, step: null, body: baseBody({ date_from: d35, date_to: d35, items: [metroIt(upload(app, 'DZY901'), 120, { date: d35 })] }) });
+  ok(rs.ok === true && rs.data.rev === 2 && formOf(app, first.data.id).amount === 120, 'G4 同一趟（日期不變）再送：期限從原單送出日往前 30 天＝50 天前 → 35 天前仍可', rs);
   decide(app, 'DZY902', first.data.id, 'reject', { note: 'y' });
+  const rsWide = post(app, 'DZY901', 'apvResubmit', { id: first.data.id, rev: 2, step: null, body: baseBody({ date_from: d36, date_to: d35, items: [metroIt(upload(app, 'DZY901'), 100, { date: d35 })] }) });
+  ok(rsWide.ok === false && (rsWide.errors || []).some((e) => e.code === 'too_late'), 'G4b 再送把起日往前多拉 1 天（36 天前，超出原單第 1 版起訖）→ 整張改用今天算期限 → too_late', rsWide);
   const rs2 = post(app, 'DZY901', 'apvResubmit', { id: first.data.id, rev: 2, step: null, body: baseBody({ date_from: d60, date_to: d60, items: [metroIt(upload(app, 'DZY901'), 100, { date: d60 })] }) });
-  ok(rs2.ok === false && (rs2.errors || []).some((e) => e.code === 'too_late'), 'G4 再送起日 60 天前（超過原單日期往前 30 天）→ 仍拒收', rs2);
+  ok(rs2.ok === false && (rs2.errors || []).some((e) => e.code === 'too_late'), 'G4 再送起日 60 天前 → 仍拒收', rs2);
+  const qw = post(app, 'DZY901', 'apvTravelQuote', { id: first.data.id, body: baseBody({ date_from: d36, date_to: d35, items: [metroIt('FQX', 100, { date: d35 })] }) });
+  ok(qw.ok && qw.data.errors.some((e) => e.code === 'too_late'), 'G4b 試算（帶原單 id）同一套規則：超出原單起訖 → too_late', qw.data && qw.data.errors);
+}
+{
+  // B2 報告重現例：「12/13 送 12/13 的單 → 退回 → 1/13 改成 12/01 的另一趟再送」→ 必須 too_late；同一趟補件（日期不變）仍可送
+  const app = newApp();
+  const SHIFT = 31 * DAY;                       // 「1/13」＝原單送出後 31 天
+  const d01 = ymd(-12);                         // 「12/01」＝原單出差日前 12 天
+  snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+  const a = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }));
+  ok(a.ok, 'B2-0 原單（出差日＝送出日）', a);
+  decide(app, 'DZY902', a.data.id, 'reject', { note: '請改' });
+  const real = app.sb.apvNow_;
+  app.sb.apvNow_ = () => Date.now() + SHIFT;
+  snap(app, 'DZY901', [{ date: d01, rows: [] }, { date: TODAY, rows: [] }], { fetched_at: iso(Date.now() + SHIFT), fresh_at: iso(Date.now() + SHIFT - 60000) });
+  const other = post(app, 'DZY901', 'apvResubmit', { id: a.data.id, rev: 1, step: null, body: baseBody({ date_from: d01, date_to: d01, items: [metroIt(upload(app, 'DZY901'), 100, { date: d01 })] }) });
+  ok(other.ok === false && (other.errors || []).some((e) => e.code === 'too_late'), 'B2-1 重現例：31 天後把退回單改成另一趟（12 天前的出差）再送 → too_late（不再借原單期限）', other);
+  ok(formOf(app, a.data.id).status === 'rejected' && Number(formOf(app, a.data.id).rev) === 1, 'B2-1 被擋下時原單不動（仍是退回、rev 1）');
+  const fresh = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }));
+  ok(fresh.ok === false && (fresh.errors || []).some((e) => e.code === 'too_late'), 'B2-2 對照：31 天後新送原單那天 → too_late');
+  const same = post(app, 'DZY901', 'apvResubmit', { id: a.data.id, rev: 1, step: null, body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 90)] }) });
+  ok(same.ok === true && same.data.rev === 2 && formOf(app, a.data.id).amount === 90, 'B2-3 同一趟補件（日期不變）31 天後再送 → 沿用原單送出日，可以', same);
+  app.sb.apvNow_ = real;
 }
 
 // ============================================================
@@ -644,21 +673,25 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   S.apvTravelSnapPut_('DZY901', [day({ date: d, state: 'ok', rows: [ROW_OK] })]);
   ok(sendT(app, 'DZY901', baseBody({ date_from: d, date_to: d, items: [metroIt(upload(app, 'DZY901'), 50, { date: d })] })).ok, 'K3 重讀後可送');
   // 地圖紀錄：失敗紀錄才能手填；成功紀錄不能手填；別人的不能用
-  const gf = mkGeo(app, 'DZY901', HQP, VENP, 0, 'not_found');
-  const gok = mkGeo(app, 'DZY901', HQP, VENP, 20000);
-  const man = (gid, o) => sendT(app, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gid }] }));
+  const gf = mkGeo(app, 'DZY901', HQP, VENP, 0, 'not_found', iso(Date.now() - 2 * HOUR));
+  // 2026-12-14 B1：同一天同一段路第二筆起要備註 → 這節每筆手填都帶備註（查重本身在 N 節）
+  const man = (gid, o) => sendT(app, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gid, note: '測試手填' }] }));
   snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
   const m1 = man(gf);
   ok(m1.ok && formOf(app, m1.data.id).amount === 55 && bodyOf(app, m1.data.id).items[0].calc.flags.includes('manual_km'), 'K4 地圖查不到 → 手填 12.3 km 單程 → 55、旗標 manual_km', m1);
-  ok(man(gok).ok === false, 'K4 拿「成功」的查詢紀錄來手填 → 拒收');
   ok(man('GNOPE').ok === false && man(undefined).ok === false, 'K4 沒有查詢紀錄就手填 → 拒收');
   const gother = mkGeo(app, 'DZY902', HQP, VENP, 0, 'unavailable');
   ok(man(gother).ok === false, 'K4 用別人的失敗紀錄手填 → 拒收');
   const gdiff = mkGeo(app, 'DZY901', { text: '別的地方' }, VENP, 0, 'quota');
   ok(man(gdiff).ok === false, 'K4 失敗紀錄的起訖與這筆不同 → 拒收');
   // 手填前一筆已用的前提；金額改不了：塞 amount 無效
-  const m2 = sendT(app, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gf, amount: 9999 }] }));
+  const m2 = sendT(app, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gf, amount: 9999, note: '測試手填' }] }));
   ok(m2.ok && formOf(app, m2.data.id).amount === 55, 'K4 手填時塞 amount 無效');
+  // 很少見①（2026-12-14）：之後同起訖查成功 → 舊的失敗紀錄失效，不能再拿來手填
+  const gok = mkGeo(app, 'DZY901', HQP, VENP, 20000, 'ok', iso(Date.now() - HOUR));
+  ok(man(gok).ok === false, 'K4 拿「成功」的查詢紀錄來手填 → 拒收');
+  const m3 = man(gf);
+  ok(m3.ok === false && (m3.errors || []).some((e) => e.code === 'manual_not_allowed' && e.path === 'items.0.geo_fail_id' && /重新查/.test(e.msg)), 'K4b 失敗紀錄之後同起訖已查成功 → 舊失敗紀錄失效（manual_not_allowed、提示重新查）', m3);
   // GeoPut 驗證
   const rec = (o) => Object.assign({ at: iso(), from_text: HQP.text, to_text: VENP.text, from_key: K(app, HQP), to_key: K(app, VENP), from_label: 'a', to_label: 'b', meters: 1000, status: 'ok', err: '' }, o || {});
   const ng = app.sheets.apv_geo._data.length;
@@ -723,6 +756,118 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   const app3 = freshApp();
   app3.sb.setupApprovals();
   ok(['apv_travel_cfg', 'apv_trip_snap', 'apv_geo', 'apv_geo_cache'].every((n) => app3.sheets[n] && app3.sheets[n]._data[0].join() === { apv_travel_cfg: TCFG_H, apv_trip_snap: TSNAP_H, apv_geo: GEO_H, apv_geo_cache: GCACHE_H }[n].join()) && app3.sheets.apv_travel_cfg._data.length === 1, 'L3 setupApprovals 補建四張表（表頭正確、可重跑、設定表不寫預設列）');
+}
+
+// ============================================================
+// N. 2026-12-14 外部審查第 1 輪修正（走 doPost）：B1 同一趟交通重複、B3 無損益對照告警、手填前提失效
+// ============================================================
+{
+  // B1：同一天同一段路（開車用起訖鍵＋方向、來回＝兩個方向；大眾運輸用種類＋起訖站）
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+  const gAB = mkGeo(app, 'DZY901', HQP, VENP, 30000), gBA = mkGeo(app, 'DZY901', VENP, HQP, 30000);
+  const rt = (o) => driveIt(gAB, Object.assign({ round: true }, o || {}));      // 30 km 來回 → 270
+  const ba = (o) => driveIt(gBA, Object.assign({ from: VENP, to: HQP, round: false }, o || {}));   // 30 km 單程 → 135
+  // N1 單內兩列同一趟來回
+  const n1 = sendT(app, 'DZY901', baseBody({ items: [rt(), rt()] }));
+  ok(n1.ok === false && (n1.errors || []).some((e) => e.code === 'dup_need_note' && e.path === 'items.1.note' && /第 1 筆/.test(e.msg)), 'N1 單內兩列同一趟開車來回、第二列沒備註 → dup_need_note（不能送）', n1);
+  const q1 = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [rt(), rt()] }) });
+  ok(q1.ok && q1.data.calc.items[1].calc === null && q1.data.amount === 270 && q1.data.errors.some((e) => e.code === 'dup_need_note'), 'N1 試算：沒備註那筆 calc＝null、不進合計（270，不是 540）', q1.data && q1.data.amount);
+  const n1b = sendT(app, 'DZY901', baseBody({ items: [rt(), rt({ note: '下午再去送一次貨' })] }));
+  const b1 = n1b.ok && bodyOf(app, n1b.data.id);
+  ok(n1b.ok && formOf(app, n1b.data.id).amount === 540 && b1.items[1].calc.flags.includes('dup_item') && b1.items[1].note === '下午再去送一次貨' && !b1.items[0].calc.flags.includes('dup_item'), 'N1 有備註 → 可送（照算 540），第二列旗標 dup_item、備註存進單', n1b);
+  const w1 = b1 && b1.warns.find((w) => w.code === 'dup_item');
+  ok(w1 && w1.item === 1 && w1.same_item === 0 && w1.other_form === '' && w1.note === '下午再去送一次貨', 'N1 整張 warns 有 dup_item（第 2 筆、同單第 1 筆、備註）', b1 && b1.warns);
+  const g1 = getForm(app, 'DZY902', n1b.data.id);
+  ok(g1.ok && g1.data.form.warn_n === 1 && g1.data.form.body.items[1].note === '下午再去送一次貨', 'N1 簽核人看得到備註；warn_n＝1（dup_item 不重複算）', g1.data && g1.data.form.warn_n);
+  // N2 跨單：另一張有效單已有來回 → 這張反向單程（含在來回裡）沒備註擋、有備註標記
+  const n2 = sendT(app, 'DZY901', baseBody({ items: [ba()] }));
+  ok(n2.ok === false && (n2.errors || []).some((e) => e.code === 'dup_need_note' && e.msg.indexOf(n1b.data.id) !== -1), 'N2 別張有效單同天已有來回 → 這張反向單程沒備註 → dup_need_note（訊息帶別張單號）', n2);
+  const n2b = sendT(app, 'DZY901', baseBody({ items: [ba({ note: '晚上回公司拿東西' })] }));
+  const w2 = n2b.ok && bodyOf(app, n2b.data.id).warns.find((w) => w.code === 'dup_item');
+  ok(n2b.ok && formOf(app, n2b.data.id).amount === 135 && w2 && w2.other_form === n1b.data.id && w2.same_item === null, 'N2 有備註 → 可送、warns 指向別張單', n2b);
+  // N3 退回、作廢的單不算
+  decide(app, 'DZY902', n1b.data.id, 'reject', { note: '退' });
+  post(app, 'DZY910', 'apvVoid', { id: n2b.data.id, rev: 1, step: 0, reason: '作廢' });
+  const n3 = sendT(app, 'DZY901', baseBody({ items: [rt()] }));
+  ok(n3.ok && bodyOf(app, n3.data.id).warns.length === 0, 'N3 別張同段的單被退回、被作廢後不算 → 沒備註也能送、不標記', n3);
+}
+{
+  // N4 來回 vs 兩筆反向單程：A→B＋B→A 兩筆單程＝正常去回，不算重複；再有一張來回才算
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+  const gAB = mkGeo(app, 'DZY901', HQP, VENP, 30000), gBA = mkGeo(app, 'DZY901', VENP, HQP, 30000);
+  const two = sendT(app, 'DZY901', baseBody({ items: [driveIt(gAB, { round: false }), driveIt(gBA, { from: VENP, to: HQP, round: false })] }));
+  ok(two.ok && formOf(app, two.data.id).amount === 270 && bodyOf(app, two.data.id).warns.length === 0, 'N4 去程單程＋回程單程（兩筆反向）→ 不算重複、不用備註', two);
+  const rt2 = sendT(app, 'DZY901', baseBody({ items: [driveIt(gAB, { round: true })] }));
+  ok(rt2.ok === false && (rt2.errors || []).some((e) => e.code === 'dup_need_note'), 'N4 再一張同天來回（跟那兩筆單程同一趟）→ 要備註', rt2);
+  // 大眾運輸：同種類同起訖站才算；反方向不算；捷運公車同天第二筆起算
+  const tra = (a, b, o) => Object.assign({ k: 'transit', date: TODAY, mode: 'tra', st_from: a, st_to: b, paid: 100, file: upload(app, 'DZY901') }, o || {});
+  const t1 = sendT(app, 'DZY901', baseBody({ items: [tra('1210', '3300'), tra('3300', '1210')] }));
+  ok(t1.ok && bodyOf(app, t1.data.id).warns.length === 0, 'N5 台鐵去回（反方向）→ 不算重複');
+  const t2 = sendT(app, 'DZY901', baseBody({ items: [tra('1210', '3300')] }));
+  ok(t2.ok === false && (t2.errors || []).some((e) => e.code === 'dup_need_note'), 'N5 別張已有同向同區間台鐵 → 要備註', t2);
+  ok(sendT(app, 'DZY901', baseBody({ items: [tra('1210', '3300', { mode: 'hsr' })] })).ok === true, 'N5 同區間但種類不同（高鐵）→ 不算重複');
+  const mt = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 30, { note: '' }), metroIt(upload(app, 'DZY901'), 30, { note: '' })] }));
+  ok(mt.ok === false && (mt.errors || []).some((e) => e.code === 'dup_need_note' && e.path === 'items.1.note' && /捷運公車/.test(e.msg)), 'N5 捷運公車沒有起訖站：同天第二筆沒備註 → dup_need_note（保守，見 APV_TRAVEL_METRO_DUP）', mt);
+  ok(sendT(app, 'DZY901', baseBody({ items: [{ k: 'park', date: TODAY, paid: 50, file: upload(app, 'DZY901') }, { k: 'park', date: TODAY, paid: 50, file: upload(app, 'DZY901') }] })).ok === true, 'N5 停車不適用（已有每日上限）');
+}
+{
+  // N6 B3：差旅單結案、單位沒有損益表對照 → 不推損益（規則不變），但進 stat 問題清單、匯款清單與匯出看得到
+  const app = newApp();
+  const { body } = ex1852(app);
+  const A = sendT(app, 'DZY901', body);
+  approveAll(app, A.data.id);
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: A.data.id, rev: 1, paid_date: TODAY }).data.status === 'done', 'N6 差旅單結案');
+  setCell(app, 'apv_forms', FORM_H, A.data.id, 'unit', 'yiwu-js');                 // 模擬送件人單位沒有損益對照（審查例 yiwu-js）
+  const adv = send(app, 'DZY901', 'advance', advBody());
+  approveAll(app, adv.data.id);
+  post(app, 'DZY909', 'apvRemitMark', { id: adv.data.id, rev: 1, paid_date: TODAY });
+  setCell(app, 'apv_forms', FORM_H, adv.data.id, 'unit', 'yiwu-js');               // 既有單種同樣無對照：照舊靜默略過（只報、不改）
+  ok(!app.sb.apvPnlClaim_(Date.now(), 50).some((x) => x.form_id === A.data.id || x.form_id === adv.data.id), 'N6 推送規則不變：無對照的差旅單、個人代墊都不推');
+  const st = app.sb.apvPnlStat_(Date.now());
+  const pb = st.problems.find((x) => x.form_id === A.data.id);
+  ok(st.no_store === 1 && st.count >= 1 && pb && pb.state === 'failed' && pb.last_code === 'NO_PNL_STORE' && pb.no_store === true, 'N6 stat：no_store 1、問題清單有這張（failed／NO_PNL_STORE，mini 照既有機制寫通知匣、health 亮 apv_pnl_problem）', st);
+  ok(!st.problems.some((x) => x.form_id === adv.data.id), 'N6 既有單種（個人代墊）無對照：照舊不進問題清單（行為不變）');
+  const rr = remitList(app, 'DZY909', { state: 'paid' }).data.rows.find((x) => x.id === A.data.id);
+  ok(rr && rr.pnl_state === 'no_store' && /未入損益/.test(rr.pnl_text), 'N6 匯款清單該列註明「未入損益：這個單位沒有損益表對照」', rr && [rr.pnl_state, rr.pnl_text]);
+  const ra = remitList(app, 'DZY909', { state: 'paid' }).data.rows.find((x) => x.id === adv.data.id);
+  ok(ra && ra.pnl_state === undefined && ra.pnl_text === undefined, 'N6 個人代墊列不加這個註記（行為不變）');
+  const ex = post(app, 'DZY912', 'apvExport', { month: TODAY.slice(0, 7) }).data.rows;
+  ok(/未入損益/.test(ex.find((x) => x.id === A.data.id).pnl_note || '') && ex.find((x) => x.id === adv.data.id).pnl_note === undefined, 'N6 匯出列：差旅單帶 pnl_note、個人代墊不帶');
+  setCell(app, 'apv_forms', FORM_H, A.data.id, 'updated_at', Date.now() - 31 * DAY);
+  const st2 = app.sb.apvPnlStat_(Date.now());
+  ok(st2.no_store === 1 && !st2.problems.some((x) => x.form_id === A.data.id), 'N6 結案超過 30 天：不再列問題（通知早已寫過），no_store 總數仍算', st2);
+  setCell(app, 'apv_forms', FORM_H, A.data.id, 'unit', 'mala-gf');
+  const st3 = app.sb.apvPnlStat_(Date.now());
+  ok(st3.no_store === undefined && st3.problems.every((x) => x.no_store === undefined), 'N6 沒有無對照差旅單時 stat 不多 no_store 欄（回傳形狀與以前相同）', st3);
+}
+{
+  // N7 很少見①：手填前提＝這段起訖「目前」查不到
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+  const man = (gid) => sendT(app, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gid }] }));
+  mkGeo(app, 'DZY901', HQP, VENP, 20000, 'ok', iso(Date.now() - 5 * HOUR));        // 舊的成功（比失敗早）
+  const gf = mkGeo(app, 'DZY901', HQP, VENP, 0, 'quota', iso(Date.now() - 3 * HOUR));
+  const ok1 = man(gf);
+  ok(ok1.ok === true, 'N7 成功紀錄比失敗紀錄舊、沒有座標對快取 → 仍可手填（額度用完的正常情況）', ok1);
+  decide(app, 'DZY902', ok1.data.id, 'reject', { note: '退' });
+  mkGeo(app, 'DZY902', HQP, VENP, 20000, 'ok', iso(Date.now() - 1 * HOUR));        // 別人之後查成功同一段
+  const r2 = man(gf);
+  ok(r2.ok === false && (r2.errors || []).some((e) => e.code === 'manual_not_allowed'), 'N7 失敗之後有人（別人也算）查成功同起訖 → 舊失敗紀錄失效', r2);
+  // 座標對快取命中（沒有更新的成功紀錄）也算查得到
+  const app2 = newApp();
+  snap(app2, 'DZY901', [{ date: TODAY, rows: [] }]);
+  const gf2 = mkGeo(app2, 'DZY901', HQP, VENP, 0, 'unavailable', iso(Date.now() - HOUR));
+  const man2 = () => sendT(app2, 'DZY901', baseBody({ items: [{ k: 'drive', date: TODAY, from: HQP, to: VENP, round: false, manual_km: 12.3, geo_fail_id: gf2 }] }));
+  const Kx = (p) => app2.sb.apvTravelPlaceKey_(p);
+  app2.sb.apvTravelGeoPut_('DZY909', { at: iso(Date.now() - 400 * DAY), from_text: '別處', to_text: '別處二', from_key: Kx({ text: '別處' }), to_key: Kx({ text: '別處二' }), from_label: '', to_label: '', meters: '', status: 'not_found', err: 'x' },
+    [{ key: Kx(HQP), kind: 'pt', value_json: JSON.stringify({ lat: 24.8, lng: 121.0, label: 'a' }), at: iso() }, { key: Kx(VENP), kind: 'pt', value_json: JSON.stringify({ lat: 24.9, lng: 121.1, label: 'b' }), at: iso() }]);
+  ok(man2().ok === true, 'N7 只有兩端座標快取、沒有座標對距離快取 → 仍可手填');
+  app2.sb.apvTravelGeoPut_('DZY909', { at: iso(Date.now() - 400 * DAY), from_text: '別處', to_text: '別處二', from_key: Kx({ text: '別處' }), to_key: Kx({ text: '別處二' }), from_label: '', to_label: '', meters: '', status: 'not_found', err: 'x' },
+    [{ key: 'rt|24.80000,121.00000|24.90000,121.10000', kind: 'rt', value_json: JSON.stringify({ meters: 15000 }), at: iso() }]);
+  const r3 = man2();
+  ok(r3.ok === false && (r3.errors || []).some((e) => e.code === 'manual_not_allowed'), 'N7 座標對快取命中（按「重新查」就會拿到 15.0 公里）→ 舊失敗紀錄失效', r3);
 }
 
 // ============================================================

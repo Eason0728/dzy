@@ -337,5 +337,42 @@ const BODY = {
   ok(/apvTravelCfgGet/.test(sub) && /travelCfg\.on === true/.test(sub), '送單頁：只有後端開關 on===true 才列差旅餐費分頁');
 }
 
+// ── 2026-12-14 外部審查第 1 輪修正（前端部分）─────────────────
+{
+  // B1：開車也帶備註；改完再送帶回備註；dup_item 不重複算件數；明細顯示備註
+  const d = st.newItem('transit', '2026-12-16');
+  d.tmode = 'drive'; d.from.text = 'A'; d.to.text = 'B'; d.note = ' 下午再去一次 ';
+  d.geo = { key: st.geoKey(d), state: 'ok', id: 'G001', status: 'ok', km10: 300 };
+  eq(st.itemBody(d), { k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, geo_id: 'G001', note: '下午再去一次' }, 'B1 開車明細帶備註（去頭尾空白）');
+  const d2 = st.newItem('transit', '2026-12-16'); d2.tmode = 'drive'; d2.from.text = 'A'; d2.to.text = 'B';
+  ok(!('note' in st.itemBody(d2)), 'B1 開車沒填備註：不帶 note 欄');
+  const back = st.stateFromBody({ date_from: '2026-12-16', date_to: '2026-12-16', items: [{ k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, geo_id: 'G001', note: '下午再去一次', calc: { km10: 300 } }] }, {});
+  ok(back.items[0].note === '下午再去一次' && st.itemBody(back.items[0]).note === '下午再去一次', 'B1 改完再送：開車備註帶回');
+  ok(lib.TRAVEL_FLAG_LABEL.dup_item === '同一天同一段路重複（看備註）', 'B1 dup_item 中文');
+  const body = { date_from: '2026-12-16', date_to: '2026-12-16', cfg: { rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6 }, days: [],
+    items: [{ k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, note: '', calc: { src: 'map', km10: 300, legs: 2, rate_c: 450, amount: 270, from_label: 'A', to_label: 'B', flags: [] } },
+      { k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, note: '下午<b>再去</b>', calc: { src: 'map', km10: 300, legs: 2, rate_c: 450, amount: 270, from_label: 'A', to_label: 'B', flags: ['dup_item'] } }],
+    totals: { drive: 540, transit: 0, park: 0, meal: 0, total: 540 },
+    warns: [{ code: 'dup_item', date: '2026-12-16', k: 'drive', item: 1, same_item: 0, other_form: '', note: '下午<b>再去</b>' }] };
+  ok(tc.travelNotes(body).length === 1 && tc.travelFlagCount({ body }) === 1, 'B1 dup_item：warns 一筆＋明細旗標 → 只算 1 項（同後端 warn_n）');
+  const html = tc.travelBodyHtml({ type: 'travel', amount: 540, body }, esc);
+  ok(/data-role="travel-note">備註：下午&lt;b&gt;再去&lt;\/b&gt;/.test(html) && (html.match(/data-role="travel-note"/g) || []).length === 1, 'B1 明細顯示備註（轉義；沒備註的不顯示）');
+  ok(/tag-warn" data-flag="dup_item"/.test(html), 'B1 dup_item 黃色標記');
+  // 很少見①：後端錯誤碼依明細分組（manual_not_allowed → 就近「重新查距離」）
+  const errs = [{ path: 'items.1.geo_fail_id', code: 'manual_not_allowed', msg: 'x' }, { path: 'items[0].note', code: 'dup_need_note', msg: 'y' }, { path: 'date_from', code: 'too_late', msg: 'z' }];
+  eq(st.itemErrorCodes(errs, 1), ['manual_not_allowed'], '很少見① 第 2 筆的錯誤碼');
+  eq(st.itemErrorCodes(errs, 0), ['dup_need_note'], '第 1 筆的錯誤碼（items[0] 寫法也認）');
+  eq(st.itemErrorCodes(undefined, 0), [], '沒有 errors 不當掉');
+  const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+  ok(/manual_not_allowed/.test(form) && /重新查距離/.test(form) && /NOTE_LABEL/.test(form), '送單頁：開車有備註欄、手填被拒時就近給「重新查距離」');
+  // B3：匯出 CSV 不加欄，差旅單無損益對照的註記加在「說明」後面
+  const csv = lib.toCsv([{ id: 'APV-T9', rev: 1, type: 'travel', amount: 540, desc: '出差', pnl_note: '未入損益：測試', travel: { drive: 540, transit: 0, park: 0, meal: 0 } }, { id: 'APV-A9', rev: 1, type: 'advance', amount: 1, desc: '文具' }], () => 'T').split('\r\n');
+  ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
+  const remit = await import('../modules/remit/lib.js');
+  const fr = remit.flatRow({ id: 'APV-T9', type: 'travel', desc: '出差', amount: 540, self_pay: true, pnl_state: 'no_store', pnl_text: '未入損益：測試' });
+  const fa = remit.flatRow({ id: 'APV-A9', type: 'advance', desc: '文具', amount: 1, self_pay: true });
+  ok(fr.desc === '出差【未入損益：測試】' && fa.desc === '文具' && remit.PNL_BAD.no_store === true, 'B3 匯款清單匯出：差旅單說明後面加註（紅字樣式），其他單不變');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

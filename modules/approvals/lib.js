@@ -183,6 +183,7 @@ export function toCsv(rows, fmtTime) {
     if (timeKeys[k] && v) v = ft(v);
     if (k === 'type') v = TYPE_LABEL[v] || v;
     if (k === 'category') v = r.type === 'travel' && (!v || v === 'travel') ? '差旅餐費' : (CATEGORY[v] || v);
+    if (k === 'desc' && r.pnl_note) v = `${v === undefined || v === null ? '' : v}【${r.pnl_note}】`;   // 差旅單單位沒有損益對照（後端給；2026-12-14 審查 B3），不加欄、加在說明後面
     return csvCell(v);
   }).join(','));
   return '﻿' + [head].concat(lines).join('\r\n');
@@ -267,7 +268,7 @@ export function buildAlerts(data) {
 export const TRAVEL_FLAG_LABEL = {
   manual_km: '手填公里（地圖查不到）', map_landmark: '用地標', no_fare: '查無自強號區間（實付照給）', cap_cut: '超過上限只給上限',
   no_trip_claim: '查無出差單（同仁申請餐費）', trip_pending: '出差單審核中', trip_unavailable: '出差單讀不到',
-  trip_stale: '出差單資料超過 30 分鐘沒更新', dup_item: '同日同項目在別張單也有', meal_dup: '這天餐費別張單已給'
+  trip_stale: '出差單資料超過 30 分鐘沒更新', dup_item: '同一天同一段路重複（看備註）', meal_dup: '這天餐費別張單已給'
 };
 /** 只是說明來源、不算異常（不計入「有 N 項要注意」） */
 export const TRAVEL_FLAG_INFO = ['map_landmark'];
