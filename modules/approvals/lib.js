@@ -268,8 +268,15 @@ export function buildAlerts(data) {
 export const TRAVEL_FLAG_LABEL = {
   manual_km: '手填公里（地圖查不到）', map_landmark: '用地標', no_fare: '查無自強號區間（實付照給）', cap_cut: '超過上限只給上限',
   no_trip_claim: '查無出差單（同仁申請餐費）', trip_pending: '出差單審核中', trip_unavailable: '出差單讀不到',
-  trip_stale: '出差單資料超過 30 分鐘沒更新', dup_item: '同一天同一段路重複（看備註）', meal_dup: '這天餐費別張單已給'
+  trip_stale: '出差單資料超過 30 分鐘沒更新', dup_item: '同一天同一段路重複（看備註）', meal_dup: '這天餐費別張單已給',
+  resubmit_changed: '退回後再送：日期或明細有變更'
 };
+/** resubmit_changed 旗標的 changed 類別碼 → 中文（後端 apvTravelResubmitChanges_） */
+export const TRAVEL_CHANGE_LABEL = { range: '出差起訖日', desc: '事由', count: '明細筆數', date: '明細日期', mode: '交通種類', route: '起訖', paid: '實付金額', unknown: '無法和上一版比對' };
+/** changed 陣列 → 「出差起訖日、事由」；沒有可讀的類別回空字串 */
+export function changeText(changed) {
+  return (Array.isArray(changed) ? changed : []).map((c) => TRAVEL_CHANGE_LABEL[c]).filter(Boolean).join('、');
+}
 /** 只是說明來源、不算異常（不計入「有 N 項要注意」） */
 export const TRAVEL_FLAG_INFO = ['map_landmark'];
 export const TRAVEL_MODE_LABEL = { drive: '自行開車騎車', hsr: '高鐵', tra: '台鐵', bus: '客運', taxi: '計程車', metro: '捷運公車' };

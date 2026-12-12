@@ -181,12 +181,14 @@ const FORM_H = ['id', 'type', 'status', 'sender', 'unit', 'subject', 'amount', '
 const FILE_H = ['id', 'owner', 'form_id', 'path', 'bytes', 'sha256', 'created_at', 'kind', 'state', 'seq', 'rev', 'deleting_at'];
 const ageStep = (app, id, ms) => setCell(app, 'apv_forms', FORM_H, id, 'step_at', Date.now() - ms);
 const HOUR = 3600 * 1000;
-const SHA = 'a'.repeat(64);
+let shaSeq = 0;
+/** 每次上傳預設是「不同的照片」（內容雜湊不同）；要測「同一張照片再傳一次」就傳同一個 sha */
+const newSha = (tag) => crypto.createHash('sha256').update('mock-photo:' + (tag || ++shaSeq)).digest('hex');
 
 let cid = 0;
 const newCid = () => 'client-' + (++cid) + '-' + crypto.randomBytes(4).toString('hex');
-function upload(app, emp, kind) {
-  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: SHA });
+function upload(app, emp, kind, sha) {
+  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: sha || newSha() });
   if (!r.ok) throw new Error('upload 失敗 ' + J(r));
   if (!app.sb.apvFileCommit_(r.id).ok) throw new Error('commit 失敗');   // jobs 在 rename 成功後呼叫
   return r.id;
@@ -456,7 +458,7 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(lv(30000) === 'gm:pending,fin_head:pending|30000', 'F1 合計 30,000（含）→ 第 3 級');
   ok(lv(30001) === 'chair:pending,fin_head:pending|30001', 'F1 合計 30,001 → 第 4 級（董事長）');
   // 試算的路線預覽用同一個合計
-  const q = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt('FQ1', 30001)] }) });
+  const q = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 30001)] }) });
   ok(q.data.amount === 30001 && q.data.route.steps[0].role === 'chair', 'F2 試算的路線預覽用同一個合計（30,001 → 第 4 級）', q.data.route);
   const q2 = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt('', 30001)] }) });
   ok(q2.data.errors.some((e) => e.code === 'need_file') && q2.data.calc.items[0].calc === null && q2.data.amount === 0 && q2.data.route === null, 'F2 試算：缺收據回錯誤、該筆不進合計、沒有路線', q2.data);
@@ -947,6 +949,102 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
     ok(post(withT, 'DZY910', 'apvVoid', { id: t4.data.id, rev: 1, step: null, reason: '舊版作廢' }).ok === true, 'M3 舊版：差旅單照常作廢');
     ok(post(withT, 'DZY901', 'apvResubmit', { id: t4.data.id, rev: 1, step: null, body: {} }).ok === false, 'M3 已知差異：舊版被退回的差旅單改不了再送（回錯、不丟例外）');
   }
+}
+
+// ============================================================
+// R2. 第 2 輪外部審查（2026-12-14）：收據內容雜湊防重、退回再送變更提示
+// ============================================================
+{
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY }]); snap(app, 'DZY902', [{ date: TODAY }]);
+  const SA = newSha('same-photo'), SB = newSha('other-photo');
+  // 同一張照片傳兩次＝兩個檔號、同一個雜湊（捷運公車沒有路段查重，這是唯一的防線）
+  const p1 = upload(app, 'DZY901', 'receipt', SA), p2 = upload(app, 'DZY901', 'receipt', SA), p3 = upload(app, 'DZY901', 'receipt', SB);
+  const two = baseBody({ items: [metroIt(p1, 60), metroIt(p2, 60)] });
+  const q = post(app, 'DZY901', 'apvTravelQuote', { body: two });
+  ok(q.ok && q.data.errors.some((e) => e.code === 'file_dup' && e.path === 'items.1.file') && q.data.calc.totals.transit === 60 && q.data.calc.items[1].calc === null, 'R2-B1 單內：同一張照片傳兩次（兩個檔號）→ 第 2 筆 file_dup、不進合計（60 不是 120）', q.data);
+  const s1 = sendT(app, 'DZY901', two);
+  ok(s1.ok === false && (s1.errors || []).some((e) => e.code === 'file_dup'), 'R2-B1 單內：送單被擋（不是兩筆各 60＝120）', s1);
+  ok(post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt(p1, 60), metroIt(p3, 60)] }) }).data.errors.length === 0, 'R2-B1 單內：兩張不同照片 → 可送');
+  // 跨單：A 送出後（signing），B 用同一張照片重新上傳的新檔號
+  const A = sendT(app, 'DZY901', baseBody({ items: [metroIt(p1, 60)] }));
+  ok(A.ok === true, 'R2-B1 A 單送出（signing）', A);
+  const p4 = upload(app, 'DZY901', 'receipt', SA);
+  const qb = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt(p4, 60)] }) });
+  ok(qb.data.errors.some((e) => e.code === 'file_dup' && e.path === 'items.0.file' && e.msg.includes(A.data.id)), 'R2-B1 跨單：同一張照片重新上傳 → file_dup、訊息寫出 A 單單號', qb.data.errors);
+  const sb2 = sendT(app, 'DZY901', baseBody({ items: [metroIt(p4, 60)] }));
+  ok(sb2.ok === false && (sb2.errors || []).some((e) => e.code === 'file_dup'), 'R2-B1 跨單：送單被擋');
+  // 再送：排除原單自己（A 退回後，用同一張照片的新檔號再送）
+  decide(app, 'DZY902', A.data.id, 'reject', { note: '請改' });
+  const rs = post(app, 'DZY901', 'apvResubmit', { id: A.data.id, rev: 1, step: null, body: baseBody({ items: [metroIt(p1, 70)] }) });
+  ok(rs.ok === true, 'R2-B1 再送：原單自己的照片不算重複（原單排除）', rs);
+  // A 退回後釋放：B 單改用同一張照片可以送
+  decide(app, 'DZY902', A.data.id, 'reject', { note: '再改' });
+  const sb3 = sendT(app, 'DZY901', baseBody({ items: [metroIt(p4, 60)] }));
+  ok(sb3.ok === true, 'R2-B1 退回的單釋放照片：B 單用同一張照片可以送', sb3);
+  // 作廢也釋放
+  const SC = newSha('void-photo');
+  const c1 = upload(app, 'DZY901', 'receipt', SC), c2 = upload(app, 'DZY901', 'receipt', SC);
+  const C = sendT(app, 'DZY901', baseBody({ items: [metroIt(c1, 50)] }));
+  ok(sendT(app, 'DZY901', baseBody({ items: [metroIt(c2, 50)] })).ok === false, 'R2-B1 C 單簽核中 → 同照片被擋');
+  const vd = post(app, 'DZY910', 'apvVoid', { id: C.data.id, rev: 1, step: 0, reason: '測試作廢' });
+  const sc2 = vd.ok ? sendT(app, 'DZY901', baseBody({ items: [metroIt(c2, 50)] })) : vd;
+  ok(sc2.ok === true, 'R2-B1 作廢的單釋放照片（作廢本身：' + (vd.ok ? 'ok' : J(vd)) + '）', sc2);
+  // 別人的同一張照片不影響本人（只比本人的單）
+  const o1 = upload(app, 'DZY902', 'receipt', SB);
+  ok(post(app, 'DZY902', 'apvTravelQuote', { body: baseBody({ items: [metroIt(o1, 60)] }) }).data.errors.every((e) => e.code !== 'file_dup'), 'R2-B1 只比本人的單：別人用過同一個雜湊不擋，也不洩漏');
+}
+{
+  // 舊檔沒有雜湊：不放行
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY }]);
+  const f1 = upload(app, 'DZY901'), f2 = upload(app, 'DZY901');
+  setCell(app, 'apv_files', FILE_H, f1, 'sha256', '');
+  const q = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt(f1, 60)] }) });
+  ok(q.data.errors.some((e) => e.code === 'file_hash_missing' && e.path === 'items.0.file') && q.data.calc.items[0].calc === null, 'R2-B1 這張單的收據在檔案帳沒有雜湊 → file_hash_missing（不放行、不進合計）', q.data.errors);
+  const s = sendT(app, 'DZY901', baseBody({ items: [metroIt(f1, 60)] }));
+  ok(s.ok === false && (s.errors || []).some((e) => e.code === 'file_hash_missing'), 'R2-B1 送單被擋（回 file_hash_missing）', s);
+  // 別張有效單的收據沒有雜湊
+  const A = sendT(app, 'DZY901', baseBody({ items: [metroIt(f2, 60)] }));
+  setCell(app, 'apv_files', FILE_H, f2, 'sha256', '');
+  const f3 = upload(app, 'DZY901');
+  const qb = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [metroIt(f3, 60)] }) });
+  ok(qb.data.errors.some((e) => e.code === 'other_form_bad' && e.msg.includes(A.data.id)), 'R2-B1 別張有效單的收據沒有雜湊 → other_form_bad（無法確認，不放行）', qb.data.errors);
+}
+{
+  // 既有單種的收據行為不變：個人代墊兩張內容相同的照片仍可送（本輪只改差旅單）
+  const app = newApp();
+  const SX = newSha('same');
+  const e1 = post(app, 'DZY901', 'apvSubmit', { client_id: newCid(), type: 'advance', body: advBody({ amount: 100 }), files: [upload(app, 'DZY901', 'receipt', SX)] });
+  const e2 = post(app, 'DZY901', 'apvSubmit', { client_id: newCid(), type: 'advance', body: advBody({ amount: 100 }), files: [upload(app, 'DZY901', 'receipt', SX)] });
+  ok(e1.ok && e2.ok, 'R2-B1 個人代墊：內容相同的收據行為不變（仍可送）', [e1, e2]);
+}
+{
+  // #7 退回後再送有變更的提示
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY }]);
+  const fa = upload(app, 'DZY901');
+  const A = sendT(app, 'DZY901', baseBody({ items: [metroIt(fa, 100)] }));
+  ok(A.ok && bodyOf(app, A.data.id).warns.every((w) => w.code !== 'resubmit_changed'), 'R2#7 新送：沒有 resubmit_changed');
+  decide(app, 'DZY902', A.data.id, 'reject', { note: '請改' });
+  // 完全沒變（只改備註、重新上傳同樣金額的收據）→ 不加旗標
+  const same = post(app, 'DZY901', 'apvResubmit', { id: A.data.id, rev: 1, step: null, body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 100, { note: '補充說明' })] }) });
+  ok(same.ok === true && bodyOf(app, A.data.id).warns.every((w) => w.code !== 'resubmit_changed'), 'R2#7 再送沒變（只改備註、換收據檔）→ 不加旗標', same);
+  decide(app, 'DZY902', A.data.id, 'reject', { note: '再改' });
+  const n0 = post(app, 'DZY902', 'apvGet', { id: A.data.id }).data.form.warn_n;
+  // 改實付金額與事由 → 旗標列出 desc、paid
+  const q = post(app, 'DZY901', 'apvTravelQuote', { id: A.data.id, body: baseBody({ desc: '另一件事', items: [metroIt(upload(app, 'DZY901'), 130)] }) });
+  const w0 = q.data.calc.warns.find((w) => w.code === 'resubmit_changed');
+  ok(w0 && J(w0.changed) === '["desc","paid"]', 'R2#7 試算（帶原單 id）就看得到：改了事由與實付金額 → changed＝desc、paid', q.data.calc.warns);
+  const rs = post(app, 'DZY901', 'apvResubmit', { id: A.data.id, rev: 2, step: null, body: baseBody({ desc: '另一件事', items: [metroIt(upload(app, 'DZY901'), 130)] }) });
+  ok(rs.ok === true, 'R2#7 再送成功（只提示，不擋）', rs);
+  const b = bodyOf(app, A.data.id);
+  const w = b.warns.find((x) => x.code === 'resubmit_changed');
+  ok(w && J(w.changed) === '["desc","paid"]', 'R2#7 單上存了 resubmit_changed 旗標與變更類別', b.warns);
+  const g = post(app, 'DZY902', 'apvGet', { id: A.data.id });
+  ok(g.data.form.warn_n === n0 + 1, 'R2#7 簽核人看到的 warn_n 有算這一項', g.data.form.warn_n);
+  const mine = post(app, 'DZY901', 'apvMine', {}).data.forms.find((x) => x.id === A.data.id);
+  ok(mine.warn_n === g.data.form.warn_n && mine.warn_n >= 1, 'R2#7 我的單列表的 warn_n 一致');
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

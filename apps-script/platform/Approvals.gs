@@ -2883,13 +2883,62 @@ function apvTravelRun_(c, body, existing) {
     if (APV_TRAVEL_OTHER_STATUS.indexOf(f.status) === -1) return;
     others.push({ id: f.id, body: f.body_json, body_json: f.body_json });
   });
-  return apvTravelCalc_({
+  var fileSha = apvTravelFileShaOf_(emp, body, others);
+  var r = apvTravelCalc_({
     body: body, cfg: cfg.cfg, emp: emp, now_ms: c.now,
     base_date: existing ? apvTodayYmd_(existing.created_at) : undefined,
     base_range: existing ? apvTravelFirstRange_(existing) : undefined,
     form_id: existing ? existing.id : undefined,
-    trips: apvTravelTripsOf_(emp), geos: apvTravelGeosFor_(body, c.now), others: others
+    trips: apvTravelTripsOf_(emp), geos: apvTravelGeosFor_(body, c.now), others: others,
+    file_sha: fileSha
   });
+  r.file_not_own = apvTravelFilesNotOwn_(emp, body);
+  // 退回後再送：跟上一版比，起訖日、事由、明細有變就在單上加一個提醒（進 warns＝進 warn_n；只提示，不改期限規則；2026-12-14 第 2 輪）
+  if (existing && r.calc && Array.isArray(r.calc.warns)) {
+    var ch = apvTravelResubmitChanges_(apvBodyOf_(existing), r.calc);
+    if (ch.length) r.calc.warns.push({ code: 'resubmit_changed', changed: ch });
+  }
+  return r;
+}
+
+/** body 裡用到、但檔案帳上不是「送件人自己的收據」的檔號（不存在、別人的、種類不對）；送單時這種檔回 file_invalid（跟其他單種一致） */
+function apvTravelFilesNotOwn_(emp, body) {
+  var ids = [];
+  (body && Array.isArray(body.items) ? body.items : []).forEach(function (it) {
+    if (it && typeof it.file === 'string' && it.file.trim() && ids.indexOf(it.file.trim()) < 0) ids.push(it.file.trim());
+  });
+  if (!ids.length) return [];
+  var me = String(emp).toUpperCase();
+  var have = Object.create(null);
+  apvReadFiles_().forEach(function (fr) { if (fr.o.owner === me && fr.o.kind === 'receipt') have[fr.o.id] = true; });
+  return ids.filter(function (id) { return have[id] !== true; });
+}
+
+/**
+ * 收據照片的內容雜湊：回 {檔號: sha256}，只含「這張單（body）與其他有效差旅單（others）用到的收據」且「檔案帳上是送件人自己的收據」。
+ * 雜湊來源：mini 上傳時對落地檔案自己算（apv.js filePut，不是前端傳的），由 apvFileRegister_ 驗格式後存進 apv_files.sha256。
+ * 檔案帳沒有這個檔、不是本人的、雜湊空白或格式不對 → 不放進結果（apvTravelCalc_ 會當成查不到而不放行）。
+ */
+function apvTravelFileShaOf_(emp, body, others) {
+  var want = Object.create(null);
+  var take = function (b) {
+    if (typeof b === 'string') b = apvParseJson_(b, null);
+    if (!b || typeof b !== 'object' || !Array.isArray(b.items)) return;
+    b.items.forEach(function (it) {
+      if (it && typeof it.file === 'string' && it.file.trim()) want[it.file.trim()] = true;
+    });
+  };
+  take(body);
+  (others || []).forEach(function (o) { take(o && o.body); });
+  var out = Object.create(null);
+  if (!Object.keys(want).length) return out;
+  var me = String(emp).toUpperCase();
+  apvReadFiles_().forEach(function (fr) {
+    var o = fr.o;
+    var sha = String(o.sha256 || '').trim().toLowerCase();
+    if (want[o.id] === true && o.owner === me && o.kind === 'receipt' && /^[0-9a-f]{64}$/.test(sha)) out[o.id] = sha;
+  });
+  return out;
 }
 
 /** apvNormalize_ 的 travel 分支。回 {ok, body（後端重算的正規化結果）, amount（重算的合計）, …} 或 apvFail_ */
@@ -2897,6 +2946,8 @@ function apvTravelNormalize_(c, b, existing) {
   if (!apvTravelReady_()) return apvTravelNotReady_();
   if (JSON.stringify(b).length > 200000) return apvFail_('bad_request', '單據太大，請拆成兩張');
   var r = apvTravelRun_(c, b, existing);
+  // 只因為「收據不存在或不是本人上傳的」而查不到雜湊：維持原本的 file_invalid（同其他單種）
+  if (r.errors.length && r.file_not_own && r.file_not_own.length && r.errors.every(function (e) { return e.code === 'file_hash_missing'; })) return apvFail_('file_invalid', '收據照片不存在或不是你上傳的');
   if (r.errors.length || !r.calc) return apvTravelErrFail_(r.errors);
   var amount = r.amount;
   if (typeof amount !== 'number' || !isFinite(amount) || Math.floor(amount) !== amount || amount < 1 || amount > APV_AMOUNT_MAX) return apvFail_('bad_amount', '這張單沒有可核給的金額');

@@ -7,7 +7,7 @@
  */
 'use strict';
 
-import { TRAVEL_FLAG_LABEL, TRAVEL_FLAG_INFO, TRAVEL_MODE_LABEL, money, fmtTenth, fmtHundredth } from './lib.js';
+import { TRAVEL_FLAG_LABEL, TRAVEL_FLAG_INFO, TRAVEL_MODE_LABEL, money, fmtTenth, fmtHundredth, changeText } from './lib.js';
 
 // 站代碼 → 站名（單上只存代碼；明細開啟前由 loadStationNames 補，沒載到就顯示代碼）
 let stationNames = null;
@@ -65,7 +65,7 @@ export function travelNotes(body) {
     // dup_item 每筆在 warns 已有一筆（含備註），明細旗標不重複算（同後端 apvTravelWarnN_）
     fl.forEach((c) => { if (TRAVEL_FLAG_INFO.indexOf(c) === -1 && c !== 'dup_item') out.push({ code: c, date: it.date, k: it.k }); });
   });
-  (Array.isArray(b.warns) ? b.warns : []).forEach((w) => { if (w && w.code) out.push({ code: w.code, date: w.date, k: w.k }); });
+  (Array.isArray(b.warns) ? b.warns : []).forEach((w) => { if (w && w.code) out.push({ code: w.code, date: w.date, k: w.k, changed: Array.isArray(w.changed) ? w.changed : undefined }); });
   (Array.isArray(b.days) ? b.days : []).forEach((d) => {
     const t = (d && d.trip) || {};
     if (t.state === 'pending' && !has('trip_pending', d.date)) out.push({ code: 'trip_pending', date: d.date });
@@ -174,7 +174,7 @@ export function travelBodyHtml(form, esc) {
   const notes = travelNotes(b);
   const noteHtml = notes.length
     ? `<div data-role="travel-notes" style="${WARN_BOX}"><div class="card-title">有 ${notes.length} 項要注意</div>
-        <div class="btn-row">${notes.map((n) => `<span class="tag tag-warn" data-flag="${esc(n.code)}">${esc(n.date ? `${n.date.slice(5).replace('-', '/')} ` : '')}${esc(flagLabel(n.code))}</span>`).join(' ')}</div></div>`
+        <div class="btn-row">${notes.map((n) => `<span class="tag tag-warn" data-flag="${esc(n.code)}">${esc(n.date ? `${n.date.slice(5).replace('-', '/')} ` : '')}${esc(flagLabel(n.code))}${n.code === 'resubmit_changed' && changeText(n.changed) ? esc(`（${changeText(n.changed)}）`) : ''}</span>`).join(' ')}</div></div>`
     : '';
   const period = b.date_from ? (b.date_to && b.date_to !== b.date_from ? `${b.date_from} ～ ${b.date_to}` : b.date_from) : '';
   const itemRows = items.map((it) => itemRowHtml(it, cfg, esc)).join('');

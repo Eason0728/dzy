@@ -140,7 +140,11 @@ function sampleState() {
   ok(st.localProblems(S, TODAY).some((x) => /出差事由/.test(x.msg)), '沒填事由：擋');
   const E = st.newState(TODAY);
   E.desc = '出差';
-  ok(st.localProblems(E, TODAY).some((x) => /還沒有可核給的項目/.test(x.msg)), '一筆明細也沒有、也沒申請餐費：擋');
+  ok(!st.localProblems(E, TODAY).some((x) => /還沒有可核給的項目|可核給/.test(x.msg)) && st.localProblems(E, TODAY).length === 0, 'R2 沒有任何明細、也沒申請餐費：本機不擋（純餐費單由後端試算決定；合計 0 時 problems() 擋，見下方原始碼檢查）');
+  {
+    const form0 = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+    ok(/typeof q\.data\.amount === 'number' && q\.data\.amount > 0\)\) out\.push\('這張單沒有可核給的金額'\)/.test(form0), 'R2 合計 0（或不是數字）時仍擋送：以後端試算的 amount 為準');
+  }
   E.claims = [TODAY];
   ok(!st.localProblems(E, TODAY).some((x) => /還沒有可核給的項目/.test(x.msg)), '只申請餐費可以（查無出差單的日子）');
   const P = st.newItem('park', '2026-12-16'); P.paid = '0'; P.file = 'F'; E.items.push(P);
@@ -218,7 +222,7 @@ const BODY = {
   ok(tc.transitFormula(BODY.items[2]) === '實付 300，自強號上限 278，核給 278', '台鐵算式：實付 300，自強號上限 278，核給 278');
   ok(/查無自強號區間（不設上限），核給 180/.test(tc.transitFormula(BODY.items[3])) && /不設上限，核給 45/.test(tc.transitFormula(BODY.items[4])), '同站／捷運公車算式');
   eq(tc.flagLabel('manual_km'), '手填公里（地圖查不到）', '旗標中文');
-  ok(Object.keys(lib.TRAVEL_FLAG_LABEL).length === 10, '十個旗標代碼都有中文');
+  ok(Object.keys(lib.TRAVEL_FLAG_LABEL).length === 11 && lib.TRAVEL_FLAG_LABEL.resubmit_changed === '退回後再送：日期或明細有變更', '十一個旗標代碼都有中文（第 2 輪加 resubmit_changed）');
   ok(/tag-warn/.test(tc.flagTags(['cap_cut'], esc)) && !/tag-warn/.test(tc.flagTags(['map_landmark'], esc)), '用地標灰色、其他旗標黃色');
   const notes = tc.travelNotes(BODY);
   eq(notes.map((n) => n.code), ['cap_cut', 'cap_cut', 'no_fare'], '要注意清單：明細旗標 cap_cut×2、no_fare（出差單資料只舊 5 分鐘，不算 trip_stale）');
@@ -378,7 +382,8 @@ const BODY = {
 {
   const T = st.tripBadText('2026-12-16');
   ok(T === '2026-12-16：這張出差單的時數資料有問題，請洽人資或資訊' && st.tripBadText('') === '這張出差單的時數資料有問題，請洽人資或資訊', 'R2 tripBadText 文字');
-  eq(st.tripBadDates({ '2026-12-17': { rows: [{ hours: 5 }] }, '2026-12-16': { rows: [{ hours: -1, hours_raw_bad: true }] }, '2026-12-18': { rows: [{ hours: 'abc', hours_raw_bad: true }] }, '2026-12-19': { rows: [{ hours_raw_bad: false }] }, '2026-12-20': {} }), ['2026-12-16', '2026-12-18'], 'R2 tripBadDates：只列有 hours_raw_bad 的日子（升冪）');
+  eq(st.tripBadDates({ '2026-12-17': { rows: [{ hours: 5, status: 'approved' }] }, '2026-12-16': { rows: [{ hours: -1, hours_raw_bad: true, status: 'approved' }] }, '2026-12-18': { rows: [{ hours: 'abc', hours_raw_bad: true, status: 'approved' }] }, '2026-12-19': { rows: [{ hours_raw_bad: false, status: 'approved' }] }, '2026-12-20': {} }), ['2026-12-16', '2026-12-18'], 'R2 tripBadDates：只列「已核准且有 hours_raw_bad」的日子（升冪）');
+  eq(st.tripBadDates({ '2026-12-16': { rows: [{ hours: -1, hours_raw_bad: true, status: 'pending' }] }, '2026-12-17': { rows: [{ hours: '?', hours_raw_bad: true, status: 'voided' }, { hours: 8, status: 'approved' }] }, '2026-12-18': { rows: [{ hours: -1, hours_raw_bad: true }] }, '2026-12-19': { rows: [{ hours: -1, hours_raw_bad: true, status: 'pending' }, { hours: '?', hours_raw_bad: true, status: 'approved' }] } }), ['2026-12-19'], 'R2-c 審核中、已作廢（或沒有狀態）的壞時數列不擋；同一天另有已核准的壞列才擋');
   eq(st.tripBadDates(undefined), [], 'R2 tripBadDates 沒資料不當掉');
   const g = st.groupErrors([
     { path: 'days.2026-12-16', code: 'trip_bad', msg: '2026-12-16 的出差單時數格式不對，請聯絡管理者' },
@@ -386,7 +391,22 @@ const BODY = {
   ], 1);
   eq(g.general, [T, '2026-12-17 的出差單資料格式不對，請重新讀取'], 'R2 後端 trip_bad（時數）→ 清楚的中文；其他 trip_bad 維持後端訊息');
   const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+  ok(/hours_raw_bad === true \? \(r\.status === 'approved'/.test(form), 'R2-c 帶入區塊：只有已核准的壞時數列顯示紅字，其他列顯示「不影響」');
   ok(/hours_raw_bad === true/.test(form) && /data-role="trip-hours-bad"/.test(form) && /tripBadDates\(trips\.days\)/.test(form), 'R2 送單頁：帶入區塊對 hours_raw_bad 的列顯示提示、並擋送出');
+}
+
+// ── 2026-12-14 第 2 輪 #7：退回後再送有變更的黃色提示 ────
+{
+  const b = JSON.parse(JSON.stringify(BODY));
+  b.warns = (b.warns || []).concat([{ code: 'resubmit_changed', changed: ['range', 'paid'] }]);
+  const n = tc.travelNotes(b).find((x) => x.code === 'resubmit_changed');
+  ok(n && JSON.stringify(n.changed) === '["range","paid"]', 'R2#7 travelNotes 帶出 changed 類別');
+  const html = tc.travelBodyHtml({ type: 'travel', amount: 1, body: b }, esc);
+  ok(html.includes('data-flag="resubmit_changed"') && html.includes('退回後再送：日期或明細有變更（出差起訖日、實付金額）'), 'R2#7 簽核人／送件人明細：黃色「退回後再送：日期或明細有變更」並列出改了哪幾類', html.slice(0, 300));
+  ok(lib.changeText(['desc', 'count', 'date', 'mode', 'route', 'paid']) === '事由、明細筆數、明細日期、交通種類、起訖、實付金額' && lib.changeText(['x']) === '' && lib.changeText(undefined) === '' && lib.changeText(['unknown']) === '無法和上一版比對', 'R2#7 changeText 各類別中文');
+  ok(tc.travelFlagCount({ warn_n: 2 }) === 2 && tc.travelFlagCount({ body: b }) === tc.travelNotes(b).length, 'R2#7 卡片件數：warn_n 優先，沒有時從 body 數（含 resubmit_changed）');
+  const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+  ok(/data-role="resubmit-changed"/.test(form), 'R2#7 再送頁試算結果下方顯示「這次改了…」');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

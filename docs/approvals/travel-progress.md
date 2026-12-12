@@ -72,3 +72,4 @@ Q1 損益科目（推薦整張 A105）／Q2 計程車客運同站（推薦實付
 | 12-13 | 設計 | dzy-senior | 完成 v1 | 1 | 本檔＋travel-spec.md |
 | 12-13 | A1 計算核心 | dzy-senior | 完成（分支 feat/apv-travel-a1） | 1 | test/apv-travel-calc.test.mjs、test/apv-travel-fare.test.mjs |
 | 12-14 | 外部審查第 1 輪修正（B1–B3、很少見①②③，平台端） | dzy-senior | 完成；calc 191、mock 233、front 139 全過，全部 118 檔 0 失敗，前端 e2e 76 全過 | 1 | test/apv-travel-{calc,front}.test.mjs、test/apv-travel.mock.test.mjs 的 N 節、G4b、B2-*、K4b |
+| 12-14 | 外部審查第 2 輪修正（收據內容雜湊防重、純餐費單前端、時數壞值兩處、ORS 禁轉址、損益告警缺口、退回文件補 exception、再送變更提示）；B2、B3 規則等主管決定 | dzy-builder | 完成；calc 222、mock 256、front 152 全過，全部 118 檔 0 失敗，前端 e2e 全過 | 1 | 說明見 _brain_out/codex-1214-travel-r2-meta/fix-r2.md |

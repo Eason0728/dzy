@@ -135,7 +135,8 @@ export function localProblems(S, today) {
   const rp = rangeProblem(S.date_from, S.date_to, today);
   if (rp) add(rp);
   if (!String(S.desc || '').trim()) add('請填出差事由');
-  if (!S.items.length && !(S.claims || []).length) add('還沒有可核給的項目：請加一筆交通或停車，或勾選要申請餐費的日子');
+  // 2026-12-14（外部審查第 2 輪）：不在這裡擋「沒有任何明細」。純餐費單（一天已核准的非直營出差滿時數、沒有交通停車）後端算得出錢；
+  // 有沒有東西可核給一律以後端試算為準：合計 > 0 才能送（travel-form problems()），0 筆又沒有餐費時後端回 no_items_no_meal 顯示在合計下方
   if (S.items.length > TRAVEL_MAX_ITEMS) add(`明細最多 ${TRAVEL_MAX_ITEMS} 筆`);
   const days = daysBetween(S.date_from, S.date_to);
   S.items.forEach((it, i) => {
@@ -170,9 +171,10 @@ export function localProblems(S, today) {
 export function tripBadText(date) {
   return `${date ? `${date}：` : ''}這張出差單的時數資料有問題，請洽人資或資訊`;
 }
-/** 帶入的出差單裡有 hours_raw_bad 列的日期（升冪）；days＝{日期: {rows}} */
+/** 帶入的出差單裡「已核准、而且 hours_raw_bad」的列的日期（升冪）；days＝{日期: {rows}}。
+ *  平台只對已核准（state ok）的列判斷時數，審核中、已作廢的壞時數列不影響餐費，所以不能因為它們擋送出（2026-12-14 外部審查第 2 輪） */
 export function tripBadDates(days) {
-  return Object.keys(days || {}).sort().filter((d) => days[d] && Array.isArray(days[d].rows) && days[d].rows.some((r) => r && r.hours_raw_bad === true));
+  return Object.keys(days || {}).sort().filter((d) => days[d] && Array.isArray(days[d].rows) && days[d].rows.some((r) => r && r.hours_raw_bad === true && r.status === 'approved'));
 }
 /** 後端 trip_bad 錯誤（路徑 days.YYYY-MM-DD；訊息提到時數）→ 清楚的中文；其他 trip_bad 維持後端訊息 */
 function errorText(e) {

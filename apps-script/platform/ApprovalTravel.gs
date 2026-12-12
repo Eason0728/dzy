@@ -259,6 +259,13 @@ function apvTravelCfgNorm_(raw) {
   return { ok: true, cfg: { rate_c: rateC, park_cap: park, meal_amt: meal, meal_min_h: mh, deadline_days: dl, nomeal_keys: keys, landmarks: lms } };
 }
 
+/** 收據檔號 → 內容雜湊（sha256 小寫 64 碼）；查不到或格式不對回 ''（呼叫端一律不放行） */
+function apvTravelSha_(map, id) {
+  if (!apvTravelHas_(map, id)) return '';
+  var v = typeof map[id] === 'string' ? map[id].trim().toLowerCase() : '';
+  return /^[0-9a-f]{64}$/.test(v) ? v : '';
+}
+
 // ============================================================
 // 3. 主計算
 // ============================================================
@@ -278,6 +285,10 @@ function apvTravelCfgNorm_(raw) {
  *   geos      {geo_id: {id, owner, from_key, to_key, from_text, to_text, from_label, to_label, meters, status, superseded?}}（apv_geo）
  *             superseded＝true：這筆失敗紀錄之後，同起訖已查得到距離（座標對快取命中，或有較新的成功紀錄）→ 不能再拿來手填（2026-12-14 審查很少見①）
  *   others    [{id, body}]：同一送件人其他「簽核中／待出帳／已結案／例外」的 travel 單（body＝存的 body_json，物件或字串）
+ *   file_sha  {收據檔號: sha256 小寫 64 碼}：這張單與 others 用到的收據照片的「內容雜湊」。2026-12-14 外部審查第 2 輪 B1：
+ *             雜湊是 mini 在上傳時對落地檔案自己算的（apv.js filePut）、由 apvFileRegister_ 存進 apv_files，前端傳不進來；
+ *             由 apvTravelRun_ 只挑「送件人自己的收據」填進來。同一張單內、或跟 others 之間雜湊相同＝同一張照片 → file_dup；
+ *             查不到雜湊（舊檔、檔案帳缺列、不是本人的檔）一律不放行：這張單的明細回 file_hash_missing，others 的回 other_form_bad。
  * 回 {calc（1.3 形狀）, amount（＝calc.totals.total）, errors:[{path, code, msg}]}；errors 非空＝不能送。
  * 有錯的明細 calc＝null、不算進合計。
  */
@@ -341,10 +352,13 @@ function apvTravelCalc_(input) {
 
   // ── 其他有效差旅單：已核給的停車（每天）、餐費（每天）、明細查重鍵 ──
   var otherPark = Object.create(null), otherMeal = Object.create(null), otherLeg = Object.create(null);
+  var fileSha = inp.file_sha && typeof inp.file_sha === 'object' ? inp.file_sha : Object.create(null);
+  var otherSha = Object.create(null);     // 收據內容雜湊 → 其他有效差旅單 id（B1 第 2 輪：同一張照片重新上傳也會命中）
   (Array.isArray(inp.others) ? inp.others : []).forEach(function (o, oi) {
     if (!o || (inp.form_id && o.id === inp.form_id)) return;
     var ob = o.body;
     if (typeof ob === 'string') { try { ob = JSON.parse(ob); } catch (e) { ob = null; } }
+    var otherBadSha = false;
     if (!ob || !Array.isArray(ob.items) || !Array.isArray(ob.days)) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）讀不到明細，無法確認停車與餐費有沒有重複，請聯絡管理者'); return; }
     ob.days.forEach(function (dd) {
       if (dd && dd.meal && dd.meal.amount > 0 && !otherMeal[dd.date]) otherMeal[dd.date] = o.id;
@@ -360,7 +374,14 @@ function apvTravelCalc_(input) {
         var sk = it.date + '#' + lg;
         if (!otherLeg[sk]) otherLeg[sk] = String(o.id || '?');
       });
+      var of = typeof it.file === 'string' ? it.file.trim() : '';
+      if (of && !otherBadSha) {
+        var osha = apvTravelSha_(fileSha, of);
+        if (!osha) otherBadSha = true;
+        else if (!otherSha[osha]) otherSha[osha] = String(o.id || '?');
+      }
     });
+    if (otherBadSha) apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）有收據照片查不到檢查碼，無法確認有沒有重複使用同一張照片，請聯絡管理者');
   });
 
   // ── 明細 ──
@@ -375,6 +396,7 @@ function apvTravelCalc_(input) {
   var parkLeft = Object.create(null);
   var claimByDate = Object.create(null);
   var fileSeen = Object.create(null);
+  var shaSeen = Object.create(null);   // 收據內容雜湊 → 這張單第幾筆（B1 第 2 輪）
   var seenLeg = Object.create(null);   // 日期#有方向路段 → 這張單第幾筆（B1 單內查重）
   var warns = [];
   var totals = { drive: 0, transit: 0, park: 0, meal: 0, total: 0 };
@@ -393,7 +415,15 @@ function apvTravelCalc_(input) {
     if (needFile && (!file || file.length > 64)) err('file', 'need_file', '要附 1 張收據或票根照片');
     if (!needFile && raw.file != null && raw.file !== '') err('file', 'no_file', '這種明細不用附照片');
     if (needFile && file && fileSeen[file] !== undefined) err('file', 'file_dup', '同一張照片不能用在兩筆明細（第 ' + (fileSeen[file] + 1) + ' 筆已用過）');
-    else if (needFile && file) fileSeen[file] = i;
+    else if (needFile && file) {
+      fileSeen[file] = i;
+      // B1 第 2 輪：不只比檔號，也比內容雜湊（同一張照片上傳兩次會有兩個檔號）
+      var sha = apvTravelSha_(fileSha, file);
+      if (!sha) err('file', 'file_hash_missing', '這張照片查不到檢查碼，無法確認有沒有重複使用，請刪掉重新上傳這張照片');
+      else if (apvTravelHas_(shaSeen, sha)) err('file', 'file_dup', '這張照片內容和第 ' + (shaSeen[sha] + 1) + ' 筆的收據相同，同一張照片不能用在兩筆明細');
+      else if (apvTravelHas_(otherSha, sha)) err('file', 'file_dup', '這張照片和你的另一張差旅單（' + otherSha[sha] + '）已經用過的收據相同，同一張照片不能重複報');
+      else shaSeen[sha] = i;
+    }
     var note = raw.note == null ? '' : String(raw.note).trim();
     if (note.length > 100) err('note', 'bad_note', '備註最多 100 字');
     var it, calc = null;
@@ -545,8 +575,10 @@ function apvTravelCalc_(input) {
     }
     var rows = st === 'unavailable' ? [] : ts.rows.map(function (r) {
       r = r || {};
-      return { place: String(r.place == null ? '' : r.place), why: String(r.why == null ? '' : r.why), hours: r.hours == null ? '' : r.hours,
+      var row = { place: String(r.place == null ? '' : r.place), why: String(r.why == null ? '' : r.why), hours: r.hours == null ? '' : r.hours,
         start: String(r.start == null ? '' : r.start), end: String(r.end == null ? '' : r.end), status: String(r.status == null ? '' : r.status), store: String(r.store == null ? '' : r.store) };
+      if (r.hours_raw_bad === true) row.hours_raw_bad = true;      // mini 標的壞時數：快照保留、判斷時優先看它（第 2 輪很少見②）
+      return row;
     });
     var approved = rows.filter(function (r) { return r.status === 'approved'; });
     var hasPending = rows.some(function (r) { return r.status === 'pending'; });
@@ -603,6 +635,7 @@ function apvTravelCalc_(input) {
  * 一天的已核准出差單 → 給不給餐費（spec 5.1 第 2、3 點；Q3 照 APV_TRAVEL_Q3_MIXED_DAY）。
  * 地點去空白後含任一不給餐費關鍵字＝直營；地點空白也算直營。
  * 時數：null／undefined／空字串／數值恰好 0（含 '0'、'0.0'）＝整天；負數、非數字（含只有空白的字串）、超過 24 → {error:true}（呼叫端回 trip_bad，不當成沒填）。
+ *   列上帶 hours_raw_bad＝true（mini 認定原始資料是壞值，例如陣列、物件、只含空白）→ 一律 {error:true}，優先於上面所有判斷（字串 '0'、數字 0 本身仍是整天，但帶這個旗標的列不是）。
  * 2026-12-14 外部審查（很少見②）：不先四捨五入再比。各段原始時數相加後「無條件捨去」到百分之一小時再跟門檻比：
  *   5.999 → 5.99 → 未滿 6；5.995 → 5.99；6 → 6.00 滿。＋1e-9 只吸收二進位浮點誤差（3.1+2.9＝5.999999999999999 仍算 6），
  *   等於 1e-11 小時，不會讓 5.99x 進位。
@@ -614,6 +647,7 @@ function apvTravelMealJudge_(approved, snap) {
   var parsed = [];
   for (var i = 0; i < approved.length; i++) {
     var r = approved[i];
+    if (r.hours_raw_bad === true) return { error: true };      // mini 說這列的時數原始資料有問題：不論值長怎樣一律 trip_bad（不當成沒填、也不當成 0＝整天）
     var t = apvTravelStripSpace_(r.place);
     var direct = !t || keys.some(function (k) { return t.indexOf(k) !== -1; });
     var h = r.hours;
@@ -648,4 +682,35 @@ function apvTravelMealJudge_(approved, snap) {
   if (whole) return { give: true, reason: '出差單沒填時數，視為整天', hours_counted: null };
   if (sum >= minC) return { give: true, reason: '非直營地點出差滿 ' + hText + ' 小時', hours_counted: sum / 100 };
   return { give: false, reason: '未滿 ' + hText + ' 小時', hours_counted: sum / 100 };
+}
+
+/**
+ * 退回後再送：這一版跟上一版（被退回的那版）比，哪幾類有變（2026-12-14 外部審查第 2 輪，不論 B2 怎麼決定都要有的提示；只提示、不改期限規則）。
+ * prev、next 都是 apvTravelCalc_ 產出的正規化 body（prev＝單上存的）。回類別碼陣列（空＝沒變）：
+ *   range 出差起訖日　desc 事由　count 明細筆數　date 明細日期　mode 交通種類　route 起訖（開車起訖與單程來回、台鐵等的起迄站）　paid 實付金額
+ * 明細的比較不看順序（調換順序不算變）；備註不比；金額用「實付」（開車金額是後端算的，起訖或單程來回變了會落在 route）。
+ * prev 讀不到或格式不對 → ['unknown']（無法比對，保守提示）。
+ */
+function apvTravelResubmitChanges_(prev, next) {
+  if (!prev || typeof prev !== 'object' || !Array.isArray(prev.items) || !next || typeof next !== 'object' || !Array.isArray(next.items)) return ['unknown'];
+  var sig = function (b) {
+    var o = { date: [], mode: [], route: [], paid: [] };
+    b.items.forEach(function (it) {
+      it = it || {};
+      o.date.push(String(it.date || ''));
+      o.mode.push(it.k === 'transit' ? 'transit:' + String(it.mode || '') : String(it.k || ''));
+      if (it.k === 'drive') o.route.push('drive|' + apvTravelPlaceKey_(it.from) + '=>' + apvTravelPlaceKey_(it.to) + '|' + (it.round === true ? 'rt' : 'ow'));
+      else if (it.k === 'transit') o.route.push('transit|' + String(it.st_from || '') + '=>' + String(it.st_to || ''));
+      if (it.k === 'transit' || it.k === 'park') o.paid.push(String(Number(it.paid)));
+    });
+    Object.keys(o).forEach(function (k) { o[k] = o[k].sort().join('\n'); });
+    return o;
+  };
+  var a = sig(prev), b = sig(next);
+  var out = [];
+  if (String(prev.date_from) !== String(next.date_from) || String(prev.date_to) !== String(next.date_to)) out.push('range');
+  if (String(prev.desc == null ? '' : prev.desc).trim() !== String(next.desc == null ? '' : next.desc).trim()) out.push('desc');
+  if (prev.items.length !== next.items.length) out.push('count');
+  ['date', 'mode', 'route', 'paid'].forEach(function (k) { if (a[k] !== b[k]) out.push(k); });
+  return out;
 }

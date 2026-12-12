@@ -11,6 +11,8 @@
 import base64
 import copy
 import datetime
+import hashlib
+import io
 import json
 import os
 import random
@@ -26,11 +28,24 @@ from playwright.sync_api import sync_playwright
 PORT = int(os.environ.get('E2E_PORT') or random.randint(41000, 49000))
 SHOT_DIR = os.environ.get('TRAVEL_SHOTS') or os.path.expanduser('~/加盟名單平台/_brain_out/travel-exp-1213/shots')
 TINY_JPEG = base64.b64decode(apv_mock.TINY_JPEG_B64)
+_PHOTOS = {}
+
+
+def photo(n):
+    """第 n 張「不同的照片」（純色 16x16 JPEG，顏色不同＝內容不同；同一個 n＝同一張照片再上傳一次）"""
+    if n not in _PHOTOS:
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16), ((n * 53 + 20) % 256, (n * 97 + 60) % 256, (n * 29 + 100) % 256)).save(buf, 'JPEG', quality=90)
+        _PHOTOS[n] = buf.getvalue()
+    return _PHOTOS[n]
 
 TODAY = datetime.date.today()
 D1 = (TODAY - datetime.timedelta(days=3)).isoformat()   # 有已核准出差單的那天
 D2 = (TODAY - datetime.timedelta(days=2)).isoformat()   # 查無出差單的那天
 D3 = (TODAY - datetime.timedelta(days=4)).isoformat()   # 出差單時數資料有問題的那天（第 2 輪）
+D4 = (TODAY - datetime.timedelta(days=5)).isoformat()   # 純餐費：一天已核准、非直營、剛好 6 小時，沒有交通停車（第 2 輪）
+D5 = (TODAY - datetime.timedelta(days=6)).isoformat()   # 只有「審核中」的壞時數列（第 2 輪：不影響、不擋送）
 
 STATIONS = [['1000', '臺北'], ['1210', '新竹'], ['3300', '臺中']]
 FARE = {frozenset(['1210', '3300']): 278, frozenset(['1000', '1210']): 253, frozenset(['1000', '3300']): 500}
@@ -63,7 +78,9 @@ class TravelMock(MockBackend):
         self.geo_all_ok = False          # 第 2 輪：地圖不論起訖都查得到（模擬「之後同一起訖查成功」）
         self.trips = {D1: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': 8, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]},
                       D2: {'state': 'none', 'rows': []},
-                      D3: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': -1, 'hours_raw_bad': True, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]}}
+                      D3: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': -1, 'hours_raw_bad': True, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]},
+                      D4: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': 6, 'start': '09:00', 'end': '15:00', 'status': 'approved', 'store': 'mztsc'}]},
+                      D5: {'state': 'pending', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': '?', 'hours_raw_bad': True, 'start': '09:00', 'end': '17:00', 'status': 'pending', 'store': 'mztsc'}]}}
 
     # ---- 差旅 platform action ----
     def apv_action(self, action, payload, token=''):
@@ -89,12 +106,12 @@ class TravelMock(MockBackend):
             if self.refresh_once:
                 self.refresh_once = False
                 return {'ok': False, 'error': 'trip_refresh'}
-            return {'ok': True, 'data': self.quote(payload['body'])}
+            return {'ok': True, 'data': self.quote(payload['body'], payload.get('id'))}
         if action == 'apvSubmit' and payload.get('type') == 'travel':
             if not hasattr(self, 'apv_state'):
                 self.apv_state = apv_mock.new_state()
             self.apv_state['calls'].append((action, copy.deepcopy(payload), who))
-            q = self.quote(payload['body'])
+            q = self.quote(payload['body'], None)
             if q['errors']:
                 return {'ok': False, 'error': 'bad_request', 'data': {'message': q['errors'][0]['msg']}}
             st = self.apv_state
@@ -104,11 +121,31 @@ class TravelMock(MockBackend):
                  'route': q['route'], 'handler_dept': 'fin', 'created_at': apv_mock.NOW, 'updated_at': apv_mock.NOW, 'stuck': False}
             st['forms'].append(f)
             return {'ok': True, 'data': {'id': f['id'], 'status': 'signing', 'route': f['route']}}
+        if action == 'apvResubmit' and hasattr(self, 'apv_state') and any(x['id'] == payload.get('id') and x['type'] == 'travel' for x in self.apv_state['forms']):
+            q = self.quote(payload['body'], payload['id'])        # 先試算（跟上一版比要在覆蓋之前）
+            res = super().apv_action(action, payload, token)
+            if res.get('ok'):
+                f = [x for x in self.apv_state['forms'] if x['id'] == payload['id']][0]
+                f['body'], f['amount'] = q['calc'], q['amount']
+            return res
         return super().apv_action(action, payload, token)
 
     # ---- 假後端試算（只為了讓畫面有東西；規則簡化自 spec 第 5、6 節）----
-    def quote(self, body):
+    def sha_of(self, fid):
+        st = getattr(self, 'apv_state', None)
+        f = st['files'].get(fid) if st else None
+        return hashlib.sha256((f.get('b64') or '').encode()).hexdigest() if f else ''
+
+    def quote(self, body, form_id=None):
         c = self.cfg
+        # 第 2 輪 B1：收據照片以內容雜湊防重（單內 ＋ 本人其他有效差旅單；再送排除原單）
+        used_sha = {}
+        for x in (getattr(self, 'apv_state', None) or {'forms': []})['forms']:
+            if x['type'] == 'travel' and x['status'] in ('signing', 'handling', 'done', 'exception') and x['id'] != form_id:
+                for xi in (x.get('body') or {}).get('items', []):
+                    if xi.get('file') and self.sha_of(xi['file']):
+                        used_sha.setdefault(self.sha_of(xi['file']), x['id'])
+        seen_sha = {}
         days = []
         d = datetime.date.fromisoformat(body['date_from'])
         end = datetime.date.fromisoformat(body['date_to'])
@@ -153,7 +190,17 @@ class TravelMock(MockBackend):
                     dup_seen[dkey] = i
                 o['calc'] = {'src': src, 'km10': km10, 'legs': legs, 'rate_c': c['rate_c'], 'amount': amt, 'from_label': (it['from'].get('text') or '某廠商'), 'to_label': (it['to'].get('text') or '某廠商'), 'flags': fl}
                 tot['drive'] += amt
+            elif k in ('transit', 'park') and it.get('file') and self.sha_of(it['file']) and (self.sha_of(it['file']) in seen_sha or self.sha_of(it['file']) in used_sha):
+                sh = self.sha_of(it['file'])
+                if sh in seen_sha:
+                    errors.append({'path': 'items.%d.file' % i, 'code': 'file_dup', 'msg': '這張照片內容和第 %d 筆的收據相同，同一張照片不能用在兩筆明細' % (seen_sha[sh] + 1)})
+                else:
+                    errors.append({'path': 'items.%d.file' % i, 'code': 'file_dup', 'msg': '這張照片和你的另一張差旅單（%s）已經用過的收據相同，同一張照片不能重複報' % used_sha[sh]})
+                items.append(o)
+                continue
             elif k == 'transit':
+                if it.get('file') and self.sha_of(it['file']):
+                    seen_sha.setdefault(self.sha_of(it['file']), i)
                 if not it.get('file'):
                     errors.append({'path': 'items[%d].file' % i, 'code': 'need_receipt', 'msg': '大眾運輸、計程車要附收據照片'})
                 paid = it.get('paid') if isinstance(it.get('paid'), int) else 0
@@ -171,6 +218,8 @@ class TravelMock(MockBackend):
                 o['calc'] = {'cap': cap, 'cap_src': src, 'granted': granted, 'flags': fl}
                 tot['transit'] += granted
             elif k == 'park':
+                if it.get('file') and self.sha_of(it['file']):
+                    seen_sha.setdefault(self.sha_of(it['file']), i)
                 if not it.get('file'):
                     errors.append({'path': 'items[%d].file' % i, 'code': 'need_receipt', 'msg': '停車要附收據照片'})
                 paid = it.get('paid') if isinstance(it.get('paid'), int) else 0
@@ -186,13 +235,13 @@ class TravelMock(MockBackend):
         for dt in days:
             t = self.trips.get(dt, {'state': 'none', 'rows': []})
             meal = {'amount': 0, 'basis': 'none', 'reason': '查無出差單', 'hours_counted': 0}
-            if any(r.get('hours_raw_bad') for r in t['rows']):
+            if any(r.get('hours_raw_bad') and r.get('status') == 'approved' for r in t['rows']):   # 平台只對已核准的列判斷時數
                 # 真實後端：mini 原樣傳來的壞時數 → trip_bad；平台存回的列不帶 hours_raw_bad
                 errors.append({'path': 'days.' + dt, 'code': 'trip_bad', 'msg': dt + ' 的出差單時數格式不對，請聯絡管理者'})
                 out_days.append({'date': dt, 'trip': None, 'meal': {'amount': 0, 'basis': 'none', 'reason': '出差單時數格式不對', 'hours_counted': None}})
                 continue
             if t['state'] == 'ok':
-                good = [r for r in t['rows'] if not any(kw in r['place'] for kw in c['nomeal_keys'])]
+                good = [r for r in t['rows'] if r.get('status') == 'approved' and not any(kw in r['place'] for kw in c['nomeal_keys'])]
                 hrs = sum((r['hours'] or 0) for r in good)
                 if hrs >= c['meal_min_h']:
                     meal = {'amount': c['meal_amt'], 'basis': 'trip', 'reason': '', 'hours_counted': hrs}
@@ -204,10 +253,29 @@ class TravelMock(MockBackend):
             out_days.append({'date': dt, 'trip': {'state': t['state'], 'fetched_at': apv_mock.NOW, 'fresh_at': apv_mock.NOW, 'rows': t['rows']}, 'meal': meal})
         total = sum(tot.values())
         tot['total'] = total
+        if not errors and not body['items'] and tot['meal'] < 1:
+            errors.append({'path': 'items', 'code': 'no_items_no_meal', 'msg': '沒有交通或停車明細時，至少要有一天的餐費可以核給'})
         if not body.get('desc'):
             errors.append({'path': 'desc', 'code': 'need_desc', 'msg': '請填出差事由'})
         calc = {'v': 1, 'date_from': body['date_from'], 'date_to': body['date_to'], 'desc': body.get('desc', ''), 'cfg': {k: c[k] for k in ('ver', 'rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys')} | {'fare_ver': c['fare_ver']},
                 'days': out_days, 'items': items, 'totals': tot, 'warns': warns}
+        # 第 2 輪 #7：退回後再送，跟上一版比有哪幾類變了（簡化自 apvTravelResubmitChanges_）
+        prev_form = [x for x in (getattr(self, 'apv_state', None) or {'forms': []})['forms'] if form_id and x['id'] == form_id]
+        if prev_form and prev_form[0].get('body', {}).get('items') is not None:
+            pb = prev_form[0]['body']
+            sig = lambda b: {'date': sorted(i.get('date', '') for i in b['items']), 'paid': sorted(i['paid'] for i in b['items'] if i.get('k') in ('transit', 'park') and isinstance(i.get('paid'), int)),
+                             'mode': sorted((i['k'] + ':' + i.get('mode', '')) if i.get('k') == 'transit' else i.get('k', '') for i in b['items'])}
+            sp, sn = sig(pb), sig(calc)
+            changed = []
+            if (pb.get('date_from'), pb.get('date_to')) != (calc['date_from'], calc['date_to']):
+                changed.append('range')
+            if (pb.get('desc') or '').strip() != (calc['desc'] or '').strip():
+                changed.append('desc')
+            if len(pb['items']) != len(calc['items']):
+                changed.append('count')
+            changed += [kk for kk in ('date', 'mode', 'paid') if sp[kk] != sn[kk]]
+            if changed:
+                warns.append({'code': 'resubmit_changed', 'changed': changed})
         route = {'steps': [{'role': 'head', 'scope': 'unit', 'status': 'pending', 'candidates': [{'emp': 'DZY902', 'name': '測試店長'}]}], 'handler': 'fin'}
         return {'calc': calc, 'amount': total, 'errors': errors, 'route': route}
 
@@ -355,7 +423,7 @@ def main():
             wait_quote(pg)
             check(pg.locator('[data-role="send-btn"]').is_disabled() and '停車一定要附收據' in pg.inner_text('[data-role="send-problems"]'), '★停車沒附收據：送出鍵不能按、錯誤就近顯示')
             check('收據' in it1.locator('[data-role="item-problems"]').inner_text(), '錯誤就在那一筆下面（紅字）')
-            it1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            it1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(1)})
             it1.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
             wait_quote(pg)
             calc1 = it1.locator('[data-role="calc-line"]').inner_text()
@@ -423,7 +491,7 @@ def main():
             it3.locator('[data-f="st_from_text"]').fill('新竹')
             it3.locator('[data-f="st_to_text"]').fill('台中')
             it3.locator('[data-f="paid"]').fill('300')
-            it3.locator('[data-role="photo-file"]').set_input_files({'name': 't.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            it3.locator('[data-role="photo-file"]').set_input_files({'name': 't.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(2)})
             it3.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
             wait_quote(pg)
             calc3 = it3.locator('[data-role="calc-line"]').inner_text()
@@ -536,7 +604,7 @@ def main():
             i1 = item(pd, 1)
             i1.locator('[data-f="date"]').select_option(D1)
             i1.locator('[data-f="paid"]').fill('300')
-            i1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
+            i1.locator('[data-role="photo-file"]').set_input_files({'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(3)})
             i1.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
             wait_quote(pd)
             check(total_text(pd) == '1,852 元', '桌機 1280：同樣流程合計 1,852：%s' % total_text(pd))
@@ -649,6 +717,141 @@ def main():
             shot(pr, 'r2-trip-hours-bad-390')
             check(overflow(pr) <= 390, '第 2 輪畫面 390 寬沒有橫向捲動：%d' % overflow(pr))
             c6.close()
+
+
+            # ── ⑤c 第 2 輪（2026-12-14）：純餐費單可送、同一張照片兩筆、審核中的壞時數不擋、再送變更提示 ────
+            c7 = browser.new_context(viewport={'width': 390, 'height': 900})
+            p7 = c7.new_page()
+            mock.install_travel(p7)
+            open_submit(p7, base, mock)
+            p7.wait_for_selector('[data-type="travel"]')
+            p7.click('[data-type="travel"]')
+            p7.wait_for_selector('[data-role="tv"]')
+
+            def set_range(a, b):
+                p7.fill('#tv-from', a)
+                p7.fill('#tv-to', b)
+                p7.dispatch_event('#tv-from', 'change')
+                p7.dispatch_event('#tv-to', 'change')
+                p7.wait_for_selector('[data-role="tv-day"][data-date="%s"]' % a)
+                p7.wait_for_function("() => /出差單|查無/.test(document.querySelector('[data-role=\"tv-day\"]').innerText)", timeout=8000)
+
+            def new_metro(n, d, file_no, note=''):
+                p7.click('[data-act="add-transit"]')
+                x = item(p7, n)
+                x.locator('[data-f="date"]').select_option(d)
+                x.locator('[data-f="tmode"]').select_option('metro')
+                x.locator('[data-f="paid"]').fill('60')
+                if note:
+                    x.locator('[data-f="note"]').fill(note)
+                x.locator('[data-role="photo-file"]').set_input_files({'name': 'p%d.jpg' % file_no, 'mimeType': 'image/jpeg', 'buffer': photo(file_no)})
+                x.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+                return x
+
+            # (a) 查無出差單、沒有任何明細：後端說沒有可核給的餐費 → 送不出去
+            set_range(D2, D2)
+            p7.fill('#tv-desc', '純餐費測試')
+            wait_quote(p7)
+            check(p7.locator('[data-role="send-btn"]').is_disabled() and total_text(p7) == '0 元', '★第 2 輪：沒有明細、合計 0 → 送出鍵不能按：%s' % total_text(p7))
+            check('至少要有一天的餐費' in p7.inner_text('[data-role="send-problems"]'), '說明是後端的原因（沒有交通或停車明細時至少要有一天的餐費）')
+            # (b) 一天已核准、非直營、6 小時，沒有任何明細 → 100 元、可送
+            set_range(D4, D4)
+            wait_quote(p7)
+            check(len(p7.locator('[data-role="tv-item"]').all()) == 0, '純餐費：沒有任何明細列')
+            check(total_text(p7) == '100 元' and p7.locator('[data-role="send-btn"]').is_enabled() and p7.locator('[data-role="send-problems"]').count() == 0, '★第 2 輪：一天已核准非直營 6 小時、沒有任何明細 → 合計 100 元、送出鍵可按：%s' % total_text(p7))
+            shot(p7, 'r2-meal-only-390')
+            p7.click('[data-act="send"]')
+            p7.wait_for_selector('.dialog-actions')
+            check('100' in p7.inner_text('.dialog'), '確認視窗顯示 100')
+            p7.locator('.dialog-actions .btn', has_text='確定送出').click()
+            p7.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            sub0 = calls(mock, 'apvSubmit')[-1][1]
+            check(sub0['type'] == 'travel' and sub0['body']['items'] == [] and sub0['files'] == [] and sub0['body']['date_from'] == D4, '★純餐費單送出：items 空陣列、沒有照片：%s' % json.dumps(sub0['body'], ensure_ascii=False))
+            check([f for f in mock.apv_state['forms'] if f['type'] == 'travel'][-1]['amount'] == 100, '後端存的金額 100')
+
+            # (c) 當天只有「審核中」的壞時數列、同仁只報交通 → 不擋送
+            p7.evaluate("location.hash = '#/approvals/submit'")
+            p7.wait_for_selector('[data-type="travel"]')
+            p7.click('[data-type="travel"]')
+            p7.wait_for_selector('[data-role="tv"]')
+            set_range(D5, D5)
+            p7.fill('#tv-desc', '審核中壞時數測試')
+            m1 = new_metro(0, D5, 10)
+            wait_quote(p7)
+            d5 = p7.locator('[data-role="tv-day"][data-date="%s"]' % D5).inner_text()
+            check(p7.locator('[data-role="trip-hours-bad"]').count() == 0 and '不影響' in d5, '★審核中的壞時數列：不顯示紅字「請洽人資」，只註明不影響：%s' % d5.replace('\n', ' '))
+            check(total_text(p7) == '60 元' and p7.locator('[data-role="send-btn"]').is_enabled(), '★只有審核中的壞時數列、只報交通 → 可送（60 元）：%s' % total_text(p7))
+            check(p7.locator('[data-role="send-problems"]').count() == 0, '沒有任何擋送說明')
+
+            # (d) 同一張照片兩筆（兩個檔號、內容相同）→ 第 2 筆擋下
+            m2 = new_metro(1, D5, 10, '回程')
+            wait_quote(p7)
+            check(m1.locator('[data-role="item-problems"]').count() == 0, '同一張照片：第 1 筆沒有錯誤')
+            pb = m2.locator('[data-role="item-problems"]').inner_text()
+            check('同一張照片' in pb and '第 1 筆' in pb, '★同一張照片上傳兩次（兩個檔號）：第 2 筆紅字「內容和第 1 筆的收據相同」：%s' % pb.replace('\n', ' '))
+            check(p7.locator('[data-role="send-btn"]').is_disabled() and total_text(p7) == '60 元', '★送出鍵不能按、合計仍是 60（不是 120）：%s' % total_text(p7))
+            shot(p7, 'r2-same-photo-390')
+            # 刪掉這一筆、重新加一筆換成不同的照片 → 可送
+            m2.locator('[data-act="del"]').click()
+            m2 = new_metro(1, D5, 11, '回程')
+            wait_quote(p7)
+            check(m2.locator('[data-role="item-problems"]').count() == 0 and total_text(p7) == '120 元' and p7.locator('[data-role="send-btn"]').is_enabled(), '★換成不同的照片：錯誤消失、合計 120、可送：%s' % total_text(p7))
+            p7.click('[data-act="send"]')
+            p7.wait_for_selector('.dialog-actions')
+            p7.locator('.dialog-actions .btn', has_text='確定送出').click()
+            p7.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            tf = [f for f in mock.apv_state['forms'] if f['type'] == 'travel'][-1]
+
+            # (e) 跨單：另一張單用同一張照片（重新上傳）→ 擋，訊息寫出是哪一張單
+            p7.evaluate("location.hash = '#/approvals/submit'")
+            p7.wait_for_selector('[data-type="travel"]')
+            p7.click('[data-type="travel"]')
+            p7.wait_for_selector('[data-role="tv"]')
+            set_range(D5, D5)
+            p7.fill('#tv-desc', '跨單同照片測試')
+            m3 = new_metro(0, D5, 11, '另一趟')
+            wait_quote(p7)
+            pb3 = m3.locator('[data-role="item-problems"]').inner_text()
+            check(tf['id'] in pb3 and p7.locator('[data-role="send-btn"]').is_disabled(), '★跨單：同一張照片（重新上傳）→ 紅字寫出是哪一張單（%s）、不能送：%s' % (tf['id'], pb3.replace('\n', ' ')))
+            tf['status'] = 'rejected'
+            m3.locator('[data-f="paid"]').fill('61')
+            wait_quote(p7)
+            check(m3.locator('[data-role="item-problems"]').count() == 0 and p7.locator('[data-role="send-btn"]').is_enabled(), '★那張單被退回就釋放照片：可以送')
+            c7.close()
+
+            # (f) 再送有變更：試算顯示「這次改了…」、送出後單上有黃色提示
+            c8 = browser.new_context(viewport={'width': 390, 'height': 900})
+            p8 = c8.new_page()
+            mock.install_travel(p8)
+            login(p8, base, 'lead')
+            p8.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
+            open_module(p8, 'approvals')
+            p8.wait_for_selector('[data-role="view-nav"] .nav-item')
+            tid2 = tf['id']
+            f2 = [x for x in mock.apv_state['forms'] if x['id'] == tid2][0]
+            f2['status'], f2['step'] = 'rejected', None
+            p8.evaluate("location.hash = '#/approvals/mine'")
+            p8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid2)
+            p8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid2).click()
+            p8.wait_for_selector('[data-role="tv"]', timeout=8000)
+            wait_quote(p8)
+            check(p8.locator('[data-role="resubmit-changed"]').count() == 0, '再送頁一打開（沒改任何東西）：沒有「這次改了」提示')
+            p8.fill('#tv-desc', '改過的事由')
+            item(p8, 1).locator('[data-f="paid"]').fill('70')
+            wait_quote(p8)
+            rc = p8.locator('[data-role="resubmit-changed"]').inner_text()
+            check('事由' in rc and '實付金額' in rc and p8.locator('[data-role="warns"] [data-flag="resubmit_changed"]').count() == 1, '★再送頁：改了事由與實付金額 → 黃色「退回後再送：日期或明細有變更」＋「這次改了：事由、實付金額」：%s' % rc)
+            shot(p8, 'r2-resubmit-changed-390')
+            p8.click('[data-act="send"]')
+            p8.wait_for_selector('.dialog-actions')
+            p8.locator('.dialog-actions .btn', has_text='確定送出').click()
+            p8.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            card8 = p8.locator('[data-role="apv-card"][data-id="%s"]' % tid2)
+            card8.locator('[data-act="view"]').click()
+            card8.locator('[data-role="travel-body"]').wait_for(timeout=8000)
+            det8 = card8.inner_text()
+            check('退回後再送：日期或明細有變更（事由、實付金額）' in det8 and card8.locator('[data-role="travel-notes"] [data-flag="resubmit_changed"]').count() == 1, '★單上（送件人與簽核人看到的明細）：黃色「退回後再送：日期或明細有變更（事由、實付金額）」')
+            c8.close()
 
             # ── ⑥ 管理者：差旅設定 ────────────────────────────────
             c5 = browser.new_context(viewport={'width': 1280, 'height': 900})

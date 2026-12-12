@@ -5,6 +5,7 @@
 'use strict';
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +62,21 @@ function run(o) {
       days[new Date(ms).toISOString().slice(0, 10)] = NONE();
     }
   }
-  return sb.apvTravelCalc_(Object.assign({ cfg: CFG, emp: EMP, now_ms: NOW, trips: days, geos: GEOS, others: [] }, o, { body, trips: days }));
+  const base = Object.assign({ cfg: CFG, emp: EMP, now_ms: NOW, trips: days, geos: GEOS, others: [] }, o, { body, trips: days });
+  if (!('file_sha' in o)) base.file_sha = autoSha(body, base.others);
+  return sb.apvTravelCalc_(base);
+}
+// 假的檔案帳：預設每個檔號各有一個不同的內容雜湊（sha256(檔號)＝每張都是不同照片）；要測「同一張照片」就自己傳 file_sha
+const shaOfId = (id) => crypto.createHash('sha256').update('photo:' + id).digest('hex');
+function autoSha(body, others) {
+  const m = {};
+  const take = (b) => {
+    if (typeof b === 'string') { try { b = JSON.parse(b); } catch (_) { return; } }
+    ((b && Array.isArray(b.items)) ? b.items : []).forEach((it) => { if (it && typeof it.file === 'string' && it.file.trim()) m[it.file.trim()] = shaOfId(it.file.trim()); });
+  };
+  take(body);
+  (others || []).forEach((x) => take(x && x.body));
+  return m;
 }
 const codes = (r) => r.errors.map((e) => e.code);
 const drive = (geo_id, round, o) => Object.assign({ k: 'drive', date: D16, from: HQ, to: VEND, round, geo_id }, o || {});
@@ -485,6 +500,69 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(amt(0.004) === 0 && meal([ap('頭份', 0.004)]).calc.days[0].meal.reason === '未滿 6 小時', '0.004 小時不是 0 → 不當整天（以前四捨五入成 0 會變整天）');
   const bad = (h) => codes(meal([ap('頭份', h)])).includes('trip_bad');
   ok(bad(-1) && bad('-1') && bad(-0.5) && bad('abc') && bad('  ') && bad('6h') && bad(NaN) && bad(Infinity) && bad(true) && bad({}) && bad(24.5), '負數、負數字串、非數字、只有空白、NaN、Infinity、布林、物件、超過 24 → trip_bad（不當成沒填）');
+}
+
+{
+  // 第 2 輪 B1：收據照片以「內容雜湊」防重（同一張照片上傳兩次＝兩個檔號、同一個雜湊）
+  const H1 = shaOfId('same-photo-1'), H2 = shaOfId('same-photo-2');
+  const m1 = (file, o) => tra('metro', '', '', 60, Object.assign({ file }, o || {}));
+  // 單內：兩個不同檔號、同一個雜湊
+  const r = run({ body: { items: [m1('FA'), m1('FB')] }, file_sha: { FA: H1, FB: H1 } });
+  ok(codes(r).includes('file_dup') && r.errors.some((e) => e.path === 'items.1.file' && /第 1 筆/.test(e.msg)) && r.calc.items[1].calc === null && r.calc.totals.transit === 60, 'R2-B1 同一單兩個檔號、同一雜湊 → 第 2 筆 file_dup（訊息指出第 1 筆）、不進合計（60 不是 120）', r.errors);
+  ok(run({ body: { items: [m1('FA'), m1('FB')] }, file_sha: { FA: H1, FB: H2 } }).errors.length === 0, 'R2-B1 兩張不同照片（雜湊不同）→ 可送');
+  // 停車與台鐵用同一張照片也擋（跨種類）
+  ok(codes(run({ body: { items: [park(100, { file: 'FA' }), tra('tra', '1210', '3300', 100, { file: 'FB' })] }, file_sha: { FA: H1, FB: H1 } })).includes('file_dup'), 'R2-B1 停車與台鐵用同一張照片 → file_dup');
+  // 跨單：本人其他有效單已用過同一雜湊（照片重新上傳＝新檔號）
+  const oth = (id, file, extra) => ({ id, body: { days: [], items: [{ k: 'transit', date: D17, mode: 'metro', paid: 60, file, calc: { granted: 60 } }] } });
+  const x = run({ body: { items: [m1('FN')] }, others: [oth('APV-OLD1', 'FO')], file_sha: { FN: H1, FO: H1 } });
+  ok(codes(x).includes('file_dup') && x.errors.some((e) => e.path === 'items.0.file' && /APV-OLD1/.test(e.msg)), 'R2-B1 跨單：別張有效單已用同一雜湊 → file_dup、訊息寫出是哪張單', x.errors);
+  ok(run({ body: { items: [m1('FN')] }, others: [oth('APV-OLD1', 'FO')], file_sha: { FN: H1, FO: H2 } }).errors.length === 0, 'R2-B1 跨單：不同照片 → 可送');
+  ok(run({ body: { items: [m1('FN')] }, others: [oth('APV-OLD1', 'FO')], file_sha: { FN: H1, FO: H1 }, form_id: 'APV-OLD1' }).errors.length === 0, 'R2-B1 再送時排除原單自己（form_id）→ 可送');
+  // 舊檔沒有雜湊：不放行
+  const miss = run({ body: { items: [m1('FN')] }, file_sha: {} });
+  ok(codes(miss).includes('file_hash_missing') && miss.errors.length === 1 && miss.calc.items[0].calc === null, 'R2-B1 這張單的收據查不到雜湊 → file_hash_missing（不當成不重複放行）', miss.errors);
+  ok(codes(run({ body: { items: [m1('FN')] }, file_sha: { FN: '' } })).includes('file_hash_missing') && codes(run({ body: { items: [m1('FN')] }, file_sha: { FN: 'xyz' } })).includes('file_hash_missing'), 'R2-B1 雜湊空白、格式不對 → 同樣 file_hash_missing');
+  ok(codes(run({ body: { items: [m1('FN')] }, file_sha: undefined })).includes('file_hash_missing'), 'R2-B1 呼叫端沒傳 file_sha → 一律擋（不能因為沒傳就略過）');
+  const om = run({ body: { items: [m1('FN')] }, others: [oth('APV-OLD1', 'FO')], file_sha: { FN: H1 } });
+  ok(codes(om).includes('other_form_bad') && om.errors.some((e) => e.path === 'others.0' && /APV-OLD1/.test(e.msg)), 'R2-B1 別張有效單的收據查不到雜湊 → other_form_bad（不放行）', om.errors);
+  ok(run({ body: { items: [drive('G1', true)] }, others: [oth('APV-OLD1', 'FO')], file_sha: {} }).errors.some((e) => e.code === 'other_form_bad'), 'R2-B1 即使這張單沒有收據，別張查不到雜湊也擋（無法確認）');
+  // 大寫雜湊視為同一個
+  ok(codes(run({ body: { items: [m1('FA'), m1('FB')] }, file_sha: { FA: H1, FB: H1.toUpperCase() } })).includes('file_dup'), 'R2-B1 雜湊大小寫不影響比對');
+}
+{
+  // 第 2 輪 很少見②（平台端）：mini 標 hours_raw_bad 的已核准列一律 trip_bad（優先於時數值本身）；非已核准列不影響
+  const meal = (rows) => run({ body: { items: [park(10)] }, trips: { [D16]: tripDay(rows) } });
+  const bad = (r) => Object.assign({}, r, { hours_raw_bad: true });
+  ok(codes(meal([bad(ap('頭份', '0'))])).includes('trip_bad') && codes(meal([bad(ap('頭份', 0))])).includes('trip_bad') && codes(meal([bad(ap('頭份', ''))])).includes('trip_bad') && codes(meal([bad(ap('頭份', 8))])).includes('trip_bad'), 'R2 hours_raw_bad：值是 "0"、0、空、8 都 trip_bad（旗標優先）');
+  ok(codes(meal([bad(ap('頭份', '?'))])).includes('trip_bad') && codes(meal([bad(ap('頭份', '   '))])).includes('trip_bad'), 'R2 hours_raw_bad：mini 傳的標記 "?"、只含空白 → trip_bad');
+  ok(meal([ap('頭份', '0')]).calc.days[0].meal.amount === 100 && meal([ap('頭份', 0)]).calc.days[0].meal.amount === 100, 'R2 沒有旗標：字串 "0" 與數字 0 仍視為整天（主管規則）');
+  const mixed = meal([ap('頭份', 8), bad(pend('頭份', -1))]);
+  ok(mixed.errors.length === 0 && mixed.calc.days[0].meal.amount === 100, 'R2 審核中的壞時數列不影響（平台只判斷已核准列）', mixed.errors);
+  const v = meal([bad(ap('頭份', 8))]);
+  ok(v.calc.days[0].trip === null || v.errors.some((e) => e.path === 'days.' + D16 && e.code === 'trip_bad'), 'R2 trip_bad 的路徑是那一天');
+  const keep = meal([bad(pend('頭份', -1)), ap('竹北', 8)]);
+  ok(keep.calc.days[0].trip.rows.some((r) => r.hours_raw_bad === true) && keep.calc.days[0].trip.rows.some((r) => !('hours_raw_bad' in r)), 'R2 快照保留旗標：只有壞的那列帶 hours_raw_bad，正常列不帶');
+}
+{
+  // 第 2 輪 #7：退回後再送，跟上一版比有哪幾類變了
+  const base = { date_from: D16, date_to: D17, desc: '甲出差', items: [
+    { k: 'drive', date: D16, from: HQ, to: VEND, round: true, calc: { amount: 1 } },
+    { k: 'transit', date: D16, mode: 'tra', st_from: '1210', st_to: '3300', paid: 300, file: 'F1', calc: {} },
+    { k: 'park', date: D17, paid: 100, file: 'F2', calc: {} }] };
+  const cp = (f) => { const b = JSON.parse(JSON.stringify(base)); f(b); return b; };
+  const ch = (f) => sb.apvTravelResubmitChanges_(base, cp(f));
+  ok(J(ch(() => {})) === '[]', 'R2#7 完全沒變 → 空（不加旗標）');
+  ok(J(ch((b) => { b.items.reverse(); })) === '[]', 'R2#7 只調換明細順序 → 沒變');
+  ok(J(ch((b) => { b.items[0].note = '補充'; b.items[1].file = 'FX'; b.items[1].calc = { granted: 1 }; })) === '[]', 'R2#7 只改備註、收據檔號、算出來的金額 → 沒變');
+  ok(J(ch((b) => { b.date_to = D18; })) === '["range"]', 'R2#7 起訖日變 → range');
+  ok(J(ch((b) => { b.desc = '乙出差'; })) === '["desc"]' && J(ch((b) => { b.desc = ' 甲出差 '; })) === '[]', 'R2#7 事由變 → desc（前後空白不算）');
+  ok(ch((b) => { b.items.pop(); }).includes('count') && ch((b) => { b.items.push({ k: 'meal_claim', date: D16 }); }).includes('count') && J(ch((b) => { b.items.pop(); })) === '["count","date","mode","paid"]', 'R2#7 少一筆（停車那筆）→ count、date、mode、paid 一起變；多一筆申請餐費 → 含 count');
+  ok(J(ch((b) => { b.items[2].date = D16; })) === '["date"]', 'R2#7 只改某筆日期 → date');
+  ok(J(ch((b) => { b.items[1].mode = 'hsr'; })) === '["mode"]', 'R2#7 台鐵改高鐵 → mode');
+  ok(J(ch((b) => { b.items[1].st_to = '1000'; })) === '["route"]' && J(ch((b) => { b.items[0].round = false; })) === '["route"]' && J(ch((b) => { b.items[0].to = { text: '別的廠商' }; })) === '["route"]', 'R2#7 起訖站、開車單程改來回、開車終點 → route');
+  ok(J(ch((b) => { b.items[1].paid = 310; })) === '["paid"]' && J(ch((b) => { b.items[2].paid = 90; })) === '["paid"]', 'R2#7 實付金額（交通、停車）→ paid');
+  ok(J(ch((b) => { b.desc = 'x'; b.items[1].paid = 1; b.date_from = D17; })) === '["range","desc","paid"]', 'R2#7 多類同時變 → 依序全列');
+  ok(J(sb.apvTravelResubmitChanges_(null, base)) === '["unknown"]' && J(sb.apvTravelResubmitChanges_({}, base)) === '["unknown"]', 'R2#7 上一版讀不到 → unknown（保守提示）');
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

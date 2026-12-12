@@ -12,7 +12,7 @@
  */
 'use strict';
 
-import { TRAVEL_MODE_LABEL, TRAVEL_GEO_MSG, TRAVEL_MAX_ITEMS, ROLE_LABEL, errText, money, fmtTenth } from '../lib.js';
+import { TRAVEL_MODE_LABEL, TRAVEL_GEO_MSG, TRAVEL_MAX_ITEMS, ROLE_LABEL, errText, money, fmtTenth, changeText } from '../lib.js';
 import { createPhotoPicker } from '../widgets.js';
 import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
 import { dateText, flagTags, driveFormula, transitFormula, parkFormula, mealText } from '../travel-cards.js';
@@ -191,7 +191,7 @@ export function mountTravelForm(root, ctx, opts) {
     return null;
   }
   function tripRowsHtml(rows) {
-    return (rows || []).map((r) => `<div data-role="trip-row">${esc(TRIP_STATUS[r.status] || r.status || '')}　地點 ${esc(r.place || '（未填）')}　事由 ${esc(r.why || '')}　${r.hours_raw_bad === true ? `<span data-role="trip-hours-bad" style="${RED}">${esc(tripBadText(''))}</span>` : r.hours !== undefined && r.hours !== null && r.hours !== '' ? `${esc(r.hours)} 小時` : '時數未填'}</div>`).join('');
+    return (rows || []).map((r) => `<div data-role="trip-row">${esc(TRIP_STATUS[r.status] || r.status || '')}　地點 ${esc(r.place || '（未填）')}　事由 ${esc(r.why || '')}　${r.hours_raw_bad === true ? (r.status === 'approved' ? `<span data-role="trip-hours-bad" style="${RED}">${esc(tripBadText(''))}</span>` : '<span data-role="trip-hours-ignored">時數資料有誤（這列還不是已核准，不影響）</span>') : r.hours !== undefined && r.hours !== null && r.hours !== '' ? `${esc(r.hours)} 小時` : '時數未填'}</div>`).join('');
   }
   function mealHtml(date, ds) {
     const qd = qDay(date);
@@ -397,6 +397,7 @@ export function mountTravelForm(root, ctx, opts) {
         <div style="${SIDE}"><div class="card-title">合計</div><div class="card-title" style="${AMT}" data-role="total">${esc(typeof q.data.amount === 'number' ? `${money(q.data.amount)} 元` : '—')}</div></div>
         ${g.general.length ? `<ul data-role="general-errors" style="${RED};margin:0;padding-left:var(--space-4)">${g.general.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         ${warns.length ? `<div class="btn-row" data-role="warns">${flagTags(warns.map((w) => w.code), esc)}</div>` : ''}
+        ${(() => { const rc = warns.find((w) => w && w.code === 'resubmit_changed'); return rc && changeText(rc.changed) ? `<p class="field-hint" data-role="resubmit-changed">這次改了：${esc(changeText(rc.changed))}（簽核人會看到）</p>` : ''; })()}
         ${routeHtml(q.data.route)}</div>`;
     } else {
       html = `<div style="${BOX}" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div data-role="total">—</div></div><p class="field-hint">填好日期、事由與明細後會自動試算。</p></div>`;
