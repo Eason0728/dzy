@@ -247,6 +247,23 @@ const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
   m.unmount();
 }
 
+{ // 8. 偷看卡住（mini 忙、網路不通）：等 PEEK_TIMEOUT_MS 就放棄（signal 被中止）、不送預覽、不登出；正式讀取照常、不被偷看拖住
+  ok(bridge.PEEK_TIMEOUT_MS > 0 && bridge.PEEK_TIMEOUT_MS <= 5000, '8a: 偷看逾時在 5 秒內：' + bridge.PEEK_TIMEOUT_MS);
+  let sig = null;
+  // 看起來像卡住：不回，只等被中止
+  globalThis.fetch = async (url, opt) => { sig = opt.signal; return new Promise((_, rej) => { opt.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))); }); };
+  const m = mountWith();
+  await m.send(msg('h1', 'payroll_month', null, { preview: 1 }));
+  ok(sig && sig.aborted === false, '8b: 偷看送出時還沒被中止');
+  m.pending[0].resolve({ ok: true, data: { v: 'new' } }); await tick(5);
+  eq(types(m.frame), ['dzy-payroll-result:h1'], '8c: 正式結果不必等偷看，先到先送');
+  await tick(Math.min(bridge.PEEK_TIMEOUT_MS, 6000) + 300);   // 8a 已限制上限；這裡再封頂，變異（逾時被拉長）時測試也會紅而不是掛住
+  ok(sig.aborted === true, '8d: 過了偷看逾時，請求被中止（不會一直掛著）');
+  eq(types(m.frame), ['dzy-payroll-result:h1'], '8e: 逾時後沒有任何預覽被送出');
+  ok(getToken() === 'tok-pay-1', '8f: 沒有被登出');
+  m.unmount();
+}
+
 __setTransport(async () => ({ ok: true, data: {} }));
 await logout();
 console.log(`\n通過 ${passed}、失敗 ${failed}`);
