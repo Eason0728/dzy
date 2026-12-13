@@ -294,6 +294,9 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   // M7：查無＋申請 → 100、no_trip_claim
   const m7 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] } });
   ok(m7.errors.length === 0 && J(m7.calc.items[0]) === J({ k: 'meal_claim', date: D16, calc: { amount: 100, flags: ['no_trip_claim'] } }) && m7.calc.days[0].meal.basis === 'claim' && m7.amount === 100, 'M7 查無＋申請 → 100、no_trip_claim', m7);
+  // 基準單③（驗收三張單之一）：查無出差單勾申請餐費 100＋台鐵 新竹→臺中 實付 300（自強號上限 278）＝378
+  const s3 = run({ body: { items: [tra('tra', '1210', '3300', 300, { note: '台鐵自強號' }), { k: 'meal_claim', date: D16 }] } });
+  ok(s3.errors.length === 0 && s3.amount === 378 && s3.calc.totals.transit === 278 && s3.calc.totals.meal === 100, '基準單③ 278＋100＝378', s3.calc && s3.calc.totals);
   // M8：只有審核中出差單＋申請 → 100、no_trip_claim＋trip_pending
   const m8 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
   ok(m8.calc.days[0].trip.state === 'pending' && J(m8.calc.items[0].calc) === J({ amount: 100, flags: ['no_trip_claim', 'trip_pending'] }), 'M8 審核中＋申請 → 100、no_trip_claim＋trip_pending', m8.calc.items[0]);
