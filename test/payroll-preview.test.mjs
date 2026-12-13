@@ -264,6 +264,63 @@ const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
   m.unmount();
 }
 
+{ // 9. 外部審查 BLOCKER 1：沒有 preview:1 的呼叫不得跑任何新增程式——參數序列化會丟例外（BigInt、循環參照、Symbol、超大）時行為與主線相同
+  const fetched = peekFetch(async () => { throw new Error('不該偷看'); });
+  const circ = { store: 'CF', ym: '2026-11' }; circ.self = circ;
+  const huge = { store: 'CF', ym: '2026-11', rows: Array.from({ length: 20000 }, (_, i) => ({ i, t: 'x'.repeat(50) })) };
+  const cases = [['BigInt（頂層，api 會剝掉的 key）', { store: 'CF', ym: '2026-11', key: 10n }], ['BigInt（巢狀）', { store: 'CF', ym: '2026-11', n: { v: 10n } }],
+    ['循環參照', circ], ['Symbol', { store: 'CF', ym: '2026-11', s: Symbol('x') }], ['超大物件', huge]];
+  for (const [name, body] of cases) {
+    const m = mountWith();
+    await m.send({ type: 'dzy-payroll-call', v: 1, id: 'z1', action: 'payroll_month', body });
+    eq(m.calls.length, 1, '9: ' + name + '：正式讀取照送（主線行為）');
+    eq(fetched.length, 0, '9: ' + name + '：沒有偷看');
+    m.pending[0].resolve({ ok: true, data: { v: 'new' } }); await tick();
+    eq(m.frame.posted.map((x) => x.m.type + ':' + x.m.id), ['dzy-payroll-result:z1'], '9: ' + name + '：結果照回');
+    m.unmount();
+  }
+  // 帶 preview:1 但參數算不出鍵：當作不預覽、照主線走（不偷看、不登記、不擋）
+  for (const [name, body] of cases.slice(1, 3)) {
+    const m = mountWith();
+    await m.send({ type: 'dzy-payroll-call', v: 1, id: 'z2', action: 'payroll_month', preview: 1, body });
+    eq(m.calls.length, 1, '9: preview＋' + name + '：正式讀取照送');
+    eq(fetched.length, 0, '9: preview＋' + name + '：不偷看');
+    await m.send(msg('z3', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+    eq(m.calls.length, 2, '9: preview＋' + name + '：沒有進入擋，寫入照送');
+    m.unmount();
+  }
+}
+
+{ // 9b. 結構：onMessage 裡只有「preview:1」與「預覽留著（stale）」兩個分支會算鍵／登記；其餘（普通呼叫）看不到任何新增呼叫
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../modules/payroll/index.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('async function onMessage'), src.indexOf('export default'));
+  const start = body.indexOf('if (wantsPreview(call)) {'), end = body.indexOf("try { r = await ctx.api.call");
+  ok(start > 0 && end > start, '9b: 找得到預覽分支與正式呼叫');
+  const outside = body.slice(0, start) + body.slice(end, body.indexOf('frame.contentWindow.postMessage({ type: \'dzy-payroll-result\', v: 1, id: call.id, result: toPageResult(r) }'));
+  ok(!/callKey\(|pv\.start\(|peekOnce\(/.test(outside.replace(/pv\.finish\([^)]*\)|pv\.release\([^)]*\)/g, '')), '9b: 預覽分支之外沒有算鍵、登記、偷看');
+  ok(/if \(registered\) pv\.finish/.test(outside) && /else if \(releasing && ok\) pv\.release/.test(outside), '9b: 收尾只在登記過／解除旗標為真時才碰狀態機');
+  ok(/\} else if \(pv\.staleCount\(\) > 0\) \{\s*try \{ key = callKey\(call\); releasing = true; \}/.test(body), '9b: 普通呼叫只有在預覽留著時才算鍵，而且包在 try 裡');
+  ok(/try \{\s*key = callKey\(call\);/.test(body.slice(start, end)), '9b: 預覽分支的鍵計算包在 try 裡（算不出＝不預覽）');
+}
+
+{ // 10. 外部審查 NOTE 4：相同訊息 ID 重用不得清掉前一筆預覽的保護
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'old' } }) }));
+  for (const second of [{}, { preview: 1 }]) {
+    const m = mountWith();
+    await m.send(msg('r', 'payroll_month', { store: 'CF', ym: '2026-11' }, { preview: 1 })); await tick(5);   // A 店預覽顯示中、正式讀取在途
+    eq(types(m.frame), ['dzy-payroll-preview:r'], '10a: A 店預覽先出現');
+    await m.send(msg('r', 'payroll_month', { store: 'MS', ym: '2026-11' }, second));   // 同一個 ID、B 店
+    m.pending[1].resolve({ ok: true, data: { v: 'ms' } }); await tick();              // B 店先成功
+    for (const [id, action] of [['f1', 'payroll_finalize'], ['x1', 'payroll_attendance_export'], ['s1', 'payroll_input_set']]) await m.send(msg(id, action, { store: 'CF', ym: '2026-11' }));
+    eq(m.calls.length, 2, '10b: B 店成功後，鎖定／匯出／存檔仍被擋（沒有送出）' + (second.preview ? '（第二個也帶 preview）' : ''));
+    m.pending[0].resolve({ ok: true, data: { v: 'cf' } }); await tick();              // A 店正式結果成功＝解除
+    await m.send(msg('s2', 'payroll_input_set', { store: 'CF', ym: '2026-11' }));
+    eq(m.calls.length, 3, '10c: A 店自己的正式結果成功後才解除');
+    m.unmount();
+  }
+}
+
 __setTransport(async () => ({ ok: true, data: {} }));
 await logout();
 console.log(`\n通過 ${passed}、失敗 ${failed}`);

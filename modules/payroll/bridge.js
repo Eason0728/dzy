@@ -136,6 +136,11 @@ export function parsePeek(json) {
   return { result: toPageResult({ ok: true, data }), ageMs: age };
 }
 
+/** 這個回應算不算「正式讀取成功」：跟 toPageResult(r).ok===true 同一個判斷，但不建物件（不影響送給薪酬頁的內容） */
+export function isOkResult(r) {
+  return !!(r && typeof r === 'object' && !r.dryrun && r.ok === true);
+}
+
 /** 預覽期間（有預覽已送、正式還沒回）這個動作要不要擋：寫入與匯出擋，讀取與改打平台的不擋 */
 export function blockedWhileHolding(action) {
   if (PLATFORM_ROUTES[action]) return false;
@@ -167,6 +172,10 @@ export function createPreviewTracker() {
   const stale = new Map();     // id → key：送過預覽、正式結果沒成功＝畫面上可能還是預覽
   return {
     start(id, key) { waiting.set(id, typeof key === 'string' ? key : String(id)); },
+    /** 這個 id 已經有一筆預覽登記在途（正式結果還沒回）：同 id 的第二個呼叫不可再登記，否則會清掉前一筆的保護 */
+    inflight(id) { return waiting.has(id); },
+    /** 沒登記的呼叫（普通讀取）成功：只解除「同一份請求」留下的預覽，不碰任何在途的登記 */
+    release(key) { if (typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid); },
     /** 正式結果還沒回、也還沒送過預覽才可以送 */
     canPreview(id) { return waiting.has(id) && !shown.has(id); },
     markShown(id) { if (waiting.has(id)) shown.add(id); },

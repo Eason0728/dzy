@@ -8,7 +8,7 @@ import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
 import { payrollTarget, parseCall, toPageResult, navMessage, routeOf,
   wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, PREVIEW_BLOCK_MSG, PEEK_TIMEOUT_MS,
-  callKey, parsePreviewDrop } from './bridge.js';
+  callKey, parsePreviewDrop, isOkResult } from './bridge.js';
 import { proxyUrl } from '../../platform/api.js';
 import { getToken } from '../../platform/auth.js';
 
@@ -77,20 +77,34 @@ async function onMessage(e) {
   }
   let r;
   const to = routeOf(call);
-  const key = callKey(call);
+  // 2026-12-13 外部審查：沒有 preview:1 的呼叫不得跑任何新增程式——不算鍵、不登記、不碰狀態機（主線逐案相同，含 BigInt／循環參照等序列化會丟例外的參數）。
+  // 唯一例外：之前真的顯示過預覽、正式讀取失敗而「預覽還留著」（stale）時，普通讀取成功要能解除同一份請求的擋（5h）；沒有任何預覽的頁面永遠走不到。
+  // 所有新增計算都包在 try 裡：算不出鍵（序列化失敗）＝當作不預覽、照主線走。
+  let key = null, registered = false, releasing = false;
   if (wantsPreview(call)) {
-    pv.start(call.id, key);
-    peekOnce(call).then((hit) => {
-      if (!hit || !state || state.frame !== frame || !frame.contentWindow || !pv.canPreview(call.id)) return;
-      pv.markShown(call.id);
-      frame.contentWindow.postMessage(previewMessage(call.id, hit.result, hit.ageMs, Date.now()), origin);
-    });
+    try {
+      key = callKey(call);
+      // 同一個訊息 ID 還有一筆預覽在途：這一筆不預覽、也不動既有狀態（tracker 以 ID 為鍵，重用會清掉前一筆的保護）
+      if (!pv.inflight(call.id)) {
+        pv.start(call.id, key); registered = true;
+        peekOnce(call).then((hit) => {
+          if (!hit || !state || state.frame !== frame || !frame.contentWindow || !pv.canPreview(call.id)) return;
+          pv.markShown(call.id);
+          frame.contentWindow.postMessage(previewMessage(call.id, hit.result, hit.ageMs, Date.now()), origin);
+        });
+      } else releasing = true;
+    } catch (err) { registered = false; releasing = false; key = null; }
+  } else if (pv.staleCount() > 0) {
+    try { key = callKey(call); releasing = true; } catch (err) { key = null; releasing = false; }
   }
   try { r = await ctx.api.call(to.ns, to.action, to.payload); } catch (err) { r = { ok: false, error: '網路連線失敗，請稍後再試', status: 0 }; }
-  const result = toPageResult(r);
-  pv.finish(call.id, key, result.ok === true);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋；成功＝同一份請求的預覽都解除
+  try {
+    const ok = isOkResult(r);
+    if (registered) pv.finish(call.id, key, ok);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋；成功＝同一份請求的預覽都解除
+    else if (releasing && ok) pv.release(key);     // 沒登記的呼叫只能「解除同一份請求的 stale」，不碰別人的在途狀態
+  } catch (err) { /* 狀態機出錯不影響結果照送；最壞是多擋（維持原狀） */ }
   if (!state || state.frame !== frame || !frame.contentWindow) return;   // 已切走
-  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result }, origin);
+  frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: toPageResult(r) }, origin);
 }
 
 export default {
