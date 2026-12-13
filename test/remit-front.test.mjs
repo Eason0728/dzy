@@ -23,9 +23,9 @@ const reg = fs.readFileSync(path.join(__dirname, '..', 'platform', 'registry.js'
 ok(/modules\/remit\/manifest\.js/.test(reg), 'registry 有匯款清單一列');
 
 // 送單種類
-ok(TYPES.map((t) => t.id).join() === 'advance,unitpay,personnel' && TYPES.map((t) => t.name).join() === '個人代墊,單位請款,人事異動', '送單三種：個人代墊、單位請款、人事異動');
+ok(TYPES.map((t) => t.id).join() === 'advance,unitpay,travel,personnel' && TYPES.map((t) => t.name).join() === '個人代墊,單位請款,差旅餐費,人事異動', '送單種類：個人代墊、單位請款、差旅餐費（開關開著才列）、人事異動');
 ok(TYPE_LABEL.expense === '費用請款' && TYPE_LABEL.purchase === '請購', '舊單仍顯示費用請款／請購');
-ok(REMIT_TYPES.join() === 'advance,unitpay' && ROLE_LABEL.fin_head === '財務部主管', '匯款種類與財務部主管名稱');
+ok(REMIT_TYPES.join() === 'advance,unitpay,travel' && ROLE_LABEL.fin_head === '財務部主管', '匯款種類與財務部主管名稱');
 
 // 純函式
 ok(money(18500) === '18,500' && money('x') === '—', 'money 千分位');
@@ -54,7 +54,9 @@ ok(csvCell('=1+1') === "'=1+1" && csvCell('a,b') === '"a,b"', 'CSV 防公式注�
 const f = flatRow({ id: 'APV-1', date: '2026-11-25', type_name: '單位請款', unit_name: '光復', payee: '廠商', desc: 'x', category: '雜支', amount: 10, state: 'pending', self_pay: false, bank: { bank_code: '004', bank_name: '臺銀', branch: '', acct_name: '廠商', acct_no: '0123' } });
 ok(f.acct_no === '​0123' && f.state === '待出帳' && f.bank_code === '004', '匯出：帳號保留開頭 0、狀態中文');
 const csv = toCsv([{ id: 'X', date: 'd', type_name: '個人代墊', unit_name: 'u', payee: 'p', desc: '', category: '', amount: 5, state: 'paid', self_pay: true, paid: { date: '2026-11-18' } }]);
-ok(csv.charCodeAt(0) === 0xfeff && csv.split('\r\n').length === 2 && /同仁代墊/.test(csv) && /已匯款,2026-11-18,X$/.test(csv), '匯出 CSV：BOM、標題列＋資料列、同仁代墊、已匯款日', csv);
+ok(csv.charCodeAt(0) === 0xfeff && csv.split('\r\n').length === 2 && /同仁代墊/.test(csv) && /已匯款,2026-11-18,X,,,,$/.test(csv) && /,單號,開車騎車,大眾運輸,停車,餐費\r\n/.test(csv), '匯出 CSV：BOM、標題列＋資料列、同仁代墊、已匯款日；一般列最後四欄（差旅小計）留空', csv);
+const tcsv = toCsv([{ id: 'T1', date: '2026-12-16', type_name: '差旅餐費', unit_name: 'u', payee: 'p', desc: '出差', category: '差旅餐費', amount: 1852, state: 'pending', self_pay: true, travel: { drive: 1512, transit: 0, park: 240, meal: 100 } }]);
+ok(/,T1,1512,0,240,100$/.test(tcsv), '匯出 CSV：差旅單最後四欄是後端算好的開車、大眾運輸、停車、餐費小計', tcsv);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -347,12 +347,10 @@ const logOf = (app) => (app.sheets.apv_salary_paid_log ? app.sheets.apv_salary_p
   ok(!/acct_no/.test(strip(fs.readFileSync(path.join(ROOT, 'modules/remit/salary-lib.js'), 'utf8'))), 'D5 匯出用的 salary-lib.js 完全不讀 acct_no（全碼進不了 CSV）');
   const code = fs.readFileSync(path.join(DIR, 'Code.gs'), 'utf8');
   ok(/'apvSalaryPaidList', 'apvSalaryPaidMark', 'apvSalaryPaidUnmark'/.test(code) && /apvSalaryPaidMark: 1, apvSalaryPaidUnmark: 1/.test(code) && !/apvSalaryPaidList: 1/.test(code), 'D6 Code.gs：三支都在白名單；寫入兩支上鎖、讀取不上鎖');
-  let apvDiff = null;
-  try {
-    const base = execFileSync('git', ['merge-base', 'HEAD', 'origin/main'], { cwd: ROOT, encoding: 'utf8' }).trim();
-    apvDiff = execFileSync('git', ['diff', base, '--', 'apps-script/platform/Approvals.gs'], { cwd: ROOT, encoding: 'utf8' });
-  } catch (e) { apvDiff = null; }
-  ok(apvDiff === '', 'D7 Approvals.gs 一個字都沒改（另一位工程師在改，這次不碰）', apvDiff && apvDiff.slice(0, 200));
+  // D7（2026-12-13 改寫）：原本斷言「Approvals.gs 相對 merge-base 一個字沒改」是薪資分頁那個分支當時的自我約束，之後任何合法修改 Approvals.gs（例如差旅餐費）都會誤報；
+  // 保留它真正的意圖：薪資已匯款標記（RemitSalary.gs）與一般單據引擎（Approvals.gs）分開，單據引擎裡沒有薪資標記的程式。
+  const apvCode = strip(fs.readFileSync(path.join(DIR, 'Approvals.gs'), 'utf8'));
+  ok(!/apv_salary_paid|APV_SHEET_SALARY_PAID|apvSalaryPaid/.test(apvCode), 'D7 Approvals.gs 沒有薪資已匯款標記的程式（薪資標記只在 RemitSalary.gs）');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

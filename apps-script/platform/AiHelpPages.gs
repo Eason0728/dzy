@@ -42,6 +42,7 @@ var AIH_PAGES = [
   {"m":"approvals","v":"handle","name":"表單簽核","view_name":"待我辦","dept":"","requires_module":["platform.login"],"requires":["platform.login"]},
   {"m":"approvals","v":"all","name":"表單簽核","view_name":"全部單據","dept":"","requires_module":["platform.login"],"requires":["platform.login"]},
   {"m":"approvals","v":"thr","name":"表單簽核","view_name":"核決權限","dept":"","requires_module":["platform.login"],"requires":["platform.permex"]},
+  {"m":"approvals","v":"tcfg","name":"表單簽核","view_name":"差旅設定","dept":"","requires_module":["platform.login"],"requires":["platform.permex"]},
   {"m":"storeops","v":"main","name":"營運工具","view_name":"營運工具","dept":"ops","requires_module":["platform.storeops"],"requires":["platform.storeops"]},
   {"m":"inspection","v":"list","name":"營運巡檢","view_name":"巡檢紀錄","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"]},
   {"m":"inspection","v":"fill","name":"營運巡檢","view_name":"新增巡檢","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do"]},

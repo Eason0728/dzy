@@ -71,7 +71,7 @@ def main():
             ad.click('[data-nav="approvals"]')
             ad.wait_for_selector('[data-role="view-nav"] .nav-item')
             tabs = ad.locator('[data-role="view-nav"] .nav-item').all_inner_texts()
-            check([t.strip() for t in tabs] == ['送單', '我的單', '待我簽', '待我辦', '全部單據', '核決權限'], '★管理者看到六個分頁：%s' % tabs)
+            check([t.strip() for t in tabs] == ['送單', '我的單', '待我簽', '待我辦', '全部單據', '核決權限', '差旅設定'], '★管理者看到七個分頁（含 2026-12-13 新增的差旅設定）：%s' % tabs)
 
             # 待我簽
             goto_tab(ad, '待我簽')

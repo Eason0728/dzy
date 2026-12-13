@@ -5,6 +5,7 @@
 'use strict';
 
 import { TYPE_LABEL, KIND_LABEL, CATEGORY, STATUS, whereText, visibleActions, money, ROLE_LABEL } from './lib.js';
+import { travelBodyHtml, travelFlagCount } from './travel-cards.js';
 
 export const ACTION_LABEL = {
   submit: '送出', resubmit: '改完再送', approve: '核准', reject: '退回', skip: '跳過（沒人可簽）', reassign: '改派',
@@ -34,12 +35,13 @@ export function cardHtml(form, scope, esc, fmt) {
   const subj = f.subject && f.subject.name ? `｜對象：${f.subject.name}` : '';
   const where = whereText(f);
   const acts = visibleActions(f, scope);
+  const notes = f.type === 'travel' ? travelFlagCount(f) : 0;   // 差旅單：有旗標時卡片上加黃色提示（列表資料沒帶明細時為 0，展開明細後最上方另有黃色提示）
   const rejected = f.status === 'rejected' && f.reject_note ? `<p class="field-hint">退回原因：${esc(f.reject_note)}</p>` : '';
   return `
   <div class="card stack" data-role="apv-card" data-id="${esc(f.id)}" data-status="${esc(f.status)}"${f.stuck ? ' data-stuck="1"' : ''}>
     <div class="card-row row-wrap">
       <div class="card-title">${esc(f.id)}　${esc(TYPE_LABEL[f.type] || f.type)}</div>
-      <div class="btn-row">${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${statusTag(f.status, esc)}</div>
+      <div class="btn-row">${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${notes ? `<span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : ''}${statusTag(f.status, esc)}</div>
     </div>
     <p class="text-muted">${esc(who)}${esc(subj)}${typeof f.amount === 'number' ? `｜NT$ ${esc(money(f.amount))}` : ''}${f.created_at ? `｜${esc(fmt.datetime(f.created_at))}` : ''}</p>
     ${where ? `<p>${esc(where)}</p>` : ''}
@@ -75,6 +77,7 @@ export function bodyHtml(form, esc) {
   if (form.type === 'unitpay') {
     return `<table class="table"><tbody>${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
   }
+  if (form.type === 'travel') return travelBodyHtml(form, esc);
   if (form.type === 'personnel') {
     const side = (o) => o ? [o.unit, o.title, o.pay !== undefined && o.pay !== null && o.pay !== '' ? `薪資 ${money(Number(o.pay))}` : ''].filter(Boolean).join('／') : '';
     return `<table class="table"><tbody>${row('種類', esc(KIND_LABEL[b.kind] || b.kind), esc)}${row('生效日', esc(b.effective), esc)}${row('原本', esc(side(b.from) || '—'), esc)}${row('改成', esc(side(b.to) || '—'), esc)}${row('原因', esc(b.reason), esc)}</tbody></table>`;

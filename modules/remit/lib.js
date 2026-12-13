@@ -106,7 +106,9 @@ export function checkVendor(v) {
 export const CSV_COLUMNS = [
   ['date', '日期'], ['type_name', '種類'], ['unit_name', '單位'], ['payee', '對象'], ['desc', '說明'], ['category', '類別'], ['amount', '金額'],
   ['bank_code', '銀行代碼'], ['bank_name', '銀行'], ['branch', '分行'], ['acct_name', '戶名'], ['acct_no', '帳號'],
-  ['state', '狀態'], ['paid_date', '匯款日'], ['id', '單號']
+  ['state', '狀態'], ['paid_date', '匯款日'], ['id', '單號'],
+  // 差旅餐費（2026-12-13）：後端在匯款列多回 travel:{drive, transit, park, meal}（已算好的小計）；其他種類這四欄留空
+  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費']
 ];
 export function csvCell(v) {
   if (v === null || v === undefined) return '';
@@ -116,14 +118,21 @@ export function csvCell(v) {
   if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
+/** 差旅小計：只有 travel 那種列有 r.travel；沒有就空白（不是 0） */
+function travelPart(r, part) {
+  const t = r && r.travel;
+  return t && typeof t === 'object' && t[part] !== undefined && t[part] !== null ? t[part] : '';
+}
 export function flatRow(r) {
   const b = r.bank || {};
   return {
-    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, desc: r.desc, category: r.category,
+    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, category: r.category,
+    desc: r.pnl_state === 'no_store' && r.pnl_text ? `${r.desc || ''}【${r.pnl_text}】` : r.desc,   // 差旅單單位沒有損益對照（2026-12-14 審查 B3）：不加欄，加在說明後面
     amount: r.need_amount ? '待填金額' : (Number(r.amount) || 0),
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
     acct_name: b.acct_name || '', acct_no: b.acct_no ? '​' + b.acct_no : '',   // 帳號前加零寬字元：Excel 不會把開頭 0 吃掉、也不會轉成科學記號
-    state: r.state === 'paid' ? '已匯款' : '待出帳', paid_date: (r.paid && r.paid.date) || '', id: r.id
+    state: r.state === 'paid' ? '已匯款' : '待出帳', paid_date: (r.paid && r.paid.date) || '', id: r.id,
+    travel_drive: travelPart(r, 'drive'), travel_transit: travelPart(r, 'transit'), travel_park: travelPart(r, 'park'), travel_meal: travelPart(r, 'meal')
   };
 }
 export function toCsv(rows) {
@@ -206,7 +215,7 @@ export const LOG_ZH = { add: '新增', edit: '修改', fill: '填金額', skip: 
   recur_add: '新增', recur_edit: '修改', recur_disable: '停用', recur_enable: '重新啟用' };
 
 /** 已匯款那筆在損益的狀況（後端 pnl_state）→ 樣式：沒進損益的（已定稿、送不進去）標紅，其他灰字。字由後端給（主管確認頁原句），畫面不出現代碼 */
-export const PNL_BAD = { finalized: true, failed: true };
+export const PNL_BAD = { finalized: true, failed: true, no_store: true };
 export function pnlLineHtml(r, esc) {
   if (!r || !r.pnl_text) return '';
   return `<div class="remit-pnl${PNL_BAD[r.pnl_state] ? ' remit-pnl-bad' : ''}" data-role="pnl" data-pnl="${esc(r.pnl_state || '')}">${esc(r.pnl_text)}</div>`;
