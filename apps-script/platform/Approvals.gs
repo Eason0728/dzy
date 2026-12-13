@@ -508,6 +508,49 @@ function setupApprovals() {
   return { ok: true };
 }
 
+// ------------------------------------------------------------
+// 開機補表專用（2026-12-14，外部審查 PR 165 擋項①②）：只建「完全不存在」的分頁，已存在的表一律不碰
+// （不比表頭、不補第 12 欄、不寫預設列、不讀 org）。與 setupApprovals 並存、不改它對其他呼叫者的行為。
+// 表清單與 setupApprovals 逐張對照（test/apps/apv-boot-setup.test.js 會比對）；.gs 新增表要同時加在兩處。
+// ------------------------------------------------------------
+function apvBootSpecs_() {
+  return [
+    { name: APV_SHEET_FORMS, headers: APV_FORM_HEADERS, defaults: [] },
+    { name: APV_SHEET_EVENTS, headers: APV_EVENT_HEADERS, defaults: [] },
+    { name: APV_SHEET_FILES, headers: APV_FILE_HEADERS, defaults: [] },
+    { name: APV_SHEET_THR, headers: APV_THR_HEADERS, defaults: APV_THR_DEFAULT },
+    { name: APV_SHEET_THRLOG, headers: APV_THRLOG_HEADERS, defaults: [] },
+    { name: APV_SHEET_REVS, headers: APV_REV_HEADERS, defaults: [] },
+    { name: APV_SHEET_PNL, headers: APV_PNL_HEADERS, defaults: [] },
+    { name: APV_SHEET_TCFG, headers: APV_TCFG_HEADERS, defaults: [] },
+    { name: APV_SHEET_TSNAP, headers: APV_TSNAP_HEADERS, defaults: [] },
+    { name: APV_SHEET_GEO, headers: APV_GEO_HEADERS, defaults: [] },
+    { name: APV_SHEET_GEOCACHE, headers: APV_GEOCACHE_HEADERS, defaults: [] }
+  ];
+}
+
+/** 建一張「新」分頁：只在這張剛 insertSheet 出來時寫表頭（與預設列），所以不可能動到既有表 */
+function apvCreateSheet_(ss, spec) {
+  var sh = ss.insertSheet(spec.name);
+  sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+  if (spec.defaults && spec.defaults.length) sh.getRange(2, 1, spec.defaults.length, spec.headers.length).setValues(spec.defaults);
+  return sh;
+}
+
+/** 開機補表：回 {ok, created:[新建的表], still:[建完仍不存在的表]}。丟例外＝kit 整批回滾（不留半套） */
+function apvBootSetup_() {
+  var ss = SpreadsheetApp.getActive();
+  var specs = apvBootSpecs_();
+  var created = [];
+  specs.forEach(function (sp) {
+    if (ss.getSheetByName(sp.name)) return;     // 已存在（含剛被別的流程建好）＝完全不碰
+    apvCreateSheet_(ss, sp);
+    created.push(sp.name);
+  });
+  var still = specs.filter(function (sp) { return !ss.getSheetByName(sp.name); }).map(function (sp) { return sp.name; });
+  return { ok: true, created: created, still: still };
+}
+
 /** action apvSetup：只有 role admin；呼叫 setupApprovals（只補不覆蓋，重按無害）。讓上線時不必在 mini 下指令。 */
 function handleApvSetup_(token) {
   var c = apvEnter_(token);
