@@ -339,6 +339,13 @@ class MockBackend:
             if getattr(self, pre + '_alerts_fail', False):
                 return 502, {'ok': False, 'error': 'UPSTREAM_DOWN'}
             return 200, getattr(self, pre + '_alerts', {'ok': True, 'data': {'items': [], 'partial': False, 'pending': False}})
+        # 開收班巡檢首頁提醒（2026-12-10，營運系統 PR 500）：ckAlerts 比照 reqMine 只要登入（平台以本人 DZY 編號查）。
+        # 預設空清單；測試換 ck_alerts = {'ok': True, 'data': {'items': [...]}}
+        if ns == 'attendance' and action == 'ckAlerts':
+            au = USERS.get((body.get('token') or '').replace('e2e-token-', ''))
+            if not body.get('token') or not au:
+                return 401, {'ok': False, 'error': '登入已失效', 'code': 'BAD_TOKEN'}
+            return 200, getattr(self, 'ck_alerts', {'ok': True, 'data': {'items': [], 'asOf': ''}})
         # 手機「待處理」（2026-11-06，營運系統 mala-store-ops#101）：reqMine 只要登入；其他三支要 platform.att。
         # 預設空清單；測試換 att_req = {'reqMine': [...], 'reqDecided': [...], 'reqPending': [...]}，核准結果記在 att_decides
         if ns == 'attendance' and action in ('reqMine', 'reqDecided', 'reqPending', 'reqDecide'):

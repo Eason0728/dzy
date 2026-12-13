@@ -34,6 +34,8 @@ export const READ_ACTIONS = {
     'apvRemitList', 'apvRemitSummary', 'apvVendorList', 'apvVendorNames', 'apvAcctGet',
     // 2026-12-08 例行款：讀取（apvRecurSave／apvRecurToggle／apvRemitAdd／apvRemitItemEdit／apvRemitItemSkip／apvRemitItemDelete 是寫入，不列）
     'apvRecurList',
+    // 2026-12-13 差旅餐費：apvTravelCfgGet、apvTravelQuote 純讀取（apvTravelCfgSave 是寫入，不列；apvSubmit 照舊攔）
+    'apvTravelCfgGet', 'apvTravelQuote',
     // 區域（2026-10-25，docs/regions/spec.md 第 9 節）：純讀取；regionSave（preview:false）／regionSwitch 不列（寫入，試跑會攔）
     'regionList', 'regionCheck',
     // LINE 認身分（2026-10-25）：同仁名單顯示最近 LINE 紀錄的純讀取；lineRevoke（寫入）不列，試跑會攔
@@ -61,9 +63,11 @@ export const READ_ACTIONS = {
   payroll: ['payroll_month', 'payroll_get', 'payroll_group', 'payroll_trend', 'payroll_inputs', 'payroll_punch',
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
-    'payroll_status'],   // payroll_status（2026-11-22）：月結狀態唯讀查詢；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取
+    'payroll_status',
+    'payroll_net_list', 'payroll_bank_reveal', 'payroll_bank_get'],   // 2026-12-09 匯款清單「薪資」分頁（bank_reveal 照實記一筆操作紀錄＝誰看了全碼）、員工設定讀帳戶
+    // payroll_status（2026-11-22）：月結狀態唯讀查詢；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：必須與 Auth.gs PROXY_READ_ACTIONS.attendance 一致；只回件數的純讀取
-  attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending'],   // 2026-11-06 手機「待處理」三支讀取
+  attendance: ['attAlerts', 'reqMine', 'reqDecided', 'reqPending', 'ckAlerts'],   // 2026-11-06 手機「待處理」三支讀取；ckAlerts 2026-12-10 開收班巡檢首頁提醒（營運工具）
   // 收支管理（2026-10-24）：必須與 Auth.gs PROXY_READ_ACTIONS.cashbook 一致（test/proxy-authorize.test.mjs 比對）
   cashbook: ['adminStores', 'adminList', 'adminLocks', 'adminGet'],
   // 排班管理首頁待辦（2026-10-24，hr-move-spec §5）：必須與 Auth.gs PROXY_READ_ACTIONS.schedule 一致；只回店名與期別的純讀取
@@ -92,7 +96,8 @@ export const WRITE_ACTIONS = {
   dorm: ['create', 'terminate', 'handoverCreate', 'handoverSign', 'handoverPdf'],
   payroll: ['payroll_calc', 'payroll_finalize', 'payroll_bootstrap', 'payroll_master_set', 'payroll_config_set', 'payroll_holiday_sync',
     'payroll_input_set', 'payroll_bonus_set', 'payroll_store_set', 'payroll_leave_type_set', 'payroll_leave_event_set',
-    'payroll_xmap_set', 'payroll_support_decide', 'payroll_hol_emp_set'],   // 2026-11-22 選舉假名單（mala-clock-in#209）
+    'payroll_xmap_set', 'payroll_support_decide', 'payroll_hol_emp_set',
+    'payroll_bank_set'],   // 2026-12-09 員工設定改匯款帳戶；payroll_hol_emp_set：2026-11-22 選舉假名單（mala-clock-in#209）
   cashbook: ['adminSave', 'adminVoid', 'adminLock', 'adminUnlock'],
   attendance: ['reqDecide'],   // 2026-11-06 手機「待處理」清單直接核准／退回
   pnl: ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',

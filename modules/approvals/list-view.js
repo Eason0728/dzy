@@ -8,6 +8,7 @@ import { cardHtml, detailHtml } from './cards.js';
 import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
 import { errText } from './lib.js';
+import { loadStationNames } from './travel-cards.js';
 
 /**
  * @param {object} cfg { scope, title, hint?, toolbar?: ()=>html, bindToolbar?: (root, reload)=>void,
@@ -56,6 +57,8 @@ export function mountCardList(el, ctx, cfg) {
     try { r = await ctx.api.call('approvals', 'apvGet', { id: form.id }); } finally { ctx.ui.loading(false); }
     if (!alive) return;
     if (!r || !r.ok || !r.data) { slot.innerHTML = ''; ctx.ui.toast(errText(r), 'danger'); return; }
+    if (r.data.form && r.data.form.type === 'travel') await loadStationNames(ctx);   // 差旅單只存站代碼：先補站名（讀不到就顯示代碼）
+    if (!alive) return;
     slot.innerHTML = detailHtml(r.data, esc, ctx.fmt);
     hydrateImages(slot);
   }

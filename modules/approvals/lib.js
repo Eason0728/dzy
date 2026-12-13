@@ -9,15 +9,16 @@ import { apvCalcAmount } from '../approvals-shared/amount.js';
 export const TYPES = [
   { id: 'advance', name: '個人代墊' },
   { id: 'unitpay', name: '單位請款' },
+  { id: 'travel', name: '差旅餐費' },   // 2026-12-13：新種類；送單頁只在後端開關（APV_TRAVEL_ON）開著時才出現這個分頁（submit.js），其他地方（全部單據的種類篩選）照常列
   { id: 'personnel', name: '人事異動' }
 ];
 // 2026-11-02 Eason：請購停用（送單不再出現；舊單照常顯示），請款改名「費用請款」
 // 2026-11-18 Eason：費用請款拆成「個人代墊」（同仁先墊、公司還）與「單位請款」（公司付給廠商）；兩種都照核決權限簽，最後一關財務部主管，簽完進財務部匯款清單
-export const TYPE_LABEL = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款' };
+export const TYPE_LABEL = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款', travel: '差旅餐費' };
 /** 請款類（有金額、類別、收據）：舊費用請款＋兩種新的 */
-export const PAY_TYPES = ['expense', 'advance', 'unitpay'];
+export const PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];
 /** 簽完進匯款清單的種類（待我辦不出現，改在匯款清單出帳） */
-export const REMIT_TYPES = ['advance', 'unitpay'];
+export const REMIT_TYPES = ['advance', 'unitpay', 'travel'];
 export const KIND_LABEL = { leave: '離職', transfer: '調職', raise: '調薪' };
 export const CATEGORY = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
 export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資部' };
@@ -80,6 +81,7 @@ export function errText(res) {
     case 'busy': return '系統忙碌，請稍後再試';
     case 'bad_amount': return msg || '金額不對，請檢查數量與單價';
     case 'bad_request': return msg || '有欄位沒填對';
+    case 'trip_refresh': return '出差單資料已過期，請改一下日期或按「重新帶入」讓系統重新讀取，試算完成後再送出';   // 差旅單送出時後端發現快照過期（頂層 error＝trip_refresh）
     default: return msg || (typeof code === 'string' && code ? code : '操作失敗，請稍後再試');
   }
 }
@@ -109,7 +111,7 @@ export function checkExpenseAmount(v) {
 }
 
 // ── 草稿（請購／請款存 localStorage；人事單不存，spec §14.7）──────
-export const DRAFT_TYPES = ['purchase', 'expense', 'advance', 'unitpay'];
+export const DRAFT_TYPES = ['purchase', 'expense', 'advance', 'unitpay', 'travel'];
 export function draftKey(userId, type) { return `dzy.u.${userId}.apv_draft_${type}`; }
 export function loadDraft(storage, userId, type) {
   if (!storage || !userId || DRAFT_TYPES.indexOf(type) === -1) return null;
@@ -152,8 +154,16 @@ export function whereText(form) {
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [
   ['id', '單號'], ['rev', '版次'], ['type', '種類'], ['unit_name', '單位'], ['sender_name', '送件人'], ['amount', '金額'],
-  ['category', '類別'], ['vendor', '廠商'], ['desc', '說明'], ['created_at', '送件日'], ['approved_at', '核准日'], ['done_at', '處理日'], ['handle_note', '承辦備註']
+  ['category', '類別'], ['vendor', '廠商'], ['desc', '說明'], ['created_at', '送件日'], ['approved_at', '核准日'], ['done_at', '處理日'], ['handle_note', '承辦備註'],
+  // 差旅餐費的四個小計（後端算好、只有 travel 有值；其他種類留空）。列內形狀＝匯款清單同一份：r.travel = {drive, transit, park, meal}
+  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費']
 ];
+/** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
+export function travelPart(r, part) {
+  if (r && r.travel && typeof r.travel === 'object' && r.travel[part] !== undefined && r.travel[part] !== null) return r.travel[part];
+  const flat = r ? r['travel_' + part] : undefined;
+  return flat === undefined || flat === null ? '' : flat;
+}
 /** 以 = + - @ Tab CR 開頭的文字格前面加 '（試算表公式注入）；含逗號／引號／換行的加雙引號 */
 export function csvCell(v) {
   if (v === null || v === undefined) return '';
@@ -169,9 +179,11 @@ export function toCsv(rows, fmtTime) {
   const head = CSV_COLUMNS.map((c) => csvCell(c[1])).join(',');
   const lines = (rows || []).map((r) => CSV_COLUMNS.map(([k]) => {
     let v = r[k];
+    if (k.indexOf('travel_') === 0) v = travelPart(r, k.slice(7));
     if (timeKeys[k] && v) v = ft(v);
     if (k === 'type') v = TYPE_LABEL[v] || v;
-    if (k === 'category') v = CATEGORY[v] || v;
+    if (k === 'category') v = r.type === 'travel' && (!v || v === 'travel') ? '差旅餐費' : (CATEGORY[v] || v);
+    if (k === 'desc' && r.pnl_note) v = `${v === undefined || v === null ? '' : v}【${r.pnl_note}】`;   // 差旅單單位沒有損益對照（後端給；2026-12-14 審查 B3），不加欄、加在說明後面
     return csvCell(v);
   }).join(','));
   return '﻿' + [head].concat(lines).join('\r\n');
@@ -249,4 +261,51 @@ export function buildAlerts(data) {
   if (handle.length) out.push({ level: handle.some((f) => f && f.stuck) ? 'error' : 'warn', text: `待我辦 ${handle.length} 張`, view: 'handle' });
   if (exc.length) out.push({ level: 'error', text: `${exc.length} 張單找不到合格簽核人，要指派`, view: 'handle' });
   return out;
+}
+
+// ── 差旅餐費（2026-12-13；契約正本 docs/approvals/travel-spec.md 第 1.3、9 節）──
+// 前端不算錢：金額、上限、餐費、合計一律用後端試算（apvTravelQuote）或單上存的結果；這裡只放顯示用的文字對照與純字串格式化。
+export const TRAVEL_FLAG_LABEL = {
+  manual_km: '手填公里（地圖查不到）', map_landmark: '用地標', no_fare: '查無自強號區間（實付照給）', cap_cut: '超過上限只給上限',
+  no_trip_claim: '查無出差單（同仁申請餐費）', trip_pending: '出差單審核中', trip_unavailable: '出差單讀不到',
+  trip_stale: '出差單資料超過 30 分鐘沒更新', dup_item: '同一天同一段路重複（看備註）', meal_dup: '這天餐費別張單已給',
+  resubmit_changed: '退回後再送：日期或明細有變更'
+};
+/** resubmit_changed 旗標的 changed 類別碼 → 中文（後端 apvTravelResubmitChanges_） */
+export const TRAVEL_CHANGE_LABEL = { range: '出差起訖日', desc: '事由', count: '明細筆數', date: '明細日期', mode: '交通種類', route: '起訖', paid: '實付金額', unknown: '無法和上一版比對' };
+/** changed 陣列 → 「出差起訖日、事由」；沒有可讀的類別回空字串 */
+export function changeText(changed) {
+  return (Array.isArray(changed) ? changed : []).map((c) => TRAVEL_CHANGE_LABEL[c]).filter(Boolean).join('、');
+}
+/** 只是說明來源、不算異常（不計入「有 N 項要注意」） */
+export const TRAVEL_FLAG_INFO = ['map_landmark'];
+export const TRAVEL_MODE_LABEL = { drive: '自行開車騎車', hsr: '高鐵', tra: '台鐵', bus: '客運', taxi: '計程車', metro: '捷運公車' };
+export const TRAVEL_GEO_MSG = {
+  not_found: '地圖找不到這個地址：可改選地標，或手填公里數（簽核人會看到標記）',
+  unavailable: '地圖服務暫時不通：可手填公里數（簽核人會看到標記）',
+  quota: '今天的地圖查詢額度用完：可手填公里數（簽核人會看到標記）'
+};
+export const TRAVEL_MAX_DAYS = 31;
+export const TRAVEL_MAX_ITEMS = 30;
+
+/** 整數 → 小數 1 位的字串（地圖公里 km10＝公里×10 → '168.0'）。只改字串，不做運算 */
+export function fmtTenth(n) {
+  if (typeof n !== 'number' || !isFinite(n) || !Number.isInteger(n)) return '';
+  const neg = n < 0;
+  const s = String(Math.abs(n)).padStart(2, '0');
+  return (neg ? '-' : '') + s.slice(0, -1) + '.' + s.slice(-1);
+}
+/** 整數 → 小數 2 位後去掉尾端 0（費率 rate_c＝元×100 → 450 → '4.5'、500 → '5'）。只改字串 */
+export function fmtHundredth(n) {
+  if (typeof n !== 'number' || !isFinite(n) || !Number.isInteger(n)) return '';
+  const s = String(Math.abs(n)).padStart(3, '0');
+  const out = (s.slice(0, -2) + '.' + s.slice(-2)).replace(/\.?0+$/, '');
+  return (n < 0 ? '-' : '') + out;
+}
+/** 設定頁輸入「每公里 4.5 元」→ 後端欄位 rate_c（元×100，整數）。只做字串拆解；不是 1 到 2 位小數的正數回 null。這是設定值的單位轉換，不是任何一張單的金額 */
+export function rateToC(text) {
+  const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(String(text === undefined || text === null ? '' : text).trim());
+  if (!m) return null;
+  const n = Number(m[1] + (m[2] || '').padEnd(2, '0'));
+  return n >= 1 && n <= 10000 ? n : null;
 }

@@ -1137,12 +1137,92 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
 })();
 
 // ============================================================
+// 總部同仁不到場加入任何店（2026-12-12）：clockHqJoinCheck_（每一關都是白名單）
+// ============================================================
+(() => {
+  const app = fresh();
+  const { sb } = app;
+  const h = claimApprove(app, '總部甲', 'hq-a-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, h.emp, 'hq', 'HQ1', 'home');
+  const chk = (o) => sb.clockHqJoinCheck_(Object.assign({ src_emp_id: 'HQ1' }, o || {}));
+  ok(chk().ok && chk().data.allowed === true && chk().data.emp_no === h.emp && chk().data.name === '總部甲', 'HQJ 總部同仁、不帶店 → allowed（只查是不是總部的人）', chk());
+  ok(chk({ src_emp_id: '' }).data.reason === 'bad_input' && chk({ src_emp_id: 'NOPE' }).data.reason === 'source_not_confirmed', 'HQJ 缺編號／查無對照 → 拒');
+  const bad = (st) => { setStaff(app, h.emp, 'status', st); return chk(); };
+  ['rejected', 'pending', '', 'weird', 'ACTIVE', 'left'].forEach((st) => {
+    const r = bad(st);
+    ok(r.data.allowed === false && r.data.reason === 'not_hq' && chk({ store_code: 'mztjs' }).data.allowed === false, 'HQJ ★DZY 狀態 ' + JSON.stringify(st) + ' → 不是總部的人（白名單：只認 active／unclaimed）', r);
+  });
+  ok(bad('disabled').data.reason === 'staff_left', 'HQJ DZY 已停用 → staff_left');
+  ['active', 'unclaimed'].forEach((st) => ok(bad(st).data.allowed === true, 'HQJ DZY 狀態 ' + st + ' → 可'));
+  setStaff(app, h.emp, 'status', 'active');
+  ['weird', 'Confirmed', 'rejected', ''].forEach((st) => { setMap(app, 'hq', 'HQ1', 'state', st); ok(chk().data.allowed === false && chk().data.reason === 'source_not_confirmed', 'HQJ ★對照 state ' + JSON.stringify(st) + ' → 拒（只認 confirmed）'); });
+  setMap(app, 'hq', 'HQ1', 'state', 'confirmed');
+  ['', 'maybe', 'FALSE'].forEach((v) => { setMap(app, 'hq', 'HQ1', 'roster_active', v); ok(chk().data.allowed === false && chk().data.reason === 'source_stopped', 'HQJ ★總部對照 roster_active ' + JSON.stringify(v) + ' → 拒（只認 TRUE）'); });
+  setMap(app, 'hq', 'HQ1', 'roster_active', 'TRUE');
+  post(sb, 'staffLeave', { emp_no: h.emp, last_day: dayT(10) }, app.tok);
+  ok(chk().data.reason === 'leave_registered', 'HQJ 已登記離職（即使還沒到期）→ 拒');
+  post(sb, 'staffLeaveCancel', { emp_no: h.emp }, app.tok);
+  // 非總部：門市同仁（含他在總部的支援對照）、品牌辦公室、單位空白
+  const m = claimApprove(app, '門市乙', 'hq-b-pw-0001', MZT_GF('pt'));
+  giveMap(app, m.emp, 'hq', 'HQSUP', 'support', { source: 'auto_support' });
+  ok(chk({ src_emp_id: 'HQSUP' }).data.reason === 'not_hq', 'HQJ ★門市同仁的總部支援列 → 不是總部的人');
+  const o = claimApprove(app, '辦公室丙', 'hq-c-pw-0001', { brand: 'mzt', unit: 'mzt-hq', title: 'ofs' });
+  giveMap(app, o.emp, 'hq', 'HQOFF', 'home');
+  ok(chk({ src_emp_id: 'HQOFF' }).data.reason === 'not_hq', 'HQJ ★品牌辦公室（ladder office）→ 不是總部的人');
+  const e = claimApprove(app, '空白丁', 'hq-d-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, e.emp, 'hq', 'HQEMP', 'home'); setStaff(app, e.emp, 'unit', '');
+  ok(chk({ src_emp_id: 'HQEMP' }).data.reason === 'not_hq', 'HQJ ★主要單位空白 → 不是總部的人');
+  // 主要單位停用
+  const orgIdx = app.sheets.org._data.findIndex((r) => r[0] === 'unit' && r[1] === 'dzy-hq');
+  setCell(app, 'org', orgIdx, 'active', 'FALSE');
+  ok(chk().data.reason === 'not_hq', 'HQJ ★主要單位停用 → 不是總部的人');
+  setCell(app, 'org', orgIdx, 'active', 'TRUE');
+  // 帶店：接 7A 全部把關；already_mapped 帶現行那一列
+  ok(chk({ store_code: 'mztjs' }).data.allowed === true && chk({ store_code: 'mztjs' }).data.store_code === 'mztjs', 'HQJ 帶店且 7A 條件成立 → allowed');
+  ok(chk({ store_code: 'hq' }).data.reason === 'same_store' && chk({ store_code: 'nope' }).data.reason === 'store_disabled', 'HQJ 帶店：同店、停用店照 7A 擋');
+  giveMap(app, h.emp, 'mztjs', 'JS1', 'support', { source: 'auto_support' });
+  let am = chk({ store_code: 'mztjs' }).data;
+  ok(am.reason === 'already_mapped' && am.existing_emp_id === 'JS1' && am.existing_source === 'auto_support', 'HQJ 已有生效對照 → already_mapped 並帶現行工號與 source', am);
+  setMap(app, 'mztjs', 'JS1', 'roster_active', '');
+  am = chk({ store_code: 'mztjs' }).data;
+  ok(am.reason === 'already_mapped' && am.existing_emp_id === '' && am.existing_source === '', 'HQJ roster_active 空白 → 不帶現行工號（只認 TRUE）', am);
+  setMap(app, 'mztjs', 'JS1', 'roster_active', 'FALSE');
+  ok(chk({ store_code: 'mztjs' }).data.reason === 'removed_before', 'HQJ 對照名冊停用 → removed_before');
+  setMap(app, 'mztjs', 'JS1', 'roster_active', 'TRUE'); setMap(app, 'mztjs', 'JS1', 'state', 'rejected');
+  ok(chk({ store_code: 'mztjs' }).data.reason === 'removed_before' && chk({ store_code: 'mztjs' }).data.existing_emp_id === undefined, 'HQJ 對照被退回 → removed_before，不帶工號');
+  setMap(app, 'mztjs', 'JS1', 'state', 'confirmed');
+  giveMap(app, h.emp, 'mztjs', 'JS2', 'support', { source: 'created' });
+  am = chk({ store_code: 'mztjs' }).data;
+  ok(am.reason === 'already_mapped' && am.existing_emp_id === '', 'HQJ 那家店有兩列 → 不帶工號');
+  const n = app.sheets.staff_clock._data.length;
+  chk({ store_code: 'mztjs' });
+  ok(app.sheets.staff_clock._data.length === n, 'HQJ 唯讀：不寫任何對照');
+  // 建列：hq:true → 寫「總部遠端加入」標記；沒帶 hq（到場 7A）→ 舊標籤；hq:true 但來源不是 hq → 拒
+  const ap = claimApprove(app, '總部己', 'hq-e-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, ap.emp, 'hq', 'HQ9', 'home');
+  const rec = sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'hq', src_emp_id: 'HQ9', emp_id: 'LZ1', hq: true }, nowT(0));
+  const rm = maps(app).find((x) => x.store_code === 'mztlzl' && x.emp_id === 'LZ1');
+  ok(rec.ok && rm && rm.source === 'auto_support' && rm.state === 'confirmed' && rm.confirmed_by === 'LINE 自動（總部遠端加入）', 'HQJ ★hq:true 建列 → source auto_support、confirmed_by 是「總部遠端加入」標記', rm);
+  const plain = claimApprove(app, '總部庚', 'hq-f-pw-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' });
+  giveMap(app, plain.emp, 'hq', 'HQ10', 'home');
+  sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'hq', src_emp_id: 'HQ10', emp_id: 'LZ2' }, nowT(0));
+  ok(maps(app).find((x) => x.emp_id === 'LZ2').confirmed_by === 'LINE 自動（首次支援）', 'HQJ ★沒帶 hq（到場 7A）→ 仍是舊標籤，不會有標記');
+  ok(sb.clockAutoSupportRecord_({ store_code: 'mztlzl', src_store: 'mztgf', src_emp_id: 'SA1', emp_id: 'LZ3', hq: true }, nowT(0)).code === 'not_allowed', 'HQJ hq:true 但來源不是 hq → 拒');
+  setStaff(app, ap.emp, 'status', 'rejected');
+  const am2 = sb.clockHqJoinCheck_({ src_emp_id: 'HQ9', store_code: 'mztlzl' }).data;
+  ok(am2.allowed === false && am2.reason === 'not_hq', 'HQJ 標記列的主人狀態不是有效在職 → 不是總部的人');
+  setStaff(app, ap.emp, 'status', 'active');
+  const am3 = sb.clockHqJoinCheck_({ src_emp_id: 'HQ9', store_code: 'mztlzl' }).data;
+  ok(am3.reason === 'already_mapped' && am3.existing_emp_id === 'LZ1' && am3.existing_source === 'auto_support' && am3.existing_by === 'LINE 自動（總部遠端加入）', 'HQJ already_mapped 帶 existing_by 標記', am3);
+})();
+
+// ============================================================
 // B9 Code.gs 分派＋內部函式不進分派表
 // ============================================================
 (() => {
   const app = fresh();
   const { sb, tok } = app;
-  const internals = ['clockOutboxClaim_', 'clockOutboxDone_', 'clockRosterApply_', 'clockDailyApply_', 'clockMapBuildApply_', 'clockAutoSupportCheck_', 'clockAutoSupportRecord_', 'clkAfterConfirm_', 'clkSetup_', 'clockUpperEmps_'];
+  const internals = ['clockOutboxClaim_', 'clockOutboxDone_', 'clockRosterApply_', 'clockDailyApply_', 'clockMapBuildApply_', 'clockAutoSupportCheck_', 'clockAutoSupportRecord_', 'clockHqJoinCheck_', 'clkAfterConfirm_', 'clkSetup_', 'clockUpperEmps_'];
   const UNKNOWN = '不支援的操作';
   internals.forEach((fn) => {
     const r1 = post(sb, fn, {}, tok);

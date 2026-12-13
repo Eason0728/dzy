@@ -151,7 +151,9 @@ def main():
             st.click('[data-m-seg="mine"]')
             st.wait_for_timeout(1500)
             check(st.locator('[data-role="quick-card"]').count() == 0, '⑧一般同仁的「待我處理」沒有可核准的卡片')
-            att_calls = [c for c in mock.proxy_calls if c[0] == 'attendance']
+            # ckAlerts（2026-12-10）是營運工具的開收班巡檢首頁提醒，借 attendance 代轉、任何同仁都會讀（只看自己的），不算考勤管理的讀取；
+            # 每次算首頁只讀一次（badge 與 alerts 共用）
+            att_calls = [c for c in mock.proxy_calls if c[0] == 'attendance' and c[1] != 'ckAlerts']
             check(att_calls == [('attendance', 'reqMine')], '⑧一般同仁只向考勤後端要「我送出的」，沒有要待核、已處理、首頁件數：%s' % att_calls)
             st.click('[data-m-tab="apps"]')
             st.wait_for_selector('[data-role="m-tile"]')

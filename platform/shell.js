@@ -55,6 +55,8 @@ import { preloadModules, registerDeviceCache } from './preload.js';
 /** spec §4.6：badge() 逾時上限 5 秒，逾時視同 null（不得讓首頁壞掉）。 */
 const BADGE_TIMEOUT_MS = 5000;
 const BADGE_FAILED = Symbol('badge-failed');
+/** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
+const ALERTS_NONE = Symbol('alerts-none');
 
 // ============================================================
 // 模組層級狀態
@@ -681,6 +683,8 @@ async function loadHomeGroup(manifest, isStale) {
       console.error(`[shell] ${fnName}() 拋錯：${manifest.id}`, err);
       return Promise.resolve(fnName === 'badge' ? BADGE_FAILED : null);
     }
+    // alerts() 正常回 undefined＝這次沒有可列的，照沒實作 alerts() 畫（spec §4.6，2026-12-10）；逾時、拋錯仍是 null＝暫時讀不到
+    if (fnName === 'alerts') return withTimeout(Promise.resolve(raw).then((v) => (v === undefined ? ALERTS_NONE : v)), BADGE_TIMEOUT_MS);
     if (fnName !== 'badge') return withTimeout(raw, BADGE_TIMEOUT_MS);
     // 逾時、拋錯才算「這輪沒讀到」（舊數字留著標未更新）；模組正常回 null＝沒有待辦，舊數字要拿掉
     let timedOut = false;
@@ -702,8 +706,8 @@ async function loadHomeGroup(manifest, isStale) {
     return;
   }
 
-  const hasAlerts = typeof body.alerts === 'function';
   const [badgeRaw, alertsRaw] = await Promise.all([run('badge'), run('alerts')]);
+  const hasAlerts = typeof body.alerts === 'function' && alertsRaw !== ALERTS_NONE;
 
   const badgeFailed = badgeRaw === BADGE_FAILED;
   const value = typeof badgeRaw === 'number' && Number.isFinite(badgeRaw) ? badgeRaw : null;

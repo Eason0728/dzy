@@ -8,11 +8,11 @@
  */
 
 var APV_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];   // 權限人代碼，由低到高（往上順序）
-var APV_TYPES = ['purchase', 'expense', 'personnel', 'advance', 'unitpay'];
+var APV_TYPES = ['purchase', 'expense', 'personnel', 'advance', 'unitpay', 'travel'];   // 2026-12-13 travel＝差旅餐費（docs/approvals/travel-spec.md）
 // 2026-11-18 Eason（docs/remit/progress.md）：送單改三種＝個人代墊 advance、單位請款 unitpay、人事異動；請購 purchase、費用請款 expense 只留舊單顯示
-var APV_PAY_TYPES = ['expense', 'advance', 'unitpay'];    // 有金額、有類別、結案推損益的「請款類」
-var APV_REMIT_TYPES = ['advance', 'unitpay'];             // 核決權限 → 財務部主管 → 匯款清單出帳
-var APV_HANDLER_DEPT = { purchase: 'purchase', expense: 'fin', personnel: 'hr', advance: 'fin', unitpay: 'fin' };   // 承辦部門代碼（org 正本，spec §14.8）
+var APV_PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];    // 有金額、有類別、結案推損益的「請款類」
+var APV_REMIT_TYPES = ['advance', 'unitpay', 'travel'];           // 核決權限 → 財務部主管 → 匯款清單出帳
+var APV_HANDLER_DEPT = { purchase: 'purchase', expense: 'fin', personnel: 'hr', advance: 'fin', unitpay: 'fin', travel: 'fin' };   // 承辦部門代碼（org 正本，spec §14.8）
 // 單位自己的 brand_dir（沒有品牌辦公室的單位）：中央工廠＝廚藝總監 rdd（docs/org/spec.md 第 15 節）
 var APV_UNIT_DIR_TITLE = { ck: 'rdd' };
 var APV_ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '營運主管（品牌總監／廚藝總監）', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名' };

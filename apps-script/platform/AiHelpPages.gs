@@ -42,6 +42,7 @@ var AIH_PAGES = [
   {"m":"approvals","v":"handle","name":"表單簽核","view_name":"待我辦","dept":"","requires_module":["platform.login"],"requires":["platform.login"]},
   {"m":"approvals","v":"all","name":"表單簽核","view_name":"全部單據","dept":"","requires_module":["platform.login"],"requires":["platform.login"]},
   {"m":"approvals","v":"thr","name":"表單簽核","view_name":"核決權限","dept":"","requires_module":["platform.login"],"requires":["platform.permex"]},
+  {"m":"approvals","v":"tcfg","name":"表單簽核","view_name":"差旅設定","dept":"","requires_module":["platform.login"],"requires":["platform.permex"]},
   {"m":"storeops","v":"main","name":"營運工具","view_name":"營運工具","dept":"ops","requires_module":["platform.storeops"],"requires":["platform.storeops"]},
   {"m":"inspection","v":"list","name":"營運巡檢","view_name":"巡檢紀錄","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"]},
   {"m":"inspection","v":"fill","name":"營運巡檢","view_name":"新增巡檢","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do"]},
@@ -85,6 +86,7 @@ var AIH_PAGES = [
   {"m":"pnl","v":"settings","name":"損益試算","view_name":"設定","dept":"fin","requires_module":["pnl.read","pnl.write","pnl.admin"],"requires":["pnl.admin"]},
   {"m":"remit","v":"list","name":"匯款清單","view_name":"匯款清單","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]},
   {"m":"remit","v":"recur","name":"匯款清單","view_name":"例行款","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]},
+  {"m":"remit","v":"salary","name":"匯款清單","view_name":"薪資","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]},
   {"m":"remit","v":"vendors","name":"匯款清單","view_name":"廠商帳戶","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]},
   {"m":"remit","v":"accts","name":"匯款清單","view_name":"單位會計","dept":"fin","requires_module":["platform.remit"],"requires":["platform.remit"]}
 ];

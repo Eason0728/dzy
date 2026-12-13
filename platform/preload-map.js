@@ -92,12 +92,17 @@ export const PRELOAD = {
   "modules/approvals/lib.js",
   "modules/approvals/list-view.js",
   "modules/approvals/photo.js",
+  "modules/approvals/travel-cards.js",
+  "modules/approvals/travel-net.js",
+  "modules/approvals/travel-state.js",
   "modules/approvals/views/all.js",
   "modules/approvals/views/handle.js",
   "modules/approvals/views/mine.js",
   "modules/approvals/views/sign.js",
   "modules/approvals/views/submit.js",
+  "modules/approvals/views/tcfg.js",
   "modules/approvals/views/thr.js",
+  "modules/approvals/views/travel-form.js",
   "modules/approvals/widgets.js"
  ],
  "storeops": [
@@ -202,14 +207,17 @@ export const PRELOAD = {
   "modules/approvals/cards.js",
   "modules/approvals/lib.js",
   "modules/approvals/photo.js",
+  "modules/approvals/travel-cards.js",
   "modules/approvals/widgets.js",
   "modules/remit/index.js",
   "modules/remit/lib.js",
+  "modules/remit/salary-lib.js",
   "modules/remit/style.js",
   "modules/remit/views/accts.js",
   "modules/remit/views/extra-form.js",
   "modules/remit/views/list.js",
   "modules/remit/views/recur.js",
+  "modules/remit/views/salary.js",
   "modules/remit/views/vendors.js"
  ]
 };

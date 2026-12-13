@@ -21,6 +21,7 @@ export const ALERT_SUBS = {
   eval: '本季要填的評核、新人考核',
   attendance: '工時沒核定、申請待審、新手機待核准',
   schedule: '班表沒排、沒送出',
+  storeops: '開收班巡檢沒做完、等你檢查',
   cashbook: '上個月還沒月結',
   purchase: '貨單待核對',
   pnl: '本月損益待補',

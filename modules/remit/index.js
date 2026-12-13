@@ -1,6 +1,6 @@
 /**
  * modules/remit/index.js — 匯款清單模組本體（docs/remit/progress.md）
- * 四個分頁：匯款清單 list、例行款 recur（2026-12-08）、廠商帳戶 vendors、單位會計 accts。
+ * 五個分頁：匯款清單 list、例行款 recur（2026-12-08）、薪資 salary（2026-12-09，已鎖定月份的同仁實付）、廠商帳戶 vendors、單位會計 accts。
  * 首頁：badge＝待出帳筆數；alerts＝我負責的單位有幾筆待出帳（過了希望付款日的標紅）、沒設定會計的單位有幾筆。
  */
 'use strict';
@@ -9,9 +9,10 @@ import { mountList } from './views/list.js';
 import { mountRecur } from './views/recur.js';
 import { mountVendors } from './views/vendors.js';
 import { mountAccts } from './views/accts.js';
+import { mountSalary } from './views/salary.js';
 import { ensureStyle } from './style.js';
 
-const VIEW_MOUNTERS = { list: mountList, recur: mountRecur, vendors: mountVendors, accts: mountAccts };
+const VIEW_MOUNTERS = { list: mountList, recur: mountRecur, salary: mountSalary, vendors: mountVendors, accts: mountAccts };
 
 let currentEl = null;
 let viewUnmount = null;
