@@ -168,27 +168,33 @@ export function callKey(call) {
  */
 export function createPreviewTracker() {
   const waiting = new Map();   // id → key：正式結果還沒回
+  const tokens = new Map();    // id → 這一筆登記的內部序號（每次 start 遞增；訊息 ID 可能被重用，序號不會）
   const shown = new Set();     // 已送過預覽、正式結果還沒回的 id
   const stale = new Map();     // id → key：送過預覽、正式結果沒成功＝畫面上可能還是預覽
+  let seq = 0;
+  const mine = (id, token) => token === undefined || tokens.get(id) === token;
   return {
-    start(id, key) { waiting.set(id, typeof key === 'string' ? key : String(id)); },
+    /** 登記一筆預覽請求；回這一筆的內部序號（之後 canPreview／markShown／finish 帶回來，才不會被重用同一個訊息 ID 的別筆請求混淆） */
+    start(id, key) { waiting.set(id, typeof key === 'string' ? key : String(id)); seq += 1; tokens.set(id, seq); return seq; },
     /** 這個 id 已經有一筆預覽登記在途（正式結果還沒回）：同 id 的第二個呼叫不可再登記，否則會清掉前一筆的保護 */
     inflight(id) { return waiting.has(id); },
     /** 沒登記的呼叫（普通讀取）成功：只解除「同一份請求」留下的預覽，不碰任何在途的登記 */
     release(key) { if (typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid); },
-    /** 正式結果還沒回、也還沒送過預覽才可以送 */
-    canPreview(id) { return waiting.has(id) && !shown.has(id); },
-    markShown(id) { if (waiting.has(id)) shown.add(id); },
-    /** 正式結果要送出前呼叫（每一次呼叫都要，含沒有預覽的）：ok＝正式讀取成功。之後到的預覽一律丟 */
-    finish(id, key, ok) {
-      if (shown.has(id) && !ok) stale.set(id, waiting.get(id) || key);
-      waiting.delete(id); shown.delete(id);
+    /** 正式結果還沒回、也還沒送過預覽、而且還是「這一筆」（序號對得上）才可以送 */
+    canPreview(id, token) { return waiting.has(id) && !shown.has(id) && mine(id, token); },
+    markShown(id, token) { if (waiting.has(id) && mine(id, token)) shown.add(id); },
+    /** 正式結果要送出前呼叫（登記過的呼叫）：ok＝正式讀取成功。之後到的預覽一律丟。序號對不上（別筆請求重用了這個 id）＝只做「成功就解除同一份」 */
+    finish(id, key, ok, token) {
+      if (mine(id, token)) {
+        if (shown.has(id) && !ok) stale.set(id, waiting.get(id) || key);
+        waiting.delete(id); shown.delete(id); tokens.delete(id);
+      }
       if (ok && typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid);
     },
     /** 薪酬頁已不再顯示某個 id 的預覽 */
     drop(id) { stale.delete(id); },
     /** 頁面重新載入：全部清掉 */
-    reset() { waiting.clear(); shown.clear(); stale.clear(); },
+    reset() { waiting.clear(); tokens.clear(); shown.clear(); stale.clear(); },
     /** 擋：有預覽已送、正式還沒回；或正式沒成功、預覽還留著 */
     holding() { return shown.size > 0 || stale.size > 0; },
     staleCount() { return stale.size; }

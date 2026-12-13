@@ -299,8 +299,8 @@ const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
   ok(start > 0 && end > start, '9b: 找得到預覽分支與正式呼叫');
   const outside = body.slice(0, start) + body.slice(end, body.indexOf('frame.contentWindow.postMessage({ type: \'dzy-payroll-result\', v: 1, id: call.id, result: toPageResult(r) }'));
   ok(!/callKey\(|pv\.start\(|peekOnce\(/.test(outside.replace(/pv\.finish\([^)]*\)|pv\.release\([^)]*\)/g, '')), '9b: 預覽分支之外沒有算鍵、登記、偷看');
-  ok(/if \(registered\) pv\.finish/.test(outside) && /else if \(releasing && ok\) pv\.release/.test(outside), '9b: 收尾只在登記過／解除旗標為真時才碰狀態機');
-  ok(/\} else if \(pv\.staleCount\(\) > 0\) \{\s*try \{ key = callKey\(call\); releasing = true; \}/.test(body), '9b: 普通呼叫只有在預覽留著時才算鍵，而且包在 try 裡');
+  ok(/if \(registered\) pv\.finish/.test(outside) && /else if \(ok && pv\.staleCount\(\) > 0\) pv\.release/.test(outside), '9b: 收尾只在登記過、或「預覽留著且這次成功」時才碰狀態機');
+  ok(/try \{\s*const ok = isOkResult\(r\);/.test(outside), '9b: 收尾的狀態機操作包在 try 裡（出錯＝維持原狀，不影響結果）');
   ok(/try \{\s*key = callKey\(call\);/.test(body.slice(start, end)), '9b: 預覽分支的鍵計算包在 try 裡（算不出＝不預覽）');
 }
 
@@ -319,6 +319,39 @@ const types = (fr) => fr.posted.map((x) => x.m.type + ':' + x.m.id);
     eq(m.calls.length, 3, '10c: A 店自己的正式結果成功後才解除');
     m.unmount();
   }
+}
+
+{ // 11. 外部審查第 2 輪 NOTE 1：預覽在途時，同一份普通重讀（另一個 ID）；預覽那筆逾時、重讀成功 → 要解除（鎖定／匯出不再被擋）；別份請求成功不可解除
+  for (const [name, otherBody, expectOpen] of [['同一份', { store: 'CF', ym: '2026-11' }, true], ['別家店', { store: 'MS', ym: '2026-11' }, false]]) {
+    peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'old' } }) }));
+    const m = mountWith();
+    await m.send(msg('p', 'payroll_month', { store: 'CF', ym: '2026-11' }, { preview: 1 })); await tick(5);   // p：預覽已顯示、正式讀取在途
+    await m.send(msg('r', 'payroll_month', otherBody));                                                      // r：普通讀取（送出時還沒有「預覽留著」）
+    m.pending[0].resolve({ ok: false, error: 'x', status: 504 }); await tick();                              // p 逾時＝預覽留著
+    m.pending[1].resolve({ ok: true, data: { v: 'new' } }); await tick();                                    // r 成功
+    await m.send(msg('f', 'payroll_finalize', { store: 'CF', ym: '2026-11' }));
+    await m.send(msg('x', 'payroll_attendance_export', { store: 'CF', ym: '2026-11' }));
+    eq(m.calls.length, expectOpen ? 4 : 2, '11: ' + name + '：重讀成功後鎖定與匯出' + (expectOpen ? '放行' : '仍被擋（別份請求成功不可解除）'));
+    m.unmount();
+  }
+}
+
+{ // 12. 外部審查第 2 輪 NOTE 2：重用「已完成」的訊息 ID，晚到的偷看不得被當成新那筆請求的預覽
+  const cfPeek = deferred();
+  peekFetch(async (body) => {
+    if (body.payload.store === 'CF') { await cfPeek.p; return { status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, res: { ok: true, v: 'CF舊資料', store: 'CF' } }) }; }
+    return { status: 200, json: async () => ({ ok: true, hit: false }) };
+  });
+  const m = mountWith();
+  await m.send(msg('r', 'payroll_month', { store: 'CF', ym: '2026-11' }, { preview: 1 }));   // 第一筆：CF，peek 延後
+  m.pending[0].resolve({ ok: true, data: { v: 'cf' } }); await tick();                         // 正式結果先成功（這筆已完成）
+  await m.send(msg('r', 'payroll_month', { store: 'MS', ym: '2026-11' }, { preview: 1 }));   // 同一個 ID 再來一筆：MS，正式讀取在途
+  cfPeek.resolve(); await tick(10);                                                            // 放行 CF 的 peek
+  eq(types(m.frame), ['dzy-payroll-result:r'], '12a: CF 的舊預覽沒有被當成 MS 請求的預覽送出（只有第一筆的正式結果）');
+  m.pending[1].resolve({ ok: false, error: 'x', status: 504 }); await tick();                  // MS 正式讀取失敗
+  await m.send(msg('f2', 'payroll_finalize', { store: 'MS', ym: '2026-11' }));
+  eq(m.calls.length, 3, '12b: tracker 沒有把 CF 的預覽記成 MS 留下的預覽 → 失敗後沒有被擋');
+  m.unmount();
 }
 
 __setTransport(async () => ({ ok: true, data: {} }));
