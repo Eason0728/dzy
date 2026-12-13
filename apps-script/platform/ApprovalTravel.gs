@@ -688,29 +688,61 @@ function apvTravelMealJudge_(approved, snap) {
  * 退回後再送：這一版跟上一版（被退回的那版）比，哪幾類有變（2026-12-14 外部審查第 2 輪，不論 B2 怎麼決定都要有的提示；只提示、不改期限規則）。
  * prev、next 都是 apvTravelCalc_ 產出的正規化 body（prev＝單上存的）。回類別碼陣列（空＝沒變）：
  *   range 出差起訖日　desc 事由　count 明細筆數　date 明細日期　mode 交通種類　route 起訖（開車起訖與單程來回、台鐵等的起迄站）　paid 實付金額
- * 明細的比較不看順序（調換順序不算變）；備註不比；金額用「實付」（開車金額是後端算的，起訖或單程來回變了會落在 route）。
+ * 明細的比較不看順序（調換順序不算變）；備註、收據檔號、後端算的金額不比；金額用「實付」（開車金額是後端算的，起訖或單程來回變了會落在 route）。
  * prev 讀不到或格式不對 → ['unknown']（無法比對，保守提示）。
+ * 2026-12-14 外部審查第 3 輪：明細改成比「整筆」——每筆明細的比較鍵＝[日期, 交通種類, 起訖, 實付]（該種類沒有的欄位是 ''），
+ *   兩版比較鍵的多重集合（不看順序、相同的明細算次數）一樣才算明細沒變。以前四欄各自排序後比，兩筆互換日期（200 與 40 換天）會漏報。
+ *   明細有變時類別這樣歸：
+ *   ① 筆數相同、而且「拿掉某一欄後其餘欄位的多重集合相同」→ 回所有符合的欄（＝只改這一欄就說得通；兩筆互換日期時 date、paid 都說得通，兩個都回）；
+ *   ② 否則先把兩版完全相同的明細一對一扣掉，剩下的照比較鍵字串排序後兩兩配對：不同欄數最少的先配（同分照排序位置），回各對不同的欄；
+ *      配不到（多出或少掉）的明細只靠 count 表示（再送加一筆不會連帶報 route 等）。
+ *   保證：明細有變時回傳一定不是空的（筆數不同有 count；筆數相同時剩下的每一對至少差一欄）。
  */
 function apvTravelResubmitChanges_(prev, next) {
   if (!prev || typeof prev !== 'object' || !Array.isArray(prev.items) || !next || typeof next !== 'object' || !Array.isArray(next.items)) return ['unknown'];
-  var sig = function (b) {
-    var o = { date: [], mode: [], route: [], paid: [] };
-    b.items.forEach(function (it) {
-      it = it || {};
-      o.date.push(String(it.date || ''));
-      o.mode.push(it.k === 'transit' ? 'transit:' + String(it.mode || '') : String(it.k || ''));
-      if (it.k === 'drive') o.route.push('drive|' + apvTravelPlaceKey_(it.from) + '=>' + apvTravelPlaceKey_(it.to) + '|' + (it.round === true ? 'rt' : 'ow'));
-      else if (it.k === 'transit') o.route.push('transit|' + String(it.st_from || '') + '=>' + String(it.st_to || ''));
-      if (it.k === 'transit' || it.k === 'park') o.paid.push(String(Number(it.paid)));
-    });
-    Object.keys(o).forEach(function (k) { o[k] = o[k].sort().join('\n'); });
-    return o;
+  var F = ['date', 'mode', 'route', 'paid'];
+  var tup = function (it) {
+    it = it || {};
+    return [
+      String(it.date || ''),
+      it.k === 'transit' ? 'transit:' + String(it.mode || '') : String(it.k || ''),
+      it.k === 'drive' ? 'drive|' + apvTravelPlaceKey_(it.from) + '=>' + apvTravelPlaceKey_(it.to) + '|' + (it.round === true ? 'rt' : 'ow')
+        : it.k === 'transit' ? 'transit|' + String(it.st_from || '') + '=>' + String(it.st_to || '') : '',
+      it.k === 'transit' || it.k === 'park' ? String(Number(it.paid)) : ''
+    ];
   };
-  var a = sig(prev), b = sig(next);
+  var key = function (t, skip) { return JSON.stringify(skip == null ? t : t.filter(function (_, n) { return n !== skip; })); };
+  var bag = function (ts, skip) { return ts.map(function (t) { return key(t, skip); }).sort().join('\n'); };
+  var A = prev.items.map(tup), B = next.items.map(tup);
   var out = [];
   if (String(prev.date_from) !== String(next.date_from) || String(prev.date_to) !== String(next.date_to)) out.push('range');
   if (String(prev.desc == null ? '' : prev.desc).trim() !== String(next.desc == null ? '' : next.desc).trim()) out.push('desc');
-  if (prev.items.length !== next.items.length) out.push('count');
-  ['date', 'mode', 'route', 'paid'].forEach(function (k) { if (a[k] !== b[k]) out.push(k); });
+  if (A.length !== B.length) out.push('count');
+  if (bag(A) === bag(B)) return out;
+  var hit = {};
+  if (A.length === B.length) F.forEach(function (f, n) { if (bag(A, n) === bag(B, n)) hit[f] = true; });   // ①
+  if (!Object.keys(hit).length) {                                                                             // ②
+    var tally = function (ts) { var c = {}; ts.forEach(function (t) { var k = key(t); c[k] = (c[k] || 0) + 1; }); return c; };
+    var rest = function (ts, other) {     // ts 扣掉 other 裡也有的（一對一）後剩下的，照比較鍵排序
+      var seen = {}, r = [];
+      ts.forEach(function (t) { var k = key(t); seen[k] = (seen[k] || 0) + 1; if (seen[k] > (other[k] || 0)) r.push(t); });
+      return r.sort(function (x, y) { var kx = key(x), ky = key(y); return kx < ky ? -1 : kx === ky ? 0 : 1; });   // 字碼序，不用 localeCompare（各環境語系可能不同）
+    };
+    var ra = rest(A, tally(B)), rb = rest(B, tally(A)), pairs = [];
+    ra.forEach(function (x, i) {
+      rb.forEach(function (y, j) {
+        var d = F.filter(function (f, n) { return x[n] !== y[n]; });
+        pairs.push({ c: d.length, i: i, j: j, d: d });
+      });
+    });
+    pairs.sort(function (p, q) { return p.c - q.c || p.i - q.i || p.j - q.j; });
+    var ui = {}, uj = {};
+    pairs.forEach(function (p) {
+      if (ui[p.i] || uj[p.j]) return;
+      ui[p.i] = uj[p.j] = true;
+      p.d.forEach(function (f) { hit[f] = true; });
+    });
+  }
+  F.forEach(function (f) { if (hit[f]) out.push(f); });
   return out;
 }

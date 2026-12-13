@@ -1046,6 +1046,29 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   const mine = post(app, 'DZY901', 'apvMine', {}).data.forms.find((x) => x.id === A.data.id);
   ok(mine.warn_n === g.data.form.warn_n && mine.warn_n >= 1, 'R2#7 我的單列表的 warn_n 一致');
 }
+{
+  // 第 3 輪擋項：兩天的單，第一天停車 200、100，第二天 40（各附不同收據），核給 280；退回後把 200 那筆改到第二天、40 那筆改到第一天 → 340，要有 resubmit_changed
+  const app = newApp();
+  const D1 = ymd(-1);
+  snap(app, 'DZY901', [{ date: D1 }, { date: TODAY }]);
+  const [f1, f2, f3] = [upload(app, 'DZY901'), upload(app, 'DZY901'), upload(app, 'DZY901')];
+  const two = (items) => baseBody({ date_from: D1, date_to: TODAY, items });
+  const A = sendT(app, 'DZY901', two([parkIt(f1, 200, { date: D1 }), parkIt(f2, 100, { date: D1 }), parkIt(f3, 40, { date: TODAY })]));
+  ok(A.ok && post(app, 'DZY902', 'apvGet', { id: A.data.id }).data.form.amount === 280, 'R3 原單核給 280（第一天 300 封頂 240＋第二天 40）', A);
+  decide(app, 'DZY902', A.data.id, 'reject', { note: '請核對收據日期' });
+  const swapped = two([parkIt(f1, 200, { date: TODAY }), parkIt(f2, 100, { date: D1 }), parkIt(f3, 40, { date: D1 })]);
+  const q = post(app, 'DZY901', 'apvTravelQuote', { id: A.data.id, body: swapped });
+  const w0 = q.data.calc.warns.find((w) => w.code === 'resubmit_changed');
+  ok(q.data.calc.totals.total === 340 && w0 && w0.changed.includes('date'), 'R3 試算：互換日期後 340，而且有 resubmit_changed（含 date）', q.data.calc);
+  const rs = post(app, 'DZY901', 'apvResubmit', { id: A.data.id, rev: 1, step: null, body: swapped });
+  ok(rs.ok === true, 'R3 再送成功（只提示，不擋）', rs);
+  const g = post(app, 'DZY902', 'apvGet', { id: A.data.id });
+  const w = bodyOf(app, A.data.id).warns.find((x) => x.code === 'resubmit_changed');
+  // 同一份內容當新單試算（不帶原單 id）的提醒件數，再送的單要多 1（＝resubmit_changed）
+  const qn = post(app, 'DZY901', 'apvTravelQuote', { body: swapped }).data.calc;
+  const n0 = qn.warns.length + qn.items.reduce((s, it) => s + ((it.calc && it.calc.flags) || []).filter((x) => x !== 'map_landmark' && x !== 'dup_item').length, 0);
+  ok(g.data.form.warn_n === n0 + 1 && g.data.form.amount === 340 && w && J(w.changed) === '["date","paid"]', 'R3 簽核人查單：warn_n 加 1、金額 340、changed＝date、paid（兩種解讀都說得通，兩個都列）', [g.data.form.warn_n, n0, g.data.form.amount, w]);
+}
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exit(1);

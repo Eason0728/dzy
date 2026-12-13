@@ -536,6 +536,7 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(codes(meal([bad(ap('頭份', '0'))])).includes('trip_bad') && codes(meal([bad(ap('頭份', 0))])).includes('trip_bad') && codes(meal([bad(ap('頭份', ''))])).includes('trip_bad') && codes(meal([bad(ap('頭份', 8))])).includes('trip_bad'), 'R2 hours_raw_bad：值是 "0"、0、空、8 都 trip_bad（旗標優先）');
   ok(codes(meal([bad(ap('頭份', '?'))])).includes('trip_bad') && codes(meal([bad(ap('頭份', '   '))])).includes('trip_bad'), 'R2 hours_raw_bad：mini 傳的標記 "?"、只含空白 → trip_bad');
   ok(meal([ap('頭份', '0')]).calc.days[0].meal.amount === 100 && meal([ap('頭份', 0)]).calc.days[0].meal.amount === 100, 'R2 沒有旗標：字串 "0" 與數字 0 仍視為整天（主管規則）');
+  ok(['9'.repeat(309), 'Infinity', '1e999', Infinity, -Infinity, NaN].every((h) => codes(meal([ap('頭份', h)])).includes('trip_bad')), 'R3 平台端：時數轉出來不是有限數字（309 個 9、"Infinity"、"1e999"、±Infinity、NaN），沒有旗標也 trip_bad');
   const mixed = meal([ap('頭份', 8), bad(pend('頭份', -1))]);
   ok(mixed.errors.length === 0 && mixed.calc.days[0].meal.amount === 100, 'R2 審核中的壞時數列不影響（平台只判斷已核准列）', mixed.errors);
   const v = meal([bad(ap('頭份', 8))]);
@@ -556,13 +557,67 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(J(ch((b) => { b.items[0].note = '補充'; b.items[1].file = 'FX'; b.items[1].calc = { granted: 1 }; })) === '[]', 'R2#7 只改備註、收據檔號、算出來的金額 → 沒變');
   ok(J(ch((b) => { b.date_to = D18; })) === '["range"]', 'R2#7 起訖日變 → range');
   ok(J(ch((b) => { b.desc = '乙出差'; })) === '["desc"]' && J(ch((b) => { b.desc = ' 甲出差 '; })) === '[]', 'R2#7 事由變 → desc（前後空白不算）');
-  ok(ch((b) => { b.items.pop(); }).includes('count') && ch((b) => { b.items.push({ k: 'meal_claim', date: D16 }); }).includes('count') && J(ch((b) => { b.items.pop(); })) === '["count","date","mode","paid"]', 'R2#7 少一筆（停車那筆）→ count、date、mode、paid 一起變；多一筆申請餐費 → 含 count');
+  ok(ch((b) => { b.items.pop(); }).includes('count') && ch((b) => { b.items.push({ k: 'meal_claim', date: D16 }); }).includes('count') && J(ch((b) => { b.items.pop(); })) === '["count"]', 'R2#7 少一筆（停車那筆）→ count（第 3 輪起：多出或少掉的明細只報 count，不連帶報 date、mode、paid）；多一筆申請餐費 → 含 count');
   ok(J(ch((b) => { b.items[2].date = D16; })) === '["date"]', 'R2#7 只改某筆日期 → date');
   ok(J(ch((b) => { b.items[1].mode = 'hsr'; })) === '["mode"]', 'R2#7 台鐵改高鐵 → mode');
   ok(J(ch((b) => { b.items[1].st_to = '1000'; })) === '["route"]' && J(ch((b) => { b.items[0].round = false; })) === '["route"]' && J(ch((b) => { b.items[0].to = { text: '別的廠商' }; })) === '["route"]', 'R2#7 起訖站、開車單程改來回、開車終點 → route');
   ok(J(ch((b) => { b.items[1].paid = 310; })) === '["paid"]' && J(ch((b) => { b.items[2].paid = 90; })) === '["paid"]', 'R2#7 實付金額（交通、停車）→ paid');
   ok(J(ch((b) => { b.desc = 'x'; b.items[1].paid = 1; b.date_from = D17; })) === '["range","desc","paid"]', 'R2#7 多類同時變 → 依序全列');
   ok(J(sb.apvTravelResubmitChanges_(null, base)) === '["unknown"]' && J(sb.apvTravelResubmitChanges_({}, base)) === '["unknown"]', 'R2#7 上一版讀不到 → unknown（保守提示）');
+  // 第 3 輪：再送加一筆交通，只報 count（以前連帶報 date、mode、route、paid）；加一筆＋改另一筆金額 → count、paid
+  ok(J(ch((b) => { b.items.push({ k: 'transit', date: D17, mode: 'hsr', st_from: '1000', st_to: '1210', paid: 500, file: 'F9', calc: {} }); })) === '["count"]', 'R3 再送加一筆高鐵 → 只報 count（route 不多報）');
+  ok(J(ch((b) => { b.items.push({ k: 'park', date: D17, paid: 60, file: 'F9', calc: {} }); b.items[1].paid = 310; })) === '["count","paid"]', 'R3 加一筆停車＋改台鐵實付 → count、paid');
+}
+{
+  // 第 3 輪擋項：比整筆明細（日期＋種類＋起訖＋實付的組合）的多重集合，不是四欄各自排序
+  const pk = (date, paid, file) => ({ k: 'park', date, paid, file, note: '', calc: { granted: 0 } });
+  const prev = { date_from: D16, date_to: D17, desc: '甲出差', items: [pk(D16, 200, 'F1'), pk(D16, 100, 'F2'), pk(D17, 40, 'F3')] };
+  const nx = (items, o) => Object.assign({ date_from: D16, date_to: D17, desc: '甲出差', items }, o || {});
+  const ch = (items) => sb.apvTravelResubmitChanges_(prev, nx(items));
+  // 審查報告的重現：200 那筆改到第二天、40 那筆改到第一天（日期、金額各自排序後都一樣）
+  ok(J(ch([pk(D17, 200, 'F1'), pk(D16, 100, 'F2'), pk(D16, 40, 'F3')])) === '["date","paid"]', 'R3 200／100／40 互換日期 → 有變（date、paid：只改日期或只改金額都說得通，兩個都列）');
+  ok(J(ch([pk(D17, 40, 'F3'), pk(D16, 200, 'F1'), pk(D16, 100, 'F2')])) === '[]' && J(ch([pk(D16, 100, 'F2'), pk(D17, 40, 'F3'), pk(D16, 200, 'F1')])) === '[]', 'R3 只換排列順序 → 不算變');
+  const twin = { date_from: D16, date_to: D17, desc: '甲出差', items: [pk(D16, 100, 'F1'), pk(D16, 100, 'F2'), pk(D17, 40, 'F3')] };
+  ok(J(sb.apvTravelResubmitChanges_(twin, nx([pk(D16, 100, 'F2'), pk(D16, 100, 'F1'), pk(D17, 40, 'F3')]))) === '[]', 'R3 兩筆完全相同的明細（只有收據檔號不同）互換 → 不算變');
+  ok(J(sb.apvTravelResubmitChanges_(twin, nx([pk(D16, 100, 'F1'), pk(D17, 100, 'F2'), pk(D17, 40, 'F3')]))) === '["date"]', 'R3 兩筆相同的明細只改其中一筆日期 → date（相同明細照次數算）');
+  ok(J(ch([pk(D17, 200, 'F1'), pk(D16, 100, 'F2'), pk(D17, 90, 'F3')])) === '["date","paid"]', 'R3 改一筆的日期（200 改到第二天）＋另一筆的金額（40 改 90）→ date、paid');
+  ok(J(ch([pk(D16, 200, 'F1'), pk(D16, 100, 'F2'), pk(D17, 40, 'F3')])) === '[]' && J(ch([pk(D16, 200, 'F1'), pk(D17, 100, 'F2'), pk(D17, 40, 'F3')])) === '["date"]', 'R3 沒變 → 空；只改一筆日期 → date');
+  // 不同種類互換日期：停車與台鐵（種類、起訖、實付綁在一起）
+  const tr = (date, paid) => ({ k: 'transit', date, mode: 'tra', st_from: '1210', st_to: '3300', paid, file: 'FT', calc: {} });
+  const pv2 = { date_from: D16, date_to: D17, desc: 'x', items: [tr(D16, 300), pk(D17, 40, 'F3')] };
+  const r2 = sb.apvTravelResubmitChanges_(pv2, nx([tr(D17, 300), pk(D16, 40, 'F3')], { desc: 'x' }));
+  ok(r2.length > 0 && r2.includes('date'), 'R3 台鐵與停車互換日期 → 有變（含 date）', r2);
+  // 保證：明細的多重集合不同 → 一定不是空；只是重排 → 一定是空（固定種子亂數 2000 組）
+  let seed = 12345;
+  const rnd = (n) => {   // mulberry32（固定種子，可重現）
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (((t ^ (t >>> 14)) >>> 0) / 4294967296 * n) | 0;
+  };
+  const mk = () => {
+    const k = rnd(3), date = [D16, D17][rnd(2)], paid = [40, 100, 200][rnd(3)];
+    return k === 0 ? pk(date, paid, 'F') : k === 1 ? Object.assign(tr(date, paid), { mode: ['tra', 'hsr'][rnd(2)] }) : { k: 'drive', date, from: { text: 'A' }, to: { text: ['B', 'C'][rnd(2)] }, round: rnd(2) === 0, calc: {} };
+  };
+  const tkey = (it) => J([it.date, it.k, it.mode || '', it.st_from || '', it.st_to || '', it.from ? it.from.text : '', it.to ? it.to.text : '', it.round === true, it.k === 'drive' ? '' : Number(it.paid)]);
+  const msEq = (a, b) => J(a.map(tkey).sort()) === J(b.map(tkey).sort());
+  let bad = 0, firstBad = null, nChanged = 0, nSame = 0, nSwapHidden = 0;
+  for (let t = 0; t < 2000; t++) {
+    const a = Array.from({ length: 1 + rnd(4) }, mk);
+    let b = JSON.parse(J(a));
+    const op = rnd(4);
+    if (op === 0) b.reverse();
+    else if (op === 1 && b.length > 1) { const i = rnd(b.length), j = rnd(b.length); const d = b[i].date; b[i].date = b[j].date; b[j].date = d; }
+    else if (op === 2) b[rnd(b.length)] = mk();
+    else if (op === 3 && b.length > 1) { const i = rnd(b.length), j = rnd(b.length); const p = b[i].paid; b[i].paid = b[j].paid; b[j].paid = p; }
+    const res = sb.apvTravelResubmitChanges_({ date_from: D16, date_to: D17, desc: 'x', items: a }, { date_from: D16, date_to: D17, desc: 'x', items: b });
+    const same = msEq(a, b);
+    if (same) nSame++; else nChanged++;
+    // 各欄各自排序後都一樣、但整筆不一樣＝舊比法會漏的情境
+    if (!same && ['date', 'k', 'mode', 'paid'].every((f) => J(a.map((x) => String(x[f])).sort()) === J(b.map((x) => String(x[f])).sort()))) nSwapHidden++;
+    if ((same ? res.length !== 0 : res.length === 0) && !bad++) firstBad = { a, b, res };
+  }
+  ok(bad === 0 && nChanged > 500 && nSame > 300 && nSwapHidden > 50, 'R3 亂數 2000 組：明細有變一定回非空、只重排一定回空（有變 ' + nChanged + '、沒變 ' + nSame + '、其中各欄各自排序看不出來的 ' + nSwapHidden + '）', firstBad);
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
