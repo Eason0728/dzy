@@ -61,6 +61,8 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'apvSalaryPaidList', 'apvSalaryPaidMark', 'apvSalaryPaidUnmark',
   // 2026-12-13 差旅餐費（Approvals.gs 第 13 節）。apvTravelCfgGet／apvTravelQuote 是讀取（不寫表），apvTravelCfgSave 寫入（上鎖、只有 admin）；apvTravelAuth_／GeoPrep_／GeoPut_／SnapPut_ 是 jobs 專用，不在這裡
   'apvTravelCfgGet', 'apvTravelCfgSave', 'apvTravelQuote',
+  // 2026-12-14 個人代墊月底彙整清單（ApprovalAdvMonthly.gs；docs/approvals/adv-matrix.md）。List／Get 是讀取，Decide／Resend 寫入（上鎖）；產生清單 apvAdvMonthlyRun_ 是 jobs 專用，不在這裡
+  'apvAdvMonthlyList', 'apvAdvMonthlyGet', 'apvAdvMonthlyDecide', 'apvAdvMonthlyResend',
   // 2026-10-18：門市營運系統（StoreOps.gs）；永遠不可列進 minikit readActions 與 dryrun READ_ACTIONS
   'svcStoreRedeem', 'svcStoreWho', 'svcStoreRoster',
   // 2026-10-28：值班主管本人的申請改由上層審（docs/req-upper）。attUpperGaps 是純讀取（人資主管／admin 才有內容），首頁提醒用
@@ -161,7 +163,7 @@ function dispatch_(e) {
     apvSetup: 1, apvThresholdSave: 1, apvSubmit: 1, apvResubmit: 1, apvWithdraw: 1, apvDecide: 1, apvSign: 1, apvHandle: 1, apvReassign: 1, apvVoid: 1,
     apvRemitMark: 1, apvRemitUnmark: 1, apvVendorSave: 1, apvVendorToggle: 1, apvAcctSave: 1,
     apvRecurSave: 1, apvRecurToggle: 1, apvRemitAdd: 1, apvRemitItemEdit: 1, apvRemitItemSkip: 1, apvRemitItemDelete: 1,
-    apvSalaryPaidMark: 1, apvSalaryPaidUnmark: 1, apvTravelCfgSave: 1,
+    apvSalaryPaidMark: 1, apvSalaryPaidUnmark: 1, apvTravelCfgSave: 1, apvAdvMonthlyDecide: 1, apvAdvMonthlyResend: 1,
     regionSave: 1, regionSwitch: 1, lineRevoke: 1, myPrefsSave: 1 };
   if (MUTATING_ACTIONS[action]) {
     var lock = LockService.getScriptLock();
@@ -323,6 +325,10 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'apvTravelCfgGet': return handleApvTravelCfgGet_(token);
     case 'apvTravelCfgSave': return handleApvTravelCfgSave_(token, payload);
     case 'apvTravelQuote': return handleApvTravelQuote_(token, payload);
+    case 'apvAdvMonthlyList': return handleApvAdvMonthlyList_(token, payload);
+    case 'apvAdvMonthlyGet': return handleApvAdvMonthlyGet_(token, payload);
+    case 'apvAdvMonthlyDecide': return handleApvAdvMonthlyDecide_(token, payload);
+    case 'apvAdvMonthlyResend': return handleApvAdvMonthlyResend_(token, payload);
     case 'apvSalaryPaidList': return handleApvSalaryPaidList_(token, payload);
     case 'apvSalaryPaidMark': return handleApvSalaryPaidMark_(token, payload);
     case 'apvSalaryPaidUnmark': return handleApvSalaryPaidUnmark_(token, payload);
