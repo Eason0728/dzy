@@ -15,7 +15,8 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute, advHintText
+  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute, advHintText,
+  CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
 import { routeHtml } from '../route-text.js';
@@ -88,16 +89,36 @@ export function mountSubmit(el, ctx) {
   function catOptions(v) {
     return Object.keys(CATEGORY).map((k) => `<option value="${k}"${v.category === k ? ' selected' : ''}>${esc(CATEGORY[k])}</option>`).join('');
   }
+  /** 個人代墊的類別下拉：既有六項、本機記住的自訂類別、最後「＋ 新增自訂類別」；選了新增就多一個名稱輸入框（2026-12-15） */
+  function advCatField(v) {
+    const saved = loadAdvCats(store(), userId);
+    const st = advCatState(v, saved);
+    const opt = (val, label) => `<option value="${esc(val)}"${st.sel === val ? ' selected' : ''}>${esc(label)}</option>`;
+    const opts = Object.keys(CATEGORY).map((k) => opt(k, CATEGORY[k])).concat(saved.map((n) => opt(CAT_SAVED + n, n)), [opt(CAT_NEW, '＋ 新增自訂類別')]).join('');
+    return `<div class="field"><label class="field-label" for="f-cat">類別（必填）</label><select class="input" id="f-cat" data-field="category">${opts}</select>
+          <div data-role="cat-rm"${st.sel.indexOf(CAT_SAVED) === 0 ? '' : ' hidden'}><button type="button" class="btn btn-secondary" style="font-size:.85em;margin-top:.4em" data-act="rm-cat">從選單移除這個類別</button></div>
+          <div data-role="cat-new"${st.sel === CAT_NEW ? '' : ' hidden'}><label class="field-label" for="f-catnote" style="margin-top:.4em">自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）</label><input class="input" id="f-catnote" data-field="category_note" autocomplete="off" value="${esc(st.note)}"></div></div>`;
+  }
   function advanceHtml(v) {
     return `
-      <p class="field-hint">你先墊了錢，請公司還給你。簽完後財務部會匯到你的帳戶。</p>
+      <p class="field-hint">你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。</p>
       <div class="form-grid-2">
         <div class="field"><label class="field-label" for="f-date">支出日（必填）</label><input class="input" id="f-date" data-field="spend_date" type="date" value="${esc(v.spend_date || today())}"></div>
-        <div class="field"><label class="field-label" for="f-cat">類別（必填）</label><select class="input" id="f-cat" data-field="category">${catOptions(v)}</select></div>
+        ${advCatField(v)}
         <div class="field"><label class="field-label" for="f-amount">金額（元，必填）</label><input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1" value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
       </div>
       <div class="field"><label class="field-label" for="f-desc">說明（必填）</label><textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200">${esc(v.desc || '')}</textarea></div>
       <div class="field"><div class="field-label">收據照片（必填，1～5 張）</div><div data-role="photo-slot"></div></div>`;
+  }
+  /** 選到「新增自訂類別」才顯示名稱框；選到本機記住的項目才顯示「從選單移除」 */
+  function syncCat() {
+    const root = formEl();
+    if (!root || type !== 'advance') return;
+    const sel = fieldVal(root, 'category') || '';
+    const nw = root.querySelector('[data-role="cat-new"]');
+    const rm = root.querySelector('[data-role="cat-rm"]');
+    if (nw) nw.hidden = sel !== CAT_NEW;
+    if (rm) rm.hidden = sel.indexOf(CAT_SAVED) !== 0;
   }
   function unitpayHtml(v) {
     const opts = (vendorNames || []).map((n) => `<option value="${esc(n)}"></option>`).join('');
@@ -179,7 +200,7 @@ export function mountSubmit(el, ctx) {
     if (type === 'expense') {
       return { spend_date: g('spend_date'), category: g('category'), amount: g('amount'), desc: g('desc'), payee: g('payee'), vendor_name: g('vendor_name'), purchase_id: g('purchase_id') };
     }
-    if (type === 'advance') return { spend_date: g('spend_date'), category: g('category'), amount: g('amount'), desc: g('desc') };
+    if (type === 'advance') return { spend_date: g('spend_date'), category: g('category'), category_note: g('category') === CAT_NEW ? (g('category_note') || '') : '', amount: g('amount'), desc: g('desc') };   // category 是下拉的值（含「新增自訂」「記住的自訂」的內部值），送出前由 build() 換成後端要的
     if (type === 'unitpay') return { pay_date: g('pay_date'), category: g('category'), amount: g('amount'), desc: g('desc'), vendor_name: g('vendor_name') };
     return {
       kind: g('kind'), mode: g('mode'), signMode: g('signMode'), subject: g('subject'), effective: g('effective'), reason: g('reason'),
@@ -334,7 +355,10 @@ export function mountSubmit(el, ctx) {
       if (isU && !(v.vendor_name || '').trim()) return warn('請填廠商名稱');
       if (!v.desc.trim()) return warn('請填說明');
       if (!files.length) return warn(isU ? '單位請款至少要附一張單據照片' : '個人代墊至少要附一張收據照片');
-      const b = { category: v.category, amount: toNum(v.amount), desc: v.desc.trim() };
+      let cat = { category: v.category };
+      if (!isU) { cat = resolveAdvCat(v.category, v.category_note); if (cat.error) return warn(cat.error); }   // 自訂類別：category 送 other、名稱放 category_note；自訂內部值不會送到後端
+      else if (!Object.prototype.hasOwnProperty.call(CATEGORY, v.category)) return warn('請選類別');
+      const b = { ...cat, amount: toNum(v.amount), desc: v.desc.trim() };
       if (isU) { b.pay_date = v.pay_date; b.vendor_name = v.vendor_name.trim().replace(/\s+/g, ' '); } else b.spend_date = v.spend_date;
       return { amount: b.amount, payload: { body: b, files }, previewExtra: { amount: b.amount } };
     }
@@ -459,6 +483,7 @@ export function mountSubmit(el, ctx) {
       clearTimeout(saveTimer);
       dirty = false;      // 送成功了：不要讓還沒到期的存草稿計時器或離開時的補存把草稿寫回去
       clearDraft(store(), userId, type);
+      if (type === 'advance' && body.category_note) rememberAdvCat(store(), userId, body.category_note);   // 下次直接列在下拉；寫不進去也不影響送單
       clientId = newClientId();
       ctx.ui.toast(`已送出${r.data && r.data.id ? `，單號 ${r.data.id}` : ''}`, 'ok');
       ctx.nav('mine', {});
@@ -487,7 +512,15 @@ export function mountSubmit(el, ctx) {
       scheduleSave();
     } else if (a === 'clear-sign') { if (pad) pad.clear(); }
     else if (a === 'clear-draft') { clearDraft(store(), userId, type); showType(type); ctx.ui.toast('草稿已清除', 'ok'); }
-    else if (a === 'preview') onPreview();
+    else if (a === 'rm-cat') {
+      const cur = fieldVal(formEl(), 'category') || '';
+      if (cur.indexOf(CAT_SAVED) !== 0) return;
+      forgetAdvCat(store(), userId, cur.slice(CAT_SAVED.length));
+      const v = collect();
+      v.category = CAT_NEW; v.category_note = '';   // 移除後回到「新增自訂類別」，要不要換成別的由送單人決定
+      renderForm(v, true);
+      scheduleSave();
+    } else if (a === 'preview') onPreview();
     else if (a === 'send') onSend();
   }
   function onInput(e) {
@@ -497,12 +530,14 @@ export function mountSubmit(el, ctx) {
       const vn = el.querySelector('[data-role="vendor-name"]');
       if (vn) vn.hidden = fieldVal(formEl(), 'payee') !== 'vendor';
     }
+    if (t && t.getAttribute && t.getAttribute('data-field') === 'category') syncCat();
     updateTotals();
     scheduleSave();
     if (t && t.getAttribute && t.getAttribute('data-field') === 'amount') scheduleAdvHint();
   }
   function onChange(e) {
     const t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-field') === 'category') syncCat();
     if (t && t.getAttribute && t.getAttribute('data-rerender') === '1') {
       const v = collect();
       if (v.kind !== 'leave') { v.mode = 'self'; }

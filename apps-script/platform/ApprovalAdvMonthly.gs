@@ -181,7 +181,7 @@ function apvAdvmSnap_(c, f, revs, prevList, o) {
     route = apvAdvance_(apvParseJson_(r ? r.route_json : '', null) || f.route, apvAdvmRCtx_(c, o)).route;
   }
   var need = apvAdvmNeed_(route);
-  return { need: need, item: { form_id: f.id, form_rev: f.rev, submitted_at: apvAdvmAt_(revs, f), spend_date: apvStr_(b.spend_date), desc: apvStr_(b.desc), category: apvStr_(b.category),
+  return { need: need, item: { form_id: f.id, form_rev: f.rev, submitted_at: apvAdvmAt_(revs, f), spend_date: apvStr_(b.spend_date), desc: apvStr_(b.desc), category: apvCatNoteOf_(f.type, b) || apvStr_(b.category),
     amount: Number(f.amount) || 0, status: eff ? eff.status : f.status, need: need.roles.join(','), prev_list: prevList || '', moved: '' } };
 }
 
@@ -442,7 +442,7 @@ function handleApvAdvMonthlyGet_(token, payload) {
     var same = !!f && f.rev === it.form_rev, newer = !!f && f.rev > it.form_rev;
     var valid = same && APV_ADVM_COUNTED.indexOf(f.status) !== -1;
     if (valid) v.total_valid += it.amount;
-    return { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: APV_CATEGORY_NAME[it.category] || it.category,
+    return { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: apvCatNameOf_(it.category),
       amount: it.amount, status: it.status, need: it.need.map(function (r) { return { role: r, label: apvRoleLabel_(r) }; }), carry: apvMonth_(it.submitted_at) !== o.month,
       prev_list: other(it.prev_list), now: same ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: newer, moved_to: newer ? other(last[it.form_id]) : '' };
   });
