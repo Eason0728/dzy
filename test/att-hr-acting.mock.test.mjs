@@ -493,13 +493,13 @@ function setup() {
   { const u = sb.clockUpperEmps_(); ok(u.home.mztgf.indexOf('MZTGF222') !== -1 && u.dept.mztgf.indexOf('MZTGF222') === -1, '7-2c ★個人例外改進 home 名單、不在 dept'); }
   ok(!has(app.H('DZY231'), 'mztgf:DZY222') && !has(app.R('DZY231'), 'mztgf:DZY222') && !has(app.V('DZY231'), 'mztgf:DZY222'), '7-2b ★例外：店長不核也不看');
   ok(has(app.H('DZY220'), 'mztgf:DZY222') && has(app.R('DZY220'), 'mztgf:DZY222'), '7-2b 例外：人資主管核工時與申請');
-  ok(has(app.H('DZY221'), 'mztgf:DZY222') && has(app.R('DZY221'), 'mztgf:DZY222'), '7-2b ★例外（吳佳宜這種）：財務總監也核工時與申請（2026-11-02）');
+  ok(has(app.H('DZY221'), 'mztgf:DZY222') && has(app.R('DZY221'), 'mztgf:DZY222'), '7-2b ★例外（某位財務同仁這種）：財務總監也核工時與申請（2026-11-02）');
   // 7-2g 例外帳號帶歸屬標示（2026-11-01 Eason 選 A）：home_tag「總部」、home_clock hq；其他帳號形狀不變
   { const rows = ['people', 'req_people'].map((k) => app.ident('DZY220').att[k].filter((x) => x.clock === 'mztgf' && x.sub === 'DZY222')[0]);
     ok(rows.every((r) => r && r.home_tag === '總部' && r.home_clock === 'hq' && r.support === undefined), '7-2g ★例外帳號帶 home_tag 總部＋home_clock hq', rows);
     const others = app.ident('DZY220').att.people.filter((x) => x.sub !== 'DZY222');
     ok(others.length > 0 && others.every((x) => x.home_tag === undefined && x.home_clock === undefined), '7-2g 其他帳號沒有 home_tag／home_clock'); }
-  // 7-2h 例外帳號列進本人 ident.self、帶 home_clock hq（2026-11-03 Eason：吳佳宜改總部自填排班）；沒例外的人 self 只有 hq
+  // 7-2h 例外帳號列進本人 ident.self、帶 home_clock hq（2026-11-03 Eason：某位財務同仁改總部自填排班）；沒例外的人 self 只有 hq
   { const self = app.ident('DZY222').self || [];
     ok(self.some((x) => x.clock === 'mztgf' && x.emp_id === 'MZTGF222' && x.home_clock === 'hq'), '7-2h ★例外帳號進 self、帶 home_clock hq', self);
     ok(self.every((x) => x.clock === 'hq' ? x.home_clock === undefined : x.home_clock === 'hq'), '7-2h hq 帳號沒有 home_clock', self);
