@@ -202,6 +202,7 @@ class AdvMock(MockBackend):
         if action == 'apvDecide':
             f = [x for x in st['forms'] if x['id'] == payload.get('id')]
             if f and f[0]['route'].get('matrix') and payload.get('decision') == 'approve':
+                st['calls'].append((action, copy.deepcopy(payload), who))
                 f = f[0]
                 if payload.get('rev') != f['rev'] or payload.get('step') != f['step']:
                     return {'ok': False, 'error': 'conflict'}
@@ -422,7 +423,7 @@ def main():
             m2 = ad.locator('[data-role="apv-monthly-card"][data-id="ADM-202610-DZY901"]')
             m2.locator('[data-mact="reject"]').click()
             dlg(ad, '退回')
-            check(ad.locator('.toast-warn:has-text("請填寫原因")').count() >= 1 and len(calls(mock, 'apvAdvMonthlyDecide')) == 1, '★退回沒寫原因被擋、沒打後端')
+            check(ad.locator('.toast-warn:has-text("請填寫原因")').count() >= 1 and len(calls(mock, 'apvAdvMonthlyDecide')) == 2, '★退回沒寫原因被擋、沒打後端（payload 數沒增加）')
             m2 = ad.locator('[data-role="apv-monthly-card"][data-id="ADM-202610-DZY901"]')
             m2.locator('[data-mact="reject"]').click()
             ad.fill('#apv-reason', '十月有一筆金額不對，請重新確認')
@@ -452,7 +453,7 @@ def main():
             login(ld, base, 'lead')
             ld.wait_for_selector('[data-role="m-todo"]', timeout=10000)
             ld.wait_for_function("() => document.querySelector('[data-role=\"m-todo\"]').innerText.indexOf('月底代墊彙整') !== -1", timeout=10000)
-            check('被退回 1 張' in ld.inner_text('[data-role="m-todo"]'), '★手機待處理：月底代墊彙整被退回 1 張：%s' % ld.inner_text('[data-role="m-todo"]').replace('\n', ' '))
+            check('被退回 2 張' in ld.inner_text('[data-role="m-todo"]'), '★手機待處理：月底代墊彙整被退回 2 張：%s' % ld.inner_text('[data-role="m-todo"]').replace('\n', ' '))
             shot(ld, 'home-375')
             open_module(ld, 'approvals')
             ld.wait_for_selector('[data-role="view-nav"] .nav-item')
@@ -505,7 +506,9 @@ def main():
             ctx3, am = new_page(browser, mock, 375, 800, ext)
             login(am, base, 'admin')
             am.wait_for_selector('[data-role="m-todo"]', timeout=10000)
-            am.wait_for_function("() => document.querySelector('[data-role=\"m-todo\"]').innerText.indexOf('月底代墊彙整') !== -1", timeout=10000)
+            am.click('[data-m-tab="todo"]')   # 首頁只放前幾件，完整的在「待處理」分頁
+            am.wait_for_function("() => { const e = document.querySelector('[data-role=\"m-todo\"]'); return !!e && e.innerText.indexOf('月底代墊彙整') !== -1; }", timeout=10000)
+            check('月底代墊彙整待我簽 2 張' in am.inner_text('[data-role="m-todo"]'), '★手機「待處理」（管理者）：月底代墊彙整待我簽 2 張')
             shot(am, 'home-admin-375')
             open_module(am, 'approvals')
             am.wait_for_selector('[data-role="view-nav"] .nav-item')
