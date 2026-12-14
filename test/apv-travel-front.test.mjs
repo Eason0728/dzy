@@ -451,6 +451,8 @@ const BODY = {
   eq(st.itemErrorCodes(undefined, 0), [], '沒有 errors 不當掉');
   const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
   ok(/manual_not_allowed/.test(form) && /重新查距離/.test(form) && /NOTE_LABEL/.test(form), '送單頁：開車有備註欄、手填被拒時就近給「重新查距離」');
+  ok(form.includes('請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號') && form.includes('請填單程的開車距離，選來回系統會自動乘 2'), '送單頁：「其他地點」提示寫完整地址格式、手填公里註明單程（來回自動乘 2）');
+  ok(lib.TRAVEL_GEO_MSG.not_found.includes('縣市＋鄉鎮市區＋路名＋門牌號') && lib.TRAVEL_GEO_MSG.not_found.includes('手填公里數'), '地圖找不到的訊息：寫明完整地址格式，仍可手填');
   // B3：匯出 CSV 不加欄，差旅單無損益對照的註記加在「說明」後面
   const csv = lib.toCsv([{ id: 'APV-T9', rev: 1, type: 'travel', amount: 540, desc: '出差', pnl_note: '未入損益：測試', travel: { drive: 540, transit: 0, park: 0, meal: 0 } }, { id: 'APV-A9', rev: 1, type: 'advance', amount: 1, desc: '文具' }], () => 'T').split('\r\n');
   ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
