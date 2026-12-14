@@ -13,6 +13,8 @@
  *   apvTravelCfgNorm_(raw)       → {ok, cfg} 或 {ok:false, errors}：管理者存設定時的驗證（spec 第 9 節範圍）
  *   apvTravelPlaceKey_(p)        → 起訖點的比對鍵（apv_geo.from_key／to_key 必須用這支產生）
  *   apvTravelItemLegs_(item)     → 同一段路查重用的有方向路段清單（dup_item；2026-12-14 B1）
+ *   apvTravelStayCapOf_(cfg)     → 每晚住宿上限（設定快照沒有 stay_cap＝讀成 1,200）
+ *   apvTravelStayFormula_(n,cap,paid,granted) → 住宿明細的算式文字（前端 travel-cards.js stayFormula 同一句）
  *   APV_TRAVEL_FLAG_LABEL        → 旗標代碼 → 中文
  */
 
@@ -46,6 +48,10 @@ var APV_TRAVEL_TRIP_MAX_AGE_MS = 2 * 60 * 60 * 1000;   // 出差單快照超過 
 var APV_TRAVEL_TRIP_STALE_MS = 30 * 60 * 1000;         // 打卡端資料比快照早 30 分鐘以上＝trip_stale
 var APV_TRAVEL_TZ_MS = 8 * 60 * 60 * 1000;             // 台北 UTC+8（無日光節約）
 var APV_TRAVEL_GEO_FAIL = ['not_found', 'unavailable', 'quota'];
+// 住宿（2026-12-14，人資辦法「連續出差外縣市有住宿需求〈需提報主管〉，補助 1200 元/天，發票開立統編」，主管同意每天最多 1,200）
+var APV_TRAVEL_STAY_CAP_DEFAULT = 1200;                // 每晚上限預設；設定表舊版本沒有 stay_cap 欄＝讀成這個值
+var APV_TRAVEL_STAY_NIGHTS_MAX = APV_TRAVEL_DAYS_MAX - 1;   // 一張單最多 31 天 → 最多住 30 晚
+var APV_TRAVEL_STAY_REASON_MAX = 100;
 
 var APV_TRAVEL_FLAG_LABEL = {
   manual_km: '手填公里',
@@ -111,6 +117,23 @@ function apvTravelTimeMs_(v) {
   return null;
 }
 function apvTravelHas_(o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); }
+/** 整數元加千分位（只給算式文字用；不依賴 toLocaleString，各環境一致） */
+function apvTravelMoney_(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+/** 每晚住宿上限：快照有 stay_cap（整數）用它；沒有（舊設定版本、舊單快照）＝預設 1,200 */
+function apvTravelStayCapOf_(cfg) {
+  return cfg && Number.isInteger(cfg.stay_cap) && cfg.stay_cap >= 0 ? cfg.stay_cap : APV_TRAVEL_STAY_CAP_DEFAULT;
+}
+/** 住宿明細的算式文字，例「2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400」（前端 travel-cards.js stayFormula 必須產生同一句） */
+function apvTravelStayFormula_(nights, capNight, paid, granted) {
+  return nights + ' 晚 × 上限 ' + apvTravelMoney_(capNight) + '＝' + apvTravelMoney_(nights * capNight) + '，發票 ' + apvTravelMoney_(paid) + '，核給 ' + apvTravelMoney_(granted);
+}
+/** 住宿占用的每一晚：入住日 date 起連續 nights 晚（'YYYY-MM-DD' 陣列）；date 或晚數不合格回 null */
+function apvTravelStayNights_(date, nights) {
+  if (apvTravelDayMs_(date) === null || !Number.isInteger(nights) || nights < 1 || nights > APV_TRAVEL_STAY_NIGHTS_MAX) return null;
+  var out = [];
+  for (var i = 0; i < nights; i++) out.push(apvTravelAddDays_(date, i));
+  return out;
+}
 
 /** 起訖點 → 比對鍵。{text} → 't:'＋正規化文字；{lm} → 'lm:'＋地標 id；不合格回 ''。 */
 function apvTravelPlaceKey_(p) {
@@ -171,6 +194,8 @@ function apvTravelCfgCheck_(c) {
   if (!apvTravelHas_(c, 'meal_min_h') || typeof h !== 'number' || !isFinite(h) || h < 0 || h > 24 || Math.abs(Math.round(h * 100) - h * 100) > 1e-6) {
     apvTravelErr_(errors, 'cfg.meal_min_h', 'cfg_bad', '差旅設定「meal_min_h」缺值或超出範圍');
   }
+  // 住宿每晚上限：舊設定版本沒有這欄（讀成 1,200，不算壞）；有填就要是 0–100000 整數
+  if (apvTravelHas_(c, 'stay_cap') && (!Number.isInteger(c.stay_cap) || c.stay_cap < 0 || c.stay_cap > 100000)) apvTravelErr_(errors, 'cfg.stay_cap', 'cfg_bad', '差旅設定「stay_cap」超出範圍');
   var ks = c.nomeal_keys;
   if (!Array.isArray(ks) || ks.length > 50 || ks.some(function (k) { return typeof k !== 'string' || !apvTravelStripSpace_(k) || k.length > 10; })) {
     apvTravelErr_(errors, 'cfg.nomeal_keys', 'cfg_bad', '差旅設定「不給餐費關鍵字」缺值或格式不對');
@@ -193,13 +218,12 @@ function apvTravelCfgSnap_(stored) {
   }
   var errors = apvTravelCfgCheck_(src);
   if (errors.length) return { ok: false, errors: errors };
-  return {
-    ok: true,
-    cfg: {
-      ver: ver, rate_c: src.rate_c, park_cap: src.park_cap, meal_amt: src.meal_amt, meal_min_h: src.meal_min_h,
-      deadline_days: src.deadline_days, nomeal_keys: src.nomeal_keys.slice(), fare_ver: APV_TRA_FARE_VER
-    }
+  var snap = {
+    ver: ver, rate_c: src.rate_c, park_cap: src.park_cap, meal_amt: src.meal_amt, meal_min_h: src.meal_min_h,
+    deadline_days: src.deadline_days, nomeal_keys: src.nomeal_keys.slice(), fare_ver: APV_TRA_FARE_VER
   };
+  if (apvTravelHas_(src, 'stay_cap')) snap.stay_cap = src.stay_cap;     // 設定版本沒有這欄就不帶（讀的人用 apvTravelStayCapOf_ 當 1,200），舊設定的快照形狀逐字不變
+  return { ok: true, cfg: snap };
 }
 
 /**
@@ -223,6 +247,7 @@ function apvTravelCfgNorm_(raw) {
   var park = intField('park_cap', 0, 100000, '停車每日上限');
   var meal = intField('meal_amt', 0, 10000, '餐費金額');
   var dl = intField('deadline_days', 1, 365, '送單期限天數');
+  var stay = raw.stay_cap === undefined ? undefined : intField('stay_cap', 0, 100000, '住宿每晚上限');     // 沒帶＝舊前端，不補值（apvTravelCfgSave 沿用目前版本）
   var mh = apvTravelNum_(raw.meal_min_h);
   if (mh === null || mh < 0 || mh > 24 || Math.abs(Math.round(mh * 100) - mh * 100) > 1e-6) {
     apvTravelErr_(errors, 'meal_min_h', 'bad_range', '餐費門檻時數要 0–24、最多 2 位小數');
@@ -256,7 +281,9 @@ function apvTravelCfgNorm_(raw) {
     });
   }
   if (errors.length) return { ok: false, errors: errors };
-  return { ok: true, cfg: { rate_c: rateC, park_cap: park, meal_amt: meal, meal_min_h: mh, deadline_days: dl, nomeal_keys: keys, landmarks: lms } };
+  var out = { rate_c: rateC, park_cap: park, meal_amt: meal, meal_min_h: mh, deadline_days: dl, nomeal_keys: keys, landmarks: lms };
+  if (stay !== undefined) out.stay_cap = stay;
+  return { ok: true, cfg: out };
 }
 
 /** 收據檔號 → 內容雜湊（sha256 小寫 64 碼）；查不到或格式不對回 ''（呼叫端一律不放行） */
@@ -285,6 +312,8 @@ function apvTravelSha_(map, id) {
  *   geos      {geo_id: {id, owner, from_key, to_key, from_text, to_text, from_label, to_label, meters, status, superseded?}}（apv_geo）
  *             superseded＝true：這筆失敗紀錄之後，同起訖已查得到距離（座標對快取命中，或有較新的成功紀錄）→ 不能再拿來手填（2026-12-14 審查很少見①）
  *   others    [{id, body}]：同一送件人其他「簽核中／待出帳／已結案／例外」的 travel 單（body＝存的 body_json，物件或字串）
+ *   stay_on   住宿開關（Approvals.gs apvTravelStayOn_）：恰好 true 才能報 k:'stay'（新送含住宿的單）；沒給或不是 true＝拒收（stay_off）。
+ *             退回再送：原單本來就有住宿的才傳 true（Approvals.gs apvTravelRun_）；不含住宿的單完全不看這個值。
  *   file_sha  {收據檔號: sha256 小寫 64 碼}：這張單與 others 用到的收據照片的「內容雜湊」。2026-12-14 外部審查第 2 輪 B1：
  *             雜湊是 mini 在上傳時對落地檔案自己算的（apv.js filePut）、由 apvFileRegister_ 存進 apv_files，前端傳不進來；
  *             由 apvTravelRun_ 只挑「送件人自己的收據」填進來。同一張單內、或跟 others 之間雜湊相同＝同一張照片 → file_dup；
@@ -311,6 +340,8 @@ function apvTravelCalc_(input) {
     ver: cfg.ver, rate_c: cfg.rate_c, park_cap: cfg.park_cap, meal_amt: cfg.meal_amt, meal_min_h: cfg.meal_min_h,
     deadline_days: cfg.deadline_days, nomeal_keys: cfg.nomeal_keys.slice(), fare_ver: cfg.fare_ver
   };
+  if (apvTravelHas_(cfg, 'stay_cap')) snap.stay_cap = cfg.stay_cap;    // 舊快照沒有就不帶（不含住宿的單輸出逐字不變）；含住宿但沒有時在明細迴圈補 1,200
+  var stayCap = apvTravelStayCapOf_(cfg);
 
   var nowMs = inp.now_ms;
   if (typeof nowMs !== 'number' || !isFinite(nowMs) || nowMs <= 0) { apvTravelErr_(errors, 'now_ms', 'bad_request', '缺現在時間'); return out; }
@@ -352,6 +383,7 @@ function apvTravelCalc_(input) {
 
   // ── 其他有效差旅單：已核給的停車（每天）、餐費（每天）、明細查重鍵 ──
   var otherPark = Object.create(null), otherMeal = Object.create(null), otherLeg = Object.create(null);
+  var otherNight = Object.create(null);   // 住宿：每一晚（日期）→ 本人其他有效差旅單 id（同一人同一晚不可重複）
   var fileSha = inp.file_sha && typeof inp.file_sha === 'object' ? inp.file_sha : Object.create(null);
   var otherSha = Object.create(null);     // 收據內容雜湊 → 其他有效差旅單 id（B1 第 2 輪：同一張照片重新上傳也會命中）
   (Array.isArray(inp.others) ? inp.others : []).forEach(function (o, oi) {
@@ -365,6 +397,11 @@ function apvTravelCalc_(input) {
     });
     ob.items.forEach(function (it) {
       if (!it) return;
+      if (it.k === 'stay') {
+        var onights = apvTravelStayNights_(it.date, it.nights);
+        if (!onights) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）住宿的日期或晚數讀不到，無法確認住宿有沒有重複，請聯絡管理者'); return; }
+        onights.forEach(function (nd) { if (!otherNight[nd]) otherNight[nd] = String(o.id || '?'); });
+      }
       if (it.k === 'park') {
         var g = it.calc && it.calc.granted;
         if (!Number.isInteger(g) || g < 0) { apvTravelErr_(errors, 'others.' + oi, 'other_form_bad', '你的另一張差旅單（' + (o.id || '?') + '）停車金額讀不到，請聯絡管理者'); return; }
@@ -398,6 +435,9 @@ function apvTravelCalc_(input) {
   var fileSeen = Object.create(null);
   var shaSeen = Object.create(null);   // 收據內容雜湊 → 這張單第幾筆（B1 第 2 輪）
   var seenLeg = Object.create(null);   // 日期#有方向路段 → 這張單第幾筆（B1 單內查重）
+  var seenNight = Object.create(null); // 住宿：每一晚 → 這張單第幾筆（同單不可同一晚報兩次）
+  var hasStay = false;
+  var stayTotal = 0;
   var warns = [];
   var totals = { drive: 0, transit: 0, park: 0, meal: 0, total: 0 };
 
@@ -410,7 +450,7 @@ function apvTravelCalc_(input) {
     var date = raw.date;
     if (apvTravelDayMs_(date) === null) err('date', 'bad_date', '日期格式不對');
     else if (!inRange(date)) err('date', 'date_out', '日期要在出差起訖日內');
-    var needFile = k === 'transit' || k === 'park';
+    var needFile = k === 'transit' || k === 'park' || k === 'stay';
     var file = typeof raw.file === 'string' ? raw.file.trim() : '';
     if (needFile && (!file || file.length > 64)) err('file', 'need_file', '要附 1 張收據或票根照片');
     if (!needFile && raw.file != null && raw.file !== '') err('file', 'no_file', '這種明細不用附照片');
@@ -517,6 +557,41 @@ function apvTravelCalc_(input) {
         parkLeft[date] = left - gr;
         totals.park += gr;
       }
+    } else if (k === 'stay') {
+      // 住宿（2026-12-14）：入住日、晚數、發票總金額、收據、事由。核給＝min(發票總金額, 晚數 × 每晚上限)；金額只在這裡算
+      hasStay = true;
+      var nights = apvTravelInt_(raw.nights);
+      var inv = apvTravelInt_(raw.paid);
+      var sreason = raw.reason == null ? '' : String(raw.reason).trim();
+      if (inp.stay_on !== true) err('k', 'stay_off', '住宿補助目前還沒開放送單');
+      if (nights === null || nights < 1 || nights > APV_TRAVEL_STAY_NIGHTS_MAX) { err('nights', 'bad_nights', '住宿晚數要 1–' + APV_TRAVEL_STAY_NIGHTS_MAX + ' 的整數'); nights = null; }
+      if (inv === null || inv < 1 || inv > APV_TRAVEL_PAID_MAX) err('paid', 'bad_paid', '發票總金額要 1–' + APV_TRAVEL_PAID_MAX + ' 的整數元');
+      if (!sreason || sreason.length > APV_TRAVEL_STAY_REASON_MAX) err('reason', 'stay_need_reason', '請寫住宿原因，以及已向哪位主管提報（最多 ' + APV_TRAVEL_STAY_REASON_MAX + ' 字）');
+      it = { k: 'stay', date: date, nights: nights === null ? raw.nights : nights, paid: inv === null ? raw.paid : inv, file: file, reason: sreason };
+      if (nights !== null && inRange(date)) {
+        // 入住日 ≥ 出差起日（上面 inRange 已檢查）、入住日＋晚數 ≤ 出差迄日（離開日不能超過迄日；當天來回沒有「晚」可報）
+        if (apvTravelAddDays_(date, nights) > dt) err('nights', 'stay_out', '入住 ' + date + ' 住 ' + nights + ' 晚，離開日 ' + apvTravelAddDays_(date, nights) + ' 超過出差迄日 ' + dt + '（住宿要在迄日前離開；當天來回不能報住宿）');
+        // 同一人同一晚不可重複：同單前面的明細、本人其他有效差旅單（退回、撤回、作廢的不在 others 裡；再送時原單排除）
+        var nightList = apvTravelStayNights_(date, nights);
+        var sameDup = [], sameAt = -1, otherDup = [], otherAt = '';
+        nightList.forEach(function (nd) {
+          if (apvTravelHas_(seenNight, nd)) { sameDup.push(nd); if (sameAt < 0) sameAt = seenNight[nd]; }
+          if (otherNight[nd]) { otherDup.push(nd); if (!otherAt) otherAt = otherNight[nd]; }
+        });
+        if (sameDup.length || otherDup.length) {
+          var dupMsg = [];
+          if (sameDup.length) dupMsg.push(sameDup.join('、') + ' 這幾晚已經在這張單第 ' + (sameAt + 1) + ' 筆報過住宿');
+          if (otherDup.length) dupMsg.push(otherDup.join('、') + ' 這幾晚已經在你的另一張差旅單（' + otherAt + '）報過住宿');
+          err('date', 'stay_dup', '同一晚不能重複報住宿：' + dupMsg.join('；'));
+        }
+        nightList.forEach(function (nd) { if (!apvTravelHas_(seenNight, nd)) seenNight[nd] = i; });
+      }
+      if (errors.length === e0) {
+        var capTotal = nights * stayCap;
+        var sgr = Math.min(inv, capTotal);
+        calc = { nights: nights, cap_night: stayCap, cap_total: capTotal, granted: sgr, flags: inv > capTotal ? ['cap_cut'] : [] };
+        stayTotal += sgr;
+      }
     } else if (k === 'meal_claim') {
       it = { k: 'meal_claim', date: date };
       if (errors.length === e0) {
@@ -620,7 +695,12 @@ function apvTravelCalc_(input) {
     dayOut.push({ date: d, trip: trip, meal: meal });
   });
 
-  totals.total = totals.drive + totals.transit + totals.park + totals.meal;
+  totals.total = totals.drive + totals.transit + totals.park + totals.meal + stayTotal;
+  if (hasStay) {
+    // 有住宿明細的單才多 stay 這一欄（放在 meal 後、total 前）；不含住宿的單 totals 形狀與以前逐字相同
+    totals = { drive: totals.drive, transit: totals.transit, park: totals.park, meal: totals.meal, stay: stayTotal, total: totals.total };
+    if (!apvTravelHas_(snap, 'stay_cap')) snap.stay_cap = stayCap;
+  }
   if (!errors.length) {
     if (items.length === 0 && totals.meal < 1) apvTravelErr_(errors, 'items', 'no_items_no_meal', '沒有交通或停車明細時，至少要有一天的餐費可以核給');
     else if (totals.total < 1) apvTravelErr_(errors, 'totals', 'zero_total', '這張單沒有可核給的金額');
@@ -707,8 +787,9 @@ function apvTravelResubmitChanges_(prev, next) {
       String(it.date || ''),
       it.k === 'transit' ? 'transit:' + String(it.mode || '') : String(it.k || ''),
       it.k === 'drive' ? 'drive|' + apvTravelPlaceKey_(it.from) + '=>' + apvTravelPlaceKey_(it.to) + '|' + (it.round === true ? 'rt' : 'ow')
-        : it.k === 'transit' ? 'transit|' + String(it.st_from || '') + '=>' + String(it.st_to || '') : '',
-      it.k === 'transit' || it.k === 'park' ? String(Number(it.paid)) : ''
+        : it.k === 'transit' ? 'transit|' + String(it.st_from || '') + '=>' + String(it.st_to || '')
+        : it.k === 'stay' ? 'stay|' + String(it.nights) + '晚' : '',          // 住宿：晚數算「起訖」那一類（route）
+      it.k === 'transit' || it.k === 'park' || it.k === 'stay' ? String(Number(it.paid)) : ''
     ];
   };
   var key = function (t, skip) { return JSON.stringify(skip == null ? t : t.filter(function (_, n) { return n !== skip; })); };

@@ -54,6 +54,8 @@ export function endpointReady(e, active) { return endpointFilled(e) && !endpoint
 export function newItem(k, date) {
   const base = { uid: nextUid(), k, date: date || '', file: '', note: '' };
   if (k === 'park') return { ...base, paid: '' };
+  // 住宿（2026-12-14）：入住日期（date）、晚數、發票總金額（paid）、收據照片（file）、住宿事由（reason）
+  if (k === 'stay') return { ...base, nights: '1', paid: '', reason: '' };
   // 交通：tmode＝drive｜hsr｜tra｜bus｜taxi｜metro
   return { ...base, k: 'transit', tmode: 'drive', from: newEndpoint(), to: newEndpoint(), round: true, geo: null, manual: '',
     st_from: '', st_to: '', st_from_text: '', st_to_text: '', paid: '' };
@@ -115,6 +117,13 @@ export function manualKm(it) {
   const s = String((it && it.manual) || '').trim();
   return /^\d{1,3}(\.\d)?$/.test(s) && Number(s) >= 0.1 && Number(s) <= 500 ? Number(s) : null;
 }
+/** 晚數：1～30 的整數（輸入的是字串）；不合格回 null（最多 30 晚＝一張單 31 天） */
+export const STAY_NIGHTS_MAX = 30;
+export const STAY_REASON_MAX = 100;
+export function nightsNum(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  return /^\d{1,2}$/.test(s) && Number(s) >= 1 && Number(s) <= STAY_NIGHTS_MAX ? Number(s) : null;
+}
 export function paidNum(v) {
   const s = String(v === undefined || v === null ? '' : v).trim();
   return /^\d{1,6}$/.test(s) && Number(s) >= 1 && Number(s) <= 100000 ? Number(s) : null;
@@ -122,6 +131,11 @@ export function paidNum(v) {
 
 /** 單筆明細 → body.items 的一筆（契約 1.2）。沒填完的欄位照實送（後端會回錯誤），不在這裡補任何值 */
 export function itemBody(it) {
+  if (it.k === 'stay') {
+    const o = { k: 'stay', date: it.date, nights: nightsNum(it.nights) === null ? String(it.nights || '') : nightsNum(it.nights), paid: paidNum(it.paid) === null ? String(it.paid || '') : paidNum(it.paid), reason: String(it.reason || '').trim() };
+    if (it.file) o.file = it.file;
+    return o;
+  }
   if (it.k === 'park') {
     const o = { k: 'park', date: it.date, paid: paidNum(it.paid) === null ? String(it.paid || '') : paidNum(it.paid) };
     if (it.file) o.file = it.file;
@@ -169,6 +183,15 @@ export function localProblems(S, today, active) {
     const n = i + 1;
     const where = `第 ${n} 筆`;
     if (!it.date || days.indexOf(it.date) === -1) add(`${where}：請選日期（要在出差起訖日內）`, it.uid);
+    if (it.k === 'stay') {
+      if (nightsNum(it.nights) === null) add(`${where}：住宿晚數要是 1～${STAY_NIGHTS_MAX} 的整數`, it.uid);
+      else if (it.date && days.indexOf(it.date) !== -1 && days.indexOf(it.date) + nightsNum(it.nights) > days.length - 1) add(`${where}：入住日加晚數不能超過出差迄日（當天來回不能報住宿）`, it.uid);
+      if (paidNum(it.paid) === null) add(`${where}：發票總金額要是 1～100,000 的整數元`, it.uid);
+      if (!it.file) add(`${where}：住宿一定要附發票（收據）照片`, it.uid);
+      if (!String(it.reason || '').trim()) add(`${where}：請寫住宿原因，以及已向哪位主管提報`, it.uid);
+      else if (String(it.reason).trim().length > STAY_REASON_MAX) add(`${where}：住宿事由最多 ${STAY_REASON_MAX} 字`, it.uid);
+      return;
+    }
     if (it.k === 'park') {
       if (paidNum(it.paid) === null) add(`${where}：實付金額要是 1～100,000 的整數元`, it.uid);
       if (!it.file) add(`${where}：停車一定要附收據照片`, it.uid);
@@ -238,7 +261,9 @@ export function itemErrorCodes(errors, idx) {
 export function draftOf(S) {
   return {
     date_from: S.date_from, date_to: S.date_to, desc: S.desc, claims: (S.claims || []).slice(),
-    items: S.items.map((it) => (it.k === 'park'
+    items: S.items.map((it) => (it.k === 'stay'
+      ? { k: 'stay', date: it.date, nights: it.nights, paid: it.paid, reason: it.reason }
+      : it.k === 'park'
       ? { k: 'park', date: it.date, paid: it.paid, note: it.note }
       : { k: 'transit', date: it.date, tmode: it.tmode, from: it.from, to: it.to, round: it.round, manual: it.manual,
         st_from: it.st_from, st_to: it.st_to, st_from_text: it.st_from_text, st_to_text: it.st_to_text, paid: it.paid, note: it.note }))
@@ -260,6 +285,7 @@ export function stateFromDraft(d, today) {
   S.claims = Array.isArray(d.claims) ? d.claims.filter(validDate) : [];
   (Array.isArray(d.items) ? d.items : []).slice(0, TRAVEL_MAX_ITEMS).forEach((x) => {
     if (!x || typeof x !== 'object') return;
+    if (x.k === 'stay') { const it = newItem('stay', x.date); it.nights = String(x.nights === undefined ? '1' : x.nights); it.paid = String(x.paid === undefined ? '' : x.paid); it.reason = String(x.reason || ''); S.items.push(it); return; }
     if (x.k === 'park') { const it = newItem('park', x.date); it.paid = String(x.paid === undefined ? '' : x.paid); it.note = String(x.note || ''); S.items.push(it); return; }
     const it = newItem('transit', x.date);
     it.tmode = ['drive', 'hsr', 'tra', 'bus', 'taxi', 'metro'].indexOf(x.tmode) !== -1 ? x.tmode : 'drive';
@@ -285,6 +311,11 @@ export function stateFromBody(body, cfg) {
   (Array.isArray(b.items) ? b.items : []).forEach((x) => {
     if (!x || typeof x !== 'object') return;
     if (x.k === 'meal_claim') { if (validDate(x.date)) S.claims.push(x.date); return; }
+    if (x.k === 'stay') {
+      const it = newItem('stay', x.date);
+      it.nights = String(x.nights === undefined ? '1' : x.nights); it.paid = String(x.paid === undefined ? '' : x.paid); it.file = String(x.file || ''); it.reason = String(x.reason || '');
+      S.items.push(it); return;
+    }
     if (x.k === 'park') {
       const it = newItem('park', x.date);
       it.paid = String(x.paid === undefined ? '' : x.paid); it.file = String(x.file || ''); it.note = String(x.note || '');

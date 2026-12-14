@@ -52,6 +52,8 @@ var APV_SUBMIT_TYPES = ['purchase', 'personnel', 'advance', 'unitpay'];
 var APV_TYPE_NAME = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款', travel: '差旅餐費' };
 // 差旅餐費：開關 Script Property APV_TRAVEL_ON（只有值恰好是 '1' 才能「新送」；已存在的單照常簽核、匯款、推損益、匯出、再送）；明細收據上限 30 張（其他種類 5 張）
 var APV_TRAVEL_PROP_ON = 'APV_TRAVEL_ON';
+// 差旅餐費「住宿」明細（2026-12-14）：開關 Script Property APV_TRAVEL_STAY_ON（恰好 '1' 才能新送含住宿的單；沒開＝前端不顯示住宿、後端拒收；已存在含住宿的單的簽核、匯款、匯出、損益、詳情都不看開關；退回再送只限原單本來就有住宿的）
+var APV_TRAVEL_STAY_PROP_ON = 'APV_TRAVEL_STAY_ON';
 var APV_TRAVEL_FILE_MAX = 30;
 var APV_TRAVEL_BODY_MAX = 40000;                                  // body_json 上限：備份到 Google 試算表單格 50,000 字，保守設 40,000
 var APV_TRAVEL_OTHER_STATUS = ['signing', 'handling', 'done', 'exception'];   // 算「有效」的差旅單（跨張查重用）；退回、撤回、作廢不算
@@ -2780,6 +2782,15 @@ var APV_PNL_FORM_RE = /^APV-\d{6}-\d{3,}$/;            // 損益 expensePush 與
 function apvTravelOn_() {
   return PropertiesService.getScriptProperties().getProperty(APV_TRAVEL_PROP_ON) === '1';
 }
+/** 住宿開關：Script Property APV_TRAVEL_STAY_ON 恰好是 '1' 才能新送含住宿明細的單 */
+function apvTravelStayOn_() {
+  return PropertiesService.getScriptProperties().getProperty(APV_TRAVEL_STAY_PROP_ON) === '1';
+}
+/** 這張單（已存在）的明細裡有沒有住宿：退回再送時，原單本來就含住宿的不看開關（比照 APV_TRAVEL_ON 對舊單的做法） */
+function apvTravelHasStay_(f) {
+  var b = f ? apvBodyOf_(f) : null;
+  return !!(b && Array.isArray(b.items) && b.items.some(function (it) { return it && it.k === 'stay'; }));
+}
 function apvTravelReady_() {
   return !!(stfSheet_(APV_SHEET_TCFG) && stfSheet_(APV_SHEET_TSNAP) && stfSheet_(APV_SHEET_GEO) && stfSheet_(APV_SHEET_GEOCACHE));
 }
@@ -2933,7 +2944,8 @@ function apvTravelRun_(c, body, existing) {
     base_range: existing ? apvTravelFirstRange_(existing) : undefined,
     form_id: existing ? existing.id : undefined,
     trips: apvTravelTripsOf_(emp), geos: apvTravelGeosFor_(body, c.now), others: others,
-    file_sha: fileSha
+    file_sha: fileSha,
+    stay_on: apvTravelStayOn_() || (!!existing && apvTravelHasStay_(existing))     // 新送看開關；退回再送只放行「原單本來就有住宿」的（沒有住宿的舊單不能藉再送加住宿）
   });
   r.file_not_own = apvTravelFilesNotOwn_(emp, body);
   // 退回後再送：跟上一版比，起訖日、事由、明細有變就在單上加一個提醒（進 warns＝進 warn_n；只提示，不改期限規則；2026-12-14 第 2 輪）
@@ -2997,7 +3009,7 @@ function apvTravelNormalize_(c, b, existing) {
   var bodyJson = JSON.stringify(r.calc);
   if (bodyJson.length > APV_TRAVEL_BODY_MAX) return apvFail_('bad_request', '明細太多，請拆成兩張');
   var need = [];
-  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park') need.push(it.file); });
+  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park' || it.k === 'stay') need.push(it.file); });
   var ids = apvFileIds_(need, APV_TRAVEL_FILE_MAX);
   if (ids === null || ids.length !== need.length) return apvFail_('file_invalid', '收據檔號格式不對，或同一張照片用了兩次');
   return { ok: true, body: r.calc, amount: amount, subject: null, kind: '', fileGroups: [{ ids: ids, kind: 'receipt' }], fileMax: APV_TRAVEL_FILE_MAX };
@@ -3018,7 +3030,9 @@ function apvTravelWarnN_(f) {
 function apvTravelPartsOf_(b) {
   var t = b && b.totals;
   if (!t || typeof t !== 'object') return null;
-  return { drive: Number(t.drive) || 0, transit: Number(t.transit) || 0, park: Number(t.park) || 0, meal: Number(t.meal) || 0 };
+  var parts = { drive: Number(t.drive) || 0, transit: Number(t.transit) || 0, park: Number(t.park) || 0, meal: Number(t.meal) || 0 };
+  if (apvTravelHas_(t, 'stay')) parts.stay = Number(t.stay) || 0;     // 住宿：只有含住宿的單才有這欄（匯款清單、匯出 CSV 的住宿小計；沒有就是空白，不是 0）
+  return parts;
 }
 
 /**
@@ -3068,6 +3082,8 @@ function apvTravelCfgChanges_(before, after) {
   ['rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days'].forEach(function (k) {
     if (b[k] !== a[k]) out.push({ field: k, from: b[k] === undefined ? '' : (k === 'rate_c' ? apvTravelFmtRate_(b[k]) : String(b[k])), to: k === 'rate_c' ? apvTravelFmtRate_(a[k]) : String(a[k]) });
   });
+  // 住宿每晚上限：舊版本沒有這欄＝1,200，所以「沒有 → 1,200」不算改動（沒改就存不出新版本、紀錄也不會多一列）
+  if (apvTravelStayCapOf_(b) !== apvTravelStayCapOf_(a)) out.push({ field: 'stay_cap', from: String(apvTravelStayCapOf_(b)), to: String(apvTravelStayCapOf_(a)) });
   var bk = Array.isArray(b.nomeal_keys) ? b.nomeal_keys : [], ak = Array.isArray(a.nomeal_keys) ? a.nomeal_keys : [];
   if (JSON.stringify(bk) !== JSON.stringify(ak)) out.push({ field: 'nomeal_keys', from: bk.join('、'), to: ak.join('、') });
   var bl = Array.isArray(b.landmarks) ? b.landmarks : [], al = Array.isArray(a.landmarks) ? a.landmarks : [];
@@ -3094,9 +3110,9 @@ function handleApvTravelCfgGet_(token) {
   var cfg = snap.cfg;
   var lms = rows.list.length && rows.list[rows.list.length - 1].cfg && Array.isArray(rows.list[rows.list.length - 1].cfg.landmarks) ? rows.list[rows.list.length - 1].cfg.landmarks : [];
   var data = {
-    on: apvTravelOn_(), ver: cfg.ver,
+    on: apvTravelOn_(), stay_on: apvTravelStayOn_(), ver: cfg.ver,
     cfg: { ver: cfg.ver, rate_c: cfg.rate_c, rate: cfg.rate_c / 100, park_cap: cfg.park_cap, meal_amt: cfg.meal_amt, meal_min_h: cfg.meal_min_h,
-      deadline_days: cfg.deadline_days, nomeal_keys: cfg.nomeal_keys, fare_ver: cfg.fare_ver },
+      deadline_days: cfg.deadline_days, nomeal_keys: cfg.nomeal_keys, fare_ver: cfg.fare_ver, stay_cap: apvTravelStayCapOf_(cfg) },
     landmarks: c.isAdmin
       ? lms.map(function (l) { return { id: l.id, name: l.name, lat: l.lat, lng: l.lng, on: l.on !== false }; })
       : lms.filter(function (l) { return l.on !== false; }).map(function (l) { return { id: l.id, name: l.name }; }),
@@ -3152,6 +3168,7 @@ function handleApvTravelCfgSave_(token, payload) {
   }
   var n = apvTravelCfgNorm_(raw);
   if (!n.ok) { var fl = apvFail_('bad_request', n.errors[0].msg); fl.errors = n.errors; return fl; }
+  if (n.cfg.stay_cap === undefined && apvTravelHas_(cur, 'stay_cap')) n.cfg.stay_cap = cur.stay_cap;     // 舊前端沒帶住宿上限：沿用目前版本的值，不要存成「沒有」而悄悄回到 1,200
   n.cfg.landmarks.forEach(function (l) { if (!l.id) { usedMax++; l.id = 'LM' + (usedMax < 100 ? ('00' + usedMax).slice(-3) : String(usedMax)); } });
   if (!apvTravelCfgChanges_(cur, n.cfg).length) return apvFail_('bad_request', '設定沒有改動');
   var json = JSON.stringify(n.cfg);

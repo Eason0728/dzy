@@ -70,7 +70,7 @@ unmount();
 const f = flatRow(rows[6]);
 ok(f.bank_code === '' && f.bank_name === '' && f.branch === '' && f.acct_name === '' && f.acct_no === '' && f.state === '已匯款' && f.paid_date === '2026-12-09', 'flatRow：沒帳號 → 帳戶欄空字串、狀態與匯款日照填', f);
 const lines = toCsv([rows[6], rows[0]]).split('\r\n');
-ok(lines.length === 3 && lines[1].split(',').slice(7, 12).every((x) => x === '') && /,已匯款,2026-12-09,P-nobank,,,,$/.test(lines[1]), 'toCsv：沒帳號那列帳戶 5 欄空、不丟錯', lines[1]);
+ok(lines.length === 3 && lines[1].split(',').slice(7, 12).every((x) => x === '') && /,已匯款,2026-12-09,P-nobank,,,,,$/.test(lines[1]), 'toCsv：沒帳號那列帳戶 5 欄空、不丟錯', lines[1]);
 ok(/004,臺銀,,x,/.test(lines[2]) && /012345/.test(lines[2]), 'toCsv：有帳號那列帳戶欄同以前', lines[2]);
 ok(bankText(rows[6]) === null, 'bankText：沒帳號回 null（視窗用它判斷）');
 
