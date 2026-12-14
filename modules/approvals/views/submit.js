@@ -136,7 +136,7 @@ export function mountSubmit(el, ctx) {
         <div class="checkbox-row"><input type="radio" name="mode" id="f-mode-self" value="self" data-field="mode" data-rerender="1"${mode === 'self' ? ' checked' : ''}><label for="f-mode-self">我自己</label></div>
         <div class="checkbox-row"><input type="radio" name="mode" id="f-mode-other" value="other" data-field="mode" data-rerender="1"${mode === 'other' ? ' checked' : ''}><label for="f-mode-other">替同仁送（主管／人資）</label></div></div>` : ''}
       ${needSubject ? `<div class="field"><label class="field-label" for="f-subject">對象同仁編號（DZY）</label><input class="input" id="f-subject" data-field="subject" maxlength="12" placeholder="DZY9xx" value="${esc(v.subject || '')}"></div>` : ''}
-      <div class="field"><label class="field-label" for="f-eff">生效日（必填）</label><input class="input" id="f-eff" data-field="effective" type="date" value="${esc(v.effective || '')}"></div>
+      <div class="field"><label class="field-label" for="f-eff">${kind === 'leave' ? '最後上班日' : '生效日'}（必填）</label><input class="input" id="f-eff" data-field="effective" type="date" value="${esc(v.effective || '')}">${kind === 'leave' ? '<p class="field-hint">填最後一天上班的日期</p>' : ''}</div>
       <div class="card stack"><div class="card-title">原本</div><div class="form-grid-2">
         <div class="field"><label class="field-label" for="f-fu">單位</label><input class="input" id="f-fu" data-field="from_unit" maxlength="30" value="${esc(from.unit || '')}"></div>
         <div class="field"><label class="field-label" for="f-ft">職稱</label><input class="input" id="f-ft" data-field="from_title" maxlength="30" value="${esc(from.title || '')}"></div>
@@ -343,7 +343,7 @@ export function mountSubmit(el, ctx) {
     const self = kind === 'leave' && (v.mode || 'self') === 'self';
     const subject = (v.subject || '').trim().toUpperCase();
     if (!self && !/^DZY\d{3,}$/.test(subject)) return warn('請填對象同仁的 DZY 編號');
-    if (!v.effective) return warn('請選生效日');
+    if (!v.effective) return warn(kind === 'leave' ? '請選最後上班日' : '請選生效日');
     if (!v.reason.trim()) return warn('請填原因');
     const b = { kind, effective: v.effective, from: {}, to: {}, reason: v.reason.trim() };
     if (v.from.unit.trim()) b.from.unit = v.from.unit.trim();

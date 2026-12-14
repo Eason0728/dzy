@@ -51,6 +51,10 @@ export async function runAction(ctx, form, act) {
   }
   if (act === 'sign') return signFlow(ctx, form, base);
   if (act === 'done') {
+    if (form.type === 'personnel') {
+      const lv = await leaveDoneFlow(ctx, form, base);   // 離職單：已處理＝登記離職＋結案（其他人事單、讀不到現況時走下面原本的備註對話框）
+      if (lv !== null) return lv;
+    }
     const note = await reasonDialog(ctx, `已處理 ${form.id}`, '承辦備註（選填）', '已處理', 'primary', false);
     if (note === null) return false;
     const r = await send(ctx, 'apvHandle', { ...base, result: 'done', note }, '已標為處理完成');
@@ -76,6 +80,70 @@ export async function runAction(ctx, form, act) {
   }
   if (act === 'resubmit') { ctx.nav('submit', { resubmit: form.id }); return false; }
   return false;
+}
+
+const LEAVE_HINT = '確認後會登記離職：日期是今天或更早，帳號登入當場停用；未來日期，那天過後的半夜停用帳號與打卡。';
+
+function leaveDialogBody(ctx, form, info, preset) {
+  const esc = ctx.fmt.esc;
+  const who = form.subject ? `${esc(form.subject.name || '')}（${esc(form.subject.emp || '')}）` : '這位同仁';
+  const notes = [];
+  if (info.disabled) notes.push('這位同仁的帳號已經停用，不能再登記離職；若只是補結案，請選「只結案，不登記離職」並寫原因。');
+  else if (info.last_day) notes.push(`這位同仁已登記離職日 ${esc(info.last_day)}；確認後會改成下面填的日期。`);
+  if (info.block && !info.disabled) notes.push(`目前登記不會成功：${esc(info.block)}`);
+  return domOf(`<div class="stack" data-role="leave-dialog">
+    <p>對象：<strong>${who}</strong></p>
+    ${notes.map((n) => `<p class="field-hint" data-role="leave-note" style="color:var(--warn,#a15c00)">${n}</p>`).join('')}
+    ${preset.error ? `<p class="field-hint" data-role="leave-error" style="color:var(--danger,#b00020)">${esc(preset.error)}</p>` : ''}
+    <div class="field"><label class="field-label" for="apv-leave-day">最後上班日</label>
+      <input class="input" id="apv-leave-day" type="date" value="${esc(preset.day || '')}"></div>
+    <div class="field"><label class="field-label" for="apv-reason">承辦備註（選填；選「只結案，不登記離職」時要寫原因）</label>
+      <textarea class="input" id="apv-reason" rows="3" maxlength="200">${esc(preset.note || '')}</textarea></div>
+    <p class="field-hint">${esc(LEAVE_HINT)}</p>
+  </div>`);
+}
+
+/**
+ * 離職單的「已處理」：先讀單據現況（apvGet 的 leave_info，只有承辦人拿得到），再開對話框。
+ * 回 null＝不是離職單／讀不到現況（呼叫端走原本的備註對話框，等於舊行為）；true／false＝這個流程處理完了（true＝要重讀列表）。
+ */
+async function leaveDoneFlow(ctx, form, base) {
+  ctx.ui.loading(true);
+  let g;
+  try { g = await ctx.api.call('approvals', 'apvGet', { id: form.id }); } finally { ctx.ui.loading(false); }
+  const info = g && g.ok && g.data && g.data.leave_info;
+  if (!info) return null;
+  const eff = g.data.form && g.data.form.body && g.data.form.body.effective;
+  const preset = { day: eff || '', note: '', error: '' };
+  for (;;) {
+    const body = leaveDialogBody(ctx, form, info, preset);
+    const v = await ctx.ui.dialog({ title: `已處理 ${form.id}（離職）`, body, actions: [
+      { label: '取消', value: null, variant: 'secondary' },
+      { label: '只結案，不登記離職', value: 'skip', variant: 'secondary' },
+      { label: '登記離職並結案', value: 'ok', variant: 'primary' }] });
+    if (v !== 'ok' && v !== 'skip') return false;
+    preset.day = body.querySelector('#apv-leave-day').value.trim();
+    preset.note = body.querySelector('#apv-reason').value.trim();
+    preset.error = '';
+    if (v === 'ok' && !/^\d{4}-\d{2}-\d{2}$/.test(preset.day)) { preset.error = '請填最後上班日'; continue; }
+    if (v === 'skip' && !preset.note) { preset.error = '選「只結案，不登記離職」要在承辦備註寫原因'; continue; }
+    const leave = v === 'skip' ? { skip: true } : { last_day: preset.day };
+    ctx.ui.loading(true);
+    let r;
+    try { r = await ctx.api.call('approvals', 'apvHandle', { ...base, result: 'done', note: preset.note, leave }); } finally { ctx.ui.loading(false); }
+    if (r && r.ok) {
+      const lv = (r.data && r.data.leave) || {};
+      const msg = lv.registered === false ? '已結案（沒有登記離職）'
+        : lv.registered ? `已登記離職（最後上班日 ${lv.last_day}）並結案${lv.immediate ? '；帳號登入已停用' : '；帳號會在那天過後的半夜停用'}`
+        : '已標為處理完成';
+      ctx.ui.toast(msg, 'ok');
+      return true;
+    }
+    if (isConflict(r)) { ctx.ui.toast(errText(r), 'warn'); return true; }
+    if (r && r.error === 'leave_failed') { preset.error = errText(r); continue; }   // 登記沒成功、單子仍在承辦中：把原因寫在對話框裡讓他改
+    ctx.ui.toast(errText(r), 'danger');
+    return false;
+  }
 }
 
 async function reassignFlow(ctx, form, base) {

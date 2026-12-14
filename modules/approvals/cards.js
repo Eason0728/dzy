@@ -82,7 +82,7 @@ export function bodyHtml(form, esc) {
   if (form.type === 'travel') return travelBodyHtml(form, esc);
   if (form.type === 'personnel') {
     const side = (o) => o ? [o.unit, o.title, o.pay !== undefined && o.pay !== null && o.pay !== '' ? `薪資 ${money(Number(o.pay))}` : ''].filter(Boolean).join('／') : '';
-    return `<table class="table"><tbody>${row('種類', esc(KIND_LABEL[b.kind] || b.kind), esc)}${row('生效日', esc(b.effective), esc)}${row('原本', esc(side(b.from) || '—'), esc)}${row('改成', esc(side(b.to) || '—'), esc)}${row('原因', esc(b.reason), esc)}</tbody></table>`;
+    return `<table class="table"><tbody>${row('種類', esc(KIND_LABEL[b.kind] || b.kind), esc)}${row(b.kind === 'leave' ? '最後上班日' : '生效日', esc(b.effective), esc)}${row('原本', esc(side(b.from) || '—'), esc)}${row('改成', esc(side(b.to) || '—'), esc)}${row('原因', esc(b.reason), esc)}</tbody></table>`;
   }
   return '';
 }

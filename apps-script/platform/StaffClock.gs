@@ -777,16 +777,24 @@ function clkLeaveTarget_(token, payload) {
   return { ok: true, a: a, s: s, d: new Date() };
 }
 
-function handleStaffLeave_(token, payload) {
-  var t = clkLeaveTarget_(token, payload);
-  if (!t.ok) return t;
+/**
+ * 離職登記的「檢查」段（staffLeave 與表單簽核「已處理」＝Approvals.gs handleApvHandle_ 共用同一套，規則只在這裡）：
+ * t＝clkLeaveTarget_ 的成功結果。只讀、不寫。回 {ok:true, last_day, today} 或 clkErr_。
+ */
+function clkLeaveCheck_(t, lastDayRaw) {
   if (clkStaffStatus_(t.s) === 'disabled') return clkErr_('already_disabled', CLK_MSG.ALREADY_DISABLED);
-  var lastDay = stfStr_(payload.last_day);
+  var lastDay = stfStr_(lastDayRaw);
   if (!clkValidYmd_(lastDay)) return clkErr_('bad_input', CLK_MSG.LAST_DAY_FORMAT);
   var today = clkTodayOf_(t.d);
   // 店長：最多往回補 7 天（含第 7 天）；總部不擋往回，但仍不收太遠的未來
   if (!t.a.isHq && lastDay < clkAddDays_(today, -CLK_LEAVE_BACK_DAYS)) return clkErr_('last_day_past', CLK_MSG.LAST_DAY_PAST);
   if (lastDay > clkAddDays_(today, CLK_LEAVE_FWD_DAYS)) return clkErr_('last_day_far', CLK_MSG.LAST_DAY_FAR);
+  return { ok: true, last_day: lastDay, today: today };
+}
+
+/** 離職登記的「寫入」段：呼叫前必須先過 clkLeaveCheck_。同一天重複寫是冪等（只是把同一個日期再寫一次）。 */
+function clkLeaveWrite_(t, chk) {
+  var lastDay = chk.last_day, today = chk.today;
   clkSetStaffExtra_(t.s.row, t.s.hire, lastDay);
   stfLog_(t.s.emp, 'leave_set', t.a.user.id, 'last_day');
   // 2026-10-30 Eason 照推薦：離職日 ≤ 台北今天 → 當場踢掉他所有登入（之後登入／me／代轉由 clkLeaveBlocks_ 擋）；未來日期照舊等每晚同步停用
@@ -795,6 +803,14 @@ function handleStaffLeave_(token, payload) {
     if (ur && typeof setTokenAfter_ === 'function') setTokenAfter_(ur.row);
   }
   return { ok: true, data: { emp_no: t.s.emp, last_day: lastDay, can_cancel: lastDay >= today } };
+}
+
+function handleStaffLeave_(token, payload) {
+  var t = clkLeaveTarget_(token, payload);
+  if (!t.ok) return t;
+  var chk = clkLeaveCheck_(t, payload.last_day);
+  if (!chk.ok) return chk;
+  return clkLeaveWrite_(t, chk);
 }
 
 /**
