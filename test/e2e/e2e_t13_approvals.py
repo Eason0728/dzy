@@ -37,7 +37,7 @@ TAB_ID = {'送單': 'submit', '我的單': 'mine', '待我簽': 'sign', '待我�
 def goto_tab(page, tab):
     """從分頁列點進去，等網址與畫面都換成新分頁（不然會讀到上一個分頁還沒清掉的卡片）"""
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
-    page.wait_for_function("(t) => { const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
+    page.wait_for_function("(t) => { if (t === '送單') return !!document.querySelector('[data-role=\"view-content\"] [data-role=\"apv-submit\"]'); const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
     page.wait_for_function("() => !document.querySelector('[data-role=\"view-content\"]').innerText.includes('讀取中')", timeout=8000)
 
 
