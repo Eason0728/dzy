@@ -583,7 +583,7 @@ function apvAdvNewStep_(role, of, ctx) {
 }
 
 /** 建路線（apvBuildRoute_ 在 advMatrix 時轉來）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才留第二雙眼睛 */
-function apvAdvBuild_(input) {
+function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_forms 只記單位）：月底清單依它分張、找部門主管，逐關簽核不看
   var ctx = input.ctx, sender = input.sender;
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.advance || '' };
   var key = apvAdvTableOf_(sender);
@@ -592,7 +592,7 @@ function apvAdvBuild_(input) {
     var k = apvAdvRowIndex_(rows, input.amount);
     if (k === -1) return { ok: false, error: 'bad_amount' };
     route.row = { seq: k + 1, max: rows[k][0], role: rows[k][1] };
-    route.matrix = { v: APV_ADV_MATRIX.ver, table: key, name: APV_ADV_MATRIX.tables[key].name, chain: rows.map(function (r) { return r[1]; }).concat(['chair']) };
+    route.matrix = { v: APV_ADV_MATRIX.ver, table: key, name: APV_ADV_MATRIX.tables[key].name, dept: sender.dept, chain: rows.map(function (r) { return r[1]; }).concat(['chair']) };
     for (var i = 0; i <= k; i++) route.steps.push(apvAdvNewStep_(rows[i][1], sender, ctx));
     return { ok: true, route: route };
   }
@@ -603,7 +603,7 @@ function apvAdvBuild_(input) {
   var role = sender.ladder === 'hq' ? row.hq_role : row.store_role;
   route.thr_ver = table.ver || 0;
   route.row = { seq: row.seq, max: apvOpenMax_(row.max) ? null : Number(row.max), role: role };
-  route.matrix = { v: APV_ADV_MATRIX.ver, table: 'spend', name: '現行核決權限', chain: APV_ROLES.slice(APV_ROLES.indexOf(role)) };
+  route.matrix = { v: APV_ADV_MATRIX.ver, table: 'spend', name: '現行核決權限', dept: sender.dept, chain: APV_ROLES.slice(APV_ROLES.indexOf(role)) };
   var st = apvAdvNewStep_(role, sender, ctx);
   route.steps.push(st);
   if (apvSenderCovers_(sender, role, apvAdvPlainCtx_(ctx))) {
