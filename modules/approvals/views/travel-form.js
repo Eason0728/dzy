@@ -26,6 +26,7 @@ const BOX = 'border:1px solid var(--line);border-radius:var(--radius);padding:va
 const RED = 'color:var(--danger)';
 const SIDE = 'display:flex;justify-content:space-between;gap:var(--space-3);align-items:baseline';
 const AMT = 'white-space:nowrap;font-weight:var(--fw-medium)';
+const MANUAL_ONEWAY = '請填單程的開車距離，選來回系統會自動乘 2。';
 // 交通備註：同一天同一段路第二筆（含來回與單程重疊、捷運公車同一天第二筆）後端要求寫原因（dup_need_note，2026-12-14 審查 B1）
 const NOTE_LABEL = '備註（選填；同一天同一段路第二筆必填原因）';
 
@@ -72,7 +73,7 @@ export function mountTravelForm(root, ctx, opts) {
   function endpointHtml(it, which, label) {
     const e = it[which];
     const id = `${it.uid}-${which}`;
-    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="請輸入完整地址" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
+    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
     const pk = endpointPick(e, landmarks);
     const stale = pk.stale
       ? `<p class="field-hint" style="${RED}" data-role="lm-stale">原本選的地標${pk.name ? `「${esc(pk.name)}」` : ''}已停用，請重新選擇${landmarks.length ? '地點' : '，或改填完整地址'}</p>` : '';
@@ -95,6 +96,8 @@ export function mountTravelForm(root, ctx, opts) {
       <input class="input" id="${id}" data-f="${which}_text" data-uid="${it.uid}" list="tv-stations" autocomplete="off" placeholder="打字篩選，例如 新竹" value="${esc(text)}">
       <p class="field-hint" data-role="st-hint-${which}">${it[which] ? '' : text ? '清單裡找不到這個站，請從清單選' : ''}</p></div>`;
   }
+  /** 手填公里旁的說明：單程（來回由系統乘 2，後端 apvTravelQuote：legs＝round ? 2 : 1）；已手填時多一句標記說明 */
+  const manualHint = (filled, hasLm) => MANUAL_ONEWAY + (filled ? '已手填，簽核人會看到「手填公里」標記；金額仍由系統算。' : hasLm ? '也可以改選地標後重新查距離。' : '');
   function geoHtml(it) {
     const cur = geoCurrent(it);
     const g = it.geo;
@@ -110,7 +113,7 @@ export function mountTravelForm(root, ctx, opts) {
       return `<p style="${RED}" data-role="geo-state">${esc(TRAVEL_GEO_MSG[g.status] || TRAVEL_GEO_MSG.unavailable)}</p>
         <div class="field"><label class="field-label" for="${it.uid}-manual">手填公里數（0.1～500，最多 1 位小數）</label>
         <input class="input" id="${it.uid}-manual" data-f="manual" data-uid="${it.uid}" type="number" inputmode="decimal" step="0.1" min="0.1" max="500" value="${esc(it.manual)}">
-        <p class="field-hint">${mk !== null ? '已手填，簽核人會看到「手填公里」標記；金額仍由系統算。' : landmarks.length ? '也可以改選地標後重新查距離。' : ''}</p></div>
+        <p class="field-hint">${manualHint(mk !== null, landmarks.length > 0)}</p></div>
         <div class="btn-row">${queryBtn('重新查')}</div>`;
     }
     return `<p style="${RED}" data-role="geo-state">${esc(g.msg || '查詢失敗，請再試一次')}</p><div class="btn-row">${queryBtn('再查一次')}</div>`;
@@ -538,7 +541,7 @@ export function mountTravelForm(root, ctx, opts) {
       touch();
     } else if (f === 'paid' || f === 'note' || f === 'manual') {
       it[f] = t.value;
-      if (f === 'manual') { const hint = itemEl(uid).querySelector('[data-role="geo"] .field-hint'); if (hint) hint.textContent = manualKm(it) !== null ? '已手填，簽核人會看到「手填公里」標記；金額仍由系統算。' : ''; }
+      if (f === 'manual') { const hint = itemEl(uid).querySelector('[data-role="geo"] .field-hint'); if (hint) hint.textContent = manualHint(manualKm(it) !== null, landmarks.length > 0); }
       touch();
     }
   }

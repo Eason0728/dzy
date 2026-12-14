@@ -281,7 +281,7 @@ export function changeText(changed) {
 export const TRAVEL_FLAG_INFO = ['map_landmark'];
 export const TRAVEL_MODE_LABEL = { drive: '自行開車騎車', hsr: '高鐵', tra: '台鐵', bus: '客運', taxi: '計程車', metro: '捷運公車' };
 export const TRAVEL_GEO_MSG = {
-  not_found: '地圖找不到這個地址：可改選地標，或手填公里數（簽核人會看到標記）',
+  not_found: '地圖找不到這個地址。請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號；也可以改選地標，或手填公里數（簽核人會看到標記）',
   unavailable: '地圖服務暫時不通：可手填公里數（簽核人會看到標記）',
   quota: '今天的地圖查詢額度用完：可手填公里數（簽核人會看到標記）'
 };
