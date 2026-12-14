@@ -4,7 +4,7 @@
  */
 'use strict';
 
-import { TYPE_LABEL, KIND_LABEL, CATEGORY, STATUS, whereText, visibleActions, money, ROLE_LABEL } from './lib.js';
+import { TYPE_LABEL, KIND_LABEL, CATEGORY, STATUS, whereText, visibleActions, money, isMatrixRoute, advStepLine, stepLabel } from './lib.js';
 import { travelBodyHtml, travelFlagCount } from './travel-cards.js';
 
 export const ACTION_LABEL = {
@@ -71,8 +71,10 @@ export function bodyHtml(form, esc) {
       ${row('付款對象', b.payee === 'vendor' ? `廠商：${esc(b.vendor_name || '')}` : '還代墊的同仁（自己）', esc)}${b.purchase_id ? row('對應請購單', esc(b.purchase_id), esc) : ''}</tbody></table>`;
   }
   if (form.type === 'advance') {
-    return `<table class="table"><tbody>${row('支出日', esc(b.spend_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('說明', esc(b.desc), esc)}
+    const t = `<table class="table"><tbody>${row('支出日', esc(b.spend_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('說明', esc(b.desc), esc)}
       ${row('付款對象', '還代墊的同仁（送件人）', esc)}</tbody></table>`;
+    // .table 最小寬 480px，沒有 .table-wrap 包著手機 375 會撐出橫向捲軸；新規則的單（route.matrix）先包起來，舊單維持原樣（HTML 逐字相同）
+    return isMatrixRoute(form.route) ? `<div class="table-wrap">${t}</div>` : t;
   }
   if (form.type === 'unitpay') {
     return `<table class="table"><tbody>${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
@@ -96,10 +98,15 @@ export function detailHtml(data, esc, fmt) {
   const form = (data && data.form) || {};
   const files = Array.isArray(form.files) ? form.files : [];
   const imgs = files.map((f) => `<img data-file="${esc(f.id)}" data-big="1" alt="${f.kind === 'sign' ? '簽名' : '照片'}" style="${THUMB}">`).join('');
+  const matrix = isMatrixRoute(form.route);   // 個人代墊新規則（2026-12-14）：每關顯示中文職稱與白話狀態；舊單與其他單種維持原樣
   const steps = ((form.route && form.route.steps) || []).map((s, i) => {
+    if (matrix) {
+      const x = advStepLine(s, i === form.step && form.status === 'signing', false, { status: form.status, events: data.events });
+      return `<li data-role="apv-step">${esc(x.mark)} ${esc(x.text)}${x.warn ? `<span class="field-hint">　${esc(x.warn)}</span>` : ''}</li>`;
+    }
     const mark = s.status === 'done' ? '✓' : s.status === 'skipped' ? '跳過' : (i === form.step && form.status === 'signing' ? '▶' : '○');
     const names = (s.candidates || []).map((c) => c.name).join('、');
-    return `<li>${esc(mark)} ${esc(ROLE_LABEL[s.role] || s.role)}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</li>`;
+    return `<li>${esc(mark)} ${esc(stepLabel(s))}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</li>`;
   }).join('');
   return `<div class="stack" data-role="detail-body">
     ${bodyHtml(form, esc)}

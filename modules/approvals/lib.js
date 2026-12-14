@@ -13,7 +13,7 @@ export const TYPES = [
   { id: 'personnel', name: '人事異動' }
 ];
 // 2026-11-02 Eason：請購停用（送單不再出現；舊單照常顯示），請款改名「費用請款」
-// 2026-11-18 Eason：費用請款拆成「個人代墊」（同仁先墊、公司還）與「單位請款」（公司付給廠商）；兩種都照核決權限簽，最後一關財務部主管，簽完進財務部匯款清單
+// 2026-11-18 Eason：費用請款拆成「個人代墊」（同仁先墊、公司還）與「單位請款」（公司付給廠商）；單位請款照核決權限簽、最後一關財務部主管；個人代墊 2026-12-14 起另有一張表（docs/approvals/adv-matrix.md），簽完都進財務部匯款清單
 export const TYPE_LABEL = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款', travel: '差旅餐費' };
 /** 請款類（有金額、類別、收據）：舊費用請款＋兩種新的 */
 export const PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];
@@ -23,7 +23,9 @@ export const KIND_LABEL = { leave: '離職', transfer: '調職', raise: '調薪'
 export const CATEGORY = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
 export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資部' };
 // brand_dir：品牌辦公室總監；中央工廠是廚藝總監（docs/org/spec.md 第 15 節）。head：門市店長、中央工廠廠長
-export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名' };
+export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
+  // 2026-12-14 個人代墊核決表（docs/approvals/adv-matrix.md）的五個新關卡；畫面一律顯示中文職稱，不顯示 adv_* 代碼
+  adv_area: '區經理', adv_ops: '營運主管', adv_train: '訓練總監', adv_eng: '工程主管', adv_fin: '財務主管' };
 /** 權限表可選的權限人（由低到高，spec §2） */
 export const THR_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];
 export const THR_ROLE_STORE_LABEL = { head: '店長／廠長', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長' };
@@ -131,12 +133,68 @@ export function clearDraft(storage, userId, type) {
 }
 
 // ── 卡在誰 ─────────────────────────────────────────────
+/** 這一關顯示的職稱：優先用後端給的 label（中文），其次 ROLE_LABEL；個人代墊的新關卡代碼（adv_*）絕不外露 */
+export function stepLabel(step) {
+  if (!step) return '';
+  const r = step.role || '';
+  return step.label || ROLE_LABEL[r] || (/^adv_/.test(r) ? '簽核關卡' : r);
+}
 export function stepWho(step) {
   if (!step) return '';
   const names = (step.candidates || []).map((c) => c.name).filter(Boolean);
-  const role = (step.override && step.override.to) ? `指派：${step.override.to}` : (ROLE_LABEL[step.role] || step.role || '');
+  const role = (step.override && step.override.to) ? `指派：${step.override.to}` : stepLabel(step);
   return names.length ? `${role}（${names.join('、')}）` : role;
 }
+
+// ── 個人代墊核決表（2026-12-14，docs/approvals/adv-matrix.md）：多關簽核的白話說明 ──
+/** 這張單（或預覽）走的是新規則嗎：路線上帶 matrix */
+export function isMatrixRoute(route) { return !!(route && route.matrix); }
+export const ADV_WARN_TEXT = {
+  multi: '有兩位以上同職稱，任一位簽都算',
+  head_not_found: '指定的簽核人查無此人，這一關視為沒人',
+  head_inactive: '指定的簽核人已離職或未開通，這一關視為沒人',
+  head_bad_format: '指定簽核人的設定格式有誤，這一關視為沒人',
+  vacant: '目前沒有人擔任這個職位'
+};
+/** 一關的白話狀態（新規則的單才用）：回 {mark, text, warn}。current＝這一關正輪到簽（單還在簽核中）；preview＝送單前預覽（沒人的關寫「目前沒有人，略過」）。
+ * at＝{status（單或清單的狀態）, events（處理紀錄）, by（退回的人的姓名，沒有紀錄時用）}：已經不在簽核中時，退回的那關寫「已退回（某某）」、其後寫「尚未輪到」；撤回、作廢寫「未簽」 */
+export function advStepLine(step, current, preview, at) {
+  const s = step || {};
+  const label = stepLabel(s);
+  const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
+  const warn = s.warn ? (ADV_WARN_TEXT[s.warn] || '') : '';
+  let mark = '○';
+  let text;
+  if (s.status === 'done') {
+    mark = '✓';
+    text = s.dup ? `${label}：前面已簽過，自動完成` : s.self ? `${label}：送件人本人核准` : `${label}：已簽`;
+  } else if (s.status === 'skipped') {
+    mark = '－';   // 圖示只放符號；「略過」兩個字寫在 text 裡，不重複
+    text = s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
+  } else if (s.self) {
+    text = `${label}：送件人本人核准`;
+  } else if (s.rej) {
+    const who = rejectedBy(s.rej, at);
+    mark = '✕';
+    text = `${label}：已退回${who ? `（${who}）` : ''}`;
+  } else if (at && at.status === 'rejected') {
+    return { mark, text: `${label}：尚未輪到`, warn: '' };
+  } else if (at && (at.status === 'withdrawn' || at.status === 'voided')) {
+    return { mark, text: `${label}：未簽`, warn: '' };
+  } else {
+    if (current) mark = '▶';
+    text = names ? `${label}：${current ? '等' : '由'} ${names} 簽` : `${label}：${preview ? '目前沒有人，略過' : '目前沒有人，輪到時會略過'}`;
+    if (current && !names) text = `${label}：目前沒有人可簽，等人資指派`;
+  }
+  return { mark, text, warn };
+}
+
+/** 退回的人的姓名：路線上只有編號（rej），姓名從處理紀錄最後一筆退回找 */
+function rejectedBy(emp, at) {
+  const ev = ((at && at.events) || []).filter((e) => e && e.action === 'reject' && e.actor && e.actor.emp === emp && e.actor.name).pop();
+  return ev ? ev.actor.name : (at && at.by) || '';
+}
+
 export function whereText(form) {
   if (!form) return '';
   const st = form.status;
@@ -258,10 +316,17 @@ export function buildAlerts(data) {
   const sign = Array.isArray(d.sign) ? d.sign : [];
   const handle = Array.isArray(d.handle) ? d.handle : [];
   const exc = Array.isArray(d.exception) ? d.exception : [];
+  const mon = Array.isArray(d.monthly) ? d.monthly : [];   // 個人代墊月底彙整清單（開關關且沒有待辦時後端不回這欄）
   const out = [];
   if (sign.length) out.push({ level: sign.some((f) => f && f.stuck) ? 'error' : 'warn', text: `待我簽 ${sign.length} 張`, view: 'sign' });
   if (handle.length) out.push({ level: handle.some((f) => f && f.stuck) ? 'error' : 'warn', text: `待我辦 ${handle.length} 張`, view: 'handle' });
   if (exc.length) out.push({ level: 'error', text: `${exc.length} 張單找不到合格簽核人，要指派`, view: 'handle' });
+  const monSign = mon.filter((m) => m && (m.act === 'sign' || !m.act));
+  const monResend = mon.filter((m) => m && m.act === 'resend');
+  const monExc = mon.filter((m) => m && m.act === 'exception');
+  if (monSign.length) out.push({ level: 'warn', text: `月底代墊彙整待我簽 ${monSign.length} 張`, view: 'sign' });
+  if (monResend.length) out.push({ level: 'warn', text: `月底代墊彙整被退回 ${monResend.length} 張，請補說明重送`, view: 'mine' });
+  if (monExc.length) out.push({ level: 'error', text: `${monExc.length} 張月底代墊彙整找不到合格簽核人`, view: 'sign' });
   return out;
 }
 
@@ -310,4 +375,17 @@ export function rateToC(text) {
   if (!m) return null;
   const n = Number(m[1] + (m[2] || '').padEnd(2, '0'));
   return n >= 1 && n <= 10000 ? n : null;
+}
+
+/** 送單前的一行預告：「區經理 → 營運主管（目前沒有人，略過）」。只有新規則（route.matrix）才有；steps 沒東西回空字串 */
+export function advHintText(route) {
+  const steps = (route && route.steps) || [];
+  if (!isMatrixRoute(route) || !steps.length) return '';
+  return steps.map((s) => {
+    const label = stepLabel(s);
+    const names = (s.candidates || []).map((c) => c.name).filter(Boolean);
+    if (s.self) return `${label}（你本人，免簽）`;
+    if (s.status === 'skipped' || (s.status === 'pending' && !names.length)) return `${label}（目前沒有人，略過）`;
+    return label;
+  }).join(' → ');
 }

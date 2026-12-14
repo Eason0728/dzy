@@ -54,6 +54,10 @@ var APV_TYPE_NAME = { purchase: '請購', expense: '費用請款', personnel: '�
 var APV_TRAVEL_PROP_ON = 'APV_TRAVEL_ON';
 // 差旅餐費「住宿」明細（2026-12-14）：開關 Script Property APV_TRAVEL_STAY_ON（恰好 '1' 才能新送含住宿的單；沒開＝前端不顯示住宿、後端拒收；已存在含住宿的單的簽核、匯款、匯出、損益、詳情都不看開關；退回再送只限原單本來就有住宿的）
 var APV_TRAVEL_STAY_PROP_ON = 'APV_TRAVEL_STAY_ON';
+// 個人代墊核決表（2026-12-14；docs/approvals/adv-matrix.md）：APV_ADV_MATRIX_ON 恰好 '1'＝新送與退回再送的個人代墊走新規則（已送出的單看路線快照、不看開關）；
+// APV_ADV_HEADS＝訓練總監、工程主管、財務主管三關的指定簽核人「training:<編號>,eng:<編號>,fin:<編號>」，沒指定的部門找主要部門總監
+var APV_ADV_PROP_ON = 'APV_ADV_MATRIX_ON';
+var APV_ADV_PROP_HEADS = 'APV_ADV_HEADS';
 var APV_TRAVEL_FILE_MAX = 30;
 var APV_TRAVEL_BODY_MAX = 40000;                                  // body_json 上限：備份到 Google 試算表單格 50,000 字，保守設 40,000
 var APV_TRAVEL_OTHER_STATUS = ['signing', 'handling', 'done', 'exception'];   // 算「有效」的差旅單（跨張查重用）；退回、撤回、作廢不算
@@ -335,11 +339,26 @@ function apvName_(c, emp) {
 }
 function apvUnitName_(c, unit) { return c.org.unit[unit] ? c.org.unit[unit].name : unit; }
 
-/** 路線計算用的脈絡：送件人（與人事單的對象）永遠不能簽自己的單 */
+/**
+ * 路線計算用的脈絡：送件人（與人事單的對象）永遠不能簽自己的單。
+ * 個人代墊核決表的單（route.matrix）：查「送件人是誰」一律回送出當時的單位／部門（f.unit、matrix.dept），與月底清單同一支 apvAdvmRCtx_；
+ * 送件人後來調動，未簽的關仍由送出時單位的現任簽核人簽，新單位的主管看不到。其他單照送件人現在的身分，行為不變。
+ */
 function apvRCtx_(c, f) {
+  if (f.type === 'advance' && f.route && f.route.matrix) return apvAdvmRCtx_(c, { emp: f.sender, unit: f.unit, dept: apvStr_(f.route.matrix.dept) });
   var ex = [f.sender];
   if (f.subject) ex.push(f.subject);
-  return { org: c.org, people: c.people, byEmp: c.byEmp, exclude: ex };
+  var rc = { org: c.org, people: c.people, byEmp: c.byEmp, exclude: ex };
+  if (f.type === 'advance') rc.advHeads = apvAdvHeadsNow_(c);
+  return rc;
+}
+
+/** 個人代墊新規則的開關（恰好 '1'） */
+function apvAdvMatrixOn_() { return PropertiesService.getScriptProperties().getProperty(APV_ADV_PROP_ON) === '1'; }
+/** 三關指定簽核人（同一次請求只讀一次） */
+function apvAdvHeadsNow_(c) {
+  if (!c.advHeads) c.advHeads = apvAdvParseHeads_(PropertiesService.getScriptProperties().getProperty(APV_ADV_PROP_HEADS));
+  return c.advHeads;
 }
 
 /** signing 的單懶式重解（spec §14.5）：只在記憶體裡算，回 apvAdvance_ 結果；非 signing 回 null */
@@ -348,14 +367,25 @@ function apvEffOf_(c, f) {
   return apvAdvance_(f.route, apvRCtx_(c, f));
 }
 
-function apvRoleLabel_(role) { return APV_ROLE_LABEL[role] || role; }
+function apvRoleLabel_(role) { return APV_ROLE_LABEL[role] || apvAdvRoleLabel_(role); }
+
+/** 跳過一關的事件文字。self／warn 只有個人代墊核決表（matrix 路線）會有 */
+function apvSkipNote_(s) {
+  var why = s.warn ? ' 指定的簽核人目前不能簽（不在職、查無此人或設定格式錯）' : s.self ? ' 就是送件人本人，不能簽自己的單' : ' 找不到合格的人';
+  return apvRoleLabel_(s.role) + why + (s.next ? '，改找' + apvRoleLabel_(s.next) : '，已無更高一級');
+}
+/** 同一人前面已簽過、後面的關自動完成：每關補一筆 approve 事件（只有 matrix 路線會有 dups） */
+function apvDupEvents_(f, eff, sha, at) {
+  (eff.dups || []).forEach(function (d) {
+    apvAddEvent_(f, d.by, 'approve', '前面的關已簽過，' + apvRoleLabel_(d.role) + '這一關自動完成', sha, at);
+  });
+}
 
 /** 把懶式重解結果寫回（寫 skip 事件、更新路線與指標）。只在鎖內的 action／jobs 呼叫 */
 function apvPersistEff_(c, fr, eff, now) {
   var f = fr.f;
-  eff.skips.forEach(function (s) {
-    apvAddEvent_(f, 'system', 'skip', apvRoleLabel_(s.role) + (s.next ? ' 找不到合格的人，改找' + apvRoleLabel_(s.next) : ' 找不到合格的人，已無更高一級'), '', now);
-  });
+  eff.skips.forEach(function (s) { apvAddEvent_(f, 'system', 'skip', apvSkipNote_(s), '', now); });
+  if (eff.dups) apvDupEvents_(f, eff, apvCurrentSha_(f), now);
   f.route = eff.route;
   f.status = eff.status;
   f.step = eff.status === 'handling' ? null : eff.index;
@@ -581,7 +611,13 @@ function handleApvThresholdGet_(token) {
   if (!(c.me && c.me.opened) && !c.isAdmin && !c.isStaffPerm) return apvForbidden_();
   var t = apvReadTable_();
   if (!t) return apvNotInited_();
-  return { ok: true, data: { ver: t.ver, rows: t.rows.map(apvThrRowView_) } };
+  var data = { ver: t.ver, rows: t.rows.map(apvThrRowView_) };
+  // 個人代墊核決表（唯讀顯示，含指定簽核人的編號姓名與設定警示）：不論開關都只給系統管理者；送單預告走 apvRoutePreview，不靠這裡
+  if (c.isAdmin) {
+    data.adv = Object.assign({ on: apvAdvMatrixOn_(), monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_() },
+      apvAdvInfo_({ org: c.org, people: c.people, byEmp: c.byEmp, advHeads: apvAdvHeadsNow_(c) }));
+  }
+  return { ok: true, data: data };
 }
 
 function handleApvThresholdSave_(token, payload) {
@@ -769,10 +805,11 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
   return apvFail_('bad_request', 'type 不合法');
 }
 
-/** 路線＋懶式重解。回 {ok, route, eff} */
+/** 建新的一版路線＋懶式重解。回 {ok, route, eff}。一律用送件人「現在」的身分：退回再送時 f.route 還是上一版的，不能帶進來 */
 function apvRouteFor_(c, f, kind, amount, subject, table, signedAtSubmit) {
-  var rctx = apvRCtx_(c, f);
-  var built = apvBuildRoute_({ type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit });
+  var rctx = apvRCtx_(c, { type: f.type, sender: f.sender, subject: f.subject });
+  var built = apvBuildRoute_({ type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit,
+    advMatrix: f.type === 'advance' && apvAdvMatrixOn_() });
   if (!built.ok) return apvFail_(built.error, built.error === 'not_inited' ? '核決權限表還沒建立' : '路線建立失敗');
   return { ok: true, route: built.route, eff: apvAdvance_(built.route, rctx) };
 }
@@ -823,9 +860,7 @@ function apvWriteVersion_(c, fr, isNew, norm, eff, items, signedAtSubmit, note) 
   if (signedAtSubmit) apvAddEvent_(f, c.actor, 'sign', '', sha, c.now);
   if ((eff.route.steps || []).some(function (s) { return s.self && s.status === 'done' && s.role !== 'fin_head'; })) apvAddEvent_(f, c.actor, 'approve', '本人核准（金額在自己的核決權限內）', sha, c.now);
   if ((eff.route.steps || []).some(function (s) { return s.self && s.status === 'done' && s.role === 'fin_head'; })) apvAddEvent_(f, c.actor, 'approve', '本人核准（財務部主管本人送單）', sha, c.now);
-  eff.skips.forEach(function (s) {
-    apvAddEvent_(f, 'system', 'skip', apvRoleLabel_(s.role) + (s.next ? ' 找不到合格的人，改找' + apvRoleLabel_(s.next) : ' 找不到合格的人，已無更高一級'), '', c.now);
-  });
+  eff.skips.forEach(function (s) { apvAddEvent_(f, 'system', 'skip', apvSkipNote_(s), '', c.now); });
   apvAppendObj_(APV_SHEET_REVS, APV_REV_HEADERS, { form_id: f.id, rev: f.rev, at: c.now, body_json: bodyJson, amount: norm.amount, files_json: filesJson,
     route_json: JSON.stringify(eff.route), thr_ver: eff.route.thr_ver || 0, sha256: sha });
   apvBindFiles_(items, f.id, f.rev);
@@ -934,7 +969,9 @@ function handleApvRoutePreview_(token, payload) {
   if (!rt.ok) return rt;
   var route = JSON.parse(JSON.stringify(rt.eff.route));
   apvAttachCandidates_(route, apvRCtx_(c, f));
-  return { ok: true, data: { steps: route.steps, handler: route.handler } };
+  var pv = { steps: route.steps, handler: route.handler };
+  if (route.matrix) pv.matrix = { table: route.matrix.table, name: route.matrix.name };
+  return { ok: true, data: pv };
 }
 
 // ============================================================
@@ -972,6 +1009,7 @@ function apvStepDone_(c, f, index, patch) {
   var st = route.steps[index];
   Object.keys(patch).forEach(function (k) { st[k] = patch[k]; });
   st.status = 'done';
+  if (route.matrix) return apvAdvance_(route, apvRCtx_(c, f));   // 個人代墊核決表：同一人後面的關由 apvAdvAdvance_ 自動完成
   // 請款類（2026-11-18）：剛核准的人同時是財務部主管 → 後面那關財務部主管一併算完成（簽一次兩關都算）
   var nx = route.steps[index + 1];
   var byP = patch.by ? c.byEmp[patch.by] : null;
@@ -1006,7 +1044,7 @@ function handleApvDecide_(token, payload) {
   var n = apvStr_(payload.note);
   var next = apvStepDone_(c, f, f.step, { by: c.me.emp, at: c.now });
   apvAddEvent_(f, c.me.emp, 'approve', n.slice(0, APV_NOTE_MAX), sha, c.now);
-  var dupSt = next.route.steps[f.step + 1];
+  var dupSt = next.route.matrix ? null : next.route.steps[f.step + 1];   // matrix 路線的 dup 事件由 apvPersistEff_ 補
   if (dupSt && dupSt.dup && dupSt.by === c.me.emp && !(f.route.steps[f.step + 1] || {}).dup) apvAddEvent_(f, c.me.emp, 'approve', '同時是財務部主管，一併核准', sha, c.now);
   apvPersistEff_(c, fr, next, c.now);
   return { ok: true, data: { status: f.status, step: f.step } };
@@ -1157,6 +1195,7 @@ function handleApvTodo_(token) {
   });
   var data = { sign: sign.slice(0, APV_LIST_MAX), handle: handle.slice(0, APV_LIST_MAX) };
   if (c.isStaffPerm || c.isAdmin) data.exception = exception.slice(0, APV_LIST_MAX);
+  if (typeof apvAdvmTodo_ === 'function') apvAdvmTodo_(c, data);   // 個人代墊月底彙整清單（ApprovalAdvMonthly.gs）：有開或有待辦才多 monthly 這欄
   return { ok: true, data: data };
 }
 

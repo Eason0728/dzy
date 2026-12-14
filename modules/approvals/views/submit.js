@@ -3,7 +3,7 @@
  * - 請購：品項明細（金額由 apvCalcAmount 算，伺服器會重算並忽略前端金額）、廠商、用途、需求日、照片選填。
  * - 個人代墊（2026-11-18）：支出日、類別、金額、說明、收據照片 1～5 張；錢還給送件人。
  * - 單位請款（2026-11-18）：希望付款日、類別、金額、廠商名稱（可從匯款清單的廠商選）、說明、單據照片 1～5 張。
- * - 兩種都照核決權限簽，最後一關財務部主管，簽完進財務部匯款清單。舊「費用請款」只剩退回再送。
+ * - 單位請款照核決權限簽、最後一關財務部主管；個人代墊照 docs/approvals/adv-matrix.md 的表，簽完都進財務部匯款清單。舊「費用請款」只剩退回再送。
  * - 人事異動：離職／調職／調薪；離職要本人簽名（本人送＝簽名板；主管替送＝對象線上簽或附紙本簽名照）。
  * - 差旅餐費（2026-12-13）：出差起訖日、逐筆交通與停車、餐費由系統依出差單自動給；金額全由後端試算（apvTravelQuote），前端不算錢。畫面在 travel-form.js；
  *   只有後端開關（apvTravelCfgGet.on）開著才出現這個分頁；已存在的差旅單被退回後仍可改完再送（不看開關）。
@@ -15,9 +15,10 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES
+  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute, advHintText
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
+import { routeHtml } from '../route-text.js';
 import { uploadSignature } from '../photo.js';
 import { mountTravelForm } from './travel-form.js';
 import { stateFromDraft, stateFromBody } from '../travel-state.js';
@@ -246,6 +247,7 @@ export function mountSubmit(el, ctx) {
     const cv = root.querySelector('[data-role="sign-pad"]');
     if (cv) pad = ctx.ui.signaturePad(cv);
     updateTotals();
+    if (type === 'advance') scheduleAdvHint();   // 草稿帶回來的金額也要預告
   }
   /** 送單分頁：差旅餐費只有後端開關開著才列（舊單再送不走這裡） */
   function tabsHtml() {
@@ -368,17 +370,35 @@ export function mountSubmit(el, ctx) {
       previewExtra: { kind, ...(self ? {} : { subject }) } };
   }
 
-  function routeText(data) {
-    const steps = (data && data.steps) || [];
-    const lines = steps.map((s, i) => {
-      const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
-      const label = (s.override && s.override.to) ? `指派 ${s.override.to}` : (ROLE_LABEL[s.role] || s.role);
-      const selfTxt = s.role === 'fin_head' ? '（你本人就是財務部主管，送出即核准）' : '（你本人，在核決權限內，送出即核准）';
-      return `<li>第 ${i + 1} 關：${esc(label)}${s.self ? selfTxt : names ? `（${esc(names)}）` : s.status === 'skipped' ? '（目前沒人可簽，會自動往上）' : ''}</li>`;
-    });
-    const h = DEPT_LABEL[data && data.handler] || (data && data.handler) || '';
-    if (REMIT_TYPES.indexOf(type) !== -1) return `<ol>${lines.join('')}</ol><p>簽完進財務部匯款清單，由單位會計出帳。</p>`;
-    return `<ol>${lines.join('')}</ol>${h ? `<p>簽完交 ${esc(h)} 承辦。</p>` : ''}`;
+  function routeText(data) { return routeHtml(data, type, esc); }
+
+  // ── 個人代墊：依金額預告會經過哪幾關（2026-12-14；只有後端新規則開著、apvRoutePreview 回 matrix 才顯示，關著時畫面不變）──
+  let advTimer = null;
+  let advSeq = 0;
+  let advMatrixOff = false;   // 讀過一次沒有 matrix（開關關著）→ 這個畫面不再問
+  function clearAdvHint() { const h = el.querySelector('[data-role="adv-route-hint"]'); if (h) h.remove(); }
+  function scheduleAdvHint() {
+    clearTimeout(advTimer);
+    if (type !== 'advance' || advMatrixOff) return;
+    advTimer = setTimeout(runAdvHint, 450);
+  }
+  async function runAdvHint() {
+    if (!alive || type !== 'advance' || advMatrixOff) return;
+    const root = formEl();
+    const inp = root && root.querySelector('[data-field="amount"]');
+    const amount = inp ? toNum(inp.value) : NaN;
+    if (!Number.isInteger(amount) || amount < 1) { clearAdvHint(); return; }
+    const seq = ++advSeq;
+    let r;
+    try { r = await ctx.api.call('approvals', 'apvRoutePreview', { type: 'advance', amount }); } catch (e) { return; }
+    if (!alive || seq !== advSeq || type !== 'advance' || !r || !r.ok || !r.data || r.dryrun) return;
+    if (!isMatrixRoute(r.data)) { advMatrixOff = true; clearAdvHint(); return; }
+    const txt = advHintText(r.data);
+    const grid = formEl().querySelector('.form-grid-2');
+    if (!txt || !grid) { clearAdvHint(); return; }
+    let h = el.querySelector('[data-role="adv-route-hint"]');
+    if (!h) { h = document.createElement('p'); h.className = 'field-hint'; h.setAttribute('data-role', 'adv-route-hint'); grid.insertAdjacentElement('afterend', h); }
+    h.textContent = `依金額 NT$ ${money(amount)}，會經過：${txt}`;
   }
   async function previewRoute(extra) {
     ctx.ui.loading(true);
@@ -479,6 +499,7 @@ export function mountSubmit(el, ctx) {
     }
     updateTotals();
     scheduleSave();
+    if (t && t.getAttribute && t.getAttribute('data-field') === 'amount') scheduleAdvHint();
   }
   function onChange(e) {
     const t = e.target;
@@ -539,6 +560,7 @@ export function mountSubmit(el, ctx) {
   return () => {
     alive = false;
     clearTimeout(saveTimer);
+    clearTimeout(advTimer);
     if (dirty && !resub && DRAFT_TYPES.indexOf(type) !== -1) saveDraft(store(), userId, type, collect());   // 離開前把最後幾秒的修改存下來
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);

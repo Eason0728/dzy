@@ -9,6 +9,7 @@ import {
   THR_ROLES, THR_ROLE_STORE_LABEL, THR_ROLE_HQ_LABEL, validateThr, normThrRows, diffThr, toNum, errText, isConflict
 } from '../lib.js';
 import { domOf } from '../widgets.js';
+import { advIntroText, advSectionHtml } from '../thr-adv.js';
 
 export function mountThr(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -16,6 +17,7 @@ export function mountThr(el, ctx) {
   let ver = 0;
   let orig = [];   // 伺服器上的版本（正規化）
   let rows = [];   // 編輯中：{max: string|null, store_role, hq_role}
+  let adv = null;  // 個人代墊新規則（唯讀；apvThresholdGet.data.adv，只有系統管理者拿得到；其他人與舊後端沒有就 null）
 
   function fresh(list) {
     return list.map((r) => ({ max: r.max === null || r.max === undefined ? null : String(r.max), store_role: r.store_role, hq_role: r.hq_role }));
@@ -34,7 +36,8 @@ export function mountThr(el, ctx) {
     const last = rows.length - 1;
     el.innerHTML = `
       <div class="card stack"><div class="card-title">核決權限（費用請款）</div>
-        <p class="text-muted">金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p></div>
+        <p class="text-muted">金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>
+        ${adv ? `<p data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}</div>
       ${rows.map((r, i) => `
         <div class="card stack" data-role="thr-row" data-i="${i}">
           <div class="card-row"><div class="card-title">第 ${i + 1} 級　<span class="text-muted" data-role="range">${esc(rangeLabel(i))}</span></div>
@@ -51,7 +54,7 @@ export function mountThr(el, ctx) {
           <button type="button" class="btn btn-primary" data-act="save">儲存</button>
         </div>
         <p class="field-hint" data-role="thr-msg">${esc(msg || '')}</p>
-      </div>`;
+      </div>${advSectionHtml(adv, esc)}`;
   }
 
   async function load() {
@@ -73,6 +76,7 @@ export function mountThr(el, ctx) {
     if (!r || !r.ok) { el.innerHTML = `<div class="card" data-role="apv-error"><p class="text-muted">${esc(errText(r))}</p></div>`; return; }
     const d = r.data || {};
     ver = d.ver || 0;
+    adv = d.adv && typeof d.adv === 'object' ? d.adv : null;
     orig = normThrRows(fresh(Array.isArray(d.rows) ? d.rows : []));
     rows = fresh(orig);
     draw();
