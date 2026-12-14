@@ -112,7 +112,7 @@ export function mountList(el, ctx) {
     const body = rows.length
       ? `<div class="table-wrap"><table class="table remit-table" data-role="remit-table"><thead><tr><th>日期</th><th>種類</th><th>單位</th><th>對象</th><th>說明</th><th class="num">金額</th><th>銀行帳戶</th><th>狀態</th><th></th></tr></thead>
          <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`
-      : `<div class="card"><p class="text-muted" data-role="empty">${state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款經財務部主管核准後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
+      : `<div class="card"><p class="text-muted" data-role="empty">${state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
     el.innerHTML = toolbar() + truncatedHtml() + body;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');

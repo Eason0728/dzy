@@ -13,7 +13,7 @@ export const TYPES = [
   { id: 'personnel', name: '人事異動' }
 ];
 // 2026-11-02 Eason：請購停用（送單不再出現；舊單照常顯示），請款改名「費用請款」
-// 2026-11-18 Eason：費用請款拆成「個人代墊」（同仁先墊、公司還）與「單位請款」（公司付給廠商）；兩種都照核決權限簽，最後一關財務部主管，簽完進財務部匯款清單
+// 2026-11-18 Eason：費用請款拆成「個人代墊」（同仁先墊、公司還）與「單位請款」（公司付給廠商）；單位請款照核決權限簽、最後一關財務部主管；個人代墊 2026-12-14 起另有一張表（docs/approvals/adv-matrix.md），簽完都進財務部匯款清單
 export const TYPE_LABEL = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款', travel: '差旅餐費' };
 /** 請款類（有金額、類別、收據）：舊費用請款＋兩種新的 */
 export const PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];

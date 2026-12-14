@@ -206,3 +206,10 @@ events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'v
 ## 9. 測試
 
 `test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-move.mock.test.mjs`（送出後調動矩陣、改派、退回再送、核決權限頁只給管理者）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）、`test/apv-adv-monthly-r1.mock.test.mjs`（外部審查第一輪的重現：調動、跨月重送、寫入中斷）、`test/apv-adv-monthly-random.mock.test.mjs`（600 組隨機時序，可帶組數與種子；含「任何讀者拿到的只能是該列凍結那一版」）、`test/apv-adv-r2.mock.test.mjs`（外部審查第二輪的重現：明細不帶新版、沒有 `fin_head`、退回後逐關文字）。
+
+## 上線時的已知限制（外部審查第三輪，2026-12-14 主管決定先上線再修）
+
+1. 總經理同月同單位自己送了一筆 30,000 元以下與一筆以上的代墊，月底清單產生後、簽完前董事長離職或停用：
+   小額那筆的向下候補會套到整張清單，執行長看得到也簽得到整張清單。大額原單仍是 exception，不會因此付款。
+   位置 `ApprovalAdvMonthly.gs` 候選人合併處、`ApprovalRoute.gs apvAdvEyes_`。
+2. 總經理送單當下董事長、執行長都沒有人，原單進 exception；之後才到任的另一位同職稱高層無法接手，人資改派也會被拒絕。

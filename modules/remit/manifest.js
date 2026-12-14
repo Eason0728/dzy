@@ -1,6 +1,6 @@
 /**
  * modules/remit/manifest.js — 匯款清單（財務部門，2026-11-18 Eason；規格 docs/remit/progress.md）
- * 個人代墊、單位請款照核決權限簽完、再經財務部主管核准後，自動列進這裡「待出帳」；單位會計出帳後標記已匯款＝結案。
+ * 個人代墊照 docs/approvals/adv-matrix.md 的表簽完、單位請款照核決權限簽完再經財務部主管核准後，自動列進這裡「待出帳」；單位會計出帳後標記已匯款＝結案。
  * 也在這裡設定廠商銀行帳戶、各單位的會計。原生畫面，打平台後端（Approvals.gs 第 11 節），所以 ns／backend＝platform。
  * 權限碼 platform.remit（財務部門預設有、可在權限設定個別加人；不鎖碼）。
  * 2026-12-09：加「薪資」分頁（docs/remit-salary/progress.md）：薪資鎖定後每位同仁的實付，標記已匯款；要 platform.remit＋薪資門市權限，不推損益。
