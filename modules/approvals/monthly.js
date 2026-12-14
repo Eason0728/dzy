@@ -27,7 +27,7 @@ export function monthlyWhere(list) {
   if (l.status === 'rejected') return '已退回，等送件人補說明後重新送簽';
   if (l.status === 'exception') return '找不到合格的簽核人，等人資指派';
   if (l.status === 'done') return '各關都簽完了';
-  if (l.status === 'voided') return '這張清單已作廢（單都不算了）';
+  if (l.status === 'voided') return '這張清單已作廢：裡面的單都不算數了，不用再簽';
   return '';
 }
 
@@ -36,26 +36,53 @@ export function monthlyTag(status, esc) {
   return `<span class="tag ${s[1]}">${esc(s[0])}</span>`;
 }
 
-/** 列表上的一張清單卡片。actions 依 list.can（後端算好）；scope＝sign 時不放「重新送簽」 */
-export function monthlyCardHtml(list, scope, esc) {
+/** 這張清單是哪個單位的：品牌＋單位，總部再加部門（單位名稱已含品牌或部門名就不重複）。不同品牌可能有同名的店，所以一定要帶品牌 */
+export function listScope(sender) {
+  const s = sender || {};
+  const brand = s.brand_name || '';
+  const unit = s.unit_name || '';
+  const dept = s.dept_name || '';
+  const parts = [];
+  if (brand && unit.indexOf(brand) === -1) parts.push(brand);
+  if (unit) parts.push(unit);
+  if (dept && unit.indexOf(dept) === -1) parts.push(dept);
+  return parts.join(' ');
+}
+
+/** 同一人同月有兩張以上（月中換過單位）：一句白話說明各張是哪個單位的；只有真的有兩張以上才有字。all＝同一個畫面上的所有清單 */
+export function splitNote(list, all) {
+  const l = list || {};
+  const others = (Array.isArray(all) ? all : []).filter((x) => x && x.id !== l.id && x.month === l.month && x.sender && l.sender && x.sender.emp === l.sender.emp);
+  if (!others.length) return '';
+  const n = others.length + 1;
+  const mine = listScope(l.sender);
+  const rest = others.map((x) => listScope(x.sender)).filter(Boolean);
+  return `這個月換過單位，所以分成${n === 2 ? '兩' : n}張。${mine ? `這張是「${mine}」時期送的` : '這張是其中一個單位送的'}${rest.length ? `，另${n === 2 ? '一張' : '外'}是「${rest.join('」「')}」` : ''}。`;
+}
+
+/** 列表上的一張清單卡片。actions 依 list.can（後端算好）；scope＝sign 時不放「重新送簽」；all＝同一畫面的所有清單（找同月另一張用） */
+export function monthlyCardHtml(list, scope, esc, all) {
   const l = list || {};
   const can = l.can || {};
-  const who = l.sender ? `${l.sender.unit_name || ''} ${l.sender.name || ''}`.trim() : '';
+  const unitText = listScope(l.sender);
+  const who = l.sender && l.sender.name ? l.sender.name : '';
   const where = monthlyWhere(l);
+  const split = splitNote(l, all);
   const rej = l.status === 'rejected' && l.reject_note && l.reject_note.note
     ? `<p class="field-hint" data-role="monthly-reject">退回原因：${esc(l.reject_note.note)}${l.reject_note.by ? `（${esc(l.reject_note.by)}）` : ''}</p>` : '';
   const btns = [];
-  if (can.decide) {
+  if (can.decide && l.status === 'signing') {
     btns.push('<button type="button" class="btn btn-primary" data-mact="approve">核准</button>');
     btns.push('<button type="button" class="btn btn-danger" data-mact="reject">退回</button>');
   }
-  if (can.resend && scope !== 'sign') btns.push('<button type="button" class="btn btn-primary" data-mact="resend">補說明重新送簽</button>');
+  if (can.resend && l.status === 'rejected' && scope !== 'sign') btns.push('<button type="button" class="btn btn-primary" data-mact="resend">補說明重新送簽</button>');
   return `
   <div class="card stack" data-role="apv-monthly-card" data-id="${esc(l.id)}" data-status="${esc(l.status)}">
     <div class="card-row row-wrap">
-      <div class="card-title">${esc(monthText(l.month))}　個人代墊月底彙整</div>
+      <div class="card-title" data-role="monthly-title">${esc(monthText(l.month))}　個人代墊月底彙整${unitText ? `（${esc(unitText)}）` : ''}</div>
       <div class="btn-row">${monthlyTag(l.status, esc)}</div>
     </div>
+    ${split ? `<p class="field-hint" data-role="monthly-split">${esc(split)}</p>` : ''}
     <p class="text-muted">${esc(who)}｜共 ${esc(l.count)} 筆｜合計 NT$ ${esc(money(l.total))}｜${esc(l.id)}</p>
     ${where ? `<p>${esc(where)}</p>` : ''}
     ${rej}
@@ -69,11 +96,13 @@ export function monthlyCardHtml(list, scope, esc) {
 
 function itemHtml(it, esc) {
   const valid = it.valid !== false;
+  // 原單已重新送出（有更新的版次）：後端給 superseded；舊資料只有 moved_to 時也當成已改列
+  const sup = it.superseded === true || (it.superseded === undefined && !!it.moved_to);
   const notes = [];
   if (it.carry) notes.push('上個月底最後送出，改列本月');
   if (it.prev_list) notes.push(`退回後再送，之前列在 ${esc(it.prev_list)}`);
   if (!valid) {
-    if (it.moved_to) notes.push(`已改列到 ${esc(it.moved_to)}，這張清單不再計入`);
+    if (sup) notes.push(it.moved_to ? `已改列到 ${esc(it.moved_to)}，這張清單不計入` : '已重新送出，這一筆不計入');
     else {
       const st = it.now && it.now.status ? (STATUS[it.now.status] || [it.now.status])[0] : '';
       notes.push(`目前單據${st ? `「${esc(st)}」` : '已不算數'}，不計入合計`);
@@ -84,10 +113,14 @@ function itemHtml(it, esc) {
   const need = (it.need || []).map((n) => n && (n.label || '')).filter(Boolean);
   if (need.length) notes.push(`這筆需要：${esc(need.join('、'))}`);
   const st = (STATUS[it.status] || [it.status || ''])[0];
-  return `<div class="stack" data-role="monthly-item" data-valid="${valid ? '1' : '0'}" style="padding:8px 0;border-bottom:1px solid var(--line)">
-    <div class="card-row row-wrap"><span${valid ? '' : ` style="${STRIKE}"`}>${esc(it.form_id)}　${esc(it.date || '')}</span>
-      <strong${valid ? '' : ` style="${STRIKE}"`}>NT$ ${esc(money(it.amount))}</strong></div>
-    <div${valid ? '' : ` style="${STRIKE}"`}>${esc(it.desc || '')}${st ? `<span class="text-muted">（${esc(st)}）</span>` : ''}</div>
+  const strike = valid ? '' : ` style="${STRIKE}"`;
+  // 第一列：左邊日期＋單號（單號另起一行），右邊金額固定靠右不換行；每一筆排法一致，375 寬也不會把金額擠到下一行
+  return `<div class="stack" data-role="monthly-item" data-valid="${valid ? '1' : '0'}" data-state="${valid ? 'ok' : sup ? 'superseded' : 'void'}" style="padding:8px 0;border-bottom:1px solid var(--line)">
+    <div data-role="monthly-item-head" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div style="min-width:0;flex:1 1 auto"><div${strike}>${esc(it.date || '')}</div><div class="text-muted" style="font-size:.85em;overflow-wrap:anywhere">${esc(it.form_id)}</div></div>
+      <strong data-role="monthly-item-amount" style="flex:none;white-space:nowrap${valid ? '' : ';text-decoration:line-through;opacity:.6'}">NT$ ${esc(money(it.amount))}</strong>
+    </div>
+    <div${strike}>${esc(it.desc || '')}${st ? `<span class="text-muted">（${esc(st)}）</span>` : ''}</div>
     ${notes.map((n) => `<div class="field-hint">${n}</div>`).join('')}
   </div>`;
 }
@@ -102,9 +135,11 @@ export function monthlyDetailHtml(data, esc, fmt) {
   }).join('');
   const frozen = typeof l.total === 'number' ? l.total : 0;
   const valid = typeof l.total_valid === 'number' ? l.total_valid : frozen;
+  const cnt = typeof l.count === 'number' ? l.count : items.filter((it) => it.valid !== false).length;
+  const extra = items.length > cnt ? `（另有 ${items.length - cnt} 筆已改列或不算數，只留著看）` : '';
   const totalLine = valid === frozen
-    ? `<p>合計 NT$ ${esc(money(frozen))}</p>`
-    : `<p>合計 NT$ ${esc(money(frozen))}（清單產生時）；目前仍計入 NT$ ${esc(money(valid))}</p>`;
+    ? `<p data-role="monthly-total">共 ${esc(cnt)} 筆，合計 NT$ ${esc(money(frozen))}${esc(extra)}</p>`
+    : `<p data-role="monthly-total">共 ${esc(cnt)} 筆，合計 NT$ ${esc(money(frozen))}（清單產生時）；目前仍計入 NT$ ${esc(money(valid))}${esc(extra)}</p>`;
   return `<div class="stack" data-role="monthly-detail-body">
     <p class="field-hint">這張清單把 ${esc(monthText(l.month))} 送出的個人代墊彙整在一起，請每一筆需要的主管再簽一次；不影響各單原本的簽核、匯款與損益。${l.rev > 1 ? `（第 ${esc(l.rev)} 版）` : ''}</p>
     <div>${items.map((it) => itemHtml(it, esc)).join('') || '<p class="text-muted">沒有明細</p>'}</div>
@@ -134,7 +169,7 @@ export function mountMonthly(slot, ctx, cfg) {
       return;
     }
     slot.innerHTML = `<div class="card stack" data-role="apv-monthly-head"><div class="card-title">${esc(cfg.title)}（${lists.length}）</div>
-      ${cfg.hint ? `<p class="text-muted">${esc(cfg.hint)}</p>` : ''}</div>${lists.map((l) => monthlyCardHtml(l, cfg.scope, esc)).join('')}`;
+      ${cfg.hint ? `<p class="text-muted">${esc(cfg.hint)}</p>` : ''}</div>${lists.map((l) => monthlyCardHtml(l, cfg.scope, esc, lists)).join('')}`;
   }
 
   async function view(card, list) {

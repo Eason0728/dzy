@@ -350,5 +350,62 @@ const ADV = (over) => ({
   ok(pre.includes('modules/approvals/monthly.js') && pre.includes('modules/approvals/thr-adv.js') && pre.includes('modules/approvals/route-text.js'), 'preload-map 已重產（含新檔）');
 }
 
+// ── 12. 外部審查後補的五項（2026-12-14）：標題帶單位、分兩張說明、superseded、voided、明細排版、略過只寫一次 ──
+{
+  const S1 = { emp: 'DZY901', name: '測試店長甲', unit_name: '測試光復店', brand_name: '測試品牌甲', dept_name: '' };
+  const S2 = { emp: 'DZY901', name: '測試店長甲', unit_name: '測試光復店', brand_name: '測試品牌乙', dept_name: '' };
+  const SHQ = { emp: 'DZY901', name: '測試店長甲', unit_name: '測試總部', brand_name: '測試集團', dept_name: '測試訓練部' };
+  const A = LIST({ id: 'ADM-202612-DZY901', sender: S1 });
+  const B = LIST({ id: 'ADM-202612-DZY901-2', sender: S2 });
+  // 1. 標題帶品牌、單位（總部再帶部門）
+  const t = (l, all) => (monthly.monthlyCardHtml(l, 'mine', esc, all).match(/data-role="monthly-title">([^<]*)</) || [])[1] || '';
+  ok(t(A).includes('2026 年 12 月') && t(A).includes('測試品牌甲') && t(A).includes('測試光復店') && !t(A).includes('測試訓練部'), '標題：品牌＋單位', t(A));
+  ok(t(LIST({ sender: SHQ })).includes('測試集團') && t(LIST({ sender: SHQ })).includes('測試總部') && t(LIST({ sender: SHQ })).includes('測試訓練部'), '標題：總部再帶部門', t(LIST({ sender: SHQ })));
+  ok(t(LIST({ sender: { emp: 'DZY901', name: 'x', unit_name: '測試品牌甲光復店', brand_name: '測試品牌甲' } })).split('測試品牌甲').length === 2, '單位名稱已含品牌名就不重複');
+  ok(t(LIST({ sender: SENDER })).includes('測試光復店') && !t(LIST({ sender: SENDER })).includes('undefined'), '舊後端沒有 brand_name／dept_name 也能畫');
+  ok(t(A) !== t(B), '同月兩張：標題分得出是哪個品牌的', [t(A), t(B)]);
+  const split = (l, all) => (monthly.monthlyCardHtml(l, 'mine', esc, all).match(/data-role="monthly-split">([^<]*)</) || [])[1] || '';
+  ok(split(A, [A, B]).includes('這個月換過單位，所以分成兩張') && split(A, [A, B]).includes('測試品牌甲 測試光復店') && split(A, [A, B]).includes('測試品牌乙 測試光復店'), '同一人同月兩張：一句白話說明各是哪個單位', split(A, [A, B]));
+  ok(split(A, [A]) === '' && split(A) === '', '只有一張：沒有說明');
+  ok(split(A, [A, LIST({ id: 'ADM-202612-DZY902', sender: { ...S2, emp: 'DZY902' } })]) === '', '別人同月的清單不算「分成兩張」');
+  ok(split(A, [A, LIST({ id: 'ADM-202611-DZY901', month: '2026-11', sender: S2 })]) === '', '不同月份不算');
+  ok(split(A, [A, B, LIST({ id: 'ADM-202612-DZY901-3', sender: SHQ })]).includes('分成3張'), '三張也講得出來');
+  // 2. superseded
+  const IT = (o) => ({ form_id: 'APV-261201-901', form_rev: 1, submitted_at: 1, date: '2026-12-01', desc: '冷藏櫃修理', category: 'repair', amount: 4800, status: 'signing', need: [{ role: 'adv_area', label: '區經理' }], carry: false, prev_list: '', now: { status: 'signing', rev: 2, amount: (o && o.amount) || 4800 }, valid: true, superseded: false, moved_to: '', ...o });
+  const dsup = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 3000, total_valid: 3000, events: [], items: [
+    IT({ form_id: 'APV-261201-901', valid: false, superseded: true, moved_to: 'ADM-202701-DZY901', amount: 4800 }),
+    IT({ form_id: 'APV-261202-902', valid: false, superseded: true, moved_to: '', amount: 2000 }),
+    IT({ form_id: 'APV-261203-903', amount: 3000 })] }) }, esc, fmt);
+  ok(dsup.includes('已改列到 ADM-202701-DZY901') && dsup.includes('已重新送出') && (dsup.match(/data-state="superseded"/g) || []).length === 2, 'superseded：有 moved_to 寫「已改列到 清單編號」、沒有寫「已重新送出」', dsup);
+  ok((dsup.match(/data-role="monthly-item-amount" style="[^"]*line-through/g) || []).length === 2 && dsup.includes('不計入'), 'superseded 的金額劃掉並寫不計入');
+  ok(dsup.includes('共 1 筆，合計 NT$ 3,000') && dsup.includes('另有 2 筆已改列或不算數') && !dsup.includes('清單產生時'), '筆數與合計用後端的 count、total，不自己加（不會變成 3 筆或 9,800）', dsup.match(/共[^<]*/));
+  const onlyOne = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 3000, total_valid: 3000, events: [], items: [IT({ amount: 3000, superseded: false })] }) }, esc, fmt);
+  ok(!onlyOne.includes('另有') && onlyOne.includes('data-state="ok"'), '沒有 superseded：不多寫');
+  const dvoid = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 3000, total_valid: 3000, events: [], items: [IT({ valid: false, now: { status: 'voided', rev: 1, amount: 4800 } })] }) }, esc, fmt);
+  ok(dvoid.includes('目前單據「已作廢」，不計入合計') && dvoid.includes('data-state="void"'), '!valid 且沒有 superseded：看 now.status（作廢）');
+  // 3. voided 清單
+  const V = LIST({ status: 'voided', step: null, count: 0, total: 0, can: { decide: true, resend: true } });
+  const vh = monthly.monthlyCardHtml(V, 'mine', esc);
+  ok(vh.includes('已作廢') && vh.includes('不用再簽') && vh.includes('裡面的單都不算數'), 'voided：狀態標籤與白話說明', vh);
+  ok(!vh.includes('data-mact="approve"') && !vh.includes('data-mact="reject"') && !vh.includes('data-mact="resend"') && vh.includes('data-mact="view"'), 'voided：就算後端 can 誤給也不出現核准、退回、重送鈕；仍可展開看');
+  ok(!monthly.monthlyCardHtml(LIST({ status: 'done', can: { decide: true, resend: true } }), 'mine', esc).includes('data-mact="approve"'), '已完成：沒有核准鈕');
+  // 4. 明細排版：日期、單號在左（上下兩行），金額固定靠右不換行；每筆結構一致
+  const heads = [...dsup.matchAll(/<div data-role="monthly-item-head"[^>]*>[\s\S]*?<\/strong>/g)].map((m) => m[0]);
+  const shape = (h) => h.replace(/>[^<>]+</g, '><');
+  ok(heads.length === 3 && heads.every((h) => /display:flex/.test(h) && /justify-content:space-between/.test(h) && /white-space:nowrap/.test(h)), '每筆第一列都是 flex 兩端對齊、金額不換行', heads.length);
+  ok(shape(heads[0]).replace(/line-through;opacity:\.6/g, '') === shape(heads[2]).replace(/line-through;opacity:\.6/g, '').replace(/;text-decoration:/g, '') || shape(heads[1]) === shape(heads[0]), '有效與不計入的兩種第一列骨架一致（只差劃線）');
+  ok(/<div[^>]*>2026-12-01<\/div><div[^>]*>APV-261201-901<\/div>/.test(heads[0]), '日期與單號各自一行（單號不跟日期搶同一行的寬度）');
+  // 5. 略過只寫一次
+  for (const [label, st] of [['沒人', { status: 'skipped' }], ['本人', { status: 'skipped', self_skip: true }]]) {
+    const x = lib.advStepLine({ role: 'adv_ops', label: '營運主管', ...st }, false);
+    ok(!x.mark.includes('略過') && (`${x.mark} ${x.text}`.match(/略過/g) || []).length === 1, `略過（${label}）：圖示不寫字，整行只出現一次「略過」`, x);
+  }
+  const dd = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 1, total_valid: 1, events: [], items: [], steps: [mxStep('adv_area', '區經理', { status: 'skipped' })] }) }, esc, fmt);
+  ok((dd.match(/略過/g) || []).length === 1, '月底清單的簽核路線：略過只寫一次', dd.match(/<li>[^<]*/g));
+  const cd = cards.detailHtml({ form: mxForm({ route: mxRoute([mxStep('adv_area', '區經理', { status: 'skipped' }), mxStep('ceo', '執行長', { candidates: [{ name: '測試執行長' }] })]), step: 1 }), events: [] }, esc, fmt);
+  ok((cd.match(/略過/g) || []).length === 1, '單據明細的簽核路線：略過只寫一次');
+  ok(/data-role="apv-step">－ 區經理：目前沒有人，略過/.test(cd), '單據明細：符號＋「區經理：目前沒有人，略過」', cd.match(/data-role="apv-step">[^<]*/g));
+}
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);

@@ -8,7 +8,7 @@
 ② 店長 375：我的單看到被退回的清單與原因 → 補說明重新送簽（必填）；320 寬也量一次。
 ③ 管理者 375／320：待我簽、我的單、核決權限、首頁待處理都沒有橫向捲動。
 ④ 開關關：送單不預告、我的單沒有月底清單入口、核決權限頁標明「未啟用」。
-全程檢查畫面文字不出現 adv_ 代碼。截圖存 APV_ADV_SHOTS（預設 scratchpad/adv-shots，不進 repo）。
+全程檢查畫面文字不出現 adv_ 代碼。截圖存 APV_ADV_SHOTS（預設 scratchpad/adv-shots，不進 repo；2026-12-14 起另有 monthly-pair-375、monthly-voided-375）。
 """
 import copy
 import os
@@ -27,6 +27,8 @@ SHOT_DIR = os.environ.get('APV_ADV_SHOTS') or '/private/tmp/claude-501/-Users-di
 TINY_JPEG = __import__('base64').b64decode(apv_mock.TINY_JPEG_B64)
 NOW = apv_mock.NOW
 SENDER = apv_mock.SENDER
+SND = dict(SENDER, brand_name='測試品牌甲', dept_name='')   # 月底清單的送件人（2026-12-14 起後端多給 brand_name、dept_name）
+SND_B = dict(SENDER, brand_name='測試品牌乙', dept_name='')   # 同名單位、另一個品牌（同月分兩張用）
 EXTERNAL = re.compile(r'^https?://(?!127\.0\.0\.1)')
 
 P_AREA = {'emp': 'DZY902', 'name': '測試區經理'}
@@ -91,14 +93,14 @@ ADV = {
 
 def item(fid, date, desc, amount, status, need, **kw):
     d = {'form_id': fid, 'form_rev': 1, 'submitted_at': NOW, 'date': date, 'desc': desc, 'category': 'other', 'amount': amount, 'status': status,
-         'need': [{'role': r, 'label': l} for r, l in need], 'carry': False, 'prev_list': '', 'now': {'status': status, 'rev': 1, 'amount': amount}, 'valid': True, 'moved_to': ''}
+         'need': [{'role': r, 'label': l} for r, l in need], 'carry': False, 'prev_list': '', 'now': {'status': status, 'rev': 1, 'amount': amount}, 'valid': True, 'superseded': False, 'moved_to': ''}
     d.update(kw)
     return d
 
 
 def mlist(lid, month, status, items, steps, **kw):
     valid = sum(i['amount'] for i in items if i['valid'])
-    d = {'id': lid, 'month': month, 'status': status, 'rev': 1, 'step': 0, 'sender': SENDER, 'count': len(items), 'total': sum(i['amount'] for i in items),
+    d = {'id': lid, 'month': month, 'status': status, 'rev': 1, 'step': 0, 'sender': SND, 'count': len(items), 'total': sum(i['amount'] for i in items),
          'total_valid': valid, 'steps': steps, 'items': items, 'created_at': NOW, 'updated_at': NOW,
          'events': [{'at': NOW, 'rev': 1, 'actor': SENDER, 'action': 'submit', 'note': ''}]}
     d.update(kw)
@@ -142,8 +144,10 @@ class AdvMock(MockBackend):
             'ADM-202609-DZY901': mlist('ADM-202609-DZY901', '2026-09', 'rejected', [
                 item('APV-260901-907', '2026-09-01', '設備零件', 2700, 'done', [A]),
                 item('APV-260902-908', '2026-09-02', '設備零件（重複）', 2700, 'done', [A]),
+                item('APV-260915-909', '2026-09-15', '冷凍庫門封條', 3300, 'signing', [A], valid=False, superseded=True, moved_to='ADM-202610-DZY901', now={'status': 'signing', 'rev': 2, 'amount': 3300}),
+                item('APV-260920-910', '2026-09-20', '清潔用品', 800, 'signing', [A], valid=False, superseded=True, now={'status': 'signing', 'rev': 2, 'amount': 800}),
             ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])],
-                step=None, reject_note={'note': '有一筆重複，請先請人資作廢', 'by': '測試區經理', 'at': NOW}),
+                step=None, count=2, total=5400, total_valid=5400, reject_note={'note': '有一筆重複，請先請人資作廢', 'by': '測試區經理', 'at': NOW}),
         }
         self.lists['ADM-202609-DZY901']['events'].append({'at': NOW, 'rev': 1, 'actor': P_AREA, 'action': 'reject', 'note': '有一筆重複，請先請人資作廢'})
 
@@ -275,7 +279,9 @@ class AdvMock(MockBackend):
 
 def shot(page, name):
     os.makedirs(SHOT_DIR, exist_ok=True)
+    hide = page.add_style_tag(content='[class*="toast"]{visibility:hidden!important}')   # 拍畫面時不要讓「登入成功」之類的提示蓋住內容
     page.screenshot(path=os.path.join(SHOT_DIR, name + '.png'), full_page=False)
+    hide.evaluate('(e) => e.remove()')
 
 
 def calls(mock, action):
@@ -378,6 +384,7 @@ def main():
             check('區經理：已簽' in txt and '營運主管：目前沒有人，略過' in txt and '工程主管：送件人本人，略過' in txt and '執行長：等 測試高層、測試執行長乙 簽' in txt
                   and '總經理：前面已簽過，自動完成' in txt and '有兩位以上同職稱' in txt, '★逐關顯示：已簽／略過／本人略過／等誰簽／自動完成／同職稱警示：%s' % txt.replace('\n', ' / '))
             check('卡在：執行長' in c910.inner_text(), '卡在誰用中文職稱')
+            check(c910.inner_text().count('略過') == 2 and '略過 營運主管' not in c910.inner_text() and '略過 工程主管' not in c910.inner_text(), '★略過只寫一次（圖示不再重複寫字）：兩個略過的關各一次：%s' % c910.inner_text().replace('\n', ' / '))
             c910.scroll_into_view_if_needed()
             shot(ad, 'sign-steps-1280')
             no_code(ad, '待我簽（展開明細）')
@@ -404,6 +411,8 @@ def main():
             check('上個月底最後送出，改列本月' in t1 and '已不算數' not in t1 and '目前單據「已作廢」，不計入合計' in t1 and '退回後再送，之前列在 ADM-202610-DZY901' in t1, '★carry、作廢不計入、退回再送改列說明：%s' % t1.replace('\n', ' / '))
             check('合計 NT$ 9,100（清單產生時）；目前仍計入 NT$ 7,900' in t1, '★合計與目前仍計入的合計並列：%s' % re.findall(r'合計[^\n]*', t1))
             check('這筆需要：區經理、營運主管' in t1, '每筆需要的簽核人')
+            geo1 = m1.evaluate("""(root) => Array.from(root.querySelectorAll('[data-role="monthly-item"]')).map((it) => { const h = it.querySelector('[data-role="monthly-item-head"]'); const d = h.children[0].children[0].getBoundingClientRect(); const a = h.querySelector('[data-role="monthly-item-amount"]').getBoundingClientRect(); return Math.abs(a.top - d.top) < 3; })""")
+            check(len(geo1) == 4 and all(geo1), '1280 明細每一筆金額與日期同一行')
             m1.scroll_into_view_if_needed()
             shot(ad, 'monthly-detail-1280')
             no_code(ad, '月底清單明細')
@@ -466,6 +475,11 @@ def main():
             r9.locator('[data-mact="view"]').click()
             r9.locator('[data-role="monthly-detail-body"]').wait_for(timeout=8000)
             check(overflow(ld) <= 375, '清單明細展開 375 沒有橫向捲軸：%d' % overflow(ld))
+            t9 = r9.inner_text()
+            check('已改列到 ADM-202610-DZY901' in t9 and '已重新送出' in t9 and '共 2 筆，合計 NT$ 5,400' in t9 and '另有 2 筆已改列或不算數' in t9, '★superseded：已改列到 <清單編號>／已重新送出，筆數、合計用後端的 count、total：%s' % t9.replace('\n', ' / '))
+            check(r9.locator('[data-role="monthly-item"][data-state="superseded"] [data-role="monthly-item-amount"]').evaluate_all("els => els.every(e => getComputedStyle(e).textDecorationLine.indexOf('line-through') !== -1)"), '★superseded 的金額劃掉')
+            geo = r9.evaluate("""(root) => Array.from(root.querySelectorAll('[data-role="monthly-item"]')).map((it) => { const h = it.querySelector('[data-role="monthly-item-head"]'); const d = h.children[0].children[0].getBoundingClientRect(); const a = h.querySelector('[data-role="monthly-item-amount"]').getBoundingClientRect(); const hr = h.getBoundingClientRect(); return { dTop: d.top, aTop: a.top, aRight: Math.round(a.right), hRight: Math.round(hr.right) }; })""")
+            check(len(geo) == 4 and all(abs(g['aTop'] - g['dTop']) < 3 for g in geo) and len(set(g['aRight'] for g in geo)) == 1 and all(g['aRight'] <= g['hRight'] for g in geo), '★375 明細每一筆金額都跟日期同一行、靠右對齊（四筆排法一致）：%s' % geo)
             r9.scroll_into_view_if_needed()
             shot(ld, 'monthly-detail-375')
             no_code(ld, '我的單 375')
@@ -580,6 +594,47 @@ def main():
             shot(adm, 'thr-adv-off-1280')
             no_code(adm, '開關關的核決權限')
             ctx5.close()
+
+            # ── ⑥ 同一人同月兩張（調動）＋ 已作廢清單：375 ───────────────
+            mock.adv_on = True
+            A2 = ('adv_area', '區經理')
+            two_steps = lambda: [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])]
+            mock.lists = {
+                'ADM-202612-DZY901': mlist('ADM-202612-DZY901', '2026-12', 'signing', [item('APV-261205-911', '2026-12-05', '冷藏櫃修理', 4000, 'signing', [A2])], two_steps()),
+                'ADM-202612-DZY901-2': mlist('ADM-202612-DZY901-2', '2026-12', 'signing', [item('APV-261221-912', '2026-12-21', '文具耗材', 1500, 'signing', [A2])], two_steps(), sender=SND_B),
+                'ADM-202611-DZY901': mlist('ADM-202611-DZY901', '2026-11', 'voided', [
+                    item('APV-261105-913', '2026-11-05', '補貨計程車', 1200, 'signing', [A2], valid=False, superseded=True, moved_to='ADM-202612-DZY901', now={'status': 'signing', 'rev': 2, 'amount': 1900})],
+                    two_steps(), step=None, count=0, total=0, total_valid=0),
+            }
+            ctx6, p6 = new_page(browser, mock, 375, 900, ext)
+            login(p6, base, 'lead')
+            p6.wait_for_selector('[data-role="module-card"][data-module="approvals"], [data-role="m-todo"]', timeout=10000)
+            open_module(p6, 'approvals')
+            p6.wait_for_selector('[data-role="view-nav"] .nav-item')
+            p6.evaluate("location.hash = '#/approvals/mine'")
+            p6.wait_for_selector('[data-role="apv-monthly-card"]', timeout=8000)
+            titles = p6.locator('[data-role="monthly-title"]').all_inner_texts()
+            check(len(titles) == 3 and titles[0] != titles[1] and '測試品牌甲' in ' '.join(titles) and '測試品牌乙' in ' '.join(titles) and all('測試光復店' in t for t in titles), '★標題帶品牌與單位，兩張同名單位靠品牌分得出來：%s' % titles)
+            c1 = p6.locator('[data-role="apv-monthly-card"][data-id="ADM-202612-DZY901"]')
+            c2 = p6.locator('[data-role="apv-monthly-card"][data-id="ADM-202612-DZY901-2"]')
+            check('這個月換過單位，所以分成兩張' in c1.inner_text() and '這個月換過單位，所以分成兩張' in c2.inner_text(), '★同月兩張：各有一句白話說明')
+            check('換過單位' not in p6.locator('[data-role="apv-monthly-card"][data-id="ADM-202611-DZY901"]').inner_text(), '只有一張的月份：沒有分兩張的說明')
+            check(overflow(p6) <= 375, '兩張清單並列 375 沒有橫向捲軸：%d' % overflow(p6))
+            p6.set_viewport_size({'width': 375, 'height': 1180})   # 兩張清單並列在同一張圖裡
+            p6.wait_for_timeout(300)
+            p6.locator('[data-role="apv-monthly-head"]').scroll_into_view_if_needed()
+            shot(p6, 'monthly-pair-375')
+            p6.set_viewport_size({'width': 375, 'height': 900})
+            v = p6.locator('[data-role="apv-monthly-card"][data-id="ADM-202611-DZY901"]')
+            vt = v.inner_text()
+            check('已作廢' in vt and '不用再簽' in vt and v.locator('[data-mact="approve"], [data-mact="reject"], [data-mact="resend"]').count() == 0 and v.locator('[data-mact="view"]').count() == 1, '★voided 清單：已作廢、不用再簽，沒有核准／退回／重送鈕：%s' % vt.replace('\n', ' / '))
+            v.locator('[data-mact="view"]').click()
+            v.locator('[data-role="monthly-detail-body"]').wait_for(timeout=8000)
+            check('已改列到 ADM-202612-DZY901' in v.inner_text() and '共 0 筆，合計 NT$ 0' in v.inner_text(), 'voided 明細：改列的那筆還看得到、共 0 筆')
+            v.scroll_into_view_if_needed()
+            shot(p6, 'monthly-voided-375')
+            no_code(p6, '兩張清單／作廢清單')
+            ctx6.close()
 
             check(ext == [], '沒有外網請求（只准 127.0.0.1）：%s' % ext)
             check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
