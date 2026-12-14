@@ -17,7 +17,7 @@ import { createPhotoPicker } from '../widgets.js';
 import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
 import { dateText, flagTags, driveFormula, transitFormula, parkFormula, mealText } from '../travel-cards.js';
 import {
-  newState, newItem, newEndpoint, daysBetween, rangeProblem, resolveStation, endpointBody, endpointFilled, geoKey, geoCurrent, manualKm,
+  newState, newItem, activeLandmarks, endpointPick, pickEndpoint, endpointReady, PLACE_OTHER, daysBetween, rangeProblem, resolveStation, endpointBody, geoKey, geoCurrent, manualKm,
   buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf, tripBadText, tripBadDates
 } from '../travel-state.js';
 
@@ -41,7 +41,7 @@ export function mountTravelForm(root, ctx, opts) {
   const esc = ctx.fmt.esc;
   const cfg = o.cfg || {};
   const stations = Array.isArray(cfg.stations) ? cfg.stations : [];
-  const landmarks = Array.isArray(cfg.landmarks) ? cfg.landmarks : [];
+  const landmarks = activeLandmarks(cfg.landmarks);   // 只列啟用中的（同仁版後端本來就只給啟用的；admin 版濾掉停用）
   const today = o.today || '';
   const deps = { fetchTrips, fetchGeo, debounceMs: 500, ...(o.deps || {}) };
   const S = o.state || newState(today);
@@ -71,17 +71,22 @@ export function mountTravelForm(root, ctx, opts) {
   }
   function endpointHtml(it, which, label) {
     const e = it[which];
-    const lmSel = landmarks.length
-      ? `<select class="input" data-f="${which}_lm" data-uid="${it.uid}" aria-label="${esc(label)}選地標"><option value="">或選地標…</option>${landmarks.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>`
-      : '';
-    if (e.mode === 'lm') {
-      return `<div class="field"><div class="field-label">${esc(label)}</div>
-        <div class="btn-row"><span class="tag" data-role="lm-chip">地標：${esc(e.lmName || e.lm)}</span>
-        <button type="button" class="btn btn-secondary" data-act="ep-text" data-uid="${it.uid}" data-which="${which}">改填地址</button></div></div>`;
+    const id = `${it.uid}-${which}`;
+    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="請輸入完整地址" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
+    const pk = endpointPick(e, landmarks);
+    const stale = pk.stale
+      ? `<p class="field-hint" style="${RED}" data-role="lm-stale">原本選的地標${pk.name ? `「${esc(pk.name)}」` : ''}已停用，請重新選擇${landmarks.length ? '地點' : '，或改填完整地址'}</p>` : '';
+    if (!landmarks.length) {
+      // 沒有任何啟用中的地標：維持文字框（已停用的舊地標要看得出來、打字就改成文字）
+      return `<div class="field"><label class="field-label" for="${id}-text">${esc(label)}</label>
+        <input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="地址或地點名稱" value="${esc(e.mode === 'lm' ? '' : e.text)}">${stale}</div>`;
     }
-    return `<div class="field"><label class="field-label" for="${it.uid}-${which}">${esc(label)}</label>
-      <input class="input" id="${it.uid}-${which}" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="地址或地點名稱" value="${esc(e.text)}">
-      ${lmSel ? `<div style="margin-top:var(--space-2)">${lmSel}</div>` : ''}</div>`;
+    const opts = [`<option value="">請選擇地點</option>`]
+      .concat(landmarks.map((l) => `<option value="${esc(l.id)}"${pk.value === l.id ? ' selected' : ''}>${esc(l.name)}</option>`))
+      .concat([`<option value="${PLACE_OTHER}"${pk.value === PLACE_OTHER ? ' selected' : ''}>其他地點（自己輸入地址）</option>`]).join('');
+    return `<div class="field"><label class="field-label" for="${id}">${esc(label)}</label>
+      <select class="input" id="${id}" data-f="${which}_lm" data-uid="${it.uid}">${opts}</select>${stale}
+      ${pk.value === PLACE_OTHER ? `<div style="margin-top:var(--space-2)">${textInput(e.text)}</div>` : ''}</div>`;
   }
   function stationHtml(it, which, label) {
     const id = `${it.uid}-${which}`;
@@ -94,7 +99,7 @@ export function mountTravelForm(root, ctx, opts) {
     const cur = geoCurrent(it);
     const g = it.geo;
     if (geoBusy.has(it.uid)) return '<p class="text-muted" data-role="geo-state">查詢中…（最多約 20 秒）</p>';
-    const queryBtn = (label) => `<button type="button" class="btn btn-secondary" data-act="geo" data-uid="${it.uid}"${endpointFilled(it.from) && endpointFilled(it.to) ? '' : ' disabled'}>${label}</button>`;
+    const queryBtn = (label) => `<button type="button" class="btn btn-secondary" data-act="geo" data-uid="${it.uid}"${endpointReady(it.from, landmarks) && endpointReady(it.to, landmarks) ? '' : ' disabled'}>${label}</button>`;
     if (!g) return `<div class="btn-row">${queryBtn('查距離')}</div>`;
     if (!cur) return `<p class="field-hint" data-role="geo-state">起點或終點改過了，請重新查距離</p><div class="btn-row">${queryBtn('查距離')}</div>`;
     if (g.state === 'ok') {
@@ -318,7 +323,7 @@ export function mountTravelForm(root, ctx, opts) {
 
   function calcHtml(it, idx) {
     // 就近只提示「最容易漏」的幾種（沒附照片、沒查距離、公里手填不對、站名不在清單）；其他沒填的欄位集中列在最下方「還不能送出」
-    const loc = localProblems({ ...S, items: [it], claims: [] }, today).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
+    const loc = localProblems({ ...S, items: [it], claims: [] }, today, landmarks).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單|已停用/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
     const be = errorsByItem().byItem[idx] || [];
     const parts = [];
     if (q.state === 'loading' || (q.state === 'ok' && q.ver !== ver)) parts.push('<p class="text-muted" data-role="calc-line">試算中…</p>');
@@ -358,7 +363,7 @@ export function mountTravelForm(root, ctx, opts) {
   }
   function stateOk() { return q.state === 'ok' && q.ver === ver && !!q.data; }
   function problems() {
-    const out = localProblems(S, today).map((p) => p.msg);
+    const out = localProblems(S, today, landmarks).map((p) => p.msg);
     if (trips.state === 'ok') {
       const inRange = daysBetween(S.date_from, S.date_to);
       tripBadDates(trips.days).filter((d) => inRange.indexOf(d) !== -1).forEach((d) => out.push(tripBadText(d)));   // 後端試算也會回 trip_bad；這裡先擋、同一句不重複
@@ -462,7 +467,7 @@ export function mountTravelForm(root, ctx, opts) {
 
   async function queryGeo(it) {
     if (geoBusy.has(it.uid)) return;
-    if (!endpointFilled(it.from) || !endpointFilled(it.to)) { ctx.ui.toast('請先填起點和終點', 'warn'); return; }
+    if (!endpointReady(it.from, landmarks) || !endpointReady(it.to, landmarks)) { ctx.ui.toast('請先選好起點和終點', 'warn'); return; }
     const key = geoKey(it);
     geoBusy.add(it.uid);
     refreshGeo(it);
@@ -507,7 +512,6 @@ export function mountTravelForm(root, ctx, opts) {
       root.querySelectorAll('[data-role="tv-item"]').forEach((card, i) => { const t = card.querySelector('.card-title'); if (t) t.textContent = t.textContent.replace(/^第 \d+ 筆/, `第 ${i + 1} 筆`); });
       touch();
     } else if (a === 'geo' && it) queryGeo(it);
-    else if (a === 'ep-text' && it) { it[b.getAttribute('data-which')] = newEndpoint(); it.geo = null; rerenderItem(it); touch(); }
     else if (a === 'retry-trips') { loadTrips().then(() => { if (alive) touch(); }); }
     else if (a === 'retry-quote') { touch(); }
   }
@@ -521,7 +525,8 @@ export function mountTravelForm(root, ctx, opts) {
     if (!it) return;
     if (f === 'from_text' || f === 'to_text') {
       const which = f === 'from_text' ? 'from' : 'to';
-      it[which].text = t.value;
+      if (it[which].mode === 'lm') it[which] = { mode: 'text', text: t.value, lm: '', lmName: '' };   // 停用地標的欄位：一打字就改成文字
+      else it[which].text = t.value;
       refreshGeo(it);
       touch();
     } else if (f === 'st_from_text' || f === 'st_to_text') {
@@ -571,13 +576,13 @@ export function mountTravelForm(root, ctx, opts) {
       touch();
     } else if (f === 'round') { it.round = t.value === '1'; touch(); }
     else if (f === 'from_lm' || f === 'to_lm') {
-      if (!t.value) return;
       const which = f === 'from_lm' ? 'from' : 'to';
-      const lm = landmarks.find((l) => String(l.id) === t.value);
-      it[which] = { mode: 'lm', text: '', lm: t.value, lmName: lm ? lm.name : '' };
-      it.geo = null;
-      rerenderItem(it);
+      it[which] = pickEndpoint(it[which], t.value, landmarks);   // 選地標＝不顯示文字框；選其他＝出現文字框；選「請選擇」＝清空
+      rerenderItem(it);      // 起訖換了：geoKey 跟著變，舊的公里結果自動作廢（要重新按「查距離」）；起訖沒選齊不能查
       touch();
+      const box = itemEl(it.uid);
+      const nx = box && box.querySelector(t.value === PLACE_OTHER ? `[data-f="${which}_text"]` : `[data-f="${f}"]`);   // 重畫後把游標還給同一欄（選其他＝直接進文字框）
+      if (nx && nx.focus) nx.focus();
     } else if (f === 'st_from_text' || f === 'st_to_text') { /* 已在 input 事件處理 */ }
   }
   function validDateText(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')); }

@@ -61,6 +61,12 @@ def shot(page, name):
     page.screenshot(path=os.path.join(SHOT_DIR, name + '.png'), full_page=True)
 
 
+def shot_el(loc, name):
+    """只截某個元素（整頁截圖會把固定的導覽列疊在中間）"""
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    loc.screenshot(path=os.path.join(SHOT_DIR, name + '.png'))
+
+
 class TravelMock(MockBackend):
     """在三支後端 mock 上加：差旅的 platform action、兩個 svc 路由（用 page.route 補，見 install_travel）"""
 
@@ -75,6 +81,7 @@ class TravelMock(MockBackend):
         self.trip_calls = []
         self.geo_calls = []
         self.supersede = False           # 第 2 輪：手填公里的前提已失效（這段起訖後來查得到了）→ 假後端回 manual_not_allowed
+        self.landmarks_visible = LANDMARKS   # 同仁版 apvTravelCfgGet 的 landmarks（只有啟用中的）；設 [] ＝沒有任何啟用地標
         self.geo_all_ok = False          # 第 2 輪：地圖不論起訖都查得到（模擬「之後同一起訖查成功」）
         self.trips = {D1: {'state': 'ok', 'rows': [{'place': '頭份尚順店', 'why': '新人訓練', 'hours': 8, 'start': '09:00', 'end': '17:00', 'status': 'approved', 'store': 'mztsc'}]},
                       D2: {'state': 'none', 'rows': []},
@@ -88,7 +95,7 @@ class TravelMock(MockBackend):
         if action.startswith('apvTravel'):
             self.tcalls.append((action, copy.deepcopy(payload)))
         if action == 'apvTravelCfgGet':
-            d = {'on': self.travel_on, 'cfg': self.cfg, 'landmarks': LANDMARKS, 'stations': STATIONS, 'fare_ver': CFG['fare_ver'], 'ver': self.cfg['ver']}
+            d = {'on': self.travel_on, 'cfg': self.cfg, 'landmarks': self.landmarks_visible, 'stations': STATIONS, 'fare_ver': CFG['fare_ver'], 'ver': self.cfg['ver']}
             if who == 'admin':
                 d['log'] = self.cfg_log
             return {'ok': True, 'data': d}
@@ -343,6 +350,14 @@ def open_submit(pg, base, mock, user='lead'):
     pg.wait_for_selector('[data-type="advance"]')
 
 
+def place(it, which, text):
+    """起訖填一個地址：有地標時是下拉，先選「其他地點」才出現文字框（2026-12-14）；沒有地標時直接是文字框"""
+    sel = it.locator('select[data-f="%s_lm"]' % which)
+    if sel.count():
+        sel.select_option('__other')
+    it.locator('[data-f="%s_text"]' % which).fill(text)
+
+
 def item(pg, n):
     return pg.locator('[data-role="tv-item"]').nth(n)
 
@@ -401,8 +416,8 @@ def main():
             pg.click('[data-act="add-transit"]')
             it0 = item(pg, 0)
             it0.locator('[data-f="date"]').select_option(D1)
-            it0.locator('[data-f="from_text"]').fill('總部')
-            it0.locator('[data-f="to_text"]').fill('某廠商')
+            place(it0, 'from', '總部')
+            place(it0, 'to', '某廠商')
             check(it0.locator('[data-act="geo"]').is_enabled(), '起訖填好後「查距離」可按')
             check('請按「查距離」' in it0.inner_text() or '請按「查距離」' in pg.inner_text('[data-role="send-problems"]'), '★地圖還沒查：提示請按「查距離」')
             check(pg.locator('[data-role="send-btn"]').is_disabled(), '地圖沒查：送出鍵不能按')
@@ -456,8 +471,8 @@ def main():
             pg.click('[data-act="add-transit"]')
             it2 = item(pg, 2)
             it2.locator('[data-f="date"]').select_option(D2)
-            it2.locator('[data-f="from_text"]').fill('找不到的地方')
-            it2.locator('[data-f="to_text"]').fill('某廠商')
+            place(it2, 'from', '找不到的地方')
+            place(it2, 'to', '某廠商')
             it2.locator('[data-act="geo"]').click()
             it2.locator('[data-role="geo-state"]:has-text("地圖找不到")').wait_for(timeout=8000)
             check('改選地標，或手填公里數' in it2.inner_text() or '可改選地標，或手填公里數' in it2.inner_text(), '★地圖查不到：紅字說明可改選地標或手填公里（簽核人會看到標記）')
@@ -596,8 +611,8 @@ def main():
             pd.click('[data-act="add-transit"]')
             i0 = item(pd, 0)
             i0.locator('[data-f="date"]').select_option(D1)
-            i0.locator('[data-f="from_text"]').fill('總部')
-            i0.locator('[data-f="to_text"]').fill('某廠商')
+            place(i0, 'from', '總部')
+            place(i0, 'to', '某廠商')
             i0.locator('[data-act="geo"]').click()
             i0.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
             pd.click('[data-act="add-park"]')
@@ -634,6 +649,133 @@ def main():
             shot(ps, 'submit-320')
             c4.close()
 
+            # ── ⑤d 地點下拉（2026-12-14）：有啟用地標＝起訖是下拉（請選擇地點／地標／其他地點），選其他才出文字框 ────
+            PICK_OPTS = ['請選擇地點', '某廠商', '台北辦公室', '其他地點（自己輸入地址）']
+
+            def open_travel(w):
+                cc = browser.new_context(viewport={'width': w, 'height': 900})
+                pp = cc.new_page()
+                mock.install_travel(pp)
+                open_submit(pp, base, mock)
+                pp.wait_for_selector('[data-type="travel"]')
+                pp.click('[data-type="travel"]')
+                pp.wait_for_selector('[data-role="tv"]')
+                pp.fill('#tv-from', D1)
+                pp.fill('#tv-to', D1)
+                pp.dispatch_event('#tv-from', 'change')
+                pp.dispatch_event('#tv-to', 'change')
+                pp.wait_for_selector('[data-role="tv-day"][data-date="%s"]' % D1)
+                pp.click('[data-act="add-transit"]')
+                x = item(pp, 0)
+                x.locator('[data-f="date"]').select_option(D1)
+                return cc, pp, x
+
+            for w in (1280, 375):
+                cd, pd2, x = open_travel(w)
+                fs, ts = x.locator('select[data-f="from_lm"]'), x.locator('select[data-f="to_lm"]')
+                check(fs.count() == 1 and ts.count() == 1, '★%d 寬：有啟用地標時起點、終點各是一個下拉選單' % w)
+                check(fs.locator('option').all_inner_texts() == PICK_OPTS and ts.locator('option').all_inner_texts() == PICK_OPTS, '★選項順序：請選擇地點、全部啟用中的地標、其他地點（自己輸入地址）：%s' % fs.locator('option').all_inner_texts())
+                check(fs.input_value() == '' and ts.input_value() == '', '一開始都停在「請選擇地點」')
+                check(x.locator('[data-f="from_text"], [data-f="to_text"]').count() == 0, '★沒選其他：不顯示文字框')
+                fid = fs.get_attribute('id')
+                check(x.locator('label[for="%s"]' % fid).inner_text().strip() == '起點' and x.locator('label[for="%s"]' % ts.get_attribute('id')).inner_text().strip() == '終點', '下拉有正確 label（起點、終點，for 對到 id）')
+                check(x.locator('[data-act="geo"]').is_disabled(), '★起訖沒選齊：「查距離」不能按')
+                fs.select_option('LM1')
+                check(x.locator('[data-f="from_text"]').count() == 0 and x.locator('[data-act="geo"]').is_disabled(), '★選了地標：不顯示文字框；終點還沒選，仍不能查')
+                shot_el(item(pd2, 0), 'place-select-%d' % w)
+                ts.select_option('__other')
+                tx = x.locator('[data-f="to_text"]')
+                check(tx.count() == 1 and tx.get_attribute('placeholder') == '請輸入完整地址' and x.locator('[data-f="from_text"]').count() == 0, '★選「其他」：只有終點出現文字框，提示「請輸入完整地址」')
+                check(tx.get_attribute('aria-label') and x.locator('label[for="%s"]' % tx.get_attribute('id')).count() == 0 and '完整地址' in tx.get_attribute('aria-label'), '文字框有 aria-label')
+                check(x.locator('[data-act="geo"]').is_disabled(), '其他但沒打字：仍不能查距離')
+                tx.fill('某地址 1 號')
+                shot_el(item(pd2, 0), 'place-other-%d' % w)
+                check(overflow(pd2) <= w, '★%d 寬沒有橫向捲動：scrollWidth=%d' % (w, overflow(pd2)))
+                if w == 375:
+                    check(x.locator('[data-act="geo"]').is_enabled(), '起訖選齊：可以查距離')
+                    n0 = len(mock.geo_calls)
+                    x.locator('[data-act="geo"]').click()
+                    x.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+                    wait_quote(pd2)
+                    check(len(mock.geo_calls) == n0 + 1 and mock.geo_calls[-1]['from'] == {'lm': 'LM1'} and mock.geo_calls[-1]['to'] == {'text': '某地址 1 號'}, '★送給查距離的形狀不變：地標 {lm}、文字 {text}：%s' % mock.geo_calls[-1:])
+                    qb = tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items'][0]
+                    check(qb.get('geo_id') and qb['from'] == {'lm': 'LM1'} and qb['to'] == {'text': '某地址 1 號'}, '試算 body 帶 geo_id、from {lm}、to {text}')
+                    ts.select_option('LM2')
+                    wait_quote(pd2)
+                    check(x.locator('[data-f="to_text"]').count() == 0 and '起點或終點改過了' in x.locator('[data-role="geo"]').inner_text(), '★換了終點：文字框收起、舊公里作廢（提示重新查距離）')
+                    qb = tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items'][0]
+                    check('geo_id' not in qb and qb['to'] == {'lm': 'LM2'} and len(mock.geo_calls) == n0 + 1, '★試算 body 不再帶舊 geo_id、換地點後沒有自動打 apv-geo（要使用者按）')
+                    check(pd2.locator('[data-role="send-btn"]').is_disabled(), '舊公里作廢：送出鍵不能按')
+                    x.locator('[data-act="geo"]').click()
+                    x.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+                    check(len(mock.geo_calls) == n0 + 2 and mock.geo_calls[-1]['to'] == {'lm': 'LM2'}, '★按「重新查」：用新的起訖重查（+1）')
+                    ts.select_option('')
+                    check(x.locator('[data-act="geo"]').is_disabled() and '請重新查距離' in x.locator('[data-role="geo"]').inner_text(), '★終點改回「請選擇地點」：不能查、舊公里作廢')
+                    check(len(mock.geo_calls) == n0 + 2, '起訖沒選齊：沒有發任何查詢')
+                cd.close()
+
+            # 沒有任何啟用中地標：維持原本文字框，畫面不變
+            mock.landmarks_visible = []
+            cn, pn, x = open_travel(375)
+            check(x.locator('select[data-f="from_lm"], select[data-f="to_lm"]').count() == 0 and x.locator('input[data-f="from_text"]').count() == 1 and x.locator('input[data-f="to_text"]').count() == 1, '★沒有啟用地標：起訖維持文字框、沒有下拉')
+            check(x.locator('input[data-f="from_text"]').get_attribute('placeholder') == '地址或地點名稱', '沒有地標：文字框提示維持「地址或地點名稱」')
+            check(overflow(pn) <= 375, '沒有地標 375 寬沒有橫向捲動')
+            shot_el(item(pn, 0), 'place-no-landmarks-375')
+            cn.close()
+            mock.landmarks_visible = LANDMARKS
+
+            # 退回單還原：文字、地標、原地標已停用
+            f = [x for x in mock.apv_state['forms'] if x['id'] == tid][0]
+            f['status'], f['step'] = 'rejected', None
+            cr = browser.new_context(viewport={'width': 375, 'height': 900})
+            pr8 = cr.new_page()
+            mock.install_travel(pr8)
+            open_submit(pr8, base, mock)
+            pr8.evaluate("location.hash = '#/approvals/mine'")
+            pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
+            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
+            wait_quote(pr8)
+            r0 = item(pr8, 0)
+            check(r0.locator('select[data-f="from_lm"]').input_value() == '__other' and r0.locator('[data-f="from_text"]').input_value() == '總部' and r0.locator('[data-f="to_text"]').input_value() == '某廠商', '★退回單（文字）：下拉停在「其他地點」，文字框帶回原本的地址')
+            check(pr8.locator('[data-role="send-btn"]').is_enabled() and 'geo_id' in tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items'][0], '退回單（文字、沒改）：舊公里照帶、可再送')
+            cr.close()
+            f['body']['items'][0]['from'] = {'lm': 'LM1'}
+            cr = browser.new_context(viewport={'width': 375, 'height': 900})
+            pr8 = cr.new_page()
+            mock.install_travel(pr8)
+            open_submit(pr8, base, mock)
+            pr8.evaluate("location.hash = '#/approvals/mine'")
+            pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
+            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
+            wait_quote(pr8)
+            r0 = item(pr8, 0)
+            check(r0.locator('select[data-f="from_lm"]').input_value() == 'LM1' and r0.locator('[data-f="from_text"]').count() == 0, '★退回單（地標）：下拉停在原地標、沒有文字框')
+            cr.close()
+            f['body']['items'][0]['from'] = {'lm': 'LM9'}
+            f['body']['items'][0]['calc']['from_label'] = '假舊地標'
+            cr = browser.new_context(viewport={'width': 375, 'height': 900})
+            pr8 = cr.new_page()
+            mock.install_travel(pr8)
+            open_submit(pr8, base, mock)
+            pr8.evaluate("location.hash = '#/approvals/mine'")
+            pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
+            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
+            wait_quote(pr8)
+            r0 = item(pr8, 0)
+            stale = r0.locator('[data-role="lm-stale"]')
+            check(r0.locator('select[data-f="from_lm"]').input_value() == '' and stale.count() == 1 and '假舊地標' in stale.inner_text() and '已停用' in stale.inner_text() and '重新選擇' in stale.inner_text(), '★退回單（原地標已停用）：下拉回「請選擇地點」，紅字寫明「原本選的地標「假舊地標」已停用，請重新選擇地點」：%s' % stale.inner_text())
+            check(r0.locator('select[data-f="to_lm"]').input_value() == '__other', '沒有默默換成別的地點（起點空白需重選；終點的文字照舊）')
+            check(pr8.locator('[data-role="send-btn"]').is_disabled() and '已停用' in pr8.inner_text('[data-role="send-problems"]'), '★原地標已停用：送出鍵不能按、「還不能送出」點名要重選')
+            shot_el(item(pr8, 0), 'place-stale-375')
+            check(overflow(pr8) <= 375, '停用地標畫面 375 寬沒有橫向捲動')
+            r0.locator('select[data-f="from_lm"]').select_option('LM2')
+            wait_quote(pr8)
+            check(r0.locator('[data-role="lm-stale"]').count() == 0 and '起點或終點改過了' in r0.locator('[data-role="geo"]').inner_text() and pr8.locator('[data-role="send-btn"]').is_disabled(), '★重選地標後：紅字消失、舊公里作廢，要重新查距離才能送')
+            cr.close()
+
             # ── ⑤b 第 2 輪（2026-12-14）：重複那筆要填備註、手填被拒的「重新查距離」、出差單時數資料有問題 ────
             c6 = browser.new_context(viewport={'width': 390, 'height': 900})
             pr = c6.new_page()
@@ -651,8 +793,8 @@ def main():
                 pr.click('[data-act="add-transit"]')
                 x = item(pr, n)
                 x.locator('[data-f="date"]').select_option(D1)
-                x.locator('[data-f="from_text"]').fill('總部')
-                x.locator('[data-f="to_text"]').fill('某廠商')
+                place(x, 'from', '總部')
+                place(x, 'to', '某廠商')
                 x.locator('[data-act="geo"]').click()
                 x.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
             wait_quote(pr)
@@ -674,8 +816,8 @@ def main():
             pr.click('[data-act="add-transit"]')
             third = item(pr, 2)
             third.locator('[data-f="date"]').select_option(D1)
-            third.locator('[data-f="from_text"]').fill('找不到的地方')
-            third.locator('[data-f="to_text"]').fill('某廠商')
+            place(third, 'from', '找不到的地方')
+            place(third, 'to', '某廠商')
             third.locator('[data-act="geo"]').click()
             third.locator('[data-role="geo-state"]:has-text("地圖找不到")').wait_for(timeout=8000)
             third.locator('[data-f="manual"]').fill('30')
