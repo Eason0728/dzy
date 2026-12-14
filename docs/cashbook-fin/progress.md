@@ -8,5 +8,5 @@
 - Eason 在 mini 完成金鑰與重啟、在權限設定打開財務部門「收支管理」；會計驗收通過（Eason：「ＡＢ都好了」）。外網代轉 ns cashbook 回 401 NO_TOKEN。
 
 ## 待辦
-- [ ] **約 2026-11-09：舊管理通行碼入口退場**（Eason Q2：並行兩週）。先確認會計已改用管理系統，再交辦 mini：現金帳 `server/.env` 加 `ADMIN_LOGIN_OFF=1` → `sudo launchctl kickstart -k system/com.mala.cashbook`；舊設定頁應顯示「會計功能已搬到管理系統 → 財務部門 → 收支管理」；接著換管理通行碼（設定頁已不能用，改由 mini 資料庫層重設，Eason 本人操作）。
+- [x] **舊管理通行碼入口退場：2026-12-15 完成**。Eason 確認會計已改用管理系統，設 `ADMIN_LOGIN_OFF=1` 並重啟；外部打 `adminGet` 回 `MOVED_TO_DZY`、燈號 green、店長端正常。管理通行碼已無處可用，不另外換；日後拿掉開關前要先換碼。
 - 注意：調撥對話（transfer-fin-req）放寬了 cashbook-module 測試的 registry 位置檢查、改了 minikit kit/runner/proxy.js（不允許動作回 403）；之後動同一批檔合併時對一下。
