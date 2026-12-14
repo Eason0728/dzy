@@ -1,6 +1,7 @@
 // node test/apv-adv-monthly-random.mock.test.mjs [組數] [種子] —— 月底彙整清單的隨機時序測試（預設 600 組，結果可重現）
 // 每組：12 月中到 2 月底，隨機送出／退回／核准／重送／作廢／撤回／調動／換區負責人／產生／補產／停機／寫入中斷／清單核准、退回、重新送簽。
 // 另檢查每一位讀者實際拿到的明細：只能是該列凍結那一版（外部審查第二輪）。
+// 高層（總經理、執行長、董事長）也會送單，途中會離職、復職、另有一位同職稱的人到任：能看或能簽的人，對清單裡每一筆都要有資格（外部審查第三輪）。
 // 判斷對錯的資料（每一版是誰在哪個單位送的、誰有權看）由本檔自己記，不拿被測程式的結果當答案。
 // 對改版前的程式跑：APV_GS_DIR=<舊的 apps-script/platform> node test/apv-adv-monthly-random.mock.test.mjs 60
 // ⚠ 姓名、編號全是假資料；dzy 是 public repo。
@@ -13,15 +14,27 @@ const COUNTED = ['signing', 'handling', 'done', 'exception'];
 const showErr = console.error; console.error = () => {};                                  // 故障注入會讓 doPost 印出錯誤堆疊，這裡不看
 const rng = (a) => () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
-const TEAM = PEOPLE.concat([['DZY928', '測試尾', 'staff', 'mala-hq', '', 'osv'], ['DZY929', '測試箕', 'staff', 'mzt-hq', '', 'osv']]);
-const SENDERS = ['DZY902', 'DZY901', 'DZY907', 'DZY914', 'DZY917', 'DZY916', 'DZY919'];
+const TEAM = PEOPLE.concat([['DZY928', '測試尾', 'staff', 'mala-hq', '', 'osv'], ['DZY929', '測試箕', 'staff', 'mzt-hq', '', 'osv'],
+  ['DZY931', '測試備一', 'staff', 'dzy-hq', 'mgmt', 'gm', { status: 'left' }], ['DZY932', '測試備二', 'staff', 'dzy-hq', 'mgmt', 'ceo', { status: 'left' }], ['DZY933', '測試備三', 'staff', 'dzy-hq', 'mgmt', 'chair', { status: 'left' }]]);
+const TOP = ['DZY904', 'DZY905', 'DZY906', 'DZY931', 'DZY932', 'DZY933'];
+const SENDERS = ['DZY902', 'DZY901', 'DZY907', 'DZY914', 'DZY917', 'DZY916', 'DZY919', 'DZY904', 'DZY905', 'DZY906'];
 const PLACES = [['mala-gf', '', 'sm'], ['mzt-gf', '', 'sm'], ['yiwu-js', '', 'sm'], ['mala-gf', '', 'ft'], ['mzt-gf', '', 'ft'], ['mala-hq', '', 'osv'], ['mzt-hq', '', 'osv'], ['mala-hq', '', 'odir'],
   ['dzy-hq', 'training', 'hs'], ['dzy-hq', 'eng', 'hs'], ['dzy-hq', 'purchase', 'hs'], ['ck', '', 'ft']];
 const AMOUNTS = [1, 500, 1500, 2000, 2001, 3000, 3001, 5000, 5001, 8000, 8001, 9001, 10001, 40000];
 const BRAND = { 'mala-gf': 'mala', 'mala-hq': 'mala', 'mzt-gf': 'mzt', 'mzt-hq': 'mzt', 'yiwu-js': 'yiwu' };
+/** 本檔自己的核決規則（不用被測程式的）：職稱的層級；一次送出所需的最高層級，eyes＝在本人權限內、改由任一位非本人高層看 */
+const LV = { sm: 10, fm: 10, hm: 20, osv: 20, am: 20, odir: 30, rdd: 30, ceo: 40, gm: 50, chair: 60 };
+const ROLE_LV = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, adv_ops: 30, brand_dir: 30, ceo: 40, gm: 50, chair: 60 };
+const TBL = { sm: [[2000, 20], [5000, 30], [10000, 40], [Infinity, 50]], osv: [[3000, 30], [8000, 40], [Infinity, 50]], hs: [[3000, 20], [8000, 40], [Infinity, 50]], odir: [[9000, 40], [Infinity, 50]] };
+const needOf = (t) => {
+  const tb = t.unit === 'ck' ? null : TBL[t.title];
+  if (tb) return { lv: tb.find((x) => t.amount <= x[0])[1] };
+  const lv = t.amount <= 5000 ? 10 : t.amount <= 10000 ? (t.unit === 'dzy-hq' ? 10 : 30) : t.amount <= 30000 ? 50 : 60;
+  return (LV[t.title] || 0) >= lv ? { lv: 40, eyes: true } : { lv };
+};
 const month = (ms) => new Date(ms + 8 * HOUR).toISOString().slice(0, 7);
 
-const stat = { hidden: 0, rows: 0, lists: 0, split: 0, moved: 0, voided: 0, crash: 0, resend: 0, transfer: 0, forms: 0, seen: 0, sign: 0 };
+const stat = { unfit: 0, peer: 0, stuck: 0, hidden: 0, rows: 0, lists: 0, split: 0, moved: 0, voided: 0, crash: 0, resend: 0, transfer: 0, forms: 0, seen: 0, sign: 0 };
 const bad = {};
 let mark = 0;                                              // 每一次送出的事由都不同（‹1›、‹2›…），用來抓「回應裡出現別的版次的內容」
 const ITEM_KEYS = ['form_id', 'form_rev', 'submitted_at', 'date', 'desc', 'category', 'amount', 'status', 'need', 'carry', 'prev_list', 'now', 'valid', 'superseded', 'moved_to'].sort().join();
@@ -29,18 +42,19 @@ const fail = (kind, extra) => { (bad[kind] = bad[kind] || []).push(extra); };
 
 function oneRun(seed) {
   const r = rng(seed), pick = (a) => a[Math.floor(r() * a.length)], chance = (p) => r() < p;
-  const app = freshApp({ on: chance(0.85) ? '1' : '0', monthly: '1', people: TEAM, heads: chance(0.3) ? 'fin:DZY904' : undefined, now: tp('2026-12-12 09:00'), dir: process.env.APV_GS_DIR });
+  const on = chance(0.85) ? '1' : '0', finHead = chance(0.3) ? 'DZY904' : '';
+  const app = freshApp({ on, monthly: '1', people: TEAM, heads: finHead ? 'fin:' + finHead : undefined, now: tp('2026-12-12 09:00'), dir: process.env.APV_GS_DIR });
   const sb = app.sb, C = sb.STF_COL, sheet = app.sheets.staff._data;
   const staff = (e) => sheet.find((x) => x[C.emp_no] === e);
   const at = (s) => { app.now = Math.max(app.now, tp(s)); };
   const regions = app.sheets.regions._data;
   regions.push(['r-mzt-a', '墨竹亭一區', 'mzt', 'mzt-gf', 'DZY925', 'TRUE', '', '']);
-  const senders = [0, 1, 2].map(() => pick(SENDERS)).filter((x, i, a) => a.indexOf(x) === i);
+  const senders = (chance(0.3) ? TOP.slice(0, 3) : [0, 1, 2].map(() => pick(SENDERS))).filter((x, i, a) => a.indexOf(x) === i);
   const truth = {};                                        // '單號#版次' → {emp, unit, dept, at, amount}
   const transferred = {};
   const acted = {};                                        // 清單 id → 簽過或退回過的人
   const forms = () => rowsOf(app, 'apv_forms');
-  const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', at: app.now, amount: Number(f.amount), desc: JSON.parse(f.body_json).desc }; };
+  const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', title: s[C.title], at: app.now, amount: Number(f.amount), desc: JSON.parse(f.body_json).desc }; };
 
   /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運主管、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
   const entitled = (who, t) => {
@@ -57,6 +71,31 @@ function oneRun(seed) {
   const lists = () => rowsOf(app, 'apv_adv_monthly');
   const view = (id) => post(app, 'admin', 'apvAdvMonthlyGet', { id }).data.list;
   const log = [];
+  const matrix = on === '1', active = (e) => staff(e)[C.status] === 'active';
+  const signed = {};                                       // '清單#版次' → [[簽的人, 簽當時的層級]]
+  const lvOf = (e) => LV[staff(e)[C.title]] || 0;
+  const tOf = (i) => truth[i.form_id + '#' + i.form_rev];
+  /** 這個人（層級 lv）對這一筆夠不夠格。指定的財務主管（APV_ADV_HEADS）不看他現在的職稱，但只限專案經理表 3,000 以內 */
+  const able = (e, t, lv) => needOf(t).lv <= lv || (e === finHead && t.title === 'hs' && t.unit === 'dzy-hq' && !['training', 'eng'].includes(t.dept) && needOf(t).lv <= 20);
+  /** 能看能簽的人：是某一關的候選人，而且每一筆他都夠格；不夠格的那幾筆，清單上要另有一關（沒被略過的）是給夠格的人 */
+  const fit = (l) => {
+    if (!matrix || l.status === 'done' || l.status === 'voided' || l.status === 'rejected') return;
+    if (l.status === 'exception') stat.stuck++;
+    const open = l.steps.map((s, n) => ({ s, n })).filter((x) => x.s.status !== 'skipped');
+    const seers = {};
+    open.forEach(({ s, n }) => (s.status === 'pending' ? s.candidates || [] : []).forEach(({ emp }) => {
+      seers[emp] = true;
+      if (['DZY931', 'DZY932', 'DZY933'].includes(emp)) stat.peer++;
+      l.items.filter((i) => i.valid && !able(emp, tOf(i), lvOf(emp))).forEach((i) => {
+        stat.unfit++;
+        if (!open.some((x) => x.n !== n && ROLE_LV[x.s.role] >= needOf(tOf(i)).lv)) fail('能看能簽的人對某一筆沒資格', [seed, emp, l.id, l.steps.map((y) => [y.role, y.status]), tOf(i)]);
+      });
+    }));
+    TEAM.forEach(([e]) => {                                 // 看得到的人（送件人、財務部主管、簽過的人除外）一定是上面的候選人
+      if (seers[e] || e === l.sender.emp || e === 'DZY904' || e === 'DZY912' || !active(e) || (acted[l.id] || []).includes(e)) return;
+      if (post(app, e, 'apvAdvMonthlyGet', { id: l.id }).ok) fail('看得到但不是任何一關的簽核人', [seed, e, l.id]);
+    });
+  };
 
   const crashable = (fn) => {                              // 有時在隨機一次寫入時中斷，接著重做一次
     if (!chance(0.25)) return fn();
@@ -97,6 +136,7 @@ function oneRun(seed) {
         if (live && month(truth[key].at) > l.month) fail('收進比送出還早的月份', [seed, l.id, key]);
       });
       if (sum !== l.total_valid) fail('total_valid 不等於有效單總和', [seed, l.id, sum, l.total_valid]);
+      fit(l);
       if (l.status === 'signing' && !l.items.length) fail('空清單還要人簽', [seed, l.id]);
     });
     TEAM.forEach(([who]) => {
@@ -112,17 +152,23 @@ function oneRun(seed) {
     return seen;
   };
   const signList = (l, decision) => {
-    const v = view(l.id); if (v.status !== 'signing') return;
+    const v = view(l.id); fit(v); if (v.status !== 'signing') return;
     const who = pick(v.steps[v.step].candidates).emp;
     if (who === l.emp) fail('送件人是自己清單的簽核人', [seed, l.id]);
     v.items.filter((i) => i.valid).forEach((i) => { if (!entitled(who, truth[i.form_id + '#' + i.form_rev])) fail('由無權的人簽', [seed, who, l.id, i.form_id]); });
     if (post(app, l.emp, 'apvAdvMonthlyDecide', { id: l.id, rev: v.rev, step: v.step, decision: 'approve' }).ok) fail('送件人自己核准', [seed, l.id]);
     const x = post(app, who, 'apvAdvMonthlyDecide', { id: l.id, rev: v.rev, step: v.step, decision, note: '看過' });
     if (!x.ok) fail('候選人簽不了', [seed, who, l.id, x]); else { (acted[l.id] = acted[l.id] || []).push(who); stat.sign++; }
+    const k = l.id + '#' + v.rev;
+    if (x.ok && decision === 'approve') (signed[k] = signed[k] || []).push([who, lvOf(who)]);
+    if (x.ok && x.data.status === 'done' && matrix) v.items.filter((i) => i.valid).forEach((i) => {
+      if (!signed[k].some(([e, lv]) => able(e, tOf(i), Math.max(lv, lvOf(e))))) fail('簽完的清單有一筆沒有夠格的人簽過', [seed, l.id, signed[k], tOf(i)]);
+    });
   };
   function step(canCrash) {
+    if (chance(0.12)) { const e = pick(TOP), s = staff(e); s[C.status] = active(e) ? 'left' : 'active'; log.push(s[C.status] + ' ' + e); if (chance(0.5)) sb.apvReconcile_(); lists().forEach((l) => fit(view(l.id))); }
     const x = r(), fs2 = forms();
-    if (x < 0.24) { const e = pick(senders), s = send(app, e, pick(AMOUNTS), { b: { desc: '測試‹' + (++mark) + '›' } }); if (!s.ok) return fail('送不出去', [seed, s]); note(e, s.data.id); stat.forms++; log.push('send ' + s.data.id); }
+    if (x < 0.24) { const e = pick(senders); if (!active(e)) return; const s = send(app, e, pick(AMOUNTS), { b: { desc: '測試‹' + (++mark) + '›' } }); if (!s.ok) return fail('送不出去', [seed, s]); note(e, s.data.id); stat.forms++; log.push('send ' + s.data.id); }
     else if (x < 0.42) {                                   // 原單：退回／核准
       const f = pick(fs2.filter((y) => y.status === 'signing').concat([null])); if (!f) return;
       const g = post(app, 'admin', 'apvGet', { id: f.id }).data.form, cs = g.status === 'signing' ? (g.route.steps[g.step].candidates || []) : [];
@@ -135,7 +181,7 @@ function oneRun(seed) {
     else {
       const l = pick(lists().filter((y) => y.status === 'signing' || y.status === 'rejected').concat([null])); if (!l) return;
       if (l.status === 'signing') { signList(l, chance(0.6) ? 'reject' : 'approve'); log.push('list ' + l.id); }
-      else { const go = () => post(app, l.emp, 'apvAdvMonthlyResend', { id: l.id, rev: Number(l.rev), note: '已處理' }); const y = canCrash === false ? go() : crashable(go); if (y.ok) stat.resend++; log.push('resend ' + l.id + ' ' + J(y.data || y.error)); }
+      else if (active(l.emp)) { const go = () => post(app, l.emp, 'apvAdvMonthlyResend', { id: l.id, rev: Number(l.rev), note: '已處理' }); const y = canCrash === false ? go() : crashable(go); if (y.ok) stat.resend++; log.push('resend ' + l.id + ' ' + J(y.data || y.error)); }
     }
   }
   const some = (n, hours) => { const k = Math.floor(r() * n); for (let i = 0; i < k; i++) { app.now += Math.floor(r() * hours * HOUR); sb.regionCtxReset_(); step(); } };
@@ -148,6 +194,7 @@ function oneRun(seed) {
   if (chance(0.8)) gen();
   check(); some(6, 0.06); at('2027-02-01 00:20'); if (chance(0.8)) gen('2027-01-31'); some(16, 40);
   // 收尾：2 月底產生後，被退回的清單全部重送、沒進清單的都帶入（3 月底再跑一次，收 2 月底最後一刻的）
+  ['DZY904', 'DZY905', 'DZY906'].forEach((e) => { staff(e)[C.status] = 'active'; });
   at('2027-02-28 23:30'); gen(); at('2027-03-31 23:30'); gen();
   for (let guard = 0; guard < 4; guard++) lists().filter((l) => l.status === 'rejected').forEach((l) => { const y = post(app, l.emp, 'apvAdvMonthlyResend', { id: l.id, rev: Number(l.rev), note: '已處理' }); if (!y.ok || lists().find((z) => z.id === l.id).status === 'rejected') fail('被退回的清單卡住', [seed, l.id, y]); });
   at('2027-04-30 23:30'); gen();
@@ -166,8 +213,8 @@ function oneRun(seed) {
 for (let i = 0; i < RUNS; i++) { try { oneRun(SEED + i * 7919); } catch (e) { fail('測試本身出錯', [SEED + i * 7919, String(e.stack).slice(0, 400)]); } }
 console.error = showErr;
 console.log('組數', RUNS, '種子', SEED, J(stat));
-const KINDS = ['有效的單沒進任何清單', '同一次送出進兩列', 'total_valid 不等於有效單總和', '各清單 total_valid 總和不等於有效單金額', '看到原本無權看的單', '由無權的人簽', '送件人自己核准', '送件人是自己清單的簽核人',
+const KINDS = ['能看能簽的人對某一筆沒資格', '看得到但不是任何一關的簽核人', '簽完的清單有一筆沒有夠格的人簽過', '有效的單沒進任何清單', '同一次送出進兩列', 'total_valid 不等於有效單總和', '各清單 total_valid 總和不等於有效單金額', '看到原本無權看的單', '由無權的人簽', '送件人自己核准', '送件人是自己清單的簽核人',
   '收進比送出還早的月份', '同人同月同單位兩張', '沒調動過卻分成兩張', '明細表有重複列', '被退回的清單卡住', '空清單還要人簽', 'valid 標錯', '拿到凍結版以外的內容', 'superseded 標錯', '給了看不到的清單編號', '列表看得到卻打不開', '產生失敗', '候選人簽不了', '送不出去', '測試本身出錯'];
 KINDS.forEach((k) => { if (bad[k]) console.log('  例：' + J(bad[k][0]).slice(0, 700)); ok(!bad[k], `${RUNS} 組隨機時序：沒有「${k}」` + (bad[k] ? `（${bad[k].length} 次）` : '')); });
-ok(RUNS < 300 || ['split', 'moved', 'voided', 'crash', 'resend', 'transfer', 'sign', 'hidden'].every((k) => stat[k] >= 50), '各種情況都真的有發生（不是空跑）', stat);
+ok(RUNS < 300 || ['split', 'moved', 'voided', 'crash', 'resend', 'transfer', 'sign', 'hidden', 'unfit', 'peer', 'stuck'].every((k) => stat[k] >= 50), '各種情況都真的有發生（不是空跑）', stat);
 done();

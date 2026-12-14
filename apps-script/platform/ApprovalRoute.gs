@@ -496,6 +496,16 @@ function apvAdvEyes_(sender, ctx) {
   var peer = ctx.people.some(function (p) { return p.opened && p.emp !== sender.emp && p.title === APV_ADV_EYES[i]; });
   return APV_ADV_EYES.slice(i + 1).concat(peer ? [APV_ADV_EYES[i]] : [], APV_ADV_EYES.slice(0, i).reverse());
 }
+/**
+ * apvAdvEyes_ 的順序是送出時凍結的，那時沒有同職稱的另一位就不含「送件人自己的職稱」。這裡補回來：{own, chain}。
+ * own＝缺的那個職稱（送件人送出當時的職稱；三個都在＝''），放在比它高的之後、比它低的之前。之後才到任的同職稱高層靠這個接手，已送出的舊單也適用。
+ */
+function apvAdvEyesFull_(chain) {
+  var own = APV_ADV_EYES.filter(function (r) { return chain.indexOf(r) === -1; })[0] || '';
+  if (!own) return { own: '', chain: chain.slice() };
+  var up = function (r) { return APV_ADV_LEVEL[r] > APV_ADV_LEVEL[own]; };
+  return { own: own, chain: chain.filter(up).concat([own], chain.filter(function (r) { return !up(r); })) };
+}
 /** 這條路線是不是「只剩本人核准、多留一位非本人」（matrix.chain 這時是 apvAdvEyes_ 的順序，不是由低到高） */
 function apvAdvIsEyes_(route) { return !!(route && route.matrix) && (route.steps || []).some(function (s) { return !!s.self; }); }
 
@@ -629,6 +639,25 @@ function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_fo
 }
 
 /**
+ * 最後一關也沒人時，下一個找誰（沒有＝null）。一般路線與月底清單：chain 裡排在這一關後面的。
+ * 只剩本人核准的單：整串高層裡還沒排過的第一位。own（送件人自己的職稱）只有現在真的另有一位時才排進來，不會多出一關空的。
+ */
+function apvAdvNext_(route, step, ctx) {
+  var m = route.matrix || {}, chain = m.chain || [], own = m.own || '', rest;
+  if (apvAdvIsEyes_(route)) {
+    var full = apvAdvEyesFull_(chain);
+    own = full.own;
+    rest = full.chain.filter(function (r) { return !route.steps.some(function (s) { return !s.self && s.role === r; }); });
+  } else {
+    var i = chain.indexOf(step.role);
+    rest = i === -1 ? [] : chain.slice(i + 1);
+  }
+  return rest.filter(function (r) {
+    return r !== own || ctx.people.some(function (p) { return p.opened && p.title === own && !apvExcluded_(ctx, p.emp); });
+  })[0] || null;
+}
+
+/**
  * 往前走（matrix 路線）。與 apvAdvance_ 回同樣形狀，另可能有 dups:[{index, role, by}]。
  * 1. 輪到的關，候選人裡有「這張單前面已經簽過的人」→ 自動完成（dup）；被改派的關不自動，要本人再按。
  * 2. 沒人（含只有送件人本人、指定人失效）→ skipped；後面還有關就往後走。
@@ -674,9 +703,8 @@ function apvAdvAdvance_(route0, ctx) {
     skips.push(sk);
     if (i + 1 < steps.length) { sk.next = steps[i + 1].role; continue; }
     if (others && !APV_ADV_MATRIX.topVacantUp) continue;
-    var chain = (route.matrix && route.matrix.chain) || [];
-    sk.next = chain[chain.indexOf(step.role) + 1] || null;
-    if (chain.indexOf(step.role) === -1 || !sk.next) { sk.next = null; return out('exception', i, []); }
+    sk.next = apvAdvNext_(route, step, ctx);
+    if (!sk.next) return out('exception', i, []);
     steps.push(apvAdvNewStep_(sk.next, apvFindPerson_(ctx, step.of), ctx));
   }
   return out('exception', Math.max(0, steps.length - 1), []);
@@ -685,13 +713,13 @@ function apvAdvAdvance_(route0, ctx) {
 /**
  * 改派的合格人選：這一關、或表上更高一級的人（同樣只看主要；送件人除外）。
  * exception（往上補到底都沒人，停在最高那一關）→ 從「這張單金額所需的最高一級」起算，補到人就能接，不能降級。
- * 只剩本人核准的單：chain 不是由低到高，所以比層級；exception 時整串（都是非本人的高層）都可以。
+ * 只剩本人核准的單：chain 不是由低到高，所以比層級；exception 時整串（都是非本人的高層，含後來才到任的同職稱那位）都可以。
  */
 function apvAdvReassign_(route, step, status, ctx) {
   var chain = (route.matrix && route.matrix.chain) || [];
   var i = chain.indexOf(status === 'exception' ? route.row.role : step.role);
   var roles = i === -1 ? [step.role] : chain.slice(i);
-  if (apvAdvIsEyes_(route)) roles = status === 'exception' ? chain : chain.filter(function (r) { return APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[step.role]; });
+  if (apvAdvIsEyes_(route)) roles = apvAdvEyesFull_(chain).chain.filter(function (r) { return status === 'exception' || APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[step.role]; });
   var of = apvFindPerson_(ctx, step.of);
   var seen = {}, out = [];
   roles.forEach(function (r) {

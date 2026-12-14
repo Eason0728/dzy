@@ -63,27 +63,37 @@ function apvAdvmNeed_(route) {
   return { roles: roles, chain: roles.length ? chain : [], eyes: eyes };
 }
 
+/** 清單的候補 r 對這一筆有沒有資格：只剩本人核准的＝任何一位非本人高層；其他＝不低於這筆金額所需的最高一級 */
+function apvAdvmFits_(r, n) {
+  if (n.eyes) return APV_ADV_EYES.indexOf(r) !== -1;
+  return n.roles.every(function (x) { return APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[x]; });
+}
+
 /**
  * 多張單的需要 → 清單路線：角色聯集、依層級由低到高。
  * 只剩本人核准的單，跟原單同一套：從 apvAdvEyes_ 的第一位重新找起（原單那時往後找到的人，不寫死在清單上）。整張清單都是本人核准（舊規則的單）→ 用 dfltEyes。
+ * 最後一關沒人時的候補（chain 裡排在最後一關後面的）：只留對「每一筆」都有資格的；小額那筆可以往下找，不代表同一張的大額也可以。一個都沒有 → exception。
  */
 function apvAdvmRoute_(needs, sender, ctx, dfltEyes) {
-  var roles = [], chain = [], eyes = null;
+  var roles = [], more = [], eyes = null;
   var add = function (arr, r) { if (arr.indexOf(r) === -1) arr.push(r); };
   needs.forEach(function (n) {
     if (n.eyes) eyes = n.chain;
     (n.eyes ? [n.chain[0]] : n.roles).forEach(function (r) { add(roles, r); });
-    n.chain.forEach(function (r) { add(chain, r); });
+    n.chain.forEach(function (r) { add(more, r); });
   });
   if (!roles.length) { eyes = dfltEyes; roles = [eyes[0]]; }
-  APV_ADV_EYES.forEach(function (r) { add(chain, r); });
-  roles.forEach(function (r) { add(chain, r); });
+  APV_ADV_EYES.concat(roles).forEach(function (r) { add(more, r); });
   var order = Object.keys(APV_ADV_LEVEL);
   var by = function (a, b) { return (APV_ADV_LEVEL[a] - APV_ADV_LEVEL[b]) || (order.indexOf(a) - order.indexOf(b)); };
-  chain.sort(by);
-  if (eyes) chain = chain.filter(function (r) { return eyes.indexOf(r) === -1; }).concat(eyes);      // 高層的順序照 eyes：往上沒人還能往下找非本人的最高一位
-  return { v: 1, matrix: { v: APV_ADV_MATRIX.ver, table: 'monthly', name: '月底彙整', chain: chain }, handler: '',
-    steps: roles.sort(by).map(function (r) { return apvAdvNewStep_(r, sender, ctx); }) };
+  roles.sort(by);
+  more.sort(by);
+  var last = roles[roles.length - 1], full = eyes ? apvAdvEyesFull_(eyes) : null;      // 有只剩本人核准的單：候補照高層的順序，往上沒人還能往下找
+  var tail = (full ? full.chain.filter(function (r) { return r !== last; }) : more.slice(more.indexOf(last) + 1))
+    .filter(function (r) { return needs.every(function (n) { return apvAdvmFits_(r, n); }); });
+  var m = { v: APV_ADV_MATRIX.ver, table: 'monthly', name: '月底彙整', chain: roles.filter(function (r) { return tail.indexOf(r) === -1; }).concat(tail) };
+  if (full && full.own) m.own = full.own;      // 送件人自己的職稱：另有一位同職稱的人時才輪到（apvAdvNext_）
+  return { v: 1, matrix: m, handler: '', steps: roles.map(function (r) { return apvAdvNewStep_(r, sender, ctx); }) };
 }
 
 // ============================================================

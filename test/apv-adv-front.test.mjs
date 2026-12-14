@@ -1,5 +1,5 @@
 // node test/apv-adv-front.test.mjs —— 個人代墊核決表＋月底彙整清單的前端單元檢查（docs/approvals/adv-matrix.md 第 7 節）
-// 畫面文字不含 adv_ 代碼、舊單／其他單種／開關關著時與 origin/main 逐字相同、月底清單的核准／退回／再送、首頁提醒與側邊欄數字、核決權限頁唯讀區。全部假資料。
+// 畫面文字不含 adv_ 代碼、舊單／其他單種／開關關著時與改版前逐字相同、月底清單的核准／退回／再送、首頁提醒與側邊欄數字、核決權限頁唯讀區。全部假資料。
 'use strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -83,8 +83,8 @@ eq(manifest.views.map((v) => v.id), ['submit', 'mine', 'sign', 'handle', 'all', 
   ok(cards.detailHtml({ form: nol, events: [] }, esc, fmt).includes('訓練總監'), '沒帶 label 用 ROLE_LABEL');
 }
 
-// ── 5. 送單確認框的路線：新規則多關＋略過；舊路線與 origin/main 逐字相同 ──────
-const prevRef = (() => { try { execFileSync('git', ['rev-parse', '--verify', 'origin/main'], { cwd: ROOT, stdio: 'pipe' }); return 'origin/main'; } catch (e) { return 'main'; } })();
+// ── 5. 送單確認框的路線：新規則多關＋略過；舊路線與改版前逐字相同 ──────
+const prevRef = '15aab1155ebe80014844e9ac8d4c9772cb9957c2';   // 個人代墊新簽核併入前的 main（固定不動；併入後 origin/main 已是新程式，不能再當對照）
 function archiveMain() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apv-main-'));
   const tar = execFileSync('git', ['archive', prevRef, 'modules', 'platform'], { cwd: ROOT, maxBuffer: 1 << 28 });
@@ -121,7 +121,7 @@ function archiveMain() {
     for (const type of ['advance', 'unitpay', 'expense', 'purchase', 'personnel', 'travel']) for (const r of routes) { total++; if (mkOld(type)(r) === routeHtml(r, type, esc)) same++; }
     ok(same === total, `舊路線（沒有 matrix：開關關著、舊單、其他單種）確認框與 ${prevRef} 逐字相同（${same}／${total}）`);
 
-    // ── 舊單的卡片、明細、卡在誰、提醒、我的單列：與 origin/main 逐字相同 ──
+    // ── 舊單的卡片、明細、卡在誰、提醒、我的單列：與改版前逐字相同 ──
     const oc = await import(pathToFileURL(path.join(old, 'modules/approvals/cards.js')).href);
     const ol = oldLib;
     const oi = (await import(pathToFileURL(path.join(old, 'modules/approvals/index.js')).href)).default;
@@ -140,9 +140,9 @@ function archiveMain() {
     }
     ok(n === m, `舊單（advance／unitpay／expense／purchase／personnel 各狀態）卡片、明細、卡在誰與 ${prevRef} 逐字相同（${n}／${m}）`);
     const todos = [{ sign: [{ stuck: false }, {}], handle: [{ stuck: true }], exception: [{}] }, { sign: [], handle: [] }, {}];
-    ok(todos.every((d) => JSON.stringify(ol.buildAlerts(d)) === JSON.stringify(lib.buildAlerts(d))), '沒有 monthly 欄時首頁提醒與 origin/main 相同');
+    ok(todos.every((d) => JSON.stringify(ol.buildAlerts(d)) === JSON.stringify(lib.buildAlerts(d))), '沒有 monthly 欄時首頁提醒與改版前相同');
     const mk = (d) => ({ api: { call: async () => ({ ok: true, data: d }) } });
-    ok((await Promise.all(todos.map(async (d) => (await oi.badge(mk(d))) === (await approvalsIndex.badge(mk(d)))))).every(Boolean), '沒有 monthly 欄時側邊欄數字與 origin/main 相同');
+    ok((await Promise.all(todos.map(async (d) => (await oi.badge(mk(d))) === (await approvalsIndex.badge(mk(d)))))).every(Boolean), '沒有 monthly 欄時側邊欄數字與改版前相同');
     ok(['signing', 'handling', 'rejected', 'done'].every((s) => JSON.stringify(Object.keys(ol.STATUS)) === JSON.stringify(Object.keys(lib.STATUS)) && JSON.stringify(ol.STATUS[s]) === JSON.stringify(lib.STATUS[s])), '狀態對照不變');
     ok(['purchase', 'expense', 'advance'].every((t) => lib.errText({ error: 'conflict' }) === ol.errText({ error: 'conflict' })), '錯誤文字不變');
   } finally { fs.rmSync(old, { recursive: true, force: true }); }
