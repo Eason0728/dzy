@@ -85,8 +85,9 @@ export function safeReturnUrl(raw) {
 }
 
 /**
- * @param {{title:string, query:string, allowReturn:boolean, tabs?:boolean, forceGo?:string[]}} cfg
+ * @param {{title:string, query:string, allowReturn:boolean, tabs?:boolean, forceGo?:string[], slim?:boolean}} cfg
  *   tabs：營運系統的選單畫在管理系統頁頂（manifest 要有 dynamicTabs: true）
+ *   slim：不畫上方「說明＋在新分頁開啟」一列（2026-12-15 考勤管理）；「在新分頁開啟」只在連不上或取不到入場券的提示卡裡出現
  *   query：接在 ?embed=dzy 後面的字串（例 '&only=duty'）
  */
 export function createEmbed(cfg) {
@@ -105,8 +106,20 @@ export function createEmbed(cfg) {
     n.className = 'card';
     n.setAttribute('data-role', role);
     n.textContent = text;
+    if (cfg.slim && role !== 'store-returning') { const l = openLink(); l.setAttribute('style', 'margin-left:10px'); n.appendChild(l); } // slim：平常不顯示，連不上／取不到入場券時才出現
     state.el.insertBefore(n, state.frame && state.frame.parentNode === state.el ? state.frame : null);
     return n;
+  }
+
+  /** 「在新分頁開啟」連結：與 iframe 同一組查詢參數，但不帶 embed=dzy（獨立分頁要自己登入）：例如考勤管理開 ?only=duty 版本 */
+  function openLink() {
+    const open = document.createElement('a');
+    open.href = STORE_BASE + (cfg.query ? '?' + cfg.query.replace(/^&/, '') : '');
+    open.target = '_blank';
+    open.rel = 'noopener';
+    open.className = 'btn';
+    open.textContent = '在新分頁開啟';
+    return open;
   }
 
   function showDown() {
@@ -209,24 +222,20 @@ export function createEmbed(cfg) {
 
   return {
     mount(el, ctx) {
-      const bar = document.createElement('div');
-      bar.className = 'bulletin-bar';
-      const tip = document.createElement('span');
-      tip.textContent = cfg.tip || '';
-      const open = document.createElement('a');
-      // 與 iframe 同一組查詢參數，但不帶 embed=dzy（獨立分頁要自己登入）：考勤管理開 ?only=duty 版本
-      open.href = STORE_BASE + (cfg.query ? '?' + cfg.query.replace(/^&/, '') : '');
-      open.target = '_blank';
-      open.rel = 'noopener';
-      open.className = 'btn';
-      open.textContent = '在新分頁開啟';
-      bar.appendChild(tip);
-      bar.appendChild(open);
+      let bar = null;
+      if (!cfg.slim) { // slim（考勤管理）：不畫提示列，「在新分頁開啟」只在 note() 的提示卡裡出現
+        bar = document.createElement('div');
+        bar.className = 'bulletin-bar';
+        const tip = document.createElement('span');
+        tip.textContent = cfg.tip || '';
+        bar.appendChild(tip);
+        bar.appendChild(openLink());
+      }
 
       state = { el, ctx, frame: null, down: null, timer: null, returning: false, noTicket: null, cur: '', synced: false, forced: '' };
       window.addEventListener('message', onMessage);
       if (isDryRunPage()) el.appendChild(dryRunWarn());
-      el.appendChild(bar);
+      if (bar) el.appendChild(bar);
       enter(ctx);
       return async function unmount() {
         window.removeEventListener('message', onMessage);

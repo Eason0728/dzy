@@ -57,6 +57,18 @@ for (const [label, mod, query] of [['門市營運', storeops, ''], ['考勤管�
   const ready = { type: 'dzy-store-ready', v: 1 };
 
   await t(label + '：iframe 網址寫死營運系統＋?embed=dzy' + query, () => assert.equal(frame.src, ORIGIN + '/dzy-store/?embed=dzy' + query + '&fz=1'));
+  // 考勤管理（slim，2026-12-15）：平常沒有說明列也沒有「在新分頁開啟」，連不上（逾時）時才出現在提示卡裡；其他兩個照舊一直有
+  const slimMod = mod === attendance;
+  if (slimMod) await t(label + '：平常不顯示說明列與「在新分頁開啟」', () => {
+    assert.equal(root.all((n) => n.tagName === 'a').length, 0);
+    assert.equal(root.all((n) => n.className === 'bulletin-bar').length, 0);
+    assert.equal(root.all((n) => /只顯示出勤核定/.test(n.textContent || '')).length, 0);
+  });
+  else await t(label + '：說明列照舊一直顯示', () => assert.equal(root.all((n) => n.className === 'bulletin-bar').length, 1));
+  if (slimMod) await t(label + '：連不上（逾時沒收到 ready）才出現「在新分頁開啟」', () => {
+    timers.filter((x) => x.live && x.ms === 15000).forEach((x) => x.fn());
+    assert.equal(root.all((n) => n.attrs && n.attrs['data-role'] === 'store-down').length, 1);
+  });
   await t(label + '：「在新分頁開啟」帶與 iframe 相同的查詢參數', () => {
     const a = root.all((n) => n.tagName === 'a')[0];
     assert.equal(a.href, ORIGIN + '/dzy-store/' + (query ? '?' + query.slice(1) : ''));

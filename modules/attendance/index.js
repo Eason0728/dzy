@@ -13,7 +13,7 @@ const embed = createEmbed({
   query: '&only=duty',
   allowReturn: false,
   tabs: true,   // 出勤核定的子分頁畫在管理系統頁頂、跟「考勤管理」同一列，2026-10-20
-  tip: '只顯示出勤核定；可核定的人與考勤店由系統依組織決定'
+  slim: true    // 不畫「只顯示出勤核定…」說明列；「在新分頁開啟」只在連不上或取不到入場券時才出現（2026-12-15）
 });
 
 // 首頁待辦與側邊欄數字（2026-10-24，營運系統 spec §17.5）：走代轉 ns attendance／action attAlerts，只有件數
