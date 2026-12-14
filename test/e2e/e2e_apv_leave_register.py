@@ -109,7 +109,7 @@ def dlg(page, label):
 
 def goto_tab(page, tab):
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
-    page.wait_for_function("(t) => { const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
+    page.wait_for_function("(t) => { if (t === '送單') return !!document.querySelector('[data-role=\"view-content\"] [data-role=\"apv-submit\"]'); const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
     page.wait_for_function("() => !document.querySelector('[data-role=\"view-content\"]').innerText.includes('讀取中')", timeout=8000)
 
 
@@ -234,7 +234,7 @@ def main():
             ad.click('[data-type="personnel"]')
             ad.wait_for_selector('#f-eff')
             lab = ad.inner_text('[data-role="view-content"]')
-            check('最後上班日（必填）' in lab and '填最後一天上班的日期' in lab and '生效日' not in lab, '★離職單送單：「最後上班日」＋小字：%s' % ad.locator('label[for="f-eff"]').inner_text())
+            check('最後上班日' in lab and '最後上班日（必填）' not in lab and ad.get_attribute('#f-eff', 'aria-required') == 'true' and '填最後一天上班的日期' in lab and '生效日' not in lab, '★離職單送單：「最後上班日」＋小字：%s' % ad.locator('label[for="f-eff"]').inner_text())
             shot(ad, 'submit-leave-1280')
             ad.select_option('#f-kind', 'transfer')
             ad.wait_for_function("() => document.querySelector('label[for=\"f-eff\"]').innerText.indexOf('生效日') !== -1", timeout=5000)

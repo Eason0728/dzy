@@ -303,7 +303,7 @@ def dlg(page, label):
 
 def goto_tab(page, tab):
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
-    page.wait_for_function("(t) => { const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
+    page.wait_for_function("(t) => { if (t === '送單') return !!document.querySelector('[data-role=\"view-content\"] [data-role=\"apv-submit\"]'); const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
     page.wait_for_function("() => !document.querySelector('[data-role=\"view-content\"]').innerText.includes('讀取中')", timeout=8000)
 
 

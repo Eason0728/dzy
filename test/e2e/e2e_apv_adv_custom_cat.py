@@ -127,7 +127,7 @@ def main():
             open_module(ld, 'approvals')
             to_submit(ld)
             check(ld.locator('[data-type="advance"][aria-pressed="true"]').count() == 1, '預設個人代墊')
-            hint = ld.locator('[data-role="form"] .field-hint').first.inner_text()
+            hint = ld.locator('[data-role="form"] .apv-intro').first.inner_text()
             check('下個月 10 號會將代墊款項撥款到個人帳戶' in hint and '財務部會匯到你的帳戶' not in ld.inner_text('[data-role="view-content"]'), '★說明文字已改：%s' % hint)
             check(options(ld) == CATS + ['＋ 新增自訂類別'], '★下拉＝既有六項＋「＋ 新增自訂類別」：%s' % options(ld))
             check(ld.locator('[data-role="cat-new"]').is_hidden() and ld.locator('[data-role="cat-rm"]').is_hidden(), '沒選新增：不顯示名稱框、不顯示移除鈕')
