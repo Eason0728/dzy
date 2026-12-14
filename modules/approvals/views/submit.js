@@ -15,9 +15,10 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES
+  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute, advHintText
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
+import { routeHtml } from '../route-text.js';
 import { uploadSignature } from '../photo.js';
 import { mountTravelForm } from './travel-form.js';
 import { stateFromDraft, stateFromBody } from '../travel-state.js';
@@ -246,6 +247,7 @@ export function mountSubmit(el, ctx) {
     const cv = root.querySelector('[data-role="sign-pad"]');
     if (cv) pad = ctx.ui.signaturePad(cv);
     updateTotals();
+    if (type === 'advance') scheduleAdvHint();   // 草稿帶回來的金額也要預告
   }
   /** 送單分頁：差旅餐費只有後端開關開著才列（舊單再送不走這裡） */
   function tabsHtml() {
@@ -368,17 +370,35 @@ export function mountSubmit(el, ctx) {
       previewExtra: { kind, ...(self ? {} : { subject }) } };
   }
 
-  function routeText(data) {
-    const steps = (data && data.steps) || [];
-    const lines = steps.map((s, i) => {
-      const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
-      const label = (s.override && s.override.to) ? `指派 ${s.override.to}` : (ROLE_LABEL[s.role] || s.role);
-      const selfTxt = s.role === 'fin_head' ? '（你本人就是財務部主管，送出即核准）' : '（你本人，在核決權限內，送出即核准）';
-      return `<li>第 ${i + 1} 關：${esc(label)}${s.self ? selfTxt : names ? `（${esc(names)}）` : s.status === 'skipped' ? '（目前沒人可簽，會自動往上）' : ''}</li>`;
-    });
-    const h = DEPT_LABEL[data && data.handler] || (data && data.handler) || '';
-    if (REMIT_TYPES.indexOf(type) !== -1) return `<ol>${lines.join('')}</ol><p>簽完進財務部匯款清單，由單位會計出帳。</p>`;
-    return `<ol>${lines.join('')}</ol>${h ? `<p>簽完交 ${esc(h)} 承辦。</p>` : ''}`;
+  function routeText(data) { return routeHtml(data, type, esc); }
+
+  // ── 個人代墊：依金額預告會經過哪幾關（2026-12-14；只有後端新規則開著、apvRoutePreview 回 matrix 才顯示，關著時畫面不變）──
+  let advTimer = null;
+  let advSeq = 0;
+  let advMatrixOff = false;   // 讀過一次沒有 matrix（開關關著）→ 這個畫面不再問
+  function clearAdvHint() { const h = el.querySelector('[data-role="adv-route-hint"]'); if (h) h.remove(); }
+  function scheduleAdvHint() {
+    clearTimeout(advTimer);
+    if (type !== 'advance' || advMatrixOff) return;
+    advTimer = setTimeout(runAdvHint, 450);
+  }
+  async function runAdvHint() {
+    if (!alive || type !== 'advance' || advMatrixOff) return;
+    const root = formEl();
+    const inp = root && root.querySelector('[data-field="amount"]');
+    const amount = inp ? toNum(inp.value) : NaN;
+    if (!Number.isInteger(amount) || amount < 1) { clearAdvHint(); return; }
+    const seq = ++advSeq;
+    let r;
+    try { r = await ctx.api.call('approvals', 'apvRoutePreview', { type: 'advance', amount }); } catch (e) { return; }
+    if (!alive || seq !== advSeq || type !== 'advance' || !r || !r.ok || !r.data || r.dryrun) return;
+    if (!isMatrixRoute(r.data)) { advMatrixOff = true; clearAdvHint(); return; }
+    const txt = advHintText(r.data);
+    const grid = formEl().querySelector('.form-grid-2');
+    if (!txt || !grid) { clearAdvHint(); return; }
+    let h = el.querySelector('[data-role="adv-route-hint"]');
+    if (!h) { h = document.createElement('p'); h.className = 'field-hint'; h.setAttribute('data-role', 'adv-route-hint'); grid.insertAdjacentElement('afterend', h); }
+    h.textContent = `依金額 NT$ ${money(amount)}，會經過：${txt}`;
   }
   async function previewRoute(extra) {
     ctx.ui.loading(true);
@@ -479,6 +499,7 @@ export function mountSubmit(el, ctx) {
     }
     updateTotals();
     scheduleSave();
+    if (t && t.getAttribute && t.getAttribute('data-field') === 'amount') scheduleAdvHint();
   }
   function onChange(e) {
     const t = e.target;
@@ -539,6 +560,7 @@ export function mountSubmit(el, ctx) {
   return () => {
     alive = false;
     clearTimeout(saveTimer);
+    clearTimeout(advTimer);
     if (dirty && !resub && DRAFT_TYPES.indexOf(type) !== -1) saveDraft(store(), userId, type, collect());   // 離開前把最後幾秒的修改存下來
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);

@@ -4,7 +4,7 @@
  */
 'use strict';
 
-import { TYPE_LABEL, KIND_LABEL, CATEGORY, STATUS, whereText, visibleActions, money, ROLE_LABEL } from './lib.js';
+import { TYPE_LABEL, KIND_LABEL, CATEGORY, STATUS, whereText, visibleActions, money, isMatrixRoute, advStepLine, stepLabel } from './lib.js';
 import { travelBodyHtml, travelFlagCount } from './travel-cards.js';
 
 export const ACTION_LABEL = {
@@ -96,10 +96,15 @@ export function detailHtml(data, esc, fmt) {
   const form = (data && data.form) || {};
   const files = Array.isArray(form.files) ? form.files : [];
   const imgs = files.map((f) => `<img data-file="${esc(f.id)}" data-big="1" alt="${f.kind === 'sign' ? '簽名' : '照片'}" style="${THUMB}">`).join('');
+  const matrix = isMatrixRoute(form.route);   // 個人代墊新規則（2026-12-14）：每關顯示中文職稱與白話狀態；舊單與其他單種維持原樣
   const steps = ((form.route && form.route.steps) || []).map((s, i) => {
+    if (matrix) {
+      const x = advStepLine(s, i === form.step && form.status === 'signing');
+      return `<li data-role="apv-step">${esc(x.mark)} ${esc(x.text)}${x.warn ? `<span class="field-hint">　${esc(x.warn)}</span>` : ''}</li>`;
+    }
     const mark = s.status === 'done' ? '✓' : s.status === 'skipped' ? '跳過' : (i === form.step && form.status === 'signing' ? '▶' : '○');
     const names = (s.candidates || []).map((c) => c.name).join('、');
-    return `<li>${esc(mark)} ${esc(ROLE_LABEL[s.role] || s.role)}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</li>`;
+    return `<li>${esc(mark)} ${esc(stepLabel(s))}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</li>`;
   }).join('');
   return `<div class="stack" data-role="detail-body">
     ${bodyHtml(form, esc)}

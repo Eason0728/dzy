@@ -44,11 +44,11 @@ export default {
   onRoute(ctx) {
     if (currentEl) renderView(currentEl, ctx);
   },
-  /** 卡片數字：待我簽＋待我辦 */
+  /** 卡片數字：待我簽＋待我辦＋月底代墊彙整 */
   async badge(ctx) {
     const d = await todo(ctx);
     if (!d) return null;
-    const n = (Array.isArray(d.sign) ? d.sign.length : 0) + (Array.isArray(d.handle) ? d.handle.length : 0);
+    const n = (Array.isArray(d.sign) ? d.sign.length : 0) + (Array.isArray(d.handle) ? d.handle.length : 0) + (Array.isArray(d.monthly) ? d.monthly.length : 0);   // 月底代墊彙整也算（2026-12-14）
     return n > 0 ? n : null;
   },
   /** 首頁「待辦與異常」：待我簽 N、待我辦 N；卡關（≥72 小時）與找不到簽核人用紅色 */

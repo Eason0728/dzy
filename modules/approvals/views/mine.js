@@ -5,12 +5,14 @@
 
 import { mountCardList } from '../list-view.js';
 import { STATUS } from '../lib.js';
+import { mountMonthly } from '../monthly.js';
 
 export function mountMine(el, ctx) {
   const esc = ctx.fmt.esc;
   let status = '';
   const opts = ['<option value="">全部狀態</option>'].concat(Object.keys(STATUS).map((k) => `<option value="${k}">${esc(STATUS[k][0])}</option>`)).join('');
   let alive = true;
+  let mon = null;
 
   // 退回原因：後端 apvMine 直接帶 reject_note（2026-10-25 審查 A-11）；舊後端沒帶時才退回逐張讀 apvGet
   async function fillReasons(box, secs) {
@@ -42,6 +44,12 @@ export function mountMine(el, ctx) {
     title: '我的單',
     hint: '你送出的費用請款、人事異動。被退回的單可以改完再送；還沒有人核准前可以撤回。',
     empty: '你還沒有送過單',
+    // 2026-12-14：個人代墊月底彙整清單（我送的；被退回要補說明重送）。開關關且沒有清單時什麼都不顯示
+    extra: (slot) => {
+      mon = mountMonthly(slot, ctx, { scope: 'mine', title: '月底代墊彙整清單', hint: '每月底把你當月送出的個人代墊彙整成一張，請主管再簽一次。被退回時補說明後重新送簽。', showEmptyOn: true, onChanged: () => mon.fetch() });
+      mon.fetch();
+      return mon;
+    },
     toolbar: () => `<div class="field"><label class="field-label" for="apv-mine-status">狀態</label><select class="input" id="apv-mine-status">${opts}</select></div>`,
     bindToolbar: (root, reload) => {
       root.querySelector('#apv-mine-status').addEventListener('change', (e) => { status = e.target.value; reload(); });

@@ -23,8 +23,10 @@ export function mountCardList(el, ctx, cfg) {
       <div class="card-title">${esc(cfg.title)}</div>
       ${cfg.hint ? `<p class="text-muted">${esc(cfg.hint)}</p>` : ''}
       ${cfg.toolbar ? `<div data-role="apv-toolbar">${cfg.toolbar()}</div>` : ''}
-    </div><div data-role="apv-results"><div class="card"><p class="text-muted">讀取中…</p></div></div>`;
+    </div>${cfg.extra ? '<div data-role="apv-extra"></div>' : ''}<div data-role="apv-results"><div class="card"><p class="text-muted">讀取中…</p></div></div>`;
   const box = el.querySelector('[data-role="apv-results"]');
+  // cfg.extra(slot, reload)：標題卡與單據之間多一個區塊（個人代墊月底彙整清單用）；回傳 {unmount}
+  const extra = cfg.extra ? cfg.extra(el.querySelector('[data-role="apv-extra"]'), () => reload()) : null;
 
   async function reload() {
     box.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
@@ -43,7 +45,7 @@ export function mountCardList(el, ctx, cfg) {
       if (!(s.forms || []).length) return '';
       return `${s.title ? `<div class="card-title" data-role="apv-sec">${esc(s.title)}（${s.forms.length}）</div>` : ''}${s.forms.map((f) => cardHtml(f, cfg.scope, esc, ctx.fmt)).join('')}`;
     }).join('');
-    box.innerHTML = html || `<div class="card" data-role="apv-empty"><p class="text-muted">${esc(cfg.empty)}</p></div>`;
+    box.innerHTML = html || `<div class="card" data-role="apv-empty"><p class="text-muted">${esc(res.empty || cfg.empty)}</p></div>`;
     hydrateImages(box);
     if (cfg.after) cfg.after(box, secs, total);
   }
@@ -86,5 +88,5 @@ export function mountCardList(el, ctx, cfg) {
   box.addEventListener('click', onClick);
   if (cfg.bindToolbar) cfg.bindToolbar(el.querySelector('[data-role="apv-toolbar"]'), reload);
   reload();
-  return () => { alive = false; box.removeEventListener('click', onClick); };
+  return () => { alive = false; box.removeEventListener('click', onClick); if (extra && extra.unmount) extra.unmount(); };
 }

@@ -11,7 +11,7 @@ import { uploadSignature } from './photo.js';
 const REASON_HTML = (id, label, hint) => `<div class="field"><label class="field-label" for="${id}">${label}</label>
   <textarea class="input" id="${id}" rows="3" maxlength="200"></textarea>${hint ? `<p class="field-hint">${hint}</p>` : ''}</div>`;
 
-async function send(ctx, action, payload, okMsg) {
+export async function send(ctx, action, payload, okMsg) {
   ctx.ui.loading(true);
   let r;
   try { r = await ctx.api.call('approvals', action, payload); } finally { ctx.ui.loading(false); }
@@ -23,7 +23,7 @@ async function send(ctx, action, payload, okMsg) {
   return { ok: true, data: r.data };
 }
 
-async function reasonDialog(ctx, title, label, okLabel, variant, required) {
+export async function reasonDialog(ctx, title, label, okLabel, variant, required) {
   const body = domOf(REASON_HTML('apv-reason', label));
   const v = await ctx.ui.dialog({ title, body, actions: [
     { label: '取消', value: null, variant: 'secondary' }, { label: okLabel, value: 'ok', variant }] });
