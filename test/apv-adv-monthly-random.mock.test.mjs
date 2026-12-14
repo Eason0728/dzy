@@ -1,5 +1,6 @@
 // node test/apv-adv-monthly-random.mock.test.mjs [組數] [種子] —— 月底彙整清單的隨機時序測試（預設 600 組，結果可重現）
 // 每組：12 月中到 2 月底，隨機送出／退回／核准／重送／作廢／撤回／調動／換區負責人／產生／補產／停機／寫入中斷／清單核准、退回、重新送簽。
+// 另檢查每一位讀者實際拿到的明細：只能是該列凍結那一版（外部審查第二輪）。
 // 判斷對錯的資料（每一版是誰在哪個單位送的、誰有權看）由本檔自己記，不拿被測程式的結果當答案。
 // 對改版前的程式跑：APV_GS_DIR=<舊的 apps-script/platform> node test/apv-adv-monthly-random.mock.test.mjs 60
 // ⚠ 姓名、編號全是假資料；dzy 是 public repo。
@@ -20,8 +21,10 @@ const AMOUNTS = [1, 500, 1500, 2000, 2001, 3000, 3001, 5000, 5001, 8000, 8001, 9
 const BRAND = { 'mala-gf': 'mala', 'mala-hq': 'mala', 'mzt-gf': 'mzt', 'mzt-hq': 'mzt', 'yiwu-js': 'yiwu' };
 const month = (ms) => new Date(ms + 8 * HOUR).toISOString().slice(0, 7);
 
-const stat = { lists: 0, split: 0, moved: 0, voided: 0, crash: 0, resend: 0, transfer: 0, forms: 0, seen: 0, sign: 0 };
+const stat = { hidden: 0, rows: 0, lists: 0, split: 0, moved: 0, voided: 0, crash: 0, resend: 0, transfer: 0, forms: 0, seen: 0, sign: 0 };
 const bad = {};
+let mark = 0;                                              // 每一次送出的事由都不同（‹1›、‹2›…），用來抓「回應裡出現別的版次的內容」
+const ITEM_KEYS = ['form_id', 'form_rev', 'submitted_at', 'date', 'desc', 'category', 'amount', 'status', 'need', 'carry', 'prev_list', 'now', 'valid', 'superseded', 'moved_to'].sort().join();
 const fail = (kind, extra) => { (bad[kind] = bad[kind] || []).push(extra); };
 
 function oneRun(seed) {
@@ -37,7 +40,7 @@ function oneRun(seed) {
   const transferred = {};
   const acted = {};                                        // 清單 id → 簽過或退回過的人
   const forms = () => rowsOf(app, 'apv_forms');
-  const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', at: app.now, amount: Number(f.amount) }; };
+  const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', at: app.now, amount: Number(f.amount), desc: JSON.parse(f.body_json).desc }; };
 
   /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運主管、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
   const entitled = (who, t) => {
@@ -67,6 +70,20 @@ function oneRun(seed) {
     return fn();
   };
   const gen = (when) => { log.push('gen ' + (when || 'now')); const x = crashable(() => sb.apvAdvMonthlyRun_(when)); if (!x.ok) fail('產生失敗', [seed, x]); };
+  /** 讀者從清單拿到的每一列，只能是該列凍結那一版；別張清單的編號，看得到那張才有 */
+  const frozenOnly = (who, l, mine) => {
+    const own = l.items.map((i) => { const t = truth[i.form_id + '#' + i.form_rev]; return t && t.desc; });
+    stat.rows += l.items.length;
+    l.items.forEach((i) => {
+      const t = truth[i.form_id + '#' + i.form_rev], newer = !!truth[i.form_id + '#' + (i.form_rev + 1)], k = [seed, who, l.id, i];
+      if (Object.keys(i).sort().join() !== ITEM_KEYS || !t || i.amount !== t.amount || i.desc !== t.desc || i.submitted_at !== t.at) fail('拿到凍結版以外的內容', k);
+      if (i.now && (i.now.rev !== i.form_rev || i.now.amount !== t.amount || newer)) fail('拿到凍結版以外的內容', k);
+      if (i.superseded !== newer) fail('superseded 標錯', k);
+      [i.moved_to, i.prev_list].forEach((x) => { if (x && !mine.includes(x)) fail('給了看不到的清單編號', k); });
+      if (newer && !i.moved_to) stat.hidden++;
+    });
+    (J(l).match(/‹\d+›/g) || []).forEach((x) => { if (!own.includes('測試' + x)) fail('拿到凍結版以外的內容', [seed, who, l.id, x]); });
+  };
   const check = () => {                                    // 任何時刻：一次送出最多一張、不會有人看到原本無權看的單
     const seen = {};
     const fs2 = Object.fromEntries(forms().map((f) => [f.id, f]));
@@ -86,6 +103,8 @@ function oneRun(seed) {
       if (!app.tok[who] || staff(who)[C.status] !== 'active') return;
       const mine = post(app, who, 'apvAdvMonthlyList', {}).data.lists.map((x) => x.id);
       stat.seen += mine.length;
+      mine.forEach((id) => { const g = post(app, who, 'apvAdvMonthlyGet', { id }); if (!g.ok) fail('列表看得到卻打不開', [seed, who, id]); else frozenOnly(who, g.data.list, mine); });
+      if (/‹/.test(J([post(app, who, 'apvAdvMonthlyList', {}).data, post(app, who, 'apvTodo', {}).data.monthly || []]))) fail('拿到凍結版以外的內容', [seed, who, '列表或待辦']);
       views.filter((l) => mine.includes(l.id) && !(acted[l.id] || []).includes(who)).forEach((l) => {
         l.items.forEach((i) => { if (!entitled(who, truth[i.form_id + '#' + i.form_rev])) fail('看到原本無權看的單', [seed, who, l.id, i.form_id, truth[i.form_id + '#' + i.form_rev]]); });
       });
@@ -103,12 +122,12 @@ function oneRun(seed) {
   };
   function step(canCrash) {
     const x = r(), fs2 = forms();
-    if (x < 0.24) { const e = pick(senders), s = send(app, e, pick(AMOUNTS)); if (!s.ok) return fail('送不出去', [seed, s]); note(e, s.data.id); stat.forms++; log.push('send ' + s.data.id); }
+    if (x < 0.24) { const e = pick(senders), s = send(app, e, pick(AMOUNTS), { b: { desc: '測試‹' + (++mark) + '›' } }); if (!s.ok) return fail('送不出去', [seed, s]); note(e, s.data.id); stat.forms++; log.push('send ' + s.data.id); }
     else if (x < 0.42) {                                   // 原單：退回／核准
       const f = pick(fs2.filter((y) => y.status === 'signing').concat([null])); if (!f) return;
       const g = post(app, 'admin', 'apvGet', { id: f.id }).data.form, cs = g.status === 'signing' ? (g.route.steps[g.step].candidates || []) : [];
       if (cs.length) { const d = chance(0.6) ? 'reject' : 'approve'; post(app, cs[0].emp, 'apvDecide', { id: f.id, rev: g.rev, step: g.step, decision: d, note: '看過' }); log.push(d + ' ' + f.id); }
-    } else if (x < 0.56) { const f = pick(fs2.filter((y) => y.status === 'rejected').concat([null])); if (f && resubmit(app, f.sender, f.id, pick(AMOUNTS)).ok) { note(f.sender, f.id); log.push('resubmit ' + f.id); } }
+    } else if (x < 0.56) { const f = pick(fs2.filter((y) => y.status === 'rejected').concat([null])); if (f && resubmit(app, f.sender, f.id, pick(AMOUNTS), { desc: '測試‹' + (++mark) + '›' }).ok) { note(f.sender, f.id); log.push('resubmit ' + f.id); } }
     else if (x < 0.59) { const f = pick(fs2.concat([null])); if (f) { const g = post(app, 'admin', 'apvGet', { id: f.id }).data.form; post(app, 'DZY911', 'apvVoid', { id: f.id, rev: g.rev, step: g.step, reason: '重複' }); } }
     else if (x < 0.61) { const f = pick(fs2.concat([null])); if (f) { const g = post(app, 'admin', 'apvGet', { id: f.id }).data.form; post(app, f.sender, 'apvWithdraw', { id: f.id, rev: g.rev, step: g.step }); } }
     else if (x < 0.71) { const e = pick(senders), p = pick(PLACES), s = staff(e); s[C.unit] = p[0]; s[C.dept] = p[1]; s[C.title] = p[2]; stat.transfer++; transferred[e] = true; log.push('move ' + e + ' ' + p); if (chance(0.5)) sb.apvReconcile_(); }
@@ -148,7 +167,7 @@ for (let i = 0; i < RUNS; i++) { try { oneRun(SEED + i * 7919); } catch (e) { fa
 console.error = showErr;
 console.log('組數', RUNS, '種子', SEED, J(stat));
 const KINDS = ['有效的單沒進任何清單', '同一次送出進兩列', 'total_valid 不等於有效單總和', '各清單 total_valid 總和不等於有效單金額', '看到原本無權看的單', '由無權的人簽', '送件人自己核准', '送件人是自己清單的簽核人',
-  '收進比送出還早的月份', '同人同月同單位兩張', '沒調動過卻分成兩張', '明細表有重複列', '被退回的清單卡住', '空清單還要人簽', 'valid 標錯', '產生失敗', '候選人簽不了', '送不出去', '測試本身出錯'];
+  '收進比送出還早的月份', '同人同月同單位兩張', '沒調動過卻分成兩張', '明細表有重複列', '被退回的清單卡住', '空清單還要人簽', 'valid 標錯', '拿到凍結版以外的內容', 'superseded 標錯', '給了看不到的清單編號', '列表看得到卻打不開', '產生失敗', '候選人簽不了', '送不出去', '測試本身出錯'];
 KINDS.forEach((k) => { if (bad[k]) console.log('  例：' + J(bad[k][0]).slice(0, 700)); ok(!bad[k], `${RUNS} 組隨機時序：沒有「${k}」` + (bad[k] ? `（${bad[k].length} 次）` : '')); });
-ok(RUNS < 300 || ['split', 'moved', 'voided', 'crash', 'resend', 'transfer', 'sign'].every((k) => stat[k] >= 50), '各種情況都真的有發生（不是空跑）', stat);
+ok(RUNS < 300 || ['split', 'moved', 'voided', 'crash', 'resend', 'transfer', 'sign', 'hidden'].every((k) => stat[k] >= 50), '各種情況都真的有發生（不是空跑）', stat);
 done();

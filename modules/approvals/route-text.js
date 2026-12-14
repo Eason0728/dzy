@@ -14,8 +14,7 @@ export function routeHtml(data, type, esc) {
     const lead = m.table === 'spend' || !m.name ? '依核決權限表的金額級距' : `依「${m.name}」的個人代墊核決表`;
     const lines = steps.map((s, i) => {
       const x = advStepLine(s, false, true);
-      const selfTxt = s.role === 'fin_head' ? '（你本人就是財務部主管，送出即核准）' : '（你本人，在核決權限內，送出即核准）';
-      const body = s.self ? `${stepLabel(s)}${selfTxt}` : x.text;
+      const body = s.self ? `${stepLabel(s)}（你本人，在核決權限內，送出即核准）` : x.text;
       return `<li>第 ${i + 1} 關：${esc(body)}${x.warn ? `<span class="field-hint">　${esc(x.warn)}</span>` : ''}</li>`;
     });
     return `<p data-role="route-lead">${esc(lead)}，要經過 ${steps.length} 關，由低到高逐關簽。</p><ol>${lines.join('')}</ol><p>簽完進財務部匯款清單，由單位會計出帳。</p>`;

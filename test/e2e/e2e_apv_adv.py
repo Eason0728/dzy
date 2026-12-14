@@ -144,9 +144,9 @@ class AdvMock(MockBackend):
             'ADM-202609-DZY901': mlist('ADM-202609-DZY901', '2026-09', 'rejected', [
                 item('APV-260901-907', '2026-09-01', '設備零件', 2700, 'done', [A]),
                 item('APV-260902-908', '2026-09-02', '設備零件（重複）', 2700, 'done', [A]),
-                item('APV-260915-909', '2026-09-15', '冷凍庫門封條', 3300, 'signing', [A], valid=False, superseded=True, moved_to='ADM-202610-DZY901', now={'status': 'signing', 'rev': 2, 'amount': 3300}),
-                item('APV-260920-910', '2026-09-20', '清潔用品', 800, 'signing', [A], valid=False, superseded=True, now={'status': 'signing', 'rev': 2, 'amount': 800}),
-            ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])],
+                item('APV-260915-909', '2026-09-15', '冷凍庫門封條', 3300, 'signing', [A], valid=False, superseded=True, moved_to='ADM-202610-DZY901', now=None),
+                item('APV-260920-910', '2026-09-20', '清潔用品', 800, 'signing', [A], valid=False, superseded=True, now=None),
+            ], [step('adv_area', '區經理', 'pending', rej='DZY902'), step('adv_ops', '營運主管', 'pending')],   # 退回後後端不附候選人
                 step=None, count=2, total=5400, total_valid=5400, reject_note={'note': '有一筆重複，請先請人資作廢', 'by': '測試區經理', 'at': NOW}),
         }
         self.lists['ADM-202609-DZY901']['events'].append({'at': NOW, 'rev': 1, 'actor': P_AREA, 'action': 'reject', 'note': '有一筆重複，請先請人資作廢'})
@@ -250,6 +250,9 @@ class AdvMock(MockBackend):
                 if payload.get('decision') == 'reject':
                     if not 1 <= len(note) <= 200:
                         return {'ok': False, 'error': 'bad_request', 'data': {'message': '退回要寫原因'}}
+                    l['steps'][l['step']]['rej'] = P_AREA['emp']
+                    for s in l['steps']:
+                        s['candidates'] = []   # 同真後端：不在簽核中就不附候選人
                     l['status'], l['step'] = 'rejected', None
                     l['reject_note'] = {'note': note, 'by': '測試區經理', 'at': NOW}
                     l['events'].append({'at': NOW, 'rev': l['rev'], 'actor': P_AREA, 'action': 'reject', 'note': note})
@@ -272,6 +275,8 @@ class AdvMock(MockBackend):
             l.pop('reject_note', None)
             for s in l['steps']:
                 s['status'] = 'pending'
+                s.pop('rej', None)
+                s['candidates'] = [P_AREA] if s['role'] == 'adv_area' else [{'emp': 'DZY903', 'name': '測試營運主管'}]
             l['events'].append({'at': NOW, 'rev': l['rev'], 'actor': SENDER, 'action': 'submit', 'note': note})
             return {'ok': True, 'data': {'status': 'signing', 'rev': l['rev'], 'count': l['count'], 'total': l['total']}}
         return super().apv_action(action, payload, token)
@@ -477,6 +482,7 @@ def main():
             check(overflow(ld) <= 375, '清單明細展開 375 沒有橫向捲軸：%d' % overflow(ld))
             t9 = r9.inner_text()
             check('已改列到 ADM-202610-DZY901' in t9 and '已重新送出' in t9 and '共 2 筆，合計 NT$ 5,400' in t9 and '另有 2 筆已改列或不算數' in t9, '★superseded：已改列到 <清單編號>／已重新送出，筆數、合計用後端的 count、total：%s' % t9.replace('\n', ' / '))
+            check('區經理：已退回（測試區經理）' in t9 and '營運主管：尚未輪到' in t9 and '輪到時會略過' not in t9, '★被退回的清單：退回的那關寫「已退回（姓名）」、後面寫「尚未輪到」')
             check(r9.locator('[data-role="monthly-item"][data-state="superseded"] [data-role="monthly-item-amount"]').evaluate_all("els => els.every(e => getComputedStyle(e).textDecorationLine.indexOf('line-through') !== -1)"), '★superseded 的金額劃掉')
             geo = r9.evaluate("""(root) => Array.from(root.querySelectorAll('[data-role="monthly-item"]')).map((it) => { const h = it.querySelector('[data-role="monthly-item-head"]'); const d = h.children[0].children[0].getBoundingClientRect(); const a = h.querySelector('[data-role="monthly-item-amount"]').getBoundingClientRect(); const hr = h.getBoundingClientRect(); return { dTop: d.top, aTop: a.top, aRight: Math.round(a.right), hRight: Math.round(hr.right) }; })""")
             check(len(geo) == 4 and all(abs(g['aTop'] - g['dTop']) < 3 for g in geo) and len(set(g['aRight'] for g in geo)) == 1 and all(g['aRight'] <= g['hRight'] for g in geo), '★375 明細每一筆金額都跟日期同一行、靠右對齊（四筆排法一致）：%s' % geo)
@@ -603,7 +609,7 @@ def main():
                 'ADM-202612-DZY901': mlist('ADM-202612-DZY901', '2026-12', 'signing', [item('APV-261205-911', '2026-12-05', '冷藏櫃修理', 4000, 'signing', [A2])], two_steps()),
                 'ADM-202612-DZY901-2': mlist('ADM-202612-DZY901-2', '2026-12', 'signing', [item('APV-261221-912', '2026-12-21', '文具耗材', 1500, 'signing', [A2])], two_steps(), sender=SND_B),
                 'ADM-202611-DZY901': mlist('ADM-202611-DZY901', '2026-11', 'voided', [
-                    item('APV-261105-913', '2026-11-05', '補貨計程車', 1200, 'signing', [A2], valid=False, superseded=True, moved_to='ADM-202612-DZY901', now={'status': 'signing', 'rev': 2, 'amount': 1900})],
+                    item('APV-261105-913', '2026-11-05', '補貨計程車', 1200, 'signing', [A2], valid=False, superseded=True, moved_to='ADM-202612-DZY901', now=None)],
                     two_steps(), step=None, count=0, total=0, total_valid=0),
             }
             ctx6, p6 = new_page(browser, mock, 375, 900, ext)

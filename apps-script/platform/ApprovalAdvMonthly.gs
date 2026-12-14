@@ -42,7 +42,7 @@ function apvAdvmTargets_(ms) {
 }
 
 /**
- * 一張單依單筆金額實際需要的權限人：{roles, chain}。
+ * 一張單依單筆金額實際需要的權限人：{roles, chain, eyes}。eyes＝只剩本人核准、多留一位非本人的單（chain 是 apvAdvEyes_ 的順序）。
  * 新規則的單＝圖上（或級距）那幾關；舊規則的單＝財務部主管「之前」那一關。跳過的關、本人核准的關、自動附加的財務部主管都不算。
  * 補到最高仍沒人（exception）→ 加上這筆金額原本所需的最高一級（清單簽核時現查，補到人就接得下去）。
  */
@@ -54,25 +54,35 @@ function apvAdvmNeed_(route) {
     own.push(steps[i]);
   }
   var roles = own.filter(function (s) { return s.status !== 'skipped' && !s.self; }).map(function (s) { return s.role; });
+  var eyes = apvAdvIsEyes_(route);
   if (own.length && own[own.length - 1].status === 'skipped') {
-    var top = route.matrix && route.matrix.chain[0] === APV_ADV_SECOND_EYES[0] ? APV_ADV_SECOND_EYES[0] : (route.row ? route.row.role : own[0].role);
+    var top = eyes ? route.matrix.chain[0] : (route.row ? route.row.role : own[0].role);
     if (roles.indexOf(top) === -1) roles.push(top);
   }
   var chain = route && route.matrix ? (route.matrix.chain || []) : APV_ROLES.slice(Math.max(0, APV_ROLES.indexOf(roles[0])));
-  return { roles: roles, chain: roles.length ? chain : [] };
+  return { roles: roles, chain: roles.length ? chain : [], eyes: eyes };
 }
 
-/** 多張單的需要 → 清單路線：角色聯集、依層級由低到高；全部都是本人核准的單 → 至少請一位非本人看過（APV_ADV_SECOND_EYES） */
-function apvAdvmRoute_(needs, sender, ctx) {
-  var roles = [], chain = [];
+/**
+ * 多張單的需要 → 清單路線：角色聯集、依層級由低到高。
+ * 只剩本人核准的單，跟原單同一套：從 apvAdvEyes_ 的第一位重新找起（原單那時往後找到的人，不寫死在清單上）。整張清單都是本人核准（舊規則的單）→ 用 dfltEyes。
+ */
+function apvAdvmRoute_(needs, sender, ctx, dfltEyes) {
+  var roles = [], chain = [], eyes = null;
   var add = function (arr, r) { if (arr.indexOf(r) === -1) arr.push(r); };
-  needs.forEach(function (n) { n.roles.forEach(function (r) { add(roles, r); }); n.chain.forEach(function (r) { add(chain, r); }); });
-  if (!roles.length) { roles = [APV_ADV_SECOND_EYES[0]]; chain = APV_ADV_SECOND_EYES.slice(); }
-  ['ceo', 'gm', 'chair'].forEach(function (r) { add(chain, r); });
+  needs.forEach(function (n) {
+    if (n.eyes) eyes = n.chain;
+    (n.eyes ? [n.chain[0]] : n.roles).forEach(function (r) { add(roles, r); });
+    n.chain.forEach(function (r) { add(chain, r); });
+  });
+  if (!roles.length) { eyes = dfltEyes; roles = [eyes[0]]; }
+  APV_ADV_EYES.forEach(function (r) { add(chain, r); });
   roles.forEach(function (r) { add(chain, r); });
   var order = Object.keys(APV_ADV_LEVEL);
   var by = function (a, b) { return (APV_ADV_LEVEL[a] - APV_ADV_LEVEL[b]) || (order.indexOf(a) - order.indexOf(b)); };
-  return { v: 1, matrix: { v: APV_ADV_MATRIX.ver, table: 'monthly', name: '月底彙整', chain: chain.sort(by) }, handler: '',
+  chain.sort(by);
+  if (eyes) chain = chain.filter(function (r) { return eyes.indexOf(r) === -1; }).concat(eyes);      // 高層的順序照 eyes：往上沒人還能往下找非本人的最高一位
+  return { v: 1, matrix: { v: APV_ADV_MATRIX.ver, table: 'monthly', name: '月底彙整', chain: chain }, handler: '',
     steps: roles.sort(by).map(function (r) { return apvAdvNewStep_(r, sender, ctx); }) };
 }
 
@@ -208,7 +218,7 @@ function apvAdvmWrite_(c, o, snaps, moved, actor, note, commit) {
   o.sha256 = apvSha256Hex_(JSON.stringify(rows) + '|' + o.total);
   if (snaps.length) {
     var rc = apvAdvmRCtx_(c, o);
-    o.route = apvAdvmRoute_(snaps.map(function (s) { return s.need; }), rc.byEmp[o.emp], rc);
+    o.route = apvAdvmRoute_(snaps.map(function (s) { return s.need; }), rc.byEmp[o.emp], rc, apvAdvEyes_(c.byEmp[o.emp], c));
   }
   o.status = snaps.length ? 'signing' : 'voided';
   o.step = snaps.length ? 0 : null;
@@ -393,7 +403,8 @@ function apvAdvmOpen_(token, payload) {
 
 /**
  * action apvAdvMonthlyGet {id}：清單＋明細（凍結的內容）＋簽核紀錄。
- * 每筆 now＝原單目前的狀態、版次、金額；valid＝這次送出目前仍算數；superseded＝原單已重新送出（有更新的版次）；moved_to＝新版改列在哪張清單（還沒進清單＝''）。
+ * 每一列只給「該列凍結的那一版」的內容：原單已有新版時只標 superseded，now 給 null，新版的版次、金額、狀態、事由、單位一律不帶出（讀者不一定有權看新版）。
+ * now＝那一版目前的狀態（現行版＝凍結版才有）；valid＝這次送出目前仍算數；moved_to／prev_list＝新版改列、之前列在哪張清單，讀者看得到那張清單才給編號，否則 ''。
  * total＝凍結的合計；total_valid＝仍算數的合計（各清單的 total_valid 相加不會重複算）。
  */
 function handleApvAdvMonthlyGet_(token, payload) {
@@ -405,14 +416,25 @@ function handleApvAdvMonthlyGet_(token, payload) {
   var forms = {};
   apvReadForms_().forEach(function (fr) { forms[fr.f.id] = fr.f; });
   var v = apvAdvmView_(c, o, q.eff, apvAdvmRejNotes_(c, q.events)[o.id]);
+  var allEv = null, sees = {};
+  var other = function (id) {                 // 別張清單的編號：這位讀者看得到那張才給
+    if (!id || id === o.id) return '';
+    if (!sees.hasOwnProperty(id)) {
+      var y = q.lists.filter(function (l) { return l.o.id === id; })[0];
+      if (y && !allEv) allEv = apvReadEvents_('');
+      sees[id] = !!y && apvAdvmCanView_(c, y.o, apvAdvmEff_(c, y.o), allEv);
+    }
+    return sees[id] ? id : '';
+  };
   v.total_valid = 0;
   v.items = (items[o.id] || []).map(function (it) {
     var f = forms[it.form_id];
-    var valid = !!f && f.rev === it.form_rev && APV_ADVM_COUNTED.indexOf(f.status) !== -1;
+    var same = !!f && f.rev === it.form_rev, newer = !!f && f.rev > it.form_rev;
+    var valid = same && APV_ADVM_COUNTED.indexOf(f.status) !== -1;
     if (valid) v.total_valid += it.amount;
     return { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: APV_CATEGORY_NAME[it.category] || it.category,
       amount: it.amount, status: it.status, need: it.need.map(function (r) { return { role: r, label: apvRoleLabel_(r) }; }), carry: apvMonth_(it.submitted_at) !== o.month,
-      prev_list: it.prev_list, now: f ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: !!f && f.rev > it.form_rev, moved_to: last[it.form_id] !== o.id ? (last[it.form_id] || '') : '' };
+      prev_list: other(it.prev_list), now: same ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: newer, moved_to: newer ? other(last[it.form_id]) : '' };
   });
   v.events = q.events.filter(function (e) { return e.rev <= o.rev; }).map(function (e) { return { at: e.at, rev: e.rev, actor: { emp: e.actor, name: apvName_(c, e.actor) }, action: e.action, note: e.note }; });
   return { ok: true, data: { list: v } };

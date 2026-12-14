@@ -445,7 +445,7 @@ function apvReassignMembers_(route, index, status, ctx) {
  * ★ 職稱對應與級距全部集中在這裡，換對應只改這一處。
  * roles：圖上的職稱 → 系統裡是誰。by：region_head＝該店所屬區域的負責人（Regions.gs）；office_title＝同品牌辦公室的該職稱；
  *        dept_head＝總部該部門（可由 Script Property APV_ADV_HEADS 指定一位；沒指定＝主要部門是該部門且主要職稱 hm）。
- *        不在 roles 的（ceo／gm／chair／head／brand_dir／fin_head）沿用 APV_ROLES 的定義，但兼任不算。
+ *        不在 roles 的（ceo／gm／chair／head／brand_dir）沿用 APV_ROLES 的定義，但兼任不算。
  * tables.rows：[單筆金額上限（含）, 這一級要加的簽核人]；落在第 k 列＝第 1～k 列的人都要簽。最後一列 null＝以上全部。
  * senders：由上往下第一個符合的；都不符合＝圖上沒有 → 照現行核決權限表的級距。
  * topVacantUp：這張單金額所需的「最高一級」沒有人時，由表上更高一級補（true）；false＝低的關有人簽過就算。
@@ -481,9 +481,23 @@ var APV_ADV_MATRIX = {
   ]
 };
 /** 層級高低（月底彙整把多張單的簽核人排成由低到高用） */
-var APV_ADV_LEVEL = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, fin_head: 25, brand_dir: 30, adv_ops: 30, ceo: 40, gm: 50, chair: 60 };
-/** 整張只剩送件人本人核准時保留的那一關：財務部主管（只看主要）→ 找不到往上找「非本人」的執行長／總經理／董事長 */
-var APV_ADV_SECOND_EYES = ['fin_head', 'ceo', 'gm', 'chair'];
+var APV_ADV_LEVEL = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, brand_dir: 30, adv_ops: 30, ceo: 40, gm: 50, chair: 60 };
+/** 整張只剩送件人本人核准時多留的那一關由誰看（由低到高）；順序見 apvAdvEyes_。個人代墊新規則任何情況都不再給財務部主管（fin_head） */
+var APV_ADV_EYES = ['ceo', 'gm', 'chair'];
+
+/**
+ * 多留的那一關依序找誰：先找職級比送件人高的（由低到高）；都沒人才找「非本人的最高可用一位」（由高到低）。
+ * 廠長等 → 執行長、總經理、董事長；執行長 → 總經理、董事長；總經理 → 董事長、執行長；董事長 → 總經理、執行長。
+ * 同職稱另外還有一位時，他排在比送件人高的人之後、比送件人低的人之前。只看主要職稱。
+ */
+function apvAdvEyes_(sender, ctx) {
+  var i = APV_ADV_EYES.indexOf(sender ? sender.title : '');
+  if (i === -1) return APV_ADV_EYES.slice();
+  var peer = ctx.people.some(function (p) { return p.opened && p.emp !== sender.emp && p.title === APV_ADV_EYES[i]; });
+  return APV_ADV_EYES.slice(i + 1).concat(peer ? [APV_ADV_EYES[i]] : [], APV_ADV_EYES.slice(0, i).reverse());
+}
+/** 這條路線是不是「只剩本人核准、多留一位非本人」（matrix.chain 這時是 apvAdvEyes_ 的順序，不是由低到高） */
+function apvAdvIsEyes_(route) { return !!(route && route.matrix) && (route.steps || []).some(function (s) { return !!s.self; }); }
 
 function apvAdvRoleLabel_(role) {
   return APV_ADV_MATRIX.roles.hasOwnProperty(role) ? APV_ADV_MATRIX.roles[role].label : (APV_ROLE_LABEL[role] || role);
@@ -582,7 +596,7 @@ function apvAdvNewStep_(role, of, ctx) {
   return st;
 }
 
-/** 建路線（apvBuildRoute_ 在 advMatrix 時轉來）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才留第二雙眼睛 */
+/** 建路線（apvBuildRoute_ 在 advMatrix 時轉來）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才多留一位非本人（apvAdvEyes_） */
 function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_forms 只記單位）：逐關找人（apvRCtx_）與月底清單分張都用它，送件人後來調動也不變
   var ctx = input.ctx, sender = input.sender;
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.advance || '' };
@@ -608,8 +622,8 @@ function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_fo
   route.steps.push(st);
   if (apvSenderCovers_(sender, role, apvAdvPlainCtx_(ctx))) {
     st.status = 'done'; st.by = sender.emp; st.at = input.now || 0; st.self = true;
-    route.matrix.chain = APV_ADV_SECOND_EYES.slice();
-    route.steps.push(apvAdvNewStep_('fin_head', sender, ctx));
+    route.matrix.chain = apvAdvEyes_(sender, ctx);
+    route.steps.push(apvAdvNewStep_(route.matrix.chain[0], sender, ctx));
   }
   return { ok: true, route: route };
 }
@@ -671,14 +685,16 @@ function apvAdvAdvance_(route0, ctx) {
 /**
  * 改派的合格人選：這一關、或表上更高一級的人（同樣只看主要；送件人除外）。
  * exception（往上補到底都沒人，停在最高那一關）→ 從「這張單金額所需的最高一級」起算，補到人就能接，不能降級。
+ * 只剩本人核准的單：chain 不是由低到高，所以比層級；exception 時整串（都是非本人的高層）都可以。
  */
 function apvAdvReassign_(route, step, status, ctx) {
   var chain = (route.matrix && route.matrix.chain) || [];
-  var i = chain.indexOf(step.role);
-  if (status === 'exception') i = chain[0] === APV_ADV_SECOND_EYES[0] ? 0 : chain.indexOf(route.row.role);   // 只剩本人核准的單：財務部主管起算
+  var i = chain.indexOf(status === 'exception' ? route.row.role : step.role);
+  var roles = i === -1 ? [step.role] : chain.slice(i);
+  if (apvAdvIsEyes_(route)) roles = status === 'exception' ? chain : chain.filter(function (r) { return APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[step.role]; });
   var of = apvFindPerson_(ctx, step.of);
   var seen = {}, out = [];
-  (i === -1 ? [step.role] : chain.slice(i)).forEach(function (r) {
+  roles.forEach(function (r) {
     apvAdvMembers_(r, of, ctx).forEach(function (p) { if (!seen[p.emp]) { seen[p.emp] = 1; out.push(p); } });
   });
   return out;

@@ -101,7 +101,7 @@ export function detailHtml(data, esc, fmt) {
   const matrix = isMatrixRoute(form.route);   // 個人代墊新規則（2026-12-14）：每關顯示中文職稱與白話狀態；舊單與其他單種維持原樣
   const steps = ((form.route && form.route.steps) || []).map((s, i) => {
     if (matrix) {
-      const x = advStepLine(s, i === form.step && form.status === 'signing');
+      const x = advStepLine(s, i === form.step && form.status === 'signing', false, { status: form.status, events: data.events });
       return `<li data-role="apv-step">${esc(x.mark)} ${esc(x.text)}${x.warn ? `<span class="field-hint">　${esc(x.warn)}</span>` : ''}</li>`;
     }
     const mark = s.status === 'done' ? '✓' : s.status === 'skipped' ? '跳過' : (i === form.step && form.status === 'signing' ? '▶' : '○');

@@ -156,8 +156,9 @@ export const ADV_WARN_TEXT = {
   head_bad_format: '指定簽核人的設定格式有誤，這一關視為沒人',
   vacant: '目前沒有人擔任這個職位'
 };
-/** 一關的白話狀態（新規則的單才用）：回 {mark, text, warn}。current＝這一關正輪到簽（單還在簽核中）；preview＝送單前預覽（沒人的關寫「目前沒有人，略過」） */
-export function advStepLine(step, current, preview) {
+/** 一關的白話狀態（新規則的單才用）：回 {mark, text, warn}。current＝這一關正輪到簽（單還在簽核中）；preview＝送單前預覽（沒人的關寫「目前沒有人，略過」）。
+ * at＝{status（單或清單的狀態）, events（處理紀錄）, by（退回的人的姓名，沒有紀錄時用）}：已經不在簽核中時，退回的那關寫「已退回（某某）」、其後寫「尚未輪到」；撤回、作廢寫「未簽」 */
+export function advStepLine(step, current, preview, at) {
   const s = step || {};
   const label = stepLabel(s);
   const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
@@ -172,12 +173,26 @@ export function advStepLine(step, current, preview) {
     text = s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
   } else if (s.self) {
     text = `${label}：送件人本人核准`;
+  } else if (s.rej) {
+    const who = rejectedBy(s.rej, at);
+    mark = '✕';
+    text = `${label}：已退回${who ? `（${who}）` : ''}`;
+  } else if (at && at.status === 'rejected') {
+    return { mark, text: `${label}：尚未輪到`, warn: '' };
+  } else if (at && (at.status === 'withdrawn' || at.status === 'voided')) {
+    return { mark, text: `${label}：未簽`, warn: '' };
   } else {
     if (current) mark = '▶';
     text = names ? `${label}：${current ? '等' : '由'} ${names} 簽` : `${label}：${preview ? '目前沒有人，略過' : '目前沒有人，輪到時會略過'}`;
     if (current && !names) text = `${label}：目前沒有人可簽，等人資指派`;
   }
   return { mark, text, warn };
+}
+
+/** 退回的人的姓名：路線上只有編號（rej），姓名從處理紀錄最後一筆退回找 */
+function rejectedBy(emp, at) {
+  const ev = ((at && at.events) || []).filter((e) => e && e.action === 'reject' && e.actor && e.actor.emp === emp && e.actor.name).pop();
+  return ev ? ev.actor.name : (at && at.by) || '';
 }
 
 export function whereText(form) {

@@ -43,10 +43,22 @@
    - 設計決定：例「店長 5,000、品牌沒有營運主管」＝區經理＋執行長，而不是只有區經理（他的權限只到 2,000）。要改成「低的關有人簽過就算」→ `APV_ADV_MATRIX.topVacantUp` 設 `false`。全部沒人時兩種設定都會往上。
 2. **送件人本人就是某關的人** → 該關 `skipped`（`self_skip:true`），其餘照簽，規則同 1；不會自己簽自己。
 3. **同一人後面又輪到** → 自動完成：`status:'done'`、`dup:true`，並寫一筆 `approve` 事件「前面的關已簽過，○○這一關自動完成」。例：財務指定人＝總經理，專案經理 8,001 以上＝財務主管（他）→ 執行長 → 總經理自動完成。被人資改派的關不自動，要本人按。
-4. **走現行級距、而且送件人本人就是權限人**（整張只剩本人核准）→ 保留一關「財務部主管」（只看主要）；找不到就往上找**非本人**的執行長→總經理→董事長；都沒有 → `exception`。會這樣的身分（以預設核決權限表）：廠長 ≤5,000、執行長 ≤10,000、總經理 ≤30,000、董事長任何金額。
-   - 這一關用「主要財務總監」，**不看** `APV_ADV_HEADS` 的 fin。
+4. **走現行級距、而且送件人本人就是權限人**（整張只剩本人核准）→ 多留**一關非本人的高層**，簽一位就好。會這樣的身分（以預設核決權限表）：廠長 ≤5,000、執行長 ≤10,000、總經理 ≤30,000、董事長任何金額。
+   - **不是財務部主管**（2026-12-14 主管定案：最後一關不用給財務部主管）。新規則的個人代墊與月底清單，任何情況都不會出現 `fin_head`。專案經理表第一關「財務主管」（`adv_fin`）是另一回事，照舊。
+   - 找誰：先找職級比送件人**高**的（由低到高，第一位有人的）；比他高的都沒人，才用**非本人的最高可用一位**（由高到低）；一個都沒有 → `exception`。只看主要職稱、要在職且已開通。
+
+     | 送件人 | 依序找 |
+     |---|---|
+     | 廠長（及其他非高層） | 執行長 → 總經理 → 董事長 |
+     | 執行長 | 總經理 → 董事長 |
+     | 總經理 | 董事長 → 執行長 |
+     | 董事長 | 總經理 → 執行長 |
+
+     同職稱另外還有一位（正常不會有）→ 他排在「比送件人高的」之後、「比送件人低的」之前。
+   - 這個順序在送出時凍結在 `matrix.chain`（這種路線的 chain 不是由低到高）；人仍是輪到時才找。程式只有一處：`ApprovalRoute.gs` 的 `apvAdvEyes_`。
+   - 金額超過自己權限的（例：總經理 30,001 以上 → 董事長）不是這一條，照 1.3-1 往上；董事長沒人 → `exception`。
    - 主管說的「連最高級都是本人才沿用本人核准」：圖上的送件人都在簽核人之下，不會發生；會發生的只有上述身分，並多留一位非本人。
-5. 人資改派：只能給這一關或表上更高一級的人；`exception` 時從「這筆金額所需的最高一級」起算，不能降級。
+5. 人資改派：只能給這一關或表上更高一級的人；`exception` 時從「這筆金額所需的最高一級」起算，不能降級。1.3-4 那一關：簽核中只能派給同級或更高的高層；`exception` 時名單內的非本人高層都可以。
 
 ### 1.4 送出後調動（只限有 `matrix` 的單）
 
@@ -82,7 +94,7 @@
 每位送件人每月一張（月中調動過＝依送出時單位分張，見下），列當月送出的每一筆；請「各單依單筆金額實際需要的權限人」**聯集**，由低到高各簽一次。不影響原單簽核、出帳、損益、匯款清單。
 
 - **算進來**：狀態 `signing`、`handling`、`done`、`exception`。**不算**：退回未再送、撤回、作廢。沒有單的人不產生。
-- **簽核人**：每張單扣掉「略過的關、本人核准的關、自動附加的財務部主管」後的角色聯集；**不用月合計套級距**。若整張清單都是本人核准的單 → 同 1.3-4，至少一位非本人。找人、略過、往上、自動完成都跟原單同一套。
+- **簽核人**：每張單扣掉「略過的關、本人核准的關、自動附加的財務部主管」後的角色聯集；**不用月合計套級距**。只剩本人核准的單（含舊規則、整張清單都是本人核准）→ 同 1.3-4，從名單第一位重新找起，至少一位非本人，不是財務部主管。找人、略過、往上、自動完成都跟原單同一套。
 - **調動＝分張**（2026-12-14 外部審查後補）：唯一鍵是「送件人＋月份＋**送出當時的單位**（總部再加部門）」。沒調動的人仍是每月一張。
   - 清單裡每一關的人、每張單需要哪些關，都用**送出當時的單位／部門**找，不用送件人現在的身分。A 品牌時期的單只給 A 的區負責人、營運主管，B 的只給 B；兩邊互相看不到，也不會因為送件人調過去而看到舊單。
   - 找到的是**現任者**：區負責人、營運主管、指定人後來換人，還沒簽的關就找新的人。
@@ -109,6 +121,12 @@
 - **沒人可簽** → 顯示 `exception`，管理者待辦看得到；補到人就自動接上（狀態每次現算，不必改派）。
 - **誰看得到**：送件人、這張清單的簽核人（含還沒輪到的、簽過或退回過的）、系統管理者、財務部主管（沿用現行 `apvIsFinHead_`）。人資（`platform.staff`）與會計（`platform.remit`）看不到。
 
+- **明細只給凍結的那一版**（2026-12-14 外部審查第二輪）：看得到清單的人，不一定有權看原單的新版（例：送件人換品牌後改金額再送，舊品牌的主管打不開原單）。所以任何讀者（含送件人、管理者）從清單拿到的每一列，都只有該列凍結那一版的金額、事由、日期、類別：
+  - 原單還是同一版 → `now` 給那一版目前的狀態（例：已退回、已作廢）。
+  - 原單已有新版 → 只標 `superseded:true`，`now` 是 `null`；新版的版次、金額、狀態、事由、單位都不給。要看新版請開原單（`apvGet` 自己會檢查權限）。
+  - `moved_to`、`prev_list` 是別張清單的編號 → 這位讀者看得到那張清單才給，否則空字串。
+  - 列表、待辦、核准／退回／重新送簽的回應與紀錄文字，只有清單自己的筆數、合計、關卡與簽核人寫的說明，不含單據版次內容。
+
 ### 3.1 資料表（第一次產生才建，不進 `setupApprovals`；自動含在平台每日備份）
 
 - `apv_adv_monthly`：`id, month, emp, unit, dept, status, count, total, route_json, step, rev, sha256, created_at, updated_at`（一張清單一列；`unit`／`dept`＝送出當時的；status＝`signing`／`rejected`／`done`／`voided`）
@@ -129,11 +147,11 @@ List: {id, month, status:'signing'|'rejected'|'done'|'exception'|'voided', rev, 
        steps:[{role,label,status,by,at,dup,self_skip,warn,candidates:[{emp,name}]}], created_at, updated_at,
        can:{decide,resend}, reject_note?:{note,by,at}}
 items: {form_id, form_rev, submitted_at, date, desc, category, amount, status, need:[{role,label}], carry, prev_list,
-        now:{status,rev,amount}|null, valid, superseded, moved_to}
+        now:{status,rev,amount}|null（原單有新版＝null）, valid, superseded, moved_to}
 events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'void', note}
 ```
 - `count`、`total` 只算有效的；`items` 可能比 `count` 多（含 `superseded` 的列）。
-- 顯示規則：`superseded && moved_to` →「已改列到 <moved_to 的清單編號>」（例「已改列到 ADM-202701-<編號>」）；`superseded && !moved_to` →「已重新送出」；`!valid && !superseded` → 看 `now.status`（退回、撤回、作廢）。
+- 顯示規則：`superseded && moved_to` →「已改列到 <moved_to 的清單編號>」（例「已改列到 ADM-202701-<編號>」）；`superseded && !moved_to` →「已重新送出」（還沒進清單，或這位讀者看不到那張）；`!valid && !superseded` → 看 `now.status`（退回、撤回、作廢）。
 - `sender.unit_name`＝送出當時的單位。不同品牌有同名的店，同一個月可能有兩張 → 標題要帶 `brand_name`（總部帶 `dept_name`）。
 錯誤碼：`conflict`（版次或關卡不符）、`forbidden`、`not_found`、`bad_request`、`unauthorized`、`not_inited`。
 
@@ -173,10 +191,11 @@ events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'v
 1. `modules/approvals/lib.js` 的 `ROLE_LABEL` 補五個新 `role`，或優先顯示 `step.label`（`cards.js`、`views/submit.js`、`whereText`）。**沒做就開開關，畫面會出現 `adv_area` 這種代碼。**
 2. 關卡列表：`dup`＝「前面已簽過，自動完成」；`self_skip`＝「送件人本人，略過」；`warn` 顯示提示；`skipped`＝「沒有人，略過」。
 3. 送單畫面的預覽改成多關。
-4. 「待我簽」加「月底彙整」一區（`apvTodo.data.monthly`）；`index.js` 的 `badge()`、`alerts()`、手機待處理把 `monthly.length` 算進去。
-5. 清單詳情：明細表、`total` 與 `total_valid`、`carry`（上個月底最後送出）、`valid:false`／`superseded`／`moved_to`（顯示規則見第 4 節）、同月兩張時標題帶品牌或部門、核准、退回（必填原因）、送件人「重新送簽」（必填說明）。
-6. 核決權限頁：唯讀顯示 `data.adv` 的表、三位指定簽核人（`ok:false` 用紅字）與警示。
-7. 試跑模式白名單（`platform/dryrun.js`）已加兩支讀取。AI 小幫手題庫「個人代墊要由誰簽」要改。
+4. 逐關文字（新規則的單與月底清單）：退回後，有 `rej` 的那關寫「已退回（姓名）」（姓名從 `events` 找），其後沒輪到的寫「尚未輪到」；撤回、作廢的單沒簽到的關寫「未簽」。沒有 `matrix` 的單顯示不變。
+5. 「待我簽」加「月底彙整」一區（`apvTodo.data.monthly`）；`index.js` 的 `badge()`、`alerts()`、手機待處理把 `monthly.length` 算進去。
+6. 清單詳情：明細表、`total` 與 `total_valid`、`carry`（上個月底最後送出）、`valid:false`／`superseded`／`moved_to`（顯示規則見第 4 節）、同月兩張時標題帶品牌或部門、核准、退回（必填原因）、送件人「重新送簽」（必填說明）。
+7. 核決權限頁：唯讀顯示 `data.adv` 的表、三位指定簽核人（`ok:false` 用紅字）與警示。
+8. 試跑模式白名單（`platform/dryrun.js`）已加兩支讀取。AI 小幫手題庫「個人代墊要由誰簽」要改。
 
 ## 8. 退回
 
@@ -186,4 +205,4 @@ events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'v
 
 ## 9. 測試
 
-`test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-move.mock.test.mjs`（送出後調動矩陣、改派、退回再送、核決權限頁只給管理者）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）、`test/apv-adv-monthly-r1.mock.test.mjs`（外部審查第一輪的重現：調動、跨月重送、寫入中斷）、`test/apv-adv-monthly-random.mock.test.mjs`（600 組隨機時序，可帶組數與種子）。
+`test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-move.mock.test.mjs`（送出後調動矩陣、改派、退回再送、核決權限頁只給管理者）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）、`test/apv-adv-monthly-r1.mock.test.mjs`（外部審查第一輪的重現：調動、跨月重送、寫入中斷）、`test/apv-adv-monthly-random.mock.test.mjs`（600 組隨機時序，可帶組數與種子；含「任何讀者拿到的只能是該列凍結那一版」）、`test/apv-adv-r2.mock.test.mjs`（外部審查第二輪的重現：明細不帶新版、沒有 `fin_head`、退回後逐關文字）。

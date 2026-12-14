@@ -191,9 +191,9 @@ export const advBody = (amount, o) => Object.assign({ spend_date: '2026-12-10', 
 export function send(app, emp, amount, o) {
   return post(app, emp, 'apvSubmit', { client_id: 'client-' + (++cid) + '-x', type: (o && o.type) || 'advance', body: (o && o.body) || advBody(amount, o && o.b), files: [upload(app, emp)] });
 }
-export function resubmit(app, emp, id, amount) {
+export function resubmit(app, emp, id, amount, b) {
   const f = formRow(app, id);
-  return post(app, emp, 'apvResubmit', { id, rev: Number(f.rev), step: null, body: advBody(amount), files: [upload(app, emp)] });
+  return post(app, emp, 'apvResubmit', { id, rev: Number(f.rev), step: null, body: advBody(amount, b), files: [upload(app, emp)] });
 }
 export function decide(app, who, id, decision, note) {
   const g = post(app, 'admin', 'apvGet', { id }).data.form;

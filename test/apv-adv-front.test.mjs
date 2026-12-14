@@ -371,7 +371,7 @@ const ADV = (over) => ({
   ok(split(A, [A, LIST({ id: 'ADM-202611-DZY901', month: '2026-11', sender: S2 })]) === '', '不同月份不算');
   ok(split(A, [A, B, LIST({ id: 'ADM-202612-DZY901-3', sender: SHQ })]).includes('分成3張'), '三張也講得出來');
   // 2. superseded
-  const IT = (o) => ({ form_id: 'APV-261201-901', form_rev: 1, submitted_at: 1, date: '2026-12-01', desc: '冷藏櫃修理', category: 'repair', amount: 4800, status: 'signing', need: [{ role: 'adv_area', label: '區經理' }], carry: false, prev_list: '', now: { status: 'signing', rev: 2, amount: (o && o.amount) || 4800 }, valid: true, superseded: false, moved_to: '', ...o });
+  const IT = (o) => ({ form_id: 'APV-261201-901', form_rev: 1, submitted_at: 1, date: '2026-12-01', desc: '冷藏櫃修理', category: 'repair', amount: 4800, status: 'signing', need: [{ role: 'adv_area', label: '區經理' }], carry: false, prev_list: '', now: o && o.superseded ? null : { status: 'signing', rev: 1, amount: (o && o.amount) || 4800 }, valid: true, superseded: false, moved_to: '', ...o });
   const dsup = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 3000, total_valid: 3000, events: [], items: [
     IT({ form_id: 'APV-261201-901', valid: false, superseded: true, moved_to: 'ADM-202701-DZY901', amount: 4800 }),
     IT({ form_id: 'APV-261202-902', valid: false, superseded: true, moved_to: '', amount: 2000 }),

@@ -96,7 +96,7 @@ export function monthlyCardHtml(list, scope, esc, all) {
 
 function itemHtml(it, esc) {
   const valid = it.valid !== false;
-  // 原單已重新送出（有更新的版次）：後端給 superseded；舊資料只有 moved_to 時也當成已改列
+  // 原單已重新送出（有更新的版次）：後端只給 superseded，不給新版內容（now 是 null）；moved_to 也只在讀者看得到那張清單時才有。舊資料只有 moved_to 時也當成已改列
   const sup = it.superseded === true || (it.superseded === undefined && !!it.moved_to);
   const notes = [];
   if (it.carry) notes.push('上個月底最後送出，改列本月');
@@ -107,8 +107,6 @@ function itemHtml(it, esc) {
       const st = it.now && it.now.status ? (STATUS[it.now.status] || [it.now.status])[0] : '';
       notes.push(`目前單據${st ? `「${esc(st)}」` : '已不算數'}，不計入合計`);
     }
-  } else if (it.now && typeof it.now.amount === 'number' && typeof it.amount === 'number' && it.now.amount !== it.amount) {
-    notes.push(`目前單據金額 NT$ ${esc(money(it.now.amount))}（清單產生時 NT$ ${esc(money(it.amount))}）`);
   }
   const need = (it.need || []).map((n) => n && (n.label || '')).filter(Boolean);
   if (need.length) notes.push(`這筆需要：${esc(need.join('、'))}`);
@@ -130,7 +128,7 @@ export function monthlyDetailHtml(data, esc, fmt) {
   const l = (data && data.list) || {};
   const items = Array.isArray(l.items) ? l.items : [];
   const steps = (l.steps || []).map((s, i) => {
-    const x = advStepLine(s, i === l.step && l.status === 'signing');
+    const x = advStepLine(s, i === l.step && l.status === 'signing', false, { status: l.status, events: l.events, by: l.reject_note && l.reject_note.by });
     return `<li>${esc(x.mark)} ${esc(x.text)}${x.warn ? `<span class="field-hint">　${esc(x.warn)}</span>` : ''}</li>`;
   }).join('');
   const frozen = typeof l.total === 'number' ? l.total : 0;
