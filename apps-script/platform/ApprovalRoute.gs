@@ -410,7 +410,7 @@ function apvAttachCandidates_(route, ctx) {
 function apvReassignMembers_(route, index, status, ctx) {
   var step = route.steps[index];
   if (!step || step.role === 'self_sign') return [];
-  if (step.mx) return apvAdvReassign_(route, step, ctx);
+  if (step.mx) return apvAdvReassign_(route, step, status, ctx);
   var of = apvFindPerson_(ctx, step.of);
   var roles = [];
   if (step.role === 'direct') {
@@ -668,10 +668,14 @@ function apvAdvAdvance_(route0, ctx) {
   return out('exception', Math.max(0, steps.length - 1), []);
 }
 
-/** 改派的合格人選：這一關、或表上更高一級的人（同樣只看主要；送件人除外） */
-function apvAdvReassign_(route, step, ctx) {
+/**
+ * 改派的合格人選：這一關、或表上更高一級的人（同樣只看主要；送件人除外）。
+ * exception（往上補到底都沒人，停在最高那一關）→ 從「這張單金額所需的最高一級」起算，補到人就能接，不能降級。
+ */
+function apvAdvReassign_(route, step, status, ctx) {
   var chain = (route.matrix && route.matrix.chain) || [];
   var i = chain.indexOf(step.role);
+  if (status === 'exception') i = chain[0] === APV_ADV_SECOND_EYES[0] ? 0 : chain.indexOf(route.row.role);   // 只剩本人核准的單：財務部主管起算
   var of = apvFindPerson_(ctx, step.of);
   var seen = {}, out = [];
   (i === -1 ? [step.role] : chain.slice(i)).forEach(function (r) {

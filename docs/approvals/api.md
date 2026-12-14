@@ -68,3 +68,6 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 `apvFileAuthorize_(token)→{emp}`、`apvFileRegister_(emp, meta)→{id,path}`（登記成 state `putting`，此時不能綁、不能讀、不進備份）、`apvFileCommit_(id)`（jobs 把檔 rename 到位後呼叫：`putting`→`uploaded`，重複呼叫無害）、`apvFileAbort_(id)`（rename 失敗後呼叫：`putting`→`deleted`，只動 putting）、`apvFileCanRead_(token, id)→{ok,path,mime}`、
 `apvFileSweepList_()（uploaded 超過 24 小時、putting 超過 1 小時）／apvFileSweepDone_(ids)`、`apvBackupList_(afterSeq)→[{seq,id,path,sha256,form_id,rev}]`、
 `apvDigest_()→{count, title, text}`、`apvReconcile_()→{skipped}`。
+
+## 個人代墊核決表與月底彙整清單（2026-12-14）
+`apvAdvMonthlyList`／`Get`／`Decide`／`Resend`、`apvTodo.data.monthly`、`apvThresholdGet.data.adv`、`apvRoutePreview.data.matrix`、jobs 專用 `apvAdvMonthlyRun_(when)`：形狀見 `adv-matrix.md` 第 4、6 節（正本）。

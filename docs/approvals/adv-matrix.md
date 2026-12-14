@@ -1,0 +1,156 @@
+# 個人代墊核決表＋月底彙整清單（2026-12-14）
+
+只適用 `type=advance`（個人代墊）。單位請款、差旅餐費、費用請款、請購、人事異動的路線與行為不變。
+本文件優先於 `spec.md` §5、§15 與 2026-11-18「個人代墊最後一關一律財務部主管」的定案（僅限開關打開之後送的個人代墊）。
+
+## 1. 規則（主管原圖；金額是「單筆」，含上界；有標記的人由低到高逐關都要簽）
+
+| 送件人（主要職稱） | 第 1 級 | 第 2 級 | 第 3 級 | 第 4 級 |
+|---|---|---|---|---|
+| 店長 `sm` | ≤2,000 區經理 | ≤5,000 ＋營運主管 | ≤10,000 ＋執行長 | 以上 ＋總經理 |
+| 區經理 `am`、督導 `osv` | ≤3,000 營運主管 | ≤8,000 ＋執行長 | 以上 ＋總經理 | |
+| 訓練專員（訓練部 `hs`） | ≤3,000 訓練總監 | ≤8,000 ＋執行長 | 以上 ＋總經理 | |
+| 工程主任（工程部 `hs`） | ≤3,000 工程主管 | ≤8,000 ＋執行長 | 以上 ＋總經理 | |
+| 專案經理（其他總部部門 `hs`） | ≤3,000 財務主管 | ≤8,000 ＋執行長 | 以上 ＋總經理 | |
+| 總監（`hm`、`odir`、央廚 `rdd`） | ≤9,000 執行長 | 以上 ＋總經理 | | |
+
+**圖上沒有的送件人**（`pt`、`ft`、`ofs`、`ceo`、`gm`、`chair`、央廚 `pt`／`ft`／`fm`）：照現行「核決權限表」的級距，一位權限人簽。
+
+簽完最後一關就是 `handling`＝匯款清單待出帳，**不再自動附加財務部主管**。
+
+### 1.1 職稱對到系統裡的誰（唯一一處：`ApprovalRoute.gs` 的 `APV_ADV_MATRIX`，換對應、換級距都只改那裡）
+
+| 圖上 | 系統 |
+|---|---|
+| 區經理 | 這家店所屬區域的唯一負責人（區域設定；職稱 `am` 或 `osv`）。不看 `REGIONS_ON` 開關 |
+| 營運主管 | 主要單位＝同品牌辦公室、主要職稱 `odir` |
+| 訓練總監／工程主管／財務主管 | `APV_ADV_HEADS` 有指定 → 只認那一位；沒指定 → 主要部門是該部門且主要職稱 `hm` |
+| 執行長／總經理／董事長 | 主要職稱 `ceo`／`gm`／`chair` |
+
+- 都要在職且已開通帳號。**只看主要單位、部門、職稱；兼任（`extra_depts`、`store.sm@`）一律不算**，套哪張表也是。這個限制涵蓋開關打開後的所有個人代墊（含走現行級距的人），不影響其他單種與考勤。
+- 每關預期一位。查到兩位以上：任一位可簽，該關帶 `warn:'multi'`，核決權限頁資料也有警示。
+
+### 1.2 指定簽核人 `APV_ADV_HEADS`
+
+格式 `training:<編號>,eng:<編號>,fin:<編號>`（編號＝`DZY` 加三位數；大小寫、前後空白不拘；可只寫一部分）。
+指定的人不在職、查無、格式錯、同部門寫兩次 → **那一關視為沒人**（略過、往上），帶警示；不會改找該部門總監，也不會讓送單失敗。
+整段看不懂（例 `fin=DZY901`、部門代碼打錯）→ 不知道指的是誰，所以「沒有被正確指定的部門」全部視為格式錯。
+關卡在送單時凍結，**人是輪到那關時才找**（同現行）：改指定人，還沒簽的關就由新的人簽。
+
+### 1.3 邊界
+
+1. **某關沒人** → `skipped`，往後面的關走。**這筆金額所需的最高一級沒人** → 由表上更高一級補（區經理→營運主管→執行長→總經理→董事長）；補到底都沒人 → `exception`，等人資改派。
+   - 設計決定：例「店長 5,000、品牌沒有營運主管」＝區經理＋執行長，而不是只有區經理（他的權限只到 2,000）。要改成「低的關有人簽過就算」→ `APV_ADV_MATRIX.topVacantUp` 設 `false`。全部沒人時兩種設定都會往上。
+2. **送件人本人就是某關的人** → 該關 `skipped`（`self_skip:true`），其餘照簽，規則同 1；不會自己簽自己。
+3. **同一人後面又輪到** → 自動完成：`status:'done'`、`dup:true`，並寫一筆 `approve` 事件「前面的關已簽過，○○這一關自動完成」。例：財務指定人＝總經理，專案經理 8,001 以上＝財務主管（他）→ 執行長 → 總經理自動完成。被人資改派的關不自動，要本人按。
+4. **走現行級距、而且送件人本人就是權限人**（整張只剩本人核准）→ 保留一關「財務部主管」（只看主要）；找不到就往上找**非本人**的執行長→總經理→董事長；都沒有 → `exception`。會這樣的身分（以預設核決權限表）：廠長 ≤5,000、執行長 ≤10,000、總經理 ≤30,000、董事長任何金額。
+   - 這一關用「主要財務總監」，**不看** `APV_ADV_HEADS` 的 fin。
+   - 主管說的「連最高級都是本人才沿用本人核准」：圖上的送件人都在簽核人之下，不會發生；會發生的只有上述身分，並多留一位非本人。
+5. 人資改派：只能給這一關或表上更高一級的人；`exception` 時從「這筆金額所需的最高一級」起算，不能降級。
+
+## 2. 路線資料（`apv_forms.route_json`）
+
+新規則的單多了 `route.matrix`，關卡多了 `mx`、`label`；沒有 `matrix` 的單走原本的程式。
+
+```json
+{"v":1,"thr_ver":0,"row":{"seq":3,"max":10000,"role":"ceo"},"handler":"fin",
+ "matrix":{"v":1,"table":"store","name":"店長","chain":["adv_area","adv_ops","ceo","gm","chair"]},
+ "steps":[{"role":"adv_area","label":"區經理","mx":1,"scope":"<單位>","of":"<送件人>","status":"pending"}]}
+```
+
+- `matrix.table`：`store`／`area`／`trainer`／`engineer`／`pm`／`director`，或 `spend`（現行級距）。
+- 新的 `role`：`adv_area`、`adv_ops`、`adv_train`、`adv_eng`、`adv_fin`；其餘沿用。
+- 關卡可能另有：`self`（本人核准）、`dup`（自動完成）、`self_skip`（本人所以略過）、`warn`＝`multi`／`head_not_found`／`head_inactive`／`head_bad_format`。
+
+## 3. 月底彙整清單
+
+每位送件人每月一張，列當月送出的每一筆；請「各單依單筆金額實際需要的權限人」**聯集**，由低到高各簽一次。不影響原單簽核、出帳、損益、匯款清單。
+
+- **算進來**：狀態 `signing`、`handling`、`done`、`exception`。**不算**：退回未再送、撤回、作廢。沒有單的人不產生。
+- **簽核人**：每張單扣掉「略過的關、本人核准的關、自動附加的財務部主管」後的角色聯集；**不用月合計套級距**。若整張清單都是本人核准的單 → 同 1.3-4，至少一位非本人。找人、略過、往上、自動完成都跟原單同一套。
+- **歸屬（不漏、不重）**：一次送出＝「單號＋版次」，只進一張清單。產生當下把**到那一刻為止、還沒進過任何清單**的都收進來：
+  - 月底產生後到午夜前才送的 → 進**下個月**的清單，該筆 `carry:true`；那個人當月還沒有清單的話，隔天補產時補一張當月的。
+  - 進過清單後才被退回、改金額再送 → 是新的一次送出，進再送之後的那張清單（`prev_list`＝之前列在哪張）；舊清單內容不變，該筆 `valid:false`、`moved_to`。
+  - 合計：`total`＝凍結的；`total_valid`＝目前仍算數的。所有清單的 `total_valid` 相加不會重複算。
+  - 第一次打開開關：之前送出、從沒進過清單的個人代墊會一起進第一張（目前正式環境 0 張）。
+- **重跑**：唯一鍵＝送件人＋月份（清單編號 `ADM-YYYYMM-<編號>`），已有就跳過。
+- **凍結**：明細與雜湊在產生時寫死；核准事件記當時的雜湊。
+- **退回**：該關的人寫原因退回 → `rejected` → 送件人待辦出現 → 他處理完（例：請人資作廢重複的單）按「重新送簽」並寫說明 → 版次＋1、用原本那幾張單的最新內容重新凍結、每關重簽。不加新單；已作廢／退回未再送／已改列別張的拿掉；一筆不剩 → `voided`。舊版明細保留。
+- **沒人可簽** → 顯示 `exception`，管理者待辦看得到；補到人就自動接上（狀態每次現算，不必改派）。
+- **誰看得到**：送件人、這張清單的簽核人（含還沒輪到的、簽過或退回過的）、系統管理者、財務部主管（沿用現行 `apvIsFinHead_`）。人資（`platform.staff`）與會計（`platform.remit`）看不到。
+
+### 3.1 資料表（第一次產生才建，不進 `setupApprovals`；自動含在平台每日備份）
+
+- `apv_adv_monthly`：`id, month, emp, unit, status, count, total, route_json, step, rev, sha256, created_at, updated_at`（一張清單一列；status＝`signing`／`rejected`／`done`／`voided`）
+- `apv_adv_monthly_items`：`list_id, list_rev, seq, form_id, form_rev, submitted_at, spend_date, desc, category, amount, status, need, prev_list`（一筆一列，只追加；`need`＝角色代碼逗號分隔）
+- 簽核紀錄寫在既有的 `apv_events`，`form_id`＝清單編號。
+
+## 4. API（都走平台 `/exec`，回應外層照 api.md）
+
+| action | 請求 payload | 回應 data |
+|---|---|---|
+| `apvAdvMonthlyList`（讀） | `{month?:'YYYY-MM'}` | `{on, lists:[List]}`，只有我看得到的，新的在前 |
+| `apvAdvMonthlyGet`（讀） | `{id}` | `{list: List＋{items, total_valid, events}}`；看不到＝`not_found` |
+| `apvAdvMonthlyDecide`（寫） | `{id, rev, step, decision:'approve'\|'reject', note}`（退回必填 1～200 字） | `{status, step}` |
+| `apvAdvMonthlyResend`（寫） | `{id, rev, note}`（必填 1～200 字；只有送件人） | `{status, rev, count, total}` |
+
+```
+List: {id, month, status:'signing'|'rejected'|'done'|'exception'|'voided', rev, step, sender:{emp,name,unit_name}, count, total,
+       steps:[{role,label,status,by,at,dup,self_skip,warn,candidates:[{emp,name}]}], created_at, updated_at,
+       can:{decide,resend}, reject_note?:{note,by,at}}
+items: {form_id, form_rev, submitted_at, date, desc, category, amount, status, need:[{role,label}], carry, prev_list,
+        now:{status,rev,amount}|null, valid, moved_to}
+events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'void', note}
+```
+錯誤碼：`conflict`（版次或關卡不符）、`forbidden`、`not_found`、`bad_request`、`unauthorized`、`not_inited`。
+
+既有 action 的變動：
+- `apvTodo`：多 `data.monthly:[List＋{act}]`，`act`＝`sign`（輪到我簽）／`resend`（我的清單被退回）／`exception`（只給管理者）。**開關關且沒有待辦時沒有這一欄**，前端要當成 `[]`。
+- `apvThresholdGet`：多 `data.adv`（唯讀）。開關開＝看得到這頁的人都有；開關關＝只有系統管理者有（上線前核對用）。
+  ```
+  adv: {on, monthly_on,
+        tables:[{key,name,rows:[{max:number|null, signers:[{role,label}]}]}],
+        heads:[{dept, dept_name, role, label, emp_no, name, ok, source:'assigned'|'dept_head'|'none', error, people:[{emp,name}]}],
+        warnings:[{code:'multi'|'vacant'|'head_not_found'|'head_inactive'|'head_bad_format', role, label, scope, names}]}
+  ```
+  `ok`＝這一關現在有人能簽；沒指定而該部門有兩位總監時 `emp_no` 留空、看 `people`。
+- `apvRoutePreview`：新規則時多 `matrix:{table,name}`，`steps` 會有多關。候選人空白的 `pending` 關＝目前沒人，輪到時會略過。
+
+## 5. 開關與 Script Property
+
+| 名稱 | 值 | 作用 |
+|---|---|---|
+| `APV_ADV_MATRIX_ON` | 恰好 `1` | 新送與退回再送的個人代墊走新規則。已送出的單看路線快照、不看開關 |
+| `APV_ADV_HEADS` | 見 1.2 | 三關指定簽核人（真實編號只放正式設定，不進 repo） |
+| `APV_ADV_MONTHLY_ON` | 恰好 `1` | 產生月底清單。已產生的照常可簽 |
+
+兩個開關互相獨立。開關關閉時所有單種的路線與改版前逐字相同：`test/apv-adv-off.test.mjs` 對照 `test/fixtures/apv-adv-golden.json`（用改版前的 .gs 產生，重產方法寫在測試檔頭）。
+
+## 6. mini 要接的事（repo dzy-minikit，本次沒改）
+
+1. `apps/dzy-platform/app.json`：`gas`／`gasSource` 加 `ApprovalAdvMonthly.gs`（放 `Approvals.gs` 後面）；`props` 加 `APV_ADV_MATRIX_ON`、`APV_ADV_HEADS`、`APV_ADV_MONTHLY_ON`；`readActions` 加 `apvAdvMonthlyList`、`apvAdvMonthlyGet`。`.env` 鍵名是 `GAS_PROP_<名稱>`。改完 sync-gas、重算 `SOURCE.sha256`。
+2. `apv.js` 的 `TASKS` 加兩個（失敗回 false 走既有重試）：
+   - `23:30` → `gas('apvAdvMonthlyRun_')`：月底那天產生當月。
+   - `00:20` → `gas('apvAdvMonthlyRun_', '<昨天 YYYY-MM-DD，台北>')`：昨天是月底就補齊。**一定要帶昨天的日期**；月底當天凌晨不帶日期呼叫會太早產生，當天的單全部變成下個月帶入。
+   - 回傳 `{ok, off?, months, created:[編號], existed}` 或 `{ok:false, error:'busy'|…}`。每月 1～7 號呼叫都會補上個月（停機幾天也補得到）；超過 7 天不自動補，可手動帶月底日期 `'2026-12-31'`，或由下一張清單帶入。
+3. 不發 LINE、不寄信；`apvDigest_`（每日卡關彙整）不含清單。
+
+## 7. 前端要做的
+
+1. `modules/approvals/lib.js` 的 `ROLE_LABEL` 補五個新 `role`，或優先顯示 `step.label`（`cards.js`、`views/submit.js`、`whereText`）。**沒做就開開關，畫面會出現 `adv_area` 這種代碼。**
+2. 關卡列表：`dup`＝「前面已簽過，自動完成」；`self_skip`＝「送件人本人，略過」；`warn` 顯示提示；`skipped`＝「沒有人，略過」。
+3. 送單畫面的預覽改成多關。
+4. 「待我簽」加「月底彙整」一區（`apvTodo.data.monthly`）；`index.js` 的 `badge()`、`alerts()`、手機待處理把 `monthly.length` 算進去。
+5. 清單詳情：明細表、`total` 與 `total_valid`、`carry`（上個月底最後送出）、`valid:false`／`moved_to`、核准、退回（必填原因）、送件人「重新送簽」（必填說明）。
+6. 核決權限頁：唯讀顯示 `data.adv` 的表、三位指定簽核人（`ok:false` 用紅字）與警示。
+7. 試跑模式白名單（`platform/dryrun.js`）已加兩支讀取。AI 小幫手題庫「個人代墊要由誰簽」要改。
+
+## 8. 退回
+
+1. **關開關就好**：`APV_ADV_MATRIX_ON`、`APV_ADV_MONTHLY_ON` 拿掉或設 `0` 後重啟平台。之後新送的走舊規則，已送出的照原路線簽完。**簽核中的單靠新程式，所以關開關後程式要留著。**
+2. 真要退程式版本，先確認：`apv_forms` 裡 `type=advance`、`status` 是 `signing` 或 `exception`、`route_json` 含 `"matrix"` 的是 **0 張**（舊程式不認得新關卡，會變成「找不到簽核人」）；`apv_adv_monthly` 沒有 `signing`／`rejected` 的清單（舊程式看不到，會停在那裡）。`handling`、`done` 的不受影響。
+3. 兩張新表留著無害，不用刪。
+
+## 9. 測試
+
+`test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）。

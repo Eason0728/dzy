@@ -42,7 +42,7 @@ function apvAdvmTargets_(ms) {
 /**
  * 一張單依單筆金額實際需要的權限人：{roles, chain}。
  * 新規則的單＝圖上（或級距）那幾關；舊規則的單＝財務部主管「之前」那一關。跳過的關、本人核准的關、自動附加的財務部主管都不算。
- * 整張沒人可簽（exception）→ 用最後跳過的那一級（清單自己會再往上找）。
+ * 補到最高仍沒人（exception）→ 加上這筆金額原本所需的最高一級（清單簽核時現查，補到人就接得下去）。
  */
 function apvAdvmNeed_(route) {
   var steps = (route && route.steps) || [];
@@ -52,7 +52,10 @@ function apvAdvmNeed_(route) {
     own.push(steps[i]);
   }
   var roles = own.filter(function (s) { return s.status !== 'skipped' && !s.self; }).map(function (s) { return s.role; });
-  if (!roles.length && own.length && own[own.length - 1].status === 'skipped') roles = [own[own.length - 1].role];
+  if (own.length && own[own.length - 1].status === 'skipped') {
+    var top = route.matrix && route.matrix.chain[0] === APV_ADV_SECOND_EYES[0] ? APV_ADV_SECOND_EYES[0] : (route.row ? route.row.role : own[0].role);
+    if (roles.indexOf(top) === -1) roles.push(top);
+  }
   var chain = route && route.matrix ? (route.matrix.chain || []) : APV_ROLES.slice(Math.max(0, APV_ROLES.indexOf(roles[0])));
   return { roles: roles, chain: roles.length ? chain : [] };
 }
