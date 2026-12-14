@@ -21,6 +21,83 @@ export const PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];
 export const REMIT_TYPES = ['advance', 'unitpay', 'travel'];
 export const KIND_LABEL = { leave: '離職', transfer: '調職', raise: '調薪' };
 export const CATEGORY = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** 類別顯示名：個人代墊選了自訂類別（category=other＋category_note）就顯示自訂名稱，否則照舊查名稱表；只認自己的鍵（constructor 這類字不會查到 Object 原型） */
+export function catLabel(type, b) {
+  const x = b || {};
+  if (type === 'advance' && x.category === 'other' && typeof x.category_note === 'string' && x.category_note.trim()) return x.category_note.trim();
+  return hasOwn(CATEGORY, x.category) ? CATEGORY[x.category] : x.category;
+}
+
+// ── 個人代墊自訂類別（2026-12-15；後端 Approvals.gs apvCatNoteCheck_ 是正本，這裡只是先擋）──
+export const CAT_NOTE_MAX = 20;
+export const CAT_NEW = '__new';     // 下拉「＋ 新增自訂類別」的內部值，只在畫面上用，絕不送後端
+export const CAT_SAVED = 'c:';      // 本機記住的自訂類別的內部值前綴（c:<名稱>），同樣不送後端
+export const ADV_CATS_MAX = 20;
+/** 自訂類別名稱正規化：連續空白與換行併成一個空白、去頭尾；空＝沒有。回 {ok, name} 或 {ok:false, msg} */
+export function normCatName(v) {
+  const s = String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/.test(s)) return { ok: false, msg: '自訂類別名稱不能含控制字元' };
+  if (Array.from(s).length > CAT_NOTE_MAX) return { ok: false, msg: `自訂類別名稱最多 ${CAT_NOTE_MAX} 字` };
+  if (hasOwn(CATEGORY, s)) return { ok: false, msg: '這個名稱不能使用，請換一個' };   // 跟內部代碼（repair、other…）同字的後端不收
+  return { ok: true, name: s };
+}
+/** 下拉的值＋自訂名稱欄 → 要送的 {category, category_note?}。自訂名稱同既有名稱（例「交通」）→ 選回既有類別、不帶 note。回 {error} 表示要擋下 */
+export function resolveAdvCat(sel, note) {
+  const s = typeof sel === 'string' ? sel : '';
+  let name = null;
+  if (s === CAT_NEW) name = note;
+  else if (s.indexOf(CAT_SAVED) === 0) name = s.slice(CAT_SAVED.length);
+  if (name === null) return hasOwn(CATEGORY, s) ? { category: s } : { error: '請選類別' };
+  const n = normCatName(name);
+  if (!n.ok) return { error: n.msg };
+  if (!n.name) return { error: '請填自訂類別名稱' };
+  const same = Object.keys(CATEGORY).filter((k) => CATEGORY[k] === n.name)[0];
+  if (same) return { category: same };
+  return { category: 'other', category_note: n.name };
+}
+/** 送單畫面下拉的狀態：從草稿或舊單的 body 還原。回 {sel, note}（sel 是下拉值）；saved＝本機記住的名稱 */
+export function advCatState(v, saved) {
+  const x = v || {};
+  const list = Array.isArray(saved) ? saved : [];
+  let note = typeof x.category_note === 'string' ? x.category_note : '';
+  let sel = typeof x.category === 'string' ? x.category : '';
+  if (sel === 'other' && note.trim()) sel = CAT_NEW;                       // 舊單、退回再送：category=other＋category_note
+  if (sel.indexOf(CAT_SAVED) === 0) { note = sel.slice(CAT_SAVED.length); sel = CAT_NEW; }
+  if (sel === CAT_NEW) {
+    const n = normCatName(note);
+    if (n.ok && n.name && list.indexOf(n.name) !== -1) return { sel: CAT_SAVED + n.name, note: n.name };   // 記住的清單裡有 → 直接選那一項
+    return { sel: CAT_NEW, note };
+  }
+  return { sel, note: '' };
+}
+export function advCatsKey(userId) { return `dzy.u.${userId}.apv_adv_cats`; }
+export function loadAdvCats(storage, userId) {
+  if (!storage || !userId) return [];
+  try {
+    const a = JSON.parse(storage.getItem(advCatsKey(userId)) || '[]');
+    if (!Array.isArray(a)) return [];
+    const out = [];
+    a.forEach((x) => { if (typeof x === 'string') { const n = normCatName(x); if (n.ok && n.name && out.indexOf(n.name) === -1 && out.length < ADV_CATS_MAX) out.push(n.name); } });
+    return out;
+  } catch (e) { return []; }
+}
+function saveAdvCats(storage, userId, list) {
+  if (!storage || !userId) return false;
+  try { storage.setItem(advCatsKey(userId), JSON.stringify(list.slice(0, ADV_CATS_MAX))); return true; } catch (e) { return false; }
+}
+/** 送出成功後記住這個自訂名稱（最新的排最前面，最多 20 個）；讀寫失敗不影響送單 */
+export function rememberAdvCat(storage, userId, name) {
+  const n = normCatName(name);
+  if (!n.ok || !n.name) return false;
+  const list = loadAdvCats(storage, userId).filter((x) => x !== n.name);
+  list.unshift(n.name);
+  return saveAdvCats(storage, userId, list);
+}
+/** 從本機選單移除（不影響已送出的單） */
+export function forgetAdvCat(storage, userId, name) {
+  return saveAdvCats(storage, userId, loadAdvCats(storage, userId).filter((x) => x !== name));
+}
 export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資部' };
 // brand_dir：品牌辦公室總監；中央工廠是廚藝總監（docs/org/spec.md 第 15 節）。head：門市店長、中央工廠廠長
 export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
@@ -242,7 +319,7 @@ export function toCsv(rows, fmtTime) {
     if (k.indexOf('travel_') === 0) v = travelPart(r, k.slice(7));
     if (timeKeys[k] && v) v = ft(v);
     if (k === 'type') v = TYPE_LABEL[v] || v;
-    if (k === 'category') v = r.type === 'travel' && (!v || v === 'travel') ? '差旅餐費' : (CATEGORY[v] || v);
+    if (k === 'category') v = r.type === 'travel' && (!v || v === 'travel') ? '差旅餐費' : (hasOwn(CATEGORY, v) ? CATEGORY[v] : v);
     if (k === 'desc' && r.pnl_note) v = `${v === undefined || v === null ? '' : v}【${r.pnl_note}】`;   // 差旅單單位沒有損益對照（後端給；2026-12-14 審查 B3），不加欄、加在說明後面
     return csvCell(v);
   }).join(','));
