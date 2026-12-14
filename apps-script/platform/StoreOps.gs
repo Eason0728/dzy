@@ -985,7 +985,7 @@ function storeSelfClocks_(p, org) {
   if (!p || !p.emp || !clkSheetsReady_()) return [];
   var approval = attNeedOf_(p, org, 'hours') !== null;
   var seen = {}, out = [];
-  // 個人例外（STORE_NOT_SUPPORT_EX）的總部同仁：在別家打卡、班表在總部自填（2026-11-03 Eason：財務部吳佳宜）→ 那家的帳號也列，多 home_clock＝hq；
+  // 個人例外（STORE_NOT_SUPPORT_EX）的總部同仁：在別家打卡、班表在總部自填（2026-11-03 Eason：財務部一位同仁）→ 那家的帳號也列，多 home_clock＝hq；
   // 營運系統要另外設 sch_home（server/tools/set-sched-home.js）才會用，沒設＝不進任何店
   var exClocks = storeIsHqTarget_(p, org) ? (STORE_NOT_SUPPORT_EX[stfStr_(p.emp)] || []) : [];
   clkMaps_().forEach(function (m) {
