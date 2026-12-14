@@ -161,7 +161,7 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
 
   const w = post(app, 'admin', 'apvThresholdGet').data.adv;
   ok(eq(w.heads.map((x) => [x.dept, x.emp_no, x.name, x.ok, x.source]), [['training', 'DZY915', '測試辰', true, 'assigned'], ['eng', 'DZY905', '測試戊', true, 'assigned'], ['fin', 'DZY904', '測試丁', true, 'assigned']]), '核決權限頁：三位指定簽核人', w.heads);
-  ok(eq(post(app, 'DZY901', 'apvThresholdGet').data.adv.heads, w.heads) && w.on === true, '開關開：看得到核決權限頁的人都看得到');
+  ok(post(app, 'DZY901', 'apvThresholdGet').data.adv === undefined && w.on === true, '開關開：也只有管理者看得到，其他人的回應不含 adv');
   const off = freshApp({ heads: H });
   ok(post(off, 'DZY901', 'apvThresholdGet').data.adv === undefined && post(off, 'admin', 'apvThresholdGet').data.adv.on === false, '開關關：一般人的回應與現行相同，只有管理者看得到（上線前核對用）');
 

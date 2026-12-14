@@ -48,17 +48,31 @@
    - 主管說的「連最高級都是本人才沿用本人核准」：圖上的送件人都在簽核人之下，不會發生；會發生的只有上述身分，並多留一位非本人。
 5. 人資改派：只能給這一關或表上更高一級的人；`exception` 時從「這筆金額所需的最高一級」起算，不能降級。
 
+### 1.4 送出後調動（只限有 `matrix` 的單）
+
+送件人送出後換品牌、店、區、總部部門或職稱，**已送出、還沒簽完的單不跟著人走**：
+
+- **找人**：未簽的關一律用**送出當時的單位**（`apv_forms.unit`）**與部門**（`matrix.dept`）找，找到的是**現任者**（主管換人＝新任的人簽）。待辦、單張、收據照片、核准退回、改派人選、`exception` 恢復、每日對帳都同一套。
+- **誰看得到**：新單位的主管看不到、也不能簽（回 `not_found`）；送出時單位輪到的人看得到、能簽。
+- **關卡與級距**維持送出時凍結：店長升區經理，舊單仍照店長表簽完。調走又調回也不會多出或少掉關卡。
+- **不能自簽**：送件人自己變成舊單位那一關的主管 → 那一關照 1.3-2 略過，也不能改派給他。
+- **退回再送、新送的單**：照再送當下的新單位、職稱、開關重建（新的一版）。第一版簽過或退回過的人仍看得到單，但不能簽第二版。
+- **送件人離職或停用**：照現行，單子留在原處、由送出時單位的人照常簽完；要停掉由人資作廢，被退回時只有本人能再送。
+- 沒有 `matrix` 的單（舊路線的個人代墊、其他單種）：照舊跟著送件人「現在」的單位找人，這次沒有改。
+
+做法：`Approvals.gs` 的 `apvRCtx_` 對這類單改用月底清單同一支 `apvAdvmRCtx_`；建新版路線的 `apvRouteFor_` 固定用現在的身分。
+
 ## 2. 路線資料（`apv_forms.route_json`）
 
 新規則的單多了 `route.matrix`，關卡多了 `mx`、`label`；沒有 `matrix` 的單走原本的程式。
 
 ```json
 {"v":1,"thr_ver":0,"row":{"seq":3,"max":10000,"role":"ceo"},"handler":"fin",
- "matrix":{"v":1,"table":"store","name":"店長","chain":["adv_area","adv_ops","ceo","gm","chair"]},
+ "matrix":{"v":1,"table":"store","name":"店長","dept":"","chain":["adv_area","adv_ops","ceo","gm","chair"]},
  "steps":[{"role":"adv_area","label":"區經理","mx":1,"scope":"<單位>","of":"<送件人>","status":"pending"}]}
 ```
 
-- `matrix.dept`：送件人**送出當時**的部門（`apv_forms` 只記單位）。只給月底清單分張、找部門主管用，逐關簽核不看。
+- `matrix.dept`：送件人**送出當時**的部門（`apv_forms` 只記單位）。逐關找人（1.4）與月底清單分張都用它。
 - `matrix.table`：`store`／`area`／`trainer`／`engineer`／`pm`／`director`，或 `spend`（現行級距）。
 - 新的 `role`：`adv_area`、`adv_ops`、`adv_train`、`adv_eng`、`adv_fin`；其餘沿用。
 - 關卡可能另有：`self`（本人核准）、`dup`（自動完成）、`self_skip`（本人所以略過）、`warn`＝`multi`／`head_not_found`／`head_inactive`／`head_bad_format`。
@@ -72,7 +86,7 @@
 - **調動＝分張**（2026-12-14 外部審查後補）：唯一鍵是「送件人＋月份＋**送出當時的單位**（總部再加部門）」。沒調動的人仍是每月一張。
   - 清單裡每一關的人、每張單需要哪些關，都用**送出當時的單位／部門**找，不用送件人現在的身分。A 品牌時期的單只給 A 的區負責人、營運主管，B 的只給 B；兩邊互相看不到，也不會因為送件人調過去而看到舊單。
   - 找到的是**現任者**：區負責人、營運主管、指定人後來換人，還沒簽的關就找新的人。
-  - 送出後調動過的單，需要的關卡以「送出當時凍結的路線」（`apv_revisions.route_json`）重算，因為原單會照送件人現在的單位略過關卡。
+  - 送出後調動過的單，需要的關卡以「送出當時凍結的路線」（`apv_revisions.route_json`）重算：舊規則的單會照送件人現在的單位略過關卡，不能直接拿來用（新規則的單已不受調動影響，見 1.4）。
   - 總部部門：新規則的單看 `matrix.dept`；舊規則（核決表開關關）的單看「單位主管」那關的範圍。舊規則又沒有單位主管關的總部單＝查不到送出時部門，自成一張（寧可多一張，不猜部門）。
 - **歸屬（不漏、不重）**：一次送出＝「單號＋版次」。不變式：**每次送出，在產生當下仍有效的版本，恰好進一張清單。** 產生當下把**到那一刻為止、還沒進過任何清單**的都收進來：
   - 月底產生後到午夜前才送的 → 進**下個月**的清單，該筆 `carry:true`；那個人（在那個單位）當月還沒有清單的話，隔天補產時補一張當月的。
@@ -119,13 +133,13 @@ items: {form_id, form_rev, submitted_at, date, desc, category, amount, status, n
 events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'void', note}
 ```
 - `count`、`total` 只算有效的；`items` 可能比 `count` 多（含 `superseded` 的列）。
-- 顯示規則：`superseded && moved_to` →「已改列 <moved_to 的月份>」；`superseded && !moved_to` →「已重新送出」；`!valid && !superseded` → 看 `now.status`（退回、撤回、作廢）。
+- 顯示規則：`superseded && moved_to` →「已改列到 <moved_to 的清單編號>」（例「已改列到 ADM-202701-<編號>」）；`superseded && !moved_to` →「已重新送出」；`!valid && !superseded` → 看 `now.status`（退回、撤回、作廢）。
 - `sender.unit_name`＝送出當時的單位。不同品牌有同名的店，同一個月可能有兩張 → 標題要帶 `brand_name`（總部帶 `dept_name`）。
 錯誤碼：`conflict`（版次或關卡不符）、`forbidden`、`not_found`、`bad_request`、`unauthorized`、`not_inited`。
 
 既有 action 的變動：
 - `apvTodo`：多 `data.monthly:[List＋{act}]`，`act`＝`sign`（輪到我簽）／`resend`（我的清單被退回）／`exception`（只給管理者）。**開關關且沒有待辦時沒有這一欄**，前端要當成 `[]`。
-- `apvThresholdGet`：多 `data.adv`（唯讀）。開關開＝看得到這頁的人都有；開關關＝只有系統管理者有（上線前核對用）。
+- `apvThresholdGet`：多 `data.adv`（唯讀）。**不論開關都只有系統管理者有**（含指定簽核人與設定警示）；其他人的回應只有 `ver`、`rows`，跟改版前相同。送單預告走 `apvRoutePreview`，不受影響。
   ```
   adv: {on, monthly_on,
         tables:[{key,name,rows:[{max:number|null, signers:[{role,label}]}]}],
@@ -172,4 +186,4 @@ events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'v
 
 ## 9. 測試
 
-`test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）、`test/apv-adv-monthly-r1.mock.test.mjs`（外部審查第一輪的重現：調動、跨月重送、寫入中斷）、`test/apv-adv-monthly-random.mock.test.mjs`（600 組隨機時序，可帶組數與種子）。
+`test/apv-adv-matrix.test.mjs`（原圖每個上下邊界、缺人、兼任、指定、自動完成、開關）、`test/apv-adv-move.mock.test.mjs`（送出後調動矩陣、改派、退回再送、核決權限頁只給管理者）、`test/apv-adv-monthly.mock.test.mjs`（月底判斷、補產、歸屬、退回、權限）、`test/apv-adv-off.test.mjs`（開關關閉逐字相同）、`test/apv-adv-monthly-r1.mock.test.mjs`（外部審查第一輪的重現：調動、跨月重送、寫入中斷）、`test/apv-adv-monthly-random.mock.test.mjs`（600 組隨機時序，可帶組數與種子）。

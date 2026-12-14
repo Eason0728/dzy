@@ -339,8 +339,13 @@ function apvName_(c, emp) {
 }
 function apvUnitName_(c, unit) { return c.org.unit[unit] ? c.org.unit[unit].name : unit; }
 
-/** 路線計算用的脈絡：送件人（與人事單的對象）永遠不能簽自己的單 */
+/**
+ * 路線計算用的脈絡：送件人（與人事單的對象）永遠不能簽自己的單。
+ * 個人代墊核決表的單（route.matrix）：查「送件人是誰」一律回送出當時的單位／部門（f.unit、matrix.dept），與月底清單同一支 apvAdvmRCtx_；
+ * 送件人後來調動，未簽的關仍由送出時單位的現任簽核人簽，新單位的主管看不到。其他單照送件人現在的身分，行為不變。
+ */
 function apvRCtx_(c, f) {
+  if (f.type === 'advance' && f.route && f.route.matrix) return apvAdvmRCtx_(c, { emp: f.sender, unit: f.unit, dept: apvStr_(f.route.matrix.dept) });
   var ex = [f.sender];
   if (f.subject) ex.push(f.subject);
   var rc = { org: c.org, people: c.people, byEmp: c.byEmp, exclude: ex };
@@ -607,10 +612,9 @@ function handleApvThresholdGet_(token) {
   var t = apvReadTable_();
   if (!t) return apvNotInited_();
   var data = { ver: t.ver, rows: t.rows.map(apvThrRowView_) };
-  // 個人代墊核決表（唯讀顯示）：開關開＝能看這頁的人都有；開關關＝只有系統管理者有（上線前核對三位指定簽核人用）
-  var advOn = apvAdvMatrixOn_();
-  if (advOn || c.isAdmin) {
-    data.adv = Object.assign({ on: advOn, monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_() },
+  // 個人代墊核決表（唯讀顯示，含指定簽核人的編號姓名與設定警示）：不論開關都只給系統管理者；送單預告走 apvRoutePreview，不靠這裡
+  if (c.isAdmin) {
+    data.adv = Object.assign({ on: apvAdvMatrixOn_(), monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_() },
       apvAdvInfo_({ org: c.org, people: c.people, byEmp: c.byEmp, advHeads: apvAdvHeadsNow_(c) }));
   }
   return { ok: true, data: data };
@@ -801,9 +805,9 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
   return apvFail_('bad_request', 'type 不合法');
 }
 
-/** 路線＋懶式重解。回 {ok, route, eff} */
+/** 建新的一版路線＋懶式重解。回 {ok, route, eff}。一律用送件人「現在」的身分：退回再送時 f.route 還是上一版的，不能帶進來 */
 function apvRouteFor_(c, f, kind, amount, subject, table, signedAtSubmit) {
-  var rctx = apvRCtx_(c, f);
+  var rctx = apvRCtx_(c, { type: f.type, sender: f.sender, subject: f.subject });
   var built = apvBuildRoute_({ type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit,
     advMatrix: f.type === 'advance' && apvAdvMatrixOn_() });
   if (!built.ok) return apvFail_(built.error, built.error === 'not_inited' ? '核決權限表還沒建立' : '路線建立失敗');

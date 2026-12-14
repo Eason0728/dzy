@@ -17,7 +17,7 @@ export function mountThr(el, ctx) {
   let ver = 0;
   let orig = [];   // 伺服器上的版本（正規化）
   let rows = [];   // 編輯中：{max: string|null, store_role, hq_role}
-  let adv = null;  // 個人代墊新規則（唯讀；apvThresholdGet.data.adv，開關開或關管理者都看得到；舊後端沒有就 null）
+  let adv = null;  // 個人代墊新規則（唯讀；apvThresholdGet.data.adv，只有系統管理者拿得到；其他人與舊後端沒有就 null）
 
   function fresh(list) {
     return list.map((r) => ({ max: r.max === null || r.max === undefined ? null : String(r.max), store_role: r.store_role, hq_role: r.hq_role }));

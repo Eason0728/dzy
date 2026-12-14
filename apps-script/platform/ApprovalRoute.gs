@@ -583,7 +583,7 @@ function apvAdvNewStep_(role, of, ctx) {
 }
 
 /** 建路線（apvBuildRoute_ 在 advMatrix 時轉來）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才留第二雙眼睛 */
-function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_forms 只記單位）：月底清單依它分張、找部門主管，逐關簽核不看
+function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_forms 只記單位）：逐關找人（apvRCtx_）與月底清單分張都用它，送件人後來調動也不變
   var ctx = input.ctx, sender = input.sender;
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.advance || '' };
   var key = apvAdvTableOf_(sender);
