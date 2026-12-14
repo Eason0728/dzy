@@ -62,6 +62,51 @@ export function formToCfg(f) {
   return { cfg: { rate_c: rate, park_cap: Number(f.park_cap), meal_amt: Number(f.meal_amt), meal_min_h: Number(f.meal_min_h), deadline_days: Number(f.deadline_days), nomeal_keys: keys, landmarks: lms } };
 }
 
+/**
+ * 一次貼上多筆地標：每行「名稱,緯度,經度」，分隔符接受半形逗號、全形逗號、Tab；空白行略過；前後空白去掉；名稱可含空格。
+ * 純函式：existingNames＝畫面清單裡已有的名稱（不覆蓋、同名當錯誤）。範圍規則同 formToCfg（緯 21.8–25.4、經 119.3–122.1、總數 ≤200、名稱不可重複、名稱 ≤30 字）。
+ * 回 {ok:true, items:[{name,lat,lng}]}（lat／lng 是去空白後的字串，跟畫面欄位一樣；存檔時才轉數字），或 {ok:false, errors:[{line,msg}]}（line 是文字框的第幾行，從 1 算、空白行也算；line 0＝整批的問題）。有任何一項錯就整批不收。
+ */
+export const LM_MAX = 200;
+export const LM_NAME_MAX = 30;
+const COORD_RE = /^-?\d{1,3}(\.\d+)?$/;
+export function parseLandmarkPaste(text, existingNames) {
+  const have = new Set((existingNames || []).map((n) => String(n || '').trim()).filter(Boolean));
+  const seen = new Map();   // 本批名稱 → 第幾行
+  const items = [];
+  const errors = [];
+  const lines = String(text === undefined || text === null ? '' : text).split(/\r\n|\r|\n/);
+  lines.forEach((raw, idx) => {
+    if (!raw.trim()) return;
+    const n = idx + 1;
+    const err = (msg) => errors.push({ line: n, msg });
+    const parts = raw.split(/[,，\t]/).map((x) => x.trim());
+    if (parts.length !== 3) { err(`要是「名稱,緯度,經度」三欄（現在有 ${parts.length} 欄）`); return; }
+    const [name, latS, lngS] = parts;
+    let bad = false;
+    if (!name) { err('沒填名稱'); bad = true; }
+    else if (name.length > LM_NAME_MAX) { err(`名稱最多 ${LM_NAME_MAX} 字（現在 ${name.length} 字）`); bad = true; }
+    const lat = COORD_RE.test(latS) ? Number(latS) : NaN;
+    const lng = COORD_RE.test(lngS) ? Number(lngS) : NaN;
+    const latOk = isFinite(lat) && lat >= 21.8 && lat <= 25.4;
+    const lngOk = isFinite(lng) && lng >= 119.3 && lng <= 122.1;
+    if (!latOk || !lngOk) {
+      const swapped = isFinite(lat) && isFinite(lng) && lat >= 119.3 && lat <= 122.1 && lng >= 21.8 && lng <= 25.4;
+      err(swapped ? '緯度與經度好像填反了（緯度要在 21.8～25.4、經度要在 119.3～122.1）' : !latOk ? '緯度要在台灣範圍（21.8～25.4）' : '經度要在台灣範圍（119.3～122.1）');
+      bad = true;
+    }
+    if (name && name.length <= LM_NAME_MAX) {
+      if (have.has(name)) { err(`名稱「${name}」清單裡已經有了（不會覆蓋，要改請直接改清單裡那筆）`); bad = true; }
+      else if (seen.has(name)) { err(`名稱「${name}」跟第 ${seen.get(name)} 行重複`); bad = true; }
+      else seen.set(name, n);
+    }
+    if (!bad) items.push({ name, lat: latS, lng: lngS });
+  });
+  if (!errors.length && !items.length) return { ok: false, errors: [{ line: 0, msg: '沒有可加入的資料（每行「名稱,緯度,經度」）' }] };
+  if (!errors.length && have.size + items.length > LM_MAX) errors.push({ line: 0, msg: `地標最多 ${LM_MAX} 筆（清單已有 ${have.size} 筆，這次要加 ${items.length} 筆）` });
+  return errors.length ? { ok: false, errors } : { ok: true, items };
+}
+
 const FIELD_LABEL = { rate_c: '每公里費率', park_cap: '停車每日上限', meal_amt: '餐費金額', meal_min_h: '餐費門檻時數', deadline_days: '送單期限天數', nomeal_keys: '不給餐費關鍵字', landmarks: '地標' };
 function shown(k, v) {
   if (k === 'rate_c') return `${fmtHundredth(v)} 元`;
@@ -99,6 +144,9 @@ export function mountTcfg(el, ctx) {
   let form = null;     // 編輯中的字串欄位
   let log = [];
   let info = { on: false, fare_ver: '' };
+  let pasteText = '';  // 「一次貼上多筆」文字框內容（有錯時保留讓人改；畫面重畫也不丟）
+  let pasteMsg = '';
+  let pasteErr = false;
 
   function logHtml() {
     if (!log.length) return '<p class="text-muted">還沒有修改紀錄（沒有人存過設定，目前用系統預設值）。</p>';
@@ -119,6 +167,13 @@ export function mountTcfg(el, ctx) {
       <div class="btn-row"><button type="button" class="btn btn-danger" data-act="lm-del" data-i="${i}">刪除這個地標</button></div>
     </div>`;
   }
+  function pasteMsgHtml() {
+    if (!pasteMsg) return '';
+    const MAXSHOW = 10;
+    if (!pasteErr) return esc(pasteMsg);
+    const errs = pasteMsg;
+    return `<p><strong>整批沒有加入，請改好後再按一次：</strong></p><ul>${errs.slice(0, MAXSHOW).map((e) => `<li>${e.line ? `第 ${esc(e.line)} 行：` : ''}${esc(e.msg)}</li>`).join('')}</ul>${errs.length > MAXSHOW ? `<p>…還有 ${esc(errs.length - MAXSHOW)} 項問題</p>` : ''}`;
+  }
   function draw(msg) {
     el.innerHTML = `
       <div class="card stack"><div class="card-title">差旅設定</div>
@@ -137,6 +192,11 @@ export function mountTcfg(el, ctx) {
       </div>
       <div class="card stack"><div class="card-title">地標（同仁送單時可選，不用打地址）</div>
         <p class="field-hint">座標請自己用地圖確認後填入（台灣範圍：緯度 21.8～25.4、經度 119.3～122.1）；存檔前會先列出改了什麼。</p>
+        <div class="field"><label class="field-label" for="lm-paste">一次貼上多筆（每行一個地標：名稱,緯度,經度）</label>
+          <textarea class="input" id="lm-paste" data-paste="1" rows="5" placeholder="例：測試地標甲,24.8,120.97">${esc(pasteText)}</textarea>
+          <p class="field-hint">逗號（半形、全形都可以）或 Tab 分隔，可直接從試算表貼上；空白行會略過。有任何一行有問題就整批都不加入，並指出是第幾行。加入後還沒存檔，請按最下面的儲存。</p></div>
+        <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="lm-paste-add">加入清單</button></div>
+        <div data-role="lm-paste-msg" class="field-hint"${pasteErr ? ' style="color:var(--danger)"' : ''}>${pasteMsgHtml()}</div>
         <div data-role="lm-list">${form.landmarks.map(lmRow).join('') || '<p class="text-muted">還沒有地標。</p>'}</div>
         <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="lm-add">新增地標</button></div></div>
       <div class="card stack"><div class="btn-row">
@@ -159,6 +219,7 @@ export function mountTcfg(el, ctx) {
     info = { on: d.on === true, fare_ver: d.fare_ver || orig.fare_ver || '' };
     log = Array.isArray(d.log) ? d.log : [];
     form = cfgToForm(orig, d.landmarks);
+    pasteText = ''; pasteMsg = ''; pasteErr = false;
     draw();
   }
 
@@ -185,18 +246,29 @@ export function mountTcfg(el, ctx) {
     await load();
   }
 
+  function addPasted() {
+    const r = parseLandmarkPaste(pasteText, form.landmarks.map((l) => l.name));
+    if (!r.ok) { pasteErr = true; pasteMsg = r.errors; draw(); ctx.ui.toast('整批沒有加入：' + (r.errors[0].line ? `第 ${r.errors[0].line} 行` : '') + r.errors[0].msg, 'warn'); return; }
+    r.items.forEach((x) => form.landmarks.push({ id: '', name: x.name, lat: x.lat, lng: x.lng, on: true }));   // form 隨每次輸入更新，其他未存的編輯都還在
+    pasteText = ''; pasteErr = false;
+    pasteMsg = `已加入 ${r.items.length} 筆，還沒儲存，請按最下面的儲存`;
+    draw();
+    ctx.ui.toast(pasteMsg, 'ok');
+  }
   function onClick(e) {
     const b = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
     if (!b) return;
     const a = b.getAttribute('data-act');
     if (a === 'save') save();
-    else if (a === 'reset') { form = cfgToForm(orig); draw('已還原成伺服器上的版本'); }
+    else if (a === 'reset') { form = cfgToForm(orig); pasteText = ''; pasteMsg = ''; pasteErr = false; draw('已還原成伺服器上的版本'); }
+    else if (a === 'lm-paste-add') addPasted();
     else if (a === 'lm-add') { form.landmarks.push({ id: '', name: '', lat: '', lng: '', on: true }); draw(); }
     else if (a === 'lm-del') { form.landmarks.splice(Number(b.getAttribute('data-i')), 1); draw(); }
   }
   function onInput(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
+    if (t.getAttribute('data-paste')) { pasteText = t.value; return; }
     const f = t.getAttribute('data-fld');
     if (f) { form[f] = t.value; return; }
     const lm = t.getAttribute('data-lm');
