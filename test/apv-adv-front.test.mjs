@@ -134,7 +134,10 @@ function archiveMain() {
       for (const status of ['signing', 'handling', 'exception', 'rejected', 'done']) {
         const f = base(type, status, status === 'rejected' ? { reject_note: '收據不清楚' } : {});
         for (const scope of ['sign', 'handle', 'mine', 'all']) { m++; if (oc.cardHtml(f, scope, esc, fmt) === cards.cardHtml(f, scope, esc, fmt)) n++; }
-        m++; if (oc.detailHtml({ form: f, events: [{ at: 1, actor: { name: '甲' }, action: 'approve', note: 'n' }] }, esc, fmt) === cards.detailHtml({ form: f, events: [{ at: 1, actor: { name: '甲' }, action: 'approve', note: 'n' }] }, esc, fmt)) n++;
+        // 2026-12-15：離職單的日期欄標「最後上班日」（其餘逐字相同）→ 舊版 HTML 的離職單把「生效日」換成「最後上班日」再比
+        const oldDetail = oc.detailHtml({ form: f, events: [{ at: 1, actor: { name: '甲' }, action: 'approve', note: 'n' }] }, esc, fmt);
+        const oldNorm = type === 'personnel' ? oldDetail.replace('<th>生效日</th>', '<th>最後上班日</th>') : oldDetail;
+        m++; if (oldNorm === cards.detailHtml({ form: f, events: [{ at: 1, actor: { name: '甲' }, action: 'approve', note: 'n' }] }, esc, fmt)) n++;
         m++; if (ol.whereText(f) === lib.whereText(f)) n++;
       }
     }

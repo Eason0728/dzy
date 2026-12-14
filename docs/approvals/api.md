@@ -41,7 +41,7 @@ ThrRow = { seq, max:number|null, store_role, hq_role }
 | apvWithdraw | `{id, rev, step}` | `{status:'withdrawn'}` |
 | apvDecide | `{id, rev, step, decision:'approve'|'reject', note?}` | `{status, step}` |
 | apvSign | `{id, rev, step, sign_file}` | `{status, step}` |
-| apvHandle | `{id, rev, step, result:'done'|'return', note?}`（handling 單的 step 是 null，要送 null） | `{status}` |
+| apvHandle | `{id, rev, step, result:'done'|'return', note?, leave?}`（handling 單的 step 是 null，要送 null）；離職單 done 可帶 `leave:{last_day:'YYYY-MM-DD'}`（登記離職＋結案）或 `leave:{skip:true}`（只結案，note 必填），見下方「離職單承辦」 | `{status, leave?:{registered, last_day?, immediate?, already?}}` |
 | apvReassign | `{id, rev, step, to, reason}` | `{status, step}` |
 | apvVoid | `{id, rev, step, reason}`（順序：看得到→rev／step→權限） | `{status:'voided'}` |
 | apvSetup | `{}`（只有 role admin；建表＋預設權限表，重按無害） | `{inited:true}` |
@@ -72,3 +72,8 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 
 ## 個人代墊核決表與月底彙整清單（2026-12-14）
 `apvAdvMonthlyList`／`Get`／`Decide`／`Resend`、`apvTodo.data.monthly`、`apvThresholdGet.data.adv`、`apvRoutePreview.data.matrix`、jobs 專用 `apvAdvMonthlyRun_(when)`：形狀見 `adv-matrix.md` 第 4、6 節（正本）。
+
+## 離職單承辦（2026-12-15）
+- `apvHandle` result=done 對 personnel／leave：`leave:{last_day}`＝先走既有離職登記的全部檢查（權限、職級、不能登記自己、日期上下限、對象未停用），過了才寫離職（≤今天當場踢登入）再結案；對象取單上 subject，不收前端編號。失敗回 `{ok:false, error:'leave_failed', message, code}`（code 為既有離職登記錯誤碼：no_perm／self_leave／already_disabled／not_found／bad_input／last_day_past／last_day_far），單子仍 handling、名單不動。`leave:{skip:true}`＝只結案，note 必填，否則 `bad_request`。非離職單帶 `leave` → `bad_request`；不帶 `leave`＝舊行為。
+- 事件 note：`已登記離職，最後上班日 YYYY-MM-DD[；承辦備註：…]`／`未登記離職：<原因>`。
+- `apvGet` 對能承辦這張 handling 離職單的人多回 `data.leave_info:{last_day, disabled, block}`；其他人沒有這個欄位。

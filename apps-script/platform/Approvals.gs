@@ -1126,13 +1126,80 @@ function handleApvHandle_(token, payload) {
     apvAddEvent_(f, c.me.emp, 'reject', '[承辦退回] ' + note, sha, c.now);
     return { ok: true, data: { status: 'rejected' } };
   }
+  // 離職單（2026-12-15）：人資按「已處理」時一併登記離職。沒帶 leave 欄位（舊前端）＝照舊只結案。
+  var lv = apvLeaveOfHandle_(token, f, payload, note);
+  if (!lv.ok) return lv;
+  if (lv.write) clkLeaveWrite_(lv.t, lv.chk);   // 檢查都過了才寫；寫完才結案。結案寫入失敗＝單子仍在承辦中，重按一次可完成（同日重寫是冪等）
   f.status = 'done';
   f.step = null;
   f.step_at = c.now;
   f.updated_at = c.now;
   apvSaveForm_(fr);
-  apvAddEvent_(f, c.me.emp, 'handle', note, sha, c.now);
-  return { ok: true, data: { status: 'done' } };
+  apvAddEvent_(f, c.me.emp, 'handle', lv.event_note !== null ? lv.event_note : note, sha, c.now);
+  var out = { status: 'done' };
+  if (lv.result) out.leave = lv.result;
+  return { ok: true, data: out };
+}
+
+/** 離職登記失敗的訊息：沿用既有離職登記的錯誤訊息，再講明可以請誰處理（error 固定 leave_failed，code＝原錯誤碼） */
+function apvLeaveFail_(r) {
+  var code = r && r.code ? r.code : '';
+  var msg = (r && (r.error || r.message)) || '離職登記失敗';
+  if (code === 'no_perm' && msg === CLK_MSG.NO_PERM) msg += '（登記離職要有「同仁名單」權限，請找人資主管或總部登記）';
+  if (code === 'self_leave') msg += '。請找其他人資同仁登記';
+  if (code === 'no_perm' || code === 'self_leave' || code === 'already_disabled' || code === 'not_found') msg += '。也可以改選「只結案，不登記離職」並寫原因';
+  var o = apvFail_('leave_failed', msg);
+  o.code = code;
+  return o;
+}
+
+/**
+ * 「已處理」帶的離職欄位（只看 leave 欄位，對象一律取單子的 subject，不收前端的編號）。
+ * 回 {ok:true, write:boolean, t, chk, event_note, result}；event_note＝null 表示用原承辦備註（沒帶 leave 欄位）。
+ * 這裡只檢查、不寫任何東西；寫入由呼叫端在確認一切都過之後做。
+ */
+function apvLeaveOfHandle_(token, f, payload, note) {
+  var lv = payload.leave;
+  if (lv === undefined || lv === null) return { ok: true, write: false, event_note: null, result: null };
+  if (f.type !== 'personnel' || apvBodyOf_(f).kind !== 'leave') return apvFail_('bad_request', '只有離職單可以帶離職登記');
+  if (typeof lv !== 'object' || Array.isArray(lv)) return apvFail_('bad_request', 'leave 格式錯誤');
+  var tail = note ? '；承辦備註：' + note : '';
+  if (lv.skip === true) {
+    if (lv.last_day !== undefined && lv.last_day !== null && lv.last_day !== '') return apvFail_('bad_request', '不登記離職就不用帶最後上班日');
+    if (note === '') return apvFail_('bad_request', '不登記離職要寫原因');
+    return { ok: true, write: false, event_note: '未登記離職：' + note, result: { registered: false } };
+  }
+  if (typeof lv.last_day !== 'string') return apvFail_('bad_request', '請填最後上班日，或選「只結案，不登記離職」');
+  if (typeof clkLeaveTarget_ !== 'function') return apvFail_('internal_error', '離職登記功能不在這個環境');
+  var t = clkLeaveTarget_(token, { emp_no: f.subject });
+  if (!t.ok) return apvLeaveFail_(t);
+  var day = apvStr_(lv.last_day);
+  var chk;
+  if (clkStaffStatus_(t.s) === 'disabled' && t.s.last !== '' && t.s.last === day) {
+    // 上一次已經登記成功、半夜同步也已停用，只是結案沒寫成：視為已登記，不重寫
+    if (!clkValidYmd_(day)) return apvLeaveFail_(clkErr_('bad_input', CLK_MSG.LAST_DAY_FORMAT));
+    return { ok: true, write: false, t: t, event_note: '已登記離職，最後上班日 ' + day + tail,
+      result: { registered: true, last_day: day, immediate: day <= clkTodayOf_(t.d), already: true } };
+  }
+  chk = clkLeaveCheck_(t, day);
+  if (!chk.ok) return apvLeaveFail_(chk);
+  return { ok: true, write: true, t: t, chk: chk, event_note: '已登記離職，最後上班日 ' + chk.last_day + tail,
+    result: { registered: true, last_day: chk.last_day, immediate: chk.last_day <= chk.today } };
+}
+
+/** 承辦人開離職單明細時要的離職登記現況（只給能承辦這張「承辦中」離職單的人；最小欄位）。回 null＝不適用 */
+function apvLeaveInfo_(token, c, f) {
+  if (f.type !== 'personnel' || f.status !== 'handling' || apvBodyOf_(f).kind !== 'leave') return null;
+  if (!apvIsHandlerOf_(c, f) || typeof clkLeaveTarget_ !== 'function') return null;
+  // apvGet 是不上鎖的唯讀 action：分頁沒備齊時不能讓 clkReady_ 順手建表（會寫入）→ 直接不回現況，前端走原本的備註對話框
+  if (!clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return null;
+  var t = clkLeaveTarget_(token, { emp_no: f.subject });
+  var info = { last_day: '', disabled: false, block: '' };
+  if (!t.ok) { info.block = apvLeaveFail_(t).message; return info; }
+  info.last_day = t.s.last || '';
+  info.disabled = clkStaffStatus_(t.s) === 'disabled';
+  if (info.disabled) info.block = apvLeaveFail_(clkErr_('already_disabled', CLK_MSG.ALREADY_DISABLED)).message;
+  return info;
 }
 
 function handleApvReassign_(token, payload) {
@@ -1246,11 +1313,14 @@ function handleApvGet_(token, payload) {
   var events = apvReadEvents_(f.id);
   if (!apvCanView_(c, f, eff, events)) return apvForbidden_();
   var view = apvFormView_(c, f, eff, apvReadFiles_(), { body: true, candidates: true });
-  return { ok: true, data: {
+  var out = {
     form: view,
     events: events.map(function (e) { return { at: e.at, rev: e.rev, actor: { emp: e.actor, name: apvName_(c, e.actor) }, action: e.action, note: e.note }; }),
     revisions: apvReadRevisions_(f.id)
-  } };
+  };
+  var li = apvLeaveInfo_(token, c, f);
+  if (li) out.leave_info = li;   // 只有承辦這張承辦中離職單的人拿得到
+  return { ok: true, data: out };
 }
 
 function handleApvList_(token, payload) {
