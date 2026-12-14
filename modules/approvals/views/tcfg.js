@@ -20,6 +20,8 @@ export function cfgToForm(cfg, landmarksFallback) {
   return {
     rate: c.rate_c === undefined ? '' : fmtHundredth(c.rate_c),
     park_cap: c.park_cap === undefined ? '' : String(c.park_cap),
+    stay_cap: c.stay_cap === undefined ? '' : String(c.stay_cap),      // 住宿每晚上限（2026-12-14）；後端舊設定版本沒有這欄時 cfgGet 回 1200
+    stay_cap_on: c.stay_cap !== undefined,
     meal_amt: c.meal_amt === undefined ? '' : String(c.meal_amt),
     meal_min_h: c.meal_min_h === undefined ? '' : String(c.meal_min_h),
     deadline_days: c.deadline_days === undefined ? '' : String(c.deadline_days),
@@ -39,6 +41,8 @@ export function formToCfg(f) {
     return n >= lo && n <= hi ? '' : `${label}要是 ${lo}～${hi} 的數字`;
   };
   const e1 = ranged(f.park_cap, 0, 100000, '停車每日上限', /^\d{1,6}$/); if (e1) return { error: e1 };
+  const stayGiven = String(f.stay_cap === undefined || f.stay_cap === null ? '' : f.stay_cap).trim() !== '';
+  if (stayGiven || f.stay_cap_on === true) { const e1b = ranged(f.stay_cap, 0, 100000, '住宿每晚上限', /^\d{1,6}$/); if (e1b) return { error: e1b }; }
   const e2 = ranged(f.meal_amt, 0, 10000, '餐費金額', INT_RE); if (e2) return { error: e2 };
   const e3 = ranged(f.meal_min_h, 0, 24, '餐費門檻時數', NUM_RE); if (e3) return { error: e3 };
   const e4 = ranged(f.deadline_days, 1, 365, '送單期限天數', INT_RE); if (e4) return { error: e4 };
@@ -59,7 +63,9 @@ export function formToCfg(f) {
   }
   if (lms.length > 200) return { error: '地標最多 200 筆' };
   if (new Set(lms.map((l) => l.name)).size !== lms.length) return { error: '地標名稱有重複' };
-  return { cfg: { rate_c: rate, park_cap: Number(f.park_cap), meal_amt: Number(f.meal_amt), meal_min_h: Number(f.meal_min_h), deadline_days: Number(f.deadline_days), nomeal_keys: keys, landmarks: lms } };
+  const cfg = { rate_c: rate, park_cap: Number(f.park_cap), meal_amt: Number(f.meal_amt), meal_min_h: Number(f.meal_min_h), deadline_days: Number(f.deadline_days), nomeal_keys: keys, landmarks: lms };
+  if (stayGiven) cfg.stay_cap = Number(String(f.stay_cap).trim());
+  return { cfg };
 }
 
 /**
@@ -107,7 +113,7 @@ export function parseLandmarkPaste(text, existingNames) {
   return errors.length ? { ok: false, errors } : { ok: true, items };
 }
 
-const FIELD_LABEL = { rate_c: '每公里費率', park_cap: '停車每日上限', meal_amt: '餐費金額', meal_min_h: '餐費門檻時數', deadline_days: '送單期限天數', nomeal_keys: '不給餐費關鍵字', landmarks: '地標' };
+const FIELD_LABEL = { rate_c: '每公里費率', park_cap: '停車每日上限', stay_cap: '住宿每晚上限', meal_amt: '餐費金額', meal_min_h: '餐費門檻時數', deadline_days: '送單期限天數', nomeal_keys: '不給餐費關鍵字', landmarks: '地標' };
 function shown(k, v) {
   if (k === 'rate_c') return `${fmtHundredth(v)} 元`;
   if (k === 'nomeal_keys') return (v || []).join('、') || '（無）';
@@ -183,6 +189,8 @@ export function mountTcfg(el, ctx) {
         <div class="form-grid-2">
           <div class="field"><label class="field-label" for="tc-rate">每公里費率（元）</label><input class="input" id="tc-rate" data-fld="rate" inputmode="decimal" value="${esc(form.rate)}"></div>
           <div class="field"><label class="field-label" for="tc-park">停車每日上限（元）</label><input class="input" id="tc-park" data-fld="park_cap" inputmode="numeric" value="${esc(form.park_cap)}"></div>
+          <div class="field"><label class="field-label" for="tc-stay">住宿每晚上限（元）</label><input class="input" id="tc-stay" data-fld="stay_cap" inputmode="numeric" value="${esc(form.stay_cap)}">
+            <p class="field-hint">住宿明細每晚最多補助這個金額（核給＝發票總金額與「晚數 × 每晚上限」取小）；新送單與退回再送照這個算，已送出的單不變。</p></div>
           <div class="field"><label class="field-label" for="tc-meal">餐費補助金額（元）</label><input class="input" id="tc-meal" data-fld="meal_amt" inputmode="numeric" value="${esc(form.meal_amt)}"></div>
           <div class="field"><label class="field-label" for="tc-minh">餐費門檻（出差滿幾小時）</label><input class="input" id="tc-minh" data-fld="meal_min_h" inputmode="decimal" value="${esc(form.meal_min_h)}"></div>
           <div class="field"><label class="field-label" for="tc-dl">送單期限（出差日起幾天內）</label><input class="input" id="tc-dl" data-fld="deadline_days" inputmode="numeric" value="${esc(form.deadline_days)}"></div>

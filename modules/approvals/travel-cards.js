@@ -111,6 +111,11 @@ export function parkFormula(it, parkCap) {
   if (typeof left === 'number' && typeof parkCap === 'number' && left !== parkCap) return `${paid}，當日剩餘上限 ${nz(left)}（每日上限 ${nz(parkCap)}），核給 ${nz(c.granted)}`;
   return `${paid}，上限 ${nz(typeof left === 'number' ? left : parkCap)}，核給 ${nz(c.granted)}`;
 }
+/** 住宿的第二行算式，例「2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400」（後端 apvTravelStayFormula_ 同一句；欄位都是後端存的，不運算） */
+export function stayFormula(it) {
+  const c = (it && it.calc) || {};
+  return `${c.nights === undefined ? '' : c.nights} 晚 × 上限 ${nz(c.cap_night)}＝${nz(c.cap_total)}，發票 ${nz(it && it.paid)}，核給 ${nz(c.granted)}`;
+}
 export function mealText(meal, cfg) {
   const m = meal || {};
   if (m.basis === 'claim') return '同仁申請（查無出差單，簽核人整張判斷）';
@@ -136,13 +141,17 @@ function itemRowHtml(it, cfg, esc) {
     title = `${esc(dateText(it.date))}　停車費${it.note ? `　${esc(it.note)}` : ''}`;
     formula = parkFormula(it, cfg && cfg.park_cap);
     amount = c.granted;
+  } else if (it.k === 'stay') {
+    title = `入住 ${esc(dateText(it.date))}　住宿 ${esc(it.nights === undefined ? '' : it.nights)} 晚`;
+    formula = stayFormula(it);
+    amount = c.granted;
   } else {
     return '';
   }
   return `<div class="stack" data-role="travel-item" data-k="${esc(it.k)}" style="${BOX}">
     <div style="${SIDE}"><div>${title}</div><div style="${AMT}">${esc(nz(amount))}</div></div>
     <div class="field-hint" data-role="travel-formula">${esc(formula)}</div>
-    ${it.k !== 'park' && it.note ? `<div class="field-hint" data-role="travel-note">備註：${esc(it.note)}</div>` : ''}
+    ${it.k === 'stay' ? `<div class="field-hint" data-role="travel-stay-reason">住宿事由：${esc(it.reason || '')}</div>` : it.k !== 'park' && it.note ? `<div class="field-hint" data-role="travel-note">備註：${esc(it.note)}</div>` : ''}
     ${flagTags(c.flags, esc) ? `<div class="btn-row">${flagTags(c.flags, esc)}</div>` : ''}
   </div>`;
 }
@@ -178,19 +187,21 @@ export function travelBodyHtml(form, esc) {
     : '';
   const period = b.date_from ? (b.date_to && b.date_to !== b.date_from ? `${b.date_from} ～ ${b.date_to}` : b.date_from) : '';
   const itemRows = items.map((it) => itemRowHtml(it, cfg, esc)).join('');
+  const hasStay = items.some((it) => it && it.k === 'stay');
   const rate = cfg.rate_c !== undefined
-    ? `本單費率：每公里 ${fmtHundredth(cfg.rate_c)} 元、停車每日 ${nz(cfg.park_cap)}、餐費 ${nz(cfg.meal_amt)}、滿 ${cfg.meal_min_h} 小時${cfg.fare_ver ? `；票價表 ${cfg.fare_ver}` : ''}`
+    ? `本單費率：每公里 ${fmtHundredth(cfg.rate_c)} 元、停車每日 ${nz(cfg.park_cap)}${hasStay && typeof cfg.stay_cap === 'number' ? `、住宿每晚 ${nz(cfg.stay_cap)}` : ''}、餐費 ${nz(cfg.meal_amt)}、滿 ${cfg.meal_min_h} 小時${cfg.fare_ver ? `；票價表 ${cfg.fare_ver}` : ''}`
     : '';
   return `<div class="stack" data-role="travel-body">
     ${noteHtml}
     <table class="table" style="min-width:0"><tbody><tr><th>出差期間</th><td style="white-space:normal">${esc(period)}</td></tr><tr><th>事由</th><td style="white-space:normal">${esc(b.desc || '')}</td></tr></tbody></table>
     ${days.map((d) => dayHtml(d, items, cfg, esc)).join('')}
-    ${itemRows ? `<div class="card-title">交通與停車</div>${itemRows}` : ''}
+    ${itemRows ? `<div class="card-title">${hasStay ? '交通、停車與住宿' : '交通與停車'}</div>${itemRows}` : ''}
     <div class="stack" data-role="travel-totals" style="${BOX}">
       <div style="${SIDE}"><div>開車騎車</div><div style="${AMT}">${esc(nz(t.drive))}</div></div>
       <div style="${SIDE}"><div>大眾運輸</div><div style="${AMT}">${esc(nz(t.transit))}</div></div>
       <div style="${SIDE}"><div>停車</div><div style="${AMT}">${esc(nz(t.park))}</div></div>
       <div style="${SIDE}"><div>餐費</div><div style="${AMT}">${esc(nz(t.meal))}</div></div>
+      ${t.stay !== undefined ? `<div style="${SIDE}" data-role="travel-stay-total"><div>住宿</div><div style="${AMT}">${esc(nz(t.stay))}</div></div>` : ''}
       <div style="${SIDE}"><div class="card-title">合計</div><div class="card-title" style="${AMT}">NT$ ${esc(nz(t.total !== undefined ? t.total : form && form.amount))}</div></div>
     </div>
     ${rate ? `<div class="field-hint" data-role="travel-rate">${esc(rate)}</div>` : ''}

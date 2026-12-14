@@ -50,7 +50,7 @@ D5 = (TODAY - datetime.timedelta(days=6)).isoformat()   # 只有「審核中」�
 STATIONS = [['1000', '臺北'], ['1210', '新竹'], ['3300', '臺中']]
 FARE = {frozenset(['1210', '3300']): 278, frozenset(['1000', '1210']): 253, frozenset(['1000', '3300']): 500}
 LANDMARKS = [{'id': 'LM1', 'name': '某廠商'}, {'id': 'LM2', 'name': '台北辦公室'}]
-CFG = {'ver': 1, 'rate_c': 450, 'park_cap': 240, 'meal_amt': 100, 'meal_min_h': 6, 'deadline_days': 30,
+CFG = {'ver': 1, 'rate_c': 450, 'park_cap': 240, 'stay_cap': 1200, 'meal_amt': 100, 'meal_min_h': 6, 'deadline_days': 30,
        'nomeal_keys': ['光復', '總部'], 'fare_ver': 'TDX-2026-10-04',
        'landmarks': [{'id': 'LM1', 'name': '某廠商', 'lat': 24.8, 'lng': 120.97, 'on': True}, {'id': 'LM2', 'name': '台北辦公室', 'lat': 25.04, 'lng': 121.52, 'on': True}]}
 MODE_STATION = ('hsr', 'tra', 'bus', 'taxi')
@@ -73,6 +73,7 @@ class TravelMock(MockBackend):
     def __init__(self, base_url):
         super().__init__(base_url)
         self.travel_on = False
+        self.stay_on = False             # 住宿開關（APV_TRAVEL_STAY_ON）：關＝前端不畫「＋ 住宿」、假後端回 stay_off
         self.quote_fail = False          # 試算一律失敗（網路層：回 ok:false）
         self.refresh_once = False        # 下一次試算回 trip_refresh
         self.cfg = copy.deepcopy(CFG)
@@ -95,10 +96,20 @@ class TravelMock(MockBackend):
         if action.startswith('apvTravel'):
             self.tcalls.append((action, copy.deepcopy(payload)))
         if action == 'apvTravelCfgGet':
-            d = {'on': self.travel_on, 'cfg': self.cfg, 'landmarks': self.landmarks_visible, 'stations': STATIONS, 'fare_ver': CFG['fare_ver'], 'ver': self.cfg['ver']}
+            d = {'on': self.travel_on, 'stay_on': self.stay_on, 'cfg': self.cfg, 'landmarks': self.landmarks_visible, 'stations': STATIONS, 'fare_ver': CFG['fare_ver'], 'ver': self.cfg['ver']}
             if who == 'admin':
                 d['log'] = self.cfg_log
             return {'ok': True, 'data': d}
+        if action == 'apvRemitList':
+            # 匯款清單：只列差旅單（住宿 e2e 用；形狀照後端 apvRemitRow_：travel 小計只有含住宿的單才有 stay）
+            rows = []
+            for f in (getattr(self, 'apv_state', None) or {'forms': []})['forms']:
+                if f['type'] == 'travel' and f['status'] in ('handling', 'done'):
+                    t = f['body']['totals']
+                    rows.append({'id': f['id'], 'rev': f['rev'], 'type': 'travel', 'type_name': '差旅餐費', 'category': '差旅餐費', 'date': f['body']['date_from'], 'date_label': '出差日',
+                                 'unit': 'mala-gf', 'unit_name': '測試光復店', 'payee': '測試店員甲（DZY901）', 'desc': f['body']['desc'], 'amount': f['amount'], 'self_pay': True,
+                                 'state': 'pending', 'own': False, 'accountants': [{'emp': 'DZY909', 'name': '王會計'}], 'travel': {k: t[k] for k in ('drive', 'transit', 'park', 'meal', 'stay') if k in t}})
+            return {'ok': True, 'data': {'rows': rows, 'summary': {'pending': len(rows), 'paid': 0}}}
         if action == 'apvTravelCfgSave':
             if who != 'admin':
                 return {'ok': False, 'error': 'forbidden'}
@@ -160,6 +171,7 @@ class TravelMock(MockBackend):
             days.append(d.isoformat())
             d += datetime.timedelta(days=1)
         errors, items, flags_by_day = [], [], {}
+        stay_seen = {}
         dup_seen, warns = {}, []
         tot = {'drive': 0, 'transit': 0, 'park': 0, 'meal': 0}
         park_used = {}
@@ -235,6 +247,54 @@ class TravelMock(MockBackend):
                 park_used[it['date']] = park_used.get(it['date'], 0) + granted
                 o['calc'] = {'day_cap_left': left, 'granted': granted, 'flags': ['cap_cut'] if paid > granted else []}
                 tot['park'] += granted
+            elif k == 'stay':
+                # 住宿（簡化自 ApprovalTravel.gs；真正的規則與邊界在 test/apv-travel-stay.test.mjs）：核給＝min(發票總金額, 晚數 × 每晚上限)
+                n = it.get('nights')
+                paid = it.get('paid')
+                bad = False
+                if not self.stay_on:
+                    errors.append({'path': 'items.%d.k' % i, 'code': 'stay_off', 'msg': '住宿補助目前還沒開放送單'})
+                    bad = True
+                if not (isinstance(n, int) and 1 <= n <= 30):
+                    errors.append({'path': 'items.%d.nights' % i, 'code': 'bad_nights', 'msg': '住宿晚數要 1–30 的整數'})
+                    bad = True
+                if not (isinstance(paid, int) and 1 <= paid <= 100000):
+                    errors.append({'path': 'items.%d.paid' % i, 'code': 'bad_paid', 'msg': '發票總金額要 1–100000 的整數元'})
+                    bad = True
+                if not it.get('file'):
+                    errors.append({'path': 'items.%d.file' % i, 'code': 'need_file', 'msg': '要附 1 張收據或票根照片'})
+                    bad = True
+                if not str(it.get('reason') or '').strip():
+                    errors.append({'path': 'items.%d.reason' % i, 'code': 'stay_need_reason', 'msg': '請寫住宿原因，以及已向哪位主管提報（最多 100 字）'})
+                    bad = True
+                if not bad:
+                    d0 = datetime.date.fromisoformat(it['date'])
+                    leave = d0 + datetime.timedelta(days=n)
+                    if leave.isoformat() > body['date_to']:
+                        errors.append({'path': 'items.%d.nights' % i, 'code': 'stay_out', 'msg': '入住 %s 住 %d 晚，離開日 %s 超過出差迄日 %s（住宿要在迄日前離開；當天來回不能報住宿）' % (it['date'], n, leave.isoformat(), body['date_to'])})
+                        bad = True
+                    else:
+                        nights = [(d0 + datetime.timedelta(days=x)).isoformat() for x in range(n)]
+                        dups = [x for x in nights if x in stay_seen]
+                        for x in (getattr(self, 'apv_state', None) or {'forms': []})['forms']:
+                            if x['type'] == 'travel' and x['status'] in ('signing', 'handling', 'done', 'exception') and x['id'] != form_id:
+                                for xi in (x.get('body') or {}).get('items', []):
+                                    if xi.get('k') == 'stay':
+                                        xd = datetime.date.fromisoformat(xi['date'])
+                                        for y in range(int(xi['nights'])):
+                                            dd = (xd + datetime.timedelta(days=y)).isoformat()
+                                            if dd in nights and dd not in dups:
+                                                dups.append(dd)
+                        if dups:
+                            errors.append({'path': 'items.%d.date' % i, 'code': 'stay_dup', 'msg': '同一晚不能重複報住宿：%s 這幾晚已經報過住宿' % '、'.join(sorted(dups))})
+                            bad = True
+                        for x in nights:
+                            stay_seen.setdefault(x, i)
+                if not bad:
+                    cap = c.get('stay_cap', 1200)
+                    granted = min(paid, n * cap)
+                    o['calc'] = {'nights': n, 'cap_night': cap, 'cap_total': n * cap, 'granted': granted, 'flags': ['cap_cut'] if paid > n * cap else []}
+                    tot['stay'] = tot.get('stay', 0) + granted
             elif k == 'meal_claim':
                 o['calc'] = {'amount': c['meal_amt'], 'flags': ['no_trip_claim']}
             items.append(o)
@@ -264,7 +324,7 @@ class TravelMock(MockBackend):
             errors.append({'path': 'items', 'code': 'no_items_no_meal', 'msg': '沒有交通或停車明細時，至少要有一天的餐費可以核給'})
         if not body.get('desc'):
             errors.append({'path': 'desc', 'code': 'need_desc', 'msg': '請填出差事由'})
-        calc = {'v': 1, 'date_from': body['date_from'], 'date_to': body['date_to'], 'desc': body.get('desc', ''), 'cfg': {k: c[k] for k in ('ver', 'rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys')} | {'fare_ver': c['fare_ver']},
+        calc = {'v': 1, 'date_from': body['date_from'], 'date_to': body['date_to'], 'desc': body.get('desc', ''), 'cfg': {k: c[k] for k in ('ver', 'rate_c', 'park_cap', 'meal_amt', 'meal_min_h', 'deadline_days', 'nomeal_keys')} | {'fare_ver': c['fare_ver']} | ({'stay_cap': c.get('stay_cap', 1200)} if any(i.get('k') == 'stay' for i in body.get('items', [])) else {}),   # 後端：含住宿的單，快照帶 stay_cap
                 'days': out_days, 'items': items, 'totals': tot, 'warns': warns}
         # 第 2 輪 #7：退回後再送，跟上一版比有哪幾類變了（簡化自 apvTravelResubmitChanges_）
         prev_form = [x for x in (getattr(self, 'apv_state', None) or {'forms': []})['forms'] if form_id and x['id'] == form_id]
@@ -996,6 +1056,171 @@ def main():
             check('退回後再送：日期或明細有變更（事由、實付金額）' in det8 and card8.locator('[data-role="travel-notes"] [data-flag="resubmit_changed"]').count() == 1, '★單上（送件人與簽核人看到的明細）：黃色「退回後再送：日期或明細有變更（事由、實付金額）」')
             c8.close()
 
+            # ── ⑦ 住宿（2026-12-14）：開關、送單、錯誤、375／320 寬、簽核人明細、匯款清單 ──────────────
+            D6 = (TODAY - datetime.timedelta(days=9)).isoformat()   # 這趟出差 D6～D8：最多住 D6、D7 兩晚（D8 是離開日）
+            D7 = (TODAY - datetime.timedelta(days=8)).isoformat()
+            D8 = (TODAY - datetime.timedelta(days=7)).isoformat()
+            STAY_HINT = '每晚最多補助 1,200 元（依設定），發票請開公司統編，超過的部分自付'
+
+            def open_travel(pw_, width):
+                ctx_ = browser.new_context(viewport={'width': width, 'height': 900})
+                pg_ = ctx_.new_page()
+                mock.install_travel(pg_)
+                open_submit(pg_, base, mock)
+                pg_.wait_for_selector('[data-type="travel"]')
+                pg_.click('[data-type="travel"]')
+                pg_.wait_for_selector('[data-role="tv"]')
+                return ctx_, pg_
+
+            def range_to(pg_, a, b):
+                pg_.fill('#tv-from', a)
+                pg_.fill('#tv-to', b)
+                pg_.dispatch_event('#tv-from', 'change')
+                pg_.dispatch_event('#tv-to', 'change')
+                pg_.wait_for_selector('[data-role="tv-day"][data-date="%s"]' % a)
+                pg_.wait_for_function("() => /出差單|查無/.test(document.querySelector('[data-role=\"tv-day\"]').innerText)", timeout=8000)
+
+            # (a) 住宿開關關：送單頁沒有「＋ 住宿」也沒有住宿提示；交通、停車照舊
+            mock.stay_on = False
+            cs0, ps0 = open_travel(p, 375)
+            check(ps0.locator('[data-act="add-stay"]').count() == 0 and ps0.locator('[data-role="stay-offer-hint"]').count() == 0, '★住宿開關關：送單頁沒有「＋ 住宿」、沒有住宿提示')
+            check(ps0.locator('[data-act="add-transit"]').count() == 1 and ps0.locator('[data-act="add-park"]').count() == 1, '住宿開關關：「＋ 交通」「＋ 停車」照舊')
+            cs0.close()
+
+            # (b) 開關開：375 寬送單
+            mock.stay_on = True
+            cs1, ps1 = open_travel(p, 375)
+            check(ps1.locator('[data-act="add-stay"]').count() == 1, '★住宿開關開：有「＋ 住宿」')
+            check(STAY_HINT in ps1.inner_text('[data-role="stay-offer-hint"]'), '★送單頁提示：「%s」：%s' % (STAY_HINT, ps1.inner_text('[data-role="stay-offer-hint"]')))
+            range_to(ps1, D6, D8)
+            ps1.fill('#tv-desc', '住宿 e2e')
+            ps1.click('[data-act="add-stay"]')
+            st1 = item(ps1, 0)
+            check(STAY_HINT in st1.locator('[data-role="stay-hint"]').inner_text() and '請寫住宿原因，以及已向哪位主管提報' in st1.inner_text(), '★住宿明細卡：有每晚上限提示、事由提示「請寫住宿原因，以及已向哪位主管提報」')
+            opts = st1.locator('[data-f="date"] option').all_inner_texts()
+            check(len(opts) == 3 and not any(D8[5:].replace('-', '/') in o for o in opts[1:]), '★入住日期選單不含出差迄日當天（只有 D6、D7 可選）：%s' % opts)
+            st1.locator('[data-f="date"]').select_option(D6)
+            st1.locator('[data-f="nights"]').fill('3')
+            st1.locator('[data-f="paid"]').fill('3000')
+            st1.locator('[data-role="photo-file"]').set_input_files({'name': 's1.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(31)})
+            st1.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(ps1)
+            check('不能超過出差迄日' in st1.locator('[data-role="item-problems"]').inner_text() and ps1.locator('[data-role="send-btn"]').is_disabled(), '★住 3 晚超過迄日：這一筆紅字（後端 stay_out）、送出鍵不能按：%s' % st1.locator('[data-role="item-problems"]').inner_text().replace('\n', ' '))
+            st1.locator('[data-f="nights"]').fill('2')
+            wait_quote(ps1)
+            check('請寫住宿原因' in ps1.inner_text('[data-role="send-problems"]') and ps1.locator('[data-role="send-btn"]').is_disabled(), '★沒寫住宿事由：擋送、說明寫出提示')
+            st1.locator('[data-f="reason"]').fill('連續出差，已向測試主管提報')
+            wait_quote(ps1)
+            calc_s = st1.locator('[data-role="calc-line"]').inner_text()
+            check('2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400' in calc_s, '★算式：2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400：%s' % calc_s.replace('\n', ' '))
+            check('超過上限只給上限' in calc_s, '發票超過上限：黃色旗標「超過上限只給上限」')
+            check(total_text(ps1) == '2,400 元' and '住宿' in ps1.inner_text('[data-role="totals"]') and ps1.locator('[data-role="send-btn"]').is_enabled(), '★合計 2,400 元、小計有「住宿」、可送：%s' % total_text(ps1))
+            check(ps1.locator('[data-role="send-problems"]').count() == 0, '沒有任何擋送說明')
+            check(overflow(ps1) <= 375, '★375 寬：送單頁沒有橫向捲軸（scrollWidth %d）' % overflow(ps1))
+            shot(ps1, 'stay-375-submit')
+            # 前端送出的 body：不帶任何核給金額
+            ps1.click('[data-act="send"]')
+            ps1.wait_for_selector('.dialog-actions')
+            check('2,400' in ps1.inner_text('.dialog'), '確認視窗顯示 2,400')
+            ps1.locator('.dialog-actions .btn', has_text='確定送出').click()
+            ps1.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            subs = calls(mock, 'apvSubmit')[-1][1]
+            sitem = [i for i in subs['body']['items'] if i['k'] == 'stay'][0]
+            check(sitem['date'] == D6 and sitem['nights'] == 2 and sitem['paid'] == 3000 and sitem['reason'] == '連續出差，已向測試主管提報' and sitem['file'] and not any(k in sitem for k in ('granted', 'amount', 'calc', 'cap_night', 'cap_total')) and len(subs['files']) == 1,
+                  '★送給後端的住宿：入住日、晚數、發票金額、事由、收據；沒有任何核給金額：%s' % json.dumps(sitem, ensure_ascii=False))
+            sf = [f for f in mock.apv_state['forms'] if f['type'] == 'travel'][-1]
+            check(sf['amount'] == 2400 and sf['body']['totals']['stay'] == 2400, '後端存的金額 2,400、totals.stay 2,400')
+            # 我的單明細
+            ps1.locator('[data-role="apv-card"][data-id="%s"] [data-act="view"]' % sf['id']).click()
+            ps1.locator('[data-role="apv-card"][data-id="%s"] [data-role="travel-body"]' % sf['id']).wait_for(timeout=8000)
+            cs1.close()
+
+            # (c) 同一晚重複：另一張單報同一晚 → 擋、指出日期
+            cs2, ps2 = open_travel(p, 375)
+            range_to(ps2, D6, D8)
+            ps2.fill('#tv-desc', '重複住宿 e2e')
+            ps2.click('[data-act="add-stay"]')
+            st2 = item(ps2, 0)
+            st2.locator('[data-f="date"]').select_option(D7)
+            st2.locator('[data-f="nights"]').fill('1')
+            st2.locator('[data-f="paid"]').fill('1000')
+            st2.locator('[data-f="reason"]').fill('再報一次')
+            st2.locator('[data-role="photo-file"]').set_input_files({'name': 's2.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(32)})
+            st2.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(ps2)
+            pb = st2.locator('[data-role="item-problems"]').inner_text()
+            check(D7 in pb and sf['id'] in pb or D7 in pb, '★同一晚（%s）別張單已報：紅字指出日期：%s' % (D7, pb.replace('\n', ' ')))
+            check(ps2.locator('[data-role="send-btn"]').is_disabled(), '同一晚重複：送出鍵不能按')
+            st2.locator('[data-f="date"]').select_option(D7)
+            sf['status'] = 'rejected'
+            st2.locator('[data-f="paid"]').fill('1100')
+            wait_quote(ps2)
+            check(st2.locator('[data-role="item-problems"]').count() == 0 and ps2.locator('[data-role="send-btn"]').is_enabled(), '★那張單被退回後同一晚不算：可以送')
+            sf['status'] = 'signing'
+            cs2.close()
+
+            # (d) 320 寬：送單頁含住宿不橫捲
+            cs3, ps3 = open_travel(p, 320)
+            range_to(ps3, D6, D8)
+            ps3.fill('#tv-desc', '320 寬住宿')
+            ps3.click('[data-act="add-stay"]')
+            st3 = item(ps3, 0)
+            st3.locator('[data-f="date"]').select_option(D6)
+            st3.locator('[data-f="nights"]').fill('1')
+            st3.locator('[data-f="paid"]').fill('1500')
+            st3.locator('[data-f="reason"]').fill('連續出差，已向測試主管提報')
+            sf['status'] = 'rejected'
+            wait_quote(ps3)
+            check(overflow(ps3) <= 320, '★320 寬：送單頁（含住宿）沒有橫向捲軸（scrollWidth %d）' % overflow(ps3))
+            shot(ps3, 'stay-320-submit')
+            sf['status'] = 'signing'
+            cs3.close()
+
+            # (e) 簽核人（admin）看到的明細：375 寬
+            cs4 = browser.new_context(viewport={'width': 375, 'height': 900})
+            ps4 = cs4.new_page()
+            mock.install_travel(ps4)
+            login(ps4, base, 'admin')
+            ps4.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
+            open_module(ps4, 'approvals')
+            ps4.wait_for_selector('[data-role="view-nav"] .nav-item')
+            ps4.evaluate("location.hash = '#/approvals/sign'")
+            ps4.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % sf['id'], timeout=8000)
+            card4 = ps4.locator('[data-role="apv-card"][data-id="%s"]' % sf['id'])
+            card4.locator('[data-act="view"]').click()
+            card4.locator('[data-role="travel-body"]').wait_for(timeout=8000)
+            det4 = card4.inner_text()
+            check('2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400' in det4 and '住宿事由：連續出差，已向測試主管提報' in det4 and '住宿 2 晚' in det4, '★簽核人明細：住宿 2 晚、算式、住宿事由：%s' % det4.replace('\n', ' ')[:300])
+            check(card4.locator('[data-role="travel-stay-total"]').count() == 1 and '交通、停車與住宿' in det4 and '住宿每晚 1,200' in det4, '簽核人明細：小計有「住宿」、費率列帶住宿每晚上限')
+            check(card4.locator('[data-flag="cap_cut"]').count() >= 1, '簽核人明細：發票超過上限的旗標')
+            check(overflow(ps4) <= 375, '★375 寬：簽核人明細沒有橫向捲軸（scrollWidth %d）' % overflow(ps4))
+            shot(ps4, 'stay-375-sign-detail')
+            cs4.close()
+
+            # (f) 匯款清單：簽完進待出帳後，清單上的金額含住宿；明細看得到住宿
+            sf['status'] = 'handling'
+            cs5 = browser.new_context(viewport={'width': 375, 'height': 900})
+            ps5 = cs5.new_page()
+            mock.install_travel(ps5)
+            login(ps5, base, 'admin')
+            ps5.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
+            ps5.evaluate("location.hash = '#/remit/list'")
+            ps5.wait_for_selector('[data-role="remit-row"]', timeout=10000)
+            rtxt = ps5.locator('[data-role="remit-row"]').first.inner_text()
+            check('2,400' in rtxt and '差旅餐費' in rtxt, '★匯款清單：差旅單金額 2,400（含住宿）：%s' % rtxt.replace('\n', ' '))
+            ps5.locator('[data-role="remit-row"] [data-act="detail"]').first.click()
+            ps5.wait_for_selector('.dialog', timeout=8000)
+            dtxt = ps5.inner_text('.dialog')
+            check('住宿' in dtxt and '2,400' in dtxt, '匯款清單「明細」：看得到住宿與 2,400：%s' % dtxt.replace('\n', ' ')[:200])
+            check(overflow(ps5) <= 375, '★375 寬：匯款清單沒有橫向捲軸（scrollWidth %d）' % overflow(ps5))
+            shot(ps5, 'stay-375-remit-detail')
+            ps5.locator('.dialog-actions .btn', has_text='關閉').click()
+            ps5.wait_for_timeout(300)
+            shot(ps5, 'stay-375-remit-list')
+            cs5.close()
+            sf['status'] = 'signing'
+            mock.stay_on = False
+
             # ── ⑥ 管理者：差旅設定 ────────────────────────────────
             c5 = browser.new_context(viewport={'width': 1280, 'height': 900})
             pa = c5.new_page()
@@ -1023,6 +1248,18 @@ def main():
             sv = tcalls(mock, 'apvTravelCfgSave')[-1][1]
             check(sv['expected_ver'] == 1 and sv['cfg']['rate_c'] == 500 and sv['cfg']['nomeal_keys'] == ['光復', '總部'] and len(sv['cfg']['landmarks']) == 2, '★apvTravelCfgSave：帶 expected_ver、費率 rate_c=500：%s' % json.dumps(sv, ensure_ascii=False))
             check('第 2 版' in pa.inner_text('[data-role="tcfg-log"]'), '修改紀錄列出新的一版')
+            # 住宿每晚上限（2026-12-14）
+            check(pa.input_value('#tc-stay') == '1200', '★設定頁：住宿每晚上限預設 1200')
+            pa.fill('#tc-stay', '100001')
+            pa.click('[data-act="save"]')
+            check('住宿每晚上限' in pa.inner_text('[data-role="tcfg-msg"]') and len(tcalls(mock, 'apvTravelCfgSave')) == 1, '住宿每晚上限超出 0～100000：前端擋、沒打後端')
+            pa.fill('#tc-stay', '1500')
+            pa.click('[data-act="save"]')
+            pa.wait_for_selector('[data-role="tcfg-diff"]')
+            check('住宿每晚上限：1200 → 1500' in pa.inner_text('[data-role="tcfg-diff"]'), '★儲存前列出「住宿每晚上限：1200 → 1500」')
+            pa.locator('.dialog-actions .btn', has_text='確定儲存').click()
+            pa.wait_for_function("() => document.querySelector('#tc-stay') && document.querySelector('#tc-stay').value === '1500'", timeout=8000)
+            check(tcalls(mock, 'apvTravelCfgSave')[-1][1]['cfg']['stay_cap'] == 1500, '★apvTravelCfgSave 帶 stay_cap 1500')
             c5.close()
 
             check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)

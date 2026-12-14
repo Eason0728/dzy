@@ -155,8 +155,10 @@ export function whereText(form) {
 export const CSV_COLUMNS = [
   ['id', '單號'], ['rev', '版次'], ['type', '種類'], ['unit_name', '單位'], ['sender_name', '送件人'], ['amount', '金額'],
   ['category', '類別'], ['vendor', '廠商'], ['desc', '說明'], ['created_at', '送件日'], ['approved_at', '核准日'], ['done_at', '處理日'], ['handle_note', '承辦備註'],
-  // 差旅餐費的四個小計（後端算好、只有 travel 有值；其他種類留空）。列內形狀＝匯款清單同一份：r.travel = {drive, transit, park, meal}
-  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費']
+  // 差旅餐費的四個小計（後端算好、只有 travel 有值；其他種類留空）。列內形狀＝匯款清單同一份：r.travel = {drive, transit, park, meal[, stay]}
+  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費'],
+  // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值（沒有住宿的單留空）
+  ['travel_stay', '住宿']
 ];
 /** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
 export function travelPart(r, part) {

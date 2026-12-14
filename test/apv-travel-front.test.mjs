@@ -355,12 +355,12 @@ const BODY = {
   const row = { id: 'APV-T1', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 1852, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 1512, transit: 0, park: 240, meal: 100 } };
   const csv = lib.toCsv([row, { id: 'APV-A1', rev: 1, type: 'advance', unit_name: '測試店', sender_name: '測試甲', amount: 300, category: 'misc', desc: '文具', created_at: 1 }], () => 'T');
   const lines = csv.split('\r\n');
-  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費'), 'CSV 標題多四欄');
-  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100'), '差旅單：類別「差旅餐費」、四小計用後端的值', lines[1]);
-  ok(lines[2].endsWith(',,,,,') || lines[2].endsWith(',,,,'), '其他種類四欄留空', lines[2]);
+  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費,住宿'), 'CSV 標題：四個差旅小計欄＋最後一欄「住宿」（既有欄序不動，只加在最後）');
+  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100,'), '差旅單（沒有住宿）：類別「差旅餐費」、四小計用後端的值、住宿欄空白', lines[1]);
+  ok(lines[2].endsWith(',,,,,,') || lines[2].endsWith(',,,,,'), '其他種類差旅小計欄（含住宿）留空', lines[2]);
   ok(lines[2].includes('個人代墊') && lines[2].includes('雜支'), '個人代墊列照舊');
   const flat = lib.toCsv([{ id: 'X', type: 'travel', travel_drive: 5, travel_meal: 7 }], () => 'T').split('\r\n')[1];
-  ok(flat.endsWith(',5,,,7'), '也接受平的 travel_<項> 欄位');
+  ok(flat.endsWith(',5,,,7,'), '也接受平的 travel_<項> 欄位');
 }
 
 // ── 10. 差旅設定頁的表單轉換 ────────────────────────────
@@ -491,6 +491,95 @@ const BODY = {
   ok(tc.travelFlagCount({ warn_n: 2 }) === 2 && tc.travelFlagCount({ body: b }) === tc.travelNotes(b).length, 'R2#7 卡片件數：warn_n 優先，沒有時從 body 數（含 resubmit_changed）');
   const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
   ok(/data-role="resubmit-changed"/.test(form), 'R2#7 再送頁試算結果下方顯示「這次改了…」');
+}
+
+// ── 住宿（k:'stay'，2026-12-14）──────────────────────────
+{
+  const vm = await import('node:vm');
+  // 算式文字前後端一致：前端 stayFormula（用後端存的欄位串句）必須與 .gs apvTravelStayFormula_ 逐字相同
+  const sb = {};
+  vm.createContext(sb);
+  ['ApprovalTravelFare.gs', 'ApprovalTravel.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script/platform', f), 'utf8'), sb, { filename: f }));
+  const cases = [[2, 1200, 3000, 2400], [1, 1200, 1200, 1200], [1, 1200, 999, 999], [3, 1500, 12345, 4500], [30, 100000, 100000, 100000], [1, 0, 500, 0], [2, 1000, 2000, 2000]];
+  cases.forEach(([n, cap, paid, gr]) => {
+    const front = tc.stayFormula({ paid, calc: { nights: n, cap_night: cap, cap_total: n * cap, granted: gr } });
+    const back = sb.apvTravelStayFormula_(n, cap, paid, gr);
+    ok(front === back, `算式前後端一致：${back}`, { front, back });
+  });
+  ok(tc.stayFormula({ paid: 3000, calc: { nights: 2, cap_night: 1200, cap_total: 2400, granted: 2400 } }) === '2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400', '算式範例逐字');
+
+  // 本機檢查與組 body
+  const mk = (o) => Object.assign(st.newItem('stay', '2026-12-16'), o || {});
+  const S = { date_from: '2026-12-16', date_to: '2026-12-18', desc: '出差', items: [], claims: [] };
+  const probs = (it) => st.localProblems({ ...S, items: [it] }, '2026-12-20', []).map((p) => p.msg);
+  ok(probs(mk({ nights: '1', paid: '1200', file: 'F1', reason: '連續出差，已向測試主管提報' })).length === 0, '住宿填齊 → 沒有本機問題');
+  ok(probs(mk({ nights: '0', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /晚數/.test(m)), '0 晚擋');
+  ok(probs(mk({ nights: '1.5', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /晚數/.test(m)) && probs(mk({ nights: '31', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /晚數/.test(m)) && probs(mk({ nights: '-1', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /晚數/.test(m)), '小數、31 晚、負數擋');
+  ok(probs(mk({ nights: '3', date: '2026-12-16', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /迄日/.test(m)) && probs(mk({ nights: '1', date: '2026-12-18', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /迄日/.test(m)), '住超過迄日、迄日當晚擋（當天來回不能報）');
+  ok(probs(mk({ nights: '2', date: '2026-12-16', paid: '1200', file: 'F1', reason: 'x' })).length === 0, '12/16 住 2 晚（離開日＝迄日）可以');
+  ok(probs(mk({ nights: '1', paid: '', file: 'F1', reason: 'x' })).some((m) => /發票總金額/.test(m)) && probs(mk({ nights: '1', paid: '0', file: 'F1', reason: 'x' })).some((m) => /發票總金額/.test(m)) && probs(mk({ nights: '1', paid: '12.5', file: 'F1', reason: 'x' })).some((m) => /發票總金額/.test(m)), '發票金額空白、0、小數擋');
+  ok(probs(mk({ nights: '1', paid: '1200', file: '', reason: 'x' })).some((m) => /照片/.test(m)), '沒附發票照片擋');
+  ok(probs(mk({ nights: '1', paid: '1200', file: 'F1', reason: '  ' })).some((m) => /請寫住宿原因，以及已向哪位主管提報/.test(m)), '事由空白擋（提示文字）');
+  ok(probs(mk({ nights: '1', paid: '1200', file: 'F1', reason: 'x'.repeat(101) })).some((m) => /最多 100 字/.test(m)), '事由超過 100 字擋');
+  const it = mk({ nights: '2', paid: '3000', file: 'F9', reason: ' 連續出差 ' });
+  eq(st.itemBody(it), { k: 'stay', date: '2026-12-16', nights: 2, paid: 3000, reason: '連續出差', file: 'F9' }, '組 body：晚數、金額轉數字、事由去空白、帶收據檔號（不帶任何核給金額）');
+  eq(st.buildBody({ ...S, items: [it] }).items[0], st.itemBody(it), 'buildBody 含住宿');
+  eq(st.filesOf({ ...S, items: [it, st.newItem('park', '2026-12-16')] }), ['F9'], 'filesOf 含住宿收據');
+  eq(st.itemBody(mk({ nights: 'x', paid: 'y', reason: '' })).nights, 'x', '亂填的晚數照實送（後端回錯）');
+  ok([st.nightsNum('1'), st.nightsNum(' 30 '), st.nightsNum('0'), st.nightsNum('31'), st.nightsNum('1.0'), st.nightsNum('-1'), st.nightsNum(''), st.nightsNum('99999999999999999999')].join() === '1,30,,,,,,', '晚數解析邊界（1、30 可；0、31、小數、負數、空、超長 → null）');
+  // 草稿來回、改完再送帶入
+  const d = st.draftOf({ ...S, items: [it] });
+  eq(d.items[0], { k: 'stay', date: '2026-12-16', nights: '2', paid: '3000', reason: ' 連續出差 ' }, '草稿存住宿欄位（不存收據檔號）');
+  const back = st.stateFromDraft(JSON.parse(JSON.stringify(d)), '2026-12-20');
+  ok(back.items[0].k === 'stay' && back.items[0].nights === '2' && back.items[0].paid === '3000' && back.items[0].file === '' && back.items[0].reason === ' 連續出差 ', '草稿還原：住宿欄位在、收據要重附');
+  const fb = st.stateFromBody({ date_from: '2026-12-16', date_to: '2026-12-18', desc: 'x', items: [{ k: 'stay', date: '2026-12-16', nights: 2, paid: 3000, file: 'F9', reason: '連續出差', calc: { granted: 2400 } }] }, {});
+  ok(fb.items[0].k === 'stay' && fb.items[0].nights === '2' && fb.items[0].paid === '3000' && fb.items[0].file === 'F9' && fb.items[0].reason === '連續出差', '改完再送：從單上的 body 帶回住宿');
+  eq(st.groupErrors([{ path: 'items.0.nights', code: 'stay_out', msg: 'x' }, { path: 'items.0.date', code: 'stay_dup', msg: 'y' }], 1).byItem[0], ['x', 'y'], '後端住宿錯誤就近顯示在那一筆');
+
+  // 簽核卡片（明細展開）
+  const body = { v: 1, date_from: '2026-12-16', date_to: '2026-12-18', desc: '測試出差', cfg: { ver: 1, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6, fare_ver: 'TDX-2026-10-04', stay_cap: 1200 },
+    days: [], items: [{ k: 'stay', date: '2026-12-16', nights: 2, paid: 3000, file: 'F9', reason: '<b>連續出差</b>，已向測試主管提報', calc: { nights: 2, cap_night: 1200, cap_total: 2400, granted: 2400, flags: ['cap_cut'] } }],
+    totals: { drive: 0, transit: 0, park: 0, meal: 0, stay: 2400, total: 2400 }, warns: [] };
+  const html = tc.travelBodyHtml({ body, amount: 2400 }, esc);
+  ok(html.includes('2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400') && html.includes('住宿 2 晚') && html.includes('data-role="travel-stay-total"') && html.includes('交通、停車與住宿'), '卡片：算式、住宿 N 晚、住宿小計列、標題');
+  ok(html.includes('&lt;b&gt;連續出差&lt;/b&gt;') && !html.includes('<b>連續出差</b>'), '卡片：住宿事由轉義（XSS）');
+  ok(html.includes('data-flag="cap_cut"') && html.includes('住宿每晚 1,200'), '卡片：超過上限旗標、費率列帶住宿每晚上限');
+  const old = { ...body, cfg: { ...body.cfg }, items: [{ k: 'park', date: '2026-12-16', paid: 100, file: 'F', calc: { day_cap_left: 240, granted: 100, flags: [] } }], totals: { drive: 0, transit: 0, park: 100, meal: 0, total: 100 } };
+  delete old.cfg.stay_cap;
+  const oh = tc.travelBodyHtml({ body: old, amount: 100 }, esc);
+  ok(!oh.includes('住宿') && oh.includes('交通與停車') && oh.includes('本單費率：每公里 4.5 元、停車每日 240、餐費 100'), '舊單（沒有住宿、快照沒有 stay_cap）：畫面沒有任何住宿字樣、費率列逐字同以前');
+  const nostay = { ...old, cfg: { ...old.cfg, stay_cap: 1200 } };
+  ok(!tc.travelBodyHtml({ body: nostay, amount: 100 }, esc).includes('住宿'), '新單但沒有住宿明細：也不顯示住宿字樣');
+  ok(tc.travelNotes(body).some((n) => n.code === 'cap_cut' && n.k === 'stay'), '住宿超過上限算「要注意」一項（同停車 cap_cut）');
+
+  // CSV：住宿欄在最後，既有欄序不動
+  const rowT = { id: 'APV-T7', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 2740, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 } };
+  const csv = lib.toCsv([rowT], () => 'T').split('\r\n');
+  const head = csv[0].split(','), cells = csv[1].split(',');
+  eq(head.slice(-5), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿'], '核銷匯出 CSV：標題最後是 開車騎車、大眾運輸、停車、餐費、住宿');
+  eq(cells.slice(-5), ['0', '0', '240', '100', '2400'], '核銷匯出 CSV：含住宿的單住宿欄 2400');
+  eq(lib.CSV_COLUMNS.slice(0, 13).map((c) => c[0]), ['id', 'rev', 'type', 'unit_name', 'sender_name', 'amount', 'category', 'vendor', 'desc', 'created_at', 'approved_at', 'done_at', 'handle_note'], '核銷匯出 CSV：既有欄序一個字不動');
+  eq(lib.CSV_COLUMNS.slice(13).map((c) => c[0]), ['travel_drive', 'travel_transit', 'travel_park', 'travel_meal', 'travel_stay'], '核銷匯出 CSV：差旅小計欄順序（住宿在最後）');
+  const rl = await import('../modules/remit/lib.js');
+  const rc = rl.toCsv([{ id: 'T1', date: '2026-12-16', type_name: '差旅餐費', unit_name: 'u', payee: 'p', desc: '出差', category: '差旅餐費', amount: 2740, state: 'pending', self_pay: true, travel: { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 } }]).split('\r\n');
+  eq(rc[0].split(',').slice(-5), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿'], '匯款清單 CSV：標題最後五欄');
+  eq(rc[1].split(',').slice(-5), ['0', '0', '240', '100', '2400'], '匯款清單 CSV：含住宿的單住宿欄 2400');
+  eq(rl.CSV_COLUMNS.slice(0, 15).map((c) => c[0]), ['date', 'type_name', 'unit_name', 'payee', 'desc', 'category', 'amount', 'bank_code', 'bank_name', 'branch', 'acct_name', 'acct_no', 'state', 'paid_date', 'id'], '匯款清單 CSV：既有欄序一個字不動');
+  ok(rl.CSV_COLUMNS.length === 20 && rl.CSV_COLUMNS[19][0] === 'travel_stay', '匯款清單 CSV：共 20 欄、最後一欄是住宿');
+
+  // 設定頁：住宿每晚上限
+  const cf = tcfg.cfgToForm({ rate_c: 450, park_cap: 240, stay_cap: 1200, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [], landmarks: [] });
+  ok(cf.stay_cap === '1200' && cf.stay_cap_on === true, '設定頁：讀出住宿每晚上限');
+  const good = tcfg.formToCfg({ ...cf, stay_cap: '1500' });
+  ok(good.cfg && good.cfg.stay_cap === 1500, '設定頁：存 1,500');
+  ok(tcfg.formToCfg({ ...cf, stay_cap: '0' }).cfg.stay_cap === 0 && tcfg.formToCfg({ ...cf, stay_cap: '100000' }).cfg.stay_cap === 100000, '設定頁：0、100,000 可以');
+  ['-1', '100001', '12.5', 'abc', '', '99999999999999999999'].forEach((v) => ok(!!tcfg.formToCfg({ ...cf, stay_cap: v }).error, `設定頁：住宿每晚上限「${v}」擋`));
+  const oldForm = tcfg.cfgToForm({ rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [], landmarks: [] });
+  ok(oldForm.stay_cap_on === false && !('stay_cap' in tcfg.formToCfg(oldForm).cfg), '設定頁：後端沒回 stay_cap（舊版）→ 不送這一欄，其餘照舊');
+  ok(tcfg.diffTravelCfg({ rate_c: 450, park_cap: 240, stay_cap: 1200, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [], landmarks: [] }, { rate_c: 450, park_cap: 240, stay_cap: 1500, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [], landmarks: [] }).join() === '住宿每晚上限：1200 → 1500', '設定頁：儲存前「改了什麼」列出住宿每晚上限');
+  const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
+  ok(/每晚最多補助 \$\{money\(/.test(form) && /發票請開公司統編，超過的部分自付/.test(form) && /請寫住宿原因，以及已向哪位主管提報/.test(form), '送單頁：有「每晚最多補助…發票請開公司統編，超過的部分自付」與事由提示');
+  ok(/stayOffered\(\) \? '<button[^']*data-act="add-stay"/.test(form), '送單頁：「＋ 住宿」只在開關開著（或原單本來就有住宿）時才畫');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

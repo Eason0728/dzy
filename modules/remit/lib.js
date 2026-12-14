@@ -108,7 +108,9 @@ export const CSV_COLUMNS = [
   ['bank_code', '銀行代碼'], ['bank_name', '銀行'], ['branch', '分行'], ['acct_name', '戶名'], ['acct_no', '帳號'],
   ['state', '狀態'], ['paid_date', '匯款日'], ['id', '單號'],
   // 差旅餐費（2026-12-13）：後端在匯款列多回 travel:{drive, transit, park, meal}（已算好的小計）；其他種類這四欄留空
-  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費']
+  ['travel_drive', '開車騎車'], ['travel_transit', '大眾運輸'], ['travel_park', '停車'], ['travel_meal', '餐費'],
+  // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值
+  ['travel_stay', '住宿']
 ];
 export function csvCell(v) {
   if (v === null || v === undefined) return '';
@@ -132,7 +134,7 @@ export function flatRow(r) {
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
     acct_name: b.acct_name || '', acct_no: b.acct_no ? '​' + b.acct_no : '',   // 帳號前加零寬字元：Excel 不會把開頭 0 吃掉、也不會轉成科學記號
     state: r.state === 'paid' ? '已匯款' : '待出帳', paid_date: (r.paid && r.paid.date) || '', id: r.id,
-    travel_drive: travelPart(r, 'drive'), travel_transit: travelPart(r, 'transit'), travel_park: travelPart(r, 'park'), travel_meal: travelPart(r, 'meal')
+    travel_drive: travelPart(r, 'drive'), travel_transit: travelPart(r, 'transit'), travel_park: travelPart(r, 'park'), travel_meal: travelPart(r, 'meal'), travel_stay: travelPart(r, 'stay')
   };
 }
 export function toCsv(rows) {

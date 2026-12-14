@@ -15,7 +15,7 @@
 import { TRAVEL_MODE_LABEL, TRAVEL_GEO_MSG, TRAVEL_MAX_ITEMS, ROLE_LABEL, errText, money, fmtTenth, changeText } from '../lib.js';
 import { createPhotoPicker } from '../widgets.js';
 import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
-import { dateText, flagTags, driveFormula, transitFormula, parkFormula, mealText } from '../travel-cards.js';
+import { dateText, flagTags, driveFormula, transitFormula, parkFormula, stayFormula, mealText } from '../travel-cards.js';
 import {
   newState, newItem, activeLandmarks, endpointPick, pickEndpoint, endpointReady, PLACE_OTHER, daysBetween, rangeProblem, resolveStation, endpointBody, geoKey, geoCurrent, manualKm,
   buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf, tripBadText, tripBadDates
@@ -29,6 +29,11 @@ const AMT = 'white-space:nowrap;font-weight:var(--fw-medium)';
 const MANUAL_ONEWAY = '請填單程的開車距離，選來回系統會自動乘 2。';
 // 交通備註：同一天同一段路第二筆（含來回與單程重疊、捷運公車同一天第二筆）後端要求寫原因（dup_need_note，2026-12-14 審查 B1）
 const NOTE_LABEL = '備註（選填；同一天同一段路第二筆必填原因）';
+// 住宿（2026-12-14）：人資辦法「連續出差外縣市有住宿需求〈需提報主管〉，補助 1200 元/天，發票開立統編」；每晚上限放差旅設定（stay_cap，預設 1200），畫面一律顯示設定值
+const STAY_REASON_HINT = '請寫住宿原因，以及已向哪位主管提報';
+const stayHintText = (cap) => `每晚最多補助 ${money(typeof cap === 'number' ? cap : 1200)} 元（依設定），發票請開公司統編，超過的部分自付`;
+/** 這種明細要附照片嗎（停車、住宿、非開車的大眾運輸）；開車騎車不用 */
+const hasPhoto = (it) => it.k === 'park' || it.k === 'stay' || it.tmode !== 'drive';
 
 function toMs(v) {
   if (typeof v === 'number' && isFinite(v)) return v;
@@ -44,6 +49,8 @@ export function mountTravelForm(root, ctx, opts) {
   const stations = Array.isArray(cfg.stations) ? cfg.stations : [];
   const landmarks = activeLandmarks(cfg.landmarks);   // 只列啟用中的（同仁版後端本來就只給啟用的；admin 版濾掉停用）
   const today = o.today || '';
+  const stayCap = cfg.cfg && typeof cfg.cfg.stay_cap === 'number' ? cfg.cfg.stay_cap : 1200;
+  const stayOffered = () => cfg.stay_on === true || S.items.some((x) => x.k === 'stay');   // 住宿開關開著才讓人新增；退回再送、原本就有住宿的單照樣能改（後端同口徑）
   const deps = { fetchTrips, fetchGeo, debounceMs: 500, ...(o.deps || {}) };
   const S = o.state || newState(today);
   if (!S.items) S.items = [];
@@ -66,8 +73,9 @@ export function mountTravelForm(root, ctx, opts) {
   function modeOptions(cur) {
     return Object.keys(TRAVEL_MODE_LABEL).map((k) => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(TRAVEL_MODE_LABEL[k])}</option>`).join('');
   }
-  function dayOptions(cur) {
-    const days = daysBetween(S.date_from, S.date_to);
+  function dayOptions(cur, forStay) {
+    let days = daysBetween(S.date_from, S.date_to);
+    if (forStay) days = days.slice(0, -1);    // 入住日不能是出差迄日（住宿要在迄日前離開；當天來回沒有「晚」可報）
     return `<option value="">請選日期</option>${days.map((d) => `<option value="${d}"${cur === d ? ' selected' : ''}>${esc(dateText(d))}</option>`).join('')}`;
   }
   function endpointHtml(it, which, label) {
@@ -119,9 +127,20 @@ export function mountTravelForm(root, ctx, opts) {
     return `<p style="${RED}" data-role="geo-state">${esc(g.msg || '查詢失敗，請再試一次')}</p><div class="btn-row">${queryBtn('再查一次')}</div>`;
   }
   function itemHtml(it, idx) {
-    const head = it.k === 'park' ? '停車費' : `交通・${TRAVEL_MODE_LABEL[it.tmode]}`;
+    const head = it.k === 'stay' ? '住宿' : it.k === 'park' ? '停車費' : `交通・${TRAVEL_MODE_LABEL[it.tmode]}`;
     let body;
-    if (it.k === 'park') {
+    if (it.k === 'stay') {
+      body = `<div class="form-grid-2">
+          <div class="field"><label class="field-label" for="${it.uid}-date">入住日期</label><select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}">${dayOptions(it.date, true)}</select></div>
+          <div class="field"><label class="field-label" for="${it.uid}-nights">住幾晚</label><input class="input" id="${it.uid}-nights" data-f="nights" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" max="30" value="${esc(it.nights)}"></div>
+        </div>
+        ${daysBetween(S.date_from, S.date_to).length <= 1 ? `<p class="field-hint" style="${RED}" data-role="stay-oneday">出差只有一天（當天來回）不能報住宿；住宿要先把出差起迄日改成跨夜</p>` : ''}
+        <div class="field"><label class="field-label" for="${it.uid}-paid">發票總金額（元）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
+        <div class="field"><label class="field-label" for="${it.uid}-reason">住宿事由（必填）</label><input class="input" id="${it.uid}-reason" data-f="reason" data-uid="${it.uid}" maxlength="100" placeholder="${esc(STAY_REASON_HINT)}" value="${esc(it.reason)}">
+          <p class="field-hint">${esc(STAY_REASON_HINT)}</p></div>
+        <p class="field-hint" data-role="stay-hint">${esc(stayHintText(stayCap))}</p>
+        <div class="field"><div class="field-label">發票（收據）照片（必填，1 張）</div><div data-role="photo-slot"></div></div>`;
+    } else if (it.k === 'park') {
       body = `<div class="form-grid-2">
           <div class="field"><label class="field-label" for="${it.uid}-date">日期</label><select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}">${dayOptions(it.date)}</select></div>
           <div class="field"><label class="field-label" for="${it.uid}-paid">實付金額（元）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
@@ -171,7 +190,8 @@ export function mountTravelForm(root, ctx, opts) {
       <div class="field"><label class="field-label" for="tv-desc">出差事由（必填）</label><textarea class="input" id="tv-desc" data-f="desc" rows="2" maxlength="200">${esc(S.desc)}</textarea></div>
       <datalist id="tv-stations">${stations.map((p) => `<option value="${esc(p[1])}">${esc(p[0])}</option>`).join('')}</datalist>
       <div class="stack" data-role="items"></div>
-      <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="add-transit">＋ 交通</button><button type="button" class="btn btn-secondary" data-act="add-park">＋ 停車</button></div>
+      <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="add-transit">＋ 交通</button><button type="button" class="btn btn-secondary" data-act="add-park">＋ 停車</button>${stayOffered() ? '<button type="button" class="btn btn-secondary" data-act="add-stay">＋ 住宿</button>' : ''}</div>
+      ${stayOffered() ? `<p class="field-hint" data-role="stay-offer-hint">住宿：${esc(stayHintText(stayCap))}</p>` : ''}
       <div class="stack" data-role="result"></div>
     </div>`;
     renderItems();
@@ -320,13 +340,13 @@ export function mountTravelForm(root, ctx, opts) {
   function calcOf(idx, it) {
     if (!(q.state === 'ok' && q.ver === ver && q.data && q.data.calc && Array.isArray(q.data.calc.items))) return null;
     const c = q.data.calc.items[idx];
-    return c && c.k === (it.k === 'park' ? 'park' : it.tmode === 'drive' ? 'drive' : 'transit') ? c : null;
+    return c && c.k === (it.k === 'park' ? 'park' : it.k === 'stay' ? 'stay' : it.tmode === 'drive' ? 'drive' : 'transit') ? c : null;
   }
   function errorsByItem() { return groupErrors(q.state === 'ok' && q.ver === ver && q.data ? q.data.errors : [], S.items.length); }
 
   function calcHtml(it, idx) {
     // 就近只提示「最容易漏」的幾種（沒附照片、沒查距離、公里手填不對、站名不在清單）；其他沒填的欄位集中列在最下方「還不能送出」
-    const loc = localProblems({ ...S, items: [it], claims: [] }, today, landmarks).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單|已停用/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
+    const loc = localProblems({ ...S, items: [it], claims: [] }, today, landmarks).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單|已停用|事由|晚數/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
     const be = errorsByItem().byItem[idx] || [];
     const parts = [];
     if (q.state === 'loading' || (q.state === 'ok' && q.ver !== ver)) parts.push('<p class="text-muted" data-role="calc-line">試算中…</p>');
@@ -334,7 +354,7 @@ export function mountTravelForm(root, ctx, opts) {
     else {
       const c = calcOf(idx, it);
       if (c && c.calc) {
-        const f = c.k === 'drive' ? driveFormula(c) : c.k === 'park' ? parkFormula(c, (q.data.calc.cfg || {}).park_cap) : transitFormula(c);
+        const f = c.k === 'drive' ? driveFormula(c) : c.k === 'park' ? parkFormula(c, (q.data.calc.cfg || {}).park_cap) : c.k === 'stay' ? stayFormula(c) : transitFormula(c);
         const amt = c.k === 'drive' ? c.calc.amount : c.calc.granted;
         parts.push(`<div data-role="calc-line"><div style="${SIDE}"><div class="field-hint">${esc(f)}（系統算，不能改）</div><div style="${AMT}">${esc(typeof amt === 'number' ? money(amt) : '—')}</div></div>${flagTags(c.calc.flags, esc)}</div>`);
       }
@@ -401,7 +421,7 @@ export function mountTravelForm(root, ctx, opts) {
       const g = groupErrors(q.data.errors, S.items.length);
       const warns = Array.isArray(q.data.calc && q.data.calc.warns) ? q.data.calc.warns : [];
       html = `<div style="${BOX}" class="stack" data-role="totals">
-        ${sub('開車騎車', t.drive)}${sub('大眾運輸', t.transit)}${sub('停車', t.park)}${sub('餐費', t.meal)}
+        ${sub('開車騎車', t.drive)}${sub('大眾運輸', t.transit)}${sub('停車', t.park)}${sub('餐費', t.meal)}${t.stay !== undefined ? sub('住宿', t.stay) : ''}
         <div style="${SIDE}"><div class="card-title">合計</div><div class="card-title" style="${AMT}" data-role="total">${esc(typeof q.data.amount === 'number' ? `${money(q.data.amount)} 元` : '—')}</div></div>
         ${g.general.length ? `<ul data-role="general-errors" style="${RED};margin:0;padding-left:var(--space-4)">${g.general.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         ${warns.length ? `<div class="btn-row" data-role="warns">${flagTags(warns.map((w) => w.code), esc)}</div>` : ''}
@@ -431,7 +451,7 @@ export function mountTravelForm(root, ctx, opts) {
     const old = pickers.get(it.uid);
     if (old) old.destroy();
     const pk = createPhotoPicker(ctx, {
-      max: 1, initial: it.file ? [{ id: it.file }] : [], label: it.k === 'park' ? '拍收據／選照片' : '拍票根／選照片',
+      max: 1, initial: it.file ? [{ id: it.file }] : [], label: it.k === 'stay' ? '拍發票／選照片' : it.k === 'park' ? '拍收據／選照片' : '拍票根／選照片',
       onChange: (ids) => { it.file = ids[0] || ''; touch(); }
     });
     pickers.set(it.uid, pk);
@@ -442,7 +462,7 @@ export function mountTravelForm(root, ctx, opts) {
     const box = $('[data-role="items"]');
     if (!box) return;
     box.innerHTML = S.items.map(itemHtml).join('');
-    S.items.forEach((it) => { if (it.k === 'park' || it.tmode !== 'drive') mountPicker(it); });
+    S.items.forEach((it) => { if (hasPhoto(it)) mountPicker(it); });
     renderAllCalc();
   }
   function rerenderItem(it) {
@@ -452,17 +472,17 @@ export function mountTravelForm(root, ctx, opts) {
     if (keep) { keep.destroy(); pickers.delete(it.uid); }
     const idx = S.items.indexOf(it);
     el.outerHTML = itemHtml(it, idx);
-    if (it.k === 'park' || it.tmode !== 'drive') mountPicker(it);
+    if (hasPhoto(it)) mountPicker(it);
     renderCalc(it);
   }
   function dateFits(d) { return daysBetween(S.date_from, S.date_to).indexOf(d) !== -1; }
   function addItem(k) {
     if (S.items.length >= TRAVEL_MAX_ITEMS) { ctx.ui.toast(`明細最多 ${TRAVEL_MAX_ITEMS} 筆`, 'warn'); return; }
-    const it = newItem(k, daysBetween(S.date_from, S.date_to).length === 1 ? S.date_from : '');
+    const it = newItem(k, k !== 'stay' && daysBetween(S.date_from, S.date_to).length === 1 ? S.date_from : '');   // 住宿的入住日不能是迄日：單日出差不預填
     S.items.push(it);
     const box = $('[data-role="items"]');
     box.insertAdjacentHTML('beforeend', itemHtml(it, S.items.length - 1));
-    if (k === 'park' || it.tmode !== 'drive') mountPicker(it);
+    if (hasPhoto(it)) mountPicker(it);
     touch();
     const el = itemEl(it.uid);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
@@ -506,6 +526,7 @@ export function mountTravelForm(root, ctx, opts) {
     const it = uid ? itemOf(uid) : null;
     if (a === 'add-transit') addItem('transit');
     else if (a === 'add-park') addItem('park');
+    else if (a === 'add-stay') addItem('stay');
     else if (a === 'del' && it) {
       const p = pickers.get(uid);
       if (p) { p.destroy(); pickers.delete(uid); }
@@ -539,7 +560,7 @@ export function mountTravelForm(root, ctx, opts) {
       const h = itemEl(uid).querySelector(`[data-role="st-hint-${which}"]`);
       if (h) h.textContent = it[which] || !t.value.trim() ? '' : '清單裡找不到這個站，請從清單選';
       touch();
-    } else if (f === 'paid' || f === 'note' || f === 'manual') {
+    } else if (f === 'paid' || f === 'note' || f === 'manual' || f === 'nights' || f === 'reason') {
       it[f] = t.value;
       if (f === 'manual') { const hint = itemEl(uid).querySelector('[data-role="geo"] .field-hint'); if (hint) hint.textContent = manualHint(manualKm(it) !== null, landmarks.length > 0); }
       touch();

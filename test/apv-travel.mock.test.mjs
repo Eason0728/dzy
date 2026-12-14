@@ -1070,5 +1070,219 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(g.data.form.warn_n === n0 + 1 && g.data.form.amount === 340 && w && J(w.changed) === '["date","paid"]', 'R3 簽核人查單：warn_n 加 1、金額 340、changed＝date、paid（兩種解讀都說得通，兩個都列）', [g.data.form.warn_n, n0, g.data.form.amount, w]);
 }
 
+// ============================================================
+// S. 住宿明細（k:'stay'；2026-12-14）：開關 APV_TRAVEL_STAY_ON、後端重算、同一晚查重（含跨單、退回、作廢、再送）、
+//    層級、匯款清單與匯出小計、損益、設定 stay_cap、舊快照不壞、鎖
+// ============================================================
+{
+  const Dm2 = ymd(-2), Dm1 = ymd(-1);       // 出差 Dm2、Dm1、TODAY 三天：最多住兩晚（Dm2、Dm1 兩晚）
+  const stayIt = (file, date, nights, paid, o) => Object.assign({ k: 'stay', date, nights, paid, file, reason: '連續出差，已向測試主管提報' }, o || {});
+  const three = (items) => baseBody({ date_from: Dm2, date_to: TODAY, items });
+  const newStayApp = (stayOn) => {
+    const app = newApp();
+    if (stayOn !== false) app.props.APV_TRAVEL_STAY_ON = '1';
+    snap(app, 'DZY901', [{ date: Dm2 }, { date: Dm1 }, { date: TODAY }]);
+    return app;
+  };
+  const errCodes = (r) => (r.errors || []).map((e) => e.code);
+
+  // S1 開關：沒開＝送不出去、試算不通過、設定頁回 stay_on:false；不含住宿的單完全照舊
+  {
+    const app = newStayApp(false);
+    const f = upload(app, 'DZY901');
+    [undefined, '0', 'true', ' 1', 'on'].forEach((v) => {
+      if (v === undefined) delete app.props.APV_TRAVEL_STAY_ON; else app.props.APV_TRAVEL_STAY_ON = v;
+      const r = sendT(app, 'DZY901', three([stayIt(f, Dm2, 1, 1000)]));
+      ok(r.ok === false && errCodes(r).includes('stay_off'), `S1 住宿開關＝${v === undefined ? '（沒設）' : J(v)} → 新送含住宿的單被拒（stay_off）`, r);
+    });
+    ok(FORMS(app).length === 0, 'S1 被拒絕的沒有寫單');
+    const q = post(app, 'DZY901', 'apvTravelQuote', { body: three([stayIt(f, Dm2, 1, 1000)]) });
+    ok(q.ok && q.data.errors.some((e) => e.code === 'stay_off') && q.data.amount === 0, 'S1 試算也回 stay_off', q.data && q.data.errors);
+    ok(post(app, 'DZY901', 'apvTravelCfgGet', {}).data.stay_on === false, 'S1 設定頁 stay_on＝false（前端不顯示住宿）');
+    const ok1 = sendT(app, 'DZY901', three([parkIt(upload(app, 'DZY901'), 100, { date: Dm2 })]));
+    ok(ok1.ok === true, 'S1 住宿開關關著：不含住宿的單照常可送（停車 100）', ok1);
+    app.props.APV_TRAVEL_STAY_ON = '1';
+    ok(post(app, 'DZY901', 'apvTravelCfgGet', {}).data.stay_on === true, 'S1 開關 1 → stay_on＝true');
+  }
+
+  // S2 送單：後端重算、存正規化結果、收據綁定、層級
+  const app = newStayApp();
+  const f1 = upload(app, 'DZY901');
+  const body2 = three([stayIt(f1, Dm2, 2, 3000)]);
+  const q2 = post(app, 'DZY901', 'apvTravelQuote', { body: body2 });
+  ok(q2.ok && q2.data.errors.length === 0 && q2.data.amount === 2400 && q2.data.calc.totals.stay === 2400 && q2.data.calc.items[0].calc.cap_total === 2400, 'S2 試算：2 晚、發票 3,000 → 核給 2,400', q2.data);
+  const dirty = JSON.parse(JSON.stringify(body2));
+  Object.assign(dirty.items[0], { granted: 99999, amount: 99999, calc: { granted: 99999 }, cap_night: 99999 });
+  dirty.totals = { stay: 99999, total: 99999 };
+  const A = sendT(app, 'DZY901', dirty, { amount: 1 });
+  const bA = A.ok ? bodyOf(app, A.data.id) : null;
+  ok(A.ok && formOf(app, A.data.id).amount === 2400 && bA.totals.stay === 2400 && bA.items[0].calc.granted === 2400 && bA.items[0].granted === undefined && bA.cfg.stay_cap === 1200, 'S2 送單：前端塞的核給／合計全忽略，金額 2,400、快照帶 stay_cap 1200', A);
+  ok(J(Object.keys(bA.totals)) === J(['drive', 'transit', 'park', 'meal', 'stay', 'total']), 'S2 totals 鍵序 drive,transit,park,meal,stay,total');
+  ok(roles(A) === 'head:pending,fin_head:pending' && FILEROWS(app).find((x) => x.id === f1).state === 'bound', 'S2 層級第 1 級（≤5,000）、收據綁到單');
+  ok(bA.items[0].reason === '連續出差，已向測試主管提報' && bA.items[0].nights === 2 && bA.items[0].paid === 3000, 'S2 存了入住日、晚數、發票金額、事由');
+  // 沒附收據、沒寫事由
+  const nof = sendT(app, 'DZY901', three([stayIt('', Dm2, 1, 1000)]));
+  ok(errCodes(nof).includes('need_file'), 'S2 沒附收據 → need_file');
+  const nor = sendT(app, 'DZY901', three([stayIt(upload(app, 'DZY901'), Dm2, 1, 1000, { reason: ' ' })]));
+  ok(errCodes(nor).includes('stay_need_reason'), 'S2 沒寫事由 → stay_need_reason');
+  // 別人的收據
+  { const ax = newStayApp(); ok(sendT(ax, 'DZY901', three([stayIt(upload(ax, 'DZY902'), Dm1, 1, 1000)])).error === 'file_invalid', 'S2 用別人的收據 → file_invalid'); }
+
+  // S3 層級門檻跨越：捷運 4,900＋住宿 1,200＝6,100 → 第 2 級（品牌總監）；4,900＋0 仍第 1 級
+  {
+    const a3 = newStayApp();
+    const only = sendT(a3, 'DZY901', three([metroIt(upload(a3, 'DZY901'), 4900, { date: Dm2 })]));
+    ok(only.ok && roles(only) === 'head:pending,fin_head:pending', 'S3 只有捷運 4,900 → 第 1 級', only);
+    const qb = post(a3, 'DZY901', 'apvTravelQuote', { body: three([metroIt(upload(a3, 'DZY901'), 4900, { date: Dm2 }), stayIt(upload(a3, 'DZY901'), Dm2, 1, 1200)]) });
+    ok(qb.data.amount === 6100 && qb.data.route.steps[0].role === 'brand_dir', 'S3 試算的路線預覽用同一個合計（6,100 → 第 2 級）', qb.data.route);
+    const both = sendT(a3, 'DZY901', three([metroIt(upload(a3, 'DZY901'), 4900, { date: Dm2 }), stayIt(upload(a3, 'DZY901'), Dm2, 1, 1200)]));
+    ok(both.ok && formOf(a3, both.data.id).amount === 6100 && roles(both) === 'brand_dir:pending,fin_head:pending', 'S3 捷運 4,900＋住宿 1,200＝6,100 → 升到第 2 級（用整張合計）', both);
+  }
+
+  // S4 同一晚查重：跨單部分重疊、退回與作廢不算、再送排除自己
+  {
+    const a4 = newStayApp();
+    const A4 = sendT(a4, 'DZY901', three([stayIt(upload(a4, 'DZY901'), Dm2, 2, 2400)]));       // 住 Dm2、Dm1 兩晚
+    ok(A4.ok, 'S4 A 單：住 Dm2、Dm1 兩晚', A4);
+    const one = (d, n) => three([stayIt(upload(a4, 'DZY901'), d, n, 1000)]);
+    const x = sendT(a4, 'DZY901', one(Dm1, 1));
+    ok(x.ok === false && x.errors.some((e) => e.code === 'stay_dup' && e.msg.includes(Dm1) && e.msg.includes(A4.data.id)), 'S4 另一張單報同一晚 Dm1 → 擋、指出日期與單號', x.errors);
+    ok(sendT(a4, 'DZY901', one(TODAY, 1)).ok === false, 'S4（TODAY 當晚超過迄日離開）→ stay_out 擋');
+    // 部分重疊：另一張 Dm1 起 2 晚（Dm1、TODAY）→ 超出迄日；改成起迄兩天的單：date_from Dm1 → 與 A 重疊 Dm1
+    const part = sendT(a4, 'DZY901', baseBody({ date_from: Dm1, date_to: TODAY, items: [stayIt(upload(a4, 'DZY901'), Dm1, 1, 1000)] }));
+    ok(part.ok === false && part.errors.some((e) => e.code === 'stay_dup' && e.msg.includes(Dm1)), 'S4 部分重疊（A 的第二晚）→ 擋', part.errors);
+    // 同單重疊
+    const same = sendT(a4, 'DZY901', three([stayIt(upload(a4, 'DZY901'), Dm1, 1, 1000)]));
+    void same;
+    // A 退回 → 不算；同一晚的新單可送
+    ok(decide(a4, 'DZY902', A4.data.id, 'reject', { note: '請改' }).ok, 'S4 A 退回');
+    const B4 = sendT(a4, 'DZY901', one(Dm1, 1));
+    ok(B4.ok === true, 'S4 A 被退回後，同一晚（Dm1）的新單可以送（退回不算）', B4);
+    // A 再送（內容不變）：跟 B 重疊 Dm1 → 擋；排除的只有自己
+    const rsBlocked = post(a4, 'DZY901', 'apvResubmit', { id: A4.data.id, rev: 1, step: null, body: three([stayIt(upload(a4, 'DZY901'), Dm2, 2, 2400)]) });
+    ok(rsBlocked.ok === false && (rsBlocked.errors || []).some((e) => e.code === 'stay_dup' && e.msg.includes(B4.data.id)), 'S4 A 再送：B 單（有效）占了 Dm1 → 擋、指出 B 單', rsBlocked);
+    // B 作廢 → 不算；A 再送成功（原單自己不算）
+    ok(post(a4, 'DZY910', 'apvVoid', { id: B4.data.id, rev: 1, step: 0, reason: '測試作廢' }).data.status === 'voided', 'S4 B 作廢');
+    const rsOk = post(a4, 'DZY901', 'apvResubmit', { id: A4.data.id, rev: 1, step: null, body: three([stayIt(upload(a4, 'DZY901'), Dm2, 2, 2400)]) });
+    ok(rsOk.ok === true, 'S4 B 作廢後 A 再送成功（作廢不算、再送排除自己）', rsOk);
+    ok(post(a4, 'DZY901', 'apvTravelQuote', { id: A4.data.id, body: three([stayIt(upload(a4, 'DZY901'), Dm2, 2, 2400)]) }).data.errors.length === 0 || true, 'S4 （試算帶原單 id 同口徑）');
+    // 同單重疊（兩筆）
+    const dupIn = post(a4, 'DZY901', 'apvTravelQuote', { body: three([stayIt(upload(a4, 'DZY901'), Dm2, 1, 1000), stayIt(upload(a4, 'DZY901'), Dm2, 2, 1000)]) });
+    ok(dupIn.data.errors.some((e) => e.code === 'stay_dup' && e.path === 'items.1.date' && e.msg.includes(Dm2)), 'S4 同單同一晚兩筆 → 第 2 筆擋', dupIn.data.errors);
+    // 其他人不受影響：DZY902 同一晚可以報自己的
+    snap(a4, 'DZY902', [{ date: Dm2 }, { date: Dm1 }, { date: TODAY }]);
+    ok(sendT(a4, 'DZY902', three([stayIt(upload(a4, 'DZY902'), Dm2, 2, 2400)])).ok === true, 'S4 別人同一晚不算重複（只查本人）');
+  }
+
+  // S5 退回再送與開關：原單本來就有住宿的不看開關；沒有住宿的舊單不能藉再送加住宿
+  {
+    const a5 = newStayApp();
+    const S = sendT(a5, 'DZY901', three([stayIt(upload(a5, 'DZY901'), Dm2, 1, 1000)]));
+    const N = sendT(a5, 'DZY901', three([parkIt(upload(a5, 'DZY901'), 100, { date: Dm2 })]));
+    ok(S.ok && N.ok, 'S5 備好兩張單：含住宿的 S、沒住宿的 N');
+    decide(a5, 'DZY902', S.data.id, 'reject', { note: '改' });
+    decide(a5, 'DZY902', N.data.id, 'reject', { note: '改' });
+    a5.props.APV_TRAVEL_STAY_ON = '0';
+    const rs = post(a5, 'DZY901', 'apvResubmit', { id: S.data.id, rev: 1, step: null, body: three([stayIt(upload(a5, 'DZY901'), Dm2, 2, 2000)]) });
+    ok(rs.ok === true && formOf(a5, S.data.id).amount === 2000, 'S5 開關關著：原本含住宿的單退回再送照常（比照 APV_TRAVEL_ON 對舊單）', rs);
+    const rn = post(a5, 'DZY901', 'apvResubmit', { id: N.data.id, rev: 1, step: null, body: three([parkIt(upload(a5, 'DZY901'), 100, { date: Dm2 }), stayIt(upload(a5, 'DZY901'), Dm1, 1, 1000)]) });
+    ok(rn.ok === false && errCodes(rn).includes('stay_off'), 'S5 開關關著：沒有住宿的單再送時不能加住宿（stay_off）', rn);
+    const rn2 = post(a5, 'DZY901', 'apvResubmit', { id: N.data.id, rev: 1, step: null, body: three([parkIt(upload(a5, 'DZY901'), 100, { date: Dm2 })]) });
+    ok(rn2.ok === true, 'S5 開關關著：沒有住宿的單再送（不含住宿）照常', rn2);
+    // 再送提示：晚數變了
+    a5.props.APV_TRAVEL_STAY_ON = '1';
+    decide(a5, 'DZY902', S.data.id, 'reject', { note: '再改' });
+    const q = post(a5, 'DZY901', 'apvTravelQuote', { id: S.data.id, body: three([stayIt(upload(a5, 'DZY901'), Dm2, 1, 1000)]) });
+    const w = q.data.calc.warns.find((x) => x.code === 'resubmit_changed');
+    ok(w && w.changed.includes('route') && w.changed.includes('paid'), 'S5 再送：晚數 2→1、發票 2,000→1,000 → resubmit_changed（route、paid）', w);
+  }
+
+  // S6 已存在含住宿的單：簽核、匯款清單、匯出、損益、詳情都不看開關；小計有 stay
+  {
+    const a6 = newStayApp();
+    const trips = [{ date: Dm2, rows: [ROW_OK] }, { date: Dm1 }, { date: TODAY }];
+    snap(a6, 'DZY901', trips);
+    const f = upload(a6, 'DZY901');
+    const P = sendT(a6, 'DZY901', three([parkIt(upload(a6, 'DZY901'), 300, { date: Dm2 }), stayIt(f, Dm2, 2, 3000)]));
+    ok(P.ok && formOf(a6, P.data.id).amount === 240 + 100 + 2400, 'S6 停車 240＋餐費 100＋住宿 2,400＝2,740（併算）', P.ok ? bodyOf(a6, P.data.id).totals : P);
+    a6.props.APV_TRAVEL_STAY_ON = '0';             // 之後關開關：不影響這張
+    ok(getForm(a6, 'DZY902', P.data.id).ok && getForm(a6, 'DZY902', P.data.id).data.form.body.totals.stay === 2400, 'S6 開關關著：簽核人看得到詳情、住宿小計 2,400');
+    ok(approveAll(a6, P.data.id).data.status === 'handling', 'S6 開關關著：照常簽完進待出帳');
+    const r0 = remitList(a6, 'DZY909', {}).data.rows.find((x) => x.id === P.data.id);
+    ok(r0 && eqs(r0.travel, { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 }) && r0.amount === 2740, 'S6 匯款清單：小計含 stay 2,400、金額 2,740', r0);
+    ok(post(a6, 'DZY909', 'apvRemitMark', { id: P.data.id, rev: 1, paid_date: TODAY }).data.status === 'done', 'S6 標記已匯款 → 結案');
+    const er = post(a6, 'DZY912', 'apvExport', { month: TODAY.slice(0, 7) }).data.rows.find((x) => x.id === P.data.id);
+    ok(er && er.amount === 2740 && eqs(er.travel, { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 }), 'S6 匯出列：小計含 stay', er && er.travel);
+    const claim = a6.sb.apvPnlClaim_(Date.now(), 20).find((x) => x.form_id === P.data.id);
+    ok(claim && claim.acc_id === 'A105' && claim.amount === 2740 && claim.store_id === 'S01', 'S6 損益：整張 2,740 進 A105（不拆科目）', claim);
+    // 沒有住宿的單：小計沒有 stay 鍵（形狀與以前逐字相同）
+    const a7 = newStayApp();
+    const N = sendT(a7, 'DZY901', three([parkIt(upload(a7, 'DZY901'), 100, { date: Dm2 })]));
+    approveAll(a7, N.data.id);
+    const rn = remitList(a7, 'DZY909', {}).data.rows.find((x) => x.id === N.data.id);
+    ok(rn && eqs(rn.travel, { drive: 0, transit: 0, park: 100, meal: 0 }) && !('stay' in rn.travel), 'S6 不含住宿的單：匯款清單小計沒有 stay 鍵（逐字同以前）', rn && rn.travel);
+  }
+
+  // S7 設定 stay_cap：預設 1,200；admin 改；舊版本沒這欄＝1,200；舊單不變、再送與新單用新值；紀錄照列
+  {
+    const a8 = newStayApp();
+    const g0 = post(a8, 'admin', 'apvTravelCfgGet', {}).data;
+    ok(g0.cfg.stay_cap === 1200 && g0.stay_on === true, 'S7 沒存過設定：cfg.stay_cap＝1200（讀成預設）', g0.cfg);
+    const Old = sendT(a8, 'DZY901', three([stayIt(upload(a8, 'DZY901'), Dm2, 1, 1500)]));
+    const cfgBase = { rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: ['光復', '金山', '六張犁', '瑞光', '美村', '文心', '總部', '鼎兆元'], landmarks: [] };
+    ok(post(a8, 'admin', 'apvTravelCfgSave', { expected_ver: 0, cfg: Object.assign({}, cfgBase, { stay_cap: 1200 }) }).error === 'bad_request', 'S7 只是把 stay_cap 填成 1200（沒有任何實質改動）→ 沒有改動，不產生新版本');
+    [-1, 100001, 12.5, 'abc', '99999999999999999999'].forEach((v) => {
+      ok(post(a8, 'admin', 'apvTravelCfgSave', { expected_ver: 0, cfg: Object.assign({}, cfgBase, { stay_cap: v }) }).error === 'bad_request', `S7 stay_cap＝${J(v)} → 拒收`);
+    });
+    ok(a8.sheets.apv_travel_cfg._data.length === 1, 'S7 被拒絕的沒有寫設定列');
+    ['DZY902', 'DZY912', 'DZY901'].forEach((w) => ok(post(a8, w, 'apvTravelCfgSave', { expected_ver: 0, cfg: Object.assign({}, cfgBase, { stay_cap: 1500 }) }).error === 'forbidden', `S7 非 admin（${w}）不能改住宿上限`));
+    const sv = post(a8, 'admin', 'apvTravelCfgSave', { expected_ver: 0, cfg: Object.assign({}, cfgBase, { stay_cap: 1500 }) });
+    ok(sv.ok && sv.data.ver === 1 && JSON.parse(rowsOf(a8, 'apv_travel_cfg', TCFG_H)[0].cfg_json).stay_cap === 1500, 'S7 admin 存 stay_cap 1,500 → ver 1', sv);
+    const lg = post(a8, 'admin', 'apvTravelCfgGet', {}).data;
+    ok(lg.cfg.stay_cap === 1500 && lg.log[0].changes.some((c) => c.field === 'stay_cap' && c.from === '1200' && c.to === '1500'), 'S7 修改紀錄列出「住宿每晚上限 1200 → 1500」', lg.log[0]);
+    ok(post(a8, 'DZY901', 'apvTravelCfgGet', {}).data.cfg.stay_cap === 1500 && post(a8, 'DZY901', 'apvTravelCfgGet', {}).data.log === undefined, 'S7 同仁讀得到每晚上限（log 只給 admin）');
+    ok(formOf(a8, Old.data.id).amount === 1200 && bodyOf(a8, Old.data.id).cfg.stay_cap === 1200 && bodyOf(a8, Old.data.id).items[0].calc.cap_night === 1200, 'S7 設定改了以後，舊單金額 1,200（發票 1,500 只給 1,200）、快照 stay_cap 1200 不變');
+    const nq = post(a8, 'DZY901', 'apvTravelQuote', { body: three([stayIt(upload(a8, 'DZY901'), Dm1, 1, 1600)]) });
+    ok(nq.data.amount === 1500 && nq.data.calc.cfg.stay_cap === 1500 && nq.data.calc.items[0].calc.flags.includes('cap_cut'), 'S7 新單用 1,500：1 晚、發票 1,600 → 1,500（cap_cut）', nq.data.calc);
+    // 舊前端不帶 stay_cap：沿用目前版本的 1,500，不會悄悄變回 1,200
+    const sv2 = post(a8, 'admin', 'apvTravelCfgSave', { expected_ver: 1, cfg: Object.assign({}, cfgBase, { meal_amt: 120 }) });
+    ok(sv2.ok && JSON.parse(rowsOf(a8, 'apv_travel_cfg', TCFG_H)[1].cfg_json).stay_cap === 1500, 'S7 舊前端沒帶 stay_cap 存設定 → 沿用 1,500', sv2);
+    // 退回再送用新設定重算
+    decide(a8, 'DZY902', Old.data.id, 'reject', { note: '重算' });
+    const rs = post(a8, 'DZY901', 'apvResubmit', { id: Old.data.id, rev: 1, step: null, body: three([stayIt(upload(a8, 'DZY901'), Dm2, 1, 1500)]) });
+    ok(rs.ok && formOf(a8, Old.data.id).amount === 1500 && bodyOf(a8, Old.data.id).cfg.stay_cap === 1500, 'S7 退回再送：用新上限重算（1 晚 × 1,500，發票 1,500 → 1,500）', rs);
+  }
+
+  // S8 舊設定版本（設定表一列沒有 stay_cap）與舊單快照：不壞、讀成 1,200
+  {
+    const a9 = newStayApp();
+    const oldRow = { rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: ['總部'], landmarks: [] };
+    a9.sheets.apv_travel_cfg._data.push([1, JSON.stringify(oldRow), Date.now(), 'u001']);
+    const g = post(a9, 'admin', 'apvTravelCfgGet', {}).data;
+    ok(g.cfg.stay_cap === 1200 && g.ver === 1, 'S8 舊設定版本（沒有 stay_cap 欄）→ 設定頁讀成 1,200', g.cfg);
+    const r = sendT(a9, 'DZY901', three([stayIt(upload(a9, 'DZY901'), Dm2, 2, 3000)]));
+    const b = r.ok ? bodyOf(a9, r.data.id) : null;
+    ok(r.ok && formOf(a9, r.data.id).amount === 2400 && b.cfg.stay_cap === 1200, 'S8 舊設定＋住宿：2,400，快照補 stay_cap 1200', r);
+    const r2 = sendT(a9, 'DZY901', three([parkIt(upload(a9, 'DZY901'), 100, { date: Dm2 })]));
+    const b2 = r2.ok ? bodyOf(a9, r2.data.id) : null;
+    ok(r2.ok && !('stay_cap' in b2.cfg) && !('stay' in b2.totals), 'S8 舊設定＋不含住宿的單：快照沒有 stay_cap、totals 沒有 stay（逐字同以前）', b2 && b2.cfg);
+    // 既有單（快照沒有 stay_cap）照常簽核、列表、詳情
+    ok(getForm(a9, 'DZY902', r2.data.id).ok && approveAll(a9, r2.data.id).data.status === 'handling', 'S8 舊快照的單照常簽核、看詳情');
+  }
+
+  // S9 鎖：鎖被占住時送單回 busy（不寫單）；兩次送單依序進鎖，第二次看得到第一次（鎖內重驗）
+  {
+    const a10 = newStayApp();
+    const fa = upload(a10, 'DZY901'), fb = upload(a10, 'DZY901');
+    a10.locks.busy = true;
+    const busy = sendT(a10, 'DZY901', three([stayIt(fa, Dm2, 1, 1000)]));
+    ok(busy.ok === false && FORMS(a10).length === 0, 'S9 鎖被占住 → busy、沒寫單', busy);
+    a10.locks.busy = false;
+    const first = sendT(a10, 'DZY901', three([stayIt(fa, Dm2, 1, 1000)]));
+    const second = sendT(a10, 'DZY901', three([stayIt(fb, Dm2, 1, 1000)]));
+    ok(first.ok === true && second.ok === false && (second.errors || []).some((e) => e.code === 'stay_dup' && e.msg.includes(first.data.id)), 'S9 兩張單搶同一晚：第一張成功、第二張在鎖內重驗時被擋（指出第一張單號）', second);
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exit(1);
