@@ -35,18 +35,21 @@ export function showBig(ctx, src) {
 /**
  * 照片挑選器。initial: [{id, previewUrl?}]（改完再送時帶入舊的）。
  * 回 {el, ids(), busy(), count(), destroy()}；onChange(ids) 在張數變動時呼叫。
+ * hint：框裡按鈕旁的一行小字（例「至少 1 張」）；框的外觀（淺底虛線）由 views/submit-style.js 的 .apv-photo 管，只在送單頁底下生效。
+ * 不支援拖曳上傳，所以任何文字都不可以寫「拖曳」。
  */
-export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChange, label = '拍照／選照片', fetchFn } = {}) {
+export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChange, label = '拍照／選照片', hint = '', fetchFn } = {}) {
   const items = initial.map((x) => ({ id: x.id, previewUrl: x.previewUrl || '' }));
   let busy = false;
   const wrap = document.createElement('div');
-  wrap.className = 'stack';
+  wrap.className = 'stack apv-photo';
   wrap.setAttribute('data-role', 'photo-picker');
   wrap.innerHTML = `
-    <div class="btn-row" data-role="photo-list"></div>
-    <div class="btn-row">
+    <div class="apv-photo-list" data-role="photo-list"></div>
+    <div class="apv-photo-bar">
       <button type="button" class="btn btn-secondary" data-act="add">${ctx.fmt.esc(label)}</button>
-      <span class="field-hint" data-role="photo-count"></span>
+      <span class="apv-photo-count" data-role="photo-count"></span>
+      ${hint ? `<span class="apv-photo-hint">${ctx.fmt.esc(hint)}</span>` : ''}
     </div>
     <input type="file" accept="image/*" multiple hidden data-role="photo-file">`;
   const list = wrap.querySelector('[data-role="photo-list"]');
@@ -55,10 +58,9 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
 
   function draw() {
     list.innerHTML = items.map((it, i) => `
-      <span style="position:relative;display:inline-block">
-        <img ${it.previewUrl ? `src="${ctx.fmt.esc(it.previewUrl)}"` : `data-file="${ctx.fmt.esc(it.id)}"`} alt="照片 ${i + 1}" data-big="1"
-          style="width:72px;height:72px;object-fit:cover;border-radius:var(--radius);border:1px solid var(--line);background:var(--bg)">
-        <button type="button" class="btn btn-danger" data-remove="${i}" aria-label="移除第 ${i + 1} 張" style="position:absolute;top:-8px;right:-8px;padding:0 var(--space-2);min-height:0;line-height:1.6">✕</button>
+      <span class="apv-thumb">
+        <img ${it.previewUrl ? `src="${ctx.fmt.esc(it.previewUrl)}"` : `data-file="${ctx.fmt.esc(it.id)}"`} alt="照片 ${i + 1}" data-big="1">
+        <button type="button" class="btn btn-danger" data-remove="${i}" aria-label="移除第 ${i + 1} 張">移除</button>
       </span>`).join('');
     countEl.textContent = busy ? '處理中…' : `${items.length}/${max} 張`;
     hydrateImages(list, fetchFn);

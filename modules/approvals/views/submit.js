@@ -15,11 +15,13 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute, advHintText,
+  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
 import { routeHtml } from '../route-text.js';
+import { routeBodyHtml } from '../route-card.js';
+import { ensureSubmitStyle } from '../submit-style.js';
 import { uploadSignature } from '../photo.js';
 import { mountTravelForm } from './travel-form.js';
 import { stateFromDraft, stateFromBody } from '../travel-state.js';
@@ -27,6 +29,7 @@ import { stateFromDraft, stateFromBody } from '../travel-state.js';
 function store() { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } }
 
 export function mountSubmit(el, ctx) {
+  ensureSubmitStyle();
   const esc = ctx.fmt.esc;
   const userId = ctx.user && ctx.user.id;
   let alive = true;
@@ -47,13 +50,17 @@ export function mountSubmit(el, ctx) {
   const today = () => ctx.fmt.date(new Date());
 
   // ── 表單 HTML ───────────────────────────────────────
+  // 欄位名稱：不寫「必填」，可以不填的才標「選填」（對照 build() 的驗證）；必填欄位加 aria-required
+  const lab = (id, text, opt) => `<label class="field-label" for="${id}">${text}${opt ? '<span class="apv-opt">選填</span>' : ''}</label>`;
+  const grp = (text, opt) => `<div class="field-label">${text}${opt ? '<span class="apv-opt">選填</span>' : ''}</div>`;
+  const REQ = ' aria-required="true"';
   function itemRow(it, i) {
-    return `<div class="card stack" data-role="item-row" data-i="${i}">
-      <div class="field"><label class="field-label" for="it-name-${i}">品名</label><input class="input" id="it-name-${i}" data-f="name" maxlength="60" value="${esc(it.name || '')}"></div>
+    return `<div class="stack apv-item" data-role="item-row" data-i="${i}">
+      <div class="field">${lab(`it-name-${i}`, '品名')}<input class="input" id="it-name-${i}" data-f="name" maxlength="60"${REQ} value="${esc(it.name || '')}"></div>
       <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="it-qty-${i}">數量</label><input class="input" id="it-qty-${i}" data-f="qty" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(it.qty === undefined ? '' : it.qty)}"></div>
-        <div class="field"><label class="field-label" for="it-unit-${i}">單位</label><input class="input" id="it-unit-${i}" data-f="unit" maxlength="8" value="${esc(it.unit || '')}"></div>
-        <div class="field"><label class="field-label" for="it-price-${i}">單價（元）</label><input class="input" id="it-price-${i}" data-f="price" type="number" inputmode="numeric" step="1" min="0" value="${esc(it.price === undefined ? '' : it.price)}"></div>
+        <div class="field">${lab(`it-qty-${i}`, '數量')}<input class="input" id="it-qty-${i}" data-f="qty" type="number" inputmode="decimal" step="0.01" min="0"${REQ} value="${esc(it.qty === undefined ? '' : it.qty)}"></div>
+        <div class="field">${lab(`it-unit-${i}`, '單位')}<input class="input" id="it-unit-${i}" data-f="unit" maxlength="8"${REQ} value="${esc(it.unit || '')}"></div>
+        <div class="field">${lab(`it-price-${i}`, '單價（元）')}<input class="input" id="it-price-${i}" data-f="price" type="number" inputmode="numeric" step="1" min="0"${REQ} value="${esc(it.price === undefined ? '' : it.price)}"></div>
         <div class="field"><div class="field-label">小計</div><div data-role="subtotal">—</div></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="del-item" data-i="${i}">刪除這列</button></div>
@@ -62,53 +69,58 @@ export function mountSubmit(el, ctx) {
   function purchaseHtml(v) {
     const items = Array.isArray(v.items) && v.items.length ? v.items : [{}];
     return `
-      <div data-role="items">${items.map(itemRow).join('')}</div>
+      <div class="stack" data-role="items">${items.map(itemRow).join('')}</div>
       <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="add-item">新增品項</button><span class="field-hint">最多 30 列</span></div>
-      <div class="card"><div class="card-row"><div class="card-title">合計</div><div data-role="total">NT$ 0</div></div></div>
-      <div class="field"><label class="field-label" for="f-vendor">廠商（選填）</label><input class="input" id="f-vendor" data-field="vendor" maxlength="60" value="${esc(v.vendor || '')}"></div>
-      <div class="field"><label class="field-label" for="f-purpose">用途（必填）</label><textarea class="input" id="f-purpose" data-field="purpose" rows="2" maxlength="200">${esc(v.purpose || '')}</textarea></div>
-      <div class="field"><label class="field-label" for="f-need">需求日（必填）</label><input class="input" id="f-need" data-field="need_date" type="date" value="${esc(v.need_date || '')}"></div>
-      <div class="field"><div class="field-label">照片（選填，最多 5 張）</div><div data-role="photo-slot"></div></div>`;
+      <div class="card-row"><div class="card-title">合計</div><div data-role="total">NT$ 0</div></div>
+      <div class="field">${lab('f-vendor', '廠商', true)}<input class="input" id="f-vendor" data-field="vendor" maxlength="60" value="${esc(v.vendor || '')}"></div>
+      <div class="field">${lab('f-purpose', '用途')}<textarea class="input" id="f-purpose" data-field="purpose" rows="2" maxlength="200"${REQ}>${esc(v.purpose || '')}</textarea></div>
+      <div class="field">${lab('f-need', '需求日')}<input class="input" id="f-need" data-field="need_date" type="date"${REQ} value="${esc(v.need_date || '')}"></div>
+      <div class="field">${grp('照片', true)}<div data-role="photo-slot"></div></div>`;
   }
   function expenseHtml(v) {
     const cat = Object.keys(CATEGORY).map((k) => `<option value="${k}"${v.category === k ? ' selected' : ''}>${esc(CATEGORY[k])}</option>`).join('');
     const vendor = v.payee === 'vendor';
     return `
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="f-date">支出日（必填）</label><input class="input" id="f-date" data-field="spend_date" type="date" value="${esc(v.spend_date || today())}"></div>
-        <div class="field"><label class="field-label" for="f-cat">類別（必填）</label><select class="input" id="f-cat" data-field="category">${cat}</select></div>
-        <div class="field"><label class="field-label" for="f-amount">金額（元，必填）</label><input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1" value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+      <div class="apv-row3">
+        <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || today())}"></div>
+        <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${cat}</select></div>
       </div>
-      <div class="field"><label class="field-label" for="f-desc">說明（必填）</label><textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200">${esc(v.desc || '')}</textarea></div>
-      <div class="field"><div class="field-label">付款對象</div>
-        <div class="checkbox-row"><input type="radio" name="payee" id="f-payee-self" value="self" data-field="payee"${vendor ? '' : ' checked'}><label for="f-payee-self">我先代墊，請還給我</label></div>
-        <div class="checkbox-row"><input type="radio" name="payee" id="f-payee-vendor" value="vendor" data-field="payee"${vendor ? ' checked' : ''}><label for="f-payee-vendor">直接付給廠商</label></div></div>
-      <div class="field" data-role="vendor-name"${vendor ? '' : ' hidden'}><label class="field-label" for="f-vname">廠商名稱</label><input class="input" id="f-vname" data-field="vendor_name" maxlength="60" value="${esc(v.vendor_name || '')}"></div>
-      <div class="field"><div class="field-label">收據照片（必填，1～5 張）</div><div data-role="photo-slot"></div></div>`;
+      <div class="field">${lab('f-desc', '說明')}<textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200"${REQ}>${esc(v.desc || '')}</textarea></div>
+      <div class="field">${grp('付款對象')}
+        <div class="apv-choices"><div class="checkbox-row"><input type="radio" name="payee" id="f-payee-self" value="self" data-field="payee"${vendor ? '' : ' checked'}><label for="f-payee-self">我先代墊，請還給我</label></div>
+        <div class="checkbox-row"><input type="radio" name="payee" id="f-payee-vendor" value="vendor" data-field="payee"${vendor ? ' checked' : ''}><label for="f-payee-vendor">直接付給廠商</label></div></div></div>
+      <div class="field" data-role="vendor-name"${vendor ? '' : ' hidden'}>${lab('f-vname', '廠商名稱')}<input class="input" id="f-vname" data-field="vendor_name" maxlength="60" value="${esc(v.vendor_name || '')}"></div>
+      <div class="field">${grp('收據照片')}<div data-role="photo-slot"></div></div>`;
   }
   function catOptions(v) {
     return Object.keys(CATEGORY).map((k) => `<option value="${k}"${v.category === k ? ' selected' : ''}>${esc(CATEGORY[k])}</option>`).join('');
   }
   /** 個人代墊的類別下拉：既有六項、本機記住的自訂類別、最後「＋ 新增自訂類別」；選了新增就多一個名稱輸入框（2026-12-15） */
+  function advCatState_(v) { const saved = loadAdvCats(store(), userId); return { saved, st: advCatState(v, saved) }; }
   function advCatField(v) {
-    const saved = loadAdvCats(store(), userId);
-    const st = advCatState(v, saved);
+    const { saved, st } = advCatState_(v);
     const opt = (val, label) => `<option value="${esc(val)}"${st.sel === val ? ' selected' : ''}>${esc(label)}</option>`;
     const opts = Object.keys(CATEGORY).map((k) => opt(k, CATEGORY[k])).concat(saved.map((n) => opt(CAT_SAVED + n, n)), [opt(CAT_NEW, '＋ 新增自訂類別')]).join('');
-    return `<div class="field"><label class="field-label" for="f-cat">類別（必填）</label><select class="input" id="f-cat" data-field="category">${opts}</select>
-          <div data-role="cat-rm"${st.sel.indexOf(CAT_SAVED) === 0 ? '' : ' hidden'}><button type="button" class="btn btn-secondary" style="font-size:.85em;margin-top:.4em" data-act="rm-cat">從選單移除這個類別</button></div>
-          <div data-role="cat-new"${st.sel === CAT_NEW ? '' : ' hidden'}><label class="field-label" for="f-catnote" style="margin-top:.4em">自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）</label><input class="input" id="f-catnote" data-field="category_note" autocomplete="off" value="${esc(st.note)}"></div></div>`;
+    return `<div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${opts}</select>
+          <div data-role="cat-rm"${st.sel.indexOf(CAT_SAVED) === 0 ? '' : ' hidden'}><button type="button" class="apv-link" data-act="rm-cat">從選單移除這個類別</button></div></div>`;
+  }
+  /** 自訂類別名稱：整列寬，放在「金額、日期、類別」那一列下面（選了「＋ 新增自訂類別」才顯示） */
+  function advCatNewField(v) {
+    const { st } = advCatState_(v);
+    return `<div class="field" data-role="cat-new"${st.sel === CAT_NEW ? '' : ' hidden'}>${lab('f-catnote', `自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）`)}<input class="input" id="f-catnote" data-field="category_note" autocomplete="off"${REQ} value="${esc(st.note)}"></div>`;
   }
   function advanceHtml(v) {
     return `
-      <p class="field-hint">你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。</p>
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="f-date">支出日（必填）</label><input class="input" id="f-date" data-field="spend_date" type="date" value="${esc(v.spend_date || today())}"></div>
+      <p class="apv-intro">你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。</p>
+      <div class="apv-row3">
+        <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || today())}"></div>
         ${advCatField(v)}
-        <div class="field"><label class="field-label" for="f-amount">金額（元，必填）</label><input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1" value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
       </div>
-      <div class="field"><label class="field-label" for="f-desc">說明（必填）</label><textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200">${esc(v.desc || '')}</textarea></div>
-      <div class="field"><div class="field-label">收據照片（必填，1～5 張）</div><div data-role="photo-slot"></div></div>`;
+      ${advCatNewField(v)}
+      <div class="field">${lab('f-desc', '說明')}<textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200"${REQ}>${esc(v.desc || '')}</textarea></div>
+      <div class="field">${grp('收據照片')}<div data-role="photo-slot"></div></div>`;
   }
   /** 選到「新增自訂類別」才顯示名稱框；選到本機記住的項目才顯示「從選單移除」 */
   function syncCat() {
@@ -123,16 +135,16 @@ export function mountSubmit(el, ctx) {
   function unitpayHtml(v) {
     const opts = (vendorNames || []).map((n) => `<option value="${esc(n)}"></option>`).join('');
     return `
-      <p class="field-hint">請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。</p>
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="f-pdate">希望付款日（必填）</label><input class="input" id="f-pdate" data-field="pay_date" type="date" value="${esc(v.pay_date || '')}"></div>
-        <div class="field"><label class="field-label" for="f-cat">類別（必填）</label><select class="input" id="f-cat" data-field="category">${catOptions(v)}</select></div>
-        <div class="field"><label class="field-label" for="f-amount">金額（元，必填）</label><input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1" value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+      <p class="apv-intro">請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。</p>
+      <div class="apv-row3">
+        <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+        <div class="field">${lab('f-pdate', '希望付款日')}<input class="input" id="f-pdate" data-field="pay_date" type="date"${REQ} value="${esc(v.pay_date || '')}"></div>
+        <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${catOptions(v)}</select></div>
       </div>
-      <div class="field"><label class="field-label" for="f-vname">付款對象：廠商名稱（必填）</label><input class="input" id="f-vname" data-field="vendor_name" maxlength="60" list="f-vname-list" autocomplete="off" value="${esc(v.vendor_name || '')}"><datalist id="f-vname-list" data-role="vendor-list">${opts}</datalist>
+      <div class="field">${lab('f-vname', '付款對象：廠商名稱')}<input class="input" id="f-vname" data-field="vendor_name" maxlength="60" list="f-vname-list" autocomplete="off"${REQ} value="${esc(v.vendor_name || '')}"><datalist id="f-vname-list" data-role="vendor-list">${opts}</datalist>
         <p class="field-hint">打字會出現財務部已設定帳戶的廠商；新廠商直接打全名，財務部匯款前會補帳戶。</p></div>
-      <div class="field"><label class="field-label" for="f-desc">說明（必填）</label><textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200">${esc(v.desc || '')}</textarea></div>
-      <div class="field"><div class="field-label">單據照片（必填，1～5 張；報價單、發票或請款單）</div><div data-role="photo-slot"></div></div>`;
+      <div class="field">${lab('f-desc', '說明')}<textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200"${REQ}>${esc(v.desc || '')}</textarea></div>
+      <div class="field">${grp('單據照片')}<p class="field-hint" style="margin-top:0;margin-bottom:var(--space-2)">報價單、發票或請款單</p><div data-role="photo-slot"></div></div>`;
   }
   async function loadVendorNames() {
     if (vendorNames) return;
@@ -151,30 +163,33 @@ export function mountSubmit(el, ctx) {
     const needSubject = !(kind === 'leave' && mode === 'self');
     const from = v.from || {};
     const to = v.to || {};
+    // 原本／改成：用小標題分段（不再是卡片包卡片）；原單位、原職稱、原薪資、新職稱可以不填，其餘必填（對照 build()）
     return `
-      <div class="field"><label class="field-label" for="f-kind">種類</label><select class="input" id="f-kind" data-field="kind" data-rerender="1">${sel('leave')}${sel('transfer')}${sel('raise')}</select></div>
-      ${kind === 'leave' ? `<div class="field"><div class="field-label">誰要離職</div>
-        <div class="checkbox-row"><input type="radio" name="mode" id="f-mode-self" value="self" data-field="mode" data-rerender="1"${mode === 'self' ? ' checked' : ''}><label for="f-mode-self">我自己</label></div>
-        <div class="checkbox-row"><input type="radio" name="mode" id="f-mode-other" value="other" data-field="mode" data-rerender="1"${mode === 'other' ? ' checked' : ''}><label for="f-mode-other">替同仁送（主管／人資）</label></div></div>` : ''}
-      ${needSubject ? `<div class="field"><label class="field-label" for="f-subject">對象同仁編號（DZY）</label><input class="input" id="f-subject" data-field="subject" maxlength="12" placeholder="DZY9xx" value="${esc(v.subject || '')}"></div>` : ''}
-      <div class="field"><label class="field-label" for="f-eff">${kind === 'leave' ? '最後上班日' : '生效日'}（必填）</label><input class="input" id="f-eff" data-field="effective" type="date" value="${esc(v.effective || '')}">${kind === 'leave' ? '<p class="field-hint">填最後一天上班的日期</p>' : ''}</div>
-      <div class="card stack"><div class="card-title">原本</div><div class="form-grid-2">
-        <div class="field"><label class="field-label" for="f-fu">單位</label><input class="input" id="f-fu" data-field="from_unit" maxlength="30" value="${esc(from.unit || '')}"></div>
-        <div class="field"><label class="field-label" for="f-ft">職稱</label><input class="input" id="f-ft" data-field="from_title" maxlength="30" value="${esc(from.title || '')}"></div>
-        ${kind === 'raise' ? `<div class="field"><label class="field-label" for="f-fp">薪資（元）</label><input class="input" id="f-fp" data-field="from_pay" type="number" inputmode="numeric" min="0" value="${esc(from.pay === undefined ? '' : from.pay)}"></div>` : ''}
-      </div></div>
-      ${kind === 'leave' ? '' : `<div class="card stack"><div class="card-title">改成</div><div class="form-grid-2">
-        ${kind === 'transfer' ? `<div class="field"><label class="field-label" for="f-tu">新單位（必填）</label><input class="input" id="f-tu" data-field="to_unit" maxlength="30" value="${esc(to.unit || '')}"></div>
-        <div class="field"><label class="field-label" for="f-tt">新職稱</label><input class="input" id="f-tt" data-field="to_title" maxlength="30" value="${esc(to.title || '')}"></div>` : `<div class="field"><label class="field-label" for="f-tp">新薪資（元，必填）</label><input class="input" id="f-tp" data-field="to_pay" type="number" inputmode="numeric" min="1" value="${esc(to.pay === undefined ? '' : to.pay)}"></div>`}
-      </div></div>`}
-      <div class="field"><label class="field-label" for="f-reason">原因（必填）</label><textarea class="input" id="f-reason" data-field="reason" rows="2" maxlength="300">${esc(v.reason || '')}</textarea></div>
-      ${kind === 'leave' && mode === 'self' ? `<div class="field"><div class="field-label">本人簽名（必填）</div>
-        <canvas data-role="sign-pad" style="width:100%;height:160px;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);touch-action:none"></canvas>
-        <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="clear-sign">清除重簽</button></div></div>` : ''}
-      ${kind === 'leave' && mode === 'other' ? `<div class="field"><div class="field-label">本人簽名怎麼取得</div>
+      <div class="form-grid-2">
+        <div class="field">${lab('f-kind', '種類')}<select class="input" id="f-kind" data-field="kind" data-rerender="1"${REQ}>${sel('leave')}${sel('transfer')}${sel('raise')}</select></div>
+        <div class="field">${lab('f-eff', kind === 'leave' ? '最後上班日' : '生效日')}<input class="input" id="f-eff" data-field="effective" type="date"${REQ} value="${esc(v.effective || '')}">${kind === 'leave' ? '<p class="field-hint">填最後一天上班的日期</p>' : ''}</div>
+      </div>
+      ${kind === 'leave' ? `<div class="field">${grp('誰要離職')}
+        <div class="apv-choices"><div class="checkbox-row"><input type="radio" name="mode" id="f-mode-self" value="self" data-field="mode" data-rerender="1"${mode === 'self' ? ' checked' : ''}><label for="f-mode-self">我自己</label></div>
+        <div class="checkbox-row"><input type="radio" name="mode" id="f-mode-other" value="other" data-field="mode" data-rerender="1"${mode === 'other' ? ' checked' : ''}><label for="f-mode-other">替同仁送（主管／人資）</label></div></div></div>` : ''}
+      ${needSubject ? `<div class="field">${lab('f-subject', '對象同仁編號（DZY）')}<input class="input" id="f-subject" data-field="subject" maxlength="12" placeholder="DZY9xx"${REQ} value="${esc(v.subject || '')}"></div>` : ''}
+      <section class="apv-sec" aria-labelledby="apv-sec-from"><h3 class="apv-sec-title" id="apv-sec-from">原本</h3><div class="form-grid-2">
+        <div class="field">${lab('f-fu', '單位', true)}<input class="input" id="f-fu" data-field="from_unit" maxlength="30" value="${esc(from.unit || '')}"></div>
+        <div class="field">${lab('f-ft', '職稱', true)}<input class="input" id="f-ft" data-field="from_title" maxlength="30" value="${esc(from.title || '')}"></div>
+        ${kind === 'raise' ? `<div class="field">${lab('f-fp', '薪資（元）', true)}<input class="input" id="f-fp" data-field="from_pay" type="number" inputmode="numeric" min="0" value="${esc(from.pay === undefined ? '' : from.pay)}"></div>` : ''}
+      </div></section>
+      ${kind === 'leave' ? '' : `<section class="apv-sec" aria-labelledby="apv-sec-to"><h3 class="apv-sec-title" id="apv-sec-to">改成</h3><div class="form-grid-2">
+        ${kind === 'transfer' ? `<div class="field">${lab('f-tu', '新單位')}<input class="input" id="f-tu" data-field="to_unit" maxlength="30"${REQ} value="${esc(to.unit || '')}"></div>
+        <div class="field">${lab('f-tt', '新職稱', true)}<input class="input" id="f-tt" data-field="to_title" maxlength="30" value="${esc(to.title || '')}"></div>` : `<div class="field">${lab('f-tp', '新薪資（元）')}<input class="input" id="f-tp" data-field="to_pay" type="number" inputmode="numeric" min="1"${REQ} value="${esc(to.pay === undefined ? '' : to.pay)}"></div>`}
+      </div></section>`}
+      <div class="field">${lab('f-reason', '原因')}<textarea class="input" id="f-reason" data-field="reason" rows="2" maxlength="300"${REQ}>${esc(v.reason || '')}</textarea></div>
+      ${kind === 'leave' && mode === 'self' ? `<div class="field">${grp('本人簽名')}
+        <canvas class="apv-pad" data-role="sign-pad" aria-label="本人簽名板（用手指或滑鼠在框內簽名）"></canvas>
+        <div class="btn-row apv-pad-bar"><button type="button" class="btn btn-secondary" data-act="clear-sign">清除重簽</button></div></div>` : ''}
+      ${kind === 'leave' && mode === 'other' ? `<div class="field">${grp('本人簽名怎麼取得')}
         <div class="checkbox-row"><input type="radio" name="signmode" id="f-sm-online" value="online" data-field="signMode" data-rerender="1"${signMode === 'online' ? ' checked' : ''}><label for="f-sm-online">對象已有帳號，送出後由他本人在線上簽名</label></div>
         <div class="checkbox-row"><input type="radio" name="signmode" id="f-sm-paper" value="paper" data-field="signMode" data-rerender="1"${signMode === 'paper' ? ' checked' : ''}><label for="f-sm-paper">對象沒有帳號，附紙本簽名照（1～2 張）</label></div></div>` : ''}
-      ${kind === 'leave' && mode === 'other' && signMode === 'paper' ? '<div class="field"><div class="field-label">紙本簽名照片</div><div data-role="photo-slot"></div></div>' : ''}`;
+      ${kind === 'leave' && mode === 'other' && signMode === 'paper' ? `<div class="field">${grp('紙本簽名照片')}<div data-role="photo-slot"></div></div>` : ''}`;
   }
 
   // ── 收集／帶入 ──────────────────────────────────────
@@ -245,6 +260,7 @@ export function mountSubmit(el, ctx) {
     const pv = el.querySelector('[data-act="preview"]');
     if (pv) pv.disabled = !(st && st.canSend);
   }
+  const PHOTO_HINT = { purchase: '最多 5 張', expense: '至少 1 張，最多 5 張', advance: '至少 1 張，最多 5 張', unitpay: '至少 1 張，最多 5 張', personnel: '請附 1～2 張' };
   function renderForm(v, keepPhotos) {
     const keep = keepPhotos && picker ? picker.ids().map((id) => ({ id })) : (v.__files || []);
     teardownWidgets();
@@ -254,7 +270,7 @@ export function mountSubmit(el, ctx) {
       setSendState({ canSend: false });
       tform = mountTravelForm(root, ctx, {
         cfg: travelCfg || {}, state: v.__state || stateFromDraft(v, today()), resub, today: today(),
-        onState: setSendState, onDraft: scheduleSave
+        onState: setSendState, onDraft: scheduleSave, onRoute: onTravelRoute
       });
       return;
     }
@@ -262,18 +278,18 @@ export function mountSubmit(el, ctx) {
     if (type === 'unitpay') loadVendorNames();
     const slot = root.querySelector('[data-role="photo-slot"]');
     if (slot) {
-      picker = createPhotoPicker(ctx, { initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片' });
+      picker = createPhotoPicker(ctx, { initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片', hint: PHOTO_HINT[type] || '' });
       slot.appendChild(picker.el);
     }
     const cv = root.querySelector('[data-role="sign-pad"]');
     if (cv) pad = ctx.ui.signaturePad(cv);
     updateTotals();
-    if (type === 'advance') scheduleAdvHint();   // 草稿帶回來的金額也要預告
+    scheduleRoute();   // 草稿帶回來的金額、人事異動預設的種類也要預告誰要簽
   }
   /** 送單分頁：差旅餐費只有後端開關開著才列（舊單再送不走這裡） */
   function tabsHtml() {
     return TYPES.filter((t) => t.id !== 'travel' || (travelCfg && travelCfg.on === true))
-      .map((t) => `<button type="button" class="btn ${t.id === type ? 'btn-primary' : 'btn-secondary'}" data-type="${t.id}" aria-pressed="${t.id === type}">${esc(t.name)}</button>`).join('');
+      .map((t) => `<button type="button" class="apv-tab" data-type="${t.id}" aria-pressed="${t.id === type}">${esc(t.name)}</button>`).join('');
   }
   async function loadTravelCfg() {
     let r;
@@ -284,28 +300,40 @@ export function mountSubmit(el, ctx) {
   }
   function draw() {
     const locked = !!resub;
-    el.innerHTML = `
-      <div class="card stack"><div class="card-title">${resub ? `改完再送　${esc(resub.id)}` : '送單'}</div>
-        ${locked ? '<p class="text-muted">這張單被退回了，改好內容後再送出，會從第一關重新簽。</p>' : `<div class="btn-row" data-role="type-tabs">${tabsHtml()}</div>`}
-        <p class="field-hint" data-role="draft-note"></p>
-        ${sysAcct ? '<p class="text-muted" data-role="sys-acct-note">你現在用的是系統帳號，不是同仁帳號：不能送單，也不能上傳收據。要送單請改用 DZY 開頭的同仁帳號登入。</p>' : ''}</div>
-      <div class="card stack" data-role="form"></div>
-      <div class="card stack"><div class="btn-row">
-        <button type="button" class="btn btn-secondary" data-act="preview">預覽簽核路線</button>
-        <button type="button" class="btn btn-primary" data-act="send" data-role="send-btn">${resub ? '再送出' : '送出'}</button>
-        ${!locked && DRAFT_TYPES.indexOf(type) !== -1 ? '<button type="button" class="btn btn-secondary" data-act="clear-draft">清除草稿</button>' : ''}</div>
-        <p class="field-hint" data-role="send-msg"></p></div>`;
+    el.innerHTML = `<div class="apv-sub" data-role="apv-submit">
+      ${locked ? `<div class="apv-resub" data-role="resub-head"><h2 class="apv-resub-title">改完再送　${esc(resub.id)}</h2><p class="text-muted">這張單被退回了，改好內容後再送出，會從第一關重新簽。</p></div>`
+        : `<div class="apv-tabs" data-role="type-tabs" role="group" aria-label="單種">${tabsHtml()}</div>`}
+      <div class="apv-grid">
+        <section class="apv-card apv-formcard" aria-label="${esc(TYPE_LABEL[type] || '送單')}表單">
+          ${sysAcct ? '<p class="apv-sys" data-role="sys-acct-note">你現在用的是系統帳號，不是同仁帳號：不能送單，也不能上傳收據。要送單請改用 DZY 開頭的同仁帳號登入。</p>' : ''}
+          <div class="apv-form" data-role="form"></div>
+        </section>
+        <aside class="apv-card apv-route" data-role="route-card" aria-labelledby="apv-route-h"><div class="apv-route-in">
+          <h2 class="apv-route-title" id="apv-route-h">送出後會經過</h2>
+          <div data-role="route-body"></div>
+          <div class="apv-route-act"><button type="button" class="apv-link" data-act="preview">預覽簽核路線</button></div>
+        </div></aside>
+        <div class="apv-card apv-foot"><div class="apv-foot-in">
+          <div class="apv-foot-l"><p data-role="draft-note"></p>${!locked && DRAFT_TYPES.indexOf(type) !== -1 ? '<button type="button" class="apv-link" data-act="clear-draft">清除草稿</button>' : ''}</div>
+          <div class="apv-foot-r"><p class="apv-msg" data-role="send-msg" role="alert"></p>
+            <button type="button" class="btn btn-primary apv-send" data-act="send" data-role="send-btn">${resub ? '再送出' : '送出'}</button></div>
+        </div></div>
+      </div></div>`;
+    paintRoute();
   }
   function showType(newType) {
     type = newType;
     clientId = newClientId();
+    resetRoute();
     draw();
     let v = {};
+    const note = el.querySelector('[data-role="draft-note"]');
     if (!resub && DRAFT_TYPES.indexOf(type) !== -1) {
       const d = loadDraft(store(), userId, type);
-      if (d) { v = d; el.querySelector('[data-role="draft-note"]').textContent = '已帶入上次沒送出的草稿（照片要重新附）。'; }
+      if (d) { v = d; note.textContent = '已帶入上次沒送出的草稿（照片要重新附）。'; }
+      else note.textContent = '填到一半離開也沒關係，內容會自動存成草稿（照片要重新附）。';
     }
-    if (type === 'personnel') el.querySelector('[data-role="draft-note"]').textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
+    if (type === 'personnel') note.textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
     renderForm(v, false);
   }
 
@@ -396,33 +424,64 @@ export function mountSubmit(el, ctx) {
 
   function routeText(data) { return routeHtml(data, type, esc); }
 
-  // ── 個人代墊：依金額預告會經過哪幾關（2026-12-14；只有後端新規則開著、apvRoutePreview 回 matrix 才顯示，關著時畫面不變）──
-  let advTimer = null;
-  let advSeq = 0;
-  let advMatrixOff = false;   // 讀過一次沒有 matrix（開關關著）→ 這個畫面不再問
-  function clearAdvHint() { const h = el.querySelector('[data-role="adv-route-hint"]'); if (h) h.remove(); }
-  function scheduleAdvHint() {
-    clearTimeout(advTimer);
-    if (type !== 'advance' || advMatrixOff) return;
-    advTimer = setTimeout(runAdvHint, 450);
+  // ── 送出後會經過（右欄）：資料一律是後端 apvRoutePreview（差旅是試算）回的路線，前端不自己推算誰簽 ──
+  // 個人代墊沿用 2026-12-14 的金額預告（延遲查詢、舊回應不覆蓋新回應、後端沒回 matrix 就不顯示步驟）；
+  // 單位請款、舊費用請款、請購：有金額就問；人事異動：選好種類（替人送要先填好對象編號）就問。資料不夠就寫說明，不留空白。
+  let route = { kind: 'idle' };   // idle｜loading｜ok｜error｜off；ok／loading 時 route.route 是後端回的路線
+  let routeTimer = null;
+  let routeSeq = 0;
+  let routeMatrixOff = false;     // 個人代墊：讀過一次沒有 matrix（開關關著）→ 這個畫面不再問
+  function resetRoute() { clearTimeout(routeTimer); routeSeq++; route = { kind: 'idle' }; }
+  function paintRoute() {
+    const box = el.querySelector('[data-role="route-body"]');
+    if (!box) return;
+    const html = routeBodyHtml(type, route, esc);
+    const hint = type === 'advance' && route.route && isMatrixRoute(route.route) && (route.kind === 'ok' || route.kind === 'loading');
+    box.innerHTML = hint ? `<div data-role="adv-route-hint">${html}</div>` : html;
   }
-  async function runAdvHint() {
-    if (!alive || type !== 'advance' || advMatrixOff) return;
-    const root = formEl();
-    const inp = root && root.querySelector('[data-field="amount"]');
-    const amount = inp ? toNum(inp.value) : NaN;
-    if (!Number.isInteger(amount) || amount < 1) { clearAdvHint(); return; }
-    const seq = ++advSeq;
+  function onTravelRoute(st) { if (type === 'travel') { route = st; paintRoute(); } }
+  /** 現在填的資料夠不夠問後端：夠就回 payload 的其他欄位（同 build() 的 previewExtra），不夠回 null */
+  function routeExtra() {
+    if (type === 'travel' || !formEl()) return null;
+    const v = collect();
+    if (type === 'advance' || type === 'unitpay' || type === 'expense') {
+      const amount = toNum(v.amount);
+      return Number.isInteger(amount) && amount >= 1 ? { amount } : null;
+    }
+    if (type === 'purchase') {
+      const items = v.items.filter((it) => it.name || it.qty !== '' || it.price !== '' || it.unit);
+      const calc = items.length ? calcPurchase(items) : null;
+      return calc && calc.ok ? { amount: calc.amount } : null;
+    }
+    const kind = v.kind || 'leave';
+    if (kind === 'leave' && (v.mode || 'self') === 'self') return { kind };
+    const subject = (v.subject || '').trim().toUpperCase();
+    return /^DZY\d{3,}$/.test(subject) ? { kind, subject } : null;
+  }
+  function scheduleRoute() {
+    clearTimeout(routeTimer);
+    routeSeq++;   // 還沒回來的舊查詢作廢：舊回應不覆蓋新回應
+    if (type === 'travel') return;
+    if (type === 'advance' && routeMatrixOff) { route = { kind: 'off' }; paintRoute(); return; }
+    if (!routeExtra()) { route = { kind: 'idle' }; paintRoute(); return; }
+    if (route.route) { route = { ...route, kind: 'loading' }; paintRoute(); }   // 舊結果淡色保留，等新的
+    routeTimer = setTimeout(runRoute, 450);
+  }
+  async function runRoute() {
+    if (!alive || type === 'travel') return;
+    const extra = routeExtra();
+    if (!extra) { route = { kind: 'idle' }; paintRoute(); return; }
+    const my = ++routeSeq;
+    const myType = type;
+    route = { ...route, kind: 'loading' };
+    paintRoute();
     let r;
-    try { r = await ctx.api.call('approvals', 'apvRoutePreview', { type: 'advance', amount }); } catch (e) { return; }
-    if (!alive || seq !== advSeq || type !== 'advance' || !r || !r.ok || !r.data || r.dryrun) return;
-    if (!isMatrixRoute(r.data)) { advMatrixOff = true; clearAdvHint(); return; }
-    const txt = advHintText(r.data);
-    const grid = formEl().querySelector('.form-grid-2');
-    if (!txt || !grid) { clearAdvHint(); return; }
-    let h = el.querySelector('[data-role="adv-route-hint"]');
-    if (!h) { h = document.createElement('p'); h.className = 'field-hint'; h.setAttribute('data-role', 'adv-route-hint'); grid.insertAdjacentElement('afterend', h); }
-    h.textContent = `依金額 NT$ ${money(amount)}，會經過：${txt}`;
+    try { r = await ctx.api.call('approvals', 'apvRoutePreview', { type: myType, ...extra }); } catch (e) { r = null; }
+    if (!alive || my !== routeSeq || myType !== type) return;
+    if (!r || !r.ok || !r.data || r.dryrun) { route = { kind: 'error', msg: r && !r.dryrun && !r.ok ? errText(r) : '' }; paintRoute(); return; }
+    if (myType === 'advance' && !isMatrixRoute(r.data)) { routeMatrixOff = true; route = { kind: 'off' }; paintRoute(); return; }
+    route = { kind: 'ok', route: r.data, amount: extra.amount, amountText: extra.amount === undefined ? '' : money(extra.amount) };
+    paintRoute();
   }
   async function previewRoute(extra) {
     ctx.ui.loading(true);
@@ -533,7 +592,8 @@ export function mountSubmit(el, ctx) {
     if (t && t.getAttribute && t.getAttribute('data-field') === 'category') syncCat();
     updateTotals();
     scheduleSave();
-    if (t && t.getAttribute && t.getAttribute('data-field') === 'amount') scheduleAdvHint();
+    const fld = t && t.getAttribute ? (t.getAttribute('data-field') || t.getAttribute('data-f')) : null;
+    if (fld === 'amount' || fld === 'kind' || fld === 'subject' || fld === 'mode' || fld === 'qty' || fld === 'price' || fld === 'name' || fld === 'unit') scheduleRoute();
   }
   function onChange(e) {
     const t = e.target;
@@ -595,7 +655,8 @@ export function mountSubmit(el, ctx) {
   return () => {
     alive = false;
     clearTimeout(saveTimer);
-    clearTimeout(advTimer);
+    clearTimeout(routeTimer);
+    routeSeq++;
     if (dirty && !resub && DRAFT_TYPES.indexOf(type) !== -1) saveDraft(store(), userId, type, collect());   // 離開前把最後幾秒的修改存下來
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);

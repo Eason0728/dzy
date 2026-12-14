@@ -22,7 +22,6 @@ import {
 } from '../travel-state.js';
 
 const TRIP_STATUS = { approved: '已核准', pending: '審核中', ok: '已核准' };
-const BOX = 'border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-3);background:var(--card)';
 const RED = 'color:var(--danger)';
 const SIDE = 'display:flex;justify-content:space-between;gap:var(--space-3);align-items:baseline';
 const AMT = 'white-space:nowrap;font-weight:var(--fw-medium)';
@@ -34,6 +33,10 @@ const STAY_REASON_HINT = '請寫住宿原因，以及已向哪位主管提報';
 const stayHintText = (cap) => `每晚最多補助 ${money(typeof cap === 'number' ? cap : 1200)} 元（依設定），發票請開公司統編，超過的部分自付`;
 /** 這種明細要附照片嗎（停車、住宿、非開車的大眾運輸）；開車騎車不用 */
 const hasPhoto = (it) => it.k === 'park' || it.k === 'stay' || it.tmode !== 'drive';
+// 欄位名稱：不寫「必填」，可以不填的才標「選填」；必填欄位加 aria-required（樣式見 ../submit-style.js，只在送單頁底下生效）
+const lab = (id, text, opt) => `<label class="field-label" for="${id}">${text}${opt ? '<span class="apv-opt">選填</span>' : ''}</label>`;
+const grp = (text) => `<div class="field-label">${text}</div>`;
+const REQ = ' aria-required="true"';
 
 function toMs(v) {
   if (typeof v === 'number' && isFinite(v)) return v;
@@ -81,27 +84,27 @@ export function mountTravelForm(root, ctx, opts) {
   function endpointHtml(it, which, label) {
     const e = it[which];
     const id = `${it.uid}-${which}`;
-    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
+    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
     const pk = endpointPick(e, landmarks);
     const stale = pk.stale
       ? `<p class="field-hint" style="${RED}" data-role="lm-stale">原本選的地標${pk.name ? `「${esc(pk.name)}」` : ''}已停用，請重新選擇${landmarks.length ? '地點' : '，或改填完整地址'}</p>` : '';
     if (!landmarks.length) {
       // 沒有任何啟用中的地標：維持文字框（已停用的舊地標要看得出來、打字就改成文字）
-      return `<div class="field"><label class="field-label" for="${id}-text">${esc(label)}</label>
-        <input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80" placeholder="地址或地點名稱" value="${esc(e.mode === 'lm' ? '' : e.text)}">${stale}</div>`;
+      return `<div class="field">${lab(`${id}-text`, esc(label))}
+        <input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="地址或地點名稱" value="${esc(e.mode === 'lm' ? '' : e.text)}">${stale}</div>`;
     }
     const opts = [`<option value="">請選擇地點</option>`]
       .concat(landmarks.map((l) => `<option value="${esc(l.id)}"${pk.value === l.id ? ' selected' : ''}>${esc(l.name)}</option>`))
       .concat([`<option value="${PLACE_OTHER}"${pk.value === PLACE_OTHER ? ' selected' : ''}>其他地點（自己輸入地址）</option>`]).join('');
-    return `<div class="field"><label class="field-label" for="${id}">${esc(label)}</label>
-      <select class="input" id="${id}" data-f="${which}_lm" data-uid="${it.uid}">${opts}</select>${stale}
+    return `<div class="field">${lab(id, esc(label))}
+      <select class="input" id="${id}" data-f="${which}_lm" data-uid="${it.uid}"${REQ}>${opts}</select>${stale}
       ${pk.value === PLACE_OTHER ? `<div style="margin-top:var(--space-2)">${textInput(e.text)}</div>` : ''}</div>`;
   }
   function stationHtml(it, which, label) {
     const id = `${it.uid}-${which}`;
     const text = it[which + '_text'];
-    return `<div class="field"><label class="field-label" for="${id}">${esc(label)}</label>
-      <input class="input" id="${id}" data-f="${which}_text" data-uid="${it.uid}" list="tv-stations" autocomplete="off" placeholder="打字篩選，例如 新竹" value="${esc(text)}">
+    return `<div class="field">${lab(id, esc(label))}
+      <input class="input" id="${id}" data-f="${which}_text" data-uid="${it.uid}" list="tv-stations" autocomplete="off"${REQ} placeholder="打字篩選，例如 新竹" value="${esc(text)}">
       <p class="field-hint" data-role="st-hint-${which}">${it[which] ? '' : text ? '清單裡找不到這個站，請從清單選' : ''}</p></div>`;
   }
   /** 手填公里旁的說明：單程（來回由系統乘 2，後端 apvTravelQuote：legs＝round ? 2 : 1）；已手填時多一句標記說明 */
@@ -119,8 +122,8 @@ export function mountTravelForm(root, ctx, opts) {
     if (g.state === 'fail') {
       const mk = manualKm(it);
       return `<p style="${RED}" data-role="geo-state">${esc(TRAVEL_GEO_MSG[g.status] || TRAVEL_GEO_MSG.unavailable)}</p>
-        <div class="field"><label class="field-label" for="${it.uid}-manual">手填公里數（0.1～500，最多 1 位小數）</label>
-        <input class="input" id="${it.uid}-manual" data-f="manual" data-uid="${it.uid}" type="number" inputmode="decimal" step="0.1" min="0.1" max="500" value="${esc(it.manual)}">
+        <div class="field">${lab(`${it.uid}-manual`, '手填公里數（0.1～500，最多 1 位小數）')}
+        <input class="input" id="${it.uid}-manual" data-f="manual" data-uid="${it.uid}" type="number" inputmode="decimal" step="0.1" min="0.1" max="500"${REQ} value="${esc(it.manual)}">
         <p class="field-hint">${manualHint(mk !== null, landmarks.length > 0)}</p></div>
         <div class="btn-row">${queryBtn('重新查')}</div>`;
     }
@@ -131,46 +134,46 @@ export function mountTravelForm(root, ctx, opts) {
     let body;
     if (it.k === 'stay') {
       body = `<div class="form-grid-2">
-          <div class="field"><label class="field-label" for="${it.uid}-date">入住日期</label><select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}">${dayOptions(it.date, true)}</select></div>
-          <div class="field"><label class="field-label" for="${it.uid}-nights">住幾晚</label><input class="input" id="${it.uid}-nights" data-f="nights" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" max="30" value="${esc(it.nights)}"></div>
+          <div class="field">${lab(`${it.uid}-date`, '入住日期')}<select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}"${REQ}>${dayOptions(it.date, true)}</select></div>
+          <div class="field">${lab(`${it.uid}-nights`, '住幾晚')}<input class="input" id="${it.uid}-nights" data-f="nights" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" max="30"${REQ} value="${esc(it.nights)}"></div>
         </div>
         ${daysBetween(S.date_from, S.date_to).length <= 1 ? `<p class="field-hint" style="${RED}" data-role="stay-oneday">出差只有一天（當天來回）不能報住宿；住宿要先把出差起迄日改成跨夜</p>` : ''}
-        <div class="field"><label class="field-label" for="${it.uid}-paid">發票總金額（元）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
-        <div class="field"><label class="field-label" for="${it.uid}-reason">住宿事由（必填）</label><input class="input" id="${it.uid}-reason" data-f="reason" data-uid="${it.uid}" maxlength="100" placeholder="${esc(STAY_REASON_HINT)}" value="${esc(it.reason)}">
+        <div class="field">${lab(`${it.uid}-paid`, '發票總金額（元）')}<input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(it.paid)}"></div>
+        <div class="field">${lab(`${it.uid}-reason`, '住宿事由')}<input class="input" id="${it.uid}-reason" data-f="reason" data-uid="${it.uid}" maxlength="100"${REQ} placeholder="${esc(STAY_REASON_HINT)}" value="${esc(it.reason)}">
           <p class="field-hint">${esc(STAY_REASON_HINT)}</p></div>
         <p class="field-hint" data-role="stay-hint">${esc(stayHintText(stayCap))}</p>
-        <div class="field"><div class="field-label">發票（收據）照片（必填，1 張）</div><div data-role="photo-slot"></div></div>`;
+        <div class="field">${grp('發票（收據）照片')}<div data-role="photo-slot"></div></div>`;
     } else if (it.k === 'park') {
       body = `<div class="form-grid-2">
-          <div class="field"><label class="field-label" for="${it.uid}-date">日期</label><select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}">${dayOptions(it.date)}</select></div>
-          <div class="field"><label class="field-label" for="${it.uid}-paid">實付金額（元）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
+          <div class="field">${lab(`${it.uid}-date`, '日期')}<select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}"${REQ}>${dayOptions(it.date)}</select></div>
+          <div class="field">${lab(`${it.uid}-paid`, '實付金額（元）')}<input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(it.paid)}"></div>
         </div>
-        <div class="field"><label class="field-label" for="${it.uid}-note">備註（選填）</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="60" value="${esc(it.note)}"></div>
-        <div class="field"><div class="field-label">收據照片（必填，1 張）</div><div data-role="photo-slot"></div></div>`;
+        <div class="field">${lab(`${it.uid}-note`, '備註', true)}<input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="60" value="${esc(it.note)}"></div>
+        <div class="field">${grp('收據照片')}<div data-role="photo-slot"></div></div>`;
     } else {
       const common = `<div class="form-grid-2">
-          <div class="field"><label class="field-label" for="${it.uid}-date">日期</label><select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}">${dayOptions(it.date)}</select></div>
-          <div class="field"><label class="field-label" for="${it.uid}-mode">種類</label><select class="input" id="${it.uid}-mode" data-f="tmode" data-uid="${it.uid}">${modeOptions(it.tmode)}</select></div>
+          <div class="field">${lab(`${it.uid}-date`, '日期')}<select class="input" id="${it.uid}-date" data-f="date" data-uid="${it.uid}"${REQ}>${dayOptions(it.date)}</select></div>
+          <div class="field">${lab(`${it.uid}-mode`, '種類')}<select class="input" id="${it.uid}-mode" data-f="tmode" data-uid="${it.uid}"${REQ}>${modeOptions(it.tmode)}</select></div>
         </div>`;
       if (it.tmode === 'drive') {
         body = `${common}
           ${endpointHtml(it, 'from', '起點')}${endpointHtml(it, 'to', '終點')}
-          <div class="field"><div class="field-label">趟數</div>
-            <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r1" value="0" data-f="round" data-uid="${it.uid}"${it.round ? '' : ' checked'}><label for="${it.uid}-r1">單程</label></div>
-            <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r2" value="1" data-f="round" data-uid="${it.uid}"${it.round ? ' checked' : ''}><label for="${it.uid}-r2">來回</label></div></div>
+          <div class="field">${grp('趟數')}
+            <div class="apv-choices"><div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r1" value="0" data-f="round" data-uid="${it.uid}"${it.round ? '' : ' checked'}><label for="${it.uid}-r1">單程</label></div>
+            <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r2" value="1" data-f="round" data-uid="${it.uid}"${it.round ? ' checked' : ''}><label for="${it.uid}-r2">來回</label></div></div></div>
           <div data-role="geo">${geoHtml(it)}</div>
-          <div class="field"><label class="field-label" for="${it.uid}-note">${NOTE_LABEL}</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div>`;
+          <div class="field">${lab(`${it.uid}-note`, NOTE_LABEL)}<input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div>`;
       } else {
         const sts = it.tmode === 'metro' ? '<p class="field-hint">捷運、公車不設上限，照實付金額核給。</p>'
           : `<div class="form-grid-2">${stationHtml(it, 'st_from', '起站（離你最近的火車站）')}${stationHtml(it, 'st_to', '迄站（離你最近的火車站）')}</div>
              <p class="field-hint">超過同區間自強號票價的部分不給；每筆填單程，來回請加兩筆。</p>`;
         body = `${common}${sts}
-          <div class="form-grid-2"><div class="field"><label class="field-label" for="${it.uid}-paid">實付金額（元，單程）</label><input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1" value="${esc(it.paid)}"></div>
-          <div class="field"><label class="field-label" for="${it.uid}-note">${NOTE_LABEL}</label><input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div></div>
-          <div class="field"><div class="field-label">票根或收據照片（必填，1 張）</div><div data-role="photo-slot"></div></div>`;
+          <div class="form-grid-2"><div class="field">${lab(`${it.uid}-paid`, '實付金額（元，單程）')}<input class="input" id="${it.uid}-paid" data-f="paid" data-uid="${it.uid}" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(it.paid)}"></div>
+          <div class="field">${lab(`${it.uid}-note`, NOTE_LABEL)}<input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div></div>
+          <div class="field">${grp('票根或收據照片')}<div data-role="photo-slot"></div></div>`;
       }
     }
-    return `<div class="stack" data-role="tv-item" data-uid="${it.uid}" data-k="${it.k}" style="${BOX}">
+    return `<div class="stack apv-item" data-role="tv-item" data-uid="${it.uid}" data-k="${it.k}">
       <div style="${SIDE}"><div class="card-title">第 ${idx + 1} 筆　${esc(head)}</div>
         <button type="button" class="btn btn-secondary" data-act="del" data-uid="${it.uid}">刪除</button></div>
       ${body}
@@ -182,12 +185,12 @@ export function mountTravelForm(root, ctx, opts) {
     root.innerHTML = `<div class="stack" data-role="tv">
       <p class="field-hint">出差一趟填一張。金額由系統依費率、地圖距離、票價上限算出，你不能改；交通與停車一定要附收據。</p>
       <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="tv-from">出差起日</label><input class="input" id="tv-from" data-f="date_from" type="date" max="${esc(today)}" value="${esc(S.date_from)}"></div>
-        <div class="field"><label class="field-label" for="tv-to">出差迄日</label><input class="input" id="tv-to" data-f="date_to" type="date" max="${esc(today)}" value="${esc(S.date_to)}"></div>
+        <div class="field">${lab('tv-from', '出差起日')}<input class="input" id="tv-from" data-f="date_from" type="date" max="${esc(today)}"${REQ} value="${esc(S.date_from)}"></div>
+        <div class="field">${lab('tv-to', '出差迄日')}<input class="input" id="tv-to" data-f="date_to" type="date" max="${esc(today)}"${REQ} value="${esc(S.date_to)}"></div>
       </div>
       <p class="field-hint" data-role="range-msg"></p>
       <div class="stack" data-role="days"></div>
-      <div class="field"><label class="field-label" for="tv-desc">出差事由（必填）</label><textarea class="input" id="tv-desc" data-f="desc" rows="2" maxlength="200">${esc(S.desc)}</textarea></div>
+      <div class="field">${lab('tv-desc', '出差事由')}<textarea class="input" id="tv-desc" data-f="desc" rows="2" maxlength="200"${REQ}>${esc(S.desc)}</textarea></div>
       <datalist id="tv-stations">${stations.map((p) => `<option value="${esc(p[1])}">${esc(p[0])}</option>`).join('')}</datalist>
       <div class="stack" data-role="items"></div>
       <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="add-transit">＋ 交通</button><button type="button" class="btn btn-secondary" data-act="add-park">＋ 停車</button>${stayOffered() ? '<button type="button" class="btn btn-secondary" data-act="add-stay">＋ 住宿</button>' : ''}</div>
@@ -247,7 +250,7 @@ export function mountTravelForm(root, ctx, opts) {
     const claim = claimable
       ? `<div class="checkbox-row"><input type="checkbox" id="tv-claim-${date}" data-f="claim" data-date="${date}"${claimed ? ' checked' : ''}><label for="tv-claim-${date}">申請這天的餐費（簽核人會看到「查無出差單」標記）</label></div>`
       : '';
-    return `<div class="stack" data-role="tv-day" data-date="${date}" style="${BOX}">
+    return `<div class="stack apv-day" data-role="tv-day" data-date="${date}">
       <div class="card-title">${esc(dateText(date))}</div><div>${info}</div>${claim}${mealHtml(date, ds)}</div>`;
   }
   function renderDays() {
@@ -373,16 +376,15 @@ export function mountTravelForm(root, ctx, opts) {
   }
   function renderAllCalc() { S.items.forEach(renderCalc); }
 
-  function routeHtml(route) {
-    const steps = (route && route.steps) || [];
-    if (!steps.length) return '';
-    const lines = steps.map((s, i) => {
-      const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
-      const label = (s.override && s.override.to) ? `指派 ${s.override.to}` : (ROLE_LABEL[s.role] || s.role);
-      const selfTxt = s.role === 'fin_head' ? '（你本人就是財務部主管，送出即核准）' : '（你本人，在核決權限內，送出即核准）';
-      return `<li>第 ${i + 1} 關：${esc(label)}${s.self ? selfTxt : names ? `（${esc(names)}）` : ''}</li>`;
-    }).join('');
-    return `<div class="field-hint">送出後依合計金額自動決定簽到哪一級</div><ol data-role="route" style="margin:0;padding-left:var(--space-4)">${lines}</ol><p class="field-hint">簽完進財務部匯款清單，由單位會計出帳。</p>`;
+  /** 右欄「送出後會經過」：路線是後端試算（apvTravelQuote）回的，這裡只把試算狀態與路線交給送單頁畫（submit.js route-card） */
+  function notifyRoute() {
+    if (typeof o.onRoute !== 'function') return;
+    const fresh = q.state === 'ok' && q.ver === ver && q.data;
+    const route = q.data && q.data.route ? q.data.route : null;
+    if (fresh) o.onRoute({ kind: 'ok', route, amount: undefined });
+    else if (q.state === 'error') o.onRoute({ kind: 'error', msg: '' });
+    else if (q.state === 'loading' || q.state === 'ok') o.onRoute({ kind: 'loading', route });   // 試算中：舊路線淡色留著，不當成最新
+    else o.onRoute({ kind: 'idle' });
   }
   function stateOk() { return q.state === 'ok' && q.ver === ver && !!q.data; }
   function problems() {
@@ -411,28 +413,28 @@ export function mountTravelForm(root, ctx, opts) {
     if (!box) return;
     let html;
     if (q.state === 'loading' || (q.state === 'ok' && q.ver !== ver)) {
-      html = `<div style="${BOX}" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div class="text-muted" data-role="total">試算中…</div></div></div>`;
+      html = `<div class="stack apv-totals" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div class="text-muted" data-role="total">試算中…</div></div></div>`;
     } else if (q.state === 'error') {
-      html = `<div style="${BOX}" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div data-role="total">—</div></div>
+      html = `<div class="stack apv-totals" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div data-role="total">—</div></div>
         <p style="${RED}" data-role="quote-error">試算失敗：${esc(q.msg)}</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="retry-quote">重新試算</button></div></div>`;
     } else if (q.state === 'ok') {
       const t = (q.data.calc && q.data.calc.totals) || {};
       const sub = (label, v) => `<div style="${SIDE}"><div>${label}</div><div style="${AMT}">${esc(typeof v === 'number' ? money(v) : '—')}</div></div>`;
       const g = groupErrors(q.data.errors, S.items.length);
       const warns = Array.isArray(q.data.calc && q.data.calc.warns) ? q.data.calc.warns : [];
-      html = `<div style="${BOX}" class="stack" data-role="totals">
+      html = `<div class="stack apv-totals" data-role="totals">
         ${sub('開車騎車', t.drive)}${sub('大眾運輸', t.transit)}${sub('停車', t.park)}${sub('餐費', t.meal)}${t.stay !== undefined ? sub('住宿', t.stay) : ''}
         <div style="${SIDE}"><div class="card-title">合計</div><div class="card-title" style="${AMT}" data-role="total">${esc(typeof q.data.amount === 'number' ? `${money(q.data.amount)} 元` : '—')}</div></div>
         ${g.general.length ? `<ul data-role="general-errors" style="${RED};margin:0;padding-left:var(--space-4)">${g.general.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         ${warns.length ? `<div class="btn-row" data-role="warns">${flagTags(warns.map((w) => w.code), esc)}</div>` : ''}
-        ${(() => { const rc = warns.find((w) => w && w.code === 'resubmit_changed'); return rc && changeText(rc.changed) ? `<p class="field-hint" data-role="resubmit-changed">這次改了：${esc(changeText(rc.changed))}（簽核人會看到）</p>` : ''; })()}
-        ${routeHtml(q.data.route)}</div>`;
+        ${(() => { const rc = warns.find((w) => w && w.code === 'resubmit_changed'); return rc && changeText(rc.changed) ? `<p class="field-hint" data-role="resubmit-changed">這次改了：${esc(changeText(rc.changed))}（簽核人會看到）</p>` : ''; })()}</div>`;
     } else {
-      html = `<div style="${BOX}" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div data-role="total">—</div></div><p class="field-hint">填好日期、事由與明細後會自動試算。</p></div>`;
+      html = `<div class="stack apv-totals" data-role="totals"><div style="${SIDE}"><div class="card-title">合計</div><div data-role="total">—</div></div><p class="field-hint">填好日期、事由與明細後會自動試算。</p></div>`;
     }
     const probs = q.state === 'loading' ? [] : problems().filter((m) => !/^試算/.test(m));
     box.innerHTML = html + (probs.length ? `<div data-role="send-problems" class="field-hint" style="${RED}">還不能送出：<ul style="margin:0;padding-left:var(--space-4)">${probs.slice(0, 6).map((m) => `<li>${esc(m)}</li>`).join('')}${probs.length > 6 ? `<li>…還有 ${probs.length - 6} 項</li>` : ''}</ul></div>` : '');
     notifyState();
+    notifyRoute();
   }
   function renderAll() { renderDays(); renderAllCalc(); renderResult(); }
   function notifyState() {
