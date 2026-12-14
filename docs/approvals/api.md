@@ -57,6 +57,7 @@ personnel: {kind:'leave'|'transfer'|'raise', effective, from:{unit,title,pay?}, 
             // 離職：對象已開通 → 只能本人線上簽名，帶 paper_files 回 bad_request「對象已開通帳號，請改用線上簽名」；對象未開通 → 附 1～2 張紙本簽名照
 ```
 category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、transport 交通、supplies 文具耗材、other 其他。
+個人代墊（advance）可另帶選填 `category_note`（2026-12-15）：自訂類別名稱。只有 `type=advance` 且 `category='other'` 才收；去頭尾空白、連續空白與換行併成一個空白，最多 20 字（以字元計），含控制字元、零寬或雙向控制字元、或跟內部代碼（repair、other…）同字 → `bad_request`；空字串＝沒有自訂（存成原本的「其他」）。名稱跟既有中文名相同（例「交通」）→ 後端直接把 `category` 記成 `transport`、不存 `category_note`。其他種類、其他類別帶了這欄一律忽略、不存。損益科目仍照 `category`（other→A107）。顯示名稱＝有 `category_note` 就用它，否則照上面的中文名（匯款清單、匯出、月底清單的 `category` 欄都回這個顯示名）。
 
 ## 照片路由（jobs.js；body ≤256 KB）
 | 路徑 | body | 回 |

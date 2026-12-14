@@ -47,6 +47,32 @@ var APV_THR_DEFAULT = [
 
 var APV_CATEGORIES = ['repair', 'food', 'misc', 'transport', 'supplies', 'other'];
 var APV_CATEGORY_NAME = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
+// 個人代墊自訂類別（2026-12-15）：category 仍存 'other'（損益照舊 A107、退回舊版程式時舊單照常顯示「其他」），自訂名稱另存選填欄位 body.category_note
+var APV_CAT_NOTE_MAX = 20;
+/** 自訂類別名稱正規化＋檢查：連續空白與換行併成一個空白、去頭尾空白、最多 20 字（以字元計）、拒收控制字元與零寬／雙向控制字元。回 {ok, note} 或 {ok:false, msg}；空字串＝沒有自訂（note ''） */
+function apvCatNoteCheck_(v) {
+  if (v === undefined || v === null) return { ok: true, note: '' };
+  if (typeof v !== 'string') return { ok: false, msg: '自訂類別名稱格式錯誤' };
+  var s = v.replace(/\s+/g, ' ').replace(/^ | $/g, '');
+  if (/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/.test(s)) return { ok: false, msg: '自訂類別名稱不能含控制字元' };
+  if (Array.from(s).length > APV_CAT_NOTE_MAX) return { ok: false, msg: '自訂類別名稱最多 ' + APV_CAT_NOTE_MAX + ' 字' };
+  if (APV_CATEGORIES.indexOf(s) !== -1) return { ok: false, msg: '這個名稱不能使用，請換一個' };   // 跟內部代碼（repair、other…）同字的不收：月底清單的類別欄是名稱表查表顯示，會被顯示成別的類別
+  return { ok: true, note: s };
+}
+/** 中文類別名 → 代碼（'交通' → 'transport'）；對不到 ''。自訂名稱剛好等於既有名稱時改選回既有類別 */
+function apvCatIdByName_(name) {
+  for (var i = 0; i < APV_CATEGORIES.length; i++) if (APV_CATEGORY_NAME[APV_CATEGORIES[i]] === name) return APV_CATEGORIES[i];
+  return '';
+}
+/** 這張單的自訂類別名稱；只有個人代墊且類別是 other 才有，沒有回 ''。顯示用：有它就用它，沒有就照舊的名稱表 */
+function apvCatNoteOf_(type, b) {
+  if (type !== 'advance' || !b || b.category !== 'other' || typeof b.category_note !== 'string') return '';
+  return apvStr_(b.category_note);
+}
+/** 類別代碼 → 顯示名；查表只認自己的鍵（constructor、__proto__ 這類名稱不會查到 Object 原型上的東西） */
+function apvCatNameOf_(x) {
+  return Object.prototype.hasOwnProperty.call(APV_CATEGORY_NAME, x) ? APV_CATEGORY_NAME[x] : x;
+}
 // 2026-11-18：可以「新送」的種類；費用請款 expense 只剩舊單的退回再送（引擎照舊，apvResubmit 不受這張表限制）
 var APV_SUBMIT_TYPES = ['purchase', 'personnel', 'advance', 'unitpay'];
 var APV_TYPE_NAME = { purchase: '請購', expense: '費用請款', personnel: '人事異動', advance: '個人代墊', unitpay: '單位請款', travel: '差旅餐費' };
@@ -740,12 +766,21 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     if (rdesc === null) return bad('desc');
     var rv = '';
     if (type === 'unitpay') { rv = apvText_(b.vendor_name, 1, 60); if (rv === null) return bad('vendor_name'); rv = rv.replace(/\s+/g, ' '); }
+    var rcat = b.category, rnote = '';
+    if (type === 'advance' && rcat === 'other') {   // 自訂類別名稱只收個人代墊＋「其他」；其他情況忽略該欄位、不存
+      var cn = apvCatNoteCheck_(b.category_note);
+      if (!cn.ok) return apvFail_('bad_request', cn.msg);
+      rnote = cn.note;
+      var sameId = rnote ? apvCatIdByName_(rnote) : '';
+      if (sameId) { rcat = sameId; rnote = ''; }   // 自訂名稱同既有名稱（例「交通」）→ 直接記成既有類別
+    }
     var rc0 = apvCalcAmount_(type, { amount: b.amount });
     if (!rc0.ok) return apvFail_(rc0.error, '金額要是 1～10,000,000 的整數元');
     var rfs = apvFileIds_(rawFiles, APV_FILE_MAX_PER_FORM);
     if (rfs === null) return apvFail_('file_invalid', '單據最多 5 張，檔號格式要正確');
     if (rfs.length < 1) return apvFail_('no_files', type === 'advance' ? '個人代墊至少要附一張收據' : '單位請款至少要附一張單據');
-    var rb = { category: b.category, amount: rc0.amount, desc: rdesc, payee: type === 'advance' ? 'self' : 'vendor' };
+    var rb = { category: rcat, amount: rc0.amount, desc: rdesc, payee: type === 'advance' ? 'self' : 'vendor' };
+    if (rnote) rb.category_note = rnote;
     rb[dKey] = b[dKey];
     if (rv) rb.vendor_name = rv;
     return { ok: true, body: rb, amount: rc0.amount, subject: null, kind: '', fileGroups: [{ ids: rfs, kind: 'receipt' }] };
@@ -1342,7 +1377,7 @@ function handleApvExport_(token, payload) {
     var b = apvBodyOf_(f);
     var xr = {
       id: f.id, rev: f.rev, type: f.type, unit_name: apvUnitName_(c, f.unit), sender_name: apvName_(c, f.sender), amount: f.amount,
-      category: f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (APV_CATEGORY_NAME[b.category] || b.category) : undefined,
+      category: f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || b.category) : undefined,
       vendor: f.type !== 'purchase' ? (b.vendor_name || '') : (b.vendor || ''),
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
@@ -1971,7 +2006,7 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
     date: date, date_label: f.type === 'unitpay' ? '希望付款日' : f.type === 'travel' ? '出差日' : '支出日',
     payee: f.type === 'unitpay' ? apvStr_(b.vendor_name) : apvName_(c, f.sender) + '（' + f.sender + '）',
     vendor_name: f.type === 'unitpay' ? apvStr_(b.vendor_name) : '',
-    desc: apvStr_(b.desc), category: f.type === 'travel' ? APV_TYPE_NAME.travel : (APV_CATEGORY_NAME[b.category] || apvStr_(b.category)), amount: Number(f.amount) || 0,
+    desc: apvStr_(b.desc), category: f.type === 'travel' ? APV_TYPE_NAME.travel : (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || apvStr_(b.category)), amount: Number(f.amount) || 0,
     state: paid ? 'paid' : 'pending',
     bank: bank, self_pay: f.type === 'advance' || f.type === 'travel',
     overdue: !paid && f.type === 'unitpay' && date !== '' && apvCmp_(date, today) < 0,

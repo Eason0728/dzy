@@ -83,6 +83,8 @@ signing 且還沒有任何人核准 → 送件人可撤回 → withdrawn
 | expense | spend_date*、category*（設備維修／食材臨時採購／雜支／交通／文具耗材／其他）、amount*、desc*、payee*（`self` 還代墊的人／`vendor`＋vendor_name）、purchase_id（選填，要是自己單位已結案的請購單）、files* ≥ 1 ≤ 5 | 收據至少一張 |
 | personnel | kind*（`leave` 離職／`transfer` 調職／`raise` 調薪）、effective*、from{unit,title,pay}、to{unit,title,pay}、reason*、sign_png（離職本人簽名） | 調薪的 pay 是數字；調職的 to.unit 要是啟用中單位 |
 
+個人代墊自訂類別（2026-12-15）：送單人可在類別下拉最後選「＋ 新增自訂類別」；body 仍是 `category:'other'`，另存選填 `category_note`（≤ 20 字），規則見 api.md。損益照舊走 other→A107，退回舊版程式時舊單照常顯示「其他」。用過的名稱只記在送單人本機（localStorage），不是共用清單。
+
 離職單本人簽名：送件人＝本人 → 送出時簽；送件人是主管 → 路線第一關插入「本人確認簽名」（對象沒開通帳號 → 主管改附紙本簽名照片，files ≥ 1）。
 
 ## 5. 路線怎麼算（ApprovalRoute.gs，純函式）
