@@ -25,6 +25,32 @@ export function endpointFilled(e) {
 }
 export function endpointLabel(e) { return e && e.mode === 'lm' ? (e.lmName || e.lm || '') : String((e && e.text) || '').trim(); }
 
+// ── 地點下拉（2026-12-14）：有啟用中的地標時，起訖用下拉選（請選擇地點／地標…／其他地點），選「其他」才出現文字框 ──
+export const PLACE_OTHER = '__other';
+/** 啟用中的地標（同仁版後端只給啟用的；admin 版含停用，on:false 的濾掉）。只留有 id 與名稱的 */
+export function activeLandmarks(list) {
+  return (Array.isArray(list) ? list : []).filter((l) => l && l.id && l.name && l.on !== false).map((l) => ({ id: String(l.id), name: String(l.name) }));
+}
+function hasLm(active, id) { return (Array.isArray(active) ? active : []).some((l) => String(l.id) === String(id)); }
+/** 起訖的地標已停用（或不在目前清單；沒給清單＝不檢查）：單上原本是地標，但現在選不到了。畫面要看得出需重選，不能默默換成別的地點 */
+export function endpointStale(e, active) { return Array.isArray(active) && !!(e && e.mode === 'lm' && e.lm && !hasLm(active, e.lm)); }
+/** 下拉現在該選哪一項：{value: ''｜地標 id｜PLACE_OTHER, stale, name}；name＝停用地標原本的名稱 */
+export function endpointPick(e, active) {
+  if (endpointStale(e, active)) return { value: '', stale: true, name: e.lmName || '' };
+  if (e && e.mode === 'lm') return { value: String(e.lm), stale: false, name: e.lmName || '' };
+  if (e && e.mode === 'text' && (e.other || String(e.text || '').trim())) return { value: PLACE_OTHER, stale: false, name: '' };
+  return { value: '', stale: false, name: '' };
+}
+/** 選了下拉的某一項 → 新的端點（原物件不改）。不認得的值＝維持原樣 */
+export function pickEndpoint(e, value, active) {
+  if (!value) return newEndpoint();
+  if (value === PLACE_OTHER) return e && e.mode === 'text' ? { ...e, other: true } : { ...newEndpoint(), other: true };
+  const l = (Array.isArray(active) ? active : []).find((x) => String(x.id) === String(value));
+  return l ? { mode: 'lm', text: '', lm: String(l.id), lmName: String(l.name) } : e;
+}
+/** 可以拿去查距離／送單的端點：有填，而且不是已停用的地標 */
+export function endpointReady(e, active) { return endpointFilled(e) && !endpointStale(e, active); }
+
 export function newItem(k, date) {
   const base = { uid: nextUid(), k, date: date || '', file: '', note: '' };
   if (k === 'park') return { ...base, paid: '' };
@@ -129,7 +155,7 @@ export function buildBody(S) {
 export function filesOf(S) { return S.items.map((it) => it.file).filter(Boolean); }
 
 // ── 本機檢查（只擋「沒填、沒附、地圖沒查」；金額與期限的對錯由後端說了算）──
-export function localProblems(S, today) {
+export function localProblems(S, today, active) {
   const out = [];
   const add = (msg, uid) => out.push({ msg, uid: uid || '' });
   const rp = rangeProblem(S.date_from, S.date_to, today);
@@ -149,7 +175,9 @@ export function localProblems(S, today) {
       return;
     }
     if (it.tmode === 'drive') {
-      if (!endpointFilled(it.from) || !endpointFilled(it.to)) add(`${where}：請填起點和終點（或選地標）`, it.uid);
+      const stale = [['from', '起點'], ['to', '終點']].filter((x) => endpointStale(it[x[0]], active));
+      if (stale.length) add(`${where}：${stale.map((x) => `${x[1]}的地標「${it[x[0]].lmName || it[x[0]].lm}」已停用`).join('、')}，請重新選擇地點`, it.uid);
+      else if (!endpointFilled(it.from) || !endpointFilled(it.to)) add(Array.isArray(active) && active.length ? `${where}：請選擇起點和終點的地點` : `${where}：請填起點和終點（或選地標）`, it.uid);
       else if (!geoCurrent(it)) add(`${where}：請按「查距離」`, it.uid);
       else if (it.geo.state === 'ok') { /* 地圖查得 */ }
       else if (it.geo.state === 'fail' && manualKm(it) === null) add(`${where}：地圖查不到，請改選地標重查，或手填公里數（0.1～500，最多 1 位小數）`, it.uid);
@@ -218,7 +246,9 @@ export function draftOf(S) {
 }
 function cleanEndpoint(e) {
   const x = e && typeof e === 'object' ? e : {};
-  return { mode: x.mode === 'lm' ? 'lm' : 'text', text: String(x.text || ''), lm: String(x.lm || ''), lmName: String(x.lmName || '') };
+  const o = { mode: x.mode === 'lm' ? 'lm' : 'text', text: String(x.text || ''), lm: String(x.lm || ''), lmName: String(x.lmName || '') };
+  if (x.other === true && o.mode === 'text') o.other = true;   // 選了「其他地點」但還沒打字
+  return o;
 }
 export function stateFromDraft(d, today) {
   const S = newState(today);

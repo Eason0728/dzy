@@ -200,6 +200,88 @@ function sampleState() {
   ok(!/calc|amount|flags/.test(JSON.stringify(again)), '再送時舊單上的 calc 不會送回去');
 }
 
+// ── 7b. 地點下拉（2026-12-14）：有地標用下拉＋選其他才出文字框；換地點舊公里作廢；退回單還原 ──
+{
+  const raw = [{ id: 'LM1', name: '假地標甲', on: true }, { id: 'LM2', name: '假地標乙' }, { id: 'LM3', name: '假地標停用', on: false }, { id: '', name: '沒代號' }, null];
+  const act = st.activeLandmarks(raw);
+  eq(act, [{ id: 'LM1', name: '假地標甲' }, { id: 'LM2', name: '假地標乙' }], '只留啟用中的地標（on:false、沒代號的濾掉；沒寫 on 算啟用）');
+  eq(st.activeLandmarks(undefined), [], '沒有地標清單＝空（畫面維持文字框）');
+  // 下拉現在選哪一項
+  const e0 = st.newEndpoint();
+  eq(st.endpointPick(e0, act).value, '', '空白起訖：選「請選擇地點」');
+  eq(st.endpointPick({ mode: 'lm', text: '', lm: 'LM2', lmName: '假地標乙' }, act), { value: 'LM2', stale: false, name: '假地標乙' }, '地標：選到那個地標');
+  eq(st.endpointPick({ mode: 'text', text: '某地址 1 號', lm: '', lmName: '' }, act).value, st.PLACE_OTHER, '文字：選「其他地點」');
+  eq(st.endpointPick({ mode: 'text', text: '', lm: '', lmName: '', other: true }, act).value, st.PLACE_OTHER, '選了其他但還沒打字：仍是「其他地點」（文字框要留著）');
+  const stale = { mode: 'lm', text: '', lm: 'LM3', lmName: '假地標停用' };
+  eq(st.endpointPick(stale, act), { value: '', stale: true, name: '假地標停用' }, '地標已停用：下拉回到「請選擇地點」，標記 stale（不默默換成別的地點）');
+  ok(st.endpointStale(stale, act) && !st.endpointStale(stale, undefined) && !st.endpointStale(e0, act), 'endpointStale：停用才算；沒給清單不檢查；文字端點不算');
+  // 選下拉
+  eq(st.pickEndpoint(e0, 'LM1', act), { mode: 'lm', text: '', lm: 'LM1', lmName: '假地標甲' }, '選地標：變 lm 端點（送後端形狀 {lm}）');
+  eq(st.endpointBody(st.pickEndpoint(e0, 'LM1', act)), { lm: 'LM1' }, '地標端點送 {lm}');
+  const oth = st.pickEndpoint(st.pickEndpoint(e0, 'LM1', act), st.PLACE_OTHER, act);
+  ok(oth.mode === 'text' && oth.text === '' && oth.other === true && !st.endpointFilled(oth), '地標改選「其他」：變空白文字端點（文字框出現、還沒填＝不算填好）');
+  const typed = { ...oth, text: '某地址 1 號' };
+  eq(st.endpointBody(typed), { text: '某地址 1 號' }, '其他＋打字：送 {text}');
+  eq(st.pickEndpoint(typed, st.PLACE_OTHER, act).text, '某地址 1 號', '已打字時再選「其他」不清掉字');
+  ok(!st.endpointFilled(st.pickEndpoint(typed, '', act)), '改選「請選擇地點」：清空（未選齊）');
+  eq(st.pickEndpoint(e0, 'LM3', act), e0, '選到清單外的值（停用或亂塞）：維持原樣');
+  ok(!st.endpointReady(e0, act) && !st.endpointReady(stale, act) && st.endpointReady(typed, act) && st.endpointReady(st.pickEndpoint(e0, 'LM2', act), act), 'endpointReady：未選齊、停用地標都不能查距離；文字、啟用地標可以');
+
+  // 換地點 → 舊公里作廢，不帶 geo_id
+  const d = st.newItem('transit', '2026-12-16');
+  d.from = st.pickEndpoint(d.from, 'LM1', act); d.to = st.pickEndpoint(d.to, 'LM2', act);
+  d.geo = { key: st.geoKey(d), state: 'ok', id: 'G001', status: 'ok', km10: 100 };
+  ok(st.geoCurrent(d) && st.itemBody(d).geo_id === 'G001', '查好的公里：目前有效、帶 geo_id');
+  d.to = st.pickEndpoint(d.to, 'LM1', act);
+  ok(!st.geoCurrent(d) && !('geo_id' in st.itemBody(d)), '★換了終點地標：舊公里作廢、body 不帶 geo_id');
+  d.geo = { key: st.geoKey(d), state: 'ok', id: 'G002', status: 'ok', km10: 5 };
+  d.to = st.pickEndpoint(d.to, st.PLACE_OTHER, act); d.to.text = '另一個地址';
+  ok(!st.geoCurrent(d), '★地標換成「其他＋地址」：舊公里作廢');
+  d.geo = { key: st.geoKey(d), state: 'fail', id: 'G003', status: 'not_found' }; d.manual = '12';
+  ok(st.itemBody(d).manual_km === 12, '（對照）失敗紀錄有效時手填才帶');
+  d.from = st.pickEndpoint(d.from, '', act);
+  ok(!st.geoCurrent(d) && !('manual_km' in st.itemBody(d)), '★起點清成「請選擇地點」：手填與失敗紀錄也作廢');
+  // 本機檢查
+  const S = st.newState(TODAY); S.date_from = S.date_to = '2026-12-16'; S.desc = 'x'; S.items.push(d);
+  const msgs = (a) => st.localProblems(S, TODAY, a).filter((x) => x.uid === d.uid).map((x) => x.msg);
+  ok(msgs(act).some((m) => /請選擇起點和終點的地點/.test(m)), '有地標、起點沒選：說「請選擇起點和終點的地點」');
+  ok(msgs([]).some((m) => /請填起點和終點（或選地標）/.test(m)), '沒有啟用地標：維持原本「請填起點和終點（或選地標）」');
+  d.from = stale; d.to = typed;
+  ok(msgs(act).some((m) => /起點的地標「假地標停用」已停用，請重新選擇地點/.test(m)) && !msgs(act).some((m) => /請按「查距離」/.test(m)), '★起點是已停用地標：點名要重選，不再問查距離');
+  d.from = st.pickEndpoint(d.from, 'LM1', act);
+  ok(msgs(act).some((m) => /請按「查距離」/.test(m)), '重選好後才進入「請按查距離」');
+}
+{
+  // 退回單／草稿還原：地標、文字、已停用地標
+  const cfg = { stations: [], landmarks: [{ id: 'LM1', name: '假地標甲' }] };   // 同仁版：只有啟用的
+  const act = st.activeLandmarks(cfg.landmarks);
+  const body = { v: 1, date_from: '2026-12-16', date_to: '2026-12-16', desc: 'x', items: [
+    { k: 'drive', date: '2026-12-16', from: { lm: 'LM1' }, to: { text: '某地址 1 號' }, round: true, geo_id: 'G1', calc: { km10: 10, from_label: '假地標甲', to_label: '某地址' } },
+    { k: 'drive', date: '2026-12-16', from: { lm: 'LM9' }, to: { lm: 'LM1' }, round: true, geo_id: 'G2', calc: { km10: 20, from_label: '假地標舊', to_label: '假地標甲' } },
+    { k: 'drive', date: '2026-12-16', from: { lm: 'LM9' }, to: { text: 'B' }, round: true, calc: {} }
+  ] };
+  const S = st.stateFromBody(body, cfg);
+  const [a, b, c] = S.items;
+  eq([st.endpointPick(a.from, act).value, st.endpointPick(a.to, act).value], ['LM1', st.PLACE_OTHER], '退回單：地標還原成該地標、文字還原成「其他」＋原文字');
+  eq([a.to.text, st.endpointBody(a.from), st.endpointBody(a.to)], ['某地址 1 號', { lm: 'LM1' }, { text: '某地址 1 號' }], '退回單：送後端形狀不變（{lm}／{text}）');
+  ok(st.geoCurrent(a) && st.itemBody(a).geo_id === 'G1', '退回單：沒改起訖，舊公里查詢紀錄照帶');
+  const sp = st.endpointPick(b.from, act);
+  ok(sp.stale && sp.value === '' && sp.name === '假地標舊', '★退回單原地標已停用：下拉回「請選擇地點」並帶出原名稱，看得出需重選');
+  ok(st.endpointBody(b.from).lm === 'LM9' && st.endpointBody(b.to).lm === 'LM1', '停用地標沒被默默換成別的地點（資料原樣保留，直到使用者重選）');
+  ok(st.localProblems(S, TODAY, act).some((x) => x.uid === b.uid && /已停用/.test(x.msg)) && st.localProblems(S, TODAY, act).some((x) => x.uid === c.uid && /已停用/.test(x.msg)), '★停用地標的單：本機檢查擋住送出，不能默默送舊地標');
+  b.from = st.pickEndpoint(b.from, 'LM1', act);
+  ok(!st.geoCurrent(b), '重選後：舊公里作廢，要重查');
+  // 草稿
+  const dr = JSON.parse(JSON.stringify(st.draftOf(S)));
+  const S2 = st.stateFromDraft(dr, TODAY);
+  eq([S2.items[0].from, S2.items[0].to.text], [{ mode: 'lm', text: '', lm: 'LM1', lmName: '假地標甲' }, '某地址 1 號'], '草稿還原：地標與文字');
+  const e = st.newItem('transit', '2026-12-16'); e.from = st.pickEndpoint(e.from, st.PLACE_OTHER, act);
+  const S3 = st.newState(TODAY); S3.items.push(e);
+  const S4 = st.stateFromDraft(JSON.parse(JSON.stringify(st.draftOf(S3))), TODAY);
+  eq(st.endpointPick(S4.items[0].from, act).value, st.PLACE_OTHER, '草稿：選了「其他」還沒打字，回來文字框仍在');
+  ok(!('other' in S4.items[0].to), '草稿：沒選其他的端點不帶 other 欄位');
+}
+
 // ── 8. 明細算式與卡片（後端的值原樣顯示）─────────────────
 const BODY = {
   v: 1, date_from: '2026-12-16', date_to: '2026-12-16', desc: '新人訓練 <b>x</b>',
