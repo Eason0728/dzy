@@ -62,7 +62,7 @@ export function newItem(k, date) {
 }
 
 export function newState(today) {
-  return { date_from: today || '', date_to: today || '', desc: '', descTouched: false, items: [], claims: [] };
+  return { date_from: today || '', date_to: today || '', desc: '', descTouched: false, items: [], claimsDropped: [] };
 }
 
 // ── 日期 ────────────────────────────────────────────────
@@ -158,11 +158,9 @@ export function itemBody(it) {
   if (String(it.note || '').trim()) o.note = String(it.note).trim();
   return o;
 }
-/** 整張 body（契約 1.2）。claims＝要申請餐費的日期；只收還在日期範圍內的 */
+/** 整張 body（契約 1.2）。2026-12-16 起不再有「同仁申請餐費」（meal_claim）：查無出差單不能申請餐費，餐費只由後端依已核准出差單判斷 */
 export function buildBody(S) {
-  const days = daysBetween(S.date_from, S.date_to);
   const items = S.items.map(itemBody);
-  (S.claims || []).filter((d) => days.indexOf(d) !== -1).sort().forEach((d) => items.push({ k: 'meal_claim', date: d }));
   return { v: 1, date_from: S.date_from, date_to: S.date_to, desc: String(S.desc || '').trim(), items };
 }
 /** 要附的照片檔號（交通、停車每筆 1 張），照明細順序 */
@@ -273,7 +271,7 @@ export function itemErrorCodes(errors, idx) {
 // ── 草稿（不存照片檔號、不存地圖查詢結果：回來要重附、重查）──
 export function draftOf(S) {
   return {
-    date_from: S.date_from, date_to: S.date_to, desc: S.desc, claims: (S.claims || []).slice(),
+    date_from: S.date_from, date_to: S.date_to, desc: S.desc,
     items: S.items.map((it) => (it.k === 'stay'
       ? { k: 'stay', date: it.date, nights: it.nights, paid: it.paid, reason: it.reason }
       : it.k === 'park'
@@ -295,7 +293,8 @@ export function stateFromDraft(d, today) {
   if (validDate(d.date_to)) S.date_to = d.date_to;
   S.desc = String(d.desc || '');
   S.descTouched = !!S.desc;
-  S.claims = Array.isArray(d.claims) ? d.claims.filter(validDate) : [];
+  // 舊草稿可能帶 claims（以前的「申請這天的餐費」）：不再載入，只記下哪幾天，畫面提醒一句
+  S.claimsDropped = Array.isArray(d.claims) ? d.claims.filter(validDate) : [];
   (Array.isArray(d.items) ? d.items : []).slice(0, TRAVEL_MAX_ITEMS).forEach((x) => {
     if (!x || typeof x !== 'object') return;
     if (x.k === 'stay') { const it = newItem('stay', x.date); it.nights = String(x.nights === undefined ? '1' : x.nights); it.paid = String(x.paid === undefined ? '' : x.paid); it.reason = String(x.reason || ''); S.items.push(it); return; }
@@ -323,7 +322,7 @@ export function stateFromBody(body, cfg) {
   const ep = (x, label) => (x && x.lm ? { mode: 'lm', text: '', lm: String(x.lm), lmName: lmName(x.lm) || label || '' } : { mode: 'text', text: String((x && x.text) || ''), lm: '', lmName: '' });
   (Array.isArray(b.items) ? b.items : []).forEach((x) => {
     if (!x || typeof x !== 'object') return;
-    if (x.k === 'meal_claim') { if (validDate(x.date)) S.claims.push(x.date); return; }
+    if (x.k === 'meal_claim') { if (validDate(x.date)) S.claimsDropped.push(x.date); return; }   // 舊單的「同仁申請餐費」不帶進新的再送（見 buildBody）
     if (x.k === 'stay') {
       const it = newItem('stay', x.date);
       it.nights = String(x.nights === undefined ? '1' : x.nights); it.paid = String(x.paid === undefined ? '' : x.paid); it.file = String(x.file || ''); it.reason = String(x.reason || '');

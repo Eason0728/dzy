@@ -76,7 +76,7 @@ function sampleState() {
   const t = st.newItem('transit', '2026-12-17'); t.tmode = 'tra'; t.st_from = '1210'; t.st_to = '3300'; t.paid = '300'; t.file = 'F2';
   const m = st.newItem('transit', '2026-12-17'); m.tmode = 'metro'; m.paid = '45'; m.file = 'F3'; m.st_from = 'x'; m.st_to = 'y';
   S.items.push(d, p, t, m);
-  S.claims = ['2026-12-17', '2026-12-30'];
+  S.claims = ['2026-12-17', '2026-12-30'];   // 2026-12-16 起前端不再有這個欄位；故意留著驗「就算狀態被塞了舊欄位，buildBody 也絕不送 meal_claim」
   return { S, d, p, t, m };
 }
 {
@@ -88,10 +88,10 @@ function sampleState() {
       { k: 'drive', date: '2026-12-16', from: { text: '總部' }, to: { lm: 'LM1' }, round: true, geo_id: 'G001' },
       { k: 'park', date: '2026-12-16', paid: 300, file: 'F1', note: '地下停車場' },
       { k: 'transit', date: '2026-12-17', mode: 'tra', st_from: '1210', st_to: '3300', paid: 300, file: 'F2' },
-      { k: 'transit', date: '2026-12-17', mode: 'metro', paid: 45, file: 'F3' },
-      { k: 'meal_claim', date: '2026-12-17' }
+      { k: 'transit', date: '2026-12-17', mode: 'metro', paid: 45, file: 'F3' }
     ]
-  }, 'body 形狀照契約 1.2（來回、地標、停車、台鐵、捷運不帶站、申請餐費；範圍外的申請日被丟掉）');
+  }, 'body 形狀照契約 1.2（來回、地標、停車、台鐵、捷運不帶站；不再有申請餐費 meal_claim，就算狀態裡殘留舊 claims 也不送）');
+  ok(!/meal_claim/.test(JSON.stringify(b)), '送單 body 不含 meal_claim（餐費只由後端依已核准出差單判斷）');
   const text = JSON.stringify(b);
   ok(!/amount|km10|granted|cap|total|rate/.test(text), 'body 沒有任何前端算的金額／公里／上限／合計欄位');
   eq(st.filesOf(S), ['F1', 'F2', 'F3'], '要附的照片檔號＝交通與停車每筆 1 張，照明細順序');
@@ -161,8 +161,7 @@ function sampleState() {
     const form0 = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
     ok(/typeof q\.data\.amount === 'number' && q\.data\.amount > 0\)\) out\.push\('這張單沒有可核給的金額'\)/.test(form0), 'R2 合計 0（或不是數字）時仍擋送：以後端試算的 amount 為準');
   }
-  E.claims = [TODAY];
-  ok(!st.localProblems(E, TODAY).some((x) => /還沒有可核給的項目/.test(x.msg)), '只申請餐費可以（查無出差單的日子）');
+  ok(!/meal_claim/.test(JSON.stringify(st.buildBody(E))), '（2026-12-16 改）沒有任何明細時不再能靠「申請餐費」湊一筆：body 沒有 meal_claim');
   const P = st.newItem('park', '2026-12-16'); P.paid = '0'; P.file = 'F'; E.items.push(P);
   ok(st.localProblems(E, TODAY).some((x) => /1～100,000/.test(x.msg)), '實付 0 元：擋');
   P.paid = '12.5';
@@ -190,7 +189,10 @@ function sampleState() {
   const S2 = st.stateFromDraft(JSON.parse(JSON.stringify(d)), TODAY);
   eq(S2.items.map((i) => [i.k, i.tmode || '', i.date, i.paid]), S.items.map((i) => [i.k, i.tmode || '', i.date, i.paid]), '草稿還原：明細種類、日期、實付一致');
   ok(S2.items[0].geo === null && S2.items[1].file === '', '還原後地圖與照片要重做');
-  eq(S2.claims, S.claims, '申請餐費的日期還原');
+  ok(S2.claims === undefined && S2.claimsDropped.length === 0 && !/claims|meal_claim/.test(JSON.stringify(d)), '草稿不再存申請餐費');
+  // 舊草稿（2026-12-16 之前存的）帶 claims：能正常載入、不卡死；那幾天記進 claimsDropped（畫面提醒），buildBody 不送 meal_claim
+  const old = st.stateFromDraft({ date_from: '2026-12-16', date_to: '2026-12-17', desc: '舊草稿', claims: ['2026-12-17', 'bad', '2026-12-16'], items: [{ k: 'park', date: '2026-12-16', paid: '100', note: '' }] }, TODAY);
+  ok(old.items.length === 1 && old.date_to === '2026-12-17' && JSON.stringify(old.claimsDropped) === JSON.stringify(['2026-12-17', '2026-12-16']) && old.claims === undefined && !/meal_claim/.test(JSON.stringify(st.buildBody(old))), '舊草稿帶 claims：正常載入、申請的日期丟掉（記在 claimsDropped）、不再送 meal_claim');
   ok(st.stateFromDraft(null, TODAY).date_from === TODAY && st.stateFromDraft({ items: 'x', claims: 3 }, TODAY).items.length === 0, '壞草稿不當掉');
 }
 {
@@ -207,12 +209,12 @@ function sampleState() {
   };
   const S = st.stateFromBody(body, cfg);
   eq(S.items.length, 4, '改完再送：明細（不含申請餐費）還原');
-  eq(S.claims, ['2026-12-17'], '申請餐費的日期還原');
+  eq(S.claimsDropped, ['2026-12-17'], '改完再送：舊單的申請餐費不帶進來（只記在 claimsDropped 供畫面提醒）');
   ok(S.items[0].to.mode === 'lm' && S.items[0].to.lmName === '某廠商' && st.geoCurrent(S.items[0]) && S.items[0].geo.km10 === 1680, '地標、舊的地圖查詢紀錄（geo_id）帶回');
   ok(S.items[1].geo.state === 'fail' && S.items[1].manual === '30' && st.itemBody(S.items[1]).geo_fail_id === 'G002', '手填公里的單帶回後仍帶失敗紀錄號');
   ok(S.items[2].st_from_text === '新竹' && S.items[2].file === 'F2', '台鐵站名與照片帶回');
   const again = st.buildBody(S);
-  eq(again.items.map((i) => i.k), ['drive', 'drive', 'transit', 'park', 'meal_claim'], '再組 body 回到同樣的明細順序');
+  eq(again.items.map((i) => i.k), ['drive', 'drive', 'transit', 'park'], '再組 body 回到同樣的明細順序（舊單的申請餐費 meal_claim 不再送回去）');
   ok(!/calc|amount|flags/.test(JSON.stringify(again)), '再送時舊單上的 calc 不會送回去');
 }
 
@@ -526,7 +528,7 @@ const BODY = {
 
   // 本機檢查與組 body
   const mk = (o) => Object.assign(st.newItem('stay', '2026-12-16'), o || {});
-  const S = { date_from: '2026-12-16', date_to: '2026-12-18', desc: '出差', items: [], claims: [] };
+  const S = { date_from: '2026-12-16', date_to: '2026-12-18', desc: '出差', items: [] };
   const probs = (it) => st.localProblems({ ...S, items: [it] }, '2026-12-20', []).map((p) => p.msg);
   ok(probs(mk({ nights: '1', paid: '1200', file: 'F1', reason: '連續出差，已向測試主管提報' })).length === 0, '住宿填齊 → 沒有本機問題');
   ok(probs(mk({ nights: '0', paid: '1200', file: 'F1', reason: 'x' })).some((m) => /晚數/.test(m)), '0 晚擋');

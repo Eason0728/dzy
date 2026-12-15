@@ -327,12 +327,11 @@ const stayStored = (date, nights, paid) => Object.assign(stay(date, nights, paid
       const n = Math.floor(rnd() * 5);
       const items = [];
       for (let j = 0; j < n; j++) {
-        const t = pick(['drive', 'transit', 'park', 'meal_claim', 'bogus']);
+        const t = pick(['drive', 'transit', 'park', 'bogus']);   // 2026-12-16 起 meal_claim 不再與 2ed06f1 同輸出（查無出差單不能申請餐費），另在 X3 驗
         const date = pick(dates);
         if (t === 'drive') items.push(rnd() < 0.5 ? { k: 'drive', date, from: { text: 'A地' }, to: { text: 'B地' }, round: rnd() < 0.5, geo_id: 'G1', note: rnd() < 0.5 ? '再跑一趟' : '' } : { k: 'drive', date, from: { text: 'C地' }, to: { text: 'D地' }, round: true, manual_km: pick([12.3, 0, 600, '7']), geo_fail_id: 'GF' });
         else if (t === 'transit') items.push({ k: 'transit', date, mode: pick(['hsr', 'tra', 'metro', 'taxi', 'zzz']), st_from: pick(['1210', '3300', '1000', '9999']), st_to: pick(['1210', '3300', '1000']), paid: pick([45, 300, 0, -1, 1.5, '88', 'x']), file: rnd() < 0.8 ? 'FT' + i + '_' + j : '', note: rnd() < 0.5 ? '備註' : '' });
         else if (t === 'park') items.push({ k: 'park', date, paid: pick([100, 300, 0, '50']), file: rnd() < 0.8 ? 'FP' + i + '_' + j : '' });
-        else if (t === 'meal_claim') items.push({ k: 'meal_claim', date });
         else items.push(pick([null, 7, { k: 'stayx' }, { k: 'lodging', date }]));
       }
       const body = { v: 1, date_from: pick([D(15), D(16)]), date_to: pick([D(17), D(18), D(16)]), desc: pick(['出差', '', '測試出差事由']), items };
@@ -346,6 +345,26 @@ const stayStored = (date, nights, paid) => Object.assign(stay(date, nights, paid
     }
     ok(same === 3000 && !diff, 'X1 不含住宿的單（3000 組亂數輸入；含各種錯誤）：新舊 apvTravelCalc_ 輸出逐字相同（舊＝' + BASE_SHA + '）', diff);
     ok(withErr > 300 && withOk > 100, 'X1 亂數輸入兩種結果都夠多（有錯 ' + withErr + '、成功 ' + withOk + '）', { withErr, withOk });
+    // X3（2026-12-16）：帶 meal_claim 的輸入（含舊前端快取、手改請求）新版一律不放行、也不給餐費：
+    //   範圍內的日期 → 一定有 claim_no_trip 或 claim_has_trip（同一天有已核准出差單）；而且絕不會有「成功且 basis=claim／帶 no_trip_claim」的結果
+    let x3 = 0, x3bad = null;
+    for (let i = 0; i < 600; i++) {
+      const date = pick([D(16), D(17)]);
+      const items = [{ k: 'meal_claim', date }];
+      if (rnd() < 0.5) items.push({ k: 'park', date: pick([D(16), D(17)]), paid: 100, file: 'FQ' + i });
+      const body = { v: 1, date_from: D(16), date_to: D(17), desc: '出差', items };
+      const trips = daysOf(D(14), D(19));
+      const st = pick(['none', 'pending', 'unavailable', 'ok']);
+      if (st === 'pending') trips[date] = tripDay([{ place: '頭份', why: 'x', hours: 8, start: '', end: '', status: 'pending', store: 'hq' }]);
+      else if (st === 'unavailable') trips[date] = { state: 'unavailable', fetched_at: NOW - 60000, fresh_at: null, rows: [] };
+      else if (st === 'ok') trips[date] = tripDay([{ place: '頭份', why: 'x', hours: 8, start: '', end: '', status: 'approved', store: 'hq' }]);
+      const input = { body, cfg: CFG, emp: EMP, now_ms: NOW, trips, geos: {}, others: [], file_sha: autoSha(body, []) };
+      const r = sb.apvTravelCalc_(JSON.parse(J(input)));
+      const cs = r.errors.map((e) => e.code);
+      const good = (cs.includes('claim_no_trip') || cs.includes('claim_has_trip')) && !J(r.calc || {}).includes('no_trip_claim') && !J(r.calc || {}).includes('"basis":"claim"');
+      if (good) x3++; else if (!x3bad) x3bad = { st, cs, items };
+    }
+    ok(x3 === 600 && !x3bad, 'X3 帶 meal_claim（查無／審核中／讀不到／有出差單）600 組：一律被擋（claim_no_trip／claim_has_trip），沒有任何 claim 餐費', x3bad);
     // 設定檢查與快照：舊設定輸入逐字相同
     const sA = J(old.apvTravelCfgSnap_(null)), sB = J(sb.apvTravelCfgSnap_(null));
     ok(sA === sB, 'X2 預設設定快照逐字相同');

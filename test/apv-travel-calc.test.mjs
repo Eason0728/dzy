@@ -291,22 +291,37 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   // M6：查無出差單、沒申請 → 0
   const m6 = run({ body: { items: [park(10)] } });
   ok(J(m6.calc.days[0].meal) === J({ amount: 0, basis: 'none', reason: '查無出差單', hours_counted: null }) && m6.calc.days[0].trip.state === 'none', 'M6 查無、沒申請 → 0');
-  // M7：查無＋申請 → 100、no_trip_claim
-  const m7 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] } });
-  ok(m7.errors.length === 0 && J(m7.calc.items[0]) === J({ k: 'meal_claim', date: D16, calc: { amount: 100, flags: ['no_trip_claim'] } }) && m7.calc.days[0].meal.basis === 'claim' && m7.amount === 100, 'M7 查無＋申請 → 100、no_trip_claim', m7);
-  // 基準單③（驗收三張單之一）：查無出差單勾申請餐費 100＋台鐵 新竹→臺中 實付 300（自強號上限 278）＝378
-  const s3 = run({ body: { items: [tra('tra', '1210', '3300', 300, { note: '台鐵自強號' }), { k: 'meal_claim', date: D16 }] } });
-  ok(s3.errors.length === 0 && s3.amount === 378 && s3.calc.totals.transit === 278 && s3.calc.totals.meal === 100, '基準單③ 278＋100＝378', s3.calc && s3.calc.totals);
-  // M8：只有審核中出差單＋申請 → 100、no_trip_claim＋trip_pending
-  const m8 = run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
-  ok(m8.calc.days[0].trip.state === 'pending' && J(m8.calc.items[0].calc) === J({ amount: 100, flags: ['no_trip_claim', 'trip_pending'] }), 'M8 審核中＋申請 → 100、no_trip_claim＋trip_pending', m8.calc.items[0]);
-  // 讀不到出差單＋申請 → 100、trip_unavailable；沒申請 → 0、讀不到出差單
-  const un = run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: { state: 'unavailable', fetched_at: NOW - MIN, fresh_at: null, rows: [] } } });
-  ok(un.calc.days[0].trip.state === 'unavailable' && J(un.calc.items[0].calc.flags) === J(['no_trip_claim', 'trip_unavailable']), '讀不到＋申請 → 100、trip_unavailable', un.calc);
-  ok(run({ body: { items: [park(10)] }, trips: { [D16]: { state: 'unavailable', fetched_at: NOW - MIN, rows: [] } } }).calc.days[0].meal.reason === '讀不到出差單', '讀不到、沒申請 → 0');
+  // M7（2026-12-16 改規則；以前是「查無＋申請 → 100、no_trip_claim」）：查無出差單不能申請餐費 → 帶 meal_claim 回 claim_no_trip，餐費 0、不產生餐費項
+  const CLAIM = { k: 'meal_claim', date: D16 };
+  const m7 = run({ body: { items: [CLAIM] } });
+  ok(codes(m7).includes('claim_no_trip') && m7.errors.find((e) => e.code === 'claim_no_trip').path === 'items.0' && /查無出差單，不能申請餐費/.test(m7.errors[0].msg)
+    && m7.calc.items[0].calc === null && m7.calc.days[0].meal.amount === 0 && m7.calc.days[0].meal.basis === 'none' && m7.calc.totals.meal === 0, 'M7 查無＋帶申請旗標 → claim_no_trip、餐費 0、基準 none', m7);
+  // 帶旗標也不能「順便」讓別的明細過關：停車＋申請 → 照樣整張被擋（不靜默忽略）
+  ok(codes(run({ body: { items: [park(10), CLAIM] } })).includes('claim_no_trip'), 'M7b 停車＋申請旗標 → 整張被擋 claim_no_trip');
+  // 基準單③（驗收三張單之一；改規則前＝查無出差單勾申請 100＋台鐵 278＝378）：
+  //   現在查無出差單只有台鐵 278、餐費 0；378 要靠「有已核准出差單」的那天（頭份 8 小時給 100）
+  const s3 = run({ body: { items: [tra('tra', '1210', '3300', 300, { note: '台鐵自強號' })] } });
+  ok(s3.errors.length === 0 && s3.amount === 278 && s3.calc.totals.transit === 278 && s3.calc.totals.meal === 0, '基準單③（新）查無出差單：台鐵 278、餐費 0 → 278', s3.calc && s3.calc.totals);
+  const s3b = run({ body: { items: [tra('tra', '1210', '3300', 300, { note: '台鐵自強號' })] }, trips: { [D16]: tripDay([ap('頭份', 8)]) } });
+  ok(s3b.errors.length === 0 && s3b.amount === 378 && s3b.calc.totals.meal === 100, '基準單③（新）有已核准出差單：278＋100＝378（金額同前）', s3b.calc && s3b.calc.totals);
+  // M8：只有審核中出差單＋申請 → 擋（claim_no_trip，訊息講審核中）；沒申請 → 餐費 0、原因「出差單審核中」
+  const m8 = run({ body: { items: [CLAIM] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
+  ok(m8.calc.days[0].trip.state === 'pending' && codes(m8).includes('claim_no_trip') && /審核中/.test(m8.errors.find((e) => e.code === 'claim_no_trip').msg) && m8.calc.items[0].calc === null && m8.calc.totals.meal === 0, 'M8 審核中＋申請 → claim_no_trip、餐費 0', m8);
+  const m8b = run({ body: { items: [park(10)] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
+  ok(m8b.errors.length === 0 && m8b.calc.days[0].meal.amount === 0 && m8b.calc.days[0].meal.reason === '出差單審核中' && !m8b.calc.items.some((x) => x.k === 'meal_claim'), 'M8b 審核中、沒申請 → 餐費 0（不產生餐費項）');
+  // 讀不到出差單（打卡端連不上，state=unavailable；跟「查無 none」是兩種狀態）＋申請 → 擋（請稍後再試）；沒申請 → 0、讀不到出差單
+  const UNAV = { state: 'unavailable', fetched_at: NOW - MIN, fresh_at: null, rows: [] };
+  const un = run({ body: { items: [CLAIM] }, trips: { [D16]: UNAV } });
+  ok(un.calc.days[0].trip.state === 'unavailable' && codes(un).includes('claim_no_trip') && /稍後再試/.test(un.errors.find((e) => e.code === 'claim_no_trip').msg) && un.calc.totals.meal === 0, '讀不到＋申請 → claim_no_trip（請稍後再試）、餐費 0', un);
+  const un2 = run({ body: { items: [park(10)] }, trips: { [D16]: UNAV } });
+  ok(un2.errors.length === 0 && un2.calc.days[0].meal.reason === '讀不到出差單' && un2.calc.days[0].meal.amount === 0 && un2.amount === 10, '讀不到、沒申請 → 餐費 0、停車照給');
+  // 查無出差單、沒申請：交通停車照給、餐費 0（同一天仍可填）
+  const nt = run({ body: { items: [park(300), tra('tra', '1210', '3300', 300, { k: 'transit' })] } });
+  ok(nt.errors.length === 0 && nt.calc.totals.meal === 0 && nt.calc.totals.park === 240, '查無出差單：停車、台鐵照算，餐費 0');
   // 有已核准出差單不能申請（不管給不給）
-  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D16 }] }, trips: { [D16]: tripDay([ap('台中美村', 8)]) } })).includes('claim_has_trip'), '有已核准（直營）出差單還申請 → claim_has_trip');
-  ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D16 }, { k: 'meal_claim', date: D16 }] } })).includes('claim_dup'), '同一天申請兩次 → claim_dup');
+  ok(codes(run({ body: { items: [CLAIM] }, trips: { [D16]: tripDay([ap('台中美村', 8)]) } })).includes('claim_has_trip'), '有已核准（直營）出差單還申請 → claim_has_trip');
+  ok(codes(run({ body: { items: [CLAIM] }, trips: { [D16]: tripDay([ap('頭份', 8)]) } })).includes('claim_has_trip'), '有已核准（給餐費）出差單還申請 → claim_has_trip（餐費由系統判斷）');
+  ok(codes(run({ body: { items: [CLAIM, CLAIM] } })).includes('claim_dup'), '同一天申請兩次 → claim_dup');
   ok(codes(run({ body: { items: [{ k: 'meal_claim', date: D18 }] } })).includes('date_out'), '申請日期不在起訖內 → date_out');
   // M11：12/16 頭份 8h、12/17 查無 → 100＋0＝100
   const m11 = run({ body: { date_to: D17, items: [park(10)] }, trips: { [D16]: tripDay([ap('頭份', 8)]), [D17]: NONE() } });
@@ -315,9 +330,9 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   const given = { id: 'APV-OLD3', body: { days: [{ date: D16, meal: { amount: 100, basis: 'trip' } }], items: [] } };
   const m12 = meal([ap('頭份', 8)], { others: [given] });
   ok(J(m(m12)) === J({ amount: 0, basis: 'none', reason: '重複', hours_counted: 8 }) && m12.calc.warns.some((w) => w.code === 'meal_dup' && w.date === D16 && w.other_form === 'APV-OLD3'), 'M12 別張已給 → 0、meal_dup', m12.calc);
-  // 申請餐費也不重複給
+  // 申請餐費（已不支援）：那天別張已給 → 一樣是 claim_no_trip、餐費 0（不會因為重複而「變成可以」）
   const m12c = run({ body: { items: [{ k: 'meal_claim', date: D16 }, park(10)] }, others: [given] });
-  ok(J(m12c.calc.items[0].calc) === J({ amount: 0, flags: ['no_trip_claim', 'meal_dup'] }) && m12c.calc.totals.meal === 0, '申請餐費那天別張已給 → 0、meal_dup');
+  ok(codes(m12c).includes('claim_no_trip') && m12c.calc.totals.meal === 0, '申請餐費那天別張已給 → 仍 claim_no_trip、餐費 0');
   // 別張那天餐費 0 → 不算已給
   ok(m(meal([ap('頭份', 8)], { others: [{ id: 'Z', body: { days: [{ date: D16, meal: { amount: 0 } }], items: [] } }] })).amount === 100, '別張那天餐費 0 → 不算重複');
 }
@@ -382,13 +397,13 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(r.errors.length === 0 && J(r.calc.totals) === J({ drive: 1512, transit: 0, park: 240, meal: 100, total: 1852 }) && r.amount === 1852, '確認頁示意 1,512＋240＋100＝1,852', r.calc && r.calc.totals);
   ok(J(Object.keys(r.calc)) === J(['v', 'date_from', 'date_to', 'desc', 'cfg', 'days', 'items', 'totals', 'warns']), 'calc 頂層欄位＝spec 1.3');
   ok(J(Object.keys(r.calc.days[0])) === J(['date', 'trip', 'meal']) && J(Object.keys(r.calc.days[0].trip)) === J(['state', 'fetched_at', 'fresh_at', 'rows']), 'days 形狀＝spec 1.3');
-  // 多筆多天：12/16 開車 1,512＋台鐵 278；12/17 停車 240＋捷運 45＋餐費（頭份空白時數）100；12/18 申請餐費 100
-  //   ＝1,512＋278＋45＋240＋100＋100＝2,275
+  // 多筆多天：12/16 開車 1,512＋台鐵 278；12/17 停車 240＋捷運 45＋餐費（頭份空白時數）100；12/18 查無出差單（以前可申請餐費 100，2026-12-16 起不行）
+  //   ＝1,512＋278＋45＋240＋100＝2,175
   const multi = run({
-    body: { date_to: D18, items: [drive('G1', true), tra('tra', '1210', '3300', 300), park(300, { date: D17 }), tra('metro', '', '', 45, { date: D17 }), { k: 'meal_claim', date: D18 }] },
+    body: { date_to: D18, items: [drive('G1', true), tra('tra', '1210', '3300', 300), park(300, { date: D17 }), tra('metro', '', '', 45, { date: D17 })] },
     trips: { [D16]: tripDay([ap('台中美村', 8)]), [D17]: tripDay([ap('頭份', '')]), [D18]: NONE() }
   });
-  ok(multi.errors.length === 0 && J(multi.calc.totals) === J({ drive: 1512, transit: 323, park: 240, meal: 200, total: 2275 }), '多筆多天 → 2,275', multi.calc && multi.calc.totals);
+  ok(multi.errors.length === 0 && J(multi.calc.totals) === J({ drive: 1512, transit: 323, park: 240, meal: 100, total: 2175 }), '多筆多天（12/18 查無出差單不給餐費）→ 2,175', multi.calc && multi.calc.totals);
   // 前端塞的算好的值一律忽略
   const fake = run({ body: { amount: 999999, totals: { total: 999999 }, items: [Object.assign(drive('G1', true), { km10: 99999, amount: 99999, calc: { amount: 99999 } }), Object.assign(park(300), { granted: 300, calc: { granted: 300 } })] } });
   ok(fake.amount === 1752 && fake.calc.items[0].calc.amount === 1512 && fake.calc.items[1].calc.granted === 240 && fake.calc.items[0].amount === undefined && fake.calc.items[0].km10 === undefined, '前端塞 amount／km10／granted／calc → 全部忽略，照算 1,512＋240＝1,752');
@@ -418,7 +433,7 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
     const o0 = run({ body: { items: [] }, trips: { [D16]: tripDay([ap('頭份', 8)]) }, others: [{ id: 'Z', body: { days: [{ date: D16, meal: { amount: 100, basis: 'trip' } }], items: [] } }] });
     ok(codes(o0).includes('no_items_no_meal') && o0.calc.days[0].meal.reason === '重複', '0 筆明細＋這天餐費別張單已給（meal_dup 變 0）→ 回錯', o0.errors);
     const bt = run({ body: { items: [{ k: 'meal_claim', date: D16 }] } });
-    ok(bt.errors.length === 0 && bt.amount === 100, '只有「申請餐費」一筆（查無出差單）→ 可送 100（不是 0 筆的情況）', bt.errors);
+    ok(codes(bt).includes('claim_no_trip') && bt.amount === 0, '只有「申請餐費」一筆（查無出差單）→ 不能送（claim_no_trip，以前可送 100）', bt.errors);
     const ni = run({ body: { items: 'x' } });
     ok(codes(ni).includes('bad_items'), 'items 不是陣列 → bad_items');
     // 合計 0：停車那天上限已被別張單用完 → 這筆核給 0、沒有餐費 → zero_total
