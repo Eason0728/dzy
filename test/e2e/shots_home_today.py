@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """首頁「今天要處理的事」截圖＋橫向捲動量測（2026-12-15）。全程 mock、示範資料（人名一律「郭○○」「示範同仁」，沒有任何真實同仁）。
 
-用法：python3 test/e2e/shots_home_today.py [輸出資料夾]   （預設 ~/公司流程/營運相關 每日建議報告/_首頁改版截圖/）
+用法：python3 test/e2e/shots_home_today.py [輸出資料夾] [只拍的情境，例如 ij]   （預設 ~/公司流程/營運相關 每日建議報告/_首頁改版截圖/）
   寬度 1384／1024／390／320 × 字體大小三段（代號 1 標準／2 大／3 特大）；情境 a 一般、b 沒有任何待辦、c 一個功能讀不到、
-  d 全部讀取中、e 只有提醒、f 篩選「已逾期」、g 手機「都處理好了」展開、h 舊外觀（?ui=old）。
+  d 全部讀取中、e 只有提醒、f 篩選「已逾期」、g 手機「都處理好了」展開、h 舊外觀（?ui=old）、
+  i 只有 badge 沒有 alerts() 的功能 badge 讀取失敗（暫時讀不到）、j 手機「都處理好了」展開含「提醒已關閉」（2026-12-16）。
   每張都量 document.documentElement.scrollWidth <= innerWidth，結果寫在輸出資料夾的 橫捲量測.txt，有一張超過就 exit 1。
 做法：營運工具用真的模組本體（吃 mock 代轉的 ckAlerts，驗合併），其他功能換成示範的 alerts()／badge()（登記表 registry.js 的回應在瀏覽器端包一層）。
 """
@@ -70,6 +71,11 @@ function __wrap(manifest) {
     const m = await __orig();
     if (!D || __id === 'storeops') return m;
     if (D.fail.includes(__id)) return { default: Object.assign({}, m.default, { badge: async () => null, alerts: async () => { throw new Error('demo fail'); } }) };
+    if (D.delay && D.delay[__id]) await new Promise((r) => setTimeout(r, D.delay[__id]));
+    // 只有 badge、沒有 alerts() 的功能（badgeOnly：回數字；badgeFail：badge() 拋錯＝逾時一樣的讀不到）
+    const noAlerts = (b) => { const o = Object.assign({}, m.default, { badge: b }); delete o.alerts; return { default: o }; };
+    if (D.badgeFail && D.badgeFail.includes(__id)) return noAlerts(async () => { throw new Error('demo badge fail'); });
+    if (D.badgeOnly && D.badgeOnly[__id] !== undefined) return noAlerts(async () => D.badgeOnly[__id]);
     const items = D.alerts[__id] || [];
     return { default: Object.assign({}, m.default, { badge: async () => (items.length || null), alerts: async () => items }) };
   };
@@ -78,7 +84,7 @@ function __wrap(manifest) {
 """
 
 
-def run_page(pw, mock, base, width, fz, scenario, query=''):
+def run_page(pw, mock, base, width, fz, scenario, query='', demo=None, off=None, early=None, ck_status=200):
     browser = pw.chromium.launch()
     ctx = browser.new_context(viewport={'width': width, 'height': 900})
     page = ctx.new_page()
@@ -94,7 +100,15 @@ def run_page(pw, mock, base, width, fz, scenario, query=''):
         hold = True
     elif scenario == 'e':
         ckitems, alerts = [], DEMO_INFO_ONLY
-    mock.prefs = {'e2e-token-admin': {'alerts_off': [], 'font_size': fz, 'updated_at': '2026-12-15T00:00:00Z'}}   # 字體大小存在帳號，後端回什麼就用什麼
+    if scenario in ('i', 'j'):
+        alerts, fail = {k: v for k, v in DEMO_A.items() if k != 'remit'}, DEMO_FAIL_A
+    demo = dict(demo or {})
+    if scenario == 'i':
+        demo['badgeFail'] = ['remit']          # 只有 badge、沒有 alerts() 的功能，badge 讀取失敗 → 暫時讀不到
+    if scenario == 'j':
+        off = ['pnl', 'remit']                 # 關掉提醒的兩個功能 → 手機「都處理好了」不算它們、展開後標「提醒已關閉」
+    mock.prefs = {'e2e-token-admin': {'alerts_off': list(off or []), 'font_size': fz, 'updated_at': '2026-12-15T00:00:00Z'}}   # 字體大小存在帳號，後端回什麼就用什麼
+    mock.ck_status = ck_status
     mock.ck_alerts = {'ok': True, 'data': {'items': ckitems, 'asOf': '2026-12-15T01:00:00Z'}}
 
     def patch(route):
@@ -103,8 +117,10 @@ def run_page(pw, mock, base, width, fz, scenario, query=''):
         route.fulfill(response=r, body=txt, headers={**r.headers, 'content-type': 'application/javascript'})
     page.route('**/platform/registry.js', patch)
     page.add_init_script('window.__DEMO = %s; try { localStorage.setItem("dzy.fz", "%d"); localStorage.setItem("dzy.u.u-admin.fz", "%d"); } catch (e) {}'
-                         % (json.dumps({'alerts': alerts, 'fail': fail, 'hold': hold}, ensure_ascii=False), fz, fz))
+                         % (json.dumps(dict({'alerts': alerts, 'fail': fail, 'hold': hold}, **demo), ensure_ascii=False), fz, fz))
     login(page, base, 'admin', query)
+    if early:
+        early(page)
     page.wait_for_selector('[data-role="view-content"]', state='attached')
     if scenario == 'd':
         page.wait_for_selector('[data-role="hn-home"], [data-role="module-card"]', state='attached')
@@ -120,7 +136,7 @@ def run_page(pw, mock, base, width, fz, scenario, query=''):
     if scenario == 'f':
         page.click('[data-hn-seg="overdue"]')
         page.wait_for_timeout(200)
-    if scenario == 'g':
+    if scenario in ('g', 'j'):
         page.click('[data-m-act="done-toggle"]')
         page.wait_for_timeout(200)
     if True:   # 「登入成功」提示會蓋住畫面，等它消失再拍
@@ -162,8 +178,13 @@ def main():
                 if sc == 'g' and w == 320 and fz == 1:
                     continue
                 jobs.append((sc, w, fz))
+    jobs.append(('i', 1384, 1))
+    jobs.append(('i', 390, 1))
+    jobs.append(('j', 390, 1))
     jobs.append(('h', 1384, 1))
     jobs.append(('h', 390, 1))
+    if len(sys.argv) > 2:   # 第二個參數：只拍這些情境，例如 ij
+        jobs = [j for j in jobs if j[0] in sys.argv[2]]
     with sync_playwright() as pw:
         for sc, w, fz in jobs:
             browser, page = run_page(pw, mock, base, w, fz, sc, '?ui=old' if sc == 'h' else '')
@@ -171,7 +192,7 @@ def main():
             data_fz = page.evaluate('document.documentElement.getAttribute("data-fz")')
             sw, iw = page.evaluate('[document.documentElement.scrollWidth, window.innerWidth]')
             name = '%s_%d_字級%s.png' % ({'a': 'a一般', 'b': 'b沒有待辦', 'c': 'c一個讀不到', 'd': 'd全部讀取中', 'e': 'e只有提醒', 'f': 'f篩選已逾期',
-                                          'g': 'g手機都處理好了展開', 'h': 'h舊外觀'}[sc], w, FZ_NAME[fz])
+                                          'g': 'g手機都處理好了展開', 'h': 'h舊外觀', 'i': 'i只有badge逾時', 'j': 'j手機都處理好了展開含提醒已關閉'}[sc], w, FZ_NAME[fz])
             page.screenshot(path=os.path.join(OUT, name), full_page=True)
             ok = sw <= iw
             bad += 0 if ok else 1

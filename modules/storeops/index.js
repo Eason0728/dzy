@@ -5,10 +5,10 @@
  * 首頁提醒（2026-12-10）：開收班巡檢（營運系統 mala-store-ops PR 500）。主管 2026-12-10「A 逐條顯示」：
  *   有巡檢提醒 → alerts() 逐條回（「店名：營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
  *               badge() 回同樣的條數（同一次讀取，不打兩次後端）。
- *   沒有提醒、沒開功能、端點失敗、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）→ alerts() 回 undefined、badge() 回 null。
- *     殼（platform/shell.js，spec §4.6）把「alerts() 回 undefined」當成這次沒實作 alerts()：首頁那組照舊是功能說明連結，
- *     不會出現「沒有待辦」（營運工具還有貨單、排班等功能，顯示「沒有待辦」會誤導）也不會出現「暫時讀不到」。
- *     回 null／[] 的意思沒變（暫時讀不到／沒有待辦），這個模組刻意不用。
+ *   沒有提醒、沒開功能、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）、沒權限 → alerts() 回 undefined、badge() 回 null（＝都處理好了）。
+ *   真的讀失敗（代轉逾時、網路錯、4 秒放棄、系統忙碌 429／503／504、call 拋錯）→ alerts() 仍回 undefined、badge() 丟錯，
+ *     殼走既有「badge 拋錯」路徑：首頁進「暫時讀不到」（附再讀一次）、側邊欄舊數字標未更新（2026-12-16）。哪些算真的失敗見 ckReadFailed。
+ *     alerts() 不丟錯、不回 null／[]：回 undefined 殼當成這次沒實作 alerts()，由 badge() 表達讀取失敗。
  *   讀取走代轉 ns attendance、action ckAlerts → 營運系統 POST /store/api/svc/att-alerts（body.action='ckAlerts'），
  *   平台 Auth.gs 比照 reqMine：任何有同仁編號的人只看自己的（subject 由平台決定）。
  *   上游 {ok, data:{items:[{code,name,kind:'todo'|'check'|'missed',level,text}], asOf}}：負責人看自己區域沒做完的、
@@ -150,9 +150,30 @@ export function toCkAlerts(data) {
 // 開收班巡檢提醒：讀取（badge 與 alerts 共用同一次）
 // ============================================================
 
-/** 讀巡檢提醒 → 上游 data（{items}）；讀不到（沒權限、沒設定、舊營運系統回「不認得的動作」、斷線、逾時、形狀不對）回 null */
+/**
+ * 這次讀取是不是「真的失敗」（2026-12-16）：真的失敗時 badge() 拋錯，殼走既有「badge 拋錯」路徑 → 首頁進「暫時讀不到」、
+ * 側邊欄舊數字標「未更新」；其餘「沒有／沒開／舊伺服器」一律當沒有（badge 回 null＝都處理好了）。
+ * 判斷只看 platform/api.js 的 call() 結果形狀（api.js 不動）：
+ *   真的失敗：call 本身拋錯；代轉 429／503（系統忙碌）、504（舊系統回應逾時）；沒有 status 也沒有上游欄位的 ok:false
+ *             ＝請求逾時、網路連線失敗、回應不是 JSON（api.js 這幾種都只有 error 文字）。
+ *   當沒有：功能沒開／沒有提醒（ok:true 空清單）；舊營運系統不認得 ckAlerts（上游信封 ok:false 帶 code，例 BAD_INPUT）；
+ *           403／401／501（沒權限、登入過期、代轉未啟用）；ok:true 但形狀不對。
+ *   區分不了、維持現狀（當沒有）：代轉 502——api.js 把「舊營運系統回 UPSTREAM_HTTP_400（不認得 ckAlerts）」與「舊系統暫時無法連線」
+ *             都轉成同一個 502，這層看不出來；其他沒有 code 的 4xx 以外狀態碼同理。
+ */
+const CK_BUSY_STATUS = [429, 503, 504];
+export function ckReadFailed(r) {
+  if (!r || typeof r !== 'object' || r.ok === true) return false;
+  if (typeof r.status === 'number') return CK_BUSY_STATUS.includes(r.status);
+  return !r.data;   // 沒有 status、沒有上游額外欄位（code 等）：api.js 自己產生的逾時、網路錯誤、格式錯誤
+}
+
+/** 讀巡檢提醒 → { data, failed }：data 是上游 {items}（讀不到＝null）；failed＝真的失敗（見 ckReadFailed） */
 function fetchCk(ctx) {
-  return Promise.resolve().then(() => ctx.api.call('attendance', 'ckAlerts')).then(unwrapCk, () => null);
+  return Promise.resolve().then(() => ctx.api.call('attendance', 'ckAlerts')).then(
+    (r) => ({ data: unwrapCk(r), failed: ckReadFailed(r) }),
+    () => ({ data: null, failed: true })
+  );
 }
 
 /**
@@ -160,8 +181,9 @@ function fetchCk(ctx) {
  * （不留快取：下次回首頁重新讀）。依帳號分開，換人不會拿到上一個人的。
  *
  * 放棄計時器放在這個共用讀取上（不是只包 alerts()）：殼對 alerts() 的逾時是 5 秒（platform/shell.js BADGE_TIMEOUT_MS），
- * 逾時會畫「暫時讀不到」，與原本（營運工具沒有 alerts，顯示功能說明）不同，所以本模組要在那之前收手；
- * 超過 CK_ALERTS_GIVEUP_MS 兩邊一起當作沒有（badge 回 null、alerts 回 undefined），件數與逐條提醒永遠來自同一個結果、同進同退。
+ * 殼若自己逾時 alerts() 會畫「暫時讀不到」，所以本模組要在那之前收手；
+ * 超過 CK_ALERTS_GIVEUP_MS 兩邊一起放棄：alerts() 回 undefined（不丟錯，殼照沒實作 alerts() 畫），badge() 丟錯
+ * （殼的 badge 拋錯路徑＝首頁「暫時讀不到」，2026-12-16；跟其他只靠 badge 的功能一致）。件數與逐條提醒永遠來自同一個結果、同進同退。
  * 放棄後這一筆就從共用位置拿掉，晚到的回應直接丟掉（不會被下一次呼叫、也不會只餵給其中一邊拿去用）。
  */
 export const CK_ALERTS_GIVEUP_MS = 4000;
@@ -179,8 +201,8 @@ function fetchCkShared(ctx) {
       if (ckInflight === entry) ckInflight = null;
       resolve(v);
     };
-    const timer = setTimeout(() => settle(null), CK_ALERTS_GIVEUP_MS);
-    fetchCk(ctx).then(settle, () => settle(null));
+    const timer = setTimeout(() => settle({ data: null, failed: true }), CK_ALERTS_GIVEUP_MS);
+    fetchCk(ctx).then(settle, () => settle({ data: null, failed: true }));
   });
   ckInflight = entry;
   return entry.p;
@@ -188,13 +210,15 @@ function fetchCkShared(ctx) {
 
 export default {
   ...embed,
-  // 卡片數字、側邊欄數字：有巡檢提醒回條數；其餘一律 null（與沒實作 badge 時的畫面完全相同）
+  // 卡片數字、側邊欄數字：有巡檢提醒回條數；沒有／沒開功能／舊伺服器回 null（都處理好了）；真的讀失敗（逾時、網路錯、4 秒放棄）丟錯＝殼的「暫時讀不到」
   async badge(ctx) {
-    const n = toCkBadge(await fetchCkShared(ctx));
+    const r = await fetchCkShared(ctx);
+    if (r.failed) throw new Error('營運工具巡檢提醒讀取失敗');
+    const n = toCkBadge(r.data);
     return n && n > 0 ? n : null;
   },
-  // 首頁「要處理的事」逐條；沒有可列的（含讀太久放棄）回 undefined（殼照沒實作 alerts() 畫：功能說明連結，不寫「沒有待辦」）
+  // 首頁「要處理的事」逐條；沒有可列的（含讀失敗、放棄）回 undefined（不丟錯；讀失敗由 badge() 丟錯表達，殼同一輪兩個一起看）
   async alerts(ctx) {
-    return toCkAlerts(await fetchCkShared(ctx));
+    return toCkAlerts((await fetchCkShared(ctx)).data);
   }
 };

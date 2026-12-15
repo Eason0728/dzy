@@ -1,6 +1,7 @@
 // node test/storeops-ckalerts.test.mjs —— 營運工具首頁提醒：開收班巡檢（2026-12-10，營運系統 mala-store-ops PR 500）
 // 2026-12-10 主管「A 逐條顯示」：有提醒 alerts() 逐條（店名：原句，直達巡檢分頁 checklist）、badge() 同條數；
-// 沒有可列的（空清單、失敗、舊伺服器、沒權限）alerts() 回 undefined（殼照沒實作 alerts() 畫）、badge() 回 null。
+// 沒有可列的（空清單、舊伺服器、沒權限）alerts() 回 undefined（殼照沒實作 alerts() 畫）、badge() 回 null；
+// 2026-12-16：真的讀失敗（逾時、網路錯、4 秒放棄、504／503／429）badge() 丟錯（殼走 badge 拋錯＝暫時讀不到），alerts() 仍回 undefined。
 // 純函式＋真的走 platform/api.js 代轉轉接（假 fetch 回營運系統 att-alerts 的信封）＋badge／alerts 共用同一次讀取。
 // 首頁那組的實際畫面比對在 test/shell.test.mjs「營運工具（真模組本體）」那條。
 'use strict';
@@ -97,12 +98,68 @@ await t('上游信封 ok:false（例：不認得的動作）→ null', async () 
   fakeFetch({ ok: false, error: '不認得的動作', code: 'BAD_INPUT' });
   assert.equal(await mod.badge(ctx), null);
 });
-await t('代轉 403（例：系統帳號沒有同仁編號）／網路錯誤／ctx.api.call 拋錯 → null（不丟錯）', async () => {
-  fakeFetch({ ok: false, error: '沒有權限', code: 'FORBIDDEN' }, 403);
+await t('代轉 403（例：系統帳號沒有同仁編號）／401／501 → null（沒權限、不是讀失敗，不丟錯）', async () => {
+  for (const st of [403, 401, 501]) {
+    fakeFetch({ ok: false, error: '沒有權限', code: 'FORBIDDEN' }, st);
+    assert.equal(await mod.badge(ctx), null, String(st));
+  }
+});
+await t('代轉 502（舊伺服器不認 ckAlerts 與舊系統暫時無法連線在 api.js 是同一個 502，區分不了）→ 維持現狀 null', async () => {
+  fakeFetch({ ok: false, error: 'GATEWAY' }, 502);
   assert.equal(await mod.badge(ctx), null);
-  globalThis.fetch = async () => { throw new Error('boom'); };
+});
+
+// ---- 2026-12-16 真的讀失敗：badge() 丟錯（殼走「badge 拋錯」＝首頁暫時讀不到），alerts() 仍回 undefined ----
+await t('網路錯誤（fetch 拋錯）→ badge() 丟錯；alerts() 回 undefined', async () => {
+  globalThis.fetch = async () => { throw new TypeError('boom'); };
+  await assert.rejects(() => mod.badge(ctx), /讀取失敗/);
+  globalThis.fetch = async () => { throw new TypeError('boom'); };
+  assert.equal(await mod.alerts(ctx), undefined);
+});
+await t('請求逾時（api.js 的 AbortError → 「請求逾時」）→ badge() 丟錯', async () => {
+  globalThis.fetch = async () => { const e = new Error('aborted'); e.name = 'AbortError'; throw e; };
+  await assert.rejects(() => mod.badge(ctx), /讀取失敗/);
+});
+await t('代轉 504（舊系統回應逾時）／503／429（系統忙碌）→ badge() 丟錯', async () => {
+  for (const st of [504, 503, 429]) {
+    fakeFetch({ ok: false }, st);
+    await assert.rejects(() => mod.badge(ctx), /讀取失敗/, String(st));
+  }
+});
+await t('回應不是 JSON（伺服器回應格式錯誤）／ctx.api.call 拋錯 → badge() 丟錯', async () => {
+  globalThis.fetch = async () => ({ status: 200, json: async () => { throw new Error('x'); } });
+  await assert.rejects(() => mod.badge(ctx), /讀取失敗/);
+  await assert.rejects(() => mod.badge({ user: { id: 'u1' }, api: { call: async () => { throw new Error('x'); } } }), /讀取失敗/);
+});
+await t('功能沒開（上游空清單）／舊伺服器不認得動作（上游信封 ok:false 帶 code）→ badge() 仍回 null、不丟錯', async () => {
+  fakeFetch({ ok: true, data: { items: [], asOf: 'x' } });
   assert.equal(await mod.badge(ctx), null);
-  assert.equal(await mod.badge({ user: { id: 'u1' }, api: { call: async () => { throw new Error('x'); } } }), null);
+  fakeFetch({ ok: false, error: '不認得的動作', code: 'BAD_INPUT' });
+  assert.equal(await mod.badge(ctx), null);
+});
+await t('4 秒放棄（讀太久）→ badge() 丟錯、alerts() 回 undefined，兩邊同進同退、只打一次；晚到的回應丟掉', async () => {
+  let calls = 0; let release;
+  const slow = { user: { id: 'u-slow' }, api: { call: () => { calls++; return new Promise((res) => { release = () => res({ ok: true, data: { items, asOf: 'x' } }); }); } } };
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => realSet(fn, ms === idx.CK_ALERTS_GIVEUP_MS ? 5 : ms, ...a);   // 4 秒縮成 5 毫秒
+  try {
+    const [b, a] = await Promise.allSettled([mod.badge(slow), mod.alerts(slow)]);
+    assert.equal(b.status, 'rejected'); assert.match(String(b.reason), /讀取失敗/);
+    assert.equal(a.status, 'fulfilled'); assert.equal(a.value, undefined);
+    assert.equal(calls, 1);
+  } finally { globalThis.setTimeout = realSet; }
+  release();   // 晚到的回應不影響下一輪
+  const ok = { user: { id: 'u-slow' }, api: { call: async () => ({ ok: true, data: { items, asOf: 'x' } }) } };
+  assert.equal(await mod.badge(ok), 3);
+});
+await t('ckReadFailed：只有真的失敗才 true', () => {
+  assert.equal(idx.ckReadFailed({ ok: false, error: '請求逾時，請稍後再試' }), true);
+  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 504 }), true);
+  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 502 }), false);
+  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 403 }), false);
+  assert.equal(idx.ckReadFailed({ ok: false, error: '不認得的動作', data: { code: 'BAD_INPUT' } }), false);
+  assert.equal(idx.ckReadFailed({ ok: true, data: { items: [] } }), false);
+  assert.equal(idx.ckReadFailed(null), false);
 });
 
 await t('alerts() 走 api：有提醒逐條；空清單／502／ok:false／403／網路錯誤／call 拋錯 → undefined（不丟錯）', async () => {

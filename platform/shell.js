@@ -48,7 +48,7 @@ import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
 import { sanitizeTabs, pickDynamicView, alertViewId } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday } from './todo.js';
-import { HOME_SEGS, cardState, segCounts, rowShown, homeSections, homeWhoText, cleanSubTags } from './home-today.js';
+import { HOME_SEGS, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeWhoText, cleanSubTags } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
@@ -610,6 +610,20 @@ function settleFastBadge(moduleId, value) {
   }
 }
 
+/**
+ * 模組卡片上的 badge 節點。新外觀首頁的卡片節點記在 homeUi.cards（不論現在有沒有掛在畫面上：
+ * 讀取中先按了篩選，回來的功能卡被篩掉、不在畫面上，數字也要寫進卡片，切回「全部」才不會空白或留著舊灰字）；
+ * 舊外觀、手機舊版照舊從目前的內容區找。
+ */
+function findCardBadge(moduleId) {
+  const isBadge = (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === moduleId;
+  if (uiNewOn() && homeUi) {
+    const ref = homeUi.cards.get(moduleId);
+    if (ref) return findDescendant(ref.card, isBadge);
+  }
+  return viewContentEl ? findDescendant(viewContentEl, isBadge) : null;
+}
+
 /** 模組正常回 null＝沒有待辦：畫面與 localStorage 的舊數字都拿掉，不留誤導的「未更新」 */
 function clearFastBadge(moduleId) {
   const user = auth.getUser();
@@ -623,10 +637,7 @@ function clearFastBadge(moduleId) {
   writeHomeBadges(homeStorage(), user && user.id, latestCounts);
   if (!Object.prototype.hasOwnProperty.call(staleBadge, moduleId)) return;
   delete staleBadge[moduleId];
-  const b = viewContentEl && findDescendant(
-    viewContentEl,
-    (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === moduleId
-  );
+  const b = findCardBadge(moduleId);
   if (b) { b.textContent = ''; b.className = 'module-badge'; b.removeAttribute('title'); }
   setNavBadge(moduleId, 0);
 }
@@ -634,10 +645,7 @@ function clearFastBadge(moduleId) {
 /** 這一輪沒拿到這個模組的數字（逾時、拋錯、模組載入失敗）：舊數字留著，灰色改標「未更新」，不再顯示「更新中」 */
 function markStaleOff(moduleId) {
   if (!Object.prototype.hasOwnProperty.call(staleBadge, moduleId)) return;
-  const b = viewContentEl && findDescendant(
-    viewContentEl,
-    (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === moduleId
-  );
+  const b = findCardBadge(moduleId);
   if (b) { b.className = 'module-badge stale off'; b.setAttribute('title', STALE_OFF_TITLE); }
 }
 
@@ -726,7 +734,7 @@ async function loadHomeGroup(manifest, isStale) {
   // 手機首頁與「待處理」讀這份（不論使用者是否已切走，結果都留著）
   const cleaned = hasAlerts ? cleanAlerts(alertsRaw) : null;
   if (auth.getUser()) {
-    alertCache[manifest.id] = { items: cleaned === undefined ? null : cleaned, badge: value, failed: cleaned === undefined };
+    alertCache[manifest.id] = cacheEntry({ hasAlerts, cleaned, badgeFailed, value });   // badgeFailed：只靠 badge() 的功能讀不到＝新外觀首頁放「暫時讀不到」（舊外觀不看）
     if (homeFastOn()) { if (value === null && !badgeFailed && typeof body.badge === 'function') clearFastBadge(manifest.id); else settleFastBadge(manifest.id, value); }
     onAlertsChanged();
   }
@@ -735,10 +743,7 @@ async function loadHomeGroup(manifest, isStale) {
   if (isStale()) return;
   if (homeFastOn() && value === null && badgeFailed) markStaleOff(manifest.id);
   if (value !== null) {
-    const badgeEl = findDescendant(
-      viewContentEl,
-      (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === manifest.id
-    );
+    const badgeEl = findCardBadge(manifest.id);
     // 0 不顯示（照營運系統：沒有待辦就不掛數字）
     if (badgeEl) {
       badgeEl.textContent = value > 0 ? String(value) : '';
@@ -1608,7 +1613,7 @@ function layoutHome(root) {
     syncChildren(card, list.map((x) => ui.cards.get(x.m.id).card));
   };
   fillBlock(ui.loadBox, 'load', '讀取中', byState('loading'));
-  fillBlock(ui.doneBox, 'done', '都處理好了', byState('done'), `都處理好了 ${byState('done').length} 個功能`);
+  fillBlock(ui.doneBox, 'done', '都處理好了', byState('done'), doneBarText(byState('done')));
   syncChildren(ui.failBox, byState('failed').map((x) => ui.cards.get(x.m.id).card));
 }
 
