@@ -593,6 +593,7 @@ function apvTravelCalc_(input) {
         stayTotal += sgr;
       }
     } else if (k === 'meal_claim') {
+      // 2026-12-16：同仁已不能申請餐費。這裡仍照舊解析（日期、重複、附檔檢查），好讓逐日判斷處回 claim_no_trip／claim_has_trip 的明確錯誤
       it = { k: 'meal_claim', date: date };
       if (errors.length === e0) {
         if (claimByDate[date] !== undefined) err('', 'claim_dup', '同一天只能申請一次餐費');
@@ -675,21 +676,19 @@ function apvTravelCalc_(input) {
       } else meal.reason = r.reason;
       meal.hours_counted = r.error ? null : r.hours_counted;
     } else {
-      var fl = state === 'pending' ? 'trip_pending' : state === 'unavailable' ? 'trip_unavailable' : '';
+      // 2026-12-16 主管指示「如果查無出差單就不能申請餐費」：沒有已核准出差單的日子（查無、審核中、讀不到）餐費一律 0，
+      //   同仁不能再自己申請。送單內容若仍帶 meal_claim（舊前端快取、手改請求）→ 回 claim_no_trip 擋下（不靜默忽略：
+      //   試算與送單同一支，同仁在畫面上看得到原因；與同一天有核准出差單時的 claim_has_trip 同一種處理）。
+      //   讀不到出差單（unavailable）也一樣不給，請稍後再試；不當成有出差單。
       var why = state === 'pending' ? '出差單審核中' : state === 'unavailable' ? '讀不到出差單' : '查無出差單';
       if (claimIt) {
-        var cf = ['no_trip_claim'];
-        if (fl) cf.push(fl);
-        if (otherMeal[d]) {
-          cf.push('meal_dup');
-          meal.reason = '重複';
-          warns.push({ code: 'meal_dup', date: d, other_form: otherMeal[d] });
-          claimIt.calc = { amount: 0, flags: cf };
-        } else {
-          meal.amount = snap.meal_amt; meal.basis = 'claim'; meal.reason = why + '，同仁申請';
-          claimIt.calc = { amount: snap.meal_amt, flags: cf };
-        }
-      } else meal.reason = why;
+        var cm = state === 'pending' ? d + ' 的出差單還在審核中，不能申請餐費；核准後再回來送單（餐費由系統依已核准出差單判斷）'
+          : state === 'unavailable' ? d + ' 暫時讀不到出差單，不能申請餐費；請稍後再試'
+          : d + ' 查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單';
+        apvTravelErr_(errors, 'items.' + ci, 'claim_no_trip', cm);
+        claimIt.calc = null;
+      }
+      meal.reason = why;
     }
     totals.meal += meal.amount;
     dayOut.push({ date: d, trip: trip, meal: meal });

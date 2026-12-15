@@ -57,7 +57,7 @@ export function mountTravelForm(root, ctx, opts) {
   const deps = { fetchTrips, fetchGeo, debounceMs: 500, ...(o.deps || {}) };
   const S = o.state || newState(today);
   if (!S.items) S.items = [];
-  if (!S.claims) S.claims = [];
+  if (!S.claimsDropped) S.claimsDropped = [];   // 舊草稿／舊單帶來的「申請餐費」日期（已不支援，只用來提醒一句）
   let alive = true;
   let ver = 1;                 // 每改一次輸入加 1：試算結果的 ver 跟它一樣才算「是最新的」
   let qSeq = 0;
@@ -189,6 +189,7 @@ export function mountTravelForm(root, ctx, opts) {
         <div class="field">${lab('tv-to', '出差迄日')}<input class="input" id="tv-to" data-f="date_to" type="date" max="${esc(today)}"${REQ} value="${esc(S.date_to)}"></div>
       </div>
       <p class="field-hint" data-role="range-msg"></p>
+      ${S.claimsDropped.length ? `<p class="field-hint" data-role="claims-dropped">原本勾選申請餐費的日期（${esc(S.claimsDropped.join('、'))}）已拿掉：餐費不能再自己申請，只依已核准的出差單由系統自動計算。</p>` : ''}
       <div class="stack" data-role="days"></div>
       <div class="field">${lab('tv-desc', '出差事由')}<textarea class="input" id="tv-desc" data-f="desc" rows="2" maxlength="200"${REQ}>${esc(S.desc)}</textarea></div>
       <datalist id="tv-stations">${stations.map((p) => `<option value="${esc(p[1])}">${esc(p[0])}</option>`).join('')}</datalist>
@@ -230,28 +231,22 @@ export function mountTravelForm(root, ctx, opts) {
     if (!qd || !qd.meal) return q.state === 'error' ? '<div class="text-muted" data-role="meal-line">餐費補助：試算失敗，見下方</div>' : '';
     const m = qd.meal;
     const c = q.data.calc.cfg || cfg.cfg || {};
-    const claimItem = (q.data.calc.items || []).find((it) => it && it.k === 'meal_claim' && it.date === date);
     return `<div data-role="meal-line"><div style="${SIDE}"><div>餐費補助 <span class="tag">系統自動</span><div class="field-hint">${esc(mealText(m, c))}</div></div><div style="${AMT}">${esc(typeof m.amount === 'number' ? money(m.amount) : '—')}</div></div>
-      ${claimItem && claimItem.calc ? flagTags(claimItem.calc.flags, esc) : ''}</div>`;
+</div>`;
   }
   function dayHtml(date) {
     const ds = dayState(date);
     let info;
     if (trips.state === 'loading') info = '<span class="text-muted">查詢出差單中…</span>';
-    else if (trips.state === 'error' && !ds) info = `<span style="${RED}">出差單查詢失敗：${esc(trips.msg)}</span> <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
+    else if (trips.state === 'error' && !ds) info = `<span style="${RED}">出差單查詢失敗：${esc(trips.msg)}</span>（查不到出差單時不給餐費，請稍後再試） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
     else if (!ds) info = '<span class="text-muted">尚未查詢</span>';
     else if (ds.state === 'ok') info = `<b>已帶入出差單</b>${tripRowsHtml(ds.rows)}`;
-    else if (ds.state === 'pending') info = `<b>出差單審核中</b>（還沒核准，不會自動給餐費）${tripRowsHtml(ds.rows)}`;
-    else if (ds.state === 'unavailable' && trips.noMapping) info = `<span style="${RED}">找不到你的打卡帳號對照，出差單帶不進來</span>（請洽人資確認打卡帳號；這天要餐費可勾選申請，簽核人會看到標記）`;
-    else if (ds.state === 'unavailable') info = `<span style="${RED}">讀不到出差單</span>（系統暫時讀不到；簽核人會看到標記） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
-    else info = '查無出差單';
-    const claimable = !!ds && ['none', 'pending', 'unavailable'].indexOf(ds.state) !== -1 || (trips.state === 'error' && !ds);
-    const claimed = S.claims.indexOf(date) !== -1;
-    const claim = claimable
-      ? `<div class="checkbox-row"><input type="checkbox" id="tv-claim-${date}" data-f="claim" data-date="${date}"${claimed ? ' checked' : ''}><label for="tv-claim-${date}">申請這天的餐費（簽核人會看到「查無出差單」標記）</label></div>`
-      : '';
+    else if (ds.state === 'pending') info = `<b>出差單審核中</b>（還沒核准，不給餐費；核准後再回來送單）${tripRowsHtml(ds.rows)}`;
+    else if (ds.state === 'unavailable' && trips.noMapping) info = `<span style="${RED}">找不到你的打卡帳號對照，出差單帶不進來</span>（請洽人資確認打卡帳號；讀不到出差單時不給餐費）`;
+    else if (ds.state === 'unavailable') info = `<span style="${RED}">讀不到出差單</span>（系統暫時讀不到，這天先不給餐費；請稍後再試） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
+    else info = `查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單。<span class="text-muted">這天的交通、停車、住宿照常可填。</span>`;
     return `<div class="stack apv-day" data-role="tv-day" data-date="${date}">
-      <div class="card-title">${esc(dateText(date))}</div><div>${info}</div>${claim}${mealHtml(date, ds)}</div>`;
+      <div class="card-title">${esc(dateText(date))}</div><div data-role="tv-day-info">${info}</div>${mealHtml(date, ds)}</div>`;
   }
   function renderDays() {
     const box = $('[data-role="days"]');
@@ -282,9 +277,6 @@ export function mountTravelForm(root, ctx, opts) {
         const first = r.data.days.map((d) => (d && Array.isArray(d.rows) ? d.rows.find((x) => x && x.why) : null)).find(Boolean);
         if (first) { S.desc = String(first.why).slice(0, 200); const ta = $('#tv-desc'); if (ta) ta.value = S.desc; }
       }
-      // 這天已經有出差單了：申請餐費的勾選拿掉
-      const days = daysBetween(S.date_from, S.date_to);
-      S.claims = S.claims.filter((d) => days.indexOf(d) !== -1 && trips.days[d] && ['none', 'pending', 'unavailable'].indexOf(trips.days[d].state) !== -1);
     } else {
       trips.state = 'error';
       trips.days = {};
@@ -349,7 +341,7 @@ export function mountTravelForm(root, ctx, opts) {
 
   function calcHtml(it, idx) {
     // 就近只提示「最容易漏」的幾種（沒附照片、沒查距離、公里手填不對、站名不在清單）；其他沒填的欄位集中列在最下方「還不能送出」
-    const loc = localProblems({ ...S, items: [it], claims: [] }, today, landmarks).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單|已停用|事由|晚數/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
+    const loc = localProblems({ ...S, items: [it] }, today, landmarks).filter((p) => p.uid === it.uid && /照片|查距離|手填|清單|已停用|事由|晚數/.test(p.msg)).map((p) => p.msg.replace(/^第 \d+ 筆：/, ''));
     const be = errorsByItem().byItem[idx] || [];
     const parts = [];
     if (q.state === 'loading' || (q.state === 'ok' && q.ver !== ver)) parts.push('<p class="text-muted" data-role="calc-line">試算中…</p>');
@@ -578,18 +570,10 @@ export function mountTravelForm(root, ctx, opts) {
       S[f] = t.value;
       if (f === 'date_from' && validDateText(S.date_from) && (!validDateText(S.date_to) || S.date_to < S.date_from)) { S.date_to = S.date_from; const x = $('#tv-to'); if (x) x.value = S.date_to; }
       S.items.forEach((x) => { if (x.date && !dateFits(x.date)) x.date = ''; });
-      S.claims = S.claims.filter(dateFits);
       renderRange();
       renderItems();
       touch(true);
       loadTrips().then(() => { if (alive) touch(); });
-      return;
-    }
-    if (f === 'claim') {
-      const d = t.getAttribute('data-date');
-      S.claims = S.claims.filter((x) => x !== d);
-      if (t.checked) S.claims.push(d);
-      touch();
       return;
     }
     if (!it) return;

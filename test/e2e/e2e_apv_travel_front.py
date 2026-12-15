@@ -4,7 +4,7 @@
 
 後端（apvTravelQuote／apvTravelCfgGet／apvTravelCfgSave）、mini 路由（apv-trips／apv-geo）都是這支測試裡的假回應，形狀照 spec 第 9 節。
 假後端自己「算」一份金額只是為了讓畫面有東西顯示；被測的是前端：
-  送單頁不自己算錢（金額只出現在假後端回應之後）、試算中／失敗的狀態、必要收據、地圖失敗改手填、申請餐費、開關關閉不出現、
+  送單頁不自己算錢（金額只出現在假後端回應之後）、試算中／失敗的狀態、必要收據、地圖失敗改手填、查無出差單不能申請餐費（2026-12-16 起；舊單仍顯示標記）、開關關閉不出現、
   明細卡片算式、改完再送、差旅設定頁、390／320／1280 寬度。
 截圖存 TRAVEL_SHOTS（預設 ~/加盟名單平台/_brain_out/travel-exp-1213/shots）。埠：預設隨機高埠（E2E_PORT 可指定）。
 """
@@ -296,7 +296,7 @@ class TravelMock(MockBackend):
                     o['calc'] = {'nights': n, 'cap_night': cap, 'cap_total': n * cap, 'granted': granted, 'flags': ['cap_cut'] if paid > n * cap else []}
                     tot['stay'] = tot.get('stay', 0) + granted
             elif k == 'meal_claim':
-                o['calc'] = {'amount': c['meal_amt'], 'flags': ['no_trip_claim']}
+                o['calc'] = None      # 2026-12-16：後端不再接受（下面逐日判斷回 claim_no_trip）
             items.append(o)
         out_days = []
         for dt in days:
@@ -314,8 +314,8 @@ class TravelMock(MockBackend):
                     meal = {'amount': c['meal_amt'], 'basis': 'trip', 'reason': '', 'hours_counted': hrs}
                 else:
                     meal['reason'] = '未滿 %s 小時' % c['meal_min_h']
-            elif any(x['k'] == 'meal_claim' and x['date'] == dt for x in body['items']):
-                meal = {'amount': c['meal_amt'], 'basis': 'claim', 'reason': '查無出差單', 'hours_counted': 0}
+            if t['state'] != 'ok' and any(x['k'] == 'meal_claim' and x['date'] == dt for x in body['items']):
+                errors.append({'path': 'items', 'code': 'claim_no_trip', 'msg': dt + ' 查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單'})
             tot['meal'] += meal['amount']
             out_days.append({'date': dt, 'trip': {'state': t['state'], 'fetched_at': apv_mock.NOW, 'fresh_at': apv_mock.NOW, 'rows': t['rows']}, 'meal': meal})
         total = sum(tot.values())
@@ -466,7 +466,9 @@ def main():
             day1 = pg.locator('[data-role="tv-day"][data-date="%s"]' % D1).inner_text()
             day2 = pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text()
             check('已帶入出差單' in day1 and '頭份尚順店' in day1 and '新人訓練' in day1 and '8 小時' in day1, '★第一天：已帶入出差單（地點、事由、時數）：%s' % day1.replace('\n', ' '))
-            check('查無出差單' in day2 and pg.locator('#tv-claim-%s' % D2).count() == 1 and pg.locator('#tv-claim-%s' % D1).count() == 0, '★第二天：查無出差單＋「申請這天的餐費」勾選；有出差單的那天沒有勾選')
+            check('查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單' in day2 and pg.locator('input[id^="tv-claim-"], [data-f="claim"]').count() == 0, '★第二天：查無出差單＋白話一句「不能申請餐費」，整頁沒有「申請這天的餐費」勾選框；有出差單的那天也沒有')
+            check('申請這天的餐費' not in pg.inner_text('[data-role="tv"]') and '可勾選申請' not in pg.inner_text('[data-role="tv"]'), '畫面上沒有「申請這天的餐費」字樣')
+            check(pg.locator('[data-role="tv-day"][data-date="%s"] [data-f="date"], [data-act="add-park"]' % D2).count() >= 1, '同一天仍可新增交通、停車明細（按鈕還在）')
             check('餐費補助' in day1 and '出差地點不是直營門市、當天出差滿 6 小時，系統自動加' in day1 and '100' in day1, '第一天餐費 100：原因一句話（後端回的值）')
             check(pg.input_value('#tv-desc') == '新人訓練', '事由預設帶第一張出差單的事由')
             check(total_text(pg) == '100 元', '只有餐費時合計是後端回的 100 元：%s' % total_text(pg))
@@ -580,15 +582,9 @@ def main():
             it3.locator('[data-f="paid"]').fill('45')
             it3.locator('[data-act="del"]').click()
             wait_quote(pg)
-            # 申請餐費
-            pg.check('#tv-claim-%s' % D2)
-            wait_quote(pg)
-            check(total_text(pg) == '1,952 元', '★勾「申請這天的餐費」：合計 1,952（後端算）：%s' % total_text(pg))
-            check('申請' in pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text() and '查無出差單' in pg.locator('[data-role="tv-day"][data-date="%s"]' % D2).inner_text(), '申請餐費那天顯示「查無出差單」標記')
-            pg.uncheck('#tv-claim-%s' % D2)
-            wait_quote(pg)
-            pg.check('#tv-claim-%s' % D2)
-            wait_quote(pg)
+            # 查無出差單那天：沒有申請餐費可勾，餐費補助 0（後端說了算）
+            check(pg.locator('[data-role="tv-day"][data-date="%s"] input[type="checkbox"]' % D2).count() == 0, '★查無出差單那天沒有任何勾選框')
+            check(total_text(pg) == '1,852 元', '★合計 1,852（沒有申請餐費那 100）：%s' % total_text(pg))
             # trip_refresh：後端說出差單快照太舊 → 前端自動重打 apv-trips 再試
             n_trips = len(mock.trip_calls)
             mock.refresh_once = True
@@ -598,13 +594,13 @@ def main():
             it0.locator('[data-f="round"][value="1"]').check()
             wait_quote(pg)
             # 送出
-            check(pg.locator('[data-role="send-btn"]').is_enabled() and total_text(pg) == '1,952 元', '送出前：合計 1,952')
+            check(pg.locator('[data-role="send-btn"]').is_enabled() and total_text(pg) == '1,852 元', '送出前：合計 1,852')
             shot(pg, 'submit-390-ready')
             check(pg.evaluate("() => { const b = document.querySelector('[data-role=\"send-btn\"]'); return !b.disabled; }"), '截圖之後送出鍵仍是可按（截圖時淡色是整頁截圖的假象或樣式）')
             pg.click('[data-act="send"]')
             pg.wait_for_selector('.dialog-actions')
             dtext = pg.inner_text('.dialog')
-            check('1,952' in dtext and '差旅餐費' in dtext, '確認視窗：合計與種類（金額是後端的）：%s' % dtext.replace('\n', ' '))
+            check('1,852' in dtext and '差旅餐費' in dtext, '確認視窗：合計與種類（金額是後端的）：%s' % dtext.replace('\n', ' '))
             pg.locator('.dialog-actions .btn', has_text='確定送出').click()
             pg.wait_for_selector('[data-role="apv-card"]', timeout=8000)
             sub = calls(mock, 'apvSubmit')[-1][1]
@@ -612,11 +608,22 @@ def main():
             check(sub['type'] == 'travel' and sub['client_id'] and len(sub['files']) == 1, '★apvSubmit：type=travel、files＝需要收據的筆數（只剩停車 1 張）：%s' % json.dumps({k: sub[k] for k in ('type', 'files')}))
             txt = json.dumps(b, ensure_ascii=False)
             check(not re.search(r'amount|km10|granted|cap|total|rate|calc', txt), '★送出的 body 沒有任何前端算的金額／公里／上限／合計：%s' % txt)
-            check(b['date_from'] == D1 and b['date_to'] == D2 and b['desc'] == '新人訓練' and [i['k'] for i in b['items']] == ['drive', 'park', 'meal_claim'], 'body 形狀照契約：日期、事由、明細、申請餐費：%s' % [i['k'] for i in b['items']])
+            check(b['date_from'] == D1 and b['date_to'] == D2 and b['desc'] == '新人訓練' and [i['k'] for i in b['items']] == ['drive', 'park'], 'body 形狀照契約：日期、事由、明細（不再有申請餐費 meal_claim）：%s' % [i['k'] for i in b['items']])
             ls = pg.evaluate("Object.keys(localStorage).filter(k => k.indexOf('apv_draft_travel') !== -1)")
             check(ls == [], '送成功後草稿清掉：%s' % ls)
 
             # ── ③ 我的單：卡片與明細 ──────────────────────────────
+            # 舊單（2026-12-16 之前送出、帶「同仁申請餐費」）：直接改假後端存的那張單成舊形狀，驗簽核／我的單頁仍照舊顯示標記、金額
+            lf = [x for x in mock.apv_state['forms'] if x['type'] == 'travel'][0]
+            lb = lf['body']
+            lb['items'].append({'k': 'meal_claim', 'date': D2, 'calc': {'amount': 100, 'flags': ['no_trip_claim']}})
+            for dd in lb['days']:
+                if dd['date'] == D2:
+                    dd['meal'] = {'amount': 100, 'basis': 'claim', 'reason': '查無出差單，同仁申請', 'hours_counted': None}
+            lb['totals']['meal'] += 100
+            lb['totals']['total'] += 100
+            lf['amount'] += 100
+            pg.evaluate("location.hash = '#/approvals/sign'")
             pg.evaluate("location.hash = '#/approvals/mine'")
             pg.wait_for_selector('[data-role="apv-card"]')
             tid = [f['id'] for f in mock.apv_state['forms'] if f['type'] == 'travel'][0]
@@ -642,7 +649,8 @@ def main():
             pg.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(pg)
             check(len(pg.locator('[data-role="tv-item"]').all()) == 2 and pg.input_value('#tv-from') == D1, '★改完再送：帶入原本的明細與日期')
-            check(pg.locator('[data-role="tv-day"] #tv-claim-%s:checked' % D2).count() == 1, '申請餐費的勾選帶回')
+            check(pg.locator('input[id^="tv-claim-"]').count() == 0 and '餐費不能再自己申請' in pg.inner_text('[data-role="claims-dropped"]') and D2 in pg.inner_text('[data-role="claims-dropped"]'), '★舊單（帶申請餐費）改完再送：不帶勾選、畫面提醒「餐費不能再自己申請」')
+            check(len(tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items']) == 2 and not any(i['k'] == 'meal_claim' for i in tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items']), '★再送試算的 body 沒有 meal_claim')
             check(tcalls(mock, 'apvTravelQuote')[-1][1].get('id') == tid, '再送試算帶原單號 id（後端用原單日期算期限）')
             check(pg.locator('[data-type]').count() == 0, '改完再送：沒有種類分頁（鎖定同一種）')
             it0 = item(pg, 0)
