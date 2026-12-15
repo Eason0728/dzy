@@ -2,7 +2,7 @@
 // 篩選分段計數、一個功能的結果→卡片狀態、依部門分段、sub／tags 清洗、日期字串。畫面（DOM）在 e2e_t30_home_today.py。
 'use strict';
 import assert from 'node:assert/strict';
-import { cleanSub, cleanTags, cleanSubTags, cardState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
+import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
 import { groupOf } from '../platform/todo.js';
 
 let n = 0;
@@ -48,6 +48,39 @@ t('卡片狀態：有 items＝有待辦；空陣列／只有 0 或沒數字＝�
   assert.equal(cardState({ items: [], badge: 3 }, g).state, 'done', '同殼的 collectTodos：有 items（空）就不看 badge');
   assert.equal(cardState({ items: [{ level: 'info', text: 'k' }], muted: true }, g).muted, true);
 });
+// ---- 2026-12-16 三個小問題 ----
+t('只靠 badge 的功能：badge 逾時／拋錯（badgeFailed）＝暫時讀不到，不是都處理好了', () => {
+  const e = cacheEntry({ hasAlerts: false, cleaned: null, badgeFailed: true, value: null });
+  assert.deepEqual(e, { items: null, badge: null, failed: false, badgeFailed: true }, 'failed 維持舊意義（舊外觀、待處理頁照舊看它）');
+  assert.equal(cardState(e, g).state, 'failed');
+  // 營運工具共用讀取放棄、alerts() 回 undefined（ALERTS_NONE）而 badge 失敗，同樣是讀不到
+  assert.equal(cardState(cacheEntry({ hasAlerts: false, cleaned: null, badgeFailed: true, value: null }), g).state, 'failed');
+});
+t('正常沒有待辦仍是都處理好了：badge 回 0／null、alerts 回空陣列／回 undefined（沒失敗）、模組本來就沒有 badge 與 alerts', () => {
+  const st = (r) => cardState(cacheEntry(r), g).state;
+  assert.equal(st({ hasAlerts: false, cleaned: null, badgeFailed: false, value: 0 }), 'done');
+  assert.equal(st({ hasAlerts: false, cleaned: null, badgeFailed: false, value: null }), 'done', 'badge() 正常回 null＝沒有待辦');
+  assert.equal(st({ hasAlerts: true, cleaned: [], badgeFailed: false, value: 0 }), 'done');
+  assert.equal(st({ hasAlerts: false, cleaned: null, badgeFailed: false, value: null }), 'done', 'alerts() 回 undefined 且沒失敗');
+  assert.equal(st({ hasAlerts: false, cleaned: null, badgeFailed: false, value: 3 }), 'rows', 'badge 有數字仍是一行「3 件待處理」');
+});
+t('alerts() 讀得到時，badge 失敗不影響（有 items 就用 items）；alerts() 本身逾時／拋錯仍是 failed', () => {
+  const ok = cacheEntry({ hasAlerts: true, cleaned: [{ level: 'warn', text: 'a' }], badgeFailed: true, value: null });
+  assert.equal(ok.badgeFailed, false); assert.equal(ok.failed, false); assert.equal(cardState(ok, g).state, 'rows');
+  const bad = cacheEntry({ hasAlerts: true, cleaned: undefined, badgeFailed: false, value: null });
+  assert.deepEqual(bad, { items: null, badge: null, failed: true, badgeFailed: false }); assert.equal(cardState(bad, g).state, 'failed');
+});
+t('手機「都處理好了 N 個功能」：N 不算提醒已關閉的；全是關閉的改寫「提醒已關閉 M 個功能」；沒有關閉的跟以前一樣', () => {
+  const d = (muted) => ({ state: 'done', muted });
+  assert.equal(doneBarText([d(false), d(false), d(false)]), '都處理好了 3 個功能');
+  assert.equal(doneBarText([d(false), d(true), d(false), d(true)]), '都處理好了 2 個功能');
+  assert.equal(doneBarText([d(true), d(true)]), '提醒已關閉 2 個功能');
+  assert.equal(doneBarText([]), '都處理好了 0 個功能');
+  // 關掉提醒的功能 cardState 仍是 done＋muted（展開後列出、標「提醒已關閉」），沒有被當成有待辦
+  const m = cardState({ items: [], badge: null, failed: false, muted: true }, g);
+  assert.equal(m.state, 'done'); assert.equal(m.muted, true);
+});
+
 t('卡片內行順序：已逾期→今天→這週→提醒，同段維持模組給的順序；sub／tags 帶進行', () => {
   const c = cardState({ items: [
     { level: 'info', text: 'i1' }, { level: 'warn', text: 'w1', sub: '副', tags: ['外場'] }, { level: 'error', text: 't1' },

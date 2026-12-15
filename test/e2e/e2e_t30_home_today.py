@@ -8,6 +8,8 @@
 ③ 手機 390：同一份清單與篩選、「都處理好了 N 個功能」收成一行點了展開、常用還在、底部「待處理」數字。
 ④ 舊外觀（?ui=old）：沒有新首頁、卡片照舊。
 ⑤ 沒給 sub／tags 的提醒列跟以前一樣（只有文字）。
+⑥ 2026-12-16 三個小問題：只有 badge 的功能 badge 失敗＝暫時讀不到（正常回 0／null 仍是都處理好了）；讀取中先按篩選、被篩掉的卡片數字照樣寫進卡片；
+   手機「都處理好了 N」不算提醒已關閉的功能、展開後標「提醒已關閉」。
 """
 import os
 import sys
@@ -100,6 +102,40 @@ def main():
             page.click('[data-hn-seg="today"]')
             check(set(page.locator('.hn2-list .hn2-row:visible').evaluate_all('els => els.map(e => e.dataset.g)')) == {'today'}, '③手機篩選「今天」')
             check(page.evaluate('document.documentElement.scrollWidth') <= 390, '③390 寬沒有橫捲')
+            browser.close()
+
+            # ⑥-1 只有 badge 的功能：remit 的 badge() 拋錯＝暫時讀不到；pnl 的 badge() 正常回 0 / audit-stock 回 null＝都處理好了
+            for w, sc in ((1384, 'i'), (390, 'i')):
+                browser, page = S.run_page(pw, mock, base, w, 1, sc, demo={'badgeOnly': {'pnl': 0}})
+                page.on('pageerror', lambda e: errors.append(str(e)))
+                f = page.locator('.hn2-as-fail[data-module="remit"]')
+                check(f.count() == 1 and '暫時讀不到' in f.inner_text() and f.locator('[data-hn-retry="remit"]').count() == 1,
+                      '⑥只有 badge 的功能 badge 失敗（%d 寬）：進「暫時讀不到」附再讀一次' % w)
+                check(page.locator('.hn2-as-done[data-module="remit"]').count() == 0, '⑥它不在「都處理好了」（%d 寬）' % w)
+                check(page.locator('.hn2-as-done[data-module="pnl"]').count() == 1 and page.locator('.hn2-as-fail[data-module="pnl"]').count() == 0,
+                      '⑥badge 正常回 0 的功能仍是都處理好了（%d 寬）' % w)
+                browser.close()
+            # ⑥-2 讀取中先按篩選：remit（只有 badge、回 3）晚 1.5 秒回來，這時卡片被「已逾期」篩掉、不在畫面上；切回全部要看到數字 3
+            def early_filter(pg):
+                pg.wait_for_selector('[data-hn-seg="overdue"]', timeout=10000)
+                pg.click('[data-hn-seg="overdue"]')
+            browser, page = S.run_page(pw, mock, base, 1384, 1, 'a', demo={'badgeOnly': {'remit': 3}, 'delay': {'remit': 1500}}, early=early_filter)
+            page.wait_for_timeout(300)
+            check(page.locator('.hn2-segbtn.on').inner_text().startswith('已逾期'), '⑥先按了「已逾期」')
+            check(page.locator('.hn2-list [data-role="module-card"][data-module="remit"]').count() == 0, '⑥結果回來時卡片被篩掉、不在左欄')
+            page.click('[data-hn-seg="all"]')
+            badge = page.locator('.hn2-list [data-role="module-card"][data-module="remit"] [data-role="badge"]')
+            check(badge.count() == 1 and badge.inner_text() == '3' and 'stale' not in (badge.get_attribute('class') or ''), '⑥切回全部：卡片數字 3（不是空白或灰字）：%r' % (badge.inner_text() if badge.count() else None))
+            browser.close()
+            # ⑥-3 手機：關掉提醒（pnl、remit）不算進「都處理好了 N 個功能」，展開後仍列出並標「提醒已關閉」
+            browser, page = S.run_page(pw, mock, base, 390, 1, 'j')
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            bar_txt = page.inner_text('.hn2-donebar span')
+            listed = page.locator('.hn2-donebox .hn2-as-done').count()
+            muted_cards = page.locator('.hn2-donebox .hn2-as-done [data-role="muted-note"]').count()
+            check(muted_cards == 2 and bar_txt == '都處理好了 %d 個功能' % (listed - muted_cards), '⑥手機 N 不算關掉提醒的（列 %d、關閉 %d）：%s' % (listed, muted_cards, bar_txt))
+            check(page.locator('.hn2-donebox .hn2-sidecard').is_visible() and '提醒已關閉' in page.locator('.hn2-donebox .hn2-as-done[data-module="pnl"]').inner_text(), '⑥展開後關掉提醒的功能仍列出、標「提醒已關閉」')
+            check(page.evaluate('document.documentElement.scrollWidth') <= 390, '⑥390 寬沒有橫捲')
             browser.close()
 
             # ④ 舊外觀

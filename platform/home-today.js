@@ -58,6 +58,24 @@ export function cleanSubTags(it) {
 }
 
 /**
+ * 殼寫進 alertCache 的一筆（loadHomeGroup 讀完一個功能後）。failed 是舊外觀與「待處理」頁一直在用的欄位（意義不變：alerts() 逾時、拋錯＝讀不到），
+ * badgeFailed 是新外觀首頁專用：這個功能沒有（或這次沒回）alerts()、只靠 badge()，而 badge() 逾時或拋錯——這時不知道有沒有待辦，
+ * 不能放進「都處理好了」，要進「暫時讀不到」（2026-12-16）。舊外觀不看 badgeFailed，畫面維持原樣。
+ * badge() 正常回 null／0＝真的沒有待辦，不是失敗。
+ * @param {{hasAlerts:boolean, cleaned:(object[]|undefined|null), badgeFailed:boolean, value:(number|null)}} r
+ *   cleaned：cleanAlerts 結果（undefined＝alerts() 回的不是陣列＝讀不到；null＝沒有跑 alerts）
+ */
+export function cacheEntry(r) {
+  const alertsBad = !!r.hasAlerts && r.cleaned === undefined;
+  return {
+    items: r.cleaned === undefined ? null : r.cleaned,
+    badge: r.value,
+    failed: alertsBad,
+    badgeFailed: !r.hasAlerts && !!r.badgeFailed
+  };
+}
+
+/**
  * 一個功能的提醒結果（殼的 alertCache 一筆；沒有＝還在讀取）→ 這張卡片要怎麼畫。
  *   state：'loading' 讀取中｜'failed' 讀不到｜'rows' 有待辦（rows 有行）｜'done' 都處理好了
  *   rows：[{ level, group, text, sub, tags, item }]，依已逾期→今天→這週→提醒排（同段維持模組給的順序）；
@@ -68,7 +86,7 @@ export function cleanSubTags(it) {
  */
 export function cardState(c, groupOf) {
   if (!c) return { state: 'loading', rows: [], muted: false };
-  if (c.failed) return { state: 'failed', rows: [], muted: false };
+  if (c.failed || c.badgeFailed) return { state: 'failed', rows: [], muted: false };
   let rows = [];
   if (Array.isArray(c.items)) {
     rows = c.items.map((it) => ({
@@ -87,6 +105,17 @@ export function cardState(c, groupOf) {
     .sort((a, b) => (a.k - b.k) || (a.i - b.i))
     .map((x) => x.r);
   return { state: rows.length ? 'rows' : 'done', rows, muted: !!c.muted };
+}
+
+/**
+ * 手機「都處理好了 N 個功能」那一行的字：N 不算提醒已關閉的功能（它們不是「處理好了」，是不看）；展開後它們照樣列出、標「提醒已關閉」。
+ * 全部都是關掉提醒的就改寫「提醒已關閉 M 個功能」，不寫「0 個功能」。
+ * @param {{state:string, muted:boolean}[]} doneStates 右欄「都處理好了」那一塊的各功能（state 都是 done）
+ */
+export function doneBarText(doneStates) {
+  const muted = doneStates.filter((x) => x.muted).length;
+  const n = doneStates.length - muted;
+  return n > 0 || !muted ? `都處理好了 ${n} 個功能` : `提醒已關閉 ${muted} 個功能`;
 }
 
 /** 各段件數（件數＝清單上的行數）；all 含「提醒」，已逾期／今天／這週各自只數那一段 */
