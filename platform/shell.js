@@ -1403,6 +1403,14 @@ function uiNewOn() {
 //   內容全部由 alertCache 排（layoutHome）：各功能 alerts()／badge() 的讀取流程（loadHomeGroup）完全沒動。
 //   資料函式在 platform/home-today.js，樣式在 platform/css/ui-new.css（.hn2-*）。
 // ------------------------------------------------------------
+/** 讓 parent 的子節點剛好是 wanted（依序）：位置已經對的不動（圖片不會因為重排重新載入），多的移掉 */
+function syncChildren(parent, wanted) {
+  wanted.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null);
+  });
+  while (parent.children.length > wanted.length) parent.removeChild(parent.children[parent.children.length - 1]);
+}
+
 const HOME_FOOT_NOTE = '同一家店、同一種提醒合成一行；點一行直接進到那一頁。';
 let homeUi = null;   // 目前畫著的新外觀首頁：{ root, mobile, cards:Map(id→{card,list}), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter, doneOpen }
 
@@ -1469,7 +1477,7 @@ function renderHomeToday() {
   }
   colKids.push(el('aside', { class: 'hn2-side' }, [loadBox, doneBox, failBox]));
   const root = el('div', { class: 'hn2', 'data-role': 'hn-home' }, [el('div', { class: 'hn2-head' }, headKids), el('div', { class: 'hn2-cols' }, colKids)]);
-  homeUi = { root, mobile, cards, segEl, listEl, loadBox, doneBox, failBox, whoEl, filter: 'all', doneOpen: false };
+  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter: 'all', doneOpen: false };
   viewContentEl.appendChild(root);
   layoutHome(root);
 }
@@ -1550,48 +1558,56 @@ function layoutHome(root) {
     ref.card.className = `card todo-group module-card hn2-card hn2-as-${kind}`;
   }
 
-  // 左欄：有待辦的功能，依部門順序分段（篩選後沒有符合的行的功能不出現）
-  clearChildren(ui.listEl);
+  // 左欄：有待辦的功能，依部門順序分段（篩選後沒有符合的行的功能不出現）。區段節點留著重用、位置對的不動
+  const secEls = [];
   let shownCards = 0;
   for (const sec of homeSections(permittedModules, DEPARTMENTS, '共用功能')) {
     const here = sec.mods.map((m) => states.find((x) => x.m.id === m.id)).filter((x) => x.state === 'rows' && x.rows.some((r) => rowShown(r.group, filter)));
     if (!here.length) continue;
     shownCards += here.length;
-    ui.listEl.appendChild(el('section', { class: 'hn2-dept', 'data-dept': sec.id }, [
-      el('h3', { class: 'hn2-dep', text: sec.name }),
-      ...here.map((x) => ui.cards.get(x.m.id).card)
-    ]));
+    let ref = ui.secs.get(sec.id);
+    if (!ref) {
+      ref = { el: el('section', { class: 'hn2-dept', 'data-dept': sec.id }, [el('h3', { class: 'hn2-dep', text: sec.name })]) };
+      ui.secs.set(sec.id, ref);
+    }
+    syncChildren(ref.el, [ref.el.children[0], ...here.map((x) => ui.cards.get(x.m.id).card)]);
+    secEls.push(ref.el);
   }
   if (!shownCards) {
-    let text = '目前沒有你要處理的事';
-    if (loading && !allRows.length) text = '讀取中…';
-    else if (allRows.length && filter !== 'all') text = '這一段沒有要處理的事';
-    ui.listEl.appendChild(el('div', { class: (loading && !allRows.length) || (allRows.length && filter !== 'all') ? 'm-empty' : 'm-empty ok', text }));
+    const waiting = loading && !allRows.length;
+    const filtered = allRows.length && filter !== 'all';
+    secEls.push(el('div', { class: waiting || filtered ? 'm-empty' : 'm-empty ok', text: waiting ? '讀取中…' : filtered ? '這一段沒有要處理的事' : '目前沒有你要處理的事' }));
   }
   const hint = mutedHint();
-  if (hint) ui.listEl.appendChild(hint);
+  if (hint) secEls.push(hint);
+  syncChildren(ui.listEl, secEls);
 
   // 右欄
   const fillBlock = (box, kind, title, list, barText) => {
-    clearChildren(box);
-    if (!list.length) { box.setAttribute('hidden', ''); return; }
+    if (!list.length) { clearChildren(box); box.setAttribute('hidden', ''); box._card = null; return; }
     box.removeAttribute('hidden');
-    if (ui.mobile) {
-      if (kind === 'load') box.appendChild(el('div', { class: 'hn2-loadline', text: `${list.length} 個功能讀取中…` }));
-      else {
-        box.appendChild(el('button', {
-          type: 'button', class: 'hn2-donebar', 'data-m-act': 'done-toggle', 'aria-expanded': ui.doneOpen ? 'true' : 'false'
-        }, [el('span', { text: barText }), el('i', { text: ui.doneOpen ? '收合 ›' : '展開 ›' })]));
-      }
-    } else {
-      box.appendChild(el('h3', { class: 'hn2-sideh', text: title }));
+    // 標題列／「都處理好了」列每次重畫（很輕），裡面那一欄卡片留著、只同步順序
+    let card = box._card;
+    if (!card) { card = box._card = el('div', { class: 'card hn2-sidecard' }); }
+    card.className = `card hn2-sidecard${ui.doneOpen ? ' is-open' : ''}`;
+    if (!box._head) {
+      box._head = !ui.mobile ? el('h3', { class: 'hn2-sideh', text: title })
+        : kind === 'load' ? el('div', { class: 'hn2-loadline' })
+          : el('button', { type: 'button', class: 'hn2-donebar', 'data-m-act': 'done-toggle' }, [el('span'), el('i')]);
     }
-    box.appendChild(el('div', { class: `card hn2-sidecard${ui.doneOpen ? ' is-open' : ''}` }, list.map((x) => ui.cards.get(x.m.id).card)));
+    const head = box._head;
+    if (ui.mobile && kind === 'load') head.textContent = `${list.length} 個功能讀取中…`;
+    else if (ui.mobile) {
+      head.children[0].textContent = barText;
+      head.children[1].textContent = ui.doneOpen ? '收合 ›' : '展開 ›';
+      head.setAttribute('aria-expanded', ui.doneOpen ? 'true' : 'false');
+    }
+    syncChildren(box, [head, card]);
+    syncChildren(card, list.map((x) => ui.cards.get(x.m.id).card));
   };
   fillBlock(ui.loadBox, 'load', '讀取中', byState('loading'));
   fillBlock(ui.doneBox, 'done', '都處理好了', byState('done'), `都處理好了 ${byState('done').length} 個功能`);
-  clearChildren(ui.failBox);
-  for (const x of byState('failed')) ui.failBox.appendChild(ui.cards.get(x.m.id).card);
+  syncChildren(ui.failBox, byState('failed').map((x) => ui.cards.get(x.m.id).card));
 }
 
 function setHomeFilter(id) {

@@ -263,7 +263,7 @@ def main():
                 pg.fill('#login-password', USERS[user]['password'])
                 pg.click('[data-role="submit"]')
                 pg.wait_for_selector('[data-role="module-card"]', state='attached', timeout=10000)
-                pg.card_ids = [c.get_attribute('data-module') for c in pg.locator('[data-role="module-card"]').all()]
+                pg.card_ids = pg.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)')   # 2026-12-15 首頁改版：卡片會隨結果搬位置，一次取完（不用 .all() 逐個取）
                 if route:
                     pg.evaluate("(r) => { window.location.hash = r; }", route)
                 return pg
@@ -285,7 +285,7 @@ def main():
             # ============ ① admin：未初始化 → 初始化 → 對照表 ============
             ad = open_as('admin', '/perms/map')
             ids = ad.card_ids
-            check('perms' in ids and ids.index('perms') == ids.index('users') + 1, 'admin 首頁有「權限設定」卡片，實際：%s' % ids)
+            check('perms' in ids and 'users' in ids, 'admin 首頁有「權限設定」卡片，實際：%s' % ids)
             ad.wait_for_selector('[data-role="not-inited"]')
             check(ad.locator('[data-act="init"]').count() == 1, '★未初始化：admin 看到「初始化」按鈕')
             check(tabs(ad) == ['對照表', '個別例外', '店別對照', '權限異動'], 'admin 四個分頁：%s' % tabs(ad))

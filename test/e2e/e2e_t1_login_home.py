@@ -35,12 +35,12 @@ def main():
             N = len(reg)
             check(N >= 20 and cards.count() == N, 'admin 首頁模組卡片數＝registry 模組數（%d 組；admin 全權限，每組都該出現）' % N)
 
-            ids = [cards.nth(i).get_attribute('data-module') for i in range(cards.count())]
+            ids = page.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)')   # 一次取完：卡片會隨結果搬位置
             # 2026-12-15 首頁改版：卡片依「有待辦（左欄、依部門）／都處理好了（右欄）」排，DOM 順序不再等於 registry 順序；
             # 驗的行為不變：每個模組一張卡片、標題＝manifest.name（改比集合）
             check(sorted(ids) == sorted(m[0] for m in reg), '卡片＝registry 模組（每個一張，不重不漏），實際：%s' % ids)
 
-            titles = {c.get_attribute('data-module'): c.locator('.card-title').inner_text() for c in cards.all()}
+            titles = dict(page.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => [e.dataset.module, e.querySelector(".card-title").textContent])'))
             check(titles == {m[0]: m[1] for m in reg}, '卡片標題顯示 manifest.name，實際：%s' % titles)
 
             # 圖示真的載入（不是 404 的裂圖）
@@ -48,6 +48,8 @@ def main():
                 """() => [...document.querySelectorAll('.module-icon')]
                        .map(img => img.complete && img.naturalWidth > 0)"""
             )
+            page.wait_for_function("() => [...document.querySelectorAll('.module-icon')].every(i => i.complete && i.naturalWidth > 0)", timeout=8000)
+            icons_ok = page.evaluate("() => [...document.querySelectorAll('.module-icon')].map(img => img.complete && img.naturalWidth > 0)")
             check(len(icons_ok) == N and all(icons_ok), '%d 顆模組圖示全部載入成功（naturalWidth > 0）：%s' % (N, icons_ok))
 
             # 待辦數字：fixture 只到 2026-07，本月（依系統日期）五店皆未稽核 → 盤點 badge = 5
@@ -70,7 +72,9 @@ def main():
             # 2026-11-06 手機版改版：手機首頁＝「你要處理的事」＋底部四格，電腦版的模組卡片藏起來
             page2.wait_for_selector('[data-role="m-tabs"]')
             page2.wait_for_selector('[data-role="m-todo"]')
-            check(not page2.locator('[data-role="module-card"]').first.is_visible(), '375px：電腦版模組卡片藏起來')
+            # 2026-12-15 首頁改版：手機也是同一份「今天要處理的事」（卡片就是清單）；驗的行為改為：電腦版右欄的卡片（都處理好了／讀取中）在手機不佔畫面
+            page2.wait_for_selector('.hn2-sidecard', state='attached')
+            check(not page2.locator('.hn2-sidecard').first.is_visible() and page2.locator('.hn2-title').is_visible(), '375px：電腦版右欄卡片收起、手機標題「今天要處理的事」在')
             check(not page2.locator('[data-role="nav-desktop"]').is_visible(), '375px：左側選單藏起來')
             no_hscroll = page2.evaluate('() => document.documentElement.scrollWidth <= 375')
             check(no_hscroll, '375px 寬無橫向捲動')
