@@ -68,14 +68,15 @@ export function advSectionHtml(adv, esc) {
       ? '新送出的個人代墊，依送件人身分與單筆金額，由低到高逐關簽，簽完進匯款清單。已送出的單照原本的路線簽完。'
       : '還沒啟用：現在送出的個人代墊仍照上面的核決權限表簽，最後一關財務部主管。下面是啟用後會用的規則，上線前請先核對。'}</p>
     <p>月底彙整清單：${monTag}　<span class="text-muted">每月底把同仁當月送出的個人代墊彙整成一張，請主管再簽一次。</span></p>
+    ${adv.travel_on === undefined ? '' : `<p data-role="adv-travel">差旅餐費也用這張表：${adv.travel_on ? '<span class="tag tag-ok">已啟用</span>' : '<span class="tag tag-warn">未啟用</span>'}　<span class="text-muted">${adv.travel_on ? '依送件人身分與整張單的合計金額逐關簽，不另加財務部主管；不列入月底彙整清單。' : '差旅餐費現在仍是核決權限一關＋財務部主管。'}</span></p>`}
   </div>
   <div class="card stack" data-role="adv-tables"><div class="card-title">各身分的簽核關卡（金額是單筆）</div>
     <p class="field-hint">箭頭表示由低到高逐關都要簽。某一關查不到人會略過；送件人本人就是那一關時也會略過。</p>
     ${tables.map((t) => tableHtml(t, esc)).join('') || '<p class="text-muted">讀不到級距表</p>'}
   </div>
-  <div class="card stack" data-role="adv-heads"><div class="card-title">指定簽核人（訓練總監、工程主管、財務主管）</div>
+  <div class="card stack" data-role="adv-heads"><div class="card-title">各部門總監（部門同仁的第一關）</div>
     <ul>${heads.map((h) => headHtml(h, esc)).join('') || '<li class="text-muted">沒有資料</li>'}</ul>
-    <p class="field-hint">沒指定時，由該部門的主要總監擔任。改指定人要請資訊部門改後端設定。</p>
+    <p class="field-hint">可指定一位；沒指定時，由該部門的主要總監擔任。沒有總監的部門（例如管理部）會略過、由執行長簽。改指定人要請資訊部門改後端設定。</p>
   </div>
   <div class="card stack" data-role="adv-warnings"><div class="card-title">要注意的地方</div>
     ${warns.length ? `<ul>${warns.map((w) => `<li data-role="adv-warning" data-code="${esc(w.code)}">${esc(warningText(w))}</li>`).join('')}</ul>` : '<p class="text-muted">目前沒有警示。</p>'}

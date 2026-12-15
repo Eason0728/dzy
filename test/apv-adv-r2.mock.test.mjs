@@ -98,7 +98,7 @@ const path2 = (app, emp, amt) => { const r = send(app, emp, amt); const f = post
   // 兼任不算；開關 APV_ADV_HEADS 的 fin 也不影響
   const h = make({ heads: 'fin:DZY912' });
   ok(path2(h, 'DZY919', 800).t === '單位主管:DZY919(本人) > 執行長:DZY905', '指定財務主管不影響這一關');
-  ok(path2(h, 'DZY907', 500).t === '財務主管:DZY912', '專案經理表第一關「財務主管」保留');
+  ok(path2(h, 'DZY909', 500).t === '財務部總監:DZY912', '財務部同仁第一關「財務部總監」（指定人）保留');
   // 全名單 × 金額：沒有任何一張出現 fin_head
   const all = make(); const bad = [];
   PEOPLE.filter((p) => !(p[6] && p[6].status)).forEach((p) => [1, 2000, 5000, 5001, 10001, 40000].forEach((m) => { const r = path2(all, p[0], m); if (J(r.f.route).includes('fin_head') || r.f.route.steps.every((s) => s.self)) bad.push([p[0], m, r.t]); }));

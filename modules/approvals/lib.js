@@ -102,7 +102,9 @@ export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資
 // brand_dir：品牌辦公室總監；中央工廠是廚藝總監（docs/org/spec.md 第 15 節）。head：門市店長、中央工廠廠長
 export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
   // 2026-12-14 個人代墊核決表（docs/approvals/adv-matrix.md）的五個新關卡；畫面一律顯示中文職稱，不顯示 adv_* 代碼
-  adv_area: '區經理', adv_ops: '營運主管', adv_train: '訓練總監', adv_eng: '工程主管', adv_fin: '財務主管' };
+  adv_area: '區經理', adv_ops: '營運主管', adv_train: '訓練總監', adv_eng: '工程主管', adv_fin: '財務主管',
+  // 2026-12-15 部門同仁給自己部門的總監：後端 step.label 會是「<部門>總監」，這裡只是沒有 label 時的保底
+  adv_dept: '部門總監' };
 /** 權限表可選的權限人（由低到高，spec §2） */
 export const THR_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];
 export const THR_ROLE_STORE_LABEL = { head: '店長／廠長', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長' };

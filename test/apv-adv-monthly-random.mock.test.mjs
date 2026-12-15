@@ -24,7 +24,7 @@ const AMOUNTS = [1, 500, 1500, 2000, 2001, 3000, 3001, 5000, 5001, 8000, 8001, 9
 const BRAND = { 'mala-gf': 'mala', 'mala-hq': 'mala', 'mzt-gf': 'mzt', 'mzt-hq': 'mzt', 'yiwu-js': 'yiwu' };
 /** 本檔自己的核決規則（不用被測程式的）：職稱的層級；一次送出所需的最高層級，eyes＝在本人權限內、改由任一位非本人高層看 */
 const LV = { sm: 10, fm: 10, hm: 20, osv: 20, am: 20, odir: 30, rdd: 30, ceo: 40, gm: 50, chair: 60 };
-const ROLE_LV = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, adv_ops: 30, brand_dir: 30, ceo: 40, gm: 50, chair: 60 };
+const ROLE_LV = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, adv_dept: 20, adv_ops: 30, brand_dir: 30, ceo: 40, gm: 50, chair: 60 };
 const TBL = { sm: [[2000, 20], [5000, 30], [10000, 40], [Infinity, 50]], osv: [[3000, 30], [8000, 40], [Infinity, 50]], hs: [[3000, 20], [8000, 40], [Infinity, 50]], odir: [[9000, 40], [Infinity, 50]] };
 const needOf = (t) => {
   const tb = t.unit === 'ck' ? null : TBL[t.title];
@@ -75,8 +75,8 @@ function oneRun(seed) {
   const signed = {};                                       // '清單#版次' → [[簽的人, 簽當時的層級]]
   const lvOf = (e) => LV[staff(e)[C.title]] || 0;
   const tOf = (i) => truth[i.form_id + '#' + i.form_rev];
-  /** 這個人（層級 lv）對這一筆夠不夠格。指定的財務主管（APV_ADV_HEADS）不看他現在的職稱，但只限專案經理表 3,000 以內 */
-  const able = (e, t, lv) => needOf(t).lv <= lv || (e === finHead && t.title === 'hs' && t.unit === 'dzy-hq' && !['training', 'eng'].includes(t.dept) && needOf(t).lv <= 20);
+  /** 這個人（層級 lv）對這一筆夠不夠格。指定的財務部總監（APV_ADV_HEADS）不看他現在的職稱，但只限財務部同仁 3,000 以內（2026-12-15 起部門同仁給自己部門總監） */
+  const able = (e, t, lv) => needOf(t).lv <= lv || (e === finHead && t.title === 'hs' && t.unit === 'dzy-hq' && t.dept === 'fin' && needOf(t).lv <= 20);
   /** 能看能簽的人：是某一關的候選人，而且每一筆他都夠格；不夠格的那幾筆，清單上要另有一關（沒被略過的）是給夠格的人 */
   const fit = (l) => {
     if (!matrix || l.status === 'done' || l.status === 'voided' || l.status === 'rejected') return;

@@ -11,7 +11,7 @@ var APV_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];   // 權限人代�
 var APV_TYPES = ['purchase', 'expense', 'personnel', 'advance', 'unitpay', 'travel'];   // 2026-12-13 travel＝差旅餐費（docs/approvals/travel-spec.md）
 // 2026-11-18 Eason（docs/remit/progress.md）：送單改三種＝個人代墊 advance、單位請款 unitpay、人事異動；請購 purchase、費用請款 expense 只留舊單顯示
 var APV_PAY_TYPES = ['expense', 'advance', 'unitpay', 'travel'];    // 有金額、有類別、結案推損益的「請款類」
-var APV_REMIT_TYPES = ['advance', 'unitpay', 'travel'];           // 核決權限 → 財務部主管 → 匯款清單出帳
+var APV_REMIT_TYPES = ['advance', 'unitpay', 'travel'];           // 核決權限 → 財務部主管 → 匯款清單出帳（個人代墊、差旅餐費在核決表開關打開後改走第 6 節，不附加財務部主管）
 var APV_HANDLER_DEPT = { purchase: 'purchase', expense: 'fin', personnel: 'hr', advance: 'fin', unitpay: 'fin', travel: 'fin' };   // 承辦部門代碼（org 正本，spec §14.8）
 // 單位自己的 brand_dir（沒有品牌辦公室的單位）：中央工廠＝廚藝總監 rdd（docs/org/spec.md 第 15 節）
 var APV_UNIT_DIR_TITLE = { ck: 'rdd' };
@@ -317,6 +317,8 @@ function apvCanSendPersonnel_(kind, sender, subject, ctx, isHr) {
  */
 function apvBuildRoute_(input) {
   if (input.type === 'advance' && input.advMatrix === true) return apvAdvBuild_(input);   // 2026-12-14 開關 APV_ADV_MATRIX_ON；關＝不進來，與原本逐字相同
+  // 2026-12-15 差旅餐費走同一張核決表：開關 APV_TRAVEL_MATRIX_ON（Approvals.gs 只在 APV_ADV_MATRIX_ON 也開時才給 true）；關＝不進來，與原本逐字相同
+  if (input.type === 'travel' && input.travelMatrix === true) return apvAdvBuild_(input);
   var ctx = input.ctx;
   var sender = input.sender;
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT[input.type] || '' };
@@ -436,6 +438,8 @@ function apvReassignMembers_(route, index, status, ctx) {
 // ============================================================
 // 6. 個人代墊核決表（2026-12-14 主管拍板；設計與決定 docs/approvals/adv-matrix.md）
 //   只用於 type=advance 且開關 APV_ADV_MATRIX_ON＝'1' 時新送（含退回再送）的單，以及月底彙整清單（ApprovalAdvMonthly.gs）。
+//   2026-12-15 起差旅餐費 type=travel 在 APV_TRAVEL_MATRIX_ON 也開時走同一張表（金額＝整張單核定總額）；月底彙整清單不收差旅。
+//   2026-12-15 總部「部門同仁」一律給自己部門的總監（adv_dept）；舊的 adv_train／adv_eng／adv_fin 只留給已送出的單（路線快照）。
 //   依「送件人職稱 × 單筆金額」，由低到高逐關都要簽；簽完直接待出帳，不再自動附加財務部主管。
 //   找人一律只看主要單位／主要部門／主要職稱，兼任（extra_depts、store.sm@）不算。共用函式對其他單種的兼任行為不變。
 //   辨識方式：route.matrix（整條路線）、step.mx（這一關用本節的規則找人）。
@@ -456,32 +460,33 @@ var APV_ADV_MATRIX = {
   roles: {
     adv_area: { label: '區經理', by: 'region_head' },
     adv_ops: { label: '營運主管', by: 'office_title', title: 'odir' },
-    adv_train: { label: '訓練總監', by: 'dept_head', dept: 'training', title: 'hm' },
-    adv_eng: { label: '工程主管', by: 'dept_head', dept: 'eng', title: 'hm' },
-    adv_fin: { label: '財務主管', by: 'dept_head', dept: 'fin', title: 'hm' }
+    // 部門同仁的第一關（2026-12-15）：送件人「送出當時的主要部門」的總監（沒有 dept＝看送件人；路線上的送件人部門由 apvRCtx_ 固定成 matrix.dept）。
+    // 顯示名稱＝「<部門名稱>總監」（apvAdvRoleLabel_ 取 org 正本）；這裡的 label 只在不知道部門時用。
+    adv_dept: { label: '部門總監', by: 'dept_head', title: 'hm' },
+    // ↓ 舊代碼（2026-12-14～15 送出的單的路線快照裡有）：新送的單不再產生，只用來讓舊單照舊找到同一位。刪了舊單會變「找不到簽核人」，不要刪。
+    adv_train: { label: '訓練總監', by: 'dept_head', dept: 'training', title: 'hm', legacy: true },
+    adv_eng: { label: '工程主管', by: 'dept_head', dept: 'eng', title: 'hm', legacy: true },
+    adv_fin: { label: '財務主管', by: 'dept_head', dept: 'fin', title: 'hm', legacy: true }
   },
   tables: {
     store: { name: '店長', rows: [[2000, 'adv_area'], [5000, 'adv_ops'], [10000, 'ceo'], [null, 'gm']] },
     area: { name: '區經理、督導', rows: [[3000, 'adv_ops'], [8000, 'ceo'], [null, 'gm']] },
-    trainer: { name: '訓練專員', rows: [[3000, 'adv_train'], [8000, 'ceo'], [null, 'gm']] },
-    engineer: { name: '工程主任', rows: [[3000, 'adv_eng'], [8000, 'ceo'], [null, 'gm']] },
-    pm: { name: '專案經理', rows: [[3000, 'adv_fin'], [8000, 'ceo'], [null, 'gm']] },
+    // 2026-12-15 主管：「每個部門都是給自己部門總監簽」。取代原本的訓練專員／工程主任／專案經理三張表（級距相同）
+    dept: { name: '部門同仁', rows: [[3000, 'adv_dept'], [8000, 'ceo'], [null, 'gm']] },
     director: { name: '總監', rows: [[9000, 'ceo'], [null, 'gm']] }
   },
   senders: [
     { title: 'sm', table: 'store' },
     { title: 'am', table: 'area' },
     { title: 'osv', table: 'area' },
-    { title: 'hs', dept: 'training', table: 'trainer' },
-    { title: 'hs', dept: 'eng', table: 'engineer' },
-    { title: 'hs', table: 'pm' },
+    { title: 'hs', table: 'dept' },
     { title: 'hm', table: 'director' },
     { title: 'odir', table: 'director' },
     { title: 'rdd', table: 'director' }
   ]
 };
 /** 層級高低（月底彙整把多張單的簽核人排成由低到高用） */
-var APV_ADV_LEVEL = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, brand_dir: 30, adv_ops: 30, ceo: 40, gm: 50, chair: 60 };
+var APV_ADV_LEVEL = { head: 10, adv_area: 20, adv_train: 20, adv_eng: 20, adv_fin: 20, adv_dept: 20, brand_dir: 30, adv_ops: 30, ceo: 40, gm: 50, chair: 60 };
 /** 整張只剩送件人本人核准時多留的那一關由誰看（由低到高）；順序見 apvAdvEyes_。個人代墊新規則任何情況都不再給財務部主管（fin_head） */
 var APV_ADV_EYES = ['ceo', 'gm', 'chair'];
 
@@ -509,7 +514,9 @@ function apvAdvEyesFull_(chain) {
 /** 這條路線是不是「只剩本人核准、多留一位非本人」（matrix.chain 這時是 apvAdvEyes_ 的順序，不是由低到高） */
 function apvAdvIsEyes_(route) { return !!(route && route.matrix) && (route.steps || []).some(function (s) { return !!s.self; }); }
 
-function apvAdvRoleLabel_(role) {
+/** 關卡的中文名。部門總監（adv_dept）有給部門與 org 時＝「<部門名稱>總監」（例：資訊部總監）；其餘照表上的 label */
+function apvAdvRoleLabel_(role, dept, org) {
+  if (role === 'adv_dept' && dept && org && org.dept && org.dept[dept]) return org.dept[dept].name + '總監';
   return APV_ADV_MATRIX.roles.hasOwnProperty(role) ? APV_ADV_MATRIX.roles[role].label : (APV_ROLE_LABEL[role] || role);
 }
 
@@ -531,20 +538,36 @@ function apvAdvRowIndex_(rows, amount) {
   return -1;
 }
 
-/** 三個部門主管關的部門代碼（APV_ADV_HEADS 可指定的鍵） */
-function apvAdvHeadDepts_() {
-  return Object.keys(APV_ADV_MATRIX.roles).map(function (r) { return APV_ADV_MATRIX.roles[r]; })
-    .filter(function (x) { return x.by === 'dept_head'; }).map(function (x) { return x.dept; });
+/**
+ * APV_ADV_HEADS 可指定的部門代碼：org 正本裡啟用中的總部（dzy-hq）部門（2026-12-15 起，原本只有 training／eng／fin）。
+ * 沒給 org（讀不到）＝舊三個鍵，跟改版前一樣。
+ */
+function apvAdvHeadDepts_(org) {
+  if (!org || !org.list || !Array.isArray(org.list.dept)) {
+    return Object.keys(APV_ADV_MATRIX.roles).map(function (r) { return APV_ADV_MATRIX.roles[r]; })
+      .filter(function (x) { return x.by === 'dept_head' && !!x.dept; }).map(function (x) { return x.dept; });
+  }
+  return org.list.dept.filter(function (d) { return d.active && d.parent === 'dzy-hq'; }).map(function (d) { return d.code; });
+}
+/** dept 是不是啟用中的總部部門（部門總監 adv_dept 只在這種部門找人；空白、停用、查無＝這一關沒人，略過往上） */
+function apvAdvHqDept_(org, dept) {
+  var d = dept && org && org.dept ? org.dept[dept] : null;
+  return !!d && d.active && d.parent === 'dzy-hq';
+}
+/** 部門主管關要找哪個部門：舊三關＝固定的部門；adv_dept＝送件人（of）的部門 */
+function apvAdvDeptOf_(spec, of) {
+  return spec.dept ? spec.dept : (of && of.dept ? of.dept : '');
 }
 
 /**
- * 解析 Script Property APV_ADV_HEADS：「training:<編號>,eng:<編號>,fin:<編號>」。
+ * 解析 Script Property APV_ADV_HEADS：「<部門代碼>:<編號>,…」（例 training:DZY001,eng:DZY002,fin:DZY003,it:DZY004）。
+ * depts＝可指定的部門代碼（apvAdvHeadDepts_(org)）；沒給＝舊三個鍵。
  * 回 {部門: {emp, error}}；沒指定的部門沒有鍵（＝找主要部門總監）。error 非空＝這一關視為沒人＋警示，不默默換人：
- * 編號格式錯、同部門寫兩次 → 該部門 bad_format；有整段看不懂的內容（不知道指的是哪個部門）→ 其餘沒正確指定的部門全部 bad_format。
+ * 編號格式錯、同部門寫兩次 → 該部門 bad_format；有整段看不懂的內容（不知道指的是哪個部門，含停用或打錯的部門代碼）→ 其餘沒正確指定的部門全部 bad_format。
  */
-function apvAdvParseHeads_(raw) {
+function apvAdvParseHeads_(raw, depts) {
   var out = {};
-  var depts = apvAdvHeadDepts_();
+  depts = Array.isArray(depts) ? depts : apvAdvHeadDepts_();
   var junk = false;
   String(raw === undefined || raw === null ? '' : raw).split(',').forEach(function (tok) {
     var t = tok.trim();
@@ -591,25 +614,30 @@ function apvAdvMembers_(role, of, ctx) {
   if (spec.by === 'office_title') {
     return ctx.people.filter(function (p) { return !!of && of.brand !== '' && ok(p) && p.title === spec.title && p.ladder === 'office' && p.brand === of.brand; });
   }
-  var h = apvAdvHeadOf_(spec.dept, ctx);
+  var dept = apvAdvDeptOf_(spec, of);
+  if (!spec.dept && !apvAdvHqDept_(ctx.org, dept)) return [];   // adv_dept：送件人沒有部門、部門停用或查無 → 沒人（略過往上）；不猜部門
+  var h = apvAdvHeadOf_(dept, ctx);
   if (h) return !h.error && ok(h.person) ? [h.person] : [];
-  return ctx.people.filter(function (p) { return ok(p) && p.unit === 'dzy-hq' && p.dept === spec.dept && p.title === spec.title; });
+  return ctx.people.filter(function (p) { return ok(p) && p.unit === 'dzy-hq' && p.dept === dept && p.title === spec.title; });
 }
 
 function apvAdvNewStep_(role, of, ctx) {
   var st = apvNewStep_(role, of, ctx);
   if (role === 'adv_area') st.scope = of ? of.unit : '';
   else if (role === 'adv_ops') st.scope = apvScope_('brand_dir', of, ctx);
-  else if (APV_ADV_MATRIX.roles.hasOwnProperty(role)) st.scope = 'dzy-hq/' + APV_ADV_MATRIX.roles[role].dept;
+  else if (APV_ADV_MATRIX.roles.hasOwnProperty(role)) st.scope = 'dzy-hq/' + apvAdvDeptOf_(APV_ADV_MATRIX.roles[role], of);
   st.mx = 1;
-  st.label = apvAdvRoleLabel_(role);
+  st.label = apvAdvRoleLabel_(role, of ? of.dept : '', ctx && ctx.org);
   return st;
 }
 
-/** 建路線（apvBuildRoute_ 在 advMatrix 時轉來）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才多留一位非本人（apvAdvEyes_） */
+/**
+ * 建路線（apvBuildRoute_ 在 advMatrix／travelMatrix 時轉來；個人代墊與差旅餐費同一套）。圖上有的＝逐關；圖上沒有的＝現行級距那一關，只剩本人核准才多留一位非本人（apvAdvEyes_）。
+ * 不附加財務部主管；handler 照單種（兩種都是 fin）。
+ */
 function apvAdvBuild_(input) {   // matrix.dept＝送出當時的部門（apv_forms 只記單位）：逐關找人（apvRCtx_）與月底清單分張都用它，送件人後來調動也不變
   var ctx = input.ctx, sender = input.sender;
-  var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.advance || '' };
+  var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT[input.type] || '' };
   var key = apvAdvTableOf_(sender);
   if (key) {
     var rows = APV_ADV_MATRIX.tables[key].rows;
@@ -688,7 +716,7 @@ function apvAdvAdvance_(route0, ctx) {
     }
     if (prior && !step.override) {
       step.status = 'done'; step.by = prior; step.at = lastAt; step.dup = true;
-      dups.push({ index: i, role: step.role, by: prior });
+      dups.push(step.role === 'adv_dept' && step.label ? { index: i, role: step.role, by: prior, label: step.label } : { index: i, role: step.role, by: prior });
       continue;
     }
     if (cands.length) return out('signing', i, cands);
@@ -696,10 +724,11 @@ function apvAdvAdvance_(route0, ctx) {
     var sk = { role: step.role, next: null };
     if (!step.override) {
       var spec = APV_ADV_MATRIX.roles.hasOwnProperty(step.role) ? APV_ADV_MATRIX.roles[step.role] : null;
-      var hd = spec && spec.by === 'dept_head' ? apvAdvHeadOf_(spec.dept, ctx) : null;
+      var hd = spec && spec.by === 'dept_head' ? apvAdvHeadOf_(apvAdvDeptOf_(spec, apvFindPerson_(ctx, step.of)), ctx) : null;
       if (hd && hd.error) { step.warn = 'head_' + hd.error; sk.warn = step.warn; }
       else if (apvAdvMembers_(step.role, apvFindPerson_(ctx, step.of), Object.assign({}, ctx, { exclude: [] })).some(function (p) { return p.emp === step.of; })) { step.self_skip = true; sk.self = true; }
     }
+    if (step.role === 'adv_dept' && step.label) sk.label = step.label;   // 事件文字寫「資訊部總監」而不是「部門總監」
     skips.push(sk);
     if (i + 1 < steps.length) { sk.next = steps[i + 1].role; continue; }
     if (others && !APV_ADV_MATRIX.topVacantUp) continue;
@@ -729,32 +758,37 @@ function apvAdvReassign_(route, step, status, ctx) {
 }
 
 /**
- * 核決權限頁的唯讀資料（apvThresholdGet 的 adv）：表、三位部門主管、警示。ctx：{org, people, byEmp, advHeads}
- * heads：{dept, dept_name, role, label, emp_no, name, ok, source:'assigned'|'dept_head'|'none', error, people}
- * warnings：{code:'multi'|'vacant'|'head_bad_format'|'head_not_found'|'head_inactive', role, label, scope, names}
+ * 核決權限頁的唯讀資料（apvThresholdGet 的 adv）：表、各部門總監、警示。ctx：{org, people, byEmp, advHeads}
+ * heads（2026-12-15 起每個啟用中的總部部門一列）：{dept, dept_name, role:'adv_dept', label:'<部門>總監', emp_no, name, ok, source:'assigned'|'dept_head'|'none', error, people}
+ * warnings：{code:'multi'|'vacant'|'head_bad_format'|'head_not_found'|'head_inactive', role, label, scope, names}。
+ *   部門總監的 multi／vacant 只在該部門有已開通的部門同仁（hs）時才提醒（管理部等沒有部門同仁、不設總監的部門不吵）；指定人有問題一律提醒。
  */
 function apvAdvInfo_(ctx0) {
   var ctx = Object.assign({}, ctx0, { exclude: [] });
   var warnings = [], heads = [];
   var view = function (p) { return { emp: p.emp, name: p.name }; };
-  var check = function (role, scope, ms) {
+  var check = function (role, scope, ms, label) {
     if (ms.length === 1) return;
-    warnings.push({ code: ms.length ? 'multi' : 'vacant', role: role, label: apvAdvRoleLabel_(role), scope: scope, names: ms.map(function (p) { return p.name; }) });
+    warnings.push({ code: ms.length ? 'multi' : 'vacant', role: role, label: label || apvAdvRoleLabel_(role), scope: scope, names: ms.map(function (p) { return p.name; }) });
   };
   Object.keys(APV_ADV_MATRIX.roles).forEach(function (role) {
-    var s = APV_ADV_MATRIX.roles[role];
-    if (s.by === 'dept_head') {
-      var h = apvAdvHeadOf_(s.dept, ctx);
-      var ms = apvAdvMembers_(role, null, ctx);
-      var one = h ? h.person : (ms.length === 1 ? ms[0] : null);
-      heads.push({ dept: s.dept, dept_name: ctx.org.dept[s.dept] ? ctx.org.dept[s.dept].name : s.dept, role: role, label: s.label,
-        emp_no: h ? h.emp : (one ? one.emp : ''), name: one ? one.name : '', ok: ms.length > 0, source: h ? 'assigned' : (ms.length ? 'dept_head' : 'none'),
-        error: h ? h.error : '', people: ms.map(view) });
-      if (h && h.error) warnings.push({ code: 'head_' + h.error, role: role, label: s.label, scope: s.dept, names: one ? [one.name] : [] });
-      else check(role, s.dept, ms);
-    } else if (s.by === 'office_title') {
+    if (APV_ADV_MATRIX.roles[role].by === 'office_title') {
       ctx.org.list.unit.forEach(function (u) { if (u.active && u.ladder === 'office') check(role, u.name, apvAdvMembers_(role, { brand: u.parent }, ctx)); });
     }
+  });
+  apvAdvHeadDepts_(ctx.org).forEach(function (dept) {
+    var of = { dept: dept };
+    var label = apvAdvRoleLabel_('adv_dept', dept, ctx.org);
+    var dname = ctx.org.dept[dept] ? ctx.org.dept[dept].name : dept;
+    var h = apvAdvHeadOf_(dept, ctx);
+    var ms = apvAdvMembers_('adv_dept', of, ctx);
+    var one = h ? h.person : (ms.length === 1 ? ms[0] : null);
+    heads.push({ dept: dept, dept_name: dname, role: 'adv_dept', label: label,
+      emp_no: h ? h.emp : (one ? one.emp : ''), name: one ? one.name : '', ok: ms.length > 0, source: h ? 'assigned' : (ms.length ? 'dept_head' : 'none'),
+      error: h ? h.error : '', people: ms.map(view) });
+    var staffed = ctx.people.some(function (p) { return p.opened && p.unit === 'dzy-hq' && p.dept === dept && p.title === 'hs'; });
+    if (h && h.error) warnings.push({ code: 'head_' + h.error, role: 'adv_dept', label: label, scope: dept, names: one ? [one.name] : [] });
+    else if (staffed) check('adv_dept', dname, ms, label);
   });
   ['ceo', 'gm'].forEach(function (role) { check(role, '', apvAdvMembers_(role, null, ctx)); });
   var tables = Object.keys(APV_ADV_MATRIX.tables).map(function (k) {

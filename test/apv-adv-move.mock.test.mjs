@@ -146,7 +146,7 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const t = make(), tid = send(t, 'DZY914', 3000).data.id;
   move(t, 'DZY914', 'dzy-hq', 'eng', 'hs'); decide(t, 'DZY915', tid, 'reject', 'x');
   const tr = resubmit(t, 'DZY914', tid, 3000);
-  ok(tr.ok && tr.data.route.matrix.table === 'engineer' && tr.data.route.matrix.dept === 'eng' && cands(t, tid) === 'DZY921', '總部換部門退回再送：改套工程主任表、工程主管簽', tr.data.route);
+  ok(tr.ok && tr.data.route.matrix.table === 'dept' && tr.data.route.matrix.dept === 'eng' && tr.data.route.steps[0].label === '工程部總監' && cands(t, tid) === 'DZY921', '總部換部門退回再送：改由新部門（工程部）總監簽', tr.data.route);
 
   const o = make(), oid = send(o, 'DZY902', 800).data.id;
   move(o, 'DZY902', 'mzt-gf', '', 'sm'); decide(o, 'DZY916', oid, 'reject', 'x');
@@ -190,7 +190,7 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const n = app.ppl.filter((p) => post(app, p[0], 'apvThresholdGet').ok).length;
   ok(n > 20 && leak.length === 0, `開關 ${on}：${n} 位非管理者（含人資、財務、總經理）讀得到級距，回應只有 ver、rows`, leak);
   const a = post(app, 'admin', 'apvThresholdGet').data.adv;
-  ok(!!a && a.on === (on === '1') && a.heads.length === 3 && a.tables.length === 6, `　開關 ${on}：管理者看得到`);
+  ok(!!a && a.on === (on === '1') && a.heads.length === 11 && a.tables.length === 4, `　開關 ${on}：管理者看得到`);
 });
 {
   const app = make();

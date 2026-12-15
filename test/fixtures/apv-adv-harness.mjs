@@ -129,7 +129,7 @@ export const HOUR = 3600 * 1000;
 /** 台北時間字串 'YYYY-MM-DD HH:mm' → 毫秒 */
 export const tp = (s) => Date.parse(s.replace(' ', 'T') + ':00+08:00');
 
-/** opts：{people（改好的名單）, dir（.gs 資料夾）, on, heads, monthly, now} */
+/** opts：{people（改好的名單）, dir（.gs 資料夾）, on, heads, monthly, travelMatrix, now} */
 export function freshApp(opts) {
   opts = opts || {};
   const people = opts.people || PEOPLE;
@@ -163,6 +163,7 @@ export function freshApp(opts) {
   if (opts.on !== undefined) app.props.APV_ADV_MATRIX_ON = opts.on;
   if (opts.heads !== undefined) app.props.APV_ADV_HEADS = opts.heads;
   if (opts.monthly !== undefined) app.props.APV_ADV_MONTHLY_ON = opts.monthly;
+  if (opts.travelMatrix !== undefined) app.props.APV_TRAVEL_MATRIX_ON = opts.travelMatrix;   // 2026-12-15 差旅走核決表
   app.tok = { admin: sb.issueToken_({ id: 'u001', role: 'admin', node: '' }) };
   people.forEach((p) => { app.tok[p[0]] = sb.issueToken_({ id: MZ(p[0]), role: p[2], node: '' }); });
   return app;
