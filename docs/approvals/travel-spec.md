@@ -76,6 +76,8 @@
 ### 1.5 開關
 Script Property `APV_TRAVEL_ON`（mini `.env` 的 `GAS_PROP_APV_TRAVEL_ON`，app.json props 要加一列）：只有值恰好是 `'1'` 才開放「新送」travel。關掉時：送單頁不出現這個種類、apvSubmit 拒絕；**已存在的 travel 單照常簽核、匯款、推損益、再送**（再送不看開關，同既有 expense 的做法）。這是第一層「退回」。
 
+
+另一個開關 `APV_TRAVEL_MATRIX_ON`（2026-12-15，mini `.env` 的 `GAS_PROP_APV_TRAVEL_MATRIX_ON`）只管差旅的**簽核路線**（見 7.1），不管能不能送單；要 `APV_ADV_MATRIX_ON` 也開才生效。
 ---
 
 ## 2. 誰來算、放哪、退路
@@ -253,6 +255,8 @@ Script Property `APV_TRAVEL_ON`（mini `.env` 的 `GAS_PROP_APV_TRAVEL_ON`，app
 確認頁說「沿用費用請款」。系統裡 2026-11-18 起「費用請款」已拆成個人代墊／單位請款，**同仁先付、公司還錢的現行做法＝個人代墊 advance**。travel 完全比照 advance：
 - 加進 `APV_TYPES`、`APV_PAY_TYPES`、`APV_REMIT_TYPES`（ApprovalRoute.gs:11、13、14），`APV_HANDLER_DEPT.travel='fin'`（:15），`APV_TYPE_NAME.travel='差旅餐費'`（Approvals.gs:42），`APV_SUBMIT_TYPES` 依開關動態加（:41）。
 - 路線：核決權限表 `spend` 四級（依合計）→ 財務部主管 → 匯款清單出帳（標記已匯款＝結案），本人在權限內＝本人核准，全部沿用 apvBuildRoute_（ApprovalRoute.gs:317）。
+- **2026-12-15 改版（主管「選項一」，契約 `adv-matrix.md` 1.6 節）**：開關 `APV_TRAVEL_MATRIX_ON` 恰好 `'1'` 而且 `APV_ADV_MATRIX_ON` 也恰好 `'1'` 時，新送與退回再送的差旅單改走**個人代墊核決表**：依送件人主要職稱＋整張單核定總額，由低到高逐關簽（同一套略過、本人不簽自己、最高一級沒人往上補、例外），**不再有財務部主管那一關**，簽完 `handling` 進匯款清單（承辦照舊 fin）。不在表上的送件人（計時、正職、行政、央廚同仁、廠長、高層）＝上面的 `spend` 級距一關，只剩本人核准時多留一位非本人高層（不是財務部主管）。任一開關不是恰好 `'1'`＝本節上一條原樣。已送出的單看路線快照、不看開關。月底彙整清單不收差旅。`apvTravelQuote` 的 `route` 在走核決表時多 `matrix`（同 `apvRoutePreview`）。
+  - 例：品牌辦公室區督導送 953 元 → 原本＝本人就是品牌辦公室單位主管 → 本人核准 → 財務部主管；改版後＝同品牌辦公室的營運總監一關（該品牌沒有營運總監＝略過給執行長）。
 - 匯款清單（apvRemitRow_，Approvals.gs:1754）：date＝起日、date_label「出差日」、payee＝送件人（同 advance）、self_pay true、category 顯示「差旅餐費」、desc＝事由摘要；多回 `travel:{drive,transit,park,meal}`。
 
 ### 7.2 損益
