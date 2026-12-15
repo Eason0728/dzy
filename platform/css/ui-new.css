@@ -225,6 +225,7 @@
 :root[data-ui="new"] .hn2-who { display: none; }
 :root[data-ui="new"] .hn2-seg {
   display: flex;
+  flex-wrap: wrap;                 /* 特大字級放不下時整顆鈕換到第二排，單顆鈕內不折行 */
   background: var(--sidebar-2);
   border-radius: 10px;
   padding: 3px;
@@ -232,7 +233,7 @@
 }
 :root[data-ui="new"] .hn2-segbtn {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: center;
   align-items: baseline;
   gap: 0 6px;
@@ -397,7 +398,7 @@
   :root[data-ui="new"] .hn2-title { margin: 0; font-size: calc(23px * var(--fz)); font-weight: 700; letter-spacing: -.01em; }
   :root[data-ui="new"] .hn2-sub { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-sm); }
   :root[data-ui="new"] .hn2-seg { margin: 12px 0 4px; }
-  :root[data-ui="new"] .hn2-segbtn { flex: 1 1 0; min-width: 0; padding: 8px 2px; font-size: calc(13.5px * var(--fz)); gap: 0 4px; }
+  :root[data-ui="new"] .hn2-segbtn { flex: 1 1 auto; min-width: 0; padding: 8px 6px; font-size: calc(13.5px * var(--fz)); gap: 0 4px; }
   :root[data-ui="new"] .hn2-cols { display: block; margin-top: 0; }
   :root[data-ui="new"] .hn2-dep { margin: 16px 6px 6px; }
   :root[data-ui="new"] .hn2-dept:first-child .hn2-dep { margin-top: 14px; }
