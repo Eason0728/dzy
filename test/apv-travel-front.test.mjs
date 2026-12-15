@@ -136,6 +136,22 @@ function sampleState() {
   ok(st.localProblems(S, TODAY).some((x) => x.uid === d.uid && /手填公里數/.test(x.msg)), '地圖失敗又沒手填：擋');
   d.manual = '12.3';
   ok(!st.localProblems(S, TODAY).some((x) => x.uid === d.uid), '地圖失敗＋手填合法公里：通過本機檢查');
+  {   // 2026-12-16：手填 35 公里（地圖查不到之後）能正常組出送單 body；已按過「查距離」就不再顯示後端的「要先按查距離」
+    d.manual = '35';
+    const bd = st.buildBody(S).items.find((x) => x.k === 'drive');
+    ok(bd && bd.manual_km === 35 && bd.geo_fail_id === 'G9' && bd.geo_id === undefined, '手填 35：body 帶 manual_km＝35＋geo_fail_id、不帶 geo_id');
+    d.manual = '35.0'; ok(st.manualKm(d) === 35, '手填 35.0 也算合法'); d.manual = '35.25'; ok(st.manualKm(d) === null, '手填 2 位小數：本機擋');
+    d.manual = '';
+    const di = S.items.indexOf(d);
+    const noKm = { path: 'items[' + di + ']', code: 'drive_no_km', msg: '要先按「查距離」' };
+    const other = { path: 'items[' + di + '].note', code: 'dup_need_note', msg: '同一天同一段路要寫原因' };
+    eq(st.visibleErrors([noKm, other], S.items).map((e) => e.code), ['dup_need_note'], '按過查距離（查不到）：拿掉「要先按查距離」，其他錯誤照留');
+    d.geo = null;
+    eq(st.visibleErrors([noKm, other], S.items).map((e) => e.code), ['drive_no_km', 'dup_need_note'], '還沒按過查距離：「要先按查距離」照顯示');
+    d.geo = { key: st.geoKey(d), state: 'fail', id: 'G9', status: 'unavailable' };
+    ok(/地點名稱/.test(lib.TRAVEL_GEO_MSG.not_found) && /里名可不寫/.test(lib.TRAVEL_GEO_MSG.not_found), '找不到的提示說明地點名稱與里名');
+    d.manual = '12.3';
+  }
   S.desc = '  ';
   ok(st.localProblems(S, TODAY).some((x) => /出差事由/.test(x.msg)), '沒填事由：擋');
   const E = st.newState(TODAY);
