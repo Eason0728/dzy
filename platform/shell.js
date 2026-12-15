@@ -1412,6 +1412,8 @@ function syncChildren(parent, wanted) {
 }
 
 const HOME_FOOT_NOTE = '同一家店、同一種提醒合成一行；點一行直接進到那一頁。';
+let homeFilterKeep = 'all';   // 篩選與手機「都處理好了」展開：整頁重畫（例如剛登入時帳號設定回來）時帶著走；從別頁回首頁（renderHome）才歸零
+let homeDoneOpenKeep = false;
 let homeUi = null;   // 目前畫著的新外觀首頁：{ root, mobile, cards:Map(id→{card,list}), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter, doneOpen }
 
 function homeWho() {
@@ -1477,7 +1479,7 @@ function renderHomeToday() {
   }
   colKids.push(el('aside', { class: 'hn2-side' }, [loadBox, doneBox, failBox]));
   const root = el('div', { class: 'hn2', 'data-role': 'hn-home' }, [el('div', { class: 'hn2-head' }, headKids), el('div', { class: 'hn2-cols' }, colKids)]);
-  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter: 'all', doneOpen: false };
+  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter: homeFilterKeep, doneOpen: homeDoneOpenKeep };
   viewContentEl.appendChild(root);
   layoutHome(root);
 }
@@ -1612,13 +1614,13 @@ function layoutHome(root) {
 
 function setHomeFilter(id) {
   if (!homeUi || !HOME_SEGS.some((g) => g.id === id) || homeUi.filter === id) return;
-  homeUi.filter = id;
+  homeUi.filter = homeFilterKeep = id;
   layoutHome(homeUi.root);
 }
 
 function toggleHomeDone() {
   if (!homeUi) return;
-  homeUi.doneOpen = !homeUi.doneOpen;
+  homeUi.doneOpen = homeDoneOpenKeep = !homeUi.doneOpen;
   layoutHome(homeUi.root);
 }
 
@@ -2198,6 +2200,8 @@ async function renderHome() {
   await teardownCurrent();
   currentShellPage = 'home';
   lastShellPage = 'home';
+  homeFilterKeep = 'all';
+  homeDoneOpenKeep = false;
   renderTopNav();
   clearChildren(viewNavEl);
   renderHomeCards();

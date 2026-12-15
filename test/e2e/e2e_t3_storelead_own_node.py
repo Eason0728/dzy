@@ -31,8 +31,8 @@ def main():
             login(page, base, 'lead')
 
             page.wait_for_selector('[data-role="module-card"]')
-            ids = [c.get_attribute('data-module') for c in page.locator('[data-role="module-card"]').all()]
-            check(ids == ['audit-stock', 'audit-ops', 'bulletin', 'approvals', 'eval'], '店長首頁只有兩張稽核卡片＋公告專區＋表單簽核＋績效評核（人人可填），實際：%s' % ids)
+            ids = sorted(page.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)'))   # 2026-12-15 首頁改版：卡片不再依 registry 順序排，比集合（一次取完）
+            check(ids == sorted(['audit-stock', 'audit-ops', 'bulletin', 'approvals', 'eval']), '店長首頁只有兩張稽核卡片＋公告專區＋表單簽核＋績效評核（人人可填），實際：%s' % ids)
 
             page.click('[data-role="module-card"][data-module="audit-stock"] .todo-head')  # 卡片中間是提醒列（點了會進該列的分頁），進模組要點組頭
             page.wait_for_selector('[data-role="view-nav"] .nav-item')

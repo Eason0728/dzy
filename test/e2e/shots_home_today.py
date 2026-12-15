@@ -112,13 +112,18 @@ def run_page(pw, mock, base, width, fz, scenario, query=''):
     else:
         page.wait_for_function("() => document.querySelectorAll('[data-role=module-card]').length > 0 && ![...document.querySelectorAll('[data-role=alert-list]')].some(l => l.textContent.includes('讀取中'))", timeout=20000)
         page.wait_for_timeout(500)
+    # 圖示都載入再拍
+    try:
+        page.wait_for_function("() => [...document.querySelectorAll('.module-icon')].every(i => i.complete && i.naturalWidth > 0)", timeout=8000)
+    except Exception:
+        pass
     if scenario == 'f':
         page.click('[data-hn-seg="overdue"]')
         page.wait_for_timeout(200)
     if scenario == 'g':
         page.click('[data-m-act="done-toggle"]')
         page.wait_for_timeout(200)
-    if scenario != 'd':   # 「登入成功」提示會蓋住畫面，等它消失再拍
+    if True:   # 「登入成功」提示會蓋住畫面，等它消失再拍
         try:
             page.wait_for_function("() => { const t = document.querySelector('.toast-stack'); return !t || !t.children.length; }", timeout=10000)
         except Exception:
