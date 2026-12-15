@@ -56,7 +56,7 @@ function oneRun(seed) {
   const forms = () => rowsOf(app, 'apv_forms');
   const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', title: s[C.title], at: app.now, amount: Number(f.amount), desc: JSON.parse(f.body_json).desc }; };
 
-  /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運主管、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
+  /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運總監、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
   const entitled = (who, t) => {
     const p = staff(who), u = p[C.unit], ti = p[C.title];
     if (who === t.emp || who === 'DZY904' || who === 'DZY912') return true;                   // 財務部主管（含兼任）：現行規則看得到全部
@@ -75,7 +75,7 @@ function oneRun(seed) {
   const signed = {};                                       // '清單#版次' → [[簽的人, 簽當時的層級]]
   const lvOf = (e) => LV[staff(e)[C.title]] || 0;
   const tOf = (i) => truth[i.form_id + '#' + i.form_rev];
-  /** 這個人（層級 lv）對這一筆夠不夠格。指定的財務主管（APV_ADV_HEADS）不看他現在的職稱，但只限專案經理表 3,000 以內 */
+  /** 這個人（層級 lv）對這一筆夠不夠格。指定的財務部總監（APV_ADV_HEADS）不看他現在的職稱，但只限專案經理表 3,000 以內 */
   const able = (e, t, lv) => needOf(t).lv <= lv || (e === finHead && t.title === 'hs' && t.unit === 'dzy-hq' && !['training', 'eng'].includes(t.dept) && needOf(t).lv <= 20);
   /** 能看能簽的人：是某一關的候選人，而且每一筆他都夠格；不夠格的那幾筆，清單上要另有一關（沒被略過的）是給夠格的人 */
   const fit = (l) => {

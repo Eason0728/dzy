@@ -68,12 +68,12 @@ function realLists(app, who) {
   const pv = post(app, 'DZY902', 'apvRoutePreview', { type: 'advance', amount: 4800 });
   ok(pv.ok && lib.isMatrixRoute(pv.data), '真後端：apvRoutePreview 回 matrix（前端 isMatrixRoute 認得）', Object.keys(pv.data || {}));
   const hint = lib.advHintText(pv.data), box = routeHtml(pv.data, 'advance', esc);
-  ok(hint === '區經理 → 營運主管', '送單預告：4,800 的店長＝區經理 → 營運主管（兩位都有人，沒有「略過」）', hint);
-  ok(box.includes('第 1 關：區經理：由 測試巳 簽') && box.includes('第 2 關：營運主管：由 測試丙 簽') && box.includes('「店長」') && box.includes('2 關'), '確認框逐關：中文職稱、真的候選人姓名', text(box));
+  ok(hint === '區經理 → 營運總監', '送單預告：4,800 的店長＝區經理 → 營運總監（兩位都有人，沒有「略過」）', hint);
+  ok(box.includes('第 1 關：區經理：由 測試巳 簽') && box.includes('第 2 關：營運總監：由 測試丙 簽') && box.includes('「店長」') && box.includes('2 關'), '確認框逐關：中文職稱、真的候選人姓名', text(box));
   noCode(hint + box, '預告與確認框不含 adv_');
-  const pv2 = post(app, 'DZY926', 'apvRoutePreview', { type: 'advance', amount: 4800 });   // 沒劃區、品牌也沒有營運主管
+  const pv2 = post(app, 'DZY926', 'apvRoutePreview', { type: 'advance', amount: 4800 });   // 沒劃區、品牌也沒有營運總監
   const h2 = lib.advHintText(pv2.data), b2 = routeHtml(pv2.data, 'advance', esc);
-  ok(h2.includes('區經理（目前沒有人，略過）') && h2.includes('營運主管（目前沒有人，略過）') && (b2.match(/目前沒有人，略過/g) || []).length >= 2, '沒人的關：預告與確認框都寫「目前沒有人，略過」', [h2, text(b2)]);
+  ok(h2.includes('區經理（目前沒有人，略過）') && h2.includes('營運總監（目前沒有人，略過）') && (b2.match(/目前沒有人，略過/g) || []).length >= 2, '沒人的關：預告與確認框都寫「目前沒有人，略過」', [h2, text(b2)]);
   ok(h2.split('略過').length - 1 === 2, '預告每一關的「略過」只出現一次（兩關兩個，沒有重複）', h2);
   const off = make({ on: '0' });
   const pvOff = post(off, 'DZY902', 'apvRoutePreview', { type: 'advance', amount: 4800 });
@@ -88,14 +88,14 @@ function realLists(app, who) {
   const get = () => post(app, 'DZY902', 'apvGet', { id }).data;
   let g = get();
   let html = cards.detailHtml(g, esc, fmt);
-  ok(html.includes('區經理：等 測試巳 簽') && html.includes('營運主管：由 測試丙 簽') && lib.whereText(g.form) === '卡在：區經理（測試巳）', '送出後：第一關等區經理，卡在誰是中文職稱', text(html));
+  ok(html.includes('區經理：等 測試巳 簽') && html.includes('營運總監：由 測試丙 簽') && lib.whereText(g.form) === '卡在：區經理（測試巳）', '送出後：第一關等區經理，卡在誰是中文職稱', text(html));
   noCode(html + cards.cardHtml(g.form, 'mine', esc, fmt), '送出後的單不含 adv_');
   const tdo = post(app, 'DZY916', 'apvTodo');
   ok(tdo.ok && tdo.data.sign.length === 1 && lib.buildAlerts(tdo.data).some((a) => a.text === '待我簽 1 張'), '區經理的待辦（真 apvTodo）→ 首頁提醒「待我簽 1 張」', tdo.data.sign.length);
   ok(decide(app, 'DZY916', id, 'approve').ok, '區經理核准（真 apvDecide）');
   g = get(); html = cards.detailHtml(g, esc, fmt);
-  ok(html.includes('區經理：已簽') && html.includes('營運主管：等 測試丙 簽') && lib.whereText(g.form) === '卡在：營運主管（測試丙）', '逐關：區經理已簽、換營運主管', text(html));
-  ok(decide(app, 'DZY903', id, 'approve').ok && get().form.status === 'handling', '營運主管核准 → 進匯款清單（待承辦），不再自動加財務主管');
+  ok(html.includes('區經理：已簽') && html.includes('營運總監：等 測試丙 簽') && lib.whereText(g.form) === '卡在：營運總監（測試丙）', '逐關：區經理已簽、換營運總監', text(html));
+  ok(decide(app, 'DZY903', id, 'approve').ok && get().form.status === 'handling', '營運總監核准 → 進匯款清單（待承辦），不再自動加財務部總監');
   // 略過、本人略過：沒人的關
   const id2 = send(app, 'DZY926', 4800).data.id;
   const h2 = cards.detailHtml(post(app, 'DZY926', 'apvGet', { id: id2 }).data, esc, fmt);
@@ -127,17 +127,17 @@ function realLists(app, who) {
   noCode(slot.innerHTML, '清單卡片不含 adv_');
   await slot.click('view', id);
   ok(slot.detail.innerHTML.includes(a) && slot.detail.innerHTML.includes(b) && slot.detail.innerHTML.includes('1,500') && slot.detail.innerHTML.includes('4,500') && slot.detail.innerHTML.includes('2026-12-10') && slot.detail.innerHTML.includes('測試文具'), '展開明細（真 apvAdvMonthlyGet）：單號、日期、事由、金額都對得上', text(slot.detail.innerHTML));
-  ok(slot.detail.innerHTML.includes('這筆需要：區經理') && slot.detail.innerHTML.includes('區經理：等 測試巳 簽') && slot.detail.innerHTML.includes('營運主管：由 測試丙 簽'), '每筆需要的簽核人、清單簽核路線（steps／candidates／need.label）');
+  ok(slot.detail.innerHTML.includes('這筆需要：區經理') && slot.detail.innerHTML.includes('區經理：等 測試巳 簽') && slot.detail.innerHTML.includes('營運總監：由 測試丙 簽'), '每筆需要的簽核人、清單簽核路線（steps／candidates／need.label）');
   noCode(slot.detail.innerHTML, '清單明細不含 adv_');
   log.length = 0;
   await slot.click('approve', id);
   const dec = log.find((x) => x.a === 'apvAdvMonthlyDecide');
   ok(dec && dec.p.id === id && dec.p.rev === 1 && dec.p.step === 0 && dec.p.decision === 'approve' && dec.r.ok && dec.r.data.status === 'signing' && dec.r.data.step === 1 && changed === 1, '核准：前端 payload（id／rev／step／decision）被真後端接受，換到下一關', dec);
 
-  // 營運主管：退回（必填原因）
+  // 營運總監：退回（必填原因）
   const log2 = [], slot2 = fakeSlot();
   const todo2 = post(app, 'DZY903', 'apvTodo');
-  ok(todo2.data.monthly.length === 1 && todo2.data.monthly[0].step === 1, '營運主管輪到了（真 apvTodo）');
+  ok(todo2.data.monthly.length === 1 && todo2.data.monthly[0].step === 1, '營運總監輪到了（真 apvTodo）');
   const mon2 = monthly.mountMonthly(slot2, ctxFor(app, 'DZY903', log2), { scope: 'sign', title: '月底代墊彙整', onChanged: async () => {} });
   mon2.set(todo2.data.monthly, false);
   globalThis.__note = '';

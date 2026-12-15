@@ -29,14 +29,14 @@ const FIN = ['DZY904', 'DZY912'];      // 財務部主管（現行規則看得�
 {
   const app = make();
   at(app, '2026-12-05 10:00');
-  const a = send(app, 'DZY916', 3000).data.id;                    // 小辛辣區督導 → 小辛辣營運主管 DZY903
+  const a = send(app, 'DZY916', 3000).data.id;                    // 小辛辣區督導 → 小辛辣營運總監 DZY903
   decide(app, 'DZY903', a, 'approve');
   at(app, '2026-12-20 10:00'); move(app, 'DZY916', 'mzt-hq', '', 'osv');
   at(app, '2026-12-31 23:30'); run(app);
   const ls = listsOf(app, 'DZY916');
   ok(ls.length === 1 && ls[0].id === 'ADM-202612-DZY916' && ls[0].unit === 'mala-hq', '月中調到別品牌、調動後沒送單：仍是一張，單位是送出時的單位', ls);
-  ok(eq(cands(L(app, ls[0].id)), ['DZY903']), '清單由送出時品牌的營運主管簽，不是新品牌的', cands(L(app, ls[0].id)));
-  ok(eq(seers(app, ls[0].id).sort(), ['DZY903', 'DZY916'].concat(FIN).sort()), '新品牌營運主管看不到', seers(app, ls[0].id));
+  ok(eq(cands(L(app, ls[0].id)), ['DZY903']), '清單由送出時品牌的營運總監簽，不是新品牌的', cands(L(app, ls[0].id)));
+  ok(eq(seers(app, ls[0].id).sort(), ['DZY903', 'DZY916'].concat(FIN).sort()), '新品牌營運總監看不到', seers(app, ls[0].id));
   ok(act(app, 'DZY924', ls[0].id, 'approve').error === 'not_found' && act(app, 'DZY903', ls[0].id, 'approve').data.status === 'done', '新品牌主管簽不了、舊品牌主管簽得完');
 }
 {
@@ -50,13 +50,13 @@ const FIN = ['DZY904', 'DZY912'];      // 財務部主管（現行規則看得�
   const x = holding(app, 'DZY902', a)[0], y = holding(app, 'DZY902', b)[0];
   const X = x && L(app, x.id), Y = y && L(app, y.id);
   ok(!!X && !!Y && X.id !== Y.id && eq(X.items.map((i) => i.form_id), [a, a2]) && eq(Y.items.map((i) => i.form_id), [b]) && X.sender.unit_name === Y.sender.unit_name && X.sender.brand_name === '麻的小辛辣' && !!Y.sender.brand_name && Y.sender.brand_name !== X.sender.brand_name, '各張只列自己那個單位的單；兩店同名，靠品牌名稱分得出來', [X && X.sender, Y && Y.sender]);
-  ok(!!Y && eq(cands(X), ['DZY916', 'DZY903']) && eq(cands(Y), ['DZY925', 'DZY924']), '兩邊各由自己的區負責人、營運主管簽（層級低的先）', [X && cands(X), Y && cands(Y)]);
+  ok(!!Y && eq(cands(X), ['DZY916', 'DZY903']) && eq(cands(Y), ['DZY925', 'DZY924']), '兩邊各由自己的區負責人、營運總監簽（層級低的先）', [X && cands(X), Y && cands(Y)]);
   ok(!!Y && X.id !== Y.id && eq(seers(app, X.id).sort(), ['DZY902', 'DZY903', 'DZY916'].concat(FIN).sort()) && eq(seers(app, Y.id).sort(), ['DZY902', 'DZY924', 'DZY925'].concat(FIN).sort()), '舊、新品牌主管互相看不到對方的單', [seers(app, X.id), Y && seers(app, Y.id)]);
   ok(run(app).created.length === 0 && run(app).existed === 2, '重跑不重做');
   app.sheets.regions._data[1][4] = 'DZY928'; app.sb.regionCtxReset_();
   ok(!!X && cands(L(app, X.id))[0] === 'DZY928' && !get(app, 'DZY916', X.id).ok, '區負責人後來換人：還沒簽的關找現任者', cands(L(app, X.id)));
 }
-{ // 還在簽的單：調動後原單被懶式重解略過（新單位沒有區負責人、品牌沒有營運主管），清單仍要照送出時的人
+{ // 還在簽的單：調動後原單被懶式重解略過（新單位沒有區負責人、品牌沒有營運總監），清單仍要照送出時的人
   const app = make();
   at(app, '2026-12-05 10:00'); send(app, 'DZY902', 1500);
   at(app, '2026-12-20 10:00'); move(app, 'DZY902', 'yiwu-js', '', 'sm'); app.sb.apvReconcile_();

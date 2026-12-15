@@ -25,7 +25,7 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
 
 // ===== 1. 主管原圖：六種送件人 × 每個級距上下邊界 =====
 {
-  const A = '區經理', O = '營運主管', C = '執行長', G = '總經理', T = '訓練總監', E = '工程主管', F = '財務主管';
+  const A = '區經理', O = '營運總監', C = '執行長', G = '總經理', T = '訓練部總監', E = '工程部總監', F = '財務部總監';
   const CHART = [
     ['店長', 'DZY902', [[0, [A]], [1, [A]], [2000, [A]], [2001, [A, O]], [5000, [A, O]], [5001, [A, O, C]], [10000, [A, O, C]], [10001, [A, O, C, G]], [10000000, [A, O, C, G]]]],
     ['督導', 'DZY916', [[0, [O]], [3000, [O]], [3001, [O, C]], [8000, [O, C]], [8001, [O, C, G]]]],
@@ -51,7 +51,7 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
     ok(eq(r.who, w.map((x) => WHO[x])) && r.status === 'handling' && !r.route.steps.some((s) => s.role === 'fin_head'), `${n} ${amt} 逐關簽完 → 待出帳，沒有另外附加財務部主管`, r);
   });
   const am = run(app, 'DZY925', 8001);
-  ok(eq(am.who, ['DZY924', 'DZY905', 'DZY904']), '區經理的營運主管＝自己品牌辦公室的總監（墨竹亭）', am);
+  ok(eq(am.who, ['DZY924', 'DZY905', 'DZY904']), '區經理的營運總監＝自己品牌辦公室的總監（墨竹亭）', am);
 }
 
 // ===== 2. 簽核行為 =====
@@ -62,7 +62,7 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
   ok(decide(app, 'DZY904', id, 'approve').ok === false && decide(app, 'DZY903', id, 'approve').ok === false, '高的關不能搶先簽');
   ok(decide(app, 'DZY902', id, 'approve').ok === false, '送件人不能簽自己的單');
   ok(decide(app, 'DZY912', id, 'approve').ok === false, '財務部主管不在這張單的關卡內，不能簽');
-  ok(decide(app, 'DZY916', id, 'approve').data.step === 1, '區經理簽完到營運主管');
+  ok(decide(app, 'DZY916', id, 'approve').data.step === 1, '區經理簽完到營運總監');
   ok(post(app, 'DZY902', 'apvWithdraw', { id, rev: 1, step: 1 }).error === 'conflict', '有人簽過就不能撤回（照舊）');
   ok(post(app, 'DZY903', 'apvTodo').data.sign.some((f) => f.id === id) && !post(app, 'DZY905', 'apvTodo').data.sign.some((f) => f.id === id), '只有輪到的人待辦看得到');
   ok(decide(app, 'DZY903', id, 'reject', '金額不對').data.status === 'rejected', '第二關可以退回');
@@ -83,27 +83,27 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
 {
   const app = freshApp({ on: '1' });
   const a = run(app, 'DZY913', 1500);
-  ok(trail(a) === '區經理:skipped > 營運主管:DZY924' && a.status === 'handling', '這家店沒劃區（沒有區經理也沒有督導）：略過 → 營運主管', trail(a));
-  ok(eventsOf(app, a.id).some((e) => e.action === 'skip' && e.note === '區經理 找不到合格的人，改找營運主管'), '略過有寫進紀錄', eventsOf(app, a.id));
+  ok(trail(a) === '區經理:skipped > 營運總監:DZY924' && a.status === 'handling', '這家店沒劃區（沒有區經理也沒有督導）：略過 → 營運總監', trail(a));
+  ok(eventsOf(app, a.id).some((e) => e.action === 'skip' && e.note === '區經理 找不到合格的人，改找營運總監'), '略過有寫進紀錄', eventsOf(app, a.id));
   const b = run(app, 'DZY913', 10001);
   ok(eq(b.who, ['DZY924', 'DZY905', 'DZY904']), '沒有區經理、10,001：其餘三關照簽', trail(b));
   const y = run(app, 'DZY926', 1500);
-  ok(trail(y) === '區經理:skipped > 營運主管:skipped > 執行長:DZY905', '沒有區經理也沒有營運主管：再往表上 → 執行長', trail(y));
+  ok(trail(y) === '區經理:skipped > 營運總監:skipped > 執行長:DZY905', '沒有區經理也沒有營運總監：再往表上 → 執行長', trail(y));
 
   const noOps = freshApp({ on: '1', people: peopleWith({ DZY903: null }) });
   const o = run(noOps, 'DZY902', 5000);
-  ok(trail(o) === '區經理:DZY916 > 營運主管:skipped > 執行長:DZY905', '最高一級（營運主管）缺人：區經理簽完，由表上更高一級執行長補，不會只有 2,000 元權限的人簽過就放行', trail(o));
+  ok(trail(o) === '區經理:DZY916 > 營運總監:skipped > 執行長:DZY905', '最高一級（營運總監）缺人：區經理簽完，由表上更高一級執行長補，不會只有 2,000 元權限的人簽過就放行', trail(o));
   noOps.sb.APV_ADV_MATRIX.topVacantUp = false;
-  ok(trail(run(noOps, 'DZY902', 5000)) === '區經理:DZY916 > 營運主管:skipped', 'topVacantUp 改 false：低的關有人簽過就算（換規則只改這一個值）');
-  ok(trail(run(noOps, 'DZY926', 5000)) === '區經理:skipped > 營運主管:skipped > 執行長:DZY905', 'topVacantUp=false 時全部沒人仍要往上，不會無人簽就通過');
+  ok(trail(run(noOps, 'DZY902', 5000)) === '區經理:DZY916 > 營運總監:skipped', 'topVacantUp 改 false：低的關有人簽過就算（換規則只改這一個值）');
+  ok(trail(run(noOps, 'DZY926', 5000)) === '區經理:skipped > 營運總監:skipped > 執行長:DZY905', 'topVacantUp=false 時全部沒人仍要往上，不會無人簽就通過');
 
   const noEng = freshApp({ on: '1', people: peopleWith({ DZY921: null }) });
-  ok(trail(run(noEng, 'DZY917', 3000)) === '工程主管:skipped > 執行長:DZY905', '工程部未指定且沒有主要總監、3,000 → 執行長簽');
+  ok(trail(run(noEng, 'DZY917', 3000)) === '工程部總監:skipped > 執行長:DZY905', '工程部未指定且沒有主要總監、3,000 → 執行長簽');
   const noFin = freshApp({ on: '1', people: peopleWith({ DZY912: null }) });
   const nf = run(noFin, 'DZY907', 3000);
-  ok(trail(nf) === '財務主管:skipped > 執行長:DZY905', '財務部未指定且沒有主要總監、3,000 → 執行長簽（總經理兼任財務總監不算）', trail(nf));
+  ok(trail(nf) === '財務部總監:skipped > 執行長:DZY905', '財務部未指定且沒有主要總監、3,000 → 執行長簽（總經理兼任財務總監不算）', trail(nf));
   const noTop = freshApp({ on: '1', people: peopleWith({ DZY921: null, DZY905: null }) });
-  ok(trail(run(noTop, 'DZY917', 3000)) === '工程主管:skipped > 執行長:skipped > 總經理:DZY904', '工程主管、執行長都沒人 → 總經理');
+  ok(trail(run(noTop, 'DZY917', 3000)) === '工程部總監:skipped > 執行長:skipped > 總經理:DZY904', '工程部總監、執行長都沒人 → 總經理');
 
   const none = freshApp({ on: '1', people: peopleWith({ DZY905: null, DZY904: null, DZY906: null }) });
   const x = send(none, 'DZY908', 500);
@@ -118,15 +118,15 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
     ['DZY931', '測試箕', 'staff', 'dzy-hq', 'hr', 'hs', { extra: 'fin:hm,training' }]
   ]) });
   const t = run(app, 'DZY914', 3000);
-  ok(trail(t) === '訓練總監:skipped > 執行長:DZY905', '執行長兼任訓練部總監不算訓練總監；略過後由執行長以執行長身分簽', trail(t));
+  ok(trail(t) === '訓練部總監:skipped > 執行長:DZY905', '執行長兼任訓練部總監不算訓練部總監；略過後由執行長以執行長身分簽', trail(t));
   const h = run(app, 'DZY931', 3000);
-  ok(h.labels[0] === '財務主管' && trail(h) === '財務主管:DZY912', '送件人兼任財務部總監、訓練部同仁：仍照主要部門套專案經理表，兼任不影響誰簽', trail(h));
+  ok(h.labels[0] === '財務部總監' && trail(h) === '財務部總監:DZY912', '送件人兼任財務部總監、訓練部同仁：仍照主要部門套專案經理表，兼任不影響誰簽', trail(h));
   const ac = run(app, 'DZY930', 800);
   ok(ac.s.data.route.matrix.table === 'spend' && ac.s.data.route.steps.length === 1 && !ac.s.data.route.steps[0].self && eq(ac.who, ['DZY902']), '店員兼任店長：不套店長表、也不算自己核准，照級距給本店店長', trail(ac));
   const st = run(app, 'DZY901', 800);
   ok(eq(st.who, ['DZY902']), '兼任店長不算店長：店員 800 只有店長本人能簽', st.who);
   const g = run(app, 'DZY907', 8001);
-  ok(eq(g.who, ['DZY912', 'DZY905', 'DZY904']) && !g.route.steps.some((s) => s.dup), '總經理兼任財務總監：財務主管關仍是主要總監', trail(g));
+  ok(eq(g.who, ['DZY912', 'DZY905', 'DZY904']) && !g.route.steps.some((s) => s.dup), '總經理兼任財務總監：財務部總監關仍是主要總監', trail(g));
   const u = send(app, 'DZY901', 800, { type: 'unitpay', body: { pay_date: '2026-12-25', category: 'repair', amount: 800, desc: 'x', vendor_name: '範例行' } });
   ok(u.data.route.steps.map((s) => s.role).join() === 'head,fin_head' && !u.data.route.matrix, '單位請款照舊有財務部主管關');
   const pv = post(app, 'DZY901', 'apvGet', { id: u.data.id }).data.form.route.steps;
@@ -150,13 +150,13 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
   const H = 'training:DZY915,eng:DZY905,fin:DZY904';
   const app = freshApp({ on: '1', heads: H, people: peopleWith({ DZY921: null, DZY912: null }) });
   const a = run(app, 'DZY907', 3000), b = run(app, 'DZY907', 8000), c = run(app, 'DZY907', 8001);
-  ok(trail(a) === '財務主管:DZY904' && a.status === 'handling', '財務指定人＝總經理：3,000 → 他簽一次就待出帳', trail(a));
-  ok(trail(b) === '財務主管:DZY904 > 執行長:DZY905' && b.status === 'handling', '3,001–8,000：財務主管（總經理本人）→ 執行長', trail(b));
-  ok(trail(c) === '財務主管:DZY904 > 執行長:DZY905 > 總經理:DZY904*' && eq(c.who, ['DZY904', 'DZY905']) && c.status === 'handling', '8,001 以上：先簽財務主管關，輪到總經理關自動完成', trail(c));
+  ok(trail(a) === '財務部總監:DZY904' && a.status === 'handling', '財務指定人＝總經理：3,000 → 他簽一次就待出帳', trail(a));
+  ok(trail(b) === '財務部總監:DZY904 > 執行長:DZY905' && b.status === 'handling', '3,001–8,000：財務部總監（總經理本人）→ 執行長', trail(b));
+  ok(trail(c) === '財務部總監:DZY904 > 執行長:DZY905 > 總經理:DZY904*' && eq(c.who, ['DZY904', 'DZY905']) && c.status === 'handling', '8,001 以上：先簽財務部總監關，輪到總經理關自動完成', trail(c));
   ok(eventsOf(app, c.id).some((e) => e.actor === 'DZY904' && e.action === 'approve' && e.note === '前面的關已簽過，總經理這一關自動完成'), '自動完成有寫進紀錄，看得出來');
   ok(eventsOf(app, c.id).filter((e) => e.action === 'approve').length === 3, '核准紀錄三筆，不重複');
   const e = run(app, 'DZY917', 8001);
-  ok(trail(e) === '工程主管:DZY905 > 執行長:DZY905* > 總經理:DZY904', '工程指定人＝執行長：執行長關自動完成，再給總經理', trail(e));
+  ok(trail(e) === '工程部總監:DZY905 > 執行長:DZY905* > 總經理:DZY904', '工程指定人＝執行長：執行長關自動完成，再給總經理', trail(e));
   ok(eq(run(app, 'DZY914', 3000).who, ['DZY915']), '訓練指定人照簽');
 
   const w = post(app, 'admin', 'apvThresholdGet').data.adv;
@@ -170,7 +170,7 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
     ['同部門寫兩次', 'fin:DZY904,fin:DZY912', 'head_bad_format'], ['整串格式錯', 'fin=DZY904', 'head_bad_format'], ['部門代碼打錯', 'finance:DZY904', 'head_bad_format']].forEach(([n, heads, code, chg]) => {
     const ap = freshApp({ on: '1', heads, people: peopleWith(chg || {}) });
     const r = run(ap, 'DZY907', 3000);
-    ok(!r.error && trail(r) === '財務主管:skipped > 執行長:DZY905' && r.route.steps[0].warn === code, `指定人${n}（${heads}）：這一關視為沒人 → 執行長，帶警示 ${code}，不會改找財務部主要總監`, r.error || trail(r));
+    ok(!r.error && trail(r) === '財務部總監:skipped > 執行長:DZY905' && r.route.steps[0].warn === code, `指定人${n}（${heads}）：這一關視為沒人 → 執行長，帶警示 ${code}，不會改找財務部主要總監`, r.error || trail(r));
     const t = post(ap, 'admin', 'apvThresholdGet').data.adv;
     ok(t.heads.find((x) => x.dept === 'fin').ok === false && t.warnings.some((x) => x.code === code && x.role === 'adv_fin'), `　核決權限頁 fin ok=false、有警示`, t.heads);
   });
@@ -179,9 +179,9 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
   // 指定人本人送單
   const self = freshApp({ on: '1', heads: 'eng:DZY917,fin:DZY907' });
   const se = run(self, 'DZY917', 3000);
-  ok(trail(se) === '工程主管:skipped > 執行長:DZY905' && se.route.steps[0].self_skip === true, '指定人本人送單：自己那關略過，往上由非本人簽', trail(se));
-  ok(eventsOf(self, se.id).some((x) => x.note === '工程主管 就是送件人本人，不能簽自己的單，改找執行長'), '　紀錄寫明是本人');
-  ok(trail(run(self, 'DZY907', 8001)) === '財務主管:skipped > 執行長:DZY905 > 總經理:DZY904', '　8,001：自己那關略過，其餘照簽');
+  ok(trail(se) === '工程部總監:skipped > 執行長:DZY905' && se.route.steps[0].self_skip === true, '指定人本人送單：自己那關略過，往上由非本人簽', trail(se));
+  ok(eventsOf(self, se.id).some((x) => x.note === '工程部總監 就是送件人本人，不能簽自己的單，改找執行長'), '　紀錄寫明是本人');
+  ok(trail(run(self, 'DZY907', 8001)) === '財務部總監:skipped > 執行長:DZY905 > 總經理:DZY904', '　8,001：自己那關略過，其餘照簽');
   // 指定後換人：還沒輪到的關用新的人
   const chg = freshApp({ on: '1', heads: 'fin:DZY904' });
   const cs = send(chg, 'DZY907', 3000);
@@ -236,9 +236,9 @@ const trail = (r) => r.route.steps.map((s) => s.label + ':' + (s.status === 'don
   const g = () => post(app, 'admin', 'apvGet', { id }).data.form;
   ok(post(app, 'DZY911', 'apvReassign', { id, rev: 1, step: 0, to: 'DZY902', reason: 'x' }).error === 'bad_request', '不能改派給送件人');
   ok(post(app, 'DZY911', 'apvReassign', { id, rev: 1, step: 0, to: 'DZY912', reason: 'x' }).error === 'bad_request', '不能改派給表上沒有的人（財務部主管）');
-  ok(post(app, 'DZY911', 'apvReassign', { id, rev: 1, step: 0, to: 'DZY903', reason: '區督導請假' }).ok, '可以改派給表上更高一級（營運主管）');
+  ok(post(app, 'DZY911', 'apvReassign', { id, rev: 1, step: 0, to: 'DZY903', reason: '區督導請假' }).ok, '可以改派給表上更高一級（營運總監）');
   const d = decide(app, 'DZY903', id, 'approve');
-  ok(d.data.status === 'handling' && g().route.steps[1].dup === true, '他簽了區經理關，營運主管關自動完成', g().route.steps);
+  ok(d.data.status === 'handling' && g().route.steps[1].dup === true, '他簽了區經理關，營運總監關自動完成', g().route.steps);
 
   const ex = freshApp({ on: '1', people: peopleWith({ DZY905: null, DZY904: ['dzy-hq', 'mgmt', 'gm', { status: 'left' }], DZY906: null }) });
   const x = send(ex, 'DZY902', 10001), xid = x.data.id;

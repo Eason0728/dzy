@@ -81,10 +81,10 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const id = send(app, 'DZY902', 10001).data.id;
   decide(app, 'DZY916', id, 'approve');
   move(app, 'DZY902', 'mzt-gf', '', 'sm');
-  ok(cands(app, id) === 'done > DZY903 > DZY905 > DZY904', '第一關簽完後調動：剩下的關仍是送出時品牌的營運主管、執行長、總經理', cands(app, id));
-  ok(post(app, 'DZY916', 'apvGet', { id }).ok && !post(app, 'DZY924', 'apvGet', { id }).ok, '　簽過的人仍看得到，新品牌營運主管看不到');
-  setStatus(app, 'DZY903', 'disabled'); move(app, 'DZY923', 'mala-hq', '', 'odir');        // 舊品牌營運主管換人
-  ok(cands(app, id) === 'done > DZY923 > DZY905 > DZY904' && decide(app, 'DZY923', id, 'approve').ok, '　舊品牌營運主管換人：由現任者簽（關卡凍結、人不凍結）', cands(app, id));
+  ok(cands(app, id) === 'done > DZY903 > DZY905 > DZY904', '第一關簽完後調動：剩下的關仍是送出時品牌的營運總監、執行長、總經理', cands(app, id));
+  ok(post(app, 'DZY916', 'apvGet', { id }).ok && !post(app, 'DZY924', 'apvGet', { id }).ok, '　簽過的人仍看得到，新品牌營運總監看不到');
+  setStatus(app, 'DZY903', 'disabled'); move(app, 'DZY923', 'mala-hq', '', 'odir');        // 舊品牌營運總監換人
+  ok(cands(app, id) === 'done > DZY923 > DZY905 > DZY904' && decide(app, 'DZY923', id, 'approve').ok, '　舊品牌營運總監換人：由現任者簽（關卡凍結、人不凍結）', cands(app, id));
 }
 
 // ===== 4. 送件人自己變成舊單位那一關的主管：不可自簽 =====
@@ -94,14 +94,14 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   move(app, 'DZY902', 'mala-hq', '', 'osv');
   app.sheets.regions._data.find((r) => r[0] === 'r-mala-a')[4] = 'DZY902';             // 升區督導、接手原本那一區
   ok(!inTodo(app, 'DZY902', id) && ['forbidden', 'conflict'].includes(decide(app, 'DZY902', id, 'approve').error), '送件人升為舊單位的區負責人：待辦沒有、不能簽自己的單');
-  ok(cands(app, id) === 'skipped > DZY903' && form(app, id).route.steps[0].self_skip === true, '　那一關標「送件人本人」略過，由營運主管簽', form(app, id).route.steps);
+  ok(cands(app, id) === 'skipped > DZY903' && form(app, id).route.steps[0].self_skip === true, '　那一關標「送件人本人」略過，由營運總監簽', form(app, id).route.steps);
   ok(reassign(app, id, 'DZY902').error === 'bad_request', '　也不能改派給他');
-  ok(decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　營運主管簽完 → 待出帳');
+  ok(decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　營運總監簽完 → 待出帳');
 
   const b = make(), bid = send(b, 'DZY902', 5000).data.id;
   decide(b, 'DZY916', bid, 'approve');
-  setStatus(b, 'DZY903', 'disabled'); move(b, 'DZY902', 'mala-hq', '', 'odir');            // 升自己品牌的營運主管＝最高一級
-  ok(cands(b, bid) === 'done > skipped > DZY905' && !inTodo(b, 'DZY902', bid), '送件人升為最高一級（營運主管）：往上由執行長簽，不會只有低的關簽過就放行', cands(b, bid));
+  setStatus(b, 'DZY903', 'disabled'); move(b, 'DZY902', 'mala-hq', '', 'odir');            // 升自己品牌的營運總監＝最高一級
+  ok(cands(b, bid) === 'done > skipped > DZY905' && !inTodo(b, 'DZY902', bid), '送件人升為最高一級（營運總監）：往上由執行長簽，不會只有低的關簽過就放行', cands(b, bid));
   ok(decide(b, 'DZY905', bid, 'approve').data.status === 'handling', '　執行長簽完 → 待出帳');
 }
 
@@ -110,21 +110,21 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const app = make();
   const id = send(app, 'DZY902', 2000).data.id;
   move(app, 'DZY902', 'mzt-gf', '', 'sm');
-  ok(reassign(app, id, 'DZY924').error === 'bad_request' && reassign(app, id, 'DZY925').error === 'bad_request', '調動後改派：不能派給新單位的區經理、營運主管');
-  ok(reassign(app, id, 'DZY903').ok && cands(app, id) === 'DZY903', '　可以派給送出時品牌的營運主管');
+  ok(reassign(app, id, 'DZY924').error === 'bad_request' && reassign(app, id, 'DZY925').error === 'bad_request', '調動後改派：不能派給新單位的區經理、營運總監');
+  ok(reassign(app, id, 'DZY903').ok && cands(app, id) === 'DZY903', '　可以派給送出時品牌的營運總監');
   ok(!inTodo(app, 'DZY924', id) && decide(app, 'DZY924', id, 'approve').error === 'not_found' && decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　他簽完 → 待出帳');
 
   const ex = make({ people: peopleWith({ DZY903: null, DZY904: null, DZY905: null, DZY906: null }, ADD) });
   const xid = send(ex, 'DZY902', 5000).data.id;
   decide(ex, 'DZY916', xid, 'approve');
-  ok(form(ex, xid).status === 'exception', '送出時品牌沒有營運主管、上面也沒人 → 找不到簽核人');
+  ok(form(ex, xid).status === 'exception', '送出時品牌沒有營運總監、上面也沒人 → 找不到簽核人');
   move(ex, 'DZY902', 'mzt-gf', '', 'sm');
-  ok(form(ex, xid).status === 'exception' && !post(ex, 'DZY924', 'apvGet', { id: xid }).ok && reassign(ex, xid, 'DZY924').error === 'bad_request', '　調去有營運主管的品牌：新營運主管看不到，也不能改派給他');
+  ok(form(ex, xid).status === 'exception' && !post(ex, 'DZY924', 'apvGet', { id: xid }).ok && reassign(ex, xid, 'DZY924').error === 'bad_request', '　調去有營運總監的品牌：新營運總監看不到，也不能改派給他');
   move(ex, 'DZY923', 'mala-hq', '', 'odir');
-  ok(reassign(ex, xid, 'DZY923').ok && inTodo(ex, 'DZY923', xid), '　舊品牌補到營運主管 → 可改派、待辦出現');
+  ok(reassign(ex, xid, 'DZY923').ok && inTodo(ex, 'DZY923', xid), '　舊品牌補到營運總監 → 可改派、待辦出現');
   setStatus(ex, 'DZY923', 'disabled'); move(ex, 'DZY916', 'mala-hq', '', 'odir');
   ok(ex.sb.apvReconcile_().skipped >= 1 && form(ex, xid).status === 'exception', '　改派的人離職 → 回到找不到簽核人，不會跑到新品牌', cands(ex, xid));
-  ok(reassign(ex, xid, 'DZY924').error === 'bad_request' && reassign(ex, xid, 'DZY916').ok && decide(ex, 'DZY916', xid, 'approve').data.status === 'handling', '　再改派給舊品牌的新營運主管 → 簽完待出帳');
+  ok(reassign(ex, xid, 'DZY924').error === 'bad_request' && reassign(ex, xid, 'DZY916').ok && decide(ex, 'DZY916', xid, 'approve').data.status === 'handling', '　再改派給舊品牌的新營運總監 → 簽完待出帳');
 }
 
 // ===== 6. 調動後退回再送＝新的一版，照當下新單位重建 =====
@@ -137,7 +137,7 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const pv = post(app, 'DZY902', 'apvRoutePreview', { type: 'advance', amount: 5000 }).data.steps.map((x) => x.candidates.map((p) => p.emp).join('|'));
   ok(eq(pv, ['DZY925', 'DZY924']), '　送單預告照現在的新單位', pv);
   const r = resubmit(app, 'DZY902', id, 5000);
-  ok(r.ok && r.data.rev === 2 && cands(app, id) === 'DZY925 > DZY924' && formRow(app, id).unit === 'mzt-gf', '　再送：新單位的區經理、營運主管', cands(app, id));
+  ok(r.ok && r.data.rev === 2 && cands(app, id) === 'DZY925 > DZY924' && formRow(app, id).unit === 'mzt-gf', '　再送：新單位的區經理、營運總監', cands(app, id));
   ok(((r.data.route || {}).steps || []).map((x) => x.scope).join() === 'mzt-gf,mzt-hq', '　關卡範圍也是新單位', r.data.route);
   ok(!inTodo(app, 'DZY916', id) && !inTodo(app, 'DZY903', id) && decide(app, 'DZY903', id, 'approve').error === 'not_found' && decide(app, 'DZY916', id, 'approve').error === 'forbidden', '　舊單位主管不能簽第二版（退回過的人仍看得到）');
   move(app, 'DZY902', 'mala-gf', '', 'sm');
@@ -146,7 +146,7 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   const t = make(), tid = send(t, 'DZY914', 3000).data.id;
   move(t, 'DZY914', 'dzy-hq', 'eng', 'hs'); decide(t, 'DZY915', tid, 'reject', 'x');
   const tr = resubmit(t, 'DZY914', tid, 3000);
-  ok(tr.ok && tr.data.route.matrix.table === 'engineer' && tr.data.route.matrix.dept === 'eng' && cands(t, tid) === 'DZY921', '總部換部門退回再送：改套工程主任表、工程主管簽', tr.data.route);
+  ok(tr.ok && tr.data.route.matrix.table === 'engineer' && tr.data.route.matrix.dept === 'eng' && cands(t, tid) === 'DZY921', '總部換部門退回再送：改套工程主任表、工程部總監簽', tr.data.route);
 
   const o = make(), oid = send(o, 'DZY902', 800).data.id;
   move(o, 'DZY902', 'mzt-gf', '', 'sm'); decide(o, 'DZY916', oid, 'reject', 'x');

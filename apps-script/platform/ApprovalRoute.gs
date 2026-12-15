@@ -455,10 +455,10 @@ var APV_ADV_MATRIX = {
   topVacantUp: true,
   roles: {
     adv_area: { label: '區經理', by: 'region_head' },
-    adv_ops: { label: '營運主管', by: 'office_title', title: 'odir' },
-    adv_train: { label: '訓練總監', by: 'dept_head', dept: 'training', title: 'hm' },
-    adv_eng: { label: '工程主管', by: 'dept_head', dept: 'eng', title: 'hm' },
-    adv_fin: { label: '財務主管', by: 'dept_head', dept: 'fin', title: 'hm' }
+    adv_ops: { label: '營運總監', by: 'office_title', title: 'odir' },
+    adv_train: { label: '訓練部總監', by: 'dept_head', dept: 'training', title: 'hm' },
+    adv_eng: { label: '工程部總監', by: 'dept_head', dept: 'eng', title: 'hm' },
+    adv_fin: { label: '財務部總監', by: 'dept_head', dept: 'fin', title: 'hm' }
   },
   tables: {
     store: { name: '店長', rows: [[2000, 'adv_area'], [5000, 'adv_ops'], [10000, 'ceo'], [null, 'gm']] },

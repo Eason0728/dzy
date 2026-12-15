@@ -52,7 +52,7 @@ const labels = (l) => l.steps.map((s) => s.label);
     '明細＝當月送出的個人代墊（不含退回未再送、作廢、撤回、單位請款），含單號、金額、狀態與合計；之前沒進過清單的也帶入', L);
   ok(L.items[1].date === '2026-12-10' && L.items[1].desc === '測試文具' && L.items[1].category === '文具耗材', '有日期、事由、類別');
   ok(eq(labels(L), ['區經理']), '合計 4,000 仍只看單筆：只要區經理（不拿月合計套級距）', labels(L));
-  ok(eq(labels(get(app, 'admin', r.created[1]).data.list), ['財務主管', '執行長', '總經理']), '8,001 的單：三位都要');
+  ok(eq(labels(get(app, 'admin', r.created[1]).data.list), ['財務部總監', '執行長', '總經理']), '8,001 的單：三位都要');
   const before = J([LISTS(app), rowsOf(app, 'apv_adv_monthly_items')]);
   const again = run(app), third = run(app, '2026-12-31');
   ok(again.created.length === 0 && again.existed === 2 && third.created.length === 0 && J([LISTS(app), rowsOf(app, 'apv_adv_monthly_items')]) === before, '重跑不重複、內容不動');
@@ -68,9 +68,9 @@ const labels = (l) => l.steps.map((s) => s.label);
   at(app, '2026-12-31 23:30');
   run(app);
   const id = 'ADM-202612-DZY902', L = () => get(app, 'admin', id).data.list;
-  ok(eq(labels(L()), ['區經理', '營運主管', '執行長']), '1,000＋7,000＋4,000 → 聯集三位，由低到高各一次', labels(L()));
+  ok(eq(labels(L()), ['區經理', '營運總監', '執行長']), '1,000＋7,000＋4,000 → 聯集三位，由低到高各一次', labels(L()));
   ok(todo(app, 'DZY916').length === 1 && todo(app, 'DZY916')[0].act === 'sign' && todo(app, 'DZY916')[0].id === id && todo(app, 'DZY903').length === 0, '待辦：只出現在輪到的人');
-  ok(act(app, 'DZY903', id, 'approve').error === 'forbidden', '營運主管不能搶先');
+  ok(act(app, 'DZY903', id, 'approve').error === 'forbidden', '營運總監不能搶先');
   ok(act(app, 'DZY902', id, 'approve').error === 'forbidden', '送件人不能簽自己的清單');
   const formsBefore = J(rowsOf(app, 'apv_forms'));
   ok(act(app, 'DZY916', id, 'approve').data.status === 'signing' && act(app, 'DZY903', id, 'approve').ok && act(app, 'DZY905', id, 'approve').data.status === 'done', '三位依序簽完 → done');
@@ -107,7 +107,7 @@ const labels = (l) => l.steps.map((s) => s.label);
   ok(eq(j.created, ['ADM-202701-DZY902', 'ADM-202701-DZY907']), '1 月照樣產生', j);
   const J2 = get(app, 'admin', 'ADM-202701-DZY902').data.list, D = get(app, 'admin', 'ADM-202612-DZY902').data.list;
   ok(eq(J2.items.map((i) => [i.form_id, i.form_rev, i.amount, i.carry, i.prev_list]), [[late, 1, 900, true, ''], [ch, 2, 4000, false, 'ADM-202612-DZY902']]), '最後一刻那張進 1 月清單並標 carry；退回再送的是新的一次送出，註明之前列在哪張', J2.items);
-  ok(eq(labels(J2), ['區經理', '營運主管']), '改成 4,000 → 1 月清單要營運主管也看過');
+  ok(eq(labels(J2), ['區經理', '營運總監']), '改成 4,000 → 1 月清單要營運總監也看過');
   const moved = D.items.find((i) => i.form_id === ch);
   ok(moved.amount === 1200 && moved.valid === false && moved.moved_to === 'ADM-202701-DZY902' && moved.superseded === true && moved.now === null && D.total === 2200 && D.total_valid === 1000, '12 月清單內容凍結不變，標明已改列 1 月、有效合計扣掉它', moved);
   ok(D.total_valid + J2.total_valid === 1000 + 900 + 4000, '各清單有效合計相加＝實際金額，不重複也不漏');
@@ -161,7 +161,7 @@ const labels = (l) => l.steps.map((s) => s.label);
   at(app, '2026-12-31 23:30'); run(app);
   const id = 'ADM-202612-DZY902';
   const see = (w) => [get(app, w, id).ok, post(app, w, 'apvAdvMonthlyList', {}).data.lists.some((l) => l.id === id)];
-  [['送件人', 'DZY902', true], ['區經理關簽核人', 'DZY916', true], ['營運主管關簽核人（還沒輪到）', 'DZY903', true], ['系統管理者', 'admin', true], ['財務部主管', 'DZY912', true], ['兼任財務部總監（現行財務部主管範圍）', 'DZY904', true],
+  [['送件人', 'DZY902', true], ['區經理關簽核人', 'DZY916', true], ['營運總監關簽核人（還沒輪到）', 'DZY903', true], ['系統管理者', 'admin', true], ['財務部主管', 'DZY912', true], ['兼任財務部總監（現行財務部主管範圍）', 'DZY904', true],
     ['執行長（這張不需要他）', 'DZY905', false], ['董事長', 'DZY906', false], ['人資 platform.staff', 'DZY911', false], ['會計 platform.remit', 'DZY909', false], ['別部門同仁', 'DZY907', false], ['同店同仁', 'DZY901', false], ['別品牌總監', 'DZY924', false]].forEach(([n, w, want]) =>
     ok(eq(see(w), [want, want]), `${n}：${want ? '看得到' : '看不到'}`, see(w)));
   ok(get(app, 'DZY911', id).error === 'not_found' && get(app, 'DZY911', 'ADM-999999-X').error === 'not_found', '看不到與不存在回一樣的錯（不洩漏）');
@@ -180,10 +180,10 @@ const labels = (l) => l.steps.map((s) => s.label);
   app.props.APV_ADV_MATRIX_ON = '0'; send(app, 'DZY902', 3000); send(app, 'DZY902', 8600); send(app, 'DZY903', 3000);
   at(app, '2026-12-31 23:30'); run(app);
   const L = (e) => get(app, 'admin', 'ADM-202612-' + e).data.list;
-  ok(eq(labels(L('DZY913')), ['營運主管']), '區經理缺人已略過的單：清單要實際需要的營運主管');
+  ok(eq(labels(L('DZY913')), ['營運總監']), '區經理缺人已略過的單：清單要實際需要的營運總監');
   ok(eq(L('DZY904').steps.map((s) => [s.label, s.candidates.map((p) => p.emp)]), [['董事長', ['DZY906']]]), '總經理（只剩本人核准）：清單由原單多留的那一位（董事長）看');
   ok(eq(labels(L('DZY901')), ['營運主管（品牌總監／廚藝總監）']), '圖上沒有的送件人：照級距那一關，不含財務部主管');
-  ok(eq(L('DZY902').steps.map((s) => s.role), ['brand_dir']), '舊規則的單：自動附加的財務部主管不算、本人核准的不算，只剩 8,600 的營運主管', L('DZY902').steps);
+  ok(eq(L('DZY902').steps.map((s) => s.role), ['brand_dir']), '舊規則的單：自動附加的財務部主管不算、本人核准的不算，只剩 8,600 的營運總監', L('DZY902').steps);
   ok(eq(L('DZY903').steps.map((s) => s.role), ['ceo']), '舊規則、整張清單都是本人核准：仍至少請一位非本人看過（執行長起，不是財務部主管）');
 
   const ex = freshApp({ on: '1', monthly: '1', people: peopleWith({ DZY904: null, DZY906: null, DZY905: ['dzy-hq', 'mgmt', 'ceo', { status: 'left' }], DZY921: null }) });
@@ -197,7 +197,7 @@ const labels = (l) => l.steps.map((s) => s.label);
 {
   const app = freshApp({ on: '1', monthly: '1' });
   at(app, '2026-12-05 10:00'); send(app, 'DZY917', 500); at(app, '2026-12-31 23:30'); run(app);
-  app.props.APV_ADV_HEADS = 'eng:DZY917';        // 產生後才把送件人自己指定成工程主管
+  app.props.APV_ADV_HEADS = 'eng:DZY917';        // 產生後才把送件人自己指定成工程部總監
   const l = get(app, 'DZY917', 'ADM-202612-DZY917').data.list;
   ok(l.can.decide === false && l.steps[0].status === 'skipped' && l.steps[0].self_skip && eq(l.steps[1].candidates.map((p) => p.emp), ['DZY905']), '送件人後來成為該關的人：不能簽自己的清單，往上給執行長', l.steps);
 }

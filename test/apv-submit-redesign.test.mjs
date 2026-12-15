@@ -22,10 +22,10 @@ const mroute = (steps) => ({ steps, handler: 'fin', matrix });
 {
   const h = routeBodyHtml('advance', { kind: 'ok', amount: 4800, amountText: '4,800', route: mroute([
     { role: 'adv_area', label: '區經理', status: 'pending', candidates: [P('測試區經理')] },
-    { role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [] }]) }, esc);
+    { role: 'adv_ops', label: '營運總監', status: 'pending', candidates: [] }]) }, esc);
   const t = text(h);
   ok(t.includes('區經理（測試區經理）'), '有人的關：職稱接姓名', t);
-  ok(t.includes('營運主管（目前沒有人，略過）'), '沒人的關照實寫「目前沒有人，略過」（職稱與說明連在一起）', t);
+  ok(t.includes('營運總監（目前沒有人，略過）'), '沒人的關照實寫「目前沒有人，略過」（職稱與說明連在一起）', t);
   ok(t.includes('金額 NT$ 4,800') && t.includes('「店長」'), '有 matrix：標金額與核決表名稱', t);
   ok(t.includes('財務部匯款（匯到你本人的帳戶）'), '個人代墊最後一步：匯到本人帳戶', t);
   ok(/data-role="route"/.test(h) && (h.match(/<li /g) || []).length === 3, '關卡＋最後一步都是 li，ol 帶 data-role=route');
@@ -83,18 +83,18 @@ const mroute = (steps) => ({ steps, handler: 'fin', matrix });
 
 // 6. 核決階梯（2026-12-15）：資料只來自後端 matrix.ladder／at；沒有 ladder 就完全不輸出
 {
-  const LAD = [{ max: 2000, role: 'adv_area', label: '區經理' }, { max: 5000, role: 'adv_ops', label: '營運主管' }, { max: 10000, role: 'ceo', label: '執行長' }, { max: null, role: 'gm', label: '總經理' }];
-  const steps2 = [{ role: 'adv_area', label: '區經理', status: 'pending', candidates: [P('甲')] }, { role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [P('乙')] }];
+  const LAD = [{ max: 2000, role: 'adv_area', label: '區經理' }, { max: 5000, role: 'adv_ops', label: '營運總監' }, { max: 10000, role: 'ceo', label: '執行長' }, { max: null, role: 'gm', label: '總經理' }];
+  const steps2 = [{ role: 'adv_area', label: '區經理', status: 'pending', candidates: [P('甲')] }, { role: 'adv_ops', label: '營運總監', status: 'pending', candidates: [P('乙')] }];
   const mk = (extra, st) => routeBodyHtml('advance', Object.assign({ kind: 'ok', amount: 4200, amountText: '4,200', route: { steps: steps2, handler: 'fin', matrix: Object.assign({ table: 'store', name: '店長' }, extra) } }, st || {}), esc);
   const withAt = mk({ ladder: LAD, at: 1 });
   const gates = withAt.match(/<li class="apv-lad-gate[^>]*>/g) || [];
   ok(/data-role="route-ladder"/.test(withAt) && gates.length === 4 && gates.every((g) => /data-role="ladder-gate"/.test(g)), '4 關：容器 route-ladder、每關 ladder-gate', gates.length);
   const t = text(withAt);
   ok(t.includes('2,000 以內') && t.includes('5,000 以內') && t.includes('10,000 以內') && t.includes('超過 10,000'), '金額字樣：「2,000 以內」…「超過 10,000」', t);
-  ok(['區經理', '營運主管', '執行長', '總經理'].every((n) => t.includes(n)) && (withAt.match(/>簽</g) || []).length === 4, '角色名與四個「簽」');
+  ok(['區經理', '營運總監', '執行長', '總經理'].every((n) => t.includes(n)) && (withAt.match(/>簽</g) || []).length === 4, '角色名與四個「簽」');
   ok(gates.map((g) => /data-on="1"/.test(g)).join() === 'true,true,false,false' && gates.map((g) => /data-end="1"/.test(g)).join() === 'false,true,false,false', 'at=1：第 0～1 關 data-on、只有第 1 關 data-end', gates);
   ok(gates.map((g) => /is-on/.test(g) ? 'on' : /is-off/.test(g) ? 'off' : 'n').join() === 'on,on,off,off', 'at=1：前兩關 is-on、後兩關 is-off');
-  ok(t.includes('這張 4,200 元，簽到『營運主管』為止'), '有 at：說明寫金額與簽到哪一關', t);
+  ok(t.includes('這張 4,200 元，簽到『營運總監』為止'), '有 at：說明寫金額與簽到哪一關', t);
   ok(withAt.indexOf('route-ladder') < withAt.indexOf('data-role="route"') && /data-role="route"/.test(withAt) && withAt.includes('財務部匯款'), '階梯在逐關清單上方；逐關清單與最後一步照舊');
   ok(!/adv_/.test(withAt), '輸出不含 adv_ 代碼（ladder 的 role 不外露）');
   const noAt = mk({ ladder: LAD });

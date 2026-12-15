@@ -25,14 +25,14 @@ const listsOf = (app, emp) => rowsOf(app, 'apv_adv_monthly').filter((l) => l.emp
 const setStaff = (app, emp, o) => { const C = app.sb.STF_COL, r = app.sheets.staff._data.find((x) => x[C.emp_no] === emp); Object.keys(o).forEach((k) => { r[C[k]] = o[k]; }); };
 
 // ===== 1. 清單明細不帶出原單的新版 =====
-{ // 審查的重現：A 品牌營運主管簽完清單 → 換人 → 接任者退回原單 → 送件人調到 B 品牌改金額、改事由再送
+{ // 審查的重現：A 品牌營運總監簽完清單 → 換人 → 接任者退回原單 → 送件人調到 B 品牌改金額、改事由再送
   const app = make({ people: PEOPLE.concat([['DZY928', '測試尾', 'staff', 'mala-hq', '', 'ofs']]) });
   at(app, '2026-12-05 10:00'); const a = send(app, 'DZY916', 3000, { b: { desc: 'A 時期事由' } }).data.id;
   at(app, '2026-12-31 23:30'); run(app);
   const id = listsOf(app, 'DZY916')[0].id;
-  ok(act(app, 'DZY903', id, 'approve').data.status === 'done', '前提：A 品牌營運主管簽完清單');
+  ok(act(app, 'DZY903', id, 'approve').data.status === 'done', '前提：A 品牌營運總監簽完清單');
   at(app, '2027-01-03 10:00'); setStaff(app, 'DZY903', { unit: 'dzy-hq', dept: 'purchase', title: 'hs' }); setStaff(app, 'DZY928', { title: 'odir' });
-  ok(decide(app, 'DZY928', a, 'reject', '金額錯').ok, '前提：接任的營運主管退回原單');
+  ok(decide(app, 'DZY928', a, 'reject', '金額錯').ok, '前提：接任的營運總監退回原單');
   // 只退回、還沒再送：現行版＝凍結版，狀態可以給
   const r1 = L(app, id, 'DZY903').items[0];
   ok(eq(r1.now, { status: 'rejected', rev: 1, amount: 3000 }) && r1.valid === false && r1.superseded === false, '原單還是同一版：照給目前狀態（已退回）', r1);
@@ -97,8 +97,8 @@ const path2 = (app, emp, amt) => { const r = send(app, emp, amt); const f = post
   ok(path2(two, 'DZY906', 800).t === '單位主管:DZY906(本人) > 董事長:DZY928', '同職稱有另一位：非本人的最高一位就是他');
   // 兼任不算；開關 APV_ADV_HEADS 的 fin 也不影響
   const h = make({ heads: 'fin:DZY912' });
-  ok(path2(h, 'DZY919', 800).t === '單位主管:DZY919(本人) > 執行長:DZY905', '指定財務主管不影響這一關');
-  ok(path2(h, 'DZY907', 500).t === '財務主管:DZY912', '專案經理表第一關「財務主管」保留');
+  ok(path2(h, 'DZY919', 800).t === '單位主管:DZY919(本人) > 執行長:DZY905', '指定財務部總監不影響這一關');
+  ok(path2(h, 'DZY907', 500).t === '財務部總監:DZY912', '專案經理表第一關「財務部總監」保留');
   // 全名單 × 金額：沒有任何一張出現 fin_head
   const all = make(); const bad = [];
   PEOPLE.filter((p) => !(p[6] && p[6].status)).forEach((p) => [1, 2000, 5000, 5001, 10001, 40000].forEach((m) => { const r = path2(all, p[0], m); if (J(r.f.route).includes('fin_head') || r.f.route.steps.every((s) => s.self)) bad.push([p[0], m, r.t]); }));
@@ -136,14 +136,14 @@ const path2 = (app, emp, amt) => { const r = send(app, emp, amt); const f = post
 // ===== 3. 退回後的逐關文字 =====
 {
   const app = make();
-  at(app, '2026-12-05 10:00'); const a = send(app, 'DZY902', 9000).data.id;                        // 區經理 → 營運主管 → 執行長
+  at(app, '2026-12-05 10:00'); const a = send(app, 'DZY902', 9000).data.id;                        // 區經理 → 營運總監 → 執行長
   at(app, '2026-12-31 23:30'); run(app); const id = 'ADM-202612-DZY902';
   act(app, 'DZY916', id, 'approve'); act(app, 'DZY903', id, 'reject', '重複了');
   const t = text(monthly.monthlyDetailHtml(get(app, 'DZY902', id).data, esc, fmt));
-  ok(t.includes('區經理：已簽') && t.includes('營運主管：已退回（測試丙）') && t.includes('執行長：尚未輪到') && !t.includes('輪到時會略過'), '★清單退回：退回的那關寫「已退回（姓名）」、後面寫「尚未輪到」', t.slice(t.indexOf('簽核路線')));
+  ok(t.includes('區經理：已簽') && t.includes('營運總監：已退回（測試丙）') && t.includes('執行長：尚未輪到') && !t.includes('輪到時會略過'), '★清單退回：退回的那關寫「已退回（姓名）」、後面寫「尚未輪到」', t.slice(t.indexOf('簽核路線')));
   decide(app, 'DZY916', a, 'reject', '金額錯');
   const f = text(cards.detailHtml(post(app, 'DZY902', 'apvGet', { id: a }).data, esc, fmt));
-  ok(f.includes('區經理：已退回（測試巳）') && f.includes('營運主管：尚未輪到') && f.includes('執行長：尚未輪到') && !f.includes('輪到時會略過') && !f.includes('由 測試丙 簽'), '★原單退回：同樣寫法', f);
+  ok(f.includes('區經理：已退回（測試巳）') && f.includes('營運總監：尚未輪到') && f.includes('執行長：尚未輪到') && !f.includes('輪到時會略過') && !f.includes('由 測試丙 簽'), '★原單退回：同樣寫法', f);
   const one = make(); at(one, '2026-12-05 10:00'); send(one, 'DZY902', 1000); at(one, '2026-12-31 23:30'); run(one);
   act(one, 'DZY916', id, 'reject', '重複了');
   const s = text(monthly.monthlyDetailHtml(get(one, 'DZY902', id).data, esc, fmt));
@@ -153,6 +153,6 @@ const path2 = (app, emp, amt) => { const r = send(app, emp, amt); const f = post
   const w = make(); const wid = send(w, 'DZY902', 9000).data.id; post(w, 'DZY902', 'apvWithdraw', { id: wid, rev: 1, step: 0 });
   const wt = text(cards.detailHtml(post(w, 'DZY902', 'apvGet', { id: wid }).data, esc, fmt));
   ok((wt.match(/：未簽/g) || []).length === 3 && !wt.includes('由 '), '撤回的單：沒簽到的關寫「未簽」，不寫由誰簽', wt);
-  ok(lib.advStepLine({ role: 'adv_ops', label: '營運主管', status: 'pending' }, false).text === '營運主管：目前沒有人，輪到時會略過', '簽核中還沒輪到、現在沒人的關：照舊');
+  ok(lib.advStepLine({ role: 'adv_ops', label: '營運總監', status: 'pending' }, false).text === '營運總監：目前沒有人，輪到時會略過', '簽核中還沒輪到、現在沒人的關：照舊');
 }
 done();
