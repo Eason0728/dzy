@@ -3,7 +3,7 @@
  * 握手與 return 導回都在 embed.js（與 modules/attendance/embed.js 逐字相同）。
  *
  * 首頁提醒（2026-12-10）：開收班巡檢（營運系統 mala-store-ops PR 500）。主管 2026-12-10「A 逐條顯示」：
- *   有巡檢提醒 → alerts() 逐條回（「店名｜營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
+ *   有巡檢提醒 → alerts() 逐條回（「店名：營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
  *               badge() 回同樣的條數（同一次讀取，不打兩次後端）。
  *   沒有提醒、沒開功能、端點失敗、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）→ alerts() 回 undefined、badge() 回 null。
  *     殼（platform/shell.js，spec §4.6）把「alerts() 回 undefined」當成這次沒實作 alerts()：首頁那組照舊是功能說明連結，
@@ -13,6 +13,8 @@
  *   平台 Auth.gs 比照 reqMine：任何有同仁編號的人只看自己的（subject 由平台決定）。
  *   上游 {ok, data:{items:[{code,name,kind:'todo'|'check'|'missed',level,text}], asOf}}：負責人看自己區域沒做完的、
  *   檢查人看等他檢查的、店長看本單位全部。
+ *   合併（2026-12-15）：上游多帶 shift／area／abn／when／day 時，同店同時段同種提醒合成一行（主文＋副標＋區域小標籤），異常照舊一條一條；
+ *   沒有這些欄位（舊營運系統）一筆一行照舊。件數（badge）與 alerts() 條數＝合併後的行數。細節在 ckRows。
  *   直達分頁：營運系統的切店不在 postMessage 契約裡（dzy-store-go 只帶分頁 id），多店的人進到的是營運系統目前那家店的巡檢分頁。
  *   純函式寫在本檔，不另開檔：多一個 import 就要重產 platform/preload-map.js（平台層檔案）。
  */
@@ -61,29 +63,87 @@ function ckValidItems(data) {
     && typeof it.text === 'string' && it.text.trim() !== '');
 }
 
-/** 上游 data → 件數；讀不到回 null，讀得到回件數（0＝沒有）。badge() 再把 0 換成 null */
+/**
+ * 同一家店、同一個時段、同一種提醒合成一行（2026-12-15 首頁改版，Eason 看過原型）：
+ *   上游每筆多帶 shift（'open'|'close'）、area（區域名）、abn（異常 true）、when、day（YYYY-MM-DD）時才合；
+ *   合併鍵＝店（code，沒有就用店名）＋kind＋shift＋day（沒有 day 用 when）。異常（abn===true）一條一條列、不合併。
+ *   缺 shift／area（舊營運系統）的那一筆維持一筆一行、文字照舊「店名：原句」，不靠解析 text 硬合。
+ *   合併後一行：主文「店名：今天開班 3 區還沒做完」、副標「點進去看是哪幾項」、tags＝區域名（上游順序、去重）。
+ */
+export const CK_SUB = '點進去看是哪幾項';
+const CK_SHIFT_LABEL = { open: '開班', close: '收尾' };
+
+/** 這筆有沒有合併要用的欄位（shift 認得、area 是非空字串） */
+function ckHasFields(it) {
+  return own(CK_SHIFT_LABEL, it.shift) && typeof it.area === 'string' && it.area.trim() !== '';
+}
+
+/** 合併行主文：todo＝今天沒做完、check＝今天做完等檢查、missed＝昨天沒做完（句型照原型「昨天開班 5 區沒做完」） */
+function ckMergedText(name, kind, shift, n, items) {
+  const sh = CK_SHIFT_LABEL[shift];
+  let body;
+  if (kind === 'missed') body = `昨天${sh} ${n} 區沒做完`;
+  else if (kind === 'check') {
+    // 「等你」只在每一筆原句都是等你檢查時才寫；混了別人的就寫中性的「等檢查」（只影響措辭，不影響合不合）
+    const mine = items.every((x) => /等你檢查/.test(String(x.text)));
+    body = `今天${sh} ${n} 區已完成，${mine ? '等你檢查' : '等檢查'}`;
+  } else body = `今天${sh} ${n} 區還沒做完`;
+  return name ? `${name}：${body}` : body;
+}
+
+/** 上游 data → 要顯示的行（已合併）；順序＝每一行第一筆出現的位置。沒有可列的回 [] */
+function ckRows(data) {
+  const list = ckValidItems(data);
+  const rows = [];
+  const groups = new Map();
+  for (const it of list) {
+    const name = typeof it.name === 'string' ? it.name.trim() : '';
+    const text = it.text.trim();
+    const level = own(CK_LEVEL, it.level) ? CK_LEVEL[it.level] : 'warn';
+    if (it.abn === true || !ckHasFields(it)) {
+      rows.push({ level, text: name ? `${name}：${text}` : text, view: CK_VIEW, when: CK_WHEN[it.kind] });
+      continue;
+    }
+    const store = typeof it.code === 'string' && it.code ? it.code : name;
+    const day = typeof it.day === 'string' && it.day ? it.day : (typeof it.when === 'string' ? it.when : '');
+    const key = [store, it.kind, it.shift, day].join('\u0001');
+    let g = groups.get(key);
+    if (!g) {
+      g = { name, kind: it.kind, shift: it.shift, level, areas: [], items: [], slot: rows.length };
+      groups.set(key, g);
+      rows.push(null);
+    }
+    if (level === 'error') g.level = 'error';
+    const area = it.area.trim();
+    if (!g.areas.includes(area)) g.areas.push(area);
+    g.items.push(it);
+  }
+  for (const g of groups.values()) {
+    rows[g.slot] = {
+      level: g.level,
+      text: ckMergedText(g.name, g.kind, g.shift, g.areas.length, g.items),
+      sub: CK_SUB,
+      tags: g.areas,
+      view: CK_VIEW,
+      when: CK_WHEN[g.kind]
+    };
+  }
+  return rows;
+}
+
+/** 上游 data → 件數（合併後的行數）；讀不到回 null，讀得到回件數（0＝沒有）。badge() 再把 0 換成 null */
 export function toCkBadge(data) {
   if (!data || !Array.isArray(data.items)) return null;
-  return ckValidItems(data).length;
+  return ckRows(data).length;
 }
 
 /**
- * 上游 data → alerts() 的陣列；條數與 toCkBadge 相同（同一套過濾）。沒有可列的（讀不到、空清單）回 undefined＝殼當成這次沒實作 alerts()。
- * 文字＝上游 name（店名）＋「｜」＋上游 text，原樣組，不自己改寫；沒有店名就只放 text。
+ * 上游 data → alerts() 的陣列；條數與 toCkBadge 相同（同一套合併）。沒有可列的（讀不到、空清單）回 undefined＝殼當成這次沒實作 alerts()。
+ * 沒有合併欄位的筆（舊營運系統）：文字＝上游 name（店名）＋「：」＋上游 text，原樣組，不自己改寫；沒有店名就只放 text。
  */
 export function toCkAlerts(data) {
-  const list = ckValidItems(data);
-  if (!list.length) return undefined;
-  return list.map((it) => {
-    const name = typeof it.name === 'string' ? it.name.trim() : '';
-    const text = it.text.trim();
-    return {
-      level: own(CK_LEVEL, it.level) ? CK_LEVEL[it.level] : 'warn',
-      text: name ? `${name}｜${text}` : text,
-      view: CK_VIEW,
-      when: CK_WHEN[it.kind]
-    };
-  });
+  const rows = ckRows(data);
+  return rows.length ? rows : undefined;
 }
 
 // ============================================================

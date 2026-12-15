@@ -29,8 +29,8 @@ def main():
             login(page, base, 'acct')
 
             page.wait_for_selector('[data-role="module-card"]')
-            ids = [c.get_attribute('data-module') for c in page.locator('[data-role="module-card"]').all()]
-            check(ids == ['audit-stock', 'audit-ops', 'bulletin', 'approvals', 'eval'],
+            ids = sorted(page.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)'))   # 2026-12-15 首頁改版：卡片不再依 registry 順序排，比集合（一次取完）
+            check(ids == sorted(['audit-stock', 'audit-ops', 'bulletin', 'approvals', 'eval']),
                   '會計首頁只有兩張稽核卡片＋公告專區＋表單簽核＋績效評核（無宿舍、無人員管理），實際：%s' % ids)
 
             nav_text = page.locator('[data-role="nav-desktop"]').inner_text()

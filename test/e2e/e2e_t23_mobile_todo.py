@@ -46,12 +46,17 @@ def main():
             mock.install(pg)
             pg.on('pageerror', lambda e: errors.append(str(e)))
             login(pg, base, 'admin')
-            pg.wait_for_selector('[data-role="m-todo"] .m-grp')
-            pg.wait_for_function("() => [...document.querySelectorAll('[data-role=m-todo] .m-grp')].some(g => g.textContent === '已逾期')", timeout=10000)
-            grps = pg.locator('[data-role="m-todo"] .m-grp').all_inner_texts()
-            check(grps[:2] == ['已逾期', '今天'], '①首頁分段順序：%s' % grps)
-            overdue = pg.locator('[data-role="m-todo"] .m-grp.g-overdue + .m-list').inner_text()
-            check('本月還有 3 天沒核定' in overdue, '①沒核定的天數在「已逾期」')
+            # 2026-12-15 首頁改版：手機首頁改成「依部門分段的功能白卡，每行左邊是狀態標籤」（不再是「已逾期／今天」分段標題）。
+            # 驗的行為不變：沒核定的天數那一行在「已逾期」、有它的標籤；篩選「已逾期」只剩逾期的行
+            pg.wait_for_selector('[data-role="m-todo"] .hn2-row')
+            pg.wait_for_function("() => [...document.querySelectorAll('[data-role=m-todo] .hn2-row')].some(r => r.textContent.includes('本月還有 3 天沒核定'))", timeout=10000)
+            row = pg.locator('[data-role="m-todo"] .hn2-row:has-text("本月還有 3 天沒核定")')
+            check(row.get_attribute('data-g') == 'overdue', '①沒核定的天數在「已逾期」：%s' % row.get_attribute('data-g'))
+            check(pg.evaluate("() => getComputedStyle(document.querySelector('[data-role=m-todo] .hn2-row[data-g=overdue]'), '::before').content") == '"已逾期"', '①那一行左邊的標籤寫「已逾期」')
+            pg.click('[data-hn-seg="overdue"]')
+            gs = pg.locator('[data-role="m-todo"] .hn2-row:visible').evaluate_all('els => els.map(e => e.dataset.g)')
+            check(gs and set(gs) == {'overdue'}, '①篩選「已逾期」只剩逾期的行：%s' % gs)
+            pg.click('[data-hn-seg="all"]')
 
             # ② 可以直接核准
             pg.click('[data-m-tab="todo"]')
