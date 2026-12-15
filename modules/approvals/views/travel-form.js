@@ -18,7 +18,7 @@ import { fetchTrips, fetchGeo, netErrText } from '../travel-net.js';
 import { dateText, flagTags, driveFormula, transitFormula, parkFormula, stayFormula, mealText } from '../travel-cards.js';
 import {
   newState, newItem, activeLandmarks, endpointPick, pickEndpoint, endpointReady, PLACE_OTHER, daysBetween, rangeProblem, resolveStation, endpointBody, geoKey, geoCurrent, manualKm,
-  buildBody, filesOf, localProblems, groupErrors, itemErrorCodes, draftOf, tripBadText, tripBadDates
+  buildBody, filesOf, localProblems, groupErrors, visibleErrors, itemErrorCodes, draftOf, tripBadText, tripBadDates
 } from '../travel-state.js';
 
 const TRIP_STATUS = { approved: '已核准', pending: '審核中', ok: '已核准' };
@@ -345,7 +345,7 @@ export function mountTravelForm(root, ctx, opts) {
     const c = q.data.calc.items[idx];
     return c && c.k === (it.k === 'park' ? 'park' : it.k === 'stay' ? 'stay' : it.tmode === 'drive' ? 'drive' : 'transit') ? c : null;
   }
-  function errorsByItem() { return groupErrors(q.state === 'ok' && q.ver === ver && q.data ? q.data.errors : [], S.items.length); }
+  function errorsByItem() { return groupErrors(visibleErrors(q.state === 'ok' && q.ver === ver && q.data ? q.data.errors : [], S.items), S.items.length); }
 
   function calcHtml(it, idx) {
     // 就近只提示「最容易漏」的幾種（沒附照片、沒查距離、公里手填不對、站名不在清單）；其他沒填的欄位集中列在最下方「還不能送出」
@@ -399,7 +399,7 @@ export function mountTravelForm(root, ctx, opts) {
     else if (q.state === 'error') out.push(`試算失敗：${q.msg}`);
     else if (q.state === 'idle') out.push('還沒有試算結果');
     else if (stateOk()) {
-      const g = groupErrors(q.data.errors, S.items.length);
+      const g = groupErrors(visibleErrors(q.data.errors, S.items), S.items.length);
       Object.keys(g.byItem).forEach((i) => g.byItem[i].forEach((m) => out.push(`第 ${Number(i) + 1} 筆：${m}`)));
       g.general.forEach((m) => { if (out.indexOf(m) === -1) out.push(m); });
       if (!(typeof q.data.amount === 'number' && q.data.amount > 0)) out.push('這張單沒有可核給的金額');
@@ -420,7 +420,7 @@ export function mountTravelForm(root, ctx, opts) {
     } else if (q.state === 'ok') {
       const t = (q.data.calc && q.data.calc.totals) || {};
       const sub = (label, v) => `<div style="${SIDE}"><div>${label}</div><div style="${AMT}">${esc(typeof v === 'number' ? money(v) : '—')}</div></div>`;
-      const g = groupErrors(q.data.errors, S.items.length);
+      const g = groupErrors(visibleErrors(q.data.errors, S.items), S.items.length);
       const warns = Array.isArray(q.data.calc && q.data.calc.warns) ? q.data.calc.warns : [];
       html = `<div class="stack apv-totals" data-role="totals">
         ${sub('開車騎車', t.drive)}${sub('大眾運輸', t.transit)}${sub('停車', t.park)}${sub('餐費', t.meal)}${t.stay !== undefined ? sub('住宿', t.stay) : ''}

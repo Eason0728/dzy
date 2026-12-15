@@ -236,6 +236,19 @@ function errorText(e) {
   return (e && (e.msg || e.code)) || '有欄位沒填對';
 }
 
+/**
+ * 後端 errors 要給人看之前先過一遍（2026-12-16）：開車那筆已經按過「查距離」、結果是查不到（等著手填公里）時，
+ * 後端試算回的 drive_no_km（「要先按『查距離』」）已經不對——同仁按過了，真正要做的是手填，本機檢查會顯示「地圖查不到…手填公里數」，所以這句拿掉，不要兩句互相矛盾。
+ */
+export function visibleErrors(errors, items) {
+  return (Array.isArray(errors) ? errors : []).filter((e) => {
+    if (!e || e.code !== 'drive_no_km') return true;
+    const m = /^items(?:\[(\d+)\]|\.(\d+))/.exec(String(e.path || ''));
+    const it = m ? (Array.isArray(items) ? items : [])[Number(m[1] !== undefined ? m[1] : m[2])] : null;
+    return !(it && geoCurrent(it) && it.geo.state === 'fail');
+  });
+}
+
 export function groupErrors(errors, itemCount) {
   const byItem = {};
   const general = [];
