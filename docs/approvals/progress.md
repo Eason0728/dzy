@@ -80,3 +80,6 @@ Eason 給「門店支出」核決權限表圖：0–5,000 店長／5,001–10,00
 4. 管理者在管理系統執行一次 `apvSetup`（或編輯器 `setupApprovals`）建 `apv_pnl` 分頁；沒建之前 claim 回空、不會推。
 5. 確認 mini `.env` 的 `PROXY_URL_PNL` 已設、module_secrets `pnl/write` 已在（兩者損益代轉早已用到）；health 沒有 `apv_pnl_problem`，log 看到 `apv pnl 本輪 N 筆`。
 6. 損益設定頁把停用單位啟用（S10、S11、S20–S26、S30）；之前因 STORE_INACTIVE 延後的單會在隔天 06:00 後自動補推。
+
+## 送單頁路線卡加核決階梯（2026-12-15，分支 feat/apv-route-ladder，尚未合併、尚未部署）
+- 個人代墊走核決表時，`apvRoutePreview` 的 `matrix` 另回 `ladder`（送件人那張表全部級距）與 `at`（這筆金額落在第幾級）；前端路線卡在逐關清單上方畫「簽」圓點階梯。純唯讀、不改誰簽；契約見 `adv-matrix.md` 第 4 節。部署時 minikit 要同步 `gas/Approvals.gs`＋`SOURCE.sha256`（兩邊各一個 PR）。

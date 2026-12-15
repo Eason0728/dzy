@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { routeBodyHtml, finalStepText, stepView, emptyNote } = await import('../modules/approvals/route-card.js');
+const { routeBodyHtml, finalStepText, stepView, emptyNote, ladderHtml } = await import('../modules/approvals/route-card.js');
 const { SUBMIT_CSS } = await import('../modules/approvals/submit-style.js');
 const { esc } = await import('../platform/fmt.js');
 
@@ -79,6 +79,46 @@ const mroute = (steps) => ({ steps, handler: 'fin', matrix });
   ok(optFields.every((id) => new RegExp(`lab\\('${id}', '[^']+', true\\)`).test(sub)), '人事異動原單位、原職稱、原薪資、新職稱與請購廠商標「選填」');
   ok(['f-amount', 'f-desc', 'f-eff', 'f-reason', 'f-tu', 'f-tp', 'f-subject', 'f-pdate', 'f-vname'].every((id) => new RegExp(`id="${id}"[^>]*\\$\\{REQ\\}`).test(sub)), '必填欄位都有 aria-required');
   ok(/id="tv-from"[^>]*\$\{REQ\}/.test(tf) && /id="tv-desc"[^>]*\$\{REQ\}/.test(tf), '差旅必填欄位有 aria-required');
+}
+
+// 6. 核決階梯（2026-12-15）：資料只來自後端 matrix.ladder／at；沒有 ladder 就完全不輸出
+{
+  const LAD = [{ max: 2000, role: 'adv_area', label: '區經理' }, { max: 5000, role: 'adv_ops', label: '營運主管' }, { max: 10000, role: 'ceo', label: '執行長' }, { max: null, role: 'gm', label: '總經理' }];
+  const steps2 = [{ role: 'adv_area', label: '區經理', status: 'pending', candidates: [P('甲')] }, { role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [P('乙')] }];
+  const mk = (extra, st) => routeBodyHtml('advance', Object.assign({ kind: 'ok', amount: 4200, amountText: '4,200', route: { steps: steps2, handler: 'fin', matrix: Object.assign({ table: 'store', name: '店長' }, extra) } }, st || {}), esc);
+  const withAt = mk({ ladder: LAD, at: 1 });
+  const gates = withAt.match(/<li class="apv-lad-gate[^>]*>/g) || [];
+  ok(/data-role="route-ladder"/.test(withAt) && gates.length === 4 && gates.every((g) => /data-role="ladder-gate"/.test(g)), '4 關：容器 route-ladder、每關 ladder-gate', gates.length);
+  const t = text(withAt);
+  ok(t.includes('2,000 以內') && t.includes('5,000 以內') && t.includes('10,000 以內') && t.includes('超過 10,000'), '金額字樣：「2,000 以內」…「超過 10,000」', t);
+  ok(['區經理', '營運主管', '執行長', '總經理'].every((n) => t.includes(n)) && (withAt.match(/>簽</g) || []).length === 4, '角色名與四個「簽」');
+  ok(gates.map((g) => /data-on="1"/.test(g)).join() === 'true,true,false,false' && gates.map((g) => /data-end="1"/.test(g)).join() === 'false,true,false,false', 'at=1：第 0～1 關 data-on、只有第 1 關 data-end', gates);
+  ok(gates.map((g) => /is-on/.test(g) ? 'on' : /is-off/.test(g) ? 'off' : 'n').join() === 'on,on,off,off', 'at=1：前兩關 is-on、後兩關 is-off');
+  ok(t.includes('這張 4,200 元，簽到『營運主管』為止'), '有 at：說明寫金額與簽到哪一關', t);
+  ok(withAt.indexOf('route-ladder') < withAt.indexOf('data-role="route"') && /data-role="route"/.test(withAt) && withAt.includes('財務部匯款'), '階梯在逐關清單上方；逐關清單與最後一步照舊');
+  ok(!/adv_/.test(withAt), '輸出不含 adv_ 代碼（ladder 的 role 不外露）');
+  const noAt = mk({ ladder: LAD });
+  const g2 = noAt.match(/<li class="apv-lad-gate[^>]*>/g) || [];
+  ok(g2.length === 4 && g2.every((g) => !/data-on|data-end|is-on|is-off/.test(g)), '沒有 at：全部中性色、沒有 on／end 標記');
+  ok(text(noAt).includes('金額在標示數字以內，簽到那一關為止'), '沒有 at：通用說明');
+  const last = mk({ ladder: LAD, at: 3 });
+  ok(/data-end="1"/.test(last.match(/<li class="apv-lad-gate[^>]*>/g)[3]) && (last.match(/data-on="1"/g) || []).length === 4 && !/is-off/.test(last), 'at=3（最高一級）：四關全亮、最後一關 end');
+  ok(mk({ ladder: LAD, at: 0 }).match(/data-on="1"/g).length === 1, 'at=0：只亮第一關');
+  // 沒有 ladder：與沒有這個功能時逐字相同
+  const plain = mk({});
+  ok(!/apv-ladder|ladder-gate|route-ladder/.test(plain), '後端沒回 ladder：不輸出階梯');
+  ok(plain === mk({ ladder: undefined, at: 2 }) && plain === mk({ ladder: [] }) && plain === mk({ ladder: null }) && plain === mk({ ladder: 'x' }), 'ladder 缺／空／壞掉：輸出逐字相同');
+  ok(/<\/p><ol class="apv-steps" data-role="route"><li class="apv-st /.test(plain), '沒有 ladder：lead 後面直接接逐關清單（版面與改動前相同）');
+  ok(ladderHtml(undefined) === '' && ladderHtml({}) === '' && ladderHtml({ table: 'spend', name: '現行核決權限' }) === '', 'ladderHtml 沒資料回空字串');
+  ok(ladderHtml({ ladder: [{ max: null, label: '總經理' }] }).includes('不限金額'), '只有一級且無上限：寫「不限金額」');
+  ok(mk({ ladder: LAD, at: 1 }, { kind: 'loading' }).includes('apv-ladder is-stale'), '查詢中：階梯淡色保留');
+  const xss = ladderHtml({ ladder: [{ max: 10, role: 'x', label: '<b>惡</b>' }], at: 0 }, '10', esc);
+  ok(!xss.includes('<b>惡') && xss.includes('&lt;b&gt;'), '角色名會跳脫');
+  // 樣式：全掛 .apv-sub、不寫死色碼、有等寬欄與 min-width:0
+  ok(/\.apv-sub \.apv-lad-row\{[^}]*minmax\(0,1fr\)/.test(SUBMIT_CSS) && /\.apv-sub \.apv-lad-gate\{[^}]*min-width:0/.test(SUBMIT_CSS), '階梯樣式：等寬欄、min-width:0（窄欄不溢出）');
+  ok(/\.apv-lad-gate\.is-on \.apv-lad-dot\{[^}]*var\(--danger\)/.test(SUBMIT_CSS), '朱紅用 --danger token');
+  const fe = read('modules/approvals/route-card.js');
+  ok(!/\b(2000|5000|10000|9000|8000|3000)\b/.test(fe), 'route-card.js 沒有內建級距數字');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
