@@ -50,7 +50,7 @@ def main():
                   and first.locator('.hn2-tags i').all_inner_texts() == ['外場', '內場', '吧台', '廁所', '收銀'] and first.get_attribute('data-g') == 'overdue',
                   '①昨天沒做完：主行、副標、5 個區域標籤、已逾期')
             texts = so.locator('.hn2-row .tx').all_inner_texts()
-            check(any('開班 外場有 2 項異常' in t for t in texts) and all('｜' in t or '區' in t for t in texts), '①異常照樣一條（不合併）：%s' % texts)
+            check(any('開班 外場有 2 項異常' in t for t in texts) and all('：' in t for t in texts), '①異常照樣一條（不合併）：%s' % texts)
             check(page.inner_text('[data-role="badge"][data-module="storeops"]') == '5' and page.inner_text('[data-nav="storeops"] .badge') == '5', '①卡片與側邊欄徽章＝合併後 5')
             check(first.get_attribute('data-target') == '#/storeops/checklist', '①點一行走 alertTarget：%s' % first.get_attribute('data-target'))
             side = page.locator('.hn2-side [data-role="module-card"]')

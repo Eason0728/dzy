@@ -128,6 +128,18 @@ def run_page(pw, mock, base, width, fz, scenario, query=''):
             page.wait_for_function("() => { const t = document.querySelector('.toast-stack'); return !t || !t.children.length; }", timeout=10000)
         except Exception:
             pass
+    # 整頁截圖：headless Chrome 不會畫視窗以外還沒捲到的圖片（圖示會缺），先由上到下捲一遍；
+    # 再把視窗高度撐到整頁高，左側欄（sticky、高度＝視窗）才不會在第一屏高度被截斷。真瀏覽器捲動時側欄一直黏在左邊，沒有斷掉。
+    h = page.evaluate('document.documentElement.scrollHeight')
+    for y in range(0, h + 800, 600):
+        page.evaluate('window.scrollTo(0, %d)' % y)
+        page.wait_for_timeout(60)
+    page.set_viewport_size({'width': page.viewport_size['width'], 'height': max(900, h)})
+    page.wait_for_timeout(300)
+    try:
+        page.wait_for_function("() => [...document.querySelectorAll('img')].every(i => i.complete && i.naturalWidth > 0)", timeout=8000)
+    except Exception:
+        pass
     page.add_style_tag(content='.m-tabs{position:static!important}.m-bar{position:static!important}')   # 整頁截圖時底部四格不要浮在畫面中間
     page.evaluate('window.scrollTo(0, 0)')
     return browser, page

@@ -3,7 +3,7 @@
  * 握手與 return 導回都在 embed.js（與 modules/attendance/embed.js 逐字相同）。
  *
  * 首頁提醒（2026-12-10）：開收班巡檢（營運系統 mala-store-ops PR 500）。主管 2026-12-10「A 逐條顯示」：
- *   有巡檢提醒 → alerts() 逐條回（「店名｜營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
+ *   有巡檢提醒 → alerts() 逐條回（「店名：營運系統給的那句話」），點了直達營運系統的巡檢分頁（動態分頁 id checklist）；
  *               badge() 回同樣的條數（同一次讀取，不打兩次後端）。
  *   沒有提醒、沒開功能、端點失敗、營運系統還沒部署 PR 500（舊伺服器不認 ckAlerts）→ alerts() 回 undefined、badge() 回 null。
  *     殼（platform/shell.js，spec §4.6）把「alerts() 回 undefined」當成這次沒實作 alerts()：首頁那組照舊是功能說明連結，
@@ -67,7 +67,7 @@ function ckValidItems(data) {
  * 同一家店、同一個時段、同一種提醒合成一行（2026-12-15 首頁改版，Eason 看過原型）：
  *   上游每筆多帶 shift（'open'|'close'）、area（區域名）、abn（異常 true）、when、day（YYYY-MM-DD）時才合；
  *   合併鍵＝店（code，沒有就用店名）＋kind＋shift＋day（沒有 day 用 when）。異常（abn===true）一條一條列、不合併。
- *   缺 shift／area（舊營運系統）的那一筆維持一筆一行、文字照舊「店名｜原句」，不靠解析 text 硬合。
+ *   缺 shift／area（舊營運系統）的那一筆維持一筆一行、文字照舊「店名：原句」，不靠解析 text 硬合。
  *   合併後一行：主文「店名：今天開班 3 區還沒做完」、副標「點進去看是哪幾項」、tags＝區域名（上游順序、去重）。
  */
 export const CK_SUB = '點進去看是哪幾項';
@@ -101,7 +101,7 @@ function ckRows(data) {
     const text = it.text.trim();
     const level = own(CK_LEVEL, it.level) ? CK_LEVEL[it.level] : 'warn';
     if (it.abn === true || !ckHasFields(it)) {
-      rows.push({ level, text: name ? `${name}｜${text}` : text, view: CK_VIEW, when: CK_WHEN[it.kind] });
+      rows.push({ level, text: name ? `${name}：${text}` : text, view: CK_VIEW, when: CK_WHEN[it.kind] });
       continue;
     }
     const store = typeof it.code === 'string' && it.code ? it.code : name;
@@ -139,7 +139,7 @@ export function toCkBadge(data) {
 
 /**
  * 上游 data → alerts() 的陣列；條數與 toCkBadge 相同（同一套合併）。沒有可列的（讀不到、空清單）回 undefined＝殼當成這次沒實作 alerts()。
- * 沒有合併欄位的筆（舊營運系統）：文字＝上游 name（店名）＋「｜」＋上游 text，原樣組，不自己改寫；沒有店名就只放 text。
+ * 沒有合併欄位的筆（舊營運系統）：文字＝上游 name（店名）＋「：」＋上游 text，原樣組，不自己改寫；沒有店名就只放 text。
  */
 export function toCkAlerts(data) {
   const rows = ckRows(data);

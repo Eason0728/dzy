@@ -1314,7 +1314,7 @@ await at('alerts() 正常回 undefined＝照沒實作 alerts() 畫（有 badge �
 // ============================================================
 // 營運工具（真模組本體 modules/storeops/index.js，2026-12-10 開收班巡檢；主管「A 逐條顯示」）：
 //   沒有巡檢提醒（沒開功能、空清單、失敗、舊營運系統不認 ckAlerts）時，首頁那組要跟 origin/main（營運工具沒有 badge／alerts）逐字相同；
-//   有提醒時逐條列出（店名｜原句），點了直達動態分頁 checklist；卡片數字＝條數；只打一次後端；提醒關掉時不打後端。
+//   有提醒時逐條列出（店名：原句），點了直達動態分頁 checklist；卡片數字＝條數；只打一次後端；提醒關掉時不打後端。
 // ============================================================
 
 await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同；有提醒逐條列出並直達巡檢分頁；關掉提醒不打後端', async () => {
@@ -1384,9 +1384,9 @@ await at('營運工具：沒有巡檢提醒時首頁那組與 origin/main 相同
     { code: 'JS', name: '金山', kind: 'missed', level: 'warn', text: '昨天收尾：廁所未完成' }], asOf: 'x' } } });
   assert.equal(two.ckCalls, 1, '有提醒：badge 與 alerts 共用一次讀取');
   assert.deepEqual(two.rows, [
-    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復｜開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||',
-    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|金山｜昨天收尾：廁所未完成||', 'SPAN|go|›||'
-  ], '有提醒：逐條列出、店名｜原句、直達動態分頁 checklist');
+    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復：開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||',
+    'DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|金山：昨天收尾：廁所未完成||', 'SPAN|go|›||'
+  ], '有提醒：逐條列出、店名：原句、直達動態分頁 checklist');
   assert.ok(!two.rows.some((r) => r.includes('沒有待辦') || r.includes('暫時讀不到') || r.includes('件待處理')), '不會出現「沒有待辦」「暫時讀不到」或「N 件待處理」');
   assert.equal(two.badge.split('|')[0], '2', '卡片數字＝條數 2');
   assert.equal(two.cached, 2, '首頁少等的上次件數記 2');
@@ -1515,7 +1515,7 @@ await at('營運工具：ckAlerts 慢回應（過了殼的 5 秒）時首頁那�
   }
   // B-N2（第二輪審查）：回應在放棄時間點前後才到——件數標記與逐條提醒同進同退（4 秒前都有、4 秒起都沒有＝功能說明），同一輪只讀一次
   const items = { status: 200, body: { ok: true, data: { items: [{ code: 'GF', name: '光復', kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' }], asOf: 'x' } } };
-  const WITH_ALERT = ['DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復｜開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||'];
+  const WITH_ALERT = ['DIV|todo-row lv-warn||#/demo-so/checklist|alert-row', 'SPAN|tx|光復：開班巡檢：內場還有 1 項沒完成||', 'SPAN|go|›||'];
   for (const [ms, expectShown] of [[3900, true], [4000, false], [4500, false], [4900, false], [5100, false]]) {
     const got = await slow(items, ms);
     const hasBadge = got.final.badge === '1';
