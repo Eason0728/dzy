@@ -231,6 +231,25 @@ function trun(app, emp, amount) {
   ok(r2.ok && r2.created.length === 0 && rowsOf(app, 'apv_adv_monthly_items').length === 1, '　隔天補產也不會補進差旅');
 }
 
+// ===== 7b. 前端：差旅單帶 matrix 時，送出確認框與路線卡照常畫（真的後端回應餵進去） =====
+{
+  const { routeHtml } = await import('../modules/approvals/route-text.js');
+  const { routeBodyHtml } = await import('../modules/approvals/route-card.js');
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const app = mk();
+  const r = post(app, 'DZY916', 'apvTravelQuote', { body: tbody(app, 'DZY916', 3001) }).data.route;
+  const box = routeHtml(r, 'travel', esc);
+  ok(box.includes('依「區經理、督導」的核決表（與個人代墊同一張）') && !box.includes('個人代墊核決表') && box.includes('第 1 關：營運總監') && box.includes('第 2 關：執行長') && box.includes('匯款清單') && !box.includes('財務部主管'),
+    '送出確認框：差旅不寫成「個人代墊核決表」、逐關列出、沒有財務部主管', box);
+  const adv = routeHtml(post(app, 'DZY916', 'apvRoutePreview', { type: 'advance', amount: 3001 }).data, 'advance', esc);
+  ok(adv.includes('依「區經理、督導」的個人代墊核決表'), '　個人代墊的文字不變');
+  const card = routeBodyHtml('travel', { kind: 'ok', route: r }, esc);
+  ok(card.includes('data-role="route-ladder"') && card.includes('營運總監') && card.includes('匯到你本人的帳戶') && !card.includes('undefined'), '路線卡：差旅也畫得出階梯與逐關（不會壞）', card);
+  const off = mk({ tm: '0' });
+  const ro = post(off, 'DZY916', 'apvTravelQuote', { body: tbody(off, 'DZY916', 3001) }).data.route;
+  ok(!routeBodyHtml('travel', { kind: 'ok', route: ro }, esc).includes('route-ladder') && !routeHtml(ro, 'travel', esc).includes('核決表'), '　開關關：沒有階梯、確認框照舊');
+}
+
 // ===== 8. 核決權限頁、單位請款不受影響 =====
 {
   const app = mk();
