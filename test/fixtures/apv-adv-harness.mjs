@@ -129,7 +129,7 @@ export const HOUR = 3600 * 1000;
 /** 台北時間字串 'YYYY-MM-DD HH:mm' → 毫秒 */
 export const tp = (s) => Date.parse(s.replace(' ', 'T') + ':00+08:00');
 
-/** opts：{people（改好的名單）, dir（.gs 資料夾）, on, heads, monthly, now} */
+/** opts：{people（改好的名單）, dir（.gs 資料夾）, on, heads, monthly, v2（APV_ROUTE_V2_ON，2026-12-15）, travel（APV_TRAVEL_ON）, now} */
 export function freshApp(opts) {
   opts = opts || {};
   const people = opts.people || PEOPLE;
@@ -163,6 +163,8 @@ export function freshApp(opts) {
   if (opts.on !== undefined) app.props.APV_ADV_MATRIX_ON = opts.on;
   if (opts.heads !== undefined) app.props.APV_ADV_HEADS = opts.heads;
   if (opts.monthly !== undefined) app.props.APV_ADV_MONTHLY_ON = opts.monthly;
+  if (opts.v2 !== undefined) app.props.APV_ROUTE_V2_ON = opts.v2;
+  if (opts.travel !== undefined) app.props.APV_TRAVEL_ON = opts.travel;
   app.tok = { admin: sb.issueToken_({ id: 'u001', role: 'admin', node: '' }) };
   people.forEach((p) => { app.tok[p[0]] = sb.issueToken_({ id: MZ(p[0]), role: p[2], node: '' }); });
   return app;
@@ -198,4 +200,19 @@ export function resubmit(app, emp, id, amount, b) {
 export function decide(app, who, id, decision, note) {
   const g = post(app, 'admin', 'apvGet', { id }).data.form;
   return post(app, who, 'apvDecide', { id, rev: g.rev, step: g.step, decision, note });
+}
+
+// ── 差旅餐費送單（2026-12-15 第二版測試用）：一筆捷運實付＝amount（捷運不套上限，整張合計＝amount）；收據每張內容雜湊都不同；先寫那天的出差單快照（沒有出差單） ──
+let tshaN = 0, tcid = 0;
+export const TRAVEL_DAY = '2026-12-14';
+export function travelBody(app, emp, amount) {
+  const iso = (ms) => new Date(ms).toISOString();
+  const sn = app.sb.apvTravelSnapPut_(emp, [{ date: TRAVEL_DAY, state: 'none', fetched_at: iso(app.now - 60000), fresh_at: iso(app.now - 60000), rows: [] }]);
+  if (!sn.ok) throw new Error('snap 失敗 ' + J(sn));
+  const r = app.sb.apvFileRegister_(emp, { kind: 'receipt', bytes: 1000, sha256: crypto.createHash('sha256').update('travel-v2-' + (++tshaN)).digest('hex') });
+  if (!r.ok || !app.sb.apvFileCommit_(r.id).ok) throw new Error('upload 失敗 ' + J(r));
+  return { v: 1, date_from: TRAVEL_DAY, date_to: TRAVEL_DAY, desc: '測試出差事由', items: [{ k: 'transit', date: TRAVEL_DAY, mode: 'metro', paid: amount, file: r.id, note: '測試捷運' }] };
+}
+export function travelSend(app, emp, amount) {
+  return post(app, emp, 'apvSubmit', { client_id: 'client-tv-' + (++tcid), type: 'travel', body: travelBody(app, emp, amount) });
 }

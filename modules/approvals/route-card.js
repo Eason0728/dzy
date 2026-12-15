@@ -34,6 +34,7 @@ export function stepView(s) {
   const title = (st.override && st.override.to) ? `指派 ${st.override.to}` : stepLabel(st);
   const names = (st.candidates || []).map((c) => c && c.name).filter(Boolean).join('、');
   if (st.self || st.self_skip) return { title, note: '你本人，免簽', cls: 'is-self' };
+  if (st.status === 'skipped' && st.merged) return { title, note: '同一人，合併到後面那一關簽', cls: 'is-skip' };   // 第二版（2026-12-15）
   if (st.status === 'done') return { title, note: st.dup ? '前面已簽過，自動完成' : '已完成', cls: 'is-done' };
   if (st.status === 'skipped' || (!names && st.role !== 'self_sign')) return { title, note: '目前沒有人，略過', cls: 'is-skip' };
   return { title, note: names, cls: '' };

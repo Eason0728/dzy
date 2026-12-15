@@ -443,7 +443,7 @@ function handleApvAdvMonthlyGet_(token, payload) {
     var valid = same && APV_ADVM_COUNTED.indexOf(f.status) !== -1;
     if (valid) v.total_valid += it.amount;
     return { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: apvCatNameOf_(it.category),
-      amount: it.amount, status: it.status, need: it.need.map(function (r) { return { role: r, label: apvRoleLabel_(r) }; }), carry: apvMonth_(it.submitted_at) !== o.month,
+      amount: it.amount, status: it.status, need: it.need.map(function (r) { return { role: r, label: r === 'adv_dept' ? apvAdvRoleLabel_(r, o.dept, c.org) : apvRoleLabel_(r) }; }), carry: apvMonth_(it.submitted_at) !== o.month,
       prev_list: other(it.prev_list), now: same ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: newer, moved_to: newer ? other(last[it.form_id]) : '' };
   });
   v.events = q.events.filter(function (e) { return e.rev <= o.rev; }).map(function (e) { return { at: e.at, rev: e.rev, actor: { emp: e.actor, name: apvName_(c, e.actor) }, action: e.action, note: e.note }; });
@@ -467,7 +467,7 @@ function handleApvAdvMonthlyDecide_(token, payload) {
   if (note === null) return apvFail_('bad_request', '退回要寫原因（1～200 字）');
   var log = function (r) {
     r.skips.forEach(function (s) { apvAdvmEvent_(o, 'system', 'skip', apvSkipNote_(s), c.now); });
-    (r.dups || []).forEach(function (d) { apvAdvmEvent_(o, d.by, 'approve', '前面的關已簽過，' + apvRoleLabel_(d.role) + '這一關自動完成', c.now); });
+    (r.dups || []).forEach(function (d) { apvAdvmEvent_(o, d.by, 'approve', '前面的關已簽過，' + apvStepRoleLabel_(d) + '這一關自動完成', c.now); });
   };
   log(eff);                                    // 走到這一關之前略過／自動完成的關，這時才寫進紀錄
   o.route = eff.route;

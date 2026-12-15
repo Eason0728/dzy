@@ -102,7 +102,9 @@ export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資
 // brand_dir：品牌辦公室總監；中央工廠是廚藝總監（docs/org/spec.md 第 15 節）。head：門市店長、中央工廠廠長
 export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
   // 2026-12-14 個人代墊核決表（docs/approvals/adv-matrix.md）的五個新關卡；畫面一律顯示中文職稱，不顯示 adv_* 代碼
-  adv_area: '區經理', adv_ops: '營運總監', adv_train: '訓練部總監', adv_eng: '工程部總監', adv_fin: '財務部總監' };
+  adv_area: '區經理', adv_ops: '營運總監', adv_train: '訓練部總監', adv_eng: '工程部總監', adv_fin: '財務部總監',
+  // 2026-12-15 部門同仁給自己部門的總監：後端 step.label 會是「<部門>總監」，這裡只是沒有 label 時的保底
+  adv_dept: '部門總監', adv_ck: '廚藝總監' };
 /** 權限表可選的權限人（由低到高，spec §2） */
 export const THR_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];
 export const THR_ROLE_STORE_LABEL = { head: '店長／廠長', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長' };
@@ -247,7 +249,7 @@ export function advStepLine(step, current, preview, at) {
     text = s.dup ? `${label}：前面已簽過，自動完成` : s.self ? `${label}：送件人本人核准` : `${label}：已簽`;
   } else if (s.status === 'skipped') {
     mark = '－';   // 圖示只放符號；「略過」兩個字寫在 text 裡，不重複
-    text = s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
+    text = s.merged ? `${label}：與後面的${ROLE_LABEL[s.merged] || '關卡'}同一人，合併到那一關簽` : s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
   } else if (s.self) {
     text = `${label}：送件人本人核准`;
   } else if (s.rej) {

@@ -11,7 +11,8 @@ export function routeHtml(data, type, esc) {
   const steps = (data && data.steps) || [];
   if (isMatrixRoute(data)) {
     const m = data.matrix || {};
-    const lead = m.table === 'spend' || !m.name ? '依核決權限表的金額級距' : `依「${m.name}」的個人代墊核決表`;
+    // 差旅餐費（2026-12-15）跟個人代墊用同一張核決表：文字不寫「個人代墊」，免得同仁以為送錯單種；個人代墊的文字不變
+    const lead = m.table === 'spend' || !m.name ? '依核決權限表的金額級距' : type === 'travel' ? `依「${m.name}」的核決表（與個人代墊同一張）` : `依「${m.name}」的個人代墊核決表`;
     const lines = steps.map((s, i) => {
       const x = advStepLine(s, false, true);
       const body = s.self ? `${stepLabel(s)}（你本人，在核決權限內，送出即核准）` : x.text;

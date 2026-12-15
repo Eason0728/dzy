@@ -1,0 +1,90 @@
+{
+ "L1 訓練專員 3,000": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":1,\"max\":3000,\"role\":\"adv_train\"},\"steps\":[{\"role\":\"adv_train\",\"scope\":\"dzy-hq/training\",\"status\":\"pending\",\"of\":\"DZY914\",\"mx\":1,\"label\":\"訓練總監\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"trainer\",\"name\":\"訓練專員\",\"dept\":\"training\",\"chain\":[\"adv_train\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY915"
+   ]
+  ],
+  "who": [
+   "DZY915"
+  ],
+  "status": "handling"
+ },
+ "L2 工程主任 8,001": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":3,\"max\":null,\"role\":\"gm\"},\"steps\":[{\"role\":\"adv_eng\",\"scope\":\"dzy-hq/eng\",\"status\":\"pending\",\"of\":\"DZY917\",\"mx\":1,\"label\":\"工程主管\"},{\"role\":\"ceo\",\"scope\":\"dzy\",\"status\":\"pending\",\"of\":\"DZY917\",\"mx\":1,\"label\":\"執行長\"},{\"role\":\"gm\",\"scope\":\"dzy\",\"status\":\"pending\",\"of\":\"DZY917\",\"mx\":1,\"label\":\"總經理\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"engineer\",\"name\":\"工程主任\",\"dept\":\"eng\",\"chain\":[\"adv_eng\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY921"
+   ],
+   [
+    "DZY905"
+   ],
+   [
+    "DZY904"
+   ]
+  ],
+  "who": [
+   "DZY921",
+   "DZY905",
+   "DZY904"
+  ],
+  "status": "handling"
+ },
+ "L3 採購部同仁（舊：專案經理表→財務主管）3,000": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":1,\"max\":3000,\"role\":\"adv_fin\"},\"steps\":[{\"role\":\"adv_fin\",\"scope\":\"dzy-hq/fin\",\"status\":\"pending\",\"of\":\"DZY907\",\"mx\":1,\"label\":\"財務主管\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"pm\",\"name\":\"專案經理\",\"dept\":\"purchase\",\"chain\":[\"adv_fin\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY912"
+   ]
+  ],
+  "who": [
+   "DZY912"
+  ],
+  "status": "handling"
+ },
+ "L4 財務部同仁 8,001、財務指定總經理": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":3,\"max\":null,\"role\":\"gm\"},\"steps\":[{\"role\":\"adv_fin\",\"scope\":\"dzy-hq/fin\",\"status\":\"pending\",\"of\":\"DZY909\",\"mx\":1,\"label\":\"財務主管\"},{\"role\":\"ceo\",\"scope\":\"dzy\",\"status\":\"pending\",\"of\":\"DZY909\",\"mx\":1,\"label\":\"執行長\"},{\"role\":\"gm\",\"scope\":\"dzy\",\"status\":\"pending\",\"of\":\"DZY909\",\"mx\":1,\"label\":\"總經理\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"pm\",\"name\":\"專案經理\",\"dept\":\"fin\",\"chain\":[\"adv_fin\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY904"
+   ],
+   [
+    "DZY905"
+   ]
+  ],
+  "who": [
+   "DZY904",
+   "DZY905"
+  ],
+  "status": "handling"
+ },
+ "L5 人資部同仁 3,000、三關都指定": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":1,\"max\":3000,\"role\":\"adv_fin\"},\"steps\":[{\"role\":\"adv_fin\",\"scope\":\"dzy-hq/fin\",\"status\":\"pending\",\"of\":\"DZY911\",\"mx\":1,\"label\":\"財務主管\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"pm\",\"name\":\"專案經理\",\"dept\":\"hr\",\"chain\":[\"adv_fin\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY904"
+   ]
+  ],
+  "who": [
+   "DZY904"
+  ],
+  "status": "handling"
+ },
+ "L6 採購部同仁 5,000": {
+  "route_json": "{\"v\":1,\"thr_ver\":0,\"row\":{\"seq\":2,\"max\":8000,\"role\":\"ceo\"},\"steps\":[{\"role\":\"adv_fin\",\"scope\":\"dzy-hq/fin\",\"status\":\"pending\",\"of\":\"DZY907\",\"mx\":1,\"label\":\"財務主管\"},{\"role\":\"ceo\",\"scope\":\"dzy\",\"status\":\"pending\",\"of\":\"DZY907\",\"mx\":1,\"label\":\"執行長\"}],\"handler\":\"fin\",\"matrix\":{\"v\":1,\"table\":\"pm\",\"name\":\"專案經理\",\"dept\":\"purchase\",\"chain\":[\"adv_fin\",\"ceo\",\"gm\",\"chair\"]}}",
+  "cands": [
+   [
+    "DZY912"
+   ],
+   [
+    "DZY905"
+   ]
+  ],
+  "who": [
+   "DZY912",
+   "DZY905"
+  ],
+  "status": "handling"
+ }
+}
