@@ -167,6 +167,7 @@ events: {at, rev, actor:{emp,name}, action:'submit'|'skip'|'approve'|'reject'|'v
   ```
   `ok`＝這一關現在有人能簽；沒指定而該部門有兩位總監時 `emp_no` 留空、看 `people`。
 - `apvRoutePreview`：新規則時多 `matrix:{table,name}`，`steps` 會有多關。候選人空白的 `pending` 關＝目前沒人，輪到時會略過。
+  - **階梯欄位（2026-12-15，送單頁路線卡用，純唯讀）**：`type=advance` 且走核決表（`matrix.table` 不是 `spend`）時，`matrix` 另回 `ladder:[{max:number|null, role, label}]`（送件人那張表全部級距、由低到高；`max` 含上界、最高一級為 `null`；`label` 與 `steps` 用同一個角色名稱函式）與 `at`（這筆金額落在第幾級、0 起算；金額無效不回）。只有角色名與金額上限，不含人名、不含未走到的關的候選人。`steps`、`handler`、`matrix.table`、`matrix.name` 不變；開關關閉、`spend`、其他單種都不回這兩欄。前端只畫、不內建級距也不自己推算；沒有 `ladder` 就不畫。測試：`test/apv-adv-ladder.test.mjs`、`test/apv-submit-redesign.test.mjs` 第 6 段。
 
 ## 5. 開關與 Script Property
 

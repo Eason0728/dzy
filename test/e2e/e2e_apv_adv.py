@@ -50,6 +50,15 @@ def matrix_route(amount, table_name='店長'):
             'steps': [step(r, l, 'pending', c) for r, l, c in chain[:n]]}
 
 
+LADDER_STORE = [{'max': 2000, 'role': 'adv_area', 'label': '區經理'}, {'max': 5000, 'role': 'adv_ops', 'label': '營運主管'},
+                {'max': 10000, 'role': 'ceo', 'label': '執行長'}, {'max': None, 'role': 'gm', 'label': '總經理'}]
+
+
+def preview_matrix(r):
+    """送單預覽的 matrix：多回 ladder（整張店長表）與 at（這筆金額落在第幾級，0 起）；送出後凍結的路線不帶這兩欄"""
+    return dict(r['matrix'], ladder=LADDER_STORE, at=len(r['steps']) - 1)
+
+
 def freeze(route):
     """送出時：沒人的關先略過"""
     for s in route['steps']:
@@ -183,7 +192,7 @@ class AdvMock(MockBackend):
             return res
         if action == 'apvRoutePreview' and payload.get('type') == 'advance' and self.adv_on:
             r = matrix_route(int(payload.get('amount') or 0))
-            return {'ok': True, 'data': {'steps': r['steps'], 'handler': 'fin', 'matrix': r['matrix']}}
+            return {'ok': True, 'data': {'steps': r['steps'], 'handler': 'fin', 'matrix': preview_matrix(r)}}
         if action == 'apvTodo':
             res = super().apv_action(action, payload, token)
             mon = []
@@ -352,12 +361,27 @@ def main():
             ad.fill('#f-amount', '4800')
             ad.wait_for_selector('[data-role="adv-route-hint"]', timeout=5000)
             hint = ad.inner_text('[data-role="adv-route-hint"]')
-            check('4,800' in hint and '區經理' in hint and '營運主管（目前沒有人，略過）' in hint and '執行長' not in hint, '★送單預告：4,800 → 區經理、營運主管（沒人略過）：%s' % hint)
+            hint_steps = ad.inner_text('[data-role="adv-route-hint"] [data-role="route"]')   # 2026-12-15 起預告裡多了整張表的階梯（列出每一級角色），「會經過誰」要只看逐關清單
+            check('4,800' in hint and '區經理' in hint and '營運主管（目前沒有人，略過）' in hint and '執行長' not in hint_steps, '★送單預告：4,800 → 區經理、營運主管（沒人略過）：%s' % hint)
             ad.fill('#f-amount', '12000')
-            ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"]').innerText.indexOf('總經理') !== -1", timeout=5000)
-            check('執行長' in ad.inner_text('[data-role="adv-route-hint"]'), '金額改 12,000 → 預告跟著變（多執行長、總經理）')
+            ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"] [data-role=\"route\"]').innerText.indexOf('總經理') !== -1", timeout=5000)
+            check('執行長' in ad.inner_text('[data-role="adv-route-hint"] [data-role="route"]'), '金額改 12,000 → 預告跟著變（多執行長、總經理）')
             ad.fill('#f-amount', '4800')
-            ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"]').innerText.indexOf('總經理') === -1", timeout=5000)
+            ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"] [data-role=\"route\"]').innerText.indexOf('總經理') === -1", timeout=5000)
+            # 核決階梯：data-end 的那一關跟著金額走（4,800 → 營運主管；12,000 → 總經理；再改回 4,800）
+            def ladder_end():
+                return ad.evaluate("() => { const g = [...document.querySelectorAll('[data-role=\"route-ladder\"] [data-role=\"ladder-gate\"]')]; return {n: g.length, end: g.findIndex((x) => x.dataset.end === '1'), on: g.filter((x) => x.dataset.on === '1').length, txt: g.map((x) => x.innerText.replace(/\\s+/g, ' ').trim())}; }")
+            lad = ladder_end()
+            check(lad['n'] == 4 and lad['end'] == 1 and lad['on'] == 2, '★核決階梯：4 關、4,800 → 簽到第 2 關（營運主管）：%s' % lad)
+            check('2,000 以內' in lad['txt'][0] and '超過 10,000' in lad['txt'][3], '★階梯金額字樣：%s' % lad['txt'])
+            check('這張 4,800 元，簽到『營運主管』為止' in ad.inner_text('[data-role="ladder-hint"]'), '★階梯說明小字：%s' % ad.inner_text('[data-role="ladder-hint"]'))
+            ad.fill('#f-amount', '12000')
+            ad.wait_for_function("() => { const g = document.querySelector('[data-role=\"ladder-gate\"][data-end=\"1\"]'); return !!g && g.innerText.indexOf('總經理') !== -1; }", timeout=5000)
+            lad = ladder_end()
+            check(lad['end'] == 3 and lad['on'] == 4, '★金額改 12,000 → 簽到最後一關（總經理）、四關全亮：%s' % lad)
+            ad.fill('#f-amount', '4800')
+            ad.wait_for_function("() => { const g = document.querySelector('[data-role=\"ladder-gate\"][data-end=\"1\"]'); return !!g && g.innerText.indexOf('營運主管') !== -1; }", timeout=5000)
+            check(ladder_end()['end'] == 1, '★金額改回 4,800 → 簽到營運主管')
             ad.fill('#f-desc', '測試維修')
             ad.set_input_files('[data-role="photo-file"]', {'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
             ad.wait_for_selector('[data-role="photo-picker"] img[alt="照片 1"]', timeout=8000)

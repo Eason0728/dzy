@@ -39,6 +39,35 @@ export function stepView(s) {
   return { title, note: names, cls: '' };
 }
 
+const num = (n) => Number(n).toLocaleString('en-US');
+const escDefault = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/**
+ * 個人代墊的核決階梯（2026-12-15）：這個職位在核決表的每一關各一個「簽」圓點，下面是角色名與金額上限。
+ * 資料只能來自後端 apvRoutePreview 的 matrix.ladder／matrix.at（前端不內建級距、不自己推算落在哪一關）；
+ * 後端沒回 ladder（舊後端、現行核決權限 spend、其他單種）→ 回空字串，畫面與沒有這個功能時逐字相同。
+ * at＝這筆金額落在第幾關（0 起）：第 0～at 關亮朱紅（is-on、data-on=1），at 之後淡灰（is-off），at 那關另標 data-end=1；沒有 at＝全部中性色。
+ * amountText：這筆金額（已加千分位），只用在說明小字；stale：查詢中，整塊淡色。
+ */
+export function ladderHtml(matrix, amountText, esc, stale) {
+  const e = typeof esc === 'function' ? esc : escDefault;
+  const lad = matrix && Array.isArray(matrix.ladder) ? matrix.ladder : null;
+  if (!lad || !lad.length || lad.some((g) => !g || typeof g.label !== 'string' || !g.label)) return '';
+  const at = Number.isInteger(matrix.at) && matrix.at >= 0 && matrix.at < lad.length ? matrix.at : -1;
+  const gates = lad.map((g, i) => {
+    const cap = typeof g.max === 'number' && isFinite(g.max);
+    const prev = i > 0 && lad[i - 1] && typeof lad[i - 1].max === 'number' ? lad[i - 1].max : null;
+    const amt = cap ? `<b>${num(g.max)}</b> 以內` : prev !== null ? `超過 <b>${num(prev)}</b>` : '不限金額';
+    const state = at === -1 ? '' : i <= at ? ' is-on' : ' is-off';
+    const attrs = (at !== -1 && i <= at ? ' data-on="1"' : '') + (i === at ? ' data-end="1"' : '');
+    return `<li class="apv-lad-gate${state}${i > 0 ? ' is-link' : ''}" data-role="ladder-gate"${attrs}><span class="apv-lad-dot">簽</span><span class="apv-lad-name">${e(g.label)}</span><span class="apv-lad-amt">${amt}</span></li>`;
+  }).join('');
+  const hint = at === -1
+    ? '金額在標示數字以內，簽到那一關為止'
+    : `這張${amountText ? ` ${amountText} 元` : '單'}，簽到『${lad[at].label}』為止`;
+  return `<div class="apv-ladder${stale ? ' is-stale' : ''}" data-role="route-ladder"><ol class="apv-lad-row">${gates}</ol><p class="apv-lad-hint" data-role="ladder-hint">${e(hint)}</p></div>`;
+}
+
 /**
  * 路線卡的內容（不含外框與標題、預覽連結）。
  * st：{kind:'idle'|'loading'|'ok'|'error'|'off', route, amount, stale, msg}
@@ -67,7 +96,8 @@ export function routeBodyHtml(type, st, esc) {
     const nm = route.matrix && route.matrix.name && route.matrix.table !== 'spend' ? `，依「${route.matrix.name}」的核決表` : '，依核決權限表';
     lead = `<p class="apv-route-lead" data-role="route-lead">金額 NT$ ${esc(s.amountText || String(s.amount))}${esc(nm)}</p>`;
   }
-  return `${lead}<ol class="apv-steps${dim}" data-role="route">${items}${end}</ol>`;
+  const ladder = route.matrix ? ladderHtml(route.matrix, s.amountText || (typeof s.amount === 'number' ? num(s.amount) : ''), esc, !!dim) : '';
+  return `${lead}${ladder}<ol class="apv-steps${dim}" data-role="route">${items}${end}</ol>`;
 }
 
 function endOnlyHtml(fin, esc) {

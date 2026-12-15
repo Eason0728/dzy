@@ -85,6 +85,27 @@ const CSS = `
 .apv-sub .apv-route-title{margin:0;font-size:calc(16px * var(--fz));font-weight:var(--fw-bold);color:var(--ink)}
 .apv-sub .apv-route-lead{margin:var(--space-2) 0 0;font-size:var(--fs-sm);color:var(--muted)}
 .apv-sub .apv-route-note{margin:var(--space-2) 0 0;font-size:var(--fs-sm);color:var(--muted);line-height:var(--lh-base)}
+/* 核決階梯：這個職位每一關一個「簽」圓點，連線＋箭頭用 CSS；等寬欄、min-width:0，300px 寬放 4 關不溢出 */
+.apv-sub .apv-ladder{--lad-d:calc(30px * var(--fz));margin:var(--space-3) 0 0;min-width:0}
+.apv-sub .apv-ladder.is-stale{opacity:.5}
+.apv-sub .apv-lad-row{list-style:none;margin:0;padding:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:start}
+.apv-sub .apv-lad-gate{position:relative;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;color:var(--ink)}
+.apv-sub .apv-lad-dot{position:relative;z-index:1;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:var(--lad-d);height:var(--lad-d);border-radius:50%;border:2px solid var(--ink);background:var(--card);color:var(--ink);font-size:calc(13px * var(--fz));font-weight:var(--fw-bold);line-height:1}
+.apv-sub .apv-lad-name{display:block;max-width:100%;font-size:calc(12.5px * var(--fz));font-weight:var(--fw-bold);line-height:1.35;overflow-wrap:anywhere}
+.apv-sub .apv-lad-amt{display:block;max-width:100%;font-size:calc(12px * var(--fz));line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.apv-sub .apv-lad-amt b{display:block;color:var(--ink);font-weight:var(--fw-bold)}
+.apv-sub .apv-lad-gate.is-link::before{content:"";position:absolute;top:calc(var(--lad-d) / 2 - 1px);height:2px;left:calc(-50% + var(--lad-d) / 2 + 3px);width:calc(100% - var(--lad-d) - 6px);background:var(--ink);opacity:.45}
+.apv-sub .apv-lad-gate.is-link::after{content:"";position:absolute;top:calc(var(--lad-d) / 2 - 5px);left:calc(50% - var(--lad-d) / 2 - 8px);border:5px solid transparent;border-left:7px solid var(--ink);border-right:0;opacity:.6}
+.apv-sub .apv-lad-gate.is-on .apv-lad-dot{border-color:var(--danger);background:var(--danger-light);color:var(--danger)}
+.apv-sub .apv-lad-gate.is-on.is-link::before{background:var(--danger)}
+.apv-sub .apv-lad-gate.is-on.is-link::after{border-left-color:var(--danger)}
+.apv-sub .apv-lad-gate.is-on .apv-lad-name{color:var(--danger)}
+.apv-sub .apv-lad-gate[data-end="1"] .apv-lad-dot{box-shadow:0 0 0 3px var(--danger-light),0 0 0 4px var(--danger)}
+.apv-sub .apv-lad-gate.is-off .apv-lad-dot{border-color:var(--line);background:var(--bg);color:var(--muted)}
+.apv-sub .apv-lad-gate.is-off.is-link::before{background:var(--line);opacity:1}
+.apv-sub .apv-lad-gate.is-off.is-link::after{border-left-color:var(--line);opacity:1}
+.apv-sub .apv-lad-gate.is-off .apv-lad-name{color:var(--muted);font-weight:var(--fw-medium)}
+.apv-sub .apv-lad-hint{margin:var(--space-3) 0 0;font-size:var(--fs-sm);color:var(--muted);line-height:var(--lh-base)}
 .apv-sub .apv-steps{list-style:none;margin:var(--space-3) 0 0;padding:0;counter-reset:apv-st;display:flex;flex-direction:column}
 .apv-sub .apv-steps.is-stale{opacity:.5}
 .apv-sub .apv-st{position:relative;counter-increment:apv-st;padding:0 0 22px 40px;min-height:28px;font-size:var(--fs-base);line-height:var(--lh-base)}

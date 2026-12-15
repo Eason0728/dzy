@@ -1005,7 +1005,16 @@ function handleApvRoutePreview_(token, payload) {
   var route = JSON.parse(JSON.stringify(rt.eff.route));
   apvAttachCandidates_(route, apvRCtx_(c, f));
   var pv = { steps: route.steps, handler: route.handler };
-  if (route.matrix) pv.matrix = { table: route.matrix.table, name: route.matrix.name };
+  if (route.matrix) {
+    pv.matrix = { table: route.matrix.table, name: route.matrix.name };
+    // 2026-12-15 送單頁路線卡的階梯：個人代墊走核決表時，另回這張表的全部級距（只有角色名與金額上限、不含人名）與這筆金額落在第幾級。純唯讀，不影響誰簽。
+    var lt = type === 'advance' && route.matrix.table !== 'spend' && APV_ADV_MATRIX.tables.hasOwnProperty(route.matrix.table) ? APV_ADV_MATRIX.tables[route.matrix.table] : null;
+    if (lt) {
+      pv.matrix.ladder = lt.rows.map(function (r) { return { max: r[0], role: r[1], label: apvAdvRoleLabel_(r[1]) }; });
+      var at = apvAdvRowIndex_(lt.rows, amount);
+      if (at !== -1) pv.matrix.at = at;
+    }
+  }
   return { ok: true, data: pv };
 }
 
