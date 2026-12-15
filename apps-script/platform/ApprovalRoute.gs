@@ -459,14 +459,14 @@ var APV_ADV_MATRIX = {
   topVacantUp: true,
   roles: {
     adv_area: { label: '區經理', by: 'region_head' },
-    adv_ops: { label: '營運主管', by: 'office_title', title: 'odir' },
+    adv_ops: { label: '營運總監', by: 'office_title', title: 'odir' },
     // 部門同仁的第一關（2026-12-15）：送件人「送出當時的主要部門」的總監（沒有 dept＝看送件人；路線上的送件人部門由 apvRCtx_ 固定成 matrix.dept）。
     // 顯示名稱＝「<部門名稱>總監」（apvAdvRoleLabel_ 取 org 正本）；這裡的 label 只在不知道部門時用。
     adv_dept: { label: '部門總監', by: 'dept_head', title: 'hm' },
     // ↓ 舊代碼（2026-12-14～15 送出的單的路線快照裡有）：新送的單不再產生，只用來讓舊單照舊找到同一位。刪了舊單會變「找不到簽核人」，不要刪。
-    adv_train: { label: '訓練總監', by: 'dept_head', dept: 'training', title: 'hm', legacy: true },
-    adv_eng: { label: '工程主管', by: 'dept_head', dept: 'eng', title: 'hm', legacy: true },
-    adv_fin: { label: '財務主管', by: 'dept_head', dept: 'fin', title: 'hm', legacy: true }
+    adv_train: { label: '訓練部總監', by: 'dept_head', dept: 'training', title: 'hm', legacy: true },
+    adv_eng: { label: '工程部總監', by: 'dept_head', dept: 'eng', title: 'hm', legacy: true },
+    adv_fin: { label: '財務部總監', by: 'dept_head', dept: 'fin', title: 'hm', legacy: true }
   },
   tables: {
     store: { name: '店長', rows: [[2000, 'adv_area'], [5000, 'adv_ops'], [10000, 'ceo'], [null, 'gm']] },

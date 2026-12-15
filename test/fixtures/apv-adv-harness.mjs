@@ -99,7 +99,7 @@ function load(seed, dir) {
 export const PEOPLE = [
   ['DZY901', '測試甲', 'staff', 'mala-gf', '', 'ft'],
   ['DZY902', '測試乙', 'staff', 'mala-gf', '', 'sm'],            // 光復店長
-  ['DZY903', '測試丙', 'staff', 'mala-hq', '', 'odir'],          // 小辛辣營運主管
+  ['DZY903', '測試丙', 'staff', 'mala-hq', '', 'odir'],          // 小辛辣營運總監
   ['DZY904', '測試丁', 'remit', 'dzy-hq', 'mgmt', 'gm', { extra: 'fin:hm' }],   // 總經理，兼任財務部總監
   ['DZY905', '測試戊', 'staff', 'dzy-hq', 'mgmt', 'ceo'],
   ['DZY906', '測試己', 'staff', 'dzy-hq', 'mgmt', 'chair'],
@@ -110,18 +110,18 @@ export const PEOPLE = [
   ['DZY912', '測試丑', 'remit', 'dzy-hq', 'fin', 'hm'],          // 財務部主要總監
   ['DZY913', '測試寅', 'staff', 'mzt-gf', '', 'sm'],             // 沒有劃區的店的店長
   ['DZY914', '測試卯', 'staff', 'dzy-hq', 'training', 'hs'],     // 訓練專員
-  ['DZY915', '測試辰', 'staff', 'dzy-hq', 'training', 'hm'],     // 訓練總監
+  ['DZY915', '測試辰', 'staff', 'dzy-hq', 'training', 'hm'],     // 訓練部總監
   ['DZY916', '測試巳', 'staff', 'mala-hq', '', 'osv'],           // 區督導＝光復所屬區的負責人
   ['DZY917', '測試午', 'staff', 'dzy-hq', 'eng', 'hs'],          // 工程主任
   ['DZY918', '測試未', 'staff', 'ck', '', 'ft'],
   ['DZY919', '測試申', 'staff', 'ck', '', 'fm'],
   ['DZY920', '測試酉', 'staff', 'ck', '', 'rdd'],                // 廚藝總監
-  ['DZY921', '測試戌', 'staff', 'dzy-hq', 'eng', 'hm'],          // 工程主管
+  ['DZY921', '測試戌', 'staff', 'dzy-hq', 'eng', 'hm'],          // 工程部總監
   ['DZY922', '測試亥', 'staff', 'mala-gf', '', 'pt'],
   ['DZY923', '測試角', 'staff', 'mala-hq', '', 'ofs'],
-  ['DZY924', '測試亢', 'staff', 'mzt-hq', '', 'odir'],           // 墨竹亭營運主管
+  ['DZY924', '測試亢', 'staff', 'mzt-hq', '', 'odir'],           // 墨竹亭營運總監
   ['DZY925', '測試氐', 'staff', 'mzt-gf', '', 'am'],             // 區經理
-  ['DZY926', '測試房', 'staff', 'yiwu-js', '', 'sm'],            // 沒劃區、品牌也沒有營運主管
+  ['DZY926', '測試房', 'staff', 'yiwu-js', '', 'sm'],            // 沒劃區、品牌也沒有營運總監
   ['DZY927', '測試心', 'staff', 'mala-gf', '', 'ft', { status: 'unclaimed' }]
 ];
 const MZ = (emp) => 'u' + emp.slice(3);

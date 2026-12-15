@@ -56,7 +56,7 @@ function oneRun(seed) {
   const forms = () => rowsOf(app, 'apv_forms');
   const note = (emp, id) => { const f = forms().find((x) => x.id === id), s = staff(emp); truth[id + '#' + f.rev] = { emp, unit: s[C.unit], dept: s[C.unit] === 'dzy-hq' ? s[C.dept] : '', title: s[C.title], at: app.now, amount: Number(f.amount), desc: JSON.parse(f.body_json).desc }; };
 
-  /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運主管、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
+  /** 這個人對「在 unit／dept 送出的單」本來就有權看嗎（區負責人、同品牌營運總監、部門總監、單位主管、執行長以上、財務部主管、系統管理者、送件人） */
   const entitled = (who, t) => {
     const p = staff(who), u = p[C.unit], ti = p[C.title];
     if (who === t.emp || who === 'DZY904' || who === 'DZY912') return true;                   // 財務部主管（含兼任）：現行規則看得到全部

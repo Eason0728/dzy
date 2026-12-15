@@ -11,7 +11,7 @@ const EXTRA = [
   ['DZY940', '測試甲一', 'staff', 'dzy-hq', 'it', 'hs'],
   ['DZY941', '測試甲二', 'staff', 'dzy-hq', 'it', 'hm'],
   ['DZY944', '測試甲五', 'staff', 'dzy-hq', 'mgmt', 'hs'],
-  ['DZY950', '測試乙一', 'staff', 'yiwu-hq', '', 'osv']          // 一悟品牌辦公室的區督導（一悟沒有營運主管）
+  ['DZY950', '測試乙一', 'staff', 'yiwu-hq', '', 'osv']          // 一悟品牌辦公室的區督導（一悟沒有營運總監）
 ];
 const PPL = (chg) => peopleWith(chg || {}, EXTRA);
 const DAY = '2026-12-14';
@@ -62,12 +62,12 @@ function trun(app, emp, amount) {
   const CASES = [
     ['店長 1,500', 'DZY902', 1500, '區經理:DZY916'],
     ['店長 2,000（上界）', 'DZY902', 2000, '區經理:DZY916'],
-    ['店長 2,001', 'DZY902', 2001, '區經理:DZY916 > 營運主管:DZY903'],
-    ['店長 10,001', 'DZY902', 10001, '區經理:DZY916 > 營運主管:DZY903 > 執行長:DZY905 > 總經理:DZY904'],
-    ['區經理（墨竹亭）953', 'DZY925', 953, '營運主管:DZY924'],
-    ['區經理 3,001', 'DZY925', 3001, '營運主管:DZY924 > 執行長:DZY905'],
-    ['★品牌辦公室區督導 953', 'DZY916', 953, '營運主管:DZY903'],
-    ['品牌辦公室區督導 8,001', 'DZY916', 8001, '營運主管:DZY903 > 執行長:DZY905 > 總經理:DZY904'],
+    ['店長 2,001', 'DZY902', 2001, '區經理:DZY916 > 營運總監:DZY903'],
+    ['店長 10,001', 'DZY902', 10001, '區經理:DZY916 > 營運總監:DZY903 > 執行長:DZY905 > 總經理:DZY904'],
+    ['區經理（墨竹亭）953', 'DZY925', 953, '營運總監:DZY924'],
+    ['區經理 3,001', 'DZY925', 3001, '營運總監:DZY924 > 執行長:DZY905'],
+    ['★品牌辦公室區督導 953', 'DZY916', 953, '營運總監:DZY903'],
+    ['品牌辦公室區督導 8,001', 'DZY916', 8001, '營運總監:DZY903 > 執行長:DZY905 > 總經理:DZY904'],
     ['資訊部同仁 953', 'DZY940', 953, '資訊部總監:DZY941'],
     ['資訊部同仁 3,000', 'DZY940', 3000, '資訊部總監:DZY941'],
     ['資訊部同仁 3,001', 'DZY940', 3001, '資訊部總監:DZY941 > 執行長:DZY905'],
@@ -97,18 +97,18 @@ function trun(app, emp, amount) {
   // 主管提的那一張：品牌辦公室區督導送 953 元差旅
   const s = tsend(app, 'DZY916', 953), id = s.data.id;
   const st = s.data.route.steps;
-  ok(s.ok && formRow(app, id).amount === 953 && st.length === 1 && st[0].role === 'adv_ops' && st[0].label === '營運主管' && !st[0].self && s.data.status === 'signing',
+  ok(s.ok && formRow(app, id).amount === 953 && st.length === 1 && st[0].role === 'adv_ops' && st[0].label === '營運總監' && !st[0].self && s.data.status === 'signing',
     '★區督導 953：第一關是同品牌辦公室的營運主管（不是本人核准、不是財務部主管）', s.data.route);
   ok(decide(app, 'DZY916', id, 'approve').ok === false && decide(app, 'DZY912', id, 'approve').ok === false, '　送件人自己、財務部主管都不能簽');
-  ok(decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　營運主管簽完 → 待出帳');
+  ok(decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　營運總監簽完 → 待出帳');
   ok(!eventsOf(app, id).some((e) => /本人核准|財務部主管/.test(e.note)), '　紀錄沒有「本人核准」也沒有財務部主管');
   const l = post(app, 'DZY909', 'apvRemitList', {});
   ok(l.ok && l.data.rows.some((x) => x.id === id && x.state === 'pending' && x.amount === 953), '　進匯款清單待出帳（承辦照舊財務）', l.data && l.data.rows.map((x) => [x.id, x.state]));
   ok(post(app, 'DZY909', 'apvRemitMark', { id, rev: 1, paid_date: '2026-12-15' }).data.status === 'done', '　會計標記已匯款 → 結案');
-  // 該品牌沒有營運主管：略過往上給執行長
+  // 該品牌沒有營運總監：略過往上給執行長
   const y = trun(app, 'DZY950', 953);
-  ok(y.t === '營運主管:skipped > 執行長:DZY905' && y.status === 'handling', '★一悟區督導 953（一悟沒有營運主管）：略過 → 執行長', y.t);
-  ok(eventsOf(app, y.id).some((e) => e.action === 'skip' && e.note === '營運主管 找不到合格的人，改找執行長'), '　略過有寫進紀錄');
+  ok(y.t === '營運總監:skipped > 執行長:DZY905' && y.status === 'handling', '★一悟區督導 953（一悟沒有營運總監）：略過 → 執行長', y.t);
+  ok(eventsOf(app, y.id).some((e) => e.action === 'skip' && e.note === '營運總監 找不到合格的人，改找執行長'), '　略過有寫進紀錄');
 }
 
 // ===== 2. 開關：恰好 '1'，而且個人代墊開關也要開；關＝與原本相同（核決權限一關＋財務部主管） =====
@@ -154,7 +154,7 @@ function trun(app, emp, amount) {
   app.props.APV_TRAVEL_MATRIX_ON = '1';
   const g = post(app, 'admin', 'apvGet', { id: o1 }).data.form;
   ok(eq(g.route.steps.map((s) => s.role + ':' + s.status), ['head:done', 'fin_head:pending']) && eq(g.route.steps[1].candidates.map((p) => p.emp), ['DZY904', 'DZY912']), '開關打開後：已送出的舊路線差旅單仍是財務部主管那一關', g.route.steps);
-  ok(decide(app, 'DZY903', o1, 'approve').ok === false && decide(app, 'DZY912', o1, 'approve').data.status === 'handling', '　照舊由財務部主管簽完 → 待出帳（營運主管不能簽）');
+  ok(decide(app, 'DZY903', o1, 'approve').ok === false && decide(app, 'DZY912', o1, 'approve').data.status === 'handling', '　照舊由財務部主管簽完 → 待出帳（營運總監不能簽）');
   const n1 = tsend(app, 'DZY916', 953).data.id;                         // 新路線
   app.props.APV_TRAVEL_MATRIX_ON = '0';
   ok(decide(app, 'DZY912', n1, 'approve').ok === false && decide(app, 'DZY903', n1, 'approve').data.status === 'handling', '開關關掉後：開著時送出的差旅單照核決表簽完（不會變回財務部主管）');
@@ -170,8 +170,8 @@ function trun(app, emp, amount) {
   decide(app, 'DZY912', n3, 'reject', '補收據');
   app.props.APV_TRAVEL_MATRIX_ON = '1';
   const rs3 = post(app, 'DZY916', 'apvResubmit', { id: n3, rev: 1, step: null, body: tbody(app, 'DZY916', 3001) });
-  ok(rs3.ok && eq(rs3.data.route.steps.map((s) => s.label), ['營運主管', '執行長']) && rs3.data.route.matrix.table === 'area', '退回再送時開關已開：新的一版照核決表、依新金額 3,001 重算', rs3.data && rs3.data.route);
-  ok(decide(app, 'DZY903', n3, 'approve').data.status === 'signing' && decide(app, 'DZY905', n3, 'approve').data.status === 'handling', '　營運主管 → 執行長 → 待出帳');
+  ok(rs3.ok && eq(rs3.data.route.steps.map((s) => s.label), ['營運總監', '執行長']) && rs3.data.route.matrix.table === 'area', '退回再送時開關已開：新的一版照核決表、依新金額 3,001 重算', rs3.data && rs3.data.route);
+  ok(decide(app, 'DZY903', n3, 'approve').data.status === 'signing' && decide(app, 'DZY905', n3, 'approve').data.status === 'handling', '　營運總監 → 執行長 → 待出帳');
 }
 
 // ===== 4. 送出後調動：照送出時的單位找現任者（同個人代墊） =====
@@ -181,7 +181,7 @@ function trun(app, emp, amount) {
   const row = app.sheets.staff._data.find((r) => r[app.sb.STF_COL.emp_no] === 'DZY916');
   row[app.sb.STF_COL.unit] = 'mzt-hq';                                  // 送出後調到墨竹亭品牌辦公室
   ok(eq(post(app, 'admin', 'apvGet', { id }).data.form.route.steps[0].candidates.map((p) => p.emp), ['DZY903']) && post(app, 'DZY924', 'apvGet', { id }).ok === false,
-    '送出後調品牌：仍由送出時品牌的營運主管簽，新品牌的看不到');
+    '送出後調品牌：仍由送出時品牌的營運總監簽，新品牌的看不到');
   ok(decide(app, 'DZY903', id, 'approve').data.status === 'handling', '　簽完待出帳');
 }
 
@@ -198,8 +198,8 @@ function trun(app, emp, amount) {
   const app = mk();
   const q = post(app, 'DZY902', 'apvTravelQuote', { body: tbody(app, 'DZY902', 2500) });
   const r = q.data.route;
-  ok(q.ok && q.data.amount === 2500 && eq(r.steps.map((s) => s.label), ['區經理', '營運主管']) && r.handler === 'fin', '試算：店長 2,500 → 區經理、營運主管', r);
-  ok(eq(r.matrix, { table: 'store', name: '店長', ladder: [{ max: 2000, role: 'adv_area', label: '區經理' }, { max: 5000, role: 'adv_ops', label: '營運主管' }, { max: 10000, role: 'ceo', label: '執行長' }, { max: null, role: 'gm', label: '總經理' }], at: 1 }),
+  ok(q.ok && q.data.amount === 2500 && eq(r.steps.map((s) => s.label), ['區經理', '營運總監']) && r.handler === 'fin', '試算：店長 2,500 → 區經理、營運總監', r);
+  ok(eq(r.matrix, { table: 'store', name: '店長', ladder: [{ max: 2000, role: 'adv_area', label: '區經理' }, { max: 5000, role: 'adv_ops', label: '營運總監' }, { max: 10000, role: 'ceo', label: '執行長' }, { max: null, role: 'gm', label: '總經理' }], at: 1 }),
     '試算的 matrix：table、name、ladder（全部級距）、at（2,500 落在第 2 級）', r.matrix);
   ok(!/DZY\d|測試/.test(J(r.matrix)) && !r.steps.some((s) => s.role === 'ceo' || s.role === 'gm'), '　ladder 不含人名；沒走到的關（執行長、總經理）不回人選');
   const pv = post(app, 'DZY902', 'apvRoutePreview', { type: 'travel', amount: 2500 }).data;

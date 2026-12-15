@@ -274,10 +274,10 @@ if (wi !== -1) {
   const r = app.sb.apvAdvMonthlyRun_();
   const L = (emp) => post(app, 'admin', 'apvAdvMonthlyGet', { id: 'ADM-202612-' + emp }).data.list;
   const p = L('DZY907'), t = L('DZY914');
-  ok(r.ok && eq(p.steps.map((x) => x.label), ['財務主管', '採購部總監']) && eq(p.steps.map((x) => x.candidates.map((c) => c.emp)), [['DZY912'], ['DZY908']]),
-    '採購部同仁：舊單要財務主管、新單要採購部總監 → 清單兩位都簽（各單所需角色的聯集）', p && p.steps);
-  ok(eq(p.items.map((i) => i.need.map((n) => n.label).join()), ['財務主管', '採購部總監']), '　明細：每筆需要誰寫中文（採購部總監，不是「部門總監」）', p.items.map((i) => i.need));
-  ok(eq(t.steps.map((x) => x.label), ['訓練總監', '訓練部總監']), '訓練專員：舊單（訓練總監）＋新單（訓練部總監）同一人', t.steps);
+  ok(r.ok && eq(p.steps.map((x) => x.label), ['財務部總監', '採購部總監']) && eq(p.steps.map((x) => x.candidates.map((c) => c.emp)), [['DZY912'], ['DZY908']]),
+    '採購部同仁：舊單要財務部總監、新單要採購部總監 → 清單兩位都簽（各單所需角色的聯集）', p && p.steps);
+  ok(eq(p.items.map((i) => i.need.map((n) => n.label).join()), ['財務部總監', '採購部總監']), '　明細：每筆需要誰寫中文（採購部總監，不是「部門總監」）', p.items.map((i) => i.need));
+  ok(eq(t.steps.map((x) => x.label), ['訓練部總監', '訓練部總監']) && eq(t.steps.map((x) => x.role), ['adv_train', 'adv_dept']), '訓練專員：舊單（adv_train）＋新單（adv_dept）都是訓練部總監、同一人', t.steps);
   ok(post(app, 'DZY915', 'apvAdvMonthlyDecide', { id: t.id, rev: t.rev, step: t.step, decision: 'approve', note: '' }).data.status === 'done', '　他簽一次，第二關自動完成 → 清單完成');
   ok(eventsOf(app, t.id).some((e) => e.note === '前面的關已簽過，訓練部總監這一關自動完成'), '　自動完成紀錄寫「訓練部總監」');
 }

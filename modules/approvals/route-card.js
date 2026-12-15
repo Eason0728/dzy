@@ -28,7 +28,7 @@ export function emptyNote(type, why) {
   return '填完金額後會顯示誰要簽。';
 }
 
-/** 一關 → {title, note, cls}：note 一律含全形括號，和 title 接在同一行（innerText 連在一起：「營運主管（目前沒有人，略過）」） */
+/** 一關 → {title, note, cls}：note 一律含全形括號，和 title 接在同一行（innerText 連在一起：「營運總監（目前沒有人，略過）」） */
 export function stepView(s) {
   const st = s || {};
   const title = (st.override && st.override.to) ? `指派 ${st.override.to}` : stepLabel(st);
