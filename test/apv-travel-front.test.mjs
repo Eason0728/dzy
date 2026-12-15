@@ -149,7 +149,7 @@ function sampleState() {
     d.geo = null;
     eq(st.visibleErrors([noKm, other], S.items).map((e) => e.code), ['drive_no_km', 'dup_need_note'], '還沒按過查距離：「要先按查距離」照顯示');
     d.geo = { key: st.geoKey(d), state: 'fail', id: 'G9', status: 'unavailable' };
-    ok(/地點名稱/.test(lib.TRAVEL_GEO_MSG.not_found) && /里名可不寫/.test(lib.TRAVEL_GEO_MSG.not_found), '找不到的提示說明地點名稱與里名');
+    ok(!/地點名稱|正式名稱/.test(lib.TRAVEL_GEO_MSG.not_found) && /里名可不寫/.test(lib.TRAVEL_GEO_MSG.not_found), '找不到的提示說明里名可不寫、不叫人打地點名稱（後端地點名稱查詢預設關）');
     d.manual = '12.3';
   }
   S.desc = '  ';
