@@ -129,35 +129,6 @@
 :root[data-ui="new"] .module-badge { background: var(--danger-light); color: var(--danger); }
 :root[data-ui="new"] .module-icon { border-radius: 6px; }
 
-/* ---------- 首頁（電腦版）：三個大數字＋依急迫排序的清單＋各功能 ---------- */
-:root[data-ui="new"] .hn-home { display: flex; flex-direction: column; gap: 10px; margin-bottom: 22px; }
-:root[data-ui="new"] .hn-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-:root[data-ui="new"] .hn-stat {
-  background: var(--card);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-:root[data-ui="new"] .hn-stat b {
-  font-size: calc(40px * var(--fz));
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -.02em;
-  font-variant-numeric: tabular-nums;
-}
-:root[data-ui="new"] .hn-stat span { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
-:root[data-ui="new"] .hn-stat.hot b { color: var(--danger); }
-:root[data-ui="new"] .hn-stat.idle b { color: #aeaeb2; }
-:root[data-ui="new"] .hn-h { font-size: calc(20px * var(--fz)); font-weight: 700; letter-spacing: -.01em; margin: 12px 0 0; }
-:root[data-ui="new"] .hn-home .m-todo { display: flex; flex-direction: column; gap: 6px; }
-
 /* 各功能卡：白色圓角群組清單，提醒列＝細線分隔＋左邊圓點 */
 :root[data-ui="new"] .todo-groups .card + .card { margin-top: 12px; }
 :root[data-ui="new"] .todo-group.module-card {
@@ -238,15 +209,227 @@
   :root[data-ui="new"] [data-role="view-nav"] { padding: 0 6px; }
 }
 
-/* 手機首頁也放三個大數字（數字縮小，320 寬也排得下） */
-@media (max-width: 860px) {
-  :root[data-ui="new"] .m-home .hn-stats { gap: 8px; margin: 4px 0 6px; }
-  :root[data-ui="new"] .m-home .hn-stat { padding: 12px 12px 10px; border-radius: 12px; }
-  :root[data-ui="new"] .m-home .hn-stat b { font-size: calc(30px * var(--fz)); }
-  :root[data-ui="new"] .m-home .hn-stat span { font-size: var(--fs-xs); }
-}
-
 /* 電腦版內容滿版（2026-11-16 Eason：「右半部是空的」）：新外觀拿掉內容區 1180px 上限，表格多的頁面（排班、考勤、薪酬）用滿螢幕 */
 @media (min-width: 861px) {
   :root[data-ui="new"] .app-main .page { max-width: none; }
+}
+
+/* ============================================================
+   首頁「今天要處理的事」（2026-12-15 Eason 看過原型「照這張改」；platform/shell.js renderHomeToday／layoutHome）
+   電腦：標題在頁首 topbar、篩選鈕在右上、左欄依部門分段的功能白卡、右欄「都處理好了」／讀不到。
+   手機（≤860px）：同一份清單，標題與篩選在內容最上面，「都處理好了 N 個功能」收成一行、點了展開。
+   字級一律 calc(px × var(--fz)) 或 --fs-*（跟字體大小設定走）；顏色用 tokens，紅色只給逾期。
+   ============================================================ */
+:root[data-ui="new"] .hn2 [hidden] { display: none !important; }
+:root[data-ui="new"] .hn2-head { display: flex; justify-content: flex-end; margin: 2px 0 6px; }
+:root[data-ui="new"] .hn2-who { display: none; }
+:root[data-ui="new"] .hn2-seg {
+  display: flex;
+  background: var(--sidebar-2);
+  border-radius: 10px;
+  padding: 3px;
+  max-width: 100%;
+}
+:root[data-ui="new"] .hn2-segbtn {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0 6px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(14px * var(--fz));
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:root[data-ui="new"] .hn2-segbtn b { font-weight: 700; font-variant-numeric: tabular-nums; }
+:root[data-ui="new"] .hn2-segbtn.hot b { color: var(--danger); }
+:root[data-ui="new"] .hn2-segbtn.on { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+:root[data-ui="new"] .hn2-segbtn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+:root[data-ui="new"] .hn2-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(288px + (var(--fz) - 1) * 120px);
+  gap: 24px;
+  align-items: start;
+  margin-top: 12px;
+}
+:root[data-ui="new"] .hn2-main { min-width: 0; }
+:root[data-ui="new"] .hn2-note { color: var(--muted); font-size: var(--fs-sm); margin: 16px 4px 0; }
+
+/* 電腦版：篩選鈕放在頁首右上角、跟標題同一行（頁寬不夠、字放大時改排在標題下面，不蓋到標題） */
+@supports selector(:has(a)) {
+  @media (min-width: 1100px) {
+    :root[data-ui="new"] .app-main:has(.hn2) { position: relative; }
+    :root[data-ui="new"] .app-main:has(.hn2) .hn2-head { position: absolute; top: 26px; right: 32px; margin: 0; z-index: 2; }
+    :root[data-ui="new"] .app-main:has(.hn2) .hn2-cols { margin-top: 4px; }
+  }
+  @media (min-width: 1100px) and (max-width: 1299px) {
+    :root[data-ui="new"][data-fz="3"] .app-main:has(.hn2) { position: static; }
+    :root[data-ui="new"][data-fz="3"] .app-main:has(.hn2) .hn2-head { position: static; margin: 2px 0 6px; }
+  }
+}
+@media (min-width: 861px) and (max-width: 1099px) {
+  :root[data-ui="new"] .hn2-cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 部門小字＋功能白卡 */
+:root[data-ui="new"] .hn2-dep { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 18px 4px 8px; }
+:root[data-ui="new"] .hn2-dept:first-child .hn2-dep { margin-top: 0; }
+:root[data-ui="new"] .hn2-list .hn2-card { padding: 0; border: 0; border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; cursor: pointer; }
+:root[data-ui="new"] .hn2-list .hn2-card + .hn2-card { margin-top: 10px; }
+:root[data-ui="new"] .hn2-card .todo-head { padding: 12px 18px 6px; gap: 10px; }
+:root[data-ui="new"] .hn2-card .todo-head .card-title { flex: 0 1 auto; font-size: calc(15.5px * var(--fz)); font-weight: 700; }
+:root[data-ui="new"] .hn2-open { margin-left: auto; flex: none; color: var(--brand); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+:root[data-ui="new"] .hn2-list .todo-body { display: flex; flex-direction: column; gap: 1px; background: var(--hairline); }
+:root[data-ui="new"] .hn2-list .todo-body > * { background: var(--card); }
+
+/* 一行提醒：狀態標籤（CSS 畫，不佔 DOM 文字）｜主文＋副標＋區域小標籤｜› */
+:root[data-ui="new"] .hn2-row {
+  display: grid;
+  grid-template-columns: 5.4em minmax(0, 1fr) auto;
+  column-gap: 14px;
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 11px 18px;
+  font-weight: 600;
+}
+:root[data-ui="new"] .hn2-row::before {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  justify-self: start;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: calc(12.5px * var(--fz));
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  content: "";
+}
+:root[data-ui="new"] .hn2-row[data-g="overdue"]::before { content: "已逾期"; background: var(--danger-light); color: var(--danger); }
+:root[data-ui="new"] .hn2-row[data-g="today"]::before { content: "今天"; background: var(--warn-light); color: var(--warn); }
+:root[data-ui="new"] .hn2-row[data-g="week"]::before { content: "這週"; background: var(--sidebar); color: var(--ink); }
+:root[data-ui="new"] .hn2-row[data-g="info"]::before { content: "提醒"; background: none; color: var(--muted); font-weight: 600; padding-left: 0; }
+:root[data-ui="new"] .hn2-row .tx { min-width: 0; overflow-wrap: anywhere; }
+:root[data-ui="new"] .hn2-row .hn2-t { display: block; }
+:root[data-ui="new"] .hn2-row .hn2-sub { display: block; font-weight: 400; color: var(--muted); font-size: var(--fs-sm); margin-top: 1px; }
+:root[data-ui="new"] .hn2-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+:root[data-ui="new"] .hn2-tags i {
+  font-style: normal;
+  font-size: calc(12.5px * var(--fz));
+  font-weight: 600;
+  background: var(--sidebar);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 1px 8px;
+}
+:root[data-ui="new"] .hn2-row .go { color: var(--muted); }
+
+/* 右欄 */
+:root[data-ui="new"] .hn2-card .module-badge { background: var(--sidebar); color: var(--muted); font-weight: 600; }   /* 紅色只給逾期：卡片上的件數用灰 */
+:root[data-ui="new"] .hn2-sideh { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 0 4px 8px; }
+:root[data-ui="new"] .hn2-blk + .hn2-blk { margin-top: 18px; }
+:root[data-ui="new"] .hn2-sidecard { padding: 6px 0; border-radius: 14px; box-shadow: var(--shadow); }
+:root[data-ui="new"] .hn2-sidecard .hn2-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  cursor: pointer;
+}
+:root[data-ui="new"] .hn2-sidecard .todo-head { padding: 0; flex: 1 1 auto; min-width: 0; }
+:root[data-ui="new"] .hn2-sidecard .todo-head .card-title { font-size: calc(14.5px * var(--fz)); font-weight: 600; }
+:root[data-ui="new"] .hn2-sidecard .module-icon { width: 22px; height: 22px; }
+:root[data-ui="new"] .hn2-sidecard .hn2-open { display: none; }
+:root[data-ui="new"] .hn2-sidecard .todo-body { flex: 0 1 auto; max-width: 50%; text-align: right; }
+:root[data-ui="new"] .hn2-sidecard .todo-empty { padding: 0; color: var(--muted); font-size: var(--fs-sm); }
+:root[data-ui="new"] .hn2-loadline { color: var(--muted); font-size: var(--fs-sm); padding: 4px 4px 0; }
+:root[data-ui="new"] .hn2-donebar { display: none; }
+:root[data-ui="new"] .hn2-failbox { margin-top: 14px; }
+:root[data-ui="new"] .hn2-failbox:empty { margin-top: 0; }
+:root[data-ui="new"] .hn2-failbox .hn2-card + .hn2-card { margin-top: 10px; }
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  cursor: default;
+}
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-head { padding: 0; flex: 0 1 auto; }
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail .hn2-open { display: none; }
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-body { display: contents; }
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-row { display: block; flex: 1 1 auto; padding: 0; border: 0; background: none; color: var(--ink); font-size: var(--fs-base); font-weight: 700; cursor: default; }
+:root[data-ui="new"] .hn2-failhint { flex: 1 0 100%; color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
+:root[data-ui="new"] .hn2-retry {
+  flex: none;
+  margin-top: 4px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 860px) {
+  :root[data-ui="new"] .hn2-head { display: block; margin: 0; }
+  :root[data-ui="new"] .hn2-who { display: block; padding: 4px 4px 0; }
+  :root[data-ui="new"] .hn2-title { margin: 0; font-size: calc(23px * var(--fz)); font-weight: 700; letter-spacing: -.01em; }
+  :root[data-ui="new"] .hn2-sub { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+  :root[data-ui="new"] .hn2-seg { margin: 12px 0 4px; }
+  :root[data-ui="new"] .hn2-segbtn { flex: 1 1 0; min-width: 0; padding: 8px 2px; font-size: calc(13.5px * var(--fz)); gap: 0 4px; }
+  :root[data-ui="new"] .hn2-cols { display: block; margin-top: 0; }
+  :root[data-ui="new"] .hn2-dep { margin: 16px 6px 6px; }
+  :root[data-ui="new"] .hn2-dept:first-child .hn2-dep { margin-top: 14px; }
+  :root[data-ui="new"] .hn2-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; padding: 12px 16px; }
+  :root[data-ui="new"] .hn2-row::before { grid-column: 1 / -1; }
+  :root[data-ui="new"] .hn2-row[data-g="info"]::before { padding-left: 0; }
+  :root[data-ui="new"] .hn2-row .go { grid-column: 2; grid-row: 2; }
+  :root[data-ui="new"] .hn2-card .todo-head { padding: 12px 16px 4px; }
+  :root[data-ui="new"] .hn2-fav { margin-top: 18px; }
+  :root[data-ui="new"] .hn2-side { margin-top: 18px; }
+  :root[data-ui="new"] .hn2-loadbox .hn2-sidecard { display: none; }
+  :root[data-ui="new"] .hn2-donebar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--card);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--fs-base);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  :root[data-ui="new"] .hn2-donebar i { font-style: normal; font-weight: 400; color: var(--muted); white-space: nowrap; }
+  :root[data-ui="new"] .hn2-donebox .hn2-sidecard { display: none; margin-top: 10px; }
+  :root[data-ui="new"] .hn2-donebox .hn2-sidecard.is-open { display: block; }
+  :root[data-ui="new"] .hn2-sidecard .hn2-card { padding: 10px 16px; }
+  :root[data-ui="new"] .hn2-failbox { margin-top: 12px; }
 }

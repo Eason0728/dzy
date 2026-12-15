@@ -36,10 +36,12 @@ def main():
             check(N >= 20 and cards.count() == N, 'admin 首頁模組卡片數＝registry 模組數（%d 組；admin 全權限，每組都該出現）' % N)
 
             ids = [cards.nth(i).get_attribute('data-module') for i in range(cards.count())]
-            check(ids == [m[0] for m in reg], '卡片順序＝registry 順序，實際：%s' % ids)
+            # 2026-12-15 首頁改版：卡片依「有待辦（左欄、依部門）／都處理好了（右欄）」排，DOM 順序不再等於 registry 順序；
+            # 驗的行為不變：每個模組一張卡片、標題＝manifest.name（改比集合）
+            check(sorted(ids) == sorted(m[0] for m in reg), '卡片＝registry 模組（每個一張，不重不漏），實際：%s' % ids)
 
-            titles = page.locator('[data-role="module-card"] .card-title').all_inner_texts()
-            check(titles == [m[1] for m in reg], '卡片標題顯示 manifest.name，實際：%s' % titles)
+            titles = {c.get_attribute('data-module'): c.locator('.card-title').inner_text() for c in cards.all()}
+            check(titles == {m[0]: m[1] for m in reg}, '卡片標題顯示 manifest.name，實際：%s' % titles)
 
             # 圖示真的載入（不是 404 的裂圖）
             icons_ok = page.evaluate(

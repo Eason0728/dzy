@@ -136,4 +136,87 @@ await t('換帳號不共用讀取中的那一次', async () => {
   assert.equal(ba, 3); assert.equal(bb, null);
 });
 
+// ---- 2026-12-15 合併：同店同時段同種提醒合成一行（營運系統多帶 shift／area／abn／when／day） ----
+const HC = { code: 'HC', name: '新竹光復' };
+const F = (o) => ({ ...HC, level: 'todo', day: '2026-12-15', when: 'today', abn: false, ...o });
+const merged = [
+  F({ kind: 'missed', level: 'warn', shift: 'open', area: '外場', day: '2026-12-14', when: 'yesterday', text: '昨天開班：外場未完成' }),
+  F({ kind: 'missed', level: 'warn', shift: 'open', area: '內場', day: '2026-12-14', when: 'yesterday', text: '昨天開班：內場未完成' }),
+  F({ kind: 'missed', level: 'warn', shift: 'open', area: '吧台', day: '2026-12-14', when: 'yesterday', text: '昨天開班：吧台未完成' }),
+  F({ kind: 'missed', level: 'warn', shift: 'open', area: '廁所', day: '2026-12-14', when: 'yesterday', text: '昨天開班：廁所未完成' }),
+  F({ kind: 'missed', level: 'warn', shift: 'open', area: '收銀', day: '2026-12-14', when: 'yesterday', text: '昨天開班：收銀未完成' }),
+  F({ kind: 'todo', shift: 'open', area: '外場', text: '開班巡檢：外場還有 3 項沒完成' }),
+  F({ kind: 'todo', shift: 'open', area: '內場', text: '開班巡檢：內場還有 1 項沒完成' }),
+  F({ kind: 'todo', shift: 'close', area: '外場', text: '收尾巡檢：外場還有 2 項沒完成' }),
+  F({ kind: 'check', shift: 'open', area: '吧台', text: '吧台開班已全部完成，等你檢查' }),
+  F({ kind: 'check', shift: 'open', area: '廁所', text: '廁所開班已全部完成，等你檢查' }),
+  F({ kind: 'todo', level: 'warn', abn: true, shift: 'open', area: '外場', text: '開班 外場有 2 項異常：油炸機漏油、冷凍庫結霜' }),
+  F({ kind: 'todo', level: 'warn', abn: true, shift: 'open', area: '內場', text: '開班 內場有 1 項異常：砧板破裂' })
+];
+await t('合併：同店同時段同種合成一行，區域當標籤；異常一條一條；件數＝合併後行數', () => {
+  const a = toCkAlerts({ items: merged });
+  assert.deepEqual(a.map((r) => r.text), [
+    '新竹光復：昨天開班 5 區沒做完',
+    '新竹光復：今天開班 2 區還沒做完',
+    '新竹光復：今天收尾 1 區還沒做完',
+    '新竹光復：今天開班 2 區已完成，等你檢查',
+    '新竹光復｜開班 外場有 2 項異常：油炸機漏油、冷凍庫結霜',
+    '新竹光復｜開班 內場有 1 項異常：砧板破裂'
+  ]);
+  assert.deepEqual(a[0], { level: 'warn', text: '新竹光復：昨天開班 5 區沒做完', sub: '點進去看是哪幾項', tags: ['外場', '內場', '吧台', '廁所', '收銀'], view: 'checklist', when: 'overdue' });
+  assert.deepEqual(a[1].tags, ['外場', '內場']); assert.equal(a[1].when, 'today');
+  assert.deepEqual(a[3].tags, ['吧台', '廁所']);
+  assert.ok(!('tags' in a[4]) && !('sub' in a[4]), '異常行不帶標籤');
+  assert.equal(a.length, 6);
+  assert.equal(toCkBadge({ items: merged }), 6, '件數＝合併後行數（原本 12 筆）');
+});
+await t('合併：不同店、不同時段、不同天、不同種不會合在一起；level 取最嚴重的', () => {
+  const x = [
+    F({ kind: 'todo', shift: 'open', area: '外場', text: 'a' }),
+    F({ code: 'ZZ', name: '文心', kind: 'todo', shift: 'open', area: '外場', text: 'b' }),
+    F({ kind: 'todo', shift: 'close', area: '外場', text: 'c' }),
+    F({ kind: 'todo', shift: 'open', area: '內場', day: '2026-12-14', text: 'd' }),
+    F({ kind: 'check', shift: 'open', area: '外場', text: 'e' }),
+    F({ kind: 'todo', level: 'error', shift: 'open', area: '吧台', text: 'f' })
+  ];
+  const a = toCkAlerts({ items: x });
+  assert.equal(a.length, 5);
+  assert.equal(a[0].level, 'error', 'a 與 f 同店同時段同種 → 合成一行，有 error 就是 error');
+  assert.deepEqual(a[0].tags, ['外場', '吧台']);
+  assert.equal(a[1].text, '文心：今天開班 1 區還沒做完');
+  assert.equal(a[4].text, '新竹光復：今天開班 1 區已完成，等檢查', '原句不是「等你」就寫中性的等檢查');
+});
+await t('合併：同一區重複只算一區；check 混了別人的檢查就不寫「等你」', () => {
+  const x = [F({ kind: 'check', shift: 'open', area: '外場', text: '外場開班已全部完成，等你檢查' }), F({ kind: 'check', shift: 'open', area: '外場', text: '外場開班已全部完成，等你檢查' }),
+    F({ kind: 'check', shift: 'open', area: '內場', text: '內場開班已全部完成，等 示範同仁 檢查' })];
+  const a = toCkAlerts({ items: x });
+  assert.equal(a.length, 1); assert.deepEqual(a[0].tags, ['外場', '內場']); assert.equal(a[0].text, '新竹光復：今天開班 2 區已完成，等檢查');
+});
+await t('舊營運系統（沒有 shift／area）：一筆一行、文字照舊「店名｜原句」、不帶副標與標籤、不靠解析 text 硬合', () => {
+  const a = toCkAlerts({ items: [
+    { ...HC, kind: 'todo', level: 'todo', text: '開班巡檢：外場還有 3 項沒完成' },
+    { ...HC, kind: 'todo', level: 'todo', text: '開班巡檢：內場還有 1 項沒完成' },
+    { ...HC, kind: 'missed', level: 'warn', text: '昨天開班：外場未完成' },
+    { ...HC, kind: 'missed', level: 'warn', text: '昨天開班：內場未完成' }
+  ] });
+  assert.equal(a.length, 4);
+  assert.deepEqual(a[0], { level: 'warn', text: '新竹光復｜開班巡檢：外場還有 3 項沒完成', view: 'checklist', when: 'today' });
+  assert.ok(a.every((r) => !('sub' in r) && !('tags' in r)));
+  assert.equal(toCkBadge({ items: [{ ...HC, kind: 'todo', text: 'x' }, { ...HC, kind: 'todo', text: 'y' }] }), 2);
+});
+await t('合併：只有部分筆有欄位（混合）→ 有的合、沒有的各自一行；shift 不認得或 area 空白不算有欄位', () => {
+  const a = toCkAlerts({ items: [
+    F({ kind: 'todo', shift: 'open', area: '外場', text: 'a' }), F({ kind: 'todo', shift: 'open', area: '內場', text: 'b' }),
+    { ...HC, kind: 'todo', level: 'todo', text: '沒欄位的一筆' },
+    F({ kind: 'todo', shift: 'night', area: '外場', text: 'c' }), F({ kind: 'todo', shift: 'open', area: '  ', text: 'd' })
+  ] });
+  assert.deepEqual(a.map((r) => r.text), ['新竹光復：今天開班 2 區還沒做完', '新竹光復｜沒欄位的一筆', '新竹光復｜c', '新竹光復｜d']);
+});
+await t('合併後 badge()／alerts() 走 api：條數相同（12 筆 → 6 行）', async () => {
+  fakeFetch({ ok: true, data: { items: merged, asOf: 'x' } });
+  assert.equal(await mod.badge(ctx), 6);
+  fakeFetch({ ok: true, data: { items: merged, asOf: 'x' } });
+  assert.equal((await mod.alerts(ctx)).length, 6);
+});
+
 console.log(process.exitCode ? 'storeops-ckalerts 有失敗' : `storeops-ckalerts 全部通過（${n} 項）`);

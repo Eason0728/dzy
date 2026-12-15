@@ -1,0 +1,140 @@
+/**
+ * platform/home-today.js — 新外觀首頁「今天要處理的事」的純資料函式（2026-12-15 首頁改版，Eason 看過原型）。
+ *
+ * 只放不碰 DOM 的部分，node 測試可以直接 import（test/home-today.test.mjs）：
+ *   - 提醒項目選填的 sub（副標）與 tags（小標籤）清洗
+ *   - 一個功能的提醒結果 → 這張卡片的狀態（讀取中／讀不到／有待辦／都處理好了）與要畫的行
+ *   - 篩選（全部／已逾期／今天／這週）的件數與哪些行要顯示
+ *   - 依側邊欄部門順序分段、首頁日期字串
+ * 畫面（卡片、右欄、篩選鈕）在 platform/shell.js，樣式在 platform/css/ui-new.css。
+ */
+'use strict';
+
+/** 一張卡片內、也是「全部」清單內的行順序 */
+export const ROW_GROUP_ORDER = ['overdue', 'today', 'week', 'info'];
+
+/** 篩選鈕：全部／已逾期／今天／這週。「提醒」（info）只出現在「全部」 */
+export const HOME_SEGS = [
+  { id: 'all', name: '全部' },
+  { id: 'overdue', name: '已逾期', hot: true },
+  { id: 'today', name: '今天' },
+  { id: 'week', name: '這週' }
+];
+
+export const SUB_MAX = 60;
+export const TAGS_MAX = 12;
+export const TAG_MAX_CHARS = 10;
+
+/** alerts() 項目的 sub：非空字串才收，前後空白去掉，過長截斷加「…」；其他（含非字串）當沒給 */
+export function cleanSub(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s) return '';
+  return s.length > SUB_MAX ? `${s.slice(0, SUB_MAX - 1)}…` : s;
+}
+
+/** alerts() 項目的 tags：字串陣列，每個去前後空白、空的丟掉、過長截斷加「…」，最多 TAGS_MAX 個；不是陣列回 [] */
+export function cleanTags(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const t of v) {
+    if (typeof t !== 'string') continue;
+    const s = t.trim();
+    if (!s) continue;
+    out.push(s.length > TAG_MAX_CHARS ? `${s.slice(0, TAG_MAX_CHARS - 1)}…` : s);
+    if (out.length >= TAGS_MAX) break;
+  }
+  return out;
+}
+
+/** 殼要放進 cleanAlerts 結果的選填欄位：沒給（或清洗後是空的）就不帶，跟以前的形狀完全一樣 */
+export function cleanSubTags(it) {
+  const out = {};
+  const sub = cleanSub(it && it.sub);
+  if (sub) out.sub = sub;
+  const tags = cleanTags(it && it.tags);
+  if (tags.length) out.tags = tags;
+  return out;
+}
+
+/**
+ * 一個功能的提醒結果（殼的 alertCache 一筆；沒有＝還在讀取）→ 這張卡片要怎麼畫。
+ *   state：'loading' 讀取中｜'failed' 讀不到｜'rows' 有待辦（rows 有行）｜'done' 都處理好了
+ *   rows：[{ level, group, text, sub, tags, item }]，依已逾期→今天→這週→提醒排（同段維持模組給的順序）；
+ *         item＝模組 alerts() 那一項（算連結用），沒實作 alerts() 只有 badge 數字時是 null。
+ * 規則同殼的 collectTodos（件數一定對得起來）：有 items 就用 items；沒有 items 但 badge>0 算一行「N 件待處理」。
+ * @param {object|undefined} c alertCache 的一筆 { items, badge, failed, muted }
+ * @param {(item:object)=>string} groupOf 提醒項目 → 段 id（platform/todo.js groupOf，含今天的日期）
+ */
+export function cardState(c, groupOf) {
+  if (!c) return { state: 'loading', rows: [], muted: false };
+  if (c.failed) return { state: 'failed', rows: [], muted: false };
+  let rows = [];
+  if (Array.isArray(c.items)) {
+    rows = c.items.map((it) => ({
+      level: it.level,
+      group: groupOf(it),
+      text: it.text,
+      sub: typeof it.sub === 'string' ? it.sub : '',
+      tags: Array.isArray(it.tags) ? it.tags : [],
+      item: it
+    }));
+  } else if (typeof c.badge === 'number' && c.badge > 0) {
+    rows = [{ level: 'warn', group: 'week', text: `${c.badge} 件待處理`, sub: '', tags: [], item: null }];
+  }
+  rows = rows
+    .map((r, i) => ({ r, i, k: ROW_GROUP_ORDER.indexOf(r.group) }))
+    .sort((a, b) => (a.k - b.k) || (a.i - b.i))
+    .map((x) => x.r);
+  return { state: rows.length ? 'rows' : 'done', rows, muted: !!c.muted };
+}
+
+/** 各段件數（件數＝清單上的行數）；all 含「提醒」，已逾期／今天／這週各自只數那一段 */
+export function segCounts(rows) {
+  const n = { all: 0, overdue: 0, today: 0, week: 0 };
+  for (const r of rows) {
+    n.all++;
+    if (Object.prototype.hasOwnProperty.call(n, r.group)) n[r.group]++;
+  }
+  return n;
+}
+
+/** 這一行在目前的篩選下要不要顯示 */
+export function rowShown(group, seg) {
+  return seg === 'all' || !seg || group === seg;
+}
+
+/**
+ * 依側邊欄的順序分段：先是沒掛部門的功能（側邊欄「首頁」下面那幾個），再是 DEPARTMENTS 的順序；
+ * 掛了不認得的部門代號的功能放最後一段「其他」。沒有功能的段不出現。功能的順序照 mods 原本的順序（＝側邊欄順序）。
+ * @returns {{id:string,name:string,mods:object[]}[]}
+ */
+export function homeSections(mods, departments, sharedName) {
+  const out = [];
+  const shared = mods.filter((m) => !m.dept);
+  if (shared.length) out.push({ id: '_shared', name: sharedName || '共用功能', mods: shared });
+  const known = new Set();
+  for (const d of departments) {
+    known.add(d.id);
+    const ms = mods.filter((m) => m.dept === d.id);
+    if (ms.length) out.push({ id: d.id, name: d.name, mods: ms });
+  }
+  const other = mods.filter((m) => m.dept && !known.has(m.dept));
+  if (other.length) out.push({ id: '_other', name: '其他', mods: other });
+  return out;
+}
+
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** 台北時間的「12/15（一）」 */
+export function homeDateText(now) {
+  const t = (now instanceof Date ? now.getTime() : Date.now()) + 8 * 3600 * 1000;
+  const d = new Date(t);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）`;
+}
+
+/** 標題下面那一行：「姓名・職稱　12/15（一）」；沒有姓名／職稱就略過那一段 */
+export function homeWhoText(name, role, now) {
+  const who = [name, role].filter(Boolean).join('・');
+  return [who, homeDateText(now)].filter(Boolean).join('　');
+}
