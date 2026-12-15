@@ -84,9 +84,10 @@ var APV_TRAVEL_STAY_PROP_ON = 'APV_TRAVEL_STAY_ON';
 // APV_ADV_HEADS＝訓練部總監、工程部總監、財務部總監三關的指定簽核人「training:<編號>,eng:<編號>,fin:<編號>」，沒指定的部門找主要部門總監
 var APV_ADV_PROP_ON = 'APV_ADV_MATRIX_ON';
 var APV_ADV_PROP_HEADS = 'APV_ADV_HEADS';
-// 差旅餐費走個人代墊核決表（2026-12-15；docs/approvals/adv-matrix.md 第 1.5 節）：APV_TRAVEL_MATRIX_ON 恰好 '1'，而且 APV_ADV_MATRIX_ON 也恰好 '1'，
-// 新送與退回再送的差旅單才照核決表逐關簽、不附加財務部主管。任一個關＝差旅照舊（核決權限一關＋財務部主管）。已送出的單看路線快照、不看開關。
-var APV_TRAVEL_MATRIX_PROP_ON = 'APV_TRAVEL_MATRIX_ON';
+// 個人代墊＋差旅餐費簽核路線第二版（2026-12-15 主管看圖確認；docs/approvals/adv-matrix.md 第 10 節）：APV_ROUTE_V2_ON 恰好 '1'＝
+// 新送與退回再送的個人代墊與差旅餐費都照 APV_ADV_MATRIX2 逐關簽、不附加財務部主管（不看 APV_ADV_MATRIX_ON）。其他值＝與改版前逐字相同。
+// 已送出的單看路線快照、不看開關。單位請款、人事異動不受影響。
+var APV_ROUTE_V2_PROP_ON = 'APV_ROUTE_V2_ON';
 var APV_TRAVEL_FILE_MAX = 30;
 var APV_TRAVEL_BODY_MAX = 40000;                                  // body_json 上限：備份到 Google 試算表單格 50,000 字，保守設 40,000
 var APV_TRAVEL_OTHER_STATUS = ['signing', 'handling', 'done', 'exception'];   // 算「有效」的差旅單（跨張查重用）；退回、撤回、作廢不算
@@ -386,8 +387,8 @@ var APV_MATRIX_TYPES = ['advance', 'travel'];
 
 /** 個人代墊新規則的開關（恰好 '1'） */
 function apvAdvMatrixOn_() { return PropertiesService.getScriptProperties().getProperty(APV_ADV_PROP_ON) === '1'; }
-/** 差旅餐費走核決表：兩個開關都要恰好 '1'（關掉個人代墊新規則＝差旅也一起退回舊路線） */
-function apvTravelMatrixOn_() { return apvAdvMatrixOn_() && PropertiesService.getScriptProperties().getProperty(APV_TRAVEL_MATRIX_PROP_ON) === '1'; }
+/** 個人代墊＋差旅餐費第二版路線的開關（恰好 '1'） */
+function apvRouteV2On_() { return PropertiesService.getScriptProperties().getProperty(APV_ROUTE_V2_PROP_ON) === '1'; }
 /** 各部門指定簽核人（同一次請求只讀一次）；可指定的部門＝啟用中的總部部門 */
 function apvAdvHeadsNow_(c) {
   if (!c.advHeads) c.advHeads = apvAdvParseHeads_(PropertiesService.getScriptProperties().getProperty(APV_ADV_PROP_HEADS), apvAdvHeadDepts_(c.org));
@@ -649,8 +650,10 @@ function handleApvThresholdGet_(token) {
   var data = { ver: t.ver, rows: t.rows.map(apvThrRowView_) };
   // 個人代墊核決表（唯讀顯示，含指定簽核人的編號姓名與設定警示）：不論開關都只給系統管理者；送單預告走 apvRoutePreview，不靠這裡
   if (c.isAdmin) {
-    data.adv = Object.assign({ on: apvAdvMatrixOn_(), monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_(), travel_on: apvTravelMatrixOn_() },
-      apvAdvInfo_({ org: c.org, people: c.people, byEmp: c.byEmp, advHeads: apvAdvHeadsNow_(c) }));
+    var v2 = apvRouteV2On_();
+    data.adv = Object.assign({ on: apvAdvMatrixOn_(), monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_() },
+      apvAdvInfo_({ org: c.org, people: c.people, byEmp: c.byEmp, advHeads: apvAdvHeadsNow_(c) }, v2 ? 2 : 1));
+    if (v2) data.adv.v2_on = true;   // 第二版開著才多這欄（關＝回應與改版前逐字相同）
   }
   return { ok: true, data: data };
 }
@@ -852,8 +855,11 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
 /** 建新的一版路線＋懶式重解。回 {ok, route, eff}。一律用送件人「現在」的身分：退回再送時 f.route 還是上一版的，不能帶進來 */
 function apvRouteFor_(c, f, kind, amount, subject, table, signedAtSubmit) {
   var rctx = apvRCtx_(c, { type: f.type, sender: f.sender, subject: f.subject });
-  var built = apvBuildRoute_({ type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit,
-    advMatrix: f.type === 'advance' && apvAdvMatrixOn_(), travelMatrix: f.type === 'travel' && apvTravelMatrixOn_() });
+  var v2 = APV_MATRIX_TYPES.indexOf(f.type) !== -1 && apvRouteV2On_();   // 第二版：個人代墊、差旅餐費（2026-12-15）
+  var input = { type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit,
+    advMatrix: f.type === 'advance' && (v2 || apvAdvMatrixOn_()), travelMatrix: f.type === 'travel' && v2 };
+  if (v2) input.matrixVer = 2;
+  var built = apvBuildRoute_(input);
   if (!built.ok) return apvFail_(built.error, built.error === 'not_inited' ? '核決權限表還沒建立' : '路線建立失敗');
   return { ok: true, route: built.route, eff: apvAdvance_(built.route, rctx) };
 }
@@ -1025,7 +1031,8 @@ function handleApvRoutePreview_(token, payload) {
  */
 function apvPreviewMatrix_(c, route, amount) {
   var m = { table: route.matrix.table, name: route.matrix.name };
-  var lt = route.matrix.table !== 'spend' && APV_ADV_MATRIX.tables.hasOwnProperty(route.matrix.table) ? APV_ADV_MATRIX.tables[route.matrix.table] : null;
+  var tbs = apvAdvSpec_(route.matrix.v).tables;   // 第二版的表跟第一版可能同名，靠快照的版本分
+  var lt = route.matrix.table !== 'spend' && tbs.hasOwnProperty(route.matrix.table) ? tbs[route.matrix.table] : null;
   if (lt) {
     var dept = route.matrix.dept || '';
     m.ladder = lt.rows.map(function (r) { return { max: r[0], role: r[1], label: apvAdvRoleLabel_(r[1], dept, c.org) }; });

@@ -104,7 +104,7 @@ export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', b
   // 2026-12-14 個人代墊核決表（docs/approvals/adv-matrix.md）的五個新關卡；畫面一律顯示中文職稱，不顯示 adv_* 代碼
   adv_area: '區經理', adv_ops: '營運總監', adv_train: '訓練部總監', adv_eng: '工程部總監', adv_fin: '財務部總監',
   // 2026-12-15 部門同仁給自己部門的總監：後端 step.label 會是「<部門>總監」，這裡只是沒有 label 時的保底
-  adv_dept: '部門總監' };
+  adv_dept: '部門總監', adv_ck: '廚藝總監' };
 /** 權限表可選的權限人（由低到高，spec §2） */
 export const THR_ROLES = ['head', 'brand_dir', 'ceo', 'gm', 'chair'];
 export const THR_ROLE_STORE_LABEL = { head: '店長／廠長', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長' };

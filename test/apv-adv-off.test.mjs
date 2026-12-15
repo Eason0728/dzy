@@ -90,16 +90,6 @@ const now = walk(freshApp({ people: PPL, on: '1', heads: 'fin:DZY904' }));
 const other = diff(now, (k) => !k.startsWith('advance|'));
 T.ok(other.length === 0, '開關＝1：個人代墊以外的單種（請購、費用請款、單位請款、差旅、人事）仍與改版前逐字相同', other.slice(0, 5));
 T.ok(diff(now, (k) => k.startsWith('advance|')).length === PPL.filter((p) => !(p[6] && p[6].status)).length * AMOUNTS.length + AMOUNTS.length, '對照組：開關＝1 時個人代墊每一種都真的變了（證明這個比對抓得到差異）');
-// 2026-12-15 差旅走核決表的開關 APV_TRAVEL_MATRIX_ON：個人代墊開關關著時，差旅開關打開也不生效（全部單種仍與改版前逐字相同）
-[['差旅開關＝1、個人代墊開關沒設', { travelMatrix: '1' }], ['差旅開關＝1、個人代墊開關＝0', { travelMatrix: '1', on: '0' }]].forEach(([name, o]) => {
-  const now2 = walk(freshApp(Object.assign({ people: PPL }, o)));
-  const d = diff(now2, () => true);
-  T.ok(d.length === 0 && Object.keys(now2).length === keys.length, `${name}：${keys.length} 種組合（含差旅）與改版前逐字相同`, d.slice(0, 5));
-});
-const both = walk(freshApp({ people: PPL, on: '1', travelMatrix: '1', heads: 'fin:DZY904' }));
-const other2 = diff(both, (k) => !k.startsWith('advance|') && !k.startsWith('travel|'));
-T.ok(other2.length === 0, '兩個開關都開：個人代墊、差旅以外的單種（請購、費用請款、單位請款、人事）仍與改版前逐字相同', other2.slice(0, 5));
-T.ok(diff(both, (k) => k.startsWith('travel|')).length === diff(now, (k) => k.startsWith('advance|')).length, '對照組：兩個開關都開時差旅每一種都真的變了（跟個人代墊一樣多）');
 T.ok(J(flow(freshApp({ people: PPL, on: '0' }), ['advance', 'unitpay'])) === J(gold.flow), '開關關：個人代墊＋單位請款從送單、逐關簽、預覽到事件紀錄、回應欄位、分頁清單都與改版前相同');
 T.ok(J(flow(freshApp({ people: PPL, on: '1', heads: 'fin:DZY904' }), ['unitpay']).filter((x) => !(x && x.data && x.data.rows))) === J(gold.flowUp.filter((x) => !(x && x.data && x.data.rows))), '開關開：單位請款整段流程與改版前相同');
 T.done();
