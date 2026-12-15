@@ -84,7 +84,7 @@ function __wrap(manifest) {
 """
 
 
-def run_page(pw, mock, base, width, fz, scenario, query='', demo=None, off=None, early=None):
+def run_page(pw, mock, base, width, fz, scenario, query='', demo=None, off=None, early=None, ck_status=200):
     browser = pw.chromium.launch()
     ctx = browser.new_context(viewport={'width': width, 'height': 900})
     page = ctx.new_page()
@@ -108,6 +108,7 @@ def run_page(pw, mock, base, width, fz, scenario, query='', demo=None, off=None,
     if scenario == 'j':
         off = ['pnl', 'remit']                 # 關掉提醒的兩個功能 → 手機「都處理好了」不算它們、展開後標「提醒已關閉」
     mock.prefs = {'e2e-token-admin': {'alerts_off': list(off or []), 'font_size': fz, 'updated_at': '2026-12-15T00:00:00Z'}}   # 字體大小存在帳號，後端回什麼就用什麼
+    mock.ck_status = ck_status
     mock.ck_alerts = {'ok': True, 'data': {'items': ckitems, 'asOf': '2026-12-15T01:00:00Z'}}
 
     def patch(route):

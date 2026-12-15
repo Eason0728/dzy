@@ -138,6 +138,20 @@ def main():
             check(page.evaluate('document.documentElement.scrollWidth') <= 390, '⑥390 寬沒有橫捲')
             browser.close()
 
+            # ⑥-4 營運工具：巡檢提醒讀取真的失敗（代轉 504）→ 暫時讀不到；沒權限（403）／空清單 → 都處理好了
+            browser, page = S.run_page(pw, mock, base, 1384, 1, 'b', ck_status=504)
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            f = page.locator('.hn2-as-fail[data-module="storeops"]')
+            check(f.count() == 1 and '暫時讀不到' in f.inner_text() and f.locator('[data-hn-retry="storeops"]').count() == 1, '⑥營運工具巡檢讀取失敗（504）：進「暫時讀不到」附再讀一次')
+            check(page.locator('.hn2-as-done[data-module="storeops"]').count() == 0, '⑥它不在「都處理好了」')
+            browser.close()
+            browser, page = S.run_page(pw, mock, base, 1384, 1, 'b', ck_status=403)
+            check(page.locator('.hn2-as-done[data-module="storeops"]').count() == 1 and page.locator('.hn2-as-fail[data-module="storeops"]').count() == 0, '⑥營運工具沒權限（403）／沒有提醒：仍是都處理好了')
+            browser.close()
+            browser, page = S.run_page(pw, mock, base, 1384, 1, 'b')
+            check(page.locator('.hn2-as-done[data-module="storeops"]').count() == 1, '⑥營運工具空清單：都處理好了')
+            browser.close()
+
             # ④ 舊外觀
             browser, page = S.run_page(pw, mock, base, 1384, 1, 'h', '?ui=old')
             check(page.evaluate('document.documentElement.getAttribute("data-ui")') != 'new' and page.locator('[data-role="hn-home"]').count() == 0

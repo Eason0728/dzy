@@ -345,7 +345,7 @@ class MockBackend:
             au = USERS.get((body.get('token') or '').replace('e2e-token-', ''))
             if not body.get('token') or not au:
                 return 401, {'ok': False, 'error': '登入已失效', 'code': 'BAD_TOKEN'}
-            return 200, getattr(self, 'ck_alerts', {'ok': True, 'data': {'items': [], 'asOf': ''}})
+            return getattr(self, 'ck_status', 200), getattr(self, 'ck_alerts', {'ok': True, 'data': {'items': [], 'asOf': ''}})
         # 手機「待處理」（2026-11-06，營運系統 mala-store-ops#101）：reqMine 只要登入；其他三支要 platform.att。
         # 預設空清單；測試換 att_req = {'reqMine': [...], 'reqDecided': [...], 'reqPending': [...]}，核准結果記在 att_decides
         if ns == 'attendance' and action in ('reqMine', 'reqDecided', 'reqPending', 'reqDecide'):
