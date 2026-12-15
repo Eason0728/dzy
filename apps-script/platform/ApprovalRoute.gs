@@ -497,7 +497,7 @@ var APV_ADV_MATRIX = {
  *   從送件人的上一級開始由低到高每關都簽；送件人已在那一級或更高＝由上一級簽（至少一關）。下面每張表就是這句話對各身分展開的結果。
  *   總經理↔董事長互簽、執行長由總經理簽，都不分金額。
  * senders 多了 unit（只認這個單位）；同一個 title 先列有 unit 的。表的 key 跟第一版可能同名（store、area、director），靠 route.matrix.v 分。
- * chainTop：最後一關也沒人時往上補到哪裡為止（apvAdvNext_ 用 route.matrix.chain）。總經理、董事長送的單不再往上補（互簽，沒人＝例外等人資改派）。
+ * chainTop：最後一關也沒人時接著找誰（apvAdvNext_ 用 route.matrix.chain；沒寫＝補到董事長）。2026-12-15 主管：總經理送單董事長空缺、董事長送單總經理空缺 → 由執行長代簽；執行長也空缺才例外。
  */
 var APV_ADV_MATRIX2 = {
   ver: 2,
@@ -508,8 +508,8 @@ var APV_ADV_MATRIX2 = {
     ck: { name: '央廚同仁', rows: [[5000, 'adv_ck'], [10000, 'ceo'], [null, 'gm']] },
     director: { name: '總監', rows: [[10000, 'ceo'], [null, 'gm']] },
     ceo: { name: '執行長', rows: [[null, 'gm']] },
-    gm: { name: '總經理', rows: [[null, 'chair']], chainTop: [] },
-    chair: { name: '董事長', rows: [[null, 'gm']], chainTop: [] }
+    gm: { name: '總經理', rows: [[null, 'chair']], chainTop: ['ceo'] },     // 互簽的那位空缺 → 執行長代簽
+    chair: { name: '董事長', rows: [[null, 'gm']], chainTop: ['ceo'] }
   },
   senders: [
     { unit: 'ck', title: 'rdd', table: 'director' },
@@ -748,6 +748,8 @@ function apvAdvNext_(route, step, ctx) {
 /**
  * 往前走（matrix 路線）。與 apvAdvance_ 回同樣形狀，另可能有 dups:[{index, role, by}]。
  * 1. 輪到的關，候選人裡有「這張單前面已經簽過的人」→ 自動完成（dup）；被改派的關不自動，要本人再按。
+ * 1b. 第二版（matrix.v＝2，2026-12-15 主管）：輪到的關，現在能簽的人全都也是後面某一關（還沒簽、沒改派）的人 → 這一關合併到後面那一關
+ *     （skipped＋merged＝後面那關的 role），同一人只在較高的那一關簽一次，金額級距仍簽到該級。第一版不做這件事（照舊 1. 的自動完成）。
  * 2. 沒人（含只有送件人本人、指定人失效）→ skipped；後面還有關就往後走。
  * 3. 最後一關也沒人 → 往表上更高一級補一關；補到董事長都沒人 → exception。
  *    topVacantUp=false 時，前面已有別人簽過就不補。
@@ -756,6 +758,7 @@ function apvAdvAdvance_(route0, ctx) {
   var route = JSON.parse(JSON.stringify(route0));
   var steps = route.steps;
   var skips = [], dups = [];
+  var v2 = !!route.matrix && Number(route.matrix.v) === 2;
   var out = function (status, index, cands) {
     var r = { route: route, status: status, index: index, candidates: cands, skips: skips };
     if (dups.length) r.dups = dups;
@@ -778,6 +781,21 @@ function apvAdvAdvance_(route0, ctx) {
       step.status = 'done'; step.by = prior; step.at = lastAt; step.dup = true;
       dups.push(step.role === 'adv_dept' && step.label ? { index: i, role: step.role, by: prior, label: step.label } : { index: i, role: step.role, by: prior });
       continue;
+    }
+    if (cands.length && v2 && !step.override) {
+      var into = -1;
+      for (var k = i + 1; k < steps.length && into === -1; k++) {
+        if (steps[k].status !== 'pending' || steps[k].override) continue;
+        var later = apvCandidates_(steps[k], ctx);
+        if (cands.every(function (p) { return later.some(function (q) { return q.emp === p.emp; }); })) into = k;
+      }
+      if (into !== -1) {
+        step.status = 'skipped'; step.merged = steps[into].role;
+        var mk = { role: step.role, next: steps[into].role, merged: true };
+        if (step.role === 'adv_dept' && step.label) mk.label = step.label;
+        skips.push(mk);
+        continue;
+      }
     }
     if (cands.length) return out('signing', i, cands);
     step.status = 'skipped';
@@ -808,6 +826,8 @@ function apvAdvReassign_(route, step, status, ctx) {
   var chain = (route.matrix && route.matrix.chain) || [];
   var i = chain.indexOf(status === 'exception' ? route.row.role : step.role);
   var roles = i === -1 ? [step.role] : chain.slice(i);
+  // 第二版：總經理、董事長的表在互簽那位之後接執行長（代簽）。簽核中只能改派給這一關或更高一級；例外時才可以給代簽的執行長
+  if (route.matrix && Number(route.matrix.v) === 2 && status !== 'exception') roles = roles.filter(function (r) { return APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[step.role]; });
   if (apvAdvIsEyes_(route)) roles = apvAdvEyesFull_(chain).chain.filter(function (r) { return status === 'exception' || APV_ADV_LEVEL[r] >= APV_ADV_LEVEL[step.role]; });
   var of = apvFindPerson_(ctx, step.of);
   var seen = {}, out = [];

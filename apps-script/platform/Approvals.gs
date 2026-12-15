@@ -407,6 +407,7 @@ function apvStepRoleLabel_(s) { return s && s.role === 'adv_dept' && s.label ? s
 
 /** 跳過一關的事件文字。self／warn 只有個人代墊核決表（matrix 路線）會有 */
 function apvSkipNote_(s) {
+  if (s.merged) return apvStepRoleLabel_(s) + ' 與後面的' + apvRoleLabel_(s.next) + '是同一人，只在' + apvRoleLabel_(s.next) + '那一關簽一次';   // 第二版合併（2026-12-15）
   var why = s.warn ? ' 指定的簽核人目前不能簽（不在職、查無此人或設定格式錯）' : s.self ? ' 就是送件人本人，不能簽自己的單' : ' 找不到合格的人';
   return apvStepRoleLabel_(s) + why + (s.next ? '，改找' + apvRoleLabel_(s.next) : '，已無更高一級');
 }

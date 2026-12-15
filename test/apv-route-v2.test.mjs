@@ -115,13 +115,31 @@ if (process.argv.includes('--table')) {
   const noGm = mk({ people: peopleWith({ DZY904: null }) });
   ok(run(noGm, 'DZY905', 800).t === '總經理:skipped > 董事長:DZY906', '總經理空缺：執行長送單 → 董事長');
   ok(run(noGm, 'DZY902', 10001).t === '區經理:DZY916 > 營運總監:DZY903 > 執行長:DZY905 > 總經理:skipped > 董事長:DZY906', '總經理空缺：店長 10,001 → 由董事長補最後一關');
+  // 2026-12-15 主管：總經理送單董事長空缺、董事長送單總經理空缺 → 由執行長代簽；執行長也空缺才停在例外
   const noChair = mk({ people: peopleWith({ DZY906: null }) });
-  const gx = run(noChair, 'DZY904', 800);
-  ok(gx.t === '董事長:skipped' && gx.status === 'exception', '董事長空缺：總經理送單沒有更高一級 → 例外，等人資改派（不會變成自己簽、也不會沒人簽就過）', gx.t);
+  [['advance', 800], ['advance', 3000000], ['travel', 800]].forEach(([type, amt]) => {
+    const gx = run(noChair, 'DZY904', amt, type);
+    ok(gx.t === '董事長:skipped > 執行長:DZY905' && gx.status === 'handling', `${type === 'travel' ? '差旅' : '代墊'} ${amt}：董事長空缺、總經理送單 → 執行長代簽`, gx.t);
+  });
+  ok(eventsOf(noChair, run(noChair, 'DZY904', 800).id).some((e) => e.action === 'skip' && e.note === '董事長 找不到合格的人，改找執行長'), '　略過與代簽寫進紀錄');
   const noGm2 = mk({ people: peopleWith({ DZY904: null }) });
-  const cx = run(noGm2, 'DZY906', 800);
-  ok(cx.t === '總經理:skipped' && cx.status === 'exception', '總經理空缺：董事長送單 → 例外，等人資改派', cx.t);
-  ok(post(noChair, 'DZY911', 'apvReassign', { id: gx.id, rev: 1, step: 0, to: 'DZY905', reason: '董事長出國' }).ok === false, '　例外單不能改派給比董事長低的執行長');
+  [['advance', 800], ['advance', 3000000], ['travel', 800]].forEach(([type, amt]) => {
+    const cx = run(noGm2, 'DZY906', amt, type);
+    ok(cx.t === '總經理:skipped > 執行長:DZY905' && cx.status === 'handling', `${type === 'travel' ? '差旅' : '代墊'} ${amt}：總經理空缺、董事長送單 → 執行長代簽`, cx.t);
+  });
+  const none1 = mk({ people: peopleWith({ DZY906: null, DZY905: null }) });
+  const e1 = run(none1, 'DZY904', 800);
+  ok(e1.t === '董事長:skipped > 執行長:skipped' && e1.status === 'exception', '董事長、執行長都空缺：總經理送單 → 例外（不會自己簽、不會沒人簽就過）', e1.t);
+  const none2 = mk({ people: peopleWith({ DZY904: null, DZY905: null }) });
+  const e2 = run(none2, 'DZY906', 800, 'travel');
+  ok(e2.t === '總經理:skipped > 執行長:skipped' && e2.status === 'exception', '總經理、執行長都空缺：董事長送差旅 → 例外', e2.t);
+  // 不影響其他列：董事長空缺時，執行長送單照樣給總經理；總監、店長大額照常到總經理
+  ok(run(noChair, 'DZY905', 800).t === '總經理:DZY904' && run(noChair, 'DZY908', 10001).t === '執行長:DZY905 > 總經理:DZY904' && run(noChair, 'DZY902', 10001).t === '區經理:DZY916 > 營運總監:DZY903 > 執行長:DZY905 > 總經理:DZY904',
+    '董事長空缺不影響其他身分的路線');
+  // 改派：董事長在時，總經理送的單只能改派給董事長那一關或更高（不能降給執行長）
+  const full = mk();
+  const gs = send(full, 'DZY904', 800);
+  ok(post(full, 'DZY911', 'apvReassign', { id: gs.data.id, rev: 1, step: 0, to: 'DZY905', reason: 'x' }).ok === false, '　簽核中（董事長在）：不能改派給執行長');
 }
 
 // ===== 3. 不能自己簽自己；送件人已在那一級 → 上一級簽 =====
@@ -292,5 +310,40 @@ if (process.argv.includes('--table')) {
   const mr = app.sb.apvAdvMonthlyRun_();
   const items = rowsOf(app, 'apv_adv_monthly_items');
   ok(mr.ok && mr.created.includes('ADM-202612-DZY902') && !mr.created.includes('ADM-202612-DZY916') && items.some((i) => i.form_id === a1) && !items.some((i) => i.form_id === t1), '月底彙整清單只收個人代墊、不收差旅', [mr, items.map((i) => i.form_id)]);
+}
+// ===== 12. 同一位簽核人出現在兩關以上：只簽一次，保留較高的那一關（2026-12-15 主管） =====
+{
+  const app = mk({ heads: 'fin:DZY904' });                     // 財務部總監指定為總經理
+  [['advance', 10001], ['advance', 3000000], ['travel', 10001], ['travel', 30001]].forEach(([type, amt]) => {
+    const r = run(app, 'DZY909', amt, type);
+    ok(r.t === '財務部總監:skipped > 執行長:DZY905 > 總經理:DZY904' && eq(r.who, ['DZY905', 'DZY904']) && r.route.steps[0].merged === 'gm' && r.status === 'handling',
+      `${type === 'travel' ? '差旅' : '代墊'} 財務部同仁 ${amt}、財務部總監＝總經理：合併成 執行長→總經理，總經理只簽一次、在最後`, r.t);
+  });
+  const m = run(app, 'DZY909', 10001);
+  ok(eventsOf(app, m.id).some((e) => e.action === 'skip' && e.note === '財務部總監 與後面的總經理是同一人，只在總經理那一關簽一次'), '　合併寫進紀錄');
+  ok(!eventsOf(app, m.id).some((e) => /自動完成/.test(e.note)), '　不是「前面簽過、後面自動完成」');
+  const s = send(app, 'DZY909', 10001);
+  ok(s.data.route.steps[0].status === 'skipped' && decide(app, 'DZY904', s.data.id, 'approve').ok === false && decide(app, 'DZY905', s.data.id, 'approve').ok, '　送出後第一個要簽的是執行長；總經理不能先簽');
+  const pv = post(app, 'DZY909', 'apvRoutePreview', { type: 'advance', amount: 10001 }).data;
+  ok(pv.steps[0].merged === 'gm' && pv.steps[0].status === 'skipped' && eq(pv.steps.slice(1).map((x) => x.candidates.map((c) => c.emp)), [['DZY905'], ['DZY904']]), '　送單預覽就看得到合併', pv.steps);
+  const { advStepLine } = await import('../modules/approvals/lib.js');
+  const { stepView } = await import('../modules/approvals/route-card.js');
+  ok(advStepLine(pv.steps[0]).text === '財務部總監：與後面的總經理同一人，合併到那一關簽' && stepView(pv.steps[0]).note === '同一人，合併到後面那一關簽', '　畫面文字寫明合併', [advStepLine(pv.steps[0]), stepView(pv.steps[0])]);
+  // 不同人就不合併
+  ok(run(app, 'DZY909', 3000).t === '財務部總監:DZY904', '3,000：只有一關，總經理以財務部總監身分簽');
+  ok(run(app, 'DZY909', 5001).t === '財務部總監:DZY904 > 執行長:DZY905', '5,001：財務部總監（總經理）→ 執行長，兩關不同人照簽');
+  // 工程部總監由董事長擔任（現行設定照舊）：三關三個不同人，不合併
+  const eng = mk({ heads: 'eng:DZY906' });
+  ok(run(eng, 'DZY917', 10001).t === '工程部總監:DZY906 > 執行長:DZY905 > 總經理:DZY904', '工程部總監＝董事長、10,001：董事長→執行長→總經理，不合併');
+  // 開關關：第一版照舊（總經理先簽財務部總監關，總經理關自動完成）
+  const off = mk({ v2: '0', heads: 'fin:DZY904' });
+  ok(run(off, 'DZY909', 8001).t === '財務部總監:DZY904 > 執行長:DZY905 > 總經理:DZY904*', '開關關：第一版行為不變（前面簽過、後面自動完成）');
+  // 月底清單：合併的那一關不算進需要的人
+  const mo = mk({ heads: 'fin:DZY904', monthly: '1' });
+  mo.now = tp('2026-12-15 10:00');
+  send(mo, 'DZY909', 10001);
+  mo.now = tp('2026-12-31 23:30');
+  mo.sb.apvAdvMonthlyRun_();
+  ok(eq(post(mo, 'admin', 'apvAdvMonthlyGet', { id: 'ADM-202612-DZY909' }).data.list.steps.map((x) => x.label), [C, G]), '　月底清單：執行長、總經理（沒有合併掉的財務部總監）');
 }
 done();

@@ -249,7 +249,7 @@ export function advStepLine(step, current, preview, at) {
     text = s.dup ? `${label}：前面已簽過，自動完成` : s.self ? `${label}：送件人本人核准` : `${label}：已簽`;
   } else if (s.status === 'skipped') {
     mark = '－';   // 圖示只放符號；「略過」兩個字寫在 text 裡，不重複
-    text = s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
+    text = s.merged ? `${label}：與後面的${ROLE_LABEL[s.merged] || '關卡'}同一人，合併到那一關簽` : s.self_skip ? `${label}：送件人本人，略過` : `${label}：目前沒有人，略過`;
   } else if (s.self) {
     text = `${label}：送件人本人核准`;
   } else if (s.rej) {
