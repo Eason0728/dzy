@@ -33,7 +33,7 @@ const mxForm = (over) => ({
   can: { decide: false, sign: false, resubmit: false, withdraw: false, handle: false, reassign: false, void: false },
   route: mxRoute([
     mxStep('adv_area', '區經理', { status: 'done', by: 'DZY902', candidates: [{ emp: 'DZY902', name: '測試區經理' }] }),
-    mxStep('adv_ops', '營運主管', { candidates: [{ emp: 'DZY903', name: '測試營運主管' }] }),
+    mxStep('adv_ops', '營運總監', { candidates: [{ emp: 'DZY903', name: '測試營運總監' }] }),
     mxStep('ceo', '執行長', { candidates: [{ emp: 'DZY904', name: '測試執行長' }], warn: 'multi' })
   ]), ...over
 });
@@ -43,12 +43,12 @@ eq(manifest.views.map((v) => v.id), ['submit', 'mine', 'sign', 'handle', 'all', 
 
 // ── 2. 職稱：五個新關卡都有中文，沒有 label 也不露代碼 ────────────
 {
-  eq(['adv_area', 'adv_ops', 'adv_train', 'adv_eng', 'adv_fin'].map((r) => lib.ROLE_LABEL[r]), ['區經理', '營運主管', '訓練總監', '工程主管', '財務主管'], 'ROLE_LABEL 五個新關卡');
-  eq(lib.stepLabel({ role: 'adv_train', label: '訓練總監' }), '訓練總監', '優先用後端 label');
-  eq(lib.stepLabel({ role: 'adv_eng' }), '工程主管', '沒有 label：用 ROLE_LABEL');
+  eq(['adv_area', 'adv_ops', 'adv_train', 'adv_eng', 'adv_fin'].map((r) => lib.ROLE_LABEL[r]), ['區經理', '營運總監', '訓練部總監', '工程部總監', '財務部總監'], 'ROLE_LABEL 五個新關卡');
+  eq(lib.stepLabel({ role: 'adv_train', label: '訓練部總監' }), '訓練部總監', '優先用後端 label');
+  eq(lib.stepLabel({ role: 'adv_eng' }), '工程部總監', '沒有 label：用 ROLE_LABEL');
   eq(lib.stepLabel({ role: 'adv_zzz' }), '簽核關卡', '連 ROLE_LABEL 都沒有的 adv_ 代碼也不外露');
   eq(lib.stepLabel({ role: 'ceo' }), '執行長', '舊關卡不變');
-  eq(lib.stepWho({ role: 'adv_fin', label: '財務主管', candidates: [{ name: '測試丁' }] }), '財務主管（測試丁）', 'stepWho：中文職稱＋人名');
+  eq(lib.stepWho({ role: 'adv_fin', label: '財務部總監', candidates: [{ name: '測試丁' }] }), '財務部總監（測試丁）', 'stepWho：中文職稱＋人名');
   eq(lib.stepWho({ role: 'head', candidates: [] }), '單位主管', 'stepWho 舊單不變');
 }
 
@@ -57,30 +57,30 @@ eq(manifest.views.map((v) => v.id), ['submit', 'mine', 'sign', 'handle', 'all', 
   const L = (s, cur, pv) => lib.advStepLine(s, cur, pv);
   eq(L({ role: 'adv_area', label: '區經理', status: 'done' }).text, '區經理：已簽', '簽過');
   eq(L({ role: 'ceo', label: '執行長', status: 'done', dup: true }).text, '執行長：前面已簽過，自動完成', 'dup＝前面已簽過');
-  eq(L({ role: 'adv_ops', label: '營運主管', status: 'skipped' }).text, '營運主管：目前沒有人，略過', '略過＝目前沒有人，略過');
-  eq(L({ role: 'adv_eng', label: '工程主管', status: 'skipped', self_skip: true }).text, '工程主管：送件人本人，略過', '本人略過');
-  eq(L({ role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [{ name: '測試乙' }] }, true), { mark: '▶', text: '營運主管：等 測試乙 簽', warn: '' }, '目前輪到：等誰簽');
-  eq(L({ role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [{ name: '測試乙' }] }, false).mark, '○', '還沒輪到');
-  eq(L({ role: 'adv_ops', label: '營運主管', status: 'pending', candidates: [] }, false, true).text, '營運主管：目前沒有人，略過', '預覽：沒人的關寫略過');
+  eq(L({ role: 'adv_ops', label: '營運總監', status: 'skipped' }).text, '營運總監：目前沒有人，略過', '略過＝目前沒有人，略過');
+  eq(L({ role: 'adv_eng', label: '工程部總監', status: 'skipped', self_skip: true }).text, '工程部總監：送件人本人，略過', '本人略過');
+  eq(L({ role: 'adv_ops', label: '營運總監', status: 'pending', candidates: [{ name: '測試乙' }] }, true), { mark: '▶', text: '營運總監：等 測試乙 簽', warn: '' }, '目前輪到：等誰簽');
+  eq(L({ role: 'adv_ops', label: '營運總監', status: 'pending', candidates: [{ name: '測試乙' }] }, false).mark, '○', '還沒輪到');
+  eq(L({ role: 'adv_ops', label: '營運總監', status: 'pending', candidates: [] }, false, true).text, '營運總監：目前沒有人，略過', '預覽：沒人的關寫略過');
   ok(L({ role: 'ceo', label: '執行長', status: 'pending', candidates: [{ name: 'a' }, { name: 'b' }], warn: 'multi' }, true).warn.includes('任一位'), 'multi 警示白話');
-  for (const w of ['head_not_found', 'head_inactive', 'head_bad_format']) ok(L({ role: 'adv_fin', label: '財務主管', status: 'skipped', warn: w }).warn.includes('沒人'), `${w} 警示白話`);
+  for (const w of ['head_not_found', 'head_inactive', 'head_bad_format']) ok(L({ role: 'adv_fin', label: '財務部總監', status: 'skipped', warn: w }).warn.includes('沒人'), `${w} 警示白話`);
 }
 
 // ── 4. 單據明細、卡片、卡在誰：新規則單顯示中文，不含 adv_ ──────────
 {
   const f = mxForm();
   const html = cards.detailHtml({ form: f, events: [] }, esc, fmt);
-  ok(html.includes('區經理：已簽') && html.includes('營運主管：等 測試營運主管 簽') && html.includes('執行長'), '明細：每關中文職稱＋目前等誰簽', html);
+  ok(html.includes('區經理：已簽') && html.includes('營運總監：等 測試營運總監 簽') && html.includes('執行長'), '明細：每關中文職稱＋目前等誰簽', html);
   noCode(html, '明細不含 adv_');
   noCode(cards.cardHtml(f, 'sign', esc, fmt), '卡片不含 adv_');
-  eq(lib.whereText(f), '卡在：營運主管（測試營運主管）', '卡在誰用中文職稱');
-  const f2 = mxForm({ route: mxRoute([mxStep('adv_area', '區經理', { status: 'skipped' }), mxStep('adv_ops', '營運主管', { status: 'skipped', self_skip: true }), mxStep('ceo', '執行長', { status: 'done', dup: true }), mxStep('gm', '總經理', { candidates: [{ name: '測試總經理' }] })]), step: 3 });
+  eq(lib.whereText(f), '卡在：營運總監（測試營運總監）', '卡在誰用中文職稱');
+  const f2 = mxForm({ route: mxRoute([mxStep('adv_area', '區經理', { status: 'skipped' }), mxStep('adv_ops', '營運總監', { status: 'skipped', self_skip: true }), mxStep('ceo', '執行長', { status: 'done', dup: true }), mxStep('gm', '總經理', { candidates: [{ name: '測試總經理' }] })]), step: 3 });
   const h2 = cards.detailHtml({ form: f2, events: [] }, esc, fmt);
-  ok(h2.includes('區經理：目前沒有人，略過') && h2.includes('營運主管：送件人本人，略過') && h2.includes('執行長：前面已簽過，自動完成') && h2.includes('總經理：等 測試總經理 簽'), '略過、本人、自動完成、等誰簽都有白話', h2);
+  ok(h2.includes('區經理：目前沒有人，略過') && h2.includes('營運總監：送件人本人，略過') && h2.includes('執行長：前面已簽過，自動完成') && h2.includes('總經理：等 測試總經理 簽'), '略過、本人、自動完成、等誰簽都有白話', h2);
   noCode(h2, '第二張明細不含 adv_');
   const nol = mxForm({ route: mxRoute([{ role: 'adv_train', status: 'pending', candidates: [] }, { role: 'adv_fin', status: 'pending', candidates: [{ name: '測試丁' }] }]), step: 0 });
   noCode(cards.detailHtml({ form: nol, events: [] }, esc, fmt), '後端沒帶 label 也不露 adv_');
-  ok(cards.detailHtml({ form: nol, events: [] }, esc, fmt).includes('訓練總監'), '沒帶 label 用 ROLE_LABEL');
+  ok(cards.detailHtml({ form: nol, events: [] }, esc, fmt).includes('訓練部總監'), '沒帶 label 用 ROLE_LABEL');
 }
 
 // ── 5. 送單確認框的路線：新規則多關＋略過；舊路線與改版前逐字相同 ──────
@@ -94,12 +94,12 @@ function archiveMain() {
 {
   const pv = { v: 1, matrix: { v: 1, table: 'store', name: '店長', chain: [] }, handler: 'fin', steps: [
     { role: 'adv_area', label: '區經理', mx: 1, status: 'pending', candidates: [{ emp: 'DZY902', name: '測試區經理' }] },
-    { role: 'adv_ops', label: '營運主管', mx: 1, status: 'pending', candidates: [] },
+    { role: 'adv_ops', label: '營運總監', mx: 1, status: 'pending', candidates: [] },
     { role: 'ceo', label: '執行長', mx: 1, status: 'pending', candidates: [{ emp: 'DZY904', name: '測試執行長' }], warn: 'multi' }] };
   const h = routeHtml(pv, 'advance', esc);
-  ok(h.includes('第 1 關：區經理：由 測試區經理 簽') && h.includes('第 2 關：營運主管：目前沒有人，略過') && h.includes('第 3 關：執行長') && h.includes('3 關') && h.includes('「店長」'), '送單確認框：多關、中文職稱、沒人寫略過', h);
+  ok(h.includes('第 1 關：區經理：由 測試區經理 簽') && h.includes('第 2 關：營運總監：目前沒有人，略過') && h.includes('第 3 關：執行長') && h.includes('3 關') && h.includes('「店長」'), '送單確認框：多關、中文職稱、沒人寫略過', h);
   noCode(h, '送單確認框不含 adv_');
-  eq(lib.advHintText(pv), '區經理 → 營運主管（目前沒有人，略過） → 執行長', '送單預告一行字');
+  eq(lib.advHintText(pv), '區經理 → 營運總監（目前沒有人，略過） → 執行長', '送單預告一行字');
   eq(lib.advHintText({ steps: pv.steps }), '', '沒有 matrix（關著）不預告');
   ok(routeHtml({ ...pv, matrix: { table: 'spend' } }, 'advance', esc).includes('依核決權限表的金額級距'), '走現行級距（圖上沒有的送件人）也講清楚');
 
@@ -172,14 +172,14 @@ function archiveMain() {
 // ── 7. 月底清單畫面 ────────────────────────────────────
 const LIST = (over) => ({
   id: 'ADM-202612-DZY901', month: '2026-12', status: 'signing', rev: 1, step: 0, sender: SENDER, count: 3, total: 12300,
-  steps: [mxStep('adv_area', '區經理', { candidates: [{ emp: 'DZY902', name: '測試區經理' }] }), mxStep('adv_ops', '營運主管', { candidates: [{ emp: 'DZY903', name: '測試營運主管' }] })],
+  steps: [mxStep('adv_area', '區經理', { candidates: [{ emp: 'DZY902', name: '測試區經理' }] }), mxStep('adv_ops', '營運總監', { candidates: [{ emp: 'DZY903', name: '測試營運總監' }] })],
   can: { decide: true, resend: false }, created_at: 1, updated_at: 1, ...over
 });
 const GET = (over) => ({ list: LIST({
   total_valid: 9800, events: [{ at: 1760745600000, rev: 1, actor: { emp: 'DZY901', name: '測試店長甲' }, action: 'submit', note: '' }],
   items: [
     { form_id: 'APV-261201-901', form_rev: 1, submitted_at: 1, date: '2026-12-01', desc: '冷藏櫃修理', category: 'repair', amount: 4800, status: 'handling', need: [{ role: 'adv_area', label: '區經理' }], carry: false, prev_list: '', now: { status: 'handling', rev: 1, amount: 4800 }, valid: true, moved_to: '' },
-    { form_id: 'APV-261131-902', form_rev: 1, submitted_at: 1, date: '2026-11-30', desc: '文具', category: 'supplies', amount: 2500, status: 'signing', need: [{ role: 'adv_area', label: '區經理' }, { role: 'adv_ops', label: '營運主管' }], carry: true, prev_list: '', now: { status: 'signing', rev: 1, amount: 2500 }, valid: true, moved_to: '' },
+    { form_id: 'APV-261131-902', form_rev: 1, submitted_at: 1, date: '2026-11-30', desc: '文具', category: 'supplies', amount: 2500, status: 'signing', need: [{ role: 'adv_area', label: '區經理' }, { role: 'adv_ops', label: '營運總監' }], carry: true, prev_list: '', now: { status: 'signing', rev: 1, amount: 2500 }, valid: true, moved_to: '' },
     { form_id: 'APV-261205-903', form_rev: 2, submitted_at: 1, date: '2026-12-05', desc: '交通費', category: 'transport', amount: 5000, status: 'rejected', need: [{ role: 'adv_area', label: '區經理' }], carry: false, prev_list: 'ADM-202611-DZY901', now: { status: 'rejected', rev: 2, amount: 5000 }, valid: false, moved_to: 'ADM-202701-DZY901' }
   ], ...over }) });
 {
@@ -188,7 +188,7 @@ const GET = (over) => ({ list: LIST({
   ok(d.includes('上個月底最後送出，改列本月'), 'carry 說明');
   ok(d.includes('已改列到 ADM-202701-DZY901') && d.includes('之前列在 ADM-202611-DZY901') && d.includes('data-valid="0"') && d.includes('line-through'), 'valid:false／moved_to／prev_list 說明，並劃掉');
   ok(d.includes('合計 NT$ 12,300（清單產生時）；目前仍計入 NT$ 9,800'), 'total 與 total_valid 並列');
-  ok(d.includes('這筆需要：區經理、營運主管') && d.includes('區經理：等 測試區經理 簽') && d.includes('營運主管：由 測試營運主管 簽'), '每筆需要的簽核人、清單簽核路線');
+  ok(d.includes('這筆需要：區經理、營運總監') && d.includes('區經理：等 測試區經理 簽') && d.includes('營運總監：由 測試營運總監 簽'), '每筆需要的簽核人、清單簽核路線');
   ok(d.includes('已送出') || d.includes('送出'), '處理紀錄有顯示');
   noCode(d, '清單明細不含 adv_');
   noCode(monthly.monthlyCardHtml(LIST(), 'sign', esc), '清單卡片不含 adv_');
@@ -308,22 +308,22 @@ function fakeSlot() {
 const ADV = (over) => ({
   on: true, monthly_on: false,
   tables: [
-    { key: 'store', name: '店長', rows: [{ max: 2000, signers: [{ role: 'adv_area', label: '區經理' }] }, { max: 5000, signers: [{ role: 'adv_area', label: '區經理' }, { role: 'adv_ops', label: '營運主管' }] }, { max: null, signers: [{ role: 'adv_area', label: '區經理' }, { role: 'ceo', label: '執行長' }, { role: 'gm', label: '總經理' }] }] },
-    { key: 'area', name: '區經理', rows: [{ max: 3000, signers: [{ role: 'adv_ops', label: '營運主管' }] }, { max: null, signers: [{ role: 'adv_ops', label: '營運主管' }, { role: 'ceo', label: '執行長' }] }] },
-    { key: 'trainer', name: '訓練專員', rows: [{ max: null, signers: [{ role: 'adv_train', label: '訓練總監' }] }] },
-    { key: 'engineer', name: '工程主任', rows: [{ max: null, signers: [{ role: 'adv_eng', label: '工程主管' }] }] },
-    { key: 'pm', name: '專案經理', rows: [{ max: null, signers: [{ role: 'adv_fin', label: '財務主管' }] }] },
+    { key: 'store', name: '店長', rows: [{ max: 2000, signers: [{ role: 'adv_area', label: '區經理' }] }, { max: 5000, signers: [{ role: 'adv_area', label: '區經理' }, { role: 'adv_ops', label: '營運總監' }] }, { max: null, signers: [{ role: 'adv_area', label: '區經理' }, { role: 'ceo', label: '執行長' }, { role: 'gm', label: '總經理' }] }] },
+    { key: 'area', name: '區經理', rows: [{ max: 3000, signers: [{ role: 'adv_ops', label: '營運總監' }] }, { max: null, signers: [{ role: 'adv_ops', label: '營運總監' }, { role: 'ceo', label: '執行長' }] }] },
+    { key: 'trainer', name: '訓練專員', rows: [{ max: null, signers: [{ role: 'adv_train', label: '訓練部總監' }] }] },
+    { key: 'engineer', name: '工程主任', rows: [{ max: null, signers: [{ role: 'adv_eng', label: '工程部總監' }] }] },
+    { key: 'pm', name: '專案經理', rows: [{ max: null, signers: [{ role: 'adv_fin', label: '財務部總監' }] }] },
     { key: 'director', name: '總監', rows: [{ max: 9000, signers: [{ role: 'ceo', label: '執行長' }] }, { max: null, signers: [{ role: 'ceo', label: '執行長' }, { role: 'gm', label: '總經理' }] }] }
   ],
   heads: [
-    { dept: 'training', dept_name: '訓練部', role: 'adv_train', label: '訓練總監', emp_no: 'DZY915', name: '測試辰', ok: true, source: 'assigned', error: '', people: [{ emp: 'DZY915', name: '測試辰' }] },
-    { dept: 'eng', dept_name: '工程部', role: 'adv_eng', label: '工程主管', emp_no: '', name: '', ok: false, source: 'none', error: 'not_found', people: [] },
-    { dept: 'fin', dept_name: '財務部', role: 'adv_fin', label: '財務主管', emp_no: '', name: '', ok: true, source: 'dept_head', error: '', people: [{ emp: 'DZY912', name: '測試甲' }, { emp: 'DZY934', name: '測試乙' }] }
+    { dept: 'training', dept_name: '訓練部', role: 'adv_train', label: '訓練部總監', emp_no: 'DZY915', name: '測試辰', ok: true, source: 'assigned', error: '', people: [{ emp: 'DZY915', name: '測試辰' }] },
+    { dept: 'eng', dept_name: '工程部', role: 'adv_eng', label: '工程部總監', emp_no: '', name: '', ok: false, source: 'none', error: 'not_found', people: [] },
+    { dept: 'fin', dept_name: '財務部', role: 'adv_fin', label: '財務部總監', emp_no: '', name: '', ok: true, source: 'dept_head', error: '', people: [{ emp: 'DZY912', name: '測試甲' }, { emp: 'DZY934', name: '測試乙' }] }
   ],
   warnings: [
-    { code: 'multi', role: 'adv_fin', label: '財務主管', scope: 'dzy-hq/fin', names: ['測試甲', '測試乙'] },
-    { code: 'head_not_found', role: 'adv_eng', label: '工程主管', scope: 'eng', names: [] },
-    { code: 'vacant', role: 'adv_ops', label: '營運主管', scope: '墨竹亭', names: [] }
+    { code: 'multi', role: 'adv_fin', label: '財務部總監', scope: 'dzy-hq/fin', names: ['測試甲', '測試乙'] },
+    { code: 'head_not_found', role: 'adv_eng', label: '工程部總監', scope: 'eng', names: [] },
+    { code: 'vacant', role: 'adv_ops', label: '營運總監', scope: '墨竹亭', names: [] }
   ], ...over
 });
 {
@@ -331,7 +331,7 @@ const ADV = (over) => ({
   ok(h.includes('已啟用') && h.includes('個人代墊新規則'), '標明新規則已啟用');
   ok(thrAdv.advSectionHtml(ADV({ on: false }), esc).includes('未啟用') && thrAdv.advSectionHtml(ADV({ on: false }), esc).includes('還沒啟用'), '關著：標明未啟用、現行怎麼簽');
   ok((h.match(/data-role="adv-table"/g) || []).length === 6, '六張級距表');
-  ok(h.includes('2,000 元以下') && h.includes('2,001～5,000 元') && h.includes('5,001 元以上') && h.includes('區經理 → 營運主管'), '級距範圍與逐關');
+  ok(h.includes('2,000 元以下') && h.includes('2,001～5,000 元') && h.includes('5,001 元以上') && h.includes('區經理 → 營運總監'), '級距範圍與逐關');
   ok(h.includes('指定：測試辰（DZY915）') && h.includes('有 2 位：測試甲、測試乙') && h.includes('查無這位同仁'), '三位指定簽核人：指定、兩位並列、查無');
   ok(h.includes('data-ok="0" style="color:var(--danger)"') && (h.match(/data-ok="0"/g) || []).length === 1, 'ok:false 紅字');
   ok(h.includes('有 2 位（測試甲、測試乙），任一位都可簽') && h.includes('指定的簽核人查無此人') && h.includes('目前沒有人擔任') && h.includes('（墨竹亭）'), '警示白話（代碼型 scope 不外露、中文單位名保留）');
@@ -400,7 +400,7 @@ const ADV = (over) => ({
   ok(/<div[^>]*>2026-12-01<\/div><div[^>]*>APV-261201-901<\/div>/.test(heads[0]), '日期與單號各自一行（單號不跟日期搶同一行的寬度）');
   // 5. 略過只寫一次
   for (const [label, st] of [['沒人', { status: 'skipped' }], ['本人', { status: 'skipped', self_skip: true }]]) {
-    const x = lib.advStepLine({ role: 'adv_ops', label: '營運主管', ...st }, false);
+    const x = lib.advStepLine({ role: 'adv_ops', label: '營運總監', ...st }, false);
     ok(!x.mark.includes('略過') && (`${x.mark} ${x.text}`.match(/略過/g) || []).length === 1, `略過（${label}）：圖示不寫字，整行只出現一次「略過」`, x);
   }
   const dd = monthly.monthlyDetailHtml({ list: LIST({ count: 1, total: 1, total_valid: 1, events: [], items: [], steps: [mxStep('adv_area', '區經理', { status: 'skipped' })] }) }, esc, fmt);

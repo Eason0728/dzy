@@ -60,9 +60,9 @@ const withPeers = PEOPLE.concat(Object.keys(PEER).map((t, i) => [PEER[t], '測�
 { // 一般的單（不是只剩本人核准）：往上補的候補不變
   const app = make(), { id } = monthEnd(app, 'DZY902', [1500]);
   app.sheets.regions._data[1][4] = ''; app.sb.regionCtxReset_();
-  ok(trail(L(app, id)) === '區經理:沒人 > 營運主管:DZY903', '店長 1,500、區經理缺人 → 營運主管', trail(L(app, id)));
+  ok(trail(L(app, id)) === '區經理:沒人 > 營運總監:DZY903', '店長 1,500、區經理缺人 → 營運總監', trail(L(app, id)));
   off(app, 'DZY903', 'DZY905', 'DZY904');
-  ok(trail(L(app, id)) === '區經理:沒人 > 營運主管:沒人 > 執行長:沒人 > 總經理:沒人 > 董事長:DZY906', '　一路補到董事長', trail(L(app, id)));
+  ok(trail(L(app, id)) === '區經理:沒人 > 營運總監:沒人 > 執行長:沒人 > 總經理:沒人 > 董事長:DZY906', '　一路補到董事長', trail(L(app, id)));
   const b = make(), x = monthEnd(b, 'DZY919', [800, 8600, 20000, 40000]);
   ok(trail(L(b, x.id)) === '營運主管（品牌總監／廚藝總監）:DZY920 > 執行長:DZY905 > 總經理:DZY904 > 董事長:DZY906', '廠長四種金額：聯集、由低到高各一關', trail(L(b, x.id)));
   off(b, 'DZY906'); ['DZY920', 'DZY905', 'DZY904'].forEach((w) => act(b, w, x.id, 'approve'));

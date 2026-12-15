@@ -42,15 +42,15 @@ def step(role, label, status='pending', cands=None, **kw):
 
 
 def matrix_route(amount, table_name='店長'):
-    """店長表：≤2,000 區經理；≤5,000＋營運主管（這裡沒人）；≤10,000＋執行長；以上＋總經理（和執行長同一人）"""
-    chain = [('adv_area', '區經理', [P_AREA]), ('adv_ops', '營運主管', []), ('ceo', '執行長', [P_TOP]), ('gm', '總經理', [P_TOP])]
+    """店長表：≤2,000 區經理；≤5,000＋營運總監（這裡沒人）；≤10,000＋執行長；以上＋總經理（和執行長同一人）"""
+    chain = [('adv_area', '區經理', [P_AREA]), ('adv_ops', '營運總監', []), ('ceo', '執行長', [P_TOP]), ('gm', '總經理', [P_TOP])]
     n = 1 if amount <= 2000 else 2 if amount <= 5000 else 3 if amount <= 10000 else 4
     return {'v': 1, 'thr_ver': 0, 'row': {'seq': n, 'max': amount, 'role': chain[n - 1][0]}, 'handler': 'fin',
             'matrix': {'v': 1, 'table': 'store', 'name': table_name, 'chain': [c[0] for c in chain] + ['chair']},
             'steps': [step(r, l, 'pending', c) for r, l, c in chain[:n]]}
 
 
-LADDER_STORE = [{'max': 2000, 'role': 'adv_area', 'label': '區經理'}, {'max': 5000, 'role': 'adv_ops', 'label': '營運主管'},
+LADDER_STORE = [{'max': 2000, 'role': 'adv_area', 'label': '區經理'}, {'max': 5000, 'role': 'adv_ops', 'label': '營運總監'},
                 {'max': 10000, 'role': 'ceo', 'label': '執行長'}, {'max': None, 'role': 'gm', 'label': '總經理'}]
 
 
@@ -78,24 +78,24 @@ ADV = {
     'on': True, 'monthly_on': True,
     'tables': [
         {'key': 'store', 'name': '店長', 'rows': [{'max': 2000, 'signers': [{'role': 'adv_area', 'label': '區經理'}]},
-                                                 {'max': 5000, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運主管'}]},
-                                                 {'max': 10000, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運主管'}, {'role': 'ceo', 'label': '執行長'}]},
-                                                 {'max': None, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運主管'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
-        {'key': 'area', 'name': '區經理、督導', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_ops', 'label': '營運主管'}]}, {'max': 8000, 'signers': [{'role': 'adv_ops', 'label': '營運主管'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_ops', 'label': '營運主管'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
-        {'key': 'trainer', 'name': '訓練專員', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_train', 'label': '訓練總監'}]}, {'max': 8000, 'signers': [{'role': 'adv_train', 'label': '訓練總監'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_train', 'label': '訓練總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
-        {'key': 'engineer', 'name': '工程主任', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_eng', 'label': '工程主管'}]}, {'max': 8000, 'signers': [{'role': 'adv_eng', 'label': '工程主管'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_eng', 'label': '工程主管'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
-        {'key': 'pm', 'name': '專案經理', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_fin', 'label': '財務主管'}]}, {'max': 8000, 'signers': [{'role': 'adv_fin', 'label': '財務主管'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_fin', 'label': '財務主管'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
+                                                 {'max': 5000, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運總監'}]},
+                                                 {'max': 10000, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運總監'}, {'role': 'ceo', 'label': '執行長'}]},
+                                                 {'max': None, 'signers': [{'role': 'adv_area', 'label': '區經理'}, {'role': 'adv_ops', 'label': '營運總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
+        {'key': 'area', 'name': '區經理、督導', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_ops', 'label': '營運總監'}]}, {'max': 8000, 'signers': [{'role': 'adv_ops', 'label': '營運總監'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_ops', 'label': '營運總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
+        {'key': 'trainer', 'name': '訓練專員', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_train', 'label': '訓練部總監'}]}, {'max': 8000, 'signers': [{'role': 'adv_train', 'label': '訓練部總監'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_train', 'label': '訓練部總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
+        {'key': 'engineer', 'name': '工程主任', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_eng', 'label': '工程部總監'}]}, {'max': 8000, 'signers': [{'role': 'adv_eng', 'label': '工程部總監'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_eng', 'label': '工程部總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
+        {'key': 'pm', 'name': '專案經理', 'rows': [{'max': 3000, 'signers': [{'role': 'adv_fin', 'label': '財務部總監'}]}, {'max': 8000, 'signers': [{'role': 'adv_fin', 'label': '財務部總監'}, {'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'adv_fin', 'label': '財務部總監'}, {'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
         {'key': 'director', 'name': '總監', 'rows': [{'max': 9000, 'signers': [{'role': 'ceo', 'label': '執行長'}]}, {'max': None, 'signers': [{'role': 'ceo', 'label': '執行長'}, {'role': 'gm', 'label': '總經理'}]}]},
     ],
     'heads': [
-        {'dept': 'training', 'dept_name': '訓練部', 'role': 'adv_train', 'label': '訓練總監', 'emp_no': 'DZY915', 'name': '測試辰', 'ok': True, 'source': 'assigned', 'error': '', 'people': [{'emp': 'DZY915', 'name': '測試辰'}]},
-        {'dept': 'eng', 'dept_name': '工程部', 'role': 'adv_eng', 'label': '工程主管', 'emp_no': 'DZY999', 'name': '', 'ok': False, 'source': 'assigned', 'error': 'not_found', 'people': []},
-        {'dept': 'fin', 'dept_name': '財務部', 'role': 'adv_fin', 'label': '財務主管', 'emp_no': '', 'name': '', 'ok': True, 'source': 'dept_head', 'error': '', 'people': [{'emp': 'DZY912', 'name': '測試甲'}, {'emp': 'DZY934', 'name': '測試乙'}]},
+        {'dept': 'training', 'dept_name': '訓練部', 'role': 'adv_train', 'label': '訓練部總監', 'emp_no': 'DZY915', 'name': '測試辰', 'ok': True, 'source': 'assigned', 'error': '', 'people': [{'emp': 'DZY915', 'name': '測試辰'}]},
+        {'dept': 'eng', 'dept_name': '工程部', 'role': 'adv_eng', 'label': '工程部總監', 'emp_no': 'DZY999', 'name': '', 'ok': False, 'source': 'assigned', 'error': 'not_found', 'people': []},
+        {'dept': 'fin', 'dept_name': '財務部', 'role': 'adv_fin', 'label': '財務部總監', 'emp_no': '', 'name': '', 'ok': True, 'source': 'dept_head', 'error': '', 'people': [{'emp': 'DZY912', 'name': '測試甲'}, {'emp': 'DZY934', 'name': '測試乙'}]},
     ],
     'warnings': [
-        {'code': 'head_not_found', 'role': 'adv_eng', 'label': '工程主管', 'scope': 'eng', 'names': []},
-        {'code': 'multi', 'role': 'adv_fin', 'label': '財務主管', 'scope': 'dzy-hq/fin', 'names': ['測試甲', '測試乙']},
-        {'code': 'vacant', 'role': 'adv_ops', 'label': '營運主管', 'scope': '墨竹亭', 'names': []},
+        {'code': 'head_not_found', 'role': 'adv_eng', 'label': '工程部總監', 'scope': 'eng', 'names': []},
+        {'code': 'multi', 'role': 'adv_fin', 'label': '財務部總監', 'scope': 'dzy-hq/fin', 'names': ['測試甲', '測試乙']},
+        {'code': 'vacant', 'role': 'adv_ops', 'label': '營運總監', 'scope': '墨竹亭', 'names': []},
     ],
 }
 
@@ -130,32 +130,32 @@ class AdvMock(MockBackend):
             'route': {'v': 1, 'thr_ver': 0, 'row': {'seq': 4, 'max': 12000, 'role': 'gm'}, 'handler': 'fin',
                       'matrix': {'v': 1, 'table': 'store', 'name': '店長', 'chain': []},
                       'steps': [step('adv_area', '區經理', 'done', [P_AREA], by='DZY902'),
-                                step('adv_ops', '營運主管', 'skipped'),
-                                step('adv_eng', '工程主管', 'skipped', self_skip=True),
+                                step('adv_ops', '營運總監', 'skipped'),
+                                step('adv_eng', '工程部總監', 'skipped', self_skip=True),
                                 step('ceo', '執行長', 'pending', [P_TOP, {'emp': 'DZY905', 'name': '測試執行長乙'}], warn='multi'),
                                 step('gm', '總經理', 'done', [P_TOP], dup=True)]}})
         st['events']['APV-261214-910'] = [{'at': NOW - 3 * apv_mock.HOUR, 'rev': 1, 'actor': SENDER, 'action': 'submit', 'note': ''},
                                           {'at': NOW - apv_mock.HOUR, 'rev': 1, 'actor': {'emp': 'DZY902', 'name': '測試區經理'}, 'action': 'approve', 'note': ''}]
-        # 月底清單：L1 等區經理、營運主管逐關簽（核准用）；L2 用來退回；L3 已退回（店長補說明重送用）
+        # 月底清單：L1 等區經理、營運總監逐關簽（核准用）；L2 用來退回；L3 已退回（店長補說明重送用）
         A = ('adv_area', '區經理')
-        O = ('adv_ops', '營運主管')
+        O = ('adv_ops', '營運總監')
         self.lists = {
             'ADM-202611-DZY901': mlist('ADM-202611-DZY901', '2026-11', 'signing', [
                 item('APV-261101-901', '2026-11-01', '冷藏櫃修理', 4800, 'handling', [A, O]),
                 item('APV-261130-902', '2026-11-30', '文具耗材', 2500, 'signing', [A], carry=True),
                 item('APV-261105-903', '2026-11-05', '交通費（重複，已作廢）', 1200, 'voided', [A], valid=False, now={'status': 'voided', 'rev': 1, 'amount': 1200}),
                 item('APV-261108-904', '2026-11-08', '補貨計程車', 600, 'signing', [A], prev_list='ADM-202610-DZY901'),
-            ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])]),
+            ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運總監', 'pending', [{'emp': 'DZY903', 'name': '測試營運總監'}])]),
             'ADM-202610-DZY901': mlist('ADM-202610-DZY901', '2026-10', 'signing', [
                 item('APV-261001-905', '2026-10-01', '清潔用品', 1800, 'done', [A]),
                 item('APV-261008-906', '2026-10-08', '備料食材', 3200, 'done', [A, O]),
-            ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])]),
+            ], [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運總監', 'pending', [{'emp': 'DZY903', 'name': '測試營運總監'}])]),
             'ADM-202609-DZY901': mlist('ADM-202609-DZY901', '2026-09', 'rejected', [
                 item('APV-260901-907', '2026-09-01', '設備零件', 2700, 'done', [A]),
                 item('APV-260902-908', '2026-09-02', '設備零件（重複）', 2700, 'done', [A]),
                 item('APV-260915-909', '2026-09-15', '冷凍庫門封條', 3300, 'signing', [A], valid=False, superseded=True, moved_to='ADM-202610-DZY901', now=None),
                 item('APV-260920-910', '2026-09-20', '清潔用品', 800, 'signing', [A], valid=False, superseded=True, now=None),
-            ], [step('adv_area', '區經理', 'pending', rej='DZY902'), step('adv_ops', '營運主管', 'pending')],   # 退回後後端不附候選人
+            ], [step('adv_area', '區經理', 'pending', rej='DZY902'), step('adv_ops', '營運總監', 'pending')],   # 退回後後端不附候選人
                 step=None, count=2, total=5400, total_valid=5400, reject_note={'note': '有一筆重複，請先請人資作廢', 'by': '測試區經理', 'at': NOW}),
         }
         self.lists['ADM-202609-DZY901']['events'].append({'at': NOW, 'rev': 1, 'actor': P_AREA, 'action': 'reject', 'note': '有一筆重複，請先請人資作廢'})
@@ -285,7 +285,7 @@ class AdvMock(MockBackend):
             for s in l['steps']:
                 s['status'] = 'pending'
                 s.pop('rej', None)
-                s['candidates'] = [P_AREA] if s['role'] == 'adv_area' else [{'emp': 'DZY903', 'name': '測試營運主管'}]
+                s['candidates'] = [P_AREA] if s['role'] == 'adv_area' else [{'emp': 'DZY903', 'name': '測試營運總監'}]
             l['events'].append({'at': NOW, 'rev': l['rev'], 'actor': SENDER, 'action': 'submit', 'note': note})
             return {'ok': True, 'data': {'status': 'signing', 'rev': l['rev'], 'count': l['count'], 'total': l['total']}}
         return super().apv_action(action, payload, token)
@@ -362,26 +362,26 @@ def main():
             ad.wait_for_selector('[data-role="adv-route-hint"]', timeout=5000)
             hint = ad.inner_text('[data-role="adv-route-hint"]')
             hint_steps = ad.inner_text('[data-role="adv-route-hint"] [data-role="route"]')   # 2026-12-15 起預告裡多了整張表的階梯（列出每一級角色），「會經過誰」要只看逐關清單
-            check('4,800' in hint and '區經理' in hint and '營運主管（目前沒有人，略過）' in hint and '執行長' not in hint_steps, '★送單預告：4,800 → 區經理、營運主管（沒人略過）：%s' % hint)
+            check('4,800' in hint and '區經理' in hint and '營運總監（目前沒有人，略過）' in hint and '執行長' not in hint_steps, '★送單預告：4,800 → 區經理、營運總監（沒人略過）：%s' % hint)
             ad.fill('#f-amount', '12000')
             ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"] [data-role=\"route\"]').innerText.indexOf('總經理') !== -1", timeout=5000)
             check('執行長' in ad.inner_text('[data-role="adv-route-hint"] [data-role="route"]'), '金額改 12,000 → 預告跟著變（多執行長、總經理）')
             ad.fill('#f-amount', '4800')
             ad.wait_for_function("() => document.querySelector('[data-role=\"adv-route-hint\"] [data-role=\"route\"]').innerText.indexOf('總經理') === -1", timeout=5000)
-            # 核決階梯：data-end 的那一關跟著金額走（4,800 → 營運主管；12,000 → 總經理；再改回 4,800）
+            # 核決階梯：data-end 的那一關跟著金額走（4,800 → 營運總監；12,000 → 總經理；再改回 4,800）
             def ladder_end():
                 return ad.evaluate("() => { const g = [...document.querySelectorAll('[data-role=\"route-ladder\"] [data-role=\"ladder-gate\"]')]; return {n: g.length, end: g.findIndex((x) => x.dataset.end === '1'), on: g.filter((x) => x.dataset.on === '1').length, txt: g.map((x) => x.innerText.replace(/\\s+/g, ' ').trim())}; }")
             lad = ladder_end()
-            check(lad['n'] == 4 and lad['end'] == 1 and lad['on'] == 2, '★核決階梯：4 關、4,800 → 簽到第 2 關（營運主管）：%s' % lad)
+            check(lad['n'] == 4 and lad['end'] == 1 and lad['on'] == 2, '★核決階梯：4 關、4,800 → 簽到第 2 關（營運總監）：%s' % lad)
             check('2,000 以內' in lad['txt'][0] and '超過 10,000' in lad['txt'][3], '★階梯金額字樣：%s' % lad['txt'])
-            check('這張 4,800 元，簽到『營運主管』為止' in ad.inner_text('[data-role="ladder-hint"]'), '★階梯說明小字：%s' % ad.inner_text('[data-role="ladder-hint"]'))
+            check('這張 4,800 元，簽到『營運總監』為止' in ad.inner_text('[data-role="ladder-hint"]'), '★階梯說明小字：%s' % ad.inner_text('[data-role="ladder-hint"]'))
             ad.fill('#f-amount', '12000')
             ad.wait_for_function("() => { const g = document.querySelector('[data-role=\"ladder-gate\"][data-end=\"1\"]'); return !!g && g.innerText.indexOf('總經理') !== -1; }", timeout=5000)
             lad = ladder_end()
             check(lad['end'] == 3 and lad['on'] == 4, '★金額改 12,000 → 簽到最後一關（總經理）、四關全亮：%s' % lad)
             ad.fill('#f-amount', '4800')
-            ad.wait_for_function("() => { const g = document.querySelector('[data-role=\"ladder-gate\"][data-end=\"1\"]'); return !!g && g.innerText.indexOf('營運主管') !== -1; }", timeout=5000)
-            check(ladder_end()['end'] == 1, '★金額改回 4,800 → 簽到營運主管')
+            ad.wait_for_function("() => { const g = document.querySelector('[data-role=\"ladder-gate\"][data-end=\"1\"]'); return !!g && g.innerText.indexOf('營運總監') !== -1; }", timeout=5000)
+            check(ladder_end()['end'] == 1, '★金額改回 4,800 → 簽到營運總監')
             ad.fill('#f-desc', '測試維修')
             ad.set_input_files('[data-role="photo-file"]', {'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG})
             ad.wait_for_selector('[data-role="photo-picker"] img[alt="照片 1"]', timeout=8000)
@@ -390,7 +390,7 @@ def main():
             ad.click('[data-act="preview"]')
             ad.wait_for_selector('.dialog-actions')
             body = ad.inner_text('.dialog-body')
-            check('第 1 關：區經理：由 測試區經理 簽' in body and '第 2 關：營運主管：目前沒有人，略過' in body, '★預覽簽核路線逐關：區經理、營運主管略過：%s' % body.replace('\n', ' / '))
+            check('第 1 關：區經理：由 測試區經理 簽' in body and '第 2 關：營運總監：目前沒有人，略過' in body, '★預覽簽核路線逐關：區經理、營運總監略過：%s' % body.replace('\n', ' / '))
             shot(ad, 'submit-route-dialog-1280')
             no_code(ad, '路線確認框')
             dlg(ad, '知道了')
@@ -410,26 +410,26 @@ def main():
             c910.locator('[data-act="view"]').click()
             c910.locator('[data-role="detail-body"]').wait_for(timeout=8000)
             txt = c910.inner_text()
-            check('區經理：已簽' in txt and '營運主管：目前沒有人，略過' in txt and '工程主管：送件人本人，略過' in txt and '執行長：等 測試高層、測試執行長乙 簽' in txt
+            check('區經理：已簽' in txt and '營運總監：目前沒有人，略過' in txt and '工程部總監：送件人本人，略過' in txt and '執行長：等 測試高層、測試執行長乙 簽' in txt
                   and '總經理：前面已簽過，自動完成' in txt and '有兩位以上同職稱' in txt, '★逐關顯示：已簽／略過／本人略過／等誰簽／自動完成／同職稱警示：%s' % txt.replace('\n', ' / '))
             check('卡在：執行長' in c910.inner_text(), '卡在誰用中文職稱')
-            check(c910.inner_text().count('略過') == 2 and '略過 營運主管' not in c910.inner_text() and '略過 工程主管' not in c910.inner_text(), '★略過只寫一次（圖示不再重複寫字）：兩個略過的關各一次：%s' % c910.inner_text().replace('\n', ' / '))
+            check(c910.inner_text().count('略過') == 2 and '略過 營運總監' not in c910.inner_text() and '略過 工程部總監' not in c910.inner_text(), '★略過只寫一次（圖示不再重複寫字）：兩個略過的關各一次：%s' % c910.inner_text().replace('\n', ' / '))
             c910.scroll_into_view_if_needed()
             shot(ad, 'sign-steps-1280')
             no_code(ad, '待我簽（展開明細）')
-            # 逐關核准剛送的那張（4,800：區經理 → 營運主管沒人略過 → 完成）
+            # 逐關核准剛送的那張（4,800：區經理 → 營運總監沒人略過 → 完成）
             new_id = [f['id'] for f in mock.apv_state['forms'] if f['type'] == 'advance' and f['id'] not in ('APV-261018-901', 'APV-261016-903', 'APV-261214-910') and f['route'].get('matrix')][0]
             cn = ad.locator('[data-role="apv-card"][data-id="%s"]' % new_id)
             cn.locator('[data-act="view"]').click()
             cn.locator('[data-role="detail-body"]').wait_for(timeout=8000)
             tn = cn.inner_text()
-            check('區經理：等 測試區經理 簽' in tn and '營運主管：目前沒有人，略過' in tn, '★剛送的單：區經理等人簽、營運主管略過：%s' % tn.replace('\n', ' / '))
+            check('區經理：等 測試區經理 簽' in tn and '營運總監：目前沒有人，略過' in tn, '★剛送的單：區經理等人簽、營運總監略過：%s' % tn.replace('\n', ' / '))
             cn.locator('[data-act="approve"]').click()
             dlg(ad, '確定')
             ad.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % new_id, state='detached', timeout=8000)
             check(calls(mock, 'apvDecide')[-1][1] == {'id': new_id, 'rev': 1, 'step': 0, 'decision': 'approve'}, '核准 payload 帶 rev＋step：%s' % calls(mock, 'apvDecide')[-1][1])
             f_new = [f for f in mock.apv_state['forms'] if f['id'] == new_id][0]
-            check(f_new['status'] == 'handling', '營運主管沒人被略過，簽完進匯款清單（待承辦）')
+            check(f_new['status'] == 'handling', '營運總監沒人被略過，簽完進匯款清單（待承辦）')
 
             # 月底清單：展開明細
             m1 = ad.locator('[data-role="apv-monthly-card"][data-id="ADM-202611-DZY901"]')
@@ -439,7 +439,7 @@ def main():
             check('APV-261101-901' in t1 and '4,800' in t1 and '冷藏櫃修理' in t1 and '2026-11-01' in t1, '★清單明細：單號、日期、事由、金額')
             check('上個月底最後送出，改列本月' in t1 and '已不算數' not in t1 and '目前單據「已作廢」，不計入合計' in t1 and '退回後再送，之前列在 ADM-202610-DZY901' in t1, '★carry、作廢不計入、退回再送改列說明：%s' % t1.replace('\n', ' / '))
             check('合計 NT$ 9,100（清單產生時）；目前仍計入 NT$ 7,900' in t1, '★合計與目前仍計入的合計並列：%s' % re.findall(r'合計[^\n]*', t1))
-            check('這筆需要：區經理、營運主管' in t1, '每筆需要的簽核人')
+            check('這筆需要：區經理、營運總監' in t1, '每筆需要的簽核人')
             geo1 = m1.evaluate("""(root) => Array.from(root.querySelectorAll('[data-role="monthly-item"]')).map((it) => { const h = it.querySelector('[data-role="monthly-item-head"]'); const d = h.children[0].children[0].getBoundingClientRect(); const a = h.querySelector('[data-role="monthly-item-amount"]').getBoundingClientRect(); return Math.abs(a.top - d.top) < 3; })""")
             check(len(geo1) == 4 and all(geo1), '1280 明細每一筆金額與日期同一行')
             m1.scroll_into_view_if_needed()
@@ -449,7 +449,7 @@ def main():
             # 核准（兩關）
             m1.locator('[data-mact="approve"]').click()
             dlg(ad, '確定')
-            ad.wait_for_function("() => { const e = document.querySelector('[data-role=\"apv-monthly-card\"][data-id=\"ADM-202611-DZY901\"]'); return !!e && e.innerText.indexOf('卡在：營運主管') !== -1; }", timeout=8000)
+            ad.wait_for_function("() => { const e = document.querySelector('[data-role=\"apv-monthly-card\"][data-id=\"ADM-202611-DZY901\"]'); return !!e && e.innerText.indexOf('卡在：營運總監') !== -1; }", timeout=8000)
             d = calls(mock, 'apvAdvMonthlyDecide')[-1][1]
             check(d == {'id': 'ADM-202611-DZY901', 'rev': 1, 'step': 0, 'decision': 'approve'}, '★清單核准 payload（id／rev／step／decision）：%s' % d)
             ad.locator('[data-role="apv-monthly-card"][data-id="ADM-202611-DZY901"] [data-mact="approve"]').click()
@@ -506,7 +506,7 @@ def main():
             check(overflow(ld) <= 375, '清單明細展開 375 沒有橫向捲軸：%d' % overflow(ld))
             t9 = r9.inner_text()
             check('已改列到 ADM-202610-DZY901' in t9 and '已重新送出' in t9 and '共 2 筆，合計 NT$ 5,400' in t9 and '另有 2 筆已改列或不算數' in t9, '★superseded：已改列到 <清單編號>／已重新送出，筆數、合計用後端的 count、total：%s' % t9.replace('\n', ' / '))
-            check('區經理：已退回（測試區經理）' in t9 and '營運主管：尚未輪到' in t9 and '輪到時會略過' not in t9, '★被退回的清單：退回的那關寫「已退回（姓名）」、後面寫「尚未輪到」')
+            check('區經理：已退回（測試區經理）' in t9 and '營運總監：尚未輪到' in t9 and '輪到時會略過' not in t9, '★被退回的清單：退回的那關寫「已退回（姓名）」、後面寫「尚未輪到」')
             check(r9.locator('[data-role="monthly-item"][data-state="superseded"] [data-role="monthly-item-amount"]').evaluate_all("els => els.every(e => getComputedStyle(e).textDecorationLine.indexOf('line-through') !== -1)"), '★superseded 的金額劃掉')
             geo = r9.evaluate("""(root) => Array.from(root.querySelectorAll('[data-role="monthly-item"]')).map((it) => { const h = it.querySelector('[data-role="monthly-item-head"]'); const d = h.children[0].children[0].getBoundingClientRect(); const a = h.querySelector('[data-role="monthly-item-amount"]').getBoundingClientRect(); const hr = h.getBoundingClientRect(); return { dTop: d.top, aTop: a.top, aRight: Math.round(a.right), hRight: Math.round(hr.right) }; })""")
             check(len(geo) == 4 and all(abs(g['aTop'] - g['dTop']) < 3 for g in geo) and len(set(g['aRight'] for g in geo)) == 1 and all(g['aRight'] <= g['hRight'] for g in geo), '★375 明細每一筆金額都跟日期同一行、靠右對齊（四筆排法一致）：%s' % geo)
@@ -628,7 +628,7 @@ def main():
             # ── ⑥ 同一人同月兩張（調動）＋ 已作廢清單：375 ───────────────
             mock.adv_on = True
             A2 = ('adv_area', '區經理')
-            two_steps = lambda: [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運主管', 'pending', [{'emp': 'DZY903', 'name': '測試營運主管'}])]
+            two_steps = lambda: [step('adv_area', '區經理', 'pending', [P_AREA]), step('adv_ops', '營運總監', 'pending', [{'emp': 'DZY903', 'name': '測試營運總監'}])]
             mock.lists = {
                 'ADM-202612-DZY901': mlist('ADM-202612-DZY901', '2026-12', 'signing', [item('APV-261205-911', '2026-12-05', '冷藏櫃修理', 4000, 'signing', [A2])], two_steps()),
                 'ADM-202612-DZY901-2': mlist('ADM-202612-DZY901-2', '2026-12', 'signing', [item('APV-261221-912', '2026-12-21', '文具耗材', 1500, 'signing', [A2])], two_steps(), sender=SND_B),

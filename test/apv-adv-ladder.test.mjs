@@ -6,7 +6,7 @@ import { freshApp, J, eq, counter, post } from './fixtures/apv-adv-harness.mjs';
 
 const { ok, done } = counter();
 const pick = (m) => ({ max: m[0], label: m[1] });
-const A = '區經理', O = '營運主管', C = '執行長', G = '總經理', T = '訓練總監';
+const A = '區經理', O = '營運總監', C = '執行長', G = '總經理', T = '訓練部總監';
 // [送件人, 表名, 級距（上限, 角色名）, [[金額, 應落在第幾級], …]]
 const CHART = [
   ['DZY902', 'store', [[2000, A], [5000, O], [10000, C], [null, G]], [[1500, 0], [2000, 0], [2001, 1], [4200, 1], [5000, 1], [5001, 2], [12000, 3]]],
@@ -64,6 +64,6 @@ const CHART = [
   const app = freshApp({ on: '1' });
   const pv = post(app, 'DZY902', 'apvRoutePreview', { type: 'advance', amount: 4200 }).data;
   const bare = { steps: pv.steps, handler: pv.handler, matrix: { table: pv.matrix.table, name: pv.matrix.name } };
-  ok(pv.matrix.name === '店長' && bare.steps.length === 2 && bare.handler === 'fin', '店長 4,200：兩關（區經理、營運主管）、承辦財務部', bare);
+  ok(pv.matrix.name === '店長' && bare.steps.length === 2 && bare.handler === 'fin', '店長 4,200：兩關（區經理、營運總監）、承辦財務部', bare);
 }
 done();

@@ -73,7 +73,7 @@ export function advSectionHtml(adv, esc) {
     <p class="field-hint">箭頭表示由低到高逐關都要簽。某一關查不到人會略過；送件人本人就是那一關時也會略過。</p>
     ${tables.map((t) => tableHtml(t, esc)).join('') || '<p class="text-muted">讀不到級距表</p>'}
   </div>
-  <div class="card stack" data-role="adv-heads"><div class="card-title">指定簽核人（訓練總監、工程主管、財務主管）</div>
+  <div class="card stack" data-role="adv-heads"><div class="card-title">指定簽核人（訓練部總監、工程部總監、財務部總監）</div>
     <ul>${heads.map((h) => headHtml(h, esc)).join('') || '<li class="text-muted">沒有資料</li>'}</ul>
     <p class="field-hint">沒指定時，由該部門的主要總監擔任。改指定人要請資訊部門改後端設定。</p>
   </div>

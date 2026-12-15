@@ -243,7 +243,7 @@ function apvAdvmWrite_(c, o, snaps, moved, actor, note, commit) {
 
 /**
  * 找簽核人的脈絡：送件人不能簽自己的清單；查「送件人是誰」時，一律回他送出當時的單位／部門（o.unit、o.dept），不是現在的。
- * 其他人（區負責人、營運主管、部門總監…）仍是現任者：後來換人，還沒簽的關就找新的人。
+ * 其他人（區負責人、營運總監、部門總監…）仍是現任者：後來換人，還沒簽的關就找新的人。
  */
 function apvAdvmRCtx_(c, o) {
   var u = c.org.unit[o.unit], by = Object.create(c.byEmp);

@@ -81,7 +81,7 @@ var APV_TRAVEL_PROP_ON = 'APV_TRAVEL_ON';
 // 差旅餐費「住宿」明細（2026-12-14）：開關 Script Property APV_TRAVEL_STAY_ON（恰好 '1' 才能新送含住宿的單；沒開＝前端不顯示住宿、後端拒收；已存在含住宿的單的簽核、匯款、匯出、損益、詳情都不看開關；退回再送只限原單本來就有住宿的）
 var APV_TRAVEL_STAY_PROP_ON = 'APV_TRAVEL_STAY_ON';
 // 個人代墊核決表（2026-12-14；docs/approvals/adv-matrix.md）：APV_ADV_MATRIX_ON 恰好 '1'＝新送與退回再送的個人代墊走新規則（已送出的單看路線快照、不看開關）；
-// APV_ADV_HEADS＝訓練總監、工程主管、財務主管三關的指定簽核人「training:<編號>,eng:<編號>,fin:<編號>」，沒指定的部門找主要部門總監
+// APV_ADV_HEADS＝訓練部總監、工程部總監、財務部總監三關的指定簽核人「training:<編號>,eng:<編號>,fin:<編號>」，沒指定的部門找主要部門總監
 var APV_ADV_PROP_ON = 'APV_ADV_MATRIX_ON';
 var APV_ADV_PROP_HEADS = 'APV_ADV_HEADS';
 var APV_TRAVEL_FILE_MAX = 30;
