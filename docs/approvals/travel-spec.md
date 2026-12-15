@@ -253,6 +253,7 @@ Script Property `APV_TRAVEL_ON`（mini `.env` 的 `GAS_PROP_APV_TRAVEL_ON`，app
 確認頁說「沿用費用請款」。系統裡 2026-11-18 起「費用請款」已拆成個人代墊／單位請款，**同仁先付、公司還錢的現行做法＝個人代墊 advance**。travel 完全比照 advance：
 - 加進 `APV_TYPES`、`APV_PAY_TYPES`、`APV_REMIT_TYPES`（ApprovalRoute.gs:11、13、14），`APV_HANDLER_DEPT.travel='fin'`（:15），`APV_TYPE_NAME.travel='差旅餐費'`（Approvals.gs:42），`APV_SUBMIT_TYPES` 依開關動態加（:41）。
 - 路線：核決權限表 `spend` 四級（依合計）→ 財務部主管 → 匯款清單出帳（標記已匯款＝結案），本人在權限內＝本人核准，全部沿用 apvBuildRoute_（ApprovalRoute.gs:317）。
+  - **2026-12-15 起此行只在 `APV_ROUTE_V2_ON` 不是 `1` 時成立**；開關＝`1` 時差旅改照個人代墊第二版核決表逐關簽（2,000／5,000／10,000 三個級距到區經理或督導／總監／執行長／總經理）、簽完直接進匯款清單、不經財務部主管，見文末補充與 `adv-matrix.md` 第 10 節。
 - 匯款清單（apvRemitRow_，Approvals.gs:1754）：date＝起日、date_label「出差日」、payee＝送件人（同 advance）、self_pay true、category 顯示「差旅餐費」、desc＝事由摘要；多回 `travel:{drive,transit,park,meal}`。
 
 ### 7.2 損益
