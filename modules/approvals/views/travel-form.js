@@ -84,14 +84,14 @@ export function mountTravelForm(root, ctx, opts) {
   function endpointHtml(it, which, label) {
     const e = it[which];
     const id = `${it.uid}-${which}`;
-    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="請打完整地址：縣市＋鄉鎮市區＋路名＋門牌號，例：新竹市東區某某路1號" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
+    const textInput = (v) => `<input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="完整地址（縣市＋鄉鎮市區＋路名＋門牌號），或地點正式名稱" aria-label="${esc(label)}（完整地址）" value="${esc(v)}">`;
     const pk = endpointPick(e, landmarks);
     const stale = pk.stale
       ? `<p class="field-hint" style="${RED}" data-role="lm-stale">原本選的地標${pk.name ? `「${esc(pk.name)}」` : ''}已停用，請重新選擇${landmarks.length ? '地點' : '，或改填完整地址'}</p>` : '';
     if (!landmarks.length) {
       // 沒有任何啟用中的地標：維持文字框（已停用的舊地標要看得出來、打字就改成文字）
       return `<div class="field">${lab(`${id}-text`, esc(label))}
-        <input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="地址或地點名稱" value="${esc(e.mode === 'lm' ? '' : e.text)}">${stale}</div>`;
+        <input class="input" id="${id}-text" data-f="${which}_text" data-uid="${it.uid}" maxlength="80"${REQ} placeholder="完整地址，或地點正式名稱" value="${esc(e.mode === 'lm' ? '' : e.text)}">${stale}</div>`;
     }
     const opts = [`<option value="">請選擇地點</option>`]
       .concat(landmarks.map((l) => `<option value="${esc(l.id)}"${pk.value === l.id ? ' selected' : ''}>${esc(l.name)}</option>`))
