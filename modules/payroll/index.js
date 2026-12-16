@@ -21,7 +21,27 @@ let state = null;   // { el, ctx, frame, target, down, timer, bar, styleEl, step
 
 /** 新版選單（薪酬頁自己畫進度條，2026-12-16）：iframe 標了 data-steps="1" 且薪酬模組正在畫面上，才把殼的分頁列藏起來。
  *  條件綁在 [data-keep="payroll"]:not([hidden]) 上：切去別的模組（容器被殼設 hidden）、30 分鐘保留期間，別人的分頁列都不受影響；回到薪酬仍藏。 */
-const STEPS_CSS = '.app-main:has([data-keep="payroll"]:not([hidden]) [data-role="payroll-frame"][data-steps="1"]) > [data-role="view-nav"] { display: none !important; }';
+const STEPS_NAV_CSS = '.app-main:has([data-keep="payroll"]:not([hidden]) [data-role="payroll-frame"][data-steps="1"]) > [data-role="view-nav"] { display: none !important; }';
+
+/** 分頁列與灰字 bar 藏起來後，把 iframe 拉高吃掉下方空白（只動 data-steps="1" 的薪酬 iframe，舊薪酬頁高度不變）。
+ *  高度＝100dvh − 殼頂列（頁名那塊，依新舊外觀與字體大小量出來的實測值）− 約 10px；
+ *  margin-bottom 負值抵掉 .page 底部留白（電腦 70px、手機 84px＋安全區，是給底部四格讓位的），不然外層會多一條捲軸。
+ *  手機（≤860）另算：扣底部四格＋頂列（實測合計 129–142px，取 150px；四格高度含安全區，所以也加 env）。 */
+const F = '[data-role="payroll-frame"][data-steps="1"]';
+const STEPS_SIZE_CSS = [
+  '@media (min-width: 861px) {',
+  ':root ' + F + ' { height: calc(100dvh - 103px); min-height: 300px; margin-bottom: -64px; }',
+  ':root[data-fz="2"] ' + F + ' { height: calc(100dvh - 110px); }',
+  ':root[data-fz="3"] ' + F + ' { height: calc(100dvh - 118px); }',
+  ':root[data-ui="new"] ' + F + ' { height: calc(100dvh - 116px); }',
+  ':root[data-ui="new"][data-fz="2"] ' + F + ' { height: calc(100dvh - 124px); }',
+  ':root[data-ui="new"][data-fz="3"] ' + F + ' { height: calc(100dvh - 132px); }',
+  '}',
+  '@media (max-width: 860px) {',
+  ':root ' + F + ' { height: calc(100dvh - 150px - env(safe-area-inset-bottom, 0px)); min-height: 300px; margin-bottom: -30px; }',
+  '}'
+].join('\n');
+const STEPS_CSS = STEPS_NAV_CSS + '\n' + STEPS_SIZE_CSS;
 
 /** 切換新版選單：on＝標記 iframe、藏灰字 bar；off＝還原（分頁列與 bar 都回來） */
 function setSteps(on) {
