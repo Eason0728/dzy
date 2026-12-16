@@ -1364,6 +1364,72 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
     const r = sendT(app, 'DZY901', baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }));
     ok(r.ok === false && r.error === 'bad_request' && /還沒開放/.test(r.message) && FORMS(app).length === 0, 'T8 開關關 → 照舊回「還沒開放送單」（不看出差單）', r);
   }
+
+  // T9～T13（大腦 12/16）：「沒有打卡帳號對照」≠「暫時讀不到」。mini 對沒有 confirmed 對照的人把每天標成 unavailable（no_mapping），
+  //   這種人維持改動前的行為（可送、那天沒有餐費）；送出當下由 apvTravelNoMapping_ 重查 staff_clock（不信前端）。
+  //   對照表讀不到（分頁不存在、空的、丟例外）＝算「讀不到」→ 擋。
+  const hdrM = newApp().sb.CLK_MAP_HEADERS;
+  const mrowM = (emp, store, eid, state) => { const o = { emp_no: emp, store_code: store, emp_id: eid, role: 'home', state, source: 'test', roster_active: 'TRUE' }; return hdrM.map((h) => (o[h] === undefined ? '' : o[h])); };
+  const setMaps = (app, rows) => { app.sheets.staff_clock = makeSheet([hdrM].concat(rows)); };
+  const UNAV = (app) => snap(app, 'DZY901', [{ date: TODAY, rows: [], state: 'unavailable' }]);
+  // T9 沒有對照的人（表是好的、別人有對照、他自己只有候選）：新送可送、停車 100、餐費 0；帶舊旗標 → claim_no_trip（跟改動前同一句）
+  {
+    const app = newApp();
+    setMaps(app, [mrowM('DZY902', 'gf', '99', 'confirmed'), mrowM('DZY901', 'hq', '56', 'candidate')]);
+    UNAV(app);
+    ok(app.sb.apvTravelNoMapping_('DZY901') === true && app.sb.apvTravelNoMapping_('DZY902') === false, 'T9 apvTravelNoMapping_：只有「表讀得到、本人沒有 confirmed」才是 true（候選不算）');
+    const q = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }) });
+    ok(q.ok && q.data.errors.length === 0 && q.data.amount === 100, 'T9 沒有對照：試算沒有 trip_unavailable、金額 100', q.data && q.data.errors);
+    const r = sendT(app, 'DZY901', baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }));
+    const b = r.ok ? bodyOf(app, r.data.id) : null;
+    ok(r.ok && formOf(app, r.data.id).amount === 100 && b.days[0].trip.state === 'unavailable' && b.days[0].meal.reason === '讀不到出差單' && b.totals.meal === 0 && b.warns.some((w) => w.code === 'trip_unavailable') === false, 'T9 沒有對照：新送可送、停車 100、餐費 0、快照照存 unavailable（同改動前）', r);
+    const rc = sendT(app, 'DZY901', baseBody({ items: [{ k: 'meal_claim', date: TODAY }, parkIt(upload(app, 'DZY901'), 100)] }));
+    ok(rc.ok === false && rc.error === 'bad_request' && /暫時讀不到出差單，不能申請餐費；請稍後再試/.test(rc.message) && !(rc.errors || []).some((e) => e.code === 'trip_unavailable'), 'T9 沒有對照＋帶舊旗標：跟改動前一樣回 claim_no_trip', rc);
+  }
+  // T10 沒有對照的人退回再送：照樣可送（rev 2）
+  {
+    const app = newApp();
+    const { g, file, body } = ex1852(app);
+    const a = sendT(app, 'DZY901', body);
+    decide(app, 'DZY902', a.data.id, 'reject', { note: '請改' });
+    setMaps(app, [mrowM('DZY902', 'gf', '99', 'confirmed')]);
+    UNAV(app);
+    const rs = post(app, 'DZY901', 'apvResubmit', { id: a.data.id, rev: 1, step: null, body: baseBody({ items: [driveIt(g), parkIt(upload(app, 'DZY901'), 100)] }) });
+    ok(rs.ok && rs.data.rev === 2 && bodyOf(app, a.data.id).totals.meal === 0, 'T10 沒有對照：退回再送可送（rev 2、餐費 0）', rs);
+  }
+  // T11 真的讀不到：有對照（confirmed）＋快照 unavailable → 仍整張擋
+  {
+    const app = newApp();
+    setMaps(app, [mrowM('DZY901', 'gf', '12', 'confirmed')]);
+    UNAV(app);
+    const r = sendT(app, 'DZY901', baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }));
+    ok(r.ok === false && r.error === 'trip_unavailable' && r.message === MSG && FORMS(app).length === 0 && app.sb.apvTravelNoMapping_('DZY901') === false, 'T11 有對照、出差單讀不到 → 擋（不建單）', r);
+  }
+  // T12 對照查詢本身失敗：表不存在、表是空的、讀取丟例外 → 都算讀不到、擋
+  {
+    const a1 = newApp(); delete a1.sheets.staff_clock; UNAV(a1);
+    const r1 = sendT(a1, 'DZY901', baseBody({ items: [parkIt(upload(a1, 'DZY901'), 100)] }));
+    ok(r1.ok === false && r1.error === 'trip_unavailable' && FORMS(a1).length === 0, 'T12 對照分頁不存在 → 擋', r1);
+    const a2 = newApp(); setMaps(a2, []); UNAV(a2);
+    const r2 = sendT(a2, 'DZY901', baseBody({ items: [parkIt(upload(a2, 'DZY901'), 100)] }));
+    ok(r2.ok === false && r2.error === 'trip_unavailable' && FORMS(a2).length === 0, 'T12 對照表是空的 → 擋', r2);
+    const a3 = newApp(); setMaps(a3, [mrowM('DZY902', 'gf', '99', 'confirmed')]); UNAV(a3);
+    a3.sb.clkMaps_ = () => { throw new Error('boom'); };
+    const r3 = sendT(a3, 'DZY901', baseBody({ items: [parkIt(upload(a3, 'DZY901'), 100)] }));
+    ok(r3.ok === false && r3.error === 'trip_unavailable' && FORMS(a3).length === 0, 'T12 對照查詢丟例外 → 擋', r3);
+    // 前端偷塞 no_mapping 沒用（不看 body／payload）
+    const a4 = newApp(); setMaps(a4, [mrowM('DZY901', 'gf', '12', 'confirmed')]); UNAV(a4);
+    const r4 = post(a4, 'DZY901', 'apvSubmit', { client_id: newCid(), type: 'travel', no_mapping: true, body: Object.assign(baseBody({ items: [parkIt(upload(a4, 'DZY901'), 100)] }), { no_mapping: true }) });
+    ok(r4.ok === false && r4.error === 'trip_unavailable', 'T12 前端在 payload／body 塞 no_mapping＝true 無效（後端自己重查）', r4);
+  }
+  // T13 有對照且有出差單：照舊 1,852
+  {
+    const app = newApp();
+    setMaps(app, [mrowM('DZY901', 'gf', '12', 'confirmed')]);
+    const e = ex1852(app);
+    const r = sendT(app, 'DZY901', e.body);
+    ok(r.ok && formOf(app, r.data.id).amount === 1852, 'T13 有對照、有已核准出差單 → 照舊 1,852', r);
+  }
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

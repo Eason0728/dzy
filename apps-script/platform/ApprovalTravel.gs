@@ -317,6 +317,8 @@ function apvTravelSha_(map, id) {
  *   others    [{id, body}]：同一送件人其他「簽核中／待出帳／已結案／例外」的 travel 單（body＝存的 body_json，物件或字串）
  *   stay_on   住宿開關（Approvals.gs apvTravelStayOn_）：恰好 true 才能報 k:'stay'（新送含住宿的單）；沒給或不是 true＝拒收（stay_off）。
  *             退回再送：原單本來就有住宿的才傳 true（Approvals.gs apvTravelRun_）；不含住宿的單完全不看這個值。
+ *   no_mapping 選填：true＝送件人在平台沒有任何已確認的打卡帳號對照（由 Approvals.gs apvTravelRun_ 送出當下重查；
+ *             確認不了時不傳）。只影響「讀不到出差單」的處理：true 時維持 2026-12-16 之前的行為（不整張擋，只那天沒有餐費）；其他值＝整張擋。
  *   file_sha  {收據檔號: sha256 小寫 64 碼}：這張單與 others 用到的收據照片的「內容雜湊」。2026-12-14 外部審查第 2 輪 B1：
  *             雜湊是 mini 在上傳時對落地檔案自己算的（apv.js filePut）、由 apvFileRegister_ 存進 apv_files，前端傳不進來；
  *             由 apvTravelRun_ 只挑「送件人自己的收據」填進來。同一張單內、或跟 others 之間雜湊相同＝同一張照片 → file_dup；
@@ -688,14 +690,18 @@ function apvTravelCalc_(input) {
       //   2026-12-16 主管定案（再收緊）：讀不到出差單（unavailable）＝整張單不能送，不只是不給餐費。
       //   「查得到、確實沒有出差單」（none）與「審核中」（pending）維持原樣（只擋餐費）。整張只回一筆錯誤（第一個讀不到的日子），
       //   送單、退回再送、試算都走這支，所以三條路一起擋；quote 也會回這筆，前端送出鈕因此維持灰色。
-      if (state === 'unavailable' && !tripUnavailableSeen) {
+      //   例外（大腦 12/16）：送件人在平台根本沒有已確認的打卡帳號對照（input.no_mapping === true，由 Approvals.gs apvTravelRun_ 送出當下重查，
+      //   不看前端傳的值）→ 不是「暫時讀不到」而是「沒有帳號可查」，行為與改動前逐字相同（可送、那天沒有餐費、帶旗標回 claim_no_trip）。
+      var blockWhole = state === 'unavailable' && inp.no_mapping !== true;
+      if (blockWhole && !tripUnavailableSeen) {
         tripUnavailableSeen = true;
         apvTravelErr_(errors, p, 'trip_unavailable', APV_TRAVEL_TRIP_UNAVAILABLE_MSG);
       }
       if (claimIt) {
         var cm = state === 'pending' ? d + ' 的出差單還在審核中，不能申請餐費；核准後再回來送單（餐費由系統依已核准出差單判斷）'
+          : state === 'unavailable' ? d + ' 暫時讀不到出差單，不能申請餐費；請稍後再試'
           : d + ' 查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單';
-        if (state !== 'unavailable') apvTravelErr_(errors, 'items.' + ci, 'claim_no_trip', cm);     // 讀不到時已有上面那筆整張擋下，不重複顯示
+        if (!blockWhole) apvTravelErr_(errors, 'items.' + ci, 'claim_no_trip', cm);     // 整張已因讀不到擋下時不重複顯示
         claimIt.calc = null;
       }
       meal.reason = why;

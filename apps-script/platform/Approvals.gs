@@ -3119,6 +3119,7 @@ function apvTravelRun_(c, body, existing) {
   });
   var fileSha = apvTravelFileShaOf_(emp, body, others);
   var r = apvTravelCalc_({
+    no_mapping: apvTravelNoMapping_(emp),
     body: body, cfg: cfg.cfg, emp: emp, now_ms: c.now,
     base_date: existing ? apvTodayYmd_(existing.created_at) : undefined,
     base_range: existing ? apvTravelFirstRange_(existing) : undefined,
@@ -3134,6 +3135,21 @@ function apvTravelRun_(c, body, existing) {
     if (ch.length) r.calc.warns.push({ code: 'resubmit_changed', changed: ch });
   }
   return r;
+}
+
+/**
+ * 送件人在平台有沒有已確認的打卡帳號對照（跟 apvTravelAuth_ 同一個判斷：clkConfirmedOf_(clkMaps_(), emp)）。
+ * 回 true＝對照表讀得到、而且這個人真的沒有任何 confirmed 對照（mini 因此把每天標成讀不到，這種情況不是「暫時讀不到」）；
+ * 其餘一律回 false（有對照、對照表分頁不存在或是空的、讀取丟例外）＝照一般「讀不到出差單」處理（整張擋）。
+ * 送出、再送、試算每次都重查，不信前端。
+ */
+function apvTravelNoMapping_(emp) {
+  try {
+    if (!stfSheet_(CLK_SHEET_MAP)) return false;
+    var maps = clkMaps_();
+    if (!Array.isArray(maps) || !maps.length) return false;
+    return clkConfirmedOf_(maps, String(emp)).length === 0;
+  } catch (e) { return false; }
 }
 
 /** body 裡用到、但檔案帳上不是「送件人自己的收據」的檔號（不存在、別人的、種類不對）；送單時這種檔回 file_invalid（跟其他單種一致） */

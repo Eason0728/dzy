@@ -529,7 +529,8 @@ Node 路由（`kit` 掛在 `/platform/svc/<name>`，限流與 /api 同桶；都�
 ## 2026-12-16 補充：讀不到出差單，整張單不能送
 - 主管 12/16 定案：申請人那幾天的出差單**讀不到**（`apv_trip_snap` 該日 `state='unavailable'`，包含找不到本人打卡帳號對照、打卡庫讀不到）時，整張差旅單先擋住不能送（不只是不給餐費）。「查得到、確實沒有」（`none`）、「審核中」（`pending`）、「有已核准」（`ok`）完全維持原行為。
 - 做法：`ApprovalTravel.gs apvTravelCalc_` 逐日判斷時，遇到 `unavailable` 的日子回一筆 `trip_unavailable`（整張只回一筆，路徑指向第一個讀不到的日子），訊息固定 `APV_TRAVEL_TRIP_UNAVAILABLE_MSG`＝「系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部」。該日若帶舊的申請餐費旗標，不再另出 `claim_no_trip`（避免兩句話）。新送、退回再送、試算三條路共用 `apvTravelRun_`，所以一起擋；`Approvals.gs apvTravelErrFail_` 把頂層錯誤碼設為 `trip_unavailable`、訊息就是那句（不加「另有 N 項」）。
+- **例外：沒有打卡帳號對照（no_mapping）不擋**（大腦 12/16 決定）。mini 對「平台沒有這個人 confirmed 對照」的人也把每天標成 unavailable，但那不是暫時讀不到、是沒有帳號可查（正式資料有 5 個在職帳號如此），這種人行為維持改動前（可送、那天沒有餐費、帶旗標回 `claim_no_trip`）。判斷在後端：`Approvals.gs apvTravelNoMapping_(emp)` 送出／再送／試算每次重查 `staff_clock`（同 `apvTravelAuth_` 的 `clkConfirmedOf_`），結果以 `no_mapping:true` 傳進 `apvTravelCalc_`；前端傳的任何值都不看。對照表讀不到（分頁不存在、是空的、讀取丟例外）一律回 false＝照「讀不到」擋。沒有新增表或欄位。
 - 前端：試算回的 errors 有這筆，送出鈕維持灰色並顯示那句；送出時若後端仍擋，`lib.js errText` 顯示同一句（`trip_unavailable` 保底也是這句）；已填內容不清掉（草稿照舊）。「重新帶入」成功後快照變 `none／pending／ok`，同一份內容即可送。
 - 已送出的舊單不重算、不受影響。新送仍先看開關（開關關＝「還沒開放送單」，不看出差單）；退回再送本來就不看開關，所以開關關著、快照讀不到時退回再送同樣被擋。
-- 測試：`test/apv-travel.mock.test.mjs` T 段（新送、再送、試算、不建單、none／pending／ok 不變、開關關）、`test/apv-travel-calc.test.mjs`、`test/apv-travel-stay.test.mjs` X4（對照改動前 86b8085 三千組）、`test/approvals-front.test.mjs`。
+- 測試：`test/apv-travel.mock.test.mjs` T 段（新送、再送、試算、不建單、none／pending／ok 不變、開關關；T9–T13：沒有對照可送、對照查詢失敗擋）、`test/apv-travel-calc.test.mjs`、`test/apv-travel-stay.test.mjs` X4（對照改動前 86b8085 三千組）、`test/approvals-front.test.mjs`。
 - 退回：revert 這個 PR（後端 .gs 與 dzy-minikit 的 gas 副本一起）；沒有資料遷移。

@@ -321,6 +321,12 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(codes(un3).join() === 'trip_unavailable' && un3.errors[0].path === 'days.' + D17, '兩天一有一讀不到 → 整張擋，錯誤指向讀不到那天', un3.errors);
   const un4 = run({ body: { date_to: D17, items: [park(10)] }, trips: { [D16]: UNAV, [D17]: UNAV } });
   ok(un4.errors.filter((e) => e.code === 'trip_unavailable').length === 1, '兩天都讀不到 → 只回一筆 trip_unavailable（不重複）', un4.errors);
+  // 沒有打卡帳號對照（no_mapping:true，由 Approvals.gs 重查後傳入）：維持改動前（讀不到只擋餐費申請、其他照給）
+  const nm1 = run({ body: { items: [park(10)] }, trips: { [D16]: UNAV }, no_mapping: true });
+  ok(nm1.errors.length === 0 && nm1.amount === 10 && nm1.calc.days[0].meal.reason === '讀不到出差單', 'no_mapping：讀不到、沒申請 → 可送、停車照給、餐費 0（同改動前）', nm1.errors);
+  const nm2 = run({ body: { items: [CLAIM] }, trips: { [D16]: UNAV }, no_mapping: true });
+  ok(codes(nm2).join() === 'claim_no_trip' && /暫時讀不到出差單，不能申請餐費；請稍後再試/.test(nm2.errors[0].msg), 'no_mapping：讀不到＋帶旗標 → claim_no_trip（同改動前那句）', nm2.errors);
+  ok(codes(run({ body: { items: [park(10)] }, trips: { [D16]: UNAV }, no_mapping: 'true' })).join() === 'trip_unavailable', 'no_mapping 不是布林 true（字串）→ 不放寬、照擋');
   // 查無出差單、沒申請：交通停車照給、餐費 0（同一天仍可填）
   const nt = run({ body: { items: [park(300), tra('tra', '1210', '3300', 300, { k: 'transit' })] } });
   ok(nt.errors.length === 0 && nt.calc.totals.meal === 0 && nt.calc.totals.park === 240, '查無出差單：停車、台鐵照算，餐費 0');

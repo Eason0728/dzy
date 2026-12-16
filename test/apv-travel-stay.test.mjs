@@ -373,7 +373,7 @@ const stayStored = (date, nights, paid) => Object.assign(stay(date, nights, paid
     if (!prev) console.log('SKIP: 找不到 86b8085（淺層複製？）→ X4 新舊對照略過');
     else {
       const prevSb = loadSb(FARE_SRC, prev);
-      let s4 = 0, bad4 = null, nUn = 0, nOther = 0;
+      let s4 = 0, bad4 = null, nUn = 0, nOther = 0, nMap = 0;
       for (let i = 0; i < 3000; i++) {
         const items = [];
         const n = Math.floor(rnd() * 4);
@@ -406,9 +406,13 @@ const stayStored = (date, nights, paid) => Object.assign(stay(date, nights, paid
           const aRest = a.errors.filter((e) => !(e.code === 'claim_no_trip' && /暫時讀不到/.test(e.msg)) && ['no_items_no_meal', 'zero_total', 'too_much'].indexOf(e.code) < 0);
           good = bu.length === 1 && bu[0].msg === '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部' && J(a.calc) === J(b.calc) && J(aRest) === J(rest) && J(a.amount) === J(b.amount);
         }
+        // 沒有打卡帳號對照（no_mapping:true，Approvals.gs 重查後才傳）：不論有沒有讀不到的日子，輸出都與改動前逐字相同
+        if (good && hasUn) { const b2 = sb.apvTravelCalc_(JSON.parse(J(Object.assign({}, input, { no_mapping: true })))); if (J(a) !== J(b2)) good = false; else nMap++; }
+        // no_mapping 不是 true（false／字串／數字）都不放寬
+        if (good && hasUn) { const b3 = sb.apvTravelCalc_(JSON.parse(J(Object.assign({}, input, { no_mapping: pick([false, 'true', 1, null]) })))); if (J(b3) !== J(b)) good = false; }
         if (good) s4++; else if (!bad4) bad4 = { hasUn, a: J(a).slice(0, 500), b: J(b).slice(0, 500) };
       }
-      ok(s4 === 3000 && !bad4 && nUn > 500 && nOther > 500, 'X4 對照 86b8085（3000 組）：沒有讀不到的日子 → 輸出逐字相同（' + nOther + ' 組）；有讀不到 → 只多一筆 trip_unavailable、其餘不變（' + nUn + ' 組）', bad4);
+      ok(s4 === 3000 && !bad4 && nUn > 500 && nOther > 500 && nMap === nUn, 'X4 對照 86b8085（3000 組）：沒有讀不到的日子 → 輸出逐字相同（' + nOther + ' 組）；有讀不到 → 只多一筆 trip_unavailable、其餘不變（' + nUn + ' 組）；沒有打卡帳號對照（no_mapping）→ 與改動前逐字相同（' + nMap + ' 組）', bad4);
     }
     // 設定檢查與快照：舊設定輸入逐字相同
     const sA = J(old.apvTravelCfgSnap_(null)), sB = J(sb.apvTravelCfgSnap_(null));
