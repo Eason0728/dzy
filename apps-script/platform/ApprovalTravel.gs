@@ -48,6 +48,9 @@ var APV_TRAVEL_TRIP_MAX_AGE_MS = 2 * 60 * 60 * 1000;   // 出差單快照超過 
 var APV_TRAVEL_TRIP_STALE_MS = 30 * 60 * 1000;         // 打卡端資料比快照早 30 分鐘以上＝trip_stale
 var APV_TRAVEL_TZ_MS = 8 * 60 * 60 * 1000;             // 台北 UTC+8（無日光節約）
 var APV_TRAVEL_GEO_FAIL = ['not_found', 'unavailable', 'quota'];
+// 2026-12-16 主管定案：讀不到出差單（apv_trip_snap 該日 state＝unavailable）時整張單先不能送（新送、退回再送都一樣），不是只擋餐費。
+//   這句是給申請人看的白話，前端 lib.js errText 也寫了同一句當保底；改字兩邊一起改。
+var APV_TRAVEL_TRIP_UNAVAILABLE_MSG = '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';
 // 住宿（2026-12-14，人資辦法「連續出差外縣市有住宿需求〈需提報主管〉，補助 1200 元/天，發票開立統編」，主管同意每天最多 1,200）
 var APV_TRAVEL_STAY_CAP_DEFAULT = 1200;                // 每晚上限預設；設定表舊版本沒有 stay_cap 欄＝讀成這個值
 var APV_TRAVEL_STAY_NIGHTS_MAX = APV_TRAVEL_DAYS_MAX - 1;   // 一張單最多 31 天 → 最多住 30 晚
@@ -634,6 +637,7 @@ function apvTravelCalc_(input) {
   // ── 逐日：出差單、餐費 ──
   var trips = inp.trips && typeof inp.trips === 'object' ? inp.trips : {};
   var dayOut = [];
+  var tripUnavailableSeen = false;
   days.forEach(function (d) {
     var p = 'days.' + d;
     var ts = apvTravelHas_(trips, d) ? trips[d] : null;
@@ -681,11 +685,17 @@ function apvTravelCalc_(input) {
       //   試算與送單同一支，同仁在畫面上看得到原因；與同一天有核准出差單時的 claim_has_trip 同一種處理）。
       //   讀不到出差單（unavailable）也一樣不給，請稍後再試；不當成有出差單。
       var why = state === 'pending' ? '出差單審核中' : state === 'unavailable' ? '讀不到出差單' : '查無出差單';
+      //   2026-12-16 主管定案（再收緊）：讀不到出差單（unavailable）＝整張單不能送，不只是不給餐費。
+      //   「查得到、確實沒有出差單」（none）與「審核中」（pending）維持原樣（只擋餐費）。整張只回一筆錯誤（第一個讀不到的日子），
+      //   送單、退回再送、試算都走這支，所以三條路一起擋；quote 也會回這筆，前端送出鈕因此維持灰色。
+      if (state === 'unavailable' && !tripUnavailableSeen) {
+        tripUnavailableSeen = true;
+        apvTravelErr_(errors, p, 'trip_unavailable', APV_TRAVEL_TRIP_UNAVAILABLE_MSG);
+      }
       if (claimIt) {
         var cm = state === 'pending' ? d + ' 的出差單還在審核中，不能申請餐費；核准後再回來送單（餐費由系統依已核准出差單判斷）'
-          : state === 'unavailable' ? d + ' 暫時讀不到出差單，不能申請餐費；請稍後再試'
           : d + ' 查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單';
-        apvTravelErr_(errors, 'items.' + ci, 'claim_no_trip', cm);
+        if (state !== 'unavailable') apvTravelErr_(errors, 'items.' + ci, 'claim_no_trip', cm);     // 讀不到時已有上面那筆整張擋下，不重複顯示
         claimIt.calc = null;
       }
       meal.reason = why;

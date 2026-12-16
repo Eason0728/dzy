@@ -242,8 +242,8 @@ export function mountTravelForm(root, ctx, opts) {
     else if (!ds) info = '<span class="text-muted">尚未查詢</span>';
     else if (ds.state === 'ok') info = `<b>已帶入出差單</b>${tripRowsHtml(ds.rows)}`;
     else if (ds.state === 'pending') info = `<b>出差單審核中</b>（還沒核准，不給餐費；核准後再回來送單）${tripRowsHtml(ds.rows)}`;
-    else if (ds.state === 'unavailable' && trips.noMapping) info = `<span style="${RED}">找不到你的打卡帳號對照，出差單帶不進來</span>（請洽人資確認打卡帳號；讀不到出差單時不給餐費）`;
-    else if (ds.state === 'unavailable') info = `<span style="${RED}">讀不到出差單</span>（系統暫時讀不到，這天先不給餐費；請稍後再試） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
+    else if (ds.state === 'unavailable' && trips.noMapping) info = `<span style="${RED}">找不到你的打卡帳號對照，出差單帶不進來</span>（請洽人資確認打卡帳號；讀不到出差單時這張單暫時不能送）`;
+    else if (ds.state === 'unavailable') info = `<span style="${RED}">讀不到出差單</span>（系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部。讀不到時這張單暫時不能送） <button type="button" class="btn btn-secondary" data-act="retry-trips">重新帶入</button>`;
     else info = `查無出差單，不能申請餐費；請先補出差單（LINE 申請），核准後再回來送單。<span class="text-muted">這天的交通、停車、住宿照常可填。</span>`;
     return `<div class="stack apv-day" data-role="tv-day" data-date="${date}">
       <div class="card-title">${esc(dateText(date))}</div><div data-role="tv-day-info">${info}</div>${mealHtml(date, ds)}</div>`;

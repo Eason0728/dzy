@@ -361,10 +361,55 @@ const stayStored = (date, nights, paid) => Object.assign(stay(date, nights, paid
       const input = { body, cfg: CFG, emp: EMP, now_ms: NOW, trips, geos: {}, others: [], file_sha: autoSha(body, []) };
       const r = sb.apvTravelCalc_(JSON.parse(J(input)));
       const cs = r.errors.map((e) => e.code);
-      const good = (cs.includes('claim_no_trip') || cs.includes('claim_has_trip')) && !J(r.calc || {}).includes('no_trip_claim') && !J(r.calc || {}).includes('"basis":"claim"');
+      const good = (cs.includes('claim_no_trip') || cs.includes('claim_has_trip') || (st === 'unavailable' && cs.includes('trip_unavailable'))) && !J(r.calc || {}).includes('no_trip_claim') && !J(r.calc || {}).includes('"basis":"claim"');
       if (good) x3++; else if (!x3bad) x3bad = { st, cs, items };
     }
-    ok(x3 === 600 && !x3bad, 'X3 帶 meal_claim（查無／審核中／讀不到／有出差單）600 組：一律被擋（claim_no_trip／claim_has_trip），沒有任何 claim 餐費', x3bad);
+    ok(x3 === 600 && !x3bad, 'X3 帶 meal_claim（查無／審核中／讀不到／有出差單）600 組：一律被擋（claim_no_trip／claim_has_trip；讀不到＝整張擋 trip_unavailable），沒有任何 claim 餐費', x3bad);
+    // X4（2026-12-16 讀不到出差單整張擋）：對照改動前的 86b8085。
+    //   ① 沒有任何一天「讀不到」（查無／審核中／有已核准）→ 輸出逐字相同（含餐費申請被擋等既有錯誤）；
+    //   ② 有「讀不到」的日子 → calc 逐字相同，只多一筆 trip_unavailable（且原本的 claim_no_trip 被它取代，不重複顯示），其他錯誤不變
+    let prev = null;
+    try { prev = execFileSync('git', ['-C', ROOT, 'show', '86b8085:apps-script/platform/ApprovalTravel.gs'], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (_) { prev = null; }
+    if (!prev) console.log('SKIP: 找不到 86b8085（淺層複製？）→ X4 新舊對照略過');
+    else {
+      const prevSb = loadSb(FARE_SRC, prev);
+      let s4 = 0, bad4 = null, nUn = 0, nOther = 0;
+      for (let i = 0; i < 3000; i++) {
+        const items = [];
+        const n = Math.floor(rnd() * 4);
+        for (let j = 0; j < n; j++) {
+          const t = pick(['park', 'transit', 'claim', 'drive']);
+          const date = pick([D(16), D(17)]);
+          if (t === 'park') items.push({ k: 'park', date, paid: pick([100, 300]), file: 'FP' + i + '_' + j });
+          else if (t === 'transit') items.push({ k: 'transit', date, mode: 'hsr', st_from: '1000', st_to: '1210', paid: pick([45, 300]), file: 'FT' + i + '_' + j });
+          else if (t === 'claim') items.push({ k: 'meal_claim', date });
+          else items.push({ k: 'drive', date, from: { text: 'A地' }, to: { text: 'B地' }, round: true, geo_id: 'G1' });
+        }
+        const body = { v: 1, date_from: D(16), date_to: pick([D(16), D(17)]), desc: '出差', items };
+        const trips = daysOf(D(14), D(19));
+        let hasUn = false;
+        [D(16), D(17)].forEach((d) => {
+          const st = pick(['none', 'pending', 'ok', 'unavailable']);
+          if (st === 'pending') trips[d] = tripDay([{ place: '頭份', why: 'x', hours: 8, start: '', end: '', status: 'pending', store: 'hq' }]);
+          else if (st === 'ok') trips[d] = tripDay([{ place: pick(['頭份', '總部']), why: 'x', hours: pick([8, 5]), start: '', end: '', status: 'approved', store: 'hq' }]);
+          else if (st === 'unavailable') { trips[d] = { state: 'unavailable', fetched_at: NOW - 60000, fresh_at: null, rows: [] }; if (d <= body.date_to) hasUn = true; }
+        });
+        const input = { body, cfg: CFG, emp: EMP, now_ms: NOW, trips, geos: GEOS, others: [], file_sha: autoSha(body, []) };
+        const a = prevSb.apvTravelCalc_(JSON.parse(J(input))), b = sb.apvTravelCalc_(JSON.parse(J(input)));
+        let good;
+        if (!hasUn) { nOther++; good = J(a) === J(b); }
+        else {
+          nUn++;
+          const bu = b.errors.filter((e) => e.code === 'trip_unavailable');
+          const rest = b.errors.filter((e) => e.code !== 'trip_unavailable');
+          // 合計類錯誤（沒有可核給金額等）只在「沒有其他錯誤」時才產生，新版多了 trip_unavailable 所以這幾個不會再出現；其他錯誤逐筆不變
+          const aRest = a.errors.filter((e) => !(e.code === 'claim_no_trip' && /暫時讀不到/.test(e.msg)) && ['no_items_no_meal', 'zero_total', 'too_much'].indexOf(e.code) < 0);
+          good = bu.length === 1 && bu[0].msg === '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部' && J(a.calc) === J(b.calc) && J(aRest) === J(rest) && J(a.amount) === J(b.amount);
+        }
+        if (good) s4++; else if (!bad4) bad4 = { hasUn, a: J(a).slice(0, 500), b: J(b).slice(0, 500) };
+      }
+      ok(s4 === 3000 && !bad4 && nUn > 500 && nOther > 500, 'X4 對照 86b8085（3000 組）：沒有讀不到的日子 → 輸出逐字相同（' + nOther + ' 組）；有讀不到 → 只多一筆 trip_unavailable、其餘不變（' + nUn + ' 組）', bad4);
+    }
     // 設定檢查與快照：舊設定輸入逐字相同
     const sA = J(old.apvTravelCfgSnap_(null)), sB = J(sb.apvTravelCfgSnap_(null));
     ok(sA === sB, 'X2 預設設定快照逐字相同');

@@ -1284,5 +1284,87 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   }
 }
 
+// ============================================================
+// T. 2026-12-16 讀不到出差單（apv_trip_snap 該日 state＝unavailable）→ 整張單不能送：新送、退回再送、試算都擋，不建單、不寫任何表
+// ============================================================
+{
+  const MSG = '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';
+  // T1 新送：讀不到 → 擋、沒有建單、白話訊息；收據仍是未綁定
+  {
+    const app = newApp();
+    snap(app, 'DZY901', [{ date: TODAY, rows: [], state: 'unavailable' }]);
+    const file = upload(app, 'DZY901');
+    const body = baseBody({ items: [parkIt(file, 100)] });
+    const before = countRows(app);
+    const r = sendT(app, 'DZY901', body);
+    ok(r.ok === false && r.error === 'trip_unavailable' && r.message === MSG && (r.errors || []).some((e) => e.code === 'trip_unavailable'), 'T1 新送：讀不到出差單 → 擋（trip_unavailable、白話訊息）', r);
+    ok(FORMS(app).length === 0 && countRows(app) === before, 'T1 擋下時不建單、不寫任何表（八張相關表列數不變）', { before, after: countRows(app) });
+    ok(FILEROWS(app).find((x) => x.id === file).state !== 'bound', 'T1 收據沒有被綁到任何單');
+    // T2 試算同一句：quote 的 errors 有 trip_unavailable（前端據此維持送出鈕灰色、顯示訊息）
+    const q = post(app, 'DZY901', 'apvTravelQuote', { body });
+    ok(q.ok && q.data.errors.some((e) => e.code === 'trip_unavailable' && e.msg === MSG), 'T2 試算也回同一句 trip_unavailable', q.data && q.data.errors);
+    // T3 重新帶入成功（快照變成查無）→ 同一份內容就能送（停車 100）
+    snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+    const r2 = sendT(app, 'DZY901', body);
+    ok(r2.ok && formOf(app, r2.data.id).amount === 100, 'T3 快照恢復（查無出差單）→ 同一份內容送得出去（停車 100）', r2);
+  }
+  // T4 舊前端帶 meal_claim＋讀不到：仍是同一句（不是「另有 N 項」）
+  {
+    const app = newApp();
+    snap(app, 'DZY901', [{ date: TODAY, rows: [], state: 'unavailable' }]);
+    const r = sendT(app, 'DZY901', baseBody({ items: [{ k: 'meal_claim', date: TODAY }, parkIt(upload(app, 'DZY901'), 100)] }));
+    ok(r.ok === false && r.error === 'trip_unavailable' && r.message === MSG && FORMS(app).length === 0, 'T4 帶舊的申請餐費旗標＋讀不到 → 同一句、沒建單', r);
+  }
+  // T5 退回再送：原單成立時出差單正常；退回後快照變讀不到 → 再送被擋、單仍是 rejected rev 1、沒多版本證據
+  {
+    const app = newApp();
+    const { g, file, body } = ex1852(app);
+    const a = sendT(app, 'DZY901', body);
+    decide(app, 'DZY902', a.data.id, 'reject', { note: '請改' });
+    snap(app, 'DZY901', [{ date: TODAY, rows: [], state: 'unavailable' }]);
+    const revs = rowsOf(app, 'apv_revisions', REV_H).length, evs = EVENTS(app).length;
+    const rs = post(app, 'DZY901', 'apvResubmit', { id: a.data.id, rev: 1, step: null, body: baseBody({ items: [driveIt(g), parkIt(upload(app, 'DZY901'), 100)] }) });
+    ok(rs.ok === false && rs.error === 'trip_unavailable' && rs.message === MSG, 'T5 退回再送：讀不到出差單 → 擋', rs);
+    ok(formOf(app, a.data.id).status === 'rejected' && formOf(app, a.data.id).rev === 1 && rowsOf(app, 'apv_revisions', REV_H).length === revs && EVENTS(app).length === evs, 'T5 擋下時單仍是已退回 rev 1、沒多版本與事件', formOf(app, a.data.id));
+    snap(app, 'DZY901', [{ date: TODAY, rows: [ROW_OK] }]);
+    const rs2 = post(app, 'DZY901', 'apvResubmit', { id: a.data.id, rev: 1, step: null, body: baseBody({ items: [driveIt(g), parkIt(upload(app, 'DZY901'), 100)] }) });
+    ok(rs2.ok && rs2.data.rev === 2, 'T5 快照恢復後同樣的再送成功（rev 2）', rs2);
+  }
+  // T6 多日：只要其中一天讀不到就整張擋；兩天都查得到（一有一無）維持原行為
+  {
+    const app = newApp();
+    const Y = ymd(-1);
+    snap(app, 'DZY901', [{ date: Y, rows: [ROW_OK] }, { date: TODAY, rows: [], state: 'unavailable' }]);
+    const b2 = baseBody({ date_from: Y, date_to: TODAY, items: [parkIt(upload(app, 'DZY901'), 100, { date: Y })] });
+    const r = sendT(app, 'DZY901', b2);
+    ok(r.ok === false && r.error === 'trip_unavailable' && FORMS(app).length === 0, 'T6 兩天其中一天讀不到 → 整張擋', r);
+    snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+    const r2 = sendT(app, 'DZY901', b2);
+    ok(r2.ok && bodyOf(app, r2.data.id).totals.meal === 100 && bodyOf(app, r2.data.id).days[1].trip.state === 'none', 'T6 一天有已核准出差單（餐費 100）、一天查無 → 照舊送得出去', r2);
+  }
+  // T7 既有行為不變：查無出差單（none）、審核中（pending）→ 照舊送得出去，餐費 0；有已核准 → 餐費 100（金額同前）
+  {
+    const app = newApp();
+    snap(app, 'DZY901', [{ date: TODAY, rows: [] }]);
+    const none = sendT(app, 'DZY901', baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }));
+    ok(none.ok && formOf(app, none.data.id).amount === 100 && bodyOf(app, none.data.id).days[0].trip.state === 'none' && bodyOf(app, none.data.id).totals.meal === 0, 'T7 查得到、確實沒有出差單 → 照舊可送（停車 100、餐費 0）', none);
+    const app2 = newApp();
+    snap(app2, 'DZY901', [{ date: TODAY, rows: [{ place: '頭份尚順店', why: '測試出差', hours: 8, start: '', end: '', status: 'pending', store: 'mztjs' }] }]);
+    const pend = sendT(app2, 'DZY901', baseBody({ items: [parkIt(upload(app2, 'DZY901'), 100)] }));
+    ok(pend.ok && bodyOf(app2, pend.data.id).days[0].trip.state === 'pending' && bodyOf(app2, pend.data.id).totals.meal === 0, 'T7 出差單審核中 → 照舊可送（餐費 0）', pend);
+    const app3 = newApp();
+    const e = ex1852(app3);
+    const okr = sendT(app3, 'DZY901', e.body);
+    ok(okr.ok && formOf(app3, okr.data.id).amount === 1852, 'T7 有已核准出差單 → 照舊 1,852', okr);
+  }
+  // T8 開關關：新送仍是「還沒開放」（不因為讀不到而變成別的訊息）
+  {
+    const app = newApp(false);
+    snap(app, 'DZY901', [{ date: TODAY, rows: [], state: 'unavailable' }]);
+    const r = sendT(app, 'DZY901', baseBody({ items: [parkIt(upload(app, 'DZY901'), 100)] }));
+    ok(r.ok === false && r.error === 'bad_request' && /還沒開放/.test(r.message) && FORMS(app).length === 0, 'T8 開關關 → 照舊回「還沒開放送單」（不看出差單）', r);
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exit(1);

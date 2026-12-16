@@ -2978,8 +2978,10 @@ function apvTravelNotReady_() { return apvFail_('not_inited', '差旅餐費的�
 function apvTravelErrFail_(errors) {
   var list = Array.isArray(errors) && errors.length ? errors : [{ path: '', code: 'bad_request', msg: '單據內容有誤' }];
   var refresh = list.some(function (e) { return e.code === 'trip_refresh'; });
-  var msg = refresh ? '出差單資料要重新讀取' : list[0].msg + (list.length > 1 ? '（另有 ' + (list.length - 1) + ' 項）' : '');
-  var out = apvFail_(refresh ? 'trip_refresh' : 'bad_request', msg);
+  // 2026-12-16：讀不到出差單 → 頂層錯誤碼 trip_unavailable、訊息固定那句白話（不加「另有 N 項」，申請人只需要知道這件事）
+  var unav = !refresh && list.some(function (e) { return e.code === 'trip_unavailable'; });
+  var msg = refresh ? '出差單資料要重新讀取' : unav ? APV_TRAVEL_TRIP_UNAVAILABLE_MSG : list[0].msg + (list.length > 1 ? '（另有 ' + (list.length - 1) + ' 項）' : '');
+  var out = apvFail_(refresh ? 'trip_refresh' : unav ? 'trip_unavailable' : 'bad_request', msg);
   out.errors = list.slice(0, 50);
   return out;
 }
