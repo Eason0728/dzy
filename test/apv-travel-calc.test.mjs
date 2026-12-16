@@ -309,12 +309,24 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(m8.calc.days[0].trip.state === 'pending' && codes(m8).includes('claim_no_trip') && /審核中/.test(m8.errors.find((e) => e.code === 'claim_no_trip').msg) && m8.calc.items[0].calc === null && m8.calc.totals.meal === 0, 'M8 審核中＋申請 → claim_no_trip、餐費 0', m8);
   const m8b = run({ body: { items: [park(10)] }, trips: { [D16]: tripDay([pend('頭份', 8)]) } });
   ok(m8b.errors.length === 0 && m8b.calc.days[0].meal.amount === 0 && m8b.calc.days[0].meal.reason === '出差單審核中' && !m8b.calc.items.some((x) => x.k === 'meal_claim'), 'M8b 審核中、沒申請 → 餐費 0（不產生餐費項）');
-  // 讀不到出差單（打卡端連不上，state=unavailable；跟「查無 none」是兩種狀態）＋申請 → 擋（請稍後再試）；沒申請 → 0、讀不到出差單
+  // 讀不到出差單（打卡端連不上，state=unavailable；跟「查無 none」是兩種狀態）：
+  //   2026-12-16 主管定案 → 整張單不能送（trip_unavailable、白話訊息），不只是不給餐費；餐費仍 0。
   const UNAV = { state: 'unavailable', fetched_at: NOW - MIN, fresh_at: null, rows: [] };
+  const UNAV_MSG = '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';
   const un = run({ body: { items: [CLAIM] }, trips: { [D16]: UNAV } });
-  ok(un.calc.days[0].trip.state === 'unavailable' && codes(un).includes('claim_no_trip') && /稍後再試/.test(un.errors.find((e) => e.code === 'claim_no_trip').msg) && un.calc.totals.meal === 0, '讀不到＋申請 → claim_no_trip（請稍後再試）、餐費 0', un);
+  ok(un.calc.days[0].trip.state === 'unavailable' && codes(un).includes('trip_unavailable') && un.errors.find((e) => e.code === 'trip_unavailable').msg === UNAV_MSG && !codes(un).includes('claim_no_trip') && un.calc.totals.meal === 0, '讀不到＋申請 → trip_unavailable（白話訊息）、餐費 0、不重複出 claim_no_trip', un.errors);
   const un2 = run({ body: { items: [park(10)] }, trips: { [D16]: UNAV } });
-  ok(un2.errors.length === 0 && un2.calc.days[0].meal.reason === '讀不到出差單' && un2.calc.days[0].meal.amount === 0 && un2.amount === 10, '讀不到、沒申請 → 餐費 0、停車照給');
+  ok(codes(un2).join() === 'trip_unavailable' && un2.errors[0].msg === UNAV_MSG && un2.calc.days[0].meal.reason === '讀不到出差單' && un2.calc.days[0].meal.amount === 0, '讀不到、沒申請、只有停車 → 整張擋（trip_unavailable），餐費 0', un2.errors);
+  const un3 = run({ body: { date_to: D17, items: [park(10)] }, trips: { [D16]: tripDay([ap('頭份', 8)]), [D17]: UNAV } });
+  ok(codes(un3).join() === 'trip_unavailable' && un3.errors[0].path === 'days.' + D17, '兩天一有一讀不到 → 整張擋，錯誤指向讀不到那天', un3.errors);
+  const un4 = run({ body: { date_to: D17, items: [park(10)] }, trips: { [D16]: UNAV, [D17]: UNAV } });
+  ok(un4.errors.filter((e) => e.code === 'trip_unavailable').length === 1, '兩天都讀不到 → 只回一筆 trip_unavailable（不重複）', un4.errors);
+  // 沒有打卡帳號對照（no_mapping:true，由 Approvals.gs 重查後傳入）：維持改動前（讀不到只擋餐費申請、其他照給）
+  const nm1 = run({ body: { items: [park(10)] }, trips: { [D16]: UNAV }, no_mapping: true });
+  ok(nm1.errors.length === 0 && nm1.amount === 10 && nm1.calc.days[0].meal.reason === '讀不到出差單', 'no_mapping：讀不到、沒申請 → 可送、停車照給、餐費 0（同改動前）', nm1.errors);
+  const nm2 = run({ body: { items: [CLAIM] }, trips: { [D16]: UNAV }, no_mapping: true });
+  ok(codes(nm2).join() === 'claim_no_trip' && /暫時讀不到出差單，不能申請餐費；請稍後再試/.test(nm2.errors[0].msg), 'no_mapping：讀不到＋帶旗標 → claim_no_trip（同改動前那句）', nm2.errors);
+  ok(codes(run({ body: { items: [park(10)] }, trips: { [D16]: UNAV }, no_mapping: 'true' })).join() === 'trip_unavailable', 'no_mapping 不是布林 true（字串）→ 不放寬、照擋');
   // 查無出差單、沒申請：交通停車照給、餐費 0（同一天仍可填）
   const nt = run({ body: { items: [park(300), tra('tra', '1210', '3300', 300, { k: 'transit' })] } });
   ok(nt.errors.length === 0 && nt.calc.totals.meal === 0 && nt.calc.totals.park === 240, '查無出差單：停車、台鐵照算，餐費 0');
