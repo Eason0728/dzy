@@ -1,7 +1,7 @@
 // node test/att-past-1122.mock.test.mjs —— 2026-11-22 Eason 裁示「核定過的人紀錄都要顯示在當天，跟有沒有離職應該不影響」（管理系統這一側）
 // 規則（白話）：
 //   ‧開關：Script Property ATT_PAST_ON 恰好是字串 '1' 才開；沒設、空白、'on'、'true'、全形１、前後帶空白…一律當關。
-//     關著：ident 不出現 att.past_people，整份 ident 跟改前（64b7828）逐位元組相同。
+//     關著：ident 不出現 att.past_people，整份 ident 跟改前（86b8085（2026-12-16 重接時的主線））逐位元組相同。
 //   ‧開著：每份 ident 的 att 最後多 past_people（陣列，可能空）＝停用（離職）、離職日早於 7 天界線（storeLeftCut_：台北今天往前 7 天）的人，
 //     由「照今天的組織、本來會核他工時」的人拿到（工時名單同一條 apprH：打卡店店長／廠長、人資主管、admin、att.extra），
 //     考勤作廢持有人照 void_hours 的算法也拿到；申請名單、只看名單（督導、總監）、別店店長不給。每筆形狀同 people、一定帶 last_day。
@@ -22,7 +22,7 @@ import { world, post } from './adv/_storeops_world.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NEW_SRC = fs.readFileSync(path.join(ROOT, 'apps-script', 'platform', 'StoreOps.gs'), 'utf8');
 const FIX = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'dzy-store-contract-v2.json'), 'utf8'));
-const BASE_REF = '64b7828';   // 改動前的 origin/main（2026-11-22）：關著開關時的 ident 要跟這版逐位元組相同
+const BASE_REF = '86b8085';   // 改動前的 origin/main（2026-12-16 重接時的主線）：關著開關時的 ident 要跟這版逐位元組相同
 let OLD_SRC = null;
 try { OLD_SRC = execFileSync('git', ['show', BASE_REF + ':apps-script/platform/StoreOps.gs'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8'); } catch (e) { OLD_SRC = null; }
 
@@ -241,7 +241,7 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
 {
   const fx = FIX.responses.ident_past;
   ok(typeof FIX.rules.att_past === 'string' && FIX.rules.att_past.indexOf('ATT_PAST_ON') !== -1, 'C-1 契約 rules.att_past 有說明（含開關名稱）');
-  ok(!!fx && fx.ok === true && J(Object.keys(fx.data)) === J(Object.keys(ON.DZY042).filter((k) => k !== 'sched_units' && k !== 'sched_hq_shift')), 'C-2 契約 ident_past：欄位名與順序同實際店長 ident（不含總監排班兩欄，同 ident_active）', fx && Object.keys(fx.data));
+  ok(!!fx && fx.ok === true && J(Object.keys(fx.data)) === J(Object.keys(ON.DZY042).filter((k) => k !== 'sched_units' && k !== 'sched_hq_shift' && k !== 'hr_sched')), 'C-2 契約 ident_past：欄位名與順序同實際店長 ident（不含總監排班兩欄與 hr_sched，同 ident_active）', fx && Object.keys(fx.data));
   ok(!!fx && J(Object.keys(fx.data.att)) === J(Object.keys(ON.DZY042.att)), 'C-3 契約 ident_past.att 欄位順序同實際（past_people 在最後）', fx && Object.keys(fx.data.att));
   const row = fx && fx.data.att.past_people[0];
   ok(!!row && J(Object.keys(row)) === J(Object.keys(ON.DZY042.att.past_people[0])) && /^\d{4}-\d{2}-\d{2}$/.test(row.last_day), 'C-4 契約範例那一筆的欄位同實際（clock, emp_id, sub, name, last_day）', row);
