@@ -41,7 +41,9 @@ const STEPS_SIZE_CSS = [
   ':root ' + F + ' { height: calc(100dvh - 150px - env(safe-area-inset-bottom, 0px)); min-height: 300px; margin-bottom: -30px; }',
   '}'
 ].join('\n');
-const STEPS_CSS = STEPS_NAV_CSS + '\n' + STEPS_SIZE_CSS;
+/** 新版選單（data-steps="1"）：原型沒有 iframe 外面那圈框線——拿掉外框線與圓角、背景跟殼一致（同營運系統嵌入頁 store-frame 的做法）。沒開 steps 的舊薪酬頁不受影響（選擇器要有 data-steps="1"）。 */
+const STEPS_LOOK_CSS = ':root ' + F + ' { border: 0; border-radius: 0; background: var(--bg); }';
+const STEPS_CSS = STEPS_NAV_CSS + '\n' + STEPS_SIZE_CSS + '\n' + STEPS_LOOK_CSS;
 
 /** 切換新版選單：on＝標記 iframe、藏灰字 bar；off＝還原（分頁列與 bar 都回來） */
 function setSteps(on) {
