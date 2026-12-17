@@ -87,3 +87,31 @@ export function navMessage(viewId) {
   const ok = PAYROLL_PAGES.some((x) => x[0] === viewId);
   return { type: 'dzy-payroll-nav', v: 1, p: ok ? viewId : 'dash' };
 }
+
+/** 薪酬頁要不要走「自己畫進度條」的新版選單：ready 訊息帶 steps:1 才算（舊薪酬頁沒有這欄＝行為完全照舊） */
+export function wantsSteps(readyMsg) {
+  return !!readyMsg && typeof readyMsg === 'object' && readyMsg.type === 'dzy-payroll-ready' && readyMsg.v === 1 && readyMsg.steps === 1;
+}
+
+/** views（manifest.views）依 can(權限) 過濾出「這個使用者可看的分頁 id」；規則同殼的 isViewPermitted（requires 空＝人人可看，否則任一命中） */
+export function permittedIds(views, can) {
+  const list = Array.isArray(views) ? views : [];
+  return list.filter((v) => {
+    const req = Array.isArray(v && v.requires) ? v.requires : [];
+    if (req.length === 0) return true;
+    return req.some((p) => { try { return !!can(p); } catch (e) { return false; } });
+  }).map((v) => v.id);
+}
+
+/** 回給薪酬頁的「可看的分頁」訊息：只留認得的分頁 id，順序照 PAYROLL_PAGES（不信任傳進來的順序與內容） */
+export function stepsMessage(canIds) {
+  const have = new Set(Array.isArray(canIds) ? canIds.filter((x) => typeof x === 'string') : []);
+  return { type: 'dzy-payroll-steps', v: 1, can: PAYROLL_PAGES.map((x) => x[0]).filter((id) => have.has(id)) };
+}
+
+/** 薪酬頁點進度條／小連結 → 要求切到某分頁；不合格回 null（忽略）。是否有權限由呼叫端再驗 */
+export function parseGo(data) {
+  if (!data || typeof data !== 'object' || data.type !== 'dzy-payroll-go' || data.v !== 1) return null;
+  if (typeof data.p !== 'string' || !PAYROLL_PAGES.some((x) => x[0] === data.p)) return null;
+  return { p: data.p };
+}
