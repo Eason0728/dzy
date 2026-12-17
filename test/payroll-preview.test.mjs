@@ -20,7 +20,7 @@ globalThis.window = {
   removeEventListener(t, f) { winListeners[t] = (winListeners[t] || []).filter((x) => x !== f); },
   localStorage: globalThis.localStorage
 };
-globalThis.location = { hostname: 'dzy.mozhuting.com', search: '', pathname: '/', href: 'https://dzy.mozhuting.com/' };
+globalThis.location = { hostname: 'platform.example.test', search: '', pathname: '/', href: 'https://platform.example.test/' };
 function fakeEl(tag) {
   const el = { tag, children: [], attrs: {}, className: '', textContent: '', parentNode: null,
     setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] || null; }, removeAttribute(k) { delete this.attrs[k]; },
