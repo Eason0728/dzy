@@ -133,6 +133,9 @@ export function parseGo(data) {
 export const PREVIEW_ACTIONS = ['payroll_calc'];
 export const PREVIEW_BLOCK_MSG = '正在更新最新資料，請稍候再按一次';   // 設計稿 §7 字串 3（主管核字）
 export const PEEK_TIMEOUT_MS = 4000;
+// 先算作廢（Google 那趟失敗或逾時）：送給薪酬頁後，等它回 dzy-payroll-preview-drop；超過這個時間還沒回，擋下的提示改成叫人重新整理頁面
+export const PREVIEW_VOID_WAIT_MS = 10000;
+export const PREVIEW_RELOAD_MSG = '畫面上的資料還沒更新好，請先重新整理這個頁面，再操作一次';   // 新字串（工程師寫的，未經主管核字）
 // 同 platform/api.js buildRequestBody_ 對代轉 payload 剝掉的欄位：偷看要算出跟真的讀同一把鍵，送出的 payload 必須一樣
 const PEEK_STRIP = ['action', 'code', 'pass', 'admin_key', 'operator', 'adminKey', 'pin_master', 'key', 'level', 'scope', 'account'];
 
@@ -196,42 +199,52 @@ export function callKey(call) {
  * 每個 iframe 一份的預覽狀態機（設計稿 §6-甲）：
  *   沒有預覽 ──送出預覽──▶ 預覽中（擋寫入與匯出）
  *   預覽中 ──同一份請求的正式結果成功──▶ 解除
- *   預覽中 ──正式結果失敗／逾時──▶ 預覽留著（繼續擋；薪酬頁顯示字串 2）
+ *   預覽中 ──正式結果失敗／逾時──▶ 送「先算作廢」給薪酬頁；預覽留著（擋寫入與匯出；payroll_calc 沒有在途的官方請求就放行，才能重試）
  *   預覽留著 ──同一份請求（動作＋參數相同）之後任何一次正式讀取成功──▶ 解除
  *   預覽留著 ──薪酬頁說「這份預覽我丟掉了」（dzy-payroll-preview-drop）或頁面重新載入（dzy-payroll-ready）──▶ 解除
  */
-export function createPreviewTracker() {
+export function createPreviewTracker(nowFn) {
+  const now = typeof nowFn === 'function' ? nowFn : () => Date.now();
   const waiting = new Map();   // id → key：正式結果還沒回
   const tokens = new Map();    // id → 這一筆登記的內部序號（每次 start 遞增；訊息 ID 可能被重用，序號不會）
   const shown = new Set();     // 已送過預覽、正式結果還沒回的 id
   const stale = new Map();     // id → key：送過預覽、正式結果沒成功＝畫面上可能還是預覽
+  const staleAt = new Map();   // id → 作廢訊息送出的時間（毫秒）：薪酬頁 PREVIEW_VOID_WAIT_MS 內沒回 drop，擋下的提示改叫人重新整理
   let seq = 0;
   const mine = (id, token) => token === undefined || tokens.get(id) === token;
+  const unstale = (sid) => { stale.delete(sid); staleAt.delete(sid); };
   return {
     /** 登記一筆預覽請求；回這一筆的內部序號（之後 canPreview／markShown／finish 帶回來，才不會被重用同一個訊息 ID 的別筆請求混淆） */
     start(id, key) { waiting.set(id, typeof key === 'string' ? key : String(id)); seq += 1; tokens.set(id, seq); return seq; },
     /** 這個 id 已經有一筆預覽登記在途（正式結果還沒回）：同 id 的第二個呼叫不可再登記，否則會清掉前一筆的保護 */
     inflight(id) { return waiting.has(id); },
+    /** 有沒有任何一筆登記過預覽的正式請求還在途：沒有＝payroll_calc 一律放行（重試不能被自己上一趟的失敗卡住） */
+    anyInflight() { return waiting.size > 0; },
     /** 沒登記的呼叫（普通讀取）成功：只解除「同一份請求」留下的預覽，不碰任何在途的登記 */
-    release(key) { if (typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid); },
+    release(key) { if (typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) unstale(sid); },
     /** 正式結果還沒回、也還沒送過預覽、而且還是「這一筆」（序號對得上）才可以送 */
     canPreview(id, token) { return waiting.has(id) && !shown.has(id) && mine(id, token); },
     markShown(id, token) { if (waiting.has(id) && mine(id, token)) shown.add(id); },
-    /** 正式結果要送出前呼叫（登記過的呼叫）：ok＝正式讀取成功。之後到的預覽一律丟。序號對不上（別筆請求重用了這個 id）＝只做「成功就解除同一份」 */
+    /** 正式結果要送出前呼叫（登記過的呼叫）：ok＝正式讀取成功。之後到的預覽一律丟。序號對不上（別筆請求重用了這個 id）＝只做「成功就解除同一份」。
+     *  回傳 true＝這一筆預覽已送過、正式沒成功（失敗或逾時）→ 呼叫端要送「先算作廢」給薪酬頁 */
     finish(id, key, ok, token) {
+      let voided = false;
       if (mine(id, token)) {
-        if (shown.has(id) && !ok) stale.set(id, waiting.get(id) || key);
+        if (shown.has(id) && !ok) { stale.set(id, waiting.get(id) || key); staleAt.set(id, now()); voided = true; }
         waiting.delete(id); shown.delete(id); tokens.delete(id);
       }
-      if (ok && typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) stale.delete(sid);
+      if (ok && typeof key === 'string') for (const [sid, k] of Array.from(stale.entries())) if (k === key) unstale(sid);
+      return voided;
     },
     /** 薪酬頁已不再顯示某個 id 的預覽 */
-    drop(id) { stale.delete(id); },
+    drop(id) { unstale(id); },
     /** 頁面重新載入：全部清掉 */
-    reset() { waiting.clear(); tokens.clear(); shown.clear(); stale.clear(); },
+    reset() { waiting.clear(); tokens.clear(); shown.clear(); stale.clear(); staleAt.clear(); },
     /** 擋：有預覽已送、正式還沒回；或正式沒成功、預覽還留著 */
     holding() { return shown.size > 0 || stale.size > 0; },
-    staleCount() { return stale.size; }
+    staleCount() { return stale.size; },
+    /** 作廢訊息送出後 PREVIEW_VOID_WAIT_MS 內薪酬頁一直沒回 drop 的預覽還在嗎（在＝擋下的提示要叫人重新整理頁面） */
+    voidOverdue() { const t = now(); for (const at of staleAt.values()) if (t - at >= PREVIEW_VOID_WAIT_MS) return true; return false; }
   };
 }
 
@@ -239,6 +252,11 @@ export function createPreviewTracker() {
 export function parsePreviewDrop(data) {
   if (!data || typeof data !== 'object' || data.type !== 'dzy-payroll-preview-drop' || data.v !== 1) return null;
   return typeof data.id === 'string' && ID_RE.test(data.id) ? data.id : null;
+}
+
+/** 先算作廢：官方（Google）那趟失敗或逾時，通知薪酬頁「這個 id 的先算數字不算數」。沿用預覽訊息的形狀（舊薪酬頁看到 result 是 null 會直接忽略），多一個 preview_void:true */
+export function previewVoidMessage(id) {
+  return { type: 'dzy-payroll-preview', v: 1, id, result: null, cached_at: null, data_at: null, preview_void: true };
 }
 
 /** 薪酬頁收到的預覽訊息 */

@@ -7,7 +7,7 @@ import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
 
 import { payrollTarget, parseCall, toPageResult, navMessage, routeOf, wantsSteps, stepsMessage, parseGo, permittedIds,
-  wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, PREVIEW_BLOCK_MSG, PEEK_TIMEOUT_MS,
+  wantsPreview, peekUrlOf, buildPeekBody, parsePeek, blockedWhileHolding, createPreviewTracker, previewMessage, previewVoidMessage, PREVIEW_BLOCK_MSG, PREVIEW_RELOAD_MSG, PEEK_TIMEOUT_MS,
   callKey, parsePreviewDrop, isOkResult } from './bridge.js';
 import manifest from './manifest.js';
 import { proxyUrl } from '../../platform/api.js';
@@ -126,8 +126,11 @@ async function onMessage(e) {
   if (!call) return;
   const frame = state.frame, origin = state.target.origin, ctx = state.ctx, pv = state.pv;
   // 預覽中（畫面上是 mini 先算的數字、Google 的還沒成功回來）：寫入與匯出不送（第二道擋；薪酬頁自己也會擋）。沒有人送 preview:1 時永遠不會進來
-  if (pv.holding() && blockedWhileHolding(call.action)) {
-    frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: { ok: false, error: 'preview_pending', message: PREVIEW_BLOCK_MSG } }, origin);
+  // 例外：payroll_calc 在「沒有任何官方請求在途」時一律放行——Google 那趟失敗或逾時後，重算要能重試（不然永遠被自己上一趟的失敗卡住）
+  if (pv.holding() && blockedWhileHolding(call.action) && !(call.action === 'payroll_calc' && !pv.anyInflight())) {
+    // 作廢訊息送出後薪酬頁 10 秒內沒回 drop：提示改成叫人重新整理頁面
+    const message = pv.voidOverdue() ? PREVIEW_RELOAD_MSG : PREVIEW_BLOCK_MSG;
+    frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: { ok: false, error: 'preview_pending', message } }, origin);
     return;
   }
   let r;
@@ -151,12 +154,15 @@ async function onMessage(e) {
     } catch (err) { registered = false; key = null; }
   }
   try { r = await ctx.api.call(to.ns, to.action, to.payload); } catch (err) { r = { ok: false, error: '網路連線失敗，請稍後再試', status: 0 }; }
+  let voided = false;
   try {
     const ok = isOkResult(r);
-    if (registered) pv.finish(call.id, key, ok, token);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋；成功＝同一份請求的預覽都解除
+    if (registered) voided = pv.finish(call.id, key, ok, token);   // 之後才到的預覽一律丟；失敗＝預覽留著、繼續擋（並通知薪酬頁作廢）；成功＝同一份請求的預覽都解除
     else if (ok && pv.staleCount() > 0) pv.release(key !== null ? key : callKey(call));   // 沒登記的呼叫只能「解除同一份請求的 stale」，不碰別人的在途狀態；算不出鍵＝不解除（多擋）
   } catch (err) { /* 狀態機出錯不影響結果照送；最壞是多擋（維持原狀） */ }
   if (!state || state.frame !== frame || !frame.contentWindow) return;   // 已切走
+  // 先算的數字已經顯示、Google 那趟卻失敗或逾時：先通知作廢（要在正式結果之前，薪酬頁收到結果就不再認這個 id），薪酬頁回 drop 才放開存檔
+  if (voided) frame.contentWindow.postMessage(previewVoidMessage(call.id), origin);
   frame.contentWindow.postMessage({ type: 'dzy-payroll-result', v: 1, id: call.id, result: toPageResult(r) }, origin);
 }
 

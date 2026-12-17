@@ -89,6 +89,23 @@ tr.finish('z', 'K2', true); ok(!tr.holding(), '1r5: 同一份請求之後讀成�
 tr.start('c', 'K3'); tr.markShown('c'); tr.finish('c', 'K3', false); tr.drop('c'); ok(!tr.holding(), '1r6: 薪酬頁說丟掉預覽＝解除');
 tr.start('d', 'K4'); tr.markShown('d'); tr.finish('d', 'K4', false); tr.reset(); ok(!tr.holding(), '1r7: 頁面重新載入＝解除');
 tr.start('e', 'K5'); tr.finish('e', 'K5', false); ok(!tr.holding(), '1r8: 沒送過預覽的失敗不會擋');
+{ // 1r9. 先算作廢與 10 秒計時（假時鐘）
+  let t = 1000; const t2 = bridge.createPreviewTracker(() => t);
+  ok(!t2.anyInflight() && !t2.voidOverdue(), '1r9a: 一開始沒有在途、沒有逾時');
+  const tk = t2.start('a', 'K'); ok(t2.anyInflight(), '1r9b: 登記後有在途');
+  t2.markShown('a', tk);
+  eq(t2.finish('a', 'K', false, tk), true, '1r9c: 預覽已送、正式失敗＝要送作廢（回 true）');
+  ok(!t2.anyInflight() && t2.holding(), '1r9d: 在途沒了、預覽留著');
+  t += bridge.PREVIEW_VOID_WAIT_MS - 1; ok(!t2.voidOverdue(), '1r9e: 9.999 秒還沒逾時');
+  t += 1; ok(t2.voidOverdue(), '1r9f: 滿 10 秒逾時');
+  t2.drop('a'); ok(!t2.voidOverdue() && !t2.holding(), '1r9g: drop 後不再逾時、不再擋');
+  const t3 = t2.start('b', 'K'); t2.markShown('b', t3); eq(t2.finish('b', 'K', true, t3), false, '1r9h: 成功不送作廢');
+  const t4 = t2.start('c', 'K'); eq(t2.finish('c', 'K', false, t4), false, '1r9i: 沒送過預覽的失敗不送作廢');
+  const t5 = t2.start('d', 'K'); t2.markShown('d', t5); t2.finish('d', 'K', false, t5); t += 20000; t2.reset(); ok(!t2.voidOverdue(), '1r9j: reset 清掉計時');
+  const t6 = t2.start('e', 'K'); t2.markShown('e', t6); t2.finish('e', 'K', false, t6); t += 20000; t2.release('K'); ok(!t2.voidOverdue() && !t2.holding(), '1r9k: 同一份請求讀回成功也清掉計時');
+  eq(bridge.previewVoidMessage('x1'), { type: 'dzy-payroll-preview', v: 1, id: 'x1', result: null, cached_at: null, data_at: null, preview_void: true }, '1r9l: 作廢訊息形狀');
+  eq(bridge.parsePeek({ ok: true, hit: true, age_ms: 1, data_at: DAT, res: null }), null, '1r9m: result 是 null 的訊息本來就不會被當成預覽顯示（舊薪酬頁會忽略作廢訊息）');
+}
 eq(bridge.callKey({ action: 'payroll_month', payload: { ym: '2026-11', store: 'CF' } }), bridge.callKey({ action: 'payroll_month', payload: { store: 'CF', ym: '2026-11' } }), '1r9: 同一份請求的識別不看鍵順序');
 ok(bridge.callKey({ action: 'payroll_month', payload: { store: 'CF' } }) !== bridge.callKey({ action: 'payroll_month', payload: { store: 'MS' } }), '1r10: 不同店不同識別');
 eq(bridge.parsePreviewDrop({ type: 'dzy-payroll-preview-drop', v: 1, id: 'c1_x' }), 'c1_x', '1r11: 丟掉預覽訊息');
@@ -194,12 +211,15 @@ ok(pv && typeof pv.data_at === 'string' && isFinite(Date.parse(pv.data_at)), '4e
   await m.send(msg('p3', 'payroll_calc', null, { preview: 1 })); await tick(5);
   eq(types(m.frame), ['dzy-payroll-preview:p3'], '5c: 預覽先送');
   m.pending[0].resolve({ ok: false, error: '舊系統回應逾時，請稍後再試', status: 504 }); await tick();
-  eq(m.frame.posted[1].m.result.ok, false, '5d: 正式失敗照送失敗（薪酬頁顯示字串 2）');
+  eq(types(m.frame), ['dzy-payroll-preview:p3', 'dzy-payroll-preview:p3', 'dzy-payroll-result:p3'], '5d0: 正式失敗＝先送「先算作廢」（同一個 id），再送失敗的正式結果');
+  eq(m.frame.posted[1].m, { type: 'dzy-payroll-preview', v: 1, id: 'p3', result: null, cached_at: null, data_at: null, preview_void: true }, '5d1: 作廢訊息沿用預覽訊息的形狀、多 preview_void:true');
+  eq(m.frame.posted[2].m.result.ok, false, '5d: 正式失敗照送失敗（薪酬頁顯示字串 2）');
   // 不變式 C（驗收第 1 輪缺口）：Google 沒有成功回來就不算回來 → 預覽還在畫面上，寫入與匯出照擋
   await m.send(msg('w4', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
   await m.send(msg('x4', 'payroll_attendance_export', { store: 'CF', ym: '2026-11' }));
   eq(m.calls.length, 1, '5e: 正式失敗後寫入與匯出都沒送出');
-  eq(m.frame.posted.slice(2).map((x) => x.m.result.error), ['preview_pending', 'preview_pending'], '5f: 直接回 preview_pending');
+  eq(m.frame.posted.slice(3).map((x) => x.m.result.error), ['preview_pending', 'preview_pending'], '5f: 直接回 preview_pending');
+  eq(m.frame.posted.slice(3).map((x) => x.m.result.message), [bridge.PREVIEW_BLOCK_MSG, bridge.PREVIEW_BLOCK_MSG], '5f2: 作廢後 10 秒內擋下的提示還是「稍候再按一次」');
   // 出路一：別份請求成功不解除；同一份請求重讀成功＝解除
   await m.send(msg('r5', 'payroll_month', { store: 'MS', ym: '2026-11' }));
   m.pending[1].resolve({ ok: true, data: { v: 'ms' } }); await tick();
@@ -209,12 +229,70 @@ ok(pv && typeof pv.data_at === 'string' && isFinite(Date.parse(pv.data_at)), '4e
   m.pending[2].resolve({ ok: true, data: { v: 'new' } }); await tick();
   await m.send(msg('w6', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
   eq(m.calls.length, 3, '5h: 同一店同月份的月份讀取成功也不解除（鍵含動作；留著的是 payroll_calc 的預覽）');
-  await m.send(msg('w6b', 'payroll_calc', { store: 'CF', ym: '2026-11', inputs: {} }));
-  eq(m.calls.length, 3, '5h2: 同一份重算也被擋——重算是寫入，預覽留著時一律擋；出路是薪酬頁丟掉預覽（5i）或頁面重新載入（5l）。C1-4 薪資頁在 Google 失敗時要送 dzy-payroll-preview-drop');
-  await m.send({ type: 'dzy-payroll-preview-drop', v: 1, id: 'p3' });
-  await m.send(msg('w6c', 'payroll_calc', { store: 'CF', ym: '2026-11', inputs: {} }));
-  eq(m.calls.length, 4, '5h3: 丟掉預覽後重算照送');
+  // 重試：Google 那趟失敗後沒有官方請求在途，payroll_calc 一律放行（不再被自己上一趟的失敗永遠卡住）；存檔類仍擋到薪酬頁 drop 或同一份讀回成功
+  await m.send(msg('w6b', 'payroll_calc'));   // 跟 p3 同一份資料（鍵相同）
+  eq(m.calls.length, 4, '5h2: 官方那趟失敗後、沒有官方請求在途：重算放行（可重試）');
+  await m.send(msg('w6d', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 4, '5h2b: 重算還在途、預覽留著：存檔仍擋');
+  m.pending[3].resolve({ ok: true, data: { v: 'retry' } }); await tick();
+  await m.send(msg('w6e', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+  eq(m.calls.length, 5, '5h3: 重算成功（同一份資料讀回）＝解除，存檔放行');
   m.unmount();
+}
+{ // 5h4. 重試也失敗、之後走 drop 這條出路；官方請求在途時重算仍擋（不同時兩個重算）
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, data_at: DAT, res: { ok: true, v: 'old' } }) }));
+  const m = mountWith();
+  await m.send(msg('q1', 'payroll_calc', null, { preview: 1 })); await tick(5);
+  await m.send(msg('q1b', 'payroll_calc', null, { preview: 1 }));
+  eq(m.calls.length, 1, '5h4a: 預覽已顯示、官方還在途：第二個重算擋');
+  m.pending[0].resolve({ ok: false, error: '逾時', status: 504 }); await tick();
+  ok(m.frame.posted.some((x) => x.m.preview_void === true && x.m.id === 'q1'), '5h4b: 逾時（失敗）也送作廢');
+  await m.send(msg('q2', 'payroll_calc', null, { preview: 1 })); await tick(5);
+  eq(m.calls.length, 2, '5h4c: 重試放行');
+  await m.send(msg('q2b', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 2, '5h4c2: 重試還在途（預覽也顯示了）：存檔擋');
+  m.pending[1].resolve({ ok: false, error: '逾時', status: 504 }); await tick();
+  await m.send({ type: 'dzy-payroll-preview-drop', v: 1, id: 'q1' });
+  await m.send(msg('q3b', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 2, '5h4c3: 只丟掉第一筆、第二筆（重試也失敗）的預覽還在：仍擋');
+  await m.send({ type: 'dzy-payroll-preview-drop', v: 1, id: 'q2' });
+  await m.send(msg('q3', 'payroll_bonus_set', { store: 'CF', ym: '2026-11', bonuses: [] }));
+  eq(m.calls.length, 3, '5h4d: 薪酬頁 drop＝存檔放行');
+  m.unmount();
+}
+{ // 5h5. 沒有預覽、從沒失敗：作廢訊息一個都不會出現（舊薪酬頁、沒命中、正式先回來）
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: false }) }));
+  const m = mountWith();
+  await m.send(msg('n1', 'payroll_calc', null, { preview: 1 })); await tick(5);
+  m.pending[0].resolve({ ok: false, error: 'x', status: 504 }); await tick();
+  await m.send(msg('n2', 'payroll_month')); m.pending[1].resolve({ ok: false, error: 'x', status: 504 }); await tick();
+  eq(types(m.frame), ['dzy-payroll-result:n1', 'dzy-payroll-result:n2'], '5h5: 沒顯示過預覽＝不送作廢，也不擋');
+  m.unmount();
+}
+{ // 5h6. 作廢後薪酬頁 10 秒內沒回 drop：擋下的提示改叫人重新整理（用假時鐘，不真的等）
+  peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, data_at: DAT, res: { ok: true, v: 'old' } }) }));
+  const realNow = Date.now; let clock = realNow.call(Date);
+  Date.now = () => clock;
+  try {
+    eq(bridge.PREVIEW_VOID_WAIT_MS, 10000, '5h6-: 等薪酬頁回 drop 的上限寫死 10 秒（交辦定的）');
+    const m = mountWith();
+    await m.send(msg('t1', 'payroll_calc', null, { preview: 1 })); await tick(5);
+    m.pending[0].resolve({ ok: false, error: '逾時', status: 504 }); await tick();
+    clock += bridge.PREVIEW_VOID_WAIT_MS - 1;
+    await m.send(msg('t2', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+    eq(m.frame.posted[m.frame.posted.length - 1].m.result.message, bridge.PREVIEW_BLOCK_MSG, '5h6a: 差 1 毫秒滿 10 秒：還是「稍候再按一次」');
+    clock += 1;
+    await m.send(msg('t3', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+    eq(m.frame.posted[m.frame.posted.length - 1].m.result, { ok: false, error: 'preview_pending', message: bridge.PREVIEW_RELOAD_MSG }, '5h6b: 滿 10 秒薪酬頁還沒回 drop：提示改叫人重新整理頁面');
+    ok(/重新整理/.test(bridge.PREVIEW_RELOAD_MSG) && !/[A-Za-z_]{4,}/.test(bridge.PREVIEW_RELOAD_MSG), '5h6c: 新字串是白話、沒有英文代碼');
+    ok(bridge.PREVIEW_RELOAD_MSG !== bridge.PREVIEW_BLOCK_MSG, '5h6d: 兩個提示不同');
+    eq(m.calls.length, 1, '5h6e: 兩次存檔都沒送出');
+    await m.send(msg('t4', 'payroll_calc', null)); eq(m.calls.length, 2, '5h6f: 重新整理之前重算也照樣放行');
+    await m.send({ type: 'dzy-payroll-preview-drop', v: 1, id: 't1' });
+    await m.send(msg('t5', 'payroll_input_set', { store: 'CF', ym: '2026-11', inputs: {} }));
+    eq(m.calls.length, 3, '5h6g: drop 一到就放行');
+    m.unmount();
+  } finally { Date.now = realNow; }
 }
 { // 5i. 出路二、三：薪酬頁說丟掉預覽、頁面重新載入
   peekFetch(async () => ({ status: 200, json: async () => ({ ok: true, hit: true, age_ms: 10, data_at: DAT, res: { ok: true, v: 'old' } }) }));
@@ -315,7 +393,7 @@ ok(pv && typeof pv.data_at === 'string' && isFinite(Date.parse(pv.data_at)), '4e
   ok(start > 0 && end > start, '9b: 找得到預覽分支與正式呼叫');
   const outside = body.slice(0, start) + body.slice(end, body.indexOf('frame.contentWindow.postMessage({ type: \'dzy-payroll-result\', v: 1, id: call.id, result: toPageResult(r) }'));
   ok(!/callKey\(|pv\.start\(|peekOnce\(/.test(outside.replace(/pv\.finish\([^)]*\)|pv\.release\([^)]*\)/g, '')), '9b: 預覽分支之外沒有算鍵、登記、偷看');
-  ok(/if \(registered\) pv\.finish/.test(outside) && /else if \(ok && pv\.staleCount\(\) > 0\) pv\.release/.test(outside), '9b: 收尾只在登記過、或「預覽留著且這次成功」時才碰狀態機');
+  ok(/if \(registered\) voided = pv\.finish/.test(outside) && /else if \(ok && pv\.staleCount\(\) > 0\) pv\.release/.test(outside), '9b: 收尾只在登記過、或「預覽留著且這次成功」時才碰狀態機');
   ok(/try \{\s*const ok = isOkResult\(r\);/.test(outside), '9b: 收尾的狀態機操作包在 try 裡（出錯＝維持原狀，不影響結果）');
   ok(/try \{\s*key = callKey\(call\);/.test(body.slice(start, end)), '9b: 預覽分支的鍵計算包在 try 裡（算不出＝不預覽）');
 }
