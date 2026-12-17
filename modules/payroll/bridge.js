@@ -120,7 +120,7 @@ export function parseGo(data) {
   return { p: data.p };
 }
 
-/* ═════ 先顯示 mini 先算的結果（薪資快速通道 C1-3，2026-12-17；取代 A2「讀取暫存」；設計稿 _brain_out/payroll-to-mini-1217/design.md 第 4 節）═════
+/* ═════ 先顯示 mini 先算的結果（薪資快速通道 C1-3，2026-12-17；取代 A2「讀取暫存」；設計稿 payroll-to-mini-1217 第 4 節）═════
  * 薪酬頁的呼叫帶 preview:1、而且動作在 PREVIEW_ACTIONS 裡 → 轉接同時送兩個請求：
  *   真的送（照舊 ctx.api.call，跟改版前一模一樣）＋偷看（POST <平台>/proxy-peek；mini 代轉問本機 payfast 有沒有先算好的結果，永不打薪資後端）。
  * 偷看先回而且有資料、真的還沒回 → 送 {type:'dzy-payroll-preview', v:1, id, result, cached_at, data_at}（舊薪酬頁不認得、直接忽略；data_at＝先算用的資料時間，畫面一定要標）；
