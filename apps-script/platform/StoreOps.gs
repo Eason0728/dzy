@@ -1235,8 +1235,19 @@ function handleSvcStoreRoster_(payload) {
     return p.status === 'active' && p.unit === unit && STORE_SUB_STAFF_RE.test(p.emp);
   }).sort(function (a, b) { return a.emp < b.emp ? -1 : (a.emp > b.emp ? 1 : 0); });
   var logMap = list.length ? storeEpochLogMap_() : {};
+  // 2026-12-18（營運系統考勤月結「核定逾期次數」總部拆部門）：多回單位／部門的中文名（讀 org 表，現在登記的）。
+  // 選填欄位：unit_name＝單位名；dept＝主要部門代碼（空白不給）；dept_name＝部門名（org 沒有或停用不給名）。舊的呼叫端不看這幾欄、不受影響
+  var org = list.length ? stfReadOrg_() : null;
   return { ok: true, data: { staff: list.map(function (p) {
-    return { sub: p.emp, emp_no: p.emp, name: p.name, title: p.title, unit: p.unit, epoch: storeEpoch_(p, logMap) };
+    var o = { sub: p.emp, emp_no: p.emp, name: p.name, title: p.title, unit: p.unit, epoch: storeEpoch_(p, logMap) };
+    var un = org && org.unit[p.unit];
+    if (un && un.name) o.unit_name = un.name;
+    if (p.dept) {
+      o.dept = p.dept;
+      var dp = org && org.dept[p.dept];
+      if (dp && dp.name) o.dept_name = dp.name;
+    }
+    return o;
   }) } };
 }
 

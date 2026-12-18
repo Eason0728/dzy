@@ -285,7 +285,7 @@ function noDirSched(id) {
   // 1c. inactive、roster、ticket、錯誤
   ok(eq(app.ident('DZY999'), { sub: 'DZY999', active: false }) && eq(FIX.responses.ident_inactive.data, { sub: 'DZY023', active: false }), '1 契約 ident_inactive 形狀 {sub, active:false}');
   const r = post(app.sb, 'svcStoreRoster', { svc_key: SVC, unit: 'mzt-gf' });
-  ok(eq(r, { ok: true, data: { staff: [{ sub: 'DZY023', emp_no: 'DZY023', name: '陳小明', title: 'sm', unit: 'mzt-gf', epoch: '2026-03-01' }, { sub: 'DZY031', emp_no: 'DZY031', name: '李計時', title: 'pt', unit: 'mzt-gf', epoch: '2026-05-01' }] } }) && eq(r, FIX.responses.roster), '1 契約 roster：逐欄相同、依 emp_no 排序', r);
+  ok(eq(r, { ok: true, data: { staff: [{ sub: 'DZY023', emp_no: 'DZY023', name: '陳小明', title: 'sm', unit: 'mzt-gf', epoch: '2026-03-01', unit_name: '新竹光復' }, { sub: 'DZY031', emp_no: 'DZY031', name: '李計時', title: 'pt', unit: 'mzt-gf', epoch: '2026-05-01', unit_name: '新竹光復' }] } }) && eq(r, FIX.responses.roster), '1 契約 roster：逐欄相同、依 emp_no 排序', r);
   app.props.STORE_SSO_UNITS = 'mzt-gf';
   const tk = post(app.sb, 'ssoTicket', { aud: 'store' }, app.login('DZY023'));
   ok(tk.ok && eq(keysOf(tk), keysOf(FIX.responses.ssoTicket)) && eq(keysOf(tk.data), ['ticket', 'expires_in']) && /^[0-9a-f]{64}$/.test(tk.data.ticket) && tk.data.expires_in === 60 && /^[0-9a-f]{64}$/.test(FIX.responses.ssoTicket.data.ticket), '1 契約 ssoTicket：{ok,data:{ticket 64 hex, expires_in 60}}', tk);
@@ -367,8 +367,11 @@ function noDirSched(id) {
   ok(eq(app.ident('DZY002'), { sub: 'DZY002', active: false }), '2 Who：登入帳號被停用 → inactive');
   // Roster：只有 active、依 emp_no
   const ro = post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'mzt-gf' });
-  ok(eq(ro.data.staff.map((x) => x.sub), ['DZY001', 'DZY002', 'DZY003', 'DZY008']) && ro.data.staff.every((x) => eq(keysOf(x), ['sub', 'emp_no', 'name', 'title', 'unit', 'epoch'])), '2 Roster：只有 active、依 emp_no 排序、欄位六個', ro);
+  ok(eq(ro.data.staff.map((x) => x.sub), ['DZY001', 'DZY002', 'DZY003', 'DZY008']) && ro.data.staff.every((x) => eq(keysOf(x), ['sub', 'emp_no', 'name', 'title', 'unit', 'epoch', 'unit_name'])), '2 Roster：只有 active、依 emp_no 排序、欄位六個＋unit_name（沒有部門的人不帶 dept）', ro);
   ok(eq(post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'nowhere' }).data.staff, []), '2 Roster：沒有這個單位 → 空名單');
+  // 2026-12-18 名稱欄：有部門的人多 dept＋dept_name（org 中文名）；單位一律 unit_name；沒有部門的不帶 dept
+  const hqs = post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'dzy-hq' }).data.staff, hr = hqs.find((x) => x.sub === 'DZY020');
+  ok(hr && hr.dept === 'hr' && typeof hr.dept_name === 'string' && hr.dept_name && typeof hr.unit_name === 'string' && hr.unit_name && post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'mzt-hq' }).data.staff.every((x) => !('dept' in x) && !!x.unit_name), '2 Roster：unit_name／dept／dept_name（org 中文名）；沒部門不帶 dept', hr);
   // 分派：三支不上全域寫入鎖（自己控制鎖）；不在 dryrun READ_ACTIONS
   const mut = /MUTATING_ACTIONS = \{([\s\S]*?)\};/.exec(SRC.find(([f]) => f === 'Code.gs')[1])[1];
   ok(!/svcStore/.test(mut), '2 三支 svcStore* 不在 MUTATING_ACTIONS（兌換自己用 LockService 包 get＋remove）');
