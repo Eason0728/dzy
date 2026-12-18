@@ -653,6 +653,26 @@ textarea.input:disabled {
   margin-left: 6px;
 }
 
+/* 分頁列最右邊的連結＋手機「⋯」（2026-12-19，營運工具改外觀第 2、4 點；所有模組共用這條分頁列）
+   電腦：連結靠右（分頁多到要捲動時黏在右邊）、「⋯」收起來；手機（≤860px）：一排最多 4 個分頁，其餘與連結收進「⋯」。 */
+[data-role="view-nav"] .vt-link {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  position: sticky;
+  right: 0;
+  padding: 6px 0 6px 18px;
+  background: var(--card);
+  color: var(--brand);
+  font-size: calc(13px * var(--fz));
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  text-decoration: none;
+}
+[data-role="view-nav"] .vt-link::after { content: " \2197"; }
+[data-role="view-nav"] .vt-link:hover { text-decoration: underline; }
+[data-role="view-nav"] .vt-more-wrap { display: none; }
+
 /* 內容區：靠左、與頂端頁名對齊（覆蓋 base.css .page 的置中窄欄） */
 .app-main .page {
   max-width: 1180px;
@@ -1424,6 +1444,82 @@ textarea.input:disabled {
   }
   .app-main .page { padding: 12px 16px calc(84px + env(safe-area-inset-bottom, 0px)); }
   [data-role="view-nav"] { padding: 0 6px; margin-top: 0; }
+  /* 分頁列（2026-12-19）：一排最多 4 個分頁＋「⋯」，不橫向捲動；名字太長就縮成「…」 */
+  [data-role="view-nav"] { overflow: visible; }
+  [data-role="view-nav"] .nav-item {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 12px 4px;
+    justify-content: center;
+    text-align: center;
+    gap: 0;
+  }
+  [data-role="view-nav"] .nav-item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-role="view-nav"] .nav-item .badge { margin-left: 3px; }
+  [data-role="view-nav"] .vt-over,
+  [data-role="view-nav"] .vt-link { display: none; }
+  [data-role="view-nav"] .vt-more-wrap { display: block; flex: none; }
+  [data-role="view-nav"] .vt-more {
+    position: relative;
+    min-width: 44px;
+    height: 100%;
+    padding: 12px 8px;
+    border: none;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(20px * var(--fz));
+    font-weight: var(--fw-bold);
+    line-height: 1;
+    cursor: pointer;
+  }
+  [data-role="view-nav"] .vt-more.is-active { color: var(--brand); border-bottom-color: var(--tab-line); }
+  [data-role="view-nav"] .vt-more .vt-dot {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--brand);
+  }
+  [data-role="view-nav"] .vt-more .vt-dot.err { background: var(--danger); }
+  [data-role="view-nav"] .vt-menu {
+    position: absolute;
+    top: 100%;
+    right: 6px;
+    min-width: 170px;
+    max-width: calc(100vw - 12px);
+    padding: 6px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card-hover);
+    z-index: 25;
+  }
+  [data-role="view-nav"] .vt-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    font-size: calc(15px * var(--fz));
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  [data-role="view-nav"] .vt-menu-item:hover { background: var(--bg); }
+  [data-role="view-nav"] .vt-menu-item.is-active { color: var(--brand); font-weight: var(--fw-bold); }
+  [data-role="view-nav"] .vt-menu-item.is-active::after { content: "\2713"; }
+  [data-role="view-nav"] .vt-menu-item.vt-menu-link { color: var(--brand); border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+  [data-role="view-nav"] .vt-menu-item.vt-menu-link::after { content: "\2197"; }
+  [data-role="view-nav"] .vt-menu-item .badge { flex: none; margin-left: auto; }
 
   .m-bar {
     display: flex;

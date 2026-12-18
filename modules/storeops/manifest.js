@@ -19,6 +19,8 @@ export default {
   requires: ['platform.storeops'],
   // 頁頂分頁＝營運系統送來的選單（platform/tabs.js）；views 只剩一個當進入權限的門
   dynamicTabs: true,
+  // 「在新分頁開啟」畫在管理系統分頁列最右邊（2026-12-19；網址＝embed.js 的 STORE_BASE，test/tabbar-overflow.test.mjs 比對）
+  tabLink: { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' },
   views: [
     { id: 'main', name: '營運工具', requires: ['platform.storeops'] }
   ],

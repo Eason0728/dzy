@@ -55,3 +55,41 @@ export function alertViewId(manifest, item, permitted) {
   return view ? view.id : null;
 }
 
+
+// ============================================================
+// 分頁列：手機一排最多四個、其餘收進「⋯」＋右端連結（2026-12-19，主管同意「營運工具改外觀」第 2、4 點）
+// 全部模組共用同一條分頁列，所以這裡只做純計算；畫面在 platform/shell.js renderViewNav。
+// ============================================================
+
+/** 手機（≤860px）分頁列一排最多放幾個分頁；超過的收進「⋯」 */
+export const MOBILE_TABS_MAX = 4;
+
+/**
+ * items → 哪些收進「⋯」：{ over: 收進去的分頁, overActive: 目前分頁在裡面, overBadge: 裡面有待辦數字, overErr: 裡面有紅色（異常）數字 }
+ * 只有 items 超過 max 個才收；剛好 max 個以內一個都不收。items 每個至少有 id；badge／err 可省略。
+ */
+export function splitTabs(items, curId, max = MOBILE_TABS_MAX) {
+  const list = Array.isArray(items) ? items : [];
+  const over = list.length > max ? list.slice(max) : [];
+  return {
+    over,
+    overActive: over.some((t) => t && t.id === curId),
+    overBadge: over.some((t) => t && t.badge > 0),
+    overErr: over.some((t) => t && t.badge > 0 && t.err === true)
+  };
+}
+
+/**
+ * manifest.tabLink（選填）：分頁列最右邊的連結（營運工具的「在新分頁開啟」）。
+ * { text: 1~12 字, href: https 網址（無帳密）}；不合格回 null（殼就不畫）。manifest 是殼自己打包的程式，不是 iframe 傳來的資料。
+ */
+export function tabLinkOf(manifest) {
+  const l = manifest && manifest.tabLink;
+  if (!l || typeof l !== 'object') return null;
+  if (typeof l.text !== 'string' || !l.text.trim() || l.text.length > 12) return null;
+  if (typeof l.href !== 'string' || l.href.length > 300 || /[\u0000- \\]/.test(l.href)) return null;
+  let u;
+  try { u = new URL(l.href); } catch (e) { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  return { text: l.text.trim(), href: u.href };
+}
