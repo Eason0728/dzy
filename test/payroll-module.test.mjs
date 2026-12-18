@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseCall, toPageResult, payrollTarget, PAYROLL_ORIGIN, PAYROLL_PAGES, navMessage, routeOf } from '../modules/payroll/bridge.js';
+import { parseCall, toPageResult, payrollTarget, PAYROLL_ORIGIN, PAYROLL_PAGES, navMessage, routeOf, wantsSteps, stepsMessage, parseGo, permittedIds } from '../modules/payroll/bridge.js';
 import manifest from '../modules/payroll/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
 
@@ -69,5 +69,35 @@ t('改道：payroll_dzy_xmap → 平台 payrollXmap，payload 一律 {}（跨店
   const c = parseCall({ type: 'dzy-payroll-call', v: 1, id: 'x1', action: 'payroll_dzy_xmap', body: { store: 'CF', admin_key: 'K', emp_ids: ['CF01'] } });
   assert.deepEqual(routeOf(c), { ns: 'platform', action: 'payrollXmap', payload: {} });
   assert.equal(routeOf(parseCall({ type: 'dzy-payroll-call', v: 1, id: 'x2', action: 'payroll_xmap_get', body: {} })).ns, 'payroll');
+});
+t('握手：只有 ready 帶 steps:1 才算新版薪酬頁（舊頁、版本不符、別種訊息一律不算）', () => {
+  assert.equal(wantsSteps({ type: 'dzy-payroll-ready', v: 1, steps: 1 }), true);
+  for (const bad of [null, undefined, 'x', {}, { type: 'dzy-payroll-ready', v: 1 }, { type: 'dzy-payroll-ready', v: 1, steps: 2 },
+    { type: 'dzy-payroll-ready', v: 1, steps: '1' }, { type: 'dzy-payroll-ready', v: 2, steps: 1 }, { type: 'dzy-payroll-nav', v: 1, steps: 1 }]) {
+    assert.equal(wantsSteps(bad), false, JSON.stringify(bad));
+  }
+});
+t('steps 訊息：只留認得的分頁、順序照 PAYROLL_PAGES、去重；亂傳一律變空', () => {
+  assert.deepEqual(stepsMessage(['run', 'emp', 'emp', 'evil', 7, '__proto__']), { type: 'dzy-payroll-steps', v: 1, can: ['emp', 'run'] });
+  assert.deepEqual(stepsMessage(PAYROLL_PAGES.map((x) => x[0])).can, PAYROLL_PAGES.map((x) => x[0]));
+  for (const bad of [null, undefined, 'run', {}, 5]) assert.deepEqual(stepsMessage(bad), { type: 'dzy-payroll-steps', v: 1, can: [] });
+});
+t('可看的分頁：依 manifest views 的 requires 與 can 過濾（有 payroll.write 沒 payroll.admin → 少集團總覽；can 拋錯＝不可看）', () => {
+  const write = (p) => p === 'payroll.write';
+  const ids = permittedIds(manifest.views, write);
+  assert.equal(ids.length, 12);
+  assert.ok(!ids.includes('group'));
+  assert.equal(permittedIds(manifest.views, () => true).length, 13);
+  assert.deepEqual(permittedIds(manifest.views, () => false), []);
+  assert.deepEqual(permittedIds(manifest.views, () => { throw new Error('x'); }), []);
+  assert.deepEqual(permittedIds(null, write), []);
+});
+t('前往訊息：認得的分頁才收，其餘（不認得、型別不對、版本不符）回 null', () => {
+  assert.deepEqual(parseGo({ type: 'dzy-payroll-go', v: 1, p: 'run' }), { p: 'run' });
+  for (const id of PAYROLL_PAGES.map((x) => x[0])) assert.deepEqual(parseGo({ type: 'dzy-payroll-go', v: 1, p: id }), { p: id });
+  for (const bad of [null, undefined, 'x', {}, { type: 'dzy-payroll-go', v: 1 }, { type: 'dzy-payroll-go', v: 1, p: 'evil' }, { type: 'dzy-payroll-go', v: 1, p: ['run'] },
+    { type: 'dzy-payroll-go', v: 1, p: '__proto__' }, { type: 'dzy-payroll-go', v: 1, p: 'RUN' }, { type: 'dzy-payroll-go', v: 2, p: 'run' }, { type: 'dzy-payroll-nav', v: 1, p: 'run' }]) {
+    assert.equal(parseGo(bad), null, JSON.stringify(bad));
+  }
 });
 console.log('全部通過 ' + n);
