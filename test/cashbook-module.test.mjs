@@ -21,9 +21,8 @@ import {
   needsAcctLock, storesToAlert, errText, parseSubjects, validateSubjects, safeUrl
 } from '../modules/cashbook/lib/util.js';
 
-import { prevMonth, dayLabel, filterRows, groupByDate, amountSign, voidCount, compareToPrev, docLabel } from '../modules/cashbook/lib/rows-view.js';
-import { CSS as CB_CSS, STYLE_ID as CB_STYLE_ID } from '../modules/cashbook/style.js';
-import { toolbarHtml, segHtml, msgHtml } from '../modules/cashbook/views/common.js';
+import { prevMonth, dayLabel, filterRows, groupByDate, amountSign, voidCount, compareToPrev, docLabel } from '../modules/cashbook/lib/util.js';
+import { CSS as CB_CSS, STYLE_ID as CB_STYLE_ID, toolbarHtml, segHtml, msgHtml } from '../modules/cashbook/views/common.js';
 
 const require = createRequire(import.meta.url);
 let n = 0;
@@ -367,7 +366,7 @@ t('新外觀樣式：class 一律 cb- 前綴、不寫死色碼、不碰 platform
   assert.ok(!/@media/.test(CB_CSS), '版型看模組欄寬、不看視窗寬');
   assert.equal(CB_STYLE_ID, 'cb-style');
   const root = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  ['modules/cashbook/style.js', 'modules/cashbook/views/rows.js', 'modules/cashbook/views/common.js'].forEach((f) => assert.ok(!/platform\/css/.test(root(f).replace(/^\s*\*.*$/gm, '')), f + ' 不引用 platform/css'));
+  ['modules/cashbook/views/rows.js', 'modules/cashbook/views/common.js'].forEach((f) => assert.ok(!/platform\/css/.test(root(f).replace(/^\s*(\*|\/\/).*$/gm, '')), f + ' 不引用 platform/css'));
 });
 t('toolbarHtml：收支明細＝店別、月份、搜尋、分段；月結鎖定＝只有店別；匯出＝店別＋月份；data-role 沿用舊的', () => {
   const esc = (x) => String(x);

@@ -9,7 +9,7 @@ import { mountLock } from './views/lock.js';
 import { mountExport } from './views/export.js';
 import { mountSubjects } from './views/subjects.js';
 import { reset } from './state.js';
-import { ensureStyle, removeStyle } from './style.js';
+import { ensureStyle, removeStyle } from './views/common.js';
 import { alertMonth, monthNum, isLocked, storesToAlert } from './lib/util.js';
 
 const VIEW_MOUNTERS = { rows: mountRows, lock: mountLock, export: mountExport, subjects: mountSubjects };

@@ -8,8 +8,7 @@
 
 import { getStores, settle, sel } from '../state.js';
 import { summarize } from '../lib/matrix.js';
-import { errText, safeUrl, monthNum } from '../lib/util.js';
-import { prevMonth, filterRows, groupByDate, amountSign, voidCount, compareToPrev, docLabel } from '../lib/rows-view.js';
+import { errText, safeUrl, monthNum, prevMonth, filterRows, groupByDate, amountSign, voidCount, compareToPrev, docLabel } from '../lib/util.js';
 import { toolbarHtml, msgHtml, noticeHtml, NO_STORES } from './common.js';
 
 export function mountRows(el, ctx) {
