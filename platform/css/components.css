@@ -1455,7 +1455,19 @@ textarea.input:disabled {
     gap: 0;
   }
   [data-role="view-nav"] .nav-item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  [data-role="view-nav"] .nav-item .badge { margin-left: 3px; }
+  /* 數字浮在分頁名稱右上角（不佔橫向空間，名稱才不會被擠成「…」） */
+  [data-role="view-nav"] .nav-item { position: relative; padding-top: 14px; padding-bottom: 10px; }
+  [data-role="view-nav"] .nav-item .badge {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    margin: 0;
+    min-width: 16px;
+    height: 16px;
+    line-height: calc(16px * var(--fz));
+    padding: 0 4px;
+    font-size: calc(10px * var(--fz));
+  }
   [data-role="view-nav"] .vt-over,
   [data-role="view-nav"] .vt-link { display: none; }
   [data-role="view-nav"] .vt-more-wrap { display: block; flex: none; }
