@@ -57,9 +57,7 @@ async function onMessage(e) {
 export default {
   mount(el, ctx) {
     const target = transferTarget(location.hostname);
-    const bar = document.createElement('div');
-    bar.className = 'bulletin-bar';
-    bar.textContent = '調撥資料只有被開通「調撥管理」權限的人看得到；所有修改都會記錄是誰做的。';
+    // 2026-12-20（財務三功能改外觀）：拿掉頁頂灰字說明列，內頁直接從工具列開始（權限說明改放調撥頁自己的工具列右側）
     const frame = document.createElement('iframe');
     frame.title = '調撥管理';
     frame.className = 'bulletin-frame';
@@ -68,7 +66,6 @@ export default {
     state = { el, ctx, frame, target, down: null, timer: null, ready: false };
     state.offFz = bindFrameFz(frame, target.origin);   // 字體大小（2026-12-04）：切換時送 {type:'dzy-fz', fz}
     window.addEventListener('message', onMessage);
-    el.appendChild(bar);
     el.appendChild(frame);
     state.timer = setTimeout(showDown, LOAD_TIMEOUT_MS);
     frame.src = target.url + uiParam();

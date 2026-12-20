@@ -9,6 +9,7 @@ import { mountLock } from './views/lock.js';
 import { mountExport } from './views/export.js';
 import { mountSubjects } from './views/subjects.js';
 import { reset } from './state.js';
+import { ensureStyle, removeStyle } from './style.js';
 import { alertMonth, monthNum, isLocked, storesToAlert } from './lib/util.js';
 
 const VIEW_MOUNTERS = { rows: mountRows, lock: mountLock, export: mountExport, subjects: mountSubjects };
@@ -27,11 +28,13 @@ function renderView(el, ctx) {
 export default {
   mount(el, ctx) {
     currentEl = el;
+    ensureStyle();   // 新外觀的樣式（cb- 前綴），四個分頁共用；卸載時拿掉
     renderView(el, ctx);
     return function unmount() {
       if (typeof viewUnmount === 'function') viewUnmount();
       viewUnmount = null;
       currentEl = null;
+      removeStyle();
       reset();
     };
   },

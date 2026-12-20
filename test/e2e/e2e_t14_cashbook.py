@@ -98,12 +98,13 @@ def main():
             # ====== ③ 收支明細 ======
             cur = st()['cur']
             pg.select_option(KEEP + ' [data-role="cb-month"]', cur)
-            pg.wait_for_function("(m) => { const t = document.querySelector('[data-keep=cashbook] [data-role=cb-table]'); return t && t.querySelectorAll('[data-role=cb-row]').length === 3 && document.querySelector('[data-keep=cashbook] .card-title').textContent.includes(m); }", arg=cur)
+            pg.wait_for_function("(m) => { const t = document.querySelector('[data-keep=cashbook] [data-role=cb-table]'); return t && t.querySelectorAll('[data-role=cb-row]').length === 3 && t.getAttribute('data-month') === m; }", arg=cur)
             rows_txt = pg.locator(KEEP + ' [data-role="cb-row"]').all_inner_texts()
             check(len(rows_txt) == 3 and '青菜' in rows_txt[0] and '1,000' in rows_txt[0] and '作廢' in rows_txt[2], '清單三筆（含一筆作廢）：%s' % rows_txt)
-            sm = pg.locator(KEEP + ' [data-role="cb-sum"]').inner_text()
-            check('支出 1,000' in sm and '收入 400' in sm and '淨額 -600' in sm and '4 筆' not in sm and '2 筆' in sm, '合計不含作廢（支出 1,000、收入 400、淨額 -600）：%s' % sm)
-            check(pg.locator(KEEP + ' [data-role="cb-locked"]').inner_text() == '本月未鎖定', '本月未鎖定')
+            sm = pg.locator(KEEP + ' [data-role="cb-sum"] b').all_inner_texts()
+            check(sm == ['1,000', '400', '600', '2'] and pg.locator(KEEP + ' [data-role="cb-sum"] .cb-v.is-neg').count() == 1 and pg.locator(KEEP + ' [data-role="cb-voidn"]').inner_text() == '作廢 1 筆',
+                  '摘要不含作廢（支出 1,000、收入 400、淨額 −600 紅字、2 筆、作廢 1 筆）：%s' % sm)
+            check(pg.locator(KEEP + ' [data-role="cb-locked"]').inner_text() == '還沒鎖定', '月結格：還沒鎖定')
             check(pg.locator(KEEP + ' [data-act="void"]').count() == 0, '沒展開時沒有作廢鈕')
             pg.locator(KEEP + ' [data-role="cb-row"]').nth(0).click()
             pg.wait_for_selector(KEEP + ' [data-role="cb-detail"]')
@@ -130,8 +131,8 @@ def main():
             v = calls('adminVoid')
             check(len(v) == 1 and v[0][1].get('store') == 'gf' and v[0][1].get('reason') == '店長登記錯店' and v[0][1].get('id'), '送出 adminVoid{store,id,reason}：%s' % v)
             check(set(v[0][1].keys()) == {'store', 'id', 'reason'}, '作廢只帶 store／id／reason（操作人由平台決定，瀏覽器不帶）：%s' % list(v[0][1].keys()))
-            sm = pg.locator(KEEP + ' [data-role="cb-sum"]').inner_text()
-            check('支出 0' in sm and '收入 400' in sm and '1 筆' in sm, '作廢後合計重算（支出 0、收入 400、1 筆）：%s' % sm)
+            sm = pg.locator(KEEP + ' [data-role="cb-sum"] b').all_inner_texts()
+            check(sm == ['0', '400', '400', '1'], '作廢後合計重算（支出 0、收入 400、淨額 400、1 筆）：%s' % sm)
             rowobj = next(r for r in st()['rows']['gf'] if r['id'] == v[0][1]['id'])
             check(rowobj['status'] == '作廢' and rowobj['voidedBy'] == '會計甲（fin1）（管理系統）', '後端記下的作廢人＝平台依登入身分決定：%s' % rowobj['voidedBy'])
 
@@ -156,7 +157,7 @@ def main():
             # 鎖定後明細：作廢鈕消失
             tab(pg, '收支明細')
             pg.wait_for_selector(KEEP + ' [data-role="cb-table"]')
-            pg.wait_for_function("() => document.querySelector('[data-keep=cashbook] [data-role=cb-locked]')?.textContent.includes('已月結鎖定')")
+            pg.wait_for_function("() => document.querySelector('[data-keep=cashbook] [data-role=cb-locked]')?.textContent === '已鎖定'")
             pg.locator(KEEP + ' [data-role="cb-row"]').nth(1).click()
             pg.wait_for_selector(KEEP + ' [data-role="cb-detail"]')
             check(pg.locator(KEEP + ' [data-act="void"]').count() == 0, '鎖定後：正常的一筆也沒有作廢鈕')

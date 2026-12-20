@@ -13,6 +13,7 @@
 """
 import datetime
 import json
+import math
 import os
 import random
 import re
@@ -78,6 +79,44 @@ def shift_month(y, m, k):
     while m > 12:
         y, m = y + 1, m - 12
     return y, m
+
+
+WEEKDAY = '一二三四五六日'
+
+
+def day_label(date):
+    y, m, d = (int(x) for x in date.split('-'))
+    return '%02d/%02d（%s）' % (m, d, WEEKDAY[datetime.date(y, m, d).weekday()])
+
+
+def view_rows(rows, q='', kind=''):
+    """新版畫面的預期：搜尋（項目、科目，不分大小寫）＋分段篩選 → 依日期由舊到新（同日保持伺服器順序）分組。
+    回 [('day', '12/01（二）'), ('row', id, [科目, 項目, 單據, ±金額, 狀態]), …]"""
+    q = q.strip().lower()
+    shown = [r for r in rows if (not kind or r['kind'] == kind) and (not q or q in r['name'].lower() or q in r['subject'].lower())]
+    shown = sorted(shown, key=lambda r: r['date'])   # Python 排序是穩定的
+    out, last = [], None
+    for r in shown:
+        if r['date'] != last:
+            out.append(('day', day_label(r['date'])))
+            last = r['date']
+        sign = '−' if r['kind'] == '支出' else '+'
+        out.append(('row', r['id'], [r['subject'], r['name'], '發票' if r['hasInvoice'] else '收據', sign + money(r['amount']), '已作廢' if r['status'] == '作廢' else '']))
+    return out
+
+
+def compare_text(cur_exp, prev_exp, prev_m):
+    """摘要第一格小字：比上月 ±%；上月 0（或沒有）不顯示。四捨五入＝JS Math.round（.5 往正無限大）"""
+    if prev_exp is None or prev_exp <= 0:
+        return ''
+    pct = int(math.floor((cur_exp - prev_exp) / prev_exp * 100 + 0.5))
+    if pct == 0:
+        return '比 %d 月 持平' % int(prev_m[5:])
+    return '比 %d 月 %s%d%%' % (int(prev_m[5:]), '+' if pct > 0 else '−', abs(pct))
+
+
+def fmt_kpi(n):
+    return ('−' if n < 0 else '') + '$' + money(abs(n))
 
 
 def summarize(rows):
@@ -180,6 +219,7 @@ class MockFin(MockBackend):
         self.ds = ds
         self.cb_calls = []     # (action, payload, who)
         self.cb_leaked = []
+        self.fail_list = set()   # {(store, month)}：這些店月的 adminList 回失敗（測「上月讀不到」）
 
     def _locked(self, store, month):
         rec = self.ds['locks'][store].get(month)
@@ -225,6 +265,8 @@ class MockFin(MockBackend):
         name = next(s['name'] for s in ds['stores'] if s['code'] == store)
         if action == 'adminList':
             month = payload.get('month') or ''
+            if (store, month) in self.fail_list:
+                return 200, {'ok': False, 'error': 'BAD_INPUT'}
             rows = [r for r in ds['rows'][store] if r['date'].startswith(month)]
             rec = ds['locks'][store].get(month)
             return 200, {'ok': True, 'store': store, 'name': name, 'month': month, 'rows': rows, 'locked': self._locked(store, month),
@@ -394,8 +436,8 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
 
-            def new_page(day, query=''):
-                ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, accept_downloads=True)
+            def new_page(day, query='', width=1280):
+                ctx = browser.new_context(viewport={'width': width, 'height': 900}, accept_downloads=True)
                 pg = ctx.new_page()
                 mock.install(pg)
                 pg.route('https://example.test/**', lambda r: r.fulfill(status=200, content_type='image/png', body=PNG))
@@ -418,8 +460,27 @@ def main():
                 cm.click(pg, pg.locator('[data-role="view-nav"] .nav-item', has_text=name), '切到 ' + name)
 
             def wait_rows(pg, month, n):
-                pg.wait_for_function("([m, n]) => { const t = document.querySelector('[data-keep=cashbook] [data-role=cb-table]'); const ttl = document.querySelector('[data-keep=cashbook] .card-title');"
-                                     " return t && ttl && ttl.textContent.includes(m) && (t.querySelectorAll('[data-role=cb-row]').length === n || (n === 0 && t.querySelector('[data-role=cb-empty]'))); }", arg=[month, n], timeout=10000)
+                pg.wait_for_function("([m, n]) => { const t = document.querySelector('[data-keep=cashbook] [data-role=cb-table]');"
+                                     " return t && t.getAttribute('data-month') === m && (t.querySelectorAll('[data-role=cb-row]').length === n || (n === 0 && t.querySelector('[data-role=cb-empty]'))); }", arg=[month, n], timeout=10000)
+
+            def table_view(pg):
+                """畫面上的表：日期列與資料列依畫面順序，格式同 view_rows()"""
+                return [tuple(x) for x in pg.locator(KEEP + ' [data-role="cb-table"] tbody tr[data-role="cb-day"], ' + KEEP + ' [data-role="cb-table"] tbody tr[data-role="cb-row"]').evaluate_all(
+                    "els => els.map(e => e.getAttribute('data-role') === 'cb-day' ? ['day', e.textContent.trim()] : ['row', e.getAttribute('data-id'), [...e.querySelectorAll('td')].map(t => t.textContent.trim())])")]
+
+            def kpis(pg):
+                return pg.locator(KEEP + ' [data-role="cb-sum"] .cb-kpi').evaluate_all(
+                    "els => els.map(e => ({k: e.querySelector('.cb-k').textContent.trim(), v: e.querySelector('.cb-v').textContent.replace(/\\s+/g, ''), s: e.querySelector('.cb-s').textContent.trim(), neg: !!e.querySelector('.cb-v.is-neg')}))")
+
+            def wait_prev(pg, store, month):
+                """本月畫好後，前端會多讀一次上月 adminList；等它送出並回來（讀失敗的店月也算「回來了」）"""
+                pm = ym(*shift_month(int(month[:4]), int(month[5:]), -1))
+                for _ in range(100):
+                    if any(c[0] == 'adminList' and c[1] == {'store': store, 'month': pm} for c in mock.cb_calls):
+                        break
+                    pg.wait_for_timeout(100)
+                pg.wait_for_timeout(250)
+                return pm
 
             # ====== ① 非財務同仁：看不到、沒打代轉 ======
             nf = new_page(ds['day_b'])
@@ -437,7 +498,7 @@ def main():
             ad = new_page(ds['day_b'])
             do_login(ad, 'admin')
             navs = ad.locator('[data-role="nav-desktop"] .nav-dept[data-dept="fin"] [data-nav]').evaluate_all('els => els.map(e => e.getAttribute("data-nav"))')
-            check(navs == ['purchase', 'cashbook', 'transfer-fin', 'pnl'], 'admin 財務部門選單順序＝貨單核對→收支管理→調撥管理→損益試算：%s' % navs)
+            check(navs[:4] == ['purchase', 'cashbook', 'transfer-fin', 'pnl'], 'admin 財務部門選單順序＝貨單核對→收支管理→調撥管理→損益試算（後面可接之後新增的財務模組，例如匯款）：%s' % navs)
             ad.click('[data-role="nav-desktop"] [data-nav="cashbook"]')
             ad.wait_for_selector(KEEP + ' [data-role="cb-table"], ' + KEEP + ' [data-role="cb-notice"]', timeout=10000)
             check(ad.locator(KEEP + ' [data-role="cb-store"] option').count() == len(ds['stores']), 'admin（*）也能進收支管理並看到 %d 家店' % len(ds['stores']))
@@ -480,16 +541,36 @@ def main():
                     pg.select_option(month_sel, mo)
                     rows = [r for r in ds['rows'][s['code']] if r['date'].startswith(mo)]
                     wait_rows(pg, mo, len(rows))
-                    got = pg.locator(KEEP + ' [data-role="cb-row"]').evaluate_all(
-                        "els => els.map(e => ({id: e.getAttribute('data-id'), tds: [...e.querySelectorAll('td')].map(t => t.textContent.trim())}))")
-                    want = [{'id': r['id'], 'tds': [r['date'], '%s・%s・%s' % (r['kind'], r['subject'], r['name']), money(r['amount']), '有' if r['hasInvoice'] else '無', '作廢' if r['status'] == '作廢' else '正常']} for r in rows]
-                    check(got == want, '%s %s 清單 %d 筆逐欄一致（順序＝伺服器順序）' % (s['name'], mo, len(rows)))
+                    pm = wait_prev(pg, s['code'], mo)
+                    got = table_view(pg)
+                    want = view_rows(rows)
+                    check(got == want, '%s %s 清單 %d 筆：依日期分組（日期列＋科目／項目／單據／±金額／已作廢）逐欄一致' % (s['name'], mo, len(rows))
+                          + ('' if got == want else '；首個差異 %s' % (next(((a, b) for a, b in zip(got + [None], want + [None]) if a != b), None),)))
                     sm = summarize(rows)
-                    got_sum = pg.locator(KEEP + ' [data-role="cb-sum"] b').all_inner_texts()
-                    check(got_sum == [money(sm['expense']), money(sm['income']), money(sm['net'])] and ('共 %d 筆' % sm['count']) in pg.locator(KEEP + ' [data-role="cb-sum"]').inner_text(),
-                          '%s %s 合計 支出 %s／收入 %s／淨額 %s／%d 筆（不含作廢）' % (s['name'], mo, money(sm['expense']), money(sm['income']), money(sm['net']), sm['count']))
+                    ks = kpis(pg)
+                    prev_rows = [r for r in ds['rows'][s['code']] if r['date'].startswith(pm)]
+                    prev_exp = summarize(prev_rows)['expense']
+                    want_cmp = compare_text(sm['expense'], prev_exp, pm)
+                    nv = sum(1 for r in rows if r['status'] == '作廢')
+                    got_b = pg.locator(KEEP + ' [data-role="cb-sum"] b').all_inner_texts()
+                    check(got_b == [money(sm['expense']), money(abs(sm['income'])), money(abs(sm['net'])), str(sm['count'])] and len(ks) == 5,
+                          '%s %s 摘要五格數字：支出 %s／收入 %s／淨額 %s／%d 筆（不含作廢）' % (s['name'], mo, money(sm['expense']), money(sm['income']), money(sm['net']), sm['count']))
+                    check([k['v'] for k in ks[:3]] == [fmt_kpi(sm['expense']), fmt_kpi(sm['income']), fmt_kpi(sm['net'])] and [k['neg'] for k in ks[:3]] == [False, False, sm['net'] < 0],
+                          '%s %s 金額加 $、淨額為負時是紅字（is-neg）：%s' % (s['name'], mo, [k['v'] for k in ks[:3]]))
+                    check(ks[0]['k'].endswith('支出') and ('%d 月' % int(mo[5:])) in ks[0]['k'] and ks[0]['s'] == want_cmp,
+                          '%s %s 支出小字「比上月」＝%r（上月 %s 支出 %s）：%r' % (s['name'], mo, want_cmp, pm, money(prev_exp), ks[0]['s']))
+                    check(ks[3]['v'] == str(sm['count']) and ks[3]['s'] == ('作廢 %d 筆' % nv if nv else '沒有作廢'), '%s %s 筆數小字＝%s：%r' % (s['name'], mo, ('作廢 %d 筆' % nv) if nv else '沒有作廢', ks[3]['s']))
                     locked = mo in ds['locks'][s['code']]
-                    check(pg.locator(KEEP + ' [data-role="cb-locked"]').inner_text() == ('本月已月結鎖定' if locked else '本月未鎖定'), '%s %s 鎖定標籤＝%s' % (s['name'], mo, '已鎖' if locked else '未鎖'))
+                    lk = pg.locator(KEEP + ' [data-role="cb-locked"]')
+                    check(lk.inner_text() == ('已鎖定' if locked else '還沒鎖定') and lk.get_attribute('data-locked') == ('1' if locked else '0'), '%s %s 月結格＝%s' % (s['name'], mo, '已鎖定' if locked else '還沒鎖定'))
+                    check(pg.locator(KEEP + ' [data-act="gotolock"]').inner_text() == '去月結 ›', '%s %s 月結格有「去月結 ›」' % (s['name'], mo))
+                    # 作廢列：整列淡灰＋刪除線＋「已作廢」；正常列沒有任何狀態字
+                    if nv:
+                        vr = next(r for r in rows if r['status'] == '作廢')
+                        deco = pg.locator(KEEP + ' [data-role="cb-row"][data-id="%s"] td.cb-name' % vr['id']).evaluate("e => getComputedStyle(e).textDecorationLine")
+                        check(deco == 'line-through' and pg.locator(KEEP + ' tr.cb-void').count() == nv, '%s %s 作廢 %d 列有刪除線＋cb-void' % (s['name'], mo, nv))
+                    check('正常' not in pg.locator(KEEP + ' [data-role="cb-table"]').inner_text() and pg.locator(KEEP + ' [data-role="cb-table"] .cb-st .cb-badge').count() == nv,
+                          '%s %s 正常的列不再有「正常」標籤；「已作廢」只出現在 %d 個作廢列' % (s['name'], mo, nv))
             pg.screenshot(path=os.path.join(ART, 'cashbook-rows.png'))
 
             # 展開一筆：明細（未稅、稅額、照片、作廢資訊）
@@ -540,15 +621,81 @@ def main():
             pg.click(KEEP + ' [data-act="void"]')
             pg.wait_for_selector('.dialog [data-role="cb-void-reason"]')
             pg.fill('.dialog [data-role="cb-void-reason"]', reason)
+            n_list_before = len(calls('adminList'))
             pg.click('.dialog .btn-danger')
-            pg.wait_for_function("(id) => { const r = document.querySelector('[data-keep=cashbook] [data-role=cb-row][data-id=\"' + id + '\"]'); return r && r.textContent.includes('作廢'); }", arg=victim['id'])
+            pg.wait_for_function("(id) => { const r = document.querySelector('[data-keep=cashbook] [data-role=cb-row][data-id=\"' + id + '\"]'); return r && r.textContent.includes('已作廢'); }", arg=victim['id'])
+            pg.wait_for_timeout(400)
+            check([(c[0], c[1]) for c in mock.cb_calls if c[0] == 'adminList'][n_list_before:] == [('adminList', {'store': target_store['code'], 'month': ds['cur']})],
+                  '作廢成功後只重讀本月 adminList 一次（上月合計已讀過、不重讀）：%s' % [c[1] for c in calls('adminList')][n_list_before:])
             v = calls('adminVoid')
             check(len(v) == 1 and v[0][1] == {'store': target_store['code'], 'id': victim['id'], 'reason': reason}, '送出 adminVoid 只帶 {store,id,reason}：%s' % (v[0][1] if v else None))
             victim_srv = next(r for r in ds['rows'][target_store['code']] if r['id'] == victim['id'])
             check(victim_srv['status'] == '作廢' and victim_srv['voidedBy'] == '會計甲（fin1）（管理系統）', '後端記下作廢人＝平台依登入身分：%s' % victim_srv['voidedBy'])
             sm = summarize(cur_rows)
             got_sum = pg.locator(KEEP + ' [data-role="cb-sum"] b').all_inner_texts()
-            check(got_sum == [money(sm['expense']), money(sm['income']), money(sm['net'])], '作廢後合計重算：%s' % got_sum)
+            check(got_sum == [money(sm['expense']), money(abs(sm['income'])), money(abs(sm['net'])), str(sm['count'])], '作廢後合計重算：%s' % got_sum)
+            check(table_view(pg) == view_rows(cur_rows), '作廢後清單：這一列變成「已作廢」（淡灰刪除線），其他列不變')
+
+            # 搜尋與分段：純前端篩選，不送任何請求；摘要仍是整月
+            n_req = len(mock.cb_calls)
+            sums0 = kpis(pg)
+            seg = KEEP + ' [data-role="cb-seg"]'
+            srch = KEEP + ' [data-role="cb-search"]'
+            pick = R.choice(cur_rows)
+            for q_label, q in (('項目', pick['name']), ('科目', pick['subject']), ('大寫', pick['name'].upper()), ('無符合', '查無此項目zzz')):
+                pg.fill(srch, q)
+                pg.wait_for_timeout(150)
+                want_v = view_rows(cur_rows, q=q)
+                got_v = table_view(pg)
+                check(got_v == want_v, '搜尋「%s」（%s）：只列項目／科目含它的列，仍依日期分組（%d 列）' % (q, q_label, sum(1 for x in want_v if x[0] == 'row')))
+                if not want_v:
+                    check(pg.locator(KEEP + ' [data-role="cb-empty"]').inner_text() == '沒有符合的紀錄', '搜尋沒有符合：顯示「沒有符合的紀錄」')
+                else:
+                    check('符合 %d 筆' % sum(1 for x in want_v if x[0] == 'row') in pg.locator(KEEP + ' [data-role="cb-filter-note"]').inner_text(), '搜尋時顯示「符合 N 筆；摘要仍是整月」')
+                check(kpis(pg) == sums0, '搜尋時摘要五格不變（整月合計）')
+                check(pg.locator(srch).input_value() == q, '搜尋框沒有被重畫掉（輸入的字還在）')
+            pg.fill(srch, '')
+            for k_label, k in (('支出', '支出'), ('收入', '收入'), ('全部', '')):
+                cm.click(pg, pg.locator(seg + '[data-kind="%s"]' % k), '分段：' + k_label)
+                pg.wait_for_timeout(100)
+                check(table_view(pg) == view_rows(cur_rows, kind=k), '分段「%s」：只列%s' % (k_label, '全部' if not k else k))
+                check(pg.locator(seg + '.is-on').get_attribute('data-kind') == k and pg.locator(seg + '.is-on').get_attribute('aria-pressed') == 'true', '分段「%s」那顆亮起、aria-pressed' % k_label)
+            cm.click(pg, pg.locator(seg + '[data-kind="支出"]'), '分段：支出')
+            pg.fill(srch, pick['subject'])
+            pg.wait_for_timeout(100)
+            check(table_view(pg) == view_rows(cur_rows, q=pick['subject'], kind='支出'), '分段＋搜尋可以疊加')
+            pg.fill(srch, '')
+            pg.locator(seg + '[data-kind=""]').click()
+            pg.wait_for_timeout(100)
+            check(len(mock.cb_calls) == n_req, '搜尋與分段全程不送任何請求（%d 個）' % (len(mock.cb_calls) - n_req))
+            check(table_view(pg) == view_rows(cur_rows), '清掉搜尋、分段回「全部」：回到完整清單')
+
+            # 上月讀不到：不顯示那行小字，本月畫面不受影響
+            fail_store = next(s for s in ds['stores'] if s['code'] != target_store['code'])
+            fail_month = ds['months'][1]
+            fail_prev = ym(*shift_month(int(fail_month[:4]), int(fail_month[5:]), -1))
+            mock.fail_list.add((fail_store['code'], fail_prev))
+            pg.select_option(store_sel, fail_store['code'])
+            pg.select_option(month_sel, fail_month)
+            f_rows = [r for r in ds['rows'][fail_store['code']] if r['date'].startswith(fail_month)]
+            wait_rows(pg, fail_month, len(f_rows))
+            wait_prev(pg, fail_store['code'], fail_month)
+            check(table_view(pg) == view_rows(f_rows) and kpis(pg)[0]['s'] == '' and pg.locator(KEEP + ' [data-role="cb-error"]').count() == 0,
+                  '上月（%s %s）讀不到：本月照常顯示、支出小字空白、沒有錯誤卡' % (fail_store['name'], fail_prev))
+            mock.fail_list.clear()
+            pg.select_option(store_sel, target_store['code'])
+            pg.select_option(month_sel, ds['cur'])
+            wait_rows(pg, ds['cur'], len(cur_rows))
+
+            # 摘要卡的「去月結 ›」：連到月結鎖定分頁，店別帶過去；回收支明細月份不變
+            cm.click(pg, pg.locator(KEEP + ' [data-act="gotolock"]'), '去月結 › → 月結鎖定分頁')
+            pg.wait_for_selector(KEEP + ' [data-role="cb-lock-table"]')
+            h = pg.evaluate('location.hash')
+            check(h.startswith('#/cashbook/lock') and ('store=' + target_store['code']) in h and ('month=' + ds['cur']) in h, '去月結 › → %s' % h)
+            check(pg.locator(KEEP + ' [data-role="cb-store"]').input_value() == target_store['code'], '去月結後月結鎖定的店別＝%s' % target_store['code'])
+            tab(pg, '收支明細')
+            pg.wait_for_selector(KEEP + ' [data-role="cb-table"]')
+            check(pg.locator(month_sel).input_value() == ds['cur'] and pg.locator(store_sel).input_value() == target_store['code'], '回收支明細：店別月份沒變')
 
             # ====== ④ 月結鎖定 ======
             tab(pg, '月結鎖定')
@@ -629,7 +776,7 @@ def main():
                 live = next(r for r in rws if r['status'] != '作廢')
                 pg.locator(KEEP + ' [data-role="cb-row"][data-id="%s"]' % live['id']).click()
                 pg.wait_for_selector(KEEP + ' [data-role="cb-detail"]')
-                check(pg.locator(KEEP + ' [data-act="void"]').count() == 0 and pg.locator(KEEP + ' [data-role="cb-locked"]').inner_text() == '本月已月結鎖定', '%s %s 已鎖：正常的一筆也沒有作廢鈕' % (s['name'], mo))
+                check(pg.locator(KEEP + ' [data-act="void"]').count() == 0 and pg.locator(KEEP + ' [data-role="cb-locked"]').inner_text() == '已鎖定', '%s %s 已鎖：正常的一筆也沒有作廢鈕' % (s['name'], mo))
 
             # ====== ⑤ 匯出 Excel：每家店每個月整組逐格比對 ======
             tab(pg, '匯出 Excel')
@@ -814,6 +961,37 @@ def main():
             check(dl.value.suggested_filename.endswith('.xlsx'), '試跑模式：匯出（讀取）照常下載')
             dr.screenshot(path=os.path.join(ART, 'cashbook-dryrun.png'))
             dr.context.close()
+
+            # ====== ⑨ 版面：1384／390／320 都不橫向捲動；桌機五格＋表格、手機三格＋卡片列 ======
+            for w in (1384, 390, 320):
+                mp = new_page(ds['day_b'], '#/cashbook/rows', width=w)
+                do_login(mp, 'fin1')
+                mp.wait_for_selector(KEEP + ' [data-role="cb-table"]', timeout=10000)
+                mp.select_option(store_sel, target_store['code'])
+                mp.select_option(month_sel, ds['cur'])
+                wait_rows(mp, ds['cur'], len(cur_rows))
+                wait_prev(mp, target_store['code'], ds['cur'])
+                mobile = w <= 640
+                lay = mp.evaluate("""(KEEP) => { const q = (s) => [...document.querySelectorAll(KEEP + ' ' + s)];
+                  const vis = (e) => e.offsetParent !== null && getComputedStyle(e).display !== 'none';
+                  const root = document.querySelector(KEEP + ' .cb-root').getBoundingClientRect();
+                  const over = q('*').filter((e) => vis(e) && !e.closest('.cb-scroll') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className || e.tagName).slice(0, 5);
+                  return { sw: document.documentElement.scrollWidth, iw: innerWidth, bsw: document.body.scrollWidth, kpis: q('.cb-kpi').filter(vis).length,
+                    subs: q('.cb-s').filter(vis).length, thead: vis(document.querySelector(KEEP + ' thead')),
+                    rowDisp: getComputedStyle(document.querySelector(KEEP + ' [data-role=cb-row]')).display, over,
+                    search: q('[data-role=cb-search]').filter(vis).length, seg: q('[data-role=cb-seg]').filter(vis).length,
+                    rootW: Math.round(root.width), cur: q('.cb-cur').filter(vis).length, tblScroll: (() => { const sc = document.querySelector(KEEP + ' .cb-scroll'); return sc.scrollWidth - sc.clientWidth; })() }; }""", KEEP)
+                check(lay['sw'] <= lay['iw'] and lay['bsw'] <= lay['iw'] and not lay['over'], '寬 %d：頁面不橫向捲動、沒有元素超出視窗（%s）' % (w, lay))
+                check(lay['kpis'] == (3 if mobile else 5) and (lay['subs'] == 0 if mobile else lay['subs'] >= 3), '寬 %d：摘要 %s' % (w, '三格（支出、收入、淨額），小字隱藏' if mobile else '五格'))
+                check((lay['rowDisp'] == 'grid') == mobile and lay['thead'] == (not mobile), '寬 %d：明細是%s' % (w, '卡片列（無表頭）' if mobile else '表格'))
+                check(lay['search'] == 1 and lay['seg'] == 3, '寬 %d：搜尋框與全部／支出／收入都在' % w)
+                check(lay['tblScroll'] <= 0, '寬 %d：明細本身不需左右捲（捲動差 %d）' % (w, lay['tblScroll']))
+                if mobile:
+                    row0 = mp.locator(KEEP + ' [data-role="cb-row"]').first
+                    row0.click()
+                    mp.wait_for_selector(KEEP + ' [data-role="cb-detail"]')
+                    check(mp.evaluate('document.documentElement.scrollWidth <= innerWidth'), '寬 %d：點開一筆（展開明細）後仍不橫向捲動' % w)
+                mp.context.close()
 
             browser.close()
 

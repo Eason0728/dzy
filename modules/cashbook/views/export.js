@@ -8,7 +8,7 @@ import { getStores, settle, sel } from '../state.js';
 import { errText } from '../lib/util.js';
 import { summarize, toXlsxBytes, fileName } from '../lib/matrix.js';
 import { loadXlsx } from '../lib/load-xlsx.js';
-import { storeSelectHtml, monthSelectHtml, noticeHtml, NO_STORES } from './common.js';
+import { toolbarHtml, noticeHtml, NO_STORES } from './common.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -31,11 +31,10 @@ export function mountExport(el, ctx) {
   let busy = false;
 
   function draw(msg, level) {
-    el.innerHTML = `<div class="card stack">
-      <div class="form-grid-2">${storeSelectHtml(esc, stores, sel.store, 'cb-store')}${monthSelectHtml(esc, sel.month, 'cb-month')}</div>
+    el.innerHTML = `<div class="cb-root">${toolbarHtml({ esc, stores, store: sel.store, month: sel.month })}<div class="card stack">
       <div class="btn-row"><button type="button" class="btn btn-primary" data-act="export" data-role="cb-export-btn">匯出 Excel</button></div>
       <p class="field-hint" data-role="cb-msg" data-level="${esc(level || '')}">${esc(msg || '')}</p>
-      <p class="field-hint">檔案在這台電腦上直接產生，不到 1 秒；作廢的帳不會出現在檔案裡。檔名「現金收支_店名_月份.xlsx」，欄位與店長端的匯出相同。</p></div>`;
+      <p class="field-hint">檔案在這台電腦上直接產生，不到 1 秒；作廢的帳不會出現在檔案裡。檔名「現金收支_店名_月份.xlsx」，欄位與店長端的匯出相同。</p></div></div>`;
   }
 
   async function doExport() {

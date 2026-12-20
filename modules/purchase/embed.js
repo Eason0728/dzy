@@ -175,15 +175,18 @@ export function createEmbed(cfg) {
       const host = curHost();
       const bar = document.createElement('div');
       bar.className = 'bulletin-bar';
-      const tip = document.createElement('span');
-      tip.textContent = cfg.tip || '';
+      bar.setAttribute('style', 'justify-content:flex-end'); // 只剩「在新分頁開啟」時靠右（沒有 tip 灰字了；2026-12-20）
       const open = document.createElement('a');
       open.href = purchaseBase(host) + 'review.html'; // 獨立分頁不帶 embed=dzy（要自己登入；過渡期後只剩管理者能這樣登）
       open.target = '_blank';
       open.rel = 'noopener';
       open.className = 'btn';
       open.textContent = '在新分頁開啟';
-      bar.appendChild(tip);
+      if (cfg.tip) {
+        const tip = document.createElement('span');
+        tip.textContent = cfg.tip;
+        bar.appendChild(tip);
+      }
       bar.appendChild(open);
 
       state = { el, ctx, frame: null, down: null, timer: null, noTicket: null, cur: '', synced: false, origin: purchaseOrigin(host), base: purchaseBase(host) };

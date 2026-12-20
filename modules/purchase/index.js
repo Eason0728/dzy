@@ -7,9 +7,9 @@
 import { createEmbed } from './embed.js';
 import { getCounts, countAlerts } from './counts.js';
 
+// 2026-12-20（財務三功能改外觀）：拿掉頁頂灰字「用管理系統帳號自動登入…」——頁頂分頁由管理系統畫，內頁直接從工具列開始
 const embed = createEmbed({
-  title: '貨單核對',
-  tip: '用管理系統帳號自動登入；看得到哪幾個品牌由貨單系統的帳號頁設定'
+  title: '貨單核對'
 });
 
 export default {

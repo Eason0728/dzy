@@ -21,6 +21,10 @@ import {
   needsAcctLock, storesToAlert, errText, parseSubjects, validateSubjects, safeUrl
 } from '../modules/cashbook/lib/util.js';
 
+import { prevMonth, dayLabel, filterRows, groupByDate, amountSign, voidCount, compareToPrev, docLabel } from '../modules/cashbook/lib/rows-view.js';
+import { CSS as CB_CSS, STYLE_ID as CB_STYLE_ID } from '../modules/cashbook/style.js';
+import { toolbarHtml, segHtml, msgHtml } from '../modules/cashbook/views/common.js';
+
 const require = createRequire(import.meta.url);
 let n = 0;
 const t = (name, fn) => { const r = fn(); n++; if (r && typeof r.then === 'function') return r.then(() => console.log('PASS ' + name)); console.log('PASS ' + name); };
@@ -290,6 +294,94 @@ t('safeUrl：只收 http(s)', () => {
   assert.equal(safeUrl('javascript:alert(1)'), '');
   assert.equal(safeUrl('data:text/html,x'), '');
   assert.equal(safeUrl(''), '');
+});
+
+// ---------- 2026-12-20 新外觀：純函式、樣式、工具列 ----------
+t('prevMonth：跨年、格式不對', () => {
+  assert.equal(prevMonth('2026-12'), '2026-11');
+  assert.equal(prevMonth('2026-01'), '2025-12');
+  assert.equal(prevMonth('2026-10'), '2026-09');
+  assert.equal(prevMonth('abc'), '');
+  assert.equal(prevMonth(''), '');
+});
+t('dayLabel：12/01（二）；星期不看本機時區；格式不對原樣', () => {
+  assert.equal(dayLabel('2026-12-01'), '12/01（二）');
+  assert.equal(dayLabel('2026-12-02'), '12/02（三）');
+  assert.equal(dayLabel('2026-12-06'), '12/06（日）');
+  assert.equal(dayLabel('2026-12-19'), '12/19（六）');
+  assert.equal(dayLabel('2024-02-29'), '02/29（四）');
+  assert.equal(dayLabel('壞'), '壞');
+});
+const SAMPLE = [
+  { id: 'a', date: '2026-12-02', kind: '支出', subject: '食材', name: '青菜', amount: 100, hasInvoice: true, status: '正常' },
+  { id: 'b', date: '2026-12-01', kind: '收入', subject: '其他收入', name: '廠商退款', amount: 50, hasInvoice: false, status: '正常' },
+  { id: 'c', date: '2026-12-02', kind: '支出', subject: '雜支', name: '垃圾袋', amount: 30, hasInvoice: false, status: '作廢' },
+  { id: 'd', date: '2026-12-01', kind: '支出', subject: '雜支', name: '手套 Ａ', amount: 20, hasInvoice: false, status: '正常' }
+];
+t('groupByDate：日期由舊到新、同一天保持伺服器順序；補登舊日期不會讓同一天出現兩次', () => {
+  const g = groupByDate(SAMPLE);
+  assert.deepEqual(g.map((x) => [x.date, x.label, x.rows.map((r) => r.id)]), [['2026-12-01', '12/01（二）', ['b', 'd']], ['2026-12-02', '12/02（三）', ['a', 'c']]]);
+  assert.deepEqual(groupByDate([]), []);
+  assert.deepEqual(groupByDate(null), []);
+  assert.deepEqual(SAMPLE.map((r) => r.id), ['a', 'b', 'c', 'd'], '不改原陣列');
+});
+t('filterRows：搜尋看項目與科目、不分大小寫；分段只看支出或收入；兩者可疊加；不改原資料', () => {
+  const ids = (o) => filterRows(SAMPLE, o).map((r) => r.id);
+  assert.deepEqual(ids({}), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids({ q: '雜支' }), ['c', 'd'], '科目');
+  assert.deepEqual(ids({ q: '青菜' }), ['a'], '項目');
+  assert.deepEqual(ids({ q: '  退款 ' }), ['b'], '前後空白略過');
+  assert.deepEqual(ids({ kind: '收入' }), ['b']);
+  assert.deepEqual(ids({ kind: '支出' }), ['a', 'c', 'd']);
+  assert.deepEqual(ids({ kind: '支出', q: '雜支' }), ['c', 'd']);
+  assert.deepEqual(ids({ kind: '亂寫' }), ['a', 'b', 'c', 'd'], '不認得的分段當全部');
+  assert.deepEqual(ids({ q: 'ａ' }), ['d'], '全形字母大小寫（toLowerCase）');
+  assert.deepEqual(filterRows(null, { q: 'x' }), []);
+});
+t('amountSign／docLabel／voidCount', () => {
+  assert.equal(amountSign('支出'), '−');
+  assert.equal(amountSign('收入'), '+');
+  assert.equal(docLabel({ hasInvoice: true }), '發票');
+  assert.equal(docLabel({ hasInvoice: false }), '收據');
+  assert.equal(voidCount(SAMPLE), 1);
+  assert.equal(voidCount([]), 0);
+});
+t('compareToPrev：±%、持平；上月 0 或讀不到＝null（不顯示）', () => {
+  assert.deepEqual(compareToPrev(49926, 54200), { pct: -8, sign: '−', text: '−8%' });
+  assert.deepEqual(compareToPrev(110, 100), { pct: 10, sign: '+', text: '+10%' });
+  assert.deepEqual(compareToPrev(100, 100), { pct: 0, sign: '', text: '持平' });
+  assert.deepEqual(compareToPrev(1004, 1000), { pct: 0, sign: '', text: '持平' }, '四捨五入後 0％＝持平');
+  assert.equal(compareToPrev(100, 0), null, '上月 0 不能除');
+  assert.equal(compareToPrev(100, null), null);
+  assert.equal(compareToPrev(100, undefined), null);
+  assert.equal(compareToPrev(100, NaN), null);
+  assert.equal(compareToPrev(0, 500).text, '−100%');
+});
+t('新外觀樣式：class 一律 cb- 前綴、不寫死色碼、不碰 platform、字級乘 --fz、手機用欄寬（container query）', () => {
+  const names = [...CB_CSS.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1]);
+  assert.ok(names.length > 20);
+  assert.deepEqual([...new Set(names.filter((c) => !/^(cb-|is-)/.test(c)))], [], '所有 class 都是 cb- 或狀態字 is-');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(CB_CSS), '不寫死色碼，全用 var(--…)');
+  assert.ok(!/rgba?\(/.test(CB_CSS.replace(/rgba\(0,\s*0,\s*0,\s*\.\d+\)|rgba\(255,\s*255,\s*255,\s*\.\d+\)/g, '')), '只剩黑／白透明度的陰影與 hover');
+  assert.ok(/@container cb \(max-width: 640px\)/.test(CB_CSS));
+  assert.ok(!/@media/.test(CB_CSS), '版型看模組欄寬、不看視窗寬');
+  assert.equal(CB_STYLE_ID, 'cb-style');
+  const root = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  ['modules/cashbook/style.js', 'modules/cashbook/views/rows.js', 'modules/cashbook/views/common.js'].forEach((f) => assert.ok(!/platform\/css/.test(root(f).replace(/^\s*\*.*$/gm, '')), f + ' 不引用 platform/css'));
+});
+t('toolbarHtml：收支明細＝店別、月份、搜尋、分段；月結鎖定＝只有店別；匯出＝店別＋月份；data-role 沿用舊的', () => {
+  const esc = (x) => String(x);
+  const st = [{ code: 'gf', name: '新竹光復' }, { code: 'mc', name: '台中美村' }];
+  const rows = toolbarHtml({ esc, stores: st, store: 'mc', month: '2026-12', withSearch: true, query: '菜', withSeg: true, kind: '支出' });
+  assert.deepEqual([...rows.matchAll(/data-role="(cb-[a-z]+)"/g)].map((m) => m[1]), ['cb-bar', 'cb-store', 'cb-month', 'cb-search', 'cb-seg', 'cb-seg', 'cb-seg']);
+  assert.ok(/<option value="mc" selected>/.test(rows) && /<option value="2026-12" selected>/.test(rows) && /value="菜"/.test(rows));
+  assert.ok(/data-kind="支出"[^>]*aria-pressed="true"/.test(rows) || /is-on" data-role="cb-seg" data-kind="支出"/.test(rows), '目前的分段是亮的');
+  const lock = toolbarHtml({ esc, stores: st, store: 'gf' });
+  assert.ok(/cb-store/.test(lock) && !/cb-month|cb-search|cb-seg/.test(lock));
+  const exp = toolbarHtml({ esc, stores: st, store: 'gf', month: '2026-11' });
+  assert.ok(/cb-store/.test(exp) && /cb-month/.test(exp) && !/cb-search|cb-seg/.test(exp));
+  assert.ok(/data-kind=""[^>]*>全部/.test(segHtml('')), '全部＝data-kind 空字串');
+  assert.ok(/<p class="cb-msg" data-role="cb-msg"><\/p>/.test(msgHtml(esc, '')));
 });
 
 console.log('\n全部通過，共 ' + n + ' 項');
