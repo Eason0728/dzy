@@ -46,7 +46,7 @@ import { DEPARTMENTS, WORK_GROUPS, homeFastAllowed } from './config.js';
 import { readHomeBadges, writeHomeBadges, clearHomeBadges } from './home-cache.js';
 import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
-import { sanitizeTabs, pickDynamicView, alertViewId } from './tabs.js';
+import { sanitizeTabs, pickDynamicView, alertViewId, splitTabs, tabLinkOf } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday } from './todo.js';
 import { HOME_SEGS, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeWhoText, cleanSubTags } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
@@ -951,28 +951,92 @@ function setNavBadge(moduleId, value, stale) {
     : el('i', { class: 'badge', text: String(value), 'aria-label': `${value} 件待處理` }));
 }
 
+/** 目前這個模組的分頁（動態分頁＝模組給的；其他＝有權限的 views）→ [{id, name, badge, err}] */
+function viewNavItems(manifest) {
+  if (manifest.dynamicTabs) return dynTabs[manifest.id] || [];
+  return manifest.views.filter(isViewPermitted).map((v) => ({ id: v.id, name: v.name, badge: 0, err: false }));
+}
+
+/** 手機分頁列「⋯」的選單是否展開（2026-12-19）；換模組、點選單項目、點別處、按 Esc 都會收起 */
+let viewMenuOpen = false;
+let viewMenuModule = '';
+let viewMenuWatched = false;
+let viewNavEvent = null;   // 分頁列自己處理過的那次點擊（它會重畫分頁列、點到的按鈕已被換掉，document 層不可再當成「點別處」）
+
+function focusViewMore() {
+  const more = findDescendant(viewNavEl, (n) => n.getAttribute && n.getAttribute('data-vt-more') !== null && n.getAttribute('data-vt-more') !== undefined);
+  if (more && typeof more.focus === 'function') more.focus();
+}
+
+function closeViewMenu(refocus) {
+  if (!viewMenuOpen) return;
+  viewMenuOpen = false;
+  if (currentModule) renderViewNav(currentModule);
+  if (refocus && viewNavEl) {
+    focusViewMore();
+  }
+}
+
+/**
+ * 分頁列（所有模組共用）。按鈕＝.nav-item[data-view]（點擊由 onViewNavClick 統一處理）。
+ * 2026-12-19（營運工具改外觀，主管同意）：
+ *   - manifest.tabLink（營運工具的「在新分頁開啟」）畫在最右邊 .vt-link；
+ *   - 手機（≤860px，CSS 決定）一排最多 4 個分頁（MOBILE_TABS_MAX），第 5 個起加 .vt-over（手機藏起來）、改放進「⋯」選單；
+ *     連結也收進「⋯」。選中的分頁若在「⋯」裡，「⋯」自己變成選中樣式、選單裡那項打勾。電腦版沒有「⋯」，全部照舊。
+ *   - 選單的項目只在展開時才建（收起時 DOM 裡每個分頁只有一份）。
+ */
 function renderViewNav(manifest) {
   clearChildren(viewNavEl);
-  if (!manifest) return;
-  if (manifest.dynamicTabs) {
-    for (const t of dynTabs[manifest.id] || []) {
-      const kids = [el('span', { text: t.name })];
-      if (t.badge) kids.push(el('i', { class: `badge${t.err ? ' err' : ''}`, text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }));
-      viewNavEl.appendChild(el('button', { type: 'button', class: `nav-item${t.id === currentView ? ' is-active' : ''}`, 'data-view': t.id }, kids));
-    }
-    return;
+  if (!manifest) { viewMenuOpen = false; return; }
+  if (viewMenuModule !== manifest.id) { viewMenuModule = manifest.id; viewMenuOpen = false; }
+  const items = viewNavItems(manifest);
+  const link = tabLinkOf(manifest);
+  const { over, overActive, overBadge, overErr } = splitTabs(items, currentView);
+  const overIds = new Set(over.map((t) => t.id));
+  for (const t of items) {
+    const kids = [el('span', { text: t.name })];
+    if (t.badge) kids.push(el('i', { class: `badge${t.err ? ' err' : ''}`, text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }));
+    viewNavEl.appendChild(el('button', {
+      type: 'button',
+      class: `nav-item${t.id === currentView ? ' is-active' : ''}${overIds.has(t.id) ? ' vt-over' : ''}`,
+      'data-view': t.id
+    }, kids));
   }
-  const views = manifest.views.filter(isViewPermitted);
-  for (const v of views) {
-    viewNavEl.appendChild(
-      el('button', {
+  if (items.length === 0 && !link) return;
+  if (link) {
+    viewNavEl.appendChild(el('a', { class: 'vt-link', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener', text: link.text }));
+  }
+  if (!over.length && !link) { viewMenuOpen = false; return; }
+  // 手機的「⋯」：有分頁被收起來、或有連結要放時才有
+  const curName = (items.find((t) => t.id === currentView) || {}).name || '';
+  const open = viewMenuOpen;
+  const more = el('button', {
+    type: 'button',
+    class: `vt-more${overActive ? ' is-active' : ''}`,
+    'data-vt-more': '',
+    'aria-haspopup': 'menu',
+    'aria-expanded': open ? 'true' : 'false',
+    'aria-label': overActive ? `更多分頁（目前在：${curName}）` : '更多分頁',
+    text: '\u22EF'
+  });
+  if (overBadge) more.appendChild(el('i', { class: `vt-dot${overErr ? ' err' : ''}`, 'aria-hidden': 'true' }));
+  const wrapKids = [more];
+  if (open) {
+    const rows = over.map((t) => {
+      const k = [el('span', { text: t.name })];
+      if (t.badge) k.push(el('i', { class: `badge${t.err ? ' err' : ''}`, text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }));
+      return el('button', {
         type: 'button',
-        class: `nav-item${v.id === currentView ? ' is-active' : ''}`,
-        'data-view': v.id,
-        text: v.name
-      })
-    );
+        class: `vt-menu-item${t.id === currentView ? ' is-active' : ''}`,
+        role: 'menuitem',
+        'data-view': t.id,
+        'aria-current': t.id === currentView ? 'page' : null
+      }, k);
+    });
+    if (link) rows.push(el('a', { class: 'vt-menu-item vt-menu-link', role: 'menuitem', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener', text: link.text }));
+    wrapKids.push(el('div', { class: 'vt-menu', role: 'menu', 'data-role': 'view-menu' }, rows));
   }
+  viewNavEl.appendChild(el('div', { class: 'vt-more-wrap' }, wrapKids));
 }
 
 /** 每次重畫首頁 +1；非同步回來的結果若不是這一輪的就丟掉（使用者已經切走）。 */
@@ -1077,9 +1141,20 @@ function onTopNavClick(e) {
 }
 
 function onViewNavClick(e) {
+  viewNavEvent = e;
+  const more = findAncestorWithAttr(e.target, 'data-vt-more');
+  if (more) {
+    if (!currentModule) return;
+    viewMenuOpen = !viewMenuOpen;
+    renderViewNav(currentModule);
+    focusViewMore();
+    return;
+  }
+  if (findAncestorWithAttr(e.target, 'data-vt-link')) { closeViewMenu(false); return; }   // 連結自己會開新分頁
   const btn = findAncestorWithAttr(e.target, 'data-view');
   if (!btn || !currentModule) return;
   const viewId = btn.getAttribute('data-view');
+  closeViewMenu(false);
   navigateTo(`#/${currentModule.id}/${viewId}`);
 }
 
@@ -2039,6 +2114,7 @@ async function renderShellPage(id) {
   currentShellPage = id;
   lastShellPage = id;
   renderTopNav();
+  viewMenuOpen = false;
   clearChildren(viewNavEl);
   clearView();
   if (id === 'apps') renderAppsPage();
@@ -2191,6 +2267,12 @@ function ensureShellDom() {
     document.addEventListener('keydown', (e) => { if (fzPopEl && e.key === 'Escape') closeFzPop(); });
   }
   viewNavEl.addEventListener('click', onViewNavClick);
+  if (!viewMenuWatched && typeof document.addEventListener === 'function') {
+    viewMenuWatched = true;
+    // 「⋯」選單：點別處或按 Esc 收起（點在分頁列裡的由 onViewNavClick 處理）
+    document.addEventListener('click', (e) => { if (viewMenuOpen && e !== viewNavEvent && !findAncestorWithAttr(e.target, 'data-role', 'view-nav')) closeViewMenu(false); });
+    document.addEventListener('keydown', (e) => { if (viewMenuOpen && e.key === 'Escape') closeViewMenu(true); });
+  }
   viewContentEl.addEventListener('click', onViewContentClick);
   viewContentEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && findAncestorWithAttr(e.target, 'data-role', 'alert-row')) onViewContentClick(e);
@@ -2208,6 +2290,7 @@ async function renderHome() {
   homeFilterKeep = 'all';
   homeDoneOpenKeep = false;
   renderTopNav();
+  viewMenuOpen = false;
   clearChildren(viewNavEl);
   renderHomeCards();
 }

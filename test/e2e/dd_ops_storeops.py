@@ -335,7 +335,10 @@ def main():
             pg.goto(base + '/index.html?dryrun=1#/storeops/main')
             pg.wait_for_selector('iframe[data-role="store-frame"]', timeout=10000)
             check(pg.locator('[data-role="dryrun-embed-warn"]').count() == 1 and '請勿送出' in pg.locator('[data-role="dryrun-embed-warn"]').inner_text(), '③ 試跑模式：嵌入子系統上方有「會真的寫入」警語')
-            check(pg.locator('a.btn[target=_blank]', has_text='在新分頁開啟').get_attribute('href') == STORE + '/dzy-store/', '③ 「在新分頁開啟」連到營運系統（不帶 embed）')
+            # 2026-12-19：「在新分頁開啟」改放管理系統分頁列最右邊（manifest.tabLink），上方說明列（含灰字）拿掉
+            lk = pg.locator('[data-role="view-nav"] a.vt-link[target=_blank]', has_text='在新分頁開啟')
+            check(lk.get_attribute('href') == STORE + '/dzy-store/', '③ 分頁列最右邊的「在新分頁開啟」連到營運系統（不帶 embed）')
+            check(pg.locator('.bulletin-bar').count() == 0 and '用管理系統帳號自動登入' not in pg.locator('[data-role="view-content"]').inner_text(), '③ 營運工具上方沒有說明列、沒有灰字')
             pg.context.close()
 
             # ④ return 導回：隨機合格／不合格網址

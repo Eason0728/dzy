@@ -1562,6 +1562,181 @@ await at('已有 alerts() 的模組逾時：照舊顯示「暫時讀不到」，
 });
 
 // ============================================================
+// 分頁列（2026-12-19，營運工具改外觀第 2、4 點；所有模組共用同一條分頁列）
+//   - 全部分頁一律在 DOM（電腦版照舊全部可點）；第 5 個起加 vt-over（手機 CSS 藏起來）、改放「⋯」選單
+//   - ≤4 個：沒有「⋯」；>4 個：有「⋯」，點開才建選單，選單內是第 5 個起
+//   - 選中分頁在「⋯」裡：「⋯」變選中樣式、選單裡那項打勾
+//   - manifest.tabLink：連結在分頁最後面（CSS 靠右）、手機放進「⋯」選單
+// ============================================================
+
+const vtNames = ['一', '二', '三', '四', '五', '六', '七', '八'];
+const vtViews = (n) => vtNames.slice(0, n).map((x, i) => ({ id: 'v' + (i + 1), name: '分頁' + x, requires: [] }));
+const vtNav = (appEl) => appEl.querySelector('[data-role="view-nav"]');
+const vtTabs = (appEl) => findAllDescendants(vtNav(appEl), (n) => n.classList && n.classList.contains('nav-item'));
+const vtMore = (appEl) => findDescendant(vtNav(appEl), (n) => n.classList && n.classList.contains('vt-more'));
+const vtMenu = (appEl) => findDescendant(vtNav(appEl), (n) => n.getAttribute && n.getAttribute('data-role') === 'view-menu');
+const vtOpenModule = async (m, hash) => {
+  MODULES.push({ load: () => Promise.resolve({ default: m }) });
+  seedSession({ id: 'u190', name: '測試員', role: 'manager', node: '' }, [m.ns + '.read']);
+  await freshShellImport();
+  await flush();
+  const appEl = getAppEl();
+  fakeWindow.location.hash = hash;
+  await flush();
+  return appEl;
+};
+
+for (const n of [1, 2, 4]) {
+  await at(`分頁列：${n} 個分頁（≤4）→ 全部直接顯示，沒有「⋯」、沒有被收起來的`, async () => {
+    await resetGlobalState();
+    const m = makeManifest({ id: 'demo-vt' + n, ns: 'demovt' + n, requires: ['demovt' + n + '.read'], views: vtViews(n), body: { mount: async () => undefined } });
+    const appEl = await vtOpenModule(m, `#/demo-vt${n}/v1`);
+    assert.equal(vtTabs(appEl).length, n);
+    assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('vt-over')).length, 0);
+    assert.equal(vtMore(appEl), null, '沒有「⋯」');
+    assert.equal(findDescendant(vtNav(appEl), (x) => x.classList && x.classList.contains('vt-link')), null, '沒設 tabLink 就沒有連結');
+  });
+}
+
+for (const n of [5, 8]) {
+  await at(`分頁列：${n} 個分頁（>4）→ 前 4 個直接顯示，其餘 ${n - 4} 個標 vt-over 並放進「⋯」；每個分頁在選單展開後都點得到`, async () => {
+    await resetGlobalState();
+    const m = makeManifest({ id: 'demo-vt' + n, ns: 'demovt' + n, requires: ['demovt' + n + '.read'], views: vtViews(n), body: { mount: async () => undefined } });
+    const appEl = await vtOpenModule(m, `#/demo-vt${n}/v1`);
+    const tabs = vtTabs(appEl);
+    assert.equal(tabs.length, n, '電腦版：全部分頁仍在（照舊）');
+    assert.deepEqual(tabs.map((b) => b.classList.contains('vt-over')), tabs.map((_, i) => i >= 4), '第 5 個起才標 vt-over');
+    const more = vtMore(appEl);
+    assert.ok(more, '有「⋯」');
+    assert.equal(more.getAttribute('aria-expanded'), 'false');
+    assert.ok(!more.classList.contains('is-active'), '目前在第 1 個分頁 → 「⋯」不是選中樣式');
+    assert.equal(vtMenu(appEl), null, '選單沒展開時不建項目（DOM 裡每個分頁只有一份）');
+    assert.equal(findAllDescendants(vtNav(appEl), (x) => x.getAttribute && x.getAttribute('data-view') === 'v5').length, 1);
+    dispatchClick(more);
+    await flush();
+    const menu = vtMenu(appEl);
+    assert.ok(menu, '點「⋯」→ 展開選單');
+    assert.equal(vtMore(appEl).getAttribute('aria-expanded'), 'true');
+    const items = findAllDescendants(menu, (x) => x.getAttribute && x.getAttribute('data-view'));
+    assert.deepEqual(items.map((x) => x.getAttribute('data-view')), vtViews(n).slice(4).map((v) => v.id), '選單＝第 5 個起，順序照舊');
+    // 選單裡最後一個分頁點了會到那一頁，選單收起
+    const last = items[items.length - 1];
+    dispatchClick(last);
+    await flush();
+    assert.equal(fakeWindow.location.hash, `#/demo-vt${n}/v${n}`);
+    assert.equal(vtMenu(appEl), null, '點選單項目後收起');
+    assert.ok(vtMore(appEl).classList.contains('is-active'), '目前分頁在「⋯」裡 → 「⋯」變選中樣式');
+    assert.match(vtMore(appEl).getAttribute('aria-label'), new RegExp('目前在：分頁' + vtNames[n - 1]));
+    assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('is-active')).length, 1, '被收起來的那顆（手機藏起來）仍保有選中標記，電腦版照舊亮');
+    // 再展開：那一項打勾（is-active + aria-current）
+    dispatchClick(vtMore(appEl));
+    await flush();
+    const cur = findAllDescendants(vtMenu(appEl), (x) => x.classList && x.classList.contains('is-active'));
+    assert.equal(cur.length, 1);
+    assert.equal(cur[0].getAttribute('data-view'), 'v' + n);
+    assert.equal(cur[0].getAttribute('aria-current'), 'page');
+    // 再點「⋯」收起
+    dispatchClick(vtMore(appEl));
+    await flush();
+    assert.equal(vtMenu(appEl), null);
+  });
+}
+
+await at('分頁列：選中第 1～4 個分頁時，「⋯」不是選中樣式；點別處與按 Esc 會收起選單', async () => {
+  await resetGlobalState();
+  const m = makeManifest({ id: 'demo-vtx', ns: 'demovtx', requires: ['demovtx.read'], views: vtViews(6), body: { mount: async () => undefined } });
+  const appEl = await vtOpenModule(m, '#/demo-vtx/v4');
+  assert.ok(!vtMore(appEl).classList.contains('is-active'));
+  dispatchClick(vtMore(appEl));
+  await flush();
+  assert.ok(vtMenu(appEl));
+  // 點別處（document 層）→ 收起
+  const outside = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'view-content');
+  fakeDocument.dispatchEvent(makeEvent('click', { bubbles: true, target: outside }));   // 測試用的假 DOM 不會把事件冒泡到 document，直接送
+  await flush();
+  assert.equal(vtMenu(appEl), null, '點別處收起');
+  // Esc 收起
+  dispatchClick(vtMore(appEl));
+  await flush();
+  assert.ok(vtMenu(appEl));
+  fakeDocument.dispatchEvent(makeEvent('keydown', { bubbles: true, key: 'Escape' }));
+  await flush();
+  assert.equal(vtMenu(appEl), null, 'Esc 收起');
+});
+
+await at('分頁列：manifest.tabLink → 連結在分頁最後面（電腦靠右）；手機收進「⋯」選單的最後一項；只有 ≤4 個分頁也有「⋯」放連結', async () => {
+  await resetGlobalState();
+  const link = { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' };
+  const m = { ...makeManifest({ id: 'demo-vtl', ns: 'demovtl', requires: ['demovtl.read'], views: vtViews(3), body: { mount: async () => undefined } }), tabLink: link };
+  const appEl = await vtOpenModule(m, '#/demo-vtl/v1');
+  const nav = vtNav(appEl);
+  const kids = nav.children;
+  const a = kids[tabsLen(kids)];
+  function tabsLen(ks) { return ks.filter((k) => k.classList && k.classList.contains('nav-item')).length; }
+  assert.equal(a.tagName.toLowerCase(), 'a', '連結緊接在分頁按鈕後面');
+  assert.equal(a.getAttribute('href'), link.href);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.match(a.getAttribute('rel'), /noopener/);
+  assert.equal(a.textContent, '在新分頁開啟');
+  assert.ok(a.classList.contains('vt-link'));
+  assert.ok(vtMore(appEl), '手機要有「⋯」放連結');
+  assert.ok(!vtMore(appEl).classList.contains('is-active'));
+  assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('vt-over')).length, 0, '3 個分頁都不收');
+  dispatchClick(vtMore(appEl));
+  await flush();
+  const menuKids = vtMenu(appEl).children;
+  assert.equal(menuKids.length, 1, '3 個分頁都在外面，選單裡只有連結');
+  assert.equal(menuKids[0].getAttribute('href'), link.href);
+  assert.equal(menuKids[0].getAttribute('target'), '_blank');
+});
+
+await at('分頁列：動態分頁模組（營運工具）— 分頁由 ctx.tabs 給，>4 個收進「⋯」，被收起的分頁待辦數字用小點提示；連結在最右', async () => {
+  await resetGlobalState();
+  let cap = null;
+  const link = { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' };
+  const m = { ...makeManifest({ id: 'demo-vtd', ns: 'demovtd', requires: ['demovtd.read'], dynamicTabs: true, views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (el, ctx) => { cap = ctx; } } }), tabLink: link };
+  const appEl = await vtOpenModule(m, '#/demo-vtd/main');
+  assert.ok(cap && typeof cap.tabs === 'function');
+  assert.ok(findDescendant(vtNav(appEl), (x) => x.classList && x.classList.contains('vt-link')), '分頁還沒來就先有連結（連不上時的備案）');
+  assert.equal(cap.tabs([{ id: 'home', name: '首頁' }, { id: 'purchase', name: '貨單辨識' }, { id: 'cash', name: '收支登記', badge: 1 }, { id: 'inv', name: '庫存盤點' }, { id: 'ck', name: '開收班巡檢', badge: 10, err: true }, { id: 'perm', name: '本店同仁權限' }]), true);
+  await flush();
+  const tabs = vtTabs(appEl);
+  assert.equal(tabs.length, 6);
+  assert.deepEqual(tabs.map((b) => b.classList.contains('vt-over')), [false, false, false, false, true, true]);
+  const more = vtMore(appEl);
+  const dot = findDescendant(more, (x) => x.classList && x.classList.contains('vt-dot'));
+  assert.ok(dot && dot.classList.contains('err'), '被收起的「開收班巡檢」有紅色數字 → 「⋯」上有紅點');
+  dispatchClick(more);
+  await flush();
+  const menu = vtMenu(appEl);
+  const rows = menu.children;
+  assert.deepEqual(rows.map((r) => r.getAttribute('data-view') || 'LINK'), ['ck', 'perm', 'LINK']);
+  assert.equal(findDescendant(rows[0], (x) => x.classList && x.classList.contains('badge')).textContent, '10', '選單項目保留待辦數字');
+  // 分頁更新（營運系統每次換頁都會送新選單）時選單維持展開
+  assert.equal(cap.tabs([{ id: 'home', name: '首頁' }, { id: 'purchase', name: '貨單辨識' }, { id: 'cash', name: '收支登記' }, { id: 'inv', name: '庫存盤點' }, { id: 'ck', name: '開收班巡檢', badge: 3 }, { id: 'perm', name: '本店同仁權限' }]), true);
+  assert.ok(vtMenu(appEl), '選單展開中收到新分頁清單，不自己收起來');
+  dispatchClick(findDescendant(vtMenu(appEl), (x) => x.getAttribute && x.getAttribute('data-view') === 'ck'));
+  await flush();
+  assert.equal(fakeWindow.location.hash, '#/demo-vtd/ck');
+  assert.ok(vtMore(appEl).classList.contains('is-active'));
+});
+
+await at('分頁列：離開模組再回來，「⋯」選單不會是展開的', async () => {
+  await resetGlobalState();
+  const m = makeManifest({ id: 'demo-vtr', ns: 'demovtr', requires: ['demovtr.read'], views: vtViews(6), body: { mount: async () => undefined } });
+  const appEl = await vtOpenModule(m, '#/demo-vtr/v1');
+  dispatchClick(vtMore(appEl));
+  await flush();
+  assert.ok(vtMenu(appEl));
+  fakeWindow.location.hash = '#/home';
+  await flush();
+  fakeWindow.location.hash = '#/demo-vtr/v1';
+  await flush();
+  assert.equal(vtMenu(appEl), null);
+  assert.ok(vtMore(appEl));
+});
+
+// ============================================================
 // 收尾
 // ============================================================
 
