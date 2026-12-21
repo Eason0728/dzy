@@ -148,15 +148,18 @@ def main():
             check('建議改到鼎兆元總部／管理部' in ad.inner_text('[data-role="rows"] tr:has-text("DZY004")'), '★flags 標籤：exec_misplaced 建議改到鼎兆元總部／管理部')
             check('所屬門市已停用' not in ad.inner_text('[data-role="rows"] tr:has-text("DZY003")'), '沒 flags 的人沒有標籤')
             shot(ad, 'list_tags_extra')
-            ad.select_option('#stf-f', 'flags')
+            ad.evaluate("() => { location.hash = '#/staff/list?f=flags'; }")
+            ad.wait_for_selector('[data-role="filter-chip"]')
             check(ad.locator('[data-role="rows"] tr:has-text("DZY002")').count() == 1 and ad.locator('[data-role="rows"] tr:has-text("DZY004")').count() == 1 and ad.locator('[data-role="rows"] tr:has-text("DZY001")').count() == 0, '★「需處理」篩選只留 flags 非空的人（含 exec_misplaced）')
-            ad.select_option('#stf-f', 'all')
+            ad.click('[data-role="filter-chip"]')
+            ad.wait_for_selector('[data-role="rows"] tr:has-text("DZY001")')
 
             # ③-0 改資料視窗在矮畫面可以捲到儲存鈕（2026-10-16 Eason 回報：兼任清單變長、儲存鈕被切掉）
             for (vw, vh, tag) in [(375, 560, 'mobile'), (1280, 600, 'desktop')]:
                 sm = open_as('admin', 'e2e-admin', '/staff/list', width=vw, height=vh)
                 sm.wait_for_selector('[data-role="rows"] tr:has-text("DZY001")')
-                sm.click('[data-role="rows"] tr:has-text("DZY001") [data-act="edit"]')
+                sm.click('[data-role="rows"] tr:has-text("DZY001") td.c-name')
+                sm.click('[data-role="panel"] [data-act="edit"][data-emp="DZY001"]')
                 sm.wait_for_selector('#ed-name')
                 box = sm.locator('.dialog').bounding_box()
                 btn = sm.locator('.dialog .btn-primary:has-text("儲存")').bounding_box()
@@ -171,7 +174,8 @@ def main():
 
             # ③ 改資料兼任區
             row1 = '[data-role="rows"] tr:has-text("DZY001")'
-            ad.click(row1 + ' [data-act="edit"]')
+            ad.click(row1 + ' td.c-name')
+            ad.click('[data-role="panel"] [data-act="edit"][data-emp="DZY001"]')
             ad.wait_for_selector('#ed-name')
             check(ad.locator('[data-code="it"]').count() == 0, '★兼任區排除主要部門（資訊部）')
             check(ad.locator('[data-code="ops"]').count() == 1 and ad.locator('[data-code="ck"]').count() == 1 and ad.locator('[data-code="zzz"]').count() == 0, '有營運部與中央工廠，不列別單位的部門')
@@ -181,7 +185,8 @@ def main():
             ad.wait_for_function("() => !document.querySelector('.dialog')")
             ad.wait_for_timeout(300)
             check(len(mock.edits) == 1 and 'extra_depts' not in mock.edits[0], '★兼任沒動 → staffEdit 不帶 extra_depts：%s' % mock.edits[-1:])
-            ad.click(row1 + ' [data-act="edit"]')
+            ad.click(row1 + ' td.c-name')
+            ad.click('[data-role="panel"] [data-act="edit"][data-emp="DZY001"]')
             ad.wait_for_selector('[data-code="ops"]')
             ad.check('[data-code="ops"]')
             # 2026-11-02 兼任部門選身分：每個部門一個下拉（總監／部門同仁），中央工廠沒有；管理部只有部門同仁
@@ -194,7 +199,8 @@ def main():
             check('兼任：訓練部（' in ad.inner_text(row1) and '營運部（總監）' in ad.inner_text(row1), '儲存後名單兼任文字更新（帶身分）')
             check('bulletin_admin' not in mock.edits[-1], '★公告管理沒動 → 不帶 bulletin_admin：%s' % mock.edits[-1])
             # ③b 公告管理（2026-10-26 改到「權限設定」：同仁名單編輯框不再有勾選，也不再送 bulletin_admin）
-            ad.click(row1 + ' [data-act="edit"]')
+            ad.click(row1 + ' td.c-name')
+            ad.click('[data-role="panel"] [data-act="edit"][data-emp="DZY001"]')
             ad.wait_for_selector('.dialog [data-code="ops"]')
             check(ad.locator('#ed-bul').count() == 0 and ad.locator('[data-role="bulletin-wrap"]').count() == 0, '★編輯框沒有「可管理公告」勾選（已搬到權限設定）')
             check('可管理公告' not in ad.inner_text('.dialog'), '編輯框文字沒有「可管理公告」')

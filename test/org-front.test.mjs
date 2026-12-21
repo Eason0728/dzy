@@ -93,6 +93,7 @@ const baseHandler = (extra) => (action, payload) => {
 };
 async function mount(ctx) { const el = new FakeNode(); el.__unmount = mountList(el, ctx); await flush(); return el; }
 const rows = (el) => el.querySelector('[data-role="rows"]').innerHTML;
+const setF = (el, f) => { const n = new FakeNode(); n.attrs['data-f'] = f; el.querySelector('[data-role="tags"]').fire('click', { target: n }); };
 
 // ── T5：名單標籤、兼任文字、篩選 ──
 {
@@ -103,7 +104,7 @@ const rows = (el) => el.querySelector('[data-role="rows"]').innerHTML;
   ok(h.includes('所屬門市已停用') && h.includes('職稱需重選'), 'T5 flags 標籤：所屬門市已停用／職稱需重選');
   ok((h.match(/所屬門市已停用/g) || []).length === 1, 'T5 沒 flags 的人不出現標籤');
   ok(FILTERS.some((f) => f[0] === 'flags' && f[1] === '需處理'), 'T5 篩選有「需處理」');
-  el.querySelector('#stf-f').value = 'flags'; el.querySelector('#stf-f').fire('change');
+  setF(el, 'flags');
   ok(rows(el).includes('DZY002') && !rows(el).includes('DZY001'), 'T5 「需處理」只留 flags 非空的人');
 }
 
@@ -283,7 +284,7 @@ ok(!(await profileHtml([])).includes('兼任'), 'T6 沒有兼任就不顯示');
   const ctx = makeCtx(baseHandler((a, p) => (a === 'staffList' ? { ok: true, data: { staff: [P1, P6] } } : a === 'orgUpgrade2026' ? pv : null)), { role: 'admin' });
   const el = await mount(ctx);
   ok(el.innerHTML.includes('建議改到鼎兆元總部／管理部'), '標籤：exec_misplaced →「建議改到鼎兆元總部／管理部」');
-  el.querySelector('#stf-f').value = 'flags'; el.querySelector('#stf-f').fire('change');
+  setF(el, 'flags');
   ok(rows(el).includes('DZY006') && !rows(el).includes('DZY001'), '「需處理」也算 exec_misplaced');
   ctx.answers.push(null);
   el.querySelector('[data-role="org-upgrade"]').fire('click'); await flush();
@@ -297,7 +298,7 @@ ok(!(await profileHtml([])).includes('兼任'), 'T6 沒有兼任就不顯示');
   const ctx = makeCtx(baseHandler((a, p) => (a === 'staffList' ? { ok: true, data: { staff: [P1, P5] } } : a === 'orgUpgrade2026' ? pv : a === 'orgRollback2026' ? { ok: false, error: '切換後打卡店別對照又被改過，拒絕整表覆蓋', data: { data: { clock_diff: [{ key: 'hq', field: 'unit_code', expected: 'dzy-hq', actual: 'x-hq' }] } } } : null)), { role: 'admin' });
   const el = await mount(ctx);
   ok(el.innerHTML.includes('部門已停用'), '標籤：dept_inactive →「部門已停用」');
-  el.querySelector('#stf-f').value = 'flags'; el.querySelector('#stf-f').fire('change');
+  setF(el, 'flags');
   ok(rows(el).includes('DZY005') && !rows(el).includes('DZY001'), '「需處理」也算 dept_inactive');
   ctx.answers.push(null);
   el.querySelector('[data-role="org-upgrade"]').fire('click'); await flush();
@@ -574,36 +575,70 @@ ok(!(await profileHtml([])).includes('兼任'), 'T6 沒有兼任就不顯示');
   ok(count(elh) === 0 && elh.innerHTML.includes('data-role="add-staff"'), '17 ★非 admin＋旗標：八顆都不見');
 }
 
-// ── 2026-10-26：手機版一人一張卡（Eason 選 B 版：次要按鈕收進「更多」；電腦版表格不變） ──
+// ── 2026-12-22 改版：資料面板（常用／帳號／離職或停用三組）、黃色待確認卡、篩選標籤、手機版（取代 10/26 的「更多」） ──
 {
   setSearch(null);
-  const { PRIMARY_ACTS } = await import('../modules/staff/views/list.js');
-  const { CARD_CSS } = await import('../modules/staff/views/list-cards.js');
-  const P3 = { emp_no: 'DZY003', name: '測試丙', status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs', flags: [] };
-  const P4 = { emp_no: 'DZY004', name: '測試丁', status: 'pending', brand: '', unit: '', title: '', p_brand: 'dzy', p_unit: 'dzy-hq', p_dept: 'it', p_title: 'hs', p_brand_name: '鼎兆元', has_pending_change: true, flags: [] };
+  const { ACT_GROUPS, TAGS, orgLine, agoText, maskPhone } = await import('../modules/staff/views/list.js');
+  const { STAFF_CSS } = await import('../modules/staff/views/list-cards.js');
+  const P3 = { emp_no: 'DZY003', name: '測試丙', status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs', last_day: '2026-11-30', flags: [] };
+  const P4 = { emp_no: 'DZY004', name: '測試丁', status: 'pending', brand: '', unit: '', title: '', p_brand: 'dzy', p_unit: 'dzy-hq', p_dept: 'it', p_title: 'hs', p_brand_name: '鼎兆元', p_unit_name: '鼎兆元總部', p_dept_name: '資訊部', p_title_name: '部門同仁', claimed_at: '2026-12-21 09:12:00', phone: '0922333444', has_pending_change: true, flags: [] };
   const h = (perms) => makeCtx(baseHandler((a) => (a === 'staffList' ? { ok: true, data: { staff: [P1, P3, P4] } } : null)), { perms });
-  const rowOf = (el, emp) => el.innerHTML.split('<tr>').find((r) => r.includes('>' + emp + '</td>')) || '';
-  const btns = (row) => Array.from(row.matchAll(/<button\b[^>]*>/g)).map((m) => ({ act: (/data-act="([^"]+)"/.exec(m[0]) || [])[1], sec: /class="btn stf-sec /.test(m[0]), more: /data-more=/.test(m[0]) }));
+  const openOf = async (el, emp) => { const n = new FakeNode(); n.attrs['data-open'] = emp; el.querySelector('[data-role="rows"]').fire('click', { target: n }); await flush(); return el.querySelector('[data-role="panel"]').innerHTML; };
+  const acts = (html, grp) => { const m = new RegExp(`data-role="grp-${grp}">[\\s\\S]*?</div></div>`).exec(html); return m ? Array.from(m[0].matchAll(/data-act="([^"]+)"/g)).map((x) => x[1]) : null; };
   const el = await mount(h(['platform.staff']));
-  ok(el.innerHTML.includes('<style>') && CARD_CSS.includes('@media (max-width: 860px)') && /class="table stf-table"/.test(el.innerHTML) && /class="table-wrap stf-wrap"/.test(el.innerHTML), '18 名單注入卡片樣式、斷點 860px（跟殼一致）、表格掛 stf-table');
-  const r1 = rowOf(el, 'DZY001');
-  ok(['c-emp', 'c-name', 'c-org', 'c-status', 'c-claim', 'c-act'].every((c) => r1.includes('<td class="' + c + '">')), '18 每列六格都有 c-* class（卡片排版用）');
-  const b1 = btns(r1);
-  ok(b1.filter((b) => b.act).map((b) => b.act).slice(0, 5).join() === 'edit,unlock,unclaim,line,disable', '18 ★電腦版按鈕順序不變（改資料、解除鎖定〔2026-10-25 已開通一律有〕、撤回認領、LINE、停用）');
-  ok(b1.some((b) => b.act === 'unlock' && b.sec), '18 沒被鎖的已開通同仁：解除鎖定收進「更多」（手機卡片不多一顆）');
-  ok(!b1.find((b) => b.act === 'edit').sec && ['unclaim', 'line', 'disable'].every((a) => b1.find((b) => b.act === a).sec), '18 改資料是主要按鈕；撤回認領、LINE、停用收進更多');
-  ok(b1.filter((b) => b.more).length === 1 && b1[b1.length - 1].more && !/data-act=/.test(r1.match(/<button[^>]*data-more[^>]*>/)[0]), '18 有次要按鈕 → 最後一顆是「更多」，且不帶 data-act（不會觸發動作）');
-  const b4 = btns(rowOf(el, 'DZY004'));
-  ok(['confirm', 'reject', 'edit'].every((a) => !b4.find((b) => b.act === a).sec), '18 待確認：確認、退回、改資料都露在卡片上');
-  ok(['unclaim', 'disable'].every((a) => b4.find((b) => b.act === a).sec), '18 ★紅色危險鈕（撤回認領、停用）一律收進更多');
+  ok(el.innerHTML.includes('<style>') && STAFF_CSS.includes('@media (max-width: 860px)') && /class="table stf-table"/.test(el.innerHTML), '18 名單注入樣式、手機斷點 860px（跟殼一致）、表格掛 stf-table');
+  const rowsHtml = el.innerHTML.slice(el.innerHTML.indexOf('data-role="rows"'));
+  ok(!/data-act=/.test(rowsHtml) && (rowsHtml.match(/class="stf-dots"/g) || []).length === 3, '18 ★每列只留一個「⋯」，名單裡沒有任何動作按鈕');
+  ok(['c-emp', 'c-name', 'c-org', 'c-status', 'c-claim', 'c-act'].every((c) => rowsHtml.includes('<td class="' + c + '">')), '18 每列六格都有 c-* class（手機卡片排版用）');
+  ok(/<th>編號<\/th><th>姓名<\/th><th>單位・職稱<\/th><th>狀態<\/th><th>認領時間<\/th>/.test(el.innerHTML), '18 欄位：編號、姓名、單位・職稱、狀態、時間欄（沿用「認領時間」）、⋯');
+  ok(rowsHtml.includes('總部・資訊部・部門同仁') && !rowsHtml.includes('鼎兆元總部／鼎兆元總部'), '18 單位・職稱寫成一行、總部不重複');
+  ok(!/>已開通</.test(rowsHtml) && /class="tag tag-warn">待確認</.test(rowsHtml) && rowsHtml.includes('停用・11/30 離職'), '18 ★已開通不顯示標籤；待確認（黃）、停用・離職日只在不正常時出現');
+  // 面板：測試甲（已開通）
+  let pn = await openOf(el, 'DZY001');
+  ok(pn.includes('測試甲') && pn.includes('DZY001・已開通') && pn.includes('0911••••33') && pn.includes('data-role="show-phone"'), '18 面板上方姓名、編號・狀態；手機預設遮住、有「顯示」');
+  ok(pn.includes('資訊部') && pn.includes('部門同仁') && pn.includes('兼任') && pn.includes('訓練部'), '18 面板中間：單位、職稱、兼任');
+  ok(JSON.stringify(acts(pn, 'common')) === JSON.stringify(['edit', 'line']) && JSON.stringify(acts(pn, 'account')) === JSON.stringify(['unlock', 'rename-clock', 'unclaim']) && JSON.stringify(acts(pn, 'danger')) === JSON.stringify(['leave', 'disable']), '18 ★已開通同仁：常用（改資料、LINE）／帳號（解除鎖定、改名、撤回認領）／離職或停用（登記離職、停用帳號）', { c: acts(pn, 'common'), a: acts(pn, 'account'), d: acts(pn, 'danger') });
+  ok(/class="btn btn-primary" data-act="edit"/.test(pn) && /stf-b-danger" data-act="disable"/.test(pn), '18 改資料是藍色主要按鈕；停用帳號是紅字');
+  el.querySelector('[data-role="panel"]').fire('click', { target: Object.assign(new FakeNode(), { attrs: { 'data-role': 'show-phone' }, closest(sel) { return sel === '[data-role="show-phone"]' ? this : null; } }) });
+  ok(el.querySelector('[data-role="panel"]').innerHTML.includes('0911222333'), '18 按「顯示」才露出手機');
+  // 待確認的人：確認／退回在常用組
+  pn = await openOf(el, 'DZY004');
+  ok(JSON.stringify(acts(pn, 'common')) === JSON.stringify(['confirm', 'reject', 'edit', 'line']), '18 待確認的人：常用組有確認、退回、改資料、LINE', acts(pn, 'common'));
+  // 已停用：沒有離職或停用組內的離職鈕，有啟用／復職
   const el2 = await mount(h([]));
-  const b3 = btns(rowOf(el2, 'DZY003'));
-  ok(['enable', 'reinstate'].every((a) => b3.some((b) => b.act === a && !b.sec)) && b3.some((b) => b.act === 'rename-clock' && b.sec), '18 已停用：啟用、復職露在卡片上，打卡改名收進更多');
-  ok(PRIMARY_ACTS.indexOf('unclaim') === -1 && PRIMARY_ACTS.indexOf('disable') === -1 && PRIMARY_ACTS.indexOf('confirm') !== -1, '18 主要按鈕清單不含撤回認領、停用');
-  ok(/\.stf-more \{ display: none; \}/.test(CARD_CSS.split('@media')[0]), '18 電腦版不顯示「更多」');
+  pn = await openOf(el2, 'DZY003');
+  ok(acts(pn, 'common') === null && JSON.stringify(acts(pn, 'account')) === JSON.stringify(['rename-clock', 'enable', 'reinstate']) && acts(pn, 'danger') === null, '18 已停用（沒 platform.staff）：只有帳號組（改名、啟用、復職），空組不畫', { c: acts(pn, 'common'), a: acts(pn, 'account'), d: acts(pn, 'danger') });
+  // 面板按鈕走原本的 onAction（動作不變）
+  const ctx3 = h(['platform.staff']);
+  const el3 = await mount(ctx3);
+  await openOf(el3, 'DZY001');
+  ctx3.answers.push(null);
+  el3.querySelector('[data-role="panel"]').fire('click', { target: btn('edit', 'DZY001') }); await flush();
+  ok(ctx3.dialogs.length === 1 && /改資料 DZY001/.test(ctx3.dialogs[0].title), '18 面板裡的按鈕照舊開出原本的對話框');
+  // 黃色待確認卡
+  const hp = el3.querySelector('[data-role="pending-wrap"]').innerHTML;
+  ok(hp.includes('1 位新同仁等你確認') && hp.includes('DZY004') && hp.includes('data-act="confirm"') && hp.includes('data-act="reject"') && hp.includes('昨天送出') || hp.includes('送出'), '18 黃色卡：N 位新同仁等你確認、每人一列、確認／退回按鈕、多久前送出');
+  ctx3.answers.push('ok');
+  el3.querySelector('[data-role="pending-wrap"]').fire('click', { target: btn('confirm', 'DZY004') }); await flush();
+  ok(ctx3.dialogs.length === 2 && /確認 DZY004/.test(ctx3.dialogs[1].title) && ctx3.dialogs[1].body.innerHTML.includes('打電話給本人核對'), '18 ★黃色卡的「確認」沿用原本的核對對話框（先打電話給本人）');
+  ok(ctx3.calls.some((c) => c.action === 'staffConfirm' && c.payload.emp_no === 'DZY004'), '18 ★確認後送出的請求仍是 staffConfirm {emp_no}');
+  const none = await mount(makeCtx(baseHandler((a) => (a === 'staffList' ? { ok: true, data: { staff: [P1] } } : null)), { perms: ['platform.staff'] }));
+  ok(!/data-role="pending-box"/.test(none.querySelector('[data-role="pending-wrap"]').innerHTML), '18 沒有人待確認時整塊不顯示');
+  // 篩選標籤
+  ok(JSON.stringify(TAGS.map((t) => t[0])) === JSON.stringify(['all', 'active', 'notopen', 'locked', 'disabled']), '18 標籤：全部／已開通／還沒開通／帳號鎖住／已停用');
+  const tg = el3.querySelector('[data-role="tags"]').innerHTML;
+  ok(tg.includes('全部 3') && tg.includes('已開通 1') && tg.includes('還沒開通 1') && tg.includes('帳號鎖住 0') && tg.includes('已停用 1'), '18 標籤帶件數', tg);
+  const tag = (f) => { const n = new FakeNode(); n.attrs['data-f'] = f; return n; };
+  el3.querySelector('[data-role="tags"]').fire('click', { target: tag('disabled') });
+  ok(rows(el3).includes('DZY003') && !rows(el3).includes('DZY001'), '18 點「已停用」標籤只剩停用的人');
+  // 純函式
+  ok(maskPhone('0912345631') === '0912••••31', '18 手機遮罩');
+  ok(agoText('2026-12-21 09:12:00', Date.UTC(2026, 11, 21, 2, 22)) === '今天 09:12 送出' && agoText('2026-12-21 10:00:00', Date.UTC(2026, 11, 21, 2, 10)) === '10 分鐘前送出' && agoText('2026-12-20 10:00:00', Date.UTC(2026, 11, 21, 2, 10)) === '昨天送出', '18 多久前送出');
+  ok(orgLine({ brand_name: '墨竹亭', unit_name: '墨竹亭 新竹金山', title_name: '店長', unit: 'mzt-js' }, '', []) === '墨竹亭 新竹金山・店長' && orgLine({ brand_name: '墨竹亭', unit_name: '新竹金山', title_name: '店長', unit: 'mzt-js' }, '', []) === '墨竹亭 新竹金山・店長' && orgLine({ brand_name: '鼎兆元總部', unit_name: '鼎兆元總部', dept_name: '財務部', title_name: '部門同仁', unit: 'dzy-hq' }, '', []) === '總部・財務部・部門同仁', '18 單位・職稱字串');
+  ok(ACT_GROUPS.map((g) => g[0]).join() === 'common,account,danger', '18 三組順序');
 }
 
-// ── 2026-10-29：手機「更多」展開後 Esc 要在 document 上收合（焦點不在清單內也要能收；展開時才監聽、收合時移除） ──
+// ── 面板開著時 Esc 在 document 上關掉（只在面板開著時監聽；關掉、重掛、卸載都不殘留） ──
 {
   setSearch(null);
   const h = makeCtx(baseHandler((a) => (a === 'staffList' ? { ok: true, data: { staff: [P1] } } : null)), { perms: ['platform.staff'] });
@@ -612,41 +647,25 @@ ok(!(await profileHtml([])).includes('兼任'), 'T6 沒有兼任就不顯示');
   globalThis.document.removeEventListener = (t, fn) => { docLs[t] = (docLs[t] || []).filter((f) => f !== fn); };
   const el = await mount(h);
   const unmount = el.__unmount;
-  let open = false;
-  const tr = { classList: { toggle() { open = !open; return open; }, remove() { open = false; }, contains() { return open; } }, querySelector() { return btn; } };
-  const btn = { closest(sel) { return sel === '[data-more]' ? btn : (sel === 'tr' ? tr : null); }, setAttribute() {}, getAttribute() { return null; }, textContent: '' };
-  el.querySelectorAll = (sel) => (sel === 'tr.stf-open' ? (open ? [tr] : []) : []);
-  const rows = el.querySelector('[data-role="rows"]');
-  ok((docLs.keydown || []).length === 0, '20 還沒展開：document 上沒有 Esc 監聽');
-  rows.fire('click', { target: btn });
-  ok(open && (docLs.keydown || []).length === 1, '20 ★展開「更多」→ 在 document 掛一個 keydown 監聽');
+  const dots = () => { const n = new FakeNode(); n.attrs['data-open'] = 'DZY001'; return n; };
+  const rowsEl = () => el.querySelector('[data-role="rows"]');
+  ok((docLs.keydown || []).length === 0, '20 還沒開面板：document 上沒有 Esc 監聽');
+  rowsEl().fire('click', { target: dots() });
+  ok((docLs.keydown || []).length === 1, '20 ★開面板 → 在 document 掛一個 keydown 監聽');
   docLs.keydown[0]({ key: 'Enter' });
-  ok(open, '20 其他鍵不收');
-  docLs.keydown[0]({ key: 'Escape' });
-  ok(!open && (docLs.keydown || []).length === 0, '20 ★Esc（焦點在清單外）→ 收合、監聽移除');
-  rows.fire('click', { target: btn });
-  rows.fire('click', { target: btn });
-  ok(!open && (docLs.keydown || []).length === 0, '20 再點一次「更多」收起 → 監聯也移除（不累積）');
-  rows.fire('click', { target: btn });
-  if (typeof unmount === 'function') unmount();
-  ok(typeof unmount !== 'function' || (docLs.keydown || []).length === 0, '20 卸載時移除 document 監聽');
-  // 對抗驗證 D：同一個 el 再掛一次 → 舊監聽換掉、不累積；對話框開著時 Esc 不收合「更多」
-  const el2 = el; el2.__unmount = mountList(el2, h); await flush();
-  const rows2 = el2.querySelector('[data-role="rows"]');
-  open = false;
-  rows2.fire('click', { target: btn });
-  ok(open && (docLs.keydown || []).length === 1, '20 ★重掛同一個 el 後展開 → document 仍只有 1 個監聽');
+  ok((docLs.keydown || []).length === 1, '20 其他鍵不關');
   globalThis.document.querySelector = (sel) => (sel === '.dialog-overlay' ? {} : null);
   docLs.keydown[0]({ key: 'Escape' });
-  ok(open && (docLs.keydown || []).length === 1, '20 ★對話框開著按 Esc → 不收合「更多」、監聽還在');
+  ok((docLs.keydown || []).length === 1, '20 ★對話框開著按 Esc → 不關面板');
   delete globalThis.document.querySelector;
   docLs.keydown[0]({ key: 'Escape' });
-  ok(!open && (docLs.keydown || []).length === 0, '20 對話框關了再按 Esc → 收合');
-  rows2.fire('click', { target: btn });
-  const el3Unmount = mountList(el2, h); await flush();   // 第三次掛：前一次展開中的監聯要被換掉而不是留到卸載
-  ok((docLs.keydown || []).length <= 1, '20 ★展開中再重掛 → 舊 document 監聯被移除（不等卸載）');
-  el3Unmount(); if (typeof el2.__unmount === 'function') el2.__unmount();
-  ok((docLs.keydown || []).length === 0, '20 全部卸載後沒有殘留監聽');
+  ok((docLs.keydown || []).length === 0 && el.querySelector('[data-role="panel"]').innerHTML === '', '20 ★Esc → 面板關了、監聽移除');
+  rowsEl().fire('click', { target: dots() });
+  const el2 = el; el2.__unmount = mountList(el2, h); await flush();
+  ok((docLs.keydown || []).length <= 1, '20 ★面板開著再重掛 → 舊 document 監聽被換掉（不累積）');
+  if (typeof el2.__unmount === 'function') el2.__unmount();
+  if (typeof unmount === 'function') unmount();
+  ok((docLs.keydown || []).length === 0, '20 卸載後沒有殘留監聽');
   delete globalThis.document.addEventListener; delete globalThis.document.removeEventListener;
 }
 
