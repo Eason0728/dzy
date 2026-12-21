@@ -93,8 +93,12 @@ export function mountList(el, ctx) {
   const fitPanel = () => {
     const pn = el.querySelector && el.querySelector('[data-role="panel"][data-open="1"]');
     if (!pn || typeof window === 'undefined' || !window.matchMedia) return;
-    if (!window.matchMedia('(min-width: 1340px)').matches) { pn.style.maxHeight = ''; return; }
-    const top = Math.max(pn.getBoundingClientRect().top, 12);
+    if (!window.matchMedia('(min-width: 1340px)').matches) { pn.style.maxHeight = ''; pn.style.top = ''; return; }
+    // 頁頂固定的分頁列（殼的 view-nav，sticky top:0）會蓋住面板：面板黏住的位置＝分頁列實際高度＋間距（量 DOM）
+    const nav = document.querySelector('[data-role="view-nav"]');
+    const stick = (nav && nav.offsetHeight ? nav.offsetHeight : 0) + 12;
+    pn.style.top = stick + 'px';
+    const top = Math.max(pn.getBoundingClientRect().top, stick);
     pn.style.maxHeight = Math.max(240, Math.floor(window.innerHeight - top - 12)) + 'px';
   };
   if (typeof document !== 'undefined' && document.removeEventListener) dropDocEsc();

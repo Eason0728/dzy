@@ -47,11 +47,11 @@ export const STAFF_CSS = `
 .stf-left{min-width:0;display:flex;flex-direction:column;gap:12px}
 .stf-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
 .stf-tagrow{display:flex;align-items:center;gap:12px;padding:12px 16px;flex-wrap:wrap}
-.stf-tags{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 auto;min-width:0}
+.stf-tags{display:flex;gap:8px;flex-wrap:wrap;flex:0 1 auto;min-width:0}
 .stf-tag{height:32px;padding:0 14px;border:0;border-radius:999px;background:${H};color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
 .stf-tag.is-on{background:var(--ink);color:var(--card)}
-.stf-other{height:32px;font-size:calc(13.5px * var(--fz));font-weight:500;color:var(--muted);flex:0 0 auto}
-.stf-priv{display:inline-flex;align-items:center;gap:6px;font-size:calc(13.5px * var(--fz));color:var(--muted);white-space:nowrap;cursor:pointer}
+.stf-other{width:auto;height:32px;font-size:calc(13.5px * var(--fz));font-weight:500;color:var(--muted);flex:0 0 auto}
+.stf-priv{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:calc(13.5px * var(--fz));color:var(--muted);white-space:nowrap;cursor:pointer}
 .stf-wrap{border:0;border-radius:0;border-top:1px solid ${H};overflow-x:visible}
 .stf-table{min-width:0;table-layout:auto;width:100%}
 .stf-table th,.stf-table td{white-space:normal;overflow-wrap:anywhere;vertical-align:middle;border-bottom:1px solid ${H}}

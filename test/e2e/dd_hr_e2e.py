@@ -1273,6 +1273,9 @@ def main():
                         if vh == 700:
                             page.evaluate('() => { const p = document.querySelector(\'[data-role="panel"][data-open="1"]\'); p.scrollTop = p.scrollHeight; }')
                             page.wait_for_timeout(100)
+                        navb = page.evaluate('() => { const n = document.querySelector(\'[data-role="view-nav"]\'); return n ? n.getBoundingClientRect().bottom : 0; }')
+                        ptop = page.evaluate('() => document.querySelector(\'[data-role="panel"][data-open="1"]\').getBoundingClientRect().top')
+                        check(ptop >= navb - 0.5, '⑦ 1384×%d 捲動 %d 面板頂端（含姓名那行）top=%d ≥ 固定分頁列 bottom=%d' % (vh, sy, ptop, navb))
                         m = page.evaluate(BTN_IN, vh)
                         check(m['n'] >= 3 and m['ok'], '⑦ 1384×%d 捲動 %d 開面板（第 %d 列）：%d 顆按鈕 top=%d bottom=%d 都在 0–%d 內' % (vh, sy, ri + 1, m['n'], m['top'], m['bottom'], vh))
                 check(no_hscroll(page), '⑦ 1384×%d 開面板沒有橫向捲軸' % vh)
