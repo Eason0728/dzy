@@ -44,6 +44,7 @@ export const STAFF_CSS = `
 
 /* ---- 名單卡：篩選標籤＋表格 ---- */
 .stf-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.stf-left{min-width:0;display:flex;flex-direction:column;gap:12px}
 .stf-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
 .stf-tagrow{display:flex;align-items:center;gap:12px;padding:12px 16px;flex-wrap:wrap}
 .stf-tags{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 auto;min-width:0}
@@ -95,7 +96,7 @@ export const STAFF_CSS = `
 /* ---- 寬螢幕：面板跟名單並排 ---- */
 @media (min-width: 1340px){
   .stf-root[data-panel="1"] .stf-main{grid-template-columns:minmax(0,1fr) 360px}
-  .stf-panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto}
+  .stf-panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto}   /* 實際高度上限由 list.js fitPanel 依「面板離視窗頂多遠」算 */
 }
 /* ---- 中間寬度：面板從右邊滑出蓋在名單上 ---- */
 @media (min-width: 861px) and (max-width: 1339px){

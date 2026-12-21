@@ -1252,6 +1252,36 @@ def main():
             shot(page, '10_admin_staff_375')
             ctx.close()
 
+            # 寬桌機（右欄模式）：面板不受黃卡高度影響，整個落在目前視窗內（有黃卡、捲動 0／400）
+            BTN_IN = '(h) => { const l = [...document.querySelectorAll(\'[data-role="panel"] button\')].filter((b) => b.offsetParent !== null); const r = l.map((b) => b.getBoundingClientRect()); return {n: l.length, ok: r.every((x) => x.top >= -0.5 && x.bottom <= h + 0.5), top: Math.round(Math.min(...r.map((x) => x.top))), bottom: Math.round(Math.max(...r.map((x) => x.bottom)))}; }'
+            for vh in (900, 700):
+                ctx, page = new_page(1384, vh)
+                login(page, base, 'BOSS', 'fake-admin-pw-01')
+                goto(page, base, '#/staff/list?f=all')
+                page.wait_for_selector('tbody[data-role="rows"] tr', timeout=15000)
+                n_pend = page.locator('[data-role="pending-item"]').count()
+                check(n_pend >= 1, '⑦ 1384×%d 名單上有黃卡待確認（%d 位）' % (vh, n_pend))
+                for sy in (0, 400):
+                    page.evaluate('(y) => window.scrollTo(0, y)', sy)
+                    page.wait_for_timeout(150)
+                    vis_rows = page.locator('tbody[data-role="rows"] tr[data-row] td.c-name')
+                    for ri in range(min(vis_rows.count(), 3)):
+                        page.evaluate('(y) => window.scrollTo(0, y)', sy)
+                        vis_rows.nth(ri).evaluate('(e) => e.click()')
+                        page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+                        page.wait_for_timeout(120)
+                        if vh == 700:
+                            page.evaluate('() => { const p = document.querySelector(\'[data-role="panel"][data-open="1"]\'); p.scrollTop = p.scrollHeight; }')
+                            page.wait_for_timeout(100)
+                        m = page.evaluate(BTN_IN, vh)
+                        check(m['n'] >= 3 and m['ok'], '⑦ 1384×%d 捲動 %d 開面板（第 %d 列）：%d 顆按鈕 top=%d bottom=%d 都在 0–%d 內' % (vh, sy, ri + 1, m['n'], m['top'], m['bottom'], vh))
+                check(no_hscroll(page), '⑦ 1384×%d 開面板沒有橫向捲軸' % vh)
+                page.evaluate('() => window.scrollTo(0, 0)')
+                page.wait_for_timeout(100)
+                top_hit = page.evaluate('() => { const b = document.querySelector(\'[data-role="add-staff"]\'); const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)); }')
+                check(top_hit, '⑦ 1384×%d 面板開著，工具列「＋ 新增同仁」沒被遮住' % vh)
+                ctx.close()
+
             # ═══ ⑧ 宿舍主管：建立合約（租金／迄日自己算）→ 清單 → 標記終止 → 點交（賠償自己算）→ 下載 PDF ═══
             ctx, page = new_page()
             login(page, base, 'dormmgr', 'fake-mgr-pw-01')

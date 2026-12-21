@@ -162,6 +162,30 @@ def main():
                     page.wait_for_timeout(400)
                     page.screenshot(path=os.path.join(out, '打卡對照_%d.png' % w), full_page=True)
                     shots.append(('打卡對照', measure(page)))
+                if with_pending and w == 1384:
+                    page.goto(base + '/index.html?ui=new#/staff/list')
+                    page.wait_for_selector('[data-role="rows"] tr[data-row]', timeout=15000)
+                    for vh in (900, 700):
+                        page.set_viewport_size({'width': 1384, 'height': vh})
+                        for sy in (0, 400):
+                            page.evaluate('(y) => window.scrollTo(0, y)', sy)
+                            page.wait_for_timeout(200)
+                            page.locator('[data-role="rows"] tr[data-row="DZY005"] td.c-name').evaluate('(e) => e.click()')
+                            page.wait_for_selector('[data-role="panel"][data-open="1"]')
+                            page.wait_for_timeout(300)
+                            m = page.evaluate("""() => { const p = document.querySelector('[data-role="panel"][data-open="1"]'); p.scrollTop = p.scrollHeight;
+                              const bs = [...p.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => b.getBoundingClientRect());
+                              const pr = p.getBoundingClientRect(); return {n: bs.length, top: Math.round(Math.min(...bs.map((r) => r.top))), bottom: Math.round(Math.max(...bs.map((r) => r.bottom))), ptop: Math.round(pr.top), pbottom: Math.round(pr.bottom), sh: p.scrollHeight, ch: p.clientHeight}; }""")
+                            lines.append('面板量測｜有 4 位黃卡｜1384×%d｜頁面捲動 %d｜面板頂 %d 底 %d｜按鈕 %d 顆 top=%d bottom=%d（面板內捲到底後）｜面板內容高 %d、可視高 %d' % (vh, sy, m['ptop'], m['pbottom'], m['n'], m['top'], m['bottom'], m['sh'], m['ch']))
+                            if sy == 0 and vh == 900:
+                                page.evaluate('() => { document.querySelector(\'[data-role="panel"][data-open="1"]\').scrollTop = 0; }')
+                                page.screenshot(path=os.path.join(out, '面板_有待確認_1384_捲動0.png'))
+                            if sy == 400 and vh == 900:
+                                page.screenshot(path=os.path.join(out, '面板_有待確認_1384_捲動400.png'))
+                            if vh == 700 and sy == 0:
+                                page.screenshot(path=os.path.join(out, '面板_有待確認_1384x700_捲到底.png'))
+                    page.set_viewport_size({'width': 1384, 'height': 900})
+                    page.evaluate('() => window.scrollTo(0, 0)')
                 for name, (sw, iw) in shots:
                     ok = sw <= iw
                     if not ok and w < 1000:

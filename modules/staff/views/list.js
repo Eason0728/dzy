@@ -85,7 +85,18 @@ export function mountList(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true;
   // 面板開著時按 Esc 關掉：監聽掛在 document、只在面板開著時存在，卸載或重掛時一定拆掉（掛在 el 上記錄，重掛才拆得到舊的）
-  const dropDocEsc = () => { if (el.__stfDocEsc) { document.removeEventListener('keydown', el.__stfDocEsc); el.__stfDocEsc = null; } };
+  const dropDocEsc = () => {
+    if (el.__stfDocEsc) { document.removeEventListener('keydown', el.__stfDocEsc); el.__stfDocEsc = null; }
+    if (el.__stfFit && typeof window !== 'undefined' && window.removeEventListener) { window.removeEventListener('scroll', el.__stfFit); window.removeEventListener('resize', el.__stfFit); el.__stfFit = null; }
+  };
+  // 寬桌機（≥1340px）面板跟名單並排：高度只准用到視窗底，內容自己捲（不管面板現在離視窗頂多遠，最後一顆按鈕都捲得到）
+  const fitPanel = () => {
+    const pn = el.querySelector && el.querySelector('[data-role="panel"][data-open="1"]');
+    if (!pn || typeof window === 'undefined' || !window.matchMedia) return;
+    if (!window.matchMedia('(min-width: 1340px)').matches) { pn.style.maxHeight = ''; return; }
+    const top = Math.max(pn.getBoundingClientRect().top, 12);
+    pn.style.maxHeight = Math.max(240, Math.floor(window.innerHeight - top - 12)) + 'px';
+  };
   if (typeof document !== 'undefined' && document.removeEventListener) dropDocEsc();
   const syncDocEsc = () => {
     if (typeof document === 'undefined' || !document.addEventListener) return;
@@ -96,7 +107,14 @@ export function mountList(el, ctx) {
         closePanel();
       };
       document.addEventListener('keydown', el.__stfDocEsc);
-    } else if (!state.sel && el.__stfDocEsc) dropDocEsc();
+    }
+    if (state.sel && !el.__stfFit && typeof window !== 'undefined' && window.addEventListener) {
+      el.__stfFit = () => fitPanel();
+      window.addEventListener('scroll', el.__stfFit, { passive: true });
+      window.addEventListener('resize', el.__stfFit);
+    }
+    if (state.sel) fitPanel();
+    if (!state.sel) dropDocEsc();
   };
   let staff = [];
   let org = { brands: [], units: [], depts: [], titles: [] };
@@ -311,8 +329,9 @@ export function mountList(el, ctx) {
           ${orgTools ? '<span class="stf-orgtools"><button type="button" class="btn btn-secondary" data-role="org-upgrade">切換組織</button> <button type="button" class="btn btn-danger" data-role="org-rollback">退回組織</button> <button type="button" class="btn btn-secondary" data-role="org-upgrade-2610">職稱調整（10/20）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-2610">退回職稱調整</button> <button type="button" class="btn btn-secondary" data-role="org-rename-2610n">名稱調整（10/23）</button> <button type="button" class="btn btn-danger" data-role="org-rename-rollback-2610n">退回名稱調整</button> <button type="button" class="btn btn-secondary" data-role="org-add-branddev-2610">新增品牌發展部（10/23）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-branddev-2610">退回品牌發展部</button> <button type="button" class="btn btn-secondary" data-role="org-enable-mztmc-2610">啟用墨竹亭台中美村（10/29）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-mztmc-2610">退回墨竹亭台中美村</button> <button type="button" class="btn btn-secondary" data-role="clock-add-mztmc-2610">美村加進打卡對照（10/29）</button> <button type="button" class="btn btn-danger" data-role="clock-rollback-mztmc-2610">退回美村打卡對照</button> <button type="button" class="btn btn-secondary" data-role="org-enable-mztrg-2611">啟用墨竹亭內湖瑞光（11/01）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-mztrg-2611">退回墨竹亭內湖瑞光</button> <button type="button" class="btn btn-secondary" data-role="clock-add-mztrg-2611">瑞光加進打卡對照（11/01）</button> <button type="button" class="btn btn-danger" data-role="clock-rollback-mztrg-2611">退回瑞光打卡對照</button> <button type="button" class="btn btn-secondary" data-role="org-enable-mztwx-2611">啟用墨竹亭台中文心（11/04）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-mztwx-2611">退回墨竹亭台中文心</button> <button type="button" class="btn btn-secondary" data-role="clock-add-mztwx-2611">文心加進打卡對照（11/04）</button> <button type="button" class="btn btn-danger" data-role="clock-rollback-mztwx-2611">退回文心打卡對照</button> <button type="button" class="btn btn-secondary" data-role="org-disable-ops-2610">停用營運部（10/29）</button> <button type="button" class="btn btn-danger" data-role="org-rollback-ops-2610">退回停用營運部</button></span>' : ''}
           <button type="button" class="btn btn-primary stf-add" data-role="add-staff">＋ 新增同仁</button>
         </div>
-        <div data-role="pending-wrap">${pendingHtml()}</div>
         <div class="stf-main">
+          <div class="stf-left">
+          <div data-role="pending-wrap">${pendingHtml()}</div>
           <div class="stf-card">
             <div class="stf-tagrow"><div class="stf-tags" data-role="tags">${tagsHtml()}</div>
               <select id="stf-other" class="stf-sel stf-other" aria-label="其他篩選"><option value="">其他篩選 ▾</option>${OTHER_FILTERS.map((v) => `<option value="${v}"${state.f === v ? ' selected' : ''}>${esc(FILTER_NAME[v])}</option>`).join('')}</select>
@@ -320,6 +339,7 @@ export function mountList(el, ctx) {
             <div class="table-wrap stf-wrap"><table class="table stf-table">
               <thead><tr><th>編號</th><th>姓名</th><th>單位・職稱</th><th>狀態</th><th>認領時間</th><th><span class="stf-sr">資料</span></th></tr></thead>
               <tbody data-role="rows">${rowsHtml()}</tbody></table></div>
+          </div>
           </div>
           <aside class="stf-panel" data-role="panel" data-open="0" tabindex="-1" aria-label="同仁資料"></aside>
         </div>
