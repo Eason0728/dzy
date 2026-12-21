@@ -37,6 +37,7 @@ export const STAFF_CSS = `
 .stf-pe{flex:0 0 74px;color:var(--muted);font-size:calc(13.5px * var(--fz))}
 .stf-pw{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}
 .stf-pw b{font-size:calc(15px * var(--fz))}
+.stf-nw{white-space:nowrap}
 .stf-ps{font-size:calc(13px * var(--fz));color:var(--warn);overflow-wrap:anywhere}
 .stf-pb{flex:0 0 auto;display:flex;gap:8px}
 .stf-pmore{display:none}
@@ -48,6 +49,7 @@ export const STAFF_CSS = `
 .stf-tags{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 auto;min-width:0}
 .stf-tag{height:32px;padding:0 14px;border:0;border-radius:999px;background:${H};color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
 .stf-tag.is-on{background:var(--ink);color:var(--card)}
+.stf-other{height:32px;font-size:calc(13.5px * var(--fz));font-weight:500;color:var(--muted);flex:0 0 auto}
 .stf-priv{display:inline-flex;align-items:center;gap:6px;font-size:calc(13.5px * var(--fz));color:var(--muted);white-space:nowrap;cursor:pointer}
 .stf-wrap{border:0;border-radius:0;border-top:1px solid ${H};overflow-x:visible}
 .stf-table{min-width:0;table-layout:auto;width:100%}
@@ -93,7 +95,7 @@ export const STAFF_CSS = `
 /* ---- 寬螢幕：面板跟名單並排 ---- */
 @media (min-width: 1340px){
   .stf-root[data-panel="1"] .stf-main{grid-template-columns:minmax(0,1fr) 360px}
-  .stf-panel{position:sticky;top:12px}
+  .stf-panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto}
 }
 /* ---- 中間寬度：面板從右邊滑出蓋在名單上 ---- */
 @media (min-width: 861px) and (max-width: 1339px){

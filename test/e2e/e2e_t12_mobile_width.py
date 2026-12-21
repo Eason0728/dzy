@@ -144,6 +144,12 @@ def main():
                 check(sp.locator('[data-role="rows"] [data-act]').count() == 0, '⑥%d 寬名單卡片上沒有動作按鈕（點卡片才開面板）' % vw)
                 for act in ('confirm', 'reject'):
                     check(sp.locator('[data-role="pending-item"][data-emp="DZY060"] [data-act="%s"]' % act).is_visible(), '⑥%d 寬黃色待確認卡直接看得到 %s' % (vw, act))
+                ob = sp.locator('#stf-other').bounding_box()
+                check(sp.locator('#stf-other').is_visible() and ob['x'] >= 0 and ob['x'] + ob['width'] <= vw, '⑥%d 寬「其他篩選」叫得出來且在畫面內' % vw)
+                sp.select_option('#stf-other', 'flags')
+                sp.wait_for_selector('[data-role="filter-chip"]', timeout=5000)
+                sp.select_option('#stf-other', '')
+                check(sp.locator('#stf-q').get_attribute('placeholder') == ('搜尋同仁' if vw <= 420 else '搜尋（姓名、編號、手機）'), '⑥%d 寬搜尋框提示字' % vw)
                 measure(sp, '⑥ #/staff/list %d 寬' % vw) if vw == W else check(sp.evaluate('document.documentElement.scrollWidth') <= 320, '⑥320 寬 scrollWidth ≤320')
                 sp.screenshot(path=os.path.join(SHOTS, 't12_staff_list_%d.png' % vw), full_page=True)
                 sp.locator('[data-role="rows"] tr[data-row="DZY060"] td.c-name').click()

@@ -21,6 +21,8 @@ export const FILTERS = [
   ['overdue', '離職日已過未停用'], ['homestopped', '主店打卡被停'], ['flags', '需處理'],
   ['notopen', '還沒開通']
 ];
+// 標籤那排放不下的篩選（改版前在下拉裡）：從這裡也叫得出來，邏輯與首頁提醒帶 ?f= 進來時相同
+export const OTHER_FILTERS = ['todo', 'rejected', 'left', 'nohome', 'overdue', 'homestopped', 'flags'];
 const FILTER_NAME = {};
 FILTERS.map(([v, n]) => { FILTER_NAME[v] = n; return v; });
 // 名單上方的篩選標籤（取代原本那行灰字）：值同 FILTERS，locked＝帳號鎖住（reset_locked）、notopen＝還沒開通（未開通＋待確認＋已退回）
@@ -179,7 +181,8 @@ export function mountList(el, ctx) {
 
   function statusHtml(p) {
     const out = [];
-    if (needsConfirm(p)) out.push('<span class="tag tag-warn">待確認</span>');
+    // 已開通但送了資料變更的人，狀態維持（不標）；「要改成：…」那行在單位欄，和改版前一樣
+    if (p.status === 'pending') out.push('<span class="tag tag-warn">待確認</span>');
     else if (p.status === 'unclaimed') out.push('<span class="tag tag-warn">還沒開通</span>');
     else if (p.status === 'rejected') out.push('<span class="tag tag-danger">已退回</span>');
     else if (p.status === 'disabled') out.push(`<span class="tag">停用${p.last_day ? '・' + esc(leaveLabel(p.last_day)) : ''}</span>`);
@@ -189,7 +192,7 @@ export function mountList(el, ctx) {
     if (ct) out.push(ct);
     return out.join(' ');
   }
-  const statusText = (p) => (needsConfirm(p) ? '待確認' : p.status === 'unclaimed' ? '還沒開通' : p.status === 'rejected' ? '已退回' : p.status === 'disabled' ? '已停用' : '已開通');
+  const statusText = (p) => (p.status === 'pending' ? '待確認' : p.status === 'unclaimed' ? '還沒開通' : p.status === 'rejected' ? '已退回' : p.status === 'disabled' ? '已停用' : '已開通');
 
   function extraOf(p) { return (p.extra_dept_names || []).length ? `兼任：${extraLabels(p).join('、')}` : ''; }
 
@@ -224,7 +227,7 @@ export function mountList(el, ctx) {
     const now = Date.now();
     const items = list.map((p, i) => `<div class="stf-pi${i >= 2 && !state.pendAll ? ' stf-pi-more' : ''}" data-role="pending-item" data-emp="${esc(p.emp_no)}">
         <span class="stf-pe">${esc(p.emp_no)}</span>
-        <span class="stf-pw"><b>${esc(p.name)}</b><span class="stf-ps">${esc([lineOf(p, 'p_') || lineOf(p, ''), p.status === 'active' ? '資料變更' : '', agoText(p.claimed_at, now)].filter(Boolean).join('・'))}</span></span>
+        <span class="stf-pw"><b>${esc(p.name)}</b><span class="stf-ps">${esc([lineOf(p, 'p_') || lineOf(p, ''), p.status === 'active' ? '資料變更' : ''].filter(Boolean).join('・'))}${agoText(p.claimed_at, now) ? '・<span class="stf-nw">' + esc(agoText(p.claimed_at, now)) + '</span>' : ''}</span></span>
         <span class="stf-pb"><button type="button" class="btn btn-primary" data-act="confirm" data-emp="${esc(p.emp_no)}">確認</button> <button type="button" class="btn btn-secondary" data-act="reject" data-emp="${esc(p.emp_no)}">退回</button></span></div>`).join('');
     const more = list.length > 2 && !state.pendAll ? `<button type="button" class="stf-pmore" data-role="pending-more">再看 ${list.length - 2} 位 ›</button>` : '';
     return `<div class="stf-pend" data-role="pending-box"><div class="stf-pt">${list.length} 位${allNew ? '新' : ''}同仁等你確認</div>${items}${more}</div>`;
@@ -263,6 +266,7 @@ export function mountList(el, ctx) {
     const q = (s) => el.querySelector(s);
     if (q('[data-role="rows"]')) q('[data-role="rows"]').innerHTML = rowsHtml();
     if (q('[data-role="tags"]')) q('[data-role="tags"]').innerHTML = tagsHtml();
+    if (q('#stf-other')) q('#stf-other').value = OTHER_FILTERS.includes(state.f) ? state.f : '';
     if (q('[data-role="pending-wrap"]')) q('[data-role="pending-wrap"]').innerHTML = pendingHtml();
     drawPanel();
   }
@@ -300,7 +304,7 @@ export function mountList(el, ctx) {
       <div class="stf-root" data-panel="${state.sel ? 1 : 0}">
         <div class="stf-bar" data-role="stf-bar">
           <label class="stf-searchw"><span class="stf-sr">搜尋同仁</span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <input class="stf-search" id="stf-q" type="search" placeholder="搜尋（姓名、編號、手機）" value="${esc(state.q)}"></label>
+            <input class="stf-search" id="stf-q" type="search" placeholder="${typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 420px)').matches ? '搜尋同仁' : '搜尋（姓名、編號、手機）'}" value="${esc(state.q)}"></label>
           <label class="stf-selw stf-desk"><span class="stf-sr">品牌</span><select class="stf-sel" id="stf-brand"><option value="">全部品牌</option>${brandOpts}</select></label>
           <label class="stf-selw stf-desk"><span class="stf-sr">單位</span><select class="stf-sel" id="stf-unit"><option value="">全部單位</option>${unitOpts}</select></label>
           <span class="stf-sp"></span>
@@ -311,6 +315,7 @@ export function mountList(el, ctx) {
         <div class="stf-main">
           <div class="stf-card">
             <div class="stf-tagrow"><div class="stf-tags" data-role="tags">${tagsHtml()}</div>
+              <select id="stf-other" class="stf-sel stf-other" aria-label="其他篩選"><option value="">其他篩選 ▾</option>${OTHER_FILTERS.map((v) => `<option value="${v}"${state.f === v ? ' selected' : ''}>${esc(FILTER_NAME[v])}</option>`).join('')}</select>
               <label class="stf-priv"><input type="checkbox" id="stf-priv"${showPrivate ? ' checked' : ''}><span>顯示生日、手機、地址</span></label></div>
             <div class="table-wrap stf-wrap"><table class="table stf-table">
               <thead><tr><th>編號</th><th>姓名</th><th>單位・職稱</th><th>狀態</th><th>認領時間</th><th><span class="stf-sr">資料</span></th></tr></thead>
@@ -323,6 +328,7 @@ export function mountList(el, ctx) {
     el.querySelector('#stf-q').addEventListener('input', (e) => { state.q = e.target.value.trim(); redrawLists(); });
     el.querySelector('#stf-brand').addEventListener('change', (e) => { state.brand = e.target.value; redrawLists(); });
     el.querySelector('#stf-unit').addEventListener('change', (e) => { state.unit = e.target.value; redrawLists(); });
+    el.querySelector('#stf-other').addEventListener('change', (e) => { state.f = e.target.value || 'all'; redrawLists(); });
     el.querySelector('#stf-priv').addEventListener('change', (e) => { showPrivate = e.target.checked; redrawLists(); });
     el.querySelector('[data-role="tags"]').addEventListener('click', (e) => {
       const t = e.target.closest ? e.target.closest('[data-f]') : null;

@@ -1034,6 +1034,23 @@ def main():
             CM.mark(page, '.stf-tag', '篩選標籤')
             page.locator('[data-role="filter-chip"]').click()
             page.wait_for_timeout(300)
+            # 「其他篩選」下拉（改版前下拉裡的七項）：每一項都選一次，列數要和首頁提醒帶 ?f= 進來的結果相同
+            opts = page.locator('#stf-other option').evaluate_all('(o) => o.map((x) => x.value).filter(Boolean)')
+            check(sorted(opts) == sorted(['todo', 'rejected', 'left', 'nohome', 'overdue', 'homestopped', 'flags']), '⑦ 「其他篩選」下拉有七項：%s' % opts)
+            for ov in opts:
+                page.select_option('#stf-other', ov)
+                page.wait_for_timeout(250)
+                n_dd = page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count()
+                check(page.locator('[data-role="filter-chip"]').count() == 1, '⑦ 其他篩選 %s：多一顆「目前篩選 ✕」' % ov)
+                stf_filter(page, base, ov)
+                n_url = page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count()
+                check(n_dd == n_url, '⑦ 其他篩選 %s：下拉 %d 列＝網址參數 %d 列' % (ov, n_dd, n_url))
+                if ov == 'rejected':
+                    check(n_dd == sum(1 for x in lst if x['status'] == 'rejected'), '⑦ 其他篩選「已退回」人數')
+            CM.mark(page, '#stf-other', '其他篩選下拉')
+            page.select_option('#stf-other', '')
+            page.wait_for_timeout(250)
+            check(page.locator('[data-role="filter-chip"]').count() == 0 and page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == len(lst), '⑦ 其他篩選選回空白＝全部')
             page.fill('#stf-q', name_of(ui_pt))
             page.wait_for_timeout(300)
             check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == 1, '⑦ 搜尋姓名只剩 1 列')
