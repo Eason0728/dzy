@@ -1127,6 +1127,8 @@ def main():
                 click_dialog(page, '確定')
             page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('還沒開通'); }", arg=ve, timeout=15000)
             check(api('claimLookup', {'name': victim['name']}).get('ok') is True, '⑦ 撤回後名字可重新認領')
+            if page.locator('[data-role="panel"][data-open="1"]').count():
+                page.locator('[data-role="panel"] [data-role="panel-close"]:visible').click()   # 窄桌機的抽屜會蓋住工具列右上角
             CM.click(page, page.locator('[data-role="add-staff"]'), '新增同仁對話框（總部）')
             page.wait_for_selector('#ad-name', timeout=10000)
             click_dialog(page, '取消')

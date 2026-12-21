@@ -83,6 +83,26 @@ class M(MockBackend):
         return o
 
 
+def _cm(emp, name, unit, store, store_name, eid, state, punch):
+    return {'emp_no': emp, 'name': name, 'unit': unit, 'unit_name': '', 'store_code': store, 'store_name': store_name, 'emp_id': eid, 'role': 'home',
+            'state': state, 'source': 'name_match', 'roster_active': True, 'last_punch': punch}
+
+
+M._staff_action_orig = MockBackend.staff_action
+
+
+def _staff_action(self, action, body):
+    if action == 'clockMapList':
+        rows = [_cm('DZY005', '示範店長甲', 'mzt-js', 'mztjs', '墨竹亭金山', 'M05', 'confirmed', '2026-12-21 09:58'),
+                _cm('DZY006', '示範正職乙', 'mala-gf', 'malagf', '小辛辣光復', 'G06', 'confirmed', '2026-12-20 17:02'),
+                _cm('DZY020', '示範計時辛', 'ck', 'ck', '中央工廠', 'C20', 'suggested', ''),
+                _cm('DZY021', '示範計時壬', 'mzt-lzl', 'mztlzl', '墨竹亭六張犁', 'L21', 'suggested', '')]
+        return {'ok': True, 'data': {'suggested': [x for x in rows if x['state'] == 'suggested'], 'confirmed': [x for x in rows if x['state'] == 'confirmed'],
+                                     'needs_hq': [], 'candidates': [], 'confirmed_count': 2, 'built_at': ''}}
+    return M._staff_action_orig(self, action, body)
+
+
+M.staff_action = _staff_action
 USERS['admin']['user']['name'] = '示範管理員'
 WIDTHS = [1384, 390, 320]
 
@@ -138,7 +158,7 @@ def main():
                 if with_pending and w == 1384:
                     page.locator('[data-role="panel"] [data-role="panel-close"]:visible').click()
                     page.goto(base + '/index.html?ui=new#/staff/clockmap')
-                    page.wait_for_selector('[data-role="cm-head"]', timeout=15000)
+                    page.wait_for_selector('[data-role="cm-tab"], [data-role="cm-empty"], [data-role="cm-row"]', state='attached', timeout=15000)
                     page.wait_for_timeout(400)
                     page.screenshot(path=os.path.join(out, '打卡對照_%d.png' % w), full_page=True)
                     shots.append(('打卡對照', measure(page)))

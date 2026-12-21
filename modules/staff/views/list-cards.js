@@ -117,6 +117,7 @@ export const STAFF_CSS = `
   .stf-card{background:none;box-shadow:none;border-radius:0;overflow:visible}
   .stf-tagrow{padding:0 0 10px}
   .stf-tags{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+  .stf-search,.stf-sel{font-size:calc(16px * var(--fz))}
   .stf-priv{flex:1 1 100%}
   .stf-wrap{border:0;overflow:visible}
   .stf-table{background:transparent}

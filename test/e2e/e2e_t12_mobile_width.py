@@ -170,7 +170,7 @@ def main():
             dsk.wait_for_selector('[data-role="pending-item"][data-emp="DZY060"]', timeout=10000)
             check(dsk.evaluate("getComputedStyle(document.querySelector('.stf-table thead')).display") != 'none'
                   and dsk.locator('[data-role="rows"] [data-act]').count() == 0
-                  and dsk.locator('[data-role="rows"] .stf-dots').count() >= 30,
+                  and dsk.locator('[data-role="rows"] .stf-dots').count() == dsk.locator('[data-role="rows"] tr[data-row]').count() >= 10,
                   '⑥桌機 1384 維持表格：有表頭、每列只有一個「⋯」、沒有動作按鈕')
             check(dsk.evaluate('document.documentElement.scrollWidth') <= 1384, '⑥桌機 1384 沒有橫向捲動')
             dsk.locator('[data-role="rows"] .stf-dots').first.click()
