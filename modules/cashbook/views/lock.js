@@ -6,7 +6,7 @@
 
 import { getStores, settle, sel } from '../state.js';
 import { errText, monthOptions, isLocked, lockKind, lockLabel } from '../lib/util.js';
-import { storeSelectHtml, noticeHtml, NO_STORES } from './common.js';
+import { toolbarHtml, msgHtml, noticeHtml, NO_STORES } from './common.js';
 
 export function mountLock(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -17,8 +17,7 @@ export function mountLock(el, ctx) {
   let seq = 0;
 
   function head(msg) {
-    return `<div class="card stack">${storeSelectHtml(esc, stores, sel.store, 'cb-store')}
-      <p class="field-hint" data-role="cb-msg">${esc(msg || '')}</p></div>`;
+    return toolbarHtml({ esc, stores, store: sel.store }) + msgHtml(esc, msg);
   }
 
   function tableHtml() {
@@ -41,7 +40,7 @@ export function mountLock(el, ctx) {
       <p class="field-hint">鎖定後這個月的帳不能再新增、修改或作廢。會計鎖的月份，店長自己解不開，要由這裡解鎖。</p></div>`;
   }
 
-  function draw(msg) { el.innerHTML = head(msg) + (locks ? tableHtml() : ''); }
+  function draw(msg) { el.innerHTML = `<div class="cb-root">${head(msg)}${locks ? tableHtml() : ''}</div>`; }
 
   async function load() {
     const mine = ++seq;
