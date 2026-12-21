@@ -5,7 +5,7 @@
 全程 mock、零真實資料——照既有慣例：mock 平台後端 /platform/api 與 /platform/proxy（本檔的 MockT16 在 common.MockBackend 上
 接 ns transfer：驗 token 與 transfer.write、白名單、adminUpdate 只放行 memoryEdit／memoryDelete、補會計密碼與操作人）。
 上游調撥後端＝調撥系統的假 Apps Script 環境（mala-transfer 的 mock/gas-mock.js 原檔載入 Code.gs，資料庫在暫存資料夾、示範資料全假、
-日期相對今天），這樣月報／品項記憶／卡關總覽的回傳形狀就是真後端的形狀。
+日期相對今天），這樣總覽（月報＋卡住的單）／品項記憶／類別設定的回傳形狀就是真後端的形狀。
 
 頁面用正式網址的「別名」跑：管理系統 https://dzy.mozhuting.com 與調撥會計頁 https://eason0728.github.io/mala-transfer/
 都由 Playwright route 改由本機檔案供應（沒有任何請求真的離開本機；沒被涵蓋的請求一律 abort 並進 leaked，跑完斷言為空）。
@@ -15,10 +15,12 @@
 
 驗：
   ① 財務同仁左側「財務部門」底下有「調撥管理」且排在「收支管理」之後；門市店長與一般同仁看不到。
-  ② 頁頂三個分頁「月報｜品項記憶｜卡關總覽」切得動（會計頁沒有自己的密碼閘與選單）。
+  ② 頁頂三個分頁「總覽｜品項記憶｜類別設定」切得動（2026-12-22：月報與卡關總覽合併成「總覽」；會計頁沒有自己的密碼閘與選單）；
+     舊網址 #/transfer-fin/overview 轉去總覽。
   ③ 產月報後矩陣有數字、點金額看類別拆帳；「下載 Excel」真的下載到 .xlsx。
   ④ 品項記憶改名 → 後端收到的是 adminUpdate memoryEdit；瀏覽器送出的 payload 沒有密碼／token／operator 欄位。
-  ⑤ 卡關總覽：逾期列、點一列跳出唯讀單據明細、沒有任何動作鈕。
+  ⑤ 總覽：上排四格數字、卡住的單每張只出現一次（逾期紅標籤、流程小標籤、卡在哪一步）、門市篩選、重新整理、
+     點一列跳出唯讀單據明細且沒有任何動作鈕；工具列右邊有「調撥資料只有…」權限說明；產月報按鈕文字隨年月變。
   ⑥ 切去「收支管理」再回來，iframe 沒有重載（keepAlive 30 分鐘）。
   ⑦ 試跑模式（?dryrun=1）：讀取照常、寫入（產月報）被攔、上游一筆寫入都沒有收到。
   ⑧ 非白名單 op（wipeData）被代轉拒絕。
@@ -269,17 +271,28 @@ def main():
             fr = child_frame(fin)
             check(fr is not None, 'iframe 載入調撥會計頁（%s…?embed=dzy）' % (CHILD + 'report.html'))
             check(no_ui(fr.url) == CHILD + 'report.html?embed=dzy', 'iframe 網址正確：%s' % fr.url)
-            check(tab_names(fin)[:3] == ['月報', '品項記憶', '卡關總覽'], '頁頂三個分頁：月報｜品項記憶｜卡關總覽，實際：%s' % tab_names(fin))
+            check(tab_names(fin)[:3] == ['總覽', '品項記憶', '類別設定'], '頁頂三個分頁：總覽｜品項記憶｜類別設定，實際：%s' % tab_names(fin))
             fr.wait_for_selector('#rptCard:not(.hide)', timeout=15000)
             check(not fr.locator('#gate').is_visible(), '嵌入模式：沒有會計密碼閘')
             check(fr.locator('header').count() == 0 or not fr.locator('header').first.is_visible(), '嵌入模式：會計頁自己的標題列已藏')
-            check(fr.locator('#admCard').is_hidden() and fr.locator('#ovCard').is_hidden(), '月報分頁：品項記憶與卡關總覽卡片是藏的')
+            check(fr.locator('#admCard').is_hidden() and fr.locator('#catCard').is_hidden(), '總覽分頁：品項記憶與類別設定卡片是藏的')
+            check(fr.locator('#ovCard').is_visible() and fr.locator('#ovNumsCard').is_visible() and fr.locator('#trBar').is_visible(), '總覽分頁：工具列、上排數字格、卡住的單、產生月報一起顯示')
+            check('產生月報' == fr.locator('#rptCard h2').inner_text().strip(), '嵌入時月報卡標題改成「產生月報」（沒有內頁大標題「月報（給會計對帳）」）')
+            check(re.match(r'^產生 \d{1,2} 月月報$', fr.locator('#gen').inner_text().strip()) is not None, '產生月報按鈕文字隨年月：%s' % fr.locator('#gen').inner_text())
+            check('調撥資料只有被開通「調撥管理」權限的人看得到' in fr.locator('#trPerm').inner_text() and fr.locator('#trPerm').is_visible(),
+                  '工具列有權限說明（原本頁頂灰字搬來這裡）')
+            check(fin.locator(KEEP + ' .bulletin-bar').count() == 0, '管理系統頁頂沒有灰字說明列')
 
             # ── ③ 產月報：矩陣有數字、類別拆帳、下載 Excel ──
             ym = fr.input_value('#ym')
             check(re.match(r'^\d{4}-\d{2}$', ym) is not None, '年月預設有值：%s' % ym)
+            fr.fill('#ym', '2026-03')
+            check(fr.locator('#gen').inner_text().strip() == '產生 3 月月報', '改年月＝2026-03 → 按鈕「產生 3 月月報」：%s' % fr.locator('#gen').inner_text())
+            fr.fill('#ym', ym)
+            check(fr.locator('#gen').inner_text().strip() == '產生 %d 月月報' % int(ym[5:]), '年月改回 %s → 按鈕文字跟著變' % ym)
             fr.click('#gen')
             fr.wait_for_selector('#rpt table.mtx', timeout=30000)
+            check(fr.locator('#rptOut').is_visible() and fr.locator('#rptOut #rpt table.mtx').count() == 1, '產生後的月報顯示在下方寬版區塊（矩陣照原畫法）')
             amts = fr.locator('#rpt a.cell').all_inner_texts()
             nums = [int(re.sub(r'[^\d]', '', a)) for a in amts if re.search(r'\d', a)]
             check(len(nums) >= 2 and all(n > 0 for n in nums), '產月報後調撥矩陣有金額：%s' % amts)
@@ -309,7 +322,7 @@ def main():
             # ── ④ 品項記憶 ──
             click_tab(fin, '品項記憶')
             fr.wait_for_selector('#admCard:not(.hide)', timeout=5000)
-            check(fr.locator('#rptCard').is_hidden() and fr.locator('#ovCard').is_hidden(), '品項記憶分頁：只有品項記憶卡片顯示')
+            check(fr.locator('#rptCard').is_hidden() and fr.locator('#ovCard').is_hidden() and fr.locator('#rptOut').is_hidden() and fr.locator('#trBar').is_hidden(), '品項記憶分頁：只有品項記憶卡片顯示（工具列、總覽、月報都藏起來）')
             n_items = fr.locator('#mtab .me-name').count()
             check(n_items >= 3, '品項記憶有清單（%d 筆）' % n_items)
             old = fr.locator('#mtab .me-name').first.input_value()
@@ -326,15 +339,54 @@ def main():
             check(('adminUpdate', 'memoryEdit', 'fin1') in mock.transfer_calls, '代轉收到 adminUpdate／memoryEdit（操作人 fin1）')
             fin.screenshot(path=os.path.join(out_dir, 't16-2-memory.png'))
 
-            # ── ⑤ 卡關總覽 ──
-            click_tab(fin, '卡關總覽')
+            # ── ⑤ 總覽（月報＋卡住的單合併，2026-12-22）──
+            click_tab(fin, '總覽')
             fr.wait_for_selector('#ovCard:not(.hide)', timeout=5000)
-            fr.wait_for_selector('#ovOverdue .ovrow', timeout=15000)
-            check(fr.locator('#rptCard').is_hidden() and fr.locator('#admCard').is_hidden(), '卡關總覽分頁：只有總覽卡片顯示')
-            rows = fr.locator('#ovOverdue .ovrow')
-            check(rows.count() == 1 and up.overdue_no in rows.first.inner_text(), '逾期未簽收列出那一張：%s' % up.overdue_no)
-            check('逾期' in rows.first.inner_text(), '逾期列有「逾期 N 天」標籤')
-            rows.first.click()
+            fr.wait_for_selector('#ovStuck .ovrow', timeout=15000)
+            check(fr.locator('#admCard').is_hidden() and fr.locator('#catCard').is_hidden(), '總覽分頁：品項記憶與類別設定藏起來')
+            nums = fr.locator('#ovNums > div')
+            check(nums.count() == 4 and [n.split('\n')[0] for n in nums.all_inner_texts()] == ['開了沒出貨', '出了沒簽收', '逾期', '今天異動'],
+                  '上排四格：開了沒出貨｜出了沒簽收｜逾期｜今天異動，實際：%s' % [n.replace('\n', ' ') for n in nums.all_inner_texts()])
+            vals = [int(n.split('\n')[-1]) for n in nums.all_inner_texts()]
+            check(vals[0] == 1 and vals[1] == 2 and vals[2] == 1, '四格數字：草稿 1、已出貨未簽收 2、逾期 1（種子資料）：%s' % vals)
+            check(fr.locator('#ovNums > div.hot').count() == 1 and 'rgb(215, 0, 21)' == fr.locator('#ovNums > div.hot b').evaluate('e => getComputedStyle(e).color'), '逾期那一格是紅字')
+            rows = fr.locator('#ovStuck .ovrow')
+            texts = rows.all_inner_texts()
+            nos = [r.get_attribute('data-no') for r in rows.all()]
+            check(rows.count() == 3 and len(set(nos)) == 3, '卡住的單 3 張，每張單號只出現一次（原本同一張會在逾期／各門市卡關重複）：%s' % nos)
+            check(fr.locator('#ovCount').inner_text().strip() == '3 張', '卡住的單標題旁「3 張」：%s' % fr.locator('#ovCount').inner_text())
+            od_row = fr.locator('#ovStuck .ovrow[data-no="%s"]' % up.overdue_no)
+            check(od_row.count() == 1 and re.search(r'逾期 \d+ 天', od_row.inner_text()) is not None, '逾期那張：單號對、有「逾期 N 天」紅標籤')
+            check(od_row.locator('.tgst.r').count() == 1, '逾期標籤是紅色')
+            check('→' in od_row.locator('.l2').inner_text() and '$' in od_row.locator('.l2').inner_text(), '「A → B・$金額」一行：%s' % od_row.locator('.l2').inner_text())
+            fl = od_row.locator('.fl i').all_inner_texts()
+            check(len(fl) == 3 and fl[0] == '✓ 開單' and fl[1].startswith('✓ ') and fl[1].endswith('出貨') and fl[2].endswith('簽收（卡在這）'),
+                  '流程小標籤：✓開單 → ✓出貨 → 簽收（卡在這）：%s' % fl)
+            check(od_row.locator('.fl i.now').count() == 1 and od_row.locator('.fl i.now').evaluate('e => getComputedStyle(e).color') == 'rgb(215, 0, 21)', '卡住的那一步是紅色')
+            draft_row = [r for r in rows.all() if '出貨（卡在這）' in r.inner_text()]
+            check(len(draft_row) == 1, '草稿那張卡在「出貨」這一步：%s' % [r.inner_text().replace('\n', ' ') for r in rows.all()])
+            check(fr.locator('#ovOverdue').count() == 0 and fr.locator('.ovnode').count() == 0, '舊的「逾期未簽收」「各門市卡關」重複清單已拿掉')
+            check(fr.locator('#ovFeed').inner_text().strip() != '', '今日動態有內容（種子資料今天有異動）')
+            # 工具列門市篩選（純前端過濾，不再打後端）
+            n_ov = len([c for c in up.calls if c[0] == 'adminOverview'])
+            opts = fr.locator('#trNode option').all_inner_texts()
+            check(opts[0] == '全部門市' and len(opts) >= 11, '工具列門市篩選：全部門市＋各門市（%d 個選項）' % len(opts))
+            fr.select_option('#trNode', value='墨竹亭新竹光復店')
+            fr.wait_for_timeout(300)
+            shown = fr.locator('#ovStuck .ovrow').count()
+            check(shown == 1 and fr.locator('#ovStuck .ovrow').first.get_attribute('data-no') == up.overdue_no, '選「墨竹亭新竹光復店」後清單只留跟它有關的那 1 張（逾期那張）：%d 張' % shown)
+            check(fr.locator('#ovCount').inner_text().strip() == '1 張', '標題旁張數跟著篩選：%s' % fr.locator('#ovCount').inner_text())
+            check(len([c for c in up.calls if c[0] == 'adminOverview']) == n_ov, '門市篩選沒有多打後端')
+            fr.select_option('#trNode', index=0)
+            fr.wait_for_timeout(200)
+            check(fr.locator('#ovStuck .ovrow').count() == 3, '選回全部門市：3 張回來')
+            # 重新整理
+            fr.click('#ovRefresh')
+            fr.wait_for_selector('#ovStuck .ovrow', timeout=15000)
+            check(len([c for c in up.calls if c[0] == 'adminOverview']) == n_ov + 1, '重新整理：再打一次 adminOverview')
+            rows = fr.locator('#ovStuck .ovrow')
+            od_row = fr.locator('#ovStuck .ovrow[data-no="%s"]' % up.overdue_no)
+            od_row.click()
             fr.wait_for_selector('#pop:not(.hide)', timeout=10000)
             box = fr.locator('#popBox')
             check('單據明細（唯讀）' in box.inner_text() and up.overdue_no in box.inner_text(), '點一列跳到單據明細（唯讀），單號對')
@@ -342,8 +394,18 @@ def main():
             check('辣椒粉' in box.inner_text(), '明細有品項（辣椒粉）')
             fin.screenshot(path=os.path.join(out_dir, 't16-3-overview.png'))
             fr.click('#popClose')
+            # 今日動態那一列也能點開
+            if fr.locator('#ovFeed .ovfeed').count():
+                fr.locator('#ovFeed .ovfeed').first.click()
+                fr.wait_for_selector('#pop:not(.hide)', timeout=10000)
+                fr.click('#popClose')
             check(('getDoc' in [c[0] for c in up.calls]) and ('adminOverview' in [c[0] for c in up.calls]), '上游收到 adminOverview 與 getDoc')
-            check(not any(c[0] in ('ship', 'receive', 'amend', 'deleteDoc', 'createDraft', 'updateDraft') for c in up.calls[-6:]), '總覽沒有送出任何單據動作')
+            check(not any(c[0] in ('ship', 'receive', 'amend', 'deleteDoc', 'createDraft', 'updateDraft') for c in up.calls[-8:]), '總覽沒有送出任何單據動作')
+            # 舊網址 #/transfer-fin/overview → 轉去總覽（殼的 viewAliases）
+            fin.goto(SITE + '/index.html#/transfer-fin/overview')
+            fin.wait_for_function("() => location.hash === '#/transfer-fin/report'", timeout=8000)
+            check(fin.evaluate('location.hash') == '#/transfer-fin/report', '舊網址 #/transfer-fin/overview 轉到 #/transfer-fin/report（總覽）：%s' % fin.evaluate('location.hash'))
+            fin.wait_for_selector(KEEP + ' iframe[data-role="transfer-frame"]', timeout=10000)
 
             # ── ⑥ keepAlive：切去收支管理再回來，iframe 不重載 ──
             fr.evaluate("() => { window.__t16mark = 'kept'; }")
@@ -375,9 +437,9 @@ def main():
             click_tab(dr, '品項記憶')
             dfr.wait_for_selector('#admCard:not(.hide)', timeout=5000)
             check(dfr.locator('#mtab .me-name').count() >= 3, '試跑模式：品項記憶（讀取）照常看得到')
-            click_tab(dr, '卡關總覽')
-            dfr.wait_for_selector('#ovOverdue .ovrow', timeout=15000)
-            check(dfr.locator('#ovOverdue .ovrow').count() == 1, '試跑模式：卡關總覽（讀取）照常看得到')
+            click_tab(dr, '總覽')
+            dfr.wait_for_selector('#ovStuck .ovrow', timeout=15000)
+            check(dfr.locator('#ovStuck .ovrow').count() == 3, '試跑模式：總覽（讀取）照常看得到卡住的單')
             writes_after = len([c for c in up.calls if c[0] in WRITE_ACTIONS])
             check(writes_after == writes_before, '試跑模式：上游沒有收到任何寫入（%d→%d）' % (writes_before, writes_after))
             dr.screenshot(path=os.path.join(out_dir, 't16-4-dryrun.png'))

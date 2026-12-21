@@ -62,13 +62,21 @@ t('模組程式裡沒有任何密碼／後端網址樣子的字串', () => {
 });
 t('分頁：manifest views＝TRANSFER_PAGES，全部只認 transfer.write', () => {
   assert.deepEqual(manifest.views.map((v) => [v.id, v.name]), TRANSFER_PAGES);
-  assert.deepEqual(TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'overview', 'cats']);
+  assert.deepEqual(TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'cats']);
+  assert.equal(manifest.views[0].id, 'report', '總覽是第一個分頁，#/transfer-fin/report 舊連結照樣進它');
+  assert.equal(manifest.views[0].name, '總覽');
   for (const v of manifest.views) assert.deepEqual(v.requires, ['transfer.write']);
 });
-t('切換訊息：認得的分頁照送，其他一律回月報', () => {
+t('月報與卡關總覽已合併：沒有 overview 分頁，舊網址 #/transfer-fin/overview 轉去總覽', () => {
+  assert.ok(!manifest.views.some((v) => v.id === 'overview'));
+  assert.deepEqual(manifest.viewAliases, { overview: 'report' });
+  for (const k of Object.keys(manifest.viewAliases)) assert.ok(manifest.views.some((v) => v.id === manifest.viewAliases[k]), '別名要指到存在的分頁');
+});
+t('切換訊息：認得的分頁照送，其他（含已合併的 overview）一律回總覽', () => {
   assert.deepEqual(navMessage('memory'), { type: 'dzy-transfer-nav', v: 1, p: 'memory' });
   assert.deepEqual(navMessage('cats'), { type: 'dzy-transfer-nav', v: 1, p: 'cats' });
-  for (const bad of [null, undefined, 'main', '', 'x;y', '__proto__']) assert.equal(navMessage(bad).p, 'report');
+  assert.deepEqual(navMessage('report'), { type: 'dzy-transfer-nav', v: 1, p: 'report' });
+  for (const bad of [null, undefined, 'main', '', 'x;y', '__proto__', 'overview']) assert.equal(navMessage(bad).p, 'report');
 });
 
 console.log('\n全部通過，共 ' + n + ' 項');
