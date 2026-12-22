@@ -401,14 +401,28 @@ export function mountPlan(el, ctx) {
     } catch (e) { /* 沒有 sessionStorage 就算了 */ }
   }
 
-  function takeStash() {
+  // 讀暫存：不是目前這個人的、過期的、格式壞掉的，當場刪掉（內容可能是還沒公布的計畫，不留在瀏覽器裡）。
+  // 只有「同一個人」的才保留；同一人登出再登入要找得回，所以登出時不清。
+  function readStash(drop) {
+    let raw = null;
+    try { raw = sessionStorage.getItem(STASH_KEY); } catch (e) { return null; }
+    if (raw === null) return null;
     let s = null;
-    try {
-      s = JSON.parse(sessionStorage.getItem(STASH_KEY) || 'null');
-    } catch (e) { s = null; }
-    if (!s || s.u !== uid() || s.plan !== st.planId || typeof s.text !== 'string' || !s.k) return null;
+    try { s = JSON.parse(raw); } catch (e) { s = null; }
+    const valid = !!s && typeof s === 'object' && typeof s.text === 'string' && typeof s.k === 'string' && s.k
+      && typeof s.plan === 'string' && typeof s.u === 'string' && Date.now() - Number(s.at) < STASH_TTL_MS && Date.now() - Number(s.at) > -60000;
+    if (!valid || !uid() || s.u !== uid()) {
+      try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ }
+      return null;
+    }
+    if (drop) { try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ } }
+    return s;
+  }
+
+  function takeStash() {
+    const s = readStash(false);
+    if (!s || s.plan !== st.planId) return null;   // 同一人但是別份計畫：留著，等他打開那一份
     try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ }
-    if (!(Date.now() - Number(s.at) < STASH_TTL_MS)) return null;
     return s;
   }
 
@@ -851,6 +865,7 @@ export function mountPlan(el, ctx) {
   window.addEventListener('beforeprint', onBeforePrint);
   window.addEventListener('afterprint', removePageStyle);
 
+  readStash(false);   // 一進來就清掉不屬於這個人的暫存（就算他沒有編輯權、沒有計畫也一樣）
   boot();
 
   return function unmount() {

@@ -915,6 +915,58 @@ def review2(env, browser, page, pid, tok, tok_hm):
         cleanup(p2, env)
         ctx2.close()
 
+    # ───── 暫存草稿的隱私：換人登入就清掉；同一人登出再登入找得回 ─────
+    KEY = 'dzy.mktplan.draft'
+    ctx3, p3 = env.new_page(browser)
+    try:
+        def stash_raw():
+            return p3.evaluate("(k)=>sessionStorage.getItem(k)", KEY)
+
+        def edit_and_logout(who, text):
+            login(env, p3, who)
+            go(env, p3)
+            wait_table(p3)
+            p3.locator(MOD + '[data-k="%s"]' % kr).click()
+            p3.locator(MOD + '#mp-ta').wait_for(timeout=5000)
+            p3.locator(MOD + '#mp-ta').fill(text)
+            p3.click('[data-nav="__logout__"]')
+            p3.wait_for_selector('#login-username', timeout=10000)
+
+        edit_and_logout('mkt', '機密草稿 A\n第二行')
+        raw = stash_raw()
+        check(raw is not None and '機密草稿 A' in raw, '⑩ 隱私：A 沒存就登出 → 草稿暫放在 sessionStorage（登出時不清，同一人才找得回）')
+        login(env, p3, 'mktHm')
+        go(env, p3)
+        wait_table(p3)
+        check(stash_raw() is None, '⑩ 隱私：B 在同一個分頁登入、打開年度計畫 → A 的暫存當場被刪（sessionStorage 該鍵不存在）')
+        check(p3.locator(MOD + '#mp-ta').count() == 0 and '機密草稿 A' not in p3.locator(MOD).inner_text(), '⑩ 隱私：B 畫面上沒有 A 的字、也沒有被開啟的編輯框')
+        p3.click('[data-nav="__logout__"]')
+        p3.wait_for_selector('#login-username', timeout=10000)
+        login(env, p3, 'mkt')
+        go(env, p3)
+        wait_table(p3)
+        check(p3.locator(MOD + '#mp-ta').count() == 0 and stash_raw() is None, '⑩ 隱私：A 再登入 → 找不回（上一步已被清掉，屬預期）')
+        p3.click('[data-nav="__logout__"]')
+        p3.wait_for_selector('#login-username', timeout=10000)
+        # 同一人登出再登入：找得回
+        edit_and_logout('mkt', '同一人的草稿\n第二行')
+        login(env, p3, 'mkt')
+        go(env, p3)
+        back3 = settle(p3, MOD + '#mp-ta', 'attached', 10000)
+        v3 = p3.locator(MOD + '#mp-ta').input_value() if back3 else None
+        check(back3 and v3 == '同一人的草稿\n第二行' and stash_raw() is None, '⑩ 隱私：同一人登出再登入 → 草稿找得回，找回後暫存刪除 %r' % v3)
+        # 格式壞掉、過期、別人的：進來就刪
+        p3.evaluate("(k)=>sessionStorage.setItem(k,'{壞掉')", KEY)
+        p3.reload(); wait_table(p3)
+        check(stash_raw() is None, '⑩ 隱私：暫存格式壞掉 → 進年度計畫就刪')
+        p3.evaluate("(k)=>sessionStorage.setItem(k,JSON.stringify({u:'別人',plan:'x',k:'1|note|1',ver:0,text:'x',at:Date.now()}))", KEY)
+        p3.reload(); wait_table(p3)
+        check(stash_raw() is None, '⑩ 隱私：暫存不是目前使用者的 → 進年度計畫就刪')
+        check(not p3.errors, '⑩ 隱私：頁面沒有 JS 錯誤 %s' % p3.errors[:2])
+    finally:
+        cleanup(p3, env)
+        ctx3.close()
+
 
 # 自查截圖用（只有設定了 MKTPLAN_SHOTS 才存；不進 repo）
 def shot_conflict(page):
