@@ -8,7 +8,7 @@
   ③ #/me/clock（店長打卡對照：同上，自己單位）
   ⑤ #/me/unit（2026-10-25 單位通訊錄多生日、地址：長地址、空值「—」）
   ⑦ #/me/team（2026-12-03 我的單位多「管理系統帳號」標籤＋未開通統計列＋「只看未開通」按鈕，375／320 寬）
-  ⑥ #/staff/list（2026-10-26 同仁名單手機一人一張卡，375／320 寬按鈕不用滑、「更多」展開收回、桌機維持表格）
+  ⑥ #/staff/list（2026-12-22 同仁名單改版：手機一人一張卡＋全螢幕面板，375／320 寬按鈕不用滑；桌機表格＋右邊 360px 面板）
 ④（2026-10-18）登入前畫面：375 寬所有輸入框 computed font-size ≥16px（iPhone 不自動放大）、桌機 1280 寬維持 15px；
    #/claim 在 375×812 輸入框頂端 <450px（表單緊接照片下方，不沉到底），375×667 表單與按鈕完整可見、無橫向捲動。
 另外量每個畫面裡所有元素的右緣都不超過視窗寬，抓得出是哪一顆撐出來。
@@ -132,45 +132,58 @@ def main():
             measure(lead, '⑤ #/me/unit')
             lead.screenshot(path=os.path.join(SHOTS, 't12_me_unit_375.png'), full_page=True)
 
-            # ⑥（2026-10-26）同仁名單手機版一人一張卡（Eason 選 B：次要按鈕收進「更多」）：
-            #    375／320 寬無橫向捲動、看得到的按鈕都在畫面內不用滑；按「更多」後次要按鈕也都在畫面內；桌機維持表格、沒有「更多」
-            VIS_BTNS = "[...document.querySelectorAll('[data-keep=\\'staff\\'] [data-role=rows] button, [data-host=\\'staff\\'] [data-role=rows] button')].filter(b=>b.offsetParent!==null)"
+            # ⑥（2026-12-22 改版，取代 10/26 的「更多」）同仁名單手機版：搜尋、篩選標籤、黃色待確認卡、一人一張卡；
+            #    點卡片開全螢幕面板，面板內三組按鈕都在畫面內不用滑；375／320 寬無橫向捲動；桌機維持表格＋右邊面板
             for vw in (W, 320):
                 sp = adm if vw == W else page_for('admin')
                 if vw != W:
                     sp.set_viewport_size({'width': 320, 'height': 800})
                 sp.goto(base + '/index.html#/staff/list')
-                sp.wait_for_selector('[data-act="confirm"][data-emp="DZY060"]', timeout=10000)
+                sp.wait_for_selector('[data-role="pending-item"][data-emp="DZY060"]', timeout=10000)
                 check(sp.evaluate("getComputedStyle(document.querySelector('.stf-table thead')).display") == 'none', '⑥%d 寬同仁名單不顯示表頭（卡片）' % vw)
-                n_vis, n_out = sp.evaluate("(()=>{const v=%s;return [v.length,v.filter(b=>{const r=b.getBoundingClientRect();return r.left<0||r.right>innerWidth}).length]})()" % VIS_BTNS)
-                check(n_vis >= 30 and n_out == 0, '⑥%d 寬按鈕都在畫面內不用滑：%d 顆可見、%d 顆超出' % (vw, n_vis, n_out))
-                for act in ('confirm', 'reject', 'edit', 'unlock'):
-                    check(sp.locator('[data-act="%s"][data-emp="DZY060"]' % act).is_visible(), '⑥%d 寬待確認卡片直接看得到 %s' % (vw, act))
-                check(not sp.locator('[data-act="unclaim"][data-emp="DZY060"]').is_visible(), '⑥%d 寬撤回認領收在更多裡' % vw)
-                check(sp.locator('[data-act="enable"][data-emp="DZY061"]').is_visible(), '⑥%d 寬已停用卡片直接看得到「啟用」' % vw)
+                check(sp.locator('[data-role="rows"] [data-act]').count() == 0, '⑥%d 寬名單卡片上沒有動作按鈕（點卡片才開面板）' % vw)
+                for act in ('confirm', 'reject'):
+                    check(sp.locator('[data-role="pending-item"][data-emp="DZY060"] [data-act="%s"]' % act).is_visible(), '⑥%d 寬黃色待確認卡直接看得到 %s' % (vw, act))
+                ob = sp.locator('#stf-other').bounding_box()
+                check(sp.locator('#stf-other').is_visible() and ob['x'] >= 0 and ob['x'] + ob['width'] <= vw, '⑥%d 寬「其他篩選」叫得出來且在畫面內' % vw)
+                sp.select_option('#stf-other', 'flags')
+                sp.wait_for_selector('[data-role="filter-chip"]', timeout=5000)
+                sp.select_option('#stf-other', '')
+                check(sp.locator('#stf-q').get_attribute('placeholder') == ('搜尋同仁' if vw <= 420 else '搜尋（姓名、編號、手機）'), '⑥%d 寬搜尋框提示字' % vw)
                 measure(sp, '⑥ #/staff/list %d 寬' % vw) if vw == W else check(sp.evaluate('document.documentElement.scrollWidth') <= 320, '⑥320 寬 scrollWidth ≤320')
-                card = sp.locator('tr', has=sp.locator('[data-act="confirm"][data-emp="DZY060"]'))
-                card.locator('[data-more]').click()
-                for act in ('unclaim', 'line', 'disable', 'leave'):
-                    check(sp.locator('[data-act="%s"][data-emp="DZY060"]' % act).is_visible(), '⑥%d 寬按「更多」後看得到 %s' % (vw, act))
-                n_vis2, n_out2 = sp.evaluate("(()=>{const v=%s;return [v.length,v.filter(b=>{const r=b.getBoundingClientRect();return r.left<0||r.right>innerWidth}).length]})()" % VIS_BTNS)
-                check(n_vis2 > n_vis and n_out2 == 0, '⑥%d 寬展開後按鈕變多（%d→%d）且都在畫面內' % (vw, n_vis, n_vis2))
                 sp.screenshot(path=os.path.join(SHOTS, 't12_staff_list_%d.png' % vw), full_page=True)
-                card.locator('[data-more]').click()
-                check(not sp.locator('[data-act="unclaim"][data-emp="DZY060"]').is_visible(), '⑥%d 寬再按「收起」收回去' % vw)
-            dsk = browser.new_context(viewport={'width': 1280, 'height': 800}).new_page()
+                sp.locator('[data-role="rows"] tr[data-row="DZY060"] td.c-name').click()
+                sp.wait_for_selector('[data-role="panel"][data-open="1"]')
+                box = sp.locator('[data-role="panel"][data-open="1"]').bounding_box()
+                check(box['x'] <= 1 and box['width'] >= vw - 2 and box['y'] <= 1, '⑥%d 寬資料面板全螢幕（x=%.0f w=%.0f）' % (vw, box['x'], box['width']))
+                for grp in ('common', 'account', 'danger'):
+                    check(sp.locator('[data-role="grp-%s"]' % grp).count() == 1, '⑥%d 寬面板有「%s」組' % (vw, grp))
+                n_all, n_out = sp.evaluate("(()=>{const v=[...document.querySelectorAll('[data-role=panel] button')].filter(b=>b.offsetParent!==null);return [v.length,v.filter(b=>{const r=b.getBoundingClientRect();return r.left<0||r.right>innerWidth}).length]})()")
+                check(n_all >= 8 and n_out == 0, '⑥%d 寬面板按鈕都在畫面內不用滑：%d 顆可見、%d 顆超出' % (vw, n_all, n_out))
+                for act in ('confirm', 'reject', 'edit', 'unlock', 'unclaim', 'line', 'leave', 'disable'):
+                    check(sp.locator('[data-role="panel"] [data-act="%s"][data-emp="DZY060"]' % act).count() == 1, '⑥%d 寬面板看得到 %s' % (vw, act))
+                check(sp.evaluate('document.documentElement.scrollWidth') <= vw, '⑥%d 寬面板開著沒有橫向捲動' % vw)
+                sp.screenshot(path=os.path.join(SHOTS, 't12_staff_panel_%d.png' % vw), full_page=False)
+                sp.locator('[data-role="panel"] button.stf-back').click()
+                check(sp.locator('[data-role="panel"][data-open="1"]').count() == 0, '⑥%d 寬按「返回」關閉面板' % vw)
+            dsk = browser.new_context(viewport={'width': 1384, 'height': 900}).new_page()
             mock.install(dsk)
             dsk.goto(base + '/index.html')
             dsk.fill('#login-username', 'admin'); dsk.fill('#login-password', USERS['admin']['password'])
             dsk.click('[data-role="submit"]')
             dsk.wait_for_selector('[data-role="module-card"]', state='attached', timeout=10000)
             dsk.goto(base + '/index.html#/staff/list')
-            dsk.wait_for_selector('[data-act="confirm"][data-emp="DZY060"]', timeout=10000)
+            dsk.wait_for_selector('[data-role="pending-item"][data-emp="DZY060"]', timeout=10000)
             check(dsk.evaluate("getComputedStyle(document.querySelector('.stf-table thead')).display") != 'none'
-                  and dsk.locator('[data-more]').filter(visible=True).count() == 0
-                  and dsk.locator('[data-act="unclaim"][data-emp="DZY060"]').count() == 1
-                  and dsk.evaluate("getComputedStyle(document.querySelector('[data-act=unclaim][data-emp=DZY060]')).display") != 'none',
-                  '⑥桌機 1280 維持表格：有表頭、沒有「更多」、撤回認領照常顯示')
+                  and dsk.locator('[data-role="rows"] [data-act]').count() == 0
+                  and dsk.locator('[data-role="rows"] .stf-dots').count() == dsk.locator('[data-role="rows"] tr[data-row]').count() >= 10,
+                  '⑥桌機 1384 維持表格：有表頭、每列只有一個「⋯」、沒有動作按鈕')
+            check(dsk.evaluate('document.documentElement.scrollWidth') <= 1384, '⑥桌機 1384 沒有橫向捲動')
+            dsk.locator('[data-role="rows"] .stf-dots').first.click()
+            dsk.wait_for_selector('[data-role="panel"][data-open="1"]')
+            pb = dsk.locator('[data-role="panel"]').bounding_box()
+            check(abs(pb['width'] - 360) <= 1, '⑥桌機 1384 資料面板寬 360px（%.0f）' % pb['width'])
+            check(dsk.evaluate('document.documentElement.scrollWidth') <= 1384, '⑥桌機面板開著沒有橫向捲動')
             dsk.context.close()
 
             # ⑦（2026-12-03）店長「我的單位」：帳號標籤、統計列、只看未開通；375／320 寬都不橫向捲動

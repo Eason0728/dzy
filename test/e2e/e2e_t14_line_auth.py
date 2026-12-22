@@ -197,8 +197,10 @@ def main():
             mock.install(admin)
             login(admin, base, 'admin')
             admin.click('[data-role="nav-desktop"] [data-nav="staff"]')
-            admin.wait_for_selector('[data-act="line"][data-emp="DZY001"]')
-            admin.click('[data-act="line"][data-emp="DZY001"]')
+            admin.wait_for_selector('[data-role="rows"] tr[data-row="DZY001"]')
+            admin.click('[data-role="rows"] tr[data-row="DZY001"] td.c-name')   # 2026-12-22 改版：按鈕在右側資料面板
+            admin.wait_for_selector('[data-role="panel"][data-open="1"] [data-act="line"][data-emp="DZY001"]')
+            admin.click('[data-role="panel"] [data-act="line"][data-emp="DZY001"]')
             admin.wait_for_selector('[data-role="line-log"]')
             items = admin.locator('[data-role="line-log-item"]').all_inner_texts()
             check(len(items) == 3 and '用 LINE 送出開通' in items[0] and '2026-10-25 10:00:00' in items[0]
@@ -214,7 +216,9 @@ def main():
             check(calls[-1] == ('lineRevoke', {'emp_no': 'DZY001'}), '★確認後打 lineRevoke(emp_no)：%s' % (calls[-1],))
             # 取消不打
             n = len(calls)
-            admin.click('[data-act="line"][data-emp="DZY001"]')
+            if not admin.locator('[data-role="panel"][data-open="1"]').count():
+                admin.click('[data-role="rows"] tr[data-row="DZY001"] td.c-name')
+            admin.click('[data-role="panel"] [data-act="line"][data-emp="DZY001"]')
             admin.wait_for_selector('[data-role="line-log"]')
             admin.click('.dialog .btn:has-text("關閉")')
             check(len(calls) == n + 1 and calls[-1][0] == 'lineAuthLog', '關閉對話框不會停用')
