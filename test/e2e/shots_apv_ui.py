@@ -39,6 +39,12 @@ P_AREA = {'emp': 'DZY902', 'name': '示範區經理'}
 P_OPS = {'emp': 'DZY903', 'name': '示範營運總監'}
 P_HEAD = {'emp': 'DZY904', 'name': '示範店長戊'}
 P_GM = {'emp': 'DZY905', 'name': '示範總經理'}
+# 極端資料（第 6 點）：很長的姓名、單位名、事由、退回原因，金額到百萬
+SNDX = {'emp': 'DZY961', 'name': '示範歐陽司徒慕容諸葛', 'unit_name': '示範品牌中區第二營運處台中西屯文心旗艦直營門市', 'brand_name': '示範品牌', 'dept_name': ''}
+LONG_REASON = '十二月第三週三家門市聯合採購促銷活動用耗材與包材（含外帶提袋、封口貼紙、保冷袋、杯套）及配送運費，請核准後轉交採購部門統一下單，如有疑問請洽示範營運部門窗口'
+LONG_NOTE = '發票上的統一編號與公司登記不符，另外有兩項品名看不清楚，請向廠商重新開立發票並補拍清楚的收據照片後再送出，謝謝配合，若廠商無法補開請改附原因說明'
+assert len(LONG_REASON) >= 60 and len(LONG_NOTE) >= 60
+BIG = 1234567
 
 
 def jpeg(color):
@@ -103,7 +109,7 @@ def mlist(lid, month, status, sender, items, steps, **kw):
     return d
 
 
-def build_state(empty=False):
+def build_state(empty=False, extreme=False):
     """示範資料（人名、單位、金額全是虛構）。admin 同時是簽核人、承辦人、也自己送過單（own='admin'）；lead 沒用到"""
     st = apv_mock.new_state()
     now = int(time.time() * 1000)
@@ -146,10 +152,21 @@ def build_state(empty=False):
         mk_form('APV-261213-403', 'expense', 'rejected', SND1, 300, {'spend_date': '2026-12-12', 'category': 'misc', 'amount': 300, 'desc': '停車費', 'payee': 'self'}, 240, reject_note={'note': '請補停車單', 'by': '示範店長戊', 'at': now}),
         mk_form('APV-261212-404', 'expense', 'voided', SND1, 300, {'spend_date': '2026-12-12', 'category': 'misc', 'amount': 300, 'desc': '重複送出', 'payee': 'self'}, 250),
     ]
+    if extreme:
+        F += [
+            mk_form('APV-261221-901', 'expense', 'signing', SNDX, BIG, {'spend_date': '2026-12-21', 'category': 'repair', 'amount': BIG, 'desc': LONG_REASON, 'payee': 'vendor', 'vendor_name': '示範設備工程股份有限公司台中第二分公司'}, 80, stuck=True),
+            mk_form('APV-261220-902', 'advance', 'rejected', ME, BIG, {'spend_date': '2026-12-20', 'category': 'supplies', 'amount': BIG, 'desc': LONG_REASON, 'payee': 'self'}, 60, own='admin',
+                    reject_note={'note': LONG_NOTE, 'by': '示範區經理歐陽司徒', 'at': now}),
+            mk_form('APV-261219-903', 'purchase', 'handling', SNDX, BIG, {'items': [{'name': '特大號外帶提袋（附提把、可印刷、食品級）', 'qty': 20000, 'unit': '個', 'price': 61}], 'vendor': '示範包材股份有限公司', 'purpose': LONG_REASON, 'need_date': '2026-12-30'}, 40, handler_dept='purchase', route=plain_route('head', '示範店長戊', 'purchase')),
+            mk_form('APV-261218-904', 'expense', 'done', SNDX, BIG, {'spend_date': '2026-12-18', 'category': 'repair', 'amount': BIG, 'desc': LONG_REASON, 'payee': 'self'}, 120),
+        ]
     st['forms'] = F
     for f in F:
         st['events'][f['id']] = [{'at': f['created_at'], 'rev': 1, 'actor': {'emp': f['sender']['emp'], 'name': f['sender']['name']}, 'action': 'submit', 'note': ''}]
     st['events']['APV-261222-101'].append({'at': now - 2 * HOUR, 'rev': 1, 'actor': P_AREA, 'action': 'approve', 'note': ''})
+    st['events']['APV-261213-403'].append({'at': now - 230 * HOUR, 'rev': 1, 'actor': {'emp': 'DZY904', 'name': '示範店長戊'}, 'action': 'reject', 'note': '請補停車單'})   # 真後端的 apvList 不帶 reject_note，要從 apvGet 的處理紀錄補
+    if extreme:
+        st['events']['APV-261220-902'].append({'at': now - 50 * HOUR, 'rev': 1, 'actor': {'emp': 'DZY902', 'name': '示範區經理歐陽司徒'}, 'action': 'reject', 'note': LONG_NOTE})
     st['events']['APV-261219-302'].append({'at': now - 60 * HOUR, 'rev': 1, 'actor': P_AREA, 'action': 'reject', 'note': '收據看不清楚，請重拍'})
     for f in F:   # 照片：每張單不同顏色的方塊（有附件的才用得到）
         for i, x in enumerate(f['files']):
@@ -174,9 +191,9 @@ def build_state(empty=False):
 class M(MockBackend):
     """表單簽核的假後端：讀取（apvMine／apvTodo／apvGet／apvList／apvAdvMonthly*）自己回示範資料，寫入交給 apv_mock.dispatch（它會記進 apv_state['calls']）"""
 
-    def __init__(self, base, empty=False):
+    def __init__(self, base, empty=False, extreme=False):
         super().__init__(base)
-        self.apv_state, self.lists = build_state(empty)
+        self.apv_state, self.lists = build_state(empty, extreme)
 
     def can_of(self, f, who):
         c = {'decide': False, 'sign': False, 'resubmit': False, 'withdraw': False, 'handle': False, 'reassign': False, 'void': False}
@@ -190,8 +207,8 @@ class M(MockBackend):
             c['withdraw'] = f['status'] == 'signing' and f.get('own') == 'admin'
         return c
 
-    def out(self, f, who, body=False):
-        o = {k: v for k, v in f.items() if k not in ('body', 'own')}
+    def out(self, f, who, body=False, note=False):
+        o = {k: v for k, v in f.items() if k not in ('body', 'own') and (note or k != 'reject_note')}   # 真後端只有 apvMine 帶 reject_note
         if body:
             o['body'] = f['body']
         o['can'] = self.can_of(f, who)
@@ -211,7 +228,7 @@ class M(MockBackend):
         if action in ('apvMine', 'apvTodo', 'apvGet', 'apvList', 'apvExport', 'apvAdvMonthlyList', 'apvAdvMonthlyGet'):
             st['calls'].append((action, copy.deepcopy(payload), who))
         if action == 'apvMine':
-            return {'ok': True, 'data': {'forms': [self.out(f, who) for f in F if f.get('own') == who]}}
+            return {'ok': True, 'data': {'forms': [self.out(f, who, note=True) for f in F if f.get('own') == who]}}
         if action == 'apvTodo':
             sign = [self.out(f, who) for f in F if f['status'] == 'signing' and f.get('own') != who and (self.can_of(f, who)['decide'] or f['stuck'])]
             handle = [self.out(f, who) for f in F if self.can_of(f, who)['handle']]
@@ -318,7 +335,32 @@ BATCH2 = [
                                                                   ('作廢確認框', lambda p: (open_row(p, 'APV-261220-102'), p.locator('[data-role="apv-foot"] [data-act="void"]:visible').click(), p.wait_for_selector('.dialog-actions', timeout=8000), p.wait_for_timeout(200)) if p.viewport_size['width'] <= 860 else (p.locator('[data-role="apv-card"][data-id="APV-261220-102"] [data-act="menu"]').click(), p.locator('[data-role="apv-menu"] [data-act="void"]').click(), p.wait_for_selector('.dialog-actions', timeout=8000), p.wait_for_timeout(200))),
                                                                   ('面板', lambda p: (p.keyboard.press('Escape'), p.wait_for_timeout(100), p.locator('.dialog-actions .btn', has_text='取消').click() if p.locator('.dialog-actions').count() else None, open_row(p, 'APV-261220-102')))]),
 ]
-PAGES = BATCH2   # 另一位工程師在別的分支加核決權限、差旅設定時，在這裡接 BATCH2 + 他的清單即可
+def fz_check(page):
+    """字體特大時：面板底部動作列一定要完整在畫面內（右緣不超出視窗、每顆鈕都看得到）"""
+    return page.evaluate('''() => {
+      const foot = document.querySelector('[data-role="apv-panel"][data-open="1"] [data-role="apv-foot"]');
+      if (!foot || !foot.getBoundingClientRect().width) return 'no-foot';   // 全部單據在電腦版沒有底部動作列（動作收在每列「⋯」）
+      const vw = window.innerWidth, vh = window.innerHeight, bad = [];
+      foot.querySelectorAll('button').forEach((b) => { const r = b.getBoundingClientRect(); if (r.right > vw + 0.5 || r.left < -0.5 || r.bottom > vh + 0.5 || r.width < 40) bad.push(b.textContent.trim() + ':' + Math.round(r.left) + '-' + Math.round(r.right)); });
+      return bad.join(',');
+    }''')
+
+
+# 第 6 點：極端資料（百萬金額、超長事由／姓名／單位名／退回原因）與字體特大（--fz 1.3）
+EXTRA = [
+    dict(name='極端資料_待我簽', hash='#/approvals/sign', scope='sign', extreme=True, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261221-901'))]),
+    dict(name='極端資料_待我辦', hash='#/approvals/handle', scope='handle', extreme=True, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261219-903'))]),
+    dict(name='極端資料_我的單', hash='#/approvals/mine', scope='mine', extreme=True, shots=[('清單', lambda p: None), ('面板_被退回', lambda p: open_row(p, 'APV-261220-902'))]),
+    dict(name='極端資料_全部單據', hash='#/approvals/all', scope='all', extreme=True, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261221-901'))]),
+    dict(name='字體特大_待我簽', hash='#/approvals/sign', scope='sign', fz=3, shots=[('清單', lambda p: None), ('面板_個人代墊', lambda p: open_row(p, 'APV-261222-101')), ('面板_差旅', lambda p: open_row(p, 'APV-261219-103'))]),
+    dict(name='字體特大_待我辦', hash='#/approvals/handle', scope='handle', fz=3, shots=[('清單', lambda p: None), ('面板_請購', lambda p: open_row(p, 'APV-261218-201')), ('面板_離職單', lambda p: open_row(p, 'APV-261217-202'))]),
+    dict(name='字體特大_我的單', hash='#/approvals/mine', scope='mine', fz=3, shots=[('清單', lambda p: None), ('面板_簽核中可撤回', lambda p: open_row(p, 'APV-261222-301')), ('面板_被退回', lambda p: open_row(p, 'APV-261219-302'))]),
+    dict(name='字體特大_全部單據', hash='#/approvals/all', scope='all', fz=3, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261220-102')), ('面板_退回', lambda p: open_row(p, 'APV-261213-403'))]),
+    dict(name='極端特大_待我簽', hash='#/approvals/sign', scope='sign', extreme=True, fz=3, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261221-901'))]),
+    dict(name='極端特大_我的單', hash='#/approvals/mine', scope='mine', extreme=True, fz=3, shots=[('清單', lambda p: None), ('面板_被退回', lambda p: open_row(p, 'APV-261220-902'))]),
+    dict(name='極端特大_全部單據', hash='#/approvals/all', scope='all', extreme=True, fz=3, shots=[('清單', lambda p: None), ('面板', lambda p: open_row(p, 'APV-261221-901'))]),
+]
+PAGES = BATCH2 + EXTRA   # 另一位工程師在別的分支加核決權限、差旅設定時，在這裡再接他的清單
 
 
 def hide_toasts(page):
@@ -334,12 +376,12 @@ def new_context(browser, width, height=900):
     return ctx
 
 
-def make_page(browser, base, width, empty=False, who='admin'):
+def make_page(browser, base, width, empty=False, who='admin', extreme=False):
     ext = []
     ctx = new_context(browser, width)
     page = ctx.new_page()
     page.route(EXTERNAL, lambda route: (ext.append(route.request.url), route.abort()))   # 先註冊、後註冊的 mock 路由優先；沒被 mock 接住的外網請求一律中止並記錄
-    mock = M(base, empty)
+    mock = M(base, empty, extreme)
     mock.install(page)
     login(page, base, who, '?ui=new')
     return ctx, page, mock, ext
@@ -388,13 +430,18 @@ def shoot(out, port):
             for pg in PAGES:
                 if only and pg['name'] not in only:
                     continue
-                ctx, page, mock, ext = make_page(browser, base, w, pg.get('empty', False), pg.get('who', 'admin'))
+                ctx, page, mock, ext = make_page(browser, base, w, pg.get('empty', False), pg.get('who', 'admin'), pg.get('extreme', False))
                 page.goto(base + '/index.html?ui=new' + pg['hash'])
                 if pg.get('wait_empty'):
                     page.wait_for_selector('.apl-root[data-empty="1"] [data-role="apv-empty"]', timeout=15000)
                 else:
                     page.wait_for_selector(ready(pg['scope']), timeout=15000)
                     wait_rows(page, pg['scope'])
+                if pg.get('fz'):   # 管理系統「字體」設定＝<html data-fz>（1 標準／2 大／3 特大；platform/font-size.js setFz 也只做這件事）
+                    page.evaluate("v => document.documentElement.setAttribute('data-fz', String(v))", pg['fz'])
+                    page.wait_for_timeout(300)
+                    if not pg.get('wait_empty'):
+                        wait_rows(page, pg['scope'])
                 hide_toasts(page)
                 page.wait_for_timeout(300)
                 for suffix, act in pg['shots']:
@@ -413,6 +460,11 @@ def shoot(out, port):
                     page.screenshot(path=os.path.join(out, name), full_page=(w <= 860 and not open_panel))
                     sw, iw = measure(page)
                     ok = sw <= iw
+                    if pg.get('fz') and open_panel:
+                        fc = fz_check(page)
+                        if fc not in ('', 'no-foot'):
+                            ok = False
+                            lines.append('FAIL｜%s｜%s｜寬 %d｜底部動作列有鈕超出視窗：%s' % (pg['name'], suffix, w, fc))
                     if not ok:
                         bad += 1
                     lines.append('%s｜%s｜%s｜寬 %d｜scrollWidth=%d innerWidth=%d' % ('OK  ' if ok else 'FAIL', pg['name'], suffix, w, sw, iw))

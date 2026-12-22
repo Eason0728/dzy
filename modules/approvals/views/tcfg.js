@@ -267,7 +267,7 @@ export function mountTcfg(el, ctx) {
       <div class="apvs-root apvs-tcfg">
         <h2 class="card-title apvs-sr">差旅設定</h2>
         <div class="apvs-t-desc">
-          <p class="apvs-desc">差旅單的計算規則與常去地點。差旅餐費的費率與上限。存檔後，新送出（和被退回後再送）的單照新的設定算；已送出的單照送出當時的設定，不會回頭變。目前版本 ${esc(ver)}。</p>
+          <p class="apvs-desc">差旅餐費的費率與上限，以及計算用的常去地點。存檔後，新送出（和被退回後再送）的單照新的設定算；已送出的單照送出當時的設定，不會回頭變。目前版本 ${esc(ver)}。</p>
           <p class="apvs-hint">票價表版本：${esc(info.fare_ver || '—')}　新送單開關：${info.on ? '開' : '關'}（開關由系統設定，這裡不能改）</p>
         </div>
         <div class="apvs-tgrid">

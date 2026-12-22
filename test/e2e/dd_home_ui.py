@@ -353,7 +353,7 @@ def main():
             card = pt.locator('[data-role="apv-card"][data-id="%s"]' % fid1)
             where = card.locator('.apl-sub', has_text='卡在').inner_text() if card.locator('.apl-sub', has_text='卡在').count() else ''
             check(ROLE_LABEL[role1] in where and all(n in where for n in names1), '★我的單：卡在 %s（%s）：%s' % (ROLE_LABEL[role1], '、'.join(names1), where))
-            check('{:,}'.format(amt1) in card.inner_text(), '列上顯示金額 %s（2026-12-22 改版：金額欄不再帶 NT$ 字樣）' % '{:,}'.format(amt1))
+            check(('NT$ {:,}'.format(amt1)) in card.inner_text(), '卡片顯示金額 NT$ %s' % '{:,}'.format(amt1))
 
             # 第二張請款（之後給簽核人退回）
             cm.click(pt, '[data-role="view-nav"] .nav-item:has-text("送單")', '回送單')

@@ -37,6 +37,8 @@ export const APL_CSS = `
 .apl-search:focus-visible,.apl-sel:focus-visible,.apl-month:focus-visible,.apl-chip:focus-visible,.apl-link:focus-visible,.apl-dots:focus-visible,.apl-r:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .apl-sum{font-size:calc(14px * var(--fz));color:var(--muted);white-space:nowrap}
 .apl-link{border:0;background:none;padding:0 4px;font:inherit;font-size:calc(15px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
+.apl-expw{display:flex;flex-direction:column;align-items:flex-end;gap:1px;max-width:340px;min-width:0}
+.apl-expn{font-size:calc(12px * var(--fz));line-height:1.35;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 
 /* ---- 清單卡 ---- */
 .apl-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
@@ -46,7 +48,7 @@ export const APL_CSS = `
 .apl-chip{height:32px;padding:0 14px;border:0;border-radius:999px;background:${H};color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer;flex:0 0 auto}
 .apl-chip.is-on{background:var(--ink);color:var(--card)}
 .apl-chips-m{display:none}
-.apl-hd,.apl-r{display:grid;grid-template-columns:112px minmax(0,1fr) 96px 132px;gap:12px;align-items:center;padding:12px 16px}
+.apl-hd,.apl-r{display:grid;grid-template-columns:112px minmax(0,1fr) calc(124px * var(--fz)) 132px;gap:12px;align-items:center;padding:12px 16px}
 .apl-hd{padding:10px 16px;font-size:calc(12.5px * var(--fz));color:var(--muted);font-weight:600;border-bottom:1px solid ${H}}
 .apl-hd .r{text-align:right}
 .apl-r{border-bottom:1px solid ${H};cursor:pointer}
@@ -64,8 +66,11 @@ export const APL_CSS = `
 .apl-unit{display:block}
 .apl-note{font-size:calc(13px * var(--fz));color:var(--danger);overflow-wrap:anywhere}
 .apl-note-box{margin:0;padding:10px 20px;background:var(--danger-light)}
+.apl-r .apl-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}   /* 列上的退回原因：最多兩行，其餘截斷（完整的在面板與 title） */
+.apl-table .apl-r .apl-note,.apl-table .apl-note{margin-top:2px;-webkit-line-clamp:1}
+.apl-table .c-no .apl-stk{margin-left:6px;vertical-align:baseline}
 .apl-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
-.apl-c-amt{text-align:right;font-size:calc(16px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
+.apl-c-amt{white-space:nowrap;text-align:right;font-size:calc(16px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
 .apl-c-time{display:flex;flex-direction:column;gap:1px;font-size:calc(14px * var(--fz));min-width:0}
 .apl-wait{font-style:normal;font-size:calc(13px * var(--fz));color:var(--danger);font-weight:600}
 .apl-sec{padding:10px 16px;font-size:calc(13.5px * var(--fz));font-weight:700;background:var(--bg);border-bottom:1px solid ${H}}
@@ -114,7 +119,7 @@ export const APL_CSS = `
 .apl-pscroll{flex:1 1 auto;min-height:0;overflow-y:auto}
 .apl-dl{margin:0;padding:6px 20px 8px}
 .apl-kv{display:flex;gap:14px;padding:5px 0;font-size:calc(14.5px * var(--fz))}
-.apl-kv dt{flex:0 0 76px;color:var(--muted);margin:0}
+.apl-kv dt{flex:0 0 5.4em;color:var(--muted);margin:0}   /* 隨字級放大（五個字的「最後上班日」特大字體也不折行） */
 .apl-kv dd{flex:1 1 0;min-width:0;margin:0;overflow-wrap:anywhere}
 .apl-grp{padding:12px 20px;border-top:1px solid ${H}}
 .apl-gt{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600;margin-bottom:8px}
@@ -156,12 +161,14 @@ export const APL_CSS = `
   .apl-root:not([data-scope="all"]) .apl-selw,.apl-sp{display:none}
   .apl-month{flex:1 1 0}
   .apl-sum{flex:1 1 100%;font-size:calc(13.5px * var(--fz))}
+  .apl-expw{flex:1 1 100%;max-width:none;flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px}
+  .apl-expn{text-align:left;flex:1 1 180px;font-size:calc(12.5px * var(--fz))}
   .apl-card{background:none;box-shadow:none;border-radius:0;overflow:visible}
   .apl-tagrow{padding:0 0 10px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .apl-chips-m{display:flex}
   .apl-hd{display:none}
   .apl-list{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
-  .apl-r{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"main amt" "ty time";gap:6px 10px;padding:12px 14px;align-items:start}
+  .apl-r{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"main main amt" "ty time time";gap:6px 10px;padding:12px 14px;align-items:start}
   .apl-c-main{grid-area:main}
   .apl-c-amt{grid-area:amt}
   .apl-c-ty{grid-area:ty;align-self:center}
@@ -170,7 +177,7 @@ export const APL_CSS = `
   .apl-table thead{display:none}
   .apl-table,.apl-table tbody{display:block;background:transparent}
   .apl-table tbody{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
-  .apl-table tr.apl-tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"re am" "ty se" "no no";gap:3px 10px;padding:12px 14px;border-bottom:1px solid ${H}}
+  .apl-table tr.apl-tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"re re am" "ty se se" "no no no";gap:3px 10px;padding:12px 14px;border-bottom:1px solid ${H}}
   .apl-table tr.apl-tr:last-child{border-bottom:0}
   .apl-table td{display:block;padding:0;border:0;min-width:0;width:auto}
   .apl-table td.c-id,.apl-table td.c-mn{display:none}
@@ -341,6 +348,19 @@ export function mountCardList(el, ctx, cfg) {
   }
 
   // ── 事由：列捲進畫面才背景讀 apvGet（列表資料沒有 body；讀取只用來顯示，不改任何資料） ──
+  // 背景補讀有上限也會取消：同時最多 3 個在讀；排隊的只有「現在在畫面附近的列」，列捲出畫面（dropReason）、被篩掉或重畫（pruneQueue）就從佇列拿掉，
+  // 之後捲回來會再排；離開頁面（unmount）整個清空。每張單每個版次最多讀成功一次。
+  function dropReason(id) {
+    const i = hydrateQ.indexOf(id);
+    if (i === -1) return;
+    hydrateQ.splice(i, 1);
+    const f = forms.get(id);
+    if (f) hydrateSeen.delete(`${id}#${f.rev}`);
+  }
+  function pruneQueue() {
+    const present = new Set(Array.from(el.querySelectorAll('[data-role="apv-card"]')).map((n) => n.getAttribute('data-id')));
+    hydrateQ.slice().forEach((id) => { if (!present.has(id)) dropReason(id); });
+  }
   function wantReason(id) {
     const f = forms.get(id);
     if (!f || hydrateSeen.has(`${id}#${f.rev}`)) return;
@@ -364,7 +384,27 @@ export function mountCardList(el, ctx, cfg) {
     try { r = await ctx.api.call('approvals', 'apvGet', { id }); } catch (e) { r = null; }
     if (!alive) return;
     const text = r && r.ok && r.data && r.data.form ? reasonText(f, r.data.form.body) : '';
+    if (r && r.ok && r.data) learnNote(f, r.data);
     setReason(f, text || f.id);   // 讀不到或沒填事由：退而顯示單號
+  }
+  /** 退回的單：列表資料（apvList）沒帶退回原因，從 apvGet 的處理紀錄補（同面板的算法：最後一筆有備註的退回／已處理） */
+  function learnNote(f, data) {
+    if (!f || f.status !== 'rejected' || noteLearned(f)) return;
+    const ev = ((data && data.events) || []).filter((e) => e && (e.action === 'reject' || e.action === 'handle') && e.note).pop();
+    if (!ev) return;
+    notes.set(f.id, { note: String(ev.note), by: (ev.actor && ev.actor.name) || '' });
+    patchNote(f.id);
+  }
+  const noteLearned = (f) => !!(f.reject_note && (typeof f.reject_note === 'string' || f.reject_note.note)) || notes.has(f.id);
+  /** 列已經畫好時把退回原因補上去（不整份重畫）：我的單列在 .apl-c-main、全部單據表格列在事由那格 */
+  function patchNote(id) {
+    const row = rowNode(id);
+    const f = forms.get(id);
+    if (!row || !f || row.querySelector('[data-role="reject-note"]')) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = rejectNoteHtml(f, esc, notes);
+    const main = row.querySelector('.apl-c-main') || row.querySelector('.c-re');
+    if (main && tmp.firstChild) main.insertBefore(tmp.firstChild, main.querySelector('.apl-tags'));
   }
   function setReason(f, text) {
     reasons.set(f.id, { rev: f.rev, text });
@@ -375,10 +415,11 @@ export function mountCardList(el, ctx, cfg) {
   function refreshList() { drawBar(); drawList(); }
   function observeRows() {
     if (io) { io.disconnect(); io = null; }
+    pruneQueue();
     const rows = Array.from(el.querySelectorAll('[data-role="apv-card"]'));
     if (typeof IntersectionObserver === 'function') {
       io = new IntersectionObserver((ents) => {
-        ents.forEach((e) => { if (e.isIntersecting) { wantReason(e.target.getAttribute('data-id')); if (io) io.unobserve(e.target); } });
+        ents.forEach((e) => { const id = e.target.getAttribute('data-id'); if (e.isIntersecting) wantReason(id); else dropReason(id); });
       }, { rootMargin: '200px 0px' });
       rows.forEach((r) => io.observe(r));
     } else {
@@ -449,6 +490,7 @@ export function mountCardList(el, ctx, cfg) {
     if (!alive || token !== panelToken) return;
     const text = reasonText(f, r.data.form && r.data.form.body);
     if (text) { o.reason = text; setReason(f, text); }
+    learnNote(f, r.data);
     panel.innerHTML = panelHtml(f, r.data, scope, esc, ctx.fmt, o);
     hydrateImages(panel);
     fitPanel();
@@ -608,14 +650,7 @@ export function mountCardList(el, ctx, cfg) {
     /** mine.js 補退回原因（列表沒帶時） */
     setNote(id, n) {
       notes.set(id, n);
-      const row = rowNode(id);
-      const f = forms.get(id);
-      const main = row && row.querySelector('.apl-c-main');
-      if (main && f && !main.querySelector('[data-role="reject-note"]')) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = rejectNoteHtml(f, esc, notes);
-        if (tmp.firstChild) main.insertBefore(tmp.firstChild, main.querySelector('.apl-tags'));
-      }
+      patchNote(id);
     },
     esc
   };
@@ -624,6 +659,7 @@ export function mountCardList(el, ctx, cfg) {
   reload();
   return () => {
     alive = false;
+    hydrateQ.length = 0;
     closeMenu();
     dropDocListeners();
     if (io) { io.disconnect(); io = null; }

@@ -176,7 +176,9 @@ function noteOf(f, notes) {
 export function rejectNoteHtml(f, esc, notes) {
   if (!f || f.status !== 'rejected') return '';
   const n = noteOf(f, notes);
-  return n ? `<span class="apl-note" data-role="reject-note">退回原因：${esc(n.note)}${n.by ? `（${esc(n.by)}）` : ''}</span>` : '';
+  if (!n) return '';
+  const txt = `退回原因：${n.note}${n.by ? `（${n.by}）` : ''}`;
+  return `<span class="apl-note" data-role="reject-note" title="${esc(txt)}">${esc(txt)}</span>`;
 }
 
 /** 一列（我的單／待我簽／待我辦）。opts: { now, reason（事由，沒有就空）, notes（Map）, sel } */
@@ -197,7 +199,7 @@ export function rowHtml(form, scope, esc, fmt, opts) {
       <span class="apl-sub">${esc(who)}${esc(subj)}</span>
       ${where ? `<span class="apl-sub" data-role="apv-where">${esc(where)}</span>` : ''}
       ${rejectNoteHtml(f, esc, o.notes)}${tags ? `<span class="apl-tags">${tags}</span>` : ''}</span>
-    <span class="apl-c-amt">${typeof f.amount === 'number' ? esc(money(f.amount)) : ''}</span>
+    <span class="apl-c-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</span>
     <span class="apl-c-time">${esc(whenText(f.created_at, fmt, o.now))}${days ? `<em class="apl-wait" data-role="apv-wait">已等 ${days} 天</em>` : ''}</span>
   </div>`;
 }
@@ -229,10 +231,10 @@ export function tableRowHtml(form, esc, fmt, opts) {
   return `<tr class="apl-r apl-tr${o.sel ? ' is-sel' : ''}${f.status === 'voided' ? ' is-void' : ''}${f.status === 'done' ? ' is-done' : ''}" tabindex="0" data-role="apv-card" data-id="${esc(f.id)}" data-key="f:${esc(f.id)}" data-status="${esc(f.status)}"${f.stuck ? ' data-stuck="1"' : ''}>
     <td class="c-id">${esc(f.id)}</td>
     <td class="c-ty">${esc(TYPE_LABEL[f.type] || f.type || '')}</td>
-    <td class="c-re"><b class="apl-reason${o.reason ? '' : ' is-wait'}" data-role="apv-reason">${esc(o.reason || '讀取事由中…')}</b>${notes ? ` <span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : ''}</td>
+    <td class="c-re"><b class="apl-reason${o.reason ? '' : ' is-wait'}" data-role="apv-reason">${esc(o.reason || '讀取事由中…')}</b>${notes ? ` <span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : ''}${rejectNoteHtml(f, esc, o.notes)}</td>
     <td class="c-se">${esc(who)}${unit ? `<span class="apl-sub apl-unit">${esc(unit)}</span>` : ''}</td>
-    <td class="c-am">${typeof f.amount === 'number' ? esc(money(f.amount)) : ''}</td>
-    <td class="c-no">${nowHtml(f, esc, waitDays(f, o.now))}</td>
+    <td class="c-am">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</td>
+    <td class="c-no">${nowHtml(f, esc, waitDays(f, o.now))}${f.stuck ? ' <span class="tag tag-danger apl-stk" data-role="stuck-tag">卡關</span>' : ''}</td>
     <td class="c-mn">${o.menu ? '<button type="button" class="apl-dots" data-act="menu" aria-label="更多動作">⋯</button>' : ''}</td></tr>`;
 }
 

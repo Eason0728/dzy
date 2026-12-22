@@ -2,7 +2,7 @@
  * 全部單據（spec §7）：篩選、改派（人資）、作廢、匯出 CSV（財務，UTF-8 BOM）。
  * 誰看得到哪些單由後端判（承辦部門看自己部門的；platform.staff 看全部）。
  * 2026-12-22 改外觀：月份、種類、搜尋一排；狀態改成帶數字的標籤（點標籤＝用該狀態讀 apvList，請求與改版前的狀態下拉相同；數字取自沒篩狀態的那份）；
- * 表格欄位＝單號、種類、事由、送件人、金額、現在在誰那裡；改派、作廢收進每列「⋯」；匯出 CSV 放工具列最右（內容不變）。
+ * 表格欄位＝單號、種類、事由、送件人、金額、現在在誰那裡；改派、作廢收進每列「⋯」；匯出 CSV 放工具列最右（內容不變），旁邊小字寫「依已處理日期所在月份」（改版前的說明句，手機也看得到）；卡關標籤與退回原因都留在列上。
  */
 'use strict';
 
@@ -36,7 +36,7 @@ export function mountAll(el, ctx) {
     bar: {
       html: () => `<label class="apl-sr" for="apv-all-month">月份</label><input class="apl-month" type="month" id="apv-all-month" value="${esc(q.month)}">
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
-      right: () => '<button type="button" class="apl-link" data-role="apv-export">匯出 CSV</button>',
+      right: () => '<span class="apl-expw"><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細。</span></span>',
       bind: (root, reload) => {
         const read = () => { q.month = root.querySelector('#apv-all-month').value; q.type = root.querySelector('#apv-all-type').value; };
         root.querySelector('#apv-all-month').addEventListener('change', () => { read(); reload(); });
