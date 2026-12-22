@@ -1214,8 +1214,11 @@ def main():
             ps5.wait_for_selector('[data-role="remit-row"]', timeout=10000)
             rtxt = ps5.locator('[data-role="remit-row"]').first.inner_text()
             check('2,400' in rtxt and '差旅餐費' in rtxt, '★匯款清單：差旅單金額 2,400（含住宿）：%s' % rtxt.replace('\n', ' '))
-            ps5.locator('[data-role="remit-row"] [data-act="detail"]').first.click()
-            ps5.wait_for_selector('.dialog', timeout=8000)
+            # 2026-12-23 匯款清單改外觀：手機一列不放按鈕，點進去（底部面板）才有「明細」
+            ps5.locator('[data-role="remit-row"] td.c-main').first.click()
+            ps5.wait_for_selector('.dialog [data-role="remit-panel"]', timeout=8000)
+            ps5.locator('.dialog-actions .btn', has_text='明細').click()
+            ps5.wait_for_selector('.dialog [data-role="detail-body"]', timeout=8000)
             dtxt = ps5.inner_text('.dialog')
             check('住宿' in dtxt and '2,400' in dtxt, '匯款清單「明細」：看得到住宿與 2,400：%s' % dtxt.replace('\n', ' ')[:200])
             check(overflow(ps5) <= 375, '★375 寬：匯款清單沒有橫向捲軸（scrollWidth %d）' % overflow(ps5))

@@ -111,6 +111,25 @@ def dialog_click(page, label):
     page.locator('.dialog-actions button', has_text=label).click()
 
 
+# 2026-12-23 改外觀：每列只留一顆主按鈕，其餘動作收進「⋯」；手機（≤860px）一列不放按鈕，點進去（底部面板）才有動作。
+ACT_LABEL = {'mark': '標記已匯款', 'fill': '填金額', 'set-bank': '設定帳戶', 'detail': '明細', 'edit': '修改', 'skip': '本月跳過', 'delete': '刪除', 'unmark': '取消已匯款'}
+
+
+def do_act(page, rowloc, act):
+    """在匯款清單某一列做某個動作：電腦＝主按鈕直接點、其餘先開「⋯」再點選單項目；手機＝點那一列開面板、按面板上的按鈕。每一步都用真的滑鼠點（元素被擋住會點不到）"""
+    if page.viewport_size['width'] <= 860:
+        rowloc.locator('td.c-main').first.click()
+        page.wait_for_selector('.dialog [data-role="remit-panel"]', timeout=5000)
+        page.locator('.dialog .dialog-actions button', has_text=ACT_LABEL[act]).click()
+        return
+    btn = rowloc.locator('.rmx-main[data-act="%s"]' % act)
+    if btn.count():
+        btn.click()
+        return
+    rowloc.locator('[data-role="dots"]').click()
+    rowloc.locator('.rmx-menu [data-act="%s"]' % act).click()
+
+
 def main():
     httpd, base = start_server(PORT)
     bridge = Bridge()
@@ -148,7 +167,7 @@ def main():
             shot(page, 'm400-list')
             no_hscroll(page, '① 匯款清單 400px')
             # 標記已匯款（例行款虛擬列）
-            rent.locator('[data-act="mark"]').click()
+            do_act(page, rent, 'mark')
             page.wait_for_selector('.dialog', timeout=5000)
             dialog_click(page, '確定已匯款')
             wait_rows(page, '[data-role="remit-row"]', 2)
@@ -168,7 +187,7 @@ def main():
             wait_rows(page, '[data-role="remit-row"]', 3)
             check(row(page, 'e2e 臨時繳費').count() == 1 and '1,200' in row(page, 'e2e 臨時繳費').inner_text(), '① 新增的單次匯款出現在待出帳、金額 1,200')
             # 刪除（寫原因）
-            row(page, 'e2e 臨時繳費').locator('[data-act="delete"]').click()
+            do_act(page, row(page, 'e2e 臨時繳費'), 'delete')
             page.wait_for_selector('#xf-reason', timeout=5000)
             page.fill('#xf-reason', '輸入錯誤')
             dialog_click(page, '確定刪除')
@@ -202,12 +221,12 @@ def main():
             check(page.input_value('#remit-unit') == 'mala-gf', '① 重新進清單：記住上次選的單位（%s）' % gf_name)
             gas = row(page, '瓦斯費')
             check(gas.locator('[data-act="fill"]').count() == 1 and gas.locator('[data-act="mark"]').count() == 0, '① 新例行款（每月填）本月出現、要先填金額、沒有標記按鈕')
-            gas.locator('[data-act="fill"]').click()
+            do_act(page, gas, 'fill')
             page.wait_for_selector('#xf-fill', timeout=5000)
             page.fill('#xf-fill', '2345')
             dialog_click(page, '儲存')
             page.wait_for_function("() => { const r = [...document.querySelectorAll('[data-role=remit-row]')].find((x) => x.textContent.includes('瓦斯費')); return r && r.querySelector('[data-act=mark]'); }", timeout=10000)
-            check('2,345' in row(page, '瓦斯費').inner_text() and '天然氣(扣繳)' in row(page, '瓦斯費').inner_text(), '① 填好金額後出現「標記已匯款」、金額 2,345、科目天然氣(扣繳)')
+            check('2,345' in row(page, '瓦斯費').inner_text() and '天然氣(扣繳)' in row(page, '瓦斯費').text_content(), '① 填好金額後出現「標記已匯款」、金額 2,345、科目天然氣(扣繳)（手機列只顯示對象與金額，科目在面板與電腦版）')
             ctx.close()
 
             # ⑤ 單位下拉選單（2026-12-08 主管：每個單位的匯款清單不混在一起）
@@ -225,14 +244,14 @@ def main():
             pick_unit(page, 'mala-gf')
             wait_rows(page, '[data-role="remit-row"]')
             gf_rows = page.locator('[data-role="remit-row"]').count()
-            page.locator('[data-state="paid"]').click()
+            page.locator('.rmx-segb[data-state="paid"]').click()
             page.wait_for_function("() => [...document.querySelectorAll('[data-role=remit-row]')].some((x) => x.dataset.state === 'paid')", timeout=10000)
             paid_gf = page.locator('[data-role="remit-row"]').count()
             check(page.locator('[data-role="remit-row"][data-state="pending"]').count() == 0 and '已匯款 %d 筆' % paid_gf in page.inner_text('[data-role="sum"]'), '⑤a 已匯款分頁（光復）：%d 筆都是已匯款，合計只算光復' % paid_gf)
             pick_unit(page, 'ck')
             check(page.locator('[data-role="remit-row"]').count() == 0 and '央廚' in page.inner_text('[data-role="empty"]'), '⑤a 已匯款分頁切到央廚：這個月央廚沒有已匯款，空訊息帶單位名稱')
             shot(page, 'm400-paid-unit-ck-empty')
-            page.locator('[data-state="all"]').click()
+            page.locator('.rmx-segb[data-state="all"]').click()
             page.wait_for_selector('[data-role="remit-row"]', timeout=10000)
             check(page.locator('[data-role="remit-row"]', has_text='電費').count() == 1 and page.locator('[data-role="remit-row"]').count() == 1, '⑤a 「全部」分頁選央廚：只有央廚那 1 筆')
             no_hscroll(page, '⑤a 單位選單＋清單 400px')
@@ -310,13 +329,13 @@ def main():
             pick_unit(page, 'ck')
             wait_rows(page, '[data-role="remit-row"]', 1)
             shot(page, 'd1280-list')
-            row(page, '電費').locator('[data-act="fill"]').click()
+            do_act(page, row(page, '電費'), 'fill')
             page.wait_for_selector('#xf-fill', timeout=5000)
             page.fill('#xf-fill', '4321')
             dialog_click(page, '儲存')
             page.wait_for_function("() => { const r = [...document.querySelectorAll('[data-role=remit-row]')].find((x) => x.textContent.includes('電費') && !x.textContent.includes('瓦斯')); return r && r.querySelector('[data-act=mark]'); }", timeout=10000)
             n = page.locator('[data-role="remit-row"]').count()
-            row(page, '月電費').locator('[data-act="mark"]').click()
+            do_act(page, row(page, '月電費'), 'mark')
             page.wait_for_selector('.dialog', timeout=5000)
             dialog_click(page, '確定已匯款')
             wait_rows(page, '[data-role="remit-row"]', n - 1)
@@ -336,9 +355,9 @@ def main():
             go(page, '#/remit/list')
             wait_rows(page, '[data-role="remit-row"]')
             pick_unit(page, 'mala-gf')
-            page.locator('[data-state="paid"]').click()
+            page.locator('.rmx-segb[data-state="paid"]').click()
             page.wait_for_function("() => [...document.querySelectorAll('[data-role=remit-row]')].some((x) => x.textContent.includes('光復店租'))", timeout=10000)
-            pnl = lambda t: row(page, t).locator('[data-role="pnl"]').inner_text().strip()
+            pnl = lambda t: row(page, t).locator('[data-role="pnl"]').text_content().strip()   # 手機列只放對象與金額，損益句在面板與電腦版；DOM 裡一直都在
             want = {
                 '光復店租': '已入損益：新竹光復 %s店舖租金 85,000（取代每月固定 85,000）' % mm,
                 '本月電費': '已入損益：新竹光復 %s電費 6,420' % mm,
@@ -354,14 +373,14 @@ def main():
             check(not any(c in body for c in ['ACC_CONFLICT', 'MONTH_FINALIZED', 'A084', 'A065', 'A066', 'A068', 'HUMAN']), '④ 畫面沒有代碼（ACC_CONFLICT、MONTH_FINALIZED、A084…）')
             shot(page, 'm400-paid-pnl')
             no_hscroll(page, '④ 已匯款＋損益狀況 400px')
-            row(page, '光復店租').locator('[data-act="detail"]').click()
+            do_act(page, row(page, '光復店租'), 'detail')
             page.wait_for_selector('.dialog [data-role="pnl"]', timeout=5000)
             check(page.locator('.dialog [data-role="pnl"]').inner_text().strip() == want['光復店租'], '④ 明細視窗也有同一句')
             shot(page, 'm400-paid-detail')
             dialog_click(page, '關閉')
             go(page, '#/remit/recur')
             wait_rows(page, '[data-role="recur-row"]')
-            lines = lambda t: page.locator('[data-role="recur-row"]', has_text=t).locator('[data-role="pnl-lines"]').inner_text().strip().split('\n')
+            lines = lambda t: [page.locator('[data-role="recur-row"]', has_text=t).locator(k).text_content().strip() for k in ('[data-role="pnl-rule"]', '[data-role="month-text"]')]
             check(lines('光復店租') == ['推損益：店舖租金，付款當月取代損益的每月固定', '本月：已匯款、已入損益'], '④ 例行款分頁房租兩行 ' + '／'.join(lines('光復店租')))
             check(lines('自來水') == ['推損益：水費，若損益已有自己填或上傳的金額就沿用那筆', '本月：已匯款、沿用損益自己填的金額'], '④ 例行款分頁水費兩行 ' + '／'.join(lines('自來水')))
             shot(page, 'm400-recur-pnl')
