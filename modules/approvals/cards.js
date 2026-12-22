@@ -4,7 +4,7 @@
  */
 'use strict';
 
-import { TYPE_LABEL, KIND_LABEL, CATEGORY, catLabel, STATUS, DEPT_LABEL, REMIT_TYPES, whereText, stepWho, visibleActions, money, isMatrixRoute, advStepLine, stepLabel } from './lib.js';
+import { TYPE_LABEL, KIND_LABEL, CATEGORY, catLabel, STATUS, DEPT_LABEL, REMIT_TYPES, whereText, stepWho, visibleActions, money, isMatrixRoute, advStepLine, stepLabel, unitpayNote } from './lib.js';
 import { travelBodyHtml, travelFlagCount } from './travel-cards.js';
 
 export const ACTION_LABEL = {
@@ -298,7 +298,7 @@ export function bodyFields(form, esc) {
 }
 
 /** 簽核進度（路線）：新規則的單每關顯示中文職稱與白話狀態，其餘照舊寫法；欄位與 detailHtml 的路線完全一致 */
-export function stepsHtml(data, esc) {
+export function stepsHtml(data, esc, own) {
   const form = (data && data.form) || {};
   const matrix = isMatrixRoute(form.route);
   const lis = ((form.route && form.route.steps) || []).map((s, i) => {
@@ -309,13 +309,14 @@ export function stepsHtml(data, esc) {
     }
     const mark = s.status === 'done' ? '✓' : s.status === 'skipped' ? '跳過' : (cur ? '▶' : '○');
     const names = (s.candidates || []).map((c) => c.name).join('、');
-    return `<li data-role="apv-step"${cur ? ' class="is-cur"' : ''}><i>${esc(mark)}</i><span>${esc(stepLabel(s))}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</span></li>`;
+    const up = unitpayNote(s, form.route, own === true, form.status === 'signing' || form.status === 'exception');   // 單位請款固定三關；其他路線是空字串
+    return `<li data-role="apv-step"${cur ? ' class="is-cur"' : ''}><i>${esc(mark)}</i><span>${esc(stepLabel(s))}${up ? `（${up}）` : s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</span></li>`;
   }).join('');
   return lis ? `<div class="apl-grp"><div class="apl-gt">簽核進度</div><ol class="apl-steps">${lis}</ol></div>` : '';
 }
 
 /** 面板的明細區（apvGet 回來後才有）：品項／種類專屬欄位、附件、簽核進度、處理紀錄；外層保留 data-role="detail-body" */
-export function detailPanelHtml(data, esc, fmt) {
+export function detailPanelHtml(data, esc, fmt, own) {
   const form = (data && data.form) || {};
   const files = Array.isArray(form.files) ? form.files : [];
   const imgs = files.map((x) => `<img class="apl-th" data-file="${esc(x.id)}" data-big="1" alt="${x.kind === 'sign' ? '簽名' : '照片'}">`).join('');
@@ -325,7 +326,7 @@ export function detailPanelHtml(data, esc, fmt) {
     ${bf.rows.length ? `<dl class="apl-dl" data-role="apv-fields">${bf.rows.map(([k, v]) => kv(esc(k), v)).join('')}</dl>` : ''}
     ${bf.block}
     ${imgs ? `<div class="apl-grp"><div class="apl-gt">附件 ${files.length} 張</div><div class="apl-thumbs" data-role="thumbs">${imgs}</div></div>` : ''}
-    ${stepsHtml(data, esc)}
+    ${stepsHtml(data, esc, own)}
     ${events.length ? `<div class="apl-grp"><div class="apl-gt">處理紀錄</div><ul class="apl-ev">${events.map((e) => `<li>${esc(fmt.datetime(e.at))}　${esc((e.actor && e.actor.name) || '')}　${esc(ACTION_LABEL[e.action] || e.action)}${e.note ? `：${esc(e.note)}` : ''}</li>`).join('')}</ul></div>` : ''}
   </div>`;
 }
@@ -350,7 +351,7 @@ export function panelHtml(form, data, scope, esc, fmt, opts) {
     <div class="apl-pscroll">
       ${rej ? `<p class="apl-note apl-note-box" data-role="reject-note">退回原因：${esc(rej.note)}${rej.by ? `（${esc(rej.by)}）` : ''}</p>` : ''}
       <dl class="apl-dl">${kv('送件人', esc(sender || '—'))}${f.subject && f.subject.name && f.type !== 'personnel' ? kv('對象', esc(f.subject.name)) : (f.type === 'personnel' && f.subject && f.subject.name ? kv('對象', esc(f.subject.name)) : '')}${f.created_at ? kv('送出', esc(fmt.datetime(f.created_at))) : ''}${where ? kv('現在', esc(where)) : ''}</dl>
-      ${data ? detailPanelHtml(data, esc, fmt) : '<p class="text-muted apl-loading" data-role="detail-loading">讀取中…</p>'}
+      ${data ? detailPanelHtml(data, esc, fmt, scope === 'mine') : '<p class="text-muted apl-loading" data-role="detail-loading">讀取中…</p>'}
     </div>
     ${footHtml(f, scope, esc)}`;
 }

@@ -3,7 +3,7 @@
  * - 請購：品項明細（金額由 apvCalcAmount 算，伺服器會重算並忽略前端金額）、廠商、用途、需求日、照片選填。
  * - 個人代墊（2026-11-18）：支出日、類別、金額、說明、收據照片 1～5 張；錢還給送件人。
  * - 單位請款（2026-11-18）：希望付款日、類別、金額、廠商名稱（可從匯款清單的廠商選）、說明、單據照片 1～5 張。
- * - 單位請款照核決權限簽、最後一關財務部主管；個人代墊照 docs/approvals/adv-matrix.md 的表，簽完都進財務部匯款清單。舊「費用請款」只剩退回再送。
+ * - 單位請款：後端開關開著走固定三關（spec §18，不分金額，沒填金額也能預告）；關著或舊後端照核決權限簽、最後一關財務部主管。個人代墊照 docs/approvals/adv-matrix.md 的表，簽完都進財務部匯款清單。舊「費用請款」只剩退回再送。
  * - 人事異動：離職／調職／調薪；離職要本人簽名（本人送＝簽名板；主管替送＝對象線上簽或附紙本簽名照）。
  * - 差旅餐費（2026-12-13）：出差起訖日、逐筆交通與停車、餐費由系統依出差單自動給；金額全由後端試算（apvTravelQuote），前端不算錢。畫面在 travel-form.js；
  *   只有後端開關（apvTravelCfgGet.on）開著才出現這個分頁；已存在的差旅單被退回後仍可改完再送（不看開關）。
@@ -426,11 +426,12 @@ export function mountSubmit(el, ctx) {
 
   // ── 送出後會經過（右欄）：資料一律是後端 apvRoutePreview（差旅是試算）回的路線，前端不自己推算誰簽 ──
   // 個人代墊沿用 2026-12-14 的金額預告（延遲查詢、舊回應不覆蓋新回應、後端沒回 matrix 就不顯示步驟）；
-  // 單位請款、舊費用請款、請購：有金額就問；人事異動：選好種類（替人送要先填好對象編號）就問。資料不夠就寫說明，不留空白。
+  // 舊費用請款、請購：有金額就問；單位請款（2026-12-23 固定三關）：沒填金額也問一次，後端沒有固定三關（回 bad_amount 或沒有 data.unitpay）就回到「有金額才問」；人事異動：選好種類（替人送要先填好對象編號）就問。資料不夠就寫說明，不留空白。
   let route = { kind: 'idle' };   // idle｜loading｜ok｜error｜off；ok／loading 時 route.route 是後端回的路線
   let routeTimer = null;
   let routeSeq = 0;
   let routeMatrixOff = false;     // 個人代墊：讀過一次沒有 matrix（開關關著）→ 這個畫面不再問
+  let routeNoAmountOff = false;   // 單位請款：後端不收「沒填金額」的預告（舊後端、固定三關開關關著）→ 這個畫面沒金額就不再問
   function resetRoute() { clearTimeout(routeTimer); routeSeq++; route = { kind: 'idle' }; }
   function paintRoute() {
     const box = el.querySelector('[data-role="route-body"]');
@@ -446,7 +447,8 @@ export function mountSubmit(el, ctx) {
     const v = collect();
     if (type === 'advance' || type === 'unitpay' || type === 'expense') {
       const amount = toNum(v.amount);
-      return Number.isInteger(amount) && amount >= 1 ? { amount } : null;
+      if (Number.isInteger(amount) && amount >= 1) return { amount };
+      return type === 'unitpay' && !routeNoAmountOff ? {} : null;   // {}＝不帶金額問固定三關
     }
     if (type === 'purchase') {
       const items = v.items.filter((it) => it.name || it.qty !== '' || it.price !== '' || it.unit);
@@ -463,21 +465,31 @@ export function mountSubmit(el, ctx) {
     routeSeq++;   // 還沒回來的舊查詢作廢：舊回應不覆蓋新回應
     if (type === 'travel') return;
     if (type === 'advance' && routeMatrixOff) { route = { kind: 'off' }; paintRoute(); return; }
-    if (!routeExtra()) { route = { kind: 'idle' }; paintRoute(); return; }
+    const extra = routeExtra();
+    if (!extra) { route = { kind: 'idle' }; paintRoute(); return; }
     if (route.route) { route = { ...route, kind: 'loading' }; paintRoute(); }   // 舊結果淡色保留，等新的
+    else if (noAmountProbe(extra)) { route = { kind: 'idle' }; paintRoute(); }
     routeTimer = setTimeout(runRoute, 450);
   }
+  /** 單位請款沒帶金額的試問：舊後端會拒絕，所以等回應期間畫面維持「填完金額後會顯示誰要簽」，失敗也不顯示錯誤 */
+  const noAmountProbe = (extra) => type === 'unitpay' && extra.amount === undefined;
   async function runRoute() {
     if (!alive || type === 'travel') return;
     const extra = routeExtra();
     if (!extra) { route = { kind: 'idle' }; paintRoute(); return; }
     const my = ++routeSeq;
     const myType = type;
-    route = { ...route, kind: 'loading' };
-    paintRoute();
+    const probe = noAmountProbe(extra);
+    if (!probe || route.route) { route = { ...route, kind: 'loading' }; paintRoute(); }
     let r;
     try { r = await ctx.api.call('approvals', 'apvRoutePreview', { type: myType, ...extra }); } catch (e) { r = null; }
     if (!alive || my !== routeSeq || myType !== type) return;
+    if (myType === 'unitpay') {
+      const got = !!(r && r.ok && r.data && !r.dryrun);
+      const fixed = got && !!r.data.unitpay;
+      if ((got && !fixed) || (probe && r && !r.ok && r.error === 'bad_amount')) routeNoAmountOff = true;
+      if (probe && !fixed) { route = { kind: 'idle' }; paintRoute(); return; }
+    }
     if (!r || !r.ok || !r.data || r.dryrun) { route = { kind: 'error', msg: r && !r.dryrun && !r.ok ? errText(r) : '' }; paintRoute(); return; }
     if (myType === 'advance' && !isMatrixRoute(r.data)) { routeMatrixOff = true; route = { kind: 'off' }; paintRoute(); return; }
     route = { kind: 'ok', route: r.data, amount: extra.amount, amountText: extra.amount === undefined ? '' : money(extra.amount) };

@@ -12,7 +12,7 @@ import {
   THR_ROLES, THR_ROLE_STORE_LABEL, THR_ROLE_HQ_LABEL, validateThr, normThrRows, diffThr, toNum, errText, isConflict
 } from '../lib.js';
 import { domOf } from '../widgets.js';
-import { advIntroText, advSectionHtml, THR_ADV_CSS, APVS_BASE_CSS } from '../thr-adv.js';
+import { advIntroText, advSectionHtml, THR_ADV_CSS, APVS_BASE_CSS, UNITPAY_INTRO, UNITPAY_GATES, UNITPAY_OUTRO } from '../thr-adv.js';
 
 
 const H = 'var(--hairline, var(--line))';
@@ -58,6 +58,7 @@ export function mountThr(el, ctx) {
   let orig = [];   // 伺服器上的版本（正規化）
   let rows = [];   // 編輯中：{max: string|null, store_role, hq_role}
   let adv = null;  // 個人代墊新規則（唯讀；apvThresholdGet.data.adv，只有系統管理者拿得到；其他人與舊後端沒有就 null）
+  let unitpayV2 = false;   // 單位請款固定三關開著（apvThresholdGet.data.unitpay_v2_on；舊後端、開關關沒有這欄）
 
   function fresh(list) {
     return list.map((r) => ({ max: r.max === null || r.max === undefined ? null : String(r.max), store_role: r.store_role, hq_role: r.hq_role }));
@@ -77,7 +78,8 @@ export function mountThr(el, ctx) {
       <div class="apvs-root apvs-thr">
         <h2 class="card-title apvs-sr">核決權限（費用請款）</h2>
         <p class="apvs-desc">請購與費用請款共用這一張表。金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>
-        ${adv ? `<p class="apvs-desc apvs-desc-adv" data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}
+        ${adv ? `<p class="apvs-desc apvs-desc-adv" data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}${unitpayV2 ? `
+        <div class="apvs-desc apvs-desc-adv" data-role="thr-unitpay"><p>${esc(UNITPAY_INTRO)}</p><ol class="apvs-adv-ul">${UNITPAY_GATES.map((g) => `<li>${esc(g)}</li>`).join('')}</ol><p>${esc(UNITPAY_OUTRO)}</p></div>` : ''}
         <div class="apvs-card">
           <div class="apvs-thead" aria-hidden="true"><span>級別</span><span>金額範圍（元）</span><span>門市、央廚的單</span><span>總部的單</span><span></span></div>
           ${rows.map((r, i) => `
@@ -124,6 +126,8 @@ export function mountThr(el, ctx) {
     const d = r.data || {};
     ver = d.ver || 0;
     adv = d.adv && typeof d.adv === 'object' ? d.adv : null;
+    unitpayV2 = d.unitpay_v2_on === true;
+    if (adv && unitpayV2) adv = Object.assign({}, adv, { unitpay_v2_on: true });   // 唯讀區的文字也要跟著改
     orig = normThrRows(fresh(Array.isArray(d.rows) ? d.rows : []));
     rows = fresh(orig);
     draw();
