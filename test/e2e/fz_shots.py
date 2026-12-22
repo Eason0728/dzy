@@ -31,7 +31,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 # 所有模組與分頁（registry 順序）；正本是各 manifest.js
 VIEWS = [["users", ["list"]], ["perms", ["map", "ex", "stores", "audit"]], ["audit-stock", ["overview", "fill", "report", "analysis", "my", "stores"]],
-         ["audit-ops", ["overview", "fill", "report", "my"]], ["dorm", ["list", "create", "handover"]], ["staff", ["list", "import", "clockmap", "regions"]],
+         ["audit-ops", ["overview", "fill", "report", "my"]], ["dorm", ["list", "handover"]], ["staff", ["list", "import", "clockmap", "regions"]],
          ["me", ["profile", "unit", "review", "team", "clock", "settings"]], ["bulletin", ["board", "hist", "manage", "new"]],
          ["approvals", ["submit", "mine", "sign", "handle", "all", "thr"]], ["storeops", ["main"]], ["inspection", ["list", "fill", "bank"]],
          ["attendance", ["main"]], ["schedule", ["main"]],
