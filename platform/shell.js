@@ -48,7 +48,7 @@ import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
 import { sanitizeTabs, pickDynamicView, alertViewId, splitTabs, tabLinkOf } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday } from './todo.js';
-import { HOME_SEGS, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeWhoText, cleanSubTags } from './home-today.js';
+import { HOME_SEGS, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
@@ -862,7 +862,7 @@ function loadNavTitle(user) {
     navTitle.text = [d.dept_name || d.brand_name, d.title_name].filter(Boolean).map(String).join(' ');
     const rl = findDescendant(sideUserEl, (n) => n.className === 'rl');
     if (rl) rl.textContent = navTitle.text;
-    pageSubEl.textContent = !currentModule && currentShellPage === 'home' && uiNewOn() ? homeWhoText(now.name, navTitle.text) : [now.name, navTitle.text].filter(Boolean).join('・');
+    pageSubEl.textContent = !currentModule && currentShellPage === 'home' && uiNewOn() ? homeWhoText(now.name, navTitle.text) : nameRoleText(now.name, navTitle.text);
     renderMobileBar();   // 「我」頁標題列的職稱跟著換
   }).catch(retryLater);
 }
@@ -932,7 +932,7 @@ function renderTopNav() {
   // 內容區頂端頁名：首頁顯示「首頁」、模組顯示模組名；副標＝登入者
   const homeToday = !currentModule && currentShellPage === 'home' && uiNewOn();   // 新外觀首頁：頁首＝「今天要處理的事」＋姓名・職稱　日期
   pageTitleEl.textContent = currentModule ? currentModule.name : (homeToday ? '今天要處理的事' : '待辦與異常');
-  pageSubEl.textContent = homeToday ? homeWhoText(user.name, roleLabel(user)) : [user.name, roleLabel(user)].filter(Boolean).join('・');
+  pageSubEl.textContent = homeToday ? homeWhoText(user.name, roleLabel(user)) : nameRoleText(user.name, roleLabel(user));
   loadNavTitle(user);
   renderMobileBar();
 }
