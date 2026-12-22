@@ -111,7 +111,6 @@ export function mountResults(el, ctx) {
         <button type="button" class="btn btn-secondary evr-print" data-role="print">列印 PDF</button>
         ${d.canFinalize ? `<button type="button" class="btn ${d.finalized ? 'btn-secondary' : 'btn-primary'}" data-role="finalize">${d.finalized ? '重新定稿' : '定稿本季'}</button>${d.finalized ? '<button type="button" class="btn btn-secondary" data-role="unfinalize">解除定稿</button>' : ''}` : ''}
       </div>
-      ${d.canFinalize ? '<p class="field-hint ev-noprint evr-fin-hint">定稿＝把這一季每個人的分數鎖住，之後改題目、改範本都不會變動；正職 KPI 還沒評完的人不會被鎖。</p>' : ''}
       <div class="evr-sum">${cells}</div>
       <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，定稿後就不能改。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
       ${d.windowOpen ? `<div class="card ev-noprint"><div class="card-title">本季填寫進度</div>

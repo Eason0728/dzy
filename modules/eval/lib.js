@@ -41,7 +41,6 @@ export const STYLE = `
 .evr-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
 .evr-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .evr-sel{appearance:none;-webkit-appearance:none;height:40px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px*var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
-.evr-fin-hint{margin:-6px 0 0}
 .evr-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
 .evr-cell{padding:14px 18px;min-width:0}
 .evr-cell+.evr-cell{border-left:1px solid var(--line)}
