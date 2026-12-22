@@ -6,10 +6,12 @@
  * 分頁只有 platform.review／platform.staff 看得到（manifest）；萬一沒資格仍打開，只顯示後端說明，不報錯。
  * 退回＝同仁的認領被撤回、個資清空，他要重新「第一次使用」；原因只留在後台紀錄，請當面告訴他。
  * 2026-11-06：認領清單之外多一區「新進同仁申請」（applies.js；docs/self-apply）。
+ * 2026-12-22 改外觀（只改畫面）：沒有人等審核時只有一句話的空狀態（其餘每筆的欄位、通過／退回的動作與請求都沒動）。
  */
 'use strict';
 
 import { createApplies } from './applies.js';
+import { ME_CSS } from '../../staff-shared/clock-ui.js';
 
 export function mountReview(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -53,11 +55,12 @@ export function mountReview(el, ctx) {
           <button type="button" class="btn btn-danger" data-act="reject" data-emp="${esc(p.emp_no)}">退回</button>
         </div>
       </div>`).join('');
-    el.innerHTML = `
-      <div class="card"><div class="card-title">待審核${scope ? `｜${esc(scope)}` : ''}</div>
-        <p class="text-muted">同仁第一次使用送出資料後，要你核對是本人、資料正確才通過；通過後他才能登入。</p></div>
-      ${cards || (applies.length ? '' : '<div class="card" data-role="review-empty"><p class="text-muted">目前沒有等你審核的同仁</p></div>')}
-      ${ap.html(applies)}`;
+    const any = cards || applies.length;
+    el.innerHTML = `<style>${ME_CSS}</style><div class="me-root" data-role="review-root">
+      <div class="me-head"><b>待審核${scope ? `｜${esc(scope)}` : ''}</b></div>
+      ${any ? '<p class="me-note">同仁第一次使用送出資料後，要你核對是本人、資料正確才通過；通過後他才能登入。</p>' : ''}
+      ${cards || (applies.length ? '' : '<div class="me-card me-empty" data-role="review-empty"><p class="me-muted">目前沒有等你審核的同仁</p></div>')}
+      ${ap.html(applies)}</div>`;
   }
 
   function domOf(html) { const d = document.createElement('div'); d.innerHTML = html; return d; }

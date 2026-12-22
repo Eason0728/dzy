@@ -395,7 +395,7 @@ export function mountClockMap(el, env) {
   function mapCard(x) {
     const confirmed = x.state === 'confirmed';
     return `
-      <div class="card stack" data-role="cm-row" data-state="${esc(x.state)}" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
+      <div class="card stack me-cmr" data-role="cm-row" data-state="${esc(x.state)}" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
         <div class="card-row"><div class="card-title">${esc(x.name)}　${esc(x.emp_no)}</div>
           <span class="tag ${confirmed ? 'tag-ok' : x.state === 'rejected' ? 'tag-danger' : 'tag-warn'}">${confirmed ? '已確認' : x.state === 'rejected' ? '已退回' : '等確認'}</span></div>
         ${SOURCE_TEXT[x.source] ? `<div><span class="tag" data-role="cm-source">${esc(SOURCE_TEXT[x.source])}</span></div>` : ''}
@@ -518,10 +518,12 @@ export function mountClockMap(el, env) {
           <div class="card-row"><button type="button" class="btn btn-primary" data-act="build" data-role="build">建立打卡對照</button></div>
           <div class="cmr-tabs" data-role="cm-tabs">${HQ_TABS.map(([k, n]) => `<button type="button" class="cmr-tag${k === tab ? ' is-on' : ''}" data-act="tab" data-t="${k}" data-role="cm-tab" aria-pressed="${k === tab}">${n}${counts[k] ? ` ${counts[k]}` : ''}</button>`).join(' ')}</div>
         </div>`
-      : `<div class="card"><div class="card-title">打卡對照</div>
-          <p class="text-muted">打卡系統裡的人，系統猜他是你單位的哪位同仁。請核對：是本人按「對」，不是按「不對」（會轉給總部處理）。</p></div>`;
+      : `<div class="me-head" data-role="cm-head"><b>打卡對照</b></div>
+          <p class="me-note">打卡系統裡的人，系統猜他是你單位的哪位同仁。請核對：是本人按「對」，不是按「不對」（會轉給總部處理）。</p>`;
     const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, needs: needsHtml, cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml, paydiff: payDiffHtml }[tab] || suggestedHtml)();
-    el.innerHTML = (isHq ? `<style>${CM_CSS}</style>` : '') + head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
+    const inner = head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
+    // 店長版（我的資料 → 打卡對照）套「我的資料」共用外觀（只換外觀、版面邏輯與按鈕不動）；總部版照舊
+    el.innerHTML = isHq ? `<style>${CM_CSS}</style>` + inner : `<style>${ME_CSS}</style><div class="me-root" data-role="cm-root">${inner}</div>`;
   }
 
   async function act(fn) {
@@ -686,19 +688,203 @@ export function mountClockMap(el, env) {
 }
 
 // ============================================================
-// 店長「我的單位」：staffUnitList（沒有手機、生日、地址）
+// 「我的資料」共用外觀（2026-12-22 改外觀，只改畫面）：工具列、帶數字的標籤、一人一列、「⋯」選單、單位通訊錄列、個人資料身分卡
+// 模組自己注入樣式（模組不能改 platform/css），class 一律 me- 前綴、只作用在 .me-root 底下；
+// 字級＝設計 px × var(--fz)，顏色取管理系統 token。views/profile.js、unit.js、review.js 也用這一份（import ME_CSS）。
 // ============================================================
 
-// 管理系統帳號狀態：字樣與人資「同仁名單」（modules/staff/views/list.js STATUS）完全相同，不發明新字
-const ACCT_STATUS = {
-  unclaimed: ['tag', '未開通'],
-  pending: ['tag tag-warn', '待確認'],
-  rejected: ['tag tag-danger', '已退回'],
-  active: ['tag tag-ok', '已開通'],
-  disabled: ['tag', '已停用']
-};
+const MH = 'var(--hairline, var(--line))';
+
+export const ME_CSS = `
+.me-root{display:flex;flex-direction:column;gap:12px;min-width:0}
+.me-root *{box-sizing:border-box}
+.me-root [hidden]{display:none!important}
+.me-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.me-muted{color:var(--muted)}
+.me-nw{white-space:nowrap}
+[data-role="team-applies"]+div .me-root{margin-top:18px}
+.me-note{margin:0;font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.me-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.me-head b{font-size:calc(17px * var(--fz))}
+.me-empty{padding:22px 16px;text-align:center;color:var(--muted)}
+.me-pad{padding:14px 16px}
+
+/* ---- 工具列：搜尋、下拉、帶數字的標籤，右邊主要按鈕 ---- */
+.me-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.me-sp{flex:1 1 0;min-width:0}
+.me-searchw{position:relative;display:inline-flex;width:300px;max-width:100%;color:var(--muted)}
+.me-searchw svg{position:absolute;left:11px;top:50%;width:16px;height:16px;margin-top:-8px;pointer-events:none}
+.me-search{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));padding:0 12px 0 34px;min-width:0}
+.me-search::placeholder{color:var(--muted);opacity:1}
+.me-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.me-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.me-sel{appearance:none;-webkit-appearance:none;height:38px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
+.me-seg{display:inline-flex;gap:2px;padding:3px;border-radius:11px;background:color-mix(in srgb, var(--ink) 8%, transparent);min-width:0;max-width:100%}
+.me-sg{appearance:none;-webkit-appearance:none;flex:0 1 auto;min-width:0;height:34px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:calc(14.5px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
+.me-sg:hover{color:var(--ink)}
+.me-sg.is-on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.me-search:focus-visible,.me-sel:focus-visible,.me-sg:focus-visible,.me-dots:focus-visible,.me-mi:focus-visible,.me-tel:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.me-add{height:38px;white-space:nowrap}
+
+/* ---- 名單卡與一人一列的表格 ---- */
+.me-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);min-width:0}
+.me-table{width:100%;table-layout:auto;border-collapse:collapse}
+.me-table th{text-align:left;font-size:calc(12.5px * var(--fz-tbl));color:var(--muted);font-weight:600;padding:10px 12px;border-bottom:1px solid ${MH}}
+.me-table td{padding:10px 12px;border-bottom:1px solid ${MH};vertical-align:middle;overflow-wrap:anywhere}
+.me-table tbody tr:last-child td{border-bottom:0}
+.me-table .c-emp{color:var(--muted);white-space:nowrap;width:1%}
+.me-table .c-name{white-space:nowrap;font-weight:700}
+.me-table .c-hire{white-space:nowrap;color:var(--muted);font-size:calc(13.5px * var(--fz-tbl))}
+.me-table .c-status .tag{margin-right:4px}
+.me-i-hire,.me-hire-only{display:none}
+/* 側邊欄佔掉 252px，視窗 1280 以下表格放不下第七欄：到職日改回選單裡（跟手機一樣） */
+@media (max-width: 1280px){
+  .me-table .c-hire{display:none}
+  .me-i-hire{display:block}
+  .me-hire-only{display:block}
+}
+.me-table .c-act{width:1%;text-align:right;position:relative;padding-left:0}
+.me-table .c-br{display:none}
+.me-table .c-none{text-align:center;color:var(--muted);padding:26px 12px}
+.me-dots{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:calc(20px * var(--fz));line-height:1;letter-spacing:1px;cursor:pointer}
+.me-dots:hover,.me-dots[aria-expanded="true"]{background:${MH};color:var(--ink)}
+.me-menu{position:absolute;right:8px;top:calc(100% - 6px);z-index:30;display:flex;flex-direction:column;min-width:184px;max-width:260px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float);text-align:left;font-size:calc(15px * var(--fz))}
+.me-menu.is-up{top:auto;bottom:calc(100% - 6px)}
+.me-menu.is-fit{overflow-y:auto;overscroll-behavior:contain}
+.me-mi-info{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid ${MH};font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere;white-space:normal}
+.me-mi-none{padding:8px 10px;font-size:calc(13px * var(--fz));color:var(--muted);white-space:normal}
+.me-mi{appearance:none;-webkit-appearance:none;height:42px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;white-space:nowrap;cursor:pointer}
+.me-mi:hover{background:color-mix(in srgb, var(--ink) 7%, transparent)}
+.me-mi.is-danger{color:var(--danger)}
+
+/* ---- 單位通訊錄：一人一列，生日、地址點開才看 ---- */
+.me-ul{display:flex;flex-direction:column}
+.me-ur{border-bottom:1px solid ${MH};min-width:0}
+.me-ur:last-child{border-bottom:0}
+.me-urs{display:flex;align-items:center;gap:12px;padding:12px 16px;list-style:none;min-width:0}
+.me-urs::-webkit-details-marker{display:none}
+details.me-ur > .me-urs{cursor:pointer}
+details.me-ur > .me-urs::after{content:"";flex:0 0 auto;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 2px 0 0}
+details.me-ur[open] > .me-urs::after{transform:rotate(-135deg);margin-top:3px}
+.me-un{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+.me-un b{font-weight:700}
+.me-un .me-muted{font-size:calc(13.5px * var(--fz))}
+.me-tel{flex:0 0 auto;color:var(--brand);font-weight:600;white-space:nowrap;text-decoration:none}
+.me-ph{flex:0 0 auto;color:var(--muted)}
+.me-urd{display:grid;gap:4px;padding:0 16px 12px;font-size:calc(14.5px * var(--fz));overflow-wrap:anywhere}
+.me-sect{font-weight:700;font-size:calc(16px * var(--fz));padding:4px 2px 0}
+.me-rs{border-bottom:1px solid ${MH}}
+.me-rs:last-child{border-bottom:0}
+.me-rs > summary{display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;list-style:none}
+.me-rs > summary::-webkit-details-marker{display:none}
+.me-rs > summary::after{content:"";margin-left:auto;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.me-rs[open] > summary::after{transform:rotate(-135deg)}
+
+.me-cmr{padding:12px 16px;gap:6px}
+.me-cmr .card-title{font-size:calc(16px * var(--fz))}
+
+/* ---- 個人資料：左身分卡、右「我能用的功能」 ---- */
+.me-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.me-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.me-slot:empty{display:none}
+.me-idh{display:flex;align-items:center;gap:14px;padding:20px 22px 10px}
+.me-av{flex:0 0 auto;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--brand-light, #e8f0fb);color:var(--brand);font-size:calc(22px * var(--fz));font-weight:700}
+.me-nm{font-size:calc(22px * var(--fz));font-weight:700;overflow-wrap:anywhere}
+.me-sb{font-size:calc(14px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.me-kv{margin:0;padding:6px 22px 16px}
+.me-kvr{display:flex;gap:14px;padding:6px 0;font-size:calc(15px * var(--fz))}
+.me-kvr dt{flex:0 0 5em;color:var(--muted);margin:0}
+.me-kvr dd{flex:1 1 0;min-width:0;margin:0;overflow-wrap:anywhere}
+.me-idn{padding:0 22px 12px}
+.me-idf{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;padding:14px 22px;border-top:1px solid ${MH}}
+.me-edit{padding:18px 22px}
+.me-ph2{padding:16px 20px;font-weight:700;font-size:calc(17px * var(--fz))}
+.me-pg{padding:12px 20px 14px;border-top:1px solid ${MH}}
+.me-pgt{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600;margin-bottom:8px}
+.me-chips{display:flex;flex-wrap:wrap;gap:8px}
+.me-chip{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;padding:5px 12px;border-radius:12px;background:color-mix(in srgb, var(--ink) 6%, transparent);font-size:calc(14.5px * var(--fz));overflow-wrap:anywhere;min-width:0;max-width:100%}
+.me-chip small{font-size:calc(12px * var(--fz));color:var(--muted)}
+.me-pf{padding:12px 20px 16px;border-top:1px solid ${MH}}
+
+/* ---- 手機（≤860px，跟殼的手機斷點一致）：一人一列、不要一人一大段 ---- */
+@media (max-width: 860px){
+  .me-sp{display:none}
+  .me-searchw{flex:1 1 0;width:auto}
+  .me-sel,.me-search{font-size:calc(16px * var(--fz))}
+  .me-seg{order:3;flex:1 1 100%;overflow-x:auto}
+  .me-sg{flex:1 1 auto;padding:0 10px}
+  .me-add{flex:0 0 auto;padding:0 14px}
+  .me-card.is-list{background:none;box-shadow:none;border-radius:0}
+  .me-table thead{display:none}
+  .me-table tbody{display:flex;flex-direction:column;gap:8px}
+  .me-table tbody tr{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0;padding:10px 12px;background:var(--card);border-radius:12px;box-shadow:var(--shadow)}
+  .me-table td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .me-table .c-name{order:1;flex:1 1 0;white-space:normal}
+  .me-table .c-status{order:2;margin-left:8px}
+  .me-table .c-status:empty{display:none}
+  .me-table .c-act{order:3;position:static;width:auto;padding:0;margin-right:-6px;margin-left:4px}
+  .me-table .c-br{display:block;order:4;flex:0 0 100%;height:0}
+  .me-table .c-emp,.me-table .c-title,.me-table .c-unit{font-size:calc(13.5px * var(--fz));color:var(--muted)}
+  .me-table .c-emp{order:5;width:auto}
+  .me-table .c-title{order:6}
+  .me-table .c-unit{order:7}
+  .me-table .c-title::before,.me-table .c-unit::before{content:"・";margin:0 5px}
+  .me-table .c-none{flex:1 1 100%;order:1}
+  .me-menu{right:10px;top:44px}
+  .me-menu.is-up{top:auto;bottom:calc(100% - 4px)}
+  .me-table .c-hire{display:none}
+  .me-i-hire{display:block}
+  .me-hire-only{display:block}
+  .me-mi{height:46px}
+  .me-two{grid-template-columns:minmax(0,1fr)}
+  .me-idh{padding:16px 16px 8px}
+  .me-kv{padding:4px 16px 14px}
+  .me-idn{padding:0 16px 10px}
+  .me-idf{padding:12px 16px}
+  .me-idf .btn{flex:1 1 auto;min-height:44px}
+  .me-edit{padding:16px}
+  .me-ph2{padding:14px 16px}
+  .me-pg{padding:12px 16px 12px}
+  .me-pf{padding:12px 16px 14px}
+  .me-urs{padding:12px}
+  .me-urd{padding:0 12px 12px}
+}
+`.replace(/\/\*[\s\S]*?\*\//g, '');
+
+// 管理系統帳號狀態：字樣與人資「同仁名單」（modules/staff/views/list.js statusHtml）完全相同，不發明新字；
+// 2026-12-22 起只標不正常的（還沒開通、待確認、已退回、停用），已開通與在職不寫
+export function acctStatusHtml(p) {
+  if (p.status === 'pending') return '<span class="tag tag-warn" data-role="acct-tag" data-status="pending">待確認</span>';
+  if (p.status === 'unclaimed') return '<span class="tag tag-warn" data-role="acct-tag" data-status="unclaimed">還沒開通</span>';
+  if (p.status === 'rejected') return '<span class="tag tag-danger" data-role="acct-tag" data-status="rejected">已退回</span>';
+  if (p.status === 'disabled') return `<span class="tag" data-role="acct-tag" data-status="disabled">停用${p.last_day ? '・' + esc(leaveLabel(p.last_day)) : ''}</span>`;
+  return '';
+}
+
 /** 還沒開通管理系統帳號＝未開通、待確認、已退回（已開通、已停用不算）；沒帶 status 的舊回應不算 */
 export function isUnopened(p) { return p.status === 'unclaimed' || p.status === 'pending' || p.status === 'rejected'; }
+
+const SEARCH_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+
+/** 「⋯」選單裡的動作（依 personActions；data-act、標題與改版前每顆按鈕逐字相同） */
+export function clockMenuItemsHtml(p, viewer) {
+  const a = personActions(p, viewer);
+  const it = (act, label, cls) => `<button type="button" class="me-mi${cls ? ' ' + cls : ''}" role="menuitem" data-act="${act}" data-emp="${esc(p.emp_no)}">${label}</button>`;
+  const out = [];
+  if (a.leave) out.push(it('leave', p.last_day ? '改離職日' : '登記離職', 'is-danger'));
+  if (a.cancelLeave) out.push(it('leave-cancel', '撤銷離職'));
+  if (a.link) out.push(it('link', '顯示打卡連結'));
+  if (a.rename) out.push(it('rename-clock', '改名'));
+  if (a.reinstate) out.push(it('reinstate', '復職'));
+  if (a.addHome) out.push(it('add-home', '在主店建打卡帳號'));
+  return out.join('');
+}
+
+// ============================================================
+// 店長「我的單位」：staffUnitList（沒有手機、生日、地址）
+// 2026-12-22 改外觀（只改畫面）：上面一排（搜尋、單位、在職／還沒開通／已離職標籤、新增同仁），一人一列（編號、姓名、職稱、單位、狀態），
+//   狀態只標不正常的，改名、登記離職等動作收進每列「⋯」。後端範圍、欄位、每個動作送出的請求都沒動。
+// ============================================================
 
 /** env = { ctx, mod, viewer }；店長版名單，含新增、離職、打卡連結 */
 export function mountTeam(el, env) {
@@ -712,7 +898,9 @@ export function mountTeam(el, env) {
   let filterUnit = '';   // 全部單位時的單位篩選
   let myUnits = [];      // 管兩家以上（兼任店長）時後端回 [{code,name}]，畫門市切換
   let pickUnit = '';     // 目前切換到的門市（空＝後端預設第一家）
-  let onlyUnopened = false; // 一鍵只看還沒開通管理系統帳號的人
+  let seg = 'work';      // 標籤：work 在職｜unopened 還沒開通｜left 已離職
+  let q = '';            // 搜尋姓名、編號
+  let menuEmp = '';      // 打開「⋯」選單的那一位
   let org = { brands: [], units: [], depts: [], titles: [] };
   let failed = [];
   el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
@@ -729,18 +917,33 @@ export function mountTeam(el, env) {
     unitName = r.data.unit_name || (people.find((p) => p.unit === unit) || {}).unit_name || (org.units.find((u) => u.code === unit) || {}).name || '';
     failed = a && a.ok && a.data ? (a.data.outbox_failed || []) : [];
     if (!unitName) unitName = (org.units.find((u) => u.code === unit) || {}).name || '你的單位';
+    menuEmp = '';
     draw();
   }
 
-  // 單位範圍內的人（總部全部單位時看單位篩選），不含「只看未開通」與提醒篩選：統計用這份
+  // 單位範圍內的人（總部全部單位時看單位篩選），不含標籤、搜尋與提醒篩選：統計用這份
   function inScope() {
     return isAll && filterUnit ? people.filter((p) => p.unit === filterUnit) : people;
   }
 
+  function counts() {
+    const scope = inScope();
+    const c = { work: 0, unopened: 0, left: 0, unclaimed: 0, pending: 0, rejected: 0 };
+    scope.forEach((p) => {
+      if (p.status === 'disabled') c.left++; else c.work++;
+      if (isUnopened(p)) { c.unopened++; c[p.status]++; }
+    });
+    return c;
+  }
+
   function visible() {
     let list = inScope();
-    if (onlyUnopened) list = list.filter(isUnopened);
+    if (seg === 'unopened') list = list.filter(isUnopened);
+    else if (seg === 'left') list = list.filter((p) => p.status === 'disabled');
+    else list = list.filter((p) => p.status !== 'disabled');
     if (f) list = list.filter((p) => personFilter(f, p, ymd(new Date())));
+    const k = q.trim().toLowerCase();
+    if (k) list = list.filter((p) => String(p.name || '').toLowerCase().indexOf(k) !== -1 || String(p.emp_no || '').toLowerCase().indexOf(k) !== -1);
     return list;
   }
 
@@ -753,68 +956,155 @@ export function mountTeam(el, env) {
   function unitFilterHtml() {
     if (!isAll) {
       if (myUnits.length < 2) return '';
-      return `<select class="input" data-role="unit-switch" aria-label="切換門市">${myUnits.map((u) => `<option value="${esc(u.code)}"${u.code === unit ? ' selected' : ''}>${esc(u.name || u.code)}</option>`).join('')}</select>`;
+      return `<span class="me-selw"><select class="me-sel" data-role="unit-switch" aria-label="切換門市">${myUnits.map((u) => `<option value="${esc(u.code)}"${u.code === unit ? ' selected' : ''}>${esc(u.name || u.code)}</option>`).join('')}</select></span>`;
     }
-    return `<select class="input" data-role="unit-filter" aria-label="單位篩選"><option value="">全部單位</option>${org.units.map((u) => `<option value="${esc(u.code)}"${u.code === filterUnit ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`;
+    return `<span class="me-selw"><select class="me-sel" data-role="unit-filter" aria-label="單位篩選"><option value="">全部單位</option>${org.units.map((u) => `<option value="${esc(u.code)}"${u.code === filterUnit ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></span>`;
   }
 
-  function acctTagHtml(p) {
-    const t = ACCT_STATUS[p.status];
-    return t ? `<span class="text-muted">管理系統</span> <span class="${t[0]}" data-role="acct-tag" data-status="${esc(p.status)}">${t[1]}</span>` : '';
+  function segHtml(c) {
+    const tabs = [['work', '在職', c.work]];
+    if (c.unopened || seg === 'unopened') tabs.push(['unopened', '還沒開通', c.unopened]);
+    tabs.push(['left', '已離職', c.left]);
+    return `<div class="me-seg" role="group" aria-label="名單分類" data-role="team-seg">${tabs.map(([k, n, v]) =>
+      `<button type="button" class="me-sg${k === seg ? ' is-on' : ''}" data-act="seg" data-seg="${k}" data-role="seg-${k}" aria-pressed="${k === seg}">${n} ${v}</button>`).join('')}</div>`;
   }
 
-  function unopenedBarHtml() {
-    const scope = inScope();
-    const c = { unclaimed: 0, pending: 0, rejected: 0 };
-    scope.forEach((p) => { if (isUnopened(p)) c[p.status]++; });
-    const n = c.unclaimed + c.pending + c.rejected;
-    if (!n) return '';
+  function unopenedNoteHtml(c) {
+    if (seg !== 'unopened' || !c.unopened) return '';
     const parts = [['unclaimed', '未開通'], ['pending', '待確認'], ['rejected', '已退回']].filter((x) => c[x[0]]).map((x) => `${x[1]} ${c[x[0]]}`).join('・');
-    return `<div class="card-row" data-role="unopened-bar"><span data-role="unopened-count"><b>${isAll ? '目前列出的' : '本單位'} ${n} 位未開通</b>
-        <span class="text-muted">（還沒開通管理系統帳號：${parts}）</span></span>
-      <button type="button" class="btn btn-secondary" data-act="toggle-unopened" data-role="unopened-toggle" aria-pressed="${onlyUnopened}">${onlyUnopened ? '看全部' : '只看未開通'}</button></div>`;
+    return `<p class="me-note" data-role="unopened-bar"><span data-role="unopened-count"><b>${isAll ? '目前列出的' : '本單位'} ${c.unopened} 位未開通</b>（還沒開通管理系統帳號：${parts}）</span></p>`;
   }
 
-  function cardHtml(p) {
-    const tags = clockTagsHtml(p);
-    return `<div class="card stack" data-role="team-row" data-emp="${esc(p.emp_no)}">
-      <div class="card-row"><div class="card-title">${esc(p.name)}　${esc(p.emp_no)}</div>
-        <span class="tag ${p.status === 'disabled' ? '' : 'tag-ok'}">${p.status === 'disabled' ? '已離職' : '在職'}</span></div>
-      <div data-role="acct-row">${acctTagHtml(p)}</div>
-      <div class="text-muted">${esc(p.title_name || '—')}｜到職 ${esc(p.hire_date || '—')}</div>
-      ${(p.clocks || []).length ? `<div class="text-muted">打卡：${p.clocks.map((c) => `${esc(c.store_name || c.store_code)} ${esc(c.emp_id)}${c.role === 'home' ? '（主店）' : ''}`).join('、')}</div>` : ''}
-      ${tags ? `<div class="btn-row">${tags}</div>` : ''}
-      <div class="btn-row">${clockButtonsHtml(p, viewer)}</div></div>`;
+  function menuHtml(p) {
+    const clocks = (p.clocks || []).length ? `打卡：${p.clocks.map((c) => `${esc(c.store_name || c.store_code)} ${esc(c.emp_id)}${c.role === 'home' ? '（主店）' : ''}`).join('、')}` : '';
+    // 到職日：電腦版直接在列上（到職欄），手機列放不下，改寫在選單最上面（.me-i-hire 只在手機顯示）；打卡編號兩邊都在選單裡
+    const info = [p.hire_date ? `<div class="me-i-hire">到職 ${esc(p.hire_date)}</div>` : '', clocks ? `<div>${clocks}</div>` : ''].filter(Boolean).join('');
+    const items = clockMenuItemsHtml(p, viewer);
+    return `<div class="me-menu" role="menu" data-role="team-menu" data-emp="${esc(p.emp_no)}">${info ? `<div class="me-mi-info${clocks ? '' : ' me-hire-only'}" data-role="team-info">${info}</div>` : ''}${items || '<div class="me-mi-none">這位同仁目前沒有可用的動作</div>'}</div>`;
+  }
+
+  // 手機底部分頁列（.m-tabs）實際上緣：量實際矩形（高度會跟字體倍率、iPhone 底部安全區變，不寫死）；電腦版沒有分頁列（display:none、高度 0）→ 視窗高
+  function bottomEdge() {
+    const vh = window.innerHeight;
+    const tabs = document.querySelector('.m-tabs');
+    const r = tabs && tabs.getBoundingClientRect ? tabs.getBoundingClientRect() : null;
+    return r && r.height > 0 && r.top < vh ? r.top : vh;
+  }
+  // 手機上方黏住的頁名列（.m-bar）下緣；沒有＝0
+  function topEdge() {
+    const bar = document.querySelector('.m-bar');
+    const r = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+    return r && r.height > 0 ? Math.max(0, r.bottom) : 0;
+  }
+
+  // 「⋯」選單放哪：先往下；下面放不下（含被底部分頁列蓋住）改往上；上下都放不下就把頁面捲到放得下；
+  // 視窗本身比選單還矮才限高、讓選單自己捲。只量位置、不動資料與請求。
+  function placeMenu() {
+    if (!menuEmp || typeof window === 'undefined' || typeof document === 'undefined' || typeof el.querySelector !== 'function') return;
+    const menu = el.querySelector('[data-role="team-menu"]');
+    const dots = el.querySelector('[data-act="row-menu"][aria-expanded="true"]');
+    if (!menu || !dots || !menu.getBoundingClientRect || !menu.classList) return;
+    const gap = 8;
+    const fits = () => { const r = menu.getBoundingClientRect(); return r.top >= topEdge() + gap && r.bottom <= bottomEdge() - gap; };
+    menu.classList.remove('is-up', 'is-fit');
+    menu.style.maxHeight = '';
+    if (fits()) return;
+    menu.classList.add('is-up');
+    if (fits()) return;
+    // 上下都放不下：往下放，把頁面往上捲一段（選單是絕對定位，頁面會跟著變長，最後一列也捲得動）
+    menu.classList.remove('is-up');
+    const r0 = menu.getBoundingClientRect();
+    const need = r0.bottom - (bottomEdge() - gap);
+    const room = r0.top - (topEdge() + gap);
+    if (need > 0 && room > 0 && typeof window.scrollBy === 'function') window.scrollBy(0, Math.min(need, room));
+    if (fits()) return;
+    // 還是放不下（視窗比選單矮）：選單限高、自己捲
+    const r1 = menu.getBoundingClientRect();
+    const up = r1.top - (topEdge() + gap) > bottomEdge() - gap - r1.top;
+    if (up) menu.classList.add('is-up');
+    const avail = Math.floor(up ? dots.getBoundingClientRect().top + 6 - (topEdge() + gap) : bottomEdge() - gap - menu.getBoundingClientRect().top);
+    menu.classList.add('is-fit');
+    menu.style.maxHeight = Math.max(120, avail) + 'px';
+  }
+
+  function statusHtml(p) {
+    const a = acctStatusHtml(p);
+    // 離職日、打卡停用進度、建檔中：已停用的人離職日已寫在「停用・M/D 離職」裡，不重複（同同仁名單）
+    const ct = clockTagsHtml(p.status === 'disabled' ? Object.assign({}, p, { last_day: '' }) : p);
+    return [a, ct].filter(Boolean).join(' ');
+  }
+
+  function rowHtml(p) {
+    const open = menuEmp === p.emp_no;
+    return `<tr class="me-r" data-role="team-row" data-emp="${esc(p.emp_no)}" data-status="${esc(p.status || '')}">
+      <td class="c-emp">${esc(p.emp_no)}</td>
+      <td class="c-name">${esc(p.name)}</td>
+      <td class="c-title">${esc(p.title_name || '—')}</td>
+      <td class="c-unit">${esc(p.unit_name || '—')}</td>
+      <td class="c-hire" data-role="team-hire">${esc(p.hire_date || '—')}</td>
+      <td class="c-br"></td>
+      <td class="c-status">${statusHtml(p)}</td>
+      <td class="c-act"><button type="button" class="me-dots" data-act="row-menu" data-emp="${esc(p.emp_no)}" aria-label="${esc(p.name)} 的更多動作" aria-haspopup="menu" aria-expanded="${open}">⋯</button>${open ? menuHtml(p) : ''}</td>
+    </tr>`;
+  }
+
+  function searchFocused() {
+    try { const a = typeof document !== 'undefined' ? document.activeElement : null; return !!(a && a.getAttribute && a.getAttribute('data-role') === 'team-search'); } catch (e) { return false; }
   }
 
   function draw() {
-    if (onlyUnopened && !inScope().some(isUnopened)) onlyUnopened = false; // 全開通了（或換單位後沒有）→ 自動回全部，不留空畫面
+    const c = counts();
+    if (seg === 'unopened' && !c.unopened) seg = 'work'; // 全開通了（或換單位後沒有）→ 自動回在職，不留空畫面
     const list = visible();
+    const hadFocus = searchFocused();
     const failRows = failed.length ? `<div class="card stack" data-role="team-failed">
         <div class="card-title">打卡待辦單失敗（${failed.length}）</div>
         ${failed.map((x) => `<div class="text-muted">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}：${esc(x.last_error || '失敗')}</div>`).join('')}
         <p class="field-hint">請通知總部按「重試」；你不用重新新增。</p></div>` : '';
-    el.innerHTML = `
-      <div class="card stack">
-        <div class="card-row"><div class="card-title">我的單位｜${esc(titleUnitText())}</div>
-          <button type="button" class="btn btn-primary" data-act="add" data-role="add-staff">新增同仁</button></div>
+    el.innerHTML = `<style>${ME_CSS}</style><div class="me-root" data-role="team-root">
+      <div class="me-head"><b>我的單位｜${esc(titleUnitText())}</b><span class="me-muted">共 ${c.work + c.left} 位</span></div>
+      <div class="me-bar">
+        <label class="me-searchw"><span class="me-sr">搜尋同仁</span>${SEARCH_SVG}<input class="me-search" type="search" data-role="team-search" placeholder="找姓名、編號" autocomplete="off" value="${esc(q)}"></label>
         ${unitFilterHtml()}
-        ${unopenedBarHtml()}
-        <p class="text-muted">只列你單位的同仁，不含手機、生日、地址。新增同仁會當場建好打卡編號。${f ? '（已套用提醒篩選）' : ''}</p>
-      </div>${failRows}
-      ${list.map(cardHtml).join('') || '<div class="card"><p class="text-muted">沒有符合的同仁</p></div>'}`;
+        ${segHtml(c)}
+        <span class="me-sp"></span>
+        <button type="button" class="btn btn-primary me-add" data-act="add" data-role="add-staff">新增同仁</button>
+      </div>
+      ${unopenedNoteHtml(c)}
+      ${failRows}
+      <div class="me-card is-list"><table class="me-table"><thead><tr><th>編號</th><th>姓名</th><th>職稱</th><th>單位</th><th class="c-hire">到職日</th><th>狀態</th><th></th></tr></thead>
+        <tbody data-role="team-rows">${list.map(rowHtml).join('') || '<tr><td class="c-none" colspan="7">沒有符合的同仁</td></tr>'}</tbody></table></div>
+      <p class="me-note">只列你單位的同仁，不含手機、生日、地址。新增同仁會當場建好打卡編號。${f ? '（已套用提醒篩選）' : ''}狀態空白＝在職而且已開通；改名、登記離職等動作在每列的「⋯」。</p>
+    </div>`;
+    if (hadFocus && typeof el.querySelector === 'function') {
+      const s = el.querySelector('[data-role="team-search"]');
+      if (s && typeof s.focus === 'function') { s.focus(); try { s.setSelectionRange(q.length, q.length); } catch (e) { /* 不影響 */ } }
+    }
+    placeMenu();
   }
 
   const envOf = () => ({ ctx, mod, viewer, org, myUnit: unit, myUnitName: unitName, reload: load });
 
   async function onClick(e) {
     const btn = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
-    if (!btn) return;
+    if (!btn) { if (menuEmp) { menuEmp = ''; draw(); } return; }
     const a = btn.getAttribute('data-act');
-    if (a === 'add') { await openAddFlow(envOf()); return; }
-    if (a === 'toggle-unopened') { onlyUnopened = !onlyUnopened; draw(); return; }
+    if (a === 'add') { menuEmp = ''; await openAddFlow(envOf()); return; }
+    if (a === 'seg') { seg = btn.getAttribute('data-seg') || 'work'; menuEmp = ''; draw(); return; }
+    if (a === 'row-menu') { const emp = btn.getAttribute('data-emp'); menuEmp = menuEmp === emp ? '' : emp; draw(); return; }
     const p = people.find((x) => x.emp_no === btn.getAttribute('data-emp'));
-    if (p && isClockAct(a)) await handleClockAct(a, p, envOf());
+    if (p && isClockAct(a)) {
+      if (menuEmp) { menuEmp = ''; draw(); }
+      await handleClockAct(a, p, envOf());
+    }
+  }
+
+  function onInput(e) {
+    const t = e.target;
+    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'team-search') return;
+    q = t.value || '';
+    menuEmp = '';
+    draw();
   }
 
   function onChange(e) {
@@ -828,11 +1118,30 @@ export function mountTeam(el, env) {
     }
     if (t.getAttribute('data-role') !== 'unit-filter') return;
     filterUnit = t.value || '';
+    menuEmp = '';
     draw();
   }
 
+  // 點選單外面、按 Esc 收起「⋯」選單
+  function onDocClick(e) {
+    if (!menuEmp) return;
+    const t = e.target;
+    if (t && t.closest && t.closest('[data-role="team-menu"], [data-act="row-menu"]')) return;
+    if (el.contains && !el.contains(t)) { menuEmp = ''; draw(); }
+  }
+  function onKey(e) { if (e.key === 'Escape' && menuEmp) { menuEmp = ''; draw(); } }
+  function onResize() { placeMenu(); }
+
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
+  el.addEventListener('input', onInput);
+  if (typeof document !== 'undefined' && document.addEventListener) { document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey); }
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', onResize);
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); };
+  return () => {
+    alive = false;
+    el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); el.removeEventListener('input', onInput);
+    if (typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onKey); }
+    if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', onResize);
+  };
 }
