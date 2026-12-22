@@ -300,6 +300,11 @@ def active_stores(mock):
     return [dict(s, order=i + 1) for i, s in enumerate([x for x in mock.all_stores if x['active']])]
 
 
+def miss_text(m):
+    """2026-12-22 新外觀：本月（台北時間、且在 2026 年內）沒有紀錄的格子寫「未做」，其餘沒紀錄仍是「—」"""
+    return '未做' if today_taipei()[:7] == '2026-%02d' % m else '—'
+
+
 def expected_stock_grid(mock, codes=None):
     stores = [s for s in mock.all_stores if s['active'] and (codes is None or s['code'] in codes)]
     out = []
@@ -307,7 +312,7 @@ def expected_stock_grid(mock, codes=None):
         cells = []
         for m in range(1, 13):
             rec = mock.records.get('%s_2026-%02d' % (s['code'], m))
-            cells.append('%s%%' % rec['correct_rate'] if rec and rec['status'] == '已稽核' else ('不抽查' if rec and rec['status'] == '輪休' else '—'))
+            cells.append('%s%%' % rec['correct_rate'] if rec and rec['status'] == '已稽核' else ('不抽查' if rec and rec['status'] == '輪休' else miss_text(m)))
         out.append([s['name'], cells])
     return out
 
@@ -319,7 +324,7 @@ def expected_ops_grid(mock, codes=None):
         cells = []
         for m in range(1, 13):
             rec = mock.ops_records.get('%s_2026-%02d' % (s['code'], m))
-            cells.append('%s%%' % rec['pass_rate'] if rec and rec['status'] == '已稽核' else '—')
+            cells.append('%s%%' % rec['pass_rate'] if rec and rec['status'] == '已稽核' else miss_text(m))
         out.append([s['name'], cells])
     return out
 
@@ -740,6 +745,42 @@ def acct_stock_fill(page, mock):
     shot(page, '07_acct_stock_full_submit')
 
 
+def acct_stock_pending(page, mock):
+    """2026-12-22 新外觀：總覽的黃色區塊（本月還沒抽查的店，一家一列）；本月不在 2026 年就沒有這塊，不驗"""
+    click_tab(page, '總覽', '分頁→總覽')
+    page.wait_for_selector('#btn-mark-rest', timeout=8000)
+    cur = today_taipei()[:7]
+    if cur[:4] != '2026':
+        return
+    pending = [s for s in active_stores(mock) if '%s_%s' % (s['code'], cur) not in mock.records]
+    rows_sel = '[data-keep="audit-stock"] [data-role="au-pending"] .au-pi'
+    if not pending:
+        check(page.locator('[data-keep="audit-stock"] [data-role="au-pending"]').count() == 0, '本月全部做完或不抽查：黃色區塊整塊不顯示')
+        return
+    more = page.locator('[data-keep="audit-stock"] [data-act="pending-more"]')
+    if more.count():
+        check(page.locator(rows_sel).count() == 5, '黃色區塊超過 5 家先收合只列 5 家')
+        cm.click(page, '[data-keep="audit-stock"] [data-act="pending-more"]', '黃色區塊「看全部」', 'stock-overview-pending')
+    cm.scan(page, 'stock-overview-pending')
+    got = page.evaluate("(s) => [...document.querySelectorAll(s)].map(e => e.getAttribute('data-store'))", rows_sel)
+    check(got == [s['code'] for s in pending], '黃色區塊＝本月沒有已稽核也沒有不抽查的店，依門市順序：%s' % got)
+    title = page.locator('[data-keep="audit-stock"] [data-role="au-pending"] .au-pt').inner_text()
+    check(title == '%d 月還沒抽查 %d 家' % (int(cur[5:]), len(pending)), '黃色區塊標題：%s' % title)
+    # 每家的「本月不抽查」：開同一張確認表單、預選這家店與本月（取消，不送出）
+    first = pending[0]['code']
+    n_writes = len(mock.writes)
+    cm.click(page, '[data-keep="audit-stock"] [data-act="rest-store"][data-store="%s"]' % first, '黃色區塊「本月不抽查」→開確認表單')
+    check(visible(page, '#rest-dialog'), '黃色區塊「本月不抽查」開出確認表單')
+    check(page.input_value('#rest-store') == first and page.input_value('#rest-month') == cur[5:], '確認表單預選這家店與本月：%s %s' % (page.input_value('#rest-store'), page.input_value('#rest-month')))
+    cm.click(page, '#rest-cancel', '取消標記輪休')
+    check(len(mock.writes) == n_writes, '取消不送出任何請求')
+    # 每家的「開始稽核」：進稽核填寫並帶店與月份（同首頁待辦）
+    cm.click(page, '[data-keep="audit-stock"] [data-act="start-store"][data-store="%s"]' % first, '黃色區塊「開始稽核」→稽核填寫（帶店與月份）')
+    wait_hash(page, '#/audit-stock/fill')
+    h = page.evaluate('location.hash')
+    check(('store=%s' % first) in h and ('month=%s' % cur) in h, '黃色區塊開始稽核帶店與月份：%s' % h)
+
+
 def acct_mark_rest(page, mock):
     click_tab(page, '總覽', '分頁→總覽')
     page.wait_for_selector('#btn-mark-rest', timeout=8000)
@@ -898,6 +939,32 @@ def acct_ops(page, mock):
     cm.click(page, '#opsreport-print', '營運報告列印')
     check(page.evaluate('window.__printed') >= 1, '營運報告列印呼叫 window.print')
     shot(page, '10_acct_ops_report')
+
+
+def acct_ops_pending(page, mock):
+    """2026-12-22 新外觀：營運稽核總覽的黃色區塊（本月還沒稽核的店）；沒有「本月不抽查」"""
+    click_tab(page, '總覽', '分頁→總覽')
+    page.wait_for_selector('#btn-start-ops', timeout=8000)
+    cur = today_taipei()[:7]
+    if cur[:4] != '2026':
+        return
+    keys = [s for s in active_stores(mock) if '%s_%s' % (s['code'], cur) not in mock.ops_records]
+    rows_sel = '[data-keep="audit-ops"] [data-role="au-pending"] .au-pi'
+    if not keys:
+        check(page.locator('[data-keep="audit-ops"] [data-role="au-pending"]').count() == 0, '營運：本月全部做完，黃色區塊整塊不顯示')
+        return
+    more = page.locator('[data-keep="audit-ops"] [data-act="pending-more"]')
+    if more.count():
+        cm.click(page, '[data-keep="audit-ops"] [data-act="pending-more"]', '營運黃色區塊「看全部」', 'ops-overview-pending')
+    cm.scan(page, 'ops-overview-pending')
+    got = page.evaluate("(s) => [...document.querySelectorAll(s)].map(e => e.getAttribute('data-store'))", rows_sel)
+    check(got == [s['code'] for s in keys], '營運黃色區塊＝本月沒有稽核紀錄的店，依門市順序：%s' % got)
+    check(page.locator('[data-keep="audit-ops"] [data-act="rest-store"]').count() == 0, '營運稽核黃色區塊沒有「本月不抽查」')
+    first = keys[0]['code']
+    cm.click(page, '[data-keep="audit-ops"] [data-act="start-store"][data-store="%s"]' % first, '營運黃色區塊「開始稽核」→營運稽核填寫（帶店與月份）')
+    wait_hash(page, '#/audit-ops/fill')
+    h = page.evaluate('location.hash')
+    check(('store=%s' % first) in h and ('month=%s' % cur) in h, '營運黃色區塊開始稽核帶店與月份：%s' % h)
 
 
 def acct_ops_fill(page, mock):
@@ -1319,9 +1386,11 @@ def main():
             acct_home_alerts(page, mock)
             acct_stock(page, mock)
             acct_stock_fill(page, mock)
+            acct_stock_pending(page, mock)
             acct_mark_rest(page, mock)
             acct_stores(page, mock)
             acct_ops(page, mock)
+            acct_ops_pending(page, mock)
             acct_ops_fill(page, mock)
             # 分頁都點過一次（報告／稽核填寫／總覽 已點；補點營運三個與盤點報告）
             for t in ['報告', '總覽', '稽核填寫']:

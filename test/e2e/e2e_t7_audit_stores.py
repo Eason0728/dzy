@@ -124,7 +124,7 @@ def main():
             # 總覽：新店在、央廚不在
             page.locator('[data-role="view-nav"] .nav-item', has_text='總覽').click()
             page.wait_for_selector('#store-list', state='detached', timeout=8000)
-            page.wait_for_selector('[data-role="view-content"] >> text=測試新店竹北', timeout=8000)
+            page.wait_for_selector('[data-role="view-content"] table.overview-grid tbody th >> text=測試新店竹北', timeout=8000)   # 2026-12-22：總覽改版後「本月不抽查」表單的下拉選項排在表格前面，不指定表格會先抓到隱藏的 <option>
             content = page.locator('[data-role="view-content"]').inner_text()
             check('測試新店竹北' in content and '央廚' not in content, '盤點總覽：有新店、沒有停用的央廚')
 

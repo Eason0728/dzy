@@ -229,3 +229,401 @@ export function resolveMyStores(ctx, stores) {
   const node = ctx && ctx.user && ctx.user.node;
   return node ? [node] : [];
 }
+
+// ============================================================
+// 總覽外觀共用（2026-12-22，管理部門改外觀 第 1 批；只改畫面，資料與動作照舊）
+// ============================================================
+// 放在這支而不是新檔：新增模組檔會讓 platform/preload-map.js 與 index.html 的預載清單過期（要重產，那兩個在 platform 範圍）。
+// 盤點抽查、營運稽核兩個總覽共用這一份畫面零件；兩邊各自管資料載入與動作，這裡只管「長什麼樣」。
+// 樣式由模組注入（一個 <style> 放在畫面根節點裡，跟著畫面一起拿掉）、選擇器全掛 .au-root 底下、
+// 顏色圓角取管理系統 token（var(--…)）、字級＝設計 px × var(--fz)。手機斷點 860px，跟殼一致。
+// 後面的填寫頁、報告等分頁要沿用同一套 class，見 AU_CSS 的分段註解。
+
+const AU_H = 'var(--hairline, var(--line))'; // 清單內的細分隔線（新外觀 #e5e5ea；舊外觀退回 --line）
+const AU_WARN_LINE = 'color-mix(in srgb, var(--warn) 28%, transparent)';
+
+export const AU_CSS = `
+.au-root{display:flex;flex-direction:column;gap:12px;min-width:0}
+.au-root *{box-sizing:border-box}
+.au-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---- 工具列：左邊篩選，右邊唯一的主要按鈕 ---- */
+.au-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.au-sp{flex:1 1 0;min-width:0}
+.au-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.au-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.au-sel{appearance:none;-webkit-appearance:none;height:38px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
+.au-sel:focus-visible,.au-link:focus-visible,.au-mr:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.au-add{height:38px;white-space:nowrap}
+.au-link{border:0;background:none;padding:0;font:inherit;font-size:calc(13.5px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
+.au-link:hover{text-decoration:underline}
+
+/* ---- 白底圓角卡（摘要格、12 個月表都用） ---- */
+.au-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+
+/* ---- 摘要四格（手機只留前三格） ---- */
+.au-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.au-kpi{padding:14px 18px;border-left:1px solid ${AU_H};min-width:0}
+.au-kpi:first-child{border-left:0}
+.au-k{font-size:calc(13px * var(--fz));color:var(--muted)}
+.au-v{font-size:calc(24px * var(--fz));font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.au-v small{font-size:calc(14px * var(--fz));font-weight:500;color:var(--muted);margin-left:4px}
+.au-v.is-bad{color:var(--danger)}
+.au-s{font-size:calc(12.5px * var(--fz));color:var(--muted);min-height:1.3em;overflow-wrap:anywhere}
+
+/* ---- 黃色區塊：這個月還沒做的店 ---- */
+.au-pend{background:var(--warn-light);border:1px solid ${AU_WARN_LINE};border-radius:14px;overflow:hidden;min-width:0}
+.au-pt{padding:12px 16px;font-weight:700;font-size:calc(16px * var(--fz))}
+.au-pi{display:flex;align-items:center;gap:14px;padding:10px 16px;border-top:1px solid ${AU_WARN_LINE}}
+.au-pw{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}
+.au-pw b{font-size:calc(15px * var(--fz));overflow-wrap:anywhere}
+.au-ps{font-size:calc(13px * var(--fz));color:var(--warn);overflow-wrap:anywhere}
+.au-pb{flex:0 0 auto;display:flex;gap:8px}
+.au-pmore{display:block;width:100%;padding:10px 16px;border:0;border-top:1px solid ${AU_WARN_LINE};background:none;font:inherit;font-size:calc(13.5px * var(--fz));font-weight:600;color:var(--warn);cursor:pointer;text-align:center}
+
+/* ---- 12 個月表 ---- */
+.au-ct{display:flex;align-items:center;gap:12px;padding:14px 18px 8px;font-weight:700;font-size:calc(16px * var(--fz))}
+.au-back{display:none;margin-left:auto}
+.au-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.au-grid{width:100%;min-width:820px;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:calc(14px * var(--fz-tbl));font-variant-numeric:tabular-nums}
+.au-grid th,.au-grid td{padding:4px 3px;text-align:center;white-space:nowrap;border-top:1px solid ${AU_H};vertical-align:middle}
+.au-grid thead th{border-top:0;border-bottom:1px solid ${AU_H};background:var(--bg);color:var(--muted);font-size:calc(12.5px * var(--fz-tbl));font-weight:600;padding:9px 3px}
+.au-grid thead th.is-now{color:var(--ink);font-weight:700}
+.au-grid tbody th{position:sticky;left:0;z-index:1;background:var(--card);text-align:left;font-weight:600;padding:4px 8px 4px 18px;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
+.au-grid thead th:first-child,.au-grid tbody th{width:150px}
+.au-grid th:last-child,.au-grid td:last-child{padding-right:14px}
+.au-grid thead th:first-child{position:sticky;left:0;z-index:1;text-align:left;padding-left:18px}
+.au-grid tbody tr:first-child th,.au-grid tbody tr:first-child td{border-top:0}
+.au-grid td.grid-cell[data-clickable="1"]{cursor:pointer}
+.au-sc{display:flex;align-items:center;justify-content:center;min-width:0;height:34px;padding:0 6px;border-radius:8px;font-weight:600;border:1.5px solid transparent}
+td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
+.au-sc.t-a{background:var(--ok-light);color:var(--ok);color:color-mix(in srgb, var(--ok) 82%, var(--ink))}
+.au-sc.t-b{background:color-mix(in srgb, var(--ok-light) 45%, var(--warn-light));color:color-mix(in srgb, color-mix(in srgb, var(--ok) 60%, var(--warn)) 78%, var(--ink))}
+.au-sc.t-c{background:var(--warn-light);color:var(--warn);color:color-mix(in srgb, var(--warn) 80%, var(--ink))}
+.au-sc.t-d{background:var(--danger-light);color:var(--danger)}
+.au-sc.is-miss{background:var(--card);border:1.5px dashed var(--danger);color:var(--danger);font-weight:700}
+.au-sc.is-mute,.au-grid td.is-mute{color:var(--muted);font-weight:500;opacity:.75}
+.au-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 18px 14px;font-size:calc(13px * var(--fz));color:var(--muted);border-top:1px solid ${AU_H}}
+.au-legend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:5px;font-style:normal}
+.au-legend i.t-a{background:var(--ok-light)}.au-legend i.t-b{background:color-mix(in srgb, var(--ok-light) 45%, var(--warn-light))}.au-legend i.t-c{background:var(--warn-light)}.au-legend i.t-d{background:var(--danger-light)}
+.au-legend i.is-miss{border:1.5px dashed var(--danger);background:var(--card)}
+.au-note{margin:0;padding:0 18px 12px;font-size:calc(13px * var(--fz));color:var(--muted)}
+.au-foot{display:flex;justify-content:flex-end}
+
+/* ---- 手機版：本月各店一列一家 ---- */
+.au-mob{display:none}
+.au-mh{display:flex;align-items:center;gap:12px;padding:14px 16px 8px;font-weight:700;font-size:calc(16px * var(--fz))}
+.au-mh .au-link{margin-left:auto}
+.au-mr{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid ${AU_H};min-width:0}
+.au-mr[data-clickable="1"]{cursor:pointer}
+.au-mn{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}
+.au-mn b{font-size:calc(15px * var(--fz));overflow-wrap:anywhere}
+.au-mn span{font-size:calc(13px * var(--fz));color:var(--muted)}
+.au-mv{flex:0 0 auto}
+.au-mv .au-sc{min-width:56px}
+
+/* ---- 對話框卡片（本月不抽查）：放在工具列下面 ---- */
+.au-dlg{margin:0;max-width:560px}
+
+@media (max-width:860px){
+  .au-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .au-kpi{padding:12px 12px}
+  .au-kpi:nth-child(4){display:none}
+  .au-v{font-size:calc(20px * var(--fz))}
+  .au-pi{flex-wrap:wrap;gap:8px 12px}
+  .au-pw{flex:1 1 100%}
+  .au-pb{flex:1 1 100%}
+  .au-pb .btn{flex:1 1 0}
+  .au-mob{display:block}
+  .au-root:not([data-full="1"]) .au-gridcard{display:none}
+  .au-root[data-full="1"] .au-mob{display:none}
+  .au-root[data-full="1"] .au-back{display:inline-block}
+  .au-grid thead th:first-child,.au-grid tbody th{width:116px;padding-left:12px}
+  .au-ct,.au-legend,.au-note{padding-left:12px;padding-right:12px}
+}
+`;
+
+/** 建 DOM 節點（hidden 走 IDL 屬性；text 走 textContent，不經 innerHTML，店名等後端字串不會被當 HTML）。 */
+export function auEl(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const key of Object.keys(attrs)) {
+      const value = attrs[key];
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key === 'hidden') node.hidden = true;
+      else node.setAttribute(key, value);
+    }
+  }
+  if (children) {
+    for (const child of children) if (child) node.appendChild(child);
+  }
+  return node;
+}
+
+function auClear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function auPad2(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+/**
+ * 總覽畫面的骨架（工具列、摘要格、黃色區塊、12 個月表、手機清單）。資料由呼叫端算好用 setModel() 餵進來。
+ *
+ * cfg: {
+ *   canWrite, years:[…], yearId（年份下拉 id）, startId（開始稽核鈕 id）, markId（「標記其他月份不抽查」連結 id；不給＝沒有這個功能）,
+ *   rateKey, restText（這個狀態在格子裡的字樣：不抽查／輪休）, doneVerb（還沒「抽查」／「稽核」）, tierOf(rate)→'a'|'b'|'c'|'d'|'',
+ *   note（表格下面的說明；不給就沒有）, hasRest（有沒有「本月不抽查」按鈕）,
+ *   on: { year(y)、start()、startStore(code, month)、restStore(code, month)、cell(code, month)、markOther() }
+ * }
+ * model: { year, thisMonth（'YYYY-MM'｜null）, stores（已排序）, records, kpis:[{k, v, unit, sub, bad}], pending:[{code, name, sub}] }
+ * 回傳 { el, top（給呼叫端放自己的對話框卡片）, setModel, getYear, destroy }
+ */
+export function createOverviewShell(root, ctx, cfg) {
+  const on = cfg.on || {};
+  let year = cfg.years[0];
+  let model = null;
+  let expanded = false;
+  const PEND_MAX = 5;
+
+  const styleEl = auEl('style', { text: AU_CSS });
+  const wrapEl = auEl('div', { class: 'au-root', 'data-role': 'au-root' });
+
+  // ---- 工具列 ----
+  const yearSelect = auEl('select', { id: cfg.yearId, class: 'au-sel', 'aria-label': '年份' });
+  cfg.years.forEach((y) => yearSelect.appendChild(auEl('option', { value: y, text: y + ' 年' })));
+  yearSelect.value = year;
+  const bar = auEl('div', { class: 'overview-toolbar au-bar' }, [
+    auEl('span', { class: 'au-selw' }, [yearSelect]),
+    auEl('span', { class: 'au-sp' })
+  ]);
+  let startBtn = null;
+  if (cfg.canWrite) {
+    startBtn = auEl('button', { type: 'button', id: cfg.startId, class: 'btn btn-primary au-add', text: '開始稽核' });
+    bar.appendChild(startBtn);
+  }
+
+  const top = auEl('div', { 'data-role': 'au-top' });
+  const kpiHost = auEl('div', { class: 'au-card au-kpis', 'data-role': 'au-kpis' });
+  const pendHost = auEl('div', { 'data-role': 'au-pend' });
+
+  // ---- 12 個月表 ----
+  const theadEl = auEl('thead');
+  const tbodyEl = auEl('tbody');
+  const table = auEl('table', { class: 'overview-grid au-grid' }, [theadEl, tbodyEl]);
+  const wrap = auEl('div', { class: 'overview-grid-wrap au-wrap' }, [table]);
+  const gridTitle = auEl('span', { text: '' });
+  const backBtn = auEl('button', { type: 'button', class: 'au-link au-back', 'data-act': 'hide-full', text: '‹ 回本月' });
+  const legend = auEl('div', { class: 'au-legend' });
+  [['t-a', '95 以上'], ['t-b', '90–94'], ['t-c', '80–89'], ['t-d', '未滿 80'], ['is-miss', '本月還沒做']].forEach((p) => {
+    const sw = auEl('i', { class: p[0] });
+    const item = auEl('span', {}, [sw, auEl('span', { text: p[1] })]);
+    legend.appendChild(item);
+  });
+  legend.appendChild(auEl('span', { text: '點任一格看那個月的報告' }));
+  const gridCard = auEl('div', { class: 'au-card au-gridcard', 'data-role': 'au-grid' }, [
+    auEl('div', { class: 'au-ct' }, [gridTitle, backBtn]),
+    wrap,
+    legend
+  ].concat(cfg.note ? [auEl('p', { class: 'field-hint au-note', text: cfg.note })] : []));
+
+  // ---- 手機：本月各店一列一家 ----
+  const mobTitle = auEl('span', { text: '' });
+  const fullBtn = auEl('button', { type: 'button', class: 'au-link', 'data-act': 'show-full', text: '看全年 ›' });
+  const mobList = auEl('div', { 'data-role': 'au-mlist' });
+  const mobCard = auEl('div', { class: 'au-card au-mob', 'data-role': 'au-mob' }, [
+    auEl('div', { class: 'au-mh' }, [mobTitle, fullBtn]),
+    mobList
+  ]);
+
+  // ---- 表格下方的小連結（標記其他月份不抽查） ----
+  let markBtn = null;
+  let footRow = null;
+  if (cfg.canWrite && cfg.markId) {
+    markBtn = auEl('button', { type: 'button', id: cfg.markId, class: 'au-link', text: '標記其他月份不抽查' });
+    footRow = auEl('div', { class: 'au-foot' }, [markBtn]);
+  }
+
+  [bar, top, kpiHost, pendHost, mobCard, gridCard, footRow].forEach((n) => { if (n) wrapEl.appendChild(n); });
+  root.appendChild(styleEl);
+  root.appendChild(wrapEl);
+
+  // ============================================================
+  // 渲染
+  // ============================================================
+
+  function recMap() {
+    const m = {};
+    ((model && model.records) || []).forEach((r) => { m[r.record_key] = r; });
+    return m;
+  }
+
+  function scoreSpan(rate) {
+    return auEl('span', { class: 'au-sc t-' + (cfg.tierOf(rate) || 'c'), text: rate + '%' });
+  }
+
+  function renderKpis() {
+    auClear(kpiHost);
+    (model.kpis || []).forEach((c) => {
+      const v = auEl('div', { class: 'au-v' + (c.bad ? ' is-bad' : ''), text: c.v });
+      if (c.unit) v.appendChild(auEl('small', { text: c.unit }));
+      kpiHost.appendChild(auEl('div', { class: 'au-kpi' }, [
+        auEl('div', { class: 'au-k', text: c.k }), v, auEl('div', { class: 'au-s', text: c.sub || '' })
+      ]));
+    });
+  }
+
+  function renderPending() {
+    auClear(pendHost);
+    const list = model.pending || [];
+    if (!model.thisMonth || !list.length) return; // 全部做完（或看不出本月）時整塊不顯示
+    const shown = expanded ? list : list.slice(0, PEND_MAX);
+    const card = auEl('div', { class: 'au-pend', 'data-role': 'au-pending' }, [
+      auEl('div', { class: 'au-pt', text: Number(model.thisMonth.slice(5)) + ' 月還沒' + cfg.doneVerb + ' ' + list.length + ' 家' })
+    ]);
+    shown.forEach((p) => {
+      const btns = [];
+      if (cfg.canWrite) {
+        if (cfg.hasRest) {
+          const rest = auEl('button', {
+            type: 'button', class: 'btn btn-secondary', 'data-act': 'rest-store', 'data-store': p.code, text: '本月不抽查'
+          });
+          rest.addEventListener('click', () => { if (on.restStore) on.restStore(p.code, model.thisMonth); });
+          btns.push(rest);
+        }
+        const go = auEl('button', {
+          type: 'button', class: 'btn btn-primary', 'data-act': 'start-store', 'data-store': p.code, 'data-month': model.thisMonth, text: '開始稽核'
+        });
+        go.addEventListener('click', () => { if (on.startStore) on.startStore(p.code, model.thisMonth); });
+        btns.push(go);
+      }
+      card.appendChild(auEl('div', { class: 'au-pi', 'data-store': p.code }, [
+        auEl('div', { class: 'au-pw' }, [auEl('b', { text: p.name }), auEl('span', { class: 'au-ps', text: p.sub || '' })]),
+        btns.length ? auEl('div', { class: 'au-pb' }, btns) : null
+      ]));
+    });
+    if (list.length > PEND_MAX) {
+      const more = auEl('button', {
+        type: 'button', class: 'au-pmore', 'data-act': 'pending-more',
+        text: expanded ? '收起' : '還有 ' + (list.length - PEND_MAX) + ' 家，看全部'
+      });
+      more.addEventListener('click', () => { expanded = !expanded; renderPending(); });
+      card.appendChild(more);
+    }
+    pendHost.appendChild(card);
+  }
+
+  function buildCell(store, mm, map) {
+    const month = year + '-' + mm;
+    const rec = map[store.code + '_' + month];
+    const td = document.createElement('td');
+    td.className = 'grid-cell';
+    td.setAttribute('data-store', store.code);
+    td.setAttribute('data-month', month);
+    if (rec && rec.status === '已稽核') {
+      td.setAttribute('data-clickable', '1');
+      td.appendChild(scoreSpan(rec[cfg.rateKey]));
+      td.addEventListener('click', () => { if (on.cell) on.cell(store.code, month); });
+    } else if (rec && rec.status === '輪休') {
+      td.className = 'grid-cell is-mute';
+      td.textContent = cfg.restText;
+    } else if (model.thisMonth && month === model.thisMonth) {
+      td.appendChild(auEl('span', { class: 'au-sc is-miss', text: '未做' }));
+    } else {
+      td.className = 'grid-cell is-mute';
+      td.textContent = '—';
+    }
+    return td;
+  }
+
+  function renderGrid() {
+    const map = recMap();
+    gridTitle.textContent = year + ' 年各店分數';
+    auClear(theadEl);
+    const head = [auEl('th', { text: '門市' })];
+    for (let m = 1; m <= 12; m++) {
+      const isNow = model.thisMonth === year + '-' + auPad2(m);
+      head.push(auEl('th', { class: isNow ? 'is-now' : '', text: m + ' 月' }));
+    }
+    theadEl.appendChild(auEl('tr', {}, head));
+    auClear(tbodyEl);
+    (model.stores || []).forEach((store) => {
+      const cells = [];
+      for (let m = 1; m <= 12; m++) cells.push(buildCell(store, auPad2(m), map));
+      tbodyEl.appendChild(auEl('tr', {}, [auEl('th', { text: store.name })].concat(cells)));
+    });
+  }
+
+  function renderMobile() {
+    auClear(mobList);
+    const map = recMap();
+    const month = model.thisMonth;
+    mobTitle.textContent = month ? Number(month.slice(5)) + ' 月' : '各店';
+    (model.stores || []).forEach((store) => {
+      const rec = month ? map[store.code + '_' + month] : null;
+      const prevKey = model.prevMonth ? store.code + '_' + model.prevMonth : '';
+      const prev = prevKey ? map[prevKey] : null;
+      let value;
+      let clickable = false;
+      if (rec && rec.status === '已稽核') { value = scoreSpan(rec[cfg.rateKey]); clickable = true; }
+      else if (rec && rec.status === '輪休') value = auEl('span', { class: 'au-sc is-mute', text: cfg.restText });
+      else if (month) value = auEl('span', { class: 'au-sc is-miss', text: '未做' });
+      else value = auEl('span', { class: 'au-sc is-mute', text: '—' });
+      const sub = prev && prev.status === '已稽核' ? '上個月 ' + prev[cfg.rateKey] : '';
+      const row = auEl('div', {
+        class: 'au-mr', 'data-role': 'au-mrow', 'data-store': store.code, 'data-month': month || '', 'data-clickable': clickable ? '1' : null
+      }, [
+        auEl('div', { class: 'au-mn' }, [auEl('b', { text: store.name }), sub ? auEl('span', { text: sub }) : null]),
+        auEl('div', { class: 'au-mv' }, [value])
+      ]);
+      if (clickable) row.addEventListener('click', () => { if (on.cell) on.cell(store.code, month); });
+      mobList.appendChild(row);
+    });
+  }
+
+  function render() {
+    if (!model) return;
+    renderKpis();
+    renderPending();
+    renderGrid();
+    renderMobile();
+  }
+
+  // ============================================================
+  // 事件
+  // ============================================================
+
+  function onYearChange() {
+    year = yearSelect.value;
+    if (on.year) on.year(year);
+  }
+  function onStart() { if (on.start) on.start(); }
+  function onMark() { if (on.markOther) on.markOther(); }
+  function onShowFull() { wrapEl.setAttribute('data-full', '1'); }
+  function onHideFull() { wrapEl.removeAttribute('data-full'); }
+
+  yearSelect.addEventListener('change', onYearChange);
+  if (startBtn) startBtn.addEventListener('click', onStart);
+  if (markBtn) markBtn.addEventListener('click', onMark);
+  fullBtn.addEventListener('click', onShowFull);
+  backBtn.addEventListener('click', onHideFull);
+
+  return {
+    el: wrapEl,
+    top,
+    getYear: () => year,
+    setModel(m) { model = m; render(); },
+    destroy() {
+      yearSelect.removeEventListener('change', onYearChange);
+      if (startBtn) startBtn.removeEventListener('click', onStart);
+      if (markBtn) markBtn.removeEventListener('click', onMark);
+      fullBtn.removeEventListener('click', onShowFull);
+      backBtn.removeEventListener('click', onHideFull);
+      if (wrapEl.parentNode) wrapEl.parentNode.removeChild(wrapEl);
+      if (styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
+    }
+  };
+}
