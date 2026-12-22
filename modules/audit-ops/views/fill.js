@@ -179,7 +179,7 @@ export const AUO_CSS = `
   .auo-notewrap,.auo-peek{grid-column:1 / -1}
   .auo-notewrap{margin-top:0}
   .auo-peek{margin-top:0}
-  .auo-foot{position:fixed;left:0;right:0;bottom:var(--auo-tabs,62px);z-index:25;border-radius:0;box-shadow:0 -2px 12px rgba(0,0,0,.08);border-top:1px solid ${H};padding:10px 16px}
+  .auo-foot{position:fixed;left:0;right:0;bottom:var(--auo-tabs,calc(var(--bottom-nav-h,56px) + 9px + env(safe-area-inset-bottom,0px)));z-index:25;border-radius:0;box-shadow:0 -2px 12px rgba(0,0,0,.08);border-top:1px solid ${H};padding:10px 16px}
   .auo-foot .auo-msg{max-height:28vh;overflow-y:auto}
 }
 
@@ -361,10 +361,21 @@ export function mountFill(root, ctx, moduleState) {
     const nav = document.querySelector('[data-role="view-nav"]');
     wrapEl.style.setProperty('--auo-top', ((nav && nav.offsetHeight ? nav.offsetHeight : 0) + 12) + 'px');
     const tabs = document.querySelector('.m-tabs');
-    if (tabs && tabs.offsetHeight) wrapEl.style.setProperty('--auo-tabs', tabs.offsetHeight + 'px');
+    const rect = tabs && typeof tabs.getBoundingClientRect === 'function' ? tabs.getBoundingClientRect() : null;
+    const th = (rect && rect.height) || (tabs && tabs.offsetHeight) || 0;
+    if (th) wrapEl.style.setProperty('--auo-tabs', Math.round(th * 100) / 100 + 'px');
   }
   const hasWin = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function';
   if (hasWin) window.addEventListener('resize', fitSide);
+  // 「字體」倍率一改，底部分頁列就變高：除了視窗大小，分頁列自己的高度變了也要重量
+  let tabsObserver = null;
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function' && typeof ResizeObserver === 'function') {
+    const tabsNode = document.querySelector('.m-tabs');
+    if (tabsNode) {
+      tabsObserver = new ResizeObserver(fitSide);
+      tabsObserver.observe(tabsNode);
+    }
+  }
 
   // ============================================================
   // 渲染：頂部（店／月／稽核人員／覆蓋提示）
@@ -776,6 +787,7 @@ export function mountFill(root, ctx, moduleState) {
     storeSelect.removeEventListener('change', onStoreChange);
     monthSelect.removeEventListener('change', onMonthChange);
     if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('resize', fitSide);
+    if (tabsObserver) tabsObserver.disconnect();
     [wrapEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });

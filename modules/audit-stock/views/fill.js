@@ -234,6 +234,7 @@ export function mountFill(root, ctx, moduleState) {
   ]);
   root.appendChild(styleEl);
   root.appendChild(rootEl);
+  const stopNavTrack = sharedApi.auTrackBottomNav(rootEl);
 
   // ============================================================
   // 衍生資料
@@ -897,6 +898,7 @@ export function mountFill(root, ctx, moduleState) {
     storeSelect.removeEventListener('change', onStoreChange);
     monthSelect.removeEventListener('change', onMonthChange);
     auCloseMenus();
+    stopNavTrack();
     [rootEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });

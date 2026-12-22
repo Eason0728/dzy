@@ -417,6 +417,31 @@ PAGES += [
 ]
 SCENES.append(('營運稽核', 'opsfill'))
 
+
+def _fz_viewport(page, w, scope):
+    """手機：字體倍率調到「特大」（--fz 1.3）再拍視窗，看固定送出列有沒有蓋到／離開底部分頁列；拍完還原"""
+    if w > 860:
+        return []
+    page.evaluate("document.documentElement.setAttribute('data-fz', '3')")
+    page.wait_for_timeout(300)
+    page.evaluate('window.scrollTo(0, 0)')
+    return [('字體特大手機視窗', '字體特大、手機視窗', 'viewport')]
+
+
+def _fz_restore(page, w, scope):
+    page.evaluate("document.documentElement.setAttribute('data-fz', '1')")
+    page.wait_for_timeout(200)
+    return []
+
+
+# 盤點抽查填寫補拍手機「視窗」（固定送出列的位置），營運稽核填寫已有；字體特大另拍一張（拍完立刻還原）
+for _pg in PAGES:
+    if _pg['name'] in ('盤點抽查填寫_空白', '盤點抽查填寫_填到一半', '盤點抽查填寫_只填異常項'):
+        _pg['extra'] = [_viewport_shot] + _pg.get('extra', [])
+    if _pg['name'] in ('盤點抽查填寫_填到一半', '營運稽核填寫進行中'):
+        _ex = _pg['extra']
+        _pg['extra'] = _ex[:1] + [_fz_viewport, _fz_restore] + _ex[1:]
+
 # 預覽／截圖用的草稿（只放在瀏覽器的 localStorage，key 照真實規則：dzy.u.<使用者 id>.…）
 def draft_seed_js():
     uid = USERS['acct']['user']['id']

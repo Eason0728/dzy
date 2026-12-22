@@ -65,7 +65,7 @@ export function mountOverview(root, ctx) {
     restText: '輪休',
     doneVerb: '稽核',
     tierOf: Format.scoreTier,
-    note: '格子數字＝合格率（合格數 ÷ ' + OpsChecklist.total + ' 項）。點已稽核的格子看該月報告。',
+    note: '格子數字是合格率，合格數 ÷ ' + OpsChecklist.total + ' 項。點已稽核的格子看該月報告。',
     on: {
       year: () => renderAll(),
       start: () => { ctx.nav('fill'); },

@@ -308,7 +308,7 @@ td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
 .au-legend i.t-a{background:var(--ok-light)}.au-legend i.t-b{background:color-mix(in srgb, var(--ok-light) 45%, var(--warn-light))}.au-legend i.t-c{background:var(--warn-light)}.au-legend i.t-d{background:var(--danger-light)}
 .au-legend i.is-miss{border:1.5px dashed var(--danger);background:var(--card)}
 .au-note{margin:0;padding:0 18px 12px;font-size:calc(13px * var(--fz));color:var(--muted)}
-.au-foot{display:flex;justify-content:flex-end}
+.au-mark{margin-right:6px}
 
 /* ---- 手機版：本月各店一列一家 ---- */
 .au-mob{display:none}
@@ -326,6 +326,7 @@ td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
 .au-dlg{margin:0;max-width:560px}
 
 @media (max-width:860px){
+  .au-bar .au-mark{order:3;flex:1 1 100%;margin:0;text-align:right}
   .au-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .au-kpi{padding:12px 12px}
   .au-kpi:nth-child(4){display:none}
@@ -440,6 +441,11 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
 .au-add .au-in{flex:1 1 90px;width:auto}
 .au-add .au-in.is-unit{flex:0 0 64px}
 .au-add .btn{flex:0 0 auto;height:40px;white-space:nowrap}
+@media (max-width:520px){
+  div.au-add{flex-wrap:wrap;height:auto}
+  .au-add .au-in:not(.is-unit){flex:1 1 100%}
+  .au-add .au-in.is-unit{flex:1 1 0}
+}
 .au-add-msg{padding:0 16px 8px}
 .au-add-msg .au-hint:empty{display:none}
 .au-warn{margin:0 16px 10px}
@@ -472,8 +478,8 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
 .au-nt{grid-area:nt;min-width:0}
 @container auitems (min-width:680px){
   .au-ql{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  .au-ih,.au-row{display:grid;grid-template-columns:22px minmax(96px,1fr) 72px 72px 44px 128px minmax(124px,1fr) 34px;column-gap:6px}
-  .au-ic[data-anom="1"] .au-ih,.au-ic[data-anom="1"] .au-row{grid-template-columns:22px minmax(96px,1fr) 72px 72px 44px minmax(124px,1.2fr) 34px}
+  .au-ih,.au-row{display:grid;grid-template-columns:22px minmax(88px,1fr) 72px 72px 60px 128px minmax(124px,1fr) 34px;column-gap:6px}
+  .au-ic[data-anom="1"] .au-ih,.au-ic[data-anom="1"] .au-row{grid-template-columns:22px minmax(88px,1fr) 72px 72px 60px minmax(124px,1.2fr) 34px}
   .au-ih{padding:8px 16px;border-top:1px solid ${AU_H};background:color-mix(in srgb, var(--ink) 3%, transparent);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600}
   .au-ih span.is-r{text-align:right}
   .au-row{grid-template-areas:"ix nm bk rc un vd rs dw" ". nt nt nt nt nt nt .";align-items:center;padding:10px 16px;row-gap:8px}
@@ -484,6 +490,7 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
   .au-nm .audit-item-name{font-size:calc(15px * var(--fz))}
   .au-un,.au-un.is-fix{display:block;color:var(--muted);font-size:calc(14px * var(--fz))}
   .au-un.is-fix .au-ql{display:none}
+  .au-un.is-fix .au-in{padding:0 4px;text-align:center;font-size:calc(12.5px * var(--fz))}
   .au-vd .au-sgb{height:34px;padding:0 14px}
   .au-vd .au-seg{display:flex}
 }
@@ -518,6 +525,9 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
 .au-rep .report-empty{flex:1 1 100%;order:4;margin:0;padding:28px 0 12px;text-align:center;font-size:calc(15px * var(--fz));color:var(--muted)}
 .au-rep .report-rest{margin:0;font-size:calc(15px * var(--fz));font-weight:600}
 .au-rep .table-wrap{overflow-x:auto}
+.au-rep .report-vault-table th{width:22%}
+.au-rep .report-vault-table tbody tr:last-child th{border-bottom:0}
+.au-rep .report-vault-table tbody tr:hover{background:none}
 .au-rep .anomaly-lines{display:flex;flex-direction:column;gap:4px}
 .au-rep .anomaly-line{padding:6px 10px;border-radius:8px;background:var(--danger-light);font-size:calc(14px * var(--fz));overflow-wrap:anywhere}
 .au-rep .report-note p{margin:0;font-size:calc(14.5px * var(--fz));overflow-wrap:anywhere}
@@ -570,7 +580,7 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
   .au-bar .au-draft-t{display:none}
   .au-sub-t .au-sub-d{display:block}
   .au-in{font-size:calc(16px * var(--fz))}
-  .au-sub{position:fixed;left:0;right:0;bottom:calc(var(--au-nav, 66px) + env(safe-area-inset-bottom, 0px));z-index:25;padding:10px 16px;border-top:1px solid var(--line);background:var(--card);box-shadow:0 -4px 14px rgba(0,0,0,.08)}
+  .au-sub{position:fixed;left:0;right:0;bottom:var(--au-nav, calc(var(--bottom-nav-h, 56px) + 9px + env(safe-area-inset-bottom, 0px)));z-index:25;padding:10px 16px;border-top:1px solid var(--line);background:var(--card);box-shadow:0 -4px 14px rgba(0,0,0,.08)}
   .au-card .au-sub{border-radius:0}
   .au-menu{min-width:168px}
   .au-mi{height:46px}
@@ -579,6 +589,36 @@ textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;res
   .au-rank td,.au-rank th{padding-left:12px;padding-right:12px}
 }
 `;
+
+/**
+ * 手機固定送出列要貼在平台底部分頁列（.m-tabs）上面：平台沒有給分頁列高度的變數（--bottom-nav-h 只有提示訊息在用、
+ * 實際高度會跟「字體」倍率與 iPhone 底部安全區變），所以量 .m-tabs 的實際高度寫到根節點的 --au-nav，視窗大小或分頁列高度變了就重量。
+ * 量不到（電腦版沒有分頁列、測試環境沒有 DOM）就不設，CSS 用 --bottom-nav-h 的預設值。回傳拆掉監聽的函式。
+ */
+export function auTrackBottomNav(rootEl) {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return () => {};
+  if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return () => {};
+  const tabs = document.querySelector('.m-tabs');
+  function apply() {
+    // 倍率不是整數時分頁列高度帶小數（例 69.6），用實際矩形量才不會差半格
+    const rect = tabs && typeof tabs.getBoundingClientRect === 'function' ? tabs.getBoundingClientRect() : null;
+    const h = (rect && rect.height) || (tabs && tabs.offsetHeight) || 0;
+    if (h) rootEl.style.setProperty('--au-nav', Math.round(h * 100) / 100 + 'px');
+    else if (typeof rootEl.style.removeProperty === 'function') rootEl.style.removeProperty('--au-nav');
+  }
+  apply();
+  const hasWin = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function';
+  if (hasWin) window.addEventListener('resize', apply);
+  let ro = null;
+  if (tabs && typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(apply);
+    ro.observe(tabs);
+  }
+  return function stop() {
+    if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('resize', apply);
+    if (ro) ro.disconnect();
+  };
+}
 
 /** 填寫頁／報告／分析／門市管理要放進畫面根節點的樣式文字（基礎＋第 2 批）。 */
 export function auFormStyleText() {
@@ -736,6 +776,12 @@ export function createOverviewShell(root, ctx, cfg) {
     auEl('span', { class: 'au-sp' })
   ]);
   let startBtn = null;
+  // 「標記其他月份不抽查」小連結放在工具列（年份旁、開始稽核鈕左邊）：不放表格下方，免得被驗證失敗的浮動提示蓋住
+  let markBtn = null;
+  if (cfg.canWrite && cfg.markId) {
+    markBtn = auEl('button', { type: 'button', id: cfg.markId, class: 'au-link au-mark', text: '標記其他月份不抽查' });
+    bar.appendChild(markBtn);
+  }
   if (cfg.canWrite) {
     startBtn = auEl('button', { type: 'button', id: cfg.startId, class: 'btn btn-primary au-add', text: '開始稽核' });
     bar.appendChild(startBtn);
@@ -774,15 +820,7 @@ export function createOverviewShell(root, ctx, cfg) {
     mobList
   ]);
 
-  // ---- 表格下方的小連結（標記其他月份不抽查） ----
-  let markBtn = null;
-  let footRow = null;
-  if (cfg.canWrite && cfg.markId) {
-    markBtn = auEl('button', { type: 'button', id: cfg.markId, class: 'au-link', text: '標記其他月份不抽查' });
-    footRow = auEl('div', { class: 'au-foot' }, [markBtn]);
-  }
-
-  [bar, top, kpiHost, pendHost, mobCard, gridCard, footRow].forEach((n) => { if (n) wrapEl.appendChild(n); });
+  [bar, top, kpiHost, pendHost, mobCard, gridCard].forEach((n) => { if (n) wrapEl.appendChild(n); });
   root.appendChild(styleEl);
   root.appendChild(wrapEl);
 

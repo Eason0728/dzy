@@ -828,8 +828,6 @@ def acct_stock_pending(page, mock):
 def acct_mark_rest(page, mock):
     click_tab(page, '總覽', '分頁→總覽')
     page.wait_for_selector('#btn-mark-rest', timeout=8000)
-    # 前面送出驗證擋下的「請修正下列問題再送出」提示還浮在右下角時，會蓋住這顆連結、點下去沒反應（seed 3 在 c504ed7 就會這樣）：先等提示消失
-    page.wait_for_selector('.toast', state='detached', timeout=10000)
     cm.click(page, '#btn-mark-rest', '開標記輪休表單')
     check(visible(page, '#rest-dialog'), '標記輪休表單出現')
     cm.scan(page, 'rest-dialog')
