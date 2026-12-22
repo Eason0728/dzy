@@ -8,7 +8,7 @@
  */
 'use strict';
 
-import { stepLabel, isMatrixRoute, ADV_WARN_TEXT, DEPT_LABEL } from './lib.js';
+import { stepLabel, isMatrixRoute, ADV_WARN_TEXT, DEPT_LABEL, unitpayNote } from './lib.js';
 
 /** 簽完之後的最後一步 */
 export function finalStepText(type, route) {
@@ -29,10 +29,12 @@ export function emptyNote(type, why) {
 }
 
 /** 一關 → {title, note, cls}：note 一律含全形括號，和 title 接在同一行（innerText 連在一起：「營運總監（目前沒有人，略過）」） */
-export function stepView(s) {
+export function stepView(s, route) {
   const st = s || {};
   const title = (st.override && st.override.to) ? `指派 ${st.override.to}` : stepLabel(st);
   const names = (st.candidates || []).map((c) => c && c.name).filter(Boolean).join('、');
+  const up = unitpayNote(st, route, true, true);   // 單位請款固定三關（2026-12-23）；這張卡只用在送單頁，看的人就是送件人
+  if (up) return { title, note: up, cls: st.self ? 'is-self' : st.dup ? 'is-done' : 'is-skip' };
   if (st.self || st.self_skip) return { title, note: '你本人，免簽', cls: 'is-self' };
   if (st.status === 'skipped' && st.merged) return { title, note: '同一人，合併到後面那一關簽', cls: 'is-skip' };   // 第二版（2026-12-15）
   if (st.status === 'done') return { title, note: st.dup ? '前面已簽過，自動完成' : '已完成', cls: 'is-done' };
@@ -86,7 +88,7 @@ export function routeBodyHtml(type, st, esc) {
     return `<p class="apv-route-note" data-role="route-note">${esc(line)}</p>${endOnlyHtml(fin, esc)}`;
   }
   const items = steps.map((x) => {
-    const v = stepView(x);
+    const v = stepView(x, route);
     const warn = x.warn && ADV_WARN_TEXT[x.warn] ? `<span class="apv-st-w">${esc(ADV_WARN_TEXT[x.warn])}</span>` : '';
     return `<li class="apv-st ${v.cls}"><span class="apv-st-b"><span class="apv-st-t">${esc(v.title)}</span>${v.note ? `<span class="apv-st-s">（${esc(v.note)}）</span>` : ''}${warn}</span></li>`;
   }).join('');
