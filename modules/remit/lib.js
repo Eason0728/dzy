@@ -80,6 +80,68 @@ export function totalOf(rows) {
   return (rows || []).reduce((t, r) => t + (Number(r.amount) || 0), 0);
 }
 
+// ── 付款日分段與摘要四格（2026-12-23 改外觀；只用前端已拿到的列算，不新增後端動作）──
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const dayNum = (ymd) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10))) / 86400000;
+/** YYYY-MM-DD 加 n 天（純日期運算，不靠瀏覽器時區） */
+export function addDays(ymd, n) {
+  return new Date((dayNum(ymd) + n) * 86400000).toISOString().slice(0, 10);
+}
+/** b 比 a 晚幾天（兩個都是 YYYY-MM-DD） */
+export function daysBetween(a, b) { return dayNum(b) - dayNum(a); }
+/** 「本週」＝台北時間的週一到週日（today 已是台北今天）；回 {start, end}，含頭含尾 */
+export function weekRange(today) {
+  const dow = (new Date(dayNum(today) * 86400000).getUTCDay() + 6) % 7;   // 週一＝0 … 週日＝6
+  const start = addDays(today, -dow);
+  return { start, end: addDays(start, 6) };
+}
+/** 這列有沒有「付款日」：單位請款（希望付款日）、例行款與手動款（付款日）才有；個人代墊、差旅的日期是支出日／出差日，不是付款日 */
+export function hasPayDate(r) { return !!(r && (r.extra || r.type === 'unitpay') && YMD.test(String(r.date || ''))); }
+/** 待出帳且已過付款日（跟後端 overdue 同一個算法：付款日早於台北今天） */
+export function isOverdue(r, today) { return !!r && r.state === 'pending' && hasPayDate(r) && r.date < today; }
+/** 待出帳且付款日落在本週（含今天；已過期的不算，另成一段） */
+export function isThisWeek(r, today) {
+  if (!r || r.state !== 'pending' || !hasPayDate(r) || r.date < today) return false;
+  const w = weekRange(today);
+  return r.date >= w.start && r.date <= w.end;
+}
+export const SEG_ORDER = ['overdue', 'week', 'later', 'nodate', 'paid'];
+export const SEG_LABEL = { overdue: '已過付款日', week: '本週', later: '之後', nodate: '沒有付款日', paid: '已匯款' };
+/** 這一列歸哪一段（已匯款自成一段；待出帳依付款日：已過、本週、之後；沒有付款日的另一段） */
+export function segmentOf(r, today) {
+  if (r.state === 'paid') return 'paid';
+  if (!hasPayDate(r)) return 'nodate';
+  if (r.date < today) return 'overdue';
+  return isThisWeek(r, today) ? 'week' : 'later';
+}
+/** 分段：回 [{ key, label, rows, n, total }]，只含有列的段；列的順序照傳進來的（後端已排好）。每列剛好落在一段，筆數與合計相加＝原本的 */
+export function segmentRows(rows, today) {
+  const map = {};
+  (Array.isArray(rows) ? rows : []).forEach((r) => { (map[segmentOf(r, today)] = map[segmentOf(r, today)] || []).push(r); });
+  return SEG_ORDER.filter((k) => map[k] && map[k].length).map((k) => ({ key: k, label: SEG_LABEL[k], rows: map[k], n: map[k].length, total: totalOf(map[k]) }));
+}
+/** 摘要四格（rows＝目前單位、已套「只看我負責」的列，不分分頁）：待出帳、已過付款日、本週要付、已匯款（paidMonth 那個月）。每格 {n, total} */
+export function remitKpis(rows, today) {
+  const list = Array.isArray(rows) ? rows : [];
+  const pend = list.filter((r) => r.state === 'pending');
+  const pick = (a) => ({ n: a.length, total: totalOf(a) });
+  return {
+    pending: pick(pend),
+    overdue: pick(pend.filter((r) => isOverdue(r, today))),
+    week: pick(pend.filter((r) => isThisWeek(r, today))),
+    paid: pick(list.filter((r) => r.state === 'paid'))
+  };
+}
+/** 搜尋框：對象、說明、科目、單位、種類、金額（有沒有逗號都找得到） */
+export function matchRow(r, q) {
+  const kw = String(q || '').trim().toLowerCase();
+  if (!kw) return true;
+  const amt = r.need_amount ? '待填金額' : String(Number(r.amount) || 0) + ' ' + money(r.amount);
+  return [r.payee, r.desc, r.category, r.unit_name, r.type_name, r.id, amt].some((x) => String(x === undefined || x === null ? '' : x).toLowerCase().indexOf(kw) !== -1);
+}
+/** 「過 N 天」：待出帳列已過付款日幾天（沒過回 0） */
+export function overdueDays(r, today) { return isOverdue(r, today) ? daysBetween(r.date, today) : 0; }
+
 /** 標記已匯款前的檢查：回錯誤文字或 '' */
 export function checkPaidDate(date, today) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '請選匯款日';

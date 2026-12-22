@@ -15,7 +15,7 @@ var APV_REMIT_TYPES = ['advance', 'unitpay', 'travel'];           // 核決權�
 var APV_HANDLER_DEPT = { purchase: 'purchase', expense: 'fin', personnel: 'hr', advance: 'fin', unitpay: 'fin', travel: 'fin' };   // 承辦部門代碼（org 正本，spec §14.8）
 // 單位自己的 brand_dir（沒有品牌辦公室的單位）：中央工廠＝廚藝總監 rdd（docs/org/spec.md 第 15 節）
 var APV_UNIT_DIR_TITLE = { ck: 'rdd' };
-var APV_ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '營運主管（品牌總監／廚藝總監）', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名' };
+var APV_ROLE_LABEL = { fin_head: '財務部主管', unit_acct: '單位會計', head: '單位主管', brand_dir: '營運主管（品牌總監／廚藝總監）', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名' };
 var APV_AMOUNT_MAX = 10000000;
 var APV_TABLE_MAX_ROWS = 20;
 var APV_STUCK_MS = 72 * 60 * 60 * 1000;
@@ -235,6 +235,7 @@ function apvCandidates_(step, ctx) {
     return (s && s.opened) ? [s] : [];
   }
   var of = apvFindPerson_(ctx, step.of);
+  if (step.gate) return apvUnitpayMembers_(step, of, ctx);   // 單位請款固定三關（第 7 節）的第 1、2 關
   if (step.mx) return apvAdvMembers_(step.role, of, ctx);   // 個人代墊核決表（第 6 節）：只看主要職稱，兼任不算
   if (step.role === 'direct') return apvDirectMembers_(of, ctx);
   return apvRoleMembers_(step.role, of, ctx, null);
@@ -319,6 +320,7 @@ function apvBuildRoute_(input) {
   if (input.type === 'advance' && input.advMatrix === true) return apvAdvBuild_(input);   // 2026-12-14 開關 APV_ADV_MATRIX_ON；關＝不進來，與原本逐字相同
   // 2026-12-15 第二版：差旅餐費也走核決表（Approvals.gs 只在 APV_ROUTE_V2_ON 開時給 travelMatrix＋matrixVer 2）；關＝不進來，與原本逐字相同
   if (input.type === 'travel' && input.travelMatrix === true) return apvAdvBuild_(input);
+  if (input.type === 'unitpay' && input.unitpayV2 === true) return apvUnitpayBuild_(input);   // 2026-12-23 開關 APV_UNITPAY_V2_ON（第 7 節）；關＝不進來，與原本逐字相同
   var ctx = input.ctx;
   var sender = input.sender;
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT[input.type] || '' };
@@ -372,8 +374,9 @@ function apvBuildRoute_(input) {
  * 本人簽名關沒人（對象帳號被停用）→ exception，不往上。route 以傳值方式複製，不改傳入物件。
  * 回 {route, status:'signing'|'handling'|'exception', index, candidates:[person], skips:[{role,next}]}
  */
-function apvAdvance_(route0, ctx) {
+function apvAdvance_(route0, ctx, signed) {   // signed＝剛有人簽完一關（只有單位請款固定三關會看，見 apvUnitpayAdvance_）
   if (route0 && route0.matrix) return apvAdvAdvance_(route0, ctx);   // 看路線快照、不看開關：關掉開關後，已送出的單照樣簽得完
+  if (route0 && route0.unitpay) return apvUnitpayAdvance_(route0, ctx, signed === true);   // 同上，看路線快照、不看開關
   var route = JSON.parse(JSON.stringify(route0));
   var steps = route.steps;
   var skips = [];
@@ -400,6 +403,7 @@ function apvAdvance_(route0, ctx) {
 function apvAttachCandidates_(route, ctx) {
   route.steps.forEach(function (st) {
     if (st.status === 'pending') st.candidates = apvCandidates_(st, ctx).map(function (p) { return { emp: p.emp, name: p.name }; });
+    if (st.gate === 'unit_acct' && st.candidates && !st.candidates.length) st.vacant_skip = true;   // 單位沒有有效會計：輪到時會略過（不往上找），畫面先講明
     if (st.mx && st.candidates && st.candidates.length > 1) st.warn = 'multi';   // 每關預期一位；查到兩位以上＝任一位可簽＋警示
   });
   return route;
@@ -413,6 +417,7 @@ function apvReassignMembers_(route, index, status, ctx) {
   var step = route.steps[index];
   if (!step || step.role === 'self_sign') return [];
   if (step.mx) return apvAdvReassign_(route, step, status, ctx);
+  if (step.gate) return apvUnitpayReassign_(route, step, status, ctx);
   var of = apvFindPerson_(ctx, step.of);
   var roles = [];
   if (step.role === 'direct') {
@@ -894,4 +899,121 @@ function apvAdvInfo_(ctx0, ver) {
     }) };
   });
   return { tables: tables, heads: heads, warnings: warnings };
+}
+
+// ============================================================
+// 7. 單位請款固定三關（2026-12-23 主管定案；規則與退回條件 docs/approvals/spec.md 第 18 節）
+//   只用於 type=unitpay 且開關 APV_UNITPAY_V2_ON＝'1' 時新送（含退回再送）的單。不分金額，依序：
+//   單位主管（step.gate='unit_head'）→ 單位會計（step.gate='unit_acct'）→ 財務部主管（fin_head，完全沿用第 4、5 節的現行做法，沒有 gate）。
+//   辨識方式：route.unitpay（整條路線）、step.gate（這一關用本節的規則找人）。已送出的單看快照、不看開關。
+//   第 1 關只看主要單位／主要職稱（借用第 6 節 adv_ops、adv_ck、ceo、gm、chair 的找人規則），店長、區督導、部門總監與任何兼任都不算。
+//   第 2 關的人由 ctx.unitAccts(單位) 即時查（Approvals.gs apvRCtx_ 給；＝匯款清單「單位會計」目前有效的人）。
+// ============================================================
+
+/** 第 1 關從誰開始找：總部→執行長；央廚→廚藝總監；門市、品牌辦公室→同品牌營運總監。本人就是總監這一級→執行長；執行長→總經理；總經理、董事長→執行長 */
+function apvUnitpayHeadRole_(sender) {
+  if (sender.title === 'ceo') return 'gm';
+  if (sender.title === 'gm' || sender.title === 'chair') return 'ceo';
+  if (sender.ladder === 'hq' || ['odir', 'rdd', 'bd'].indexOf(sender.title) !== -1) return 'ceo';   // bd＝門市品牌總監（職稱已停用，保底，同第二版核決表）
+  return sender.unit === APV_ADV_MATRIX.roles.adv_ck.unit ? 'adv_ck' : 'adv_ops';
+}
+
+/** 第 1、2 關的新關卡。gate 1 的 role 會隨往上找而換，gate 不變 */
+function apvUnitpayStep_(gate, role, unit, of, ctx) {
+  var st = apvNewStep_(role, of, ctx);
+  if (gate === 'unit_acct') st.scope = unit;
+  else if (role === 'adv_ops') st.scope = apvScope_('brand_dir', of, ctx);
+  else if (role === 'adv_ck') st.scope = APV_ADV_MATRIX.roles.adv_ck.unit;
+  st.gate = gate;
+  st.label = APV_ROLE_LABEL[role] || apvAdvRoleLabel_(role);
+  return st;
+}
+
+/** 第 1、2 關現在能簽的人（送件人永遠不算） */
+function apvUnitpayMembers_(step, of, ctx) {
+  if (step.gate === 'unit_head') return apvAdvMembers_(step.role, of, ctx);
+  return ctx.unitAccts(step.scope).map(function (e) { return apvFindPerson_(ctx, e); })
+    .filter(function (p) { return !!p && p.opened && !apvExcluded_(ctx, p.emp); });
+}
+
+function apvUnitpayBuild_(input) {
+  var ctx = input.ctx, sender = input.sender, now = input.now || 0;
+  var self = function (st) { st.status = 'done'; st.by = sender.emp; st.at = now; st.self = true; return st; };
+  var first = apvUnitpayHeadRole_(sender);
+  var top = ['ceo', 'gm', 'chair'];
+  // chain：第 1 關由誰開始、空缺依序往上找誰（送出當時凍結）；unit：送出當時的單位（第 1 關找總監、第 2 關找會計都用它，送件人後來調動不變）
+  var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.unitpay,
+    unitpay: { v: 2, unit: sender.unit, chain: top.indexOf(first) === -1 ? [first].concat(top) : top.slice(top.indexOf(first)) } };
+  route.steps.push(apvUnitpayStep_('unit_head', first, sender.unit, sender, ctx));
+  var acct = apvUnitpayStep_('unit_acct', 'unit_acct', sender.unit, sender, ctx);
+  route.steps.push(ctx.unitAccts(sender.unit).indexOf(sender.emp) !== -1 ? self(acct) : acct);   // 送件人就是這個單位的會計 → 送出即通過
+  var fh = apvNewStep_('fin_head', sender, ctx);
+  route.steps.push(apvIsFinHead_(sender) ? self(fh) : fh);   // 財務部主管本人送單＝視同核准（同第 5 節）
+  return { ok: true, route: route };
+}
+
+/**
+ * 往前走（固定三關）。與 apvAdvance_ 回同樣形狀，另可能有 dups:[{index, role, by}]（同 apvAdvAdvance_，事件由 apvPersistEff_ 寫）。
+ * 1. 相鄰兩關同一人 → 簽一次一併完成（dup）：前一關「實際簽的那個人」在這一關現在能簽的名單裡才算，所以單位會計有兩位時，只有剛簽的那位自己算數。
+ *    中間被略過（skipped）的關不算隔開；送件人自動通過（self）的關算隔開。被改派的關不自動完成。
+ *    只在「剛走到這一關」時判斷（signed＝剛簽完一關，或這次有關被略過）：已經停在這一關等人簽時，後來改會計名單不會讓它自動通過。
+ * 2. 第 1 關沒人 → 依 route.unitpay.chain 往上；都沒人＝exception。第 2 關沒人 → 略過，不往上、不 exception。第 3 關沒人 → 現行做法（執行長以上）。
+ * 3. 第 1、2 關改派的人後來不能簽 → 回到這一關原本的規則重新找人（不因為改派對象離職就少簽一關）。第 3 關照現行做法往上。
+ */
+function apvUnitpayAdvance_(route0, ctx, signed) {
+  var route = JSON.parse(JSON.stringify(route0));
+  var steps = route.steps, up = route.unitpay;
+  var skips = [], dups = [];
+  var fresh = signed;
+  var out = function (status, index, cands) {
+    var r = { route: route, status: status, index: index, candidates: cands, skips: skips };
+    if (dups.length) r.dups = dups;
+    return r;
+  };
+  var i = 0;
+  for (var guard = 0; guard < 40; guard++) {
+    while (i < steps.length && (steps[i].status === 'done' || steps[i].status === 'skipped')) i++;
+    if (i >= steps.length) return out('handling', -1, []);
+    var step = steps[i];
+    var cands = apvCandidates_(step, ctx);
+    if (cands.length) {
+      var j = i - 1;
+      while (j >= 0 && steps[j].status === 'skipped') j--;
+      var prev = fresh && !step.override && j >= 0 && !steps[j].self ? steps[j] : null;
+      if (!prev || !cands.some(function (p) { return p.emp === prev.by; })) return out('signing', i, cands);
+      step.status = 'done'; step.by = prev.by; step.at = prev.at; step.dup = true;
+      dups.push({ index: i, role: step.role, by: prev.by });
+      continue;
+    }
+    step.status = 'skipped';
+    fresh = true;
+    var of = apvFindPerson_(ctx, step.of);
+    if (step.gate && step.override) {
+      var back = step.gate === 'unit_head' ? up.chain[0] : step.role;
+      skips.push({ role: step.role, next: back, lost: true });
+      steps.splice(i + 1, 0, apvUnitpayStep_(step.gate, back, up.unit, of, ctx));
+      continue;
+    }
+    var sk = { role: step.role, next: null };
+    if (step.gate && apvUnitpayMembers_(step, of, Object.assign({}, ctx, { exclude: [] })).some(function (p) { return p.emp === step.of; })) { step.self_skip = true; sk.self = true; }
+    skips.push(sk);
+    if (step.gate === 'unit_acct') continue;
+    sk.next = step.gate ? (up.chain[up.chain.indexOf(step.role) + 1] || null) : apvNextRole_(step.role);
+    if (!sk.next) return out('exception', i, []);
+    steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, sk.next, up.unit, of, ctx) : apvNewStep_(sk.next, of, ctx));
+  }
+  return out('exception', Math.max(0, steps.length - 1), []);
+}
+
+/** 改派的合格人選。第 1 關＝這一關或更高一級（exception＝整串）；第 2 關＝這個單位目前有效的會計＋財務部主管。送件人除外；第 3 關不進來（現行做法） */
+function apvUnitpayReassign_(route, step, status, ctx) {
+  var of = apvFindPerson_(ctx, step.of);
+  var list = [];
+  if (step.gate === 'unit_acct') list = apvUnitpayMembers_(step, of, ctx).concat(apvRoleMembers_('fin_head', of, ctx, null));
+  else {
+    var chain = route.unitpay.chain;
+    (status === 'exception' ? chain : chain.slice(chain.indexOf(step.role))).forEach(function (r) { list = list.concat(apvAdvMembers_(r, of, ctx)); });
+  }
+  var seen = {};
+  return list.filter(function (p) { if (seen[p.emp]) return false; seen[p.emp] = 1; return true; });
 }

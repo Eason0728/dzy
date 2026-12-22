@@ -100,7 +100,7 @@ export function forgetAdvCat(storage, userId, name) {
 }
 export const DEPT_LABEL = { purchase: '採購部', fin: '財務部', hr: '人資部' };
 // brand_dir：品牌辦公室總監；中央工廠是廚藝總監（docs/org/spec.md 第 15 節）。head：門市店長、中央工廠廠長
-export const ROLE_LABEL = { fin_head: '財務部主管', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
+export const ROLE_LABEL = { fin_head: '財務部主管', unit_acct: '單位會計', head: '單位主管', brand_dir: '品牌總監／廚藝總監', ceo: '執行長', gm: '總經理', chair: '董事長', direct: '直屬主管', self_sign: '本人簽名',
   // 2026-12-14 個人代墊核決表（docs/approvals/adv-matrix.md）的五個新關卡；畫面一律顯示中文職稱，不顯示 adv_* 代碼
   adv_area: '區經理', adv_ops: '營運總監', adv_train: '訓練部總監', adv_eng: '工程部總監', adv_fin: '財務部總監',
   // 2026-12-15 部門同仁給自己部門的總監：後端 step.label 會是「<部門>總監」，這裡只是沒有 label 時的保底
@@ -224,6 +224,21 @@ export function stepWho(step) {
   const names = (step.candidates || []).map((c) => c.name).filter(Boolean);
   const role = (step.override && step.override.to) ? `指派：${step.override.to}` : stepLabel(step);
   return names.length ? `${role}（${names.join('、')}）` : role;
+}
+
+// ── 單位請款固定三關（2026-12-23，docs/approvals/spec.md 第 18 節）：路線帶 unitpay、第 1、2 關帶 gate；舊路線、舊後端兩者都沒有 ──
+/** 固定三關的路線上，這一關要另外說明的事（不含括號）；沒有就回空字串（其他路線一律空字串＝畫面照舊）。
+ * own＝看畫面的人就是送件人（送單預告、「我的單」）；live＝還沒簽完（送單預告、簽核中）。只照後端給的欄位寫，不推算誰簽 */
+export function unitpayNote(step, route, own, live) {
+  const s = step || {};
+  if (!route || !route.unitpay) return '';
+  if (s.gate === 'unit_acct') {
+    if (s.self) return own ? '你就是單位會計，自動通過' : '送件人本人就是單位會計，自動通過';
+    if (s.self_skip) return '送件人本人，略過';
+    // 改派的人不能簽而換回原規則（略過且帶 override）不是「沒有會計」
+    if ((live && s.vacant_skip) || (s.status === 'skipped' && !s.override)) return '沒有設定單位會計，直接到財務部主管';
+  }
+  return s.dup ? '同一人一併完成' : '';
 }
 
 // ── 個人代墊核決表（2026-12-14，docs/approvals/adv-matrix.md）：多關簽核的白話說明 ──

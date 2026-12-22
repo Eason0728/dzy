@@ -5,7 +5,7 @@
  */
 'use strict';
 
-import { REMIT_TYPES, ROLE_LABEL, DEPT_LABEL, isMatrixRoute, advStepLine, stepLabel } from './lib.js';
+import { REMIT_TYPES, DEPT_LABEL, isMatrixRoute, advStepLine, stepLabel, unitpayNote } from './lib.js';
 
 export function routeHtml(data, type, esc) {
   const steps = (data && data.steps) || [];
@@ -22,9 +22,10 @@ export function routeHtml(data, type, esc) {
   }
   const lines = steps.map((s, i) => {
     const names = (s.candidates || []).map((c) => c.name).filter(Boolean).join('、');
-    const label = (s.override && s.override.to) ? `指派 ${s.override.to}` : (ROLE_LABEL[s.role] || s.role);
+    const label = (s.override && s.override.to) ? `指派 ${s.override.to}` : stepLabel(s);
+    const up = unitpayNote(s, data, true, true);   // 單位請款固定三關（2026-12-23）；其他路線是空字串
     const selfTxt = s.role === 'fin_head' ? '（你本人就是財務部主管，送出即核准）' : '（你本人，在核決權限內，送出即核准）';
-    return `<li>第 ${i + 1} 關：${esc(label)}${s.self ? selfTxt : names ? `（${esc(names)}）` : s.status === 'skipped' ? '（目前沒人可簽，會自動往上）' : ''}</li>`;
+    return `<li>第 ${i + 1} 關：${esc(label)}${up ? `（${up}）` : s.self ? selfTxt : names ? `（${esc(names)}）` : s.status === 'skipped' ? '（目前沒人可簽，會自動往上）' : ''}</li>`;
   });
   const h = DEPT_LABEL[data && data.handler] || (data && data.handler) || '';
   if (REMIT_TYPES.indexOf(type) !== -1) return `<ol>${lines.join('')}</ol><p>簽完進財務部匯款清單，由單位會計出帳。</p>`;

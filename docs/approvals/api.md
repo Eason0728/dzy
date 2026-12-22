@@ -77,3 +77,5 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 - `apvHandle` result=done 對 personnel／leave：`leave:{last_day}`＝先走既有離職登記的全部檢查（權限、職級、不能登記自己、日期上下限、對象未停用），過了才寫離職（≤今天當場踢登入）再結案；對象取單上 subject，不收前端編號。失敗回 `{ok:false, error:'leave_failed', message, code}`（code 為既有離職登記錯誤碼：no_perm／self_leave／already_disabled／not_found／bad_input／last_day_past／last_day_far），單子仍 handling、名單不動。`leave:{skip:true}`＝只結案，note 必填，否則 `bad_request`。非離職單帶 `leave` → `bad_request`；不帶 `leave`＝舊行為。
 - 事件 note：`已登記離職，最後上班日 YYYY-MM-DD[；承辦備註：…]`／`未登記離職：<原因>`。
 - `apvGet` 對能承辦這張 handling 離職單的人多回 `data.leave_info:{last_day, disabled, block}`；其他人沒有這個欄位。
+
+單位請款固定三關（2026-12-23，開關 `APV_UNITPAY_V2_ON`）：`Step.gate`、`Step.label`、`Step.vacant_skip`、`Route.unitpay`、`apvRoutePreview.data.unitpay`（可不帶 `amount`）、`apvThresholdGet.data.unitpay_v2_on`：形狀見 `spec.md` 第 18.2 節（正本）。
