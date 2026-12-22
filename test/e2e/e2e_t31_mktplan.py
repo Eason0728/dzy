@@ -9,7 +9,9 @@
  ③ 匯出（只有一個 BOM）→ 再匯入 0 差異（含 250／007／=1+1／1/6／前後空白／多行／emoji）
  ④ 原地編輯：Ctrl+Enter 存、Esc 取消、重整後還在、未存切走提醒、存檔失敗保留輸入、字數超過擋下、修改紀錄、搜尋標示、月份跳轉、欄頭固定、今年標出本月
  ⑤ 衝突：保留目前內容／用我寫的覆蓋
- ⑥ 僅看者：沒有編輯入口、直接呼叫寫入被後端擋；只有編輯碼的人看得到也改得動；沒權限的人看不到選單
+ ⑥ 僅看者：沒有編輯入口、直接呼叫寫入被後端擋；只有編輯碼的人看得到也改得動；
+    全公司可看（2026-12-22 晚）：初始化前一般帳號看不到；初始化後總部非行銷／門市店長／央廚／計時 選單在「行銷部門」、看得到內容、沒有編輯／新增／匯入入口、可匯出；
+    手機「功能」頁有磚；admin 在權限設定關掉三條全部職稱查看後，回到看不到選單、打網址進不去、後端擋
  ⑦ 1280／1024／390／320 寬整頁不橫捲（含編輯中、對話框開著）
  ⑧ 手機（≤860px）一次一個月：月份切換、點擊處 ≥44px、輸入 16px、不顯示匯入匯出列印；視窗縮放當場換版
  ⑨ 列印：A4 橫式、12 個月、外框收起、月份不跨頁的樣式、可輸出 PDF
@@ -124,6 +126,14 @@ def run(env, browser, acc):
     check('請系統管理者先初始化' in m(page, '[data-role=mp-state]').inner_text() and m(page, '[data-a=setup]').count() == 0,
           '① 未初始化：只有查看權的人看到「請系統管理者先初始化」、沒有初始化鈕')
     cleanup(page, env); ctx.close()
+
+    # 初始化前：沒有個別例外的一般帳號（總部非行銷、門市店長）＝沒有碼＝看不到、後端擋
+    for who in ('none', 'storeSm'):
+        ctx, page = env.new_page(browser)
+        login(env, page, who)
+        check(page.locator('[data-nav=mktplan]').count() == 0, '① 未初始化：%s 選單沒有「年度計畫」' % who)
+        check(env.api('mktplanMeta', {}, env.token(who)).get('error') == 'forbidden', '① 未初始化：%s 後端擋（forbidden）' % who)
+        cleanup(page, env); ctx.close()
 
     ctx, page = env.new_page(browser)
     login(env, page, 'admin')
@@ -604,6 +614,58 @@ def run(env, browser, acc):
     check(page.locator(MOD + '[data-k]').count() > 100, '⑥ 只有編輯碼的人：看得到、也改得動（編輯隱含查看）')
     cleanup(page, env); ctx.close()
 
+    # 全公司可看：沒有個別例外的總部非行銷、門市店長、央廚、計時（電腦版）
+    plain = (('none', '總部人資同仁'), ('storeSm', '門市店長'), ('ckFt', '央廚同仁'), ('storePt', '門市計時'))
+    for who, zh in plain:
+        ctx, page = env.new_page(browser)
+        login(env, page, who)
+        check(page.locator('[data-dept=marketing] [data-nav=mktplan]').count() == 1, '⑥ 全公司可看・%s：選單「行銷部門」分組下有「年度計畫」' % zh)
+        go(env, page)
+        wait_table(page)
+        check('（假）' in m(page, 'tbody[data-m="1"]').inner_text(), '⑥ 全公司可看・%s：看得到計畫內容' % zh)
+        check(page.locator(MOD + '[data-k]').count() == 0 and all(m(page, '[data-a=%s]' % a).count() == 0 for a in ('newplan', 'import', 'mk', 'save', 'setup'))
+              and '只能查看' in m(page, '[data-role=status]').inner_text(), '⑥ 全公司可看・%s：沒有可點的格子、沒有新增／匯入／初始化入口、標示「只能查看」' % zh)
+        m(page, '.mp-c').first.click()
+        check(m(page, '#mp-ta').count() == 0, '⑥ 全公司可看・%s：點格子不會開編輯' % zh)
+        with page.expect_download() as dl:
+            m(page, '[data-a=export]').click()
+        fn = os.path.join(TMP, 'export-%s.csv' % who)
+        dl.value.save_as(fn)
+        raw = open(fn, 'rb').read()
+        check(raw[:3] == b'\xef\xbb\xbf' and '（假）' in raw.decode('utf-8'), '⑥ 全公司可看・%s：可匯出 CSV' % zh)
+        check(m(page, '[data-a=print]').count() == 1, '⑥ 全公司可看・%s：有列印' % zh)
+        tok_p = env.token(who)
+        refused = {}
+        for action, payload in (('mktplanCellSave', {'plan_id': pid, 'month': 1, 'kind': 'note', 'week': 1, 'text': '駭', 'expected_ver': 1}),
+                                ('mktplanCreate', {'brand': 'yiwu', 'year': Y}),
+                                ('mktplanImport', {'plan_id': pid, 'csv': 'x', 'mode': 'preview'}),
+                                ('mktplanSetup', {})):
+            res = env.api(action, payload, tok_p)
+            refused[action] = (res.get('ok'), res.get('error'))
+        check(all(v == (False, 'forbidden') for v in refused.values()), '⑥ 全公司可看・%s：直接呼叫四支寫入全部擋下 %s' % (zh, refused))
+        check(not page.errors, '⑥ 全公司可看・%s：頁面沒有 JS 錯誤 %s' % (zh, page.errors[:2]))
+        cleanup(page, env); ctx.close()
+    check(text_of(env.cells(env.token('none'), pid), '1|note|1') == '250', '⑥ 全公司可看：擋下之後資料沒變')
+
+    # 門市店長用手機：底部「功能」頁有「年度計畫」磚，點進去一次一個月、沒有編輯入口
+    ctx, page = env.new_page(browser, width=390, height=844)
+    login(env, page, 'storeSm')
+    page.goto(env.base + '/index.html#/apps')
+    page.wait_for_selector('[data-role=m-tile][data-module=mktplan]', timeout=15000)
+    check(page.locator('[data-role=m-tile][data-module=mktplan]').count() == 1, '⑥ 全公司可看・門市店長手機：「功能」頁有「年度計畫」磚')
+    page.locator('[data-role=m-tile][data-module=mktplan]').click()
+    wait_table(page)
+    check(page.locator(MOD + '[data-k]').count() == 0 and '只能查看' in m(page, '[data-role=status]').inner_text(), '⑥ 全公司可看・門市店長手機：看得到、沒有編輯入口')
+    check(not page.errors, '⑥ 全公司可看・門市店長手機：頁面沒有 JS 錯誤 %s' % page.errors[:2])
+    cleanup(page, env); ctx.close()
+
+    # admin 在權限設定把三條「全部職稱查看」關掉 → 一般帳號回到沒有權限（後端沒有寫死放行）
+    tok_admin = env.token('admin')
+    mg = env.api('permMapGet', {}, tok_admin)
+    ids = [r['rule_id'] for r in mg['data']['rules'] if r['perm'] == 'platform.mktplan-view' and r['dept'] == '' and r['title'] == '*']
+    rm = env.api('permMapSave', {'remove': ids}, tok_admin)
+    check(len(ids) == 3 and rm.get('ok'), '⑥ admin 在權限設定關掉三條全部職稱查看 %s' % ids, rm)
+
     ctx, page = env.new_page(browser)
     login(env, page, 'none')
     check(page.locator('[data-nav=mktplan]').count() == 0, '⑥ 沒有權限的人：選單看不到「年度計畫」')
@@ -611,6 +673,7 @@ def run(env, browser, acc):
     page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('沒有權限')", timeout=10000)
     check(page.locator('[data-keep=mktplan] .mp-wrap').count() == 0, '⑥ 沒有權限的人：直接打網址也進不去')
     check(env.api('mktplanMeta', {}, env.token('none')).get('error') == 'forbidden', '⑥ 沒有權限的人：後端也擋（forbidden）')
+    check(all(env.api('mktplanMeta', {}, env.token(w)).get('error') == 'forbidden' for w in ('storeSm', 'ckFt', 'storePt')), '⑥ 規則關掉後：門市、央廚、計時後端也擋')
     cleanup(page, env); ctx.close()
 
     # 行銷同仁在選單看得到（掛在行銷部門）

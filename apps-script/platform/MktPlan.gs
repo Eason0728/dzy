@@ -7,7 +7,9 @@
  * - 權限（後端每支 action 都驗；admin 全部可看可改）：
  *     platform.mktplan-view  查看
  *     platform.mktplan-edit  編輯（隱含可看）
- *   預設規則只有 hq/marketing/*（兩碼都給），由 admin 按「初始化年度計畫」（mktplanSetup）補進 perm_map（只補沒有的，重按不重複）。
+ *   預設規則（2026-12-22 晚主管定案「預設每個人都看得到、範圍全公司」）：查看碼給全公司（門市含央廚與計時、品牌辦公室、總部各部門），
+ *   編輯碼只給 hq/marketing/*。由 admin 按「初始化年度計畫」（mktplanSetup）補進 perm_map（逐條比對、只補沒有的，重按不重複；
+ *   在權限設定關掉過的規則列還在（active FALSE），重按也不會打開）。
  * - 文字一律 JSON.stringify 後存（試算表與 Mac mini 的假試算表會把「像數字的字串」變成數字；JSON 字串一定以 " 開頭，也不會被當公式）。
  *   換行統一 LF（CRLF／單獨 CR 都換成 LF）；其餘逐字保留（不去頭尾空白）。每格最多 MKT_TEXT_MAX 字（以 Unicode 字元計，emoji 算 1 字）。
  * - CSV 匯入匯出都在這支後端（mktCsvParse_／mktCsvToCells_／mktCsvBuild_ 是純函式，node 測試直接測）：
@@ -27,8 +29,13 @@ var MKT_LOG_H = ['plan_id', 'month', 'kind', 'week', 'before_json', 'after_json'
 
 var MKT_PERM_VIEW = 'platform.mktplan-view';
 var MKT_PERM_EDIT = 'platform.mktplan-edit';
-// 預設規則：[ladder, dept, title, perm]（行銷部全部職稱可看可改；其他人預設看不到，之後在權限設定另開）
-var MKT_PERM_DEFAULT_RULES = [['hq', 'marketing', '*', MKT_PERM_VIEW], ['hq', 'marketing', '*', MKT_PERM_EDIT]];
+// 預設規則：[ladder, dept, title, perm]。前兩條＝第一版（行銷部全部職稱可看可改），順序與內容不改。
+// 後三條＝全公司查看（2026-12-22 晚主管定案）：perm_map 沒有「全部階梯」的寫法（Perms.gs permCompute_ 的 ladder 要完全相等；
+// permValidateRule_ 只收 PERM_LADDERS 裡的值），所以照 PERM_LADDERS 每個階梯各一條「不分部門、全部職稱」（同權限設定畫面「其他」群組的 store||*、hq||*）。
+// ⚠ Perms.gs PERM_LADDERS 將來多一個階梯，這裡要跟著補一條（test/mktplan.mock.test.mjs 1k2 會紅），admin 再按一次初始化才會補進正式 perm_map。
+// 不在這裡用 PERM_LADDERS 動態產生：Apps Script 各檔頂層的載入順序不保證，MktPlan.gs 可能比 Perms.gs 先跑。
+var MKT_PERM_DEFAULT_RULES = [['hq', 'marketing', '*', MKT_PERM_VIEW], ['hq', 'marketing', '*', MKT_PERM_EDIT],
+  ['store', '', '*', MKT_PERM_VIEW], ['office', '', '*', MKT_PERM_VIEW], ['hq', '', '*', MKT_PERM_VIEW]];
 
 var MKT_BRANDS = ['mzt', 'mala', 'yiwu'];
 var MKT_YEAR_MIN = 2024;
@@ -278,7 +285,8 @@ function setupMktPlan(auth) {
   });
   return { created: created, permAdded: mktPermSeed_(auth) };
 }
-/** 同 Inspect.gs inspPermSeed_：只補 perm_map 還沒有的同一條規則；perm 表沒初始化就略過 */
+/** 同 Inspect.gs inspPermSeed_：逐條比對 ladder|dept|title|perm，只補 perm_map 還沒有的那幾條（不看 active：權限設定關掉的列仍算「有」，不會被重新打開）；
+ *  既有列一律不改。perm 表沒初始化就略過 */
 function mktPermSeed_(auth) {
   var ss = SpreadsheetApp.getActive();
   var t = permReadTable_(ss, PERM_SHEET_MAP, PERM_MAP_HEADERS);

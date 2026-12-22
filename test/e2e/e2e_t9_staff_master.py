@@ -18,7 +18,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import MockBackend, SHOTS, USERS, check, finish, start_server
+from common import MockBackend, SHOTS, USERS, check, finish, open_team_menu, start_server
 
 from playwright.sync_api import sync_playwright
 
@@ -310,7 +310,9 @@ def main():
             check(lead.locator('[data-role="link-url"]').count() == 0 and LINK_KEY not in lead.content(), '★關掉連結後畫面上找不到金鑰')
             lead.click('.dialog .btn:has-text("關閉")')
             lead.wait_for_selector('[data-role="team-row"][data-emp="DZY031"]')
+            open_team_menu(lead, 'DZY031')   # 2026-12-22 改版：到職日、打卡編號在每列「⋯」選單最上面
             check('E10' in lead.inner_text('[data-role="team-row"][data-emp="DZY031"]'), '名單上新同仁出現打卡編號')
+            lead.keyboard.press('Escape')
             # 同名擋下
             add_person(lead, '測試新人', '0912000778')
             lead.wait_for_selector('.toast-danger:has-text("同名")')
@@ -319,6 +321,7 @@ def main():
 
             # ② 離職
             row = '[data-role="team-row"][data-emp="DZY031"]'
+            open_team_menu(lead, 'DZY031')
             lead.click(row + ' [data-act="leave"]')
             lead.wait_for_selector('#lv-date')
             min_attr = lead.get_attribute('#lv-date', 'min')
@@ -332,11 +335,13 @@ def main():
             lead.click('.dialog .btn-primary:has-text("送出")')
             lead.wait_for_selector(row + ' [data-role="leave-tag"]')
             check(m_d in lead.inner_text(row + ' [data-role="leave-tag"]'), '★名單顯示「%s」' % m_d)
+            open_team_menu(lead, 'DZY031')
             check(lead.locator(row + ' [data-act="leave-cancel"]').count() == 1, '當天可撤銷 → 出現「撤銷離職」')
             lead.click(row + ' [data-act="leave-cancel"]')
             lead.click('.dialog .btn-primary:has-text("確定")')
             lead.wait_for_function("() => !document.querySelector('[data-emp=\"DZY031\"] [data-role=\"leave-tag\"]')")
             check(mock.row('DZY031')['last_day'] == '', '撤銷後離職標籤消失')
+            open_team_menu(lead, 'DZY031')
             lead.click(row + ' [data-act="leave"]')
             lead.wait_for_selector('#lv-date')
             lead.click('.dialog .btn-primary:has-text("送出")')
@@ -344,8 +349,11 @@ def main():
             check('打卡已停 0/1' in lead.inner_text(row), '還沒到 00:10 → 顯示「打卡已停 0/1」')
             mock.midnight()  # 隔天 00:10 每日同步
             lead.reload()
+            lead.wait_for_selector('[data-seg="left"]')
+            lead.click('[data-seg="left"]')   # 2026-12-22 改版：已停用的人在「已離職」標籤裡（預設列在職）
             lead.wait_for_selector(row + ' [data-role="stopped-tag"]')
             check('打卡已停 1/1' in lead.inner_text(row), '★00:10 之後名單顯示「打卡已停 1/1」')
+            open_team_menu(lead, 'DZY031')
             check(lead.locator(row + ' [data-act="cancel-leave"], ' + row + ' [data-act="leave-cancel"]').count() == 0, '已停用 → 撤銷鈕消失')
 
             # ③ 手機版新增成功畫面、打卡對照畫面截圖

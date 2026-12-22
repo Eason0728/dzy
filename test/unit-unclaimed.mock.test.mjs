@@ -281,38 +281,45 @@ const WORDS = { unclaimed: '未開通', pending: '待確認', rejected: '已退�
   } } });
   const P = (e, name, status, unit) => ({ emp_no: e, name, status, unit: unit || 'u-gf', unit_name: '新竹光復', title_name: '計時', clocks: [], clock_total: 0, clock_stopped: 0 });
   const wait = () => new Promise((r) => setTimeout(r, 20));
-  const click = (el, act) => el._l.click({ target: { closest: () => ({ getAttribute: (k) => (k === 'data-act' ? act : null) }) } });
+  const click = (el, act, extra) => el._l.click({ target: { closest: () => ({ getAttribute: (k) => (k === 'data-act' ? act : (extra && extra[k] !== undefined ? extra[k] : null)) }) } });
+  const nRows = (h) => (h.match(/data-role="team-row"/g) || []).length;
+  const tagOf = (h, e) => { const row = h.split('data-role="team-row"').find((x) => x.includes(`data-emp="${e}"`)) || ''; const mm = row.match(/data-role="acct-tag" data-status="(\w+)">([^<]+)</); return mm ? mm[1] + ':' + mm[2] : ''; };
+  // 2026-12-22 我的單位改一人一列：上面是帶數字的標籤（在職／還沒開通／已離職，可點），狀態只標不正常的（已開通、在職不寫），
+  //   「還沒開通」人數的算法不變（未開通＋待確認＋已退回，已停用不算）；原本的統計列改成點「還沒開通」標籤後出現的一行說明（字樣不變）
   const plist = [P('A1', '甲', 'active'), P('A2', '乙', 'unclaimed'), P('A3', '丙', 'pending'), P('A4', '丁', 'rejected'), P('A5', '戊', 'disabled'), P('A6', '己', 'unclaimed')];
   {
     const el = mkEl();
     const stop = mountTeam(el, { ctx: mkCtx(plist), mod: 'me', viewer: { isHq: false, isLead: true } });
     await wait();
     const h = el.innerHTML;
-    ok(/本單位 4 位未開通/.test(h), '5 ★上方統計「本單位 4 位未開通」（2 未開通＋1 待確認＋1 已退回）', h.slice(0, 400));
-    ok(/未開通 2・待確認 1・已退回 1/.test(h), '5 統計後括號拆開三種（字樣同同仁名單）');
-    const tag = (e) => { const row = h.split('data-role="team-row"').find((x) => x.includes(`data-emp="${e}"`)) || ''; const mm = row.match(/data-role="acct-tag" data-status="(\w+)">([^<]+)</); return mm ? mm[1] + ':' + mm[2] : ''; };
-    ok(tag('A1') === 'active:已開通' && tag('A2') === 'unclaimed:未開通' && tag('A3') === 'pending:待確認' && tag('A4') === 'rejected:已退回' && tag('A5') === 'disabled:已停用', '5 ★每位同仁旁的帳號標籤字樣正確', [tag('A1'), tag('A2'), tag('A3'), tag('A4'), tag('A5')]);
-    ok((h.match(/data-role="team-row"/g) || []).length === 6 && /data-role="unopened-toggle"[^>]*>只看未開通</.test(h), '5 預設列全部 6 人、有「只看未開通」按鈕');
-    click(el, 'toggle-unopened'); await wait();
+    ok(/在職 5</.test(h) && /還沒開通 4</.test(h) && /已離職 1</.test(h), '5 ★上方標籤帶數字：在職 5、還沒開通 4（2 未開通＋1 待確認＋1 已退回）、已離職 1', h.slice(0, 600));
+    ok(tagOf(h, 'A1') === '' && tagOf(h, 'A2') === 'unclaimed:還沒開通' && tagOf(h, 'A3') === 'pending:待確認' && tagOf(h, 'A4') === 'rejected:已退回', '5 ★只標不正常的：已開通不寫標籤，其餘字樣同同仁名單', [tagOf(h, 'A1'), tagOf(h, 'A2'), tagOf(h, 'A3'), tagOf(h, 'A4')]);
+    ok(!/>已開通</.test(h) && !/>在職</.test(h.split('<tbody')[1] || ''), '5 ★列上不再寫「已開通」「在職」');
+    ok(nRows(h) === 5 && !/data-emp="A5"/.test(h) && !/本單位 \d+ 位未開通/.test(h), '5 預設「在職」列 5 人（已離職的不列）、統計說明列先不出現');
+    click(el, 'seg', { 'data-seg': 'unopened' }); await wait();
     const h2 = el.innerHTML;
-    ok((h2.match(/data-role="team-row"/g) || []).length === 4 && !/data-emp="A1"/.test(h2) && !/data-emp="A5"/.test(h2) && /data-role="unopened-toggle"[^>]*>看全部</.test(h2), '5 ★按「只看未開通」只剩 4 位（已開通、已停用藏起來），按鈕變「看全部」');
-    ok(/本單位 4 位未開通/.test(h2), '5 只看時統計不變（以單位為準）');
-    click(el, 'toggle-unopened'); await wait();
-    ok((el.innerHTML.match(/data-role="team-row"/g) || []).length === 6, '5 再按回全部 6 人');
+    ok(/本單位 4 位未開通/.test(h2) && /未開通 2・待確認 1・已退回 1/.test(h2), '5 ★點「還沒開通」：說明「本單位 4 位未開通（… 未開通 2・待確認 1・已退回 1）」，算法同改版前');
+    ok(nRows(h2) === 4 && !/data-emp="A1"/.test(h2) && !/data-emp="A5"/.test(h2), '5 ★只剩 4 位（已開通、已停用藏起來）');
+    ok(/還沒開通 4</.test(h2), '5 切換標籤時人數不變（以單位為準）');
+    click(el, 'seg', { 'data-seg': 'left' }); await wait();
+    const h3 = el.innerHTML;
+    ok(nRows(h3) === 1 && /data-emp="A5"/.test(h3) && tagOf(h3, 'A5') === 'disabled:停用', '5 ★「已離職」只列 A5，標「停用」');
+    click(el, 'seg', { 'data-seg': 'work' }); await wait();
+    ok(nRows(el.innerHTML) === 5, '5 再按「在職」回 5 人');
     if (typeof stop === 'function') stop();
   }
   {
     const el = mkEl();
     const stop = mountTeam(el, { ctx: mkCtx([P('B1', '甲', 'active'), P('B2', '乙', 'disabled')]), mod: 'me', viewer: { isHq: false, isLead: true } });
     await wait();
-    ok(!/unopened-bar|位未開通/.test(el.innerHTML) && /已開通/.test(el.innerHTML), '5 ★N=0 不顯示統計列也沒有按鈕');
+    ok(!/unopened-bar|位未開通|還沒開通/.test(el.innerHTML) && nRows(el.innerHTML) === 1 && tagOf(el.innerHTML, 'B1') === '', '5 ★N=0 不顯示「還沒開通」標籤與說明列，已開通的人不標狀態');
     if (typeof stop === 'function') stop();
   }
   {
     const el = mkEl();
     const stop = mountTeam(el, { ctx: mkCtx([P('C1', '甲', 'unclaimed')]), mod: 'me', viewer: { isHq: false, isLead: true } });
     await wait();
-    ok(/本單位 1 位未開通/.test(el.innerHTML), '5 1 位也算');
+    ok(/還沒開通 1</.test(el.innerHTML), '5 1 位也算');
     if (typeof stop === 'function') stop();
   }
   {  // 總部全部單位：統計跟著單位篩選
@@ -321,6 +328,7 @@ const WORDS = { unclaimed: '未開通', pending: '待確認', rejected: '已退�
     const ctx = mkCtx(ppl, { unit: '', unit_name: '' });
     const stop = mountTeam(el, { ctx, mod: 'me', viewer: { isHq: true, isLead: false } });
     await wait();
+    click(el, 'seg', { 'data-seg': 'unopened' });
     ok(/目前列出的 3 位未開通/.test(el.innerHTML), '5 總部全部單位：「目前列出的 3 位未開通」');
     el._l.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit-filter' : null), value: 'u-hq' } });
     ok(/目前列出的 2 位未開通/.test(el.innerHTML), '5 選單位後統計跟著變（2 位）');

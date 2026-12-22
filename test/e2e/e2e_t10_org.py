@@ -269,7 +269,7 @@ def main():
             check(m1.locator('input[id*="extra"], #me-x-it').count() == 0, '唯讀（沒有可編輯欄位）')
             shot(m1, 'profile_extra')
             m2 = open_as('DZY003', 'e2e-pw-DZY003', '/me/profile')
-            m2.wait_for_selector('.card-title')
+            m2.wait_for_selector('[data-role="id-card"]')
             m2.wait_for_timeout(300)
             check(m2.locator('[data-role="extra-depts"]').count() == 0 and '兼任' not in m2.inner_text('[data-role="view-content"]'), '★沒有兼任就不顯示')
             shot(m2, 'profile_none')
