@@ -95,6 +95,9 @@ class FakeElement extends withEvents(Object) {
     this.disabled = false;
   }
 
+  get firstChild() {
+    return this.children[0] || null;
+  }
   get className() {
     return this.classList.toString();
   }
@@ -323,7 +326,8 @@ await at('manifest：驗證通過，errors 為空陣列', () => {
   assert.equal(r.ok, true, 'manifest 應驗證通過：' + JSON.stringify(r.errors));
   assert.deepEqual(r.errors, []);
   assert.equal(dormManifest.backend, dormManifest.ns, 'backend 必須等於 ns（spec §4.1）');
-  assert.deepEqual(dormManifest.views.map((v) => v.id), ['list', 'create', 'handover'], 'views 三個都要列上，list 是第一個（預設分頁）');
+  assert.deepEqual(dormManifest.views.map((v) => v.id), ['list', 'handover'], 'views 兩個分頁（合約、退宿點交），list 是第一個（預設分頁）；建立合約改成清單工具列按鈕');
+  assert.equal(dormManifest.viewAliases.create, 'list?new=1', '舊網址 #/dorm/create 要轉到清單並打開建單表單');
 });
 
 // ============================================================
@@ -354,8 +358,8 @@ await at('清單渲染：多筆合約都畫出來，欄位內容正確（編號�
   assert.ok(findByText(rows[1], '不定期（月租）'), '期別「不定期...」開頭要顯示「不定期（月租）」');
   assert.ok(findByText(rows[1], '1,500'), '第二筆租金也要千分位');
 
-  assert.equal(state.apiCalls.length, 1, '掛載時應該只打一次 list');
-  assert.equal(state.apiCalls[0].action, 'list');
+  assert.equal(state.apiCalls.filter((c) => c.action === 'list').length, 1, '掛載時應該只打一次 list');
+  assert.deepEqual(state.apiCalls.map((c) => c.action).sort(), ['list', 'rooms'], '只多讀一次 rooms（算空床用，讀取類），沒有任何寫入');
 
   unmount();
 });
@@ -364,10 +368,10 @@ await at('清單渲染：多筆合約都畫出來，欄位內容正確（編號�
 // C. 狀態顯示正確
 // ============================================================
 
-await at('狀態顯示：在住／待簽／已退宿三種狀態的標籤 class 正確，終止旗標顯示在狀態欄下方', async () => {
+await at('狀態顯示：預設只列在住；「全部」才看得到待簽／已退宿；在住用「剩下」欄、待簽 tag-warn、已退宿中性 tag，終止旗標顯示在剩下欄', async () => {
   const root = new FakeElement('div');
   const contracts = [
-    makeContract({ contract_id: 'C0001', status: '在住', terminate_flag: '已通知終止 2026-08-10' }),
+    makeContract({ contract_id: 'C0001', status: '在住', term_end: farFutureDateStr(100), terminate_flag: '已通知終止 2026-08-10' }),
     makeContract({ contract_id: 'C0002', status: '待簽', terminate_flag: '' }),
     makeContract({ contract_id: 'C0003', status: '已退宿', terminate_flag: '' })
   ];
@@ -376,10 +380,13 @@ await at('狀態顯示：在住／待簽／已退宿三種狀態的標籤 class 
   const unmount = mountList(root, ctx);
   await flush();
 
+  assert.equal(allByDataAttr(root, 'data-role', 'contract-row').length, 1, '預設「在住」只列在住的一份');
+  fireClick(allByDataAttr(root, 'data-seg', 'all')[0]);
   const rows = allByDataAttr(root, 'data-role', 'contract-row');
+  assert.equal(rows.length, 3, '「全部」三份都列');
 
-  const okTag = findDescendant(rows[0], (n) => n.classList && n.classList.contains('tag-ok'));
-  assert.ok(okTag, '在住狀態要用 tag-ok');
+  assert.ok(findByText(rows[0], '剩 100 天'), '在住用「剩 N 天」顯示');
+  assert.equal(findDescendant(rows[0], (n) => n.classList && n.classList.contains('tag-ok')), null, '在住不再另外畫狀態標籤');
   assert.ok(findByText(rows[0], '已通知終止 2026-08-10'), '有終止旗標時要顯示旗標文字');
 
   const warnTag = findDescendant(rows[1], (n) => n.classList && n.classList.contains('tag-warn'));
@@ -389,8 +396,107 @@ await at('狀態顯示：在住／待簽／已退宿三種狀態的標籤 class 
   assert.equal(tagEls.length, 1, '已退宿狀態要有一個 tag');
   assert.ok(!tagEls[0].classList.contains('tag-ok') && !tagEls[0].classList.contains('tag-warn') && !tagEls[0].classList.contains('tag-danger'),
     '已退宿是中性樣式，不套用 tag-ok/tag-warn/tag-danger 任何顏色變體（不新增色碼）');
+  assert.equal(allByDataAttr(rows[2], 'data-action', 'more').length, 0, '已退宿沒有可做的動作，不畫「⋯」');
 
   unmount();
+});
+
+await at('摘要與篩選：在住人數、30 天內到期、本月租金合計、已退宿份數；搜尋可用姓名、房間、合約編號；快到期標黃', async () => {
+  const root = new FakeElement('div');
+  const contracts = [
+    makeContract({ contract_id: 'C0001', name: '甲', rent: 3000, term_end: farFutureDateStr(10) }),
+    makeContract({ contract_id: 'C0002', name: '乙', rent: 2000, term_end: farFutureDateStr(90), room_bed_display: '三樓1號房 A' }),
+    makeContract({ contract_id: 'C0003', name: '丙', status: '已退宿', rent: 999 })
+  ];
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const unmount = mountList(root, ctx);
+  await flush();
+
+  const sum = textOf(allByDataAttr(root, 'data-role', 'dorm-summary')[0]);
+  assert.ok(sum.includes('2<small>人</small>') && sum.includes('1<small>份</small>') && sum.includes('$5,000'), '摘要：' + sum);
+  assert.ok(sum.includes('30 天內到期') && !sum.includes('空床'), 'rooms 讀不到就不顯示空床：' + sum);
+  assert.ok(findDescendant(allByDataAttr(root, 'data-id', 'C0001')[0], (n) => n.classList && n.classList.contains('dorm-due-soon')), '10 天後到期要有黃色標籤');
+  assert.ok(findByText(allByDataAttr(root, 'data-id', 'C0001')[0], '到期前要續約或點交'));
+
+  const input = findDescendant(root, (n) => n.tagName === 'INPUT');
+  input.value = '3樓1號房'.replace('3樓', '三樓');
+  input.dispatchEvent(makeEvent('input', {}));
+  assert.equal(allByDataAttr(root, 'data-role', 'contract-row').length, 1, '用房間名搜尋');
+  input.value = 'c0001';
+  input.dispatchEvent(makeEvent('input', {}));
+  assert.equal(allByDataAttr(root, 'data-role', 'contract-row').length, 1, '用合約編號搜尋（不分大小寫）');
+  input.value = '沒這個人';
+  input.dispatchEvent(makeEvent('input', {}));
+  assert.equal(allByDataAttr(root, 'data-role', 'contract-row').length, 0);
+  assert.ok(findByText(root, '沒有符合的合約'));
+
+  unmount();
+});
+
+await at('空床：rooms 讀得到才顯示，床位被在住合約占用就不算', async () => {
+  const root = new FakeElement('div');
+  const contracts = [makeContract({ contract_id: 'C0001', room: '二樓四人房', bed: '1號床位', room_bed_display: '二樓四人房 1號床位' })];
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const baseCall = ctx.api.call;
+  ctx.api.call = async (b, a, p) => (a === 'rooms'
+    ? { ok: true, data: { rooms: [{ room: '二樓單人房', beds: [], type: '單人房' }, { room: '二樓四人房', beds: ['1號床位', '2號床位', '3號床位', '4號床位'], type: '四人房' }], equip: [] } }
+    : baseCall(b, a, p));
+  const unmount = mountList(root, ctx);
+  await flush();
+  const sum = textOf(allByDataAttr(root, 'data-role', 'dorm-summary')[0]);
+  assert.ok(sum.includes('空床 4') && sum.includes('空床4'), '共 5 個床位、占用 1 個＝空 4：' + sum);
+  unmount();
+});
+
+await at('「⋯」選單：預設收起；按「⋯」打開、再按收起；選單裡才有標記終止／取消終止', async () => {
+  const root = new FakeElement('div');
+  const contracts = [makeContract({ contract_id: 'C0001', status: '在住', terminate_flag: '已標記終止' })];
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const unmount = mountList(root, ctx);
+  await flush();
+  const menu = allByDataAttr(root, 'data-role', 'row-menu')[0];
+  assert.ok(menu && menu.hidden === true, '選單預設收起');
+  assert.ok(findByText(menu, '取消終止'), '已有終止標記的合約，選單裡是「取消終止」');
+  const more = allByDataAttr(root, 'data-action', 'more')[0];
+  fireClick(more);
+  assert.equal(menu.hidden, false, '按「⋯」打開');
+  fireClick(more);
+  assert.equal(menu.hidden, true, '再按收起');
+  unmount();
+});
+
+await at('建立合約：有寫入權限才有按鈕；按下去開建單表單，返回回到清單；舊網址 ?new=1 直接開', async () => {
+  const mk = (canWrite, params) => {
+    const root = new FakeElement('div');
+    const { ctx } = makeFakeCtx({ canWrite, listHandler: () => ({ ok: true, data: { contracts: [] } }) });
+    ctx.params = params || {};
+    ctx.api.call = ((orig) => async (b, a, p) => (a === 'rooms' ? { ok: true, data: { rooms: [], equip: [] } } : orig(b, a, p)))(ctx.api.call);
+    return { root, ctx };
+  };
+  const ro = mk(false);
+  const u0 = mountList(ro.root, ro.ctx);
+  await flush();
+  assert.equal(allByDataAttr(ro.root, 'data-action', 'open-create').length, 0, '唯讀者沒有建立合約按鈕');
+  u0();
+
+  const rw = mk(true);
+  const u1 = mountList(rw.root, rw.ctx);
+  await flush();
+  const btn = allByDataAttr(rw.root, 'data-action', 'open-create')[0];
+  assert.ok(btn, '有 dorm.write 就有建立合約按鈕');
+  fireClick(btn);
+  await flush();
+  assert.ok(findByText(rw.root, '建立合約單'), '按下去顯示原本的建單表單');
+  fireClick(allByDataAttr(rw.root, 'data-action', 'close-create')[0]);
+  await flush();
+  assert.equal(findByText(rw.root, '建立合約單'), null, '返回後建單表單卸掉');
+  u1();
+
+  const nw = mk(true, { new: '1' });
+  const u2 = mountList(nw.root, nw.ctx);
+  await flush();
+  assert.ok(findByText(nw.root, '建立合約單'), '?new=1 直接打開建單表單');
+  u2();
 });
 
 // ============================================================
