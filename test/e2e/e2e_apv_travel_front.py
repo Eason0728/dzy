@@ -22,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apv_mock
 from common import MockBackend, check, finish, login, open_module, start_server
+from apv_list_helpers import act, open_row, panel
 
 from playwright.sync_api import sync_playwright
 
@@ -628,10 +629,10 @@ def main():
             pg.wait_for_selector('[data-role="apv-card"]')
             tid = [f['id'] for f in mock.apv_state['forms'] if f['type'] == 'travel'][0]
             card = pg.locator('[data-role="apv-card"][data-id="%s"]' % tid)
-            check('差旅餐費' in card.inner_text() and '1,952' in card.inner_text(), '我的單：卡片顯示種類與合計')
-            card.locator('[data-act="view"]').click()
-            card.locator('[data-role="travel-body"]').wait_for(timeout=8000)
-            det = card.inner_text()
+            check('差旅餐費' in card.inner_text() and '1,952' in card.inner_text(), '我的單：列上顯示種類與合計')
+            pn = open_row(pg, tid)   # 點一列開面板（手機＝整頁明細）；差旅明細在裡面
+            pn.locator('[data-role="travel-body"]').wait_for(timeout=8000)
+            det = pn.inner_text()
             check('地圖查得 168.0 公里 × 2 × 每公里 4.5 元＝1,512' in det and '實付 300，上限 240，核給 240' in det, '★明細逐筆列算式（開車、停車）')
             check('有 2 項要注意' in det and '超過上限只給上限' in det and '查無出差單（同仁申請餐費）' in det, '★明細最上方黃色「有 N 項要注意」＋旗標中文：%s' % det[:120].replace('\n', ' '))
             check('出差地點不是直營門市' in det and '查無出差單' in det and '本單費率：每公里 4.5 元、停車每日 240、餐費 100、滿 6 小時；票價表 TDX-2026-10-04' in det, '逐天餐費原因、費率快照一行')
@@ -645,7 +646,7 @@ def main():
             pg.evaluate("location.hash = '#/approvals/sign'")
             pg.evaluate("location.hash = '#/approvals/mine'")
             pg.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
-            pg.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            act(pg, tid, 'resubmit')
             pg.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(pg)
             check(len(pg.locator('[data-role="tv-item"]').all()) == 2 and pg.input_value('#tv-from') == D1, '★改完再送：帶入原本的明細與日期')
@@ -802,7 +803,7 @@ def main():
             open_submit(pr8, base, mock)
             pr8.evaluate("location.hash = '#/approvals/mine'")
             pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
-            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            act(pr8, tid, 'resubmit')
             pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(pr8)
             r0 = item(pr8, 0)
@@ -816,7 +817,7 @@ def main():
             open_submit(pr8, base, mock)
             pr8.evaluate("location.hash = '#/approvals/mine'")
             pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
-            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            act(pr8, tid, 'resubmit')
             pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(pr8)
             r0 = item(pr8, 0)
@@ -830,7 +831,7 @@ def main():
             open_submit(pr8, base, mock)
             pr8.evaluate("location.hash = '#/approvals/mine'")
             pr8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid)
-            pr8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid).click()
+            act(pr8, tid, 'resubmit')
             pr8.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(pr8)
             r0 = item(pr8, 0)
@@ -1043,7 +1044,7 @@ def main():
             f2['status'], f2['step'] = 'rejected', None
             p8.evaluate("location.hash = '#/approvals/mine'")
             p8.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="rejected"]' % tid2)
-            p8.locator('[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % tid2).click()
+            act(p8, tid2, 'resubmit')
             p8.wait_for_selector('[data-role="tv"]', timeout=8000)
             wait_quote(p8)
             check(p8.locator('[data-role="resubmit-changed"]').count() == 0, '再送頁一打開（沒改任何東西）：沒有「這次改了」提示')
@@ -1057,8 +1058,7 @@ def main():
             p8.wait_for_selector('.dialog-actions')
             p8.locator('.dialog-actions .btn', has_text='確定送出').click()
             p8.wait_for_selector('[data-role="apv-card"]', timeout=8000)
-            card8 = p8.locator('[data-role="apv-card"][data-id="%s"]' % tid2)
-            card8.locator('[data-act="view"]').click()
+            card8 = open_row(p8, tid2)
             card8.locator('[data-role="travel-body"]').wait_for(timeout=8000)
             det8 = card8.inner_text()
             check('退回後再送：日期或明細有變更（事由、實付金額）' in det8 and card8.locator('[data-role="travel-notes"] [data-flag="resubmit_changed"]').count() == 1, '★單上（送件人與簽核人看到的明細）：黃色「退回後再送：日期或明細有變更（事由、實付金額）」')
@@ -1139,8 +1139,7 @@ def main():
             sf = [f for f in mock.apv_state['forms'] if f['type'] == 'travel'][-1]
             check(sf['amount'] == 2400 and sf['body']['totals']['stay'] == 2400, '後端存的金額 2,400、totals.stay 2,400')
             # 我的單明細
-            ps1.locator('[data-role="apv-card"][data-id="%s"] [data-act="view"]' % sf['id']).click()
-            ps1.locator('[data-role="apv-card"][data-id="%s"] [data-role="travel-body"]' % sf['id']).wait_for(timeout=8000)
+            open_row(ps1, sf['id']).locator('[data-role="travel-body"]').wait_for(timeout=8000)
             cs1.close()
 
             # (c) 同一晚重複：另一張單報同一晚 → 擋、指出日期
@@ -1194,8 +1193,7 @@ def main():
             ps4.wait_for_selector('[data-role="view-nav"] .nav-item')
             ps4.evaluate("location.hash = '#/approvals/sign'")
             ps4.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % sf['id'], timeout=8000)
-            card4 = ps4.locator('[data-role="apv-card"][data-id="%s"]' % sf['id'])
-            card4.locator('[data-act="view"]').click()
+            card4 = open_row(ps4, sf['id'])
             card4.locator('[data-role="travel-body"]').wait_for(timeout=8000)
             det4 = card4.inner_text()
             check('2 晚 × 上限 1,200＝2,400，發票 3,000，核給 2,400' in det4 and '住宿事由：連續出差，已向測試主管提報' in det4 and '住宿 2 晚' in det4, '★簽核人明細：住宿 2 晚、算式、住宿事由：%s' % det4.replace('\n', ' ')[:300])

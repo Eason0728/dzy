@@ -32,7 +32,7 @@ export function mountNewbie(el, ctx) {
       det.innerHTML = `<summary><span>${esc(x.name)}</span><span class="tag">${esc(x.unitName)}</span>
         <span class="ev-state ${x.late ? 'ev-down' : ''}">到職 ${esc(x.hire)}｜${x.overdueDays ? `已逾期 ${x.overdueDays} 天` : '今天滿一個月'}</span></summary><div class="ev-body"></div>`;
       const body = det.querySelector('.ev-body');
-      if (!bank || !bank.pt_att.length || !bank.pt_perf.length) { body.innerHTML = '<p>這個品牌的題目還沒設定好，請人資先到「設定」輸入題目。</p>'; box.appendChild(det); return; }
+      if (!bank || !bank.pt_att.length || !bank.pt_perf.length) { body.innerHTML = '<p>這個品牌的題目還沒設定好，請人資先到「題目設定」輸入題目。</p>'; box.appendChild(det); return; }
       const att = starGroup(esc, '職能態度（滿分 30）', bank.pt_att, null, null);
       const perf = starGroup(esc, '職能表現（滿分 70）', bank.pt_perf, null, null);
       body.appendChild(att.el);

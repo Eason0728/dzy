@@ -1,17 +1,21 @@
 /**
  * 待我辦（spec §7）：財務／採購／人資部的人，簽完的單按「已處理」或退回送件人；
  * 人資／admin 另外會看到「找不到簽核人」的單（exception），可以改派。
+ * 2026-12-22 改外觀：同待我簽的一列一張＋右邊面板版面（共用 list-view.js）；請求與動作不變。
  */
 'use strict';
 
 import { mountCardList } from '../list-view.js';
+import { money } from '../lib.js';
+
+const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0);
 
 export function mountHandle(el, ctx) {
   return mountCardList(el, ctx, {
     scope: 'handle',
-    title: '待我辦',
-    hint: '簽核完成、輪到你的部門承辦的單。處理完按「已處理」，有問題退回送件人。',
     empty: '目前沒有等你辦的單',
+    emptyGo: true,
+    summary: (fs) => (fs.length ? `${fs.length} 張等你辦・共 ${money(sumOf(fs))} 元` : ''),
     load: async () => {
       const r = await ctx.api.call('approvals', 'apvTodo', {});
       if (!r || !r.ok) return r || { ok: false };

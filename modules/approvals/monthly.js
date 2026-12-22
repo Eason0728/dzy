@@ -94,6 +94,56 @@ export function monthlyCardHtml(list, scope, esc, all) {
   </div>`;
 }
 
+/** 2026-12-22 清單改版：月底彙整清單也是「一列一張」，跟一般單據排在同一個清單卡裡（列的欄位＝改版前卡片上的每一項） */
+export function monthlyRowHtml(list, scope, esc, all, sel) {
+  const l = list || {};
+  const unitText = listScope(l.sender);
+  const who = l.sender && l.sender.name ? l.sender.name : '';
+  const where = monthlyWhere(l);
+  const split = splitNote(l, all);
+  const rej = l.status === 'rejected' && l.reject_note && l.reject_note.note
+    ? `<span class="apl-note" data-role="monthly-reject">退回原因：${esc(l.reject_note.note)}${l.reject_note.by ? `（${esc(l.reject_note.by)}）` : ''}</span>` : '';
+  return `<div class="apl-r apl-mrow${sel ? ' is-sel' : ''}" role="button" tabindex="0" data-role="apv-monthly-card" data-id="${esc(l.id)}" data-key="m:${esc(l.id)}" data-status="${esc(l.status)}">
+    <span class="apl-c-ty"><span class="apl-ty apl-ty-b">月底彙整</span></span>
+    <span class="apl-c-main"><b class="apl-reason" data-role="monthly-title">${esc(monthText(l.month))}　個人代墊月底彙整${unitText ? `（${esc(unitText)}）` : ''}</b>
+      <span class="apl-sub">${esc(who)}｜共 ${esc(l.count)} 筆｜${esc(l.id)}</span>
+      ${where ? `<span class="apl-sub">${esc(where)}</span>` : ''}
+      ${split ? `<span class="apl-sub" data-role="monthly-split">${esc(split)}</span>` : ''}${rej}
+      <span class="apl-tags">${monthlyTag(l.status, esc)}</span></span>
+    <span class="apl-c-amt">${esc(money(l.total))}</span>
+    <span class="apl-c-time"></span>
+  </div>`;
+}
+
+/** 右邊面板：標題（金額最大）、送件資料、明細（apvAdvMonthlyGet 回來後才有）、底部固定動作（data-mact） */
+export function monthlyPanelHtml(list, data, scope, esc, fmt, all) {
+  const l = list || {};
+  const can = l.can || {};
+  const unitText = listScope(l.sender);
+  const where = monthlyWhere(l);
+  const split = splitNote(l, all);
+  const btns = [];
+  if (can.decide && l.status === 'signing') {
+    btns.push('<button type="button" class="btn btn-secondary apl-b-danger" data-mact="reject">退回</button>');
+    btns.push('<button type="button" class="btn btn-primary apl-b-main" data-mact="approve">核准</button>');
+  }
+  if (can.resend && l.status === 'rejected' && scope !== 'sign') btns.push('<button type="button" class="btn btn-primary apl-b-main" data-mact="resend">補說明重新送簽</button>');
+  const kv = (k, v) => `<div class="apl-kv"><dt>${k}</dt><dd>${v}</dd></div>`;
+  return `<div class="apl-ph"><button type="button" class="apl-back" data-role="panel-close" aria-label="關閉明細">‹ 返回</button>
+      <button type="button" class="apl-x" data-role="panel-close" aria-label="關閉明細">✕</button>
+      <div class="apl-pm"><span>${esc(l.id)}・月底彙整</span></div>
+      <div class="apl-big" data-role="panel-amount">${esc(money(l.total))} 元</div>
+      <div class="apl-pn" data-role="panel-reason">${esc(monthText(l.month))}　個人代墊月底彙整${unitText ? `（${esc(unitText)}）` : ''}</div>
+      <div class="apl-ptags">${monthlyTag(l.status, esc)}</div></div>
+    <div class="apl-pscroll">
+      ${l.status === 'rejected' && l.reject_note && l.reject_note.note ? `<p class="apl-note apl-note-box" data-role="monthly-reject">退回原因：${esc(l.reject_note.note)}${l.reject_note.by ? `（${esc(l.reject_note.by)}）` : ''}</p>` : ''}
+      <dl class="apl-dl">${kv('送件人', esc(l.sender && l.sender.name ? l.sender.name : '—'))}${unitText ? kv('單位', esc(unitText)) : ''}${kv('筆數', `共 ${esc(l.count)} 筆`)}${where ? kv('現在', esc(where)) : ''}</dl>
+      ${split ? `<p class="field-hint" style="padding:0 20px" data-role="monthly-split-note">${esc(split)}</p>` : ''}
+      ${data ? monthlyDetailHtml(data, esc, fmt) : '<p class="text-muted apl-loading" data-role="detail-loading">讀取中…</p>'}
+    </div>
+    ${btns.length ? `<div class="apl-foot" data-role="apv-foot">${btns.join('')}</div>` : ''}`;
+}
+
 function itemHtml(it, esc) {
   const valid = it.valid !== false;
   // 原單已重新送出（有更新的版次）：後端只給 superseded，不給新版內容（now 是 null）；moved_to 也只在讀者看得到那張清單時才有。舊資料只有 moved_to 時也當成已改列
@@ -153,13 +203,26 @@ export function monthlyDetailHtml(data, esc, fmt) {
  */
 export function mountMonthly(slot, ctx, cfg) {
   const esc = ctx.fmt.esc;
+  const host = cfg.host || null;   // 有 host＝掛在新版清單裡（一列一張、點列開右邊面板）；沒有＝舊的卡片寫法（單元測試與獨立使用）
   let alive = true;
   let lists = [];
   let on = false;
+  let sel = '';
+  let busy = false;
   const byId = () => new Map(lists.map((l) => [l.id, l]));
+
+  function drawRows() {
+    if (!lists.length) {
+      slot.innerHTML = cfg.showEmptyOn && on ? '<div class="apl-none" data-role="apv-monthly-empty">目前沒有月底代墊彙整清單。每月底系統會把你當月送出的個人代墊彙整成一張，請主管再簽一次。</div>' : '';
+    } else {
+      slot.innerHTML = `<div class="apl-sec" data-role="apv-monthly-head">${esc(cfg.title)}（${lists.length}）</div>${lists.map((l) => monthlyRowHtml(l, cfg.scope, esc, lists, sel === l.id)).join('')}`;
+    }
+    host.setExtra(lists.length, busy);
+  }
 
   function draw() {
     if (!alive) return;
+    if (host) { drawRows(); return; }
     if (!lists.length) {
       slot.innerHTML = cfg.showEmptyOn && on
         ? `<div class="card" data-role="apv-monthly-empty"><div class="card-title">${esc(cfg.title)}</div><p class="text-muted">目前沒有清單。每月底系統會把你當月送出的個人代墊彙整成一張，請主管再簽一次。</p></div>`
@@ -182,6 +245,41 @@ export function mountMonthly(slot, ctx, cfg) {
     box.innerHTML = monthlyDetailHtml(r.data, esc, ctx.fmt);
   }
 
+  /** 新版：點一列在右邊面板讀明細（讀的 action、payload 與舊的「展開明細」相同：apvAdvMonthlyGet {id}） */
+  function openPanel(list) {
+    sel = list.id;
+    host.open(`m:${list.id}`, {
+      onClick: onPanelClick,
+      render: async (box, current) => {
+        box.setAttribute('data-id', list.id);
+        box.innerHTML = monthlyPanelHtml(list, null, cfg.scope, esc, ctx.fmt, lists);
+        let r;
+        try { r = await ctx.api.call('approvals', 'apvAdvMonthlyGet', { id: list.id }); } catch (e) { r = null; }
+        if (!alive || !current()) return;
+        if (!r || !r.ok || !r.data) {
+          const ld = box.querySelector('[data-role="detail-loading"]');
+          if (ld) ld.textContent = '讀不到明細';
+          ctx.ui.toast(errText(r), 'danger');
+          return;
+        }
+        box.innerHTML = monthlyPanelHtml(list, r.data, cfg.scope, esc, ctx.fmt, lists);
+      }
+    });
+    slot.querySelectorAll('[data-key]').forEach((n) => n.classList.toggle('is-sel', n.getAttribute('data-key') === `m:${list.id}`));
+  }
+
+  async function onPanelClick(e) {
+    const btn = e.target.closest('[data-mact]');
+    if (!btn) return;
+    const list = byId().get(btn.closest('[data-id]') ? btn.closest('[data-id]').getAttribute('data-id') : '');
+    if (!list || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const changed = await act(list, btn.getAttribute('data-mact'));
+      if (changed && alive) { host.close(); sel = ''; if (cfg.onChanged) await cfg.onChanged(); }
+    } finally { btn.disabled = false; }
+  }
+
   async function act(list, a) {
     let r = null;
     if (a === 'approve') {
@@ -202,6 +300,12 @@ export function mountMonthly(slot, ctx, cfg) {
   async function onClick(e) {
     const t = e.target;
     if (!t || !t.closest) return;
+    if (host) {
+      const row = t.closest('[data-role="apv-monthly-card"]');
+      const list = row ? byId().get(row.getAttribute('data-id')) : null;
+      if (list) openPanel(list);
+      return;
+    }
     const btn = t.closest('[data-mact]');
     if (!btn) return;
     const card = btn.closest('[data-role="apv-monthly-card"]');
@@ -224,7 +328,9 @@ export function mountMonthly(slot, ctx, cfg) {
     /** 「我的單」用：自己讀 apvAdvMonthlyList（讀不到＝當成沒有，不擋原本的畫面） */
     async fetch() {
       let r = null;
+      if (host) { busy = true; host.busy(true); }
       try { r = await ctx.api.call('approvals', 'apvAdvMonthlyList', {}); } catch (e) { r = null; }
+      busy = false;
       if (!alive) return;
       if (!r || !r.ok || !r.data) { lists = []; on = false; draw(); return; }
       lists = Array.isArray(r.data.lists) ? r.data.lists : [];

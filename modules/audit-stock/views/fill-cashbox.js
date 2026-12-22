@@ -16,6 +16,8 @@
  */
 'use strict';
 
+import { auSeg } from '../../audit-shared/api.js';
+
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
   if (attrs) {
@@ -48,27 +50,28 @@ export function stdLabel(std) {
 }
 
 /**
- * 一組互斥切換鈕（二選一或多選一）：選中的用 .btn-primary，未選中用 .btn-secondary，
- * class 額外掛 `active` 方便測試／既有 e2e 選擇器辨識目前選了哪個。
+ * 一組互斥切換鈕（二選一或多選一）：2026-12-22 起改成靠在一起的兩段按鈕（auSeg，audit-shared/api.js）——
+ * 正確／相符＝綠、異常／不正確／不相符＝紅，選中的那顆填色。每顆鈕仍帶 data-group／data-value，
+ * 選中的 class 仍多一個 `active`（既有 e2e／單元測試認這個），額外掛 btnClass（例 'audit-vault-btn'）。
  * @param {string} group        data-group 值（例 'change_fund'）
  * @param {string[]} options    可選值（例 ['正確','不正確']）
  * @param {string} current      目前選中的值
  * @param {function} onPick     (group, value) => void
  * @param {string} [btnClass]   額外掛在每顆按鈕上的 class（例 'audit-vault-btn'）
+ * @param {object} [view]       { block: true } 讓兩顆鈕撐滿整排（手機、右側面板用）
  */
-export function buildChoiceGroup(group, options, current, onPick, btnClass) {
-  const wrap = el('div', { class: 'audit-choice-group card-row', 'data-group': group });
-  options.forEach((v) => {
-    const active = current === v;
-    const cls = ['btn', active ? 'btn-primary' : 'btn-secondary', btnClass, active ? 'active' : '']
-      .filter(Boolean).join(' ');
-    const btn = el('button', {
-      type: 'button', class: cls, 'data-group': group, 'data-value': v, text: v
-    });
-    btn.addEventListener('click', () => onPick(group, v));
-    wrap.appendChild(btn);
+const GOOD_VALUES = ['正確', '相符'];
+
+export function buildChoiceGroup(group, options, current, onPick, btnClass, view) {
+  return auSeg({
+    group,
+    wrapClass: 'audit-choice-group',
+    block: !!(view && view.block),
+    current,
+    btnClass,
+    options: options.map((v) => ({ value: v, tone: GOOD_VALUES.indexOf(v) !== -1 ? 'ok' : 'bad' })),
+    onPick: (v) => onPick(group, v)
   });
-  return wrap;
 }
 
 /**
@@ -83,23 +86,32 @@ export function buildChoiceGroup(group, options, current, onPick, btnClass) {
  *                              那個空殼、看不到後來載入的真正設定。
  * @param {function} getState   () => vaultState（{change_fund,petty_cash,tip_amount,tip_match,note}）
  * @param {function} onChange   (patch) => void，欄位變動時呼叫，呼叫端合併進 vaultState
+ * @param {HTMLElement} [footerEl] 放在卡片最底的送出列（fill.js 傳進來；手機版它會固定在畫面底部）
  * @returns {{el: HTMLElement, refresh: function}} refresh() 依 getState() 目前值重繪（切店／月／還原草稿時呼叫）
  */
-export function mountVaultCard(ctx, getConfig, getState, onChange) {
-  const bodyEl = el('div', { id: 'audit-vault-body' });
+export function mountVaultCard(ctx, getConfig, getState, onChange, footerEl) {
+  const bodyEl = el('div', { id: 'audit-vault-body', class: 'au-pad' });
   const noteEl = el('textarea', {
-    id: 'audit-note', class: 'input', rows: '3', placeholder: '（選填）'
+    id: 'audit-note', class: 'au-in', rows: '2', placeholder: '有特別狀況再寫（選填）'
   });
   noteEl.addEventListener('input', () => onChange({ note: noteEl.value }));
 
-  const card = el('div', { class: 'card', id: 'audit-vault-card' }, [
-    el('div', { class: 'card-title', text: '金庫抽查' }),
+  const card = el('div', { class: 'au-card', id: 'audit-vault-card' }, [
+    el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '金庫抽查' })]),
     bodyEl,
-    el('div', { class: 'field' }, [
-      el('label', { for: 'audit-note', class: 'field-label', text: '整單備註' }),
-      noteEl
-    ])
+    el('div', { class: 'au-pad' }, [
+      el('div', { class: 'au-vr' }, [
+        el('label', { for: 'audit-note', class: 'au-vl', text: '整單備註' }),
+        noteEl
+      ])
+    ]),
+    footerEl
   ]);
+
+  function pick(g, v) {
+    onChange({ [g]: v });
+    refresh();
+  }
 
   function refresh() {
     const state = getState();
@@ -107,26 +119,24 @@ export function mountVaultCard(ctx, getConfig, getState, onChange) {
     while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
 
     const tipInput = el('input', {
-      type: 'number', step: 'any', inputmode: 'decimal', id: 'audit-tip-amount', class: 'input',
+      type: 'number', step: 'any', inputmode: 'decimal', id: 'audit-tip-amount', class: 'au-in is-num',
       value: state.tip_amount === undefined || state.tip_amount === null ? '' : state.tip_amount
     });
     tipInput.addEventListener('input', () => onChange({ tip_amount: tipInput.value }));
 
-    bodyEl.appendChild(el('div', { class: 'audit-vault-row field' }, [
-      escEl(ctx, 'label', { class: 'field-label' }, '零找金（標準 ' + stdLabel(config.change_fund_std) + '）'),
-      buildChoiceGroup('change_fund', ['正確', '不正確'], state.change_fund,
-        (g, v) => { onChange({ [g]: v }); refresh(); }, 'audit-vault-btn')
+    bodyEl.appendChild(el('div', { class: 'audit-vault-row au-vr' }, [
+      escEl(ctx, 'label', { class: 'au-vl' }, '零找金（標準 ' + stdLabel(config.change_fund_std) + '）'),
+      buildChoiceGroup('change_fund', ['正確', '不正確'], state.change_fund, pick, 'audit-vault-btn', { block: true })
     ]));
-    bodyEl.appendChild(el('div', { class: 'audit-vault-row field' }, [
-      escEl(ctx, 'label', { class: 'field-label' }, '零用金（標準 ' + stdLabel(config.petty_cash_std) + '）'),
-      buildChoiceGroup('petty_cash', ['正確', '不正確'], state.petty_cash,
-        (g, v) => { onChange({ [g]: v }); refresh(); }, 'audit-vault-btn')
+    bodyEl.appendChild(el('div', { class: 'audit-vault-row au-vr' }, [
+      escEl(ctx, 'label', { class: 'au-vl' }, '零用金（標準 ' + stdLabel(config.petty_cash_std) + '）'),
+      buildChoiceGroup('petty_cash', ['正確', '不正確'], state.petty_cash, pick, 'audit-vault-btn', { block: true })
     ]));
-    bodyEl.appendChild(el('div', { class: 'audit-vault-row field' }, [
-      el('label', { for: 'audit-tip-amount', class: 'field-label', text: '小費金額' }),
+    bodyEl.appendChild(el('div', { class: 'audit-vault-row au-vr' }, [
+      el('label', { for: 'audit-tip-amount', class: 'au-vl', text: '小費金額' }),
       tipInput,
-      buildChoiceGroup('tip_match', ['相符', '不相符'], state.tip_match,
-        (g, v) => { onChange({ [g]: v }); refresh(); }, 'audit-vault-btn')
+      el('span', { class: 'au-vl is-sub', text: '小費是否相符' }),
+      buildChoiceGroup('tip_match', ['相符', '不相符'], state.tip_match, pick, 'audit-vault-btn', { block: true })
     ]));
 
     noteEl.value = state.note || '';

@@ -12,12 +12,17 @@
  * - 門市清單是兩個稽核模組共用的，所以這裡寫入成功後 submit() 會 invalidate 共用快取，
  *   營運稽核表那邊下次讀到的也是新清單。
  *
+ * 2026-12-22 改外觀（管理部門改版第 2 批；只改畫面，請求照舊）：新增門市一排；清單一列一家、只留名稱與狀態（停用中），
+ * 「改名」「停用／重新啟用」收進該列「⋯」（選項一直在畫面結構裡、只是藏起來，舊的 class／data-store 照掛；
+ * 點下去的確認框與送出的請求跟以前一樣）。
+ *
  * 新門市指派系統帳號（2026-10-26 審查 A-14 起）：人資在權限設定「店別對照」把組織門市對應到這裡的店代碼後，
  * 「人員管理」的所屬節點選單就會出現（Users.gs usrNodeOptions_）；原本「寫死五店」的限制已解除。
  */
 'use strict';
 
 import * as sharedApi from '../../audit-shared/api.js';
+import { auMenu, auCloseMenus, auFormStyleText } from '../../audit-shared/api.js';
 
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -44,65 +49,55 @@ export function mountStores(root, ctx) {
   }
 
   function render() {
+    auCloseMenus();
     while (root.firstChild) root.removeChild(root.firstChild);
+    root.appendChild(el('style', { text: auFormStyleText() }));
 
     if (!canWrite()) {
-      root.appendChild(el('div', { class: 'card' }, [
-        el('div', { class: 'card-title', text: '門市管理' }),
-        el('p', { class: 'field-hint', text: '僅會計可新增或停用門市。' })
-      ]));
+      root.appendChild(el('div', { class: 'au-root' }, [el('div', { class: 'au-card' }, [
+        el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '門市管理' })]),
+        el('p', { class: 'au-hint is-pad', text: '僅會計可新增或停用門市。' })
+      ])]));
       return;
     }
 
-    // ---- 新增門市 ----
+    // ---- 新增門市（一排：名稱＋按鈕）----
     const input = el('input', {
-      class: 'input', id: 'store-new-name', type: 'text', maxlength: '20',
-      placeholder: '例：一悟燒肉竹北'
+      class: 'au-in', id: 'store-new-name', type: 'text', maxlength: '20', 'aria-label': '新門市名稱',
+      placeholder: '新門市名稱，例：一悟燒肉竹北'
     });
     const addBtn = el('button', {
-      class: 'btn btn-primary btn-block', id: 'store-add-btn', type: 'button', text: '新增門市'
+      class: 'btn btn-primary', id: 'store-add-btn', type: 'button', text: '新增門市'
     });
     addBtn.addEventListener('click', () => onAdd(input));
-    root.appendChild(el('div', { class: 'card' }, [
-      el('div', { class: 'card-title', text: '新增門市' }),
-      el('div', { class: 'field' }, [
-        el('label', { class: 'field-label', for: 'store-new-name', text: '門市名稱' }),
-        input,
-        el('div', { class: 'field-hint', text: '新增後兩張稽核表的店別選單都會出現，試算表會自動多一個同名分頁。' })
-      ]),
-      addBtn
-    ]));
+    const addCard = el('div', { class: 'au-card' }, [
+      el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '新增門市' })]),
+      el('div', { class: 'au-newst' }, [input, addBtn]),
+      el('p', { class: 'au-hint is-pad', text: '新增後兩張稽核表的店別選單都會出現，試算表會自動多一個同名分頁。' })
+    ]);
 
-    // ---- 門市清單 ----
+    // ---- 門市清單：一列一家，名稱＋狀態，動作收進「⋯」----
     const tbody = el('tbody');
     stores.forEach((s) => {
-      const toggle = el('button', {
-        class: 'btn ' + (s.active ? 'btn-danger' : 'btn-secondary') + ' store-toggle',
-        type: 'button',
-        'data-store': s.code,
-        text: s.active ? '停用' : '重新啟用'
+      const menu = auMenu({
+        label: '「' + s.name + '」的更多動作',
+        items: [
+          { text: '改名', cls: 'store-rename', attrs: { 'data-store': s.code }, onClick: () => onRename(s) },
+          { text: s.active ? '停用' : '重新啟用', cls: 'store-toggle', danger: !!s.active, attrs: { 'data-store': s.code }, onClick: () => onToggle(s) }
+        ]
       });
-      toggle.addEventListener('click', () => onToggle(s));
-      const renameBtn = el('button', {
-        class: 'btn btn-secondary store-rename', type: 'button', 'data-store': s.code, text: '改名'
-      });
-      renameBtn.addEventListener('click', () => onRename(s));
-      const nameCell = el('td', null, [
+      const nameCell = el('td', { class: 'au-stn' }, [
         document.createTextNode(s.name),
         s.active ? null : el('span', { class: 'tag tag-danger', text: '停用中' })
       ]);
-      tbody.appendChild(el('tr', { 'data-store': s.code }, [nameCell, el('td', null, [renameBtn, document.createTextNode(' '), toggle])]));
+      tbody.appendChild(el('tr', { 'data-store': s.code, class: s.active ? '' : 'is-off' }, [nameCell, el('td', { class: 'is-act' }, [menu.el])]));
     });
-    root.appendChild(el('div', { class: 'card' }, [
-      el('div', { class: 'card-title', text: '門市清單' }),
-      el('div', { class: 'table-wrap' }, [
-        el('table', { class: 'table', id: 'store-list' }, [
-          el('thead', null, [el('tr', null, [el('th', { text: '門市' }), el('th', { text: '' })])]),
-          tbody
-        ])
-      ]),
-      el('p', { class: 'field-hint', text: '停用＝不再出現在店別選單與總覽，歷史紀錄與試算表分頁都保留。' })
-    ]));
+    const listCard = el('div', { class: 'au-card is-open' }, [
+      el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '門市清單' }), el('span', { class: 'au-cnt', text: stores.length + ' 家' })]),
+      el('table', { class: 'au-stl', id: 'store-list' }, [tbody]),
+      el('p', { class: 'au-hint is-pad is-foot', text: '停用＝不再出現在店別選單與總覽，歷史紀錄與試算表分頁都保留。' })
+    ]);
+    root.appendChild(el('div', { class: 'au-root', 'data-role': 'au-root' }, [addCard, listCard]));
   }
 
   async function load() {
@@ -195,5 +190,6 @@ export function mountStores(root, ctx) {
 
   return function unmount() {
     destroyed = true;
+    auCloseMenus();
   };
 }
