@@ -33,7 +33,7 @@ def main():
             hops = [
                 ('audit-stock', '總覽'),
                 ('audit-ops', '總覽'),
-                ('dorm', '合約清單'),
+                ('dorm', '合約'),
                 ('users', '人員清單'),
             ]
             for module_id, tab_name in hops:

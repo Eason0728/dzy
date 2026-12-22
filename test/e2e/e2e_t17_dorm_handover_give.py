@@ -54,8 +54,8 @@ def run_handover(page, base, mock):
     page.wait_for_selector('[data-role="module-card"][data-module="dorm"] .todo-head:visible, [data-role="m-tabs"]:visible', timeout=8000)
     time.sleep(0.8)
     open_module(page, 'dorm')
-    page.wait_for_selector('[data-role="view-nav"] .nav-item:has-text("建立合約")', timeout=8000)
-    page.click('[data-role="view-nav"] .nav-item:has-text("建立合約")')
+    page.wait_for_selector('[data-action="open-create"]:visible', timeout=8000)
+    page.click('[data-action="open-create"]:visible')
     page.wait_for_selector('#dorm-create-name', timeout=8000)
     page.fill('#dorm-create-name', 'QA假人甲')
     page.select_option('#dorm-create-room', '二樓四人房')
@@ -66,7 +66,7 @@ def run_handover(page, base, mock):
     page.wait_for_selector('#dorm-create-result:not([hidden])', timeout=8000)
     c0 = list(mock.contracts.values())[-1]
     c0['status'] = '在住'; c0['signed_at'] = '2026-10-01 10:00'
-    page.goto(base + '/index.html#/dorm/list')
+    page.click('[data-action="close-create"]')   # 建單表單在清單頁裡開的：按「返回」回清單
     page.wait_for_selector('[data-role="contract-row"]', timeout=8000)
     page.locator('[data-action="open-handover"]').last.click()
     page.wait_for_selector('#dorm-handover-create', timeout=8000)

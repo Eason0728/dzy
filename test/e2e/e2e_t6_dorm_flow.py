@@ -52,8 +52,8 @@ def main():
 
             # ---- 1. 建單 ----
             page.click('[data-role="module-card"][data-module="dorm"] .todo-head')  # 卡片中間是提醒列（點了會進該列的分頁），進模組要點組頭
-            page.wait_for_selector('[data-role="view-nav"] .nav-item:has-text("建立合約")')
-            page.click('[data-role="view-nav"] .nav-item:has-text("建立合約")')
+            page.wait_for_selector('[data-action="open-create"]:visible')
+            page.click('[data-action="open-create"]:visible')
             page.wait_for_selector('#dorm-create-name', timeout=8000)
 
             page.fill('#dorm-create-name', 'ｅ２ｅ測試員')
@@ -78,10 +78,10 @@ def main():
             c0['signed_at'] = '2026-08-17 10:00'
 
             # ---- 3. 點交（回殼內）----
-            page.goto(base + '/index.html#/dorm/list')
+            page.click('[data-action="close-create"]')   # 建單表單在清單頁裡開的：按「返回」回清單
             page.wait_for_selector('[data-role="contract-row"]', timeout=8000)
             row_text = page.locator('[data-role="contract-row"]').first.inner_text()
-            check('在住' in row_text, '合約清單看得到「在住」狀態，實際：%r' % row_text[:80])
+            check(page.locator('.dl-seg-b.is-on').inner_text().strip() == '在住' and 'ｅ２ｅ測試員' in row_text, '合約清單預設「在住」篩選下看得到這份合約，實際：%r' % row_text[:80])
 
             page.click('[data-action="open-handover"]')
             # 2026-10-12：進頁不再自動建點交單，要先按「建立點交單」並確認
@@ -127,7 +127,8 @@ def main():
                 check(fh.read(5) == b'%PDF-', '下載內容是 PDF 檔頭')
 
             # ---- 4. 收尾：清單狀態變「已退宿」 ----
-            page.click('[data-role="view-nav"] .nav-item:has-text("合約清單")')
+            page.click('[data-role="view-nav"] .nav-item[data-view="list"]')
+            page.click('[data-seg="retired"]')
             page.wait_for_selector('[data-role="contract-row"]', timeout=8000)
             row_text2 = page.locator('[data-role="contract-row"]').first.inner_text()
             check('已退宿' in row_text2, '點交後合約狀態變「已退宿」，實際：%r' % row_text2[:80])
