@@ -1,10 +1,12 @@
 /**
  * 廠商帳戶分頁：列出全部廠商（啟用在前）、新增、修改、停用／重新啟用；每家看最近 5 筆異動。
  * openVendorForm 也給匯款清單「設定帳戶」用（帶入廠商名稱）。同名廠商（不分大小寫、空白）後端會擋。
+ * 2026-12-23 改外觀（只改畫面）：跟匯款清單同一種表格——點一列編輯，修改、停用／重新啟用收進每列的「⋯」，停用的整列灰；手機一筆一列，點進去才有動作。
  */
 'use strict';
 
 import { checkVendor, errText } from '../lib.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { domOf } from '../../approvals/widgets.js';
 
 const ACTION_ZH = { add: '新增', edit: '修改', enable: '重新啟用', disable: '停用' };
@@ -49,6 +51,7 @@ export function mountVendors(el, ctx) {
   let alive = true;
   let list = [];
   let q = '';
+  let stopMenus = null;
 
   /** 銀行欄：代碼＋名稱＋分行，全空就顯示 — */
   function bankCell(v) {
@@ -59,26 +62,36 @@ export function mountVendors(el, ctx) {
   function render() {
     const kw = q.trim().toLowerCase();
     const rows = list.filter((v) => !kw || v.name.toLowerCase().indexOf(kw) !== -1);
-    el.innerHTML = `<div class="card stack"><div class="remit-bar">
-        <button type="button" class="btn btn-primary" data-act="add">新增廠商帳戶</button>
-        <label class="field-label" for="vd-q">搜尋</label><input class="input" id="vd-q" data-role="q" style="width:auto;min-width:0;flex:1 1 160px" value="${esc(q)}" placeholder="廠商名稱">
-        <span class="remit-sum">共 ${list.filter((v) => v.active).length} 家啟用</span></div></div>
-      ${rows.length ? `<div class="table-wrap"><table class="table remit-table" data-role="vendor-table"><thead><tr><th>廠商</th><th>銀行</th><th>戶名</th><th>帳號</th><th>最近異動</th><th></th></tr></thead><tbody>
-        ${rows.map((v) => `<tr data-role="vendor-row" data-id="${esc(v.id)}">
-          <td class="remit-payee" data-label="廠商">${esc(v.name)}${v.active ? '' : ' <span class="tag">已停用</span>'}${v.note ? `<div class="remit-sub">${esc(v.note)}</div>` : ''}</td>
-          <td data-label="銀行">${bankCell(v)}</td>
-          <td data-label="戶名">${esc(v.acct_name) || '—'}</td>
-          <td data-label="帳號" class="num">${v.acct_no ? esc(v.acct_no) : '<span class="tag tag-warn" data-role="no-acct">未設定帳戶</span>'}</td>
-          <td data-label="最近異動" class="remit-sub">${(v.log || []).slice(0, 3).map((l) => `${esc(ctx.fmt.datetime(l.at))} ${esc(l.actor_name)} ${esc(ACTION_ZH[l.action] || l.action)}`).join('<br>') || '—'}</td>
-          <td><div class="remit-acts"><button type="button" class="btn btn-secondary" data-act="edit" data-id="${esc(v.id)}">修改</button>
-            <button type="button" class="btn btn-secondary" data-act="toggle" data-id="${esc(v.id)}">${v.active ? '停用' : '重新啟用'}</button></div></td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="card"><p class="text-muted" data-role="empty">${list.length ? '找不到符合的廠商' : '還沒有廠商帳戶。單位請款送進來後，可以在匯款清單按「設定帳戶」，或在這裡先新增。'}</p></div>`}`;
+    el.innerHTML = `<div class="rmx-root" data-role="vendors-root"><div class="rmx-bar">
+        ${searchHtml(esc, 'vd-q', q, '找廠商名稱')}
+        <span class="rmx-hint">共 ${list.filter((v) => v.active).length} 家啟用</span>
+        <span class="rmx-sp"></span>
+        <button type="button" class="btn btn-primary" data-act="add">＋ 新增廠商帳戶</button></div>
+      ${rows.length ? `<div class="rmx-card"><div class="rmx-scroll"><table class="rmx-tbl" data-role="vendor-table"><thead><tr><th>廠商</th><th>銀行</th><th>戶名</th><th>帳號</th><th>最近異動</th><th></th></tr></thead><tbody>
+        ${rows.map(rowHtml).join('')}
+      </tbody></table></div><p class="rmx-note">點一列就能修改；「⋯」裡面是：修改、停用／重新啟用。</p></div>` : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${list.length ? '找不到符合的廠商' : '還沒有廠商帳戶。單位請款送進來後，可以在匯款清單按「設定帳戶」，或在這裡先新增。'}</p></div>`}</div>`;
+  }
+
+  function rowHtml(v) {
+    const menu = menuHtml(esc, '更多動作', [{ text: '修改', attrs: `data-act="edit" data-id="${esc(v.id)}"` }, { text: v.active ? '停用' : '重新啟用', attrs: `data-act="toggle" data-id="${esc(v.id)}"`, danger: v.active }]);
+    const bank = bankCell(v);
+    const msub = [bank === '—' ? '' : bank, v.acct_name, v.acct_no].filter(Boolean).join('・');
+    return `<tr data-role="vendor-row" data-id="${esc(v.id)}" class="rmx-r is-click${v.active ? '' : ' is-off'}" tabindex="0">
+      <td class="c-main remit-payee" data-label="廠商"><div class="rmx-n1">${esc(v.name)}${v.active ? '' : '<span class="rmx-pill">已停用</span>'}</div>${v.note ? `<div class="rmx-n2 rmx-dk">${esc(v.note)}</div>` : ''}</td>
+      <td class="c-unit" data-label="銀行">${bank}</td>
+      <td class="c-cat" data-label="戶名">${esc(v.acct_name) || '—'}</td>
+      <td class="nw c-per" data-label="帳號">${v.acct_no ? esc(v.acct_no) : '<span class="rmx-pill is-warn" style="margin-left:0" data-role="no-acct">未設定帳戶</span>'}</td>
+      <td class="rmx-n2 c-recent" data-label="最近異動">${(v.log || []).slice(0, 3).map((l) => `${esc(ctx.fmt.datetime(l.at))} ${esc(l.actor_name)} ${esc(ACTION_ZH[l.action] || l.action)}`).join('<br>') || '—'}</td>
+      <td class="c-st c-mo">${v.acct_no ? '' : '<span class="tag tag-warn">未設定帳戶</span>'}</td>
+      <td class="c-msub">${esc(msub)}</td>
+      <td class="c-act"><div class="rmx-acts">${menu}</div></td>
+    </tr>`;
   }
 
   async function load() {
     const r = await ctx.api.call('remit', 'apvVendorList', {});
     if (!alive) return;
-    if (!r || !r.ok) { el.innerHTML = `<div class="card" data-role="remit-error"><p class="text-muted">${esc(errText(r))}</p></div>`; return; }
+    if (!r || !r.ok) { el.innerHTML = `<div class="rmx-root"><div class="rmx-card" data-role="remit-error"><p class="rmx-empty">${esc(errText(r))}</p></div></div>`; return; }
     list = (r.data && r.data.vendors) || [];
     render();
   }
@@ -96,28 +109,59 @@ export function mountVendors(el, ctx) {
     load();
   }
 
+  function runAct(a, v) {
+    if (a === 'edit') openVendorForm(ctx, v).then((ok) => { if (ok && alive) load(); });
+    else if (a === 'toggle') onToggle(v);
+  }
+
+  /** 手機：點一列 → 底部面板（平台對話框）列出這家廠商與動作 */
+  async function openPanel(v) {
+    const kv = (k, x) => `<div class="kv"><span>${esc(k)}</span><span>${x}</span></div>`;
+    const box = domOf(`<div class="rmx-pn" data-role="vendor-panel">
+      ${kv('銀行', bankCell(v))}${kv('戶名', esc(v.acct_name) || '—')}${kv('帳號', v.acct_no ? esc(v.acct_no) : '<span class="bad">未設定帳戶</span>')}${v.note ? kv('備註', esc(v.note)) : ''}${v.active ? '' : kv('狀態', '已停用')}
+      ${kv('最近異動', (v.log || []).slice(0, 3).map((l) => `${esc(ctx.fmt.datetime(l.at))} ${esc(l.actor_name)} ${esc(ACTION_ZH[l.action] || l.action)}`).join('<br>') || '—')}</div>`);
+    const x = await ctx.ui.dialog({ title: v.name, body: box, actions: [
+      { label: '修改', value: 'edit', variant: 'primary' },
+      { label: v.active ? '停用' : '重新啟用', value: 'toggle', variant: v.active ? 'danger' : 'secondary' },
+      { label: '關閉', value: null, variant: 'secondary' }] });
+    if (x && alive) runAct(x, v);
+  }
+
   function onClick(e) {
-    const b = e.target && e.target.closest && e.target.closest('[data-act]');
-    if (!b) return;
+    const t = e.target;
+    const b = t && t.closest && t.closest('[data-act]');
+    if (!b) {
+      // 點一列：電腦＝修改；手機＝開面板。點在按鈕、選單、輸入框上不算
+      if (!t || !t.closest || t.closest('.rmx-dw, button, a, input, select, label')) return;
+      const tr = t.closest('[data-role="vendor-row"]');
+      const row = tr && list.find((x) => x.id === tr.getAttribute('data-id'));
+      if (!row) return;
+      if (isMobile()) openPanel(row); else runAct('edit', row);
+      return;
+    }
     const a = b.getAttribute('data-act');
     if (a === 'add') { openVendorForm(ctx, {}).then((ok) => { if (ok && alive) load(); }); return; }
     const v = list.find((x) => x.id === b.getAttribute('data-id'));
     if (!v) return;
-    if (a === 'edit') openVendorForm(ctx, v).then((ok) => { if (ok && alive) load(); });
-    else if (a === 'toggle') onToggle(v);
+    runAct(a, v);
   }
   function onInput(e) {
     if (e.target && e.target.getAttribute && e.target.getAttribute('data-role') === 'q') {
       q = e.target.value;
       const pos = e.target.selectionStart;
       render();
-      const inp = el.querySelector('[data-role="q"]');
-      if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) { /* ignore */ } }
+      restoreSearch(el, 'vd-q', pos);
     }
+  }
+  function onKey(e) {
+    if (e.key !== 'Enter' || !e.target || !e.target.matches || !e.target.matches('tr[data-role="vendor-row"]')) return;
+    onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
-  el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+  el.addEventListener('keydown', onKey);
+  stopMenus = trackMenus(el);
+  el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); };
+  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
 }
