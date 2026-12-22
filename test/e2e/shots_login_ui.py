@@ -611,20 +611,21 @@ REACH_JS = r"""() => {
 
 
 def dark_fraction(png_path, w, h):
-    """手機：下半部「整條都是深色」的列有多少比例（亮度 < 80 的像素佔該列一半以上才算）。文字、輸入框邊框不會讓一列過半變深，
-    大片深灰底（舊版下半部）或沒拿掉的照片會。"""
+    """手機：下半部「整條都是深灰」的列有多少比例（亮度 < 80 且幾乎無色的像素佔該列一半以上才算）。
+    文字、輸入框邊框、藍色按鈕不會讓一列過半變深灰；大片深灰底（舊版下半部）或沒拿掉的照片會。"""
     try:
         from PIL import Image
     except ImportError:
         return None
-    im = Image.open(png_path).convert('L')
+    im = Image.open(png_path).convert('RGB')
     W, H = im.size
     rows = 0
     dark_rows = 0
     for y in range(H // 2, H, 2):
         row = [im.getpixel((x, y)) for x in range(0, W, 3)]
         rows += 1
-        if sum(1 for v in row if v < 80) > len(row) * 0.5:
+        dark = sum(1 for (r, g, b) in row if (0.299 * r + 0.587 * g + 0.114 * b) < 80 and max(r, g, b) - min(r, g, b) < 40)
+        if dark > len(row) * 0.5:
             dark_rows += 1
     return dark_rows / float(rows or 1)
 
