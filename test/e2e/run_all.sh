@@ -1,5 +1,5 @@
 #!/bin/bash
-# e2e 十九支總跑（task.md T4-1）：一次跑一支、間隔 20 秒——port 進 TIME_WAIT 會衝突，
+# e2e 總跑（task.md T4-1）：一次跑一支、間隔 20 秒——port 進 TIME_WAIT 會衝突，
 # 不要圖快改成平行（間隔秒數可用 E2E_GAP 改）。埠：被佔用就自動換空埠（common.py pick_port），也可用 E2E_PORT_OFFSET 整體偏移。任何一支失敗立刻停（set -e），Errno 48 是 port 沒釋放不是測試失敗。
 set -e
 cd "$(dirname "$0")"
@@ -47,4 +47,4 @@ for i in "${!TESTS[@]}"; do
 done
 
 echo
-echo "e2e 二十八支全部通過"
+echo "e2e ${#TESTS[@]} 支全部通過"
