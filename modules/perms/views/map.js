@@ -1,13 +1,15 @@
 /**
  * modules/perms/views/map.js — 對照表分頁（版本 B：先選身分、再開關功能；spec §7.1-1、§13.1、§13.2）
- * 左：身分清單（含人數）；右：選中身分的 11 個功能開關；底：未儲存摘要＋還原＋儲存（先 preview 名單、確認才正式送出）；
- * 上：搜尋同仁（permWho）。鎖碼功能（permMapGet.locked）對非 admin 顯示「只有系統管理員能改」並 disabled。
+ * 2026-12-22 改外觀（只改畫面，請求與判斷都沒動）：工具列＝查同仁搜尋＋右上「這頁怎麼用？」；左：身分清單依階梯分段（含人數；手機換成下拉）；
+ * 右：選中身分的功能開關依「人／店／錢／系統設定…」分組、一項一行＋一句白話；底：固定的「放棄／看名單再儲存」＋「改了 N 項：公告管理 關 → 開」
+ * （先 preview 名單、確認才正式送出）。鎖碼功能（permMapGet.locked）對非 admin 顯示「只有系統管理員能改」並 disabled。
  */
 'use strict';
 
 import {
   featureRows, errorText, identityGroups, identityName, isOn, pendingChanges, buildPayload,
-  alsoFrom, changeSummary, previewView, whoLines, scopeLabel, FEATURE_DESC
+  alsoFrom, previewView, whoLines, scopeLabel, FEATURE_DESC,
+  featureGroups, onCount, changeBarText, noPermText, PU_CSS, PU_SEARCH_ICON, puTrack
 } from '../lib.js';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -23,25 +25,30 @@ export function mountMap(el, ctx) {
   let searchTimer = null;
   let searchSeq = 0;
 
-  el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+  const HELP_TEXT = '先選左邊的身分，再開關右邊的功能。改完先不生效，按底下的「儲存」確認名單後才生效；同仁下次登入或重新整理後看到。';
+  const styled = (inner) => `<style>${PU_CSS}</style>${inner}`;
+  const msgCard = (text, title) => styled(`<div class="pu-root"><div class="pu-card pu-msg">${title ? `<b>${esc(title)}</b>` : ''}${esc(text)}</div></div>`);
+
+  el.innerHTML = styled('<div class="pu-root"><div class="pu-card pu-msg"><span class="text-muted">讀取中…</span></div></div>');
+  const stopTrack = puTrack(el);
 
   async function load() {
     const r = await ctx.api.call('perms', 'permMapGet', {});
     if (!alive) return;
-    if (!r.ok) { el.innerHTML = `<div class="card"><p>${esc(r.error || '讀不到對照表')}</p></div>`; return; }
+    if (!r.ok) { el.innerHTML = msgCard(noPermText(r, 'map') || r.error || '讀不到對照表', noPermText(r, 'map') ? '沒有權限' : ''); return; }
     data = r.data || {};
     pending = {};
     draw();
   }
 
   function drawNotInited() {
-    el.innerHTML = isAdmin
-      ? `<div class="card stack" data-role="not-inited">
-          <div class="card-title">權限設定還沒初始化</div>
+    el.innerHTML = styled(isAdmin
+      ? `<div class="pu-root"><div class="pu-card pu-msg stack" data-role="not-inited">
+          <b>權限設定還沒初始化</b>
           <p class="text-muted">第一次使用要先建立權限用的分頁並放入預設規則。</p>
           <div><button type="button" class="btn btn-primary" data-act="init">初始化</button></div>
-        </div>`
-      : `<div class="card" data-role="not-inited"><div class="card-title">權限設定還沒初始化</div><p class="text-muted">請系統管理員初始化。</p></div>`;
+        </div></div>`
+      : `<div class="pu-root"><div class="pu-card pu-msg" data-role="not-inited"><b>權限設定還沒初始化</b><span class="text-muted">請系統管理員初始化。</span></div></div>`);
   }
 
   // ---------- 畫面骨架 ----------
@@ -51,20 +58,20 @@ export function mountMap(el, ctx) {
     if (!sel || !groups.some((g) => g.items.some((i) => i.key === sel))) {
       sel = groups.length && groups[0].items.length ? groups[0].items[0].key : '';
     }
-    el.innerHTML = `<div class="pm-wrap" data-role="perm-map">
-      <div class="card stack"><div class="card-title">權限對照表</div>
-        <p class="text-muted">先選左邊的身分，再開關右邊的功能。改完先不生效，按底下的「儲存」確認名單後才生效；同仁下次登入或重新整理後看到。</p></div>
-      <div class="pm-search" data-role="who-box">
-        <label class="field-label" for="pm-q">查同仁</label>
-        <input class="input" id="pm-q" data-role="who-input" type="search" placeholder="輸入姓名或編號（例：DZY012）" autocomplete="off">
-        <div class="pm-who-result" data-role="who-result" aria-live="polite"></div>
+    el.innerHTML = styled(`<div class="pu-root" data-role="perm-map">
+      <div class="pu-tb">
+        <label class="pu-searchw" for="pm-q">${PU_SEARCH_ICON}<input class="pu-search" id="pm-q" data-role="who-input" type="search" placeholder="查同仁能用什麼（姓名或編號）" autocomplete="off"></label>
+        <span class="pu-sp"></span>
+        <button type="button" class="pu-link" data-act="help" aria-expanded="false" data-role="help-btn">這頁怎麼用？</button>
       </div>
-      <div class="pm-grid">
-        <div class="pm-roles" data-role="role-list" role="listbox" aria-label="身分"></div>
-        <div class="pm-panel" data-role="role-panel"></div>
+      <div class="pu-help" data-role="help-card" hidden><p class="pu-note">${esc(HELP_TEXT)}</p></div>
+      <div class="pu-card pu-who" data-role="who-result" aria-live="polite" hidden></div>
+      <div class="pu-rolesel"><label class="pu-sr" for="pm-role">身分</label><div class="pu-selw"><select class="pu-in" id="pm-role" data-role="role-select"></select></div></div>
+      <div class="pu-grid">
+        <div class="pu-card pu-roles" data-role="role-list" role="listbox" aria-label="身分"></div>
+        <div class="pu-card pu-panel" data-role="role-panel"><div data-role="panel-body"></div><div class="pu-savebar" data-role="save-bar" data-pu-bar></div></div>
       </div>
-      <div class="pm-bar" data-role="save-bar"></div>
-    </div>`;
+    </div>`);
     drawList();
     drawPanel();
     drawBar();
@@ -77,53 +84,64 @@ export function mountMap(el, ctx) {
     const counts = data.counts || {};
     const dirtyKeys = {};
     pendingChanges(data, pending).forEach((c) => { dirtyKeys[c.key] = true; });
-    host.innerHTML = identityGroups(data).map((g) => `<div class="pm-group" data-group="${esc(g.id)}">
-      <div class="pm-group-title">${esc(g.title)}</div>
+    host.innerHTML = identityGroups(data).map((g) => `<div class="pu-rg" data-group="${esc(g.id)}">
+      <div class="pu-rg-t" data-role="group-name">${esc(g.title)}</div>
       ${g.items.map((it) => {
         const n = counts[it.key];
-        return `<button type="button" class="pm-role${it.key === sel ? ' is-active' : ''}" role="option" aria-selected="${it.key === sel}" data-act="pick" data-key="${esc(it.key)}">
-          <span>${esc(it.name)}${dirtyKeys[it.key] ? ' <span class="pm-dirty" aria-label="有未儲存變更">●</span>' : ''}</span>
+        return `<button type="button" class="pu-role${it.key === sel ? ' is-active' : ''}" role="option" aria-selected="${it.key === sel}" data-act="pick" data-key="${esc(it.key)}">
+          <span>${esc(it.name)}${dirtyKeys[it.key] ? ' <span class="pu-dirty" aria-label="有未儲存變更">●</span>' : ''}</span>
           <small data-role="role-count">${typeof n === 'number' ? `${n} 人` : ''}</small></button>`;
       }).join('')}
     </div>`).join('');
     host.scrollTop = top;
+    // 手機：同一份身分清單換成下拉（分段用 optgroup）
+    const sl = el.querySelector('[data-role="role-select"]');
+    if (sl) {
+      sl.innerHTML = identityGroups(data).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map((it) => {
+        const n = counts[it.key];
+        return `<option value="${esc(it.key)}"${it.key === sel ? ' selected' : ''}>${dirtyKeys[it.key] ? '● ' : ''}${esc(it.name)}${typeof n === 'number' ? `（${n} 人）` : ''}</option>`;
+      }).join('')}</optgroup>`).join('');
+      sl.value = sel;
+    }
   }
 
   function drawPanel() {
-    const host = el.querySelector('[data-role="role-panel"]');
+    const host = el.querySelector('[data-role="panel-body"]');
     if (!host) return;
-    if (!sel) { host.innerHTML = '<p class="text-muted">沒有可選的身分</p>'; return; }
+    if (!sel) { host.innerHTML = '<p class="pu-empty">沒有可選的身分</p>'; return; }
     const counts = data.counts || {};
     const n = counts[sel];
-    const rows = featureRows(data).map((row) => {
+    const rowHtml = (row) => {
       const editable = isAdmin || !row.locked;
       const on = isOn(data, pending, sel, row.perm);
       const changed = on !== isOn(data, null, sel, row.perm);
       const also = alsoFrom(data, pending, sel, row.perm);
-      return `<div class="pm-row" data-role="feature-row" data-perm="${esc(row.perm)}"${row.locked ? ' data-locked="1"' : ''}>
-        <div>
-          <div class="pm-row-title">${esc(row.name)}${row.locked ? ' <span class="pm-locktag" data-role="lock-note">只有系統管理員能改</span>' : ''}</div>
-          <div class="pm-row-desc">${esc(FEATURE_DESC[row.perm] || '')}</div>
-          ${also.length ? `<div class="pm-also" data-role="also">也從『${esc(also.join('』『'))}』拿到</div>` : ''}
+      return `<div class="pu-row" data-role="feature-row" data-perm="${esc(row.perm)}"${row.locked ? ' data-locked="1"' : ''}>
+        <div class="pu-rt">
+          <b>${esc(row.name)}${row.locked ? ' <span class="pu-lock" data-role="lock-note">只有系統管理員能改</span>' : ''}</b>
+          <div class="pu-rd">${esc(FEATURE_DESC[row.perm] || '')}</div>
+          ${also.length ? `<div class="pu-also" data-role="also">也從『${esc(also.join('』『'))}』拿到</div>` : ''}
         </div>
-        <button type="button" class="pm-switch${on ? ' is-on' : ''}${changed ? ' is-changed' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(row.name)}"
+        <button type="button" class="pu-sw${on ? ' is-on' : ''}${changed ? ' is-changed' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(row.name)}"
           data-act="toggle" data-perm="${esc(row.perm)}"${editable ? '' : ' disabled'}></button>
       </div>`;
-    }).join('');
-    host.innerHTML = `<div class="pm-who"><b data-role="role-name">${esc(identityName(data, sel))}</b>
-      <span class="text-muted">${typeof n === 'number' ? `目前 ${n} 人・` : ''}每個人都另外有「我的資料、公告專區」</span></div>${rows}`;
+    };
+    const groups = featureGroups(featureRows(data)).map((g) => `<div class="pu-gt" data-role="group-title" data-group="${esc(g.id)}">${esc(g.title)}</div>${g.rows.map(rowHtml).join('')}`).join('');
+    host.innerHTML = `<div class="pu-ph"><b data-role="role-name">${esc(identityName(data, sel))}</b>
+      <span>${typeof n === 'number' ? `目前 ${n} 人・` : ''}開了 ${onCount(data, pending, sel)} 項・每個人都另外有「我的資料、公告專區」</span></div>${groups}`;
   }
 
   function drawBar() {
     const host = el.querySelector('[data-role="save-bar"]');
     if (!host) return;
     const changes = pendingChanges(data, pending);
-    host.innerHTML = `<div class="pm-bar-msg" data-role="bar-msg">${changes.length
-      ? `未儲存：<b>${esc(changeSummary(data, changes))}</b>`
-      : '<span class="text-muted">沒有未儲存的變更</span>'}</div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-secondary" data-act="revert"${changes.length ? '' : ' disabled'}>還原</button>
-        <button type="button" class="btn btn-primary" data-act="save"${changes.length ? '' : ' disabled'}>儲存</button>
+    const bar = changeBarText(data, changes);
+    host.innerHTML = `<div class="pu-bmsg" data-role="bar-msg"${bar.count ? ` title="${esc(bar.full)}"` : ''}>${bar.count
+      ? `<b>${esc(bar.head)}</b><span class="pu-bd">${esc(bar.detail)}</span>`
+      : '沒有未儲存的變更'}</div>
+      <div class="pu-bbtn">
+        <button type="button" class="btn btn-secondary pu-btn" data-act="revert"${changes.length ? '' : ' disabled'}>放棄</button>
+        <button type="button" class="btn btn-primary pu-btn" data-act="save"${changes.length ? '' : ' disabled'}>看名單再儲存</button>
       </div>`;
   }
 
@@ -206,14 +224,15 @@ export function mountMap(el, ctx) {
   function drawWho(items, msg) {
     const host = el.querySelector('[data-role="who-result"]');
     if (!host) return;
-    if (msg !== undefined) { host.innerHTML = msg ? `<p class="text-muted" data-role="who-msg">${esc(msg)}</p>` : ''; return; }
+    if (msg !== undefined) { host.innerHTML = msg ? `<p class="pu-empty" data-role="who-msg">${esc(msg)}</p>` : ''; host.hidden = !msg; return; }
+    host.hidden = false;
     host.innerHTML = items.map((it) => {
       const lines = whoLines(it);
       const scope = scopeLabel(it.audit_scope, it.perms);
-      return `<div class="pm-who-item" data-role="who-item" data-emp="${esc(it.emp_no)}">
+      return `<div class="pu-wi" data-role="who-item" data-emp="${esc(it.emp_no)}">
         <div><b>${esc(it.name)}</b>（${esc(it.emp_no)}）<span class="text-muted">${esc([it.unit_name, it.dept_name, it.title_name].filter(Boolean).join('・'))}</span></div>
         ${lines.length
-          ? `<ul class="pm-who-list">${lines.map((l) => `<li data-perm="${esc(l.perm)}"><b>${esc(l.name)}</b>　<span class="text-muted">${esc(l.texts.join('、'))}</span></li>`).join('')}</ul>`
+          ? `<ul class="pu-wl">${lines.map((l) => `<li data-perm="${esc(l.perm)}"><b>${esc(l.name)}</b>　<span class="text-muted">${esc(l.texts.join('、'))}</span></li>`).join('')}</ul>`
           : '<div class="text-muted">目前沒有額外的功能（每個人都有「我的資料、公告專區」）</div>'}
         ${scope ? `<div class="text-muted">稽核範圍：${esc(scope)}</div>` : ''}
       </div>`;
@@ -252,19 +271,32 @@ export function mountMap(el, ctx) {
     if (!btn || !el.contains(btn) || btn.disabled) return;
     const act = btn.getAttribute('data-act');
     if (act === 'pick') { sel = btn.getAttribute('data-key'); drawList(); drawPanel(); }
+    else if (act === 'help') {
+      const card = el.querySelector('[data-role="help-card"]');
+      if (card) { card.hidden = !card.hidden; btn.setAttribute('aria-expanded', card.hidden ? 'false' : 'true'); }
+    }
     else if (act === 'toggle') onToggle(btn.getAttribute('data-perm'));
     else if (act === 'revert') onRevert();
     else if (act === 'save') onSave();
     else if (act === 'init') onInit();
   };
+  const onChange = (ev) => {
+    if (!ev.target.matches || !ev.target.matches('[data-role="role-select"]')) return;
+    sel = ev.target.value;
+    drawList();
+    drawPanel();
+  };
   el.addEventListener('click', onClick);
+  el.addEventListener('change', onChange);
   el.addEventListener('input', onInput);
   el.addEventListener('keydown', onKeydown);
   load();
   return () => {
     alive = false;
     clearTimeout(searchTimer);
+    stopTrack();
     el.removeEventListener('click', onClick);
+    el.removeEventListener('change', onChange);
     el.removeEventListener('input', onInput);
     el.removeEventListener('keydown', onKeydown);
     if (openDialog && typeof openDialog.close === 'function') openDialog.close(false);
