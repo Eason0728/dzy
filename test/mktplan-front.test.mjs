@@ -170,5 +170,14 @@ ok(/purgeStash\(uid\(\)\)/.test(planJs) && /takeDraft\(uid\(\), st\.planId\)/.te
 ok(/async function newPlanDialog\(\) \{\s*\n\s*if \(st\.saving\)/.test(planJs), 'N8：儲存中按「新增計畫」→ 先擋，不開視窗');
 ok(/function restoreDraft\(\)[\s\S]*?if \(st\.q\) \{[\s\S]*?st\.q = '';[\s\S]*?qi\.value = '';[\s\S]*?\}[\s\S]*?st\.ed = s\.k/.test(planJs), 'N7：還原草稿前先清搜尋條件並同步搜尋框');
 
+// 2026-12-22 晚：預設全公司可看、只有行銷部可改——畫面上的說明要跟著改（不能再寫「只有行銷部門」）
+{
+  const permsLib = fs.readFileSync(path.join(ROOT, 'modules/perms/lib.js'), 'utf8');
+  const vLine = (permsLib.match(/'platform\.mktplan-view': '看行銷[^\n]*/) || [''])[0];
+  const eLine = (permsLib.match(/'platform\.mktplan-edit': '改行銷[^\n]*/) || [''])[0];
+  ok(/全公司預設有/.test(vLine) && !/行銷部門預設有/.test(vLine) && /行銷部門預設有/.test(eLine), '權限設定說明：查看＝全公司預設有、編輯＝行銷部門預設有', [vLine, eLine]);
+  ok(/補上預設規則（全公司都能看、行銷部門可以改）/.test(planJs) && !/補上行銷部門的預設規則/.test(planJs), '初始化說明：寫明全公司可看、行銷部可改');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -1,5 +1,5 @@
 // test/mktplan.mock.test.mjs —— 行銷部門「年度計畫」後端（MktPlan.gs）＋權限碼＋試跑清單（2026-12-22）
-// 權限（無權／僅看／僅編輯／行銷部／admin／停用）、未初始化、setup 重按、衝突、整批拒絕、特殊字串往返、2000 字、紀錄、CSV 純函式。
+// 權限（無權／僅看／僅編輯／行銷部／admin／停用；2026-12-22 晚起初始化後全公司可看）、未初始化、setup 重按與舊狀態升級、衝突、整批拒絕、特殊字串往返、2000 字、紀錄、CSV 純函式。
 // ⚠ dzy 是 public repo：計畫內容、人名一律自編（虛構的品牌活動）。
 'use strict';
 
@@ -39,7 +39,14 @@ const SPECIAL = ['250', '007', '=1+1', '1/6', '  前後空白  ', '第一行\n�
   const mut = code.slice(code.indexOf('var MUTATING_ACTIONS'), code.indexOf('if (MUTATING_ACTIONS[action])'));
   ok(mut.length > 100 && !/mktplan/.test(mut), '1i 不列 MUTATING_ACTIONS（自己上鎖）');
   ok(sb.CODE_BATCH_READ_ACTIONS.every((a) => !/^mktplan/.test(a)), '1j 不進首頁 batchRead');
-  ok(eq(Array.from(sb.MKT_PERM_DEFAULT_RULES, (r) => Array.from(r)), [['hq', 'marketing', '*', 'platform.mktplan-view'], ['hq', 'marketing', '*', 'platform.mktplan-edit']]), '1k 預設規則只有行銷部全部職稱');
+  const DEF = Array.from(sb.MKT_PERM_DEFAULT_RULES, (r) => Array.from(r));
+  ok(eq(DEF, [['hq', 'marketing', '*', 'platform.mktplan-view'], ['hq', 'marketing', '*', 'platform.mktplan-edit'],
+    ['store', '', '*', 'platform.mktplan-view'], ['office', '', '*', 'platform.mktplan-view'], ['hq', '', '*', 'platform.mktplan-view']]), '1k 預設規則：行銷部可看可改（前兩條不變）＋三個階梯各一條全部職稱查看', DEF);
+  // 1k2 鎖住「Perms.gs 將來多一個單位階梯，全公司查看會漏掉那個階梯」：perm_map 沒有「全部階梯」寫法，只能每個階梯一條
+  const viewAll = DEF.filter((r) => r[3] === 'platform.mktplan-view' && r[1] === '' && r[2] === '*').map((r) => r[0]).sort();
+  ok(eq(viewAll, Array.from(sb.PERM_LADDERS).sort()), '1k2 全公司查看＝PERM_LADDERS 每個階梯各一條（不分部門、全部職稱）；PERM_LADDERS 多了階梯這條會紅，要補 MKT_PERM_DEFAULT_RULES 並請 admin 重按初始化', { viewAll, ladders: Array.from(sb.PERM_LADDERS) });
+  ok(DEF.filter((r) => r[3] === 'platform.mktplan-edit').every((r) => r[0] === 'hq' && r[1] === 'marketing') && DEF.filter((r) => r[3] === 'platform.mktplan-edit').length === 1, '1k3 編輯碼的預設規則只有 hq/marketing/* 一條（沒有順帶放寬）');
+  ok(DEF.every((r) => ['platform.mktplan-view', 'platform.mktplan-edit'].indexOf(r[3]) !== -1), '1k4 預設規則只碰年度計畫兩碼');
   ok(sb.PERM_DEFAULT_RULES.every((r) => !/mktplan/.test(r[3])), '1l 沒動 PERM_DEFAULT_RULES（正式 perm_map 已初始化，靠模組 seed）');
 }
 
@@ -108,6 +115,16 @@ const SPECIAL = ['250', '007', '=1+1', '1/6', '  前後空白  ', '第一行\n�
 
 // ── 3. 未初始化、setup ──
 ok(post('mktplanMeta', {}, T('mkt')).error === 'forbidden', '3a 還沒初始化：行銷部還沒有規則 → forbidden（規則由 setup 補）');
+// 後端「沒有碼＝沒有權限」：還沒初始化（perm_map 沒有年度計畫規則）時，一般帳號六支全部擋
+const PLAIN = ['none', 'storeSm', 'ckFt', 'storePt', 'office'];   // 總部非行銷、門市店長、央廚、計時、品牌辦公室（都沒有個別例外）
+{
+  const pre = [['mktplanMeta', {}], ['mktplanGet', { plan_id: 'mzt-2031' }], ['mktplanHistory', { plan_id: 'mzt-2031', month: 1, kind: 'event', week: 1 }],
+    ['mktplanCreate', { brand: 'mzt', year: 2031 }], ['mktplanCellSave', { plan_id: 'mzt-2031', month: 1, kind: 'event', week: 1, text: '虛構', expected_ver: 0 }],
+    ['mktplanImport', { plan_id: 'mzt-2031', mode: 'preview', csv: '月份,本月主軸,項目,W1,W2,W3,W4\n1月,,活動,x,,,\n' }]];
+  const bad = [];
+  PLAIN.forEach((k) => pre.forEach(([a, p]) => { const r = post(a, p, T(k)); if (r.error !== 'forbidden') bad.push([k, a, r.error]); }));
+  ok(bad.length === 0, '3a2 還沒初始化：總部非行銷／門市／央廚／計時／品牌辦公室 六支全部 forbidden', bad);
+}
 const m0 = post('mktplanMeta', {}, A);
 ok(m0.ok && m0.data.ready === false && m0.data.is_admin && m0.data.plans.length === 0, '3b admin 看 Meta：ready false（前端顯示未初始化）', m0);
 const mv0 = post('mktplanMeta', {}, T('viewer'));
@@ -118,12 +135,22 @@ ok(post('mktplanSetup', {}, T('mktHm')).error === 'forbidden' && post('mktplanSe
 ok(post('mktplanSetup', {}, '').error === 'unauthorized', '3g 沒登入不能初始化');
 const pm0 = app.sheets.perm_map._rows().length;
 const s1 = post('mktplanSetup', {}, A);
-ok(s1.ok && eq(s1.data.created, ['mkt_plans', 'mkt_plan_cells', 'mkt_plan_log']) && s1.data.permAdded.length === 2, '3h admin 初始化：建三個分頁＋補 2 條規則', s1);
-ok(app.sheets.perm_map._rows().length === pm0 + 2, '3i perm_map 多 2 列');
-const added = app.sheets.perm_map._rows().slice(-2).map((r) => r.slice(1, 6).join('|'));
-ok(eq(added, ['hq|marketing|*|platform.mktplan-view|TRUE', 'hq|marketing|*|platform.mktplan-edit|TRUE']), '3j 補的是 hq/marketing/* 兩碼', added);
+ok(s1.ok && eq(s1.data.created, ['mkt_plans', 'mkt_plan_cells', 'mkt_plan_log']) && s1.data.permAdded.length === 5, '3h admin 初始化：建三個分頁＋補 5 條規則', s1);
+ok(app.sheets.perm_map._rows().length === pm0 + 5, '3i perm_map 多 5 列');
+const added = app.sheets.perm_map._rows().slice(-5).map((r) => r.slice(1, 6).join('|'));
+ok(eq(added, ['hq|marketing|*|platform.mktplan-view|TRUE', 'hq|marketing|*|platform.mktplan-edit|TRUE',
+  'store||*|platform.mktplan-view|TRUE', 'office||*|platform.mktplan-view|TRUE', 'hq||*|platform.mktplan-view|TRUE']), '3j 補的是 行銷部兩碼＋三個階梯全部職稱查看', added);
 const s2 = post('mktplanSetup', {}, A);
-ok(s2.ok && s2.data.created.length === 0 && s2.data.permAdded.length === 0 && app.sheets.perm_map._rows().length === pm0 + 2, '3k 再按一次：不重建、不重複補', s2);
+ok(s2.ok && s2.data.created.length === 0 && s2.data.permAdded.length === 0 && app.sheets.perm_map._rows().length === pm0 + 5, '3k 再按一次：不重建、不重複補', s2);
+{
+  // 補進去的規則經得起權限設定的驗證（跟 admin 在畫面上手動加的是同一種規則）
+  const org = sb.permOrgIndex_();
+  const v = Array.from(sb.MKT_PERM_DEFAULT_RULES).map((r) => sb.permValidateRule_({ ladder: r[0], dept: r[1], title: r[2], perm: r[3] }, org, false));
+  ok(v.every((x) => x === null), '3k2 五條預設規則都通過 permValidateRule_（非 admin 也能在權限設定改）', v);
+  const mg = post('permMapGet', {}, A);
+  const mine = mg.ok ? mg.data.rules.filter((r) => /mktplan/.test(r.perm)).map((r) => [r.ladder, r.dept, r.title, r.perm].join('|')) : [];
+  ok(mine.length === 5 && mine.indexOf('store||*|platform.mktplan-view') !== -1, '3k3 權限設定（permMapGet）看得到這 5 條、可以個別關', mine);
+}
 ok(eq(app.sheets.mkt_plan_cells._rows(), [Array.from(sb.MKT_CELLS_H)]) && eq(app.sheets.mkt_plan_log._rows(), [Array.from(sb.MKT_LOG_H)]) && eq(app.sheets.mkt_plans._rows(), [Array.from(sb.MKT_PLANS_H)]), '3l 三個分頁只有表頭（重按不多列）');
 
 // ── 4. 權限矩陣 ──
@@ -134,7 +161,21 @@ const WRITES = [['mktplanCreate', { brand: 'mala', year: 2031 }], ['mktplanCellS
   ['mktplanImport', { plan_id: PID, mode: 'preview', csv: '月份,本月主軸,項目,W1,W2,W3,W4\n1月,,活動,x,,,\n' }]];
 {
   const before = snap();
-  ok(READS.concat(WRITES).every(([a, p]) => post(a, p, T('none')).error === 'forbidden'), '4b 沒權限的人：六支全部 forbidden');
+  // 4b（2026-12-22 晚改：初始化後全公司都能看）：沒有個別例外的總部非行銷、門市、央廚、計時、品牌辦公室 → 三支讀取 ok、三支寫入＋初始化 forbidden
+  {
+    const bad = [];
+    PLAIN.forEach((k) => {
+      READS.forEach(([a, p]) => { const r = post(a, p, T(k)); if (!r.ok) bad.push([k, a, r.error]); });
+      WRITES.concat([['mktplanSetup', {}], ['mktplanImport', { plan_id: PID, mode: 'commit', csv: '月份,本月主軸,項目,W1,W2,W3,W4\n1月,,活動,x,,,\n', expected: {} }]]).forEach(([a, p]) => { const r = post(a, p, T(k)); if (r.error !== 'forbidden') bad.push([k, a, r.error]); });
+      const me = post('mktplanMeta', {}, T(k)).data;
+      if (!me || !me.can_view || me.can_edit) bad.push([k, 'meta', me && me.can_view, me && me.can_edit]);
+    });
+    ok(bad.length === 0, '4b 初始化後：總部非行銷／門市店長／央廚／計時／品牌辦公室 Meta、Get、History 可讀，Create、CellSave、Import（preview／commit）、Setup 全部 forbidden', bad);
+    const g = post('mktplanGet', { plan_id: PID }, T('ckFt'));
+    ok(g.ok && Array.isArray(g.data.cells) && g.data.can_edit !== true, '4b2 央廚帳號讀得到整份計畫格子', g.ok ? Object.keys(g.data) : g);
+    const csvR = post('mktplanGet', { plan_id: PID, format: 'csv' }, T('storePt'));
+    ok(csvR.ok && typeof csvR.data.csv === 'string' && csvR.data.csv.charCodeAt(0) === 0xFEFF, '4b3 計時帳號可匯出 CSV', csvR.ok ? '' : csvR);
+  }
   ok(READS.every(([a, p]) => post(a, p, T('viewer')).ok), '4c 只能看：三支讀取 ok');
   const vw = WRITES.map(([a, p]) => post(a, p, T('viewer')));
   ok(vw.every((r) => r.error === 'forbidden' && /只能查看/.test(r.message)), '4d 只能看：三支寫入 forbidden', vw);
@@ -305,6 +346,70 @@ const getCell = (pos, k) => post('mktplanGet', { plan_id: PID }, T(k || 'viewer'
   ok(part.ok && part.data.missing.length === 47 && part.data.changes.every((c) => c.month === 2), '8y 只有部分列的檔案：沒列到的不動（missing 47）', part.data && part.data.changes);
   const meta = post('mktplanMeta', {}, T('viewer')).data.plans.find((p) => p.plan_id === PID);
   ok(meta.filled === post('mktplanGet', { plan_id: PID }, T('viewer')).data.cells.filter((c) => c.text !== '').length && meta.filled > 0, '8z Meta 的 filled＝有內容的格數');
+}
+
+// ── 9. 全公司查看：編輯碼沒放寬、停用帳號、把規則拿掉就回到被擋（2026-12-22 晚） ──
+{
+  const MKT_SIDE = ['mkt', 'mktHm', 'gone', 'editorEx'];   // 行銷部同仁＋個別例外給編輯碼的人
+  const permsOf = (k) => { const r = post('me', {}, T(k)); return r.ok ? r.data.perms : null; };
+  const leaked = Object.keys(P).filter((k) => MKT_SIDE.indexOf(k) === -1).filter((k) => { const pp = permsOf(k); return !pp || pp.indexOf('platform.mktplan-edit') !== -1; });
+  ok(leaked.length === 0, '9a 編輯碼沒有順帶給任何非行銷部的人（me.perms 都沒有 platform.mktplan-edit）', leaked);
+  const editRules = app.sheets.perm_map._rows().slice(1).filter((r) => r[4] === 'platform.mktplan-edit').map((r) => r.slice(1, 6).join('|'));
+  ok(eq(editRules, ['hq|marketing|*|platform.mktplan-edit|TRUE']), '9b perm_map 的編輯碼規則只有 hq/marketing/* 一條', editRules);
+  ok(post('mktplanCellSave', { plan_id: PID, month: 6, kind: 'note', week: 4, text: '虛構行銷仍可改', expected_ver: 0 }, T('mkt')).ok, '9c 行銷部同仁仍可改');
+
+  // 停用一位門市帳號（品牌辦公室同理）：舊 token 全擋
+  const offTok = T('office');
+  ok(post('mktplanMeta', {}, offTok).ok, '9d 停用前：品牌辦公室同仁看得到');
+  ok(post('staffSetActive', { emp_no: P.office.emp, active: false }, A).ok, '9e admin 停用品牌辦公室同仁');
+  ok(READS.concat(WRITES).every(([a, p]) => { const r = post(a, p, offTok); return r.ok === false && (r.error === 'unauthorized' || r.error === 'forbidden'); }), '9f 停用帳號：六支全部擋下（全公司查看不會放行停用的人）');
+
+  // 在權限設定把三條「全部職稱查看」關掉（permMapSave remove＝列標成 active FALSE）→ 一般帳號回到被擋；證明不是寫死在程式裡
+  const rowsNow = app.sheets.perm_map._rows();
+  const allIds = rowsNow.slice(1).filter((r) => r[3] === '*' && r[2] === '' && r[4] === 'platform.mktplan-view').map((r) => String(r[0]));
+  ok(allIds.length === 3, '9g 找到三條全部職稱查看規則', allIds);
+  const rm = post('permMapSave', { remove: allIds }, A);
+  ok(rm.ok && rm.data.removed.length === 3, '9h admin 在權限設定關掉這三條', rm);
+  const back = [];
+  ['none', 'storeSm', 'ckFt', 'storePt'].forEach((k) => READS.concat(WRITES).forEach(([a, p]) => { const r = post(a, p, T(k)); if (r.error !== 'forbidden') back.push([k, a, r.error]); }));
+  ok(back.length === 0, '9i 規則拿掉後：總部非行銷／門市／央廚／計時 六支全部 forbidden（沒有碼＝沒有權限）', back);
+  ok(post('mktplanMeta', {}, T('viewer')).ok && post('mktplanMeta', {}, T('mktHm')).data.can_edit, '9j 個別例外給查看的人、行銷部不受影響');
+  const pmN = app.sheets.perm_map._rows().length;
+  const before9 = JSON.stringify(app.sheets.perm_map._rows());
+  const s9 = post('mktplanSetup', {}, A);
+  ok(s9.ok && s9.data.permAdded.length === 0 && app.sheets.perm_map._rows().length === pmN && JSON.stringify(app.sheets.perm_map._rows()) === before9, '9k 關掉後再按初始化：不會重新打開、也不多補（尊重權限設定的手動修改）', s9);
+  ok(post('mktplanMeta', {}, T('storeSm')).error === 'forbidden', '9l 重按初始化後門市店長仍被擋');
+}
+
+// ── 10. 舊狀態升級：perm_map 只有第一版的行銷部兩條 → 新版再按初始化只補三條全公司查看 ──
+{
+  const w2 = buildWorld();
+  const A2 = w2.sb.__admin;
+  const NEW = w2.sb.MKT_PERM_DEFAULT_RULES;
+  w2.sb.MKT_PERM_DEFAULT_RULES = [['hq', 'marketing', '*', 'platform.mktplan-view'], ['hq', 'marketing', '*', 'platform.mktplan-edit']];   // 第一版（今晚上線那版）的預設規則
+  const old = w2.post('mktplanSetup', {}, A2);
+  w2.sb.MKT_PERM_DEFAULT_RULES = NEW;   // 換上新版程式
+  ok(old.ok && old.data.permAdded.length === 2, '10a 第一版初始化：只補行銷部兩條', old);
+  ok(w2.post('mktplanMeta', {}, w2.people.storeSm.token).error === 'forbidden' && w2.post('mktplanMeta', {}, w2.people.none.token).error === 'forbidden', '10b 舊狀態：門市、總部非行銷看不到');
+  // 舊狀態下 admin 手動把行銷部的查看規則關掉（模擬「別人手動改過」），也手動加一條無關規則
+  const pmRows = () => w2.app.sheets.perm_map._rows();
+  const mktViewId = String(pmRows().slice(1).find((r) => r[2] === 'marketing' && r[4] === 'platform.mktplan-view')[0]);
+  ok(w2.post('permMapSave', { remove: [mktViewId], add: [{ ladder: 'store', dept: '', title: 'sm', perm: 'dorm.read' }] }, A2).ok, '10c 舊狀態下 admin 手動改了兩處');
+  const oldRows = pmRows();
+  const up = w2.post('mktplanSetup', {}, A2);
+  const rowsUp = pmRows();
+  ok(up.ok && up.data.created.length === 0 && up.data.permAdded.length === 3 && rowsUp.length === oldRows.length + 3, '10d 新版再按初始化：只多 3 列', up);
+  ok(eq(rowsUp.slice(0, oldRows.length), oldRows), '10e 既有規則（含手動關掉的行銷部查看、手動加的規則）逐字不變');
+  ok(eq(rowsUp.slice(-3).map((r) => r.slice(1, 6).join('|')), ['store||*|platform.mktplan-view|TRUE', 'office||*|platform.mktplan-view|TRUE', 'hq||*|platform.mktplan-view|TRUE']), '10f 補的是三個階梯的全部職稱查看', rowsUp.slice(-3));
+  const ids = rowsUp.slice(1).map((r) => String(r[0]));
+  ok(new Set(ids).size === ids.length, '10g 規則編號沒有重複');
+  const up2 = w2.post('mktplanSetup', {}, A2);
+  ok(up2.ok && up2.data.permAdded.length === 0 && eq(pmRows(), rowsUp), '10h 再按一次：不再增加、一字不動', up2);
+  const okAll = ['none', 'storeSm', 'ckFt', 'storePt', 'office'].every((k) => { const r = w2.post('mktplanMeta', {}, w2.people[k].token); return r.ok && r.data.can_view && !r.data.can_edit; });
+  ok(okAll, '10i 升級後：總部非行銷／門市／央廚／計時／品牌辦公室 可看不可改');
+  const mm = w2.post('mktplanMeta', {}, w2.people.mkt.token);
+  ok(mm.ok && mm.data.can_edit && w2.post('mktplanCreate', { brand: 'mzt', year: 2032 }, w2.people.mkt.token).ok, '10j 升級後行銷部仍可改（查看規則被手動關掉也照樣看得到：編輯隱含查看）');
+  ok(w2.post('mktplanCreate', { brand: 'mala', year: 2032 }, w2.people.storeSm.token).error === 'forbidden', '10k 升級後門市店長不能新增');
 }
 
 console.log(`\n年度計畫：${passed} 通過，${failed} 失敗`);
