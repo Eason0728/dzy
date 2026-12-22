@@ -18,7 +18,7 @@ export function mountFill(el, ctx) {
     if (!r || !r.ok) { el.innerHTML = `<div class="card"><p>${esc(errText(r))}</p></div>`; return; }
     const d = r.data;
     if (!d.evaluable) {
-      el.innerHTML = '<div class="card"><p>績效評核目前只開放門市與中央工廠同仁填寫。你不在評核名單上，如果覺得有誤，請找人資確認同仁名單上的單位與職稱。</p></div>';
+      el.innerHTML = '<div class="evr-empty" data-role="ev-empty"><div class="evr-empty-i" aria-hidden="true">☆</div><h3>你不在評核名單上</h3><p>績效評核目前只開放門市與中央工廠同仁填寫。如果覺得有誤，請找人資確認同仁名單上的單位與職稱。</p></div>';
       return;
     }
     if (!d.bankReady) {

@@ -374,7 +374,8 @@ class Expect:
         total = None
         if attitude is not None:
             total = min(r1(attitude + adj_att if performance is None else attitude + adj_att + performance + adj_perf), 100)
-        return {'kind': kind, 'attitude': attitude, 'performance': performance, 'adj': adj_att + adj_perf, 'total': total,
+        subtotal = None if attitude is None else r1(attitude + (performance or 0))
+        return {'kind': kind, 'attitude': attitude, 'performance': performance, 'subtotal': subtotal, 'adj': adj_att + adj_perf, 'total': total,
                 'grade': grade_of(total, self.ds['grade'][p['brand']]), 'wage_idx': wage_idx(self.ds['wage'][p['brand']], total),
                 'att_count': len(att_lists), 'peer_count': len(peers)}
 
@@ -559,8 +560,14 @@ def main():
             check(True, '② 店長評完全店 %d 人送出' % len(sm_rated))
             click_tabs(page, 'eval', '② 店長 績效評核')
             # 新人考核
-            goto(page, base, '#/eval/newbie')
+            # 手機分頁列一排只放 4 個，「新人考核」收在「⋯」裡：從「⋯」選單點進去
+            goto(page, base, '#/eval/results')
+            page.wait_for_selector('#ev-unit', timeout=15000)
+            CM.scan(page, 'eval/results 手機分頁列')
+            CM.click(page, page.locator('[data-vt-more]'), '手機分頁列「⋯」', dispatch=True)
+            CM.click(page, page.locator('.vt-menu-item', has_text='新人考核'), '「⋯」選單 → 新人考核', dispatch=True)
             page.wait_for_selector('[data-role="ev-newbie"], :text("目前沒有待考核的新人")', timeout=15000)
+            check('#/eval/newbie' in page.url, '② 375 從「⋯」進新人考核（網址 %s）' % page.url)
             CM.scan(page, 'eval/newbie')
             check(no_hscroll(page), '② 375 新人考核沒有橫向捲軸')
             def due_on(hire):
@@ -633,16 +640,18 @@ def main():
                     continue
                 t = tr.inner_text().replace('\t', ' ')
                 if exp is None:
-                    check('還沒有人評' in t, '② %s 沒人評 → 「還沒有人評」' % p['key'])
+                    check('還沒人評' in t, '② %s 沒人評 → 「還沒人評」' % p['key'])
                     continue
                 cells = tr.locator('td').all_inner_texts()
                 perf_txt = '未計' if exp['performance'] is None else fmt(exp['performance'])
                 tier = (('KPI 未評' if exp['performance'] is None else (exp['grade'] or '—')) if exp['kind'] == 'ft'
                         else (ds['wage'][p['brand']][exp['wage_idx']][1] if exp['wage_idx'] >= 0 else '—'))
                 adj_txt = ('—' if not exp['adj'] else ('+' if exp['adj'] > 0 else '') + fmt(exp['adj']))
-                want = [fmt(exp['attitude']), perf_txt, adj_txt, fmt(exp['total']), tier, str(exp['att_count'])]
-                got = [c.strip() for c in cells[2:8]]
-                check(got == want, '② %s(%s) 列 態度/表現/調整/實際/等第時薪/人數 %s' % (p['key'], exp['kind'], got) if got == want else '② %s(%s) 列 %s ≠ 預期 %s' % (p['key'], exp['kind'], got, want))
+                subtotal_txt = fmt(exp['subtotal']) if exp.get('subtotal') is not None else '—'
+                want = [fmt(exp['attitude']), perf_txt, subtotal_txt, adj_txt, fmt(exp['total']), tier, str(exp['att_count']) + ' 人']
+                c = [x.strip() for x in cells]
+                got = [c[2], c[3], c[5], c[6], c[7].split('\n')[0].strip(), tr.get_attribute('data-tier'), c[8].replace(' 定稿', '').strip()]
+                check(got == want, '② %s(%s) 列 態度/表現/管理分數/獎懲/總分/等第時薪/人數 %s' % (p['key'], exp['kind'], got) if got == want else '② %s(%s) 列 %s ≠ 預期 %s' % (p['key'], exp['kind'], got, want))
             # 打 KPI：挑一位正職（ft）
             ft = next((p for p in unit_people if p['title'] == 'ft'), None)
             if ft:
@@ -679,7 +688,7 @@ def main():
                 tr = page.locator('tr[data-role="ev-row"][data-emp="%s"]' % emps[ft['key']])
                 cells = [c.strip() for c in tr.locator('td').all_inner_texts()]
                 adj_txt = ('—' if not exp['adj'] else ('+' if exp['adj'] > 0 else '') + fmt(exp['adj']))
-                check(cells[3] == fmt(kt) and cells[4] == adj_txt and cells[5] == fmt(exp['total']) and cells[6] == exp['grade'], '② 存檔後總覽 表現 %s／調整 %s／實際 %s／等第 %s：%s' % (fmt(kt), adj_txt, fmt(exp['total']), exp['grade'], cells[2:7]))
+                check(cells[3] == fmt(kt) and cells[6] == adj_txt and cells[7].split('\n')[0].strip() == fmt(exp['total']) and tr.get_attribute('data-tier') == exp['grade'], '② 存檔後總覽 表現 %s／調整 %s／實際 %s／等第 %s：%s' % (fmt(kt), adj_txt, fmt(exp['total']), exp['grade'], cells[2:7]))
                 # 後端調整 >100 擋
                 tsm = tok_of(emps[ui_sm])
                 check(api('evSupSave', {'emp': emps[ft['key']], 'quarter': QUARTER, 'adj_att': 999}, tsm).get('error') == 'bad_request', '② 直打 adj_att=999 → bad_request')
@@ -771,7 +780,7 @@ def main():
                 # 可以點進店長明細打分；一般同仁只能看
                 sm_row = page.locator('tr[data-role="ev-row"][data-emp="%s"]' % emps[ui_sm])
                 if sm_row.count():
-                    sm_row.locator('a[data-role="open"]').dispatch_event('click')
+                    CM.click(page, sm_row.locator('a[data-role="open-act"]'), '列尾「看明細／打 KPI ›」開明細', dispatch=True)
                     page.wait_for_selector('[data-role="ev-detail"], [data-role="person"] .card', timeout=15000)
                     check(page.locator('[data-role="save-sup"]').count() == 1, '③ 區督導可替店長打分（往上一層）')
                 ptp = next((p for p in unit_people if p['title'] == 'pt'), None)
@@ -960,16 +969,18 @@ def main():
             # 定稿／解除／列印檔名
             goto(page, base, '#/eval/results?unit=%s' % sm_unit)
             page.wait_for_selector('[data-role="finalize"]', timeout=15000)
-            before = {tr.get_attribute('data-emp'): [c.strip() for c in tr.locator('td').all_inner_texts()] for tr in page.locator('tr[data-role="ev-row"]').all()}
+            def snap():
+                return {tr.get_attribute('data-emp'): [c.strip() for c in tr.locator('td').all_inner_texts()] + [tr.get_attribute('data-tier'), tr.get_attribute('data-locked')] for tr in page.locator('tr[data-role="ev-row"]').all()}
+            before = snap()
             CM.click(page, page.locator('[data-role="finalize"]'), '定稿本季')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
             page.wait_for_selector('.tag-ok:has-text("已定稿")', timeout=15000)
-            after = {tr.get_attribute('data-emp'): [c.strip() for c in tr.locator('td').all_inner_texts()] for tr in page.locator('tr[data-role="ev-row"]').all()}
-            same = all(before[e][2:7] == after[e][2:7] for e in before if len(before[e]) > 6 and len(after[e]) > 6)
+            after = snap()
+            same = all(before[e][2:8] == after[e][2:8] and before[e][-2] == after[e][-2] for e in before if len(before[e]) > 9 and len(after[e]) > 9)
             check(same, '⑥ 定稿後每列分數不變')
-            locked = [e for e in after if len(after[e]) > 7 and '定稿' in after[e][7]]
-            unlocked_ft = [e for e in after if len(after[e]) > 7 and after[e][6] == 'KPI 未評']
+            locked = [e for e in after if after[e][-1] == '1']
+            unlocked_ft = [e for e in after if after[e][-2] == 'KPI 未評']
             check(all(e not in locked for e in unlocked_ft), '⑥ KPI 未評的正職不鎖（%d 位）' % len(unlocked_ft))
             CM.click(page, page.locator('[data-role="unfinalize"]'), '解除定稿')
             if page.locator('.dialog').count():
