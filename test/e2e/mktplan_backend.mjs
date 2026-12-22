@@ -192,6 +192,22 @@ if (isMain) {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       let out;
+      // 測試專用（只在這支本機假後端）：把 perm_map 裡某個權限碼、某幾種階層的規則列整列刪掉，造出「正式環境少了幾條預設規則」的狀況
+      // （權限設定畫面的「關掉」只是把 active 改成 FALSE，列還在；補預設權限認列不認 active，所以要真的刪列才補得回來）
+      try {
+        const req = JSON.parse(body || '{}');
+        if (req.action === '__testDropPermRules') {
+          const d = w.app.sheets.perm_map._data;
+          const pl = req.payload || {};
+          let n = 0;
+          for (let i = d.length - 1; i >= 1; i--) {
+            if (String(d[i][4]) === pl.perm && (pl.ladders || []).indexOf(String(d[i][1])) !== -1 && String(d[i][2]) === '' && String(d[i][3]) === '*') { d.splice(i, 1); n++; }
+          }
+          w.app.cache.clear();
+          res.writeHead(200, Object.assign({ 'Content-Type': 'application/json' }, cors));
+          return res.end(JSON.stringify({ ok: true, data: { dropped: n } }));
+        }
+      } catch (e) { /* 非 JSON 就走下面的正常流程 */ }
       try { out = w.sb.doPost({ postData: { contents: body } }).getContent(); } catch (e) { out = JSON.stringify({ ok: false, error: String(e) }); }
       res.writeHead(200, Object.assign({ 'Content-Type': 'application/json' }, cors));
       res.end(out);

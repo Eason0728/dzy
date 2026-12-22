@@ -86,6 +86,12 @@ class Env:
         r = urllib.request.Request('http://127.0.0.1:%d/platform/api' % self.backend_port, data=data, headers={'Content-Type': 'text/plain'})
         return json.loads(urllib.request.urlopen(r, timeout=30).read())
 
+    def drop_perm_rules(self, perm, ladders):
+        """測試專用：把 perm_map 內該權限碼、這幾種階層、部門空白、職稱 * 的規則列真的刪掉（造出少了預設規則的狀況），回刪掉幾列"""
+        r = self.api('__testDropPermRules', {'perm': perm, 'ladders': ladders})
+        assert r.get('ok'), r
+        return r['data']['dropped']
+
     def token(self, who):
         user, pw = ADMIN if who == 'admin' else (self.acc[who], PW)
         r = self.api('login', {'username': user, 'password': pw})

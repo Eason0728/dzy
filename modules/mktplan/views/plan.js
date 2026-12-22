@@ -27,6 +27,7 @@ export function mountPlan(el, ctx) {
   let alive = true;
   let phone = mq.matches;
   let scrollTick = false;
+  let reseeding = false;
   let jumpY = null;   // 按月份跳轉後停在哪：人沒再捲動就不改選中的月份（頁尾放不下時，跳到的月份會被判成最後一個月）
   const openDialogs = new Set();
 
@@ -101,6 +102,24 @@ export function mountPlan(el, ctx) {
     if (r && r.ok) { ctx.ui.toast('年度計畫已初始化', 'ok'); await boot(); } else ctx.ui.toast(errText(r), 'danger');
   }
 
+  // 已啟用後再補預設權限規則（管理者專用，後端 mktplanSetup 只補缺的、可重按）。
+  // 只提示、不重畫：正在編輯的那一格、草稿與捲動位置原封不動。
+  async function reseed() {
+    if (reseeding) return;
+    reseeding = true;
+    try {
+      ctx.ui.loading(true);
+      let r;
+      try { r = await call('mktplanSetup', {}); } finally { ctx.ui.loading(false); }
+      if (!alive) return;
+      if (r && r.dryrun) { ctx.ui.toast('試跑模式：沒有真的補上權限', 'warn'); return; }
+      if (r && r.ok) {
+        const n = r.data && Array.isArray(r.data.permAdded) ? r.data.permAdded.length : 0;   // 後端回 {created, permAdded:[新增的規則編號]}
+        ctx.ui.toast(n > 0 ? `已補上 ${n} 條預設權限` : '預設權限都已經有了', 'ok');
+      } else ctx.ui.toast(errText(r), 'danger');
+    } finally { reseeding = false; }
+  }
+
   async function refreshMeta() {
     const r = await call('mktplanMeta', {});
     if (alive && r && r.ok && r.data && r.data.ready) {
@@ -143,6 +162,7 @@ export function mountPlan(el, ctx) {
             ${ed ? '<button type="button" class="btn btn-secondary mp-dk" data-a="import">匯入</button>' : ''}
             <button type="button" class="btn btn-secondary mp-dk" data-a="export">匯出</button>
             <button type="button" class="btn btn-secondary mp-dk" data-a="print">列印</button>
+            ${st.meta.is_admin ? '<button type="button" class="btn btn-secondary" data-a="reseed" title="只補缺的預設權限規則，已有的不動">補上預設權限</button>' : ''}
             <button type="button" class="btn btn-secondary" data-a="reload">重新整理</button>
           </div>
           <p class="mp-status" data-role="status"></p>
@@ -782,6 +802,7 @@ export function mountPlan(el, ctx) {
       case 'retry': await boot(); break;
       case 'retry-plan': await loadPlan(true); break;
       case 'setup': await setup(); break;
+      case 'reseed': await reseed(); break;
       case 'save': await save(); break;
       case 'cancel': cancelEdit(); break;
       case 'hist': await showHist(); break;

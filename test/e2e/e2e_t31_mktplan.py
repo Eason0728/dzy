@@ -682,6 +682,93 @@ def run(env, browser, acc):
     check(page.locator('[data-nav=mktplan]').count() == 1, '⑥ 行銷部同仁：選單有「年度計畫」')
     cleanup(page, env); ctx.close()
 
+    # ═════════ ⑪ 已啟用後：管理者「補上預設權限」（2026-12-23） ═════════
+    # ⑥ 在權限設定「關掉」的三條只是 active=FALSE（列還在、補預設權限認列不認 active）；這裡把那三列真的刪掉，造出「正式環境少了三條預設規則」
+    tok_admin = env.token('admin')
+    for who in ('mkt', 'viewer', 'editorEx'):
+        ctx, page = env.new_page(browser)
+        login(env, page, who)
+        go(env, page)
+        wait_table(page)
+        check(m(page, '[data-a=reseed]').count() == 0, '⑪ %s（非管理者）：看不到「補上預設權限」' % who)
+        check(page.locator('button', has_text='補上預設權限').count() == 0, '⑪ %s：整頁都沒有這個字的按鈕' % who)
+        cleanup(page, env); ctx.close()
+
+    ctx, page = env.new_page(browser)
+    login(env, page, 'admin')
+    go(env, page)
+    wait_table(page)
+    btn = m(page, '[data-a=reseed]')
+    check(btn.count() == 1 and btn.inner_text() == '補上預設權限' and 'btn-secondary' in (btn.get_attribute('class') or ''), '⑪ 管理者（電腦）：已啟用畫面有一顆次要樣式的「補上預設權限」')
+    check(m(page, '[data-a=setup]').count() == 0, '⑪ 已啟用：沒有「初始化年度計畫」鈕')
+    check(btn.evaluate("(b)=>b.closest('.mp-tools')!==null && b.nextElementSibling && b.nextElementSibling.getAttribute('data-a')==='reload'"), '⑪ 按鈕放在工具列、「重新整理」前面')
+    ok_, info = no_hscroll(page)
+    check(ok_, '⑪ 1280 寬有按鈕：整頁不橫捲 %s' % info)
+    check(env.drop_perm_rules('platform.mktplan-view', ['hq', 'store', 'office']) == 3, '⑪ （測試佈置）perm_map 真的少了三條全部職稱查看')
+    check(env.api('mktplanMeta', {}, env.token('none')).get('error') == 'forbidden', '⑪ 補之前：總部非行銷同仁看不到年度計畫')
+    # 先開一格、打字但不存 → 按補權限 → 編輯中的字原封不動
+    key = '5|note|2'
+    cell(page, key).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    page.fill(MOD + '#mp-ta', '（假）補權限時還沒存的字\n第二行')
+    no_toast(page)
+    btn.click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('已補上')", timeout=15000)
+    check('已補上 3 條預設權限' in toast_text(page), '⑪ 補上時提示「已補上 3 條預設權限」（⑥ 關掉的三條）', toast_text(page))
+    check(m(page, '#mp-ta').count() == 1 and m(page, '#mp-ta').input_value() == '（假）補權限時還沒存的字\n第二行', '⑪ 補權限後：編輯中未存的字原封不動、編輯框還在')
+    check(m(page, '[data-a=save]').count() == 1, '⑪ 補權限後：「儲存」鈕還在，沒有被整頁重畫')
+    rules = env.api('permMapGet', {}, tok_admin)['data']['rules']
+    back = [r for r in rules if r['perm'] == 'platform.mktplan-view' and r['dept'] == '' and r['title'] == '*' and r['ladder'] in ('hq', 'store', 'office')]
+    check(len(back) == 3, '⑪ 權限設定裡真的補回三條全部職稱查看', back)
+    check(env.api('mktplanMeta', {}, env.token('none')).get('ok') is True, '⑪ 補完後：總部非行銷同仁又看得到年度計畫')
+    # 取消編輯，再按一次 → 沒有可補
+    m(page, '[data-a=cancel]').click()
+    no_toast(page)
+    m(page, '[data-a=reseed]').click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('預設權限')", timeout=15000)
+    check('預設權限都已經有了' in toast_text(page) and '已補上' not in toast_text(page), '⑪ 再按一次：提示「預設權限都已經有了」', toast_text(page))
+    check(len(env.api('permMapGet', {}, tok_admin)['data']['rules']) == len(rules), '⑪ 重按沒有多出規則')
+    # 後端失敗 → 顯示原因、不當成功
+    env.fail_next('mktplanSetup', 1, 'error')
+    no_toast(page)
+    m(page, '[data-a=reseed]').click()
+    page.wait_for_selector('.toast-stack .toast', timeout=15000)
+    check('已補上' not in toast_text(page) and '都已經有了' not in toast_text(page), '⑪ 後端失敗：不顯示成功提示', toast_text(page))
+    check(not page.errors, '⑪ 頁面沒有 JS 錯誤 %s' % page.errors[:2])
+    cleanup(page, env); ctx.close()
+
+    # 手機寬度：390、320 看得到、點得到（≥44px）、不橫捲
+    for w, h_ in ((390, 844), (320, 640)):
+        ctx, page = env.new_page(browser, width=w, height=h_)
+        login(env, page, 'admin')
+        go(env, page)
+        wait_table(page)
+        b = m(page, '[data-a=reseed]')
+        r_ = rect(page, MOD + '[data-a=reseed]')
+        check(b.count() == 1 and b.is_visible() and r_ and r_['h'] >= 44 and r_['l'] >= 0 and r_['r'] <= w, '⑪ %d 寬：「補上預設權限」看得到、高 ≥44px、沒超出畫面 %s' % (w, r_))
+        ok_, info = no_hscroll(page)
+        check(ok_, '⑪ %d 寬（管理者有按鈕）：整頁不橫捲 %s' % (w, info))
+        cleanup(page, env); ctx.close()
+
+    # 試跑模式：按了只提示、不真的呼叫 mktplanSetup
+    ctx, page = env.new_page(browser)
+    sent = []
+    page.on('request', lambda rq: sent.append(rq.post_data or '') if rq.method == 'POST' else None)
+    login(env, page, 'admin')
+    page.goto(env.base + '/index.html?dryrun=1#/mktplan/plan')
+    page.wait_for_selector('[data-keep=mktplan] .mp-wrap', timeout=15000)
+    wait_table(page)
+    n0 = len([x for x in sent if 'mktplanSetup' in x])
+    tok_admin = env.token('admin')   # 前面頁面登出時舊的工作階段已失效
+    check(env.drop_perm_rules('platform.mktplan-view', ['hq']) == 1, '⑪ （測試佈置）再刪一條，讓「真的按會補一條」')
+    perm_before = len(env.api('permMapGet', {}, tok_admin)['data']['rules'])
+    m(page, '[data-a=reseed]').click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('試跑模式')", timeout=15000)
+    check('沒有真的補上權限' in toast_text(page), '⑪ 試跑模式：提示「試跑模式：沒有真的補上權限」', toast_text(page))
+    check(len([x for x in sent if 'mktplanSetup' in x]) == n0, '⑪ 試跑模式：沒有送出 mktplanSetup 請求')
+    check(len(env.api('permMapGet', {}, tok_admin)['data']['rules']) == perm_before and env.api('mktplanSetup', {}, tok_admin)['data']['permAdded'] != [], '⑪ 試跑模式：權限規則沒有變（那一條仍然缺著）')
+    cleanup(page, env); ctx.close()
+
 
 def settle(page, sel, state, t=4000):
     """等某個元素出現／消失；等不到回 False（不丟例外，讓修正前的紅燈一項一項報出來）"""
