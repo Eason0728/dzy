@@ -23,50 +23,20 @@
  * （can() 才是穩定的判斷介面，角色代號不是模組該拿來做業務判斷的東西）。
  *
  * 資料一律經 audit-shared/api.js 的 getAll(ctx) 取得（不自己呼叫 ctx.api）。
+ *
+ * 【2026-12-22 改外觀（管理部門改版第 1 批，只改畫面）】跟盤點抽查總覽同一套畫面零件
+ * （audit-shared/api.js 的 createOverviewShell）：工具列一排、摘要四格（追蹤中幾項）、黃色區塊（本月還沒稽核的店，
+ * 每家一列、右邊「開始稽核」；營運稽核沒有「本月不抽查」所以不放）、12 個月表依合格率上色、手機本月一列一家。
+ * 動作沒變：點已稽核的格子開報告、「開始稽核」導到 fill（黃色區塊那顆多帶店與月份，同首頁待辦的導法）。
  */
+
 'use strict';
 
 import * as sharedApi from '../../audit-shared/api.js';
-import { OpsChecklist } from '../../audit-shared/umd-bridge.js';
+import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
+import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
 
 const YEARS = ['2026']; // 與 audit-stock/views/overview.js 同步：之後要加年份，兩檔一起加
-
-function pad2(n) {
-  return (n < 10 ? '0' : '') + n;
-}
-
-function monthCols() {
-  const cols = [];
-  for (let m = 1; m <= 12; m++) cols.push(pad2(m));
-  return cols;
-}
-
-function el(tag, attrs, children) {
-  const node = document.createElement(tag);
-  if (attrs) {
-    for (const key of Object.keys(attrs)) {
-      const value = attrs[key];
-      if (value === undefined || value === null) continue;
-      if (key === 'class') node.className = value;
-      else if (key === 'text') node.textContent = value;
-      // hidden 走 IDL 屬性（同 audit-stock/views/fill.js 的 el() 慣例），因為畫面其餘地方
-      // 一律用 `.hidden = true/false` 這個屬性切換顯示，不是走 attribute——兩邊要用同一套。
-      else if (key === 'hidden') node.hidden = true;
-      else node.setAttribute(key, value);
-    }
-  }
-  if (children) {
-    for (const child of children) if (child) node.appendChild(child);
-  }
-  return node;
-}
-
-/** 顯示後端資料一律經 ctx.fmt.esc()（同 audit-stock/views/overview.js 的 escEl() 慣例）。 */
-function escEl(ctx, tag, attrs, value) {
-  const node = el(tag, attrs);
-  node.innerHTML = ctx.fmt.esc(value);
-  return node;
-}
 
 /**
  * @param {HTMLElement} root 殼／index.js 給的掛載點
@@ -77,92 +47,93 @@ export function mountOverview(root, ctx) {
   let destroyed = false;
   let config = { stores: [] };
   let records = [];
-  let recordMap = {}; // record_key -> ops_record，renderGrid() 重建，buildGridCell() 讀
-  let year = YEARS[0];
+  let details = [];
   const canWrite = ctx.can('audit.write');
+  const draftOwner = ctx.user && ctx.user.id ? String(ctx.user.id) : '';
 
-  // ---- 骨架：年份工具列 ----
-  const yearSelect = el('select', { id: 'ops-overview-year', class: 'input' });
-  YEARS.forEach((y) => yearSelect.appendChild(el('option', { value: y, text: y })));
-  yearSelect.value = year;
+  // ============================================================
+  // 畫面骨架（共用零件，見 audit-shared/api.js）
+  // ============================================================
 
-  const toolbar = el('div', { class: 'overview-toolbar card-row' }, [
-    el('label', { for: 'ops-overview-year', class: 'field-label', text: '年份' }),
-    yearSelect
-  ]);
-
-  // ---- 骨架：會計限定的動作列（開始稽核；同舊版，沒有標記輪休）----
-  let startBtn = null;
-  let actionsRow = null;
-  if (canWrite) {
-    startBtn = el('button', {
-      type: 'button', id: 'btn-start-ops', class: 'btn btn-primary', text: '開始稽核'
-    });
-    actionsRow = el('div', { class: 'overview-actions card-row' }, [startBtn]);
-  }
-
-  // ---- 骨架：總覽表格 ----
-  const theadEl = el('thead');
-  const tbodyEl = el('tbody');
-  const table = el('table', { class: 'table overview-grid' }, [theadEl, tbodyEl]);
-  const tableWrap = el('div', { class: 'table-wrap overview-grid-wrap' }, [table]);
-
-  const noteEl = el('p', {
-    class: 'field-hint',
-    text: '格子數字＝合格率（合格數 ÷ ' + OpsChecklist.total + ' 項）。點已稽核的格子看該月報告。'
+  const shell = sharedApi.createOverviewShell(root, ctx, {
+    canWrite,
+    years: YEARS,
+    yearId: 'ops-overview-year',
+    startId: 'btn-start-ops',
+    hasRest: false, // 同舊版：營運稽核沒有標記輪休／本月不抽查
+    rateKey: 'pass_rate',
+    restText: '輪休',
+    doneVerb: '稽核',
+    tierOf: Format.scoreTier,
+    note: '格子數字是合格率，合格數 ÷ ' + OpsChecklist.total + ' 項。點已稽核的格子看該月報告。',
+    on: {
+      year: () => renderAll(),
+      start: () => { ctx.nav('fill'); },
+      startStore: (store, month) => { ctx.nav('fill', { store, month }); },
+      cell: (store, month) => { ctx.nav('report', { store, month }); }
+    }
   });
-
-  const cardTitle = el('div', { class: 'card-title', text: '總覽' });
-  const gridCard = el('div', { class: 'card' },
-    [cardTitle, toolbar].concat(actionsRow ? [actionsRow] : []).concat([tableWrap, noteEl]));
-
-  root.appendChild(gridCard);
 
   // ============================================================
   // 渲染
   // ============================================================
 
-  function renderGrid() {
-    const cols = monthCols();
-    const stores = (config.stores || []).slice().sort((a, b) => a.order - b.order);
-    recordMap = {};
-    records.forEach((r) => { recordMap[r.record_key] = r; });
-
-    while (theadEl.firstChild) theadEl.removeChild(theadEl.firstChild);
-    const headCells = [el('th', { text: '店別' })].concat(
-      cols.map((mm) => el('th', { text: Number(mm) + '月' }))
-    );
-    theadEl.appendChild(el('tr', {}, headCells));
-
-    while (tbodyEl.firstChild) tbodyEl.removeChild(tbodyEl.firstChild);
-    stores.forEach((store) => {
-      const cells = cols.map((mm) => buildGridCell(store, mm));
-      tbodyEl.appendChild(el('tr', {}, [escEl(ctx, 'th', {}, store.name)].concat(cells)));
-    });
+  function signed(n) {
+    return (n > 0 ? '+' : '−') + Math.abs(n);
   }
 
-  function buildGridCell(store, mm) {
-    const month = year + '-' + mm;
-    const key = store.code + '_' + month;
-    const rec = recordMap[key];
-
-    const td = document.createElement('td');
-    td.className = 'grid-cell';
-    td.setAttribute('data-store', store.code);
-    td.setAttribute('data-month', month);
-
-    if (rec && rec.status === '已稽核') {
-      td.setAttribute('data-clickable', '1');
-      td.appendChild(escEl(ctx, 'span', { class: 'tag tag-ok' }, rec.pass_rate + '%'));
-      td.addEventListener('click', () => {
-        ctx.nav('report', { store: store.code, month });
-      });
-    } else if (rec && rec.status === '輪休') {
-      td.textContent = '輪休';
-    } else {
-      td.textContent = '—';
+  function buildModel() {
+    const year = shell.getYear();
+    const stores = (config.stores || []).slice().sort((a, b) => a.order - b.order);
+    const cur = currentYm();
+    const thisMonth = cur.slice(0, 4) === year ? cur : null;
+    const mNo = thisMonth ? Number(thisMonth.slice(5)) : 0;
+    const model = {
+      year, thisMonth, stores, records,
+      prevMonth: thisMonth ? Format.prevMonth(thisMonth) : '',
+      kpis: [], pending: []
+    };
+    if (!thisMonth) {
+      model.kpis = [
+        { k: '本月進度', v: '—' }, { k: '平均合格率', v: '—' }, { k: '還沒做', v: '—' }, { k: '追蹤中', v: '—' }
+      ];
+      return model;
     }
-    return td;
+    const sum = Format.overviewSummary({ stores, records, month: thisMonth, rateKey: 'pass_rate' });
+    const track = Format.opsTrackSummary({ stores, records, details });
+    const delta = sum.avg !== null && sum.prevAvg !== null ? sum.avg - sum.prevAvg : null;
+    model.kpis = [
+      {
+        k: mNo + ' 月進度', v: String(sum.done), unit: '/ ' + sum.due + ' 家',
+        sub: OpsChecklist.total + ' 個檢查項目'
+      },
+      {
+        k: '平均合格率', v: sum.avg === null ? '—' : sum.avg + '%',
+        sub: delta === null ? '' : (delta === 0 ? '與上月相同' : '比上月 ' + signed(delta))
+      },
+      {
+        k: '還沒做', v: String(sum.pending.length), unit: '家', bad: sum.pending.length > 0,
+        sub: sum.pending.length > 0 ? '月底前要完成' : '都做完了'
+      },
+      {
+        k: '追蹤中', v: String(track.count), unit: '項',
+        sub: track.count > 0 ? '分布在 ' + track.stores + ' 家' : '目前沒有追蹤項目'
+      }
+    ];
+    const drafts = draftOwner ? listDrafts(draftOwner).filter((d) => d.month === thisMonth) : [];
+    model.pending = sum.pending.map((p) => {
+      const parts = [p.last ? '上次 ' + Number(p.last.month.slice(5)) + ' 月 · ' + p.last.rate + ' 分' : '還沒有稽核紀錄'];
+      const t = track.byStore[p.code] || 0;
+      if (p.last && t > 0) parts.push(t + ' 項追蹤中');
+      const n = drafts.filter((d) => d.store === p.code).length;
+      if (n > 0) parts.push('有 ' + n + ' 份沒送出的草稿');
+      return { code: p.code, name: p.name, sub: parts.join(' · ') };
+    });
+    return model;
+  }
+
+  function renderAll() {
+    shell.setModel(buildModel());
   }
 
   // ============================================================
@@ -180,7 +151,8 @@ export function mountOverview(root, ctx) {
       }
       config = (res.data && res.data.config) || { stores: [] };
       records = (res.data && res.data.ops_records) || [];
-      renderGrid();
+      details = (res.data && res.data.ops_details) || [];
+      renderAll();
     } catch {
       if (!destroyed) ctx.ui.toast('發生錯誤，請稍後再試', 'danger');
     } finally {
@@ -188,27 +160,10 @@ export function mountOverview(root, ctx) {
     }
   }
 
-  // ============================================================
-  // 事件
-  // ============================================================
-
-  function onYearChange() {
-    year = yearSelect.value;
-    renderGrid();
-  }
-  yearSelect.addEventListener('change', onYearChange);
-
-  function onStartOpsClick() {
-    ctx.nav('fill');
-  }
-  if (canWrite) startBtn.addEventListener('click', onStartOpsClick);
-
   loadData();
 
   return function unmount() {
     destroyed = true;
-    yearSelect.removeEventListener('change', onYearChange);
-    if (canWrite) startBtn.removeEventListener('click', onStartOpsClick);
-    if (gridCard.parentNode) gridCard.parentNode.removeChild(gridCard);
+    shell.destroy();
   };
 }

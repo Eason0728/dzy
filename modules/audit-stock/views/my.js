@@ -42,6 +42,7 @@
 'use strict';
 
 import * as sharedApi from '../../audit-shared/api.js';
+import { auFormStyleText } from '../../audit-shared/api.js';
 
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -83,6 +84,7 @@ export function mountMy(root, ctx) {
   let node = ctx.user && ctx.user.node;
   let selectedStore = null; // 多店時使用者選的店
   let storeSelectEl = null; // 多店才會建出來；單店維持零控制項
+  let storeSelectWrap = null; // 2026-12-22：下拉套共用工具列樣式（au-selw／au-sel），版面邏輯沒動
   let lastData = null;
 
   const storeLabelEl = el('p', { id: 'my-store-label', class: 'field-hint' });
@@ -134,6 +136,8 @@ export function mountMy(root, ctx) {
     ])
   ]);
 
+  const styleEl = el('style', { text: auFormStyleText() });
+  root.appendChild(styleEl);
   root.appendChild(headerCard);
   root.appendChild(rateCard);
   root.appendChild(issuesCard);
@@ -213,17 +217,19 @@ export function mountMy(root, ctx) {
     const myStores = sharedApi.resolveMyStores(ctx, stores);
     node = myStores.length ? (myStores.indexOf(selectedStore) !== -1 ? selectedStore : myStores[0]) : '';
     if (myStores.length <= 1) {
-      if (storeSelectEl && storeSelectEl.parentNode) storeSelectEl.parentNode.removeChild(storeSelectEl);
+      if (storeSelectWrap && storeSelectWrap.parentNode) storeSelectWrap.parentNode.removeChild(storeSelectWrap);
       storeSelectEl = null;
+      storeSelectWrap = null;
       return { records, details };
     }
     if (!storeSelectEl) {
-      storeSelectEl = el('select', { id: 'my-store-select', class: 'input', 'aria-label': '選擇門市' });
+      storeSelectEl = el('select', { id: 'my-store-select', class: 'au-sel', 'aria-label': '選擇門市' });
       storeSelectEl.addEventListener('change', () => {
         selectedStore = storeSelectEl.value;
         if (lastData) render(lastData.config, lastData.records, lastData.details);
       });
-      headerCard.appendChild(storeSelectEl);
+      storeSelectWrap = el('span', { class: 'au-selw' }, [storeSelectEl]);
+      headerCard.appendChild(storeSelectWrap);
     }
     while (storeSelectEl.firstChild) storeSelectEl.removeChild(storeSelectEl.firstChild);
     myStores.forEach((code) => {
@@ -319,7 +325,7 @@ export function mountMy(root, ctx) {
 
   return function unmount() {
     destroyed = true;
-    [headerCard, rateCard, issuesCard, trackCard, historyCard].forEach((n) => {
+    [styleEl, headerCard, rateCard, issuesCard, trackCard, historyCard].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };

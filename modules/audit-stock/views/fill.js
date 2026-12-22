@@ -40,6 +40,13 @@
  * 抽查標準項數 SAMPLE_SIZE、金庫抽查、驗證、建送出內容、草稿存取都在另外兩支，
  * 本檔只負責畫面骨架、抽樣/品項清單的 DOM 與事件、以及把各段串起來。
  *
+ * 【2026-12-22 改外觀（管理部門改版第 2 批；只改畫面，送出的請求、草稿鍵與格式、抽樣邏輯都沒動）】
+ * 工具列一排（店、月份、完整／只填異常項、右邊草稿存檔時間）；電腦左右兩欄：左邊品項一項一列、
+ * 右邊 360px 放金庫抽查、整單備註、送出（「還差幾項沒填」在送出旁邊）；手機一項一張卡、送出列固定在底部。
+ * 換一項／加備註／刪除、草稿一覽的丟棄都收進該列「⋯」（audit-shared/api.js 的 auMenu；選項一直在畫面結構裡、
+ * 只是藏起來，舊的 class／data 屬性照掛）。上面列的 id 與 data-role／data-act 都保留；舊的 .card／.btn 外觀 class
+ * 換成 audit-shared/api.js 的 au- 系列。草稿存檔時間只記在這次畫面的記憶體（草稿格式不加欄位）。
+ *
  * 【狀態保留（Eason 2026-08-15 指示補，任務①）】index.js 呼叫本函式時會多傳一個第三參數
  * `moduleState`（{get(), set(patch)}，見 modules/audit-stock/index.js 檔頭說明）：掛載時若
  * `moduleState.get().store`／`.month` 有值，優先當預設店別／月份（僅次於 ctx.params——那代表
@@ -52,6 +59,7 @@
 'use strict';
 
 import * as sharedApi from '../../audit-shared/api.js';
+import { auSeg, auMenu, auCloseMenus } from '../../audit-shared/api.js';
 import { Sampling, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
 import { mountVaultCard, buildChoiceGroup } from './fill-cashbox.js';
@@ -155,72 +163,78 @@ export function mountFill(root, ctx, moduleState) {
   // 骨架
   // ============================================================
 
-  const storeSelect = el('select', { id: 'audit-store', class: 'input' });
-  const monthSelect = el('select', { id: 'audit-month', class: 'input' });
+  const selw = (node) => el('span', { class: 'au-selw' }, [node]);
+
+  const storeSelect = el('select', { id: 'audit-store', class: 'au-sel', 'aria-label': '店' });
+  const monthSelect = el('select', { id: 'audit-month', class: 'au-sel', 'aria-label': '月份' });
   months.forEach((m) => monthSelect.appendChild(el('option', { value: m, text: m + '（' + Format.monthLabel(m) + '）' })));
 
-  const selectCard = el('div', { class: 'card' }, [
-    el('div', { class: 'card-title', text: '稽核填寫' }),
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'audit-store', text: '店' }), storeSelect]),
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'audit-month', text: '月份' }), monthSelect])
+  const modeGroup = el('span', { id: 'audit-mode-group' });
+  const draftTimeEl = el('span', { class: 'au-quiet au-draft-t', 'data-role': 'au-draft-time' });
+  const bar = el('div', { class: 'au-bar', 'data-role': 'au-fillbar' }, [
+    selw(storeSelect), selw(monthSelect), modeGroup, el('span', { class: 'au-sp' }), draftTimeEl
   ]);
+  const modeHint = el('p', { id: 'audit-mode-hint', class: 'au-hint' });
 
-  const draftsList = el('ul', { id: 'audit-drafts-list' });
-  const draftsCard = el('div', { class: 'card', id: 'audit-drafts-card', hidden: 'true' }, [
-    el('div', { class: 'card-title', text: '未送出的草稿' }),
-    el('p', { class: 'field-hint', text: '填到一半離開的內容都還在，點一下就接著填。' }),
+  const draftsList = el('ul', { id: 'audit-drafts-list', class: 'au-dl' });
+  const draftsCard = el('div', { class: 'au-pend is-open', id: 'audit-drafts-card', hidden: 'true' }, [
+    el('div', { class: 'au-pt', text: '未送出的草稿' }),
+    el('p', { class: 'au-dh', text: '填到一半離開的內容都還在，點一下就接著填。' }),
     draftsList
   ]);
 
-  const modeHint = el('p', { id: 'audit-mode-hint', class: 'field-hint' });
-  const modeGroup = el('div', { id: 'audit-mode-group' });
-  const modeCard = el('div', { class: 'card' }, [
-    el('div', { class: 'card-title', text: '填寫方式' }),
-    modeGroup,
-    modeHint
+  const drawBtn = el('button', { type: 'button', id: 'audit-draw', class: 'btn btn-secondary', text: '隨機抽 ' + SAMPLE_SIZE + ' 項' });
+  const addInput = el('input', { type: 'text', id: 'audit-add-input', class: 'au-in', list: 'audit-item-datalist', 'aria-label': '品項名稱' });
+  const datalist = el('datalist', { id: 'audit-item-datalist' });
+  const addUnitInput = el('input', { type: 'text', id: 'audit-add-unit', class: 'au-in is-unit', placeholder: '單位', 'aria-label': '單位' });
+  const addBtn = el('button', { type: 'button', id: 'audit-add-btn', class: 'btn btn-secondary' });
+  const addHintEl = el('p', { id: 'audit-add-hint', class: 'au-hint' });
+  const addErrorEl = el('p', { id: 'audit-add-error', class: 'au-err', hidden: 'true' });
+  const warningEl = el('p', { id: 'audit-count-warning', class: 'au-warn', hidden: 'true' });
+  const itemsEl = el('ul', { id: 'audit-items', class: 'au-il' });
+  const countEl = el('span', { class: 'au-cnt', 'data-role': 'au-count' });
+  const headEl = el('div', { class: 'au-ih', 'aria-hidden': 'true' });
+  const emptyEl = el('p', { class: 'au-empty', 'data-role': 'au-empty', hidden: 'true' });
+
+  const samplingCard = el('div', { class: 'au-card au-ic is-open', 'data-role': 'au-items-card', 'data-anom': '0' }, [
+    el('div', { class: 'au-ch' }, [
+      el('h3', { class: 'card-title', text: '品項抽查' }), countEl, el('span', { class: 'au-sp' }), drawBtn
+    ]),
+    el('div', { id: 'audit-add-row', class: 'au-add' }, [addInput, datalist, addUnitInput, addBtn]),
+    el('div', { class: 'au-add-msg' }, [addHintEl, addErrorEl]),
+    warningEl,
+    headEl,
+    itemsEl,
+    emptyEl
   ]);
 
-  const drawBtn = el('button', { type: 'button', id: 'audit-draw', class: 'btn btn-primary', text: '隨機抽 ' + SAMPLE_SIZE + ' 項' });
-  const addInput = el('input', { type: 'text', id: 'audit-add-input', class: 'input', list: 'audit-item-datalist' });
-  const datalist = el('datalist', { id: 'audit-item-datalist' });
-  const addUnitInput = el('input', { type: 'text', id: 'audit-add-unit', class: 'input' });
-  const addBtn = el('button', { type: 'button', id: 'audit-add-btn', class: 'btn btn-secondary' });
-  const addHintEl = el('p', { id: 'audit-add-hint', class: 'field-hint' });
-  const addErrorEl = el('p', { id: 'audit-add-error', class: 'field-hint', hidden: 'true' });
-  const warningEl = el('p', { id: 'audit-count-warning', hidden: 'true' });
-  const itemsEl = el('ul', { id: 'audit-items' });
-
-  const samplingCard = el('div', { class: 'card' }, [
-    el('div', { class: 'card-title', text: '品項抽查' }),
-    drawBtn,
-    el('div', { id: 'audit-add-row' }, [
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '加入品項' }), addInput, datalist]),
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '單位' }), addUnitInput]),
-      addBtn,
-      addHintEl,
-      addErrorEl
-    ]),
-    warningEl,
-    el('div', { class: 'table-wrap' }, [itemsEl])
+  const submitErrorEl = el('p', { id: 'audit-submit-error', class: 'au-err au-suberr', hidden: 'true' });
+  const submitBtn = el('button', { type: 'button', id: 'audit-submit-btn', class: 'btn btn-secondary', text: '送出稽核' });
+  const retryBtn = el('button', { type: 'button', id: 'audit-retry-btn', class: 'btn btn-secondary', text: '重試送出', hidden: 'true' });
+  const progMain = el('b', { 'data-role': 'au-prog' });
+  const progSub = el('small', { 'data-role': 'au-prog-sub' });
+  const progDraft = el('small', { class: 'au-sub-d au-draft-t', 'data-role': 'au-draft-time-m' });
+  const submitBar = el('div', { class: 'au-sub', 'data-role': 'au-sub' }, [
+    el('div', { class: 'au-sub-t' }, [progMain, progSub, progDraft]),
+    el('div', { class: 'au-sub-b' }, [retryBtn, submitBtn])
   ]);
 
   const vaultCardHandle = mountVaultCard(ctx, () => config, () => vaultState, (patch) => {
     vaultState = Object.assign({}, vaultState, patch);
     saveDraft();
-  });
+    updateProgress();
+  }, el('div', { class: 'au-subwrap' }, [submitErrorEl, submitBar]));
 
-  const submitErrorEl = el('p', { id: 'audit-submit-error', class: 'field-hint', hidden: 'true' });
-  const submitBtn = el('button', { type: 'button', id: 'audit-submit-btn', class: 'btn btn-primary', text: '送出稽核' });
-  const retryBtn = el('button', { type: 'button', id: 'audit-retry-btn', class: 'btn btn-secondary', text: '重試送出', hidden: 'true' });
-
-  root.appendChild(selectCard);
-  root.appendChild(draftsCard);
-  root.appendChild(modeCard);
-  root.appendChild(samplingCard);
-  root.appendChild(vaultCardHandle.el);
-  root.appendChild(submitErrorEl);
-  root.appendChild(submitBtn);
-  root.appendChild(retryBtn);
+  const styleEl = el('style', { text: sharedApi.auFormStyleText() });
+  const rootEl = el('div', { class: 'au-root au-fill', 'data-role': 'au-root' }, [
+    bar,
+    modeHint,
+    draftsCard,
+    el('div', { class: 'au-cols has-side' }, [samplingCard, el('div', { class: 'au-side' }, [vaultCardHandle.el])])
+  ]);
+  root.appendChild(styleEl);
+  root.appendChild(rootEl);
+  const stopNavTrack = sharedApi.auTrackBottomNav(rootEl);
 
   // ============================================================
   // 衍生資料
@@ -244,25 +258,19 @@ export function mountFill(root, ctx, moduleState) {
   // ============================================================
 
   function renderMode() {
-    // 不直接用 buildChoiceGroup()：它的按鈕文字＝值本身（MODE_FULL/MODE_ANOMALY），
-    // 這裡需要中文標籤，自己組（data-mode／.audit-mode-btn 這組 class／屬性沿用同慣例）。
+    // 兩段按鈕（auSeg）；按鈕文字是中文標籤、值是 MODE_FULL/MODE_ANOMALY（data-mode／.audit-mode-btn 沿用舊慣例）。
     while (modeGroup.firstChild) modeGroup.removeChild(modeGroup.firstChild);
-    const wrap = el('div', { class: 'audit-choice-group card-row' });
-    [
-      { v: MODE_FULL, label: '完整 ' + SAMPLE_SIZE + ' 項' },
-      { v: MODE_ANOMALY, label: '只填異常項' }
-    ].forEach(({ v, label }) => {
-      const active = mode === v;
-      const btn = el('button', {
-        type: 'button',
-        class: 'btn ' + (active ? 'btn-primary' : 'btn-secondary') + ' audit-mode-btn' + (active ? ' active' : ''),
-        'data-mode': v,
-        text: label
-      });
-      btn.addEventListener('click', () => onModeChange(v));
-      wrap.appendChild(btn);
-    });
-    modeGroup.appendChild(wrap);
+    modeGroup.appendChild(auSeg({
+      wrapClass: 'audit-choice-group',
+      current: mode,
+      btnClass: 'audit-mode-btn',
+      options: [
+        { value: MODE_FULL, label: '完整 ' + SAMPLE_SIZE + ' 項', attrs: { 'data-mode': MODE_FULL } },
+        { value: MODE_ANOMALY, label: '只填異常項', attrs: { 'data-mode': MODE_ANOMALY } }
+      ],
+      onPick: onModeChange
+    }));
+    samplingCard.setAttribute('data-anom', mode === MODE_ANOMALY ? '1' : '0');
 
     if (mode === MODE_ANOMALY) {
       modeHint.textContent = '只輸入異常的品項，其餘視同正確；正確率固定以 ' + SAMPLE_SIZE + ' 項為分母計算。';
@@ -298,7 +306,7 @@ export function mountFill(root, ctx, moduleState) {
   }
 
   function setWarning(text, kind) {
-    warningEl.className = kind ? 'tag ' + kind : '';
+    warningEl.className = 'au-warn' + (kind ? ' tag ' + kind : '');
     warningEl.textContent = text || '';
     warningEl.hidden = !text;
   }
@@ -332,72 +340,137 @@ export function mountFill(root, ctx, moduleState) {
     addErrorEl.hidden = false;
   }
 
-  function buildItemRow(it) {
+  // ---- 進度（「填好 5 / 20」「還差幾項沒填」）：規則照 FillSubmit.validate 的逐項檢查，只用來顯示、不擋任何動作 ----
+  function reasonOk(it) {
+    if (!it.reason) return false;
+    return !(it.reason === '其他' && !(it.note && it.note.trim()));
+  }
+  function itemDone(it) {
+    if (!it.unit || !String(it.unit).trim()) return false;
+    if (FillSubmit.isBlankNumber(it.book_qty) || FillSubmit.isBlankNumber(it.recount_qty)) return false;
+    if (mode === MODE_ANOMALY) return reasonOk(it);
+    if (it.verdict === '正確') return true;
+    return it.verdict === '異常' && reasonOk(it);
+  }
+  function vaultLeft() {
+    const v = vaultState;
+    let n = 0;
+    if (v.change_fund !== '正確' && v.change_fund !== '不正確') n++;
+    if (v.petty_cash !== '正確' && v.petty_cash !== '不正確') n++;
+    if (FillSubmit.isBlankNumber(v.tip_amount)) n++;
+    if (v.tip_match !== '相符' && v.tip_match !== '不相符') n++;
+    return n;
+  }
+
+  function updateProgress() {
+    const total = items.length;
+    const done = items.filter(itemDone).length;
+    countEl.textContent = mode === MODE_ANOMALY ? '已填 ' + total + ' 項' : '填好 ' + done + ' / ' + total;
+    const itemsLeft = total - done;
+    const vLeft = vaultLeft();
+    const left = itemsLeft + vLeft;
+    if (mode !== MODE_ANOMALY && total === 0) {
+      progMain.textContent = '還沒抽樣';
+      progSub.textContent = '先按「隨機抽 ' + SAMPLE_SIZE + ' 項」';
+    } else if (left === 0) {
+      progMain.textContent = '都填好了';
+      progSub.textContent = '可以送出';
+    } else {
+      progMain.textContent = '還差 ' + left + ' 項沒填';
+      progSub.textContent = [itemsLeft ? '品項 ' + itemsLeft : '', vLeft ? '金庫 ' + vLeft : ''].filter(Boolean).join('、');
+    }
+    const ready = left === 0 && !(mode !== MODE_ANOMALY && total === 0);
+    submitBtn.className = 'btn ' + (ready ? 'btn-primary' : 'btn-secondary');
+  }
+
+  // ---- 草稿存檔時間：只記在這次畫面的記憶體（草稿本身的格式不加欄位）----
+  let draftStamp = '';
+  let draftRestored = false;
+  let stampMuted = false;
+  function hhmm() {
+    const t = new Date(Date.now() + 8 * 3600e3); // 台北時間，同 fill-submit.js 的日期慣例
+    return pad2(t.getUTCHours()) + ':' + pad2(t.getUTCMinutes());
+  }
+  function draftHasContent() {
+    const v = vaultState;
+    return items.length > 0 || !!(v.change_fund || v.petty_cash || v.tip_amount || v.tip_match || v.note);
+  }
+  function updateDraftTime() {
+    const text = draftStamp ? '草稿 ' + draftStamp + ' 已存' : (draftRestored ? '已載入先前的草稿' : '');
+    draftTimeEl.textContent = text;
+    progDraft.textContent = text;
+  }
+
+  // 一列「⋯」裡「加備註」打開的品項（只在這次畫面裡記著；備註有內容或原因選「其他」時本來就會顯示）
+  const noteOpen = new Set();
+  let focusNoteFor = '';
+  const noteInputs = {};
+
+  function buildItemRow(it, idx) {
     const anomalyMode = mode === MODE_ANOMALY;
     const isAnomaly = anomalyMode || it.verdict === '異常';
+    const unitTxt = it.unit ? '（' + it.unit + '）' : '';
 
-    const nameSpan = escEl(ctx, 'span', { class: 'audit-item-name' }, it.name);
-    const unitSpan = it.unit
-      ? escEl(ctx, 'span', { class: 'audit-item-unit' }, '(' + it.unit + ')')
-      : el('span', { class: 'audit-item-unit tag tag-danger', text: '缺單位' });
     const flagSpan = it.lastDrawn
-      ? escEl(ctx, 'span', { class: 'audit-item-flag tag tag-warn' }, '⚠ ' + it.lastDrawn + ' 抽過')
+      ? escEl(ctx, 'span', { class: 'audit-item-flag au-flag' }, '⚠ ' + it.lastDrawn + ' 抽過')
       : null;
-    const headLeft = el('span', {}, [nameSpan, unitSpan, flagSpan]);
-
-    const redrawBtn = anomalyMode ? null : el('button', {
-      type: 'button', class: 'btn btn-secondary audit-item-redraw', 'data-name': it.name, text: '換一項'
-    });
-    if (redrawBtn) redrawBtn.addEventListener('click', () => onRedraw(it.name));
-
-    const removeBtn = el('button', {
-      type: 'button', class: 'btn btn-danger audit-item-remove', 'data-name': it.name, text: '刪除'
-    });
-    removeBtn.addEventListener('click', () => onRemove(it.name));
-
-    const headRow = el('div', { class: 'card-row' }, [headLeft, el('span', { class: 'card-row' }, [redrawBtn, removeBtn])]);
+    const nameBlock = el('div', { class: 'au-nm' }, [escEl(ctx, 'span', { class: 'audit-item-name' }, it.name), flagSpan]);
 
     const bookInput = el('input', {
-      type: 'number', step: 'any', inputmode: 'decimal', class: 'input audit-book-qty',
+      type: 'number', step: 'any', inputmode: 'decimal', class: 'au-in is-num audit-book-qty', 'aria-label': '門市盤點數',
       value: it.book_qty === undefined || it.book_qty === null ? '' : it.book_qty
     });
+    const recountInput = el('input', {
+      type: 'number', step: 'any', inputmode: 'decimal', class: 'au-in is-num audit-recount-qty', 'aria-label': '會計複盤數',
+      value: it.recount_qty === undefined || it.recount_qty === null ? '' : it.recount_qty
+    });
+    function markDiff() {
+      const diff = !FillSubmit.isBlankNumber(bookInput.value) && !FillSubmit.isBlankNumber(recountInput.value) &&
+        Number(bookInput.value) !== Number(recountInput.value);
+      recountInput.className = 'au-in is-num audit-recount-qty' + (diff ? ' is-diff' : '');
+    }
+    markDiff();
     bookInput.addEventListener('input', () => {
       it.book_qty = bookInput.value;
+      markDiff();
       saveDraft();
-    });
-
-    const recountInput = el('input', {
-      type: 'number', step: 'any', inputmode: 'decimal', class: 'input audit-recount-qty',
-      value: it.recount_qty === undefined || it.recount_qty === null ? '' : it.recount_qty
+      updateProgress();
     });
     recountInput.addEventListener('input', () => {
       it.recount_qty = recountInput.value;
+      markDiff();
       saveDraft();
+      updateProgress();
     });
+    const bookCell = el('label', { class: 'au-q is-book' }, [el('span', { class: 'au-ql', text: '門市盤點' + unitTxt }), bookInput]);
+    const recountCell = el('label', { class: 'au-q is-rec' }, [el('span', { class: 'au-ql', text: '會計複盤' + unitTxt }), recountInput]);
 
-    const qtyChildren = [
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '門市盤點數' }), bookInput]),
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '會計複盤數' }), recountInput])
-    ];
-    if (!it.unit) {
+    let unitCell;
+    if (it.unit) {
+      unitCell = el('div', { class: 'au-un' }, [escEl(ctx, 'span', { class: 'audit-item-unit' }, it.unit)]);
+    } else {
       // 品項庫有項目當初沒印單位（留空），抽到這種項目異常說明會少一塊，缺單位的當場補。
-      const unitInput = el('input', { type: 'text', class: 'input audit-item-unit-input audit-unit-fix', value: '' });
+      const unitInput = el('input', {
+        type: 'text', class: 'au-in is-need audit-item-unit-input audit-unit-fix', value: '', placeholder: '缺單位', 'aria-label': '單位（缺，請補）'
+      });
       unitInput.addEventListener('input', () => {
         it.unit = unitInput.value;
         saveDraft();
+        updateProgress();
       });
-      qtyChildren.push(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '單位' }), unitInput]));
+      unitCell = el('label', { class: 'au-un is-fix' }, [el('span', { class: 'au-ql', text: '單位（缺，請補上）' }), unitInput]);
     }
-    const qtyRow = el('div', { class: 'audit-item-qty-row card-row' }, qtyChildren);
 
-    const verdictGroup = anomalyMode ? null : buildChoiceGroup(
-      'verdict', ['正確', '異常'], it.verdict, (g, v) => onVerdictChange(it.name, v), 'audit-verdict-btn'
-    );
+    const verdictCell = anomalyMode ? null : el('div', { class: 'au-vd' }, [buildChoiceGroup(
+      'verdict', ['正確', '異常'], it.verdict, (g, v) => onVerdictChange(it.name, v), 'audit-verdict-btn', { block: true }
+    )]);
 
-    let anomalyDetail = null;
+    let reasonCell = null;
+    let noteCell = null;
+    const noteVisible = isAnomaly && (it.reason === '其他' || !!(it.note && String(it.note).trim()) || noteOpen.has(it.name));
     if (isAnomaly) {
-      const reasonSelect = el('select', { class: 'input audit-reason' });
-      reasonSelect.appendChild(el('option', { value: '', text: '請選擇' }));
+      const reasonSelect = el('select', { class: 'au-sel audit-reason', 'aria-label': '異常原因' });
+      reasonSelect.appendChild(el('option', { value: '', text: '請選擇異常原因' }));
       (config.reasons || []).forEach((r) => reasonSelect.appendChild(el('option', { value: r, text: r })));
       reasonSelect.value = it.reason || '';
       reasonSelect.addEventListener('change', () => {
@@ -405,35 +478,75 @@ export function mountFill(root, ctx, moduleState) {
         saveDraft();
         renderItems();
       });
-
+      reasonCell = el('div', { class: 'au-rs' }, [el('span', { class: 'au-selw is-fill' }, [reasonSelect])]);
+    }
+    if (noteVisible) {
       const noteInput = el('input', {
-        type: 'text', class: 'input audit-item-note', value: it.note || '',
-        placeholder: it.reason === '其他' ? '必填：請說明原因' : '選填'
+        type: 'text', class: 'au-in audit-item-note', value: it.note || '', 'aria-label': '備註',
+        placeholder: it.reason === '其他' ? '必填：請說明原因' : '備註（選填）'
       });
       noteInput.addEventListener('input', () => {
         it.note = noteInput.value;
         saveDraft();
+        updateProgress();
       });
-
-      anomalyDetail = el('div', { class: 'audit-anomaly-detail card' }, [
-        el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '異常原因' }), reasonSelect]),
-        el('div', { class: 'field' }, [el('label', { class: 'field-label', text: '備註' }), noteInput])
-      ]);
+      noteInputs[it.name] = noteInput;
+      noteCell = el('div', { class: 'au-nt' }, [noteInput]);
     }
 
-    const fillBlock = el('div', { class: 'audit-item-fill' }, [qtyRow, verdictGroup, anomalyDetail]);
-    return el('li', { class: 'audit-item-row', 'data-item': it.name, 'data-unit': it.unit }, [headRow, fillBlock]);
+    // 換一項／加備註／刪除都收進「⋯」；選項照舊帶 .audit-item-redraw／.audit-item-remove 與 data-name
+    const menuItems = [];
+    if (isAnomaly && !noteVisible) {
+      menuItems.push({ text: '加備註', cls: 'audit-item-note-add', attrs: { 'data-act': 'note', 'data-name': it.name }, onClick: () => onAddNote(it.name) });
+    }
+    if (!anomalyMode) {
+      menuItems.push({ text: '換一項', cls: 'audit-item-redraw', attrs: { 'data-act': 'redraw', 'data-name': it.name }, onClick: () => onRedraw(it.name) });
+    }
+    menuItems.push({ text: '刪除', cls: 'audit-item-remove', danger: true, attrs: { 'data-act': 'remove', 'data-name': it.name }, onClick: () => onRemove(it.name) });
+    const menu = auMenu({ label: '「' + it.name + '」的更多動作', items: menuItems });
+
+    return el('li', {
+      class: 'audit-item-row au-row' + (isAnomaly && !anomalyMode ? ' is-bad' : ''), 'data-item': it.name, 'data-unit': it.unit
+    }, [el('span', { class: 'au-ix', text: String(idx + 1) }), nameBlock, bookCell, recountCell, unitCell, verdictCell, reasonCell, menu.el, noteCell]);
+  }
+
+  function renderHead() {
+    while (headEl.firstChild) headEl.removeChild(headEl.firstChild);
+    const cols = [['#', ''], ['品項', ''], ['門市盤點', 'is-r'], ['會計複盤', 'is-r'], ['單位', '']];
+    if (mode !== MODE_ANOMALY) cols.push(['正確／異常', '']);
+    cols.push(['異常原因', ''], ['', '']);
+    cols.forEach((c) => headEl.appendChild(el('span', { class: c[1], text: c[0] })));
   }
 
   function renderItems() {
+    auCloseMenus();
     while (itemsEl.firstChild) itemsEl.removeChild(itemsEl.firstChild);
-    items.forEach((it) => itemsEl.appendChild(buildItemRow(it)));
+    Object.keys(noteInputs).forEach((k) => { delete noteInputs[k]; });
+    items.forEach((it, idx) => itemsEl.appendChild(buildItemRow(it, idx)));
+    renderHead();
+    headEl.hidden = !items.length;
+    emptyEl.hidden = items.length > 0;
+    emptyEl.textContent = mode === MODE_ANOMALY
+      ? '沒有異常品項的話，不用加品項，直接填下面的金庫抽查再送出（其餘 ' + SAMPLE_SIZE + ' 項視同正確）。'
+      : '按右上角「隨機抽 ' + SAMPLE_SIZE + ' 項」開始，或在上面一格輸入品項名稱加入。';
     renderWarning();
     saveDraft();
+    updateProgress();
+    if (focusNoteFor) {
+      const target = noteInputs[focusNoteFor];
+      focusNoteFor = '';
+      if (target && typeof target.focus === 'function') target.focus();
+    }
   }
 
   function setItems(newItems) {
     items = newItems;
+    renderItems();
+  }
+
+  function onAddNote(name) {
+    noteOpen.add(name);
+    focusNoteFor = name;
     renderItems();
   }
 
@@ -501,6 +614,11 @@ export function mountFill(root, ctx, moduleState) {
 
   function saveDraft() {
     FillSubmit.saveDraft(draftOwner, currentStore, currentMonth, mode, items, vaultState);
+    if (!stampMuted && draftHasContent()) {
+      draftStamp = hhmm();
+      draftRestored = false;
+      updateDraftTime();
+    }
   }
 
   function applyDraft(draft) {
@@ -527,9 +645,17 @@ export function mountFill(root, ctx, moduleState) {
     } else {
       resetState();
     }
+    noteOpen.clear();
+    // 重畫時會順手把同一份內容再存一次，那不算「剛存的」：存檔時間留到使用者真的改了東西才更新
+    stampMuted = true;
     renderMode();
     renderItems();
     vaultCardHandle.refresh();
+    stampMuted = false;
+    draftStamp = '';
+    draftRestored = !!draft && draftHasContent();
+    updateDraftTime();
+    updateProgress();
     renderDrafts();
     hideSubmitError();
     retryBtn.hidden = true;
@@ -557,19 +683,23 @@ export function mountFill(root, ctx, moduleState) {
     others.forEach((d) => {
       const modeTxt = d.mode === MODE_ANOMALY ? '只填異常項' : '完整 ' + SAMPLE_SIZE + ' 項';
       const resumeBtn = escEl(ctx, 'button', {
-        type: 'button', class: 'btn btn-secondary audit-draft-resume', 'data-key': d.key
+        type: 'button', class: 'audit-draft-resume', 'data-key': d.key
       }, storeLabel(d.store) + '　' + Format.monthLabel(d.month) + '（' + modeTxt + '·已填 ' + d.count + ' 項）');
       resumeBtn.addEventListener('click', () => resumeDraft(d.key));
 
-      const dropBtn = el('button', {
-        type: 'button', class: 'btn btn-danger audit-draft-drop', 'data-key': d.key, text: '丟棄'
-      });
-      dropBtn.addEventListener('click', () => {
-        FillSubmit.dropDraft(draftOwner, d.key);
-        renderDrafts();
+      // 丟棄草稿收進「⋯」：動作照舊（只刪這一把草稿 key、重畫一覽），舊的 class／data-key 掛在選項上
+      const menu = auMenu({
+        label: '這份草稿的更多動作',
+        items: [{
+          text: '丟棄草稿', cls: 'audit-draft-drop', danger: true, attrs: { 'data-key': d.key },
+          onClick: () => {
+            FillSubmit.dropDraft(draftOwner, d.key);
+            renderDrafts();
+          }
+        }]
       });
 
-      draftsList.appendChild(el('li', { class: 'audit-draft-row card-row' }, [resumeBtn, dropBtn]));
+      draftsList.appendChild(el('li', { class: 'audit-draft-row au-dr' }, [resumeBtn, menu.el]));
     });
   }
 
@@ -767,7 +897,9 @@ export function mountFill(root, ctx, moduleState) {
     destroyed = true;
     storeSelect.removeEventListener('change', onStoreChange);
     monthSelect.removeEventListener('change', onMonthChange);
-    [selectCard, draftsCard, modeCard, samplingCard, vaultCardHandle.el, submitErrorEl, submitBtn, retryBtn].forEach((n) => {
+    auCloseMenus();
+    stopNavTrack();
+    [rootEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };

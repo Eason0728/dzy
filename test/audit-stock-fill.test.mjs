@@ -125,6 +125,9 @@ class FakeElement extends withEvents(Object) {
     delete this._attrs[name];
   }
 
+  get firstChild() {
+    return this.children[0] || null;
+  }
   appendChild(child) {
     child.parentNode = this;
     this.children.push(child);
@@ -740,6 +743,158 @@ await at('index.js：ctx.viewId=\'fill\' 時會掛載稽核填寫畫面，不是
   const placeholder = findDescendant(root, (n) => n.textContent === '此分頁尚未完成');
   assert.equal(placeholder, null, '不該還是顯示尚未完成的佔位卡片');
 
+  unmount();
+});
+
+// ============================================================
+// I. 2026-12-22 改外觀（只改畫面）：「⋯」選單、兩段按鈕、進度、草稿時間；送出的請求與草稿格式不變
+// ============================================================
+
+function rowBtn(row, cls) {
+  return findDescendant(row, (n) => n.classList && n.classList.contains(cls));
+}
+
+async function mountWith25() {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  const items25 = Array.from({ length: 25 }, (_, i) => ({ store: 'sxl-gf', name: '品項' + i, unit: '包', active: true }));
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), items: items25, details: [], records: [] });
+  state.apiHandlers.submitAudit = () => ({ ok: true, data: {} });
+  const unmount = mountFill(root, ctx);
+  await flush();
+  return { root, ctx, state, unmount };
+}
+
+await at('改外觀：換一項、刪除收進該列「⋯」——選項一直在畫面結構裡，舊 class／data-name 還在，點了行為跟以前一樣', async () => {
+  const { root, unmount } = await mountWith25();
+  fireClick(byId(root, 'audit-draw'));
+  await flush();
+  let rows = allByClass(root, 'audit-item-row');
+  assert.equal(rows.length, 20);
+  const dots = rowBtn(rows[0], 'au-dots');
+  assert.ok(dots, '每列有一顆「⋯」');
+  const menu = findDescendant(rows[0], (n) => n.classList && n.classList.contains('au-menu'));
+  assert.equal(menu.hidden, true, '選單一開始是收起的');
+  fireClick(dots);
+  assert.equal(menu.hidden, false, '點「⋯」展開');
+  assert.equal(dots.getAttribute('aria-expanded'), 'true');
+  const redraw = rowBtn(rows[0], 'audit-item-redraw');
+  const remove = rowBtn(rows[0], 'audit-item-remove');
+  assert.ok(redraw && remove, '選項帶舊的 class');
+  assert.equal(redraw.getAttribute('data-name'), rows[0].getAttribute('data-item'));
+  const before = rows.map((r) => r.getAttribute('data-item'));
+  fireClick(redraw);
+  rows = allByClass(root, 'audit-item-row');
+  const after = rows.map((r) => r.getAttribute('data-item'));
+  assert.equal(after.length, 20, '換一項後還是 20 項');
+  assert.notEqual(after[0], before[0], '第一項被換成別的品項');
+  assert.deepEqual(after.slice(1), before.slice(1), '其餘不動');
+  fireClick(rowBtn(rows[3], 'audit-item-remove'));
+  rows = allByClass(root, 'audit-item-row');
+  assert.equal(rows.length, 19, '刪除後少一項');
+  unmount();
+});
+
+await at('改外觀：「正確／異常」是兩段按鈕（auSeg）：選中的帶 active＋is-on＋綠／紅，data-group／data-value 照舊；異常原因只在選「異常」時出現', async () => {
+  const { root, unmount } = await mountWith25();
+  fireClick(byId(root, 'audit-draw'));
+  await flush();
+  let row = allByClass(root, 'audit-item-row')[0];
+  assert.equal(findDescendant(row, (n) => n.classList.contains('audit-reason')), null, '還沒選異常：沒有原因欄');
+  const group = findDescendant(row, (n) => n.getAttribute && n.getAttribute('data-group') === 'verdict' && n.classList.contains('au-seg'));
+  assert.ok(group, '兩顆鈕包在 .au-seg 裡（靠在一起）');
+  const btn = (v) => findAllDescendants(row, (n) => n.classList.contains('audit-verdict-btn')).find((b) => b.getAttribute('data-value') === v);
+  fireClick(btn('正確'));
+  row = allByClass(root, 'audit-item-row')[0];
+  assert.ok(btn('正確').classList.contains('active') && btn('正確').classList.contains('is-ok'), '正確＝綠、active');
+  fireClick(btn('異常'));
+  row = allByClass(root, 'audit-item-row')[0];
+  assert.ok(btn('異常').classList.contains('active') && btn('異常').classList.contains('is-bad'), '異常＝紅、active');
+  assert.ok(findDescendant(row, (n) => n.classList.contains('audit-reason')), '選異常後出現原因欄');
+  assert.equal(findDescendant(row, (n) => n.classList.contains('audit-item-note')), null, '備註預設收起（「⋯」→加備註才出現）');
+  const addNote = rowBtn(row, 'audit-item-note-add');
+  assert.ok(addNote, '「⋯」裡有「加備註」');
+  fireClick(addNote);
+  row = allByClass(root, 'audit-item-row')[0];
+  assert.ok(findDescendant(row, (n) => n.classList.contains('audit-item-note')), '按了加備註才出現備註欄');
+  assert.equal(rowBtn(row, 'audit-item-note-add'), null, '備註欄已經出現，「加備註」不再列出');
+  unmount();
+});
+
+await at('改外觀：原因選「其他」時備註欄自動出現（必填，不必先點加備註）', async () => {
+  const { root, unmount } = await mountWith25();
+  fireClick(byId(root, 'audit-draw'));
+  await flush();
+  let row = allByClass(root, 'audit-item-row')[0];
+  fireClick(findAllDescendants(row, (n) => n.classList.contains('audit-verdict-btn')).find((b) => b.getAttribute('data-value') === '異常'));
+  row = allByClass(root, 'audit-item-row')[0];
+  const sel = findDescendant(row, (n) => n.classList.contains('audit-reason'));
+  sel.value = '其他';
+  sel.dispatchEvent(makeEvent('change', { bubbles: true, target: sel }));
+  row = allByClass(root, 'audit-item-row')[0];
+  const note = findDescendant(row, (n) => n.classList.contains('audit-item-note'));
+  assert.ok(note, '「其他」→ 備註欄自動出現');
+  assert.equal(note.getAttribute('placeholder'), '必填：請說明原因');
+  unmount();
+});
+
+await at('改外觀：進度「填好 N / 20」「還差幾項沒填」只用來顯示；草稿存檔時間只存在畫面記憶體，草稿格式與鍵不變', async () => {
+  const { root, ctx, unmount } = await mountWith25();
+  const prog = () => findDescendant(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'au-prog').textContent;
+  const count = () => findDescendant(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'au-count').textContent;
+  assert.equal(prog(), '還沒抽樣');
+  fireClick(byId(root, 'audit-draw'));
+  await flush();
+  assert.equal(count(), '填好 0 / 20');
+  assert.equal(prog(), '還差 24 項沒填', '20 項品項＋金庫 4 項');
+  let row = allByClass(root, 'audit-item-row')[0];
+  fireInput(rowBtn(row, 'audit-book-qty'), '5');
+  fireInput(rowBtn(row, 'audit-recount-qty'), '5');
+  fireClick(findAllDescendants(row, (n) => n.classList.contains('audit-verdict-btn')).find((b) => b.getAttribute('data-value') === '正確'));
+  assert.equal(count(), '填好 1 / 20');
+  assert.equal(prog(), '還差 23 項沒填');
+  const timeEl = findDescendant(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'au-draft-time');
+  assert.match(timeEl.textContent, /^草稿 \d\d:\d\d 已存$/, '改了東西就顯示草稿存檔時間');
+  // 草稿鍵與格式不變
+  const month = currentMonthOf(root);
+  const key = 'dzy.u.u001.draft_sxl-gf_' + month;
+  const raw = JSON.parse(globalThis.localStorage.getItem(key));
+  assert.deepEqual(Object.keys(raw).sort(), ['items', 'month', 'store', 'vault']);
+  assert.deepEqual(Object.keys(raw.items[0]).sort(), ['book_qty', 'lastDrawn', 'name', 'note', 'reason', 'recount_qty', 'unit', 'verdict']);
+  assert.deepEqual(Object.keys(raw.vault).sort(), ['change_fund', 'note', 'petty_cash', 'tip_amount', 'tip_match']);
+  unmount();
+  // 舊草稿（沒有任何新欄位）在新畫面載得回來，顯示「已載入先前的草稿」
+  const root2 = new FakeElement('div');
+  const { ctx: ctx2, state: state2 } = makeFakeCtx();
+  state2.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), items: [{ store: 'sxl-gf', name: '牛肉片', unit: '公斤', active: true }], details: [], records: [] });
+  const unmount2 = mountFill(root2, ctx2);
+  await flush();
+  const rows2 = allByClass(root2, 'audit-item-row');
+  assert.equal(rows2.length, 20, '重新進畫面，剛才那份草稿的 20 項被載回');
+  assert.equal(rowBtn(rows2[0], 'audit-book-qty').value, '5', '填過的數字還在');
+  assert.equal(findDescendant(root2, (n) => n.getAttribute && n.getAttribute('data-role') === 'au-draft-time').textContent, '已載入先前的草稿');
+  unmount2();
+});
+
+await at('改外觀：草稿一覽的「丟棄」收進「⋯」→「丟棄草稿」，只刪那一把 key', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), items: [], details: [], records: [] });
+  const k1 = 'dzy.u.u001.draft_sxl-gf_2026-01';
+  const k2 = 'dzy.u.u001.draft_sxl-gf_2026-02_anomaly';
+  globalThis.localStorage.setItem(k1, JSON.stringify({ store: 'sxl-gf', month: '2026-01', items: [{ name: 'A', unit: '包' }], vault: {} }));
+  globalThis.localStorage.setItem(k2, JSON.stringify({ store: 'sxl-gf', month: '2026-02', items: [{ name: 'B', unit: '包' }], vault: {} }));
+  const unmount = mountFill(root, ctx);
+  await flush();
+  const drops = allByClass(root, 'audit-draft-drop');
+  assert.ok(drops.length >= 1, '「丟棄草稿」選項在畫面結構裡');
+  const key = drops[0].getAttribute('data-key');
+  fireClick(drops[0]);
+  assert.equal(globalThis.localStorage.getItem(key), null, '丟棄的那把 key 被刪');
+  const other = key === k1 ? k2 : k1;
+  assert.notEqual(globalThis.localStorage.getItem(other), null, '另一份草稿沒被動到');
   unmount();
 });
 

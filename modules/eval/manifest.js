@@ -16,12 +16,13 @@ export default {
   dept: 'hr',
   requires: ['platform.login'],
   views: [
+    // 分頁順序（2026-12-22 外觀改版）：有「單位結果」權限的人一進來先看單位結果（殼預設開第一個看得到的分頁）；各分頁 requires 不變
+    { id: 'results', name: '單位結果', requires: ['platform.eval-manage', 'platform.eval-brand', 'platform.eval-all'] },
     { id: 'fill', name: '填寫評鑑', requires: ['platform.login'] },
     { id: 'self', name: '自評', requires: ['platform.login'] },
     { id: 'mine', name: '我的成績', requires: ['platform.login'] },
     { id: 'newbie', name: '新人考核', requires: ['platform.eval-manage'] },
-    { id: 'results', name: '單位結果', requires: ['platform.eval-manage', 'platform.eval-brand', 'platform.eval-all'] },
-    { id: 'settings', name: '設定', requires: ['platform.eval-admin'] }
+    { id: 'settings', name: '題目設定', requires: ['platform.eval-admin'] }
   ],
   entry: () => import('./index.js')
 };
