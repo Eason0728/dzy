@@ -300,6 +300,11 @@ def active_stores(mock):
     return [dict(s, order=i + 1) for i, s in enumerate([x for x in mock.all_stores if x['active']])]
 
 
+def miss_text(m):
+    """2026-12-22 新外觀：本月（台北時間、且在 2026 年內）沒有紀錄的格子寫「未做」，其餘沒紀錄仍是「—」"""
+    return '未做' if today_taipei()[:7] == '2026-%02d' % m else '—'
+
+
 def expected_stock_grid(mock, codes=None):
     stores = [s for s in mock.all_stores if s['active'] and (codes is None or s['code'] in codes)]
     out = []
@@ -307,7 +312,7 @@ def expected_stock_grid(mock, codes=None):
         cells = []
         for m in range(1, 13):
             rec = mock.records.get('%s_2026-%02d' % (s['code'], m))
-            cells.append('%s%%' % rec['correct_rate'] if rec and rec['status'] == '已稽核' else ('不抽查' if rec and rec['status'] == '輪休' else '—'))
+            cells.append('%s%%' % rec['correct_rate'] if rec and rec['status'] == '已稽核' else ('不抽查' if rec and rec['status'] == '輪休' else miss_text(m)))
         out.append([s['name'], cells])
     return out
 
@@ -319,7 +324,7 @@ def expected_ops_grid(mock, codes=None):
         cells = []
         for m in range(1, 13):
             rec = mock.ops_records.get('%s_2026-%02d' % (s['code'], m))
-            cells.append('%s%%' % rec['pass_rate'] if rec and rec['status'] == '已稽核' else '—')
+            cells.append('%s%%' % rec['pass_rate'] if rec and rec['status'] == '已稽核' else miss_text(m))
         out.append([s['name'], cells])
     return out
 
@@ -335,6 +340,29 @@ def alert_rows(page, module):
 
 def visible(page, sel):
     return page.evaluate("(s) => { const e = document.querySelector(s); return !!e && e.offsetParent !== null; }", sel)
+
+
+def open_dots(page, scope, label):
+    """2026-12-22 新外觀：換一項／加備註／刪除／丟棄草稿／改名／停用都收進該列的「⋯」，要先點開才點得到選項。"""
+    cm.click(page, scope + ' .au-dots', label)
+    page.wait_for_selector(scope + ' .au-menu:not([hidden])', timeout=3000)
+
+
+def pick_menu(page, scope, item_sel, label, verified):
+    """點開 scope 裡的「⋯」再點選項（選項的 class／data 屬性跟改版前一樣）。"""
+    open_dots(page, scope, label)
+    cm.scan(page, 'dots-menu')
+    cm.click(page, scope + ' ' + item_sel, verified)
+
+
+def fill_note(page, li, text):
+    """異常列的備註欄：原因選「其他」或已有內容時本來就顯示，否則要從「⋯」→「加備註」打開（沒內容要填就不必開）。"""
+    if not visible(page, li + ' .audit-item-note'):
+        if text == '':
+            return
+        pick_menu(page, li, '.audit-item-note-add', '列「⋯」（加備註）', '加備註')
+        page.wait_for_selector(li + ' .audit-item-note', timeout=3000)
+    page.fill(li + ' .audit-item-note', text)
 
 
 def confirm_dialog(page, verified='確認對話框・確定'):
@@ -377,6 +405,15 @@ def check_stock_report(page, mock, store, month, label):
         check(got_rows == [['無抽查明細']], '%s：無明細列' % label)
     else:
         check(got_rows == exp_rows, '%s：抽查明細 %d 列逐欄相同' % (label, len(exp_rows)) + ('' if got_rows == exp_rows else '\n    got=%s\n    exp=%s' % (got_rows[:3], exp_rows[:3])))
+    # 2026-12-22 新外觀：全部合格就不攤開 20 列，寫一句「N 項全部合格」、按了才展開（表格一直在畫面結構裡，上面的逐欄比對照舊）
+    all_ok = bool(dets) and all(d['verdict'] == '正確' for d in dets)
+    fold = root + ' [data-act="fold-toggle"]'
+    check((page.locator(fold).count() == 1) == all_ok, '%s：只有「全部合格」的月份才折疊明細（折疊鈕 %d 個、全部合格＝%s）' % (label, page.locator(fold).count(), all_ok))
+    if all_ok:
+        check(page.locator(root + ' .au-fold-t').inner_text() == '%d 項全部合格' % len(dets), '%s：折疊時寫「%d 項全部合格」' % (label, len(dets)))
+        check(not visible(page, root + ' .report-detail-table'), '%s：折疊時明細表藏起來' % label)
+        cm.click(page, fold, '全部合格・展開明細')
+        check(visible(page, root + ' .report-detail-table'), '%s：按了展開看得到明細表' % label)
     vault = page.evaluate("(s) => [...document.querySelectorAll(s + ' .report-vault-table td')].map(td => td.textContent)", root)
     exp_vault = [rec['change_fund'], rec['petty_cash'], str(rec['tip_amount']), rec['tip_match']]
     check(vault == exp_vault, '%s：金庫抽查 %s' % (label, vault))
@@ -471,7 +508,16 @@ def acct_stock(page, mock):
     select(page, '#report-store-select', other['store'], '報告店別下拉')
     select(page, '#report-month-select', other['month'], '報告月份下拉')
     check_stock_report(page, mock, other['store'], other['month'], '報告（下拉切換）')
-    # 列印鈕
+    # 列印鈕：沒有紀錄的店月「列印」變灰（disabled）；有紀錄才按得下去
+    has_rec = ('%s_%s' % (other['store'], other['month'])) in mock.records
+    check(page.locator('#report-print-btn').is_disabled() == (not has_rec), '「列印」：%s紀錄時%s' % ('有' if has_rec else '沒有', '可按' if has_rec else '變灰（disabled）'))
+    if not has_rec:
+        target2 = RNG.choice(list(mock.records.values()))
+        select(page, '#report-store-select', target2['store'], '報告店別下拉')
+        select(page, '#report-month-select', target2['month'], '報告月份下拉')
+        check_stock_report(page, mock, target2['store'], target2['month'], '報告（換到有紀錄的店月再印）')
+        check(not page.locator('#report-print-btn').is_disabled(), '換到有紀錄的店月後「列印」可按')
+        other = target2   # 後面年度總表「跟著同一家店」的檢查看現在選的店
     cm.click(page, '#report-print-btn', 'window.print 被呼叫')
     check(page.evaluate('window.__printed') == 1, '列印／存 PDF 呼叫 window.print 一次')
     # 年度總表
@@ -549,14 +595,15 @@ def acct_stock_fill(page, mock):
     check(page.locator('#audit-store').input_value() == s0 and page.locator('#audit-items li').count() == 1
           and page.locator('.audit-mode-btn.active').get_attribute('data-mode') == 'full', '接續完整模式草稿：店／月／1 項品項／模式切回完整')
     check(texts(page, '#audit-drafts-list .audit-draft-resume') == exp_labels[:1], '一覽換成另一份')
-    cm.click(page, '#audit-drafts-list .audit-draft-drop', '丟棄草稿')
+    pick_menu(page, '#audit-drafts-list', '.audit-draft-drop', '草稿一覽「⋯」', '丟棄草稿')
     check(not visible(page, '#audit-drafts-card'), '丟棄後沒有其他草稿、一覽卡片收起')
     check(page.evaluate("(o) => localStorage.getItem('dzy.u.' + o + '.draft_%s_2026-03_anomaly')" % s1, owner) is None
           and page.evaluate("(o) => localStorage.getItem('dzy.u.' + o + '.draft_%s_2026-02')" % s0, owner) is not None, '丟棄的是對的那把 key（接續中的那把還在）')
     check(page.evaluate("() => localStorage.getItem('dzy.u.u-mgr.draft_%s_2026-04_anomaly') !== null && localStorage.getItem('draft_%s_2026-05') !== null" % (s0, s0)), '別人的與舊格式草稿沒被動到')
 
     # ---- 只填異常項模式：挑一個沒有紀錄的店月 ----
-    cands = [(c, m) for c in DS.store_codes for m in DS.months if ('%s_%s' % (c, m)) not in mock.records]
+    # 本月的店月不挑：挑到的話這家店本月就做完了，後面「黃色區塊的『本月不抽查』」沒有東西可點（按鈕稽核會漏點，seed 3 在 c504ed7 就會這樣）
+    cands = [(c, m) for c in DS.store_codes for m in DS.months if ('%s_%s' % (c, m)) not in mock.records and m != today_taipei()[:7]]
     store, month = RNG.choice(cands) if cands else (DS.store_codes[0], '2026-12')
     select(page, '#audit-store', store, '填寫店別下拉')
     select(page, '#audit-month', month, '填寫月份下拉')
@@ -615,10 +662,12 @@ def acct_stock_fill(page, mock):
             rec = round(rec, 1)
         reason = RNG.choice(DS.reasons)
         note = RNG.choice(['後場漏盤', '補單位後重盤', '']) if reason != '其他' else '其他原因說明'
+        if not rows:   # 第一列固定走「⋯」→「加備註」（原因不是「其他」、備註有內容），每個種子都點得到這個選項
+            reason, note = RNG.choice([r for r in DS.reasons if r != '其他']), '後場漏盤'
         page.fill(li + ' .audit-book-qty', jsnum(book))
         page.fill(li + ' .audit-recount-qty', jsnum(rec))
         select(page, li + ' .audit-reason', reason, '異常原因下拉')
-        page.fill(li + ' .audit-item-note', note)
+        fill_note(page, li, note)
         rows.append({'item': it['name'], 'unit': it['unit'], 'book_qty': book, 'recount_qty': rec, 'verdict': '異常', 'reason': reason, 'note': note})
     # 其他需備註：故意清掉一個「其他」的備註
     others = [r for r in rows if r['reason'] == '其他']
@@ -681,13 +730,13 @@ def acct_stock_fill(page, mock):
     cm.scan(page, 'stock-fill-full')
     # 換一項／刪除
     first = names[0]
-    cm.click(page, '#audit-items li[data-item="%s"] .audit-item-redraw' % first, '換一項')
+    pick_menu(page, '#audit-items li[data-item="%s"]' % first, '.audit-item-redraw', '列「⋯」（換一項）', '換一項')
     names2 = page.evaluate("() => [...document.querySelectorAll('#audit-items li')].map(li => li.getAttribute('data-item'))")
     if len(active_names) > exp_n:
         check(names2[0] != first and len(set(names2)) == len(names2) and names2[0] in active_names, '換一項：第一項換成另一個未在清單中的品項')
     else:
         check(names2 == names, '品項庫剛好抽滿，換一項沒得換（清單不變）')
-    cm.click(page, '#audit-items li[data-item="%s"] .audit-item-remove' % names2[-1], '刪除品項')
+    pick_menu(page, '#audit-items li[data-item="%s"]' % names2[-1], '.audit-item-remove', '列「⋯」（刪除）', '刪除品項')
     names3 = page.evaluate("() => [...document.querySelectorAll('#audit-items li')].map(li => li.getAttribute('data-item'))")
     check(names3 == names2[:-1], '刪除最後一項後清單少一項')
     warn = page.locator('#audit-count-warning').inner_text()
@@ -738,6 +787,42 @@ def acct_stock_fill(page, mock):
     check(got_d2 == rows2, '完整模式 details %d 列逐欄相同（正確項 reason/note 清空）' % len(rows2) + ('' if got_d2 == rows2 else '\n    got=%s\n    exp=%s' % (got_d2[:3], rows2[:3])))
     check_stock_report(page, mock, store2, month2, '覆蓋後的報告')
     shot(page, '07_acct_stock_full_submit')
+
+
+def acct_stock_pending(page, mock):
+    """2026-12-22 新外觀：總覽的黃色區塊（本月還沒抽查的店，一家一列）；本月不在 2026 年就沒有這塊，不驗"""
+    click_tab(page, '總覽', '分頁→總覽')
+    page.wait_for_selector('#btn-mark-rest', timeout=8000)
+    cur = today_taipei()[:7]
+    if cur[:4] != '2026':
+        return
+    pending = [s for s in active_stores(mock) if '%s_%s' % (s['code'], cur) not in mock.records]
+    rows_sel = '[data-keep="audit-stock"] [data-role="au-pending"] .au-pi'
+    if not pending:
+        check(page.locator('[data-keep="audit-stock"] [data-role="au-pending"]').count() == 0, '本月全部做完或不抽查：黃色區塊整塊不顯示')
+        return
+    more = page.locator('[data-keep="audit-stock"] [data-act="pending-more"]')
+    if more.count():
+        check(page.locator(rows_sel).count() == 5, '黃色區塊超過 5 家先收合只列 5 家')
+        cm.click(page, '[data-keep="audit-stock"] [data-act="pending-more"]', '黃色區塊「看全部」', 'stock-overview-pending')
+    cm.scan(page, 'stock-overview-pending')
+    got = page.evaluate("(s) => [...document.querySelectorAll(s)].map(e => e.getAttribute('data-store'))", rows_sel)
+    check(got == [s['code'] for s in pending], '黃色區塊＝本月沒有已稽核也沒有不抽查的店，依門市順序：%s' % got)
+    title = page.locator('[data-keep="audit-stock"] [data-role="au-pending"] .au-pt').inner_text()
+    check(title == '%d 月還沒抽查 %d 家' % (int(cur[5:]), len(pending)), '黃色區塊標題：%s' % title)
+    # 每家的「本月不抽查」：開同一張確認表單、預選這家店與本月（取消，不送出）
+    first = pending[0]['code']
+    n_writes = len(mock.writes)
+    cm.click(page, '[data-keep="audit-stock"] [data-act="rest-store"][data-store="%s"]' % first, '黃色區塊「本月不抽查」→開確認表單')
+    check(visible(page, '#rest-dialog'), '黃色區塊「本月不抽查」開出確認表單')
+    check(page.input_value('#rest-store') == first and page.input_value('#rest-month') == cur[5:], '確認表單預選這家店與本月：%s %s' % (page.input_value('#rest-store'), page.input_value('#rest-month')))
+    cm.click(page, '#rest-cancel', '取消標記輪休')
+    check(len(mock.writes) == n_writes, '取消不送出任何請求')
+    # 每家的「開始稽核」：進稽核填寫並帶店與月份（同首頁待辦）
+    cm.click(page, '[data-keep="audit-stock"] [data-act="start-store"][data-store="%s"]' % first, '黃色區塊「開始稽核」→稽核填寫（帶店與月份）')
+    wait_hash(page, '#/audit-stock/fill')
+    h = page.evaluate('location.hash')
+    check(('store=%s' % first) in h and ('month=%s' % cur) in h, '黃色區塊開始稽核帶店與月份：%s' % h)
 
 
 def acct_mark_rest(page, mock):
@@ -798,7 +883,7 @@ def acct_stores(page, mock):
     new_code = mock.all_stores[-1]['code']
     check(len(mock.writes) == n0 + 1 and w['action'] == 'addStore' and w['name'] == new_name, 'addStore 送出 {name}：%s' % w.get('name'))
     # 改名
-    cm.click(page, '#store-list tr[data-store="%s"] .store-rename' % new_code, '改名對話框')
+    pick_menu(page, '#store-list tr[data-store="%s"]' % new_code, '.store-rename', '門市「⋯」（改名）', '改名對話框')
     page.wait_for_selector('#store-rename-input', timeout=5000)
     cm.scan(page, 'rename-dialog')
     page.fill('#store-rename-input', new_name + '改')
@@ -808,7 +893,7 @@ def acct_stores(page, mock):
     check(w['action'] == 'renameStore' and w['store'] == new_code and w['name'] == new_name + '改', 'renameStore 送出 {store,name}')
     # 停用一家原本啟用的（不是店長那家，免得後面店長測試對不上）
     victim = RNG.choice([c for c in DS.store_codes if c != DS.lead_store])
-    cm.click(page, '#store-list tr[data-store="%s"] .store-toggle' % victim, '停用門市')
+    pick_menu(page, '#store-list tr[data-store="%s"]' % victim, '.store-toggle', '門市「⋯」（停用）', '停用門市')
     confirm_dialog(page, '停用・確定')
     page.wait_for_selector('#store-list tr[data-store="%s"] .tag-danger' % victim, timeout=8000)
     w = mock.writes[-1]
@@ -820,15 +905,23 @@ def acct_stores(page, mock):
     got = grid_rows(page, 'audit-stock')
     exp = expected_stock_grid(mock)
     check(got == exp, '停用／新增後總覽店列＝啟用門市（含新店、不含 %s）' % DS.name_of[victim])
+    # 新增的門市本月還沒做 → 總覽黃色區塊多一列：本月全部做完的種子（例如 3）到這裡才第一次出現「本月不抽查」，順手點一次（開確認表單、取消不送出）
+    rest_btn = '[data-keep="audit-stock"] [data-act="rest-store"]'
+    if page.locator(rest_btn).count():
+        n_w = len(mock.writes)
+        cm.click(page, rest_btn, '黃色區塊「本月不抽查」→開確認表單（新增門市後才出現）')
+        check(visible(page, '#rest-dialog'), '新增門市後：黃色區塊「本月不抽查」開得出確認表單')
+        cm.click(page, '#rest-cancel', '取消標記輪休')
+        check(len(mock.writes) == n_w, '取消不送出任何請求')
     # 重新啟用
     click_tab(page, '門市管理', '分頁→門市管理')
-    page.wait_for_selector('#store-list tr[data-store="%s"] .store-toggle' % victim, timeout=8000)
-    cm.click(page, '#store-list tr[data-store="%s"] .store-toggle' % victim, '重新啟用門市')
+    page.wait_for_selector('#store-list tr[data-store="%s"] .au-dots' % victim, timeout=8000)
+    pick_menu(page, '#store-list tr[data-store="%s"]' % victim, '.store-toggle', '門市「⋯」（啟用）', '重新啟用門市')
     confirm_dialog(page, '重新啟用・確定')
     page.wait_for_function("(c) => { const r = document.querySelector('#store-list tr[data-store=\"' + c + '\"]'); return r && !r.querySelector('.tag-danger'); }", arg=victim, timeout=8000)
     check(mock.writes[-1]['status'] == '啟用', 'setStoreStatus 啟用送出')
     # 停用的新店也關掉，不影響後面的角色測試
-    cm.click(page, '#store-list tr[data-store="%s"] .store-toggle' % new_code, '停用新店')
+    pick_menu(page, '#store-list tr[data-store="%s"]' % new_code, '.store-toggle', '門市「⋯」（停用）', '停用新店')
     confirm_dialog(page)
     page.wait_for_selector('#store-list tr[data-store="%s"] .tag-danger' % new_code, timeout=8000)
 
@@ -862,7 +955,11 @@ def check_ops_report(page, mock, store, month, label):
     if fails:
         check(got_f == exp_f, '%s：未完成清單 %d 列逐欄相同（分類／項目／說明／追蹤）' % (label, len(exp_f)) + ('' if got_f == exp_f else '\n    got=%s\n    exp=%s' % (got_f, exp_f)))
     else:
-        check(page.locator(root + ' .report-empty-note').first.inner_text() == '全部合格', '%s：零未完成顯示「全部合格」' % label)
+        exp_sum = ('%d 項全部合格' % len(dets)) if c['pending'] == 0 else ('沒有未完成項目（%d 項合格、%d 項沒檢查）' % (c['pass'], c['pending']))
+        check(page.locator(root + ' .report-empty-note').first.inner_text() == exp_sum, '%s：零未完成只寫一句「%s」（全部題目收起）' % (label, exp_sum))
+        check(page.locator(root + ' details.auo-allpass').get_attribute('open') is None, '%s：零未完成時全部題目預設收起' % label)
+        cm.click(page, root + ' details.auo-allpass > summary', '%s：點開全部題目' % label)
+        check(page.locator(root + ' .report-ops-all').is_visible(), '%s：展開後看得到全部題目表' % label)
     got_all = page.evaluate("(s) => [...document.querySelectorAll(s + ' .report-ops-all tbody tr:not(.report-group-row)')].map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent))", root)
     exp_all = [[d['text'], d['verdict'] + (' ★' if d['track'] else ''), d['note'] or ''] for d in dets]
     check(got_all == exp_all, '%s：全部檢查項目 %d 列逐欄相同' % (label, len(exp_all)) + ('' if got_all == exp_all else '\n    got=%s\n    exp=%s' % (got_all[:3], exp_all[:3])))
@@ -895,9 +992,43 @@ def acct_ops(page, mock):
     select(page, '#opsreport-store', other['store'], '營運報告店別下拉')
     select(page, '#opsreport-month', other['month'], '營運報告月份下拉')
     check_ops_report(page, mock, other['store'], other['month'], '營運報告（下拉切換）')
-    cm.click(page, '#opsreport-print', '營運報告列印')
+    if '%s_%s' % (other['store'], other['month']) in mock.ops_records:
+        cm.click(page, '#opsreport-print', '營運報告列印')
+    else:
+        check(page.locator('#opsreport-print').is_disabled(), '營運報告沒有紀錄時「列印」變灰（disabled）')
+        select(page, '#opsreport-store', target['store'], '營運報告店別下拉')
+        select(page, '#opsreport-month', target['month'], '營運報告月份下拉')
+        page.wait_for_selector('[data-keep="audit-ops"] .report-month .report-rate', timeout=5000)
+        check(page.locator('#opsreport-print').is_enabled(), '營運報告有紀錄時「列印」可按')
+        cm.click(page, '#opsreport-print', '營運報告列印')
     check(page.evaluate('window.__printed') >= 1, '營運報告列印呼叫 window.print')
     shot(page, '10_acct_ops_report')
+
+
+def acct_ops_pending(page, mock):
+    """2026-12-22 新外觀：營運稽核總覽的黃色區塊（本月還沒稽核的店）；沒有「本月不抽查」"""
+    click_tab(page, '總覽', '分頁→總覽')
+    page.wait_for_selector('#btn-start-ops', timeout=8000)
+    cur = today_taipei()[:7]
+    if cur[:4] != '2026':
+        return
+    keys = [s for s in active_stores(mock) if '%s_%s' % (s['code'], cur) not in mock.ops_records]
+    rows_sel = '[data-keep="audit-ops"] [data-role="au-pending"] .au-pi'
+    if not keys:
+        check(page.locator('[data-keep="audit-ops"] [data-role="au-pending"]').count() == 0, '營運：本月全部做完，黃色區塊整塊不顯示')
+        return
+    more = page.locator('[data-keep="audit-ops"] [data-act="pending-more"]')
+    if more.count():
+        cm.click(page, '[data-keep="audit-ops"] [data-act="pending-more"]', '營運黃色區塊「看全部」', 'ops-overview-pending')
+    cm.scan(page, 'ops-overview-pending')
+    got = page.evaluate("(s) => [...document.querySelectorAll(s)].map(e => e.getAttribute('data-store'))", rows_sel)
+    check(got == [s['code'] for s in keys], '營運黃色區塊＝本月沒有稽核紀錄的店，依門市順序：%s' % got)
+    check(page.locator('[data-keep="audit-ops"] [data-act="rest-store"]').count() == 0, '營運稽核黃色區塊沒有「本月不抽查」')
+    first = keys[0]['code']
+    cm.click(page, '[data-keep="audit-ops"] [data-act="start-store"][data-store="%s"]' % first, '營運黃色區塊「開始稽核」→營運稽核填寫（帶店與月份）')
+    wait_hash(page, '#/audit-ops/fill')
+    h = page.evaluate('location.hash')
+    check(('store=%s' % first) in h and ('month=%s' % cur) in h, '營運黃色區塊開始稽核帶店與月份：%s' % h)
 
 
 def acct_ops_fill(page, mock):
@@ -932,6 +1063,8 @@ def acct_ops_fill(page, mock):
     key = '%s_%s' % (store, month)
     existed = key in mock.ops_records
     check(page.locator('[data-keep="audit-ops"] .field-hint', has_text='修改模式').first.is_visible() == existed, '已送出過才顯示「修改模式」提示（%s）' % existed)
+    if existed:
+        check('整筆蓋掉' in page.locator('[data-keep="audit-ops"] .auo-notice').inner_text(), '已送過：右邊面板醒目提示「再送出會整筆蓋掉」')
     items = page.locator('#ops-list .ops-item').count()
     check(items == OPS_TOTAL, '清單 19 項')
     # 先清成空白：點掉已載入的判定
@@ -942,6 +1075,9 @@ def acct_ops_fill(page, mock):
             if d['track']:
                 page.click('.ops-item[data-item="%s"] .ops-tbtn' % d['item_id'])
             if d['note']:
+                peek = '.ops-item[data-item="%s"] .auo-peek' % d['item_id']
+                if page.locator(peek).count():
+                    cm.click(page, peek, '收起的說明：點「有說明」重新打開')   # 合格／未檢查的題目說明框收起，值還在
                 page.fill('.ops-item[data-item="%s"] .ops-note' % d['item_id'], '')  # 說明欄不隨判定清空（合格也可留說明），要自己清
         check(page.locator('#ops-s-pending').inner_text() == '19', '已送出的紀錄逐項取消後全部回到未檢查')
     # 稽核人員沒填 → 只回這一條
@@ -972,14 +1108,14 @@ def acct_ops_fill(page, mock):
     # 系統問題探針：點「追蹤」後統計列的「追蹤 N」應即時更新（onTrackClick 只 renderList 沒 renderStats）
     probe = next(e for e in entries if e['verdict'] == '合格' and not e['track'])
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % probe['item_id'])
-    chip_after = texts(page, '[data-keep="audit-ops"] .ops-stats b')[3]
+    chip_after = page.locator('#ops-s-track').inner_text()
     check(chip_after == str(c['track'] + 1), '系統問題｜點「追蹤」後統計列的追蹤數要即時更新（預期 %d，實際 %s）' % (c['track'] + 1, chip_after))
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % probe['item_id'])
     # 讓統計列重算一次（切判定會重算）再逐欄比對
     some_pass = next(e for e in entries if e['verdict'] == '合格')
     page.click('.ops-item[data-item="%s"] .ops-vbtn[data-verdict="合格"]' % some_pass['item_id'])
     page.click('.ops-item[data-item="%s"] .ops-vbtn[data-verdict="合格"]' % some_pass['item_id'])
-    stats = texts(page, '[data-keep="audit-ops"] .ops-stats b')
+    stats = [page.locator(i).inner_text() for i in ('#ops-s-total', '#ops-s-pass', '#ops-s-fail', '#ops-s-track', '#ops-s-pending', '#ops-s-rate')]
     check(stats == exp_stats, '即時統計 細項／合格／未完成／追蹤／未檢查／合格率 %s（預期 %s）' % (stats, exp_stats))
     # 再點一次取消＝未檢查、再點回來；追蹤中再點＝取消
     some_pass = next(e for e in entries if e['verdict'] == '合格')
@@ -997,6 +1133,18 @@ def acct_ops_fill(page, mock):
     cm.click(page, '.ops-item[data-item="%s"] .ops-tbtn.sel' % tracked['item_id'], '取消追蹤')
     check(page.locator('.ops-item[data-item="%s"] .ops-tbtn.sel' % tracked['item_id']).count() == 0, '追蹤中再點＝取消')
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % tracked['item_id'])
+    # 說明框（2026-12-22 新外觀）：寫說明→切合格→切回未完成，說明還在；合格時收起、有「有說明」連結
+    nf = next(e for e in entries if e['verdict'] == '未完成' and e['note'])
+    nsel = '.ops-item[data-item="%s"]' % nf['item_id']
+    if nf['track']:
+        page.click(nsel + ' .ops-tbtn')   # 打星的題目說明框一直展開；先取消星號才看得到收起的行為，測完再補回
+    cm.click(page, nsel + ' .ops-vbtn[data-verdict="合格"]', '未完成改合格（說明收起）')
+    check(not page.locator(nsel + ' .ops-note').is_visible() and page.locator(nsel + ' .auo-peek').count() == 1, '切到合格：說明框收起、出現「有說明」連結')
+    check(page.locator(nsel + ' .ops-note').input_value() == nf['note'], '切到合格：收起來的說明還在（值保留）')
+    page.click(nsel + ' .ops-vbtn[data-verdict="未完成"]')
+    check(page.locator(nsel + ' .ops-note').is_visible() and page.locator(nsel + ' .ops-note').input_value() == nf['note'], '切回未完成：說明框展開、說明還在')
+    if nf['track']:
+        page.click(nsel + ' .ops-tbtn')
     # 篩選鈕：每個都點，數量照自己的規則算
     def expect_filter(f):
         return sum(1 for e in entries if f == 'all' or (f == 'pass' and e['verdict'] == '合格') or (f == 'fail' and e['verdict'] == '未完成')
@@ -1007,6 +1155,8 @@ def acct_ops_fill(page, mock):
         shown = page.locator('#ops-list .ops-item').count()
         empty = page.locator('#ops-list .ops-empty').count()
         check(shown == expect_filter(f) and (empty == (1 if shown == 0 else 0)), '篩選「%s」顯示 %d 項（預期 %d）' % (lab, shown, expect_filter(f)))
+        tag_n = page.locator('.ops-filter[data-filter="%s"] b' % f).inner_text()
+        check(tag_n == str(expect_filter(f)), '篩選標籤「%s」帶的數字＝題數 %s（預期 %d）' % (lab, tag_n, expect_filter(f)))
     # 未完成缺說明 → 擋下並切到未完成篩選
     missing = [e for e in entries if e['verdict'] == '未完成'][:2]
     for e in missing:
@@ -1319,9 +1469,11 @@ def main():
             acct_home_alerts(page, mock)
             acct_stock(page, mock)
             acct_stock_fill(page, mock)
+            acct_stock_pending(page, mock)
             acct_mark_rest(page, mock)
             acct_stores(page, mock)
             acct_ops(page, mock)
+            acct_ops_pending(page, mock)
             acct_ops_fill(page, mock)
             # 分頁都點過一次（報告／稽核填寫／總覽 已點；補點營運三個與盤點報告）
             for t in ['報告', '總覽', '稽核填寫']:

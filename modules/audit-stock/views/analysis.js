@@ -30,6 +30,10 @@
  * 格式化一律用 ctx.fmt.esc()（透過下面的 escEl() 小工具，同 overview.js／fill.js／
  * report.js 慣例）與 umd-bridge 的 Format.monthLabel()。
  *
+ * 【2026-12-22 改外觀（管理部門改版第 2 批；只改畫面，統計與排序照舊）】起訖月份一排；電腦左邊累犯品項排行
+ * （次數放大、紅字）、右邊原因與各店兩張小表，窄螢幕疊成一欄。表格欄位順序、容器 id、.an-empty 都沒動。
+ * 累犯排行本來就是「次數多的在前、同次數依品項名」，這次沒有改排序。
+ *
  * 與舊版行為差異：
  * 1. 拿掉三張表最後一欄純裝飾用的長條圖視覺化（見上方說明），數字本身（次數／
  *    異常率）原樣保留在前面幾欄，排序邏輯完全不變——同一批資料排出來的名次、
@@ -42,6 +46,7 @@
 
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
+import { auFormStyleText } from '../../audit-shared/api.js';
 
 // ============================================================
 // 小工具：DOM 建構（做法同 overview.js／fill.js／report.js，模組自己一份）
@@ -176,10 +181,8 @@ export function mountAnalysis(root, ctx) {
   // 骨架
   // ============================================================
 
-  const heading = el('h2', { text: '異常分析' });
-
-  const fromSelect = el('select', { id: 'an-from', class: 'input' });
-  const toSelect = el('select', { id: 'an-to', class: 'input' });
+  const fromSelect = el('select', { id: 'an-from', class: 'au-sel', 'aria-label': '起（月份）' });
+  const toSelect = el('select', { id: 'an-to', class: 'au-sel', 'aria-label': '迄（月份）' });
   function onFromChange() {
     from = fromSelect.value || null;
     // 起訖顛倒時，剛動的那一欄說了算、另一欄讓位跟上（同舊版；不做「兩欄對調」，
@@ -194,25 +197,27 @@ export function mountAnalysis(root, ctx) {
   }
   fromSelect.addEventListener('change', onFromChange);
   toSelect.addEventListener('change', onToChange);
-  const rangeCard = el('div', { class: 'card an-range card-row' }, [
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'an-from', text: '起' }), fromSelect]),
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'an-to', text: '迄' }), toSelect])
+  const rangeCard = el('div', { class: 'au-bar an-range' }, [
+    el('span', { class: 'au-quiet', text: '起' }), el('span', { class: 'au-selw' }, [fromSelect]),
+    el('span', { class: 'au-quiet', text: '迄' }), el('span', { class: 'au-selw' }, [toSelect])
   ]);
 
   const repeatBody = el('div', { id: 'an-repeat' });
-  const repeatCard = el('div', { class: 'card' }, [el('div', { class: 'card-title', text: '累犯品項排行' }), repeatBody]);
+  const repeatCard = el('div', { class: 'au-card' }, [el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '累犯品項排行' }), el('span', { class: 'au-cnt', text: '次數多的在前' })]), repeatBody]);
 
   const reasonsBody = el('div', { id: 'an-reasons' });
-  const reasonsCard = el('div', { class: 'card' }, [el('div', { class: 'card-title', text: '異常原因分類' }), reasonsBody]);
+  const reasonsCard = el('div', { class: 'au-card' }, [el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '異常原因分類' })]), reasonsBody]);
 
   const storesBody = el('div', { id: 'an-stores' });
-  const storesCard = el('div', { class: 'card' }, [el('div', { class: 'card-title', text: '各店異常數' }), storesBody]);
+  const storesCard = el('div', { class: 'au-card' }, [el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '各店異常數' })]), storesBody]);
 
-  root.appendChild(heading);
-  root.appendChild(rangeCard);
-  root.appendChild(repeatCard);
-  root.appendChild(reasonsCard);
-  root.appendChild(storesCard);
+  const styleEl = el('style', { text: auFormStyleText() });
+  const rootEl = el('div', { class: 'au-root', 'data-role': 'au-root' }, [
+    rangeCard,
+    el('div', { class: 'au-cols has-side' }, [repeatCard, el('div', { class: 'au-side' }, [reasonsCard, storesCard])])
+  ]);
+  root.appendChild(styleEl);
+  root.appendChild(rootEl);
 
   // ============================================================
   // 渲染：起訖選單（選項來源：monthOptions()，同舊版每次 render 都重算一次）
@@ -239,13 +244,13 @@ export function mountAnalysis(root, ctx) {
 
   function buildRepeatTable() {
     const rows = repeatOffenders();
-    if (!rows.length) return el('p', { class: 'an-empty field-hint', text: '此區間沒有異常紀錄。' });
+    if (!rows.length) return el('p', { class: 'an-empty au-empty', text: '此區間沒有異常紀錄。' });
 
     const bodyRows = rows.map((r) => {
       const storesTxt = r.storeCodes.map((c) => storeName(c)).join('、');
       return el('tr', {}, [
         escEl(ctx, 'td', {}, r.item),
-        el('td', { class: 'num', text: String(r.count) }),
+        el('td', { class: 'num is-big', text: String(r.count) }),
         el('td', {}, [
           escEl(ctx, 'span', {}, storesTxt),
           el('br'),
@@ -254,7 +259,7 @@ export function mountAnalysis(root, ctx) {
       ]);
     });
     return el('div', { class: 'table-wrap' }, [
-      el('table', { class: 'table an-table' }, [
+      el('table', { class: 'au-rank an-table' }, [
         el('thead', {}, [el('tr', {}, ['品項', '異常次數', '出現店別／月份'].map((t, i) =>
           el('th', { class: i === 1 ? 'num' : undefined, text: t })))]),
         el('tbody', {}, bodyRows)
@@ -268,14 +273,14 @@ export function mountAnalysis(root, ctx) {
 
   function buildReasonsTable() {
     const rows = reasonStats();
-    if (!rows.length) return el('p', { class: 'an-empty field-hint', text: '此區間沒有異常紀錄。' });
+    if (!rows.length) return el('p', { class: 'an-empty au-empty', text: '此區間沒有異常紀錄。' });
 
     const bodyRows = rows.map((r) => el('tr', {}, [
       escEl(ctx, 'td', {}, r.reason),
       el('td', { class: 'num', text: String(r.count) })
     ]));
     return el('div', { class: 'table-wrap' }, [
-      el('table', { class: 'table an-table' }, [
+      el('table', { class: 'au-rank is-sm an-table' }, [
         el('thead', {}, [el('tr', {}, [el('th', { text: '異常原因' }), el('th', { class: 'num', text: '次數' })])]),
         el('tbody', {}, bodyRows)
       ])
@@ -295,7 +300,7 @@ export function mountAnalysis(root, ctx) {
       el('td', { class: 'num', text: r.rate + '%' })
     ]));
     return el('div', { class: 'table-wrap' }, [
-      el('table', { class: 'table an-table' }, [
+      el('table', { class: 'au-rank is-sm an-table' }, [
         el('thead', {}, [el('tr', {}, ['門市', '異常項數', '稽核次數', '異常率'].map((t) =>
           el('th', { class: 'num', text: t })))]),
         el('tbody', {}, bodyRows)
@@ -346,7 +351,7 @@ export function mountAnalysis(root, ctx) {
     destroyed = true;
     fromSelect.removeEventListener('change', onFromChange);
     toSelect.removeEventListener('change', onToChange);
-    [heading, rangeCard, repeatCard, reasonsCard, storesCard].forEach((n) => {
+    [rootEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };
