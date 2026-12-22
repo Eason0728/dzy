@@ -262,6 +262,15 @@ def main():
                 pg.click('[data-role="aih-send"]')
                 pg.wait_for_function('(n) => document.querySelectorAll(\'[data-role="aih-msg"][data-from="bot"], [data-role="aih-error"]\').length > n && !document.querySelector(\'[data-role="aih-pending"]\')', arg=n, timeout=8000)
 
+            # 2026-12-23 改外觀：暫停／匯入收進狀態列的「⋯」、知識庫每列的編輯／上／下架／歷史收進該列的「⋯」→ 先開選單再點項目
+            def top_menu(pg, act):
+                pg.click('[data-role="ai-top"] [data-role="dots"]')
+                pg.click('[data-role="ai-top"] .aim-menu [data-act="%s"]' % act)
+
+            def row_menu(pg, row_loc, act):
+                row_loc.locator('[data-role="dots"]').click()
+                row_loc.locator('.aim-menu [data-act="%s"]' % act).click()
+
             # ====== ① status：on／off／404／網路失敗／cap ======
             mock.aih_mode = 'on'
             pg = new_page()
@@ -405,14 +414,18 @@ def main():
             check(pg.locator('[data-role="pending-item"]').count() == n_open, '⑤ 待回答列出 %d 題' % n_open)
             item = pg.locator('[data-role="pending-item"]', has_text='薪酬管理要找誰開權限')
             check('出現' not in item.inner_text() and '小幫手答不出來' in item.inner_text() and '人員管理・人員清單' in item.inner_text(), '⑤ 顯示原因與頁面中文名：%s' % item.inner_text().replace('\n', ' | ')[:80])
-            item.locator('[data-act="draft"]').click()
-            pg.wait_for_selector('[data-role="ed-a"]')
+            item.click()   # 新畫面：點左邊題目，右邊面板才是這一題
+            panel = pg.locator('[data-role="pending-panel"]')
+            n_draft0 = len([b for b in mock.aih_bodies if b.get('op') == 'draft'])
+            check(n_draft0 == 0, '⑤ 還沒按「AI 擬答」之前沒有任何 draft 呼叫（載入、切換題目都不會呼叫）：%s' % [b.get('op') for b in mock.aih_bodies])
+            panel.locator('[data-act="draft"]').click()
+            pg.wait_for_function('() => (document.querySelector(\'[data-role="ed-a"]\') || {}).value')   # 新畫面編輯框一直在，等擬答回來把答案帶進去
             check(pg.locator('[data-role="ed-a"]').input_value() == 'AI 擬答：請找人資開權限。' and pg.locator('[data-role="ed-q"]').input_value() == '薪酬管理要找誰開權限', '⑤ AI 擬答帶入編輯框')
             dr = [b for b in mock.aih_bodies if b.get('op') == 'draft']
             check(len(dr) == 1 and dr[0]['pending_id'] == 'aip_20261101100000_0001', '⑤ 擬答打 svc draft{pending_id}')
-            check('只是草稿' in item.inner_text(), '⑤ 提醒「AI 擬的答案只是草稿」')
+            check('只是草稿' in panel.inner_text(), '⑤ 提醒「AI 擬的答案只是草稿」')
             pg.fill('[data-role="ed-a"]', '請找人資總監開薪酬管理權限（AI 擬答已人工確認）。')
-            item.locator('[data-act="publish"]').click()
+            panel.locator('[data-act="publish"]').click()
             pg.wait_for_function('(n) => document.querySelectorAll(\'[data-role="pending-item"]\').length === n', arg=n_open - 1, timeout=8000)
             saves = [c for c in mock.admin_calls if c[0] == 'aihKbSave']
             sets = [c for c in mock.admin_calls if c[0] == 'aihPendingSet']
@@ -427,17 +440,19 @@ def main():
             # 略過
             sk = pg.locator('[data-role="pending-item"]').first
             sk_id = sk.get_attribute('data-id')
-            sk.locator('[data-act="ignore"]').click()
+            sk.click()
+            pg.locator('[data-role="pending-panel"] [data-act="ignore"]').click()
             pg.wait_for_function('(id) => !document.querySelector(\'[data-role="pending-item"][data-id="\' + id + \'"]\')', arg=sk_id, timeout=8000)
             check(next(x for x in mock.pending if x['id'] == sk_id)['status'] == 'ignored', '⑤ 「略過」＝ignored')
             # 知識庫
             pg.locator('[data-role="view-nav"] .nav-item', has_text='知識庫').click()
             pg.wait_for_selector('[data-role="kb-item"]')
+            pg.click('[data-role="kb-status"] [data-s="all"]')   # 新畫面預設看「上架中」，切到「全部」才是改版前的預設
             check(pg.locator('[data-role="kb-item"]').count() == len(mock.kb), '⑤ 知識庫列出全部 %d 題' % len(mock.kb))
             pg.fill('[data-role="kb-search"]', '改密碼')
             pg.wait_for_function('() => document.querySelectorAll(\'[data-role="kb-item"]\').length === 1', timeout=5000)
             check(pg.locator('[data-role="kb-q"]').first.inner_text() == '怎麼改密碼', '⑤ 搜尋「改密碼」只剩一題')
-            pg.locator('[data-role="kb-item"] [data-act="hist"]').click()
+            row_menu(pg, pg.locator('[data-role="kb-item"]'), 'hist')
             pg.wait_for_selector('[data-role="kb-hist-row"]')
             pg.locator('[data-role="kb-hist-row"]', has_text='新增').locator('[data-act="restore"]').click()
             pg.wait_for_selector('[data-role="ed-a"]')
@@ -451,7 +466,7 @@ def main():
             check(ex['id'] == 'kb0001' and ex.get('expected_updated_at') and ex.get('verified_at'), '⑤ 儲存帶 id、expected_updated_at、確認日期：%s' % sorted(ex.keys()))
             pg.fill('[data-role="kb-search"]', '')
             pg.wait_for_function('(n) => document.querySelectorAll(\'[data-role="kb-item"]\').length === n', arg=len(mock.kb), timeout=5000)
-            pg.locator('[data-role="kb-item"][data-id="kb0001"] [data-act="off"]').click()
+            row_menu(pg, pg.locator('[data-role="kb-item"][data-id="kb0001"]'), 'off')
             pg.wait_for_function('() => document.querySelector(\'[data-role="kb-item"][data-id="kb0001"]\').getAttribute("data-status") === "off"', timeout=8000)
             check([k for k in mock.kb if k['id'] == 'kb0001'][0]['status'] == 'off', '⑤ 下架＝status off')
             # ⑤b 上架後停在原地（Eason 2026-11-03）：題目多到要往下捲時，按上架不能跳回最上面
@@ -463,7 +478,7 @@ def main():
             pg.locator('[data-role="kb-item"][data-id="kb0920"]').scroll_into_view_if_needed()
             pg.evaluate('() => document.querySelector(\'[data-role="kb-item"][data-id="kb0920"]\').scrollIntoView({block: "center"})')
             before = pg.evaluate('() => document.querySelector(\'[data-role="kb-item"][data-id="kb0920"]\').getBoundingClientRect().top')
-            pg.locator('[data-role="kb-item"][data-id="kb0920"] [data-act="on"]').click()
+            row_menu(pg, pg.locator('[data-role="kb-item"][data-id="kb0920"]'), 'on')
             pg.wait_for_function('() => { const e = document.querySelector(\'[data-role="kb-item"][data-id="kb0920"]\'); return e && e.getAttribute("data-status") === "live"; }', timeout=8000)
             after = pg.evaluate('() => document.querySelector(\'[data-role="kb-item"][data-id="kb0920"]\').getBoundingClientRect().top')
             check(before > 150 and abs(after - before) < 6, '⑤b 按上架後停在原地（上架前 %.0f、上架後 %.0f）' % (before, after))
@@ -544,22 +559,25 @@ def main():
             pg = new_page()
             login(pg, 'admin')
             pg.goto(base + '/index.html#/ai-help/pending')
-            pg.wait_for_selector('[data-act="pause"]', timeout=8000)
+            pg.wait_for_selector('[data-act="pause"]', state='attached', timeout=8000)
             check(pg.locator('[data-role="top-state"]').inner_text() == '小幫手運作中' and pg.locator('[data-act="setup"]').count() == 0, '⑥ 已初始化：顯示「運作中」、沒有初始化按鈕')
-            pg.click('[data-act="pause"]')
+            check(pg.locator('[data-role="top-today"]').inner_text() == '今天 0 題' or re.match(r'^今天 \d+ 題$', pg.locator('[data-role="top-today"]').inner_text()), '⑥ 狀態列有「今天 N 題」')
+            top_menu(pg, 'pause')
             pg.click('.dialog .btn-primary')
             pg.wait_for_function('() => document.querySelector(\'[data-role="top-state"]\').textContent === "小幫手已暫停"', timeout=8000)
             check(mock.paused is True and [c for c in mock.admin_calls if c[0] == 'aihPauseSet'][-1][1] == {'paused': True}, '⑥ 按「暫停小幫手」→ aihPauseSet{paused:true}，狀態變「已暫停」')
+            pg.click('[data-role="ai-top"] [data-role="dots"]')
             check(pg.locator('[data-act="pause"]').inner_text() == '恢復小幫手', '⑥ 按鈕變「恢復小幫手」')
+            pg.keyboard.press('Escape')
             pg.click('[data-role="aih-fab"]')
             ask(pg, '怎麼改密碼')
             check('暫時無法回答' in pg.locator('[data-role="aih-error"]').last.inner_text(), '⑥ 暫停中同仁問問題：「小幫手暫時無法回答」')
             pg.keyboard.press('Escape')
-            pg.click('[data-act="pause"]')
+            top_menu(pg, 'pause')
             pg.click('.dialog .btn-primary')
             pg.wait_for_function('() => document.querySelector(\'[data-role="top-state"]\').textContent === "小幫手運作中"', timeout=8000)
             check(mock.paused is False, '⑥ 再按「恢復小幫手」→ 回到運作中')
-            pg.click('[data-act="import"]')
+            top_menu(pg, 'import')
             pg.click('.dialog .btn-primary')
             pg.wait_for_selector('.toast:has-text("匯入 3 題，略過 1 題")', timeout=8000)
             check(getattr(mock, 'imported', 0) == 1 and [c for c in mock.admin_calls if c[0] == 'aihKbImport'][-1][1] == {}, '⑥ 「匯入初始知識庫」→ aihKbImport {} → 顯示「匯入 3 題，略過 1 題」')
@@ -568,22 +586,27 @@ def main():
             mock.inited = False
             pg = new_page()
             login(pg, 'admin')
+            pg.goto(base + '/index.html#/ai-help/pending')   # 狀態列只在第一個分頁：還沒初始化的狀態與「初始化小幫手」在這裡
+            pg.wait_for_selector('[data-act="setup"]', timeout=8000)
+            check(pg.locator('[data-role="top-state"]').inner_text() == '還沒初始化' and pg.locator('[data-act="pause"]').count() == 0, '⑥ 還沒初始化：狀態列只出現「初始化小幫手」')
             pg.goto(base + '/index.html#/ai-help/kb')
             pg.wait_for_selector('[data-act="setup"]', timeout=8000)
-            check(pg.locator('[data-role="top-state"]').inner_text() == '還沒初始化' and pg.locator('[data-act="pause"]').count() == 0 and '還沒初始化' in pg.locator('[data-role="kb-list"]').inner_text(), '⑥ 還沒初始化：只出現「初始化小幫手」，頁面提示先初始化')
+            check(pg.locator('[data-act="pause"]').count() == 0 and '還沒初始化' in pg.locator('[data-role="kb-list"]').inner_text(), '⑥ 還沒初始化：知識庫頁提示先初始化，並在提示卡裡給「初始化小幫手」')
             pg.click('[data-act="setup"]')
             pg.click('.dialog .btn-primary')
-            pg.wait_for_selector('[data-act="pause"]', timeout=8000)
+            pg.wait_for_function('() => !document.querySelector(\'[data-act="setup"]\')', timeout=8000)
+            pg.goto(base + '/index.html#/ai-help/pending')
+            pg.wait_for_selector('[data-act="pause"]', state='attached', timeout=8000)
             check(mock.inited is True and pg.locator('[data-act="setup"]').count() == 0, '⑥ 初始化後按鈕消失、出現暫停按鈕')
             pg.context.close()
 
             pg = new_page(query='?dryrun=1')
             login(pg, 'admin')
             pg.goto(base + '/index.html?dryrun=1#/ai-help/pending')
-            pg.wait_for_selector('[data-act="pause"]', timeout=8000)
+            pg.wait_for_selector('[data-act="pause"]', state='attached', timeout=8000)
             locked = pg.evaluate("() => ['pause', 'import'].map(a => document.querySelector('[data-act=' + a + ']').disabled)")
             pg.wait_for_selector('[data-role="pending-item"]')
-            locked2 = pg.evaluate("() => [...document.querySelectorAll('[data-role=pending-item] [data-act]')].map(b => b.disabled)")
+            locked2 = pg.evaluate("() => [...document.querySelectorAll('[data-role=pending-panel] [data-role=pending-foot] [data-act]')].map(b => b.disabled)")
             check(all(locked) and all(locked2) and locked2, '⑥ 試跑模式：暫停、匯入、擬答／自己寫／略過 全部鎖住：%s %s' % (locked, locked2))
             pg.context.close()
 
@@ -625,7 +648,7 @@ def main():
                 pg.wait_for_selector('[data-role="pending-item"]', timeout=8000)
                 over = pg.evaluate('() => document.documentElement.scrollWidth - document.documentElement.clientWidth')
                 check(over <= 0, '⑦ %d 寬：管理頁待回答無橫向捲軸（多出 %s px）' % (width, over))
-                pg.locator('[data-role="pending-item"]').first.locator('[data-act="write"]').click()
+                pg.locator('[data-role="pending-item"]').first.click()   # 新畫面：點一題開右邊（手機＝整頁）的編輯區
                 pg.wait_for_selector('[data-role="ed-q"]')
                 over = pg.evaluate('() => document.documentElement.scrollWidth - document.documentElement.clientWidth')
                 check(over <= 0, '⑦ %d 寬：編輯框展開無橫向捲軸（多出 %s px）' % (width, over))
