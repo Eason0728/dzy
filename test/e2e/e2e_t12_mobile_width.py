@@ -192,17 +192,20 @@ def main():
                 if vw != W:
                     tp.set_viewport_size({'width': 320, 'height': 800})
                 tp.goto(base + '/index.html#/me/team')
-                tp.wait_for_selector('[data-role="unopened-bar"]', timeout=10000)
-                txt = tp.inner_text('[data-role="unopened-count"]')
-                check('本單位 3 位未開通' in txt and '未開通 1・待確認 1・已退回 1' in txt, '⑦%d 寬統計列：%s' % (vw, txt.replace('\n', ' ')))
+                # 2026-12-22 改版：上面是帶數字的標籤（在職／還沒開通／已離職），狀態只標不正常的；「本單位 N 位未開通」說明在點「還沒開通」標籤後出現
+                tp.wait_for_selector('[data-role="team-seg"]', timeout=10000)
+                check('還沒開通 3' in tp.inner_text('[data-role="team-seg"]'), '⑦%d 寬「還沒開通」標籤帶數字 3：%s' % (vw, tp.inner_text('[data-role="team-seg"]').replace('\n', ' ')))
                 tags = tp.locator('[data-role="acct-tag"]')
-                check(tags.count() == tp.locator('[data-role="team-row"]').count() and tags.filter(has_text='已開通').count() >= 1, '⑦%d 寬每位同仁都有帳號標籤（%d）' % (vw, tags.count()))
+                check(tags.count() == 3 and tags.filter(has_text='已開通').count() == 0 and '已開通' not in tp.inner_text('[data-role="team-rows"]'), '⑦%d 寬只有 3 位不正常的有狀態標籤、已開通的不寫（%d）' % (vw, tags.count()))
                 if vw == W:
                     measure(tp, '⑦ #/me/team 全部')
                 else:
                     check(tp.evaluate('document.documentElement.scrollWidth') <= 320, '⑦320 寬 scrollWidth ≤320')
-                tp.click('[data-role="unopened-toggle"]')
-                check(tp.locator('[data-role="team-row"]').count() == 3 and tp.locator('[data-role="unopened-toggle"]').inner_text() == '看全部', '⑦%d 寬按只看未開通 → 剩 3 位、按鈕變看全部' % vw)
+                tp.click('[data-seg="unopened"]')
+                tp.wait_for_selector('[data-role="unopened-bar"]', timeout=10000)
+                txt = tp.inner_text('[data-role="unopened-count"]')
+                check('本單位 3 位未開通' in txt and '未開通 1・待確認 1・已退回 1' in txt, '⑦%d 寬統計列：%s' % (vw, txt.replace('\n', ' ')))
+                check(tp.locator('[data-role="team-row"]').count() == 3 and tp.locator('[data-seg="unopened"]').get_attribute('aria-pressed') == 'true', '⑦%d 寬點「還沒開通」→ 剩 3 位、標籤按下' % vw)
                 if vw == W:
                     measure(tp, '⑦ #/me/team 只看未開通')
                 else:

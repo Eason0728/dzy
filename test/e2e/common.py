@@ -792,6 +792,12 @@ def login(page, base, username, query=''):
     page.wait_for_selector('[data-role="view-content"]', state='attached', timeout=10000)
 
 
+def open_team_menu(page, emp):
+    """「我的資料 → 我的單位」2026-12-22 改版後，每列的動作收在「⋯」選單裡：先點開那一位的選單（改版前沒有這顆，直接有按鈕）"""
+    page.click('[data-role="team-row"][data-emp="%s"] [data-act="row-menu"]' % emp)
+    page.wait_for_selector('[data-role="team-menu"][data-emp="%s"]' % emp)
+
+
 def open_module(page, module_id):
     """進某個模組（電腦版點首頁卡片組頭、手機版點「功能」頁的磚；2026-11-06 手機版沒有首頁卡片與側邊欄）。"""
     if page.viewport_size and page.viewport_size['width'] <= 860:
