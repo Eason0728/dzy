@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 from common import ROOT, USERS, failures, finish, login, start_server
+from apv_list_helpers import act as apv_act, foot_acts, menu_act, menu_acts, open_row, panel
 
 _TOTAL = [0]
 
@@ -350,9 +351,9 @@ def main():
             check(sub['type'] == 'expense' and sub['body']['amount'] == amt1 and isinstance(sub['body']['amount'], int) and sub['body']['category'] == cat and sub['body']['payee'] == 'self' and len(sub['files']) == 1 and 'sender' not in sub and 'amount' not in sub, '★送出 payload：金額整數 %d、類別 %s、1 張收據、不帶 sender：%s' % (amt1, cat, json.dumps(sub, ensure_ascii=False)))
             fid1 = [f for f in mock.forms if f['sender']['emp'] == P['pt']['emp'] and f['amount'] == amt1 and f['type'] == 'expense'][-1]['id']
             card = pt.locator('[data-role="apv-card"][data-id="%s"]' % fid1)
-            where = card.locator('p', has_text='卡在').inner_text() if card.locator('p', has_text='卡在').count() else ''
+            where = card.locator('.apl-sub', has_text='卡在').inner_text() if card.locator('.apl-sub', has_text='卡在').count() else ''
             check(ROLE_LABEL[role1] in where and all(n in where for n in names1), '★我的單：卡在 %s（%s）：%s' % (ROLE_LABEL[role1], '、'.join(names1), where))
-            check('NT$ {:,}'.format(amt1) in card.inner_text(), '卡片顯示金額 NT$ %s' % '{:,}'.format(amt1))
+            check('{:,}'.format(amt1) in card.inner_text(), '列上顯示金額 %s（2026-12-22 改版：金額欄不再帶 NT$ 字樣）' % '{:,}'.format(amt1))
 
             # 第二張請款（之後給簽核人退回）
             cm.click(pt, '[data-role="view-nav"] .nav-item:has-text("送單")', '回送單')
@@ -429,23 +430,24 @@ def main():
             check(mine_ids == exp_mine, '★我的單 %d 張、新到舊：%s' % (len(exp_mine), mine_ids))
             seed_stuck = mock.forms[0]['id']
             check(pt.locator('[data-role="apv-card"][data-id="%s"] .tag-danger:has-text("卡關")' % seed_stuck).count() == 1, '種子單超過 72 小時 → 卡關標記')
-            pt.select_option('#apv-mine-status', 'signing')
+            pt.click('[data-role="apv-status-tags"] [data-s="signing"]')   # 2026-12-22：狀態下拉改成帶數字的標籤
             pt.wait_for_function("() => { const c = [...document.querySelectorAll('[data-role=\"apv-card\"]')]; return c.length > 0 && c.every(e => e.dataset.status === 'signing'); }")
-            cm.mark('#apv-mine-status', '狀態篩選')
+            cm.mark('[data-role="apv-status-tags"]', '狀態篩選')
             check(calls(mock, 'apvMine')[-1][1] == {'status': 'signing'}, '狀態篩選帶進 apvMine')
-            pt.select_option('#apv-mine-status', '')
+            pt.click('[data-role="apv-status-tags"] [data-s=""]')
             pt.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fidp)
-            cm.click(pt, '[data-role="apv-card"][data-id="%s"] [data-act="view"]' % fidp, '展開明細')
+            cm.click(pt, '[data-role="apv-card"][data-id="%s"]' % fidp, '點一列開明細面板')
             pt.wait_for_selector('[data-id="%s"] [data-role="detail-body"]' % fidp)
             det = pt.inner_text('[data-id="%s"] [data-role="detail-body"]' % fidp)
             check(all('品項%d' % i in det for i in range(len(items))) and 'NT$ {:,}'.format(exp_amt) in det and '送出' in det, '明細：品項、合計、處理紀錄')
             pstep = mock.forms[-1]['step']
-            cm.click(pt, '[data-role="apv-card"][data-id="%s"] [data-act="withdraw"]' % fidp, '撤回請購')
+            cm.click(pt, '[data-role="apv-panel"][data-open="1"] [data-act="withdraw"]', '撤回請購（面板底部）')
             dlg(pt, '確定')
             pt.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="withdrawn"]' % fidp, timeout=8000)
             w = calls(mock, 'apvWithdraw')[-1][1]
             check(w == {'id': fidp, 'rev': 1, 'step': pstep}, '★撤回 payload 帶 rev＋step：%s' % w)
-            check(pt.locator('[data-role="apv-card"][data-id="%s"] [data-act="withdraw"]' % fidp).count() == 0, '撤回後沒有撤回鈕')
+            open_row(pt, fidp, detail=False)
+            check(pt.locator('[data-role="apv-panel"][data-open="1"] [data-act="withdraw"]').count() == 0, '撤回後沒有撤回鈕')
             for tab in ('待我簽', '待我辦', '全部單據'):
                 goto_tab(pt, tab)
                 cm.scan(pt, tab + '（計時）')
@@ -469,21 +471,22 @@ def main():
             cm.scan(sg, '待我簽')
             got = sorted(sg.locator('[data-role="apv-card"]').evaluate_all('els => els.map(e => e.dataset.id)'))
             check(got == sorted(exp_sign), '★待我簽卡片＝%s' % got)
-            card1 = sg.locator('[data-role="apv-card"][data-id="%s"]' % fid1)
-            check(card1.locator('[data-act="approve"]').count() == 1 and card1.locator('[data-act="reject"]').count() == 1 and card1.locator('[data-act="done"]').count() == 0 and card1.locator('[data-act="withdraw"]').count() == 0, '簽核人卡片只有核准／退回')
-            check(card1.locator('[data-role="thumbs"] img').count() == 1, '卡片有 1 張收據縮圖')
+            card1 = open_row(sg, fid1)   # 點一列開面板；核准／退回在面板底部
+            check(card1.locator('[data-act="approve"]').count() == 1 and card1.locator('[data-act="reject"]').count() == 1 and card1.locator('[data-act="done"]').count() == 0 and card1.locator('[data-act="withdraw"]').count() == 0, '簽核人面板只有核准／退回')
+            check(card1.locator('[data-role="thumbs"] img').count() == 1, '面板有 1 張收據縮圖')
             shot(sg, 'signer-sign')
-            cm.click(sg, '[data-role="apv-card"][data-id="%s"] [data-act="approve"]' % fid1, '核准請款 1')
+            cm.click(sg, '[data-role="apv-panel"][data-open="1"] [data-act="approve"]', '核准請款 1（面板底部）')
             dlg(sg, '確定')
             sg.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fid1, state='detached', timeout=8000)
             d = calls(mock, 'apvDecide')[-1][1]
             f1 = next(f for f in mock.forms if f['id'] == fid1)
             check(d == {'id': fid1, 'rev': 1, 'step': d['step'], 'decision': 'approve'} and f1['status'] == 'handling', '★核准 payload 帶 rev＋step、後端狀態 handling：%s' % d)
             if fid2 in exp_sign:
-                cm.click(sg, '[data-role="apv-card"][data-id="%s"] [data-act="reject"]' % fid2, '退回請款 2（先不寫原因）')
+                open_row(sg, fid2, detail=False)
+                cm.click(sg, '[data-role="apv-panel"][data-open="1"] [data-act="reject"]', '退回請款 2（先不寫原因）')
                 dlg(sg, '退回')
                 check(sg.locator('.toast-warn:has-text("請填寫原因")').count() >= 1, '退回沒寫原因 → 擋')
-                sg.locator('[data-role="apv-card"][data-id="%s"] [data-act="reject"]' % fid2).click()
+                sg.locator('[data-role="apv-panel"][data-open="1"] [data-act="reject"]').click()
                 sg.fill('#apv-reason', '金額與收據不符')
                 dlg(sg, '退回')
                 sg.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fid2, state='detached', timeout=8000)
@@ -496,7 +499,7 @@ def main():
                 c2ctx, s2p = login_as(browser, mock, s2)
                 s2p.evaluate("location.hash = '#/approvals/sign'")
                 s2p.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fid2)
-                s2p.locator('[data-role="apv-card"][data-id="%s"] [data-act="reject"]' % fid2).click()
+                apv_act(s2p, fid2, 'reject')
                 s2p.fill('#apv-reason', '金額與收據不符')
                 dlg(s2p, '退回')
                 s2p.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fid2, state='detached', timeout=8000)
@@ -511,8 +514,9 @@ def main():
             rej = pt.locator('[data-role="apv-card"][data-id="%s"]' % fid2)
             rej.locator('[data-role="reject-note"]').wait_for(timeout=8000)
             note = rej.locator('[data-role="reject-note"]').inner_text()
-            check('金額與收據不符' in note and rejecter in note and rej.locator('[data-act="resubmit"]').count() == 1 and rej.locator('[data-act="withdraw"]').count() == 0, '★我的單：退回原因＋退回人（%s）、「改完再送」：%s' % (rejecter, note))
-            cm.click(pt, '[data-role="apv-card"][data-id="%s"] [data-act="resubmit"]' % fid2, '改完再送')
+            rp = open_row(pt, fid2, detail=False)
+            check('金額與收據不符' in note and rejecter in note and rp.locator('[data-act="resubmit"]').count() == 1 and rp.locator('[data-act="withdraw"]').count() == 0, '★我的單：退回原因＋退回人（%s）、「改完再送」：%s' % (rejecter, note))
+            cm.click(pt, '[data-role="apv-panel"][data-open="1"] [data-act="resubmit"]', '改完再送（面板底部）')
             pt.wait_for_selector('#f-amount', timeout=8000)
             check(pt.input_value('#f-amount') == str(amt2) and pt.input_value('#f-desc') == '要被退回的請款', '改完再送帶入原內容')
             pt.fill('#f-desc', '已補正')
@@ -545,20 +549,20 @@ def main():
                 cm.scan(hp, '待我辦')
                 got = sorted(hp.locator('[data-role="apv-card"]').evaluate_all('els => els.map(e => e.dataset.id)'))
                 check(got == sorted(exp_h), '%s待我辦卡片＝%s' % (label, got))
-                c = hp.locator('[data-role="apv-card"][data-id="%s"]' % dept_fid)
+                c = open_row(hp, dept_fid, detail=False)
                 check(c.locator('[data-act="done"]').count() == 1 and c.locator('[data-act="return"]').count() == 1 and c.locator('[data-act="reassign"]').count() == 0, '承辦卡片：已處理／退回送件人，沒有改派（不是人資）')
                 if key == 'pur':
-                    cm.click(hp, '[data-role="apv-card"][data-id="%s"] [data-act="return"]' % dept_fid, '承辦退回（沒原因）')
+                    cm.click(hp, '[data-role="apv-panel"][data-open="1"] [data-act="return"]', '承辦退回（沒原因）')
                     dlg(hp, '退回')
                     check(hp.locator('.toast-warn:has-text("請填寫原因")').count() >= 1 and len(calls(mock, 'apvHandle')) == 1, '承辦退回沒原因 → 擋、沒打後端')
-                    hp.locator('[data-role="apv-card"][data-id="%s"] [data-act="return"]' % dept_fid).click()
+                    hp.locator('[data-role="apv-panel"][data-open="1"] [data-act="return"]').click()
                     hp.fill('#apv-reason', '廠商已停售')
                     dlg(hp, '退回')
                     hp.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % dept_fid, state='detached', timeout=8000)
                     h = calls(mock, 'apvHandle')[-1][1]
                     check(h == {'id': dept_fid, 'rev': 1, 'step': None, 'result': 'return', 'note': '廠商已停售'}, '★承辦退回 payload（step null）：%s' % h)
                 else:
-                    cm.click(hp, '[data-role="apv-card"][data-id="%s"] [data-act="done"]' % dept_fid, '已處理')
+                    cm.click(hp, '[data-role="apv-panel"][data-open="1"] [data-act="done"]', '已處理（面板底部）')
                     hp.fill('#apv-reason', '已匯款')
                     dlg(hp, '已處理')
                     hp.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % dept_fid, state='detached', timeout=8000)
@@ -578,8 +582,7 @@ def main():
                     text = raw.decode('utf-8-sig')
                     lines = text.split('\r\n')
                     check(raw[:3] == b'\xef\xbb\xbf' and lines[0].startswith('單號,版次,種類,單位,送件人,金額') and any(l.startswith(fid1 + ',1,請款,新竹光復,%s,%d,' % (P['pt']['name'], amt1)) and '已匯款' in l for l in lines[1:]), '★CSV：BOM、表頭、請款 1 一列（單號、版次、種類中文、單位、送件人、金額、備註）：%s' % text.replace('\r\n', ' ⏎ '))
-                    cm.click(hp, '[data-role="apv-query"]', '查詢')
-                    hp.wait_for_timeout(300)
+                    hp.wait_for_timeout(300)   # 2026-12-22：全部單據沒有「查詢」鈕（月份、種類一改就重讀）
                     shot(hp, 'fin-all')
                 hctx.close()
             # 採購退回 → 送件人看到「[承辦退回]」原因
@@ -634,19 +637,19 @@ def main():
             cm.scan(hr, '全部單據（人資）')
             all_ids = hr.locator('[data-role="apv-card"]').evaluate_all('els => els.map(e => e.dataset.id)')
             check(sorted(all_ids) == sorted(f['id'] for f in mock.forms), '★人資全部單據＝全部 %d 張' % len(mock.forms))
-            hr.select_option('#apv-all-status', 'exception')
-            cm.mark('#apv-all-status', '狀態篩選')
-            cm.click(hr, '[data-role="apv-query"]', '查詢 exception')
+            cm.mark('[data-role="apv-status-tags"]', '狀態篩選')
+            cm.click(hr, '[data-role="apv-status-tags"] [data-s="exception"]', '狀態標籤 找不到簽核人')   # 2026-12-22：狀態下拉改成帶數字的標籤
             hr.wait_for_function("() => document.querySelectorAll('[data-role=\"apv-card\"]').length === 1")
             check(calls(mock, 'apvList')[-1][1].get('status') == 'exception' and hr.locator('[data-role="apv-card"]').first.get_attribute('data-id') == fidc, '篩 exception → 只剩董事長那張')
             cx = hr.locator('[data-role="apv-card"][data-id="%s"]' % fidc)
-            check(cx.locator('[data-act="reassign"]').count() == 1 and cx.locator('[data-act="void"]').count() == 1, '人資卡片有改派／作廢')
-            cm.click(hr, '[data-role="apv-card"][data-id="%s"] [data-act="reassign"]' % fidc, '改派（錯編號）')
+            check(sorted(menu_acts(hr, fidc)) == ['reassign', 'void'], '人資該列的「⋯」有改派／作廢')
+            hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="menu"]' % fidc).click()
+            cm.click(hr, '[data-role="apv-menu"] [data-act="reassign"]', '改派（錯編號）')
             hr.fill('#apv-to', 'abc')
             hr.fill('#apv-reason', 'x')
             dlg(hr, '改派')
             check(hr.locator('.toast-warn:has-text("DZY 編號")').count() >= 1 and len(calls(mock, 'apvReassign')) == 0, '改派對象格式錯 → 前端擋')
-            hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="reassign"]' % fidc).click()
+            menu_act(hr, fidc, 'reassign')
             hr.fill('#apv-to', P['pt']['emp'])
             hr.fill('#apv-reason', '測試不合格')
             dlg(hr, '改派')
@@ -654,7 +657,7 @@ def main():
             check(calls(mock, 'apvReassign')[-1][1]['to'] == P['pt']['emp'] and hr.locator('.toast-danger:has-text("合格")').count() >= 1, '★改派給計時同仁 → 後端 bad_request、畫面顯示後端訊息')
             target = 'gm' if 'gm' in P else None   # exception 時只有總經理／董事長可接；董事長是送件人
             if target:
-                hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="reassign"]' % fidc).click()
+                menu_act(hr, fidc, 'reassign')
                 hr.fill('#apv-to', P[target]['emp'].lower())
                 hr.fill('#apv-reason', '董事長本人送單，請總經理代簽')
                 dlg(hr, '改派')
@@ -664,22 +667,21 @@ def main():
                 check(ra['to'] == P[target]['emp'] and ra['rev'] == 1 and fc['status'] == 'signing' and fc['route']['steps'][fc['step']]['override']['to'] == P[target]['emp'], '★改派給 %s → 編號轉大寫、帶 rev／step、後端回 signing＋override：%s' % (target, ra))
             else:
                 print('（本次總經理空缺，exception 改派只驗不合格對象）')
-            hr.select_option('#apv-all-status', '')
-            hr.click('[data-role="apv-query"]')
+            hr.click('[data-role="apv-status-tags"] [data-s=""]')
             hr.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % fidp)
-            cm.click(hr, '[data-role="apv-card"][data-id="%s"] [data-act="void"]' % fidp, '作廢（沒原因）')
+            hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="menu"]' % fidp).click()
+            cm.click(hr, '[data-role="apv-menu"] [data-act="void"]', '作廢（沒原因）')
             dlg(hr, '作廢')
             check(hr.locator('.toast-warn:has-text("請填寫原因")').count() >= 1, '作廢沒原因 → 擋')
-            hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="void"]' % fidp).click()
+            menu_act(hr, fidp, 'void')
             hr.fill('#apv-reason', '重複送單')
             dlg(hr, '作廢')
             hr.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="voided"]' % fidp, timeout=8000)
             v = calls(mock, 'apvVoid')[-1][1]
             check(v['id'] == fidp and v['reason'] == '重複送單' and v['rev'] == 1 and 'step' in v, '★作廢 payload：%s' % v)
-            check(hr.locator('[data-role="apv-card"][data-id="%s"] [data-act="void"]' % fidp).count() == 0, '作廢後沒有作廢鈕')
+            check('void' not in menu_acts(hr, fidp), '作廢後「⋯」沒有作廢')
             hr.select_option('#apv-all-type', 'personnel')
             cm.mark('#apv-all-type', '種類篩選')
-            hr.click('[data-role="apv-query"]')
             hr.wait_for_timeout(400)
             check(calls(mock, 'apvList')[-1][1].get('type') == 'personnel', '種類篩選帶進 apvList')
             shot(hr, 'hr-all')

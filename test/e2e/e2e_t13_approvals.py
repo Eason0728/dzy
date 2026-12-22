@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import MockBackend, SHOTS, check, finish, login, open_module, start_server
+from apv_list_helpers import act, foot_acts, menu_acts, menu_act, open_row, panel, row, wait_list
 
 from playwright.sync_api import sync_playwright
 
@@ -32,11 +33,15 @@ def calls(mock, action):
 
 
 TAB_ID = {'送單': 'submit', '我的單': 'mine', '待我簽': 'sign', '待我辦': 'handle', '全部單據': 'all', '核決權限': 'thr'}
+LIST_TABS = {'我的單': 'mine', '待我簽': 'sign', '待我辦': 'handle', '全部單據': 'all'}
 
 
 def goto_tab(page, tab):
-    """從分頁列點進去，等網址與畫面都換成新分頁（不然會讀到上一個分頁還沒清掉的卡片）"""
+    """從分頁列點進去，等網址與畫面都換成新分頁（不然會讀到上一個分頁還沒清掉的卡片）。2026-12-22：四個清單分頁改版後沒有標題卡，改等清單骨架（.apl-root＋分頁代號）"""
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
+    if tab in LIST_TABS:
+        wait_list(page, LIST_TABS[tab])
+        return
     page.wait_for_function("(t) => { if (t === '送單') return !!document.querySelector('[data-role=\"view-content\"] [data-role=\"apv-submit\"]'); const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
     page.wait_for_function("() => !document.querySelector('[data-role=\"view-content\"]').innerText.includes('讀取中')", timeout=8000)
 
@@ -77,29 +82,30 @@ def main():
             goto_tab(ad, '待我簽')
             ad.wait_for_selector('[data-role="apv-card"]')
             check(ad.locator('[data-role="apv-card"]').count() == 2, '待我簽 2 張卡片')
-            c901 = ad.locator('[data-role="apv-card"][data-id="APV-261018-901"]')
-            check(c901.locator('[data-act="approve"]').count() == 1 and c901.locator('[data-act="reject"]').count() == 1 and c901.locator('[data-act="done"]').count() == 0, '901：有核准／退回、沒有已處理')
-            c904 = ad.locator('[data-role="apv-card"][data-id="APV-261012-904"]')
-            check(c904.locator('.tag-danger:has-text("卡關")').count() == 1 and c904.locator('[data-act="approve"]').count() == 0, '904：卡關標記、本人簽名關 → 管理者沒有核准鈕')
-            c901.locator('[data-act="view"]').click()
-            ad.wait_for_selector('[data-id="APV-261018-901"] [data-role="detail-body"]')
-            check('冷藏櫃壓縮機維修' in c901.inner_text() and '測試總監' in c901.inner_text(), '展開明細：內容與簽核路線')
+            c904 = row(ad, 'APV-261012-904')
+            open_row(ad, 'APV-261018-901')
+            check(foot_acts(ad) == ['reject', 'approve'], '901：面板底部有退回／核准、沒有已處理：%s' % foot_acts(ad))
+            check(ad.locator('[data-role="apv-panel"][data-open="1"] [data-act="done"]').count() == 0, '901：沒有已處理鈕')
+            check(c904.locator('.tag-danger:has-text("卡關")').count() == 1, '904：列上有卡關標記')
+            pn = panel(ad)
+            check('冷藏櫃壓縮機維修' in pn.inner_text() and '測試總監' in pn.inner_text(), '點一列開面板：內容與簽核路線')
             shot(ad, 'sign-1280')
-            c901.locator('[data-act="reject"]').click()
+            pn.locator('[data-act="reject"]').click()
             dlg(ad, '退回')
             check(ad.locator('.toast-warn:has-text("請填寫原因")').count() >= 1 and len(calls(mock, 'apvDecide')) == 0, '退回沒寫原因被擋、沒打後端')
-            c901 = ad.locator('[data-role="apv-card"][data-id="APV-261018-901"]')
-            c901.locator('[data-act="approve"]').click()
+            panel(ad).locator('[data-act="approve"]').click()
             dlg(ad, '確定')
             ad.wait_for_selector('[data-role="apv-card"][data-id="APV-261018-901"]', state='detached', timeout=8000)
             d = calls(mock, 'apvDecide')[-1][1]
             check(d == {'id': 'APV-261018-901', 'rev': 1, 'step': 0, 'decision': 'approve'}, '★核准 payload 帶 rev＋step：%s' % d)
+            open_row(ad, 'APV-261012-904')
+            check(foot_acts(ad) == [], '904：本人簽名關 → 管理者面板底部沒有核准鈕：%s' % foot_acts(ad))
 
             # 待我辦
             goto_tab(ad, '待我辦')
             ad.wait_for_selector('[data-role="apv-card"]')
             check(ad.locator('[data-role="apv-card"]').count() == 2, '待我辦 2 張（902＋剛核准的 901）：%s' % ad.locator('[data-role="apv-card"]').evaluate_all('els => els.map(e => e.dataset.id)'))
-            ad.locator('[data-role="apv-card"][data-id="APV-261017-902"] [data-act="done"]').click()
+            act(ad, 'APV-261017-902', 'done')
             ad.fill('#apv-reason', '已下單')
             dlg(ad, '已處理')
             ad.wait_for_selector('[data-role="apv-card"][data-id="APV-261017-902"]', state='detached', timeout=8000)
@@ -111,12 +117,10 @@ def main():
             goto_tab(ad, '全部單據')
             ad.wait_for_selector('[data-role="apv-card"]')
             check(ad.locator('[data-role="apv-card"]').count() == 4, '全部單據 4 張：%s' % ad.locator('[data-role="apv-card"]').evaluate_all('els => els.map(e => e.dataset.id)'))
-            ad.select_option('#apv-all-type', 'personnel')
-            ad.click('[data-role="apv-query"]')
+            ad.select_option('#apv-all-type', 'personnel')   # 2026-12-22：沒有「查詢」鈕了，選了就重讀
             ad.wait_for_function("() => document.querySelectorAll('[data-role=\"apv-card\"]').length === 1")
             check(calls(mock, 'apvList')[-1][1].get('type') == 'personnel', '篩選種類有帶進 apvList')
-            c = ad.locator('[data-role="apv-card"]')
-            check(c.locator('[data-act="reassign"]').count() == 1 and c.locator('[data-act="void"]').count() == 1, '全部單據：人資／管理者有改派、作廢')
+            check(sorted(menu_acts(ad, 'APV-261012-904')) == ['reassign', 'void'], '全部單據：人資／管理者的「⋯」裡有改派、作廢')
             with ad.expect_download() as dl:
                 ad.click('[data-role="apv-export"]')
             path = dl.value.path()
@@ -249,7 +253,7 @@ def main():
             shot(ld, 'submit-personnel-375')
             for tab, name in (('我的單', 'mine'), ('待我簽', 'sign'), ('待我辦', 'handle'), ('全部單據', 'all')):
                 ld.evaluate("location.hash = '#/approvals/%s'" % {'mine': 'mine', 'sign': 'sign', 'handle': 'handle', 'all': 'all'}[name])
-                ld.wait_for_selector('[data-role="view-content"] .card')
+                ld.wait_for_selector('[data-role="view-content"] .apl-root')
                 ld.wait_for_timeout(500)
                 check(overflow(ld) <= 375, '%s 375：%d' % (tab, overflow(ld)))
                 shot(ld, name + '-375')
@@ -257,11 +261,14 @@ def main():
             ld.wait_for_selector('[data-role="apv-card"]')
             rej = ld.locator('[data-role="apv-card"][data-id="APV-261016-903"]')
             rej.locator('[data-role="reject-note"]').wait_for(timeout=8000)
-            check('收據看不清楚' in rej.inner_text() and rej.locator('[data-act="resubmit"]').count() == 1 and rej.locator('[data-act="withdraw"]').count() == 0, '★我的單：退回原因、「改完再送」鈕')
-            sg = ld.locator('[data-role="apv-card"][data-status="signing"]').first
-            check(sg.locator('[data-act="withdraw"]').count() == 1 and sg.locator('[data-act="resubmit"]').count() == 0, '我的單：簽核中的單可撤回')
+            open_row(ld, 'APV-261016-903')
+            check('收據看不清楚' in rej.inner_text() and foot_acts(ld) == ['resubmit'], '★我的單：退回原因、「改完再送」鈕（面板底部只有改完再送、沒有撤回）：%s' % foot_acts(ld))
+            sgid = ld.locator('[data-role="apv-card"][data-status="signing"]').first.get_attribute('data-id')
+            open_row(ld, sgid)
+            check(foot_acts(ld) == ['withdraw'], '我的單：簽核中的單可撤回（只有撤回、沒有改完再送）：%s' % foot_acts(ld))
             shot(ld, 'mine-375')
-            rej.locator('[data-act="resubmit"]').click()
+            open_row(ld, 'APV-261016-903')
+            panel(ld).locator('[data-act="resubmit"]').click()
             ld.wait_for_selector('#f-amount', timeout=8000)
             check(ld.input_value('#f-amount') == '300' and ld.input_value('#f-desc') == '文具', '★改完再送：帶入原內容')
             ld.fill('#f-desc', '文具（已補拍）')
@@ -277,7 +284,7 @@ def main():
             ld.evaluate("location.hash = '#/approvals/sign'")
             ld.evaluate("location.hash = '#/approvals/mine'")
             ld.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % wid)
-            ld.locator('[data-role="apv-card"][data-id="%s"] [data-act="withdraw"]' % wid).click()
+            act(ld, wid, 'withdraw')
             dlg(ld, '確定')
             ld.wait_for_selector('[data-role="apv-card"][data-id="%s"][data-status="withdrawn"]' % wid, timeout=8000)
             w = calls(mock, 'apvWithdraw')[-1][1]
