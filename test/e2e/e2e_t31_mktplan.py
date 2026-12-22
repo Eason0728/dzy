@@ -390,7 +390,7 @@ def run(env, browser, acc):
     cB = counts_of(page)
     check(cB['add'] == 1 and cB['update'] == 1 and cB['clear'] == 1, '② 預覽：新增 1、修改 1、清空 1 %s' % cB)
     clr = page.locator('[data-role=mp-chg][data-op=clear]')
-    check(clr.count() == 1 and '（假）活動乙' in clr.inner_text() and '2 月 活動 W2' in clr.inner_text() and page.locator('[data-role=mp-clear-warn]').count() == 1, '② 清空要明白列出：哪一格、原本的字、紅色警示')
+    check(clr.count() == 1 and '（假）活動乙' in clr.inner_text() and '2 月 檔期／新品 W2' in clr.inner_text() and page.locator('[data-role=mp-clear-warn]').count() == 1, '② 清空要明白列出：哪一格、原本的字、紅色警示')
     check(page.locator('[data-role=mp-missing]').count() == 1 and '維持原樣' in page.locator('[data-role=mp-missing]').inner_text(), '② 檔案裡沒有的列：標示「維持原樣」')
     dlg_btn(page, '取消').click()
     check(env.cells(tok_mkt, pid2)['1|event|1']['text'] == '（假）活動甲', '② 預覽後按取消：什麼都沒寫')
@@ -452,6 +452,13 @@ def run(env, browser, acc):
         wait_table(page)
         ok_, info = no_hscroll(page)
         check(ok_, '⑦ %d 寬：整頁不橫捲 %s' % (w, info))
+        # 項目名稱（檔期／新品最長）：電腦欄內不被切、不換行；手機標題不超出畫面
+        if w > 860:
+            kw = page.evaluate("""()=>{const t=Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-tbl .mp-k')).find(e=>e.textContent.trim()==='檔期／新品');if(!t)return null;const r=document.createRange();r.selectNodeContents(t);const rr=r.getBoundingClientRect();return {sw:t.scrollWidth,cw:t.clientWidth,lines:Math.round(rr.height/parseFloat(getComputedStyle(t).lineHeight||18))}}""")
+            check(kw and kw['sw'] <= kw['cw'] and kw['lines'] <= 1, '⑦ %d 寬：「檔期／新品」在項目欄裡不被切、不換行 %s' % (w, kw))
+        else:
+            h3 = page.evaluate("""()=>{const t=Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-pm h3')).map(e=>e.textContent.trim());return t}""")
+            check('檔期／新品' in h3 and '執行細節' in h3 and '聯名進度' in h3, '⑦ %d 寬：手機單月標題用正式名稱 %s' % (w, h3))
         # 編輯中
         if w <= 860:
             m(page, '.mp-mb[data-m="10"]').click()

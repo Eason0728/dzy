@@ -34,12 +34,12 @@ var MKT_BRANDS = ['mzt', 'mala', 'yiwu'];
 var MKT_YEAR_MIN = 2024;
 var MKT_YEAR_MAX = 2100;
 var MKT_ROW_KINDS = ['event', 'exec', 'collab', 'note'];   // 每月四列的順序（CSV 與畫面同序）
-var MKT_KIND_LABELS = { theme: '本月主軸', event: '活動', exec: '執行', collab: '聯名', note: '備註' };
+var MKT_KIND_LABELS = { theme: '本月主軸', event: '檔期／新品', exec: '執行細節', collab: '聯名進度', note: '備註' };
 // 匯入時「項目」欄可接受的寫法（比對前去掉所有空白、英文轉小寫）
 var MKT_KIND_ALIASES = {
-  event: ['活動', '行銷活動', '活動企劃', 'event'],
-  exec: ['執行', '執行項目', '執行事項', '執行內容', 'exec'],
-  collab: ['聯名', '聯名合作', '異業合作', '合作', 'collab'],
+  event: ['檔期／新品', '檔期/新品', '活動', '行銷活動', '活動企劃', 'event'],
+  exec: ['執行細節', '執行', '執行項目', '執行事項', '執行內容', 'exec'],
+  collab: ['聯名進度', '聯名', '聯名合作', '異業合作', '合作', 'collab'],
   note: ['備註', '其他', '備忘', 'note']
 };
 var MKT_TEXT_MAX = 2000;
@@ -87,7 +87,7 @@ function mktCellPos_(month, kind, week) {
   if (MKT_ROW_KINDS.indexOf(k) === -1 || w === null || w < 1 || w > 4) return null;
   return { month: m, kind: k, week: w };
 }
-/** 全年每一格的位置（固定順序：每月 主軸、活動 W1–W4、執行…、聯名…、備註…；共 12×17＝204 格） */
+/** 全年每一格的位置（固定順序：每月 主軸、檔期／新品 W1–W4、執行細節…、聯名進度…、備註…；共 12×17＝204 格） */
 function mktAllPos_() {
   var out = [];
   for (var m = 1; m <= 12; m++) {

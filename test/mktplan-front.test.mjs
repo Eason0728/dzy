@@ -44,8 +44,8 @@ ok(highlight(esc, 'A<b>a', 'a') === '<mark>A</mark>&lt;b&gt;<mark>a</mark>', 'hi
 ok(highlight(esc, '<x>', '') === '&lt;x&gt;', 'highlight：沒搜尋字只轉義');
 
 // 格子名稱、台北時間
-const kinds = { theme: '本月主軸', event: '活動', exec: '執行', collab: '聯名', note: '備註' };
-ok(cellName(kinds, { month: 3, kind: 'event', week: 2 }) === '3 月 活動 W2' && cellName(kinds, { month: 12, kind: 'theme', week: 0 }) === '12 月 本月主軸', 'cellName');
+const kinds = { theme: '本月主軸', event: '檔期／新品', exec: '執行細節', collab: '聯名進度', note: '備註' };
+ok(cellName(kinds, { month: 3, kind: 'event', week: 2 }) === '3 月 檔期／新品 W2' && cellName(kinds, { month: 12, kind: 'theme', week: 0 }) === '12 月 本月主軸', 'cellName');
 const tn = taipeiNow();
 ok(tn.month >= 1 && tn.month <= 12 && tn.year >= 2026, 'taipeiNow 回合理的年月');
 

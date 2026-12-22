@@ -8,7 +8,7 @@
 /** 項目順序：本月主軸（theme，week 固定 0）＋四種項目（week 1–4） */
 export const ROW_KINDS = ['event', 'exec', 'collab', 'note'];
 export const WEEKS = [1, 2, 3, 4];
-export const DEFAULT_KIND_LABELS = { theme: '本月主軸', event: '活動', exec: '執行', collab: '聯名', note: '備註' };
+export const DEFAULT_KIND_LABELS = { theme: '本月主軸', event: '檔期／新品', exec: '執行細節', collab: '聯名進度', note: '備註' };
 export const TEXT_MAX = 2000;
 
 /** 格子鍵 '<月>|<項目>|<週>'（同後端 mktCsvToCells_ 的鍵；theme 的週一律 0） */
@@ -162,8 +162,8 @@ button.mp-c.is-empty:hover::before{content:"＋ 新增";color:var(--brand)}
 .mp-fld>span{display:block;font-size:var(--fs-sm);color:var(--muted);margin-bottom:4px}
 td.mp-event .mp-c,.mp-list.mp-event .mp-c{font-weight:var(--fw-bold)}
 .mp-tbl col.mp-c1{width:138px}
-.mp-tbl col.mp-c2{width:64px}
-@media (max-width:1100px){.mp-tbl col.mp-c1{width:112px}.mp-tbl col.mp-c2{width:56px}}
+.mp-tbl col.mp-c2{width:88px}
+@media (max-width:1100px){.mp-tbl col.mp-c1{width:100px}.mp-tbl col.mp-c2{width:88px}}
 @media (max-width:860px){
   .mp-tools .input{flex:1 1 40%}
   .mp-tools .mp-q{flex:1 1 100%;max-width:none}
@@ -191,8 +191,8 @@ td.mp-event .mp-c,.mp-list.mp-event .mp-c{font-weight:var(--fw-bold)}
   .mp-pt thead th{font-weight:700}
   .mp-pt tbody{break-inside:avoid;page-break-inside:avoid}
   .mp-pt tr{break-inside:avoid;page-break-inside:avoid}
-  .mp-pt .mp-pk{width:12mm;font-weight:700}
-  .mp-pt .mp-pmo{width:30mm}
+  .mp-pt .mp-pk{width:20mm;font-weight:700}
+  .mp-pt .mp-pmo{width:28mm}
   .mp-pt .mp-pmo b{display:block;font-size:11pt}
   .mp-pt tr.is-empty td,.mp-pt tr.is-empty th{padding-top:.6mm;padding-bottom:.6mm}
 }

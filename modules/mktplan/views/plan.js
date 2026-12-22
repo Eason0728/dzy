@@ -136,7 +136,7 @@ export function mountPlan(el, ctx) {
           <div class="mp-tools">
             <select class="input" data-role="brand" aria-label="品牌"></select>
             <select class="input" data-role="year" aria-label="年度"></select>
-            <input class="input mp-q" type="search" data-role="q" placeholder="搜尋活動、聯名…" aria-label="搜尋" autocomplete="off">
+            <input class="input mp-q" type="search" data-role="q" placeholder="搜尋檔期、聯名…" aria-label="搜尋" autocomplete="off">
             <i class="mp-sp"></i>
             ${ed ? '<button type="button" class="btn btn-secondary" data-a="newplan">＋ 新增計畫</button>' : ''}
             ${ed ? '<button type="button" class="btn btn-secondary mp-dk" data-a="import">匯入</button>' : ''}

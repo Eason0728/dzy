@@ -22,7 +22,7 @@ PW = 'fake-staff-pw-1'
 ADMIN = ('BOSS', 'fake-admin-pw-01')
 CORS = {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}
 KINDS = ['event', 'exec', 'collab', 'note']
-KIND_ZH = {'event': '活動', 'exec': '執行', 'collab': '聯名', 'note': '備註'}
+KIND_ZH = {'event': '檔期／新品', 'exec': '執行細節', 'collab': '聯名進度', 'note': '備註'}
 
 
 def taipei_now():

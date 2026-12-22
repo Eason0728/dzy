@@ -13,7 +13,7 @@ function node(html) {
   return d;
 }
 
-/** 格子的人話名稱：「3 月 活動 W2」 */
+/** 格子的人話名稱：「3 月 檔期／新品 W2」 */
 export function cellName(kinds, c) {
   const label = (kinds && kinds[c.kind]) || DEFAULT_KIND_LABELS[c.kind] || c.kind;
   return `${c.month} 月 ${label}${c.kind === 'theme' ? '' : ' W' + c.week}`;

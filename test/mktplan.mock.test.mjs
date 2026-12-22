@@ -78,6 +78,20 @@ const SPECIAL = ['250', '007', '=1+1', '1/6', '  前後空白  ', '第一行\n�
   ok(err(H + '1月,,,x,,,\n').row === 2, '2u 有內容但項目空白 → 擋');
   ok(['1', '01', '1月', '01月', '2027/1', '2027年1月', '一月', ' 1 月 '].every((m) => sb.mktCsvMonth_(m, 2027).month === 1) && sb.mktCsvMonth_('十二月', 2027).month === 12 && sb.mktCsvMonth_('十一月', 2027).month === 11, '2v 月份寫法');
   ok(['活動', ' 活 動 ', 'EVENT'].every((k) => sb.mktCsvKind_(k) === 'event') && sb.mktCsvKind_('備註') === 'note' && sb.mktCsvKind_('聯名') === 'collab' && sb.mktCsvKind_('執行') === 'exec', '2w 項目寫法');
+  // 正式名稱（行銷實際在用）與半形斜線寫法
+  const FW = '檔期\uFF0F新品';
+  ok(['活動', ' 活 動 ', 'EVENT', FW, ' 檔期 \uFF0F 新品 ', '檔期/新品', ' 檔期 / 新品 '].every((k) => sb.mktCsvKind_(k) === 'event') && sb.mktCsvKind_('執行細節') === 'exec' && sb.mktCsvKind_('聯名進度') === 'collab' && sb.mktCsvKind_('備註') === 'note' && sb.mktCsvKind_('檔期') === null, '2w2 項目正式名稱與半形斜線別名都認得（舊名仍可用）');
+  ok(sb.MKT_KIND_LABELS.event === FW && sb.MKT_KIND_LABELS.exec === '執行細節' && sb.MKT_KIND_LABELS.collab === '聯名進度' && sb.MKT_KIND_LABELS.note === '備註' && sb.MKT_KIND_LABELS.theme === '本月主軸', '2w3 正式名稱常數');
+  {
+    const csvN = H + '1月,虛構主軸,' + FW + ',a,,,\n,,執行細節,b,,,\n,,聯名進度,c,,,\n,,備註,d,,,\n2月,,檔期/新品,e,,,\n';
+    const rn = sb.mktCsvToCells_(csvN, 2027);
+    ok(rn.ok && rn.cells['1|event|1'] === 'a' && rn.cells['1|exec|1'] === 'b' && rn.cells['1|collab|1'] === 'c' && rn.cells['1|note|1'] === 'd' && rn.cells['2|event|1'] === 'e', '2w4 正式名稱與半形斜線整份 CSV 匯得進', rn);
+    const outCsv = sb.mktCsvBuild_(rn.cells);
+    const kc = sb.mktCsvParse_(outCsv).records.slice(1).map((r) => r.f[2]);
+    ok(kc.length === 48 && kc.every((k, i) => k === [FW, '執行細節', '聯名進度', '備註'][i % 4]) && !/(^|,)"?(活動|執行|聯名)"?(,|\r)/.test(outCsv), '2w5 匯出的項目欄一律用正式名稱');
+    const rb = sb.mktCsvToCells_(outCsv, 2027);
+    ok(rb.ok && Object.keys(rn.cells).every((k) => rb.cells[k] === rn.cells[k]) && Object.keys(rb.cells).every((k) => rb.cells[k] === (rn.cells[k] || '')), '2w6 匯出再匯入 0 差異');
+  }
 
   // 匯出 → 匯入：每格都放特殊字串
   const texts = {};
@@ -232,10 +246,10 @@ const getCell = (pos, k) => post('mktplanGet', { plan_id: PID }, T(k || 'viewer'
   // 改檔：1 月新增、3 月 collab W2 修改、4 月 note W1 清空、5 月主軸新增
   const recs = sb.mktCsvParse_(exp.data.csv).records.map((r) => r.f.slice());
   const row = (m, label) => recs.findIndex((r) => r[0] === m + '月' && r[2] === label);
-  recs[row(1, '活動')][3] = '虛構新活動 A';
-  recs[row(3, '聯名')][4] = '虛構聯名改過';
+  recs[row(1, '檔期／新品')][3] = '虛構新活動 A';
+  recs[row(3, '聯名進度')][4] = '虛構聯名改過';
   recs[row(4, '備註')][3] = '';
-  recs[row(5, '活動')][1] = '虛構五月主軸';
+  recs[row(5, '檔期／新品')][1] = '虛構五月主軸';
   const toCsv = (rs) => '﻿' + rs.map((r) => r.map((v) => '"' + v.replace(/"/g, '""') + '"').join(',')).join('\r\n') + '\r\n';
   const csv2 = toCsv(recs);
   const pv = post('mktplanImport', { plan_id: PID, mode: 'preview', csv: csv2 }, T('mkt'));

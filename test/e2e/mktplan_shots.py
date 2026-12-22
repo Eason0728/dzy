@@ -50,7 +50,7 @@ def main():
             page.evaluate('()=>window.scrollTo(0,0)')
             page.wait_for_timeout(300)
             page.screenshot(path=os.path.join(out, '1-desktop-1280.png'))
-            # 編輯中：點一個有字的活動格
+            # 編輯中：點一個有字的檔期格
             key = '2|event|1'
             page.locator('[data-keep=mktplan] [data-k="%s"]' % key).click()
             ta = page.locator('[data-keep=mktplan] #mp-ta')
