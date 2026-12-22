@@ -619,7 +619,7 @@ export function scopeLabel(scope, perms) {
  * 功能碼 → 手機「功能」頁的工作分類（＝各模組 manifest 的 `work`，名稱取自 platform/config.js WORK_GROUPS；只讀不改）。
  * 對照：稽核四碼＝audit-stock／audit-ops（store）、宿舍＝dorm（people）、同仁名單＝staff（people）、人員管理／權限設定／小幫手管理＝system、
  * 考勤兩碼＝attendance（people）、薪酬＝payroll（people）、收支／貨單／損益／調撥／匯款＝money、績效評核＝eval（people）、營運巡檢＝inspection（store）、
- * 公告管理＝bulletin（self）、收支作廢＝門市營運 storeops（store）。test/perms-ui.test.mjs 逐一比對 manifest（有 manifest requires 的碼）。
+ * 公告管理＝bulletin（self）、收支作廢＝門市營運 storeops（store）、年度計畫兩碼＝mktplan（store）。test/perms-ui.test.mjs 逐一比對 manifest（有 manifest requires 的碼）。
  * 對不到的碼（例如後端新增、這裡還沒登記）自成「其他」一組，不會漏掉任何開關。
  */
 export const PERM_WORK = {
@@ -631,7 +631,8 @@ export const PERM_WORK = {
   'pnl.read': 'money', 'pnl.write': 'money', 'pnl.admin': 'money', 'transfer.write': 'money',
   'platform.eval-manage': 'people', 'platform.eval-brand': 'people', 'platform.eval-all': 'people', 'platform.eval-admin': 'people',
   'platform.insp-do': 'store', 'platform.insp-own': 'store', 'platform.insp-brand': 'store', 'platform.insp-all': 'store', 'platform.insp-bank': 'store',
-  'platform.insp-void': 'store', 'platform.remit': 'money', 'platform.aihelp': 'system'
+  'platform.insp-void': 'store', 'platform.remit': 'money', 'platform.aihelp': 'system',
+  'platform.mktplan-view': 'store', 'platform.mktplan-edit': 'store'
 };
 /** 分組標題（短名；順序＝platform/config.js WORK_GROUPS：人、店、錢、系統設定、公告與我；最後是沒登記的「其他」） */
 export const WORK_GROUP_TITLES = [
