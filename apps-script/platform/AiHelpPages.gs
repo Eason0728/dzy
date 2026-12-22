@@ -47,6 +47,7 @@ var AIH_PAGES = [
   {"m":"inspection","v":"list","name":"營運巡檢","view_name":"巡檢紀錄","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"]},
   {"m":"inspection","v":"fill","name":"營運巡檢","view_name":"新增巡檢","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-do"]},
   {"m":"inspection","v":"bank","name":"營運巡檢","view_name":"題目設定","dept":"ops","requires_module":["platform.insp-do","platform.insp-own","platform.insp-brand","platform.insp-all","platform.insp-bank"],"requires":["platform.insp-bank"]},
+  {"m":"mktplan","v":"plan","name":"年度計畫","view_name":"年度計畫","dept":"marketing","requires_module":["platform.mktplan-view","platform.mktplan-edit"],"requires":["platform.mktplan-view","platform.mktplan-edit"]},
   {"m":"attendance","v":"main","name":"考勤管理","view_name":"考勤管理","dept":"hr","requires_module":["platform.att"],"requires":["platform.att"]},
   {"m":"schedule","v":"main","name":"排班管理","view_name":"排班管理","dept":"hr","requires_module":["platform.sched"],"requires":["platform.sched"]},
   {"m":"payroll","v":"dash","name":"薪酬計算","view_name":"儀表板","dept":"hr","requires_module":["payroll.write"],"requires":["payroll.write"]},

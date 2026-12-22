@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""e2e ㉛：年度計畫（modules/mktplan，行銷部門）。後端＝本機 Node 把 apps-script/platform 的 .gs 載進 vm（mktplan_backend.mjs），
+瀏覽器打正式平台網址的請求一律 route 到它，全部假名、零真實網路（做法同 e2e ⑲）。⚠ 計畫內容全是虛構（前綴「假」），不要放真實活動。
+
+涵蓋：
+ ① 未初始化（只有查看權的人：請系統管理者初始化；admin：按「初始化年度計畫」）→ 沒有計畫（有編輯權的人新增）→ 讀取失敗可重試（工作階段讀不到、計畫讀不到各一次）
+ ② 匯入假計畫：預覽 新增／修改／清空、確認寫入；整批被拒（格式錯、預覽後有人改過任一格＝一格都不寫、重新預覽再寫）；檔案太大、不是 UTF-8
+ ③ 匯出（只有一個 BOM）→ 再匯入 0 差異（含 250／007／=1+1／1/6／前後空白／多行／emoji）
+ ④ 原地編輯：Ctrl+Enter 存、Esc 取消、重整後還在、未存切走提醒、存檔失敗保留輸入、字數超過擋下、修改紀錄、搜尋標示、月份跳轉、欄頭固定、今年標出本月
+ ⑤ 衝突：保留目前內容／用我寫的覆蓋
+ ⑥ 僅看者：沒有編輯入口、直接呼叫寫入被後端擋；只有編輯碼的人看得到也改得動；沒權限的人看不到選單
+ ⑦ 1280／1024／390／320 寬整頁不橫捲（含編輯中、對話框開著）
+ ⑧ 手機（≤860px）一次一個月：月份切換、點擊處 ≥44px、輸入 16px、不顯示匯入匯出列印；視窗縮放當場換版
+ ⑨ 列印：A4 橫式、12 個月、外框收起、月份不跨頁的樣式、可輸出 PDF
+"""
+import os
+import re
+import sys
+import tempfile
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import check as _check, finish
+from mktplan_harness import (Env, login, go, wait_table, cleanup, taipei_now, fake_cells, csv_text, write_file, THEMES, KIND_ZH)
+
+from playwright.sync_api import sync_playwright
+
+Y, M = taipei_now()
+
+
+def check(cond, label, extra=None):
+    _check(bool(cond), label)
+    if not cond and extra is not None:
+        print('   詳細：%r' % (extra,))
+
+
+PORT = int(os.environ.get('E2E_PORT', '8844'))
+BPORT = int(os.environ.get('E2E_BACKEND_PORT', '8845'))
+MOD = '[data-keep=mktplan] '
+TMP = tempfile.mkdtemp(prefix='mktplan-e2e-')
+
+
+def m(page, sel):
+    return page.locator(MOD + sel)
+
+
+def cell(page, key):
+    return page.locator(MOD + '[data-k="%s"]' % key)
+
+
+def no_toast(page):
+    page.wait_for_function("()=>!document.querySelector('.toast-stack .toast')", timeout=15000)
+
+
+def toast_text(page):
+    return page.locator('.toast-stack').inner_text()
+
+
+def dlg(page):
+    return page.locator('.dialog')
+
+
+def dlg_btn(page, text):
+    return page.locator('.dialog button', has_text=text)
+
+
+def hs(page):
+    """整頁橫向捲動檢查：documentElement／body／模組容器都不可比可視寬度寬"""
+    return page.evaluate("""()=>{const d=document.documentElement,b=document.body,k=document.querySelector('[data-keep=mktplan]');
+      return {d:d.scrollWidth,dc:d.clientWidth,b:b.scrollWidth,bc:b.clientWidth,k:k?k.scrollWidth:0,kc:k?k.clientWidth:0,w:window.innerWidth}}""")
+
+
+def no_hscroll(page):
+    r = hs(page)
+    return r['d'] <= r['dc'] and r['b'] <= r['bc'] and r['k'] <= r['kc'], r
+
+
+def rect(page, sel):
+    return page.evaluate("(s)=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return {t:r.top,b:r.bottom,l:r.left,r:r.right,w:r.width,h:r.height}}", sel)
+
+
+def import_file(page, path):
+    with page.expect_file_chooser() as fc:
+        m(page, '[data-a=import]').click()
+    fc.value.set_files(path)
+
+
+def counts_of(page):
+    t = page.locator('[data-role=mp-counts]').inner_text()
+    n = lambda w: int(re.search(w + r'\s*(\d+)', t).group(1))
+    return {'add': n('新增'), 'update': n('修改'), 'clear': n('清空'), 'same': n('相同')}
+
+
+def text_of(cells, k):
+    c = cells.get(k)
+    return c['text'] if c else ''
+
+
+def main():
+    env = Env(port=PORT, backend_port=BPORT, no_setup=True).start()
+    acc = env.acc
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            run(env, browser, acc)
+            browser.close()
+    finally:
+        env.stop()
+        import shutil
+        shutil.rmtree(TMP, ignore_errors=True)
+    check(not env.leaks, '全程沒有打到任何真實網路（擋下 %d 筆：%s）' % (len(env.leaks), env.leaks[:3]))
+    finish()
+
+
+def run(env, browser, acc):
+    # ═════════ ① 未初始化 → admin 初始化 → 沒有計畫 ═════════
+    ctx, page = env.new_page(browser)
+    login(env, page, 'viewer')   # 營運部同仁＋個別例外只給查看
+    go(env, page)
+    page.wait_for_selector(MOD + '[data-role=mp-notready]', timeout=15000)
+    check('請系統管理者先初始化' in m(page, '[data-role=mp-state]').inner_text() and m(page, '[data-a=setup]').count() == 0,
+          '① 未初始化：只有查看權的人看到「請系統管理者先初始化」、沒有初始化鈕')
+    cleanup(page, env); ctx.close()
+
+    ctx, page = env.new_page(browser)
+    login(env, page, 'admin')
+    go(env, page)
+    page.wait_for_selector(MOD + '[data-role=mp-notready]', timeout=15000)
+    check(m(page, '[data-a=setup]').inner_text() == '初始化年度計畫', '① 未初始化：admin 看到「初始化年度計畫」鈕')
+    m(page, '[data-a=setup]').click()
+    page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=15000)
+    t = m(page, '[data-role=mp-empty]').inner_text()
+    check('還沒有任何年度計畫' in t and m(page, '[data-a=mk]').count() == 1, '① 初始化後：沒有計畫的狀態，admin 有「建立」鈕')
+    tok_admin = env.token('admin')
+    again = env.api('mktplanSetup', {}, tok_admin)
+    check(again.get('ok') and again['data']['created'] == [] and again['data']['permAdded'] == [], '① 初始化重按不重複（沒有新分頁、沒有新規則）', again)
+
+    # 讀取失敗可重試（工作階段）
+    env.fail_next('mktplanMeta', 1, 'error')
+    page.reload()
+    page.wait_for_selector(MOD + '[data-role=mp-fail-msg]', timeout=15000)
+    check('讀取失敗' in m(page, '[data-role=mp-fail-msg]').inner_text() and m(page, '[data-a=retry]').count() == 1, '① 讀取失敗：顯示原因與「重試」')
+    m(page, '[data-a=retry]').click()
+    page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=15000)
+    check(True, '① 按「重試」後讀得回來')
+    cleanup(page, env); ctx.close()
+
+    # ═════════ ② 行銷部同仁：新增計畫、匯入假計畫 ═════════
+    ctx, page = env.new_page(browser)
+    login(env, page, 'mkt')
+    go(env, page)
+    page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=15000)
+    check('點格子就能修改' in m(page, '[data-role=status]').inner_text(), '② 有編輯權的人：狀態列寫「點格子就能修改」')
+    m(page, '[data-a=newplan]').click()
+    page.wait_for_selector('.dialog [data-role=mp-np-year]')
+    page.fill('.dialog [data-role=mp-np-year]', '1999')
+    dlg_btn(page, '建立').click()
+    page.wait_for_selector('.dialog [data-role=mp-np-err]')
+    check('2024' in page.locator('.dialog [data-role=mp-np-err]').inner_text(), '② 新增計畫：年度不在範圍內 → 留在視窗並說明')
+    page.fill('.dialog [data-role=mp-np-year]', str(Y))
+    dlg_btn(page, '建立').click()
+    wait_table(page)
+    check(m(page, '[data-role=brand]').input_value() == 'mzt' and m(page, '[data-role=year]').input_value() == str(Y), '② 建好計畫並切過去（墨竹亭 %d）' % Y)
+    check(m(page, '[data-role=mp-now]').count() == 1 and m(page, 'tbody[data-m="%d"] [data-role=mp-now]' % M).count() == 1, '② 今年的計畫：只在 %d 月標「本月」' % M)
+    check(m(page, '.mp-mb.on.now').count() == 1 and m(page, '.mp-mb.now').get_attribute('data-m') == str(M), '② 月份列標出本月且選中本月')
+    if M > 1:
+        page.wait_for_function("()=>window.scrollY>0", timeout=5000)
+    top = rect(page, MOD + 'tbody[data-m="%d"]' % M)
+    check(top is not None and top['t'] < 900 and top['b'] > 0, '② 開啟後捲到本月（本月 tbody 在畫面內：top=%d）' % top['t'])
+    check(m(page, 'tbody[data-m]').count() == 12 and m(page, '.mp-tbl thead th').count() == 6, '② 全年總表：12 個月、欄頭 6 欄（月份與主軸、項目、W1–W4）')
+    check(m(page, 'tbody[data-m="1"] tr').count() == 4 and m(page, 'tbody[data-m="1"] th.mp-mo').get_attribute('rowspan') == '4', '② 每月四列，月份＋主軸跨四列')
+
+    # 讀取失敗（計畫內容）可重試
+    env.fail_next('mktplanGet', 1, 'error')
+    page.reload()
+    page.wait_for_selector(MOD + '[data-role=mp-fail]', timeout=15000)
+    m(page, '[data-a=retry-plan]').click()
+    wait_table(page)
+    check(True, '② 計畫內容讀取失敗 → 「重試」後讀得回來')
+
+    # 匯入假計畫（內含各種特殊字串）
+    base = fake_cells()
+    special = {'1|note|1': '250', '1|note|2': '007', '1|note|3': '=1+1', '1|note|4': '1/6', '2|note|1': '  前後空白  ', '2|note|2': 'a\nb\n\nc',
+               '2|note|3': '😀 試吃 😀', '2|note|4': "'=假公式", '4|note|1': '- 第一點\n- 第二點', '4|note|2': '@提到', '4|note|3': '"引號"，逗號'}
+    full = dict(base)
+    full.update(special)
+    full_csv = os.path.join(TMP, 'full.csv')
+    write_file(full_csv, csv_text(full, bom=True))
+    import_file(page, full_csv)
+    page.wait_for_selector('[data-role=mp-counts]', timeout=15000)
+    c = counts_of(page)
+    want = len([1 for v in full.values() if v != ''])
+    check(c['add'] == want and c['update'] == 0 and c['clear'] == 0, '② 匯入預覽（空計畫）：全部是新增 %d 格、沒有修改與清空 %s' % (want, c))
+    check(page.locator('[data-role=mp-chg][data-op=add]').count() == want, '② 預覽逐格列出每一筆新增')
+    dlg_btn(page, '確認匯入 %d 格' % want).click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('已匯入')", timeout=15000)
+    tok_mkt = env.token('mkt')
+    pid = 'mzt-%d' % Y
+    got = env.cells(tok_mkt, pid)
+    bad = [k for k, v in full.items() if text_of(got, k) != v]
+    check(not bad and len([1 for c2 in got.values() if c2['text']]) == want, '② 匯入後 %d 格逐字相同（特殊字串往返）：不符 %s' % (want, bad[:3]))
+    check(m(page, '[data-role=status]').inner_text().count('已填 %d 格' % want) == 1, '② 狀態列「已填 %d 格」' % want)
+
+    # ═════════ ③ 匯出 → 再匯入 0 差異 ═════════
+    no_toast(page)
+    with page.expect_download() as dl:
+        m(page, '[data-a=export]').click()
+    d = dl.value
+    exp1 = os.path.join(TMP, 'export1.csv')
+    d.save_as(exp1)
+    raw = open(exp1, 'rb').read()
+    check(raw[:3] == b'\xef\xbb\xbf' and raw[3:6] != b'\xef\xbb\xbf' and raw.count(b'\xef\xbb\xbf') == 1, '③ 匯出檔只有一個 BOM（沒有重複加）')
+    check(d.suggested_filename == '年度計畫-墨竹亭-%d.csv' % Y and b'\r\n' in raw, '③ 檔名「%s」、CRLF' % d.suggested_filename)
+    import_file(page, exp1)
+    page.wait_for_selector('[data-role=mp-nodiff]', timeout=15000)
+    check(dlg_btn(page, '確認匯入').count() == 0 and '完全一樣' in dlg(page).inner_text(), '③ 匯出再匯入：0 差異（沒有確認鈕）')
+    dlg_btn(page, '關閉').click()
+    got2 = env.cells(tok_mkt, pid)
+    check(all(got2[k]['ver'] == got[k]['ver'] for k in got), '③ 0 差異＝所有格子版本都沒動')
+
+    # 太大、非 UTF-8
+    big = os.path.join(TMP, 'big.csv')
+    write_file(big, 'a' * 200000)
+    import_file(page, big)
+    page.wait_for_selector('.dialog', timeout=10000)
+    check('檔案太大' in dlg(page).inner_text(), '② 匯入：檔案太大 → 說明、沒有送出')
+    dlg_btn(page, '關閉').click()
+    big5 = os.path.join(TMP, 'big5.csv')
+    with open(big5, 'wb') as fh:
+        fh.write('月份,本月主軸,項目,W1,W2,W3,W4\r\n1月,'.encode('utf-8') + b'\xb0\xaa\xa4\xa3,' + '活動,,,,'.encode('utf-8'))
+    import_file(page, big5)
+    page.wait_for_selector('.dialog', timeout=10000)
+    check('UTF-8' in dlg(page).inner_text(), '② 匯入：不是 UTF-8 → 請另存成 CSV UTF-8')
+    dlg_btn(page, '關閉').click()
+
+    # ═════════ ④ 原地編輯 ═════════
+    k1 = '3|event|2'
+    cell(page, k1).click()
+    ta = m(page, '#mp-ta')
+    ta.wait_for(timeout=5000)
+    check(m(page, '[data-a=save]').count() == 1 and m(page, '[data-a=cancel]').count() == 1 and m(page, '[data-a=hist]').count() == 1, '④ 點格子：就地出現 儲存／取消／修改紀錄')
+    ta.fill('（假）第一版\n兩行')
+    check('/ 2000' in m(page, '[data-role=mp-cnt]').inner_text(), '④ 顯示字數')
+    page.keyboard.press('Control+Enter')
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=15000)
+    check(cell(page, k1).inner_text() == '（假）第一版\n兩行' or cell(page, k1).inner_text().replace('\r', '') == '（假）第一版\n兩行', '④ Ctrl+Enter 儲存，格子顯示新字')
+    check(text_of(env.cells(tok_mkt, pid), k1) == '（假）第一版\n兩行', '④ 後端真的存了')
+    page.reload()
+    wait_table(page)
+    check(cell(page, k1).inner_text().strip() == '（假）第一版\n兩行', '④ 重新整理後仍在')
+    # Esc 取消
+    no_toast(page)
+    cell(page, k1).click()
+    m(page, '#mp-ta').fill('不要存這個')
+    page.keyboard.press('Escape')
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=5000)
+    check(cell(page, k1).inner_text().strip() == '（假）第一版\n兩行', '④ Esc 取消：沒存、字還是舊的')
+    # 未存切走提醒
+    k2 = '3|event|4'
+    cell(page, k1).click()
+    m(page, '#mp-ta').fill('改到一半')
+    cell(page, k2).click()
+    page.wait_for_selector('.dialog', timeout=5000)
+    check('還沒儲存' in dlg(page).inner_text(), '④ 未存內容要切去別格 → 先提醒')
+    dlg_btn(page, '繼續編輯').click()
+    check(m(page, '#mp-ta').input_value() == '改到一半', '④ 選「繼續編輯」：還在原格、字沒掉')
+    cell(page, k2).click()
+    dlg_btn(page, '不儲存').click()
+    page.wait_for_function("()=>document.querySelector('[data-keep=mktplan] #mp-ta')&&document.querySelector('[data-keep=mktplan] #mp-ta').getAttribute('aria-label').includes('W4')", timeout=5000)
+    check(cell(page, k1).inner_text().strip() == '（假）第一版\n兩行', '④ 選「不儲存」：換到新格，舊格沒被改')
+    # 切月份 / 搜尋 / 切品牌時有未存內容也要擋
+    m(page, '#mp-ta').fill('又改一半')
+    m(page, '[data-role=q]').fill('假')
+    check('先儲存或取消' in toast_text(page) and m(page, '[data-role=q]').input_value() == '', '④ 改到一半去搜尋 → 擋下並提示、搜尋欄還原')
+    m(page, '[data-a=cancel]').click()
+    # 存檔失敗保留輸入
+    no_toast(page)
+    cell(page, k2).click()
+    m(page, '#mp-ta').fill('（假）第二版')
+    env.fail_next('mktplanCellSave', 1, 'error')
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector(MOD + '[data-role=mp-ed-err]:not([hidden])', timeout=10000)
+    check(m(page, '#mp-ta').input_value() == '（假）第二版' and '模擬失敗' in m(page, '[data-role=mp-ed-err]').inner_text(), '④ 存檔失敗：輸入還在、顯示原因')
+    check(text_of(env.cells(tok_mkt, pid), k2) == '', '④ 失敗那次沒有寫進後端')
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=15000)
+    check(text_of(env.cells(tok_mkt, pid), k2) == '（假）第二版', '④ 再按一次儲存成功')
+    # 字數超過擋下
+    no_toast(page)
+    cell(page, k2).click()
+    m(page, '#mp-ta').fill('字' * 2001)
+    n0 = env.calls.count('mktplanCellSave')
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector(MOD + '[data-role=mp-ed-err]:not([hidden])', timeout=5000)
+    check('2000' in m(page, '[data-role=mp-ed-err]').inner_text() and 'over' in m(page, '[data-role=mp-cnt]').get_attribute('class') and env.calls.count('mktplanCellSave') == n0, '④ 超過 2000 字：擋在前端、字數變紅、沒打後端')
+    # 修改紀錄（同一格改兩次）
+    m(page, '#mp-ta').fill('（假）第三版')
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=15000)
+    no_toast(page)
+    cell(page, k2).click()
+    m(page, '[data-a=hist]').click()
+    page.wait_for_selector('.dialog [data-role=mp-hist-item]', timeout=10000)
+    items = page.locator('.dialog [data-role=mp-hist-item]')
+    check(items.count() == 2 and '（假）第三版' in items.nth(0).inner_text() and '（假）第二版' in items.nth(0).inner_text(), '④ 修改紀錄：兩筆、新到舊、有改前改後')
+    dlg_btn(page, '關閉').click()
+    m(page, '[data-a=cancel]').click()
+    # 搜尋標示、月份快速跳轉、欄頭固定
+    no_toast(page)
+    m(page, '[data-role=q]').fill('虛構角色')
+    marks = m(page, 'mark').count()
+    enabled = sorted(int(b.get_attribute('data-m')) for b in m(page, '.mp-mb:not([disabled])').all())
+    check(marks == 4 and enabled == [3, 6, 9, 12] and m(page, 'tbody[data-m]').count() == 4, '④ 搜尋「虛構角色」：標出 4 處、只有 3/6/9/12 月可點、總表只留這 4 個月（%s）' % enabled)
+    m(page, '[data-role=q]').fill('不存在的字')
+    check(m(page, '[data-role=mp-nohit]').count() == 1 and m(page, '.mp-mb:not([disabled])').count() == 0, '④ 搜尋不到：顯示說明')
+    m(page, '[data-role=q]').fill('')
+    check(m(page, 'tbody[data-m]').count() == 12, '④ 清掉搜尋字回到 12 個月')
+    m(page, '.mp-mb[data-m="7"]').click()
+    hb = rect(page, MOD + '.mp-tbl thead th')
+    tb = rect(page, MOD + 'tbody[data-m="7"]')
+    check(hb and tb and tb['t'] >= hb['b'] - 12 and tb['t'] <= hb['b'] + 60, '④ 點月份「7 月」：跳到 7 月（緊貼在固定欄頭下方 top=%d, 欄頭底=%d）' % (tb['t'], hb['b']))
+    m(page, '.mp-mb[data-m="12"]').click()
+    check(m(page, '.mp-mb.on').get_attribute('data-m') == '12', '④ 點「12 月」（頁尾放不下也停在 12 月）')
+    m(page, '.mp-mb[data-m="3"]').click()
+    page.mouse.wheel(0, 700)
+    page.wait_for_function("()=>document.querySelector('[data-keep=mktplan] .mp-mb.on')&&document.querySelector('[data-keep=mktplan] .mp-mb.on').dataset.m!=='3'", timeout=5000)
+    hb = rect(page, MOD + '.mp-tbl thead th')
+    check(hb and 0 <= hb['t'] < 150, '④ 往下捲：欄頭固定在上方（top=%d）' % hb['t'])
+    cur_m = int(m(page, '.mp-mb.on').get_attribute('data-m'))
+    ct = rect(page, MOD + 'tbody[data-m="%d"]' % cur_m)
+    check(cur_m > 3 and ct['t'] <= hb['b'] + 20, '④ 往下捲：月份列自動標出目前看到的月份（%d 月，已捲到欄頭下）' % cur_m)
+    mb = rect(page, MOD + '.mp-months')
+    check(mb and 0 <= mb['t'] < 150, '④ 月份快速跳轉列也固定在上方')
+
+    # ═════════ ⑤ 衝突 ═════════
+    tok_hm = env.token('mktHm')
+    for key, mode in (('5|note|3', 'theirs'), ('6|note|3', 'mine')):
+        no_toast(page)
+        m(page, '.mp-mb[data-m="%s"]' % key.split('|')[0]).click()
+        cell(page, key).click()
+        mine, theirs = '（假）A 的版本 %s' % key, '（假）B 的版本 %s' % key
+        m(page, '#mp-ta').fill(mine)
+        ver0 = (env.cells(tok_mkt, pid)[key])['ver']
+        r = env.api('mktplanCellSave', {'plan_id': pid, 'month': int(key[0]), 'kind': 'note', 'week': 3, 'text': theirs, 'expected_ver': ver0}, tok_hm)
+        check(r.get('ok'), '⑤ （同事先存了同一格 %s）' % key, r)
+        m(page, '[data-a=save]').click()
+        page.wait_for_selector('.dialog [data-role=mp-mine]', timeout=10000)
+        check(page.locator('[data-role=mp-mine]').inner_text() == mine and page.locator('[data-role=mp-theirs]').inner_text() == theirs, '⑤ 衝突：並列兩份（你寫的／目前內容）')
+        check('剛被別人改過' in dlg(page).inner_text() and dlg_btn(page, '保留目前內容').count() == 1 and dlg_btn(page, '用我寫的覆蓋').count() == 1, '⑤ 衝突視窗有「保留目前內容」「用我寫的覆蓋」')
+        if mode == 'theirs':
+            shot_conflict(page)
+            dlg_btn(page, '保留目前內容').click()
+            page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=10000)
+            now_c = env.cells(tok_mkt, pid)[key]
+            check(cell(page, key).inner_text().strip() == theirs and now_c['text'] == theirs and now_c['ver'] == ver0 + 1, '⑤ 選「保留目前內容」：畫面換成同事的字、後端沒被蓋（ver %d）' % now_c['ver'])
+        else:
+            dlg_btn(page, '用我寫的覆蓋').click()
+            page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=10000)
+            now_c = env.cells(tok_mkt, pid)[key]
+            check(cell(page, key).inner_text().strip() == mine and now_c['text'] == mine and now_c['ver'] == ver0 + 2, '⑤ 選「用我寫的覆蓋」：存成我的字、版本 +2（ver %d）' % now_c['ver'])
+        no_toast(page)
+
+    # ═════════ ② 續：第二份計畫的匯入情境（新增／修改／清空、整批被拒） ═════════
+    no_toast(page)
+    m(page, '[data-role=brand]').select_option('mala')
+    page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=10000)
+    check('還沒有計畫' in m(page, '[data-role=mp-empty]').inner_text() and m(page, '[data-a=mk]').count() == 1, '② 選到沒有計畫的品牌／年度：顯示「還沒有計畫」＋建立鈕')
+    m(page, '[data-a=mk]').click()
+    wait_table(page)
+    pid2 = 'mala-%d' % Y
+    A = {'1|theme|0': '（假）新年測試', '1|event|1': '（假）活動甲', '2|event|2': '（假）活動乙\n第二行', '3|note|1': '007', '4|collab|3': '=1+1'}
+    f1 = os.path.join(TMP, 'a.csv'); write_file(f1, csv_text(A))
+    import_file(page, f1)
+    page.wait_for_selector('[data-role=mp-counts]', timeout=10000)
+    check(counts_of(page)['add'] == 5, '② 匯入 A：新增 5 格')
+    dlg_btn(page, '確認匯入 5 格').click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('已匯入 5 格')", timeout=15000)
+    gA = env.cells(tok_mkt, pid2)
+    check(all(text_of(gA, k) == v for k, v in A.items()), '② 匯入 A 後後端逐字相同')
+    no_toast(page)
+    # 修改＋清空＋新增，先取消
+    B = dict(A)
+    B['1|event|1'] = '（假）活動甲改'
+    B['2|event|2'] = ''
+    B['5|exec|4'] = '（假）新增'
+    f2 = os.path.join(TMP, 'b.csv'); write_file(f2, csv_text(B))
+    import_file(page, f2)
+    page.wait_for_selector('[data-role=mp-counts]', timeout=10000)
+    cB = counts_of(page)
+    check(cB['add'] == 1 and cB['update'] == 1 and cB['clear'] == 1, '② 預覽：新增 1、修改 1、清空 1 %s' % cB)
+    clr = page.locator('[data-role=mp-chg][data-op=clear]')
+    check(clr.count() == 1 and '（假）活動乙' in clr.inner_text() and '2 月 活動 W2' in clr.inner_text() and page.locator('[data-role=mp-clear-warn]').count() == 1, '② 清空要明白列出：哪一格、原本的字、紅色警示')
+    check(page.locator('[data-role=mp-missing]').count() == 1 and '維持原樣' in page.locator('[data-role=mp-missing]').inner_text(), '② 檔案裡沒有的列：標示「維持原樣」')
+    dlg_btn(page, '取消').click()
+    check(env.cells(tok_mkt, pid2)['1|event|1']['text'] == '（假）活動甲', '② 預覽後按取消：什麼都沒寫')
+    # 整批被拒 (a)：格式錯
+    bad = os.path.join(TMP, 'bad.csv')
+    write_file(bad, '月份,本月主軸,項目,W1,W2,W3,W4\r\n1月,x,活動,a,b,c,d\r\n13月,y,活動,a,b,c,d\r\n')
+    import_file(page, bad)
+    page.wait_for_selector('[data-role=mp-refused-msg]', timeout=10000)
+    check('第 3 列' in page.locator('[data-role=mp-refused-msg]').inner_text() and '整份檔案都沒有匯入' in dlg(page).inner_text(), '② 格式錯：說出第幾列、整批不匯入')
+    dlg_btn(page, '關閉').click()
+    check(env.cells(tok_mkt, pid2)['1|event|1']['text'] == '（假）活動甲' and env.cells(tok_mkt, pid2)['1|theme|0']['text'] == '（假）新年測試', '② 格式錯那份一格都沒寫')
+    # 整批被拒 (b)：預覽後有人改了其中一格
+    C = dict(A)
+    C['1|event|1'] = '（假）整批C1'
+    C['3|note|1'] = '（假）整批C2'
+    f3 = os.path.join(TMP, 'c.csv'); write_file(f3, csv_text(C))
+    import_file(page, f3)
+    page.wait_for_selector('[data-role=mp-counts]', timeout=10000)
+    check(counts_of(page)['update'] == 2, '② 預覽 C：修改 2 格')
+    v = env.cells(tok_mkt, pid2)['3|note|1']['ver']
+    rr = env.api('mktplanCellSave', {'plan_id': pid2, 'month': 3, 'kind': 'note', 'week': 1, 'text': '（假）同事先改', 'expected_ver': v}, tok_hm)
+    check(rr.get('ok'), '② （同事在預覽之後改了 3 月備註 W1）', rr)
+    dlg_btn(page, '確認匯入 2 格').click()
+    page.wait_for_selector('[data-role=mp-conflict-line]', timeout=15000)
+    check('沒有匯入' in dlg(page).inner_text() and '3 月 備註 W1' in page.locator('[data-role=mp-conflict-line]').first.inner_text(), '② 預覽後有人改過：整批被拒並指出哪一格')
+    gC = env.cells(tok_mkt, pid2)
+    check(gC['1|event|1']['text'] == '（假）活動甲' and gC['3|note|1']['text'] == '（假）同事先改' and gC['1|event|1']['ver'] == gA['1|event|1']['ver'], '② 被拒＝一格都沒寫（另一格沒被改到、同事的字沒被蓋）')
+    dlg_btn(page, '重新預覽').click()
+    page.wait_for_selector('[data-role=mp-counts]', timeout=15000)
+    check(counts_of(page)['update'] == 2, '② 重新預覽：看到最新差異')
+    dlg_btn(page, '確認匯入 2 格').click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('已匯入 2 格')", timeout=15000)
+    gC = env.cells(tok_mkt, pid2)
+    check(gC['1|event|1']['text'] == '（假）整批C1' and gC['3|note|1']['text'] == '（假）整批C2', '② 重新預覽後確認：兩格都寫入')
+    # 清空真的寫入
+    no_toast(page)
+    import_file(page, f2)
+    page.wait_for_selector('[data-role=mp-counts]', timeout=10000)
+    cB2 = counts_of(page)
+    check(cB2['clear'] == 1, '② 再比對 B：仍有 1 格清空')
+    dlg_btn(page, '確認匯入').click()
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('已匯入')", timeout=15000)
+    gB = env.cells(tok_mkt, pid2)
+    check(gB['2|event|2']['text'] == '' and gB['5|exec|4']['text'] == '（假）新增', '② 確認後：清空與新增都寫入')
+    h = env.api('mktplanHistory', {'plan_id': pid2, 'month': 2, 'kind': 'event', 'week': 2}, tok_mkt)
+    check(h.get('ok') and h['data']['items'][0]['via'] == 'import' and h['data']['items'][0]['before'] == '（假）活動乙\n第二行', '② 清空有進修改紀錄（來源＝匯入、留下原字）')
+    # 回到墨竹亭
+    no_toast(page)
+    m(page, '[data-role=brand]').select_option('mzt')
+    wait_table(page)
+
+    # ═════════ ⑦ 四種寬度不橫捲 ═════════
+    longk = '10|event|1'
+    r = env.api('mktplanCellSave', {'plan_id': pid, 'month': 10, 'kind': 'event', 'week': 1, 'text': '超長不換行字串' + 'W' * 300 + '\n' + '很長的一行文字' * 30, 'expected_ver': env.cells(tok_mkt, pid)[longk]['ver']}, tok_mkt)
+    check(r.get('ok'), '⑦ （放一格超長字串測版面）', r)
+    for w, h_ in ((1280, 900), (1024, 800), (390, 844), (320, 640)):
+        page.set_viewport_size({'width': w, 'height': h_})
+        page.reload()
+        wait_table(page)
+        ok_, info = no_hscroll(page)
+        check(ok_, '⑦ %d 寬：整頁不橫捲 %s' % (w, info))
+        # 編輯中
+        if w <= 860:
+            m(page, '.mp-mb[data-m="10"]').click()
+        cell(page, longk).click()
+        m(page, '#mp-ta').wait_for(timeout=5000)
+        ok_, info = no_hscroll(page)
+        check(ok_, '⑦ %d 寬：編輯中整頁不橫捲 %s' % (w, info))
+        m(page, '[data-a=cancel]').click()
+        # 對話框
+        m(page, '[data-a=newplan]').click()
+        page.wait_for_selector('.dialog', timeout=5000)
+        ok_, info = no_hscroll(page)
+        dr = rect(page, '.dialog')
+        check(ok_ and dr['l'] >= 0 and dr['r'] <= w + 1, '⑦ %d 寬：對話框開著整頁不橫捲、視窗在畫面內 %s' % (w, info))
+        dlg_btn(page, '取消').click()
+        if w == 1024:
+            check(m(page, '.mp-tbl').count() == 1 and m(page, '.mp-pm').count() == 0, '⑦ 1024 寬仍是電腦總表')
+
+    # ═════════ ⑧ 手機一次一個月 ═════════
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.reload()
+    wait_table(page)
+    check(m(page, '.mp-pm').count() == 1 and m(page, '.mp-tbl').count() == 0, '⑧ 手機：一次只顯示一個月（沒有全年總表）')
+    check(m(page, '.mp-pm').get_attribute('data-m') == str(M), '⑧ 手機：今年的計畫一開始就在本月（%d 月）' % M)
+    mbs = m(page, '.mp-mb')
+    check(mbs.count() == 12, '⑧ 手機：上方 12 個月份按鈕')
+    small = [i for i in range(12) if (lambda r_: r_['width'] < 44 or r_['height'] < 44)(mbs.nth(i).bounding_box())]
+    check(not small, '⑧ 手機：月份按鈕都 ≥44×44px %s' % small)
+    m(page, '.mp-mb[data-m="5"]').click()
+    check(m(page, '.mp-pm').get_attribute('data-m') == '5' and THEMES[4] in m(page, '.mp-pm').inner_text() and THEMES[5] not in m(page, '.mp-pm').inner_text(), '⑧ 手機：點「5 月」只看 5 月（有 5 月主軸、沒有 6 月的）')
+    nxt = m(page, '[data-a=next]'); prv = m(page, '[data-a=prev]')
+    nb, pb = nxt.bounding_box(), prv.bounding_box()
+    check(nb['height'] >= 44 and pb['height'] >= 44, '⑧ 手機：上個月／下個月按鈕高度 ≥44px')
+    nxt.click()
+    check(m(page, '.mp-pm').get_attribute('data-m') == '6' and m(page, '.mp-mb.on').get_attribute('data-m') == '6', '⑧ 手機：「下個月」→ 6 月，月份列跟著')
+    prv.click()
+    check(m(page, '.mp-pm').get_attribute('data-m') == '5', '⑧ 手機：「上個月」→ 5 月')
+    cells_ = m(page, '.mp-pm button.mp-c')
+    n_cells = cells_.count()
+    short = [i for i in range(n_cells) if cells_.nth(i).bounding_box()['height'] < 44]
+    check(n_cells == 17 and not short, '⑧ 手機：一個月 17 格（主軸＋4×4）、每格點擊高度 ≥44px %s' % short)
+    check(all(not m(page, '[data-a=%s]' % a).is_visible() for a in ('import', 'export', 'print')), '⑧ 手機：不顯示匯入／匯出／列印')
+    fs = lambda sel: page.evaluate("(s)=>getComputedStyle(document.querySelector(s)).fontSize", sel)
+    check(fs(MOD + '[data-role=q]') == '16px' and fs(MOD + '[data-role=brand]') == '16px' and fs(MOD + '[data-role=year]') == '16px', '⑧ 手機：搜尋欄與下拉選單字級 16px（iPhone 不會自動放大）')
+    qh = rect(page, MOD + '[data-role=q]')
+    check(qh['h'] >= 44, '⑧ 手機：搜尋欄高度 ≥44px')
+    cell(page, '5|exec|1').click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    check(fs(MOD + '#mp-ta') == '16px', '⑧ 手機：編輯框字級 16px')
+    eb = [m(page, '.mp-ed-bar .btn').nth(i).bounding_box()['height'] for i in range(3)]
+    check(min(eb) >= 44, '⑧ 手機：儲存／取消／修改紀錄按鈕 ≥44px %s' % eb)
+    m(page, '#mp-ta').fill('（假）手機上改的')
+    m(page, '.mp-mb[data-m="7"]').click()
+    page.wait_for_selector('.dialog', timeout=5000)
+    check('還沒儲存' in dlg(page).inner_text(), '⑧ 手機：改一半切月份 → 先提醒')
+    dlg_btn(page, '繼續編輯').click()
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=15000)
+    check(text_of(env.cells(tok_mkt, pid), '5|exec|1') == '（假）手機上改的', '⑧ 手機：編輯儲存成功')
+    no_toast(page)
+    # 手機上的衝突視窗
+    cell(page, '5|exec|2').click()
+    m(page, '#mp-ta').fill('（假）手機的版本')
+    v = env.cells(tok_mkt, pid)['5|exec|2']['ver']
+    env.api('mktplanCellSave', {'plan_id': pid, 'month': 5, 'kind': 'exec', 'week': 2, 'text': '（假）同事的版本', 'expected_ver': v}, tok_hm)
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector('.dialog [data-role=mp-mine]', timeout=10000)
+    ok_, info = no_hscroll(page)
+    dr = rect(page, '.dialog')
+    check(ok_ and dr['l'] >= 0 and dr['r'] <= 391, '⑧ 手機：衝突並列視窗在畫面內、整頁不橫捲 %s' % info)
+    shot_phone_conflict(page)
+    dlg_btn(page, '保留目前內容').click()
+    page.wait_for_selector(MOD + '#mp-ta', state='detached', timeout=10000)
+    # 視窗縮放：當場換版
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    page.wait_for_selector(MOD + '.mp-tbl', timeout=5000)
+    check(m(page, '.mp-pm').count() == 0 and m(page, 'tbody[data-m]').count() == 12, '⑧ 視窗拉寬：當場換成電腦總表')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.wait_for_selector(MOD + '.mp-pm', timeout=5000)
+    check(m(page, 'tbody[data-m]').count() == 0, '⑧ 視窗縮窄：當場換成單月')
+
+    # ═════════ ⑨ 列印 ═════════
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    page.wait_for_selector(MOD + '.mp-tbl')
+    page.evaluate('()=>{window.__printed=0;window.print=()=>{window.__printed++}}')
+    m(page, '[data-a=print]').click()
+    check(page.evaluate('window.__printed') == 1 and page.evaluate("()=>!!document.getElementById('mp-page-style')"), '⑨ 按「列印」：呼叫列印、並指定 A4 橫式頁面')
+    page.emulate_media(media='print')
+    ok_print = page.evaluate("""()=>{const v=(s)=>{const e=document.querySelector(s);return e?getComputedStyle(e).display:'none'};
+      return {side:v('.sidebar'),top:v('.topbar'),nav:v('[data-role=view-nav]'),screen:v('[data-keep=mktplan] .mp-screen'),print:v('[data-keep=mktplan] .mp-print'),
+      groups:document.querySelectorAll('[data-keep=mktplan] .mp-pt tbody').length, rows:document.querySelectorAll('[data-keep=mktplan] .mp-pt tbody tr').length,
+      avoid:[...document.querySelectorAll('[data-keep=mktplan] .mp-pt tbody')].every(t=>{const s=getComputedStyle(t);return s.breakInside==='avoid'}),
+      head:getComputedStyle(document.querySelector('[data-keep=mktplan] .mp-pt thead')).display}}""")
+    check(ok_print['side'] == 'none' and ok_print['top'] == 'none' and ok_print['nav'] == 'none' and ok_print['screen'] == 'none' and ok_print['print'] == 'block', '⑨ 列印版面：側邊欄、頁名、分頁列、螢幕畫面全收起，只剩計畫表 %s' % ok_print)
+    check(ok_print['groups'] == 12 and ok_print['rows'] == 48 and ok_print['avoid'] and ok_print['head'] == 'table-header-group', '⑨ 列印：12 個月、48 列、每個月不跨頁、欄頭每頁重複')
+    pdf = os.path.join(TMP, 'plan.pdf')
+    page.pdf(path=pdf, prefer_css_page_size=True, print_background=True)
+    pb = open(pdf, 'rb').read()
+    mb = re.search(rb'/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]', pb)
+    pages = len(re.findall(rb'/Type\s*/Page[^s]', pb))
+    check(mb and float(mb.group(1)) > float(mb.group(2)) and 830 < float(mb.group(1)) < 850, '⑨ PDF：A4 橫式（%s × %s）' % (mb.group(1).decode(), mb.group(2).decode()))
+    check(2 <= pages <= 8, '⑨ PDF：共 %d 頁（12 個月分頁，月份不被切開）' % pages)
+    if os.environ.get('MKTPLAN_KEEP_PDF'):
+        import shutil
+        shutil.copy(pdf, os.environ['MKTPLAN_KEEP_PDF'])
+    page.emulate_media(media='screen')
+    check(not page.errors, '前面（行銷同仁）頁面沒有 JS 錯誤 %s' % page.errors[:2])
+    cleanup(page, env); ctx.close()
+
+    # ═════════ ⑥ 權限 ═════════
+    ctx, page = env.new_page(browser)
+    login(env, page, 'viewer')
+    go(env, page)
+    wait_table(page)
+    check(page.locator(MOD + '[data-k]').count() == 0 and m(page, '.mp-c').count() > 100, '⑥ 僅看者：沒有任何可點的格子')
+    check(all(m(page, '[data-a=%s]' % a).count() == 0 for a in ('newplan', 'import', 'mk', 'save')) and '只能查看' in m(page, '[data-role=status]').inner_text(), '⑥ 僅看者：沒有新增／匯入入口、標示「只能查看」')
+    check(m(page, '[data-a=export]').count() == 1 and m(page, '[data-a=print]').count() == 1, '⑥ 僅看者：仍可匯出、列印')
+    m(page, '.mp-c').first.click()
+    check(m(page, '#mp-ta').count() == 0, '⑥ 僅看者：點格子不會開編輯')
+    check('（假）' in m(page, 'tbody[data-m="1"]').inner_text(), '⑥ 僅看者：看得到計畫內容')
+    tok_v = env.token('viewer')
+    refused = {}
+    for action, payload in (('mktplanCellSave', {'plan_id': pid, 'month': 1, 'kind': 'note', 'week': 1, 'text': '駭', 'expected_ver': 1}),
+                            ('mktplanCreate', {'brand': 'yiwu', 'year': Y}),
+                            ('mktplanImport', {'plan_id': pid, 'csv': 'x', 'mode': 'preview'}),
+                            ('mktplanSetup', {})):
+        res = env.api(action, payload, tok_v)
+        refused[action] = (res.get('ok'), res.get('error'))
+    check(all(v == (False, 'forbidden') for v in refused.values()), '⑥ 僅看者直接呼叫四支寫入：後端全部擋下（forbidden）%s' % refused)
+    check(text_of(env.cells(tok_v, pid), '1|note|1') == '250', '⑥ 擋下之後資料沒變')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.reload(); wait_table(page)
+    check(page.locator(MOD + '[data-k]').count() == 0 and '只能查看' in m(page, '[data-role=status]').inner_text(), '⑥ 僅看者手機：同樣沒有編輯入口')
+    cleanup(page, env); ctx.close()
+
+    ctx, page = env.new_page(browser)
+    login(env, page, 'editorEx')   # 只有編輯碼、沒有查看碼
+    go(env, page)
+    wait_table(page)
+    check(page.locator(MOD + '[data-k]').count() > 100, '⑥ 只有編輯碼的人：看得到、也改得動（編輯隱含查看）')
+    cleanup(page, env); ctx.close()
+
+    ctx, page = env.new_page(browser)
+    login(env, page, 'none')
+    check(page.locator('[data-nav=mktplan]').count() == 0, '⑥ 沒有權限的人：選單看不到「年度計畫」')
+    page.goto(env.base + '/index.html#/mktplan/plan')
+    page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('沒有權限')", timeout=10000)
+    check(page.locator('[data-keep=mktplan] .mp-wrap').count() == 0, '⑥ 沒有權限的人：直接打網址也進不去')
+    check(env.api('mktplanMeta', {}, env.token('none')).get('error') == 'forbidden', '⑥ 沒有權限的人：後端也擋（forbidden）')
+    cleanup(page, env); ctx.close()
+
+    # 行銷同仁在選單看得到（掛在行銷部門）
+    ctx, page = env.new_page(browser)
+    login(env, page, 'mkt')
+    check(page.locator('[data-nav=mktplan]').count() == 1, '⑥ 行銷部同仁：選單有「年度計畫」')
+    cleanup(page, env); ctx.close()
+
+
+# 自查截圖用（只有設定了 MKTPLAN_SHOTS 才存；不進 repo）
+def shot_conflict(page):
+    d = os.environ.get('MKTPLAN_SHOTS')
+    if d:
+        os.makedirs(d, exist_ok=True)
+        page.screenshot(path=os.path.join(d, 'e2e-conflict.png'))
+
+
+def shot_phone_conflict(page):
+    d = os.environ.get('MKTPLAN_SHOTS')
+    if d:
+        os.makedirs(d, exist_ok=True)
+        page.screenshot(path=os.path.join(d, 'e2e-phone-conflict.png'))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)
