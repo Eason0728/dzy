@@ -370,6 +370,341 @@ function auPad2(n) {
   return (n < 10 ? '0' : '') + n;
 }
 
+// ============================================================
+// 第 2 批外觀共用（2026-12-22）：盤點抽查的填寫頁、報告、異常分析、門市管理
+// ============================================================
+// 只「新增」零件、不動上面的 AU_CSS／createOverviewShell：營運稽核（audit-ops）也依賴同一份。
+// 用法：view 自己建 <style>（auFormStyleText()＝AU_CSS＋AU_CSS_FORM）放進畫面根節點，跟著畫面一起拿掉。
+// 零件：auSeg（兩段按鈕）、auMenu（「⋯」選單）、auFold（可展開的一句話）；樣式 class 都以 au- 開頭、掛 .au-root 底下。
+
+export const AU_CSS_FORM = `
+.au-root [hidden]{display:none!important}
+.au-root .au-bar.is-tight{gap:8px}
+.au-root .au-bar > *{min-width:0}
+.au-ctl{display:contents}
+.au-quiet{color:var(--muted);font-size:calc(13.5px * var(--fz));white-space:nowrap}
+.au-hint{margin:0;font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.au-hint.is-pad{padding:0 16px 14px}
+.au-hint.is-pad.is-foot{padding-top:10px;border-top:1px solid ${AU_H}}
+.au-err{margin:0;white-space:pre-line;color:var(--danger);font-size:calc(13.5px * var(--fz));overflow-wrap:anywhere}
+
+/* ---- 兩段按鈕（綠／紅；靠在一起，不再一個在最左一個在最右） ---- */
+.au-seg{display:inline-flex;gap:2px;padding:3px;border-radius:11px;background:color-mix(in srgb, var(--ink) 8%, transparent);min-width:0;max-width:100%}
+.au-sgb{appearance:none;-webkit-appearance:none;flex:1 1 auto;min-width:0;height:34px;padding:0 16px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:calc(14.5px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
+.au-sgb:hover{color:var(--ink)}
+.au-sgb:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.au-sgb.is-on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.au-sgb.is-on.is-ok{background:var(--ok);color:var(--ink-inverse)}
+.au-sgb.is-on.is-bad{background:var(--danger);color:var(--ink-inverse)}
+.au-seg.is-block{display:flex;width:100%}
+.au-seg.is-block .au-sgb{flex:1 1 0}
+
+/* ---- 「⋯」選單：點了展開，點外面或按 Esc 收起 ---- */
+.au-dw{position:relative;display:inline-flex;flex:0 0 auto}
+.au-dots{appearance:none;-webkit-appearance:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:calc(20px * var(--fz));line-height:1;letter-spacing:1px;cursor:pointer}
+.au-dots:hover,.au-dots[aria-expanded="true"]{background:color-mix(in srgb, var(--ink) 8%, transparent);color:var(--ink)}
+.au-dots:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.au-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:40;display:flex;flex-direction:column;min-width:150px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float)}
+.au-menu.is-up{top:auto;bottom:calc(100% + 4px)}
+.au-mi{appearance:none;-webkit-appearance:none;height:42px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;white-space:nowrap;cursor:pointer}
+.au-mi:hover,.au-mi:focus-visible{background:color-mix(in srgb, var(--ink) 7%, transparent);outline:0}
+.au-mi.is-danger{color:var(--danger)}
+.au-card.is-open,.au-pend.is-open{overflow:visible}
+
+/* ---- 輸入欄 ---- */
+.au-in{display:block;width:100%;min-width:0;height:40px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz))}
+.au-in::placeholder{color:var(--muted);opacity:.8}
+.au-in:focus{outline:2px solid color-mix(in srgb, var(--brand) 60%, transparent);outline-offset:0;border-color:var(--brand)}
+.au-in.is-num{text-align:right;font-variant-numeric:tabular-nums}
+.au-in.is-diff{border-color:color-mix(in srgb, var(--danger) 50%, var(--line));background:var(--danger-light)}
+.au-in.is-need{border-color:var(--danger)}
+textarea.au-in{height:auto;min-height:44px;padding:9px 11px;line-height:1.45;resize:vertical}
+.au-selw.is-fill{display:flex;width:100%}
+.au-selw.is-fill .au-sel{width:100%;font-weight:500;height:40px}
+
+/* ---- 白卡內的標題列、內距 ---- */
+.au-ch{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:14px 16px 10px}
+.au-ch h3{margin:0;font-size:calc(16px * var(--fz));font-weight:700}
+.au-cnt{color:var(--muted);font-size:calc(14px * var(--fz));font-variant-numeric:tabular-nums}
+.au-pad{display:flex;flex-direction:column;gap:14px;padding:6px 16px 16px}
+.au-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.au-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+@media (min-width:1200px){
+  .au-cols.has-side{grid-template-columns:minmax(0,1fr) 360px}
+}
+
+/* ---- 填寫頁：品項一項一列（電腦＝表格式一列，窄＝一項一張卡） ---- */
+.au-ic{container-type:inline-size;container-name:auitems;overflow:visible}
+.au-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 16px 12px}
+.au-add{flex-wrap:nowrap}
+.au-add .au-in{flex:1 1 90px;width:auto}
+.au-add .au-in.is-unit{flex:0 0 64px}
+.au-add .btn{flex:0 0 auto;height:40px;white-space:nowrap}
+.au-add-msg{padding:0 16px 8px}
+.au-add-msg .au-hint:empty{display:none}
+.au-warn{margin:0 16px 10px}
+.au-warn.tag{display:flex;width:auto;max-width:none;padding:8px 12px;border-radius:10px;line-height:1.5;font-size:calc(13.5px * var(--fz))}
+.au-dl{margin:0;padding:0;list-style:none}
+.au-dh{margin:0;padding:0 16px 8px;font-size:calc(13px * var(--fz));color:var(--warn)}
+.au-subwrap{display:flex;flex-direction:column}
+.au-suberr{padding:0 16px 10px}
+.au-sub-t .au-sub-d{display:none}
+.au-empty{margin:0;padding:18px 16px 22px;text-align:center;color:var(--muted);font-size:calc(14px * var(--fz))}
+.au-ih{display:none}
+.au-il{margin:0;padding:0;list-style:none}
+.au-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"nm nm" "bk rc" "un un" "vd vd" "rs rs" "nt nt";gap:10px;padding:14px 16px;border-top:1px solid ${AU_H};align-items:start}
+.au-row.is-bad{background:color-mix(in srgb, var(--danger-light) 55%, transparent)}
+.au-row > .au-dw{position:absolute;top:8px;right:10px}
+.au-ix{display:none;color:var(--muted);font-size:calc(13px * var(--fz));font-variant-numeric:tabular-nums}
+.au-nm{grid-area:nm;min-width:0;display:flex;flex-direction:column;gap:2px;padding-right:40px}
+.au-nm .audit-item-name{font-size:calc(16px * var(--fz));font-weight:700;overflow-wrap:anywhere}
+.au-flag{font-size:calc(12.5px * var(--fz));color:var(--warn)}
+.au-q{display:flex;flex-direction:column;gap:5px;min-width:0}
+.au-q.is-book{grid-area:bk}
+.au-q.is-rec{grid-area:rc}
+.au-ql{font-size:calc(13px * var(--fz));color:var(--muted)}
+.au-un{grid-area:un;display:none;min-width:0}
+.au-un.is-fix{display:flex;flex-direction:column;gap:5px}
+.au-un .audit-item-unit{color:var(--muted)}
+.au-vd{grid-area:vd;min-width:0}
+.au-vd .au-sgb{height:40px}
+.au-rs{grid-area:rs;min-width:0}
+.au-nt{grid-area:nt;min-width:0}
+@container auitems (min-width:680px){
+  .au-ql{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .au-ih,.au-row{display:grid;grid-template-columns:22px minmax(96px,1fr) 72px 72px 44px 128px minmax(124px,1fr) 34px;column-gap:6px}
+  .au-ic[data-anom="1"] .au-ih,.au-ic[data-anom="1"] .au-row{grid-template-columns:22px minmax(96px,1fr) 72px 72px 44px minmax(124px,1.2fr) 34px}
+  .au-ih{padding:8px 16px;border-top:1px solid ${AU_H};background:color-mix(in srgb, var(--ink) 3%, transparent);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600}
+  .au-ih span.is-r{text-align:right}
+  .au-row{grid-template-areas:"ix nm bk rc un vd rs dw" ". nt nt nt nt nt nt .";align-items:center;padding:10px 16px;row-gap:8px}
+  .au-ic[data-anom="1"] .au-row{grid-template-areas:"ix nm bk rc un rs dw" ". nt nt nt nt nt ."}
+  .au-row > .au-dw{position:static;grid-area:dw}
+  .au-ix{display:block;grid-area:ix}
+  .au-nm{padding-right:0}
+  .au-nm .audit-item-name{font-size:calc(15px * var(--fz))}
+  .au-un,.au-un.is-fix{display:block;color:var(--muted);font-size:calc(14px * var(--fz))}
+  .au-un.is-fix .au-ql{display:none}
+  .au-vd .au-sgb{height:34px;padding:0 14px}
+  .au-vd .au-seg{display:flex}
+}
+
+/* ---- 填寫頁右側：金庫＋備註＋送出 ---- */
+.au-vr{display:flex;flex-direction:column;gap:8px}
+.au-vr .au-vl{font-size:calc(15px * var(--fz));font-weight:600}
+.au-vr .au-vl.is-sub{font-size:calc(13px * var(--fz));font-weight:400;color:var(--muted)}
+.au-vr .au-seg{align-self:stretch}
+.au-vr .au-sgb{height:40px}
+.au-sub{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 12px;padding:12px 16px;border-top:1px solid ${AU_H}}
+.au-sub-t{flex:1 1 130px;min-width:0;font-size:calc(14px * var(--fz));color:var(--muted)}
+.au-sub-t b{color:var(--ink);font-weight:600}
+.au-sub-t small{display:block;font-size:calc(12.5px * var(--fz))}
+.au-sub-b{display:flex;gap:8px;flex:0 0 auto}
+.au-sub .btn{height:44px;padding:0 22px;white-space:nowrap}
+
+/* ---- 草稿一覽（黃色）：一列一份，丟棄收進「⋯」 ---- */
+.au-dr{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 16px;border-top:1px solid ${AU_WARN_LINE}}
+.au-dr .audit-draft-resume{flex:1 1 0;min-width:0;height:auto;min-height:40px;padding:6px 0;border:0;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.au-dr .audit-draft-resume:hover{text-decoration:underline}
+
+/* ---- 報告 ---- */
+.au-rep{display:flex;flex-direction:column;gap:16px;padding:16px 18px 20px}
+.au-rep h3{margin:0;font-size:calc(18px * var(--fz))}
+.au-rep h4{margin:0 0 6px;font-size:calc(15px * var(--fz))}
+.au-rep .report-header{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 16px}
+.au-rep .report-header > h3{flex:1 1 220px}
+.au-rep .report-meta{margin:0;flex:1 1 100%;order:3;color:var(--muted);font-size:calc(13.5px * var(--fz))}
+.au-rep .report-rate{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:calc(14px * var(--fz))}
+.au-rep .report-rate .tag{font-size:calc(20px * var(--fz));padding:2px 12px;font-weight:700}
+.au-rep .report-empty{flex:1 1 100%;order:4;margin:0;padding:28px 0 12px;text-align:center;font-size:calc(15px * var(--fz));color:var(--muted)}
+.au-rep .report-rest{margin:0;font-size:calc(15px * var(--fz));font-weight:600}
+.au-rep .table-wrap{overflow-x:auto}
+.au-rep .anomaly-lines{display:flex;flex-direction:column;gap:4px}
+.au-rep .anomaly-line{padding:6px 10px;border-radius:8px;background:var(--danger-light);font-size:calc(14px * var(--fz));overflow-wrap:anywhere}
+.au-rep .report-note p{margin:0;font-size:calc(14.5px * var(--fz));overflow-wrap:anywhere}
+.au-fold{border:1px solid ${AU_H};border-radius:12px;overflow:hidden}
+.au-fold-h{display:flex;align-items:center;gap:12px;padding:12px 14px}
+.au-fold-t{flex:1 1 auto;font-weight:600;font-size:calc(15px * var(--fz));color:var(--ok)}
+.au-fold:not([data-open="1"]) .au-fold-body{display:none}
+.au-fold-body{border-top:1px solid ${AU_H}}
+.au-fold-body .table-wrap{margin:0}
+@media print{
+  .au-root .au-fold .au-fold-body{display:block!important}
+  .au-root .au-fold-btn{display:none!important}
+  .au-root .au-bar{display:none!important}
+}
+
+/* ---- 異常分析 ---- */
+.au-rank{width:100%;border-collapse:collapse}
+.au-rank th{padding:8px 16px;text-align:left;font-size:calc(12.5px * var(--fz));font-weight:600;color:var(--muted);border-bottom:1px solid ${AU_H};white-space:nowrap}
+.au-rank td{padding:12px 16px;border-top:1px solid ${AU_H};vertical-align:middle;overflow-wrap:anywhere}
+.au-rank tbody tr:first-child td{border-top:0}
+.au-rank .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.au-rank th.num{text-align:right}
+.au-rank th.num:first-child{text-align:left}
+.au-rank td.is-big{width:84px;font-size:calc(26px * var(--fz));font-weight:800;line-height:1;color:var(--danger)}
+.au-rank td.is-big::after{content:" 次";font-size:calc(13px * var(--fz));font-weight:500;color:var(--muted)}
+.au-rank td.is-big small{margin-left:2px;font-size:calc(13px * var(--fz));font-weight:500;color:var(--muted)}
+.au-rank td b{font-size:calc(15px * var(--fz))}
+.au-rank .an-muted{font-size:calc(12.5px * var(--fz));color:var(--muted)}
+.au-rank td.is-rk{width:36px;color:var(--muted);font-variant-numeric:tabular-nums}
+.au-rank.is-sm td,.au-rank.is-sm th{padding-left:12px;padding-right:12px}
+
+.an-range{flex-wrap:nowrap}
+.an-range .au-selw{flex:1 1 0;min-width:0;max-width:220px}
+.an-range .au-sel{width:100%}
+
+/* ---- 門市管理 ---- */
+.au-newst{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 16px 12px}
+.au-newst .au-in{flex:1 1 200px;width:auto}
+.au-newst .btn{height:40px;white-space:nowrap}
+.au-stl{width:100%;border-collapse:collapse}
+.au-stl td{padding:6px 8px 6px 16px;border-top:1px solid ${AU_H};vertical-align:middle}
+.au-stl tr:first-child td{border-top:0}
+.au-stl td.is-act{width:52px;padding-left:0;padding-right:8px;text-align:right}
+.au-stl td .tag{margin-left:8px}
+.au-stl .au-stn{font-size:calc(15px * var(--fz));font-weight:600;overflow-wrap:anywhere}
+.au-stl tr.is-off .au-stn{color:var(--muted)}
+
+@media (max-width:860px){
+  .au-root.au-fill{padding-bottom:84px}
+  .au-bar .au-draft-t{display:none}
+  .au-sub-t .au-sub-d{display:block}
+  .au-in{font-size:calc(16px * var(--fz))}
+  .au-sub{position:fixed;left:0;right:0;bottom:calc(var(--au-nav, 66px) + env(safe-area-inset-bottom, 0px));z-index:25;padding:10px 16px;border-top:1px solid var(--line);background:var(--card);box-shadow:0 -4px 14px rgba(0,0,0,.08)}
+  .au-card .au-sub{border-radius:0}
+  .au-menu{min-width:168px}
+  .au-mi{height:46px}
+  .au-dots{width:40px;height:40px}
+  .au-rep{padding:14px 14px 18px}
+  .au-rank td,.au-rank th{padding-left:12px;padding-right:12px}
+}
+`;
+
+/** 填寫頁／報告／分析／門市管理要放進畫面根節點的樣式文字（基礎＋第 2 批）。 */
+export function auFormStyleText() {
+  return AU_CSS + AU_CSS_FORM;
+}
+
+/**
+ * 兩段按鈕。opts: { group, options:[{value, label, tone:'ok'|'bad'|''}], current, onPick(value), btnClass, block, attrs }
+ * 每顆鈕帶 data-group／data-value、選中時多一個 active（舊測試認這個）與 aria-pressed。
+ */
+export function auSeg(opts) {
+  const wrap = auEl('div', Object.assign({
+    class: 'au-seg' + (opts.block ? ' is-block' : '') + (opts.wrapClass ? ' ' + opts.wrapClass : ''),
+    role: 'group'
+  }, opts.group ? { 'data-group': opts.group } : {}, opts.attrs || {}));
+  opts.options.forEach((o) => {
+    const on = opts.current === o.value;
+    const attrs = {
+      type: 'button',
+      class: ['au-sgb', opts.btnClass, on ? 'is-on' : '', on && o.tone ? 'is-' + o.tone : '', on ? 'active' : ''].filter(Boolean).join(' '),
+      'data-value': o.value,
+      'aria-pressed': on ? 'true' : 'false',
+      text: o.label || o.value
+    };
+    if (opts.group) attrs['data-group'] = opts.group;
+    if (o.attrs) Object.keys(o.attrs).forEach((k) => { attrs[k] = o.attrs[k]; });
+    const btn = auEl('button', attrs);
+    btn.addEventListener('click', () => { if (opts.onPick) opts.onPick(o.value); });
+    wrap.appendChild(btn);
+  });
+  return wrap;
+}
+
+let auOpenMenu = null;
+
+/** 關掉目前展開的「⋯」選單（換畫面、重畫清單、卸載時呼叫；沒有展開就什麼都不做）。 */
+export function auCloseMenus() {
+  if (auOpenMenu) auOpenMenu.close();
+}
+
+/**
+ * 「⋯」選單。opts: { label（螢幕閱讀器用）, btnClass, items:[{text, cls, danger, attrs, onClick}] }
+ * 選項一開始就在畫面結構裡（hidden），舊的 class／data 屬性照舊掛在選項上；點「⋯」才展開。
+ * 回傳 { el, btn, menu, items, close }。
+ */
+export function auMenu(opts) {
+  const btn = auEl('button', {
+    type: 'button', class: 'au-dots' + (opts.btnClass ? ' ' + opts.btnClass : ''), 'aria-label': opts.label || '更多動作',
+    'aria-haspopup': 'menu', 'aria-expanded': 'false', text: '⋯'
+  });
+  const menu = auEl('div', { class: 'au-menu', role: 'menu', hidden: true });
+  const wrap = auEl('span', { class: 'au-dw' }, [btn, menu]);
+  const itemEls = [];
+  let isOpen = false;
+
+  function onDocClick(e) {
+    if (!wrap.contains(e.target)) close();
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') {
+      close();
+      if (btn.focus) btn.focus();
+    }
+  }
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onKey);
+    if (auOpenMenu && auOpenMenu.wrap === wrap) auOpenMenu = null;
+  }
+  function open() {
+    if (auOpenMenu && auOpenMenu.wrap !== wrap) auOpenMenu.close();
+    isOpen = true;
+    menu.hidden = false;
+    menu.className = 'au-menu';
+    btn.setAttribute('aria-expanded', 'true');
+    if (typeof btn.getBoundingClientRect === 'function' && typeof window !== 'undefined') {
+      const r = btn.getBoundingClientRect();
+      const need = opts.items.length * 44 + 20;
+      if (r.bottom + need > window.innerHeight - 76 && r.top > need) menu.className = 'au-menu is-up';
+    }
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKey);
+    auOpenMenu = { wrap, close };
+    const first = itemEls[0];
+    if (first && first.focus) first.focus();
+  }
+
+  btn.addEventListener('click', () => { if (isOpen) close(); else open(); });
+  opts.items.forEach((it) => {
+    const attrs = Object.assign({
+      type: 'button', role: 'menuitem', class: 'au-mi' + (it.danger ? ' is-danger' : '') + (it.cls ? ' ' + it.cls : ''), text: it.text
+    }, it.attrs || {});
+    const node = auEl('button', attrs);
+    node.addEventListener('click', (e) => { close(); if (it.onClick) it.onClick(e); });
+    itemEls.push(node);
+    menu.appendChild(node);
+  });
+  return { el: wrap, btn, menu, items: itemEls, close };
+}
+
+/**
+ * 可展開的一句話（例：「20 項全部合格」→ 展開看明細）。body 一直在畫面結構裡（只是藏起來），列印時一律展開。
+ * opts: { text, body（節點）, openText, closeText }
+ */
+export function auFold(opts) {
+  const btn = auEl('button', {
+    type: 'button', class: 'au-link au-fold-btn', 'data-act': 'fold-toggle', 'aria-expanded': 'false', text: opts.openText || '展開明細 ▾'
+  });
+  const bodyEl = auEl('div', { class: 'au-fold-body' }, [opts.body]);
+  const wrap = auEl('div', { class: 'au-fold', 'data-role': 'au-fold', 'data-open': '0' }, [
+    auEl('div', { class: 'au-fold-h' }, [auEl('span', { class: 'au-fold-t', text: opts.text }), btn]),
+    bodyEl
+  ]);
+  btn.addEventListener('click', () => {
+    const open = wrap.getAttribute('data-open') !== '1';
+    wrap.setAttribute('data-open', open ? '1' : '0');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? (opts.closeText || '收起 ▴') : (opts.openText || '展開明細 ▾');
+  });
+  return wrap;
+}
+
 /**
  * 總覽畫面的骨架（工具列、摘要格、黃色區塊、12 個月表、手機清單）。資料由呼叫端算好用 setModel() 餵進來。
  *

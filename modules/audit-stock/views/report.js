@@ -27,6 +27,10 @@
  * 顯示後端資料才經 escEl，畫面上寫死的中文標籤用 el() 的 text 屬性即可，不必多繞一層）
  * 與 umd-bridge 的 Format.monthLabel()。
  *
+ * 【2026-12-22 改外觀（管理部門改版第 2 批；只改畫面，資料與算法照舊）】篩選（單月／年度、店、月份）與右邊的「列印」
+ * 同一排；沒有紀錄時「列印」變灰（disabled）；全部合格的月份不列 20 列明細、改寫「N 項全部合格」可展開（明細一直在
+ * 畫面結構裡、列印時一律展開）。class／id 與表格欄位順序照舊。
+ *
  * 與舊版行為差異（沒有就不必列，這裡列出的都是刻意的取捨，見任務回報「與舊版差異」）：
  * 1. 舊版「預設店別」除了 localStorage『audit_last_store』，還會先看 root.AuditState.store
  *    （同一個瀏覽器分頁、同一次 session 內、稽核填寫頁選過的店，即使還沒真的送出也記得）。
@@ -45,6 +49,7 @@
 'use strict';
 
 import * as sharedApi from '../../audit-shared/api.js';
+import { auFold } from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
 import { loadLastStore, currentMonth } from './fill-submit.js';
 
@@ -201,17 +206,17 @@ export function mountReport(root, ctx, moduleState) {
   // 骨架（固定不變的節點只建一次；內容隨狀態變動局部重建）
   // ============================================================
 
-  const heading = el('h2', { text: '報告' });
+  const selw = (node) => el('span', { class: 'au-selw' }, [node]);
 
-  const monthModeBtn = el('button', { type: 'button', class: 'btn mode-btn', 'data-mode': MODE_MONTH, text: '單月報告' });
-  const annualModeBtn = el('button', { type: 'button', class: 'btn mode-btn', 'data-mode': MODE_ANNUAL, text: '年度總表' });
+  const monthModeBtn = el('button', { type: 'button', class: 'au-sgb mode-btn', 'data-mode': MODE_MONTH, text: '單月報告' });
+  const annualModeBtn = el('button', { type: 'button', class: 'au-sgb mode-btn', 'data-mode': MODE_ANNUAL, text: '年度總表' });
   function onMonthModeClick() { mode = MODE_MONTH; renderAll(); }
   function onAnnualModeClick() { mode = MODE_ANNUAL; renderAll(); }
   monthModeBtn.addEventListener('click', onMonthModeClick);
   annualModeBtn.addEventListener('click', onAnnualModeClick);
-  const modeToggle = el('div', { class: 'mode-toggle card-row no-print' }, [monthModeBtn, annualModeBtn]);
+  const modeToggle = el('div', { class: 'au-seg mode-toggle no-print', role: 'group' }, [monthModeBtn, annualModeBtn]);
 
-  const controlsEl = el('div');
+  const controlsEl = el('div', { class: 'au-ctl' });
   const reportEl = el('div');
 
   function onPrintClick() {
@@ -221,12 +226,14 @@ export function mountReport(root, ctx, moduleState) {
   }
   const printBtn = el('button', { type: 'button', id: 'report-print-btn', class: 'btn btn-secondary no-print', text: '列印／存 PDF' });
   printBtn.addEventListener('click', onPrintClick);
+  printBtn.disabled = true;   // 資料載入、確認有紀錄可印之後才打開（renderReport）
 
-  root.appendChild(heading);
-  root.appendChild(modeToggle);
-  root.appendChild(controlsEl);
-  root.appendChild(reportEl);
-  root.appendChild(printBtn);
+  // 一排：單月／年度、店、月份，右邊「列印」
+  const bar = el('div', { class: 'au-bar no-print', 'data-role': 'au-reportbar' }, [modeToggle, controlsEl, el('span', { class: 'au-sp' }), printBtn]);
+  const styleEl = el('style', { text: sharedApi.auFormStyleText() });
+  const rootEl = el('div', { class: 'au-root', 'data-role': 'au-root' }, [bar, reportEl]);
+  root.appendChild(styleEl);
+  root.appendChild(rootEl);
 
   // ============================================================
   // 渲染：模式切換鈕
@@ -235,7 +242,8 @@ export function mountReport(root, ctx, moduleState) {
   function renderModeButtons() {
     [monthModeBtn, annualModeBtn].forEach((btn) => {
       const active = btn.getAttribute('data-mode') === mode;
-      btn.className = 'btn ' + (active ? 'btn-primary' : 'btn-secondary') + ' mode-btn' + (active ? ' active' : '');
+      btn.className = 'au-sgb mode-btn' + (active ? ' is-on active' : '');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
   }
 
@@ -244,7 +252,7 @@ export function mountReport(root, ctx, moduleState) {
   // ============================================================
 
   function buildMonthControls() {
-    const storeSelect = el('select', { id: 'report-store-select', class: 'input' });
+    const storeSelect = el('select', { id: 'report-store-select', class: 'au-sel', 'aria-label': '店別' });
     storeList().forEach((s) => storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
     storeSelect.value = store;
     storeSelect.addEventListener('change', () => {
@@ -255,7 +263,7 @@ export function mountReport(root, ctx, moduleState) {
     });
 
     const year = getYear();
-    const monthSelect = el('select', { id: 'report-month-select', class: 'input' });
+    const monthSelect = el('select', { id: 'report-month-select', class: 'au-sel', 'aria-label': '月份' });
     for (let m = 1; m <= 12; m++) {
       const full = year + '-' + pad2(m);
       monthSelect.appendChild(el('option', { value: full, text: Format.monthLabel(full) }));
@@ -267,14 +275,11 @@ export function mountReport(root, ctx, moduleState) {
       renderReport();
     });
 
-    return el('div', { class: 'report-controls card-row no-print' }, [
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'report-store-select', text: '店別' }), storeSelect]),
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'report-month-select', text: '月份' }), monthSelect])
-    ]);
+    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(storeSelect), selw(monthSelect)]);
   }
 
   function buildAnnualControls() {
-    const sel = el('select', { id: 'report-annual-store-select', class: 'input' });
+    const sel = el('select', { id: 'report-annual-store-select', class: 'au-sel', 'aria-label': '店別' });
     storeList().forEach((s) => sel.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
     sel.value = annualStore;
     sel.addEventListener('change', () => {
@@ -285,9 +290,7 @@ export function mountReport(root, ctx, moduleState) {
       renderReport();
     });
 
-    return el('div', { class: 'report-controls card-row no-print' }, [
-      el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'report-annual-store-select', text: '店別' }), sel])
-    ]);
+    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(sel)]);
   }
 
   function renderControls() {
@@ -318,10 +321,10 @@ export function mountReport(root, ctx, moduleState) {
     const head = el('div', { class: 'report-header' }, [
       el('h3', {}, [escEl(ctx, 'span', {}, displayName), el('span', { text: ' ' + monthLbl + ' 稽核報告' })])
     ]);
-    const wrap = el('div', { class: 'report-print-area report-month card' }, [head]);
+    const wrap = el('div', { class: 'report-print-area report-month au-card au-rep' }, [head]);
 
     if (!record) {
-      head.appendChild(el('p', { class: 'report-empty field-hint', text: '無稽核紀錄' }));
+      head.appendChild(el('p', { class: 'report-empty field-hint au-hint', text: '無稽核紀錄' }));
       return wrap;
     }
 
@@ -346,8 +349,13 @@ export function mountReport(root, ctx, moduleState) {
       el('thead', {}, [el('tr', {}, ['品項', '單位', '盤點數', '複盤數', '判定', '異常原因'].map((t) => el('th', { text: t })))]),
       detailBody
     ]);
-    wrap.appendChild(el('h4', { text: '抽查明細' }));
-    wrap.appendChild(el('div', { class: 'table-wrap' }, [detailTable]));
+    const detailWrap = el('div', { class: 'table-wrap' }, [detailTable]);
+    // 全部合格：不攤開每一列，寫一句「N 項全部合格」，要看再展開（表格一直在畫面結構裡）
+    const allPass = detailList.length > 0 && detailList.every((d) => d.verdict === '正確');
+    wrap.appendChild(el('div', {}, [
+      el('h4', { text: '抽查明細' }),
+      allPass ? auFold({ text: detailList.length + ' 項全部合格', body: detailWrap }) : detailWrap
+    ]));
 
     const vaultTable = el('table', { class: 'table report-table report-vault-table' }, [
       el('tbody', {}, [
@@ -422,15 +430,25 @@ export function mountReport(root, ctx, moduleState) {
       el('tbody', {}, rows)
     ]);
 
-    return el('div', { class: 'report-print-area report-annual card' }, [
+    return el('div', { class: 'report-print-area report-annual au-card au-rep' }, [
       el('h3', {}, [escEl(ctx, 'span', {}, displayName), el('span', { text: ' ' + year + ' 年度總表' })]),
       el('div', { class: 'table-wrap' }, [table])
     ]);
   }
 
+  // 沒有紀錄可印（這個店月沒紀錄；年度總表這家店今年一筆都沒有）時，「列印」變灰
+  function hasPrintable() {
+    if (mode === MODE_ANNUAL) {
+      const year = getYear();
+      return records.some((r) => r.store === annualStore && String(r.month).slice(0, 4) === String(year));
+    }
+    return !!findRecord(store, month);
+  }
+
   function renderReport() {
     while (reportEl.firstChild) reportEl.removeChild(reportEl.firstChild);
     reportEl.appendChild(mode === MODE_ANNUAL ? buildAnnualReport() : buildMonthReport());
+    printBtn.disabled = !hasPrintable();
   }
 
   function renderAll() {
@@ -471,7 +489,8 @@ export function mountReport(root, ctx, moduleState) {
     monthModeBtn.removeEventListener('click', onMonthModeClick);
     annualModeBtn.removeEventListener('click', onAnnualModeClick);
     printBtn.removeEventListener('click', onPrintClick);
-    [heading, modeToggle, controlsEl, reportEl, printBtn].forEach((n) => {
+    sharedApi.auCloseMenus();
+    [rootEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };

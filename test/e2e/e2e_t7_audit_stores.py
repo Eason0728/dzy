@@ -64,6 +64,13 @@ class StoresMock(MockBackend):
         return super().dispatch(backend, body)
 
 
+def pick_menu(page, row, item):
+    """2026-12-22 新外觀：改名、停用／啟用收進該列的「⋯」，先點開再點選項"""
+    page.click('#store-list tr[data-store="%s"] .au-dots' % row)
+    page.wait_for_selector('#store-list tr[data-store="%s"] .au-menu:not([hidden])' % row, timeout=3000)
+    page.click('#store-list tr[data-store="%s"] %s' % (row, item))
+
+
 def confirm_dialog(page):
     page.wait_for_selector('.dialog .btn-primary', timeout=5000)
     page.click('.dialog .btn-primary')
@@ -103,7 +110,7 @@ def main():
                   'addStore 走 /platform/proxy 代轉（2026-10-12），實際：%s' % getattr(mock, 'proxy_calls', []))
 
             # 改名
-            page.click('#store-list tr[data-store="st-01"] .store-rename')
+            pick_menu(page, 'st-01', '.store-rename')
             page.wait_for_selector('#store-rename-input', timeout=5000)
             page.fill('#store-rename-input', '測試新店竹北')
             page.click('.dialog .btn-primary')
@@ -113,7 +120,7 @@ def main():
                   'renameStore 送出格式正確，實際：%s' % w)
 
             # 停用央廚
-            page.click('#store-list tr[data-store="ck"] .store-toggle')
+            pick_menu(page, 'ck', '.store-toggle')
             confirm_dialog(page)
             page.wait_for_selector('#store-list tr[data-store="ck"] .tag-danger', timeout=8000)
             check(True, '停用後央廚標「停用中」')
@@ -136,8 +143,8 @@ def main():
 
             # 重新啟用
             page.evaluate("() => { window.location.hash = '#/audit-stock/stores'; }")
-            page.wait_for_selector('#store-list tr[data-store="ck"] .store-toggle', timeout=8000)
-            page.click('#store-list tr[data-store="ck"] .store-toggle')
+            page.wait_for_selector('#store-list tr[data-store="ck"] .au-dots', timeout=8000)
+            pick_menu(page, 'ck', '.store-toggle')
             confirm_dialog(page)
             page.wait_for_function(
                 "() => { const r = document.querySelector('#store-list tr[data-store=\"ck\"]');"

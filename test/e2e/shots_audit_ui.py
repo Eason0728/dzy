@@ -11,7 +11,7 @@
         （假後端是這個瀏覽器視窗自己攔截的，把網址貼到別的瀏覽器登不進去。）
       情境：normal＝3 家本月還沒做（有草稿、有不抽查、有低分）；done＝全部做完（黃色區塊不顯示）；many＝12 家店、7 家還沒做（黃色區塊收合＋「看全部」）。
   截圖＋量橫捲：
-    python3 test/e2e/shots_audit_ui.py <輸出資料夾> [埠]
+    python3 test/e2e/shots_audit_ui.py <輸出資料夾> [埠] [--pages 名稱關鍵字,關鍵字]   （--pages：只拍名稱含關鍵字的頁，例 盤點抽查填寫,盤點抽查報告）
       → 每個情境 × 每個頁面（PAGES）× 寬度 1384、390、320 各拍一張，量 scrollWidth <= innerWidth，
         結果寫 <輸出資料夾>/橫捲量測.txt；有一張超過就印 FAIL、結束碼 1。
 埠只用 9361–9369。之後其他頁（填寫、報告…）要加進來：在 PAGES 加一筆（hash、等什麼出現）即可。
@@ -80,6 +80,60 @@ DEC = {
 TRACK = {'t3': 3, 't6': 2, 't7': 1}   # 營運稽核：各店最新一筆還在追蹤的項目數
 
 
+# ---- 盤點抽查（第 2 批）用的假品項、假明細：全部虛構 ----
+ITEM_NAMES = ['測試雞排', '測試寬粉', '測試花椒油', '測試鴨血', '測試豆皮', '測試杏鮑菇', '測試牛五花', '測試底醬', '測試冬粉', '測試米血',
+              '測試豆腐', '測試金針菇', '測試高麗菜', '測試玉米筍', '測試火鍋肉片', '測試魚餃', '測試貢丸', '測試蛋餃', '測試凍豆腐', '測試海帶',
+              '測試王子麵', '測試烏龍麵', '測試辣油', '測試醬油']
+ITEM_UNITS = ['片', '包', '罐', '盒', '包', '包', '盒', '桶']
+REASONS = ['盤點錯誤（門市盤錯）', '損耗未記', '單位混淆', '進出貨未入帳', '其他']
+# 異常明細：(店, 月, 品項序號, 門市數, 複盤數, 原因)；累犯：品項 3（測試花椒油）最多次
+ANOM = [('t2', '2026-07', 3, 6, 4, REASONS[1]), ('t3', '2026-08', 3, 8, 6, REASONS[1]), ('t6', '2026-09', 3, 5, 3, REASONS[0]),
+        ('t7', '2026-10', 3, 9, 7, REASONS[2]), ('t6', '2026-11', 3, 6, 4, REASONS[1]), ('t6', '2026-11', 9, 12, 10, REASONS[3]),
+        ('t3', '2026-10', 7, 4, 2, REASONS[0]), ('t7', '2026-11', 7, 3, 1, REASONS[4]), ('t2', '2026-09', 12, 20, 18, REASONS[0]),
+        ('t3', '2026-11', 5, 30, 28, REASONS[2]), ('t7', '2026-08', 12, 14, 13, REASONS[1]), ('t2', '2026-11', 1, 40, 39, REASONS[0])]
+DETAIL_MONTHS = {'t3': ['2026-10', '2026-11'], 't6': ['2026-11'], 't8': ['2026-11'], 't2': ['2026-11']}   # 這些店月有整份 20 列明細（報告用）
+
+
+def stock_details(records):
+    out = []
+    recs = {r['record_key']: r for r in records}
+    anom_keys = {}
+    for st, mo, no, bk, rc, why in ANOM:
+        anom_keys.setdefault('%s_%s' % (st, mo), []).append((no, bk, rc, why))
+    for st, months in DETAIL_MONTHS.items():
+        for mo in months:
+            key = '%s_%s' % (st, mo)
+            if key not in recs:
+                continue
+            bad = {no: (bk, rc, why) for no, bk, rc, why in anom_keys.get(key, [])}
+            for no in range(1, 21):
+                name, unit = ITEM_NAMES[no - 1], ITEM_UNITS[(no - 1) % len(ITEM_UNITS)]
+                if no in bad:
+                    bk, rc, why = bad[no]
+                    out.append({'record_key': key, 'store': st, 'month': mo, 'item': name, 'unit': unit, 'book_qty': bk, 'recount_qty': rc, 'verdict': '異常', 'reason': why, 'note': ''})
+                else:
+                    out.append({'record_key': key, 'store': st, 'month': mo, 'item': name, 'unit': unit, 'book_qty': 10 + no, 'recount_qty': 10 + no, 'verdict': '正確', 'reason': '', 'note': ''})
+    # 沒有整份明細的店月：只放異常那幾列（給「異常分析」用）
+    for st, mo, no, bk, rc, why in ANOM:
+        key = '%s_%s' % (st, mo)
+        if key in recs and not (st in DETAIL_MONTHS and mo in DETAIL_MONTHS[st]):
+            out.append({'record_key': key, 'store': st, 'month': mo, 'item': ITEM_NAMES[no - 1], 'unit': ITEM_UNITS[(no - 1) % len(ITEM_UNITS)],
+                        'book_qty': bk, 'recount_qty': rc, 'verdict': '異常', 'reason': why, 'note': ''})
+    # 報告頁要的金庫、異常說明：補在有整份明細的紀錄上
+    for key, rec in recs.items():
+        st, mo = key.split('_', 1)
+        if st in DETAIL_MONTHS and mo in DETAIL_MONTHS[st]:
+            rec.update({'change_fund': '正確', 'petty_cash': '正確', 'tip_amount': 1260, 'tip_match': '相符'})
+            bad = [d for d in out if d['record_key'] == key and d['verdict'] == '異常']
+            rec['sample_count'] = 20
+            rec['correct_count'] = 20 - len(bad)
+            rec['correct_rate'] = round((20 - len(bad)) * 100 / 20)
+            rec['anomaly_text'] = '\n'.join('%d. %s 盤點 %s／複盤 %s %s（%s）' % (i + 1, d['item'], d['book_qty'], d['recount_qty'], d['unit'], d['reason']) for i, d in enumerate(bad))
+            if bad:
+                rec['note'] = '測試備註：複盤時已請店長確認。'
+    return out
+
+
 def _codes(scene):
     return list(DEC[scene]['stock'].keys())
 
@@ -113,10 +167,12 @@ def build_fixture(scene):
             for i in range(TRACK[c]):
                 ops_details.append({'record_key': lk, 'store': c, 'month': lk.split('_')[1], 'item_id': 'c0g0i%d' % i, 'cat': '消防安全',
                                     'group': '逃生動線', 'text': '測試檢查項目%d' % (i + 1), 'verdict': '未完成', 'track': True, 'note': '測試說明'})
-        for n in range(1, 4):
-            items.append({'store': c, 'name': '測試品項%d' % n, 'unit': '包', 'active': True})
-    return {'ok': True, 'config': {'reasons': ['盤點錯誤（門市盤錯）', '其他'], 'change_fund_std': 0, 'petty_cash_std': 0, 'stores': stores, 'accountant_ok': True},
-            'items': items, 'records': records, 'details': [], 'ops_records': ops_records, 'ops_details': ops_details}
+        for n in range(1, 25):
+            items.append({'store': c, 'name': ITEM_NAMES[n - 1], 'unit': ('' if (c == 't3' and n == 7) else ITEM_UNITS[(n - 1) % len(ITEM_UNITS)]), 'active': True})
+    details = stock_details(records)
+    all_stores = [dict(s, active=True) for s in stores] + [{'code': 'tx', 'name': '測試停用店', 'order': len(stores) + 1, 'active': False}]
+    return {'ok': True, 'config': {'reasons': REASONS, 'change_fund_std': 10000, 'petty_cash_std': 10000, 'stores': stores, 'all_stores': all_stores, 'accountant_ok': True},
+            'items': items, 'records': records, 'details': details, 'ops_records': ops_records, 'ops_details': ops_details}
 
 
 class M(MockBackend):
@@ -166,6 +222,100 @@ PAGES = [
     {'name': '營運稽核總覽', 'keep': 'audit-ops', 'hash': '#/audit-ops/overview',
      'wait': '[data-keep="audit-ops"] [data-role="au-kpis"] .au-kpi', 'extra': [_mobile_full]},
 ]
+
+# ---- 第 2 批：盤點抽查的填寫、報告、異常分析、門市管理（只用「有未做」一個情境；noscene＝檔名不加情境）----
+STOCK_SCOPE = '[data-keep="audit-stock"]'
+
+
+def _fill_half(page, w, scope):
+    """準備：抽 20 項、前 8 項填數量（2 項異常：一項選原因、一項選「其他」不填備註）、金庫填一半。"""
+    page.locator(scope + ' #audit-draw').click()
+    page.wait_for_selector(scope + ' #audit-items li', timeout=5000)
+    for i in range(8):
+        li = page.locator(scope + ' #audit-items li').nth(i)
+        book = 10 + i * 3
+        bad = i in (2, 5)
+        li.locator('.audit-book-qty').fill(str(book))
+        li.locator('.audit-recount-qty').fill(str(book - 2 if bad else book))
+        if bad:
+            li.locator('[data-group="verdict"][data-value="異常"]').click()
+            li = page.locator(scope + ' #audit-items li').nth(i)
+            li.locator('.audit-reason').select_option(index=1 if i == 2 else 5)
+        else:
+            li.locator('[data-group="verdict"][data-value="正確"]').click()
+    page.locator(scope + ' [data-group="change_fund"][data-value="正確"]').click()
+    page.locator(scope + ' [data-group="petty_cash"][data-value="不正確"]').click()
+    page.wait_for_timeout(200)
+
+
+def _fill_anomaly(page, w, scope):
+    """準備：切「只填異常項」、加 3 個異常品項（一項補單位）、2 項填完整"""
+    page.locator(scope + ' .audit-mode-btn[data-mode="anomaly"]').click()
+    for nm in ('測試花椒油', '測試牛五花', '測試辣油'):
+        page.fill(scope + ' #audit-add-input', nm)
+        page.fill(scope + ' #audit-add-unit', '')
+        page.press(scope + ' #audit-add-input', 'Enter')
+        page.wait_for_timeout(100)
+        if page.locator(scope + ' #audit-add-error').is_visible():
+            page.fill(scope + ' #audit-add-unit', '罐')
+            page.press(scope + ' #audit-add-input', 'Enter')
+    for i in range(2):
+        li = page.locator(scope + ' #audit-items li').nth(i)
+        li.locator('.audit-book-qty').fill(str(8 + i))
+        li.locator('.audit-recount-qty').fill(str(6 + i))
+        li.locator('.audit-reason').select_option(index=2)
+    page.wait_for_timeout(200)
+
+
+def _menu_row(page, w, scope):
+    """第 2 列「⋯」打開"""
+    page.locator(scope + ' #audit-items li').nth(2).locator('.au-dots').click()
+    page.wait_for_timeout(200)
+    return [('列選單', '品項列「⋯」打開')]
+
+
+def _menu_draft(page, w, scope):
+    btn = page.locator(scope + ' #audit-drafts-list .au-dots')
+    if btn.count() == 0:
+        return []
+    btn.first.click()
+    page.wait_for_timeout(200)
+    return [('草稿選單', '草稿一覽「⋯」打開')]
+
+
+def _menu_store(page, w, scope):
+    page.locator(scope + ' #store-list tr[data-store="t2"] .au-dots').click()
+    page.wait_for_timeout(200)
+    return [('選單', '門市「⋯」打開')]
+
+
+def _report_fold(page, w, scope):
+    btn = page.locator(scope + ' [data-act="fold-toggle"]')
+    if btn.count() == 0:
+        return []
+    btn.first.click()
+    page.wait_for_timeout(200)
+    return [('展開明細', '「全部合格」展開明細')]
+
+
+PAGES += [
+    {'name': '盤點抽查填寫_空白', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/fill?store=t3&month=2026-12',
+     'wait': STOCK_SCOPE + ' [data-role="au-prog"]:not(:empty)', 'extra': [_menu_draft]},
+    {'name': '盤點抽查填寫_填到一半', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/fill?store=t3&month=2026-12',
+     'wait': STOCK_SCOPE + ' [data-role="au-prog"]:not(:empty)', 'prep': _fill_half, 'extra': [_menu_row]},
+    {'name': '盤點抽查填寫_只填異常項', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/fill?store=t3&month=2026-12',
+     'wait': STOCK_SCOPE + ' [data-role="au-prog"]:not(:empty)', 'prep': _fill_anomaly},
+    {'name': '盤點抽查報告_有異常', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/report?store=t6&month=2026-11',
+     'wait': STOCK_SCOPE + ' .report-print-area'},
+    {'name': '盤點抽查報告_全部合格', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/report?store=t8&month=2026-11',
+     'wait': STOCK_SCOPE + ' .report-print-area', 'extra': [_report_fold]},
+    {'name': '盤點抽查報告_沒有紀錄', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/report?store=t5&month=2026-01',
+     'wait': STOCK_SCOPE + ' .report-print-area'},
+    {'name': '盤點抽查異常分析', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/analysis',
+     'wait': STOCK_SCOPE + ' #an-repeat table'},
+    {'name': '盤點抽查門市管理', 'keep': 'audit-stock', 'noscene': True, 'hash': '#/audit-stock/stores',
+     'wait': STOCK_SCOPE + ' #store-list tbody tr', 'extra': [_menu_store]},
+]
 SCENES = [('有未做', 'normal'), ('全部做完', 'done'), ('很多家未做', 'many')]
 
 # 預覽／截圖用的草稿（只放在瀏覽器的 localStorage，key 照真實規則：dzy.u.<使用者 id>.…）
@@ -187,6 +337,8 @@ def pin_time_js():
         static now() { return Real.now() + off; }
       }
       window.Date = FakeDate;
+      let seed = 20261222;   // 固定亂數：「隨機抽 20 項」每次抽到一樣的品項，截圖才能前後對照
+      Math.random = () => { seed = (seed * 1664525 + 1013904223) %% 4294967296; return seed / 4294967296; };
     })();""" % PIN
 
 
@@ -226,10 +378,19 @@ def free_port(preferred):
     raise SystemExit('9361–9369 全都被佔用，請稍後再試')
 
 
-def open_page(page, base, pg):
+def open_page(page, base, pg, scope=''):
+    page.goto('about:blank')   # 只換 # 不會重載頁面、模組會留著上一頁的狀態（開著的選單、填到一半的內容）；先清掉
     page.goto(base + '/index.html?ui=new' + pg['hash'])
     page.wait_for_selector(pg['wait'], timeout=15000)
     page.wait_for_timeout(500)
+    if pg.get('prep'):
+        pg['prep'](page, 0, scope)
+
+
+def to_top(page):
+    """拍整頁前先捲回最上面：填寫時點過下面的東西，頁面捲動過，側邊欄和分頁列（sticky）會被拍到錯的位置"""
+    page.evaluate('() => window.scrollTo(0, 0)')
+    page.wait_for_timeout(150)
 
 
 def measure(page):
@@ -239,10 +400,12 @@ def measure(page):
 def main():
     args = sys.argv[1:]
     nums = [a for a in args if a.isdigit()]
-    out = next((a for a in args if not a.startswith('--') and not a.isdigit()), None)
+    only = args[args.index('--pages') + 1].split(',') if '--pages' in args else []
+    skip = {args[args.index('--pages') + 1]} if '--pages' in args else set()
+    out = next((a for a in args if not a.startswith('--') and not a.isdigit() and a not in skip), None)
     if not out:
         raise SystemExit(__doc__)
-    shoot(out, free_port(int(nums[0]) if nums else 9361))
+    shoot(out, free_port(int(nums[0]) if nums else 9361), only)
 
 
 def serve(port, scene):
@@ -266,13 +429,16 @@ def serve(port, scene):
     httpd.shutdown()
 
 
-def shoot(out, port):
+def shoot(out, port, only=()):
     os.makedirs(out, exist_ok=True)
     httpd, base = start_server(port)
     lines, bad = [], 0
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for scen_name, scene in SCENES:
+            pages = [pg for pg in PAGES if (not only or any(k in pg['name'] for k in only)) and (scene == 'normal' or not pg.get('noscene'))]
+            if not pages:
+                continue
             mock = M(base, scene)
             for w in WIDTHS:
                 context = browser.new_context(viewport={'width': w, 'height': 900})
@@ -280,20 +446,24 @@ def shoot(out, port):
                 blocked = prepare(context, page, mock)
                 login(page, base, 'acct', '?ui=new')
                 page.wait_for_timeout(3500)   # 等「登入成功」的提示自己消失，免得蓋在截圖上
-                for pg in PAGES:
-                    open_page(page, base, pg)
+                for pg in pages:
+                    scope = '[data-keep="%s"]' % pg['keep']
+                    open_page(page, base, pg, scope)
+                    tag = '' if pg.get('noscene') else '_' + scen_name
                     shots = [(pg['name'], measure(page))]
-                    page.screenshot(path=os.path.join(out, '%s_%s_%d.png' % (pg['name'], scen_name, w)), full_page=True)
+                    to_top(page)
+                    page.screenshot(path=os.path.join(out, '%s%s_%d.png' % (pg['name'], tag, w)), full_page=True)
                     for fn in pg.get('extra', []):
-                        for suffix, _label in fn(page, w, '[data-keep="%s"]' % pg['keep']):
+                        for suffix, _label in fn(page, w, scope):
                             page.wait_for_timeout(200)
-                            page.screenshot(path=os.path.join(out, '%s_%s_%s_%d.png' % (pg['name'], scen_name, suffix, w)), full_page=True)
+                            to_top(page)
+                            page.screenshot(path=os.path.join(out, '%s%s_%s_%d.png' % (pg['name'], tag, suffix, w)), full_page=True)
                             shots.append((pg['name'] + '·' + suffix, measure(page)))
                     for name, (sw, iw) in shots:
                         ok = sw <= iw
                         if not ok:
                             bad += 1
-                        lines.append('%s｜%s｜寬 %d｜scrollWidth=%d innerWidth=%d｜%s' % (scen_name, name, w, sw, iw, '沒有橫向捲動' if ok else 'FAIL 有橫向捲動'))
+                        lines.append('%s｜%s｜寬 %d｜scrollWidth=%d innerWidth=%d｜%s' % ('-' if pg.get('noscene') else scen_name, name, w, sw, iw, '沒有橫向捲動' if ok else 'FAIL 有橫向捲動'))
                 if blocked or mock.leaked:
                     bad += 1
                     lines.append('FAIL 有外網請求被擋或流出：%s %s' % (blocked[:3], mock.leaked[:3]))
