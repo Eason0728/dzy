@@ -798,12 +798,14 @@ await at('互動：判定按鈕再點一次會取消（回未檢查）；追蹤�
   assert.ok(!refreshedItem.classList.contains('is-fail'));
 
   const trackBtn = findDescendant(refreshedItem, (n) => n.classList && n.classList.contains('ops-tbtn'));
-  assert.equal(trackBtn.textContent, '☆ 追蹤');
+  assert.equal(trackBtn.textContent, '☆');
+  assert.equal(trackBtn.getAttribute('aria-label'), '加入追蹤');
   fireClick(trackBtn);
   await flush();
   refreshedItem = allByClass(root, 'ops-item')[0];
   const trackBtnAfter = findDescendant(refreshedItem, (n) => n.classList && n.classList.contains('ops-tbtn'));
-  assert.equal(trackBtnAfter.textContent, '★ 追蹤中');
+  assert.equal(trackBtnAfter.textContent, '★');
+  assert.equal(trackBtnAfter.getAttribute('aria-label'), '追蹤中，再點取消');
 
   unmount();
 });

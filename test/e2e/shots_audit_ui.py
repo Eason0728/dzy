@@ -182,6 +182,7 @@ class M(MockBackend):
         super().__init__(base)
         self.scene = scene
         self.audit_fixture = build_fixture(scene)
+        augment_ops_fill(self.audit_fixture, scene)
         self.writes = []
 
     def dispatch(self, backend, body):
@@ -318,6 +319,104 @@ PAGES += [
 ]
 SCENES = [('有未做', 'normal'), ('全部做完', 'done'), ('很多家未做', 'many')]
 
+
+# ============================================================
+# 營運稽核「稽核填寫」「報告」（第 1 批第二段，audit-b2-ops）——我的項目集中在這一段
+# 專用情境 opsfill（只給下面 scenes=['opsfill'] 的頁面用，其他頁不會在這個情境裡拍）：
+#   t1 本月全部合格、t2 本月有 2 項未完成（已送過）、t3 本月沒紀錄、t6 本月還沒做（填寫頁空白）
+# ============================================================
+from dd_mgmt_dataset import OPS_FLAT   # 19 項檢查表（id／分類／群組／文字）
+
+DEC['opsfill'] = {
+    'stock': dict(DEC['normal']['stock']),
+    'ops': {'t1': 100, 't2': 84, 't3': N, 't4': 89, 't5': N, 't6': N, 't7': 95, 't8': 47},
+}
+PRIVATE_SCENES = {'opsfill'}
+
+
+def augment_ops_fill(fx, scene):
+    """opsfill 情境：替 t1（全部合格）、t2（2 項未完成）的 12 月紀錄補上 19 項明細；都是虛構文字。"""
+    if scene != 'opsfill':
+        return
+
+    def put(code, verdicts, notes, tracks):
+        key = '%s_2026-12' % code
+        for i, it in enumerate(OPS_FLAT):
+            fx['ops_details'].append({'record_key': key, 'store': code, 'month': '2026-12', 'item_id': it['id'], 'cat': it['cat'],
+                                      'group': it['group'], 'text': it['text'], 'verdict': verdicts.get(i, '合格'),
+                                      'track': i in tracks, 'note': notes.get(i, '')})
+    put('t1', {}, {4: '已改用固定架'}, {})
+    put('t2', {2: '未完成', 17: '未完成', 14: '未檢查'},
+        {2: '客席區那支已過期，已請店長聯絡廠商更換', 17: '洗手台酒精用完，補貨中', 5: '標示已更新'}, {2})
+    for r in fx['ops_records']:
+        if r['record_key'] == 't1_2026-12':
+            r.update({'pass_count': 19, 'fail_count': 0, 'pending_count': 0, 'track_count': 0, 'total_count': 19, 'pass_rate': 100})
+        if r['record_key'] == 't2_2026-12':
+            r.update({'pass_count': 16, 'fail_count': 2, 'pending_count': 1, 'track_count': 1, 'total_count': 19, 'pass_rate': 84})
+
+
+FILL_SCOPE = '[data-keep="audit-ops"]'
+
+
+def _fill_hash(store):
+    return '#/audit-ops/fill?store=%s&month=2026-12' % store
+
+
+def _item(page, i):
+    return '%s .ops-item[data-item="%s"]' % (FILL_SCOPE, OPS_FLAT[i]['id'])
+
+
+def _fill_midway(page, w, scope=''):
+    """填到一半：稽核人員、4 項合格、1 項未完成（寫說明）、1 項打星、1 項先判未完成寫了說明再切回合格（說明收起但還在）"""
+    page.fill('#ops-auditor', '測試稽核員')
+    for i in (0, 1, 3, 4):
+        page.click(_item(page, i) + ' .ops-vbtn[data-verdict="合格"]')
+    page.click(_item(page, 2) + ' .ops-vbtn[data-verdict="未完成"]')
+    page.fill(_item(page, 2) + ' .ops-note', '客席區那支已過期，已請店長聯絡廠商更換')
+    page.click(_item(page, 6) + ' .ops-tbtn')
+    page.click(_item(page, 5) + ' .ops-vbtn[data-verdict="未完成"]')
+    page.fill(_item(page, 5) + ' .ops-note', '瓦斯桶沒有固定')
+    page.click(_item(page, 5) + ' .ops-vbtn[data-verdict="合格"]')
+
+
+def _filter_extra(key, name):
+    def fn(page, w, scope):
+        page.click('%s .ops-filter[data-filter="%s"]' % (scope, key))
+        page.wait_for_timeout(200)
+        return [('篩選' + name, '點「%s」標籤' % name)]
+    return fn
+
+
+def _viewport_shot(page, w, scope):
+    """手機：只拍視窗（full page 看不出固定在底部的送出列）"""
+    if w > 860:
+        return []
+    page.evaluate('window.scrollTo(0, 0)')
+    return [('手機視窗', '手機視窗（送出列固定在底部）', 'viewport')]
+
+
+def _report_expand(page, w, scope):
+    page.click(scope + ' .auo-allpass > summary')
+    page.wait_for_timeout(200)
+    return [('展開', '展開全部題目')]
+
+
+PAGES += [
+    {'name': '營運稽核填寫空白', 'keep': 'audit-ops', 'hash': _fill_hash('t6'), 'scenes': ['opsfill'],
+     'wait': '[data-keep="audit-ops"] #ops-list .ops-item', 'extra': [_viewport_shot]},
+    {'name': '營運稽核填寫進行中', 'keep': 'audit-ops', 'hash': _fill_hash('t6'), 'scenes': ['opsfill'], 'prep': _fill_midway,
+     'wait': '[data-keep="audit-ops"] #ops-list .ops-item', 'extra': [_viewport_shot] + [_filter_extra(k, n) for k, n in (('pending', '還沒檢查'), ('fail', '未完成'), ('pass', '合格'), ('track', '追蹤'))]},
+    {'name': '營運稽核填寫已送過', 'keep': 'audit-ops', 'hash': _fill_hash('t2'), 'scenes': ['opsfill'],
+     'wait': '[data-keep="audit-ops"] #ops-list .ops-item', 'extra': [_viewport_shot]},
+    {'name': '營運稽核報告有未完成', 'keep': 'audit-ops', 'hash': '#/audit-ops/report?store=t2&month=2026-12', 'scenes': ['opsfill'],
+     'wait': '[data-keep="audit-ops"] .report-month .report-rate'},
+    {'name': '營運稽核報告全部合格', 'keep': 'audit-ops', 'hash': '#/audit-ops/report?store=t1&month=2026-12', 'scenes': ['opsfill'],
+     'wait': '[data-keep="audit-ops"] .report-month .auo-allpass', 'extra': [_report_expand]},
+    {'name': '營運稽核報告沒有紀錄', 'keep': 'audit-ops', 'hash': '#/audit-ops/report?store=t3&month=2026-12', 'scenes': ['opsfill'],
+     'wait': '[data-keep="audit-ops"] .report-month .report-empty'},
+]
+SCENES.append(('營運稽核', 'opsfill'))
+
 # 預覽／截圖用的草稿（只放在瀏覽器的 localStorage，key 照真實規則：dzy.u.<使用者 id>.…）
 def draft_seed_js():
     uid = USERS['acct']['user']['id']
@@ -378,19 +477,30 @@ def free_port(preferred):
     raise SystemExit('9361–9369 全都被佔用，請稍後再試')
 
 
-def open_page(page, base, pg, scope=''):
+def open_page(page, base, pg, scope='', w=1384):
     page.goto('about:blank')   # 只換 # 不會重載頁面、模組會留著上一頁的狀態（開著的選單、填到一半的內容）；先清掉
     page.goto(base + '/index.html?ui=new' + pg['hash'])
     page.wait_for_selector(pg['wait'], timeout=15000)
     page.wait_for_timeout(500)
-    if pg.get('prep'):
-        pg['prep'](page, 0, scope)
+    if pg.get('prep'):   # 拍之前先做一些操作（填寫頁的「填到一半」）
+        pg['prep'](page, w, scope)
+        page.wait_for_timeout(300)
 
 
 def to_top(page):
     """拍整頁前先捲回最上面：填寫時點過下面的東西，頁面捲動過，側邊欄和分頁列（sticky）會被拍到錯的位置"""
     page.evaluate('() => window.scrollTo(0, 0)')
     page.wait_for_timeout(150)
+
+
+def scene_ok(pg, scene):
+    """盤點抽查的頁（noscene）只在 normal 拍；營運稽核填寫／報告的頁（scenes）只在指定情境拍；其他頁不進專用情境（PRIVATE_SCENES）"""
+    scenes = pg.get('scenes')
+    if scenes is not None:
+        return scene in scenes
+    if scene in PRIVATE_SCENES:
+        return False
+    return scene == 'normal' or not pg.get('noscene')
 
 
 def measure(page):
@@ -436,7 +546,7 @@ def shoot(out, port, only=()):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for scen_name, scene in SCENES:
-            pages = [pg for pg in PAGES if (not only or any(k in pg['name'] for k in only)) and (scene == 'normal' or not pg.get('noscene'))]
+            pages = [pg for pg in PAGES if (not only or any(k in pg['name'] for k in only)) and scene_ok(pg, scene)]
             if not pages:
                 continue
             mock = M(base, scene)
@@ -448,16 +558,16 @@ def shoot(out, port, only=()):
                 page.wait_for_timeout(3500)   # 等「登入成功」的提示自己消失，免得蓋在截圖上
                 for pg in pages:
                     scope = '[data-keep="%s"]' % pg['keep']
-                    open_page(page, base, pg, scope)
+                    open_page(page, base, pg, scope, w)
                     tag = '' if pg.get('noscene') else '_' + scen_name
                     shots = [(pg['name'], measure(page))]
                     to_top(page)
                     page.screenshot(path=os.path.join(out, '%s%s_%d.png' % (pg['name'], tag, w)), full_page=True)
                     for fn in pg.get('extra', []):
-                        for suffix, _label in fn(page, w, scope):
+                        for suffix, _label, *opt in fn(page, w, scope):
                             page.wait_for_timeout(200)
                             to_top(page)
-                            page.screenshot(path=os.path.join(out, '%s%s_%s_%d.png' % (pg['name'], tag, suffix, w)), full_page=True)
+                            page.screenshot(path=os.path.join(out, '%s%s_%s_%d.png' % (pg['name'], tag, suffix, w)), full_page=not (opt and opt[0] == 'viewport'))
                             shots.append((pg['name'] + '·' + suffix, measure(page)))
                     for name, (sw, iw) in shots:
                         ok = sw <= iw

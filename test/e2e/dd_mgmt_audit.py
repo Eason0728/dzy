@@ -957,7 +957,11 @@ def check_ops_report(page, mock, store, month, label):
     if fails:
         check(got_f == exp_f, '%s：未完成清單 %d 列逐欄相同（分類／項目／說明／追蹤）' % (label, len(exp_f)) + ('' if got_f == exp_f else '\n    got=%s\n    exp=%s' % (got_f, exp_f)))
     else:
-        check(page.locator(root + ' .report-empty-note').first.inner_text() == '全部合格', '%s：零未完成顯示「全部合格」' % label)
+        exp_sum = ('%d 項全部合格' % len(dets)) if c['pending'] == 0 else ('沒有未完成項目（%d 項合格、%d 項沒檢查）' % (c['pass'], c['pending']))
+        check(page.locator(root + ' .report-empty-note').first.inner_text() == exp_sum, '%s：零未完成只寫一句「%s」（全部題目收起）' % (label, exp_sum))
+        check(page.locator(root + ' details.auo-allpass').get_attribute('open') is None, '%s：零未完成時全部題目預設收起' % label)
+        cm.click(page, root + ' details.auo-allpass > summary', '%s：點開全部題目' % label)
+        check(page.locator(root + ' .report-ops-all').is_visible(), '%s：展開後看得到全部題目表' % label)
     got_all = page.evaluate("(s) => [...document.querySelectorAll(s + ' .report-ops-all tbody tr:not(.report-group-row)')].map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent))", root)
     exp_all = [[d['text'], d['verdict'] + (' ★' if d['track'] else ''), d['note'] or ''] for d in dets]
     check(got_all == exp_all, '%s：全部檢查項目 %d 列逐欄相同' % (label, len(exp_all)) + ('' if got_all == exp_all else '\n    got=%s\n    exp=%s' % (got_all[:3], exp_all[:3])))
@@ -990,7 +994,15 @@ def acct_ops(page, mock):
     select(page, '#opsreport-store', other['store'], '營運報告店別下拉')
     select(page, '#opsreport-month', other['month'], '營運報告月份下拉')
     check_ops_report(page, mock, other['store'], other['month'], '營運報告（下拉切換）')
-    cm.click(page, '#opsreport-print', '營運報告列印')
+    if '%s_%s' % (other['store'], other['month']) in mock.ops_records:
+        cm.click(page, '#opsreport-print', '營運報告列印')
+    else:
+        check(page.locator('#opsreport-print').is_disabled(), '營運報告沒有紀錄時「列印」變灰（disabled）')
+        select(page, '#opsreport-store', target['store'], '營運報告店別下拉')
+        select(page, '#opsreport-month', target['month'], '營運報告月份下拉')
+        page.wait_for_selector('[data-keep="audit-ops"] .report-month .report-rate', timeout=5000)
+        check(page.locator('#opsreport-print').is_enabled(), '營運報告有紀錄時「列印」可按')
+        cm.click(page, '#opsreport-print', '營運報告列印')
     check(page.evaluate('window.__printed') >= 1, '營運報告列印呼叫 window.print')
     shot(page, '10_acct_ops_report')
 
@@ -1053,6 +1065,8 @@ def acct_ops_fill(page, mock):
     key = '%s_%s' % (store, month)
     existed = key in mock.ops_records
     check(page.locator('[data-keep="audit-ops"] .field-hint', has_text='修改模式').first.is_visible() == existed, '已送出過才顯示「修改模式」提示（%s）' % existed)
+    if existed:
+        check('整筆蓋掉' in page.locator('[data-keep="audit-ops"] .auo-notice').inner_text(), '已送過：右邊面板醒目提示「再送出會整筆蓋掉」')
     items = page.locator('#ops-list .ops-item').count()
     check(items == OPS_TOTAL, '清單 19 項')
     # 先清成空白：點掉已載入的判定
@@ -1063,6 +1077,9 @@ def acct_ops_fill(page, mock):
             if d['track']:
                 page.click('.ops-item[data-item="%s"] .ops-tbtn' % d['item_id'])
             if d['note']:
+                peek = '.ops-item[data-item="%s"] .auo-peek' % d['item_id']
+                if page.locator(peek).count():
+                    cm.click(page, peek, '收起的說明：點「有說明」重新打開')   # 合格／未檢查的題目說明框收起，值還在
                 page.fill('.ops-item[data-item="%s"] .ops-note' % d['item_id'], '')  # 說明欄不隨判定清空（合格也可留說明），要自己清
         check(page.locator('#ops-s-pending').inner_text() == '19', '已送出的紀錄逐項取消後全部回到未檢查')
     # 稽核人員沒填 → 只回這一條
@@ -1093,14 +1110,14 @@ def acct_ops_fill(page, mock):
     # 系統問題探針：點「追蹤」後統計列的「追蹤 N」應即時更新（onTrackClick 只 renderList 沒 renderStats）
     probe = next(e for e in entries if e['verdict'] == '合格' and not e['track'])
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % probe['item_id'])
-    chip_after = texts(page, '[data-keep="audit-ops"] .ops-stats b')[3]
+    chip_after = page.locator('#ops-s-track').inner_text()
     check(chip_after == str(c['track'] + 1), '系統問題｜點「追蹤」後統計列的追蹤數要即時更新（預期 %d，實際 %s）' % (c['track'] + 1, chip_after))
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % probe['item_id'])
     # 讓統計列重算一次（切判定會重算）再逐欄比對
     some_pass = next(e for e in entries if e['verdict'] == '合格')
     page.click('.ops-item[data-item="%s"] .ops-vbtn[data-verdict="合格"]' % some_pass['item_id'])
     page.click('.ops-item[data-item="%s"] .ops-vbtn[data-verdict="合格"]' % some_pass['item_id'])
-    stats = texts(page, '[data-keep="audit-ops"] .ops-stats b')
+    stats = [page.locator(i).inner_text() for i in ('#ops-s-total', '#ops-s-pass', '#ops-s-fail', '#ops-s-track', '#ops-s-pending', '#ops-s-rate')]
     check(stats == exp_stats, '即時統計 細項／合格／未完成／追蹤／未檢查／合格率 %s（預期 %s）' % (stats, exp_stats))
     # 再點一次取消＝未檢查、再點回來；追蹤中再點＝取消
     some_pass = next(e for e in entries if e['verdict'] == '合格')
@@ -1118,6 +1135,18 @@ def acct_ops_fill(page, mock):
     cm.click(page, '.ops-item[data-item="%s"] .ops-tbtn.sel' % tracked['item_id'], '取消追蹤')
     check(page.locator('.ops-item[data-item="%s"] .ops-tbtn.sel' % tracked['item_id']).count() == 0, '追蹤中再點＝取消')
     page.click('.ops-item[data-item="%s"] .ops-tbtn' % tracked['item_id'])
+    # 說明框（2026-12-22 新外觀）：寫說明→切合格→切回未完成，說明還在；合格時收起、有「有說明」連結
+    nf = next(e for e in entries if e['verdict'] == '未完成' and e['note'])
+    nsel = '.ops-item[data-item="%s"]' % nf['item_id']
+    if nf['track']:
+        page.click(nsel + ' .ops-tbtn')   # 打星的題目說明框一直展開；先取消星號才看得到收起的行為，測完再補回
+    cm.click(page, nsel + ' .ops-vbtn[data-verdict="合格"]', '未完成改合格（說明收起）')
+    check(not page.locator(nsel + ' .ops-note').is_visible() and page.locator(nsel + ' .auo-peek').count() == 1, '切到合格：說明框收起、出現「有說明」連結')
+    check(page.locator(nsel + ' .ops-note').input_value() == nf['note'], '切到合格：收起來的說明還在（值保留）')
+    page.click(nsel + ' .ops-vbtn[data-verdict="未完成"]')
+    check(page.locator(nsel + ' .ops-note').is_visible() and page.locator(nsel + ' .ops-note').input_value() == nf['note'], '切回未完成：說明框展開、說明還在')
+    if nf['track']:
+        page.click(nsel + ' .ops-tbtn')
     # 篩選鈕：每個都點，數量照自己的規則算
     def expect_filter(f):
         return sum(1 for e in entries if f == 'all' or (f == 'pass' and e['verdict'] == '合格') or (f == 'fail' and e['verdict'] == '未完成')
@@ -1128,6 +1157,8 @@ def acct_ops_fill(page, mock):
         shown = page.locator('#ops-list .ops-item').count()
         empty = page.locator('#ops-list .ops-empty').count()
         check(shown == expect_filter(f) and (empty == (1 if shown == 0 else 0)), '篩選「%s」顯示 %d 項（預期 %d）' % (lab, shown, expect_filter(f)))
+        tag_n = page.locator('.ops-filter[data-filter="%s"] b' % f).inner_text()
+        check(tag_n == str(expect_filter(f)), '篩選標籤「%s」帶的數字＝題數 %s（預期 %d）' % (lab, tag_n, expect_filter(f)))
     # 未完成缺說明 → 擋下並切到未完成篩選
     missing = [e for e in entries if e['verdict'] == '未完成'][:2]
     for e in missing:
