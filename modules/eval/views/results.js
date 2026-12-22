@@ -19,9 +19,26 @@ function quarterList(cur, n) {
   return out;
 }
 
+
+/** 這一季的填寫期（每季第一個月 1～5 號）與「還有幾天」；用台北時間算，季度字串不合格就回 null（那一格不畫） */
+function fillWindow(quarter) {
+  const m = /^(\d{4})-Q([1-4])$/.exec(String(quarter || ''));
+  if (!m) return null;
+  const y = Number(m[1]); const sm = (Number(m[2]) - 1) * 3 + 1;
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const start = Date.UTC(y, sm - 1, 1); const end = Date.UTC(y, sm - 1, 5);
+  const day = 86400000;
+  let left = '已結束';
+  if (today < start) left = `還有 ${Math.round((start - today) / day)} 天開放`;
+  else if (today <= end) left = today === end ? '今天截止' : `還有 ${Math.round((end - today) / day)} 天截止`;
+  return { range: `${sm}/1～${sm}/5`, left };
+}
+
 export function mountResults(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true;
+  el.classList.add('ev-wide');   // 總覽表欄位多，不受 860px 寬度限制
   const state = { unit: ctx.params.unit || '', quarter: ctx.params.q || '', emp: '' };
   el.innerHTML = '<p class="ev-note">載入中…</p>';
 
@@ -36,39 +53,74 @@ export function mountResults(el, ctx) {
     const notPeer = d.rows.filter((x) => !x.peerDone).map((x) => x.name);
     const notSelf = d.rows.filter((x) => !x.selfDone).map((x) => x.name);
     const isFt = (x) => x.kind === 'ft';
+    const wageIdxOf = (res) => (typeof res.wageIdx === 'number' ? res.wageIdx : -1);
+    const dash = '<span class="evr-dash">—</span>';
+    const num = (v) => (v === null || v === undefined || v === '' ? dash : esc(r1(v)));
+
+    // ── 摘要四格：全部由這次回來的資料算（算不出來的那格不畫）──
+    const scorable = d.rows.filter((x) => !x.isMe && x.canView);
+    const scored = scorable.filter((x) => x.result).length;
+    const selfN = d.rows.filter((x) => x.selfDone).length;
+    const win = fillWindow(d.quarter);
+    const cells = [
+      `<div class="evr-cell"><div class="evr-k">這一季要評</div><div class="evr-v">${d.rows.length} <small>人</small></div></div>`,
+      scorable.length ? `<div class="evr-cell"><div class="evr-k">已有人評</div><div class="evr-v">${scored} <small>人</small></div><div class="evr-bar" role="img" aria-label="已有人評 ${scored} / ${scorable.length}"><i style="width:${Math.round((scored / scorable.length) * 100)}%"></i></div></div>` : '',
+      `<div class="evr-cell"><div class="evr-k">已自評</div><div class="evr-v">${selfN} <small>人</small></div></div>`,
+      win ? `<div class="evr-cell evr-c4"><div class="evr-k">填寫期</div><div class="evr-v evr-vt">${esc(win.range)}</div><div class="evr-s">${esc(win.left)}</div></div>` : ''
+    ].join('');
+
+    const actLink = (x, res) => {
+      if (x.isMe || !x.canView) return '';
+      const label = res ? '看明細 ›' : (x.canManage ? '打 KPI ›' : '看明細 ›');
+      return `<a href="#" class="evr-act" data-role="open-act" data-emp="${esc(x.emp)}">${label}</a>`;
+    };
+    const rowHtml = (x) => {
+      const res = x.result;
+      const nameTd = `<td class="evr-name"><a href="#" data-role="open" data-emp="${esc(x.emp)}">${esc(x.name)}</a></td>`;
+      if (x.isMe) return `<tr class="evr-note-row"><td class="evr-name">${esc(x.name)}（你）</td><td class="evr-title">${esc(x.titleName)}</td><td colspan="8" class="ev-note">自己的分數請看「我的成績」</td></tr>`;
+      // 看不到分數的同店同仁（例如店長看區經理）只列填寫進度；看得到但還沒人評的，照樣可以點進去先打 KPI、寫回饋（審查 #5、#6）
+      if (!x.canView) return `<tr class="evr-note-row"><td class="evr-name">${esc(x.name)}</td><td class="evr-title">${esc(x.titleName)}</td><td colspan="8" class="ev-note">（不在你的查看範圍，只列填寫進度）</td></tr>`;
+      const selfTd = `<td class="num evr-hide-m">${x.selfDone ? '<span class="evr-ok">已填</span>' : dash}</td>`;
+      if (!res) {
+        return `<tr data-role="ev-row" data-emp="${esc(x.emp)}" data-tier="" data-locked="${x.locked ? 1 : 0}">${nameTd}<td class="evr-title">${esc(x.titleName)}</td>
+          <td class="num evr-hide-m">${dash}</td><td class="num evr-hide-m">${dash}</td>${selfTd}<td class="num evr-hide-m">${dash}</td><td class="num evr-hide-m">${dash}</td>
+          <td class="num evr-total"><span class="tag evr-none">還沒人評</span></td><td class="num evr-hide-m">${dash}</td>
+          <td class="evr-actc">${actLink(x, res)}</td><td class="evr-mline">${x.canManage ? '點進去打 KPI、寫回饋' : '還沒有人評這位同仁'}</td></tr>`;
+      }
+      const adj = (Number(res.adjAtt) || 0) + (Number(res.adjPerf) || 0);
+      const tier = isFt(x) ? (res.performance === null ? 'KPI 未評' : (res.grade || '—')) : (d.wageTiers[wageIdxOf(res)] ? d.wageTiers[wageIdxOf(res)][1] : '—');
+      const low = res.total !== null && res.total !== undefined && Number(res.total) < 70;
+      const cnt = res.source === 'hist' ? '舊系統' : `${res.attCount} 人`;
+      const perf = res.performance === null ? '未計' : r1(res.performance);
+      return `<tr data-role="ev-row" data-emp="${esc(x.emp)}" data-tier="${esc(String(tier))}" data-locked="${x.locked ? 1 : 0}">${nameTd}<td class="evr-title">${esc(x.titleName)}</td>
+        <td class="num evr-hide-m">${num(res.attitude)}</td><td class="num evr-hide-m">${res.performance === null ? '<span class="evr-dash">未計</span>' : esc(perf)}</td>${selfTd}
+        <td class="num evr-hide-m">${num(res.subtotal)}</td><td class="num evr-hide-m">${adj ? esc((adj > 0 ? '+' : '') + r1(adj)) : dash}</td>
+        <td class="num evr-total${low ? ' ev-down' : ''}"><strong>${esc(r1(res.total))}</strong><small class="evr-tier">${esc(String(tier))}</small></td>
+        <td class="num evr-hide-m">${esc(cnt)}${x.locked ? ' <span class="tag tag-ok">定稿</span>' : ''}</td>
+        <td class="evr-actc">${actLink(x, res)}</td>
+        <td class="evr-mline">態度 ${esc(r1(res.attitude))}・表現 ${esc(perf)}・${esc(cnt)}${x.locked ? '・定稿' : ''}</td></tr>`;
+    };
+
     el.innerHTML = `
       <div class="ev-print-head">${esc(BRAND_NAME[d.brand] || '')}　${esc(d.unitName)}　績效評核　${esc(qLabel(d.quarter))}</div>
-      <div class="card ev-noprint"><div class="ev-grid2">
-        <div class="field"><label class="field-label" for="ev-unit">單位</label><select class="input" id="ev-unit">${d.units.map((u) => `<option value="${esc(u.unit)}" ${u.unit === d.unit ? 'selected' : ''}>${esc(BRAND_NAME[u.brand] || u.brand)}　${esc(u.name)}</option>`).join('')}</select></div>
-        <div class="field"><label class="field-label" for="ev-quarter">季度</label><select class="input" id="ev-quarter">${quarters.map((q) => `<option value="${q}" ${q === d.quarter ? 'selected' : ''}>${esc(qLabel(q))}</option>`).join('')}</select></div>
-      </div>
-      <div class="ev-row-act">
+      <div class="evr-bar2 ev-noprint">
+        <label class="evr-selw"><span class="evr-sr">單位</span><select class="evr-sel" id="ev-unit">${d.units.map((u) => `<option value="${esc(u.unit)}" ${u.unit === d.unit ? 'selected' : ''}>${esc(BRAND_NAME[u.brand] || u.brand)}　${esc(u.name)}</option>`).join('')}</select></label>
+        <label class="evr-selw"><span class="evr-sr">季度</span><select class="evr-sel" id="ev-quarter">${quarters.map((q) => `<option value="${q}" ${q === d.quarter ? 'selected' : ''}>${esc(qLabel(q))}</option>`).join('')}</select></label>
+        <span class="evr-sp"></span>
         ${d.finalized ? '<span class="tag tag-ok">已定稿</span>' : '<span class="tag">未定稿</span>'}
-        <button type="button" class="btn btn-secondary" data-role="print">列印 PDF</button>
+        <button type="button" class="btn btn-secondary evr-print" data-role="print">列印 PDF</button>
         ${d.canFinalize ? `<button type="button" class="btn ${d.finalized ? 'btn-secondary' : 'btn-primary'}" data-role="finalize">${d.finalized ? '重新定稿' : '定稿本季'}</button>${d.finalized ? '<button type="button" class="btn btn-secondary" data-role="unfinalize">解除定稿</button>' : ''}` : ''}
       </div>
-      <p class="field-hint">${d.canFinalize ? '定稿＝把這一季每個人的分數鎖住，之後改題目、改範本都不會變動；正職 KPI 還沒評完的人不會被鎖。' : ''}</p></div>
+      <div class="evr-sum">${cells}</div>
+      <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，定稿後就不能改。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
       ${d.windowOpen ? `<div class="card ev-noprint"><div class="card-title">本季填寫進度</div>
         <p>互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
-      <div class="card"><div class="card-title">${esc(d.unitName)}　${esc(qLabel(d.quarter))}　總覽</div>
-        <div class="table-wrap"><table class="table ev-table"><thead><tr><th>姓名</th><th>職稱</th><th class="num">態度</th><th class="num">表現</th><th class="num">調整</th><th class="num">實際分數</th><th>等第／時薪</th><th class="num">評分人數</th></tr></thead><tbody>
-        ${d.rows.map((x) => {
-          const res = x.result;
-          if (x.isMe) return `<tr><td>${esc(x.name)}（你）</td><td>${esc(x.titleName)}</td><td colspan="6" class="ev-note">自己的分數請看「我的成績」</td></tr>`;
-          // 看不到分數的同店同仁（例如店長看區經理）只列填寫進度；看得到但還沒人評的，照樣可以點進去先打 KPI、寫回饋（審查 #5、#6）
-          if (!x.canView) return `<tr><td>${esc(x.name)}</td><td>${esc(x.titleName)}</td><td colspan="6" class="ev-note">（不在你的查看範圍，只列填寫進度）</td></tr>`;
-          if (!res) return `<tr data-role="ev-row" data-emp="${esc(x.emp)}"><td><a href="#" data-role="open" data-emp="${esc(x.emp)}">${esc(x.name)}</a></td><td>${esc(x.titleName)}</td><td colspan="6" class="ev-note">這一季還沒有人評${x.canManage ? '，可以先點進去打 KPI、寫回饋' : ''}</td></tr>`;
-          const adj = (Number(res.adjAtt) || 0) + (Number(res.adjPerf) || 0);
-          const tier = isFt(x) ? (res.performance === null ? 'KPI 未評' : (res.grade || '—')) : (d.wageTiers[wageIdxOf(res)] ? d.wageTiers[wageIdxOf(res)][1] : '—');
-          return `<tr data-role="ev-row" data-emp="${esc(x.emp)}"><td><a href="#" data-role="open" data-emp="${esc(x.emp)}">${esc(x.name)}</a></td><td>${esc(x.titleName)}</td>
-            <td class="num">${r1(res.attitude)}</td><td class="num">${res.performance === null ? '未計' : r1(res.performance)}</td>
-            <td class="num">${adj ? (adj > 0 ? '+' : '') + r1(adj) : '—'}</td><td class="num"><strong>${r1(res.total)}</strong></td><td>${esc(String(tier))}</td>
-            <td class="num">${res.source === 'hist' ? '舊系統' : res.attCount}${x.locked ? '（定稿）' : ''}</td></tr>`;
-        }).join('')}
+      <div class="evr-card"><div class="evr-title-row">${esc(d.unitName)}　${esc(qLabel(d.quarter))}　總覽</div>
+        <div class="table-wrap evr-wrap"><table class="table ev-table evr-table"><thead><tr><th>姓名</th><th>職稱</th><th class="num">態度</th><th class="num">表現</th><th class="num">自評</th><th class="num">管理分數</th><th class="num">獎懲</th><th class="num">總分</th><th class="num">評分人數</th><th><span class="evr-sr">操作</span></th></tr></thead><tbody>
+        ${d.rows.map(rowHtml).join('')}
         </tbody></table></div></div>
       ${d.company.length ? `<div class="card"><div class="card-title">給公司的話（匿名）</div>${d.company.map((t) => `<div class="ev-msg">${esc(t)}</div>`).join('')}</div>` : ''}
       <div data-role="person"></div>`;
-    function wageIdxOf(res) { return typeof res.wageIdx === 'number' ? res.wageIdx : -1; }
 
     el.querySelector('#ev-unit').addEventListener('change', (e) => { state.unit = e.target.value; state.emp = ''; load(); });
     el.querySelector('#ev-quarter').addEventListener('change', (e) => { state.quarter = e.target.value; state.emp = ''; load(); });
@@ -98,7 +150,7 @@ export function mountResults(el, ctx) {
       if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); return; }
       load();
     });
-    el.querySelectorAll('[data-role="open"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.emp = a.dataset.emp; person(); }));
+    el.querySelectorAll('[data-role="open"],[data-role="open-act"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.emp = a.dataset.emp; person(); }));
     if (state.emp) await person();
   }
 
@@ -141,7 +193,7 @@ export function mountResults(el, ctx) {
               <td><input class="input" data-f="actual" aria-label="${esc(it.label)} 實際值" value="${esc(v.actual || '')}" maxlength="200" ${editable ? '' : 'disabled'}></td>
               <td class="num" data-f="score">—</td></tr>`;
           }).join('')}
-          <tr class="grand"><td colspan="3">合計（滿分 70）</td><td class="num" data-role="kpi-total">—</td></tr></tbody></table></div>` : '<p class="ev-note">這個範本還沒有項目，請人資到「設定」建立。</p>'}
+          <tr class="grand"><td colspan="3">合計（滿分 70）</td><td class="num" data-role="kpi-total">—</td></tr></tbody></table></div>` : '<p class="ev-note">這個範本還沒有項目，請人資到「題目設定」建立。</p>'}
         ${editable ? '<div class="btn-row"><button type="button" class="btn btn-primary" data-role="save-kpi">儲存 KPI 評分</button></div><p class="field-hint" data-role="kpi-msg"></p>' : ''}</div>`;
     }
     html += `<div class="card"><div class="card-title">主管加減分與回饋</div>
