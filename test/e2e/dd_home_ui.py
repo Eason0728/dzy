@@ -737,6 +737,7 @@ def main():
             cm.scan(sm, '個人資料')
             prof = sm.inner_text('[data-role="view-content"]')
             check(P['sm']['name'] in prof and P['sm']['emp'] in prof and '已確認' in prof and P['sm']['birthday'] in prof and '新竹光復／店長' in prof.replace('麻的小辛辣／', ''), '個人資料：姓名、編號、已確認、生日、單位職稱')
+            sm.click('[data-act="edit-profile"]')   # 2026-12-22 改版：修改表單按了才展開
             sm.fill('#me-address', '測試市新路 1 號')
             cm.click(sm, '[data-role="form"] [data-role="submit"]', '儲存地址')
             sm.wait_for_selector('.toast-ok:has-text("已儲存")', timeout=8000)

@@ -603,7 +603,7 @@ def main():
 
             # ============ ⑧ enabled:false 不顯示 ============
             off = open_as('DZY903', '/me/profile')
-            off.wait_for_selector('[data-role="form"]')
+            off.wait_for_selector('[data-role="form"]', state='attached')   # 2026-12-22 改版：修改表單預設收合（還在 DOM、看不到）
             off.wait_for_timeout(600)
             check('myPerms' in mock.perm_calls and off.locator('[data-role="my-perms"]').count() == 0, '★myPerms enabled:false → 不顯示「我能用的功能」')
 

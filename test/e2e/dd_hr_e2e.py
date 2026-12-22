@@ -742,9 +742,13 @@ def main():
             newp = next((x for x in lst if x['name'] == '假新同仁%d' % (SEED % 97)), None)
             check(newp is not None and newp['status'] == 'unclaimed' and newp['unit'] == sm_unit and newp['hire_date'] == '2027-01-02', '② 名單：新同仁 unclaimed、單位＝本店、到職日')
             goto(page, base, '#/me/team')
-            page.wait_for_selector('[data-act="leave"]', timeout=15000)
+            page.wait_for_selector('[data-act="row-menu"]', timeout=15000)   # 2026-12-22 改版：每列動作收進「⋯」
+            for seg in ('left', 'work'):   # 2026-12-22 改版：名單上方「在職／還沒開通／已離職」標籤，每顆都點一次，最後停在「在職」
+                CM.click(page, page.locator('[data-seg="%s"]' % seg), '名單標籤 %s' % seg, dispatch=True)
+            page.wait_for_selector('[data-act="row-menu"]', timeout=15000)
             target_pt = next(p for p in unit_people if p['title'] == 'pt' and p['key'] != ui_pt)
             row_sel = '[data-emp="%s"]' % emps[target_pt['key']]
+            CM.click(page, page.locator(row_sel + ' [data-act="row-menu"]').first, '開每列「⋯」選單', dispatch=True)
             CM.click(page, page.locator(row_sel + ' [data-act="leave"]'), '登記離職對話框', dispatch=True)
             page.wait_for_selector('[data-role="leave-hint"]', timeout=10000)
             today_real = time.strftime('%Y-%m-%d')
@@ -756,6 +760,7 @@ def main():
             check(True, '② 登記離職後出現離職標籤')
             lst = api('staffList', {}, admin_tok)['data']['staff']
             check(next(x for x in lst if x['emp_no'] == emps[target_pt['key']])['last_day'] == today_real, '② 後端 last_day＝今天')
+            CM.click(page, page.locator(row_sel + ' [data-act="row-menu"]').first, '開每列「⋯」選單', dispatch=True)
             CM.click(page, page.locator(row_sel + ' [data-act="leave-cancel"]'), '撤銷離職', dispatch=True)
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
