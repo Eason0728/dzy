@@ -610,3 +610,459 @@ export function scopeLabel(scope, perms) {
   }
   return '';
 }
+
+// ============================================================
+// 2026-12-22 改外觀（只改畫面；第 5 批【權限設定】）：分組、摘要文字、例外清單分段、共用樣式與固定底列／「⋯」選單的量測
+// ============================================================
+
+/**
+ * 功能碼 → 手機「功能」頁的工作分類（＝各模組 manifest 的 `work`，名稱取自 platform/config.js WORK_GROUPS；只讀不改）。
+ * 對照：稽核四碼＝audit-stock／audit-ops（store）、宿舍＝dorm（people）、同仁名單＝staff（people）、人員管理／權限設定／小幫手管理＝system、
+ * 考勤兩碼＝attendance（people）、薪酬＝payroll（people）、收支／貨單／損益／調撥／匯款＝money、績效評核＝eval（people）、營運巡檢＝inspection（store）、
+ * 公告管理＝bulletin（self）、收支作廢＝門市營運 storeops（store）、年度計畫兩碼＝mktplan（store）。test/perms-ui.test.mjs 逐一比對 manifest（有 manifest requires 的碼）。
+ * 對不到的碼（例如後端新增、這裡還沒登記）自成「其他」一組，不會漏掉任何開關。
+ */
+export const PERM_WORK = {
+  'audit.read.own': 'store', 'audit.read.brand': 'store', 'audit.read': 'store', 'audit.write': 'store',
+  'dorm.read': 'people', 'dorm.write': 'people',
+  'platform.staff': 'people', 'platform.users': 'system', 'platform.permmap': 'system',
+  'store.void': 'store', 'att.extra': 'people', 'att.void': 'people', 'payroll.write': 'people',
+  'cashbook.write': 'money', 'platform.bulletin': 'self', 'platform.purchase': 'money',
+  'pnl.read': 'money', 'pnl.write': 'money', 'pnl.admin': 'money', 'transfer.write': 'money',
+  'platform.eval-manage': 'people', 'platform.eval-brand': 'people', 'platform.eval-all': 'people', 'platform.eval-admin': 'people',
+  'platform.insp-do': 'store', 'platform.insp-own': 'store', 'platform.insp-brand': 'store', 'platform.insp-all': 'store', 'platform.insp-bank': 'store',
+  'platform.insp-void': 'store', 'platform.remit': 'money', 'platform.aihelp': 'system',
+  'platform.mktplan-view': 'store', 'platform.mktplan-edit': 'store'
+};
+/** 分組標題（短名；順序＝platform/config.js WORK_GROUPS：人、店、錢、系統設定、公告與我；最後是沒登記的「其他」） */
+export const WORK_GROUP_TITLES = [
+  { id: 'people', title: '人', hint: '同仁、出勤、班表' },
+  { id: 'store', title: '店', hint: '營運、檢查' },
+  { id: 'money', title: '錢', hint: '單據、帳' },
+  { id: 'system', title: '系統設定', hint: '' },
+  { id: 'self', title: '公告與我', hint: '' },
+  { id: 'other', title: '其他', hint: '' }
+];
+
+/** featureRows 的結果 → [{ id, title, rows }]（沒有列的組不出現；每一列都會在某一組裡，一列不少） */
+export function featureGroups(rows) {
+  const by = {};
+  (rows || []).forEach((r) => {
+    const g = PERM_WORK[r.perm] || 'other';
+    (by[g] = by[g] || []).push(r);
+  });
+  return WORK_GROUP_TITLES.filter((g) => by[g.id] && by[g.id].length).map((g) => ({ id: g.id, title: g.title, hint: g.hint, rows: by[g.id] }));
+}
+
+/** 這個身分目前（含畫面暫存）開了幾項 */
+export function onCount(data, pending, key) {
+  return featureRows(data).filter((r) => isOn(data, pending, key, r.perm)).length;
+}
+
+/**
+ * 固定底列的文字（2026-12-23：只要有未存改動，一律寫出是哪個身分，因為「看名單再儲存」會一次送出所有身分的未存改動）。
+ * 單一身分：「改了 1 項：店長・看宿舍清單 關 → 開」；多個身分依身分分組：「店長・看宿舍清單 關 → 開、公告管理 關 → 開；計時同仁・公告管理 關 → 開」。
+ * 超過 2 項只列前 2 項，後面接「…等 N 項」（N＝全部項數）；完整清單在 full。
+ * selKey＝目前選取的身分；未存改動裡有不是這個身分的項目時 others＝true、notice＝「含其他身分的改動，儲存會一起送出」。
+ * 回 { count, text（整句，不含 notice）, head（改了 N 項）, detail, full, who（涉及的身分名陣列）, whoText（手機第二行：身分名或「N 個身分」）, others, notice, groups }；沒有改動 count＝0。
+ */
+export const BAR_NOTICE = '含其他身分的改動，儲存會一起送出';
+export const BAR_SHOW = 2;
+export function changeBarText(data, changes, selKey) {
+  const list = changes || [];
+  if (!list.length) return { count: 0, text: '', head: '', detail: '', full: '', who: [], whoText: '', others: false, notice: '', groups: [] };
+  const order = [];
+  const by = {};
+  list.forEach((c) => {
+    if (!by[c.key]) { by[c.key] = { key: c.key, name: identityName(data, c.key), items: [] }; order.push(c.key); }
+    by[c.key].items.push(c);
+  });
+  const groups = order.map((k) => by[k]);
+  const one = (c) => `${featureName(c.perm)} ${c.on ? '關 → 開' : '開 → 關'}`;
+  const render = (cap) => {
+    let left = cap;
+    const parts = [];
+    for (const g of groups) {
+      if (left <= 0) break;
+      const take = g.items.slice(0, left);
+      left -= take.length;
+      parts.push(`${g.name}・${take.map(one).join('、')}`);
+    }
+    return parts.join('；');
+  };
+  const head = `改了 ${list.length} 項`;
+  const more = list.length > BAR_SHOW;
+  const detail = `：${render(BAR_SHOW)}${more ? `…等 ${list.length} 項` : ''}`;
+  const who = groups.map((g) => g.name);
+  const others = selKey !== undefined && list.some((c) => c.key !== selKey);
+  return {
+    count: list.length, text: head + detail, head, detail,
+    full: `${head}：${render(list.length)}`, who,
+    whoText: who.length <= 2 ? who.join('、') : `${who.length} 個身分`,
+    others, notice: others ? BAR_NOTICE : '', groups
+  };
+}
+
+/** 今天（台北）YYYY-MM-DD */
+export function taipeiToday(now) {
+  const d = now instanceof Date ? now : new Date();
+  try { return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }); } catch (e) { return d.toISOString().slice(0, 10); }
+}
+/** 到期日離今天幾天（沒有到期日回 null；今天到期＝0；已過＝負數） */
+export function daysLeft(until, today) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(until || ''));
+  const t = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(today || taipeiToday()));
+  if (!m || !t) return null;
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(+t[1], +t[2] - 1, +t[3])) / 86400000);
+}
+/** 個別例外分段：有效＝生效中（沒撤銷、沒過期）；其餘（過期、已撤銷）另一段 */
+export function exSegments(items) {
+  const live = [];
+  const other = [];
+  sortExItems(items).forEach((x) => { (exStatus(x).dim ? other : live).push(x); });
+  return { live, other };
+}
+/** 個別例外搜尋：姓名、編號、功能名稱（含門市）、原因都找得到；q 空＝全部 */
+export function exMatches(x, q, nameOf) {
+  const t = String(q || '').trim().toLowerCase();
+  if (!t) return true;
+  return [x.name, x.emp_no, x.note, nameOf ? nameOf(x.perm) : x.perm].some((s) => String(s || '').toLowerCase().indexOf(t) !== -1);
+}
+
+/**
+ * 第 4 點：後端 permExList（permAcExAuth_）放行誰＝admin，或「在職的人資部（主要部門 hr）總監（hm）且有 platform.permmap」。
+ * 前端 manifest 的分頁只能依權限碼顯示（platform.permmap），分不出「人資部總監」與「其他有 platform.permmap 的人」，
+ * 所以分頁一律顯示、進去由後端判；這個函式只用在「沒有權限」畫面的說明文字與測試表。
+ */
+export function exAccessOf(user, profile) {
+  if (user && user.role === 'admin') return { allowed: true, why: 'admin' };
+  const p = profile || {};
+  if (user && user.role === 'staff' && p.status === 'active' && p.dept === 'hr' && p.title === 'hm') return { allowed: true, why: 'hr-head' };
+  return { allowed: false, why: 'not-hr-head' };
+}
+/** 「沒有權限」畫面的一句白話（後端回 no_perm 時用；其他錯誤照後端文字） */
+export function noPermText(res, what) {
+  const code = codeOf(res);
+  if (code === 'no_perm' || (res && res.error === '沒有權限')) {
+    return what === 'ex'
+      ? '你的帳號可以看「對照表」，但「個別例外」只有系統管理員與人資部總監能用。要設例外請找他們；對照表分頁不受影響。'
+      : '你的帳號沒有這個分頁的權限。要用請找系統管理員。';
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// 共用樣式（掛 .pu-root；每個分頁自己放進畫面，順序：先 <style> 再內容）
+// ---------------------------------------------------------------------------
+const PU_H = 'var(--hairline, var(--line))';
+export const PU_CSS = `
+.pu-root{display:flex;flex-direction:column;gap:12px;min-width:0;padding-bottom:var(--pu-fab-h,0px)}
+.pu-root *{box-sizing:border-box}
+.pu-root [hidden]{display:none!important}
+.pu-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pu-tb{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pu-sp{flex:1 1 0;min-width:0}
+.pu-searchw{position:relative;display:inline-flex;width:320px;max-width:100%;color:var(--muted)}
+.pu-searchw svg{position:absolute;left:11px;top:50%;width:16px;height:16px;margin-top:-8px;pointer-events:none}
+.pu-search{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));padding:0 12px 0 34px;min-width:0}
+.pu-search::placeholder{color:var(--muted);opacity:1}
+.pu-search:focus-visible,.pu-in:focus-visible,.pu-link:focus-visible,.pu-dots:focus-visible,.pu-role:focus-visible,.pu-sw:focus-visible,.pu-seg button:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.pu-btn{height:38px;white-space:nowrap}
+.pu-link{appearance:none;-webkit-appearance:none;border:0;background:none;padding:6px 2px;color:var(--brand);font:inherit;font-size:calc(14.5px * var(--fz));font-weight:600;cursor:pointer;white-space:nowrap}
+.pu-link:hover{text-decoration:underline}
+.pu-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);min-width:0}
+.pu-note{margin:0;font-size:calc(14px * var(--fz));line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.pu-empty{margin:0;padding:26px 16px;text-align:center;color:var(--muted);font-size:calc(14.5px * var(--fz))}
+.pu-msg{padding:18px 16px;font-size:calc(15px * var(--fz));line-height:1.6;overflow-wrap:anywhere}
+.pu-msg b{display:block;margin-bottom:4px;font-size:calc(16px * var(--fz))}
+.pu-help{padding:14px 16px;border:1px solid ${PU_H};border-radius:14px;background:var(--card)}
+
+/* ---- 兩段切換（有效／過期、已撤銷） ---- */
+.pu-seg{display:inline-flex;gap:2px;padding:3px;border-radius:11px;background:color-mix(in srgb, var(--ink) 8%, transparent);max-width:100%}
+.pu-seg button{appearance:none;-webkit-appearance:none;height:32px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
+.pu-seg button.is-on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+
+/* ---- 「⋯」選單 ---- */
+.pu-dw{position:relative;display:inline-flex;flex:0 0 auto}
+.pu-dots{appearance:none;-webkit-appearance:none;display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:calc(20px * var(--fz));line-height:1;letter-spacing:1px;cursor:pointer}
+.pu-dots:hover,.pu-dots[aria-expanded="true"]{background:color-mix(in srgb, var(--ink) 8%, transparent);color:var(--ink)}
+.pu-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:40;display:flex;flex-direction:column;min-width:150px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float)}
+.pu-menu.is-up{top:auto;bottom:calc(100% + 4px)}
+.pu-mi{appearance:none;-webkit-appearance:none;height:42px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;white-space:nowrap;cursor:pointer}
+.pu-mi:hover,.pu-mi:focus-visible{background:color-mix(in srgb, var(--ink) 7%, transparent);outline:0}
+.pu-mi.is-danger{color:var(--danger)}
+
+/* ---- 欄位 ---- */
+.pu-in{display:block;width:100%;min-width:0;height:40px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz))}
+.pu-in.is-need{border-color:color-mix(in srgb, var(--danger) 55%, var(--line));background:var(--danger-light)}
+.pu-tag{display:inline-block;padding:2px 10px;border-radius:999px;background:color-mix(in srgb, var(--ink) 8%, transparent);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600;line-height:1.5;white-space:nowrap}
+.pu-tag.is-ok{background:var(--ok-light);color:var(--ok)}
+.pu-tag.is-add{background:var(--brand-light);color:var(--brand-dark, var(--brand))}
+.pu-tag.is-del{background:var(--danger-light);color:var(--danger)}
+.pu-tag.is-warn{background:var(--warn-light);color:var(--warn)}
+.pu-tag.is-bad{background:var(--danger-light);color:var(--danger)}
+
+/* ---- 對照表：左身分、右開關 ---- */
+.pu-grid{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;align-items:start}
+.pu-roles{padding:6px 0;max-height:calc(100vh - 210px);overflow-y:auto}
+.pu-rg-t{padding:10px 16px 4px;font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);letter-spacing:.04em}
+.pu-role{appearance:none;-webkit-appearance:none;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:42px;padding:0 16px;border:0;border-left:3px solid transparent;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;cursor:pointer}
+.pu-role small{color:var(--muted);font-size:calc(13px * var(--fz));white-space:nowrap}
+.pu-role:hover{background:var(--bg)}
+.pu-role.is-active{background:var(--brand-light);border-left-color:var(--brand);font-weight:700}
+.pu-dirty{color:var(--brand);font-size:calc(11px * var(--fz))}
+.pu-rolesel{display:none}
+.pu-panel{min-width:0}
+.pu-ph{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:14px 16px;border-bottom:1px solid ${PU_H}}
+.pu-ph b{font-size:calc(17px * var(--fz))}
+.pu-ph span{color:var(--muted);font-size:calc(13.5px * var(--fz))}
+.pu-gt{padding:9px 16px;background:var(--bg);color:var(--muted);font-size:calc(13px * var(--fz));font-weight:700;border-top:1px solid ${PU_H};border-bottom:1px solid ${PU_H}}
+.pu-ph + .pu-gt{border-top:0}
+.pu-row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:60px;padding:10px 16px;border-bottom:1px solid ${PU_H}}
+.pu-row:last-of-type{border-bottom:0}
+.pu-rt{min-width:0;display:flex;flex-direction:column;gap:2px}
+.pu-rt b{font-size:calc(15.5px * var(--fz));font-weight:700;overflow-wrap:anywhere}
+.pu-rd{font-size:calc(13.5px * var(--fz));color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.pu-also{font-size:calc(13px * var(--fz));color:var(--warn);overflow-wrap:anywhere}
+.pu-lock{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--warn-light);color:var(--warn);font-size:calc(12px * var(--fz));font-weight:600;white-space:nowrap;vertical-align:1px}
+.pu-sw{flex:0 0 auto;position:relative;width:48px;height:28px;border:0;border-radius:999px;background:var(--line);cursor:pointer;padding:0}
+.pu-sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.pu-sw.is-on{background:var(--ok)}
+.pu-sw.is-on::after{left:23px}
+.pu-sw.is-changed{box-shadow:0 0 0 3px var(--brand-light)}
+.pu-sw:disabled{opacity:.45;cursor:not-allowed}
+.pu-savebar{position:sticky;bottom:var(--pu-nav,0px);z-index:6;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:12px 16px;padding-right:calc(16px + var(--pu-fab-r,0px));border-top:1px solid var(--line);background:var(--card);border-radius:0 0 14px 14px;box-shadow:0 -6px 14px rgba(0,0,0,.05)}
+.pu-bmsg{flex:1 1 220px;min-width:0;font-size:calc(14px * var(--fz));color:var(--muted);overflow:hidden;white-space:nowrap}
+.pu-bmsg.is-click{cursor:pointer;border-radius:8px}
+.pu-bmsg.is-click:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.pu-bmsg b{color:var(--ink)}
+.pu-bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pu-bw{display:none}
+.pu-bn{margin-top:2px;white-space:normal;color:var(--warn, var(--brand));font-weight:600;line-height:1.4}
+.pu-bfull{flex:1 0 100%;max-height:min(34vh, 220px);overflow:auto;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--ink) 5%, transparent);font-size:calc(13.5px * var(--fz));line-height:1.6}
+.pu-bg{display:flex;flex-wrap:wrap;gap:2px 10px}
+.pu-bg b{flex:1 0 100%;color:var(--ink)}
+.pu-bg span{color:var(--muted);overflow-wrap:anywhere}
+.pu-bbtn{display:flex;gap:8px;flex:0 0 auto;margin-left:auto}
+.pu-who{display:flex;flex-direction:column;gap:6px}
+.pu-wi{padding:12px 16px;border-top:1px solid ${PU_H};font-size:calc(14px * var(--fz))}
+.pu-wl{margin:4px 0 0;padding-left:1.2em}
+
+/* ---- 個別例外：一筆一列 ---- */
+.pu-ex-form{padding:16px;display:flex;flex-direction:column;gap:12px}
+.pu-ex-form .card-title{margin:0}
+.pu-ex-h,.pu-ex-r{display:grid;grid-template-columns:minmax(120px,.9fr) minmax(240px,1.7fr) minmax(0,1.5fr) minmax(112px,.8fr) 44px;gap:12px;align-items:center;padding:12px 16px}
+.pu-ex-h{padding-top:10px;padding-bottom:10px;background:var(--bg);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:700;border-radius:14px 14px 0 0}
+.pu-ex-r{position:relative;border-top:1px solid ${PU_H}}
+.pu-ex-r:has(.pu-menu:not([hidden])){z-index:20}   /* 過期、已撤銷的列有透明度（is-dim）會自成一層，不抬高的話展開的選單會被下一列蓋住 */
+.pu-c-who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pu-c-who b{font-size:calc(15.5px * var(--fz));overflow-wrap:anywhere}
+.pu-sub{font-size:calc(12.5px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.pu-c-perm{display:flex;align-items:center;gap:8px;min-width:0;font-size:calc(14.5px * var(--fz))}
+.pu-c-perm .pu-tag{flex:0 0 auto}
+.pu-c-perm > span:last-child{min-width:0;overflow-wrap:anywhere}
+.pu-c-note{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere;font-size:calc(14.5px * var(--fz))}
+.pu-c-until{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:calc(14px * var(--fz))}
+.pu-soon{color:var(--danger);font-size:calc(12.5px * var(--fz))}
+.pu-c-act{display:flex;justify-content:flex-end}
+.pu-m-k{display:none}
+
+/* ---- 店別對照：一張表 ---- */
+.pu-st-h,.pu-st-r{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(220px,1.6fr) 110px 76px;gap:12px;align-items:center;padding:10px 16px}
+.pu-st-h{background:var(--bg);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:700;border-radius:14px 14px 0 0}
+.pu-st-r{padding-top:12px;padding-bottom:12px;border-top:1px solid ${PU_H}}
+.pu-st-n{font-weight:700;font-size:calc(15.5px * var(--fz));overflow-wrap:anywhere}
+.pu-st-c{display:flex;flex-direction:column;gap:8px;min-width:0}
+.pu-selw{position:relative;display:flex;min-width:0}
+.pu-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.pu-selw select{appearance:none;-webkit-appearance:none;width:100%;padding-right:34px;cursor:pointer}
+.pu-st-s{min-width:0}
+.pu-st-a{display:flex;justify-content:flex-end}
+.pu-st-r .btn{height:36px;padding:0 14px}
+
+/* ---- 權限異動：一筆一列 ---- */
+.pu-au-r{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:6px 14px;align-items:start;padding:13px 16px;border-top:1px solid ${PU_H}}
+.pu-au-r:first-of-type{border-top:0}
+.pu-au-t{font-size:calc(13.5px * var(--fz));color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pu-au-b{min-width:0;display:flex;flex-direction:column;gap:4px;font-size:calc(14.5px * var(--fz));overflow-wrap:anywhere}
+.pu-au-w{font-size:calc(13px * var(--fz));color:var(--muted)}
+.pu-au-x{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.pu-au-p{grid-column:1 / -1;margin:2px 0 0;padding:10px 14px 10px 28px;border-radius:10px;background:var(--bg);font-size:calc(14px * var(--fz))}
+.pu-au-p li{margin:2px 0}
+
+@media (max-width:860px){
+  .pu-grid{grid-template-columns:minmax(0,1fr)}
+  .pu-roles{display:none}
+  .pu-rolesel{display:block}
+  .pu-searchw{width:100%}
+  .pu-tb > .pu-searchw{flex:1 1 100%}
+  .pu-row{min-height:64px;padding:12px 14px}
+  .pu-sw{width:52px;height:30px}
+  .pu-sw::after{width:24px;height:24px}
+  .pu-sw.is-on::after{left:25px}
+  .pu-savebar{padding-left:14px}
+  .pu-bmsg{flex:1 1 100%}
+  .pu-bl{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+  .pu-bmsg .pu-bd{display:none}
+  .pu-bmsg .pu-bw{display:inline}
+  .pu-ex-h,.pu-st-h{display:none}
+  .pu-ex-r{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who until" "perm perm" "note note";gap:6px 10px;padding:13px 14px}
+  .pu-ex-r .pu-c-who{grid-area:who}
+  .pu-ex-r .pu-c-until{grid-area:until;align-items:flex-end;text-align:right}
+  .pu-ex-r .pu-c-perm{grid-area:perm}
+  .pu-ex-r .pu-c-note{grid-area:note;color:var(--muted);font-size:calc(13.5px * var(--fz))}
+  .pu-ex-r .pu-c-act{grid-area:until;justify-self:end;align-self:start;display:none}
+  .pu-ex-r.has-act{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"who until act" "perm perm perm" "note note note"}
+  .pu-ex-r.has-act .pu-c-act{grid-area:act;display:flex}
+  .pu-st-r{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n s" "c c" "a a";gap:8px 10px;padding:13px 14px}
+  .pu-st-r .pu-st-n{grid-area:n}
+  .pu-st-r .pu-st-s{grid-area:s;justify-self:end}
+  .pu-st-r .pu-st-c{grid-area:c}
+  .pu-st-r .pu-st-a{grid-area:a;justify-content:stretch}
+  .pu-st-r .pu-st-a .btn{width:100%}
+  .pu-au-r{grid-template-columns:minmax(0,1fr) auto;padding:13px 14px}
+  .pu-au-r .pu-au-t{grid-column:1}
+  .pu-au-r .pu-au-b{grid-column:1 / -1}
+  .pu-au-r .pu-au-x{grid-column:2;grid-row:1}
+}
+`;
+
+// ---------------------------------------------------------------------------
+// 固定底列與「⋯」選單的量測（平台沒有給底部分頁列、小幫手浮動鈕的尺寸變數，用 JS 量實際位置；量不到就不留白）
+// ---------------------------------------------------------------------------
+/** 小幫手浮動鈕（平台殼 platform/helper 畫的 .aih-fab；沒有就是 null） */
+function fabEl() {
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector('[data-role="aih-fab"]') : null;
+}
+function visibleRect(node) {
+  if (!node || typeof node.getBoundingClientRect !== 'function') return null;
+  const r = node.getBoundingClientRect();
+  if (!r || !r.width || !r.height) return null;
+  return r;
+}
+/**
+ * 量 .m-tabs（手機底部分頁列）與 .aih-fab（小幫手浮動鈕），寫到 root 的變數：
+ *   --pu-nav    手機底部分頁列高度（沒有＝0px，固定底列貼在它上面）
+ *   --pu-fab-h  浮動鈕佔掉的視窗底部高度（浮動鈕在分頁列範圍內時只算超出的部分；沒有浮動鈕＝0px，不留白）
+ *   --pu-fab-r  每條固定底列（root 內 [data-pu-bar]）右邊要讓出的寬度（只有「貼在視窗底時會跟浮動鈕重疊」才讓；沒有＝0px）
+ * 視窗大小、分頁列／浮動鈕出現或變大小時重量。回傳拆掉監聽的函式。
+ */
+export function puTrack(root) {
+  if (typeof document === 'undefined' || !root || !root.style || typeof root.style.setProperty !== 'function') return () => {};
+  const win = typeof window !== 'undefined' ? window : null;
+  let raf = 0;
+  let ro = null;
+  let watched = [];
+  function apply() {
+    raf = 0;
+    const tabs = visibleRect(document.querySelector('.m-tabs'));
+    const nav = tabs ? tabs.height : 0;
+    const vh = (win && win.innerHeight) || 0;
+    root.style.setProperty('--pu-nav', Math.round(nav * 100) / 100 + 'px');
+    const fab = visibleRect(fabEl());
+    const covered = fab ? Math.max(0, vh - fab.top - nav) : 0;   // 浮動鈕在視窗底部佔掉的高度，扣掉分頁列本來就佔的
+    root.style.setProperty('--pu-fab-h', fab ? Math.round(covered + (covered ? 12 : 0)) + 'px' : '0px');
+    root.querySelectorAll('[data-pu-bar]').forEach((bar) => {
+      let reserve = 0;
+      const br = visibleRect(bar);
+      if (fab && br) {
+        const stuckBottom = vh - nav;
+        const stuckTop = stuckBottom - br.height;
+        const overlapY = fab.bottom > stuckTop && fab.top < stuckBottom;
+        if (overlapY && fab.left < br.right) reserve = Math.max(0, br.right - fab.left + 10);
+      }
+      bar.style.setProperty('--pu-fab-r', Math.round(reserve) + 'px');
+    });
+  }
+  function schedule() {
+    if (raf) return;
+    raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(apply) : (apply(), 0);
+  }
+  function watch() {
+    if (typeof ResizeObserver !== 'function') return;
+    if (!ro) ro = new ResizeObserver(schedule);
+    watched.forEach((n) => ro.unobserve(n));
+    watched = [document.querySelector('.m-tabs'), fabEl()].filter(Boolean).concat(Array.from(root.querySelectorAll('[data-pu-bar]')));
+    watched.forEach((n) => ro.observe(n));
+  }
+  const onResize = () => { watch(); schedule(); };
+  if (win) win.addEventListener('resize', onResize);
+  // 小幫手按鈕是殼在背景問完狀態才加進畫面的（也可能被關掉）→ 看 body 底下有沒有增減
+  let mo = null;
+  if (typeof MutationObserver === 'function' && document.body) {
+    mo = new MutationObserver(() => { watch(); schedule(); });
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+  watch();
+  apply();
+  return function stop() {
+    if (win) win.removeEventListener('resize', onResize);
+    if (mo) mo.disconnect();
+    if (ro) ro.disconnect();
+    if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+  };
+}
+
+/** 「⋯」選單的 HTML：items＝[{ text, act, attrs（已跳脫的 data-… 字串）, danger }]；點「⋯」才展開（puBindMenus） */
+export function puMenuHtml(label, items) {
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return `<span class="pu-dw"><button type="button" class="pu-dots" data-role="menu-btn" aria-label="${esc(label || '更多動作')}" aria-haspopup="menu" aria-expanded="false">⋯</button>`
+    + `<div class="pu-menu" role="menu" hidden>${items.map((it) => `<button type="button" role="menuitem" class="pu-mi${it.danger ? ' is-danger' : ''}" data-act="${esc(it.act)}"${it.attrs ? ' ' + it.attrs : ''}>${esc(it.text)}</button>`).join('')}</div></span>`;
+}
+/**
+ * 在 root 底下接「⋯」選單：點「⋯」開關、點別處或按 Esc 收起、點選項後收起（選項自己的 data-act 由各分頁的 click 處理）。
+ * 展開時量位置：下面放不下（被手機底部分頁列、小幫手浮動鈕或視窗底蓋住）就向上展開。回傳拆掉監聽的函式。
+ */
+export function puBindMenus(root) {
+  let openWrap = null;
+  function close() {
+    if (!openWrap) return;
+    const m = openWrap.querySelector('.pu-menu');
+    const b = openWrap.querySelector('[data-role="menu-btn"]');
+    if (m) m.hidden = true;
+    if (b) b.setAttribute('aria-expanded', 'false');
+    openWrap = null;
+  }
+  function open(wrap) {
+    close();
+    const m = wrap.querySelector('.pu-menu');
+    const b = wrap.querySelector('[data-role="menu-btn"]');
+    if (!m || !b) return;
+    m.hidden = false;
+    m.className = 'pu-menu';
+    b.setAttribute('aria-expanded', 'true');
+    const br = b.getBoundingClientRect();
+    const mh = m.offsetHeight || m.querySelectorAll('.pu-mi').length * 44 + 14;
+    const mw = m.offsetWidth || 160;
+    const vh = window.innerHeight;
+    const tabs = visibleRect(document.querySelector('.m-tabs'));
+    let limit = vh - (tabs ? tabs.height : 0) - 8;
+    const fab = visibleRect(fabEl());
+    // 選單靠右對齊「⋯」；浮動鈕若在選單正下方（水平有重疊），可用的底線就是浮動鈕上緣
+    if (fab && fab.left < br.right && fab.right > br.right - mw) limit = Math.min(limit, fab.top - 8);
+    if (br.bottom + 4 + mh > limit && br.top - 4 - mh >= 0) m.className = 'pu-menu is-up';
+    const first = m.querySelector('.pu-mi');
+    if (first && first.focus) first.focus();
+    openWrap = wrap;
+  }
+  const onClick = (ev) => {
+    const btn = ev.target.closest ? ev.target.closest('[data-role="menu-btn"]') : null;
+    if (btn && root.contains(btn)) {
+      const wrap = btn.parentNode;
+      if (openWrap === wrap) close(); else open(wrap);
+      return;
+    }
+    if (openWrap && !(ev.target.closest && ev.target.closest('.pu-dw') === openWrap)) close();
+    else if (openWrap && ev.target.closest && ev.target.closest('.pu-mi')) close();
+  };
+  const onKey = (ev) => { if (ev.key === 'Escape' && openWrap) { const b = openWrap.querySelector('[data-role="menu-btn"]'); close(); if (b && b.focus) b.focus(); } };
+  document.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKey);
+  return function unbind() {
+    close();
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('keydown', onKey);
+  };
+}
+/** 搜尋框的放大鏡圖示 */
+export const PU_SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
