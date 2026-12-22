@@ -12,6 +12,11 @@
         DZY103 只有「可新增同仁」例外（我的單位上面有自行申請待審區）｜DZY104 兼任兩家店長（門市切換）
         DZY105 店長但沒有待審核｜DZY106 店長、單位 86 人｜DZY107 品牌辦公室主管（看不到生日地址、有我的區域）
       --page：profile｜team｜unit｜review｜clock（預設 team；DZY100/101 預設 profile）。
+  「⋯」選單點得到檢查（2026-12-22 加）：
+    python3 test/e2e/shots_me_ui.py --menu-check [埠]
+      → 我的單位 14 人（DZY102）、86 人（DZY106）名單的第一列與最後一列，在 1384／390／320 × 字體 1／3，
+        打開「⋯」後對每個選單項目用 document.elementFromPoint(項目中心) 確認點到的是該項目本身（不是底部分頁列、提示訊息或別的元素），
+        任一不是就 FAIL、結束碼 1。
   截圖＋量橫捲：
     python3 test/e2e/shots_me_ui.py <輸出資料夾> [埠] [--only 關鍵字,關鍵字]
       → 每個情境 × 寬度 1384、390、320 各拍一張，量 scrollWidth <= innerWidth，結果寫 <輸出資料夾>/橫捲量測.txt；
@@ -328,6 +333,18 @@ def scenes():
         page.wait_for_selector('#pw-old', timeout=8000)
         return '修改密碼'
 
+    def pw_missing(page, w):
+        # 把殼的兩顆改密碼按鈕都移掉再按「修改密碼」：要跳出說明去哪裡改的提示（2026-12-22 補測）
+        page.evaluate("() => document.querySelectorAll('[data-nav=\"__password__\"], [data-m-act=\"password\"]').forEach((e) => e.remove())")
+        page.click('[data-act="change-password"]')
+        page.wait_for_selector('.toast-warn', timeout=5000)
+        txt = page.inner_text('.toast-warn')
+        need = ('左下角', '改密碼', '我', '修改密碼')
+        if not all(k in txt for k in need) or page.locator('#pw-old').count():
+            raise SystemExit('FAIL 找不到殼的改密碼按鈕時，提示沒說清楚去哪裡改，或不該開的對話框開了：%r' % txt)
+        print('ok   寬%d 兩顆改密碼按鈕都不在：提示＝%s' % (w, txt))
+        return '修改密碼_找不到按鈕的提示'
+
     def seg_click(seg):
         def f(page, w):
             page.click('[data-seg="%s"]' % seg)
@@ -338,6 +355,14 @@ def scenes():
     def menu_open(page, w):
         click_first_dots(page, w)
         return '點開選單'
+
+    def menu_open_last(page, w):
+        # 捲到最底、點最後一列的「⋯」：選單要整個在畫面裡、不被底部分頁列蓋住（這張只拍畫面上看得到的範圍，不拍全頁）
+        page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+        page.wait_for_timeout(200)
+        page.locator('[data-role="team-row"]').last.locator('[data-act="row-menu"]').click()
+        page.wait_for_selector('[data-role="team-menu"]')
+        return '點開最後一列選單'
 
     def switch_unit(page, w):
         page.select_option('[data-role="unit-switch"]', 'mala-ml')
@@ -354,10 +379,10 @@ def scenes():
         page.wait_for_timeout(300)
         return '搜尋_示範同仁甲'
 
-    add('個人資料_一般同仁', 'DZY100', '/me/profile', '[data-role="id-card"]', [('展開修改', open_edit), ('修改密碼', open_pw)])
+    add('個人資料_一般同仁', 'DZY100', '/me/profile', '[data-role="id-card"]', [('展開修改', open_edit), ('修改密碼', open_pw), ('改密碼提示', pw_missing)])
     add('個人資料_主管多來源', 'DZY101', '/me/profile', '[data-role="my-perm-group"]')
-    add('我的單位_店長', 'DZY102', '/me/team', '[data-role="team-row"]', [('標籤', seg_click('unopened')), ('標籤', seg_click('left')), ('選單', menu_open)])
-    add('我的單位_86人', 'DZY106', '/me/team', '[data-role="team-row"]', [('搜尋', search), ('選單', menu_open)])
+    add('我的單位_店長', 'DZY102', '/me/team', '[data-role="team-row"]', [('標籤', seg_click('unopened')), ('標籤', seg_click('left')), ('選單', menu_open), ('最後一列', lambda p, w: (p.keyboard.press('Escape'), p.click('[data-seg="work"]'), menu_open_last(p, w))[-1])])
+    add('我的單位_86人', 'DZY106', '/me/team', '[data-role="team-row"]', [('搜尋', search), ('選單', menu_open), ('最後一列', lambda p, w: (p.keyboard.press('Escape'), p.fill('[data-role="team-search"]', ''), p.wait_for_timeout(300), menu_open_last(p, w))[-1])])
     add('我的單位_門市切換', 'DZY104', '/me/team', '[data-role="unit-switch"]', [('切換', switch_unit)])
     add('我的單位_可新增同仁加待審', 'DZY103', '/me/team', '[data-role="apply-section"]')
     add('單位通訊錄_看得到生日地址', 'DZY102', '/me/unit', '[data-role="unit-row"]', [('點開', unit_open)])
@@ -394,7 +419,7 @@ def shoot(out, port, only=()):
                 for _lab, fn in sc['extra']:
                     label = fn(page, w)
                     page.wait_for_timeout(350)
-                    page.screenshot(path=os.path.join(out, '%s_%s_%d.png' % (sc['name'], label, w)), full_page=True)
+                    page.screenshot(path=os.path.join(out, '%s_%s_%d.png' % (sc['name'], label, w)), full_page=not (label.endswith('最後一列選單') or '提示' in label))
                     shots.append((sc['name'] + '·' + label, measure(page)))
                     if label == '修改密碼':
                         page.keyboard.press('Escape')
@@ -413,6 +438,99 @@ def shoot(out, port, only=()):
     open(os.path.join(out, '橫捲量測.txt'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
     print('結果：%s' % ('全部沒有橫向捲動' if not bad else 'FAIL %d 項' % bad))
+    sys.exit(1 if bad else 0)
+
+
+# ---------------- 「⋯」選單點得到檢查 ----------------
+MENU_HEIGHT = {1384: 900, 390: 844, 320: 568}   # 手機高度用常見機型：390x844、320x568（小螢幕）
+
+MENU_PROBE = """() => {
+  const menu = document.querySelector('[data-role="team-menu"]');
+  if (!menu) return {err: 'no-menu'};
+  let items = [...menu.querySelectorAll('.me-mi')];
+  if (!items.length) items = [...menu.querySelectorAll('.me-mi-none')];   // 沒有動作的人：選單只有一句說明，也要看得到
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const out = items.map((it) => {
+    const r = it.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const inView = cx > 0 && cx < vw && cy > 0 && cy < vh;
+    const hit = inView ? document.elementFromPoint(cx, cy) : null;
+    const ok = !!hit && (hit === it || it.contains(hit));
+    let who = '';
+    if (!ok) {
+      who = !inView ? '在視窗外' : (hit ? (hit.closest('.m-tabs') ? '底部分頁列' : hit.closest('[data-role="toast"], .toast') ? '提示訊息' : hit.tagName + '.' + String(hit.className).slice(0, 30)) : 'null');
+    }
+    return {act: it.getAttribute('data-act'), text: it.textContent.trim(), ok, who, top: Math.round(r.top), bottom: Math.round(r.bottom)};
+  });
+  const mr = menu.getBoundingClientRect();
+  // 到職日要看得到：電腦版在列上（.c-hire），手機在點開的選單裡（.me-i-hire）
+  const row = menu.closest('tr');
+  const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const hireShown = vis(row && row.querySelector('.c-hire')) || vis(menu.querySelector('.me-i-hire'));
+  return {hireShown, items: out, menuTop: Math.round(mr.top), menuBottom: Math.round(mr.bottom), vh, vw, sw: document.documentElement.scrollWidth};
+}"""
+
+BTN_PROBE = """b => { const e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!e && !!e.closest('[data-act="row-menu"]'); }"""
+
+
+def menu_check(port):
+    httpd, base = start_server(port)
+    total, bad = 0, 0
+    # 最後一個欄位＝搜尋字：搜出只剩一位「動作最多」（改離職日、撤銷離職、顯示打卡連結、改名＝4 項）的同仁，名單只有一列、選單最長
+    cases = [('DZY102', '14人', 'work', ''), ('DZY102', '14人已離職', 'left', ''), ('DZY106', '86人', 'work', ''), ('DZY102', '14人只剩一列', 'work', '示範計時五')]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for user, label, seg, q in cases:
+            for w in WIDTHS:
+                for fz in (1, 3):
+                    context = browser.new_context(viewport={'width': w, 'height': MENU_HEIGHT[w]})
+                    page = context.new_page()
+                    mock = M(base)
+                    blocked = prepare(context, page, mock)
+                    login(page, base, user, '?ui=new')
+                    page.wait_for_timeout(3500)
+                    page.evaluate("fz => document.documentElement.setAttribute('data-fz', String(fz))", fz)
+                    goto(page, base, '/me/team', '[data-role="team-row"]')
+                    if seg != 'work':
+                        page.click('[data-seg="%s"]' % seg)
+                        page.wait_for_selector('[data-role="team-row"]')
+                    if q:
+                        page.fill('[data-role="team-search"]', q)
+                        page.wait_for_timeout(300)
+                    n_rows = page.locator('[data-role="team-row"]').count()
+                    for which in ('first', 'last'):
+                        page.evaluate("w => window.scrollTo(0, w === 'last' ? document.documentElement.scrollHeight : 0)", which)
+                        page.wait_for_timeout(200)
+                        row = page.locator('[data-role="team-row"]').nth(0 if which == 'first' else n_rows - 1)
+                        emp = row.get_attribute('data-emp')
+                        btn = row.locator('[data-act="row-menu"]')
+                        tag = '%s %s 寬%d fz%d %s %s' % (user, label, w, fz, which, emp)
+                        total += 1
+                        # 像使用者一樣：點得到那顆「⋯」才算（它被底部分頁列蓋住就是 FAIL）
+                        if not page.evaluate(BTN_PROBE, btn.bounding_box()):
+                            bad += 1
+                            print('FAIL %s：「⋯」按鈕本身點不到' % tag)
+                            continue
+                        btn.click()
+                        page.wait_for_selector('[data-role="team-menu"][data-emp="%s"]' % emp)
+                        page.wait_for_timeout(250)
+                        res = page.evaluate(MENU_PROBE)
+                        total += 1
+                        probs = [i for i in res.get('items', []) if not i['ok']]
+                        if res.get('err') or not res['items'] or probs or res['sw'] > res['vw'] or not res['hireShown']:
+                            bad += 1
+                            why = res if (res.get('err') or not res['items']) else (('橫捲 %s>%s ' % (res['sw'], res['vw']) if res['sw'] > res['vw'] else '') + ('' if res['hireShown'] else '到職日在畫面上看不到；') + '；'.join('%s→%s' % (i['text'], i['who']) for i in probs))
+                            print('FAIL %s：%s' % (tag, why))
+                        else:
+                            print('ok   %s：%d 個選項都點得到（選單 %d–%d／視窗高 %d）' % (tag, len(res['items']), res['menuTop'], res['menuBottom'], res['vh']))
+                        page.keyboard.press('Escape')
+                    if blocked or mock.leaked:
+                        bad += 1
+                        print('FAIL 有外網請求被擋或流出：%s %s' % (blocked[:3], mock.leaked[:3]))
+                    context.close()
+        browser.close()
+    httpd.shutdown()
+    print('統計：檢查 %d 項、FAIL %d 項 → %s' % (total, bad, '全過' if not bad else 'FAIL'))
     sys.exit(1 if bad else 0)
 
 
@@ -445,7 +563,9 @@ def serve(port, args):
 if __name__ == '__main__':
     args = sys.argv[1:]
     nums = [a for a in args if a.isdigit()]
-    if '--serve' in args:
+    if '--menu-check' in args:
+        menu_check(free_port(int(nums[0]) if nums else 9391))
+    elif '--serve' in args:
         serve(free_port(int(nums[0]) if nums else 9391), args)
     else:
         only = args[args.index('--only') + 1].split(',') if '--only' in args else []

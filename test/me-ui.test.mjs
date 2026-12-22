@@ -138,6 +138,7 @@ const labels = (html) => [...html.matchAll(/data-act="[\w-]+"[^>]*>([^<]+)</g)].
   let h = el.innerHTML;
   const r1 = rowsOf(h)[0];
   ok(/<td class="c-emp">A1<\/td>\s*<td class="c-name">甲<\/td>\s*<td class="c-title">計時同仁<\/td>\s*<td class="c-unit">小辛辣 新竹光復<\/td>/.test(r1), '3 一人一列：編號、姓名、職稱、單位', r1.slice(0, 300));
+  ok(/<td class="c-hire" data-role="team-hire">2025-03-01<\/td>/.test(r1) && /<th class="c-hire">到職日<\/th>/.test(h), '3 ★到職日放回列上（電腦版一欄；視窗窄或手機這欄隱藏、改在「⋯」選單最上面看）', r1.slice(0, 400));
   ok(!/data-act="(leave|link|rename-clock)"/.test(h) && !/class="tag tag-ok"/.test(h) && !h.includes('>在職<') && !h.includes('>已開通<'), '3 ★動作不攤在列上（收進「⋯」）、列上不寫「在職」「已開通」');
   ok(/<td class="c-status"><\/td>/.test(r1) && /還沒開通/.test(rowsOf(h)[1]) && /12\/31 離職/.test(rowsOf(h)[2]), '3 ★狀態只在不正常時出現：正常的空白、還沒開通、即將離職（12/31 離職）');
   ok(h.includes('data-act="add"') && h.includes('data-role="add-staff"') && h.includes('placeholder="找姓名、編號"') && />在職 3</.test(h) && />已離職 1</.test(h), '3 上面一排：搜尋、在職／還沒開通／已離職（帶數字）、新增同仁');
@@ -165,13 +166,13 @@ const labels = (html) => [...html.matchAll(/data-act="[\w-]+"[^>]*>([^<]+)</g)].
   }
 }
 { // 搜尋、門市切換、總部單位篩選
-  const ppl = [P('C1', '王小明', 'active'), P('C2', '李大華', 'active'), P('C3', '王二', 'active')];
+  const ppl = [P('C1', '測試甲', 'active'), P('C2', '測試乙', 'active'), P('C3', '測試甲二', 'active')];
   const el = mkEl();
   const stop = CU.mountTeam(el, { ctx: mkCtx(ppl, { units: [{ code: 'u-gf', name: '新竹光復' }, { code: 'u-ml', name: '台中美村' }] }), mod: 'me', viewer: { isHq: false, isLead: true } });
   await wait();
   ok(/data-role="unit-switch"/.test(el.innerHTML) && (el.innerHTML.match(/<option /g) || []).length === 2, '3 管兩家以上：門市切換照舊（unit-switch）');
-  el._l.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'team-search' : null), value: '王' } });
-  ok(rowsOf(el.innerHTML).length === 2 && !/data-emp="C2"/.test(el.innerHTML), '3 搜尋「王」：只剩姓王的兩位');
+  el._l.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'team-search' : null), value: '測試甲' } });
+  ok(rowsOf(el.innerHTML).length === 2 && !/data-emp="C2"/.test(el.innerHTML), '3 搜尋「測試甲」：只剩名字含「測試甲」的兩位');
   el._l.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'team-search' : null), value: 'c2' } });
   ok(rowsOf(el.innerHTML).length === 1 && /data-emp="C2"/.test(el.innerHTML), '3 搜尋編號（不分大小寫）');
   if (typeof stop === 'function') stop();

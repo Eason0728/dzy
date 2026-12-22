@@ -132,7 +132,7 @@ export function mountProfile(el, ctx) {
     const b = typeof document !== 'undefined' && document.querySelector
       ? (document.querySelector('[data-nav="__password__"]') || document.querySelector('[data-m-act="password"]')) : null;
     if (b && b.click) { b.click(); return; }
-    ctx.ui.toast('請從畫面左下角（手機在「我」頁）的「改密碼」修改', 'warn');
+    ctx.ui.toast('這裡開不了改密碼視窗。電腦版請按畫面左下角的「改密碼」；手機請點最下面的「我」，再按「修改密碼」。', 'warn');
   }
 
   // 修改表單按了才展開

@@ -734,13 +734,23 @@ export const ME_CSS = `
 .me-table tbody tr:last-child td{border-bottom:0}
 .me-table .c-emp{color:var(--muted);white-space:nowrap;width:1%}
 .me-table .c-name{white-space:nowrap;font-weight:700}
+.me-table .c-hire{white-space:nowrap;color:var(--muted);font-size:calc(13.5px * var(--fz-tbl))}
 .me-table .c-status .tag{margin-right:4px}
+.me-i-hire,.me-hire-only{display:none}
+/* 側邊欄佔掉 252px，視窗 1280 以下表格放不下第七欄：到職日改回選單裡（跟手機一樣） */
+@media (max-width: 1280px){
+  .me-table .c-hire{display:none}
+  .me-i-hire{display:block}
+  .me-hire-only{display:block}
+}
 .me-table .c-act{width:1%;text-align:right;position:relative;padding-left:0}
 .me-table .c-br{display:none}
 .me-table .c-none{text-align:center;color:var(--muted);padding:26px 12px}
 .me-dots{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:calc(20px * var(--fz));line-height:1;letter-spacing:1px;cursor:pointer}
 .me-dots:hover,.me-dots[aria-expanded="true"]{background:${MH};color:var(--ink)}
 .me-menu{position:absolute;right:8px;top:calc(100% - 6px);z-index:30;display:flex;flex-direction:column;min-width:184px;max-width:260px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float);text-align:left;font-size:calc(15px * var(--fz))}
+.me-menu.is-up{top:auto;bottom:calc(100% - 6px)}
+.me-menu.is-fit{overflow-y:auto;overscroll-behavior:contain}
 .me-mi-info{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid ${MH};font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere;white-space:normal}
 .me-mi-none{padding:8px 10px;font-size:calc(13px * var(--fz));color:var(--muted);white-space:normal}
 .me-mi{appearance:none;-webkit-appearance:none;height:42px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;white-space:nowrap;cursor:pointer}
@@ -821,6 +831,10 @@ details.me-ur[open] > .me-urs::after{transform:rotate(-135deg);margin-top:3px}
   .me-table .c-title::before,.me-table .c-unit::before{content:"・";margin:0 5px}
   .me-table .c-none{flex:1 1 100%;order:1}
   .me-menu{right:10px;top:44px}
+  .me-menu.is-up{top:auto;bottom:calc(100% - 4px)}
+  .me-table .c-hire{display:none}
+  .me-i-hire{display:block}
+  .me-hire-only{display:block}
   .me-mi{height:46px}
   .me-two{grid-template-columns:minmax(0,1fr)}
   .me-idh{padding:16px 16px 8px}
@@ -963,9 +977,54 @@ export function mountTeam(el, env) {
 
   function menuHtml(p) {
     const clocks = (p.clocks || []).length ? `打卡：${p.clocks.map((c) => `${esc(c.store_name || c.store_code)} ${esc(c.emp_id)}${c.role === 'home' ? '（主店）' : ''}`).join('、')}` : '';
-    const info = [p.hire_date ? `到職 ${esc(p.hire_date)}` : '', clocks].filter(Boolean).join('<br>');
+    // 到職日：電腦版直接在列上（到職欄），手機列放不下，改寫在選單最上面（.me-i-hire 只在手機顯示）；打卡編號兩邊都在選單裡
+    const info = [p.hire_date ? `<div class="me-i-hire">到職 ${esc(p.hire_date)}</div>` : '', clocks ? `<div>${clocks}</div>` : ''].filter(Boolean).join('');
     const items = clockMenuItemsHtml(p, viewer);
-    return `<div class="me-menu" role="menu" data-role="team-menu" data-emp="${esc(p.emp_no)}">${info ? `<div class="me-mi-info" data-role="team-info">${info}</div>` : ''}${items || '<div class="me-mi-none">這位同仁目前沒有可用的動作</div>'}</div>`;
+    return `<div class="me-menu" role="menu" data-role="team-menu" data-emp="${esc(p.emp_no)}">${info ? `<div class="me-mi-info${clocks ? '' : ' me-hire-only'}" data-role="team-info">${info}</div>` : ''}${items || '<div class="me-mi-none">這位同仁目前沒有可用的動作</div>'}</div>`;
+  }
+
+  // 手機底部分頁列（.m-tabs）實際上緣：量實際矩形（高度會跟字體倍率、iPhone 底部安全區變，不寫死）；電腦版沒有分頁列（display:none、高度 0）→ 視窗高
+  function bottomEdge() {
+    const vh = window.innerHeight;
+    const tabs = document.querySelector('.m-tabs');
+    const r = tabs && tabs.getBoundingClientRect ? tabs.getBoundingClientRect() : null;
+    return r && r.height > 0 && r.top < vh ? r.top : vh;
+  }
+  // 手機上方黏住的頁名列（.m-bar）下緣；沒有＝0
+  function topEdge() {
+    const bar = document.querySelector('.m-bar');
+    const r = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+    return r && r.height > 0 ? Math.max(0, r.bottom) : 0;
+  }
+
+  // 「⋯」選單放哪：先往下；下面放不下（含被底部分頁列蓋住）改往上；上下都放不下就把頁面捲到放得下；
+  // 視窗本身比選單還矮才限高、讓選單自己捲。只量位置、不動資料與請求。
+  function placeMenu() {
+    if (!menuEmp || typeof window === 'undefined' || typeof document === 'undefined' || typeof el.querySelector !== 'function') return;
+    const menu = el.querySelector('[data-role="team-menu"]');
+    const dots = el.querySelector('[data-act="row-menu"][aria-expanded="true"]');
+    if (!menu || !dots || !menu.getBoundingClientRect || !menu.classList) return;
+    const gap = 8;
+    const fits = () => { const r = menu.getBoundingClientRect(); return r.top >= topEdge() + gap && r.bottom <= bottomEdge() - gap; };
+    menu.classList.remove('is-up', 'is-fit');
+    menu.style.maxHeight = '';
+    if (fits()) return;
+    menu.classList.add('is-up');
+    if (fits()) return;
+    // 上下都放不下：往下放，把頁面往上捲一段（選單是絕對定位，頁面會跟著變長，最後一列也捲得動）
+    menu.classList.remove('is-up');
+    const r0 = menu.getBoundingClientRect();
+    const need = r0.bottom - (bottomEdge() - gap);
+    const room = r0.top - (topEdge() + gap);
+    if (need > 0 && room > 0 && typeof window.scrollBy === 'function') window.scrollBy(0, Math.min(need, room));
+    if (fits()) return;
+    // 還是放不下（視窗比選單矮）：選單限高、自己捲
+    const r1 = menu.getBoundingClientRect();
+    const up = r1.top - (topEdge() + gap) > bottomEdge() - gap - r1.top;
+    if (up) menu.classList.add('is-up');
+    const avail = Math.floor(up ? dots.getBoundingClientRect().top + 6 - (topEdge() + gap) : bottomEdge() - gap - menu.getBoundingClientRect().top);
+    menu.classList.add('is-fit');
+    menu.style.maxHeight = Math.max(120, avail) + 'px';
   }
 
   function statusHtml(p) {
@@ -982,6 +1041,7 @@ export function mountTeam(el, env) {
       <td class="c-name">${esc(p.name)}</td>
       <td class="c-title">${esc(p.title_name || '—')}</td>
       <td class="c-unit">${esc(p.unit_name || '—')}</td>
+      <td class="c-hire" data-role="team-hire">${esc(p.hire_date || '—')}</td>
       <td class="c-br"></td>
       <td class="c-status">${statusHtml(p)}</td>
       <td class="c-act"><button type="button" class="me-dots" data-act="row-menu" data-emp="${esc(p.emp_no)}" aria-label="${esc(p.name)} 的更多動作" aria-haspopup="menu" aria-expanded="${open}">⋯</button>${open ? menuHtml(p) : ''}</td>
@@ -1012,14 +1072,15 @@ export function mountTeam(el, env) {
       </div>
       ${unopenedNoteHtml(c)}
       ${failRows}
-      <div class="me-card is-list"><table class="me-table"><thead><tr><th>編號</th><th>姓名</th><th>職稱</th><th>單位</th><th>狀態</th><th></th></tr></thead>
-        <tbody data-role="team-rows">${list.map(rowHtml).join('') || '<tr><td class="c-none" colspan="6">沒有符合的同仁</td></tr>'}</tbody></table></div>
+      <div class="me-card is-list"><table class="me-table"><thead><tr><th>編號</th><th>姓名</th><th>職稱</th><th>單位</th><th class="c-hire">到職日</th><th>狀態</th><th></th></tr></thead>
+        <tbody data-role="team-rows">${list.map(rowHtml).join('') || '<tr><td class="c-none" colspan="7">沒有符合的同仁</td></tr>'}</tbody></table></div>
       <p class="me-note">只列你單位的同仁，不含手機、生日、地址。新增同仁會當場建好打卡編號。${f ? '（已套用提醒篩選）' : ''}狀態空白＝在職而且已開通；改名、登記離職等動作在每列的「⋯」。</p>
     </div>`;
     if (hadFocus && typeof el.querySelector === 'function') {
       const s = el.querySelector('[data-role="team-search"]');
       if (s && typeof s.focus === 'function') { s.focus(); try { s.setSelectionRange(q.length, q.length); } catch (e) { /* 不影響 */ } }
     }
+    placeMenu();
   }
 
   const envOf = () => ({ ctx, mod, viewer, org, myUnit: unit, myUnitName: unitName, reload: load });
@@ -1069,15 +1130,18 @@ export function mountTeam(el, env) {
     if (el.contains && !el.contains(t)) { menuEmp = ''; draw(); }
   }
   function onKey(e) { if (e.key === 'Escape' && menuEmp) { menuEmp = ''; draw(); } }
+  function onResize() { placeMenu(); }
 
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
   el.addEventListener('input', onInput);
   if (typeof document !== 'undefined' && document.addEventListener) { document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey); }
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', onResize);
   load();
   return () => {
     alive = false;
     el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); el.removeEventListener('input', onInput);
     if (typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onKey); }
+    if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', onResize);
   };
 }
