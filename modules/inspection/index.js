@@ -16,7 +16,7 @@ function renderView(el, ctx) {
   if (typeof viewUnmount === 'function') viewUnmount();
   viewUnmount = null;
   while (el.firstChild) el.removeChild(el.firstChild);
-  addStyle(el);
+  addStyle(el, ctx.viewId);
   const host = document.createElement('div');
   host.className = 'ip-wrap';
   el.appendChild(host);
