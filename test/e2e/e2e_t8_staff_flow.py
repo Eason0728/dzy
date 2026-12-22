@@ -128,6 +128,8 @@ def main():
             check(staff.locator('.toast-warn:has-text("沒有權限")').count() == 0, '已登入打開 #/claim 不跳「沒有權限」')
             staff.screenshot(path=os.path.join(SHOTS, 'staff-home-375.png'), full_page=True)
             staff.goto(base + '/index.html#/me/profile')
+            staff.wait_for_selector('[data-role="id-card"]')
+            staff.click('[data-act="edit-profile"]')   # 2026-12-22 改版：修改表單按了「修改資料」才展開
             staff.wait_for_selector('#me-phone')
             tabs = staff.locator('[data-role="view-nav"] .nav-item').all_inner_texts()
             check(any('個人資料' in t for t in tabs) and not any('待審核' in t for t in tabs), '一般同仁在「我的資料」看不到「待審核」分頁：%s' % tabs)

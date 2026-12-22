@@ -80,6 +80,7 @@ class Mock11(MockBackend):
             'DZY903': {'enabled': False},
         }
         self.perm_calls = []
+        self.map_saves = []   # permMapSave 收到的 payload（含 preview）；2026-12-23 驗「跨身分的改動一起送出」用
 
     # ---- 輔助 ----
     def _who(self, body):
@@ -148,6 +149,7 @@ class Mock11(MockBackend):
         if not self.inited and action != 'permAuditList':
             return self._err('not_inited', '權限分頁還沒初始化，請系統管理者先按「初始化」')
         if action == 'permMapSave':
+            self.map_saves.append(json.loads(json.dumps(p)))
             add, rem = p.get('add') or [], p.get('remove') or []
             for a in add:
                 if a['perm'] in LOCKED and not is_admin:
@@ -275,6 +277,11 @@ def main():
                 pg.wait_for_selector('[data-role="view-nav"] .nav-item')
                 return pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()
 
+            def open_ex_form(pg):
+                if pg.locator('[data-role="ex-form"]').is_hidden():
+                    pg.click('[data-act="ex-new"]')
+                pg.wait_for_selector('[data-role="ex-form"]:not([hidden])')
+
             def has_toast(pg, text):
                 try:
                     pg.wait_for_selector('.toast:has-text("%s")' % text, timeout=4000)
@@ -297,19 +304,23 @@ def main():
             dlg(ad, '確定')
             ad.wait_for_selector('[data-role="perm-map"] [data-role="feature-row"]')
             check(mock.inited is True and 'permInit' in mock.perm_calls, '按確定後呼叫 permInit')
-            groups = [g.get_attribute('data-group') for g in ad.locator('[data-role="role-list"] .pm-group').all()]
+            groups = [g.get_attribute('data-group') for g in ad.locator('[data-role="role-list"] .pu-rg').all()]
             check(groups == ['store', 'office', 'hq-dept', 'hq-top'], '★左側身分分組（20 條預設規則都對得到身分，沒有「其他」）：%s' % groups)
-            gtitles = ad.locator('.pm-group-title').all_inner_texts()
+            gtitles = ad.locator('.pu-rg-t').all_inner_texts()
             check(gtitles == ['門市（含中央工廠）', '品牌辦公室', '總部（依部門）', '總部（不分部門）'], '分組標題：%s' % gtitles)
-            check(ad.locator('.pm-role').count() == 18, '身分共 18 列（門市 3、辦公室 3、總部依部門 8、不分部門 4＝總監＋執行長／總經理／董事長），實際 %d' % ad.locator('.pm-role').count())
-            hq_names = ad.locator('[data-group="hq-dept"] .pm-role span').all_inner_texts()
+            check(ad.locator('.pu-role').count() == 18, '身分共 18 列（門市 3、辦公室 3、總部依部門 8、不分部門 4＝總監＋執行長／總經理／董事長），實際 %d' % ad.locator('.pu-role').count())
+            hq_names = ad.locator('[data-group="hq-dept"] .pu-role span').all_inner_texts()
             check('人資部・全部職稱' in hq_names and '人資部・總監' in hq_names, '總部依部門兩列：%s' % hq_names)
-            role = lambda name: ad.locator('.pm-role', has=ad.locator('span', has_text=name)).first
+            role = lambda name: ad.locator('.pu-role', has=ad.locator('span', has_text=name)).first
             check('3 人' in role('店長').inner_text(), '身分顯示人數（店長 3 人）：%s' % role('店長').inner_text().replace('\n', ' '))
             role('店長').click()
             perms_order = [r.get_attribute('data-perm') for r in ad.locator('[data-role="feature-row"]').all()]
-            check(perms_order == MOCK_GRANTABLE,
-                  '★右側功能列（＝後端 grantable，共 %d 列；2026-10-30 作廢巡檢 insp-void、2026-11-13 att.void）、順序正確：%s' % (len(MOCK_GRANTABLE), perms_order))
+            # 2026-12-22 改外觀：右側依「人／店／錢／系統設定／公告與我」分組，列的順序變成「組內照 grantable 順序」；一個開關都不能漏
+            grp_rows = ad.evaluate("() => Array.from(document.querySelectorAll('[data-role=\"group-title\"]')).map((g) => { const out = []; let n = g.nextElementSibling; while (n && n.getAttribute('data-role') === 'feature-row') { out.push(n.getAttribute('data-perm')); n = n.nextElementSibling; } return [g.textContent.trim(), out]; })")
+            in_order = all([MOCK_GRANTABLE.index(a) < MOCK_GRANTABLE.index(b) for rows in [g[1] for g in grp_rows] for a, b in zip(rows, rows[1:])])
+            check(sorted(perms_order) == sorted(MOCK_GRANTABLE) and len(perms_order) == len(MOCK_GRANTABLE) and in_order,
+                  '★右側功能列（＝後端 grantable，共 %d 列一個不少、不重複；組內照 grantable 順序）：%s' % (len(MOCK_GRANTABLE), perms_order))
+            check([g[0] for g in grp_rows] == ['人', '店', '錢', '系統設定', '公告與我'], '★功能分組標題：%s' % [g[0] for g in grp_rows])
             sw = lambda pg, perm: pg.locator('[data-role="feature-row"][data-perm="%s"] [data-act="toggle"]' % perm)
             on = lambda pg, perm: sw(pg, perm).get_attribute('aria-checked') == 'true'
             check(on(ad, 'audit.read.own') and not on(ad, 'dorm.read') and not on(ad, 'audit.read'), '店長：看自己店稽核＝開，其餘關')
@@ -326,7 +337,7 @@ def main():
             # 開關 → 底部摘要 → 還原 → 再開 → 儲存（preview 名單 → 取消 → 儲存 → 確認）
             role('店長').click()
             sw(ad, 'dorm.read').click()
-            check(on(ad, 'dorm.read') and ad.inner_text('[data-role="bar-msg"]').strip() == '未儲存：店長 多了『看宿舍清單』', '★未儲存摘要「店長 多了『看宿舍清單』」：%s' % ad.inner_text('[data-role="bar-msg"]'))
+            check(on(ad, 'dorm.read') and ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：店長・看宿舍清單 關 → 開', '★底列摘要一律寫身分「改了 1 項：店長・看宿舍清單 關 → 開」（2026-12-23）：%s' % ad.inner_text('[data-role="bar-msg"]'))
             check(len(mock.perm_calls) == n_perm_calls, '開關只改畫面，不打後端')
             ad.screenshot(path=os.path.join(SHOTS, 'perms-b-desktop.png'), full_page=False)
             ad.click('[data-act="revert"]')
@@ -334,7 +345,7 @@ def main():
             sw(ad, 'dorm.read').click()
             sw(ad, 'dorm.write').click()
             sw(ad, 'dorm.write').click()
-            check(ad.inner_text('[data-role="bar-msg"]').strip() == '未儲存：店長 多了『看宿舍清單』', '開了又關回去的不算變更')
+            check(ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：店長・看宿舍清單 關 → 開', '開了又關回去的不算變更')
             ad.click('[data-act="save"]')
             ad.wait_for_selector('[data-role="preview-body"]')
             ptxt = ad.inner_text('.dialog-body')
@@ -353,7 +364,7 @@ def main():
             check(on(ad, 'dorm.read'), '儲存後重讀，開關維持開')
             # 關掉＝移除規則
             sw(ad, 'dorm.read').click()
-            check('少了『看宿舍清單』' in ad.inner_text('[data-role="bar-msg"]'), '關掉：摘要「少了」')
+            check('看宿舍清單 開 → 關' in ad.inner_text('[data-role="bar-msg"]'), '關掉：摘要「開 → 關」')
             ad.click('[data-act="save"]')
             ad.wait_for_selector('[data-role="preview-body"]')
             dlg(ad, '確認儲存')
@@ -364,8 +375,36 @@ def main():
             sw(ad, 'dorm.read').click()
             sw(ad, 'dorm.write').click()
             sw(ad, 'audit.read.brand').click()
-            check('等 3 項' in ad.inner_text('[data-role="bar-msg"]'), '多筆摘要「等 3 項」：%s' % ad.inner_text('[data-role="bar-msg"]'))
+            check('改了 3 項' in ad.inner_text('[data-role="bar-msg"]'), '多筆摘要「改了 3 項」：%s' % ad.inner_text('[data-role="bar-msg"]'))
             ad.locator('[data-act="revert"]').dispatch_event('click')   # 「已儲存」提示可能還蓋在還原鈕上（機器忙時更久），直接觸發按鈕
+
+            # 2026-12-23 跨身分：改店長一項 → 切到人資部・總監，底列仍要寫是店長的改動＋提示；再改人資部・總監一項；看名單再儲存的 payload 同時含兩個身分
+            bar = lambda: ad.inner_text('[data-role="bar-msg"]').strip()
+            role('店長').click()
+            sw(ad, 'dorm.read').click()
+            bar_a = bar()
+            check(bar_a == '改了 1 項：店長・看宿舍清單 關 → 開', '★改店長一項、目前選店長：%s' % bar_a)
+            role('人資部・總監').click()
+            bar_b = bar()
+            print('    [底列原文] 改店長一項後切到人資部・總監：%r' % bar_b)
+            check('改了 1 項：店長・看宿舍清單 關 → 開' in bar_b and '含其他身分的改動，儲存會一起送出' in bar_b, '★切到別的身分：底列仍寫「店長」並提示含其他身分的改動：%r' % bar_b)
+            check(ad.locator('.pu-role.is-active', has_text='人資部・總監').count() == 1 and '●' in ad.locator('.pu-role', has=ad.locator('span', has_text='店長')).first.inner_text(), '左側清單店長旁有 ●、目前選的是人資部・總監')
+            sw(ad, 'att.extra').click()
+            bar_c = bar()
+            print('    [底列原文] 再改人資部・總監一項後：%r' % bar_c)
+            check(bar_c.startswith('改了 2 項：') and '店長・看宿舍清單 關 → 開' in bar_c and '人資部・總監・' in bar_c and '含其他身分的改動，儲存會一起送出' in bar_c, '★兩個身分各改一項：兩個身分名都寫、仍有提示：%r' % bar_c)
+            n_saves = len(mock.map_saves)
+            n_rules2 = len(mock.rules)
+            ad.click('[data-act="save"]')
+            ad.wait_for_selector('[data-role="preview-body"]')
+            pv_payload = mock.map_saves[-1]
+            adds = sorted((a['ladder'], a['dept'], a['title'], a['perm']) for a in (pv_payload.get('add') or []))
+            check(len(mock.map_saves) == n_saves + 1 and pv_payload.get('preview') is True and ('store', '', 'sm', 'dorm.read') in adds and ('hq', 'hr', 'hm', 'att.extra') in adds,
+                  '★看名單再儲存的 payload 仍同時含兩個身分的新增：%s' % adds)
+            dlg(ad, '取消')
+            check(len(mock.rules) == n_rules2, '取消：不寫入')
+            ad.locator('[data-act="revert"]').dispatch_event('click')
+            check('沒有未儲存' in bar(), '放棄後還原：%s' % bar())
 
             # 搜尋同仁（permWho）
             ad.fill('[data-role="who-input"]', 'DZY901')
@@ -413,16 +452,23 @@ def main():
             # ============ ③ 個別例外 ============
             ad.evaluate("() => { window.location.hash = '#/perms/ex'; }")
             ad.wait_for_selector('[data-role="ex-item"]')
-            check(ad.locator('[data-role="ex-item"]').count() == 2, '例外清單 2 筆')
+            # 2026-12-22 改外觀：「有效」「過期、已撤銷」分兩段切換；新增表單按「＋ 新增例外」才開；撤銷收進每列「⋯」
+            check(ad.locator('[data-role="ex-form"]').is_hidden() and ad.locator('[data-role="ex-new"]').is_visible(), '新增表單預設收起、有「＋ 新增例外」鈕')
+            check(ad.locator('[data-role="ex-item"]').count() == 1, '有效段 1 筆')
             first = ad.locator('[data-role="ex-item"]').first
-            check(first.get_attribute('data-ex') == 'X001', '生效中排前面、過期排後面')
+            first_txt = first.inner_text()   # 切到另一段之前先記下來
+            check(first.get_attribute('data-ex') == 'X001', '生效中的在「有效」段')
+            ad.click('[data-act="seg"][data-seg="other"]')
+            check(ad.locator('[data-role="ex-item"]').count() == 1 and ad.locator('[data-role="ex-item"]').first.get_attribute('data-ex') == 'X002', '過期的在「過期、已撤銷」段（兩段合計 2 筆）')
             exp = ad.locator('[data-role="ex-item"][data-ex="X002"]')
             # 2026-10-26 A-15 起改用 .is-dim class（components.css opacity .6），不再是內嵌 style；看 class＋實際算出來的透明度
             check('已過期' in exp.inner_text() and 'is-dim' in (exp.get_attribute('class') or '')
                   and float(exp.evaluate("el => getComputedStyle(el).opacity")) < 1, '過期那筆灰掉並標「已過期」')
-            check('王小明' in first.inner_text() and '看宿舍清單' in first.inner_text() and '多給' in first.inner_text() and '到 2099-12-31' in first.inner_text()
-                  and '代理宿舍業務' in first.inner_text() and 'u-admin' in first.inner_text(), '清單欄位：同仁、功能、多給、到期、原因、建立者')
+            check('王小明' in first_txt and '看宿舍清單' in first_txt and '多給' in first_txt and '到 2099-12-31' in first_txt
+                  and '代理宿舍業務' in first_txt and 'u-admin' in first_txt, '清單欄位：同仁、功能、多給、到期、原因、建立者')
+            ad.click('[data-act="seg"][data-seg="live"]')
             # 驗證：原因必填
+            open_ex_form(ad)
             ad.fill('[data-role="ex-who"]', 'DZY001 王小明')
             ad.click('[data-role="ex-submit"]')
             check('原因必填' in ad.inner_text('[data-role="ex-error"]'), '原因空白 → 「原因必填」')
@@ -430,6 +476,17 @@ def main():
             ad.fill('[data-role="ex-note"]', '測試')
             ad.click('[data-role="ex-submit"]')
             check('找不到這位同仁' in ad.inner_text('[data-role="ex-error"]'), '同仁找不到 → 中文提示')
+            # 2026-12-23「取消」＝清空回預設值再收起；重開不留舊值
+            first_perm = ad.eval_on_selector('[data-role="ex-perm"]', 'el => el.options[0].value')
+            ad.select_option('[data-role="ex-perm"]', 'audit.read')
+            ad.select_option('[data-role="ex-mode"]', 'remove')
+            ad.fill('[data-role="ex-until"]', '2099-06-30')
+            ad.click('[data-act="ex-cancel"]')
+            check(ad.locator('[data-role="ex-form"]').is_hidden(), '★取消：表單收起')
+            open_ex_form(ad)
+            vals = ad.evaluate("() => ['ex-who', 'ex-note', 'ex-until', 'ex-perm', 'ex-mode'].map((r) => document.querySelector('[data-role=\"' + r + '\"]').value)")
+            check(vals == ['', '', '', first_perm, 'add'] and ad.locator('[data-role="ex-error"]').is_hidden() and ad.locator('[data-role="ex-hint"]').is_hidden(),
+                  '★取消後重開：欄位清空、下拉回第一項、錯誤與提示收起：%s' % vals)
             # 新增：拿掉看全部店稽核 → 提示
             ad.fill('[data-role="ex-who"]', '王小明')
             ad.select_option('[data-role="ex-perm"]', 'audit.read')
@@ -444,14 +501,21 @@ def main():
             check(lx['emp_no'] == 'DZY001' and lx['perm'] == 'audit.read' and lx['mode'] == 'remove' and lx['until'] == '2099-06-30' and lx['note'] == '暫時不給看全部', '送出 payload 正確：%s' % lx)
             check('拿掉' in ad.inner_text('[data-role="ex-item"][data-ex="X003"]'), '新例外出現在清單（拿掉）')
             # 撤銷
+            ad.click('[data-role="ex-item"][data-ex="X003"] [data-role="menu-btn"]')
             ad.click('[data-role="ex-item"][data-ex="X003"] [data-act="revoke"]')
+            check('王小明' in ad.inner_text('.dialog-body') and '拿掉看全部店稽核' in ad.inner_text('.dialog-body'), '撤銷確認框寫出是誰、哪一筆：%s' % ad.inner_text('.dialog-body'))
             dlg(ad, '取消')
             check(mock.exs[-1]['active'] is True, '撤銷前確認，取消不撤')
+            ad.click('[data-role="ex-item"][data-ex="X003"] [data-role="menu-btn"]')
             ad.click('[data-role="ex-item"][data-ex="X003"] [data-act="revoke"]')
             dlg(ad, '確定')
+            ad.wait_for_function("() => !document.querySelector('[data-role=\"ex-item\"][data-ex=\"X003\"]')")
+            ad.click('[data-act="seg"][data-seg="other"]')
             ad.wait_for_selector('[data-role="ex-item"][data-ex="X003"][data-status="revoked"]')
-            check(mock.exs[-1]['active'] is False and ad.locator('[data-role="ex-item"][data-ex="X003"] [data-act="revoke"]').count() == 0, '★撤銷後標「已撤銷」並移除撤銷鈕')
+            check(mock.exs[-1]['active'] is False and ad.locator('[data-role="ex-item"][data-ex="X003"] [data-act="revoke"]').count() == 0 and ad.locator('[data-role="ex-item"][data-ex="X003"] [data-role="menu-btn"]').count() == 0, '★撤銷後標「已撤銷」並移除撤銷鈕（移到「過期、已撤銷」段）')
+            ad.click('[data-act="seg"][data-seg="live"]')
             # 2026-10-26 指定門市只看考勤（docs/att-support/spec.md §2）：admin 選了才出現門市下拉，送出 att.view@<門市>、只能多給
+            open_ex_form(ad)
             check(ad.locator('[data-role="ex-unit-field"]').is_hidden(), '門市下拉預設不顯示')
             ad.select_option('[data-role="ex-perm"]', '__att_view__')
             check(ad.locator('[data-role="ex-unit-field"]').is_visible(), '★選「指定門市只看考勤」→ 出現門市下拉')
@@ -468,6 +532,7 @@ def main():
             lx = mock.last_ex
             check(lx['perm'] == 'att.view@mala-gf' and lx['mode'] == 'add' and lx['emp_no'] == 'DZY002', '★送出 att.view@mala-gf、mode add：%s' % lx)
             check('只看考勤（麻的小辛辣 新竹光復）' in ad.inner_text('[data-role="ex-item"][data-ex="X004"]'), '清單顯示「只看考勤（麻的小辛辣 新竹光復）」')
+            open_ex_form(ad)
             ad.select_option('[data-role="ex-perm"]', 'dorm.read')
             check(ad.locator('[data-role="ex-unit-field"]').is_hidden() and not ad.locator('[data-role="ex-mode"]').is_disabled(), '換回其他功能 → 門市下拉收起、模式可選')
 
@@ -502,25 +567,25 @@ def main():
             for r in ('/perms/map', '/perms/ex', '/perms/stores', '/perms/audit'):
                 mob.evaluate("(r) => { window.location.hash = r; }", r)
                 mob.wait_for_timeout(500)
-                mob.wait_for_selector('[data-role="view-content"] .card')
+                mob.wait_for_selector('[data-role="view-content"] .pu-root')
                 sw = mob.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
                 check(sw[0] <= sw[1], '手機 375 寬 %s 無橫向捲動（scrollWidth %d ≤ %d）' % (r, sw[0], sw[1]))
             mob.evaluate("() => { window.location.hash = '#/perms/map'; }")
             mob.wait_for_selector('[data-role="feature-row"]')
-            mob.locator('.pm-role', has=mob.locator('span', has_text='店長')).first.click()
+            mob.select_option('[data-role="role-select"]', label='店長（3 人）')   # 手機：身分清單換成下拉
             mob.locator('[data-perm="dorm.read"] [data-act="toggle"]').click()
             mob.wait_for_selector('[data-act="save"]:not([disabled])')
             sw = mob.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
             check(sw[0] <= 375, '★手機 375 寬 對照表（選身分＋有未儲存變更）scrollWidth %d ≤ 375' % sw[0])
-            rl = mob.evaluate("() => { const l = document.querySelector('[data-role=\"role-list\"]').getBoundingClientRect(); const p = document.querySelector('[data-role=\"role-panel\"]').getBoundingClientRect(); return [l.top, p.top, document.querySelector('[data-role=\"role-list\"]').scrollHeight > document.querySelector('[data-role=\"role-list\"]').clientHeight]; }")
-            check(rl[0] < rl[1] and rl[2], '手機：身分清單在上、可捲動（清單 top %d < 功能 top %d）' % (rl[0], rl[1]))
+            rl = mob.evaluate("() => { const l = document.querySelector('[data-role=\"role-select\"]').getBoundingClientRect(); const p = document.querySelector('[data-role=\"role-panel\"]').getBoundingClientRect(); return [l.top, p.top, document.querySelectorAll('[data-role=\"role-select\"] option').length > 5]; }")
+            check(rl[0] < rl[1] and rl[2], '手機：身分下拉在上、選項是全部身分（下拉 top %d < 功能 top %d）' % (rl[0], rl[1]))
             mob.screenshot(path=os.path.join(SHOTS, 'perms-b-375.png'), full_page=True)
 
             # ============ ② 人資主管（非 admin） ============
             hr = open_as('hrm', '/perms/map')
             hr.wait_for_selector('[data-role="feature-row"]')
             check(tabs(hr) == ['對照表', '個別例外'], '★人資主管有「對照表」「個別例外」兩個分頁（沒有店別對照、權限異動），實際：%s' % tabs(hr))
-            hr.locator('.pm-role', has=hr.locator('span', has_text='店長')).first.click()
+            hr.locator('.pu-role', has=hr.locator('span', has_text='店長')).first.click()
             lk = hr.locator('[data-role="feature-row"][data-locked="1"]')
             check(lk.count() == len(LOCKED), '鎖住的 %d 列仍顯示（含薪酬管理、損益定稿）' % len(LOCKED))
             check(lk.locator('[data-act="toggle"][disabled]').count() == len(LOCKED), '★鎖碼 %d 列對非 admin：開關 disabled（含薪酬管理、損益定稿）' % len(LOCKED))
@@ -546,7 +611,7 @@ def main():
             # 自改 → perm_self 中文
             hr.evaluate("() => { window.location.hash = '#/perms/map'; }")
             hr.wait_for_selector('[data-role="feature-row"]')
-            hr.locator('.pm-role', has=hr.locator('span', has_text='人資部・總監')).first.click()
+            hr.locator('.pu-role', has=hr.locator('span', has_text='人資部・總監')).first.click()
             hr.locator('[data-perm="audit.read"] [data-act="toggle"]').click()
             hr.click('[data-act="save"]')
             check(has_toast(hr, '你自己的權限'), '★改到自己 → perm_self 中文提示（2026-10-29 起優先顯示後端人話「這次修改會改變你自己的權限…」）')
@@ -562,7 +627,8 @@ def main():
             # 直接打網址進 admin 分頁 → 彈回首頁
             # 人資主管的個別例外：功能下拉只有三碼（2026-10-26 加公告管理）；清單只有後端回的那三碼的例外（這裡沒有）
             hr.evaluate("() => { window.location.hash = '#/perms/ex'; }")
-            hr.wait_for_selector('[data-role="ex-perm"]')
+            hr.wait_for_selector('[data-role="ex-new"]')
+            open_ex_form(hr)
             opts = hr.locator('[data-role="ex-perm"] option').all_inner_texts()
             check(opts == ['收支作廢', '額外考勤核定', '人資考勤代理', '公告管理'], '★人資主管個別例外只能選四碼（含人資考勤代理 att.void、公告管理＝後端 STORE_HR_GRANTABLE）：%s' % opts)
             check(hr.locator('[data-role="ex-unit-field"]').count() == 0, '★人資主管沒有「指定門市只看考勤」（也沒有門市下拉）')
@@ -603,7 +669,7 @@ def main():
 
             # ============ ⑧ enabled:false 不顯示 ============
             off = open_as('DZY903', '/me/profile')
-            off.wait_for_selector('[data-role="form"]')
+            off.wait_for_selector('[data-role="form"]', state='attached')   # 2026-12-22 改版：修改表單預設收合（還在 DOM、看不到）
             off.wait_for_timeout(600)
             check('myPerms' in mock.perm_calls and off.locator('[data-role="my-perms"]').count() == 0, '★myPerms enabled:false → 不顯示「我能用的功能」')
 
@@ -612,8 +678,8 @@ def main():
             dr = open_as('admin', None, query='?dryrun=1')
             dr.evaluate("() => { window.location.hash = '#/perms/map'; }")
             dr.wait_for_selector('[data-role="feature-row"]')
-            check(dr.locator('.pm-role').count() == 18, '試跑模式：permMapGet 讀得到（18 個身分）')
-            dr.locator('.pm-role', has=dr.locator('span', has_text='店長')).first.click()
+            check(dr.locator('.pu-role').count() == 18, '試跑模式：permMapGet 讀得到（18 個身分）')
+            dr.locator('.pu-role', has=dr.locator('span', has_text='店長')).first.click()
             dr.locator('[data-perm="dorm.write"] [data-act="toggle"]').click()
             dr.click('[data-act="save"]')
             dr.wait_for_selector('.toast:has-text("試跑模式不會寫入")')

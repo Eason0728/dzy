@@ -4,10 +4,12 @@
  * 2026-10-29：admin 與人資主管多一個「兼任店長」→ 出現門市下拉，送出 store.sm@<門市>（docs/att-hr-acting/spec.md）。
  * 清單：同仁、功能、多給／拿掉、到期、原因、建立者；過期與已撤銷灰掉；可撤銷。
  * 新增：同仁（編號或姓名，名單取自 staffList）、功能、模式、到期日（可空）、原因（必填 ≤50 字）。
+ * 2026-12-22 改外觀（只改畫面，請求、欄位、顯示條件都沒動）：一筆一列（同仁、多給／拿掉什麼、原因、到期、「⋯」裡撤銷）；
+ * 「有效」與「過期、已撤銷」分兩段切換；工具列有搜尋（姓名、編號、功能、原因）；新增表單按「＋ 新增例外」才展開。
  */
 'use strict';
 
-import { exFeatureList, ATT_VIEW_CHOICE, ATT_VIEW_CHOICE_NAME, attViewCode, ACTING_CHOICE, ACTING_CHOICE_NAME, actingCode, STAFF_ADD_CHOICE, STAFF_ADD_CHOICE_NAME, staffAddCode, SCHED_ADMIN_CHOICE, SCHED_ADMIN_CHOICE_NAME, schedAdminCode, PAYROLL_STORE_CHOICE, PAYROLL_STORE_CHOICE_NAME, payrollStoreCode, parsePayrollStores, payrollStoreLabel, featureName, errorText, exStatus, untilText, sortExItems, resolvePerson, removeAuditReadHint } from '../lib.js';
+import { exFeatureList, ATT_VIEW_CHOICE, ATT_VIEW_CHOICE_NAME, attViewCode, ACTING_CHOICE, ACTING_CHOICE_NAME, actingCode, STAFF_ADD_CHOICE, STAFF_ADD_CHOICE_NAME, staffAddCode, SCHED_ADMIN_CHOICE, SCHED_ADMIN_CHOICE_NAME, schedAdminCode, PAYROLL_STORE_CHOICE, PAYROLL_STORE_CHOICE_NAME, payrollStoreCode, parsePayrollStores, payrollStoreLabel, featureName, errorText, exStatus, untilText, resolvePerson, removeAuditReadHint, exSegments, exMatches, daysLeft, noPermText, PU_CSS, PU_SEARCH_ICON, puMenuHtml, puBindMenus, puTrack } from '../lib.js';
 
 export function mountEx(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -22,13 +24,19 @@ export function mountEx(el, ctx) {
   let payStores = null;   // 薪資門市清單（只在 admin 開表單時讀；null＝沒讀到，改手動輸入）
   let payStoresTried = false;
   let notInited = false;
+  let seg = 'live';   // 清單分段：live＝有效、other＝過期與已撤銷
+  let query = '';
+  let unbindMenus = null;
+  const stopTrack = puTrack(el);
 
-  el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+  const styled = (inner) => `<style>${PU_CSS}</style>${inner}`;
+  const msgCard = (text, title) => styled(`<div class="pu-root"><div class="pu-card pu-msg">${title ? `<b>${esc(title)}</b>` : ''}${esc(text)}</div></div>`);
+  el.innerHTML = styled('<div class="pu-root"><div class="pu-card pu-msg"><span class="text-muted">讀取中…</span></div></div>');
 
   async function load() {
     const [r, s] = await Promise.all([ctx.api.call('perms', 'permExList', {}), ctx.api.call('perms', 'staffList', {})]);
     if (!alive) return;
-    if (!r.ok) { el.innerHTML = `<div class="card"><p>${esc(r.error || '讀不到例外清單')}</p></div>`; return; }
+    if (!r.ok) { const np = noPermText(r, 'ex'); el.innerHTML = msgCard(np || r.error || '讀不到例外清單', np ? '沒有權限' : ''); return; }
     notInited = r.data.inited === false;
     items = r.data.items || [];
     units = Array.isArray(r.data.att_view_units) ? r.data.att_view_units : [];
@@ -48,23 +56,47 @@ export function mountEx(el, ctx) {
   // 清單顯示名稱用：兩份門市清單合起來
   const allUnits = () => units.concat(actingUnits, staffAddUnits, schedUnits);
 
-  function listHtml() {
-    if (!items.length) return '<div class="card"><p class="text-muted" data-role="ex-empty">目前沒有任何例外。</p></div>';
-    return sortExItems(items).map((x) => {
-      const st = exStatus(x);
-      const modeTag = x.mode === 'remove' ? '<span class="tag tag-danger">拿掉</span>' : '<span class="tag tag-ok">多給</span>';
-      return `<div class="card stack${st.dim ? ' is-dim' : ''}" data-role="ex-item" data-ex="${esc(x.ex_id)}" data-status="${esc(x.status)}">
-        <div class="card-row"><div class="card-title">${esc(x.name || '')} ${esc(x.emp_no)}</div><span class="tag${st.dim ? '' : ' tag-ok'}">${st.text}</span></div>
-        <div>${modeTag} ${esc(featureName(x.perm, allUnits(), payStores))}　<span class="text-muted">${esc(untilText(x.until))}</span></div>
-        <div class="text-muted">原因：${esc(x.note)}　建立者：${esc(x.created_by)}${x.created_at ? `（${esc(String(x.created_at).slice(0, 10))}）` : ''}</div>
-        ${st.revocable ? `<div><button type="button" class="btn btn-secondary" data-act="revoke" data-ex="${esc(x.ex_id)}">撤銷</button></div>` : ''}
+  function exRowHtml(x) {
+    const st = exStatus(x);
+    const dl = x.until ? daysLeft(x.until) : null;
+    const soon = !st.dim && dl !== null && dl >= 0 && dl <= 14;
+    const modeTag = x.mode === 'remove' ? '<span class="pu-tag is-del">拿掉</span>' : '<span class="pu-tag is-add">多給</span>';
+    const act = st.revocable ? puMenuHtml('更多動作', [{ text: '撤銷', act: 'revoke', attrs: `data-ex="${esc(x.ex_id)}"` }]) : '';
+    return `<div class="pu-ex-r${st.dim ? ' is-dim' : ''}${act ? ' has-act' : ''}" data-role="ex-item" data-ex="${esc(x.ex_id)}" data-status="${esc(x.status)}">
+        <div class="pu-c-who"><b>${esc(x.name || '')}</b><span class="pu-sub">${esc(x.emp_no)}</span></div>
+        <div class="pu-c-perm">${modeTag}<span>${esc(featureName(x.perm, allUnits(), payStores))}</span></div>
+        <div class="pu-c-note"><span>${esc(x.note)}</span><span class="pu-sub">建立者：${esc(x.created_by)}${x.created_at ? `（${esc(String(x.created_at).slice(0, 10))}）` : ''}</span></div>
+        <div class="pu-c-until"><span>${esc(untilText(x.until))}</span>${st.dim ? `<span><span class="pu-tag">${st.text}</span></span>` : (soon ? `<span class="pu-soon">${dl === 0 ? '今天到期' : `剩 ${dl} 天`}</span>` : '')}</div>
+        <div class="pu-c-act">${act}</div>
       </div>`;
-    }).join('');
+  }
+
+  function listHtml() {
+    if (!items.length) return '<p class="pu-empty" data-role="ex-empty">目前沒有任何例外。</p>';
+    const segs = exSegments(items);
+    const shown = (seg === 'live' ? segs.live : segs.other).filter((x) => exMatches(x, query, (p) => featureName(p, allUnits(), payStores)));
+    if (!shown.length) {
+      return `<p class="pu-empty" data-role="ex-empty">${query.trim() ? '找不到符合的例外。' : (seg === 'live' ? '目前沒有生效中的例外。' : '沒有過期或已撤銷的例外。')}</p>`;
+    }
+    return `<div class="pu-ex-h"><div>同仁</div><div>跟職稱不同的地方</div><div>原因</div><div>到期</div><div></div></div>${shown.map(exRowHtml).join('')}`;
+  }
+
+  function segHtml() {
+    const segs = exSegments(items);
+    return `<button type="button" data-act="seg" data-seg="live" class="${seg === 'live' ? 'is-on' : ''}" aria-pressed="${seg === 'live'}">有效 ${segs.live.length}</button>`
+      + `<button type="button" data-act="seg" data-seg="other" class="${seg === 'other' ? 'is-on' : ''}" aria-pressed="${seg === 'other'}">過期、已撤銷 ${segs.other.length}</button>`;
+  }
+
+  function drawList() {
+    const host = el.querySelector('[data-role="ex-list"]');
+    if (host) host.innerHTML = listHtml();
+    const sg = el.querySelector('[data-role="ex-seg"]');
+    if (sg) sg.innerHTML = segHtml();
   }
 
   function draw() {
     if (notInited) {
-      el.innerHTML = '<div class="card"><div class="card-title">權限設定還沒初始化</div><p class="text-muted">請先到「對照表」分頁按「初始化」。</p></div>';
+      el.innerHTML = msgCard('請先到「對照表」分頁按「初始化」。', '權限設定還沒初始化');
       return;
     }
     // 人資主管（沒有 platform.permex）只能選三碼；admin 全部。清單以後端 permExList 回的 grantable 為準（2026-10-29，與對照表一致；舊後端沒回才用前端清單）
@@ -87,8 +119,14 @@ export function mountEx(el, ctx) {
     const schedOpts = '<option value="">請選擇門市</option>' + schedUnits.map((u) => `<option value="${esc(u.code)}">${esc(u.name || u.code)}</option>`).join('');
     const actingOpts = '<option value="">請選擇門市</option>' + actingUnits.map((u) => `<option value="${esc(u.code)}">${esc(u.name || u.code)}</option>`).join('');
     const staffOpts = staff.map((p) => `<option value="${esc(p.emp_no)} ${esc(p.name)}"></option>`).join('');
-    el.innerHTML = `
-      <form class="card stack" data-role="ex-form" novalidate>
+    el.innerHTML = styled(`<div class="pu-root" data-role="ex-root">
+      <div class="pu-tb">
+        <label class="pu-searchw" for="ex-q">${PU_SEARCH_ICON}<input class="pu-search" id="ex-q" data-role="ex-q" type="search" placeholder="找姓名、編號、功能" autocomplete="off" value="${esc(query)}"></label>
+        <div class="pu-seg" data-role="ex-seg" role="group" aria-label="例外清單分段">${segHtml()}</div>
+        <span class="pu-sp"></span>
+        <button type="button" class="btn btn-primary pu-btn" data-act="ex-new" data-role="ex-new" aria-expanded="false">＋ 新增例外</button>
+      </div>
+      <form class="pu-card pu-ex-form" data-role="ex-form" novalidate hidden>
         <div class="card-title">新增個別例外</div>
         <div class="toast toast-danger" data-role="ex-error" hidden></div>
         <div class="form-grid-2">
@@ -118,10 +156,12 @@ export function mountEx(el, ctx) {
         <div class="field"><label class="field-label" for="ex-note">原因（必填，50 字內）</label>
           <input class="input" id="ex-note" type="text" maxlength="50" data-role="ex-note"></div>
         <p class="field-hint" data-role="ex-hint" hidden></p>
-        <div><button class="btn btn-primary" type="submit" data-role="ex-submit">新增例外</button></div>
+        <div class="btn-row"><button class="btn btn-primary" type="submit" data-role="ex-submit">新增例外</button><button class="btn btn-secondary" type="button" data-act="ex-cancel">取消</button></div>
       </form>
-      <div class="card stack"><div class="card-title">例外清單（${items.length}）</div></div>
-      <div data-role="ex-list">${listHtml()}</div>`;
+      <div class="pu-card" data-role="ex-list">${listHtml()}</div>
+    </div>`);
+    if (unbindMenus) unbindMenus();
+    unbindMenus = puBindMenus(el);
     const form = el.querySelector('[data-role="ex-form"]');
     const permEl = el.querySelector('[data-role="ex-perm"]');
     const modeEl = el.querySelector('[data-role="ex-mode"]');
@@ -200,6 +240,7 @@ export function mountEx(el, ctx) {
       if (!alive || r.dryrun) return;
       if (!r.ok) return fail(errorText(r));
       ctx.ui.toast('已新增例外', 'ok');
+      resetForm(form);   // 成功新增後清空（load 也會整頁重畫，這行讓沒重畫的情況也一樣乾淨）
       await load();
     });
   }
@@ -217,11 +258,44 @@ export function mountEx(el, ctx) {
     await load();
   }
 
+  // 表單回預設值（欄位清空、下拉回第一項、錯誤與提示收起、依功能顯示的門市欄重算）
+  function resetForm(form) {
+    form.reset();
+    const box = form.querySelector('[data-role="ex-error"]');
+    if (box) { box.textContent = ''; box.hidden = true; }
+    const permEl = form.querySelector('[data-role="ex-perm"]');
+    if (permEl) permEl.dispatchEvent(new Event('change'));
+  }
+
   const onClick = (ev) => {
-    const btn = ev.target.closest('[data-act="revoke"]');
-    if (btn && el.contains(btn)) onRevoke(btn.getAttribute('data-ex'));
+    const btn = ev.target.closest('[data-act]');
+    if (!btn || !el.contains(btn)) return;
+    const act = btn.getAttribute('data-act');
+    if (act === 'revoke') onRevoke(btn.getAttribute('data-ex'));
+    else if (act === 'seg') { seg = btn.getAttribute('data-seg') === 'other' ? 'other' : 'live'; drawList(); }
+    else if (act === 'ex-new' || act === 'ex-cancel') {
+      const form = el.querySelector('[data-role="ex-form"]');
+      const open = act === 'ex-new' ? form.hidden : false;   // 再按一次「＋ 新增例外」＝收起
+      if (act === 'ex-cancel') resetForm(form);   // 2026-12-23「取消」＝清空回預設值再收起（重開不留舊值）；不碰送出的資料
+      form.hidden = !open;
+      const nb = el.querySelector('[data-role="ex-new"]');
+      if (nb) nb.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) { const who = el.querySelector('[data-role="ex-who"]'); if (who && who.focus) who.focus(); }
+    }
+  };
+  const onInput = (ev) => {
+    if (!ev.target.matches || !ev.target.matches('[data-role="ex-q"]')) return;
+    query = ev.target.value;
+    drawList();
   };
   el.addEventListener('click', onClick);
+  el.addEventListener('input', onInput);
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); };
+  return () => {
+    alive = false;
+    stopTrack();
+    if (unbindMenus) unbindMenus();
+    el.removeEventListener('click', onClick);
+    el.removeEventListener('input', onInput);
+  };
 }
