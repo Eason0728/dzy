@@ -48,7 +48,7 @@ def field(page, ci, ii, act):
     """某一題的欄位（text／type／points／max）"""
     if NEW:
         return open_item(page, ci, ii).locator('[data-act=%s]' % act)
-    return cat(page, ci).locator('[data-act=%s]' % act).nth(ii)
+    return cat(page, ci).locator('.ip-ev').nth(ii).locator('[data-act=%s]' % act)   # 舊畫面每題一個 .ip-ev 區塊（points／max 不是每題都有）
 
 
 def item_act(page, ci, ii, act):
@@ -247,7 +247,7 @@ def main():
         browser.close()
     httpd.shutdown()
     open(out, 'w', encoding='utf-8').write(json.dumps(res, ensure_ascii=False, indent=1, sort_keys=True))
-    n_items = sum(len(c['items']) for f in res['bank_saves'][-1]['forms'] for c in f['categories'])
+    n_items = sum(len(c['items']) for f in res['bank_saves'][-1][1]['forms'] for c in f['categories'])
     print('inspBankSave %d 次（最後一包 %d 題）、作廢 %d 次、開始巡檢讀題庫 %s → %s' % (len(res['bank_saves']), n_items, len(res['voids']), [c[1] for c in res['start']], out))
     print('前端第一次存檔被擋（權重合計不是 100%%）：%s；作廢取消不送：%s' % (blocked_first, res['void_cancel_sent_nothing']))
 

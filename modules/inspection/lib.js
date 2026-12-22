@@ -227,7 +227,7 @@ export const STYLE_BANK = `
 .ipb-row:hover{background:var(--bg)}
 .ipb-row.is-edit{cursor:default;background:var(--bg);align-items:start;padding-top:10px;padding-bottom:12px}
 .ipb-no{color:var(--muted);font-variant-numeric:tabular-nums;font-size:calc(14px * var(--fz))}
-.ipb-txt{display:block;min-height:34px;line-height:34px;font-size:calc(15px * var(--fz));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ipb-txt{display:block;padding:6px 0;line-height:1.5;font-size:calc(15px * var(--fz));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ipb-type{font-size:calc(13.5px * var(--fz));color:var(--muted);white-space:nowrap;text-align:right}
 .ipb-ed{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ipb-ed textarea{width:100%;min-height:76px;resize:vertical;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));line-height:1.55;padding:8px 10px}
@@ -266,7 +266,6 @@ export const STYLE_BANK = `
   .ipb-row .ipx-dw{grid-area:dw}
   .ipb-row.is-edit{grid-template-areas:"no body dw"}
   .ipb-row.is-edit .ipb-type{display:none}
-  .ipb-txt{line-height:30px;min-height:30px}
   .ipb-cathd{padding-left:12px;flex-wrap:wrap;row-gap:2px}
   .ipb-cn{flex:1 1 150px}
 }

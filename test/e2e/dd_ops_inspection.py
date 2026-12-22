@@ -553,6 +553,11 @@ def main():
             page.wait_for_selector('[data-keep=inspection] [data-act=new]', timeout=15000)
             scan(page, '紀錄')
             check(page.locator('[data-role=view-nav] [data-view]').count() == (3 if roles[insp_key]['bank'] else 2), '① 分頁數＝%d（有題目設定權才有第三頁）' % (3 if roles[insp_key]['bank'] else 2))
+            if page.locator('[data-keep=inspection] [data-act=new-first]').count():   # 本月還沒有紀錄：空狀態卡的「＋ 新增第一筆巡檢」
+                page.locator('[data-keep=inspection] [data-act=new-first]').click(); mark('act:new-first')
+                page.wait_for_selector('[data-keep=inspection] #ip-unit')
+                go(page, base, 'list')
+                page.wait_for_selector('[data-keep=inspection] [data-act=new]', timeout=15000)
             page.locator('[data-keep=inspection] [data-act=new]').click(); mark('act:new')
             page.wait_for_selector('[data-keep=inspection] #ip-unit')
             scan(page, '開始')
