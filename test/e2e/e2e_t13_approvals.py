@@ -140,7 +140,7 @@ def main():
             check(ad.locator('[data-role="thr-row"]').count() == 5, '新增一級 → 5 級')
             # 新增的一級（第 5 級）預設接在原最後一級後面；把第 4 級金額改成 50000、權限人改執行長
             ad.fill('#thr-max-3', '50000')
-            ad.locator('[data-role="thr-row"][data-i="3"] [data-pick="store"][data-val="ceo"]').click()
+            ad.select_option('#thr-store-3', 'ceo')   # 2026-12-22 改外觀：權限人從按鈕改成下拉（同樣是選「執行長」）
             ad.click('[data-act="save"]')
             ad.wait_for_selector('[data-role="thr-diff"]')
             diff = ad.inner_text('[data-role="thr-diff"]')
