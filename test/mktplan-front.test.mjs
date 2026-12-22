@@ -94,7 +94,81 @@ ok(/<textarea id="mp-ta"[^>]*><\/textarea>/.test(planJs) && !/<textarea[^>]*>\$\
 ok(/function fillEditor\(\)[\s\S]{0,160}\.value = st\.draft/.test(planJs), '編輯框：草稿用 .value 放進去');
 ok(/async function leaveEdit\(\)[\s\S]*?st\.ed = null;[^\n]*\n\s*draw\(\);/.test(planJs), 'leaveEdit 結束編輯後立刻重畫');
 ok(/normText\(st\.draft\) !== normText\(mine\)/.test(planJs), '儲存成功：比對送出內容與文字框現在的內容，不同就保留草稿');
-ok(/function stashDraft\(\)/.test(planJs) && /stashDraft\(\);\s*\n\s*alive = false;/.test(planJs), '卸載時沒存的草稿先暫放（R3）');
+ok(/function stashDraft\(\)/.test(planJs) && /try \{ stashDraft\(\); \} catch \(e\) \{[^}]*\}\s*\n\s*alive = false;/.test(planJs), '卸載時沒存的草稿先暫放（R3）');
+
+// ───── 第 3 輪審查：草稿暫存的單一關卡（modules/mktplan/stash.js）─────
+const { STASH_KEY, STASH_TTL_MS, putDraft, takeDraft, purgeStash, validCellKey } = await import('../modules/mktplan/stash.js');
+function mem(init) {
+  const d = new Map(init ? Object.entries(init) : []);
+  return { getItem: (k) => (d.has(k) ? d.get(k) : null), setItem: (k, v) => { d.set(k, String(v)); }, removeItem: (k) => { d.delete(k); }, _d: d };
+}
+const T0 = 1800000000000;
+const good = (o) => Object.assign({ plan: 'p1', k: '3|event|2', ver: 4, text: '草稿甲' }, o || {});
+// ① 同一人、同一份、未過期才取得；取回後移除
+let ms = mem();
+ok(putDraft('u1', good(), ms, T0) === true && takeDraft('u1', 'p1', ms, T0 + 1000).text === '草稿甲', '暫存：同一人、同一份計畫、未過期 → 取得');
+ok(!ms._d.has(STASH_KEY), '暫存：取回最後一份後整個鍵移除');
+ms = mem(); putDraft('u1', good(), ms, T0);
+ok(takeDraft('u2', 'p1', ms, T0 + 1) === null && !ms._d.has(STASH_KEY), '暫存：別人讀 → 取不到，且當場刪光（含 A 的內容）');
+ms = mem(); putDraft('u1', good(), ms, T0);
+ok(takeDraft('u1', 'p1', ms, T0 + STASH_TTL_MS + 1) === null && !ms._d.has(STASH_KEY), '暫存：過期 → 取不到，當場刪');
+ms = mem(); putDraft('u1', good(), ms, T0); putDraft('u1', good({ plan: 'p2', text: '乙' }), ms, T0);
+ok(takeDraft('u1', 'p3', ms, T0 + 1) === null && ms._d.has(STASH_KEY), '暫存：同一人、別份計畫 → 取不到，但不動它（還在）');
+// ② 不同計畫互不覆蓋（B4）
+ms = mem();
+putDraft('u1', good({ plan: 'A', text: 'A 的活動企劃' }), ms, T0);
+putDraft('u1', good({ plan: 'B', k: '5|note|1', text: 'B 的活動企劃' }), ms, T0 + 5000);
+ok(JSON.parse(ms._d.get(STASH_KEY)).A.text === 'A 的活動企劃' && JSON.parse(ms._d.get(STASH_KEY)).B.text === 'B 的活動企劃', '暫存 B4：先後存兩份計畫的草稿，兩份都在');
+ok(takeDraft('u1', 'A', ms, T0 + 6000).text === 'A 的活動企劃' && takeDraft('u1', 'B', ms, T0 + 6000).text === 'B 的活動企劃', '暫存 B4：兩份各自取回、內容正確');
+ms = mem();
+putDraft('u1', good({ plan: 'A', text: 'A1' }), ms, T0); putDraft('u1', good({ plan: 'A', text: 'A2' }), ms, T0 + 1);
+ok(takeDraft('u1', 'A', ms, T0 + 2).text === 'A2', '暫存：同一份計畫再存 → 取代自己（不是別人）');
+ms = mem();
+putDraft('u1', good({ plan: 'A' }), ms, T0);
+putDraft('u2', good({ plan: 'B', text: '別人' }), ms, T0 + 1);
+ok(Object.keys(JSON.parse(ms._d.get(STASH_KEY))).join() === 'B' && JSON.parse(ms._d.get(STASH_KEY)).B.u === 'u2', '暫存：換人寫入時，前一個人的草稿被刪（只剩現在這個人的）');
+ok(takeDraft('u1', 'A', ms, T0 + 2) === null && !ms._d.has(STASH_KEY), '暫存：前一個人再來讀 → 取不到，別人的也當場刪');
+// ① N9：格式完整（逐項壞掉都要被刪）
+const bads = {
+  'k 月份 99': { k: '99|event|1' }, 'k 週 99': { k: '1|theme|99' }, 'k 月份小數': { k: '1.5|event|1' }, 'k 週 0（非 theme）': { k: '1|event|0' },
+  'k 非標準（前導 0）': { k: '03|event|1' }, 'k 種類不存在': { k: '1|zzz|1' }, 'k 不是字串': { k: 5 }, 'ver 缺漏': { ver: undefined },
+  'ver 字串': { ver: '4' }, 'ver 負數': { ver: -1 }, 'ver 小數': { ver: 1.5 }, 'text 不是字串': { text: 7 }, 'at 字串': { at: 'x' }, 'at 在未來': { at: T0 + 10 * 60 * 1000 }
+};
+for (const [name, patch] of Object.entries(bads)) {
+  const e = Object.assign({ u: 'u1', plan: 'p1', k: '3|event|2', ver: 4, text: 'x', at: T0 }, patch);
+  const m2 = mem({ [STASH_KEY]: JSON.stringify({ p1: e }) });
+  ok(takeDraft('u1', 'p1', m2, T0 + 1000) === null && !m2._d.has(STASH_KEY), `暫存 N9：${name} → 取不到、當場刪`);
+}
+ok(validCellKey('1|theme|0') && validCellKey('12|note|4') && !validCellKey('1|theme|1') && !validCellKey('13|note|1'), 'validCellKey：標準格式才算');
+let m3 = mem({ [STASH_KEY]: '{壞掉' });
+ok(takeDraft('u1', 'p1', m3, T0) === null && !m3._d.has(STASH_KEY), '暫存：JSON 壞掉 → 當場刪');
+m3 = mem({ [STASH_KEY]: JSON.stringify({ plan: 'p1', k: '3|event|2', ver: 1, text: 'x', u: 'u1', at: T0 }) });
+ok(takeDraft('u1', 'p1', m3, T0) === null && !m3._d.has(STASH_KEY), '暫存：舊的單筆格式 → 當場刪');
+m3 = mem({ [STASH_KEY]: JSON.stringify({ p1: { u: 'u1', plan: 'pX', k: '3|event|2', ver: 1, text: 'x', at: T0 } }) });
+ok(takeDraft('u1', 'p1', m3, T0) === null && !m3._d.has(STASH_KEY), '暫存：集合的鍵與草稿裡的 plan 不一致 → 當場刪');
+// 一好一壞：壞的被刪、好的留下
+m3 = mem({ [STASH_KEY]: JSON.stringify({ p1: { u: 'u1', plan: 'p1', k: '3|event|2', ver: 1, text: 'x', at: T0 }, p2: { u: 'u2', plan: 'p2', k: '3|event|2', ver: 1, text: 'y', at: T0 } }) });
+purgeStash('u1', m3, T0 + 1);
+ok(Object.keys(JSON.parse(m3._d.get(STASH_KEY))).join() === 'p1', 'purgeStash：進模組時只清不屬於這個人的，這個人的留著');
+// ⑤ R4：寫入／讀取／刪除失敗都不丟例外
+const boom = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('quota'); }, removeItem() { throw new Error('denied'); } };
+let threw = false; let r1; let r2;
+try { r1 = putDraft('u1', good(), boom, T0); r2 = takeDraft('u1', 'p1', boom, T0); purgeStash('u1', boom, T0); } catch (e) { threw = true; }
+ok(!threw && r1 === false && r2 === null, '暫存 R4：瀏覽器拒絕讀寫 → 不丟例外（寫入回 false、取回回 null）');
+const full = mem(); full.setItem = () => { throw new Error('QuotaExceededError'); };
+ok(putDraft('u1', good(), full, T0) === false, '暫存 R4：容量滿 → 寫入回 false');
+ok(putDraft('', good(), mem(), T0) === false && putDraft('u1', good({ k: 'x' }), mem(), T0) === false, '暫存：沒有使用者 id、格子位置不合法 → 不寫');
+// ④ 單一關卡：模組內只有 stash.js 碰 sessionStorage 與暫存鍵
+{
+  const files = [];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.js')) files.push(f); });
+  walk(path.join(ROOT, 'modules/mktplan'));
+  const offenders = files.filter((f) => !f.endsWith(path.join('mktplan', 'stash.js')) && /sessionStorage|localStorage|dzy\.mktplan\.draft|STASH_KEY/.test(fs.readFileSync(f, 'utf8')));
+  ok(files.length >= 5 && offenders.length === 0, '暫存 ④：modules/mktplan 內只有 stash.js 碰 sessionStorage／暫存鍵', offenders);
+}
+ok(/purgeStash\(uid\(\)\)/.test(planJs) && /takeDraft\(uid\(\), st\.planId\)/.test(planJs) && /putDraft\(uid\(\)/.test(planJs), '暫存：plan.js 只透過 purgeStash／putDraft／takeDraft');
+ok(/async function newPlanDialog\(\) \{\s*\n\s*if \(st\.saving\)/.test(planJs), 'N8：儲存中按「新增計畫」→ 先擋，不開視窗');
+ok(/function restoreDraft\(\)[\s\S]*?if \(st\.q\) \{[\s\S]*?st\.q = '';[\s\S]*?qi\.value = '';[\s\S]*?\}[\s\S]*?st\.ed = s\.k/.test(planJs), 'N7：還原草稿前先清搜尋條件並同步搜尋框');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

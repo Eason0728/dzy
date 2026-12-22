@@ -15,10 +15,9 @@ import {
 import {
   cellName, askDiscard, askConflict, showHistory, showImportPreview, showImportRefused, askNewPlan
 } from '../dialogs.js';
+import { purgeStash, putDraft, takeDraft } from '../stash.js';
 
 const PAGE_STYLE_ID = 'mp-page-style';
-const STASH_KEY = 'dzy.mktplan.draft';          // sessionStorage：模組被平台卸載（切走超過保留時間、登出）時，沒存的草稿暫放這裡
-const STASH_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function mountPlan(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -391,50 +390,29 @@ export function mountPlan(el, ctx) {
 
   // ─────────────────────────── 沒存的草稿：平台卸載模組時暫放、回來時找回（R3） ───────────────────────────
   // 平台對 keepAlive 模組「切走只藏起來」，保留時間（30 分鐘）一到、或登出，才呼叫 unmount。
-  // 改到一半切去別的模組、30 分鐘內回來，文字框原封不動；超過了模組被卸載，沒存的字就在這裡放進 sessionStorage，下次打開同一份計畫時還給使用者。
+  // 改到一半切去別的模組、30 分鐘內回來，文字框原封不動；超過了模組被卸載，沒存的字就暫放起來，下次打開同一份計畫時還給使用者。
+  // 暫存的所有讀寫、檢查與不變式都在 ../stash.js（唯一關卡，這裡不直接讀寫瀏覽器儲存區）。
   const uid = () => String((ctx.user && ctx.user.id) || '');
 
   function stashDraft() {
-    if (!st.ed || !st.planId || !dirty() || !uid()) return;
-    try {
-      sessionStorage.setItem(STASH_KEY, JSON.stringify({ u: uid(), plan: st.planId, k: st.ed, ver: st.edVer, text: st.draft, at: Date.now() }));
-    } catch (e) { /* 沒有 sessionStorage 就算了 */ }
-  }
-
-  // 讀暫存：不是目前這個人的、過期的、格式壞掉的，當場刪掉（內容可能是還沒公布的計畫，不留在瀏覽器裡）。
-  // 只有「同一個人」的才保留；同一人登出再登入要找得回，所以登出時不清。
-  function readStash(drop) {
-    let raw = null;
-    try { raw = sessionStorage.getItem(STASH_KEY); } catch (e) { return null; }
-    if (raw === null) return null;
-    let s = null;
-    try { s = JSON.parse(raw); } catch (e) { s = null; }
-    const valid = !!s && typeof s === 'object' && typeof s.text === 'string' && typeof s.k === 'string' && s.k
-      && typeof s.plan === 'string' && typeof s.u === 'string' && Date.now() - Number(s.at) < STASH_TTL_MS && Date.now() - Number(s.at) > -60000;
-    if (!valid || !uid() || s.u !== uid()) {
-      try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ }
-      return null;
-    }
-    if (drop) { try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ } }
-    return s;
-  }
-
-  function takeStash() {
-    const s = readStash(false);
-    if (!s || s.plan !== st.planId) return null;   // 同一人但是別份計畫：留著，等他打開那一份
-    try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ }
-    return s;
+    if (!st.ed || !st.planId || !dirty()) return;
+    putDraft(uid(), { plan: st.planId, k: st.ed, ver: st.edVer, text: st.draft });   // 失敗（瀏覽器拒絕）就算了，不丟例外
   }
 
   function restoreDraft() {
     if (!alive || st.ed || !canEdit() || !st.loaded) return;
-    const s = takeStash();
+    const s = takeDraft(uid(), st.planId);
     if (!s) return;
-    const loc = parseKey(s.k);
-    if (!(loc.month >= 1 && loc.month <= 12) || !(loc.kind === 'theme' || ROW_KINDS.includes(loc.kind))) return;
     if (normText(s.text) === normText(txt(s.k))) return;   // 已經存進去了（卸載時存檔剛好成功）
-    st.ed = s.k; st.draft = s.text; st.edVer = Number(s.ver) || 0; st.edErr = '';
-    if (phone) st.month = loc.month;
+    // 還原後一定要看得到、存得了：搜尋條件會把月份濾掉，先清掉並同步搜尋框；手機切到那個月
+    if (st.q) {
+      st.q = '';
+      const qi = $('[data-role=q]');
+      if (qi) qi.value = '';
+    }
+    const loc = parseKey(s.k);
+    st.ed = s.k; st.draft = s.text; st.edVer = s.ver; st.edErr = '';
+    st.month = loc.month;
     draw();
     if (!phone) jumpToMonth(loc.month);
     focusEditor();
@@ -676,6 +654,7 @@ export function mountPlan(el, ctx) {
   }
 
   async function newPlanDialog() {
+    if (st.saving) { ctx.ui.toast('正在儲存，請稍候再新增計畫', 'warn'); return; }   // 先擋，不要先開視窗讓人填完才說不行
     // 先開視窗、確定要建才處理正在改的那一格：按「取消」時編輯中的字原封不動（B3）
     const brand = st.brand || ((st.meta.brands || [])[0] || {}).brand || 'mzt';
     const year = st.year ? Math.min(st.year + (planFor(brand, st.year) ? 1 : 0), 2100) : now.year;
@@ -865,11 +844,11 @@ export function mountPlan(el, ctx) {
   window.addEventListener('beforeprint', onBeforePrint);
   window.addEventListener('afterprint', removePageStyle);
 
-  readStash(false);   // 一進來就清掉不屬於這個人的暫存（就算他沒有編輯權、沒有計畫也一樣）
+  purgeStash(uid());   // 一進來就清掉不屬於這個人的、過期的、格式壞的暫存（就算他沒有編輯權、沒有計畫也一樣）
   boot();
 
   return function unmount() {
-    stashDraft();
+    try { stashDraft(); } catch (e) { /* 暫放失敗不可以讓卸載壞掉 */ }
     alive = false;
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);

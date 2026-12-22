@@ -967,6 +967,97 @@ def review2(env, browser, page, pid, tok, tok_hm):
         cleanup(p3, env)
         ctx3.close()
 
+    # ───── 第 3 輪審查：暫存單一關卡（B4 兩份計畫互不覆蓋、N7 還原後看得到、N8 儲存中先擋、R4 寫入失敗不壞卸載） ─────
+    ctx4, p4 = env.new_page(browser)
+    try:
+        def open_mine():
+            login(env, p4, 'mkt')
+            go(env, p4)
+            wait_table(p4)
+
+        def logout4():
+            p4.click('[data-nav="__logout__"]')
+            p4.wait_for_selector('#login-username', timeout=10000)
+
+        def pick(brand):
+            m(p4, '[data-role=brand]').select_option(brand)
+            settle(p4, MOD + '.mp-tbl', 'attached', 8000)
+            p4.wait_for_function("(b)=>document.querySelector('[data-keep=mktplan] [data-role=brand]').value===b", arg=brand, timeout=8000)
+
+        def edit4(key, text):
+            p4.locator(MOD + '[data-k="%s"]' % key).click()
+            p4.locator(MOD + '#mp-ta').wait_for(timeout=5000)
+            p4.locator(MOD + '#mp-ta').fill(text)
+
+        def ta4():
+            return p4.locator(MOD + '#mp-ta').input_value() if p4.locator(MOD + '#mp-ta').count() else None
+
+        ka, kb = '6|note|2', '6|note|3'
+        open_mine()
+        D = m(p4, '[data-role=brand]').input_value()
+        O = 'mala' if D != 'mala' else 'mzt'
+        pick(O)
+        edit4(ka, 'A 的活動企劃')
+        logout4()
+        open_mine()   # 預設開 D，草稿 A 還在暫存裡
+        check(m(p4, '[data-role=brand]').input_value() == D and ta4() is None, '⑩ B4：重新登入預設開另一份計畫（%s），A 的草稿（%s）先留在暫存' % (D, O))
+        edit4(kb, 'B 的活動企劃')
+        logout4()    # 第二次卸載：不可以蓋掉 A
+        open_mine()   # 預設開 D → B 的草稿當場還原
+        got_b = settle(p4, MOD + '#mp-ta', 'attached', 8000)
+        check(got_b and ta4() == 'B 的活動企劃', '⑩ B4：打開 B → 找回 B 的草稿 %r' % ta4())
+        if got_b:
+            m(p4, '[data-a=cancel]').click()
+            settle(p4, MOD + '#mp-ta', 'detached', 5000)
+        no_toast(p4)
+        pick(O)
+        got_a = settle(p4, MOD + '#mp-ta', 'attached', 8000)
+        check(got_a and ta4() == 'A 的活動企劃', '⑩ B4：打開 A → 仍找得回 A 的草稿（第二次卸載沒有把它蓋掉）%r' % ta4())
+        if got_a:
+            m(p4, '[data-a=cancel]').click()
+            settle(p4, MOD + '#mp-ta', 'detached', 5000)
+        no_toast(p4)
+
+        # N7：搜尋條件會把月份濾掉 → 還原時要先清掉搜尋，草稿看得到、存得了
+        pick(O)
+        edit4(ka, 'N7 草稿')
+        logout4()
+        open_mine()
+        m(p4, '[data-role=q]').fill('虛構角色')
+        check(m(p4, '.mp-mb:not([disabled])').count() > 0, '⑩ N7：（準備）預設那份計畫搜尋「虛構角色」有結果')
+        pick(O)
+        got7 = settle(p4, MOD + '#mp-ta', 'attached', 8000)
+        check(got7 and ta4() == 'N7 草稿', '⑩ N7：搜尋中切到有草稿的計畫 → 編輯框看得到（還原前清掉搜尋）%r' % ta4())
+        check(m(p4, '[data-role=q]').input_value() == '' and m(p4, '[data-role=mp-nohit]').count() == 0, '⑩ N7：搜尋框同步清空、沒有「找不到」')
+        if got7:
+            m(p4, '[data-a=save]').click()
+            settle(p4, MOD + '#mp-ta', 'detached', 8000)
+        check(text_of(env.cells(env.token('mktHm'), '%s-%d' % (O, Y)), ka) == 'N7 草稿', '⑩ N7：還原的草稿存得了（後端有）')
+        no_toast(p4)
+
+        # N8：儲存中按「＋新增計畫」→ 先擋
+        pick(D)
+        edit4(kb, 'N8 草稿')
+        env.hold_next('mktplanCellSave')
+        m(p4, '[data-a=save]').click()
+        env.wait_held(p4)
+        m(p4, '[data-a=newplan]').click()
+        check(toast_has(p4, '正在儲存') and p4.locator('.dialog').count() == 0, '⑩ N8：儲存中按「新增計畫」→ 提示「正在儲存」、沒有先開新增視窗')
+        env.release()
+        settle(p4, MOD + '#mp-ta', 'detached', 8000)
+        no_toast(p4)
+
+        # R4：瀏覽器拒絕寫入暫存，登出（卸載）仍要順利完成
+        edit4(kb, 'R4 草稿')
+        p4.evaluate("()=>{Storage.prototype.setItem=function(){throw new Error('QuotaExceededError')}}")
+        n_err = len(p4.errors)
+        logout4()
+        check(len(p4.errors) == n_err and p4.locator('#login-username').count() == 1, '⑩ R4：暫存寫入被瀏覽器拒絕 → 卸載／登出照常完成、沒有 JS 錯誤 %s' % p4.errors[n_err:][:2])
+        check(not p4.errors, '⑩ 第 3 輪：頁面沒有 JS 錯誤 %s' % p4.errors[:2])
+    finally:
+        cleanup(p4, env)
+        ctx4.close()
+
 
 # 自查截圖用（只有設定了 MKTPLAN_SHOTS 才存；不進 repo）
 def shot_conflict(page):

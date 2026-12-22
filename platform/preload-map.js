@@ -127,6 +127,7 @@ export const PRELOAD = {
   "modules/mktplan/dialogs.js",
   "modules/mktplan/index.js",
   "modules/mktplan/lib.js",
+  "modules/mktplan/stash.js",
   "modules/mktplan/views/plan.js"
  ],
  "attendance": [
