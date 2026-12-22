@@ -411,6 +411,24 @@ const handleEv = (app, id) => EVENTS(app, id).filter((e) => e.action === 'handle
   app3.sb.apvSaveForm_ = orig3;
   const r4 = handle(app3, 'DZY911', id3, { leave: { last_day: dayT(3) } });
   ok(r4.ok && lastDayOf(app3, 'DZY901') === dayT(3), 'E 重按時改了日期 → 以最後一次為準');
+  // 2026-12-22 資深補審 R3：already 分支（Approvals.gs apvLeaveOfHandle_ 的 t.s.last === day）一定要「日期相同」才算已登記。
+  // 已停用、名單上的離職日是 dayT(0)，這次按的是 dayT(1)：不能顯示「已登記離職，最後上班日＝dayT(1)」又什麼都沒寫。
+  const app4 = freshApp();
+  const id4 = leaveHandling(app4, 'DZY901');
+  const orig4 = app4.sb.apvSaveForm_;
+  app4.sb.apvSaveForm_ = () => { throw new Error('boom'); };
+  handle(app4, 'DZY911', id4, { leave: { last_day: day } });
+  app4.sb.apvSaveForm_ = orig4;
+  setStaffStatus(app4, 'DZY901', 'disabled');
+  const logs4 = leaveLogs(app4, 'DZY901');
+  const r5 = handle(app4, 'DZY911', id4, { leave: { last_day: dayT(1) } });
+  ok(r5.ok === false && r5.error === 'leave_failed' && r5.code === 'already_disabled' && /只結案/.test(r5.message || ''),
+    'E2 ★已停用、離職日是 A、這次按日期 B（≠A）→ 不走 already 分支，擋下 already_disabled 並提示改選只結案', r5);
+  ok(statusOf(app4, id4) === 'handling' && lastDayOf(app4, 'DZY901') === day && leaveLogs(app4, 'DZY901') === logs4 && handleEv(app4, id4).length === 0,
+    'E2 擋下後：單子仍承辦中、名單離職日還是 A、沒有多寫離職紀錄、沒有結案事件');
+  const r6 = handle(app4, 'DZY911', id4, { leave: { last_day: day } });
+  ok(r6.ok && r6.data.leave.already === true && r6.data.leave.last_day === day && statusOf(app4, id4) === 'done',
+    'E2 對照：同一份資料、改按日期 A（＝名單上的離職日）→ already 分支成功、直接結案', r6);
 }
 
 // ============================================================
