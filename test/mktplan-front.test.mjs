@@ -8,7 +8,7 @@ import manifest from '../modules/mktplan/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
 import { READ_ACTIONS } from '../platform/dryrun.js';
 import { keyOf, parseKey, normText, charCount, errText, highlight, taipeiNow, ROW_KINDS, STYLE } from '../modules/mktplan/lib.js';
-import { cellName } from '../modules/mktplan/dialogs.js';
+import { cellName, askConflict, showHistory, showImportPreview } from '../modules/mktplan/dialogs.js';
 import { esc } from '../platform/fmt.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +56,45 @@ const planJs = fs.readFileSync(path.join(ROOT, 'modules/mktplan/views/plan.js'),
 ok(planJs.includes('size:A4 landscape'), '列印頁面設定 A4 橫式');
 ok(!/\\uFEFF|\\ufeff|\u{feff}/u.test(planJs), '匯出不另外加 BOM（後端 csv 已含）');
 ok(!/split\(['"]\\n['"]\)|parseCsv|csvParse/i.test(planJs), '前端不自己解析 CSV（規則只在後端）');
+
+// ───── 第 2 輪審查（B2）：使用者文字不經 innerHTML 進 <pre>／<textarea>（HTML 解析器會吃掉開頭的第一個換行）─────
+// 沒有 jsdom：用極簡替身，只做「innerHTML 設定後，找出 <pre data-pre>，textContent 由程式填」這件事
+globalThis.document = {
+  createElement() {
+    const d = {
+      className: '', pres: [], textContent: '',
+      set innerHTML(h) {
+        this._h = h;
+        this.pres = [];
+        for (const m of h.matchAll(/<pre data-pre="(\d+)"([^>]*)><\/pre>/g)) {
+          const attrs = m[2];
+          this.pres.push({ idx: m[1], role: (attrs.match(/data-role="([^"]+)"/) || [])[1] || '', textContent: '<尚未填>', getAttribute(n) { return n === 'data-pre' ? m[1] : null; } });
+        }
+      },
+      get innerHTML() { return this._h; },
+      querySelectorAll() { return this.pres; }
+    };
+    return d;
+  }
+};
+const fctx = { fmt: { esc, datetime: (x) => String(x) }, ui: { dialog: (o) => o } };
+const lead = '\n第一行\n\n第三行 <b>不是標籤</b>';
+const c1 = askConflict(fctx, { name: '3 月 備註 W1', mine: lead, current: { text: '\n別人的', updated_by_name: '甲', updated_at: '2026-12-22T01:00:00Z' } }).body;
+ok(c1.pres.length === 2 && c1.pres[0].textContent === lead && c1.pres[1].textContent === '\n別人的', '衝突視窗：兩份文字用 textContent 原樣放（開頭換行、標籤字樣都保留）', c1.pres.map((x) => x.textContent));
+ok(!c1.innerHTML.includes('第一行') && !c1.innerHTML.includes('別人的'), '衝突視窗：使用者文字沒有寫進 innerHTML 字串');
+const c2 = askConflict(fctx, { name: 'x', mine: '', current: { text: '' } }).body;
+ok(c2.pres[0].textContent === '（空白）' && c2.pres[1].textContent === '（空白）', '衝突視窗：空白顯示「（空白）」');
+const h1 = showHistory(fctx, { name: 'x', data: { items: [{ by_name: '甲', at: 't', before: '\nA', after: '\n\nB', via: 'edit' }] } }).body;
+ok(h1.pres.length === 2 && h1.pres[0].textContent === '\nA' && h1.pres[1].textContent === '\n\nB', '修改紀錄：改前改後原樣（開頭換行保留）');
+const i1 = showImportPreview(fctx, { data: { counts: { add: 1, update: 1, clear: 0, same: 0 }, rows: 2, missing: [], changes: [{ op: 'add', month: 1, kind: 'note', week: 1, after: '\n新' }, { op: 'update', month: 2, kind: 'note', week: 1, before: '\n舊', after: '\n改' }] }, kinds, fileName: 'f.csv' }).body;
+ok(i1.pres.map((x) => x.textContent).join('|') === '\n新|\n舊|\n改', '匯入預覽：新增／修改的文字原樣（開頭換行保留）', i1.pres.map((x) => x.textContent));
+
+// 編輯框：用 .value 放草稿、不寫進 innerHTML；結束編輯一律重畫；送出後新打的字不能被清掉
+ok(/<textarea id="mp-ta"[^>]*><\/textarea>/.test(planJs) && !/<textarea[^>]*>\$\{/.test(planJs), '編輯框：<textarea> 建成空的，草稿不插進 innerHTML');
+ok(/function fillEditor\(\)[\s\S]{0,160}\.value = st\.draft/.test(planJs), '編輯框：草稿用 .value 放進去');
+ok(/async function leaveEdit\(\)[\s\S]*?st\.ed = null;[^\n]*\n\s*draw\(\);/.test(planJs), 'leaveEdit 結束編輯後立刻重畫');
+ok(/normText\(st\.draft\) !== normText\(mine\)/.test(planJs), '儲存成功：比對送出內容與文字框現在的內容，不同就保留草稿');
+ok(/function stashDraft\(\)/.test(planJs) && /stashDraft\(\);\s*\n\s*alive = false;/.test(planJs), '卸載時沒存的草稿先暫放（R3）');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

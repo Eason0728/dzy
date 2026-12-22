@@ -46,6 +46,8 @@ class Env:
         self.calls = []       # 每次打到平台 api 的 action（依序）
         self.fails = []       # [{'action', 'times', 'mode': 'abort'|'error'}]
         self.hits = []        # 最近一次被注入失敗的 action
+        self.holds = []       # [{'action', 'times'}]：下一次送出這支 action 時先扣住（不回應），直到 release()
+        self.held = []        # 被扣住的請求（放行用的函式）
 
     # ── 起停 ──
     def start(self):
@@ -99,6 +101,24 @@ class Env:
     def fail_next(self, action, times=1, mode='error'):
         self.fails.append({'action': action, 'times': times, 'mode': mode})
 
+    def hold_next(self, action, times=1):
+        """下一次打這支 action：請求被扣住、後端也還沒收到，直到 release()。拿來造出「儲存送出了、回應還沒回來」的狀態（不靠 sleep）"""
+        self.holds.append({'action': action, 'times': times})
+
+    def wait_held(self, page, n=1, timeout=15):
+        """等到有 n 個請求被扣住（用不斷往瀏覽器問一下來讓事件進來；超過時間就報錯，不是固定睡幾秒）"""
+        end = time.time() + timeout
+        while len(self.held) < n:
+            if time.time() > end:
+                raise AssertionError('等不到被扣住的請求')
+            page.evaluate('()=>0')
+
+    def release(self):
+        """放行所有被扣住的請求（照原順序）"""
+        pending, self.held = self.held, []
+        for go_ in pending:
+            go_()
+
     def install_routes(self, context):
         real = self.urls['platform']
         base = real[:-len('/api')]
@@ -121,9 +141,17 @@ class Env:
                             if f['mode'] == 'abort':
                                 return route.abort()
                             return route.fulfill(status=200, headers=CORS, body=json.dumps({'ok': False, 'error': 'busy', 'message': '模擬失敗：系統忙碌'}))
-                r = urllib.request.Request('http://127.0.0.1:%d/platform%s' % (env.backend_port, path), data=body.encode('utf-8'), headers={'Content-Type': 'text/plain'})
-                out = urllib.request.urlopen(r, timeout=30).read()
-                route.fulfill(status=200, headers=CORS, body=out)
+                def forward():
+                    r = urllib.request.Request('http://127.0.0.1:%d/platform%s' % (env.backend_port, path), data=body.encode('utf-8'), headers={'Content-Type': 'text/plain'})
+                    out = urllib.request.urlopen(r, timeout=30).read()
+                    route.fulfill(status=200, headers=CORS, body=out)
+                if record:
+                    for hd in env.holds:
+                        if hd['action'] == action and hd['times'] > 0:
+                            hd['times'] -= 1
+                            env.held.append(forward)
+                            return
+                forward()
             return handle
 
         ok_urls = {real, base + '/proxy', base + '/svc/apv-file-put', base + '/svc/apv-file-get'}

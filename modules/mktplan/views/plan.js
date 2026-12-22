@@ -17,6 +17,8 @@ import {
 } from '../dialogs.js';
 
 const PAGE_STYLE_ID = 'mp-page-style';
+const STASH_KEY = 'dzy.mktplan.draft';          // sessionStorage：模組被平台卸載（切走超過保留時間、登出）時，沒存的草稿暫放這裡
+const STASH_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function mountPlan(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -210,6 +212,7 @@ export function mountPlan(el, ctx) {
       jumpToMonth(now.month);
       requestAnimationFrame(() => { if (alive) jumpToMonth(now.month); });   // 字型、版面晚一點才定下來時再對一次
     }
+    restoreDraft();
   }
 
   function isNowPlan() { return !!st.plan && st.plan.year === now.year; }
@@ -231,7 +234,7 @@ export function mountPlan(el, ctx) {
   function editorHtml(k) {
     const n = charCount(st.draft);
     return `<div class="mp-ed" data-role="mp-ed">
-      <textarea id="mp-ta" rows="1" spellcheck="false" aria-label="${esc(nm(k))}">${esc(st.draft)}</textarea>
+      <textarea id="mp-ta" rows="1" spellcheck="false" aria-label="${esc(nm(k))}"></textarea>
       <div class="mp-ed-bar">
         <button type="button" class="btn btn-primary" data-a="save" title="Ctrl／⌘＋Enter 儲存">儲存</button>
         <button type="button" class="btn btn-secondary" data-a="cancel" title="Esc 取消">取消</button>
@@ -300,6 +303,7 @@ export function mountPlan(el, ctx) {
       if (!ms.length) {
         inner = `<div class="mp-none" data-role="mp-nohit">找不到「${esc(q())}」，換個字試試。</div>`;
       } else if (phone) {
+        if (st.ed) st.month = parseKey(st.ed).month;   // 正在改的那一格一定要看得到（電腦捲到別的月再縮成手機時）
         if (!ms.includes(st.month)) st.month = ms[0];
         inner = phoneHtml(st.month);
       } else {
@@ -311,7 +315,14 @@ export function mountPlan(el, ctx) {
     syncToolbar();
     measure();
     if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+    fillEditor();
     autosize();
+  }
+
+  // 草稿一律用 .value 放進文字框：寫進 innerHTML 的話，開頭的換行會被 HTML 解析器吃掉（B2）
+  function fillEditor() {
+    const t = $('#mp-ta');
+    if (t && st.ed) t.value = st.draft;
   }
 
   function autosize() {
@@ -378,6 +389,44 @@ export function mountPlan(el, ctx) {
     });
   }
 
+  // ─────────────────────────── 沒存的草稿：平台卸載模組時暫放、回來時找回（R3） ───────────────────────────
+  // 平台對 keepAlive 模組「切走只藏起來」，保留時間（30 分鐘）一到、或登出，才呼叫 unmount。
+  // 改到一半切去別的模組、30 分鐘內回來，文字框原封不動；超過了模組被卸載，沒存的字就在這裡放進 sessionStorage，下次打開同一份計畫時還給使用者。
+  const uid = () => String((ctx.user && ctx.user.id) || '');
+
+  function stashDraft() {
+    if (!st.ed || !st.planId || !dirty() || !uid()) return;
+    try {
+      sessionStorage.setItem(STASH_KEY, JSON.stringify({ u: uid(), plan: st.planId, k: st.ed, ver: st.edVer, text: st.draft, at: Date.now() }));
+    } catch (e) { /* 沒有 sessionStorage 就算了 */ }
+  }
+
+  function takeStash() {
+    let s = null;
+    try {
+      s = JSON.parse(sessionStorage.getItem(STASH_KEY) || 'null');
+    } catch (e) { s = null; }
+    if (!s || s.u !== uid() || s.plan !== st.planId || typeof s.text !== 'string' || !s.k) return null;
+    try { sessionStorage.removeItem(STASH_KEY); } catch (e) { /* 無妨 */ }
+    if (!(Date.now() - Number(s.at) < STASH_TTL_MS)) return null;
+    return s;
+  }
+
+  function restoreDraft() {
+    if (!alive || st.ed || !canEdit() || !st.loaded) return;
+    const s = takeStash();
+    if (!s) return;
+    const loc = parseKey(s.k);
+    if (!(loc.month >= 1 && loc.month <= 12) || !(loc.kind === 'theme' || ROW_KINDS.includes(loc.kind))) return;
+    if (normText(s.text) === normText(txt(s.k))) return;   // 已經存進去了（卸載時存檔剛好成功）
+    st.ed = s.k; st.draft = s.text; st.edVer = Number(s.ver) || 0; st.edErr = '';
+    if (phone) st.month = loc.month;
+    draw();
+    if (!phone) jumpToMonth(loc.month);
+    focusEditor();
+    ctx.ui.toast(`已找回上次沒存的內容（${nm(s.k)}），請確認後按儲存`, 'warn');
+  }
+
   // ─────────────────────────── 列印（A4 橫式、12 個月；螢幕上看不到） ───────────────────────────
 
   function buildPrint() {
@@ -424,15 +473,21 @@ export function mountPlan(el, ctx) {
 
   // ─────────────────────────── 編輯 ───────────────────────────
 
+  // 使用者打進文字框的字，除非他自己按「取消」或在提醒視窗選「不儲存」，否則不可以不聲不響地消失。
+  // 所有「結束編輯」的路徑都走這三支：leaveEdit（要離開，改過先問）、cancelEdit（按取消）、儲存成功／選保留對方內容（明確的選擇）。
+  // 狀態一清掉就重畫，畫面上不會留下一個已經不屬於任何狀態的文字框（B3）。
+
   // 要離開正在改的這一格：沒改過直接放行，改過先問。true＝可以離開（並已結束編輯狀態）
   async function leaveEdit() {
     if (!st.ed) return true;
-    if (st.saving) return false;
+    if (st.saving) { ctx.ui.toast('正在儲存，請稍候再操作', 'warn'); return false; }
     if (dirty()) {
       const drop = await track(askDiscard(ctx, nm(st.ed)));
       if (!alive || drop !== 'drop') return false;
+      if (st.saving) return false;
     }
     st.ed = null; st.draft = ''; st.edErr = '';
+    draw();
     return true;
   }
 
@@ -448,6 +503,7 @@ export function mountPlan(el, ctx) {
   }
 
   function cancelEdit() {
+    if (st.saving) return;   // 已經送出去了：等結果回來再決定，不能讓回應回來時找不到這一格
     const k = st.ed;
     st.ed = null; st.draft = ''; st.edErr = '';
     draw();
@@ -469,6 +525,8 @@ export function mountPlan(el, ctx) {
   function setSaveBusy(on) {
     const b = $('[data-a=save]');
     if (b) { b.disabled = on; b.textContent = on ? '儲存中…' : '儲存'; }
+    const c = $('[data-a=cancel]');
+    if (c) c.disabled = on;
   }
 
   async function save(forceVer) {
@@ -492,10 +550,20 @@ export function mountPlan(el, ctx) {
       st.saving = false;
       if (alive) setSaveBusy(false);
     }
-    if (!alive || st.ed !== k) return;
-    if (r && r.dryrun) { ctx.ui.toast('試跑模式：沒有真的儲存', 'warn'); return; }
+    if (!alive) return;
+    if (r && r.dryrun) { if (st.ed === k) ctx.ui.toast('試跑模式：沒有真的儲存', 'warn'); return; }
     if (r && r.ok) {
-      applyCell(r.data.cell);
+      applyCell(r.data.cell);   // 後端已經寫了，不管畫面現在在哪都要把新版本記起來
+      if (st.ed !== k) { draw(); return; }
+      if (normText(st.draft) !== normText(mine)) {
+        // 送出之後、回應回來之前又打了字：送出去的那份已存好，後來打的還在文字框裡，改以新版本為基準，等人再按儲存（B1）
+        st.edVer = r.data.cell.ver || st.edVer;
+        showEdErr('');
+        syncToolbar();
+        buildPrint();
+        ctx.ui.toast('已儲存；儲存期間你又打的字還沒存，請再按一次儲存', 'warn');
+        return;
+      }
       st.ed = null; st.draft = ''; st.edErr = '';
       draw();
       ctx.ui.toast(r.data.changed === false ? '內容沒有變，沒有新增紀錄' : '已儲存', 'ok');
@@ -503,9 +571,11 @@ export function mountPlan(el, ctx) {
       if (b) b.focus({ preventScroll: true });
       return;
     }
+    if (st.ed !== k) return;
     if (r && r.error === 'conflict' && r.data && r.data.current) {
       const cur = r.data.current;
-      const choice = await track(askConflict(ctx, { name: nm(k), mine, current: cur }));
+      // 「你寫的」要放文字框現在的內容（含儲存期間又打的字），選「保留目前內容」就是明白放棄這一份
+      const choice = await track(askConflict(ctx, { name: nm(k), mine: st.draft, current: cur }));
       if (!alive || st.ed !== k) return;
       if (choice === 'theirs') {
         applyCell(cur);
@@ -592,11 +662,12 @@ export function mountPlan(el, ctx) {
   }
 
   async function newPlanDialog() {
-    if (!(await leaveEdit())) return;
+    // 先開視窗、確定要建才處理正在改的那一格：按「取消」時編輯中的字原封不動（B3）
     const brand = st.brand || ((st.meta.brands || [])[0] || {}).brand || 'mzt';
     const year = st.year ? Math.min(st.year + (planFor(brand, st.year) ? 1 : 0), 2100) : now.year;
     const v = await askNewPlan(ctx, track, { brands: st.meta.brands || [], brand, year, limits: st.meta.limits });
     if (!alive || !v) return;
+    if (!(await leaveEdit())) return;
     await createPlan(v.brand, v.year);
   }
 
@@ -783,6 +854,7 @@ export function mountPlan(el, ctx) {
   boot();
 
   return function unmount() {
+    stashDraft();
     alive = false;
     el.removeEventListener('click', onClick);
     el.removeEventListener('input', onInput);

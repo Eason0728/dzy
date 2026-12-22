@@ -13,6 +13,8 @@
  ⑦ 1280／1024／390／320 寬整頁不橫捲（含編輯中、對話框開著）
  ⑧ 手機（≤860px）一次一個月：月份切換、點擊處 ≥44px、輸入 16px、不顯示匯入匯出列印；視窗縮放當場換版
  ⑨ 列印：A4 橫式、12 個月、外框收起、月份不跨頁的樣式、可輸出 PDF
+ ⑩ 第 2 輪審查（使用者打的字不可不聲不響消失）：B1 儲存中繼續打字、B2 開頭換行不被吃掉、B3 取消新增計畫後文字框仍可儲存、
+    各入口（切格／月份／品牌／搜尋／重新整理／匯入／新增計畫／手機切版）逐一確認；R3 從選單切走再回來（30 分鐘內保留、超過後找回）
 """
 import os
 import re
@@ -565,6 +567,7 @@ def run(env, browser, acc):
         import shutil
         shutil.copy(pdf, os.environ['MKTPLAN_KEEP_PDF'])
     page.emulate_media(media='screen')
+    review2(env, browser, page, pid, tok_mkt, tok_hm)
     check(not page.errors, '前面（行銷同仁）頁面沒有 JS 錯誤 %s' % page.errors[:2])
     cleanup(page, env); ctx.close()
 
@@ -615,6 +618,302 @@ def run(env, browser, acc):
     login(env, page, 'mkt')
     check(page.locator('[data-nav=mktplan]').count() == 1, '⑥ 行銷部同仁：選單有「年度計畫」')
     cleanup(page, env); ctx.close()
+
+
+def settle(page, sel, state, t=4000):
+    """等某個元素出現／消失；等不到回 False（不丟例外，讓修正前的紅燈一項一項報出來）"""
+    try:
+        page.wait_for_selector(sel, state=state, timeout=t)
+        return True
+    except Exception:
+        return False
+
+
+def toast_has(page, text, t=4000):
+    try:
+        page.wait_for_function("(x)=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes(x)", arg=text, timeout=t)
+        return True
+    except Exception:
+        return False
+
+
+def review2(env, browser, page, pid, tok, tok_hm):
+    """⑩ 第 2 輪審查的三個擋項與一個確認項。page＝行銷同仁、1280 寬、在墨竹亭計畫上；全部假資料"""
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    no_toast(page)
+
+    def put(key, text):
+        mm, kind, w = key.split('|')
+        v = env.cells(tok, pid).get(key, {}).get('ver', 0)
+        r = env.api('mktplanCellSave', {'plan_id': pid, 'month': int(mm), 'kind': kind, 'week': int(w), 'text': text, 'expected_ver': v}, tok)
+        assert r.get('ok'), r
+
+    def reread():
+        page.reload()
+        wait_table(page)
+        no_toast(page)
+
+    def server(key):
+        return text_of(env.cells(tok, pid), key)
+
+    def ta_val():
+        return m(page, '#mp-ta').input_value() if m(page, '#mp-ta').count() else None
+
+    def end_edit():
+        """用「取消」收掉編輯框（測試收尾用）"""
+        if m(page, '#mp-ta').count():
+            if m(page, '[data-a=cancel]').is_disabled():
+                return
+            m(page, '[data-a=cancel]').click()
+            settle(page, MOD + '#mp-ta', 'detached')
+        no_toast(page)
+
+    # ───── B1：儲存送出後、回應回來前繼續打字 ─────
+    kb = '8|exec|3'
+    put(kb, '')
+    reread()
+    cell(page, kb).click()
+    ta = m(page, '#mp-ta')
+    ta.wait_for(timeout=5000)
+    ta.fill('春季活動')
+    env.hold_next('mktplanCellSave')
+    m(page, '[data-a=save]').click()
+    env.wait_held(page)
+    check(m(page, '[data-a=save]').is_disabled() and m(page, '[data-a=save]').inner_text() == '儲存中…', '⑩ B1：儲存送出了、回應還沒回來（請求被扣住）')
+    check(server(kb) == '', '⑩ B1：後端此時還沒收到')
+    ta.click()
+    page.keyboard.press('Control+End')
+    page.keyboard.type('第二波')
+    check(ta_val() == '春季活動第二波', '⑩ B1：儲存中文字框仍可打字')
+    check(m(page, '[data-a=cancel]').is_disabled(), '⑩ B1：儲存中「取消」停用（回應回來前不能把格子丟掉）')
+    page.keyboard.press('Escape')
+    check(ta_val() == '春季活動第二波', '⑩ B1：儲存中按 Esc 不會丟掉編輯框')
+    env.release()
+    check(toast_has(page, '已儲存'), '⑩ B1：回應回來，提示「已儲存」')
+    check(server(kb) == '春季活動', '⑩ B1：後端存的是送出去的那一份（春季活動）')
+    check(ta_val() == '春季活動第二波', '⑩ B1：儲存成功後，儲存期間打的「第二波」仍在文字框，沒有被清掉（目前：%r）' % ta_val())
+    check(ta_val() is not None and not m(page, '[data-a=save]').is_disabled() and m(page, '[data-a=save]').inner_text() == '儲存', '⑩ B1：儲存鈕恢復，可以再存')
+    if ta_val() is not None:
+        no_toast(page)
+        page.keyboard.press('Control+Enter')
+        settle(page, MOD + '#mp-ta', 'detached', 8000)
+    check(server(kb) == '春季活動第二波', '⑩ B1：再按一次儲存，後打的字也進後端（以第一次的新版本為基準，沒有衝突）')
+    end_edit()
+
+    # B1 衝突版：儲存中又打字，回來是衝突 → 並列視窗的「你寫的」要是文字框現在的內容
+    kc = '8|exec|4'
+    put(kc, '')
+    reread()
+    cell(page, kc).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '#mp-ta').fill('我的第一段')
+    put(kc, '（假）同事先存了')
+    env.hold_next('mktplanCellSave')
+    m(page, '[data-a=save]').click()
+    env.wait_held(page)
+    m(page, '#mp-ta').click()
+    page.keyboard.press('Control+End')
+    page.keyboard.type('加打的字')
+    env.release()
+    page.wait_for_selector('.dialog [data-role=mp-mine]', timeout=10000)
+    mine_txt = page.locator('[data-role=mp-mine]').evaluate('e=>e.textContent')
+    check(mine_txt == '我的第一段加打的字', '⑩ B1：儲存中又打字、回來是衝突 → 「你寫的」含後來打的字 %r' % mine_txt)
+    dlg_btn(page, '先回去編輯').click()
+    check(ta_val() == '我的第一段加打的字', '⑩ B1：選「先回去編輯」→ 文字原封不動')
+    end_edit()
+
+    # ───── B2：開頭是換行的文字再次編輯 ─────
+    k2 = '9|note|2'
+    put(k2, '\n第一行')
+    reread()
+    cell(page, k2).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    check(ta_val() == '\n第一行', '⑩ B2：開啟時文字框保留開頭的換行 %r' % ta_val())
+    page.keyboard.press('Control+End')
+    page.keyboard.type('！')
+    page.keyboard.press('Control+Enter')
+    settle(page, MOD + '#mp-ta', 'detached', 8000)
+    check(server(k2) == '\n第一行！', '⑩ B2：改一個字再存，開頭的換行沒被吃掉 %r' % server(k2))
+    no_toast(page)
+    cell(page, k2).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '[data-a=hist]').click()
+    page.wait_for_selector('.dialog [data-role=mp-hist-item] pre', timeout=10000)
+    pres = page.locator('.dialog [data-role=mp-hist-item]').first.locator('pre')
+    before_t = pres.nth(0).evaluate('e=>e.textContent')
+    after_t = pres.nth(1).evaluate('e=>e.textContent')
+    check(before_t == '\n第一行' and after_t == '\n第一行！', '⑩ B2：修改紀錄的改前／改後保留開頭換行 %r／%r' % (before_t, after_t))
+    first_line_h = page.evaluate("()=>{const p=document.querySelector('.dialog [data-role=mp-hist-item] pre');const r=document.createRange();r.selectNodeContents(p);const rr=r.getClientRects();return rr.length}")
+    check(first_line_h >= 1, '⑩ B2：修改紀錄的 <pre> 有實際畫出來')
+    dlg_btn(page, '關閉').click()
+    end_edit()
+    k2c = '9|note|3'
+    put(k2c, '')
+    reread()
+    cell(page, k2c).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '#mp-ta').fill('\n我的')
+    put(k2c, '\n別人的')
+    m(page, '[data-a=save]').click()
+    page.wait_for_selector('.dialog [data-role=mp-mine]', timeout=10000)
+    t_mine = page.locator('[data-role=mp-mine]').evaluate('e=>e.textContent')
+    t_their = page.locator('[data-role=mp-theirs]').evaluate('e=>e.textContent')
+    check(t_mine == '\n我的' and t_their == '\n別人的', '⑩ B2：衝突並列視窗保留開頭換行 %r／%r' % (t_mine, t_their))
+    dlg_btn(page, '保留目前內容').click()
+    settle(page, MOD + '#mp-ta', 'detached')
+    no_toast(page)
+
+    # ───── B3：編輯中按「＋新增計畫」再取消 ─────
+    k3 = '10|note|2'
+    put(k3, '')
+    reread()
+    cell(page, k3).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '[data-a=newplan]').click()
+    page.wait_for_selector('.dialog [data-role=mp-np-year]', timeout=5000)
+    dlg_btn(page, '取消').click()
+    page.wait_for_selector('.dialog', state='detached', timeout=5000)
+    m(page, '#mp-ta').fill('取消新增後打的字')
+    m(page, '[data-a=save]').click()
+    settle(page, MOD + '#mp-ta', 'detached', 6000)
+    check(server(k3) == '取消新增後打的字', '⑩ B3：按「新增計畫」又取消後，原文字框還能儲存（後端：%r）' % server(k3))
+    no_toast(page)
+    reread()   # 修正前這裡會留著一個已經不能存的文字框，重新整理才能讓後面的檢查繼續跑
+    # 同一個情境、有未存的字：取消後文字原封不動
+    cell(page, k3).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '#mp-ta').fill('B3 未存草稿')
+    m(page, '[data-a=newplan]').click()
+    opened = settle(page, '.dialog [data-role=mp-np-year]', 'attached', 5000)
+    check(opened, '⑩ B3：有未存的字時按「新增計畫」→ 直接開新增視窗（要等確定建立才處理那一格）')
+    if opened:
+        dlg_btn(page, '取消').click()
+    elif page.locator('.dialog').count():
+        dlg_btn(page, '繼續編輯').click()
+    settle(page, '.dialog', 'detached', 5000)
+    check(ta_val() == 'B3 未存草稿', '⑩ B3：有未存的字時按「新增計畫」又取消 → 草稿還在 %r' % ta_val())
+    n_create = env.calls.count('mktplanCreate')
+    m(page, '[data-a=newplan]').click()
+    if settle(page, '.dialog [data-role=mp-np-year]', 'attached', 5000):
+        dlg_btn(page, '建立').click()
+    saw_ask = False
+    try:
+        page.wait_for_function("()=>{const d=document.querySelector('.dialog');return !!d&&d.innerText.includes('還沒儲存')}", timeout=8000)
+        saw_ask = True
+    except Exception:
+        pass
+    check(saw_ask, '⑩ B3：確定要建立時，有未存的字 → 先提醒「還沒儲存」')
+    if saw_ask:
+        dlg_btn(page, '繼續編輯').click()
+    check(ta_val() == 'B3 未存草稿' and env.calls.count('mktplanCreate') == n_create, '⑩ B3：選「繼續編輯」→ 草稿還在、沒有建立計畫')
+    end_edit()
+
+    # ───── 不變式總檢查：有未存的字時，每個入口都不能讓字無聲消失 ─────
+    ks = '11|exec|2'
+    put(ks, '')
+    reread()
+    draft = '不變式草稿\n第二行'
+
+    def begin():
+        end_edit()
+        cell(page, ks).click()
+        m(page, '#mp-ta').wait_for(timeout=5000)
+        m(page, '#mp-ta').fill(draft)
+
+    def keep_after(label, act, prompt=True):
+        begin()
+        act()
+        asked = False
+        if prompt:
+            try:
+                page.wait_for_function("()=>{const d=document.querySelector('.dialog');return !!d&&d.innerText.includes('還沒儲存')}", timeout=5000)
+                asked = True
+            except Exception:
+                pass
+            if asked:
+                dlg_btn(page, '繼續編輯').click()
+                page.wait_for_selector('.dialog', state='detached', timeout=5000)
+        check((asked or not prompt) and ta_val() == draft, '⑩ 不變式：%s → %s、文字還在 %r' % (label, '先提醒' if prompt else '擋下／不動', ta_val()))
+
+    keep_after('切到別格', lambda: cell(page, '11|exec|3').click())
+    keep_after('切月份', lambda: m(page, '.mp-mb[data-m="5"]').click())
+    keep_after('重新整理', lambda: m(page, '[data-a=reload]').click())
+    keep_after('切品牌', lambda: m(page, '[data-role=brand]').select_option('mala'))
+    check(m(page, '[data-role=brand]').input_value() == 'mzt', '⑩ 不變式：切品牌被擋下後，下拉選單退回原本的品牌')
+    keep_after('匯入', lambda: m(page, '[data-a=import]').click())
+    keep_after('搜尋', lambda: m(page, '[data-role=q]').fill('假'), prompt=False)
+    check(m(page, '[data-role=q]').input_value() == '', '⑩ 不變式：搜尋被擋下，搜尋欄還原')
+    no_toast(page)
+    # 匯出、列印：不影響編輯
+    begin()
+    with page.expect_download():
+        m(page, '[data-a=export]').click()
+    check(ta_val() == draft, '⑩ 不變式：匯出 → 文字還在')
+    page.evaluate('()=>{window.print=()=>{}}')
+    m(page, '[data-a=print]').click()
+    check(ta_val() == draft, '⑩ 不變式：列印 → 文字還在')
+    # 電腦縮成手機：正在改的那一格要還看得到
+    page.set_viewport_size({'width': 390, 'height': 844})
+    settle(page, MOD + '.mp-pm', 'attached', 5000)
+    check(ta_val() == draft, '⑩ 不變式：電腦縮成手機（目前月份不是編輯那格的月份）→ 編輯框仍在畫面上 %r' % ta_val())
+    # 手機切月、上下個月
+    if ta_val() is not None:
+        keep_after('手機：切月份', lambda: m(page, '.mp-mb[data-m="3"]').click())
+        keep_after('手機：下個月', lambda: m(page, '[data-a=next]').click())
+        keep_after('手機：上個月', lambda: m(page, '[data-a=prev]').click())
+    end_edit()
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    wait_table(page)
+    reread()
+    # 按「取消」＝使用者自己放棄：這是唯一該消失的情況
+    begin()
+    m(page, '[data-a=cancel]').click()
+    check(settle(page, MOD + '#mp-ta', 'detached') and server(ks) == '', '⑩ 不變式：按「取消」才會丟掉草稿（使用者自己的選擇）')
+
+    # ───── R3：編輯到一半從左側選單切去別的模組再回來 ─────
+    kr = '12|exec|1'
+    put(kr, '')
+    reread()
+    cell(page, kr).click()
+    m(page, '#mp-ta').wait_for(timeout=5000)
+    m(page, '#mp-ta').fill('R3 切走前的草稿')
+    page.click('[data-nav="__home__"]')
+    page.wait_for_selector('[data-keep=mktplan][hidden]', state='attached', timeout=8000)
+    check(page.locator('[data-keep=mktplan]').count() == 1, '⑩ R3：切去首頁 → 年度計畫只是藏起來（平台 keepAlive 30 分鐘），沒有卸載')
+    page.click('[data-nav="mktplan"]')
+    page.wait_for_selector('[data-keep=mktplan]:not([hidden]) #mp-ta', timeout=8000)
+    check(ta_val() == 'R3 切走前的草稿', '⑩ R3：30 分鐘內從選單切回來：草稿還在 %r' % ta_val())
+    end_edit()
+
+    # 超過保留時間（平台把模組卸載）：用假時鐘把時間撥快 31 分鐘
+    ctx2, p2 = env.new_page(browser)
+    try:
+        p2.clock.install()
+        login(env, p2, 'mkt')
+        go(env, p2)
+        wait_table(p2)
+        c2 = p2.locator(MOD + '[data-k="%s"]' % kr)
+        c2.click()
+        p2.locator(MOD + '#mp-ta').wait_for(timeout=5000)
+        p2.locator(MOD + '#mp-ta').fill('R3 逾時前的草稿\n第二行')
+        p2.click('[data-nav="__home__"]')
+        p2.wait_for_selector('[data-keep=mktplan][hidden]', state='attached', timeout=8000)
+        p2.clock.fast_forward('31:00')
+        gone = settle(p2, '[data-keep=mktplan]', 'detached', 8000)
+        check(gone, '⑩ R3：超過 30 分鐘平台把年度計畫卸載了（確認這個情境真的會發生）')
+        p2.click('[data-nav="mktplan"]')
+        back = settle(p2, MOD + '#mp-ta', 'attached', 10000)
+        v2 = p2.locator(MOD + '#mp-ta').input_value() if back else None
+        check(back and v2 == 'R3 逾時前的草稿\n第二行', '⑩ R3：卸載後再打開：沒存的草稿被找回、放進原本那一格的編輯框 %r' % v2)
+        check(back and toast_has(p2, '已找回'), '⑩ R3：找回時有提示「已找回上次沒存的內容」')
+        if back:
+            m(p2, '[data-a=save]').click()
+            settle(p2, MOD + '#mp-ta', 'detached', 8000)
+            check(text_of(env.cells(tok, pid), kr) == 'R3 逾時前的草稿\n第二行', '⑩ R3：找回的草稿按儲存即寫入')
+        check(not p2.errors, '⑩ R3：頁面沒有 JS 錯誤 %s' % p2.errors[:2])
+    finally:
+        cleanup(p2, env)
+        ctx2.close()
 
 
 # 自查截圖用（只有設定了 MKTPLAN_SHOTS 才存；不進 repo）

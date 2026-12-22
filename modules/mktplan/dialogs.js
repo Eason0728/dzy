@@ -6,11 +6,20 @@
 
 import { DEFAULT_KIND_LABELS } from './lib.js';
 
-function node(html) {
+/** html 裡的使用者文字（<pre>）不直接寫進字串：HTML 解析器會吃掉 <pre> 開頭的第一個換行（跟 <textarea> 一樣）。
+ *  改成先放空的 <pre data-pre="i">，建好之後用 textContent 填，換行與空白原樣顯示（B2）。 */
+function node(html, texts) {
   const d = document.createElement('div');
   d.className = 'mp-wide';
   d.innerHTML = html;
+  if (texts) d.querySelectorAll('pre[data-pre]').forEach((p) => { p.textContent = texts[Number(p.getAttribute('data-pre'))]; });
   return d;
+}
+
+/** 在 texts 登記一段使用者文字，回傳要放進 html 的空 <pre>（沒有字顯示「（空白）」） */
+function pre(texts, text, attrs) {
+  texts.push(text || '（空白）');
+  return `<pre data-pre="${texts.length - 1}"${attrs ? ' ' + attrs : ''}></pre>`;
 }
 
 /** 格子的人話名稱：「3 月 檔期／新品 W2」 */
@@ -37,13 +46,14 @@ export function askConflict(ctx, { name, mine, current }) {
   const esc = ctx.fmt.esc;
   const who = current.updated_by_name || current.updated_by || '同事';
   const when = current.updated_at ? ctx.fmt.datetime(current.updated_at) : '';
+  const T = [];
   return ctx.ui.dialog({
     title: '這一格剛被別人改過',
     body: node(`<p>${esc(name)}：兩份都在，選一份留下。</p>
       <div class="mp-two">
-        <div><b>你寫的</b><pre data-role="mp-mine">${esc(mine) || '（空白）'}</pre></div>
-        <div><b>目前內容</b><br><small>${esc(who)}${when ? '，' + esc(when) : ''}</small><pre data-role="mp-theirs">${esc(current.text) || '（空白）'}</pre></div>
-      </div>`),
+        <div><b>你寫的</b>${pre(T, mine, 'data-role="mp-mine"')}</div>
+        <div><b>目前內容</b><br><small>${esc(who)}${when ? '，' + esc(when) : ''}</small>${pre(T, current.text, 'data-role="mp-theirs"')}</div>
+      </div>`, T),
     actions: [
       { label: '先回去編輯', value: null, variant: 'secondary' },
       { label: '保留目前內容', value: 'theirs', variant: 'secondary' },
@@ -56,13 +66,14 @@ export function askConflict(ctx, { name, mine, current }) {
 export function showHistory(ctx, { name, data }) {
   const esc = ctx.fmt.esc;
   const items = (data && data.items) || [];
+  const T = [];
   const rows = items.map((h) => `<div class="mp-hi" data-role="mp-hist-item">
       <div class="mp-who"><b>${esc(h.by_name || h.by || '')}</b>　${esc(ctx.fmt.datetime(h.at))}　${h.via === 'import' ? '匯入' : '編輯'}</div>
-      <div class="mp-two"><div>改之前<pre>${esc(h.before) || '（空白）'}</pre></div><div>改之後<pre>${esc(h.after) || '（空白）'}</pre></div></div>
+      <div class="mp-two"><div>改之前${pre(T, h.before)}</div><div>改之後${pre(T, h.after)}</div></div>
     </div>`).join('');
   return ctx.ui.dialog({
     title: '修改紀錄',
-    body: node(`<p>${esc(name)}</p>${rows || '<p class="mp-note">這一格還沒有修改紀錄。</p>'}${data && data.more ? '<p class="mp-note">只顯示最近 50 筆。</p>' : ''}`),
+    body: node(`<p>${esc(name)}</p>${rows || '<p class="mp-note">這一格還沒有修改紀錄。</p>'}${data && data.more ? '<p class="mp-note">只顯示最近 50 筆。</p>' : ''}`, T),
     actions: [{ label: '關閉', value: null, variant: 'secondary' }]
   });
 }
@@ -76,11 +87,12 @@ export function showImportPreview(ctx, { data, kinds, fileName }) {
   const changes = data.changes || [];
   const total = changes.length;
   const clears = changes.filter((x) => x.op === 'clear');
+  const T = [];
   const blocks = changes.map((x) => {
     const [label, cls] = OP[x.op] || [x.op, ''];
     const body = x.op === 'add'
-      ? `<pre>${esc(x.after)}</pre>`
-      : `<div class="mp-two"><div><small>改之前</small><pre>${esc(x.before) || '（空白）'}</pre></div><div><small>改之後</small><pre>${esc(x.after) || '（空白）'}</pre></div></div>`;
+      ? pre(T, x.after)
+      : `<div class="mp-two"><div><small>改之前</small>${pre(T, x.before)}</div><div><small>改之後</small>${pre(T, x.after)}</div></div>`;
     return `<div class="mp-chg" data-role="mp-chg" data-op="${esc(x.op)}"><b class="${cls}">${esc(label)}</b>　<b>${esc(cellName(kinds, x))}</b>${body}</div>`;
   }).join('');
   const missing = (data.missing || []).map((m) => cellName(kinds, { month: m.month, kind: m.kind, week: 0 }).replace(/ W0$/, '')).join('、');
@@ -98,7 +110,7 @@ export function showImportPreview(ctx, { data, kinds, fileName }) {
       { label: '取消', value: null, variant: 'secondary' },
       { label: `確認匯入 ${total} 格`, value: 'commit', variant: 'primary' }
     ];
-  return ctx.ui.dialog({ title: '匯入前先比對', body: node(html + miss), actions });
+  return ctx.ui.dialog({ title: '匯入前先比對', body: node(html + miss, T), actions });
 }
 
 /** 匯入被拒或檔案不能用：整批都沒寫。回 'retry'（只有 retry 為真時有這個選項）｜null */
