@@ -40,6 +40,15 @@ t('逾時後顯示「暫時連不上」並提到新分頁開啟', () => {
   const n = root.all((x) => x.attrs['data-role'] === 'bulletin-down')[0];
   assert.ok(n && /暫時連不上/.test(n.textContent) && /在新分頁開啟/.test(n.textContent));
 });
+t('2026-12-22 改外觀：頁頂沒有灰字說明列（.bulletin-bar）；連不上時提示卡裡有「在新分頁開啟」連結（新分頁、noopener、連佈告欄首頁）', () => {
+  assert.equal(root.all((n) => n.className === 'bulletin-bar').length, 0);
+  assert.equal(root.all((n) => n.tagName === 'a' && n.textContent === '在新分頁開啟' && n.className === 'btn').length, 1);
+  const a = root.all((n) => n.tagName === 'a')[0];
+  assert.equal(a.href, BACKENDS.bulletin + '/');
+  assert.equal(a.target, '_blank');
+  assert.equal(a.rel, 'noopener');
+  assert.deepEqual(root.children.map((n) => n.tagName), ['div', 'iframe'], '內容區只有 iframe（連不上才多一張提示卡）');
+});
 unmount();
 
 // 2026-10-20：公告／歷史區搬到管理系統分頁列
@@ -89,6 +98,14 @@ bulletin.onRoute({ ...ctx2, viewId: 'manage' });
 t('公告 → 公告管理：換成管理頁、不送切換訊息', () => {
   assert.equal(fr2.src, BACKENDS.bulletin + '/?embed=dzy&view=posts&fz=1');
   assert.equal(posted.length, 0);
+});
+t('2026-12-22：公告管理／新增公告的 iframe 無外框無圓角；公告、歷史區照舊有框', () => {
+  assert.match(fr2.attrs.style, /border:0;border-radius:0/);
+  bulletin.onRoute({ ...ctx2, viewId: 'new' });
+  assert.match(fr2.attrs.style, /border:0;border-radius:0/);
+  bulletin.onRoute({ ...ctx2, viewId: 'hist' });
+  assert.equal(fr2.attrs.style, '');
+  bulletin.onRoute({ ...ctx2, viewId: 'manage' });
 });
 bulletin.onRoute({ ...ctx2, viewId: 'hist' });
 t('公告管理 → 歷史區：重新載入一般頁（等 ready 才送切換）', () => {
