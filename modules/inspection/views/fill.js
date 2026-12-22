@@ -42,12 +42,12 @@ export function mountFill(el, ctx) {
     const opts = Object.keys(groups).map((b) => `<optgroup label="${esc(b)}">` + groups[b].map((s) => `<option value="${esc(s.unit)}">${esc(s.name)}</option>`).join('') + '</optgroup>').join('');
     el.innerHTML = `<div class="card"><div class="card-title">開始一次巡檢</div>
       ${isDryRun() ? '<p class="ip-note">⚠ 試跑模式：可以照常填寫、拍照，但按送出不會真的存進系統。</p>' : ''}
-      <div class="ip-grid2">
-        <label>門市<select id="ip-unit" class="input"><option value="">請選擇</option>${opts}</select></label>
-        <label>巡檢日期<input id="ip-date" class="input" type="date" value="${todayStr()}"></label>
+      <div class="ipf-start">
+        <label class="f-unit">門市<select id="ip-unit" class="input"><option value="">請選擇</option>${opts}</select></label>
+        <label class="f-date">巡檢日期<input id="ip-date" class="input" type="date" value="${todayStr()}"></label>
+        <button class="btn btn-primary" data-act="start">開始巡檢</button>
       </div>
-      <p class="ip-note">巡檢人：${esc(me.me.name || '')}（自動帶入登入的人）</p>
-      <div class="ip-row"><button class="btn btn-primary" data-act="start">開始巡檢</button></div></div>`;
+      <p class="ip-note">巡檢人：${esc(me.me.name || '')}（自動帶入登入的人）</p></div>`;
     el.querySelector('[data-act=start]').onclick = async () => {
       const unit = el.querySelector('#ip-unit').value;
       const date = el.querySelector('#ip-date').value;
