@@ -82,7 +82,7 @@ export function mountPlan(el, ctx) {
     if (!st.meta.ready) {
       showCard(st.meta.is_admin
         ? `<p class="mp-big-msg" data-role="mp-notready">年度計畫還沒有啟用</p>
-           <p>按下去會建立三個資料分頁，並在權限設定補上行銷部門的預設規則；重按不會重複。</p>
+           <p>按下去會建立三個資料分頁，並在權限設定補上預設規則（全公司都能看、行銷部門可以改）；重按不會重複。</p>
            <button type="button" class="btn btn-primary" data-a="setup">初始化年度計畫</button>`
         : `<p class="mp-big-msg" data-role="mp-notready">年度計畫還沒有啟用</p><p>請系統管理者先初始化。</p>`);
       return;

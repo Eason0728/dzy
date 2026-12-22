@@ -148,7 +148,8 @@ const HQ = (dept, title) => ({ brand: 'dzy', unit: 'dzy-hq', dept, title });
 /**
  * 建一個世界：admin＋假同仁、權限開。年度計畫「還沒初始化」（測試自己按 mktplanSetup）。
  * mkt／mktHm：行銷部同仁／總監（預設規則就有）；viewer：營運部同仁＋個別例外只給查看；editorEx：人資同仁＋個別例外只給編輯；
- * none：人資同仁（沒有權限）；gone：行銷部同仁（測試裡會被停用）
+ * none：人資同仁（沒有個別例外；初始化前沒有權限，初始化後只靠「全公司查看」規則能看）；gone：行銷部同仁（測試裡會被停用）
+ * 2026-12-22 晚（全公司可看）：storeSm 門市店長、ckFt 央廚正職、storePt 門市計時、office 品牌辦公室行政，都沒有個別例外
  */
 export function buildWorld() {
   const app = load(freshSeed());
@@ -162,7 +163,11 @@ export function buildWorld() {
     viewer: mk(sb, '假營運乙', HQ('ops', 'hs')),
     editorEx: mk(sb, '假人資丙', HQ('hr', 'hs')),
     none: mk(sb, '假人資丁', HQ('hr', 'hs')),
-    gone: mk(sb, '假行銷戊', HQ('marketing', 'hs'))
+    gone: mk(sb, '假行銷戊', HQ('marketing', 'hs')),
+    storeSm: mk(sb, '假店長己', { brand: 'mzt', unit: 'mzt-js', title: 'sm' }),
+    ckFt: mk(sb, '假央廚庚', { brand: 'ck', unit: 'ck', title: 'ft' }),
+    storePt: mk(sb, '假計時辛', { brand: 'mzt', unit: 'mzt-gf', title: 'pt' }),
+    office: mk(sb, '假辦公室壬', { brand: 'mzt', unit: 'mzt-hq', title: 'ofs' })
   };
   const pi = post(sb, 'permInit', {}, sb.__admin);
   if (!pi.ok) throw new Error('permInit 失敗 ' + JSON.stringify(pi));
