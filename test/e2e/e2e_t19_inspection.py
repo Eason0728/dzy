@@ -271,6 +271,32 @@ def all_months(page):
     page.dispatch_event('[data-keep=inspection] [data-role=month]', 'change')
 
 
+def click_all_months(page):
+    """「全部月份」（2026-12-22 新增）：空狀態卡的「看全部月份」連結、月份旁的「全部月份」按鈕各點一次（按鈕稽核）；
+    點完月份清空＝全部月份，後端請求跟以前預設相同（month 空）。這裡只多點兩下，其他斷言與步驟不動。"""
+    K = '[data-keep=inspection] '
+
+    def settle():
+        page.wait_for_timeout(300)
+        page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] .ipl-load')", timeout=15000)
+    if page.locator(K + '[data-act=empty-all-months]').count():
+        page.locator(K + '[data-act=empty-all-months]').click(); mark('act:empty-all-months')
+        page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] [data-role=month]').value", timeout=15000)
+        settle()
+    page.fill(K + '[data-role=month]', '2020-01')
+    page.dispatch_event(K + '[data-role=month]', 'change')
+    settle()
+    page.locator(K + '[data-act=all-months]').click(); mark('act:all-months')
+    page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] [data-role=month]').value", timeout=15000)
+    settle()
+    # 還原成開頁時的預設（本月，台灣時間），後面的步驟照原本的畫面狀態往下走
+    import datetime
+    now_tw = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+    page.fill(K + '[data-role=month]', now_tw.strftime('%Y-%m'))
+    page.dispatch_event(K + '[data-role=month]', 'change')
+    settle()
+
+
 def rows_ready(page):
     all_months(page)
     page.wait_for_selector('[data-keep=inspection] [data-row]', timeout=15000)
@@ -377,6 +403,7 @@ def main():
             page.wait_for_selector('[data-keep=inspection] [data-act=new]', timeout=15000)
             scan(page, '紀錄（空）')
             check('還沒有巡檢紀錄' in page.locator('[data-keep=inspection]').inner_text(), '① 一開始沒有紀錄')
+            click_all_months(page)
             page.locator('[data-keep=inspection] [data-act=new-first]').click(); mark('act:new-first')
             page.wait_for_selector('[data-keep=inspection] #ip-unit')
             go(page, base, 'list')

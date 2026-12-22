@@ -28,6 +28,11 @@ export function listSummary(items) {
   return { count: items.length, stores: new Set(items.map((x) => x.unit)).size, avg, low, defects: items.reduce((s, x) => s + (Number(x.summary.defects) || 0), 0) };
 }
 const formScore = (x, id) => { const f = (x.summary.forms || []).find((q) => q && q.id === id); return f && typeof f.score === 'number' ? f.score : null; };
+/** 面板摘要一行：經營評鑑分數（單獨計分）與照片數；用清單已有的欄位，不多打請求（改版前表格有這兩欄） */
+export function sumLine(x) {
+  const ms = x.summary && typeof x.summary.managementScore === 'number' ? r1(x.summary.managementScore) + ' 分' + (x.summary.managementGrade ? '（' + x.summary.managementGrade + '）' : '') : '未評';
+  return `經營評鑑 ${ms}・照片 ${Number(x.photo_count) || 0} 張`;
+}
 const lowCls = (n) => (typeof n === 'number' && n < LOW ? ' ipl-low' : '');
 
 export function mountList(el, ctx) {
@@ -79,17 +84,34 @@ export function mountList(el, ctx) {
       <div class="ipx-bar ipl-bar">
         <span class="ipx-selw"><select class="ipx-sel" data-role="unit" aria-label="門市">${unitOpts()}</select></span>
         <input class="ipx-month" type="month" data-role="month" aria-label="月份" value="${esc(st.month)}">
+        <button type="button" class="ipx-link ipl-allm${st.month ? '' : ' is-on'}" data-act="all-months" data-role="all-months" aria-pressed="${st.month ? 'false' : 'true'}">全部月份</button>
         <span class="ipx-sp ipl-sp"></span>
         ${me.can_do ? '<button type="button" class="btn btn-primary ipx-add" data-act="new">＋ 新增巡檢</button>' : ''}
       </div>
       <div data-role="body"><p class="ipl-load">載入中…</p></div></div>`;
     el.querySelector('[data-role=unit]').onchange = (e) => { st.unit = e.target.value; st.sel = ''; loadRows(); };
-    el.querySelector('[data-role=month]').onchange = (e) => { st.month = e.target.value; st.sel = ''; loadRows(); };
+    el.querySelector('[data-role=month]').onchange = (e) => { st.month = e.target.value; st.sel = ''; syncMonthUi(); loadRows(); };
+    el.querySelector('[data-role=all-months]').onclick = () => showAllMonths();
     const nb = el.querySelector('[data-act=new]');
     if (nb) nb.onclick = () => ctx.nav('fill', {});
     if (stopMenus) stopMenus();
     stopMenus = trackMenus(el);
     loadRows();
+  }
+
+  /** 「全部月份」：把月份清空（month 空＝後端回全部；跟改版前預設相同的請求）。已經是全部月份就不重送 */
+  function showAllMonths() {
+    if (!st.month) return;
+    st.month = ''; st.sel = '';
+    syncMonthUi();
+    loadRows();
+  }
+  /** 月份輸入框、「全部月份」按鈕的狀態跟 st.month 對齊（不依賴原生月份框的清除鈕，iOS 上不一定有） */
+  function syncMonthUi() {
+    const mi = el.querySelector('[data-role=month]');
+    if (mi && mi.value !== st.month) mi.value = st.month;
+    const b = el.querySelector('[data-role=all-months]');
+    if (b) { b.classList.toggle('is-on', !st.month); b.setAttribute('aria-pressed', st.month ? 'false' : 'true'); }
   }
 
   function monthName() { return st.month ? Number(st.month.slice(5, 7)) + ' 月' : ''; }
@@ -106,7 +128,7 @@ export function mountList(el, ctx) {
     more = !!r.data.more;
     if (!items.length) { renderEmpty(body); return; }
     const sm = listSummary(items);
-    const monthLbl = st.month ? (st.month === todayStr().slice(0, 7) ? '本月巡檢' : monthName() + '巡檢') : '巡檢次數';
+    const monthLbl = st.month ? (st.month === todayStr().slice(0, 7) ? '本月巡檢' : monthName() + '巡檢') : '全部月份巡檢';   // 選了「全部月份」不寫「本月」
     const wide = !st.month;   // 月份沒篩：可能跨年，日期帶年
     body.innerHTML = `<div class="ipl-left">
       <div class="ipx-card ipl-kpis" data-role="kpis">
@@ -143,9 +165,12 @@ export function mountList(el, ctx) {
     const title = `${unitName ? unitName + ' ' : ''}${st.month ? monthName() : ''}還沒有巡檢紀錄`;
     body.innerHTML = `<div class="ipl-emptyc" data-role="empty"><h3>${esc(title)}</h3>
       <p>${me.can_do ? '選門市和日期就能開始，邊走邊打分數、拍照，最後自動算總分。' : '有人完成巡檢後，這裡就會列出分數與缺失。'}</p>
-      ${me.can_do ? '<button type="button" class="btn btn-primary" data-act="new-first">＋ 新增第一筆巡檢</button>' : ''}</div>`;
+      ${me.can_do ? '<button type="button" class="btn btn-primary" data-act="new-first">＋ 新增第一筆巡檢</button>' : ''}
+      ${st.month ? '<p>之前的紀錄：<button type="button" class="ipx-link" data-act="empty-all-months">看全部月份</button></p>' : ''}</div>`;
     const b = body.querySelector('[data-act=new-first]');
     if (b) b.onclick = () => ctx.nav('fill', {});
+    const am = body.querySelector('[data-act=empty-all-months]');
+    if (am) am.onclick = () => showAllMonths();
   }
 
   // ── 右邊面板：點一列才讀這筆明細（inspGet，同「看完整報告」用的那支讀取） ──
@@ -213,7 +238,8 @@ export function mountList(el, ctx) {
         <button type="button" class="ipl-x" data-role="panel-close" aria-label="關閉明細">✕</button>
         <div class="ipl-pm">${esc([dateLabel(x.date, !st.month), x.inspector_name].filter(Boolean).join('・'))}</div>
         <div class="ipl-pn">${esc(x.brand_name)} ${esc(x.unit_name)}</div>
-        <div class="ipl-big${lowCls(tot)}">${typeof tot === 'number' ? r1(tot) : '—'}<small>分 ${gradeTag(esc, x.summary.operationalGrade)}</small></div></div>
+        <div class="ipl-big${lowCls(tot)}">${typeof tot === 'number' ? r1(tot) : '—'}<small>分 ${gradeTag(esc, x.summary.operationalGrade)}</small></div>
+        <div class="ipl-ps" data-role="panel-sum">${esc(sumLine(x))}</div></div>
       <div class="ipl-pscroll"><div class="ipl-gt">缺失 ${defN} 項</div><div data-role="defects"><p class="ipl-dd">載入中…</p></div></div>
       <div class="ipl-foot"><button type="button" class="btn btn-primary ipl-b-main" data-open="${esc(x.id)}">看完整報告</button>${menu}</div>`;
     pn.querySelectorAll('[data-role=panel-close]').forEach((b) => { b.onclick = closePanel; });

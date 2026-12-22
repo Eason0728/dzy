@@ -69,18 +69,19 @@ export const STYLE_COMMON = `
 .ipx-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
 .ipx-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .ipx-sel{appearance:none;-webkit-appearance:none;height:38px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
-.ipx-month{height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 10px;min-width:0}
+.ipx-month{height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 10px;min-width:calc(8.4em + 44px)}
 .ipx-sel:focus-visible,.ipx-month:focus-visible,.ipx-dots:focus-visible,.ipx-link:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .ipx-add{height:38px;white-space:nowrap}
+.ipl-allm{height:38px;padding:0 10px;border-radius:10px}
+.ipl-allm.is-on{color:var(--ink);cursor:default;text-decoration:none}
 .ipx-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
 .ipx-link{border:0;background:none;padding:0 4px;font:inherit;font-size:calc(14px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
 .ipx-link:hover{text-decoration:underline}
 .ipx-dw{position:relative;display:inline-flex;flex:0 0 auto}
 .ipx-dots{appearance:none;-webkit-appearance:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:calc(20px * var(--fz));line-height:1;letter-spacing:1px;cursor:pointer}
 .ipx-dots:hover,.ipx-dots[aria-expanded="true"]{background:color-mix(in srgb, var(--ink) 8%, transparent);color:var(--ink)}
-.ipx-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:40;display:flex;flex-direction:column;min-width:150px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float)}
+.ipx-menu{position:fixed;left:0;top:0;z-index:60;display:flex;flex-direction:column;min-width:150px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow-float);overflow-y:auto;overscroll-behavior:contain}   /* 位置一律由 placeMenu() 量按鈕與視窗後設定（固定在視窗座標，不會被卡片切掉） */
 .ipx-menu[hidden]{display:none}
-.ipx-menu.is-up{top:auto;bottom:calc(100% + 4px)}
 .ipx-mi{appearance:none;-webkit-appearance:none;height:42px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));text-align:left;white-space:nowrap;cursor:pointer}
 .ipx-mi:hover,.ipx-mi:focus-visible{background:color-mix(in srgb, var(--ink) 7%, transparent);outline:0}
 .ipx-mi:disabled{color:var(--muted);opacity:.5;cursor:default;background:none}
@@ -154,14 +155,16 @@ export const STYLE_LIST = `
   .ipl-panel[data-open="1"]{position:fixed;top:0;right:0;bottom:0;width:360px;max-width:100vw;z-index:calc(var(--z-dialog, 100) - 5);border-radius:0;box-shadow:var(--shadow-float)}
 }
 @media (max-width:860px){
-  .ipl-bar .ipx-selw{flex:1 1 0}
+  .ipl-bar .ipx-selw{flex:1 1 100%}
   .ipl-bar .ipx-sel{width:100%;font-size:calc(16px * var(--fz))}
-  .ipl-bar .ipx-month{flex:1 1 0;font-size:calc(16px * var(--fz))}
+  .ipl-bar .ipx-month{flex:1 1 calc(8.4em + 44px);font-size:calc(16px * var(--fz))}   /* 窄螢幕寬度不夠就換行，不再把月份字截斷 */
+  .ipl-bar .ipl-allm{flex:0 0 auto}
   .ipl-bar .ipl-sp{display:none}
   .ipl-bar .ipx-add{flex:1 1 100%}
-  .ipl-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ipl-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}   /* 手機 2×2 四格都顯示 */
   .ipl-kpi{padding:12px}
-  .ipl-kpi:nth-child(4){display:none}
+  .ipl-kpi:nth-child(odd){border-left:0}
+  .ipl-kpi:nth-child(n+3){border-top:1px solid ${H}}
   .ipl-v{font-size:calc(20px * var(--fz))}
   .ipl-table thead{display:none}
   .ipl-table,.ipl-table tbody{display:block}
@@ -227,7 +230,7 @@ export const STYLE_BANK = `
 .ipb-row:hover{background:var(--bg)}
 .ipb-row.is-edit{cursor:default;background:var(--bg);align-items:start;padding-top:10px;padding-bottom:12px}
 .ipb-no{color:var(--muted);font-variant-numeric:tabular-nums;font-size:calc(14px * var(--fz))}
-.ipb-txt{display:block;padding:6px 0;line-height:1.5;font-size:calc(15px * var(--fz));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ipb-txt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;margin:6px 0;line-height:1.5;font-size:calc(15px * var(--fz));overflow:hidden;overflow-wrap:anywhere}   /* 最多兩行，超過才截斷；點開看全文 */
 .ipb-type{font-size:calc(13.5px * var(--fz));color:var(--muted);white-space:nowrap;text-align:right}
 .ipb-ed{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ipb-ed textarea{width:100%;min-height:76px;resize:vertical;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));line-height:1.55;padding:8px 10px}
@@ -266,8 +269,12 @@ export const STYLE_BANK = `
   .ipb-row .ipx-dw{grid-area:dw}
   .ipb-row.is-edit{grid-template-areas:"no body dw"}
   .ipb-row.is-edit .ipb-type{display:none}
-  .ipb-cathd{padding-left:12px;flex-wrap:wrap;row-gap:2px}
-  .ipb-cn{flex:1 1 150px}
+  .ipb-cathd{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"cn cn dw" "role cw add";align-items:center;gap:2px 10px;padding-left:12px}
+  .ipb-cathd>.ipb-role{grid-area:role}
+  .ipb-cathd>.ipb-cn{grid-area:cn;min-width:0}
+  .ipb-cathd>.ipx-dw{grid-area:dw;justify-self:end}   /* 「⋯」固定在分類標題列最右，標題再長也不會被擠到下一行 */
+  .ipb-cathd>.ipb-cw{grid-area:cw;justify-self:start}
+  .ipb-cathd>.ipx-link{grid-area:add;justify-self:end}
 }
 `;
 
@@ -318,20 +325,71 @@ export function trackMenus(root) {
       const open = menu.hidden;
       menu.hidden = !open;
       dots.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) {
-        menu.className = 'ipx-menu';
-        const r = dots.getBoundingClientRect();
-        const need = menu.querySelectorAll('.ipx-mi').length * 44 + 20;
-        if (r.bottom + need > window.innerHeight - 76 && r.top > need) menu.className = 'ipx-menu is-up';
-      }
+      if (open) placeMenu(dots, menu);
       return;
     }
     closeAll(null);
   }
   function onKey(e) { if (e.key === 'Escape') closeAll(null); }
+  // 選單是固定在視窗座標：畫面捲動或換大小（手機網址列縮放也算）後重新量按鈕位置再放一次（選單本身在捲不算）
+  function onMove(e) {
+    if (e && e.target && e.target.nodeType === 1 && e.target.closest && e.target.closest('.ipx-menu')) return;
+    root.querySelectorAll('.ipx-menu:not([hidden])').forEach((m) => {
+      const b = m.parentNode && m.parentNode.querySelector('[data-role="dots"]');
+      if (b) placeMenu(b, m);
+    });
+  }
   document.addEventListener('click', onDoc);
   document.addEventListener('keydown', onKey);
-  return () => { document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey); };
+  const hasWin = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function';
+  if (hasWin) { window.addEventListener('scroll', onMove, true); window.addEventListener('resize', onMove); }
+  return () => {
+    document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey);
+    if (hasWin) { window.removeEventListener('scroll', onMove, true); window.removeEventListener('resize', onMove); }
+  };
+}
+
+/** 手機底部會蓋住內容的固定列（平台分頁列、題目設定的固定存檔列）：回視窗底部扣掉它們之後的可用下緣 */
+function usableBottom() {
+  let bottom = window.innerHeight;
+  ['.m-tabs', '.ipb-act'].forEach((sel) => {
+    const n = document.querySelector(sel);
+    if (!n) return;
+    const cs = window.getComputedStyle(n);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position !== 'fixed') return;
+    const r = n.getBoundingClientRect();
+    if (r.height > 0 && r.top > window.innerHeight / 3 && r.top < bottom) bottom = r.top;
+  });
+  return bottom;
+}
+
+/**
+ * 把展開的選單放到「整個都在可視範圍內」的位置：先量按鈕與選單的實際大小，
+ * 水平：預設右緣對齊按鈕右緣（向左展開），左邊放不下就改成左緣對齊按鈕左緣（向右展開），最後再夾進視窗；
+ * 垂直：預設在按鈕下方，下方（扣掉手機底部分頁列與固定存檔列）放不下就往上，兩邊都不夠就選空間大的那邊並限制高度、選單內自己捲。
+ * 「⋯」在題目、分類、巡檢紀錄面板都用這一支。
+ */
+export function placeMenu(btn, menu) {
+  const M = 8, GAP = 4;
+  menu.style.maxHeight = '';
+  menu.style.left = '0px'; menu.style.top = '0px';
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const b = btn.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  let h = menu.offsetHeight;
+  let left = b.right - w;
+  if (left < M) left = b.left;
+  left = Math.max(M, Math.min(left, vw - M - w));
+  const bottom = usableBottom();
+  const below = bottom - M - (b.bottom + GAP);
+  const above = b.top - GAP - M;
+  let top;
+  if (h <= below) top = b.bottom + GAP;
+  else if (h <= above) top = b.top - GAP - h;
+  else if (below >= above) { h = Math.max(80, below); menu.style.maxHeight = h + 'px'; top = b.bottom + GAP; }
+  else { h = Math.max(80, above); menu.style.maxHeight = h + 'px'; top = b.top - GAP - h; }
+  menu.style.left = Math.round(left) + 'px';
+  menu.style.top = Math.round(top) + 'px';
 }
 
 /**

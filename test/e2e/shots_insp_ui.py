@@ -12,9 +12,15 @@
         （假後端是這個瀏覽器視窗自己攔截的，把網址貼到別的瀏覽器登不進去。）
   截圖＋量橫捲：
     python3 test/e2e/shots_insp_ui.py <輸出資料夾> [埠] [--pages 名稱關鍵字,…] [--old <改版前程式樹>]
-      → 每個情境 × 每個頁面 × 寬度 1384、390、320 各拍一張，量 scrollWidth <= innerWidth，
+      → 每個情境 × 每個頁面 × 寬度 1384、390、375、320 各拍一張，量 scrollWidth <= innerWidth，
         結果寫 <輸出資料夾>/橫捲量測.txt；有一張超過就印 FAIL、結束碼 1。
       --old <目錄>：改拍改版前的畫面（目錄＝git archive 出來的 origin/main 樹），只拍巡檢紀錄與題目設定各一組當對照。
+  「⋯」選單可點性自動檢查（2026-12-22 驗收員擋項：窄手機上分類的「⋯」選單被卡片切到螢幕外）：
+    python3 test/e2e/shots_insp_ui.py --menucheck [埠]
+      → 寬度 1384、390、375、360、320 × 字體標準與特大（照 platform/font-size.js 的 choose() 真正設定，並驗 --fz 真的變了），
+        對題目設定四張表「每一個分類」的「⋯」、每張表第一題與最後一題的「⋯」、巡檢紀錄面板的「⋯」：打開後對每個項目
+        document.elementFromPoint(項目中心) 必須命中該項目本身（且整個選單在可視範圍內、不被手機底部分頁列與存檔列蓋住），
+        另檢查分類的「⋯」固定在標題列最右、跟標題同一列。任一不是 → FAIL、結束碼 1。
 預覽埠只用 9381–9384。
 """
 import copy
@@ -31,7 +37,7 @@ from common import MockBackend, login, start_server  # noqa: E402
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-WIDTHS = [1384, 390, 320]
+WIDTHS = [1384, 390, 375, 320]
 PIN = '2026-12-22T10:00:00+08:00'   # 預覽與截圖固定的「現在」：本月＝2026-12
 NODE = shutil.which('node') or os.path.expanduser('~/.local/node/bin/node')
 
@@ -165,6 +171,23 @@ def _list_panel_menu(page, w, scope):
     return [('面板的更多選單', '「⋯」打開', 'viewport')]
 
 
+def _list_all_months(page, w, scope):
+    """按「全部月份」：月份清空、摘要標題不寫「本月」、日期帶年"""
+    page.locator(scope + ' [data-role=all-months]').click()
+    page.wait_for_function("() => !document.querySelector('[data-keep=inspection] [data-role=month]').value")
+    page.wait_for_selector(scope + ' [data-role=rows] [data-row]', timeout=10000)
+    page.wait_for_timeout(300)
+    return [('按全部月份', '按「全部月份」', 'viewport')]
+
+
+def _bank_cat_menu(page, w, scope):
+    """標題最長的分類（最後一個加分／扣分分類）的「⋯」打開：選單整個在畫面內"""
+    page.keyboard.press('Escape')
+    page.locator(scope + ' .ipb-cat').last.locator('.ipb-cathd [data-role=dots]').click()
+    page.wait_for_selector(scope + ' .ipb-cat .ipx-menu:not([hidden])')
+    return [('分類選單打開', '分類的「⋯」打開', 'viewport')]
+
+
 def _bank_edit(page, w, scope):
     page.locator(scope + ' [data-role=item]').nth(2).click()
     page.wait_for_selector(scope + ' [data-role=item].is-edit textarea')
@@ -213,10 +236,10 @@ def _tab(tab_id):
 
 K = 'inspection'
 PAGES = [
-    {'name': '巡檢紀錄', 'keep': K, 'hash': '#/inspection/list', 'wait': '[data-role=rows]', 'scenes': ['normal'], 'extra': [_list_panel, _list_panel_menu]},
+    {'name': '巡檢紀錄', 'keep': K, 'hash': '#/inspection/list', 'wait': '[data-role=rows]', 'scenes': ['normal'], 'extra': [_list_all_months, _list_panel, _list_panel_menu]},
     {'name': '巡檢紀錄_空狀態', 'keep': K, 'hash': '#/inspection/list', 'wait': '[data-role=empty]', 'scenes': ['empty']},
     {'name': '巡檢紀錄_不能作廢的身分', 'keep': K, 'hash': '#/inspection/list', 'wait': '[data-role=rows]', 'scenes': ['novoid'], 'extra': [_list_panel]},
-    {'name': '題目設定_服務', 'keep': K, 'hash': '#/inspection/bank', 'wait': '[data-role=item]', 'scenes': ['normal'], 'extra': [_bank_edit, _bank_menu, _bank_dirty, _bank_weight_bad]},
+    {'name': '題目設定_服務', 'keep': K, 'hash': '#/inspection/bank', 'wait': '[data-role=item]', 'scenes': ['normal'], 'extra': [_bank_edit, _bank_menu, _bank_cat_menu, _bank_dirty, _bank_weight_bad]},
     {'name': '題目設定_環境', 'keep': K, 'hash': '#/inspection/bank', 'wait': '[data-role=item]', 'scenes': ['normal'], 'prep': _tab('environment')},
     {'name': '題目設定_菜色', 'keep': K, 'hash': '#/inspection/bank', 'wait': '[data-role=item]', 'scenes': ['normal'], 'prep': _tab('food'), 'extra': [_open_cat_row('加重扣分')]},
     {'name': '題目設定_經營評鑑', 'keep': K, 'hash': '#/inspection/bank', 'wait': '[data-role=item]', 'scenes': ['normal'], 'prep': _tab('management'), 'extra': [_open_cat_row('加分項')]},
@@ -372,6 +395,127 @@ def shoot(out, port, only=(), old_tree=None):
     sys.exit(1 if bad else 0)
 
 
+MENU_WIDTHS = [1384, 390, 375, 360, 320]
+MENU_JS = r"""(menu) => {
+  const out = { n: 0, bad: [], inView: true };
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const r = menu.getBoundingClientRect();
+  out.inView = r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh;
+  out.rect = [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+  menu.querySelectorAll('.ipx-mi').forEach((it) => {
+    const b = it.getBoundingClientRect();
+    const x = b.left + b.width / 2, y = b.top + b.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    out.n += 1;
+    if (hit !== it) out.bad.push({ text: it.textContent, x: Math.round(x), y: Math.round(y), hit: hit ? (hit.tagName + '.' + String(hit.className).slice(0, 30)) : null });
+  });
+  return out;
+}"""
+CAT_POS_JS = r"""(c) => {
+  const h = c.querySelector('.ipb-cathd'), d = h.querySelector('[data-role=dots]'), n = h.querySelector('.ipb-cn');
+  const hr = h.getBoundingClientRect(), dr = d.getBoundingClientRect(), nr = n.getBoundingClientRect();
+  return { right: hr.right - dr.right, dy: Math.abs((dr.top + dr.bottom) / 2 - (nr.top + nr.bottom) / 2) };
+}"""
+
+
+def set_fz(page, code):
+    """字體大小：照 platform/font-size.js 的 choose()（同一個模組實例），不是只改 data-fz 屬性；並驗 --fz 真的變了"""
+    page.evaluate("(c) => import('/platform/font-size.js').then((m) => m.choose(c))", code)
+    page.wait_for_timeout(200)
+    got = page.evaluate("() => getComputedStyle(document.documentElement).getPropertyValue('--fz').trim()")
+    want = {1: '1', 2: '1.15', 3: '1.3'}[code]
+    return got == want, got
+
+
+def menucheck(port):
+    httpd, base = start_server(port)
+    st = {'menus': 0, 'items': 0, 'fail': 0}
+    lines = []
+    scope = '[data-keep=inspection]'
+
+    def check_menu(page, dots, label, extra=None):
+        dots.scroll_into_view_if_needed()
+        dots.click()
+        menu = dots.locator('xpath=following-sibling::div[contains(@class,"ipx-menu")]')
+        menu.wait_for(state='visible', timeout=5000)
+        res = menu.evaluate(MENU_JS)
+        st['menus'] += 1
+        st['items'] += res['n']
+        probs = []
+        if res['n'] == 0:
+            probs.append('選單沒有項目')
+        if not res['inView']:
+            probs.append('選單超出可視範圍 %s' % res['rect'])
+        if res['bad']:
+            probs.append('點不到的項目 %s' % res['bad'])
+        if extra:
+            probs += extra()
+        if probs:
+            st['fail'] += 1
+            lines.append('FAIL %s｜%s' % (label, '；'.join(probs)))
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(60)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for w in MENU_WIDTHS:
+            for fz in (1, 3):
+                mock = M(base, 'normal')
+                context = browser.new_context(viewport={'width': w, 'height': 800 if w > 500 else 740})
+                page = context.new_page()
+                blocked = prepare(context, page, mock)
+                login(page, base, 'admin', '?ui=new')
+                page.wait_for_timeout(3500)
+                tag0 = '寬%d 字體%s' % (w, '標準' if fz == 1 else '特大')
+                page.goto('about:blank')
+                page.goto(base + '/index.html?ui=new#/inspection/bank')
+                page.wait_for_selector(scope + ' [data-role=item]', timeout=15000)
+                ok, got = set_fz(page, fz)
+                if not ok:
+                    st['fail'] += 1
+                    lines.append('FAIL %s｜字體沒有真的套用：--fz=%s' % (tag0, got))
+                page.wait_for_timeout(300)
+                for tab in ('service', 'environment', 'food', 'management'):
+                    page.locator(scope + ' [data-tab=%s]' % tab).click()
+                    page.wait_for_timeout(250)
+                    ncat = page.locator(scope + ' .ipb-cat').count()
+                    for ci in range(ncat):
+                        cat = page.locator(scope + ' .ipb-cat').nth(ci)
+                        name = cat.locator('input[data-act=catname]').input_value()
+
+                        def pos(cat=cat):
+                            r = cat.evaluate(CAT_POS_JS)
+                            p = []
+                            if r['right'] > 16:
+                                p.append('「⋯」不在標題列最右（離右緣 %.0fpx）' % r['right'])
+                            if r['dy'] > 24:
+                                p.append('「⋯」跟分類名稱不在同一列（差 %.0fpx）' % r['dy'])
+                            return p
+                        check_menu(page, cat.locator('.ipb-cathd [data-role=dots]'), '%s｜%s｜分類 #%d「%s」' % (tag0, tab, ci + 1, name), pos)
+                    items = page.locator(scope + ' [data-role=item]')
+                    n = items.count()
+                    for lbl, idx in (('第一題', 0), ('最後一題', n - 1)):
+                        check_menu(page, items.nth(idx).locator('[data-role=dots]'), '%s｜%s｜%s' % (tag0, tab, lbl))
+                # 巡檢紀錄面板的「⋯」
+                page.goto('about:blank')
+                page.goto(base + '/index.html?ui=new#/inspection/list')
+                page.wait_for_selector(scope + ' [data-role=rows]', timeout=15000)
+                set_fz(page, fz)
+                page.wait_for_timeout(300)
+                page.locator(scope + ' [data-row]').first.click()
+                page.wait_for_selector(scope + ' [data-role=panel][data-open="1"] [data-role=dots]', timeout=10000)
+                check_menu(page, page.locator(scope + ' [data-role=panel] [data-role=dots]'), '%s｜巡檢紀錄面板' % tag0)
+                if blocked or mock.leaked:
+                    st['fail'] += 1
+                    lines.append('FAIL %s｜有外網請求被擋或流出' % tag0)
+                context.close()
+        browser.close()
+    httpd.shutdown()
+    print('\n'.join(lines))
+    print('選單可點性檢查：檢查 %d 個選單、%d 個項目、FAIL %d' % (st['menus'], st['items'], st['fail']))
+    sys.exit(1 if st['fail'] else 0)
+
+
 def main():
     args = sys.argv[1:]
     nums = [a for a in args if a.isdigit()]
@@ -388,7 +532,10 @@ def main():
 
 
 if __name__ == '__main__':
-    if '--serve' in sys.argv:
+    if '--menucheck' in sys.argv:
+        _nums = [a for a in sys.argv[1:] if a.isdigit()]
+        menucheck(free_port(int(_nums[0]) if _nums else 9381))
+    elif '--serve' in sys.argv:
         _args = sys.argv[1:]
         _nums = [a for a in _args if a.isdigit()]
         _scene = _args[_args.index('--scene') + 1] if '--scene' in _args else 'normal'
