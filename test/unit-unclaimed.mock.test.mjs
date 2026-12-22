@@ -269,7 +269,10 @@ const WORDS = { unclaimed: '未開通', pending: '待確認', rejected: '已退�
   // ── 5 前端：標籤字樣＝同仁名單、統計、只看未開通 ──
   const { mountTeam, isUnopened } = await import('../modules/staff-shared/clock-ui.js');
   const listSrc = fs.readFileSync(path.join(__dirname, '..', 'modules', 'staff', 'views', 'list.js'), 'utf8');
-  for (const k of keysOf(WORDS)) ok(new RegExp(k + ": \\['tag[^']*', '" + WORDS[k] + "'\\]").test(listSrc), `5 同仁名單字樣：${k}＝${WORDS[k]}（前端沿用此字樣）`);
+  // 2026-12-22 同仁名單改版：只標異常——未開通＝「還沒開通」、待確認、已退回、停用＝「停用・M/D 離職」；已開通不再畫標籤，篩選標籤寫「已開通／還沒開通／已停用」
+  const WORDS_NEW = { unclaimed: '還沒開通', pending: '待確認', rejected: '已退回' };
+  for (const k of keysOf(WORDS_NEW)) ok(listSrc.includes('>' + WORDS_NEW[k] + '</span>'), `5 同仁名單字樣：${k}＝${WORDS_NEW[k]}（前端沿用此字樣）`);
+  ok(/\['active', '已開通'\]/.test(listSrc) && /\['disabled', '已停用'\]/.test(listSrc) && /\['notopen', '還沒開通'\]/.test(listSrc), '5 同仁名單篩選標籤：已開通／還沒開通／已停用');
   const mkEl = () => ({ innerHTML: '', _l: {}, addEventListener(t, f) { this._l[t] = f; }, removeEventListener() {} });
   const mkCtx = (ppl, extra) => ({ params: {}, ui: {}, fmt: {}, api: { call: async (mod, a) => {
     if (a === 'staffUnitList') return { ok: true, data: Object.assign({ people: ppl, unit: 'u-gf', unit_name: '新竹光復' }, extra || {}) };

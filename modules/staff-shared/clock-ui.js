@@ -340,6 +340,35 @@ const ROLE_TEXT = { home: '主店', support: '支援' };
 const SOURCE_TEXT = { auto_support_map: '自動（已確認身分的跨店支援）', auto_support: '自動（LINE 首次支援）' };
 const HQ_TABS = [['all', '全部對照'], ['needs', '需總部處理'], ['cand', '候選新人'], ['oldhome', '舊主店'], ['jobs', '待辦單'], ['paydiff', '薪資對照']];
 
+
+// 打卡對照（總部）的表格列與標籤：模組自己注入，class 一律 cmr- 前綴；只在 isHq 時才注入（店長版維持卡片）
+const CM_CSS = `
+.cmr-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.cmr-tag{height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--hairline, var(--line));color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
+.cmr-tag.is-on{background:var(--ink);color:var(--card)}
+.cmr-tag:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.cmr-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.cmr-table{min-width:0;width:100%;table-layout:auto}
+.cmr-table th,.cmr-table td{white-space:normal;overflow-wrap:anywhere;vertical-align:middle;padding:10px 12px;border-bottom:1px solid var(--hairline, var(--line))}
+.cmr-table .cmr-name{font-weight:600}
+.cmr-table .cmr-emp,.cmr-table .cmr-eid,.cmr-table .cmr-last{white-space:nowrap}
+.cmr-sub{font-size:calc(12.5px * var(--fz-tbl));color:var(--muted);font-weight:400}
+.cmr-btns{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.cmr-btns .btn{white-space:nowrap}
+.cmr-drop{color:var(--danger);border-color:rgba(179,38,30,.45);margin-left:auto}
+@media (max-width: 1180px){
+  .cmr-table thead{display:none}
+  .cmr-table tbody{display:flex;flex-direction:column}
+  .cmr-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:12px 14px;border-bottom:1px solid var(--hairline, var(--line))}
+  .cmr-table td{display:block;padding:0;border:0}
+  .cmr-table .cmr-name{grid-column:1}.cmr-table .cmr-emp{grid-column:2;color:var(--muted)}
+  .cmr-table .cmr-store,.cmr-table .cmr-eid,.cmr-table .cmr-last,.cmr-table .cmr-st,.cmr-table .cmr-act{grid-column:1 / -1}
+  .cmr-table .cmr-eid::before{content:"帳號 ";color:var(--muted)}
+  .cmr-table .cmr-last::before{content:"最近打卡 ";color:var(--muted)}
+  .cmr-btns{justify-content:flex-start}
+}
+`;
+
 /** env = { ctx, mod, viewer, org, tab? } */
 export function mountClockMap(el, env) {
   const { ctx, mod, viewer } = env;
@@ -383,10 +412,35 @@ export function mountClockMap(el, env) {
       </div>`;
   }
 
+  // 總部「全部對照」：每人一列（姓名、編號、打卡店、帳號、最近打卡、狀態、動作），按鈕與動作跟卡片版逐顆相同；「移除」放最右邊、紅字
+  function mapRow(x) {
+    const confirmed = x.state === 'confirmed';
+    return `
+      <tr data-role="cm-row" data-state="${esc(x.state)}" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
+        <td class="cmr-name"><b>${esc(x.name)}</b><div class="cmr-sub">${esc(unitOf(x))}</div></td>
+        <td class="cmr-emp">${esc(x.emp_no)}</td>
+        <td class="cmr-store">${esc(x.store_name || x.store_code)}<div class="cmr-sub">${esc(ROLE_TEXT[x.role] || x.role)}</div></td>
+        <td class="cmr-eid">${esc(x.emp_id)}</td>
+        <td class="cmr-last">${x.last_punch ? esc(x.last_punch) : '—'}</td>
+        <td class="cmr-st"><span class="tag ${confirmed ? 'tag-ok' : x.state === 'rejected' ? 'tag-danger' : 'tag-warn'}">${confirmed ? '已確認' : x.state === 'rejected' ? '已退回' : '等確認'}</span>${SOURCE_TEXT[x.source] ? `<div><span class="tag" data-role="cm-source">${esc(SOURCE_TEXT[x.source])}</span></div>` : ''}${confirmed ? '' : `<div class="cmr-sub">${esc(x.emp_id)} 是 ${esc(x.name)} 本人嗎？</div>`}</td>
+        <td class="cmr-act"><div class="cmr-btns">
+          ${confirmed ? '' : `<button type="button" class="btn btn-ok" data-act="cm-yes" data-store="${esc(x.store_code)}" data-eid="${esc(x.emp_id)}">對</button>
+          <button type="button" class="btn btn-danger" data-act="cm-no" data-store="${esc(x.store_code)}" data-eid="${esc(x.emp_id)}">不對</button>`}
+          ${homeAction(x, { isHq }) === 'btn' ? `<button type="button" class="btn btn-secondary" data-act="cm-home" data-emp="${esc(x.emp_no)}" data-store="${esc(x.store_code)}">設為主店</button>` : ''}
+          ${homeAction(x, { isHq }) === 'mark' ? `<span class="tag tag-ok" data-role="home-mark">主店${x.pinned ? '（已指定）' : ''}</span>` : ''}
+          <button type="button" class="btn btn-secondary" data-act="cm-assign" data-store="${esc(x.store_code)}" data-eid="${esc(x.emp_id)}">${confirmed ? '改指定…' : '指定給別人…'}</button>
+          ${isHq && confirmed ? `<button type="button" class="btn btn-secondary cmr-drop" data-act="cm-drop" data-store="${esc(x.store_code)}" data-eid="${esc(x.emp_id)}" data-name="${esc(x.name)}" data-store-name="${esc(x.store_name || x.store_code)}">移除這筆對照</button>` : ''}
+        </div></td>
+      </tr>`;
+  }
+
   function suggestedHtml() {
     // 總部「全部對照」＝待確認＋已生效；店長只有待確認
     const rows = (data.suggested || []).concat(isHq ? (data.confirmed || []) : []);
     if (!rows.length) return `<div class="card" data-role="cm-empty"><p class="text-muted">${isHq ? '目前沒有任何對照' : '目前沒有要你確認的打卡對照'}</p></div>`;
+    if (isHq) {
+      return `<div class="cmr-card"><table class="table cmr-table"><thead><tr><th>姓名</th><th>編號</th><th>打卡店</th><th>帳號</th><th>最近打卡</th><th>狀態</th><th>動作</th></tr></thead><tbody>${rows.map(mapRow).join('')}</tbody></table></div>`;
+    }
     return rows.map(mapCard).join('');
   }
 
@@ -462,12 +516,12 @@ export function mountClockMap(el, env) {
           <div class="card-row"><div class="card-title">打卡對照</div><span class="text-muted">已生效 ${esc(data.confirmed_count)} 筆${data.built_at ? `｜上次建立 ${esc(data.built_at)}` : ''}</span></div>
           <p class="text-muted">把打卡系統裡的人，一對一對到管理系統的同仁。同一個人同一家店只能有一個生效編號。</p>
           <div class="card-row"><button type="button" class="btn btn-primary" data-act="build" data-role="build">建立打卡對照</button></div>
-          <div class="card-row row-wrap" data-role="cm-tabs">${HQ_TABS.map(([k, n]) => `<button type="button" class="btn ${k === tab ? 'btn-primary' : 'btn-secondary'}" data-act="tab" data-t="${k}" data-role="cm-tab">${n}${counts[k] ? `（${counts[k]}）` : ''}</button>`).join(' ')}</div>
+          <div class="cmr-tabs" data-role="cm-tabs">${HQ_TABS.map(([k, n]) => `<button type="button" class="cmr-tag${k === tab ? ' is-on' : ''}" data-act="tab" data-t="${k}" data-role="cm-tab" aria-pressed="${k === tab}">${n}${counts[k] ? ` ${counts[k]}` : ''}</button>`).join(' ')}</div>
         </div>`
       : `<div class="card"><div class="card-title">打卡對照</div>
           <p class="text-muted">打卡系統裡的人，系統猜他是你單位的哪位同仁。請核對：是本人按「對」，不是按「不對」（會轉給總部處理）。</p></div>`;
     const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, needs: needsHtml, cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml, paydiff: payDiffHtml }[tab] || suggestedHtml)();
-    el.innerHTML = head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
+    el.innerHTML = (isHq ? `<style>${CM_CSS}</style>` : '') + head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
   }
 
   async function act(fn) {

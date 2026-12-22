@@ -165,9 +165,9 @@ def main():
             admin.click('[data-act="confirm"][data-emp="DZY002"]')
             check('打電話給本人核對' in admin.inner_text('.dialog'), '確認前提醒打電話核對')
             admin.click('.dialog .btn-primary:has-text("已核對，確認")')
-            admin.wait_for_function("() => document.querySelector('#stf-f') && true")
-            admin.select_option('#stf-f', 'all')
-            admin.wait_for_selector('[data-role="rows"] tr:has-text("DZY002") .tag-ok')
+            admin.wait_for_function("() => document.querySelector('#stf-q') && true")
+            admin.locator('.stf-tag[data-f="all"]').first.click()
+            admin.wait_for_selector('[data-role="rows"] tr[data-status="active"]:has-text("DZY002")')
             check(mock.staff[1]['status'] == 'active' and mock.staff[1]['unit'] == 'dzy-hq', '人資確認後狀態已開通、單位生效')
             admin.screenshot(path=os.path.join(SHOTS, 'staff-list-1280.png'), full_page=True)
 

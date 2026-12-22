@@ -373,8 +373,8 @@ def main():
             tfr = frame_of(pg, TRANSFER_ORIGIN + '/mala-transfer/report.html')
             check(tfr is not None and tfr.url == TRANSFER_ORIGIN + '/mala-transfer/report.html?embed=dzy', '調撥 iframe 正式網址 ?embed=dzy')
             tfr.wait_for_function("() => window.__nav === 'report'", timeout=10000)
-            check([t['id'] for t in tabs(pg)] == ['report', 'memory', 'overview'] and [t['name'] for t in tabs(pg)] == ['月報', '品項記憶', '卡關總覽'], '調撥三分頁：%s' % tabs(pg))
-            for tid in R.sample(['memory', 'overview', 'report'], 3):
+            check([t['id'] for t in tabs(pg)] == ['report', 'memory', 'cats'] and [t['name'] for t in tabs(pg)] == ['總覽', '品項記憶', '類別設定'], '調撥三分頁（月報與卡關總覽已合併成總覽）：%s' % tabs(pg))
+            for tid in R.sample(['memory', 'cats', 'report'], 3):
                 pg.locator('[data-role="view-nav"] .nav-item[data-view="%s"]' % tid).click()
                 tfr.wait_for_function("(t) => window.__nav === t", arg=tid, timeout=5000)
             check(True, '調撥三個分頁各點一次，子頁都收到 dzy-transfer-nav')

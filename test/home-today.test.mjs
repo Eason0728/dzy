@@ -2,7 +2,7 @@
 // 篩選分段計數、一個功能的結果→卡片狀態、依部門分段、sub／tags 清洗、日期字串。畫面（DOM）在 e2e_t30_home_today.py。
 'use strict';
 import assert from 'node:assert/strict';
-import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
+import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, nameRoleText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
 import { groupOf } from '../platform/todo.js';
 
 let n = 0;
@@ -136,6 +136,17 @@ t('日期與標題下面那一行（台北時間）', () => {
   assert.equal(homeWhoText('郭○○', '麻的小辛辣 總監', new Date('2026-12-15T01:00:00Z')), '郭○○・麻的小辛辣 總監　12/15（二）');
   assert.equal(homeWhoText('郭○○', '', new Date('2026-12-15T01:00:00Z')), '郭○○　12/15（二）');
   assert.equal(homeWhoText('', '', new Date('2026-12-15T01:00:00Z')), '12/15（二）');
+});
+
+t('姓名・職稱：名字＝角色只顯示一次（DZY-1222）', () => {
+  assert.equal(nameRoleText('系統管理者', '系統管理者'), '系統管理者');
+  assert.equal(nameRoleText(' 系統管理者 ', '系統管理者  '), '系統管理者', '兩邊先 trim');
+  assert.equal(nameRoleText('郭○○', '系統管理者'), '郭○○・系統管理者');
+  assert.equal(nameRoleText('郭○○', '麻的小辛辣 總監'), '郭○○・麻的小辛辣 總監');
+  assert.equal(nameRoleText('', '系統管理者'), '系統管理者');
+  assert.equal(nameRoleText('郭○○', ''), '郭○○');
+  assert.equal(nameRoleText(undefined, null), '');
+  assert.equal(homeWhoText('系統管理者', '系統管理者', new Date('2026-12-15T01:00:00Z')), '系統管理者　12/15（二）');
 });
 
 console.log(process.exitCode ? 'home-today 有失敗' : `home-today 全部通過（${n} 項）`);

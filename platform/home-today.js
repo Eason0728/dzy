@@ -162,8 +162,19 @@ export function homeDateText(now) {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）`;
 }
 
+/**
+ * 「姓名・職稱」：兩邊先去頭尾空白；沒有的略過；名字和角色名稱一樣（例：系統管理者・系統管理者）只留一個。
+ * 殼頁首副標與首頁頁首共用（DZY-1222）。
+ */
+export function nameRoleText(name, role) {
+  const n = String(name == null ? '' : name).trim();
+  const r = String(role == null ? '' : role).trim();
+  if (n && r && n === r) return n;
+  return [n, r].filter(Boolean).join('・');
+}
+
 /** 標題下面那一行：「姓名・職稱　12/15（一）」；沒有姓名／職稱就略過那一段 */
 export function homeWhoText(name, role, now) {
-  const who = [name, role].filter(Boolean).join('・');
+  const who = nameRoleText(name, role);
   return [who, homeDateText(now)].filter(Boolean).join('　');
 }

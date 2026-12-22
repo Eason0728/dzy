@@ -130,6 +130,23 @@ def goto(page, base, hash_):
         page.goto(url)
 
 
+def stf_filter(page, base, fv):
+    """同仁名單篩選：標籤裡有的直接點，其他（待確認、未開通…）走首頁提醒用的網址參數"""
+    if fv in ('all', 'active', 'notopen', 'locked', 'disabled'):
+        page.locator('.stf-tag[data-f="%s"]' % fv).first.click()
+    else:
+        goto(page, base, '#/staff/list?f=%s' % fv)
+        page.wait_for_selector('tbody[data-role="rows"] tr', timeout=15000)
+    page.wait_for_timeout(300)
+
+
+def stf_panel(page, row):
+    """點那一列，開右邊資料面板，回傳面板 locator（按鈕都在面板裡，data-act 沒變）"""
+    row.locator('td.c-name').first.click()
+    page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+    return page.locator('[data-role="panel"][data-open="1"]')
+
+
 def no_hscroll(page):
     return page.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth + 1')
 
@@ -509,7 +526,7 @@ def main():
             check(page.locator('#ev-unit').count() == 0, '① 計時進不了單位結果')
             goto(page, base, '#/staff/list')
             time.sleep(1.2)
-            check(page.locator('#stf-f').count() == 0, '① 計時進不了同仁名單')
+            check(page.locator('#stf-q').count() == 0, '① 計時進不了同仁名單')
             ctx.close()
 
             # ═══ ② 店長（375 手機寬）：互評（正職同仁用正職題）→ 新人考核 → 單位結果＋KPI＋調整 → 待審核 → 我的單位新增同仁／離職 ═══
@@ -974,11 +991,11 @@ def main():
             check('績效評核' in title and '2026 年第 4 季' in title, '⑥ 列印抬頭：品牌＋店名＋季度：%s' % title.strip()[:40])
             # 同仁名單（hm 有 platform.staff）
             goto(page, base, '#/staff/list')
-            page.wait_for_selector('#stf-f', timeout=15000)
+            page.wait_for_selector('#stf-q', timeout=15000)
             check(True, '⑥ 人資總監進得了同仁名單')
             ctx.close()
 
-            # ═══ ⑦ admin：同仁名單（篩選、搜尋、每顆按鈕）、匯入、區域；375 手機卡片「更多」 ═══
+            # ═══ ⑦ admin：同仁名單（篩選標籤、搜尋、黃色待確認卡、資料面板裡每顆按鈕）、匯入、區域；375 手機卡片＋全螢幕面板 ═══
             ctx, page = new_page()
             login(page, base, 'BOSS', 'fake-admin-pw-01')
             goto(page, base, '#/staff/list?f=all')
@@ -988,25 +1005,63 @@ def main():
             goto(page, base, '#/staff/list?f=all')
             page.wait_for_selector('tbody[data-role="rows"] tr', timeout=15000)
             lst = api('staffList', {}, admin_tok)['data']['staff']
+            # 面板裡的按鈕要開了才看得到：每一列都開一次、掃一次，按鈕稽核的範圍跟改版前（每列的按鈕都要點到）一樣大
+            rows_all = page.locator('tbody[data-role="rows"] tr[data-row]')
+            for ri in range(rows_all.count()):
+                rows_all.nth(ri).locator('td.c-name').first.click()
+                page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+                CM.scan(page, 'staff/list 資料面板')
+            CM.click(page, page.locator('[data-role="panel"] [data-role="panel-close"]:visible'), '關閉資料面板（✕）')
+            check(page.locator('[data-role="panel"][data-open="1"]').count() == 0, '⑦ 按 ✕ 關閉資料面板')
+            CM.click(page, page.locator('tbody[data-role="rows"] .stf-dots').first, '列尾「⋯」開面板')
+            page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+            check(page.locator('[data-role="panel"] [data-role="show-phone"]').count() <= 1, '⑦ 面板手機預設遮住（有「顯示」鈕）')
+            if page.locator('[data-role="panel"] [data-role="show-phone"]').count():
+                CM.click(page, page.locator('[data-role="panel"] [data-role="show-phone"]'), '面板顯示手機')
+            for tg in ('active', 'notopen', 'locked', 'disabled', 'all'):
+                CM.click(page, page.locator('.stf-tag[data-f="%s"]' % tg), '篩選標籤 %s' % tg)
+            page.wait_for_timeout(200)
             rows_n = page.locator('tbody[data-role="rows"] tr').count()
             check(rows_n == len(lst), '⑦ 全部篩選列數 %d＝後端 %d' % (rows_n, len(lst)))
             status_cnt = {}
             for x in lst:
                 status_cnt[x['status']] = status_cnt.get(x['status'], 0) + 1
             for fv, st in (('unclaimed', 'unclaimed'), ('pending', 'pending'), ('active', 'active'), ('disabled', 'disabled')):
-                page.select_option('#stf-f', fv)
-                page.wait_for_timeout(300)
+                stf_filter(page, base, fv)
                 n = page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count()
                 check(n == status_cnt.get(st, 0), '⑦ 篩選 %s：%d＝%d' % (fv, n, status_cnt.get(st, 0)))
-            page.select_option('#stf-f', 'locked')
-            page.wait_for_timeout(300)
-            check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == sum(1 for x in lst if x['reset_locked']), '⑦ 篩選「密碲鎖住」人數')
-            page.select_option('#stf-f', 'todo')
-            page.wait_for_timeout(300)
+            stf_filter(page, base, 'all')
+            tag_txt = page.locator('[data-role="tags"]').inner_text()
+            exp_notopen = sum(1 for x in lst if x['status'] in ('unclaimed', 'pending', 'rejected'))
+            check(('全部 %d' % len(lst)) in tag_txt and ('已開通 %d' % status_cnt.get('active', 0)) in tag_txt and ('還沒開通 %d' % exp_notopen) in tag_txt and ('已停用 %d' % status_cnt.get('disabled', 0)) in tag_txt, '⑦ 篩選標籤件數：%s' % tag_txt.replace('\n', ' '))
+            stf_filter(page, base, 'notopen')
+            check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == exp_notopen, '⑦ 標籤「還沒開通」＝未開通＋待確認＋已退回 %d' % exp_notopen)
+            stf_filter(page, base, 'locked')
+            check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == sum(1 for x in lst if x['reset_locked']), '⑦ 標籤「帳號鎖住」人數')
+            stf_filter(page, base, 'todo')
             exp_todo = sum(1 for x in lst if x['status'] == 'pending' or (x['status'] == 'active' and x['has_pending_change']) or x['reset_locked'])
-            check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == exp_todo, '⑦ 篩選「待處理」＝待確認＋變更＋被鎖 %d' % exp_todo)
-            CM.mark(page, '#stf-f', '篩選下拉')
-            page.select_option('#stf-f', 'all')
+            check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == exp_todo, '⑦ 篩選「待處理」（首頁提醒連進來的網址參數）＝待確認＋變更＋被鎖 %d' % exp_todo)
+            check(page.locator('[data-role="filter-chip"]').count() == 1, '⑦ 非標籤的篩選會多一顆「目前篩選 ✕」')
+            CM.mark(page, '.stf-tag', '篩選標籤')
+            page.locator('[data-role="filter-chip"]').click()
+            page.wait_for_timeout(300)
+            # 「其他篩選」下拉（改版前下拉裡的七項）：每一項都選一次，列數要和首頁提醒帶 ?f= 進來的結果相同
+            opts = page.locator('#stf-other option').evaluate_all('(o) => o.map((x) => x.value).filter(Boolean)')
+            check(sorted(opts) == sorted(['todo', 'rejected', 'left', 'nohome', 'overdue', 'homestopped', 'flags']), '⑦ 「其他篩選」下拉有七項：%s' % opts)
+            for ov in opts:
+                page.select_option('#stf-other', ov)
+                page.wait_for_timeout(250)
+                n_dd = page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count()
+                check(page.locator('[data-role="filter-chip"]').count() == 1, '⑦ 其他篩選 %s：多一顆「目前篩選 ✕」' % ov)
+                stf_filter(page, base, ov)
+                n_url = page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count()
+                check(n_dd == n_url, '⑦ 其他篩選 %s：下拉 %d 列＝網址參數 %d 列' % (ov, n_dd, n_url))
+                if ov == 'rejected':
+                    check(n_dd == sum(1 for x in lst if x['status'] == 'rejected'), '⑦ 其他篩選「已退回」人數')
+            CM.mark(page, '#stf-other', '其他篩選下拉')
+            page.select_option('#stf-other', '')
+            page.wait_for_timeout(250)
+            check(page.locator('[data-role="filter-chip"]').count() == 0 and page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == len(lst), '⑦ 其他篩選選回空白＝全部')
             page.fill('#stf-q', name_of(ui_pt))
             page.wait_for_timeout(300)
             check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == 1, '⑦ 搜尋姓名只剩 1 列')
@@ -1018,26 +1073,32 @@ def main():
                 check(page.locator('tbody[data-role="rows"] tr:not(:has(.c-none))').count() == sum(1 for x in lst if x['brand'] == 'mala' or x['p_brand'] == 'mala'), '⑦ 品牌篩選 mala 人數')
                 page.select_option('#stf-brand', '')
             CM.mark(page, '#stf-brand', '品牌下拉')
-            CM.click(page, page.locator('#stf-priv'), '顯示個資勾選')
+            CM.mark(page, '#stf-unit', '單位下拉')
+            CM.click(page, page.locator('#stf-priv'), '顯示生日、手機、地址勾選')
             page.wait_for_timeout(300)
             check('生日' in page.locator('tbody[data-role="rows"]').inner_text(), '⑦ 勾顯示個資 → 列出生日手機')
             # 待確認 → 確認（先取消再確認）
             pend = seed['extra']['pending']
             rowp = page.locator('tbody[data-role="rows"] tr', has_text=pend)
-            CM.click(page, rowp.locator('[data-act="confirm"]'), '確認對話框')
+            yel = page.locator('[data-role="pending-item"][data-emp="%s"]' % pend)
+            if yel.count() == 0:
+                page.locator('[data-role="pending-more"]').click() if page.locator('[data-role="pending-more"]').count() else None
+            check(yel.count() == 1 and yel.locator('[data-act="confirm"]').count() == 1 and yel.locator('[data-act="reject"]').count() == 1, '⑦ 黃色待確認卡：這位同仁一列、有「確認」「退回」')
+            CM.click(page, yel.locator('[data-act="confirm"]'), '確認對話框（黃色卡）')
             page.wait_for_selector('.dialog', timeout=10000)
             check('確認後生效' in page.locator('.dialog').inner_text(), '⑦ 確認框列出填的組織')
             click_dialog(page, '取消')
-            CM.click(page, rowp.locator('[data-act="reject"]'), '退回對話框')
+            CM.click(page, yel.locator('[data-act="reject"]'), '退回對話框（黃色卡）')
             page.wait_for_selector('#rj-reason', timeout=10000)
             page.fill('#rj-reason', '測試退回')
             click_dialog(page, '退回')
-            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('未開通'); }", arg=pend, timeout=15000)
+            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('還沒開通'); }", arg=pend, timeout=15000)
             check('上次退回：測試退回' in page.locator('tbody[data-role="rows"] tr', has_text=pend).inner_text(), '⑦ 退回後顯示未開通＋上次退回原因')
             # 未開通 → 改姓名
             unc = seed['extra']['unclaimed']
             rowu = page.locator('tbody[data-role="rows"] tr', has_text=unc)
-            CM.click(page, rowu.locator('[data-act="rename"]'), '改姓名對話框')
+            pnu = stf_panel(page, rowu)
+            CM.click(page, pnu.locator('[data-act="rename"]'), '改姓名對話框')
             page.wait_for_selector('#rn-name', timeout=10000)
             page.fill('#rn-name', '假改名%d' % (SEED % 100))
             click_dialog(page, '儲存')
@@ -1046,48 +1107,56 @@ def main():
             # 被鎖 → 解除鎖定
             lk = seed['extra']['locked']
             rowl = page.locator('tbody[data-role="rows"] tr', has_text=lk)
-            check('密碼鎖住' in rowl.inner_text(), '⑦ 忘記密碼錯 5 次 → 標「密碼鎖住」')
-            CM.click(page, rowl.locator('[data-act="unlock"]'), '解除鎖定')
+            check('帳號鎖住' in rowl.inner_text(), '⑦ 忘記密碼錯 5 次 → 標「帳號鎖住」')
+            pnl = stf_panel(page, rowl)
+            CM.click(page, pnl.locator('[data-act="unlock"]'), '解除鎖定')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
-            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && !tr.textContent.includes('密碼鎖住'); }", arg=lk, timeout=15000)
+            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && !tr.textContent.includes('帳號鎖住'); }", arg=lk, timeout=15000)
             check(True, '⑦ 解除鎖定後標籤消失')
             # 已開通 → 改資料（手機）→ 停用 → 啟用 → 撤回認領
             victim = next(p for p in unit_people if p['title'] == 'pt' and p['key'] not in (ui_pt,))
             ve = emps[victim['key']]
             rowv = page.locator('tbody[data-role="rows"] tr', has_text=ve)
-            CM.click(page, rowv.locator('[data-act="edit"]'), '改資料對話框')
+            pnv = stf_panel(page, rowv)
+            CM.click(page, pnv.locator('[data-act="edit"]'), '改資料對話框')
             page.wait_for_selector('#ed-phone', timeout=10000)
             page.fill('#ed-phone', '0988777666')
             click_dialog(page, '儲存')
             page.wait_for_timeout(800)
             check(next(x for x in api('staffList', {}, admin_tok)['data']['staff'] if x['emp_no'] == ve)['phone'] == '0988777666', '⑦ 改資料後後端手機更新')
-            CM.click(page, rowv.locator('[data-act="disable"]'), '停用')
+            pnv = stf_panel(page, rowv)
+            CM.click(page, pnv.locator('[data-act="disable"]'), '停用')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
-            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('已停用'); }", arg=ve, timeout=15000)
+            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('停用'); }", arg=ve, timeout=15000)
             check(api('login', {'username': ve, 'password': PW}).get('ok') is not True, '⑦ 停用後不能登入')
             rowv = page.locator('tbody[data-role="rows"] tr', has_text=ve)
-            CM.click(page, rowv.locator('[data-act="enable"]'), '啟用')
+            pnv = stf_panel(page, rowv)
+            CM.click(page, pnv.locator('[data-act="enable"]'), '啟用')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
-            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('已開通'); }", arg=ve, timeout=15000)
+            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.getAttribute('data-status') === 'active'; }", arg=ve, timeout=15000)
             check(api('login', {'username': ve, 'password': PW}).get('ok') is True, '⑦ 啟用後可登入')
             dis = seed['extra']['disabled']
             rowd = page.locator('tbody[data-role="rows"] tr', has_text=dis)
-            check(rowd.locator('[data-act="unclaim"]').count() == 0 and rowd.locator('[data-act="enable"]').count() == 1, '⑦ 已停用的人只有「啟用」、沒有撤回認領')
-            if rowd.locator('[data-act="reinstate"]').count():
-                CM.click(page, rowd.locator('[data-act="reinstate"]'), '復職對話框')
+            pnd = stf_panel(page, rowd)
+            check(pnd.locator('[data-act="unclaim"]').count() == 0 and pnd.locator('[data-act="enable"]').count() == 1, '⑦ 已停用的人只有「啟用」、沒有撤回認領')
+            if pnd.locator('[data-act="reinstate"]').count():
+                CM.click(page, pnd.locator('[data-act="reinstate"]'), '復職對話框')
                 page.wait_for_selector('.dialog', timeout=10000)
                 check('復職' in page.locator('.dialog').inner_text(), '⑦ 停用者有「復職」流程')
                 click_dialog(page, '取消')
             check(api('staffUnclaim', {'emp_no': dis}, admin_tok).get('ok') is not True, '⑦ 直打 staffUnclaim 停用者 → 後端擋')
             rowv = page.locator('tbody[data-role="rows"] tr', has_text=ve)
-            CM.click(page, rowv.locator('[data-act="unclaim"]'), '撤回認領')
+            pnv = stf_panel(page, rowv)
+            CM.click(page, pnv.locator('[data-act="unclaim"]'), '撤回認領')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
-            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('未開通'); }", arg=ve, timeout=15000)
+            page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('還沒開通'); }", arg=ve, timeout=15000)
             check(api('claimLookup', {'name': victim['name']}).get('ok') is True, '⑦ 撤回後名字可重新認領')
+            if page.locator('[data-role="panel"][data-open="1"]').count():
+                page.locator('[data-role="panel"] [data-role="panel-close"]:visible').click()   # 窄桌機的抽屜會蓋住工具列右上角
             CM.click(page, page.locator('[data-role="add-staff"]'), '新增同仁對話框（總部）')
             page.wait_for_selector('#ad-name', timeout=10000)
             click_dialog(page, '取消')
@@ -1105,7 +1174,7 @@ def main():
             check(len(api('staffList', {}, admin_tok)['data']['staff']) == n_before, '⑦ 預覽不寫入')
             CM.click(page, page.locator('[data-role="create"]'), '建立')
             click_dialog(page, '確定')
-            page.wait_for_selector('#stf-f', timeout=15000)
+            page.wait_for_selector('#stf-q', timeout=15000)
             check(len(api('staffList', {}, admin_tok)['data']['staff']) == n_before + 2, '⑦ 建立後多 2 位')
             # 區域
             goto(page, base, '#/staff/regions')
@@ -1166,23 +1235,66 @@ def main():
             goto(page, base, '#/staff/list?f=all')
             page.wait_for_selector('tbody[data-role="rows"] tr', timeout=15000)
             check(no_hscroll(page), '⑦ 375 同仁名單沒有橫向捲軸')
-            more = page.locator('button.stf-more[data-more]')
-            check(more.count() >= 1, '⑦ 375 有「更多」按鈕（%d 張卡）' % more.count())
-            first_card = more.first.locator('xpath=ancestor::tr[1]')
-            sec_before = first_card.locator('.stf-sec').evaluate_all('(l) => l.map((x) => x.offsetParent !== null)')
-            check(not any(sec_before), '⑦ 收合時次要按鈕不可見')
-            CM.click(page, more.first, '更多 → 展開')
-            page.wait_for_timeout(300)
-            sec_after = first_card.locator('.stf-sec').evaluate_all('(l) => l.map((x) => x.offsetParent !== null)')
-            check(all(sec_after) and '收起' in more.first.inner_text(), '⑦ 按更多 → 次要按鈕可見、文字變收起')
-            fits = first_card.locator('button').evaluate_all('(l) => l.every((b) => { const r = b.getBoundingClientRect(); return r.right <= window.innerWidth + 1; })')
-            check(fits, '⑦ 展開後所有按鈕都在 375 畫面內')
-            check(no_hscroll(page), '⑦ 展開後仍沒有橫向捲軸')
+            check(page.locator('tbody[data-role="rows"] [data-act]').count() == 0, '⑦ 375 名單卡片上沒有動作按鈕（點卡片才開面板）')
+            pend_items = page.locator('[data-role="pending-item"]')
+            vis_items = pend_items.evaluate_all('(l) => l.filter((x) => x.offsetParent !== null).length')
+            check(vis_items <= 2, '⑦ 375 黃色待確認卡最多顯示 2 位（%d）' % vis_items)
+            if pend_items.count() > 2:
+                more = page.locator('[data-role="pending-more"]')
+                check(more.count() == 1 and '再看' in more.inner_text(), '⑦ 375 其餘收成「再看 N 位 ›」')
+                CM.click(page, more, '再看 N 位')
+                page.wait_for_timeout(200)
+                check(pend_items.evaluate_all('(l) => l.filter((x) => x.offsetParent !== null).length') == pend_items.count(), '⑦ 375 按「再看」後全部展開')
+            first_card = page.locator('tbody[data-role="rows"] tr[data-row]').first
+            first_card.locator('td.c-name').click()
+            page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+            pbox = page.locator('[data-role="panel"][data-open="1"]').bounding_box()
+            check(pbox['x'] <= 1 and pbox['width'] >= 373 and pbox['y'] <= 1, '⑦ 375 資料面板全螢幕（x=%.0f w=%.0f）' % (pbox['x'], pbox['width']))
+            fits = page.locator('[data-role="panel"] button').evaluate_all('(l) => l.filter((b) => b.offsetParent !== null).every((b) => { const r = b.getBoundingClientRect(); return r.right <= window.innerWidth + 1 && r.left >= -1; })')
+            check(fits, '⑦ 375 面板所有按鈕都在畫面內')
+            check(no_hscroll(page), '⑦ 375 面板開著沒有橫向捲軸')
             page.keyboard.press('Escape')
             page.wait_for_timeout(200)
-            check('更多' in more.first.inner_text(), '⑦ Escape 收合')
+            check(page.locator('[data-role="panel"][data-open="1"]').count() == 0, '⑦ 375 Escape 關閉面板')
+            first_card.locator('td.c-name').click()
+            page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+            page.locator('[data-role="panel"] button.stf-back').click()
+            check(page.locator('[data-role="panel"][data-open="1"]').count() == 0, '⑦ 375 按「返回」關閉面板')
             shot(page, '10_admin_staff_375')
             ctx.close()
+
+            # 寬桌機（右欄模式）：面板不受黃卡高度影響，整個落在目前視窗內（有黃卡、捲動 0／400）
+            BTN_IN = '(h) => { const l = [...document.querySelectorAll(\'[data-role="panel"] button\')].filter((b) => b.offsetParent !== null); const r = l.map((b) => b.getBoundingClientRect()); return {n: l.length, ok: r.every((x) => x.top >= -0.5 && x.bottom <= h + 0.5), top: Math.round(Math.min(...r.map((x) => x.top))), bottom: Math.round(Math.max(...r.map((x) => x.bottom)))}; }'
+            for vh in (900, 700):
+                ctx, page = new_page(1384, vh)
+                login(page, base, 'BOSS', 'fake-admin-pw-01')
+                goto(page, base, '#/staff/list?f=all')
+                page.wait_for_selector('tbody[data-role="rows"] tr', timeout=15000)
+                n_pend = page.locator('[data-role="pending-item"]').count()
+                check(n_pend >= 1, '⑦ 1384×%d 名單上有黃卡待確認（%d 位）' % (vh, n_pend))
+                for sy in (0, 400):
+                    page.evaluate('(y) => window.scrollTo(0, y)', sy)
+                    page.wait_for_timeout(150)
+                    vis_rows = page.locator('tbody[data-role="rows"] tr[data-row] td.c-name')
+                    for ri in range(min(vis_rows.count(), 3)):
+                        page.evaluate('(y) => window.scrollTo(0, y)', sy)
+                        vis_rows.nth(ri).evaluate('(e) => e.click()')
+                        page.wait_for_selector('[data-role="panel"][data-open="1"]', timeout=10000)
+                        page.wait_for_timeout(120)
+                        if vh == 700:
+                            page.evaluate('() => { const p = document.querySelector(\'[data-role="panel"][data-open="1"]\'); p.scrollTop = p.scrollHeight; }')
+                            page.wait_for_timeout(100)
+                        navb = page.evaluate('() => { const n = document.querySelector(\'[data-role="view-nav"]\'); return n ? n.getBoundingClientRect().bottom : 0; }')
+                        ptop = page.evaluate('() => document.querySelector(\'[data-role="panel"][data-open="1"]\').getBoundingClientRect().top')
+                        check(ptop >= navb - 0.5, '⑦ 1384×%d 捲動 %d 面板頂端（含姓名那行）top=%d ≥ 固定分頁列 bottom=%d' % (vh, sy, ptop, navb))
+                        m = page.evaluate(BTN_IN, vh)
+                        check(m['n'] >= 3 and m['ok'], '⑦ 1384×%d 捲動 %d 開面板（第 %d 列）：%d 顆按鈕 top=%d bottom=%d 都在 0–%d 內' % (vh, sy, ri + 1, m['n'], m['top'], m['bottom'], vh))
+                check(no_hscroll(page), '⑦ 1384×%d 開面板沒有橫向捲軸' % vh)
+                page.evaluate('() => window.scrollTo(0, 0)')
+                page.wait_for_timeout(100)
+                top_hit = page.evaluate('() => { const b = document.querySelector(\'[data-role="add-staff"]\'); const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)); }')
+                check(top_hit, '⑦ 1384×%d 面板開著，工具列「＋ 新增同仁」沒被遮住' % vh)
+                ctx.close()
 
             # ═══ ⑧ 宿舍主管：建立合約（租金／迄日自己算）→ 清單 → 標記終止 → 點交（賠償自己算）→ 下載 PDF ═══
             ctx, page = new_page()

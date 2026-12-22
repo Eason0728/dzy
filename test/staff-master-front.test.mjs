@@ -306,7 +306,7 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   ok((h.match(/data-role="paydiff-row"/g) || []).length === 4 && /data-kind="missing"/.test(h) && /data-kind="dup"/.test(h) && /data-kind="name"/.test(h) && /data-kind="nomaster"/.test(h) && h.includes('有打卡、沒有薪資主檔'), 'NC 薪資對照分頁：四筆各一張卡（含有打卡沒主檔）', h.slice(0, 300));
   ok(h.includes('T12') && h.includes('薪酬管理 → 員工設定') && h.includes('墨竹亭總部') && h.includes('沒讀到'), 'NC 薪資對照分頁：寫出該改成的代號、去哪改、在職狀態沒讀到的加註');
   ok(h.includes('data-role="paydiff-missing"') && h.includes('中央廚房') && h.includes('不代表沒問題'), 'NC 薪資對照分頁：沒讀到薪資主檔的店另有提示');
-  ok(/薪資對照（4）/.test(h), 'NC 分頁標籤帶件數');
+  ok(/薪資對照 4/.test(h), 'NC 分頁標籤帶件數');
   if (typeof stop1 === 'function') stop1();
   const e2 = mk('paydiff', { payroll_diff: [], payroll_check_missing: [] });
   const stop2 = mountClockMap(e2, { ctx: e2.ctx, mod: 'staff', viewer: { isHq: true } });
