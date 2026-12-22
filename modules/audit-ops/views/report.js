@@ -30,6 +30,7 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
 import { currentMonth } from './fill-submit.js';
+import { AUO_CSS } from './fill.js';
 
 function pad2(n) {
   return (n < 10 ? '0' : '') + n;
@@ -89,21 +90,27 @@ export function mountReport(root, ctx, moduleState) {
     if (store && month) writeModuleState(moduleState, { store, month });
   }
 
-  const storeSelect = el('select', { id: 'opsreport-store', class: 'input' });
-  const monthSelect = el('select', { id: 'opsreport-month', class: 'input' });
-  const controlsCard = el('div', { class: 'card no-print report-controls' }, [
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'opsreport-store', text: '店別' }), storeSelect]),
-    el('div', { class: 'field' }, [el('label', { class: 'field-label', for: 'opsreport-month', text: '月份' }), monthSelect])
+  const storeSelect = el('select', { id: 'opsreport-store', class: 'au-sel' });
+  const monthSelect = el('select', { id: 'opsreport-month', class: 'au-sel' });
+  const printBtn = el('button', { type: 'button', id: 'opsreport-print', class: 'btn btn-secondary no-print', text: '列印／存 PDF' });
+
+  const styleEl = el('style', { text: sharedApi.AU_CSS + AUO_CSS });
+  const wrapEl = el('div', { class: 'au-root auo-report', 'data-role': 'au-root' });
+
+  // 篩選一排：店、月份，列印靠右（沒有紀錄時列印變灰）
+  const controlsCard = el('div', { class: 'au-bar auo-bar no-print report-controls' }, [
+    el('span', { class: 'au-selw' }, [el('label', { class: 'au-sr', for: 'opsreport-store', text: '店別' }), storeSelect]),
+    el('span', { class: 'au-selw' }, [el('label', { class: 'au-sr', for: 'opsreport-month', text: '月份' }), monthSelect]),
+    el('span', { class: 'au-sp' }),
+    printBtn
   ]);
 
-  const bodyEl = el('div', { class: 'report-print-area report-month card' });
-  const printBtn = el('button', { type: 'button', id: 'opsreport-print', class: 'btn btn-secondary no-print', text: '列印／存 PDF' });
-  const titleEl = el('div', { class: 'card-title no-print', text: '營運稽核報告' });
+  const bodyEl = el('div', { class: 'report-print-area report-month au-card auo-rep' });
+  const titleEl = el('div', { class: 'au-sr no-print', text: '營運稽核報告' });
 
-  root.appendChild(titleEl);
-  root.appendChild(controlsCard);
-  root.appendChild(bodyEl);
-  root.appendChild(printBtn);
+  [titleEl, controlsCard, bodyEl].forEach((n) => wrapEl.appendChild(n));
+  root.appendChild(styleEl);
+  root.appendChild(wrapEl);
 
   // ============================================================
   // 小工具
@@ -151,6 +158,7 @@ export function mountReport(root, ctx, moduleState) {
   function renderBody() {
     while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
     const record = findRecord();
+    printBtn.disabled = !record; // 沒有紀錄沒東西可印，按鈕變灰
 
     const headTitle = escEl(ctx, 'h3', {}, storeName(store) + ' ' + Format.monthLabel(month) + ' 營運稽核報告');
     bodyEl.appendChild(el('div', { class: 'report-header' }, [headTitle]));
@@ -169,7 +177,7 @@ export function mountReport(root, ctx, moduleState) {
     bodyEl.appendChild(escEl(ctx, 'div', { class: 'report-rate tag tag-ok' }, '合格率 ' + record.pass_rate + '%'));
 
     // 統計用橫排 chip 不用表格：手機 390px 塞十格表格會把「細項總數」擠成一行一個字（同舊版註解）。
-    bodyEl.appendChild(el('div', { class: 'ops-stats card-row row-wrap' }, [
+    bodyEl.appendChild(el('div', { class: 'ops-stats' }, [
       el('span', { class: 'tag' }, [el('span', { text: '細項 ' }), escEl(ctx, 'b', {}, String(record.total_count))]),
       el('span', { class: 'tag tag-ok' }, [el('span', { text: '合格 ' }), escEl(ctx, 'b', {}, String(record.pass_count))]),
       el('span', { class: 'tag tag-danger' }, [el('span', { text: '未完成 ' }), escEl(ctx, 'b', {}, String(record.fail_count))]),
@@ -182,9 +190,7 @@ export function mountReport(root, ctx, moduleState) {
     // 未完成清單擺最前面：主管翻報告要看的是「哪裡沒過、要改什麼」（同舊版）。
     const fails = details.filter((d) => d.verdict === '未完成');
     bodyEl.appendChild(el('h4', { text: '未完成項目（' + fails.length + '）' }));
-    if (!fails.length) {
-      bodyEl.appendChild(el('p', { class: 'report-empty-note field-hint', text: '全部合格' }));
-    } else {
+    if (fails.length) {
       const thead = el('thead', {}, [el('tr', {}, [
         el('th', { text: '分類' }), el('th', { text: '檢查項目' }), el('th', { text: '說明' }), el('th', { text: '追蹤' })
       ])]);
@@ -204,10 +210,7 @@ export function mountReport(root, ctx, moduleState) {
 
     // 全部項目：用「群組小標列」分段，不要每列都重複一個窄窄的分類欄
     // ——390px 手機上那一欄會被擠成一行一個字（同舊版註解）。
-    bodyEl.appendChild(el('h4', { text: '全部檢查項目' }));
-    if (!details.length) {
-      bodyEl.appendChild(el('p', { class: 'report-empty-note field-hint', text: '無明細' }));
-    } else {
+    function buildAllTable() {
       const thead2 = el('thead', {}, [el('tr', {}, [
         el('th', { text: '檢查項目' }), el('th', { text: '判定' }), el('th', { text: '說明' })
       ])]);
@@ -226,10 +229,30 @@ export function mountReport(root, ctx, moduleState) {
           escEl(ctx, 'td', {}, d.note || '')
         ]));
       });
-      bodyEl.appendChild(el('div', { class: 'table-wrap' }, [
+      return el('div', { class: 'table-wrap' }, [
         el('table', { class: 'table report-table report-ops-all' }, [thead2, tbody2])
-      ]));
+      ]);
     }
+
+    if (!details.length) {
+      if (!fails.length) bodyEl.appendChild(el('p', { class: 'report-empty-note field-hint', text: '無明細' }));
+      return;
+    }
+    if (fails.length) {
+      bodyEl.appendChild(el('h4', { text: '全部檢查項目' }));
+      bodyEl.appendChild(buildAllTable());
+      return;
+    }
+    // 沒有未完成：不把全部題目攤開，寫一句話，要看再展開（資料還是整張表，只是收起來）
+    const passN = details.filter((d) => d.verdict === '合格').length;
+    const pendN = details.length - passN;
+    const sumText = pendN === 0
+      ? details.length + ' 項全部合格'
+      : '沒有未完成項目（' + passN + ' 項合格、' + pendN + ' 項沒檢查）';
+    bodyEl.appendChild(el('details', { class: 'auo-allpass', 'data-role': 'ops-allpass' }, [
+      el('summary', { class: 'report-empty-note', text: sumText }),
+      buildAllTable()
+    ]));
   }
 
   function renderAll() {
@@ -298,7 +321,7 @@ export function mountReport(root, ctx, moduleState) {
     storeSelect.removeEventListener('change', onStoreChange);
     monthSelect.removeEventListener('change', onMonthChange);
     printBtn.removeEventListener('click', onPrintClick);
-    [titleEl, controlsCard, bodyEl, printBtn].forEach((n) => {
+    [wrapEl, styleEl].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };
