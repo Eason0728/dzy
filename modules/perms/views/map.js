@@ -9,7 +9,7 @@
 import {
   featureRows, errorText, identityGroups, identityName, isOn, pendingChanges, buildPayload,
   alsoFrom, previewView, whoLines, scopeLabel, FEATURE_DESC,
-  featureGroups, onCount, changeBarText, noPermText, PU_CSS, PU_SEARCH_ICON, puTrack
+  featureGroups, featureName, onCount, changeBarText, noPermText, PU_CSS, PU_SEARCH_ICON, puTrack
 } from '../lib.js';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -24,6 +24,7 @@ export function mountMap(el, ctx) {
   let openDialog = null;
   let searchTimer = null;
   let searchSeq = 0;
+  let barOpen = false;   // 底列「完整清單」展開中
 
   const HELP_TEXT = '先選左邊的身分，再開關右邊的功能。改完先不生效，按底下的「儲存」確認名單後才生效；同仁下次登入或重新整理後看到。';
   const styled = (inner) => `<style>${PU_CSS}</style>${inner}`;
@@ -135,10 +136,13 @@ export function mountMap(el, ctx) {
     const host = el.querySelector('[data-role="save-bar"]');
     if (!host) return;
     const changes = pendingChanges(data, pending);
-    const bar = changeBarText(data, changes);
-    host.innerHTML = `<div class="pu-bmsg" data-role="bar-msg"${bar.count ? ` title="${esc(bar.full)}"` : ''}>${bar.count
-      ? `<b>${esc(bar.head)}</b><span class="pu-bd">${esc(bar.detail)}</span>`
-      : '沒有未儲存的變更'}</div>
+    const bar = changeBarText(data, changes, sel);
+    if (!bar.count) barOpen = false;
+    // 底列文字：第一行「改了 N 項：身分・功能 關 → 開」（手機只留「改了 N 項」＋涉及的身分，放不下換行）；有別的身分的改動時再加一句提示；點文字展開完整清單（展開區在按鈕上方，不蓋儲存鈕）
+    host.innerHTML = `${bar.count && barOpen ? `<div class="pu-bfull" data-role="bar-full">${bar.groups.map((g) => `<div class="pu-bg"><b>${esc(g.name)}</b>${g.items.map((c) => `<span>${esc(featureName(c.perm))} ${c.on ? '關 → 開' : '開 → 關'}</span>`).join('')}</div>`).join('')}</div>` : ''}
+      <div class="pu-bmsg${bar.count ? ' is-click' : ''}" data-role="bar-msg"${bar.count ? ` data-act="bar-open" role="button" tabindex="0" aria-expanded="${barOpen}" title="${esc(bar.full)}"` : ''}>${bar.count
+        ? `<div class="pu-bl"><b>${esc(bar.head)}</b><span class="pu-bd">${esc(bar.detail)}</span><span class="pu-bw">・${esc(bar.whoText)}</span></div>${bar.others ? `<div class="pu-bn" data-role="bar-notice">${esc(bar.notice)}</div>` : ''}`
+        : '沒有未儲存的變更'}</div>
       <div class="pu-bbtn">
         <button type="button" class="btn btn-secondary pu-btn" data-act="revert"${changes.length ? '' : ' disabled'}>放棄</button>
         <button type="button" class="btn btn-primary pu-btn" data-act="save"${changes.length ? '' : ' disabled'}>看名單再儲存</button>
@@ -260,6 +264,7 @@ export function mountMap(el, ctx) {
     searchTimer = setTimeout(runSearch, SEARCH_DEBOUNCE_MS);
   };
   const onKeydown = (ev) => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('[data-act="bar-open"]')) { ev.preventDefault(); barOpen = !barOpen; drawBar(); return; }
     if (ev.key !== 'Enter' || !ev.target.matches || !ev.target.matches('[data-role="who-input"]')) return;
     ev.preventDefault();
     clearTimeout(searchTimer);
@@ -270,7 +275,8 @@ export function mountMap(el, ctx) {
     const btn = ev.target.closest('[data-act]');
     if (!btn || !el.contains(btn) || btn.disabled) return;
     const act = btn.getAttribute('data-act');
-    if (act === 'pick') { sel = btn.getAttribute('data-key'); drawList(); drawPanel(); }
+    if (act === 'pick') { sel = btn.getAttribute('data-key'); drawList(); drawPanel(); drawBar(); }
+    else if (act === 'bar-open') { barOpen = !barOpen; drawBar(); }
     else if (act === 'help') {
       const card = el.querySelector('[data-role="help-card"]');
       if (card) { card.hidden = !card.hidden; btn.setAttribute('aria-expanded', card.hidden ? 'false' : 'true'); }
@@ -285,6 +291,7 @@ export function mountMap(el, ctx) {
     sel = ev.target.value;
     drawList();
     drawPanel();
+    drawBar();
   };
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);

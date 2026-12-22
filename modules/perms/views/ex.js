@@ -240,6 +240,7 @@ export function mountEx(el, ctx) {
       if (!alive || r.dryrun) return;
       if (!r.ok) return fail(errorText(r));
       ctx.ui.toast('已新增例外', 'ok');
+      resetForm(form);   // 成功新增後清空（load 也會整頁重畫，這行讓沒重畫的情況也一樣乾淨）
       await load();
     });
   }
@@ -257,6 +258,15 @@ export function mountEx(el, ctx) {
     await load();
   }
 
+  // 表單回預設值（欄位清空、下拉回第一項、錯誤與提示收起、依功能顯示的門市欄重算）
+  function resetForm(form) {
+    form.reset();
+    const box = form.querySelector('[data-role="ex-error"]');
+    if (box) { box.textContent = ''; box.hidden = true; }
+    const permEl = form.querySelector('[data-role="ex-perm"]');
+    if (permEl) permEl.dispatchEvent(new Event('change'));
+  }
+
   const onClick = (ev) => {
     const btn = ev.target.closest('[data-act]');
     if (!btn || !el.contains(btn)) return;
@@ -266,6 +276,7 @@ export function mountEx(el, ctx) {
     else if (act === 'ex-new' || act === 'ex-cancel') {
       const form = el.querySelector('[data-role="ex-form"]');
       const open = act === 'ex-new' ? form.hidden : false;   // 再按一次「＋ 新增例外」＝收起
+      if (act === 'ex-cancel') resetForm(form);   // 2026-12-23「取消」＝清空回預設值再收起（重開不留舊值）；不碰送出的資料
       form.hidden = !open;
       const nb = el.querySelector('[data-role="ex-new"]');
       if (nb) nb.setAttribute('aria-expanded', open ? 'true' : 'false');

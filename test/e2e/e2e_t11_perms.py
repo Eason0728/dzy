@@ -80,6 +80,7 @@ class Mock11(MockBackend):
             'DZY903': {'enabled': False},
         }
         self.perm_calls = []
+        self.map_saves = []   # permMapSave 收到的 payload（含 preview）；2026-12-23 驗「跨身分的改動一起送出」用
 
     # ---- 輔助 ----
     def _who(self, body):
@@ -148,6 +149,7 @@ class Mock11(MockBackend):
         if not self.inited and action != 'permAuditList':
             return self._err('not_inited', '權限分頁還沒初始化，請系統管理者先按「初始化」')
         if action == 'permMapSave':
+            self.map_saves.append(json.loads(json.dumps(p)))
             add, rem = p.get('add') or [], p.get('remove') or []
             for a in add:
                 if a['perm'] in LOCKED and not is_admin:
@@ -335,7 +337,7 @@ def main():
             # 開關 → 底部摘要 → 還原 → 再開 → 儲存（preview 名單 → 取消 → 儲存 → 確認）
             role('店長').click()
             sw(ad, 'dorm.read').click()
-            check(on(ad, 'dorm.read') and ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：看宿舍清單 關 → 開', '★底列摘要「改了 1 項：看宿舍清單 關 → 開」：%s' % ad.inner_text('[data-role="bar-msg"]'))
+            check(on(ad, 'dorm.read') and ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：店長・看宿舍清單 關 → 開', '★底列摘要一律寫身分「改了 1 項：店長・看宿舍清單 關 → 開」（2026-12-23）：%s' % ad.inner_text('[data-role="bar-msg"]'))
             check(len(mock.perm_calls) == n_perm_calls, '開關只改畫面，不打後端')
             ad.screenshot(path=os.path.join(SHOTS, 'perms-b-desktop.png'), full_page=False)
             ad.click('[data-act="revert"]')
@@ -343,7 +345,7 @@ def main():
             sw(ad, 'dorm.read').click()
             sw(ad, 'dorm.write').click()
             sw(ad, 'dorm.write').click()
-            check(ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：看宿舍清單 關 → 開', '開了又關回去的不算變更')
+            check(ad.inner_text('[data-role="bar-msg"]').strip() == '改了 1 項：店長・看宿舍清單 關 → 開', '開了又關回去的不算變更')
             ad.click('[data-act="save"]')
             ad.wait_for_selector('[data-role="preview-body"]')
             ptxt = ad.inner_text('.dialog-body')
@@ -375,6 +377,34 @@ def main():
             sw(ad, 'audit.read.brand').click()
             check('改了 3 項' in ad.inner_text('[data-role="bar-msg"]'), '多筆摘要「改了 3 項」：%s' % ad.inner_text('[data-role="bar-msg"]'))
             ad.locator('[data-act="revert"]').dispatch_event('click')   # 「已儲存」提示可能還蓋在還原鈕上（機器忙時更久），直接觸發按鈕
+
+            # 2026-12-23 跨身分：改店長一項 → 切到人資部・總監，底列仍要寫是店長的改動＋提示；再改人資部・總監一項；看名單再儲存的 payload 同時含兩個身分
+            bar = lambda: ad.inner_text('[data-role="bar-msg"]').strip()
+            role('店長').click()
+            sw(ad, 'dorm.read').click()
+            bar_a = bar()
+            check(bar_a == '改了 1 項：店長・看宿舍清單 關 → 開', '★改店長一項、目前選店長：%s' % bar_a)
+            role('人資部・總監').click()
+            bar_b = bar()
+            print('    [底列原文] 改店長一項後切到人資部・總監：%r' % bar_b)
+            check('改了 1 項：店長・看宿舍清單 關 → 開' in bar_b and '含其他身分的改動，儲存會一起送出' in bar_b, '★切到別的身分：底列仍寫「店長」並提示含其他身分的改動：%r' % bar_b)
+            check(ad.locator('.pu-role.is-active', has_text='人資部・總監').count() == 1 and '●' in ad.locator('.pu-role', has=ad.locator('span', has_text='店長')).first.inner_text(), '左側清單店長旁有 ●、目前選的是人資部・總監')
+            sw(ad, 'att.extra').click()
+            bar_c = bar()
+            print('    [底列原文] 再改人資部・總監一項後：%r' % bar_c)
+            check(bar_c.startswith('改了 2 項：') and '店長・看宿舍清單 關 → 開' in bar_c and '人資部・總監・' in bar_c and '含其他身分的改動，儲存會一起送出' in bar_c, '★兩個身分各改一項：兩個身分名都寫、仍有提示：%r' % bar_c)
+            n_saves = len(mock.map_saves)
+            n_rules2 = len(mock.rules)
+            ad.click('[data-act="save"]')
+            ad.wait_for_selector('[data-role="preview-body"]')
+            pv_payload = mock.map_saves[-1]
+            adds = sorted((a['ladder'], a['dept'], a['title'], a['perm']) for a in (pv_payload.get('add') or []))
+            check(len(mock.map_saves) == n_saves + 1 and pv_payload.get('preview') is True and ('store', '', 'sm', 'dorm.read') in adds and ('hq', 'hr', 'hm', 'att.extra') in adds,
+                  '★看名單再儲存的 payload 仍同時含兩個身分的新增：%s' % adds)
+            dlg(ad, '取消')
+            check(len(mock.rules) == n_rules2, '取消：不寫入')
+            ad.locator('[data-act="revert"]').dispatch_event('click')
+            check('沒有未儲存' in bar(), '放棄後還原：%s' % bar())
 
             # 搜尋同仁（permWho）
             ad.fill('[data-role="who-input"]', 'DZY901')
@@ -446,6 +476,17 @@ def main():
             ad.fill('[data-role="ex-note"]', '測試')
             ad.click('[data-role="ex-submit"]')
             check('找不到這位同仁' in ad.inner_text('[data-role="ex-error"]'), '同仁找不到 → 中文提示')
+            # 2026-12-23「取消」＝清空回預設值再收起；重開不留舊值
+            first_perm = ad.eval_on_selector('[data-role="ex-perm"]', 'el => el.options[0].value')
+            ad.select_option('[data-role="ex-perm"]', 'audit.read')
+            ad.select_option('[data-role="ex-mode"]', 'remove')
+            ad.fill('[data-role="ex-until"]', '2099-06-30')
+            ad.click('[data-act="ex-cancel"]')
+            check(ad.locator('[data-role="ex-form"]').is_hidden(), '★取消：表單收起')
+            open_ex_form(ad)
+            vals = ad.evaluate("() => ['ex-who', 'ex-note', 'ex-until', 'ex-perm', 'ex-mode'].map((r) => document.querySelector('[data-role=\"' + r + '\"]').value)")
+            check(vals == ['', '', '', first_perm, 'add'] and ad.locator('[data-role="ex-error"]').is_hidden() and ad.locator('[data-role="ex-hint"]').is_hidden(),
+                  '★取消後重開：欄位清空、下拉回第一項、錯誤與提示收起：%s' % vals)
             # 新增：拿掉看全部店稽核 → 提示
             ad.fill('[data-role="ex-who"]', '王小明')
             ad.select_option('[data-role="ex-perm"]', 'audit.read')

@@ -227,7 +227,7 @@ else:
     old_tree, new_tree = os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
     outs = {}
     for m, tree in (('old', old_tree), ('new', new_tree)):
-        out = '/private/tmp/claude-501/s/687983095632/scratchpad/perms-b5/req_%s.json' % m
+        out = os.path.join(os.environ.get('PERMS_CMP_OUT', '/private/tmp/claude-501/s/687983095632/scratchpad/perms-b5'), 'req_%s.json' % m)   # PERMS_CMP_OUT＝暫存資料夾（預設同舊版）
         subprocess.check_call([sys.executable, os.path.abspath(__file__), m, tree, out])
         outs[m] = json.load(open(out, encoding='utf-8'))
     a, b = outs['old'], outs['new']

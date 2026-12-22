@@ -74,20 +74,52 @@ const DATA = {
   rules: [{ rule_id: 'R001', ladder: 'store', dept: '', title: 'sm', perm: 'dorm.read' }]
 };
 t('changeBarText：沒有改動＝0、空字串', () => { const b = L.changeBarText(DATA, []); assert.equal(b.count, 0); assert.equal(b.text, ''); });
-t('changeBarText：一項「改了 1 項：公告管理 關 → 開」', () => {
+t('changeBarText：一項一律寫身分名「改了 1 項：店長・公告管理 關 → 開」', () => {
   const b = L.changeBarText(DATA, [{ key: 'store||sm', perm: 'platform.bulletin', on: true }]);
-  assert.equal(b.text, '改了 1 項：公告管理 關 → 開');
+  assert.equal(b.text, '改了 1 項：店長・公告管理 關 → 開');
   assert.equal(b.head, '改了 1 項');
+  assert.deepEqual(b.who, ['店長']);
+  assert.equal(b.whoText, '店長');
 });
-t('changeBarText：關掉＝「開 → 關」；兩項同身分不重複身分名', () => {
+t('changeBarText：關掉＝「開 → 關」；同身分兩項只在前面寫一次身分名', () => {
   const b = L.changeBarText(DATA, [{ key: 'store||sm', perm: 'dorm.read', on: false }, { key: 'store||sm', perm: 'platform.bulletin', on: true }]);
-  assert.equal(b.text, '改了 2 項：看宿舍清單 開 → 關、公告管理 關 → 開');
+  assert.equal(b.text, '改了 2 項：店長・看宿舍清單 開 → 關、公告管理 關 → 開');
 });
-t('changeBarText：跨身分才在每項前面寫身分；超過 2 項只列前 2 項、接「…」，完整在 full', () => {
+t('changeBarText：只改店長一項、目前選的是計時同仁 → 仍寫店長，並有「含其他身分的改動」提示', () => {
+  const ch = [{ key: 'store||sm', perm: 'dorm.read', on: true }];
+  const b = L.changeBarText(DATA, ch, 'store||pt');
+  assert.equal(b.text, '改了 1 項：店長・看宿舍清單 關 → 開');
+  assert.equal(b.others, true);
+  assert.equal(b.notice, '含其他身分的改動，儲存會一起送出');
+  const same = L.changeBarText(DATA, ch, 'store||sm');
+  assert.equal(same.others, false);
+  assert.equal(same.notice, '');
+  assert.equal(L.changeBarText(DATA, ch).others, false, '沒傳目前身分＝不判斷');
+});
+t('changeBarText：兩個身分各改一項 → 依身分分組、各寫身分名；目前選其一仍有提示', () => {
+  const b = L.changeBarText(DATA, [{ key: 'store||sm', perm: 'platform.bulletin', on: true }, { key: 'store||pt', perm: 'dorm.read', on: true }], 'store||pt');
+  assert.equal(b.text, '改了 2 項：店長・公告管理 關 → 開；計時同仁・看宿舍清單 關 → 開');
+  assert.equal(b.others, true);
+  assert.equal(b.whoText, '店長、計時同仁');
+});
+t('changeBarText：超過 2 項只列前 2 項、接「…等 N 項」（改版前「超過 2 項顯示…」的等價檢查），完整在 full、身分依分組', () => {
   const b = L.changeBarText(DATA, [
-    { key: 'store||sm', perm: 'platform.bulletin', on: true }, { key: 'store||pt', perm: 'platform.bulletin', on: true }, { key: 'store||pt', perm: 'dorm.read', on: true }]);
-  assert.equal(b.text, '改了 3 項：店長 公告管理 關 → 開、計時同仁 公告管理 關 → 開…');
-  assert.match(b.full, /計時同仁 看宿舍清單 關 → 開$/);
+    { key: 'store||sm', perm: 'platform.bulletin', on: true }, { key: 'store||pt', perm: 'platform.bulletin', on: true }, { key: 'store||pt', perm: 'dorm.read', on: true }], 'store||sm');
+  assert.equal(b.text, '改了 3 項：店長・公告管理 關 → 開；計時同仁・公告管理 關 → 開…等 3 項');
+  assert.equal(b.full, '改了 3 項：店長・公告管理 關 → 開；計時同仁・公告管理 關 → 開、看宿舍清單 關 → 開');
+  assert.doesNotMatch(b.text, /看宿舍清單/, '第 3 項只在 full，不在截斷文字');
+  assert.equal(b.groups.length, 2);
+  assert.equal(b.groups[1].items.length, 2);
+  // 同一身分超過 2 項也截斷
+  const c = L.changeBarText(DATA, [
+    { key: 'store||sm', perm: 'platform.bulletin', on: true }, { key: 'store||sm', perm: 'dorm.read', on: false }, { key: 'store||sm', perm: 'platform.aihelp', on: true }]);
+  assert.equal(c.text, '改了 3 項：店長・公告管理 關 → 開、看宿舍清單 開 → 關…等 3 項');
+});
+t('changeBarText：三個以上身分 → whoText 改寫「N 個身分」', () => {
+  const D = Object.assign({}, DATA, { titles: DATA.titles.concat([{ code: 'am', name: '副店長', ladder: 'store', rank: 2 }]) });
+  const b = L.changeBarText(D, ['store||sm', 'store||pt', 'store||am'].map((k) => ({ key: k, perm: 'dorm.read', on: true })));
+  assert.equal(b.whoText, '3 個身分');
+  assert.deepEqual(b.who, ['店長', '計時同仁', '副店長']);
 });
 t('onCount：算含畫面暫存的已開項數', () => {
   const d = Object.assign({ grantable: ['dorm.read', 'platform.bulletin'] }, DATA);

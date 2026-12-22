@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""權限設定改外觀（第 5 批，2026-12-22）假資料預覽＋截圖＋量測（橫向捲動、「⋯」選單與固定儲存列有沒有被蓋住）。
+"""權限設定改外觀（第 5 批，2026-12-22；12-23 加 375 寬、底列文字遮擋量測、兩個極端假資料：身分 46 個、個別例外 62 筆）假資料預覽＋截圖＋量測（橫向捲動、「⋯」選單與固定儲存列有沒有被蓋住）。
 全程 mock、人名店名全是虛構（測試甲…、示範一店…），沒有真名；只綁 127.0.0.1，page.route 擋掉所有外網；假資料有「小幫手浮動鈕」（照正式環境：status 回 on）。
 
 用法：
@@ -10,7 +10,7 @@
         縮到 860px 以下看手機版；假資料固定在 2026-12-22；改動只在記憶體。
   截圖＋量測：
     python3 test/e2e/shots_perms_ui.py <輸出資料夾> [埠] [--pages 關鍵字,關鍵字] [--old <改版前的程式樹根目錄>]
-      → 每頁 × 1384、390、320 各拍一張，量 scrollWidth <= innerWidth；每個「⋯」選單的最後一列、每條固定儲存列，用 elementFromPoint 確認點得到
+      → 每頁 × 1384、390、375、320 各拍一張，量 scrollWidth <= innerWidth；每個「⋯」選單的最後一列、每條固定儲存列，用 elementFromPoint 確認點得到
         （被手機底部分頁列／小幫手浮動鈕／視窗底蓋住就 FAIL）；<html data-fz=3>（最大字體）也再量一次。結果寫 <輸出資料夾>/量測.txt；有 FAIL 結束碼 1。
       --old：拍「改版前」的四個分頁（用舊程式樹，不量遮擋）。
 埠只用 9376–9379。
@@ -33,7 +33,7 @@ import e2e_t11_perms as T  # noqa: E402
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-WIDTHS = [1384, 390, 320]
+WIDTHS = [1384, 390, 375, 320]
 PIN = '2026-12-22T10:00:00+08:00'
 HR_EX = list(T.HR_EX)
 AT_PREFIX = ('store.sm@', 'staff.add@', 'sched.admin@')   # 人資主管也能設的帶門市碼（後端 permAcExAuth_）
@@ -94,6 +94,16 @@ class PM(T.Mock11):
         self.writes = []
         self.is_shots = True
 
+    # ---- 極端假資料（12-23）：身分 46 個、個別例外 62 筆 ----
+    def xl_roles(self):
+        self.extra_depts = [{'code': 'xd%02d' % i, 'name': '示範部門%02d' % i, 'unit': 'dzy-hq'} for i in range(1, 15)]
+
+    def xl_ex(self):
+        pool = ['cashbook.write', 'dorm.read', 'platform.bulletin', 'store.void', 'att.extra', 'pnl.read']
+        for i in range(11, 73):
+            e, n = STAFF[i % len(STAFF)]
+            self.exs.append(ex_item(i, e, n, pool[i % len(pool)], 'add' if i % 3 else 'remove', '2027-03-%02d' % (1 + i % 28), '極端情境第 %d 筆' % i))
+
     # ---- 讀取要給的店別 ----
     def _units_for_ex(self):
         return [{'code': c, 'name': '示範品牌 ' + n} for c, n in UNITS]
@@ -138,7 +148,10 @@ class PM(T.Mock11):
                 return self._err('dup_store', '這家稽核店已經對照給別的單位了')
             self.store_map[p['unit']] = store
             return {'ok': True, 'data': {'unit': p['unit'], 'audit_store': store}}
-        return super().perm_action(action, body)
+        res = super().perm_action(action, body)
+        if action == 'permMapGet' and getattr(self, 'extra_depts', None) and res.get('ok') and res['data'].get('inited'):
+            res['data']['depts'] = list(res['data'].get('depts') or []) + self.extra_depts
+        return res
 
     def ex_action(self, action, p, who, u, is_admin):
         # 後端 permAcExAuth_：admin 放行；人資部總監（hrm）放行且只能碼 HR_EX＋帶門市碼、不能設自己；其他人（含 dir）no_perm
@@ -194,6 +207,24 @@ COVER_JS = r"""
       const r = bar.getBoundingClientRect();
       if (!r.width || !r.height) return;
       bar.querySelectorAll('button').forEach((b) => hitOk(b, '固定儲存列「' + b.textContent.trim() + '」'));
+      // 2026-12-23 底列文字：「改了 N 項」要完整、點得到（沒被截成「改了 …」）；手機要看得到身分名；有提示句時也要完整看得到
+      const m = bar.querySelector('[data-role="bar-msg"].is-click');
+      if (m) {
+        const bl = m.querySelector('.pu-bl'), b = bl && bl.querySelector('b');
+        if (!b) { out.push('底列沒有「改了 N 項」'); return; }
+        const br = b.getBoundingClientRect(), lr = bl.getBoundingClientRect();
+        if (!/^改了 \d+ 項$/.test(b.textContent.trim()) || br.right > lr.right + 1 || br.width < 10) out.push('底列「改了 N 項」被截斷（' + b.textContent + '，b 右 ' + Math.round(br.right) + ' > 容器右 ' + Math.round(lr.right) + '）');
+        hitOk(b, '底列「改了 N 項」');
+        if (innerWidth <= 860) {
+          const w = m.querySelector('.pu-bw');
+          if (!w || !w.offsetParent || !w.textContent.replace('・', '').trim()) out.push('手機底列沒有顯示涉及的身分');
+          else { const wr = w.getBoundingClientRect(); if (wr.right > lr.right + 1) out.push('手機底列身分名超出底列'); }
+        }
+        const nt = m.querySelector('[data-role="bar-notice"]');
+        if (nt) { const nr = nt.getBoundingClientRect(); if (nr.right > r.right + 1 || nr.bottom > r.bottom + 1) out.push('底列提示句超出底列'); hitOk(nt, '底列提示句'); }
+        const full = bar.querySelector('[data-role="bar-full"]');
+        if (full) { const fr = full.getBoundingClientRect(), mr = m.getBoundingClientRect(); const btn = bar.querySelector('[data-act="save"]').getBoundingClientRect(); if (fr.bottom > btn.top + 1 || fr.bottom > mr.top + 1) out.push('展開的完整清單蓋到底列文字或儲存鈕'); if (fr.top < 0) out.push('展開的完整清單超出視窗上緣'); }
+      }
     });
   }
   return out;
@@ -285,6 +316,54 @@ def p_map_other(page, w):
     p_map(page, w)
     role(page, '人資部・總監')
     toggle(page, 'dorm.write')
+
+
+def p_map_cross(page, w):
+    """改店長一項 → 切到人資部・總監 → 再改一項（底列要寫兩個身分名、有「含其他身分」提示）"""
+    p_map(page, w)
+    role(page, '店長')
+    toggle(page, 'dorm.read')
+    role(page, '人資部・總監')
+    toggle(page, 'att.extra')
+
+
+def p_map_cross_one(page, w):
+    """只改店長一項、切到人資部・總監（底列仍寫店長＋提示）"""
+    p_map(page, w)
+    role(page, '店長')
+    toggle(page, 'dorm.read')
+    role(page, '人資部・總監')
+
+
+def p_map_expand(page, w):
+    p_map_cross(page, w)
+    page.click('[data-act="bar-open"]')
+    page.wait_for_selector('[data-role="bar-full"]')
+
+
+def role_idx(page, i):
+    """依序號選身分（極端情境：身分很多，最後一個要選得到）"""
+    w = page.viewport_size['width']
+    if w <= 860:
+        page.select_option('[data-role="role-select"]', index=i)
+    else:
+        page.locator('.pu-role').nth(i).click()
+
+
+def p_xl_roles(page, w):
+    p_map(page, w)
+    n = page.locator('[data-role="role-select"] option').count()
+    assert n >= 40, '極端身分情境只有 %d 個身分' % n
+    toggle(page, 'dorm.read')
+    role_idx(page, n - 1)
+    toggle(page, 'platform.bulletin')
+    page.click('[data-act="bar-open"]')
+
+
+def p_xl_ex(page, w):
+    page.wait_for_selector('[data-role="ex-item"]')
+    n = page.locator('[data-role="ex-item"]').count()
+    assert n >= 60, '極端例外情境只有 %d 筆' % n
 
 
 def p_map_help(page, w):
@@ -380,6 +459,9 @@ PAGES = [
     ('對照表_改了一項', 'admin', '#/perms/map', p_map_changes, False, None),
     ('對照表_改了三項', 'admin', '#/perms/map', p_map_changes3, False, None),
     ('對照表_其他身分', 'admin', '#/perms/map', p_map_other, False, None),
+    ('對照表_跨身分只改一項', 'admin', '#/perms/map', p_map_cross_one, False, None),
+    ('對照表_跨身分改兩項', 'admin', '#/perms/map', p_map_cross, False, None),
+    ('對照表_展開完整清單', 'admin', '#/perms/map', p_map_expand, False, None),
     ('對照表_看名單再儲存', 'admin', '#/perms/map', p_map_preview, False, close_dialog),
     ('對照表_這頁怎麼用', 'admin', '#/perms/map', p_map_help, False, None),
     ('對照表_查同仁', 'admin', '#/perms/map', p_map_who, False, None),
@@ -400,6 +482,8 @@ PAGES = [
     ('權限異動_展開名單', 'admin', '#/perms/audit', p_audit_open, False, None),
     ('權限異動_已看過', 'admin', '#/perms/audit', p_audit_seen, False, None),
     ('沒有權限_個別例外', 'dir', '#/perms/ex', p_noperm, False, None),
+    ('極端_身分46個', 'admin', '#/perms/map', p_xl_roles, False, None),
+    ('極端_例外62筆', 'admin', '#/perms/ex', p_xl_ex, True, None),
 ]
 # 改版前（--old）：四個分頁各一組
 OLD_PAGES = [
@@ -469,6 +553,10 @@ def shoot(out, port, old=False):
                 for pg in mine:
                     name, _u, h, op, menus, after = pg
                     mock = PM(base)
+                    if name.startswith('極端_身分'):
+                        mock.xl_roles()
+                    if name.startswith('極端_例外'):
+                        mock.xl_ex()
                     context = browser.new_context(viewport={'width': w, 'height': 900})
                     page = context.new_page()
                     blocked = prepare(context, page, mock)
@@ -484,7 +572,7 @@ def shoot(out, port, old=False):
                     page.wait_for_timeout(700)
                     to_top(page)
                     # 有固定儲存列的頁拍視窗（才看得到固定列在視窗底、小幫手旁邊的樣子），其餘拍整頁
-                    page.screenshot(path=os.path.join(out, '%s_%d.png' % (name, w)), full_page=old or not name.startswith('對照表'))
+                    page.screenshot(path=os.path.join(out, '%s_%d.png' % (name, w)), full_page=old or not name.startswith(('對照表', '極端_身分')))
                     sw, iw = measure(page)
                     ok = sw <= iw
                     bad += 0 if ok else 1

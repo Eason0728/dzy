@@ -660,19 +660,47 @@ export function onCount(data, pending, key) {
 }
 
 /**
- * 固定底列的文字：「改了 N 項：公告管理 關 → 開」。同一個身分的改動不重複寫身分名，跨身分才在每項前面加身分。
- * 超過 2 項只列前 2 項，後面接「…」。回 { count, text（整句）, head（改了 N 項）, detail }；沒有改動 count＝0。
+ * 固定底列的文字（2026-12-23：只要有未存改動，一律寫出是哪個身分，因為「看名單再儲存」會一次送出所有身分的未存改動）。
+ * 單一身分：「改了 1 項：店長・看宿舍清單 關 → 開」；多個身分依身分分組：「店長・看宿舍清單 關 → 開、公告管理 關 → 開；計時同仁・公告管理 關 → 開」。
+ * 超過 2 項只列前 2 項，後面接「…等 N 項」（N＝全部項數）；完整清單在 full。
+ * selKey＝目前選取的身分；未存改動裡有不是這個身分的項目時 others＝true、notice＝「含其他身分的改動，儲存會一起送出」。
+ * 回 { count, text（整句，不含 notice）, head（改了 N 項）, detail, full, who（涉及的身分名陣列）, whoText（手機第二行：身分名或「N 個身分」）, others, notice, groups }；沒有改動 count＝0。
  */
-export function changeBarText(data, changes) {
+export const BAR_NOTICE = '含其他身分的改動，儲存會一起送出';
+export const BAR_SHOW = 2;
+export function changeBarText(data, changes, selKey) {
   const list = changes || [];
-  if (!list.length) return { count: 0, text: '', head: '', detail: '' };
-  const keys = {};
-  list.forEach((c) => { keys[c.key] = true; });
-  const multi = Object.keys(keys).length > 1;
-  const one = (c) => `${multi ? `${identityName(data, c.key)} ` : ''}${featureName(c.perm)} ${c.on ? '關 → 開' : '開 → 關'}`;
+  if (!list.length) return { count: 0, text: '', head: '', detail: '', full: '', who: [], whoText: '', others: false, notice: '', groups: [] };
+  const order = [];
+  const by = {};
+  list.forEach((c) => {
+    if (!by[c.key]) { by[c.key] = { key: c.key, name: identityName(data, c.key), items: [] }; order.push(c.key); }
+    by[c.key].items.push(c);
+  });
+  const groups = order.map((k) => by[k]);
+  const one = (c) => `${featureName(c.perm)} ${c.on ? '關 → 開' : '開 → 關'}`;
+  const render = (cap) => {
+    let left = cap;
+    const parts = [];
+    for (const g of groups) {
+      if (left <= 0) break;
+      const take = g.items.slice(0, left);
+      left -= take.length;
+      parts.push(`${g.name}・${take.map(one).join('、')}`);
+    }
+    return parts.join('；');
+  };
   const head = `改了 ${list.length} 項`;
-  const detail = `：${list.slice(0, 2).map(one).join('、')}${list.length > 2 ? '…' : ''}`;
-  return { count: list.length, text: head + detail, head, detail, full: `${head}：${list.map(one).join('、')}` };
+  const more = list.length > BAR_SHOW;
+  const detail = `：${render(BAR_SHOW)}${more ? `…等 ${list.length} 項` : ''}`;
+  const who = groups.map((g) => g.name);
+  const others = selKey !== undefined && list.some((c) => c.key !== selKey);
+  return {
+    count: list.length, text: head + detail, head, detail,
+    full: `${head}：${render(list.length)}`, who,
+    whoText: who.length <= 2 ? who.join('、') : `${who.length} 個身分`,
+    others, notice: others ? BAR_NOTICE : '', groups
+  };
 }
 
 /** 今天（台北）YYYY-MM-DD */
@@ -803,10 +831,19 @@ export const PU_CSS = `
 .pu-sw.is-on::after{left:23px}
 .pu-sw.is-changed{box-shadow:0 0 0 3px var(--brand-light)}
 .pu-sw:disabled{opacity:.45;cursor:not-allowed}
-.pu-savebar{position:sticky;bottom:var(--pu-nav,0px);z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;padding-right:calc(16px + var(--pu-fab-r,0px));border-top:1px solid var(--line);background:var(--card);border-radius:0 0 14px 14px;box-shadow:0 -6px 14px rgba(0,0,0,.05)}
-.pu-bmsg{min-width:0;font-size:calc(14px * var(--fz));color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pu-savebar{position:sticky;bottom:var(--pu-nav,0px);z-index:6;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:12px 16px;padding-right:calc(16px + var(--pu-fab-r,0px));border-top:1px solid var(--line);background:var(--card);border-radius:0 0 14px 14px;box-shadow:0 -6px 14px rgba(0,0,0,.05)}
+.pu-bmsg{flex:1 1 220px;min-width:0;font-size:calc(14px * var(--fz));color:var(--muted);overflow:hidden;white-space:nowrap}
+.pu-bmsg.is-click{cursor:pointer;border-radius:8px}
+.pu-bmsg.is-click:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .pu-bmsg b{color:var(--ink)}
-.pu-bbtn{display:flex;gap:8px;flex:0 0 auto}
+.pu-bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pu-bw{display:none}
+.pu-bn{margin-top:2px;white-space:normal;color:var(--warn, var(--brand));font-weight:600;line-height:1.4}
+.pu-bfull{flex:1 0 100%;max-height:min(34vh, 220px);overflow:auto;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--ink) 5%, transparent);font-size:calc(13.5px * var(--fz));line-height:1.6}
+.pu-bg{display:flex;flex-wrap:wrap;gap:2px 10px}
+.pu-bg b{flex:1 0 100%;color:var(--ink)}
+.pu-bg span{color:var(--muted);overflow-wrap:anywhere}
+.pu-bbtn{display:flex;gap:8px;flex:0 0 auto;margin-left:auto}
 .pu-who{display:flex;flex-direction:column;gap:6px}
 .pu-wi{padding:12px 16px;border-top:1px solid ${PU_H};font-size:calc(14px * var(--fz))}
 .pu-wl{margin:4px 0 0;padding-left:1.2em}
@@ -864,7 +901,10 @@ export const PU_CSS = `
   .pu-sw::after{width:24px;height:24px}
   .pu-sw.is-on::after{left:25px}
   .pu-savebar{padding-left:14px}
+  .pu-bmsg{flex:1 1 100%}
+  .pu-bl{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
   .pu-bmsg .pu-bd{display:none}
+  .pu-bmsg .pu-bw{display:inline}
   .pu-ex-h,.pu-st-h{display:none}
   .pu-ex-r{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who until" "perm perm" "note note";gap:6px 10px;padding:13px 14px}
   .pu-ex-r .pu-c-who{grid-area:who}
