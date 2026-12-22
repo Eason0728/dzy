@@ -1,68 +1,587 @@
 /**
- * modules/approvals/list-view.js — 卡片列表共用骨架（我的單／待我簽／待我辦／全部單據都用它）
- * load() → Promise<{ok, error?, sections:[{title, forms:[Form]}]}>；骨架負責畫、展開明細、按鈕分派、重讀。
+ * modules/approvals/list-view.js — 單據清單共用骨架（我的單／待我簽／待我辦／全部單據都用它）
+ *
+ * 2026-12-22 改外觀（只改畫面；每個動作送出的請求、確認步驟都沒動，動作仍由 actions.js 的 runAction 處理）：
+ *   工具列一排（搜尋、種類、單位、右邊一句摘要）、一張單一列（種類標籤、事由、送件人、金額、時間、「已等 N 天」）、
+ *   點一列在右邊開 360px 面板（金額最大、欄位、附件、簽核進度，底部固定動作）；全部單據改表格＋帶數字的狀態標籤＋每列「⋯」。
+ *   手機（≤860px）：一列一張卡，點進去整頁明細，動作固定在底部。樣式與寫法照同仁名單（modules/staff/views/list-cards.js）。
+ * load() → Promise<{ok, error?, sections:[{title, forms:[Form]}]}>；骨架負責畫、搜尋篩選（前端過濾已載入的清單，不改請求）、開面板、動作分派、重讀。
+ * 列表資料沒帶 body（後端不給），所以「事由」要靠 apvGet：列捲進畫面才在背景讀（一次 3 張），讀到才填上。
  */
 'use strict';
 
-import { cardHtml, detailHtml } from './cards.js';
+import { rowHtml, tableRowHtml, panelHtml, reasonText, rejectNoteHtml } from './cards.js';
 import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
-import { errText } from './lib.js';
+import { errText, TYPE_LABEL, visibleActions } from './lib.js';
 import { loadStationNames } from './travel-cards.js';
 
+const H = 'var(--hairline, var(--line))';
+
+export const APL_CSS = `
+.apl-root{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0}
+.apl-root *{box-sizing:border-box}
+.apl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---- 工具列 ---- */
+.apl-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.apl-sp{flex:1 1 0;min-width:0}
+.apl-searchw{position:relative;display:inline-flex;width:300px;max-width:100%;color:var(--muted)}
+.apl-searchw svg{position:absolute;left:11px;top:50%;width:16px;height:16px;margin-top:-8px;pointer-events:none}
+.apl-search{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));padding:0 12px 0 34px;min-width:0}
+.apl-search::placeholder{color:var(--muted);opacity:1}
+.apl-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.apl-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.apl-sel{appearance:none;-webkit-appearance:none;height:38px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
+.apl-month{height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 10px;min-width:0}
+.apl-search:focus-visible,.apl-sel:focus-visible,.apl-month:focus-visible,.apl-chip:focus-visible,.apl-link:focus-visible,.apl-dots:focus-visible,.apl-r:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.apl-sum{font-size:calc(14px * var(--fz));color:var(--muted);white-space:nowrap}
+.apl-link{border:0;background:none;padding:0 4px;font:inherit;font-size:calc(15px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
+.apl-expw{display:flex;flex-direction:column;align-items:flex-end;gap:1px;max-width:340px;min-width:0}
+.apl-expn{font-size:calc(12px * var(--fz));line-height:1.35;color:var(--muted);text-align:right;overflow-wrap:anywhere}
+
+/* ---- 清單卡 ---- */
+.apl-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.apl-left{min-width:0;display:flex;flex-direction:column;gap:12px}
+.apl-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.apl-tagrow{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px}
+.apl-chip{height:32px;padding:0 14px;border:0;border-radius:999px;background:${H};color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer;flex:0 0 auto}
+.apl-chip.is-on{background:var(--ink);color:var(--card)}
+.apl-chips-m{display:none}
+.apl-hd,.apl-r{display:grid;grid-template-columns:112px minmax(0,1fr) calc(124px * var(--fz)) 132px;gap:12px;align-items:center;padding:12px 16px}
+.apl-hd{padding:10px 16px;font-size:calc(12.5px * var(--fz));color:var(--muted);font-weight:600;border-bottom:1px solid ${H}}
+.apl-hd .r{text-align:right}
+.apl-r{border-bottom:1px solid ${H};cursor:pointer}
+.apl-r:last-child{border-bottom:0}
+.apl-r:hover{background:var(--bg)}
+.apl-r.is-sel{background:var(--brand-light, #e8f1fc);box-shadow:inset 3px 0 0 var(--brand)}
+.apl-ty{display:inline-block;padding:3px 10px;border-radius:8px;font-size:calc(13px * var(--fz));font-weight:700;white-space:nowrap}
+.apl-ty-b{background:var(--brand-light, #e8f1fc);color:var(--brand)}
+.apl-ty-w{background:var(--warn-light);color:var(--warn)}
+.apl-ty-g{background:${H};color:var(--muted)}
+.apl-c-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.apl-reason{font-size:calc(15.5px * var(--fz));font-weight:700;overflow-wrap:anywhere}
+.apl-reason.is-wait{font-weight:400;color:var(--muted)}
+.apl-sub{font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.apl-unit{display:block}
+.apl-note{font-size:calc(13px * var(--fz));color:var(--danger);overflow-wrap:anywhere}
+.apl-note-box{margin:0;padding:10px 20px;background:var(--danger-light)}
+.apl-r .apl-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}   /* 列上的退回原因：最多兩行，其餘截斷（完整的在面板與 title） */
+.apl-table .apl-r .apl-note,.apl-table .apl-note{margin-top:2px;-webkit-line-clamp:1}
+.apl-table .c-no .apl-stk{margin-left:6px;vertical-align:baseline}
+.apl-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.apl-c-amt{white-space:nowrap;text-align:right;font-size:calc(16px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
+.apl-c-time{display:flex;flex-direction:column;gap:1px;font-size:calc(14px * var(--fz));min-width:0}
+.apl-wait{font-style:normal;font-size:calc(13px * var(--fz));color:var(--danger);font-weight:600}
+.apl-sec{padding:10px 16px;font-size:calc(13.5px * var(--fz));font-weight:700;background:var(--bg);border-bottom:1px solid ${H}}
+.apl-emptyc{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:44px 16px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.apl-emptyc p{margin:0;font-size:calc(16px * var(--fz));color:var(--muted)}
+.apl-root[data-empty="1"] > .apl-bar,.apl-root[data-empty="1"] > .apl-main{display:none}
+.apl-root:not([data-empty="1"]) > .apl-emptyc{display:none}
+.apl-none{padding:28px 16px;text-align:center;color:var(--muted)}
+
+/* ---- 全部單據的表格 ---- */
+.apl-wrap{border:0;border-radius:0;border-top:1px solid ${H};overflow-x:visible}
+.apl-table{min-width:0;table-layout:auto;width:100%}
+.apl-table th,.apl-table td{white-space:normal;overflow-wrap:anywhere;vertical-align:middle;border-bottom:1px solid ${H}}
+.apl-table th{font-size:calc(12.5px * var(--fz-tbl));padding:10px 12px}
+.apl-table td{padding:11px 12px}
+.apl-table tr.apl-tr{display:table-row;padding:0}
+.apl-table .c-id{color:var(--muted);white-space:nowrap}
+.apl-table .c-ty{white-space:nowrap}
+.apl-table .c-am,.apl-table th.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.apl-table .c-mn{width:1%;text-align:right;padding-left:0}
+.apl-table .c-no{min-width:120px}
+.apl-table tr.is-done .c-no,.apl-na{color:var(--muted)}
+.apl-table tr.is-void td,.apl-table tr.is-void .apl-reason{color:var(--muted)}
+.apl-wtag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--danger-light);color:var(--danger);font-size:calc(12.5px * var(--fz-tbl));font-weight:600;white-space:nowrap}
+.apl-dots{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:calc(20px * var(--fz));line-height:1;cursor:pointer}
+.apl-dots:hover{background:${H}}
+.apl-menu{position:absolute;z-index:calc(var(--z-dialog, 100) - 4);min-width:140px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lift, 0 4px 16px rgba(0,0,0,.12));padding:4px}
+.apl-menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:8px;font:inherit;font-size:calc(15px * var(--fz));cursor:pointer;color:var(--ink)}
+.apl-menu button:hover{background:var(--bg)}
+.apl-menu .apl-b-danger{color:var(--danger)}
+
+/* ---- 右邊面板（360px） ---- */
+.apl-panel{display:none;background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0;outline:0}
+.apl-panel[data-open="1"]{display:flex;flex-direction:column}
+.apl-ph{position:relative;padding:16px 20px 8px;flex:0 0 auto}
+.apl-pm{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-right:34px;font-size:calc(13.5px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.apl-pnav{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;font-size:calc(14px * var(--fz));color:var(--ink)}
+.apl-nb{width:26px;height:26px;border:0;border-radius:6px;background:none;color:var(--brand);font-size:calc(18px * var(--fz));line-height:1;cursor:pointer}
+.apl-nb:disabled{color:var(--muted);opacity:.45;cursor:default}
+.apl-big{font-size:calc(30px * var(--fz));font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.apl-pn{font-size:calc(16px * var(--fz));font-weight:600;margin-top:2px;overflow-wrap:anywhere}
+.apl-ptags{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.apl-x{position:absolute;right:12px;top:10px;width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:calc(17px * var(--fz));cursor:pointer}
+.apl-x:hover{background:${H}}
+.apl-back{display:none}
+.apl-pscroll{flex:1 1 auto;min-height:0;overflow-y:auto}
+.apl-dl{margin:0;padding:6px 20px 8px}
+.apl-kv{display:flex;gap:14px;padding:5px 0;font-size:calc(14.5px * var(--fz))}
+.apl-kv dt{flex:0 0 5.4em;color:var(--muted);margin:0}   /* 隨字級放大（五個字的「最後上班日」特大字體也不折行） */
+.apl-kv dd{flex:1 1 0;min-width:0;margin:0;overflow-wrap:anywhere}
+.apl-grp{padding:12px 20px;border-top:1px solid ${H}}
+.apl-gt{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600;margin-bottom:8px}
+.apl-item{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:calc(14px * var(--fz))}
+.apl-item b{white-space:nowrap;font-weight:600}
+.apl-item-total{border-top:1px solid var(--hairline);margin-top:4px;padding-top:6px;font-weight:600}
+.apl-thumbs{display:flex;gap:8px;flex-wrap:wrap}
+.apl-th{width:72px;height:72px;object-fit:cover;border-radius:var(--radius);border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.apl-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.apl-steps li{display:flex;gap:10px;align-items:baseline;font-size:calc(14px * var(--fz))}
+.apl-steps i{flex:0 0 auto;min-width:22px;height:22px;padding:0 4px;border-radius:999px;background:${H};color:var(--muted);font-style:normal;font-size:calc(12px * var(--fz));display:inline-flex;align-items:center;justify-content:center}
+.apl-steps li.is-cur i{background:var(--warn-light);color:var(--warn)}
+.apl-steps li.is-cur{font-weight:700}
+.apl-ev{margin:0;padding-left:18px;font-size:calc(13px * var(--fz));color:var(--muted)}
+.apl-loading{padding:12px 20px;margin:0}
+.apl-pscroll [data-role="travel-body"],.apl-pscroll [data-role="monthly-detail-body"] > *{margin-left:20px;margin-right:20px}
+.apl-pscroll [data-role="travel-body"]{margin-top:8px;margin-bottom:14px}
+.apl-foot{flex:0 0 auto;display:flex;gap:10px;padding:12px 20px;border-top:1px solid ${H};background:var(--card)}
+.apl-foot .btn{white-space:nowrap}
+.apl-foot-all{display:none}
+.apl-b-main{flex:1 1 0}
+.apl-b-danger{color:var(--danger);border-color:rgba(215,0,21,.45)}
+.apl-foot .apl-b-danger:hover:not(:disabled){background:var(--danger-light);color:var(--danger)}
+
+/* ---- 寬螢幕：面板跟清單並排 ---- */
+@media (min-width: 1340px){
+  .apl-root[data-panel="1"] .apl-main{grid-template-columns:minmax(0,1fr) 360px}
+  .apl-panel{position:sticky;top:12px;max-height:calc(100vh - 24px)}   /* 實際高度上限由 fitPanel 依「面板離視窗頂多遠」算 */
+}
+/* ---- 中間寬度：面板從右邊滑出蓋在清單上 ---- */
+@media (min-width: 861px) and (max-width: 1339px){
+  .apl-panel[data-open="1"]{position:fixed;top:0;right:0;bottom:0;width:360px;max-width:100vw;z-index:calc(var(--z-dialog, 100) - 5);border-radius:0;box-shadow:var(--shadow-float)}
+}
+
+/* ---- 手機（≤860px）：一列一張卡，點進去整頁明細，動作固定在底部 ---- */
+@media (max-width: 860px){
+  .apl-searchw{flex:1 1 100%;width:auto}
+  .apl-search,.apl-sel,.apl-month{font-size:calc(16px * var(--fz))}
+  .apl-root:not([data-scope="all"]) .apl-selw,.apl-sp{display:none}
+  .apl-month{flex:1 1 0}
+  .apl-sum{flex:1 1 100%;font-size:calc(13.5px * var(--fz))}
+  .apl-expw{flex:1 1 100%;max-width:none;flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px}
+  .apl-expn{text-align:left;flex:1 1 180px;font-size:calc(12.5px * var(--fz))}
+  .apl-card{background:none;box-shadow:none;border-radius:0;overflow:visible}
+  .apl-tagrow{padding:0 0 10px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .apl-chips-m{display:flex}
+  .apl-hd{display:none}
+  .apl-list{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+  .apl-r{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"main main amt" "ty time time";gap:6px 10px;padding:12px 14px;align-items:start}
+  .apl-c-main{grid-area:main}
+  .apl-c-amt{grid-area:amt}
+  .apl-c-ty{grid-area:ty;align-self:center}
+  .apl-c-time{grid-area:time;flex-direction:row;gap:8px;justify-content:flex-end;align-items:baseline;font-size:calc(13px * var(--fz));color:var(--muted)}
+  .apl-wrap{border:0;overflow:visible}
+  .apl-table thead{display:none}
+  .apl-table,.apl-table tbody{display:block;background:transparent}
+  .apl-table tbody{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+  .apl-table tr.apl-tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"re re am" "ty se se" "no no no";gap:3px 10px;padding:12px 14px;border-bottom:1px solid ${H}}
+  .apl-table tr.apl-tr:last-child{border-bottom:0}
+  .apl-table td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .apl-table td.c-id,.apl-table td.c-mn{display:none}
+  .apl-table td.c-re{grid-area:re}
+  .apl-table td.c-am{grid-area:am;font-size:calc(16px * var(--fz));font-weight:700}
+  .apl-table td.c-ty{grid-area:ty;color:var(--muted);font-size:calc(13px * var(--fz))}
+  .apl-table td.c-se{grid-area:se;color:var(--muted);font-size:calc(13px * var(--fz));text-align:right}
+  .apl-table td.c-no{grid-area:no;font-size:calc(13px * var(--fz));min-width:0}
+  .apl-table td.c-none{grid-column:1 / -1;grid-area:auto}
+  .apl-unit{display:inline;margin-left:6px}
+  .apl-panel[data-open="1"]{position:fixed;inset:0;z-index:calc(var(--z-dialog, 100) - 5);border-radius:0;box-shadow:none;background:var(--card)}
+  .apl-back{display:block;text-align:left;padding:14px 20px;margin:-16px -20px 0;width:calc(100% + 40px);border:0;border-bottom:1px solid ${H};background:var(--card);color:var(--brand);font:inherit;font-weight:700;cursor:pointer}
+  .apl-x{display:none}
+  .apl-pm{padding-right:0;margin-top:12px}
+  .apl-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom, 0px))}
+  .apl-foot .btn{min-height:44px}
+  .apl-foot-all{display:flex}
+  .apl-menu{display:none}
+}
+`;
+
+const SEARCH_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const HYDRATE_PARALLEL = 3;
+const HYDRATE_FALLBACK = 40;   // 沒有 IntersectionObserver 的環境：只先讀最前面這幾張的事由
+
 /**
- * @param {object} cfg { scope, title, hint?, toolbar?: ()=>html, bindToolbar?: (root, reload)=>void,
- *                       load: ()=>Promise, empty: string, after?: (box, sections)=>void }
+ * @param {object} cfg { scope, empty, emptyGo?:true（沒有單時整頁一張空狀態卡、附「去送單」）, table?:true（全部單據的表格版面）,
+ *   summary?: (forms)=>string（工具列右邊那句）, noType?:true（種類由 cfg.bar 自己放）, noUnit?:true,
+ *   statusTags?: [[status, 標籤字]]（帶數字的狀態標籤；點標籤＝改用該狀態重讀，請求同改版前的狀態下拉；數字取自沒篩狀態的那份清單）, bar?: {html():string（搜尋後面接的欄位）, right?():string, bind(root, reload)},
+ *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void }
  * @returns {() => void} unmount
  */
 export function mountCardList(el, ctx, cfg) {
   const esc = ctx.fmt.esc;
+  const scope = cfg.scope;
   let alive = true;
   let forms = new Map();
-  el.innerHTML = `<div class="card stack" data-role="apv-head">
-      <div class="card-title">${esc(cfg.title)}</div>
-      ${cfg.hint ? `<p class="text-muted">${esc(cfg.hint)}</p>` : ''}
-      ${cfg.toolbar ? `<div data-role="apv-toolbar">${cfg.toolbar()}</div>` : ''}
-    </div>${cfg.extra ? '<div data-role="apv-extra"></div>' : ''}<div data-role="apv-results"><div class="card"><p class="text-muted">讀取中…</p></div></div>`;
-  const box = el.querySelector('[data-role="apv-results"]');
-  // cfg.extra(slot, reload)：標題卡與單據之間多一個區塊（個人代墊月底彙整清單用）；回傳 {unmount}
-  const extra = cfg.extra ? cfg.extra(el.querySelector('[data-role="apv-extra"]'), () => reload()) : null;
+  let secs = [];
+  let statusBase = [];           // 沒篩狀態的那份清單（狀態標籤上的數字用）
+  let loaded = false;
+  let panelToken = 0;
+  let typeCounts = { counts: {}, total: 0 };
+  const state = { q: '', type: '', unit: '', status: '', sel: '' };
+  const reasons = new Map();     // id → {rev, text}
+  const notes = new Map();       // id → {note, by}（退回原因：列表沒帶時由 mine.js 補）
+  const hydrateQ = [];
+  const hydrateSeen = new Set();
+  let hydrateRun = 0;
+  let io = null;
+  let owner = null;              // 面板現在屬於誰：null＝一般單據；monthly.js 掛進來的清單有自己的 onClick
+  const extraInfo = { n: 0, busy: false };
+  let menuEl = null;
+  let dropMenu = null;
 
+  // ── 外殼 ──
+  el.innerHTML = `<style>${APL_CSS}</style>
+    <div class="apl-root" data-scope="${esc(scope)}" data-panel="0" data-empty="0">
+      <div class="apl-bar" data-role="apv-toolbar">
+        <label class="apl-searchw"><span class="apl-sr">搜尋</span>${SEARCH_ICON}<input class="apl-search" id="apl-q" type="search" placeholder="找事由、送件人、單號" autocomplete="off"></label>
+        ${cfg.bar ? cfg.bar.html() : ''}
+        ${cfg.noType ? '' : '<label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apl-type" data-role="apv-type"></select></label>'}
+        ${cfg.noUnit ? '' : '<label class="apl-selw"><span class="apl-sr">單位</span><select class="apl-sel" id="apl-unit" data-role="apv-unit"></select></label>'}
+        <span class="apl-sp"></span>
+        <span class="apl-sum" data-role="apv-summary"></span>
+        ${cfg.bar && cfg.bar.right ? cfg.bar.right() : ''}
+      </div>
+      <div class="apl-main">
+        <div class="apl-left">
+          ${cfg.extra ? '<div class="apl-card" data-role="apv-extra" hidden></div>' : ''}
+          <div class="apl-card" data-role="apv-list"><p class="text-muted apl-none">讀取中…</p></div>
+        </div>
+        <aside class="apl-panel" data-role="apv-panel" data-open="0" tabindex="-1" aria-label="單據明細"></aside>
+      </div>
+      <div class="apl-emptyc" data-role="apv-empty"><p>${esc(cfg.empty)}</p>${cfg.emptyGo ? '<button type="button" class="btn btn-primary" data-act="go-submit">去送單</button>' : ''}</div>
+    </div>`;
+  const rootEl = el.querySelector('.apl-root');
+  const listCard = el.querySelector('[data-role="apv-list"]');
+  const panel = el.querySelector('[data-role="apv-panel"]');
+  const extraSlot = el.querySelector('[data-role="apv-extra"]');
+  const q = (s) => el.querySelector(s);
+  const rowNode = (id) => Array.from(el.querySelectorAll('[data-role="apv-card"]')).find((n) => n.getAttribute('data-id') === id) || null;
+
+  // ── 篩選（前端對已載入的清單過濾） ──
+  const matches = (f, skip) => {
+    if (state.type && f.type !== state.type && skip !== 'type') return false;
+    if (state.unit && !(f.sender && f.sender.unit_name === state.unit) && skip !== 'unit') return false;
+    if (state.q) {
+      const r = reasons.get(f.id);
+      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, r && r.rev === f.rev ? r.text : '', typeof f.amount === 'number' ? String(f.amount) : '']
+        .filter(Boolean).join('\n').toLowerCase();
+      if (hay.indexOf(state.q.toLowerCase()) === -1) return false;
+    }
+    return true;
+  };
+  const allForms = () => secs.reduce((a, s) => a.concat(s.forms), []);
+  const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
+  const shownSecs = () => secs.map((s) => ({ title: s.title, forms: s.forms.filter((f) => matches(f) && (!state.status || f.status === state.status)) }));
+  const shownForms = () => shownSecs().reduce((a, s) => a.concat(s.forms), []);
+
+  function drawBar() {
+    const forms0 = allForms();
+    const tsel = q('#apl-type');
+    if (tsel) {
+      const counts = {};
+      forms0.forEach((f) => { if (matches(f, 'type')) counts[f.type] = (counts[f.type] || 0) + 1; });
+      typeCounts = { counts, total: Object.keys(counts).reduce((a, k) => a + counts[k], 0) };
+      tsel.innerHTML = `<option value="">全部種類</option>${Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${counts[k]}</option>`).join('')}`;
+      tsel.value = state.type;
+      if (tsel.value !== state.type) { state.type = ''; tsel.value = ''; }
+    }
+    const usel = q('#apl-unit');
+    if (usel) {
+      const units = [];
+      forms0.forEach((f) => { const u = f.sender && f.sender.unit_name; if (u && units.indexOf(u) === -1) units.push(u); });
+      units.sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant'));
+      usel.innerHTML = `<option value="">全部單位</option>${units.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}`;
+      usel.value = state.unit;
+      if (usel.value !== state.unit) { state.unit = ''; usel.value = ''; }
+    }
+    const sum = q('[data-role="apv-summary"]');
+    if (sum) sum.textContent = loaded && cfg.summary ? cfg.summary(shownForms()) : '';
+  }
+
+  function tagsHtml() {
+    const parts = [];
+    const base = statusBase.filter((f) => matches(f));
+    const cnt = (g) => base.filter((f) => f.status === g).length;
+    if (cfg.statusTags) {
+      const tags = cfg.statusTags.slice();
+      if ((cnt('withdrawn') || state.status === 'withdrawn') && !tags.some(([g]) => g === 'withdrawn')) tags.push(['withdrawn', '已撤回']);
+      if ((cnt('exception') || state.status === 'exception') && !tags.some(([g]) => g === 'exception')) tags.push(['exception', '找不到簽核人']);
+      parts.push(`<div class="apl-tagrow" data-role="apv-status-tags">${tags.map(([g, n]) => `<button type="button" class="apl-chip${state.status === g ? ' is-on' : ''}" data-s="${esc(g)}" aria-pressed="${state.status === g}">${esc(n)} ${g ? cnt(g) : base.length}</button>`).join('')}</div>`);
+    }
+    if (!cfg.noType) {
+      const keys = Object.keys(typeCounts.counts);
+      if (keys.length > 1) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
+    }
+    return parts.join('');
+  }
+
+  function drawList() {
+    const ss = shownSecs();
+    const total = ss.reduce((a, s) => a + s.forms.length, 0);
+    const now = Date.now();
+    const opt = (f) => ({ now, reason: reasonOf(f), notes, sel: state.sel === `f:${f.id}`, menu: scope === 'all' && visibleActions(f, 'all').length > 0 });
+    let body;
+    if (cfg.table) {
+      const rows = total ? ss.reduce((a, s) => a.concat(s.forms), []).map((f) => tableRowHtml(f, esc, ctx.fmt, opt(f))).join('')
+        : `<tr><td class="apl-none c-none" colspan="7" data-role="apv-empty">${esc(allForms().length ? '沒有符合的單' : cfg.empty)}</td></tr>`;
+      body = `${tagsHtml()}<div class="table-wrap apl-wrap"><table class="table apl-table"><thead><tr><th>單號</th><th>種類</th><th>事由</th><th>送件人</th><th class="r">金額</th><th>現在在誰那裡</th><th><span class="apl-sr">更多</span></th></tr></thead><tbody data-role="apv-results">${rows}</tbody></table></div>`;
+    } else {
+      const rows = ss.map((s) => (s.forms.length ? `${s.title ? `<div class="apl-sec" data-role="apv-sec">${esc(s.title)}（${s.forms.length}）</div>` : ''}${s.forms.map((f) => rowHtml(f, scope, esc, ctx.fmt, opt(f))).join('')}` : '')).join('');
+      const none = `<div class="apl-none" data-role="apv-nomatch">${esc(allForms().length ? '沒有符合的單' : (secs.emptyText || cfg.empty))}</div>`;
+      body = `${tagsHtml()}<div class="apl-list" data-role="apv-results">${total ? `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${rows}` : none}</div>`;
+    }
+    listCard.innerHTML = body;
+    hydrateImages(listCard);
+    observeRows();
+  }
+
+  function refreshAll() { drawBar(); drawList(); relayout(); }
+
+  /** 沒有任何單（含月底彙整清單）而且不是全部單據 → 整頁只放一張空狀態卡 */
+  function relayout() {
+    const empty = !cfg.table && loaded && !extraInfo.busy && allForms().length === 0 && extraInfo.n === 0;
+    rootEl.setAttribute('data-empty', empty ? '1' : '0');
+    if (empty && state.sel) closePanel();
+  }
+
+  // ── 事由：列捲進畫面才背景讀 apvGet（列表資料沒有 body；讀取只用來顯示，不改任何資料） ──
+  // 背景補讀有上限也會取消：同時最多 3 個在讀；排隊的只有「現在在畫面附近的列」，列捲出畫面（dropReason）、被篩掉或重畫（pruneQueue）就從佇列拿掉，
+  // 之後捲回來會再排；離開頁面（unmount）整個清空。每張單每個版次最多讀成功一次。
+  function dropReason(id) {
+    const i = hydrateQ.indexOf(id);
+    if (i === -1) return;
+    hydrateQ.splice(i, 1);
+    const f = forms.get(id);
+    if (f) hydrateSeen.delete(`${id}#${f.rev}`);
+  }
+  function pruneQueue() {
+    const present = new Set(Array.from(el.querySelectorAll('[data-role="apv-card"]')).map((n) => n.getAttribute('data-id')));
+    hydrateQ.slice().forEach((id) => { if (!present.has(id)) dropReason(id); });
+  }
+  function wantReason(id) {
+    const f = forms.get(id);
+    if (!f || hydrateSeen.has(`${id}#${f.rev}`)) return;
+    const r = reasons.get(id);
+    if (r && r.rev === f.rev) return;
+    hydrateSeen.add(`${id}#${f.rev}`);
+    hydrateQ.push(id);
+    pump();
+  }
+  function pump() {
+    while (alive && hydrateRun < HYDRATE_PARALLEL && hydrateQ.length) {
+      const id = hydrateQ.shift();
+      hydrateRun++;
+      fetchReason(id).catch(() => {}).then(() => { hydrateRun--; pump(); });
+    }
+  }
+  async function fetchReason(id) {
+    const f = forms.get(id);
+    if (!f) return;
+    let r = null;
+    try { r = await ctx.api.call('approvals', 'apvGet', { id }); } catch (e) { r = null; }
+    if (!alive) return;
+    const text = r && r.ok && r.data && r.data.form ? reasonText(f, r.data.form.body) : '';
+    if (r && r.ok && r.data) learnNote(f, r.data);
+    setReason(f, text || f.id);   // 讀不到或沒填事由：退而顯示單號
+  }
+  /** 退回的單：列表資料（apvList）沒帶退回原因，從 apvGet 的處理紀錄補（同面板的算法：最後一筆有備註的退回／已處理） */
+  function learnNote(f, data) {
+    if (!f || f.status !== 'rejected' || noteLearned(f)) return;
+    const ev = ((data && data.events) || []).filter((e) => e && (e.action === 'reject' || e.action === 'handle') && e.note).pop();
+    if (!ev) return;
+    notes.set(f.id, { note: String(ev.note), by: (ev.actor && ev.actor.name) || '' });
+    patchNote(f.id);
+  }
+  const noteLearned = (f) => !!(f.reject_note && (typeof f.reject_note === 'string' || f.reject_note.note)) || notes.has(f.id);
+  /** 列已經畫好時把退回原因補上去（不整份重畫）：我的單列在 .apl-c-main、全部單據表格列在事由那格 */
+  function patchNote(id) {
+    const row = rowNode(id);
+    const f = forms.get(id);
+    if (!row || !f || row.querySelector('[data-role="reject-note"]')) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = rejectNoteHtml(f, esc, notes);
+    const main = row.querySelector('.apl-c-main') || row.querySelector('.c-re');
+    if (main && tmp.firstChild) main.insertBefore(tmp.firstChild, main.querySelector('.apl-tags'));
+  }
+  function setReason(f, text) {
+    reasons.set(f.id, { rev: f.rev, text });
+    const node = rowNode(f.id) && rowNode(f.id).querySelector('[data-role="apv-reason"]');
+    if (node) { node.textContent = text; node.classList.remove('is-wait'); }
+    if (state.q) refreshList();   // 搜尋中：新讀到的事由可能讓這張符合
+  }
+  function refreshList() { drawBar(); drawList(); }
+  function observeRows() {
+    if (io) { io.disconnect(); io = null; }
+    pruneQueue();
+    const rows = Array.from(el.querySelectorAll('[data-role="apv-card"]'));
+    if (typeof IntersectionObserver === 'function') {
+      io = new IntersectionObserver((ents) => {
+        ents.forEach((e) => { const id = e.target.getAttribute('data-id'); if (e.isIntersecting) wantReason(id); else dropReason(id); });
+      }, { rootMargin: '200px 0px' });
+      rows.forEach((r) => io.observe(r));
+    } else {
+      rows.slice(0, HYDRATE_FALLBACK).forEach((r) => wantReason(r.getAttribute('data-id')));
+    }
+  }
+
+  // ── 載入 ──
   async function reload() {
-    box.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
+    if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
     let res;
-    try { res = await cfg.load(); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
+    let baseRes = null;
+    // 狀態標籤的數字要用沒篩狀態的清單算：選了狀態時先讀一份沒篩的、再讀篩過的（篩過的這次請求與改版前選狀態下拉完全相同）
+    if (cfg.statusTags && state.status) { try { baseRes = await cfg.load(''); } catch (e) { baseRes = null; } }
+    try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
     if (!res || !res.ok) {
-      box.innerHTML = `<div class="card" data-role="apv-error"><p class="text-muted">${esc(res && res.message ? res.message : errText(res))}</p></div>`;
+      listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
       return;
     }
     forms = new Map();
-    const secs = res.sections || [];
-    let total = 0;
-    const html = secs.map((s) => {
-      (s.forms || []).forEach((f) => { forms.set(f.id, f); total++; });
-      if (!(s.forms || []).length) return '';
-      return `${s.title ? `<div class="card-title" data-role="apv-sec">${esc(s.title)}（${s.forms.length}）</div>` : ''}${s.forms.map((f) => cardHtml(f, cfg.scope, esc, ctx.fmt)).join('')}`;
-    }).join('');
-    box.innerHTML = html || `<div class="card" data-role="apv-empty"><p class="text-muted">${esc(res.empty || cfg.empty)}</p></div>`;
-    hydrateImages(box);
-    if (cfg.after) cfg.after(box, secs, total);
+    secs = (res.sections || []).map((s) => ({ title: s.title, forms: s.forms || [] }));
+    secs.emptyText = res.empty;
+    secs.forEach((s) => s.forms.forEach((f) => { forms.set(f.id, f); }));
+    const baseSecs = baseRes && baseRes.ok ? baseRes.sections || [] : (state.status ? [] : secs);
+    statusBase = baseSecs.reduce((a, s) => a.concat(s.forms || []), []);
+    loaded = true;
+    refreshAll();
+    if (cfg.after) cfg.after(listCard, secs, forms.size, host);
   }
 
-  async function toggleDetail(card, form) {
-    const slot = card.querySelector('[data-role="detail"]');
-    if (slot.innerHTML) { slot.innerHTML = ''; return; }
-    slot.innerHTML = '<p class="text-muted">讀取中…</p>';
-    ctx.ui.loading(true);
+  // ── 面板 ──
+  function setSel(key, id) {
+    state.sel = key;
+    rootEl.setAttribute('data-panel', key ? '1' : '0');
+    panel.setAttribute('data-open', key ? '1' : '0');
+    if (id) panel.setAttribute('data-id', id); else panel.removeAttribute('data-id');
+    el.querySelectorAll('[data-key]').forEach((n) => n.classList.toggle('is-sel', !!key && n.getAttribute('data-key') === key));
+    syncDocListeners();
+  }
+  function closePanel() {
+    panelToken++;
+    owner = null;
+    panel.innerHTML = '';
+    setSel('', '');
+  }
+  async function openForm(id) {
+    const f = forms.get(id);
+    if (!f) return;
+    owner = null;
+    const token = ++panelToken;
+    setSel(`f:${id}`, id);
+    const list = shownForms();
+    const idx = list.findIndex((x) => x.id === id);
+    const o = { now: Date.now(), notes, reason: reasonOf(f), nav: idx >= 0 ? { i: idx + 1, n: list.length } : null };
+    panel.innerHTML = panelHtml(f, null, scope, esc, ctx.fmt, o);
+    focusPanel();
     let r;
-    try { r = await ctx.api.call('approvals', 'apvGet', { id: form.id }); } finally { ctx.ui.loading(false); }
-    if (!alive) return;
-    if (!r || !r.ok || !r.data) { slot.innerHTML = ''; ctx.ui.toast(errText(r), 'danger'); return; }
+    try { r = await ctx.api.call('approvals', 'apvGet', { id }); } catch (e) { r = null; }
+    if (!alive || token !== panelToken) return;
+    if (!r || !r.ok || !r.data) {
+      const ld = q('[data-role="detail-loading"]');
+      if (ld) ld.textContent = '讀不到明細';
+      ctx.ui.toast(errText(r), 'danger');
+      return;
+    }
     if (r.data.form && r.data.form.type === 'travel') await loadStationNames(ctx);   // 差旅單只存站代碼：先補站名（讀不到就顯示代碼）
-    if (!alive) return;
-    slot.innerHTML = detailHtml(r.data, esc, ctx.fmt);
-    hydrateImages(slot);
+    if (!alive || token !== panelToken) return;
+    const text = reasonText(f, r.data.form && r.data.form.body);
+    if (text) { o.reason = text; setReason(f, text); }
+    learnNote(f, r.data);
+    panel.innerHTML = panelHtml(f, r.data, scope, esc, ctx.fmt, o);
+    hydrateImages(panel);
+    fitPanel();
+  }
+  function focusPanel() { if (panel.focus) { try { panel.focus({ preventScroll: true }); } catch (e) { /* 舊瀏覽器沒有選項 */ } } fitPanel(); }
+  function step(d) {
+    const list = shownForms();
+    const idx = list.findIndex((x) => `f:${x.id}` === state.sel);
+    const nx = list[idx + d];
+    if (nx) openForm(nx.id);
+  }
+
+  // 寬桌機（≥1340px）面板跟清單並排：高度只准用到視窗底，內容自己捲（最後一顆按鈕永遠看得到）
+  function fitPanel() {
+    if (!alive || !state.sel || typeof window === 'undefined' || !window.matchMedia) return;
+    if (!window.matchMedia('(min-width: 1340px)').matches) { panel.style.maxHeight = ''; panel.style.top = ''; return; }
+    const nav = document.querySelector('[data-role="view-nav"]');
+    const stick = (nav && nav.offsetHeight ? nav.offsetHeight : 0) + 12;
+    panel.style.top = `${stick}px`;
+    const top = Math.max(panel.getBoundingClientRect().top, stick);
+    panel.style.maxHeight = `${Math.max(240, Math.floor(window.innerHeight - top - 12))}px`;
+  }
+  const onEsc = (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.querySelector('.dialog-overlay')) return;   // 對話框開著：Esc 歸對話框
+    if (menuEl) { closeMenu(); return; }
+    if (state.sel) closePanel();
+  };
+  let docOn = false;
+  function syncDocListeners() {
+    if (typeof document === 'undefined' || !document.addEventListener) return;
+    if (state.sel && !docOn) {
+      docOn = true;
+      document.addEventListener('keydown', onEsc);
+      window.addEventListener('scroll', fitPanel, { passive: true });
+      window.addEventListener('resize', fitPanel);
+    } else if (!state.sel && docOn) dropDocListeners();
+    if (state.sel) fitPanel();
+  }
+  function dropDocListeners() {
+    if (!docOn) return;
+    docOn = false;
+    document.removeEventListener('keydown', onEsc);
+    window.removeEventListener('scroll', fitPanel);
+    window.removeEventListener('resize', fitPanel);
+  }
+
+  // ── 「⋯」選單（全部單據：改派、作廢；作廢仍要先填原因、確認） ──
+  function closeMenu() {
+    if (menuEl && menuEl.parentNode) menuEl.parentNode.removeChild(menuEl);
+    menuEl = null;
+    if (dropMenu) { dropMenu(); dropMenu = null; }
+  }
+  function openMenu(btn) {
+    const row = btn.closest('[data-role="apv-card"]');
+    const f = row && forms.get(row.getAttribute('data-id'));
+    const wasOpen = !!menuEl && !!f && menuEl.getAttribute('data-id') === f.id;
+    closeMenu();
+    if (!f || wasOpen) return;
+    const acts = visibleActions(f, 'all');
+    if (!acts.length) return;
+    menuEl = document.createElement('div');
+    menuEl.className = 'apl-menu';
+    menuEl.setAttribute('data-role', 'apv-menu');
+    menuEl.setAttribute('data-id', f.id);
+    menuEl.innerHTML = acts.map((a) => `<button type="button" class="${a.variant === 'btn-danger' ? 'apl-b-danger' : ''}" data-act="${a.act}">${esc(a.label)}</button>`).join('');
+    rootEl.appendChild(menuEl);
+    const rr = rootEl.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    menuEl.style.top = `${Math.round(br.bottom - rr.top + 4)}px`;
+    menuEl.style.left = `${Math.max(0, Math.round(br.right - rr.left - menuEl.offsetWidth))}px`;
+    const onDoc = (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); };
+    const onMenuKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.dialog-overlay')) closeMenu(); };   // 沒開面板時 Esc 也要能關選單
+    setTimeout(() => { if (menuEl) document.addEventListener('click', onDoc); }, 0);
+    document.addEventListener('keydown', onMenuKey);
+    dropMenu = () => { document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onMenuKey); };
+  }
+
+  // ── 動作（核准、退回、已處理…）：請求與確認步驟全在 actions.js 的 runAction，這裡只轉交 ──
+  async function doAct(btn, id) {
+    const form = forms.get(id);
+    if (!form || btn.disabled) return;
+    const act = btn.getAttribute('data-act');
+    btn.disabled = true;
+    try {
+      const changed = await runAction(ctx, form, act);
+      if (changed && alive) {
+        await reload();
+        if (alive && state.sel === `f:${id}`) { if (forms.has(id)) openForm(id); else closePanel(); }
+      }
+    } finally { btn.disabled = false; }
   }
 
   async function onClick(e) {
@@ -70,23 +589,82 @@ export function mountCardList(el, ctx, cfg) {
     if (!t || !t.closest) return;
     const img = t.closest('img[data-file]');
     if (img) { showBig(ctx, img.getAttribute('src')); return; }
+    if (t.closest('[data-role="panel-close"]')) { closePanel(); return; }
+    if (t.closest('[data-role="panel-prev"]')) { step(-1); return; }
+    if (t.closest('[data-role="panel-next"]')) { step(1); return; }
+    const chip = t.closest('[data-s]');
+    if (chip) { state.status = chip.getAttribute('data-s'); closePanel(); reload(); return; }
+    const tchip = t.closest('[data-t]');
+    if (tchip) { state.type = tchip.getAttribute('data-t'); refreshAll(); return; }
+    if (owner && owner.onClick && panel.contains(t)) { await owner.onClick(e); return; }
     const btn = t.closest('[data-act]');
-    if (!btn) return;
-    const card = btn.closest('[data-role="apv-card"]');
-    if (!card) return;
-    const form = forms.get(card.getAttribute('data-id'));
-    if (!form) return;
-    const act = btn.getAttribute('data-act');
-    if (act === 'view') { await toggleDetail(card, form); return; }
-    if (btn.disabled) return;
-    btn.disabled = true;
-    try {
-      const changed = await runAction(ctx, form, act);
-      if (changed && alive) await reload();
-    } finally { btn.disabled = false; }
+    if (btn) {
+      const act = btn.getAttribute('data-act');
+      if (act === 'go-submit') { ctx.nav('submit'); return; }
+      if (act === 'menu') { openMenu(btn); return; }
+      const holder = btn.closest('[data-id]');
+      if (!holder) return;
+      const id = holder.getAttribute('data-id');
+      if (holder === menuEl) closeMenu();
+      await doAct(btn, id);
+      return;
+    }
+    const row = t.closest('[data-role="apv-card"]');
+    if (row) { closeMenu(); openForm(row.getAttribute('data-id')); }
   }
-  box.addEventListener('click', onClick);
-  if (cfg.bindToolbar) cfg.bindToolbar(el.querySelector('[data-role="apv-toolbar"]'), reload);
+  const onKey = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const tr = e.target;
+    if (tr && tr.getAttribute && (tr.getAttribute('data-role') === 'apv-card' || tr.getAttribute('data-role') === 'apv-monthly-card')) { e.preventDefault(); tr.click(); }
+  };
+  rootEl.addEventListener('click', onClick);
+  rootEl.addEventListener('keydown', onKey);
+
+  // ── 工具列 ──
+  q('#apl-q').addEventListener('input', (e) => { state.q = e.target.value.trim(); refreshAll(); });
+  const tsel = q('#apl-type');
+  if (tsel) tsel.addEventListener('change', (e) => { state.type = e.target.value; refreshAll(); });
+  const usel = q('#apl-unit');
+  if (usel) usel.addEventListener('change', (e) => { state.unit = e.target.value; refreshAll(); });
+  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload);
+
+  // ── 給 monthly.js 這類掛進來的清單用 ──
+  const host = {
+    /** 開面板：o＝{render(panelEl, stillCurrent), onClick(e)}；key 標示是哪一列（列上要有 data-key） */
+    open(key, o) {
+      owner = o;
+      const token = ++panelToken;
+      setSel(key, '');
+      o.render(panel, () => alive && token === panelToken && state.sel === key);
+      focusPanel();
+    },
+    close() { closePanel(); },
+    /** 掛進來的清單目前有幾張、還在不在讀（空狀態判斷用） */
+    setExtra(n, busy) {
+      extraInfo.n = n || 0;
+      extraInfo.busy = !!busy;
+      if (extraSlot) extraSlot.hidden = !(extraSlot.innerHTML || '').trim();
+      relayout();
+    },
+    busy(b) { extraInfo.busy = !!b; relayout(); },
+    /** mine.js 補退回原因（列表沒帶時） */
+    setNote(id, n) {
+      notes.set(id, n);
+      patchNote(id);
+    },
+    esc
+  };
+  const extra = cfg.extra ? cfg.extra(extraSlot, () => reload(), host) : null;
+
   reload();
-  return () => { alive = false; box.removeEventListener('click', onClick); if (extra && extra.unmount) extra.unmount(); };
+  return () => {
+    alive = false;
+    hydrateQ.length = 0;
+    closeMenu();
+    dropDocListeners();
+    if (io) { io.disconnect(); io = null; }
+    rootEl.removeEventListener('click', onClick);
+    rootEl.removeEventListener('keydown', onKey);
+    if (extra && extra.unmount) extra.unmount();
+  };
 }
