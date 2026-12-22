@@ -617,7 +617,7 @@ ok(!(await profileHtml([])).includes('兼任'), 'T6 沒有兼任就不顯示');
   ok(ctx3.dialogs.length === 1 && /改資料 DZY001/.test(ctx3.dialogs[0].title), '18 面板裡的按鈕照舊開出原本的對話框');
   // 黃色待確認卡
   const hp = el3.querySelector('[data-role="pending-wrap"]').innerHTML;
-  ok(hp.includes('1 位新同仁等你確認') && hp.includes('DZY004') && hp.includes('data-act="confirm"') && hp.includes('data-act="reject"') && hp.includes('昨天送出') || hp.includes('送出'), '18 黃色卡：N 位新同仁等你確認、每人一列、確認／退回按鈕、多久前送出');
+  ok(hp.includes('1 位新同仁等你確認') && hp.includes('DZY004') && hp.includes('data-act="confirm"') && hp.includes('data-act="reject"') && hp.includes('送出'), '18 黃色卡：N 位新同仁等你確認、每人一列、確認／退回按鈕、多久前送出');
   ctx3.answers.push('ok');
   el3.querySelector('[data-role="pending-wrap"]').fire('click', { target: btn('confirm', 'DZY004') }); await flush();
   ok(ctx3.dialogs.length === 2 && /確認 DZY004/.test(ctx3.dialogs[1].title) && ctx3.dialogs[1].body.innerHTML.includes('打電話給本人核對'), '18 ★黃色卡的「確認」沿用原本的核對對話框（先打電話給本人）');
