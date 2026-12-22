@@ -37,7 +37,7 @@ VIEWS = [["users", ["list"]], ["perms", ["map", "ex", "stores", "audit"]], ["aud
          ["attendance", ["main"]], ["schedule", ["main"]],
          ["payroll", ["dash", "group", "emp", "cfg", "punch", "att", "bonus", "run", "slip", "export", "attexp", "oplog", "guide"]],
          ["eval", ["fill", "self", "mine", "newbie", "results", "settings"]], ["purchase", ["main"]], ["ai-help", ["pending", "kb", "usage"]],
-         ["cashbook", ["rows", "lock", "export", "subjects"]], ["transfer-fin", ["report", "memory", "overview", "cats"]],
+         ["cashbook", ["rows", "lock", "export", "subjects"]], ["transfer-fin", ["report", "memory", "cats"]],
          ["pnl", ["dashboard", "pending", "food", "labor", "controllable", "uncontrollable", "revenue", "import", "settings"]],
          ["remit", ["list", "vendors", "accts"]]]
 
