@@ -277,8 +277,7 @@ def main():
             check(tabs == ['公告', '歷史區'], '★計時同仁只看到公告／歷史區兩個分頁（沒有 platform.bulletin）：%s' % tabs)
             src = pt.get_attribute('[data-role="bulletin-frame"]', 'src')
             check(src == BULLETIN + '/?embed=dzy', '★iframe 來源＝BACKENDS.bulletin + /?embed=dzy：%s' % src)
-            href = pt.get_attribute('.bulletin-bar a.btn', 'href')
-            check(href == BULLETIN + '/' and pt.get_attribute('.bulletin-bar a.btn', 'target') == '_blank' and 'noopener' in (pt.get_attribute('.bulletin-bar a.btn', 'rel') or ''), '「在新分頁開啟」連到佈告欄首頁、新分頁、noopener')
+            check(pt.locator('[data-keep="bulletin"] .bulletin-bar').count() == 0, '★2026-12-22 公告專區頁頂沒有灰字說明列與「在新分頁開啟」（.bulletin-bar 不存在）')
             pt.evaluate("document.querySelector('[data-role=\"bulletin-frame\"]').__dd = 'kept'")
             # 假冒訊息：來源 origin 是本機站台（不是佈告欄）→ 必須被忽略，不能換入場券
             pt.evaluate("window.postMessage({type: 'dzyb-sso-ready'}, '*')")
@@ -287,8 +286,6 @@ def main():
             cm.click(pt, '[data-role="view-nav"] .nav-item:has-text("歷史區")', '切歷史區不重載 iframe')
             wait_view(pt, '歷史區')
             check(pt.get_attribute('[data-role="bulletin-frame"]', 'src') == src and pt.evaluate("document.querySelector('[data-role=\"bulletin-frame\"]').__dd") == 'kept', '★公告 ↔ 歷史區同一頁：iframe 沒換 src、沒重建')
-            tip = pt.locator('.bulletin-bar span').inner_text()
-            check('已下架' in tip, '歷史區提示文字：%s' % tip)
             cm.click(pt, '[data-role="view-nav"] .nav-item:has-text("公告")', '切回公告')
             wait_view(pt, '公告')
             # keepAlive：切走再回來，iframe 還是同一個；從左側選單點回來停在上次離開的分頁

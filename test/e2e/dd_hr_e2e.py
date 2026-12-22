@@ -1328,13 +1328,20 @@ def main():
                 return '{:,}'.format(int(n))
             created = []
             for ci, c in enumerate(D['contracts']):
-                goto(page, base, '#/dorm/create')
-                page.wait_for_selector('#dorm-create-name', timeout=15000)
                 if ci == 0:
-                    CM.scan(page, 'dorm/create')
-                    click_tabs(page, 'dorm', '⑧ 宿舍')
-                    goto(page, base, '#/dorm/create')
+                    goto(page, base, '#/dorm/create')   # 舊網址：轉到合約清單並直接開建單表單
                     page.wait_for_selector('#dorm-create-name', timeout=15000)
+                    check('#/dorm/list' in page.url and 'new=1' in page.url, '⑧ 舊網址 #/dorm/create 轉到清單並開建單表單：%s' % page.url)
+                    CM.scan(page, 'dorm/create')
+                    CM.click(page, page.locator('[data-action="close-create"]'), '‹ 回合約清單')
+                    page.wait_for_selector('[data-action="open-create"]:visible', timeout=15000)
+                    check(page.locator('#dorm-create-name').count() == 0, '⑧ 返回後建單表單收起')
+                    click_tabs(page, 'dorm', '⑧ 宿舍')
+                goto(page, base, '#/dorm/list')
+                page.wait_for_selector('[data-action="open-create"]:visible', timeout=15000)
+                page.wait_for_selector('.loading-overlay', state='hidden', timeout=15000)
+                CM.click(page, page.locator('[data-action="open-create"]:visible').first, '＋ 建立合約（工具列）')
+                page.wait_for_selector('#dorm-create-name', timeout=15000)
                 room = next(r for r in D['rooms'] if r['room'] == c['room'])
                 page.fill('#dorm-create-name', c['name'])
                 page.select_option('#dorm-create-room', c['room'])
@@ -1381,20 +1388,24 @@ def main():
             page.wait_for_selector('tr[data-role="contract-row"]', timeout=15000)
             CM.scan(page, 'dorm/list')
             rows_c = page.locator('tr[data-role="contract-row"]')
-            check(rows_c.count() == len(created), '⑧ 清單 %d 列' % rows_c.count())
+            check(rows_c.count() == len(created), '⑧ 清單（預設「在住」）%d 列' % rows_c.count())
+            check(page.locator('.dl-seg-b.is-on').inner_text().strip() == '在住', '⑧ 清單預設篩選是「在住」')
+            check(all(v['status'] == '在住' for v in json.loads(be_get('/__dorm'))['contracts'].values()), '⑧ 後端這幾份合約狀態都是在住')
             for i in range(rows_c.count()):
                 t = rows_c.nth(i).inner_text()
                 c = next(x for x in D['contracts'] if x['name'] in t)
                 room = next(r for r in D['rooms'] if r['room'] == c['room'])
                 exp_rent = D['share_single'] if (room['type'] == '單人房' and c['occupancy'] == '合租') else fee_table[room['type']]
-                check(money(exp_rent) in t and c['term_start'] in t and term_end(c['term_start']) in t and '在住' in t, '⑧ 清單列 %s 租金／租期／在住：%s' % (c['name'], t.replace('\t', ' ')[:80]))
+                check(money(exp_rent) in t and c['term_start'] in t and term_end(c['term_start']) in t and ('剩' in t or '已過期' in t or '今天到期' in t), '⑧ 清單列 %s 租金／租期／剩下天數：%s' % (c['name'], t.replace('\t', ' ')[:80]))
             first = rows_c.first
+            CM.click(page, first.locator('[data-action="more"]'), '⋯ 更多')
             CM.click(page, first.locator('[data-action="toggle-terminate"]'), '標記終止')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
             page.wait_for_timeout(800)
             cid0 = first.get_attribute('data-id')
             check(json.loads(be_get('/__dorm'))['contracts'][cid0]['terminate_flag'] == '已標記終止', '⑧ 標記終止寫入後端')
+            page.locator('tr[data-role="contract-row"]').first.locator('[data-action="more"]').click()
             page.locator('tr[data-role="contract-row"]').first.locator('[data-action="toggle-terminate"]').click()
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
@@ -1489,7 +1500,16 @@ def main():
             shot(page, '12_dorm_handover')
             goto(page, base, '#/dorm/list')
             page.wait_for_selector('tr[data-role="contract-row"]', timeout=15000)
-            check('已退宿' in page.locator('tr[data-role="contract-row"][data-id="%s"]' % cid0).inner_text(), '⑧ 清單顯示已退宿')
+            CM.click(page, page.locator('[data-seg="retired"]'), '篩選：已退宿')
+            page.wait_for_selector('tr[data-role="contract-row"][data-id="%s"]' % cid0, timeout=15000)
+            check('已退宿' in page.locator('tr[data-role="contract-row"][data-id="%s"]' % cid0).inner_text(), '⑧ 「已退宿」篩選下看得到這份、顯示已退宿')
+            check(page.locator('tr[data-role="contract-row"][data-id="%s"] [data-action="more"]' % cid0).count() == 0, '⑧ 已退宿沒有可做的動作（不畫 ⋯）')
+            CM.click(page, page.locator('[data-seg="all"]'), '篩選：全部')
+            check(page.locator('tr[data-role="contract-row"]').count() == len(created), '⑧ 「全部」列出全部 %d 份' % len(created))
+            CM.click(page, page.locator('[data-seg="active"]'), '篩選：在住')
+            check(page.locator('tr[data-role="contract-row"][data-id="%s"]' % cid0).count() == 0, '⑧ 「在住」不含已退宿的那份')
+            page.fill('.dl-search', created[1][0]['name'])
+            check(page.locator('tr[data-role="contract-row"]').count() == 1, '⑧ 搜尋姓名只剩 1 列')
             # dorm.read-only（會計類）：代轉寫入 403 → 這裡用 hs（有 dorm.read?）略；改驗店長沒有宿舍模組
             ctx.close()
 

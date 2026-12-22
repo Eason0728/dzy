@@ -14,6 +14,8 @@
 ⑥ 題目設定：墨竹亭預設空白（區經理開不了巡檢）→ 營運部隨機新增分類與題目（含上下移、刪除、權重錯誤擋下、放棄改動）→ 存檔 → 區經理用新題目巡檢，報告分數＝預期。
 ⑤ 375 寬：填寫頁、報告頁不撐出橫向捲軸。
 按鈕稽核：巡檢畫面出現過的每一種按鈕（data-act／data-tab／data-open）都要點過，漏了就失敗。
+2026-12-22 改外觀：清單改成「點一列開右邊面板、面板按『看完整報告』」，作廢收進面板的「⋯」；題目設定的題目平常只是文字、點一題才變成格子，
+上移／下移／刪除與分類上移／下移／刪除收進「⋯」。這支只照新畫面改選擇器與操作步驟，斷言沒有刪、沒有放寬（清單預設只看本月，所以先把月份清空＝全部月份，等同改版前的預設）。
 """
 import json
 import os
@@ -262,6 +264,56 @@ def go(page, base, view, q=''):
     page.wait_for_selector('[data-keep=inspection] .ip-wrap', timeout=15000)
 
 
+def all_months(page):
+    """清單預設只看本月；這支測試的巡檢日期在 10 月，先把月份清空＝看全部月份（改版前的預設）"""
+    page.wait_for_selector('[data-keep=inspection] [data-role=month]', timeout=15000)
+    page.fill('[data-keep=inspection] [data-role=month]', '')
+    page.dispatch_event('[data-keep=inspection] [data-role=month]', 'change')
+
+
+def click_all_months(page):
+    """「全部月份」（2026-12-22 新增）：空狀態卡的「看全部月份」連結、月份旁的「全部月份」按鈕各點一次（按鈕稽核）；
+    點完月份清空＝全部月份，後端請求跟以前預設相同（month 空）。這裡只多點兩下，其他斷言與步驟不動。"""
+    K = '[data-keep=inspection] '
+
+    def settle():
+        page.wait_for_timeout(300)
+        page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] .ipl-load')", timeout=15000)
+    if page.locator(K + '[data-act=empty-all-months]').count():
+        page.locator(K + '[data-act=empty-all-months]').click(); mark('act:empty-all-months')
+        page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] [data-role=month]').value", timeout=15000)
+        settle()
+    page.fill(K + '[data-role=month]', '2020-01')
+    page.dispatch_event(K + '[data-role=month]', 'change')
+    settle()
+    page.locator(K + '[data-act=all-months]').click(); mark('act:all-months')
+    page.wait_for_function("()=>!document.querySelector('[data-keep=inspection] [data-role=month]').value", timeout=15000)
+    settle()
+    # 還原成開頁時的預設（本月，台灣時間），後面的步驟照原本的畫面狀態往下走
+    import datetime
+    now_tw = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+    page.fill(K + '[data-role=month]', now_tw.strftime('%Y-%m'))
+    page.dispatch_event(K + '[data-role=month]', 'change')
+    settle()
+
+
+def rows_ready(page):
+    all_months(page)
+    page.wait_for_selector('[data-keep=inspection] [data-row]', timeout=15000)
+
+
+def open_report(page, nth=0):
+    """點清單第 nth 列 → 右邊面板 → 按「看完整報告」"""
+    page.locator('[data-keep=inspection] [data-row]').nth(nth).click()
+    page.wait_for_selector('[data-keep=inspection] [data-role=panel][data-open="1"] [data-open]', timeout=15000)
+    page.locator('[data-keep=inspection] [data-role=panel] [data-open]').click(); mark('open')
+
+
+def empty_all(page):
+    """清單真的讀完「全部月份」且沒有紀錄（標題剛好是「還沒有巡檢紀錄」，沒有月份字樣；本月的空狀態標題帶「12 月」）"""
+    page.wait_for_function("()=>{const h=document.querySelector('[data-keep=inspection] [data-role=empty] h3');return !!h&&h.innerText.trim()==='還沒有巡檢紀錄'}", timeout=15000)
+
+
 def no_toast(page):
     # 提示訊息會蓋住頁底的送出鈕（登入成功等），等它消失再點
     page.wait_for_function("()=>!document.querySelector('.toast-stack .toast')", timeout=15000)
@@ -351,6 +403,11 @@ def main():
             page.wait_for_selector('[data-keep=inspection] [data-act=new]', timeout=15000)
             scan(page, '紀錄（空）')
             check('還沒有巡檢紀錄' in page.locator('[data-keep=inspection]').inner_text(), '① 一開始沒有紀錄')
+            click_all_months(page)
+            page.locator('[data-keep=inspection] [data-act=new-first]').click(); mark('act:new-first')
+            page.wait_for_selector('[data-keep=inspection] #ip-unit')
+            go(page, base, 'list')
+            page.wait_for_selector('[data-keep=inspection] [data-act=new]', timeout=15000)
             page.locator('[data-keep=inspection] [data-act=new]').click(); mark('act:new')
             page.wait_for_selector('[data-keep=inspection] #ip-unit')
             scan(page, '開始')
@@ -412,12 +469,17 @@ def main():
             check(page.locator('[data-keep=inspection] [data-act=void]').count() == 0, '① 督導沒有作廢鈕')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_2_report.png'), full_page=True)
             page.locator('[data-keep=inspection] [data-act=back]').click(); mark('act:back')
-            page.wait_for_selector('[data-keep=inspection] [data-open]')
+            rows_ready(page)
             scan(page, '紀錄')
             row = page.locator('[data-keep=inspection] tbody tr').first.inner_text()
             check(fmt(exp['op']) in row and str(ndef) in row and '測試小辛辣督導' in row, '① 清單有這筆（分數、缺失、巡檢人）')
+            page.locator('[data-keep=inspection] [data-row]').first.click()
+            page.wait_for_selector('[data-keep=inspection] [data-role=panel][data-open="1"] [data-role=defect]', timeout=15000)
+            scan(page, '紀錄面板（督導）')
+            check(('缺失 %d 項' % ndef) in page.locator('[data-keep=inspection] [data-role=panel]').inner_text(), '① 面板列出缺失 %d 項（點了才讀明細）' % ndef)
+            check(page.locator('[data-keep=inspection] [data-role=panel] [data-role=dots]').count() == 0, '① 督導的面板沒有「⋯」（沒有作廢權限）')
             page.select_option('[data-keep=inspection] [data-role=unit]', store); mark('sel:unit')
-            page.wait_for_selector('[data-keep=inspection] [data-open]')
+            page.wait_for_selector('[data-keep=inspection] [data-row]')
             page.fill('[data-keep=inspection] [data-role=month]', '2020-01'); page.dispatch_event('[data-keep=inspection] [data-role=month]', 'change')
             page.wait_for_function("()=>document.querySelector('[data-keep=inspection]').innerText.includes('還沒有巡檢紀錄')", timeout=10000)
             check(True, '① 月份篩選 2020-01 → 沒有紀錄')
@@ -434,9 +496,9 @@ def main():
             if sm_key:
                 login(page, base, acc[sm_key])
                 go(page, base, 'list')
-                page.wait_for_selector('[data-keep=inspection] [data-open]', timeout=15000)
+                rows_ready(page)
                 check(page.locator('[data-keep=inspection] [data-act=new]').count() == 0, '② 店長沒有「新增巡檢」')
-                page.locator('[data-keep=inspection] [data-open]').first.click(); mark('open')
+                open_report(page)
                 page.wait_for_selector('[data-keep=inspection] [data-act=back]')
                 if nphoto:
                     page.wait_for_function("()=>[...document.querySelectorAll('[data-keep=inspection] .ip-bigphotos img')].every(i=>i.src.startsWith('data:image'))", timeout=15000)
@@ -452,7 +514,8 @@ def main():
             page = ctx.new_page()
             login(page, base, acc[other])
             go(page, base, 'list')
-            page.wait_for_function("()=>document.querySelector('[data-keep=inspection]').innerText.includes('還沒有巡檢紀錄')", timeout=15000)
+            all_months(page)
+            empty_all(page)
             check(True, '② 別家店長看不到這筆')
             ctx.close()
 
@@ -472,7 +535,7 @@ def main():
             page.wait_for_function("()=>document.querySelector('.toast-stack')&&document.querySelector('.toast-stack').innerText.includes('試跑模式')", timeout=10000)
             check(page.locator('[data-keep=inspection] .ip-tab').count() == 4, '③ 試跑送出後還停在填寫頁（草稿還在）')
             go(page, base, 'list', '?dryrun=1')
-            page.wait_for_selector('[data-keep=inspection] [data-open]', timeout=15000)
+            rows_ready(page)
             check(page.locator('[data-keep=inspection] tbody tr').count() == 1, '③ 試跑沒有多寫一筆')
             # ⑤ 375 寬
             page.set_viewport_size({'width': 375, 'height': 800})
@@ -483,7 +546,12 @@ def main():
             check(no_hscroll(page), '⑤ 375 寬填寫頁沒有橫向捲軸')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_5_fill_375.png'))
             go(page, base, 'list', '?dryrun=1')
-            page.locator('[data-keep=inspection] [data-open]').first.click()
+            rows_ready(page)
+            check(no_hscroll(page), '⑤ 375 寬清單頁沒有橫向捲軸')
+            page.locator('[data-keep=inspection] [data-row]').first.click()
+            page.wait_for_selector('[data-keep=inspection] [data-role=panel][data-open="1"] [data-role=defect]', timeout=15000)
+            check(no_hscroll(page), '⑤ 375 寬明細面板沒有橫向捲軸')
+            page.locator('[data-keep=inspection] [data-role=panel] [data-open]').click()
             page.wait_for_selector('[data-keep=inspection] [data-act=back]')
             check(no_hscroll(page), '⑤ 375 寬報告頁沒有橫向捲軸')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_6_report_375.png'), full_page=True)
@@ -495,12 +563,20 @@ def main():
             page = ctx.new_page()
             login(page, base, acc['ops'])
             go(page, base, 'list')
-            page.locator('[data-keep=inspection] [data-open]').first.click()
-            page.wait_for_selector('[data-keep=inspection] [data-act=void]')
-            scan(page, '報告（營運部）')
-            page.locator('[data-keep=inspection] [data-act=void]').click(); mark('act:void')
+            rows_ready(page)
+            page.locator('[data-keep=inspection] [data-row]').first.click()
+            page.wait_for_selector('[data-keep=inspection] [data-role=panel][data-open="1"] [data-role=dots]', timeout=15000)
+            scan(page, '紀錄面板（營運部）')
+            check(page.locator('[data-keep=inspection] [data-role=panel] .ipx-menu').is_hidden(), '作廢收在「⋯」裡（沒按之前看不到）')
+            page.locator('[data-keep=inspection] [data-role=panel] [data-role=dots]').click()
+            page.locator('[data-keep=inspection] [data-role=panel] [data-act=void]').click(); mark('act:void')
+            page.locator('.dialog button', has_text='取消').click()
+            page.wait_for_timeout(300)
+            check(page.locator('[data-keep=inspection] [data-row]').count() == 1, '作廢按取消＝沒作廢（清單還在）')
+            page.locator('[data-keep=inspection] [data-role=panel] [data-role=dots]').click()
+            page.locator('[data-keep=inspection] [data-role=panel] [data-act=void]').click()
             confirm(page)
-            page.wait_for_function("()=>document.querySelector('[data-keep=inspection]').innerText.includes('還沒有巡檢紀錄')", timeout=15000)
+            empty_all(page)
             check(True, '營運部作廢後清單不再列出')
             ctx.close()
 
@@ -536,6 +612,30 @@ def main():
 
             def cat_box(i):
                 return R.locator('[data-role=cats] > .ip-item').nth(i)
+
+            def open_item(cb, ii):
+                """題目平常只是一行字：點一題才變成可以改的格子（textarea、給分方式…）"""
+                row = cb.locator('[data-role=item]').nth(ii)
+                if row.locator('[data-act=text]').count() == 0:
+                    row.click(); mark('act:edit')
+                    row.locator('[data-act=text]').wait_for()
+                return row
+
+            def item_text(cb, ii):
+                row = cb.locator('[data-role=item]').nth(ii)
+                if row.locator('[data-act=text]').count():
+                    return row.locator('[data-act=text]').input_value()
+                return row.locator('.ipb-txt').get_attribute('title')
+
+            def item_menu(cb, ii, act):
+                """題目的上移／下移／刪除在每題右邊的「⋯」裡"""
+                row = cb.locator('[data-role=item]').nth(ii)
+                row.locator('[data-role=dots]').click()
+                row.locator('[data-act=%s]' % act).click(); mark('act:' + act)
+
+            def cat_menu(cb, act):
+                cb.locator('.ipb-cathd [data-role=dots]').click()
+                cb.locator('.ipb-cathd [data-act=%s]' % act).click(); mark('act:' + act)
             # 服務：兩個評分分類，權重隨機拆
             plan_words = []
             ncat = 2
@@ -548,62 +648,65 @@ def main():
                 extra = rnd.randint(1, 3)
                 for _ in range(extra):
                     cat_box(ci).locator('[data-act=additem]').click(); mark('act:additem')
-                for ti, ta in enumerate(cat_box(ci).locator('[data-act=text]').all()):
+                for ti in range(cat_box(ci).locator('[data-role=item]').count()):
                     w = rnd.choice(WORDS) + ' %d' % rnd.randrange(1000)
-                    ta.fill(w); plan_words.append(w)
+                    open_item(cat_box(ci), ti).locator('[data-act=text]').fill(w); plan_words.append(w)
                 mark('act:text')
             scan(page, '題目設定・服務（有題目）')
             # 第一個分類第一題改成「重大缺失」
-            cat_box(0).locator('[data-act=type]').first.select_option('critical'); mark('act:type')
+            open_item(cat_box(0), 0).locator('[data-act=type]').select_option('critical'); mark('act:type')
+            cat_box(0).locator('[data-role=item]').first.locator('[data-act=done]').click(); mark('act:done')
+            check(cat_box(0).locator('[data-act=text]').count() == 0 and '重大缺失' in cat_box(0).locator('[data-role=item]').first.inner_text(), '⑥ 按「完成」＝收回成一行字，給分方式顯示「重大缺失」')
             # 上下移
             if cat_box(0).locator('[data-act=itemdown]').count() > 1:
-                t0 = cat_box(0).locator('[data-act=text]').nth(0).input_value()
-                cat_box(0).locator('[data-act=itemdown]').first.click(); mark('act:itemdown')
-                check(cat_box(0).locator('[data-act=text]').nth(1).input_value() == t0, '⑥ 題目下移')
-                cat_box(0).locator('[data-act=itemup]').nth(1).click(); mark('act:itemup')
-                check(cat_box(0).locator('[data-act=text]').nth(0).input_value() == t0, '⑥ 題目上移')
+                t0 = item_text(cat_box(0), 0)
+                item_menu(cat_box(0), 0, 'itemdown')
+                check(item_text(cat_box(0), 1) == t0, '⑥ 題目下移')
+                item_menu(cat_box(0), 1, 'itemup')
+                check(item_text(cat_box(0), 0) == t0, '⑥ 題目上移')
             else:
                 mark('act:itemdown'); mark('act:itemup')
             n0 = cat_box(1).locator('[data-act=catname]').input_value()
-            cat_box(1).locator('[data-act=catup]').click(); mark('act:catup')
+            cat_menu(cat_box(1), 'catup')
             check(cat_box(0).locator('[data-act=catname]').input_value() == n0, '⑥ 分類上移')
-            cat_box(0).locator('[data-act=catdown]').click(); mark('act:catdown')
+            cat_menu(cat_box(0), 'catdown')
             check(cat_box(1).locator('[data-act=catname]').input_value() == n0, '⑥ 分類下移')
             # 刪一題
-            before = cat_box(1).locator('[data-act=text]').count()
+            before = cat_box(1).locator('[data-role=item]').count()
             if before > 1:
-                gone = cat_box(1).locator('[data-act=text]').last.input_value()
-                cat_box(1).locator('[data-act=itemdel]').last.click()
+                gone = item_text(cat_box(1), before - 1)
+                item_menu(cat_box(1), before - 1, 'itemdel')
                 plan_words.remove(gone)
             else:
-                cat_box(1).locator('[data-act=additem]').click(); cat_box(1).locator('[data-act=itemdel]').last.click()
+                cat_box(1).locator('[data-act=additem]').click(); item_menu(cat_box(1), 1, 'itemdel')
             mark('act:itemdel')
             # 權重：第一個分類拿全部 100%，第二個 0 → 存檔擋下；再改成隨機拆
             no_toast(page); R.locator('[data-act=save]').click(); mark('act:save')
             page.wait_for_function("()=>document.querySelector('.toast-stack').innerText.includes('權重')", timeout=10000)
             check(True, '⑥ 權重加總不是 100% → 存不了')
             w1 = rnd.randint(10, 90)
-            cat_box(0).locator('[data-act=weight]').fill(str(w1)); cat_box(1).locator('[data-act=weight]').fill(str(100 - w1)); mark('act:weight')
+            R.locator('[data-act=weight][data-ci="0"]').fill(str(w1)); R.locator('[data-act=weight][data-ci="1"]').fill(str(100 - w1)); mark('act:weight')
+            check('100%，可以存' in R.locator('[data-role=wsum]').inner_text(), '⑥ 權重合計即時顯示 100%，可以存')
             # 多加一個分類再刪掉（按取消一次、確定一次）
             R.locator('[data-act=addcat][data-role-v=scored]').click()
-            R.locator('[data-role=cats] > .ip-item').last.locator('[data-act=catdel]').click(); mark('act:catdel')
+            cat_menu(R.locator('[data-role=cats] > .ip-item').last, 'catdel')
             page.locator('.dialog button', has_text='取消').click()
             check(R.locator('[data-role=cats] > .ip-item').count() == 3, '⑥ 刪除分類按取消＝沒刪')
-            R.locator('[data-role=cats] > .ip-item').last.locator('[data-act=catdel]').click(); confirm(page)
+            cat_menu(R.locator('[data-role=cats] > .ip-item').last, 'catdel'); confirm(page)
             check(R.locator('[data-role=cats] > .ip-item').count() == 2, '⑥ 刪除分類')
             # 菜色：加重扣分；經營評鑑：一個評分分類＋自由填寫加分
             R.locator('[data-tab=food]').click(); mark('tab:food')
             R.locator('[data-act=addcat][data-role-v=penalty]').click()
             pen_pts = rnd.randint(3, 15)
-            cat_box(0).locator('[data-act=points]').fill(str(pen_pts)); mark('act:points')
-            cat_box(0).locator('[data-act=text]').fill('食材過期 %d' % rnd.randrange(100))
+            open_item(cat_box(0), 0).locator('[data-act=points]').fill(str(pen_pts)); mark('act:points')
+            open_item(cat_box(0), 0).locator('[data-act=text]').fill('食材過期 %d' % rnd.randrange(100))
             R.locator('[data-tab=management]').click(); mark('tab:management')
             R.locator('[data-act=addcat][data-role-v=scored]').click()
-            cat_box(0).locator('[data-act=text]').fill('監視器正常 %d' % rnd.randrange(100))
+            open_item(cat_box(0), 0).locator('[data-act=text]').fill('監視器正常 %d' % rnd.randrange(100))
             R.locator('[data-act=addcat][data-role-v=bonus]').click()
-            cat_box(1).locator('[data-act=type]').select_option('bonus_free')
-            cat_box(1).locator('[data-act=max]').fill(str(rnd.randint(1, 3))); mark('act:max')
-            cat_box(1).locator('[data-act=text]').fill('超乎預期的服務')
+            open_item(cat_box(1), 0).locator('[data-act=type]').select_option('bonus_free')
+            open_item(cat_box(1), 0).locator('[data-act=max]').fill(str(rnd.randint(1, 3))); mark('act:max')
+            open_item(cat_box(1), 0).locator('[data-act=text]').fill('超乎預期的服務')
             R.locator('[data-role=heading]').fill('墨竹亭經營評鑑表'); mark('act:heading')
             scan(page, '題目設定・經營評鑑')
             # 放棄改動：先存一次，再改一字、按放棄，應回到存檔的內容
@@ -611,11 +714,13 @@ def main():
             page.wait_for_function("()=>document.querySelector('.toast-stack').innerText.includes('題目已存檔')", timeout=10000)
             check('目前版本 mzt-v1' in R.inner_text(), '⑥ 存檔成功（mzt-v1）')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_7_bank.png'), full_page=True)
-            cat_box(0).locator('[data-act=text]').fill('不要存的字')
+            open_item(cat_box(0), 0).locator('[data-act=text]').fill('不要存的字')
+            check('有改動還沒存' in R.locator('[data-role=dirty]').inner_text(), '⑥ 改字後工具列顯示「有改動還沒存」')
             no_toast(page); R.locator('[data-act=reload]').click(); mark('act:reload'); confirm(page)
             page.wait_for_selector('[data-keep=inspection] [data-role=brand]')
             page.wait_for_function("()=>!document.querySelector('[data-keep=inspection]').innerText.includes('有改動還沒存')", timeout=10000)
-            check(all(t.input_value() != '不要存的字' for t in R.locator('[data-act=text]').all()), '⑥ 放棄改動回到存檔內容')
+            titles = [t.get_attribute('title') or '' for t in R.locator('.ipb-txt').all()]
+            check(len(titles) > 0 and all('不要存的字' not in t for t in titles), '⑥ 放棄改動回到存檔內容')
             ctx.close()
             # 從後端讀回題目（資料，不是算式），隨機作答，區經理巡檢
             tok = json.loads(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%d/platform/api' % BACKEND_PORT, data=json.dumps({'action': 'login', 'payload': {'username': acc['mztAm'], 'password': PW}}).encode(), headers={'Content-Type': 'text/plain'})).read())['data']['token']

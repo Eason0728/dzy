@@ -123,6 +123,13 @@ export const PRELOAD = {
   "modules/inspection/views/fill.js",
   "modules/inspection/views/list.js"
  ],
+ "mktplan": [
+  "modules/mktplan/dialogs.js",
+  "modules/mktplan/index.js",
+  "modules/mktplan/lib.js",
+  "modules/mktplan/stash.js",
+  "modules/mktplan/views/plan.js"
+ ],
  "attendance": [
   "modules/attendance/alerts.js",
   "modules/attendance/embed.js",

@@ -83,6 +83,8 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'evSupSave', 'evBankGet', 'evBankSave', 'evTplSave', 'evWageSave', 'evGradeSave', 'evFinalize', 'evUnfinalize', 'evImportPreview', 'evImportCommit',
   // 2026-10-27：營運巡檢（Inspect.gs；docs/inspection/spec.md）。inspMe／inspList／inspGet 讀取；inspSetup／inspSubmit／inspVoid 寫入（inspWithLock_ 自己上鎖）
   'inspSetup', 'inspMe', 'inspList', 'inspGet', 'inspSubmit', 'inspVoid', 'inspBankGet', 'inspBankSave',
+  // 2026-12-22：行銷部門年度計畫（MktPlan.gs）。mktplanMeta／mktplanGet／mktplanHistory 讀取；mktplanSetup／mktplanCreate／mktplanCellSave／mktplanImport 寫入（mktWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）
+  'mktplanSetup', 'mktplanMeta', 'mktplanGet', 'mktplanHistory', 'mktplanCreate', 'mktplanCellSave', 'mktplanImport',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -381,6 +383,14 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'inspVoid': return handleInspVoid_(token, payload);
     case 'inspBankGet': return handleInspBankGet_(token, payload);
     case 'inspBankSave': return handleInspBankSave_(token, payload);
+    // 2026-12-22：行銷部門年度計畫（MktPlan.gs）。每支自己驗權限；寫入自己上鎖
+    case 'mktplanSetup': return handleMktplanSetup_(token);
+    case 'mktplanMeta': return handleMktplanMeta_(token);
+    case 'mktplanGet': return handleMktplanGet_(token, payload);
+    case 'mktplanHistory': return handleMktplanHistory_(token, payload);
+    case 'mktplanCreate': return handleMktplanCreate_(token, payload);
+    case 'mktplanCellSave': return handleMktplanCellSave_(token, payload);
+    case 'mktplanImport': return handleMktplanImport_(token, payload);
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);

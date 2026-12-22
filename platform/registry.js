@@ -24,6 +24,7 @@ export const MODULES = [
   { load: () => import('../modules/approvals/manifest.js') },
   { load: () => import('../modules/storeops/manifest.js') },
   { load: () => import('../modules/inspection/manifest.js') },   // 營運部門：營運巡檢（排在營運工具後）
+  { load: () => import('../modules/mktplan/manifest.js') },   // 行銷部門：年度計畫（2026-12-22）
   { load: () => import('../modules/attendance/manifest.js') },
   { load: () => import('../modules/schedule/manifest.js') },
   { load: () => import('../modules/payroll/manifest.js') },
