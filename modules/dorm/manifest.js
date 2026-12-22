@@ -5,9 +5,8 @@
  * ns='dorm', backend='dorm', 分頁 list／create／handover）、§4.1（代號與 ns／backend
  * 約束——backend 必須等於 ns）、§4.2（權限碼：dorm.read／dorm.write）。
  *
- * 本模組共三個分頁，這裡三個都要列上（陣列第一個 list 是預設分頁）；create／handover
- * 由另一支平行任務實作，本任務（T3-2）只做 list 的畫面，另外兩個分頁在 index.js 用
- * 「此分頁尚未完成」佔位，不會讓殼崩潰（見 index.js 的 VIEW_MOUNTERS／renderView）。
+ * 本模組分頁：2026-12-22 起兩個（合約、退宿點交；陣列第一個 list 是預設分頁），建單表單由合約清單的
+ * 「建立合約」按鈕打開（create 畫面本身沒動，index.js 的 VIEW_MOUNTERS 仍接著）。
  */
 'use strict';
 
@@ -23,9 +22,11 @@ export default {
   dept: 'hr',                    // 左側選單掛在哪個部門（platform/config.js DEPARTMENTS）
   requires: ['dorm.read', 'dorm.write'], // 任一符合即可進入本模組
   views: [                             // 模組內分頁；陣列第一個＝預設分頁
-    { id: 'list',     name: '合約清單', requires: ['dorm.read'] },
-    { id: 'create',   name: '建立合約', requires: ['dorm.write'] },   // 佔位（平行任務）
-    { id: 'handover', name: '退宿點交', requires: ['dorm.write'] }    // 佔位（平行任務）
+    { id: 'list',     name: '合約',     requires: ['dorm.read'] },
+    { id: 'handover', name: '退宿點交', requires: ['dorm.write'] }
   ],
+  // 2026-12-22 改外觀：「建立合約」從分頁改成合約清單工具列的藍色按鈕（開同一張建單表單）；
+  // 舊網址 #/dorm/create 轉到清單並直接打開建單表單。
+  viewAliases: { create: 'list?new=1' },
   entry: () => import('./index.js')    // 動態載入模組本體
 };

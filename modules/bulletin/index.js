@@ -48,14 +48,15 @@ function dryRunWarn() {
   n.textContent = DRYRUN_EMBED_WARN;
   return n;
 }
+// 2026-12-22（管理部門改外觀第 3 批）：拿掉頁頂灰字說明列與「在新分頁開啟」，內頁直接從自己的工具列開始（同調撥管理 12-20 的做法）
 const VIEWS = {
-  board: { src: '/?embed=dzy', aud: 'bulletin', tip: '同仁帳號會自動登入佈告欄；系統帳號或還沒對上同仁編號的，請選名字登入' },
-  hist: { src: '/?embed=dzy', aud: 'bulletin', tip: '已下架的舊公告，只供查閱、不用再簽名' },
-  manage: { src: '/?embed=dzy&view=posts', aud: 'bulletin-admin', tip: '管理公告：上下架、置頂、看誰還沒簽名' },
-  new: { src: '/?embed=dzy&view=new', aud: 'bulletin-admin', tip: '新增公告：可附 Word／PDF／Excel，同仁只能線上看' }
+  board: { src: '/?embed=dzy', aud: 'bulletin' },
+  hist: { src: '/?embed=dzy', aud: 'bulletin' },
+  manage: { src: '/?embed=dzy&view=posts', aud: 'bulletin-admin' },
+  new: { src: '/?embed=dzy&view=new', aud: 'bulletin-admin' }
 };
 
-let state = null;   // { el, ctx, frame, tip, view, src, ready, busy, down, timer }
+let state = null;   // { el, ctx, frame, view, src, ready, busy, down, timer }
 
 function clearDown() {
   if (!state) return;
@@ -70,6 +71,14 @@ function showDown() {
   n.className = 'card';
   n.setAttribute('data-role', 'bulletin-down');
   n.textContent = '佈告欄暫時連不上，可按「在新分頁開啟」。';
+  // 頁頂的「在新分頁開啟」拿掉後，連不上時才在這張提示卡裡給出入口
+  const open = document.createElement('a');
+  open.href = BULLETIN_ORIGIN + '/';
+  open.target = '_blank';
+  open.rel = 'noopener';
+  open.className = 'btn';
+  open.textContent = '在新分頁開啟';
+  n.appendChild(open);
   state.el.insertBefore(n, state.frame);
   state.down = n;
 }
@@ -83,7 +92,8 @@ function sendNav() {
 function render(viewId) {
   const v = VIEWS[viewId] || VIEWS.board;
   state.view = VIEWS[viewId] ? viewId : 'board';
-  state.tip.textContent = v.tip;
+  // 公告管理／新增公告（2026-12-22 新版面）：拿掉 iframe 的外框與圓角，內容直接貼在管理系統底色上（同 store-frame）；公告、歷史區照舊有框
+  state.frame.setAttribute('style', state.view === 'manage' || state.view === 'new' ? 'border:0;border-radius:0;background:var(--bg)' : '');
   // 公告 ↔ 歷史區：同一頁，不重新載入（免得重新登入），送訊息切換就好
   if (state.src === v.src && state.ready) { sendNav(); return; }
   clearDown();
@@ -113,29 +123,16 @@ async function onMessage(e) {
 
 export default {
   mount(el, ctx) {
-    const bar = document.createElement('div');
-    bar.className = 'bulletin-bar';
-    const tip = document.createElement('span');
-    const open = document.createElement('a');
-    open.href = BULLETIN_ORIGIN + '/';
-    open.target = '_blank';
-    open.rel = 'noopener';
-    open.className = 'btn';
-    open.textContent = '在新分頁開啟';
-    bar.appendChild(tip);
-    bar.appendChild(open);
-
     const frame = document.createElement('iframe');
     frame.title = '電子佈告欄';
     frame.className = 'bulletin-frame';
     frame.setAttribute('data-role', 'bulletin-frame');
     frame.addEventListener('error', () => showDown());
 
-    state = { el, ctx, frame, tip, view: 'board', src: null, ready: false, busy: false, down: null, timer: null };
+    state = { el, ctx, frame, view: 'board', src: null, ready: false, busy: false, down: null, timer: null };
     state.offFz = bindFrameFz(frame, BULLETIN_ORIGIN);   // 字體大小（2026-12-04）：切換時送 {type:'dzy-fz', fz}
     window.addEventListener('message', onMessage);
     if (isDryRunPage()) el.appendChild(dryRunWarn());
-    el.appendChild(bar);
     el.appendChild(frame);
     render(ctx.viewId);
     return function unmount() {

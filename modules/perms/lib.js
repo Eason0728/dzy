@@ -4,12 +4,12 @@
  */
 'use strict';
 
-/** 可給的 29 個功能（順序＝畫面順序＝後端 PERM_GRANTABLE；test/perms-front.test.mjs 釘住兩邊一致。2026-10-29 補績效評核四碼、營運巡檢五碼） */
+/** 可給的 34 個功能（2026-12-22 年度計畫兩碼；順序＝畫面順序＝後端 PERM_GRANTABLE；test/perms-front.test.mjs 釘住兩邊一致。2026-10-29 補績效評核四碼、營運巡檢五碼） */
 export const FEATURE_ORDER = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write', 'platform.staff', 'platform.users', 'platform.permmap', 'store.void', 'att.extra', 'att.void', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase',
   'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write',
   'platform.eval-manage', 'platform.eval-brand', 'platform.eval-all', 'platform.eval-admin',
   'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank',
-  'platform.insp-void', 'platform.remit', 'platform.aihelp'];   // 2026-11-18 匯款清單；2026-11-02 AI 小幫手管理（鎖碼）；2026-10-30 作廢巡檢獨立權限碼
+  'platform.insp-void', 'platform.remit', 'platform.mktplan-view', 'platform.mktplan-edit', 'platform.aihelp'];   // 2026-12-22 年度計畫兩碼   // 2026-11-18 匯款清單；2026-11-02 AI 小幫手管理（鎖碼）；2026-10-30 作廢巡檢獨立權限碼
 
 /**
  * 個別例外的功能下拉清單（2026-10-29）：以後端 permExList 回的 grantable 為準（admin＝全部、人資主管＝STORE_HR_GRANTABLE，與對照表頁一致）；
@@ -56,6 +56,8 @@ export const FEATURE_NAMES = {
   'platform.insp-bank': '營運巡檢：題目設定',
   'platform.insp-void': '營運巡檢：作廢巡檢',
   'platform.remit': '匯款清單',
+  'platform.mktplan-view': '年度計畫：查看',
+  'platform.mktplan-edit': '年度計畫：編輯',
   'platform.aihelp': 'AI 小幫手管理'
 };
 
@@ -421,6 +423,8 @@ export const FEATURE_DESC = {
   'platform.insp-bank': '設定營運巡檢題目（墨竹亭、一悟自訂題庫）',
   'platform.insp-void': '作廢巡檢報告（打錯店、測試資料），作廢後只有有這個權限的人看得到該筆與照片（營運部預設有）',
   'platform.remit': '進匯款清單：看個人代墊、單位請款的待出帳與已匯款、標記已匯款、設定廠商銀行帳戶（財務部門預設有）',
+  'platform.mktplan-view': '看行銷年度計畫（各品牌全年每月主軸與每週項目、修改紀錄、匯出 CSV）（行銷部門預設有）',
+  'platform.mktplan-edit': '改行銷年度計畫：新增計畫、編輯格子、匯入 CSV；有這個就能看（行銷部門預設有）',
   'platform.aihelp': '管理 AI 小幫手：上架知識庫、處理待回答、看用量、暫停小幫手（只有系統管理者能給）'
 };
 
