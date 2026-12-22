@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apv_mock
 from common import MockBackend, check, finish, login, open_module, start_server
+from apv_list_helpers import act, open_row, panel
 
 from playwright.sync_api import sync_playwright
 
@@ -159,14 +160,10 @@ def main():
 
             # 我的單展開看得到自訂名稱
             new_id = [f['id'] for f in mock.apv_state['forms'] if f['body'].get('category_note') == '外送 費'][0]
-            card = ld.locator('[data-role="apv-card"][data-id="%s"]' % new_id)
-            card.locator('[data-act="view"]').click()
-            card.locator('[data-role="detail-body"]').wait_for(timeout=8000)
+            card = open_row(ld, new_id)   # 2026-12-22：點一列開面板（沒有「展開明細」鈕了）
             check('外送 費' in card.inner_text() and re.search(r'類別\s*外送 費', card.inner_text()), '★我的單展開：類別顯示自訂名稱')
-            xs = ld.locator('[data-role="apv-card"][data-id="APV-261217-951"]')
-            xs.locator('[data-act="view"]').click()
-            xs.locator('[data-role="detail-body"]').wait_for(timeout=8000)
-            check(XSS in xs.inner_text() and xs.locator('b').count() == 0, '★自訂名稱含 HTML：照字顯示、沒有被當成標籤（XSS 跳脫）')
+            xs = open_row(ld, 'APV-261217-951')
+            check(XSS in xs.inner_text() and xs.locator('b').count() == 0 and ld.locator('[data-role="apv-card"][data-id="APV-261217-951"] b[onclick]').count() == 0, '★自訂名稱含 HTML：照字顯示、沒有被當成標籤（XSS 跳脫）')
 
             # 下次：下拉看得到
             to_submit(ld)
@@ -242,7 +239,7 @@ def main():
             # 退回再送：帶回自訂名稱
             ld.evaluate("location.hash = '#/approvals/mine'")
             ld.wait_for_selector('[data-role="apv-card"][data-id="APV-261217-950"]')
-            ld.locator('[data-role="apv-card"][data-id="APV-261217-950"] [data-act="resubmit"]').click()
+            act(ld, 'APV-261217-950', 'resubmit')
             ld.wait_for_selector('#f-cat', timeout=8000)
             check(ld.eval_on_selector('#f-cat', 'e => e.value') == '__new' and ld.input_value('#f-catnote') == '加班餐費' and ld.locator('[data-role="cat-new"]').is_visible(), '★退回再送：帶回「新增自訂」與名稱：%s' % ld.input_value('#f-catnote'))
             ld.fill('#f-desc', '加班晚餐（補收據）')
@@ -306,7 +303,7 @@ def main():
             m4.select_option('#f-cat', label='外送 費') if '外送 費' in options(m4) else None
             m4.evaluate("location.hash = '#/approvals/mine'")
             m4.wait_for_selector('[data-role="apv-card"]')
-            m4.locator('[data-role="apv-card"][data-id="APV-261217-950"] [data-act="resubmit"]').click()
+            act(m4, 'APV-261217-950', 'resubmit')
             m4.wait_for_selector('#f-cat', timeout=8000)
             check(overflow(m4) <= 375, '375 退回再送（帶自訂名稱）沒有橫向捲軸：%d' % overflow(m4))
             shot(m4, 'resubmit-375')

@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apv_mock
 from common import MockBackend, check, finish, login, open_module, start_server
+from apv_list_helpers import act, open_row, panel, wait_list
 
 from playwright.sync_api import sync_playwright
 
@@ -109,6 +110,9 @@ def dlg(page, label):
 
 def goto_tab(page, tab):
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
+    if tab in ('待我辦', '待我簽', '我的單', '全部單據'):   # 2026-12-22：清單分頁改版後沒有標題卡，等清單骨架
+        wait_list(page, {'我的單': 'mine', '待我簽': 'sign', '待我辦': 'handle', '全部單據': 'all'}[tab])
+        return
     page.wait_for_function("(t) => { if (t === '送單') return !!document.querySelector('[data-role=\"view-content\"] [data-role=\"apv-submit\"]'); const e = document.querySelector('[data-role=\"view-content\"] .card-title'); return !!e && e.innerText.indexOf(t) !== -1; }", arg=tab, timeout=8000)
     page.wait_for_function("() => !document.querySelector('[data-role=\"view-content\"]').innerText.includes('讀取中')", timeout=8000)
 
@@ -145,11 +149,9 @@ def main():
             ad.click('[data-nav="approvals"]')
             ad.wait_for_selector('[data-role="view-nav"] .nav-item')
             goto_tab(ad, '待我辦')
-            c1 = card(ad, 'APV-261210-921')
-            c1.locator('[data-act="view"]').click()
-            c1.locator('[data-role="detail-body"]').wait_for(timeout=8000)
+            c1 = open_row(ad, 'APV-261210-921')   # 點一列開面板（舊的「展開明細」鈕沒有了）
             check('最後上班日' in c1.inner_text() and '生效日' not in c1.inner_text(), '★離職單明細的日期標「最後上班日」（不是生效日）：%s' % c1.inner_text().replace('\n', ' / ')[:160])
-            c1.locator('[data-act="done"]').click()
+            c1.locator('[data-act="done"]').click()   # 面板底部的「已處理」
             ad.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             txt = ad.inner_text('.dialog')
             check('測試離職甲（DZY921）' in txt and '最後上班日' in txt and '承辦備註' in txt, '★對話框：對象姓名與編號、最後上班日、承辦備註：%s' % txt.replace('\n', ' / '))
@@ -169,8 +171,7 @@ def main():
             shot(ad, 'leave-after-1280')
 
             # ── 已登記離職日：對話框講現況 ───────────────────
-            c2 = card(ad, 'APV-261210-922')
-            c2.locator('[data-act="done"]').click()
+            act(ad, 'APV-261210-922', 'done')
             ad.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             nt = ad.inner_text('[data-role="leave-note"]')
             check('已登記離職日 2026-12-19' in nt, '★已登記離職日 → 對話框講明現況：%s' % nt)
@@ -179,8 +180,7 @@ def main():
             check(len(calls(mock, 'apvHandle')) == 1, '取消不打後端')
 
             # ── ② 只結案、不登記 ────────────────────────────
-            c3 = card(ad, 'APV-261210-923')
-            c3.locator('[data-act="done"]').click()
+            act(ad, 'APV-261210-923', 'done')
             ad.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             dlg(ad, '只結案，不登記離職')
             ad.wait_for_selector('[data-role="leave-error"]', timeout=8000)
@@ -194,8 +194,7 @@ def main():
 
             # ── ③ 登記失敗：單子仍在承辦中 ───────────────────
             mock.fail_register = True
-            c4 = card(ad, 'APV-261210-924')
-            c4.locator('[data-act="done"]').click()
+            act(ad, 'APV-261210-924', 'done')
             ad.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             ad.fill('#apv-leave-day', '2030-01-01')
             ad.fill('#apv-reason', '備註保留')
@@ -212,16 +211,14 @@ def main():
             check(('DZY924', '2026-12-30') in mock.registered, '排除後再按 → 登記成功並結案')
 
             # ── ④ 調職單、舊後端：原本的備註對話框 ─────────────
-            c6 = card(ad, 'APV-261210-926')
-            c6.locator('[data-act="done"]').click()
+            act(ad, 'APV-261210-926', 'done')
             ad.wait_for_selector('#apv-reason', timeout=8000)
             check(ad.locator('[data-role="leave-dialog"]').count() == 0 and '承辦備註（選填）' in ad.inner_text('.dialog'), '★調職單：還是原本的備註對話框，沒有離職欄位')
             dlg(ad, '已處理')
             ad.wait_for_selector('[data-role="apv-card"][data-id="APV-261210-926"]', state='detached', timeout=8000)
             h = calls(mock, 'apvHandle')[-1][1]
             check('leave' not in h, '調職單 payload 不帶 leave：%s' % h)
-            c5 = card(ad, 'APV-261210-925')   # 沒有 leave_info（模擬舊後端）
-            c5.locator('[data-act="done"]').click()
+            act(ad, 'APV-261210-925', 'done')   # 沒有 leave_info（模擬舊後端）
             ad.wait_for_selector('#apv-reason', timeout=8000)
             check(ad.locator('[data-role="leave-dialog"]').count() == 0, '★舊後端（apvGet 沒有 leave_info）→ 原本的備註對話框')
             dlg(ad, '已處理')
@@ -252,9 +249,8 @@ def main():
             m.evaluate("location.hash = '#/approvals/handle'")
             m.wait_for_selector('[data-role="apv-card"][data-id="APV-261211-931"]', timeout=10000)
             check(overflow(m) <= 375, '手機待我辦 375 沒有橫向捲動：%d' % overflow(m))
-            c = card(m, 'APV-261211-931')
             # 人事單明細的 .table 最小寬 480px、沒有 .table-wrap：手機 375 展開明細本來就會撐出橫向捲軸（既有問題、不在這次範圍，回報裡另列）；這裡只驗列表與對話框
-            c.locator('[data-act="done"]').click()
+            act(m, 'APV-261211-931', 'done')   # 手機：點一列進整頁明細，底部的「已處理」
             m.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             t = m.inner_text('.dialog')
             check('已經停用' in t and '已登記離職日 2026-12-19' not in t, '★已停用：對話框講明帳號已停用、不能再登記')
@@ -275,7 +271,7 @@ def main():
             m2.wait_for_selector('[data-role="view-nav"] .nav-item', state='attached')
             m2.evaluate("location.hash = '#/approvals/handle'")
             m2.wait_for_selector('[data-role="apv-card"][data-id="APV-261211-932"]', timeout=10000)
-            card(m2, 'APV-261211-932').locator('[data-act="done"]').click()
+            act(m2, 'APV-261211-932', 'done')
             m2.wait_for_selector('[data-role="leave-dialog"]', timeout=8000)
             m2.fill('#apv-leave-day', '2030-01-01')
             mock.fail_register = True

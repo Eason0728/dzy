@@ -6,6 +6,47 @@
 
 import { money, ADV_WARN_TEXT } from './lib.js';
 
+const H = 'var(--hairline, var(--line))';
+/** 核決權限、差旅設定兩頁共用的底（卡片、輸入框、下拉、文字按鈕、訊息列）。選擇器都掛在 .apvs-root／apvs- 前綴底下 */
+export const APVS_BASE_CSS = `
+.apvs-root{display:flex;flex-direction:column;gap:var(--space-3);min-width:0;max-width:1100px}
+.apvs-root *{box-sizing:border-box}
+.apvs-root p{margin:0}
+.apvs-desc{color:var(--muted);font-size:calc(14.5px * var(--fz));line-height:var(--lh-base);overflow-wrap:anywhere}
+.apvs-desc-adv{color:var(--ink)}
+.apvs-card{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.apvs-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.apvs-root .input{min-height:42px;padding:6px 10px;border-radius:10px}
+.apvs-root input.input[type="number"]{text-align:right}
+.apvs-root input.input:disabled{text-align:left;background:transparent;border-color:transparent;color:var(--muted);padding-left:2px}
+.apvs-root select.input{padding-right:6px}
+.apvs-root .input:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.apvs-lb{display:none}
+.apvs-del{border:0;background:none;padding:6px 4px;font:inherit;font-size:calc(14px * var(--fz));font-weight:600;color:var(--danger);cursor:pointer;text-align:right;white-space:nowrap}
+.apvs-del:disabled{color:var(--muted);opacity:.45;cursor:not-allowed}
+.apvs-del:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.apvs-hint{font-size:calc(13px * var(--fz));color:var(--muted);line-height:var(--lh-base)}
+.apvs-msg{font-size:calc(13px * var(--fz));color:var(--danger);font-weight:500;line-height:var(--lh-base);overflow-wrap:anywhere}
+.apvs-msg:empty{display:none}
+.apvs-acts{display:flex;gap:8px;flex:0 0 auto;flex-wrap:wrap}
+.apvs-acts .btn{white-space:nowrap}
+`;
+
+/** 唯讀區的樣式（2026-12-22 改外觀；只換外觀，文字與 data-role 不變）。由 views/thr.js 一起注入，選擇器都掛在 .apvs-root 底下 */
+export const THR_ADV_CSS = `
+.apvs-root .apvs-pad{padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.apvs-root .apvs-ct{font-size:calc(16px * var(--fz));font-weight:700;line-height:var(--lh-tight)}
+.apvs-root .apvs-ct-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.apvs-root .apvs-adv-note{font-size:calc(13px * var(--fz));color:var(--muted);line-height:var(--lh-base)}
+.apvs-root .apvs-adv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px 22px}
+.apvs-root .apvs-adv-t{min-width:0}
+.apvs-root .apvs-adv-tn{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600;margin-bottom:2px}
+.apvs-root .apvs-adv-r{display:grid;grid-template-columns:minmax(110px,34%) minmax(0,1fr);gap:4px 12px;padding:7px 0;border-top:1px solid ${H};font-size:calc(14px * var(--fz));overflow-wrap:anywhere}
+.apvs-root .apvs-adv-r strong{font-weight:700}
+.apvs-root .apvs-adv-ul{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;font-size:calc(14px * var(--fz));line-height:var(--lh-base);overflow-wrap:anywhere}
+@media (max-width: 520px){ .apvs-root .apvs-adv-r{grid-template-columns:minmax(0,1fr)} }
+`;
+
 /** 現有級距表（核決權限）上方的說明：講清楚新規則啟用後這張表還用在哪些單 */
 export function advIntroText(adv) {
   if (!adv || typeof adv !== 'object') return '';
@@ -29,9 +70,9 @@ function rangeLine(rows, i) {
 
 function tableHtml(t, esc) {
   const rows = Array.isArray(t.rows) ? t.rows : [];
-  return `<div class="stack" data-role="adv-table" data-key="${esc(t.key)}">
-    <div class="field-label">${esc(t.name)}送出的個人代墊${t.v2 ? '、差旅餐費' : ''}</div>
-    ${rows.map((r, i) => `<div data-role="adv-row" style="padding:4px 0;border-bottom:1px solid var(--line)"><strong>${esc(rangeLine(rows, i))}</strong>　${esc((r.signers || []).map((s) => s.label).join(' → '))}</div>`).join('')}
+  return `<div class="apvs-adv-t" data-role="adv-table" data-key="${esc(t.key)}">
+    <div class="apvs-adv-tn">${esc(t.name)}送出的個人代墊${t.v2 ? '、差旅餐費' : ''}</div>
+    ${rows.map((r, i) => `<div class="apvs-adv-r" data-role="adv-row"><strong>${esc(rangeLine(rows, i))}</strong><span>${esc((r.signers || []).map((s) => s.label).join(' → '))}</span></div>`).join('')}
   </div>`;
 }
 
@@ -65,24 +106,24 @@ export function advSectionHtml(adv, esc) {
   const monTag = adv.monthly_on ? '<span class="tag tag-ok">已啟用</span>' : '<span class="tag tag-warn">未啟用</span>';
   const v2 = !!adv.v2_on;   // 2026-12-15 第二版開著（只有這時後端才給 v2_on；關＝畫面與改版前相同）
   return `
-  <div class="card stack" data-role="thr-adv">
-    <div class="card-row row-wrap"><div class="card-title">${v2 ? '個人代墊、差旅餐費簽核規則（12/15 新版，只能看，不能改）' : '個人代墊新規則（只能看，不能改）'}</div>${v2 ? '<span class="tag tag-ok" data-role="adv-on">已啟用</span>' : onTag}</div>
-    <p class="text-muted">${v2
+  <div class="apvs-card apvs-pad" data-role="thr-adv">
+    <div class="apvs-ct-row"><div class="apvs-ct">${v2 ? '個人代墊、差旅餐費簽核規則（12/15 新版，只能看，不能改）' : '個人代墊新規則（只能看，不能改）'}</div>${v2 ? '<span class="tag tag-ok" data-role="adv-on">已啟用</span>' : onTag}</div>
+    <p class="apvs-adv-note">${v2
       ? '新送出的個人代墊與差旅餐費，依送件人身分與金額（差旅看整張合計），從送件人的上一級起由低到高逐關簽（店長不簽、不自簽、同一人出現在兩關只簽一次、某關沒人就往上補），簽完直接進匯款清單，不經財務部主管。單位請款不變。已送出的單照原本的路線簽完。'
       : adv.on
       ? '新送出的個人代墊，依送件人身分與單筆金額，由低到高逐關簽，簽完進匯款清單。已送出的單照原本的路線簽完。'
       : '還沒啟用：現在送出的個人代墊仍照上面的核決權限表簽，最後一關財務部主管。下面是啟用後會用的規則，上線前請先核對。'}</p>
-    <p>月底彙整清單：${monTag}　<span class="text-muted">每月底把同仁當月送出的個人代墊彙整成一張，請主管再簽一次。</span></p>
+    <p>月底彙整清單：${monTag}　<span class="apvs-adv-note">每月底把同仁當月送出的個人代墊彙整成一張，請主管再簽一次。</span></p>
   </div>
-  <div class="card stack" data-role="adv-tables"><div class="card-title">各身分的簽核關卡（金額是單筆）</div>
-    <p class="field-hint">箭頭表示由低到高逐關都要簽。某一關查不到人會略過；送件人本人就是那一關時也會略過。</p>
-    ${tables.map((t) => tableHtml(v2 ? Object.assign({}, t, { v2: true }) : t, esc)).join('') || '<p class="text-muted">讀不到級距表</p>'}
+  <div class="apvs-card apvs-pad" data-role="adv-tables"><div class="apvs-ct">各身分的簽核關卡（金額是單筆）</div>
+    <p class="apvs-adv-note">箭頭表示由低到高逐關都要簽。某一關查不到人會略過；送件人本人就是那一關時也會略過。</p>
+    <div class="apvs-adv-grid">${tables.map((t) => tableHtml(v2 ? Object.assign({}, t, { v2: true }) : t, esc)).join('') || '<p class="apvs-adv-note">讀不到級距表</p>'}</div>
   </div>
-  <div class="card stack" data-role="adv-heads"><div class="card-title">${v2 ? '各部門總監（總部部門同仁的第一關）' : '指定簽核人（訓練部總監、工程部總監、財務部總監）'}</div>
-    <ul>${heads.map((h) => headHtml(h, esc)).join('') || '<li class="text-muted">沒有資料</li>'}</ul>
-    <p class="field-hint">${v2 ? '可指定一位；沒指定時，由該部門的主要總監擔任。沒有總監的部門會略過、由執行長簽。改指定人要請資訊部門改後端設定。' : '沒指定時，由該部門的主要總監擔任。改指定人要請資訊部門改後端設定。'}</p>
+  <div class="apvs-card apvs-pad" data-role="adv-heads"><div class="apvs-ct">${v2 ? '各部門總監（總部部門同仁的第一關）' : '指定簽核人（訓練部總監、工程部總監、財務部總監）'}</div>
+    <ul class="apvs-adv-ul">${heads.map((h) => headHtml(h, esc)).join('') || '<li class="apvs-adv-note">沒有資料</li>'}</ul>
+    <p class="apvs-adv-note">${v2 ? '可指定一位；沒指定時，由該部門的主要總監擔任。沒有總監的部門會略過、由執行長簽。改指定人要請資訊部門改後端設定。' : '沒指定時，由該部門的主要總監擔任。改指定人要請資訊部門改後端設定。'}</p>
   </div>
-  <div class="card stack" data-role="adv-warnings"><div class="card-title">要注意的地方</div>
-    ${warns.length ? `<ul>${warns.map((w) => `<li data-role="adv-warning" data-code="${esc(w.code)}">${esc(warningText(w))}</li>`).join('')}</ul>` : '<p class="text-muted">目前沒有警示。</p>'}
+  <div class="apvs-card apvs-pad" data-role="adv-warnings"><div class="apvs-ct">要注意的地方</div>
+    ${warns.length ? `<ul class="apvs-adv-ul">${warns.map((w) => `<li data-role="adv-warning" data-code="${esc(w.code)}">${esc(warningText(w))}</li>`).join('')}</ul>` : '<p class="apvs-adv-note">目前沒有警示。</p>'}
   </div>`;
 }

@@ -1,7 +1,10 @@
 /**
- * 核決權限（spec §7、§14.1）：照 Eason 的「門店支出」表——每列一個金額輸入框、門市一排與總部一排權限人（點選）、
+ * 核決權限（spec §7、§14.1）：照 Eason 的「門店支出」表——一張表、一級一列：金額上限輸入框、門市與總部各一個下拉選權限人、
  * 新增一級／刪除、儲存前顯示「改了什麼」、儲存帶 expected_ver（不符回 conflict）。只有 role admin 看得到分頁（manifest）。
  * 請購、請款共用這一張表。
+ * 2026-12-22 改外觀（只動畫面）：原本每級一張卡、每列 10 顆按鈕，改成一張表＋下拉；存出去的 payload（rows、expected_ver）逐欄不變。
+ * 「下一級的起點」（上一級上限＋1）只是畫面顯示，不進 payload。
+ * 修改紀錄：apvThresholdGet 沒有回紀錄（後端只寫 apv_threshold_log、沒讀出來），所以這頁沒有「修改紀錄」連結（不為了畫面改後端）。
  */
 'use strict';
 
@@ -9,7 +12,44 @@ import {
   THR_ROLES, THR_ROLE_STORE_LABEL, THR_ROLE_HQ_LABEL, validateThr, normThrRows, diffThr, toNum, errText, isConflict
 } from '../lib.js';
 import { domOf } from '../widgets.js';
-import { advIntroText, advSectionHtml } from '../thr-adv.js';
+import { advIntroText, advSectionHtml, THR_ADV_CSS, APVS_BASE_CSS } from '../thr-adv.js';
+
+
+const H = 'var(--hairline, var(--line))';
+const THR_CSS = `
+${APVS_BASE_CSS}
+/* ---- 核決權限：一張表，一級一列 ---- */
+.apvs-thead,.apvs-trow{display:grid;grid-template-columns:76px minmax(250px,1.25fr) minmax(0,1.15fr) minmax(0,1fr) 56px;gap:12px;align-items:center;padding:12px 18px}
+.apvs-thead{background:var(--bg);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600}
+.apvs-trow{border-top:1px solid ${H}}
+.apvs-lv{font-weight:700;font-size:calc(15px * var(--fz));white-space:nowrap}
+.apvs-rg{display:grid;grid-template-columns:minmax(48px,auto) 22px minmax(96px,1fr);gap:6px;align-items:center}
+.apvs-lo{text-align:right;color:var(--muted);font-size:calc(15px * var(--fz));white-space:nowrap}
+.apvs-to{color:var(--muted);font-size:calc(13px * var(--fz));text-align:center}
+.apvs-foot{display:flex;align-items:center;gap:var(--space-3);padding:14px 18px;border-top:1px solid ${H};flex-wrap:wrap}
+.apvs-foot-l{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:4px}
+
+@media (max-width: 860px){
+  .apvs-thead{display:none}
+  .apvs-trow{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"lv del" "rg rg" "st hq";gap:10px 12px;padding:14px 16px}
+  .apvs-c-lv{grid-area:lv}
+  .apvs-c-del{grid-area:del;text-align:right}
+  .apvs-c-rg{grid-area:rg}
+  .apvs-c-st{grid-area:st}
+  .apvs-c-hq{grid-area:hq}
+  .apvs-lb{display:block;font-size:calc(12.5px * var(--fz));color:var(--muted);font-weight:600;margin:0 0 4px}
+  .apvs-c-rg .apvs-lb{margin-bottom:4px}
+  .apvs-c-rg{display:block}
+  .apvs-c-rg .apvs-rg{margin-top:0}
+  .apvs-foot{padding:14px 16px}
+  .apvs-acts{width:100%}
+  .apvs-acts .btn{flex:1 1 0}
+}
+@media (max-width: 520px){
+  .apvs-trow{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"lv del" "rg rg" "st st" "hq hq"}
+}
+${THR_ADV_CSS}
+`;
 
 export function mountThr(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -22,39 +62,46 @@ export function mountThr(el, ctx) {
   function fresh(list) {
     return list.map((r) => ({ max: r.max === null || r.max === undefined ? null : String(r.max), store_role: r.store_role, hq_role: r.hq_role }));
   }
-  function rangeLabel(i) {
+  function loText(i) {
     const lo = i === 0 ? 0 : (toNum(rows[i - 1].max) + 1);
-    const loT = isFinite(lo) ? lo.toLocaleString('en-US') : '?';
-    return i === rows.length - 1 ? `${loT} 以上` : `${loT} ～ ${isFinite(toNum(rows[i].max)) ? toNum(rows[i].max).toLocaleString('en-US') : '?'}`;
+    return isFinite(lo) ? lo.toLocaleString('en-US') : '?';
   }
-  function chips(i, which) {
+  function opts(which, i) {
     const labels = which === 'store' ? THR_ROLE_STORE_LABEL : THR_ROLE_HQ_LABEL;
     const cur = rows[i][which === 'store' ? 'store_role' : 'hq_role'];
-    return THR_ROLES.map((r) => `<button type="button" class="btn ${cur === r ? 'btn-primary' : 'btn-secondary'}" data-pick="${which}" data-i="${i}" data-val="${r}" aria-pressed="${cur === r}">${esc(labels[r])}</button>`).join('');
+    return THR_ROLES.map((r) => `<option value="${r}"${cur === r ? ' selected' : ''}>${esc(labels[r])}</option>`).join('');
   }
   function draw(msg) {
     const last = rows.length - 1;
-    el.innerHTML = `
-      <div class="card stack"><div class="card-title">核決權限（費用請款）</div>
-        <p class="text-muted">金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>
-        ${adv ? `<p data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}</div>
-      ${rows.map((r, i) => `
-        <div class="card stack" data-role="thr-row" data-i="${i}">
-          <div class="card-row"><div class="card-title">第 ${i + 1} 級　<span class="text-muted" data-role="range">${esc(rangeLabel(i))}</span></div>
-            <button type="button" class="btn btn-danger" data-act="del" data-i="${i}"${rows.length <= 1 ? ' disabled' : ''}>刪除</button></div>
-          <div class="field"><label class="field-label" for="thr-max-${i}">金額上限（元，含）</label>
-            ${i === last ? `<input class="input" id="thr-max-${i}" value="以上全部" disabled>` : `<input class="input" id="thr-max-${i}" type="number" inputmode="numeric" min="1" step="1" data-max="${i}" value="${esc(r.max === null ? '' : r.max)}">`}</div>
-          <div class="field"><div class="field-label">門市權限人</div><div class="btn-row">${chips(i, 'store')}</div></div>
-          <div class="field"><div class="field-label">總部權限人</div><div class="btn-row">${chips(i, 'hq')}</div></div>
-        </div>`).join('')}
-      <div class="card stack">
-        <div class="btn-row">
-          <button type="button" class="btn btn-secondary" data-act="add">新增一級</button>
-          <button type="button" class="btn btn-secondary" data-act="reset">還原</button>
-          <button type="button" class="btn btn-primary" data-act="save">儲存</button>
+    el.innerHTML = `<style>${THR_CSS}</style>
+      <div class="apvs-root apvs-thr">
+        <h2 class="card-title apvs-sr">核決權限（費用請款）</h2>
+        <p class="apvs-desc">請購與費用請款共用這一張表。金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>
+        ${adv ? `<p class="apvs-desc apvs-desc-adv" data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}
+        <div class="apvs-card">
+          <div class="apvs-thead" aria-hidden="true"><span>級別</span><span>金額範圍（元）</span><span>門市、央廚的單</span><span>總部的單</span><span></span></div>
+          ${rows.map((r, i) => `
+          <div class="apvs-trow" data-role="thr-row" data-i="${i}">
+            <div class="apvs-c-lv apvs-lv">第 ${i + 1} 級</div>
+            <div class="apvs-c-rg"><label class="apvs-lb" for="thr-max-${i}">金額上限（元，含）</label>
+              <div class="apvs-rg"><span class="apvs-lo" data-role="range">${esc(loText(i))}</span><span class="apvs-to">到</span>${i === last
+    ? `<input class="input" id="thr-max-${i}" value="以上全部" disabled>`
+    : `<input class="input" id="thr-max-${i}" type="number" inputmode="numeric" min="1" step="1" data-max="${i}" value="${esc(r.max === null ? '' : r.max)}">`}</div></div>
+            <div class="apvs-c-st"><label class="apvs-lb" for="thr-store-${i}">門市、央廚的單</label><select class="input" id="thr-store-${i}" data-pick="store" data-i="${i}" aria-label="第 ${i + 1} 級門市權限人">${opts('store', i)}</select></div>
+            <div class="apvs-c-hq"><label class="apvs-lb" for="thr-hq-${i}">總部的單</label><select class="input" id="thr-hq-${i}" data-pick="hq" data-i="${i}" aria-label="第 ${i + 1} 級總部權限人">${opts('hq', i)}</select></div>
+            <div class="apvs-c-del"><button type="button" class="apvs-del" data-act="del" data-i="${i}"${rows.length <= 1 ? ' disabled' : ''}>刪除</button></div>
+          </div>`).join('')}
+          <div class="apvs-foot">
+            <div class="apvs-foot-l"><p class="apvs-hint">改上限，下一級的起點會自動跟著變。儲存後新送出的單才適用。</p><p class="apvs-msg" data-role="thr-msg">${esc(msg || '')}</p></div>
+            <div class="apvs-acts">
+              <button type="button" class="btn btn-secondary" data-act="add">新增一級</button>
+              <button type="button" class="btn btn-secondary" data-act="reset">放棄修改</button>
+              <button type="button" class="btn btn-primary" data-act="save">儲存</button>
+            </div>
+          </div>
         </div>
-        <p class="field-hint" data-role="thr-msg">${esc(msg || '')}</p>
-      </div>${advSectionHtml(adv, esc)}`;
+        ${advSectionHtml(adv, esc)}
+      </div>`;
   }
 
   async function load() {
@@ -63,8 +110,8 @@ export function mountThr(el, ctx) {
     if (!alive) return;
     if (r && r.error === 'not_inited') {
       // 第一次上線：資料表還沒建（只有 admin 看得到本頁）→ 給一顆初始化按鈕，免下指令
-      el.innerHTML = `<div class="card" data-role="apv-init"><p>表單簽核還沒初始化。按下面按鈕會建立資料表，並寫入預設核決權限（店長 5,000／品牌總監 10,000／總經理 30,000／以上董事長）。</p>
-        <button type="button" class="btn btn-primary" data-act="init">初始化表單簽核</button><p class="field-hint" data-role="thr-msg"></p></div>`;
+      el.innerHTML = `<style>${THR_CSS}</style><div class="apvs-root"><div class="apvs-card apvs-pad" data-role="apv-init"><p>表單簽核還沒初始化。按下面按鈕會建立資料表，並寫入預設核決權限（店長 5,000／品牌總監 10,000／總經理 30,000／以上董事長）。</p>
+        <div class="apvs-acts"><button type="button" class="btn btn-primary" data-act="init">初始化表單簽核</button></div><p class="apvs-msg" data-role="thr-msg"></p></div></div>`;
       el.querySelector('[data-act="init"]').addEventListener('click', async () => {
         const x = await ctx.api.call('approvals', 'apvSetup', {});
         if (!alive) return;
@@ -125,12 +172,6 @@ export function mountThr(el, ctx) {
   function onClick(e) {
     const t = e.target;
     if (!t || !t.closest) return;
-    const pick = t.closest('[data-pick]');
-    if (pick) {
-      rows[Number(pick.getAttribute('data-i'))][pick.getAttribute('data-pick') === 'store' ? 'store_role' : 'hq_role'] = pick.getAttribute('data-val');
-      draw();
-      return;
-    }
     const b = t.closest('[data-act]');
     if (!b) return;
     const a = b.getAttribute('data-act');
@@ -141,15 +182,23 @@ export function mountThr(el, ctx) {
   }
   function onInput(e) {
     const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-max') === null) return;
+    if (!t || !t.getAttribute) return;
+    const pick = t.getAttribute('data-pick');
+    if (pick) {   // 權限人下拉：只記下選的值（不重畫，下拉保持對焦）
+      rows[Number(t.getAttribute('data-i'))][pick === 'store' ? 'store_role' : 'hq_role'] = t.value;
+      return;
+    }
+    if (t.getAttribute('data-max') === null) return;
     rows[Number(t.getAttribute('data-max'))].max = t.value;
+    // 下一級的起點＝這一級上限＋1：只是畫面顯示，不進 payload
     el.querySelectorAll('[data-role="thr-row"]').forEach((card, i) => {
       const r = card.querySelector('[data-role="range"]');
-      if (r) r.textContent = rangeLabel(i);
+      if (r) r.textContent = loText(i);
     });
   }
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
+  el.addEventListener('change', onInput);
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); };
+  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('change', onInput); };
 }

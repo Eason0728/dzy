@@ -4,12 +4,16 @@
  * 讀 apvTravelCfgGet、存 apvTravelCfgSave {expected_ver, cfg}（不符回 conflict）；每次存都在後端多一版（附加不改），下方列最近 20 版修改紀錄。
  * 欄位名沿用單上的費率快照（spec 1.3）：rate_c（每公里元數×100）、park_cap、meal_amt、meal_min_h、deadline_days、nomeal_keys，另加 landmarks。
  * 費率在畫面上輸入「每公里 4.5 元」，存給後端時換成 rate_c＝450（rateToC：只拆字串，不是任何一張單的金額）。
+ * 2026-12-22 改外觀（只動畫面）：補助標準一張卡（數字三欄）、地標改成表格＋開關、修改紀錄放右邊；
+ * 欄位、按鈕、說明文字、存檔 payload（apvTravelCfgSave {expected_ver, cfg}）都不變。
  */
 'use strict';
 
 import { errText, isConflict, fmtHundredth, rateToC } from '../lib.js';
 import { domOf } from '../widgets.js';
+import { APVS_BASE_CSS } from '../thr-adv.js';   // 兩個設定頁共用的卡片／輸入框／文字按鈕樣式（只是字串常數）
 
+const LOG_FOLD = 3;
 const INT_RE = /^\d{1,6}$/;
 const NUM_RE = /^\d{1,2}(\.\d)?$/;
 
@@ -140,6 +144,83 @@ export function diffTravelCfg(before, after) {
   return out;
 }
 
+
+const H = 'var(--hairline, var(--line))';
+const TCFG_CSS = `
+${APVS_BASE_CSS}
+/* ---- 差旅設定：上方說明＋儲存，下方左邊補助標準與地點、右邊修改紀錄 ---- */
+.apvs-root.apvs-tcfg{container:apvs-t / inline-size}
+.apvs-t-desc{display:flex;flex-direction:column;gap:4px;min-width:0}
+.apvs-tgrid{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"main" "log" "acts";gap:var(--space-3);align-items:start}
+.apvs-tmain{grid-area:main;display:flex;flex-direction:column;gap:var(--space-3);min-width:0}
+.apvs-tlog{grid-area:log}
+.apvs-tact{grid-area:acts;display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap;padding:14px 18px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+.apvs-tact .apvs-msg{flex:1 1 220px;min-width:0}
+.apvs-tact .apvs-acts{margin-left:auto}
+.apvs-ch{display:flex;align-items:center;gap:12px;padding:16px 18px 6px;flex-wrap:wrap}
+.apvs-ch h2{margin:0;font-size:calc(16px * var(--fz));font-weight:700;line-height:var(--lh-tight);flex:1 1 auto;min-width:0}
+.apvs-link{border:0;background:none;padding:6px 2px;font:inherit;font-size:calc(14px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
+.apvs-link:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.apvs-cb{padding:8px 18px 18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.apvs-fg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px}
+.apvs-fld{min-width:0}
+.apvs-fld>label{display:block;font-size:calc(12.5px * var(--fz));color:var(--muted);font-weight:600;margin-bottom:4px;line-height:var(--lh-tight)}
+.apvs-root .apvs-fld input.input{text-align:right}
+.apvs-root textarea.input{min-height:76px}
+
+/* 地點表格 */
+.apvs-lmh,.apvs-lmrow{display:grid;grid-template-columns:minmax(150px,1.6fr) minmax(96px,1fr) minmax(96px,1fr) 64px 52px;gap:10px;align-items:center;padding:8px 18px}
+.apvs-lmh{background:var(--bg);color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600;padding-top:10px;padding-bottom:10px}
+.apvs-lmrow{border-top:1px solid ${H}}
+.apvs-lmrow[data-on="0"] .input{color:var(--muted)}
+.apvs-lmrow[data-on="0"] .apvs-lm-n .input{text-decoration:none}
+.apvs-lmempty{padding:14px 18px;color:var(--muted);font-size:calc(14px * var(--fz))}
+.apvs-lm-on{display:flex;align-items:center;gap:8px}
+.apvs-ontx{display:none;font-size:calc(13px * var(--fz));color:var(--muted)}
+.apvs-sw{position:relative;display:inline-block;width:46px;height:28px;flex:0 0 auto}
+.apvs-sw input{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.apvs-knob{position:absolute;left:0;top:0;right:0;bottom:0;border-radius:999px;background:#c9c1ba;transition:background .15s;pointer-events:none}
+.apvs-knob::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+.apvs-sw input:checked+.apvs-knob{background:var(--ok)}
+.apvs-sw input:checked+.apvs-knob::after{transform:translateX(18px)}
+.apvs-sw input:focus-visible+.apvs-knob{outline:2px solid var(--brand);outline-offset:2px}
+.apvs-paste{padding:14px 18px 18px;border-top:1px solid ${H};display:flex;flex-direction:column;gap:10px}
+.apvs-paste label{font-size:calc(13px * var(--fz));font-weight:600}
+.apvs-paste .apvs-acts .btn{min-height:40px}
+.apvs-pmsg{font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.apvs-pmsg:empty{display:none}
+.apvs-pmsg ul{margin:4px 0 0;padding-left:1.2em}
+
+/* 修改紀錄 */
+.apvs-log{list-style:none;margin:0;padding:0}
+.apvs-lg{padding:12px 18px;border-top:1px solid ${H};display:flex;flex-direction:column;gap:3px;min-width:0}
+.apvs-lg-ch{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:calc(14px * var(--fz));font-weight:600;overflow-wrap:anywhere}
+.apvs-lg-m{font-size:calc(12.5px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.apvs-logfoot{padding:10px 18px 14px;border-top:1px solid ${H}}
+.apvs-lognone{padding:4px 18px 16px;color:var(--muted);font-size:calc(14px * var(--fz));line-height:var(--lh-base)}
+
+@container apvs-t (min-width: 900px){
+  .apvs-tgrid{grid-template-columns:minmax(0,1fr) 300px;grid-template-areas:"main log" "acts log";grid-template-rows:auto 1fr}
+}
+@media (max-width: 860px){
+  .apvs-tact{padding:14px 16px}
+  .apvs-ch,.apvs-cb,.apvs-paste,.apvs-lg,.apvs-logfoot{padding-left:16px;padding-right:16px}
+  .apvs-fg{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .apvs-lmh{display:none}
+  .apvs-lmrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"n n" "la lo" "on x";gap:10px 12px;padding:14px 16px}
+  .apvs-lm-n{grid-area:n}
+  .apvs-lm-la{grid-area:la}
+  .apvs-lm-lo{grid-area:lo}
+  .apvs-lm-on{grid-area:on}
+  .apvs-lm-x{grid-area:x;text-align:right}
+  .apvs-lb{display:block;font-size:calc(12.5px * var(--fz));color:var(--muted);font-weight:600;margin:0 0 4px}
+  .apvs-lm-on .apvs-lb{display:none}
+  .apvs-ontx{display:inline}
+  .apvs-acts{width:100%}
+  .apvs-acts .btn{flex:1 1 0}
+}
+`;
+
 function newLmId() { return 'LM' + Math.random().toString(36).slice(2, 7).toUpperCase(); }
 
 export function mountTcfg(el, ctx) {
@@ -153,24 +234,25 @@ export function mountTcfg(el, ctx) {
   let pasteText = '';  // 「一次貼上多筆」文字框內容（有錯時保留讓人改；畫面重畫也不丟）
   let pasteMsg = '';
   let pasteErr = false;
+  let logAll = false;  // 修改紀錄：預設只列最近 3 筆，按「看全部」展開到 20 筆（只是畫面）
 
   function logHtml() {
-    if (!log.length) return '<p class="text-muted">還沒有修改紀錄（沒有人存過設定，目前用系統預設值）。</p>';
-    return `<ul data-role="tcfg-log">${log.slice(0, 20).map((e) => {
+    if (!log.length) return '<p class="apvs-lognone">還沒有修改紀錄（沒有人存過設定，目前用系統預設值）。</p>';
+    const all = log.slice(0, 20);
+    const shownLog = logAll ? all : all.slice(0, LOG_FOLD);
+    return `<ul class="apvs-log" data-role="tcfg-log">${shownLog.map((e) => {
       const ch = Array.isArray(e.changes) ? e.changes.map((c) => (typeof c === 'string' ? c : `${FIELD_LABEL[c.field] || c.field}：${c.from === undefined ? '' : c.from} → ${c.to === undefined ? '' : c.to}`)) : [];
       const at = e.at ? ctx.fmt.datetime(e.at) : '';
-      return `<li>第 ${esc(e.ver)} 版　${esc(at)}　${esc(e.by_name || e.by || e.updated_by || '')}${ch.length ? `<ul>${ch.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</li>`;
-    }).join('')}</ul>`;
+      return `<li class="apvs-lg">${ch.length ? `<ul class="apvs-lg-ch">${ch.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}<div class="apvs-lg-m">第 ${esc(e.ver)} 版　${esc(at)}　${esc(e.by_name || e.by || e.updated_by || '')}</div></li>`;
+    }).join('')}</ul>${all.length > LOG_FOLD ? `<div class="apvs-logfoot"><button type="button" class="apvs-link" data-act="log-more">${logAll ? '收合' : `看全部 ${all.length} 筆`}</button></div>` : ''}`;
   }
   function lmRow(l, i) {
-    return `<div class="card stack" data-role="lm-row" data-i="${i}">
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="lm-name-${i}">名稱</label><input class="input" id="lm-name-${i}" data-lm="name" data-i="${i}" maxlength="30" value="${esc(l.name)}"></div>
-        <div class="field"><div class="field-label">狀態</div><div class="checkbox-row"><input type="checkbox" id="lm-on-${i}" data-lm="on" data-i="${i}"${l.on ? ' checked' : ''}><label for="lm-on-${i}">同仁送單時可選</label></div></div>
-        <div class="field"><label class="field-label" for="lm-lat-${i}">緯度</label><input class="input" id="lm-lat-${i}" data-lm="lat" data-i="${i}" inputmode="decimal" value="${esc(l.lat)}"></div>
-        <div class="field"><label class="field-label" for="lm-lng-${i}">經度</label><input class="input" id="lm-lng-${i}" data-lm="lng" data-i="${i}" inputmode="decimal" value="${esc(l.lng)}"></div>
-      </div>
-      <div class="btn-row"><button type="button" class="btn btn-danger" data-act="lm-del" data-i="${i}">刪除這個地標</button></div>
+    return `<div class="apvs-lmrow" data-role="lm-row" data-i="${i}" data-on="${l.on ? 1 : 0}">
+      <div class="apvs-lm-n"><label class="apvs-lb" for="lm-name-${i}">名稱</label><input class="input" id="lm-name-${i}" data-lm="name" data-i="${i}" maxlength="30" value="${esc(l.name)}"></div>
+      <div class="apvs-lm-la"><label class="apvs-lb" for="lm-lat-${i}">緯度</label><input class="input" id="lm-lat-${i}" data-lm="lat" data-i="${i}" inputmode="decimal" value="${esc(l.lat)}"></div>
+      <div class="apvs-lm-lo"><label class="apvs-lb" for="lm-lng-${i}">經度</label><input class="input" id="lm-lng-${i}" data-lm="lng" data-i="${i}" inputmode="decimal" value="${esc(l.lng)}"></div>
+      <div class="apvs-lm-on"><span class="apvs-sw"><input type="checkbox" id="lm-on-${i}" data-lm="on" data-i="${i}"${l.on ? ' checked' : ''}><span class="apvs-knob"></span></span><label class="apvs-sr" for="lm-on-${i}">同仁送單時可選</label><span class="apvs-ontx" aria-hidden="true">使用中</span></div>
+      <div class="apvs-lm-x"><button type="button" class="apvs-del" data-act="lm-del" data-i="${i}">刪除</button></div>
     </div>`;
   }
   function pasteMsgHtml() {
@@ -181,37 +263,52 @@ export function mountTcfg(el, ctx) {
     return `<p><strong>整批沒有加入，請改好後再按一次：</strong></p><ul>${errs.slice(0, MAXSHOW).map((e) => `<li>${e.line ? `第 ${esc(e.line)} 行：` : ''}${esc(e.msg)}</li>`).join('')}</ul>${errs.length > MAXSHOW ? `<p>…還有 ${esc(errs.length - MAXSHOW)} 項問題</p>` : ''}`;
   }
   function draw(msg) {
-    el.innerHTML = `
-      <div class="card stack"><div class="card-title">差旅設定</div>
-        <p class="text-muted">差旅餐費的費率與上限。存檔後，新送出（和被退回後再送）的單照新的設定算；已送出的單照送出當時的設定，不會回頭變。目前版本 ${esc(ver)}。</p>
-        <p class="field-hint">票價表版本：${esc(info.fare_ver || '—')}　新送單開關：${info.on ? '開' : '關'}（開關由系統設定，這裡不能改）</p></div>
-      <div class="card stack">
-        <div class="form-grid-2">
-          <div class="field"><label class="field-label" for="tc-rate">每公里費率（元）</label><input class="input" id="tc-rate" data-fld="rate" inputmode="decimal" value="${esc(form.rate)}"></div>
-          <div class="field"><label class="field-label" for="tc-park">停車每日上限（元）</label><input class="input" id="tc-park" data-fld="park_cap" inputmode="numeric" value="${esc(form.park_cap)}"></div>
-          <div class="field"><label class="field-label" for="tc-stay">住宿每晚上限（元）</label><input class="input" id="tc-stay" data-fld="stay_cap" inputmode="numeric" value="${esc(form.stay_cap)}">
-            <p class="field-hint">住宿明細每晚最多補助這個金額（核給＝發票總金額與「晚數 × 每晚上限」取小）；新送單與退回再送照這個算，已送出的單不變。</p></div>
-          <div class="field"><label class="field-label" for="tc-meal">餐費補助金額（元）</label><input class="input" id="tc-meal" data-fld="meal_amt" inputmode="numeric" value="${esc(form.meal_amt)}"></div>
-          <div class="field"><label class="field-label" for="tc-minh">餐費門檻（出差滿幾小時）</label><input class="input" id="tc-minh" data-fld="meal_min_h" inputmode="decimal" value="${esc(form.meal_min_h)}"></div>
-          <div class="field"><label class="field-label" for="tc-dl">送單期限（出差日起幾天內）</label><input class="input" id="tc-dl" data-fld="deadline_days" inputmode="numeric" value="${esc(form.deadline_days)}"></div>
+    el.innerHTML = `<style>${TCFG_CSS}</style>
+      <div class="apvs-root apvs-tcfg">
+        <h2 class="card-title apvs-sr">差旅設定</h2>
+        <div class="apvs-t-desc">
+          <p class="apvs-desc">差旅餐費的費率與上限，以及計算用的常去地點。存檔後，新送出（和被退回後再送）的單照新的設定算；已送出的單照送出當時的設定，不會回頭變。目前版本 ${esc(ver)}。</p>
+          <p class="apvs-hint">票價表版本：${esc(info.fare_ver || '—')}　新送單開關：${info.on ? '開' : '關'}（開關由系統設定，這裡不能改）</p>
         </div>
-        <div class="field"><label class="field-label" for="tc-keys">不給餐費的地點關鍵字（一行一個，地點含這些字就不給；每個最多 10 字）</label>
-          <textarea class="input" id="tc-keys" data-fld="keys" rows="6">${esc(form.keys)}</textarea></div>
-      </div>
-      <div class="card stack"><div class="card-title">地標（同仁送單時可選，不用打地址）</div>
-        <p class="field-hint">座標請自己用地圖確認後填入（台灣範圍：緯度 21.8～25.4、經度 119.3～122.1）；存檔前會先列出改了什麼。</p>
-        <div class="field"><label class="field-label" for="lm-paste">一次貼上多筆（每行一個地標：名稱,緯度,經度）</label>
-          <textarea class="input" id="lm-paste" data-paste="1" rows="5" placeholder="例：測試地標甲,24.8,120.97">${esc(pasteText)}</textarea>
-          <p class="field-hint">逗號（半形、全形都可以）或 Tab 分隔，可直接從試算表貼上；空白行會略過。有任何一行有問題就整批都不加入，並指出是第幾行。加入後還沒存檔，請按最下面的儲存。</p></div>
-        <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="lm-paste-add">加入清單</button></div>
-        <div data-role="lm-paste-msg" class="field-hint"${pasteErr ? ' style="color:var(--danger)"' : ''}>${pasteMsgHtml()}</div>
-        <div data-role="lm-list">${form.landmarks.map(lmRow).join('') || '<p class="text-muted">還沒有地標。</p>'}</div>
-        <div class="btn-row"><button type="button" class="btn btn-secondary" data-act="lm-add">新增地標</button></div></div>
-      <div class="card stack"><div class="btn-row">
-        <button type="button" class="btn btn-secondary" data-act="reset">還原</button>
-        <button type="button" class="btn btn-primary" data-act="save">儲存</button></div>
-        <p class="field-hint" data-role="tcfg-msg">${esc(msg || '')}</p></div>
-      <div class="card stack"><div class="card-title">修改紀錄（最近 20 版）</div>${logHtml()}</div>`;
+        <div class="apvs-tgrid">
+          <div class="apvs-tmain">
+            <div class="apvs-card"><div class="apvs-ch"><h2>補助標準</h2></div>
+              <div class="apvs-cb">
+                <div class="apvs-fg">
+                  <div class="apvs-fld"><label for="tc-rate">每公里費率（元）</label><input class="input" id="tc-rate" data-fld="rate" inputmode="decimal" value="${esc(form.rate)}"></div>
+                  <div class="apvs-fld"><label for="tc-park">停車每日上限（元）</label><input class="input" id="tc-park" data-fld="park_cap" inputmode="numeric" value="${esc(form.park_cap)}"></div>
+                  <div class="apvs-fld"><label for="tc-stay">住宿每晚上限（元）</label><input class="input" id="tc-stay" data-fld="stay_cap" inputmode="numeric" value="${esc(form.stay_cap)}"></div>
+                  <div class="apvs-fld"><label for="tc-meal">餐費補助金額（元）</label><input class="input" id="tc-meal" data-fld="meal_amt" inputmode="numeric" value="${esc(form.meal_amt)}"></div>
+                  <div class="apvs-fld"><label for="tc-minh">餐費門檻（出差滿幾小時）</label><input class="input" id="tc-minh" data-fld="meal_min_h" inputmode="decimal" value="${esc(form.meal_min_h)}"></div>
+                  <div class="apvs-fld"><label for="tc-dl">送單期限（出差日起幾天內）</label><input class="input" id="tc-dl" data-fld="deadline_days" inputmode="numeric" value="${esc(form.deadline_days)}"></div>
+                </div>
+                <p class="apvs-hint">住宿明細每晚最多補助這個金額（核給＝發票總金額與「晚數 × 每晚上限」取小）；新送單與退回再送照這個算，已送出的單不變。</p>
+                <div class="apvs-fld"><label for="tc-keys">不給餐費的地點關鍵字（一行一個，地點含這些字就不給；每個最多 10 字）</label>
+                  <textarea class="input" id="tc-keys" data-fld="keys" rows="4">${esc(form.keys)}</textarea></div>
+              </div>
+            </div>
+            <div class="apvs-card"><div class="apvs-ch"><h2>地標（同仁送單時可選，不用打地址）</h2><button type="button" class="apvs-link" data-act="lm-add">＋ 新增地標</button></div>
+              <div class="apvs-cb" style="padding-bottom:12px"><p class="apvs-hint">座標請自己用地圖確認後填入（台灣範圍：緯度 21.8～25.4、經度 119.3～122.1）；存檔前會先列出改了什麼。開關打開＝同仁送單時可以選。</p></div>
+              <div class="apvs-lmh" aria-hidden="true"><span>名稱</span><span>緯度</span><span>經度</span><span>使用中</span><span></span></div>
+              <div data-role="lm-list">${form.landmarks.map(lmRow).join('') || '<p class="apvs-lmempty">還沒有地標。</p>'}</div>
+              <div class="apvs-paste">
+                <label for="lm-paste">一次貼上多筆（每行一個地標：名稱,緯度,經度）</label>
+                <textarea class="input" id="lm-paste" data-paste="1" rows="4" placeholder="例：測試地標甲,24.8,120.97">${esc(pasteText)}</textarea>
+                <p class="apvs-hint">逗號（半形、全形都可以）或 Tab 分隔，可直接從試算表貼上；空白行會略過。有任何一行有問題就整批都不加入，並指出是第幾行。加入後還沒存檔，請按最下面的儲存。</p>
+                <div class="apvs-acts"><button type="button" class="btn btn-secondary" data-act="lm-paste-add">加入清單</button></div>
+                <div data-role="lm-paste-msg" class="apvs-pmsg"${pasteErr ? ' style="color:var(--danger)"' : ''}>${pasteMsgHtml()}</div>
+              </div>
+            </div>
+          </div>
+          <div class="apvs-tact"><p class="apvs-msg" data-role="tcfg-msg">${esc(msg || '')}</p>
+            <div class="apvs-acts">
+              <button type="button" class="btn btn-secondary" data-act="reset">還原</button>
+              <button type="button" class="btn btn-primary" data-act="save">儲存</button>
+            </div>
+          </div>
+          <div class="apvs-card apvs-tlog"><div class="apvs-ch"><h2>修改紀錄（最近 20 版）</h2></div>${logHtml()}</div>
+        </div>
+      </div>`;
   }
   function setMsg(t) { const m = el.querySelector('[data-role="tcfg-msg"]'); if (m) m.textContent = t || ''; }
 
@@ -227,7 +324,7 @@ export function mountTcfg(el, ctx) {
     info = { on: d.on === true, fare_ver: d.fare_ver || orig.fare_ver || '' };
     log = Array.isArray(d.log) ? d.log : [];
     form = cfgToForm(orig, d.landmarks);
-    pasteText = ''; pasteMsg = ''; pasteErr = false;
+    pasteText = ''; pasteMsg = ''; pasteErr = false; logAll = false;
     draw();
   }
 
@@ -272,6 +369,7 @@ export function mountTcfg(el, ctx) {
     else if (a === 'lm-paste-add') addPasted();
     else if (a === 'lm-add') { form.landmarks.push({ id: '', name: '', lat: '', lng: '', on: true }); draw(); }
     else if (a === 'lm-del') { form.landmarks.splice(Number(b.getAttribute('data-i')), 1); draw(); }
+    else if (a === 'log-more') { logAll = !logAll; draw(); }
   }
   function onInput(e) {
     const t = e.target;
@@ -280,7 +378,11 @@ export function mountTcfg(el, ctx) {
     const f = t.getAttribute('data-fld');
     if (f) { form[f] = t.value; return; }
     const lm = t.getAttribute('data-lm');
-    if (lm) { const row = form.landmarks[Number(t.getAttribute('data-i'))]; if (row) row[lm] = lm === 'on' ? t.checked : t.value; }
+    if (lm) {
+      const row = form.landmarks[Number(t.getAttribute('data-i'))];
+      if (row) row[lm] = lm === 'on' ? t.checked : t.value;
+      if (lm === 'on' && row && t.closest) { const r = t.closest('[data-role="lm-row"]'); if (r) r.setAttribute('data-on', row.on ? '1' : '0'); }   // 停用的那列字變淡（只是畫面）
+    }
   }
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
