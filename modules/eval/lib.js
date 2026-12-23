@@ -70,6 +70,8 @@ export const STYLE = `
 .evr-actc{text-align:right;white-space:nowrap}
 .evr-act{color:var(--brand);font-weight:600;text-decoration:none}
 .evr-mline{display:none}
+.ev-warn-card{border-left:4px solid #d97706;background:#fff7ed}
+.ev-warn-card p{margin:4px 0}
 @media (max-width:860px){
   .evr-bar2{gap:8px}
   .evr-bar2 .evr-selw:first-child{flex:1 1 100%}
@@ -93,6 +95,8 @@ export const STYLE = `
   .evr-table td.evr-actc{grid-column:3;grid-row:2;font-size:calc(13.5px*var(--fz))}
   .evr-table td.evr-hide-m{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .evr-table tr.evr-note-row td.ev-note{grid-column:1/4;grid-row:2}
+  .evr-table td.evr-mline{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .evr-table tr[data-hidden] td.evr-mline{grid-column:1/4;grid-row:3}
 }
 .evr-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:48px 20px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 .evr-empty h3{margin:0;font-size:calc(18px*var(--fz))}

@@ -5,9 +5,9 @@
 //   clamp0    主管減分把總分扣成負數 → 修正後封在 0
 //   promoted  互評時是計時、之後升正職 → 修正後照受評當時（計時）算
 //   postpub   公布後店長再改分 → 修正後被擋（分數維持公布時的值）
-//   anonRater 店長自己也評、扣掉只剩 1 位 → 修正後店長看不到分數（人資看的不變）
-//   anonSplit 本人只有 1 位同事評 → 修正後只給實際分數、不拆態度／表現（實際分數不變）
-// 另外印「動作結果」差異：公布後改分、舊季打分、填寫期間定稿、離職後重新定稿。
+//   anonSM    扣掉店長後評分同事少於 2 位 → 修正後店長看不到由星等算出的分數（人資看的不變）
+//   anonSelf  評我的同事少於 2 位 → 修正後本人也看不到由星等算出的分數（人資看的不變）
+// 另外印「動作結果」差異：公布後改分、舊季打分、公布後補打沒評完的 KPI、填寫期間定稿、離職後重新定稿、調店者定稿列數。
 // 跑法：node test/dd/fx1223_eval_compare.mjs [種子數，預設 30]（EV_BASE_REF 改對照版本；E2E_SEED 起始種子）
 // 全部假名、vm 假後端，不碰任何正式資料。
 'use strict';
@@ -123,6 +123,12 @@ async function worker(seed) {
   });
   { const p = evalP.find((x) => x.title === 'pt'); if (p) { const r = call(unitP[p.unit][0], 'evSupSave', { emp: p.emp, quarter: '2025-Q1', adj_att: 3 }); acts.push(['沒評分的舊季打分', p.emp, r.ok ? 'ok' : r.error]); } }
   const hr2 = snap();
+  // 公布後補打 KPI：正職 KPI 沒評完（定稿會略過）的人，公布後仍可補打（驗收 #6：修正前後都要 ok）
+  evalP.filter((p) => p.title === 'ft' && hr1[p.emp] && hr1[p.emp].performance === null && hr1[p.emp].kindRow === 'ft').forEach((p) => {
+    const kpi = {}; tplLocal[p.brand].ft.forEach((it) => { kpi[it.key] = { sel: it.type === '執行力' ? '完成' : 'B' }; });
+    const r = call(unitP[p.unit][0], 'evSupSave', { emp: p.emp, quarter: '2026-Q4', kpi });
+    acts.push(['公布後補打沒評完的 KPI', p.emp, r.ok ? 'ok' : r.error]);
+  });
   // 離職後重新定稿（第一店）
   const [u0] = U[0];
   const f1 = call(hm, 'evFinalize', { unit: u0, quarter: '2026-Q4' });
@@ -133,6 +139,15 @@ async function worker(seed) {
     call(hm, 'evFinalize', { unit: u0, quarter: '2026-Q4' });
     leaverRows = app.sheets.ev_final._data.filter((r) => r[2] === leaver.emp).length;
     acts.push(['離職後重新定稿：他的定稿列', leaver.emp, String(leaverRows)]);
+  }
+  // 調店：第一店有定稿列的人調到第二店 → 第一店重新定稿、第二店定稿 → 同季他有幾列（驗收 #2）
+  const mover = unitP[u0].find((p) => p !== leaver && p.title !== 'sm' && app.sheets.ev_final._data.some((r) => r[2] === p.emp && r[0] === '2026-Q4'));
+  if (mover) {
+    app.sheets.staff._data.find((r) => r[sb.STF_COL.emp_no] === mover.emp)[sb.STF_COL.unit] = U[1][0];
+    call(hm, 'evFinalize', { unit: u0, quarter: '2026-Q4' });
+    call(hm, 'evFinalize', { unit: U[1][0], quarter: '2026-Q4' });
+    const mv = app.sheets.ev_final._data.filter((r) => r[2] === mover.emp && r[0] === '2026-Q4').map((r) => (r[1] === u0 ? '原店' : '新店'));
+    acts.push(['調店後兩店都定稿：他的定稿列', mover.emp, mv.length + ' 列（' + (mv.join('、') || '無') + '）']);
   }
   // 填寫期間定稿（另一店，1/4）
   today = '2027-01-04';
@@ -187,22 +202,26 @@ async function parent() {
         const sa = A.smView[emp], sbv = B.smView[emp];
         if (sa && sbv && (!!sa.scoresHidden !== !!sbv.scoresHidden || !near(sa.total, sbv.total))) {
           const r = B.raters[emp] || []; const rated = r.includes(B.smOf[emp]);
-          if (sbv.scoresHidden && rated && r.length - 1 === 1) reason('anonRater', emp, `店長看總分 ${sa.total}→不顯示（人資看 ${b.total}）`);
+          if (sbv.scoresHidden && r.length - (rated ? 1 : 0) < 2) reason('anonSM', emp, `店長看總分 ${sa.total}→不顯示（扣掉店長 ${r.length - (rated ? 1 : 0)} 位；人資看 ${b.total}）`);
           else if (near(sa.total, a.total) && near(sbv.total, b.total)) { /* 跟人資看的一樣的差異（x5 等） */ }
           else bad.push(`seed ${seed} ${emp} 店長看到的有差但對不上理由：${JSON.stringify(sa)} → ${JSON.stringify(sbv)}`);
         }
       }
       // 本人看
       const ma = A.mine[emp], mb = B.mine[emp];
-      if (ma && mb && (!!mb.splitHidden !== !!ma.splitHidden || !near(ma.attitude, mb.attitude))) {
-        if (mb.splitHidden && (B.raters[emp] || []).length === 1 && (near(ma.total, mb.total) || near(mb.total, b.total))) reason('anonSplit', emp, `本人看態度 ${ma.attitude}→不拆，實際分數 ${ma.total}→${mb.total}`);
+      const selfHid = !!(mb && mb.scoresHidden);
+      if (ma && mb && (!!mb.scoresHidden !== !!ma.scoresHidden || !near(ma.attitude, mb.attitude) || !near(ma.total, mb.total))) {
+        if (selfHid && (B.raters[emp] || []).length < 2 && mb.total === null) reason('anonSelf', emp, `本人看實際分數 ${ma.total}→不顯示（評他的同事 ${(B.raters[emp] || []).length} 位；人資看 ${b.total}）`);
+        else if (near(ma.total, a.total) && near(mb.total, b.total) && !!ma.scoresHidden === !!mb.scoresHidden) { /* 跟人資看的差異一樣（clamp0、x5 等），上面已記 */ }
         else if (tg.includes('promoted')) { /* 已記 */ }
         else bad.push(`seed ${seed} ${emp} 本人看到的有差但對不上理由：${JSON.stringify(ma)} → ${JSON.stringify(mb)}`);
       }
-      if (ma && mb && !near(ma.total, mb.total) && !totDiff && !tg.includes('promoted')) bad.push(`seed ${seed} ${emp} 本人實際分數有差但人資看的沒差：${ma.total} → ${mb.total}`);
+      if (ma && mb && !selfHid && !near(ma.total, mb.total) && !totDiff && !tg.includes('promoted')) bad.push(`seed ${seed} ${emp} 本人實際分數有差但人資看的沒差：${ma.total} → ${mb.total}`);
     });
     const ka = A.acts.map((x) => x.join('|')), kb = B.acts.map((x) => x.join('|'));
-    B.acts.forEach((x, j) => { const y = A.acts[j]; const k = x[0] + '：' + (y ? y[2] : '?') + ' → ' + x[2]; actDiff[k] = (actDiff[k] || 0) + 1; });
+    // 用「動作＋人」對齊（兩版資料可能讓某個動作只在一邊發生，例如升職者修正前算正職、修正後算計時）
+    const aBy = {}; A.acts.forEach((y) => { aBy[y[0] + '|' + y[1]] = y; });
+    B.acts.forEach((x) => { const y = aBy[x[0] + '|' + x[1]]; const k = x[0] + '：' + (y ? y[2] : '（修正前沒有這個動作）') + ' → ' + x[2]; actDiff[k] = (actDiff[k] || 0) + 1; });
     void ka; void kb;
   }
   fs.rmSync(tmp, { recursive: true, force: true });

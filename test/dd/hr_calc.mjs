@@ -154,10 +154,10 @@ for (const p of ds.people.filter((x) => ds.byUnit[x.unit])) {
   const q4 = r2.data.quarters.find((x) => x.quarter === QUARTER);
   if (exp) {
     if (ok(!!q4, `B ${p.key} 1/12 看得到 ${QUARTER}`)) {
-      // 只有 1 位同事評時不拆態度／表現（本人拿小計×2−自評就是那一位給的合計；fx1223 #9）→ 只比實際分數，正職表現（主管 KPI）照給
-      const split1 = exp.peerCount === 1;
-      const wantAtt = split1 ? null : exp.attitude, wantPerf = split1 && p.title === 'pt' ? null : exp.performance;
-      ok(near(q4.total, exp.total) && near(q4.attitude, wantAtt) && near(q4.performance, wantPerf) && q4.grade === exp.grade && q4.wageIdx === exp.wageIdx && (!!q4.splitHidden === split1), `B ${p.key} 我的成績數字${split1 ? '（1 位同事：只給實際分數）' : ''}`, { q4, exp });
+      // 評我的同事少於 2 位：由星等算出的分數（態度、計時表現、實際分數、等第、時薪落點）本人也不給（fx1223 驗收 #1）；正職表現（主管 KPI）照給
+      const hid = exp.peerCount < 2;
+      if (hid) ok(q4.scoresHidden === true && q4.total === null && q4.attitude === null && q4.grade === null && q4.wageIdx === -1 && near(q4.performance, p.title === 'pt' ? null : exp.performance), `B ${p.key} 我的成績（同事 ${exp.peerCount} 位：分數不給、KPI 照給）`, { q4, exp });
+      else ok(near(q4.total, exp.total) && near(q4.attitude, exp.attitude) && near(q4.performance, exp.performance) && q4.grade === exp.grade && q4.wageIdx === exp.wageIdx && !q4.scoresHidden, `B ${p.key} 我的成績數字`, { q4, exp });
       ok(exp.peerCount < 2 ? (q4.attItems === null && q4.itemsHidden === true) : Array.isArray(q4.attItems), `B ${p.key} 本人逐題守門（同事 ${exp.peerCount} 位）`);
       ok(q4.feedback === ((exp.supRow && exp.supRow.feedback) || ''), `B ${p.key} 主管回饋文字`, [q4.feedback, exp.supRow && exp.supRow.feedback]);
     }

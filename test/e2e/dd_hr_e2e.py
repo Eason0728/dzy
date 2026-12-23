@@ -383,12 +383,12 @@ class Expect:
                 'raters': [r for (r, ratee, _, _) in self.peer if ratee == key]}
 
     def hidden_for(self, key, viewer):
-        """fx1223 #1：看的人自己也評了、扣掉他只剩 1 位同事 → 單位結果與明細不給由星等算出的分數"""
+        """fx1223 驗收 #1：店長（不是看全集團的人）看：扣掉他之後評分同事少於 2 位 → 單位結果與明細不給由星等算出的分數"""
         e = self.live(key)
         if not e:
             return False
         rated = viewer in e['raters']
-        return rated and e['peer_count'] - 1 == 1
+        return e['peer_count'] - (1 if rated else 0) < 2
 
 
 # ─────────────────────────────────────────────────────────────
@@ -520,16 +520,20 @@ def main():
             check('測試：給自己的話' in txt, '① 我的成績有寫給自己的話')
             check('給公司' not in txt.replace('給公司的話', ''), '① 我的成績不顯示給公司的話')
             row_txt = page.locator('table.ev-table tr', has_text='2026 年第 4 季').first.inner_text().replace('\t', ' ')
-            if exp['peer_count'] == 1:
-                # fx1223 #9：只有 1 位同事評 → 只給實際分數、不拆態度／表現，細項卡有說明
-                check(fmt(exp['total']) in row_txt and fmt(exp['attitude']) not in row_txt.replace(fmt(exp['total']), '') and page.locator('[data-role="ev-split-hidden"]').count() == 1,
-                      '① 我的成績（1 位同事）只給實際分數 %s：%s' % (fmt(exp['total']), row_txt))
+            mine_hidden = exp['peer_count'] < 2
+            if mine_hidden:
+                # fx1223 驗收 #1：評我的同事少於 2 位 → 由星等算出的分數都不給（實際分數也不給），細項卡有說明
+                check('不顯示' in row_txt and fmt(exp['total']) not in row_txt and page.locator('[data-role="ev-scores-hidden"]').count() == 1,
+                      '① 我的成績（同事少於 2 位）不顯示分數：%s' % row_txt)
             else:
                 check(fmt(exp['attitude']) in row_txt and fmt(exp['performance']) in row_txt and fmt(exp['total']) in row_txt,
                       '① 我的成績小計 態度 %s／表現 %s／實際 %s：%s' % (fmt(exp['attitude']), fmt(exp['performance']), fmt(exp['total']), row_txt))
             widx = exp['wage_idx']
             wrow = ds['wage'][by_key[ui_pt]['brand']][widx][0] if widx >= 0 else None
-            check(wrow is not None and ('◀ 落點 %s 分' % fmt(exp['total'])) in txt and page.locator('tr.ev-hl', has_text=wrow).count() >= 1, '① 時薪落點列＝「%s」' % wrow)
+            if mine_hidden:
+                check('◀ 落點' not in txt, '① 同事少於 2 位：不出時薪落點')
+            else:
+                check(wrow is not None and ('◀ 落點 %s 分' % fmt(exp['total'])) in txt and page.locator('tr.ev-hl', has_text=wrow).count() >= 1, '① 時薪落點列＝「%s」' % wrow)
             if exp['peer_count'] < 2:
                 check('評分人數不足' in txt or '不顯示逐題' in txt or page.locator('[data-role="detail"] table').count() >= 1, '① 同事 %d 位 → 不顯示逐題' % exp['peer_count'])
             if page.locator('#ev-q').count():
@@ -644,7 +648,7 @@ def main():
             check(len(opts) == 1 and sm_unit.split('-')[0] in page.locator('#ev-unit').input_value(), '② 店長只有自己店：%s' % opts)
             check(page.locator('[data-role="finalize"]').count() == 0, '② 店長沒有定稿鈕')
             prog = page.locator('[data-role="view-content"]').inner_text()
-            check('本季填寫進度' in prog and '互評還沒送' in prog, '② 填寫窗內顯示填寫進度')
+            check('本季填寫進度' in prog and '互評已送' in prog and '互評還沒送' not in prog, '② 填寫窗內顯示填寫進度（店長只看人數，不列誰送了互評）')
             # 每一列的態度／表現／實際分數＝自己算
             for p in unit_people:
                 if p['key'] == ui_sm:

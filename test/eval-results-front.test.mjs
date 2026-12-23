@@ -108,4 +108,52 @@ await t('④ kindOther → 明細說明另一種身分的評分不計入', async
   await click('[data-role="open"],[data-role="open-act"]');
   assert.match(box.innerHTML, /data-role="kind-other"/);
 });
+await t('驗收 #1 店長：peerDone 是 null → 填寫進度只給人數、不列名字；不顯示列有手機版說明格', async () => {
+  const { el } = fakeEl(); const calls = [];
+  const u = unit({ windowOpen: true, peerDoneCount: 2 });
+  u.data.rows = [Object.assign({}, u.data.rows[0], { peerDone: null, result: { attitude: null, performance: null, adjAtt: 0, adjPerf: 0, subtotal: null, total: null, grade: null, wageIdx: -1, attCount: 1, perfCount: 1, source: 'live', scoresHidden: true, kindOther: 0 } }),
+    Object.assign({}, u.data.rows[0], { emp: 'E3', name: '測計時丙', peerDone: null })];
+  mountResults(el, ctxWith({ evUnitResults: u }, calls));
+  await flush();
+  assert.match(el.innerHTML, /data-role="peer-count">互評已送 2／2 人/);
+  assert.ok(!/互評還沒送：/.test(el.innerHTML), '不列誰沒送');
+  assert.match(el.innerHTML, /data-role="hidden-mline">評分同事少於 2 位/);
+});
+await t('驗收 #1 人資：peerDone 是布林 → 照列誰還沒送互評', async () => {
+  const { el } = fakeEl(); const calls = [];
+  const u = unit({ windowOpen: true, canFinalize: true, peerDoneCount: 0 });
+  u.data.rows[0] = Object.assign({}, u.data.rows[0], { peerDone: false });
+  mountResults(el, ctxWith({ evUnitResults: u }, calls));
+  await flush();
+  assert.match(el.innerHTML, /互評還沒送：測計時乙/);
+  assert.ok(!/data-role="peer-count"/.test(el.innerHTML));
+});
+await t('驗收 #4 解除公布後還沒重新定稿 → 有定稿權限的人看到醒目提示（這一季＋其他店季）；沒權限的人不出', async () => {
+  const { el } = fakeEl(); const calls = [];
+  const pend = [{ unit: 'u1', unitName: '測試店', quarter: '2026-Q4', at: '2027-01-12' }, { unit: 'u9', unitName: '另一店', quarter: '2026-Q3', at: '2026-10-20' }];
+  mountResults(el, ctxWith({ evUnitResults: unit({ canFinalize: true, published: true, reopened: true, reopenPending: pend }) }, calls));
+  await flush();
+  assert.match(el.innerHTML, /data-role="reopen-pending"/);
+  assert.match(el.innerHTML, /這一季已解除公布、尚未重新定稿/);
+  assert.match(el.innerHTML, /另一店 2026 年第 3 季（2026-10-20 解除）/);
+  const two = fakeEl();
+  mountResults(two.el, ctxWith({ evUnitResults: unit({ canFinalize: false, reopenPending: pend }) }, []));
+  await flush();
+  assert.ok(!/data-role="reopen-pending"/.test(two.el.innerHTML));
+});
+await t('驗收 #2 定稿回應 elsewhere → 提示寫出略過的人與原店', async () => {
+  const { el, click } = fakeEl(); const calls = []; const toasts = [];
+  const ctx = ctxWith({ evUnitResults: unit({ canFinalize: true, published: true }), evFinalize: { ok: true, data: { count: 1, skipped: [], kept: 0, elsewhere: [{ name: '測計時丁', emp: 'E4', unit: 'u2', unitName: '原店' }] } } }, calls);
+  ctx.ui.toast = (m) => toasts.push(m);
+  mountResults(el, ctx);
+  await flush();
+  await click('[data-role="finalize"]');
+  assert.ok(toasts.some((m) => /已在原店定稿、這店略過：測計時丁（原店）/.test(m)), JSON.stringify(toasts));
+});
+await t('驗收 #5 手機版：「不顯示」那列的說明格自己一行、可以換行（不跟「看明細 ›」重疊）', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../modules/eval/lib.js', import.meta.url), 'utf8');
+  assert.match(css, /tr\[data-hidden\] td\.evr-mline\{grid-column:1\/4;grid-row:3\}/);
+  assert.match(css, /td\.evr-mline\{min-width:0;white-space:normal;overflow-wrap:anywhere\}/);
+});
 console.log(`\n通過 ${n}／${n}`);

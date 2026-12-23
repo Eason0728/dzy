@@ -194,7 +194,8 @@ const seedEval = (app) => {
   const q = as('pt1', 'evMyScores').data.quarters[0];
   ok(q && q.attItems === null && q.perfItems === null && q.itemsHidden === true, 'MYS-1 ★1 位同事＋自評：我的成績不回 attItems／perfItems（不能拿自評反推）', q && { attItems: q.attItems, perfItems: q.perfItems });
   // fx1223 #9：只有 1 位同事 → 只給實際分數、不拆態度（自評＋小計可扣出那一位的合計）
-  ok(q && typeof q.total === 'number' && q.attitude === null && q.splitHidden === true, 'MYS-1 總分照常回（1 位同事：態度不拆）', q && [q.total, q.attitude]);
+  // fx1223 驗收 #1：只有 1 位同事 → 由星等算出的分數（態度、表現、實際分數）本人也拿不到
+  ok(q && q.total === null && q.attitude === null && q.performance === null && q.scoresHidden === true, 'MYS-1 1 位同事：分數也不給（fx1223）', q && [q.total, q.attitude]);
   const q2 = as('ft1', 'evMyScores').data.quarters[0];
   ok(q2 && q2.attItems === null && q2.itemsHidden === true && q2.peerAttItems === null, 'MYS-2 ★1 位同事、沒自評：attItems 不回（否則＝對方原始分）', q2 && q2.attItems);
   const q3 = as('pt2', 'evMyScores').data.quarters[0];

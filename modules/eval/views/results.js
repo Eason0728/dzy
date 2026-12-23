@@ -50,7 +50,9 @@ export function mountResults(el, ctx) {
     state.unit = d.unit; state.quarter = d.quarter;
     const quarters = quarterList(d.quarter > (state.maxQ || '') ? d.quarter : state.maxQ, 8);
     state.maxQ = quarters[0];
-    const notPeer = d.rows.filter((x) => !x.peerDone).map((x) => x.name);
+    // 互評誰送了：只有評核管理者拿得到逐人（peerDone 是布林）；店長、督導只拿到人數（後端給 null，保護匿名；fx1223 驗收 #1）
+    const peerKnown = d.rows.some((x) => typeof x.peerDone === 'boolean');
+    const notPeer = d.rows.filter((x) => x.peerDone === false).map((x) => x.name);
     const notSelf = d.rows.filter((x) => !x.selfDone).map((x) => x.name);
     const isFt = (x) => x.kind === 'ft';
     const wageIdxOf = (res) => (typeof res.wageIdx === 'number' ? res.wageIdx : -1);
@@ -89,13 +91,13 @@ export function mountResults(el, ctx) {
       }
       const adj = (Number(res.adjAtt) || 0) + (Number(res.adjPerf) || 0);
       if (res.scoresHidden) {
-        // 看的人自己也評了這位同仁、扣掉他只剩 1 位同事 → 後端不給由星等算出的分數（fx1223 #1）；正職 KPI 是他自己打的照顯示
+        // 扣掉看的人之後評分的同事少於 2 位 → 後端不給由星等算出的分數（fx1223 #1）；正職 KPI 是主管打的照顯示
         const perfH = isFt(x) ? (res.performance === null ? '<span class="evr-dash">未計</span>' : esc(r1(res.performance))) : dash;
         return `<tr data-role="ev-row" data-emp="${esc(x.emp)}" data-tier="" data-locked="${x.locked ? 1 : 0}" data-hidden="1">${nameTd}<td class="evr-title">${esc(x.titleName)}</td>
           <td class="num evr-hide-m">${dash}</td><td class="num evr-hide-m">${perfH}</td>${selfTd}<td class="num evr-hide-m">${dash}</td><td class="num evr-hide-m">${adj ? esc((adj > 0 ? '+' : '') + r1(adj)) : dash}</td>
-          <td class="num evr-total"><span class="tag evr-none" data-role="scores-hidden" title="你也評了這位同仁，扣掉你只剩 1 位同事，顯示分數就能推算出那位同事給的分">不顯示</span></td>
+          <td class="num evr-total"><span class="tag evr-none" data-role="scores-hidden" title="評分的同事（不算你）少於 2 位，顯示分數就能推算出是誰給了幾分">不顯示</span></td>
           <td class="num evr-hide-m">${esc(res.attCount)} 人${x.locked ? ' <span class="tag tag-ok">定稿</span>' : ''}</td>
-          <td class="evr-actc">${actLink(x, res)}</td><td class="evr-mline">你也評了這位同仁、只剩 1 位同事，為保護匿名不顯示分數</td></tr>`;
+          <td class="evr-actc">${actLink(x, res)}</td><td class="evr-mline" data-role="hidden-mline">評分同事少於 2 位，為保護匿名不顯示</td></tr>`;
       }
       const tier = isFt(x) ? (res.performance === null ? 'KPI 未評' : (res.grade || '—')) : (d.wageTiers[wageIdxOf(res)] ? d.wageTiers[wageIdxOf(res)][1] : '—');
       const low = res.total !== null && res.total !== undefined && Number(res.total) < 70;
@@ -110,6 +112,14 @@ export function mountResults(el, ctx) {
         <td class="evr-mline">態度 ${esc(r1(res.attitude))}・表現 ${esc(perf)}・${esc(cnt)}${x.locked ? '・定稿' : ''}</td></tr>`;
     };
 
+    // 解除公布後還沒重新定稿（fx1223 驗收 #4）：只給有定稿權限的人看，醒目提示，不做任何自動動作
+    const pend = d.canFinalize ? (d.reopenPending || []) : [];
+    const pendHere = pend.some((x) => x.unit === d.unit && x.quarter === d.quarter);
+    const pendElse = pend.filter((x) => !(x.unit === d.unit && x.quarter === d.quarter));
+    const reopenBanner = pend.length ? `<div class="card ev-noprint ev-warn-card" data-role="reopen-pending" role="alert">
+        ${pendHere ? `<p><strong>這一季已解除公布、尚未重新定稿。</strong>還沒定稿的同仁現在看不到這一季的成績；主管改完後請按「定稿」重新公布。</p>` : ''}
+        ${pendElse.length ? `<p>${pendHere ? '另外' : ''}以下已解除公布、尚未重新定稿：${pendElse.map((x) => `${esc(x.unitName)} ${esc(qLabel(x.quarter))}（${esc(x.at)} 解除）`).join('、')}</p>` : ''}
+      </div>` : '';
     el.innerHTML = `
       <div class="ev-print-head">${esc(BRAND_NAME[d.brand] || '')}　${esc(d.unitName)}　績效評核　${esc(qLabel(d.quarter))}</div>
       <div class="evr-bar2 ev-noprint">
@@ -122,10 +132,11 @@ export function mountResults(el, ctx) {
         ${d.canFinalize ? `<button type="button" class="btn ${d.finalized ? 'btn-secondary' : 'btn-primary'}" data-role="finalize"${d.finalizeBlocked ? ' disabled' : ''}>${d.finalized ? '重新定稿' : '定稿本季'}</button>${d.finalized ? '<button type="button" class="btn btn-secondary" data-role="unfinalize">解除定稿</button>' : ''}${d.published && !d.reopened ? '<button type="button" class="btn btn-secondary" data-role="reopen">解除公布</button>' : ''}` : ''}
       </div>
       ${d.canFinalize && d.finalizeBlocked ? `<p class="field-hint ev-noprint" data-role="finalize-blocked">${esc(d.finalizeBlocked)}</p>` : ''}
+      ${reopenBanner}
       <div class="evr-sum">${cells}</div>
-      <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，公布後就不能再改分（要改請人資「解除公布」），回饋仍可補寫。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
+      <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，公布後已有分數的人就不能再改分（要改請人資「解除公布」），KPI 還沒評完的人仍可補打，回饋仍可補寫。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
       ${d.windowOpen ? `<div class="card ev-noprint"><div class="card-title">本季填寫進度</div>
-        <p>互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
+        <p>${peerKnown ? `互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}` : `<span data-role="peer-count">互評已送 ${esc(d.peerDoneCount)}／${esc(d.rows.length)} 人</span><small class="ev-note">（為保護匿名，不列出是誰送了互評）</small>`}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
       <div class="evr-card"><div class="evr-title-row">${esc(d.unitName)}　${esc(qLabel(d.quarter))}　總覽</div>
         <div class="table-wrap evr-wrap"><table class="table ev-table evr-table"><thead><tr><th>姓名</th><th>職稱</th><th class="num">態度</th><th class="num">表現</th><th class="num">自評</th><th class="num">管理分數</th><th class="num">獎懲</th><th class="num">總分</th><th class="num">評分人數</th><th><span class="evr-sr">操作</span></th></tr></thead><tbody>
         ${d.rows.map(rowHtml).join('')}
@@ -150,7 +161,8 @@ export function mountResults(el, ctx) {
       const res = await ctx.api.call('eval', 'evFinalize', { unit: d.unit, quarter: d.quarter });
       stop(true);
       if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); return; }
-      ctx.ui.toast(`已定稿 ${res.data.count} 人${res.data.kept ? `；${res.data.kept} 人沿用原定稿（已離職、調店或這次沒算到）` : ''}${res.data.skipped.length ? `；KPI 還沒評完、沒鎖：${res.data.skipped.join('、')}` : ''}`, 'ok');
+      const els = (res.data.elsewhere || []).map((x) => `${x.name}（${x.unitName}）`);
+      ctx.ui.toast(`已定稿 ${res.data.count} 人${res.data.kept ? `；${res.data.kept} 人沿用原定稿（已離職、調店或這次沒算到）` : ''}${res.data.skipped.length ? `；KPI 還沒評完、沒鎖：${res.data.skipped.join('、')}` : ''}${els.length ? `；已在原店定稿、這店略過：${els.join('、')}（要改用這店算，先到原店解除定稿）` : ''}`, 'ok');
       load();
     });
     const unf = el.querySelector('[data-role="unfinalize"]');
@@ -195,7 +207,7 @@ export function mountResults(el, ctx) {
     let html = `<div class="card" data-role="ev-detail"><div class="card-title">${esc(p.name)}　${esc(qLabel(p.quarter))}　明細</div>${lock}`;
     if (res && res.kindOther) html += `<p class="field-hint" data-role="kind-other">有 ${esc(res.kindOther)} 份評分是用另一種身分（計時／正職）的題目評的，題目不同無法合併，這一季以多數那種身分計分、那幾份不計入。</p>`;
     if (res && res.scoresHidden) {
-      html += '<p class="ev-note" data-role="scores-hidden-note">你也評了這位同仁，扣掉你之後只剩 1 位同事評分；顯示分數就能推算出那位同事給的分，所以這一季的分數不顯示給你，請由督導或人資查看。你仍可以打 KPI、加減分、寫回饋。</p>';
+      html += '<p class="ev-note" data-role="scores-hidden-note">評這位同仁的同事（不算你自己）少於 2 位；顯示分數就能推算出是誰給了幾分，所以這一季由互評算出的分數不顯示給你，要看請找人資。你仍可以打 KPI、加減分、寫回饋。</p>';
     } else if (res) {
       html += `<div class="table-wrap"><table class="table ev-table"><tbody>
         <tr class="sub"><td>職能態度（${res.attCount || 0} 人評，含自評）</td><td class="num">${r1(res.attitude)}</td></tr>${itemRows(res.attLabels, res.attItems)}
