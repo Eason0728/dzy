@@ -362,7 +362,7 @@ armFetchGuard();
 // 5. 依賴 import（auth／registry／config 是單例；shell.js 每個情境各自動態 import）
 // ============================================================
 
-import { __setTransport, logout as authLogout } from '../platform/auth.js';
+import { __setTransport, logout as authLogout, restore as authRestore } from '../platform/auth.js';
 import { MODULES } from '../platform/registry.js';
 import { BACKENDS } from '../platform/config.js';
 
@@ -1939,15 +1939,17 @@ const FT_SEG = '這一段沒有要處理的事';
 const FT_SEG_FAIL = '有功能暫時讀不到，這一段其他沒有要處理的事';
 
 /** 開一個情境：bodies＝{ 模組代號: 模組本體 }；muted＝這個帳號關掉提醒的模組代號 */
-async function ftOpen(bodies, { hash, muted, before } = {}) {
+async function ftOpen(bodies, { hash, muted, oldUi, mobile, before } = {}) {
   await resetGlobalState();
-  fakeDocument.documentElement.setAttribute('data-ui', 'new');
+  if (!oldUi) fakeDocument.documentElement.setAttribute('data-ui', 'new');   // 舊外觀（?ui=old）＝沒有 data-ui
+  if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
-      id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...body }
-    }) }) });
+    const { __entry, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...hooks } });
+    if (__entry) manifest.entry = __entry;
+    MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
     perms.push(`${ns}.read`);
   }
   const uid = `uft${caseCounter + 1}`;
@@ -1968,6 +1970,14 @@ function ftList(appEl) {
   const box = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo');
   assert.ok(box, '找得到清單區');
   const pick = (cls) => findAllDescendants(box, (n) => n.classList && n.classList.contains(cls));
+  const hero = (role) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === role);
+  if (hero('home-title')) {
+    // 手機版 A 版首頁沒有清單裡那一行：同一句寫在深藍第一句，讀取中／讀不到的件數寫在下面小字。
+    // 這個版面沒有綠色樣式，第二欄只代表「這句是不是寫沒有事」。
+    const title = hero('home-title').textContent;
+    const notes = (hero('home-sub').textContent.match(/還有 \d+ 個功能讀取中|\d+ 個功能暫時讀不到/g) || []).map((x) => (x.startsWith('還有') ? `${x}…` : x));
+    return { empty: pick('m-row').length ? [] : [[title, title === FT_OK]], notes };
+  }
   return { empty: pick('m-empty').map((n) => [n.textContent, n.classList.contains('ok')]), notes: pick('m-note').map((n) => n.textContent) };
 }
 
@@ -2112,6 +2122,142 @@ await at('手機「待處理」頁：沒有待辦但讀不到（含只靠 badge 
     assert.deepEqual(ftList(p.appEl), { empty: [[FT_FAIL, false]], notes: [] });
   }
 });
+
+await at('首頁：篩到空的段、有功能讀不到但還有功能讀取中 → 照舊「這一段沒有要處理的事」，讀完才換讀不到版本', async () => {
+  let release;
+  const appEl = await ftOpen({
+    'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] },
+    'ft-bad': { alerts: ftBoom },
+    'ft-slow': { alerts: () => new Promise((res) => { release = res; }) }
+  });
+  await ftSeg(appEl, 'overdue');
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG, false]]);
+  release([]);
+  await flush(20);
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG_FAIL, false]]);
+});
+
+// 舊外觀（?ui=old）：只靠 badge() 的功能讀不到，也不能寫綠色的「沒有事」
+for (const [where, opts] of [['待處理頁', { hash: '#/todo' }], ['手機首頁', { mobile: true }]]) {
+  await at(`舊外觀${where}：只靠 badge 的功能讀不到、沒有待辦 → 中性新文字，不加「N 個功能暫時讀不到」`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
+    assert.equal(fakeDocument.documentElement.getAttribute('data-ui'), null);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  });
+
+  await at(`舊外觀${where}：全部讀得到 → 綠色原文`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-badge': { badge: async () => 0 } }, { ...opts, oldUi: true });
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+  });
+
+  await at(`舊外觀${where}：有待辦列時只靠 badge 的功能讀不到 → 畫面照舊（沒有空清單那句、不加說明行）`, async () => {
+    const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
+    // A 版手機首頁例外（主線是「不加說明行」）：讀不到的功能要看得到提示，寫在深藍底小字一次
+    assert.deepEqual(ftList(appEl), { empty: [], notes: opts.mobile ? ['1 個功能暫時讀不到'] : [] });
+  });
+}
+
+// ============================================================
+// 2026-12-24 模組本體載入失敗／沒有本體：舊外觀也要留下紀錄，不能一直「讀取中…」
+// ============================================================
+
+/** 本體載入失敗；sw.broken 改成 false 後再載就成功（模擬重新載入恢復） */
+function ftBroken(hooks = { alerts: async () => [] }) {
+  const sw = { broken: true };
+  return { sw, body: { __entry: () => (sw.broken
+    ? Promise.reject(new Error('本體載入失敗（測試）'))
+    : Promise.resolve({ default: { mount: async () => undefined, ...hooks } })) } };
+}
+const ftNoBody = { __entry: () => Promise.resolve({}) };
+const ftHanging = { __entry: ftNever };
+const ftRowBody = { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] };
+async function ftGo(hash) {
+  fakeWindow.location.hash = hash;
+  await flush(20);
+}
+
+for (const [where, opts, back] of [
+  ['舊外觀手機首頁', { mobile: true, oldUi: true }, '#/home'],
+  ['舊外觀待處理頁', { hash: '#/todo', oldUi: true }, '#/todo'],
+  ['新外觀待處理頁', { hash: '#/todo' }, '#/todo']
+]) {
+  await at(`${where}：本體載入失敗、沒有其他待辦 → 讀不到，不是讀取中`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-load': ftBroken().body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  });
+
+  await at(`${where}：本體載入失敗、有其他待辦 → 「1 個功能暫時讀不到」`, async () => {
+    const appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-load': ftBroken().body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: ['1 個功能暫時讀不到'] });
+  });
+
+  await at(`${where}：沒有本體 → 不算失敗、也不卡讀取中`, async () => {
+    let appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-nobody': ftNoBody }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+    appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-nobody': ftNoBody }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: [] });
+  });
+
+  await at(`${where}：本體還在載入 → 照舊讀取中`, async () => {
+    let appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-hang': ftHanging }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [['讀取中…', false]], notes: [] });
+    appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-hang': ftHanging }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: ['還有 1 個功能讀取中…'] });
+  });
+
+  await at(`${where}：載入失敗後重新載入成功 → 恢復正常`, async () => {
+    const broken = ftBroken();
+    const appEl = await ftOpen({ 'ft-load': broken.body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+    broken.sw.broken = false;
+    await ftGo('#/account');
+    await ftGo(back);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+  });
+}
+
+/** 電腦版首頁某個功能卡裡的字 */
+function ftCard(appEl, id) {
+  const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === id);
+  assert.ok(list, '找得到功能卡');
+  return findAllDescendants(list, (n) => n.classList && (n.classList.contains('tx') || n.classList.contains('todo-empty'))).map((n) => n.textContent);
+}
+
+await at('舊外觀電腦版首頁卡片：載入失敗＝暫時讀不到、沒有本體＝模組說明（不停在讀取中）、還在載＝讀取中', async () => {
+  const appEl = await ftOpen({ 'ft-load': ftBroken().body, 'ft-nobody': ftNoBody, 'ft-hang': ftHanging }, { oldUi: true });
+  assert.deepEqual(ftCard(appEl, 'ft-load'), ['暫時讀不到']);
+  assert.deepEqual(ftCard(appEl, 'ft-nobody'), ['示範描述']);
+  assert.deepEqual(ftCard(appEl, 'ft-hang'), ['讀取中…']);
+});
+
+await at('新外觀首頁：本體載入失敗按「再讀一次」成功 → 回綠色原文', async () => {
+  const broken = ftBroken();
+  const appEl = await ftOpen({ 'ft-load': broken.body });
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+  broken.sw.broken = false;
+  await ftRetry(appEl, 'ft-load');
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+});
+
+for (const [kind, settle] of [
+  ['載入失敗', (p) => p.rej(new Error('本體載入失敗（測試）'))],
+  ['沒有本體', (p) => p.res({})]
+]) {
+  await at(`登出後本體才回來（${kind}）→ 不寫入紀錄`, async () => {
+    let first = null;
+    const entry = () => (first ? ftNever() : new Promise((res, rej) => { first = { res, rej }; }));
+    const appEl = await ftOpen({ 'ft-late': { __entry: entry } }, { oldUi: true });
+    assert.ok(first, '本體正在載入');
+    __setTransport(async () => ({ ok: true, data: {} }));
+    await authLogout();   // 只清登入身分、不走殼的 doLogout（它最後會整份清掉，看不出中間有沒有寫）
+    settle(first);
+    await flush(20);
+    seedSession({ id: 'uft-again', name: '虛構同仁', role: 'manager', node: '' }, ['ftlate.read']);
+    await authRestore();
+    await ftGo('#/todo');
+    assert.deepEqual(ftList(appEl), { empty: [['讀取中…', false]], notes: [] });
+  });
+}
 
 // ============================================================
 // 收尾

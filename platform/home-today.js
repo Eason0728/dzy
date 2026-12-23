@@ -59,8 +59,8 @@ export function cleanSubTags(it) {
 
 /**
  * 殼寫進 alertCache 的一筆（loadHomeGroup 讀完一個功能後）。failed 是舊外觀與「待處理」頁一直在用的欄位（意義不變：alerts() 逾時、拋錯＝讀不到），
- * badgeFailed 是新外觀首頁專用：這個功能沒有（或這次沒回）alerts()、只靠 badge()，而 badge() 逾時或拋錯——這時不知道有沒有待辦，
- * 不能放進「都處理好了」，要進「暫時讀不到」（2026-12-16）。舊外觀不看 badgeFailed，畫面維持原樣。
+ * badgeFailed 另外記一種：這個功能沒有（或這次沒回）alerts()、只靠 badge()，而 badge() 逾時或拋錯——這時不知道有沒有待辦，
+ * 不能放進「都處理好了」，要進「暫時讀不到」（2026-12-16）。舊外觀只在空清單那句看 badgeFailed（不寫「沒有事」，2026-12-24），其他畫面維持原樣。
  * badge() 正常回 null／0＝真的沒有待辦，不是失敗。
  * @param {{hasAlerts:boolean, cleaned:(object[]|undefined|null), badgeFailed:boolean, value:(number|null)}} r
  *   cleaned：cleanAlerts 結果（undefined＝alerts() 回的不是陣列＝讀不到；null＝沒有跑 alerts）

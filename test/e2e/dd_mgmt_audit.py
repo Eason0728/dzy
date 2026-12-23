@@ -26,6 +26,11 @@ from common import AUDIT_SECRET, MockBackend, USERS, finish, login, start_server
 CHECKS = [0]
 
 
+def ym_label(m):
+    """草稿一覽的月份標籤（2026-12-24 起帶年份）：'2026-02' → '2026 年 2 月'"""
+    return '%s 年 %d 月' % (m[:4], int(m[5:7]))
+
+
 def check(cond, label):
     CHECKS[0] += 1
     common.check(cond, label)
@@ -587,8 +592,8 @@ def acct_stock_fill(page, mock):
     rows = texts(page, '#audit-drafts-list .audit-draft-resume')
     exp_rows = sorted([(own_b['month'], s1, '%s　%s（只填異常項·已填 0 項）'), (own_a['month'], s0, '%s　%s（完整 20 項·已填 1 項）')], key=lambda x: (x[0], x[1]), reverse=True)
     # 系統排序：新月份在前；同月依店代碼升冪 → own_b(03) 先、own_a(02) 後
-    exp_labels = ['%s　%s（只填異常項·已填 0 項）' % (DS.name_of[s1], month_label(draft_month_b)),
-                  '%s　%s（完整 20 項·已填 1 項）' % (DS.name_of[s0], month_label(draft_month_a))]
+    exp_labels = ['%s　%s（只填異常項·已填 0 項）' % (DS.name_of[s1], ym_label(draft_month_b)),
+                  '%s　%s（完整 20 項·已填 1 項）' % (DS.name_of[s0], ym_label(draft_month_a))]
     # 若 own_b 沒有內容（items 空、vault 只有 tip_amount）仍算有內容（tip_amount 非空）
     check(rows == exp_labels, '草稿一覽只列自己的兩份、不列別人的與舊格式：%s' % rows)
     cm.scan(page, 'stock-fill')
@@ -1079,7 +1084,7 @@ def acct_ops_fill(page, mock):
     select(page, '#ops-store', store, '營運填寫店別下拉')
     select(page, '#ops-month', month, '營運填寫月份下拉')
     links = texts(page, '#ops-drafts .ops-draft-link')
-    check(links == ['%s %s' % (DS.name_of[s0], month_label('2026-01'))], '營運草稿一覽只列自己的：%s' % links)
+    check(links == ['%s %s' % (DS.name_of[s0], ym_label('2026-01'))], '營運草稿一覽只列自己的：%s' % links)
     cm.scan(page, 'ops-fill')
     cm.click(page, '#ops-drafts .ops-draft-link', '點草稿連結')
     page.wait_for_function("(s) => document.querySelector('#ops-store').value === s && document.querySelector('#ops-auditor').value === '草稿人'", arg=s0, timeout=5000)

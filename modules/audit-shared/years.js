@@ -57,3 +57,9 @@ export function clampMonth(month, now) {
   const m = String(month || '');
   return isAuditYear(m.slice(0, 4), now) ? m : FIRST_YEAR + '-01';
 }
+
+/** 草稿一覽用的月份標籤：'2026-06' → '2026 年 6 月'（跨年後同月份的草稿才分得出來）；格式不對原樣回傳。 */
+export function yearMonthLabel(month) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  return m ? m[1] + ' 年 ' + Number(m[2]) + ' 月' : String(month || '');
+}
