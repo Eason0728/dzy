@@ -151,7 +151,9 @@ t('首頁第一句：件數、逾期、今天；沒有事、讀取中、讀不�
   assert.match(head({ total: 2 }).sub, /沒有逾期/);
   assert.equal(head({}).title, '目前沒有你要處理的事');
   assert.equal(head({ loading: 3 }).title, '讀取中…');
-  assert.match(head({ failed: 2 }).sub, /2 個功能暫時讀不到/);
+  assert.equal(head({ failed: 2 }).title, '有功能暫時讀不到，其他沒有你要處理的事');
+  assert.match(head({ failed: 2 }).sub, /2 個功能沒列進來/);
+  assert.doesNotMatch(head({ failed: 2 }).sub, /讀不到/, '第一句已經講了讀不到，小字不重複');
   assert.notEqual(head({ failed: 2 }).title, head({}).title, '讀不到不能說成沒有事');
   assert.match(head({ total: 1, today: 1, loading: 2, failed: 1 }).sub, /還有 2 個功能讀取中；1 個功能暫時讀不到/);
 });

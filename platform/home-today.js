@@ -118,6 +118,25 @@ export function doneBarText(doneStates) {
   return n > 0 || !muted ? `都處理好了 ${n} 個功能` : `提醒已關閉 ${muted} 個功能`;
 }
 
+const EMPTY_TEXTS = {   // [全部讀得到, 有功能讀不到]
+  all: ['目前沒有你要處理的事', '有功能暫時讀不到，其他沒有你要處理的事'],
+  segment: ['這一段沒有要處理的事', '有功能暫時讀不到，這一段其他沒有要處理的事'],
+  today: ['今天沒有要緊的事', '有功能暫時讀不到，今天其他沒有要緊的事']
+};
+
+/**
+ * 清單上一行待辦都沒有時要寫的那句話（首頁與「待處理」共用，2026-12-24）：有功能讀不到就不能照樣寫「沒有事」、
+ * 更不能是綠色，否則跟下面的失敗卡矛盾。loading 為真＝照舊「讀取中…」。
+ * @param {{loading:boolean, failed:boolean, scope:('all'|'segment'|'today')}} r
+ *   scope：all 整份清單｜segment 首頁篩選的某一段（本來就不是綠色）｜today 這週還有、今天沒有
+ * @returns {{text:string, ok:boolean}} ok＝套綠色樣式
+ */
+export function emptyState(r) {
+  if (r.loading) return { text: '讀取中…', ok: false };
+  const [normal, unread] = EMPTY_TEXTS[r.scope];
+  return { text: r.failed ? unread : normal, ok: !r.failed && r.scope !== 'segment' };
+}
+
 /** 各段件數（件數＝清單上的行數）；all 含「提醒」，已逾期／今天／這週各自只數那一段 */
 export function segCounts(rows) {
   const n = { all: 0, overdue: 0, today: 0, week: 0 };
@@ -195,9 +214,12 @@ export function homeHeadline(c) {
   const wait = c.loading ? `還有 ${c.loading} 個功能讀取中` : '';
   const bad = c.failed ? `${c.failed} 個功能暫時讀不到` : '';
   if (!c.total) {
-    if (c.loading) return { title: '讀取中…', sub: '正在看有沒有你要處理的事' };
-    if (c.failed) return { title: '目前沒看到要處理的事', sub: `${bad}，可能還有沒列出來的` };
-    return { title: '目前沒有你要處理的事', sub: '有新的事會列在這裡' };
+    // 這句跟電腦版首頁、「待處理」頁同一份判斷與文字（emptyState）：還在讀或有功能讀不到就不能寫「沒有事」
+    const { text: title } = emptyState({ loading: !!c.loading, failed: !!c.failed, scope: 'all' });
+    if (c.loading) return { title, sub: '正在看有沒有你要處理的事' };
+    // 上面那句已經講了讀不到，小字不再重複
+    if (c.failed) return { title, sub: `${c.failed} 個功能沒列進來，下面可以再讀一次` };
+    return { title, sub: '有新的事會列在這裡' };
   }
   const parts = [c.overdue ? `${c.overdue} 件已逾期` : '', c.today ? `${c.today} 件今天要完成` : ''].filter(Boolean);
   return { title: `還有 ${c.total} 件事要處理`, sub: [parts.length ? parts.join('，') : '沒有逾期，這週內完成就好', wait, bad].filter(Boolean).join('；') };

@@ -200,6 +200,14 @@ class FakeElement extends withEvents(Object) {
     child.parentNode = null;
     return child;
   }
+  // 同真實 DOM：節點已經掛在別處會先搬走（新外觀首頁把功能卡在左欄／右欄之間搬）
+  insertBefore(child, ref) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i === -1) this.children.push(child); else this.children.splice(i, 0, child);
+    return child;
+  }
   contains(node) {
     let n = node;
     while (n) {
@@ -1919,6 +1927,190 @@ await at('手機：從「待處理」切到「我」，標題不會黏成「待�
   dispatchClick(mTab(appEl, 'account')); await flush();
   assert.equal(mTitle(appEl).textContent, '', '用 textContent 寫的字已清掉');
   assert.equal(mTitle(appEl).children[0].textContent, '測試員');
+});
+
+// ============================================================
+// 2026-12-24 有功能讀不到時，不可以再寫綠色的「目前沒有你要處理的事」（新外觀首頁＋「待處理」頁）
+// ============================================================
+
+const FT_OK = '目前沒有你要處理的事';
+const FT_FAIL = '有功能暫時讀不到，其他沒有你要處理的事';
+const FT_SEG = '這一段沒有要處理的事';
+const FT_SEG_FAIL = '有功能暫時讀不到，這一段其他沒有要處理的事';
+
+/** 開一個情境：bodies＝{ 模組代號: 模組本體 }；muted＝這個帳號關掉提醒的模組代號 */
+async function ftOpen(bodies, { hash, muted, before } = {}) {
+  await resetGlobalState();
+  fakeDocument.documentElement.setAttribute('data-ui', 'new');
+  const perms = [];
+  for (const [id, body] of Object.entries(bodies)) {
+    const ns = id.replace(/-/g, '');
+    MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+      id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...body }
+    }) }) });
+    perms.push(`${ns}.read`);
+  }
+  const uid = `uft${caseCounter + 1}`;
+  if (muted) {
+    fakeWindow.localStorage = localStorage;   // 殼從 window.localStorage 讀提醒開關
+    localStorage.setItem(`dzy.u.${uid}.alert_off`, JSON.stringify(muted));
+  }
+  seedSession({ id: uid, name: '虛構同仁', role: 'manager', node: '' }, perms);
+  if (before) before();   // 手機情境：開機前把假 window 換成手機
+  if (hash) fakeWindow.location.hash = hash;
+  await freshShellImport();
+  await flush(20);
+  return getAppEl();
+}
+
+/** 清單區（首頁左欄／待處理清單）裡的那句空清單文字與樣式、其他說明行 */
+function ftList(appEl) {
+  const box = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo');
+  assert.ok(box, '找得到清單區');
+  const pick = (cls) => findAllDescendants(box, (n) => n.classList && n.classList.contains(cls));
+  return { empty: pick('m-empty').map((n) => [n.textContent, n.classList.contains('ok')]), notes: pick('m-note').map((n) => n.textContent) };
+}
+
+async function ftClick(appEl, pred) {
+  const b = findDescendant(appEl, (n) => n.getAttribute && pred(n));
+  assert.ok(b, '找得到要點的按鈕');
+  b.dispatchEvent({ type: 'click', target: b, bubbles: true });
+  await flush(20);
+}
+const ftSeg = (appEl, id) => ftClick(appEl, (n) => n.getAttribute('data-hn-seg') === id);
+const ftRetry = (appEl, id) => ftClick(appEl, (n) => n.getAttribute('data-hn-retry') === id);
+const ftBoom = () => { throw new Error('讀不到（測試）'); };
+const ftNever = () => new Promise(() => {});
+
+await at('首頁：沒有待辦且全部讀得到 → 綠色原文；關掉提醒、alerts() 回 undefined 都不算讀不到', async () => {
+  const appEl = await ftOpen({
+    'ft-empty': { alerts: async () => [] },
+    'ft-none': { alerts: async () => undefined },
+    'ft-muted': { alerts: ftBoom, badge: ftBoom }
+  }, { muted: ['ft-muted'] });
+  assert.ok(findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'muted-hint'), '關掉提醒有生效');
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+});
+
+await at('首頁：沒有待辦但有功能讀不到（alerts 拋錯）→ 中性樣式新文字', async () => {
+  const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-bad': { alerts: ftBoom } });
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+await at('首頁：只靠 badge 的功能 badge 拋錯（失敗卡）→ 中性樣式新文字', async () => {
+  const appEl = await ftOpen({ 'ft-badge': { badge: ftBoom } });
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+await at('首頁：有功能讀不到但還有功能讀取中 → 照舊「讀取中…」', async () => {
+  const appEl = await ftOpen({ 'ft-bad': { alerts: ftBoom }, 'ft-slow': { alerts: ftNever } });
+  assert.deepEqual(ftList(appEl).empty, [['讀取中…', false]]);
+});
+
+await at('首頁：有待辦列時有功能讀不到 → 全部篩選不出現那句；切到沒東西的段用「這一段」的讀不到版本', async () => {
+  const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-bad': { alerts: ftBoom } });
+  assert.deepEqual(ftList(appEl).empty, []);
+  await ftSeg(appEl, 'overdue');
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG_FAIL, false]]);
+  await ftSeg(appEl, 'week');
+  assert.deepEqual(ftList(appEl).empty, []);
+});
+
+await at('首頁：有待辦列、全部讀得到 → 沒東西的段照舊原文', async () => {
+  const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] } });
+  await ftSeg(appEl, 'today');
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG, false]]);
+});
+
+await at('首頁：沒有任何待辦列時按篩選鈕，讀不到仍是讀不到版本', async () => {
+  const appEl = await ftOpen({ 'ft-bad': { alerts: ftBoom } });
+  await ftSeg(appEl, 'today');
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+await at('首頁「再讀一次」：讀取中 → 恢復就回綠色原文；又失敗維持中性文字', async () => {
+  let release;
+  let calls = 0;
+  const appEl = await ftOpen({ 'ft-flaky': { alerts: () => {
+    calls += 1;
+    if (calls === 1) return ftBoom();
+    return new Promise((res, rej) => { release = { res, rej }; });
+  } } });
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+  await ftRetry(appEl, 'ft-flaky');
+  assert.deepEqual(ftList(appEl).empty, [['讀取中…', false]]);
+  release.rej(new Error('又失敗'));
+  await flush(20);
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+  await ftRetry(appEl, 'ft-flaky');
+  release.res([]);
+  await flush(20);
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+});
+
+await at('待處理頁：沒有待辦但讀不到 → 中性新文字，不再另外重複一行「N 個功能暫時讀不到」', async () => {
+  const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-bad': { alerts: ftBoom } }, { hash: '#/todo' });
+  assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+});
+
+await at('待處理頁：只靠 badge 的功能讀不到（首頁有失敗卡）→ 同樣是中性新文字', async () => {
+  const appEl = await ftOpen({ 'ft-badge': { badge: ftBoom } }, { hash: '#/todo' });
+  assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+});
+
+await at('待處理頁：全部讀得到＝綠色原文；有功能讀取中＝「讀取中…」＋原本的讀不到行', async () => {
+  let appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] } }, { hash: '#/todo' });
+  assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+  appEl = await ftOpen({ 'ft-bad': { alerts: ftBoom }, 'ft-slow': { alerts: ftNever } }, { hash: '#/todo' });
+  assert.deepEqual(ftList(appEl), { empty: [['讀取中…', false]], notes: ['1 個功能暫時讀不到'] });
+});
+
+await at('待處理頁：有待辦列時讀不到 → 畫面照舊（沒有空清單那句，保留「N 個功能暫時讀不到」）', async () => {
+  const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-bad': { alerts: ftBoom } }, { hash: '#/todo' });
+  assert.deepEqual(ftList(appEl), { empty: [], notes: ['1 個功能暫時讀不到'] });
+});
+
+// ---- 手機版 A 版：深藍那一句與「待處理」頁的三種狀態（2026-12-24，跟上面電腦版同一份 emptyState） ----
+
+const ftPhone = async (bodies, hash) => {
+  let st;
+  const appEl = await ftOpen(bodies, { before: () => { st = makePhone(hash || ''); } });
+  const byRole = (r) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === r);
+  return { appEl, st, title: () => byRole('home-title').textContent, sub: () => byRole('home-sub').textContent };
+};
+const ftCount = (appEl, re) => findAllDescendants(appEl, (n) => n.children.length === 0 && re.test(String(n.textContent))).length;
+
+await at('手機首頁第一句：沒有待辦且全部讀得到 → 「目前沒有你要處理的事」', async () => {
+  const p = await ftPhone({ 'ft-empty': { alerts: async () => [] } });
+  assert.equal(p.title(), FT_OK);
+});
+
+await at('手機首頁第一句：沒有待辦但有功能讀不到 → 不寫「沒有事」，寫讀不到版本，小字不重複', async () => {
+  for (const bad of [{ alerts: ftBoom }, { badge: ftBoom }]) {
+    const p = await ftPhone({ 'ft-empty': { alerts: async () => [] }, 'ft-bad': bad });
+    assert.equal(p.title(), FT_FAIL);
+    assert.doesNotMatch(p.sub(), /讀不到/);
+    assert.equal(ftCount(p.appEl, /^目前沒有你要處理的事$/), 0, '畫面上任何地方都沒有「沒有事」');
+  }
+});
+
+await at('手機首頁第一句：讀取中（就算已經有功能讀不到）→ 「讀取中…」', async () => {
+  const p = await ftPhone({ 'ft-bad': { alerts: ftBoom }, 'ft-slow': { alerts: ftNever } });
+  assert.equal(p.title(), '讀取中…');
+  assert.equal(ftCount(p.appEl, /^(目前|有功能暫時讀不到，其他)沒有你要處理的事$/), 0, '讀取中不能寫出任何一句「沒有事」');
+});
+
+await at('手機首頁：有待辦時照舊「還有 N 件」，讀不到的提示在小字裡一次', async () => {
+  const p = await ftPhone({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-bad': { alerts: ftBoom } });
+  assert.equal(p.title(), '還有 1 件事要處理');
+  assert.equal(p.sub().split('1 個功能暫時讀不到').length, 2);
+});
+
+await at('手機「待處理」頁：沒有待辦但讀不到（含只靠 badge 的功能）→ 中性讀不到版本，不再多一行', async () => {
+  for (const bad of [{ alerts: ftBoom }, { badge: ftBoom }]) {
+    const p = await ftPhone({ 'ft-bad': bad }, '#/todo');
+    assert.deepEqual(ftList(p.appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  }
 });
 
 // ============================================================

@@ -48,7 +48,7 @@ import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
 import { sanitizeTabs, pickDynamicView, alertViewId, tabLinkOf, TAB_ID_RE } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday, mergeTodos } from './todo.js';
-import { HOME_SEGS, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags, homeDateLong, homeHeadline } from './home-today.js';
+import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags, homeDateLong, homeHeadline } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
@@ -1182,11 +1182,13 @@ function collectTodos() {
   const items = [];
   let loading = 0;
   let failed = 0;
+  let unread = false;   // 有任何功能讀不到（含新外觀首頁當成「暫時讀不到」的 badgeFailed）→ 空清單那句不能寫「沒有事」
   const today = taipeiToday();
   for (const m of permittedModules) {
     const c = alertCache[m.id];
     if (!c) { loading++; continue; }
-    if (c.failed || (c.badgeFailed && isMobileWidth())) { failed++; continue; }
+    if (c.failed || (c.badgeFailed && isMobileWidth())) { failed++; unread = true; continue; }
+    if (c.badgeFailed && uiNewOn()) unread = true;   // 不加進 failed：「N 個功能暫時讀不到」那行照舊
     if (c.items) {
       for (const it of c.items) items.push({ m, key: m.id, level: it.level, group: groupOf(it, today), text: it.text, sub: it.sub, tags: it.tags, target: alertTarget(m, it) || moduleHomeTarget(m) });
     } else if (typeof c.badge === 'number' && c.badge > 0) {
@@ -1194,7 +1196,7 @@ function collectTodos() {
     }
   }
   // 手機：同一種事只差店名的合成一行（platform/todo.js mergeTodos）；底部數字、首頁第一句的件數都用合併後的行數
-  return { items: isMobileWidth() ? mergeTodos(items) : items, loading, failed };
+  return { items: isMobileWidth() ? mergeTodos(items) : items, loading, failed, unread };
 }
 
 /** 模組磚右上角的數字：要緊＋待處理的件數（提醒不算） */
@@ -1230,13 +1232,16 @@ function todoSub(t) {
 function fillTodoBox(box) {
   const max = Number(box.getAttribute('data-max')) || 0;
   const groups = String(box.getAttribute('data-groups') || '').split(',');
-  const { items, loading, failed } = collectTodos();
+  const { items, loading, failed, unread } = collectTodos();
   const list = items.filter((t) => groups.includes(t.group));
   // 不在這個清單的段（首頁的「提醒」不算）也數進「還有 N 件」
   const rest = items.filter((t) => !groups.includes(t.group) && t.group !== 'info').length;
   clearChildren(box);
+  let saidUnread = false;   // 空清單那句已經講了讀不到，下面不再重複一行
   if (!list.length) {
-    box.appendChild(el('div', { class: loading ? 'm-empty' : 'm-empty ok', text: loading ? '讀取中…' : (rest ? '今天沒有要緊的事' : '目前沒有你要處理的事') }));
+    const empty = emptyState({ loading, failed: unread, scope: rest ? 'today' : 'all' });
+    saidUnread = !loading && unread;
+    box.appendChild(el('div', { class: empty.ok ? 'm-empty ok' : 'm-empty', text: empty.text }));
     if (rest) box.appendChild(el('button', { type: 'button', class: 'm-more', 'data-m-act': 'tab-todo', text: `這週還有 ${rest} 件 → 看全部` }));
   } else {
     let shown = 0;
@@ -1254,7 +1259,7 @@ function fillTodoBox(box) {
     }
     if (loading) box.appendChild(el('div', { class: 'm-note', text: `還有 ${loading} 個功能讀取中…` }));
   }
-  if (failed) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
+  if (failed && !saidUnread) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
   const hint = mutedHint();
   if (hint) box.appendChild(hint);
 }
@@ -1626,7 +1631,8 @@ function layoutHome(root) {
     if (!shownCards) {
       const waiting = loading && !allRows.length;
       const filtered = allRows.length && filter !== 'all';
-      secEls.push(el('div', { class: waiting || filtered ? 'm-empty' : 'm-empty ok', text: waiting ? '讀取中…' : filtered ? '這一段沒有要處理的事' : '目前沒有你要處理的事' }));
+      const empty = emptyState({ loading: waiting, failed: byState('failed').length > 0, scope: filtered ? 'segment' : 'all' });
+      secEls.push(el('div', { class: empty.ok ? 'm-empty ok' : 'm-empty', text: empty.text }));
     }
     const hint = mutedHint();
     if (hint) secEls.push(hint);

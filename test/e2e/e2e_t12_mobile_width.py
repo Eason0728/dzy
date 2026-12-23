@@ -9,7 +9,7 @@
   ⑤ #/me/unit（2026-10-25 單位通訊錄多生日、地址：長地址、空值「—」）
   ⑦ #/me/team（2026-12-03 我的單位多「管理系統帳號」標籤＋未開通統計列＋「只看未開通」按鈕，375／320 寬）
   ⑥ #/staff/list（2026-12-22 同仁名單改版：手機一人一張卡＋全螢幕面板，375／320 寬按鈕不用滑；桌機表格＋右邊 360px 面板）
-④（2026-10-18）登入前畫面：375 寬所有輸入框 computed font-size ≥16px（iPhone 不自動放大）、桌機 1280 寬維持 15px；
+④（2026-10-18）登入前畫面：375 寬所有輸入框 computed font-size ≥16px（iPhone 不自動放大）、桌機 1280 寬也 16px（2026-12-23 主管同意，交辦要求輸入框 ≥16px；原本維持 15px）；
    #/claim 在 375×812 輸入框頂端 <450px（表單緊接照片下方，不沉到底），375×667 表單與按鈕完整可見、無橫向捲動。
 另外量每個畫面裡所有元素的右緣都不超過視窗寬，抓得出是哪一顆撐出來。
 """
@@ -237,7 +237,8 @@ def main():
             desk.goto(base + '/index.html')
             desk.wait_for_selector('.input', timeout=10000)
             dsizes = desk.evaluate("[...document.querySelectorAll('input,select,textarea')].filter(e=>e.type!=='hidden').map(e=>getComputedStyle(e).fontSize)")
-            check(dsizes and all(x == '15px' for x in dsizes), '④桌機 1280 登入頁輸入框維持 15px：%s' % dsizes)
+            # 2026-12-23 主管同意由 15px 改 16px（交辦要求輸入框 ≥16px）；這裡量的是預設的新外觀（沒帶 ?ui=old）
+            check(dsizes and all(x == '16px' for x in dsizes), '④桌機 1280 登入頁輸入框 16px：%s' % dsizes)
             # 登入後的輸入框（同仁名單搜尋等）手機也要 ≥16px
             for pgx, nm in ((adm, '管理者 #/staff'),):
                 pgx.goto(base + '/index.html#/staff/list')   # 手機的 #/staff 是圖示頁（2026-12-23），量那一頁要寫到分頁
