@@ -564,7 +564,7 @@ def main():
             goto(page, base, '#/eval')
             page.wait_for_selector('[data-role="icon-menu"]', timeout=15000)
             CM.scan(page, 'eval 圖示頁')
-            CM.click(page, page.locator('[data-role="icon-item"]', has_text='新人考核'), '圖示頁 → 新人考核', dispatch=True)
+            CM.click(page, page.locator('[data-role="icon-tile"]', has_text='新人考核'), '圖示頁 → 新人考核', dispatch=True)
             page.wait_for_selector('[data-role="ev-newbie"], :text("目前沒有待考核的新人")', timeout=15000)
             check('#/eval/newbie' in page.url, '② 375 從圖示頁進新人考核（網址 %s）' % page.url)
             CM.scan(page, 'eval/newbie')

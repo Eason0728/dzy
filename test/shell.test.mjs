@@ -1580,7 +1580,7 @@ const vtNav = (appEl) => appEl.querySelector('[data-role="view-nav"]');
 const vtTabs = (appEl) => findAllDescendants(vtNav(appEl), (n) => n.classList && n.classList.contains('nav-item'));
 const vtLink = (appEl) => findDescendant(vtNav(appEl), (n) => n.classList && n.classList.contains('vt-link'));
 const icMenu = (appEl) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'icon-menu');
-const icItems = (appEl) => (icMenu(appEl) ? findAllDescendants(icMenu(appEl), (n) => n.getAttribute && n.getAttribute('data-role') === 'icon-item') : []);
+const icItems = (appEl) => (icMenu(appEl) ? findAllDescendants(icMenu(appEl), (n) => n.getAttribute && n.getAttribute('data-role') === 'icon-tile') : []);
 const mTitle = (appEl) => findDescendant(appEl, (n) => n.className === 'm-title');
 const mBack = (appEl) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-m-act') === 'back');
 const mTab = (appEl, id) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-m-tab') === id);
@@ -1772,12 +1772,13 @@ const dynCase = async (startHash, extra) => {
 const tabsOf = (n) => vtNames.slice(0, n).map((x, i) => ({ id: 'd' + (i + 1), name: '項目' + x, badge: i === 1 ? 7 : 0 }));
 const hostBehind = (cap) => cap.el.classList.contains('m-behind');
 
-await at('手機（嵌入頁）：先顯示讀取中並在背景載入；項目來了變圖示頁（帶數字、連結在下方）；嵌入頁自己回報分頁不會把人拉走', async () => {
+await at('手機（嵌入頁）：先顯示載入中、看得到嵌入頁；項目來了變圖示頁（帶數字、連結在下方）；嵌入頁自己回報分頁不會把人拉走', async () => {
   const { cap, appEl, hash, st } = await dynCase('#/demo-dy', { tabLink: LINK });
   assert.equal(cap.mounts, 1, '要先載入才知道有哪些項目');
-  assert.ok(findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait'), '顯示讀取中');
-  assert.ok(hostBehind(cap));
+  assert.ok(findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait'), '顯示載入中');
+  assert.ok(!hostBehind(cap), '等的時候不蓋住嵌入頁：選門市、登入失敗馬上看得到'); assert.equal(icMenu(appEl), null);
   cap.ctx.tabs(tabsOf(4)); await flush();
+  assert.ok(hostBehind(cap), '有項目了 → 嵌入頁退到背景');
   assert.deepEqual(icItems(appEl).map((x) => x.getAttribute('data-view')), ['d1', 'd2', 'd3', 'd4']);
   assert.equal(findDescendant(icItems(appEl)[1], (x) => x.classList && x.classList.contains('badge')).textContent, '7');
   const link = findDescendant(icMenu(appEl), (x) => x.getAttribute && x.getAttribute('href') === LINK.href);
@@ -1849,29 +1850,31 @@ await at('手機（嵌入頁）：往回退的途中嵌入頁回報換了分頁�
   assert.equal(hash(), '#/demo-dy'); assert.equal(icItems(appEl).length, 4);
 });
 
-await at('手機（嵌入頁）：等不到項目 → 8 秒後露出嵌入頁原本的畫面；之後項目來了換回圖示頁', async () => {
+await at('手機（嵌入頁）：等不到項目 → 8 秒後收起「載入中」，只剩嵌入頁原本的畫面；之後項目來了換回圖示頁', async () => {
   const timers = installFakeLongTimers();
   try {
     const { cap, appEl } = await dynCase('#/demo-dy', { tabLink: LINK });
-    assert.ok(hostBehind(cap));
+    const wait = findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait');
+    assert.ok(!hostBehind(cap)); assert.ok(!wait.hidden);
     await timers.advance(8100);
-    assert.ok(!hostBehind(cap), '露出嵌入頁'); assert.equal(icMenu(appEl).hidden, true);
+    assert.ok(!hostBehind(cap), '嵌入頁還在前面'); assert.equal(wait.hidden, true);
     assert.ok(vtLink(appEl), '連結改放上方，看得到');
     cap.ctx.tabs(tabsOf(4)); await flush();
     assert.ok(hostBehind(cap)); assert.equal(icItems(appEl).length, 4);
   } finally { timers.restore(); }
 });
 
-await at('手機（嵌入頁）：送來空清單（要選門市、登入失敗）→ 很快露出嵌入頁，不卡在讀取中', async () => {
+await at('手機（嵌入頁）：送來空清單（要選門市、登入失敗）→ 嵌入頁一直看得到，「載入中」很快收起來', async () => {
   const timers = installFakeLongTimers();
   try {
-    const { cap } = await dynCase('#/demo-dy');
+    const { cap, appEl } = await dynCase('#/demo-dy');
     cap.ctx.tabs([]); await flush();
     await timers.advance(1600);
-    assert.ok(hostBehind(cap), '第一次空的多半是正在連線，再等一下');
+    const wait = findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait');
+    assert.ok(!hostBehind(cap)); assert.ok(!wait.hidden, '第一次空的多半是正在連線，再等一下');
     cap.ctx.tabs([]); await flush();
     await timers.advance(1600);
-    assert.ok(!hostBehind(cap));
+    assert.ok(!hostBehind(cap)); assert.equal(wait.hidden, true);
   } finally { timers.restore(); }
 });
 

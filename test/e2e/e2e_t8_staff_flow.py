@@ -133,10 +133,10 @@ def main():
             staff.click('[data-act="edit-profile"]')   # 2026-12-22 改版：修改表單按了「修改資料」才展開
             staff.wait_for_selector('#me-phone')
             staff.click('[data-m-act="back"]')   # 2026-12-23：手機的分頁改在圖示頁，返回就看得到
-            staff.wait_for_selector('[data-role="icon-item"]')
-            tabs = staff.locator('[data-role="icon-item"] .nm').all_inner_texts()
+            staff.wait_for_selector('[data-role="icon-tile"]')
+            tabs = staff.locator('[data-role="icon-tile"] .nm').all_inner_texts()
             check(any('個人資料' in t for t in tabs) and not any('待審核' in t for t in tabs), '一般同仁在「我的資料」看不到「待審核」分頁：%s' % tabs)
-            staff.locator('[data-role="icon-item"]', has_text='個人資料').click()
+            staff.locator('[data-role="icon-tile"]', has_text='個人資料').click()
             staff.click('[data-act="edit-profile"]')
             staff.wait_for_selector('#me-phone')
             staff.fill('#me-phone', '0912000999')

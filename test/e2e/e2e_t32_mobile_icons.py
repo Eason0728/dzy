@@ -120,7 +120,7 @@ def main():
         hash_ = lambda pg: pg.evaluate('() => location.hash')
         title = lambda pg: pg.inner_text('.m-bar .m-title')
         menu = lambda pg: pg.locator('[data-role="icon-menu"]:visible')
-        items = lambda pg: [x.get_attribute('data-view') for x in pg.locator('[data-role="icon-item"]:visible').all()]
+        items = lambda pg: [x.get_attribute('data-view') for x in pg.locator('[data-role="icon-tile"]:visible').all()]
         tabs = lambda pg: pg.locator('[data-role="view-nav"] .nav-item:visible')
 
         def wait_hash(pg, want):
@@ -158,7 +158,7 @@ def main():
                 tile(pg, mid)
                 try:
                     pg.wait_for_function("""() => { const v = (s) => [...document.querySelectorAll(s)].some((n) => n.getClientRects().length);
-                      return v('[data-role="icon-item"]') || /^#\\/[^/]+\\/.+/.test(location.hash) || v('.bulletin-frame:not(.m-behind *)'); }""", timeout=6000)
+                      return v('[data-role="icon-tile"]') || /^#\\/[^/]+\\/.+/.test(location.hash) || v('.bulletin-frame:not(.m-behind *)'); }""", timeout=6000)
                 except Exception:
                     bad.append('%s 沒有畫面' % mid)
                 pg.wait_for_timeout(120)
@@ -168,7 +168,7 @@ def main():
                     if n < 3: bad.append('%s 只有 %d 項卻有圖示頁' % (mid, n))
                     if hash_(pg) != '#/' + mid: bad.append('%s 圖示頁網址 %s' % (mid, hash_(pg)))
                     if tabs(pg).count(): bad.append('%s 圖示頁上面還有分頁列' % mid)
-                    pg.locator('[data-role="icon-item"]:visible').last.click()
+                    pg.locator('[data-role="icon-tile"]:visible').last.click()
                     if tabs(pg).count(): bad.append('%s 進到某一項還有分頁列' % mid)
                     if not title(pg): bad.append('%s 沒有標題' % mid)
                     back(pg, 'arrow')
@@ -207,8 +207,8 @@ def main():
             ok, lens = [], []
             for k in range(3):
                 tile(pg, 'attendance')
-                pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=8000)
-                pg.click('[data-role="icon-item"][data-view="request"]')
+                pg.wait_for_selector('[data-role="icon-tile"]:visible', timeout=8000)
+                pg.click('[data-role="icon-tile"][data-view="request"]')
                 pg.wait_for_function("() => document.querySelector('.m-title').textContent === '申請審核'")
                 pg.wait_for_timeout(300)
                 for t in ('qr', 'roster'):
@@ -218,7 +218,7 @@ def main():
                 pg.wait_for_timeout(200)
                 lens.append(pg.evaluate('() => history.length'))
                 back(pg, how); ok.append(wait_hash(pg, '#/attendance') == '#/attendance')
-                pg.wait_for_selector('[data-role="icon-item"]:visible')
+                pg.wait_for_selector('[data-role="icon-tile"]:visible')
                 back(pg, how); ok.append(wait_hash(pg, '#/apps') == '#/apps')
             check(all(ok), '%s：嵌入頁裡換分頁後返回三輪都正確 %s' % (how, ok))
             check(lens[2] <= lens[1] + 4, '%s：歷史沒有越按越長：%s' % (how, lens))
@@ -232,8 +232,8 @@ def main():
                 pg.click('[data-m-tab="todo"]')
                 pg.click('[data-m-tab="apps"]')
             tile(pg, 'attendance')
-            pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=8000)
-            pg.click('[data-role="icon-item"][data-view="request"]')
+            pg.wait_for_selector('[data-role="icon-tile"]:visible', timeout=8000)
+            pg.click('[data-role="icon-tile"][data-view="request"]')
             pg.wait_for_timeout(700)
             for t in ('qr', 'roster', 'device'):
                 frame(pg).evaluate('(t) => window.goTab(t)', t)
@@ -249,10 +249,10 @@ def main():
         # ④ 快速進出：圖示頁點某一項，看到的一定是那一項（不會被嵌入頁晚到的訊息拉走）
         pg = page_for('ic-lead')
         tile(pg, 'attendance')
-        pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=8000)
+        pg.wait_for_selector('[data-role="icon-tile"]:visible', timeout=8000)
         bad = []
         for v in ('qr', 'overview', 'device', 'approve', 'notice', 'qr'):
-            pg.click('[data-role="icon-item"][data-view="%s"]' % v)
+            pg.click('[data-role="icon-tile"][data-view="%s"]' % v)
             pg.wait_for_timeout(700)
             got = frame(pg).inner_text('#b')
             if hash_(pg) != '#/attendance/' + v or not got.endswith('：' + v):
@@ -265,22 +265,23 @@ def main():
         # ⑤ 要選門市 → 露出嵌入頁；選好後變回圖示頁；連不上（完全沒訊息）也會露出
         pg = page_for('ic-lead', mode='pick')
         tile(pg, 'storeops')
-        check(pg.locator('[data-role="menu-wait"]:visible').count() == 1, '等嵌入頁時顯示讀取中')
+        check(pg.locator('[data-role="menu-wait"]:visible').count() == 1, '等嵌入頁時顯示載入中')
+        check(pg.locator('iframe').is_visible() and pg.locator('iframe').bounding_box()['height'] > 300, '等的時候就看得到嵌入頁（選門市不用等）')
         pg.wait_for_selector('[data-role="menu-wait"]', state='hidden', timeout=8000)
         box = pg.locator('iframe').bounding_box()
         check(box and box['height'] > 300 and pg.locator('iframe').is_visible(), '要選門市：露出嵌入頁原本的畫面 %s' % box)
         check(pg.locator('[data-role="view-nav"] .vt-link:visible').count() == 1, '露出時「在新分頁開啟」仍看得到')
         frame(pg).evaluate('() => window.pickStore()')
-        pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=5000)
+        pg.wait_for_selector('[data-role="icon-tile"]:visible', timeout=5000)
         check(len(items(pg)) == 9 and not pg.locator('iframe').is_visible(), '選好門市 → 換成圖示頁')
         link = pg.locator('[data-role="icon-menu"] a[data-vt-link]')
         check(link.is_visible() and link.get_attribute('target') == '_blank', '「在新分頁開啟」在圖示頁下方')
-        check(pg.locator('[data-role="icon-item"][data-view="brandnew"] svg').count() == 1, '沒有登記的新功能也有預設圖示')
+        check(pg.locator('[data-role="icon-tile"][data-view="brandnew"] svg').count() == 1, '沒有登記的新功能也有預設圖示')
         # 換店：項目變少
         frame(pg).evaluate("() => window.setItems(['home','cashbook','inventory'])")
-        pg.wait_for_function("() => document.querySelectorAll('[data-role=\"icon-item\"]').length === 3")
+        pg.wait_for_function("() => document.querySelectorAll('[data-role=\"icon-tile\"]').length === 3")
         check(items(pg) == ['home', 'cashbook', 'inventory'], '換店後項目變少，圖示頁跟著更新')
-        pg.click('[data-role="icon-item"][data-view="inventory"]')
+        pg.click('[data-role="icon-tile"][data-view="inventory"]')
         wait_hash(pg, '#/storeops/inventory')
         pg.wait_for_timeout(400)
         frame(pg).evaluate("() => window.setItems(['home','cashbook'])")
@@ -327,13 +328,13 @@ def main():
                     shot(pg, '%s_%s' % (name, tag))
                 for mid, name in (('attendance', '考勤管理'), ('storeops', '營運工具'), ('payroll', '薪酬計算'), ('audit-stock', '盤點抽查')):
                     tile(pg, mid)
-                    pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=8000)
+                    pg.wait_for_selector('[data-role="icon-tile"]:visible', timeout=8000)
                     r = pg.evaluate(MEASURE)
                     if r: bad[name] = r
                     shot(pg, '圖示頁_%s_%s' % (name, tag))
                 if fz == 3 and pg.evaluate("() => parseFloat(getComputedStyle(document.querySelector('.ma-icon')).fontSize)") != 19.5: bad['圖示格字級'] = '不是 15×1.3'
                 tile(pg, 'attendance')
-                pg.click('[data-role="icon-item"][data-view="summary"]')
+                pg.click('[data-role="icon-tile"][data-view="summary"]')
                 pg.wait_for_timeout(400)
                 r = pg.evaluate(MEASURE)
                 if r: bad['某一項'] = r
@@ -349,7 +350,7 @@ def main():
         pg.context.close()
         pg = page_for('admin')
         tile(pg, 'pnl')
-        pg.wait_for_selector('[data-role="icon-item"]:visible')
+        pg.wait_for_selector('[data-role="icon-tile"]:visible')
         pg.set_viewport_size({'width': 1100, 'height': 800})
         pg.wait_for_selector('[data-role="view-nav"] .nav-item.is-active')
         check(menu(pg).count() == 0 and hash_(pg) == '#/pnl/month', '圖示頁轉成電腦寬度 → 打開那個功能的第一個分頁：%s' % hash_(pg))

@@ -1112,7 +1112,7 @@ function onViewContentClick(e) {
   if (seg) { setHomeFilter(seg.getAttribute('data-hn-seg')); return; }
   const retry = findAncestorWithAttr(e.target, 'data-hn-retry');
   if (retry) { retryHomeModule(retry.getAttribute('data-hn-retry')); return; }
-  const item = findAncestorWithAttr(e.target, 'data-role', 'icon-item');
+  const item = findAncestorWithAttr(e.target, 'data-role', 'icon-tile');
   if (item) {
     if (currentModule) navigateTo(`#/${currentModule.id}/${item.getAttribute('data-view')}`);
     return;
@@ -2401,17 +2401,20 @@ function closeMenu() {
   menuState = null;
 }
 
-/** 開圖示頁（模組容器已經在背景，或根本還沒掛載） */
+/** 圖示格已經畫出來＝嵌入頁退到背景。還在等嵌入頁交出項目時不蓋住它：選門市、登入失敗馬上看得到、按得到 */
+function menuCovers() { return !!menuState && !menuState.revealed && menuItems(menuState.manifest).length > 0; }
+
+/** 開圖示頁（模組容器由呼叫端照 menuCovers() 決定退不退到背景） */
 function openMenu(manifest) {
   closeMenu();
-  const box = el('div', { class: 'ma-menu', 'data-role': 'icon-menu', 'data-module': manifest.id });
+  const box = el('div', { class: 'ma-menu', 'data-module': manifest.id });
   menuState = { manifest, el: box, empties: 0, timer: null, revealed: false };
   viewContentEl.insertBefore(box, viewContentEl.children[0] || null);
   if (manifest.dynamicTabs && !menuItems(manifest).length) menuState.timer = setTimeout(revealFrame, MENU_WAIT_MS);
   fillMenu();
 }
 
-/** 等不到項目、或嵌入頁需要人操作（選門市、登入失敗）→ 圖示頁讓開，顯示嵌入頁原本的畫面；之後項目來了會自己換回圖示頁 */
+/** 等不到項目、或嵌入頁需要人操作（選門市、登入失敗）→「載入中」那條收起來，只剩嵌入頁原本的畫面；之後項目來了會自己換回圖示頁 */
 function revealFrame() {
   if (!menuState || menuState.revealed) return;
   menuState.revealed = true;
@@ -2427,17 +2430,18 @@ function fillMenu() {
   st.el.hidden = st.revealed;
   renderViewNav(m);
   if (st.revealed) return;
+  st.el.setAttribute('data-role', items.length ? 'icon-menu' : 'menu-wait');
   if (!items.length) {
-    st.el.appendChild(el('div', { class: 'ma-wait', 'data-role': 'menu-wait', role: 'status' }, [el('i', { class: 'ma-spin', 'aria-hidden': 'true' }), el('span', { text: '讀取中…' })]));
-  } else {
-    st.el.appendChild(el('div', { class: 'ma-icons' }, items.map((t) => el('button', {
-      type: 'button', class: 'ma-icon', 'data-role': 'icon-item', 'data-view': t.id
+    st.el.appendChild(el('div', { class: 'ma-wait', role: 'status' }, [el('i', { class: 'ma-spin', 'aria-hidden': 'true' }), el('span', { text: '載入中…' })]));
+    return;
+  }
+  st.el.appendChild(el('div', { class: 'ma-icons' }, items.map((t) => el('button', {
+      type: 'button', class: 'ma-icon', 'data-role': 'icon-tile', 'data-view': t.id
     }, [
       t.badge ? el('i', { class: 'badge', text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }) : null,
       lineIcon(viewIcon(m.id, t.id)),
       el('span', { class: 'nm', text: t.name })
     ]))));
-  }
   const link = tabLinkOf(m);
   if (link) st.el.appendChild(el('a', { class: 'ma-link', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener' }, [lineIcon('link'), el('span', { text: link.text })]));
 }
@@ -2460,7 +2464,8 @@ function onMenuTabs(moduleId, list, here) {
     clearTimeout(menuState.timer);
     menuState.empties = 0;
     if (mnav.needsMenu(n)) {
-      if (menuState.revealed) { menuState.revealed = false; setBehind(currentHost, true); }
+      menuState.revealed = false;
+      setBehind(currentHost, true);
       fillMenu();
       return;
     }
@@ -2515,8 +2520,8 @@ function showMenu(manifest, params) {
   if (currentModule && currentModule.id === manifest.id) {
     if (menuState) { fillMenu(); return; }
     currentView = null;
-    setBehind(currentHost, true);
     openMenu(manifest);
+    setBehind(currentHost, !manifest.dynamicTabs || menuCovers());
     renderTopNav();
     scrollTop();
     return;
@@ -2732,7 +2737,7 @@ async function mountModuleView(manifest, view, params, opts) {
     currentModuleBody = kept.body;
     currentMountUnmount = kept.unmount;
     currentCtx = kept.ctx;
-    setBehind(currentHost, asMenu);
+    setBehind(currentHost, asMenu && menuCovers());
     if (asMenu) return;
     // 從左側選單點回來（網址是模組的第一個分頁）→ 停在上次離開的那一頁，網址也改成那一頁
     let vid = view.id;
@@ -2760,7 +2765,7 @@ async function mountModuleView(manifest, view, params, opts) {
     viewContentEl.appendChild(currentHost);
   }
   const mountEl = currentHost;
-  if (asMenu) setBehind(mountEl, true);
+  if (asMenu && menuCovers()) setBehind(mountEl, true);
 
   const ctx = buildCtx(manifest, view.id, params);
   // 先記住：載入期間就換了分頁（手機在圖示頁點得快），ctx 才跟得上

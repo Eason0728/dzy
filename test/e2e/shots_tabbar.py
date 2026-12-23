@@ -103,11 +103,11 @@ def main():
                     # 圖示頁（2026-12-23 起取代「⋯」選單）→ 點「本店同仁權限」→ 返回
                     browser, page = open_page(pw, mock, base, w, fz=fz)
                     page.goto(page.url.split('#')[0] + '#/storeops')
-                    page.wait_for_selector('[data-role="icon-item"]:visible', timeout=15000)
+                    page.wait_for_selector('[data-role="icon-tile"]:visible', timeout=15000)
                     page.wait_for_timeout(500)
                     tag = '' if fz == 1 else '_字體特大'
                     shot(page, 'after_營運工具_%d_圖示頁%s.png' % (w, tag), '')
-                    page.click('[data-role="icon-item"][data-view="staffperm"]')
+                    page.click('[data-role="icon-tile"][data-view="staffperm"]')
                     page.wait_for_timeout(500)
                     shot(page, 'after_營運工具_%d_某一項%s.png' % (w, tag), '')
                     browser.close()

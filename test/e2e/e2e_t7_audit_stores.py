@@ -163,7 +163,7 @@ def main():
             open_module(page2, 'audit-stock')  # 375 寬：功能頁的磚（電腦版才有首頁卡片）
             # 2026-12-23 手機：店長在盤點抽查只有「我的門市」一項 → 直接進去，沒有分頁列也沒有圖示頁
             page2.wait_for_function("() => location.hash === '#/audit-stock/my' && document.querySelector('[data-role=\"m-bar\"]').innerText.includes('盤點抽查')", timeout=8000)
-            tabs2 = page2.locator('[data-role="view-nav"] .nav-item, [data-role="icon-item"]').all_inner_texts()
+            tabs2 = page2.locator('[data-role="view-nav"] .nav-item, [data-role="icon-tile"]').all_inner_texts()
             check(tabs2 == [], '店長只有一項：沒有分頁列與圖示頁，實際：%s' % tabs2)
             check('門市管理' not in page2.inner_text('body'), '店長看不到「門市管理」')
             page2.evaluate("location.hash = '#/audit-stock/stores'")
