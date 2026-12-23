@@ -35,8 +35,9 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
+import { auditYears, defaultYear } from '../../audit-shared/years.js';
 
-const YEARS = ['2026']; // 與 audit-stock/views/overview.js 同步：之後要加年份，兩檔一起加
+// 年份下拉＝2026 起到今年（台北時間）每一年、預設今年（2026-12-23 起不再寫死；兩個稽核模組共用 audit-shared/years.js）
 
 /**
  * @param {HTMLElement} root 殼／index.js 給的掛載點
@@ -57,7 +58,8 @@ export function mountOverview(root, ctx) {
 
   const shell = sharedApi.createOverviewShell(root, ctx, {
     canWrite,
-    years: YEARS,
+    years: auditYears(),
+    defaultYear: defaultYear(),
     yearId: 'ops-overview-year',
     startId: 'btn-start-ops',
     hasRest: false, // 同舊版：營運稽核沒有標記輪休／本月不抽查

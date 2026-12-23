@@ -42,7 +42,8 @@ P_READ = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries
 P_WRITE = ['addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits']
 P_ADMIN = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits']
 SENSITIVE = ('pin_master', 'token', 'operator', 'key', 'level', 'inner', 'adminKey', 'code', 'pass', 'password')
-PNL_TABS = [('month', '本月損益'), ('dashboard', '比較走勢'), ('settings', '設定')]
+PNL_TABS = [('month', '本月損益'), ('inventory', '庫存盤點'), ('dashboard', '比較走勢'), ('settings', '設定')]   # 2026-12-07 起多「庫存盤點」（requires 跟本月損益一樣）；設定要 pnl.admin
+PNL_CLICK = [('month', '本月損益'), ('dashboard', '比較走勢')]   # 逐頁點的只挑這兩頁（庫存盤點要 getInventory，這裡的假代轉沒有）
 PURCHASE_TAB_POOL = [('review', '待核對'), ('confirmed', '已入帳'), ('failed', '辨識失敗'), ('alerts', '價格提醒'), ('price', '單價走勢'), ('cost', '食材成本'), ('daily', '每日進貨'), ('items', '品項廠商'), ('users', '帳號')]
 STORE_POOL = [('gf', '新竹光復'), ('mc', '台中美村'), ('nc', '員林南昌'), ('ck', '中央廚房')]
 
@@ -279,11 +280,13 @@ def main():
             wait_home_loaded(pg, 'purchase')
             wait_home_loaded(pg, 'pnl')
             wait_home_loaded(pg, 'transfer-fin')
+            # 首頁一張卡內的行序是殼定的（platform/todo.js groupOf＋home-today.js cardState）：error 級（辨識失敗）排在「今天」段、warn 級（待核對）在「這週」段，
+            # 所以兩種都有時辨識失敗在前，跟 modules/purchase/counts.js 回傳順序（待核對在前）不同。這是殼的設計，不是順序亂跳；斷言照殼的行序。
             want_p = []
-            if ds['counts']['review'] > 0:
-                want_p.append('貨單待核對 %d 張' % ds['counts']['review'])
             if ds['counts']['failed'] > 0:
                 want_p.append('貨單辨識失敗 %d 張' % ds['counts']['failed'])
+            if ds['counts']['review'] > 0:
+                want_p.append('貨單待核對 %d 張' % ds['counts']['review'])
             got_p = alert_lines(pg, 'purchase')
             ptxt = pg.locator('[data-role="alert-list"][data-module="purchase"]').inner_text()
             check(got_p == want_p if want_p else '沒有待辦' in ptxt, '貨單核對首頁提醒 預期 %s 實際 %s' % (want_p or '沒有待辦', got_p or ptxt))
@@ -312,7 +315,7 @@ def main():
             if want_p:
                 pg.locator('[data-role="alert-list"][data-module="purchase"] [data-role="alert-row"]').first.click()
                 pg.wait_for_selector('[data-keep="purchase"] iframe', timeout=10000)
-                tab_want = 'review' if ds['counts']['review'] > 0 else 'failed'
+                tab_want = 'failed' if ds['counts']['failed'] > 0 else 'review'   # 第一列是辨識失敗（見上面行序說明）
                 # 提醒先導到 #/purchase/main?tab=<x>，嵌入頁送回選單後殼才改寫成 #/purchase/<x>（dd 測試 2026-10-29：單次讀 hash 會撞到這段時間差）
                 try:
                     pg.wait_for_function("(h) => location.hash === h", arg='#/purchase/%s' % tab_want, timeout=8000)
@@ -328,7 +331,7 @@ def main():
             pg.click('[data-role="nav-desktop"] [data-nav="purchase"]')
             pg.wait_for_selector('[data-keep="purchase"] iframe[data-role="purchase-frame"]', timeout=10000)
             fr = frame_of(pg, PURCHASE_ORIGIN + '/dzy-purchase/review.html')
-            check(fr is not None and fr.url == PURCHASE_ORIGIN + '/dzy-purchase/review.html?embed=dzy', 'iframe 開正式網址 review.html?embed=dzy：%s' % (fr and fr.url))
+            check(fr is not None and fr.url.split('&')[0] == PURCHASE_ORIGIN + '/dzy-purchase/review.html?embed=dzy', 'iframe 開正式網址 review.html?embed=dzy（新外觀會再接 &ui=new&fz=…）：%s' % (fr and fr.url))
             fr.wait_for_function('() => !!window.__ticket', timeout=10000)
             check(fr.evaluate('window.__ticket') == ds['ticket'], '子頁收到 dzy-purchase-sso 入場券（由平台 ssoTicket 換來）')
             # 若剛才點提醒已掛載過模組（keepAlive），這次不會再換券；兩種情況都要：每一次 ssoTicket 都只帶 {aud:purchase}
@@ -371,7 +374,7 @@ def main():
             pg.click('[data-role="nav-desktop"] [data-nav="transfer-fin"]')
             pg.wait_for_selector('[data-keep="transfer-fin"] iframe[data-role="transfer-frame"]', timeout=10000)
             tfr = frame_of(pg, TRANSFER_ORIGIN + '/mala-transfer/report.html')
-            check(tfr is not None and tfr.url == TRANSFER_ORIGIN + '/mala-transfer/report.html?embed=dzy', '調撥 iframe 正式網址 ?embed=dzy')
+            check(tfr is not None and tfr.url.split('&')[0] == TRANSFER_ORIGIN + '/mala-transfer/report.html?embed=dzy', '調撥 iframe 正式網址 ?embed=dzy（新外觀會再接 &ui=new&fz=…）：%s' % (tfr and tfr.url))
             tfr.wait_for_function("() => window.__nav === 'report'", timeout=10000)
             check([t['id'] for t in tabs(pg)] == ['report', 'memory', 'cats'] and [t['name'] for t in tabs(pg)] == ['總覽', '品項記憶', '類別設定'], '調撥三分頁（月報與卡關總覽已合併成總覽）：%s' % tabs(pg))
             for tid in R.sample(['memory', 'cats', 'report'], 3):
@@ -427,8 +430,8 @@ def main():
             pg.click('[data-role="nav-desktop"] [data-nav="pnl"]')
             pg.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(pg, '填級')
-            check([t['id'] for t in tabs(pg)] == [t for t, _ in PNL_TABS[:2]], '填級（pnl.write）：兩個分頁、沒有「設定」：%s' % [t['id'] for t in tabs(pg)])
-            for tid, _ in R.sample(PNL_TABS[:2], 2):
+            check([t['id'] for t in tabs(pg)] == [t for t, _ in PNL_TABS[:3]], '填級（pnl.write）：本月損益、庫存盤點、比較走勢三個分頁、沒有「設定」：%s' % [t['id'] for t in tabs(pg)])
+            for tid, _ in R.sample(PNL_CLICK, 2):
                 pg.locator('[data-role="view-nav"] .nav-item[data-view="%s"]' % tid).click()
                 pg.wait_for_function("(h) => location.hash.split('?')[0] === h", arg='#/pnl/%s' % tid, timeout=5000)
                 pg.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=8000)
@@ -451,7 +454,7 @@ def main():
             rd.click('[data-role="nav-desktop"] [data-nav="pnl"]')
             rd.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(rd, '看級')
-            check([t['id'] for t in tabs(rd)] == ['month', 'dashboard'], '看級：兩個分頁：%s' % [t['id'] for t in tabs(rd)])
+            check([t['id'] for t in tabs(rd)] == ['month', 'inventory', 'dashboard'], '看級：三個分頁（沒有設定）：%s' % [t['id'] for t in tabs(rd)])
             rd.wait_for_function("() => !document.querySelector('[data-keep=pnl] [data-role=pnl-loading]') && !document.querySelector('[data-keep=pnl] [data-role=pnl-skeleton]')", timeout=10000)
             check(any(c[1] == 'getMonth' and c[3] == 'pnlread' for c in mock.ns_calls), '看級：本月損益 getMonth（讀）放行')
             check(not [c for c in mock.ns_calls if c[3] == 'pnlread' and c[1] in P_WRITE], '看級：沒有任何寫入代轉')
@@ -465,7 +468,7 @@ def main():
             am.click('[data-role="nav-desktop"] [data-nav="pnl"]')
             am.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-"]', timeout=10000)
             native_ok(am, '管級')
-            check([t['id'] for t in tabs(am)] == [t for t, _ in PNL_TABS], '管級（pnl.admin）：三個分頁含設定：%s' % [t['id'] for t in tabs(am)])
+            check([t['id'] for t in tabs(am)] == [t for t, _ in PNL_TABS], '管級（pnl.admin）：四個分頁含設定：%s' % [t['id'] for t in tabs(am)])
             am.locator('[data-role="view-nav"] .nav-item[data-view="settings"]').click()
             am.wait_for_function("() => location.hash === '#/pnl/settings'", timeout=5000)
             am.wait_for_selector('[data-keep="pnl"] [data-role^="pnl-set"], [data-keep="pnl"] [data-role="pnl-error"], [data-keep="pnl"] .tabs, [data-keep="pnl"] .card', timeout=8000)

@@ -499,5 +499,83 @@ const handleEv = (app, id) => EVENTS(app, id).filter((e) => e.action === 'handle
   ok(g.ok && g.data.leave_info === undefined && Object.keys(app.sheets).sort().join() === before, 'I 分頁沒備齊：apvGet 不建表、不回 leave_info（前端走原本的備註對話框）', g.ok);
 }
 
+// ============================================================
+// J. 「已處理」寫入順序與寫入段失敗（Approvals.gs handleApvHandle_：先備註長度、再 apvLeaveOfHandle_ 全部檢查、
+//    檢查都過了才 clkLeaveWrite_、寫完才結案）。2026-12-23 補：以前只測了結案寫入失敗，沒測「離職登記寫入段自己丟例外」與「哪些路徑絕不呼叫寫入」。
+// ============================================================
+{
+  // 在 sandbox 裡包一層計數器；沒呼叫 clkLeaveWrite_ ＝ 名單與帳號一定沒被動
+  const spyWrite = (app) => {
+    const orig = app.sb.clkLeaveWrite_;
+    const st = { n: 0 };
+    app.sb.clkLeaveWrite_ = function () { st.n++; return orig.apply(this, arguments); };
+    return st;
+  };
+
+  // J1 成功路徑：整個動作只呼叫一次寫入
+  {
+    const app = freshApp();
+    const id = leaveHandling(app, 'DZY901');
+    const w = spyWrite(app);
+    const r = handle(app, 'DZY911', id, { leave: { last_day: dayT(1) } });
+    ok(r.ok && statusOf(app, id) === 'done' && w.n === 1, 'J1 成功路徑：clkLeaveWrite_ 剛好呼叫一次', { r, n: w.n });
+  }
+
+  // J2 這些路徑絕不呼叫寫入段
+  {
+    const app = freshApp();
+    const id = leaveHandling(app, 'DZY901');
+    const w = spyWrite(app);
+    handle(app, 'DZY911', id, { leave: { last_day: 'abc' } });
+    handle(app, 'DZY920', id, { leave: { last_day: dayT(1) } });                 // 沒有離職登記權限
+    handle(app, 'DZY911', id, { leave: { last_day: dayT(400) } });               // 太遠
+    handle(app, 'DZY911', id, { leave: { skip: true } });                        // skip 但沒原因
+    handle(app, 'DZY911', id, { note: '原因', leave: { skip: true, last_day: dayT(1) } });
+    ok(w.n === 0 && statusOf(app, id) === 'handling' && lastDayOf(app, 'DZY901') === '', 'J2 檢查失敗的各路徑都沒呼叫 clkLeaveWrite_、單子仍承辦中、名單沒動', w.n);
+    const sk = handle(app, 'DZY911', id, { note: '本人改留任', leave: { skip: true } });
+    ok(sk.ok && w.n === 0 && lastDayOf(app, 'DZY901') === '', 'J2 只結案（skip）成功也沒呼叫 clkLeaveWrite_', { r: sk, n: w.n });
+    const app2 = freshApp();
+    const id2 = leaveHandling(app2, 'DZY901');
+    const w2 = spyWrite(app2);
+    const ret = handle(app2, 'DZY911', id2, { result: 'return', note: '資料不全', leave: { last_day: dayT(1) } });
+    ok(ret.ok && ret.data.status === 'rejected' && w2.n === 0 && lastDayOf(app2, 'DZY901') === '', 'J2 退回（result:return）帶 leave 也沒呼叫 clkLeaveWrite_', { r: ret, n: w2.n });
+    const app3 = freshApp();
+    const id3 = leaveHandling(app3, 'DZY901');
+    const w3 = spyWrite(app3);
+    const old = handle(app3, 'DZY911', id3, { note: '舊前端' });
+    ok(old.ok && old.data.status === 'done' && w3.n === 0, 'J2 沒帶 leave（舊前端）沒呼叫 clkLeaveWrite_', { r: old, n: w3.n });
+  }
+
+  // J3 備註超過 200 字：在任何登記之前就擋下（不能先登記離職、再因備註太長沒結案）；剛好 200 字可過
+  {
+    const app = freshApp();
+    const id = leaveHandling(app, 'DZY901');
+    const w = spyWrite(app);
+    const before = snapStaff(app);
+    const r = handle(app, 'DZY911', id, { note: '字'.repeat(201), leave: { last_day: dayT(1) } });
+    ok(r.ok === false && r.error === 'bad_request' && /200/.test(r.message || ''), 'J3 備註 201 字 → bad_request', r);
+    ok(w.n === 0 && snapStaff(app) === before && statusOf(app, id) === 'handling' && leaveLogs(app, 'DZY901') === 0 && handleEv(app, id).length === 0, 'J3 ★備註太長被擋時：沒呼叫寫入、名單沒動、沒有 leave_set、沒有結案事件');
+    const r2 = handle(app, 'DZY911', id, { note: '字'.repeat(200), leave: { last_day: dayT(1) } });
+    ok(r2.ok && statusOf(app, id) === 'done' && w.n === 1 && lastDayOf(app, 'DZY901') === dayT(1), 'J3 剛好 200 字可以登記並結案', r2);
+  }
+
+  // J4 離職登記的寫入段自己丟例外（名單日期已寫、後面的 staff_log 沒寫成）：單子仍在承辦中、沒有結案事件；
+  //    重按同一天可完成，且補齊 leave_set 紀錄與當場踢登入（last_day ≤ 今天）
+  {
+    const app = freshApp();
+    const id = leaveHandling(app, 'DZY901');
+    const day = dayT(0);
+    const origLog = app.sb.stfLog_;
+    app.sb.stfLog_ = () => { throw new Error('模擬寫 staff_log 失敗'); };
+    const r1 = handle(app, 'DZY911', id, { note: '收工作交接', leave: { last_day: day } });
+    app.sb.stfLog_ = origLog;
+    ok(r1.ok === false && statusOf(app, id) === 'handling' && handleEv(app, id).length === 0, 'J4 寫入段丟例外 → 回失敗、單子仍承辦中、沒有結案事件', r1);
+    ok(leaveLogs(app, 'DZY901') === 0 && tokenAfterOf(app, 'DZY901') === 0, 'J4 寫入段中途失敗：沒有 leave_set 紀錄、還沒踢登入（未走到那一步）');
+    const r2 = handle(app, 'DZY911', id, { note: '收工作交接', leave: { last_day: day } });
+    ok(r2.ok && r2.data.status === 'done' && r2.data.leave.registered === true && r2.data.leave.immediate === true, 'J4 ★重按同一天 → 完成登記並結案', r2);
+    ok(leaveLogs(app, 'DZY901') === 1 && tokenAfterOf(app, 'DZY901') > 0 && lastDayOf(app, 'DZY901') === day && handleEv(app, id).length === 1, 'J4 重按後：leave_set 剛好一筆、已踢登入、離職日正確、結案事件一筆');
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
