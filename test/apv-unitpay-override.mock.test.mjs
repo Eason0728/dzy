@@ -1,7 +1,7 @@
 // node test/apv-unitpay-override.mock.test.mjs —— 單位請款固定三關：改派的人每次重驗資格、沒簽過的人不留看單權（2026-12-23；docs/approvals/spec.md 18.1「改派」）
 //   A 改派後，被改派的人不再是這一關的合格人選 → 改派失效，回這一關原本的規則找人；仍合格的改派照常有效（含 exception 時的改派）。
 //   B 曾被改派、但沒有真的簽過的人，換人簽完後不再看得到單與附件。
-//   C 其他路線（個人代墊、開關關的單位請款）的改派行為不變。
+//   C 開關關的單位請款（舊路線）改派行為不變。個人代墊、差旅、人事異動在 apv-reassign-recheck.mock.test.mjs。
 // ⚠ 姓名、編號全是假資料；dzy 是 public repo。
 'use strict';
 import { freshApp, peopleWith, J, eq, counter, post, send, decide, formRow, eventsOf, rowsOf } from './fixtures/apv-adv-harness.mjs';
@@ -218,7 +218,7 @@ function holds(app, id, to, label) {
   ok(access(app, JIA, id) === VIEW, 'B3 甲退回過：仍看得到');
 }
 
-// ---- C 其他路線的改派行為不變（這次只改固定三關；以下是現況，不是新規則） ----
+// ---- C 舊路線的單位請款改派行為不變（以下是現況，不是新規則） ----
 {
   const run = (type, sw) => {
     const app = mk({}, sw);
@@ -229,7 +229,6 @@ function holds(app, id, to, label) {
     staffSet(app, 'DZY905', 'status', 'disabled'); app.sb.apvReconcile_(); staffSet(app, 'DZY905', 'status', 'active');
     return [still, access(app, 'DZY905', id), JSON.parse(formRow(app, id).route_json).unitpay === undefined];
   };
-  ok(eq(run('advance'), [true, VIEW, true]), 'C 個人代墊（核決表）：改派與看單照原本', run('advance'));
   ok(eq(run('unitpay', '0'), [true, VIEW, true]), 'C 開關關的單位請款（舊路線）：改派與看單照原本', run('unitpay', '0'));
   const app = mk({}, '0'), id = must(send(app, SENDER, 800, { type: 'unitpay', body: Object.assign({}, upBody, { amount: 800 }) }), '送單').data.id;
   ['DZY902', ODIR, 'DZY940', 'DZY905', FIN, 'DZY906'].forEach((e) => staffSet(app, e, 'status', 'disabled')); app.sb.apvReconcile_();
