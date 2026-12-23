@@ -298,10 +298,8 @@ const { sb, sheets, P } = app;
   ok(meRow && meRow.result === null, '6: 店長在名單上看不到自己的分數');
   const r2 = smr.data.rows.find((x) => x.emp === P.pt2.emp);
   // 計時乙被計時甲、店長評：店長自己也是評分者，扣掉他只剩 1 位 → 店長看不到由星等算出的分數（fx1223 #1）；督導、人資照看
-  ok(r2 && r2.result && r2.result.scoresHidden === true && r2.result.total === null && r2.result.attitude === null && r2.canManage && r2.peerDone === null && r2.selfDone === true, '6: 店長看得到計時乙、可打分、自評進度（自己也評了、只剩 1 位同事 → 分數不給；誰送了互評不給）', r2);
-  ok(smr.data.rows.every((x) => x.peerDone === null) && typeof smr.data.peerDoneCount === 'number', '6: fx1223 驗收 #1 店長的單位結果不列誰送了互評，只給人數', smr.data.peerDoneCount);
-  const hrr = ev(app, 'hrHm', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data;
-  ok(hrr.rows.every((x) => typeof x.peerDone === 'boolean') && hrr.peerDoneCount === hrr.rows.filter((x) => x.peerDone).length, '6: 人資（評核管理者）照有逐人互評進度（催填用）', hrr.peerDoneCount);
+  ok(r2 && r2.result && r2.result.scoresHidden === true && r2.result.total === null && r2.result.attitude === null && r2.canManage && r2.peerDone === false && r2.selfDone === true, '6: 店長看得到計時乙、可打分、填寫進度（自己也評了、只剩 1 位同事 → 分數不給）', r2);
+  ok(smr.data.rows.every((x) => typeof x.peerDone === 'boolean'), '6: 店長照有逐人互評進度（催填用，同原本）');
   const ro = ev(app, 'osv', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data.rows.find((x) => x.emp === P.pt2.emp);
   ok(ro && ro.result.total === 13 && !ro.result.scoresHidden, '6: 督導（不是評分者）看計時乙總分 13', ro);
   ok(!J(smr).includes('rater') && smr.data.company.length === 0, '6: 店長看不到評分者、也看不到給公司的話', smr.data.company);
@@ -335,8 +333,8 @@ const { sb, sheets, P } = app;
   ok(d.supLock === '', '7: 公布前 supLock 空白（可以改）', d.supLock);
   setToday(app, '2027-01-10');
   const fb = ev(app, 'ft1', 'evMyScores').data;
-  // 正職丙只有 1 位同事（計時甲）評 → 本人也拿不到態度、實際分數、等第（fx1223 驗收 #1）；KPI 是主管打的照給
-  ok(fb.quarters[0].total === null && fb.quarters[0].attitude === null && fb.quarters[0].grade === null && fb.quarters[0].scoresHidden === true && fb.quarters[0].performance === 62 && fb.quarters[0].feedback === '做得好' && fb.quarters[0].kpi[0].actual === '120 萬', '7: 正職丙在我的成績看到 KPI、實際值、回饋（1 位同事：分數不給）', fb.quarters[0]);
+  // 正職丙只有 1 位同事（計時甲）評 → 本人拿實際分數與等第、不拆態度（fx1223 #9）；KPI 是主管打的照給
+  ok(fb.quarters[0].total === 74.8 && fb.quarters[0].grade === 'C' && fb.quarters[0].attitude === null && fb.quarters[0].splitHidden === true && !fb.quarters[0].scoresHidden && fb.quarters[0].performance === 62 && fb.quarters[0].feedback === '做得好' && fb.quarters[0].kpi[0].actual === '120 萬', '7: 正職丙在我的成績看到實際分數、等第、KPI、回饋（1 位同事：態度不拆）', fb.quarters[0]);
   ok(ev(app, 'osv', 'evSupSave', { emp: P.sm.emp, quarter: '2026-Q4', feedback: '辛苦了' }).ok, '7: 督導替店長寫回饋（往上一層；公布後回饋照收）');
   // 公布後：改分擋、同值重存（只改回饋）照收
   const pub = ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 3 });

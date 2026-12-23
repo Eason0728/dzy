@@ -470,7 +470,8 @@ function evHideFewItems_(f, an) {
  * 由星等算出的分數（態度、計時表現、小計、總分、等第、時薪落點）給不給（fx1223 #1，2026-12-24 驗收補強）：
  *   規則：實際算進分數的同事人數（扣掉正在看的人）少於 2 位 → 不給。人數不明（舊定稿沒存人數）也不給。
  *   例：三人店店長沒評、只有 1 位同事評 A、A 沒自評 → 態度＋表現就是那位同事的合計；店長、A 本人都看不到。
- *   套用對象：店長、品牌督導等主管（platform.eval-manage／eval-brand）與本人（認得同店的人、能猜是誰評的）。
+ *   套用對象：店長、品牌督導等主管（platform.eval-manage／eval-brand）。
+ *   本人看自己另用 evHideSplit_（實際分數連著時薪，一定要給）：只有 1 位同事評 → 只給實際分數、等第、時薪落點，不拆態度／表現、不給逐題。
  *   例外：看全集團的人（platform.eval-all，預設人資與執行長）、評核管理者（platform.eval-admin）與系統管理者要定稿、算時薪 → 照看（自己也評了、扣掉只剩 1 位才遮）；
  *         舊系統匯入的成績（hist）早在舊系統公布過 → 照給分數（逐題照舊遮）。
  *   主管自己輸入的 KPI 評等（正職表現）與加減分不是星等，照給。
@@ -485,6 +486,17 @@ function evHideScores_(f, kind) {
   ['attitude', 'subtotal', 'total', 'grade', 'bonusBase', 'attItems', 'perfItems', 'peerAttItems', 'peerPerfItems', 'selfAtt', 'selfPerf'].forEach(function (k) { f[k] = null; });
   if (kind !== 'ft') f.performance = null;   // 正職的表現＝主管 KPI，照給
   f.wageIdx = -1; f.itemsHidden = true; f.scoresHidden = true;
+  return f;
+}
+/**
+ * 本人看自己：只有 1 位同事評時，態度（與計時表現）平均×2−自評＝那一位給的合計（fx1223 #9，兩人店）。
+ * 「扣掉自己只剩 1 位就不拆」：只給實際分數、等第、時薪落點（連著時薪、一定要給），不拆態度／表現小計。
+ * 0 位同事（只有自評）照原本：只遮逐題。
+ */
+function evHideSplit_(f, kind) {
+  f.attitude = null; f.subtotal = null;
+  if (kind !== 'ft') f.performance = null;
+  f.splitHidden = true;
   return f;
 }
 /**
@@ -558,7 +570,7 @@ function handleEvMyScores_(token) {
       if (r.source === 'live') { f.selfAtt = r.selfAtt; f.selfPerf = r.selfPerf; f.peerAttItems = r.peerAttItems; f.peerPerfItems = r.peerPerfItems; }
       var an = evAnon_(r, f, cache, me, q, '');   // 本人不是自己的評分者 → others＝評我的同事人數
       evHideFewItems_(f, an);   // 本人也不能拿逐題＋自評反推唯一那位同事的分數（2026-10-28 #1）
-      if (evScoresHiddenFor_(an, false, r.source)) evHideScores_(f, r.kind);   // 評我的同事少於 2 位：分數也不給（fx1223 #1）
+      if (an.others === 1) evHideSplit_(f, r.kind);   // 只有 1 位同事：只給實際分數、不拆態度／表現（fx1223 #9）
       var sup = cache.sup.filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === me.emp; })[0];
       f.feedback = sup ? evStr_(sup.feedback) : '';
       return f;
@@ -656,8 +668,8 @@ function handleEvUnitResults_(token, payload) {
       emp: p.emp, name: p.name, title: p.title, titleName: (c.org.title[p.title] || {}).name || p.title, kind: kind, isMe: !!self,
       canManage: !self && c.scope.canManage(p), canView: view,
       locked: evFinalizedFor_(cache, p, q),
-      // 誰送了互評：只給看全集團／評核管理者（催填用）；店長、督導只拿得到人數（data.peerDoneCount），不然配上人數少的分數就知道是誰評的（fx1223 #1）
-      peerDone: full ? didPeer(p) : null,
+      // 誰送了互評（店長催填用，同原本）；匿名靠分數門檻守：評分同事不足 2 位時店長拿不到由星等算出的分數
+      peerDone: didPeer(p),
       selfDone: cache.self.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; }),
       result: f ? { attitude: f.attitude, performance: f.performance, adjAtt: f.adjAtt, adjPerf: f.adjPerf, subtotal: f.subtotal, total: f.total, grade: f.grade, wageIdx: f.wageIdx, attCount: f.attCount, perfCount: f.perfCount, source: r.source,
         scoresHidden: !!f.scoresHidden, kindOther: f.kindOther || 0 } : null
@@ -670,7 +682,6 @@ function handleEvUnitResults_(token, payload) {
     // 公布狀態（fx1223 #2）：published＝已過 10 號公布；reopened＝人資解除公布中（主管可改、同仁暫時看不到）；finalizeBlocked＝填寫期間不能定稿（fx1223 #5）
     published: published, reopened: cache.reopen.some(function (x) { return x.quarter === q && evStr_(x.unit) === unit; }),
     finalizeBlocked: evFinalizeBlocked_(c, q),
-    peerDoneCount: people.filter(didPeer).length,
     // 解除公布後還沒重新定稿的店與季（只給有定稿權限的人；fx1223 驗收 #4：忘了重新定稿，同仁會一直看不到那季）
     reopenPending: c.scope.admin ? cache.reopen.map(function (x) { return { unit: evStr_(x.unit), unitName: (c.org.unit[evStr_(x.unit)] || {}).name || evStr_(x.unit), quarter: evStr_(x.quarter), at: evStr_(x.at).slice(0, 10) }; })
       .sort(function (a, b2) { return a.quarter < b2.quarter ? 1 : (a.quarter > b2.quarter ? -1 : (a.unitName < b2.unitName ? -1 : 1)); }) : [] } };

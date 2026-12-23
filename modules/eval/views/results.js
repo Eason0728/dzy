@@ -50,9 +50,7 @@ export function mountResults(el, ctx) {
     state.unit = d.unit; state.quarter = d.quarter;
     const quarters = quarterList(d.quarter > (state.maxQ || '') ? d.quarter : state.maxQ, 8);
     state.maxQ = quarters[0];
-    // 互評誰送了：只有評核管理者拿得到逐人（peerDone 是布林）；店長、督導只拿到人數（後端給 null，保護匿名；fx1223 驗收 #1）
-    const peerKnown = d.rows.some((x) => typeof x.peerDone === 'boolean');
-    const notPeer = d.rows.filter((x) => x.peerDone === false).map((x) => x.name);
+    const notPeer = d.rows.filter((x) => !x.peerDone).map((x) => x.name);
     const notSelf = d.rows.filter((x) => !x.selfDone).map((x) => x.name);
     const isFt = (x) => x.kind === 'ft';
     const wageIdxOf = (res) => (typeof res.wageIdx === 'number' ? res.wageIdx : -1);
@@ -136,7 +134,7 @@ export function mountResults(el, ctx) {
       <div class="evr-sum">${cells}</div>
       <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，公布後已有分數的人就不能再改分（要改請人資「解除公布」），KPI 還沒評完的人仍可補打，回饋仍可補寫。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
       ${d.windowOpen ? `<div class="card ev-noprint"><div class="card-title">本季填寫進度</div>
-        <p>${peerKnown ? `互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}` : `<span data-role="peer-count">互評已送 ${esc(d.peerDoneCount)}／${esc(d.rows.length)} 人</span><small class="ev-note">（為保護匿名，不列出是誰送了互評）</small>`}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
+        <p>互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
       <div class="evr-card"><div class="evr-title-row">${esc(d.unitName)}　${esc(qLabel(d.quarter))}　總覽</div>
         <div class="table-wrap evr-wrap"><table class="table ev-table evr-table"><thead><tr><th>姓名</th><th>職稱</th><th class="num">態度</th><th class="num">表現</th><th class="num">自評</th><th class="num">管理分數</th><th class="num">獎懲</th><th class="num">總分</th><th class="num">評分人數</th><th><span class="evr-sr">操作</span></th></tr></thead><tbody>
         ${d.rows.map(rowHtml).join('')}

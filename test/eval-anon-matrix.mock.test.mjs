@@ -1,7 +1,8 @@
 // test/eval-anon-matrix.mock.test.mjs —— 績效評核匿名守門全列舉＋fx1223 驗收補修（2026-12-24）。
-// 規則（Eval.gs evScoresHiddenFor_）：實際算進分數的同事人數（扣掉正在看的人）少於 2 位 → 店長、督導、本人都拿不到
-//   由星等算出的分數（態度、計時表現、小計、總分、等第、時薪落點）；正職 KPI 與加減分照給；看全集團／評核管理者照看。
-//   店長的單位結果不列「誰送了互評」（peerDone＝null），只給人數 peerDoneCount。
+// 規則（Eval.gs evScoresHiddenFor_）：實際算進分數的同事人數（扣掉正在看的人）少於 2 位 → 店長、督導拿不到
+//   由星等算出的分數（態度、計時表現、小計、總分、等第、時薪落點）與逐題、自評星等；正職 KPI 與加減分照給；看全集團／評核管理者照看。
+//   本人（evHideSplit_）：只有 1 位同事評 → 照給實際分數、等第、時薪落點，不拆態度／表現、不給逐題；0 位（只有自評）照原本（只遮逐題）。
+//   店長的單位結果照列「誰送了互評」（peerDone，催填用，同原本）。
 // 列舉：店長、本人、同事 × 2～5 人店 × 店長評／不評 × 有無自評 × 其他同事評了幾位（0～店內人數）× 受評者計時／正職。
 // 另測：調店者同季只有一列定稿（驗收 #2）、reopen 只收布林（#3）、解除公布未重新定稿提示（#4）、KPI 公布後補打（#6）。
 // 真 apps-script/platform .gs 載進 vm、全部假名。跑法：node test/eval-anon-matrix.mock.test.mjs
@@ -73,19 +74,29 @@ for (const size of [2, 3, 4, 5]) {
             hiddenSeen++;
             ok(sd.scoresHidden === true && row.scoresHidden === true && scoreFields(sd).concat(scoreFields(row)).every((v) => v === null) && sd.wageIdx === -1 && row.wageIdx === -1, tag + ' 店長：分數不給', { sd, row });
             ok(kind === 'ft' ? sd.performance === 62 && row.performance === 62 : sd.performance === null && row.performance === null, tag + ' 店長：正職 KPI 照給、計時表現不給', [sd.performance, row.performance]);
-            ok(sd.attItems === null && sd.peerAttItems === null && sd.selfAtt === null && sd.perfItems === null, tag + ' 店長：逐題與自評星等不給', sd);
+            ok(sd.attItems === null && sd.peerAttItems === null && sd.selfAtt === null && sd.perfItems === null && sd.peerPerfItems === null && sd.selfPerf === null && sd.bonusBase === null, tag + ' 店長：逐題與自評星等不給', sd);
+            // 回應 JSON 不夾帶被隱藏的值：任何數字欄位都不等於人資看到的態度／小計／總分
+            const leak = [hd.attitude, hd.subtotal, hd.total, kind === 'pt' ? hd.performance : null].filter((v) => typeof v === 'number' && v !== 0);
+            const blob = JSON.stringify([sd, row]);
+            ok(leak.every((v) => !new RegExp('[:\\[,]' + String(v).replace('.', '\\.') + '[,}\\]]').test(blob)), tag + ' 店長：回應裡找不到被隱藏的分數', { leak, blob: blob.slice(0, 300) });
           } else {
             shownSeen++;
             ok(!sd.scoresHidden && sd.total === hd.total && row.total === hd.total, tag + ' 店長：同事 ≥2 位照看總分', [sd.total, row.total, hd.total]);
           }
-          ok(ur.rows.every((x) => x.peerDone === null) && ur.peerDoneCount === peerTotal, tag + ' 店長：不列誰送了互評、只給人數', [ur.peerDoneCount, peerTotal]);
+          ok(ur.rows.every((x) => typeof x.peerDone === 'boolean') && ur.rows.filter((x) => x.peerDone).length === peerTotal, tag + ' 店長：照列誰送了互評（催填用）', ur.rows.map((x) => x.peerDone));
           // 督導（品牌範圍，不是看全集團）：同一條規則，沒評過 → 扣掉 0 位
           const od = w.call(w.osv, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' });
           if (od.ok) ok(!!od.data.result.scoresHidden === (peerTotal < 2), tag + ' 督導：同事少於 2 位不給', od.data.result.scoresHidden);
-          // 本人：評我的同事＝peerTotal
+          // 本人：評我的同事＝peerTotal；實際分數、等第、時薪落點一定給
           const mq = w.call(a, 'evMyScores').data.quarters.find((x) => x.quarter === '2026-Q4');
-          if (peerTotal < 2) ok(mq && mq.scoresHidden === true && scoreFields(mq).every((v) => v === null) && mq.wageIdx === -1 && (kind === 'ft' ? mq.performance === 62 : mq.performance === null), tag + ' 本人：分數不給（KPI 照給）', mq);
-          else ok(mq && !mq.scoresHidden && mq.total === hd.total, tag + ' 本人：照看實際分數', [mq && mq.total, hd.total]);
+          ok(mq && !mq.scoresHidden && mq.total === hd.total && mq.grade === hd.grade && mq.wageIdx === hd.wageIdx, tag + ' 本人：實際分數／等第／時薪落點照給', [mq && mq.total, hd.total]);
+          if (peerTotal === 1) {
+            ok(mq.splitHidden === true && mq.attitude === null && mq.subtotal === null && (kind === 'ft' ? mq.performance === 62 : mq.performance === null) && mq.attItems === null && mq.perfItems === null && mq.selfAtt === null, tag + ' 本人：1 位同事 → 不拆態度／表現、不給逐題（KPI 照給）', mq);
+            const blobM = JSON.stringify(mq);
+            const leakM = [hd.attitude, hd.subtotal, kind === 'pt' ? hd.performance : null].filter((v) => typeof v === 'number' && v !== 0 && v !== hd.total);
+            ok(leakM.every((v) => !new RegExp('[:\\[,]' + String(v).replace('.', '\\.') + '[,}\\]]').test(blobM)), tag + ' 本人：回應裡找不到被拆掉的態度／表現', { leakM });
+          } else if (peerTotal === 0) ok(!mq.splitHidden && mq.attItems === null && mq.itemsHidden === true && (selfRated ? mq.attitude === hd.attitude : true), tag + ' 本人：0 位同事 → 照原本（只遮逐題）', mq);
+          else ok(!mq.splitHidden && mq.attitude === hd.attitude && Array.isArray(mq.attItems), tag + ' 本人：≥2 位照常拆分與逐題', mq);
           ok(!JSON.stringify(w.call(a, 'evMyScores')).includes('"rater"') && !JSON.stringify(ur).includes('"rater"'), tag + ' 回應沒有評分者身分');
           // 同事：看不到別人的明細與單位結果
           if (rest.length) {

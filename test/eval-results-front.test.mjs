@@ -108,15 +108,14 @@ await t('④ kindOther → 明細說明另一種身分的評分不計入', async
   await click('[data-role="open"],[data-role="open-act"]');
   assert.match(box.innerHTML, /data-role="kind-other"/);
 });
-await t('驗收 #1 店長：peerDone 是 null → 填寫進度只給人數、不列名字；不顯示列有手機版說明格', async () => {
+await t('驗收 #1 店長：不顯示列有手機版說明格；填寫進度照列誰還沒送互評（催填用）', async () => {
   const { el } = fakeEl(); const calls = [];
-  const u = unit({ windowOpen: true, peerDoneCount: 2 });
-  u.data.rows = [Object.assign({}, u.data.rows[0], { peerDone: null, result: { attitude: null, performance: null, adjAtt: 0, adjPerf: 0, subtotal: null, total: null, grade: null, wageIdx: -1, attCount: 1, perfCount: 1, source: 'live', scoresHidden: true, kindOther: 0 } }),
-    Object.assign({}, u.data.rows[0], { emp: 'E3', name: '測計時丙', peerDone: null })];
+  const u = unit({ windowOpen: true });
+  u.data.rows = [Object.assign({}, u.data.rows[0], { peerDone: true, result: { attitude: null, performance: null, adjAtt: 0, adjPerf: 0, subtotal: null, total: null, grade: null, wageIdx: -1, attCount: 1, perfCount: 1, source: 'live', scoresHidden: true, kindOther: 0 } }),
+    Object.assign({}, u.data.rows[0], { emp: 'E3', name: '測計時丙', peerDone: false })];
   mountResults(el, ctxWith({ evUnitResults: u }, calls));
   await flush();
-  assert.match(el.innerHTML, /data-role="peer-count">互評已送 2／2 人/);
-  assert.ok(!/互評還沒送：/.test(el.innerHTML), '不列誰沒送');
+  assert.match(el.innerHTML, /互評還沒送：測計時丙/);
   assert.match(el.innerHTML, /data-role="hidden-mline">評分同事少於 2 位/);
 });
 await t('驗收 #1 人資：peerDone 是布林 → 照列誰還沒送互評', async () => {
@@ -126,7 +125,6 @@ await t('驗收 #1 人資：peerDone 是布林 → 照列誰還沒送互評', as
   mountResults(el, ctxWith({ evUnitResults: u }, calls));
   await flush();
   assert.match(el.innerHTML, /互評還沒送：測計時乙/);
-  assert.ok(!/data-role="peer-count"/.test(el.innerHTML));
 });
 await t('驗收 #4 解除公布後還沒重新定稿 → 有定稿權限的人看到醒目提示（這一季＋其他店季）；沒權限的人不出', async () => {
   const { el } = fakeEl(); const calls = [];

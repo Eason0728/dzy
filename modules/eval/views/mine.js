@@ -64,10 +64,10 @@ export function mountMine(el, ctx) {
       qs.slice().reverse().map((q) => {
         const adj = (Number(q.adjAtt) || 0) + (Number(q.adjPerf) || 0);
         const hasAdj = Number(q.adjAtt) !== 0 || Number(q.adjPerf) !== 0;
-        // scoresHidden：評你的同事少於 2 位時後端不給由互評算出的分數（fx1223 #1），這幾格顯示「—」
-        const perfCell = q.scoresHidden && q.performance === null ? '—' : (q.performance === null ? '未計' : r1(q.performance));
-        return `<tr><td>${esc(qLabel(q.quarter))}</td><td class="num">${q.scoresHidden ? '—' : r1(q.attitude)}</td><td class="num">${perfCell}</td>
-          <td class="num">${hasAdj ? (adj > 0 ? '+' : '') + r1(adj) : '—'}</td><td class="num">${q.scoresHidden ? '<span data-role="total-hidden">不顯示</span>' : `<strong>${r1(q.total)}</strong>${q.total === 100 ? '（上限100）' : ''}`}</td>${isFt ? `<td>${esc(q.grade || '—')}</td>` : ''}</tr>`;
+        // splitHidden：只有 1 位同事評時後端不拆態度／表現（fx1223 #9），這兩格顯示「—」
+        const perfCell = q.splitHidden && q.performance === null ? '—' : (q.performance === null ? '未計' : r1(q.performance));
+        return `<tr><td>${esc(qLabel(q.quarter))}</td><td class="num">${q.splitHidden ? '—' : r1(q.attitude)}</td><td class="num">${perfCell}</td>
+          <td class="num">${hasAdj ? (adj > 0 ? '+' : '') + r1(adj) : '—'}</td><td class="num"><strong>${r1(q.total)}</strong>${q.total === 100 ? '（上限100）' : ''}</td>${isFt ? `<td>${esc(q.grade || '—')}</td>` : ''}</tr>`;
       }).join('') + '</tbody></table></div></div>';
 
     html += qs.length > 1
@@ -102,16 +102,21 @@ export function mountMine(el, ctx) {
       const rows = [];
       // 評分同事少於兩位時後端不回逐題（attItems／perfItems＝null，itemsHidden），只留小計（避免反推是誰給的分）
       const hidden = '<tr><td colspan="4" class="ev-note">評分人數不足（同事少於兩位），為了保護匿名不顯示逐題分數</td></tr>';
-      if (cur.scoresHidden) {
-        // 評你的同事少於 2 位：分數（態度、表現、實際分數、等第、時薪落點）都能反推那一位給的分 → 後端不給（fx1223 #1）
+      if (cur.splitHidden) {
+        // 只有 1 位同事評：小計×2－自評＝那一位給的合計 → 只給實際分數（fx1223 #9）
+        const gradeTxt1 = cur.kind === 'ft' && cur.grade ? `　<span class="tag">${esc(cur.grade)} 等</span>` : '';
         const adj1 = (Number(cur.adjAtt) || 0) + (Number(cur.adjPerf) || 0);
         const hasAdj1 = Number(cur.adjAtt) !== 0 || Number(cur.adjPerf) !== 0;
-        return `<div class="card" data-role="ev-scores-hidden"><div class="card-title">${esc(qLabel(q))} 細項</div>
-          <p class="ev-note">這一季評你的同事少於 2 位，為了保護評分同事的匿名，由互評算出的分數（態度${cur.kind === 'ft' ? '' : '、表現'}、實際分數、${cur.kind === 'ft' ? '等第' : '時薪對照'}）不顯示。有疑問請找店長或人資。</p>
+        let o1 = `<div class="card" data-role="ev-split-hidden"><div class="card-title">${esc(qLabel(q))} 細項</div>
+          <p class="ev-note">這一季只有 1 位同事評你，為了保護那位同事的匿名，只顯示實際分數，不拆態度、表現與逐題分數。</p>
           <div class="table-wrap"><table class="table ev-table"><tbody>
           ${cur.kind === 'ft' ? `<tr class="sub"><td colspan="2">職能表現｜主管 KPI（滿分 70 分）</td></tr>${(cur.kpi || []).map((k) => `<tr><td>${esc(k.label)}</td><td class="num">${k.score === null ? '未評' : r1(k.score)}</td></tr>`).join('')}<tr class="sub"><td>表現小計</td><td class="num">${cur.performance === null ? '未計' : r1(cur.performance)}</td></tr>` : ''}
           ${hasAdj1 ? `<tr><td>主管加減分</td><td class="num">${adj1 > 0 ? '+' : ''}${r1(adj1)}</td></tr>` : ''}
-          <tr class="grand"><td>實際分數</td><td class="num">不顯示</td></tr></tbody></table></div></div>`;
+          <tr class="grand"><td>實際分數${hasAdj1 ? '（含加減分）' : ''}${gradeTxt1}</td><td class="num">${r1(cur.total)}${cur.total === 100 ? '（上限100）' : ''}</td></tr></tbody></table></div></div>`;
+        o1 += cur.kind === 'ft'
+          ? `<div class="card"><div class="card-title">考核等第 × 獎金發放基數</div>${gradeTable(cur.grade)}</div>`
+          : `<div class="card"><div class="card-title">下一季時薪對照</div>${wageTable(cur.total)}</div>`;
+        return o1;
       }
       const items = (labels, vals, max, prevVals) => (!vals && cur.itemsHidden && labels && labels.length) ? hidden
         : (labels || []).map((lb, j) => `<tr><td>${esc(lb)}</td><td class="num">${vals ? r1(vals[j]) : '—'}</td><td class="num">${max}</td><td class="num">${vals && prevVals ? diff(vals[j], prevVals[j]) : ''}</td></tr>`).join('');

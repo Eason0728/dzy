@@ -308,10 +308,11 @@ const near = (a, b) => (a === null || a === undefined) ? (b === null || b === un
 function cmpResult(label, p, got, e, opt) {
   if (!e) return ok(got === null || got === undefined, label + ' 沒有任何評分 → 沒有結果', got);
   if (!ok(!!got, label + ' 有結果', e)) return false;
-  // 本人看自己（或店長等非全集團的人看）、評分同事（扣掉看的人）少於 2 位：由星等算出的分數都不給（fx1223 驗收 #1）；正職 KPI 照給
-  const hid = opt && opt.hidden !== undefined ? opt.hidden : !!(opt && opt.mine && e.peerCount < 2);
-  const wA = hid ? null : e.attitude, wP = hid && p.kind === 'pt' ? null : e.performance;
-  ok(near(got.attitude, wA) && near(got.performance, wP) && !!got.scoresHidden === hid, label + ' 態度／表現' + (hid ? '（同事少於 2 位：不給）' : ''), { got: [got.attitude, got.performance, got.scoresHidden], want: [wA, wP] });
+  // 本人看自己、只有 1 位同事評：只給實際分數／等第／時薪，不拆態度（與計時表現）（fx1223 #9）
+  const split = !!(opt && opt.mine && e.peerCount === 1);
+  const hid = !!(opt && opt.hidden);
+  const wA = split || hid ? null : e.attitude, wP = (split || hid) && p.kind === 'pt' ? null : e.performance;
+  ok(near(got.attitude, wA) && near(got.performance, wP) && !!got.splitHidden === split && !!got.scoresHidden === hid, label + ' 態度／表現' + (split ? '（1 位同事：不拆）' : ''), { got: [got.attitude, got.performance, got.splitHidden, got.scoresHidden], want: [wA, wP] });
   ok(got.adjAtt === e.adjAtt && got.adjPerf === e.adjPerf && got.attCount === e.attCount && got.perfCount === e.perfCount, label + ' 調整與份數', { got: [got.adjAtt, got.adjPerf, got.attCount, got.perfCount], want: [e.adjAtt, e.adjPerf, e.attCount, e.perfCount] });
   if (hid) return ok(got.total === null && got.grade === null && got.wageIdx === -1 && got.subtotal === null, label + ' 分數不給（總分、等第、時薪落點）', got);
   const g10 = got.total === null ? null : Math.round(got.total * 10);
@@ -470,10 +471,10 @@ today = '2027-01-12';
     });
   });
   ok(bad.length === 0, `探針1 匿名：店長看 ${n} 位同仁（其中 ${hid} 位扣掉店長後評分同事少於 2 位 → 不給分數）逐題／分數守門＝規則`, bad.slice(0, 5));
-  // 店長的單位結果不列誰送了互評（配上人數少的分數就知道是誰評的），只給人數
+  // 店長的單位結果照列誰送了互評（同原本）；匿名靠上面的分數門檻
   [['A', smA], ['B', smB], ['C', smC]].forEach(([k, sm]) => {
     const d0 = call(sm, 'evUnitResults', { unit: U[k].unit, quarter: Q }).data;
-    ok(d0.rows.every((x) => x.peerDone === null) && d0.peerDoneCount === unitPeople[k].filter((x) => submittedPeer[x.emp]).length, `探針1 ${k} 店店長：peerDone 不給、只給人數 ${d0.peerDoneCount}`, d0.peerDoneCount);
+    ok(d0.rows.every((x) => x.peerDone === !!submittedPeer[x.emp]), `探針1 ${k} 店店長：照有逐人互評進度（催填用）`, d0.rows.map((x) => x.peerDone));
   });
   // C 店固定情境：店長＋ptC2 都評 ptC1 → 店長拿不到可反推的數字；人資（不是評分者）照看
   const d = call(smC, 'evPersonDetail', { emp: ptC1.emp, quarter: Q }).data.result;
@@ -482,10 +483,10 @@ today = '2027-01-12';
   ok(d.scoresHidden === true && d.peerAttItems === null && d.peerPerfItems === null && d.attItems === null && d.total === null, '探針1 三人店：店長看 ptC1 不回逐題平均與總分（無法「×2−自己給的」反推）', d);
   ok(Math.round(h.total * 10) === eC.total10 && Array.isArray(h.attItems) && !h.scoresHidden, '探針1 三人店：人資看 ptC1 照常有總分與逐題', h);
 }
-// 2. 兩人店：本人只有 1 位同事（店長）評 → 由星等算出的分數都不給（實際分數＝店長給的合計＋自評，也能反推）
+// 2. 兩人店：本人只有 1 位同事（店長）評 → 只給實際分數／等第／時薪，不拆態度／表現（不能用「態度×2−自評」扣出店長給的態度合計）
 {
   const q = call(ptB, 'evMyScores').data.quarters.find((x) => x.quarter === Q); const e = expectPerson(ptB);
-  if (e && e.peerCount === 1) ok(q && q.scoresHidden === true && q.attitude === null && q.performance === null && q.subtotal === null && q.attItems === null && q.total === null && q.wageIdx === -1, '探針2 兩人店：計時同仁看不到由互評算出的分數', q);
+  if (e && e.peerCount === 1) ok(q && q.splitHidden === true && !q.scoresHidden && q.attitude === null && q.performance === null && q.subtotal === null && q.attItems === null && Math.round(q.total * 10) === e.total10 && q.wageIdx === wageIdxOf(q.total), '探針2 兩人店：計時同仁看到實際分數與時薪落點、不拆態度表現', q);
   else console.log('探針2 條件不成立（這個種子兩人店有人沒送）');
 }
 // 3. 調整下限：總分不低於 0（上限 100 原本就有）

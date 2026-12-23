@@ -6,7 +6,7 @@
 //   promoted  互評時是計時、之後升正職 → 修正後照受評當時（計時）算
 //   postpub   公布後店長再改分 → 修正後被擋（分數維持公布時的值）
 //   anonSM    扣掉店長後評分同事少於 2 位 → 修正後店長看不到由星等算出的分數（人資看的不變）
-//   anonSelf  評我的同事少於 2 位 → 修正後本人也看不到由星等算出的分數（人資看的不變）
+//   anonSplit 評我的同事只有 1 位 → 修正後本人只拿實際分數／等第／時薪，不拆態度／表現（實際分數不變）
 // 另外印「動作結果」差異：公布後改分、舊季打分、公布後補打沒評完的 KPI、填寫期間定稿、離職後重新定稿、調店者定稿列數。
 // 跑法：node test/dd/fx1223_eval_compare.mjs [種子數，預設 30]（EV_BASE_REF 改對照版本；E2E_SEED 起始種子）
 // 全部假名、vm 假後端，不碰任何正式資料。
@@ -210,8 +210,8 @@ async function parent() {
       // 本人看
       const ma = A.mine[emp], mb = B.mine[emp];
       const selfHid = !!(mb && mb.scoresHidden);
-      if (ma && mb && (!!mb.scoresHidden !== !!ma.scoresHidden || !near(ma.attitude, mb.attitude) || !near(ma.total, mb.total))) {
-        if (selfHid && (B.raters[emp] || []).length < 2 && mb.total === null) reason('anonSelf', emp, `本人看實際分數 ${ma.total}→不顯示（評他的同事 ${(B.raters[emp] || []).length} 位；人資看 ${b.total}）`);
+      if (ma && mb && (!!mb.splitHidden !== !!ma.splitHidden || !!mb.scoresHidden !== !!ma.scoresHidden || !near(ma.attitude, mb.attitude) || !near(ma.total, mb.total))) {
+        if (!selfHid && mb.splitHidden && (B.raters[emp] || []).length === 1 && near(mb.total, b.total) && near(ma.total, a.total)) reason('anonSplit', emp, `本人看態度 ${ma.attitude}→不拆，實際分數 ${ma.total}→${mb.total}（人資看 ${b.total}）`);
         else if (near(ma.total, a.total) && near(mb.total, b.total) && !!ma.scoresHidden === !!mb.scoresHidden) { /* 跟人資看的差異一樣（clamp0、x5 等），上面已記 */ }
         else if (tg.includes('promoted')) { /* 已記 */ }
         else bad.push(`seed ${seed} ${emp} 本人看到的有差但對不上理由：${JSON.stringify(ma)} → ${JSON.stringify(mb)}`);
