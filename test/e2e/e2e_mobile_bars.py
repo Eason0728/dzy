@@ -85,8 +85,12 @@ def open_page(browser, mock, base, width, fz=1, query='?ui=new', user='admin'):
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     # 先掛「本機以外一律假頁面」，mock.install 後掛的規則優先
-    page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base) else r.fulfill(status=200, content_type='text/html; charset=utf-8', body=FAKE_PAGE))
+    fake = lambda r: r.fulfill(status=200, content_type='text/html; charset=utf-8', body=FAKE_PAGE)
+    page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base) else fake(r))
     mock.install(page)
+    # common.py 在 install 時一律擋掉 localhost 的貨單／薪酬開發網址（mini 上是正式服務）；這支要假頁交出分頁，後登記的假頁優先
+    for port in (8795, 8911):
+        page.route('http://localhost:%d/**' % port, fake)
     page.add_init_script('try { localStorage.setItem("dzy.fz", "%d"); } catch (e) {}' % fz)
     page.goto(base + '/index.html' + query)
     page.fill('#login-username', user)
