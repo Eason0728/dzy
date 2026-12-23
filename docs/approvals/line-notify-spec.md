@@ -1,12 +1,12 @@
 # 規格：表單簽核「輪到你簽」LINE 私訊通知
 
-版本：v1（2026-12-23 設計稿，未實作）。適用：管理系統表單簽核（個人代墊、單位請款、差旅餐費、人事異動、個人代墊月底彙整清單；舊單種請購、費用請款若還有簽核中的單也一併適用）。
+版本：v1.1（2026-12-23 設計稿；同日依主管「改回行政群綁定」修訂：A.1／A.2／B.2／C 的打卡對照改為選填、請求多帶 `emp_no`，見各節標「v1.1」）。適用：管理系統表單簽核（個人代墊、單位請款、差旅餐費、人事異動、個人代墊月底彙整清單；舊單種請購、費用請款若還有簽核中的單也一併適用）。
 ⚠ dzy 是 public repo：本檔、程式與測試一律不寫真名、金鑰、LINE userId、群組 id、官方帳號 id；例子一律用 DZY9xx 假編號。
 
 ## 0. 定案與探到、會改變設計的事
 | 事 | 證據 | 設計因此 |
 |---|---|---|
-| 主管 12-23 定案：**只發給已有 LINE 打卡綁定的簽核人**；不做群組綁定指令；沒綁的人照「現有的 LINE 綁定流程」去綁 | 大腦交辦 | 打卡端只多一支發私訊的服務動作＋開關；`AttAlert.gs` 不動；不新增打卡端分頁 |
+| 主管 12-23 定案（v1.1 改）：**行政群綁定**——免打卡主管在打卡端另一張綁定表以 DZY 編號登記；有打卡對照的人仍可走打卡名冊 | 大腦交辦 | 平台**不先判斷有沒有打卡對照**：輪到誰就送，每筆帶 `emp_no`（DZY 編號），打卡對照 `to` 可為空；打卡端先用 `to` 查名冊、查不到再用 `emp_no` 查綁定表，都沒有才回 `no_line` |
 | 「現在輪到誰」是**讀取時才算**的（懶式重解），不一定有事件 | `Approvals.gs:430-433` `apvEffOf_`、`ApprovalRoute.gs:395-425` `apvAdvance_`；寫回只在寫入動作與 09:40 對帳（`Approvals.gs:1699`） | 不從 `apv_events` 推導；改成**定時掃「現在輪到誰」＋已發紀錄比對**（第 B 節） |
 | 平台只有 LINE 雜湊（`staff_clock.line_h`），原始 userId 只在打卡端名冊 `line_user_id` | `StaffClock.gs:27`、mala-clock-in `Code.gs:68` | 平台只送「DZY 編號的打卡對照（店代碼＋打卡工號）」；打卡端查名冊後發送 |
 | 光復打卡後端讀得到九店名冊 | `LineHub.gs:20-35`（`LINE_HUB_STORES_CONFIG` 各店 ss_id，`openById`）、`:289` `lineHubSS_` | userId 解析放光復；不需要部署其他八店 |
@@ -21,7 +21,7 @@
         │（不經任何新程式碼）
 mini apv-notify.js（每 5 分鐘＋寫入動作後 90 秒，只在 08:00–21:59）
    ├─ runGas('apvNotifyClaim_', nowMs, 20)  → 平台算「現在輪到誰」、比對 apv_notify 已發紀錄、回待發清單（含訊息全文與打卡對照）
-   ├─ svc('gf', 'line_hub_apv_notify', {items})  → 光復查名冊 line_user_id、push、回每則結果（不回 userId）
+   ├─ svc('gf', 'line_hub_apv_notify', {items})  → 光復查名冊／行政群綁定表、push、回每則結果（不回 userId）
    └─ runGas('apvNotifyMark_', results, nowMs) → 平台記 sent／no_line／重試
 ```
 
@@ -29,7 +29,7 @@ mini apv-notify.js（每 5 分鐘＋寫入動作後 90 秒，只在 08:00–21:5
 **`apvNotifyClaim_(nowMs, limit)`** → 
 ```
 { ok:true, items:[ { emp:'DZY901', op:'<32 hex>', keys:['f:APV-261223-004#1#2#DZY901', …],
-                     to:[{store:'hq', emp_id:'HQ-09'}, …],      // 只放 confirmed 對照，主店（role home）在前，最多 6 筆
+                     to:[{store:'hq', emp_id:'HQ-09'}, …],      // 只放 confirmed 對照，主店（role home）在前，最多 6 筆；v1.1：可為空陣列（沒有打卡對照的人照樣送）
                      text:'【表單簽核】…' } ],
   stat:{ due:<現在輪到人的關數>, pending:n, failed7d:n, noLine7d:n } }
 ```
@@ -40,16 +40,16 @@ mini apv-notify.js（每 5 分鐘＋寫入動作後 90 秒，只在 08:00–21:5
 `line_hub_apv_notify`，請求：
 ```
 { action:'line_hub_apv_notify', v:1, svc_key:<CLOCK_KEY_GF>,
-  items:[ { op:'<32 hex>', keys:[1–20 個字串，各 ≤80 字], to:[1–6 個 {store, emp_id}], text:'…' } ] }   // items 1–10 筆
+  items:[ { op:'<32 hex>', keys:[1–20 個字串，各 ≤80 字], emp_no:'DZY901', to:[0–6 個 {store, emp_id}], text:'…' } ] }   // items 1–10 筆；v1.1：多 emp_no（必填，^DZY\d{3,4}$），to 由 1–6 改 0–6
 ```
-驗證：`svcAuth_`（`unauthorized`／`bad_version`）→ 開關 `APV_NOTIFY_ON` 不是 `'1'` 回 `{ok:false,error:'off'}` → 沒有 `LINE_HUB_BOT_TOKEN` 回 `no_token` → 格式錯回 `bad_input`（整批不發）。text 規則：以「【表單簽核】」開頭、≤1000 字、內含網址只准 `https://dzy.mozhuting.com/` 開頭（其他 `http` 一律 `bad_input`，防止被拿來發任意連結）。store 只認 `gf mztjs mztgf mztlzl mztmc mztrg mztwx hq cf`（`gf` 對到設定裡 code 為空字串那家）。
+驗證：`svcAuth_`（`unauthorized`／`bad_version`）→ 開關 `APV_NOTIFY_ON` 不是 `'1'` 回 `{ok:false,error:'off'}` → 沒有 `LINE_HUB_BOT_TOKEN` 回 `no_token` → 格式錯回 `bad_input`（整批不發；v1.1：`emp_no` 必填且為 DZY 編號、`to` 可空）。text 規則：以「【表單簽核】」開頭、≤1000 字、內含網址只准 `https://dzy.mozhuting.com/` 開頭（其他 `http` 一律 `bad_input`，防止被拿來發任意連結）。store 只認 `gf mztjs mztgf mztlzl mztmc mztrg mztwx hq cf`（`gf` 對到設定裡 code 為空字串那家）。
 回應：`{ ok:true, results:[{op, result, http?}] }`，**任何情況都不回 userId、姓名、名冊內容**。
 
 | result | 意思 | 平台怎麼記 |
 |---|---|---|
 | `sent` | push 回 200，或 LINE 回 409（同一個重試鍵已收過） | sent（完成） |
 | `dup` | 這個 op 6 小時內已送成功（光復 CacheService `apvn:<op>`） | sent（完成） |
-| `no_line` | to 裡每一列都在職但沒綁 LINE，或都不在職、查無 | no_line（完成，不重試） |
+| `no_line` | to 裡每一列都在職但沒綁 LINE，或都不在職、查無，**且行政群綁定表用 `emp_no` 也查不到**（v1.1） | no_line（完成，不重試；同一把鍵之後不補發，之後新輪到的單才發） |
 | `push_rejected` | LINE 回 400／403（多半是沒加官方帳號好友或已封鎖） | rejected（完成，不重試） |
 | `quota` | LINE 回 429（額度或頻率） | 重試 |
 | `cap` | 本月已達 `APV_NOTIFY_MONTH_CAP` | capped（完成，不重試；health 提示） |
@@ -80,7 +80,7 @@ mini apv-notify.js（每 5 分鐘＋寫入動作後 90 秒，只在 08:00–21:5
 
 ### B.2 新分頁 `apv_notify`（第一次 claim 才建，用 `apvRemitEnsure_` 同做法；**不放進 `apvBootSpecs_`／`setupApprovals`**，開關沒開就永遠不會出現）
 `key, kind(f|m), ref_id, rev, step, emp, state, op, tries, next_at, last_code, created_at, claim_at, done_at`
-state：`pending → sending → sent｜no_line｜no_map｜rejected｜capped｜failed`；任何時候可變 `gone`。`no_map`＝平台沒有這人的 confirmed 打卡對照，claim 直接記、不打光復。
+state：`pending → sending → sent｜no_line｜rejected｜capped｜failed`；任何時候可變 `gone`。（v1.1：拿掉 `no_map`——沒有打卡對照的人照樣排進去、照樣送，由打卡端用 `emp_no` 查行政群綁定表；是否有綁定只有打卡端知道。）
 保留：終態超過 120 天的列由 claim 順手刪（一次最多 200 列）；估計一年數千列，記憶體影響可忽略。
 
 ### B.3 訊息全文（平台組字，光復不改字）
@@ -106,7 +106,7 @@ https://dzy.mozhuting.com/#/approvals/sign
 
 ## C. 打卡端（光復）
 - 新檔 `apps-script/ApvNotify.gs`；`LineHub.gs` 的 `LINE_HUB_HANDLERS` 加一行：`line_hub_apv_notify: function (b) { return typeof apvNotifyHandle_ === 'function' ? apvNotifyHandle_(b) : { ok: false, error: 'off' }; }`。**不新增、不改任何分頁與欄位；`AttAlert.gs`、webhook、綁定流程都不動。**
-- 解析：每次呼叫內，同一家店名冊只讀一次（`lineHubSheetRows_(lineHubSS_(st), 'roster')`）；依 to 的順序找 `emp_id` 相同、`lineHubActive_` 為真、`line_user_id` 非空的第一列，取那個 userId；**一個人只發一則**。
+- 解析（v1.1）：先照下面的 `to` 名冊查；`to` 空或查不到可發的人，再用 `emp_no` 查「行政群綁定表」（另一張表，由打卡端自己維護；平台不知道它的內容）；兩邊都沒有才回 `no_line`。名冊查法：每次呼叫內，同一家店名冊只讀一次（`lineHubSheetRows_(lineHubSS_(st), 'roster')`）；依 to 的順序找 `emp_id` 相同、`lineHubActive_` 為真、`line_user_id` 非空的第一列，取那個 userId；**一個人只發一則**。
 - 發送：`POST https://api.line.me/v2/bot/message/push`，`Authorization: Bearer LINE_HUB_BOT_TOKEN`、`X-Line-Retry-Key: <由 op 轉的 UUID>`、`{to, messages:[{type:'text', text}]}`，`muteHttpExceptions:true`；結果對照 A.2 表。成功才寫 CacheService `apvn:<op>`（21600 秒）。
 - 開關（光復指令碼屬性）：**`APV_NOTIFY_ON`**（恰好 `'1'` 才發）、**`APV_NOTIFY_MONTH_CAP`**（每月上限，沒設＝100；數字待主管依官方帳號方案定，見 F）。計數存在指令碼屬性 `APV_NOTIFY_N_<YYYYMM>`；**不上 LockService**（唯一呼叫者是 mini、一次一批，避免跟打卡搶鎖）。
 - 只部署光復：機器人權杖、跨店名冊設定、mini 呼叫對象都只在光復；其他八店沒有 LineHub.gs，也不會被呼叫。部署照 `deploy_attalert.py` 的「只換指定檔」做法，`--files ApvNotify,LineHub`，**要確認腳本會把新檔 ApvNotify 加進專案**；避開打卡尖峰與既定禁止時段（mala-clock-in skill 的部署硬擋表）。
@@ -164,7 +164,7 @@ https://dzy.mozhuting.com/#/approvals/sign
 - dzy：新 `apps-script/platform/ApprovalNotify.gs`（`apvNotifyClaim_`、`apvNotifyMark_`、`apvNotifyPreview_` 與純函式：鍵、組字、分組）；新測試 `test/apv-notify.mock.test.mjs`（用 `fixtures/apv-adv-harness.mjs`）。不改 `Approvals.gs`、`Code.gs`、前端。
 - minikit：`apps/dzy-platform/gas/ApprovalNotify.gs`（與 dzy main 逐字相同）、`gas/SOURCE.sha256` 加一行、`app.json` 的 `gas`／`gasSource` 在 `ApprovalAdvMonthly.gs` 之後加這檔（`readActions` 不加）；新 `apps/dzy-platform/apv-notify.js`；`jobs.js` 接線（require、建立、`onApi` 先轉給 apvNotify 再判 `TRIGGER_ACTIONS`、health 的 soft 清單、stop、ready 裡 start）；新測試 `test/apps/apv-notify.test.js`；docs 補 `.env` 鍵說明。
 - 測試清單（指令＋預期）：
-  - `node test/apv-notify.mock.test.mjs`（dzy）全過，至少涵蓋：①送個人代墊 → claim 回第一關候選人一則、鍵格式對；②同一輪再 claim → 空；③核准第一關 → 只回第二關的人；④送件人自核的關不發、直接回下一關；⑤改派 → 新人一則；改派回原人 → 不重發；⑥退回再送 → rev+1 再發；⑦還沒發就撤回／作廢 → `gone`、不回；⑧月底清單產生 → 每關候選人一則、月底行字樣；⑨本人簽名關、exception、handling 不發；⑩同一人兩張在 60 秒內 → 一則兩行、「目前共」數字對；⑪沒有 confirmed 對照 → `no_map`、不回；⑫mark：sent／no_line／重試間隔／第 6 次 failed／sending 逾 15 分鐘沿用原 op 自成一組；⑬人事異動那行沒有金額、沒有類別；⑭全文不含假資料裡任何姓名、≤1000 字、超過 6 行有「…另 N 張」；⑮`grep -n "apvNotify" apps-script/platform/Code.gs` 無結果；⑯500 張簽核中的單 claim 一輪 < 1 秒。
+  - `node test/apv-notify.mock.test.mjs`（dzy）全過，至少涵蓋：①送個人代墊 → claim 回第一關候選人一則、鍵格式對；②同一輪再 claim → 空；③核准第一關 → 只回第二關的人；④送件人自核的關不發、直接回下一關；⑤改派 → 新人一則；改派回原人 → 不重發；⑥退回再送 → rev+1 再發；⑦還沒發就撤回／作廢 → `gone`、不回；⑧月底清單產生 → 每關候選人一則、月底行字樣；⑨本人簽名關、exception、handling 不發；⑩同一人兩張在 60 秒內 → 一則兩行、「目前共」數字對；⑪沒有任何 confirmed 對照的簽核人照樣送出（`to` 空陣列、帶 `emp_no`）、光復回 ok 記已發、回 no_line 才記 no_line、同一把鍵不補發（v1.1）；⑫mark：sent／no_line／重試間隔／第 6 次 failed／sending 逾 15 分鐘沿用原 op 自成一組；⑬人事異動那行沒有金額、沒有類別；⑭全文不含假資料裡任何姓名、≤1000 字、超過 6 行有「…另 N 張」；⑮`grep -n "apvNotify" apps-script/platform/Code.gs` 無結果；⑯500 張簽核中的單 claim 一輪 < 1 秒。
   - dzy 既有：`for f in test/apv-*.mjs; do node "$f" || echo "FAIL $f"; done` 與改前結果相同（不能多出 FAIL）。
   - minikit：`node --test test/apps/apv-notify.test.js test/apps/apv-jobs.test.js test/apps/clock-sync.test.js` 全過，至少涵蓋：開關沒設 → runGas／svc 呼叫數 0；22:00–07:59 不 claim；onApi 防抖（連 5 次只排 1 個計時器、90 秒）；光復回 `off`／`unknown_action` → 不加 tries、health soft 有 `apv_notify_hub`、`level` 不是 warn；網路錯 → mark 為重試；回應裡非預期欄位不轉進 log；dry 模式只呼叫 `apvNotifyPreview_`；`TRIGGER_ACTIONS` 內容不變。全套 `npm test` 綠；`shasum -a 256 -c gas/SOURCE.sha256`（在 apps/dzy-platform 下）全 OK；`cmp ~/dev/dzy/apps-script/platform/ApprovalNotify.gs apps/dzy-platform/gas/ApprovalNotify.gs` 無輸出。
 

@@ -222,22 +222,28 @@ const KEY_RE = /^f:APV-\d{6}-\d{3}#\d+#\d+#DZY\d{3}$/;
   ok(m.marked === 25 && NT(app).filter((x) => x.state === 'sending').length === 0, 'mark 以 op 對列：25 列全記 sent', m);
 }
 
-// ===== 10. 沒有 confirmed 對照 → no_map、不回；to 的排序與過濾 =====
+// ===== 10. 沒有任何打卡對照的簽核人：照樣排進去、照樣送（to 空陣列、帶 DZY 編號），由打卡端用行政群綁定表查；to 的排序與過濾 =====
 {
   const app = mk({ maps: { skip: ['DZY916'] } });
   const id = send(app, 'DZY902', 1500).data.id;
   const r0 = claim(app);
   const rw = row(app, `f:${id}#1#0#DZY916`);
-  ok(r0.items.length === 0 && rw && rw.state === 'no_map' && rw.done_at > 0, '⑪沒有 confirmed 對照 → 直接記 no_map（不回、不打光復）', rw);
+  ok(r0.items.length === 0 && rw && rw.state === 'pending', '⑪沒有 confirmed 對照：照樣排進 pending（不先判 no_line、不記 no_map）', rw);
   app.now += 61 * 1000;
-  ok(claim(app).items.length === 0, 'no_map 是終態，之後也不回');
-  const app3 = mk();
-  const id3 = send(app3, 'DZY902', 1500).data.id;
-  claim(app3);
-  const mp = app3.sheets.staff_clock._data.find((r) => r[0] === 'DZY916'); mp[4] = 'cancelled';   // 排進來之後對照被取消
-  app3.now += 61 * 1000;
-  const c3 = claim(app3);
-  ok(c3.items.length === 0 && row(app3, `f:${id3}#1#0#DZY916`).state === 'no_map', '排進來後對照被取消 → 送出前改記 no_map、不回（不讓打卡端收到空的 to）', c3);
+  const r1 = claim(app);
+  ok(r1.items.length === 1 && r1.items[0].emp === 'DZY916' && eq(r1.items[0].to, []) && eq(r1.items[0].keys, [`f:${id}#1#0#DZY916`]), '⑪第 61 秒：仍送出，emp 是 DZY 編號、to 是空陣列', r1);
+  mark(app, [{ op: r1.items[0].op, keys: r1.items[0].keys, result: 'sent' }]);
+  ok(row(app, `f:${id}#1#0#DZY916`).state === 'sent', '⑪光復（行政群綁定表）回 sent → 記已發');
+  // 光復回 no_line：記 no_line；同一把鍵不補發；之後「新輪到」的單才發
+  const s2 = sendAndClaim(app, 'DZY902', 1600);
+  mark(app, [{ op: s2.r.items[0].op, keys: s2.r.items[0].keys, result: 'no_line' }]);
+  ok(row(app, s2.r.items[0].keys[0]).state === 'no_line', '光復回 no_line 才記 no_line');
+  app.now += 60 * MIN;
+  ok(claim(app).items.length === 0, '記了 no_line 的同一把鍵不補發（規格 D.4）');
+  const s3 = sendAndClaim(app, 'DZY902', 1700);
+  ok(s3.r.items.length === 1 && eq(s3.r.items[0].keys, [`f:${s3.id}#1#0#DZY916`]), '之後新輪到的單照發（人綁好了就收得到）', s3.r);
+  const p = app.sb.apvNotifyPreview_(app.now);
+  ok(p.ok && p.people >= 1 && p.noMap >= 1, 'preview：沒有打卡對照的人也算進人數，另回報其中有幾人沒有對照', p);
   const app2 = mk({ maps: { skip: ['DZY916'], extraRows: [
     ['DZY916', 'gf', 'S-05', 'support', 'confirmed'], ['DZY916', 'hq', 'HQ-16', 'home', 'confirmed'], ['DZY916', 'mztjs', 'M-02', 'support', 'candidate'],
     ['DZY916', 'xx', 'X-01', 'support', 'confirmed'], ['DZY916', 'cf', 'C-03', 'support', 'confirmed'], ['DZY916', 'mztmc', 'M-09', 'support', 'confirmed'] ] } });

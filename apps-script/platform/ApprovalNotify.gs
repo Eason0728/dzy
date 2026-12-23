@@ -14,8 +14,8 @@
 
 var APV_NOTIFY_SHEET = 'apv_notify';
 var APV_NOTIFY_HEADERS = ['key', 'kind', 'ref_id', 'rev', 'step', 'emp', 'state', 'op', 'tries', 'next_at', 'last_code', 'created_at', 'claim_at', 'done_at'];
-// state：pending → sending → sent｜no_line｜no_map｜rejected｜capped｜failed；任何時候可變 gone；seeded＝mini 設定「開關第一次打開不補發」時，當下已在等的單記成已處理
-var APV_NOTIFY_FINAL = ['sent', 'no_line', 'no_map', 'rejected', 'capped', 'failed', 'gone', 'seeded'];
+// state：pending → sending → sent｜no_line｜rejected｜capped｜failed；任何時候可變 gone；seeded＝mini 設定「開關第一次打開不補發」時，當下已在等的單記成已處理
+var APV_NOTIFY_FINAL = ['sent', 'no_line', 'rejected', 'capped', 'failed', 'gone', 'seeded'];
 var APV_NOTIFY_WAIT_MS = 60 * 1000;                  // 新鍵等 1 分鐘，讓連續核准的幾張合併成一則
 var APV_NOTIFY_STALE_MS = 15 * 60 * 1000;            // sending 超過 15 分鐘＝mini 中途掛掉，沿用原 op 重送（光復用 op 去重）
 var APV_NOTIFY_RETRY_MS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000, 2 * 60 * 60 * 1000, 6 * 60 * 60 * 1000];   // 第 1～5 次失敗後等多久
@@ -184,16 +184,15 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     rows.forEach(function (o) { byKey[o.key] = o; });
     due.list.forEach(function (d) { cur[d.key] = d; total[d.emp] = (total[d.emp] || 0) + 1; });
 
-    // 新鍵 → 一列（沒有打卡對照直接記 no_map；第一次又不補發就記 seeded）；退回後又輪到、從沒送過的 gone 鍵（改派走又改派回來）→ 復活
+    // 新鍵 → 一列（沒有打卡對照也照樣排進去：打卡端另有行政群綁定表，用 DZY 編號查；第一次又不補發就記 seeded）；退回後又輪到、從沒送過的 gone 鍵（改派走又改派回來）→ 復活
     due.list.forEach(function (d) {
       var o = byKey[d.key];
       if (!o) {
         o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: now + APV_NOTIFY_WAIT_MS, last_code: '', created_at: now, claim_at: 0, done_at: 0 };
         if (!existed && !backfill) { o.state = 'seeded'; o.next_at = 0; o.done_at = now; }
-        else if (!maps[d.emp]) { o.state = 'no_map'; o.next_at = 0; o.done_at = now; }
         rows.push(o); byKey[d.key] = o; dirty = true;
       } else if (o.state === 'gone' && !o.claim_at) {
-        o.state = maps[d.emp] ? 'pending' : 'no_map'; o.tries = 0; o.next_at = o.state === 'pending' ? now + APV_NOTIFY_WAIT_MS : 0; o.done_at = o.state === 'pending' ? 0 : now; dirty = true;
+        o.state = 'pending'; o.tries = 0; o.next_at = now + APV_NOTIFY_WAIT_MS; o.done_at = 0; dirty = true;
       }
     });
     // 已不在現況的 pending／sending（已核准、撤回、作廢、改派走、換人）→ gone，不發
@@ -219,11 +218,6 @@ function apvNotifyClaim_(nowMs, limit, opts) {
 
     var items = [];
     groups.slice(0, max).forEach(function (g) {
-      if (!maps[g.emp] || !maps[g.emp].length) {   // 排進來之後打卡對照被取消／換掉了：不送（打卡端 to 至少要 1 筆，空的會讓整批被判格式錯）
-        g.rows.forEach(function (o) { o.state = 'no_map'; o.next_at = 0; o.done_at = now; });
-        dirty = true;
-        return;
-      }
       var keys = g.rows.map(function (o) { return o.key; }).sort();
       var op = g.op || apvNotifyOp_(keys);
       var lines = keys.map(function (k) { return cur[k].line; });
@@ -313,7 +307,7 @@ function apvNotifyPreview_(nowMs) {
     due.list.forEach(function (d) {
       var o = byKey[d.key];
       if (o && !(o.state === 'pending' || o.state === 'sending' || (o.state === 'gone' && !o.claim_at))) return;   // 已經有終態（發過、沒綁、失敗…）的不會再發
-      if (!maps[d.emp]) { noMap[d.emp] = true; return; }
+      if (!maps[d.emp]) noMap[d.emp] = true;   // 沒有打卡對照也算（打卡端用 DZY 編號查行政群綁定表）；只是回報有幾人走這條
       per[d.emp] = (per[d.emp] || 0) + 1;
       keys++;
     });
