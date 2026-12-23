@@ -850,7 +850,7 @@ export function mountPlan(el, ctx) {
     st.month = m;
     draw();
     if (phone) {
-      if (fromNav) { const bar = $('.mp-months'); if (bar) window.scrollTo(0, Math.max(0, bar.getBoundingClientRect().top + window.scrollY - 60)); }
+      if (fromNav) { const bar = $('.mp-months'); if (bar) window.scrollTo(0, Math.max(0, bar.getBoundingClientRect().top + window.scrollY - coveredTop() - 8)); }
     } else jumpToMonth(m);
   }
 

@@ -833,7 +833,7 @@ export function auFold(opts) {
  */
 export function createOverviewShell(root, ctx, cfg) {
   const on = cfg.on || {};
-  let year = cfg.years[cfg.years.length - 1]; // 預設看最新一年（years 由呼叫端依現在年份產生）
+  let year = cfg.defaultYear && cfg.years.indexOf(cfg.defaultYear) !== -1 ? cfg.defaultYear : cfg.years[0];
   let model = null;
   let expanded = false;
   const PEND_MAX = 5;

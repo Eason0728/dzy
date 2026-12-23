@@ -36,6 +36,7 @@ import { mountMy } from './views/my.js';
 import { mountStores } from './views/stores.js';
 import * as sharedApi from '../audit-shared/api.js';
 import { currentMonth as taipeiMonth } from './views/fill-submit.js';
+import { clampMonth } from '../audit-shared/years.js';
 
 const VIEW_MOUNTERS = {
   overview: mountOverview,
@@ -46,14 +47,11 @@ const VIEW_MOUNTERS = {
   stores: mountStores
 };
 
-// 資料從 2026 年開始；比這更早的時鐘（裝置日期設錯）退回 2026-01。往後的年份照實際月份算（跨年不用改程式）。
-const FIRST_MONTH = '2026-01';
-
-/** 同 fill.js 的月份預設邏輯：現在的月份（2026 年起）。
+/** 同 fill.js 的月份預設邏輯：真實現在年份在可選年份（audit-shared/years.js，2026 起到今年）內才用真實月份，否則退回 2026 年一月。
  *  「現在」一律台北時間（同 fill-submit.js todayStr，2026-10-29）：手機時區設錯或人在境外時，月初的待辦不會跑到上個月。 */
 export function currentMonthStr(d) {
   const m = taipeiMonth(d);
-  return m >= FIRST_MONTH ? m : FIRST_MONTH;
+  return clampMonth(m, d);
 }
 
 let currentEl = null;

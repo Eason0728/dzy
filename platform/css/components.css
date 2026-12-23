@@ -1445,6 +1445,11 @@ textarea.input:disabled {
   [data-role="view-nav"] { padding: 0 6px; margin-top: 0; }
   /* 分頁列：手機只剩「兩項的上方切換」與連結（2026-12-23；三項以上是圖示頁，platform/mobile-nav.js），外觀在 mobile-a.css */
   [data-role="view-nav"] .nav-item { min-width: 0; }
+  /* 頂列在上、分頁列緊接在下面（2026-12-23）：原本兩個都黏在 top:0，分頁列蓋住返回鈕。
+     高度由 shell.js 量實際值（--m-bar-h 已含 iPhone 上方安全區）；量不到時用頂列最小高度當備援。 */
+  [data-role="view-nav"] { top: var(--m-bar-h, calc(53px + env(safe-area-inset-top, 0px))); }
+  /* 程式捲到某個元素（scrollIntoView）、鍵盤移動焦點時，也要停在兩條固定列下面 */
+  html { scroll-padding-top: calc(var(--m-bar-h, 0px) + var(--m-nav-h, 0px)); }
 
   .m-bar {
     display: flex;

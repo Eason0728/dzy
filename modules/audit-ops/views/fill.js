@@ -50,6 +50,7 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { OpsChecklist, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
+import { auditMonthList } from '../../audit-shared/years.js';
 
 // 篩選標籤的順序與字樣（2026-12-22 改版）：全部、還沒檢查、未完成、合格、追蹤；每個帶「符合的題數」。
 // key 與篩選規則不變（追蹤＝打星的＋判未完成的，同舊版）。
@@ -203,18 +204,9 @@ export const AUO_CSS = `
 }
 `;
 
-// 月份選單涵蓋 2026 起到今年（format.js yearList，同總覽），跨年不用改程式。
-
-function pad2(n) {
-  return (n < 10 ? '0' : '') + n;
-}
-
+// 可選月份＝2026 起到今年（台北時間）每年 12 個月，由 audit-shared/years.js 算（同總覽的年份下拉；2026-12-23 起不再寫死 2026）。
 function buildMonthList() {
-  const months = [];
-  for (const y of Format.yearList(FillSubmit.currentMonth())) {
-    for (let m = 1; m <= 12; m++) months.push(y + '-' + pad2(m));
-  }
-  return months;
+  return auditMonthList();
 }
 
 // ============================================================

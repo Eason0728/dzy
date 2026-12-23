@@ -210,14 +210,6 @@
 
   // ── 手機版總覽（2026-12-23 手機版改版；只算畫面文字，不改任何資料） ─────────────
 
-  // yearList('2027-01') → ['2026','2027']：資料從 2026 開始，一路列到「現在」那一年（跨年不用再改程式）。
-  function yearList(currentMonthStr) {
-    var cur = Number(String(currentMonthStr).slice(0, 4)) || 2026;
-    var out = ['2026'];
-    for (var y = 2027; y <= cur; y++) out.push(String(y));
-    return out;
-  }
-
   // mobileSentence({summary（overviewSummary 的回傳）, month（本月）, verb:'盤點'|'稽核', restText:'不抽查'|'輪休', trackCount?（營運稽核才給）})
   // → {title, sub}：手機總覽第一句。trackCount 沒給＝盤點抽查（小字講期限與進度）。
   function mobileSentence(o) {
@@ -270,7 +262,6 @@
   }
 
   var Format = {
-    yearList: yearList,
     mobileSentence: mobileSentence,
     monthText: monthText,
     opsTrackItems: opsTrackItems,

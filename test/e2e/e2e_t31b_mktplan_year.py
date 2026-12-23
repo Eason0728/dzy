@@ -443,6 +443,14 @@ def readonly(env, browser):
             page.wait_for_selector(MOD + ('.mp-pm' if phone else '.mp-tbl'), timeout=5000)
             check(m(page, '.mp-mb.on').get_attribute('data-m') == str(mm) and m(page, '[data-k]').count() == 0 and m(page, '[data-a=addrow]').count() == 0 and page.evaluate(plus) == 0,
                   '⑧ 唯讀 %d：點得進 %d 月細表、沒有任何＋與可編輯的格' % (width, mm))
+            if phone:   # 手機點月份列換月：月份列停在殼的固定列下面（年度計畫只有一項＝只有頂列；2026-12-23）
+                nxt = m(page, '.mp-mb:not(.on):not([disabled])').first
+                nm_ = nxt.get_attribute('data-m')
+                nxt.click()
+                page.wait_for_function("(n)=>document.querySelector('[data-keep=mktplan] .mp-mb.on').dataset.m===n", arg=nm_, timeout=5000)
+                page.wait_for_timeout(200)
+                g = page.evaluate("()=>{const n=document.querySelector('[data-role=view-nav]');return [document.querySelector('[data-keep=mktplan] .mp-months').getBoundingClientRect().top,Math.max(document.querySelector('.m-bar').getBoundingClientRect().bottom,n.getClientRects().length?n.getBoundingClientRect().bottom:0),scrollY]}")
+                check(g[0] >= g[1] - 1, '⑧ 手機換月：月份列沒被固定列蓋住（月份列 %.0f、固定列下緣 %.0f、y=%d）' % tuple(g))
             to_year(page)
         check(not page.errors, '⑧ 唯讀 %d：沒有 JS 錯誤 %s' % (width, page.errors[:2]))
         cleanup(page, env)

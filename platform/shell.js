@@ -2173,6 +2173,29 @@ function buildMobileChrome() {
 }
 let mobileWatched = false;
 
+// 手機（≤860px）頂列與分頁列都黏在上面（2026-12-23）：高度會跟字體倍率、iPhone 安全區、換行變，不寫死——
+// 量實際高度寫到根節點 --m-bar-h／--m-nav-h，CSS 讓分頁列接在頂列下面。電腦版頂列是 display:none（量到 0＝不寫）。
+let stickyObserver = null;
+function watchStickyHeights() {
+  if (stickyObserver) stickyObserver.disconnect();
+  stickyObserver = null;
+  const style = document.documentElement && document.documentElement.style;
+  if (typeof ResizeObserver !== 'function' || !style || typeof style.setProperty !== 'function') return;
+  const put = (name, node) => {
+    const h = node.getBoundingClientRect().height;
+    if (h) style.setProperty(name, `${Math.round(h * 100) / 100}px`);
+    else style.removeProperty(name);
+  };
+  stickyObserver = new ResizeObserver(() => {
+    put('--m-bar-h', mBarEl);
+    // 電腦版不寫任何變數
+    if (mBarEl.getBoundingClientRect().height) put('--m-nav-h', viewNavEl);
+    else style.removeProperty('--m-nav-h');
+  });
+  stickyObserver.observe(mBarEl, { box: 'border-box' });
+  stickyObserver.observe(viewNavEl, { box: 'border-box' });
+}
+
 // ============================================================
 // 手機導頁（2026-12-23 手機版 A 版；規則與歷史標籤見 platform/mobile-nav.js、docs/mobile-v2/spec.md）
 //   #/<功能>＝圖示頁、#/<功能>/<項目>＝那一項；電腦版的 #/<功能> 照舊是第一個分頁。
@@ -2680,6 +2703,7 @@ function ensureShellDom() {
   const shellEl = el('div', { class: 'app-shell' }, [navDesktopEl, mainEl, mTabsEl]);
 
   rootEl.appendChild(shellEl);
+  watchStickyHeights();
   mountHelperSafe(shellEl);
 
   navDesktopEl.addEventListener('click', onTopNavClick);

@@ -13,6 +13,7 @@
 ④ 計時同仁：選單沒有營運巡檢；直打網址也進不去。
 ⑥ 題目設定：墨竹亭預設空白（區經理開不了巡檢）→ 營運部隨機新增分類與題目（含上下移、刪除、權重錯誤擋下、放棄改動）→ 存檔 → 區經理用新題目巡檢，報告分數＝預期。
 ⑤ 375 寬：填寫頁、報告頁不撐出橫向捲軸。
+⑦ 390／375／320 寬 × 標準／特大字：存檔列停在殼的底部四格上面，捲到頂／中／底與鍵盤彈出時每顆鈕都點得到；草稿、下一張、送出照常。
 按鈕稽核：巡檢畫面出現過的每一種按鈕（data-act／data-tab／data-open）都要點過，漏了就失敗。
 2026-12-22 改外觀：清單改成「點一列開右邊面板、面板按『看完整報告』」，作廢收進面板的「⋯」；題目設定的題目平常只是文字、點一題才變成格子，
 上移／下移／刪除與分類上移／下移／刪除收進「⋯」。這支只照新畫面改選擇器與操作步驟，斷言沒有刪、沒有放寬（清單預設只看本月，所以先把月份清空＝全部月份，等同改版前的預設）。
@@ -233,6 +234,150 @@ def install_routes(context, urls):
 
 
 ALL_LEAKS = []
+
+# 存檔列上每顆按鈕：中心與四邊中點都要點到自己、整顆在視窗內、在底部四格上面
+SAVEBAR = """() => {
+  const bar = document.querySelector('[data-keep=inspection] .ip-sticky'), tabs = document.querySelector('.m-tabs').getBoundingClientRect();
+  const bad = []; let n = 0;
+  for (const b of bar.querySelectorAll('button')) {
+    n++;
+    const r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, name = b.textContent.trim();
+    const miss = [[cx, cy], [cx, r.top + 2], [cx, r.bottom - 2], [r.left + 2, cy], [r.right - 2, cy]]
+      .filter(([x, y]) => { const t = document.elementFromPoint(x, y); return !(t && (t === b || b.contains(t))); });
+    if (miss.length) bad.push(name + '（' + miss.length + '/5 點被蓋）');
+    if (r.top < 0 || r.bottom > tabs.top + 0.5) bad.push(name + '（' + Math.round(r.top) + '–' + Math.round(r.bottom) + '，四格頂 ' + Math.round(tabs.top) + '）');
+  }
+  return { bad, n };
+}"""
+
+# 捲到底：最後一題整塊在存檔列上面、裡面每個可按／可打字的東西都點得到
+LAST_ITEM = """() => {
+  const items = document.querySelectorAll('[data-keep=inspection] .ip-item'), last = items[items.length - 1];
+  const bar = document.querySelector('[data-keep=inspection] .ip-sticky').getBoundingClientRect();
+  const bad = [];
+  if (last.getBoundingClientRect().bottom > bar.top + 0.5) bad.push('最後一題壓到存檔列');
+  for (const el of last.querySelectorAll('.ip-pt, textarea, input, label.btn')) {
+    if (!el.getClientRects().length) continue;
+    const r = el.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.bottom - 2);
+    if (!(t && (t === el || el.contains(t)))) bad.push((el.textContent.trim() || el.tagName) + ' 被蓋');
+  }
+  return bad;
+}"""
+
+# 打缺失原因時（鍵盤彈出）：備註欄、照片鈕本身點得到
+HIT = """(el) => { const r = el.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!(t && (t === el || el.contains(t))); }"""
+
+
+# 提示訊息與存檔列不重疊（沒有提示訊息＝None）
+TOAST_GAP = """() => { const t = document.querySelector('.toast-stack .toast'); if (!t) return null;
+  const a = document.querySelector('.toast-stack').getBoundingClientRect(), b = document.querySelector('[data-keep=inspection] .ip-sticky').getBoundingClientRect();
+  return { ok: a.bottom <= b.top + 0.5 && a.top >= 0, toast: [Math.round(a.top), Math.round(a.bottom)], barTop: Math.round(b.top) }; }"""
+
+
+def scroll_to(page, where):
+    page.evaluate('(w) => window.scrollTo(0, w === "top" ? 0 : w === "mid" ? Math.round((document.documentElement.scrollHeight - innerHeight) / 2) : 1e7)', where)
+    page.wait_for_timeout(150)
+
+
+def mobile_savebar(browser, urls, base, acc):
+    """⑦ 手機（2026-12-23）：存檔列停在殼的底部四格上面，按得到；草稿、送出照常"""
+    W = '[data-keep=inspection] '
+    for w, h, kb in [(390, 844, 480), (375, 667, 380), (320, 568, 330)]:
+        ctx = browser.new_context(viewport={'width': w, 'height': h})
+        install_routes(ctx, urls)
+        page = ctx.new_page()
+        errs = []
+        page.on('pageerror', lambda e: errs.append(str(e)))
+        login(page, base, acc['malaOsv'])
+        go(page, base, 'fill')
+        page.wait_for_selector(W + '#ip-unit')
+        page.select_option(W + '#ip-unit', 'mala-gf')
+        no_toast(page); page.locator(W + '[data-act=start]').click()
+        page.wait_for_selector(W + '.ip-sticky')
+        for fz in (1, 3):
+            tag = '⑦ %d×%d %s字' % (w, h, '標準' if fz == 1 else '特大')
+            page.set_viewport_size({'width': w, 'height': h})
+            page.evaluate('(f) => document.documentElement.setAttribute("data-fz", String(f))', fz)
+            page.locator(W + '.ip-tab[data-tab=service]').click()
+            page.wait_for_timeout(250)
+            # 提示訊息出現時（真的提示：一題都沒評就按送出）也不能擋住存檔鈕
+            if fz == 1:
+                no_toast(page); page.locator(W + '.ip-sticky [data-act=submit]').evaluate('e => e.click()')   # 只是要叫出提示；真的用手按在下面
+                page.wait_for_selector('.toast-stack .toast')
+                for where in ('top', 'bot'):
+                    scroll_to(page, where)
+                    r, g = page.evaluate(SAVEBAR), page.evaluate(TOAST_GAP)
+                    check(r['n'] == 2 and not r['bad'] and g and g['ok'], '%s・%s：提示訊息出現時不擋存檔鈕 %s %s' % (tag, where, r['bad'], g))
+            # 最後一題可評分的做成缺失 → 長出備註欄與照片鈕（按在視窗正中，不受固定列影響）
+            zero = page.locator(W + '.ip-item [data-act=score][data-v="0"]').last
+            if 'on' not in (zero.get_attribute('class') or ''):
+                zero.evaluate('e => e.scrollIntoView({block: "center"})')
+                zero.click()
+            page.wait_for_selector(W + 'textarea[data-act=reason]')
+            no_toast(page)
+            for where, name in (('top', '捲到頂'), ('mid', '捲到中段'), ('bot', '捲到底')):
+                scroll_to(page, where)
+                r = page.evaluate(SAVEBAR)
+                check(r['n'] == 2 and not r['bad'], '%s・%s：存檔列 %d 顆鈕都點得到、在四格上面 %s' % (tag, name, r['n'], r['bad']))
+            bad = page.evaluate(LAST_ITEM)
+            check(not bad, '%s・捲到底：最後一題沒被存檔列蓋住 %s' % (tag, bad))
+            # 鍵盤彈出（可視高度變小）：打缺失原因、照片鈕、存檔鈕都能用
+            page.set_viewport_size({'width': w, 'height': kb})
+            page.wait_for_timeout(250)
+            note = page.locator(W + 'textarea[data-act=reason]').last
+            note.evaluate('e => e.scrollIntoView({block: "center"})')
+            note.fill('打字中 %d' % fz)
+            photo = page.locator(W + '.ip-photos label.btn').last
+            ok_note = note.evaluate(HIT)
+            photo.evaluate('e => e.scrollIntoView({block: "center"})')
+            ok_photo = photo.evaluate(HIT)
+            scroll_to(page, 'bot')   # 太矮時存檔列不黏，捲到底就按得到
+            r = page.evaluate(SAVEBAR)
+            check(not r['bad'] and ok_note and ok_photo, '%s・鍵盤彈出（高 %d）：存檔鈕 %s、備註欄 %s、照片鈕 %s' % (tag, kb, r['bad'], ok_note, ok_photo))
+        check(no_hscroll(page), '⑦ %d 寬沒有橫向捲軸' % w)
+        page.set_viewport_size({'width': w, 'height': h})
+        page.evaluate('document.documentElement.setAttribute("data-fz", "1")')
+        # 草稿（邊填邊存，沒有另外的存草稿鈕）
+        draft = page.evaluate("() => Object.keys(localStorage).filter((k) => k.endsWith('.insp_draft')).map((k) => localStorage.getItem(k)).join('')")
+        check('打字中 3' in draft, '⑦ %d 寬：草稿有存到剛打的缺失原因' % w)
+        scroll_to(page, 'mid')
+        no_toast(page); page.locator(W + '.ip-sticky [data-tab=environment]').click()
+        check(page.locator(W + '.ip-tab.on').get_attribute('data-tab') == 'environment', '⑦ %d 寬：「下一張」按得動' % w)
+        # 離開巡檢（模組保留在背景）→ 提示訊息位置回到原本的下方
+        toast_css = "() => { const s = document.querySelector('.toast-stack'); return [getComputedStyle(s).bottom, Math.round(s.getBoundingClientRect().top)]; }"
+        on_fill = page.evaluate(toast_css)
+        page.evaluate("location.hash = '#/apps'")
+        page.wait_for_selector('[data-role="m-tile"]', timeout=10000)
+        away = page.evaluate(toast_css)
+        check(away[0] == '80px' and on_fill[0] != '80px', '⑦ %d 寬：填寫頁提示訊息讓到存檔列上面、離開後回原位 %s → %s' % (w, on_fill, away))
+        page.evaluate("location.hash = '#/inspection/fill'")
+        page.wait_for_selector(W + '[data-act=go], ' + W + '.ip-sticky', timeout=15000)
+        if page.locator(W + '[data-act=go]').count():
+            page.locator(W + '[data-act=go]').click()
+        page.wait_for_selector(W + '.ip-sticky')
+        # 真的送出（假後端）
+        scroll_to(page, 'mid')
+        no_toast(page); page.locator(W + '.ip-sticky [data-act=submit]').click(); confirm(page)
+        page.wait_for_selector(W + '[data-act=back]', timeout=20000)
+        check('營運巡檢報告' in page.locator('[data-keep=inspection]').inner_text(), '⑦ %d 寬：按送出成功、看到報告' % w)
+        check(not errs, '⑦ %d 寬沒有 JS 錯誤 %s' % (w, errs[:2]))
+        ctx.close()
+    # 電腦版不受影響：照舊黏在最底、提示訊息照舊在右下
+    ctx = browser.new_context(viewport={'width': 1280, 'height': 800})
+    install_routes(ctx, urls)
+    page = ctx.new_page()
+    login(page, base, acc['malaOsv'])
+    go(page, base, 'fill')
+    page.wait_for_selector('[data-keep=inspection] #ip-unit')
+    page.select_option('[data-keep=inspection] #ip-unit', 'mala-gf')
+    no_toast(page); page.locator('[data-keep=inspection] [data-act=start]').click()
+    page.wait_for_selector('[data-keep=inspection] .ip-sticky')
+    no_toast(page); page.locator('[data-keep=inspection] .ip-sticky [data-act=submit]').click()
+    d = page.evaluate("""() => [getComputedStyle(document.querySelector('[data-keep=inspection] .ip-sticky')).bottom,
+      getComputedStyle(document.querySelector('.toast-stack')).bottom]""")
+    check(d == ['0px', '24px'], '⑦ 1280：存檔列與提示訊息位置照舊 %s' % d)
+    ctx.close()
 
 # ── 按鈕稽核 ──
 seen, clicked = {}, set()
@@ -545,6 +690,16 @@ def main():
             page.wait_for_selector('[data-keep=inspection] .ip-tab')
             check(no_hscroll(page), '⑤ 375 寬填寫頁沒有橫向捲軸')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_5_fill_375.png'))
+            # 手機捲下去：評分分類列緊接在殼的固定列下面（頂列；剛好兩個分頁時還有上方切換列），不被蓋住、不留空隙
+            page.evaluate('window.scrollTo(0, 700)')
+            page.wait_for_timeout(200)
+            g = page.evaluate("""() => { const t = document.querySelector('[data-keep=inspection] .ip-tabs').getBoundingClientRect(), b = document.querySelector('[data-keep=inspection] .ip-tab').getBoundingClientRect();
+              const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+              const n = document.querySelector('[data-role="view-nav"]'), tabs = n.querySelectorAll('.nav-item').length;
+              const edge = Math.max(document.querySelector('.m-bar').getBoundingClientRect().bottom, n.getClientRects().length ? n.getBoundingClientRect().bottom : 0);
+              return [scrollY, t.top, edge, !!(hit && hit.closest('.ip-tab')), tabs]; }""")
+            check(g[0] > 300 and g[2] - 1 <= g[1] <= g[2] + 1 and g[3], '⑤ 375 寬填寫頁捲下去：分類列緊接在固定列下面、點得到 %s' % g)
+            page.evaluate('window.scrollTo(0, 0)')
             go(page, base, 'list', '?dryrun=1')
             rows_ready(page)
             check(no_hscroll(page), '⑤ 375 寬清單頁沒有橫向捲軸')
@@ -758,6 +913,8 @@ def main():
             time.sleep(1.5)
             check(page.locator('[data-keep=inspection] .ip-wrap').count() == 0, '④ 直打網址也進不去')
             ctx.close()
+
+            mobile_savebar(browser, urls, base, acc)
             browser.close()
     finally:
         proc.kill()

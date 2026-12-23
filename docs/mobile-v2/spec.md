@@ -46,6 +46,8 @@ Eason 2026-11-06 拍板：手機要「直觀、乾淨、明確知道自己要處
 
 `platform/css/mobile-a.css`：全部包在 `@media (max-width:860px)`、只在登入後（`<html data-ma>`）生效。變數 `--ma-bg #eef1f5`、`--ma-text #14243a`、`--ma-sub #566477`、`--ma-line #e0e5eb`、`--ma-main #1d4b80`、`--ma-red #c4281c`、`--ma-soft #e2e7ee`、`--ma-top #17345a`、`--ma-r-card 14px`、`--ma-r-btn 11px`；共用變數（`--brand` 等）在手機上換成這一套，自有頁面不用逐頁改。卡片白底不加外框、按鈕 ≥44px、清單列 ≥62px、圖示格 ≥104px（特大字會長高）；字級一律乘 `--fz`。
 
+固定列（跟主線 #261 合併，2026-12-24）：上方通常只有頂列；剛好兩項時切換列接在頂列下面。`shell.js watchStickyHeights` 量實高寫 `--m-bar-h`／`--m-nav-h`，切換列收起來時 `--m-nav-h` 會清掉。要黏在上面的東西一律 `top: calc(var(--m-bar-h, 0px) + var(--m-nav-h, 0px))`，兩種情況都不留空隙、不互蓋（e2e `e2e_mobile_bars.py`）。
+
 測試：`test/mobile-nav.test.mjs`、`test/shell.test.mjs`「手機：…」各段、e2e ㉜ `e2e_t32_mobile_icons.py`。
 
 ## 範圍

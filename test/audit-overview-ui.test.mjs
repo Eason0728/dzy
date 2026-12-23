@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { invalidate, __setClock } from '../modules/audit-shared/api.js';
 import { Format } from '../modules/audit-shared/umd-bridge.js';
+import { auditYears } from '../modules/audit-shared/years.js';
 
 // ---- 固定「現在」 ----
 const RealDate = Date;
@@ -400,9 +401,9 @@ await at('第一句：0 家門市、部分、全部完成（含不抽查）、�
 });
 
 await at('年份清單與跨年月份字樣', () => {
-  assert.deepEqual(Format.yearList('2026-12'), ['2026']);
-  assert.deepEqual(Format.yearList('2027-01'), ['2026', '2027']);
-  assert.deepEqual(Format.yearList('2029-05'), ['2026', '2027', '2028', '2029']);
+  assert.deepEqual(auditYears(new RealDate('2026-12-15T12:00:00+08:00')), ['2026']);
+  assert.deepEqual(auditYears(new RealDate('2027-01-15T12:00:00+08:00')), ['2026', '2027']);
+  assert.deepEqual(auditYears(new RealDate('2029-05-15T12:00:00+08:00')), ['2026', '2027', '2028', '2029']);
   assert.equal(Format.monthText('2026-07', '2026-12'), '7 月');
   assert.equal(Format.monthText('2026-12', '2027-01'), '2026 年 12 月');
 });

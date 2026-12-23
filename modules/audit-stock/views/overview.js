@@ -38,8 +38,9 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
+import { auditYears, defaultYear } from '../../audit-shared/years.js';
 
-// 年份清單依「現在」產生（2026 起到今年），見 format.js yearList——跨年不用改程式。
+// 年份下拉＝2026 起到今年（台北時間）每一年、預設今年（2026-12-23 起不再寫死；兩個稽核模組共用 audit-shared/years.js）
 
 // 對照 modules/audit-shared/format.js 的 monthLabel()：純顯示用的靜態月份中文對照表，
 // 不是業務邏輯，不值得為了這一個用途另外搭一層 UMD→ESM 轉接（那是後續任務要做的事）。
@@ -120,7 +121,8 @@ export function mountOverview(root, ctx) {
 
   const shell = sharedApi.createOverviewShell(root, ctx, {
     canWrite,
-    years: Format.yearList(currentYm()),
+    years: auditYears(),
+    defaultYear: defaultYear(),
     yearId: 'overview-year',
     startId: 'btn-start-audit',
     markId: 'btn-mark-rest',
