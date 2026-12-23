@@ -373,7 +373,7 @@ var PROXY_READ_ACTIONS = {
  * 寫入 action 不在表內一律 FORBIDDEN：舊後端還有 delete／cleanupTest／setSetting 等後台管理動作，不在 *.write 的語意內。
  */
 var PROXY_WRITE_ACTIONS = {
-  audit: ['submitAudit', 'markRest', 'submitOpsAudit', 'addStore', 'setStoreStatus', 'renameStore'],
+  audit: ['submitAudit', 'markRest', 'submitOpsAudit', 'markOpsRest', 'cancelOpsRest', 'addStore', 'setStoreStatus', 'renameStore'],
   // handoverPdf（2026-10-26）：只讀，但內容是同仁點交單（姓名、賠償、簽名），比照寫入要 dorm.write
   dorm: ['create', 'terminate', 'handoverCreate', 'handoverSign', 'handoverPdf'],
   // 手機「待處理」清單直接核准／退回加班請假申請（2026-11-06）：營運系統照考勤管理同一套名單判斷能不能核

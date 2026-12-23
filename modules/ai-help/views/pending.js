@@ -148,6 +148,8 @@ export function mountPending(el, ctx, shared) {
     pubBtn.addEventListener('click', async () => {
       const f = st.editor.get();
       if (!f.question || !f.answer) { st.msgEl.textContent = '問題和答案都要填'; return; }
+      const expErr = st.editor.expError();
+      if (expErr) { st.msgEl.textContent = expErr; return; }
       st.busy = true;
       const done = busyBtn(pubBtn, '上架中');
       const s = await ctx.api.call('platform', 'aihKbSave', Object.assign({}, f, { status: 'live' }));

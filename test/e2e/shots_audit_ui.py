@@ -176,7 +176,7 @@ def build_fixture(scene):
 
 
 class M(MockBackend):
-    """audit 假後端：getAll 回我們的假資料；markRest 寫進記憶體（預覽時按「本月不抽查」看得到結果）。"""
+    """audit 假後端：getAll 回我們的假資料；markRest／markOpsRest／cancelOpsRest 寫進記憶體（預覽時按得到結果）。"""
 
     def __init__(self, base, scene='normal'):
         super().__init__(base)
@@ -193,6 +193,17 @@ class M(MockBackend):
             recs = [r for r in self.audit_fixture['records'] if r['record_key'] != key]
             recs.append({'record_key': key, 'store': body['store'], 'month': body['month'], 'status': '輪休', 'audit_date': '2026-12-22'})
             self.audit_fixture['records'] = recs
+            return {'ok': True}
+        if backend == 'audit' and body.get('code') == AUDIT_SECRET and body.get('action') in ('markOpsRest', 'cancelOpsRest'):
+            self.calls.append((backend, body['action']))
+            self.writes.append(copy.deepcopy(body))
+            key = '%s_%s' % (body['store'], body['month'])
+            recs = [r for r in self.audit_fixture['ops_records'] if not (r['record_key'] == key and r['status'] == '輪休')]
+            if body['action'] == 'markOpsRest':
+                if any(r['record_key'] == key for r in recs):
+                    return {'ok': False, 'error': '這家店這個月已經稽核過，不能改成本月不稽核'}
+                recs.append({'record_key': key, 'store': body['store'], 'month': body['month'], 'status': '輪休', 'audit_date': '2026-12-22'})
+            self.audit_fixture['ops_records'] = recs
             return {'ok': True}
         return super().dispatch(backend, body)
 
