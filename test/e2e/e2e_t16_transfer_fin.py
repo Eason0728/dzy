@@ -185,9 +185,22 @@ def transfer_copy_ok():
     return bool(TRANSFER_WT) and os.path.exists(os.path.join(TRANSFER_WT, 'mock', 'gas-mock.js')) and os.path.exists(os.path.join(TRANSFER_WT, 'src', 'report.html'))
 
 
+def transfer_copy_new_ui():
+    """本檔的畫面斷言對的是調撥會計頁 2026-12-22 改外觀後的版本（mala-transfer PR #8：總覽分頁、工具列 #trPerm、月報卡標題「產生月報」）。
+    本機複本是舊版（沒有 id="trPerm"）時，不是程式壞了，是複本沒更新——別硬跑一堆誤導的紅燈，改成明確略過並講原因。"""
+    try:
+        with open(os.path.join(TRANSFER_WT, 'src', 'report.html'), encoding='utf-8') as f:
+            return 'id="trPerm"' in f.read()
+    except OSError:
+        return False
+
+
 def main():
     if not transfer_copy_ok():
         skip('調撥會計頁 e2e', '找不到調撥系統本機複本（要有 mock/gas-mock.js 與 src/report.html；設 TRANSFER_WT，或放 ~/mala-transfer-wt-fin、~/dev/mala-transfer）：%s' % TRANSFER_WT)
+        finish()
+    if not transfer_copy_new_ui():
+        skip('調撥會計頁 e2e', '調撥系統本機複本是改外觀（mala-transfer PR #8）之前的舊版：src/report.html 沒有 #trPerm。請把複本更新到含 PR #8 的 main（或用 TRANSFER_WT 指到新版）再跑：%s' % TRANSFER_WT)
         finish()
     httpd, base = start_server(PORT)
     up = Upstream()

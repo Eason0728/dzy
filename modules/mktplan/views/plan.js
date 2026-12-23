@@ -4,7 +4,7 @@
  *     全年總覽：一張面板 12 格（本月主軸＋檔期＋其他項目數量），點月份進該月細表；搜尋時其他項目命中的也列出來。
  *     每月細表：下面的電腦總表／手機單月。正在編輯或找回草稿時一定在細表。
  *   電腦：全年總表（左欄＝月份＋本月主軸、W1–W4 四欄、欄頭與月份快速跳轉固定在上方），今年的計畫標出本月並捲到本月。
- *   手機（≤860px）：一次看一個月，上方左右滑的月份列切換。
+ *   手機（≤860px）：一次看一個月，上方左右滑的月份列切換。今年的全年總覽（第一次讀好、從細表切回、換到今年）自動捲到本月那一格。
  *   空的項目列收起來（只顯示有內容、正在編輯、或剛按「＋項目」展開的列）；展開狀態只放記憶體。
  *   點格子就地編輯（儲存／取消／修改紀錄；Ctrl／⌘＋Enter 儲存、Esc 取消）；後端以 expected_ver 擋同時改同一格，衝突時兩份並列讓人選。
  *   匯入／匯出的 CSV 規則只在後端（MktPlan.gs）一份，前端不解析、不產生 CSV：匯入把檔案文字整份交給後端先預覽、確認後再寫。
@@ -31,7 +31,9 @@ export function mountPlan(el, ctx) {
   let alive = true;
   let phone = mq.matches;
   let scrollTick = false;
+  let reseeding = false;
   let jumpY = null;   // 按月份跳轉後停在哪：人沒再捲動就不改選中的月份（頁尾放不下時，跳到的月份會被判成最後一個月）
+  let userMoved = false;   // 等資料的時候使用者自己滑過畫面：讀好後不搶他的位置
   const openDialogs = new Set();
 
   const st = {
@@ -107,6 +109,24 @@ export function mountPlan(el, ctx) {
     if (r && r.ok) { ctx.ui.toast('年度計畫已初始化', 'ok'); await boot(); } else ctx.ui.toast(errText(r), 'danger');
   }
 
+  // 已啟用後再補預設權限規則（管理者專用，後端 mktplanSetup 只補缺的、可重按）。
+  // 只提示、不重畫：正在編輯的那一格、草稿與捲動位置原封不動。
+  async function reseed() {
+    if (reseeding) return;
+    reseeding = true;
+    try {
+      ctx.ui.loading(true);
+      let r;
+      try { r = await call('mktplanSetup', {}); } finally { ctx.ui.loading(false); }
+      if (!alive) return;
+      if (r && r.dryrun) { ctx.ui.toast('試跑模式：沒有真的補上權限', 'warn'); return; }
+      if (r && r.ok) {
+        const n = r.data && Array.isArray(r.data.permAdded) ? r.data.permAdded.length : 0;   // 後端回 {created, permAdded:[新增的規則編號]}
+        ctx.ui.toast(n > 0 ? `已補上 ${n} 條預設權限` : '預設權限都已經有了', 'ok');
+      } else ctx.ui.toast(errText(r), 'danger');
+    } finally { reseeding = false; }
+  }
+
   async function refreshMeta() {
     const r = await call('mktplanMeta', {});
     if (alive && r && r.ok && r.data && r.data.ready) {
@@ -155,6 +175,7 @@ export function mountPlan(el, ctx) {
                 ${ed ? '<button type="button" role="menuitem" class="mp-dk" data-a="import">匯入</button>' : ''}
                 <button type="button" role="menuitem" class="mp-dk" data-a="export">匯出</button>
                 <button type="button" role="menuitem" class="mp-dk" data-a="print">列印</button>
+                ${st.meta.is_admin ? '<button type="button" role="menuitem" data-a="reseed" title="只補缺的預設權限規則，已有的不動">補上預設權限</button>' : ''}
                 <button type="button" role="menuitem" data-a="reload">重新整理</button>
               </div>
             </div>
@@ -250,6 +271,8 @@ export function mountPlan(el, ctx) {
     st.loaded = false; st.loadErr = null;
     syncToolbar();
     setBody('<div class="card"><p class="mp-note">載入中…</p></div>');
+    userMoved = false;
+    const y0 = window.scrollY;
     const r = await call('mktplanGet', { plan_id: pid });
     if (!alive || pid !== st.planId) return;
     if (!r || !r.ok) {
@@ -263,13 +286,15 @@ export function mountPlan(el, ctx) {
     (r.data.cells || []).forEach((c) => { st.cells.set(keyOf(c.month, c.kind, c.week), c); });
     st.loaded = true;
     if (first) st.month = isNowPlan() ? now.month : 1;
+    const moved = userMoved || Math.abs(window.scrollY - y0) > 1;
     syncToolbar();
     draw();
     if (first && !phone && isNowPlan()) {
       jumpToMonth(now.month);
       requestAnimationFrame(() => { if (alive) jumpToMonth(now.month); });   // 字型、版面晚一點才定下來時再對一次
     }
-    restoreDraft();
+    restoreDraft();   // 有草稿要找回時會切到細表，下面就不會再捲
+    if (first && !moved && !isTyping()) showNowCell();
   }
 
   function isNowPlan() { return !!st.plan && st.plan.year === now.year; }
@@ -379,6 +404,33 @@ export function mountPlan(el, ctx) {
     syncToolbar();   // 載入中或讀取失敗時 draw() 不重畫工具列，選中狀態這裡先換
     draw();
     if (v === 'month' && !phone) jumpToMonth(st.month); else window.scrollTo(0, 0);
+    if (v === 'year') showNowCell();
+  }
+
+  // ── 手機的全年總覽是 12 格直排：今年的計畫自動捲到本月那一格 ──
+  const isTyping = () => { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); };
+  // 畫面上方固定列蓋到哪（頂列、殼的分頁列都黏在最上面）：量實際高度，字級不同高度不同
+  function coveredTop() {
+    return ['.m-bar', '[data-role="view-nav"]'].reduce((max, sel) => {
+      const bar = document.querySelector(sel);
+      if (!bar || !bar.offsetHeight) return max;
+      return Math.max(max, (parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight);
+    }, 0);
+  }
+  function scrollToCell(cell) {
+    const r = cell.getBoundingClientRect();
+    const top = r.top + window.scrollY;
+    const tabs = document.querySelector('.m-tabs');
+    const bottom = tabs && tabs.offsetHeight ? tabs.getBoundingClientRect().top : window.innerHeight;
+    // 1 月本來就在最上面整格看得到：不捲，工具列留在畫面上
+    const y = now.month === 1 && top + r.height <= bottom ? 0 : Math.max(0, top - coveredTop() - 8);
+    window.scrollTo(0, y);
+  }
+  function showNowCell() {
+    // 模組被藏起來（切到別的功能）時不可以捲：那會捲到別人的畫面
+    if (!alive || !phone || st.view !== 'year' || !st.loaded || !isNowPlan() || st.q || el.closest('[hidden]')) return;
+    const cell = $(`.mp-y[data-m="${now.month}"]`);
+    if (cell) scrollToCell(cell);
   }
 
   function tableHtml(ms) {
@@ -544,6 +596,8 @@ export function mountPlan(el, ctx) {
       if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
     });
   }
+
+  function onUserMove() { userMoved = true; }
 
   function onScroll() {
     if (phone || !st.loaded || scrollTick) return;
@@ -977,6 +1031,7 @@ export function mountPlan(el, ctx) {
       case 'retry': await boot(); break;
       case 'retry-plan': await loadPlan(true); break;
       case 'setup': await setup(); break;
+      case 'reseed': await reseed(); break;
       case 'save': await save(); break;
       case 'cancel': cancelEdit(); break;
       case 'hist': await showHist(); break;
@@ -1035,6 +1090,8 @@ export function mountPlan(el, ctx) {
   el.addEventListener('keydown', onKeydown);
   mq.addEventListener('change', onMq);
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('touchmove', onUserMove, { passive: true });
+  window.addEventListener('wheel', onUserMove, { passive: true });
   window.addEventListener('resize', onResize);
   window.addEventListener('resize', onMenuMove);
   window.addEventListener('scroll', onMenuMove, true);
@@ -1056,6 +1113,8 @@ export function mountPlan(el, ctx) {
     el.removeEventListener('keydown', onKeydown);
     mq.removeEventListener('change', onMq);
     window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('touchmove', onUserMove);
+    window.removeEventListener('wheel', onUserMove);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('resize', onMenuMove);
     window.removeEventListener('scroll', onMenuMove, true);

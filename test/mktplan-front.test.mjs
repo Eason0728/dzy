@@ -188,5 +188,22 @@ ok(/function restoreDraft\(\)[\s\S]*?if \(st\.q\) \{[\s\S]*?st\.q = '';[\s\S]*?q
   ok(/補上預設規則（全公司都能看、行銷部門可以改）/.test(planJs) && !/補上行銷部門的預設規則/.test(planJs), '初始化說明：寫明全公司可看、行銷部可改');
 }
 
+// 2026-12-23：已啟用後，管理者可再按一次「補上預設權限」（呼叫既有 mktplanSetup，只補缺的）
+{
+  const btn = (planJs.match(/\$\{st\.meta\.is_admin \? '<button[^\n]*data-a="reseed"[^\n]*\}/) || [''])[0];
+  ok(/補上預設權限<\/button>/.test(btn) && /role="menuitem"/.test(btn) && !/mp-dk/.test(btn), '補權限鈕：只在 is_admin 時畫、收進「⋯」選單的選項、手機也顯示（不加 mp-dk）', btn);
+  const menuHtml = (planJs.match(/<div class="mp-menu"[\s\S]*?<\/div>/) || [''])[0];
+  ok(/data-a="reseed"[\s\S]*data-a="reload"/.test(menuHtml), '補權限鈕：在「⋯」選單裡、排在「重新整理」前面', menuHtml);
+  ok(!/\$\{ed \? '<button[^\n]*data-a="reseed"/.test(planJs) && !/mp-notready[\s\S]{0,400}data-a="reseed"/.test(planJs), '補權限鈕：不靠編輯權（admin 才有），也不放在「還沒啟用」畫面');
+  const fn = (planJs.match(/async function reseed\(\) \{[\s\S]*?\n  \}\n/) || [''])[0];
+  ok(/call\('mktplanSetup', \{\}\)/.test(fn) && /ctx\.ui\.loading\(true\)[\s\S]*?finally \{ ctx\.ui\.loading\(false\)/.test(fn), '補權限：呼叫 mktplanSetup、有 loading 並在 finally 關掉', fn);
+  ok(/r\.dryrun\) \{ ctx\.ui\.toast\('試跑模式：沒有真的補上權限', 'warn'\)/.test(fn), '補權限：試跑模式只提示、不當成成功');
+  ok(/Array\.isArray\(r\.data\.permAdded\)/.test(fn) && /已補上 \$\{n\} 條預設權限/.test(fn) && /預設權限都已經有了/.test(fn), '補權限：依後端 data.permAdded 的長度顯示「已補上 N 條」或「都已經有了」');
+  ok(!/boot\(\)|draw\(\)|loadPlan\(|buildFrame\(|el\.innerHTML|setBody\(/.test(fn), '補權限：成功後只提示，不重畫（編輯中的字、捲動位置不動）', fn);
+  ok(/case 'reseed': await reseed\(\); break;/.test(planJs), '補權限：按鈕事件接到 reseed()');
+  const gs = fs.readFileSync(path.join(ROOT, 'apps-script/platform/MktPlan.gs'), 'utf8');
+  ok(/return \{ created: created, permAdded: mktPermSeed_\(auth\) \}/.test(gs), '後端回傳欄位仍是 permAdded（前端依賴它）');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
