@@ -60,7 +60,9 @@ const BAD_SHAPES = [
   ['list 為空字串', { ok: true, data: { list: '' } }],
   ['list 為字串', { ok: true, data: { list: '王小測' } }],
   ['list 含 null', { ok: true, data: { list: [null] } }],
-  ['list 含非物件', { ok: true, data: { list: [{ state: 'waiting' }, '王小測'] } }]
+  ['list 含非物件', { ok: true, data: { list: [{ state: 'waiting' }, '王小測'] } }],
+  ['list 含陣列', { ok: true, data: { list: [[]] } }],
+  ['list 混入陣列', { ok: true, data: { list: [{ state: 'due', late: false }, ['王小測']] } }]
 ];
 for (const [label, res] of BAD_SHAPES) {
   test(`新人名單格式不對（${label}）：視同讀不到`, async () => {
@@ -171,4 +173,51 @@ test('名單在時限內回來、失敗、同步拋錯：計時器都清掉', as
   assert.ok(delays.every((ms) => ms > 0 && ms <= 4000), `時限要在首頁 5 秒之內：${delays}`);
   await runNewbie(boss(), () => { throw new Error('boom'); });
   assert.equal(pending.size, 0, '沒有殘留計時器');
+});
+
+// ── 主執行緒卡住、計時器晚到：名單比計時器先進來，但時限已過 ──
+// setTime 只撥時鐘、不觸發計時器＝模擬「時間到了，計時器還沒輪到」
+const arriveAt = (t, ms) => () => { t.mock.timers.setTime(Date.now() + ms); return Promise.resolve(oneDue()); };
+for (const ms of [4000, 4500]) {
+  test(`計時器延遲、名單在第 ${ms}ms 才到：視同讀不到`, async (t) => {
+    fakeClock(t);
+    const a = start(() => Promise.resolve(filling()), arriveAt(t, ms));
+    await flush();
+    assert.equal(a.done, true);
+    assert.deepEqual(a.value.map((x) => x.view), ['fill', 'self'], '有其他提醒：照列');
+    const b = start(() => Promise.resolve(boss()), arriveAt(t, ms));
+    await flush();
+    assert.equal(b.done, true);
+    assert.equal(b.value, null, '沒有其他提醒：回 null');
+  });
+}
+test('剛好在時限前（第 3999ms）拿到名單：照常列新人', async (t) => {
+  fakeClock(t);
+  const a = start(() => Promise.resolve(filling()), arriveAt(t, 3999));
+  await flush();
+  assert.deepEqual(a.value.map((x) => x.view), ['fill', 'self', 'newbie']);
+  const b = start(() => Promise.resolve(boss()), arriveAt(t, 3999));
+  await flush();
+  assert.deepEqual(b.value, [{ level: 'warn', text: '1 位新人到職滿一個月，待考核', view: 'newbie' }]);
+});
+
+// ── evMe 本身拋錯：alerts() 不往外拋，回 null（首頁「暫時讀不到」） ──
+const EVME_FAILS = [
+  ['同步拋錯', () => { throw new Error('boom'); }],
+  ['reject', () => Promise.reject(new Error('boom'))]
+];
+for (const [label, evMeCall] of EVME_FAILS) {
+  test(`evMe ${label}：回 null、留一行警告、不讀名單`, async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    let listCalls = 0;
+    const r = await mod.alerts({ api: { call: (_ns, action) => (action === 'evMe' ? evMeCall() : (listCalls++, Promise.resolve(oneDue()))) } });
+    assert.equal(r, null);
+    assert.equal(listCalls, 0);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.equal(warn.mock.calls[0].arguments[1].message, 'boom');
+  });
+}
+test('evMe 讀到之後處理資料出錯：照樣往外拋，不吞掉', async () => {
+  const broken = { ok: true, data: { get evaluable() { throw new Error('bug'); } } };
+  await assert.rejects(run({ evMe: broken }), /bug/);
 });
