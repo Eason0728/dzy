@@ -14,7 +14,7 @@
 截圖（1280 與 375 側欄打開、用量頁問答紀錄 1280 與 375）存到 AIH_SHOT_DIR（沒給就用暫存資料夾，不動 repo 裡的 shots）。
 """
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import re
 import sys
@@ -108,7 +108,8 @@ class Mock21(MockBackend):
             if '*' not in USERS[uid]['perms']:
                 return {'ok': False, 'code': 'forbidden', 'error': 'x'}
             if op == 'usage':
-                return {'ok': True, 'data': {'month': '2026-11', 'usd': 1.234, 'cap_usd': 28}}
+                # 用量頁只在「svc 回的月份＝畫面選的月份（預設真實本月，台北時間）」時才顯示花費，所以這裡不能寫死某個月（2026-12 起寫死 11 月就紅）
+                return {'ok': True, 'data': {'month': (datetime.utcnow() + timedelta(hours=8)).strftime('%Y-%m'), 'usd': 1.234, 'cap_usd': 28}}
             p = next((x for x in self.pending if x['id'] == body.get('pending_id')), None)
             if not p:
                 return {'ok': False, 'code': 'bad_input', 'error': 'x'}
