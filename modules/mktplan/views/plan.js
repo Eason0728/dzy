@@ -1,5 +1,8 @@
 /**
  * 年度計畫畫面（唯一的分頁）。
+ *   兩種看法（工具列左邊切換，只放記憶體，預設總覽）：
+ *     全年總覽：一張面板 12 格（本月主軸＋檔期＋其他項目數量），點月份進該月細表；搜尋時其他項目命中的也列出來。
+ *     每月細表：下面的電腦總表／手機單月。正在編輯或找回草稿時一定在細表。
  *   電腦：全年總表（左欄＝月份＋本月主軸、W1–W4 四欄、欄頭與月份快速跳轉固定在上方），今年的計畫標出本月並捲到本月。
  *   手機（≤860px）：一次看一個月，上方左右滑的月份列切換。
  *   空的項目列收起來（只顯示有內容、正在編輯、或剛按「＋項目」展開的列）；展開狀態只放記憶體。
@@ -356,8 +359,9 @@ export function mountPlan(el, ctx) {
     const x = q().toLowerCase();
     const line = (kind, w) => {
       const t = txt(keyOf(m, kind, w));
-      if (!t || (kind !== 'event' && !(x && t.toLowerCase().includes(x)))) return '';
-      return `<span class="mp-y-e${isWk(m, w) ? ' is-wk' : ''}"><time>${wkText(m, w)}</time><span>${highlight(esc, t, q())}</span></span>`;
+      const found = !!x && t.toLowerCase().includes(x);
+      if (!t || (kind !== 'event' && !found)) return '';
+      return `<span class="mp-y-e${isWk(m, w) ? ' is-wk' : ''}${found ? ' is-hit' : ''}"><time>${wkText(m, w)}</time><span>${highlight(esc, t, q())}</span></span>`;
     };
     const lines = ROW_KINDS.map((kind) => WEEKS.map((w) => line(kind, w)).join('')).join('');
     const rest = ROW_KINDS.slice(1).map((kind) => [kind, WEEKS.filter((w) => txt(keyOf(m, kind, w))).length]).filter((r) => r[1]).map(([kind, n]) => `${esc(kindLabel(kind))} ${n}`).join('　');
@@ -410,7 +414,7 @@ export function mountPlan(el, ctx) {
     const msg = plans.length ? `${name}還沒有計畫。` : '還沒有任何年度計畫。';
     if (canEdit()) {
       return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p>
-        <p>建好之後是 12 個月的空白表：按月份裡的「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
+        <p>建好之後是 12 個月的空白表：在全年總覽點月份進到細表，按「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
         <button type="button" class="btn btn-primary" data-a="mk">建立 ${name}計畫</button></div>`;
     }
     return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p><p>請行銷部同仁先新增。</p></div>`;

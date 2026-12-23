@@ -4,7 +4,7 @@
 起本機測試後端（mktplan_backend.mjs，已初始化）＋靜態站台，用 Playwright 開真正的管理系統（左側選單、分頁列、手機底部四格），
 行銷部同仁登入 → 灌虛構計畫 → 存：
   0 全年總覽（預設畫面）：0a 1280（0b 整頁）、0c 1024、0d／0e 搜尋中（聯名、找不到）、0f 空月份多、0g 特大字、0h 細表（W 日期、本週上色）、
-    0i 手機 390（0j 整頁、0k 搜尋中、0l 空月份多、0m 特大字）、0n 320；
+    0i 手機 390（0j 整頁、0k 搜尋中、0l 空月份多、0m 特大字）、0n 320；0o 長文後段搜尋命中、0p 1024 特大字、0q 1024 唯讀；
   1 電腦總表 1280（1b 開啟時捲到本月、1c 滑到空格、1d 展開空項目列、1e「⋯」打開）、1440 寬、
   2 編輯中（2b 靠右 W4、2c 本月主軸）、3 手機 390（3b 整頁、3c「⋯」打開、3d 編輯中、3e 展開空項目、3f 320 寬整頁）、
   4 衝突並列、5 列印 A4 橫式 PDF、6 空月份多的計畫（電腦／手機）、7 字體特大（電腦／手機）、8 唯讀身分（電腦／手機）、9 觸控 1180（可編輯／唯讀）。
@@ -92,6 +92,9 @@ def year_shots(env, browser, out, measures):
     """全年總覽（預設畫面）。細表的 W 日期與本週上色也在這裡截一張"""
     cols = "()=>{const e=document.querySelector('[data-keep=mktplan] .mp-year');return e?getComputedStyle(e).gridTemplateColumns.split(' ').length:0}"
     q = MOD + '[data-role=q]'
+    r = env.api('mktplanCellSave', {'plan_id': 'mala-%d' % Y, 'month': 10, 'kind': 'event', 'week': 2,
+                                    'text': '（假）很長的檔期說明' * 8 + '最後才是尾端暗號', 'expected_ver': 0}, env.token('mktHm'))
+    assert r.get('ok'), r
     ctx, page = env.new_page(browser, 1280, 900)
     login(env, page, 'mkt')
     go(env, page)
@@ -117,17 +120,36 @@ def year_shots(env, browser, out, measures):
     pick(page, 'mala')
     top(page)
     shot(page, out, '0f-year-sparse-1280.png', full_page=True)
+    page.locator(q).fill('尾端暗號')
+    page.wait_for_timeout(200)
+    shot(page, out, '0o-year-search-long.png')
+    page.locator(q).fill('')
     pick(page, 'mzt')
     set_font(page, 3)
     top(page)
     shot(page, out, '0g-year-font-xl-1280.png', full_page=True)
     measures.append('總覽 1280 特大：橫向多出(px) %s' % page.evaluate(HSCROLL_JS))
+    page.set_viewport_size({'width': 1024, 'height': 800})
+    top(page)
+    shot(page, out, '0p-year-1024-font-xl.png')
+    page.set_viewport_size({'width': 1280, 'height': 900})
     set_font(page, 1)
     page.locator(MOD + '.mp-y[data-m="%d"]' % M).click()
     page.wait_for_selector(MOD + '.mp-tbl')
     page.mouse.move(5, 5)
     page.wait_for_timeout(300)
     shot(page, out, '0h-month-1280-week.png')
+    cleanup(page, env)
+    ctx.close()
+
+    ctx, page = env.new_page(browser, 1024, 800)
+    login(env, page, 'viewer')
+    go(env, page)
+    wait_loaded(page)
+    pick(page, 'mzt')
+    quiet(page)
+    top(page)
+    shot(page, out, '0q-year-1024-readonly.png')
     cleanup(page, env)
     ctx.close()
 

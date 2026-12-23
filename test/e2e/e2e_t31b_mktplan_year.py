@@ -14,6 +14,7 @@
  ⑧ 唯讀身分：可看總覽、可點進細表、沒有任何＋
  ⑨ 1280／1024／390／320 寬、標準與特大字整頁不橫捲
  ⑩ 列印內容不受目前是總覽還是細表影響
+ ⑪ 版面：A 長文後段的搜尋命中看得到；B 特大字手機日期不斷行；C 找不到框跟工具列有間距；D 1024 寬按鈕留在第一排；E 手機切換鈕高 44px
 """
 import datetime
 import os
@@ -43,6 +44,8 @@ EMPTY, NOTHEME, SPECIAL, COLLAB = [x for x in range(2, 12) if x != M][:4]
 
 SPECIAL_THEME = '（假）<b>粗體</b> & "引號"'
 SPECIAL_EVENT = '（假）<img src=x onerror=window.__xss=1> A&amp;B'
+LONG_EVENT = '（假）很長的檔期說明' * 8 + '最後才是檔期暗號'
+LONG_NOTE = '（假）很長的備註說明' * 8 + '最後才是備註暗號'
 
 
 def plan_cells():
@@ -52,7 +55,8 @@ def plan_cells():
             '%d|exec|1' % M: '（假）海報', '%d|exec|2' % M: '（假）貼文', '%d|note|1' % M: '（假）預算',
             '%d|event|1' % NOTHEME: '（假）沒有主軸的檔期', '%d|collab|2' % NOTHEME: '（假）打樣',
             '%d|theme|0' % SPECIAL: SPECIAL_THEME, '%d|event|1' % SPECIAL: SPECIAL_EVENT,
-            '%d|theme|0' % COLLAB: '（假）合作月', '%d|collab|3' % COLLAB: '（假）星星聯名洽談'}
+            '%d|theme|0' % COLLAB: '（假）合作月', '%d|collab|3' % COLLAB: '（假）星星聯名洽談',
+            '1|note|4': '（假）一月底收尾', '%d|event|2' % COLLAB: LONG_EVENT, '%d|note|1' % COLLAB: LONG_NOTE}
 
 
 def check(cond, label, extra=None):
@@ -138,6 +142,7 @@ def main():
             editing(env, browser, pid)
             readonly(env, browser)
             widths(env, browser)
+            layout(env, browser)
             browser.close()
     finally:
         env.stop()
@@ -210,8 +215,18 @@ def desktop(env, browser):
     q.fill('合作月')
     mk = marks_visible(page)
     check([x['text'] for x in mk] == ['合作月'] and mk[0]['ok'], '③ 搜主軸：主軸標示', mk)
+    for word, zh in (('檔期暗號', '檔期'), ('備註暗號', '備註')):
+        q.fill(word)
+        mk = marks_visible(page)
+        check([x['text'] for x in mk] == [word] and mk[0]['ok'], '⑪A 長文最後面的%s命中：標示看得到（那一筆不裁行）' % zh, mk)
+    q.fill('')
+    lines = "()=>Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-y-e>span')).filter(e=>e.textContent.includes('很長的檔期')).map(e=>Math.round(e.getBoundingClientRect().height/parseFloat(getComputedStyle(e).lineHeight)))"
+    n = page.evaluate(lines)
+    check(n == [2], '⑪A 沒在搜尋時：長文仍只顯示 2 行', n)
     q.fill('不存在的字')
     check(m(page, '[data-role=mp-nohit]').count() == 1 and m(page, '.mp-y').count() == 0 and '找不到' in m(page, '[data-role=mp-nohit]').inner_text(), '③ 找不到：有提示')
+    gap = rect(page, MOD + '[data-role=mp-nohit]')['t'] - rect(page, MOD + '.mp-bar')['b']
+    check(gap >= 11.5, '⑪C 「找不到」方框跟工具列有間距', gap)
     q.fill('')
     check(m(page, '.mp-y').count() == 12 and m(page, '.mp-year mark').count() == 0 and '（假）星星聯名' not in ycell(page, COLLAB).inner_text(), '③ 清掉搜尋：回到 12 格、非檔期收回')
 
@@ -435,6 +450,46 @@ def readonly(env, browser):
 OVERFLOW_JS = """()=>{const d=document.documentElement,b=document.body,k=document.querySelector('[data-keep=mktplan]');
   return {d:d.scrollWidth-d.clientWidth,b:b.scrollWidth-b.clientWidth,k:k.scrollWidth-k.clientWidth,
     cells:Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-y')).filter(e=>e.scrollWidth>e.clientWidth+1).length}}"""
+
+
+def one_line_dates(page):
+    """看得到的日期（總覽的 time、手機細表的 W 下方日期）：只有一行、沒有超出自己那一欄"""
+    return page.evaluate("""()=>Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-y-e time,[data-keep=mktplan] .mp-r>span .mp-wd'))
+      .filter(e=>e.offsetParent).map(e=>{const g=document.createRange();g.selectNodeContents(e);const rs=Array.from(g.getClientRects());
+        const col=e.tagName==='TIME'?e:e.parentElement;
+        return {t:e.textContent,ok:new Set(rs.map(r=>Math.round(r.top))).size===1&&Math.max(...rs.map(r=>r.right))<=col.getBoundingClientRect().right+0.5}})""")
+
+
+def layout(env, browser):
+    for width, height in ((390, 844), (320, 640)):
+        ctx, page = open_page(env, browser, 'mkt', width, height, is_mobile=True, has_touch=True)
+        hs = [round(rect(page, MOD + '[data-a=%s]' % a)['h']) for a in ('v-year', 'v-month')]
+        check(min(hs) >= 44, '⑪E 手機 %d：切換鈕高 ≥44px' % width, hs)
+        for fz in (1, 3):
+            set_font(page, fz)
+            to_year(page)
+            d = one_line_dates(page)
+            check(d and all(x['ok'] for x in d), '⑪B 手機 %d・字級 %d・總覽：日期不斷行、不超出欄' % (width, fz), [x for x in d if not x['ok']])
+            ycell(page, 1).click()
+            page.wait_for_selector(MOD + '.mp-pm', timeout=5000)
+            d = one_line_dates(page)
+            check(any(x['t'] == '22–31' for x in d) and all(x['ok'] for x in d), '⑪B 手機 %d・字級 %d・細表：「22–31」等日期不斷行、不超出欄' % (width, fz), d)
+            to_year(page)
+        set_font(page, 1)
+        cleanup(page, env)
+        ctx.close()
+    for who, zh in (('mkt', '可編輯'), ('viewer', '唯讀')):
+        ctx, page = open_page(env, browser, who, 1024, 800)
+        for fz in (1, 2, 3):
+            set_font(page, fz)
+            no_toast(page)
+            seg, acts, q = (rect(page, MOD + s) for s in ('.mp-seg', '.mp-acts', '[data-role=q]'))
+            o = page.evaluate(OVERFLOW_JS)
+            check(acts['t'] < seg['b'] and acts['b'] > seg['t'] and q['w'] >= 89 and not any(o.values()),
+                  '⑪D 1024 寬・%s・字級 %d：按鈕留在第一排、搜尋框 ≥90px、不橫捲' % (zh, fz), (seg, acts, q['w'], o))
+        set_font(page, 1)
+        cleanup(page, env)
+        ctx.close()
 
 
 def widths(env, browser):

@@ -145,7 +145,7 @@ export async function askNewPlan(ctx, track, { brands, brand, year, limits }) {
     const root = node(`<label class="mp-fld"><span>品牌</span><select class="input" data-role="mp-np-brand">${opts}</select></label>
       <label class="mp-fld"><span>年度（${min}–${max}）</span><input class="input" data-role="mp-np-year" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${esc(curYear)}"></label>
       ${err ? `<p class="mp-err" role="alert" data-role="mp-np-err">${esc(err)}</p>` : ''}
-      <p class="mp-note">建好之後是 12 個月的空白表：按月份裡的「＋ 項目」按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>`);
+      <p class="mp-note">建好之後是 12 個月的空白表：在全年總覽點月份進到細表，按「＋ 檔期／新品」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>`);
     const v = await track(ctx.ui.dialog({
       title: '新增計畫',
       body: root,

@@ -181,7 +181,7 @@ def run(env, browser, acc):
     page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=15000)
     t = m(page, '[data-role=mp-empty]').inner_text()
     check('還沒有任何年度計畫' in t and m(page, '[data-a=mk]').count() == 1, '① 初始化後：沒有計畫的狀態，admin 有「建立」鈕')
-    check('直接點格子' not in t and '按月份裡的「＋ 檔期／新品」等按鈕，再點要填的那一週' in t and '未填主軸' in t, '① 空白計畫說明照現在的做法寫（按「＋項目」再點週） %r' % t)
+    check('直接點格子' not in t and '在全年總覽點月份進到細表，按「＋ 檔期／新品」等按鈕，再點要填的那一週' in t and '未填主軸' in t, '① 空白計畫說明照現在的做法寫（點月份、按「＋項目」再點週） %r' % t)
     tok_admin = env.token('admin')
     again = env.api('mktplanSetup', {}, tok_admin)
     check(again.get('ok') and again['data']['created'] == [] and again['data']['permAdded'] == [], '① 初始化重按不重複（沒有新分頁、沒有新規則）', again)
