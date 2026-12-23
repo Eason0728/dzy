@@ -50,7 +50,13 @@ export default {
   /** 首頁提醒：填寫期間還沒送出互評／自評；店長有待考核新人 */
   async alerts(ctx) {
     const deadline = Date.now() + ALERTS_DEADLINE_MS;
-    const r = await ctx.api.call('eval', 'evMe', {});
+    let r;
+    try {
+      r = await ctx.api.call('eval', 'evMe', {});
+    } catch (err) {
+      console.warn('[eval] 首頁提醒資料讀取失敗', err);
+      return null;
+    }
     if (!r || !r.ok || !r.data) return null;
     const d = r.data;
     const out = [];
@@ -73,7 +79,8 @@ export default {
             new Promise((resolve) => { timer = setTimeout(resolve, left); })
           ]);
           const got = n && n.ok && n.data && n.data.list;
-          if (Array.isArray(got) && got.every((x) => x && typeof x === 'object')) list = got;
+          // 主執行緒卡住時計時器會晚到，名單可能搶在它前面進來，所以再看一次時鐘
+          if (Date.now() < deadline && Array.isArray(got) && got.every((x) => x && typeof x === 'object' && !Array.isArray(x))) list = got;
         } catch (err) {
           console.warn('[eval] 新人待考核名單讀取失敗', err);
         } finally {
