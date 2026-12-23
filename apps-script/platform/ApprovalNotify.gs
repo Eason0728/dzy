@@ -8,6 +8,8 @@
  * ⚠ 本檔所有函式結尾是底線＝jobs 專用：不准進 Code.gs 分派表、不准進 minikit readActions、不進 dryrun。
  * ⚠ 不讀任何新的 Script Property（開關與 dry 模式全在 mini .env；關著時 mini 不呼叫本檔任何函式、也不會建 apv_notify 分頁）。
  * ⚠ 不寫回單子（不呼叫 apvPersistEff_），只寫 apv_notify。
+ * v1.2（待辦總覽）：mini .env 設了 APV_EXEC_NOTIFY_EMPS 才會在 claim 的 opts.exec 帶名單與出勤資料進來；名單上的人改收「招呼語＋全部待辦」一則，
+ *   名單外的人、名單沒設時，所有程式路徑與回傳逐字不變（opts.exec 不存在 → apvNotifyExecCfg_ 回 null → 下面全部跳過）。
  * ⚠ dzy 是 public repo：程式、測試、註解不得出現真實姓名、金鑰、LINE userId、群組 id。
  * 本檔頂層不引用別檔的全域變數（Apps Script 檔案載入順序不保證），一律在函式裡才用。
  */
@@ -34,6 +36,19 @@ var APV_NOTIFY_TEXT_MAX = 1000;
 var APV_NOTIFY_STORES = ['gf', 'mztjs', 'mztgf', 'mztlzl', 'mztmc', 'mztrg', 'mztwx', 'hq', 'cf'];   // 打卡端認得的店代碼；其他的不送（送了整批會被打卡端判格式錯）
 var APV_NOTIFY_URL = 'https://dzy.mozhuting.com/#/approvals/sign';
 var APV_NOTIFY_DAY_MS = 24 * 60 * 60 * 1000;
+// ---- v1.2 待辦總覽（只對 opts.exec.emps 名單上的人生效） ----
+var APV_NOTIFY_EXEC_MAX = 5;                         // 名單最多幾人
+var APV_NOTIFY_EXEC_URL = 'https://dzy.mozhuting.com/#/todo';
+var APV_NOTIFY_EXEC_GREET_DEFAULT = '{職稱}您好，目前有以下事項等您處理：';
+var APV_NOTIFY_EXEC_GREET_MAX = 40;
+var APV_NOTIFY_EXEC_SLOTS_DEFAULT = ['09:30'];       // 出勤類新事項的觸發時段（台北）
+var APV_NOTIFY_EXEC_SLOTS_MAX = 4;
+var APV_NOTIFY_EXEC_FORM_LINES = 6;                  // 表單段最多列幾行
+var APV_NOTIFY_EXEC_ATT_LINES = 8;                   // 出勤段最多列幾行
+var APV_NOTIFY_EXEC_ATT_READ_MAX = 300;              // 每人最多讀幾件出勤申請（防外面丟太多進來）
+var APV_NOTIFY_EXEC_KINDS = { leave: '請假', ot: '加班', trip: '出差', miss: '忘打卡' };   // 不寫假別、事由、姓名（健康與隱私）
+var APV_NOTIFY_EXEC_ID_RE = /^[A-Za-z0-9_.:-]{1,40}$/;
+var APV_NOTIFY_TP_MS = 8 * 60 * 60 * 1000;           // 台北 UTC+8（沒有日光節約）
 
 // ============================================================
 // 1. 純函式：鍵、組字
@@ -155,6 +170,205 @@ function apvNotifyDue_(c) {
 }
 
 // ============================================================
+// 2b. 待辦總覽（v1.2；只對 opts.exec.emps 名單上的人生效）
+// ============================================================
+
+/** 出勤金鑰（module_secrets attendance/read）給 mini Node 用；沒設回 {key:''}。⚠ 呼叫端不得印出或寫進 log（同 apvPnlSecret_） */
+function apvNotifyAttSecret_() {
+  var by = readModuleSecrets_();
+  var v = by.attendance && by.attendance.read !== undefined && by.attendance.read !== null ? String(by.attendance.read).trim() : '';
+  return { key: v };
+}
+
+/** 招呼語規則：1–40 字、不准換行、網址、「【」「】」 */
+function apvNotifyGreetOk_(s) {
+  if (typeof s !== 'string') return false;
+  var t = s.trim();
+  if (t.length < 1 || t.length > APV_NOTIFY_EXEC_GREET_MAX) return false;
+  if (/[\r\n]/.test(t) || /https?:|:\/\//i.test(t) || t.indexOf('【') !== -1 || t.indexOf('】') !== -1) return false;
+  return true;
+}
+
+/** 台北「HH:MM」→ 當天第幾分鐘；不合格回 -1。時段只收 08:00–21:30 */
+function apvNotifySlotMin_(s) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec(apvStr_(s));
+  if (!m) return -1;
+  var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+  if (h > 23 || mi > 59) return -1;
+  var t = h * 60 + mi;
+  return (t >= 8 * 60 && t <= 21 * 60 + 30) ? t : -1;
+}
+
+/** 下一個觸發時段（含剛好等於）：afterMs 之後最近的「台北當天或隔天的某個時段」。slots＝分鐘陣列（已排序） */
+function apvNotifyNextSlot_(afterMs, slots) {
+  var dayStart = Math.floor((afterMs + APV_NOTIFY_TP_MS) / APV_NOTIFY_DAY_MS) * APV_NOTIFY_DAY_MS - APV_NOTIFY_TP_MS;
+  for (var d = 0; d < 2; d++) {
+    for (var i = 0; i < slots.length; i++) {
+      var t = dayStart + d * APV_NOTIFY_DAY_MS + slots[i] * 60 * 1000;
+      if (t >= afterMs) return t;
+    }
+  }
+  return dayStart + 2 * APV_NOTIFY_DAY_MS + slots[0] * 60 * 1000;
+}
+
+/**
+ * 解 opts.exec。沒給、不是物件、名單空或沒有合格編號 → 回 null（＝整個 v1.2 跳過，行為與沒有這個功能時逐字相同）。
+ * 回 {emps, empSet, greetFirst, hoursLine, slots(分鐘陣列), greet:{emp:招呼語}, att:{emp:{ok, reqs, hours}}}。
+ * 招呼語：個人覆寫 → 全體模板 → 預設；模板可含 {職稱}（取 org 職稱名）；不合格退預設。
+ */
+function apvNotifyExecCfg_(c, opts) {
+  var x = opts && opts.exec;
+  if (!x || typeof x !== 'object' || !Array.isArray(x.emps)) return null;
+  var emps = [], empSet = {};
+  x.emps.forEach(function (e) {
+    var s = apvStr_(e).toUpperCase();
+    if (/^DZY\d{3,4}$/.test(s) && !empSet[s] && emps.length < APV_NOTIFY_EXEC_MAX) { empSet[s] = true; emps.push(s); }
+  });
+  if (!emps.length) return null;
+  var slots = [];
+  (Array.isArray(x.slots) ? x.slots : []).forEach(function (s) {
+    var t = apvNotifySlotMin_(s);
+    if (t >= 0 && slots.indexOf(t) === -1 && slots.length < APV_NOTIFY_EXEC_SLOTS_MAX) slots.push(t);
+  });
+  if (!slots.length) slots = APV_NOTIFY_EXEC_SLOTS_DEFAULT.map(apvNotifySlotMin_);
+  slots.sort(function (a, b) { return a - b; });
+  var greet = {};
+  emps.forEach(function (emp) {
+    var person = c && c.byEmp ? c.byEmp[emp] : null;
+    var tt = person && c.org && c.org.title ? c.org.title[person.title] : null;
+    var tname = tt && tt.name ? apvStr_(tt.name) : '';
+    var by = x.greetBy && typeof x.greetBy === 'object' ? x.greetBy[emp] : '';
+    var cands = [by, x.greet, APV_NOTIFY_EXEC_GREET_DEFAULT];
+    for (var i = 0; i < cands.length; i++) {
+      if (typeof cands[i] !== 'string' || !cands[i]) continue;
+      var g = cands[i].split('{職稱}').join(tname).trim();
+      if (apvNotifyGreetOk_(g)) { greet[emp] = g; return; }
+    }
+    greet[emp] = '您好，目前有以下事項等您處理：';
+  });
+  var att = {};
+  emps.forEach(function (emp) { att[emp] = (x.att && typeof x.att === 'object' && x.att[emp] && typeof x.att[emp] === 'object') ? x.att[emp] : { ok: false }; });
+  return { emps: emps, empSet: empSet, greetFirst: x.greetFirst === true, hoursLine: x.hoursLine !== false, slots: slots, greet: greet, att: att };
+}
+function apvNotifyAttOk_(cfg, emp) { return !!(cfg && cfg.att[emp] && cfg.att[emp].ok === true); }
+
+/** 出勤申請的冪等鍵：r:<店>|<id>#<DZY>；id 不合格式（含 | 或太長）就換成 ~ 加 sha256 前 24 字。總長 ≤80 */
+function apvNotifyAttKey_(store, id, emp) {
+  var rid = APV_NOTIFY_EXEC_ID_RE.test(id) ? id : '~' + apvSha256Hex_(id).slice(0, 24);
+  return { ref: store + '|' + rid, key: 'r:' + store + '|' + rid + '#' + emp };
+}
+
+/** 工時未核定／等補單的行（只寫數字；沒有鍵、不觸發發送） */
+function apvNotifyExecHoursLines_(cfg, emp) {
+  var h = apvNotifyAttOk_(cfg, emp) && cfg.hoursLine ? cfg.att[emp].hours : null;
+  if (!h || typeof h !== 'object') return [];
+  var n = function (v) { var k = Math.floor(Number(v)); return (isFinite(k) && k > 0 && k <= 9999) ? k : 0; };
+  var mon = function (ym) { var m = /^\d{4}-(\d{2})$/.exec(apvStr_(ym)); return m ? parseInt(m[1], 10) : 0; };
+  var out = [];
+  if (n(h.prevApprove) && mon(h.prevYm)) out.push('・' + mon(h.prevYm) + ' 月還有 ' + n(h.prevApprove) + ' 天沒核定');
+  if (n(h.approve) && mon(h.ym)) out.push('・' + mon(h.ym) + ' 月還有 ' + n(h.approve) + ' 天沒核定');
+  if (n(h.wait)) out.push('・結薪前還有 ' + n(h.wait) + ' 筆等補單');
+  return out;
+}
+
+/**
+ * 名單上每個人此刻按得下去的出勤申請 → 一把一把鍵。att[emp].ok 不是 true（讀不到、partial、pending）→ 該人這輪不產生任何 r（呼叫端另外保護既有 r 列不判 gone）。
+ * 只留 store／id／kind／date；store 只認 APV_NOTIFY_STORES（空字串＝gf）、kind 只認請假／加班／出差／忘打卡、date 要 YYYY-MM-DD，其他整筆丟。
+ * line＝<種類>｜<打卡店名>｜<M/D>（不寫姓名、假別、事由、時數）。
+ */
+function apvNotifyExecDue_(cfg) {
+  var list = [];
+  if (!cfg) return list;
+  var names = {};
+  try {
+    if (typeof clkStores_ === 'function') clkStores_().forEach(function (r) { if (r.store_code) names[String(r.store_code).toLowerCase()] = apvStr_(r.store_name); });
+  } catch (e) { names = {}; }
+  cfg.emps.forEach(function (emp) {
+    if (!apvNotifyAttOk_(cfg, emp)) return;
+    var reqs = cfg.att[emp].reqs;
+    if (!Array.isArray(reqs)) return;
+    var seen = {};
+    reqs.slice(0, APV_NOTIFY_EXEC_ATT_READ_MAX).forEach(function (q) {
+      if (!q || typeof q !== 'object') return;
+      var store = apvStr_(q.store).toLowerCase() || 'gf';
+      var kind = apvStr_(q.kind);
+      var id = apvStr_(q.id);
+      var date = apvStr_(q.date);
+      if (APV_NOTIFY_STORES.indexOf(store) === -1 || !APV_NOTIFY_EXEC_KINDS[kind] || !id || id.length > 200 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      var k = apvNotifyAttKey_(store, id, emp);
+      if (seen[k.key]) return;
+      seen[k.key] = true;
+      var md = parseInt(date.slice(5, 7), 10) + '/' + parseInt(date.slice(8, 10), 10);
+      list.push({ key: k.key, kind: 'r', ref_id: k.ref, rev: 0, step: 0, emp: emp, att: true, date: date, line: APV_NOTIFY_EXEC_KINDS[kind] + '｜' + (names[store] || store) + '｜' + md });
+    });
+  });
+  return list;
+}
+
+/**
+ * 名單上的人的全文（純函式）。p＝{greet, greetFirst, forms:[{line,isNew}], atts:[{line,isNew}], attFail, hours:[行]}。
+ * 格式：greetFirst=false → 第一行「【表單簽核】招呼語」、第二行「待辦：…」；true → 第一行招呼語、第二行「【待辦提醒】…」。
+ * 其後各段（沒東西的段整段不印）、結尾兩行（說明＋連結）。≤1000 字：先把出勤段降到 3 行、表單段降到 3 行、再只留各段標題與件數；連結那行永遠保留。
+ */
+function apvNotifyExecText_(p) {
+  var forms = p.forms || [], atts = p.atts || [], hours = p.hours || [];
+  var head = p.greetFirst ? p.greet : '【表單簽核】' + p.greet;
+  var parts = [];
+  if (forms.length) parts.push('表單簽核 ' + forms.length + ' 張');
+  if (atts.length) parts.push('出勤申請 ' + atts.length + ' 件');
+  var sum = (p.greetFirst ? '【待辦提醒】' : '待辦：') + (parts.length ? parts.join('、') : '請到管理系統查看');
+  var tail = ['請到管理系統「待處理」查看、核准：', APV_NOTIFY_EXEC_URL];
+  var NUM = ['一', '二', '三', '四'];
+  function sec(title, items, unit, cap) {
+    var newN = items.filter(function (x) { return x.isNew; }).length;
+    var out = [title + '（' + items.length + ' ' + unit + (newN ? '，新 ' + newN : '') + '）'];
+    var shown = items.slice(0, cap);
+    shown.forEach(function (x) { out.push('・' + String(x.line).slice(0, 80) + (x.isNew ? '（新）' : '')); });
+    if (cap > 0 && items.length > shown.length) out.push('…另 ' + (items.length - shown.length) + ' ' + unit);
+    return out;
+  }
+  function build(formCap, attCap) {
+    var blocks = [];
+    if (forms.length) blocks.push(sec('表單簽核', forms, '張', formCap));
+    if (atts.length) blocks.push(sec('出勤申請', atts, '件', attCap));
+    else if (p.attFail) blocks.push(['出勤申請：暫時讀不到，請到管理系統查看']);
+    if (hours.length) blocks.push(['工時核定'].concat(hours));
+    var mid = [];
+    blocks.forEach(function (b, i) { mid.push(NUM[i] + '、' + b[0]); for (var j = 1; j < b.length; j++) mid.push(b[j]); });
+    return mid;
+  }
+  var tries = [[APV_NOTIFY_EXEC_FORM_LINES, APV_NOTIFY_EXEC_ATT_LINES], [APV_NOTIFY_EXEC_FORM_LINES, 3], [3, 3], [0, 0]];
+  var mid;
+  for (var i = 0; i < tries.length; i++) {
+    mid = build(tries[i][0], tries[i][1]);
+    var text = [head, sum].concat(mid, tail).join('\n');
+    if (text.length <= APV_NOTIFY_TEXT_MAX) return text;
+  }
+  // 保險：標題與件數都放不下（幾乎不可能）→ 切正文、結尾兩行一定留
+  var pre = [head, sum].join('\n') + '\n', post = '\n' + tail.join('\n');
+  var room = Math.max(0, APV_NOTIFY_TEXT_MAX - pre.length - post.length - 1);
+  return pre + mid.join('\n').slice(0, room) + '…' + post;
+}
+
+/** 名單上這個人此刻全部待辦（cur＝這輪 key→due 項目）→ apvNotifyExecText_ 的輸入；newKeys＝這一則的鍵（標「（新）」） */
+function apvNotifyExecPart_(cfg, cur, emp, newKeys) {
+  var isNew = {};
+  newKeys.forEach(function (k) { isNew[k] = true; });
+  var forms = [], atts = [];
+  Object.keys(cur).sort().forEach(function (k) {
+    var d = cur[k];
+    if (d.emp !== emp) return;
+    var it = { line: d.line, isNew: !!isNew[k], date: d.date || '', key: k };
+    if (d.kind === 'r') atts.push(it); else forms.push(it);
+  });
+  atts.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+  return { greet: cfg.greet[emp], greetFirst: cfg.greetFirst, forms: forms, atts: atts, attFail: !apvNotifyAttOk_(cfg, emp), hours: apvNotifyExecHoursLines_(cfg, emp) };
+}
+
+// ============================================================
 // 3. claim（jobs 專用）
 // ============================================================
 
@@ -177,6 +391,8 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     }
     var c = apvEnter_Anon_();
     var due = apvNotifyDue_(c);
+    var cfg = apvNotifyExecCfg_(c, opts);   // null＝沒設名單：下面所有 v1.2 的分支都不進，行為與改前逐字相同
+    if (cfg) due.list = due.list.concat(apvNotifyExecDue_(cfg));
     var maps = apvNotifyMaps_();
     var rows = apvNotifyRows_();
     var prevCount = rows.length;
@@ -189,16 +405,17 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     due.list.forEach(function (d) {
       var o = byKey[d.key];
       if (!o) {
-        o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: now + APV_NOTIFY_WAIT_MS, last_code: '', created_at: now, claim_at: 0, done_at: 0 };
+        o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: d.kind === 'r' ? apvNotifyNextSlot_(now + APV_NOTIFY_WAIT_MS, cfg.slots) : now + APV_NOTIFY_WAIT_MS, last_code: '', created_at: now, claim_at: 0, done_at: 0 };
         if (!existed && !backfill) { o.state = 'seeded'; o.next_at = 0; o.done_at = now; }
         rows.push(o); byKey[d.key] = o; dirty = true;
       } else if (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING) {   // gone 且不是「送出中被判 gone」（沒進過 sent；失敗等重試的、從沒 claim 過的都算）→ 復活，tries 歸零（不會因此直接 failed）
-        o.state = 'pending'; o.tries = 0; o.next_at = now + APV_NOTIFY_WAIT_MS; o.done_at = 0; dirty = true;
+        o.state = 'pending'; o.tries = 0; o.next_at = d.kind === 'r' ? apvNotifyNextSlot_(now + APV_NOTIFY_WAIT_MS, cfg.slots) : now + APV_NOTIFY_WAIT_MS; o.done_at = 0; dirty = true;
       }
     });
     // 已不在現況的 pending／sending（已核准、撤回、作廢、改派走、換人）→ gone，不發
     rows.forEach(function (o) {
       if ((o.state === 'pending' || o.state === 'sending') && !cur[o.key]) {
+        if (o.kind === 'r' && cfg && cfg.empSet[o.emp] && !apvNotifyAttOk_(cfg, o.emp)) return;   // 出勤資料這輪讀不到（營運系統忙、被拒、partial）：不判 gone、這輪也不選，等讀得到再比
         if (o.state === 'sending') o.last_code = APV_NOTIFY_GONE_SENDING;   // 已送光復、結果還沒回來就被判 gone：訊息可能已發出，之後輪到同一人也不再發（避免重複）
         o.state = 'gone'; o.next_at = 0; o.done_at = now; dirty = true;
       }
@@ -207,6 +424,7 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     // 選這一輪要發的：pending 且 next_at 到了的人（連同他其他還沒重試過的 pending 一起合併一則）＋ sending 逾 15 分鐘的（沿用原 op、自成一組）
     var groups = [], pendBy = {}, staleBy = {};
     rows.forEach(function (o) {
+      if (o.kind === 'r' && !cur[o.key]) return;   // 只有上面「讀不到不動」的出勤列會走到這裡：不選進這一輪
       if (o.state === 'pending') (pendBy[o.emp] = pendBy[o.emp] || []).push(o);
       else if (o.state === 'sending' && o.op && o.claim_at <= now - APV_NOTIFY_STALE_MS) (staleBy[o.op] = staleBy[o.op] || []).push(o);
     });
@@ -224,9 +442,13 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     groups.slice(0, max).forEach(function (g) {
       var keys = g.rows.map(function (o) { return o.key; }).sort();
       var op = g.op || apvNotifyOp_(keys);
-      var lines = keys.map(function (k) { return cur[k].line; });
       g.rows.forEach(function (o) { o.state = 'sending'; o.op = op; o.claim_at = now; });
       dirty = true;
+      if (cfg && cfg.empSet[g.emp]) {   // 名單上的人：招呼語＋此刻全部待辦；fmt 只給 mini 分批用（mini 不送給打卡端）
+        items.push({ emp: g.emp, op: op, keys: keys.slice(0, APV_NOTIFY_KEYS_MAX), to: maps[g.emp] || [], text: apvNotifyExecText_(apvNotifyExecPart_(cfg, cur, g.emp, keys)), fmt: 'exec' });
+        return;
+      }
+      var lines = keys.map(function (k) { return cur[k].line; });
       items.push({ emp: g.emp, op: op, keys: keys.slice(0, APV_NOTIFY_KEYS_MAX), to: maps[g.emp] || [], text: apvNotifyText_(lines, total[g.emp] || keys.length) });
     });
 
@@ -299,11 +521,13 @@ function apvNotifyMark_(results, nowMs) {
 // ============================================================
 
 /** 開開關前看量：同 claim 的算法，回「這一刻會發給幾個人、幾行」。回 {ok:true, people, lines, keys, noMap} 或 {ok:false, error} */
-function apvNotifyPreview_(nowMs) {
+function apvNotifyPreview_(nowMs, opts) {
   return apvWithLock_(function () {
     if (!apvReady_()) return apvNotInited_();
     var c = apvEnter_Anon_();
     var due = apvNotifyDue_(c);
+    var cfg = apvNotifyExecCfg_(c, opts);
+    var execDue = cfg ? apvNotifyExecDue_(cfg) : [];
     var maps = apvNotifyMaps_();
     var byKey = {};
     apvNotifyRows_().forEach(function (o) { byKey[o.key] = o; });
@@ -317,6 +541,23 @@ function apvNotifyPreview_(nowMs) {
     });
     var lines = 0;
     Object.keys(per).forEach(function (emp) { lines += Math.min(per[emp], APV_NOTIFY_LINES_MAX) + (per[emp] > APV_NOTIFY_LINES_MAX ? 1 : 0); });
-    return { ok: true, people: Object.keys(per).length, lines: lines, keys: keys, noMap: Object.keys(noMap).length, errors: due.errors };
+    var out = { ok: true, people: Object.keys(per).length, lines: lines, keys: keys, noMap: Object.keys(noMap).length, errors: due.errors };
+    if (cfg) {   // 名單上的人另外算（上面 people／lines／keys 的算法不變）：幾位會收到、全文大約幾行（表單與出勤各自受行數上限）
+      var ex = {};
+      due.list.concat(execDue).forEach(function (d) {
+        if (!cfg.empSet[d.emp]) return;
+        var o = byKey[d.key];
+        if (o && !(o.state === 'pending' || o.state === 'sending' || (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING))) return;
+        var e = ex[d.emp] = ex[d.emp] || { f: 0, a: 0 };
+        if (d.kind === 'r') e.a++; else e.f++;
+      });
+      var exLines = 0;
+      Object.keys(ex).forEach(function (emp) {
+        exLines += Math.min(ex[emp].f, APV_NOTIFY_EXEC_FORM_LINES) + (ex[emp].f > APV_NOTIFY_EXEC_FORM_LINES ? 1 : 0) + Math.min(ex[emp].a, APV_NOTIFY_EXEC_ATT_LINES) + (ex[emp].a > APV_NOTIFY_EXEC_ATT_LINES ? 1 : 0);
+      });
+      out.execPeople = Object.keys(ex).length;
+      out.execLines = exLines;
+    }
+    return out;
   });
 }
