@@ -1780,9 +1780,10 @@ const FT_SEG = '這一段沒有要處理的事';
 const FT_SEG_FAIL = '有功能暫時讀不到，這一段其他沒有要處理的事';
 
 /** 開一個情境：bodies＝{ 模組代號: 模組本體 }；muted＝這個帳號關掉提醒的模組代號 */
-async function ftOpen(bodies, { hash, muted } = {}) {
+async function ftOpen(bodies, { hash, muted, oldUi, mobile } = {}) {
   await resetGlobalState();
-  fakeDocument.documentElement.setAttribute('data-ui', 'new');
+  if (!oldUi) fakeDocument.documentElement.setAttribute('data-ui', 'new');   // 舊外觀（?ui=old）＝沒有 data-ui
+  if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
@@ -1909,6 +1910,39 @@ await at('待處理頁：有待辦列時讀不到 → 畫面照舊（沒有空�
   const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-bad': { alerts: ftBoom } }, { hash: '#/todo' });
   assert.deepEqual(ftList(appEl), { empty: [], notes: ['1 個功能暫時讀不到'] });
 });
+
+await at('首頁：篩到空的段、有功能讀不到但還有功能讀取中 → 照舊「這一段沒有要處理的事」，讀完才換讀不到版本', async () => {
+  let release;
+  const appEl = await ftOpen({
+    'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] },
+    'ft-bad': { alerts: ftBoom },
+    'ft-slow': { alerts: () => new Promise((res) => { release = res; }) }
+  });
+  await ftSeg(appEl, 'overdue');
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG, false]]);
+  release([]);
+  await flush(20);
+  assert.deepEqual(ftList(appEl).empty, [[FT_SEG_FAIL, false]]);
+});
+
+// 舊外觀（?ui=old）：只靠 badge() 的功能讀不到，也不能寫綠色的「沒有事」
+for (const [where, opts] of [['待處理頁', { hash: '#/todo' }], ['手機首頁', { mobile: true }]]) {
+  await at(`舊外觀${where}：只靠 badge 的功能讀不到、沒有待辦 → 中性新文字，不加「N 個功能暫時讀不到」`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
+    assert.equal(fakeDocument.documentElement.getAttribute('data-ui'), null);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  });
+
+  await at(`舊外觀${where}：全部讀得到 → 綠色原文`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-badge': { badge: async () => 0 } }, { ...opts, oldUi: true });
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+  });
+
+  await at(`舊外觀${where}：有待辦列時只靠 badge 的功能讀不到 → 畫面照舊（沒有空清單那句、不加說明行）`, async () => {
+    const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
+    assert.deepEqual(ftList(appEl), { empty: [], notes: [] });
+  });
+}
 
 // ============================================================
 // 收尾
