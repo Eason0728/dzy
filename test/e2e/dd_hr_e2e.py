@@ -162,7 +162,21 @@ def confirm_if_dialog(page, text='確定'):
 
 
 def click_tabs(page, mod, label):
-    """把分頁列每個分頁都點一次，驗證網址變成 #/<mod>/<view>"""
+    """把分頁列每個分頁都點一次，驗證網址變成 #/<mod>/<view>。手機三項以上沒有分頁列：從圖示頁一項一項點（2026-12-23）"""
+    if page.viewport_size['width'] <= 860 and page.locator('[data-role="view-nav"] .nav-item[data-view]').count() == 0:
+        page.evaluate("(m) => { location.hash = '#/' + m; }", mod)
+        page.wait_for_selector('[data-role="icon-tile"]', timeout=8000)
+        views = page.locator('[data-role="icon-tile"]').evaluate_all('(l) => l.map((x) => x.dataset.view)')
+        bad = []
+        for v in views:
+            CM.click(page, page.locator('[data-role="icon-tile"][data-view="%s"]' % v), '圖示頁導向 #/%s/%s' % (mod, v), dispatch=True)
+            page.wait_for_timeout(500)
+            if ('#/%s/%s' % (mod, v)) not in page.url:
+                bad.append((v, page.url))
+            page.click('[data-m-act="back"]')
+            page.wait_for_selector('[data-role="icon-tile"]', timeout=8000)
+        check(not bad and views, '%s 圖示頁 %s 都導到對的網址' % (label, views) if not bad else '%s 圖示頁導向錯：%s' % (label, bad))
+        return
     tabs = page.locator('[data-role="view-nav"] .nav-item[data-view]')
     views = tabs.evaluate_all('(l) => l.map((x) => x.dataset.view)')
     bad = []
