@@ -379,6 +379,8 @@
 :root[data-ui="new"] .hn2-failbox .hn2-as-fail .hn2-open { display: none; }
 :root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-body { display: contents; }
 :root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-row { display: block; flex: 1 1 auto; padding: 0; border: 0; background: none; color: var(--ink); font-size: var(--fs-base); font-weight: 700; cursor: default; }
+/* 一般提醒列左側的圓點靠 padding 讓位；這裡 padding 是 0，不拿掉會壓在「暫時讀不到」的字上 */
+:root[data-ui="new"] .hn2-failbox .hn2-as-fail .todo-row::before { content: none; }
 :root[data-ui="new"] .hn2-failhint { flex: 1 0 100%; color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
 :root[data-ui="new"] .hn2-retry {
   flex: none;
