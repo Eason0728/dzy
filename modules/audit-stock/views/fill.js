@@ -62,7 +62,7 @@ import * as sharedApi from '../../audit-shared/api.js';
 import { auSeg, auMenu, auCloseMenus } from '../../audit-shared/api.js';
 import { Sampling, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
-import { auditMonthList } from '../../audit-shared/years.js';
+import { auditMonthList, yearMonthLabel } from '../../audit-shared/years.js';
 import { mountVaultCard, buildChoiceGroup } from './fill-cashbox.js';
 
 const { MODE_FULL, MODE_ANOMALY, SAMPLE_SIZE } = FillSubmit;
@@ -681,7 +681,7 @@ export function mountFill(root, ctx, moduleState) {
       const modeTxt = d.mode === MODE_ANOMALY ? '只填異常項' : '完整 ' + SAMPLE_SIZE + ' 項';
       const resumeBtn = escEl(ctx, 'button', {
         type: 'button', class: 'audit-draft-resume', 'data-key': d.key
-      }, storeLabel(d.store) + '　' + Format.monthLabel(d.month) + '（' + modeTxt + '·已填 ' + d.count + ' 項）');
+      }, storeLabel(d.store) + '　' + yearMonthLabel(d.month) + '（' + modeTxt + '·已填 ' + d.count + ' 項）');
       resumeBtn.addEventListener('click', () => resumeDraft(d.key));
 
       // 丟棄草稿收進「⋯」：動作照舊（只刪這一把草稿 key、重畫一覽），舊的 class／data-key 掛在選項上
