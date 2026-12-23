@@ -15,6 +15,7 @@ import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
 import { errText, TYPE_LABEL, visibleActions } from './lib.js';
 import { loadStationNames } from './travel-cards.js';
+import { placeMenu } from './menu-place.js';
 
 const H = 'var(--hairline, var(--line))';
 
@@ -97,7 +98,7 @@ export const APL_CSS = `
 .apl-wtag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--danger-light);color:var(--danger);font-size:calc(12.5px * var(--fz-tbl));font-weight:600;white-space:nowrap}
 .apl-dots{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:calc(20px * var(--fz));line-height:1;cursor:pointer}
 .apl-dots:hover{background:${H}}
-.apl-menu{position:absolute;z-index:calc(var(--z-dialog, 100) - 4);min-width:140px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lift, 0 4px 16px rgba(0,0,0,.12));padding:4px}
+.apl-menu{position:fixed;left:0;top:0;z-index:calc(var(--z-dialog, 100) - 4);min-width:140px;max-width:calc(100vw - 16px);overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lift, 0 4px 16px rgba(0,0,0,.12));padding:4px}   /* 位置一律由 menu-place.js 量按鈕與視窗後設定（固定在視窗座標，下方放不下就往上，不會被視窗底切掉） */
 .apl-menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:8px;font:inherit;font-size:calc(15px * var(--fz));cursor:pointer;color:var(--ink)}
 .apl-menu button:hover{background:var(--bg)}
 .apl-menu .apl-b-danger{color:var(--danger)}
@@ -558,15 +559,20 @@ export function mountCardList(el, ctx, cfg) {
     menuEl.setAttribute('data-id', f.id);
     menuEl.innerHTML = acts.map((a) => `<button type="button" class="${a.variant === 'btn-danger' ? 'apl-b-danger' : ''}" data-act="${a.act}">${esc(a.label)}</button>`).join('');
     rootEl.appendChild(menuEl);
-    const rr = rootEl.getBoundingClientRect();
-    const br = btn.getBoundingClientRect();
-    menuEl.style.top = `${Math.round(br.bottom - rr.top + 4)}px`;
-    menuEl.style.left = `${Math.max(0, Math.round(br.right - rr.left - menuEl.offsetWidth))}px`;
+    placeMenu(btn, menuEl);
+    // 選單固定在視窗座標：頁面捲動或視窗換大小後，重新量按鈕位置再放一次（選單自己在捲不算）
+    const onMove = (e) => {
+      if (!menuEl) return;
+      if (e && e.target && e.target.nodeType === 1 && menuEl.contains(e.target)) return;
+      if (btn.isConnected) placeMenu(btn, menuEl);
+    };
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
     const onDoc = (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); };
     const onMenuKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.dialog-overlay')) closeMenu(); };   // 沒開面板時 Esc 也要能關選單
     setTimeout(() => { if (menuEl) document.addEventListener('click', onDoc); }, 0);
     document.addEventListener('keydown', onMenuKey);
-    dropMenu = () => { document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onMenuKey); };
+    dropMenu = () => { document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onMenuKey); window.removeEventListener('scroll', onMove, true); window.removeEventListener('resize', onMove); };
   }
 
   // ── 動作（核准、退回、已處理…）：請求與確認步驟全在 actions.js 的 runAction，這裡只轉交 ──
