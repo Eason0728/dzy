@@ -2404,9 +2404,26 @@ async function mountModuleView(manifest, view, params) {
   currentCtx = ctx;
 }
 
-function goHomeWithWarning() {
-  ui.toast('沒有權限', 'warn');
+function goHomeWithWarning(text) {
+  ui.toast(typeof text === 'string' && text ? text : '沒有權限', 'warn');
   navigateTo('#/home');
+}
+
+/**
+ * 登入導回（manifest.openReturn，2026-12-24）：營運系統獨立網址（?only=duty／schedule）的「用管理系統帳號登入」帶 ?return= 過來，
+ * 這個人沒有這個模組的選單、但營運系統裡可能有考勤或排班可用 → 只跑模組的 returnOnly（取券、導回），不掛模組、不顯示任何內容。
+ * returnOnly 回 false（不是考勤／排班的網址）＝照舊「沒有權限」。
+ */
+async function runOpenReturn(manifest, params) {
+  const from = window.location.hash;
+  let r = false;
+  ui.loading(true);
+  try {
+    const body = (await manifest.entry()).default;
+    if (body && typeof body.returnOnly === 'function') r = await body.returnOnly(buildCtx(manifest, null, params));
+  } catch (err) { console.error(`[shell] 登入導回失敗：${manifest.id}`, err); } finally { ui.loading(false); }
+  if (r === true || window.location.hash !== from) return;
+  goHomeWithWarning(r);
 }
 
 // ============================================================
@@ -2508,6 +2525,8 @@ function route() {
 
   const manifest = permittedModules.find((m) => m.id === moduleId);
   if (!manifest) {
+    const back = params && params.return ? allManifests.find((m) => m.id === moduleId && m.openReturn === true) : null;
+    if (back) { runOpenReturn(back, params); return; }
     goHomeWithWarning();
     return;
   }

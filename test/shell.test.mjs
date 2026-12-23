@@ -714,6 +714,32 @@ await at('非法路由：模組不存在／分頁不存在／權限不足 → �
   assertLatestToast('沒有權限', 'warn');
 });
 
+// 登入導回（manifest.openReturn，2026-12-24）：沒有模組選單的人帶 ?return= 進來 → 只跑 returnOnly，不掛模組；沒宣告的模組照舊擋
+await at('openReturn：沒有權限的人帶 return → 只跑 returnOnly、不 mount；回 false 或字串 → 導回首頁；沒帶 return、沒宣告的模組照舊「沒有權限」', async () => {
+  await resetGlobalState();
+  const seen = [];
+  let answer = true, mounts = 0;
+  const mk = (id, open) => ({ ...makeManifest({ id, ns: id.replace('-', ''), requires: [id.replace('-', '') + '.read'], views: [{ id: 'main', name: '主頁', requires: [id.replace('-', '') + '.read'] }],
+    body: { mount: async () => { mounts++; }, returnOnly: async (ctx) => { seen.push([id, ctx.params.return]); return answer; } } }), ...(open ? { openReturn: true } : {}) });
+  const mA = mk('demo-a', true), mB = mk('demo-b', false);
+  MODULES.push({ load: () => Promise.resolve({ default: mA }) }, { load: () => Promise.resolve({ default: mB }) });
+  seedSession({ id: 'u104', name: '測試員', role: 'storelead', node: '' }, []);
+  await freshShellImport();
+  await flush();
+  const goTo = async (h) => { fakeWindow.location.hash = h; await flush(20); };
+  await goTo('#/demo-a?return=abc');
+  assert.deepEqual(seen, [['demo-a', 'abc']]);
+  assert.equal(fakeWindow.location.hash, '#/demo-a?return=abc', '導回由模組做，殼不動網址');
+  answer = false; await goTo('#/demo-a?return=x2');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  answer = '取不到'; await goTo('#/demo-a?return=x3');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('取不到', 'warn');
+  const n = seen.length;
+  await goTo('#/demo-a'); assert.equal(fakeWindow.location.hash, '#/home');
+  await goTo('#/demo-b?return=abc'); assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  assert.equal(seen.length, n, '沒帶 return、沒宣告 openReturn 都不跑'); assert.equal(mounts, 0, '從頭到尾沒有掛模組');
+});
+
 // ============================================================
 // 測試 6：切換模組時前一個模組的 unmount 有被呼叫；mount 回傳的函式也視同 unmount
 // ============================================================
