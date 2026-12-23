@@ -225,7 +225,7 @@ export function mountPlan(el, ctx) {
     const status = $('[data-role=status]');
     if (status) {
       const filled = filledCount();
-      status.innerHTML = (canEdit() ? '' : '<b data-role="mp-ro-tag" title="你沒有編輯權限">只能查看</b>')
+      status.innerHTML = (canEdit() ? '' : '<b data-role="mp-ro-tag">只能查看（你沒有編輯權限）</b>')
         + (has ? `<span>已填 ${filled} 格</span>` : '');
     }
   }
@@ -284,7 +284,10 @@ export function mountPlan(el, ctx) {
 
   function editorHtml(k) {
     const n = charCount(st.draft);
+    // 電腦的浮動框比格子寬、會蓋住右邊鄰格：最上方寫明正在改哪一格。手機的框就在那一列裡，不用加
+    const who = phone ? '' : nm(k).replace('月 ', '月・').replace(/ (W\d)$/, '・$1');
     return `<div class="mp-ed" data-role="mp-ed">
+      ${who ? `<div class="mp-ed-who" data-role="mp-ed-who">${esc(who)}</div>` : ''}
       <textarea id="mp-ta" rows="1" spellcheck="false" aria-label="${esc(nm(k))}"></textarea>
       <div class="mp-ed-bar">
         <button type="button" class="btn btn-primary" data-a="save" title="Ctrl／⌘＋Enter 儲存"${st.saving ? ' disabled' : ''}>${st.saving ? '儲存中…' : '儲存'}</button>
@@ -375,7 +378,7 @@ export function mountPlan(el, ctx) {
     const msg = plans.length ? `${name}還沒有計畫。` : '還沒有任何年度計畫。';
     if (canEdit()) {
       return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p>
-        <p>建好之後是 12 個月的空白表，直接點格子就能填。</p>
+        <p>建好之後是 12 個月的空白表：按月份裡的「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
         <button type="button" class="btn btn-primary" data-a="mk">建立 ${name}計畫</button></div>`;
     }
     return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p><p>請行銷部同仁先新增。</p></div>`;

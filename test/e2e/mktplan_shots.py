@@ -5,7 +5,7 @@
 行銷部同仁登入 → 灌虛構計畫 → 存：
   1 電腦總表 1280（1b 開啟時捲到本月、1c 滑到空格、1d 展開空項目列、1e「⋯」打開）、1440 寬、
   2 編輯中（2b 靠右 W4、2c 本月主軸）、3 手機 390（3b 整頁、3c「⋯」打開、3d 編輯中、3e 展開空項目、3f 320 寬整頁）、
-  4 衝突並列、5 列印 A4 橫式 PDF、6 空月份多的計畫（電腦／手機）、7 字體特大（電腦／手機）、8 唯讀身分（電腦／手機）。
+  4 衝突並列、5 列印 A4 橫式 PDF、6 空月份多的計畫（電腦／手機）、7 字體特大（電腦／手機）、8 唯讀身分（電腦／手機）、9 觸控 1180（可編輯／唯讀）。
 最後印出量測：1280×900 初始看得到幾個月、手機整頁高度、各寬度有沒有橫向捲軸、欄頭與格內文字左緣差。
 資料全是虛構（前綴「假」）；輸出資料夾請放 repo 以外，截圖不要進 repo。"""
 import os
@@ -228,6 +228,19 @@ def main():
                     shot(page, out, '7c-font-xl-phone.png', full_page=True)
                     measures.append('手機 390 特大 橫向多出(px)：%s' % page.evaluate(HSCROLL_JS))
                     set_font(page, 1)
+                cleanup(page, env)
+                ctx.close()
+
+            # ── 沒有滑鼠滑過的裝置、電腦版寬度（平板橫放） ──
+            for who, name in (('mkt', '9-touch-1180.png'), ('viewer', '9b-touch-readonly-1180.png')):
+                ctx, page = env.new_page(browser, 1180, 820, is_mobile=True, has_touch=True)
+                login(env, page, who)
+                go(env, page)
+                wait_table(page)
+                pick(page, 'mzt')
+                quiet(page)
+                top(page)
+                shot(page, out, name)
                 cleanup(page, env)
                 ctx.close()
 

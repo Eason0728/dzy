@@ -113,7 +113,7 @@ export const STYLE = `
 .mp-tools{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
 .mp-tools .input{width:auto;max-width:100%;min-width:0;min-height:40px}
 .mp-tools .mp-q{flex:1 1 180px;max-width:260px}
-.mp-status{display:flex;gap:var(--space-3);margin:0 0 0 var(--space-1);color:var(--muted);font-size:var(--fs-sm);white-space:nowrap}
+.mp-status{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);margin:0 0 0 var(--space-1);color:var(--muted);font-size:var(--fs-sm);white-space:nowrap}
 .mp-status:empty{display:none}
 .mp-status b{color:var(--ink)}
 .mp-sp{flex:1 1 0}
@@ -186,9 +186,14 @@ button.mp-th.is-empty:focus-visible::before{content:"＋ 填主軸";color:var(--
   .mp-tbl button.mp-th.is-empty:hover::before{content:"＋ 填主軸";color:var(--brand)}
   .mp-add:hover{background:var(--bg);color:var(--ink)}
 }
+@media (hover:none) and (min-width:861px){
+  .mp-tbl td.mp-w>button.mp-c.is-empty::before{content:"＋";color:var(--muted);opacity:.6}
+  .mp-tbl button.mp-th.is-empty::before{content:"＋ 填主軸"}
+}
 
 .mp-ed{padding:8px 10px;background:var(--card);box-shadow:inset 0 0 0 2px var(--brand);border-radius:var(--radius-sm);text-align:left;white-space:normal;font-weight:var(--fw-normal);line-height:1.5}
 .mp-tbl .mp-ed{position:absolute;left:0;z-index:6;width:max(100%,calc(340px + (var(--fz) - 1)*120px));box-shadow:inset 0 0 0 2px var(--brand),var(--shadow-float)}
+.mp-ed-who{margin:-8px -10px 8px;padding:5px 10px;background:var(--brand);color:var(--ink-inverse);border-radius:var(--radius-sm) var(--radius-sm) 0 0;font-size:calc(13px*var(--fz));font-weight:var(--fw-bold);line-height:1.45}
 .mp-ghost{visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;padding:6px 10px;min-height:32px}
 .mp-tbl .mp-ghost.mp-th{padding:3px 8px 3px 14px}
 .mp-ed textarea{display:block;width:100%;border:0;outline:0;resize:none;padding:0;line-height:1.5;background:none;overflow:hidden;font-family:inherit;font-size:calc(14px*var(--fz-tbl));color:var(--ink);min-height:3em}
