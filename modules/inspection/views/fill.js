@@ -6,7 +6,7 @@
 
 import { defaultForms, DEFAULT_VER } from '../questions.js';
 import { itemKey, computeAll, summaryOf, deficiencies } from '../scoring.js';
-import { errText, gradeTag, r1, todayStr, newId, loadDraft, saveDraft, clearDraft, uploadPhoto, hydratePhotos, isDryRun } from '../lib.js';
+import { errText, gradeTag, r1, todayStr, newId, loadDraft, saveDraft, clearDraft, uploadPhoto, hydratePhotos, isDryRun, trackBottomNav } from '../lib.js';
 
 const MAX_PHOTOS_PER_ITEM = 4;
 
@@ -17,6 +17,12 @@ export function mountFill(el, ctx) {
   let draft = null;     // {id, unit, date, answers, tab}
   let uploading = 0;
   let alive = true;
+  const stopNav = trackBottomNav(el);   // 手機：存檔列要停在殼的底部四格上面
+  // 提示訊息掛在 body 底下，要知道存檔列多高（字體大小、換行都會變）才能讓到它上面
+  const barSize = typeof ResizeObserver === 'function' ? new ResizeObserver((list) => {
+    const h = list[list.length - 1].target.offsetHeight;
+    if (h) document.documentElement.style.setProperty('--ip-save-h', h + 'px');
+  }) : null;
 
   el.innerHTML = '<p class="ip-note">載入中…</p>';
   (async () => {
@@ -112,6 +118,7 @@ export function mountFill(el, ctx) {
       <div class="ip-sticky"><span class="ip-note" data-role="saved">草稿已存在這支手機</span>
         <div class="ip-row">${nextTabBtn(f)}<button class="btn btn-primary" data-act="submit">送出巡檢</button></div></div>`;
     hydratePhotos(el);
+    if (barSize) { barSize.disconnect(); barSize.observe(el.querySelector('.ip-sticky')); }
     bind();
   }
   function nextTabBtn(f) {
@@ -277,5 +284,9 @@ export function mountFill(el, ctx) {
     ctx.ui.toast(errText(r), 'error');
   }
 
-  return () => { alive = false; el.onclick = null; el.onchange = null; el.oninput = null; };
+  return () => {
+    alive = false; stopNav();
+    if (barSize) { barSize.disconnect(); document.documentElement.style.removeProperty('--ip-save-h'); }
+    el.onclick = null; el.onchange = null; el.oninput = null;
+  };
 }
