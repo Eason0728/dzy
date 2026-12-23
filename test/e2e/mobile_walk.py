@@ -217,6 +217,8 @@ class Walk:
         ns, action = body.get('ns'), body.get('action')
         payload = body.get('payload') or {}
         if ns == 'audit':
+            if action in ('markOpsRest', 'cancelOpsRest'):
+                return 200, self.audit_rest(action, payload)
             return 200, self.mock.audit_fixture
         if ns == 'attendance':
             if action == 'attAlerts':
@@ -234,6 +236,19 @@ class Walk:
         if ns == 'cashbook':
             return cashbook_mock.proxy(self.mock, dict(body, token='e2e-token-admin'))
         return 200, {'ok': True, 'data': {}}
+
+    def audit_rest(self, action, payload):
+        """營運稽核「本月不稽核」／取消：寫進這次走查記憶體裡的假資料（照真後端：已稽核的月份擋下、取消只刪輪休那筆）"""
+        fx = self.mock.audit_fixture
+        store, month = payload.get('store'), payload.get('month')
+        key = '%s_%s' % (store, month)
+        recs = [r for r in fx['ops_records'] if not (r['record_key'] == key and r['status'] == '輪休')]
+        if action == 'markOpsRest':
+            if any(r['record_key'] == key for r in recs):
+                return {'ok': False, 'error': '這家店這個月已經稽核過，不能改成本月不稽核'}
+            recs.append({'record_key': key, 'store': store, 'month': month, 'status': '輪休', 'audit_date': month + '-01'})
+        fx['ops_records'] = recs
+        return {'ok': True}
 
     # ---- 基本動作 ----
     def settle(self, quiet=360, max_ms=7000):
