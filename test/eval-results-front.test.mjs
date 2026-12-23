@@ -154,4 +154,47 @@ await t('驗收 #5 手機版：「不顯示」那列的說明格自己一行、�
   assert.match(css, /tr\[data-hidden\] td\.evr-mline\{grid-column:1\/4;grid-row:3\}/);
   assert.match(css, /td\.evr-mline\{min-width:0;white-space:normal;overflow-wrap:anywhere\}/);
 });
+await t('第 4 輪 #6 填寫期間（windowHidden）→ 列表一句說明、每列「填寫期間不顯示」、沒有「已有人評」格；明細只出說明、仍可打 KPI／回饋', async () => {
+  const { el, box, click } = fakeEl(); const calls = [];
+  const wr = { windowHidden: true, scoresHidden: true, itemsHidden: true, attitude: null, performance: null, adjAtt: null, adjPerf: null, subtotal: null, total: null, grade: null, bonusBase: null, wageIdx: -1, attCount: null, perfCount: null, peerCount: null, kindOther: 0, source: null };
+  const u = unit({ windowOpen: true, windowHidden: true });
+  u.data.rows = [Object.assign({}, u.data.rows[0], { peerDone: true, result: wr }), Object.assign({}, u.data.rows[0], { emp: 'E3', name: '測計時丙', peerDone: false, result: wr })];
+  mountResults(el, ctxWith({ evUnitResults: u, evPersonDetail: detail({ windowHidden: true, source: null }, wr) }, calls));
+  await flush();
+  assert.match(el.innerHTML, /data-role="window-hidden-note">填寫期間不顯示分數，6 號起可查看/);
+  assert.equal((el.innerHTML.match(/data-role="window-hidden"/g) || []).length, 2);
+  assert.ok(!/已有人評/.test(el.innerHTML), '不畫「已有人評」');
+  assert.ok(!/null 人|<strong>/.test(el.innerHTML), '沒有分數、沒有份數');
+  assert.match(el.innerHTML, /互評還沒送：測計時丙/, '照列誰還沒送');
+  await click('[data-role="open"],[data-role="open-act"]');
+  assert.match(box.innerHTML, /data-role="window-hidden-note"/);
+  assert.ok(!/職能態度（/.test(box.innerHTML) && !/scores-hidden-note/.test(box.innerHTML), '明細不出分數表');
+  assert.match(box.innerHTML, /data-role="save-sup"/, '仍可加減分與回饋');
+});
+await t('第 4 輪 #6 一般期間（windowHidden false）→ 不出填寫期間說明、照畫總分', async () => {
+  const { el } = fakeEl(); const calls = [];
+  mountResults(el, ctxWith({ evUnitResults: unit({ windowHidden: false }) }, calls));
+  await flush();
+  assert.ok(!/window-hidden/.test(el.innerHTML));
+  assert.match(el.innerHTML, /<strong>70<\/strong>/);
+});
+await t('第 4 輪 B4 定稿回應 noScore → 提示寫出算不出分數而略過的人（沿用原定稿的註明）', async () => {
+  const { el, click } = fakeEl(); const calls = []; const toasts = [];
+  const ctx = ctxWith({ evUnitResults: unit({ canFinalize: true, published: true }), evFinalize: { ok: true, data: { count: 1, skipped: [], kept: 1, elsewhere: [], noScore: [{ name: '測計時戊', emp: 'E5', kept: false }, { name: '測計時己', emp: 'E6', kept: true }] } } }, calls);
+  ctx.ui.toast = (m) => toasts.push(m);
+  mountResults(el, ctx);
+  await flush();
+  await click('[data-role="finalize"]');
+  assert.ok(toasts.some((m) => /沒有互評與自評、算不出分數、略過：測計時戊、測計時己（沿用原定稿）/.test(m)), JSON.stringify(toasts));
+});
+await t('第 4 輪 B3 舊定稿只遮表現組（scoresHidden、attitude 有值）→ 列表照顯示態度、表現與總分不顯示', async () => {
+  const { el } = fakeEl(); const calls = [];
+  const u = unit();
+  u.data.rows[0] = Object.assign({}, u.data.rows[0], { result: { attitude: 21.5, performance: null, adjAtt: 0, adjPerf: 0, subtotal: null, total: null, grade: null, wageIdx: -1, attCount: 3, perfCount: 1, source: 'final', scoresHidden: true, kindOther: 0 } });
+  mountResults(el, ctxWith({ evUnitResults: u }, calls));
+  await flush();
+  assert.match(el.innerHTML, /data-hidden="1"/);
+  assert.match(el.innerHTML, />21\.5</);
+  assert.match(el.innerHTML, /data-role="scores-hidden"/);
+});
 console.log(`\n通過 ${n}／${n}`);

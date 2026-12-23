@@ -227,7 +227,13 @@ be.today = TODAY_FILL;
     const sel = {}; items.forEach((it) => { sel[it.key] = { sel: it.type === '執行力' ? rng.pick(['完成', '未完成']) : rng.pick(['A', 'B', 'C', 'D']), actual: '' }; });
     const sv = post(sb, 'evSupSave', { emp: emps[ft.key], quarter: QUARTER, kpi: sel }, tok(sm.key));
     ok(sv.ok, 'C 店長打 KPI', sv);
+    // 第 4 輪 #6：填寫期間（1～5 號）店長看不到任何分數（含 KPI 表現）；6 號起照看
+    const detW = post(sb, 'evPersonDetail', { emp: emps[ft.key], quarter: QUARTER }, tok(sm.key));
+    ok(detW.ok && detW.data.windowHidden === true && detW.data.result.windowHidden === true && detW.data.result.performance === null && detW.data.result.total === null && !('kpi' in detW.data.result), 'C 填寫期間店長明細不給分數（KPI 評等仍在 sup）', detW.data);
+    ok(detW.data.sup.kpi && Object.keys(detW.data.sup.kpi).length === items.length, 'C 填寫期間店長自己打的 KPI 評等照回（打 KPI 用）');
+    be.today = TODAY_CLOSED;
     const det = post(sb, 'evPersonDetail', { emp: emps[ft.key], quarter: QUARTER }, tok(sm.key));
+    be.today = TODAY_FILL;
     const expK = expectKpi(items, sel);
     ok(det.ok && det.data.result && near(det.data.result.performance, expK), 'C KPI 合計＝自己算', { got: det.data.result && det.data.result.performance, expK, sel });
     const kpiScores = det.data.result && det.data.result.kpi;

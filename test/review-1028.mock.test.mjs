@@ -231,7 +231,10 @@ const seedEval = (app) => {
   rewrite(P.pt1.emp, (o) => { delete o.peerCount; o.attCount = 2; });
   ok(as('sm', 'evPersonDetail', { emp: P.pt1.emp, quarter: '2026-Q3' }).data.result.attItems === null, 'OLD-1 ★舊定稿沒有 peerCount、attCount 2（可能 1 同事＋自評）→ 保守遮掉');
   rewrite(P.pt1.emp, (o) => { o.attCount = 3; });
-  ok(Array.isArray(as('sm', 'evPersonDetail', { emp: P.pt1.emp, quarter: '2026-Q3' }).data.result.attItems), 'OLD-2 舊定稿 attCount 3 → 至少兩位同事，照常回逐題');
+  // 第 4 輪 B3：沒有 peerCount 就是人數不明，不再用 attCount−1 估（估錯會少遮）→ 保守遮
+  ok(as('sm', 'evPersonDetail', { emp: P.pt1.emp, quarter: '2026-Q3' }).data.result.attItems === null, 'OLD-2 ★舊定稿沒有 peerCount（人數不明）→ 保守遮掉（第 4 輪 B3）');
+  rewrite(P.pt1.emp, (o) => { o.peerCount = 2; o.perfCount = 2; delete o.kindOther; });
+  ok(Array.isArray(as('sm', 'evPersonDetail', { emp: P.pt1.emp, quarter: '2026-Q3' }).data.result.attItems), 'OLD-2b 修正前格式的定稿：peerCount 2、各題組份數 ≥2 位同事 → 照常回逐題');
   rewrite(P.pt1.emp, (o) => { delete o.attCount; });
   ok(as('sm', 'evPersonDetail', { emp: P.pt1.emp, quarter: '2026-Q3' }).data.result.attItems === null, 'OLD-3 ★人數完全不明 → 遮掉');
   // 匯入（hist）也守門

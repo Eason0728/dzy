@@ -192,5 +192,222 @@ ok(hiddenSeen > 0 && shownSeen > 0, `匿名列舉 ${combos} 組：不給 ${hidde
   ok(w.call(sm, 'evSupSave', { emp: p1.emp, quarter: '2026-Q4', feedback: '辛苦了' }).ok, '#6 回饋照收');
 }
 
+// ═══════════════════ 第 4 輪（2026-12-24 審查 B1～B5＋填寫期間不給分數） ═══════════════════
+const finRowsOf = (w, emp, q) => w.app.sheets.ev_final._data.filter((r) => r[2] === emp && r[0] === q);
+const finRes = (w, emp, q) => { const r = finRowsOf(w, emp, q)[0]; return r ? JSON.parse(r[4]) : null; };
+const setFinRes = (w, emp, q, fn) => { const r = finRowsOf(w, emp, q)[0]; const o = JSON.parse(r[4]); fn(o); r[4] = JSON.stringify(o); };
+const SCORE_KEYS = ['attitude', 'performance', 'subtotal', 'total', 'grade', 'bonusBase', 'attItems', 'perfItems', 'peerAttItems', 'peerPerfItems', 'selfAtt', 'selfPerf', 'attCount', 'perfCount', 'peerCount', 'kpi'];
+const noScores = (res) => !!res && res.windowHidden === true && SCORE_KEYS.every((k) => res[k] === null || res[k] === undefined) && res.wageIdx === -1;
+
+// ═══ B4：算不出實際分數的人定稿時略過（不寫 total:null、不計 count、不蓋掉舊的有效定稿）；合法 0 分照定稿 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'pt', 'pt', 'pt', 'pt', 'pt'] });
+  const [sm, x, y, a, b, c] = w.byU['mzt-gf'];
+  w.setToday('2027-01-03');
+  [b, c].forEach((r, i) => ok(w.call(r, 'evPeerSubmit', { ratings: [{ ratee: x.emp, att: stars(NA, i + 2), perf: stars(NP, i + 2) }, { ratee: y.emp, att: [1, 1, 1], perf: [1, 1, 1, 1] }] }).ok, 'B4 前置：互評'));
+  w.setToday('2027-01-08');
+  ok(w.call(sm, 'evSupSave', { emp: y.emp, quarter: '2026-Q4', adj_att: -100 }).ok, 'B4 前置：乙被扣到 0 分（合法 0）');
+  ok(w.call(sm, 'evSupSave', { emp: x.emp, quarter: '2026-Q4', feedback: '甲的回饋' }).ok, 'B4 前置：甲也有主管回饋');
+  ok(w.call(sm, 'evSupSave', { emp: a.emp, quarter: '2026-Q4', adj_att: 3, feedback: '只有主管資料' }).ok, 'B4 前置：丙沒有任何互評與自評，只有主管加減分＋回饋');
+  w.setToday('2027-01-12');
+  const f1 = w.call(w.hm, 'evFinalize', { unit: 'mzt-gf', quarter: '2026-Q4' });
+  ok(f1.ok && f1.data.count === 2 && f1.data.noScore.length === 1 && f1.data.noScore[0].emp === a.emp && f1.data.noScore[0].kept === false, 'B4 定稿：只有主管資料的人略過、不計入 count、回應列出他', f1.data);
+  ok(finRowsOf(w, a.emp, '2026-Q4').length === 0, 'B4 沒寫空成績的定稿列');
+  ok(finRes(w, y.emp, '2026-Q4') && finRes(w, y.emp, '2026-Q4').total === 0, 'B4 合法 0 分照定稿（不被當成沒分數）', finRes(w, y.emp, '2026-Q4'));
+  ok(w.call(w.hm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data.supLock !== 'final' && !w.call(w.hm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data.rows.find((r) => r.emp === a.emp).locked, 'B4 略過的人沒被當成已定稿（locked false）');
+  // 舊的空成績定稿列（修正前寫的）→ 這次也算不出分數 → 拿掉
+  w.app.sheets.ev_final._data.push(['2026-Q4', 'mzt-gf', a.emp, 'pt', JSON.stringify({ attitude: null, performance: null, adjAtt: 3, adjPerf: 0, subtotal: null, total: null, grade: null, wageIdx: -1, attCount: 0, perfCount: 0, peerCount: 0 }), 'x', 'x']);
+  const f2 = w.call(w.hm, 'evFinalize', { unit: 'mzt-gf', quarter: '2026-Q4' });
+  ok(f2.ok && finRowsOf(w, a.emp, '2026-Q4').length === 0 && f2.data.noScore[0].kept === false && f2.data.kept === 0, 'B4 修正前留下的 total:null 定稿列不算有效定稿、重新定稿時拿掉', f2.data);
+  // 既有有效定稿、底層評分不見了（例如資料被清）→ 重新定稿不可覆蓋
+  const before = JSON.stringify(finRes(w, x.emp, '2026-Q4'));
+  const pd = w.app.sheets.ev_peer._data;
+  for (let i = pd.length - 1; i > 0; i--) if (pd[i][3] === x.emp) pd.splice(i, 1);
+  ok(w.call(sm, 'evPersonDetail', { emp: x.emp, quarter: '2026-Q4' }).data.supLock === 'final', 'B4 前置：甲仍是定稿');
+  const f3 = w.call(w.hm, 'evFinalize', { unit: 'mzt-gf', quarter: '2026-Q4' });
+  ok(f3.ok && JSON.stringify(finRes(w, x.emp, '2026-Q4')) === before && f3.data.kept === 1 && f3.data.noScore.some((n) => n.emp === x.emp && n.kept === true) && f3.data.count === 1, 'B4 甲的有效定稿保留（kept），count 不含他', f3.data);
+}
+
+// ═══ B5：匯入成績與主管加減分共用調整值驗證（單項 ±100、有限數字），再驗總分 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'pt', 'pt'] });
+  const [sm, a] = w.byU['mzt-gf'];
+  w.setToday('2027-01-12');
+  const imp = (res) => w.call(w.hm, 'evImportCommit', { rows: [{ quarter: '2026-Q3', emp: a.emp, kind: 'pt', result: res }] });
+  const n0 = () => w.app.sheets.ev_hist._data.length;
+  const base = n0();
+  [
+    [{ attitude: 20, performance: 50, adjAtt: -101, adjPerf: 0, total: 0 }, '審查重現：態度調整 −101、總分 0'],
+    [{ attitude: 20, performance: 50, adjAtt: 0, adjPerf: 101, total: 100 }, '表現調整 +101'],
+    [{ attitude: 20, performance: 50, adjAtt: 'abc', adjPerf: 0, total: 70 }, '調整不是數字'],
+    [{ attitude: 20, performance: 50, adjAtt: true, adjPerf: 0, total: 71 }, '調整是布林'],
+    [{ attitude: 20, performance: 50, adjAtt: [1], adjPerf: 0, total: 71 }, '調整是陣列'],
+    [{ attitude: 20, performance: 50, adjAtt: '1e400', adjPerf: 0, total: 100 }, '調整無限大'],
+    [{ attitude: 'x', performance: 50, total: 70 }, '態度不是數字'],
+    [{ attitude: 20, performance: 'NaN', total: 20 }, '表現不是數字'],
+    [{ attitude: 20, performance: 50, total: Infinity }, '總分無限大'],
+    [{ attitude: 20, performance: 50, total: '' }, '總分空白'],
+    [{ attitude: 20, performance: 50, total: 101 }, '總分超過 100'],
+    [{ attitude: 20, performance: 50, adjAtt: 5, total: 70 }, '加總對不上']
+  ].forEach(([res, label]) => { const r = imp(res); ok(r.error === 'bad_request' && n0() === base, 'B5 匯入 ' + label + ' → bad_request、不寫入', r); });
+  const okR = imp({ attitude: 20, performance: 50, adjAtt: -100, adjPerf: '0', total: 0 });
+  ok(okR.ok && n0() === base + 1, 'B5 匯入 調整 −100（邊界）、總分封 0 → 收', okR);
+  const okR2 = imp({ attitude: 20, performance: 50, adjAtt: '100', total: 100 });
+  const h = JSON.parse(w.app.sheets.ev_hist._data[w.app.sheets.ev_hist._data.length - 1][3]);
+  ok(okR2.ok && h.adjAtt === 100 && h.adjPerf === 0 && h.total === 100, 'B5 匯入 調整 +100 數字字串 → 收、存成數字', h);
+  // 主管加減分用同一套
+  w.setToday('2026-12-20');
+  [[101, '101'], [-100.5, '−100.5'], ['1e400', '無限大'], [true, '布林'], [[2], '陣列'], ['', '空白'], ['x', '文字']].forEach(([v, label]) => ok(w.call(sm, 'evSupSave', { emp: a.emp, quarter: '2026-Q3', adj_att: v }).error === 'bad_request', 'B5 evSupSave 調整 ' + label + ' → bad_request'));
+}
+
+// ═══ B2：解除公布依店別——調店者在新店的分數鎖不因原店解除公布而解開 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'pt', 'pt', 'pt'], 'mzt-js': ['sm', 'pt'] });
+  const [smA, x, b, c] = w.byU['mzt-gf'];
+  const [smB] = w.byU['mzt-js'];
+  w.setToday('2027-01-02');
+  [b, c].forEach((r, i) => w.call(r, 'evPeerSubmit', { ratings: [{ ratee: x.emp, att: stars(NA, i), perf: stars(NP, i) }] }));
+  w.setToday('2027-01-07');
+  w.setUnit(x, 'mzt-js');   // 1/7 調到乙店，還沒定稿
+  w.setToday('2027-01-12');
+  ok(w.call(smB, 'evPersonDetail', { emp: x.emp, quarter: '2026-Q4' }).data.supLock === 'published', 'B2 前置：公布後乙店店長看到 published');
+  ok(w.call(w.hm, 'evUnfinalize', { unit: 'mzt-gf', quarter: '2026-Q4', reopen: true }).ok, 'B2 人資只解除甲店公布');
+  ok(w.call(smB, 'evUnitResults', { unit: 'mzt-js', quarter: '2026-Q4' }).data.reopened === false, 'B2 乙店 reopened:false');
+  ok(w.call(smB, 'evPersonDetail', { emp: x.emp, quarter: '2026-Q4' }).data.supLock === 'published', 'B2 乙店店長看他仍是 published（審查重現：修正前是空白）');
+  ok(w.call(smB, 'evSupSave', { emp: x.emp, quarter: '2026-Q4', adj_att: 5 }).error === 'published', 'B2 乙店店長改加減分 → published');
+  ok(!w.call(x, 'evMyScores').data.paused.includes('2026-Q4') && w.call(x, 'evMyScores').data.quarters.some((q) => q.quarter === '2026-Q4'), 'B2 本人照看得到這季（不因原店解除公布而暫停）');
+  ok(w.call(smA, 'evSupSave', { emp: x.emp, quarter: '2026-Q4', adj_att: 5 }).error === 'forbidden', 'B2 甲店店長已不管他（同原本）');
+  // 解除乙店公布 → 四處一致：乙店 reopened、supLock 空白、可改、本人暫停；乙店定稿＝重新公布
+  ok(w.call(w.hm, 'evUnfinalize', { unit: 'mzt-js', quarter: '2026-Q4', reopen: true }).ok, 'B2 解除乙店公布');
+  ok(w.call(smB, 'evUnitResults', { unit: 'mzt-js', quarter: '2026-Q4' }).data.reopened === true && w.call(smB, 'evPersonDetail', { emp: x.emp, quarter: '2026-Q4' }).data.supLock === '', 'B2 乙店 reopened:true、supLock 空白');
+  ok(w.call(smB, 'evSupSave', { emp: x.emp, quarter: '2026-Q4', adj_att: 5 }).ok && w.call(x, 'evMyScores').data.paused.includes('2026-Q4'), 'B2 乙店店長可改、本人暫停');
+  const f = w.call(w.hm, 'evFinalize', { unit: 'mzt-js', quarter: '2026-Q4' });
+  ok(f.ok && finRowsOf(w, x.emp, '2026-Q4').length === 1 && finRowsOf(w, x.emp, '2026-Q4')[0][1] === 'mzt-js' && !w.call(x, 'evMyScores').data.paused.includes('2026-Q4'), 'B2 乙店定稿＝重新公布：定稿列在乙店、本人不再暫停', f.data);
+  ok(w.call(w.hm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data.reopened === true, 'B2 甲店記號仍在（各店各自）');
+}
+
+// ═══ B1：公布後 KPI 結構化比較、只收範本題目代碼、只更新允許的文字欄位 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'ft', 'pt', 'pt'] });
+  const [sm, f, b, c] = w.byU['mzt-gf'];
+  w.setToday('2027-01-03');
+  [b, c].forEach((r, i) => w.call(r, 'evPeerSubmit', { ratings: [{ ratee: f.emp, att: stars(NF, i) }] }));
+  w.setToday('2027-01-08');
+  const save = (pl) => w.call(sm, 'evSupSave', Object.assign({ emp: f.emp, quarter: '2026-Q4' }, pl));
+  ok(save({ kpi: { q0: { sel: 'A' }, q1: { sel: '完成' }, zz: { sel: 'A' } } }).error === 'bad_request', 'B1 公布前：範本沒有的代碼 → bad_request');
+  ok(save({ kpi: { ' q0': { sel: 'A' } } }).error === 'bad_request', 'B1 代碼前後有空白（修正前會被修剪成 q0）→ bad_request');
+  ok(save({ kpi: { q0: { sel: 'B', actual: '月營收 95%' }, q1: { sel: '完成' } }, tpl_title: 'ft' }).ok, 'B1 公布前打完 KPI');
+  const supRow = () => w.app.sheets.ev_sup._data.find((r) => r[1] === f.emp);
+  w.setToday('2027-01-12');
+  const tot0 = w.call(w.hm, 'evPersonDetail', { emp: f.emp, quarter: '2026-Q4' }).data.result.total;
+  ok(w.call(sm, 'evPersonDetail', { emp: f.emp, quarter: '2026-Q4' }).data.supLock === 'published', 'B1 前置：公布後 published');
+  // 審查重現：kpiN 串起來相同、結構不同（修正前 changed=false、回 saved）
+  const r1x = save({ kpi: { 'q0=B|q1': { sel: '完成' } } });
+  ok(r1x.error === 'bad_request', 'B1 審查重現：鍵名串接後相同的 KPI → bad_request（不再當成沒改）', r1x);
+  ok(save({ kpi: { q0: { sel: 'A' }, q1: { sel: '完成' } } }).error === 'published', 'B1 改評等 → published');
+  ok(save({ kpi: { q0: { sel: 'B' } } }).error === 'published', 'B1 拿掉一題的評等 → published');
+  ok(save({ tpl_title: 'sm' }).error === 'published', 'B1 換範本 → published');
+  ok(save({ adj_perf: 1 }).error === 'published', 'B1 改加減分 → published');
+  const okT = save({ kpi: { q0: { sel: 'B', actual: '月營收 97%（補正）' }, q1: { sel: '完成', actual: '已完成' } }, tpl_title: 'ft', adj_att: 0, adj_reason: '補原因', feedback: '補回饋', bogus: 'x' });
+  ok(okT.ok, 'B1 評等不變、只改實際值與文字 → 收', okT);
+  const k = JSON.parse(supRow()[2]);
+  ok(k.q0.sel === 'B' && k.q1.sel === '完成' && k.q0.actual === '月營收 97%（補正）' && k.q1.actual === '已完成' && supRow()[6] === '補原因' && supRow()[7] === '補回饋' && supRow()[3] === 'ft', 'B1 存下：評等沿用原值、實際值與文字更新', supRow());
+  ok(w.call(w.hm, 'evPersonDetail', { emp: f.emp, quarter: '2026-Q4' }).data.result.total === tot0, 'B1 總分不變');
+}
+
+// ═══ B3：舊定稿（修正前格式）態度與表現各自依有效評分人數守門 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'pt', 'pt', 'pt', 'pt'] });
+  const [sm, a, b, c, d] = w.byU['mzt-gf'];
+  w.setToday('2026-10-03');
+  [b, c, d].forEach((r, i) => w.call(r, 'evPeerSubmit', { ratings: [{ ratee: a.emp, att: stars(NA, i), perf: stars(NP, i) }] }));
+  w.setToday('2026-10-12');
+  ok(w.call(w.hm, 'evFinalize', { unit: 'mzt-gf', quarter: '2026-Q3' }).ok, 'B3 前置：定稿');
+  // 改成修正前的格式：審查情境 peerCount 3、attCount 3、perfCount 1（表現只有 D 一位）
+  setFinRes(w, a.emp, '2026-Q3', (o) => { delete o.kindOther; o.peerCount = 3; o.attCount = 3; o.perfCount = 1; o.performance = 55; o.perfItems = [5, 4, 5, 4]; o.subtotal = o.attitude + 55; o.total = o.subtotal; });
+  w.setToday('2027-01-10');
+  const sd = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data.result;
+  ok(sd.scoresHidden === true && sd.performance === null && sd.perfItems === null && sd.total === null && sd.subtotal === null && sd.grade === null && sd.wageIdx === -1, 'B3 店長：表現只有 1 位 → 表現、表現逐題與可反推的小計／總分／等第／時薪落點都不給', sd);
+  ok(typeof sd.attitude === 'number' && Array.isArray(sd.attItems), 'B3 店長：態度有 3 位 → 態度照給', sd);
+  ok(!JSON.stringify(sd).includes('55'), 'B3 店長：回應裡找不到那一位的表現分數');
+  const row = w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q3' }).data.rows.find((r) => r.emp === a.emp).result;
+  ok(row.scoresHidden && row.performance === null && row.total === null && row.wageIdx === -1, 'B3 單位結果同樣不給', row);
+  const mq = w.call(a, 'evMyScores').data.quarters.find((q) => q.quarter === '2026-Q3');
+  ok(mq && typeof mq.total === 'number' && mq.grade && mq.wageIdx >= 0 && mq.splitHidden === true && mq.performance === null && mq.perfItems === null && mq.attitude === null, 'B3 本人：實際分數／等第／時薪落點照給，不拆、表現逐題不給', mq);
+  const hd = w.call(w.hm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data.result;
+  ok(!hd.scoresHidden && hd.performance === 55 && typeof hd.total === 'number' && hd.perfItems === null, 'B3 人資：分數照看，表現逐題（1 位）照遮', hd);
+  // 修正前格式＋有自評：態度 attCount 3＝2 同事＋自評；表現 perfCount 2＝1 同事＋自評 → 表現只有 1 位同事
+  w.app.sheets.ev_self._data.push(['2026-Q3', 'mzt-gf', a.emp, JSON.stringify(stars(NA, 1)), JSON.stringify(stars(NP, 1)), '{}', '2026-10-03T01:00:00.000Z']);
+  setFinRes(w, a.emp, '2026-Q3', (o) => { o.peerCount = 2; o.attCount = 3; o.perfCount = 2; });
+  const sd2 = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data.result;
+  ok(sd2.scoresHidden && sd2.performance === null && typeof sd2.attitude === 'number' && sd2.selfPerf === null, 'B3 有自評：表現扣掉自評只剩 1 位 → 表現不給、態度 2 位照給', sd2);
+  // 沒存 peerCount（更舊）→ 人數不明：店長整筆不給，本人不拆但實際分數照給
+  setFinRes(w, a.emp, '2026-Q3', (o) => { delete o.peerCount; o.attCount = 4; o.perfCount = 4; });
+  const sd3 = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data.result;
+  ok(sd3.scoresHidden && sd3.attitude === null && sd3.performance === null && sd3.total === null, 'B3 人數不明 → 店長態度、表現、總分都不給', sd3);
+  const mq3 = w.call(a, 'evMyScores').data.quarters.find((q) => q.quarter === '2026-Q3');
+  ok(typeof mq3.total === 'number' && mq3.splitHidden === true && mq3.itemsHidden === true, 'B3 人數不明 → 本人實際分數照給、不拆、不給逐題', mq3);
+  // 本版格式（有 kindOther）照第 3 輪：兩組都＝peerCount
+  setFinRes(w, a.emp, '2026-Q3', (o) => { o.kindOther = 0; o.peerCount = 3; o.attCount = 4; o.perfCount = 4; });
+  ok(!w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data.result.scoresHidden, 'B3 本版格式 peerCount 3 → 照看');
+}
+
+// ═══ #6：填寫期間（每季第一個月 1～5 號）店長、督導只看誰送了／還沒送，看不到任何分數；6 號起照看 ═══
+{
+  const w = world({ 'mzt-gf': ['sm', 'pt', 'pt', 'pt', 'pt', 'ft'] });
+  const [sm, a, b, c, d, f] = w.byU['mzt-gf'];
+  // 上一季（2026-Q3）有完整成績：填寫期間看舊季照一般規則
+  w.setToday('2026-10-02');
+  [b, c, d].forEach((r, i) => w.call(r, 'evPeerSubmit', { ratings: [{ ratee: a.emp, att: stars(NA, i), perf: stars(NP, i) }] }));
+  w.setToday('2027-01-01');
+  // 驗收 p1f 重現：b、c 先送 → 店長看一次 → d 再送 → 店長再看一次
+  const r = (x, v) => ok(w.call(x, 'evPeerSubmit', { ratings: [{ ratee: a.emp, att: [v, v, v], perf: [v, v, v, v] }, { ratee: f.emp, att: [v, v, v] }] }).ok, '#6 前置：互評');
+  const viewSM = () => { const x = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }); const u = w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }); return { d: x.data, u: u.data }; };
+  r(b, 2); r(c, 4);
+  ok(w.call(sm, 'evSupSave', { emp: f.emp, quarter: '2026-Q4', kpi: { q0: { sel: 'A' }, q1: { sel: '完成' } }, adj_att: 2 }).ok, '#6 填寫期間店長仍可打 KPI、加減分');
+  const s1 = viewSM();
+  r(d, 5);
+  w.call(a, 'evSelfSubmit', { att: [3, 3, 3], perf: [3, 3, 3, 3] });
+  const s2 = viewSM();
+  ok(noScores(s1.d.result) && noScores(s2.d.result) && s1.d.windowHidden === true && s1.d.source === null, '#6 p1f：兩次查看都沒有任何分數／份數', [s1.d.result, s2.d.result]);
+  ok(JSON.stringify(s1.d.result) === JSON.stringify(s2.d.result), '#6 p1f：d 送出前後明細完全相同 → 推不出 d 給的分數');
+  const strip = (u) => u.rows.filter((x) => x.canView).map((x) => x.result);
+  ok(JSON.stringify(strip(s1.u)) === JSON.stringify(strip(s2.u)) && strip(s2.u).every((x) => noScores(x)), '#6 p1f：單位結果每列前後相同、都沒有分數', strip(s2.u));
+  ok(s2.u.windowHidden === true && s2.u.rows.filter((x) => x.peerDone).map((x) => x.emp).sort().join() === [b, c, d].map((x) => x.emp).sort().join() && s2.u.rows.find((x) => x.emp === a.emp).selfDone === true, '#6 照列誰送了互評、自評', s2.u.rows.map((x) => [x.peerDone, x.selfDone]));
+  const fd = w.call(sm, 'evPersonDetail', { emp: f.emp, quarter: '2026-Q4' }).data;
+  ok(noScores(fd.result) && fd.result.performance === null && fd.sup.kpi.q0.sel === 'A' && fd.sup.adjAtt === 2, '#6 正職：KPI 表現也不給，店長自己打的評等與加減分在 sup 照回', fd);
+  const hrTot = w.call(w.hm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data.result.total;
+  // 1 號、5 號：店長、督導都不給；人資（評核管理者、看全集團）照看；本人不受影響
+  for (const day of ['2027-01-01', '2027-01-05']) {
+    w.setToday(day);
+    const sdx = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data;
+    const odx = w.call(w.osv, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data;
+    const ou = w.call(w.osv, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data;
+    ok(noScores(sdx.result) && noScores(odx.result) && ou.windowHidden === true && ou.rows.every((x) => x.result === null || noScores(x.result)), `#6 ${day} 店長、督導都不給分數`, { sdx: sdx.result, odx: odx.result });
+    const blob = JSON.stringify([sdx.result, odx.result, ou.rows, w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data.rows]);
+    ok(!/"(total|attitude|performance|subtotal)":\d/.test(blob) && !/"grade":"/.test(blob) && !/"wageIdx":\d/.test(blob), `#6 ${day} 店長、督導回應 JSON 裡沒有任何分數欄位的值`, blob.slice(0, 300));
+    const hm = w.call(w.hm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data;
+    const hs = w.call(w.hs, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data;
+    ok(!hm.windowHidden && hm.result.total === hrTot && typeof hm.result.total === 'number' && hs.windowHidden === false && typeof hs.rows.find((x) => x.emp === a.emp).result.total === 'number', `#6 ${day} 評核管理者、看全集團照看`, [hm.result.total, hrTot]);
+    const me = w.call(a, 'evMyScores').data;
+    ok(me.quarters.some((q) => q.quarter === '2026-Q3' && typeof q.total === 'number') && !me.quarters.some((q) => q.quarter === '2026-Q4'), `#6 ${day} 本人照原本（上一季看得到、本季 10 號才公布）`);
+    // 舊季（不在填寫中）照一般規則
+    const old = w.call(sm, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q3' }).data;
+    ok(!old.windowHidden && typeof old.result.total === 'number', `#6 ${day} 舊季 2026-Q3 照一般規則（3 位同事 → 給分數）`, old.result);
+    ok(w.call(b, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).error === 'forbidden', `#6 ${day} 同事照樣看不到別人`);
+  }
+  w.setToday('2027-01-06');
+  const s3 = viewSM();
+  ok(!s3.d.windowHidden && !s3.u.windowHidden && typeof s3.d.result.total === 'number' && s3.d.result.total === hrTot, '#6 6 號起店長照看（同事 ≥2 位）', s3.d.result);
+  ok(w.call(w.osv, 'evPersonDetail', { emp: a.emp, quarter: '2026-Q4' }).data.result.total === hrTot, '#6 6 號起督導照看');
+  // 12/31（還沒到填寫期）、4/5（下一季填寫期）、4/6
+  w.setToday('2026-12-31');
+  ok(!w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q3' }).data.windowHidden, '#6 12/31 不是填寫期');
+  w.setToday('2027-04-05');
+  ok(w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2027-Q1' }).data.windowHidden === true && !w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2026-Q4' }).data.windowHidden, '#6 4/5：填寫中的 2027-Q1 不給、2026-Q4 照一般規則');
+  w.setToday('2027-04-06');
+  ok(!w.call(sm, 'evUnitResults', { unit: 'mzt-gf', quarter: '2027-Q1' }).data.windowHidden, '#6 4/6 起照一般規則');
+}
+
 console.log(`\n${pass} passed, ${fail} failed（匿名列舉 ${combos} 組）`);
 process.exit(fail ? 1 : 0);

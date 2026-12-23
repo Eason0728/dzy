@@ -645,6 +645,14 @@ def main():
             check(page.locator('[data-role="finalize"]').count() == 0, '② 店長沒有定稿鈕')
             prog = page.locator('[data-role="view-content"]').inner_text()
             check('本季填寫進度' in prog and '互評還沒送' in prog, '② 填寫窗內顯示填寫進度')
+            # 第 4 輪 #6：填寫期間（1～5 號）店長只看誰送了／還沒送，看不到任何分數；6 號起照看
+            check(page.locator('[data-role="window-hidden-note"]').count() == 1 and page.locator('tr[data-role="ev-row"] .evr-total strong').count() == 0
+                  and page.locator('tr[data-role="ev-row"]').count() == page.locator('tr[data-role="ev-row"][data-window-hidden="1"]').count(), '② 1/3 填寫期間店長看不到分數、有說明')
+            shot(page, '04a_sm_results_window_375')
+            set_today('2027-01-06')
+            goto(page, base, '#/eval/results')
+            page.wait_for_selector('#ev-unit', timeout=15000)
+            check(page.locator('[data-role="window-hidden-note"]').count() == 0, '② 1/6 起店長照看分數')
             # 每一列的態度／表現／實際分數＝自己算
             for p in unit_people:
                 if p['key'] == ui_sm:
@@ -717,6 +725,7 @@ def main():
                 tsm = tok_of(emps[ui_sm])
                 check(api('evSupSave', {'emp': emps[ft['key']], 'quarter': QUARTER, 'adj_att': 999}, tsm).get('error') == 'bad_request', '② 直打 adj_att=999 → bad_request')
             shot(page, '04_sm_results_375')
+            set_today('2027-01-03')
             # 待審核：先替本店造一位待審（人資匯入＋本人認領）
             admin_tok = tok_of('BOSS', 'fake-admin-pw-01')
             pend_name = '假認領者%d' % (SEED % 1000)
@@ -806,6 +815,7 @@ def main():
                 check(sorted(vals) == brand_stores, '③ 區督導單位下拉＝同品牌門市 %s' % vals)
                 tabs = nav_items(page)
                 check('設定' not in ''.join(tabs), '③ 區督導沒有設定分頁')
+                check(page.locator('[data-role="window-hidden-note"]').count() == 1, '③ 1/3 填寫期間區督導也看不到分數（第 4 輪 #6）')
                 # 可以點進店長明細打分；一般同仁只能看
                 sm_row = page.locator('tr[data-role="ev-row"][data-emp="%s"]' % emps[ui_sm])
                 if sm_row.count():
