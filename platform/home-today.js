@@ -118,6 +118,25 @@ export function doneBarText(doneStates) {
   return n > 0 || !muted ? `都處理好了 ${n} 個功能` : `提醒已關閉 ${muted} 個功能`;
 }
 
+const EMPTY_TEXTS = {   // [全部讀得到, 有功能讀不到]
+  all: ['目前沒有你要處理的事', '有功能暫時讀不到，其他沒有你要處理的事'],
+  segment: ['這一段沒有要處理的事', '有功能暫時讀不到，這一段其他沒有要處理的事'],
+  today: ['今天沒有要緊的事', '有功能暫時讀不到，今天其他沒有要緊的事']
+};
+
+/**
+ * 清單上一行待辦都沒有時要寫的那句話（首頁與「待處理」共用，2026-12-24）：有功能讀不到就不能照樣寫「沒有事」、
+ * 更不能是綠色，否則跟下面的失敗卡矛盾。loading 為真＝照舊「讀取中…」。
+ * @param {{loading:boolean, failed:boolean, scope:('all'|'segment'|'today')}} r
+ *   scope：all 整份清單｜segment 首頁篩選的某一段（本來就不是綠色）｜today 這週還有、今天沒有
+ * @returns {{text:string, ok:boolean}} ok＝套綠色樣式
+ */
+export function emptyState(r) {
+  if (r.loading) return { text: '讀取中…', ok: false };
+  const [normal, unread] = EMPTY_TEXTS[r.scope];
+  return { text: r.failed ? unread : normal, ok: !r.failed && r.scope !== 'segment' };
+}
+
 /** 各段件數（件數＝清單上的行數）；all 含「提醒」，已逾期／今天／這週各自只數那一段 */
 export function segCounts(rows) {
   const n = { all: 0, overdue: 0, today: 0, week: 0 };
