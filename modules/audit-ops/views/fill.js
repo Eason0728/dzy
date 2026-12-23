@@ -50,7 +50,7 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { OpsChecklist, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
-import { auditMonthList } from '../../audit-shared/years.js';
+import { auditMonthList, yearMonthLabel } from '../../audit-shared/years.js';
 
 // 篩選標籤的順序與字樣（2026-12-22 改版）：全部、還沒檢查、未完成、合格、追蹤；每個帶「符合的題數」。
 // key 與篩選規則不變（追蹤＝打星的＋判未完成的，同舊版）。
@@ -407,7 +407,7 @@ export function mountFill(root, ctx, moduleState) {
     draftsEl.hidden = false;
     draftsEl.appendChild(el('span', { text: '未送出草稿：' }));
     others.forEach((d) => {
-      const label = storeLabel(d.store) + ' ' + Format.monthLabel(d.month);
+      const label = storeLabel(d.store) + ' ' + yearMonthLabel(d.month);
       const btn = escEl(ctx, 'button', {
         type: 'button', class: 'auo-draft ops-draft-link',
         'data-store': d.store, 'data-month': d.month

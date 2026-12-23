@@ -564,7 +564,9 @@ export function mountCardList(el, ctx, cfg) {
     const onMove = (e) => {
       if (!menuEl) return;
       if (e && e.target && e.target.nodeType === 1 && menuEl.contains(e.target)) return;
-      if (btn.isConnected) placeMenu(btn, menuEl);
+      // keepAlive：切到別的模組時容器只是被藏起來，按鈕已不在畫面上就把選單關掉（同時拆掉這兩個監聽）
+      if (!btn.isConnected || btn.offsetParent === null) { closeMenu(); return; }
+      placeMenu(btn, menuEl);
     };
     window.addEventListener('scroll', onMove, true);
     window.addEventListener('resize', onMove);
