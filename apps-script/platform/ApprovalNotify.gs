@@ -16,6 +16,7 @@ var APV_NOTIFY_SHEET = 'apv_notify';
 var APV_NOTIFY_HEADERS = ['key', 'kind', 'ref_id', 'rev', 'step', 'emp', 'state', 'op', 'tries', 'next_at', 'last_code', 'created_at', 'claim_at', 'done_at'];
 // state：pending → sending → sent｜no_line｜rejected｜capped｜failed；任何時候可變 gone；seeded＝mini 設定「開關第一次打開不補發」時，當下已在等的單記成已處理
 var APV_NOTIFY_FINAL = ['sent', 'no_line', 'rejected', 'capped', 'failed', 'gone', 'seeded'];
+var APV_NOTIFY_GONE_SENDING = 'gone_sending';        // last_code 的記號：sending 中被判 gone（可能已送出），不復活
 var APV_NOTIFY_WAIT_MS = 60 * 1000;                  // 新鍵等 1 分鐘，讓連續核准的幾張合併成一則
 var APV_NOTIFY_STALE_MS = 15 * 60 * 1000;            // sending 超過 15 分鐘＝mini 中途掛掉，沿用原 op 重送（光復用 op 去重）
 var APV_NOTIFY_RETRY_MS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000, 2 * 60 * 60 * 1000, 6 * 60 * 60 * 1000];   // 第 1～5 次失敗後等多久
@@ -191,13 +192,16 @@ function apvNotifyClaim_(nowMs, limit, opts) {
         o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: now + APV_NOTIFY_WAIT_MS, last_code: '', created_at: now, claim_at: 0, done_at: 0 };
         if (!existed && !backfill) { o.state = 'seeded'; o.next_at = 0; o.done_at = now; }
         rows.push(o); byKey[d.key] = o; dirty = true;
-      } else if (o.state === 'gone' && !o.claim_at) {
+      } else if (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING) {   // gone 且不是「送出中被判 gone」（沒進過 sent；失敗等重試的、從沒 claim 過的都算）→ 復活，tries 歸零（不會因此直接 failed）
         o.state = 'pending'; o.tries = 0; o.next_at = now + APV_NOTIFY_WAIT_MS; o.done_at = 0; dirty = true;
       }
     });
     // 已不在現況的 pending／sending（已核准、撤回、作廢、改派走、換人）→ gone，不發
     rows.forEach(function (o) {
-      if ((o.state === 'pending' || o.state === 'sending') && !cur[o.key]) { o.state = 'gone'; o.next_at = 0; o.done_at = now; dirty = true; }
+      if ((o.state === 'pending' || o.state === 'sending') && !cur[o.key]) {
+        if (o.state === 'sending') o.last_code = APV_NOTIFY_GONE_SENDING;   // 已送光復、結果還沒回來就被判 gone：訊息可能已發出，之後輪到同一人也不再發（避免重複）
+        o.state = 'gone'; o.next_at = 0; o.done_at = now; dirty = true;
+      }
     });
 
     // 選這一輪要發的：pending 且 next_at 到了的人（連同他其他還沒重試過的 pending 一起合併一則）＋ sending 逾 15 分鐘的（沿用原 op、自成一組）
@@ -306,7 +310,7 @@ function apvNotifyPreview_(nowMs) {
     var per = {}, noMap = {}, keys = 0;
     due.list.forEach(function (d) {
       var o = byKey[d.key];
-      if (o && !(o.state === 'pending' || o.state === 'sending' || (o.state === 'gone' && !o.claim_at))) return;   // 已經有終態（發過、沒綁、失敗…）的不會再發
+      if (o && !(o.state === 'pending' || o.state === 'sending' || (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING))) return;   // 已經有終態（發過、沒綁、失敗…）的不會再發
       if (!maps[d.emp]) noMap[d.emp] = true;   // 沒有打卡對照也算（打卡端用 DZY 編號查行政群綁定表）；只是回報有幾人走這條
       per[d.emp] = (per[d.emp] || 0) + 1;
       keys++;

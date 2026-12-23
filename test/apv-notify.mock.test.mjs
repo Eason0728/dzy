@@ -109,6 +109,42 @@ const KEY_RE = /^f:APV-\d{6}-\d{3}#\d+#\d+#DZY\d{3}$/;
   ok(row(app, `f:${id}#1#0#DZY903`).state === 'gone' || row(app, `f:${id}#1#0#DZY903`).state === 'sent', '被改派走的人那把鍵：已送過的維持 sent');
 }
 
+// ===== 4b. 改派走又回：失敗等重試的 gone 鍵要復活；曾 sent、或 sending 中（可能已送出）的不重發 =====
+{
+  const away = (app, id, to) => post(app, 'DZY911', 'apvReassign', { id, rev: 1, step: 0, to, reason: '測試改派' });
+  const settle = (app) => { claim(app); app.now += 61 * 1000; return claim(app); };
+  // ① 第一次發送失敗（push_error、tries=1、等重試）→ 改派走 → 改派回 → 發 1 則
+  const a = mk();
+  const { id, r } = sendAndClaim(a, 'DZY902', 4000);
+  const key = r.items[0].keys[0];
+  mark(a, [{ op: r.items[0].op, keys: r.items[0].keys, result: 'push_error' }]);
+  ok(row(a, key).state === 'pending' && row(a, key).tries === 1, '準備：第一次發送失敗，等重試（tries=1）');
+  ok(away(a, id, 'DZY903').ok, '改派走');
+  claim(a);
+  ok(row(a, key).state === 'gone', '那一列記 gone', row(a, key));
+  ok(away(a, id, 'DZY916').ok, '改派回同一人');
+  const c = settle(a);
+  ok(c.items.length === 1 && c.items[0].emp === 'DZY916' && c.items[0].keys.includes(key), '①失敗後改派走又回 → 復活，發 1 則', c);
+  ok(row(a, key).tries === 0 && row(a, key).state === 'sending', '重試次數歸零（不會因此直接 failed）', row(a, key));
+  // ② 已 sent 後改派走又回 → 不重發
+  const b = mk();
+  const s2 = sendAndClaim(b, 'DZY902', 4000);
+  mark(b, [{ op: s2.r.items[0].op, keys: s2.r.items[0].keys, result: 'sent' }]);
+  away(b, s2.id, 'DZY903'); claim(b); away(b, s2.id, 'DZY916');
+  const c2 = settle(b);
+  ok(!c2.items.some((i) => i.keys.includes(s2.r.items[0].keys[0])) && row(b, s2.r.items[0].keys[0]).state === 'sent', '②成功 sent 後改派走又回 → 不重發（原本的行為不變）', c2);
+  // ③ sending 中（已送光復、mark 沒回來）改派走又回 → 不重發
+  const d = mk();
+  const s3 = sendAndClaim(d, 'DZY902', 4000);
+  const k3 = s3.r.items[0].keys[0];
+  away(d, s3.id, 'DZY903'); claim(d);
+  ok(row(d, k3).state === 'gone', '準備：sending 中被改派走 → gone');
+  away(d, s3.id, 'DZY916');
+  const c3 = settle(d);
+  ok(!c3.items.some((i) => i.keys.includes(k3)) && row(d, k3).state === 'gone', '③sending 中改派走又回 → 不重發（避免重複）', c3);
+  ok(mark(d, [{ op: s3.r.items[0].op, keys: [k3], result: 'sent' }]).marked === 0, '晚到的 mark 仍不改 gone 的列');
+}
+
 // ===== 5. 退回再送：rev+1 再發 =====
 {
   const app = mk();
