@@ -55,9 +55,9 @@ export function askConflict(ctx, { name, mine, current }) {
         <div><b>目前內容</b><br><small>${esc(who)}${when ? '，' + esc(when) : ''}</small>${pre(T, current.text, 'data-role="mp-theirs"')}</div>
       </div>`, T),
     actions: [
-      { label: '先回去編輯', value: null, variant: 'secondary' },
+      { label: '用我寫的覆蓋', value: 'mine', variant: 'secondary' },
       { label: '保留目前內容', value: 'theirs', variant: 'secondary' },
-      { label: '用我寫的覆蓋', value: 'mine', variant: 'primary' }
+      { label: '先回去編輯', value: null, variant: 'primary' }
     ]
   });
 }
