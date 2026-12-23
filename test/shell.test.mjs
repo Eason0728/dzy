@@ -1754,18 +1754,19 @@ const FT_SEG = '這一段沒有要處理的事';
 const FT_SEG_FAIL = '有功能暫時讀不到，這一段其他沒有要處理的事';
 
 /** 開一個情境：bodies＝{ 模組代號: 模組本體 }；muted＝這個帳號關掉提醒的模組代號 */
-async function ftOpen(bodies, { hash, muted, oldUi, mobile } = {}) {
+async function ftOpen(bodies, { hash, muted, oldUi, mobile, noPerm = [] } = {}) {
   await resetGlobalState();
   if (!oldUi) fakeDocument.documentElement.setAttribute('data-ui', 'new');   // 舊外觀（?ui=old）＝沒有 data-ui
   if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    const { __entry, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const { __entry, __open, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
     const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...hooks } });
     if (__entry) manifest.entry = __entry;
+    if (__open) manifest.openHooks = __open;
     MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
-    perms.push(`${ns}.read`);
+    if (!noPerm.includes(id)) perms.push(`${ns}.read`);
   }
   const uid = `uft${caseCounter + 1}`;
   if (muted) {
@@ -2051,7 +2052,7 @@ function ftTimers() {
   return {
     count: () => pending.size,
     fire: () => run([...pending]),
-    fireOldest: () => run([...pending].slice(0, 1)),
+    fireOldest: (n = 1) => run([...pending].slice(0, n)),
     restore() { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
   };
 }
@@ -2108,11 +2109,12 @@ async function atT(name, fn) {
 }
 
 for (const [where, opts, read, want, hash] of FT_VIEWS) {
+  const per = hash === '#/todo' ? 2 : 1;   // 一輪的本體時限數：待處理頁除了清單，還有快速核准那一個
   await atT(`${where}：本體一直不回 → 時限後讀不到`, async (timers) => {
     const late = ftLate();
     const appEl = await ftOpen({ 'ft-late': late.body }, opts);
     assert.deepEqual(read(appEl), want.loading);
-    assert.equal(timers.count(), 1);
+    assert.equal(timers.count(), per);
     await timers.fire();
     assert.deepEqual(read(appEl), want.failed);
   });
@@ -2155,8 +2157,8 @@ for (const [where, opts, read, want, hash] of FT_VIEWS) {
     const appEl = await ftOpen({ 'ft-late': late.body }, opts);
     await ftGo('#/account');
     await ftGo(hash);
-    assert.equal(timers.count(), 2);
-    await timers.fireOldest();
+    assert.equal(timers.count(), 2 * per);
+    await timers.fireOldest(per);
     assert.deepEqual(read(appEl), want.loading);
     await timers.fire();
     assert.deepEqual(read(appEl), want.failed);
@@ -2271,6 +2273,150 @@ for (const [kind, fireFirst] of [['時限到了之後才登出', true], ['時限
     assert.deepEqual(ftCard(appEl, 'ft-late'), card);
   });
 }
+
+// ============================================================
+// 2026-12-24 待處理頁「我送出的」「已處理」與快速核准（runModuleHook）：本體不回也有時限
+// ============================================================
+
+const ftByRole = (appEl, role) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === role);
+
+/** 「我送出的」「已處理」那一格：空清單那句、說明行、各列的字 */
+function ftSegBox(appEl, role) {
+  const box = ftByRole(appEl, role);
+  assert.ok(box, `找得到 ${role}`);
+  const texts = (cls) => findAllDescendants(box, (n) => n.classList && n.classList.contains(cls)).map((n) => n.textContent);
+  return { empty: texts('m-empty'), notes: texts('m-note'), rows: texts('m-t') };
+}
+
+const ftQuickCards = (appEl) => findAllDescendants(ftByRole(appEl, 'm-quick'), (n) => n.getAttribute && n.getAttribute('data-role') === 'quick-card').map((n) => n.getAttribute('data-module'));
+const ftQuickHead = (appEl) => findAllDescendants(ftByRole(appEl, 'm-quick'), (n) => n.classList && (n.classList.contains('m-grp') || n.classList.contains('m-note') || n.classList.contains('m-empty'))).map((n) => n.textContent);
+const ftTab = (appEl, id) => ftClick(appEl, (n) => n.getAttribute('data-m-seg') === id);
+
+const FT_SEG_TABS = [
+  ['sent', '我送出的', 'mine', 'm-sent', '最近沒有送出的單', '有功能暫時讀不到，其他功能最近沒有送出的單'],
+  ['done', '已處理', 'decided', 'm-done', '最近 30 天沒有你核過的單', '有功能暫時讀不到，其他功能最近 30 天沒有你核過的單']
+];
+const ftItems = (text) => async () => [{ id: 'x1', text }];
+const FT_NOTE1 = ['1 個功能暫時讀不到'];
+
+for (const [look, oldUi] of [['新外觀', false], ['舊外觀', true]]) {
+  for (const [tab, label, hook, role, emptyText, unreadText] of FT_SEG_TABS) {
+    const open = async (bodies, extra) => {
+      const appEl = await ftOpen(bodies, { hash: '#/todo', oldUi, ...extra });
+      await ftTab(appEl, tab);
+      return appEl;
+    };
+    const where = `${look}「${label}」`;
+
+    for (const [rowsKind, okItems, rows, empty, notes] of [
+      ['沒有列', async () => [], [], [unreadText], []],
+      ['有列', ftItems('虛構單據'), ['虛構單據'], [], FT_NOTE1]
+    ]) {
+      await atT(`${where}${rowsKind}：本體一直不回 → 時限前讀取中，到時限算讀不到`, async (timers) => {
+        const late = ftLate({ hooks: { [hook]: ftItems('虛構遲到單') } });
+        const appEl = await open({ 'ft-ok': { [hook]: okItems }, 'ft-late': late.body });
+        assert.deepEqual(ftSegBox(appEl, role), { empty: ['讀取中…'], notes: [], rows: [] });
+        await timers.fire();
+        assert.deepEqual(ftSegBox(appEl, role), { empty, notes, rows });
+      });
+
+      await atT(`${where}${rowsKind}：本體載入失敗 → 算讀不到`, async () => {
+        const appEl = await open({ 'ft-ok': { [hook]: okItems }, 'ft-load': ftBroken().body });
+        assert.deepEqual(ftSegBox(appEl, role), { empty, notes, rows });
+      });
+    }
+
+    await atT(`${where}：全部讀得到、沒實作掛鉤、沒有本體 → 原句、沒有說明行、計時器清掉`, async (timers) => {
+      let calls = 0;
+      const late = ftLate({ hooks: { [hook]: async () => { calls += 1; return []; } } });
+      const appEl = await open({ 'ft-late': late.body, 'ft-nohook': {}, 'ft-nobody': ftNoBody });
+      await late.arrive();
+      assert.equal(timers.count(), 0);
+      assert.equal(calls, 1);
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [emptyText], notes: [], rows: [] });
+    });
+
+    await atT(`${where}：掛鉤自己拋錯、沒有列 → 中性句、不重複列「N 個」`, async () => {
+      const appEl = await open({ 'ft-bad': { [hook]: ftBoom } });
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [unreadText], notes: [], rows: [] });
+    });
+
+    for (const [how, settle] of [['回來', (late) => late.arrive()], ['失敗', (late) => late.fail()]]) {
+      await atT(`${where}：時限後本體才${how} → 畫面不動、不補呼叫掛鉤`, async (timers) => {
+        let calls = 0;
+        const late = ftLate({ hooks: { [hook]: async () => { calls += 1; return [{ id: 'l', text: '虛構遲到單' }]; } } });
+        const appEl = await open({ 'ft-late': late.body });
+        await timers.fire();
+        await settle(late);
+        assert.equal(calls, 0);
+        assert.deepEqual(ftSegBox(appEl, role), { empty: [unreadText], notes: [], rows: [] });
+      });
+    }
+  }
+
+  await atT(`${look}切到另一個分頁後，前一個分頁的讀取才到時限 → 不蓋掉新的`, async (timers) => {
+    const late = ftLate({ hooks: { mine: ftItems('虛構舊分頁單'), decided: ftItems('虛構新分頁單') } });
+    const appEl = await ftOpen({ 'ft-late': late.body }, { hash: '#/todo', oldUi });
+    await ftTab(appEl, 'sent');
+    await ftTab(appEl, 'done');
+    await timers.fire();
+    assert.deepEqual(ftSegBox(appEl, 'm-done'), { empty: [FT_SEG_TABS[1][5]], notes: [], rows: [] });
+    assert.equal(ftByRole(appEl, 'm-sent'), null);
+    await late.arrive();
+    assert.deepEqual(ftSegBox(appEl, 'm-done').rows, []);
+  });
+
+  const quickBody = (text, hook) => ({ quick: hook || ftItems(text), decide: async () => ({ ok: true }) });
+
+  await atT(`${look}快速核准：不回的功能到時限略過，其他功能的卡照常出現、不加提示`, async (timers) => {
+    let lateCalls = 0;
+    const late = ftLate({ hooks: quickBody('', async () => { lateCalls += 1; return [{ id: 'l', text: '虛構遲到單' }]; }) });
+    const appEl = await ftOpen({ 'ft-ok': quickBody('虛構待核單'), 'ft-late': late.body }, { hash: '#/todo', oldUi });
+    assert.deepEqual(ftQuickCards(appEl), []);
+    await timers.fire();
+    assert.deepEqual(ftQuickCards(appEl), ['ft-ok']);
+    assert.deepEqual(ftQuickHead(appEl), ['可以直接核准（1）']);
+    await late.arrive();
+    assert.deepEqual(ftQuickCards(appEl), ['ft-ok']);
+    assert.equal(lateCalls, 0);
+  });
+
+  await atT(`${look}快速核准：有功能載入失敗 → 其他卡照常、不加提示`, async () => {
+    const appEl = await ftOpen({ 'ft-ok': quickBody('虛構待核單'), 'ft-load': ftBroken().body }, { hash: '#/todo', oldUi });
+    assert.deepEqual(ftQuickCards(appEl), ['ft-ok']);
+    assert.deepEqual(ftQuickHead(appEl), ['可以直接核准（1）']);
+  });
+
+  await atT(`${look}快速核准：時限內回來 → 照舊、計時器清掉`, async (timers) => {
+    const late = ftLate({ hooks: quickBody('虛構慢一點的單') });
+    const appEl = await ftOpen({ 'ft-ok': quickBody('虛構待核單'), 'ft-late': late.body }, { hash: '#/todo', oldUi });
+    assert.deepEqual(ftQuickCards(appEl), []);
+    await late.arrive();
+    assert.equal(timers.count(), 0);
+    assert.deepEqual(ftQuickCards(appEl), ['ft-ok', 'ft-late']);
+  });
+
+  await atT(`${look}快速核准：切走再回來，舊那次才到時限 → 卡片不重複`, async (timers) => {
+    const late = ftLate({ hooks: quickBody('虛構遲到單') });
+    const appEl = await ftOpen({ 'ft-ok': quickBody('虛構待核單'), 'ft-late': late.body }, { hash: '#/todo', oldUi });
+    await ftTab(appEl, 'sent');
+    await ftTab(appEl, 'mine');
+    await timers.fire();
+    assert.deepEqual(ftQuickCards(appEl), ['ft-ok']);
+    assert.deepEqual(ftQuickHead(appEl), ['可以直接核准（1）']);
+  });
+}
+
+await atT('「我送出的」：沒有權限又沒有 openHooks 的功能不在名單、不多算；有 openHooks 的不回才算', async (timers) => {
+  let appEl = await ftOpen({ 'ft-ok': { mine: async () => [] }, 'ft-noperm': { __entry: ftNever } }, { hash: '#/todo', noPerm: ['ft-noperm'] });
+  await ftTab(appEl, 'sent');
+  await timers.fire();
+  assert.deepEqual(ftSegBox(appEl, 'm-sent'), { empty: ['最近沒有送出的單'], notes: [], rows: [] });
+  appEl = await ftOpen({ 'ft-ok': { mine: async () => [] }, 'ft-open': { __entry: ftNever, __open: ['mine'] } }, { hash: '#/todo', noPerm: ['ft-open'] });
+  await ftTab(appEl, 'sent');
+  await timers.fire();
+  assert.deepEqual(ftSegBox(appEl, 'm-sent'), { empty: ['有功能暫時讀不到，其他功能最近沒有送出的單'], notes: [], rows: [] });
+});
 
 // ============================================================
 // 收尾

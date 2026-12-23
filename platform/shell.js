@@ -57,8 +57,9 @@ import { preloadModules, registerDeviceCache } from './preload.js';
 const BADGE_TIMEOUT_MS = 5000;
 const BADGE_FAILED = Symbol('badge-failed');
 /**
- * 首頁與「待處理」讀模組本體（entry()，動態 import）的時限（2026-12-24）：檔案請求一直不回、也不失敗時，
- * 先記成「讀不到」，不讓畫面停在「讀取中…」。時限到不放棄：之後本體真的載入完成，照常讀 alerts()／badge() 蓋掉「讀不到」。
+ * 首頁與「待處理」頁讀模組本體（entry()，動態 import）的時限（2026-12-24）：檔案請求一直不回、也不失敗時，
+ * 先當「讀不到」，不讓畫面停在「讀取中…」。首頁與待處理清單（loadHomeGroup）時限到不放棄：之後本體真的載入完成，
+ * 照常讀 alerts()／badge() 蓋掉「讀不到」。「我送出的」「已處理」與快速核准（runModuleHook）遲到的不補畫，切分頁或重進會重讀。
  * 取 10 秒、不用 alerts() 的 5 秒：首頁一次同時載入全部功能的程式檔（preload.js 只加 modulepreload，沒有排隊、
  * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
  */
@@ -1793,12 +1794,15 @@ function hasOpenHook(manifest, fnName) {
 /**
  * 每個有權限、實作了 fnName 的模組各跑一次（8 秒逾時、拋錯當沒有）；回 [{m, body, items, open}]。
  * 模組宣告了 openHooks 的那一支，沒有模組權限的人也跑（open＝true：列出來的項目不給連結，他進不去那個模組）。
+ * items 為 null＝讀不到（掛鉤逾時或拋錯；本體超過時限或載入失敗，這時 body 也是 null，不知道它有沒有實作）。
  */
 async function runModuleHook(fnName) {
   const mods = allManifests.filter((m) => isModulePermitted(m) || hasOpenHook(m, fnName));
   const out = await Promise.all(mods.map(async (m) => {
-    let body;
-    try { body = (await m.entry()).default; } catch (e) { return null; }
+    // 各模組各自計時：不回的那一個最多讓大家等到時限。null＝超過時限或載入失敗
+    const loaded = await withTimeout((async () => ({ body: (await m.entry()).default }))(), HOME_ENTRY_TIMEOUT_MS);
+    if (!loaded) return { m, body: null, items: null, open: !isModulePermitted(m) };
+    const { body } = loaded;
     if (!body || typeof body[fnName] !== 'function') return null;
     if (fnName === 'quick' && alertPrefs.isMuted(m.id)) return null;   // 提醒關掉的功能不出現在「待我處理」的快速核准
     let raw;
@@ -1858,9 +1862,13 @@ async function fillSegList(box, fnName, emptyText) {
     if (!r.items) { failed++; continue; }
     for (const it of r.items) { const c = cleanSegItem(r.m, it, r.open); if (c) rows.push(c); }
   }
-  if (rows.length) box.appendChild(el('div', { class: 'm-list' }, rows.map(segRow)));
-  else box.appendChild(el('div', { class: 'm-empty', text: emptyText }));
-  if (failed) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
+  if (rows.length) {
+    box.appendChild(el('div', { class: 'm-list' }, rows.map(segRow)));
+    if (failed) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
+  } else {
+    // 有功能讀不到就不能照樣寫「沒有」；這句講過了，下面不再重複列「N 個」
+    box.appendChild(el('div', { class: 'm-empty', text: failed ? `有功能暫時讀不到，其他功能${emptyText}` : emptyText }));
+  }
 }
 
 /**
