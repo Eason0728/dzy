@@ -3,6 +3,8 @@
 """年度計畫截圖（真實管理系統外框＋假計畫資料）。用法：python3 test/e2e/mktplan_shots.py <輸出資料夾>
 起本機測試後端（mktplan_backend.mjs，已初始化）＋靜態站台，用 Playwright 開真正的管理系統（左側選單、分頁列、手機底部四格），
 行銷部同仁登入 → 灌虛構計畫 → 存：
+  0 全年總覽（預設畫面）：0a 1280（0b 整頁）、0c 1024、0d／0e 搜尋中（聯名、找不到）、0f 空月份多、0g 特大字、0h 細表（W 日期、本週上色）、
+    0i 手機 390（0j 整頁、0k 搜尋中、0l 空月份多、0m 特大字）、0n 320；
   1 電腦總表 1280（1b 開啟時捲到本月、1c 滑到空格、1d 展開空項目列、1e「⋯」打開）、1440 寬、
   2 編輯中（2b 靠右 W4、2c 本月主軸）、3 手機 390（3b 整頁、3c「⋯」打開、3d 編輯中、3e 展開空項目、3f 320 寬整頁）、
   4 衝突並列、5 列印 A4 橫式 PDF、6 空月份多的計畫（電腦／手機）、7 字體特大（電腦／手機）、8 唯讀身分（電腦／手機）、9 觸控 1180（可編輯／唯讀）。
@@ -12,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mktplan_harness import Env, login, go, wait_table, cleanup, taipei_now, fake_cells, csv_text
+from mktplan_harness import Env, login, go, wait_loaded, wait_table, cleanup, taipei_now, fake_cells, csv_text
 
 from playwright.sync_api import sync_playwright
 
@@ -45,8 +47,8 @@ def quiet(page):
     page.wait_for_timeout(200)
 
 
-def seed(env, tok, brand, cells):
-    r = env.api('mktplanCreate', {'brand': brand, 'year': Y}, tok)
+def seed(env, tok, brand, cells, year=Y):
+    r = env.api('mktplanCreate', {'brand': brand, 'year': year}, tok)
     assert r.get('ok'), r
     pid = r['data']['plan']['plan_id']
     csv = csv_text(cells, bom=True)
@@ -84,6 +86,82 @@ def pick(page, brand):
     page.locator(MOD + '[data-role=brand]').select_option(brand)
     page.wait_for_function("(b)=>{const s=document.querySelector('[data-keep=mktplan] [data-role=status]');return document.querySelector('[data-keep=mktplan] [data-role=brand]').value===b&&s&&s.textContent.includes('已填')}", arg=brand, timeout=15000)
     page.wait_for_timeout(300)
+
+
+def year_shots(env, browser, out, measures):
+    """全年總覽（預設畫面）。細表的 W 日期與本週上色也在這裡截一張"""
+    cols = "()=>{const e=document.querySelector('[data-keep=mktplan] .mp-year');return e?getComputedStyle(e).gridTemplateColumns.split(' ').length:0}"
+    q = MOD + '[data-role=q]'
+    ctx, page = env.new_page(browser, 1280, 900)
+    login(env, page, 'mkt')
+    go(env, page)
+    wait_loaded(page)
+    pick(page, 'mzt')
+    quiet(page)
+    top(page)
+    shot(page, out, '0a-year-1280.png')
+    shot(page, out, '0b-year-1280-full.png', full_page=True)
+    measures.append('總覽 1280：%d 欄、橫向多出(px) %s' % (page.evaluate(cols), page.evaluate(HSCROLL_JS)))
+    page.set_viewport_size({'width': 1024, 'height': 800})
+    top(page)
+    shot(page, out, '0c-year-1024.png', full_page=True)
+    measures.append('總覽 1024：%d 欄、橫向多出(px) %s' % (page.evaluate(cols), page.evaluate(HSCROLL_JS)))
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    page.locator(q).fill('聯名')
+    page.wait_for_timeout(200)
+    shot(page, out, '0d-year-search.png', full_page=True)
+    page.locator(q).fill('找不到的字')
+    page.wait_for_timeout(200)
+    shot(page, out, '0e-year-search-none.png')
+    page.locator(q).fill('')
+    pick(page, 'mala')
+    top(page)
+    shot(page, out, '0f-year-sparse-1280.png', full_page=True)
+    pick(page, 'mzt')
+    set_font(page, 3)
+    top(page)
+    shot(page, out, '0g-year-font-xl-1280.png', full_page=True)
+    measures.append('總覽 1280 特大：橫向多出(px) %s' % page.evaluate(HSCROLL_JS))
+    set_font(page, 1)
+    page.locator(MOD + '.mp-y[data-m="%d"]' % M).click()
+    page.wait_for_selector(MOD + '.mp-tbl')
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(300)
+    shot(page, out, '0h-month-1280-week.png')
+    cleanup(page, env)
+    ctx.close()
+
+    for width, height in ((390, 844), (320, 640)):
+        ctx, page = env.new_page(browser, width, height, device_scale_factor=2, is_mobile=True, has_touch=True)
+        login(env, page, 'mkt')
+        go(env, page)
+        wait_loaded(page)
+        pick(page, 'mzt')
+        quiet(page)
+        top(page)
+        measures.append('總覽手機 %d：%d 欄、整頁高 %dpx、橫向多出(px) %s、切換鈕高 %s' % (
+            width, page.evaluate(cols), page.evaluate('()=>document.documentElement.scrollHeight'), page.evaluate(HSCROLL_JS),
+            page.evaluate("()=>Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-seg button')).map(b=>Math.round(b.getBoundingClientRect().height))")))
+        if width == 320:
+            shot(page, out, '0n-year-phone-320.png')
+        else:
+            shot(page, out, '0i-year-phone-390.png')
+            shot(page, out, '0j-year-phone-390-full.png', full_page=True)
+            page.locator(q).fill('聯名')
+            page.wait_for_timeout(200)
+            shot(page, out, '0k-year-phone-search.png')
+            page.locator(q).fill('')
+            pick(page, 'mala')
+            top(page)
+            shot(page, out, '0l-year-phone-sparse.png')
+            pick(page, 'mzt')
+            set_font(page, 3)
+            top(page)
+            shot(page, out, '0m-year-phone-font-xl.png')
+            measures.append('總覽手機 390 特大：橫向多出(px) %s' % page.evaluate(HSCROLL_JS))
+            set_font(page, 1)
+        cleanup(page, env)
+        ctx.close()
 
 
 def main():
@@ -258,6 +336,9 @@ def main():
                     measures.append('唯讀 1280×900 看得到的月份數：%s' % page.evaluate(MONTHS_JS))
                 cleanup(page, env)
                 ctx.close()
+
+            # ── 全年總覽（放最後：它的登出會讓上面拿的 token 失效） ──
+            year_shots(env, browser, out, measures)
             browser.close()
     finally:
         env.stop()
