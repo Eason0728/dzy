@@ -15,6 +15,23 @@
   <link rel="stylesheet" href="platform/css/tokens.css">
   <link rel="stylesheet" href="platform/css/base.css">
   <link rel="stylesheet" href="platform/css/components.css">
+  <link rel="stylesheet" href="platform/css/ui-new.css">
+  <script>
+  // 新外觀開關：跟 index.html 同一套判斷（?ui=new／?ui=old、這個分頁已記下的值、都沒有就照預設），差別只是這頁不寫 sessionStorage。
+  // LINE 內建瀏覽器開這頁時沒有登入頁帶來的 sessionStorage，所以預設值在這裡也要寫一份（改回舊外觀兩邊都要改）。
+  (function () {
+    var UI_NEW_DEFAULT = true;
+    var KEY = 'dzy.ui';
+    var on = UI_NEW_DEFAULT;
+    // 只讀、不寫：網址的 ?ui= 優先，其次是這個分頁 sessionStorage 裡 index.html 記下的值（這頁不會自己寫進去）
+    try {
+      var m = /(?:^|[?&])ui=(new|old)(?:&|#|$)/.exec(location.search || '');
+      var v = m ? m[1] : sessionStorage.getItem(KEY);
+      if (v === 'new') on = true; else if (v === 'old') on = false;
+    } catch (e) { /* 存取不了就照預設 */ }
+    if (on) document.documentElement.setAttribute('data-ui', 'new');
+  })();
+  </script>
 </head>
 <body>
   <!--

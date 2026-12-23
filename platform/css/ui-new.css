@@ -440,3 +440,265 @@
   :root[data-ui="new"] .hn2-sidecard .hn2-card { padding: 10px 16px; }
   :root[data-ui="new"] .hn2-failbox { margin-top: 12px; }
 }
+
+/* ============================================================
+   登入前畫面新外觀（2026-12-23，第 6 批：登入頁）
+   登入、第一次使用（#/claim）、忘記密碼（#/forgot）、申請帳號（#/apply）、查申請進度、line.html（用 LINE 重設密碼）
+   共用同一個版面：電腦＝左邊品牌照片、右邊 480px 白底放表單；手機（860px 以下）＝照片在上 190px、表單在下面白底。
+   文字不再壓在照片上；主要按鈕固定 #0066cc（不隨品牌照片變）。
+   全部掛 .login-bg（登入前畫面自己的根 class）＋ :root[data-ui="new"]，登入後的殼、?ui=old 都不受影響。
+   只改畫面：標記只多一個 .sep（把標題的「｜」包起來），id／name／type／autocomplete／data-role 一個都沒動。
+   色值：#1d1d1f 白底 16.7:1、#515154 白底 7.8:1、#6e6e73 白底 5.1:1、#0066cc 白底 5.6:1（白字 #fff 在 #0066cc 同 5.6:1）。
+   ============================================================ */
+:root[data-ui="new"] .login-bg {
+  --login-ink: #1d1d1f;
+  --login-ink-soft: #515154;
+  --login-text-glow: none;
+  --login-accent: #0066cc;
+  --login-accent-dark: #004f9e;
+  --login-input-bg: #fff;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 480px;
+  align-items: stretch;
+  justify-content: stretch;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 0;
+  overflow: visible;
+  background: #fff;
+}
+:root[data-ui="new"] .login-bg::after,
+:root[data-ui="new"] .login-bg .login-blur::before { display: none; }   /* 照片上的暗色遮罩與手機版的底色塊都拿掉 */
+
+/* 照片：不再壓暗、不再 fixed；只負責當品牌照片，上面沒有任何字 */
+:root[data-ui="new"] .login-bg .login-blur {
+  position: sticky;
+  inset: auto;
+  top: 0;
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
+  background-color: #2b2623;
+  background-size: cover;
+  background-position: center;
+  background-attachment: scroll;
+  filter: none;
+}
+/* 各張照片的品牌標誌位置不同，取景點分開調（mala、mzt 的標誌在左上，yakiniku 在正中） */
+:root[data-ui="new"] .login-bg[data-hero="mala"] .login-blur { background-position: 10% 40%; }
+:root[data-ui="new"] .login-bg[data-hero="mzt"] .login-blur { background-position: 50% 12%; }
+:root[data-ui="new"] .login-bg[data-hero="yakiniku"] .login-blur { background-position: 50% 50%; }
+
+/* 右邊白底表單欄 */
+:root[data-ui="new"] .login-bg .login-card {
+  grid-column: 2;
+  grid-row: 1;
+  width: auto;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: #fff;
+}
+:root[data-ui="new"] .login-bg .login-card-form {
+  width: 100%;
+  padding: 40px 48px;
+}
+
+/* 標題：兩行「鼎兆元餐飲集團／管理系統」（「｜」只留給程式與讀屏器的文字內容，畫面上不顯示） */
+:root[data-ui="new"] .login-card .card-title {
+  margin: 0 0 20px;
+  font-size: calc(26px * var(--fz));
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  color: var(--login-ink);
+  text-shadow: none;
+}
+:root[data-ui="new"] .login-card .card-title .nowrap:first-child { display: block; }
+:root[data-ui="new"] .login-card .card-title .sep { display: none; }
+
+:root[data-ui="new"] .login-card .pre-text {
+  margin: 0 0 20px;
+  font-size: calc(15px * var(--fz));
+  line-height: 1.6;
+  color: var(--login-ink-soft);
+  text-shadow: none;
+}
+:root[data-ui="new"] .login-card .emp-no {
+  font-size: calc(32px * var(--fz));
+  line-height: 1.3;
+  color: var(--login-ink);
+  text-shadow: none;
+}
+
+/* 欄位：標籤在上、輸入框 48px 高、字 16px（乘字體倍率） */
+:root[data-ui="new"] .login-card .stack > * + * { margin-top: 0; }
+:root[data-ui="new"] .login-card .field { margin-bottom: 16px; }
+:root[data-ui="new"] .login-card .field:last-child { margin-bottom: 0; }
+:root[data-ui="new"] .login-card .field-label {
+  margin-bottom: 6px;
+  font-size: calc(14px * var(--fz));
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--login-ink-soft);
+  text-shadow: none;
+}
+:root[data-ui="new"] .login-card .field-hint {
+  margin: 0 0 16px;
+  font-size: calc(13px * var(--fz));
+  line-height: 1.5;
+  color: var(--muted);
+  text-shadow: none;
+}
+:root[data-ui="new"] .login-card .input,
+:root[data-ui="new"] .login-card select.input {
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: calc(15px * var(--fz));   /* 電腦維持 15px（e2e t12 ④ 的既有斷言）；手機 860px 以下 16px，見檔尾 */
+  line-height: 1.4;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #8e8e93;
+  border-radius: 10px;
+}
+:root[data-ui="new"] .login-card .input::placeholder { color: var(--muted); opacity: 1; }
+:root[data-ui="new"] .login-card .input:focus,
+:root[data-ui="new"] .login-card select.input:focus {
+  border-color: var(--login-accent);
+  box-shadow: 0 0 0 3px rgba(0, 102, 204, .25);
+}
+:root[data-ui="new"] .login-card .input:disabled,
+:root[data-ui="new"] .login-card select.input:disabled {
+  color: var(--muted);
+  background: #f5f5f7;
+  border-color: #d2d2d7;
+}
+:root[data-ui="new"] .login-card .form-grid-2 { gap: 16px 12px; margin-bottom: 16px; }
+:root[data-ui="new"] .login-card .form-grid-2 > .field { margin-bottom: 0; }
+
+/* 按鈕：主要＝固定 #0066cc（不隨品牌照片變）；次要＝白底灰框；等待中／冷卻中＝灰底深灰字，字看得清 */
+:root[data-ui="new"] .login-card .btn {
+  min-height: 48px;
+  padding: 10px 16px;
+  font-size: calc(16px * var(--fz));
+  line-height: 1.3;
+  font-weight: 600;
+  white-space: normal;
+  text-align: center;
+  border-radius: 10px;
+}
+:root[data-ui="new"] .login-card .btn-primary,
+:root[data-ui="new"] .login-card .btn-primary:hover:not(:disabled) { color: #fff; }
+:root[data-ui="new"] .login-card .btn-primary { background: var(--login-accent); border-color: var(--login-accent); }
+:root[data-ui="new"] .login-card .btn-primary:hover:not(:disabled) { background: var(--login-accent-dark); border-color: var(--login-accent-dark); }
+:root[data-ui="new"] .login-card .btn-secondary { color: var(--ink); background: #fff; border-color: #8e8e93; }
+:root[data-ui="new"] .login-card .btn-secondary:hover:not(:disabled) { background: #f5f5f7; }
+:root[data-ui="new"] .login-card .btn:disabled,
+:root[data-ui="new"] .login-card .btn-primary:disabled {
+  color: #515154;
+  background: #e8e8ed;
+  border-color: #e8e8ed;
+}
+:root[data-ui="new"] .login-card .card > .btn { margin-top: 12px; }
+:root[data-ui="new"] .login-card .stack > .btn { margin-top: 8px; }
+:root[data-ui="new"] .login-card .stack[data-role="apply-links"] { margin-top: 12px; }
+:root[data-ui="new"] .login-card .stack[data-role="apply-links"] > .btn { margin-top: 0; }
+:root[data-ui="new"] .login-card .stack[data-role="apply-links"] > .btn + .btn { margin-top: 12px; }
+/* 「嘗試次數過多，請等 N 秒再試一次」：有字才醒目（空的時候不佔位） */
+:root[data-ui="new"] .login-card .field-hint[data-role="hint"]:empty { display: none; }
+:root[data-ui="new"] .login-card .field-hint[data-role="hint"] {
+  margin: 12px 0 0;
+  font-size: calc(14px * var(--fz));
+  font-weight: 600;
+  color: #b00012;
+}
+
+/* 連結：藍字、不壓照片、點擊區 ≥44px；只有「第一次使用」「用 LINE 重設密碼」（不加回「忘記密碼」） */
+:root[data-ui="new"] .login-links {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin-top: 12px;
+}
+:root[data-ui="new"] .login-links a,
+:root[data-ui="new"] .login-card .link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  font-size: calc(15px * var(--fz));
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--login-accent);
+  text-shadow: none;
+  text-decoration: none;
+}
+:root[data-ui="new"] .login-links a:hover,
+:root[data-ui="new"] .login-card .link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 提示（錯誤／成功／等待）：白底上的色條卡片；錯誤固定貼在視窗上緣內側，鍵盤把頁面頂上去時仍看得到 */
+:root[data-ui="new"] .login-card .toast {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  font-size: calc(15px * var(--fz));
+  line-height: 1.5;
+  font-weight: 600;
+  border-left-width: 4px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+:root[data-ui="new"] .login-card .toast-danger { color: #b00012; background: #fff0f1; }
+:root[data-ui="new"] .login-card .toast-ok { color: #1f7a35; background: #e9f6ec; }
+:root[data-ui="new"] .login-card .toast-warn { color: #7a4600; background: #fff4e5; }
+:root[data-ui="new"] .login-card .card > .toast-danger { position: sticky; top: 8px; z-index: 2; }
+:root[data-ui="new"] .login-card .toast a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}
+:root[data-ui="new"] .login-card a.btn,
+:root[data-ui="new"] .login-card a.btn:hover { text-decoration: none; }
+/* 查申請進度的結果區（通過／退回／審核中）跟上面的按鈕隔開 */
+:root[data-ui="new"] .login-card [data-role="result"]:not(:empty) { margin-top: 16px; }
+
+/* 手機（860px 以下，跟全站手機斷點一致）：照片在上 190px、表單在下面白底，整頁往下都是內容，沒有深灰空白 */
+@media (max-width: 860px) {
+  :root[data-ui="new"] .login-bg { display: flex; flex-direction: column; }
+  :root[data-ui="new"] .login-bg .login-blur {
+    position: relative;
+    top: auto;
+    flex: none;
+    width: 100%;
+    height: 190px;
+  }
+  :root[data-ui="new"] .login-bg .login-card {
+    flex: 1 1 auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  :root[data-ui="new"] .login-bg .login-card-form {
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 28px 24px calc(28px + env(safe-area-inset-bottom, 0px));
+    justify-content: flex-start;
+  }
+  :root[data-ui="new"] .login-card .card-title { margin-bottom: 18px; }
+  /* 手機輸入框 16px（小於 16px iOS 會在點進輸入框時自動放大畫面） */
+  :root[data-ui="new"] .login-card .input,
+  :root[data-ui="new"] .login-card select.input { font-size: calc(16px * var(--fz)); }
+  /* 190px 的橫幅裡 mala 的標誌在照片左上角，要貼著上緣取景才不會被切掉一半 */
+  :root[data-ui="new"] .login-bg[data-hero="mala"] .login-blur { background-position: 10% 0%; }
+  :root[data-ui="new"] .login-bg[data-hero="mzt"] .login-blur { background-position: 50% 0%; }
+}
+/* 矮視窗（橫放、或鍵盤佔掉大半畫面時 Android 會縮短視窗）：照片縮小，表單與送出鈕留在畫面內 */
+@media (max-width: 860px) and (max-height: 640px) {
+  :root[data-ui="new"] .login-bg .login-blur { height: 96px; }
+  :root[data-ui="new"] .login-bg .login-card-form { padding-top: 16px; }
+  :root[data-ui="new"] .login-card .card-title { margin-bottom: 12px; }
+}
