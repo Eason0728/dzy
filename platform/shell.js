@@ -680,17 +680,16 @@ async function loadHomeGroup(manifest, isStale) {
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗，首頁這組略過：${manifest.id}`, err);
     if (homeFastOn()) markStaleOff(manifest.id);
-    if (uiNewOn()) {
-      // 新外觀首頁沒有「一組一組填」：要有 alertCache 才知道這個功能讀不到（放進右欄「暫時讀不到」）
-      if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
-      return;
-    }
-    if (!isStale()) fillGroup(manifest, null, null, true);
+    // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
+    if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
+    if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
     return;
   }
   if (!body) {
+    // 沒有本體＝沒有提醒可讀：不算失敗，也要記下來才不會一直算成讀取中
     if (homeFastOn()) markStaleOff(manifest.id);
-    if (uiNewOn() && auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: false }; onAlertsChanged(); }
+    if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: false }; onAlertsChanged(); }
+    if (!isStale()) fillGroup(manifest, null, null, false);
     return;
   }
 
