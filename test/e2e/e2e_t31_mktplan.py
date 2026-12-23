@@ -50,7 +50,20 @@ def m(page, sel):
 
 
 def cell(page, key):
+    """某一格的按鈕。空的項目列預設收起來：這一列還收著就先按該月的「＋項目」展開"""
+    mm, kind, _ = key.split('|')
+    add = page.locator(MOD + '[data-a=addrow][data-row="%s|%s"]' % (mm, kind))
+    if add.count():
+        add.click()
     return page.locator(MOD + '[data-k="%s"]' % key)
+
+
+def act(page, a):
+    """按工具列動作：收在「⋯」選單裡的（匯入／匯出／列印／重新整理，手機還有新增計畫）先打開選單"""
+    btn = m(page, '[data-a=%s]' % a)
+    if not btn.is_visible():
+        m(page, '[data-a=more]').click()
+    btn.click()
 
 
 def no_toast(page):
@@ -86,7 +99,7 @@ def rect(page, sel):
 
 def import_file(page, path):
     with page.expect_file_chooser() as fc:
-        m(page, '[data-a=import]').click()
+        act(page, 'import')
     fc.value.set_files(path)
 
 
@@ -163,7 +176,8 @@ def run(env, browser, acc):
     login(env, page, 'mkt')
     go(env, page)
     page.wait_for_selector(MOD + '[data-role=mp-empty]', timeout=15000)
-    check('點格子就能修改' in m(page, '[data-role=status]').inner_text(), '② 有編輯權的人：狀態列寫「點格子就能修改」')
+    st_text = m(page, '[data-role=status]').inner_text()
+    check('只能查看' not in st_text and '點格子就能修改' not in st_text and m(page, '[data-a=newplan]').is_visible(), '② 有編輯權的人：沒有「只能查看」、沒有常駐說明文字（改由空格滑過提示）')
     m(page, '[data-a=newplan]').click()
     page.wait_for_selector('.dialog [data-role=mp-np-year]')
     page.fill('.dialog [data-role=mp-np-year]', '1999')
@@ -181,7 +195,11 @@ def run(env, browser, acc):
     top = rect(page, MOD + 'tbody[data-m="%d"]' % M)
     check(top is not None and top['t'] < 900 and top['b'] > 0, '② 開啟後捲到本月（本月 tbody 在畫面內：top=%d）' % top['t'])
     check(m(page, 'tbody[data-m]').count() == 12 and m(page, '.mp-tbl thead th').count() == 6, '② 全年總表：12 個月、欄頭 6 欄（月份與主軸、項目、W1–W4）')
-    check(m(page, 'tbody[data-m="1"] tr').count() == 4 and m(page, 'tbody[data-m="1"] th.mp-mo').get_attribute('rowspan') == '4', '② 每月四列，月份＋主軸跨四列')
+    check(m(page, 'tbody[data-m="1"] tr').count() == 1 and m(page, 'tbody[data-m="1"] [data-a=addrow]').count() == 4, '② 整月都空：只有一排，四顆「＋項目」')
+    check(cell(page, '1|theme|0').get_attribute('title') == '點一下新增', '② 空格滑過提示「點一下新增」')
+    for kind in ('event', 'exec', 'collab', 'note'):
+        m(page, '[data-a=addrow][data-row="1|%s"]' % kind).click()
+    check(m(page, 'tbody[data-m="1"] tr').count() == 4 and m(page, 'tbody[data-m="1"] th.mp-mo').get_attribute('rowspan') == '4', '② 每月四列，月份＋主軸跨四列（四個項目都展開）')
 
     # 讀取失敗（計畫內容）可重試
     env.fail_next('mktplanGet', 1, 'error')
@@ -217,7 +235,7 @@ def run(env, browser, acc):
     # ═════════ ③ 匯出 → 再匯入 0 差異 ═════════
     no_toast(page)
     with page.expect_download() as dl:
-        m(page, '[data-a=export]').click()
+        act(page, 'export')
     d = dl.value
     exp1 = os.path.join(TMP, 'export1.csv')
     d.save_as(exp1)
@@ -480,7 +498,7 @@ def run(env, browser, acc):
         check(ok_, '⑦ %d 寬：編輯中整頁不橫捲 %s' % (w, info))
         m(page, '[data-a=cancel]').click()
         # 對話框
-        m(page, '[data-a=newplan]').click()
+        act(page, 'newplan')
         page.wait_for_selector('.dialog', timeout=5000)
         ok_, info = no_hscroll(page)
         dr = rect(page, '.dialog')
@@ -508,6 +526,11 @@ def run(env, browser, acc):
     check(m(page, '.mp-pm').get_attribute('data-m') == '6' and m(page, '.mp-mb.on').get_attribute('data-m') == '6', '⑧ 手機：「下個月」→ 6 月，月份列跟著')
     prv.click()
     check(m(page, '.mp-pm').get_attribute('data-m') == '5', '⑧ 手機：「上個月」→ 5 月')
+    # 整個項目都空的只剩一行「＋項目」：先展開，才數得到完整的 17 格
+    for btn_row in [b.get_attribute('data-row') for b in m(page, '.mp-pm [data-a=addrow]').all()]:
+        add = m(page, '[data-a=addrow][data-row="%s"]' % btn_row)
+        check(add.bounding_box()['height'] >= 44, '⑧ 手機：「＋項目」高度 ≥44px（%s）' % btn_row)
+        add.click()
     cells_ = m(page, '.mp-pm button.mp-c')
     n_cells = cells_.count()
     short = [i for i in range(n_cells) if cells_.nth(i).bounding_box()['height'] < 44]
@@ -556,7 +579,7 @@ def run(env, browser, acc):
     page.set_viewport_size({'width': 1280, 'height': 900})
     page.wait_for_selector(MOD + '.mp-tbl')
     page.evaluate('()=>{window.__printed=0;window.print=()=>{window.__printed++}}')
-    m(page, '[data-a=print]').click()
+    act(page, 'print')
     check(page.evaluate('window.__printed') == 1 and page.evaluate("()=>!!document.getElementById('mp-page-style')"), '⑨ 按「列印」：呼叫列印、並指定 A4 橫式頁面')
     page.emulate_media(media='print')
     ok_print = page.evaluate("""()=>{const v=(s)=>{const e=document.querySelector(s);return e?getComputedStyle(e).display:'none'};
@@ -591,6 +614,7 @@ def run(env, browser, acc):
     check(m(page, '[data-a=export]').count() == 1 and m(page, '[data-a=print]').count() == 1, '⑥ 僅看者：仍可匯出、列印')
     m(page, '.mp-c').first.click()
     check(m(page, '#mp-ta').count() == 0, '⑥ 僅看者：點格子不會開編輯')
+    check(m(page, '[data-a=addrow]').count() == 0, '⑥ 僅看者：空的項目不顯示「＋項目」')
     check('（假）' in m(page, 'tbody[data-m="1"]').inner_text(), '⑥ 僅看者：看得到計畫內容')
     tok_v = env.token('viewer')
     refused = {}
@@ -628,7 +652,7 @@ def run(env, browser, acc):
         m(page, '.mp-c').first.click()
         check(m(page, '#mp-ta').count() == 0, '⑥ 全公司可看・%s：點格子不會開編輯' % zh)
         with page.expect_download() as dl:
-            m(page, '[data-a=export]').click()
+            act(page, 'export')
         fn = os.path.join(TMP, 'export-%s.csv' % who)
         dl.value.save_as(fn)
         raw = open(fn, 'rb').read()
@@ -898,22 +922,22 @@ def review2(env, browser, page, pid, tok, tok_hm):
                 page.wait_for_selector('.dialog', state='detached', timeout=5000)
         check((asked or not prompt) and ta_val() == draft, '⑩ 不變式：%s → %s、文字還在 %r' % (label, '先提醒' if prompt else '擋下／不動', ta_val()))
 
-    keep_after('切到別格', lambda: cell(page, '11|exec|3').click())
+    keep_after('切到別格', lambda: cell(page, '11|exec|4').click())   # W3 被浮動的編輯框蓋住，點沒被蓋到的 W4
     keep_after('切月份', lambda: m(page, '.mp-mb[data-m="5"]').click())
-    keep_after('重新整理', lambda: m(page, '[data-a=reload]').click())
+    keep_after('重新整理', lambda: act(page, 'reload'))
     keep_after('切品牌', lambda: m(page, '[data-role=brand]').select_option('mala'))
     check(m(page, '[data-role=brand]').input_value() == 'mzt', '⑩ 不變式：切品牌被擋下後，下拉選單退回原本的品牌')
-    keep_after('匯入', lambda: m(page, '[data-a=import]').click())
+    keep_after('匯入', lambda: act(page, 'import'))
     keep_after('搜尋', lambda: m(page, '[data-role=q]').fill('假'), prompt=False)
     check(m(page, '[data-role=q]').input_value() == '', '⑩ 不變式：搜尋被擋下，搜尋欄還原')
     no_toast(page)
     # 匯出、列印：不影響編輯
     begin()
     with page.expect_download():
-        m(page, '[data-a=export]').click()
+        act(page, 'export')
     check(ta_val() == draft, '⑩ 不變式：匯出 → 文字還在')
     page.evaluate('()=>{window.print=()=>{}}')
-    m(page, '[data-a=print]').click()
+    act(page, 'print')
     check(ta_val() == draft, '⑩ 不變式：列印 → 文字還在')
     # 電腦縮成手機：正在改的那一格要還看得到
     page.set_viewport_size({'width': 390, 'height': 844})
@@ -1048,7 +1072,7 @@ def review2(env, browser, page, pid, tok, tok_hm):
             p4.wait_for_function("(b)=>document.querySelector('[data-keep=mktplan] [data-role=brand]').value===b", arg=brand, timeout=8000)
 
         def edit4(key, text):
-            p4.locator(MOD + '[data-k="%s"]' % key).click()
+            cell(p4, key).click()
             p4.locator(MOD + '#mp-ta').wait_for(timeout=5000)
             p4.locator(MOD + '#mp-ta').fill(text)
 
