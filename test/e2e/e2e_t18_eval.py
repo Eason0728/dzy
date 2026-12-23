@@ -202,12 +202,30 @@ def main():
             check(page.locator('[data-role="kpi-total"]').inner_text().strip() == '70', '③ KPI 全 A／完成 → 即時合計 70')
             page.locator('[data-role="save-kpi"]').dispatch_event('click')
             page.wait_for_selector('text=✅ 已儲存', timeout=10000)
+            # 2026-12-24 起（spec §9.1）：每季第一個月 1～5 號是填寫期間，店長看單位結果不顯示任何分數 → 1/3 這天只能斷言「不顯示」；
+            # 原本要驗的「存檔後總覽表現欄變 70」移到 6 號以後（假日期 1/6）才看得到分數
+            page.goto(base + '/index.html#/eval/results')
+            page.wait_for_selector('#ev-unit', timeout=10000)
+            page.wait_for_selector('[data-role="ev-row"]', timeout=10000)
+            hid = page.locator('[data-role="ev-row"]', has_text='正職丁')
+            hid_row = hid.inner_text()
+            check(hid.locator('[data-role="window-hidden"]').count() == 1 and '填寫期間不顯示' in hid_row,
+                  '③ 填寫期間（1/3）存檔後該列顯示「填寫期間不顯示」：%s' % hid_row.replace('\t', ' '))
+            check('70' not in hid_row, '③ 填寫期間該列沒有分數（沒有 70）：%s' % hid_row.replace('\t', ' '))
+            check(page.locator('[data-role="window-hidden-note"]').count() >= 1, '③ 填寫期間單位結果有「6 號起可查看」說明')
+            set_today('2027-01-06')
+            page.goto(base + '/index.html#/eval/results')
+            page.reload()
+            page.wait_for_selector('[data-role="ev-row"]', timeout=10000)
             row = page.locator('[data-role="ev-row"]', has_text='正職丁').inner_text()
-            check('70' in row, '③ 存檔後總覽表現欄變 70：%s' % row.replace('\t', ' '))
+            check('70' in row and '填寫期間不顯示' not in row, '③ 6 號起存檔後總覽表現欄變 70：%s' % row.replace('\t', ' '))
+            page.locator('[data-role="open"]', has_text='正職丁').dispatch_event('click')
+            page.wait_for_selector('#ev-feedback', timeout=10000)
             page.fill('#ev-feedback', '這季帶新人很用心')
             page.locator('[data-role="save-sup"]').dispatch_event('click')
             page.wait_for_function("() => (document.querySelector('[data-role=\"sup-msg\"]')||{}).textContent === '✅ 已儲存'", timeout=10000)
             check(True, '③ 回饋存檔')
+            set_today('2027-01-03')
             ctx.close()
 
             # ── ④ 計時直打主管分頁 ──

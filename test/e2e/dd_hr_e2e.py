@@ -659,6 +659,11 @@ def main():
                     continue
                 exp = EX.live(p['key'])
                 tr = page.locator('tr[data-role="ev-row"][data-emp="%s"]' % emps[p['key']])
+                if p['title'] == 'am':
+                    # 區經理（am，rank 4）只有品牌總監能審／看：店長看單位結果時這一列只列填寫進度、沒有分數（Staff.gs stfReviewNeed_ headOnly；Eval.gs evScope_ canView）
+                    nr = page.locator('tr.evr-note-row', has_text=name_of(p['key']))
+                    check(tr.count() == 0 and nr.count() == 1 and '不在你的查看範圍' in nr.inner_text(), '② %s（區經理）店長看不到分數、只列填寫進度' % p['key'])
+                    continue
                 if tr.count() == 0:
                     check(False, '② 單位結果缺 %s' % p['key'])
                     continue
@@ -1259,7 +1264,9 @@ def main():
             sup_sel = card.locator('[data-f="supervisor"]')
             CM.click(page, sup_sel, '督導下拉')
             sup_opts = sup_sel.locator('option').evaluate_all('(o) => o.map((x) => x.value)')
-            check(sorted(v for v in sup_opts if v) == sorted(emps[p['key']] for p in osvs), '⑦ 督導下拉＝同品牌在職區督導 %s' % sup_opts)
+            # 區域負責人可選：品牌辦公室的區督導 osv ＋ 該品牌門市的區經理 am（2026-11-03 執行長：區經理與督導同一層；Regions.gs regSupervisorOk_）
+            sup_heads = [p for p in ds['people'] if p['brand'] == by_key[ui_sm]['brand'] and (p['title'] == 'osv' or (p['title'] == 'am' and p['unit'] != 'ck'))]
+            check(sorted(v for v in sup_opts if v) == sorted(emps[p['key']] for p in sup_heads), '⑦ 督導下拉＝同品牌在職區督導＋區經理 %s' % sup_opts)
             if len(sup_opts) > 1:
                 sup_sel.select_option(sup_opts[1])
             CM.mark(page, '[data-role="region-card"] [data-f="supervisor"]', '督導下拉')
