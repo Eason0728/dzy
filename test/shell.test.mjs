@@ -2022,6 +2022,257 @@ for (const [kind, settle] of [
 }
 
 // ============================================================
+// 2026-12-24 模組本體一直不回（也不失敗）：超過時限先記「讀不到」，之後回來照常蓋掉
+// ============================================================
+
+const ENTRY_MS = 10000;
+const ftUnhandled = [];
+process.on('unhandledRejection', (err) => { ftUnhandled.push(err); });
+
+/** 假計時器：只攔本體時限（ENTRY_MS）那一種，其他照走真的 */
+function ftTimers() {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const pending = new Map();
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms !== ENTRY_MS) return realSet(fn, ms, ...args);
+    const h = { fakeTimer: true };
+    pending.set(h, fn);
+    return h;
+  };
+  globalThis.clearTimeout = (h) => {
+    if (h && h.fakeTimer) pending.delete(h);
+    else realClear(h);
+  };
+  const run = async (list) => {
+    for (const [h, fn] of list) { pending.delete(h); fn(); }
+    await flush(20);
+  };
+  return {
+    count: () => pending.size,
+    fire: () => run([...pending]),
+    fireOldest: () => run([...pending].slice(0, 1)),
+    restore() { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
+  };
+}
+
+function ftDeferred() {
+  const d = {};
+  d.promise = new Promise((res, rej) => { d.res = res; d.rej = rej; });
+  return d;
+}
+
+/** 本體由測試決定何時回來；shared＝每次 entry() 回同一個未完成的請求（同一網址的 import），否則各自一個 */
+function ftLate({ shared = true, hooks } = {}) {
+  const s = { entries: [], alertsCalls: 0 };
+  const one = shared ? ftDeferred() : null;
+  s.hooks = hooks || { alerts: async () => { s.alertsCalls += 1; return [{ level: 'warn', text: '虛構待辦' }]; } };
+  s.body = { __entry: () => { const d = one || ftDeferred(); s.entries.push(d); return d.promise; } };
+  s.arrive = async (i = 0, h = s.hooks) => { s.entries[i].res({ default: { mount: async () => undefined, ...h } }); await flush(20); };
+  s.fail = async (i = 0) => { s.entries[i].rej(new Error('本體載入失敗（測試）')); await flush(20); };
+  return s;
+}
+
+/** 清單區裡各列的字（舊外觀手機首頁另外畫了藏起來的電腦版卡片，所以限定在清單區） */
+const ftRowTexts = (appEl) => findAllDescendants(findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo'),
+  (n) => n.classList && (n.classList.contains('tx') || n.classList.contains('m-t'))).map((n) => n.textContent);
+const ftRowsOf = (text) => ({ rows: [text], empty: [] });
+const FT_LIST_STATE = {
+  loading: { rows: [], empty: [['讀取中…', false]] },
+  failed: { rows: [], empty: [[FT_FAIL, false]] },
+  ok: ftRowsOf('虛構待辦')
+};
+const FT_CARD_STATE = { loading: ['讀取中…'], failed: ['暫時讀不到'], ok: ['虛構待辦'] };
+const ftListState = (appEl) => ({ rows: ftRowTexts(appEl), empty: ftList(appEl).empty });
+const ftCardState = (appEl) => ftCard(appEl, 'ft-late');
+
+const FT_VIEWS = [
+  ['新外觀電腦版首頁', {}, ftListState, FT_LIST_STATE, '#/home'],
+  ['新外觀手機首頁', { mobile: true }, ftListState, FT_LIST_STATE, '#/home'],
+  ['舊外觀電腦版首頁卡片', { oldUi: true }, ftCardState, FT_CARD_STATE, '#/home'],
+  ['舊外觀手機首頁', { mobile: true, oldUi: true }, ftListState, FT_LIST_STATE, '#/home'],
+  ['新外觀待處理頁', { hash: '#/todo' }, ftListState, FT_LIST_STATE, '#/todo'],
+  ['舊外觀待處理頁', { hash: '#/todo', oldUi: true }, ftListState, FT_LIST_STATE, '#/todo']
+];
+
+async function atT(name, fn) {
+  await at(name, async () => {
+    const timers = ftTimers();
+    ftUnhandled.length = 0;
+    try {
+      await fn(timers);
+      await flush(20);
+      assert.deepEqual(ftUnhandled, [], '不可有 unhandledrejection');
+    } finally { timers.restore(); }
+  });
+}
+
+for (const [where, opts, read, want, hash] of FT_VIEWS) {
+  await atT(`${where}：本體一直不回 → 時限後讀不到`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    assert.deepEqual(read(appEl), want.loading);
+    assert.equal(timers.count(), 1);
+    await timers.fire();
+    assert.deepEqual(read(appEl), want.failed);
+  });
+
+  await atT(`${where}：時限後本體才回來 → 換成正確結果`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await timers.fire();
+    await late.arrive();
+    assert.deepEqual(read(appEl), want.ok);
+    assert.equal(late.alertsCalls, 1);
+  });
+
+  await atT(`${where}：時限後才載入失敗 → 維持讀不到`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await timers.fire();
+    await late.fail();
+    assert.deepEqual(read(appEl), want.failed);
+  });
+
+  await atT(`${where}：時限前回來 → 照舊、計時器清掉`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await late.arrive();
+    assert.equal(timers.count(), 0);
+    assert.deepEqual(read(appEl), want.ok);
+  });
+
+  await atT(`${where}：時限前載入失敗 → 讀不到、計時器清掉`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await late.fail();
+    assert.equal(timers.count(), 0);
+    assert.deepEqual(read(appEl), want.failed);
+  });
+
+  await atT(`${where}：時限到之前換了一輪（切走再回來）→ 舊的到時限不動畫面，新的照自己的時限`, async (timers) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await ftGo('#/account');
+    await ftGo(hash);
+    assert.equal(timers.count(), 2);
+    await timers.fireOldest();
+    assert.deepEqual(read(appEl), want.loading);
+    await timers.fire();
+    assert.deepEqual(read(appEl), want.failed);
+    await late.arrive();
+    assert.deepEqual(read(appEl), want.ok);
+    assert.equal(late.alertsCalls, 1, '被取代的舊一輪不再讀 alerts()');
+  });
+
+  await atT(`${where}：超過時限的舊一輪 alerts() 比新的晚回來 → 不蓋掉新的`, async (timers) => {
+    const old = ftDeferred();
+    let calls = 0;
+    const late = ftLate({ hooks: { alerts: () => { calls += 1; return calls === 1 ? old.promise : Promise.resolve([{ level: 'warn', text: '虛構待辦' }]); } } });
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await timers.fire();
+    await late.arrive();
+    assert.equal(calls, 1);
+    await ftGo('#/account');
+    await ftGo(hash);
+    assert.equal(calls, 2);
+    old.res([{ level: 'warn', text: '虛構舊資料' }]);
+    await flush(20);
+    assert.deepEqual(read(appEl), want.ok);
+  });
+}
+
+await atT('時限後本體回來但沒有本體 → 不算失敗', async (timers) => {
+  const late = ftLate();
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  late.entries[0].res({});
+  await flush(20);
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+});
+
+await atT('時限後本體回來、alerts() 拋錯 → 仍是讀不到', async (timers) => {
+  const late = ftLate({ hooks: { alerts: ftBoom } });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  await late.arrive();
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+await atT('時限後本體回來、只靠 badge() → 側邊欄與首頁拿到件數', async (timers) => {
+  const late = ftLate({ hooks: { badge: async () => 3 } });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  await late.arrive();
+  assert.deepEqual(ftRowTexts(appEl), ['3 件待處理']);
+});
+
+await atT('提醒已關閉的功能：時限後本體回來 → 換回「提醒已關閉」，不算讀不到', async (timers) => {
+  const late = ftLate();
+  const appEl = await ftOpen({ 'ft-late': late.body }, { muted: ['ft-late'] });
+  await timers.fire();
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+  await late.arrive();
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+  assert.equal(late.alertsCalls, 0);
+});
+
+const ftCards = (appEl) => findAllDescendants(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'module-card' && n.getAttribute('data-module') === 'ft-late').length;
+
+await atT('「再讀一次」本體還沒回來（同一個請求）→ 讀取中 → 再到時限讀不到；回來後只讀一次、一張卡', async (timers) => {
+  const late = ftLate();
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  for (let i = 0; i < 3; i++) {
+    await ftRetry(appEl, 'ft-late');
+    assert.deepEqual(ftList(appEl).empty, [['讀取中…', false]]);
+    assert.equal(timers.count(), 1);
+    assert.equal(ftCards(appEl), 1);
+    await timers.fire();
+    assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+    assert.equal(ftCards(appEl), 1);
+  }
+  await late.arrive();
+  assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
+  assert.equal(late.alertsCalls, 1);
+  assert.equal(ftCards(appEl), 1);
+  assert.equal(timers.count(), 0);
+});
+
+for (const [kind, settle] of [
+  ['回舊資料', (late) => late.arrive(0, { alerts: async () => [{ level: 'warn', text: '虛構舊資料' }] })],
+  ['載入失敗', (late) => late.fail(0)],
+  ['沒有本體', async (late) => { late.entries[0].res({}); await flush(20); }]
+]) {
+  await atT(`「再讀一次」成功後，舊的那輪才${kind} → 不蓋掉新的`, async (timers) => {
+    const late = ftLate({ shared: false });
+    const appEl = await ftOpen({ 'ft-late': late.body });
+    await timers.fire();
+    await ftRetry(appEl, 'ft-late');
+    await late.arrive(1);
+    await settle(late);
+    assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
+    assert.deepEqual(ftList(appEl).empty, []);
+  });
+}
+
+for (const [kind, fireFirst] of [['時限到了之後才登出', true], ['時限到之前就登出', false]]) {
+  await atT(`登出後本體才回來（${kind}）→ 不寫入紀錄、不讀 alerts()`, async (timers) => {
+    const late = ftLate({ shared: false });
+    const appEl = await ftOpen({ 'ft-late': late.body }, { oldUi: true });
+    if (fireFirst) await timers.fire();
+    __setTransport(async () => ({ ok: true, data: {} }));
+    await authLogout();   // 同上面的登出案例：只清登入身分，才看得出中間有沒有寫
+    await timers.fire();
+    const card = ftCard(appEl, 'ft-late');
+    assert.deepEqual(card, fireFirst ? ['暫時讀不到'] : ['讀取中…']);
+    await late.arrive(0);
+    assert.equal(late.alertsCalls, 0);
+    assert.deepEqual(ftCard(appEl, 'ft-late'), card);
+  });
+}
+
+// ============================================================
 // 收尾
 // ============================================================
 

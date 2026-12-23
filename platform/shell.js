@@ -56,6 +56,13 @@ import { preloadModules, registerDeviceCache } from './preload.js';
 /** spec §4.6：badge() 逾時上限 5 秒，逾時視同 null（不得讓首頁壞掉）。 */
 const BADGE_TIMEOUT_MS = 5000;
 const BADGE_FAILED = Symbol('badge-failed');
+/**
+ * 首頁與「待處理」讀模組本體（entry()，動態 import）的時限（2026-12-24）：檔案請求一直不回、也不失敗時，
+ * 先記成「讀不到」，不讓畫面停在「讀取中…」。時限到不放棄：之後本體真的載入完成，照常讀 alerts()／badge() 蓋掉「讀不到」。
+ * 取 10 秒、不用 alerts() 的 5 秒：首頁一次同時載入全部功能的程式檔（preload.js 只加 modulepreload，沒有排隊、
+ * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
+ */
+const HOME_ENTRY_TIMEOUT_MS = 10000;
 /** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
 const ALERTS_NONE = Symbol('alerts-none');
 
@@ -107,6 +114,8 @@ let currentShellPage = null;
 let lastShellPage = 'home';
 /** 各模組 badge()／alerts() 的最近一次結果：moduleId → {items, badge, failed}（首頁與「待處理」共用） */
 const alertCache = {};
+/** 每個模組最新一輪的首頁讀取：moduleId → 那一輪的物件。超過時限的舊一輪遲到時，靠它知道自己被取代了 */
+const homeEntryLoads = {};
 
 // ------------------------------------------------------------
 // 首頁少等（2026-11-10，開關 config.js HOME_FAST／?homefast=1）：先顯示「上次件數」（灰色、更新中），最新資料到了就換掉。
@@ -668,23 +677,42 @@ function runHomeLoads(isStale) {
   Promise.all(permittedModules.map((m) => loadHomeGroup(m, isStale).catch(() => {}))).then(end, end);
 }
 
+/** 本體讀不到（載入失敗，或超過時限還沒回來）：紀錄與卡片用同一種寫法 */
+function showHomeUnread(manifest, isStale) {
+  if (homeFastOn()) markStaleOff(manifest.id);
+  // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
+  if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
+  if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
+}
+
 /**
  * 首頁每一組：載模組本體 → 並行跑 badge() 與（選填的）alerts()，各自 5 秒逾時、拋錯視同算不出來
  * （spec §4.6）。badge 數字寫進卡片與側邊欄；alerts 畫成提醒列。
  */
 async function loadHomeGroup(manifest, isStale) {
+  const load = { late: false };
+  homeEntryLoads[manifest.id] = load;
+  const replaced = () => homeEntryLoads[manifest.id] !== load;
+  // 超過時限的這一輪，若已經有較新的一輪或已登出：遲到的結果整個丟掉（時限內回來的照舊處理）
+  const dropped = () => load.late && (replaced() || !auth.getUser());
+  const slow = setTimeout(() => {
+    load.late = true;
+    if (replaced() || !auth.getUser()) return;   // 畫面交給較新的那一輪（它有自己的時限）
+    console.warn(`[shell] 模組本體超過時限還沒載入，先記成讀不到：${manifest.id}`);
+    showHomeUnread(manifest, isStale);
+  }, HOME_ENTRY_TIMEOUT_MS);
   let body;
   try {
     const modBody = await manifest.entry();
     body = modBody && modBody.default;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗，首頁這組略過：${manifest.id}`, err);
-    if (homeFastOn()) markStaleOff(manifest.id);
-    // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
-    if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
-    if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
+    if (!dropped()) showHomeUnread(manifest, isStale);
     return;
+  } finally {
+    clearTimeout(slow);
   }
+  if (dropped()) return;
   if (!body) {
     // 沒有本體＝沒有提醒可讀：不算失敗，也要記下來才不會一直算成讀取中
     if (homeFastOn()) markStaleOff(manifest.id);
@@ -715,7 +743,7 @@ async function loadHomeGroup(manifest, isStale) {
   if (alertPrefs.isMuted(manifest.id)) {
     const keepRaw = manifest.alertsKeep && typeof body.alerts === 'function' ? await run('alerts') : [];
     const kept = cleanAlerts(alertPrefs.keepOnly(keepRaw)) || [];
-    if (!auth.getUser() || !alertPrefs.isMuted(manifest.id)) return;
+    if (dropped() || !auth.getUser() || !alertPrefs.isMuted(manifest.id)) return;
     alertCache[manifest.id] = { items: kept, badge: null, failed: false, muted: true };
     if (homeFastOn()) clearFastBadge(manifest.id);
     setNavBadge(manifest.id, 0);
@@ -726,6 +754,7 @@ async function loadHomeGroup(manifest, isStale) {
   }
 
   const [badgeRaw, alertsRaw] = await Promise.all([run('badge'), run('alerts')]);
+  if (dropped()) return;
   const hasAlerts = typeof body.alerts === 'function' && alertsRaw !== ALERTS_NONE;
 
   const badgeFailed = badgeRaw === BADGE_FAILED;
@@ -2612,6 +2641,7 @@ async function doLogout(opts) {
   permittedModules = [];
   for (const k of Object.keys(navBadgeCache)) delete navBadgeCache[k];
   for (const k of Object.keys(alertCache)) delete alertCache[k];
+  for (const k of Object.keys(homeEntryLoads)) delete homeEntryLoads[k];   // 登出前還沒回來的讀取一律算被取代
   for (const k of Object.keys(navBadgeStale)) delete navBadgeStale[k];
   for (const k of Object.keys(staleBadge)) delete staleBadge[k];
   for (const k of Object.keys(latestCounts)) delete latestCounts[k];
