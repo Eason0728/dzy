@@ -85,7 +85,7 @@ def remit():
                     check('含 1 筆待填金額' in k_pend and '含 1 筆待填金額' in k_week, '摘要格：待出帳、本週要付各加註「含 1 筆待填金額」', [k_pend, k_week])
                     check('待填' not in k_over and '待填' not in k_paid, '摘要格：已過付款日、已匯款（N＝0）不顯示加註', [k_over, k_paid])
                     segs = {s.get_attribute('data-seg'): s.inner_text().replace('\n', ' ') for s in page.locator(SC + ' [data-role=remit-seg]').all()}
-                    check('含 1 筆待填金額' in segs['week'] and '合計 20,828 元' in segs['week'].replace(',', ',') or '含 1 筆待填金額' in segs['week'], '段小計：本週加註「含 1 筆待填金額」，合計仍照舊算', segs['week'])
+                    check('含 1 筆待填金額' in segs['week'] and '合計 14,128 元' in segs['week'], '段小計：本週加註「含 1 筆待填金額」，合計仍照舊算（待填金額算 0）', segs['week'])
                     check(all('待填金額' not in segs[k] for k in segs if k != 'week'), '段小計：其他段（N＝0）不顯示加註', segs)
                     sumtxt = page.locator(SC + ' [data-role=sum]').inner_text()
                     check('含 1 筆待填金額' in sumtxt, '上方合計文字也加註', sumtxt)
