@@ -161,9 +161,14 @@ def main():
             mock.install(page2)
             login(page2, base, 'lead')
             open_module(page2, 'audit-stock')  # 375 寬：功能頁的磚（電腦版才有首頁卡片）
-            page2.wait_for_selector('[data-role="view-nav"] .nav-item')
-            tabs2 = page2.locator('[data-role="view-nav"] .nav-item').all_inner_texts()
-            check('門市管理' not in tabs2, '店長沒有「門市管理」分頁，實際：%s' % tabs2)
+            # 2026-12-23 手機：店長在盤點抽查只有「我的門市」一項 → 直接進去，沒有分頁列也沒有圖示頁
+            page2.wait_for_function("() => location.hash === '#/audit-stock/my' && document.querySelector('[data-role=\"m-bar\"]').innerText.includes('盤點抽查')", timeout=8000)
+            tabs2 = page2.locator('[data-role="view-nav"] .nav-item, [data-role="icon-item"]').all_inner_texts()
+            check(tabs2 == [], '店長只有一項：沒有分頁列與圖示頁，實際：%s' % tabs2)
+            check('門市管理' not in page2.inner_text('body'), '店長看不到「門市管理」')
+            page2.evaluate("location.hash = '#/audit-stock/stores'")
+            page2.wait_for_function("() => location.hash === '#/home'", timeout=8000)
+            check(page2.locator('#store-list').count() == 0, '店長直打「門市管理」網址被擋回首頁')
 
             browser.close()
     finally:

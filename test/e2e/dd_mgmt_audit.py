@@ -1304,9 +1304,11 @@ def run_lead(browser, mock):
     ctx, page = new_page(browser, mock, width=375)
     login(page, BASE, 'lead')
     code = DS.lead_store
-    page.wait_for_selector('[data-role="module-card"]', state='attached', timeout=8000)   # 手機版卡片藏起來但仍在頁面上
-    ids = [c.get_attribute('data-module') for c in page.locator('[data-role="module-card"]').all()]
-    check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids, '店長首頁有兩張稽核卡片、沒有人員管理：%s' % ids)
+    page.click('[data-m-tab="apps"]')   # 2026-12-23：手機首頁不再藏一份電腦版卡片，看得到哪些功能以「功能」頁為準
+    page.wait_for_selector('[data-role="m-tile"]', timeout=8000)
+    ids = [c.get_attribute('data-module') for c in page.locator('[data-role="m-tile"]').all()]
+    check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids and 'staff' not in ids, '店長功能頁有兩個稽核功能、沒有人員管理：%s' % ids)
+    page.click('[data-m-tab="home"]')
     # 2026-12-23 手機版 A 版：提醒列在「已逾期／今天／這週」清單裡，不再放在功能卡片上
     page.wait_for_function("() => !document.querySelector('[data-role=home-sub]').textContent.includes('讀取中')", timeout=10000)
     pend = DS.pending_stock_nodes([code], mock.records.values())
