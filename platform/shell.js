@@ -734,7 +734,7 @@ async function loadHomeGroup(manifest, isStale) {
   // 手機首頁與「待處理」讀這份（不論使用者是否已切走，結果都留著）
   const cleaned = hasAlerts ? cleanAlerts(alertsRaw) : null;
   if (auth.getUser()) {
-    alertCache[manifest.id] = cacheEntry({ hasAlerts, cleaned, badgeFailed, value });   // badgeFailed：只靠 badge() 的功能讀不到＝新外觀首頁放「暫時讀不到」（舊外觀不看）
+    alertCache[manifest.id] = cacheEntry({ hasAlerts, cleaned, badgeFailed, value });   // badgeFailed：只靠 badge() 的功能讀不到＝新外觀首頁放「暫時讀不到」；新舊外觀的空清單那句都不寫「沒有事」（collectTodos）
     if (homeFastOn()) { if (value === null && !badgeFailed && typeof body.badge === 'function') clearFastBadge(manifest.id); else settleFastBadge(manifest.id, value); }
     onAlertsChanged();
   }
@@ -1224,13 +1224,13 @@ function collectTodos() {
   const items = [];
   let loading = 0;
   let failed = 0;
-  let unread = false;   // 有任何功能讀不到（含新外觀首頁當成「暫時讀不到」的 badgeFailed）→ 空清單那句不能寫「沒有事」
+  let unread = false;   // 有任何功能讀不到（含只靠 badge() 的 badgeFailed，新舊外觀都算）→ 空清單那句不能寫「沒有事」
   const today = taipeiToday();
   for (const m of permittedModules) {
     const c = alertCache[m.id];
     if (!c) { loading++; continue; }
     if (c.failed) { failed++; unread = true; continue; }
-    if (c.badgeFailed && uiNewOn()) unread = true;   // 不加進 failed：「N 個功能暫時讀不到」那行照舊
+    if (c.badgeFailed) unread = true;   // 不加進 failed：「N 個功能暫時讀不到」那行照舊
     if (c.items) {
       for (const it of c.items) items.push({ m, level: it.level, group: groupOf(it, today), text: it.text, target: alertTarget(m, it) || moduleHomeTarget(m) });
     } else if (typeof c.badge === 'number' && c.badge > 0) {
@@ -1663,7 +1663,8 @@ function layoutHome(root) {
   if (!shownCards) {
     const waiting = loading && !allRows.length;
     const filtered = allRows.length && filter !== 'all';
-    const empty = emptyState({ loading: waiting, failed: byState('failed').length > 0, scope: filtered ? 'segment' : 'all' });
+    // 篩到空的段、其他段有待辦、還有功能在讀取：全部讀完才說「有功能暫時讀不到」
+    const empty = emptyState({ loading: waiting, failed: !loading && byState('failed').length > 0, scope: filtered ? 'segment' : 'all' });
     secEls.push(el('div', { class: empty.ok ? 'm-empty ok' : 'm-empty', text: empty.text }));
   }
   const hint = mutedHint();
