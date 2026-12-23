@@ -143,7 +143,7 @@
   html:root[data-ma] .m-list > .m-row { position: relative; min-height: 62px; gap: 14px; padding: 10px 15px; border: 0; }
   html:root[data-ma] .m-list > * + .m-row::before { content: ""; position: absolute; left: 15px; right: 15px; top: 0; height: 1px; background: var(--ma-line); }
   html:root[data-ma] .m-row .m-ic { width: 24px; height: 24px; border-radius: 0; }
-  html:root[data-ma] .m-row .m-t { font-size: calc(17px * var(--fz)); font-weight: 700; line-height: 1.4; }
+  html:root[data-ma] .m-row .m-t { font-size: calc(17px * var(--fz)); font-weight: 700; line-height: 1.4; text-wrap: pretty; }
   html:root[data-ma] .m-row:not(.danger) .m-t { color: var(--ma-text); }   /* 紅色只給「已逾期」標題與件數 */
   html:root[data-ma] .m-row small { font-size: calc(14px * var(--fz)); line-height: 1.4; overflow-wrap: anywhere; }
   html:root[data-ma] .m-row .go { width: 18px; height: 18px; color: #8b97a7; }
