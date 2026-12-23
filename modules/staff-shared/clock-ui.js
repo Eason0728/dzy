@@ -990,11 +990,13 @@ export function mountTeam(el, env) {
     const r = tabs && tabs.getBoundingClientRect ? tabs.getBoundingClientRect() : null;
     return r && r.height > 0 && r.top < vh ? r.top : vh;
   }
-  // 手機上方黏住的頁名列（.m-bar）下緣；沒有＝0
+  // 手機上方黏住的兩條（頁名列 .m-bar＋接在下面的分頁列 view-nav）下緣；電腦版沒有頁名列＝0
   function topEdge() {
-    const bar = document.querySelector('.m-bar');
-    const r = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
-    return r && r.height > 0 ? Math.max(0, r.bottom) : 0;
+    const rectOf = (sel) => { const n = document.querySelector(sel); return n && n.getBoundingClientRect ? n.getBoundingClientRect() : null; };
+    const bar = rectOf('.m-bar');
+    if (!bar || !(bar.height > 0)) return 0;
+    const nav = rectOf('[data-role="view-nav"]');
+    return Math.max(0, bar.bottom, nav && nav.height > 0 ? nav.bottom : 0);
   }
 
   // 「⋯」選單放哪：先往下；下面放不下（含被底部分頁列蓋住）改往上；上下都放不下就把頁面捲到放得下；

@@ -545,6 +545,14 @@ def main():
             page.wait_for_selector('[data-keep=inspection] .ip-tab')
             check(no_hscroll(page), '⑤ 375 寬填寫頁沒有橫向捲軸')
             page.screenshot(path=os.path.join(SHOT_DIR, 't19_5_fill_375.png'))
+            # 手機捲下去：評分分類列接在殼的頁名列＋分頁列下面（2026-12-23），不被蓋住
+            page.evaluate('window.scrollTo(0, 700)')
+            page.wait_for_timeout(200)
+            g = page.evaluate("""() => { const t = document.querySelector('[data-keep=inspection] .ip-tabs').getBoundingClientRect(), b = document.querySelector('[data-keep=inspection] .ip-tab').getBoundingClientRect();
+              const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+              return [scrollY, t.top, document.querySelector('[data-role="view-nav"]').getBoundingClientRect().bottom, !!(hit && hit.closest('.ip-tab'))]; }""")
+            check(g[0] > 300 and g[1] >= g[2] - 1 and g[3], '⑤ 375 寬填寫頁捲下去：分類列在分頁列下面、點得到 %s' % g)
+            page.evaluate('window.scrollTo(0, 0)')
             go(page, base, 'list', '?dryrun=1')
             rows_ready(page)
             check(no_hscroll(page), '⑤ 375 寬清單頁沒有橫向捲軸')
