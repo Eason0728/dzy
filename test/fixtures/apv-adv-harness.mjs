@@ -65,7 +65,7 @@ function makeSheet(rows) {
 const bytes = (v) => (Buffer.isBuffer(v) ? v : typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v.map((b) => (b < 0 ? b + 256 : b) & 0xff)));
 const signed = (buf) => Array.from(buf, (b) => (b > 127 ? b - 256 : b));
 
-function load(seed, dir) {
+function load(seed, dir, extra) {
   const sheets = {};
   Object.keys(seed).forEach((k) => { sheets[k] = makeSheet(seed[k]); });
   const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => { sheets[n] = makeSheet([]); return sheets[n]; } };
@@ -88,7 +88,7 @@ function load(seed, dir) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }
   };
   vm.createContext(sb);
-  FILES.forEach((f) => {
+  FILES.concat(extra || []).forEach((f) => {
     const p = path.join(dir || GS_DIR, f);
     if (fs.existsSync(p)) vm.runInContext(fs.readFileSync(p, 'utf8'), sb, { filename: f });
   });
@@ -129,7 +129,7 @@ export const HOUR = 3600 * 1000;
 /** 台北時間字串 'YYYY-MM-DD HH:mm' → 毫秒 */
 export const tp = (s) => Date.parse(s.replace(' ', 'T') + ':00+08:00');
 
-/** opts：{people（改好的名單）, dir（.gs 資料夾）, on, heads, monthly, v2（APV_ROUTE_V2_ON，2026-12-15）, travel（APV_TRAVEL_ON）, now} */
+/** opts：{people（改好的名單）, dir（.gs 資料夾）, extra（多載入的 .gs 檔名，例 ['StaffClock.gs','ApprovalNotify.gs']；不給＝與改版前相同）, on, heads, monthly, v2（APV_ROUTE_V2_ON，2026-12-15）, travel（APV_TRAVEL_ON）, now} */
 export function freshApp(opts) {
   opts = opts || {};
   const people = opts.people || PEOPLE;
@@ -138,7 +138,7 @@ export function freshApp(opts) {
   const app = load({
     users, roles: [['role', 'name_zh', 'perms'], ['admin', '系統管理者', '*'], ['staff', '員工', 'platform.self'], ['hr', '人資', 'platform.staff,platform.self'], ['remit', '財務', 'platform.self,platform.remit']],
     module_secrets: [['backend_id', 'level', 'secret']], login_log: [['at', 'username', 'ip_hash', 'result']]
-  }, opts.dir);
+  }, opts.dir, opts.extra);
   const sb = app.sb;
   sb.setupStaff();
   const st = app.sheets.staff;

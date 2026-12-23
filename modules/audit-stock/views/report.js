@@ -128,7 +128,7 @@ export function mountReport(root, ctx, moduleState) {
       const years = records.map((r) => String(r.month).slice(0, 4)).sort();
       return years[years.length - 1];
     }
-    return String(new Date().getFullYear());
+    return currentMonth().slice(0, 4);   // 今年（台北時間；原本用瀏覽器本地時區，跨年當晚會差一年）
   }
 
   function storeList() {

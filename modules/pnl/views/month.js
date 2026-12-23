@@ -40,6 +40,7 @@ const STYLE = `
 .pm-sh{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;padding:6px 20px;background:var(--bg);border-top:1px solid var(--pm-hair);font-weight:600;font-size:calc(15px*var(--fz))}
 .pm-gh+.pm-sh{border-top:0}.pm-sh span:last-child{font-variant-numeric:tabular-nums}
 .pm-r{display:grid;grid-template-columns:minmax(0,1fr) auto 150px;gap:4px 12px;align-items:center;padding:7px 20px;min-height:58px;border-top:1px solid var(--pm-hair);scroll-margin-top:80px}
+@media (max-width:860px){.pm-r{scroll-margin-top:8px}}
 .pm-gh+.pm-r,.pm-sh+.pm-r{border-top:0}
 .pm-r .nm{min-width:0;overflow-wrap:anywhere}.pm-r .nm small,.pm-r .msg{display:block;color:var(--muted);font-size:calc(14px*var(--fz));line-height:1.4}.pm-r .msg{grid-column:1/-1;text-align:right}.pm-r .msg.bad{color:var(--danger)}
 .pm-nm{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:44px;text-align:left;cursor:pointer;overflow-wrap:anywhere}.pm-nm:hover{color:var(--brand)}

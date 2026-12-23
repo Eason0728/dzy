@@ -120,9 +120,20 @@ export function mountAnalysis(root, ctx) {
     return true;
   }
 
-  // 只取判定＝異常的明細
+  // 已標成「輪休」的那次稽核（紀錄狀態＝輪休）：先送出盤點、後來才改標輪休時，舊的抽查明細
+  // 還留在明細分頁（後端標輪休不清明細，資料不刪）。統計一律排除這些明細，
+  // 免得「紀錄是輪休、累犯品項／原因統計卻還在算那一次」（2026-12-23 全系統驗證 AU-F1）。
+  function restKeys() {
+    const set = {};
+    records.forEach((r) => { if (r.status === '輪休') set[r.record_key || (r.store + '_' + r.month)] = true; });
+    return set;
+  }
+
+  // 只取判定＝異常的明細（排除已標輪休那次的明細）
   function anomalyDetails() {
-    return details.filter((d) => d.verdict === '異常' && inRange(d.month));
+    const rest = restKeys();
+    return details.filter((d) => d.verdict === '異常' && inRange(d.month)
+      && !rest[d.record_key || (d.store + '_' + d.month)]);
   }
 
   // ---- (a) 累犯品項排行 ----

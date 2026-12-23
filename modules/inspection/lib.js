@@ -19,6 +19,8 @@ export const STYLE = `
 .ip-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .ip-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ip-tabs{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0}
+/* 手機：上面有殼的頁名列＋分頁列黏著（2026-12-23），評分分類列接在它們下面 */
+@media (max-width:860px){.ip-tabs{top:calc(var(--m-bar-h,0px) + var(--m-nav-h,0px))}}
 .ip-tab{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:calc(15px*var(--fz));cursor:pointer}
 .ip-tab.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .ip-tab .n{font-size:calc(12px*var(--fz));margin-left:4px;color:var(--danger)}
@@ -52,6 +54,17 @@ export const STYLE = `
 .ip-def small{color:var(--muted)}
 .ip-sticky{position:sticky;bottom:0;background:var(--bg);padding:10px 0;border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 @media (max-width:640px){.ip-grid2{grid-template-columns:1fr}.ip-pt{min-width:38px}}
+/* 手機（2026-12-23）：殼的底部四格是固定列，原本 bottom:0 的存檔列被它蓋住按不到。改停在四格上面
+   （--ip-nav＝trackBottomNav 量到的四格實高，已含安全區）；z-index 要高過評分分類列（2），矮螢幕捲到頂才不會被它壓住。
+   提示訊息讓到存檔列上面（84px＝頁面底部留白，存檔列捲到底時停在那；--ip-save-h＝fill.js 量到的存檔列高）。
+   可視高度很矮（鍵盤彈出、小手機橫拿）：存檔列與分類列都不黏，不然整個畫面被固定列佔滿、備註欄看不到。 */
+@media (max-width:860px){
+  .ip-sticky{z-index:3;bottom:var(--ip-nav, calc(var(--bottom-nav-h, 56px) + 9px + env(safe-area-inset-bottom, 0px)))}
+  body:has([data-keep="inspection"]:not([hidden]) .ip-sticky) .toast-stack{bottom:calc(84px + env(safe-area-inset-bottom, 0px) + var(--ip-save-h, 104px) + 8px)}
+}
+@media (max-width:860px) and (max-height:500px){
+  .ip-sticky,.ip-tabs{position:static}
+}
 `;
 
 // ── 2026-12-22 改外觀（只改畫面）：巡檢紀錄、題目設定、新增巡檢頂部的樣式 ─────────────
