@@ -311,6 +311,11 @@ function handleEvPeerSubmit_(token, payload) {
   }
   return evWithLock_(function () {
     if (evRows_('peer').some(function (x) { return x.quarter === q && stfNormEmp_(x.rater) === me.emp; })) return evFail_('duplicate', '本季已送出過評鑑');
+    // 受評者這季已定稿 → 送了也不會算分，明確回錯（fx1223 #5；填寫期間已不能定稿，這裡只防舊資料）
+    var finEmp = {};
+    evRows_('fin').forEach(function (x) { if (x.quarter === q && !evIsReopenRow_(x)) finEmp[stfNormEmp_(x.emp_no)] = true; });
+    var lockedNames = rows.filter(function (x) { return finEmp[x.ratee]; }).map(function (x) { return c.byEmp[x.ratee].name; });
+    if (lockedNames.length) return evFail_('finalized', lockedNames.join('、') + ' 這一季已定稿，評分不會再計入；請拿掉後再送出');
     evAppend_('peer', rows);
     return { ok: true, data: { quarter: q, count: rows.length } };
   });
@@ -345,6 +350,7 @@ function handleEvSelfSubmit_(token, payload) {
   }
   return evWithLock_(function () {
     if (evRows_('self').some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === me.emp; })) return evFail_('duplicate', '本季已送出過自評');
+    if (evRows_('fin').some(function (x) { return x.quarter === q && !evIsReopenRow_(x) && stfNormEmp_(x.emp_no) === me.emp; })) return evFail_('finalized', '你這一季的成績已定稿，自評不會再計入');   // fx1223 #5
     evAppend_('msg', msgs);   // 留言先寫、自評最後寫（自評列＝閘門，同舊站）
     evAppend_('self', [{ quarter: q, unit: me.unit, emp_no: me.emp, att: JSON.stringify(payload.att),
       perf: sets.perf ? JSON.stringify(payload.perf) : '', labels: JSON.stringify(evLabels_(bank, kind)), at: now }]);
@@ -356,6 +362,26 @@ function handleEvSelfSubmit_(token, payload) {
  * 一人一季的完整結果（不含評分者身分）。定稿／匯入值優先。
  * 回 {quarter, kind, source:'live'|'final'|'hist', agg, attLabels, perfLabels, kpi:[…], selfAtt, selfPerf, peerAttItems, peerPerfItems}
  */
+/** 一筆互評／自評送出時受評者是計時還是正職：計時題組有表現星等、正職沒有（evPeerSubmit／evSelfSubmit 依送出當下身分寫） */
+function evRowKind_(r) {
+  var perf = evJson_(r && r.perf, null);
+  return Array.isArray(perf) && perf.length ? 'pt' : 'ft';
+}
+/**
+ * 這一季用哪個身分計分（2026-12-23 fx1223 #4）：以「受評當時」為準，不看現在的職稱。
+ * 收到的互評＋自評多數是哪種身分就用哪種（同數取最早送出的那筆）；一份都沒有才用現在的職稱。
+ * 計時與正職題目不同，少數身分那幾份無法合併平均 → 不計分，回 kindOther 份數給畫面說明。
+ */
+function evQuarterKind_(p, peers, self) {
+  var rows = peers.concat(self ? [self] : []);
+  if (!rows.length) return evKind_(p);
+  var n = { pt: 0, ft: 0 };
+  rows.forEach(function (r) { n[evRowKind_(r)]++; });
+  if (n.pt !== n.ft) return n.pt > n.ft ? 'pt' : 'ft';
+  var first = rows.slice().sort(function (a, b) { return evStr_(a.at) < evStr_(b.at) ? -1 : (evStr_(a.at) > evStr_(b.at) ? 1 : 0); })[0];
+  return evRowKind_(first);
+}
+
 function evPersonQuarter_(c, p, q, cache) {
   var fin = cache.fin.filter(function (r) { return r.quarter === q && stfNormEmp_(r.emp_no) === p.emp; })[0];
   var hist = cache.hist.filter(function (r) { return r.quarter === q && stfNormEmp_(r.emp_no) === p.emp; })[0];
@@ -364,11 +390,16 @@ function evPersonQuarter_(c, p, q, cache) {
     var res = evJson_(src.result, {});
     return { quarter: q, kind: evStr_(src.kind) || evKind_(p), source: fin ? 'final' : 'hist', frozen: res };
   }
-  var peers = cache.peer.filter(function (r) { return r.quarter === q && stfNormEmp_(r.ratee) === p.emp; });
-  var self = cache.self.filter(function (r) { return r.quarter === q && stfNormEmp_(r.emp_no) === p.emp; })[0];
+  var peersAll = cache.peer.filter(function (r) { return r.quarter === q && stfNormEmp_(r.ratee) === p.emp; });
+  var selfAll = cache.self.filter(function (r) { return r.quarter === q && stfNormEmp_(r.emp_no) === p.emp; })[0];
   var sup = cache.sup.filter(function (r) { return r.quarter === q && stfNormEmp_(r.ratee) === p.emp; })[0];
-  if (!peers.length && !self && !sup) return null;
-  var kind = evKind_(p);
+  if (!peersAll.length && !selfAll && !sup) return null;
+  var kind = evQuarterKind_(p, peersAll, selfAll);
+  var peers = peersAll.filter(function (r) { return evRowKind_(r) === kind; });
+  var self = selfAll && evRowKind_(selfAll) === kind ? selfAll : null;
+  var kindOther = (peersAll.length - peers.length) + (selfAll && !self ? 1 : 0);
+  var raters = {};
+  peers.forEach(function (r) { raters[stfNormEmp_(r.rater)] = true; });
   var lab = evJson_((self && self.labels) || (peers[0] && peers[0].labels), null) || evLabels_(evBankOf_(p.brand), kind);
   var attL = peers.map(function (r) { return evJson_(r.att, []); });
   var perfL = peers.map(function (r) { return evJson_(r.perf, []); });
@@ -393,7 +424,8 @@ function evPersonQuarter_(c, p, q, cache) {
     // 只有一位同事評時不回逐題「同事平均」（就是那一個人的原始星等，可反推；審查 2026-10-26 #4）
     peerAttItems: peers.length < 2 ? null : (peerAtt && kind === 'ft' ? peerAtt.map(evFtAttitudeScale_) : peerAtt),
     peerPerfItems: peers.length < 2 ? null : evAverageItems_(perfL.filter(function (s) { return s.length; })),
-    peerCount: peers.length
+    peerCount: peers.length, kindOther: kindOther,
+    _raters: raters   // 只給匿名守門用（evAnon_），不會被 evFreeze_ 帶進任何回應
   };
 }
 /** 定稿用：live 結果壓成可存的 result（存 peerCount，定稿後也能做匿名守門；定稿／匯入值原樣沿用） */
@@ -403,29 +435,94 @@ function evFreeze_(r) {
   var a = r.agg;
   return { attitude: a.attitude, performance: a.performance, adjAtt: a.adjAtt, adjPerf: a.adjPerf, subtotal: a.subtotal, total: a.total,
     grade: a.grade, bonusBase: a.bonusBase, wageIdx: a.wageIdx, attItems: a.attItems, perfItems: a.perfItems,
-    attLabels: r.attLabels, perfLabels: r.perfLabels, kpiTitle: r.kpiTitle, kpi: r.kpi, attCount: a.attCount, perfCount: a.perfCount, peerCount: r.peerCount };
+    attLabels: r.attLabels, perfLabels: r.perfLabels, kpiTitle: r.kpiTitle, kpi: r.kpi, attCount: a.attCount, perfCount: a.perfCount, peerCount: r.peerCount,
+    kindOther: r.kindOther || 0 };
 }
 /**
- * 同事評分少於兩人 → 逐題平均＝自評＋那一位（或就是那一位），可反推（審查 #4、2026-10-28 #1 #2）。不分 live／final／hist。
- * live 看 r.peerCount；定稿／匯入有存 peerCount 就用；舊定稿沒有 → 用 attCount（含自評）保守判斷（≤2 可能是 1 同事＋自評）；人數都不明 → 遮。
+ * 匿名守門的人數（審查 #4、2026-10-28 #1 #2；2026-12-23 fx1223 #1 補「看的人自己也是評分者」）。
+ * 規則：扣掉「看的人自己」之後，評這位同仁的同事要有 2 位以上，才給逐題與自評星等。
+ *   例：三人店（店長＋2 位計時），店長也評了 A → 扣掉店長只剩 1 位 → 逐題平均×2−自己給的＝另一位的星等，所以不給。
+ * 回 {rated: 看的人是不是評分者之一, others: 扣掉看的人之後的同事人數（null＝人數不明）}
+ * live 看 r.peerCount；定稿／匯入有存 peerCount 就用；舊定稿沒有 → attCount（可能含自評）－1 保守估；人數都不明 → null（一律遮）。
  */
-function evFewPeers_(r, f) {
+function evAnon_(r, f, cache, p, q, viewer) {
   var num = function (v) { return (v === '' || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v); };
-  if (r && r.source === 'live') return !(r.peerCount >= 2);
-  var pc = num(f && f.peerCount);
-  if (pc !== null) return pc < 2;
-  var ac = num(f && f.attCount);
-  if (ac !== null) return ac < 3;
+  var rated = false;
+  if (viewer) {
+    if (r && r.source === 'live') rated = !!(r._raters && r._raters[viewer]);
+    else rated = cache.peer.some(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === p.emp && stfNormEmp_(x.rater) === viewer; });
+  }
+  var pc;
+  if (r && r.source === 'live') pc = r.peerCount;
+  else {
+    pc = num(f && f.peerCount);
+    if (pc === null) { var ac = num(f && f.attCount); pc = ac === null ? null : Math.max(0, ac - 1); }
+  }
+  return { rated: rated, others: pc === null ? null : Math.max(0, pc - (rated ? 1 : 0)) };
+}
+/** 逐題（attItems／perfItems／同事逐題平均）與自評星等：扣掉看的人後同事少於 2 位就拿掉；itemsHidden 給前端顯示說明 */
+function evHideFewItems_(f, an) {
+  if (!f || !(an.others === null || an.others < 2)) return false;
+  f.attItems = null; f.perfItems = null; f.peerAttItems = null; f.peerPerfItems = null; f.selfAtt = null; f.selfPerf = null; f.itemsHidden = true;
   return true;
 }
-/** 守門：人數不足就拿掉逐題（attItems／perfItems／同事逐題平均），只留總分；itemsHidden 給前端顯示說明 */
-function evHideFewItems_(r, f) {
-  if (!f || !evFewPeers_(r, f)) return false;
-  f.attItems = null; f.perfItems = null; f.peerAttItems = null; f.peerPerfItems = null; f.itemsHidden = true;
-  return true;
+/**
+ * 看的人自己也評了這位同仁、而且扣掉他只剩 1 位同事（或人數不明）→ 任何由星等算出的分數（態度、表現、小計、總分、等第、時薪落點）都不給：
+ * 他知道自己給的分，拿總分就能扣出另一位給的分（fx1223 #1）。主管自己輸入的 KPI 評等與加減分照給（那是他自己的資料）。
+ * 只剩 0 位（例：兩人店店長是唯一的同事）沒有要保護的人 → 照給。
+ */
+function evScoresHiddenFor_(an) { return an.rated && (an.others === null || an.others === 1); }
+function evHideScores_(f, kind) {
+  ['attitude', 'subtotal', 'total', 'grade', 'bonusBase', 'attItems', 'perfItems', 'peerAttItems', 'peerPerfItems', 'selfAtt', 'selfPerf'].forEach(function (k) { f[k] = null; });
+  if (kind !== 'ft') f.performance = null;   // 正職的表現＝主管 KPI（看的人自己打的），照給
+  f.wageIdx = -1; f.itemsHidden = true; f.scoresHidden = true;
+  return f;
 }
+/**
+ * 本人看自己：只有 1 位同事評時，態度（與計時表現）平均×2−自評＝那一位給的合計（fx1223 #9，兩人店）。
+ * 同一原則「扣掉自己只剩 1 位就不拆」：只給實際分數（連著時薪、一定要給），不拆態度／表現小計。
+ */
+function evHideSplit_(f, kind) {
+  f.attitude = null; f.subtotal = null;
+  if (kind !== 'ft') f.performance = null;
+  f.splitHidden = true;
+  return f;
+}
+/**
+ * 「解除公布」記號（2026-12-23 fx1223 #2）：ev_final 一列 kind='reopen'、emp_no 空白，表示人資把這一店這一季重新開放給主管改分、
+ * 同仁暫時看不到（還沒定稿的人）。不另開分頁（新分頁要重按初始化才有）；evCache_ 把它跟真的定稿列分開，其他地方的 cache.fin 只有定稿列。
+ * 人資按定稿（重新公布）會把記號拿掉。
+ */
+var EV_REOPEN_KIND = 'reopen';
+function evIsReopenRow_(r) { return evStr_(r && r.kind) === EV_REOPEN_KIND; }
 function evCache_() {
-  return { peer: evRows_('peer'), self: evRows_('self'), sup: evRows_('sup'), fin: evRows_('fin'), hist: evRows_('hist'), msg: evRows_('msg'), newbie: evRows_('newbie') };
+  var fin = evRows_('fin');
+  return { peer: evRows_('peer'), self: evRows_('self'), sup: evRows_('sup'), fin: fin.filter(function (r) { return !evIsReopenRow_(r); }),
+    reopen: fin.filter(evIsReopenRow_), hist: evRows_('hist'), msg: evRows_('msg'), newbie: evRows_('newbie') };
+}
+/** 這位同仁這一季掛在哪些單位（現在的單位＋當季自評、被評列上記的單位；季中調店也找得到） */
+function evPersonUnits_(cache, p, q) {
+  var u = {};
+  u[p.unit] = true;
+  cache.self.forEach(function (r) { if (r.quarter === q && stfNormEmp_(r.emp_no) === p.emp) u[evStr_(r.unit)] = true; });
+  cache.peer.forEach(function (r) { if (r.quarter === q && stfNormEmp_(r.ratee) === p.emp) u[evStr_(r.unit)] = true; });
+  return u;
+}
+function evReopenedFor_(cache, p, q) {
+  var u = evPersonUnits_(cache, p, q);
+  return cache.reopen.some(function (r) { return r.quarter === q && u[evStr_(r.unit)]; });
+}
+function evFinalizedFor_(cache, p, q) {
+  return cache.fin.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; });
+}
+/** 這一季這個人能不能被改分：'final' 已定稿｜'published' 已公布（人資沒解除公布）｜'no_ratings' 舊季沒有任何評分｜'' 可以改 */
+function evSupLock_(c, cache, p, q) {
+  if (evFinalizedFor_(cache, p, q)) return 'final';
+  var rated = cache.peer.some(function (r) { return r.quarter === q && stfNormEmp_(r.ratee) === p.emp; }) ||
+    cache.self.some(function (r) { return r.quarter === q && stfNormEmp_(r.emp_no) === p.emp; });
+  if (!rated && q !== evQuarterNow_(c.today)) return 'no_ratings';
+  if (evResultVisible_(q, c.today) && !evReopenedFor_(cache, p, q)) return 'published';
+  return '';
 }
 
 function handleEvMyScores_(token) {
@@ -442,14 +539,20 @@ function handleEvMyScores_(token) {
       if (who === me.emp && evValidQuarter_(r.quarter)) qs[r.quarter] = true;
     });
   });
-  var quarters = Object.keys(qs).sort().filter(function (q) { return evResultVisible_(q, c.today); })
+  // 人資「解除公布」中、而且我還沒定稿 → 這一季先不給（修正中），只回季度代號讓畫面說明（fx1223 #2）
+  var paused = function (q) { return !evFinalizedFor_(cache, me, q) && evReopenedFor_(cache, me, q); };
+  var visibleQs = Object.keys(qs).sort().filter(function (q) { return evResultVisible_(q, c.today); });
+  var pausedQs = visibleQs.filter(paused);
+  var quarters = visibleQs.filter(function (q) { return !paused(q); })
     .map(function (q) {
       var r = evPersonQuarter_(c, me, q, cache);
       if (!r) return null;
       var f = evFreeze_(r);
       f.quarter = q; f.kind = r.kind; f.source = r.source;
       if (r.source === 'live') { f.selfAtt = r.selfAtt; f.selfPerf = r.selfPerf; f.peerAttItems = r.peerAttItems; f.peerPerfItems = r.peerPerfItems; }
-      evHideFewItems_(r, f);   // 本人也不能拿逐題＋自評反推唯一那位同事的分數（2026-10-28 #1）
+      var an = evAnon_(r, f, cache, me, q, '');   // 本人不是自己的評分者 → others＝評我的同事人數
+      evHideFewItems_(f, an);   // 本人也不能拿逐題＋自評反推唯一那位同事的分數（2026-10-28 #1）
+      if (an.others === 1) evHideSplit_(f, r.kind);   // 只有 1 位同事：連態度／表現小計都不拆（fx1223 #9）
       var sup = cache.sup.filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === me.emp; })[0];
       f.feedback = sup ? evStr_(sup.feedback) : '';
       return f;
@@ -461,11 +564,11 @@ function handleEvMyScores_(token) {
       var anon = String(m.anon).toUpperCase() !== 'FALSE';
       return { quarter: m.quarter, kind: m.kind, text: evStr_(m.text), from: m.kind === 'peer' && !anon ? nameOf(stfNormEmp_(m.from)) : '' };
     });
-  var fb = cache.sup.filter(function (x) { return stfNormEmp_(x.ratee) === me.emp && evStr_(x.feedback) && evResultVisible_(x.quarter, c.today); })
+  var fb = cache.sup.filter(function (x) { return stfNormEmp_(x.ratee) === me.emp && evStr_(x.feedback) && evResultVisible_(x.quarter, c.today) && !paused(x.quarter); })
     .map(function (x) { return { quarter: x.quarter, text: evStr_(x.feedback) }; });
   var nb = cache.newbie.filter(function (r) { return stfNormEmp_(r.emp_no) === me.emp; })[0];
   return { ok: true, data: {
-    kind: evKind_(me), brand: me.brand, quarters: quarters, messages: msgs, feedback: fb,
+    kind: evKind_(me), brand: me.brand, quarters: quarters, paused: pausedQs, messages: msgs, feedback: fb,
     wageTiers: evWageOf_(me.brand), gradeTable: evGradeOf_(me.brand),
     newbie: nb ? Object.assign({ at: evStr_(nb.at).slice(0, 10), labels: evJson_(nb.labels, {}) }, evNewbieScore_(evJson_(nb.att, []), evJson_(nb.perf, []))) : null
   } };
@@ -539,18 +642,25 @@ function handleEvUnitResults_(token, payload) {
     var view = !self && c.scope.canView(p);
     var r = view ? evPersonQuarter_(c, p, q, cache) : null;
     var f = r ? evFreeze_(r) : null;
+    var kind = r ? r.kind : evKind_(p);
+    if (f && evScoresHiddenFor_(evAnon_(r, f, cache, p, q, c.me ? c.me.emp : ''))) evHideScores_(f, kind);   // 店長自己也評了、扣掉他只剩 1 位（fx1223 #1）
     return {
-      emp: p.emp, name: p.name, title: p.title, titleName: (c.org.title[p.title] || {}).name || p.title, kind: evKind_(p), isMe: !!self,
+      emp: p.emp, name: p.name, title: p.title, titleName: (c.org.title[p.title] || {}).name || p.title, kind: kind, isMe: !!self,
       canManage: !self && c.scope.canManage(p), canView: view,
-      locked: cache.fin.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; }),
+      locked: evFinalizedFor_(cache, p, q),
       peerDone: cache.peer.some(function (x) { return x.quarter === q && stfNormEmp_(x.rater) === p.emp; }),
       selfDone: cache.self.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; }),
-      result: f ? { attitude: f.attitude, performance: f.performance, adjAtt: f.adjAtt, adjPerf: f.adjPerf, subtotal: f.subtotal, total: f.total, grade: f.grade, wageIdx: f.wageIdx, attCount: f.attCount, perfCount: f.perfCount, source: r.source } : null
+      result: f ? { attitude: f.attitude, performance: f.performance, adjAtt: f.adjAtt, adjPerf: f.adjPerf, subtotal: f.subtotal, total: f.total, grade: f.grade, wageIdx: f.wageIdx, attCount: f.attCount, perfCount: f.perfCount, source: r.source,
+        scoresHidden: !!f.scoresHidden, kindOther: f.kindOther || 0 } : null
     };
   });
   var company = (c.scope.all || c.isAdmin || c.scope.units[unit]) ? cache.msg.filter(function (m) { return m.kind === 'company' && m.quarter === q && evStr_(m.to) === unit; }).map(function (m) { return evStr_(m.text); }) : [];
+  var published = evResultVisible_(q, c.today);
   return { ok: true, data: { units: units, unit: unit, unitName: c.org.unit[unit].name, brand: c.org.unit[unit].parent, quarter: q, finalized: finalized,
-    windowOpen: evWindowOpen_(c.today), rows: rows, company: company, wageTiers: evWageOf_(c.org.unit[unit].parent), gradeTable: evGradeOf_(c.org.unit[unit].parent), canFinalize: c.scope.admin } };
+    windowOpen: evWindowOpen_(c.today), rows: rows, company: company, wageTiers: evWageOf_(c.org.unit[unit].parent), gradeTable: evGradeOf_(c.org.unit[unit].parent), canFinalize: c.scope.admin,
+    // 公布狀態（fx1223 #2）：published＝已過 10 號公布；reopened＝人資解除公布中（主管可改、同仁暫時看不到）；finalizeBlocked＝填寫期間不能定稿（fx1223 #5）
+    published: published, reopened: cache.reopen.some(function (x) { return x.quarter === q && evStr_(x.unit) === unit; }),
+    finalizeBlocked: evFinalizeBlocked_(c, q) } };
 }
 
 /** 一人一季明細（不含評分者身分）＋主管可編的欄位。payload {emp, quarter} */
@@ -564,22 +674,25 @@ function handleEvPersonDetail_(token, payload) {
   var q = evValidQuarter_(payload.quarter) ? payload.quarter : evQuarterNow_(c.today);
   var cache = evCache_();
   var r = evPersonQuarter_(c, p, q, cache);
+  var kind = r ? r.kind : evKind_(p);   // 受評當時的身分（fx1223 #4）
   var sup = cache.sup.filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === p.emp; })[0];
-  var tpl = evKind_(p) === 'ft' ? evTplFor_(p, sup) : { title: '', items: [] };
+  var tpl = kind === 'ft' ? evTplFor_(p, sup) : { title: '', items: [] };
   var nb = cache.newbie.filter(function (x) { return stfNormEmp_(x.emp_no) === p.emp; })[0];
   var f = r ? evFreeze_(r) : null;
   if (f) {
-    // 同事少於兩人：逐題平均＝自評＋那一位，回自評或逐題就能反推（審查 #4）；定稿、匯入也一樣（2026-10-28 #2）
-    var few = evFewPeers_(r, f);
-    if (r.source === 'live') {
-      f.selfAtt = few ? null : r.selfAtt; f.selfPerf = few ? null : r.selfPerf; f.peerAttItems = r.peerAttItems; f.peerPerfItems = r.peerPerfItems; f.peerCount = r.peerCount;
-    }
-    evHideFewItems_(r, f);
+    // 扣掉看的人自己，同事少於兩人：逐題平均＝自評＋那一位（或那一位＋看的人自己），回自評或逐題就能反推（審查 #4、fx1223 #1）；定稿、匯入也一樣
+    if (r.source === 'live') { f.selfAtt = r.selfAtt; f.selfPerf = r.selfPerf; f.peerAttItems = r.peerAttItems; f.peerPerfItems = r.peerPerfItems; f.peerCount = r.peerCount; }
+    var an = evAnon_(r, f, cache, p, q, c.me ? c.me.emp : '');
+    evHideFewItems_(f, an);
+    if (evScoresHiddenFor_(an)) evHideScores_(f, kind);
   }
+  var supLock = evSupLock_(c, cache, p, q);
   return { ok: true, data: {
-    emp: p.emp, name: p.name, kind: evKind_(p), unit: p.unit, brand: p.brand, quarter: q,
+    emp: p.emp, name: p.name, kind: kind, unit: p.unit, brand: p.brand, quarter: q,
     canManage: c.scope.canManage(p),
-    finalized: cache.fin.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; }),   // 個人有定稿列才算鎖（KPI 沒評完被略過的人仍可補打，審查 #1）
+    finalized: supLock === 'final',   // 個人有定稿列才算鎖（KPI 沒評完被略過的人仍可補打，審查 #1）
+    // 改分鎖（fx1223 #2）：final／published（只鎖分數，回饋仍可寫）／no_ratings（整筆不能存）／''
+    supLock: supLock,
     result: f, source: r ? r.source : null,
     sup: { kpi: sup ? evJson_(sup.kpi, {}) : {}, adjAtt: sup ? Number(sup.adj_att) || 0 : 0, adjPerf: sup ? Number(sup.adj_perf) || 0 : 0, adjReason: sup ? evStr_(sup.adj_reason) : '', feedback: sup ? evStr_(sup.feedback) : '' },
     tpl: tpl, tplTitles: evTplTitles_(p.brand),
@@ -602,8 +715,11 @@ function handleEvSupSave_(token, payload) {
   if ('adj_perf' in payload && num(payload.adj_perf) === null) return evFail_('bad_request', '表現調整要是 -100～100 的數字');
   if ('kpi' in payload && (typeof payload.kpi !== 'object' || Array.isArray(payload.kpi) || !payload.kpi)) return evFail_('bad_request', 'KPI 格式錯誤');
   return evWithLock_(function () {
-    if (evRows_('fin').some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; })) return evFail_('finalized', '這位同仁這一季已定稿，要改請人資先解除定稿');
-    var cur = evRows_('sup').filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === p.emp; })[0] || {};
+    var cache = evCache_();
+    var lock = evSupLock_(c, cache, p, q);
+    if (lock === 'final') return evFail_('finalized', '這位同仁這一季已定稿，要改請人資先解除定稿');
+    if (lock === 'no_ratings') return evFail_('no_ratings', '這一季這位同仁沒有任何評分，不能打分或寫回饋');   // fx1223 #2：很久以前沒評過的季度不能憑空長出一季
+    var cur = cache.sup.filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === p.emp; })[0] || {};
     var o = { quarter: q, ratee: p.emp, kpi: cur.kpi || '', tpl_title: cur.tpl_title || '', adj_att: cur.adj_att || 0, adj_perf: cur.adj_perf || 0,
       adj_reason: cur.adj_reason || '', feedback: cur.feedback || '', by: c.me ? c.me.emp : String(c.user.id), at: evNowText_() };
     if ('kpi' in payload) {
@@ -622,6 +738,14 @@ function handleEvSupSave_(token, payload) {
     if ('adj_perf' in payload) o.adj_perf = num(payload.adj_perf);
     if ('adj_reason' in payload) o.adj_reason = evStr_(payload.adj_reason).slice(0, 500);
     if ('feedback' in payload) o.feedback = evStr_(payload.feedback).slice(0, 2000);
+    // 已公布（每季第一個月 10 號起）、人資沒解除公布 → 分數不能再動（KPI、範本、加減分）；回饋與原因不影響分數，照收（fx1223 #2）
+    if (lock === 'published') {
+      // KPI 只比評等（sel）；「實際值」是文字說明、不影響分數
+      var kpiN = function (v) { var o2 = evJson_(v, {}) || {}; return Object.keys(o2).filter(function (k) { return evStr_((o2[k] || {}).sel); }).sort().map(function (k) { return k + '=' + evStr_(o2[k].sel); }).join('|'); };
+      var changed = kpiN(o.kpi) !== kpiN(cur.kpi) || evStr_(o.tpl_title) !== evStr_(cur.tpl_title) ||
+        (Number(o.adj_att) || 0) !== (Number(cur.adj_att) || 0) || (Number(o.adj_perf) || 0) !== (Number(cur.adj_perf) || 0);
+      if (changed) return evFail_('published', '這一季成績已公布，不能再改分；要改請人資在「單位結果」按「解除公布」');
+    }
     evRewrite_('sup', function (x) { return !(x.quarter === q && stfNormEmp_(x.ratee) === p.emp); }, [o]);
     return { ok: true, data: { saved: true } };
   });
@@ -777,7 +901,14 @@ function handleEvGradeSave_(token, payload) {
   return evWithLock_(function () { evRewrite_('grade', function (r) { return evStr_(r.brand) !== b; }, rows); return { ok: true, data: { count: rows.length } }; });
 }
 
-/** 定稿：payload {unit, quarter}。把該單位該季每人的即時結果凍結進 ev_final（重按＝重新定稿） */
+/** 填寫期間（本季的每季第一個月 1～5 號）還在收互評、自評，不能定稿（fx1223 #5）；回原因字串或 '' */
+function evFinalizeBlocked_(c, q) {
+  return (evWindowOpen_(c.today) && q === evQuarterNow_(c.today)) ? '填寫期間（每季第一個月 1～5 號）還在收互評與自評，6 號以後才能定稿' : '';
+}
+/**
+ * 定稿：payload {unit, quarter}。把該單位該季每人的即時結果凍結進 ev_final（重按＝重新定稿，也＝把「解除公布」收回、重新公布）。
+ * 重新定稿只覆蓋這次算得出新值的人；已離職、調店、這次被略過的人原本的定稿列保留（fx1223 #6：以前會整店刪掉重寫，離職者的定稿成績會不見）。
+ */
 function handleEvFinalize_(token, payload) {
   var c = evAdminEnter_(token);
   if (!c.ok) return c;
@@ -785,29 +916,56 @@ function handleEvFinalize_(token, payload) {
   var unit = evStr_(payload.unit), q = evStr_(payload.quarter);
   if (!c.org.unit[unit] || !evValidQuarter_(q)) return evFail_('bad_request', '單位或季度錯誤');
   if (evQuarterCmp_(q, evQuarterNow_(c.today)) > 0) return evFail_('bad_request', '還沒到的季度不能定稿');
+  var blocked = evFinalizeBlocked_(c, q);
+  if (blocked) return evFail_('window_open', blocked);
   return evWithLock_(function () {
     var cache = evCache_();
+    var old = cache.fin.filter(function (r) { return r.quarter === q && evStr_(r.unit) === unit; });
     cache.fin = cache.fin.filter(function (r) { return !(r.quarter === q && evStr_(r.unit) === unit); });   // 重新定稿：以即時值為準
     var now = evNowText_(), by = c.me ? c.me.emp : String(c.user.id);
-    var rows = [], skipped = [];
+    var rows = [], skippedP = [], fresh = {};
     c.people.filter(function (p) { return p.unit === unit && evEvaluable_(p, c.org); }).forEach(function (p) {
       var r = evPersonQuarter_(c, p, q, cache);
       if (!r) return;
-      if (r.source === 'live' && r.kind === 'ft' && r.agg.performance === null) { skipped.push(p.name); return; }   // 正職 KPI 沒評完不鎖（同舊站）
+      if (r.source === 'live' && r.kind === 'ft' && r.agg.performance === null) { skippedP.push(p); return; }   // 正職 KPI 沒評完不鎖（同舊站）
+      fresh[p.emp] = true;
       rows.push({ quarter: q, unit: unit, emp_no: p.emp, kind: r.kind, result: JSON.stringify(evFreeze_(r)), by: by, at: now });
     });
-    evRewrite_('fin', function (r) { return !(r.quarter === q && evStr_(r.unit) === unit); }, rows);
-    return { ok: true, data: { count: rows.length, skipped: skipped } };
+    var kept = old.filter(function (r) { return !fresh[stfNormEmp_(r.emp_no)]; });   // 沿用原定稿（離職、調店、這次 KPI 變成沒評完的人）
+    var keptEmp = {};
+    kept.forEach(function (r) { keptEmp[stfNormEmp_(r.emp_no)] = true; });
+    var skipped = skippedP.filter(function (p) { return !keptEmp[p.emp]; }).map(function (p) { return p.name; });
+    // 留下：別店別季、這店這季這次沒重算到的舊定稿列；拿掉：這店這季要覆蓋的人、解除公布記號（＝重新公布）
+    evRewrite_('fin', function (r) {
+      if (!(r.quarter === q && evStr_(r.unit) === unit)) return true;
+      if (evIsReopenRow_(r)) return false;
+      return !fresh[stfNormEmp_(r.emp_no)];
+    }, rows);
+    return { ok: true, data: { count: rows.length, skipped: skipped, kept: kept.length } };
   });
 }
+/**
+ * 解除定稿：payload {unit, quarter}。拿掉這店這季的定稿列（回到即時值）。
+ * payload.reopen＝true 是「解除公布」（fx1223 #2）：已公布的季度重新開放主管改分、還沒定稿的同仁暫時看不到這季；
+ *   只加記號、不動定稿列（已定稿的人仍鎖住，要改他先解除定稿）。改完由人資按「定稿」重新公布。權限同定稿（platform.eval-admin）。
+ */
 function handleEvUnfinalize_(token, payload) {
   var c = evAdminEnter_(token);
   if (!c.ok) return c;
   payload = payload || {};
   var unit = evStr_(payload.unit), q = evStr_(payload.quarter);
   if (!c.org.unit[unit] || !evValidQuarter_(q)) return evFail_('bad_request', '單位或季度錯誤');
+  if (payload.reopen === true) {
+    if (!evResultVisible_(q, c.today)) return evFail_('bad_request', '這一季還沒公布，主管本來就可以改');
+    return evWithLock_(function () {
+      var cache = evCache_();
+      if (cache.reopen.some(function (r) { return r.quarter === q && evStr_(r.unit) === unit; })) return { ok: true, data: { reopened: true } };
+      evAppend_('fin', [{ quarter: q, unit: unit, emp_no: '', kind: EV_REOPEN_KIND, result: '', by: c.me ? c.me.emp : String(c.user.id), at: evNowText_() }]);
+      return { ok: true, data: { reopened: true } };
+    });
+  }
   return evWithLock_(function () {
-    evRewrite_('fin', function (r) { return !(r.quarter === q && evStr_(r.unit) === unit); });
+    evRewrite_('fin', function (r) { return !(r.quarter === q && evStr_(r.unit) === unit) || evIsReopenRow_(r); });
     return { ok: true, data: { done: true } };
   });
 }
@@ -841,7 +999,7 @@ function handleEvImportCommit_(token, payload) {
     if (isNaN(tot) || tot < 0 || tot > 100) return evFail_('bad_request', '第 ' + (i + 1) + ' 筆總分錯誤');
     if (res.attitude !== null && res.attitude !== undefined && res.attitude !== '') {
       var expect = Number(res.attitude) + (Number(res.performance) || 0) + (Number(res.adjAtt) || 0) + (Number(res.adjPerf) || 0);
-      if (Math.abs(Math.min(expect, 100) - tot) > 0.15) return evFail_('bad_request', '第 ' + (i + 1) + ' 筆：態度＋表現＋調整（' + evRound1_(expect) + '）跟實際分數（' + tot + '）對不上');
+      if (Math.abs(Math.max(0, Math.min(expect, 100)) - tot) > 0.15) return evFail_('bad_request', '第 ' + (i + 1) + ' 筆：態度＋表現＋調整（' + evRound1_(expect) + '）跟實際分數（' + tot + '）對不上');
     }
     var g = evGradeFor_(tot, evGradeOf_(p.brand));
     var frozen = { attitude: res.attitude === null ? null : Number(res.attitude), performance: res.performance === null || res.performance === undefined ? null : Number(res.performance),

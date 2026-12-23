@@ -42,4 +42,37 @@ await t('正職：人數不足 → 態度說明一行，KPI 照常', async () =>
   assert.match(box.innerHTML, /評分人數不足/);
   assert.match(box.innerHTML, /營業額/);
 });
+await t('fx1223 #9：只有 1 位同事（splitHidden）→ 只給實際分數、不拆態度表現、小計表兩格是「—」', async () => {
+  const { el, box } = fakeEl();
+  mountMine(el, ctxWith({ kind: 'pt', quarters: [base({ attitude: null, performance: null, subtotal: null, attItems: null, perfItems: null, itemsHidden: true, splitHidden: true, total: 61.5, adjAtt: 1, adjPerf: 0 })], messages: [], feedback: [], wageTiers: [['60 分以上', '200'], ['59 分以下', '190']], gradeTable: [] }));
+  await flush();
+  assert.match(box.innerHTML, /data-role="ev-split-hidden"/);
+  assert.match(box.innerHTML, /只有 1 位同事評你/);
+  assert.match(box.innerHTML, />61\.5</, '實際分數照給');
+  assert.ok(!/態度小計/.test(box.innerHTML), '不出態度小計');
+  assert.match(box.innerHTML, /◀ 落點 61\.5 分/, '時薪落點照給');
+  assert.match(el.innerHTML, /<td class="num">—<\/td><td class="num">—<\/td>/, '各季小計態度、表現兩格是 —');
+});
+await t('fx1223 #9：正職 splitHidden → KPI 與等第照給', async () => {
+  const { el, box } = fakeEl();
+  mountMine(el, ctxWith({ kind: 'ft', quarters: [base({ kind: 'ft', attitude: null, performance: 62, subtotal: null, attItems: null, itemsHidden: true, splitHidden: true, total: 74.8, grade: 'C', kpi: [{ label: '營業額', score: 32, weight: 40 }] })], messages: [], feedback: [], wageTiers: [], gradeTable: [{ grade: 'C', min: 65, base: 0.5 }, { grade: 'D', min: 0, base: 0 }] }));
+  await flush();
+  assert.match(box.innerHTML, /營業額/);
+  assert.match(box.innerHTML, /C 等/);
+  assert.match(box.innerHTML, />74\.8</);
+});
+await t('fx1223 #2：解除公布中的季度（paused）→ 顯示「正在修正」說明', async () => {
+  const { el } = fakeEl();
+  mountMine(el, ctxWith({ kind: 'pt', quarters: [], paused: ['2026-Q4'], messages: [], feedback: [], wageTiers: [], gradeTable: [] }));
+  await flush();
+  assert.match(el.innerHTML, /data-role="ev-paused"/);
+  assert.match(el.innerHTML, /正在修正/);
+});
+await t('fx1223 #8：顯示四捨五入 15.15 → 15.2（不再浮點少進一位）', async () => {
+  const { r1 } = await import('../modules/eval/lib.js');
+  assert.equal(r1(15.15), '15.2');
+  assert.equal(r1(101 / 8 * 1.2), '15.2');
+  assert.equal(r1(84.95), '85');
+  assert.equal(r1(null), '—');
+});
 console.log(`\n通過 ${n}／${n}`);

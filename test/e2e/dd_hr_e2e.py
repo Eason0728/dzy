@@ -263,7 +263,9 @@ CM = ClickMap()
 # 獨立驗算（照 docs/eval/spec.md；不 import 系統計算模組；JS 的 .5 進位用 floor(x*10+0.5)/10）
 # ─────────────────────────────────────────────────────────────
 def r1(x):
-    return math.floor(x * 10 + 0.5) / 10 if x >= 0 else -math.floor(-x * 10 + 0.5) / 10
+    # 先收斂到 12 位有效數字再進位（同後端 evRound1_，fx1223 #8：15.15 這種 ×1.2 的浮點誤差不會少進一位）
+    y = float('%.12g' % (x * 10))
+    return math.floor(y + 0.5) / 10 if y >= 0 else -math.floor(-y + 0.5) / 10
 
 
 def fmt(x):
@@ -373,11 +375,20 @@ class Expect:
         adj_perf = (sup or {}).get('adj_perf') or 0
         total = None
         if attitude is not None:
-            total = min(r1(attitude + adj_att if performance is None else attitude + adj_att + performance + adj_perf), 100)
+            total = max(0, min(r1(attitude + adj_att if performance is None else attitude + adj_att + performance + adj_perf), 100))   # 0～100（fx1223 #3）
         subtotal = None if attitude is None else r1(attitude + (performance or 0))
         return {'kind': kind, 'attitude': attitude, 'performance': performance, 'subtotal': subtotal, 'adj': adj_att + adj_perf, 'total': total,
                 'grade': grade_of(total, self.ds['grade'][p['brand']]), 'wage_idx': wage_idx(self.ds['wage'][p['brand']], total),
-                'att_count': len(att_lists), 'peer_count': len(peers)}
+                'att_count': len(att_lists), 'peer_count': len(peers),
+                'raters': [r for (r, ratee, _, _) in self.peer if ratee == key]}
+
+    def hidden_for(self, key, viewer):
+        """fx1223 #1：看的人自己也評了、扣掉他只剩 1 位同事 → 單位結果與明細不給由星等算出的分數"""
+        e = self.live(key)
+        if not e:
+            return False
+        rated = viewer in e['raters']
+        return rated and e['peer_count'] - 1 == 1
 
 
 # ─────────────────────────────────────────────────────────────
@@ -509,8 +520,13 @@ def main():
             check('測試：給自己的話' in txt, '① 我的成績有寫給自己的話')
             check('給公司' not in txt.replace('給公司的話', ''), '① 我的成績不顯示給公司的話')
             row_txt = page.locator('table.ev-table tr', has_text='2026 年第 4 季').first.inner_text().replace('\t', ' ')
-            check(fmt(exp['attitude']) in row_txt and fmt(exp['performance']) in row_txt and fmt(exp['total']) in row_txt,
-                  '① 我的成績小計 態度 %s／表現 %s／實際 %s：%s' % (fmt(exp['attitude']), fmt(exp['performance']), fmt(exp['total']), row_txt))
+            if exp['peer_count'] == 1:
+                # fx1223 #9：只有 1 位同事評 → 只給實際分數、不拆態度／表現，細項卡有說明
+                check(fmt(exp['total']) in row_txt and fmt(exp['attitude']) not in row_txt.replace(fmt(exp['total']), '') and page.locator('[data-role="ev-split-hidden"]').count() == 1,
+                      '① 我的成績（1 位同事）只給實際分數 %s：%s' % (fmt(exp['total']), row_txt))
+            else:
+                check(fmt(exp['attitude']) in row_txt and fmt(exp['performance']) in row_txt and fmt(exp['total']) in row_txt,
+                      '① 我的成績小計 態度 %s／表現 %s／實際 %s：%s' % (fmt(exp['attitude']), fmt(exp['performance']), fmt(exp['total']), row_txt))
             widx = exp['wage_idx']
             wrow = ds['wage'][by_key[ui_pt]['brand']][widx][0] if widx >= 0 else None
             check(wrow is not None and ('◀ 落點 %s 分' % fmt(exp['total'])) in txt and page.locator('tr.ev-hl', has_text=wrow).count() >= 1, '① 時薪落點列＝「%s」' % wrow)
@@ -642,6 +658,11 @@ def main():
                 if exp is None:
                     check('還沒人評' in t, '② %s 沒人評 → 「還沒人評」' % p['key'])
                     continue
+                if EX.hidden_for(p['key'], ui_sm):
+                    # fx1223 #1：店長自己也評了、只剩 1 位同事 → 列上「不顯示」、沒有總分與等第時薪
+                    check(tr.get_attribute('data-hidden') == '1' and tr.locator('[data-role="scores-hidden"]').count() == 1 and tr.get_attribute('data-tier') == '',
+                          '② %s 店長也是評分者、只剩 1 位同事 → 列上不顯示分數' % p['key'])
+                    continue
                 cells = tr.locator('td').all_inner_texts()
                 perf_txt = '未計' if exp['performance'] is None else fmt(exp['performance'])
                 tier = (('KPI 未評' if exp['performance'] is None else (exp['grade'] or '—')) if exp['kind'] == 'ft'
@@ -688,7 +709,10 @@ def main():
                 tr = page.locator('tr[data-role="ev-row"][data-emp="%s"]' % emps[ft['key']])
                 cells = [c.strip() for c in tr.locator('td').all_inner_texts()]
                 adj_txt = ('—' if not exp['adj'] else ('+' if exp['adj'] > 0 else '') + fmt(exp['adj']))
-                check(cells[3] == fmt(kt) and cells[6] == adj_txt and cells[7].split('\n')[0].strip() == fmt(exp['total']) and tr.get_attribute('data-tier') == exp['grade'], '② 存檔後總覽 表現 %s／調整 %s／實際 %s／等第 %s：%s' % (fmt(kt), adj_txt, fmt(exp['total']), exp['grade'], cells[2:7]))
+                if EX.hidden_for(ft['key'], ui_sm):
+                    check(cells[3] == fmt(kt) and cells[6] == adj_txt and tr.locator('[data-role="scores-hidden"]').count() == 1, '② 存檔後總覽（店長也評、只剩 1 位）表現 %s／調整 %s、總分不顯示：%s' % (fmt(kt), adj_txt, cells[2:7]))
+                else:
+                    check(cells[3] == fmt(kt) and cells[6] == adj_txt and cells[7].split('\n')[0].strip() == fmt(exp['total']) and tr.get_attribute('data-tier') == exp['grade'], '② 存檔後總覽 表現 %s／調整 %s／實際 %s／等第 %s：%s' % (fmt(kt), adj_txt, fmt(exp['total']), exp['grade'], cells[2:7]))
                 # 後端調整 >100 擋
                 tsm = tok_of(emps[ui_sm])
                 check(api('evSupSave', {'emp': emps[ft['key']], 'quarter': QUARTER, 'adj_att': 999}, tsm).get('error') == 'bad_request', '② 直打 adj_att=999 → bad_request')
@@ -974,6 +998,13 @@ def main():
             # 定稿／解除／列印檔名
             goto(page, base, '#/eval/results?unit=%s' % sm_unit)
             page.wait_for_selector('[data-role="finalize"]', timeout=15000)
+            # fx1223 #5：填寫期間（1/3）定稿鈕停用＋說明；直打後端也擋
+            check(page.locator('[data-role="finalize"]').is_disabled() and page.locator('[data-role="finalize-blocked"]').count() == 1, '⑥ 1/3 填寫期間定稿鈕停用、有說明')
+            CM.mark(page, '[data-role="finalize"]', '定稿鈕（填寫期間停用）')
+            check(api('evFinalize', {'unit': sm_unit, 'quarter': QUARTER}, tok_of(emps[ds['hq']['hm']['key']])).get('error') == 'window_open', '⑥ 1/3 直打 evFinalize → window_open')
+            set_today('2027-01-07')
+            goto(page, base, '#/eval/results?unit=%s' % sm_unit)
+            page.wait_for_selector('[data-role="finalize"]:not([disabled])', timeout=15000)
             def snap():
                 return {tr.get_attribute('data-emp'): [c.strip() for c in tr.locator('td').all_inner_texts()] + [tr.get_attribute('data-tier'), tr.get_attribute('data-locked')] for tr in page.locator('tr[data-role="ev-row"]').all()}
             before = snap()
@@ -992,6 +1023,28 @@ def main():
                 click_dialog(page, '確定')
             page.wait_for_selector('.tag:has-text("未定稿")', timeout=15000)
             check(True, '⑥ 解除定稿 → 未定稿')
+            # fx1223 #2：公布後（1/12）人資有「解除公布」；按下去 → 標籤「解除公布中」、同仁暫時看不到；再定稿＝重新公布
+            set_today('2027-01-12')
+            goto(page, base, '#/eval/results?unit=%s' % sm_unit)
+            page.wait_for_selector('[data-role="reopen"]', timeout=15000)
+            check(page.locator('[data-role="published-tag"]').count() == 1, '⑥ 1/12 單位結果標「已公布」')
+            CM.click(page, page.locator('[data-role="reopen"]'), '解除公布')
+            if page.locator('.dialog').count():
+                click_dialog(page, '確定')
+            page.wait_for_selector('[data-role="reopened-tag"]', timeout=15000)
+            check(page.locator('[data-role="reopen"]').count() == 0, '⑥ 解除公布中 → 標籤出現、解除公布鈕收起')
+            mp = api('evMyScores', {}, tok_of(emps[ui_pt]))['data']
+            check(QUARTER in (mp.get('paused') or []) and not any(q['quarter'] == QUARTER for q in mp['quarters']), '⑥ 解除公布中同仁暫時看不到 %s' % QUARTER)
+            CM.click(page, page.locator('[data-role="finalize"]'), '定稿＝重新公布')
+            if page.locator('.dialog').count():
+                click_dialog(page, '確定')
+            page.wait_for_selector('.tag-ok:has-text("已定稿")', timeout=15000)
+            check(page.locator('[data-role="reopened-tag"]').count() == 0, '⑥ 定稿後解除公布標籤消失（重新公布）')
+            CM.click(page, page.locator('[data-role="unfinalize"]'), '解除定稿（還原）')
+            if page.locator('.dialog').count():
+                click_dialog(page, '確定')
+            page.wait_for_selector('.tag:has-text("未定稿")', timeout=15000)
+            set_today('2027-01-03')
             title = page.evaluate("() => { const p = document.querySelector('.ev-print-head'); return p ? p.textContent : ''; }")
             check('績效評核' in title and '2026 年第 4 季' in title, '⑥ 列印抬頭：品牌＋店名＋季度：%s' % title.strip()[:40])
             # 同仁名單（hm 有 platform.staff）

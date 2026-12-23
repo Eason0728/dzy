@@ -114,7 +114,8 @@ export function qLabel(q) {
   return m ? `${m[1]} 年第 ${m[2]} 季` : String(q || '');
 }
 
-export const r1 = (n) => (n === null || n === undefined || n === '' ? '—' : String(Math.round(Number(n) * 10) / 10));
+// 顯示用四捨五入到一位；同後端 evRound1_ 先收斂 12 位有效數字（15.15 不會顯示成 15.1）
+export const r1 = (n) => (n === null || n === undefined || n === '' ? '—' : String(Math.round(Number((Number(n) * 10).toPrecision(12))) / 10));
 
 /**
  * 慢動作按鈕（舊站 btnWaiting）：顯示「文字…」，一秒後起「文字… N 秒」。回傳 done(enable=true)。
@@ -186,7 +187,10 @@ const ERR_ZH = {
   not_inited: '績效評核還沒初始化，請系統管理員先設定',
   no_scope: '你目前沒有可評核的對象',
   finalized: '這一季已經定稿，不能再改',
-  busy: '系統忙碌中，請稍後再試'
+  busy: '系統忙碌中，請稍後再試',
+  published: '這一季成績已公布，不能再改分；要改請人資先解除公布',
+  no_ratings: '這一季這位同仁沒有任何評分，不能打分',
+  window_open: '填寫期間（每季第一個月 1～5 號）不能定稿，6 號以後再定稿'
 };
 /**
  * 錯誤回應 → 給人看的字。平台 api.js transformResponse_ 會把後端 {ok:false, error:code, message:文字} 壓成

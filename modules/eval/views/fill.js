@@ -52,12 +52,16 @@ export function mountFill(el, ctx) {
       '<div class="card ev-noprint"><p class="ev-note">⚠️ 每人每季只能評分一次，送出後不能修改；沒評完的同仁這次不會送出、之後也不能補評。</p>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-role="submit">送出評鑑</button></div><p class="field-hint" data-role="msg"></p></div>';
     const list = el.querySelector('[data-role="list"]');
+    // 同店同名（fx1223）：名字後面加員工編號，評的人才分得出是誰
+    const nameCount = {};
+    d.peers.forEach((p) => { nameCount[p.name] = (nameCount[p.name] || 0) + 1; });
     const cards = d.peers.map((p) => {
       const det = document.createElement('details');
       det.className = 'ev-person';
       det.setAttribute('data-role', 'ev-person');
       det.setAttribute('data-emp', p.emp);
-      det.innerHTML = `<summary><span>🔥 ${esc(p.name)}</span><span class="tag">${p.kind === 'pt' ? '計時' : '正職'}</span><span class="ev-state" data-role="state">未評</span></summary><div class="ev-body"></div>`;
+      const dup = nameCount[p.name] > 1 ? `<small class="ev-note" data-role="dup-emp">（${esc(p.emp)}）</small>` : '';
+      det.innerHTML = `<summary><span>🔥 ${esc(p.name)}${dup}</span><span class="tag">${p.kind === 'pt' ? '計時' : '正職'}</span><span class="ev-state" data-role="state">未評</span></summary><div class="ev-body"></div>`;
       const body = det.querySelector('.ev-body');
       const dv = draft[p.emp] || {};
       const save = () => { draft[p.emp] = { att: att.values(), perf: perf ? perf.values() : [] }; draftSave(key, draft); paintState(); };
@@ -84,7 +88,7 @@ export function mountFill(el, ctx) {
       const undone = cards.filter((c) => !c.complete());
       if (!done.length) { msg.textContent = '至少要完整評完一位同仁才能送出。'; return; }
       const text = undone.length
-        ? `還有 ${undone.length} 位沒評完：${undone.map((c) => c.p.name).join('、')}。這次只會送出評完的 ${done.length} 位，之後不能補評。確定送出？`
+        ? `還有 ${undone.length} 位沒評完：${undone.map((c) => c.p.name + (nameCount[c.p.name] > 1 ? `（${c.p.emp}）` : '')).join('、')}。這次只會送出評完的 ${done.length} 位，之後不能補評。確定送出？`
         : `${done.length} 位都評完了。送出後不能修改，確定送出？`;
       if (!(await ctx.ui.confirm(text))) return;
       const stop = btnWaiting(btn, '送出中');

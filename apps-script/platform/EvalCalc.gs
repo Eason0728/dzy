@@ -2,7 +2,7 @@
  * EvalCalc.gs — 績效評核：計分純函式（docs/eval/spec.md §1.1、task.md P1）
  * 由舊站 mala-eval 的 js/scoring.js、js/newbie.js 逐函式移植，規則一條不改：
  *   計時＝態度 30（6 題原始星數）＋表現 70（互評平均）；正職＝態度 30（星數×1.2）＋主管 KPI 70；
- *   ± 調整、上限 100、等第 A/B/C/D、時薪級距落點、新人考核（單人直接加總）。
+ *   ± 調整、實際分數 0～100（2026-12-23 起補下限 0）、等第 A/B/C/D、時薪級距落點、新人考核（單人直接加總）。
  * 不碰任何分頁、不讀時鐘（日期一律由呼叫端傳入 'YYYY-MM-DD'），測試 test/eval-calc.test.mjs。
  * 前端即時小計用的 modules/eval-shared/calc.js 與這裡的同名函式逐字比對（測試會檢查）。
  */
@@ -36,12 +36,16 @@ function evAverageItems_(scoresList) {
   scoresList.forEach(function (s) { for (var j = 0; j < n; j++) sums[j] += s[j]; });
   return sums.map(function (x) { return x / scoresList.length; });
 }
-function evRound1_(n) { return Math.round(n * 10) / 10; }
+// 四捨五入到小數一位。先把 n×10 收斂到 12 位有效數字再取整：浮點誤差（例 15.15 算成 15.149999…）不會讓 .x5 少進一位
+// （2026-12-23 fx1223 #8；分數最多到千位，12 位有效數字遠大於任何真的小數位數，不會把非 .5 誤判成 .5）
+function evRound1_(n) { return Math.round(Number((n * 10).toPrecision(12))) / 10; }
+// 實際分數封在 0～滿分（上限是舊站規則；下限 0 是 2026-12-23 補的：主管減分不能把總分扣成負數）
 function evCapScore_(v) {
-  return (v === null || v === undefined) ? v : Math.min(evRound1_(v), EV_SCORE_CAP);
+  return (v === null || v === undefined) ? v : Math.max(0, Math.min(evRound1_(v), EV_SCORE_CAP));
 }
+// 正職態度 ×1.2：寫成 ×12÷10（1.2 在浮點不是精確值，直接乘會把 .x5 算成 .x49999…）
 function evFtAttitudeScale_(v) {
-  return (v === null || v === undefined) ? v : v * EV_FT_ATT_FACTOR;
+  return (v === null || v === undefined) ? v : v * (EV_FT_ATT_FACTOR * 10) / 10;
 }
 
 // 實際分數：態度 null → null；表現 null → 只計態度；皆含 ± 調整

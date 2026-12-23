@@ -297,7 +297,10 @@ const { sb, sheets, P } = app;
   const meRow = smr.data.rows.find((x) => x.isMe);
   ok(meRow && meRow.result === null, '6: 店長在名單上看不到自己的分數');
   const r2 = smr.data.rows.find((x) => x.emp === P.pt2.emp);
-  ok(r2 && r2.result.total === 13 && r2.canManage && r2.peerDone === false && r2.selfDone === true, '6: 店長看得到計時乙、可打分、填寫進度', r2);
+  // 計時乙被計時甲、店長評：店長自己也是評分者，扣掉他只剩 1 位 → 店長看不到由星等算出的分數（fx1223 #1）；督導、人資照看
+  ok(r2 && r2.result && r2.result.scoresHidden === true && r2.result.total === null && r2.result.attitude === null && r2.canManage && r2.peerDone === false && r2.selfDone === true, '6: 店長看得到計時乙、可打分、填寫進度（自己也評了、只剩 1 位同事 → 分數不給）', r2);
+  const ro = ev(app, 'osv', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data.rows.find((x) => x.emp === P.pt2.emp);
+  ok(ro && ro.result.total === 13 && !ro.result.scoresHidden, '6: 督導（不是評分者）看計時乙總分 13', ro);
   ok(!J(smr).includes('rater') && smr.data.company.length === 0, '6: 店長看不到評分者、也看不到給公司的話', smr.data.company);
   ok(ev(app, 'msm', 'evPersonDetail', { emp: P.pt2.emp }).error === 'forbidden', '6: 墨竹亭店長看不到小辛辣同仁');
   ok(ev(app, 'msm', 'evUnitResults', { unit: 'mala-gf' }).error === 'forbidden', '6: 墨竹亭店長不能指定別家店');
@@ -311,8 +314,9 @@ const { sb, sheets, P } = app;
   ok(ev(app, 'pt1', 'evSupSave', { emp: P.pt2.emp, quarter: '2026-Q4', feedback: 'x' }).error === 'forbidden', '6: 計時不能打分');
 }
 
-// ── 7. 主管打分：KPI、加減分、回饋 ──
+// ── 7. 主管打分：KPI、加減分、回饋（10 號公布前；公布後不能改分，fx1223 #2）──
 {
+  setToday(app, '2027-01-08');
   const s1 = ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', kpi: { k1: { sel: 'B', actual: '120 萬' }, k2: { sel: '完成' } } });
   ok(s1.ok, '7: 店長打正職丙 KPI', s1);
   ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 2, adj_reason: '主動支援', feedback: '做得好' }).ok, '7: 再存加減分與回饋（不洗掉 KPI）');
@@ -322,9 +326,27 @@ const { sb, sheets, P } = app;
   ok(d.result.performance === 62 && Math.abs(d.result.attitude - 10.8) < 1e-9 && d.result.total === 74.8 && d.result.grade === 'C', '7: 正職丙 態度 10.8＋KPI 62＋調整 2＝74.8（C）', d.result);
   ok(d.sup.feedback === '做得好' && d.sup.kpi.k1.actual === '120 萬' && d.tpl.title === 'ft', '7: 明細帶回主管欄位與範本', d.sup);
   ok(!J(d).includes(P.pt1.emp), '7: 明細沒有評分者編號');
+  ok(d.supLock === '', '7: 公布前 supLock 空白（可以改）', d.supLock);
+  setToday(app, '2027-01-10');
   const fb = ev(app, 'ft1', 'evMyScores').data;
-  ok(fb.quarters[0].total === 74.8 && fb.quarters[0].feedback === '做得好' && fb.quarters[0].kpi[0].actual === '120 萬', '7: 正職丙在我的成績看到分數、KPI 實際值、回饋', fb.quarters[0]);
-  ok(ev(app, 'osv', 'evSupSave', { emp: P.sm.emp, quarter: '2026-Q4', feedback: '辛苦了' }).ok, '7: 督導替店長寫回饋（往上一層）');
+  // 正職丙只有 1 位同事（計時甲）評 → 本人只拿實際分數、不拆態度（fx1223 #9）；KPI 是主管打的照給
+  ok(fb.quarters[0].total === 74.8 && fb.quarters[0].attitude === null && fb.quarters[0].splitHidden === true && fb.quarters[0].performance === 62 && fb.quarters[0].feedback === '做得好' && fb.quarters[0].kpi[0].actual === '120 萬', '7: 正職丙在我的成績看到分數、KPI 實際值、回饋（1 位同事：態度不拆）', fb.quarters[0]);
+  ok(ev(app, 'osv', 'evSupSave', { emp: P.sm.emp, quarter: '2026-Q4', feedback: '辛苦了' }).ok, '7: 督導替店長寫回饋（往上一層；公布後回饋照收）');
+  // 公布後：改分擋、同值重存（只改回饋）照收
+  const pub = ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 3 });
+  ok(pub.error === 'published', '7: 1/10 公布後改加減分 → published', pub);
+  ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', kpi: { k1: { sel: 'A' }, k2: { sel: '完成' } } }).error === 'published', '7: 公布後改 KPI → published');
+  ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 2, adj_perf: 0, adj_reason: '主動支援', feedback: '做得很好' }).ok, '7: 公布後加減分不變、只改回饋 → 收');
+  ok(ev(app, 'sm', 'evPersonDetail', { emp: P.ft1.emp, quarter: '2026-Q4' }).data.supLock === 'published', '7: 明細 supLock＝published');
+  ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2025-Q1', feedback: '很久以前' }).error === 'no_ratings', '7: 沒有任何評分的舊季 → no_ratings');
+  // 解除公布（人資總監）→ 店長可改、同仁暫時看不到；定稿＝重新公布
+  ok(ev(app, 'sm', 'evUnfinalize', { unit: 'mala-gf', quarter: '2026-Q4', reopen: true }).error === 'forbidden', '7: 店長不能解除公布');
+  ok(ev(app, 'hrHm', 'evUnfinalize', { unit: 'mala-gf', quarter: '2026-Q4', reopen: true }).ok, '7: 人資總監解除公布');
+  ok(ev(app, 'hrHm', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data.reopened === true, '7: 單位結果 reopened');
+  const mp = ev(app, 'ft1', 'evMyScores').data;
+  ok(!mp.quarters.some((q) => q.quarter === '2026-Q4') && J(mp.paused) === J(['2026-Q4']) && !mp.feedback.some((f) => f.quarter === '2026-Q4'), '7: 解除公布中 → 同仁看不到這季（paused）、回饋也先收起', mp);
+  ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 2, adj_reason: '主動支援', feedback: '做得好' }).ok, '7: 解除公布中店長可以改');
+  setToday(app, '2027-01-08');
 }
 
 // ── 8. 定稿 ──
@@ -332,6 +354,8 @@ const { sb, sheets, P } = app;
   ok(ev(app, 'sm', 'evFinalize', { unit: 'mala-gf', quarter: '2026-Q4' }).error === 'forbidden', '8: 店長不能定稿');
   const f = ev(app, 'hrHm', 'evFinalize', { unit: 'mala-gf', quarter: '2026-Q4' });
   ok(f.ok && f.data.skipped.includes('光復店長'), '8: 人資主管定稿；店長 KPI 沒評完不鎖', f.data);
+  ok(ev(app, 'hrHm', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data.reopened === false, '8: 定稿把「解除公布」收回（重新公布）');
+  setToday(app, '2027-01-10');
   ok(ev(app, 'sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q4', adj_att: 5 }).error === 'finalized', '8: 定稿後不能改分');
   // 改題目後，已定稿季的題目與分數不變
   ev(app, 'hrHm', 'evBankSave', { brand: 'mala', set: 'pt_att', items: items(['z1', 'z2', 'z3']) });
@@ -406,8 +430,10 @@ const { sb, sheets, P } = app;
   ok(one && one.peerAttItems === null, '13 #4: 正職丙只有一位同事評 → 不回逐題同事平均', one && one.peerAttItems);
   const det = ev(app, 'sm', 'evPersonDetail', { emp: P.ft1.emp, quarter: '2026-Q4' }).data.result;
   ok(det.selfAtt === null && det.attItems === null && det.peerCount === 1 && det.total !== null, '13 #4: 主管明細只剩總分（不回自評星等、逐題）', det);
-  const two = ev(app, 'sm', 'evPersonDetail', { emp: P.pt2.emp, quarter: '2026-Q4' }).data.result;
-  ok(two.peerCount === 2 && Array.isArray(two.attItems), '13 #4: 兩位以上同事照常有逐題');
+  const two = ev(app, 'osv', 'evPersonDetail', { emp: P.pt2.emp, quarter: '2026-Q4' }).data.result;
+  ok(two.peerCount === 2 && Array.isArray(two.attItems), '13 #4: 兩位以上同事照常有逐題（督導不是評分者）');
+  const twoSm = ev(app, 'sm', 'evPersonDetail', { emp: P.pt2.emp, quarter: '2026-Q4' }).data.result;
+  ok(twoSm.scoresHidden === true && twoSm.attItems === null && twoSm.peerAttItems === null && twoSm.total === null && twoSm.selfAtt === null, '13 #4 fx1223 #1: 店長自己也評了、扣掉只剩 1 位 → 逐題、自評、總分都不給', twoSm);
   // #6 店長的單位結果列出同店所有人（看不到分數的只有進度）
   ok(ev(app, 'sm', 'evUnitResults', { unit: 'mala-gf', quarter: '2026-Q4' }).data.rows.every((x) => 'canView' in x), '13 #6: 列帶 canView');
   // #7 題目沒設好的品牌不收送出

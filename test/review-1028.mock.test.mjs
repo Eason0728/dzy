@@ -193,7 +193,8 @@ const seedEval = (app) => {
   setToday(app, '2026-10-15');
   const q = as('pt1', 'evMyScores').data.quarters[0];
   ok(q && q.attItems === null && q.perfItems === null && q.itemsHidden === true, 'MYS-1 ★1 位同事＋自評：我的成績不回 attItems／perfItems（不能拿自評反推）', q && { attItems: q.attItems, perfItems: q.perfItems });
-  ok(q && typeof q.total === 'number' && typeof q.attitude === 'number', 'MYS-1 總分照常回', q && q.total);
+  // fx1223 #9：只有 1 位同事 → 只給實際分數、不拆態度（自評＋小計可扣出那一位的合計）
+  ok(q && typeof q.total === 'number' && q.attitude === null && q.splitHidden === true, 'MYS-1 總分照常回（1 位同事：態度不拆）', q && [q.total, q.attitude]);
   const q2 = as('ft1', 'evMyScores').data.quarters[0];
   ok(q2 && q2.attItems === null && q2.itemsHidden === true && q2.peerAttItems === null, 'MYS-2 ★1 位同事、沒自評：attItems 不回（否則＝對方原始分）', q2 && q2.attItems);
   const q3 = as('pt2', 'evMyScores').data.quarters[0];
@@ -209,8 +210,9 @@ const seedEval = (app) => {
   setToday(app, '2026-10-03');
   ok(as('pt1', 'evPeerSubmit', { ratings: [{ ratee: P.ft1.emp, att: [5, 2] }, { ratee: P.pt2.emp, att: [5, 1], perf: [4, 2] }] }).ok, '2 前置：只有計時甲評正職丙、計時乙');
   ok(as('ft1', 'evPeerSubmit', { ratings: [{ ratee: P.pt1.emp, att: [4, 4] , perf: [4, 4] }] }).ok && as('pt2', 'evPeerSubmit', { ratings: [{ ratee: P.pt1.emp, att: [2, 2], perf: [2, 2] }] }).ok, '2 前置：計時甲有兩位同事評');
-  setToday(app, '2026-10-15');
+  setToday(app, '2026-10-08');   // 公布（10 號）前打分；公布後不能改分（fx1223 #2）
   ok(as('sm', 'evSupSave', { emp: P.ft1.emp, quarter: '2026-Q3', kpi: { k1: { sel: 'A' } } }).ok, '2 前置：店長打正職丙 KPI');
+  setToday(app, '2026-10-15');
   const fin = as('hrHm', 'evFinalize', { unit: 'mzt-gf', quarter: '2026-Q3' });
   ok(fin.ok, '2 前置：定稿', fin);
   const stored = (emp) => { const h = finRows(app)[0]; const row = finRows(app).find((r) => r[h.indexOf('emp_no')] === emp); return row ? JSON.parse(row[h.indexOf('result')]) : null; };

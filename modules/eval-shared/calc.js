@@ -8,7 +8,8 @@
 export const EV_FT_ATT_FACTOR = 1.2;
 export const EV_KPI_SKILL_FACTOR = { A: 1, B: 0.8, C: 0.6, D: 0.4 };
 
-export function evRound1(n) { return Math.round(n * 10) / 10; }
+// 同 EvalCalc.gs evRound1_：先收斂到 12 位有效數字再取整，浮點誤差不會讓 .x5 少進一位（2026-12-23）
+export function evRound1(n) { return Math.round(Number((n * 10).toPrecision(12))) / 10; }
 
 export function evRaterTotal(scores) {
   if (!scores || scores.length === 0) return null;

@@ -57,7 +57,9 @@ export function mountSelf(el, ctx) {
     company.addEventListener('input', save);
 
     const peersBox = el.querySelector('[data-role="peers"]');
-    const opts = '<option value="">選同事</option>' + d.peers.map((p) => `<option value="${esc(p.emp)}">${esc(p.name)}</option>`).join('');
+    const nameCount = {};
+    d.peers.forEach((p) => { nameCount[p.name] = (nameCount[p.name] || 0) + 1; });   // 同店同名加編號（fx1223）
+    const opts = '<option value="">選同事</option>' + d.peers.map((p) => `<option value="${esc(p.emp)}">${esc(p.name)}${nameCount[p.name] > 1 ? `（${esc(p.emp)}）` : ''}</option>`).join('');
     let rowSeq = 0;
     function addRow(v) {
       v = v || {};

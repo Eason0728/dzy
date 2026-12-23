@@ -154,7 +154,10 @@ for (const p of ds.people.filter((x) => ds.byUnit[x.unit])) {
   const q4 = r2.data.quarters.find((x) => x.quarter === QUARTER);
   if (exp) {
     if (ok(!!q4, `B ${p.key} 1/12 看得到 ${QUARTER}`)) {
-      ok(near(q4.total, exp.total) && near(q4.attitude, exp.attitude) && near(q4.performance, exp.performance) && q4.grade === exp.grade && q4.wageIdx === exp.wageIdx, `B ${p.key} 我的成績數字`, { q4, exp });
+      // 只有 1 位同事評時不拆態度／表現（本人拿小計×2−自評就是那一位給的合計；fx1223 #9）→ 只比實際分數，正職表現（主管 KPI）照給
+      const split1 = exp.peerCount === 1;
+      const wantAtt = split1 ? null : exp.attitude, wantPerf = split1 && p.title === 'pt' ? null : exp.performance;
+      ok(near(q4.total, exp.total) && near(q4.attitude, wantAtt) && near(q4.performance, wantPerf) && q4.grade === exp.grade && q4.wageIdx === exp.wageIdx && (!!q4.splitHidden === split1), `B ${p.key} 我的成績數字${split1 ? '（1 位同事：只給實際分數）' : ''}`, { q4, exp });
       ok(exp.peerCount < 2 ? (q4.attItems === null && q4.itemsHidden === true) : Array.isArray(q4.attItems), `B ${p.key} 本人逐題守門（同事 ${exp.peerCount} 位）`);
       ok(q4.feedback === ((exp.supRow && exp.supRow.feedback) || ''), `B ${p.key} 主管回饋文字`, [q4.feedback, exp.supRow && exp.supRow.feedback]);
     }
@@ -465,6 +468,10 @@ function expectReview(R, T) {
   const hmT = tok(ds.hq.hm.key);
   const u = 'mala-gf';
   const beforeRows = post(sb, 'evUnitResults', { unit: u, quarter: QUARTER }, A).data.rows;
+  // 填寫期間不能定稿（fx1223 #5）；6 號起可以
+  be.today = TODAY_FILL;
+  ok(post(sb, 'evFinalize', { unit: u, quarter: QUARTER }, hmT).error === 'window_open', 'G 填寫期間（1/3）定稿 → window_open');
+  be.today = TODAY_CLOSED;
   const fin = post(sb, 'evFinalize', { unit: u, quarter: QUARTER }, hmT);
   ok(fin.ok, 'G 定稿', fin);
   const expSkipped = beforeRows.filter((r) => r.result && r.kind === 'ft' && r.result.performance === null).map((r) => r.name).sort();
