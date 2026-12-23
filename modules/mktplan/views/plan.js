@@ -1,5 +1,8 @@
 /**
  * 年度計畫畫面（唯一的分頁）。
+ *   兩種看法（工具列左邊切換，只放記憶體，預設總覽）：
+ *     全年總覽：一張面板 12 格（本月主軸＋檔期＋其他項目數量），點月份進該月細表；搜尋時其他項目命中的也列出來。
+ *     每月細表：下面的電腦總表／手機單月。正在編輯或找回草稿時一定在細表。
  *   電腦：全年總表（左欄＝月份＋本月主軸、W1–W4 四欄、欄頭與月份快速跳轉固定在上方），今年的計畫標出本月並捲到本月。
  *   手機（≤860px）：一次看一個月，上方左右滑的月份列切換。
  *   空的項目列收起來（只顯示有內容、正在編輯、或剛按「＋項目」展開的列）；展開狀態只放記憶體。
@@ -11,7 +14,7 @@
 
 import {
   ROW_KINDS, WEEKS, TEXT_MAX, DEFAULT_KIND_LABELS,
-  keyOf, parseKey, normText, charCount, taipeiNow, errText, highlight, placeMenu
+  keyOf, parseKey, normText, charCount, taipeiNow, weekDays, weekOf, errText, highlight, placeMenu
 } from '../lib.js';
 import {
   cellName, askDiscard, askConflict, showHistory, showImportPreview, showImportRefused, askNewPlan
@@ -40,6 +43,7 @@ export function mountPlan(el, ctx) {
     loaded: false,      // 目前選的計畫資料已讀回
     loadErr: null,
     month: 1,
+    view: 'year',       // year＝全年總覽、month＝每月細表
     q: '',
     open: new Set(),    // 使用者自己展開的空項目列 '<月>|<項目>'（只放記憶體，換計畫就清掉）
     ed: null, draft: '', edVer: 0, edErr: '', saving: false
@@ -138,6 +142,7 @@ export function mountPlan(el, ctx) {
     el.innerHTML = `<div class="mp-screen">
         <div class="mp-bar">
           <div class="mp-tools">
+            <div class="mp-seg" role="group" aria-label="看法"><button type="button" data-a="v-year">全年總覽</button><button type="button" data-a="v-month">每月細表</button></div>
             <select class="input" data-role="brand" aria-label="品牌"></select>
             <select class="input" data-role="year" aria-label="年度"></select>
             <input class="input mp-q" type="search" data-role="q" placeholder="搜尋檔期、聯名…" aria-label="搜尋" autocomplete="off">
@@ -221,6 +226,7 @@ export function mountPlan(el, ctx) {
     ys.innerHTML = yearList().map((y) => `<option value="${y}">${y} 年</option>`).join('');
     ys.value = String(st.year);
     const has = !!st.planId && st.loaded;
+    ['year', 'month'].forEach((v) => $(`[data-a=v-${v}]`).setAttribute('aria-pressed', String(st.view === v)));
     ['import', 'export', 'print'].forEach((a) => { const b = $(`[data-a=${a}]`); if (b) b.disabled = !has; });
     const status = $('[data-role=status]');
     if (status) {
@@ -341,12 +347,42 @@ export function mountPlan(el, ctx) {
     const mo = `<th class="mp-mo" rowspan="${span}" scope="rowgroup"><div class="mp-mo-in${themeEd}"><strong>${m} 月</strong>${isNow(m) ? '<span class="mp-now-tag" data-role="mp-now">本月</span>' : ''}${cellHtml(m, 'theme', 0, 'mp-th')}</div></th>`;
     const adds = `<td class="mp-adds" colspan="5">${hidden.map((kind) => addRowHtml(m, kind, 'mp-add')).join('')}</td>`;
     if (!shown.length) return `<tr class="mp-blank">${mo}${adds}</tr>`;
-    const rows = shown.map((kind, i) => `<tr class="mp-k-${kind}${rowHasText(m, kind) ? '' : ' mp-fresh'}">${i ? '' : mo}<th class="mp-k mp-k-${kind}" scope="row">${esc(kindLabel(kind))}</th>${WEEKS.map((w) => `<td class="mp-w">${cellHtml(m, kind, w)}</td>`).join('')}</tr>`).join('');
+    const rows = shown.map((kind, i) => `<tr class="mp-k-${kind}${rowHasText(m, kind) ? '' : ' mp-fresh'}">${i ? '' : mo}<th class="mp-k mp-k-${kind}" scope="row">${esc(kindLabel(kind))}</th>${WEEKS.map((w) => `<td class="mp-w${isWk(m, w) ? ' is-wk' : ''}">${cellHtml(m, kind, w)}</td>`).join('')}</tr>`).join('');
     return rows + (hidden.length ? `<tr class="mp-addrow">${adds}</tr>` : '');
   }
 
+  // ── 全年總覽：一張紙 12 格，每格＝主軸＋檔期；搜尋時連其他項目符合的也列出來 ──
+  const isWk = (m, w) => isNow(m) && w === weekOf(now.day);
+  const wkText = (m, w) => weekDays(st.year, m, w).join('–');
+  function yearCellHtml(m) {
+    const theme = txt(keyOf(m, 'theme', 0));
+    const x = q().toLowerCase();
+    const line = (kind, w) => {
+      const t = txt(keyOf(m, kind, w));
+      const found = !!x && t.toLowerCase().includes(x);
+      if (!t || (kind !== 'event' && !found)) return '';
+      return `<span class="mp-y-e${isWk(m, w) ? ' is-wk' : ''}${found ? ' is-hit' : ''}"><time>${wkText(m, w)}</time><span>${highlight(esc, t, q())}</span></span>`;
+    };
+    const lines = ROW_KINDS.map((kind) => WEEKS.map((w) => line(kind, w)).join('')).join('');
+    const rest = ROW_KINDS.slice(1).map((kind) => [kind, WEEKS.filter((w) => txt(keyOf(m, kind, w))).length]).filter((r) => r[1]).map(([kind, n]) => `${esc(kindLabel(kind))} ${n}`).join('　');
+    const none = !monthHasText(m);
+    return `<button type="button" class="mp-y${isNow(m) ? ' is-now' : ''}${none ? ' is-none' : ''}" data-a="openmonth" data-m="${m}"${isNow(m) ? ' aria-current="date"' : ''}>
+      <span class="mp-y-h">${m} 月${isNow(m) ? '<span class="mp-now-tag">本月</span>' : ''}</span>
+      <span class="mp-y-t${theme ? '' : ' is-empty'}">${none ? '還沒安排' : theme ? highlight(esc, theme, q()) : '未填主軸'}</span>${lines}${rest ? `<span class="mp-y-f">${rest}</span>` : ''}</button>`;
+  }
+
+  async function setView(v, m) {
+    if (v === st.view && !m) return;   // 按已經選中的那一顆：什麼都不動（編輯中也不問要不要放棄）
+    if (!(await leaveEdit())) return;
+    st.view = v;
+    if (m) st.month = m;
+    syncToolbar();   // 載入中或讀取失敗時 draw() 不重畫工具列，選中狀態這裡先換
+    draw();
+    if (v === 'month' && !phone) jumpToMonth(st.month); else window.scrollTo(0, 0);
+  }
+
   function tableHtml(ms) {
-    const head = `<thead><tr><th class="mp-hm">月份與主軸</th><th class="mp-hk">項目</th>${WEEKS.map((w) => `<th class="mp-hw">W${w}</th>`).join('')}</tr></thead>`;
+    const head = `<thead><tr><th class="mp-hm">月份與主軸</th><th class="mp-hk">項目</th>${WEEKS.map((w) => `<th class="mp-hw">W${w}<span class="mp-wd">${w < 4 ? `${w * 7 - 6}–${w * 7} 日` : '22 日–月底'}</span></th>`).join('')}</tr></thead>`;
     const cols = '<colgroup><col class="mp-c1"><col class="mp-c2"><col><col><col><col></colgroup>';
     const bodies = ms.map((m) => `<tbody data-m="${m}"${isNow(m) ? ' class="is-now"' : ''}>${monthRowsHtml(m)}</tbody>`).join('');
     return `<table class="mp-tbl" data-role="mp-table">${cols}${head}${bodies}</table>`;
@@ -357,7 +393,7 @@ export function mountPlan(el, ctx) {
     if (!rowShown(m, kind)) return canEdit() ? addRowHtml(m, kind, 'mp-additem') : '';
     const used = WEEKS.filter((w) => !!txt(keyOf(m, kind, w)) || st.ed === keyOf(m, kind, w));
     const rest = canEdit() ? WEEKS.filter((w) => !used.includes(w)) : [];
-    const rows = used.map((w) => `<div class="mp-r${st.ed === keyOf(m, kind, w) ? ' is-ed' : ''}"><span>W${w}</span>${cellHtml(m, kind, w)}</div>`).join('');
+    const rows = used.map((w) => `<div class="mp-r${st.ed === keyOf(m, kind, w) ? ' is-ed' : ''}"><span>W${w}<span class="mp-wd">${wkText(m, w)}</span></span>${cellHtml(m, kind, w)}</div>`).join('');
     const chips = rest.map((w) => {
       const k = keyOf(m, kind, w);
       return `<button type="button" class="mp-c is-empty mp-chip" data-k="${k}" aria-label="${esc(nm(k))}：空白">＋W${w}</button>`;
@@ -378,7 +414,7 @@ export function mountPlan(el, ctx) {
     const msg = plans.length ? `${name}還沒有計畫。` : '還沒有任何年度計畫。';
     if (canEdit()) {
       return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p>
-        <p>建好之後是 12 個月的空白表：按月份裡的「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
+        <p>建好之後是 12 個月的空白表：在全年總覽點月份進到細表，按「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
         <button type="button" class="btn btn-primary" data-a="mk">建立 ${name}計畫</button></div>`;
     }
     return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p><p>請行銷部同仁先新增。</p></div>`;
@@ -393,9 +429,12 @@ export function mountPlan(el, ctx) {
       return;   // 載入中或失敗的畫面由 loadPlan 自己放
     } else {
       const ms = visibleMonths();
+      if (st.ed) st.view = 'month';   // 正在改（含找回的草稿）一定要看得到
       let inner;
       if (!ms.length) {
         inner = `<div class="mp-none" data-role="mp-nohit">找不到「${esc(q())}」，換個字試試。</div>`;
+      } else if (st.view === 'year') {
+        inner = `<div class="mp-year" data-role="mp-year">${ms.map(yearCellHtml).join('')}</div>`;
       } else if (phone) {
         if (st.ed) st.month = parseKey(st.ed).month;   // 正在改的那一格一定要看得到（電腦捲到別的月再縮成手機時）
         if (!ms.includes(st.month)) st.month = ms[0];
@@ -405,7 +444,7 @@ export function mountPlan(el, ctx) {
       }
       const oldBar = $('.mp-months');
       const left = oldBar ? oldBar.scrollLeft : 0;
-      setBody(monthsBarHtml() + inner);
+      setBody((st.view === 'year' ? '' : monthsBarHtml()) + inner);
       showMonthInStrip(left);
     }
     buildPrint();
@@ -931,6 +970,9 @@ export function mountPlan(el, ctx) {
     if (b.dataset.k) { await editCell(b.dataset.k); return; }
     if (b.dataset.m && b.classList.contains('mp-mb')) { await gotoMonth(Number(b.dataset.m), false); return; }
     switch (a) {
+      case 'v-year': await setView('year'); break;
+      case 'v-month': await setView('month'); break;
+      case 'openmonth': await setView('month', Number(b.dataset.m)); break;
       case 'addrow': openRow(b.dataset.row); break;
       case 'retry': await boot(); break;
       case 'retry-plan': await loadPlan(true); break;

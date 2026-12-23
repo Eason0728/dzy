@@ -196,7 +196,21 @@ def go(env, page, ready='[data-keep=mktplan] .mp-wrap [data-role=body], [data-ke
     page.wait_for_selector(ready, timeout=15000)
 
 
+def wait_loaded(page):
+    """計畫讀回來了（全年總覽、電腦細表、手機單月，任一種畫面都算）"""
+    page.wait_for_selector('[data-keep=mktplan] .mp-year, [data-keep=mktplan] .mp-tbl, [data-keep=mktplan] .mp-pm', timeout=15000)
+
+
+def to_month(page):
+    """畫面預設是「全年總覽」：要操作格子的測試先按「每月細表」（已經在細表就不按）"""
+    if page.locator('[data-keep=mktplan] .mp-year').count():
+        page.locator('[data-keep=mktplan] [data-a=v-month]').click()
+
+
 def wait_table(page):
+    """等計畫讀回來，並切到每月細表"""
+    wait_loaded(page)
+    to_month(page)
     page.wait_for_selector('[data-keep=mktplan] .mp-tbl, [data-keep=mktplan] .mp-pm', timeout=15000)
 
 
