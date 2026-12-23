@@ -20,7 +20,7 @@
 /** 幾項以上要有圖示頁 */
 export const MENU_MIN = 3;
 /** 找不到上層時最多往回試幾次，再不行就直接換網址（不讓使用者卡住） */
-export const SEEK_MAX = 5;
+export const SEEK_MAX = 8;
 
 /** 看得到 n 項 → 要不要有圖示頁 */
 export function needsMenu(n) { return Number.isFinite(n) && n >= MENU_MIN; }

@@ -111,7 +111,7 @@ def main():
             pg.route('http://127.0.0.1:8787/**', lambda r: r.fulfill(status=200, content_type='text/html; charset=utf-8', body='<!doctype html><meta charset="utf-8">假的調撥報表'))
             login(pg, base, user)
             pg.wait_for_selector('[data-role="m-tabs"]', state='attached')
-            if pg.evaluate("() => document.documentElement.getAttribute('data-fz')") != str(fz):   # 跟使用者一樣從「我」頁改字體大小（假後端會記住上一次的）
+            if width <= 860 and pg.evaluate("() => document.documentElement.getAttribute('data-fz')") != str(fz):   # 跟使用者一樣從「我」頁改字體大小（假後端會記住上一次的）
                 pg.click('[data-m-tab="account"]')
                 pg.click('[data-role="m-fs"] [data-fz-set="%d"]' % fz)
                 pg.click('[data-m-tab="home"]')

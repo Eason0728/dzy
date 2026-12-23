@@ -1652,7 +1652,7 @@ function makePhone(startHash) {
   };
   Object.defineProperty(fakeWindow, 'location', { value: fakeLoc, configurable: true });
   fakeWindow.history = {
-    get length() { return st.list.length; },
+    get length() { return st.fixedLen || st.list.length; },   // fixedLen：模擬到了瀏覽器上限、長度不再變
     get state() { return st.list[st.i].state; },
     pushState(state, _t, h) { st.list.length = st.i + 1; st.list.push({ state, hash: h }); st.i++; },
     replaceState(state, _t, h) { st.list[st.i] = { state, hash: h === undefined ? st.list[st.i].hash : h }; },
@@ -1835,6 +1835,18 @@ await at('手機（嵌入頁）：嵌入頁自己疊了歷史，左上角返回�
     await back(); assert.equal(hash(), '#/demo-dy', how); assert.equal(icItems(appEl).length, 4, how);
     await back(); assert.equal(hash(), '#/home', how);
   }
+});
+
+await at('手機（嵌入頁）：往回退的途中嵌入頁回報換了分頁，不會打斷返回', async () => {
+  const { cap, appEl, st, hash } = await dynCase('#/demo-dy');
+  cap.ctx.tabs(tabsOf(4)); await flush();
+  dispatchClick(icItems(appEl)[1]); await flush();
+  st.fixedLen = st.list.length;
+  st.framePush(); st.framePush();   // 殼看不出來多了兩筆 → 返回要分幾次
+  dispatchClick(mBack(appEl)); await flush();
+  cap.ctx.nav('d1');
+  await new Promise((r) => setTimeout(r, 1600)); await flush();
+  assert.equal(hash(), '#/demo-dy'); assert.equal(icItems(appEl).length, 4);
 });
 
 await at('手機（嵌入頁）：等不到項目 → 8 秒後露出嵌入頁原本的畫面；之後項目來了換回圖示頁', async () => {

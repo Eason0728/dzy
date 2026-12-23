@@ -2199,6 +2199,7 @@ const MENU_EMPTY_FIRST_MS = 6000;  // 收到第一次「沒有分頁」（多半
 const MENU_EMPTY_AGAIN_MS = 1500;  // 又收到一次「沒有分頁」（選門市、登入失敗、只有一頁）再等多久
 const SEEK_WAIT_MS = 450;        // 往回後等不到 popstate（退掉的是嵌入頁的紀錄）多久再退一次
 const FRAME_POLL_MS = 500;
+const GO_SETTLE_MS = 600;        // 請嵌入頁換分頁後多久算換好了
 const HISTORY_MAX = 50;          // 瀏覽器一個分頁最多留幾筆歷史（Chrome、Safari 都是 50）
 
 /** 這個人在這個功能底下看得到的項目（圖示頁、要不要圖示頁都看這份） */
@@ -2347,7 +2348,12 @@ function watchFrameHistory(on) {
 
 /** 模組自己要換頁（ctx.nav）→ 回 true 才真的換。圖示頁開著時一律不換（只記下嵌入頁停在哪） */
 function mobileModuleNav(manifest, viewId) {
-  if (menuState) { menuAt[manifest.id] = viewId; return false; }
+  if (seek) { menuAt[manifest.id] = viewId; return false; }   // 正在往回退：嵌入頁跟著退才回報的，不是人點的，不可以打斷返回
+  if (menuState) {
+    if (menuAt[manifest.id] !== viewId) guardAtLimit(manifest);
+    menuAt[manifest.id] = viewId;
+    return false;
+  }
   const x = itemExpect;
   itemExpect = null;
   // 剛點進某一項，嵌入頁卻回報它回到圖示頁時停的那一項（按返回時嵌入頁跟著退，訊息晚到）→ 再請它去一次，不跟著它跑
@@ -2356,11 +2362,17 @@ function mobileModuleNav(manifest, viewId) {
     callOnRoute(manifest);
     return false;
   }
-  // 歷史筆數到瀏覽器上限後長度不再變，看不出嵌入頁有沒有疊紀錄 → 它換了分頁就當作疊了一筆
-  if (manifest.dynamicTabs && window.history.length >= HISTORY_MAX && navCur && navCur.lvl === 'item' && currentView !== viewId && !seek) {
-    applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 1), hash: window.location.hash }]);
-  }
+  if (currentView !== viewId) guardAtLimit(manifest);
   return true;
+}
+
+/**
+ * 歷史筆數到瀏覽器上限後長度不再變，看不出嵌入頁有沒有疊紀錄 → 它剛換過分頁時一律在最上面補一筆，返回才會先碰到殼的紀錄。
+ * 底下實際多了幾筆不知道，就當 0：算少了只是往回分兩三次（goSeek 會補），算多了會退過頭。
+ */
+function guardAtLimit(manifest) {
+  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || !navCur || navCur.mod !== manifest.id) return;
+  applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 0), hash: window.location.hash }]);
 }
 
 function callOnRoute(manifest) {
@@ -2548,6 +2560,7 @@ function showItem(manifest, viewId, params) {
   currentCtx.viewId = viewId;
   currentCtx.params = params || {};
   if (!same) callOnRoute(manifest);
+  if (manifest.dynamicTabs) { const at = navCur; setTimeout(() => { if (navCur === at) guardAtLimit(manifest); }, GO_SETTLE_MS); }   // 嵌入頁收到「去某一項」會自己換網址
 }
 
 /** 換網址、拿掉標籤（給電腦寬度用；之後又變回手機寬度會重新補） */
