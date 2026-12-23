@@ -7,6 +7,7 @@
  *   - 標記時存下當下金額；之後解鎖重算金額不同 → 紅字「金額已變動」（不擋解鎖）
  *   - 帳號預設遮中段；「看帳號全碼」一家店一次、每次在薪資後端留操作紀錄；匯出 CSV 一律只有遮中段的帳號
  * 權限：要 platform.remit＋薪資門市（payroll.store@X；admin／財務部＝全部），少一個後端就擋，這裡顯示原因。
+ * 2026-12-23：只有頂部工具列（月份、匯出）換成新樣式；下面的表格、動作、看帳號全碼、CSV 一律照舊。
  */
 'use strict';
 
@@ -27,13 +28,13 @@ export function mountSalary(el, ctx) {
 
   function toolbar() {
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === ym ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
-    return `<div class="card stack">
-      <div class="remit-bar">
-        <label class="field-label" for="salary-ym">薪資月份</label>
-        <select class="input" id="salary-ym" data-role="ym" style="width:auto">${months}</select>
+    return `<div class="rmx-root rmx-top" data-role="salary-top">
+      <div class="rmx-bar">
+        <span class="rmx-mo"><label class="rmx-lbl" for="salary-ym">薪資月份</label><span class="rmx-selw"><select class="rmx-sel" id="salary-ym" data-role="ym">${months}</select></span></span>
+        <span class="rmx-sp"></span>
         <button type="button" class="btn btn-secondary" data-act="export">匯出（Excel 可開，帳號遮中段）</button>
       </div>
-      <p class="field-hint">只列已鎖定的門市；實付 0 不列；負數標紅、不能標記。標記後薪資若解鎖重算、金額不同，會標紅「金額已變動」。這裡標記不會推進損益。</p>
+      <p class="rmx-hint">只列已鎖定的門市；實付 0 不列；負數標紅、不能標記。標記後薪資若解鎖重算、金額不同，會標紅「金額已變動」。這裡標記不會推進損益。</p>
     </div>`;
   }
 

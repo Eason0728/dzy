@@ -1,60 +1,41 @@
 /**
  * 知識庫：搜尋、狀態篩選、新增／編輯、上架／下架、看歷史並「回到這個版本」（把快照帶回編輯框，仍要按儲存才生效）。
  * 寫入鈕在試跑模式鎖住。到期日用台北今天比對，已過期或 14 天內到期會標出來。
+ * 2026-12-23 改外觀（只改畫面）：一題一列（問題、找誰、有效到、更新），上方用 全部／上架中／草稿／已下架／快到期 切換（切換在前端分組，不另外打請求；
+ * 搜尋照舊送 aihKbList{q}）；編輯、下架（或上架）、歷史收進每列的「⋯」，送出的請求與確認步驟跟以前一樣；點一列展開看完整答案。
  */
 'use strict';
 
-import { h, clear, errText, busyBtn, lockIfDryrun, loadPages, pageLabel, taipeiDay, keepPlace } from '../lib.js';
+import { h, clear, errText, busyBtn, lockIfDryrun, loadPages, pageLabel, taipeiDay, keepPlace, dotsMenu, mdHmOf, mdOf, metaParts } from '../lib.js';
 import { createEditor } from '../editor.js';
 
 const STATUS_ZH = { live: '上架中', draft: '草稿', off: '已下架' };
 const ACTION_ZH = { create: '新增', publish: '上架', unpublish: '下架', update: '修改', pause_on: '暫停小幫手', pause_off: '恢復小幫手', expire: '到期下架' };
+const SEGS = [['all', '全部'], ['live', '上架中'], ['draft', '草稿'], ['off', '已下架'], ['soon', '快到期']];
 
 function addDays(ymd, n) {
   const d = new Date(Date.parse(ymd + 'T00:00:00Z') + n * 86400000);
   return d.toISOString().slice(0, 10);
 }
 
-export function mountKb(el, ctx) {
+export function mountKb(el, ctx, shared) {
   let alive = true;
   let q = '';
-  let status = '';
-  const filter = h('div', { class: 'aim-filter' });
-  const search = h('input', { class: 'input', type: 'search', placeholder: '搜尋問題、答案、找誰', 'data-role': 'kb-search', 'aria-label': '搜尋知識庫' });
-  const sel = h('select', { class: 'input', 'data-role': 'kb-status', 'aria-label': '狀態' }, [
-    h('option', { value: '' }, '全部狀態'), h('option', { value: 'live' }, '上架中'), h('option', { value: 'draft' }, '草稿'), h('option', { value: 'off' }, '已下架')
-  ]);
-  const addBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-primary', 'data-act': 'kb-new' }, '新增一題'));
-  filter.appendChild(search); filter.appendChild(sel); filter.appendChild(addBtn);
+  let seg = 'live';
+  let items = [];
+  let pages = [];
+  const search = h('input', { class: 'aim-search', type: 'search', placeholder: '搜尋問題、答案、找誰', 'data-role': 'kb-search', 'aria-label': '搜尋知識庫', autocomplete: 'off' });
+  const segEl = h('div', { class: 'aim-seg', role: 'group', 'aria-label': '狀態', 'data-role': 'kb-status' });
+  const addBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-primary', 'data-act': 'kb-new' }, '＋ 新增一題'));
+  const bar = h('div', { class: 'aim-bar' }, [search, segEl, h('span', { class: 'aim-sp' }), addBtn]);
   const newHost = h('div', { 'data-role': 'kb-new-host' });
   const list = h('div', { 'data-role': 'kb-list' });
-  el.appendChild(filter); el.appendChild(newHost); el.appendChild(list);
+  el.appendChild(bar); el.appendChild(newHost); el.appendChild(list);
 
   let timer = null;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = search.value.trim(); load(); }, 250); });
-  sel.addEventListener('change', () => { status = sel.value; load(); });
 
-  // stayId：重新載入後停在這張卡的位置（上架、下架、儲存後用），不先清空清單，畫面才不會縮回頂端
-  async function load(stayId) {
-    const back = stayId ? keepPlace(list, stayId) : null;
-    if (!back) { clear(list); list.appendChild(h('p', { class: 'aim-note' }, '載入中…')); }
-    const payload = {};
-    if (q) payload.q = q;
-    if (status) payload.status = status;
-    const [r, pages] = await Promise.all([ctx.api.call('platform', 'aihKbList', payload), loadPages()]);
-    if (!alive) return;
-    clear(list);
-    if (!r || !r.ok) {
-      list.appendChild(h('div', { class: 'card' }, [h('p', null, r && r.error === 'not_inited' ? '小幫手還沒初始化。請系統管理者按上方的「初始化小幫手」。' : errText(r))]));
-      return;
-    }
-    const items = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-    list.appendChild(h('p', { class: 'aim-note', 'data-role': 'kb-count' }, '共 ' + items.length + ' 題'));
-    if (!items.length) list.appendChild(h('div', { class: 'card' }, [h('p', null, q || status ? '沒有符合的題目。' : '知識庫還是空的。可以按上方「匯入初始知識庫」，或按「新增一題」。')]));
-    items.forEach((it) => list.appendChild(card(it, pages)));
-    if (back) back();
-  }
-
+  // 「快到期」的門檻沿用改版前：expires_at ≤ 今天 起算 14 天內（已過期的也算，另標紅）
   function expireTag(it) {
     if (it.status !== 'live') return '';
     const today = taipeiDay();
@@ -62,24 +43,72 @@ export function mountKb(el, ctx) {
     if (it.expires_at <= addDays(today, 14)) return '　·　⚠ 快到期';
     return '';
   }
+  const inSeg = (it, s) => s === 'all' || (s === 'soon' ? expireTag(it) !== '' : it.status === s);
 
-  function card(it, pages) {
-    const box = h('div', { class: 'aim-item', 'data-role': 'kb-item', 'data-id': it.id, 'data-status': it.status });
-    box.appendChild(h('div', { class: 'aim-q', 'data-role': 'kb-q' }, it.question));
-    box.appendChild(h('div', { class: 'aim-a', 'data-role': 'kb-a' }, it.answer));
-    box.appendChild(h('div', { class: 'aim-meta' }, [
-      (STATUS_ZH[it.status] || it.status) + '　·　' + pageLabel(pages, it.m, it.v) + (it.who ? '　·　找誰：' + it.who : '') +
-      '　·　有效到 ' + (it.expires_at || '—') + expireTag(it) + (it.updated_by ? '　·　' + it.updated_by + ' 更新' : '')
-    ]));
-    const msg = h('p', { class: 'field-hint', 'data-role': 'kb-msg' });
-    const act = h('div', { class: 'aim-act' });
-    const editBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'edit' }, '編輯'));
-    const toggleBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-secondary', 'data-act': it.status === 'live' ? 'off' : 'on' }, it.status === 'live' ? '下架' : '上架'));
-    const histBtn = h('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'hist' }, '歷史');
-    act.appendChild(editBtn); act.appendChild(toggleBtn); act.appendChild(histBtn);
-    box.appendChild(act); box.appendChild(msg);
-    const zone = h('div');
-    box.appendChild(zone);
+  function drawSegs() {
+    clear(segEl);
+    SEGS.forEach(([k, label]) => {
+      const n = items.filter((it) => inSeg(it, k)).length;
+      const b = h('button', { type: 'button', class: (k === seg ? 'is-on ' : '') + (k === 'soon' && n ? 'is-warn' : ''), 'data-s': k, 'aria-pressed': k === seg ? 'true' : 'false' }, [label, h('span', { class: 'n' }, String(n))]);
+      b.addEventListener('click', () => { seg = k; drawSegs(); render(); });
+      segEl.appendChild(b);
+    });
+    const on = segEl.querySelector('.is-on');
+    if (on && on.scrollIntoView && segEl.scrollWidth > segEl.clientWidth) segEl.scrollLeft = Math.max(0, on.offsetLeft - 40);   // 手機分段太長要左右滑：目前選的那顆留在看得到的地方
+  }
+
+  // stayId：重新載入後停在這一列的位置（上架、下架、儲存後用），不先清空清單，畫面才不會縮回頂端
+  async function load(stayId) {
+    const back = stayId ? keepPlace(list, stayId) : null;
+    if (!back) { clear(list); list.appendChild(h('p', { class: 'aim-load' }, '載入中…')); }
+    const payload = {};
+    if (q) payload.q = q;
+    const [r, pg] = await Promise.all([ctx.api.call('platform', 'aihKbList', payload), loadPages()]);
+    if (!alive) return;
+    pages = pg;
+    if (!r || !r.ok) {
+      clear(list);
+      list.appendChild(r && r.error === 'not_inited' && shared && shared.notInited ? shared.notInited(true)
+        : h('div', { class: 'card' }, [h('p', null, r && r.error === 'not_inited' ? '小幫手還沒初始化。請系統管理者按上方的「初始化小幫手」。' : errText(r))]));
+      return;
+    }
+    items = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+    drawSegs();
+    render();
+    if (back) back();
+  }
+
+  function render() {
+    clear(list);
+    const shown = items.filter((it) => inSeg(it, seg));
+    list.appendChild(h('p', { class: 'aim-note', 'data-role': 'kb-count' }, '共 ' + shown.length + ' 題'));
+    const card = h('div', { class: 'aim-card' });
+    const inner = h('div', { class: 'aim-list' });
+    if (!shown.length) {
+      inner.appendChild(h('p', { class: 'aim-empty' }, q || items.length ? '沒有符合的題目。' : '知識庫還是空的。可以到「待回答」分頁右上角的「⋯」匯入初始知識庫，或按「新增一題」。'));
+    } else {
+      inner.appendChild(h('div', { class: 'aim-khd', 'aria-hidden': 'true' }, [h('span', null, '問題'), h('span', null, '找誰'), h('span', null, '有效到'), h('span', null, '更新'), h('span')]));
+      shown.forEach((it) => inner.appendChild(card2(it)));
+    }
+    card.appendChild(inner);
+    list.appendChild(card);
+  }
+
+  function expCell(it) {
+    const tag = expireTag(it);
+    if (tag.indexOf('已過期') !== -1) return h('span', { class: 'aim-pill is-expired', 'data-role': 'kb-exp' }, (it.expires_at ? mdOf(it.expires_at + 'T00:00:00+08:00') + ' ' : '') + '已過期');
+    if (tag) return h('span', { class: 'aim-pill', 'data-role': 'kb-exp' }, mdOf(it.expires_at + 'T00:00:00+08:00') + ' 到期');
+    return h('span', { 'data-role': 'kb-exp' }, it.expires_at || '—');
+  }
+
+  function card2(it) {
+    const box = h('div', { class: 'aim-kitem', 'data-role': 'kb-item', 'data-id': it.id, 'data-status': it.status });
+    const msg = h('p', { class: 'field-hint aim-kmsg', 'data-role': 'kb-msg' });
+    const zone = h('div', { class: 'aim-kx', hidden: true });
+    const zoneEdit = h('div');
+    const zoneHist = h('div');
+    zone.appendChild(zoneEdit); zone.appendChild(zoneHist);
+    const syncZone = () => { zone.hidden = !(zoneEdit.firstChild || zoneHist.firstChild); };
     let editor = null;
     let histOpen = false;
 
@@ -104,31 +133,30 @@ export function mountKb(el, ctx) {
         const saveBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-primary', 'data-act': 'save' }, '儲存'));
         const cancel = h('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'cancel' }, '取消');
         saveBtn.addEventListener('click', save({}, saveBtn));
-        cancel.addEventListener('click', () => { clear(zoneEdit); editor = null; });
+        cancel.addEventListener('click', () => { clear(zoneEdit); editor = null; syncZone(); });
         editor.el.appendChild(h('div', { class: 'aim-act' }, [saveBtn, cancel]));
         zoneEdit.appendChild(editor.el);
       }
       editor.fill(seed);
+      syncZone();
       editor.focus();
     }
-    const zoneEdit = h('div');
-    zone.appendChild(zoneEdit);
-    const zoneHist = h('div');
-    zone.appendChild(zoneHist);
 
-    editBtn.addEventListener('click', () => openEdit(it));
-    toggleBtn.addEventListener('click', async () => {
-      const done = busyBtn(toggleBtn, '處理中');
+    async function onToggle(ev) {
+      const btn = ev.currentTarget;
+      const done = busyBtn(btn, '處理中');
       const r = await ctx.api.call('platform', 'aihKbSave', { id: it.id, expected_updated_at: it.updated_at, status: it.status === 'live' ? 'off' : 'live' });
       if (!alive) return;
       if (!r || !r.ok) { done(true); msg.textContent = errText(r); return; }
       if (r.dryrun) { done(true); ctx.ui.toast('試跑模式：沒有真的更新', 'info'); return; }
       ctx.ui.toast(it.status === 'live' ? '已下架' : '已上架', 'ok');
       load(it.id);
-    });
-    histBtn.addEventListener('click', async () => {
-      if (histOpen) { clear(zoneHist); histOpen = false; return; }
-      const done = busyBtn(histBtn, '讀取中');
+    }
+
+    async function onHist(ev) {
+      const btn = ev.currentTarget;
+      if (histOpen) { clear(zoneHist); histOpen = false; syncZone(); return; }
+      const done = busyBtn(btn, '讀取中');
       const r = await ctx.api.call('platform', 'aihKbHist', { kb_id: it.id });
       if (!alive) return;
       done(true);
@@ -151,15 +179,41 @@ export function mountKb(el, ctx) {
         box2.appendChild(row);
       });
       zoneHist.appendChild(box2);
+      syncZone();
+    }
+
+    const menu = dotsMenu('這一題的更多動作', [
+      { text: '編輯', act: 'edit', locked: true, on: { click: () => openEdit(it) } },
+      { text: it.status === 'live' ? '下架' : '上架', act: it.status === 'live' ? 'off' : 'on', locked: true, on: { click: onToggle } },
+      { text: '歷史', act: 'hist', on: { click: onHist } }
+    ]);
+
+    const qLine = h('div', { class: 'aim-kq' }, [h('div', { class: 'aim-q', 'data-role': 'kb-q' }, it.question)]);
+    if (seg === 'all' && it.status !== 'live') qLine.appendChild(h('span', { class: 'aim-chip is-off' }, STATUS_ZH[it.status] || it.status));
+    const exp = h('div', { class: 'aim-kc c-exp', 'data-l': '有效到' }, [expCell(it)]);
+    const row = h('div', { class: 'aim-krow' + (it.status === 'off' ? ' is-off' : ''), title: pageLabel(pages, it.m, it.v) + expireTag(it) }, [
+      h('div', { class: 'aim-kmain' }, [qLine, h('div', { class: 'aim-a aim-ka', 'data-role': 'kb-a' }, it.answer),
+        h('div', { class: 'aim-meta aim-kd', 'data-role': 'kb-detail' }, metaParts(['這題屬於：' + pageLabel(pages, it.m, it.v), it.source ? '依據：' + it.source : '', STATUS_ZH[it.status] || it.status]))]),
+      h('div', { class: 'aim-kmeta' }, [
+        h('div', { class: 'aim-kc c-who', 'data-l': '找' }, it.who || ''),
+        exp,
+        h('div', { class: 'aim-kc c-upd', 'data-l': '更新' }, [mdOf(it.updated_at) || '—', it.updated_by ? h('small', { title: mdHmOf(it.updated_at) }, it.updated_by) : null])
+      ]),
+      menu
+    ]);
+    row.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('.aim-dw')) return;
+      row.classList.toggle('is-open');
     });
+    box.appendChild(row); box.appendChild(msg); box.appendChild(zone);
     return box;
   }
 
   addBtn.addEventListener('click', async () => {
     if (newHost.firstChild) { clear(newHost); return; }
-    const pages = await loadPages();
+    const pg = await loadPages();
     if (!alive) return;
-    const ed = createEditor({ pages });
+    const ed = createEditor({ pages: pg });
     ed.fill({});
     const msg = h('p', { class: 'field-hint' });
     const draftBtn = lockIfDryrun(h('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'new-draft' }, '存成草稿'));
@@ -176,6 +230,7 @@ export function mountKb(el, ctx) {
       if (r.dryrun) { ctx.ui.toast('試跑模式：沒有真的儲存', 'info'); return; }
       ctx.ui.toast('已新增', 'ok');
       clear(newHost);
+      if (seg !== 'all' && seg !== st) { seg = st; }   // 切到剛存的那個狀態，才看得到這一題
       load();
     };
     draftBtn.addEventListener('click', submit('draft', draftBtn));
@@ -183,7 +238,7 @@ export function mountKb(el, ctx) {
     cancel.addEventListener('click', () => clear(newHost));
     ed.el.appendChild(h('div', { class: 'aim-act' }, [liveBtn, draftBtn, cancel]));
     ed.el.appendChild(msg);
-    newHost.appendChild(h('div', { class: 'card' }, [ed.el]));
+    newHost.appendChild(h('div', { class: 'aim-card aim-pad' }, [ed.el]));
     ed.focus();
   });
 

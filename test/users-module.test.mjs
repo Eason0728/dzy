@@ -370,7 +370,7 @@ t('模組本體：badge() 回 null（人員數不是待辦，不該顯示在首�
 // B. 清單渲染／角色與節點顯示中文
 // ============================================================
 
-await at('清單渲染：listUsers 回來的資料畫成表格列，欄位含 id/帳號/姓名/角色/節點/狀態/時間', async () => {
+await at('清單渲染：listUsers 回來的資料畫成表格列（四欄：姓名＋帳號小字、角色、看得到的範圍、最後登入）；ID、建立時間在明細面板', async () => {
   const root = new FakeElement('div');
   const { ctx, state } = makeFakeCtx();
   state.apiHandlers.listUsers = () => ({
@@ -391,9 +391,26 @@ await at('清單渲染：listUsers 回來的資料畫成表格列，欄位含 id
 
   const cellsOf = (row) => findAllDescendants(row, (n) => n.tagName === 'TD');
   const row1 = cellsOf(rows[0]);
-  assert.equal(row1[0].innerHTML, 'u001', 'id 欄');
-  assert.equal(row1[1].innerHTML, 'acc1', '帳號欄');
-  assert.equal(row1[2].innerHTML, '王會計', '姓名欄');
+  assert.equal(row1.length, 5, '四個資料欄＋一個動作欄（改版前是 9 欄）');
+  assert.equal(byRole(rows[0], 'user-name').innerHTML, '王會計', '姓名');
+  assert.equal(byRole(rows[0], 'user-account').innerHTML, 'acc1', '帳號（姓名下面的小字）');
+  const th = findAllDescendants(root, (n) => n.tagName === 'TH').map((n) => n.textContent);
+  assert.deepEqual(th.slice(0, 4), ['姓名', '角色', '看得到的範圍', '最後登入'], '表頭四欄');
+
+  // ID、建立時間不在清單上，點一列開明細才看得到
+  assert.equal(rows[0].getAttribute('data-id'), 'u001', 'data-id 保留在列上');
+  fireClick(byRole(rows[0], 'user-name'));
+  await flush();
+  const panel = byRole(root, 'panel');
+  assert.equal(panel.getAttribute('data-open'), '1', '點一列開明細面板');
+  const dd = (k) => findDescendant(panel, (n) => n.getAttribute && n.getAttribute('data-k') === k);
+  assert.equal(dd('id').innerHTML, 'u001', '明細：ID');
+  assert.equal(dd('username').innerHTML, 'acc1', '明細：帳號');
+  assert.equal(dd('created').innerHTML, '2026-08-01 09:00:00', '明細：建立時間（完整）');
+  assert.equal(dd('login').innerHTML, '2026-08-10 18:30:00', '明細：最後登入（完整）');
+  assert.equal(dd('status').children[0].innerHTML, '啟用', '明細：狀態');
+  fireClick(findDescendant(panel, (n) => n.getAttribute && n.getAttribute('data-role') === 'panel-close'));
+  assert.equal(panel.getAttribute('data-open'), '0', '關閉明細');
 
   unmount();
 });
@@ -419,29 +436,35 @@ await at('角色與節點顯示中文（不是原始代號）', async () => {
   const row1 = cellsOf(rows[0]);
   const row2 = cellsOf(rows[1]);
 
-  assert.equal(row1[3].innerHTML, '店長', '角色欄應顯示中文，不是 storelead');
-  assert.equal(row1[4].innerHTML, '墨竹亭 光復店', '節點欄應顯示中文，不是 mzt-gf');
-  assert.equal(row2[3].innerHTML, '會計');
-  assert.equal(row2[4].innerHTML, '不限節點', '空節點代號要顯示「不限節點」');
+  assert.equal(row1[1].innerHTML, '店長', '角色欄應顯示中文，不是 storelead');
+  assert.equal(row1[2].innerHTML, '墨竹亭 光復店', '看得到的範圍欄應顯示中文，不是 mzt-gf');
+  assert.equal(row2[1].innerHTML, '會計');
+  assert.equal(row2[2].innerHTML, '不限節點', '空節點代號要顯示「不限節點」');
 
   unmount();
 });
 
-t('狀態欄：active 顯示啟用/停用，不是原始布林值', async () => {
+await at('狀態：停用的整列灰＋「停用」標籤，啟用的不標；明細面板寫啟用／停用', async () => {
   const root = new FakeElement('div');
   const { ctx, state } = makeFakeCtx();
   state.apiHandlers.listUsers = () => ({
     ok: true,
-    data: { users: [makeUser({ id: 'u001', active: true }), makeUser({ id: 'u002', active: false })] }
+    data: { users: [makeUser({ id: 'u001', active: true }), makeUser({ id: 'u002', active: false }), makeUser({ id: 'u003', active: 'FALSE' })] }
   });
   const unmount = mountList(root, ctx);
   await flush();
   const rows = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row');
-  const tagOf = (row) => findDescendant(row, (n) => n.classList && (n.classList.contains('tag-ok') || n.classList.contains('tag-danger')));
-  assert.equal(tagOf(rows[0]).innerHTML, '啟用');
-  assert.equal(tagOf(rows[0]).classList.contains('tag-ok'), true);
+  const tagOf = (row) => byRole(row, 'off-tag');
+  assert.equal(tagOf(rows[0]), null, '啟用的不標');
+  assert.equal(rows[0].classList.contains('is-off'), false);
   assert.equal(tagOf(rows[1]).innerHTML, '停用');
-  assert.equal(tagOf(rows[1]).classList.contains('tag-danger'), true);
+  assert.equal(rows[1].classList.contains('is-off'), true, '停用的整列灰');
+  assert.equal(rows[2].classList.contains('is-off'), true, "active 'FALSE' 字串也算停用");
+  fireClick(byRole(rows[1], 'user-name'));
+  await flush();
+  const dd = findDescendant(byRole(root, 'panel'), (n) => n.getAttribute && n.getAttribute('data-k') === 'status');
+  assert.equal(dd.children[0].innerHTML, '停用');
+  assert.equal(dd.children[0].classList.contains('tag-danger'), true);
   unmount();
 });
 
@@ -459,9 +482,7 @@ await at('危險字元顯示前經過 ctx.fmt.esc() 轉義', async () => {
   const unmount = mountList(root, ctx);
   await flush();
   const rows = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row');
-  const cellsOf = (row) => findAllDescendants(row, (n) => n.tagName === 'TD');
-  const nameCell = cellsOf(rows[0])[2];
-  assert.equal(nameCell.innerHTML, '&lt;script&gt;alert(1)&lt;/script&gt;');
+  assert.equal(byRole(rows[0], 'user-name').innerHTML, '&lt;script&gt;alert(1)&lt;/script&gt;');
   unmount();
 });
 
@@ -487,8 +508,45 @@ await at('建立時間／最後登入：後端回已格式化的 "YYYY-MM-DD HH:
   const rows = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row');
   const cellsOf = (row) => findAllDescendants(row, (n) => n.tagName === 'TD');
   const cells = cellsOf(rows[0]);
-  assert.equal(cells[6].innerHTML, '2026-08-01 09:00:00', '建立時間欄不該是空白');
-  assert.equal(cells[7].innerHTML, '2026-08-10 18:30:00', '最後登入欄不該是空白');
+  assert.equal(cells[3].getAttribute('title'), '2026-08-10 18:30:00', '最後登入欄：游標停上去看到完整時間，不能是空白');
+  assert.ok(cells[3].innerHTML && cells[3].innerHTML !== '—', '清單上的最後登入不能是空白：' + cells[3].innerHTML);
+  fireClick(byRole(rows[0], 'user-name'));
+  await flush();
+  const dd = (k) => findDescendant(byRole(root, 'panel'), (n) => n.getAttribute && n.getAttribute('data-k') === k);
+  assert.equal(dd('created').innerHTML, '2026-08-01 09:00:00', '明細的建立時間不該是空白');
+  assert.equal(dd('login').innerHTML, '2026-08-10 18:30:00', '明細的最後登入不該是空白');
+  unmount();
+});
+
+await at('最後登入的短寫法：今天／昨天／同年月日／跨年；空的顯示「—」，明細也顯示「—」', async () => {
+  const ymd = (offset) => {
+    const base = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const d = new Date(Date.UTC(+base.slice(0, 4), +base.slice(5, 7) - 1, +base.slice(8, 10) + offset));
+    return d.toISOString().slice(0, 10);
+  };
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.listUsers = () => ({
+    ok: true,
+    data: { users: [
+      makeUser({ id: 'u001', last_login_at: ymd(0) + ' 09:12:00' }),
+      makeUser({ id: 'u002', last_login_at: ymd(-1) + ' 18:20:00' }),
+      makeUser({ id: 'u003', last_login_at: '2019-03-04 08:00:00' }),
+      makeUser({ id: 'u004', last_login_at: '' })
+    ] }
+  });
+  const unmount = mountList(root, ctx);
+  await flush();
+  const rows = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row');
+  const login = (i) => findAllDescendants(rows[i], (n) => n.tagName === 'TD')[3].innerHTML;
+  assert.equal(login(0), '今天 09:12');
+  assert.equal(login(1), '昨天 18:20');
+  assert.equal(login(2), '2019/03/04', '跨年顯示年份');
+  assert.equal(login(3), '—');
+  fireClick(byRole(rows[3], 'user-name'));
+  await flush();
+  const dd = findDescendant(byRole(root, 'panel'), (n) => n.getAttribute && n.getAttribute('data-k') === 'login');
+  assert.equal(dd.innerHTML, '—');
   unmount();
 });
 
@@ -851,10 +909,13 @@ await at('unmount：開著的重設密碼彈窗也要被關閉，且拿掉 docum
   const { ctx, state } = makeFakeCtx();
   state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [makeUser({ id: 'u001' })] } });
 
-  const beforeCount = ((fakeDocument._listeners && fakeDocument._listeners.keydown) || []).length;
+  const kdCount = () => ((fakeDocument._listeners && fakeDocument._listeners.keydown) || []).length;
+  const beforeMount = kdCount();
 
   const unmount = mountList(root, ctx);
   await flush();
+  // 清單自己有一個 document keydown 監聽（Esc 收起「⋯」選單），卸載時要拿掉；彈窗另外再多一個
+  const beforeCount = kdCount();
   fireClick(byAction(root, 'reset-password'));
   await flush();
 
@@ -868,7 +929,7 @@ await at('unmount：開著的重設密碼彈窗也要被關閉，且拿掉 docum
 
   assert.equal(fakeDocument.body.contains(overlay), false, 'unmount 之後彈窗要被關閉');
   const afterUnmountCount = ((fakeDocument._listeners && fakeDocument._listeners.keydown) || []).length;
-  assert.equal(afterUnmountCount, beforeCount, 'unmount 應該拿掉彈窗註冊的 document keydown 監聽，不能留著');
+  assert.equal(afterUnmountCount, beforeMount, 'unmount 應該拿掉彈窗與清單註冊的 document keydown 監聽，不能留著');
 });
 
 await at('unmount：沒有開著任何彈窗時，unmount 一樣正常運作（不會因為空集合而出錯）', async () => {
@@ -932,7 +993,7 @@ await at('角色清單退路：listRoles 回 {ok:false} 時畫面不崩潰，角
   assert.equal(rows.length, 1, '就算角色清單抓不到，使用者清單還是要正常畫出來，不能整個崩潰');
   const cellsOf = (row) => findAllDescendants(row, (n) => n.tagName === 'TD');
   assert.equal(
-    cellsOf(rows[0])[3].innerHTML,
+    cellsOf(rows[0])[1].innerHTML,
     'accountant',
     'listRoles 失敗時角色欄要退回顯示原始代號，不能空白或壞掉'
   );
@@ -1080,6 +1141,159 @@ await at('試跑模式（dryRun）重設密碼：不顯示「密碼已重設」'
   await flush();
   assert.ok(state.apiCalls.some((c) => c.action === 'resetPassword'), '有送出 resetPassword');
   assert.equal(state.toasts.some((x) => SUCCESS_TOASTS.includes(x.message)), false, '不得顯示成功訊息：' + JSON.stringify(state.toasts));
+  unmount();
+});
+
+// ============================================================
+// K. 2026-12-23 改外觀：「同仁名單」提示、每列「⋯」、明細面板的動作、篩選（只改畫面，請求不變）
+// ============================================================
+
+await at('提示一句：有同仁名單權限 → 「同仁名單」是連到 #/staff 的連結；沒有 → 只有文字', async () => {
+  for (const [can, expectLink] of [[true, true], [false, false]]) {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx();
+    ctx.can = (perm) => (perm === 'platform.staff' ? can : true);
+    state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [] } });
+    const unmount = mountList(root, ctx);
+    await flush();
+    const note = byRole(root, 'note');
+    const link = byRole(note, 'staff-link');
+    const text = findAllDescendants(note, (n) => n.tagName === 'SPAN').map((n) => n.textContent).join('') + (link ? link.textContent : '');
+    if (expectLink) {
+      assert.ok(link, '有權限要有連結');
+      assert.equal(link.tagName, 'A');
+      assert.equal(link.getAttribute('href'), '#/staff');
+      assert.equal(link.textContent, '同仁名單');
+      const kids = note.children.map((n) => n.textContent).join('');
+      assert.equal(kids, '同仁的 DZY 帳號請到「同仁名單」。');
+    } else {
+      assert.equal(link, null, '沒有權限不該有連結');
+      assert.equal(text, '同仁的 DZY 帳號請到「同仁名單」。');
+    }
+    unmount();
+  }
+});
+
+await at('每列「⋯」選單：編輯、重設密碼、停用（停用中的是「啟用」）；自己那列沒有停用／啟用', async () => {
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [
+    makeUser({ id: 'u900', username: 'me1' }),
+    makeUser({ id: 'u002', username: 'other', active: true }),
+    makeUser({ id: 'u003', username: 'off1', active: false })
+  ] } });
+  const unmount = mountList(root, ctx);
+  await flush();
+  const rows = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row');
+  const itemsOf = (row) => findAllDescendants(row, (n) => n.getAttribute && n.getAttribute('role') === 'menuitem').map((n) => [n.getAttribute('data-action'), n.textContent]);
+  assert.ok(byRole(rows[0], 'dots'), '每列有「⋯」');
+  assert.deepEqual(itemsOf(rows[0]), [['edit-user', '編輯'], ['reset-password', '重設密碼']], '自己那列：沒有停用');
+  assert.deepEqual(itemsOf(rows[1]), [['edit-user', '編輯'], ['reset-password', '重設密碼'], ['toggle-active', '停用']]);
+  assert.deepEqual(itemsOf(rows[2]), [['edit-user', '編輯'], ['reset-password', '重設密碼'], ['toggle-active', '啟用']]);
+  assert.equal(findAllDescendants(rows[1], (n) => n.getAttribute && n.getAttribute('role') === 'menu')[0].hidden, true, '選單一開始是收起的');
+  unmount();
+});
+
+await at('明細面板底部也有編輯／重設密碼／停用（手機整頁明細的動作），送出的請求跟「⋯」一樣', async () => {
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [makeUser({ id: 'u002', username: 'other', name: '示範店長', role: 'storelead', node: 'ck' })] } });
+  state.apiHandlers.saveUser = () => ({ ok: true, data: {} });
+  state.apiHandlers.setActive = () => ({ ok: true, data: {} });
+  state.apiHandlers.resetPassword = () => ({ ok: true, data: {} });
+  state.nextConfirm = true;
+  const unmount = mountList(root, ctx);
+  await flush();
+  fireClick(byRole(root, 'user-name'));
+  await flush();
+  const panel = byRole(root, 'panel');
+  assert.deepEqual(allByAction(panel, 'toggle-active').map((n) => n.textContent), ['停用']);
+  // 編輯
+  fireClick(byAction(panel, 'edit-user'));
+  await flush();
+  let overlay = byRole(fakeDocument.body, 'user-form-overlay');
+  byField(overlay, 'name').value = '示範店長（改）';
+  fireClick(byRole(overlay, 'submit'));
+  await flush();
+  assert.deepEqual(state.apiCalls.find((c) => c.action === 'saveUser').payload, { id: 'u002', username: 'other', name: '示範店長（改）', role: 'storelead', node: 'ck' });
+  assert.equal(byRole(root, 'panel').getAttribute('data-open'), '1', '重抓名單後面板仍開著');
+  // 停用
+  fireClick(byAction(byRole(root, 'panel'), 'toggle-active'));
+  await flush();
+  assert.match(state.confirmCalls[0], /^確定要停用「/);
+  assert.deepEqual(state.apiCalls.find((c) => c.action === 'setActive').payload, { id: 'u002', active: false });
+  // 重設密碼
+  fireClick(byAction(byRole(root, 'panel'), 'reset-password'));
+  await flush();
+  overlay = byRole(fakeDocument.body, 'password-form-overlay');
+  byField(overlay, 'newPassword').value = 'longenoughpw1';
+  fireClick(byRole(overlay, 'submit'));
+  await flush();
+  assert.deepEqual(state.apiCalls.find((c) => c.action === 'resetPassword').payload, { id: 'u002', newPassword: 'longenoughpw1' });
+  unmount();
+});
+
+await at('明細面板：自己那列沒有停用鈕、寫明原因；點「回人員清單」／✕ 關閉', async () => {
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [makeUser({ id: 'u900', username: 'me1' })] } });
+  const unmount = mountList(root, ctx);
+  await flush();
+  fireClick(byRole(root, 'user-name'));
+  await flush();
+  const panel = byRole(root, 'panel');
+  assert.equal(allByAction(panel, 'toggle-active').length, 0);
+  assert.ok(findDescendant(panel, (n) => /不能停用自己/.test(n.textContent || '')), '寫明為什麼沒有停用');
+  const closers = findAllDescendants(panel, (n) => n.getAttribute && n.getAttribute('data-role') === 'panel-close');
+  assert.equal(closers.length, 2, '手機的「回人員清單」與電腦的 ✕');
+  fireClick(closers[0]);
+  assert.equal(panel.getAttribute('data-open'), '0');
+  unmount();
+});
+
+await at('篩選：啟用／停用、角色、搜尋（姓名、帳號、角色、範圍）；只動畫面、不打後端', async () => {
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  state.apiHandlers.listUsers = () => ({ ok: true, data: { users: [
+    makeUser({ id: 'u001', username: 'acc1', name: '示範會計乙', role: 'accountant' }),
+    makeUser({ id: 'u002', username: 'lead1', name: '示範店長丙', role: 'storelead', node: 'sxl-gf', active: false }),
+    makeUser({ id: 'u003', username: 'lead2', name: '示範店長丁', role: 'storelead', node: 'ck' })
+  ] } });
+  const unmount = mountList(root, ctx);
+  await flush();
+  const callsBefore = state.apiCalls.length;
+  const ids = () => findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'user-row').map((n) => n.getAttribute('data-id'));
+  const seg = byRole(root, 'status-filter');
+  const segBtn = (v) => findDescendant(seg, (n) => n.getAttribute && n.getAttribute('data-v') === v);
+  assert.deepEqual(['all', 'on', 'off'].map((v) => segBtn(v).textContent), ['全部 3', '啟用 2', '停用 1'], '計數');
+  assert.deepEqual(ids(), ['u001', 'u002', 'u003']);
+  fireClick(segBtn('off'));
+  assert.deepEqual(ids(), ['u002']);
+  fireClick(segBtn('on'));
+  assert.deepEqual(ids(), ['u001', 'u003']);
+  fireClick(segBtn('all'));
+  const search = byRole(root, 'search');
+  search.value = 'lead';
+  search.dispatchEvent(makeEvent('input'));
+  assert.deepEqual(ids(), ['u002', 'u003'], '搜帳號');
+  search.value = '會計';
+  search.dispatchEvent(makeEvent('input'));
+  assert.deepEqual(ids(), ['u001'], '搜姓名／角色');
+  search.value = '光復店';
+  search.dispatchEvent(makeEvent('input'));
+  assert.deepEqual(ids(), ['u002'], '搜範圍');
+  search.value = '';
+  search.dispatchEvent(makeEvent('input'));
+  const sel = byRole(root, 'role-filter');
+  assert.deepEqual(sel.children.map((o) => o.textContent), ['全部角色', '系統管理者', '部門主管', '會計', '店長', '員工']);
+  sel.value = 'storelead';
+  sel.dispatchEvent(makeEvent('change'));
+  assert.deepEqual(ids(), ['u002', 'u003']);
+  search.value = '不存在';
+  search.dispatchEvent(makeEvent('input'));
+  assert.deepEqual(ids(), []);
+  assert.equal(byRole(root, 'empty').textContent, '沒有符合的帳號');
+  assert.equal(state.apiCalls.length, callsBefore, '篩選不打後端');
   unmount();
 });
 

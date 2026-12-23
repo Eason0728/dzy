@@ -47,9 +47,23 @@ export const THR_ADV_CSS = `
 @media (max-width: 520px){ .apvs-root .apvs-adv-r{grid-template-columns:minmax(0,1fr)} }
 `;
 
-/** 現有級距表（核決權限）上方的說明：講清楚新規則啟用後這張表還用在哪些單 */
+/** 單位請款固定三關的說明（2026-12-23；apvThresholdGet.data.unitpay_v2_on 才顯示；docs/approvals/spec.md 第 18 節） */
+export const UNITPAY_INTRO = '單位請款已不看這張級距表，不分金額，依序三關都要簽。';
+export const UNITPAY_GATES = [
+  '單位主管：總部各部門由執行長簽；門市、品牌辦公室由同品牌營運總監簽；中央工廠由廚藝總監簽。送件人是總監時改由執行長簽，執行長送單由總經理簽，總經理、董事長送單由執行長簽。該職位沒人就往上找。店長、區經理、區督導、部門總監不簽，兼任不算。',
+  '單位會計：匯款清單「單位會計」設定的人，任一位可簽。送件人本人就是會計＝自動通過；沒有設定＝直接到財務部主管。',
+  '財務部主管：本人送單視同核准。'
+];
+export const UNITPAY_OUTRO = '相鄰兩關是同一人只簽一次。已送出的單照原本的路線簽完。';
+
+/** 現有級距表（核決權限）上方的說明：講清楚新規則啟用後這張表還用在哪些單。
+ * adv.unitpay_v2_on＝單位請款固定三關開著（views/thr.js 從 data.unitpay_v2_on 帶進來）→ 不再把單位請款算進這張表 */
 export function advIntroText(adv) {
   if (!adv || typeof adv !== 'object') return '';
+  const text = advIntroBase(adv);
+  return adv.unitpay_v2_on ? text.replace('單位請款、請購', '請購') : text;
+}
+function advIntroBase(adv) {
   // 2026-12-15 第二版（APV_ROUTE_V2_ON）：個人代墊與差旅餐費都改走新規則，所有身分都在表上
   if (adv.v2_on) return '個人代墊與差旅餐費已改走 12/15 新規則（見本頁最下方）。這張級距表現在只用在：單位請款、請購、舊的費用請款，以及已送出的舊單。';
   if (adv.on) return '個人代墊已改走新規則（見本頁最下方）。這張級距表現在只用在：單位請款、請購、舊的費用請款，以及個人代墊裡新規則沒列到的送件人（例如工讀、正職同仁、董事長）。';
@@ -109,7 +123,7 @@ export function advSectionHtml(adv, esc) {
   <div class="apvs-card apvs-pad" data-role="thr-adv">
     <div class="apvs-ct-row"><div class="apvs-ct">${v2 ? '個人代墊、差旅餐費簽核規則（12/15 新版，只能看，不能改）' : '個人代墊新規則（只能看，不能改）'}</div>${v2 ? '<span class="tag tag-ok" data-role="adv-on">已啟用</span>' : onTag}</div>
     <p class="apvs-adv-note">${v2
-      ? '新送出的個人代墊與差旅餐費，依送件人身分與金額（差旅看整張合計），從送件人的上一級起由低到高逐關簽（店長不簽、不自簽、同一人出現在兩關只簽一次、某關沒人就往上補），簽完直接進匯款清單，不經財務部主管。單位請款不變。已送出的單照原本的路線簽完。'
+      ? '新送出的個人代墊與差旅餐費，依送件人身分與金額（差旅看整張合計），從送件人的上一級起由低到高逐關簽（店長不簽、不自簽、同一人出現在兩關只簽一次、某關沒人就往上補），簽完直接進匯款清單，不經財務部主管。' + (adv.unitpay_v2_on ? '' : '單位請款不變。') + '已送出的單照原本的路線簽完。'
       : adv.on
       ? '新送出的個人代墊，依送件人身分與單筆金額，由低到高逐關簽，簽完進匯款清單。已送出的單照原本的路線簽完。'
       : '還沒啟用：現在送出的個人代墊仍照上面的核決權限表簽，最後一關財務部主管。下面是啟用後會用的規則，上線前請先核對。'}</p>
