@@ -304,7 +304,7 @@ const opsData = () => ({
   ]
 });
 
-await at('營運：摘要四格（追蹤中）、黃色區塊沒有「本月不抽查」', async () => {
+await at('營運：摘要四格（追蹤中）、黃色區塊每家有「本月不稽核」（次要）與「開始稽核」（主要）', async () => {
   reset();
   const root = new FakeElement('div');
   const { ctx, st } = makeCtx({ getAll: { ok: true, data: opsData() } });
@@ -318,7 +318,12 @@ await at('營運：摘要四格（追蹤中）、黃色區塊沒有「本月不�
   const pend = byAttr(root, 'data-role', 'au-pending');
   assert.match(textOf(pend), /12 月還沒稽核 3 家/);
   assert.match(textOf(findAll(pend, (n) => hasCls(n, 'au-pi') && n.getAttribute('data-store') === 'c')[0]), /上次 11 月 · 69 分 · 2 項追蹤中/);
-  assert.equal(allAttr(root, 'data-act', 'rest-store').length, 0, '營運稽核沒有本月不抽查');
+  const skipBtns = allAttr(root, 'data-act', 'rest-store');
+  assert.deepEqual(skipBtns.map((b) => [b.textContent, b.className]), [1, 2, 3].map(() => ['本月不稽核', 'btn btn-secondary']));
+  assert.ok(allAttr(root, 'data-act', 'start-store').every((b) => hasCls(b, 'btn-primary')), '主按鈕仍是開始稽核');
+  const screen = textOf(byAttr(root, 'data-role', 'au-root'));
+  assert.ok(!screen.includes('不抽查') && !screen.includes('輪休'), '營運稽核畫面不出現盤點的字或「輪休」');
+  assert.equal(byAttr(root, 'data-role', 'au-resting'), null, '沒有標記時不顯示清單');
   assert.equal(byId(root, 'btn-mark-rest'), null);
   // 動作
   byId(root, 'btn-start-ops').click();
@@ -353,6 +358,121 @@ await at('營運：草稿提示、全部做完不顯示黃色區塊', async () =
   await flush();
   assert.equal(byAttr(root2, 'data-role', 'au-pending'), null);
   un2();
+});
+
+// ---- 營運稽核：本月不稽核／取消 ----
+// 假後端照真後端的規則改記憶體資料，讓「按下 → 重抓 → 畫面」整段走得到
+function opsBackend(data, confirmAnswer = true) {
+  const confirms = [];
+  const handlers = {
+    getAll: () => ({ ok: true, data: JSON.parse(JSON.stringify(data)) }),
+    markOpsRest: (p) => { data.ops_records.push(rest(p.store, p.month)); return { ok: true, data: {} }; },
+    cancelOpsRest: (p) => { data.ops_records = data.ops_records.filter((r) => !(r.store === p.store && r.month === p.month && r.status === '輪休')); return { ok: true, data: {} }; }
+  };
+  return { handlers, confirms, confirm: async (m) => { confirms.push(m); return confirmAnswer; } };
+}
+const kpiText = (root) => findAll(byAttr(root, 'data-role', 'au-kpis'), (n) => hasCls(n, 'au-kpi')).map(textOf);
+const skipBtn = (root, store) => find(root, (n) => n.getAttribute('data-act') === 'rest-store' && n.getAttribute('data-store') === store);
+const cancelBtn = (root, store) => find(root, (n) => n.getAttribute('data-act') === 'cancel-rest' && n.getAttribute('data-store') === store);
+// 畫面文字：只看 .au-root 底下（不含 <style> 裡的 CSS 與註解）
+const screenText = (root) => textOf(byAttr(root, 'data-role', 'au-root'));
+const writes = (st) => st.calls.filter((c) => c.action !== 'getAll').map((c) => [c.action, c.payload]);
+
+await at('營運：按「本月不稽核」先跳確認框（店名、年月）→ 送 markOpsRest → 清單消失、分母減一、平均不變；按「取消」復原', async () => {
+  reset();
+  const root = new FakeElement('div');
+  const be = opsBackend(opsData());
+  const { ctx, st } = makeCtx(be.handlers);
+  ctx.ui.confirm = be.confirm;
+  const un = mountOps(root, ctx);
+  await flush();
+  const avgBefore = kpiText(root)[1];
+  skipBtn(root, 'c').click();
+  await flush(); await flush();
+  assert.equal(be.confirms.length, 1);
+  assert.match(be.confirms[0], /測試三店/);
+  assert.match(be.confirms[0], /2026 年 12 月/);
+  assert.match(be.confirms[0], /本月不稽核/);
+  assert.deepEqual(writes(st), [['markOpsRest', { store: 'c', month: '2026-12' }]]);
+  assert.match(kpiText(root)[0], /12 月進度2\/ 4 家另有 1 家本月不稽核/);
+  assert.equal(kpiText(root)[1], avgBefore, '平均合格率不變、不當成 0 分');
+  assert.match(kpiText(root)[2], /還沒做2家/);
+  assert.equal(skipBtn(root, 'c'), null, '從還沒做清單消失');
+  assert.equal(textOf(cell(root, 'c', '2026-12')), '本月不稽核');
+  assert.equal(cell(root, 'c', '2026-12').getAttribute('data-clickable'), null);
+  const resting = byAttr(root, 'data-role', 'au-resting');
+  assert.match(textOf(resting), /^本月不稽核 1 家測試三店取消/);
+  assert.match(textOf(find(root, (n) => n.getAttribute('data-role') === 'au-mrow' && n.getAttribute('data-store') === 'c')), /本月不稽核/);
+  assert.ok(!/NaN|輪休|不抽查|(^|[^0-9])0%/.test(screenText(root)), '不出現 NaN／0%／輪休：' + screenText(root));
+  cancelBtn(root, 'c').click();
+  await flush(); await flush();
+  assert.deepEqual(writes(st).slice(-1), [['cancelOpsRest', { store: 'c', month: '2026-12' }]]);
+  assert.match(kpiText(root)[0], /12 月進度2\/ 5 家19 個檢查項目/);
+  assert.match(kpiText(root)[2], /還沒做3家/);
+  assert.ok(skipBtn(root, 'c'), '回到還沒做清單');
+  assert.equal(byAttr(root, 'data-role', 'au-resting'), null);
+  assert.equal(textOf(cell(root, 'c', '2026-12')), '未做');
+  un();
+});
+
+await at('營運：確認框按取消就不送；後端拒絕時跳出原因並重抓', async () => {
+  reset();
+  const root = new FakeElement('div');
+  const be = opsBackend(opsData(), false);
+  const { ctx, st } = makeCtx(be.handlers);
+  ctx.ui.confirm = be.confirm;
+  const un = mountOps(root, ctx);
+  await flush();
+  skipBtn(root, 'c').click();
+  await flush();
+  assert.deepEqual(writes(st), []);
+  un();
+
+  reset();
+  const root2 = new FakeElement('div');
+  const data = opsData();
+  const be2 = opsBackend(data);
+  be2.handlers.markOpsRest = () => { data.ops_records.push(rec('c', '2026-12', 90)); return { ok: false, error: '這家店這個月已經稽核過，不能改成本月不稽核' }; };
+  const made = makeCtx(be2.handlers);
+  made.ctx.ui.confirm = be2.confirm;
+  const un2 = mountOps(root2, made.ctx);
+  await flush();
+  skipBtn(root2, 'c').click();
+  await flush(); await flush();
+  assert.deepEqual(made.st.toasts, [{ m: '這家店這個月已經稽核過，不能改成本月不稽核', t: 'danger' }]);
+  assert.equal(textOf(cell(root2, 'c', '2026-12')), '90%', '重抓後畫面跟上別人剛送出的稽核');
+  un2();
+});
+
+await at('營運：沒有 audit.write 看得到「本月不稽核」清單但沒有任何按鈕；全部不稽核時不出現 NaN', async () => {
+  reset();
+  const root = new FakeElement('div');
+  const d = opsData();
+  d.ops_records = stores.map((s) => rest(s.code, '2026-12'));
+  d.ops_details = [];
+  const { ctx, st } = makeCtx({ getAll: { ok: true, data: d } }, (p) => p !== 'audit.write');
+  const un = mountOps(root, ctx);
+  await flush();
+  assert.equal(findAll(root, (n) => ['rest-store', 'cancel-rest', 'start-store'].includes(n.getAttribute('data-act'))).length, 0);
+  assert.match(textOf(byAttr(root, 'data-role', 'au-resting')), /本月不稽核 5 家/);
+  assert.match(kpiText(root)[0], /12 月進度0\/ 0 家另有 5 家本月不稽核/);
+  assert.match(kpiText(root)[1], /平均合格率—/);
+  assert.ok(!/NaN|undefined|(^|[^0-9])0%|輪休/.test(screenText(root)), screenText(root));
+  assert.deepEqual(writes(st), []);
+  un();
+});
+
+await at('盤點回歸：黃色區塊按鈕仍是「本月不抽查」、沒有「本月不稽核」清單', async () => {
+  reset();
+  const root = new FakeElement('div');
+  const { ctx } = makeCtx({ getAll: { ok: true, data: stockData() } });
+  const un = mountStock(root, ctx);
+  await flush();
+  assert.deepEqual(allAttr(root, 'data-act', 'rest-store').map((b) => b.textContent), ['本月不抽查', '本月不抽查']);
+  assert.equal(byAttr(root, 'data-role', 'au-resting'), null);
+  assert.equal(findAll(root, (n) => n.getAttribute('data-act') === 'cancel-rest').length, 0);
+  assert.ok(!screenText(root).includes('不稽核'));
+  un();
 });
 
 if (failures.length) {
