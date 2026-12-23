@@ -1307,13 +1307,14 @@ def run_lead(browser, mock):
     page.wait_for_selector('[data-role="module-card"]', state='attached', timeout=8000)   # 手機版卡片藏起來但仍在頁面上
     ids = [c.get_attribute('data-module') for c in page.locator('[data-role="module-card"]').all()]
     check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids, '店長首頁有兩張稽核卡片、沒有人員管理：%s' % ids)
-    page.wait_for_function("""() => { const l = document.querySelector('[data-role="alert-list"][data-module="audit-stock"]'); return l && !l.textContent.includes('讀取中'); }""", timeout=10000)
+    # 2026-12-23 手機版 A 版：提醒列在「已逾期／今天／這週」清單裡，不再放在功能卡片上
+    page.wait_for_function("() => !document.querySelector('[data-role=home-sub]').textContent.includes('讀取中')", timeout=10000)
     pend = DS.pending_stock_nodes([code], mock.records.values())
-    rows = alert_rows(page, 'audit-stock')
+    rows = texts(page, '[data-role="m-todo"] [data-role="alert-row"][data-target^="#/audit-stock"] .m-t')
     check(rows == ['%s：%d 月還沒盤點' % (DS.name_of[code], CUR_MM)] if pend else rows == [], '店長盤點待辦只算自己店：%s' % rows)
     enter_module(page, 'audit-stock')
-    tabs = view_tabs(page)
-    check(tabs == ['我的門市'], '店長只有「我的門市」：%s' % tabs)
+    # 只有一項：直接進、上方沒有分頁列也沒有圖示頁（2026-12-23）
+    check(page.evaluate('location.hash') == '#/audit-stock/my' and page.locator('[data-role="view-nav"] .nav-item').count() == 0 and page.locator('[data-role="icon-menu"]').count() == 0, '店長只有「我的門市」：直接進去 %s' % page.evaluate('location.hash'))
     check_my_stock(page, mock, code, '店長我的門市')
     check(page.evaluate("() => document.querySelectorAll('[data-keep=\"audit-stock\"] button, [data-keep=\"audit-stock\"] input, [data-keep=\"audit-stock\"] select, [data-keep=\"audit-stock\"] textarea, [data-keep=\"audit-stock\"] a').length") == 0, '店長我的門市零控制項（唯讀）')
     content = page.locator('[data-keep="audit-stock"]').inner_text()

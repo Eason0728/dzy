@@ -225,6 +225,27 @@ def main():
             check(len(state['hits']) == 1, '%s：三輪嵌入頁只載入一次：%d' % (how, len(state['hits'])))
             pg.context.close()
 
+        # ③b 用很久、歷史到瀏覽器上限（50 筆）之後，返回還是對的
+        for how in ('arrow', 'gesture'):
+            pg = page_for('ic-lead')
+            for _ in range(26):
+                pg.click('[data-m-tab="todo"]')
+                pg.click('[data-m-tab="apps"]')
+            tile(pg, 'attendance')
+            pg.wait_for_selector('[data-role="icon-item"]:visible', timeout=8000)
+            pg.click('[data-role="icon-item"][data-view="request"]')
+            pg.wait_for_timeout(700)
+            for t in ('qr', 'roster', 'device'):
+                frame(pg).evaluate('(t) => window.goTab(t)', t)
+                pg.wait_for_function('(t) => location.hash.endsWith(t)', arg='/' + t, timeout=5000)
+            pg.wait_for_timeout(300)
+            n = pg.evaluate('() => history.length')
+            back(pg, how); a = wait_hash(pg, '#/attendance')
+            pg.wait_for_timeout(300)
+            back(pg, how); b = wait_hash(pg, '#/apps')
+            check(n == 50 and (a, b) == ('#/attendance', '#/apps'), '%s：歷史滿 50 筆後返回照樣正確：%s' % (how, [n, a, b]))
+            pg.context.close()
+
         # ④ 快速進出：圖示頁點某一項，看到的一定是那一項（不會被嵌入頁晚到的訊息拉走）
         pg = page_for('ic-lead')
         tile(pg, 'attendance')

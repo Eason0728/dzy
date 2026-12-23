@@ -6,7 +6,7 @@
   模組：營運工具（storeops，動態分頁 7 個＋「在新分頁開啟」，假營運系統頁送選單）、表單簽核（approvals，8 個）、
         稽核（audit-ops，4 個＝邊界）、同仁名單（staff，5 個＝剛好多 1 個）、人員管理（users，2 個＝很少）
   寬度 1384／390／320。每張量 document.documentElement.scrollWidth <= innerWidth，結果寫 <前綴>_橫捲量測.txt；390／320 有一張超過就 exit 1。
-  前綴 after 另拍：手機「⋯」展開、選中分頁在「⋯」裡（營運工具、表單簽核）、字體特大（fz=3）320 寬的營運工具。
+  前綴 after 另拍：手機圖示頁與進到某一項（營運工具，標準與特大字體）。2026-12-23 起手機三項以上沒有分頁列，「看得到的分頁」是 0。
 """
 import os
 import sys
@@ -59,7 +59,7 @@ def open_page(pw, mock, base, width, fz=1):
 
 def goto_module(page, mid, view=None):
     page.goto(page.url.split('#')[0] + '#/%s%s' % (mid, '/' + view if view else ''))
-    page.wait_for_selector('[data-role="view-nav"] .nav-item', state='attached', timeout=15000)
+    page.wait_for_selector('[data-role="view-nav"]', state='attached', timeout=15000)
     page.wait_for_timeout(500)
     try:
         page.wait_for_function("() => { const t = document.querySelector('.toast-stack'); return !t || !t.children.length; }", timeout=8000)
@@ -71,7 +71,7 @@ def measure(page):
     return page.evaluate("""() => { const n = document.querySelector('[data-role="view-nav"]');
       return [document.documentElement.scrollWidth, window.innerWidth, n ? n.scrollWidth : 0, n ? n.clientWidth : 0,
               n ? [...n.querySelectorAll('.nav-item')].filter(b => b.getClientRects().length).length : 0,
-              n ? [...n.querySelectorAll('.nav-item')].length : 0, !!(n && n.querySelector('.vt-more') && n.querySelector('.vt-more').getClientRects().length)]; }""")
+              n ? [...n.querySelectorAll('.nav-item')].length : 0]; }""")
 
 
 def main():
@@ -82,11 +82,11 @@ def main():
 
     def shot(page, name, tag):
         nonlocal bad
-        sw, iw, nsw, ncw, vis, tot, more = measure(page)
+        sw, iw, nsw, ncw, vis, tot = measure(page)
         ok = sw <= iw
         if iw < 861 and not ok:
             bad += 1
-        lines.append('%s  doc %d/%d  分頁列 %d/%d  看得到的分頁 %d/%d  「⋯」%s  %s' % ('OK  ' if ok else 'FAIL', sw, iw, nsw, ncw, vis, tot, '有' if more else '無', name))
+        lines.append('%s  doc %d/%d  分頁列 %d/%d  看得到的分頁 %d/%d  %s' % ('OK  ' if ok else 'FAIL', sw, iw, nsw, ncw, vis, tot, name))
         print(lines[-1])
         page.screenshot(path=os.path.join(OUT, name), full_page=False)
 
@@ -98,34 +98,19 @@ def main():
                 shot(page, '%s_%s_%d.png' % (PREFIX, label, w), label)
                 browser.close()
         if PREFIX == 'after':
-            for w in (390, 320):
-                # 營運工具：點「⋯」→ 選「本店同仁權限」（被收進去的分頁）→ 「⋯」變選中樣式；再展開看打勾
-                browser, page = open_page(pw, mock, base, w)
-                goto_module(page, 'storeops', 'home')
-                page.click('[data-vt-more]')
-                page.wait_for_selector('[data-role="view-menu"]')
-                shot(page, 'after_營運工具_%d_選單展開.png' % w, '')
-                page.click('[data-role="view-menu"] [data-view="staffperm"]')
-                page.wait_for_timeout(500)
-                shot(page, 'after_營運工具_%d_選中在更多裡.png' % w, '')
-                page.click('[data-vt-more]')
-                page.wait_for_selector('[data-role="view-menu"]')
-                shot(page, 'after_營運工具_%d_選中在更多裡_選單展開.png' % w, '')
-                browser.close()
-                browser, page = open_page(pw, mock, base, w)
-                goto_module(page, 'approvals', 'all')
-                page.click('[data-vt-more]')
-                page.wait_for_selector('[data-role="view-menu"]')
-                shot(page, 'after_表單簽核_%d_選中在更多裡_選單展開.png' % w, '')
-                browser.close()
-            for w in (390, 320):
-                browser, page = open_page(pw, mock, base, w, fz=3)
-                goto_module(page, 'storeops', 'home')
-                shot(page, 'after_營運工具_%d_字體特大.png' % w, '')
-                page.click('[data-vt-more]')
-                page.wait_for_selector('[data-role="view-menu"]')
-                shot(page, 'after_營運工具_%d_字體特大_選單展開.png' % w, '')
-                browser.close()
+            for fz in (1, 3):
+                for w in (390, 320):
+                    # 圖示頁（2026-12-23 起取代「⋯」選單）→ 點「本店同仁權限」→ 返回
+                    browser, page = open_page(pw, mock, base, w, fz=fz)
+                    page.goto(page.url.split('#')[0] + '#/storeops')
+                    page.wait_for_selector('[data-role="icon-item"]:visible', timeout=15000)
+                    page.wait_for_timeout(500)
+                    tag = '' if fz == 1 else '_字體特大'
+                    shot(page, 'after_營運工具_%d_圖示頁%s.png' % (w, tag), '')
+                    page.click('[data-role="icon-item"][data-view="staffperm"]')
+                    page.wait_for_timeout(500)
+                    shot(page, 'after_營運工具_%d_某一項%s.png' % (w, tag), '')
+                    browser.close()
     open(os.path.join(OUT, PREFIX + '_橫捲量測.txt'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     print('共 %d 張；手機超過橫捲 %d 張；洩漏請求：%s' % (len(lines), bad, mock.leaked))
     sys.exit(1 if bad or mock.leaked else 0)

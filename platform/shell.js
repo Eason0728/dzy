@@ -1209,6 +1209,7 @@ function todoRow(t) {
   return el('div', {
     class: `m-row lv-${t.level}`,
     'data-role': 'alert-row',
+    'data-g': t.group,
     'data-target': t.target || null,
     role: t.target ? 'link' : null,
     tabindex: t.target ? '0' : null
@@ -2198,6 +2199,7 @@ const MENU_EMPTY_FIRST_MS = 6000;  // 收到第一次「沒有分頁」（多半
 const MENU_EMPTY_AGAIN_MS = 1500;  // 又收到一次「沒有分頁」（選門市、登入失敗、只有一頁）再等多久
 const SEEK_WAIT_MS = 450;        // 往回後等不到 popstate（退掉的是嵌入頁的紀錄）多久再退一次
 const FRAME_POLL_MS = 500;
+const HISTORY_MAX = 50;          // 瀏覽器一個分頁最多留幾筆歷史（Chrome、Safari 都是 50）
 
 /** 這個人在這個功能底下看得到的項目（圖示頁、要不要圖示頁都看這份） */
 function menuItems(manifest) {
@@ -2353,6 +2355,10 @@ function mobileModuleNav(manifest, viewId) {
     currentCtx.viewId = x.view;
     callOnRoute(manifest);
     return false;
+  }
+  // 歷史筆數到瀏覽器上限後長度不再變，看不出嵌入頁有沒有疊紀錄 → 它換了分頁就當作疊了一筆
+  if (manifest.dynamicTabs && window.history.length >= HISTORY_MAX && navCur && navCur.lvl === 'item' && currentView !== viewId && !seek) {
+    applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 1), hash: window.location.hash }]);
   }
   return true;
 }
