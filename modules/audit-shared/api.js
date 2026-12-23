@@ -322,6 +322,9 @@ td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
 .au-mv{flex:0 0 auto}
 .au-mv .au-sc{min-width:56px}
 
+/* ---- 本月不稽核清單（營運稽核）：黃色區塊下面，每家一列、右邊「取消」 ---- */
+.au-resting .au-mr .btn{flex:0 0 auto;min-width:72px;min-height:44px}
+
 /* ---- 對話框卡片（本月不抽查）：放在工具列下面 ---- */
 .au-dlg{margin:0;max-width:560px}
 
@@ -751,10 +754,11 @@ export function auFold(opts) {
  * cfg: {
  *   canWrite, years:[…], yearId（年份下拉 id）, startId（開始稽核鈕 id）, markId（「標記其他月份不抽查」連結 id；不給＝沒有這個功能）,
  *   rateKey, restText（這個狀態在格子裡的字樣：不抽查／輪休）, doneVerb（還沒「抽查」／「稽核」）, tierOf(rate)→'a'|'b'|'c'|'d'|'',
- *   note（表格下面的說明；不給就沒有）, hasRest（有沒有「本月不抽查」按鈕）,
- *   on: { year(y)、start()、startStore(code, month)、restStore(code, month)、cell(code, month)、markOther() }
+ *   note（表格下面的說明；不給就沒有）, hasRest（有沒有「本月不抽查」按鈕）, restLabel（那顆按鈕的字；不給＝本月不抽查）,
+ *   on: { year(y)、start()、startStore(code, month)、restStore(code, month)、cancelRest(code, month)、cell(code, month)、markOther() }
  * }
- * model: { year, thisMonth（'YYYY-MM'｜null）, stores（已排序）, records, kpis:[{k, v, unit, sub, bad}], pending:[{code, name, sub}] }
+ * model: { year, thisMonth（'YYYY-MM'｜null）, stores（已排序）, records, kpis:[{k, v, unit, sub, bad}], pending:[{code, name, sub}],
+ *   resting?:[{code, name}]（本月標成不做的店，列出來可按「取消」；不給就沒有這一塊） }
  * 回傳 { el, top（給呼叫端放自己的對話框卡片）, setModel, getYear, destroy }
  */
 export function createOverviewShell(root, ctx, cfg) {
@@ -790,6 +794,7 @@ export function createOverviewShell(root, ctx, cfg) {
   const top = auEl('div', { 'data-role': 'au-top' });
   const kpiHost = auEl('div', { class: 'au-card au-kpis', 'data-role': 'au-kpis' });
   const pendHost = auEl('div', { 'data-role': 'au-pend' });
+  const restHost = auEl('div', { 'data-role': 'au-rest' });
 
   // ---- 12 個月表 ----
   const theadEl = auEl('thead');
@@ -820,7 +825,7 @@ export function createOverviewShell(root, ctx, cfg) {
     mobList
   ]);
 
-  [bar, top, kpiHost, pendHost, mobCard, gridCard].forEach((n) => { if (n) wrapEl.appendChild(n); });
+  [bar, top, kpiHost, pendHost, restHost, mobCard, gridCard].forEach((n) => { if (n) wrapEl.appendChild(n); });
   root.appendChild(styleEl);
   root.appendChild(wrapEl);
 
@@ -862,7 +867,7 @@ export function createOverviewShell(root, ctx, cfg) {
       if (cfg.canWrite) {
         if (cfg.hasRest) {
           const rest = auEl('button', {
-            type: 'button', class: 'btn btn-secondary', 'data-act': 'rest-store', 'data-store': p.code, text: '本月不抽查'
+            type: 'button', class: 'btn btn-secondary', 'data-act': 'rest-store', 'data-store': p.code, text: cfg.restLabel || '本月不抽查'
           });
           rest.addEventListener('click', () => { if (on.restStore) on.restStore(p.code, model.thisMonth); });
           btns.push(rest);
@@ -887,6 +892,28 @@ export function createOverviewShell(root, ctx, cfg) {
       card.appendChild(more);
     }
     pendHost.appendChild(card);
+  }
+
+  // 本月標成不做的店（目前只有營運稽核給 model.resting）：列出來，有寫入權限的人可按「取消」
+  function renderResting() {
+    auClear(restHost);
+    const list = model.resting || [];
+    if (!model.thisMonth || !list.length) return;
+    const card = auEl('div', { class: 'au-card au-resting', 'data-role': 'au-resting' }, [
+      auEl('div', { class: 'au-ct', text: cfg.restText + ' ' + list.length + ' 家' })
+    ]);
+    list.forEach((s) => {
+      let btn = null;
+      if (cfg.canWrite) {
+        btn = auEl('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'cancel-rest', 'data-store': s.code, text: '取消' });
+        btn.addEventListener('click', () => { if (on.cancelRest) on.cancelRest(s.code, model.thisMonth); });
+      }
+      card.appendChild(auEl('div', { class: 'au-mr', 'data-store': s.code }, [
+        auEl('div', { class: 'au-mn' }, [auEl('b', { text: s.name })]),
+        btn
+      ]));
+    });
+    restHost.appendChild(card);
   }
 
   function buildCell(store, mm, map) {
@@ -961,6 +988,7 @@ export function createOverviewShell(root, ctx, cfg) {
     if (!model) return;
     renderKpis();
     renderPending();
+    renderResting();
     renderGrid();
     renderMobile();
   }

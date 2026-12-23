@@ -116,7 +116,7 @@ class MgmtMock(MockBackend):
         perms = u['perms']
         has = lambda p: '*' in perms or p in perms
         is_write = action != 'getAll'
-        if is_write and action not in ('submitAudit', 'markRest', 'submitOpsAudit', 'addStore', 'setStoreStatus', 'renameStore'):
+        if is_write and action not in ('submitAudit', 'markRest', 'submitOpsAudit', 'markOpsRest', 'cancelOpsRest', 'addStore', 'setStoreStatus', 'renameStore'):
             return 403, {'ok': False, 'error': '沒有權限', 'code': 'FORBIDDEN'}
         if is_write and not has('audit.write'):
             return 403, {'ok': False, 'error': '沒有權限', 'code': 'FORBIDDEN'}
@@ -174,6 +174,13 @@ class MgmtMock(MockBackend):
                                  'audit_date': today_taipei(), 'sample_count': 0, 'correct_count': 0, 'correct_rate': 0,
                                  'change_fund': '', 'petty_cash': '', 'tip_amount': 0, 'tip_match': '', 'anomaly_text': '', 'note': ''}
             self.details = [d for d in self.details if d['record_key'] != key]
+            return {'ok': True}
+        if action in ('markOpsRest', 'cancelOpsRest'):
+            key = '%s_%s' % (body['store'], body['month'])
+            if action == 'markOpsRest':
+                self.ops_records[key] = {'record_key': key, 'store': body['store'], 'month': body['month'], 'status': '輪休', 'audit_date': today_taipei()}
+            elif (self.ops_records.get(key) or {}).get('status') == '輪休':
+                del self.ops_records[key]
             return {'ok': True}
         if action == 'submitOpsAudit':
             rec, dets = body['record'], body.get('details') or []
@@ -1011,7 +1018,7 @@ def acct_ops(page, mock):
 
 
 def acct_ops_pending(page, mock):
-    """2026-12-22 新外觀：營運稽核總覽的黃色區塊（本月還沒稽核的店）；沒有「本月不抽查」"""
+    """2026-12-22 新外觀：營運稽核總覽的黃色區塊（本月還沒稽核的店）；每家有「本月不稽核」（2026-12-24）"""
     click_tab(page, '總覽', '分頁→總覽')
     page.wait_for_selector('#btn-start-ops', timeout=8000)
     cur = today_taipei()[:7]
@@ -1028,8 +1035,29 @@ def acct_ops_pending(page, mock):
     cm.scan(page, 'ops-overview-pending')
     got = page.evaluate("(s) => [...document.querySelectorAll(s)].map(e => e.getAttribute('data-store'))", rows_sel)
     check(got == [s['code'] for s in keys], '營運黃色區塊＝本月沒有稽核紀錄的店，依門市順序：%s' % got)
-    check(page.locator('[data-keep="audit-ops"] [data-act="rest-store"]').count() == 0, '營運稽核黃色區塊沒有「本月不抽查」')
+    skips = texts(page, '[data-keep="audit-ops"] [data-act="rest-store"]')
+    check(skips == ['本月不稽核'] * len(keys), '營運稽核黃色區塊每家一顆「本月不稽核」：%s' % skips)
     first = keys[0]['code']
+    skip = '[data-keep="audit-ops"] [data-act="rest-store"][data-store="%s"]' % first
+    before = len(mock.writes)
+    cm.click(page, skip, '營運黃色區塊「本月不稽核」→確認框')
+    text = page.locator('.dialog-overlay .dialog-body').inner_text()
+    check(keys[0]['name'] in text and '%s 年 %d 月' % (cur[:4], int(cur[5:])) in text, '確認框寫明店名與年月：%s' % text)
+    cm.click(page, '.dialog-overlay .dialog-actions .btn-secondary', '確認框「取消」（不送出）')
+    check(len(mock.writes) == before, '確認框按取消不送任何寫入')
+    cm.click(page, skip, '營運黃色區塊「本月不稽核」→確認框')
+    cm.click(page, '.dialog-overlay .dialog-actions .btn-primary', '確認框「確定」')
+    cancel = '[data-keep="audit-ops"] [data-act="cancel-rest"][data-store="%s"]' % first
+    page.wait_for_selector(cancel, timeout=8000)
+    check(page.locator(skip).count() == 0, '標記後從還沒稽核清單消失')
+    cm.click(page, cancel, '本月不稽核清單「取消」')
+    page.wait_for_selector('[data-keep="audit-ops"] [data-role="au-pending"]', timeout=8000)
+    page.wait_for_function("() => !document.querySelector('[data-keep=\"audit-ops\"] [data-act=\"cancel-rest\"]')", timeout=8000)
+    sent = [(w['action'], w['store'], w['month']) for w in mock.writes[before:]]
+    check(sent == [('markOpsRest', first, cur), ('cancelOpsRest', first, cur)], '送出的請求：%s' % sent)
+    more = page.locator('[data-keep="audit-ops"] [data-act="pending-more"]')
+    if more.count() and '收起' not in more.inner_text():
+        cm.click(page, '[data-keep="audit-ops"] [data-act="pending-more"]', '營運黃色區塊「看全部」', 'ops-overview-pending')
     cm.click(page, '[data-keep="audit-ops"] [data-act="start-store"][data-store="%s"]' % first, '營運黃色區塊「開始稽核」→營運稽核填寫（帶店與月份）')
     wait_hash(page, '#/audit-ops/fill')
     h = page.evaluate('location.hash')

@@ -15,8 +15,10 @@
  *
  * 與 audit-stock/views/overview.js 的差異只在資料語意：這裡讀 ops_records（不是
  * records）、格子數字是 rec.pass_rate（不是 correct_rate），而且原版 opsoverview.js
- * 本來就沒有「標記輪休」——只有「開始稽核」一顆動作鈕，所以這裡不搬 audit-stock 那組
- * 輪休對話框。
+ * 本來沒有「標記輪休」。2026-12-24 主管要求營運稽核也要能「本月不稽核」：黃色區塊每家店多一顆
+ * 「本月不稽核」（按下先跳確認框、不填原因），標記後列在下面的「本月不稽核」清單、可按「取消」。
+ * 後端 action＝markOpsRest／cancelOpsRest，紀錄寫在營運稽核紀錄、狀態值沿用「輪休」（畫面一律叫本月不稽核）。
+ * 這裡用平台的 ctx.ui.confirm，不搬 audit-stock 那組可選任意月份的表單。
  *
  * 角色判斷：舊版用 app.state.role === 'accountant' 決定要不要顯示「開始稽核」鈕。
  * 新系統改用 ctx.can('audit.write')，理由同 audit-stock/views/overview.js 的檔頭說明
@@ -26,7 +28,7 @@
  *
  * 【2026-12-22 改外觀（管理部門改版第 1 批，只改畫面）】跟盤點抽查總覽同一套畫面零件
  * （audit-shared/api.js 的 createOverviewShell）：工具列一排、摘要四格（追蹤中幾項）、黃色區塊（本月還沒稽核的店，
- * 每家一列、右邊「開始稽核」；營運稽核沒有「本月不抽查」所以不放）、12 個月表依合格率上色、手機本月一列一家。
+ * 每家一列、右邊「本月不稽核」（次要）與「開始稽核」（主要））、12 個月表依合格率上色、手機本月一列一家。
  * 動作沒變：點已稽核的格子開報告、「開始稽核」導到 fill（黃色區塊那顆多帶店與月份，同首頁待辦的導法）。
  */
 
@@ -62,9 +64,10 @@ export function mountOverview(root, ctx) {
     defaultYear: defaultYear(),
     yearId: 'ops-overview-year',
     startId: 'btn-start-ops',
-    hasRest: false, // 同舊版：營運稽核沒有標記輪休／本月不抽查
+    hasRest: true,
+    restLabel: '本月不稽核',
     rateKey: 'pass_rate',
-    restText: '輪休',
+    restText: '本月不稽核',
     doneVerb: '稽核',
     tierOf: Format.scoreTier,
     note: '格子數字是合格率，合格數 ÷ ' + OpsChecklist.total + ' 項。點已稽核的格子看該月報告。',
@@ -72,6 +75,8 @@ export function mountOverview(root, ctx) {
       year: () => renderAll(),
       start: () => { ctx.nav('fill'); },
       startStore: (store, month) => { ctx.nav('fill', { store, month }); },
+      restStore: (store, month) => { markRest(store, month); },
+      cancelRest: (store, month) => { sendRest('cancelOpsRest', store, month); },
       cell: (store, month) => { ctx.nav('report', { store, month }); }
     }
   });
@@ -93,7 +98,7 @@ export function mountOverview(root, ctx) {
     const model = {
       year, thisMonth, stores, records,
       prevMonth: thisMonth ? Format.prevMonth(thisMonth) : '',
-      kpis: [], pending: []
+      kpis: [], pending: [], resting: []
     };
     if (!thisMonth) {
       model.kpis = [
@@ -107,7 +112,7 @@ export function mountOverview(root, ctx) {
     model.kpis = [
       {
         k: mNo + ' 月進度', v: String(sum.done), unit: '/ ' + sum.due + ' 家',
-        sub: OpsChecklist.total + ' 個檢查項目'
+        sub: sum.rest > 0 ? '另有 ' + sum.rest + ' 家本月不稽核' : OpsChecklist.total + ' 個檢查項目'
       },
       {
         k: '平均合格率', v: sum.avg === null ? '—' : sum.avg + '%',
@@ -131,11 +136,50 @@ export function mountOverview(root, ctx) {
       if (n > 0) parts.push('有 ' + n + ' 份沒送出的草稿');
       return { code: p.code, name: p.name, sub: parts.join(' · ') };
     });
+    model.resting = stores
+      .filter((s) => records.some((r) => r.store === s.code && r.month === thisMonth && r.status === '輪休'))
+      .map((s) => ({ code: s.code, name: s.name }));
     return model;
   }
 
   function renderAll() {
     shell.setModel(buildModel());
+  }
+
+  // ============================================================
+  // 本月不稽核／取消
+  // ============================================================
+
+  let busy = false; // 確認框開著或請求送出中，不收第二次點擊
+
+  async function markRest(store, month) {
+    if (busy) return;
+    busy = true;
+    const info = (config.stores || []).find((s) => s.code === store);
+    const name = info ? info.name : store;
+    const yes = await ctx.ui.confirm('「' + name + '」' + month.slice(0, 4) + ' 年 ' + Number(month.slice(5)) + ' 月要標記為「本月不稽核」嗎？');
+    busy = false;
+    if (destroyed || !yes) return;
+    await sendRest('markOpsRest', store, month);
+  }
+
+  async function sendRest(action, store, month) {
+    if (busy) return;
+    busy = true;
+    const failText = action === 'markOpsRest' ? '標記本月不稽核失敗，請重試' : '取消失敗，請重試';
+    try {
+      const res = await sharedApi.submit(ctx, action, { store, month });
+      if (destroyed) return;
+      if (!res || res.ok !== true) {
+        ctx.ui.toast((res && res.error) || failText, 'danger');
+        sharedApi.invalidate(); // 被擋多半是別人剛改過（例如剛送出稽核），重抓一次讓畫面跟上
+      }
+      await loadData();
+    } catch {
+      if (!destroyed) ctx.ui.toast(failText, 'danger');
+    } finally {
+      busy = false;
+    }
   }
 
   // ============================================================
