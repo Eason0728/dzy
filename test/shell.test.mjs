@@ -356,7 +356,7 @@ armFetchGuard();
 // 5. 依賴 import（auth／registry／config 是單例；shell.js 每個情境各自動態 import）
 // ============================================================
 
-import { __setTransport, logout as authLogout } from '../platform/auth.js';
+import { __setTransport, logout as authLogout, restore as authRestore } from '../platform/auth.js';
 import { MODULES } from '../platform/registry.js';
 import { BACKENDS } from '../platform/config.js';
 
@@ -1761,9 +1761,10 @@ async function ftOpen(bodies, { hash, muted, oldUi, mobile } = {}) {
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
-      id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...body }
-    }) }) });
+    const { __entry, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...hooks } });
+    if (__entry) manifest.entry = __entry;
+    MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
     perms.push(`${ns}.read`);
   }
   const uid = `uft${caseCounter + 1}`;
@@ -1915,6 +1916,108 @@ for (const [where, opts] of [['待處理頁', { hash: '#/todo' }], ['手機首�
   await at(`舊外觀${where}：有待辦列時只靠 badge 的功能讀不到 → 畫面照舊（沒有空清單那句、不加說明行）`, async () => {
     const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
     assert.deepEqual(ftList(appEl), { empty: [], notes: [] });
+  });
+}
+
+// ============================================================
+// 2026-12-24 模組本體載入失敗／沒有本體：舊外觀也要留下紀錄，不能一直「讀取中…」
+// ============================================================
+
+/** 本體載入失敗；sw.broken 改成 false 後再載就成功（模擬重新載入恢復） */
+function ftBroken(hooks = { alerts: async () => [] }) {
+  const sw = { broken: true };
+  return { sw, body: { __entry: () => (sw.broken
+    ? Promise.reject(new Error('本體載入失敗（測試）'))
+    : Promise.resolve({ default: { mount: async () => undefined, ...hooks } })) } };
+}
+const ftNoBody = { __entry: () => Promise.resolve({}) };
+const ftHanging = { __entry: ftNever };
+const ftRowBody = { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] };
+async function ftGo(hash) {
+  fakeWindow.location.hash = hash;
+  await flush(20);
+}
+
+for (const [where, opts, back] of [
+  ['舊外觀手機首頁', { mobile: true, oldUi: true }, '#/home'],
+  ['舊外觀待處理頁', { hash: '#/todo', oldUi: true }, '#/todo'],
+  ['新外觀待處理頁', { hash: '#/todo' }, '#/todo']
+]) {
+  await at(`${where}：本體載入失敗、沒有其他待辦 → 讀不到，不是讀取中`, async () => {
+    const appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-load': ftBroken().body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  });
+
+  await at(`${where}：本體載入失敗、有其他待辦 → 「1 個功能暫時讀不到」`, async () => {
+    const appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-load': ftBroken().body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: ['1 個功能暫時讀不到'] });
+  });
+
+  await at(`${where}：沒有本體 → 不算失敗、也不卡讀取中`, async () => {
+    let appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-nobody': ftNoBody }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+    appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-nobody': ftNoBody }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: [] });
+  });
+
+  await at(`${where}：本體還在載入 → 照舊讀取中`, async () => {
+    let appEl = await ftOpen({ 'ft-empty': { alerts: async () => [] }, 'ft-hang': ftHanging }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [['讀取中…', false]], notes: [] });
+    appEl = await ftOpen({ 'ft-row': ftRowBody, 'ft-hang': ftHanging }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [], notes: ['還有 1 個功能讀取中…'] });
+  });
+
+  await at(`${where}：載入失敗後重新載入成功 → 恢復正常`, async () => {
+    const broken = ftBroken();
+    const appEl = await ftOpen({ 'ft-load': broken.body }, opts);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_FAIL, false]], notes: [] });
+    broken.sw.broken = false;
+    await ftGo('#/account');
+    await ftGo(back);
+    assert.deepEqual(ftList(appEl), { empty: [[FT_OK, true]], notes: [] });
+  });
+}
+
+/** 電腦版首頁某個功能卡裡的字 */
+function ftCard(appEl, id) {
+  const list = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-list' && n.getAttribute('data-module') === id);
+  assert.ok(list, '找得到功能卡');
+  return findAllDescendants(list, (n) => n.classList && (n.classList.contains('tx') || n.classList.contains('todo-empty'))).map((n) => n.textContent);
+}
+
+await at('舊外觀電腦版首頁卡片：載入失敗＝暫時讀不到、沒有本體＝模組說明（不停在讀取中）、還在載＝讀取中', async () => {
+  const appEl = await ftOpen({ 'ft-load': ftBroken().body, 'ft-nobody': ftNoBody, 'ft-hang': ftHanging }, { oldUi: true });
+  assert.deepEqual(ftCard(appEl, 'ft-load'), ['暫時讀不到']);
+  assert.deepEqual(ftCard(appEl, 'ft-nobody'), ['示範描述']);
+  assert.deepEqual(ftCard(appEl, 'ft-hang'), ['讀取中…']);
+});
+
+await at('新外觀首頁：本體載入失敗按「再讀一次」成功 → 回綠色原文', async () => {
+  const broken = ftBroken();
+  const appEl = await ftOpen({ 'ft-load': broken.body });
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+  broken.sw.broken = false;
+  await ftRetry(appEl, 'ft-load');
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+});
+
+for (const [kind, settle] of [
+  ['載入失敗', (p) => p.rej(new Error('本體載入失敗（測試）'))],
+  ['沒有本體', (p) => p.res({})]
+]) {
+  await at(`登出後本體才回來（${kind}）→ 不寫入紀錄`, async () => {
+    let first = null;
+    const entry = () => (first ? ftNever() : new Promise((res, rej) => { first = { res, rej }; }));
+    const appEl = await ftOpen({ 'ft-late': { __entry: entry } }, { oldUi: true });
+    assert.ok(first, '本體正在載入');
+    __setTransport(async () => ({ ok: true, data: {} }));
+    await authLogout();   // 只清登入身分、不走殼的 doLogout（它最後會整份清掉，看不出中間有沒有寫）
+    settle(first);
+    await flush(20);
+    seedSession({ id: 'uft-again', name: '虛構同仁', role: 'manager', node: '' }, ['ftlate.read']);
+    await authRestore();
+    await ftGo('#/todo');
+    assert.deepEqual(ftList(appEl), { empty: [['讀取中…', false]], notes: [] });
   });
 }
 
