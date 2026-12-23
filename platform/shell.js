@@ -2591,8 +2591,8 @@ function showItem(manifest, viewId, params) {
   if (manifest.dynamicTabs) { const at = navCur; setTimeout(() => { if (navCur === at) guardAtLimit(manifest); }, GO_SETTLE_MS); }   // 嵌入頁收到「去某一項」會自己換網址
 }
 
-/** 換網址、拿掉標籤（給電腦寬度用；之後又變回手機寬度會重新補） */
-function replaceBare(hash) { try { window.history.replaceState(null, '', hash); } catch (e) { /* 測試環境沒有 history */ } }
+/** 只換網址、標籤留著（給電腦寬度用：電腦版不看標籤；轉回手機寬度靠它認得原本停在圖示頁，不多疊歷史） */
+function replaceHashKeepLabel(hash) { try { window.history.replaceState(window.history.state, '', hash); } catch (e) { /* 測試環境沒有 history */ } }
 
 /** 跨過 860px */
 function onWidthChange() {
@@ -2607,7 +2607,12 @@ function onWidthChange() {
     if (!navCur) mobileAdopt();
     watchFrameHistory(true);
     if (manifest.dynamicTabs && (dynTabs[manifest.id] || []).length) menuTabs[manifest.id] = dynTabs[manifest.id];
-    if (navCur.lvl === 'menu') { showMenu(manifest, {}); return; }
+    if (navCur.lvl === 'menu') {
+      if (currentView) menuAt[manifest.id] = currentView;   // 電腦寬度時畫面停在哪一項
+      if (window.location.hash !== `#/${navCur.mod}`) applySteps([{ op: 'replace', label: navCur, hash: `#/${navCur.mod}` }]);   // 電腦寬度時網址換成過分頁，換回圖示頁
+      showMenu(manifest, {});
+      return;
+    }
     renderTopNav();
     renderViewNav(manifest);
     return;
@@ -2619,14 +2624,14 @@ function onWidthChange() {
     if (!currentHost) {   // 還沒掛載：電腦版照舊開第一個分頁
       const items = viewNavItems(manifest);
       currentModule = null;
-      if (items.length) replaceBare(`#/${manifest.id}/${items[0].id}`);
+      if (items.length) replaceHashKeepLabel(`#/${manifest.id}/${items[0].id}`);
       route();
       return;
     }
     setBehind(currentHost, false);
     currentView = manifest.dynamicTabs && menuAt[manifest.id] ? menuAt[manifest.id] : currentCtx && currentCtx.viewId;
     if (currentCtx) currentCtx.viewId = currentView;
-    replaceBare(`#/${manifest.id}/${currentView}`);
+    replaceHashKeepLabel(`#/${manifest.id}/${currentView}`);
   }
   renderTopNav();
   renderViewNav(manifest);

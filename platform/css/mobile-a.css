@@ -52,6 +52,19 @@
   html:root[data-ma] .btn-secondary { background: var(--ma-soft); border-color: transparent; color: var(--ma-text); }
   html:root[data-ma] .btn-ok { background: var(--ma-main); border-color: var(--ma-main); color: #fff; }
 
+  /* ---------- 可按的高度一律 ≥44（2026-12-24 驗收回饋：自有頁面的篩選鈕、搜尋框、下拉、文字鈕） ---------- */
+  html:root[data-ma] :is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"])) { min-height: 44px; }
+  html:root[data-ma] :is(.stf-tag, .apl-chip, .cmr-tag, .cb-segb, .dl-seg-b, .dl-create-btn, .me-sg, .rmx-segb, .usr-sg, .ipb-tab, .pu-seg button) { min-height: 44px; }
+  html:root[data-ma] :is(.apl-link, .apvs-link, .apvs-del, .ipx-link, .pu-link, .pu-bmsg.is-click) { display: inline-flex; align-items: center; min-height: 44px; }
+  html:root[data-ma] :is(.me-dots, .usr-dots, .ipx-dots) { width: 44px; height: 44px; }
+  html:root[data-ma] :is(.stf-priv, .rmx-chk) { min-height: 44px; }
+  html:root[data-ma] .rmx-chk label { display: flex; align-items: center; min-height: 44px; }
+  html:root[data-ma] .checkbox-row label { display: inline-block; padding: 11px 0; }
+  /* 開關：按的範圍放大到 44 高，看得到的藥丸大小不變 */
+  html:root[data-ma] .pu-sw { height: 44px; padding: 7px 0; background-clip: content-box; }
+  html:root[data-ma] .pu-sw::after { top: 10px; }
+  html:root[data-ma] .pu-sw.is-changed { box-shadow: none; filter: drop-shadow(0 0 3px var(--brand)); }
+
   /* ---------- 線條圖示 ---------- */
   html:root[data-ma] .ln-ic { display: block; flex: none; width: 24px; height: 24px; border-radius: 0; background: none; color: var(--ma-main); }
   html:root[data-ma] .ln-ic svg { display: block; width: 100%; height: 100%; }
@@ -158,7 +171,7 @@
   html:root[data-ma] .ma-search .m-search { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--ma-text); font-size: calc(16px * var(--fz)); }
   html:root[data-ma] .ma-search .m-search::placeholder { color: var(--ma-sub); opacity: 1; }
   html:root[data-ma] .m-grid.m-duo { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; padding: 4px 0; background: #fff; border-radius: var(--ma-r-card); }
-  html:root[data-ma] .m-duo .m-tile { flex-direction: row; justify-content: flex-start; gap: 11px; min-height: 54px; padding: 8px 4px 8px 15px; border: 0; background: none; text-align: left; font-size: calc(16px * var(--fz)); font-weight: 700; }
+  html:root[data-ma] .m-duo .m-tile { flex-direction: row; justify-content: flex-start; gap: 11px; min-height: 54px; padding: 8px 12px 8px 15px; border: 0; background: none; text-align: left; font-size: calc(16px * var(--fz)); font-weight: 700; }
   html:root[data-ma] .m-duo .m-tile .nm { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.3; text-wrap: balance; }
   html:root[data-ma] .m-duo .m-tile .badge { position: static; order: 1; min-width: 0; padding: 0; background: none; box-shadow: none; color: var(--ma-red); font-size: calc(15px * var(--fz)); line-height: 1.3; }
   html:root[data-ma] .m-duo .m-tile .badge.stale { color: var(--ma-sub); }

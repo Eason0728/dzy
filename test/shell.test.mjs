@@ -1878,15 +1878,37 @@ await at('手機（嵌入頁）：送來空清單（要選門市、登入失敗�
   } finally { timers.restore(); }
 });
 
-await at('手機：轉成電腦寬度 → 圖示頁換成那個功能的畫面（分頁列回來）；轉回手機 → 又能按返回到圖示頁', async () => {
+await at('手機：圖示頁轉成電腦寬度 → 那個功能的畫面（分頁列回來）；轉回手機 → 還是圖示頁，歷史不多一筆，返回到原本的殼頁面', async () => {
   const m = makeManifest({ id: 'demo-rt', ns: 'demort', requires: ['demort.read'], views: vtViews(4), body: { mount: async () => undefined } });
   const { appEl, st, hash } = await phoneCase(m, '#/demo-rt');
   assert.equal(icItems(appEl).length, 4);
-  st.rotate(false); await flush();
-  assert.equal(icMenu(appEl), null); assert.equal(vtTabs(appEl).length, 4);
-  st.rotate(true); await flush();
+  const len = st.list.length;
+  for (let round = 0; round < 2; round++) {
+    st.rotate(false); await flush();
+    assert.equal(icMenu(appEl), null); assert.equal(vtTabs(appEl).length, 4);
+    st.rotate(true); await flush();
+    assert.equal(icItems(appEl).length, 4, '轉回手機停在圖示頁'); assert.equal(vtTabs(appEl).length, 0);
+    assert.equal(hash(), '#/demo-rt');
+    assert.equal(st.list.length, len, '歷史沒有變多');
+  }
   dispatchClick(mBack(appEl)); await flush();
-  assert.ok(['#/demo-rt', '#/home'].includes(hash()));
+  assert.equal(hash(), '#/home');
+});
+
+await at('手機：停在某一項時轉成電腦寬度再轉回 → 仍在那一項，歷史不多一筆；返回依序到圖示頁、殼頁面', async () => {
+  const m = makeManifest({ id: 'demo-ri', ns: 'demori', requires: ['demori.read'], views: vtViews(4), body: { mount: async () => undefined } });
+  const { appEl, st, hash } = await phoneCase(m, '#/demo-ri');
+  dispatchClick(icItems(appEl)[2]); await flush();
+  const at2 = hash(); const len = st.list.length;
+  assert.notEqual(at2, '#/demo-ri');
+  st.rotate(false); await flush();
+  st.rotate(true); await flush();
+  assert.equal(hash(), at2); assert.equal(icMenu(appEl), null);
+  assert.equal(st.list.length, len);
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/demo-ri'); assert.equal(icItems(appEl).length, 4);
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/home');
 });
 
 await at('手機：從「待處理」切到「我」，標題不會黏成「待處理＋姓名」（2026-12-23）', async () => {
