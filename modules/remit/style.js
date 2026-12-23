@@ -96,6 +96,7 @@ const NEW_CSS = `
 .rmx-tbl th.num,.rmx-tbl td.num{text-align:right;white-space:nowrap}
 .rmx-tbl td.nw{white-space:nowrap}
 .rmx-tbl tr.rmx-sg td{background:var(--bg);font-size:calc(13px * var(--fz-tbl));color:var(--muted);font-weight:600;padding:8px 14px;border-top:1px solid ${H}}
+.rmx-sgh{display:block;font-weight:400;font-size:calc(12.5px * var(--fz-tbl));margin-top:2px;overflow-wrap:anywhere}
 .rmx-tbl tr.rmx-sg.is-overdue td{color:var(--danger)}
 .rmx-tbl tbody tr:first-child td{border-top:0}
 .rmx-tbl .rmx-r:hover{background:var(--bg)}
@@ -145,8 +146,10 @@ const NEW_CSS = `
 .dialog:has(.rmx-pn) .dialog-actions .btn{flex:1 1 calc(50% - 8px);white-space:nowrap}
 
 @media (max-width:1100px){
-  .rmx-tbl td,.rmx-tbl th{padding-left:10px;padding-right:10px}
-  .rmx-tbl .c-src{display:none}
+  .rmx-tbl td,.rmx-tbl th{padding-left:8px;padding-right:8px}
+  /* 861–1100：「來源」欄照常顯示；空間不夠就讓字折成兩行（太長才截成「…」，滑鼠移上去看全名），整張表盡量塞得進視窗、不用左右捲 */
+  .rmx-tbl th.c-src,.rmx-tbl td.c-src{padding-left:6px;padding-right:6px;white-space:normal}
+  .rmx-tbl td.c-src .rmx-srct{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;line-height:1.35;text-wrap:balance}
 }
 @media (max-width:860px){
   .rmx-bar{gap:8px}

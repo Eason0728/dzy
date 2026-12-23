@@ -79,6 +79,12 @@ export function rowsOfUnit(rows, unit) {
 export function totalOf(rows) {
   return (rows || []).reduce((t, r) => t + (Number(r.amount) || 0), 0);
 }
+/** 還在「待填金額」的列數：它們在合計裡算 0 元，摘要與段落小計旁要加註「含 N 筆待填金額」讓人知道合計還不完整 */
+export function needAmountN(rows) {
+  return (Array.isArray(rows) ? rows : []).filter((r) => r && r.need_amount).length;
+}
+/** 「含 N 筆待填金額」：N＝0 回空字串 */
+export function needAmountNote(n) { return n > 0 ? `含 ${n} 筆待填金額` : ''; }
 
 // ── 付款日分段與摘要四格（2026-12-23 改外觀；只用前端已拿到的列算，不新增後端動作）──
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -118,13 +124,13 @@ export function segmentOf(r, today) {
 export function segmentRows(rows, today) {
   const map = {};
   (Array.isArray(rows) ? rows : []).forEach((r) => { (map[segmentOf(r, today)] = map[segmentOf(r, today)] || []).push(r); });
-  return SEG_ORDER.filter((k) => map[k] && map[k].length).map((k) => ({ key: k, label: SEG_LABEL[k], rows: map[k], n: map[k].length, total: totalOf(map[k]) }));
+  return SEG_ORDER.filter((k) => map[k] && map[k].length).map((k) => ({ key: k, label: SEG_LABEL[k], rows: map[k], n: map[k].length, total: totalOf(map[k]), nAmt: needAmountN(map[k]) }));
 }
 /** 摘要四格（rows＝目前單位、已套「只看我負責」的列，不分分頁）：待出帳、已過付款日、本週要付、已匯款（paidMonth 那個月）。每格 {n, total} */
 export function remitKpis(rows, today) {
   const list = Array.isArray(rows) ? rows : [];
   const pend = list.filter((r) => r.state === 'pending');
-  const pick = (a) => ({ n: a.length, total: totalOf(a) });
+  const pick = (a) => ({ n: a.length, total: totalOf(a), nAmt: needAmountN(a) });
   return {
     pending: pick(pend),
     overdue: pick(pend.filter((r) => isOverdue(r, today))),

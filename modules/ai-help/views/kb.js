@@ -85,7 +85,17 @@ export function mountKb(el, ctx, shared) {
     const card = h('div', { class: 'aim-card' });
     const inner = h('div', { class: 'aim-list' });
     if (!shown.length) {
-      inner.appendChild(h('p', { class: 'aim-empty' }, q || items.length ? '沒有符合的題目。' : '知識庫還是空的。可以到「待回答」分頁右上角的「⋯」匯入初始知識庫，或按「新增一題」。'));
+      if (q) {
+        // 搜尋後這個分類裡沒有結果：講清楚是「這個分類」找不到，並給一個回到全部分類（或清除搜尋）的連結
+        const inAll = seg !== 'all' && items.length > 0;   // 其他分類有東西才給「看全部分類」；全部都沒有就只能清除搜尋
+        const go = h('button', { type: 'button', class: 'aim-link', 'data-role': inAll ? 'kb-empty-all' : 'kb-empty-clear' }, inAll ? '看全部分類' : '清除搜尋');
+        go.addEventListener('click', () => {
+          if (inAll) { seg = 'all'; drawSegs(); render(); return; }
+          search.value = ''; q = ''; load();
+        });
+        inner.appendChild(h('div', { class: 'aim-empty', 'data-role': 'kb-empty' }, [
+          h('p', { style: 'margin:0 0 8px' }, (inAll ? '這個分類裡' : '') + '找不到符合「' + q + '」的題目。'), go]));
+      } else inner.appendChild(h('p', { class: 'aim-empty', 'data-role': 'kb-empty' }, items.length ? '沒有符合的題目。' : '知識庫還是空的。可以到「待回答」分頁右上角的「⋯」匯入初始知識庫，或按「新增一題」。'));
     } else {
       inner.appendChild(h('div', { class: 'aim-khd', 'aria-hidden': 'true' }, [h('span', null, '問題'), h('span', null, '找誰'), h('span', null, '有效到'), h('span', null, '更新'), h('span')]));
       shown.forEach((it) => inner.appendChild(card2(it)));
@@ -116,6 +126,8 @@ export function mountKb(el, ctx, shared) {
       return async () => {
         const f = editor.get();
         if (!f.question || !f.answer) { msg.textContent = '問題和答案都要填'; return; }
+        const expErr = editor.expError();
+        if (expErr) { msg.textContent = expErr; return; }
         const done = busyBtn(btn, '儲存中');
         const r = await ctx.api.call('platform', 'aihKbSave', Object.assign({ id: it.id, expected_updated_at: it.updated_at }, f, extra));
         if (!alive) return;
@@ -222,6 +234,8 @@ export function mountKb(el, ctx, shared) {
     const submit = (st, btn) => async () => {
       const f = ed.get();
       if (!f.question || !f.answer) { msg.textContent = '問題和答案都要填'; return; }
+      const expErr = ed.expError();
+      if (expErr) { msg.textContent = expErr; return; }
       const done = busyBtn(btn, '儲存中');
       const r = await ctx.api.call('platform', 'aihKbSave', Object.assign({}, f, { status: st }));
       if (!alive) return;

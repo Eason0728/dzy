@@ -866,7 +866,7 @@ await at('overview：已稽核的格子可點，點下去 ctx.nav 導到 report 
   unmount();
 });
 
-await at('overview：輪休的格子顯示「輪休」、不可點；沒有紀錄顯示「—」', async () => {
+await at('overview：輪休的格子顯示「本月不稽核」、不可點；沒有紀錄顯示「—」', async () => {
   resetAll();
   const root = new FakeElement('div');
   const { ctx, state } = makeFakeCtx();
@@ -880,7 +880,7 @@ await at('overview：輪休的格子顯示「輪休」、不可點；沒有紀�
 
   const cell = gridCell(root, 'sxl-gf', '2026-08');
   assert.equal(cell.getAttribute('data-clickable'), null, '輪休格子不該可點');
-  assert.equal(cell.textContent, '輪休');
+  assert.equal(cell.textContent, '本月不稽核');
 
   const emptyCell = gridCell(root, 'sxl-gf', '2026-01');
   assert.equal(emptyCell.textContent, '—', '同一家店沒紀錄的其他月份應顯示 —');
@@ -1152,7 +1152,8 @@ await at('我的門市・歷史紀錄：輪休月不顯示合格率，全合格�
   const rest = textOf(rows[1]);
   assert.ok(done.includes('100%'), '已稽核月要顯示合格率，實際：' + done);
   assert.ok(done.includes('全部合格'), '零缺失要明講「全部合格」，實際：' + done);
-  assert.ok(rest.includes('本月輪休'), '輪休月要明講輪休（不是破折號），實際：' + rest);
+  assert.ok(rest.includes('本月不稽核'), '不稽核的月份要明講（不是破折號），實際：' + rest);
+  assert.ok(!rest.includes('輪休'), '畫面不出現「輪休」，實際：' + rest);
 
   unmount();
 });
@@ -1180,6 +1181,75 @@ await at('我的門市・歷史紀錄：加了歷史表之後，店長視角仍�
   });
   assert.equal(writable, null, '歷史紀錄必須是純表格——加了它也不能讓店長視角出現任何控制項');
 
+  unmount();
+});
+
+// ============================================================
+// 本月不稽核（2026-12-24）：填寫頁、報告、我的門市
+// ============================================================
+const allText = (n) => (n.textContent || '') + (n.innerHTML && n.innerHTML !== n.textContent ? n.innerHTML : '') + (n.children || []).map(allText).join('');
+const restRecord = (month) => ({ record_key: 'sxl-gf_' + month, store: 'sxl-gf', month, status: '輪休', pass_rate: '' });
+
+await at('report：本月不稽核的月份顯示「本月不稽核」，沒有合格率、NaN、輪休', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  ctx.viewId = 'report';
+  ctx.params = { store: 'sxl-gf', month: '2026-06' };
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [restRecord('2026-06')], ops_details: [] });
+  const unmount = auditOpsIndex.mount(root, ctx);
+  await flush();
+  const text = allText(root);
+  assert.ok(text.includes('本月不稽核'), text);
+  assert.ok(!/NaN|輪休|合格率 |%報告/.test(text), text);
+  unmount();
+});
+
+await at('fill：標記本月不稽核的店照常可以送出正式稽核（有提示、送 submitOpsAudit 狀態＝已稽核）', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  const month = FillSubmit.currentMonth();
+  ctx.params = { store: 'sxl-gf', month };
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [restRecord(month)], ops_details: [] });
+  state.apiHandlers.submitOpsAudit = () => ({ ok: true, data: {} });
+  const unmount = auditOpsIndex.mount(root, ctx);
+  await flush();
+  const notice = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('data-role') === 'ops-overwrite')[0];
+  assert.equal(notice.hidden, false);
+  assert.ok(allText(notice).includes('標記為本月不稽核') && allText(notice).includes('改成已稽核'), allText(notice));
+  assert.ok(!allText(notice).includes('已經送出過'));
+  const auditor = findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('id') === 'ops-auditor')[0];
+  auditor.value = '測試稽核員';
+  auditor.dispatchEvent(makeEvent('input'));
+  findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('id') === 'ops-submit')[0].dispatchEvent(makeEvent('click'));
+  await flush();
+  const sent = state.apiCalls.filter((c) => c.action === 'submitOpsAudit');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.record.status, '已稽核');
+  assert.equal(sent[0].payload.record.record_key, 'sxl-gf_' + month);
+  unmount();
+});
+
+await at('我的門市：最新一筆是本月不稽核時，上一次留下的追蹤項目還看得到', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx();
+  ctx.viewId = 'my';
+  ctx.user = { id: 'u009', name: '測試店長', role: 'storelead', node: 'sxl-gf' };
+  state.apiHandlers.getAll = () => okGetAll({
+    config: makeConfig(),
+    ops_records: [{ record_key: 'sxl-gf_2026-11', store: 'sxl-gf', month: '2026-11', status: '已稽核', pass_rate: 95 }, restRecord('2026-12')],
+    ops_details: [{ record_key: 'sxl-gf_2026-11', store: 'sxl-gf', verdict: '未完成', track: true, text: '出口指示燈正常', note: '' }]
+  });
+  const unmount = auditOpsIndex.mount(root, ctx);
+  await flush();
+  const byId = (id) => findAllDescendants(root, (n) => n.getAttribute && n.getAttribute('id') === id)[0];
+  assert.ok(allText(byId('my-rate')).includes('2026-12 本月不稽核'), allText(byId('my-rate')));
+  assert.ok(allText(byId('my-issues-list')).includes('本月不稽核'));
+  const track = allText(byId('my-track-list'));
+  assert.ok(track.includes('2026-11 稽核留下的項目') && track.includes('出口指示燈正常'), track);
+  assert.ok(!/NaN|輪休/.test(allText(root)), allText(root));
   unmount();
 });
 

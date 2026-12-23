@@ -168,7 +168,7 @@ export function mountReport(root, ctx, moduleState) {
       return;
     }
     if (record.status === '輪休') {
-      bodyEl.appendChild(el('p', { class: 'report-rest field-hint', text: '本月輪休' }));
+      bodyEl.appendChild(el('p', { class: 'report-rest field-hint', text: '本月不稽核' }));
       return;
     }
 
