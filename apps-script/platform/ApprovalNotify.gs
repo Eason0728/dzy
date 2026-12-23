@@ -10,6 +10,8 @@
  * ⚠ 不寫回單子（不呼叫 apvPersistEff_），只寫 apv_notify。
  * v1.2（待辦總覽）：mini .env 設了 APV_EXEC_NOTIFY_EMPS 才會在 claim 的 opts.exec 帶名單與出勤資料進來；名單上的人改收「招呼語＋全部待辦」一則，
  *   名單外的人、名單沒設時，所有程式路徑與回傳逐字不變（opts.exec 不存在 → apvNotifyExecCfg_ 回 null → 下面全部跳過）。
+ * v1.3（每天彙整）：名單上的人的表單簽核新事項也不即時發，跟出勤一樣等「名單時段」（opts.exec.slots，預設 07:00，可收 06:00–21:30；opts.exec.formInstant===true 才維持即時）；
+ *   有新事項才發、內容是當下全部待辦。opts.execOnly===true＝只處理名單上的人（mini 在 08:00 前的名單時段呼叫，名單外的人的列一律不動）。
  * ⚠ dzy 是 public repo：程式、測試、註解不得出現真實姓名、金鑰、LINE userId、群組 id。
  * 本檔頂層不引用別檔的全域變數（Apps Script 檔案載入順序不保證），一律在函式裡才用。
  */
@@ -41,7 +43,7 @@ var APV_NOTIFY_EXEC_MAX = 5;                         // 名單最多幾人
 var APV_NOTIFY_EXEC_URL = 'https://dzy.mozhuting.com/#/todo';
 var APV_NOTIFY_EXEC_GREET_DEFAULT = '{職稱}您好，目前有以下事項等您處理：';
 var APV_NOTIFY_EXEC_GREET_MAX = 40;
-var APV_NOTIFY_EXEC_SLOTS_DEFAULT = ['09:30'];       // 出勤類新事項的觸發時段（台北）
+var APV_NOTIFY_EXEC_SLOTS_DEFAULT = ['07:00'];       // 名單上的人的彙整時段（台北；v1.3 起預設 07:00，原 v1.2 是 09:30）
 var APV_NOTIFY_EXEC_SLOTS_MAX = 4;
 var APV_NOTIFY_EXEC_FORM_LINES = 6;                  // 表單段最多列幾行
 var APV_NOTIFY_EXEC_ATT_LINES = 8;                   // 出勤段最多列幾行
@@ -189,14 +191,14 @@ function apvNotifyGreetOk_(s) {
   return true;
 }
 
-/** 台北「HH:MM」→ 當天第幾分鐘；不合格回 -1。時段只收 08:00–21:30 */
+/** 台北「HH:MM」→ 當天第幾分鐘；不合格回 -1。時段只收 06:00–21:30（v1.3；原 08:00–21:30） */
 function apvNotifySlotMin_(s) {
   var m = /^(\d{1,2}):(\d{2})$/.exec(apvStr_(s));
   if (!m) return -1;
   var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
   if (h > 23 || mi > 59) return -1;
   var t = h * 60 + mi;
-  return (t >= 8 * 60 && t <= 21 * 60 + 30) ? t : -1;
+  return (t >= 6 * 60 && t <= 21 * 60 + 30) ? t : -1;
 }
 
 /** 下一個觸發時段（含剛好等於）：afterMs 之後最近的「台北當天或隔天的某個時段」。slots＝分鐘陣列（已排序） */
@@ -212,8 +214,8 @@ function apvNotifyNextSlot_(afterMs, slots) {
 }
 
 /**
- * 解 opts.exec。沒給、不是物件、名單空或沒有合格編號 → 回 null（＝整個 v1.2 跳過，行為與沒有這個功能時逐字相同）。
- * 回 {emps, empSet, greetFirst, hoursLine, slots(分鐘陣列), greet:{emp:招呼語}, att:{emp:{ok, reqs, hours}}}。
+ * 解 opts.exec（v1.3：formInstant＝true 才讓名單上的人的表單簽核維持即時；預設不即時，跟出勤一樣只在時段發）。沒給、不是物件、名單空或沒有合格編號 → 回 null（＝整個 v1.2 跳過，行為與沒有這個功能時逐字相同）。
+ * 回 {emps, empSet, greetFirst, formInstant, hoursLine, slots(分鐘陣列), greet:{emp:招呼語}, att:{emp:{ok, reqs, hours}}}。
  * 招呼語：個人覆寫 → 全體模板 → 預設；模板可含 {職稱}（取 org 職稱名）；不合格退預設。
  */
 function apvNotifyExecCfg_(c, opts) {
@@ -248,7 +250,7 @@ function apvNotifyExecCfg_(c, opts) {
   });
   var att = {};
   emps.forEach(function (emp) { att[emp] = (x.att && typeof x.att === 'object' && x.att[emp] && typeof x.att[emp] === 'object') ? x.att[emp] : { ok: false }; });
-  return { emps: emps, empSet: empSet, greetFirst: x.greetFirst === true, hoursLine: x.hoursLine !== false, slots: slots, greet: greet, att: att };
+  return { emps: emps, empSet: empSet, greetFirst: x.greetFirst === true, formInstant: x.formInstant === true, hoursLine: x.hoursLine !== false, slots: slots, greet: greet, att: att };
 }
 function apvNotifyAttOk_(cfg, emp) { return !!(cfg && cfg.att[emp] && cfg.att[emp].ok === true); }
 
@@ -383,9 +385,12 @@ function apvNotifyClaim_(nowMs, limit, opts) {
   var now = Number(nowMs) || apvNow_();
   var max = Math.min(Math.max(parseInt(limit, 10) || APV_NOTIFY_LIMIT_MAX, 1), APV_NOTIFY_LIMIT_MAX);
   var backfill = !(opts && opts.backfill === false);
+  var execOnly = !!(opts && opts.execOnly === true);   // v1.3：只處理名單上的人（mini 在 08:00 以前的「名單時段」呼叫）：名單外的人不建列、不判 gone、不選進這一輪、不刪舊列＝一個字都不動
+  var noop = function () { return { ok: true, items: [], stat: { due: 0, pending: 0, failed7d: 0, noLine7d: 0, cappedMonth: 0, errors: 0 } }; };
   return apvWithLock_(function () {
     if (!apvReady_()) return apvNotInited_();
     var existed = !!stfSheet_(APV_NOTIFY_SHEET);
+    if (execOnly && !existed) return noop();   // 分頁還沒建（第一次 claim 要照 backfill 規則處理所有人）：留給正常那一輪，不在這裡建
     if (!existed) {
       try { apvRemitEnsure_(APV_NOTIFY_SHEET, APV_NOTIFY_HEADERS); } catch (e) { return apvFail_('bad_sheet', 'apv_notify 表頭與程式不一致'); }
     }
@@ -393,6 +398,14 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     var due = apvNotifyDue_(c);
     var cfg = apvNotifyExecCfg_(c, opts);   // null＝沒設名單：下面所有 v1.2 的分支都不進，行為與改前逐字相同
     if (cfg) due.list = due.list.concat(apvNotifyExecDue_(cfg));
+    if (execOnly && !cfg) return noop();
+    var inScope = function (emp) { return !execOnly || !!cfg.empSet[emp]; };
+    if (execOnly) due.list = due.list.filter(function (d) { return inScope(d.emp); });
+    // 新列／復活的 next_at：出勤（r）一律等時段；名單上的人的表單簽核（f、m）也等時段（v1.3，除非 formInstant）；其他人照舊 1 分鐘後（合併連續核准）
+    var nextAtOf = function (d) {
+      if (cfg && (d.kind === 'r' || (cfg.empSet[d.emp] && !cfg.formInstant))) return apvNotifyNextSlot_(now, cfg.slots);
+      return now + APV_NOTIFY_WAIT_MS;
+    };
     var maps = apvNotifyMaps_();
     var rows = apvNotifyRows_();
     var prevCount = rows.length;
@@ -405,15 +418,16 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     due.list.forEach(function (d) {
       var o = byKey[d.key];
       if (!o) {
-        o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: d.kind === 'r' ? apvNotifyNextSlot_(now + APV_NOTIFY_WAIT_MS, cfg.slots) : now + APV_NOTIFY_WAIT_MS, last_code: '', created_at: now, claim_at: 0, done_at: 0 };
+        o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'pending', op: '', tries: 0, next_at: nextAtOf(d), last_code: '', created_at: now, claim_at: 0, done_at: 0 };
         if (!existed && !backfill) { o.state = 'seeded'; o.next_at = 0; o.done_at = now; }
         rows.push(o); byKey[d.key] = o; dirty = true;
       } else if (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING) {   // gone 且不是「送出中被判 gone」（沒進過 sent；失敗等重試的、從沒 claim 過的都算）→ 復活，tries 歸零（不會因此直接 failed）
-        o.state = 'pending'; o.tries = 0; o.next_at = d.kind === 'r' ? apvNotifyNextSlot_(now + APV_NOTIFY_WAIT_MS, cfg.slots) : now + APV_NOTIFY_WAIT_MS; o.done_at = 0; dirty = true;
+        o.state = 'pending'; o.tries = 0; o.next_at = nextAtOf(d); o.done_at = 0; dirty = true;
       }
     });
     // 已不在現況的 pending／sending（已核准、撤回、作廢、改派走、換人）→ gone，不發
     rows.forEach(function (o) {
+      if (!inScope(o.emp)) return;
       if ((o.state === 'pending' || o.state === 'sending') && !cur[o.key]) {
         if (o.kind === 'r' && cfg && cfg.empSet[o.emp] && !apvNotifyAttOk_(cfg, o.emp)) return;   // 出勤資料這輪讀不到（營運系統忙、被拒、partial）：不判 gone、這輪也不選，等讀得到再比
         if (o.state === 'sending') o.last_code = APV_NOTIFY_GONE_SENDING;   // 已送光復、結果還沒回來就被判 gone：訊息可能已發出，之後輪到同一人也不再發（避免重複）
@@ -424,6 +438,7 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     // 選這一輪要發的：pending 且 next_at 到了的人（連同他其他還沒重試過的 pending 一起合併一則）＋ sending 逾 15 分鐘的（沿用原 op、自成一組）
     var groups = [], pendBy = {}, staleBy = {};
     rows.forEach(function (o) {
+      if (!inScope(o.emp)) return;
       if (o.kind === 'r' && !cur[o.key]) return;   // 只有上面「讀不到不動」的出勤列會走到這裡：不選進這一輪
       if (o.state === 'pending') (pendBy[o.emp] = pendBy[o.emp] || []).push(o);
       else if (o.state === 'sending' && o.op && o.claim_at <= now - APV_NOTIFY_STALE_MS) (staleBy[o.op] = staleBy[o.op] || []).push(o);
@@ -453,7 +468,7 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     });
 
     // 終態超過 120 天的列順手刪（一次最多 200 列，最舊的先）
-    var old = rows.filter(function (o) { return APV_NOTIFY_FINAL.indexOf(o.state) !== -1 && o.done_at && o.done_at < now - APV_NOTIFY_KEEP_MS; })
+    var old = execOnly ? [] : rows.filter(function (o) { return APV_NOTIFY_FINAL.indexOf(o.state) !== -1 && o.done_at && o.done_at < now - APV_NOTIFY_KEEP_MS; })
       .sort(function (a, b) { return a.done_at - b.done_at; }).slice(0, APV_NOTIFY_PURGE_MAX);
     if (old.length) {
       var drop = {};

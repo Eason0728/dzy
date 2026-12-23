@@ -33,7 +33,7 @@ const mk = (o) => { const app = freshApp(Object.assign({ on: '1', monthly: '1', 
 const E1 = 'DZY905', E2 = 'DZY906';
 const REQ = (id, kind, date, store) => ({ store: store === undefined ? 'mztrg' : store, id, kind, date });
 const A = (reqs, hours) => ({ ok: true, reqs, hours });
-const EX = (o) => ({ exec: Object.assign({ emps: [E1, E2], att: {} }, o || {}) });
+const EX = (o) => ({ exec: Object.assign({ emps: [E1, E2], att: {}, formInstant: true }, o || {}) });   // v1.3：這一檔測 v1.2 的行為（表單即時），所以預設 formInstant:true；v1.3 的新預設（表單也等時段）在 apv-notify-exec13.mock.test.mjs
 const after = (r, emp) => r.items.find((i) => i.emp === emp);
 
 // ===== 1. 逐字不變：沒給名單／名單是空的／名單不含該人 → items 與 v1.1 逐字相同 =====
@@ -107,12 +107,12 @@ const FULL_HOURS = { approve: 1, ym: '2026-12' };
   // 新增一件 → 下一個時段才發；已發的只當背景（沒有「新」）
   const opts2 = EX({ att: { [E1]: A([REQ('R-2', 'trip', '2026-12-23', 'hq'), REQ('R-1', 'ot', '2026-12-22'), REQ('R-3', 'leave', '2026-12-24', 'mztmc'), REQ('R-4', 'miss', '2026-12-23')], FULL_HOURS), [E2]: A([REQ('R-9', 'ot', '2026-12-23')]) } });
   claim(app, opts2);
-  at(app, '2026-12-23 23:00'); ok(claim(app, opts2).items.length === 0, '②新增 1 件：還沒到時段（隔天 09:30）不發');
-  at(app, '2026-12-24 09:29'); ok(claim(app, opts2).items.length === 0, '②09:29 還不發');
-  at(app, '2026-12-24 09:30');
+  at(app, '2026-12-23 23:00'); ok(claim(app, opts2).items.length === 0, '②新增 1 件：還沒到時段（隔天 07:00）不發');
+  at(app, '2026-12-24 06:59'); ok(claim(app, opts2).items.length === 0, '②06:59 還不發');
+  at(app, '2026-12-24 07:00');
   const c3 = claim(app, opts2);
   const t3 = after(c3, E1) && after(c3, E1).text;
-  ok(c3.items.length === 1 && c3.items[0].emp === E1 && c3.items[0].keys.length === 1 && /二、出勤申請（4 件，新 1）/.test(t3) && /・忘打卡｜墨竹亭 內湖瑞光｜12\/23（新）/.test(t3) && (t3.match(/（新）/g) || []).length === 1 && t3.includes('一、表單簽核（1 張）'), '②09:30 發一則：全部 4 件列出、只有新的那件標（新）、表單段沒有「新」', t3);
+  ok(c3.items.length === 1 && c3.items[0].emp === E1 && c3.items[0].keys.length === 1 && /二、出勤申請（4 件，新 1）/.test(t3) && /・忘打卡｜墨竹亭 內湖瑞光｜12\/23（新）/.test(t3) && (t3.match(/（新）/g) || []).length === 1 && t3.includes('一、表單簽核（1 張）'), '②07:00 發一則：全部 4 件列出、只有新的那件標（新）、表單段沒有「新」', t3);
 }
 
 // ===== 3. 只有表單／只有出勤／董事長版型；GREET_FIRST 0 與 1 =====
@@ -165,14 +165,14 @@ const FULL_HOURS = { approve: 1, ym: '2026-12' };
   ok(after(claim(a6, o6), E1).text.includes('二、工時核定\n・11 月還有 1 天沒核定\n・12 月還有 3 天沒核定\n'), '③上個月沒核定的排前面');
 }
 
-// ===== 4. 觸發時段：預設 09:30；可設多個；時段前沒有表單 → 不發 =====
+// ===== 4. 觸發時段：預設 07:00（v1.3，原 09:30）；可設多個；時段前沒有表單 → 不發 =====
 {
   const a = mk();
   const o = EX({ emps: [E1], att: { [E1]: A([REQ('R-1', 'ot', '2026-12-22')]) } });
   claim(a, o);
-  ok(row(a, 'r:mztrg|R-1#' + E1).next_at === tp('2026-12-24 09:30'), '④預設時段：10:00 來的新出勤，next_at＝隔天 09:30', row(a, 'r:mztrg|R-1#' + E1));
+  ok(row(a, 'r:mztrg|R-1#' + E1).next_at === tp('2026-12-24 07:00'), '④預設時段：10:00 來的新出勤，next_at＝隔天 07:00', row(a, 'r:mztrg|R-1#' + E1));
   const b = mk();
-  const ob = EX({ emps: [E1], slots: ['15:00', '09:30', '09:30', '25:00', '07:00', 'x'], att: { [E1]: A([REQ('R-1', 'ot', '2026-12-22')]) } });
+  const ob = EX({ emps: [E1], slots: ['15:00', '09:30', '09:30', '25:00', '05:59', 'x'], att: { [E1]: A([REQ('R-1', 'ot', '2026-12-22')]) } });
   claim(b, ob);
   ok(row(b, 'r:mztrg|R-1#' + E1).next_at === tp('2026-12-23 15:00'), '④設兩個時段（亂填的丟掉）：10:00 來的 → 當天 15:00', row(b, 'r:mztrg|R-1#' + E1).next_at);
   at(b, '2026-12-23 14:59'); ok(claim(b, ob).items.length === 0, '④14:59 不發');
@@ -184,7 +184,7 @@ const FULL_HOURS = { approve: 1, ym: '2026-12' };
   const d = mk();
   const od = EX({ emps: [E1], slots: ['bad'], att: { [E1]: A([REQ('R-1', 'ot', '2026-12-22')]) } });
   claim(d, od);
-  ok(row(d, 'r:mztrg|R-1#' + E1).next_at === tp('2026-12-24 09:30'), '④時段全不合格 → 退回預設 09:30');
+  ok(row(d, 'r:mztrg|R-1#' + E1).next_at === tp('2026-12-24 07:00'), '④時段全不合格 → 退回預設 07:00');
   // 開啟當下已在等的（分頁已存在）算新事項；第一次且 backfill:false → seeded（不補發）
   const e = mk();
   send(e, 'DZY902', 4000); claim(e);   // 先照 v1.1 方式把分頁建好
