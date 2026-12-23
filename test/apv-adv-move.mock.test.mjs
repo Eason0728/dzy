@@ -122,8 +122,9 @@ MATRIX.forEach(([name, emp, amt, to, olds, news]) => {
   ok(form(ex, xid).status === 'exception' && !post(ex, 'DZY924', 'apvGet', { id: xid }).ok && reassign(ex, xid, 'DZY924').error === 'bad_request', '　調去有營運總監的品牌：新營運總監看不到，也不能改派給他');
   move(ex, 'DZY923', 'mala-hq', '', 'odir');
   ok(reassign(ex, xid, 'DZY923').ok && inTodo(ex, 'DZY923', xid), '　舊品牌補到營運總監 → 可改派、待辦出現');
-  setStatus(ex, 'DZY923', 'disabled'); move(ex, 'DZY916', 'mala-hq', '', 'odir');
+  setStatus(ex, 'DZY923', 'disabled');   // 新營運總監在對帳之後才到任；同時到任＝改派失效後直接由他接（2026-12-23，apv-reassign-recheck）
   ok(ex.sb.apvReconcile_().skipped >= 1 && form(ex, xid).status === 'exception', '　改派的人離職 → 回到找不到簽核人，不會跑到新品牌', cands(ex, xid));
+  move(ex, 'DZY916', 'mala-hq', '', 'odir');
   ok(reassign(ex, xid, 'DZY924').error === 'bad_request' && reassign(ex, xid, 'DZY916').ok && decide(ex, 'DZY916', xid, 'approve').data.status === 'handling', '　再改派給舊品牌的新營運總監 → 簽完待出帳');
 }
 
