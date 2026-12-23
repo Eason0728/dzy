@@ -368,9 +368,11 @@ export function mountPlan(el, ctx) {
   }
 
   async function setView(v, m) {
+    if (v === st.view && !m) return;   // 按已經選中的那一顆：什麼都不動（編輯中也不問要不要放棄）
     if (!(await leaveEdit())) return;
     st.view = v;
     if (m) st.month = m;
+    syncToolbar();   // 載入中或讀取失敗時 draw() 不重畫工具列，選中狀態這裡先換
     draw();
     if (v === 'month' && !phone) jumpToMonth(st.month); else window.scrollTo(0, 0);
   }
