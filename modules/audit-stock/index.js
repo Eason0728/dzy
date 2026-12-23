@@ -46,14 +46,14 @@ const VIEW_MOUNTERS = {
   stores: mountStores
 };
 
-// 本模組唯一支援的年份，同各分頁的 YEAR 常數（badge 算「本月」要落在資料涵蓋的年份內）。
-const YEAR = '2026';
+// 資料從 2026 年開始；比這更早的時鐘（裝置日期設錯）退回 2026-01。往後的年份照實際月份算（跨年不用改程式）。
+const FIRST_MONTH = '2026-01';
 
-/** 同 fill.js 的月份預設邏輯：真實現在年份對得上資料年份才用真實月份，否則退回一月。
+/** 同 fill.js 的月份預設邏輯：現在的月份（2026 年起）。
  *  「現在」一律台北時間（同 fill-submit.js todayStr，2026-10-29）：手機時區設錯或人在境外時，月初的待辦不會跑到上個月。 */
 export function currentMonthStr(d) {
   const m = taipeiMonth(d);
-  return m.slice(0, 4) === YEAR ? m : YEAR + '-01';
+  return m >= FIRST_MONTH ? m : FIRST_MONTH;
 }
 
 let currentEl = null;

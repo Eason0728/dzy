@@ -13,9 +13,10 @@ import { Format } from '../modules/audit-shared/umd-bridge.js';
 // ---- 固定「現在」 ----
 const RealDate = Date;
 const PINNED = new RealDate('2026-12-22T10:00:00+08:00').getTime();
+let NOW = PINNED; // 跨年測試會改這個
 globalThis.Date = class extends RealDate {
-  constructor(...a) { if (a.length === 0) super(PINNED); else super(...a); }
-  static now() { return PINNED; }
+  constructor(...a) { if (a.length === 0) super(NOW); else super(...a); }
+  static now() { return NOW; }
 };
 
 // ---- 最小 DOM ----
@@ -354,6 +355,246 @@ await at('營運：草稿提示、全部做完不顯示黃色區塊', async () =
   assert.equal(byAttr(root2, 'data-role', 'au-pending'), null);
   un2();
 });
+
+// ============================================================
+// 手機版（2026-12-23 手機版改版）：第一句、清單、點一列就做
+// ============================================================
+const mTitle = (r) => textOf(find(r, (n) => hasCls(n, 'au-mtitle')));
+const mSub = (r) => textOf(find(r, (n) => hasCls(n, 'au-msub')));
+const mSec = (r, role) => byAttr(r, 'data-role', role);
+const mRows = (r, role = 'au-mtodo') => findAll(mSec(r, role), (n) => hasCls(n, 'au-mrowb'));
+const mMark = (r) => byAttr(r, 'data-act', 'm-mark');
+const summaryOf = (records, month, list = stores) => Format.overviewSummary({ stores: list, records, month, rateKey: 'correct_rate' });
+const say = (records, extra = {}) => Format.mobileSentence(Object.assign({ summary: summaryOf(records, '2026-12'), month: '2026-12', verb: '盤點', restText: '不抽查' }, extra));
+
+async function mountWith(mount, data, can, viewData) {
+  reset();
+  const root = new FakeElement('div');
+  const made = makeCtx({ getAll: viewData || { ok: true, data }, markRest: { ok: true } }, can);
+  const un = mount(root, made.ctx);
+  await flush();
+  return { root, st: made.st, un };
+}
+const readOnly = (code) => code !== 'audit.write';
+// 手機寬度的假 matchMedia（手機節點只在 ≤860px 才放進畫面）
+let NARROW = true;
+const mqListeners = [];
+globalThis.window = {
+  matchMedia: () => ({
+    get matches() { return NARROW; },
+    addEventListener: (t, f) => mqListeners.push(f),
+    removeEventListener: (t, f) => { const i = mqListeners.indexOf(f); if (i !== -1) mqListeners.splice(i, 1); }
+  })
+};
+
+await at('第一句：0 家門市、部分、全部完成（含不抽查）、全部不抽查', () => {
+  assert.deepEqual(Format.mobileSentence({ summary: summaryOf([], '2026-12', []), month: '2026-12', verb: '盤點', restText: '不抽查' }), { title: '目前沒有門市', sub: '' });
+  assert.deepEqual(say([]), { title: '12 月還有 5 家沒盤點', sub: '月底前要完成，目前 0 / 5 家' });
+  assert.deepEqual(say([rec('a', '2026-12', 96), rest('d', '2026-12')]), { title: '12 月還有 3 家沒盤點', sub: '月底前要完成，目前 1 / 4 家（另有 1 家本月不抽查）' });
+  assert.deepEqual(say(['a', 'b', 'c', 'e'].map((c) => rec(c, '2026-12', 90)).concat(rest('d', '2026-12'))),
+    { title: '12 月都盤點完了', sub: '本月 4 / 4 家已完成（另有 1 家本月不抽查）' });
+  assert.deepEqual(say(stores.map((x) => rest(x.code, '2026-12'))), { title: '12 月沒有要盤點的店', sub: '5 家本月都不抽查' });
+  assert.equal(say([], { verb: '稽核', trackCount: 3 }).sub, '3 項追蹤未完成，目前 0 / 5 家');
+  assert.equal(say([], { verb: '稽核', trackCount: 0 }).sub, '沒有追蹤中的項目，目前 0 / 5 家');
+  assert.equal(say(stores.map((x) => rec(x.code, '2026-12', 90)), { verb: '稽核', trackCount: 1 }).sub, '1 項追蹤未完成，本月 5 / 5 家已完成');
+});
+
+await at('年份清單與跨年月份字樣', () => {
+  assert.deepEqual(Format.yearList('2026-12'), ['2026']);
+  assert.deepEqual(Format.yearList('2027-01'), ['2026', '2027']);
+  assert.deepEqual(Format.yearList('2029-05'), ['2026', '2027', '2028', '2029']);
+  assert.equal(Format.monthText('2026-07', '2026-12'), '7 月');
+  assert.equal(Format.monthText('2026-12', '2027-01'), '2026 年 12 月');
+});
+
+await at('手機盤點（能填）：列表內容、點一列填本月、沒有紀錄的店、草稿提示', async () => {
+  const d = stockData();
+  d.config = { stores: stores.concat({ code: 'n', name: '測試新店', order: 6 }) };
+  const { root, st, un } = await mountWith(mountStock, d);
+  localStorage.setItem('dzy.u.u001.draft_c_2026-12', JSON.stringify({ store: 'c', month: '2026-12', items: [{ name: 'x' }], vault: {} }));
+  assert.equal(mTitle(root), '12 月還有 3 家沒盤點');
+  assert.equal(mSub(root), '月底前要完成，目前 2 / 5 家（另有 1 家本月不抽查）');
+  assert.match(textOf(mSec(root, 'au-mtodo')), /^選一家開始/);
+  assert.deepEqual(mRows(root).map(textOf), ['測試三店上次 11 月，90 分', '測試五店上次 11 月，79 分', '測試新店還沒有紀錄']);
+  assert.deepEqual(mRows(root).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON']);
+  mRows(root)[1].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'fill', params: { store: 'e', month: '2026-12' } });
+  assert.equal(st.calls.filter((c) => c.action !== 'getAll').length, 0);
+  un();
+  const again = new FakeElement('div');
+  const made = makeCtx({ getAll: { ok: true, data: d } });
+  invalidate();
+  const un2 = mountStock(again, made.ctx);
+  await flush();
+  assert.equal(textOf(mRows(again)[0]), '測試三店上次 11 月，90 分，有 1 份沒送出的草稿');
+  un2();
+});
+
+await at('手機盤點：「標記本月不抽查」開同一張表單、預選第一家還沒做的與本月、送同一支 markRest', async () => {
+  const { root, st, un } = await mountWith(mountStock, stockData());
+  assert.equal(mMark(root).hidden, false);
+  assert.equal(textOf(mMark(root)), '標記本月不抽查');
+  mMark(root).click();
+  assert.equal(byId(root, 'rest-dialog').hidden, false);
+  assert.equal(byId(root, 'rest-store').value, 'c');
+  assert.equal(byId(root, 'rest-month').value, '12');
+  byId(root, 'rest-confirm').click();
+  await flush();
+  assert.deepEqual(st.calls.filter((c) => c.action === 'markRest'), [{ b: 'audit', action: 'markRest', payload: { store: 'c', month: '2026-12' } }]);
+  // 原本的按鈕都還在
+  assert.ok(byId(root, 'btn-start-audit') && byId(root, 'btn-mark-rest') && byId(root, 'overview-year'));
+  un();
+});
+
+await at('手機盤點（只能看）：點一列看上次報告；沒有紀錄的店不能點；沒有任何填寫入口', async () => {
+  const d = stockData();
+  d.config = { stores: stores.concat({ code: 'n', name: '測試新店', order: 6 }) };
+  const { root, st, un } = await mountWith(mountStock, d, readOnly);
+  assert.match(textOf(mSec(root, 'au-mtodo')), /^還沒盤點的店/);
+  const rows = mRows(root);
+  assert.deepEqual(rows.map((n) => n.tagName), ['BUTTON', 'BUTTON', 'DIV']);
+  assert.equal(rows[2].getAttribute('data-act'), null);
+  rows[2].click();
+  assert.equal(st.navs.length, 0);
+  rows[0].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'report', params: { store: 'c', month: '2026-11' } });
+  assert.equal(findAll(root, (n) => n.getAttribute('data-act') === 'm-fill').length, 0);
+  assert.equal(mMark(root), null);
+  un();
+});
+
+await at('手機盤點（全部做完）：完成句子、沒有待辦清單與不抽查連結、其他資訊還在', async () => {
+  const d = stockData();
+  d.records.push(rec('c', '2026-12', 91), rec('e', '2026-12', 100));
+  const { root, un } = await mountWith(mountStock, d);
+  assert.equal(mTitle(root), '12 月都盤點完了');
+  assert.equal(mSec(root, 'au-mtodo').hidden, true);
+  assert.equal(mMark(root).hidden, true);
+  assert.equal(findAll(root, (n) => n.getAttribute('data-role') === 'au-mrow').length, 5, '本月各店結果照舊');
+  assert.match(textOf(byAttr(root, 'data-role', 'au-kpis')), /平均分數/);
+  assert.ok(byId(root, 'btn-mark-rest'), '標記其他月份不抽查照舊');
+  un();
+});
+
+await at('電腦版不產生任何手機節點；跨過 860px 會放進來、拉寬再拿掉', async () => {
+  NARROW = false;
+  const mNodes = (r) => findAll(r, (n) => hasCls(n, 'au-m') || hasCls(n, 'au-mrowb'));
+  for (const [mount, data] of [[mountStock, stockData()], [mountOps, opsData()]]) {
+    const { root, un } = await mountWith(mount, data);
+    assert.equal(mNodes(root).length, 0);
+    NARROW = true;
+    mqListeners.forEach((f) => f());
+    assert.ok(mRows(root).length > 0);
+    assert.match(mTitle(root), /^12 月還有/);
+    NARROW = false;
+    mqListeners.forEach((f) => f());
+    assert.equal(mNodes(root).length, 0);
+    un();
+    assert.equal(mqListeners.length, 0, 'unmount 要拆掉寬度監聽');
+  }
+  NARROW = true;
+});
+
+await at('手機第一句：讀取中、讀不到都如實寫，不當成 0 家', async () => {
+  reset();
+  const root = new FakeElement('div');
+  const { ctx } = makeCtx({ getAll: () => new Promise(() => {}) });
+  const un = mountStock(root, ctx);
+  assert.equal(mTitle(root), '讀取中…');
+  un();
+  const bad = await mountWith(mountStock, null, undefined, { ok: false, error: '壞了' });
+  assert.equal(mTitle(bad.root), '盤點資料讀不到');
+  assert.equal(mSub(bad.root), '請稍後再試');
+  bad.un();
+  const badOps = await mountWith(mountOps, null, undefined, { ok: false, error: '壞了' });
+  assert.equal(mTitle(badOps.root), '稽核資料讀不到');
+  badOps.un();
+});
+
+await at('手機營運：一句現況、還沒做的店、追蹤清單點一列到該筆', async () => {
+  const { root, st, un } = await mountWith(mountOps, opsData());
+  assert.equal(mTitle(root), '12 月還有 3 家沒稽核');
+  assert.equal(mSub(root), '3 項追蹤未完成，目前 2 / 5 家');
+  assert.deepEqual(mRows(root).map(textOf), ['測試三店上次 11 月，合格率 69%', '測試四店還沒有紀錄', '測試五店上次 11 月，合格率 84%']);
+  assert.match(textOf(mSec(root, 'au-mtrack')), /^追蹤未完成（3 項）/);
+  const track = mRows(root, 'au-mtrack');
+  assert.equal(track.length, 3);
+  assert.match(textOf(track[0]), /測試三店，11 月稽核$/);
+  track[2].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'report', params: { store: 'e', month: '2026-11' } });
+  mRows(root)[0].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'fill', params: { store: 'c', month: '2026-12' } });
+  assert.equal(mMark(root), null, '營運稽核沒有本月不抽查');
+  un();
+});
+
+await at('手機營運（只能看）：追蹤清單仍可點、店列看上次報告', async () => {
+  const { root, st, un } = await mountWith(mountOps, opsData(), readOnly);
+  assert.deepEqual(mRows(root).map((n) => n.tagName), ['BUTTON', 'DIV', 'BUTTON']);
+  mRows(root)[0].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'report', params: { store: 'c', month: '2026-11' } });
+  mRows(root, 'au-mtrack')[0].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'report', params: { store: 'c', month: '2026-11' } });
+  un();
+});
+
+// ============================================================
+// 跨年（2027-01）
+// ============================================================
+NOW = new RealDate('2027-01-03T10:00:00+08:00').getTime();
+
+await at('2027-01 盤點：本月是 1 月、年份預設 2027、點一列帶 2027-01', async () => {
+  const { root, st, un } = await mountWith(mountStock, stockData());
+  assert.equal(byId(root, 'overview-year').value, '2027');
+  assert.deepEqual(byId(root, 'overview-year').children.map((o) => o.getAttribute('value')), ['2026', '2027']);
+  assert.equal(mTitle(root), '1 月還有 5 家沒盤點');
+  assert.equal(mSub(root), '月底前要完成，目前 0 / 5 家');
+  assert.equal(textOf(mRows(root)[0]), '測試一店上次 2026 年 12 月，96 分');
+  assert.match(textOf(byAttr(root, 'data-role', 'au-kpis')), /1 月進度0\/ 5 家/);
+  mRows(root)[0].click();
+  assert.deepEqual(st.navs.pop(), { viewId: 'fill', params: { store: 'a', month: '2027-01' } });
+  // 切回看 2026 年，第一句仍講本月；不抽查連結會先切回今年，送 2027-01
+  byId(root, 'overview-year').change('2026');
+  assert.equal(mTitle(root), '1 月還有 5 家沒盤點');
+  assert.equal(textOf(cell(root, 'a', '2026-12')), '96%');
+  mMark(root).click();
+  assert.equal(byId(root, 'overview-year').value, '2027');
+  byId(root, 'rest-confirm').click();
+  await flush();
+  assert.deepEqual(st.calls.filter((c) => c.action === 'markRest').map((c) => c.payload), [{ store: 'a', month: '2027-01' }]);
+  un();
+});
+
+await at('2027-01 營運與首頁徽章：本月是 2027-01', async () => {
+  const { root, un } = await mountWith(mountOps, opsData());
+  assert.equal(byId(root, 'ops-overview-year').value, '2027');
+  assert.equal(mTitle(root), '1 月還有 5 家沒稽核');
+  assert.equal(mSub(root), '3 項追蹤未完成，目前 0 / 5 家');
+  un();
+  const mod = (await import('../modules/audit-stock/index.js')).default;
+  reset();
+  const { ctx } = makeCtx({ getAll: { ok: true, data: stockData() } });
+  assert.equal(await mod.badge(ctx), 5);
+});
+
+await at('2027-01 填寫頁：月份選單含 2027，帶 2027-01 進來就停在 2027-01', async () => {
+  const { mountFill } = await import('../modules/audit-stock/views/fill.js');
+  const { mountFill: mountOpsFill } = await import('../modules/audit-ops/views/fill.js');
+  for (const [mount, id] of [[mountFill, 'audit-month'], [mountOpsFill, 'ops-month']]) {
+    reset();
+    const root = new FakeElement('div');
+    const { ctx } = makeCtx({ getAll: { ok: true, data: Object.assign({ items: [], details: [] }, stockData(), opsData()) } });
+    ctx.params = { store: 'c', month: '2027-01' };
+    const un = mount(root, ctx);
+    await flush();
+    const sel = byId(root, id);
+    assert.equal(sel.children.length, 24);
+    assert.equal(sel.value, '2027-01');
+    un();
+  }
+});
+
+NOW = PINNED;
 
 if (failures.length) {
   for (const { name, e } of failures) console.error('x ' + name + '\n  ' + (e && e.stack ? e.stack.split('\n').slice(0, 4).join('\n  ') : e));
