@@ -120,6 +120,21 @@
     return y + '-' + (m < 10 ? '0' : '') + m;
   }
 
+  // auditYears(records, thisYear) → 總覽年份下拉的選項（字串、新的在前、不重複）（2026-12-23）
+  //   records：盤點用 records／營運用 ops_records，每筆有 month（'YYYY-MM'）；thisYear：今年（台北時間，呼叫端算好傳進來）。
+  //   資料裡出現過的年份＋今年；沒有資料至少有今年；今年不是合法年份時只用資料裡的年份（再沒有就回空陣列）。
+  function auditYears(records, thisYear) {
+    var seen = {};
+    var out = [];
+    function add(y) {
+      y = String(y || '');
+      if (/^\d{4}$/.test(y) && !seen[y]) { seen[y] = true; out.push(y); }
+    }
+    add(thisYear);
+    (records || []).forEach(function (r) { add(r && r.month ? String(r.month).slice(0, 4) : ''); });
+    return out.sort(function (a, b) { return Number(b) - Number(a); });
+  }
+
   // overviewSummary({stores, records, month, rateKey}) → 這個月的進度摘要
   //   stores：[{code,name,order}]（已經是這個人看得到的店）；records：盤點用 records／營運用 ops_records；
   //   month：'YYYY-MM'（本月）；rateKey：'correct_rate'（盤點）｜'pass_rate'（營運）。
@@ -218,6 +233,7 @@
     buildOpsSummary: buildOpsSummary,
     scoreTier: scoreTier,
     prevMonth: prevMonth,
+    auditYears: auditYears,
     overviewSummary: overviewSummary,
     opsTrackSummary: opsTrackSummary
   };

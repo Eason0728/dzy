@@ -36,7 +36,8 @@ import * as sharedApi from '../../audit-shared/api.js';
 import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
 
-const YEARS = ['2026']; // 與 audit-stock/views/overview.js 同步：之後要加年份，兩檔一起加
+// 年份下拉＝資料裡出現過的年份＋今年（台北時間），新的在前；沒有資料至少有今年（2026-12-23 起，不再寫死 2026）
+const thisYearStr = () => currentYm().slice(0, 4);
 
 /**
  * @param {HTMLElement} root 殼／index.js 給的掛載點
@@ -57,7 +58,7 @@ export function mountOverview(root, ctx) {
 
   const shell = sharedApi.createOverviewShell(root, ctx, {
     canWrite,
-    years: YEARS,
+    years: Format.auditYears([], thisYearStr()),
     yearId: 'ops-overview-year',
     startId: 'btn-start-ops',
     hasRest: false, // 同舊版：營運稽核沒有標記輪休／本月不抽查
@@ -152,6 +153,7 @@ export function mountOverview(root, ctx) {
       config = (res.data && res.data.config) || { stores: [] };
       records = (res.data && res.data.ops_records) || [];
       details = (res.data && res.data.ops_details) || [];
+      shell.setYears(Format.auditYears(records, thisYearStr()));
       renderAll();
     } catch {
       if (!destroyed) ctx.ui.toast('發生錯誤，請稍後再試', 'danger');

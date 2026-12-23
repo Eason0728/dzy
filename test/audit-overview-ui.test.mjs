@@ -355,6 +355,37 @@ await at('營運：草稿提示、全部做完不顯示黃色區塊', async () =
   un2();
 });
 
+await at('年份下拉：資料有 2027 → 2027、2026（新的在前、預設今年）；沒有資料只有今年；選項不重複（2026-12-23）', async () => {
+  const opts = (root, id) => findAll(byId(root, id), (n) => n.tagName === 'OPTION').map((n) => n.getAttribute('value'));
+  // 盤點：今年固定 2026，資料另有 2027 → 兩年、新的在前，預設選最新
+  reset();
+  const r1 = new FakeElement('div');
+  const d1 = stockData(); d1.records.push(rec('a', '2027-01', 90));
+  const { ctx: c1 } = makeCtx({ getAll: { ok: true, data: d1 } });
+  const u1 = mountStock(r1, c1);
+  await flush();
+  assert.deepEqual(opts(r1, 'overview-year'), ['2027', '2026']);
+  assert.equal(byId(r1, 'overview-year').value, '2026', '預設選今年（資料裡的未來年份不搶預設）');
+  u1();
+  // 營運：同上
+  reset();
+  const r2 = new FakeElement('div');
+  const d2 = opsData(); d2.ops_records.push(rec('a', '2027-02', 90));
+  const { ctx: c2 } = makeCtx({ getAll: { ok: true, data: d2 } });
+  const u2 = mountOps(r2, c2);
+  await flush();
+  assert.deepEqual(opts(r2, 'ops-overview-year'), ['2027', '2026']);
+  u2();
+  // 沒有資料 → 只有今年（行為同改之前）
+  reset();
+  const r3 = new FakeElement('div');
+  const { ctx: c3 } = makeCtx({ getAll: { ok: true, data: { config: { stores }, ops_records: [], ops_details: [] } } });
+  const u3 = mountOps(r3, c3);
+  await flush();
+  assert.deepEqual(opts(r3, 'ops-overview-year'), ['2026']);
+  u3();
+});
+
 if (failures.length) {
   for (const { name, e } of failures) console.error('x ' + name + '\n  ' + (e && e.stack ? e.stack.split('\n').slice(0, 4).join('\n  ') : e));
 }

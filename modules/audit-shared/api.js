@@ -769,7 +769,11 @@ export function createOverviewShell(root, ctx, cfg) {
 
   // ---- 工具列 ----
   const yearSelect = auEl('select', { id: cfg.yearId, class: 'au-sel', 'aria-label': '年份' });
-  cfg.years.forEach((y) => yearSelect.appendChild(auEl('option', { value: y, text: y + ' 年' })));
+  function fillYearOptions(list) {
+    while (yearSelect.firstChild) yearSelect.removeChild(yearSelect.firstChild);
+    list.forEach((y) => yearSelect.appendChild(auEl('option', { value: y, text: y + ' 年' })));
+  }
+  fillYearOptions(cfg.years);
   yearSelect.value = year;
   const bar = auEl('div', { class: 'overview-toolbar au-bar' }, [
     auEl('span', { class: 'au-selw' }, [yearSelect]),
@@ -988,6 +992,13 @@ export function createOverviewShell(root, ctx, cfg) {
     el: wrapEl,
     top,
     getYear: () => year,
+    // 資料載入完才知道有哪些年份（2026-12-23）：換掉下拉選項；原本選的年份還在就保留，不在就選第一個（最新）
+    setYears(list) {
+      if (!list || !list.length) return;
+      fillYearOptions(list);
+      if (list.indexOf(year) === -1) year = list[0];
+      yearSelect.value = year;
+    },
     setModel(m) { model = m; render(); },
     destroy() {
       yearSelect.removeEventListener('change', onYearChange);
