@@ -301,7 +301,7 @@ const dropHr = (id) => { if (!id || typeof id !== 'object') return id; const { h
   ok(NOT_HR.every((e) => id(e).hr_sched === false), '3 ★非人資部（財務、資訊、門市、總監、廠長、財務主管）：hr_sched=false', NOT_HR.map((e) => [e, id(e).hr_sched]));
   ok(id('U:a001').hr_sched === false, '3 admin（沒有同仁編號）：hr_sched=false');
   ok(eq(id('DZY311'), { sub: 'DZY311', active: false }), '3 離職：整份 inactive（沒有 hr_sched）');
-  ok(keysOf(id('DZY302')).slice(-2).join() === 'own_clocks,hr_sched', '3 hr_sched 接在 own_clocks 之後（最後一欄，同契約）');
+  ok(keysOf(id('DZY302')).slice(-4).join() === 'own_clocks,hr_sched,ops_units,ops_view_units', '3 hr_sched 接在 own_clocks 之後（後面只有 2026-12-24 的 ops_units／ops_view_units，同契約）');
   app.props.STORE_SSO_UNITS = '';
   ok(id('DZY302').hr_sched === true && eq(id('DZY302').pilot_units, []), '3 試點空：hr_sched 照算，但 pilot_units 空（營運系統一家都進不去）');
 })();
@@ -371,9 +371,9 @@ const dropHr = (id) => { if (!id || typeof id !== 'object') return id; const { h
   const fx = FIX.responses.ident_hr_sched && FIX.responses.ident_hr_sched.data;
   const got = app0.ident('DZY063');
   if (process.env.PRINT_FX) console.log(JSON.stringify(got, null, 2));
-  ok(eq(got, fx), '6 ★契約 ident_hr_sched：整份逐欄相同（含欄位順序、hr_sched 最後）', { got, want: fx });
+  ok(eq(got, fx), '6 ★契約 ident_hr_sched：整份逐欄相同（含欄位順序）', { got, want: fx });
   ok(FIX.responses.ident_hr_sched && FIX.responses.ident_hr_sched.ok === true && typeof FIX.rules.hr_sched === 'string' && FIX.rules.hr_sched.length > 20, '6 契約信封 {ok:true,data}、rules.hr_sched 有說明');
-  ok(FIX.responses.ident_director.data.hr_sched === false && keysOf(FIX.responses.ident_director.data).slice(-1)[0] === 'hr_sched', '6 契約 ident_director 最後多 hr_sched=false');
+  ok(FIX.responses.ident_director.data.hr_sched === false && keysOf(FIX.responses.ident_director.data).slice(-3)[0] === 'hr_sched', '6 契約 ident_director 有 hr_sched=false');
 })();
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

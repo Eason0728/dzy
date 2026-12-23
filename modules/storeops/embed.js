@@ -6,13 +6,14 @@
  *
  * 握手（照 modules/bulletin）：營運系統頁載好 → postMessage {type:'dzy-store-ready', v:1} 給這頁
  *   → 本模組只認 origin＝https://dzy-bulletin.github.io 且 source＝這個 iframe 本身
- *   → 向平台換一次性入場券 ssoTicket {aud:'store'}（60 秒）→ postMessage {type:'dzy-store-sso', v:1, ticket}（targetOrigin 寫死）。
+ *   → 向平台換一次性入場券 ssoTicket {aud:'store', use:cfg.use}（60 秒；use:'ops' 要有 platform.storeops，2026-12-24）→ postMessage {type:'dzy-store-sso', v:1, ticket}（targetOrigin 寫死）。
  * 管理系統的登入 token 從不交給營運系統。卸載（切走模組、登出）時送 {type:'dzy-store-logout', v:1}。
  *
  * 頁頂分頁（cfg.tabs，2026-10-20）：營運系統送 {type:'dzy-store-nav', v:1, items:[{id,label,badge,err}], cur} → ctx.tabs() 畫在管理系統頁頂；
  *   點頁頂分頁（onRoute）→ 送 {type:'dzy-store-go', v:1, id}。每次收到選單都回 {type:'dzy-store-tabs', v:1}，營運系統收到才隱藏自己的選單。
  *
- * 從營運系統原網址來的「用管理系統帳號登入」：#/storeops?return=<網址>（allowReturn 的模組才處理）
+ * 從營運系統原網址來的「用管理系統帳號登入」：#/storeops?return=<網址>（allowReturn 的模組才處理；
+ *   考勤 ?only=duty 走 #/attendance、排班 ?only=schedule 走 #/schedule——營運工具只開放小辛辣、墨竹亭，央廚與一悟的人要從自己有權限的那個模組登入，2026-12-24）
  *   已登入 → 取券 → location.replace(return + '#sso=' + 券)；return 只允許營運系統網址（本機網址僅限管理系統跑在 localhost／127.0.0.1 時），其他一律忽略。
  */
 'use strict';
@@ -93,9 +94,10 @@ export function safeReturnUrl(raw) {
 }
 
 /**
- * @param {{title:string, query:string, allowReturn:boolean, tabs?:boolean, forceGo?:string[], slim?:boolean}} cfg
+ * @param {{title:string, query:string, use:string, allowReturn:boolean, tabs?:boolean, forceGo?:string[], slim?:boolean}} cfg
  *   tabs：營運系統的選單畫在管理系統頁頂（manifest 要有 dynamicTabs: true）
  *   slim：不畫上方「說明＋在新分頁開啟」一列（2026-12-15 考勤管理）；「在新分頁開啟」只在連不上或取不到入場券的提示卡裡出現
+ *   use：這張入場券要做什麼（'ops' 營運工具｜'duty' 考勤｜'schedule' 排班），平台依它驗權限
  *   query：接在 ?embed=dzy 後面的字串（例 '&only=duty'）
  */
 export function createEmbed(cfg) {
@@ -114,7 +116,7 @@ export function createEmbed(cfg) {
     n.className = 'card';
     n.setAttribute('data-role', role);
     n.textContent = text;
-    if (cfg.slim && role !== 'store-returning') { const l = openLink(); l.setAttribute('style', 'margin-left:10px'); n.appendChild(l); } // slim：平常不顯示，連不上／取不到入場券時才出現
+    if (cfg.slim && role !== 'store-returning' && role !== 'store-denied') { const l = openLink(); l.setAttribute('style', 'margin-left:10px'); n.appendChild(l); } // slim：平常不顯示，連不上／取不到入場券時才出現
     state.el.insertBefore(n, state.frame && state.frame.parentNode === state.el ? state.frame : null);
     return n;
   }
@@ -137,7 +139,8 @@ export function createEmbed(cfg) {
 
   async function fetchTicket(ctx) {
     try {
-      const r = await ctx.api.call('storeops', 'ssoTicket', { aud: 'store' });
+      const r = await ctx.api.call('storeops', 'ssoTicket', { aud: 'store', use: cfg.use });
+      if (state) state.denied = r && r.ok === false && r.data && r.data.code === 'no_perm' && typeof r.error === 'string' ? r.error : '';   // api.js 把後端的 code 放進 data
       if (r && r.ok && r.data && typeof r.data.ticket === 'string' && TICKET_RE.test(r.data.ticket)) return r.data.ticket;
     } catch (err) { /* 換不到券＝沒有 */ }
     return null;
@@ -154,7 +157,7 @@ export function createEmbed(cfg) {
     // 換券期間已卸載或 iframe 換了就不送
     if (!state || state.frame !== frame || !frame.contentWindow) return;
     if (!ticket) {
-      if (!state.noTicket) state.noTicket = note('store-noticket', '取不到入場券，請重新整理，或按「在新分頁開啟」自行登入。');
+      if (!state.noTicket) state.noTicket = state.denied ? note('store-denied', state.denied) : note('store-noticket', '取不到入場券，請重新整理，或按「在新分頁開啟」自行登入。');
       return;
     }
     frame.contentWindow.postMessage({ type: 'dzy-store-sso', v: 1, ticket }, STORE_ORIGIN);
@@ -241,7 +244,7 @@ export function createEmbed(cfg) {
         bar.appendChild(openLink());
       }
 
-      state = { el, ctx, frame: null, down: null, timer: null, returning: false, noTicket: null, cur: '', synced: false, forced: '' };
+      state = { el, ctx, frame: null, down: null, timer: null, returning: false, noTicket: null, denied: '', cur: '', synced: false, forced: '' };
       window.addEventListener('message', onMessage);
       if (isDryRunPage()) el.appendChild(dryRunWarn());
       if (bar) el.appendChild(bar);

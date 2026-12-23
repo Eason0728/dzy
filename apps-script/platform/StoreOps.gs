@@ -10,6 +10,7 @@
  *     ＋ 支援打卡依「打卡帳號所在的店」算（storeAttLists_，2026-10-26 docs/att-support/spec.md）＋ 指定門市只看考勤 att.view@<單位>
  *  4. 身分 ident 計算（storeIdent_）、試點開關 STORE_SSO_UNITS
  *  5. 衍生權限 platform.att／platform.sched／platform.storeops 的閘門（storeAttGate_／storeSchedGate_／storeOpsGate_；Staff.gs stfLoginGate_ 呼叫）
+ *     ＋ 營運工具只開放小辛辣、墨竹亭（storeOpsScope_，2026-12-24；選單、入場券 use:'ops'、ident.ops_units 同一套）
  *  6. 人資主管判斷 stfIsHrHead_（人資部同仁 stfIsHrStaff_ 只給排班）、perm_map 補預設規則 storeopsPermSeed_
  *
  * ⚠ ssoTicket／svcStoreRedeem／svcStoreWho／svcStoreRoster 永遠不可列進 minikit app.json 的 readActions，
@@ -86,6 +87,15 @@ var STORE_PERM_ATT_EXTRA = 'att.extra';
 //   ‧有 platform.att（考勤管理選單）、platform.sched（唯讀看門市班表，2026-11-13 Eason 第 6 題 A）；沒有 platform.storeops
 var STORE_PERM_ATT_VOID = 'att.void';
 
+// ── 營運工具（platform.storeops）開放範圍（2026-12-24 主管定案）──
+// 只開放給這些品牌的單位：小辛辣 mala、墨竹亭 mzt。品牌一律看 org 單位的 parent（storeOpsBrand_），不寫死單位代碼：之後新開的門市自動涵蓋；讀不到品牌＝看不到。
+// 只管「營運工具」這個入口與裡面的功能；排班管理（platform.sched）、考勤管理（platform.att）不看這裡。
+var STORE_OPS_BRANDS = ['mala', 'mzt'];
+// 跨品牌高階職稱：總部總監、執行長、總經理、董事長（不含品牌總監 odir：odir 只看自己品牌）
+var STORE_OPS_EXEC_TITLES = ['hm', 'ceo', 'gm', 'chair'];
+// ssoTicket aud 'store' 的 payload.use（選填）：ops＝營運工具（要有 platform.storeops）；duty＝考勤管理、schedule＝排班管理（照舊，不另外驗）
+var STORE_TICKET_USES = ['ops', 'duty', 'schedule'];
+
 // ── 支援打卡誰來核（2026-10-26 Eason 定案，docs/att-support/spec.md §1）──
 // 支援帳號：打卡帳號所在打卡店的單位清單（clkUnitsOf_）不含這位同仁的單位；總部打卡（hq）一律不算支援。
 // 支援帳號的核定人（工時與申請都一樣）＝打卡店單位 S 的主管，依序取第一層有人的：
@@ -107,6 +117,7 @@ var STORE_MSG = {
   BAD_AUD: '不支援的系統',
   TICKET_INVALID: '入場券無效或已過期',
   NO_EMP: '這個帳號沒有同仁編號',
+  NO_OPS: '營運工具目前只開放小辛辣、墨竹亭的門市與品牌辦公室使用',
   BAD_INPUT: '格式錯誤',
   BUSY: '系統忙碌中，請稍後再試'
 };
@@ -1261,6 +1272,9 @@ function storeIdent_(sub) {
     var lrPeople = pf.n ? pf.people : people;
     att.left_req = storeAttPastRows_(storeAttLists_(me, flags, lrPeople, org, home, attMaps, attStoreUnits, rctx, pilot, { leftCut: leftCut, leftReqOnly: true }).req_people, []);
   }
+  var ops = storeOpsScope_(p, org, { admin: admin, pilot: pilot,
+    acting: function () { return valid ? storeActingPilot_(p.acting_units, pilot) : []; },
+    attExtra: function () { return flags.attExtra; } });
   return {
     sub: sub, active: true,
     emp_no: p ? p.emp : '',
@@ -1279,7 +1293,9 @@ function storeIdent_(sub) {
     sched_units: storeUniqSorted_(dirSched.units.concat(schedEx)),   // 總監排班（2026-10-30）：odir＝本品牌試點內門市；＋個別例外「排班管理」sched.admin@<門市>（2026-11-15）；其他＝[]
     sched_hq_shift: dirSched.hqShift,     // hm／odir 在職＝true（改總部班別清單）
     own_clocks: storeOwnClocks_(p),       // 本人全部打卡帳號（2026-11-06）：只給「我送出的」過濾本人申請用，不給任何權限
-    hr_sched: hrSched                     // 人資部同仁（主要部門 hr、在職、任何職稱）＝排班跟人資主管一樣排所有試點門市、央廚、總部（2026-12-06；契約 rules.hr_sched）；只有排班，不給考勤核定、作廢、權限
+    hr_sched: hrSched,                    // 人資部同仁（主要部門 hr、在職、任何職稱）＝排班跟人資主管一樣排所有試點門市、央廚、總部（2026-12-06；契約 rules.hr_sched）；只有排班，不給考勤核定、作廢、權限
+    ops_units: ops.units,                 // 可以用營運工具的門市（2026-12-24，契約 rules.ops_units）：不在裡面的店，營運系統只留出勤核定、排班
+    ops_view_units: ops.view_units        // 其中另外給「只看」的門市（品牌辦公室、跨品牌高階職稱）
   };
 }
 
@@ -1485,26 +1501,75 @@ function storeRowPerms_(values) {
   }
 }
 
+/** 單位的營運工具品牌：門市（store）或品牌辦公室（office）、啟用中、parent 在 STORE_OPS_BRANDS → 品牌代碼；其他（央廚、總部、一悟、查不到、沒填 parent）→ '' */
+function storeOpsBrand_(unit, org) {
+  var code = stfStr_(unit);
+  var u = code && org ? org.unit[code] : null;
+  if (!u || !u.active || code === STF_EXTRA_CK) return '';
+  var ladder = u.ladder || 'store';
+  if (ladder !== 'store' && ladder !== 'office') return '';
+  return STORE_OPS_BRANDS.indexOf(u.parent) !== -1 ? u.parent : '';
+}
+
+/** 營運工具開放的門市（store 階梯）單位代碼；brand 有給＝只要那個品牌。排序去重 */
+function storeOpsStores_(org, brand) {
+  return storeUniqSorted_(org.list.unit.filter(function (u) {
+    var b = (u.ladder || 'store') === 'store' ? storeOpsBrand_(u.code, org) : '';
+    return !!b && (!brand || b === brand);
+  }).map(function (u) { return u.code; }));
+}
+
 /**
- * 衍生權限 platform.storeops（「門市營運」選單；登入時的便宜判斷，不跑 storeIdent_ 的完整計算）。
- * 總開關空 → false。否則在職且：
- *   本人單位在試點清單內且是 store 階梯（門市、央廚 ck；單位／職稱有效且職稱屬該階梯）、
- *   或職稱是 odir／hm／ceo／gm／chair（這些人的名單由營運系統再依範圍算）、
- *   或有 att.extra。
- * admin 是 '*'，不在這裡判斷。org＝stfReadOrg_() 結果（可省略）。
+ * 營運工具的範圍（選單閘門 storeOpsGate_、ident.ops_units／ops_view_units 共用同一支，兩邊不會不一致）。
+ * p＝{status, unit, title}；opt＝{admin, pilot, acting:()=>兼任店長的試點單位, attExtra:()=>有沒有 att.extra}（後兩個要讀表，用到才呼叫）。
+ * 回 {ok, units, view_units}：
+ *   ok＝看不看得到營運工具；
+ *   units＝可以用營運工具的門市（上限；每家店實際拿到哪些功能仍由營運系統照原規則算，不因為列在這裡就多出來）；
+ *   view_units＝另外給「只看」身分的門市（營運系統只給開收班巡檢的只看，見契約 rules.ops_units）。
+ * 規則（2026-12-24）：
+ *   總開關空、不在職 → 都沒有。系統管理員、跨品牌高階職稱 → 兩個品牌的全部門市（高階職稱另給只看：總部不在名單裡，沒有這個就一家都進不去）。
+ *   mala／mzt 試點門市的人（職稱有效）→ 照舊。mala／mzt 品牌辦公室的在職人員（不分職稱）→ 只有自己品牌的門市、只看。
+ *   兼任店長、att.extra → 對象店是 mala／mzt 才算，而且只有那家店。其他人 → 沒有。
+ */
+function storeOpsScope_(p, org, opt) {
+  var none = { ok: false, units: [], view_units: [] };
+  var pilot = opt.pilot || [];
+  if (!pilot.length) return none;
+  var inPilot = function (u) { return pilot.indexOf(u) !== -1; };
+  if (opt.admin) return { ok: true, units: storeOpsStores_(org), view_units: [] };
+  if (!p || stfStr_(p.status) !== 'active') return none;
+  var title = stfStr_(p.title), unit = stfStr_(p.unit);
+  if (STORE_OPS_EXEC_TITLES.indexOf(title) !== -1) {
+    var all = storeOpsStores_(org);
+    return { ok: true, units: all, view_units: all.filter(inPilot) };
+  }
+  var brand = storeOpsBrand_(unit, org);
+  var office = !!brand && org.unit[unit].ladder === 'office';
+  if (brand && !office && inPilot(unit) && storeOrgOf_({ unit: unit, title: title }, org)) return { ok: true, units: storeOpsStores_(org), view_units: [] };
+  var units = [], view = [];
+  if (office) {
+    view = storeOpsStores_(org, brand).filter(inPilot);
+    if (view.length) units = storeOpsStores_(org, brand);   // 這個品牌還沒有試點門市＝進去沒有店可選，先不顯示
+  }
+  (opt.acting ? opt.acting() : []).forEach(function (u) { if (storeOpsBrand_(u, org)) units.push(u); });   // 兼任店長（Q1 A：門市營運整店功能）
+  if (brand && !office && opt.attExtra && opt.attExtra()) units.push(unit);   // att.extra 的對象店＝自己的單位
+  units = storeUniqSorted_(units);
+  return { ok: units.length > 0, units: units, view_units: view };
+}
+
+/**
+ * 衍生權限 platform.storeops（「營運工具」選單；登入時的便宜判斷，不跑 storeIdent_ 的完整計算）。規則見 storeOpsScope_。
+ * admin 是 '*'，不在這裡判斷。values＝staff 分頁一列；org＝stfReadOrg_() 結果（可省略）。
  */
 function storeOpsGate_(values, org) {
   var pilot = storePilotUnits_();
   if (!pilot.length) return false;
   if (!values || stfStr_(values[STF_COL.status]) !== 'active') return false;
-  var p = { unit: stfStr_(values[STF_COL.unit]), title: stfStr_(values[STF_COL.title]) };
-  if (STORE_NO_ATT_TITLES.indexOf(p.title) !== -1) return true;
-  if (pilot.indexOf(p.unit) !== -1) {
-    var o = storeOrgOf_(p, org || stfReadOrg_());
-    if (o && o.ladder === 'store') return true;
-  }
-  if (storeRowActingPilot_(values, pilot).length) return true;   // 兼任店長（Q1 A：門市營運整店功能）
-  return storeHasAttExtra_(values);
+  return storeOpsScope_({ status: 'active', unit: stfStr_(values[STF_COL.unit]), title: stfStr_(values[STF_COL.title]) }, org || stfReadOrg_(), {
+    pilot: pilot,
+    acting: function () { return storeRowActingPilot_(values, pilot); },
+    attExtra: function () { return storeHasAttExtra_(values); }
+  }).ok;
 }
 
 // ============================================================
