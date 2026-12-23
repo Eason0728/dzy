@@ -100,12 +100,13 @@ function pad2(n) {
   return (n < 10 ? '0' : '') + n;
 }
 
-// 本模組唯一支援的年份，同 overview.js 的 YEARS（之後要加年份，兩檔一起加）。
-const YEAR = '2026';
+// 月份選單涵蓋 2026 起到今年（format.js yearList，同總覽），跨年不用改程式。
 
 function buildMonthList() {
   const months = [];
-  for (let m = 1; m <= 12; m++) months.push(YEAR + '-' + pad2(m));
+  for (const y of Format.yearList(FillSubmit.currentMonth())) {
+    for (let m = 1; m <= 12; m++) months.push(y + '-' + pad2(m));
+  }
   return months;
 }
 
@@ -872,7 +873,7 @@ export function mountFill(root, ctx, moduleState) {
         ? params.month
         : (useCarriedMonth
             ? carriedMonth
-            : (resumeTarget ? resumeTarget.month : (realMonthStr.slice(0, 4) === YEAR ? realMonthStr : months[0])));
+            : (resumeTarget ? resumeTarget.month : (months.indexOf(realMonthStr) !== -1 ? realMonthStr : months[0])));
       if (months.indexOf(currentMonth) === -1) currentMonth = months[0];
       monthSelect.value = currentMonth;
       mode = resumeTarget ? resumeTarget.mode : mode;

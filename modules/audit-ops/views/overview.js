@@ -36,7 +36,7 @@ import * as sharedApi from '../../audit-shared/api.js';
 import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
 
-const YEARS = ['2026']; // 與 audit-stock/views/overview.js 同步：之後要加年份，兩檔一起加
+// 年份清單依「現在」產生（2026 起到今年），見 format.js yearList——跨年不用改程式。
 
 /**
  * @param {HTMLElement} root 殼／index.js 給的掛載點
@@ -57,7 +57,7 @@ export function mountOverview(root, ctx) {
 
   const shell = sharedApi.createOverviewShell(root, ctx, {
     canWrite,
-    years: YEARS,
+    years: Format.yearList(currentYm()),
     yearId: 'ops-overview-year',
     startId: 'btn-start-ops',
     hasRest: false, // 同舊版：營運稽核沒有標記輪休／本月不抽查
@@ -82,6 +82,29 @@ export function mountOverview(root, ctx) {
     return (n > 0 ? '+' : '−') + Math.abs(n);
   }
 
+  /** 手機版第一句與清單（2026-12-23）：一律講「現在這個月」，跟工具列選哪一年無關。 */
+  function buildMobile(stores) {
+    const cur = currentYm();
+    const sum = Format.overviewSummary({ stores, records, month: cur, rateKey: 'pass_rate' });
+    const items = Format.opsTrackItems({ stores, records, details });
+    const text = Format.mobileSentence({ summary: sum, month: cur, verb: '稽核', restText: '輪休', trackCount: items.length });
+    const drafts = draftOwner ? listDrafts(draftOwner).filter((d) => d.month === cur) : [];
+    return {
+      title: text.title,
+      sub: text.sub,
+      todoLabel: canWrite ? '選一家開始' : '還沒稽核的店',
+      rows: sum.pending.map((p) => {
+        let line = p.last ? '上次 ' + Format.monthText(p.last.month, cur) + '，合格率 ' + p.last.rate + '%' : '還沒有紀錄';
+        const n = drafts.filter((d) => d.store === p.code).length;
+        if (n > 0) line += '，有 ' + n + ' 份沒送出的草稿';
+        // 能填的人點了直接填本月；只能看的人點了看上次那份報告，沒有紀錄就不能點
+        const act = canWrite ? 'fill' : (p.last ? 'report' : null);
+        return { code: p.code, name: p.name, sub: line, act, month: canWrite ? cur : (p.last ? p.last.month : '') };
+      }),
+      track: items.map((t) => ({ store: t.store, month: t.month, text: t.text, sub: t.name + '，' + Format.monthText(t.month, cur) + '稽核' }))
+    };
+  }
+
   function buildModel() {
     const year = shell.getYear();
     const stores = (config.stores || []).slice().sort((a, b) => a.order - b.order);
@@ -91,7 +114,7 @@ export function mountOverview(root, ctx) {
     const model = {
       year, thisMonth, stores, records,
       prevMonth: thisMonth ? Format.prevMonth(thisMonth) : '',
-      kpis: [], pending: []
+      kpis: [], pending: [], mobile: buildMobile(stores)
     };
     if (!thisMonth) {
       model.kpis = [
@@ -146,6 +169,7 @@ export function mountOverview(root, ctx) {
       const res = await sharedApi.getAll(ctx);
       if (destroyed) return;
       if (!res || res.ok !== true) {
+        shell.setStatus('稽核資料讀不到', '請稍後再試');
         ctx.ui.toast((res && res.error) || '發生錯誤，請稍後再試', 'danger');
         return;
       }
@@ -154,6 +178,7 @@ export function mountOverview(root, ctx) {
       details = (res.data && res.data.ops_details) || [];
       renderAll();
     } catch {
+      if (!destroyed) shell.setStatus('稽核資料讀不到', '請稍後再試');
       if (!destroyed) ctx.ui.toast('發生錯誤，請稍後再試', 'danger');
     } finally {
       if (!destroyed) ctx.ui.loading(false);

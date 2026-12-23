@@ -75,25 +75,25 @@ export function mountMy(root, ctx) {
   let lastData = null;
 
   const storeLabelEl = el('p', { id: 'my-store-label', class: 'field-hint' });
-  const headerCard = el('div', { class: 'card' }, [
+  const headerCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '我的門市' }),
     storeLabelEl
   ]);
 
   const rateEl = el('div', { id: 'my-rate' });
-  const rateCard = el('div', { class: 'card' }, [
+  const rateCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '本月合格率' }),
     rateEl
   ]);
 
   const issuesListEl = el('ul', { id: 'my-issues-list' });
-  const issuesCard = el('div', { class: 'card' }, [
+  const issuesCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '被抓到的問題' }),
     issuesListEl
   ]);
 
   const trackListEl = el('ul', { id: 'my-track-list' });
-  const trackCard = el('div', { class: 'card' }, [
+  const trackCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '未完成追蹤清單' }),
     el('p', { class: 'field-hint', text: '這些項目被標記需要持續留意，尚未取消追蹤。' }),
     trackListEl
@@ -104,7 +104,7 @@ export function mountMy(root, ctx) {
   // 「店長視角不得有任何 button/input/select/textarea」那條斷言都要繼續成立。
   // 資料本來就在手上（平台層已裁到只剩自己店），不必再打一次後端。
   const historyBodyEl = el('tbody', { id: 'my-history-body' });
-  const historyCard = el('div', { class: 'card' }, [
+  const historyCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '歷史紀錄' }),
     el('p', { class: 'field-hint', text: '這家店歷次營運稽核的結果，最新的在最上面。' }),
     el('div', { class: 'table-wrap' }, [
@@ -122,6 +122,8 @@ export function mountMy(root, ctx) {
     ])
   ]);
 
+  const styleEl = el('style', { text: sharedApi.auMobileStyleText() }); // 手機版只統一顏色、圓角、按鈕（電腦版不作用）
+  root.appendChild(styleEl);
   root.appendChild(headerCard);
   root.appendChild(rateCard);
   root.appendChild(issuesCard);
@@ -308,7 +310,7 @@ export function mountMy(root, ctx) {
 
   return function unmount() {
     destroyed = true;
-    [headerCard, rateCard, issuesCard, trackCard, historyCard].forEach((n) => {
+    [styleEl, headerCard, rateCard, issuesCard, trackCard, historyCard].forEach((n) => {
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
   };
