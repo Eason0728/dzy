@@ -93,6 +93,7 @@ export const PRELOAD = {
   "modules/approvals/index.js",
   "modules/approvals/lib.js",
   "modules/approvals/list-view.js",
+  "modules/approvals/menu-place.js",
   "modules/approvals/monthly.js",
   "modules/approvals/photo.js",
   "modules/approvals/route-card.js",

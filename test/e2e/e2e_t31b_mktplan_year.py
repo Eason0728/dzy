@@ -15,6 +15,7 @@
  ⑨ 1280／1024／390／320 寬、標準與特大字整頁不橫捲
  ⑩ 列印內容不受目前是總覽還是細表影響
  ⑪ 版面：A 長文後段的搜尋命中看得到；B 特大字手機日期不斷行；C 找不到框跟工具列有間距；D 1024 寬按鈕留在第一排；E 手機切換鈕高 44px
+ ⑫ 手機總覽自動捲到本月（固定時間 1／6／12 月；390、320；標準與特大字），以及不該捲的情況
 """
 import datetime
 import os
@@ -143,6 +144,7 @@ def main():
             readonly(env, browser)
             widths(env, browser)
             layout(env, browser)
+            now_scroll(env, browser)
             browser.close()
     finally:
         env.stop()
@@ -523,6 +525,177 @@ def widths(env, browser):
         check(not page.errors, '⑨ %d 寬：沒有 JS 錯誤 %s' % (width, page.errors[:2]))
         cleanup(page, env)
         ctx.close()
+
+
+# 本月那一格有沒有整格露出來：上緣在固定列下面、下緣在底部分頁列上面，而且上下緣點下去拿到的是它自己（沒有被蓋住）
+SEEN_JS = """(mm)=>{const c=document.querySelector('[data-keep=mktplan] .mp-y[data-m="'+mm+'"]');if(!c)return null;
+  const r=c.getBoundingClientRect();
+  const top=Math.max(0,...Array.from(document.querySelectorAll('.m-bar,[data-role=view-nav]')).filter(e=>e.offsetHeight).map(e=>e.getBoundingClientRect().bottom));
+  const bottom=document.querySelector('.m-tabs').getBoundingClientRect().top;
+  const own=(y)=>{const e=document.elementFromPoint(r.left+r.width/2,y);return !!e&&c.contains(e)};
+  const at=(y)=>{const e=document.elementFromPoint(r.left+r.width/2,y);return e?String(e.className||e.tagName):''};
+  return {ok:r.top>=top-0.5&&r.bottom<=bottom+0.5&&own(r.top+2)&&own(r.bottom-2),t:r.top,b:r.bottom,top,bottom,y:window.scrollY,at:[at(r.top+2),at(r.bottom-2)]}}"""
+
+
+def scroll_y(page):
+    return page.evaluate('()=>Math.round(window.scrollY)')
+
+
+def scroll_to(page, y):
+    page.evaluate('(y)=>window.scrollTo(0,y)', y)
+    page.wait_for_timeout(100)
+
+
+def seen(page, mm):
+    page.wait_for_timeout(250)
+    return page.evaluate(SEEN_JS, mm)
+
+
+def open_at(env, browser, month, width, height, fz=1, phone=True):
+    """把瀏覽器時間固定在今年 month 月 15 日，登入後（先不進年度計畫）回傳 page"""
+    kw = {'is_mobile': True, 'has_touch': True} if phone else {}
+    ctx, page = env.new_page(browser, width, height, **kw)
+    page.clock.set_fixed_time(datetime.datetime(Y, month, 15, 4, 0, tzinfo=datetime.timezone.utc))
+    login(env, page, 'mkt')
+    set_font(page, fz)
+    return ctx, page
+
+
+def done(env, ctx, page, label):
+    check(not page.errors, '⑫ %s：沒有 JS 錯誤 %s' % (label, page.errors[:2]))
+    set_font(page, 1)
+    cleanup(page, env)
+    ctx.close()
+
+
+def now_scroll(env, browser):
+    # ═════ 要捲：第一次進來、從細表切回 ═════
+    for width, height in ((390, 844), (320, 640)):
+        for fz in (1, 3):
+            for mm in (1, 6, 12):
+                label = '%d 寬・%s字・本月＝%d 月' % (width, '特大' if fz == 3 else '標準', mm)
+                ctx, page = open_at(env, browser, mm, width, height, fz)
+                go(env, page)
+                wait_loaded(page)
+                no_toast(page)
+                v = seen(page, mm)
+                check(ycell(page, mm).get_attribute('aria-current') == 'date' and v['ok'], '⑫ %s：第一次進來本月格整格看得到' % label, v)
+                if mm == 1:
+                    check(v['y'] == 0, '⑫ %s：1 月本來就看得到、停在最上面' % label, v)
+                else:
+                    check(v['t'] - v['top'] <= 16 or page.evaluate('()=>window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-2'),
+                          '⑫ %s：本月格停在固定列下面（或已捲到底）' % label, v)
+                scroll_to(page, 0)
+                m(page, '[data-a=v-month]').click()
+                page.wait_for_selector(MOD + '.mp-pm', timeout=5000)
+                to_year(page)
+                v = seen(page, mm)
+                check(v['ok'], '⑫ %s：從細表切回總覽也捲到本月' % label, v)
+                done(env, ctx, page, label)
+
+    # ═════ 換品牌／年度 ═════
+    ctx, page = open_at(env, browser, 6, 390, 844)
+    go(env, page)
+    wait_loaded(page)
+    no_toast(page)
+
+    def pick(role, value, text):
+        scroll_to(page, 0)
+        m(page, '[data-role=%s]' % role).select_option(value)
+        page.wait_for_function("(t)=>{const e=document.querySelector('[data-keep=mktplan] .mp-year');return !!e&&e.innerText.includes(t)}", arg=text, timeout=10000)
+
+    pick('brand', 'mala', '麻辣一月')
+    v = seen(page, 6)
+    check(v['ok'], '⑫ 換品牌（新資料是今年）：捲到本月', v)
+    pick('brand', 'mzt', '一月主軸')
+    pick('year', str(Y + 1), '明年三月')
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 0, '⑫ 換到別的年度：停在最上面', scroll_y(page))
+    m(page, '[data-a=v-month]').click()
+    to_year(page)
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 0, '⑫ 別的年度：從細表切回也停在最上面', scroll_y(page))
+    pick('year', str(Y), '一月主軸')
+    v = seen(page, 6)
+    check(v['ok'], '⑫ 換回今年：捲到本月', v)
+
+    # ═════ 不捲：搜尋、清掉搜尋、重新整理、畫面重畫 ═════
+    scroll_to(page, 0)
+    q = m(page, '[data-role=q]')
+    q.fill('假')
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 0 and m(page, '.mp-year').count() == 1, '⑫ 搜尋中：不捲', scroll_y(page))
+    m(page, '[data-a=v-month]').click()
+    to_year(page)
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 0, '⑫ 搜尋中從細表切回總覽：不捲', scroll_y(page))
+    scroll_to(page, 40)
+    q.evaluate("(e)=>{e.value='';e.dispatchEvent(new Event('input',{bubbles:true}))}")   # 不讓 Playwright 自己捲畫面
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 40 and m(page, '.mp-y').count() == 12, '⑫ 清掉搜尋：位置不動', scroll_y(page))
+    scroll_to(page, 0)
+    n = env.calls.count('mktplanGet')
+    m(page, '[data-a=more]').click()
+    m(page, '[data-a=reload]').click()
+    page.wait_for_timeout(800)
+    wait_loaded(page)
+    check(env.calls.count('mktplanGet') > n and scroll_y(page) == 0, '⑫ 重新整理資料：不捲', scroll_y(page))
+    page.set_viewport_size({'width': 1000, 'height': 844})
+    page.wait_for_timeout(250)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.wait_for_timeout(250)
+    check(scroll_y(page) == 0, '⑫ 版面改變造成的重畫：不捲', scroll_y(page))
+
+    # ═════ 不捲：切到別的功能再回來（保留原位置） ═════
+    scroll_to(page, 200)
+    page.evaluate("()=>{location.hash='#/home'}")
+    page.wait_for_selector(MOD + '.mp-year', state='hidden', timeout=10000)
+    page.wait_for_timeout(300)
+    page.evaluate("()=>{location.hash='#/mktplan/plan'}")
+    page.wait_for_selector(MOD + '.mp-year', timeout=10000)
+    page.wait_for_timeout(500)
+    check(scroll_y(page) == 200, '⑫ 切到別的功能再回來：停在原來的位置', scroll_y(page))
+    done(env, ctx, page, '換品牌年度與不捲')
+
+    # ═════ 資料還沒讀好：使用者自己滑過、正在打字、切走了 → 讀好後不搶 ═════
+    for how, zh in (('none', '什麼都沒做'), ('wheel', '自己滑過畫面'), ('type', '正在搜尋框打字'), ('leave', '已經切到首頁')):
+        ctx, page = open_at(env, browser, 12, 390, 844)
+        env.hold_next('mktplanGet')
+        go(env, page)
+        env.wait_held(page)
+        if how == 'wheel':
+            page.mouse.move(195, 500)
+            page.mouse.wheel(0, 300)
+        elif how == 'type':
+            m(page, '[data-role=q]').click()
+        elif how == 'leave':
+            page.evaluate("()=>{location.hash='#/home'}")
+            page.wait_for_selector(MOD + '.mp-wrap', state='hidden', timeout=10000)
+        page.wait_for_timeout(300)
+        y0 = scroll_y(page)
+        env.release()
+        page.wait_for_selector(MOD + '.mp-year', state='attached', timeout=10000)
+        page.wait_for_timeout(500)
+        if how == 'none':
+            no_toast(page)   # 提示訊息浮在畫面下方，等它收掉再量有沒有被蓋住
+            v = seen(page, 12)
+            check(v['ok'] and v['y'] > 0, '⑫ 慢速讀取、%s：讀好後捲到本月' % zh, v)
+        else:
+            check(scroll_y(page) == y0, '⑫ 讀好前%s：不搶畫面' % zh, (y0, scroll_y(page)))
+        done(env, ctx, page, '慢速讀取（%s）' % zh)
+
+    # ═════ 不捲：電腦版 ═════
+    ctx, page = open_at(env, browser, 12, 1280, 500, phone=False)
+    go(env, page)
+    wait_loaded(page)
+    page.wait_for_timeout(300)
+    check(scroll_y(page) == 0, '⑫ 電腦版第一次進來：不捲', scroll_y(page))
+    m(page, '[data-a=v-month]').click()
+    page.wait_for_selector(MOD + '.mp-tbl', timeout=5000)
+    to_year(page)
+    page.wait_for_timeout(300)
+    check(scroll_y(page) == 0, '⑫ 電腦版切回總覽：不捲', scroll_y(page))
+    done(env, ctx, page, '電腦版')
 
 
 if __name__ == '__main__':
