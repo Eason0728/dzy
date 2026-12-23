@@ -11,6 +11,12 @@ import { mountResults } from './views/results.js';
 import { mountSettings } from './views/settings.js';
 import { addStyle } from './lib.js';
 
+/**
+ * alerts() 的總時限（從呼叫起算）。首頁對整個 alerts() 只等 5 秒（platform/shell.js BADGE_TIMEOUT_MS，呼叫後立刻起算），
+ * 逾時就整組畫「暫時讀不到」，所以要早 1 秒收手：新人名單只能用剩下的時間，已經列好的提醒才回得去。首頁那邊改短要一起改。
+ */
+const ALERTS_DEADLINE_MS = 4000;
+
 const VIEW_MOUNTERS = { fill: mountFill, self: mountSelf, mine: mountMine, newbie: mountNewbie, results: mountResults, settings: mountSettings };
 let currentEl = null;
 let viewUnmount = null;
@@ -43,7 +49,14 @@ export default {
   },
   /** 首頁提醒：填寫期間還沒送出互評／自評；店長有待考核新人 */
   async alerts(ctx) {
-    const r = await ctx.api.call('eval', 'evMe', {});
+    const deadline = Date.now() + ALERTS_DEADLINE_MS;
+    let r;
+    try {
+      r = await ctx.api.call('eval', 'evMe', {});
+    } catch (err) {
+      console.warn('[eval] 首頁提醒資料讀取失敗', err);
+      return null;
+    }
     if (!r || !r.ok || !r.data) return null;
     const d = r.data;
     const out = [];
@@ -54,14 +67,25 @@ export default {
       if (!d.selfDone) out.push({ level: 'warn', text: '本季自評還沒填', view: 'self', due });
     }
     if (d.perms && d.perms.manage) {
-      // 合法回應只有 {ok:true, data:{list:[…]}}；拋錯、失敗、格式不對一律視同讀不到，上面列好的提醒照回
+      // 合法回應只有 {ok:true, data:{list:[…]}}；拋錯、失敗、格式不對、太慢一律視同讀不到，上面列好的提醒照回
       let list = null;
-      try {
-        const n = await ctx.api.call('eval', 'evNewbieList', {});
-        const got = n && n.ok && n.data && n.data.list;
-        if (Array.isArray(got) && got.every((x) => x && typeof x === 'object')) list = got;
-      } catch (err) {
-        console.warn('[eval] 新人待考核名單讀取失敗', err);
+      const left = deadline - Date.now();
+      if (left > 0) {   // evMe 已經用完時限就不讀名單了
+        let timer;
+        try {
+          // 時限先到＝n 是 undefined；之後名單才失敗由 race 接住，不會變成 unhandledrejection
+          const n = await Promise.race([
+            ctx.api.call('eval', 'evNewbieList', {}),
+            new Promise((resolve) => { timer = setTimeout(resolve, left); })
+          ]);
+          const got = n && n.ok && n.data && n.data.list;
+          // 主執行緒卡住時計時器會晚到，名單可能搶在它前面進來，所以再看一次時鐘
+          if (Date.now() < deadline && Array.isArray(got) && got.every((x) => x && typeof x === 'object' && !Array.isArray(x))) list = got;
+        } catch (err) {
+          console.warn('[eval] 新人待考核名單讀取失敗', err);
+        } finally {
+          clearTimeout(timer);
+        }
       }
       // 名單讀不到、又沒有別的提醒可列 → 如實回讀不到，不要說成「沒有待辦」
       if (!list && !out.length) return null;
