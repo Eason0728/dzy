@@ -14,6 +14,7 @@ export default {
   desc: '貨單、現金收支、調撥、排班',
   icon: 'storeops',
   work: 'store',               // 手機「功能」頁的工作分類（platform/config.js WORK_GROUPS）
+  openReturn: true,            // 沒有這個選單的人，營運系統 ?only=duty／schedule 的登入導回照做（embed.js returnOnly，2026-12-24）
   keepAlive: 30 * 60 * 1000,   // 切走後保留 30 分鐘不重載（2026-10-20 Eason；登出管理系統時一起卸載）
   dept: 'ops',
   requires: ['platform.storeops'],

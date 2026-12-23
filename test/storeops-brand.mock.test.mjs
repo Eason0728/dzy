@@ -169,6 +169,14 @@ const CAST = [
   ['DZY153', '執行長戌', 'dzy-hq', 'mgmt', 'ceo', 'active', T, T, ALL, ALLP, '', 'R4 執行長'],
   ['DZY154', '總經理亥', 'dzy-hq', 'mgmt', 'gm', 'active', T, T, ALL, ALLP, '', 'R4 總經理'],
   ['DZY155', '董事長天', 'dzy-hq', 'mgmt', 'chair', 'active', T, T, ALL, ALLP, '', 'R4 董事長'],
+  ['DZY191', '辦高191', 'mala-hq', '', 'hm', 'active', T, T, ALL, ALLP, '', 'R4 單位在小辛辣辦公室、職稱 hm（以職稱為準，兩個品牌都可進）'],
+  ['DZY192', '辦高192', 'mala-hq', '', 'ceo', 'active', T, T, ALL, ALLP, '', 'R4 單位在小辛辣辦公室、職稱 ceo（以職稱為準，兩個品牌都可進）'],
+  ['DZY193', '辦高193', 'mala-hq', '', 'gm', 'active', T, T, ALL, ALLP, '', 'R4 單位在小辛辣辦公室、職稱 gm（以職稱為準，兩個品牌都可進）'],
+  ['DZY194', '辦高194', 'mala-hq', '', 'chair', 'active', T, T, ALL, ALLP, '', 'R4 單位在小辛辣辦公室、職稱 chair（以職稱為準，兩個品牌都可進）'],
+  ['DZY195', '辦高195', 'mzt-hq', '', 'hm', 'active', T, T, ALL, ALLP, '', 'R4 單位在墨竹亭辦公室、職稱 hm（以職稱為準，兩個品牌都可進）'],
+  ['DZY196', '辦高196', 'mzt-hq', '', 'ceo', 'active', T, T, ALL, ALLP, '', 'R4 單位在墨竹亭辦公室、職稱 ceo（以職稱為準，兩個品牌都可進）'],
+  ['DZY197', '辦高197', 'mzt-hq', '', 'gm', 'active', T, T, ALL, ALLP, '', 'R4 單位在墨竹亭辦公室、職稱 gm（以職稱為準，兩個品牌都可進）'],
+  ['DZY198', '辦高198', 'mzt-hq', '', 'chair', 'active', T, T, ALL, ALLP, '', 'R4 單位在墨竹亭辦公室、職稱 chair（以職稱為準，兩個品牌都可進）'],
   ['DZY161', '悟兼辣店', 'yiwu-wx', '', 'sm', 'active', T, T, MALA, [], 'store.sm@mala-gf', 'R4 一悟店長兼任小辛辣店長'],
   ['DZY162', '總兼悟店', 'dzy-hq', 'ops', 'hs', 'active', T, F, [], [], 'store.sm@yiwu-js', 'R4 總部同仁兼任一悟店長'],
   ['DZY163', '辣行兼墨', 'mala-hq', '', 'ofs', 'active', T, T, ['mala-gf', 'mzt-gf'], MALA, 'store.sm@mzt-gf', 'R4 小辛辣行政兼任墨竹亭店長（多那一家）'],
@@ -295,7 +303,9 @@ else {
     DZY101: 'AS', DZY102: '--', DZY103: '--', DZY104: 'AS', DZY105: 'AS', DZY106: '--', DZY107: '--', DZY108: '--',
     DZY111: 'AS', DZY112: 'AS', DZY113: '-S', DZY114: 'AS', DZY115: 'AS', DZY116: '-S', DZY117: '-S', DZY121: 'AS',
     DZY122: 'AS', DZY123: '-S', DZY124: 'AS', DZY125: '--', DZY131: 'AS', DZY132: '--', DZY133: 'A-', DZY141: '-S',
-    DZY142: '-S', DZY151: 'AS', DZY152: 'AS', DZY153: 'AS', DZY154: 'AS', DZY155: 'AS', DZY161: 'AS', DZY162: 'AS',
+    DZY142: '-S', DZY151: 'AS', DZY152: 'AS', DZY153: 'AS', DZY154: 'AS', DZY155: 'AS',
+    DZY191: 'AS', DZY192: 'AS', DZY193: 'AS', DZY194: 'AS', DZY195: 'AS', DZY196: 'AS', DZY197: 'AS', DZY198: 'AS',
+    DZY161: 'AS', DZY162: 'AS',
     DZY163: 'AS', DZY164: 'A-', DZY165: 'A-', DZY166: 'AS', DZY171: '--', DZY172: '--', DZY181: '--', DZY182: '--'
   };
   ok(eq(M, WANT), '5 R6 每個人的考勤管理（A）、排班管理（S）選單跟改之前一樣', M);
