@@ -16,6 +16,9 @@
         一般字 4.5:1、大字 3:1；停用中的元件另列）、手機整頁下半部有沒有大片深色；結果寫 <輸出資料夾>/量測.txt，有一項 FAIL 就印 FAIL、結束碼 1。
       --ui old：全部改用 ?ui=old 舊外觀拍（舊外觀只量橫捲與按鈕，不量對比）。
       --old <目錄>：改拍改版前的畫面（目錄＝git archive 出來的 origin/main 樹），同一組情境（選擇器沒變）。
+      → 另外固定加跑「橫向」一段（2026-12-23）：手機橫拿 844×390、667×375、568×320 × 三張品牌照（麻的小辛辣、墨竹亭、一悟），
+        量登入頁的品牌標誌有沒有完整顯示（用 .login-blur 的實際框＋background-size／position 算出照片實際貼法，標誌在照片上的比例框要整個落在可見範圍內）、
+        帳號欄是否一進來就在視窗內、無橫向捲動；截圖 <輸出資料夾>/橫向_<寬>x<高>_<照片>.png，結果併進量測.txt（用 --only 篩情境時不跑；--only 橫向 只跑這一段）。
 預覽埠只用 9331–9339。
 """
 import copy
@@ -630,6 +633,81 @@ def dark_fraction(png_path, w, h):
     return dark_rows / float(rows or 1)
 
 
+# ---------------- 橫向（手機橫拿）：品牌標誌有沒有被切 ----------------
+LAND_VIEWS = [(844, 390), (667, 375), (568, 320)]
+HEROES = ['mala', 'mzt', 'yakiniku']
+# 照片原尺寸與「標誌所在的比例框」(x0, y0, x1, y1)，量自照片本身（assets/brand-photos/*.jpg，標誌含文字與周圍圖樣）
+HERO_IMG = {
+    'mala': (900, 650, (0.05, 0.07, 0.34, 0.28)),
+    'mzt': (1080, 1080, (0.09, 0.05, 0.18, 0.27)),
+    'yakiniku': (1600, 1000, (0.41, 0.24, 0.59, 0.76)),
+}
+LOGO_JS = r"""([nw, nh, box]) => {
+  const el = document.querySelector('.login-blur');
+  const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const out = { box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], size: cs.backgroundSize, pos: cs.backgroundPosition, attach: cs.backgroundAttachment };
+  let scale;
+  if (cs.backgroundSize === 'cover') scale = Math.max(r.width / nw, r.height / nh);
+  else if (cs.backgroundSize === 'contain') scale = Math.min(r.width / nw, r.height / nh);
+  else { out.unsupported = true; return out; }
+  const iw = nw * scale, ih = nh * scale;
+  const pp = cs.backgroundPosition.split(' ').map((t) => parseFloat(t) / 100);
+  const ox = r.left + (r.width - iw) * pp[0], oy = r.top + (r.height - ih) * pp[1];
+  const L = ox + box[0] * iw, T = oy + box[1] * ih, R = ox + box[2] * iw, B = oy + box[3] * ih;
+  // 可見範圍＝.login-blur 的框 ∩ 視窗
+  const vx0 = Math.max(r.left, 0), vy0 = Math.max(r.top, 0), vx1 = Math.min(r.right, vw), vy1 = Math.min(r.bottom, vh);
+  const ix = Math.max(0, Math.min(R, vx1) - Math.max(L, vx0)), iy = Math.max(0, Math.min(B, vy1) - Math.max(T, vy0));
+  out.logo = [Math.round(L), Math.round(T), Math.round(R), Math.round(B)];
+  out.logoPx = [Math.round(R - L), Math.round(B - T)];
+  out.visibleFrac = (R - L) * (B - T) > 0 ? (ix * iy) / ((R - L) * (B - T)) : 0;
+  const inp = Array.from(document.querySelectorAll('.login-card input:not([type=hidden])')).filter((e) => e.getBoundingClientRect().width > 0)[0];
+  if (inp) { const q = inp.getBoundingClientRect(); out.input = { top: Math.round(q.top), bottom: Math.round(q.bottom), inView: q.top >= 0 && q.bottom <= vh }; }
+  out.sw = document.documentElement.scrollWidth; out.iw = vw; out.ih = vh;
+  return out;
+}"""
+
+
+def landscape_pass(browser, base, out):
+    lines, bad = [], 0
+    for (w, h) in LAND_VIEWS:
+        for hero in HEROES:
+            tag = '%dx%d_%s' % (w, h, hero)
+            context = browser.new_context(viewport={'width': w, 'height': h})
+            page = context.new_page()
+            mock = M(base)
+            blocked = prepare(context, page, mock, Hold())
+            try:
+                open_login(page, base, hero=hero)
+                page.wait_for_timeout(200)
+                nw, nh, box = HERO_IMG[hero]
+                m = page.evaluate(LOGO_JS, [nw, nh, list(box)])
+                page.screenshot(path=os.path.join(out, '橫向_%s.png' % tag))
+                probs = []
+                if m.get('unsupported'):
+                    probs.append('background-size 不是 cover／contain（%s），算不出標誌位置' % m['size'])
+                else:
+                    if m['visibleFrac'] < 0.999:
+                        probs.append('標誌被切（可見 %.0f%%）' % (m['visibleFrac'] * 100))
+                    if m['logoPx'][1] < 60:
+                        probs.append('標誌太小（高 %dpx）' % m['logoPx'][1])
+                if m.get('input') and not m['input']['inView']:
+                    probs.append('帳號欄一進來不在視窗內（top=%d bottom=%d）' % (m['input']['top'], m['input']['bottom']))
+                if m['sw'] > m['iw']:
+                    probs.append('橫向捲動 %d>%d' % (m['sw'], m['iw']))
+                if blocked or mock.leaked:
+                    probs.append('外網請求被擋或流出')
+                lines.append('%s｜橫向%s｜照片框 %s、%s %s｜標誌落在 %s（約 %s px）可見 %.0f%%｜帳號欄 %s｜%s' % (
+                    'FAIL' if probs else 'OK', tag, m['box'], m['size'], m['pos'], m.get('logo'), m.get('logoPx'),
+                    m.get('visibleFrac', 0) * 100, m.get('input'), '；'.join(probs) if probs else '標誌完整、帳號欄在視窗內、無橫向捲動'))
+                bad += 1 if probs else 0
+            except Exception as e:
+                bad += 1
+                lines.append('FAIL｜橫向%s｜準備失敗：%s' % (tag, str(e).splitlines()[0][:120]))
+            context.close()
+    return lines, bad
+
+
 def shoot(out, port, only=(), old_tree=None):
     global UI
     os.makedirs(out, exist_ok=True)
@@ -640,7 +718,8 @@ def shoot(out, port, only=(), old_tree=None):
     newui = UI == 'new' and not old_tree
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for vname, w, h in VIEWS:
+        land_only = bool(only) and all('橫向' in k for k in only)
+        for vname, w, h in ([] if land_only else VIEWS):
             for fz in (1, 3):
                 if fz == 3 and vname not in FZ3_VIEWS:
                     continue
@@ -678,7 +757,7 @@ def shoot(out, port, only=(), old_tree=None):
                     if newui:
                         if m['small']:
                             probs.append('點擊區 <44px：%s' % ','.join(m['small'][:4]))
-                        small_fs = [f for f in m['inputfs'] if w <= 860 and f < 16 - 0.01]   # 手機 ≥16px；電腦維持 15px（e2e t12 ④ 既有斷言）
+                        small_fs = [f for f in m['inputfs'] if f < 16 - 0.01]   # 電腦、手機輸入框都 ≥16px（2026-12-23 主管同意電腦 15→16）
                         if small_fs:
                             probs.append('輸入框字級 <16px：%s' % small_fs)
                         offs = [r for r in m.get('contrast', []) if not r['ok'] and not r['disabled']]
@@ -709,6 +788,10 @@ def shoot(out, port, only=(), old_tree=None):
                     bad += 1
                     lines.append('FAIL 有外網請求被擋或流出（%s）：%s %s' % (tag, blocked[:3], mock.leaked[:3]))
                 context.close()
+        if not only or any('橫向' in k for k in only):
+            ll, lb = landscape_pass(browser, base, out)
+            lines += ll
+            bad += lb
         browser.close()
     httpd.shutdown()
     open(os.path.join(out, '量測.txt'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
