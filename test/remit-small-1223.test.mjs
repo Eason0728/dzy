@@ -45,8 +45,8 @@ ok(/data-role="seg-amt-pending"/.test(list) && /data-role="amt-pending"/.test(li
 ok(/seg\.key === 'nodate' \? `<span class="rmx-sgh" data-role="seg-hint">/.test(list) && /個人代墊、差旅沒有付款日，固定排在這裡/.test(list), '「沒有付款日」段標題旁有說明（只在 nodate 段）');
 // 3. 861–1100 不再隱藏來源欄
 const m1100 = /@media \(max-width:1100px\)\{([\s\S]*?)\n\}/.exec(style);
-ok(m1100 && !/c-src\{display:none\}/.test(m1100[1]) && /c-src/.test(m1100[1]), '≤1100px：不再隱藏來源欄（改成縮窄）');
-ok(/td\.c-src \.rmx-srct\{[^}]*text-overflow:ellipsis/.test(style) && /<span class="rmx-srct" title="\$\{esc\(r\.type_name\)\}">/.test(list), '來源欄太長截成「…」並有 title');
+ok(m1100 && !/c-src\{display:none\}/.test(m1100[1]) && /c-src/.test(m1100[1]), '≤1100px：不再隱藏來源欄（改成可折行）');
+ok(/td\.c-src \.rmx-srct\{[^}]*-webkit-line-clamp:2[^}]*overflow:hidden/.test(style) && /<span class="rmx-srct" title="\$\{esc\(r\.type_name\)\}">/.test(list), '來源欄最多兩行、太長截掉並有 title');
 ok(!/\.rmx-tbl \.c-src\{display:none\}/.test(style), '整份樣式沒有任何地方隱藏 .c-src（手機版由列版面自己收）');
 // 4. 搜尋後匯出提示
 ok(/if \(q\.trim\(\)\) ctx\.ui\.toast\(`只匯出目前搜尋到的 \$\{rows\.length\} 筆/.test(list), '搜尋框有字時匯出會提示「只匯出目前搜尋到的 N 筆」，沒字不提示');

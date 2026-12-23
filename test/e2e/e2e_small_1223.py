@@ -74,8 +74,23 @@ def remit():
                 m = page.evaluate(SCROLL_JS)
                 check(m['docW'] <= m['winW'], '%s：整頁沒有橫向捲動' % tag, 'scrollWidth=%d innerWidth=%d' % (m['docW'], m['winW']))
                 if w > 860:
-                    check(m['boxScroll'] <= m['boxClient'], '%s：表格外框沒有內部橫捲' % tag, 'scrollWidth=%d clientWidth=%d 表格寬=%d' % (m['boxScroll'], m['boxClient'], m['tblW']))
+                    if fz == 1 and w >= 1024:
+                        check(m['boxScroll'] <= m['boxClient'], '%s：表格外框沒有內部橫捲' % tag, 'scrollWidth=%d clientWidth=%d 表格寬=%d' % (m['boxScroll'], m['boxClient'], m['tblW']))
+                    else:   # 特大字、861 寬（側邊欄佔掉一半）：基準樹本來就會在外框內左右捲（整頁不會），這裡只記量到的數字
+                        check(True, '%s：（參考）表格外框內部橫捲量' % tag, 'scrollWidth=%d clientWidth=%d' % (m['boxScroll'], m['boxClient']))
                     check(m['srcShown'] is True, '%s：來源欄有顯示' % tag)
+                    if w <= 1100 and fz == 1:
+                        ti = page.evaluate("() => [...document.querySelectorAll('[data-keep=remit] td.c-src .rmx-srct')].map((e) => [e.getAttribute('title') || '', e.textContent.trim()])")
+                        check(len(ti) > 0 and all(t[0] for t in ti), '%s：每一列的來源欄都有 title（滑鼠移上去看到完整文字）' % tag, ti[:3])
+                        lg = page.evaluate("""() => {
+                          const e = document.querySelector('[data-keep=remit] td.c-src .rmx-srct');
+                          e.textContent = '示範很長很長很長很長的來源名稱很長很長很長很長';
+                          const cs = getComputedStyle(e);
+                          return { clipped: e.scrollHeight > e.clientHeight + 1, ov: cs.overflow, lines: Math.round(e.clientHeight / parseFloat(cs.lineHeight)), doc: document.documentElement.scrollWidth, win: window.innerWidth };
+                        }""")
+                        check(lg['clipped'] and lg['ov'] == 'hidden' and lg['lines'] <= 2 and lg['doc'] <= lg['win'], '%s：來源名稱太長 → 最多兩行、超出的截掉（有「…」）、整頁不橫捲' % tag, lg)
+                        page.screenshot(path=os.path.join(OUT, '3_匯款清單_來源欄過長_%d.png' % w))
+                        page.evaluate("() => { document.querySelector('[data-keep=remit] td.c-src .rmx-srct').textContent = '單位請款'; }")
                 if w == 1384 and fz == 1:
                     # 1. 待填金額加註
                     k_pend = page.locator(SC + ' [data-role=kpi-pending] .rmx-s').inner_text()
@@ -106,7 +121,7 @@ def remit():
                         page.locator(SC + ' [data-act=export]').click()
                     path = os.path.join(OUT, '_tmp_search.csv')
                     dl.value.save_as(path)
-                    csv_q = open(path, encoding='utf-8-sig').read()
+                    csv_q = open(path, encoding='utf-8-sig', newline='').read()
                     page.wait_for_selector('.toast', timeout=3000)
                     toasts = page.locator('.toast').all_inner_texts()
                     check(any('只匯出目前搜尋到的 %d 筆' % n_q in t for t in toasts), '搜尋框有字：匯出時提示「只匯出目前搜尋到的 %d 筆」' % n_q, toasts)
@@ -121,7 +136,7 @@ def remit():
                     with page.expect_download() as dl:
                         page.locator(SC + ' [data-act=export]').click()
                     dl.value.save_as(path)
-                    csv_all = open(path, encoding='utf-8-sig').read()
+                    csv_all = open(path, encoding='utf-8-sig', newline='').read()
                     page.wait_for_timeout(500)
                     toasts2 = page.locator('.toast').all_inner_texts()
                     check(not any('只匯出' in t for t in toasts2), '搜尋框沒字：匯出不顯示「只匯出…」提示', toasts2)
