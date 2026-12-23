@@ -2,7 +2,7 @@
 // 篩選分段計數、一個功能的結果→卡片狀態、依部門分段、sub／tags 清洗、日期字串。畫面（DOM）在 e2e_t30_home_today.py。
 'use strict';
 import assert from 'node:assert/strict';
-import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, nameRoleText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
+import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, nameRoleText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
 import { groupOf } from '../platform/todo.js';
 
 let n = 0;
@@ -79,6 +79,17 @@ t('手機「都處理好了 N 個功能」：N 不算提醒已關閉的；全是
   // 關掉提醒的功能 cardState 仍是 done＋muted（展開後列出、標「提醒已關閉」），沒有被當成有待辦
   const m = cardState({ items: [], badge: null, failed: false, muted: true }, g);
   assert.equal(m.state, 'done'); assert.equal(m.muted, true);
+});
+
+t('空清單那句：全部讀得到＝原文（這一段不套綠色）；有功能讀不到＝改寫且不套綠色；讀取中一律「讀取中…」', () => {
+  const s = (scope, failed, loading = false) => emptyState({ loading, failed, scope });
+  assert.deepEqual(s('all', false), { text: '目前沒有你要處理的事', ok: true });
+  assert.deepEqual(s('all', true), { text: '有功能暫時讀不到，其他沒有你要處理的事', ok: false });
+  assert.deepEqual(s('segment', false), { text: '這一段沒有要處理的事', ok: false });
+  assert.deepEqual(s('segment', true), { text: '有功能暫時讀不到，這一段其他沒有要處理的事', ok: false });
+  assert.deepEqual(s('today', false), { text: '今天沒有要緊的事', ok: true });
+  assert.deepEqual(s('today', true), { text: '有功能暫時讀不到，今天其他沒有要緊的事', ok: false });
+  for (const scope of ['all', 'segment', 'today']) for (const failed of [false, true]) assert.deepEqual(s(scope, failed, true), { text: '讀取中…', ok: false });
 });
 
 t('卡片內行順序：已逾期→今天→這週→提醒，同段維持模組給的順序；sub／tags 帶進行', () => {

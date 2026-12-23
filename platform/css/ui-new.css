@@ -559,7 +559,7 @@
 :root[data-ui="new"] .login-card select.input {
   min-height: 48px;
   padding: 10px 14px;
-  font-size: calc(15px * var(--fz));   /* 電腦維持 15px（e2e t12 ④ 的既有斷言）；手機 860px 以下 16px，見檔尾 */
+  font-size: calc(16px * var(--fz));   /* 電腦、手機都 16px（2026-12-23 主管同意；交辦要求輸入框 ≥16px，iOS 小於 16px 點進去會自動放大） */
   line-height: 1.4;
   color: var(--ink);
   background: #fff;
@@ -691,9 +691,6 @@
     justify-content: flex-start;
   }
   :root[data-ui="new"] .login-card .card-title { margin-bottom: 18px; }
-  /* 手機輸入框 16px（小於 16px iOS 會在點進輸入框時自動放大畫面） */
-  :root[data-ui="new"] .login-card .input,
-  :root[data-ui="new"] .login-card select.input { font-size: calc(16px * var(--fz)); }
   /* 190px 的橫幅裡 mala 的標誌在照片左上角，要貼著上緣取景才不會被切掉一半 */
   :root[data-ui="new"] .login-bg[data-hero="mala"] .login-blur { background-position: 10% 0%; }
   :root[data-ui="new"] .login-bg[data-hero="mzt"] .login-blur { background-position: 50% 0%; }
@@ -703,4 +700,44 @@
   :root[data-ui="new"] .login-bg .login-blur { height: 96px; }
   :root[data-ui="new"] .login-bg .login-card-form { padding-top: 16px; }
   :root[data-ui="new"] .login-card .card-title { margin-bottom: 12px; }
+}
+/* 手機橫放（寬 480–860px、高 640px 以下、橫向）：上面那條把照片壓成 96px 高的橫條，三張品牌照的標誌會被切掉上半。
+   橫放時改回電腦版的左右排（照片在左、貼著視窗全高，表單在右邊白底），照片全高就一定看得到標誌；
+   取景點：mala、mzt 的標誌在照片左側 → 貼左；yakiniku 標誌在正中 → 置中。
+   條件刻意包含「橫向」與「寬 ≥480px」：直向手機（含 Android 鍵盤彈出把視窗縮矮的情況，寬都 <480px）完全不受影響。 */
+@media (min-width: 480px) and (max-width: 860px) and (max-height: 640px) and (orientation: landscape) {
+  :root[data-ui="new"] .login-bg {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  :root[data-ui="new"] .login-bg .login-blur {
+    position: sticky;
+    top: 0;
+    width: auto;
+    height: 100vh;
+    height: 100dvh;
+  }
+  :root[data-ui="new"] .login-bg[data-hero="mala"] .login-blur,
+  :root[data-ui="new"] .login-bg[data-hero="mzt"] .login-blur { background-position: 0% 50%; }
+  :root[data-ui="new"] .login-bg[data-hero="yakiniku"] .login-blur { background-position: 50% 50%; }
+  :root[data-ui="new"] .login-bg .login-card {
+    flex: none;
+    width: auto;
+    justify-content: center;
+  }
+  :root[data-ui="new"] .login-bg .login-card-form {
+    max-width: none;
+    margin: 0;
+    padding: 16px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* 最矮的橫放手機（高 340px 以下，例如 568×320）：標題兩行＋兩個欄位＋登入鈕原本剛好撐到 323px，登入鈕被視窗下緣切掉 3px；
+   把上下留白、標題字級、欄位間距各縮一點，登入鈕完整落在視窗內（輸入框、按鈕仍是 48px 高，不動點擊範圍）。 */
+@media (min-width: 480px) and (max-width: 860px) and (max-height: 340px) and (orientation: landscape) {
+  :root[data-ui="new"] .login-bg .login-card-form { padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  :root[data-ui="new"] .login-card .card-title { margin-bottom: 8px; font-size: calc(22px * var(--fz)); }
+  :root[data-ui="new"] .login-card .field { margin-bottom: 10px; }
+  :root[data-ui="new"] .login-card .field:last-child { margin-bottom: 0; }
+  :root[data-ui="new"] .login-card .field-label { margin-bottom: 4px; }
+  :root[data-ui="new"] .login-card .card > .btn { margin-top: 10px; }
 }
