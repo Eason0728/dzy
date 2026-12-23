@@ -759,7 +759,7 @@ export function auFold(opts) {
  */
 export function createOverviewShell(root, ctx, cfg) {
   const on = cfg.on || {};
-  let year = cfg.years[0];
+  let year = cfg.defaultYear && cfg.years.indexOf(cfg.defaultYear) !== -1 ? cfg.defaultYear : cfg.years[0];
   let model = null;
   let expanded = false;
   const PEND_MAX = 5;
