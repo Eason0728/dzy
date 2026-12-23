@@ -224,9 +224,13 @@ function apvDirectMembers_(of, ctx) {
   return out;
 }
 
-/** 某一關現在能簽的人（person 陣列）。有改派（override）→ 只有 override.to；自己（ctx.exclude）永遠不能簽 */
-function apvCandidates_(step, ctx) {
+/**
+ * 某一關現在能簽的人（person 陣列）。有改派（override）→ 只有 override.to；自己（ctx.exclude）永遠不能簽。
+ * route：關卡所在的路線；單位請款固定三關（route.unitpay）的改派要靠它每次重驗資格，其他路線不看。
+ */
+function apvCandidates_(step, ctx, route) {
   if (step.override && step.override.to) {
+    if (route && route.unitpay) return apvUnitpayOverride_(route, step, ctx);
     var t = apvFindPerson_(ctx, step.override.to);
     return (t && t.opened && !apvExcluded_(ctx, t.emp)) ? [t] : [];
   }
@@ -402,7 +406,7 @@ function apvAdvance_(route0, ctx, signed) {   // signed＝剛有人簽完一關�
 /** 路線預覽/檢視用：對每一個還沒完成的關附上目前的候選人（不影響走到哪） */
 function apvAttachCandidates_(route, ctx) {
   route.steps.forEach(function (st) {
-    if (st.status === 'pending') st.candidates = apvCandidates_(st, ctx).map(function (p) { return { emp: p.emp, name: p.name }; });
+    if (st.status === 'pending') st.candidates = apvCandidates_(st, ctx, route).map(function (p) { return { emp: p.emp, name: p.name }; });
     if (st.gate === 'unit_acct' && st.candidates && !st.candidates.length) st.vacant_skip = true;   // 單位沒有有效會計：輪到時會略過（不往上找），畫面先講明
     if (st.mx && st.candidates && st.candidates.length > 1) st.warn = 'multi';   // 每關預期一位；查到兩位以上＝任一位可簽＋警示
   });
@@ -958,7 +962,8 @@ function apvUnitpayBuild_(input) {
  *    中間被略過（skipped）的關不算隔開；送件人自動通過（self）的關算隔開。被改派的關不自動完成。
  *    只在「剛走到這一關」時判斷（signed＝剛簽完一關，或這次有關被略過）：已經停在這一關等人簽時，後來改會計名單不會讓它自動通過。
  * 2. 第 1 關沒人 → 依 route.unitpay.chain 往上；都沒人＝exception。第 2 關沒人 → 略過，不往上、不 exception。第 3 關沒人 → 現行做法（執行長以上）。
- * 3. 第 1、2 關改派的人後來不能簽 → 回到這一關原本的規則重新找人（不因為改派對象離職就少簽一關）。第 3 關照現行做法往上。
+ * 3. 改派的人後來不能簽（離職、停用，或不再是這一關的合格人選，見 apvUnitpayOverride_）→ 三關都一樣：回到這一關原本的規則重新找人，
+ *    不因為改派失效就少簽一關。沒有改派的第 3 關沒人時，照現行做法往上。
  */
 function apvUnitpayAdvance_(route0, ctx, signed) {
   var route = JSON.parse(JSON.stringify(route0));
@@ -975,7 +980,7 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
     while (i < steps.length && (steps[i].status === 'done' || steps[i].status === 'skipped')) i++;
     if (i >= steps.length) return out('handling', -1, []);
     var step = steps[i];
-    var cands = apvCandidates_(step, ctx);
+    var cands = apvCandidates_(step, ctx, route);
     if (cands.length) {
       var j = i - 1;
       while (j >= 0 && steps[j].status === 'skipped') j--;
@@ -988,10 +993,10 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
     step.status = 'skipped';
     fresh = true;
     var of = apvFindPerson_(ctx, step.of);
-    if (step.gate && step.override) {
-      var back = step.gate === 'unit_head' ? up.chain[0] : step.role;
+    if (step.override) {
+      var back = step.gate === 'unit_head' ? up.chain[0] : step.gate ? step.role : 'fin_head';
       skips.push({ role: step.role, next: back, lost: true });
-      steps.splice(i + 1, 0, apvUnitpayStep_(step.gate, back, up.unit, of, ctx));
+      steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, back, up.unit, of, ctx) : apvNewStep_(back, of, ctx));
       continue;
     }
     var sk = { role: step.role, next: null };
@@ -1003,6 +1008,15 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
     steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, sk.next, up.unit, of, ctx) : apvNewStep_(sk.next, of, ctx));
   }
   return out('exception', Math.max(0, steps.length - 1), []);
+}
+
+/**
+ * 固定三關（含第 3 關 fin_head）改派的人現在還算不算數：每次都用「改派當下允許選誰」的同一支 apvReassignMembers_ 重驗，不另寫一套。
+ * override.ex＝改派當下是 exception（可選的人比較寬，handleApvReassign_ 記的），重驗時照同一個範圍，才不會改派一成立就失效。
+ */
+function apvUnitpayOverride_(route, step, ctx) {
+  return apvReassignMembers_(route, route.steps.indexOf(step), step.override.ex ? 'exception' : 'signing', ctx)
+    .filter(function (p) { return p.emp === step.override.to; });
 }
 
 /** 改派的合格人選。第 1 關＝這一關或更高一級（exception＝整串）；第 2 關＝這個單位目前有效的會計＋財務部主管。送件人除外；第 3 關不進來（現行做法） */
