@@ -96,6 +96,7 @@ const NEW_CSS = `
 .rmx-tbl th.num,.rmx-tbl td.num{text-align:right;white-space:nowrap}
 .rmx-tbl td.nw{white-space:nowrap}
 .rmx-tbl tr.rmx-sg td{background:var(--bg);font-size:calc(13px * var(--fz-tbl));color:var(--muted);font-weight:600;padding:8px 14px;border-top:1px solid ${H}}
+.rmx-sgh{display:block;font-weight:400;font-size:calc(12.5px * var(--fz-tbl));margin-top:2px;overflow-wrap:anywhere}
 .rmx-tbl tr.rmx-sg.is-overdue td{color:var(--danger)}
 .rmx-tbl tbody tr:first-child td{border-top:0}
 .rmx-tbl .rmx-r:hover{background:var(--bg)}
@@ -146,7 +147,9 @@ const NEW_CSS = `
 
 @media (max-width:1100px){
   .rmx-tbl td,.rmx-tbl th{padding-left:10px;padding-right:10px}
-  .rmx-tbl .c-src{display:none}
+  /* 861–1100：「來源」欄照常顯示，只是縮窄（太長就截成「…」，滑鼠移上去看全名），整張表仍塞得進視窗、不用左右捲 */
+  .rmx-tbl th.c-src,.rmx-tbl td.c-src{max-width:6.5em;padding-left:8px;padding-right:8px}
+  .rmx-tbl td.c-src .rmx-srct{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 @media (max-width:860px){
   .rmx-bar{gap:8px}
