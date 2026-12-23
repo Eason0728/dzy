@@ -1,0 +1,251 @@
+/* ============================================================
+   手機版 A 版外觀（2026-12-23 主管看過圖選定：深藍＋單色線條圖示＋圖示選單）
+   只在 ≤860px 而且登入後（<html data-ma>，platform/shell.js setMobileSkin）生效；電腦版與登入前的畫面完全不受影響。
+   放在 ui-new.css 後面載入；選擇器前綴 html:root[data-ma] 的優先順序比 :root[data-ui="new"] 高，所以新舊外觀在手機上都長這樣。
+   字級一律乘 var(--fz)。規則：docs/mobile-v2/spec.md「A 版」一節。
+   模組可以直接用 --ma-* 這組變數（登入後的手機才有值，請寫後備值或同樣包在 860px 以內）。
+   ============================================================ */
+
+@media (max-width: 860px) {
+  html:root[data-ma] {
+    --ma-bg: #eef1f5;
+    --ma-text: #14243a;
+    --ma-sub: #566477;
+    --ma-line: #e0e5eb;
+    --ma-main: #1d4b80;
+    --ma-red: #c4281c;
+    --ma-soft: #e2e7ee;
+    --ma-top: #17345a;
+    --ma-r-card: 14px;
+    --ma-r-btn: 11px;
+
+    /* 既有頁面用的共用變數換成這一套，自有頁面不用逐頁改就統一顏色與圓角 */
+    --brand: var(--ma-main);
+    --brand-dark: var(--ma-top);
+    --brand-light: #e6edf5;
+    --ink: var(--ma-text);
+    --muted: var(--ma-sub);
+    --line: var(--ma-line);
+    --hairline: var(--ma-line);
+    --bg: var(--ma-bg);
+    --card: #fff;
+    --danger: var(--ma-red);
+    --danger-light: #fbeceb;
+    --radius: var(--ma-r-btn);
+    --radius-lg: var(--ma-r-card);
+    --nav-pill: var(--ma-main);
+    --nav-pill-ink: #fff;
+    --tab-line: var(--ma-main);
+    --sidebar: var(--ma-soft);
+    --shadow: none;
+    --shadow-card-hover: none;
+    --todo-error-bg: #fff;
+    --todo-warn-bg: #fff;
+  }
+
+  /* ---------- 共用元件：卡片、按鈕 ---------- */
+  html:root[data-ma] .card { border: 0; border-radius: var(--ma-r-card); box-shadow: none; }
+  html:root[data-ma] .btn { min-height: 44px; border-radius: var(--ma-r-btn); }
+  html:root[data-ma] .btn-secondary { background: var(--ma-soft); border-color: transparent; color: var(--ma-text); }
+  html:root[data-ma] .btn-ok { background: var(--ma-main); border-color: var(--ma-main); color: #fff; }
+
+  /* ---------- 線條圖示 ---------- */
+  html:root[data-ma] .ln-ic { display: block; flex: none; width: 24px; height: 24px; border-radius: 0; background: none; color: var(--ma-main); }
+  html:root[data-ma] .ln-ic svg { display: block; width: 100%; height: 100%; }
+
+  /* ---------- 上方一行 ---------- */
+  html:root[data-ma] .m-bar {
+    min-height: 56px;
+    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 14px 6px 20px;
+    background: var(--ma-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom: 0;
+    color: var(--ma-text);
+  }
+  html:root[data-ma] .m-bar .m-logo { display: none; }
+  html:root[data-ma] .m-bar .m-title { font-size: calc(28px * var(--fz)); font-weight: 700; line-height: 1.3; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  html:root[data-ma] .m-bar .m-title .m-rl { display: inline-block; color: var(--ma-sub); font-size: calc(13px * var(--fz)); }
+  html:root[data-ma] .m-bar .m-help {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    color: var(--ma-text);
+    font-size: calc(18px * var(--fz));
+    font-weight: 500;
+  }
+  html:root[data-ma] .m-bar .m-back { display: grid; place-items: center; width: 44px; height: 44px; min-width: 44px; margin-left: -4px; padding: 0; color: var(--ma-text); }
+  html:root[data-ma] .m-bar .m-back[hidden] { display: none; }
+  html:root[data-ma] .m-bar .m-back .ln-ic { color: inherit; }
+  html:root[data-ma] .m-bar[data-page="module"] { padding-left: 12px; }
+  html:root[data-ma] .m-bar[data-page="module"] .m-title { font-size: calc(19px * var(--fz)); }
+  html:root[data-ma] .m-bar[data-page="home"] { background: var(--ma-top); color: #fff; }
+  html:root[data-ma] .m-bar[data-page="home"] .m-title { font-size: calc(16px * var(--fz)); font-weight: 500; color: #d5deea; }
+  html:root[data-ma] .m-bar[data-page="home"] .m-help { color: #d5deea; }
+
+  /* ---------- 底部四格 ---------- */
+  html:root[data-ma] .m-tabs {
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-top: 1px solid var(--ma-line);
+  }
+  html:root[data-ma] .m-tabs button { min-height: 50px; color: var(--ma-sub); font-weight: 400; }
+  html:root[data-ma] .m-tabs button.is-active { color: var(--ma-main); font-weight: 700; }
+  html:root[data-ma] .m-tabs button .ic,
+  html:root[data-ma] .m-tabs button.is-active .ic { background: none; color: inherit; }
+  html:root[data-ma] .m-tabs .ic svg { width: 24px; height: 24px; }
+  html:root[data-ma] .m-tabs .badge { background: var(--ma-red); color: #fff; height: auto; min-width: 20px; line-height: calc(20px * var(--fz)); top: -2px; left: calc(50% + 5px); font-style: normal; font-size: calc(12px * var(--fz)); }
+
+  /* ---------- 分頁列：只剩「兩項切換」與連結 ---------- */
+  html:root[data-ma] [data-role="view-nav"] { display: flex; flex-wrap: wrap; gap: 0 22px; padding: 0 20px; background: var(--ma-bg); border-bottom: 1px solid var(--ma-line); }
+  html:root[data-ma] [data-role="view-nav"]:empty { display: none; }
+  html:root[data-ma] [data-role="view-nav"] .nav-item {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 0;
+    border-bottom: 3px solid transparent;
+    color: var(--ma-sub);
+    font-size: calc(15px * var(--fz));
+    font-weight: 400;
+  }
+  html:root[data-ma] [data-role="view-nav"] .nav-item > span:first-child { white-space: normal; }
+  html:root[data-ma] [data-role="view-nav"] .nav-item.is-active { color: var(--ma-text); border-bottom-color: var(--ma-main); font-weight: 700; }
+  html:root[data-ma] [data-role="view-nav"] .nav-item .badge { position: static; margin-left: 6px; padding: 0; min-width: 0; height: auto; background: none; color: var(--ma-red); font-size: calc(14px * var(--fz)); line-height: 1.4; }
+  html:root[data-ma] [data-role="view-nav"] .vt-link { display: inline-flex; align-items: center; min-height: 44px; margin-left: auto; padding: 0; background: none; color: var(--ma-main); }
+
+  /* ---------- 首頁 ---------- */
+  html:root[data-ma] .ma-home { margin: -12px -16px 0; background: var(--ma-top); }
+  html:root[data-ma] .ma-hero { padding: 8px 20px 22px; color: #fff; }
+  html:root[data-ma] .ma-hero .ma-title { margin: 0; color: #fff; font-size: calc(29px * var(--fz)); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; text-wrap: balance; }
+  html:root[data-ma] .ma-hero .ma-sub { margin: 6px 0 0; color: #d5deea; font-size: calc(16px * var(--fz)); }
+  html:root[data-ma] .ma-home .ma-sheet { display: block; margin: 0; padding: 8px 20px 20px; background: var(--ma-bg); border-radius: 22px 22px 0 0; min-height: 60vh; }
+  html:root[data-ma] .ma-home .hn2-side { margin-top: 24px; }
+  html:root[data-ma] .ma-home .hn2-fav { margin-top: 26px; }
+  html:root[data-ma] .ma-home .hn2-donebar,
+  html:root[data-ma] .ma-home .hn2-sidecard { border-radius: var(--ma-r-card); }
+  html:root[data-ma] .ma-home .hn2-donebar { min-height: 52px; font-weight: 500; }
+  html:root[data-ma] .ma-home .m-h { font-size: calc(15px * var(--fz)); font-weight: 700; color: var(--ma-sub); }
+  html:root[data-ma] .m-edit { min-height: 44px; min-width: 44px; padding: 0 4px; font-size: calc(15px * var(--fz)); text-align: right; }
+
+  /* ---------- 四個殼頁面共用：分段標題、白底清單、列 ---------- */
+  html:root[data-ma] .m-page { padding: 0 4px; gap: 6px; }
+  html:root[data-ma] .m-grp { margin: 18px 0 8px; color: var(--ma-sub); font-size: calc(15px * var(--fz)); font-weight: 700; }
+  html:root[data-ma] .m-grp.g-overdue { color: var(--ma-red); }
+  html:root[data-ma] .m-grp.g-today { color: var(--ma-sub); }
+  html:root[data-ma] .m-list { border: 0; border-radius: var(--ma-r-card); }
+  html:root[data-ma] .m-list > .m-row { position: relative; min-height: 62px; gap: 14px; padding: 10px 15px; border: 0; }
+  html:root[data-ma] .m-list > * + .m-row::before { content: ""; position: absolute; left: 15px; right: 15px; top: 0; height: 1px; background: var(--ma-line); }
+  html:root[data-ma] .m-row .m-ic { width: 24px; height: 24px; border-radius: 0; }
+  html:root[data-ma] .m-row .m-t { font-size: calc(17px * var(--fz)); font-weight: 700; line-height: 1.4; }
+  html:root[data-ma] .m-row:not(.danger) .m-t { color: var(--ma-text); }   /* 紅色只給「已逾期」標題與件數 */
+  html:root[data-ma] .m-row small { font-size: calc(14px * var(--fz)); line-height: 1.4; overflow-wrap: anywhere; }
+  html:root[data-ma] .m-row .go { width: 18px; height: 18px; color: #8b97a7; }
+  html:root[data-ma] .m-empty { color: var(--ma-sub); }
+  html:root[data-ma] .m-empty.ok { background: none; padding: 12px 2px; }
+
+  /* ---------- 功能：搜尋、分組兩欄 ---------- */
+  html:root[data-ma] .ma-search { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; border-radius: var(--ma-r-btn); background: var(--ma-soft); }
+  html:root[data-ma] .ma-search:focus-within { outline: 2px solid var(--ma-main); }
+  html:root[data-ma] .ma-search .ln-ic { width: 22px; height: 22px; color: var(--ma-sub); }
+  html:root[data-ma] .ma-search .m-search { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--ma-text); font-size: calc(16px * var(--fz)); }
+  html:root[data-ma] .ma-search .m-search::placeholder { color: var(--ma-sub); opacity: 1; }
+  html:root[data-ma] .m-grid.m-duo { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; padding: 4px 0; background: #fff; border-radius: var(--ma-r-card); }
+  html:root[data-ma] .m-duo .m-tile { flex-direction: row; justify-content: flex-start; gap: 11px; min-height: 54px; padding: 8px 4px 8px 15px; border: 0; background: none; text-align: left; font-size: calc(16px * var(--fz)); font-weight: 700; }
+  html:root[data-ma] .m-duo .m-tile .nm { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.3; text-wrap: balance; }
+  html:root[data-ma] .m-duo .m-tile .badge { position: static; order: 1; min-width: 0; padding: 0; background: none; box-shadow: none; color: var(--ma-red); font-size: calc(15px * var(--fz)); line-height: 1.3; }
+  html:root[data-ma] .m-duo .m-tile .badge.stale { color: var(--ma-sub); }
+
+  /* ---------- 圖示格：圖示頁、首頁常用 ---------- */
+  html:root[data-ma] .ma-menu { padding: 4px 4px 0; }
+  html:root[data-ma] .ma-icons,
+  html:root[data-ma] .m-grid:not(.m-duo) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  html:root[data-ma] .ma-icon,
+  html:root[data-ma] .m-grid:not(.m-duo) > .m-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-width: 0;
+    min-height: 104px;
+    padding: 14px 4px 12px;
+    border: 0;
+    border-radius: var(--ma-r-card);
+    background: #fff;
+    color: var(--ma-text);
+    font: inherit;
+    font-size: calc(15px * var(--fz));
+    font-weight: 700;
+    text-align: center;
+    cursor: pointer;
+  }
+  html:root[data-ma] .ma-icon:active,
+  html:root[data-ma] .m-tile:active,
+  html:root[data-ma] .m-list > .m-row:active { background: var(--ma-soft); }
+  html:root[data-ma] .ma-icon:focus-visible { outline: 2px solid var(--ma-main); outline-offset: -2px; }
+  html:root[data-ma] .ma-icon .ln-ic,
+  html:root[data-ma] .m-grid:not(.m-duo) > .m-tile .ln-ic { width: 32px; height: 32px; }
+  html:root[data-ma] .ma-icon .nm,
+  html:root[data-ma] .m-grid:not(.m-duo) > .m-tile .nm { max-width: 100%; overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-wrap: balance; }
+  html:root[data-ma] .ma-icon .badge,
+  html:root[data-ma] .m-grid:not(.m-duo) > .m-tile .badge {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--ma-red);
+    color: #fff;
+    font-size: calc(12px * var(--fz));
+    font-style: normal;
+    font-weight: 700;
+    line-height: calc(20px * var(--fz));
+    text-align: center;
+  }
+  html:root[data-ma] .m-grid:not(.m-duo) > .m-tile .badge.stale { background: var(--ma-soft); color: var(--ma-sub); }
+  html:root[data-ma] .ma-link { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 44px; margin-top: 14px; color: var(--ma-main); font-size: calc(15px * var(--fz)); font-weight: 700; }
+  html:root[data-ma] .ma-link .ln-ic { width: 20px; height: 20px; }
+  html:root[data-ma] .ma-wait { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 104px; color: var(--ma-sub); font-size: calc(15px * var(--fz)); }
+  html:root[data-ma] .ma-spin { width: 20px; height: 20px; border: 2px solid var(--ma-soft); border-top-color: var(--ma-main); border-radius: 50%; animation: ma-spin .9s linear infinite; }
+
+  /* 圖示頁開著時模組容器留在背景：不能 display:none，嵌入頁的寬高要維持，才不會重排或重新載入 */
+  html:root[data-ma] .m-behind { height: 0; overflow: hidden; visibility: hidden; margin: 0; padding: 0; }
+
+  /* ---------- 待處理：三段、直接核准 ---------- */
+  html:root[data-ma] .m-seg { gap: 22px; margin: 0 -20px; padding: 0 20px; border-radius: 0; background: none; border-bottom: 1px solid var(--ma-line); }
+  html:root[data-ma] .m-seg button { flex: 0 1 auto; min-height: 44px; padding: 8px 0; border-radius: 0; border-bottom: 3px solid transparent; font-size: calc(16px * var(--fz)); }
+  html:root[data-ma] .m-seg button.on { background: none; box-shadow: none; color: var(--ma-text); border-bottom-color: var(--ma-main); }
+  html:root[data-ma] .ma-quick { background: #fff; border-radius: var(--ma-r-card); }
+  html:root[data-ma] .ma-quick > .m-card { position: relative; border: 0; border-radius: 0; background: none; padding: 15px; }
+  html:root[data-ma] .ma-quick > .m-card + .m-card::before { content: ""; position: absolute; left: 15px; right: 15px; top: 0; height: 1px; background: var(--ma-line); }
+  html:root[data-ma] .m-card-h b { font-size: calc(17px * var(--fz)); }
+  html:root[data-ma] .m-card small,
+  html:root[data-ma] .m-card-d,
+  html:root[data-ma] .m-card-ot { color: var(--ma-sub); font-size: calc(14px * var(--fz)); }
+  html:root[data-ma] .m-card-d.g-note.ok { color: var(--ok); }
+  html:root[data-ma] .m-card-d.g-note.bad { color: var(--ma-red); }
+  html:root[data-ma] .m-card-a { gap: 10px; }
+  html:root[data-ma] .m-card-a .btn,
+  html:root[data-ma] .g-seg .btn { min-height: 44px; font-size: calc(15px * var(--fz)); font-weight: 700; }
+  html:root[data-ma] .m-card .btn:not(.btn-ok) { background: var(--ma-soft); color: var(--ma-text); }
+  html:root[data-ma] .g-seg { border-top: 1px solid var(--ma-line); }
+
+  /* ---------- 我 ---------- */
+  html:root[data-ma] .m-me { border: 0; border-radius: var(--ma-r-card); }
+  html:root[data-ma] .m-fs { background: none; padding: 14px 15px; }
+  html:root[data-ma] .fz-a { border-color: transparent; border-radius: var(--ma-r-btn); background: var(--ma-soft); }
+  html:root[data-ma] .fz-a[aria-pressed="true"] { background: var(--ma-main); border-color: var(--ma-main); }
+
+  /* 嵌入頁：上面少了分頁列，框就高一點（有說明列的維持原本高度） */
+  html:root[data-ma] .bulletin-frame { height: calc(100dvh - 152px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 440px; }
+  html:root[data-ma] .bulletin-bar + .bulletin-frame { height: calc(100dvh - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+}
+
+@keyframes ma-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { html:root[data-ma] .ma-spin { animation-duration: 3s; } }

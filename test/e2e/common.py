@@ -271,6 +271,10 @@ class MockBackend:
         return None
 
     def install(self, page):
+        # 測試頁開在本機時，貨單核對、薪酬計算會改連 localhost 的 8794／8795／8911（模組的本機開發網址），在 mini 上那正是正式服務。
+        # 一律擋掉（2026-12-23）；要用假的，測試自己在 install 之後再 route 一次（後登記的優先）
+        for port in ('8794', '8795', '8911'):
+            page.route('http://localhost:%s/**' % port, lambda r: r.abort())
         page.route('https://script.google.com/**', self._route)
         page.route('http://script.google.com/**', self._route)
         # 2026-10-11：平台後端可能搬到 Mac mini（Funnel 網址）——config.js 裡每一支後端的主機都要攔，
