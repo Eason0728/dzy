@@ -19,7 +19,7 @@
  *
  * 【三個區塊怎麼從資料算出來】
  * 「合格率」＝自己節點最新一筆（依 month 字串排序）「已稽核」紀錄的 pass_rate；若最新一筆
- * 是「輪休」顯示「本月輪休」；完全沒有紀錄顯示「尚無稽核紀錄」（同 audit-stock 的處理）。
+ * 是「輪休」顯示「本月不稽核」；完全沒有紀錄顯示「尚無稽核紀錄」（同 audit-stock 的處理）。
  * 「被抓到的問題」＝該筆紀錄裡 verdict==='未完成' 的明細（note 當說明）——這是營運稽核表
  * 唯一的「未通過」判定，逐字元對照 modules/audit-ops/views/fill-submit.js 的 verdict 語意。
  * 「未完成追蹤清單」＝該筆紀錄裡 track===true 的明細——營運稽核表本來就有這個獨立於
@@ -140,7 +140,7 @@ export function mountMy(root, ctx) {
 
   /**
    * 歷史紀錄表：一列一個月份，最新在最上面。
-   * 「未完成項目」欄列出該月 verdict==='未完成' 的檢查項目；輪休月與全合格各有自己的說法，
+   * 「未完成項目」欄列出該月 verdict==='未完成' 的檢查項目；本月不稽核（狀態值「輪休」）與全合格各有自己的說法，
    * 不要一律顯示破折號——店長看到「—」會分不清是沒稽核還是全合格。
    */
   function renderHistory(records, details) {
@@ -170,7 +170,7 @@ export function mountMy(root, ctx) {
 
       const failsTd = el('td');
       if (isRest) {
-        failsTd.appendChild(el('span', { class: 'field-hint', text: '本月輪休' }));
+        failsTd.appendChild(el('span', { class: 'field-hint', text: '本月不稽核' }));
       } else if (!fails.length) {
         failsTd.appendChild(el('span', { class: 'field-hint', text: '全部合格' }));
       } else {
@@ -179,7 +179,7 @@ export function mountMy(root, ctx) {
 
       historyBodyEl.appendChild(el('tr', { 'data-role': 'history-row', 'data-month': r.month }, [
         escEl(ctx, 'td', {}, r.month),
-        escEl(ctx, 'td', {}, r.status),
+        escEl(ctx, 'td', {}, isRest ? '本月不稽核' : r.status),
         rateTd,
         failsTd
       ]));
@@ -254,9 +254,17 @@ export function mountMy(root, ctx) {
     }
 
     if (record.status === '輪休') {
-      rateEl.textContent = record.month + ' 本月輪休';
-      issuesListEl.appendChild(el('li', { class: 'field-hint', text: '本月輪休，無稽核資料' }));
-      trackListEl.appendChild(el('li', { class: 'field-hint', text: '本月輪休，無稽核資料' }));
+      rateEl.textContent = record.month + ' 本月不稽核';
+      issuesListEl.appendChild(el('li', { class: 'field-hint', text: '本月不稽核，無稽核資料' }));
+      // 追蹤清單是跨月的：不稽核的月份不能讓上一次留下的追蹤項目從畫面消失（首頁提醒仍照上一次算）
+      const last = pickLatestRecord((records || []).filter((r) => r.status === '已稽核'));
+      const left = last ? (details || []).filter((d) => d.record_key === last.record_key && d.track === true) : [];
+      if (!left.length) {
+        trackListEl.appendChild(el('li', { class: 'field-hint', text: '沒有被標記追蹤的項目' }));
+      } else {
+        trackListEl.appendChild(escEl(ctx, 'li', { class: 'field-hint' }, last.month + ' 稽核留下的項目：'));
+        left.forEach((d) => trackListEl.appendChild(buildRow(d)));
+      }
       return;
     }
 
