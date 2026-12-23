@@ -79,3 +79,96 @@ test('新人名單正常有人：照舊列出人數，和其他提醒並列', as
   assert.deepEqual(r.map((x) => x.view), ['fill', 'self', 'newbie']);
   assert.deepEqual(r[2], { level: 'warn', text: '2 位新人到職滿一個月，待考核', view: 'newbie' });
 });
+
+// ── 新人名單太慢：首頁對整個 alerts() 只等 5 秒，模組要自己在 4 秒收手，已經列好的提醒才看得到 ──
+// 假時鐘（setTimeout＋Date），不會真的等；flush 用沒被假掉的 setImmediate 讓 promise 跑完
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const fakeClock = (t) => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2027, 0, 3) });
+const never = () => new Promise(() => {});
+const later = (ms, v) => new Promise((resolve) => setTimeout(() => resolve(v), ms));
+/** 開跑一次 alerts()，不 await（舊行為會永遠卡住），用 done／value 看進度 */
+const start = (evMeCall, newbieCall) => {
+  const s = { done: false, value: undefined, listCalls: 0 };
+  mod.alerts({ api: { call: (_ns, action) => (action === 'evMe' ? evMeCall() : (s.listCalls++, newbieCall())) } })
+    .then((v) => { s.done = true; s.value = v; });
+  return s;
+};
+const tick = async (t, ms) => { await flush(); t.mock.timers.tick(ms); await flush(); };
+const oneDue = () => ({ ok: true, data: { list: [{ name: '王小測', state: 'due', late: false }], banks: {} } });
+
+test('新人名單永不回應＋有其他提醒：到 4 秒回那些提醒', async (t) => {
+  fakeClock(t);
+  const s = start(() => Promise.resolve(filling()), never);
+  await tick(t, 3999);
+  assert.equal(s.done, false, '時限前繼續等名單');
+  await tick(t, 1);
+  assert.equal(s.done, true, '4 秒就要回');
+  assert.deepEqual(s.value.map((x) => x.view), ['fill', 'self']);
+});
+test('新人名單永不回應＋沒有其他提醒：到 4 秒回 null', async (t) => {
+  fakeClock(t);
+  const s = start(() => Promise.resolve(boss()), never);
+  await tick(t, 4000);
+  assert.equal(s.done, true, '4 秒就要回');
+  assert.equal(s.value, null);
+});
+test('時限從 alerts() 開始算：evMe 花 3 秒，名單只剩 1 秒', async (t) => {
+  fakeClock(t);
+  const s = start(() => later(3000, filling()), never);
+  await tick(t, 3000);
+  await tick(t, 999);
+  assert.equal(s.done, false);
+  await tick(t, 1);
+  assert.equal(s.done, true, '合計 4 秒就要回');
+  assert.deepEqual(s.value.map((x) => x.view), ['fill', 'self']);
+});
+for (const ms of [4000, 4500]) {
+  test(`evMe 花 ${ms}ms 用掉時限：不讀名單、立刻回`, async (t) => {
+    fakeClock(t);
+    const a = start(() => later(ms, filling()), never);
+    const b = start(() => later(ms, boss()), never);
+    await tick(t, ms);
+    assert.equal(a.done, true, '有提醒：立刻回');
+    assert.deepEqual(a.value.map((x) => x.view), ['fill', 'self']);
+    assert.equal(b.done, true, '沒有提醒：立刻回');
+    assert.equal(b.value, null);
+    assert.equal(a.listCalls + b.listCalls, 0);
+  });
+}
+test('名單在時限前一刻回來：照常列新人', async (t) => {
+  fakeClock(t);
+  const s = start(() => Promise.resolve(filling()), () => later(3999, oneDue()));
+  await tick(t, 3999);
+  assert.equal(s.done, true);
+  assert.deepEqual(s.value.map((x) => x.view), ['fill', 'self', 'newbie']);
+  assert.deepEqual(s.value[2], { level: 'warn', text: '1 位新人到職滿一個月，待考核', view: 'newbie' });
+});
+test('逾時後名單才失敗：不冒 unhandledRejection', async (t) => {
+  fakeClock(t);
+  const seen = [];
+  const onUnhandled = (err) => seen.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  const s = start(() => Promise.resolve(boss()), () => new Promise((_res, reject) => setTimeout(() => reject(new Error('late')), 9000)));
+  await tick(t, 4000);
+  assert.equal(s.done, true, '4 秒就要回');
+  assert.equal(s.value, null);
+  await tick(t, 5000);
+  await flush();
+  assert.deepEqual(seen, []);
+});
+test('名單在時限內回來、失敗、同步拋錯：計時器都清掉', async (t) => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const pending = new Set();
+  const delays = [];
+  globalThis.setTimeout = (fn, ms, ...args) => { const id = realSet(fn, ms, ...args); pending.add(id); delays.push(ms); return id; };
+  globalThis.clearTimeout = (id) => { pending.delete(id); realClear(id); };
+  t.after(() => { pending.forEach(realClear); globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
+  await runNewbie(boss(), () => Promise.resolve(oneDue()));
+  await runNewbie(boss(), () => Promise.reject(new Error('boom')));
+  assert.equal(delays.length, 2, '每次讀名單各起一個時限計時器');
+  assert.ok(delays.every((ms) => ms > 0 && ms <= 4000), `時限要在首頁 5 秒之內：${delays}`);
+  await runNewbie(boss(), () => { throw new Error('boom'); });
+  assert.equal(pending.size, 0, '沒有殘留計時器');
+});
