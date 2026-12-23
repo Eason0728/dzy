@@ -19,6 +19,7 @@ export const PRELOAD = {
   "modules/audit-shared/ops-checklist.js",
   "modules/audit-shared/sampling.js",
   "modules/audit-shared/umd-bridge.js",
+  "modules/audit-shared/years.js",
   "modules/audit-stock/index.js",
   "modules/audit-stock/views/analysis.js",
   "modules/audit-stock/views/fill-cashbox.js",
@@ -41,7 +42,8 @@ export const PRELOAD = {
   "modules/audit-shared/mock-data.js",
   "modules/audit-shared/ops-checklist.js",
   "modules/audit-shared/sampling.js",
-  "modules/audit-shared/umd-bridge.js"
+  "modules/audit-shared/umd-bridge.js",
+  "modules/audit-shared/years.js"
  ],
  "dorm": [
   "modules/dorm/api.js",

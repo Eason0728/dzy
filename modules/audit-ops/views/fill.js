@@ -50,6 +50,7 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { OpsChecklist, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
+import { auditMonthList } from '../../audit-shared/years.js';
 
 // 篩選標籤的順序與字樣（2026-12-22 改版）：全部、還沒檢查、未完成、合格、追蹤；每個帶「符合的題數」。
 // key 與篩選規則不變（追蹤＝打星的＋判未完成的，同舊版）。
@@ -203,17 +204,9 @@ export const AUO_CSS = `
 }
 `;
 
-// 本模組唯一支援的年份，同 overview.js 的 YEARS（之後要加年份，兩檔一起加）。
-const YEAR = '2026';
-
-function pad2(n) {
-  return (n < 10 ? '0' : '') + n;
-}
-
+// 可選月份＝2026 起到今年（台北時間）每年 12 個月，由 audit-shared/years.js 算（同總覽的年份下拉；2026-12-23 起不再寫死 2026）。
 function buildMonthList() {
-  const months = [];
-  for (let m = 1; m <= 12; m++) months.push(YEAR + '-' + pad2(m));
-  return months;
+  return auditMonthList();
 }
 
 // ============================================================
@@ -767,7 +760,7 @@ export function mountFill(root, ctx, moduleState) {
       const realMonthStr = FillSubmit.currentMonth();   // 台北時間（2026-10-29，同 audit-stock）
       month = params.month
         || (carriedMonth && months.indexOf(carriedMonth) !== -1 ? carriedMonth : null)
-        || (realMonthStr.slice(0, 4) === YEAR ? realMonthStr : months[0]);
+        || (months.indexOf(realMonthStr) !== -1 ? realMonthStr : months[0]);
       if (months.indexOf(month) === -1) month = months[0];
       monthSelect.value = month;
       writeModuleState(moduleState, { store, month });
