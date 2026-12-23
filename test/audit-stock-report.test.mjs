@@ -725,6 +725,64 @@ await at('異常分析：起訖區間篩選（只看 2026-02）會排除 2026-01
   unmount();
 });
 
+await at('異常分析：先送出盤點、後來標成輪休的那次，舊明細不再算進累犯品項／原因／各店統計（明細沒刪，只是統計排除）', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ viewId: 'analysis' });
+  // sxl-gf 2026-02 先前送出過（有 3 筆明細），後來被標成輪休：紀錄狀態＝輪休、數字欄空字串
+  const recs = analysisRecords().map((r) => (r.record_key === 'sxl-gf_2026-02'
+    ? Object.assign({}, r, { status: '輪休', sample_count: '', correct_count: '', correct_rate: '' }) : r));
+  const dets = analysisDetails();
+  assert.ok(dets.some((d) => d.record_key === 'sxl-gf_2026-02' && d.verdict === '異常'), '前提：輪休那次的舊明細還在');
+  state.apiHandlers.getAll = () => okGetAll({ config: analysisConfig(), records: recs, details: dets });
+
+  const unmount = mountAnalysis(root, ctx);
+  await flush();
+
+  // 剩 2026-01 的：鴨血（sxl-gf＋ck 共 2 次）、米血（只剩 sxl-gf 2026-01 那 1 次）；牛肉片只在輪休那次 → 消失
+  const repeatRows = byTag(byTag(byId(root, 'an-repeat'), 'table'), 'tbody').children;
+  const repeatText = repeatRows.map(deepText).join(' | ');
+  assert.equal(repeatRows.length, 2, '輪休那次的牛肉片不該再出現：' + repeatText);
+  assert.ok(!repeatText.includes('牛肉片'), repeatText);
+  assert.ok(deepText(repeatRows[0]).includes('鴨血') && deepText(repeatRows[0]).includes('2'), '鴨血 2 次排第一：' + deepText(repeatRows[0]));
+  assert.ok(deepText(repeatRows[1]).includes('米血'), repeatText);
+  assert.ok(!/2026-02/.test(repeatText), '品項列不該出現輪休那個月：' + repeatText);
+
+  // 原因：損耗未記 2、單位混淆 1；「盤點錯誤（門市盤錯）」（只出現在輪休那次）消失
+  const reasonRows = byTag(byTag(byId(root, 'an-reasons'), 'table'), 'tbody').children;
+  const reasonText = reasonRows.map(deepText).join(' | ');
+  assert.equal(reasonRows.length, 2, reasonText);
+  assert.ok(!reasonText.includes('盤點錯誤'), reasonText);
+
+  // 各店：sxl-gf 異常 2（鴨血 1＋米血 1）、已稽核 1 次（輪休不算）、抽查 20 → 10%
+  const storeRows = byTag(byTag(byId(root, 'an-stores'), 'table'), 'tbody').children;
+  const sxlText = deepText(storeRows.find((r) => deepText(r).includes('小辛辣光復')));
+  assert.ok(/\b2\b/.test(sxlText) && sxlText.includes('10%'), '小辛辣光復應是 2 筆異常、10%：' + sxlText);
+
+  unmount();
+});
+
+await at('異常分析：輪休只排除「那一次」（店＋年月），別年同月、別店同月的明細照常統計', async () => {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ viewId: 'analysis' });
+  const recs = analysisRecords().concat([
+    { record_key: 'sxl-gf_2027-02', store: 'sxl-gf', month: '2027-02', status: '已稽核', sample_count: 20, correct_count: 19, correct_rate: 95, change_fund: '正確', petty_cash: '正確', tip_amount: 100, tip_match: '相符', anomaly_text: '', note: '' }
+  ]).map((r) => (r.record_key === 'sxl-gf_2026-02' ? Object.assign({}, r, { status: '輪休' }) : r));
+  const dets = analysisDetails().concat([
+    { record_key: 'sxl-gf_2027-02', store: 'sxl-gf', month: '2027-02', item: '牛肉片', unit: '公斤', book_qty: 1, recount_qty: 2, verdict: '異常', reason: '損耗未記' }
+  ]);
+  state.apiHandlers.getAll = () => okGetAll({ config: analysisConfig(), records: recs, details: dets });
+
+  const unmount = mountAnalysis(root, ctx);
+  await flush();
+
+  const repeatText = byTag(byTag(byId(root, 'an-repeat'), 'table'), 'tbody').children.map(deepText).join(' | ');
+  assert.ok(repeatText.includes('牛肉片') && repeatText.includes('2027-02'), '2027-02 的牛肉片要算（只有 2026-02 是輪休）：' + repeatText);
+  assert.ok(!repeatText.includes('2026-02'), '2026-02（輪休那次）不該出現：' + repeatText);
+  unmount();
+});
+
 await at('異常分析：資料全空時三張表都不崩潰，顯示「此區間沒有異常紀錄」的空狀態', async () => {
   resetAll();
   const root = new FakeElement('div');
