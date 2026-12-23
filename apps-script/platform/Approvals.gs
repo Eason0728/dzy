@@ -428,7 +428,7 @@ function apvStepRoleLabel_(s) { return s && s.role === 'adv_dept' && s.label ? s
 /** 跳過一關的事件文字。self／warn 只有個人代墊核決表（matrix 路線）會有 */
 function apvSkipNote_(s) {
   if (s.merged) return apvStepRoleLabel_(s) + ' 與後面的' + apvRoleLabel_(s.next) + '是同一人，只在' + apvRoleLabel_(s.next) + '那一關簽一次';   // 第二版合併（2026-12-15）
-  if (s.lost) return apvStepRoleLabel_(s) + ' 改派的人目前不能簽（離職或停用），改回由這一關原本的簽核人簽';   // 單位請款固定三關（2026-12-23）
+  if (s.lost) return apvStepRoleLabel_(s) + ' 改派的人目前不能簽（離職、停用或已不是這一關的合格簽核人），改回由這一關原本的簽核人簽';   // 單位請款固定三關（2026-12-23）
   if (s.role === 'unit_acct') return '單位會計 ' + (s.self ? '只有送件人本人' : '這個單位目前沒有有效的會計') + '，這一關略過';
   var why = s.warn ? ' 指定的簽核人目前不能簽（不在職、查無此人或設定格式錯）' : s.self ? ' 就是送件人本人，不能簽自己的單' : ' 找不到合格的人';
   return apvStepRoleLabel_(s) + why + (s.next ? '，改找' + apvRoleLabel_(s.next) : '，已無更高一級');
@@ -462,14 +462,17 @@ function apvEffChanged_(f, eff) {
 
 function apvIsHandlerOf_(c, f) { return !!c.me && apvIsHandler_(c.me, f.handler_dept); }
 
-/** 本人在這張單上有沒有「簽過」的紀錄（路線快照＋事件） */
+/**
+ * 本人在這張單上有沒有「簽過」的紀錄（路線快照＋事件）。
+ * 單位請款固定三關（route.unitpay）：曾被改派但沒真的簽過的不算；改派有效中的人由 apvCanView_ 的候選人判斷看得到。其他路線照舊，被改派過就算。
+ */
 function apvSignedBefore_(c, f, events) {
   if (!c.me) return false;
   var emp = c.me.emp;
   var steps = (f.route && f.route.steps) || [];
   for (var i = 0; i < steps.length; i++) {
     if (steps[i].by === emp || steps[i].rej === emp) return true;
-    if (steps[i].override && steps[i].override.to === emp) return true;
+    if (!f.route.unitpay && steps[i].override && steps[i].override.to === emp) return true;
   }
   for (var j = 0; j < events.length; j++) {
     if (events[j].actor === emp && ['approve', 'reject', 'sign', 'handle'].indexOf(events[j].action) !== -1) return true;
@@ -1283,6 +1286,7 @@ function handleApvReassign_(token, payload) {
   step.status = 'pending';
   if (step.gate) delete step.self_skip;   // 固定三關：這一關改由別人簽，不再是「送件人本人略過」
   step.override = { to: to, by: c.actor, reason: reason, rev: f.rev, at: c.now };
+  if (f.route.unitpay && f.status === 'exception') step.override.ex = true;   // 固定三關：之後重驗資格要用同一個範圍（apvUnitpayOverride_）
   f.status = 'signing';
   f.step_at = c.now;
   f.updated_at = c.now;

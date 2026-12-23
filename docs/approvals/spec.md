@@ -313,12 +313,14 @@ purchase → **`purchase`**（org 正本 `Staff.gs:1450`），expense → `fin`�
 - **不相鄰不合併**：執行長送單＝總經理簽第 1 關→會計→總經理（兼財務部主管）再簽第 3 關。
 - **送出後送件人調動**：第 1、2 關照送出當時的單位找現任的人（`route.unitpay.unit`）。
 - **撤回**：只有 `self` 的關、還沒有別人簽過→可以撤回。
-- **改派**（人資）：第 1 關＝這一關或更高一級，`exception` 時整串都可以；第 2 關＝該單位有效會計＋財務部主管；第 3 關照現行做法；送件人一律除外。第 1、2 關改派的人後來離職或停用→回到這一關原本的規則重新找人，事件有記錄。
+- **改派**（人資）：第 1 關＝這一關或更高一級，`exception` 時整串都可以；第 2 關＝該單位有效會計＋財務部主管；第 3 關照現行做法；送件人一律除外。三關都每次重驗：改派的人離職、停用，或不再是上面允許的人選（會計名單拿掉他、總監調走、財務部主管換人）→改派失效，回到這一關原本的規則重新找人（第 3 關＝財務部主管），事件有記錄；仍是合格人選就一直有效。重驗與改派當下用同一支 `apvReassignMembers_`。
+- **看單**：曾被改派、但沒有真的核准或退回的人，改派失效、改給別人或單子結束後就看不到單與附件；真的簽過的人一直看得到。只限固定三關的單，其他單種「被改派過就看得到」照舊。
 - 簽完照舊進匯款清單，由單位會計標記已匯款。會計簽核靠「輪到他」取得看單與附件的權限，不需要匯款清單權限；還沒輪到之前看不到。
 
 ### 18.2 資料形狀（新增的欄位）
 - `route.unitpay = {v:2, unit, chain}`：有這欄＝固定三關（快照）。`chain`＝第 1 關從誰開始、空缺依序找誰。
 - 第 1 關 `step.gate='unit_head'`，`role` 是 `adv_ops`／`adv_ck`／`ceo`／`gm`／`chair`（空缺往上時會多幾關，`gate` 不變）；第 2 關 `gate='unit_acct'`、`role='unit_acct'`；兩關都帶中文 `label`。第 3 關沿用現行 `fin_head`，沒有 `gate`、沒有 `label`。
+- `step.override.ex=true`：這次改派是在 `exception` 時做的（可選的人是整串，重驗時用同一個範圍）；簽核中的改派沒有這欄，其他路線也不會有。
 - `apvRoutePreview`：`data` 多 `unitpay:{v, unit, unit_name}`；開關開時單位請款可以不帶 `amount`（`undefined`／`null`／空字串），有帶就照舊檢查。與送出共用 `apvRouteFor_`。
 - `apvGet`、`apvRoutePreview`：還沒輪到、目前又沒有有效會計的第 2 關帶 `vacant_skip:true`（輪到時會略過）。
 - `apvThresholdGet`：開關開時多 `data.unitpay_v2_on:true`。
@@ -329,4 +331,4 @@ purchase → **`purchase`**（org 正本 `Staff.gs:1450`），expense → `fin`�
 3. 退程式到本版之前：先關開關，並確認 `apv_forms` 裡 `type=unitpay`、`status` 是 `signing`／`exception`、`route_json` 含 `"unitpay"` 的是 **0 張**（舊程式不認得 `unit_acct`，會往上找不到人變成 `exception`）。`rejected`、`handling`、`done` 不受影響。
 
 ### 18.4 測試
-`test/apv-unitpay-route.mock.test.mjs`（每種送件人×金額、空缺、換會計、兩位會計、附件、同一人、退回再送、撤回、作廢、改派、調動、開關、送出到匯款）；`test/apv-unitpay-route-off.test.mjs`（開關關＝所有單種、開關開＝其他單種，與改版前逐筆相同；對照檔重產方法在測試檔頭）。
+`test/apv-unitpay-route.mock.test.mjs`（每種送件人×金額、空缺、換會計、兩位會計、附件、同一人、退回再送、撤回、作廢、改派、調動、開關、送出到匯款）；`test/apv-unitpay-route-off.test.mjs`（開關關＝所有單種、開關開＝其他單種，與改版前逐筆相同；對照檔重產方法在測試檔頭）；`test/apv-unitpay-override.mock.test.mjs`（改派重驗、失效後的看單權、其他單種不變）。
