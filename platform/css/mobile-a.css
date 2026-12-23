@@ -53,11 +53,30 @@
   html:root[data-ma] .btn-ok { background: var(--ma-main); border-color: var(--ma-main); color: #fff; }
 
   /* ---------- 可按的高度一律 ≥44（2026-12-24 驗收回饋：自有頁面的篩選鈕、搜尋框、下拉、文字鈕） ---------- */
-  html:root[data-ma] :is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"])) { min-height: 44px; }
-  html:root[data-ma] :is(.stf-tag, .apl-chip, .cmr-tag, .cb-segb, .dl-seg-b, .dl-create-btn, .me-sg, .rmx-segb, .usr-sg, .ipb-tab, .pu-seg button) { min-height: 44px; }
-  html:root[data-ma] :is(.apl-link, .apvs-link, .apvs-del, .ipx-link, .pu-link, .pu-bmsg.is-click) { display: inline-flex; align-items: center; min-height: 44px; }
-  html:root[data-ma] :is(.me-dots, .usr-dots, .ipx-dots) { width: 44px; height: 44px; }
-  html:root[data-ma] :is(.stf-priv, .rmx-chk) { min-height: 44px; }
+  html:root[data-ma] select,
+  html:root[data-ma] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]) { min-height: 44px; }
+  html:root[data-ma] .stf-tag,
+  html:root[data-ma] .apl-chip,
+  html:root[data-ma] .cmr-tag,
+  html:root[data-ma] .cb-segb,
+  html:root[data-ma] .dl-seg-b,
+  html:root[data-ma] .dl-create-btn,
+  html:root[data-ma] .me-sg,
+  html:root[data-ma] .rmx-segb,
+  html:root[data-ma] .usr-sg,
+  html:root[data-ma] .ipb-tab,
+  html:root[data-ma] .pu-seg button { min-height: 44px; }
+  html:root[data-ma] .apl-link,
+  html:root[data-ma] .apvs-link,
+  html:root[data-ma] .apvs-del,
+  html:root[data-ma] .ipx-link,
+  html:root[data-ma] .pu-link,
+  html:root[data-ma] .pu-bmsg.is-click { display: inline-flex; align-items: center; min-height: 44px; }
+  html:root[data-ma] .me-dots,
+  html:root[data-ma] .usr-dots,
+  html:root[data-ma] .ipx-dots { width: 44px; height: 44px; }
+  html:root[data-ma] .stf-priv,
+  html:root[data-ma] .rmx-chk { min-height: 44px; }
   html:root[data-ma] .rmx-chk label { display: flex; align-items: center; min-height: 44px; }
   html:root[data-ma] .checkbox-row label { display: inline-block; padding: 11px 0; }
   /* 開關：按的範圍放大到 44 高，看得到的藥丸大小不變 */
