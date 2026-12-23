@@ -38,7 +38,9 @@ export function createEditor(o) {
   const source = h('input', { class: 'input', type: 'text', maxlength: '200', 'data-role': 'ed-source', placeholder: '依據哪份文件或規定' });
   const page = pageSelect(pages, '', { role: 'ed-page', noneLabel: '通用（不限頁面）' });
   const go = pageSelect(pages, '', { role: 'ed-go', noneLabel: '不帶我去', needView: true });
-  const exp = h('input', { class: 'input', type: 'date', 'data-role': 'ed-exp' });
+  // 有效到不能選過去的日子（2026-12-23）：min＝台北今天；存檔前 expError() 再檢查一次（手打也擋）
+  const exp = h('input', { class: 'input', type: 'date', 'data-role': 'ed-exp', min: taipeiDay() });
+  let origExp = '';   // 這題原本的有效到（fill 帶進來的）：已經過期的舊題目，日期沒動就照舊能存
   const expHint = h('p', { class: 'field-hint' }, '不填＝上架日起 180 天');
   const verify = h('input', { type: 'checkbox', 'data-role': 'ed-verify' });
   verify.checked = !!o.isEdit;
@@ -80,6 +82,7 @@ export function createEditor(o) {
       source.value = x.source || '';
       setSel(page, pages, x.m || '', x.v || '');
       setSel(go, pages, x.go_m || '', x.go_v || '', true);
+      origExp = x.expires_at || '';
       expHint.textContent = o.isEdit && x.expires_at ? '目前有效到 ' + x.expires_at + '；不填＝不改' : (o.isEdit ? '不填＝不改' : '不填＝上架日起 180 天');
       more.open = more.open || !!(x.source || x.go_m);
     },
@@ -93,6 +96,12 @@ export function createEditor(o) {
       if (exp.value) out.expires_at = exp.value;
       if (o.isEdit && verify.checked) out.verified_at = taipeiDay();
       return out;
+    },
+    /** 存檔前檢查「有效到」：選了過去的日期（而且不是這題原本就有的那個日期）回白話錯誤，沒問題回 ''。空白＝不設期限，照舊 */
+    expError() {
+      const v = exp.value;
+      if (!v || v >= taipeiDay() || v === origExp) return '';
+      return '「有效到」不能選過去的日期，請改成今天或之後；不想設期限就把日期清空。';
     },
     focus() { try { question.focus(); } catch (e) { /* ignore */ } }
   };

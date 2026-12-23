@@ -11,7 +11,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote } from '../lib.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
@@ -55,7 +55,7 @@ export function mountList(el, ctx) {
         <span class="rmx-chk"><input type="checkbox" id="remit-mine" data-role="mine"${mineOnly ? ' checked' : ''}><label for="remit-mine">只看我負責的單位</label></span>
         <span class="rmx-seg">${chip('pending', `待出帳 ${pendN}`)}${chip('paid', '已匯款')}${chip('all', '全部')}</span>
         <span class="rmx-mo"${state === 'pending' ? ' hidden' : ''}><label class="rmx-lbl" for="remit-month">匯款月份</label><span class="rmx-selw"><select class="rmx-sel" id="remit-month" data-role="month"${state === 'pending' ? ' hidden' : ''}>${months}</select></span></span>
-        <span class="rmx-end"><button type="button" class="btn btn-secondary" data-act="export" title="匯出成 CSV 檔，Excel 可直接開" aria-label="匯出（Excel 可開）">匯出</button>
+        <span class="rmx-end"><button type="button" class="btn btn-secondary" data-act="export" title="${q.trim() ? '只匯出目前搜尋到的筆數' : '匯出成 CSV 檔，Excel 可直接開'}" aria-label="匯出（Excel 可開）">匯出</button>
         ${data && data.can_add ? '<button type="button" class="btn btn-primary" data-act="add">＋ 新增匯款</button>' : ''}</span>
       </div>`;
   }
@@ -64,7 +64,7 @@ export function mountList(el, ctx) {
   function kpisHtml() {
     const k = remitKpis(unitScopeRows(), todayNow());
     const cut = truncated() ? '・僅前 500 筆' : '';
-    const cell = (label, c, bad, role) => `<div class="rmx-kpi" data-role="${role}"><div class="rmx-k">${esc(label)}</div><div class="rmx-v${bad && c.n > 0 ? ' is-bad' : ''}">${esc(money(c.total))}</div><div class="rmx-s">${c.n} 筆${cut}</div></div>`;
+    const cell = (label, c, bad, role) => `<div class="rmx-kpi" data-role="${role}"><div class="rmx-k">${esc(label)}</div><div class="rmx-v${bad && c.n > 0 ? ' is-bad' : ''}">${esc(money(c.total))}</div><div class="rmx-s">${c.n} 筆${cut}${c.nAmt ? `・<span data-role="amt-pending">${esc(needAmountNote(c.nAmt))}</span>` : ''}</div></div>`;
     const thisMonth = month === today.slice(0, 7);
     return `<div class="rmx-card rmx-kpis" data-role="kpis">${cell('待出帳', k.pending, false, 'kpi-pending')}${cell('已過付款日', k.overdue, true, 'kpi-overdue')}${cell('本週要付', k.week, false, 'kpi-week')}${cell(thisMonth ? '本月已匯' : `${Number(month.slice(5, 7))} 月已匯`, k.paid, false, 'kpi-paid')}</div>`;
   }
@@ -95,6 +95,7 @@ export function mountList(el, ctx) {
   }
 
   let showSt = false;   // 目前清單有沒有已匯款的列：沒有的話電腦版不顯示「狀態」欄（待出帳在分段標題已經看得出來）；手機一律在列右下角顯示狀態標籤
+  const NODATE_HINT = '個人代墊、差旅沒有付款日，固定排在這裡';
   const SRC_TEXT = { recur: '例行款', manual: '手動新增' };
 
   function bankLine(r) {
@@ -120,7 +121,7 @@ export function mountList(el, ctx) {
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}" class="rmx-r">
       <td class="nw c-date" data-label="${esc(r.date_label)}"><span class="${od ? 'rmx-due' : ''}">${esc(r.date || '—')}</span><div class="rmx-n2">${esc(r.date_label)}${r.own ? '・本人的單' : ''}</div></td>
       <td class="c-main" data-label="對象"><div class="rmx-n1">${esc(r.payee)}${odPill}${noAcct}</div><div class="rmx-n2 rmx-dk">${esc(r.desc)}${r.category ? `　${esc(r.category)}` : ''}</div><div class="rmx-bank rmx-dk">${bankLine(r)}</div></td>
-      <td class="nw c-src" data-label="來源">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}</td>
+      <td class="nw c-src" data-label="來源"><span class="rmx-srct" title="${esc(r.type_name)}">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}</span></td>
       <td class="num c-amt" data-label="金額" data-role="amount">${r.need_amount ? '<span class="tag tag-warn">待填金額</span>' : esc(money(r.amount))}</td>
       <td class="c-st" data-label="狀態">${status}</td>
       <td class="c-msub">${esc(msub)}</td>
@@ -137,7 +138,9 @@ export function mountList(el, ctx) {
   }
 
   function segHtml(seg) {
-    return `<tr class="rmx-sg${seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${seg.key}"><td colspan="${showSt ? 6 : 5}"><span data-role="seg-label">${esc(seg.label)}</span>　${seg.n} 筆・合計 ${esc(money(seg.total))} 元</td></tr>`;
+    const amtNote = seg.nAmt ? `<span data-role="seg-amt-pending">（${esc(needAmountNote(seg.nAmt))}）</span>` : '';
+    const hint = seg.key === 'nodate' ? `<span class="rmx-sgh" data-role="seg-hint">${esc(NODATE_HINT)}</span>` : '';
+    return `<tr class="rmx-sg${seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${seg.key}"><td colspan="${showSt ? 6 : 5}"><span data-role="seg-label">${esc(seg.label)}</span>　${seg.n} 筆・合計 ${esc(money(seg.total))} 元${amtNote}${hint}</td></tr>`;
   }
 
   function bankHtml(b) {
@@ -173,7 +176,7 @@ export function mountList(el, ctx) {
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
     const parts = [];
-    if (state !== 'paid') parts.push(`待出帳 ${pend.length} 筆，合計 ${money(totalOf(pend))} 元`);
+    if (state !== 'paid') parts.push(`待出帳 ${pend.length} 筆，合計 ${money(totalOf(pend))} 元${needAmountN(pend) ? `（${needAmountNote(needAmountN(pend))}）` : ''}`);
     if (state !== 'pending') parts.push(`已匯款 ${paid.length} 筆，合計 ${money(totalOf(paid))} 元`);
     el.querySelector('[data-role="sum"]').textContent = parts.join('　');
   }
@@ -275,6 +278,7 @@ export function mountList(el, ctx) {
   function onExport() {
     const rows = rowsNow();
     if (!rows.length) { ctx.ui.toast('沒有資料可以匯出', 'warn'); return; }
+    if (q.trim()) ctx.ui.toast(`只匯出目前搜尋到的 ${rows.length} 筆（清掉搜尋框就是整個清單）`, 'info');
     const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
