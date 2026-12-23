@@ -47,7 +47,8 @@
   html:root[data-ma] .card { border: 0; border-radius: var(--ma-r-card); box-shadow: none; }
   html:root[data-ma] .btn { min-height: 44px; border-radius: var(--ma-r-btn); }
   /* 匯款清單「薪資」的匯出鈕字很長：320 寬特大字會把頁面撐出橫捲，讓它換行 */
-  html:root[data-ma] :is([data-host="remit"], [data-keep="remit"]) .btn[data-act="export"] { flex-shrink: 0; max-width: 100%; white-space: normal; line-height: 1.3; }
+  html:root[data-ma] [data-host="remit"] .btn[data-act="export"],
+  html:root[data-ma] [data-keep="remit"] .btn[data-act="export"] { flex-shrink: 0; max-width: 100%; white-space: normal; line-height: 1.3; }
   html:root[data-ma] .btn-secondary { background: var(--ma-soft); border-color: transparent; color: var(--ma-text); }
   html:root[data-ma] .btn-ok { background: var(--ma-main); border-color: var(--ma-main); color: #fff; }
 
