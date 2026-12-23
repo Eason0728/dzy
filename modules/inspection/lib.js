@@ -19,6 +19,8 @@ export const STYLE = `
 .ip-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .ip-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ip-tabs{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0}
+/* 手機：上面有殼的頁名列＋分頁列黏著（2026-12-23），評分分類列接在它們下面 */
+@media (max-width:860px){.ip-tabs{top:calc(var(--m-bar-h,0px) + var(--m-nav-h,0px))}}
 .ip-tab{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:calc(15px*var(--fz));cursor:pointer}
 .ip-tab.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .ip-tab .n{font-size:calc(12px*var(--fz));margin-left:4px;color:var(--danger)}

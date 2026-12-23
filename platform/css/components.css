@@ -1444,6 +1444,11 @@ textarea.input:disabled {
   }
   .app-main .page { padding: 12px 16px calc(84px + env(safe-area-inset-bottom, 0px)); }
   [data-role="view-nav"] { padding: 0 6px; margin-top: 0; }
+  /* 頂列在上、分頁列緊接在下面（2026-12-23）：原本兩個都黏在 top:0，分頁列蓋住返回鈕。
+     高度由 shell.js 量實際值（--m-bar-h 已含 iPhone 上方安全區）；量不到時用頂列最小高度當備援。 */
+  [data-role="view-nav"] { top: var(--m-bar-h, calc(53px + env(safe-area-inset-top, 0px))); }
+  /* 程式捲到某個元素（scrollIntoView）、鍵盤移動焦點時，也要停在兩條固定列下面 */
+  html { scroll-padding-top: calc(var(--m-bar-h, 0px) + var(--m-nav-h, 0px)); }
   /* 分頁列（2026-12-19）：一排最多 4 個分頁＋「⋯」，不橫向捲動；名字太長就縮成「…」 */
   [data-role="view-nav"] { overflow: visible; }
   [data-role="view-nav"] .nav-item {
@@ -1508,6 +1513,11 @@ textarea.input:disabled {
     border-radius: var(--radius);
     box-shadow: var(--shadow-card-hover);
     z-index: 25;
+    /* 分頁列現在排在頂列下面，橫拿手機時選單太長要能在自己裡面捲 */
+    max-height: calc(100vh - var(--m-bar-h, 53px) - var(--m-nav-h, 50px) - 80px);
+    max-height: calc(100dvh - var(--m-bar-h, 53px) - var(--m-nav-h, 50px) - 80px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   [data-role="view-nav"] .vt-menu-item {
     display: flex;
