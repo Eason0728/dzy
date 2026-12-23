@@ -53,6 +53,14 @@ function dryRunWarn() {
   return n;
 }
 
+/** 嵌入頁是別的網域：要在 iframe 上開這兩項，裡面的「傳到 LINE」（網頁分享）與複製才能用。已有的 allow 保留 */
+const FRAME_ALLOW = ['web-share', 'clipboard-write'];
+function addAllow(frame) {
+  const list = String(frame.allow || '').split(';').map((x) => x.trim()).filter(Boolean);
+  for (const f of FRAME_ALLOW) if (!list.some((x) => x.split(/\s+/)[0] === f)) list.push(f);
+  frame.allow = list.join('; ');
+}
+
 /** 營運系統送來的選單 → ctx.tabs 的格式；不合格回 null */
 /** badge 只收數字（布林 true 不能變 1；2026-10-29）：非 number／NaN／負數→0，小數無條件捨去 */
 function badgeNum(v) { return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0; }
@@ -191,6 +199,7 @@ export function createEmbed(cfg) {
     state.el.appendChild(frame);
     state.timer = setTimeout(showDown, LOAD_TIMEOUT_MS); // 營運系統頁載好會送 ready；逾時沒收到就提示
     state.offFz = bindFrameFz(frame, STORE_ORIGIN);   // 字體大小：切換時送 {type:'dzy-fz', fz}（含切走保留中的）
+    addAllow(frame);                                  // 要在設 src 之前
     frame.src = STORE_BASE + '?embed=dzy' + cfg.query + uiParam();
   }
 

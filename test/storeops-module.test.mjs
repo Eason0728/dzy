@@ -15,10 +15,16 @@ class El {
 }
 const sent = []; // iframe.contentWindow.postMessage 的記錄
 const timers = [];
+let presetAllow = ''; // 模擬 iframe 建立時已經帶著 allow
 globalThis.document = {
   createElement: (t) => {
     const e = new El(t);
-    if (t === 'iframe') e.contentWindow = { postMessage: (m, o) => sent.push({ m, o }) };
+    if (t === 'iframe') {
+      e.contentWindow = { postMessage: (m, o) => sent.push({ m, o }) };
+      if (presetAllow) e.allow = presetAllow;
+      let src = ''; // 記下設 src 當下的 allow：瀏覽器在載入時才看 allow，晚設沒有作用
+      Object.defineProperty(e, 'src', { get: () => src, set: (v) => { src = v; e.allowAtSrc = e.allow || ''; } });
+    }
     return e;
   }
 };
@@ -57,6 +63,7 @@ for (const [label, mod, query] of [['門市營運', storeops, ''], ['考勤管�
   const ready = { type: 'dzy-store-ready', v: 1 };
 
   await t(label + '：iframe 網址寫死營運系統＋?embed=dzy' + query, () => assert.equal(frame.src, ORIGIN + '/dzy-store/?embed=dzy' + query + '&fz=1'));
+  await t(label + '：設 src 之前 iframe 就開好網頁分享與寫入剪貼簿（嵌入時「傳到 LINE」、複製才能用）', () => assert.equal(frame.allowAtSrc, 'web-share; clipboard-write'));
   // 考勤管理（slim，2026-12-15）、營運工具（slim，2026-12-19：灰字拿掉、「在新分頁開啟」改放分頁列最右邊）：平常沒有說明列也沒有「在新分頁開啟」，連不上（逾時）時才出現在提示卡裡；排班管理照舊一直有
   const slimMod = mod === attendance || mod === storeops;
   if (slimMod) await t(label + '：平常不顯示說明列與「在新分頁開啟」', () => {
@@ -124,6 +131,20 @@ await t('三份共用檔 embed.js 逐字相同（門市營運、考勤管理、�
   const c = fs.readFileSync(new URL('../modules/schedule/embed.js', import.meta.url), 'utf8');
   assert.equal(a, b); assert.equal(a, c);
 });
+
+for (const [label, mod] of [['門市營運', storeops], ['考勤管理', attendance], ['排班管理', schedule]]) {
+  await t(label + '：iframe 原本就有的 allow 保留、不重複加', async () => {
+    presetAllow = 'fullscreen; web-share *';
+    const root = new El('div');
+    const un = mod.mount(root, mkCtx());
+    presetAllow = '';
+    const frame = root.all((n) => n.tagName === 'iframe')[0];
+    assert.equal(frame.allowAtSrc, 'fullscreen; web-share *; clipboard-write');
+    const p = un();
+    timers.filter((x) => x.live && x.ms === 150).forEach((x) => x.fn());
+    await p;
+  });
+}
 
 await t('return 白名單：營運系統網址一律放行；本機網址只在本機開發時放行', () => {
   const f = embedA.safeReturnUrl;
