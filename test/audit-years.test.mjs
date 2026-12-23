@@ -45,3 +45,14 @@ for (const f of ['modules/audit-stock/views/overview.js', 'modules/audit-ops/vie
   assert.ok(!/(const|let)\s+YEARS?\s*=\s*['\[]/.test(src), f + ' 不能再寫死 YEAR／YEARS');
 }
 console.log('PASS: 稽核可選年份（跨年、台北時間、月份清單）');
+
+// 草稿一覽標籤帶年份（2026-12-24）：跨年同月份要分得出來
+{
+  const { yearMonthLabel } = await import('../modules/audit-shared/years.js');
+  assert.equal(yearMonthLabel('2026-06'), '2026 年 6 月');
+  assert.equal(yearMonthLabel('2027-06'), '2027 年 6 月');
+  assert.equal(yearMonthLabel('2027-12'), '2027 年 12 月');
+  assert.notEqual(yearMonthLabel('2026-06'), yearMonthLabel('2027-06'));
+  assert.equal(yearMonthLabel(''), '');
+  assert.equal(yearMonthLabel('abc'), 'abc');
+}
