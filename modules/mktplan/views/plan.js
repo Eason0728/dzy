@@ -1,7 +1,11 @@
 /**
  * 年度計畫畫面（唯一的分頁）。
- *   電腦：全年總表（月份＋本月主軸跨四列、W1–W4 四欄、欄頭與月份快速跳轉固定在上方），今年的計畫標出本月並捲到本月。
- *   手機（≤860px）：一次看一個月，上方點月份切換。
+ *   兩種看法（工具列左邊切換，只放記憶體，預設總覽）：
+ *     全年總覽：一張面板 12 格（本月主軸＋檔期＋其他項目數量），點月份進該月細表；搜尋時其他項目命中的也列出來。
+ *     每月細表：下面的電腦總表／手機單月。正在編輯或找回草稿時一定在細表。
+ *   電腦：全年總表（左欄＝月份＋本月主軸、W1–W4 四欄、欄頭與月份快速跳轉固定在上方），今年的計畫標出本月並捲到本月。
+ *   手機（≤860px）：一次看一個月，上方左右滑的月份列切換。
+ *   空的項目列收起來（只顯示有內容、正在編輯、或剛按「＋項目」展開的列）；展開狀態只放記憶體。
  *   點格子就地編輯（儲存／取消／修改紀錄；Ctrl／⌘＋Enter 儲存、Esc 取消）；後端以 expected_ver 擋同時改同一格，衝突時兩份並列讓人選。
  *   匯入／匯出的 CSV 規則只在後端（MktPlan.gs）一份，前端不解析、不產生 CSV：匯入把檔案文字整份交給後端先預覽、確認後再寫。
  * 能不能看、能不能改一律用 mktplanMeta 回的 can_view／can_edit，不在前端用權限碼猜。
@@ -10,7 +14,7 @@
 
 import {
   ROW_KINDS, WEEKS, TEXT_MAX, DEFAULT_KIND_LABELS,
-  keyOf, parseKey, normText, charCount, taipeiNow, errText, highlight
+  keyOf, parseKey, normText, charCount, taipeiNow, weekDays, weekOf, errText, highlight, placeMenu
 } from '../lib.js';
 import {
   cellName, askDiscard, askConflict, showHistory, showImportPreview, showImportRefused, askNewPlan
@@ -40,7 +44,9 @@ export function mountPlan(el, ctx) {
     loaded: false,      // 目前選的計畫資料已讀回
     loadErr: null,
     month: 1,
+    view: 'year',       // year＝全年總覽、month＝每月細表
     q: '',
+    open: new Set(),    // 使用者自己展開的空項目列 '<月>|<項目>'（只放記憶體，換計畫就清掉）
     ed: null, draft: '', edVer: 0, edErr: '', saving: false
   };
 
@@ -144,6 +150,7 @@ export function mountPlan(el, ctx) {
     st.plan = p; st.planId = p ? p.plan_id : '';
     st.loaded = false; st.loadErr = null;
     st.cells = new Map();
+    st.open = new Set();
     st.ed = null; st.draft = ''; st.edErr = '';
   }
 
@@ -152,26 +159,76 @@ export function mountPlan(el, ctx) {
   function buildFrame() {
     const ed = canEdit();
     el.innerHTML = `<div class="mp-screen">
-        <div class="card mp-bar">
+        <div class="mp-bar">
           <div class="mp-tools">
+            <div class="mp-seg" role="group" aria-label="看法"><button type="button" data-a="v-year">全年總覽</button><button type="button" data-a="v-month">每月細表</button></div>
             <select class="input" data-role="brand" aria-label="品牌"></select>
             <select class="input" data-role="year" aria-label="年度"></select>
             <input class="input mp-q" type="search" data-role="q" placeholder="搜尋檔期、聯名…" aria-label="搜尋" autocomplete="off">
+            <p class="mp-status" data-role="status"></p>
             <i class="mp-sp"></i>
-            ${ed ? '<button type="button" class="btn btn-secondary" data-a="newplan">＋ 新增計畫</button>' : ''}
-            ${ed ? '<button type="button" class="btn btn-secondary mp-dk" data-a="import">匯入</button>' : ''}
-            <button type="button" class="btn btn-secondary mp-dk" data-a="export">匯出</button>
-            <button type="button" class="btn btn-secondary mp-dk" data-a="print">列印</button>
-            ${st.meta.is_admin ? '<button type="button" class="btn btn-secondary" data-a="reseed" title="只補缺的預設權限規則，已有的不動">補上預設權限</button>' : ''}
-            <button type="button" class="btn btn-secondary" data-a="reload">重新整理</button>
+            <div class="mp-acts">
+              ${ed ? '<button type="button" class="btn btn-secondary" data-a="newplan">＋ 新增計畫</button>' : ''}
+              <button type="button" class="btn btn-secondary mp-more" data-a="more" aria-label="更多動作" aria-haspopup="menu" aria-expanded="false">⋯</button>
+              <div class="mp-menu" data-role="mp-menu" role="menu" hidden>
+                ${ed ? '<button type="button" role="menuitem" class="mp-dk" data-a="import">匯入</button>' : ''}
+                <button type="button" role="menuitem" class="mp-dk" data-a="export">匯出</button>
+                <button type="button" role="menuitem" class="mp-dk" data-a="print">列印</button>
+                ${st.meta.is_admin ? '<button type="button" role="menuitem" data-a="reseed" title="只補缺的預設權限規則，已有的不動">補上預設權限</button>' : ''}
+                <button type="button" role="menuitem" data-a="reload">重新整理</button>
+              </div>
+            </div>
           </div>
-          <p class="mp-status" data-role="status"></p>
         </div>
         <div data-role="body"></div>
       </div>
       <div class="mp-print" data-role="print" aria-hidden="true"></div>
       <input type="file" data-role="file" accept=".csv,text/csv,text/plain" hidden>`;
+    placeNewPlan();
     syncToolbar();
+  }
+
+  // 「＋ 新增計畫」：電腦放在工具列上，手機收進「⋯」（同一顆按鈕搬位置）
+  function placeNewPlan() {
+    const b = $('[data-a=newplan]');
+    const menu = $('[data-role=mp-menu]');
+    const more = $('[data-a=more]');
+    if (!b || !menu || !more) return;
+    if (phone) {
+      b.setAttribute('role', 'menuitem');
+      menu.insertBefore(b, menu.firstChild);
+    } else {
+      b.removeAttribute('role');
+      more.parentNode.insertBefore(b, more);
+    }
+  }
+
+  // ─────────────────────────── 「⋯」選單 ───────────────────────────
+
+  const menuOpen = () => { const x = $('[data-role=mp-menu]'); return !!x && !x.hidden; };
+  function setMenu(open) {
+    const menu = $('[data-role=mp-menu]');
+    const btn = $('[data-a=more]');
+    if (!menu || !btn) return;
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) placeMenu(btn, menu);
+  }
+  function onDocClick(e) {
+    if (!menuOpen()) return;
+    if (e.target.closest && e.target.closest('[data-a=more]')) return;
+    setMenu(false);
+  }
+  function onDocKey(e) {
+    if (e.key !== 'Escape' || !menuOpen()) return;
+    setMenu(false);
+    const btn = $('[data-a=more]');
+    if (btn) btn.focus();
+  }
+  function onMenuMove(e) {
+    if (!menuOpen()) return;
+    if (e && e.target && e.target.nodeType === 1 && e.target.closest('.mp-menu')) return;
+    placeMenu($('[data-a=more]'), $('[data-role=mp-menu]'));
   }
 
   function yearList() {
@@ -189,12 +246,13 @@ export function mountPlan(el, ctx) {
     ys.innerHTML = yearList().map((y) => `<option value="${y}">${y} 年</option>`).join('');
     ys.value = String(st.year);
     const has = !!st.planId && st.loaded;
+    ['year', 'month'].forEach((v) => $(`[data-a=v-${v}]`).setAttribute('aria-pressed', String(st.view === v)));
     ['import', 'export', 'print'].forEach((a) => { const b = $(`[data-a=${a}]`); if (b) b.disabled = !has; });
     const status = $('[data-role=status]');
     if (status) {
       const filled = filledCount();
-      status.innerHTML = (canEdit() ? '點格子就能修改' : '<b data-role="mp-ro-tag">只能查看</b>（你沒有編輯權限）')
-        + (has ? `　已填 ${filled} 格` : '');
+      status.innerHTML = (canEdit() ? '' : '<b data-role="mp-ro-tag">只能查看（你沒有編輯權限）</b>')
+        + (has ? `<span>已填 ${filled} 格</span>` : '');
     }
   }
 
@@ -252,12 +310,15 @@ export function mountPlan(el, ctx) {
 
   function editorHtml(k) {
     const n = charCount(st.draft);
+    // 電腦的浮動框比格子寬、會蓋住右邊鄰格：最上方寫明正在改哪一格。手機的框就在那一列裡，不用加
+    const who = phone ? '' : nm(k).replace('月 ', '月・').replace(/ (W\d)$/, '・$1');
     return `<div class="mp-ed" data-role="mp-ed">
+      ${who ? `<div class="mp-ed-who" data-role="mp-ed-who">${esc(who)}</div>` : ''}
       <textarea id="mp-ta" rows="1" spellcheck="false" aria-label="${esc(nm(k))}"></textarea>
       <div class="mp-ed-bar">
-        <button type="button" class="btn btn-primary" data-a="save" title="Ctrl／⌘＋Enter 儲存">儲存</button>
-        <button type="button" class="btn btn-secondary" data-a="cancel" title="Esc 取消">取消</button>
-        <button type="button" class="btn btn-secondary" data-a="hist">修改紀錄</button>
+        <button type="button" class="btn btn-primary" data-a="save" title="Ctrl／⌘＋Enter 儲存"${st.saving ? ' disabled' : ''}>${st.saving ? '儲存中…' : '儲存'}</button>
+        <button type="button" class="btn btn-secondary" data-a="cancel" title="Esc 取消"${st.saving ? ' disabled' : ''}>取消</button>
+        <button type="button" class="btn mp-link" data-a="hist">修改紀錄</button>
         <span class="mp-cnt${n > TEXT_MAX ? ' over' : ''}" data-role="mp-cnt">${n} / ${TEXT_MAX}</span>
       </div>
       <p class="mp-err" role="alert" data-role="mp-ed-err"${st.edErr ? '' : ' hidden'}>${esc(st.edErr)}</p>
@@ -266,34 +327,104 @@ export function mountPlan(el, ctx) {
 
   function cellHtml(m, kind, w, cls) {
     const k = keyOf(m, kind, w);
-    if (st.ed === k) return editorHtml(k);
     const c = st.cells.get(k) || { text: '', ver: 0 };
     const t = c.text || '';
+    // 電腦的編輯框浮在格子上方：原本的字留一份看不見的墊底，列高才不會跳。
+    // 編輯框排在墊底前面、不指定 top：就從原本格子的位置開始蓋（本月主軸的月份數字仍看得到）
+    if (st.ed === k) return editorHtml(k) + (phone ? '' : `<div class="mp-ghost ${cls || ''}" aria-hidden="true">${esc(t)}</div>`);
     const empty = t ? '' : ' is-empty';
     const tip = c.ver && c.updated_at ? `最後修改：${c.updated_by_name || c.updated_by || ''}　${ctx.fmt.datetime(c.updated_at)}` : '';
+    const inner = `<span class="mp-t">${highlight(esc, t, q())}</span>`;
     if (canEdit()) {
-      return `<button type="button" class="mp-c${empty} ${cls || ''}" data-k="${k}" aria-label="${esc(nm(k))}：${esc(t || '空白')}"${tip ? ` title="${esc(tip)}"` : ''}>${highlight(esc, t, q())}</button>`;
+      const hint = t ? tip : '點一下新增' + (tip ? '\n' + tip : '');
+      return `<button type="button" class="mp-c${empty} ${cls || ''}" data-k="${k}" aria-label="${esc(nm(k))}：${esc(t || '空白')}"${hint ? ` title="${esc(hint)}"` : ''}>${inner}</button>`;
     }
-    return `<div class="mp-c ro${empty} ${cls || ''}"${tip ? ` title="${esc(tip)}"` : ''}>${highlight(esc, t, q())}</div>`;
+    return `<div class="mp-c ro${empty} ${cls || ''}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</div>`;
   }
+
+  // ── 空列收合 ──
+  const rowHasText = (m, kind) => WEEKS.some((w) => !!txt(keyOf(m, kind, w)));
+  const monthHasText = (m) => !!txt(keyOf(m, 'theme', 0)) || ROW_KINDS.some((kind) => rowHasText(m, kind));
+  // 有內容、使用者展開過、或正在編輯（含未存草稿、衝突中）的列一定要顯示
+  function rowShown(m, kind) {
+    if (rowHasText(m, kind) || st.open.has(`${m}|${kind}`)) return true;
+    if (!st.ed) return false;
+    const loc = parseKey(st.ed);
+    return loc.month === m && loc.kind === kind;
+  }
+  const addRowHtml = (m, kind, cls) => `<button type="button" class="${cls} mp-k-${kind}" data-a="addrow" data-row="${m}|${kind}" aria-label="${m} 月新增${esc(kindLabel(kind))}">＋ ${esc(kindLabel(kind))}</button>`;
 
   function monthsBarHtml() {
     return `<div class="mp-months" data-role="months" role="group" aria-label="月份">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) =>
-      `<button type="button" class="mp-mb${i === st.month ? ' on' : ''}${isNow(i) ? ' now' : ''}" data-m="${i}"${hit(i) ? '' : ' disabled'}${isNow(i) ? ` aria-label="${i} 月（本月）"` : ''}${i === st.month ? ' aria-current="true"' : ''}>${i} 月</button>`).join('')}</div>`;
+      `<button type="button" class="mp-mb${i === st.month ? ' on' : ''}${isNow(i) ? ' now' : ''}${monthHasText(i) ? '' : ' blank'}" data-m="${i}"${hit(i) ? '' : ' disabled'}${isNow(i) ? ` aria-label="${i} 月（本月）"` : ''}${i === st.month ? ' aria-current="true"' : ''}>${i} 月</button>`).join('')}</div>`;
+  }
+
+  function monthRowsHtml(m) {
+    const shown = ROW_KINDS.filter((kind) => rowShown(m, kind));
+    const hidden = canEdit() ? ROW_KINDS.filter((kind) => !rowShown(m, kind)) : [];
+    const span = shown.length + (hidden.length ? 1 : 0) || 1;
+    const themeEd = st.ed === keyOf(m, 'theme', 0) ? ' has-ed' : '';
+    const mo = `<th class="mp-mo" rowspan="${span}" scope="rowgroup"><div class="mp-mo-in${themeEd}"><strong>${m} 月</strong>${isNow(m) ? '<span class="mp-now-tag" data-role="mp-now">本月</span>' : ''}${cellHtml(m, 'theme', 0, 'mp-th')}</div></th>`;
+    const adds = `<td class="mp-adds" colspan="5">${hidden.map((kind) => addRowHtml(m, kind, 'mp-add')).join('')}</td>`;
+    if (!shown.length) return `<tr class="mp-blank">${mo}${adds}</tr>`;
+    const rows = shown.map((kind, i) => `<tr class="mp-k-${kind}${rowHasText(m, kind) ? '' : ' mp-fresh'}">${i ? '' : mo}<th class="mp-k mp-k-${kind}" scope="row">${esc(kindLabel(kind))}</th>${WEEKS.map((w) => `<td class="mp-w${isWk(m, w) ? ' is-wk' : ''}">${cellHtml(m, kind, w)}</td>`).join('')}</tr>`).join('');
+    return rows + (hidden.length ? `<tr class="mp-addrow">${adds}</tr>` : '');
+  }
+
+  // ── 全年總覽：一張紙 12 格，每格＝主軸＋檔期；搜尋時連其他項目符合的也列出來 ──
+  const isWk = (m, w) => isNow(m) && w === weekOf(now.day);
+  const wkText = (m, w) => weekDays(st.year, m, w).join('–');
+  function yearCellHtml(m) {
+    const theme = txt(keyOf(m, 'theme', 0));
+    const x = q().toLowerCase();
+    const line = (kind, w) => {
+      const t = txt(keyOf(m, kind, w));
+      const found = !!x && t.toLowerCase().includes(x);
+      if (!t || (kind !== 'event' && !found)) return '';
+      return `<span class="mp-y-e${isWk(m, w) ? ' is-wk' : ''}${found ? ' is-hit' : ''}"><time>${wkText(m, w)}</time><span>${highlight(esc, t, q())}</span></span>`;
+    };
+    const lines = ROW_KINDS.map((kind) => WEEKS.map((w) => line(kind, w)).join('')).join('');
+    const rest = ROW_KINDS.slice(1).map((kind) => [kind, WEEKS.filter((w) => txt(keyOf(m, kind, w))).length]).filter((r) => r[1]).map(([kind, n]) => `${esc(kindLabel(kind))} ${n}`).join('　');
+    const none = !monthHasText(m);
+    return `<button type="button" class="mp-y${isNow(m) ? ' is-now' : ''}${none ? ' is-none' : ''}" data-a="openmonth" data-m="${m}"${isNow(m) ? ' aria-current="date"' : ''}>
+      <span class="mp-y-h">${m} 月${isNow(m) ? '<span class="mp-now-tag">本月</span>' : ''}</span>
+      <span class="mp-y-t${theme ? '' : ' is-empty'}">${none ? '還沒安排' : theme ? highlight(esc, theme, q()) : '未填主軸'}</span>${lines}${rest ? `<span class="mp-y-f">${rest}</span>` : ''}</button>`;
+  }
+
+  async function setView(v, m) {
+    if (v === st.view && !m) return;   // 按已經選中的那一顆：什麼都不動（編輯中也不問要不要放棄）
+    if (!(await leaveEdit())) return;
+    st.view = v;
+    if (m) st.month = m;
+    syncToolbar();   // 載入中或讀取失敗時 draw() 不重畫工具列，選中狀態這裡先換
+    draw();
+    if (v === 'month' && !phone) jumpToMonth(st.month); else window.scrollTo(0, 0);
   }
 
   function tableHtml(ms) {
-    const head = `<thead><tr><th>月份與主軸</th><th>項目</th>${WEEKS.map((w) => `<th>W${w}</th>`).join('')}</tr></thead>`;
+    const head = `<thead><tr><th class="mp-hm">月份與主軸</th><th class="mp-hk">項目</th>${WEEKS.map((w) => `<th class="mp-hw">W${w}<span class="mp-wd">${w < 4 ? `${w * 7 - 6}–${w * 7} 日` : '22 日–月底'}</span></th>`).join('')}</tr></thead>`;
     const cols = '<colgroup><col class="mp-c1"><col class="mp-c2"><col><col><col><col></colgroup>';
-    const bodies = ms.map((m) => `<tbody data-m="${m}"${isNow(m) ? ' class="is-now"' : ''}>${ROW_KINDS.map((kind, i) => `<tr>${i ? '' :
-      `<th class="mp-mo" rowspan="4" scope="rowgroup"><div class="mp-mo-in"><strong>${m} 月</strong>${isNow(m) ? '<span class="mp-now-tag" data-role="mp-now">本月</span>' : ''}${cellHtml(m, 'theme', 0, 'mp-th')}</div></th>`
-    }<th class="mp-k mp-${kind}" scope="row">${esc(kindLabel(kind))}</th>${WEEKS.map((w) => `<td class="mp-${kind}">${cellHtml(m, kind, w)}</td>`).join('')}</tr>`).join('')}</tbody>`).join('');
+    const bodies = ms.map((m) => `<tbody data-m="${m}"${isNow(m) ? ' class="is-now"' : ''}>${monthRowsHtml(m)}</tbody>`).join('');
     return `<table class="mp-tbl" data-role="mp-table">${cols}${head}${bodies}</table>`;
   }
 
+  // 手機：一個項目一張卡，只列有內容（或正在改）的週；其餘的週收成卡片底部的小鈕
+  function phoneCardHtml(m, kind) {
+    if (!rowShown(m, kind)) return canEdit() ? addRowHtml(m, kind, 'mp-additem') : '';
+    const used = WEEKS.filter((w) => !!txt(keyOf(m, kind, w)) || st.ed === keyOf(m, kind, w));
+    const rest = canEdit() ? WEEKS.filter((w) => !used.includes(w)) : [];
+    const rows = used.map((w) => `<div class="mp-r${st.ed === keyOf(m, kind, w) ? ' is-ed' : ''}"><span>W${w}<span class="mp-wd">${wkText(m, w)}</span></span>${cellHtml(m, kind, w)}</div>`).join('');
+    const chips = rest.map((w) => {
+      const k = keyOf(m, kind, w);
+      return `<button type="button" class="mp-c is-empty mp-chip" data-k="${k}" aria-label="${esc(nm(k))}：空白">＋W${w}</button>`;
+    }).join('');
+    return `<section class="mp-card mp-k-${kind}"><h3>${esc(kindLabel(kind))}</h3>${rows}${chips ? `<div class="mp-chips">${chips}</div>` : ''}</section>`;
+  }
+
   function phoneHtml(m) {
-    return `<div class="mp-pm" data-role="mp-month" data-m="${m}"><h3>${m} 月主軸</h3>${cellHtml(m, 'theme', 0, 'mp-big')}${ROW_KINDS.map((kind) =>
-      `<h3>${esc(kindLabel(kind))}</h3><div class="mp-list mp-${kind}">${WEEKS.map((w) => `<div class="mp-r"><span>W${w}</span>${cellHtml(m, kind, w)}</div>`).join('')}</div>`).join('')}
+    const cards = ROW_KINDS.map((kind) => phoneCardHtml(m, kind)).join('');
+    return `<div class="mp-pm" data-role="mp-month" data-m="${m}">
+      <div class="mp-mtitle${isNow(m) ? ' is-now' : ''}"><span class="mp-mno">${m} 月主軸${isNow(m) ? '（本月）' : ''}</span>${cellHtml(m, 'theme', 0, 'mp-big')}</div>${cards || '<p class="mp-note">這個月還沒有其他內容。</p>'}
       <div class="mp-nav"><button type="button" class="btn btn-secondary" data-a="prev"${m < 2 ? ' disabled' : ''}>上個月</button><button type="button" class="btn btn-secondary" data-a="next"${m > 11 ? ' disabled' : ''}>下個月</button></div></div>`;
   }
 
@@ -303,7 +434,7 @@ export function mountPlan(el, ctx) {
     const msg = plans.length ? `${name}還沒有計畫。` : '還沒有任何年度計畫。';
     if (canEdit()) {
       return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p>
-        <p>建好之後是 12 個月的空白表，直接點格子就能填。</p>
+        <p>建好之後是 12 個月的空白表：在全年總覽點月份進到細表，按「＋ ${esc(kindLabel('event'))}」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>
         <button type="button" class="btn btn-primary" data-a="mk">建立 ${name}計畫</button></div>`;
     }
     return `<div class="card mp-state" data-role="mp-empty"><p class="mp-big-msg">${msg}</p><p>請行銷部同仁先新增。</p></div>`;
@@ -318,9 +449,12 @@ export function mountPlan(el, ctx) {
       return;   // 載入中或失敗的畫面由 loadPlan 自己放
     } else {
       const ms = visibleMonths();
+      if (st.ed) st.view = 'month';   // 正在改（含找回的草稿）一定要看得到
       let inner;
       if (!ms.length) {
         inner = `<div class="mp-none" data-role="mp-nohit">找不到「${esc(q())}」，換個字試試。</div>`;
+      } else if (st.view === 'year') {
+        inner = `<div class="mp-year" data-role="mp-year">${ms.map(yearCellHtml).join('')}</div>`;
       } else if (phone) {
         if (st.ed) st.month = parseKey(st.ed).month;   // 正在改的那一格一定要看得到（電腦捲到別的月再縮成手機時）
         if (!ms.includes(st.month)) st.month = ms[0];
@@ -328,14 +462,45 @@ export function mountPlan(el, ctx) {
       } else {
         inner = tableHtml(ms);
       }
-      setBody(monthsBarHtml() + inner);
+      const oldBar = $('.mp-months');
+      const left = oldBar ? oldBar.scrollLeft : 0;
+      setBody((st.view === 'year' ? '' : monthsBarHtml()) + inner);
+      showMonthInStrip(left);
     }
     buildPrint();
     syncToolbar();
     measure();
     if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
     fillEditor();
+    placeEditor();
     autosize();
+  }
+
+  // 手機的月份列左右滑：選中的月份要在看得到的範圍（只動月份列自己的 scrollLeft，不捲整頁）
+  function showMonthInStrip(left) {
+    const bar = $('.mp-months');
+    if (!bar || !phone) return;
+    bar.scrollLeft = left;
+    const on = bar.querySelector('.mp-mb.on');
+    if (!on) return;
+    if (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    }
+  }
+
+  // 電腦的浮動編輯框：靠右邊放不下就改成對齊格子右緣向左展開，一律不超出表格
+  function placeEditor() {
+    const box = $('.mp-tbl .mp-ed');
+    const table = $('.mp-tbl');
+    if (!box || !table || !box.offsetParent) return;
+    const t = table.getBoundingClientRect();
+    box.style.maxWidth = t.width + 'px';
+    box.style.left = '0px';
+    const r = box.getBoundingClientRect();
+    let left = 0;
+    if (r.right > t.right) left = box.offsetParent.getBoundingClientRect().right - r.right;
+    if (r.left + left < t.left) left = t.left - r.left;
+    box.style.left = Math.round(left) + 'px';
   }
 
   // 草稿一律用 .value 放進文字框：寫進 innerHTML 的話，開頭的換行會被 HTML 解析器吃掉（B2）
@@ -355,6 +520,15 @@ export function mountPlan(el, ctx) {
     autosize();
     t.focus();
     try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) { /* 無妨 */ }
+    // 靠畫面底部時往上捲一點，讓「儲存」不要被底部分頁列或視窗邊緣蓋住
+    const box = $('.mp-ed');
+    if (box) {
+      const tabs = document.querySelector('.m-tabs');
+      const tr = tabs ? tabs.getBoundingClientRect() : null;
+      const limit = (tr && tr.height > 0 ? Math.min(tr.top, window.innerHeight) : window.innerHeight) - 8;
+      const over = box.getBoundingClientRect().bottom - limit;
+      if (over > 0) window.scrollBy(0, over);
+    }
   }
 
   // 固定在上方的東西各佔多高（分頁列、月份列、欄頭），用來算黏住的位置與跳轉的位移
@@ -432,6 +606,7 @@ export function mountPlan(el, ctx) {
     }
     const loc = parseKey(s.k);
     st.ed = s.k; st.draft = s.text; st.edVer = s.ver; st.edErr = '';
+    keepRowOpen(s.k);
     st.month = loc.month;
     draw();
     if (!phone) jumpToMonth(loc.month);
@@ -507,11 +682,25 @@ export function mountPlan(el, ctx) {
     if (!canEdit() || st.ed === k || st.saving) return;
     if (!(await leaveEdit())) return;
     st.ed = k;
+    keepRowOpen(k);
     st.draft = txt(k);
     st.edVer = (st.cells.get(k) || {}).ver || 0;
     st.edErr = '';
     draw();
     focusEditor();
+  }
+
+  function keepRowOpen(k) {
+    const loc = parseKey(k);
+    if (loc.kind !== 'theme') st.open.add(`${loc.month}|${loc.kind}`);
+  }
+
+  // 按「＋項目」：展開那一列，讓使用者點某一週填
+  function openRow(row) {
+    st.open.add(row);
+    draw();
+    const first = $(`[data-k="${row}|1"]`);
+    if (first) first.focus({ preventScroll: true });
   }
 
   function cancelEdit() {
@@ -796,9 +985,15 @@ export function mountPlan(el, ctx) {
     const b = e.target.closest ? e.target.closest('button') : null;
     if (!b || !el.contains(b) || b.disabled) return;
     const a = b.dataset.a;
+    if (a === 'more') { setMenu(!menuOpen()); return; }
+    if (b.closest('.mp-menu')) setMenu(false);
     if (b.dataset.k) { await editCell(b.dataset.k); return; }
     if (b.dataset.m && b.classList.contains('mp-mb')) { await gotoMonth(Number(b.dataset.m), false); return; }
     switch (a) {
+      case 'v-year': await setView('year'); break;
+      case 'v-month': await setView('month'); break;
+      case 'openmonth': await setView('month', Number(b.dataset.m)); break;
+      case 'addrow': openRow(b.dataset.row); break;
       case 'retry': await boot(); break;
       case 'retry-plan': await loadPlan(true); break;
       case 'setup': await setup(); break;
@@ -852,7 +1047,8 @@ export function mountPlan(el, ctx) {
     if (dirty()) { e.preventDefault(); e.returnValue = ''; }
   }
 
-  function onMq() { phone = mq.matches; draw(); }
+  function onMq() { phone = mq.matches; setMenu(false); placeNewPlan(); draw(); }
+  function onResize() { measure(); placeEditor(); }
 
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
@@ -860,7 +1056,11 @@ export function mountPlan(el, ctx) {
   el.addEventListener('keydown', onKeydown);
   mq.addEventListener('change', onMq);
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', measure);
+  window.addEventListener('resize', onResize);
+  window.addEventListener('resize', onMenuMove);
+  window.addEventListener('scroll', onMenuMove, true);
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onDocKey);
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('beforeprint', onBeforePrint);
   window.addEventListener('afterprint', removePageStyle);
@@ -877,7 +1077,11 @@ export function mountPlan(el, ctx) {
     el.removeEventListener('keydown', onKeydown);
     mq.removeEventListener('change', onMq);
     window.removeEventListener('scroll', onScroll);
-    window.removeEventListener('resize', measure);
+    window.removeEventListener('resize', onResize);
+    window.removeEventListener('resize', onMenuMove);
+    window.removeEventListener('scroll', onMenuMove, true);
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onDocKey);
     window.removeEventListener('beforeunload', onBeforeUnload);
     window.removeEventListener('beforeprint', onBeforePrint);
     window.removeEventListener('afterprint', removePageStyle);

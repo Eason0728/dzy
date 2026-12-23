@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import manifest from '../modules/mktplan/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
 import { READ_ACTIONS } from '../platform/dryrun.js';
-import { keyOf, parseKey, normText, charCount, errText, highlight, taipeiNow, ROW_KINDS, STYLE } from '../modules/mktplan/lib.js';
+import { keyOf, parseKey, normText, charCount, errText, highlight, taipeiNow, weekDays, weekOf, ROW_KINDS, STYLE } from '../modules/mktplan/lib.js';
 import { cellName, askConflict, showHistory, showImportPreview } from '../modules/mktplan/dialogs.js';
 import { esc } from '../platform/fmt.js';
 
@@ -48,6 +48,15 @@ const kinds = { theme: '本月主軸', event: '檔期／新品', exec: '執行�
 ok(cellName(kinds, { month: 3, kind: 'event', week: 2 }) === '3 月 檔期／新品 W2' && cellName(kinds, { month: 12, kind: 'theme', week: 0 }) === '12 月 本月主軸', 'cellName');
 const tn = taipeiNow();
 ok(tn.month >= 1 && tn.month <= 12 && tn.year >= 2026, 'taipeiNow 回合理的年月');
+ok(tn.day >= 1 && tn.day <= 31, 'taipeiNow 回合理的日');
+
+// W1–W4 的日期範圍（全年總覽與細表欄頭用）：1–7、8–14、15–21、22–月底
+ok([1, 2, 3].every((w) => weekDays(2027, 5, w).join() === ['1,7', '8,14', '15,21'][w - 1]), 'weekDays：W1–W3 固定 1–7、8–14、15–21');
+ok(weekDays(2027, 2, 4).join() === '22,28', 'weekDays：平年 2 月到 28');
+ok(weekDays(2028, 2, 4).join() === '22,29' && weekDays(2100, 2, 4).join() === '22,28' && weekDays(2000, 2, 4).join() === '22,29', 'weekDays：閏年 2 月到 29（2100 不是閏年、2000 是）');
+ok([1, 3, 5, 7, 8, 10, 12].every((mm) => weekDays(2027, mm, 4).join() === '22,31') && [4, 6, 9, 11].every((mm) => weekDays(2027, mm, 4).join() === '22,30'), 'weekDays：大小月月底 31／30');
+ok(weekDays(2026, 12, 4).join() === '22,31' && weekDays(2027, 1, 1).join() === '1,7' && weekDays(2027, 1, 4).join() === '22,31', 'weekDays：跨年（12 月底、隔年 1 月）');
+ok([1, 7, 8, 14, 15, 21, 22, 28, 29, 31].map(weekOf).join() === '1,1,2,2,3,3,4,4,4,4', 'weekOf：1、7、8、14、15、21、22、28、29、31', [1, 7, 8, 14, 15, 21, 22, 28, 29, 31].map(weekOf));
 
 // 樣式規矩：不自訂色碼（全用 tokens）；手機斷點 860px；列印 A4 橫式在 JS 裡動態加
 ok(!/#[0-9a-fA-F]{3,8}\b/.test(STYLE) && !/rgba?\(/.test(STYLE), '樣式沒有寫死色碼，顏色全用 tokens');
@@ -182,7 +191,9 @@ ok(/function restoreDraft\(\)[\s\S]*?if \(st\.q\) \{[\s\S]*?st\.q = '';[\s\S]*?q
 // 2026-12-23：已啟用後，管理者可再按一次「補上預設權限」（呼叫既有 mktplanSetup，只補缺的）
 {
   const btn = (planJs.match(/\$\{st\.meta\.is_admin \? '<button[^\n]*data-a="reseed"[^\n]*\}/) || [''])[0];
-  ok(/補上預設權限<\/button>/.test(btn) && /btn-secondary/.test(btn) && !/mp-dk/.test(btn), '補權限鈕：只在 is_admin 時畫、次要按鈕樣式、手機也顯示（不加 mp-dk）', btn);
+  ok(/補上預設權限<\/button>/.test(btn) && /role="menuitem"/.test(btn) && !/mp-dk/.test(btn), '補權限鈕：只在 is_admin 時畫、收進「⋯」選單的選項、手機也顯示（不加 mp-dk）', btn);
+  const menuHtml = (planJs.match(/<div class="mp-menu"[\s\S]*?<\/div>/) || [''])[0];
+  ok(/data-a="reseed"[\s\S]*data-a="reload"/.test(menuHtml), '補權限鈕：在「⋯」選單裡、排在「重新整理」前面', menuHtml);
   ok(!/\$\{ed \? '<button[^\n]*data-a="reseed"/.test(planJs) && !/mp-notready[\s\S]{0,400}data-a="reseed"/.test(planJs), '補權限鈕：不靠編輯權（admin 才有），也不放在「還沒啟用」畫面');
   const fn = (planJs.match(/async function reseed\(\) \{[\s\S]*?\n  \}\n/) || [''])[0];
   ok(/call\('mktplanSetup', \{\}\)/.test(fn) && /ctx\.ui\.loading\(true\)[\s\S]*?finally \{ ctx\.ui\.loading\(false\)/.test(fn), '補權限：呼叫 mktplanSetup、有 loading 並在 finally 關掉', fn);

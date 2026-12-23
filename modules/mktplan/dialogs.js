@@ -47,19 +47,25 @@ export function askConflict(ctx, { name, mine, current }) {
   const who = current.updated_by_name || current.updated_by || '同事';
   const when = current.updated_at ? ctx.fmt.datetime(current.updated_at) : '';
   const T = [];
-  return ctx.ui.dialog({
-    title: '這一格剛被別人改過',
-    body: node(`<p>${esc(name)}：兩份都在，選一份留下。</p>
+  const body = node(`<p>${esc(name)}：兩份都在，選一份留下。</p>
       <div class="mp-two">
         <div><b>你寫的</b>${pre(T, mine, 'data-role="mp-mine"')}</div>
         <div><b>目前內容</b><br><small>${esc(who)}${when ? '，' + esc(when) : ''}</small>${pre(T, current.text, 'data-role="mp-theirs"')}</div>
-      </div>`, T),
+      </div>`, T);
+  const opened = ctx.ui.dialog({
+    title: '這一格剛被別人改過',
+    body,
     actions: [
-      { label: '先回去編輯', value: null, variant: 'secondary' },
+      { label: '用我寫的覆蓋', value: 'mine', variant: 'secondary' },
       { label: '保留目前內容', value: 'theirs', variant: 'secondary' },
-      { label: '用我寫的覆蓋', value: 'mine', variant: 'primary' }
+      { label: '先回去編輯', value: null, variant: 'primary' }
     ]
   });
+  // 平台對話框一律把焦點放在第一顆（覆蓋）：改放到主按鈕，視窗一跳出來就按 Enter 不會蓋掉同事的字
+  const box = body.closest ? body.closest('.dialog') : null;
+  const safe = box ? box.querySelector('.dialog-actions .btn-primary') : null;
+  if (safe) safe.focus();
+  return opened;
 }
 
 /** 修改紀錄（單格，新到舊） */
@@ -139,7 +145,7 @@ export async function askNewPlan(ctx, track, { brands, brand, year, limits }) {
     const root = node(`<label class="mp-fld"><span>品牌</span><select class="input" data-role="mp-np-brand">${opts}</select></label>
       <label class="mp-fld"><span>年度（${min}–${max}）</span><input class="input" data-role="mp-np-year" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${esc(curYear)}"></label>
       ${err ? `<p class="mp-err" role="alert" data-role="mp-np-err">${esc(err)}</p>` : ''}
-      <p class="mp-note">建好之後是 12 個月的空白表，直接點格子就能填。</p>`);
+      <p class="mp-note">建好之後是 12 個月的空白表：在全年總覽點月份進到細表，按「＋ 檔期／新品」等按鈕，再點要填的那一週；主軸點「未填主軸」就能填。</p>`);
     const v = await track(ctx.ui.dialog({
       title: '新增計畫',
       body: root,

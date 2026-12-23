@@ -36,6 +36,7 @@ TESTS=(
   e2e_t27_mobile_group.py
   e2e_t28_mobile_otline.py
   e2e_t31_mktplan.py
+  e2e_t31b_mktplan_year.py
 )
 
 for i in "${!TESTS[@]}"; do
