@@ -374,6 +374,8 @@ import { __setTransport, logout as authLogout, restore as authRestore } from '..
 import { MODULES } from '../platform/registry.js';
 import { BACKENDS } from '../platform/config.js';
 import { mountSettings } from '../modules/me/views/settings.js';
+import { __setHomeFast } from '../platform/api.js';
+import { loading as uiLoading } from '../platform/ui.js';
 
 // ============================================================
 // 6. 測試小工具（沿用 test/ui.test.mjs 的 t()/at() 風格）
@@ -3830,6 +3832,173 @@ for (const [kind, leave] of [
     assert.equal(timers.count(ENTRY_MS), 0);
   });
 }
+
+// ============================================================
+// 2026-12-24 外部審查（#278＋#280）：重試中換頁、整頁一把鎖、登出中不重新整理、首頁併請求要收掉
+// ============================================================
+
+for (const [when, order] of [['確認還沒完新的一輪就失敗', 'fail-first'], ['確認先結束、新的一輪才失敗', 'probe-first'], ['確認一直沒回、新的一輪先失敗', 'no-probe']]) {
+  for (const [look, opts] of [['桌面', {}], ['手機 ?ui=old', { mobile: true, oldUi: true }]]) {
+    await atM(`審查1（${look}）：首頁「再讀一次」確認中切到待處理，${when} → 有結果，不停在讀取中`, async (timers, useNet) => {
+      const late = ftLate({ shared: false });
+      const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+      await late.fail(0);
+      const net = useNet('manual');
+      await ftRetry(appEl, 'ft-late');
+      await ftGo('#/todo');
+      assert.ok(late.entries.length > 1, '待處理頁重新載入本體');
+      const failNew = async () => { for (let i = 1; i < late.entries.length; i++) await late.fail(i); };
+      if (order === 'probe-first') { await net.release(); await failNew(); } else await failNew();
+      if (order === 'fail-first') await net.release();
+      assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+      assert.equal(net.reloads, 0);
+    });
+  }
+}
+
+await atM('審查1：確認中切到待處理、新的一輪一直不回 → 時限到讀不到', async (timers, useNet) => {
+  const late = ftLate({ shared: false });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await late.fail(0);
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await ftGo('#/todo');
+  await net.release();
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+const probed = (net) => [...new Set(net.calls.map((c) => c.name).filter((n) => n !== '/').map((n) => n.split('/')[1]))].sort();
+
+for (const [kind, mode, reloads] of [['抓得到', 'ok', 1], ['抓不到', 'offline', 0]]) {
+  await atM(`審查2：首頁兩張卡連按（檔${kind}）→ 只確認一組，另一張維持「再讀一次」`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-a': ftBroken().body, 'ft-b': ftBroken().body });
+    const net = useNet('manual');
+    net.after = mode;
+    await ftRetry(appEl, 'ft-a');
+    await ftRetry(appEl, 'ft-b');
+    assert.deepEqual(probed(net), ['ft-a']);
+    assert.deepEqual(ftCard(appEl, 'ft-b'), ['暫時讀不到']);
+    assert.ok(ftHasRetry(appEl, 'ft-b'));
+    await net.release();
+    assert.equal(net.reloads, reloads);
+    if (!reloads) {   // 鎖放掉了：另一張可以按
+      net.mode = 'ok';
+      await ftRetry(appEl, 'ft-b');
+      assert.equal(net.reloads, 1);
+    }
+  });
+}
+
+await atM('審查2：首頁確認中點進壞掉的功能按「再試一次」→ 不發第二組、鈕維持可按', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-b': ftBroken().body });
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-b');
+  await ftGo('#/ft-late/overview');
+  await mlClick(mlRetryBtn(appEl));
+  assert.deepEqual(probed(net), ['ft-b']);
+  assert.equal(mlRetryBtn(appEl).textContent, '再試一次');
+  await net.release();
+  assert.equal(net.reloads, 0);
+  await mlClick(mlRetryBtn(appEl));
+  assert.equal(net.reloads, 1);
+});
+
+await atM('審查2：功能頁確認中回首頁按「再讀一次」→ 不發第二組、卡片不停在讀取中', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-b': ftBroken().body }, { hash: '#/ft-late/overview' });
+  Object.assign(fakeWindow.location, { pathname: '/', search: '' });
+  const net = useNet('manual');
+  await mlClick(mlRetryBtn(appEl));
+  await ftGo('#/home');
+  await ftRetry(appEl, 'ft-b');
+  assert.deepEqual(probed(net), ['ft-late']);
+  assert.deepEqual(ftCard(appEl, 'ft-b'), ['暫時讀不到']);
+  await net.release();
+  assert.equal(net.reloads, 0);
+});
+
+const slowLogout = () => {
+  const d = ftDeferred();
+  __setTransport(async (req) => (req.action === 'logout' ? d.promise : { ok: true, data: {} }));
+  return async () => { d.res({ ok: true, data: {} }); await flush(20); };
+};
+
+for (const where of ['首頁', '功能頁']) {
+  await atM(`審查3：${where}確認中按登出，後端還沒回時確認成功 → 不重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body }, where === '首頁' ? {} : { hash: '#/ft-late/overview' });
+    const net = useNet('manual');
+    if (where === '首頁') await ftRetry(appEl, 'ft-late'); else await mlClick(mlRetryBtn(appEl));
+    const finish = slowLogout();
+    await mlClick(mlFind(appEl, 'data-nav', '__logout__'));
+    await net.release();
+    assert.equal(net.reloads, 0, '重新整理會砍掉還在路上的登出請求');
+    const before = net.calls.length;
+    await finish();
+    assert.equal(net.calls.length, before);
+  });
+}
+
+await atM('審查3：登出進行中再按「再讀一次」→ 不確認、不重新整理', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('ok');
+  const finish = slowLogout();
+  await mlClick(mlFind(appEl, 'data-nav', '__logout__'));
+  const b = mlFind(appEl, 'data-hn-retry', 'ft-late');
+  if (b) await mlClick(b);
+  assert.deepEqual([net.calls.length, net.reloads], [0, 0]);
+  await finish();
+});
+
+await at('審查3：登出中途失敗 → 之後「再讀一次」照常可用', async () => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = ftNet('ok');
+  const body = fakeDocument.body;
+  const append = body.appendChild;
+  body.appendChild = () => { throw new Error('登出中斷（測試）'); };   // ui.loading(true) 在呼叫後端前就丟錯
+  ftUnhandled.length = 0;
+  try {
+    dispatchClick(mlFind(appEl, 'data-nav', '__logout__'));
+    await flush(20);
+    body.appendChild = append;
+    uiLoading(false);
+    assert.equal(ftUnhandled.length, 1, '登出確實中途丟錯');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  } finally { body.appendChild = append; net.restore(); ftUnhandled.length = 0; }
+});
+
+/** 同時讀兩個可併的：回傳實際送出的 action */
+async function hbSend(ctx) {
+  const sent = [];
+  const guard = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const req = JSON.parse(opts.body);
+    sent.push(req.action);
+    return { status: 200, json: async () => (req.action === 'batchRead' ? { ok: true, data: { results: req.payload.items.map(() => ({ ok: true, data: {} })) } } : { ok: true, data: {} }) };
+  };
+  try {
+    ctx.api.call('ft-probe', 'staffList');
+    ctx.api.call('ft-probe', 'regionList');
+    await new Promise((res) => setTimeout(res, 150));
+  } finally { globalThis.fetch = guard; }
+  return sent.sort();
+}
+
+await atM('審查4：一個功能本體永不回 → 滿時限這一批就算結束；時限前、其他功能還在讀時照舊併', async (timers) => {
+  let ctx;
+  const slow = ftDeferred();
+  const probe = { __manifest: AP_PLATFORM, alerts: async (c) => { ctx = c; return []; } };
+  __setHomeFast(true);
+  try {
+    await ftOpen({ 'ft-probe': probe, 'ft-slow': { alerts: () => slow.promise }, 'ft-hang': ftLate().body });
+    assert.deepEqual(await hbSend(ctx), ['batchRead'], '時限前照舊併');
+    await timers.fire(ENTRY_MS);
+    assert.deepEqual(await hbSend(ctx), ['batchRead'], '還有功能的提醒在讀：不提早結束');
+    slow.res([]);
+    await flush(20);
+    assert.deepEqual(await hbSend(ctx), ['regionList', 'staffList'], '這一批結束');
+  } finally { __setHomeFast(null); }
+});
 
 // ============================================================
 // 收尾

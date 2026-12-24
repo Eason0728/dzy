@@ -129,7 +129,7 @@ let lastShellPage = 'home';
 const alertCache = {};
 /** 每個模組最新一輪的首頁讀取：moduleId → 那一輪的物件。超過時限的舊一輪遲到時，靠它知道自己被取代了 */
 const homeEntryLoads = {};
-/** 首頁「再讀一次」正在確認能不能重新整理的功能：moduleId → 按下時的 homeToken */
+/** 首頁「再讀一次」正在確認能不能重新整理的功能：moduleId → 當時那一輪讀取（homeEntryLoads） */
 const homeReloads = {};
 
 // ------------------------------------------------------------
@@ -705,15 +705,18 @@ function applyLastBadges() {
   }
 }
 
-/** 首頁讀取：開始到全部結束之間才併請求（api.beginHomeBatch）；開關關閉時 api 端不併 */
+/** 首頁讀取：開始到全部結束之間才併請求（api.beginHomeBatch）；開關關閉時 api 端不併。本體滿時限還沒到的不再等它 */
 function runHomeLoads(isStale) {
   const end = beginHomeBatch();
-  Promise.all(permittedModules.map((m) => loadHomeGroup(m, isStale).catch(() => {}))).then(end, end);
+  Promise.all(permittedModules.map((m) => new Promise((done) => {
+    loadHomeGroup(m, isStale, done).catch(() => {}).then(done);
+  }))).then(end, end);
 }
 
 /** 本體讀不到（載入失敗，或超過時限還沒回來）：紀錄與卡片用同一種寫法 */
 function showHomeUnread(manifest, isStale) {
-  if (homeReloads[manifest.id] === homeToken) return;   // 正在確認能不能重新整理：卡片停在讀取中，結果由那一邊決定
+  // 正在確認能不能重新整理的那一輪：卡片停在讀取中，結果由那一邊決定。之後另起的新一輪（例：切到待處理）照常寫結果
+  if (homeReloads[manifest.id] && homeReloads[manifest.id] === homeEntryLoads[manifest.id]) return;
   if (homeFastOn()) markStaleOff(manifest.id);
   // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
   if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true, noBody: true }; onAlertsChanged(); }   // noBody：本體沒載入，「再讀一次」要重新整理才救得回來
@@ -724,7 +727,7 @@ function showHomeUnread(manifest, isStale) {
  * 首頁每一組：載模組本體 → 並行跑 badge() 與（選填的）alerts()，各自 5 秒逾時、拋錯視同算不出來
  * （spec §4.6）。badge 數字寫進卡片與側邊欄；alerts 畫成提醒列。
  */
-async function loadHomeGroup(manifest, isStale) {
+async function loadHomeGroup(manifest, isStale, onSlow) {
   const load = { late: false };
   homeEntryLoads[manifest.id] = load;
   const replaced = () => homeEntryLoads[manifest.id] !== load;
@@ -732,6 +735,7 @@ async function loadHomeGroup(manifest, isStale) {
   const dropped = () => load.late && (replaced() || !auth.getUser());
   const slow = setTimeout(() => {
     load.late = true;
+    if (onSlow) onSlow();
     if (replaced() || !auth.getUser()) return;   // 畫面交給較新的那一輪（它有自己的時限）
     console.warn(`[shell] 模組本體超過時限還沒載入，先記成讀不到：${manifest.id}`);
     showHomeUnread(manifest, isStale);
@@ -1762,8 +1766,9 @@ function toggleHomeDone() {
  */
 function retryHomeModule(id) {
   const m = permittedModules.find((x) => x.id === id);
-  if (!m || !homeUi || homeReloads[id] === homeToken) return;
+  if (!m || !homeUi) return;
   const noBody = !!(alertCache[id] && alertCache[id].noBody);
+  if (noBody && reloadBlocked()) return;   // 別的正在確認、或登出中：這張維持「暫時讀不到」可再按
   delete alertCache[id];
   layoutHome(homeUi.root);
   if (noBody) { reloadForHomeModule(m); return; }
@@ -1775,11 +1780,11 @@ function retryHomeModule(id) {
 async function reloadForHomeModule(m) {
   const tok = homeToken;
   const load = homeEntryLoads[m.id];
-  homeReloads[m.id] = tok;
+  homeReloads[m.id] = load;
   // 還要不要做：同一份首頁、還登入著、本體沒有在這段時間自己回來
   const wanted = () => tok === homeToken && currentShellPage === 'home' && !currentModule && !!auth.getUser() && !load.arrived;
   const go = await readyToReload(m.id, wanted, '再讀一次');
-  if (homeReloads[m.id] === tok) delete homeReloads[m.id];
+  if (homeReloads[m.id] === load) delete homeReloads[m.id];
   if (go) { window.location.reload(); return; }
   // 本體回來了（loadHomeGroup 自己寫結果）、有新一輪接手、已登出：都不補寫
   if (!alertCache[m.id] && homeEntryLoads[m.id] === load && !load.arrived && auth.getUser()) {
@@ -1787,14 +1792,28 @@ async function reloadForHomeModule(m) {
   }
 }
 
+/** 整頁一次只確認一組（首頁與功能頁共用） */
+let reloadChecking = false;
+/** 進行中的登出數、開始過幾次：登出要等後端，這段時間重新整理會砍掉登出請求 */
+let loggingOut = 0;
+let logoutSeq = 0;
+function reloadBlocked() { return reloadChecking || loggingOut > 0; }
+
 /**
  * 本體沒載入、要靠重新整理救回來之前（首頁「再讀一次」、功能頁「再試一次」共用）：
- * 檔案抓得到、重新整理不會弄丟東西、而且還要做（wanted）才回 true。
+ * 檔案抓得到、重新整理不會弄丟東西、而且還要做（wanted、期間沒按過登出）才回 true。呼叫前先看 reloadBlocked()。
  */
 async function readyToReload(id, wanted, retryLabel) {
-  let go = await moduleFilesReachable(id);
-  if (go && wanted()) go = await confirmReload(retryLabel);
-  return go && wanted();
+  const seq = logoutSeq;
+  const still = () => seq === logoutSeq && wanted();
+  reloadChecking = true;
+  try {
+    let go = await moduleFilesReachable(id);
+    if (go && still()) go = await confirmReload(retryLabel);
+    return go && still();
+  } finally {
+    reloadChecking = false;
+  }
 }
 
 /**
@@ -3085,7 +3104,7 @@ function moduleProblemNode(load) {
 
 /** 同一份頁面裡再 import 不會重新下載（同首頁「再讀一次」）→ 確認抓得到才整頁重新整理，網址不動＝回到同一個功能與分頁 */
 async function retryModuleLoad(load, btn) {
-  if (btn.getAttribute('aria-disabled')) return;
+  if (reloadBlocked()) return;
   btn.setAttribute('aria-disabled', 'true');   // 不用 disabled：鍵盤焦點留在鈕上
   btn.textContent = '確認中…';
   const seq = leaveSeq;
@@ -3284,6 +3303,12 @@ function showLogin() {
  *   只清本機、不打後端 logout（token 已失效；也不該因此把其他裝置一起登出）。
  */
 async function doLogout(opts) {
+  loggingOut++;
+  logoutSeq++;   // 確認到一半的重新整理一律作廢
+  try { await runLogout(opts); } finally { loggingOut--; }
+}
+
+async function runLogout(opts) {
   const expired = !!(opts && opts.expired);
   const leavingUser = auth.getUser();   // 先記下是誰（teardown／logout 之後就拿不到了）
   unmountHelperSafe();
