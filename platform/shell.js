@@ -1818,16 +1818,17 @@ async function readyToReload(id, wanted, retryLabel) {
 
 /**
  * 首頁本身與這個功能要用的程式檔現在抓不抓得到。
- * 首頁本身一定要抓到：sw.js 會用裝置上存的程式檔回應，只看程式檔判不出斷線。
+ * 一律 HEAD＋no-store，每一支都真的連網：sw.js 只攔 GET（GET 會被它改成 no-cache 重發、排在同網址卡住的那一筆後面，
+ * 伺服器好了也收不到），no-store 不用 HTTP 快取、不排隊。所以斷線、伺服器沒回都判得出來。
+ * HEAD 不讀內容：傳到一半卡住的檔會判成抓得到；重新整理後如果還是卡住，畫面再顯示讀不到。
  * 程式檔回 404 不擋：清單（preload-map.js）可能是舊版的，檔案改名／拿掉了等再久也不會出現，重新整理才拿得到新的。
  */
 async function moduleFilesReachable(id) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), HOME_PROBE_TIMEOUT_MS);
   const get = async (url, missingOk) => {
-    const res = await fetch(url, { cache: 'reload', signal: ctrl.signal });
+    const res = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
     if (!res.ok && !(missingOk && res.status === 404)) throw new Error(`HTTP ${res.status}：${url}`);
-    await res.arrayBuffer();   // 整個檔收完才算抓得到
   };
   const files = new Set([`modules/${id}/index.js`, ...(PRELOAD[id] || [])]);
   try {

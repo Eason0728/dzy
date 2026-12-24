@@ -2933,11 +2933,11 @@ function ftNet(mode = 'ok') {
     const u = String(url);
     const name = u.startsWith('file:') ? u.slice(u.indexOf('/modules/') + 1) : u;
     if (!(name === '/' || name.startsWith('modules/'))) return guard(url, opts);
-    net.calls.push({ name, cache: opts && opts.cache });
+    net.calls.push({ name, method: opts && opts.method, cache: opts && opts.cache });
     const answer = () => {
       if (net.mode === 'offline' || net.down.includes(name)) return Promise.reject(new TypeError('Failed to fetch（測試）'));
       const status = net.status[name] || 200;
-      return Promise.resolve({ ok: status < 300, status, arrayBuffer: async () => new ArrayBuffer(0) });
+      return Promise.resolve({ ok: status < 300, status });   // HEAD：沒有內容可讀
     };
     if (net.mode !== 'hang' && net.mode !== 'manual') return answer();
     // 不回的請求：跟真的 fetch 一樣，時限到（abort）才失敗
@@ -2949,7 +2949,11 @@ function ftNet(mode = 'ok') {
   net.release = async () => { net.mode = net.after || 'ok'; net.waiting.splice(0).forEach((go) => go()); await flush(20); };
   net.timeout = async () => { for (const [h, fn] of [...net.timers]) { net.timers.delete(h); fn(); } await flush(20); };
   net.names = () => net.calls.map((c) => c.name).sort();
-  net.restore = () => { globalThis.fetch = guard; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; };
+  // 每個確認請求都要是 HEAD＋no-store：GET 會被 sw.js 接走，排在卡住的那一筆後面
+  net.restore = () => {
+    globalThis.fetch = guard; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
+    for (const c of net.calls) assert.deepEqual([c.method, c.cache], ['HEAD', 'no-store'], c.name);
+  };
   return net;
 }
 
@@ -2979,7 +2983,7 @@ for (const [where, opts] of [['新外觀電腦版', {}], ['新外觀手機', { m
     await ftRetry(appEl, 'ft-late');
     ftIsLoading(appEl);
     assert.deepEqual(net.names(), FT_PROBE);
-    assert.deepEqual(net.calls.map((c) => c.cache), ['reload', 'reload']);
+    assert.deepEqual(net.calls.map((c) => [c.method, c.cache]), [['HEAD', 'no-store'], ['HEAD', 'no-store']]);
     await net.release();
     assert.equal(net.reloads, 1);
     assert.equal(late.entries.length, 1, '不再 import 一次');
