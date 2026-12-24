@@ -153,7 +153,7 @@ def main():
             pg.context.close()
 
             # 剛登入的首頁（底下沒有殼的紀錄）
-            pg = page_for('ic-lead', width, 1) if fz == 1 else page_for('admin', width, 1)
+            pg = page_for('ic-lead', width, 1) if fz == 1 else page_for('admin', width, fz)   # admin 的字體已存成特大；帶錯會多按兩次導頁，就不是剛登入
             if pg.evaluate('() => history.state && history.state.pos') == 0:
                 pg.click('[data-m-act="fav-edit"]')
                 pg.wait_for_selector('.dialog-overlay')
