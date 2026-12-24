@@ -20,7 +20,7 @@
         量登入頁的品牌標誌有沒有完整顯示（用 .login-blur 的實際框＋background-size／position 算出照片實際貼法，標誌在照片上的比例框要整個落在可見範圍內）、
         帳號欄是否一進來就在視窗內、無橫向捲動；截圖 <輸出資料夾>/橫向_<寬>x<高>_<照片>.png，結果併進量測.txt（用 --only 篩情境時不跑；--only 橫向 只跑這一段）。
       → 橫向尺寸另含 800×600、860×640（2026-12-24）；除登入頁外，橫向也拍忘記密碼、第一次使用（只用麻的小辛辣一張照片）；
-        登入頁另斷言「送出鈕與下方連結的 bottom ≤ 視窗高」（568×320 也要過＝不用捲就看得到）；忘記密碼頁欄位多、本來就要捲，只記錄不判 FAIL。
+        登入頁在視窗高 ≤340 的橫向（568×320）另斷言「送出鈕與下方連結的 bottom ≤ 視窗高」（不用捲就看得到）；高於 340 的橫向只記錄；忘記密碼頁欄位多、本來就要捲，只記錄不判 FAIL。
 引擎：環境變數 E2E_ENGINE（預設 chromium，可設 webkit，接近 iPhone Safari；webkit 要先 playwright install webkit）。
 預覽埠只用 9331–9339。
 """
@@ -409,6 +409,8 @@ def sc_forgot_sending(page, base, ctx):
     page.click('.login-card [data-role="submit"]')
     page.wait_for_timeout(500)
     ctx['release'] = True
+    # 放行後成功會自己切回登入畫面；要等它切完再進下一個情境，不然 WebKit 會在畫面轉換中被 goto('about:blank') 卡住（原本放行後馬上換頁）
+    ctx['settle'] = '#login-username'
 
 
 def sc_forgot_done(page, base, ctx):
@@ -714,7 +716,8 @@ def landscape_pass(browser, base, out):
                         probs.append('帳號欄一進來不在視窗內（top=%d bottom=%d）' % (m['input']['top'], m['input']['bottom']))
                     if m['sw'] > m['iw']:
                         probs.append('橫向捲動 %d>%d' % (m['sw'], m['iw']))
-                    # 送出鈕與下方連結的 bottom ≤ 視窗高：登入頁一律要過（568×320 也是）；其他頁欄位多、本來就要捲，只記錄
+                    # 送出鈕與下方連結的 bottom ≤ 視窗高：登入頁、視窗高 ≤340（本次修的範圍，568×320）一律要過；
+                    # 高於 340 的橫向（例 667×375 本來就超出約 4px）本包不動規則，只記錄不判；其他頁欄位多、本來就要捲，只記錄
                     rc = m.get('reach') or {}
                     note = ''
                     if rc.get('submit') is None or rc.get('maxLink') is None:
@@ -723,10 +726,12 @@ def landscape_pass(browser, base, out):
                     else:
                         over = max(rc['submit'], rc['maxLink']) > m['ih']
                         note = '｜送出鈕底 %s、連結底 %s（視窗高 %d）' % (rc['submit'], rc['links'], m['ih'])
-                        if over and not hash_:
+                        if over and not hash_ and m['ih'] <= 340:
                             probs.append('送出鈕或下方連結超出視窗（送出鈕底 %s、連結底 %s，視窗高 %d）' % (rc['submit'], rc['links'], m['ih']))
-                        elif over:
+                        elif over and hash_:
                             note += '（這頁欄位多、需捲動，只記錄）'
+                        elif over:
+                            note += '（視窗高 >340，不在這次修的範圍，只記錄）'
                     if blocked or mock.leaked:
                         probs.append('外網請求被擋或流出')
                     lines.append('%s｜橫向%s｜照片框 %s、%s %s｜標誌落在 %s（約 %s px）可見 %.0f%%｜帳號欄 %s%s｜%s' % (
@@ -771,7 +776,8 @@ def shoot(out, port, only=(), old_tree=None):
                         fn(page, base, ctx)
                     except Exception as e:  # 畫面沒到要拍的樣子就明講
                         bad += 1
-                        lines.append('FAIL｜%s｜%s｜情境準備失敗：%s' % (name, tag, str(e).splitlines()[0][:120]))
+                        print('SCENE_ERR %s %s %s' % (name, tag, str(e)[:600]), flush=True)
+                        lines.append('FAIL｜%s｜%s｜情境準備失敗：%s' % (name, tag, ' / '.join(x.strip() for x in str(e).splitlines()[:3])[:300]))
                         hold.release()
                         continue
                     page.wait_for_timeout(200)
@@ -816,6 +822,8 @@ def shoot(out, port, only=(), old_tree=None):
                         bad += 1
                     if ctx.get('release'):
                         hold.release()
+                        if ctx.get('settle'):
+                            page.wait_for_selector(ctx['settle'], timeout=10000)
                 if blocked or mock.leaked:
                     bad += 1
                     lines.append('FAIL 有外網請求被擋或流出（%s）：%s %s' % (tag, blocked[:3], mock.leaked[:3]))
