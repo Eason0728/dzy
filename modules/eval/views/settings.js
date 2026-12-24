@@ -1,6 +1,9 @@
 /**
  * 設定（platform.eval-admin，預設人資總監）：四個品牌各自的題目、正職 KPI 範本、時薪級距、等第獎金表，加上匯入舊成績。
  * 系統還沒初始化時，role admin 會看到「初始化績效評核」按鈕（evSetup，只補不覆蓋）。
+ * 品牌範圍（2026-12-25）：後端 evBankGet 回 access（Eval.gs evAdminBrands_）——下拉只列 access.brands，不能改的區塊唯讀、沒有儲存鈕；
+ * 匯入舊成績、從舊網站搬題目只給 access.manage。後端照樣自己擋，這裡只是不讓人按到會被擋的鈕。
+ * 舊後端沒有 access → 照舊四品牌全部可改（上線順序前後端誰先都不會壞）。
  */
 'use strict';
 
@@ -10,6 +13,16 @@ import { MALA_SEED } from '../seed-mala.js';
 const BRANDS = [['mala', '麻的小辛辣'], ['mzt', '墨竹亭燃麵本家'], ['yiwu', '一悟燒肉'], ['ck', '中央工廠（研發部）']];
 const SETS = [['pt_att', '計時同仁｜態度'], ['pt_perf', '計時同仁｜工作表現'], ['ft_att', '正職同仁｜態度']];
 const TITLE_HINT = 'sm＝店長、am＝區經理、fm＝廠長、rdd＝廚藝總監、ft＝其他正職（沒有自己範本的正職都用 ft）';
+const BRAND_CODES = BRANDS.map(([k]) => k);
+
+/** 後端 access → 畫面用的權限；沒有 access（舊後端）＝照舊全部可改。欄位不是 true 一律當不能（往關的方向） */
+export function settingsAccess(access) {
+  if (!access || typeof access !== 'object' || !Array.isArray(access.brands)) {
+    return { all: true, brands: BRAND_CODES.slice(), bank: true, tpl: true, wage: true, grade: true, manage: true, legacy: true };
+  }
+  const t = (k) => access[k] === true;
+  return { all: t('all'), brands: BRAND_CODES.filter((k) => access.brands.includes(k)), bank: t('bank'), tpl: t('tpl'), wage: t('wage'), grade: t('grade'), manage: t('manage'), legacy: false };
+}
 
 export function mountSettings(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -18,7 +31,8 @@ export function mountSettings(el, ctx) {
 
   async function load() {
     el.innerHTML = '<p class="ev-note">載入中…</p>';
-    const r = await ctx.api.call('eval', 'evBankGet', { brand });
+    // auto：網址上的品牌不能看時，後端改回自己能看的品牌（舊後端不認得 auto、照舊）
+    const r = await ctx.api.call('eval', 'evBankGet', { brand, auto: true });
     if (!alive) return;
     if (r && r.error === 'not_inited') {
       if (!(ctx.user && ctx.user.role === 'admin')) {   // 初始化只有系統管理者能按（審查 #12）
@@ -37,17 +51,25 @@ export function mountSettings(el, ctx) {
       });
       return;
     }
+    if (r && !r.ok && r.data && r.data.reason === 'no_brand') {
+      el.innerHTML = `<div class="card"><div class="card-title">題目設定</div><p data-role="no-brand">${esc(errText(r))}</p><p class="ev-note">題目由各品牌的主管設定；有問題請洽人資部。</p></div>`;
+      return;
+    }
     if (!r || !r.ok) { el.innerHTML = `<div class="card"><p>${esc(errText(r))}</p></div>`; return; }
     const d = r.data;
+    if (d.brand) brand = d.brand;   // 後端實際讀的品牌（auto 改過時以它為準，儲存也用它）
+    const acc = settingsAccess(d.access);
+    const brandOpts = BRANDS.filter(([k]) => acc.brands.includes(k));
     el.innerHTML = `<div class="card"><div class="field"><label class="field-label" for="ev-brand">品牌</label>
-      <select class="input" id="ev-brand">${BRANDS.map(([k, n]) => `<option value="${k}" ${k === brand ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      <p class="ev-note">每個品牌的題目、範本、時薪、等第各自獨立。改題目不會影響已送出的分數（每筆送出都存了當時的題目）。</p></div>
-      ${brand === 'mala' ? '<div class="card"><div class="card-title">從舊網站搬題目</div><p class="ev-note">一鍵載入新竹光復舊評核網站現在用的三組題目、時薪級距，以及店長（sm）、正職（ft，原「儲備幹部」）兩張 KPI 範本初版。會取代小辛辣目前在這裡的題目與表；KPI 範本載入後請對照舊網站管理區核對。</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="seed">載入小辛辣現行題目</button></div><p class="field-hint" data-role="seed-msg"></p></div>' : ''}
+      <select class="input" id="ev-brand" ${brandOpts.length <= 1 ? 'disabled' : ''}>${brandOpts.map(([k, n]) => `<option value="${k}" ${k === brand ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <p class="ev-note">每個品牌的題目、範本、時薪、等第各自獨立。改題目不會影響已送出的分數（每筆送出都存了當時的題目）。</p>
+      ${acc.all ? '' : '<p class="ev-note" data-role="own-note">你只能設定自己品牌的題目與正職 KPI 範本；時薪級距、等第獎金表由人資部、管理部設定，這裡只能看。</p>'}</div>
+      ${brand === 'mala' && acc.manage ? '<div class="card"><div class="card-title">從舊網站搬題目</div><p class="ev-note">一鍵載入新竹光復舊評核網站現在用的三組題目、時薪級距，以及店長（sm）、正職（ft，原「儲備幹部」）兩張 KPI 範本初版。會取代小辛辣目前在這裡的題目與表；KPI 範本載入後請對照舊網站管理區核對。</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="seed">載入小辛辣現行題目</button></div><p class="field-hint" data-role="seed-msg"></p></div>' : ''}
       ${SETS.map(([k, n]) => `<div class="card" data-role="bank" data-set="${k}"></div>`).join('')}
       <div class="card" data-role="tpl"></div>
       <div class="card" data-role="wage"></div>
       <div class="card" data-role="grade"></div>
-      <div class="card" data-role="import"></div>`;
+      ${acc.manage ? '<div class="card" data-role="import"></div>' : ''}`;
     // 品牌寫進網址，重新整理還停在同一個品牌（審查 #11）
     el.querySelector('#ev-brand').addEventListener('change', (e) => { brand = e.target.value; ctx.nav('settings', { brand }); });   // 換網址會觸發 onRoute 重畫（ctx.params.brand）
     const seedBtn = el.querySelector('[data-act="seed"]');
@@ -65,11 +87,44 @@ export function mountSettings(el, ctx) {
       ctx.ui.toast('已載入小辛辣現行題目、時薪與 KPI 範本', 'ok');
       load();
     });
-    SETS.forEach(([k, n]) => bankEditor(el.querySelector(`[data-role="bank"][data-set="${k}"]`), k, n, d.bank[k]));
-    tplEditor(el.querySelector('[data-role="tpl"]'), d.tpls);
-    wageEditor(el.querySelector('[data-role="wage"]'), d.wage);
-    gradeEditor(el.querySelector('[data-role="grade"]'), d.grade);
-    importer(el.querySelector('[data-role="import"]'));
+    SETS.forEach(([k, n]) => (acc.bank ? bankEditor : bankView)(el.querySelector(`[data-role="bank"][data-set="${k}"]`), k, n, d.bank[k]));
+    (acc.tpl ? tplEditor : tplView)(el.querySelector('[data-role="tpl"]'), d.tpls);
+    (acc.wage ? wageEditor : wageView)(el.querySelector('[data-role="wage"]'), d.wage);
+    (acc.grade ? gradeEditor : gradeView)(el.querySelector('[data-role="grade"]'), d.grade);
+    if (acc.manage) importer(el.querySelector('[data-role="import"]'));
+  }
+
+  // ── 唯讀（不能改的區塊：只顯示、沒有儲存鈕）──
+  const RO = '<span class="tag" data-role="ro">唯讀</span>';
+  function bankView(box, set, title, items) {
+    box.innerHTML = `<div class="card-title">${title}（${items.length} 題）${RO}</div>` + (items.length ? items.map((it, i) => `
+      <details class="ev-person"><summary><span>${i + 1}. ${esc(it.label)}</span></summary><div class="ev-body">
+        ${(it.levels || []).map((l, j) => `<p class="ev-note">${5 - j}★ ${esc(l)}</p>`).join('')}</div></details>`).join('') : '<p class="ev-note">還沒有題目。</p>');
+  }
+  function tplView(box, tpls) {
+    const titles = Object.keys(tpls);
+    let cur = titles[0] || '';
+    function draw() {
+      const items = tpls[cur] || [];
+      box.innerHTML = `<div class="card-title">正職 KPI 範本 ${RO}</div><p class="ev-note">${TITLE_HINT}。</p>
+        ${titles.length ? `<div class="field"><label class="field-label" for="ev-tpl-title">範本（職稱代碼）</label><select class="input" id="ev-tpl-title">${titles.map((t) => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+        <div class="table-wrap"><table class="table ev-table"><thead><tr><th>類型</th><th>項目</th><th>目標值</th><th>A／B／C／D 標準</th><th class="num">比重</th></tr></thead><tbody>
+        ${items.map((it) => `<tr><td>${esc(it.type)}</td><td>${esc(it.label)}</td><td>${esc(it.target || '')}</td><td>${['a', 'b', 'c', 'd'].map((k) => esc(it[k] || '')).filter((x) => x).join('／')}</td><td class="num">${Number(it.weight) || 0}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="ev-note">還沒有範本。</p>'}`;
+      const sel = box.querySelector('#ev-tpl-title');
+      if (sel) sel.addEventListener('change', (e) => { cur = e.target.value; draw(); });
+    }
+    draw();
+  }
+  function wageView(box, rows) {
+    box.innerHTML = `<div class="card-title">時薪級距（計時同仁看自己的分數落在哪一格）${RO}</div>
+      <div class="table-wrap"><table class="table ev-table"><thead><tr><th>分數區間</th><th>時薪</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function gradeView(box, rows) {
+    box.innerHTML = `<div class="card-title">考核等第 × 獎金發放基數（正職）${RO}</div>
+      <div class="table-wrap"><table class="table ev-table"><thead><tr><th>等第</th><th>最低分</th><th>獎金基數</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${esc(r.grade)}</td><td>${esc(r.min)}</td><td>${esc(r.base)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   // ── 題目 ──
