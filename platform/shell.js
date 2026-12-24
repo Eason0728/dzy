@@ -2951,9 +2951,13 @@ async function openChangePassword() {
 
 function route() {
   if (!auth.getUser()) return; // 第二道保險：沒登入絕不處理路由
-  if (mobileNavOn()) { mobileRoute(); return; }
-
   const { moduleId, viewId, params } = parseHash(window.location.hash);
+  // 登入導回要在分手機／電腦之前判斷：手機的 mobileRoute 會把沒選單的網址換成首頁，?return= 就丟了
+  if (params.return && !permittedModules.some((m) => m.id === moduleId)) {
+    const back = allManifests.find((m) => m.id === moduleId && m.openReturn === true);
+    if (back) { runOpenReturn(back, params); return; }
+  }
+  if (mobileNavOn()) { mobileRoute(); return; }
 
   // claim／forgot／apply／apply-status 是登入前畫面的路由（login.js 管）；已登入還停在這些網址就當首頁，並把網址清掉
   if (moduleId === 'claim' || moduleId === 'forgot' || moduleId === 'apply' || moduleId === 'apply-status') {
@@ -2973,8 +2977,6 @@ function route() {
 
   const manifest = permittedModules.find((m) => m.id === moduleId);
   if (!manifest) {
-    const back = params && params.return ? allManifests.find((m) => m.id === moduleId && m.openReturn === true) : null;
-    if (back) { runOpenReturn(back, params); return; }
     goHomeWithWarning();
     return;
   }
