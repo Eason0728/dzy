@@ -145,7 +145,7 @@ export function closeTopDialog() {
   return !!close;
 }
 
-/* ---- 手機：按鈕關掉對話框後，連按的第二下不可以穿到底下（下一個對話框、底部四格） ---- */
+/* ---- 手機：按鈕或灰底關掉對話框後，連按的第二下不可以穿到底下（下一個對話框、底部四格） ---- */
 
 const MOBILE_MQ = '(max-width: 860px)';
 const GHOST_MS = 400;
@@ -271,7 +271,9 @@ export function dialog(options) {
     }
 
     function onOverlayClick(e) {
-      if (e.target === overlay) close(null);
+      if (e.target !== overlay) return;
+      armGhostGuard(e);   // 點灰底關掉也要防連按：第二下不可以穿到底下的按鈕或底部四格（2026-12-25）
+      close(null);
     }
 
     let closed = false;
