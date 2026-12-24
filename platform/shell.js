@@ -2316,7 +2316,7 @@ async function renderShellPage(id) {
   await teardownCurrent();
   currentShellPage = id;
   lastShellPage = id;
-  menuState = null;
+  dropMenu();
   renderTopNav();
   clearChildren(viewNavEl);
   clearView();
@@ -2439,6 +2439,8 @@ let navLen = 0;           // 殼最後一次動歷史後的 history.length：比
 let seek = null;          // 正在往回找上層：{ want, tries, timer }
 let dialogBack = null;    // 返回手勢關對話框，正在走回原本那一筆：{ close, pos, tries, timer, go }
 let menuState = null;     // 圖示頁開著：{ manifest, el, empties, timer, revealed }（revealed＝讓開，顯示嵌入頁原本的畫面）
+/** 忘掉圖示頁。等待計時器一定要一起停：留著的話，時間到會把別的功能的圖示頁收掉、變成空白（2026-12-24） */
+function dropMenu() { if (menuState) clearTimeout(menuState.timer); menuState = null; }
 /** 動態分頁模組最近一次「有項目」的清單（嵌入頁重新連線時會先送空的，圖示頁不能跟著清空） */
 const menuTabs = {};
 /** 停在圖示頁時，嵌入頁在背景其實停在哪一個分頁 */
@@ -2696,9 +2698,8 @@ function setBehind(host, on) {
 
 function closeMenu() {
   if (!menuState) return;
-  clearTimeout(menuState.timer);
   if (menuState.el.parentNode) menuState.el.parentNode.removeChild(menuState.el);
-  menuState = null;
+  dropMenu();
   paintModuleLoad(currentHost);
 }
 
@@ -3020,7 +3021,7 @@ async function renderHome() {
   lastShellPage = 'home';
   homeFilterKeep = 'all';
   homeDoneOpenKeep = false;
-  menuState = null;
+  dropMenu();
   renderTopNav();
   clearChildren(viewNavEl);
   renderHomeCards();
@@ -3034,7 +3035,7 @@ async function mountModuleView(manifest, view, params, opts) {
   pushRecent(manifest.id);
   currentModule = manifest;
   currentView = asMenu ? null : view.id;
-  menuState = null;
+  dropMenu();
   itemExpect = null;
   clearView();
   if (asMenu) openMenu(manifest);
@@ -3484,7 +3485,7 @@ async function runLogout(opts) {
   endSeek();
   if (dialogBack) { clearTimeout(dialogBack.timer); dialogBack = null; }
   watchFrameHistory(false);
-  menuState = null;
+  dropMenu();
   navCur = null;
   for (const o of [menuTabs, menuAt]) for (const k of Object.keys(o)) delete o[k];
   allManifests = [];
