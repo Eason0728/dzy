@@ -426,6 +426,13 @@ def check_stock_report(page, mock, store, month, label):
         check(not visible(page, root + ' .report-detail-table'), '%s：折疊時明細表藏起來' % label)
         cm.click(page, fold, '全部合格・展開明細')
         check(visible(page, root + ' .report-detail-table'), '%s：按了展開看得到明細表' % label)
+        # 切換鈕有兩個狀態（「展開明細 ▾」／「收起 ▴」），按鈕稽核把兩個字樣當兩顆鈕：只點展開、留著展開狀態，
+        # 後面的掃描就會看到沒點過的「收起 ▴」（只在剛好選到全部合格月份的種子才紅，例：E2E_SEED=134825126）。
+        # 所以展開之後一定要再按一次收起，兩個狀態都點到、驗到，並把畫面還原成折疊。
+        check(page.locator(fold).inner_text() == '收起 ▴', '%s：展開後切換鈕改寫「收起 ▴」' % label)
+        cm.click(page, fold, '全部合格・收起明細')
+        check(not visible(page, root + ' .report-detail-table'), '%s：按了收起明細表藏起來' % label)
+        check(page.locator(fold).inner_text() == '展開明細 ▾', '%s：收起後切換鈕改回「展開明細 ▾」' % label)
     vault = page.evaluate("(s) => [...document.querySelectorAll(s + ' .report-vault-table td')].map(td => td.textContent)", root)
     exp_vault = [rec['change_fund'], rec['petty_cash'], str(rec['tip_amount']), rec['tip_match']]
     check(vault == exp_vault, '%s：金庫抽查 %s' % (label, vault))
