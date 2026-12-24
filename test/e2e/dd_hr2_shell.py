@@ -402,7 +402,7 @@ def main():
         check(fr is not None and fr.url == STORE + '/dzy-store/?embed=dzy&only=duty', '考勤 iframe 網址 ?embed=dzy&only=duty：%s' % (fr.url if fr else None))
         got = fr.evaluate('() => window.__got.map(m => m.data)')
         check(any(m.get('type') == 'dzy-store-sso' and m.get('ticket') == TICKET for m in got), '考勤握手：假營運系統收到 sso 券')
-        check(mock.sso_calls and all(c == {'aud': 'store'} for c in mock.sso_calls), '換券 payload 只有 aud=store')
+        check(mock.sso_calls and all(c in ({'aud': 'store', 'use': 'duty'}, {'aud': 'store', 'use': 'schedule'}) for c in mock.sso_calls), '換券 payload 只有 aud=store＋用途（duty／schedule，2026-12-24）')
         want_tabs = [t['label'] for t in scen['duty_tabs']]
         pg.wait_for_function("(n) => document.querySelectorAll('[data-role=\"view-nav\"] .nav-item').length === n", arg=len(want_tabs), timeout=8000)
         check(tabs_txt(pg) == want_tabs, '考勤頁頂＝營運系統送的隨機分頁 %s（實際 %s）' % (want_tabs, tabs_txt(pg)))

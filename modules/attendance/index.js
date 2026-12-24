@@ -1,6 +1,6 @@
 /**
  * modules/attendance/index.js — 考勤管理：嵌入營運系統「出勤核定」單一功能（&only=duty）。
- * 握手在 embed.js（與 modules/storeops/embed.js 逐字相同）。這個模組不處理 return 導回。
+ * 握手在 embed.js（與 modules/storeops/embed.js 逐字相同）。
  */
 'use strict';
 
@@ -11,7 +11,8 @@ import { mobileHooks } from './mobile.js';
 const embed = createEmbed({
   title: '考勤管理',
   query: '&only=duty',
-  allowReturn: false,
+  use: 'duty',
+  allowReturn: true,   // 獨立網址 ?only=duty 的「用管理系統帳號登入」改從這裡進（2026-12-24，原本借 #/storeops，央廚與一悟的人進不去）
   tabs: true,   // 出勤核定的子分頁畫在管理系統頁頂、跟「考勤管理」同一列，2026-10-20
   slim: true    // 不畫「只顯示出勤核定…」說明列；「在新分頁開啟」只在連不上或取不到入場券時才出現（2026-12-15）
 });
