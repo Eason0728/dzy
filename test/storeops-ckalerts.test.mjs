@@ -114,11 +114,46 @@ await t('營運系統斷線（代轉 502：連不上、上游 5xx、忙碌、不
   globalThis.fetch = async () => ({ status: 502, json: async () => { throw new Error('html'); } });
   await assert.rejects(() => mod.badge(ctx), /讀取失敗/);
 });
-await t('營運系統自己回 4xx（不收這個請求、沒權限）→ 仍是 null，不會一直顯示讀不到', async () => {
-  for (const st of [400, 401, 403, 404]) {
+await t('營運系統自己回 400／401（舊版不認得這個動作、不收這個請求）→ 仍是 null，不會一直顯示讀不到', async () => {
+  for (const st of [400, 401]) {
     fakeFetch({ ok: false, error: 'UPSTREAM_HTTP_' + st }, 502);
     assert.equal(await mod.badge(ctx), null, String(st));
   }
+});
+// 2026-12-25：代轉層自己出錯（500 INTERNAL）與營運系統的 403（金鑰不符）／404（代轉網址打錯）＝設定壞了，每個人都讀不到，要寫「暫時讀不到」。
+// 營運系統這一支對「沒權限、沒開功能、非試點店、停用或離職」一律回 200 空清單（server/index.js ckAlerts），所以它回 403／404 不會是這些人。
+await t('代轉層自己回 500（INTERNAL）／其他 5xx → badge() 丟錯；501（代轉未啟用）仍是 null', async () => {
+  for (const st of [500, 520, 522, 530]) {
+    fakeFetch({ ok: false, error: 'INTERNAL' }, st);
+    await assert.rejects(() => mod.badge(ctx), /讀取失敗/, String(st));
+    fakeFetch({ ok: false, error: 'INTERNAL' }, st);
+    assert.equal(await mod.alerts(ctx), undefined, String(st));
+  }
+  fakeFetch({ ok: false, error: 'PROXY_NOT_READY' }, 501);
+  assert.equal(await mod.badge(ctx), null);
+});
+await t('營運系統回 403（金鑰不符）／404（代轉網址打錯）→ 代轉 502 UPSTREAM_HTTP_403／404 → badge() 丟錯', async () => {
+  for (const st of [403, 404]) {
+    fakeFetch({ ok: false, error: 'UPSTREAM_HTTP_' + st }, 502);
+    await assert.rejects(() => mod.badge(ctx), /讀取失敗/, String(st));
+  }
+});
+await t('平台自己回的 403／401／400／413（沒權限、系統帳號、登入過期、請求格式）仍是 null（跟上游 403 長得不同，不可被一起改成讀不到）', async () => {
+  for (const [st, body] of [[403, { ok: false, error: '沒有權限', code: 'FORBIDDEN' }], [403, { ok: false, error: 'NO_SECRET', code: 'NO_SECRET' }],
+    [401, { ok: false, error: 'BAD_TOKEN' }], [400, { ok: false, error: 'BAD_REQUEST' }], [413, { ok: false, error: 'TOO_LARGE' }]]) {
+    fakeFetch(body, st);
+    assert.equal(await mod.badge(ctx), null, st + ' ' + JSON.stringify(body));
+  }
+});
+await t('平常的人（沒開功能、非試點店、停用或離職、系統帳號、舊版不認得動作）一律不是讀失敗', () => {
+  const normal = [
+    { ok: true, data: { ok: true, data: { items: [], asOf: 'x' } } },            // 沒開功能、非試點店、停用或離職、沒有提醒：營運系統回 200 空清單
+    { ok: false, error: '沒有權限', status: 403 },                                // 系統帳號沒有同仁編號（平台 FORBIDDEN）
+    { ok: false, error: '舊系統暫時無法連線', status: 502, upstream: 'UPSTREAM_HTTP_400' },   // 舊版營運系統不認得 ckAlerts
+    { ok: false, error: '不認得的動作', data: { code: 'BAD_INPUT' } },
+    { ok: false, error: '代轉尚未啟用', status: 501 }
+  ];
+  for (const r of normal) assert.equal(idx.ckReadFailed(r), false, JSON.stringify(r));
 });
 
 // ---- 2026-12-16 真的讀失敗：badge() 丟錯（殼走「badge 拋錯」＝首頁暫時讀不到），alerts() 仍回 undefined ----
