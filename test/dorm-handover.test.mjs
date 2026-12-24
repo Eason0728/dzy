@@ -348,6 +348,18 @@ t('calcCompensationPreview：兩項都異常未歸還 + 需清潔 → 加總含�
   );
   assert.equal(total, 2000 + 1000 + CLEANING_FEE);
 });
+t('calcCompensationPreview（2026-12-24）：正常但未歸還 → 也計價（鑰匙沒還照賠償單價；與後端 calcCompensation 同一規則）', () => {
+  const total = calcCompensationPreview([{ item: '書桌', normal: true, returned: false }], false, priceOf, CLEANING_FEE);
+  assert.equal(total, 2000);
+});
+t('calcCompensationPreview（2026-12-24）：清潔費設 0 → 勾清潔也是 0（0 不是沒設）', () => {
+  assert.equal(calcCompensationPreview([], true, priceOf, 0), 0);
+});
+t('★畫面（2026-12-24）：單價沒設定的設備要標「未設定」、說明文字不再寫「異常且未歸還」', () => {
+  const src = fs.readFileSync(new URL('../modules/dorm/views/handover.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('price_unset') && src.includes('賠償單價：未設定'), '要標示未設定單價');
+  assert.ok(!src.includes('異常且未歸還者依簽約時'), '舊說明還在');
+});
 t('calcCompensationPreview：空清單、不需清潔 → 0', () => {
   assert.equal(calcCompensationPreview([], false, priceOf, CLEANING_FEE), 0);
 });

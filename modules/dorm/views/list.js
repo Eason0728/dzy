@@ -304,6 +304,11 @@ export function mountList(root, ctx) {
       }
     } else if (c.status === '待簽') {
       td.appendChild(el('span', { class: 'tag tag-warn', text: '待簽' }));
+      // 2026-12-24 主管定案：連結過期（30 天）未簽的待簽合約不再占床位；後端 list 帶 link_expired
+      if (c.link_expired === true) {
+        td.appendChild(el('span', { class: 'tag tag-danger', text: '連結已過期' }));
+        td.appendChild(el('div', { class: 'dl-sub', text: '30 天沒簽，已不占床位；要重發請刪除後重新建單' }));
+      }
     } else {
       td.appendChild(escEl(ctx, 'span', { class: statusTagClass(c.status) }, c.status));
     }

@@ -260,8 +260,8 @@ function appendGiveCopyButton(ctx, container, token, isDestroyed) {
 // ============================================================
 
 /**
- * 賠償金額「預覽」——對齊 Handover.gs calcCompensation() 75-90 行（見檔頭行號）：
- * 已歸還一律視為 0，只有「異常（normal===false）且未歸還（returned===false）」才計價；
+ * 賠償金額「預覽」——對齊 Handover.gs calcCompensation()（2026-12-24 主管定案）：
+ * 已歸還一律視為 0，只要「未歸還（returned===false）」就計價（不管正常或異常，例如鑰匙沒還也照賠）；
  * 勾選需清潔（needCleaning）另加清潔費。真正寫進試算表的金額一律由後端 calcCompensation()
  * 權威重算（Handover.gs 76 行註解：「金額一律以後端 settings 重算，不信任前端傳來的總額」），
  * 這裡只是送出前給人看的預覽，數字要跟後端算出來的一致，這正是這條驗收的重點。
@@ -274,7 +274,7 @@ function appendGiveCopyButton(ctx, container, token, isDestroyed) {
 export function calcCompensationPreview(items, needCleaning, priceOf, cleaningFee) {
   let total = 0;
   (items || []).forEach((it) => {
-    if (it && it.normal === false && it.returned === false) {
+    if (it && it.returned === false) {
       total += Number(priceOf(it.item)) || 0;
     }
   });
@@ -392,7 +392,8 @@ export function mountHandover(root, ctx) {
     clearContainer();
 
     const priceMap = {};
-    equip.forEach((x) => { priceMap[x.item] = Number(x.price) || 0; });
+    const unsetMap = {};   // 賠償單價「沒設定」的設備（後端 price_unset）：未歸還時照 0 計並標示
+    equip.forEach((x) => { priceMap[x.item] = Number(x.price) || 0; unsetMap[x.item] = x.price_unset === true; });
     const priceOf = (item) => priceMap[item] || 0;
 
     // itemStates[i] 對應 equip[i]：{normal, returned, note}，normal/returned 未點選前是 undefined。
@@ -400,7 +401,7 @@ export function mountHandover(root, ctx) {
     let cleanOn = false;
 
     container.appendChild(el('div', { class: 'card-title', text: '退宿點交' }));
-    container.appendChild(el('p', { class: 'field-hint', text: '請與宿舍長一起逐項確認。設備完好歸還即不需賠償；異常且未歸還者依簽約時的賠償單價計算。' }));
+    container.appendChild(el('p', { class: 'field-hint', text: '請與宿舍長一起逐項確認。設備已歸還即不需賠償；未歸還者依賠償單價計算。' }));
 
     const itemsList = el('ul', { id: 'dorm-handover-items' });
     const totalEl = el('p', { id: 'dorm-handover-total' });
@@ -410,7 +411,7 @@ export function mountHandover(root, ctx) {
       const it = equip[idx];
       const state = itemStates[idx];
       const nameSpan = escEl(ctx, 'span', {}, it.item);
-      const priceSpan = el('span', { class: 'field-hint', text: '　賠償單價 ' + ctx.fmt.money(priceOf(it.item)) + ' 元' });
+      const priceSpan = el('span', { class: 'field-hint', text: unsetMap[it.item] ? '　賠償單價：未設定（未歸還依 0 元計）' : '　賠償單價 ' + ctx.fmt.money(priceOf(it.item)) + ' 元' });
       const head = el('div', { class: 'card-row' }, [nameSpan, priceSpan]);
 
       const normalToggle = buildToggle('正常', '異常', state.normal, (v) => onNormalChange(idx, v));
@@ -462,8 +463,8 @@ export function mountHandover(root, ctx) {
       itemStates[idx].returned = v;
       // 對齊舊版 handover.html 154-160 行：選「未歸還」時，若尚未明確點過「正常」，
       // 自動視為異常（沒歸還的東西無從點收為正常）。
-      // 2026-10-30 Eason 照推薦：維持「未歸還一律計價」（賠償以 Handover.gs calcCompensation 為準），
-      // 「正常＋未歸還」這種點法不另外處理——畫面在清單旁直接寫明未歸還就會照賠償單價計價（#dorm-handover-items-hint）。
+      // 2026-10-30 Eason 照推薦：維持「未歸還一律計價」（賠償以 Handover.gs calcCompensation 為準）；
+      // 2026-12-24 主管定案：後端「正常＋未歸還」也照單價計，預覽（calcCompensationPreview）同步改成只看 returned。
       if (v === false && itemStates[idx].normal !== false) {
         itemStates[idx].normal = false;
       }

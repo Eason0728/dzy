@@ -656,6 +656,26 @@ await at('空清單：後端回傳空陣列 → 顯示空狀態文字，表格�
   unmount();
 });
 
+await at('連結已過期（2026-12-24）：待簽且後端標 link_expired → 多一個「連結已過期」標籤與說明；沒過期的待簽不顯示', async () => {
+  const root = new FakeElement('div');
+  const contracts = [
+    makeContract({ contract_id: 'C0010', status: '待簽', link_expired: true }),
+    makeContract({ contract_id: 'C0011', status: '待簽', link_expired: false }),
+    makeContract({ contract_id: 'C0012', status: '待簽' })
+  ];
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const unmount = mountList(root, ctx);
+  await flush();
+  fireClick(allByDataAttr(root, 'data-seg', 'all')[0]);
+  const rows = allByDataAttr(root, 'data-role', 'contract-row');
+  assert.equal(rows.length, 3);
+  assert.ok(findByText(rows[0], '連結已過期'), '過期待簽要標「連結已過期」');
+  assert.ok(findByText(rows[0], '待簽'), '仍顯示待簽（不改資料）');
+  assert.equal(findByText(rows[1], '連結已過期'), null, '沒過期不標');
+  assert.equal(findByText(rows[2], '連結已過期'), null, '舊後端沒帶欄位也不標');
+  unmount();
+});
+
 // ============================================================
 // H. badge()：30 天內到期的「在住」合約數
 // ============================================================
