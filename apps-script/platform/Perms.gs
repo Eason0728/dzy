@@ -378,6 +378,19 @@ function permPayrollAllDeptOf_(ladder, depts, title) {
   });
   return hit;
 }
+/**
+ * 兼任身分 {dept, title} 是否有效（2026-12-25 抽出；permCompute_ 的兼任身分與排班 StoreOps.gs stfIsSchedAll_ 共用同一套）：
+ * 部門存在且啟用；職稱存在、啟用、屬於總部階梯（hq）。中央工廠 ck 沒有職稱 → false。
+ * depts／titles＝{代碼:{active, parent}}：permOrgIndex_ 的 depts／titles，或 Staff.gs stfReadOrg_ 的 dept／title（欄位同義）。
+ */
+function permExtraRoleOk_(x, depts, titles) {
+  if (!x || !permStr_(x.title)) return false;
+  var d = permStr_(x.dept);
+  var def = d && depts ? depts[d] : null;
+  if (!def || def.active === false) return false;
+  var tx = titles ? titles[permStr_(x.title)] : null;
+  return !!(tx && tx.active !== false && permStr_(tx.parent) === 'hq');
+}
 /** 部門在 PERM_PAYROLL_ALL_DEPTS 的順序（排序用；不在名單＝排最後） */
 function permPayrollDeptRank_(dept) {
   var i = Object.keys(PERM_PAYROLL_ALL_DEPTS).indexOf(permStr_(dept));
@@ -535,9 +548,7 @@ function permCompute_(input) {
       return { dept: i === -1 ? s : s.slice(0, i).trim(), title: t === 'hm' || t === 'hs' ? t : 'hs' };
     });
   roles.forEach(function (x) {
-    if (!x || !x.title || !deptOk(x.dept)) return;   // 中央工廠 ck 沒有職稱、不是部門：不產生身分
-    var tx = org.titles && org.titles[x.title];
-    if (!tx || tx.active === false || permStr_(tx.parent) !== 'hq') return;
+    if (!permExtraRoleOk_(x, org.depts, org.titles)) return;   // 部門、職稱要有效；中央工廠 ck 沒有職稱、不是部門：不產生身分
     var dd = {}; dd[permStr_(x.dept)] = true;
     idents.push({ ladder: 'hq', title: x.title, depts: dd, extra: true });
   });

@@ -174,15 +174,20 @@ function stfIsHrStaff_(p) {
  * 含主要部門填管理部的董事長／執行長／總經理）。2026-12-06 主管定案人資部同仁（主要部門 hr）；2026-12-25 主管指示
  * 「人資同仁跟總監跟管理部要人資六個功能全開」＝加管理部、並含兼任部門。
  * p＝{status, dept, title, extra}；extra＝兼任欄拆開的字串陣列（storePeople_ 的 p.extra；'mgmt:hs' 這種格式，見 Staff.gs stfExtraRoles_）。
+ * org＝stfReadOrg_() 結果（省略就自己讀）。兼任身分要有效（部門、職稱啟用、職稱屬總部階梯）：跟薪酬同一支 Perms.gs permExtraRoleOk_；
+ * 主要部門管理部也要啟用（同 permCompute_ 的部門檢查）。
  * 只拿來給排班：考勤核定、作廢、權限設定、個別例外仍只認 stfIsHrHead_（主要部門 hr 的總監）。
  */
 var STORE_SCHED_ALL_DEPTS = ['hr', 'mgmt'];   // 'mgmt'＝Staff.gs STF_MGMT_DEPT（寫字面值：Apps Script 檔案載入順序不保證 Staff.gs 先跑）
-function stfIsSchedAll_(p) {
+function stfIsSchedAll_(p, org) {
   if (stfIsHrStaff_(p)) return true;   // 主要部門 hr：2026-12-06 那一條，照舊只走 stfIsHrStaff_
   if (!p || stfStr_(p.status) !== 'active') return false;
-  if (stfStr_(p.dept) === 'mgmt') return true;   // 主要部門管理部（任何職稱）
+  var o = org || stfReadOrg_();
+  var mg = o && o.dept ? o.dept.mgmt : null;
+  if (stfStr_(p.dept) === 'mgmt' && mg && mg.active !== false) return true;   // 主要部門管理部（任何職稱；部門要啟用）
+  if (typeof permExtraRoleOk_ !== 'function') return false;   // 共用的有效性檢查不在＝不認兼任（往關的方向）
   return stfExtraRoles_(Array.isArray(p.extra) ? p.extra : [], stfStr_(p.title)).some(function (r) {
-    return STORE_SCHED_ALL_DEPTS.indexOf(r.dept) !== -1;
+    return STORE_SCHED_ALL_DEPTS.indexOf(r.dept) !== -1 && permExtraRoleOk_(r, o.dept, o.title);
   });
 }
 
@@ -1216,7 +1221,7 @@ function storeIdent_(sub) {
   var admin = String(user.role) === 'admin';
   var perms = p ? storePermsOf_(p) : [];
   var hrHead = p ? stfIsHrHead_(p) : false;
-  var hrSched = p ? stfIsSchedAll_(p) : false;   // 人資部同仁排所有單位的班（2026-12-06）＋人資部／管理部全部職稱（含兼任，2026-12-25）：只進 ident.hr_sched，不進 flags（考勤名單照舊）
+  var hrSched = p ? stfIsSchedAll_(p, org) : false;   // 人資部同仁排所有單位的班（2026-12-06）＋人資部／管理部全部職稱（含兼任，2026-12-25）：只進 ident.hr_sched，不進 flags（考勤名單照舊）
   var flags = { admin: admin, hrHead: hrHead, attExtra: perms.indexOf(STORE_PERM_ATT_EXTRA) !== -1 };
   var me = p || { emp: '', status: 'active', unit: '', dept: '', title: '' };
   var people = (p || admin) ? storePeople_() : [];
@@ -1443,7 +1448,7 @@ function storeSchedGate_(values) {
   if (stfIsHrHead_(p)) return true;
   if (stfIsHrStaff_(p)) return true;   // 人資部同仁（任何職稱）排所有單位的班（2026-12-06 主管定案；ident.hr_sched）
   // 人資部／管理部（主要或兼任、任何職稱，2026-12-25 主管指示）（同一個判斷 stfIsSchedAll_；兼任欄只在這裡才讀）
-  if (stfIsSchedAll_({ status: 'active', dept: p.dept, title: p.title, extra: stfSplitCodes_(stfReadExtraMap_()[stfNormEmp_(values[STF_COL.emp_no])]) })) return true;
+  if (stfIsSchedAll_({ status: 'active', dept: p.dept, title: p.title, extra: stfSplitCodes_(stfReadExtraMap_()[stfNormEmp_(values[STF_COL.emp_no])]) }, stfReadOrg_())) return true;
   if (storeRowActingPilot_(values, storePilotUnits_()).length) return true;   // 兼任店長（Q1 A：可排兼任店的班）
   if (storeSchedViewGate_(values)) return true;   // 督導／總監「只看」名單非空＝唯讀看班表（2026-10-25 Eason）
   if (storeRowPerms_(values).indexOf(STORE_PERM_ATT_VOID) !== -1) return true;   // 考勤作廢＝唯讀看門市班表（2026-11-13 Eason 第 6 題 A）

@@ -438,6 +438,28 @@ const dropHr = (id) => { if (!id || typeof id !== 'object') return id; const { h
   const P = (status, dept, title, extra) => ({ status, dept, title, extra });
   ok(['hs', 'hm', 'ceo', 'gm', 'chair'].every((t) => sb.stfIsSchedAll_(P('active', 'mgmt', t)) && sb.stfIsSchedAll_(P('active', 'hr', t))) && sb.stfIsSchedAll_(P('active', 'it', 'hm', ['mgmt:hm'])) && sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt'])) && sb.stfIsSchedAll_(P('active', 'it', 'hs', ['hr:hs'])) && sb.stfIsSchedAll_(P('active', 'mgmt', 'ceo', ['hr:hm'])) && sb.stfIsSchedAll_(P('active', '', 'ceo', ['hr'])), '7 stfIsSchedAll_：人資部／管理部任何職稱、兼任 hr 或 mgmt（含舊格式只寫代碼）→ true');
   ok(!sb.stfIsSchedAll_(P('active', 'it', 'ceo')) && !sb.stfIsSchedAll_(P('active', '', 'chair')) && !sb.stfIsSchedAll_(P('active', 'fin', 'hs', ['fin:hm'])) && !sb.stfIsSchedAll_(P('active', 'it', 'hs', ['ck'])) && !sb.stfIsSchedAll_(P('disabled', 'mgmt', 'hs')) && !sb.stfIsSchedAll_(P('disabled', 'it', 'hs', ['mgmt:hs'])) && !sb.stfIsSchedAll_(null), '7 stfIsSchedAll_：別部門又沒兼任 hr／mgmt、兼任中央工廠、停用、空 → false');
+  // 兼任身分要有效（Codex B4；跟薪酬同一支 permExtraRoleOk_）：部門停用、職稱停用 → 不算
+  const ORGX = (o) => ({ dept: Object.assign({ hr: { active: true, parent: 'dzy-hq' }, mgmt: { active: true, parent: 'dzy-hq' }, it: { active: true, parent: 'dzy-hq' } }, o.dept || {}),
+    title: Object.assign({ hs: { active: true, parent: 'hq' }, hm: { active: true, parent: 'hq' }, ceo: { active: true, parent: 'hq' } }, o.title || {}) });
+  ok(sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt:hs']), ORGX({})) && sb.stfIsSchedAll_(P('active', 'it', 'hs', ['hr:hm']), ORGX({})) && sb.stfIsSchedAll_(P('active', 'mgmt', 'ceo'), ORGX({})), '7 前置：組織全部啟用時兼任 mgmt:hs、hr:hm、主要部門管理部 → true');
+  ok(!sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt:hs']), ORGX({ dept: { mgmt: { active: false } } })), '7 ★兼任到已停用的管理部 → false', null);
+  ok(!sb.stfIsSchedAll_(P('active', 'it', 'hs', ['hr:hs']), ORGX({ dept: { hr: { active: false } } })), '7 ★兼任到已停用的人資部 → false');
+  ok(!sb.stfIsSchedAll_(P('active', 'it', 'hs', ['hr:hm']), ORGX({ title: { hm: { active: false, parent: 'hq' } } })), '7 ★兼任職稱（總監）已停用 → false');
+  ok(!sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt:hs']), ORGX({ title: { hs: { active: true, parent: 'store' } } })), '7 兼任職稱不屬總部階梯 → false');
+  ok(!sb.stfIsSchedAll_(P('active', 'mgmt', 'ceo'), ORGX({ dept: { mgmt: { active: false } } })), '7 主要部門管理部已停用 → false（同 permCompute_ 的部門檢查）');
+  ok(!sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt:hs']), { dept: {}, title: {} }), '7 組織查不到該部門 → false');
+  // 端到端：組織表把管理部／人資部停用 → 兼任的人 ident.hr_sched 與排班選單跟著拿掉
+  const orgRow = (code) => sheets.org._data.find((r) => r[0] === 'dept' && r[1] === code);
+  ok(!!orgRow('mgmt') && !!orgRow('hr'), '7 前置：假組織表有管理部、人資部');
+  const oldM = orgRow('mgmt')[7];
+  orgRow('mgmt')[7] = 'FALSE'; sb.permActingReset_();
+  ok(app.ident('DZY403').hr_sched === false && !sched('DZY403') && app.ident('DZY406').hr_sched === true, '7 ★管理部停用：兼任管理同仁（沒有打卡對照）hr_sched=false、沒有排班選單；兼任人資同仁不受影響', [app.ident('DZY403').hr_sched, sched('DZY403')]);
+  orgRow('mgmt')[7] = oldM;
+  const oldH = orgRow('hr')[7];
+  orgRow('hr')[7] = 'FALSE'; sb.permActingReset_();
+  ok(app.ident('DZY406').hr_sched === false && !sched('DZY406'), '7 ★人資部停用：兼任人資同仁（沒有打卡對照）hr_sched=false、沒有排班選單', [app.ident('DZY406').hr_sched, sched('DZY406')]);
+  orgRow('hr')[7] = oldH; sb.permActingReset_();
+  ok(app.ident('DZY403').hr_sched === true && app.ident('DZY406').hr_sched === true, '7 組織改回啟用：兩位恢復');
 })();
 
 // ============================================================
