@@ -23,12 +23,18 @@ class M(MockBackend):
     def platform_action(self, action, body):
         if action == 'ssoTicket':
             return {'ok': True, 'data': {'ticket': 'c0ffee' + '0' * 58, 'expires_in': 60}}
+        if action == 'listRoles':
+            return {'ok': True, 'data': {'roles': [{'role': 'admin', 'name_zh': '系統管理者'}, {'role': 'accountant', 'name_zh': '會計'}]}}
+        if action == 'listUsers':
+            return {'ok': True, 'data': {'users': [{'id': 'u-test', 'username': 'test-user', 'name': '測試帳號', 'role': 'accountant', 'node': 'hq', 'active': True}]}}
         return super().platform_action(action, body)
 
     def proxy(self, body):
         if body.get('action') == 'markOpsRest':
             self.marks = getattr(self, 'marks', []) + [body.get('payload')]
             return 200, {'ok': True}
+        if body.get('action') == 'ckAlerts' and getattr(self, 'store_down', ''):
+            return 502, {'ok': False, 'error': self.store_down}
         return super().proxy(body)
 
 
@@ -187,6 +193,43 @@ def main():
             back(pg)
             check((b, wait_hash(pg, '#/apps')) == ('#/attendance', '#/apps'), '嵌入頁（等 %dms）：之後返回 圖示頁 → 功能頁 %s' % (wait, (b, hash_(pg))))
             pg.context.close()
+
+        # 人員管理自己做的兩個視窗（registerDialog）
+        pg = page_for('admin')
+        pg.click('[data-m-tab="apps"]')
+        pg.click('[data-role="m-grid"][data-kind="apps"] [data-role="m-tile"][data-module="users"]')
+        pg.wait_for_selector('[data-role="add-user"]:visible')
+        pg.wait_for_selector('.loading-overlay', state='detached')
+        here = hash_(pg)
+        ACT = "(a) => document.querySelector('[data-action=\"' + a + '\"]').click()"
+        for name, opener in (('新增', lambda: pg.click('[data-role="add-user"]')), ('編輯', lambda: pg.evaluate(ACT, 'edit-user')), ('密碼', lambda: pg.evaluate(ACT, 'reset-password'))):
+            opener()
+            pg.wait_for_selector('.dialog-overlay')
+            back(pg)
+            check((dialogs(pg), hash_(pg)) == (0, here), '人員管理「%s」：返回只關視窗 %s' % (name, (dialogs(pg), hash_(pg))))
+        pg.click('[data-role="add-user"]')
+        pg.wait_for_selector('.dialog-overlay')
+        pg.click('.dialog-overlay [data-role="cancel"]')
+        check(dialogs(pg) == 0, '人員管理：按取消照常關')
+        back(pg)
+        check(wait_hash(pg, '#/apps') == '#/apps', '人員管理：沒有視窗時返回照常退 %s' % hash_(pg))
+        check(not pg.errs, '人員管理：沒有程式錯誤 %s' % pg.errs[:3])
+        pg.context.close()
+
+        # 營運系統斷線：首頁要寫讀不到；營運系統只是不收（4xx）不算
+        for width in (390, 1280):
+            for err, want in (('UPSTREAM_UNREACHABLE', True), ('UPSTREAM_HTTP_400', False)):
+                mock.store_down = err
+                pg = page_for('ic-lead', width)
+                CARD = "() => { const c = document.querySelector('[data-role=\"module-card\"][data-module=\"storeops\"]'); return c ? c.textContent : ''; }"
+                pg.wait_for_timeout(3000)
+                txt = pg.evaluate(CARD)
+                check(bool(txt) and ('讀不到' in txt) == want, '%d 營運系統 %s：首頁營運工具%s寫讀不到「%s」' % (width, err, '要' if want else '不', txt[:80]))
+                if width == 390:
+                    head = pg.evaluate("() => (document.body.innerText.match(/(\\d+) 個功能暫時讀不到/) || [])[1]")
+                    check(head == ('2' if want else '1'), '390 營運系統 %s：首頁第一句的讀不到家數 %s（假後端本來就有 1 個）' % (err, head))
+                pg.context.close()
+        mock.store_down = ''
 
         # 電腦寬度：照舊（返回換頁、對話框不受影響；第二下照常點得到底下）
         pg = page_for('admin', 1280)
