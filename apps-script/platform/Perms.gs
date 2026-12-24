@@ -66,6 +66,13 @@ var PERM_PAYROLL_ALL_DEPTS = { fin: '*', hr: '*', mgmt: '*' };
 // 2026-12-25 主管指示（C1ALT）：稽核填寫範圍收成本品牌／負責區域的職稱（階梯:職稱）。只有主要身分是這三種的人會被收；
 //   其他任何人（店長、廠長、廚藝總監…另外被給了 audit.write）照改動前的行為＝全部。判斷見 permAuditWriteScoped_。
 var PERM_AUDIT_SCOPED_TITLES = ['store:am', 'office:osv', 'office:odir'];
+// 2026-12-25 主管指示（調撥管理只給墨竹亭、小辛辣兩個品牌的總監）：規則可以限定品牌。
+//   寫法：perm_map 的「部門」欄填 brand:<品牌代碼>（例 brand:mzt），只准門市（store）、品牌辦公室（office）兩種階梯；部門欄空白＝不分品牌（照舊）。
+//   不另加欄位：舊版程式只讀前 8 欄，新欄位會被忽略而把限定品牌的規則當成不分品牌（放寬）；寫在部門欄時舊版拿它去比部門代碼、永遠比不到＝這條規則不生效（只會收窄）。
+//   品牌＝本人「主要單位」的品牌歸屬（org 單位列的 parent），兼任身分（一律是總部）不適用；品牌要存在、啟用、底下有啟用中的品牌辦公室（permRuleBrandOk_）。
+var PERM_RULE_BRAND_PREFIX = 'brand:';
+var PERM_RULE_BRAND_RE = /^brand:([A-Za-z0-9_-]{1,40})$/;
+var PERM_RULE_BRAND_LADDERS = ['store', 'office'];
 
 var PERM_SHEET_MAP = 'perm_map';
 var PERM_SHEET_EX = 'perm_ex';
@@ -411,6 +418,37 @@ function permPayrollStoresOf_(perms) {
   out.sort();
   return out;
 }
+/** 規則「部門」欄是不是限定品牌的寫法（brand: 開頭，不論後面合不合法） */
+function permRuleIsBrand_(dept) { return permStr_(dept).indexOf(PERM_RULE_BRAND_PREFIX) === 0; }
+/** 規則「部門」欄 brand:<代碼> → 品牌代碼；不是這種寫法或格式不對（空白、多值、怪字元）→ '' */
+function permRuleBrand_(dept) {
+  var m = PERM_RULE_BRAND_RE.exec(permStr_(dept));
+  return m ? m[1] : '';
+}
+/**
+ * 規則可以限定的品牌：org（permOrgIndex_ 形狀，要有 brands）裡存在、啟用，而且底下至少有一個啟用中的品牌辦公室（office 階梯單位）。
+ * 央廚、總部沒有品牌辦公室，自然不算。org 沒帶 brands（舊呼叫端）＝一律不算（fail closed）。
+ */
+function permRuleBrandOk_(code, org) {
+  var c = permStr_(code);
+  var b = c && org && org.brands ? org.brands[c] : null;
+  if (!b || b.active === false) return false;
+  var units = org.units || {};
+  return Object.keys(units).some(function (k) {
+    var u = units[k];
+    return u && u.active !== false && permStr_(u.ladder) === 'office' && permStr_(u.parent) === c;
+  });
+}
+/**
+ * 限定品牌的規則有沒有對到這個身分：規則階梯是門市／品牌辦公室、身分是主要身分（不是兼任）、
+ * 品牌合法（permRuleBrandOk_）、本人主要單位的品牌＝規則的品牌。unitBrand＝本人主要單位的 parent。
+ */
+function permRuleBrandHit_(dept, ladder, ident, unitBrand, org) {
+  var b = permRuleBrand_(dept);
+  if (!b || !ident || ident.extra) return false;
+  if (PERM_RULE_BRAND_LADDERS.indexOf(permStr_(ladder)) === -1) return false;
+  return permStr_(unitBrand) === b && permRuleBrandOk_(b, org);
+}
 function permIsActive_(v) {
   if (v === true) return true;
   return permStr_(v).toUpperCase() === 'TRUE';
@@ -565,9 +603,16 @@ function permCompute_(input) {
     var perm = permStr_(r.perm);
     if (!permIsGrantable_(perm)) return;
     var rl = permStr_(r.ladder), rt = permStr_(r.title), rd = permStr_(r.dept);
-    var hits = idents.filter(function (id) { return !!id.ladder && rl === id.ladder && (rt === '*' || rt === id.title) && (rd === '' || !!id.depts[rd]); });
+    // 2026-12-25 限定品牌的規則（部門欄 brand:<代碼>）：只比主要身分的品牌（permRuleBrandHit_）；格式不對的 brand: 一律不生效
+    var byBrand = permRuleIsBrand_(rd);
+    var hits = idents.filter(function (id) {
+      if (!id.ladder || rl !== id.ladder || !(rt === '*' || rt === id.title)) return false;
+      if (byBrand) return permRuleBrandHit_(rd, rl, id, brand, org);
+      return rd === '' || !!id.depts[rd];
+    });
     if (!hits.length) return;
-    var src = { perm: perm, source: (rd !== '' && rt === '*') ? 'dept' : 'title' };
+    var src = { perm: perm, source: (!byBrand && rd !== '' && rt === '*') ? 'dept' : 'title' };
+    if (byBrand) src.brand = permRuleBrand_(rd);   // 「我的權限」與查同仁顯示「限某品牌」
     if (!hits.some(function (id) { return !id.extra; })) src.via = 'extra';   // 只因兼任部門拿到
     if (perm === 'audit.write' && hits.some(function (id) { return id.extra; })) auditWriteByExtra = true;   // 稽核填寫另有兼任身分來源（permAuditWriteScoped_）
     if (permStr_(r.rule_id)) src.rule_id = permStr_(r.rule_id);
@@ -723,6 +768,11 @@ function permValidateRule_(rule, org, isAdmin) {
     if (!t || t.active === false || permStr_(t.parent) !== ladder) return permErr_('bad_target', '這個職稱不屬於所選的單位階梯，或已停用');
   }
   var dept = permStr_(rule.dept);
+  if (permRuleIsBrand_(dept)) {   // 2026-12-25 限定品牌：只准門市、品牌辦公室；品牌要合法（存在、啟用、有品牌辦公室）
+    if (PERM_RULE_BRAND_LADDERS.indexOf(ladder) === -1) return permErr_('bad_target', '只有門市、品牌辦公室能限定品牌');
+    if (!permRuleBrandOk_(permRuleBrand_(dept), org)) return permErr_('bad_target', '這個品牌不存在、已停用，或沒有品牌辦公室');
+    return null;
+  }
   if (dept !== '') {
     if (ladder !== 'hq') return permErr_('bad_target', '只有總部能指定部門');
     var d = org.depts && org.depts[dept];
@@ -832,7 +882,7 @@ function permLoadTables_() {
  * （停用的也收進來，帶 active 旗標；驗證看旗標、計算只看 ladder／parent）
  */
 function permOrgIndex_() {
-  var out = { units: {}, titles: {}, depts: {} };
+  var out = { units: {}, titles: {}, depts: {}, brands: {} };   // brands：2026-12-25 規則限定品牌用（permRuleBrandOk_）
   var sh = SpreadsheetApp.getActive().getSheetByName('org');
   if (!sh) return out;
   var last = sh.getLastRow();
@@ -846,6 +896,7 @@ function permOrgIndex_() {
     if (kind === 'unit') out.units[code] = { ladder: permStr_(r[4]), parent: permStr_(r[3]), active: active };
     else if (kind === 'title') out.titles[code] = { parent: permStr_(r[3]), rank: Number(r[5]) || 0, active: active };
     else if (kind === 'dept') out.depts[code] = { parent: permStr_(r[3]), active: active };
+    else if (kind === 'brand') out.brands[code] = { active: active };
   });
   if (typeof stfUnitTitleRules_ === 'function') out.unitRules = stfUnitTitleRules_(function (c) { return !!out.titles[c] && out.titles[c].active; });
   return out;

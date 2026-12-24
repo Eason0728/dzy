@@ -139,12 +139,17 @@ function permAcCounts_(permOrg, keys) {
     if (permOrg.unitRules && typeof stfTitleUnitOk_ === 'function' && !stfTitleUnitOk_(permOrg.unitRules, st.title, st.unit)) return;
     // 身分：主要＋每個兼任部門（2026-11-02，同 permCompute_：兼任＝總部階梯、該部門、選的職稱）；同一人命中同一鍵只算一次
     var deptOk = function (d) { d = permStr_(d); var def = d && permOrg.depts[d]; return !!(def && def.active !== false); };
-    var ids = [{ ladder: ladder, title: st.title, dept: deptOk(st.dept) ? permStr_(st.dept) : '' }];
+    var ids = [{ ladder: ladder, title: st.title, dept: deptOk(st.dept) ? permStr_(st.dept) : '', brand: permStr_(unit.parent) }];
     (st.extra_roles || []).forEach(function (x) {
-      if (x && x.title && deptOk(x.dept) && permOrg.titles[x.title] && permStr_(permOrg.titles[x.title].parent) === 'hq') ids.push({ ladder: 'hq', title: x.title, dept: permStr_(x.dept) });
+      if (x && x.title && deptOk(x.dept) && permOrg.titles[x.title] && permStr_(permOrg.titles[x.title].parent) === 'hq') ids.push({ ladder: 'hq', title: x.title, dept: permStr_(x.dept), extra: true });
     });
     parsed.forEach(function (k) {
-      if (!ids.some(function (id) { return k.ladder === id.ladder && (k.title === '*' || k.title === id.title) && (k.dept === '' || k.dept === id.dept); })) return;
+      if (!ids.some(function (id) {
+        if (k.ladder !== id.ladder || !(k.title === '*' || k.title === id.title)) return false;
+        // 2026-12-25 限定品牌（brand:<代碼>）：同 permCompute_，只比主要身分的品牌（permRuleBrandHit_）
+        if (permRuleIsBrand_(k.dept)) return permRuleBrandHit_(k.dept, k.ladder, id, id.brand, permOrg);
+        return k.dept === '' || k.dept === id.dept;
+      })) return;
       counts[k.key]++;
     });
   });
@@ -163,8 +168,33 @@ function permAcCountKeys_(org, rules) {
     add('hq', d.code, '*');
     titles.forEach(function (t) { if (t.parent === 'hq') add('hq', d.code, t.code); });
   });
+  // 2026-12-25 限定品牌：門市、品牌辦公室每個職稱 × 每個可限定的品牌（permAcRuleBrands_），畫面選品牌時就有人數
+  var brands = permAcRuleBrands_(org);
+  titles.forEach(function (t) {
+    if (PERM_RULE_BRAND_LADDERS.indexOf(t.parent) === -1) return;
+    brands.forEach(function (b) { add(t.parent, PERM_RULE_BRAND_PREFIX + b.code, t.code); });
+  });
   rules.forEach(function (r) { add(r.ladder, r.dept, r.title); });
   return out;
+}
+
+/** 規則可以限定的品牌：[{code, name}]（org 分頁順序；條件同 permRuleBrandOk_）。org＝stfReadOrg_() 形狀 */
+function permAcRuleBrands_(org) {
+  var pidx = permOrgIndex_();
+  return ((org && org.list && org.list.brand) || []).filter(function (b) { return permRuleBrandOk_(b.code, pidx); })
+    .map(function (b) { return { code: b.code, name: b.name }; });
+}
+
+/** 權限來源補品牌名稱（限定品牌的規則才有 brand；查不到名稱就用代碼）。回新陣列，不改原物件 */
+function permAcSourcesWithBrand_(sources, org) {
+  return (sources || []).map(function (s) {
+    if (!s || !s.brand) return s;
+    var o = {};
+    Object.keys(s).forEach(function (k) { o[k] = s[k]; });
+    var b = org && org.brand ? org.brand[s.brand] : null;
+    o.brand_name = b && b.name ? b.name : s.brand;
+    return o;
+  });
 }
 
 function handlePermMapGet_(token) {
@@ -184,6 +214,7 @@ function handlePermMapGet_(token) {
     ladders: PERM_LADDERS.map(function (l) { return { code: l, name: PERM_AC_LADDER_NAMES[l] || l }; }),
     titles: org.list.title.filter(function (x) { return x.active; }).map(function (x) { return { code: x.code, name: x.name, ladder: x.parent, rank: x.rank }; }),
     depts: org.list.dept.filter(function (x) { return x.active; }).map(function (x) { return { code: x.code, name: x.name, unit: x.parent }; }),
+    brands: permAcRuleBrands_(org),   // 2026-12-25 規則可以限定的品牌（門市、品牌辦公室的規則用；部門欄寫 brand:<代碼>）
     is_admin: permAcIsAdmin_(sess)
   } };
 }
@@ -325,7 +356,7 @@ function handlePermWho_(token, payload) {
     return {
       emp_no: emp, name: permStr_(r.values[STF_COL.name]),
       unit_name: unit ? unit.name : '', dept_name: dept ? dept.name : '', title_name: title ? title.name : '',
-      perms: c.perms, sources: c.sources, audit_scope: c.auditScope
+      perms: c.perms, sources: permAcSourcesWithBrand_(c.sources, org), audit_scope: c.auditScope
     };
   });
   return { ok: true, data: { items: items } };
@@ -574,8 +605,14 @@ function handleMyPerms_(token) {
     if (s.rule_id) o.rule_id = s.rule_id;
     if (s.ex_id) o.ex_id = s.ex_id;
     if (s.until) o.until = s.until;
+    if (s.brand) { o.brand = s.brand; o.brand_name = s.brand; }   // 2026-12-25 限定品牌的規則：顯示「限某品牌」
     return o;
   });
+  if (items.some(function (o) { return !!o.brand; })) {
+    var borg = null;
+    try { borg = stfReadOrg_(); } catch (e) { borg = null; }
+    items.forEach(function (o) { if (o.brand && borg && borg.brand && borg.brand[o.brand] && borg.brand[o.brand].name) o.brand_name = borg.brand[o.brand].name; });
+  }
   return { ok: true, data: { enabled: true, items: items, audit_scope: scope } };
 }
 
