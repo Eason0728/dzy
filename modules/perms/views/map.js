@@ -9,7 +9,8 @@
 import {
   featureRows, errorText, identityGroups, identityName, isOn, pendingChanges, buildPayload,
   alsoFrom, previewView, whoLines, scopeLabel, FEATURE_DESC,
-  featureGroups, featureName, onCount, changeBarText, noPermText, PU_CSS, PU_SEARCH_ICON, puTrack
+  featureGroups, featureName, onCount, changeBarText, noPermText, PU_CSS, PU_SEARCH_ICON, puTrack,
+  keyOf, ruleBrandOf, brandDept, BRAND_RULE_LADDERS
 } from '../lib.js';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -52,10 +53,13 @@ export function mountMap(el, ctx) {
       : `<div class="pu-root"><div class="pu-card pu-msg" data-role="not-inited"><b>權限設定還沒初始化</b><span class="text-muted">請系統管理員初始化。</span></div></div>`);
   }
 
+  // 2026-12-25 限定品牌的身分：正在看的、有未儲存變更的也要列在左側（沒有規則時 identityGroups 不會自己列）
+  const viewKeys = () => [sel].concat(pendingChanges(data, pending).map((c) => c.key)).filter(Boolean);
+
   // ---------- 畫面骨架 ----------
   function draw() {
     if (data.inited === false) { drawNotInited(); return; }
-    const groups = identityGroups(data);
+    const groups = identityGroups(data, viewKeys());
     if (!sel || !groups.some((g) => g.items.some((i) => i.key === sel))) {
       sel = groups.length && groups[0].items.length ? groups[0].items[0].key : '';
     }
@@ -85,7 +89,7 @@ export function mountMap(el, ctx) {
     const counts = data.counts || {};
     const dirtyKeys = {};
     pendingChanges(data, pending).forEach((c) => { dirtyKeys[c.key] = true; });
-    host.innerHTML = identityGroups(data).map((g) => `<div class="pu-rg" data-group="${esc(g.id)}">
+    host.innerHTML = identityGroups(data, viewKeys()).map((g) => `<div class="pu-rg" data-group="${esc(g.id)}">
       <div class="pu-rg-t" data-role="group-name">${esc(g.title)}</div>
       ${g.items.map((it) => {
         const n = counts[it.key];
@@ -98,7 +102,7 @@ export function mountMap(el, ctx) {
     // 手機：同一份身分清單換成下拉（分段用 optgroup）
     const sl = el.querySelector('[data-role="role-select"]');
     if (sl) {
-      sl.innerHTML = identityGroups(data).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map((it) => {
+      sl.innerHTML = identityGroups(data, viewKeys()).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map((it) => {
         const n = counts[it.key];
         return `<option value="${esc(it.key)}"${it.key === sel ? ' selected' : ''}>${dirtyKeys[it.key] ? '● ' : ''}${esc(it.name)}${typeof n === 'number' ? `（${n} 人）` : ''}</option>`;
       }).join('')}</optgroup>`).join('');
@@ -129,7 +133,21 @@ export function mountMap(el, ctx) {
     };
     const groups = featureGroups(featureRows(data)).map((g) => `<div class="pu-gt" data-role="group-title" data-group="${esc(g.id)}">${esc(g.title)}</div>${g.rows.map(rowHtml).join('')}`).join('');
     host.innerHTML = `<div class="pu-ph"><b data-role="role-name">${esc(identityName(data, sel))}</b>
-      <span>${typeof n === 'number' ? `目前 ${n} 人・` : ''}開了 ${onCount(data, pending, sel)} 項・每個人都另外有「我的資料、公告專區」</span></div>${groups}`;
+      <span>${typeof n === 'number' ? `目前 ${n} 人・` : ''}開了 ${onCount(data, pending, sel)} 項・每個人都另外有「我的資料、公告專區」</span></div>${brandPicker()}${groups}`;
+  }
+
+  // 2026-12-25 門市、品牌辦公室的身分可以選「適用品牌」：不分品牌＝原本的規則；選某品牌＝只對主要單位屬於該品牌的人生效
+  function brandPicker() {
+    const [ladder, dept, title] = sel.split('|');
+    const brands = data.brands || [];
+    if (BRAND_RULE_LADDERS.indexOf(ladder) === -1 || title === '*' || !brands.length) return '';
+    if (dept && !ruleBrandOf(dept)) return '';
+    const cur = ruleBrandOf(dept);
+    const opts = [{ code: '', name: '不分品牌' }].concat(brands);
+    if (cur && !brands.some((b) => b.code === cur)) opts.push({ code: cur, name: `${cur}（已停用或不存在，規則不會生效）` });
+    return `<div class="pu-ph" data-role="brand-row"><label class="pu-rd" for="pm-brand">適用品牌</label>
+      <div class="pu-selw"><select class="pu-in" id="pm-brand" data-role="brand-select">${opts.map((b) => `<option value="${esc(b.code)}"${b.code === cur ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
+      <span>${cur ? '只對主要單位屬於這個品牌的人生效（兼任身分不算）' : '不分品牌：每個品牌的這個職稱都適用'}</span></div>`;
   }
 
   function drawBar() {
@@ -287,6 +305,14 @@ export function mountMap(el, ctx) {
     else if (act === 'init') onInit();
   };
   const onChange = (ev) => {
+    if (ev.target.matches && ev.target.matches('[data-role="brand-select"]')) {
+      const [ladder, , title] = sel.split('|');
+      sel = keyOf(ladder, brandDept(ev.target.value), title);
+      drawList();
+      drawPanel();
+      drawBar();
+      return;
+    }
     if (!ev.target.matches || !ev.target.matches('[data-role="role-select"]')) return;
     sel = ev.target.value;
     drawList();

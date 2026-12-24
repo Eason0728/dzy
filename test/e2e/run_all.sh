@@ -16,6 +16,7 @@ TESTS=(
   e2e_t9_staff_master.py
   e2e_t10_org.py
   e2e_t11_perms.py
+  e2e_t11c_perms_brand.py
   e2e_t12_mobile_width.py
   e2e_t13_approvals.py
   e2e_apv_travel_front.py

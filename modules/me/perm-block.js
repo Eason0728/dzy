@@ -22,7 +22,7 @@ function shortDate(d) {
 export function sourceText(src, profile) {
   profile = profile || {};
   switch (src.source) {
-    case 'title': return `因為職稱：${profile.title_name || '你的職稱'}`;
+    case 'title': return `因為職稱：${profile.title_name || '你的職稱'}${src.brand ? `（限${src.brand_name || src.brand}）` : ''}`;   // 2026-12-25 限定品牌的規則
     case 'dept': return `因為部門：${profile.dept_name || '你的部門'}`;
     case 'exception': return src.until ? `個別例外，到 ${shortDate(src.until)}` : '個別例外';
     case 'implied': return '因為能填稽核單';

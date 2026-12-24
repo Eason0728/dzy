@@ -200,6 +200,25 @@ export function parsePayrollStores(r) {
 const LADDER_FALLBACK = { store: '門市', office: '品牌辦公室', hq: '總部' };
 const LADDER_ORDER = ['store', 'office', 'hq'];
 
+// 2026-12-25 規則限定品牌：部門欄寫 brand:<品牌代碼>，只用在門市、品牌辦公室（與後端 Perms.gs PERM_RULE_BRAND_* 一致）
+export const BRAND_RULE_PREFIX = 'brand:';
+export const BRAND_RULE_LADDERS = ['store', 'office'];
+const BRAND_RULE_RE = /^brand:([A-Za-z0-9_-]{1,40})$/;
+/** 部門欄 → 限定的品牌代碼；不是限定品牌（或格式不對）→ '' */
+export function ruleBrandOf(dept) {
+  const m = BRAND_RULE_RE.exec(String(dept == null ? '' : dept).trim());
+  return m ? m[1] : '';
+}
+/** 品牌代碼 → 部門欄寫法；空白＝不分品牌 */
+export function brandDept(code) {
+  return code ? `${BRAND_RULE_PREFIX}${code}` : '';
+}
+/** 品牌代碼 → 名稱（permMapGet.brands；查不到用代碼） */
+export function brandName(data, code) {
+  const b = ((data && data.brands) || []).find((x) => x.code === code);
+  return b && b.name ? b.name : code;
+}
+
 /**
  * 一條規則的對象文字：「門市・店長」「總部・人資部・全部職稱」「總部・全部部門・執行長」。
  * 只有總部才有「部門」這一段。org＝permMapGet 回傳（titles／depts／ladders）。
@@ -222,7 +241,9 @@ export function ruleTargetText(rule, org) {
     const t = titles.find((x) => x.code === rule.title && x.ladder === rule.ladder) || titles.find((x) => x.code === rule.title);
     parts.push(t ? t.name : rule.title);
   }
-  return parts.join('・');
+  // 2026-12-25 限定品牌：「品牌辦公室・總監（限墨竹亭）」
+  const b = rule.ladder !== 'hq' ? ruleBrandOf(rule.dept) : '';
+  return parts.join('・') + (b ? `（限${brandName(org, b)}）` : '');
 }
 
 function titleRank(rule, org) {
@@ -449,14 +470,30 @@ function titleList(data, ladder) {
  * 左側身分清單：[{ id, title, items:[{ key, ladder, dept, title, name }] }]
  * 分組：門市、品牌辦公室、總部（依部門：每部門「全部職稱」＋「總監」）、總部（高層）、其他（現有規則的目標不在以上清單，不得隱藏）。
  */
-export function identityGroups(data) {
+export function identityGroups(data, extraKeys) {
   data = data || {};
   const groups = [];
   const known = {};
   const mk = (ladder, dept, title, name) => { const key = keyOf(ladder, dept, title); known[key] = true; return { key, ladder, dept, title, name }; };
-  const stores = titleList(data, 'store').map((t) => mk('store', '', t.code, t.name));
+  // 2026-12-25 限定品牌的身分（門市、品牌辦公室）：有規則、或畫面正在看／有未儲存變更（extraKeys）的才列，排在該職稱下面
+  const brandKeys = {};
+  (data.rules || []).map(ruleKey).concat(extraKeys || []).forEach((k) => { brandKeys[k] = true; });
+  const withBrands = (ladder, t) => {
+    const out = [mk(ladder, '', t.code, t.name)];
+    const codes = [];
+    Object.keys(brandKeys).forEach((k) => {
+      const [l, d, tt] = k.split('|');
+      const b = ruleBrandOf(d);
+      if (l === ladder && tt === t.code && b && codes.indexOf(b) === -1) codes.push(b);
+    });
+    const order = (data.brands || []).map((x) => x.code);
+    codes.sort((a, c) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(c) + 1 || 99)) || a.localeCompare(c));
+    codes.forEach((b) => { const it = mk(ladder, brandDept(b), t.code, `${t.name}（限${brandName(data, b)}）`); it.brand = b; out.push(it); });
+    return out;
+  };
+  const stores = [].concat(...titleList(data, 'store').map((t) => withBrands('store', t)));
   if (stores.length) groups.push({ id: 'store', title: '門市（含中央工廠）', items: stores });
-  const offices = titleList(data, 'office').map((t) => mk('office', '', t.code, t.name));
+  const offices = [].concat(...titleList(data, 'office').map((t) => withBrands('office', t)));
   if (offices.length) groups.push({ id: 'office', title: '品牌辦公室', items: offices });
   const hqItems = [];
   (data.depts || []).forEach((d) => {
@@ -482,7 +519,7 @@ export function identityGroups(data) {
 }
 
 export function identityName(data, key) {
-  const g = identityGroups(data);
+  const g = identityGroups(data, [key]);
   for (const grp of g) for (const it of grp.items) if (it.key === key) return it.name;
   const [ladder, dept, title] = String(key).split('|');
   return ruleTargetText({ ladder, dept, title }, data);
@@ -573,7 +610,7 @@ function shortDate(d) {
 export function sourceText(src, profile) {
   profile = profile || {};
   switch (src.source) {
-    case 'title': return `因為職稱：${profile.title_name || '你的職稱'}`;
+    case 'title': return `因為職稱：${profile.title_name || '你的職稱'}${src.brand ? `（限${src.brand_name || src.brand}）` : ''}`;   // 2026-12-25 限定品牌的規則
     case 'dept': return `因為部門：${profile.dept_name || '你的部門'}`;
     case 'exception': return src.until ? `個別例外，到 ${shortDate(src.until)}` : '個別例外';
     case 'implied': return '因為能填稽核單';
