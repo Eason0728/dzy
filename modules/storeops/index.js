@@ -160,14 +160,19 @@ export function toCkAlerts(data) {
  *   當沒有：功能沒開／沒有提醒（ok:true 空清單）；舊營運系統不認得 ckAlerts（上游信封 ok:false 帶 code，例 BAD_INPUT）；
  *           403／401／501（沒權限、登入過期、代轉未啟用）；ok:true 但形狀不對。
  *   代轉 502（2026-12-24 起分得出來）：營運系統連不上、回 5xx、回的不是 JSON、櫃台故障＝真的失敗；
- *             只有營運系統自己回 4xx（api.js 帶 upstream：UPSTREAM_HTTP_400 等＝不收這個請求、沒權限）當沒有，429／408 仍算失敗。
+ *             只有營運系統自己回 4xx（api.js 帶 upstream：UPSTREAM_HTTP_400 等＝不收這個請求）當沒有，429／408 仍算失敗。
+ *   2026-12-25 補兩種設定壞掉的情況（每個人都讀不到，不是「這個人沒有事」）：
+ *     ①代轉層自己出錯（HTTP 500 INTERNAL，或櫃台／雲端回的其他 5xx；501「代轉尚未啟用」除外，仍當沒有）。
+ *     ②營運系統回 403（金鑰不符）／404（代轉網址打錯）＝代轉 502 帶 UPSTREAM_HTTP_403／404。
+ *   為什麼分得開：營運系統這一支（server/index.js att-alerts → ckAlerts）對沒權限、沒開功能、非試點店、停用或離職的人一律回 200 空清單，
+ *   它自己回 403 只有金鑰不符（checkAlertKey）；而平台自己回的 403（沒權限、系統帳號沒有同仁編號）是 HTTP 403 本身，不是 502 帶 upstream，
+ *   兩者在 api.js 的結果長得不同，所以平台的 403 仍當沒有。
  */
-const CK_BUSY_STATUS = [429, 503, 504];
-const CK_REFUSED = /^UPSTREAM_HTTP_4(?!08$|29$)\d\d$/;
+const CK_REFUSED = /^UPSTREAM_HTTP_4(?!03$|04$|08$|29$)\d\d$/;
 export function ckReadFailed(r) {
   if (!r || typeof r !== 'object' || r.ok === true) return false;
   if (r.status === 502) return !CK_REFUSED.test(String(r.upstream || ''));
-  if (typeof r.status === 'number') return CK_BUSY_STATUS.includes(r.status);
+  if (typeof r.status === 'number') return r.status === 429 || (r.status >= 500 && r.status !== 501);
   return !r.data;   // 沒有 status、沒有上游額外欄位（code 等）：api.js 自己產生的逾時、網路錯誤、格式錯誤
 }
 
