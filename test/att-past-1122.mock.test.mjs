@@ -99,13 +99,15 @@ const OFF = {};
     const old = {};
     WHO.forEach((s) => { old[s] = J(identRaw(app, s)); });
     swapSrc(app, NEW_SRC);
-    WHO.forEach((s) => ok(OFF[s] === old[s], '1-2 開關沒設：' + s + ' 的 ident 跟改前逐位元組相同', { now: OFF[s], before: old[s] }));
+    // 2026-12-24 起 ident 最後多 ops_units／ops_view_units（契約 rules.ops_units，跟這個開關無關）：先拿掉再比
+    const noOps = (t) => { const o = JSON.parse(t); delete o.ops_units; delete o.ops_view_units; return J(o); };
+    WHO.forEach((s) => ok(noOps(OFF[s]) === old[s], '1-2 開關沒設：' + s + ' 的 ident 跟改前逐位元組相同（不含後來加的營運工具兩欄）', { now: OFF[s], before: old[s] }));
     // 開關開著的情境，改前版本一樣沒有 past_people（舊程式不認得開關）——用來確認 (8) 的比較基準
     app.props.ATT_PAST_ON = '1';
     swapSrc(app, OLD_SRC);
     const oldOn = J(identRaw(app, 'DZY042'));
     swapSrc(app, NEW_SRC);
-    ok(oldOn === OFF.DZY042, '1-3 改前版本不認得開關：開著也跟關著相同（基準一致）');
+    ok(oldOn === noOps(OFF.DZY042), '1-3 改前版本不認得開關：開著也跟關著相同（基準一致）');
   }
   ok(WHO.every((s) => !('past_people' in (JSON.parse(OFF[s]).att || {}))), '1-4 開關沒設：沒有人有 past_people 這一欄');
 }
@@ -279,7 +281,7 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
 {
   const fx = FIX.responses.ident_past;
   ok(typeof FIX.rules.att_past === 'string' && FIX.rules.att_past.indexOf('ATT_PAST_ON') !== -1, 'C-1 契約 rules.att_past 有說明（含開關名稱）');
-  ok(!!fx && fx.ok === true && J(Object.keys(fx.data)) === J(Object.keys(ON.DZY042).filter((k) => k !== 'sched_units' && k !== 'sched_hq_shift' && k !== 'hr_sched')), 'C-2 契約 ident_past：欄位名與順序同實際店長 ident（不含總監排班兩欄與 hr_sched，同 ident_active）', fx && Object.keys(fx.data));
+  ok(!!fx && fx.ok === true && J(Object.keys(fx.data)) === J(Object.keys(ON.DZY042).filter((k) => k !== 'sched_units' && k !== 'sched_hq_shift' && k !== 'hr_sched' && k !== 'ops_units' && k !== 'ops_view_units')), 'C-2 契約 ident_past：欄位名與順序同實際店長 ident（不含總監排班兩欄、hr_sched、營運工具兩欄，同 ident_active）', fx && Object.keys(fx.data));
   ok(!!fx && J(Object.keys(fx.data.att)) === J(Object.keys(ON.DZY042.att)), 'C-3 契約 ident_past.att 欄位順序同實際（past_people 在最後）', fx && Object.keys(fx.data.att));
   const row = fx && fx.data.att.past_people[0];
   ok(!!row && J(Object.keys(row)) === J(Object.keys(ON.DZY042.att.past_people[0])) && /^\d{4}-\d{2}-\d{2}$/.test(row.last_day), 'C-4 契約範例那一筆的欄位同實際（clock, emp_id, sub, name, last_day）', row);

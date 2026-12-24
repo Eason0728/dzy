@@ -731,6 +731,32 @@ await at('非法路由：模組不存在／分頁不存在／權限不足 → �
   assertLatestToast('沒有權限', 'warn');
 });
 
+// 登入導回（manifest.openReturn，2026-12-24）：沒有模組選單的人帶 ?return= 進來 → 只跑 returnOnly，不掛模組；沒宣告的模組照舊擋
+await at('openReturn：沒有權限的人帶 return → 只跑 returnOnly、不 mount；回 false 或字串 → 導回首頁；沒帶 return、沒宣告的模組照舊「沒有權限」', async () => {
+  await resetGlobalState();
+  const seen = [];
+  let answer = true, mounts = 0;
+  const mk = (id, open) => ({ ...makeManifest({ id, ns: id.replace('-', ''), requires: [id.replace('-', '') + '.read'], views: [{ id: 'main', name: '主頁', requires: [id.replace('-', '') + '.read'] }],
+    body: { mount: async () => { mounts++; }, returnOnly: async (ctx) => { seen.push([id, ctx.params.return]); return answer; } } }), ...(open ? { openReturn: true } : {}) });
+  const mA = mk('demo-a', true), mB = mk('demo-b', false);
+  MODULES.push({ load: () => Promise.resolve({ default: mA }) }, { load: () => Promise.resolve({ default: mB }) });
+  seedSession({ id: 'u104', name: '測試員', role: 'storelead', node: '' }, []);
+  await freshShellImport();
+  await flush();
+  const goTo = async (h) => { fakeWindow.location.hash = h; await flush(20); };
+  await goTo('#/demo-a?return=abc');
+  assert.deepEqual(seen, [['demo-a', 'abc']]);
+  assert.equal(fakeWindow.location.hash, '#/demo-a?return=abc', '導回由模組做，殼不動網址');
+  answer = false; await goTo('#/demo-a?return=x2');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  answer = '取不到'; await goTo('#/demo-a?return=x3');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('取不到', 'warn');
+  const n = seen.length;
+  await goTo('#/demo-a'); assert.equal(fakeWindow.location.hash, '#/home');
+  await goTo('#/demo-b?return=abc'); assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  assert.equal(seen.length, n, '沒帶 return、沒宣告 openReturn 都不跑'); assert.equal(mounts, 0, '從頭到尾沒有掛模組');
+});
+
 // ============================================================
 // 測試 6：切換模組時前一個模組的 unmount 有被呼叫；mount 回傳的函式也視同 unmount
 // ============================================================
@@ -4175,6 +4201,127 @@ for (const where of ['首頁', '功能頁']) {
     });
   }
 }
+
+// ============================================================
+// 營運工具只開放小辛辣、墨竹亭（2026-12-24）× 手機版 A 版：用真的 manifest 與 embed.js
+//   品牌不符的人後端不給 platform.storeops（test/storeops-brand.mock.test.mjs）；這裡驗手機的殼拿到這種權限時的行為
+// ============================================================
+
+const OPS_BASE = 'https://dzy-bulletin.github.io/dzy-store/';
+const DUTY_URL = OPS_BASE + '?only=duty';
+const SCHED_URL = OPS_BASE + '?only=schedule';
+const TICKET = 'a'.repeat(64);
+
+/** 手機開真的三個嵌入模組；回傳 uses＝要過哪幾種入場券、left＝被導去哪裡 */
+async function opsPhone(perms, startHash, before) {
+  await resetGlobalState();
+  fakeDocument.head = fakeDocument.createElement('head');   // 真模組 id 在 preload-map 裡，殼會往 head 插 modulepreload
+  const uses = [], left = [];
+  globalThis.fetch = async (url, o) => {
+    const b = JSON.parse((o && o.body) || '{}');
+    if (b.action === 'ssoTicket') { uses.push(b.payload.use); return { json: async () => ({ ok: true, data: { ticket: TICKET } }) }; }
+    return { json: async () => ({ ok: false, error: '(mock)' }) };
+  };
+  for (const id of ['storeops', 'attendance', 'schedule']) MODULES.push({ load: () => import(`../modules/${id}/manifest.js`) });
+  seedSession({ id: 'u191', name: '測試員', role: 'staff', node: '' }, perms);
+  const st = makePhone(startHash);
+  const replace = fakeWindow.location.replace;
+  fakeWindow.location.replace = (u) => { if (String(u).startsWith('http')) left.push(String(u)); else replace(u); };
+  if (before) before(st);
+  await freshShellImport();
+  await flush(30);
+  // 收尾不裝回哨兵：一開就在模組頁時殼 2.5 秒後才補算側邊欄（NAV_BADGE_DEFER_MS），晚到的呼叫仍要落在假 fetch。這一段放在整支最後
+  const done = () => { globalThis.fetch = async () => ({ json: async () => ({ ok: false, error: '(mock)' }) }); };
+  return { st, uses, left, appEl: getAppEl(), hash: () => st.list[st.i].hash, done };
+}
+const opsFrames = (appEl) => findAllDescendants(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'store-frame');
+const mTile = (appEl, id) => findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-tile' && x.getAttribute('data-module') === id);
+
+await at('手機×品牌限制：沒有 platform.storeops 的人，功能頁沒有營運工具；直接開網址都回首頁＋「沒有權限」，沒有圖示頁、沒有嵌入頁', async () => {
+  for (const perms of [['platform.att', 'platform.sched'], ['platform.sched'], []]) {
+    for (const h of ['#/storeops', '#/storeops/main', '#/storeops/checklist', '#/storeops/purchase?x=1', '#/storeops?tab=checklist', '#/storeops?return=' + encodeURIComponent(OPS_BASE)]) {
+      const c = await opsPhone(perms, h);
+      try {
+        assert.equal(c.hash(), '#/home', h);
+        assertLatestToast('沒有權限', 'warn');
+        assert.equal(icMenu(c.appEl), null, h);
+        assert.equal(opsFrames(c.appEl).length, 0, h);
+        assert.deepEqual([c.uses, c.left], [[], []], h + '：不要入場券、不導走');
+      } finally { c.done(); }
+    }
+    const c = await opsPhone(perms, '');
+    try {
+      dispatchClick(mTab(c.appEl, 'apps')); await flush();
+      assert.equal(mTile(c.appEl, 'storeops'), null, '功能頁沒有營運工具');
+      fakeWindow.location.hash = '#/storeops'; await flush(20);
+      assert.equal(c.hash(), '#/home'); assertLatestToast('沒有權限', 'warn');
+    } finally { c.done(); }
+  }
+});
+
+await at('手機×品牌限制：歷史紀錄還留著營運工具的圖示頁／某一項（重新整理、同一台換人）→ 回首頁，不會停在圖示頁', async () => {
+  for (const [lvl, h] of [['menu', '#/storeops'], ['item', '#/storeops/checklist']]) {
+    const c = await opsPhone(['platform.sched'], h, (st) => { st.list[0] = { state: { ma: 1, pos: 2, lvl, mod: 'storeops', page: 'home', base: 0, up: lvl === 'menu' ? 0 : 1 }, hash: h }; });
+    try {
+      assert.equal(c.hash(), '#/home', lvl);
+      assert.equal(icMenu(c.appEl), null, lvl);
+      assert.equal(opsFrames(c.appEl).length, 0, lvl);
+    } finally { c.done(); }
+  }
+});
+
+await at('手機×登入導回：沒有該模組選單的人帶 ?return=（考勤／排班網址）→ 取券導回營運系統，不掛模組', async () => {
+  for (const [h, url, use] of [
+    ['#/attendance?return=' + encodeURIComponent(DUTY_URL), DUTY_URL, 'duty'],
+    ['#/schedule?return=' + encodeURIComponent(SCHED_URL), SCHED_URL, 'schedule'],
+    ['#/storeops?return=' + encodeURIComponent(DUTY_URL), DUTY_URL, 'duty']
+  ]) {
+    for (const how of ['一開就是這個網址', '已在系統裡改網址']) {
+      const c = await opsPhone([], how === '一開就是這個網址' ? h : '');
+      try {
+        if (how === '已在系統裡改網址') { fakeWindow.location.hash = h; await flush(30); }
+        assert.deepEqual(c.uses, [use], h + how);
+        assert.deepEqual(c.left, [url + '#sso=' + TICKET], h + how);
+        assert.equal(opsFrames(c.appEl).length, 0, h + how);
+      } finally { c.done(); }
+    }
+  }
+});
+
+await at('手機×品牌限制：有 platform.storeops 的人照常：功能頁點進去 → 載入中 → 圖示頁 → 某一項；直接開某一項也進得去', async () => {
+  const c = await opsPhone(['platform.storeops'], '');
+  try {
+    dispatchClick(mTab(c.appEl, 'apps')); await flush();
+    dispatchClick(mTile(c.appEl, 'storeops')); await flush(30);
+    assert.equal(c.hash(), '#/storeops');
+    const [frame] = opsFrames(c.appEl);
+    assert.ok(frame, '嵌入頁已掛');
+    const sent = [];
+    frame.contentWindow = { postMessage: (m) => sent.push(m) };
+    const nav = (cur) => fakeWindow.dispatchEvent(makeEvent('message', { origin: 'https://dzy-bulletin.github.io', source: frame.contentWindow,
+      data: { type: 'dzy-store-nav', v: 1, items: ['home', 'purchase', 'checklist'].map((id) => ({ id, label: id })), cur } }));
+    nav('home'); await flush();
+    assert.deepEqual(icItems(c.appEl).map((x) => x.getAttribute('data-view')), ['home', 'purchase', 'checklist']);
+    assert.equal(c.hash(), '#/storeops');
+    dispatchClick(icItems(c.appEl)[1]); await flush();
+    assert.equal(c.hash(), '#/storeops/purchase');
+    assert.ok(sent.some((m) => m.type === 'dzy-store-go' && m.id === 'purchase'));
+  } finally { c.done(); }
+  const d = await opsPhone(['platform.storeops'], '#/storeops/checklist');
+  try {
+    assert.equal(d.hash(), '#/storeops/checklist');
+    assert.equal(opsFrames(d.appEl).length, 1);
+  } finally { d.done(); }
+});
+
+await at('手機×登入導回：有該模組選單的人帶 ?return= → 掛載時照樣取券導回（手機先走圖示頁那條路）', async () => {
+  for (const [perm, mod, url, use] of [['platform.att', 'attendance', DUTY_URL, 'duty'], ['platform.sched', 'schedule', SCHED_URL, 'schedule'], ['platform.storeops', 'storeops', OPS_BASE, 'ops']]) {
+    const c = await opsPhone([perm], `#/${mod}?return=` + encodeURIComponent(url));
+    try {
+      assert.deepEqual([c.uses, c.left], [[use], [url + '#sso=' + TICKET]], mod);
+    } finally { c.done(); }
+  }
+});
 
 // ============================================================
 // 收尾
