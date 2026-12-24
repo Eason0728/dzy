@@ -192,6 +192,31 @@ const snapSheets = (app) => J(Object.keys(app.sheets).sort().map((k) => [k, app.
 }
 
 // ============================================================
+// 5b. at 不是有限數字（Infinity、-Infinity、1e999、非數字、空白）→ 0，JSON 序列化後也不能變 null；正常時間戳照舊原值
+// ============================================================
+{
+  const app = mk();
+  const t0 = tp('2026-12-22 10:00');
+  app.now = t0; save(app, 'DZY940', TA);
+  const rows = app.sheets.apv_threshold_log._data;
+  const good = J(view(TB));
+  const BAD = ['Infinity', '-Infinity', '1e999', 'abc', ''];
+  BAD.forEach((v) => rows.push([v, 'DZY901', 'spend', good, good]));
+  rows.push([t0 + 5, 'DZY901', 'spend', good, good]);   // 正常時間戳
+  const g = post(app, 'admin', 'apvThresholdGet', {});
+  ok(g.ok && g.data.log_total === BAD.length + 2, '壞時間列也照常查詢、照常計數', g.data && g.data.log_total);
+  const latest = g.data.log.slice().reverse();   // 舊到新
+  const parsed = JSON.parse(J(g));
+  const pl = parsed.data.log.slice().reverse();
+  BAD.forEach((v, i) => {
+    const e = latest[1 + i];
+    ok(e.at === 0 && typeof e.at === 'number' && pl[1 + i].at === 0 && pl[1 + i].at !== null, `at＝'${v}' → 數字 0，JSON 序列化後也是 0（不是 null）`, { at: e.at, json: pl[1 + i].at });
+  });
+  const last = latest[BAD.length + 1];
+  ok(last.at === t0 + 5 && pl[BAD.length + 1].at === t0 + 5 && latest[0].at === t0, '正常時間戳照舊原值');
+}
+
+// ============================================================
 // 6. 不改寫入：存檔寫進 apv_threshold_log 的內容與回應照舊
 // ============================================================
 {

@@ -76,8 +76,8 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 ## 核決權限修改紀錄（2026-12-24，只讀）
 - `apvThresholdGet` 只在 role admin（`users.role` 恰好 `admin`；`*` 權限但角色不是 admin 不算）時多回兩欄；已開通同仁、`platform.staff` 等其他讀得到這支的人，回應**沒有**這兩個鍵（不是空陣列），鍵清單與值與改版前相同。`batchRead` 不收這支。
 - `log`：讀 `apv_threshold_log`（每次 `apvThresholdSave` 成功附加一列，寫入不變），只看 `form_type` 為 `spend` 的列，依分頁列序最新在前、最多 20 筆：`{at, by, by_name, before, after}`。
-  - `at`＝毫秒數字（看不懂＝0），`by`＝當時操作者（員編；沒有 staff 列的帳號是 user id），`by_name`＝姓名（查不到＝原編號、`system`＝系統），與 `apvTravelCfgGet.data.log` 相同。
-  - `before`／`after`＝存檔前後整張表的快照：`[{seq, max, store_role, hq_role}]`（同 ThrRow；`seq`／`max` 非數字＝null，角色非字串＝''、最長 40 字，多的欄拿掉）。解析失敗、不是陣列、有元素不是物件、超過 100 個元素 → 那一邊 `null`，不讓整支失敗。
+  - `at`＝毫秒數字（有限數字，否則 0；`Infinity`、`1e999`、非數字字串、空白都是 0），`by`＝當時操作者（員編；沒有 staff 列的帳號是 user id），`by_name`＝姓名（查不到＝原編號、`system`＝系統），與 `apvTravelCfgGet.data.log` 相同。
+  - `before`／`after`＝存檔前後整張表的快照：`[{seq, max, store_role, hq_role}]`（同 ThrRow；`seq`／`max` 非數字＝null，角色字串原樣、數字與布林轉成字串、其他給 ''，最長 40 字，多的欄拿掉）。解析失敗、不是陣列、有元素不是物件、超過 100 個元素 → 那一邊 `null`，不讓整支失敗。
   - 沒有版本號：紀錄列不記 ver，建表時的預設表也不在紀錄裡。
 - `log_total`：`form_type` 為 `spend` 的總列數（含沒列在 `log` 的舊紀錄）。分頁不存在 → `log: []`、`log_total: 0`。
 - 例：`log:[{at:1734660900000, by:'DZY940', by_name:'測試管', before:[{seq:1,max:5000,store_role:'head',hq_role:'head'},…], after:[…]}], log_total:1`

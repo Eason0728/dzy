@@ -701,7 +701,7 @@ function apvThrLogSide_(raw) {
 /**
  * 讀 apv_threshold_log（只讀；只給 handleApvThresholdGet_ 的系統管理者區塊用）。回 {log, log_total}：
  * 只看 form_type 'spend' 的列；log＝依分頁列序最新在前、最多 20 筆 {at, by, by_name, before, after}；log_total＝spend 列總數；分頁不存在 → {log:[], log_total:0}。
- * at、by、by_name 比照差旅設定修改紀錄（handleApvTravelCfgGet_）：at＝Number 否則 0、by＝apvStr_、by_name＝apvName_（查不到＝原編號）。
+ * at、by、by_name 比照差旅設定修改紀錄（handleApvTravelCfgGet_）：at＝有限數字否則 0（Infinity、1e999、非數字都給 0）、by＝apvStr_、by_name＝apvName_（查不到＝原編號）。
  */
 function apvThrLogView_(c) {
   var spend = stfSheet_(APV_SHEET_THRLOG)
@@ -711,7 +711,8 @@ function apvThrLogView_(c) {
     var by = apvStr_(r.o.actor);
     // byEmp 是一般物件：'constructor'、'__proto__' 這類名字不能拿去查（會查到內建屬性），查不到一律回原編號，與 apvName_ 相同
     var name = (by === 'system' || Object.prototype.hasOwnProperty.call(c.byEmp, by)) ? apvName_(c, by) : by;
-    return { at: Number(r.o.at) || 0, by: by, by_name: String(name), before: apvThrLogSide_(r.o.before_json), after: apvThrLogSide_(r.o.after_json) };
+    var at = Number(r.o.at);
+    return { at: isFinite(at) ? at : 0, by: by, by_name: String(name), before: apvThrLogSide_(r.o.before_json), after: apvThrLogSide_(r.o.after_json) };
   });
   return { log: log, log_total: spend.length };
 }

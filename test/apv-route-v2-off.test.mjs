@@ -77,9 +77,10 @@ function flow(app) {
   })));
   log.push(post(app, 'DZY909', 'apvRemitList', {}).data.rows.map((r) => [r.id, r.state, r.amount]));
   // 管理者的核決權限資料：2026-12-24 起多了修改紀錄 log／log_total（改版前沒有）。拿掉這兩欄再與對照檔逐字比，兩欄的值另外記下、在下面逐字驗（這段流程沒存過核決權限＝[] 與 0）
+  const staff = post(app, 'DZY901', 'apvThresholdGet', {});
   const adm = post(app, 'admin', 'apvThresholdGet', {});
   thrLogSeen.push(adm.ok ? [adm.data.log, adm.data.log_total] : null);
-  log.push(post(app, 'DZY901', 'apvThresholdGet', {}), withoutThrLog(adm), Object.keys(post(app, 'DZY903', 'apvTodo', {}).data), Object.keys(app.sheets).sort());
+  log.push(staff, withoutThrLog(adm), Object.keys(post(app, 'DZY903', 'apvTodo', {}).data), Object.keys(app.sheets).sort());
   log.push(rowsOf(app, 'apv_events').map((e) => [e.form_id, e.actor, e.action, e.note]));
   return log;
 }
