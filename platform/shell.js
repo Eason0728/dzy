@@ -106,6 +106,8 @@ let leaveSeq = 0;
 let allManifests = [];
 /** 依 can() 過濾出「這個使用者有權限」的 manifest 清單——首頁卡片與第一層導覽只認這份 */
 let permittedModules = [];
+/** 這次登入沒載到（下載失敗、驗證不過）的功能 id：開它的網址不能說「沒有權限」 */
+let failedModuleIds = [];
 
 /** 目前掛載的模組（manifest）與分頁 id；home 畫面時兩者皆為 null */
 let currentModule = null;
@@ -2506,7 +2508,7 @@ function applySteps(steps) {
 function mobileTargetOrHome(hash) {
   const t = mobileTarget(hash);
   if (t) return t;
-  ui.toast('沒有權限', 'warn');
+  warnCannotOpen(hash);
   return { lvl: 'shell', page: 'home', hash: '#/home' };
 }
 
@@ -2800,7 +2802,7 @@ function mobileRoute() {
   else if (!navCur) {   // 重新整理：標籤還在，照著用
     navCur = label;
     navLen = window.history.length;
-    if (!mobileTarget(window.location.hash)) { navigateTo('#/__none__'); return; }   // 權限剛被拿掉
+    if (!mobileTarget(window.location.hash)) { navigateTo(window.location.hash); return; }   // 權限剛被拿掉、或這次清單沒載到：帶原網址去，提示才分得出來
   }
   lastShellPage = navCur.page;
   const { moduleId, viewId, params } = parseHash(window.location.hash);
@@ -3235,8 +3237,14 @@ async function retryModuleLoad(load, btn) {
   btn.textContent = '再試一次';
 }
 
+/** 網址進不去時要說的話（回首頁由呼叫端做）：清單這次沒載到的不知道有沒有權限，其他才是沒有權限 */
+function warnCannotOpen(hash) {
+  const failed = failedModuleIds.includes(parseHash(hash).moduleId);
+  ui.toast(failed ? '這個功能暫時載入不了，請重新整理頁面再試' : '沒有權限', 'warn');
+}
+
 function goHomeWithWarning() {
-  ui.toast('沒有權限', 'warn');
+  warnCannotOpen(window.location.hash);
   navigateTo('#/home');
 }
 
@@ -3397,6 +3405,7 @@ async function enterApp() {
   ensureShellDom();
   const loaded = await loadManifests(reportManifest);
   allManifests = loaded;
+  failedModuleIds = loaded.failed;
   permittedModules = loaded.filter(isModulePermitted);
   initAlertPrefs();   // 提醒開關：本機快取先套，後端背景讀（要在 route() 前，首頁第一次跑就知道哪些不用算）
   route();
@@ -3454,6 +3463,7 @@ async function runLogout(opts) {
   navCur = null;
   for (const o of [menuTabs, menuAt]) for (const k of Object.keys(o)) delete o[k];
   allManifests = [];
+  failedModuleIds = [];
   permittedModules = [];
   for (const k of Object.keys(navBadgeCache)) delete navBadgeCache[k];
   for (const k of Object.keys(alertCache)) delete alertCache[k];

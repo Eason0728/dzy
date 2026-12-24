@@ -3957,6 +3957,130 @@ await atM('手機圖示頁（一般功能）：回到圖示頁後 mount 才拋�
 });
 
 // ============================================================
+// 2026-12-24 manifest 下載失敗／驗證不過的功能：開它的網址不可以寫「沒有權限」
+// ============================================================
+
+const MB_MSG = '這個功能暫時載入不了，請重新整理頁面再試';
+const mbToasts = () => { const stack = findToastStack(); return stack ? stack.children.map((x) => x.innerHTML) : []; };
+const MB_KINDS = [
+  ['下載失敗', () => Promise.reject(new TypeError('Failed to fetch dynamically imported module（測試）'))],
+  ['驗證不過', () => Promise.resolve({ default: { id: 'mb-bad' } })],
+  ['沒有 export default', () => Promise.resolve({})]
+];
+const mbOk = () => makeManifest({ id: 'mb-ok', ns: 'mbok', requires: ['mbok.read'], views: [{ id: 'overview', name: '總覽', requires: [] }, { id: 'priv', name: '私有', requires: ['mbok.write'] }], body: { mount: async (host) => { host.appendChild(fakeDocument.createElement('form')); } } });
+const mbBad = () => makeManifest({ id: 'mb-bad', ns: 'mbbad', requires: ['mbbad.read'], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined } });
+const mbPerms = ['mbok.read', 'mbbad.read'];
+
+/** state：直接放進第一筆歷史的標籤（手機重整後，殼的標籤還在） */
+async function mbOpen(load, { mobile, hash = '#/home', state } = {}) {
+  await resetGlobalState();
+  MODULES.push({ id: 'mb-ok', load: () => Promise.resolve({ default: mbOk() }) }, { id: 'mb-bad', load });
+  seedSession({ id: 'u-mb', name: '虛構同仁', role: 'manager', node: '' }, mbPerms);
+  let st = null;
+  if (mobile) { st = makePhone(hash); if (state) st.list[0].state = state; } else fakeWindow.location.hash = hash;
+  const win = fakeWindow;
+  await mfQuiet(async () => { await freshShellImport(); await flush(20); });
+  return { appEl: getAppEl(), st, hash: () => (st ? st.list[st.i].hash : win.location.hash) };
+}
+const mbGo = async (hash) => { fakeWindow.location.hash = hash; await flush(20); };
+const mbMounted = (appEl) => !!findDescendant(appEl, (n) => n.getAttribute && (n.getAttribute('data-host') === 'mb-ok' || n.getAttribute('data-keep') === 'mb-ok'));
+
+for (const [kind, load] of MB_KINDS) {
+  for (const [name, mobile] of [['電腦', false], ['手機', true]]) {
+    await atM(`${name}：manifest ${kind} → 直接開它的網址：新提示、回首頁`, async () => {
+      for (const hash of ['#/mb-bad', '#/mb-bad/overview', '#/mb-bad/whatever?x=1']) {
+        const o = await mbOpen(load, { mobile, hash });
+        assert.equal(o.hash(), '#/home', hash);
+        assert.deepEqual(mbToasts(), [MB_MSG], hash);
+      }
+    });
+
+    await atM(`${name}：manifest ${kind} → 開著系統時換到它的網址：新提示、回首頁；其他功能照常`, async () => {
+      const o = await mbOpen(load, { mobile });
+      assert.deepEqual(mbToasts(), [], '首頁不多加提示');
+      await mbGo('#/mb-bad/overview');
+      assert.equal(o.hash(), '#/home');
+      assert.deepEqual(mbToasts(), [MB_MSG]);
+      await mbGo('#/mb-ok/overview');
+      assert.equal(o.hash(), '#/mb-ok/overview');
+      assert.ok(mbMounted(o.appEl), '其他功能照常掛載');
+      assert.deepEqual(mbToasts(), [MB_MSG], '沒有多的提示');
+    });
+
+    await atM(`${name}：manifest ${kind} 時，沒權限的分頁、不存在的分頁、亂打的網址仍是「沒有權限」`, async () => {
+      for (const hash of ['#/mb-ok/priv', '#/mb-ok/no-such', '#/no-such-module', '#/no-such-module/overview']) {
+        const o = await mbOpen(load, { mobile });
+        await mbGo(hash);
+        assert.equal(o.hash(), '#/home', hash);
+        assert.deepEqual(mbToasts(), ['沒有權限'], hash);
+      }
+    });
+  }
+
+  for (const [lvl, label, hash] of [
+    ['項目頁', { ma: 1, pos: 1, lvl: 'item', mod: 'mb-bad', page: 'home', base: 0, up: 0 }, '#/mb-bad/overview'],
+    ['圖示頁', { ma: 1, pos: 1, lvl: 'menu', mod: 'mb-bad', page: 'home', base: 0, up: 0 }, '#/mb-bad']
+  ]) {
+    await atM(`手機：停在${lvl}重新整理、這次 manifest ${kind} → 新提示、回首頁`, async () => {
+      const o = await mbOpen(load, { mobile: true, hash, state: label });
+      assert.equal(o.hash(), '#/home');
+      assert.deepEqual(mbToasts(), [MB_MSG]);
+    });
+  }
+}
+
+await atM('手機：停在項目頁重新整理、權限剛被拿掉 → 仍是「沒有權限」回首頁', async () => {
+  const label = { ma: 1, pos: 1, lvl: 'item', mod: 'mb-ok', page: 'home', base: 0, up: 0 };
+  const o = await mbOpen(() => Promise.resolve({ default: mbBad() }), { mobile: true, hash: '#/mb-ok/priv', state: label });
+  assert.equal(o.hash(), '#/home');
+  assert.deepEqual(mbToasts(), ['沒有權限']);
+});
+
+await atM('manifest 正常但整個功能沒權限 → 仍是「沒有權限」', async () => {
+  await resetGlobalState();
+  MODULES.push({ id: 'mb-ok', load: () => Promise.resolve({ default: mbOk() }) }, { id: 'mb-bad', load: () => Promise.resolve({ default: mbBad() }) });
+  seedSession({ id: 'u-mb', name: '虛構同仁', role: 'manager', node: '' }, ['mbok.read']);
+  await freshShellImport();
+  await flush(20);
+  await mbGo('#/mb-bad/overview');
+  assert.equal(fakeWindow.location.hash, '#/home');
+  assert.deepEqual(mbToasts(), ['沒有權限']);
+});
+
+for (const [kind, secondOk] of [['這次載得到', true], ['這次還是失敗', false]]) {
+  await atM(`登出再登入（${kind}）→ 以新的清單為準`, async () => {
+    let fail = true;
+    const o = await mbOpen(() => (fail ? Promise.reject(new TypeError('Failed to fetch（測試）')) : Promise.resolve({ default: mbBad() })));
+    __setTransport(async (req) => (req.action === 'login'
+      ? { ok: true, data: { token: 'tok-mb2', user: { id: 'u-mb2', name: '虛構二號', role: 'manager', node: '' }, perms: ['mbok.read'] } }
+      : { ok: true, data: {} }));
+    await mlClick(mlFind(o.appEl, 'data-nav', '__logout__'));
+    fail = !secondOk;
+    o.appEl.querySelector('#login-username').value = 'u-mb2';
+    o.appEl.querySelector('#login-password').value = 'password-for-test';
+    await mfQuiet(async () => {
+      o.appEl.querySelector('[data-role="form"]').dispatchEvent(makeEvent('submit', { preventDefault() {} }));
+      await flush(30);
+    });
+    assert.equal(o.appEl.querySelector('#login-username'), null, '登入成功');
+    await mbGo('#/mb-bad/overview');
+    assert.equal(o.hash(), '#/home');
+    assert.equal(mbToasts().at(-1), secondOk ? '沒有權限' : MB_MSG);
+  });
+}
+
+await atM('registry：每列的 id 與那份 manifest 的 id 相同、不重複', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../platform/registry.js', import.meta.url), 'utf8');
+  const rows = [...src.matchAll(/\{ id: '([^']+)', load: \(\) => import\('(\.\.\/modules\/[^']+\/manifest\.js)'\) \}/g)];
+  assert.equal(rows.length, (src.match(/import\('\.\.\/modules\//g) || []).length, '每一列都有 id');
+  for (const [, id, path] of rows) {
+    const mod = await import(new URL(path, new URL('../platform/registry.js', import.meta.url)).href);
+    assert.equal(mod.default.id, id, path);
+  }
+  assert.equal(new Set(rows.map((r) => r[1])).size, rows.length);
+});
+
+// ============================================================
 // 2026-12-24 我的資料 → 設定：清單不可卡在「讀取中…」，讀不到的功能原本關掉的提醒不可以被存檔打開
 // ============================================================
 
