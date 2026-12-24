@@ -2546,13 +2546,19 @@ function mobileBack() {
 }
 
 function goSeek(want, delta) {
-  if (!seek) seek = { want, tries: 0, timer: null, moved: 0 };
+  if (!seek) seek = { want, tries: 0, timer: null, moved: 0, lastPos: null, lastDelta: 0 };
   clearTimeout(seek.timer);
   seek.tries++;
-  // 目前這一筆底下最多只有 history.length - 1 筆。要退的筆數加起來已經不比歷史總筆數少，上層一定被擠出歷史了（滿 50 筆時）：
-  // 再 history.go 也不會動，不用空等 8 × 450ms（約 3.6 秒），直接換成上層（2026-12-25）
-  seek.moved += Math.abs(delta);
-  if (seek.tries > mnav.SEEK_MAX || seek.moved >= window.history.length) { backByReplace(); return; }
+  // 目前這一筆底下最多只有 history.length - 1 筆。從一開始到上層要退的總筆數不比歷史總筆數少，上層一定被擠出歷史了（滿 50 筆時）：
+  // 再 history.go 也不會動，不用空等 8 × 450ms（約 3.6 秒），直接換成上層（2026-12-25）。
+  // 已退的筆數只算「確定落地」的步（停的那一筆標籤的位置變了）；手機慢、上一步還在路上時重試，不重複計入，
+  // 免得歷史很短時誤判成退不回去、提早換頁之後在路上的步又落地而多退（只會少算、不會多算）。
+  const here = mnav.readLabel(window.history.state);
+  const herePos = here ? here.pos : null;
+  if (seek.lastPos !== null && herePos !== null && herePos !== seek.lastPos) seek.moved += seek.lastDelta;
+  seek.lastPos = herePos;
+  seek.lastDelta = Math.abs(delta);
+  if (seek.tries > mnav.SEEK_MAX || seek.moved + Math.abs(delta) >= window.history.length) { backByReplace(); return; }
   seek.timer = setTimeout(() => {
     const land = mnav.readLabel(window.history.state);
     if (land && land.pos <= want) { onLand(land); return; }
