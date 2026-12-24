@@ -83,6 +83,7 @@ export const PRELOAD = {
   "modules/staff-shared/viewer.js"
  ],
  "bulletin": [
+  "modules/bulletin/frame-size.js",
   "modules/bulletin/index.js",
   "modules/bulletin/nav.js"
  ],
