@@ -68,8 +68,10 @@ const BADGE_FAILED = Symbol('badge-failed');
  * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
  */
 const HOME_ENTRY_TIMEOUT_MS = 10000;
-/** 首頁「再讀一次」重新整理前，確認程式檔抓不抓得到最多等多久 */
+/** 首頁「再讀一次」、功能頁「再試一次」重新整理前，確認程式檔抓不抓得到最多等多久 */
 const HOME_PROBE_TIMEOUT_MS = 8000;
+/** 進功能時本體過這麼久還沒到才顯示「載入中…」（正常很快就到，不閃一下）；時限同 HOME_ENTRY_TIMEOUT_MS */
+const MOUNT_LOADING_DELAY_MS = 400;
 /** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
 const ALERTS_NONE = Symbol('alerts-none');
 
@@ -91,6 +93,10 @@ let viewContentEl = null;
 let keepRootEl = null;
 let currentHost = null;
 const parked = new Map();   // moduleId → { host, body, unmount, ctx, timer }
+/** 本體還沒到（或到不了）的功能容器 → 那一次載入的狀態（watchModuleLoad） */
+const moduleLoads = new Map();
+/** 每離開一次目前畫面就 +1：功能頁「再試一次」確認到一半離開就作廢 */
+let leaveSeq = 0;
 
 /** registry 載入、驗證過的全部 manifest（不論這個使用者有沒有權限） */
 let allManifests = [];
@@ -810,6 +816,7 @@ async function loadHomeGroup(manifest, isStale) {
 
 async function teardownCurrent(opts) {
   const destroy = !!(opts && opts.destroy);
+  leaveSeq++;
   if (!destroy && currentModule && currentModule.keepAlive > 0 && currentHost) {
     // 保留：藏起來、計時，時間到才真的卸載
     const id = currentModule.id;
@@ -845,7 +852,7 @@ async function teardownCurrent(opts) {
   currentModule = null;
   currentView = null;
   currentCtx = null;
-  if (currentHost) { if (currentHost.parentNode) currentHost.parentNode.removeChild(currentHost); currentHost = null; }
+  if (currentHost) { endModuleLoad(currentHost); if (currentHost.parentNode) currentHost.parentNode.removeChild(currentHost); currentHost = null; }
 }
 
 /** 清內容區，但保留中的模組（keepRootEl）不動 */
@@ -859,6 +866,7 @@ async function destroyParked(id) {
   if (!e) return;
   parked.delete(id);
   clearTimeout(e.timer);
+  endModuleLoad(e.host);
   if (e.body && typeof e.body.unmount === 'function') {
     try { await e.body.unmount(); } catch (err) { console.error('[shell] 模組 unmount() 失敗', err); }
   }
@@ -1758,14 +1766,23 @@ async function reloadForHomeModule(m) {
   homeReloads[m.id] = tok;
   // 還要不要做：同一份首頁、還登入著、本體沒有在這段時間自己回來
   const wanted = () => tok === homeToken && currentShellPage === 'home' && !currentModule && !!auth.getUser() && !load.arrived;
-  let go = await moduleFilesReachable(m.id);
-  if (go && wanted()) go = await confirmReload();
+  const go = await readyToReload(m.id, wanted, '再讀一次');
   if (homeReloads[m.id] === tok) delete homeReloads[m.id];
-  if (go && wanted()) { window.location.reload(); return; }
+  if (go) { window.location.reload(); return; }
   // 本體回來了（loadHomeGroup 自己寫結果）、有新一輪接手、已登出：都不補寫
   if (!alertCache[m.id] && homeEntryLoads[m.id] === load && !load.arrived && auth.getUser()) {
     showHomeUnread(m, () => tok !== homeToken || currentModule !== null);
   }
+}
+
+/**
+ * 本體沒載入、要靠重新整理救回來之前（首頁「再讀一次」、功能頁「再試一次」共用）：
+ * 檔案抓得到、重新整理不會弄丟東西、而且還要做（wanted）才回 true。
+ */
+async function readyToReload(id, wanted, retryLabel) {
+  let go = await moduleFilesReachable(id);
+  if (go && wanted()) go = await confirmReload(retryLabel);
+  return go && wanted();
 }
 
 /**
@@ -1801,10 +1818,10 @@ async function moduleFilesReachable(id) {
  * 重新整理會弄丟的東西：開著的對話框、小幫手打到一半或還在查的問題 → 這次不重新整理；
  * 保留中的功能（keepAlive）看不到裡面打了什麼（多半是嵌入頁）→ 先問。
  */
-async function confirmReload() {
+async function confirmReload(retryLabel) {
   const ask = document.body.querySelector('[data-role="aih-input"]');
   if (document.body.querySelector('.dialog-overlay') || document.body.querySelector('[data-role="aih-pending"]') || (ask && String(ask.value || '').trim())) {
-    ui.toast('還有沒送出的內容，處理完再按一次「再讀一次」', 'warn');
+    ui.toast(`還有沒送出的內容，處理完再按一次「${retryLabel}」`, 'warn');
     return false;
   }
   if (!parked.size) return true;
@@ -2569,6 +2586,7 @@ function closeMenu() {
   clearTimeout(menuState.timer);
   if (menuState.el.parentNode) menuState.el.parentNode.removeChild(menuState.el);
   menuState = null;
+  paintModuleLoad(currentHost);
 }
 
 /** 圖示格已經畫出來＝嵌入頁退到背景。還在等嵌入頁交出項目時不蓋住它：選門市、登入失敗馬上看得到、按得到 */
@@ -2582,6 +2600,7 @@ function openMenu(manifest) {
   viewContentEl.insertBefore(box, viewContentEl.children[0] || null);
   if (manifest.dynamicTabs && !menuItems(manifest).length) menuState.timer = setTimeout(revealFrame, MENU_WAIT_MS);
   fillMenu();
+  paintModuleLoad(currentHost);
 }
 
 /** 等不到項目、或嵌入頁需要人操作（選門市、登入失敗）→「載入中」那條收起來，只剩嵌入頁原本的畫面；之後項目來了會自己換回圖示頁 */
@@ -2590,6 +2609,7 @@ function revealFrame() {
   menuState.revealed = true;
   setBehind(currentHost, false);
   fillMenu();
+  paintModuleLoad(currentHost);
 }
 
 function fillMenu() {
@@ -2914,6 +2934,7 @@ async function mountModuleView(manifest, view, params, opts) {
     currentMountUnmount = kept.unmount;
     currentCtx = kept.ctx;
     setBehind(currentHost, asMenu && menuCovers());
+    paintModuleLoad(currentHost);   // 藏著的時候本體還沒到：接上「載入中…」或提示
     if (asMenu) return;
     // 從左側選單點回來（網址是模組的第一個分頁）→ 停在上次離開的那一頁，網址也改成那一頁
     let vid = view.id;
@@ -2951,20 +2972,22 @@ async function mountModuleView(manifest, view, params, opts) {
   const leftIn = () => [...parked.values()].find((e) => e.host === mountEl) || null;
   const fail = () => { if (here()) goHomeWithWarning(); };
 
+  const load = watchModuleLoad(manifest.id, mountEl);
   let body;
   try {
     const modBody = await manifest.entry();
     body = modBody && modBody.default;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗：${manifest.id}`, err);
-    fail();
+    load.fail();
     return;
   }
   if (!body || typeof body.mount !== 'function') {
     console.error(`[shell] 模組本體格式不符（缺 mount）：${manifest.id}`);
-    fail();
+    load.fail();
     return;
   }
+  endModuleLoad(mountEl);   // mount 拿到的要是空容器
 
   if (!here() && !leftIn()) return;
 
@@ -2990,6 +3013,76 @@ async function mountModuleView(manifest, view, params, opts) {
   currentMountUnmount = unmount;
   // currentCtx 就是這個 ctx 物件本身：同模組內換分頁時要原地更新它，不能換一個新物件（spec §4.7）。
   if (ctx.viewId !== startView) callOnRoute(manifest);
+}
+
+// ------------------------------------------------------------
+// 進功能時本體還沒到（2026-12-24）：容器裡先放「載入中…」；超過時限、載入失敗、格式不符放提示與「再試一次」，
+// 人留在功能頁。本體一到整個清掉。寫在容器裡面：保留型藏起來、圖示頁蓋住時跟著藏。
+// ------------------------------------------------------------
+function watchModuleLoad(id, host) {
+  const load = { id, host, state: '', shown: '', node: null, delay: null, limit: null };
+  const stop = () => { clearTimeout(load.delay); clearTimeout(load.limit); };
+  load.fail = () => {
+    if (moduleLoads.get(host) !== load) return;   // 人已經離開、容器拿掉了
+    stop();
+    load.state = 'problem';
+    paintModuleLoad(host);
+  };
+  load.delay = setTimeout(() => { load.state = 'loading'; paintModuleLoad(host); }, MOUNT_LOADING_DELAY_MS);
+  // 時限到不放棄：本體之後真的到了照常清掉提示、mount
+  load.limit = setTimeout(() => { console.warn(`[shell] 模組本體超過時限還沒載入：${id}`); load.fail(); }, HOME_ENTRY_TIMEOUT_MS);
+  moduleLoads.set(host, load);
+  return load;
+}
+
+function endModuleLoad(host) {
+  const load = moduleLoads.get(host);
+  if (!load) return;
+  moduleLoads.delete(host);
+  clearTimeout(load.delay);
+  clearTimeout(load.limit);
+  if (load.node) host.removeChild(load.node);
+}
+
+function paintModuleLoad(host) {
+  const load = moduleLoads.get(host);
+  if (!load) return;
+  // 手機圖示頁還在等嵌入頁交出項目：它自己有一行「載入中…」，容器露在下面
+  const waiting = host === currentHost && !!menuState && !menuState.revealed && !menuCovers();
+  if (waiting && load.state === 'problem') { revealFrame(); return; }   // 收掉那一行，revealFrame 會再畫一次
+  const show = waiting ? '' : load.state;
+  if (show === load.shown) return;
+  if (load.node) host.removeChild(load.node);
+  load.shown = show;
+  load.node = show === 'problem' ? moduleProblemNode(load)
+    : show ? el('p', { class: 'm-empty', role: 'status', 'data-role': 'module-loading', text: '載入中…' }) : null;
+  if (load.node) host.appendChild(load.node);
+}
+
+function moduleProblemNode(load) {
+  const retry = el('button', { type: 'button', class: 'btn btn-primary', 'data-role': 'module-retry', text: '再試一次' });
+  const home = el('button', { type: 'button', class: 'btn btn-secondary', text: '回首頁' });
+  retry.addEventListener('click', () => retryModuleLoad(load, retry));
+  home.addEventListener('click', () => navigateTo('#/home'));
+  return el('div', { class: 'card', role: 'alert', 'data-role': 'module-load-error' }, [
+    el('h2', { class: 'card-title', text: '這個功能暫時載入不了' }),
+    el('p', { class: 'text-muted', text: '可能是網路不穩，其他功能不受影響。' }),
+    el('div', { class: 'btn-row' }, [retry, home])
+  ]);
+}
+
+/** 同一份頁面裡再 import 不會重新下載（同首頁「再讀一次」）→ 確認抓得到才整頁重新整理，網址不動＝回到同一個功能與分頁 */
+async function retryModuleLoad(load, btn) {
+  if (btn.getAttribute('aria-disabled')) return;
+  btn.setAttribute('aria-disabled', 'true');   // 不用 disabled：鍵盤焦點留在鈕上
+  btn.textContent = '確認中…';
+  const seq = leaveSeq;
+  const hash = window.location.hash;
+  // 沒離開過、沒換分頁、還登入著、本體沒有在這段時間自己到
+  const wanted = () => seq === leaveSeq && window.location.hash === hash && !!auth.getUser() && moduleLoads.get(load.host) === load;
+  if (await readyToReload(load.id, wanted, '再試一次')) { window.location.reload(); return; }
+  btn.removeAttribute('aria-disabled');
+  btn.textContent = '再試一次';
 }
 
 function goHomeWithWarning() {
