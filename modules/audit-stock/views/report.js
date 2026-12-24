@@ -125,7 +125,7 @@ export function mountReport(root, ctx, moduleState) {
   // 衍生資料（同舊版同名函式，逐字元照抄邏輯）
   // ============================================================
 
-  // 目前看的年份：applyParams() 依「網址月份 → 記住的月份 → 有資料的最新年 → 今年」定好、之後只由年份下拉改。
+  // 目前看的年份：applyParams() 依「網址月份 → 記住的月份 → 今年」定好、之後只由年份下拉改。
   function getYear() {
     return year || pickReportYear({});
   }
@@ -179,11 +179,10 @@ export function mountReport(root, ctx, moduleState) {
     }
     if (!annualStore) annualStore = store;
     const carriedMonth = readModuleState(moduleState).month;
-    // 年份：網址月份 → 記住的月份 → 有資料的最新年 → 今年（年份下拉的預設；規則在 audit-shared/years.js）
+    // 年份：網址月份 → 記住的月份 → 今年（年份下拉的預設；規則在 audit-shared/years.js）
     year = pickReportYear({
       paramMonth: params.month,
-      carriedMonth: month || carriedMonth,
-      dataMonths: records.map((r) => r.month)
+      carriedMonth: month || carriedMonth
     });
     if (!month) month = carriedMonth || defaultMonth();
     // 月份一定要落在年份下拉選的那一年（記住的月份年份不可選時，沿用同一個月到那一年）

@@ -702,16 +702,41 @@ await at('連按（手機）：同一位置附近的第二下被吃、後面的�
   fakeWindow.removeEventListener('click', later, true);
 });
 
-await at('連按（手機）：鍵盤按確定、點遮罩關掉，都不擋下一下', async () => {
+await at('連按（手機）：鍵盤按確定關掉，不擋下一下', async () => {
   setPhone(true);
   const p = dialog({ body: '甲', actions: okCancel });
   clickAt(buttonsOf(overlays()[0])[1], 0, 0, 0);
   assert.equal(await p, true);
   assert.equal(eaten(0, 0), false);
-  const q = dialog({ body: '乙', actions: okCancel });
-  clickAt(overlays()[0], 10, 10);
-  assert.equal(await q, null);
-  assert.equal(eaten(10, 10), false);
+});
+
+// 2026-12-25：點灰底關掉也要防連按（原本 12/24 只保護按鈕，這一條原本寫「點遮罩關掉，不擋下一下」；規則由主管要求改，見 docs/mobile-v2/spec.md「對話框」）
+await at('連按（手機）：點灰底關掉對話框，緊接著同一位置的第二下也吃掉，第二下離開 24px、過 400ms、電腦寬度、程式觸發都照常', async () => {
+  const gray = (x, y, detail = 1) => {
+    const p = dialog({ body: '灰底', actions: okCancel });
+    clickAt(overlays()[overlays().length - 1], x, y, detail);
+    return p;
+  };
+  setPhone(true);
+  assert.equal(await gray(10, 10), null, '點灰底仍回 null（取消）');
+  assert.equal(overlays().length, 0);
+  now += 150;
+  assert.equal(eaten(12, 11), true, '手機：關掉後 150ms 內同一位置的第二下不可以穿到底下');
+  now += 600;
+  assert.equal(eaten(10, 10), false, '過了 400ms 再按（正常速度重新打開再按）不被擋');
+
+  await gray(10, 10);
+  now += 100;
+  assert.equal(eaten(200, 300), false, '第二下離開 24px＝已經在做別的事，不吃');
+  assert.equal(eaten(10, 10), false, '之後回到原位置是新的動作，不吃');
+
+  await gray(10, 10, 0);
+  assert.equal(eaten(10, 10), false, 'detail 0（鍵盤、程式觸發的點擊）不啟動防護');
+
+  setPhone(false);
+  await gray(10, 10);
+  assert.equal(eaten(10, 10), false, '電腦寬度不啟動防護');
+  setPhone(true);
 });
 
 Date.now = realNow;
