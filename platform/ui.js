@@ -102,6 +102,71 @@ const VARIANT_CLASS = {
   danger: 'btn-danger'
 };
 
+/* ---- 開著的對話框（後開的在最後） ---- */
+
+const openDialogs = [];   // { overlay, close }
+let dialogOpenHook = null;
+
+/** 有對話框打開時通知一聲（手機版的殼要確保返回手勢有地方可退，shell.js） */
+export function onDialogOpen(fn) { dialogOpenHook = fn; }
+
+/**
+ * 模組自己做的彈窗（不是 dialog()）登記進來，手機按返回才關得到它（例：人員管理的表單）。
+ * overlay＝已經放進畫面的最外層節點；close(null)＝等同取消。回傳 release(e)：彈窗關掉時一定要呼叫；
+ * 由按鈕關掉時把 click 事件傳進來，連按的第二下才不會穿到底下。
+ */
+export function registerDialog(overlay, close) {
+  const entry = { overlay, close };
+  openDialogs.push(entry);
+  if (dialogOpenHook) dialogOpenHook();
+  return (e) => {
+    const i = openDialogs.indexOf(entry);
+    if (i !== -1) openDialogs.splice(i, 1);
+    armGhostGuard(e);
+  };
+}
+
+/** 最上面那個對話框的關閉把手（呼叫＝等同按 Esc，回 null）；沒有開著的回 null。把手只關它自己，重複呼叫安全 */
+export function topDialog() {
+  while (openDialogs.length) {
+    const d = openDialogs[openDialogs.length - 1];
+    if (d.overlay.parentNode) return () => d.close(null);
+    d.close(null);   // 畫面已經被別的程式拿掉：順手收掉，不算開著
+    const i = openDialogs.indexOf(d);   // 登記進來的彈窗忘了 release 也不可以卡在這裡
+    if (i !== -1) openDialogs.splice(i, 1);
+  }
+  return null;
+}
+
+/** 關掉最上面那個對話框，回傳有沒有關 */
+export function closeTopDialog() {
+  const close = topDialog();
+  if (close) close();
+  return !!close;
+}
+
+/* ---- 手機：按鈕關掉對話框後，連按的第二下不可以穿到底下（下一個對話框、底部四格） ---- */
+
+const MOBILE_MQ = '(max-width: 860px)';
+const GHOST_MS = 400;
+const GHOST_PX = 24;
+let ghost = null;   // { x, y, until }
+
+function swallowGhost(e) {
+  if (!ghost || !(e.detail > 0)) return;   // 鍵盤與程式觸發的 click，detail 是 0
+  if (Date.now() >= ghost.until) { ghost = null; return; }
+  if (Math.hypot(e.clientX - ghost.x, e.clientY - ghost.y) > GHOST_PX) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
+function armGhostGuard(e) {
+  if (!e || !(e.detail > 0)) return;
+  if (!(window.matchMedia && window.matchMedia(MOBILE_MQ).matches)) return;
+  window.addEventListener('click', swallowGhost, true);   // 同一支重複註冊只算一次
+  ghost = { x: e.clientX, y: e.clientY, until: Date.now() + GHOST_MS };
+}
+
 function focusableEls(container) {
   const candidates = [];
   const walk = (node) => {
@@ -176,7 +241,7 @@ export function dialog(options) {
       btn.type = 'button';
       btn.className = `btn ${variantClass}`;
       btn.innerHTML = esc(action && action.label);
-      btn.addEventListener('click', () => close(action ? action.value : null));
+      btn.addEventListener('click', (e) => { armGhostGuard(e); close(action ? action.value : null); });
       actionsEl.appendChild(btn);
     }
     box.appendChild(actionsEl);
@@ -209,9 +274,11 @@ export function dialog(options) {
     }
 
     let closed = false;
+    const entry = { overlay, close };
     function close(value) {
       if (closed) return;
       closed = true;
+      openDialogs.splice(openDialogs.indexOf(entry), 1);
       document.removeEventListener('keydown', onKeydown, true);
       overlay.removeEventListener('click', onOverlayClick);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
@@ -226,9 +293,11 @@ export function dialog(options) {
     document.addEventListener('keydown', onKeydown, true);
 
     document.body.appendChild(overlay);
+    openDialogs.push(entry);
 
     const firstFocusable = focusableEls(box)[0];
     (firstFocusable || box).focus();
+    if (dialogOpenHook) dialogOpenHook();
   });
 
   /** 從外部強制關閉（模組 unmount 時用）。已經關掉再呼叫是安全的，不會重複 resolve。 */

@@ -12,6 +12,10 @@
  *   名單外的人、名單沒設時，所有程式路徑與回傳逐字不變（opts.exec 不存在 → apvNotifyExecCfg_ 回 null → 下面全部跳過）。
  * v1.3（每天彙整）：名單上的人的表單簽核新事項也不即時發，跟出勤一樣等「名單時段」（opts.exec.slots，預設 07:00，可收 06:00–21:30；opts.exec.formInstant===true 才維持即時）；
  *   有新事項才發、內容是當下全部待辦。opts.execOnly===true＝只處理名單上的人（mini 在 08:00 前的名單時段呼叫，名單外的人的列一律不動）。
+ * v1.4（名單專屬模式，2026-12-24；mini .env APV_LINE_NOTIFY_EXEC_ONLY=1）：mini 全天都用 execOnly 呼叫 claim，名單外的人完全不建列、不送。對應三處：
+ *   ①claim 在 execOnly 時改成「只清名單上的人的 120 天前終態列」（原本 execOnly 完全不清＝分頁會一直變長；名單外的列仍一個字不動）；
+ *   ②新函式 apvNotifySeed_：模式關掉後、第一輪正常 claim 之前，mini 先呼叫一次，把名單外的人「現在已經在等」的單記成 seeded（不補發），關模式才不會一次補發一大批；
+ *   ③preview 認 opts.execOnly（dry 模式只算名單上的人）。
  * ⚠ dzy 是 public repo：程式、測試、註解不得出現真實姓名、金鑰、LINE userId、群組 id。
  * 本檔頂層不引用別檔的全域變數（Apps Script 檔案載入順序不保證），一律在函式裡才用。
  */
@@ -473,7 +477,8 @@ function apvNotifyClaim_(nowMs, limit, opts) {
     });
 
     // 終態超過 120 天的列順手刪（一次最多 200 列，最舊的先）
-    var old = execOnly ? [] : rows.filter(function (o) { return APV_NOTIFY_FINAL.indexOf(o.state) !== -1 && o.done_at && o.done_at < now - APV_NOTIFY_KEEP_MS; })
+    // execOnly 時只清名單上的人的列（inScope）；名單外的人的列一個字都不動。沒帶 execOnly 時 inScope 恆為真＝與改前逐字相同
+    var old = rows.filter(function (o) { return inScope(o.emp) && APV_NOTIFY_FINAL.indexOf(o.state) !== -1 && o.done_at && o.done_at < now - APV_NOTIFY_KEEP_MS; })
       .sort(function (a, b) { return a.done_at - b.done_at; }).slice(0, APV_NOTIFY_PURGE_MAX);
     if (old.length) {
       var drop = {};
@@ -492,6 +497,45 @@ function apvNotifyClaim_(nowMs, limit, opts) {
       else if (o.state === 'capped' && o.done_at && apvMonth_(o.done_at) === ym) stat.cappedMonth++;
     });
     return { ok: true, items: items, stat: stat };
+  });
+}
+
+// ============================================================
+// 3b. 名單專屬模式關閉前的「記已處理」（v1.4；jobs 專用）
+// ============================================================
+
+/**
+ * mini 在「名單專屬模式剛關掉」的第一輪、第一次正常 claim 之前呼叫一次（opts.exec.emps＝名單，沒名單就不帶）。
+ * 名單專屬模式期間名單外的人沒有任何 apv_notify 列；若直接恢復正常 claim，分頁已存在、這些人又沒有列，所有「現在已經在等」的單會被當新鍵、1 分鐘後一次補發。
+ * 所以先把名單外的人現況的鍵記成 seeded（沒列就建、列還是 pending／可復活的 gone 就改）；之後新來的單照一般規則發。
+ * 不碰名單上的人的列、不碰 sending／sent 等其他狀態；分頁還沒建＝什麼都不做（第一次 claim 照 backfill 規則）。
+ * 回 {ok:true, seeded:n} 或 {ok:false, error}。呼叫不到這個函式（平台還是舊版）→ mini 不會繼續正常 claim。
+ */
+function apvNotifySeed_(nowMs, opts) {
+  var now = Number(nowMs) || apvNow_();
+  return apvWithLock_(function () {
+    if (!apvReady_()) return apvNotInited_();
+    if (!stfSheet_(APV_NOTIFY_SHEET)) return { ok: true, seeded: 0 };
+    var c = apvEnter_Anon_();
+    var due = apvNotifyDue_(c);
+    var cfg = apvNotifyExecCfg_(c, opts);
+    var rows = apvNotifyRows_();
+    var prevCount = rows.length;
+    var byKey = {};
+    rows.forEach(function (o) { byKey[o.key] = o; });
+    var n = 0;
+    due.list.forEach(function (d) {
+      if (cfg && cfg.empSet[d.emp]) return;
+      var o = byKey[d.key];
+      if (!o) {
+        o = { key: d.key, kind: d.kind, ref_id: d.ref_id, rev: d.rev, step: d.step, emp: d.emp, state: 'seeded', op: '', tries: 0, next_at: 0, last_code: '', created_at: now, claim_at: 0, done_at: now };
+        rows.push(o); byKey[d.key] = o; n++;
+      } else if (o.state === 'pending' || (o.state === 'gone' && o.last_code !== APV_NOTIFY_GONE_SENDING)) {
+        o.state = 'seeded'; o.next_at = 0; o.done_at = now; n++;
+      }
+    });
+    if (n) apvNotifyWrite_(rows, prevCount);
+    return { ok: true, seeded: n };
   });
 }
 
@@ -547,6 +591,7 @@ function apvNotifyPreview_(nowMs, opts) {
     var c = apvEnter_Anon_();
     var due = apvNotifyDue_(c);
     var cfg = apvNotifyExecCfg_(c, opts);
+    if (cfg && opts && opts.execOnly === true) due.list = due.list.filter(function (d) { return !!cfg.empSet[d.emp]; });   // v1.4 名單專屬模式：只算名單上的人
     var execDue = cfg ? apvNotifyExecDue_(cfg) : [];
     var maps = apvNotifyMaps_();
     var byKey = {};

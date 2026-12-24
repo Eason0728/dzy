@@ -2277,6 +2277,7 @@ function mobileNavOn() {
 let navCur = null;        // 目前這一筆歷史紀錄的標籤
 let navLen = 0;           // 殼最後一次動歷史後的 history.length：比它多＝嵌入頁自己疊了紀錄
 let seek = null;          // 正在往回找上層：{ want, tries, timer }
+let dialogBack = null;    // 返回手勢關對話框，正在走回原本那一筆：{ close, pos, tries, timer, go }
 let menuState = null;     // 圖示頁開著：{ manifest, el, empties, timer, revealed }（revealed＝讓開，顯示嵌入頁原本的畫面）
 /** 動態分頁模組最近一次「有項目」的清單（嵌入頁重新連線時會先送空的，圖示頁不能跟著清空） */
 const menuTabs = {};
@@ -2289,6 +2290,7 @@ const MENU_WAIT_MS = 8000;       // 等嵌入頁交出分頁最多等多久，�
 const MENU_EMPTY_FIRST_MS = 6000;  // 收到第一次「沒有分頁」（多半是正在連線）再等多久
 const MENU_EMPTY_AGAIN_MS = 1500;  // 又收到一次「沒有分頁」（選門市、登入失敗、只有一頁）再等多久
 const SEEK_WAIT_MS = 450;        // 往回後等不到 popstate（退掉的是嵌入頁的紀錄）多久再退一次
+const BACK_QUIET_MS = 60;        // 走回原本那一筆途中又來了 popstate（連按返回）：停這麼久沒新的才走下一步
 const FRAME_POLL_MS = 500;
 const GO_SETTLE_MS = 600;        // 請嵌入頁換分頁後多久算換好了
 const HISTORY_MAX = 50;          // 瀏覽器一個分頁最多留幾筆歷史（Chrome、Safari 都是 50）
@@ -2351,6 +2353,7 @@ function mobileTargetOrHome(hash) {
 }
 
 function mobileGo(hash) {
+  if (dialogBack) { dialogBack.go = hash; return; }   // 走回原本那一筆之後才換頁
   endSeek();
   if (!navCur) applySteps(mnav.adoptSteps(null, { lvl: 'shell', page: lastShellPage, hash: `#/${lastShellPage}` }));
   syncFrameHistory();
@@ -2373,7 +2376,7 @@ function scrollTop() { try { window.scrollTo(0, 0); } catch (e) { /* 測試環�
 /** 左上角返回；手機的返回手勢走 popstate（onPopState），兩邊到的地方一樣 */
 function mobileBack() {
   if (!mobileNavOn() || !navCur) { navigateTo(`#/${lastShellPage}`); return; }
-  if (seek) return;   // 連按：上一次還在路上
+  if (seek || dialogBack) return;   // 連按：上一次還在路上
   const extra = Math.max(0, window.history.length - navLen);
   const delta = mnav.backDelta(navCur, extra);
   if (!delta) { backByReplace(); return; }
@@ -2393,6 +2396,52 @@ function goSeek(want, delta) {
   window.history.go(delta);
 }
 function endSeek() { if (seek) clearTimeout(seek.timer); seek = null; }
+
+/**
+ * 開著對話框時按返回手勢（docs/mobile-v2/spec.md「對話框」）：瀏覽器已經退了一步，先一步一步走回原本那一筆，到了才關最上面那個對話框
+ * （晚一點關，等結果的程式接著換頁時，歷史已經回到原位）。一次只走一步：嵌入頁的紀錄與 guard 共用標籤，位置差不等於步數。
+ */
+function startDialogBack() {
+  const close = ui.topDialog();
+  if (!close) return false;
+  dialogBack = { close, pos: navCur.pos, tries: 0, timer: null, go: '' };
+  dialogBackStep();
+  return true;
+}
+function dialogBackStep() {
+  const d = dialogBack;
+  clearTimeout(d.timer);
+  const here = mnav.readLabel(window.history.state);
+  if (here && here.pos === d.pos) { endDialogBack(); return; }
+  if (++d.tries > mnav.SEEK_MAX) { endDialogBack(true); return; }   // 走不回去：停在現在這一筆，不可以一直卡著
+  d.timer = setTimeout(dialogBackStep, SEEK_WAIT_MS);
+  window.history.go(here && here.pos > d.pos ? -1 : 1);
+}
+function onDialogBackPop() {
+  const d = dialogBack;
+  const here = mnav.readLabel(window.history.state);
+  if (here && here.pos === d.pos) { endDialogBack(); return; }
+  clearTimeout(d.timer);
+  d.timer = setTimeout(dialogBackStep, BACK_QUIET_MS);
+}
+function endDialogBack(lost) {
+  const d = dialogBack;
+  if (!d) return;
+  clearTimeout(d.timer);
+  dialogBack = null;
+  d.close();
+  if (lost) { navCur = mnav.readLabel(window.history.state); navLen = window.history.length; route(); }
+  if (d.go) navigateTo(d.go);
+}
+
+/** 最前面那一頁（pos 0）底下沒有殼的紀錄，返回會直接離開、對話框收不到：開對話框時在上面墊一筆一樣的（floor） */
+ui.onDialogOpen(() => {
+  if (!auth.getUser() || !mobileNavOn() || !navCur || seek || dialogBack) return;
+  if (navCur.pos === 0) applySteps([{ op: 'push', label: { ...navCur, pos: 1, base: 1, floor: 1 }, hash: window.location.hash }]);
+  else syncFrameHistory();   // 嵌入頁剛疊的紀錄先補 guard，返回手勢才會先碰到殼的紀錄
+});
+/** 從墊的那一筆退回 pos 0＝同一個畫面，使用者要的是再往外退：幫他再退一次 */
+function leavingFloor(land) { return navCur.floor === 1 && navCur.pos === 1 && land.pos === 0 && land.page === navCur.page; }
 
 /** 堆疊裡找不到上層（極少見）：直接把這一筆換成上層，不讓人卡住 */
 function backByReplace() {
@@ -2420,7 +2469,7 @@ function onLand(land) {
 
 /** 嵌入頁自己疊了幾筆歷史：在最上面補一筆一樣的，返回一定先碰到殼的紀錄（platform/mobile-nav.js 檔頭） */
 function syncFrameHistory() {
-  if (!mobileNavOn() || !navCur || navCur.lvl === 'shell' || seek) return;
+  if (!mobileNavOn() || !navCur || navCur.lvl === 'shell' || seek || dialogBack) return;
   const extra = window.history.length - navLen;
   navLen = window.history.length;
   if (extra <= 0) return;
@@ -2462,7 +2511,7 @@ function mobileModuleNav(manifest, viewId) {
  * 底下實際多了幾筆不知道，就當 0：算少了只是往回分兩三次（goSeek 會補），算多了會退過頭。
  */
 function guardAtLimit(manifest) {
-  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || !navCur || navCur.mod !== manifest.id) return;
+  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || dialogBack || !navCur || navCur.mod !== manifest.id) return;
   applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 0), hash: window.location.hash }]);
 }
 
@@ -2664,6 +2713,7 @@ function replaceHashKeepLabel(hash) { try { window.history.replaceState(window.h
 
 /** 跨過 860px */
 function onWidthChange() {
+  endDialogBack();
   if (!currentModule) {
     if (mobileNavOn()) { navCur = mnav.readLabel(window.history.state); if (!navCur) mobileAdopt(); } else navCur = null;
     if (currentShellPage === 'home') { renderHomeCards(); renderMobileBar(); } else if (currentShellPage) renderShellPage(currentShellPage);
@@ -2707,8 +2757,12 @@ function onWidthChange() {
 
 window.addEventListener('popstate', () => {
   if (!auth.getUser() || !mobileNavOn()) return;
+  if (dialogBack) { onDialogBackPop(); return; }
   const land = mnav.readLabel(window.history.state);
-  if (land && navCur) onLand(land);   // 沒有標籤的交給 hashchange（mobileAdopt）
+  if (!land || !navCur) return;   // 沒有標籤的交給 hashchange（mobileAdopt）
+  if (!seek && land.pos < navCur.pos && startDialogBack()) return;
+  if (!seek && leavingFloor(land)) { navCur = land; navLen = window.history.length; window.history.back(); return; }
+  onLand(land);
 });
 
 // ============================================================
@@ -3120,6 +3174,7 @@ async function doLogout(opts) {
     try { await auth.logout(); } finally { ui.loading(false); }
   }
   endSeek();
+  if (dialogBack) { clearTimeout(dialogBack.timer); dialogBack = null; }
   watchFrameHistory(false);
   menuState = null;
   navCur = null;
@@ -3174,6 +3229,7 @@ export async function boot(mountEl) {
 window.addEventListener('hashchange', () => {
   if (!auth.getUser()) return;
   if (mobileNavOn()) {
+    if (dialogBack) return;   // 返回手勢關對話框途中不重畫
     // 殼自己疊的紀錄由 popstate 處理；這裡只接「程式直接改 location.hash」的（沒有標籤）
     if (mnav.readLabel(window.history.state)) return;
     endSeek();
