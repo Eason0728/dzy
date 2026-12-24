@@ -523,7 +523,10 @@ const submitted = sec1.slice();   // {id, sender, amount, exp, type}（含第 1 
   const cidX = newCid();
   const r1 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 10 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
   const r2 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 999 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
-  ok(r1.ok && r2.ok && r1.data.id === r2.data.id, '同 client_id 重送回原單號');
+  // 2026-12-24 fx1223 APV：同 client_id「內容不同」不再悄悄回原單，改回 dup_changed；原樣重送仍回原單號
+  const r3 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 10 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
+  ok(r1.ok && r3.ok && r1.data.id === r3.data.id, '同 client_id 原樣重送回原單號');
+  ok(r1.ok && r2.ok === false && r2.error === 'dup_changed', '同 client_id 改了金額再送 → dup_changed（不建第二張、不改原單）', r2);
 }
 
 // ============================================================

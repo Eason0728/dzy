@@ -183,9 +183,10 @@ export function rowsOf(app, sheet) {
 export const formRow = (app, id) => rowsOf(app, 'apv_forms').find((f) => f.id === id);
 export const eventsOf = (app, id) => rowsOf(app, 'apv_events').filter((e) => e.form_id === id);
 
-let cid = 0;
-export function upload(app, emp) {
-  const r = app.sb.apvFileRegister_(emp, { kind: 'receipt', bytes: 1000, sha256: 'a'.repeat(64) });
+let cid = 0, upN = 0;
+/** 上傳一張收據：每次內容雜湊都不同（真實照片不會重複；2026-12-24 起後端會把「同人、同種類、同雜湊」的附件去重）。要測同一份照片重傳→傳 sha（64 碼小寫十六進位）。 */
+export function upload(app, emp, sha) {
+  const r = app.sb.apvFileRegister_(emp, { kind: 'receipt', bytes: 1000, sha256: sha || crypto.createHash('sha256').update('harness-upload-' + (++upN)).digest('hex') });
   if (!r.ok || !app.sb.apvFileCommit_(r.id).ok) throw new Error('upload 失敗 ' + J(r));
   return r.id;
 }

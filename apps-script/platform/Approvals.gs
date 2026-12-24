@@ -99,7 +99,8 @@ var APV_TRAVEL_SNAP_STATES = ['ok', 'none', 'pending', 'unavailable'];
 var APV_TRAVEL_GEO_STATUS = ['ok', 'not_found', 'unavailable', 'quota'];
 var APV_TRAVEL_RT_KEEP_MS = 365 * 24 * 60 * 60 * 1000;            // 座標對→公尺快取保存 365 天（spec 2.3）
 var APV_FILE_LIMIT = { receipt: 180 * 1024, sign: 100 * 1024 };
-var APV_FILE_DAILY_QUOTA = 60;
+var APV_FILE_DAILY_QUOTA = 60;                 // 每人每天「掛在單上」的照片張數上限（只算已綁定到單的；上傳後沒用到的不算，2026-12-24）
+var APV_FILE_PENDING_MAX = 120;                // 每人同時「上傳了但還沒掛到單上」的照片上限（防灌爆磁碟；沒用到的 24 小時後會被孤兒清除，名額自然回來）
 var APV_FILE_MAX_PER_FORM = 5;
 var APV_FILE_ID_RE = /^F[0-9A-Z]{8,24}$/;
 var APV_LIST_MAX = 200;
@@ -157,6 +158,21 @@ function apvDateOk_(s) {
   if (y < 2000 || y > 2100) return false;
   var dt = new Date(Date.UTC(y, mo - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * 日期欄不可離「今天（台北）」前後超過一年（含邊界；2026-12-24 fx1223 APV）。s 要先通過 apvDateOk_。
+ * 用日曆年份往前後各推一年（不是 365 天）：今天 2026-12-24 → 2025-12-24～2027-12-24 都可以。
+ * 通過回 null；不通過回 apvFail_('bad_request', 說明原因與可填範圍)，label＝欄位的中文名（例「支出日」）。
+ */
+function apvDateNearFail_(s, label, nowMs) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+  var t = apvTaipei_(nowMs);
+  var lo = Date.UTC(t.y - 1, +t.m - 1, +t.d), hi = Date.UTC(t.y + 1, +t.m - 1, +t.d);
+  var v = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  if (v >= lo && v <= hi) return null;
+  var ymd = function (ms) { var x = new Date(ms); return x.getUTCFullYear() + '-' + (x.getUTCMonth() < 9 ? '0' : '') + (x.getUTCMonth() + 1) + '-' + (x.getUTCDate() < 10 ? '0' : '') + x.getUTCDate(); };
+  return apvFail_('bad_request', '「' + label + '」' + s + ' 離今天超過一年（只能填 ' + ymd(lo) + ' 到 ' + ymd(hi) + '），可能是年份打錯了，請改正再送');
 }
 
 /** 文字欄：必須是字串，trim 後長度在 min..max；否則回 null */
@@ -773,6 +789,8 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     if (vendor === null) return bad('vendor');
     if (purpose === null) return bad('purpose');
     if (typeof b.need_date !== 'string' || !apvDateOk_(b.need_date)) return bad('need_date');
+    var dfail = apvDateNearFail_(b.need_date, '需求日', c.now);
+    if (dfail) return dfail;
     var calc = apvCalcAmount_('purchase', { items: items });
     if (!calc.ok) return apvFail_(calc.error, calc.error === 'bad_amount' ? '金額不合法（數量、單價要是正數且在範圍內）' : 'items 格式錯誤');
     var pf = apvFileIds_(rawFiles, APV_FILE_MAX_PER_FORM);
@@ -781,6 +799,8 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
   }
   if (type === 'expense') {
     if (typeof b.spend_date !== 'string' || !apvDateOk_(b.spend_date)) return bad('spend_date');
+    var efail = apvDateNearFail_(b.spend_date, '支出日', c.now);
+    if (efail) return efail;
     if (APV_CATEGORIES.indexOf(b.category) === -1) return bad('category');
     var desc = apvText_(b.desc, 1, 200);
     if (desc === null) return bad('desc');
@@ -813,6 +833,8 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     // 2026-11-18：個人代墊＝支出日；單位請款＝希望付款日＋廠商名稱（付款對象）
     var dKey = type === 'advance' ? 'spend_date' : 'pay_date';
     if (typeof b[dKey] !== 'string' || !apvDateOk_(b[dKey])) return bad(dKey);
+    var rfail = apvDateNearFail_(b[dKey], type === 'advance' ? '支出日' : '希望付款日', c.now);
+    if (rfail) return rfail;
     if (APV_CATEGORIES.indexOf(b.category) === -1) return bad('category');
     var rdesc = apvText_(b.desc, 1, 200);
     if (rdesc === null) return bad('desc');
@@ -844,6 +866,8 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     var subj = apvFindPerson_(c, existing ? existing.subject : (apvStr_(rawSubject) ? rawSubject : c.me.emp));
     if (!subj || ['unclaimed', 'pending', 'active'].indexOf(subj.status) === -1) return apvFail_('bad_request', '找不到這位對象同仁');
     if (typeof b.effective !== 'string' || !apvDateOk_(b.effective)) return bad('effective');
+    var pfail = apvDateNearFail_(b.effective, kind === 'leave' ? '最後上班日' : '生效日', c.now);
+    if (pfail) return pfail;
     var reason = apvText_(b.reason, 1, 200);
     if (reason === null) return bad('reason');
     var fromO = b.from && typeof b.from === 'object' ? b.from : null;
@@ -884,7 +908,7 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
         var paper = apvFileIds_(b.paper_files, 2);
         if (paper === null || paper.length < 1) return apvFail_('file_invalid', '對象沒有開通帳號，請附 1～2 張紙本簽名照');
         pb.paper_files = paper;
-        groups.push({ ids: paper, kind: 'receipt' });
+        groups.push({ ids: paper, kind: 'receipt', field: 'paper_files' });
       }
     }
     return { ok: true, body: pb, amount: null, subject: subj, kind: kind, fileGroups: groups };
@@ -903,6 +927,81 @@ function apvRouteFor_(c, f, kind, amount, subject, table, signedAtSubmit) {
   var built = apvBuildRoute_(input);
   if (!built.ok) return apvFail_(built.error, built.error === 'not_inited' ? '核決權限表還沒建立' : '路線建立失敗');
   return { ok: true, route: built.route, eff: apvAdvance_(built.route, rctx) };
+}
+
+/**
+ * 附件去重（2026-12-24 fx1223 APV）：同一個人、同一種類（receipt／sign）、內容雜湊 sha256 相同＝同一份照片，
+ * 同一張單只留清單裡第一張，後面重複的不掛上去（它們維持「已上傳、沒綁單」，24 小時後被孤兒清除，也不吃每日額度）。
+ * 同一個檔號列兩次本來就在 apvFileIds_ 去掉了；這裡處理「同一份照片重複上傳成兩個檔號」。
+ * 判斷依據是 mini 收檔時自己算的 sha256（apv.js 登記時帶進來），不是前端說的。差旅單（norm.fileMax）有自己的 file_dup 規則會直接擋下，不在這裡處理。
+ * 查不到、不是本人的檔不動，留給 apvCheckFiles_ 回 file_invalid。離職單紙本簽名照（field＝paper_files）去重後同步改回 body。
+ */
+function apvDedupGroups_(norm, owner) {
+  if (!norm || !norm.fileGroups || norm.fileMax) return;
+  var info = {};
+  apvReadFiles_().forEach(function (x) { info[x.o.id] = x.o; });
+  var seen = {};
+  norm.fileGroups.forEach(function (g) {
+    var kept = [];
+    g.ids.forEach(function (id) {
+      var o = info[id];
+      var key = o && o.owner === owner && o.sha256 ? g.kind + '|' + o.sha256 : '';
+      if (key && seen[key]) return;
+      if (key) seen[key] = 1;
+      kept.push(id);
+    });
+    if (kept.length !== g.ids.length) {
+      g.ids = kept;
+      if (g.field && norm.body && typeof norm.body === 'object') norm.body[g.field] = kept;
+    }
+  });
+}
+
+/** 遞迴排鍵的 JSON 字串（比對兩份內容是否相同用；陣列順序保留） */
+function apvCanon_(v) {
+  if (Array.isArray(v)) return '[' + v.map(apvCanon_).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + apvCanon_(v[k]); }).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+
+/**
+ * 同一個人＋同一個 client_id 又送一次：這次的內容跟第一次送出的那份（第 1 版）一樣嗎？（2026-12-24 fx1223 APV）
+ * 一樣（連按兩次、回應遺失後原樣重送）→ true，呼叫端回原單；不一樣（改了金額、日期、說明、附件、對象、單種）→ false，呼叫端回 dup_changed，不建新單也不改舊單。
+ * 比法：新內容照正常送單同一套 apvNormalize_ 整理（差旅、人事單帶原單＝跟再送同一個查重排除），與第 1 版存下的 body／金額／附件比；
+ * 附件不比檔號、比「種類＋內容雜湊」（同一份照片重傳不算改內容）；body 裡的檔號（簽名、紙本簽名照、差旅明細收據）一併換成內容雜湊再比。
+ * 新內容整理不過（欄位壞、超出日期範圍…）也算不一樣。查不到第 1 版的紀錄（不該發生）→ 照舊當同一張。
+ */
+function apvSameSubmit_(c, prev, type, payload, forms) {
+  var pf = prev.f;
+  if (pf.type !== type) return false;
+  var rev1 = null;
+  apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) { if (apvStr_(r.o.form_id) === pf.id && Number(r.o.rev) === 1) rev1 = r.o; });
+  if (!rev1) return true;
+  var norm = apvNormalize_(c, type, payload.body, payload.files, payload.subject, forms, pf);
+  if (!norm.ok) return false;
+  if (type === 'personnel') {
+    var subj = apvFindPerson_(c, apvStr_(payload.subject) ? payload.subject : c.me.emp);
+    if (!subj || subj.emp !== pf.subject) return false;
+  }
+  apvDedupGroups_(norm, c.me.emp);
+  var info = {};
+  apvReadFiles_().forEach(function (x) { info[x.o.id] = x.o; });
+  var sig = function (id) { var o = info[id]; return o ? o.kind + '|' + o.sha256 : 'id|' + id; };
+  var amt = function (v) { return v === null || v === undefined || v === '' ? '' : String(Number(v)); };
+  if (amt(norm.amount) !== amt(rev1.amount)) return false;
+  var swap = function (body) {   // body 裡的檔號 → 內容雜湊
+    var b = JSON.parse(JSON.stringify(body || {}));
+    if (typeof b.sign_file === 'string') b.sign_file = sig(b.sign_file);
+    if (Array.isArray(b.paper_files)) b.paper_files = b.paper_files.map(sig).sort();
+    if (Array.isArray(b.items)) b.items.forEach(function (it) { if (it && typeof it.file === 'string') it.file = sig(it.file); });
+    return apvCanon_(b);
+  };
+  if (swap(norm.body) !== swap(apvParseJson_(rev1.body_json, {}))) return false;
+  var newSigs = [];
+  norm.fileGroups.forEach(function (g) { g.ids.forEach(function (id) { var k = sig(id); if (newSigs.indexOf(k) === -1) newSigs.push(k); }); });
+  var oldSigs = [];
+  (apvParseJson_(rev1.files_json, []) || []).forEach(function (id) { var k = sig(id); if (oldSigs.indexOf(k) === -1) oldSigs.push(k); });
+  return apvCanon_(newSigs.sort()) === apvCanon_(oldSigs.sort());
 }
 
 function apvCheckGroups_(groups, owner, formId, maxFiles) {
@@ -971,8 +1070,11 @@ function handleApvSubmit_(token, payload) {
   if (APV_TYPES.indexOf(type) === -1) return apvFail_('bad_request', 'type 不合法');
   if (type !== 'travel' && APV_SUBMIT_TYPES.indexOf(type) === -1) return apvFail_('bad_request', '「' + (APV_TYPE_NAME[type] || type) + '」已改成「個人代墊」與「單位請款」，請重新整理後改用新的種類');
   var forms = apvReadForms_();
-  for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id 回原單
+  for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id → 內容一樣回原單；內容不一樣明確告知（2026-12-24：不再悄悄回舊單、也不建第二張）
     if (forms[i].f.sender === c.me.emp && forms[i].f.client_id === clientId) {
+      if (!apvSameSubmit_(c, forms[i], type, payload, forms)) {
+        return apvFail_('dup_changed', '這張單已經送出過了（單號 ' + forms[i].f.id + '），你這次填的內容和當時送出的不一樣，所以沒有再建新單，原本那張也沒有被改。請到「我的申請」看那一張；要送另一張新的，請重新整理這個頁面再填。');
+      }
       return { ok: true, data: { id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route } };
     }
   }
@@ -980,6 +1082,7 @@ function handleApvSubmit_(token, payload) {
   if (type === 'travel' && !apvTravelOn_()) return apvFail_('bad_request', '差旅餐費目前還沒開放送單');
   var norm = apvNormalize_(c, type, payload.body, payload.files, payload.subject, forms, null);
   if (!norm.ok) return norm;
+  apvDedupGroups_(norm, c.me.emp);
   var f = { id: apvNextFormId_(forms, c.now), type: type, status: 'signing', sender: c.me.emp, unit: c.me.unit, subject: norm.subject ? norm.subject.emp : '',
     amount: norm.amount, body_json: '', route_json: '', step: 0, step_at: c.now, handler_dept: APV_HANDLER_DEPT[type], created_at: c.now, updated_at: c.now, rev: 1, client_id: clientId };
   if (type === 'personnel') {
@@ -1006,6 +1109,7 @@ function handleApvResubmit_(token, payload) {
   var forms = apvReadForms_();
   var norm = apvNormalize_(c, f.type, payload.body, payload.files, f.subject, forms, f);
   if (!norm.ok) return norm;
+  apvDedupGroups_(norm, c.me.emp);
   if (f.type === 'personnel' && !apvCanSendPersonnel_(norm.kind, c.me, norm.subject, apvRCtx_(c, f), c.isStaffPerm)) return apvForbidden_('你不能送這位同仁的這種人事異動單');
   f.unit = c.me.unit;
   f.rev = f.rev + 1;
@@ -1523,7 +1627,7 @@ function apvFileNewId_(existing) {
   return '';
 }
 
-/** 記帳：meta {kind, mime, bytes, sha256, ext}。回 {ok:true, id, path}（path 相對 apv-files，例 2026/10/F….jpg）；每人每天 60 張 */
+/** 記帳：meta {kind, mime, bytes, sha256, ext}。回 {ok:true, id, path}（path 相對 apv-files，例 2026/10/F….jpg）；每人每天 60 張（只算掛在單上的；沒掛上的另有同時 120 張的上限） */
 function apvFileRegister_(emp, meta) {
   return apvWithLock_(function () {
     if (!apvReady_()) return apvNotInited_();
@@ -1536,13 +1640,17 @@ function apvFileRegister_(emp, meta) {
     var now = apvNow_();
     var files = apvReadFiles_();
     var today = apvYmd8_(now);
-    var count = 0, maxSeq = 0, ids = {};
+    var count = 0, pending = 0, maxSeq = 0, ids = {};
     files.forEach(function (x) {
       ids[x.o.id] = 1;
       if (x.o.seq > maxSeq) maxSeq = x.o.seq;
-      if (x.o.owner === e && apvYmd8_(x.o.created_at) === today && x.o.state !== 'deleted') count++;   // 登記後 rename 失敗被作廢的不吃額度
+      if (x.o.owner !== e) return;
+      // 2026-12-24：每日額度只算「今天掛到單上」的照片；上傳後沒用到的（送單失敗重傳、選錯重選、重複上傳）、rename 失敗作廢的都不算
+      if (x.o.state === 'bound' && apvYmd8_(x.o.created_at) === today) count++;
+      else if (x.o.state === 'putting' || x.o.state === 'uploaded') pending++;
     });
-    if (count >= APV_FILE_DAILY_QUOTA) return apvFail_('quota', '今天上傳的張數已達上限');
+    if (count >= APV_FILE_DAILY_QUOTA) return apvFail_('quota', '今天掛在單上的照片張數已達上限');
+    if (pending >= APV_FILE_PENDING_MAX) return apvFail_('quota', '還沒送出的照片太多了（最多 ' + APV_FILE_PENDING_MAX + ' 張），請先把單送出；沒用到的照片 24 小時後會自動清掉');
     var id = apvFileNewId_(ids);
     if (!id) return apvFail_('busy', '請再試一次');
     var t = apvTaipei_(now);
