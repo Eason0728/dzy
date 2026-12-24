@@ -142,6 +142,7 @@ def main():
             st = browser.new_context(viewport={'width': 375, 'height': 812}).new_page()
             mock.install(st)
             st.on('pageerror', lambda e: errors.append(str(e)))
+            dk.context.close()   # 上面那個電腦版管理者畫面還開著，晚到的首頁讀取會被算進下面這位同仁的紀錄
             mock.proxy_calls = []
             login(st, base, 'e2e-staff')
             st.wait_for_selector('[data-role="m-tabs"]')
