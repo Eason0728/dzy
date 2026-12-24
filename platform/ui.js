@@ -110,12 +110,30 @@ let dialogOpenHook = null;
 /** 有對話框打開時通知一聲（手機版的殼要確保返回手勢有地方可退，shell.js） */
 export function onDialogOpen(fn) { dialogOpenHook = fn; }
 
+/**
+ * 模組自己做的彈窗（不是 dialog()）登記進來，手機按返回才關得到它（例：人員管理的表單）。
+ * overlay＝已經放進畫面的最外層節點；close(null)＝等同取消。回傳 release(e)：彈窗關掉時一定要呼叫；
+ * 由按鈕關掉時把 click 事件傳進來，連按的第二下才不會穿到底下。
+ */
+export function registerDialog(overlay, close) {
+  const entry = { overlay, close };
+  openDialogs.push(entry);
+  if (dialogOpenHook) dialogOpenHook();
+  return (e) => {
+    const i = openDialogs.indexOf(entry);
+    if (i !== -1) openDialogs.splice(i, 1);
+    armGhostGuard(e);
+  };
+}
+
 /** 最上面那個對話框的關閉把手（呼叫＝等同按 Esc，回 null）；沒有開著的回 null。把手只關它自己，重複呼叫安全 */
 export function topDialog() {
   while (openDialogs.length) {
     const d = openDialogs[openDialogs.length - 1];
     if (d.overlay.parentNode) return () => d.close(null);
     d.close(null);   // 畫面已經被別的程式拿掉：順手收掉，不算開著
+    const i = openDialogs.indexOf(d);   // 登記進來的彈窗忘了 release 也不可以卡在這裡
+    if (i !== -1) openDialogs.splice(i, 1);
   }
   return null;
 }

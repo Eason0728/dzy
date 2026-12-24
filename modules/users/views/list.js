@@ -224,9 +224,11 @@ function openUserFormDialog(existingUser, roleOptions, nodeOpts, handle) {
     const overlay = el('div', { class: 'dialog-overlay', 'data-role': 'user-form-overlay' }, [box]);
 
     let closed = false;
-    function close(value) {
+    let release = null;   // ctx.ui.registerDialog 給的：關掉時要還
+    function close(value, e) {
       if (closed) return;
       closed = true;
+      if (release) release(e);
       document.removeEventListener('keydown', onKeydown, true);
       overlay.removeEventListener('click', onOverlayClick);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
@@ -245,8 +247,8 @@ function openUserFormDialog(existingUser, roleOptions, nodeOpts, handle) {
       if (e.target === overlay) close(null);
     }
 
-    cancelBtn.addEventListener('click', () => close(null));
-    submitBtn.addEventListener('click', () => {
+    cancelBtn.addEventListener('click', (e) => close(null, e));
+    submitBtn.addEventListener('click', (e) => {
       const username = (usernameInput.value || '').trim();
       const name = (nameInput.value || '').trim();
       if (!username || !name) {
@@ -262,12 +264,13 @@ function openUserFormDialog(existingUser, roleOptions, nodeOpts, handle) {
         }
         payload.password = password;
       }
-      close(payload);
+      close(payload, e);
     });
 
     overlay.addEventListener('click', onOverlayClick);
     document.addEventListener('keydown', onKeydown, true);
     document.body.appendChild(overlay);
+    if (handle && handle.register) release = handle.register(overlay, close);
   });
 }
 
@@ -300,9 +303,11 @@ function openPasswordDialog(user, handle) {
     const overlay = el('div', { class: 'dialog-overlay', 'data-role': 'password-form-overlay' }, [box]);
 
     let closed = false;
-    function close(value) {
+    let release = null;   // ctx.ui.registerDialog 給的：關掉時要還
+    function close(value, e) {
       if (closed) return;
       closed = true;
+      if (release) release(e);
       document.removeEventListener('keydown', onKeydown, true);
       overlay.removeEventListener('click', onOverlayClick);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
@@ -319,19 +324,20 @@ function openPasswordDialog(user, handle) {
       if (e.target === overlay) close(null);
     }
 
-    cancelBtn.addEventListener('click', () => close(null));
-    submitBtn.addEventListener('click', () => {
+    cancelBtn.addEventListener('click', (e) => close(null, e));
+    submitBtn.addEventListener('click', (e) => {
       const pw = passwordInput.value || '';
       if (pw.length < MIN_PASSWORD_LEN) {
         errorEl.textContent = `密碼至少需要 ${MIN_PASSWORD_LEN} 個字元`;
         return; // 太短：不關窗、不 resolve，前端先擋下
       }
-      close(pw);
+      close(pw, e);
     });
 
     overlay.addEventListener('click', onOverlayClick);
     document.addEventListener('keydown', onKeydown, true);
     document.body.appendChild(overlay);
+    if (handle && handle.register) release = handle.register(overlay, close);
   });
 }
 
@@ -582,7 +588,7 @@ export function mountList(root, ctx) {
   const openDialogHandles = new Set();
 
   function trackDialog(openFn, ...args) {
-    const handle = {};
+    const handle = { register: ctx.ui.registerDialog };   // 手機按返回要關得到
     const promise = openFn(...args, handle);
     openDialogHandles.add(handle);
     return promise.finally(() => { openDialogHandles.delete(handle); });

@@ -104,9 +104,21 @@ await t('代轉 403（例：系統帳號沒有同仁編號）／401／501 → nu
     assert.equal(await mod.badge(ctx), null, String(st));
   }
 });
-await t('代轉 502（舊伺服器不認 ckAlerts 與舊系統暫時無法連線在 api.js 是同一個 502，區分不了）→ 維持現狀 null', async () => {
-  fakeFetch({ ok: false, error: 'GATEWAY' }, 502);
-  assert.equal(await mod.badge(ctx), null);
+await t('營運系統斷線（代轉 502：連不上、上游 5xx、忙碌、不是 JSON、櫃台故障）→ badge() 丟錯，首頁才會寫讀不到（2026-12-24）', async () => {
+  for (const error of ['UPSTREAM_UNREACHABLE', 'UPSTREAM_HTTP_500', 'UPSTREAM_HTTP_503', 'UPSTREAM_HTTP_429', 'UPSTREAM_BAD_RESPONSE', 'GATEWAY']) {
+    fakeFetch({ ok: false, error }, 502);
+    await assert.rejects(() => mod.badge(ctx), /讀取失敗/, error);
+    fakeFetch({ ok: false, error }, 502);
+    assert.equal(await mod.alerts(ctx), undefined, error);
+  }
+  globalThis.fetch = async () => ({ status: 502, json: async () => { throw new Error('html'); } });
+  await assert.rejects(() => mod.badge(ctx), /讀取失敗/);
+});
+await t('營運系統自己回 4xx（不收這個請求、沒權限）→ 仍是 null，不會一直顯示讀不到', async () => {
+  for (const st of [400, 401, 403, 404]) {
+    fakeFetch({ ok: false, error: 'UPSTREAM_HTTP_' + st }, 502);
+    assert.equal(await mod.badge(ctx), null, String(st));
+  }
 });
 
 // ---- 2026-12-16 真的讀失敗：badge() 丟錯（殼走「badge 拋錯」＝首頁暫時讀不到），alerts() 仍回 undefined ----
@@ -155,7 +167,8 @@ await t('4 秒放棄（讀太久）→ badge() 丟錯、alerts() 回 undefined�
 await t('ckReadFailed：只有真的失敗才 true', () => {
   assert.equal(idx.ckReadFailed({ ok: false, error: '請求逾時，請稍後再試' }), true);
   assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 504 }), true);
-  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 502 }), false);
+  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 502 }), true);
+  assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 502, upstream: 'UPSTREAM_HTTP_400' }), false);
   assert.equal(idx.ckReadFailed({ ok: false, error: 'x', status: 403 }), false);
   assert.equal(idx.ckReadFailed({ ok: false, error: '不認得的動作', data: { code: 'BAD_INPUT' } }), false);
   assert.equal(idx.ckReadFailed({ ok: true, data: { items: [] } }), false);
