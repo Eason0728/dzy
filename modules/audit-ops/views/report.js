@@ -29,12 +29,9 @@
 
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
+import { auditYears, pickReportYear, monthsOfYear, monthAfterYearChange, monthYear, defaultMonthOfYear } from '../../audit-shared/years.js';
 import { currentMonth } from './fill-submit.js';
 import { AUO_CSS } from './fill.js';
-
-function pad2(n) {
-  return (n < 10 ? '0' : '') + n;
-}
 
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -84,6 +81,7 @@ export function mountReport(root, ctx, moduleState) {
   const carried = params.store && params.month ? {} : readModuleState(moduleState);
   let store = params.store || carried.store || '';
   let month = params.month || carried.month || '';
+  let year = '';   // 年份下拉選的年（2026-12-24 加）；月份下拉只列這一年的 12 個月
 
   /** 把目前有效的店別／月份同步回模組層狀態（任務①）；空字串不寫，避免覆蓋成空值。 */
   function syncModuleState() {
@@ -91,6 +89,7 @@ export function mountReport(root, ctx, moduleState) {
   }
 
   const storeSelect = el('select', { id: 'opsreport-store', class: 'au-sel' });
+  const yearSelect = el('select', { id: 'opsreport-year', class: 'au-sel', 'aria-label': '年份' });
   const monthSelect = el('select', { id: 'opsreport-month', class: 'au-sel' });
   const printBtn = el('button', { type: 'button', id: 'opsreport-print', class: 'btn btn-secondary no-print', text: '列印／存 PDF' });
 
@@ -100,6 +99,7 @@ export function mountReport(root, ctx, moduleState) {
   // 篩選一排：店、月份，列印靠右（沒有紀錄時列印變灰）
   const controlsCard = el('div', { class: 'au-bar auo-bar no-print report-controls' }, [
     el('span', { class: 'au-selw' }, [el('label', { class: 'au-sr', for: 'opsreport-store', text: '店別' }), storeSelect]),
+    el('span', { class: 'au-selw' }, [el('label', { class: 'au-sr', for: 'opsreport-year', text: '年份' }), yearSelect]),
     el('span', { class: 'au-selw' }, [el('label', { class: 'au-sr', for: 'opsreport-month', text: '月份' }), monthSelect]),
     el('span', { class: 'au-sp' }),
     printBtn
@@ -143,12 +143,15 @@ export function mountReport(root, ctx, moduleState) {
     storeSelect.value = store;
 
     while (monthSelect.firstChild) monthSelect.removeChild(monthSelect.firstChild);
-    const year = String(month).split('-')[0];
-    for (let m = 1; m <= 12; m++) {
-      const full = year + '-' + pad2(m);
+    monthsOfYear(year).forEach((full) => {
       monthSelect.appendChild(el('option', { value: full, text: Format.monthLabel(full) }));
-    }
+    });
     monthSelect.value = month;
+
+    // 年份下拉：選項＝auditYears()（2026 起到台北今年，只有一年也照樣顯示）
+    while (yearSelect.firstChild) yearSelect.removeChild(yearSelect.firstChild);
+    auditYears().forEach((y) => yearSelect.appendChild(el('option', { value: y, text: y + ' 年' })));
+    yearSelect.value = year;
   }
 
   // ============================================================
@@ -274,7 +277,15 @@ export function mountReport(root, ctx, moduleState) {
     syncModuleState();
     renderBody();
   }
+  // 換年份＝只在畫面上換，不寫入、不打後端：月份沿用同一個月（monthAfterYearChange）、月份下拉改列那一年、內容重畫。
+  function onYearChange() {
+    year = yearSelect.value;
+    month = monthAfterYearChange(month, year);
+    syncModuleState();
+    renderAll();
+  }
   storeSelect.addEventListener('change', onStoreChange);
+  yearSelect.addEventListener('change', onYearChange);
   monthSelect.addEventListener('change', onMonthChange);
 
   function onPrintClick() {
@@ -303,7 +314,15 @@ export function mountReport(root, ctx, moduleState) {
 
       const stores = storeList();
       if (!store || !stores.some((s) => s.code === store)) store = (stores[0] && stores[0].code) || '';
-      if (!month) month = currentMonth();   // 台北時間（2026-10-29）
+      // 年份：網址月份 → 記住的月份 → 有資料的最新年 → 今年（規則在 audit-shared/years.js）
+      year = pickReportYear({
+        paramMonth: params.month,
+        carriedMonth: month,
+        dataMonths: opsData.ops_records.map((r) => r.month || String(r.record_key || '').split('_').pop())
+      });
+      if (!month) month = defaultMonthOfYear(year, currentMonth());   // 台北時間（2026-10-29）
+      // 月份一定要落在年份下拉選的那一年（記住的月份年份不可選時，沿用同一個月到那一年）
+      if (monthYear(month) !== year) month = monthAfterYearChange(month, year);
       syncModuleState();
 
       renderAll();
@@ -319,6 +338,7 @@ export function mountReport(root, ctx, moduleState) {
   return function unmount() {
     destroyed = true;
     storeSelect.removeEventListener('change', onStoreChange);
+    yearSelect.removeEventListener('change', onYearChange);
     monthSelect.removeEventListener('change', onMonthChange);
     printBtn.removeEventListener('click', onPrintClick);
     [wrapEl, styleEl].forEach((n) => {
