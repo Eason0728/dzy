@@ -155,7 +155,8 @@ let ghost = null;   // { x, y, until }
 function swallowGhost(e) {
   if (!ghost || !(e.detail > 0)) return;   // 鍵盤與程式觸發的 click，detail 是 0
   if (Date.now() >= ghost.until) { ghost = null; return; }
-  if (Math.hypot(e.clientX - ghost.x, e.clientY - ghost.y) > GHOST_PX) return;
+  // 中間點過別的地方＝已經在做下一件事，不是連按：防護到此為止（2026-12-24，快速核准連續退回兩次）
+  if (Math.hypot(e.clientX - ghost.x, e.clientY - ghost.y) > GHOST_PX) { ghost = null; return; }
   e.preventDefault();
   e.stopImmediatePropagation();
 }
