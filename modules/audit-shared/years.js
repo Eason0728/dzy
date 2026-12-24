@@ -63,3 +63,54 @@ export function yearMonthLabel(month) {
   const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
   return m ? m[1] + ' 年 ' + Number(m[2]) + ' 月' : String(month || '');
 }
+
+// ============================================================
+// 報告頁的年份下拉（2026-12-24）：盤點抽查、營運稽核的「報告」分頁共用的純函式
+// ============================================================
+
+/** 'YYYY-MM' 裡的年份（字串）；格式不對或不是可選年份回空字串。 */
+export function monthYear(month, now) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  return m && isAuditYear(m[1], now) ? m[1] : '';
+}
+
+/**
+ * 報告頁一進來選哪一年。順序：
+ * 1. 網址參數（從總覽點格子進來）帶的月份的年份；
+ * 2. 模組層記住的月份（切分頁再切回來，月份沿用上次選的，年份要跟著，不然月份下拉會對不到選項）；
+ * 3. 有資料的最新一年（只算可選年份內的）；
+ * 4. 都沒有 → defaultYear()（今年）。
+ * opts：{ paramMonth, carriedMonth, dataMonths（有紀錄的月份字串陣列） }
+ */
+export function pickReportYear(opts, now) {
+  const o = opts || {};
+  const fromParam = monthYear(o.paramMonth, now);
+  if (fromParam) return fromParam;
+  const fromCarried = monthYear(o.carriedMonth, now);
+  if (fromCarried) return fromCarried;
+  const years = (o.dataMonths || []).map((m) => monthYear(m, now)).filter(Boolean).sort();
+  if (years.length) return years[years.length - 1];
+  return defaultYear(now);
+}
+
+/** 某一年的 12 個月（'YYYY-01' … 'YYYY-12'）。 */
+export function monthsOfYear(year) {
+  const out = [];
+  for (let m = 1; m <= 12; m++) out.push(String(year) + '-' + pad2(m));
+  return out;
+}
+
+/**
+ * 換年份後的月份：沿用同一個月（'2026-08' 換到 2027 → '2027-08'）。
+ * 月份格式不對（沒有月）→ 該年一月；年份不是可選年份 → 交給 clampMonth（退成第一年一月）。
+ */
+export function monthAfterYearChange(month, year, now) {
+  if (!isAuditYear(year, now)) return clampMonth(String(year) + '-01', now);
+  const m = /^\d{4}-(0[1-9]|1[0-2])$/.exec(String(month || ''));
+  return String(year) + '-' + (m ? m[1] : '01');
+}
+
+/** 沒有指定月份時報告頁預設月份：看的是目前這個月所在的年 → 當月；別的年 → 該年一月（cur＝台北當月 'YYYY-MM'）。 */
+export function defaultMonthOfYear(year, cur) {
+  return String(cur || '').slice(0, 4) === String(year) ? String(cur) : String(year) + '-01';
+}

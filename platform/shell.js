@@ -3243,9 +3243,30 @@ function warnCannotOpen(hash) {
   ui.toast(failed ? '這個功能暫時載入不了，請重新整理頁面再試' : '沒有權限', 'warn');
 }
 
-function goHomeWithWarning() {
-  warnCannotOpen(window.location.hash);
+function goHomeWithWarning(text) {
+  if (typeof text === 'string' && text) ui.toast(text, 'warn');
+  else warnCannotOpen(window.location.hash);
   navigateTo('#/home');
+}
+
+/**
+ * 登入導回（manifest.openReturn，2026-12-24）：營運系統獨立網址（?only=duty／schedule）的「用管理系統帳號登入」帶 ?return= 過來，
+ * 這個人沒有這個模組的選單、但營運系統裡可能有考勤或排班可用 → 只跑模組的 returnOnly（取券、導回），不掛模組、不顯示任何內容。
+ * returnOnly 回 false（不是考勤／排班的網址）＝照舊「沒有權限」。
+ */
+async function runOpenReturn(manifest, params) {
+  const from = window.location.hash;
+  let r = false;
+  ui.loading(true);
+  try {
+    const body = (await manifest.entry()).default;
+    if (body && typeof body.returnOnly === 'function') r = await body.returnOnly(buildCtx(manifest, null, params));
+  } catch (err) {
+    console.error(`[shell] 登入導回失敗：${manifest.id}`, err);
+    r = '暫時沒辦法帶你回去，請回原本的頁面再登入一次';   // 出錯不等於沒有權限
+  } finally { ui.loading(false); }
+  if (r === true || window.location.hash !== from) return;
+  goHomeWithWarning(r);
 }
 
 // ============================================================
@@ -3326,9 +3347,13 @@ async function openChangePassword() {
 
 function route() {
   if (!auth.getUser()) return; // 第二道保險：沒登入絕不處理路由
-  if (mobileNavOn()) { mobileRoute(); return; }
-
   const { moduleId, viewId, params } = parseHash(window.location.hash);
+  // 登入導回要在分手機／電腦之前判斷：手機的 mobileRoute 會把沒選單的網址換成首頁，?return= 就丟了
+  if (params.return && !permittedModules.some((m) => m.id === moduleId)) {
+    const back = allManifests.find((m) => m.id === moduleId && m.openReturn === true);
+    if (back) { runOpenReturn(back, params); return; }
+  }
+  if (mobileNavOn()) { mobileRoute(); return; }
 
   // claim／forgot／apply／apply-status 是登入前畫面的路由（login.js 管）；已登入還停在這些網址就當首頁，並把網址清掉
   if (moduleId === 'claim' || moduleId === 'forgot' || moduleId === 'apply' || moduleId === 'apply-status') {

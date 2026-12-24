@@ -27,7 +27,7 @@ const REQUIRED_KEYS = ['id', 'ns', 'backend', 'name', 'desc', 'icon', 'requires'
 // openHooks（沒有模組權限的人也照跑的掛鉤，2026-11-10）：只准 mine（手機「我送出的」，後端只回本人的資料）
 // tabLink（分頁列最右邊的連結，營運工具的「在新分頁開啟」，2026-12-19）：{text, href(https)}
 // alertSettings（拿得到 ctx.alertPrefs，只准「我的資料」）、alertsKeep（提醒關掉時 alerts() 仍照跑、只留 keep:true 的項目）：2026-11-17 提醒開關
-const KNOWN_KEYS = REQUIRED_KEYS.concat(['color', 'dept', 'keepAlive', 'dynamicTabs', 'work', 'accountMenu', 'openHooks', 'alertSettings', 'alertsKeep', 'tabLink']);
+const KNOWN_KEYS = REQUIRED_KEYS.concat(['color', 'dept', 'keepAlive', 'dynamicTabs', 'work', 'accountMenu', 'openHooks', 'openReturn', 'alertSettings', 'alertsKeep', 'tabLink']);
 /** openHooks 可以列的掛鉤：只有 mine。待我處理的清單與核准（quick／decide）、已處理（decided）、首頁件數（alerts／badge）不准對沒有權限的人開 */
 export const OPEN_HOOKS = ['mine'];
 
@@ -68,7 +68,7 @@ export function validateManifest(m) {
   if (m.accountMenu !== undefined && typeof m.accountMenu !== 'boolean') {
     errors.push(`${at('accountMenu')} 必須是 true／false`);
   }
-  for (const k of ['alertSettings', 'alertsKeep']) {
+  for (const k of ['alertSettings', 'alertsKeep', 'openReturn']) {
     if (m[k] !== undefined && typeof m[k] !== 'boolean') errors.push(`${at(k)} 必須是 true／false`);
   }
   if (m.tabLink !== undefined && !tabLinkOf(m)) errors.push(`${at('tabLink')} 必須是 { text: 1~12 字, href: https 網址 }`);

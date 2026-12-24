@@ -212,7 +212,8 @@ const has = (arr, x) => arr.indexOf(x) !== -1;
  *  先驗兩欄是預設值 []／false，再拿掉兩欄跟舊範例逐欄比（不是總監的人兩欄必為預設值） */
 function noDirSched(id) {
   if (!id || typeof id !== 'object') return id;
-  const { sched_units: su, sched_hq_shift: sh, hr_sched: hs, ...rest } = id;   // 2026-12-06 起多 hr_sched（契約 rules.hr_sched）：舊範例沒有，不是人資部的人必為 false
+  const { sched_units: su, sched_hq_shift: sh, hr_sched: hs, ops_units: _ou, ops_view_units: _ov, ...rest } = id;   // 2026-12-24 起多 ops_units／ops_view_units（契約 rules.ops_units，由 storeops-brand.mock.test.mjs 驗）
+    // 2026-12-06 起多 hr_sched（契約 rules.hr_sched）：舊範例沒有，不是人資部的人必為 false
   return eq(su, []) && sh === false && hs === false ? rest : Object.assign({ __dirSchedNotDefault: [su, sh, hs] }, rest);
 }
 
@@ -904,7 +905,8 @@ function noDirSched(id) {
   ok(eq(both('DZY023'), none) && eq(both('DZY021'), none) && eq(both('DZY024'), none), '7b 開了：總部財務同仁、人資同仁、管理部同仁沒有');
   ok(eq(both('DZY004'), { att: true, ops: false }) && eq(both('DZY005'), none), '7b 開了：試點外的店，店長只有 platform.att（既有規則）、計時沒有 platform.storeops');
   ok(eq(both('DZY042'), { att: true, ops: false }), '7b 開了：試點外另一品牌店長沒有 platform.storeops');
-  ok(eq(both('DZY011'), none) && eq(both('DZY013'), none), '7b 開了：品牌辦公室區經理、行政沒有');
+  ok(eq(both('DZY011'), { att: false, ops: true }) && eq(both('DZY013'), { att: false, ops: true }), '7b 開了：品牌辦公室區經理、行政也有 platform.storeops（2026-12-24 主管定案：品牌辦公室不分職稱都看得到），沒有 platform.att');
+  ok(eq(both('DZY014'), { att: true, ops: false }) && eq(both('DZY015'), none), '7b 開了：小辛辣沒有試點店 → 小辛辣辦公室先沒有 platform.storeops');
   const me1 = post(sb, 'me', {}, app.login('DZY002'));
   ok(me1.ok && has(me1.data.perms, 'platform.storeops'), '7b 開了：me 也回 platform.storeops');
   // att.extra 例外
@@ -1195,7 +1197,7 @@ function noDirSched(id) {
   ok(eq(self('DZY001'), []), '7d 只有門市打卡、沒有 hq 對照 → []');
   ok(eq(self('DZY020'), [{ clock: 'hq', emp_id: 'H020', approval: false }, { clock: 'hq', emp_id: 'H020B', approval: false }]), '7d 人資主管（hm）approval false；多筆 hq 依 emp_id 排序、非 hq（gf）不列', self('DZY020'));
   ok(eq(self('U:u_admin01'), []), '7d admin 沒有同仁編號 → []');
-  ok(Array.isArray(app.ident('DZY023').self) && keysOf(app.ident('DZY023')).slice(-6).join() === 'att,self,sched_units,sched_hq_shift,own_clocks,hr_sched', '7d self 在 att 之後；2026-10-30 起 sched_units／sched_hq_shift 接在 self 之後；2026-11-06 own_clocks、2026-12-06 hr_sched 接在最後（同契約欄位順序）');
+  ok(Array.isArray(app.ident('DZY023').self) && keysOf(app.ident('DZY023')).slice(-8).join() === 'att,self,sched_units,sched_hq_shift,own_clocks,hr_sched,ops_units,ops_view_units', '7d self 在 att 之後；2026-10-30 起 sched_units／sched_hq_shift 接在 self 之後；2026-11-06 own_clocks、2026-12-06 hr_sched、2026-12-24 ops_units／ops_view_units 接在最後（同契約欄位順序）');
   // 2026-11-06 own_clocks（契約 rules.own_clocks）：本人全部已確認、名冊在職的打卡對照，不論店、不受試點
   ok(eq(app.ident('DZY020').own_clocks.map((x) => x.clock + '|' + x.emp_id).filter((k) => k.startsWith('hq|')), ['hq|H020', 'hq|H020B']), '7e own_clocks 依 clock|emp_id 排序列出本人對照', app.ident('DZY020').own_clocks);
   ok(eq(app.ident('DZY015').own_clocks.filter((x) => x.clock === 'hq'), []), '7e roster_active＝FALSE 的對照不列');
