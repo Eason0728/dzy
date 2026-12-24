@@ -203,6 +203,8 @@ const nomasterOf = (app, store) => (syncOf(app, store).payroll_diff || []).filte
 const R = (eid, name, lp) => rosterRow(eid, name, { last_punch: lp === undefined ? dayT(-3) : lp, active: true });
 const M = (store, eid, name) => ({ store, emp_id: eid, name });
 const at = (days) => dayT(days) + ' 00:10:00';
+const J = (x) => JSON.stringify(x);
+const bridge = await import('../modules/payroll/bridge.js');
 
 // ============================================================
 // 第一部分：first_seen（StaffClock.gs clkStampNoMasterFirstSeen_）
@@ -350,9 +352,12 @@ const at = (days) => dayT(days) + ' 00:10:00';
   sheets.apv_accountants._data.push(['mzt-js', acctJS.emp, 1, 'x']);
   ok(al(acctJS).data.items.map((x) => x.unit).join() === 'mzt-js' && al(finHead).data.items.length === 0, 'AL9 金山設了單位會計 → 他看得到、主管不再看到');
 
-  // 個資：回應只有單位、姓名、件數（沒有薪資金額、電話、身分證、打卡帳號代碼）
-  const txt = JSON.stringify(al(acctGF)) + JSON.stringify(al(finHead));
-  ok(!/0922|0911|N90|J90|phone|salary|薪資金額|id_no/.test(txt), 'AL10 回應不含電話、打卡帳號代碼、薪資欄位', txt);
+  // 個資（白名單）：每一個 item 的鍵集合必須剛好等於允許的這幾個；names 只能是字串；data 只有 items
+  const ITEM_KEYS = ['count', 'names', 'no_acct', 'unit', 'unit_name', 'unknown_unit'];
+  const all = [al(acctGF), al(finHead), al(app.tok), al(acctJS)];
+  const shapeOk = all.every((x) => Object.keys(x.data).join() === 'items' && x.data.items.every((it) => Object.keys(it).sort().join() === ITEM_KEYS.join()
+    && it.names.every((n) => typeof n === 'string') && typeof it.count === 'number' && typeof it.unit === 'string' && typeof it.unit_name === 'string' && typeof it.no_acct === 'boolean' && typeof it.unknown_unit === 'boolean'));
+  ok(shapeOk && all.some((x) => x.data.items.length > 0), 'AL10 個資白名單：每個 item 的鍵剛好是 count／names／no_acct／unit／unit_name／unknown_unit，沒有任何多的欄位（電話、打卡帳號代碼、薪資、身分證都進不來）', all);
 
   // 一個人在單位 A 沒有會計、同單位全部同步後消失 → 提醒自動不見（(f)）
   sb.clockRosterApply_('mztgf', [R('N01', '舊光復'), R('N90', '新光復甲'), R('N91', '新光復乙')], [M('MZTGF', 'N01', '舊光復'), M('MZTGF', 'N90', '新光復甲')], nowT(10));
@@ -365,8 +370,105 @@ const at = (days) => dayT(days) + ' 00:10:00';
   ok(al(app.tok).ok, 'AL13 沒有任何 nomaster 項目也不報錯');
 })();
 
+
+// ============================================================
+// 第三部分：驗收員補的情境（2026-12-25）：多單位會計、偽造 payload、單位不明、換類別、UTC 換日、13 位
+// ============================================================
+(() => {
+  const app = fresh();
+  const { sb, sheets } = app;
+  const sCol = (h) => sheets.staff._data[0].indexOf(h);
+  const mkIn = (name, over) => claimApprove(app, name, 'pw-' + name + '-0001', over);
+  const setUnit = (e, unit) => { sheets.staff._data.find((y) => y[sCol('emp_no')] === e)[sCol('unit')] = unit; };
+  const FIN = (title) => ({ brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: title || 'hs' });
+  const oldGF = mkIn('舊光復', MZT_GF('pt')), newGF = mkIn('新光復', MZT_GF('pt'));
+  const oldJS = mkIn('舊金山', MZT_JS('pt')), newJS = mkIn('新金山', MZT_JS('pt'));
+  const blank = mkIn('新空白', MZT_GF('pt')), gone = mkIn('新無此單位', MZT_GF('pt')), ghost = mkIn('新幽靈', MZT_GF('pt'));
+  giveMap(app, oldGF.emp, 'mztgf', 'N01', 'home'); giveMap(app, newGF.emp, 'mztgf', 'N90', 'home');
+  giveMap(app, blank.emp, 'mztgf', 'N91', 'home'); giveMap(app, gone.emp, 'mztgf', 'N92', 'home'); giveMap(app, ghost.emp, 'mztgf', 'N93', 'home');
+  giveMap(app, oldJS.emp, 'mztjs', 'J01', 'home'); giveMap(app, newJS.emp, 'mztjs', 'J90', 'home');
+  const multi = mkIn('會計兩單位', FIN()), onlyGF = mkIn('會計只光復', FIN()), finHead = mkIn('財務主管', FIN('hm'));
+  const hr = mkIn('人資同仁', { brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hs' }), sm = mkIn('光復店長', MZT_GF('sm'));
+  sheets.apv_accountants = makeSheet([['unit', 'emps', 'updated_at', 'updated_by'], ['mzt-gf', [multi.emp, onlyGF.emp].join(','), 1, 'x'], ['mzt-js', multi.emp, 1, 'x']]);
+  const al = (who, payload) => post(sb, 'payrollNoMasterAlerts', payload || {}, who.token || who);
+  sb.clockRosterApply_('mztgf', [R('N01', '舊光復'), R('N90', '新光復'), R('N91', '新空白'), R('N92', '新無此單位'), R('N93', '新幽靈')], [M('MZTGF', 'N01', '舊光復')], at(0));
+  sb.clockRosterApply_('mztjs', [R('J01', '舊金山'), R('J90', '新金山')], [M('MZTJS', 'J01', '舊金山')], at(0));
+  ok(nomasterOf(app, 'mztgf').length === 4 && nomasterOf(app, 'mztjs').length === 1, 'U0 前置：光復 4 位（含之後要弄成單位不明的 3 位）、金山 1 位 nomaster');
+
+  let r = al(multi);
+  ok(r.data.items.map((x) => x.unit).sort().join() === 'mzt-gf,mzt-js' && r.data.items.every((x) => !x.unknown_unit), 'U1 同一人同時是兩個單位的會計 → 看到兩則（各單位一則）', r);
+  ok(al(onlyGF).data.items.map((x) => x.unit).join() === 'mzt-gf', 'U2 只是光復的會計 → 只看到光復，看不到金山');
+
+  const forge = { unit: 'mzt-js', emp_no: multi.emp, emp: multi.emp, as: multi.emp, actor: multi.emp, token: multi.token, user: { id: 'u001' }, role: 'admin' };
+  ok(J(al(onlyGF, forge)) === J(al(onlyGF)) && J(al(hr, forge)) === J(al(hr)) && al(hr, forge).data.items.length === 0 && J(al(sm, forge)) === J(al(sm)), 'U3 偽造 payload（unit／emp_no／emp／as／token／role）無效：與不帶 payload 的結果一模一樣，人資與店長仍是空', al(onlyGF, forge));
+  ok(J(al(finHead, forge)) === J(al(finHead)) && J(post(sb, 'payrollNoMasterAlerts', { token: app.tok, as: 'admin' }, onlyGF.token)) === J(al(onlyGF)), 'U3 夾別人（含系統管理者）的 token 欄位、冒充身分都沒用');
+
+  // 同步在先、同仁名單之後才改，所以狀態是舊的：單位空白／單位不在組織／對不到同仁名單
+  setUnit(blank.emp, '');
+  setUnit(gone.emp, 'zz-no-such-unit');
+  const st = JSON.parse(app.props.CLOCK_SYNC_mztgf);
+  st.payroll_diff.find((x) => x.emp_id === 'N93').emp_no = 'DZY999';
+  app.props.CLOCK_SYNC_mztgf = JSON.stringify(st);
+  const unk = (who) => al(who).data.items.filter((x) => x.unknown_unit);
+  const mine = unk(finHead);
+  ok(mine.length === 1 && mine[0].unit === '' && mine[0].count === 3 && mine[0].no_acct === false && mine[0].names.slice().sort().join() === ['新幽靈', '新無此單位', '新空白'].sort().join(), 'U4 單位空白／不在組織／對不到同仁名單的新人 → 財務部主管看到一則「單位不明」（3 位）', mine);
+  ok(unk(app.tok).length === 1 && unk(app.tok)[0].count === 3, 'U5 系統管理者（apvAcctCanEdit_）也看得到單位不明那則');
+  ok(unk(multi).length === 0 && unk(onlyGF).length === 0 && unk(sm).length === 0 && unk(hr).length === 0, 'U6 單位會計（含兩單位的）、店長、人資都看不到單位不明那則');
+  ok(al(multi).data.items.map((x) => x.unit).sort().join() === 'mzt-gf,mzt-js' && al(multi).data.items.find((x) => x.unit === 'mzt-gf').count === 1 && al(onlyGF).data.items.length === 1 && al(hr).data.items.length === 0 && al(sm).data.items.length === 0, 'U7 既有單位的可見範圍不變：會計仍只看到自己單位（光復現在只剩 1 位正常歸單位），人資、店長仍空');
+  ok(al(finHead).data.items.length === 1 && al(finHead).data.items[0].unknown_unit === true, 'U8 財務部主管：兩個單位都有有效會計 → 看不到單位的提醒，只有單位不明一則');
+  setUnit(blank.emp, 'mzt-gf');
+  ok(unk(finHead)[0].count === 2 && al(multi).data.items.find((x) => x.unit === 'mzt-gf').count === 2, 'U9 補上單位後：從單位不明移到該單位（單位不明 2 位、光復會計看到 2 位）');
+})();
+
+(() => {
+  const mkApp = () => {
+    const app = fresh();
+    const e = (name, store, eid) => { const x = claimApprove(app, name, 'pw-' + name + '-0001', MZT_GF('pt')).emp; giveMap(app, x, store, eid, 'home'); return x; };
+    e('舊同事', 'mztgf', 'N01'); e('新人甲', 'mztgf', 'N90');
+    return app;
+  };
+  const pay = [M('MZTGF', 'N01', '舊同事')];
+  const ros = (lp) => [R('N01', '舊同事', lp), R('N90', '新人甲', lp)];
+
+  const a = mkApp();
+  a.props.CLOCK_SYNC_mztgf = JSON.stringify({ at: '', unmapped: [], name_diff: [], payroll_diff: [{ kind: 'name', emp_id: 'N90', first_seen: '2020-01-01', roster_name: '新人甲', payroll_name: '別名' }], pay_state: 'ok', pay_at: '' });
+  a.sb.clockRosterApply_('mztgf', ros(dayT(-3)), pay, at(0));
+  const nm = nomasterOf(a, 'mztgf');
+  ok(nm.length === 1 && nm[0].first_seen === dayT(0), 'FS9 上一份同一帳號是 kind=name（帶著舊 first_seen）、這一份變 nomaster → first_seen＝今天，不沿用', nm);
+
+  const at8 = (ms, expect, label, punch) => {
+    const b = mkApp();
+    b.sb.clockRosterApply_('mztgf', ros(punch), pay, ms);
+    const x = nomasterOf(b, 'mztgf');
+    ok(x.length === 1 && x[0].first_seen === expect, label, x);
+  };
+  at8(Date.UTC(2026, 11, 24, 16, 10), '2026-12-25', 'FS10 UTC 12/24 16:10 ＝ 台北 12/25 00:10 → first_seen 2026-12-25', '2026-12-20');
+  at8(Date.UTC(2026, 11, 24, 15, 59), '2026-12-24', 'FS10 UTC 12/24 15:59 ＝ 台北 12/24 23:59 → first_seen 2026-12-24', '2026-12-20');
+  at8(Date.UTC(2026, 11, 31, 16, 0), '2027-01-01', 'FS10 UTC 12/31 16:00 ＝ 台北隔年 01/01 00:00 → first_seen 2027-01-01（跨年）', '2026-12-28');
+})();
+
+(() => {
+  const app = fresh();
+  const { sb, sheets } = app;
+  const acct = claimApprove(app, '會計十三', 'pw-acct13-0001', { brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' });
+  sheets.apv_accountants = makeSheet([['unit', 'emps', 'updated_at', 'updated_by'], ['mzt-gf', acct.emp, 1, 'x']]);
+  const old = claimApprove(app, '舊同事', 'pw-old13-0001', MZT_GF('pt')).emp;
+  giveMap(app, old, 'mztgf', 'N01', 'home');
+  const roster = [R('N01', '舊同事')];
+  for (let i = 0; i < 13; i++) {
+    const nm = '新人' + String.fromCharCode(65 + i);
+    const e = claimApprove(app, nm, 'pw-n' + i + '-0001', MZT_GF('pt')).emp;
+    giveMap(app, e, 'mztgf', 'M' + (10 + i), 'home');
+    roster.push(R('M' + (10 + i), nm));
+  }
+  sb.clockRosterApply_('mztgf', roster, [M('MZTGF', 'N01', '舊同事')], at(0));
+  const it = post(sb, 'payrollNoMasterAlerts', {}, acct.token).data.items;
+  ok(nomasterOf(app, 'mztgf').length === 13 && it.length === 1 && it[0].count === 13 && it[0].names.length === 10, 'T13 13 位新人：count＝13、names 只有 10 筆', it);
+  const row = bridge.noMasterAlertRows({ ok: true, data: { items: it } });
+  ok(row.length === 1 && row[0].text.indexOf('有 13 位新人') !== -1 && row[0].text.indexOf('…等') !== -1, 'T13 前端文字寫 13 位、並標「…等」', row);
+})();
+
 // 前端轉換：modules/payroll/bridge.js noMasterAlertRows
-const bridge = await import('../modules/payroll/bridge.js');
 (() => {
   const f = bridge.noMasterAlertRows;
   const one = f({ ok: true, data: { items: [{ unit: 'mzt-mc', unit_name: '墨竹亭美村', count: 2, names: ['甲', '乙'], no_acct: false }] } });
@@ -378,6 +480,9 @@ const bridge = await import('../modules/payroll/bridge.js');
   ok(two.length === 2 && two[0].text.startsWith('A ') && two[1].text.startsWith('B '), 'FE3 一個單位一則');
   const many = f({ ok: true, data: { items: [{ unit_name: 'A', count: 12, names: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'] }] } });
   ok(many[0].text.indexOf('有 12 位') !== -1 && many[0].text.indexOf('10…等') !== -1, 'FE4 名單被截斷時標「…等」、件數仍是實際人數', many);
+  const unk = f({ ok: true, data: { items: [{ unit: '', unit_name: '', count: 2, names: ['甲', '乙'], no_acct: false, unknown_unit: true }] } });
+  ok(unk.length === 1 && unk[0].level === 'warn' && unk[0].view === 'emp' && unk[0].text === '有 2 位新人有打卡、還沒建薪資主檔，但同仁名單沒有填所屬單位：甲、乙。請先補單位，再到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。', 'FE6 單位不明：文字照交辦格式', unk);
+  ok(f({ ok: true, data: { items: [{ unit: '', unit_name: '', count: 0, names: [], unknown_unit: true }, { unit: 'x', unit_name: '', count: 1, names: ['甲'] }] } }) === undefined, 'FE7 單位不明但沒有人、或一般項目沒有單位名稱 → 不畫');
   ok(f({ ok: true, data: { items: [] } }) === undefined && f({ ok: false }) === undefined && f(null) === undefined && f({ ok: true, data: {} }) === undefined, 'FE5 沒有項目、讀不到、舊後端（不認得 action）→ undefined（殼照沒有 alerts() 畫，不顯示錯誤）');
 })();
 

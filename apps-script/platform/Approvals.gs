@@ -2412,7 +2412,8 @@ function handleApvAcctGet_(token) {
  *   - 單位沒有有效單位會計 → 只有能設定單位會計的人（apvAcctCanEdit_＝admin、財務部主管）看得到，no_acct:true；
  *   其他人（別單位的會計、一般同仁）一律回空。不放寬成所有人／所有會計。
  * 單位的對照直接用同仁名單的所屬單位，與單位會計設定（apv_accountants.unit）同一套代碼，不另建對照表。
- * 回 {items:[{unit, unit_name, count, names[], no_acct}]}；只有單位名稱與姓名，沒有任何薪資金額、電話等個資。純讀取。
+ * 所屬單位空白或不在組織裡的新人歸「單位不明」（unit:''、unknown_unit:true），只給 apvAcctCanEdit_。
+ * 回 {items:[{unit, unit_name, count, names[], no_acct, unknown_unit}]}；只有單位名稱與姓名，沒有任何薪資金額、電話等個資。純讀取。
  */
 function handlePayrollNoMasterAlerts_(token) {
   var c = apvEnter_(token);
@@ -2420,16 +2421,18 @@ function handlePayrollNoMasterAlerts_(token) {
   if (!clkSheetsReady_()) return { ok: true, data: { items: [] } };
   var staff = clkStaffIndex_(), accts = apvReadAccts_();
   var canEdit = apvAcctCanEdit_(c);
-  var byUnit = {}, order = [], seenEmp = {};
+  var byUnit = {}, order = [], seenEmp = {}, unknown = [];
   clkStores_().forEach(function (st) {
     (clkSyncState_(st.store_code).payroll_diff || []).forEach(function (p) {
       if (!p || p.kind !== 'nomaster' || !p.emp_no || seenEmp[p.emp_no]) return;
+      seenEmp[p.emp_no] = true;
       var s = staff[p.emp_no];
       var unit = s ? clkStaffUnit_(s) : '';
-      if (!unit) return;
-      seenEmp[p.emp_no] = true;
+      var name = (s ? clkStaffName_(s) : '') || stfStr_(p.roster_name) || p.emp_no;
+      // 所屬單位空白、對不到 org、對不到同仁名單：歸「單位不明」，不讓這位新人沒人看到（只給 apvAcctCanEdit_，見下）
+      if (!unit || !c.org.unit[unit]) { unknown.push(name); return; }
       if (!byUnit[unit]) { byUnit[unit] = []; order.push(unit); }
-      byUnit[unit].push(clkStaffName_(s) || stfStr_(p.roster_name) || p.emp_no);
+      byUnit[unit].push(name);
     });
   });
   var items = [];
@@ -2438,8 +2441,10 @@ function handlePayrollNoMasterAlerts_(token) {
     var noAcct = live.length === 0;
     var mine = noAcct ? canEdit : (!!c.me && live.indexOf(c.me.emp) !== -1);
     if (!mine) return;
-    items.push({ unit: unit, unit_name: apvUnitName_(c, unit), count: byUnit[unit].length, names: byUnit[unit].slice(0, 10), no_acct: noAcct });
+    items.push({ unit: unit, unit_name: apvUnitName_(c, unit), count: byUnit[unit].length, names: byUnit[unit].slice(0, 10), no_acct: noAcct, unknown_unit: false });
   });
+  // 單位不明：只有能設定單位會計的人（系統管理者、財務部主管）看得到；任何單位會計、店長、人資都不會看到
+  if (unknown.length && canEdit) items.push({ unit: '', unit_name: '', count: unknown.length, names: unknown.slice(0, 10), no_acct: false, unknown_unit: true });
   return { ok: true, data: { items: items } };
 }
 
