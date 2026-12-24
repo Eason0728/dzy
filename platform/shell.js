@@ -3240,7 +3240,7 @@ async function retryModuleLoad(load, btn) {
 /** 網址進不去時要說的話（回首頁由呼叫端做）：清單這次沒載到的不知道有沒有權限，其他才是沒有權限 */
 function warnCannotOpen(hash) {
   const failed = failedModuleIds.includes(parseHash(hash).moduleId);
-  ui.toast(failed ? '這個功能暫時載入不了，請重新整理頁面再試' : '沒有權限', 'warn');
+  ui.toast(failed ? '這個功能暫時載入不了，請關掉這個頁面，重新打開再試' : '沒有權限', 'warn');
 }
 
 function goHomeWithWarning(text) {

@@ -3988,7 +3988,7 @@ await atM('手機圖示頁（一般功能）：回到圖示頁後 mount 才拋�
 // 2026-12-24 manifest 下載失敗／驗證不過的功能：開它的網址不可以寫「沒有權限」
 // ============================================================
 
-const MB_MSG = '這個功能暫時載入不了，請重新整理頁面再試';
+const MB_MSG = '這個功能暫時載入不了，請關掉這個頁面，重新打開再試';
 const mbToasts = () => { const stack = findToastStack(); return stack ? stack.children.map((x) => x.innerHTML) : []; };
 const MB_KINDS = [
   ['下載失敗', () => Promise.reject(new TypeError('Failed to fetch dynamically imported module（測試）'))],
