@@ -406,7 +406,7 @@ def open_submit(pg, base, mock, user='lead'):
     login(pg, base, user)
     pg.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
     open_module(pg, 'approvals')
-    pg.wait_for_selector('[data-role="view-nav"] .nav-item')
+    pg.wait_for_selector('[data-role="icon-tile"]' if pg.viewport_size['width'] <= 860 else '[data-role="view-nav"] .nav-item')   # 手機三項以上先出現圖示頁（2026-12-23）
     pg.evaluate("location.hash = '#/approvals/submit'")
     pg.wait_for_selector('[data-type="advance"]')
 
@@ -1038,7 +1038,7 @@ def main():
             login(p8, base, 'lead')
             p8.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
             open_module(p8, 'approvals')
-            p8.wait_for_selector('[data-role="view-nav"] .nav-item')
+            p8.wait_for_selector('[data-role="icon-tile"]')
             tid2 = tf['id']
             f2 = [x for x in mock.apv_state['forms'] if x['id'] == tid2][0]
             f2['status'], f2['step'] = 'rejected', None
@@ -1190,7 +1190,7 @@ def main():
             login(ps4, base, 'admin')
             ps4.wait_for_selector('[data-role="m-todo"], [data-role="module-card"]', timeout=10000)
             open_module(ps4, 'approvals')
-            ps4.wait_for_selector('[data-role="view-nav"] .nav-item')
+            ps4.wait_for_selector('[data-role="icon-tile"]')
             ps4.evaluate("location.hash = '#/approvals/sign'")
             ps4.wait_for_selector('[data-role="apv-card"][data-id="%s"]' % sf['id'], timeout=8000)
             card4 = open_row(ps4, sf['id'])

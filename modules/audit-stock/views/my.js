@@ -88,25 +88,25 @@ export function mountMy(root, ctx) {
   let lastData = null;
 
   const storeLabelEl = el('p', { id: 'my-store-label', class: 'field-hint' });
-  const headerCard = el('div', { class: 'card' }, [
+  const headerCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '我的門市' }),
     storeLabelEl
   ]);
 
   const rateEl = el('div', { id: 'my-rate' });
-  const rateCard = el('div', { class: 'card' }, [
+  const rateCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '本月合格率' }),
     rateEl
   ]);
 
   const issuesListEl = el('ul', { id: 'my-issues-list' });
-  const issuesCard = el('div', { class: 'card' }, [
+  const issuesCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '被抓到的問題' }),
     issuesListEl
   ]);
 
   const trackListEl = el('ul', { id: 'my-track-list' });
-  const trackCard = el('div', { class: 'card' }, [
+  const trackCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '未完成追蹤清單' }),
     el('p', { class: 'field-hint', text: '下次複盤會再確認這些品項是否已經改善。' }),
     trackListEl
@@ -118,7 +118,7 @@ export function mountMy(root, ctx) {
   // 資料本來就已經在手上（平台層已裁到只剩自己店，見檔頭），所以不必再打一次後端，
   // 也沒有「查詢」按鈕的必要——一次把該店所有月份列出來，最新的在最上面。
   const historyBodyEl = el('tbody', { id: 'my-history-body' });
-  const historyCard = el('div', { class: 'card' }, [
+  const historyCard = el('div', { class: 'card au-mcard' }, [
     el('div', { class: 'card-title', text: '歷史紀錄' }),
     el('p', { class: 'field-hint', text: '這家店歷次盤點抽查的結果，最新的在最上面。' }),
     el('div', { class: 'table-wrap' }, [

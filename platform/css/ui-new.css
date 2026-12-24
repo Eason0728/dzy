@@ -208,11 +208,6 @@
   :root[data-ui="new"] .m-tabs button.is-active { color: var(--brand); font-weight: 600; }
   :root[data-ui="new"] .m-tabs button.is-active .ic { background: none; color: var(--brand); }
   :root[data-ui="new"] [data-role="view-nav"] { padding: 0 6px; }
-  /* 分頁列一排最多 4 個＋「⋯」（2026-12-19）：新外觀的 .nav-item 左右 14px 太寬，手機縮小 */
-  :root[data-ui="new"] [data-role="view-nav"] .nav-item { padding: 12px 4px; }
-  :root[data-ui="new"] [data-role="view-nav"] .vt-more { border-bottom-width: 2px; }
-  :root[data-ui="new"] [data-role="view-nav"] .vt-more.is-active { color: var(--ink); }
-  :root[data-ui="new"] [data-role="view-nav"] .vt-menu-item.is-active { color: var(--ink); font-weight: 600; }
 }
 
 /* 電腦版內容滿版（2026-11-16 Eason：「右半部是空的」）：新外觀拿掉內容區 1180px 上限，表格多的頁面（排班、考勤、薪酬）用滿螢幕 */

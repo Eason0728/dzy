@@ -88,7 +88,8 @@ def main():
             # ③ 手機
             browser, page = S.run_page(pw, mock, base, 390, 1, 'a')
             page.on('pageerror', lambda e: errors.append(str(e)))
-            check(page.inner_text('.hn2-title') == '今天要處理的事' and page.locator('[data-hn-seg]').count() == 4, '③手機：標題＋四個篩選鈕')
+            # 2026-12-23 手機版 A 版：標題改成一句「還有 N 件事要處理」，清單照 已逾期／今天／這週／提醒 分段，所以不再有篩選鈕
+            check(page.inner_text('[data-role="home-title"]').startswith('還有 ') and page.locator('[data-hn-seg]').count() == 0, '③手機：第一句講剩幾件，沒有篩選鈕：%s' % page.inner_text('[data-role="home-title"]'))
             check(page.locator('.hn2-fav [data-role="m-tile"]').count() == 6 and page.locator('[data-m-act="fav-edit"]').count() == 1, '③常用（m-tile，可編輯）還在')
             order = page.evaluate("""() => { const q = s => document.querySelector(s).getBoundingClientRect().top; return [q('.hn2-list'), q('.hn2-fav'), q('.hn2-donebar')]; }""")
             check(order == sorted(order), '③順序：清單 → 常用 → 都處理好了：%s' % order)
@@ -97,10 +98,12 @@ def main():
             bar.click()
             check(page.locator('.hn2-donebox .hn2-sidecard').is_visible() and page.locator('.hn2-donebox .hn2-as-done:visible').count() >= 10, '③點了展開')
             n_todo = int(page.inner_text('[data-role="m-todo-badge"]'))
-            non_info = page.locator('.hn2-list .hn2-row:not([data-g=info])').count()
-            check(n_todo == non_info, '③底部「待處理」數字＝清單上非「提醒」的行數：%d／%d' % (n_todo, non_info))
-            page.click('[data-hn-seg="today"]')
-            check(set(page.locator('.hn2-list .hn2-row:visible').evaluate_all('els => els.map(e => e.dataset.g)')) == {'today'}, '③手機篩選「今天」')
+            non_info = page.locator('.hn2-list .m-row:not([data-g=info])').count()
+            check(n_todo == non_info and page.inner_text('[data-role="home-title"]') == '還有 %d 件事要處理' % non_info, '③底部「待處理」數字＝第一句的件數＝清單上非「提醒」的行數：%d／%d' % (n_todo, non_info))
+            seq = page.locator('.hn2-list .m-row').evaluate_all('els => els.map(e => e.dataset.g)')
+            check(seq == sorted(seq, key=['overdue', 'today', 'week', 'info'].index) and 'today' in seq, '③清單依 已逾期 → 今天 → 這週 → 提醒：%s' % seq)
+            so_rows = page.locator('.hn2-list .m-row[data-target^="#/storeops"]')
+            check(so_rows.count() == 5 and '外場' in so_rows.first.inner_text(), '③營運工具一樣 5 行，區域寫在小字：%s' % so_rows.first.inner_text().replace('\n', ' '))
             check(page.evaluate('document.documentElement.scrollWidth') <= 390, '③390 寬沒有橫捲')
             browser.close()
 

@@ -46,12 +46,14 @@ import { DEPARTMENTS, WORK_GROUPS, homeFastAllowed } from './config.js';
 import { readHomeBadges, writeHomeBadges, clearHomeBadges } from './home-cache.js';
 import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
-import { sanitizeTabs, pickDynamicView, alertViewId, splitTabs, tabLinkOf } from './tabs.js';
-import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday } from './todo.js';
-import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags } from './home-today.js';
+import { sanitizeTabs, pickDynamicView, alertViewId, tabLinkOf, TAB_ID_RE } from './tabs.js';
+import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday, mergeTodos } from './todo.js';
+import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags, homeDateLong, homeHeadline } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
+import * as mnav from './mobile-nav.js';
+import { svgOf, moduleIcon, viewIcon } from './line-icons.js';
 
 /** spec §4.6：badge() 逾時上限 5 秒，逾時視同 null（不得讓首頁壞掉）。 */
 const BADGE_TIMEOUT_MS = 5000;
@@ -154,6 +156,8 @@ function el(tag, attrs, children) {
 function clearChildren(node) {
   if (!node || !node.children) return;
   while (node.children.length) node.removeChild(node.children[0]);
+  // 直接用 textContent 寫進去的文字不在 children 裡，也要清（2026-12-23：從「待處理」切到「我」標題黏成「待處理＋姓名」）
+  if (node.textContent) node.textContent = '';
 }
 
 /** 由 startEl 往上找第一個帶有 attrName（可指定 attrValue）的祖先節點，找不到回 null。 */
@@ -227,6 +231,7 @@ function buildQueryString(params) {
  * 讓「點目前已經在的那一頁」仍然正確重跑一次路由。
  */
 function navigateTo(hash) {
+  if (mobileNavOn()) { mobileGo(hash); return; }   // 手機：殼自己管歷史紀錄（返回順序固定，platform/mobile-nav.js）
   const previousHash = window.location.hash;
   window.location.hash = hash;
   if (window.location.hash === previousHash) {
@@ -288,6 +293,7 @@ function buildCtx(manifest, viewId, params) {
     // 只有這個模組正在畫面上時才換網址（保留中的模組在背景收到訊息，不可以把使用者拉回去）
     nav: (targetViewId, navParams) => {
       if (!currentModule || currentModule.id !== manifest.id) return;
+      if (mobileNavOn() && !mobileModuleNav(manifest, targetViewId)) return;   // 停在圖示頁時，模組自己換頁不可以把人拉進某一項
       navigateTo(`#/${manifest.id}/${targetViewId}${buildQueryString(navParams)}`);
     },
     viewId,
@@ -473,7 +479,9 @@ function setModuleTabs(moduleId, list) {
   const clean = sanitizeTabs(list);
   if (!clean) return false;
   dynTabs[moduleId] = clean;
-  if (currentModule && currentModule.id === moduleId) renderViewNav(currentModule);
+  const here = !!currentModule && currentModule.id === moduleId;
+  if (here) renderViewNav(currentModule);
+  onMenuTabs(moduleId, clean, here);
   return true;
 }
 
@@ -537,12 +545,13 @@ function alertTarget(manifest, item) {
 
 /** 殼自己加的列（件數、模組說明、「還有 N 項」）→ 模組第一個有權限的分頁 */
 function moduleHomeTarget(manifest) {
+  if (isMobileWidth()) return `#/${manifest.id}`;   // 手機：進功能＝先看圖示頁（一、兩項的由 mobileTarget 直接帶進去）
   const view = manifest.views.find(isViewPermitted);
   return view ? `#/${manifest.id}/${view.id}` : null;
 }
 
 function fillGroup(manifest, items, badgeValue, failed, muted) {
-  if (uiNewOn()) return;   // 新外觀首頁（今天要處理的事）從 alertCache 整頁排版，不在這裡一組一組填（layoutHome）
+  if (homeTodayOn()) return;   // 新外觀首頁（今天要處理的事）從 alertCache 整頁排版，不在這裡一組一組填（layoutHome）
   const body = findGroupBody(manifest.id);
   if (!body) return;
   clearChildren(body);
@@ -617,7 +626,7 @@ function settleFastBadge(moduleId, value) {
  */
 function findCardBadge(moduleId) {
   const isBadge = (n) => n.getAttribute && n.getAttribute('data-role') === 'badge' && n.getAttribute('data-module') === moduleId;
-  if (uiNewOn() && homeUi) {
+  if (homeTodayOn() && homeUi) {
     const ref = homeUi.cards.get(moduleId);
     if (ref) return findDescendant(ref.card, isBadge);
   }
@@ -767,6 +776,7 @@ async function teardownCurrent(opts) {
     // 保留：藏起來、計時，時間到才真的卸載
     const id = currentModule.id;
     const entry = { host: currentHost, body: currentModuleBody, unmount: currentMountUnmount, ctx: currentCtx, timer: null };
+    entry.host.classList.remove('m-behind');
     entry.host.hidden = true;
     entry.timer = setTimeout(() => { destroyParked(id); }, currentModule.keepAlive);
     parked.set(id, entry);
@@ -956,86 +966,33 @@ function viewNavItems(manifest) {
   return manifest.views.filter(isViewPermitted).map((v) => ({ id: v.id, name: v.name, badge: 0, err: false }));
 }
 
-/** 手機分頁列「⋯」的選單是否展開（2026-12-19）；換模組、點選單項目、點別處、按 Esc 都會收起 */
-let viewMenuOpen = false;
-let viewMenuModule = '';
-let viewMenuWatched = false;
-let viewNavEvent = null;   // 分頁列自己處理過的那次點擊（它會重畫分頁列、點到的按鈕已被換掉，document 層不可再當成「點別處」）
-
-function focusViewMore() {
-  const more = findDescendant(viewNavEl, (n) => n.getAttribute && n.getAttribute('data-vt-more') !== null && n.getAttribute('data-vt-more') !== undefined);
-  if (more && typeof more.focus === 'function') more.focus();
-}
-
-function closeViewMenu(refocus) {
-  if (!viewMenuOpen) return;
-  viewMenuOpen = false;
-  if (currentModule) renderViewNav(currentModule);
-  if (refocus && viewNavEl) {
-    focusViewMore();
-  }
-}
-
 /**
- * 分頁列（所有模組共用）。按鈕＝.nav-item[data-view]（點擊由 onViewNavClick 統一處理）。
- * 2026-12-19（營運工具改外觀，主管同意）：
- *   - manifest.tabLink（營運工具的「在新分頁開啟」）畫在最右邊 .vt-link；
- *   - 手機（≤860px，CSS 決定）一排最多 4 個分頁（MOBILE_TABS_MAX），第 5 個起加 .vt-over（手機藏起來）、改放進「⋯」選單；
- *     連結也收進「⋯」。選中的分頁若在「⋯」裡，「⋯」自己變成選中樣式、選單裡那項打勾。電腦版沒有「⋯」，全部照舊。
- *   - 選單的項目只在展開時才建（收起時 DOM 裡每個分頁只有一份）。
+ * 分頁列（所有模組共用）。按鈕＝.nav-item[data-view]（點擊由 onViewNavClick 統一處理）；manifest.tabLink（營運工具的「在新分頁開啟」）畫在最右邊 .vt-link。
+ * 電腦版：全部分頁都在這一列。
+ * 手機（2026-12-23 手機版 A 版，取代「一排四個＋⋯」）：三項以上改成圖示頁，這一列不出現；只有兩項時保留當上方切換；
+ *   沒有圖示頁可放連結的（一、兩項，或圖示頁暫時讓開給嵌入頁）連結留在這一列。
  */
 function renderViewNav(manifest) {
   clearChildren(viewNavEl);
-  if (!manifest) { viewMenuOpen = false; return; }
-  if (viewMenuModule !== manifest.id) { viewMenuModule = manifest.id; viewMenuOpen = false; }
-  const items = viewNavItems(manifest);
-  const link = tabLinkOf(manifest);
-  const { over, overActive, overBadge, overErr } = splitTabs(items, currentView);
-  const overIds = new Set(over.map((t) => t.id));
+  if (!manifest) return;
+  let items = viewNavItems(manifest);
+  let link = tabLinkOf(manifest);
+  if (isMobileWidth()) {
+    if (menuState && !menuState.revealed) return;
+    const n = menuItems(manifest).length;
+    if (!mnav.needsSwitch(n)) items = [];
+    if (n === 0 ? !menuState : mnav.needsMenu(n)) link = null;   // 有圖示頁＝連結在圖示頁下方；還不知道有幾項時先不畫，免得閃一下
+  }
   for (const t of items) {
     const kids = [el('span', { text: t.name })];
     if (t.badge) kids.push(el('i', { class: `badge${t.err ? ' err' : ''}`, text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }));
     viewNavEl.appendChild(el('button', {
       type: 'button',
-      class: `nav-item${t.id === currentView ? ' is-active' : ''}${overIds.has(t.id) ? ' vt-over' : ''}`,
+      class: `nav-item${t.id === currentView ? ' is-active' : ''}`,
       'data-view': t.id
     }, kids));
   }
-  if (items.length === 0 && !link) return;
-  if (link) {
-    viewNavEl.appendChild(el('a', { class: 'vt-link', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener', text: link.text }));
-  }
-  if (!over.length && !link) { viewMenuOpen = false; return; }
-  // 手機的「⋯」：有分頁被收起來、或有連結要放時才有
-  const curName = (items.find((t) => t.id === currentView) || {}).name || '';
-  const open = viewMenuOpen;
-  const more = el('button', {
-    type: 'button',
-    class: `vt-more${overActive ? ' is-active' : ''}`,
-    'data-vt-more': '',
-    'aria-haspopup': 'menu',
-    'aria-expanded': open ? 'true' : 'false',
-    'aria-label': overActive ? `更多分頁（目前在：${curName}）` : '更多分頁',
-    text: '\u22EF'
-  });
-  if (overBadge) more.appendChild(el('i', { class: `vt-dot${overErr ? ' err' : ''}`, 'aria-hidden': 'true' }));
-  const wrapKids = [more];
-  if (open) {
-    const rows = over.map((t) => {
-      const k = [el('span', { text: t.name })];
-      if (t.badge) k.push(el('i', { class: `badge${t.err ? ' err' : ''}`, text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }));
-      return el('button', {
-        type: 'button',
-        class: `vt-menu-item${t.id === currentView ? ' is-active' : ''}`,
-        role: 'menuitem',
-        'data-view': t.id,
-        'aria-current': t.id === currentView ? 'page' : null
-      }, k);
-    });
-    if (link) rows.push(el('a', { class: 'vt-menu-item vt-menu-link', role: 'menuitem', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener', text: link.text }));
-    wrapKids.push(el('div', { class: 'vt-menu', role: 'menu', 'data-role': 'view-menu' }, rows));
-  }
-  viewNavEl.appendChild(el('div', { class: 'vt-more-wrap' }, wrapKids));
+  if (link) viewNavEl.appendChild(el('a', { class: 'vt-link', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener', text: link.text }));
 }
 
 /** 每次重畫首頁 +1；非同步回來的結果若不是這一輪的就丟掉（使用者已經切走）。 */
@@ -1050,20 +1007,17 @@ function renderHomeCards() {
   clearView();
   const tok = ++homeToken;
   const isStale = () => tok !== homeToken || currentModule !== null;
-  // 手機（≤860px）：先畫「今天要處理的事＋常用」，電腦版卡片接在後面、由 CSS 藏起來（.d-only，資料與 e2e 共用）。
-  // 電腦版不畫手機區塊：藏起來的那份排在前面，用文字找元素時會先找到看不見的（2026-11-06 e2e 踩過）。
   if (homeFastOn()) applyLastBadges();   // 手機首頁的常用磚第一次畫就要有上次件數
-  if (uiNewOn()) {
+  if (homeTodayOn()) {
     // 新外觀（2026-12-15）：電腦＋手機同一份清單「今天要處理的事」；舊外觀（沒有 data-ui="new"）走下面照舊的畫法
     renderHomeToday();
     preloadModules(permittedModules.map((m) => m.id));
     runHomeLoads(isStale);
     return;
   }
-  const mobile = isMobileWidth();
-  if (mobile) viewContentEl.appendChild(renderMobileHome());
-  const wrap = el('div', { class: mobile ? 'todo-groups d-only' : 'todo-groups', 'aria-live': 'polite' });
-  if (!mobile) { const hint = mutedHint(); if (hint) viewContentEl.appendChild(el('div', { class: 'muted-hint-row' }, [hint])); }
+  const wrap = el('div', { class: 'todo-groups', 'aria-live': 'polite' });
+  const hint = mutedHint();
+  if (hint) viewContentEl.appendChild(el('div', { class: 'muted-hint-row' }, [hint]));
   viewContentEl.appendChild(wrap);
   for (const m of permittedModules) {
     const firstView = m.views.find(isViewPermitted);
@@ -1140,20 +1094,10 @@ function onTopNavClick(e) {
 }
 
 function onViewNavClick(e) {
-  viewNavEvent = e;
-  const more = findAncestorWithAttr(e.target, 'data-vt-more');
-  if (more) {
-    if (!currentModule) return;
-    viewMenuOpen = !viewMenuOpen;
-    renderViewNav(currentModule);
-    focusViewMore();
-    return;
-  }
-  if (findAncestorWithAttr(e.target, 'data-vt-link')) { closeViewMenu(false); return; }   // 連結自己會開新分頁
+  if (findAncestorWithAttr(e.target, 'data-vt-link')) return;   // 連結自己會開新分頁
   const btn = findAncestorWithAttr(e.target, 'data-view');
   if (!btn || !currentModule) return;
   const viewId = btn.getAttribute('data-view');
-  closeViewMenu(false);
   navigateTo(`#/${currentModule.id}/${viewId}`);
 }
 
@@ -1167,6 +1111,11 @@ function onViewContentClick(e) {
   if (seg) { setHomeFilter(seg.getAttribute('data-hn-seg')); return; }
   const retry = findAncestorWithAttr(e.target, 'data-hn-retry');
   if (retry) { retryHomeModule(retry.getAttribute('data-hn-retry')); return; }
+  const item = findAncestorWithAttr(e.target, 'data-role', 'icon-tile');
+  if (item) {
+    if (currentModule) navigateTo(`#/${currentModule.id}/${item.getAttribute('data-view')}`);
+    return;
+  }
   const tile = findAncestorWithAttr(e.target, 'data-role', 'm-tile');
   if (tile) {
     const t = tile.getAttribute('data-target');
@@ -1197,26 +1146,35 @@ const MOBILE_MQ = '(max-width: 860px)';
 function isMobileWidth() {
   try { return !!(window.matchMedia && window.matchMedia(MOBILE_MQ).matches); } catch (e) { return false; }
 }
-/** 首頁停著時跨過 860px（轉橫、拉視窗）→ 重畫成另一種首頁 */
+/** 跨過 860px（轉橫、拉視窗）：殼頁面重畫成另一種；停在圖示頁→電腦版直接打開那個功能；已經在某一項→只換外框，內容不重畫（表單寫到一半不能不見） */
 function watchMobileWidth() {
   try {
     const mq = window.matchMedia && window.matchMedia(MOBILE_MQ);
     if (!mq) return;
-    const onChange = () => { if (currentShellPage === 'home' && !currentModule && auth.getUser()) renderHomeCards(); };
+    const onChange = () => { if (auth.getUser()) onWidthChange(); };
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
     else if (typeof mq.addListener === 'function') mq.addListener(onChange);
   } catch (e) { /* 沒有 matchMedia（測試環境）＝當電腦版 */ }
 }
-/** 手機首頁最多列幾件，其餘收成「還有 N 件 → 看全部」 */
-const HOME_TODO_MAX = 6;
 const RECENT_MAX = 6;
-/** 底部四格圖示（固定字串，不含任何使用者資料） */
-const TAB_ICONS = {
-  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
-  apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
-  todo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
-  account: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>'
-};
+/** 底部四格圖示（platform/line-icons.js） */
+const TAB_ICONS = { home: 'home', apps: 'grid', todo: 'check', account: 'person' };
+
+/** 模組的圖示：手機＝單色線條（2026-12-23），電腦版照舊彩色圖檔。cls 沿用原本的 class（m-ic、module-icon），大小由 CSS 管 */
+function modIcon(m, cls) {
+  if (!isMobileWidth()) return el('img', { class: cls || null, src: `assets/icons/${m.icon}.png`, alt: '' });
+  return lineIcon(moduleIcon(m.id), cls);
+}
+function lineIcon(name, cls) {
+  const span = el('span', { class: cls ? `ln-ic ${cls}` : 'ln-ic', 'aria-hidden': 'true' });
+  span.innerHTML = svgOf(name);
+  return span;
+}
+/** 列最右邊的箭頭 */
+function goMark() {
+  if (!isMobileWidth()) return el('span', { class: 'go', 'aria-hidden': 'true', text: '›' });
+  return lineIcon('go', 'go');
+}
 
 /** 全部模組的提醒攤平成一條清單（照 permittedModules 順序）；沒實作 alerts() 但 badge>0 的算一筆「N 件待處理」 */
 function collectTodos() {
@@ -1228,15 +1186,16 @@ function collectTodos() {
   for (const m of permittedModules) {
     const c = alertCache[m.id];
     if (!c) { loading++; continue; }
-    if (c.failed) { failed++; unread = true; continue; }
+    if (c.failed || (c.badgeFailed && isMobileWidth())) { failed++; unread = true; continue; }
     if (c.badgeFailed) unread = true;   // 不加進 failed：「N 個功能暫時讀不到」那行照舊
     if (c.items) {
-      for (const it of c.items) items.push({ m, level: it.level, group: groupOf(it, today), text: it.text, target: alertTarget(m, it) || moduleHomeTarget(m) });
+      for (const it of c.items) items.push({ m, key: m.id, level: it.level, group: groupOf(it, today), text: it.text, sub: it.sub, tags: it.tags, target: alertTarget(m, it) || moduleHomeTarget(m) });
     } else if (typeof c.badge === 'number' && c.badge > 0) {
-      items.push({ m, level: 'warn', group: 'week', text: `${c.badge} 件待處理`, target: moduleHomeTarget(m) });
+      items.push({ m, key: m.id, level: 'warn', group: 'week', text: `${c.badge} 件待處理`, target: moduleHomeTarget(m) });
     }
   }
-  return { items, loading, failed, unread };
+  // 手機：同一種事只差店名的合成一行（platform/todo.js mergeTodos）；底部數字、首頁第一句的件數都用合併後的行數
+  return { items: isMobileWidth() ? mergeTodos(items) : items, loading, failed, unread };
 }
 
 /** 模組磚右上角的數字：要緊＋待處理的件數（提醒不算） */
@@ -1251,14 +1210,21 @@ function todoRow(t) {
   return el('div', {
     class: `m-row lv-${t.level}`,
     'data-role': 'alert-row',
+    'data-g': t.group,
     'data-target': t.target || null,
     role: t.target ? 'link' : null,
     tabindex: t.target ? '0' : null
   }, [
-    el('img', { class: 'm-ic', src: `assets/icons/${t.m.icon}.png`, alt: '' }),
-    el('span', { class: 'm-tx' }, [el('span', { class: 'm-t', text: t.text }), el('small', { text: t.m.name })]),
-    t.target ? el('span', { class: 'go', 'aria-hidden': 'true', text: '›' }) : null
+    modIcon(t.m, 'm-ic'),
+    el('span', { class: 'm-tx' }, [el('span', { class: 'm-t', text: t.text }), el('small', { text: isMobileWidth() ? todoSub(t) : t.m.name })]),
+    t.target ? goMark() : null
   ]);
+}
+
+/** 手機每一列下面的小字：合併的列店名、有小標籤（例：巡檢區域）列標籤、有副標用副標，都沒有就寫功能名稱 */
+function todoSub(t) {
+  if (t.tags && t.tags.length) return `${t.m.name}：${t.tags.join('、')}`;
+  return t.sub || t.m.name;
 }
 
 /** 依 box 上的 data-max（0＝不限）、data-groups（已逾期／今天／這週／提醒）畫清單；首頁與「待處理」共用 */
@@ -1310,8 +1276,8 @@ function moduleTile(m) {
     'data-target': moduleHomeTarget(m) || '#/home'
   }, [
     n ? el('i', { class: stale ? 'badge stale' : 'badge', text: String(n), title: stale ? STALE_TITLE : null, 'aria-label': stale ? `上次 ${n} 件待處理，更新中` : `${n} 件待處理` }) : null,
-    el('img', { src: `assets/icons/${m.icon}.png`, alt: '' }),
-    el('span', { text: m.name })
+    modIcon(m),
+    el('span', { class: isMobileWidth() ? 'nm' : null, text: m.name })
   ]);
 }
 
@@ -1382,12 +1348,13 @@ function fillGrid(box) {
   if (other.length) groups.push({ name: '其他', mods: other });
   for (const g of groups) {
     if (!g.mods.length) continue;
-    const n = g.mods.filter((m) => tileCount(m) > 0).length;
+    const mobile = isMobileWidth();
+    const n = mobile ? 0 : g.mods.filter((m) => tileCount(m) > 0).length;   // 手機：件數寫在功能名稱旁邊，分類標題不再另外寫
     box.appendChild(el('div', { class: 'm-grp' }, [
-      el('span', { text: g.name }),
+      el('span', { text: mobile ? g.name.split('：')[0] : g.name }),
       n ? el('i', { class: 'badge', text: `${n} 件` }) : null
     ]));
-    box.appendChild(el('div', { class: 'm-grid' }, g.mods.map(moduleTile)));
+    box.appendChild(el('div', { class: mobile ? 'm-grid m-duo' : 'm-grid' }, g.mods.map(moduleTile)));
   }
   if (!mods.length) box.appendChild(el('div', { class: 'm-note', text: `找不到「${q}」，試試「考勤」「排班」「盤點」` }));
 }
@@ -1455,7 +1422,7 @@ async function editFav() {
       dn.addEventListener('click', () => mv(1));
       listEl.appendChild(el('div', { class: on ? 'm-fav-row on' : 'm-fav-row' }, [
         box,
-        el('label', { for: `fav-${m.id}` }, [el('img', { class: 'm-ic', src: `assets/icons/${m.icon}.png`, alt: '' }), el('span', { text: m.name })]),
+        el('label', { for: `fav-${m.id}` }, [modIcon(m, 'm-ic'), el('span', { text: m.name })]),
         up, dn
       ]));
     });
@@ -1472,6 +1439,9 @@ async function editFav() {
   const grid = viewContentEl && findDescendant(viewContentEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-grid' && x.getAttribute('data-kind') === 'recent');
   if (grid) fillGrid(grid);
 }
+
+/** 首頁用「今天要處理的事」那一套嗎：新外觀，或手機（手機只有一種首頁） */
+function homeTodayOn() { return uiNewOn() || isMobileWidth(); }
 
 /** 新外觀（<html data-ui="new">，2026-11-16）開著嗎；開關在 index.html 開頭 */
 function uiNewOn() {
@@ -1498,12 +1468,7 @@ function syncChildren(parent, wanted) {
 const HOME_FOOT_NOTE = '同一家店、同一種提醒合成一行；點一行直接進到那一頁。';
 let homeFilterKeep = 'all';   // 篩選與手機「都處理好了」展開：整頁重畫（例如剛登入時帳號設定回來）時帶著走；從別頁回首頁（renderHome）才歸零
 let homeDoneOpenKeep = false;
-let homeUi = null;   // 目前畫著的新外觀首頁：{ root, mobile, cards:Map(id→{card,list}), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter, doneOpen }
-
-function homeWho() {
-  const u = auth.getUser() || {};
-  return homeWhoText(u.name, roleLabel(u));
-}
+let homeUi = null;   // 目前畫著的新外觀首頁：{ root, mobile, cards:Map(id→{card,list}), segEl, listEl, loadBox, doneBox, failBox, titleEl, subEl, filter, doneOpen }
 
 function homeCard(m) {
   const firstView = m.views.find(isViewPermitted);
@@ -1512,10 +1477,10 @@ function homeCard(m) {
     class: 'card todo-group module-card hn2-card hn2-as-load',
     'data-role': 'module-card',
     'data-module': m.id,
-    'data-target': firstView ? `#/${m.id}/${firstView.id}` : '#/home'
+    'data-target': isMobileWidth() ? moduleHomeTarget(m) : (firstView ? `#/${m.id}/${firstView.id}` : '#/home')
   }, [
     el('div', { class: 'todo-head' }, [
-      el('img', { class: 'module-icon', src: `assets/icons/${m.icon}.png`, alt: '' }),
+      modIcon(m, 'module-icon'),
       el('div', { class: 'card-title', text: m.name }),
       el('div', { class: 'module-badge', 'data-role': 'badge', 'data-module': m.id }),
       el('span', { class: 'hn2-open', 'aria-hidden': 'true', text: '打開 ›' })
@@ -1542,15 +1507,14 @@ function renderHomeToday() {
   const loadBox = el('div', { class: 'hn2-blk hn2-loadbox' });
   const doneBox = el('div', { class: 'hn2-blk hn2-donebox' });
   const failBox = el('div', { class: 'hn2-failbox' });
-  // 手機才有：標題與「姓名・職稱　日期」（電腦版這兩樣在頁首 topbar）、常用
-  let whoEl = null;
-  const headKids = [];
+  // 手機（2026-12-23 A 版）：深藍底第一句「還有 N 件事要處理」，下面照 已逾期／今天／這週／提醒 分段（已經分好段，不再有篩選鈕）
+  let titleEl = null;
+  let subEl = null;
   if (mobile) {
-    whoEl = el('p', { class: 'hn2-sub', text: homeWho() });
-    headKids.push(el('div', { class: 'hn2-who' }, [el('h2', { class: 'hn2-title', text: '今天要處理的事' }), whoEl]));
+    titleEl = el('h2', { class: 'ma-title', 'data-role': 'home-title' });
+    subEl = el('p', { class: 'ma-sub', 'data-role': 'home-sub' });
   }
-  headKids.push(segEl);
-  const colKids = [el('div', { class: 'hn2-main' }, [listEl, el('p', { class: 'hn2-note', text: HOME_FOOT_NOTE })])];
+  const colKids = [el('div', { class: 'hn2-main' }, mobile ? [listEl] : [listEl, el('p', { class: 'hn2-note', text: HOME_FOOT_NOTE })])];
   if (mobile) {
     const grid = el('div', { 'data-role': 'm-grid', 'data-kind': 'recent' });
     fillGrid(grid);
@@ -1562,8 +1526,11 @@ function renderHomeToday() {
     ]));
   }
   colKids.push(el('aside', { class: 'hn2-side' }, [loadBox, doneBox, failBox]));
-  const root = el('div', { class: 'hn2', 'data-role': 'hn-home' }, [el('div', { class: 'hn2-head' }, headKids), el('div', { class: 'hn2-cols' }, colKids)]);
-  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, whoEl, filter: homeFilterKeep, doneOpen: homeDoneOpenKeep };
+  const root = el('div', { class: mobile ? 'hn2 ma-home' : 'hn2', 'data-role': 'hn-home' }, [
+    mobile ? el('div', { class: 'ma-hero' }, [titleEl, subEl]) : el('div', { class: 'hn2-head' }, [segEl]),
+    el('div', { class: mobile ? 'hn2-cols ma-sheet' : 'hn2-cols' }, colKids)
+  ]);
+  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, titleEl, subEl, filter: mobile ? 'all' : homeFilterKeep, doneOpen: homeDoneOpenKeep };
   viewContentEl.appendChild(root);
   layoutHome(root);
 }
@@ -1634,7 +1601,6 @@ function layoutHome(root) {
       'aria-label': `${g.name} ${shown}`
     }, [el('span', { text: g.name }), el('b', { text: shown })]));
   }
-  if (ui.whoEl) ui.whoEl.textContent = homeWho();
 
   // 每張卡的內容與樣式
   for (const st of states) {
@@ -1645,30 +1611,33 @@ function layoutHome(root) {
   }
 
   // 左欄：有待辦的功能，依部門順序分段（篩選後沒有符合的行的功能不出現）。區段節點留著重用、位置對的不動
-  const secEls = [];
-  let shownCards = 0;
-  for (const sec of homeSections(permittedModules, DEPARTMENTS, '共用功能')) {
-    const here = sec.mods.map((m) => states.find((x) => x.m.id === m.id)).filter((x) => x.state === 'rows' && x.rows.some((r) => rowShown(r.group, filter)));
-    if (!here.length) continue;
-    shownCards += here.length;
-    let ref = ui.secs.get(sec.id);
-    if (!ref) {
-      ref = { el: el('section', { class: 'hn2-dept', 'data-dept': sec.id }, [el('h3', { class: 'hn2-dep', text: sec.name })]) };
-      ui.secs.set(sec.id, ref);
+  if (ui.mobile) layoutMobileTodos(ui);
+  else {
+    const secEls = [];
+    let shownCards = 0;
+    for (const sec of homeSections(permittedModules, DEPARTMENTS, '共用功能')) {
+      const here = sec.mods.map((m) => states.find((x) => x.m.id === m.id)).filter((x) => x.state === 'rows' && x.rows.some((r) => rowShown(r.group, filter)));
+      if (!here.length) continue;
+      shownCards += here.length;
+      let ref = ui.secs.get(sec.id);
+      if (!ref) {
+        ref = { el: el('section', { class: 'hn2-dept', 'data-dept': sec.id }, [el('h3', { class: 'hn2-dep', text: sec.name })]) };
+        ui.secs.set(sec.id, ref);
+      }
+      syncChildren(ref.el, [ref.el.children[0], ...here.map((x) => ui.cards.get(x.m.id).card)]);
+      secEls.push(ref.el);
     }
-    syncChildren(ref.el, [ref.el.children[0], ...here.map((x) => ui.cards.get(x.m.id).card)]);
-    secEls.push(ref.el);
+    if (!shownCards) {
+      const waiting = loading && !allRows.length;
+      const filtered = allRows.length && filter !== 'all';
+      // 篩到空的段、其他段有待辦、還有功能在讀取：全部讀完才說「有功能暫時讀不到」
+      const empty = emptyState({ loading: waiting, failed: !loading && byState('failed').length > 0, scope: filtered ? 'segment' : 'all' });
+      secEls.push(el('div', { class: empty.ok ? 'm-empty ok' : 'm-empty', text: empty.text }));
+    }
+    const hint = mutedHint();
+    if (hint) secEls.push(hint);
+    syncChildren(ui.listEl, secEls);
   }
-  if (!shownCards) {
-    const waiting = loading && !allRows.length;
-    const filtered = allRows.length && filter !== 'all';
-    // 篩到空的段、其他段有待辦、還有功能在讀取：全部讀完才說「有功能暫時讀不到」
-    const empty = emptyState({ loading: waiting, failed: !loading && byState('failed').length > 0, scope: filtered ? 'segment' : 'all' });
-    secEls.push(el('div', { class: empty.ok ? 'm-empty ok' : 'm-empty', text: empty.text }));
-  }
-  const hint = mutedHint();
-  if (hint) secEls.push(hint);
-  syncChildren(ui.listEl, secEls);
 
   // 右欄
   const fillBlock = (box, kind, title, list, barText) => {
@@ -1698,6 +1667,24 @@ function layoutHome(root) {
   syncChildren(ui.failBox, byState('failed').map((x) => ui.cards.get(x.m.id).card));
 }
 
+/** 手機首頁：第一句件數＋分段清單（同「待處理」的列，一列一件事） */
+function layoutMobileTodos(ui) {
+  const { items, loading, failed } = collectTodos();
+  const n = (g) => items.filter((t) => t.group === g).length;
+  const h = homeHeadline({ total: items.filter((t) => t.group !== 'info').length, overdue: n('overdue'), today: n('today'), loading, failed });
+  ui.titleEl.textContent = h.title;
+  ui.subEl.textContent = h.sub;
+  clearChildren(ui.listEl);
+  for (const g of TODO_GROUPS) {
+    const rows = items.filter((t) => t.group === g.id);
+    if (!rows.length) continue;
+    ui.listEl.appendChild(el('h3', { class: `m-grp g-${g.id}`, text: g.name }));
+    ui.listEl.appendChild(el('div', { class: 'm-list' }, rows.map(todoRow)));
+  }
+  const hint = mutedHint();
+  if (hint) ui.listEl.appendChild(hint);
+}
+
 function setHomeFilter(id) {
   if (!homeUi || !HOME_SEGS.some((g) => g.id === id) || homeUi.filter === id) return;
   homeUi.filter = homeFilterKeep = id;
@@ -1720,27 +1707,13 @@ function retryHomeModule(id) {
   loadHomeGroup(m, () => tok !== homeToken || currentModule !== null).catch(() => {});
 }
 
-function renderMobileHome() {
-  const box = el('div', { class: 'm-todo', 'data-role': 'm-todo', 'data-max': String(HOME_TODO_MAX), 'data-groups': 'overdue,today,week' });
-  fillTodoBox(box);
-  const grid = el('div', { 'data-role': 'm-grid', 'data-kind': 'recent' });
-  fillGrid(grid);
-  return el('div', { class: 'm-page m-home m-only' }, [
-    el('h2', { class: 'm-h', text: '你要處理的事' }), box,
-    el('div', { class: 'm-h-row' }, [
-      el('h2', { class: 'm-h', text: '常用' }),
-      el('button', { type: 'button', class: 'm-edit', 'data-m-act': 'fav-edit', text: '編輯' })
-    ]), grid
-  ]);
-}
-
 function renderAppsPage() {
-  const input = el('input', { type: 'search', class: 'input m-search', id: 'm-apps-q', placeholder: '搜尋功能，例如「排班」', 'aria-label': '搜尋功能', autocomplete: 'off' });
+  const input = el('input', { type: 'search', class: 'input m-search', id: 'm-apps-q', placeholder: isMobileWidth() ? '找功能' : '搜尋功能，例如「排班」', 'aria-label': '搜尋功能', autocomplete: 'off' });
   input.value = appsQuery;
   const grid = el('div', { 'data-role': 'm-grid', 'data-kind': 'apps' });
   input.addEventListener('input', () => { appsQuery = input.value; fillGrid(grid); });
   fillGrid(grid);
-  viewContentEl.appendChild(el('div', { class: 'm-page' }, [input, grid]));
+  viewContentEl.appendChild(el('div', { class: 'm-page' }, [isMobileWidth() ? el('div', { class: 'ma-search' }, [lineIcon('search'), input]) : input, grid]));
   refreshAlerts();
 }
 
@@ -1806,13 +1779,13 @@ function segRow(t) {
     role: t.target ? 'link' : null,
     tabindex: t.target ? '0' : null
   }, [
-    el('img', { class: 'm-ic', src: `assets/icons/${t.m.icon}.png`, alt: '' }),
+    modIcon(t.m, 'm-ic'),
     el('span', { class: 'm-tx' }, [
       el('span', { class: 'm-t', text: t.text }),
       el('small', { text: [t.m.name, t.sub].filter(Boolean).join('・') }),
       t.stateText ? el('span', { class: `m-st st-${t.state || 'wait'}`, text: t.stateText }) : null
     ]),
-    t.target ? el('span', { class: 'go', 'aria-hidden': 'true', text: '›' }) : null
+    t.target ? goMark() : null
   ]);
 }
 
@@ -1884,7 +1857,9 @@ async function fillQuick(box) {
   }
   if (!cards.length) return;
   box.appendChild(el('div', { class: 'm-grp g-today', text: `可以直接核准（${count}）` }));
-  for (const card of cards) box.appendChild(card);
+  // 手機：全部卡片放在同一塊白底裡、用分隔線隔開；處理掉一張就少一段
+  const into = isMobileWidth() ? box.appendChild(el('div', { class: 'ma-quick' })) : box;
+  for (const card of cards) into.appendChild(card);
 }
 
 /** 退回要先問原因：回原因字串；取消、沒寫都回 null（沒寫會提醒） */
@@ -1921,7 +1896,7 @@ function quickGroupCard(items, view, body, box) {
   const segBox = el('div', { 'data-role': 'quick-segs' });
   const actions = el('div', { class: 'm-card-a' }, [all]);
   const card = el('div', { class: 'm-card', 'data-role': 'quick-group', 'data-module': m.id, 'data-group': items[0].group }, [
-    el('div', { class: 'm-card-h' }, [el('img', { class: 'm-ic', src: `assets/icons/${m.icon}.png`, alt: '' }), el('b', { text: view.text })]),
+    el('div', { class: 'm-card-h' }, [isMobileWidth() ? null : modIcon(m, 'm-ic'), el('b', { text: view.text })]),
     view.sub ? el('small', { text: view.sub }) : null,
     view.detail ? el('div', { class: 'm-card-d', text: view.detail }) : null,
     view.ot ? el('div', { class: 'm-card-ot', 'data-role': 'quick-ot', text: view.ot }) : null,
@@ -1933,7 +1908,7 @@ function quickGroupCard(items, view, body, box) {
     const no = el('button', { type: 'button', class: 'btn', text: '退回' });
     const row = el('div', { class: 'g-seg', 'data-role': 'quick-seg', 'data-id': c.id }, [
       el('span', {}, [el('span', { class: 'g-tag', text: sg.tag }), el('span', { text: ' ' + sg.text })]),
-      el('span', { class: 'a' }, [ok, no])
+      el('span', { class: 'a' }, isMobileWidth() ? [no, ok] : [ok, no])
     ]);
     rows.set(c.id, { row, ok, no });
     segBox.appendChild(row);
@@ -2013,11 +1988,11 @@ function quickCard(c, body, box) {
   const ok = el('button', { type: 'button', class: 'btn btn-ok', text: '核准' });
   const no = el('button', { type: 'button', class: 'btn', text: '退回' });
   const card = el('div', { class: 'm-card', 'data-role': 'quick-card', 'data-module': c.m.id, 'data-id': c.id }, [
-    el('div', { class: 'm-card-h' }, [el('img', { class: 'm-ic', src: `assets/icons/${c.m.icon}.png`, alt: '' }), el('b', { text: c.text })]),
+    el('div', { class: 'm-card-h' }, [isMobileWidth() ? null : modIcon(c.m, 'm-ic'), el('b', { text: c.text })]),
     c.sub ? el('small', { text: c.sub }) : null,
     c.detail ? el('div', { class: 'm-card-d', text: c.detail }) : null,
     c.ot ? el('div', { class: 'm-card-ot', 'data-role': 'quick-ot', text: c.ot }) : null,
-    el('div', { class: 'm-card-a' }, [ok, no])
+    el('div', { class: 'm-card-a' }, isMobileWidth() ? [no, ok] : [ok, no])   // 手機：退回在左、核准在右（主管看過的圖）
   ]);
   const run = async (decision) => {
     let reason = '';
@@ -2082,7 +2057,7 @@ function fillTodoSeg(body) {
 function accountRow(label, attrs, danger) {
   return el('button', Object.assign({ type: 'button', class: danger ? 'm-row danger' : 'm-row' }, attrs), [
     el('span', { class: 'm-tx' }, [el('span', { class: 'm-t', text: label })]),
-    danger ? null : el('span', { class: 'go', 'aria-hidden': 'true', text: '›' })
+    danger ? null : goMark()
   ]);
 }
 
@@ -2119,8 +2094,8 @@ async function renderShellPage(id) {
   await teardownCurrent();
   currentShellPage = id;
   lastShellPage = id;
+  menuState = null;
   renderTopNav();
-  viewMenuOpen = false;
   clearChildren(viewNavEl);
   clearView();
   if (id === 'apps') renderAppsPage();
@@ -2139,7 +2114,7 @@ function renderMobileBar() {
     const rl = roleLabel(user);
     if (rl) mTitleEl.appendChild(el('small', { class: 'm-rl', text: rl }));
   } else {
-    mTitleEl.textContent = inModule ? currentModule.name : (SHELL_PAGES[currentShellPage] || '首頁');
+    mTitleEl.textContent = inModule ? mobileTitle() : (currentShellPage && currentShellPage !== 'home' ? SHELL_PAGES[currentShellPage] : homeDateLong());
   }
   if (inModule) mBackEl.removeAttribute('hidden'); else mBackEl.setAttribute('hidden', '');
   mBarEl.setAttribute('data-page', inModule ? 'module' : (currentShellPage || 'home'));
@@ -2158,7 +2133,7 @@ function openHelper() {
 }
 
 function onMobileAct(a) {
-  if (a === 'back') navigateTo(`#/${lastShellPage}`);
+  if (a === 'back') mobileBack();
   else if (a === 'help') openHelper();
   else if (a === 'password') openChangePassword();
   else if (a === 'logout') doLogout();
@@ -2175,8 +2150,13 @@ function onMobileChromeClick(e) {
   if (b) onMobileAct(b.getAttribute('data-m-act'));
 }
 
+/** 手機版 A 版外觀（platform/css/mobile-a.css）只在登入後套用，登入前的畫面不受影響 */
+function setMobileSkin(on) {
+  try { if (on) document.documentElement.setAttribute('data-ma', ''); else document.documentElement.removeAttribute('data-ma'); } catch (e) { /* 測試環境 */ }
+}
+
 function buildMobileChrome() {
-  mBackEl = el('button', { type: 'button', class: 'm-back', 'data-m-act': 'back', 'aria-label': '返回', text: '‹', hidden: '' });
+  mBackEl = el('button', { type: 'button', class: 'm-back', 'data-m-act': 'back', 'aria-label': '返回', hidden: '' }, [lineIcon('back')]);
   mTitleEl = el('div', { class: 'm-title' });
   mBarEl = el('header', { class: 'm-bar', 'data-role': 'm-bar' }, [
     mBackEl,
@@ -2186,7 +2166,7 @@ function buildMobileChrome() {
   ]);
   mTabsEl = el('nav', { class: 'm-tabs', 'data-role': 'm-tabs', 'aria-label': '主選單' }, Object.keys(SHELL_PAGES).map((id) => {
     const ic = el('span', { class: 'ic', 'aria-hidden': 'true' });
-    ic.innerHTML = TAB_ICONS[id];
+    ic.innerHTML = svgOf(TAB_ICONS[id]);
     return el('button', { type: 'button', 'data-m-act': `tab-${id}`, 'data-m-tab': id }, [
       ic,
       el('span', { class: 'lb', text: SHELL_PAGES[id] }),
@@ -2221,6 +2201,453 @@ function watchStickyHeights() {
   stickyObserver.observe(mBarEl, { box: 'border-box' });
   stickyObserver.observe(viewNavEl, { box: 'border-box' });
 }
+
+// ============================================================
+// 手機導頁（2026-12-23 手機版 A 版；規則與歷史標籤見 platform/mobile-nav.js、docs/mobile-v2/spec.md）
+//   #/<功能>＝圖示頁、#/<功能>/<項目>＝那一項；電腦版的 #/<功能> 照舊是第一個分頁。
+//   手機一律用 history.pushState／replaceState（帶標籤）＋popstate；電腦版照舊改 location.hash＋hashchange，這一整段都不執行。
+// ============================================================
+
+function mobileNavOn() {
+  return isMobileWidth() && !!window.history && typeof window.history.pushState === 'function';
+}
+
+let navCur = null;        // 目前這一筆歷史紀錄的標籤
+let navLen = 0;           // 殼最後一次動歷史後的 history.length：比它多＝嵌入頁自己疊了紀錄
+let seek = null;          // 正在往回找上層：{ want, tries, timer }
+let menuState = null;     // 圖示頁開著：{ manifest, el, empties, timer, revealed }（revealed＝讓開，顯示嵌入頁原本的畫面）
+/** 動態分頁模組最近一次「有項目」的清單（嵌入頁重新連線時會先送空的，圖示頁不能跟著清空） */
+const menuTabs = {};
+/** 停在圖示頁時，嵌入頁在背景其實停在哪一個分頁 */
+const menuAt = {};
+let itemExpect = null;    // 剛從圖示頁點進動態分頁的某一項：{ mod, view, stale, until }
+let frameTimer = null;
+
+const MENU_WAIT_MS = 8000;       // 等嵌入頁交出分頁最多等多久，過了就讓人看嵌入頁原本的畫面
+const MENU_EMPTY_FIRST_MS = 6000;  // 收到第一次「沒有分頁」（多半是正在連線）再等多久
+const MENU_EMPTY_AGAIN_MS = 1500;  // 又收到一次「沒有分頁」（選門市、登入失敗、只有一頁）再等多久
+const SEEK_WAIT_MS = 450;        // 往回後等不到 popstate（退掉的是嵌入頁的紀錄）多久再退一次
+const FRAME_POLL_MS = 500;
+const GO_SETTLE_MS = 600;        // 請嵌入頁換分頁後多久算換好了
+const HISTORY_MAX = 50;          // 瀏覽器一個分頁最多留幾筆歷史（Chrome、Safari 都是 50）
+
+/** 這個人在這個功能底下看得到的項目（圖示頁、要不要圖示頁都看這份） */
+function menuItems(manifest) {
+  if (manifest.dynamicTabs) return menuTabs[manifest.id] || [];
+  return viewNavItems(manifest);
+}
+
+/** 網址 → 手機要去的那一層（mobile-nav.js planSteps 的 target）；沒有權限、不存在回 null */
+function mobileTarget(hash) {
+  const { moduleId, viewId, params } = parseHash(hash);
+  const h = String(hash || '');
+  const query = h.includes('?') ? h.slice(h.indexOf('?')) : '';
+  if (!moduleId || moduleId === 'home' || ['claim', 'forgot', 'apply', 'apply-status'].includes(moduleId)) return { lvl: 'shell', page: 'home', hash: '#/home' };
+  if (moduleId === 'apps' || moduleId === 'todo' || moduleId === 'account') return { lvl: 'shell', page: moduleId, hash: `#/${moduleId}` };
+  const manifest = permittedModules.find((m) => m.id === moduleId);
+  if (!manifest) return null;
+  const mod = manifest.id;
+  const menuHash = `#/${mod}`;
+  const first = manifest.views.find(isViewPermitted);
+  if (!first) return null;
+  const n = menuItems(manifest).length;
+  // 一、兩項直接進：保留中的停在上次離開的那一項，其他進第一項
+  const direct = () => {
+    const items = menuItems(manifest);
+    const kept = parked.get(mod);
+    const last = kept && kept.ctx && items.find((t) => t.id === kept.ctx.viewId);
+    return (last || items[0]).id;
+  };
+  if (manifest.dynamicTabs) {
+    let v = viewId && TAB_ID_RE.test(viewId) ? viewId : '';
+    if (v === first.id && !menuItems(manifest).some((t) => t.id === v)) v = '';   // manifest 裡那個只管權限的分頁，不是真的某一項
+    if (!v && typeof params.tab === 'string' && TAB_ID_RE.test(params.tab)) return { lvl: 'item', mod, menu: n === 0 || mnav.needsMenu(n), menuHash, hash: `${menuHash}/${params.tab}` };
+    if (v) return { lvl: 'item', mod, menu: n === 0 || mnav.needsMenu(n), menuHash, hash: `${menuHash}/${v}${query}` };
+    if (n && !mnav.needsMenu(n)) return { lvl: 'item', mod, menu: false, menuHash, hash: `${menuHash}/${direct()}${query}` };
+    return { lvl: 'menu', mod, hash: menuHash + query };
+  }
+  if (!viewId) return mnav.needsMenu(n) ? { lvl: 'menu', mod, hash: menuHash + query } : { lvl: 'item', mod, menu: false, menuHash, hash: `${menuHash}/${direct()}${query}` };
+  const moved = manifest.viewAliases && !manifest.views.some((v) => v.id === viewId) ? manifest.viewAliases[viewId] : '';
+  if (moved) return mobileTarget(`${menuHash}/${moved}${query ? (moved.includes('?') ? '&' : '?') + query.slice(1) : ''}`);
+  const view = manifest.views.find((v) => v.id === viewId);
+  if (!view || !isViewPermitted(view)) return null;
+  return { lvl: 'item', mod, menu: mnav.needsMenu(n), menuHash, hash: `${menuHash}/${view.id}${query}` };
+}
+
+function applySteps(steps) {
+  for (const st of steps) window.history[st.op === 'push' ? 'pushState' : 'replaceState'](st.label, '', st.hash);
+  navCur = steps[steps.length - 1].label;
+  navLen = window.history.length;
+}
+
+/** 沒有權限／不存在 → 說一聲，回首頁 */
+function mobileTargetOrHome(hash) {
+  const t = mobileTarget(hash);
+  if (t) return t;
+  ui.toast('沒有權限', 'warn');
+  return { lvl: 'shell', page: 'home', hash: '#/home' };
+}
+
+function mobileGo(hash) {
+  endSeek();
+  if (!navCur) applySteps(mnav.adoptSteps(null, { lvl: 'shell', page: lastShellPage, hash: `#/${lastShellPage}` }));
+  syncFrameHistory();
+  const steps = mnav.planSteps(navCur, mobileTargetOrHome(hash));
+  if (!steps) { mobileBack(); return; }
+  applySteps(steps);
+  route();
+  if (steps[steps.length - 1].op === 'push') scrollTop();
+}
+
+/** 不是殼疊上去的一筆（剛打開的網址、程式直接改 location.hash）→ 補標籤，需要時底下補圖示頁與殼頁面 */
+function mobileAdopt() {
+  const t = mobileTargetOrHome(window.location.hash);
+  if (navCur) syncFrameHistoryLabelOnly();
+  applySteps(mnav.adoptSteps(navCur, t, lastShellPage));
+}
+
+function scrollTop() { try { window.scrollTo(0, 0); } catch (e) { /* 測試環境 */ } }
+
+/** 左上角返回；手機的返回手勢走 popstate（onPopState），兩邊到的地方一樣 */
+function mobileBack() {
+  if (!mobileNavOn() || !navCur) { navigateTo(`#/${lastShellPage}`); return; }
+  if (seek) return;   // 連按：上一次還在路上
+  const extra = Math.max(0, window.history.length - navLen);
+  const delta = mnav.backDelta(navCur, extra);
+  if (!delta) { backByReplace(); return; }
+  goSeek(navCur.up, delta);
+}
+
+function goSeek(want, delta) {
+  if (!seek) seek = { want, tries: 0, timer: null };
+  clearTimeout(seek.timer);
+  seek.tries++;
+  if (seek.tries > mnav.SEEK_MAX) { backByReplace(); return; }
+  seek.timer = setTimeout(() => {
+    const land = mnav.readLabel(window.history.state);
+    if (land && land.pos <= want) { onLand(land); return; }
+    goSeek(want, Math.min(-1, want - (land ? land.pos : want + 1)));
+  }, SEEK_WAIT_MS);
+  window.history.go(delta);
+}
+function endSeek() { if (seek) clearTimeout(seek.timer); seek = null; }
+
+/** 堆疊裡找不到上層（極少見）：直接把這一筆換成上層，不讓人卡住 */
+function backByReplace() {
+  endSeek();
+  const cur = navCur;
+  const page = (cur && cur.page) || lastShellPage;
+  const toMenu = cur && cur.lvl === 'item' && cur.up !== cur.base;
+  const label = toMenu ? { ...cur, lvl: 'menu', up: cur.base } : mnav.shellLabel(cur ? cur.pos : 0, page);
+  applySteps([{ op: 'replace', label, hash: toMenu ? `#/${cur.mod}` : `#/${page}` }]);
+  route();
+  scrollTop();
+}
+
+/** 瀏覽器上一頁／下一頁（手機返回手勢）停在 land 這一筆 */
+function onLand(land) {
+  const r = seek
+    ? (land.pos <= seek.want ? { act: 'show' } : { act: 'go', delta: seek.want - land.pos })
+    : mnav.landing(navCur, land);
+  if (r.act === 'go') { goSeek(seek ? seek.want : navCur.up, r.delta); return; }
+  endSeek();
+  navCur = land;
+  navLen = window.history.length;
+  route();
+}
+
+/** 嵌入頁自己疊了幾筆歷史：在最上面補一筆一樣的，返回一定先碰到殼的紀錄（platform/mobile-nav.js 檔頭） */
+function syncFrameHistory() {
+  if (!mobileNavOn() || !navCur || navCur.lvl === 'shell' || seek) return;
+  const extra = window.history.length - navLen;
+  navLen = window.history.length;
+  if (extra <= 0) return;
+  applySteps([{ op: 'push', label: mnav.guardLabel(navCur, extra), hash: window.location.hash }]);
+}
+/** 新的一筆已經疊在嵌入頁那些紀錄上面了：只把位置算對，不再補 */
+function syncFrameHistoryLabelOnly() {
+  const extra = window.history.length - navLen - 1;
+  if (navCur.lvl !== 'shell' && extra > 0) navCur = { ...navCur, pos: navCur.pos + extra };
+}
+/** 有些嵌入頁換頁不會通知殼，隔一下看一次；離開功能就停 */
+function watchFrameHistory(on) {
+  if (!on) { clearInterval(frameTimer); frameTimer = null; return; }
+  if (!frameTimer) frameTimer = setInterval(syncFrameHistory, FRAME_POLL_MS);
+}
+
+/** 模組自己要換頁（ctx.nav）→ 回 true 才真的換。圖示頁開著時一律不換（只記下嵌入頁停在哪） */
+function mobileModuleNav(manifest, viewId) {
+  if (seek) { menuAt[manifest.id] = viewId; return false; }   // 正在往回退：嵌入頁跟著退才回報的，不是人點的，不可以打斷返回
+  if (menuState) {
+    if (menuAt[manifest.id] !== viewId) guardAtLimit(manifest);
+    menuAt[manifest.id] = viewId;
+    return false;
+  }
+  const x = itemExpect;
+  itemExpect = null;
+  // 剛點進某一項，嵌入頁卻回報它回到圖示頁時停的那一項（按返回時嵌入頁跟著退，訊息晚到）→ 再請它去一次，不跟著它跑
+  if (x && x.mod === manifest.id && Date.now() < x.until && viewId === x.stale && viewId !== x.view && menuItems(manifest).some((t) => t.id === x.view) && currentCtx && currentModuleBody && typeof currentModuleBody.onRoute === 'function') {
+    currentCtx.viewId = x.view;
+    callOnRoute(manifest);
+    return false;
+  }
+  if (currentView !== viewId) guardAtLimit(manifest);
+  return true;
+}
+
+/**
+ * 歷史筆數到瀏覽器上限後長度不再變，看不出嵌入頁有沒有疊紀錄 → 它剛換過分頁時一律在最上面補一筆，返回才會先碰到殼的紀錄。
+ * 底下實際多了幾筆不知道，就當 0：算少了只是往回分兩三次（goSeek 會補），算多了會退過頭。
+ */
+function guardAtLimit(manifest) {
+  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || !navCur || navCur.mod !== manifest.id) return;
+  applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 0), hash: window.location.hash }]);
+}
+
+function callOnRoute(manifest) {
+  if (!currentModuleBody || typeof currentModuleBody.onRoute !== 'function') return;
+  try { currentModuleBody.onRoute(currentCtx); } catch (err) { console.error(`[shell] 模組 onRoute() 拋錯：${manifest.id}`, err); }
+}
+
+/**
+ * 模組的容器退到背景（圖示頁開著）或回到前面。
+ * 有嵌入頁的不能用 display:none：載入中量尺寸會是 0，改成高度 0＋看不見（.m-behind），iframe 本身寬高不變、不重新載入。
+ */
+function setBehind(host, on) {
+  if (!host) return;
+  const frame = typeof host.querySelector === 'function' && host.querySelector('iframe');
+  const dyn = currentModule && currentModule.dynamicTabs;
+  if (on && (frame || dyn)) { host.classList.add('m-behind'); host.setAttribute('aria-hidden', 'true'); return; }
+  host.classList.remove('m-behind');
+  host.removeAttribute('aria-hidden');
+  host.hidden = !!on;
+}
+
+function closeMenu() {
+  if (!menuState) return;
+  clearTimeout(menuState.timer);
+  if (menuState.el.parentNode) menuState.el.parentNode.removeChild(menuState.el);
+  menuState = null;
+}
+
+/** 圖示格已經畫出來＝嵌入頁退到背景。還在等嵌入頁交出項目時不蓋住它：選門市、登入失敗馬上看得到、按得到 */
+function menuCovers() { return !!menuState && !menuState.revealed && menuItems(menuState.manifest).length > 0; }
+
+/** 開圖示頁（模組容器由呼叫端照 menuCovers() 決定退不退到背景） */
+function openMenu(manifest) {
+  closeMenu();
+  const box = el('div', { class: 'ma-menu', 'data-module': manifest.id });
+  menuState = { manifest, el: box, empties: 0, timer: null, revealed: false };
+  viewContentEl.insertBefore(box, viewContentEl.children[0] || null);
+  if (manifest.dynamicTabs && !menuItems(manifest).length) menuState.timer = setTimeout(revealFrame, MENU_WAIT_MS);
+  fillMenu();
+}
+
+/** 等不到項目、或嵌入頁需要人操作（選門市、登入失敗）→「載入中」那條收起來，只剩嵌入頁原本的畫面；之後項目來了會自己換回圖示頁 */
+function revealFrame() {
+  if (!menuState || menuState.revealed) return;
+  menuState.revealed = true;
+  setBehind(currentHost, false);
+  fillMenu();
+}
+
+function fillMenu() {
+  const st = menuState;
+  const m = st.manifest;
+  const items = menuItems(m);
+  clearChildren(st.el);
+  st.el.hidden = st.revealed;
+  renderViewNav(m);
+  if (st.revealed) return;
+  st.el.setAttribute('data-role', items.length ? 'icon-menu' : 'menu-wait');
+  if (!items.length) {
+    st.el.appendChild(el('div', { class: 'ma-wait', role: 'status' }, [el('i', { class: 'ma-spin', 'aria-hidden': 'true' }), el('span', { text: '載入中…' })]));
+    return;
+  }
+  st.el.appendChild(el('div', { class: 'ma-icons' }, items.map((t) => el('button', {
+      type: 'button', class: 'ma-icon', 'data-role': 'icon-tile', 'data-view': t.id
+    }, [
+      t.badge ? el('i', { class: 'badge', text: String(t.badge), 'aria-label': `${t.badge} 件待處理` }) : null,
+      lineIcon(viewIcon(m.id, t.id)),
+      el('span', { class: 'nm', text: t.name })
+    ]))));
+  const link = tabLinkOf(m);
+  if (link) st.el.appendChild(el('a', { class: 'ma-link', 'data-vt-link': '', href: link.href, target: '_blank', rel: 'noopener' }, [lineIcon('link'), el('span', { text: link.text })]));
+}
+
+/** 嵌入頁交來新的分頁清單（here＝這個模組正在畫面上） */
+function onMenuTabs(moduleId, list, here) {
+  if (list.length) menuTabs[moduleId] = list;
+  if (!here || !mobileNavOn()) return;
+  syncFrameHistory();
+  const manifest = currentModule;
+  const n = list.length;
+  if (menuState) {
+    if (!n) {
+      // 沒有項目：第一次多半是正在連線，再來一次就是要人操作（或這家店只有一頁，不需要圖示頁）
+      menuState.empties++;
+      clearTimeout(menuState.timer);
+      menuState.timer = setTimeout(() => { delete menuTabs[moduleId]; revealFrame(); }, menuState.empties > 1 ? MENU_EMPTY_AGAIN_MS : MENU_EMPTY_FIRST_MS);
+      return;
+    }
+    clearTimeout(menuState.timer);
+    menuState.empties = 0;
+    if (mnav.needsMenu(n)) {
+      menuState.revealed = false;
+      setBehind(currentHost, true);
+      fillMenu();
+      return;
+    }
+    // 只有一、兩項：不要圖示頁，直接就是那一項；嵌入頁接著會回報它停在哪一項（ctx.nav）
+    closeMenu();
+    setBehind(currentHost, false);
+    relabel(mnav.withoutMenu(navCur));
+    currentView = currentCtx ? currentCtx.viewId : null;
+  } else if (n && navCur && navCur.lvl === 'item') {
+    if (!mnav.needsMenu(n)) { if (navCur.up !== navCur.base) relabel(mnav.withoutMenu(navCur)); }
+    else if (navCur.up === navCur.base) applySteps(mnav.insertMenuSteps(navCur, `#/${moduleId}`, window.location.hash));   // 換店後變成三項以上：底下補圖示頁
+  }
+  renderViewNav(manifest);
+  renderMobileBar();
+}
+function relabel(label) { applySteps([{ op: 'replace', label, hash: window.location.hash }]); }
+
+/** 手機上方那一行的標題：有圖示頁的功能，進到某一項後就是那一項的名稱；圖示頁本身、只有一兩項的功能是功能名稱 */
+function mobileTitle() {
+  if (menuState || !currentView) return currentModule.name;
+  const items = menuItems(currentModule);
+  if (!mnav.needsMenu(items.length)) return currentModule.name;
+  const t = items.find((x) => x.id === currentView);
+  return t ? t.name : currentModule.name;
+}
+
+/** 手機版的路由：照目前這一筆標籤與網址畫。網址都已經過 mobileTarget，沒權限的不會走到這裡 */
+function mobileRoute() {
+  const label = mnav.readLabel(window.history.state);
+  if (!label) mobileAdopt();
+  else if (!navCur) {   // 重新整理：標籤還在，照著用
+    navCur = label;
+    navLen = window.history.length;
+    if (!mobileTarget(window.location.hash)) { navigateTo('#/__none__'); return; }   // 權限剛被拿掉
+  }
+  lastShellPage = navCur.page;
+  const { moduleId, viewId, params } = parseHash(window.location.hash);
+  if (navCur.lvl === 'shell') {
+    watchFrameHistory(false);
+    if (moduleId && moduleId !== 'home' && SHELL_PAGES[moduleId]) renderShellPage(moduleId); else renderHome();
+    return;
+  }
+  const manifest = permittedModules.find((m) => m.id === moduleId);
+  if (!manifest) { goHomeWithWarning(); return; }
+  watchFrameHistory(true);
+  if (viewId && navCur.lvl === 'item') showItem(manifest, viewId, params);
+  else showMenu(manifest, params);
+}
+
+function showMenu(manifest, params) {
+  itemExpect = null;
+  if (currentModule && currentModule.id === manifest.id) {
+    if (menuState) { fillMenu(); return; }
+    currentView = null;
+    openMenu(manifest);
+    setBehind(currentHost, !manifest.dynamicTabs || menuCovers());
+    renderTopNav();
+    scrollTop();
+    return;
+  }
+  if (manifest.dynamicTabs) {
+    mountModuleView(manifest, { id: manifest.views.find(isViewPermitted).id }, params, { menu: true });   // 嵌入頁在背景載入，才知道有哪些項目
+    return;
+  }
+  // 其他模組的項目由權限決定，不用先載入；點了哪一項才掛載
+  const seq = ++menuSeq;
+  teardownCurrent().then(() => {
+    if (seq !== menuSeq || !navCur || navCur.mod !== manifest.id || currentModule) return;
+    currentShellPage = null;
+    pushRecent(manifest.id);
+    currentModule = manifest;
+    currentView = null;
+    clearView();
+    openMenu(manifest);
+    renderTopNav();
+    preloadModules([manifest.id]);
+  });
+}
+let menuSeq = 0;
+
+function showItem(manifest, viewId, params) {
+  menuSeq++;
+  const fromMenu = !!menuState;
+  if (!currentModule || currentModule.id !== manifest.id || !currentHost) {
+    mountModuleView(manifest, { id: viewId }, params);
+    return;
+  }
+  closeMenu();
+  setBehind(currentHost, false);
+  currentView = viewId;
+  itemExpect = fromMenu && manifest.dynamicTabs ? { mod: manifest.id, view: viewId, stale: menuAt[manifest.id] || '', until: Date.now() + 2500 } : null;
+  renderTopNav();
+  renderViewNav(manifest);
+  if (!currentCtx) return;
+  // 從圖示頁回到同一項：畫面還留著就不通知模組重畫（表單寫到一半不會不見）；嵌入頁一律通知，它自己會比對
+  const same = fromMenu && !manifest.dynamicTabs && currentCtx.viewId === viewId && JSON.stringify(currentCtx.params || {}) === JSON.stringify(params || {});
+  currentCtx.viewId = viewId;
+  currentCtx.params = params || {};
+  if (!same) callOnRoute(manifest);
+  if (manifest.dynamicTabs) { const at = navCur; setTimeout(() => { if (navCur === at) guardAtLimit(manifest); }, GO_SETTLE_MS); }   // 嵌入頁收到「去某一項」會自己換網址
+}
+
+/** 只換網址、標籤留著（給電腦寬度用：電腦版不看標籤；轉回手機寬度靠它認得原本停在圖示頁，不多疊歷史） */
+function replaceHashKeepLabel(hash) { try { window.history.replaceState(window.history.state, '', hash); } catch (e) { /* 測試環境沒有 history */ } }
+
+/** 跨過 860px */
+function onWidthChange() {
+  if (!currentModule) {
+    if (mobileNavOn()) { navCur = mnav.readLabel(window.history.state); if (!navCur) mobileAdopt(); } else navCur = null;
+    if (currentShellPage === 'home') { renderHomeCards(); renderMobileBar(); } else if (currentShellPage) renderShellPage(currentShellPage);
+    return;
+  }
+  const manifest = currentModule;
+  if (mobileNavOn()) {
+    navCur = mnav.readLabel(window.history.state);
+    if (!navCur) mobileAdopt();
+    watchFrameHistory(true);
+    if (manifest.dynamicTabs && (dynTabs[manifest.id] || []).length) menuTabs[manifest.id] = dynTabs[manifest.id];
+    if (navCur.lvl === 'menu') {
+      if (currentView) menuAt[manifest.id] = currentView;   // 電腦寬度時畫面停在哪一項
+      if (window.location.hash !== `#/${navCur.mod}`) applySteps([{ op: 'replace', label: navCur, hash: `#/${navCur.mod}` }]);   // 電腦寬度時網址換成過分頁，換回圖示頁
+      showMenu(manifest, {});
+      return;
+    }
+    renderTopNav();
+    renderViewNav(manifest);
+    return;
+  }
+  navCur = null;
+  watchFrameHistory(false);
+  if (menuState) {
+    closeMenu();
+    if (!currentHost) {   // 還沒掛載：電腦版照舊開第一個分頁
+      const items = viewNavItems(manifest);
+      currentModule = null;
+      if (items.length) replaceHashKeepLabel(`#/${manifest.id}/${items[0].id}`);
+      route();
+      return;
+    }
+    setBehind(currentHost, false);
+    currentView = manifest.dynamicTabs && menuAt[manifest.id] ? menuAt[manifest.id] : currentCtx && currentCtx.viewId;
+    if (currentCtx) currentCtx.viewId = currentView;
+    replaceHashKeepLabel(`#/${manifest.id}/${currentView}`);
+  }
+  renderTopNav();
+  renderViewNav(manifest);
+}
+
+window.addEventListener('popstate', () => {
+  if (!auth.getUser() || !mobileNavOn()) return;
+  const land = mnav.readLabel(window.history.state);
+  if (land && navCur) onLand(land);   // 沒有標籤的交給 hashchange（mobileAdopt）
+});
 
 // ============================================================
 // AI 小幫手（右下角按鈕，docs/ai-helper/spec.md §2）：殼只負責「登入後掛上、登出卸下」，其餘全在 platform/helper/
@@ -2258,6 +2685,7 @@ function unmountHelperSafe() {
 
 function ensureShellDom() {
   clearChildren(rootEl);
+  setMobileSkin(true);
 
   // 側邊欄（外觀正本：門市營運系統 ~/mala-store-ops/web/css/app.css .sidebar）
   const brandEl = el('div', { class: 'brand' }, [
@@ -2297,12 +2725,6 @@ function ensureShellDom() {
     document.addEventListener('keydown', (e) => { if (fzPopEl && e.key === 'Escape') closeFzPop(); });
   }
   viewNavEl.addEventListener('click', onViewNavClick);
-  if (!viewMenuWatched && typeof document.addEventListener === 'function') {
-    viewMenuWatched = true;
-    // 「⋯」選單：點別處或按 Esc 收起（點在分頁列裡的由 onViewNavClick 處理）
-    document.addEventListener('click', (e) => { if (viewMenuOpen && e !== viewNavEvent && !findAncestorWithAttr(e.target, 'data-role', 'view-nav')) closeViewMenu(false); });
-    document.addEventListener('keydown', (e) => { if (viewMenuOpen && e.key === 'Escape') closeViewMenu(true); });
-  }
   viewContentEl.addEventListener('click', onViewContentClick);
   viewContentEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && findAncestorWithAttr(e.target, 'data-role', 'alert-row')) onViewContentClick(e);
@@ -2319,21 +2741,26 @@ async function renderHome() {
   lastShellPage = 'home';
   homeFilterKeep = 'all';
   homeDoneOpenKeep = false;
+  menuState = null;
   renderTopNav();
-  viewMenuOpen = false;
   clearChildren(viewNavEl);
   renderHomeCards();
 }
 
-async function mountModuleView(manifest, view, params) {
+/** opts.menu（手機）：掛載後先留在背景，前面是圖示頁 */
+async function mountModuleView(manifest, view, params, opts) {
+  const asMenu = !!(opts && opts.menu);
   await teardownCurrent();
   currentShellPage = null;
   pushRecent(manifest.id);
   currentModule = manifest;
-  currentView = view.id;
+  currentView = asMenu ? null : view.id;
+  menuState = null;
+  itemExpect = null;
+  clearView();
+  if (asMenu) openMenu(manifest);
   renderTopNav();
   renderViewNav(manifest);
-  clearView();
 
   // 保留中的模組：直接拿回來顯示，不重新 mount（iframe 不重載、不重新登入）
   const kept = parked.get(manifest.id);
@@ -2345,10 +2772,12 @@ async function mountModuleView(manifest, view, params) {
     currentModuleBody = kept.body;
     currentMountUnmount = kept.unmount;
     currentCtx = kept.ctx;
+    setBehind(currentHost, asMenu && menuCovers());
+    if (asMenu) return;
     // 從左側選單點回來（網址是模組的第一個分頁）→ 停在上次離開的那一頁，網址也改成那一頁
     let vid = view.id;
     const first = manifest.views.find(isViewPermitted);
-    if (currentCtx && currentCtx.viewId && first && vid === first.id && currentCtx.viewId !== vid) {
+    if (!mobileNavOn() && currentCtx && currentCtx.viewId && first && vid === first.id && currentCtx.viewId !== vid) {   // 手機的網址寫哪一項就是哪一項
       vid = currentCtx.viewId;
       try { window.history.replaceState(null, '', `#/${manifest.id}/${vid}`); } catch (e) { /* 測試環境沒有 history */ }
       currentView = vid;
@@ -2357,7 +2786,7 @@ async function mountModuleView(manifest, view, params) {
     // 分頁與參數都跟離開時一樣 → 不通知模組（多數模組收到 onRoute 會整頁重畫重讀，保留就白做了）
     const same = currentCtx && currentCtx.viewId === vid && JSON.stringify(currentCtx.params || {}) === JSON.stringify(params || {});
     if (currentCtx) { currentCtx.viewId = vid; currentCtx.params = params || {}; }
-    if (!same && currentModuleBody && typeof currentModuleBody.onRoute === 'function') {
+    if ((!same || (mobileNavOn() && manifest.dynamicTabs)) && currentModuleBody && typeof currentModuleBody.onRoute === 'function') {
       try { currentModuleBody.onRoute(currentCtx); } catch (err) { console.error(`[shell] 模組 onRoute() 拋錯：${manifest.id}`, err); }
     }
     return;
@@ -2371,8 +2800,15 @@ async function mountModuleView(manifest, view, params) {
     viewContentEl.appendChild(currentHost);
   }
   const mountEl = currentHost;
+  if (asMenu && menuCovers()) setBehind(mountEl, true);
 
   const ctx = buildCtx(manifest, view.id, params);
+  // 先記住：載入期間就換了分頁（手機在圖示頁點得快），ctx 才跟得上
+  currentCtx = ctx;
+  // 載入期間人已經離開：保留型的還在 parked 裡（回來要接得上），一般的容器已經拿掉
+  const here = () => currentHost === mountEl;
+  const leftIn = () => [...parked.values()].find((e) => e.host === mountEl) || null;
+  const fail = () => { if (here()) goHomeWithWarning(); };
 
   let body;
   try {
@@ -2380,28 +2816,39 @@ async function mountModuleView(manifest, view, params) {
     body = modBody && modBody.default;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗：${manifest.id}`, err);
-    goHomeWithWarning();
+    fail();
     return;
   }
   if (!body || typeof body.mount !== 'function') {
     console.error(`[shell] 模組本體格式不符（缺 mount）：${manifest.id}`);
-    goHomeWithWarning();
+    fail();
     return;
   }
 
+  if (!here() && !leftIn()) return;
+
+  const startView = ctx.viewId;
   let maybeUnmount;
   try {
     maybeUnmount = await body.mount(mountEl, ctx);
   } catch (err) {
     console.error(`[shell] 模組掛載失敗：${manifest.id}`, err);
-    goHomeWithWarning();
+    fail();
     return;
   }
 
+  const unmount = typeof maybeUnmount === 'function' ? maybeUnmount : null;
+  if (!here()) {
+    const e = leftIn();
+    if (e) { e.body = body; e.unmount = unmount; e.ctx = ctx; return; }
+    // 掛載完才發現容器已經拿掉：照一般流程卸載，不留在背景
+    try { if (typeof body.unmount === 'function') await body.unmount(); if (unmount) await unmount(); } catch (err) { console.error('[shell] 模組卸載失敗', err); }
+    return;
+  }
   currentModuleBody = body;
-  currentMountUnmount = typeof maybeUnmount === 'function' ? maybeUnmount : null;
-  // 記住這個 ctx 物件本身：同模組內換分頁時要原地更新它，不能換一個新物件（spec §4.7）。
-  currentCtx = ctx;
+  currentMountUnmount = unmount;
+  // currentCtx 就是這個 ctx 物件本身：同模組內換分頁時要原地更新它，不能換一個新物件（spec §4.7）。
+  if (ctx.viewId !== startView) callOnRoute(manifest);
 }
 
 function goHomeWithWarning() {
@@ -2487,6 +2934,7 @@ async function openChangePassword() {
 
 function route() {
   if (!auth.getUser()) return; // 第二道保險：沒登入絕不處理路由
+  if (mobileNavOn()) { mobileRoute(); return; }
 
   const { moduleId, viewId, params } = parseHash(window.location.hash);
 
@@ -2579,6 +3027,7 @@ const NAV_BADGE_DEFER_MS = 2500;
 
 function showLogin() {
   clearChildren(rootEl);
+  setMobileSkin(false);
   const loginRoot = el('div', { 'data-role': 'login-root' });
   rootEl.appendChild(loginRoot);
   renderLogin(loginRoot, { onSuccess: () => { enterApp(); } });
@@ -2608,6 +3057,11 @@ async function doLogout(opts) {
     // 一定要 await，否則下面的整頁重載會把還在路上的登出請求砍掉
     try { await auth.logout(); } finally { ui.loading(false); }
   }
+  endSeek();
+  watchFrameHistory(false);
+  menuState = null;
+  navCur = null;
+  for (const o of [menuTabs, menuAt]) for (const k of Object.keys(o)) delete o[k];
   allManifests = [];
   permittedModules = [];
   for (const k of Object.keys(navBadgeCache)) delete navBadgeCache[k];
@@ -2656,6 +3110,11 @@ export async function boot(mountEl) {
 // 沒有登入身分一律不處理，畫面就停在登入頁不動。
 window.addEventListener('hashchange', () => {
   if (!auth.getUser()) return;
+  if (mobileNavOn()) {
+    // 殼自己疊的紀錄由 popstate 處理；這裡只接「程式直接改 location.hash」的（沒有標籤）
+    if (mnav.readLabel(window.history.state)) return;
+    endSeek();
+  }
   route();
 });
 

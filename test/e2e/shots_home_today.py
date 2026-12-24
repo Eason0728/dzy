@@ -130,11 +130,12 @@ def run_page(pw, mock, base, width, fz, scenario, query='', demo=None, off=None,
         page.wait_for_timeout(500)
     # 圖示都載入再拍
     try:
-        page.wait_for_function("() => [...document.querySelectorAll('.module-icon')].every(i => i.complete && i.naturalWidth > 0)", timeout=8000)
+        page.wait_for_function("() => [...document.querySelectorAll('img.module-icon')].every(i => i.complete && i.naturalWidth > 0)", timeout=8000)
     except Exception:
         pass
     if scenario == 'f':
-        page.click('[data-hn-seg="overdue"]')
+        if page.locator('[data-hn-seg="overdue"]').count():   # 手機版 2026-12-23 起已經分好段，沒有篩選鈕
+            page.click('[data-hn-seg="overdue"]')
         page.wait_for_timeout(200)
     if scenario in ('g', 'j'):
         page.click('[data-m-act="done-toggle"]')

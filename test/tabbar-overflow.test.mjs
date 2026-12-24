@@ -1,14 +1,15 @@
 /**
  * 分頁列（2026-12-19，營運工具改外觀第 1～3 點）：
- *  - platform/tabs.js splitTabs：手機一排最多 4 個，其餘收進「⋯」（純計算；畫面行為在 test/shell.test.mjs「分頁列」各段）
+ *  - 手機原本「一排最多 4 個、其餘收進⋯」2026-12-23 起改成：三項以上＝圖示頁、兩項＝上方切換（platform/mobile-nav.js；畫面行為在 test/shell.test.mjs）
  *  - tabLinkOf／manifest-check：分頁列最右邊的連結（營運工具「在新分頁開啟」）只收 https
  *  - 營運工具：灰字「用管理系統帳號自動登入…」不存在；連結網址＝embed.js 的 STORE_BASE
  *  - 三份 embed.js（storeops／attendance／schedule）逐字相同（test/storeops-module.test.mjs 也有同一個比對，這裡再守一次）
- *  - 手機 CSS：components.css 的 ≤860px 區塊有把分頁列改成「不橫向捲動」＋隱藏 .vt-over／.vt-link、顯示「⋯」
+ *  - CSS：「⋯」的樣式全部拿掉；手機兩項切換每顆 ≥44px、不橫向捲動
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { splitTabs, tabLinkOf, MOBILE_TABS_MAX } from '../platform/tabs.js';
+import * as tabs from '../platform/tabs.js';
+import { needsMenu, needsSwitch } from '../platform/mobile-nav.js';
 import { validateManifest } from '../platform/manifest-check.js';
 import storeops from '../modules/storeops/manifest.js';
 import attendance from '../modules/attendance/manifest.js';
@@ -19,44 +20,14 @@ import { STORE_BASE } from '../modules/storeops/embed.js';
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
 const read = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
-const mk = (k) => Array.from({ length: k }, (_, i) => ({ id: 't' + (i + 1), name: '分頁' + (i + 1) }));
+const { tabLinkOf } = tabs;
 
-t('MOBILE_TABS_MAX＝4', () => assert.equal(MOBILE_TABS_MAX, 4));
-
-for (const k of [0, 1, 2, 3, 4]) {
-  t(`splitTabs：${k} 個分頁（≤4）→ 一個都不收`, () => {
-    const r = splitTabs(mk(k), 't1');
-    assert.deepEqual(r, { over: [], overActive: false, overBadge: false, overErr: false });
+for (const k of [0, 1, 2, 3, 4, 5, 6, 8, 14]) {
+  t(`手機 ${k} 個分頁 → ${k >= 3 ? '圖示頁（全部都在上面，不再收進「⋯」）' : k === 2 ? '上方切換' : '直接進，沒有分頁列'}`, () => {
+    assert.deepEqual([needsMenu(k), needsSwitch(k)], [k >= 3, k === 2]);
   });
 }
-for (const k of [5, 6, 8, 14]) {
-  t(`splitTabs：${k} 個分頁（>4）→ 前 4 個留著，第 5 個起共 ${k - 4} 個收進「⋯」，順序不變`, () => {
-    const r = splitTabs(mk(k), 't1');
-    assert.deepEqual(r.over.map((x) => x.id), mk(k).slice(4).map((x) => x.id));
-    assert.equal(r.overActive, false);
-  });
-}
-t('splitTabs：選中分頁在被收起的那幾個裡 → overActive；在前 4 個 → 不是', () => {
-  const list = mk(8);
-  for (let i = 1; i <= 8; i++) assert.equal(splitTabs(list, 't' + i).overActive, i > 4, 't' + i);
-  assert.equal(splitTabs(list, 'nope').overActive, false, '選中的 id 不在清單裡 → 不算');
-});
-t('splitTabs：被收起的分頁有待辦數字／紅色數字 → overBadge／overErr；前 4 個的數字不算', () => {
-  const list = mk(7);
-  list[1].badge = 9; list[1].err = true;
-  assert.equal(splitTabs(list, 't1').overBadge, false);
-  list[5].badge = 2;
-  assert.deepEqual([splitTabs(list, 't1').overBadge, splitTabs(list, 't1').overErr], [true, false]);
-  list[6].badge = 1; list[6].err = true;
-  assert.equal(splitTabs(list, 't1').overErr, true);
-  list[6].badge = 0;
-  assert.equal(splitTabs(list, 't1').overErr, false, 'badge 0 的 err 不算');
-});
-t('splitTabs：壞輸入不拋錯', () => {
-  assert.deepEqual(splitTabs(null, 'x').over, []);
-  assert.deepEqual(splitTabs(undefined, 'x').over, []);
-  assert.doesNotThrow(() => splitTabs([null, undefined, {}, 5, 'x', {}, {}], 'x'));
-});
+t('「⋯」的計算已經拿掉（splitTabs、MOBILE_TABS_MAX）', () => assert.deepEqual([tabs.splitTabs, tabs.MOBILE_TABS_MAX], [undefined, undefined]));
 
 t('tabLinkOf：只收 https、文字 1~12 字；其餘 null', () => {
   const ok = { tabLink: { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' } };
@@ -100,14 +71,12 @@ t('灰字「用管理系統帳號自動登入…」在營運工具（index.js、
   assert.ok(!/\btip:/.test(read('modules/storeops/index.js')));
 });
 
-t('CSS（components.css）：≤860px 分頁列不橫向捲動、第 5 個起與連結藏起來、「⋯」顯示；電腦版「⋯」不顯示', () => {
-  const css = read('platform/css/components.css');
-  const mobile = css.slice(css.indexOf('手機版外框（2026-11-06'));
-  assert.ok(/\[data-role="view-nav"\] \{ overflow: visible; \}/.test(mobile), '手機分頁列 overflow:visible（選單才不會被切掉，也不橫向捲）');
-  assert.ok(/\.vt-over,\s*\n\s*\[data-role="view-nav"\] \.vt-link \{ display: none; \}/.test(mobile));
-  assert.ok(/\.vt-more-wrap \{ display: block; flex: none; \}/.test(mobile));
-  assert.ok(/\[data-role="view-nav"\] \.vt-more-wrap \{ display: none; \}/.test(css.slice(0, css.indexOf('手機版外框（2026-11-06'))), '電腦版預設藏起來');
-  assert.ok(/\.vt-menu-item \{[^}]*min-height: 44px/.test(mobile), '選單項目觸控高度 ≥44px');
+t('CSS：手機分頁列（兩項切換）不橫向捲動、每顆 ≥44px；沒有「⋯」的樣式', () => {
+  const a = read('platform/css/mobile-a.css');
+  assert.match(a, /\[data-role="view-nav"\] \{ display: flex; flex-wrap: wrap;/);
+  assert.match(a, /\[data-role="view-nav"\] \.nav-item \{[^}]*min-height: 44px/);
+  assert.match(a, /\[data-role="view-nav"\] \.vt-link \{[^}]*min-height: 44px/);
+  for (const f of ['components', 'ui-new', 'mobile-a']) assert.ok(!/vt-(over|more|menu|dot)/.test(read(`platform/css/${f}.css`)), f);
 });
 t('CSS：新 class 名（vt-*）不與別處撞名（只出現在分頁列相關檔案）', () => {
   const hits = [];
@@ -120,7 +89,7 @@ t('CSS：新 class 名（vt-*）不與別處撞名（只出現在分頁列相關
     }
   };
   walk('platform'); walk('modules'); walk('assets');
-  assert.deepEqual(hits.sort(), ['platform/css/components.css', 'platform/css/ui-new.css', 'platform/shell.js']);
+  assert.deepEqual(hits.sort(), ['platform/css/components.css', 'platform/css/mobile-a.css', 'platform/css/ui-new.css', 'platform/shell.js']);
 });
 
 console.log(`\n通過 ${n}/${n}`);
