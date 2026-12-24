@@ -14,8 +14,9 @@ const OLD_DIR = process.env.APV_GS_DIR;
 if (!OLD_DIR) { console.error('要設 APV_GS_DIR（修正前的 .gs 資料夾）'); process.exit(2); }
 const SEEDS = (process.env.SEEDS || '11,22,33').split(',').map(Number);
 const N = Number(process.env.N || 400);
-const SENDERS = ['DZY922', 'DZY901', 'DZY902', 'DZY916', 'DZY913', 'DZY918'];   // 計時、正職、店長、區督導、別店店長、央廚
-const QUOTA_EMP = 'DZY923';   // 只在階段 B 用來灌「沒用到的上傳」與額度
+// 送單人（各店計時／正職／店長、辦公室、總部各部門、央廚…）；人多一點，每人每天的上傳額度才不會被灌爆而讓階段 A 失準
+const SENDERS = ['DZY922', 'DZY901', 'DZY902', 'DZY916', 'DZY913', 'DZY918', 'DZY907', 'DZY908', 'DZY914', 'DZY915', 'DZY917', 'DZY919', 'DZY920', 'DZY921', 'DZY924', 'DZY925', 'DZY926', 'DZY911', 'DZY909', 'DZY912'];
+const QUOTA_EMP = 'DZY923';   // 只在階段 B 用來灌「沒用到的上傳」與額度（不在送單人名單裡）
 const sha = (s) => crypto.createHash('sha256').update('cmp-' + s).digest('hex');
 
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -32,7 +33,7 @@ function gen(seed, mixed, n) {
   const steps = [];
   let fileKey = 0;
   const goodDate = () => ymd(NOW + ri(-170, 170) * DAY);
-  const badDate = () => (R() < 0.5 ? ymd(NOW - ri(380, 900) * DAY) : ymd(NOW + ri(380, 900) * DAY));
+  const badDate = () => (R() < 0.5 ? ymd(NOW - ri(420, 900) * DAY) : ymd(NOW + ri(420, 900) * DAY));
   const amount = () => { const r = R(); return r < 0.04 ? pick([0, -5, 1.5]) : r < 0.5 ? ri(50, 1999) : r < 0.8 ? ri(2000, 9999) : r < 0.97 ? ri(10000, 49999) : ri(50000, 400000); };
   const newFiles = (k, dupe) => { const a = []; for (let i = 0; i < k; i++) a.push({ k: 'f' + (++fileKey), sha: sha(seed + '-' + fileKey) }); if (dupe && a.length >= 2) a[1] = { k: 'f' + (++fileKey), sha: a[0].sha }; return a; };
   const pool = [];   // 兩邊都會建出來的單（步驟編號）
@@ -78,6 +79,7 @@ function runWorld(dir, steps) {
   const upl = {};      // 符號檔 → 檔號
   const sentBody = {}; // 步驟編號 → 實際送出的 body（retry 用）
   const out = [];
+  const DAYS_PER = 60;   // 每 60 步過一天（台北日期換日），每人每天的上傳額度重算；兩個版本吃同樣的時鐘
   const up = (emp, f) => {
     if (upl[f.k]) return upl[f.k];
     const r = app.sb.apvFileRegister_(emp, { kind: 'receipt', bytes: 1000, sha256: f.sha });
@@ -92,17 +94,19 @@ function runWorld(dir, steps) {
   // 差旅單的明細（同 harness 的 travelBody，但收據的內容雜湊由步驟編號決定，兩個版本才會一樣）
   const travelBodyOf = (s) => {
     const iso = (ms) => new Date(ms).toISOString();
-    const sn = app.sb.apvTravelSnapPut_(s.emp, [{ date: TRAVEL_DAY, state: 'none', fetched_at: iso(NOW - 60000), fresh_at: iso(NOW - 60000), rows: [] }]);
+    const sn = app.sb.apvTravelSnapPut_(s.emp, [{ date: TRAVEL_DAY, state: 'none', fetched_at: iso(app.now - 60000), fresh_at: iso(app.now - 60000), rows: [] }]);
     if (!sn.ok) throw new Error('snap 失敗 ' + J(sn));
     const r = app.sb.apvFileRegister_(s.emp, { kind: 'receipt', bytes: 1000, sha256: sha('travel-' + s.idx) });
-    if (!r.ok || !app.sb.apvFileCommit_(r.id).ok) throw new Error('upload 失敗 ' + J(r));
+    if (!r.ok) return { err: r.error };
+    if (!app.sb.apvFileCommit_(r.id).ok) return { err: 'commit' };
     return { v: 1, date_from: TRAVEL_DAY, date_to: TRAVEL_DAY, desc: '測試出差事由', items: [{ k: 'transit', date: TRAVEL_DAY, mode: 'metro', paid: s.amount, file: r.id, note: '測試捷運' }] };
   };
   const doSubmit = (s, cid, body, ids) => {
-    if (s.type === 'travel') { if (!sentBody[s.idx]) sentBody[s.idx] = travelBodyOf(s); return post(app, s.emp, 'apvSubmit', { client_id: cid, type: 'travel', body: sentBody[s.idx] }); }
+    if (s.type === 'travel') { if (!sentBody[s.idx]) sentBody[s.idx] = travelBodyOf(s); if (sentBody[s.idx].err) return { ok: false, error: 'upload:' + sentBody[s.idx].err }; return post(app, s.emp, 'apvSubmit', { client_id: cid, type: 'travel', body: sentBody[s.idx] }); }
     return post(app, s.emp, 'apvSubmit', { client_id: cid, type: s.type, body, files: ids, ...(s.subject ? { subject: s.subject } : {}) });
   };
   for (const s of steps) {
+    app.now = NOW + Math.floor(s.idx / DAYS_PER) * DAY;
     let res;
     if (s.t === 'submit') {
       const u = s.type === 'travel' ? { ids: [] } : upAll(s.emp, s.files);
