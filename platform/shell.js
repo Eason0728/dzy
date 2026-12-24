@@ -60,8 +60,9 @@ const BADGE_TIMEOUT_MS = 5000;
 const BADGE_FAILED = Symbol('badge-failed');
 /**
  * 首頁與「待處理」頁讀模組本體（entry()，動態 import）的時限（2026-12-24）：檔案請求一直不回、也不失敗時，
- * 先當「讀不到」，不讓畫面停在「讀取中…」。首頁與待處理清單（loadHomeGroup）時限到不放棄：之後本體真的載入完成，
- * 照常讀 alerts()／badge() 蓋掉「讀不到」。「我送出的」「已處理」與快速核准（runModuleHook）遲到的不補畫，切分頁或重進會重讀。
+ * 先當「讀不到」，不讓畫面停在「讀取中…」。時限到不放棄：之後本體真的載入完成，首頁與待處理清單（loadHomeGroup）
+ * 照常讀 alerts()／badge()、「我送出的」「已處理」補跑那個功能的掛鉤（fillSegList），蓋掉「讀不到」。
+ * 只有快速核准遲到的不補卡片（切分頁或重進會重讀），免得正在按的卡片被重畫。
  * 取 10 秒、不用 alerts() 的 5 秒：首頁一次同時載入全部功能的程式檔（preload.js 只加 modulepreload，沒有排隊、
  * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
  */
@@ -1767,22 +1768,28 @@ function hasOpenHook(manifest, fnName) {
 /**
  * 每個有權限、實作了 fnName 的模組各跑一次（8 秒逾時、拋錯當沒有）；回 [{m, body, items, open}]。
  * 模組宣告了 openHooks 的那一支，沒有模組權限的人也跑（open＝true：列出來的項目不給連結，他進不去那個模組）。
- * items 為 null＝讀不到（掛鉤逾時或拋錯；本體超過時限或載入失敗，這時 body 也是 null，不知道它有沒有實作）。
+ * items 為 null＝讀不到（掛鉤逾時或拋錯；本體超過時限或載入失敗，這時 body 也是 null，不知道它有沒有實作，
+ * 另帶 loading＝那個本體請求，之後真的回來可以補跑）。
  */
 async function runModuleHook(fnName) {
   const mods = allManifests.filter((m) => isModulePermitted(m) || hasOpenHook(m, fnName));
   const out = await Promise.all(mods.map(async (m) => {
     // 各模組各自計時：不回的那一個最多讓大家等到時限。null＝超過時限或載入失敗
-    const loaded = await withTimeout((async () => ({ body: (await m.entry()).default }))(), HOME_ENTRY_TIMEOUT_MS);
-    if (!loaded) return { m, body: null, items: null, open: !isModulePermitted(m) };
-    const { body } = loaded;
-    if (!body || typeof body[fnName] !== 'function') return null;
-    if (fnName === 'quick' && alertPrefs.isMuted(m.id)) return null;   // 提醒關掉的功能不出現在「待我處理」的快速核准
-    let raw;
-    try { raw = await withTimeout(body[fnName](buildCtx(m, null, {})), 8000); } catch (e) { raw = null; }
-    return { m, body, items: Array.isArray(raw) ? raw : null, open: !isModulePermitted(m) };
+    const loading = (async () => ({ body: (await m.entry()).default }))();
+    const loaded = await withTimeout(loading, HOME_ENTRY_TIMEOUT_MS);
+    if (!loaded) return { m, body: null, items: null, open: !isModulePermitted(m), loading };
+    return runLoadedHook(m, loaded.body, fnName);
   }));
   return out.filter(Boolean);
+}
+
+/** 本體已載入 → 跑這個掛鉤；回 null＝這個模組不列（沒實作，或快速核准而提醒已關） */
+async function runLoadedHook(m, body, fnName) {
+  if (!body || typeof body[fnName] !== 'function') return null;
+  if (fnName === 'quick' && alertPrefs.isMuted(m.id)) return null;   // 提醒關掉的功能不出現在「待我處理」的快速核准
+  let raw;
+  try { raw = await withTimeout(body[fnName](buildCtx(m, null, {})), 8000); } catch (e) { raw = null; }
+  return { m, body, items: Array.isArray(raw) ? raw : null, open: !isModulePermitted(m) };
 }
 
 function cleanSegItem(m, it, open) {
@@ -1828,10 +1835,28 @@ async function fillSegList(box, fnName, emptyText) {
   box.appendChild(el('div', { class: 'm-empty', text: '讀取中…' }));
   const res = await runModuleHook(fnName);
   if (tok !== segToken || !box.parentNode) return;
+  paintSegList(box, res, emptyText);
+  // 超過時限的本體之後真的回來：只補跑那一個功能的掛鉤。已切分頁、離開待處理頁或登出就不做
+  const current = () => tok === segToken && !!auth.getUser() && !!findDescendant(viewContentEl, (x) => x === box);
+  res.forEach((r, i) => {
+    if (!r.loading) return;
+    r.loading.then(async ({ body }) => {
+      if (!current()) return;
+      const done = await runLoadedHook(r.m, body, fnName);
+      if (!current()) return;
+      res[i] = done;
+      paintSegList(box, res, emptyText);
+    }, () => { /* 載入失敗：維持讀不到 */ });
+  });
+}
+
+/** 「我送出的」「已處理」的清單；res 裡的 null＝補跑後發現這個功能不用列 */
+function paintSegList(box, res, emptyText) {
   clearChildren(box);
   const rows = [];
   let failed = 0;
   for (const r of res) {
+    if (!r) continue;
     if (!r.items) { failed++; continue; }
     for (const it of r.items) { const c = cleanSegItem(r.m, it, r.open); if (c) rows.push(c); }
   }

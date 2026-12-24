@@ -2579,21 +2579,74 @@ for (const [look, oldUi] of [['新外觀', false], ['舊外觀', true]]) {
       assert.deepEqual(ftSegBox(appEl, role), { empty: [unreadText], notes: [], rows: [] });
     });
 
-    for (const [how, settle] of [['回來', (late) => late.arrive()], ['失敗', (late) => late.fail()]]) {
-      await atT(`${where}：時限後本體才${how} → 畫面不動、不補呼叫掛鉤`, async (timers) => {
-        let calls = 0;
-        const late = ftLate({ hooks: { [hook]: async () => { calls += 1; return [{ id: 'l', text: '虛構遲到單' }]; } } });
+    await atT(`${where}：時限後本體才回來 → 自動換成正確內容，別的功能不重讀`, async (timers) => {
+      let calls = 0;
+      let okCalls = 0;
+      const late = ftLate({ hooks: { [hook]: async () => { calls += 1; return [{ id: 'l', text: '虛構遲到單' }]; } } });
+      const appEl = await open({ 'ft-ok': { [hook]: async () => { okCalls += 1; return [{ id: 'o', text: '虛構單據' }]; } }, 'ft-late': late.body });
+      await timers.fire();
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [], notes: FT_NOTE1, rows: ['虛構單據'] });
+      await late.arrive();
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [], notes: [], rows: ['虛構單據', '虛構遲到單'] });
+      assert.equal(calls, 1);
+      assert.equal(okCalls, 1);
+    });
+
+    for (const [how, hooks, want] of [
+      ['沒有單', { [hook]: async () => [] }, { empty: [emptyText], notes: [], rows: [] }],
+      ['沒實作掛鉤', {}, { empty: [emptyText], notes: [], rows: [] }],
+      ['掛鉤拋錯', { [hook]: ftBoom }, { empty: [unreadText], notes: [], rows: [] }]
+    ]) {
+      await atT(`${where}：時限後本體回來、${how}`, async (timers) => {
+        const late = ftLate({ hooks });
         const appEl = await open({ 'ft-late': late.body });
         await timers.fire();
-        await settle(late);
+        await late.arrive();
+        assert.deepEqual(ftSegBox(appEl, role), want);
+      });
+    }
+
+    await atT(`${where}：時限後本體才失敗 → 維持讀不到`, async (timers) => {
+      const late = ftLate({ hooks: {} });
+      const appEl = await open({ 'ft-late': late.body });
+      await timers.fire();
+      await late.fail();
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [unreadText], notes: [], rows: [] });
+    });
+
+    await atT(`${where}：兩個功能先後遲到 → 各補一次`, async (timers) => {
+      const calls = { a: 0, b: 0 };
+      const make = (k, text) => ftLate({ hooks: { [hook]: async () => { calls[k] += 1; return [{ id: k, text }]; } } });
+      const a = make('a', '虛構甲單');
+      const b = make('b', '虛構乙單');
+      const appEl = await open({ 'ft-late': a.body, 'ft-later': b.body });
+      await timers.fire();
+      await b.arrive();
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [], notes: FT_NOTE1, rows: ['虛構乙單'] });
+      await a.arrive();
+      assert.deepEqual(ftSegBox(appEl, role), { empty: [], notes: [], rows: ['虛構甲單', '虛構乙單'] });
+      assert.deepEqual(calls, { a: 1, b: 1 });
+    });
+
+    for (const [how, leave] of [
+      ['離開待處理頁', async () => { await ftGo('#/account'); }],
+      ['登出', async () => { __setTransport(async () => ({ ok: true, data: {} })); await authLogout(); }]
+    ]) {
+      await atT(`${where}：時限後、${how}才回來 → 不呼叫掛鉤`, async (timers) => {
+        let calls = 0;
+        const late = ftLate({ hooks: { [hook]: async () => { calls += 1; return []; } } });
+        await open({ 'ft-late': late.body });
+        await timers.fire();
+        await leave();
+        await late.arrive();
         assert.equal(calls, 0);
-        assert.deepEqual(ftSegBox(appEl, role), { empty: [unreadText], notes: [], rows: [] });
       });
     }
   }
 
   await atT(`${look}切到另一個分頁後，前一個分頁的讀取才到時限 → 不蓋掉新的`, async (timers) => {
-    const late = ftLate({ hooks: { mine: ftItems('虛構舊分頁單'), decided: ftItems('虛構新分頁單') } });
+    let mineCalls = 0;
+    const late = ftLate({ hooks: { mine: async () => { mineCalls += 1; return [{ id: 'm', text: '虛構舊分頁單' }]; }, decided: ftItems('虛構新分頁單') } });
     const appEl = await ftOpen({ 'ft-late': late.body }, { hash: '#/todo', oldUi });
     await ftTab(appEl, 'sent');
     await ftTab(appEl, 'done');
@@ -2601,7 +2654,8 @@ for (const [look, oldUi] of [['新外觀', false], ['舊外觀', true]]) {
     assert.deepEqual(ftSegBox(appEl, 'm-done'), { empty: [FT_SEG_TABS[1][5]], notes: [], rows: [] });
     assert.equal(ftByRole(appEl, 'm-sent'), null);
     await late.arrive();
-    assert.deepEqual(ftSegBox(appEl, 'm-done').rows, []);
+    assert.deepEqual(ftSegBox(appEl, 'm-done').rows, ['虛構新分頁單']);
+    assert.equal(mineCalls, 0);
   });
 
   const quickBody = (text, hook) => ({ quick: hook || ftItems(text), decide: async () => ({ ok: true }) });
@@ -2655,6 +2709,132 @@ await atT('「我送出的」：沒有權限又沒有 openHooks 的功能不在�
   await timers.fire();
   assert.deepEqual(ftSegBox(appEl, 'm-sent'), { empty: ['有功能暫時讀不到，其他功能最近沒有送出的單'], notes: [], rows: [] });
 });
+
+// ============================================================
+// 2026-12-24 手機版 A 版（真的手機環境）× 本體時限：時限內／滿 10 秒／遲到成功／載入失敗
+// ============================================================
+
+/** 底部「待處理」的紅數字；藏起來回 '' */
+function ftBadge(appEl) {
+  const b = ftByRole(appEl, 'm-todo-badge');
+  assert.ok(b, '找得到底部數字');
+  return b.hasAttribute('hidden') ? '' : b.textContent;
+}
+
+/** 手機首頁看得到的幾處字 */
+function ftPhoneHome(p) {
+  const cls = (name) => findDescendant(p.appEl, (n) => n.classList && n.classList.contains(name));
+  const loadline = cls('hn2-loadline');
+  const donebar = cls('hn2-donebar');
+  return {
+    title: p.title(),
+    sub: p.sub(),
+    loadline: loadline ? loadline.textContent : '',
+    donebar: donebar ? donebar.children[0].textContent : '',
+    failCards: findAllDescendants(cls('hn2-failbox'), (n) => n.getAttribute && n.getAttribute('data-role') === 'module-card').map((n) => n.getAttribute('data-module')),
+    rows: ftRowTexts(p.appEl),
+    badge: ftBadge(p.appEl)
+  };
+}
+
+const ftNoClaim = (appEl) => assert.equal(ftCount(appEl, /^(目前沒有你要處理的事|沒有待辦|都處理好了.*|最近沒有送出的單|最近 30 天沒有你核過的單)$/), 0, '畫面上不可有「沒有事」這類話');
+
+const FTP_LOADING = { title: '讀取中…', sub: '正在看有沒有你要處理的事', loadline: '1 個功能讀取中…', donebar: '', failCards: [], rows: [], badge: '' };
+const FTP_UNREAD = { title: FT_FAIL, sub: '1 個功能沒列進來，下面可以再讀一次', loadline: '', donebar: '', failCards: ['ft-late'], rows: [], badge: '' };
+const FTP_ROW = { title: '還有 1 件事要處理', sub: '沒有逾期，這週內完成就好', loadline: '', donebar: '', failCards: [], rows: ['虛構待辦'], badge: '1' };
+
+await atT('手機版首頁：本體不回 → 時限內讀取中、滿 10 秒讀不到、遲到後全部換上', async (timers) => {
+  const late = ftLate();
+  const p = await ftPhone({ 'ft-late': late.body });
+  assert.deepEqual(ftPhoneHome(p), FTP_LOADING);
+  assert.deepEqual(ftCard(p.appEl, 'ft-late'), ['讀取中…']);
+  ftNoClaim(p.appEl);
+  await timers.fire();
+  assert.deepEqual(ftPhoneHome(p), FTP_UNREAD);
+  assert.deepEqual(ftCard(p.appEl, 'ft-late'), ['暫時讀不到']);
+  ftNoClaim(p.appEl);
+  await late.arrive();
+  assert.deepEqual(ftPhoneHome(p), FTP_ROW);
+});
+
+await atT('手機版首頁：本體載入失敗 → 讀不到（不等時限）', async (timers) => {
+  const p = await ftPhone({ 'ft-late': ftBroken().body });
+  assert.equal(timers.count(), 0);
+  assert.deepEqual(ftPhoneHome(p), FTP_UNREAD);
+  assert.deepEqual(ftCard(p.appEl, 'ft-late'), ['暫時讀不到']);
+  ftNoClaim(p.appEl);
+});
+
+await atT('手機版首頁：遲到回來沒有待辦 → 「目前沒有你要處理的事」', async (timers) => {
+  const late = ftLate({ hooks: { alerts: async () => [] } });
+  const p = await ftPhone({ 'ft-late': late.body });
+  await timers.fire();
+  await late.arrive();
+  assert.deepEqual(ftPhoneHome(p), { title: FT_OK, sub: '有新的事會列在這裡', loadline: '', donebar: '都處理好了 1 個功能', failCards: [], rows: [], badge: '' });
+});
+
+await atT('手機版首頁：另有待辦時本體不回 → 小字照實寫，遲到後件數與底部數字一起更新', async (timers) => {
+  const late = ftLate({ hooks: { alerts: async () => [{ level: 'warn', text: '虛構乙待辦' }] } });
+  const p = await ftPhone({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構甲待辦' }] }, 'ft-late': late.body });
+  const base = { title: '還有 1 件事要處理', loadline: '1 個功能讀取中…', donebar: '', failCards: [], rows: ['虛構甲待辦'], badge: '1' };
+  assert.deepEqual(ftPhoneHome(p), { ...base, sub: '沒有逾期，這週內完成就好；還有 1 個功能讀取中' });
+  await timers.fire();
+  assert.deepEqual(ftPhoneHome(p), { ...base, sub: '沒有逾期，這週內完成就好；1 個功能暫時讀不到', loadline: '', failCards: ['ft-late'] });
+  await late.arrive();
+  assert.deepEqual(ftPhoneHome(p), { ...base, title: '還有 2 件事要處理', sub: '沒有逾期，這週內完成就好', loadline: '', rows: ['虛構甲待辦', '虛構乙待辦'], badge: '2' });
+});
+
+const ftPhoneTodo = (p) => ({ ...ftList(p.appEl), rows: ftRowTexts(p.appEl), badge: ftBadge(p.appEl) });
+
+await atT('手機版待處理清單：本體不回 → 讀取中、讀不到、遲到後換上', async (timers) => {
+  const late = ftLate();
+  const p = await ftPhone({ 'ft-late': late.body }, '#/todo');
+  assert.deepEqual(ftPhoneTodo(p), { empty: [['讀取中…', false]], notes: [], rows: [], badge: '' });
+  ftNoClaim(p.appEl);
+  await timers.fire();
+  assert.deepEqual(ftPhoneTodo(p), { empty: [[FT_FAIL, false]], notes: [], rows: [], badge: '' });
+  ftNoClaim(p.appEl);
+  await late.arrive();
+  assert.deepEqual(ftPhoneTodo(p), { empty: [], notes: [], rows: ['虛構待辦'], badge: '1' });
+});
+
+await atT('手機版待處理清單：另有待辦時本體不回 → 說明行照實寫、遲到後拿掉', async (timers) => {
+  const late = ftLate({ hooks: { alerts: async () => [{ level: 'warn', text: '虛構乙待辦' }] } });
+  const p = await ftPhone({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構甲待辦' }] }, 'ft-late': late.body }, '#/todo');
+  assert.deepEqual(ftPhoneTodo(p), { empty: [], notes: ['還有 1 個功能讀取中…'], rows: ['虛構甲待辦'], badge: '1' });
+  await timers.fire();
+  assert.deepEqual(ftPhoneTodo(p), { empty: [], notes: ['1 個功能暫時讀不到'], rows: ['虛構甲待辦'], badge: '1' });
+  await late.arrive();
+  assert.deepEqual(ftPhoneTodo(p), { empty: [], notes: [], rows: ['虛構甲待辦', '虛構乙待辦'], badge: '2' });
+});
+
+await atT('手機版待處理清單：本體載入失敗 → 讀不到', async () => {
+  const p = await ftPhone({ 'ft-late': ftBroken().body }, '#/todo');
+  assert.deepEqual(ftPhoneTodo(p), { empty: [[FT_FAIL, false]], notes: [], rows: [], badge: '' });
+  ftNoClaim(p.appEl);
+});
+
+for (const [tab, label, hook, role, , unreadText] of FT_SEG_TABS) {
+  await atT(`手機版「${label}」：本體不回 → 讀取中、讀不到、遲到後換上`, async (timers) => {
+    const late = ftLate({ hooks: { [hook]: ftItems('虛構單據') } });
+    const p = await ftPhone({ 'ft-late': late.body }, '#/todo');
+    await ftTab(p.appEl, tab);
+    assert.deepEqual(ftSegBox(p.appEl, role), { empty: ['讀取中…'], notes: [], rows: [] });
+    ftNoClaim(p.appEl);
+    await timers.fire();
+    assert.deepEqual(ftSegBox(p.appEl, role), { empty: [unreadText], notes: [], rows: [] });
+    ftNoClaim(p.appEl);
+    await late.arrive();
+    assert.deepEqual(ftSegBox(p.appEl, role), { empty: [], notes: [], rows: ['虛構單據'] });
+  });
+
+  await atT(`手機版「${label}」：本體載入失敗 → 讀不到`, async () => {
+    const p = await ftPhone({ 'ft-late': ftBroken().body }, '#/todo');
+    await ftTab(p.appEl, tab);
+    assert.deepEqual(ftSegBox(p.appEl, role), { empty: [unreadText], notes: [], rows: [] });
+    ftNoClaim(p.appEl);
+  });
+}
 
 // ============================================================
 // 收尾
