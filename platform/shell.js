@@ -58,6 +58,15 @@ import { svgOf, moduleIcon, viewIcon } from './line-icons.js';
 /** spec §4.6：badge() 逾時上限 5 秒，逾時視同 null（不得讓首頁壞掉）。 */
 const BADGE_TIMEOUT_MS = 5000;
 const BADGE_FAILED = Symbol('badge-failed');
+/**
+ * 首頁與「待處理」頁讀模組本體（entry()，動態 import）的時限（2026-12-24）：檔案請求一直不回、也不失敗時，
+ * 先當「讀不到」，不讓畫面停在「讀取中…」。時限到不放棄：之後本體真的載入完成，首頁與待處理清單（loadHomeGroup）
+ * 照常讀 alerts()／badge()、「我送出的」「已處理」補跑那個功能的掛鉤（fillSegList），蓋掉「讀不到」。
+ * 只有快速核准遲到的不補卡片（切分頁或重進會重讀），免得正在按的卡片被重畫。
+ * 取 10 秒、不用 alerts() 的 5 秒：首頁一次同時載入全部功能的程式檔（preload.js 只加 modulepreload，沒有排隊、
+ * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
+ */
+const HOME_ENTRY_TIMEOUT_MS = 10000;
 /** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
 const ALERTS_NONE = Symbol('alerts-none');
 
@@ -109,6 +118,8 @@ let currentShellPage = null;
 let lastShellPage = 'home';
 /** 各模組 badge()／alerts() 的最近一次結果：moduleId → {items, badge, failed}（首頁與「待處理」共用） */
 const alertCache = {};
+/** 每個模組最新一輪的首頁讀取：moduleId → 那一輪的物件。超過時限的舊一輪遲到時，靠它知道自己被取代了 */
+const homeEntryLoads = {};
 
 // ------------------------------------------------------------
 // 首頁少等（2026-11-10，開關 config.js HOME_FAST／?homefast=1）：先顯示「上次件數」（灰色、更新中），最新資料到了就換掉。
@@ -677,23 +688,42 @@ function runHomeLoads(isStale) {
   Promise.all(permittedModules.map((m) => loadHomeGroup(m, isStale).catch(() => {}))).then(end, end);
 }
 
+/** 本體讀不到（載入失敗，或超過時限還沒回來）：紀錄與卡片用同一種寫法 */
+function showHomeUnread(manifest, isStale) {
+  if (homeFastOn()) markStaleOff(manifest.id);
+  // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
+  if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
+  if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
+}
+
 /**
  * 首頁每一組：載模組本體 → 並行跑 badge() 與（選填的）alerts()，各自 5 秒逾時、拋錯視同算不出來
  * （spec §4.6）。badge 數字寫進卡片與側邊欄；alerts 畫成提醒列。
  */
 async function loadHomeGroup(manifest, isStale) {
+  const load = { late: false };
+  homeEntryLoads[manifest.id] = load;
+  const replaced = () => homeEntryLoads[manifest.id] !== load;
+  // 超過時限的這一輪，若已經有較新的一輪或已登出：遲到的結果整個丟掉（時限內回來的照舊處理）
+  const dropped = () => load.late && (replaced() || !auth.getUser());
+  const slow = setTimeout(() => {
+    load.late = true;
+    if (replaced() || !auth.getUser()) return;   // 畫面交給較新的那一輪（它有自己的時限）
+    console.warn(`[shell] 模組本體超過時限還沒載入，先記成讀不到：${manifest.id}`);
+    showHomeUnread(manifest, isStale);
+  }, HOME_ENTRY_TIMEOUT_MS);
   let body;
   try {
     const modBody = await manifest.entry();
     body = modBody && modBody.default;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗，首頁這組略過：${manifest.id}`, err);
-    if (homeFastOn()) markStaleOff(manifest.id);
-    // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
-    if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
-    if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
+    if (!dropped()) showHomeUnread(manifest, isStale);
     return;
+  } finally {
+    clearTimeout(slow);
   }
+  if (dropped()) return;
   if (!body) {
     // 沒有本體＝沒有提醒可讀：不算失敗，也要記下來才不會一直算成讀取中
     if (homeFastOn()) markStaleOff(manifest.id);
@@ -724,7 +754,7 @@ async function loadHomeGroup(manifest, isStale) {
   if (alertPrefs.isMuted(manifest.id)) {
     const keepRaw = manifest.alertsKeep && typeof body.alerts === 'function' ? await run('alerts') : [];
     const kept = cleanAlerts(alertPrefs.keepOnly(keepRaw)) || [];
-    if (!auth.getUser() || !alertPrefs.isMuted(manifest.id)) return;
+    if (dropped() || !auth.getUser() || !alertPrefs.isMuted(manifest.id)) return;
     alertCache[manifest.id] = { items: kept, badge: null, failed: false, muted: true };
     if (homeFastOn()) clearFastBadge(manifest.id);
     setNavBadge(manifest.id, 0);
@@ -735,6 +765,7 @@ async function loadHomeGroup(manifest, isStale) {
   }
 
   const [badgeRaw, alertsRaw] = await Promise.all([run('badge'), run('alerts')]);
+  if (dropped()) return;
   const hasAlerts = typeof body.alerts === 'function' && alertsRaw !== ALERTS_NONE;
 
   const badgeFailed = badgeRaw === BADGE_FAILED;
@@ -1737,19 +1768,28 @@ function hasOpenHook(manifest, fnName) {
 /**
  * 每個有權限、實作了 fnName 的模組各跑一次（8 秒逾時、拋錯當沒有）；回 [{m, body, items, open}]。
  * 模組宣告了 openHooks 的那一支，沒有模組權限的人也跑（open＝true：列出來的項目不給連結，他進不去那個模組）。
+ * items 為 null＝讀不到（掛鉤逾時或拋錯；本體超過時限或載入失敗，這時 body 也是 null，不知道它有沒有實作，
+ * 另帶 loading＝那個本體請求，之後真的回來可以補跑）。
  */
 async function runModuleHook(fnName) {
   const mods = allManifests.filter((m) => isModulePermitted(m) || hasOpenHook(m, fnName));
   const out = await Promise.all(mods.map(async (m) => {
-    let body;
-    try { body = (await m.entry()).default; } catch (e) { return null; }
-    if (!body || typeof body[fnName] !== 'function') return null;
-    if (fnName === 'quick' && alertPrefs.isMuted(m.id)) return null;   // 提醒關掉的功能不出現在「待我處理」的快速核准
-    let raw;
-    try { raw = await withTimeout(body[fnName](buildCtx(m, null, {})), 8000); } catch (e) { raw = null; }
-    return { m, body, items: Array.isArray(raw) ? raw : null, open: !isModulePermitted(m) };
+    // 各模組各自計時：不回的那一個最多讓大家等到時限。null＝超過時限或載入失敗
+    const loading = (async () => ({ body: (await m.entry()).default }))();
+    const loaded = await withTimeout(loading, HOME_ENTRY_TIMEOUT_MS);
+    if (!loaded) return { m, body: null, items: null, open: !isModulePermitted(m), loading };
+    return runLoadedHook(m, loaded.body, fnName);
   }));
   return out.filter(Boolean);
+}
+
+/** 本體已載入 → 跑這個掛鉤；回 null＝這個模組不列（沒實作，或快速核准而提醒已關） */
+async function runLoadedHook(m, body, fnName) {
+  if (!body || typeof body[fnName] !== 'function') return null;
+  if (fnName === 'quick' && alertPrefs.isMuted(m.id)) return null;   // 提醒關掉的功能不出現在「待我處理」的快速核准
+  let raw;
+  try { raw = await withTimeout(body[fnName](buildCtx(m, null, {})), 8000); } catch (e) { raw = null; }
+  return { m, body, items: Array.isArray(raw) ? raw : null, open: !isModulePermitted(m) };
 }
 
 function cleanSegItem(m, it, open) {
@@ -1795,16 +1835,38 @@ async function fillSegList(box, fnName, emptyText) {
   box.appendChild(el('div', { class: 'm-empty', text: '讀取中…' }));
   const res = await runModuleHook(fnName);
   if (tok !== segToken || !box.parentNode) return;
+  paintSegList(box, res, emptyText);
+  // 超過時限的本體之後真的回來：只補跑那一個功能的掛鉤。已切分頁、離開待處理頁或登出就不做
+  const current = () => tok === segToken && !!auth.getUser() && !!findDescendant(viewContentEl, (x) => x === box);
+  res.forEach((r, i) => {
+    if (!r.loading) return;
+    r.loading.then(async ({ body }) => {
+      if (!current()) return;
+      const done = await runLoadedHook(r.m, body, fnName);
+      if (!current()) return;
+      res[i] = done;
+      paintSegList(box, res, emptyText);
+    }, () => { /* 載入失敗：維持讀不到 */ });
+  });
+}
+
+/** 「我送出的」「已處理」的清單；res 裡的 null＝補跑後發現這個功能不用列 */
+function paintSegList(box, res, emptyText) {
   clearChildren(box);
   const rows = [];
   let failed = 0;
   for (const r of res) {
+    if (!r) continue;
     if (!r.items) { failed++; continue; }
     for (const it of r.items) { const c = cleanSegItem(r.m, it, r.open); if (c) rows.push(c); }
   }
-  if (rows.length) box.appendChild(el('div', { class: 'm-list' }, rows.map(segRow)));
-  else box.appendChild(el('div', { class: 'm-empty', text: emptyText }));
-  if (failed) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
+  if (rows.length) {
+    box.appendChild(el('div', { class: 'm-list' }, rows.map(segRow)));
+    if (failed) box.appendChild(el('div', { class: 'm-note', text: `${failed} 個功能暫時讀不到` }));
+  } else {
+    // 有功能讀不到就不能照樣寫「沒有」；這句講過了，下面不再重複列「N 個」
+    box.appendChild(el('div', { class: 'm-empty', text: failed ? `有功能暫時讀不到，其他功能${emptyText}` : emptyText }));
+  }
 }
 
 /**
@@ -2215,6 +2277,7 @@ function mobileNavOn() {
 let navCur = null;        // 目前這一筆歷史紀錄的標籤
 let navLen = 0;           // 殼最後一次動歷史後的 history.length：比它多＝嵌入頁自己疊了紀錄
 let seek = null;          // 正在往回找上層：{ want, tries, timer }
+let dialogBack = null;    // 返回手勢關對話框，正在走回原本那一筆：{ close, pos, tries, timer, go }
 let menuState = null;     // 圖示頁開著：{ manifest, el, empties, timer, revealed }（revealed＝讓開，顯示嵌入頁原本的畫面）
 /** 動態分頁模組最近一次「有項目」的清單（嵌入頁重新連線時會先送空的，圖示頁不能跟著清空） */
 const menuTabs = {};
@@ -2227,6 +2290,7 @@ const MENU_WAIT_MS = 8000;       // 等嵌入頁交出分頁最多等多久，�
 const MENU_EMPTY_FIRST_MS = 6000;  // 收到第一次「沒有分頁」（多半是正在連線）再等多久
 const MENU_EMPTY_AGAIN_MS = 1500;  // 又收到一次「沒有分頁」（選門市、登入失敗、只有一頁）再等多久
 const SEEK_WAIT_MS = 450;        // 往回後等不到 popstate（退掉的是嵌入頁的紀錄）多久再退一次
+const BACK_QUIET_MS = 60;        // 走回原本那一筆途中又來了 popstate（連按返回）：停這麼久沒新的才走下一步
 const FRAME_POLL_MS = 500;
 const GO_SETTLE_MS = 600;        // 請嵌入頁換分頁後多久算換好了
 const HISTORY_MAX = 50;          // 瀏覽器一個分頁最多留幾筆歷史（Chrome、Safari 都是 50）
@@ -2289,6 +2353,7 @@ function mobileTargetOrHome(hash) {
 }
 
 function mobileGo(hash) {
+  if (dialogBack) { dialogBack.go = hash; return; }   // 走回原本那一筆之後才換頁
   endSeek();
   if (!navCur) applySteps(mnav.adoptSteps(null, { lvl: 'shell', page: lastShellPage, hash: `#/${lastShellPage}` }));
   syncFrameHistory();
@@ -2311,7 +2376,7 @@ function scrollTop() { try { window.scrollTo(0, 0); } catch (e) { /* 測試環�
 /** 左上角返回；手機的返回手勢走 popstate（onPopState），兩邊到的地方一樣 */
 function mobileBack() {
   if (!mobileNavOn() || !navCur) { navigateTo(`#/${lastShellPage}`); return; }
-  if (seek) return;   // 連按：上一次還在路上
+  if (seek || dialogBack) return;   // 連按：上一次還在路上
   const extra = Math.max(0, window.history.length - navLen);
   const delta = mnav.backDelta(navCur, extra);
   if (!delta) { backByReplace(); return; }
@@ -2331,6 +2396,52 @@ function goSeek(want, delta) {
   window.history.go(delta);
 }
 function endSeek() { if (seek) clearTimeout(seek.timer); seek = null; }
+
+/**
+ * 開著對話框時按返回手勢（docs/mobile-v2/spec.md「對話框」）：瀏覽器已經退了一步，先一步一步走回原本那一筆，到了才關最上面那個對話框
+ * （晚一點關，等結果的程式接著換頁時，歷史已經回到原位）。一次只走一步：嵌入頁的紀錄與 guard 共用標籤，位置差不等於步數。
+ */
+function startDialogBack() {
+  const close = ui.topDialog();
+  if (!close) return false;
+  dialogBack = { close, pos: navCur.pos, tries: 0, timer: null, go: '' };
+  dialogBackStep();
+  return true;
+}
+function dialogBackStep() {
+  const d = dialogBack;
+  clearTimeout(d.timer);
+  const here = mnav.readLabel(window.history.state);
+  if (here && here.pos === d.pos) { endDialogBack(); return; }
+  if (++d.tries > mnav.SEEK_MAX) { endDialogBack(true); return; }   // 走不回去：停在現在這一筆，不可以一直卡著
+  d.timer = setTimeout(dialogBackStep, SEEK_WAIT_MS);
+  window.history.go(here && here.pos > d.pos ? -1 : 1);
+}
+function onDialogBackPop() {
+  const d = dialogBack;
+  const here = mnav.readLabel(window.history.state);
+  if (here && here.pos === d.pos) { endDialogBack(); return; }
+  clearTimeout(d.timer);
+  d.timer = setTimeout(dialogBackStep, BACK_QUIET_MS);
+}
+function endDialogBack(lost) {
+  const d = dialogBack;
+  if (!d) return;
+  clearTimeout(d.timer);
+  dialogBack = null;
+  d.close();
+  if (lost) { navCur = mnav.readLabel(window.history.state); navLen = window.history.length; route(); }
+  if (d.go) navigateTo(d.go);
+}
+
+/** 最前面那一頁（pos 0）底下沒有殼的紀錄，返回會直接離開、對話框收不到：開對話框時在上面墊一筆一樣的（floor） */
+ui.onDialogOpen(() => {
+  if (!auth.getUser() || !mobileNavOn() || !navCur || seek || dialogBack) return;
+  if (navCur.pos === 0) applySteps([{ op: 'push', label: { ...navCur, pos: 1, base: 1, floor: 1 }, hash: window.location.hash }]);
+  else syncFrameHistory();   // 嵌入頁剛疊的紀錄先補 guard，返回手勢才會先碰到殼的紀錄
+});
+/** 從墊的那一筆退回 pos 0＝同一個畫面，使用者要的是再往外退：幫他再退一次 */
+function leavingFloor(land) { return navCur.floor === 1 && navCur.pos === 1 && land.pos === 0 && land.page === navCur.page; }
 
 /** 堆疊裡找不到上層（極少見）：直接把這一筆換成上層，不讓人卡住 */
 function backByReplace() {
@@ -2358,7 +2469,7 @@ function onLand(land) {
 
 /** 嵌入頁自己疊了幾筆歷史：在最上面補一筆一樣的，返回一定先碰到殼的紀錄（platform/mobile-nav.js 檔頭） */
 function syncFrameHistory() {
-  if (!mobileNavOn() || !navCur || navCur.lvl === 'shell' || seek) return;
+  if (!mobileNavOn() || !navCur || navCur.lvl === 'shell' || seek || dialogBack) return;
   const extra = window.history.length - navLen;
   navLen = window.history.length;
   if (extra <= 0) return;
@@ -2400,7 +2511,7 @@ function mobileModuleNav(manifest, viewId) {
  * 底下實際多了幾筆不知道，就當 0：算少了只是往回分兩三次（goSeek 會補），算多了會退過頭。
  */
 function guardAtLimit(manifest) {
-  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || !navCur || navCur.mod !== manifest.id) return;
+  if (!manifest.dynamicTabs || !mobileNavOn() || window.history.length < HISTORY_MAX || seek || dialogBack || !navCur || navCur.mod !== manifest.id) return;
   applySteps([{ op: 'push', label: mnav.guardLabel(navCur, 0), hash: window.location.hash }]);
 }
 
@@ -2602,6 +2713,7 @@ function replaceHashKeepLabel(hash) { try { window.history.replaceState(window.h
 
 /** 跨過 860px */
 function onWidthChange() {
+  endDialogBack();
   if (!currentModule) {
     if (mobileNavOn()) { navCur = mnav.readLabel(window.history.state); if (!navCur) mobileAdopt(); } else navCur = null;
     if (currentShellPage === 'home') { renderHomeCards(); renderMobileBar(); } else if (currentShellPage) renderShellPage(currentShellPage);
@@ -2645,8 +2757,12 @@ function onWidthChange() {
 
 window.addEventListener('popstate', () => {
   if (!auth.getUser() || !mobileNavOn()) return;
+  if (dialogBack) { onDialogBackPop(); return; }
   const land = mnav.readLabel(window.history.state);
-  if (land && navCur) onLand(land);   // 沒有標籤的交給 hashchange（mobileAdopt）
+  if (!land || !navCur) return;   // 沒有標籤的交給 hashchange（mobileAdopt）
+  if (!seek && land.pos < navCur.pos && startDialogBack()) return;
+  if (!seek && leavingFloor(land)) { navCur = land; navLen = window.history.length; window.history.back(); return; }
+  onLand(land);
 });
 
 // ============================================================
@@ -3079,6 +3195,7 @@ async function doLogout(opts) {
     try { await auth.logout(); } finally { ui.loading(false); }
   }
   endSeek();
+  if (dialogBack) { clearTimeout(dialogBack.timer); dialogBack = null; }
   watchFrameHistory(false);
   menuState = null;
   navCur = null;
@@ -3087,6 +3204,7 @@ async function doLogout(opts) {
   permittedModules = [];
   for (const k of Object.keys(navBadgeCache)) delete navBadgeCache[k];
   for (const k of Object.keys(alertCache)) delete alertCache[k];
+  for (const k of Object.keys(homeEntryLoads)) delete homeEntryLoads[k];   // 登出前還沒回來的讀取一律算被取代
   for (const k of Object.keys(navBadgeStale)) delete navBadgeStale[k];
   for (const k of Object.keys(staleBadge)) delete staleBadge[k];
   for (const k of Object.keys(latestCounts)) delete latestCounts[k];
@@ -3132,6 +3250,7 @@ export async function boot(mountEl) {
 window.addEventListener('hashchange', () => {
   if (!auth.getUser()) return;
   if (mobileNavOn()) {
+    if (dialogBack) return;   // 返回手勢關對話框途中不重畫
     // 殼自己疊的紀錄由 popstate 處理；這裡只接「程式直接改 location.hash」的（沒有標籤）
     if (mnav.readLabel(window.history.state)) return;
     endSeek();
