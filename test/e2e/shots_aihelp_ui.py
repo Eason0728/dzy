@@ -175,7 +175,8 @@ class M(MockBackend):
                 c = 41
             by_day.append({'day': '%s-%02d' % (month, d), 'count': c})
             total += c
-        return {'ok': True, 'data': {'month': month, 'count': total, 'answered_ratio': 0.91, 'down_ratio': 0.03, 'by_day': by_day, 'paused': self.paused}}
+        return {'ok': True, 'data': {'month': month, 'count': total, 'answered_ratio': 0.91, 'down_ratio': 0.03, 'by_day': by_day, 'paused': self.paused,
+                                     'unanswered_count': int(round(total * 0.09)), 'down_count': int(round(total * 0.03))}}   # 2026-12-24 後端新鍵（實際題數）
 
     # ---- 平台 aih* action ----
     def platform_action(self, action, body):

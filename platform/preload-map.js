@@ -170,6 +170,7 @@ export const PRELOAD = {
   "modules/ai-help/editor.js",
   "modules/ai-help/index.js",
   "modules/ai-help/lib.js",
+  "modules/ai-help/usage-count.js",
   "modules/ai-help/views/kb.js",
   "modules/ai-help/views/pending.js",
   "modules/ai-help/views/usage.js",
