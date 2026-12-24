@@ -527,6 +527,28 @@ const logRow = (o) => Object.assign({ ts: iso(NOW), uid: 'u900', conv: '', m: ''
   ok(post(sb, 'aihUsage', { month: '2027-01' }, adm).data.count === 0 && post(sb, 'aihUsage', { month: '2027-01' }, adm).data.answered_ratio === 0, '1-2 空月份比例為 0');
   ok(post(sb, 'aihUsage', { month: '2026-13' }, adm).error === 'bad_request', '1-2 月份格式錯 → bad_request');
 
+  // 實際題數（unanswered_count／down_count）：同一趟迴圈的計數，不是由比例反推
+  ok(u.data.unanswered_count === 1 && u.data.down_count === 1 && Number.isInteger(u.data.unanswered_count) && Number.isInteger(u.data.down_count), '1-2 aihUsage 實際題數：11 月 3 筆中 1 題沒答出來、1 筆 👎', u.data);
+  const u0 = post(sb, 'aihUsage', { month: '2027-01' }, adm);
+  ok(u0.data.unanswered_count === 0 && u0.data.down_count === 0, '1-2 aihUsage 空月份：兩個實際題數都是 0', u0.data);
+  ok(eq(Object.keys(u.data), ['month', 'count', 'answered_ratio', 'down_ratio', 'by_day', 'paused', 'unanswered_count', 'down_count']), '1-2 aihUsage 既有六個鍵順序不變、只在後面多兩個鍵', Object.keys(u.data));
+  { const nu = post(sb, 'aihUsage', {}, app.aTok); ok(nu.error === 'forbidden' && !nu.data && post(sb, 'aihUsage', {}, '').ok === false, '1-2 aihUsage 權限不變：一般同仁 forbidden、沒 token 拒絕，都拿不到資料（含新鍵）', nu); }
+  {
+    // 大量資料：比例四捨五入到 4 位後反推會差 1 的情境（count 20001、answered 13334、👎 7）；
+    // 直接替換 aihRows_ 造資料（只換這個測試用的讀取，不改 handleAihUsage_ 的邏輯），驗完還原
+    const realRows = sb.aihRows_;
+    const N = 20001, ANS = 13334, DOWN = 7;
+    const fake = [];
+    for (let i = 0; i < N; i++) fake.push({ ts: '2026-11-05T01:00:00Z', kind: i < ANS ? 'answered' : 'unknown', feedback: i < DOWN ? 'down' : '' });
+    sb.aihRows_ = () => fake;
+    const big = post(sb, 'aihUsage', { month: '2026-11' }, adm);
+    sb.aihRows_ = realRows;
+    const approx = N - Math.round(N * big.data.answered_ratio);
+    ok(big.ok && big.data.count === N && big.data.answered_ratio === 0.6667 && big.data.down_ratio === 0.0003, '1-2 aihUsage 大量資料：比例照舊四捨五入到 4 位', big.data);
+    ok(big.data.unanswered_count === N - ANS && big.data.unanswered_count === 6667 && approx === 6666, '1-2 aihUsage 大量資料：unanswered_count 等於逐列數出來的 6667（比例反推會是 6666）', { got: big.data.unanswered_count, approx });
+    ok(big.data.down_count === DOWN && Math.round(N * big.data.down_ratio) === 6, '1-2 aihUsage 大量資料：down_count 等於逐列數出來的 7（比例反推會是 6）', { got: big.data.down_count });
+  }
+
   // 暫停
   ok(post(sb, 'aihPauseSet', { paused: 'yes' }, adm).error === 'bad_request', '暫停 非布林 → bad_request');
   const before = histRows(app).length;

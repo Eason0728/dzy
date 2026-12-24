@@ -952,6 +952,94 @@ await at('report：有紀錄時顯示合格率、未完成清單擺最前面', a
 });
 
 // ============================================================
+// L2. report.js 年份下拉（2026-12-24）
+// ============================================================
+
+/** 把「現在」固定在某個時間點跑 fn（view 內部用 new Date() 取台北今年，要跨年只能假時鐘）。 */
+async function withFakeNowOps(iso, fn) {
+  const RealDate = Date;
+  const fixed = new RealDate(iso).getTime();
+  class FakeNow extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(fixed); }
+    static now() { return fixed; }
+  }
+  globalThis.Date = FakeNow;
+  try { return await fn(); } finally { globalThis.Date = RealDate; }
+}
+const opsSelectIds = (root) => findAllDescendants(root, (n) => n.tagName === 'SELECT').map((n) => n.getAttribute('id'));
+const opsOptionValues = (sel) => sel.children.map((o) => o.getAttribute('value'));
+const opsRep = (month, rate) => ({
+  record_key: 'sxl-gf_' + month, store: 'sxl-gf', month, status: '已稽核', audit_date: month + '-15', auditor: '甲',
+  total_count: 19, pass_count: 17, fail_count: 1, pending_count: 1, track_count: 0, pass_rate: rate
+});
+
+await at('report 年份下拉：在店別與月份之間、有 aria-label「年份」；只有 2026 一年也照樣顯示（選項＝auditYears()）', async () => {
+  resetAll();
+  const { auditYears } = await import('../modules/audit-shared/years.js');
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ params: { store: 'sxl-gf', month: '2026-08' } });
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [opsRep('2026-08', 89)], ops_details: [] });
+  const unmount = mountReport(root, ctx);
+  await flush();
+  assert.deepEqual(opsSelectIds(root), ['opsreport-store', 'opsreport-year', 'opsreport-month']);
+  const ys = byId(root, 'opsreport-year');
+  assert.equal(ys.getAttribute('aria-label'), '年份');
+  assert.deepEqual(opsOptionValues(ys), auditYears());
+  assert.equal(ys.value, '2026');
+  unmount();
+});
+
+await at('report 換年份：月份下拉改列那一年、沿用同一個月、內容重畫、不發請求；切回來恢復', async () => {
+  resetAll();
+  await withFakeNowOps('2027-03-10T04:00:00Z', async () => {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx({ params: { store: 'sxl-gf', month: '2026-08' } });
+    state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [opsRep('2026-08', 89), opsRep('2027-08', 95)], ops_details: [] });
+    const unmount = mountReport(root, ctx);
+    await flush();
+    assert.deepEqual(opsOptionValues(byId(root, 'opsreport-year')), ['2026', '2027']);
+    assert.equal(byId(root, 'opsreport-year').value, '2026', '網址帶 2026-08 → 2026');
+    assert.ok(findDescendant(root, (n) => n.classList && n.classList.contains('report-rate')).innerHTML.includes('89'));
+    const calls = state.apiCalls.length;
+    fireChange(byId(root, 'opsreport-year'), '2027');
+    await flush();
+    const ms = byId(root, 'opsreport-month');
+    assert.ok(opsOptionValues(ms).length === 12 && opsOptionValues(ms).every((v) => v.startsWith('2027-')));
+    assert.equal(ms.value, '2027-08', '沿用八月');
+    assert.ok(findDescendant(root, (n) => n.classList && n.classList.contains('report-rate')).innerHTML.includes('95'), '換到 2027 內容重畫');
+    fireChange(byId(root, 'opsreport-year'), '2026');
+    await flush();
+    assert.equal(byId(root, 'opsreport-month').value, '2026-08');
+    assert.ok(findDescendant(root, (n) => n.classList && n.classList.contains('report-rate')).innerHTML.includes('89'), '切回來恢復');
+    assert.equal(state.apiCalls.length, calls, '換年份不發任何請求');
+    unmount();
+  });
+});
+
+await at('report 年份預設：沒帶網址月份 → 有資料的最新一年；沒資料 → 今年', async () => {
+  resetAll();
+  await withFakeNowOps('2027-03-10T04:00:00Z', async () => {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx({ params: {} });
+    state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [opsRep('2026-08', 89)], ops_details: [] });
+    const unmount = mountReport(root, ctx);
+    await flush();
+    assert.equal(byId(root, 'opsreport-year').value, '2026', '資料只到 2026 → 2026');
+    assert.equal(byId(root, 'opsreport-month').value, '2026-01');
+    unmount();
+    resetAll();
+    const root2 = new FakeElement('div');
+    const c2 = makeFakeCtx({ params: {} });
+    c2.state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [], ops_details: [] });
+    const unmount2 = mountReport(root2, c2.ctx);
+    await flush();
+    assert.equal(byId(root2, 'opsreport-year').value, '2027', '都沒有資料 → 今年');
+    assert.equal(byId(root2, 'opsreport-month').value, '2027-03');
+    unmount2();
+  });
+});
+
+// ============================================================
 // M. index.js：ctx.viewId 分派到正確分頁，未實作的 'my' 顯示占位卡片而不是崩潰
 // ============================================================
 

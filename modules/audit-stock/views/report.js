@@ -51,6 +51,7 @@
 import * as sharedApi from '../../audit-shared/api.js';
 import { auFold } from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
+import { auditYears, pickReportYear, monthsOfYear, monthAfterYearChange, monthYear, defaultMonthOfYear } from '../../audit-shared/years.js';
 import { loadLastStore, currentMonth } from './fill-submit.js';
 
 // ============================================================
@@ -116,19 +117,17 @@ export function mountReport(root, ctx, moduleState) {
   let store = null;
   let month = null;
   let annualStore = null;
+  let year = null;   // 年份下拉選的年（2026-12-24 加）；月份下拉只列這一年的 12 個月，年度總表看這一年
+  let yearSelectEl = null;
   const params = ctx.params || {};
 
   // ============================================================
   // 衍生資料（同舊版同名函式，逐字元照抄邏輯）
   // ============================================================
 
+  // 目前看的年份：applyParams() 依「網址月份 → 記住的月份 → 有資料的最新年 → 今年」定好、之後只由年份下拉改。
   function getYear() {
-    if (params.month) return String(params.month).slice(0, 4);
-    if (records.length) {
-      const years = records.map((r) => String(r.month).slice(0, 4)).sort();
-      return years[years.length - 1];
-    }
-    return currentMonth().slice(0, 4);   // 今年（台北時間；原本用瀏覽器本地時區，跨年當晚會差一年）
+    return year || pickReportYear({});
   }
 
   function storeList() {
@@ -159,10 +158,7 @@ export function mountReport(root, ctx, moduleState) {
 
   // 預設月份：看的年份是今年 → 當月；是別的年份 → 該年一月（同舊版）
   function defaultMonth() {
-    const year = getYear();
-    const m = currentMonth();   // 台北時間（2026-10-29）
-    if (m.slice(0, 4) === String(year)) return m;
-    return year + '-01';
+    return defaultMonthOfYear(getYear(), currentMonth());   // 台北時間（2026-10-29）
   }
 
   // 依 ctx.params 初始化選擇；params 帶 store+month 視為「從總覽點格子進來」，強制切到單月模式
@@ -182,10 +178,16 @@ export function mountReport(root, ctx, moduleState) {
       store = (carried && storeList().some((s) => s.code === carried)) ? carried : defaultStore();
     }
     if (!annualStore) annualStore = store;
-    if (!month) {
-      const carriedMonth = readModuleState(moduleState).month;
-      month = carriedMonth || defaultMonth();
-    }
+    const carriedMonth = readModuleState(moduleState).month;
+    // 年份：網址月份 → 記住的月份 → 有資料的最新年 → 今年（年份下拉的預設；規則在 audit-shared/years.js）
+    year = pickReportYear({
+      paramMonth: params.month,
+      carriedMonth: month || carriedMonth,
+      dataMonths: records.map((r) => r.month)
+    });
+    if (!month) month = carriedMonth || defaultMonth();
+    // 月份一定要落在年份下拉選的那一年（記住的月份年份不可選時，沿用同一個月到那一年）
+    if (monthYear(month) !== year) month = monthAfterYearChange(month, year);
     syncModuleState();
   }
 
@@ -251,6 +253,24 @@ export function mountReport(root, ctx, moduleState) {
   // 渲染：控制列（依模式切換內容）
   // ============================================================
 
+  // 年份下拉（單月報告、年度總表共用同一個狀態）：選項＝auditYears()（2026 起到台北今年，只有一年也照樣顯示）。
+  // 換年份＝只在畫面上換，不寫入、不打後端：月份沿用同一個月（monthAfterYearChange）、內容重畫。
+  function buildYearSelect() {
+    const sel = el('select', { id: 'report-year-select', class: 'au-sel', 'aria-label': '年份' });
+    auditYears().forEach((y) => sel.appendChild(el('option', { value: y, text: y + ' 年' })));
+    sel.value = getYear();
+    sel.addEventListener('change', () => {
+      year = sel.value;
+      month = monthAfterYearChange(month, year);
+      syncModuleState();
+      renderControls();
+      renderReport();
+      if (yearSelectEl && typeof yearSelectEl.focus === 'function') yearSelectEl.focus();   // 重建控制列後把焦點還給年份下拉
+    });
+    yearSelectEl = sel;
+    return sel;
+  }
+
   function buildMonthControls() {
     const storeSelect = el('select', { id: 'report-store-select', class: 'au-sel', 'aria-label': '店別' });
     storeList().forEach((s) => storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
@@ -262,12 +282,10 @@ export function mountReport(root, ctx, moduleState) {
       renderReport();
     });
 
-    const year = getYear();
     const monthSelect = el('select', { id: 'report-month-select', class: 'au-sel', 'aria-label': '月份' });
-    for (let m = 1; m <= 12; m++) {
-      const full = year + '-' + pad2(m);
+    monthsOfYear(getYear()).forEach((full) => {
       monthSelect.appendChild(el('option', { value: full, text: Format.monthLabel(full) }));
-    }
+    });
     monthSelect.value = month;
     monthSelect.addEventListener('change', () => {
       month = monthSelect.value;
@@ -275,7 +293,7 @@ export function mountReport(root, ctx, moduleState) {
       renderReport();
     });
 
-    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(storeSelect), selw(monthSelect)]);
+    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(storeSelect), selw(buildYearSelect()), selw(monthSelect)]);
   }
 
   function buildAnnualControls() {
@@ -290,7 +308,7 @@ export function mountReport(root, ctx, moduleState) {
       renderReport();
     });
 
-    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(sel)]);
+    return el('div', { class: 'report-controls au-ctl no-print' }, [selw(sel), selw(buildYearSelect())]);
   }
 
   function renderControls() {
