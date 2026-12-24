@@ -347,7 +347,15 @@ async function callRaw_(backendId, action, payload, tokenOverride) {
     if (res.status === 401 && sessionExpiredHandler) {
       try { sessionExpiredHandler(); } catch { /* 處理函式出錯不影響回傳 */ }
     }
-    return { ok: false, error: PROXY_STATUS_MSG[res.status] || '代轉失敗，請稍後再試', status: res.status };
+    const out = { ok: false, error: PROXY_STATUS_MSG[res.status] || '代轉失敗，請稍後再試', status: res.status };
+    // 502 有好幾種（上游連不上、上游自己回 4xx／5xx…），畫面文字相同；原本的代號另外帶給要分辨的模組（例 UPSTREAM_HTTP_400）
+    if (res.status === 502) {
+      try {
+        const j = await res.json();
+        if (j && typeof j.error === 'string' && /^UPSTREAM_[A-Z0-9_]{1,40}$/.test(j.error)) out.upstream = j.error;
+      } catch { /* 不是 JSON：沒有代號 */ }
+    }
+    return out;
   }
 
   let json;

@@ -158,12 +158,14 @@ export function toCkAlerts(data) {
  *             ＝請求逾時、網路連線失敗、回應不是 JSON（api.js 這幾種都只有 error 文字）。
  *   當沒有：功能沒開／沒有提醒（ok:true 空清單）；舊營運系統不認得 ckAlerts（上游信封 ok:false 帶 code，例 BAD_INPUT）；
  *           403／401／501（沒權限、登入過期、代轉未啟用）；ok:true 但形狀不對。
- *   區分不了、維持現狀（當沒有）：代轉 502——api.js 把「舊營運系統回 UPSTREAM_HTTP_400（不認得 ckAlerts）」與「舊系統暫時無法連線」
- *             都轉成同一個 502，這層看不出來；其他沒有 code 的 4xx 以外狀態碼同理。
+ *   代轉 502（2026-12-24 起分得出來）：營運系統連不上、回 5xx、回的不是 JSON、櫃台故障＝真的失敗；
+ *             只有營運系統自己回 4xx（api.js 帶 upstream：UPSTREAM_HTTP_400 等＝不收這個請求、沒權限）當沒有，429／408 仍算失敗。
  */
 const CK_BUSY_STATUS = [429, 503, 504];
+const CK_REFUSED = /^UPSTREAM_HTTP_4(?!08$|29$)\d\d$/;
 export function ckReadFailed(r) {
   if (!r || typeof r !== 'object' || r.ok === true) return false;
+  if (r.status === 502) return !CK_REFUSED.test(String(r.upstream || ''));
   if (typeof r.status === 'number') return CK_BUSY_STATUS.includes(r.status);
   return !r.data;   // 沒有 status、沒有上游額外欄位（code 等）：api.js 自己產生的逾時、網路錯誤、格式錯誤
 }
