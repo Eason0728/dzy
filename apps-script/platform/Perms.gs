@@ -59,9 +59,10 @@ var PERM_PAYROLL_STORE_RE = /^payroll\.store@([A-Z0-9]{2,12})$/;
 // 2026-11-17 財務部身分＝薪酬全部門市（permCompute_ 衍生 payroll.write＋payroll.admin；permPayrollAll_ 是唯一判斷「不限門市」的地方）
 var PERM_PAYROLL_FIN_DEPT = 'fin';
 // 2026-12-25 主管指示：薪酬全部門市＋集團總覽的部門名單（總部階梯；主要部門或兼任部門都算）。值＝該部門哪些職稱算（'*'＝不分職稱）。
-//   fin：2026-11-17 起不分職稱（照舊）。hr、mgmt：部門同仁 hs、總監 hm——主要部門填管理部的董事長／執行長／總經理（chair／ceo／gm）不因此拿到，
-//   跟 C8 其他功能的管理部規則一樣逐職稱給。要調人進出這三個部門會牽動鎖碼 payroll.write（Perms.gs permStaffChangeCheck_ 照鎖碼規則擋）。
-var PERM_PAYROLL_ALL_DEPTS = { fin: '*', hr: ['hs', 'hm'], mgmt: ['hs', 'hm'] };
+//   fin：2026-11-17 起不分職稱（照舊）。hr、mgmt：「人資同仁跟總監跟管理部要人資六個功能全開」＝部門全部職稱，
+//   含主要部門填管理部的董事長／執行長／總經理（chair／ceo／gm）。
+//   要調人進出這三個部門會牽動鎖碼 payroll.write：非 admin 的調動由 permStaffChangeCheck_／permNewRowBlock_ 照鎖碼規則擋（要系統管理者處理）。
+var PERM_PAYROLL_ALL_DEPTS = { fin: '*', hr: '*', mgmt: '*' };
 
 var PERM_SHEET_MAP = 'perm_map';
 var PERM_SHEET_EX = 'perm_ex';
@@ -593,7 +594,7 @@ function permCompute_(input) {
   // 2026-11-17 財務部身分＝薪酬計算全部門市（Eason：「只要有財務部同仁身份都可以編輯、觀看、修改內容，不分門市也不綁限定單位」；
   //   主要部門或兼任部門是財務部都算、不分總監／同仁；含集團總覽；開關與 remove 例外都關不掉，要擋只能調部門）。
   //   payroll.admin 不在 PERM_GRANTABLE：只由這裡衍生，permPayrollAll_ 看到它就給 scope '*'。
-  //   2026-12-25 主管指示：人資部、管理部（同仁＋總監，含兼任）比照財務部，名單見 PERM_PAYROLL_ALL_DEPTS。
+  //   2026-12-25 主管指示：人資部、管理部（全部職稱，含兼任）比照財務部，名單見 PERM_PAYROLL_ALL_DEPTS。
   //   來源 source＝對到的部門代碼（fin／hr／mgmt）；有財務部身分時一律標 fin（跟改之前逐欄相同），否則主要身分優先、再照名單順序。
   var payDeptOf = function (id) { return permPayrollAllDeptOf_(id.ladder, id.depts, id.title); };
   var payHits = idents.filter(function (id) { return !!payDeptOf(id); });

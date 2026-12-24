@@ -557,7 +557,8 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   { const r = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*' && r.secret === PAY, "13l: 人資主管不用例外就有薪酬權限、scope '*'（主管 2026-12-25 指示）", r); }
   { const itHead = mkStaff(sb, boss, '資訊總監甲', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }); ok(sb.proxyAuthorize_(itHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l2: 其他部門總監（資訊部）照舊 FORBIDDEN'); }
   { const mg = mkStaff(sb, boss, '管理同仁乙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'hs' }); const r = sb.proxyAuthorize_(mg.token, 'payroll', 'payroll_calc'); ok(r.ok && r.isWrite && r.scope === '*', "13l3: 管理部同仁 → 讀寫都過、scope '*'", r); }
-  { const ceo = mkStaff(sb, boss, '執行長丙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'ceo' }); ok(sb.proxyAuthorize_(ceo.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l4: 主要部門管理部的執行長（不是同仁／總監）照舊 FORBIDDEN'); }
+  { const ceo = mkStaff(sb, boss, '執行長丙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'ceo' }); const r = sb.proxyAuthorize_(ceo.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*', "13l4: 主要部門管理部的執行長 → 放行、scope '*'（主管 2026-12-25：管理部全部職稱）", r); }
+  { const ceo2 = mkStaff(sb, boss, '執行長丁', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'ceo' }); ok(sb.proxyAuthorize_(ceo2.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l5: 主要部門不是財務／人資／管理部、沒兼任的執行長（假設組合）照舊 FORBIDDEN'); }
   sheets.perm_ex.appendRow(['X901', hrHead.emp, 'payroll.write', 'add', '', 'Eason 開', 'TRUE', '', 'u001', '', '']);
   const h = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_calc');
   ok(h.ok && h.secret === PAY && h.isWrite === true && /人資主管辛（DZY\d+）（管理系統）/.test(h.operator), '13m: 個別例外給了 payroll.write 的人資主管 → 可寫、操作人是本人', h);

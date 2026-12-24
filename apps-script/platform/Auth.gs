@@ -458,7 +458,7 @@ function proxyAuthorize_(token, ns, action) {
   }
 
   // 匯款清單「薪資」分頁（2026-12-09，主管定案做法 C 第 2 題）：payroll_net_list／payroll_bank_reveal 只看這兩個條件，
-  // 要 platform.remit「而且」有薪資門市權限（payroll.store@X；系統管理者 * 或財務部 payroll.admin＝全部門市），少一個＝FORBIDDEN。
+  // 要 platform.remit「而且」有薪資門市權限（payroll.store@X；系統管理者 * 或財務部／人資部／管理部 payroll.admin＝全部門市），少一個＝FORBIDDEN。
   // 不要求 payroll.write（看匯款名單不必能改薪資）；反過來有 payroll.write 沒有 platform.remit 也擋。
   // 用薪資金鑰（write 級，沒有才 read 級）；scope 由 proxyWithOperator_ 強制帶，薪資後端只回範圍內門市。不落入下面 staff 第二期與通用分支。
   if (ns === 'payroll' && PROXY_PAYROLL_REMIT_ACTIONS.indexOf(action) !== -1) {

@@ -5,7 +5,7 @@
  * 平台這邊只記「哪一位、哪個月、哪一店，用多少錢標記已匯款」——標記當下的金額存下來，
  * 之後薪資解鎖重算、金額變了，畫面拿現在的實付跟這裡存的比，不同就標紅「金額已變動」（不擋解鎖）。
  *
- * 權限（定案第 2 題）：platform.remit「而且」有薪資門市權限（payroll.store@X；系統管理者 * 或財務部 payroll.admin＝全部門市）。
+ * 權限（定案第 2 題）：platform.remit「而且」有薪資門市權限（payroll.store@X；系統管理者 * 或財務部／人資部／管理部 payroll.admin＝全部門市）。
  *   只能看、標記自己負責門市的列；一個條件都不能少。
  *
  * ⚠ 這一節**不推損益**：不寫 apv_pnl、不寫 apv_remit_extra、不呼叫任何外部網址（tests/remit-salary.mock.test.mjs 掃原始碼守）。

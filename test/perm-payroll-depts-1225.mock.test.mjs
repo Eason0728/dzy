@@ -1,13 +1,15 @@
 // node test/perm-payroll-depts-1225.mock.test.mjs —— 2026-12-25 主管指示的權限計算（Perms.gs，純函式）：薪酬部門名單
-//   C8 薪酬：財務部、人資部、管理部（同仁 hs、總監 hm；主要或兼任）＝payroll.write＋payroll.admin＋全部門市（PERM_PAYROLL_ALL_DEPTS）
+//   C8 薪酬：財務部、人資部、管理部（全部職稱；主要或兼任）＝payroll.write＋payroll.admin＋全部門市（PERM_PAYROLL_ALL_DEPTS）
+//   2026-12-25 主管指示「人資同仁跟總監跟管理部要人資六個功能全開」：管理部現在的成員就是董事長／執行長／總經理 → hr、mgmt 改成不分職稱
 // 用 vm 載入 Perms.gs（單檔），假 SpreadsheetApp／Utilities。全部假資料（dzy 是 public repo，不得出現真實同仁資料）。
 //
 // 白話規則與手算對照（改之前先寫好，測試逐條照這張表）：
-//   薪酬：主要或兼任身分是（fin 任何職稱）或（hr／mgmt 的 hs／hm）→ 有 payroll.write＋payroll.admin；來源有財務部就標 fin（照舊），否則主要身分優先
+//   薪酬：主要或兼任身分是 fin／hr／mgmt（任何職稱）→ 有 payroll.write＋payroll.admin；來源有財務部就標 fin（照舊），否則主要身分優先
 //   ⑥ 財務部同仁／總監：照舊有，來源 fin        ⑦ 人資部同仁、人資總監：改前沒有 → 改後有，來源 hr
 //   ⑧ 管理部同仁、管理總監：改前沒有 → 改後有，來源 mgmt   ⑨ 資訊部同仁兼任人資部同仁：改後有，來源 hr＋via extra
-//   ⑩ 資訊部總監、品牌總監、店長：照舊沒有   ⑪ 主要部門管理部的董事長／執行長／總經理：照舊沒有（不是 hs／hm）
-//   ⑫ 執行長兼任人資總監（hr:hm）：改後有，來源 hr＋via extra
+//   ⑩ 資訊部總監、品牌總監、店長：照舊沒有
+//   ⑪ 主要部門管理部的董事長／執行長／總經理：改前沒有 → 改後有，來源 mgmt；主要部門不填或不是 fin／hr／mgmt、又沒兼任的高層（假設組合）：照舊沒有
+//   ⑫ 執行長（主要部門 mgmt）兼任人資總監（hr:hm）：改後有，來源 mgmt（主要身分優先）；主要部門不填的執行長兼任 hr:hm：有，來源 hr＋via extra
 
 'use strict';
 
@@ -114,7 +116,7 @@ const region = (emp, stores) => ({ on: true, idx: { bySupervisor: emp ? { [emp]:
 
 // ===== 薪酬：PERM_PAYROLL_ALL_DEPTS =====
 {
-  ok(eq(Object.keys(P.PERM_PAYROLL_ALL_DEPTS), ['fin', 'hr', 'mgmt']) && P.PERM_PAYROLL_ALL_DEPTS.fin === '*' && eq(P.PERM_PAYROLL_ALL_DEPTS.hr, ['hs', 'hm']) && eq(P.PERM_PAYROLL_ALL_DEPTS.mgmt, ['hs', 'hm']), '名單集中在 PERM_PAYROLL_ALL_DEPTS（fin 不分職稱；hr、mgmt 同仁＋總監）');
+  ok(eq(Object.keys(P.PERM_PAYROLL_ALL_DEPTS), ['fin', 'hr', 'mgmt']) && P.PERM_PAYROLL_ALL_DEPTS.fin === '*' && P.PERM_PAYROLL_ALL_DEPTS.hr === '*' && P.PERM_PAYROLL_ALL_DEPTS.mgmt === '*', '名單集中在 PERM_PAYROLL_ALL_DEPTS（三個部門都不分職稱）');
   const yes = (r) => has(r, 'payroll.write') && has(r, 'payroll.admin') && P.permPayrollAll_(r.perms);
   const no = (r) => !has(r, 'payroll.write') && !has(r, 'payroll.admin') && !P.permPayrollAll_(r.perms);
   const src = (r) => { const s = r.sources.find((x) => x.perm === 'payroll.admin'); return s ? s.source + (s.via ? '+' + s.via : '') : ''; };
@@ -134,9 +136,14 @@ const region = (emp, stores) => ({ on: true, idx: { bySupervisor: emp ? { [emp]:
   ok(yes(finHr) && src(finHr) === 'fin', '⑨ 財務同仁兼任人資部：來源 fin（主要身分）', src(finHr));
   [['it', 'hm'], ['ops', 'hs'], ['it', 'hs']].forEach(([d, t]) => ok(no(hq(d, t)), `⑩ 總部 ${d}/${t}：照舊沒有`, hq(d, t).perms));
   ok(no(run({ unit: 'mzt-hq', title: 'odir' })) && no(run({ unit: 'mzt-gf', title: 'sm' })) && no(run({ unit: 'mzt-gf', title: 'am' })), '⑩ 品牌總監、店長、區經理：照舊沒有');
-  [['', 'ceo'], ['', 'gm'], ['', 'chair'], ['mgmt', 'ceo'], ['mgmt', 'gm'], ['mgmt', 'chair'], ['hr', 'ceo']].forEach(([d, t]) => ok(no(hq(d, t)), `⑪ ${t}（主要部門 ${d || '不填'}）：照舊沒有`, hq(d, t).perms));
+  [['mgmt', 'chair'], ['mgmt', 'ceo'], ['mgmt', 'gm']].forEach(([d, t]) => { const r = hq(d, t); ok(yes(r) && src(r) === 'mgmt', `⑪ ${t}（主要部門管理部）：有 payroll.write＋payroll.admin＋全部門市，來源 mgmt`, [r.perms, src(r)]); });
+  const hrCeo = hq('hr', 'ceo');
+  ok(yes(hrCeo) && src(hrCeo) === 'hr', '⑪ 主要部門人資部的高層（假設組合）：有，來源 hr', src(hrCeo));
+  [['', 'ceo'], ['', 'gm'], ['', 'chair'], ['ops', 'ceo'], ['it', 'gm'], ['ops', 'chair']].forEach(([d, t]) => ok(no(hq(d, t)), `⑪ ${t}（主要部門 ${d || '不填'}、沒兼任；假設組合）：照舊沒有`, hq(d, t).perms));
   const ceoHr = hq('mgmt', 'ceo', ['hr:hm']);
-  ok(yes(ceoHr) && src(ceoHr) === 'hr+extra', '⑫ 執行長兼任人資總監：有（兼任人資部），來源 hr＋via extra', src(ceoHr));
+  ok(yes(ceoHr) && src(ceoHr) === 'mgmt', '⑫ 執行長（主要部門管理部）兼任人資總監：有，來源 mgmt（主要身分優先）', src(ceoHr));
+  const ceoHrOnly = hq('', 'ceo', ['hr:hm']);
+  ok(yes(ceoHrOnly) && src(ceoHrOnly) === 'hr+extra', '⑫ 執行長（主要部門不填）兼任人資總監：有，來源 hr＋via extra', src(ceoHrOnly));
   const rm = run({ unit: 'dzy-hq', dept: 'hr', title: 'hs' }, { exs: [{ perm: 'payroll.write', mode: 'remove', until: '' }] });
   ok(yes(rm), '人資同仁：remove 例外拿不掉衍生的薪酬（同財務部）', rm.perms);
   const off = run({ unit: 'dzy-hq', dept: 'hr', title: 'hs', status: 'disabled' });
@@ -144,7 +151,7 @@ const region = (emp, stores) => ({ on: true, idx: { bySupervisor: emp ? { [emp]:
   const deptOff = P.permCompute_({ staff: { emp_no: 'E1', status: 'active', unit: 'dzy-hq', dept: 'ops', title: 'hs', extra_depts: ['mgmt:hs'] },
     org: Object.assign({}, ORG, { depts: Object.assign({}, ORG.depts, { mgmt: { active: false } }) }), rules: RULES, exs: [], storeMap: STORE_MAP, today: TODAY });
   ok(no(deptOff), '管理部停用：兼任管理部不產生身分 → 沒有', deptOff.perms);
-  ok(P.permPayrollAllDeptOf_('office', { hr: true }, 'hs') === '' && P.permPayrollAllDeptOf_('hq', { hr: true }, 'hs') === 'hr' && P.permPayrollAllDeptOf_('hq', { fin: true }, 'chair') === 'fin' && P.permPayrollAllDeptOf_('hq', { mgmt: true }, 'chair') === '', 'permPayrollAllDeptOf_ 真值表（只認總部；fin 不分職稱；mgmt 只認 hs／hm）');
+  ok(P.permPayrollAllDeptOf_('office', { hr: true }, 'hs') === '' && P.permPayrollAllDeptOf_('hq', { hr: true }, 'hs') === 'hr' && P.permPayrollAllDeptOf_('hq', { fin: true }, 'chair') === 'fin' && P.permPayrollAllDeptOf_('hq', { mgmt: true }, 'chair') === 'mgmt' && P.permPayrollAllDeptOf_('hq', { hr: true }, 'gm') === 'hr' && P.permPayrollAllDeptOf_('hq', { ops: true }, 'ceo') === '' && P.permPayrollAllDeptOf_('hq', {}, 'chair') === '', 'permPayrollAllDeptOf_ 真值表（只認總部；fin／hr／mgmt 都不分職稱；其他部門或沒部門＝空）');
 }
 
 console.log(`\n通過 ${passed} / 失敗 ${failed}（共 ${passed + failed}）`);
