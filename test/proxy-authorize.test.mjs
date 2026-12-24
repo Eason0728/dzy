@@ -421,7 +421,8 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   const owMe = post(sb, 'me', {}, osvW.token);
   ok(owMe.data.perms.indexOf('audit.write') !== -1 && owMe.data.perms.indexOf('audit.read') === -1 && JSON.stringify(owMe.data.audit_scope) === '["mzt-gf","mzt-js","mzt-lzl"]', '11h6: 區督導 me：有 audit.write、沒有補 audit.read、audit_scope＝自己品牌', owMe.data);
   const swR = sb.proxyAuthorize_(smW.token, 'audit', 'markRest');
-  ok(swR.ok && JSON.stringify(swR.scope) === '["sxl-gf"]' && JSON.stringify(post(sb, 'me', {}, smW.token).data.audit_scope) === '["sxl-gf"]', '11h7: 店長另有 audit.write 例外 → 範圍仍只有自己店', swR);
+  const swMe = post(sb, 'me', {}, smW.token).data;
+  ok(swR.ok && swR.scope === '*' && swR.filterNode === null && swMe.audit_scope === 'all' && swMe.perms.indexOf('audit.read') !== -1, "11h7: 店長另有 audit.write 例外 → 照改動前全部（scope '*'、補 audit.read；只有區經理／區督導／品牌總監收範圍）", [swR, swMe]);
   const lr = sb.proxyAuthorize_(tokenOf(sb, 'lead1', PW.lead), 'audit', 'getAll');
   ok(JSON.stringify(lr.scope) === '["sxl-gf"]' && sb.proxyAuthorize_(tokenOf(sb, 'acc1', PW.acc), 'audit', 'getAll').scope === '*', "11h8: 系統帳號店長 scope [自己節點]、會計 '*'");
   const hrD = sb.proxyAuthorize_(hr.token, 'dorm', 'list');
