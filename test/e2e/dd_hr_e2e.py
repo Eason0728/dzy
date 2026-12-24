@@ -162,7 +162,21 @@ def confirm_if_dialog(page, text='確定'):
 
 
 def click_tabs(page, mod, label):
-    """把分頁列每個分頁都點一次，驗證網址變成 #/<mod>/<view>"""
+    """把分頁列每個分頁都點一次，驗證網址變成 #/<mod>/<view>。手機三項以上沒有分頁列：從圖示頁一項一項點（2026-12-23）"""
+    if page.viewport_size['width'] <= 860 and page.locator('[data-role="view-nav"] .nav-item[data-view]').count() == 0:
+        page.evaluate("(m) => { location.hash = '#/' + m; }", mod)
+        page.wait_for_selector('[data-role="icon-tile"]', timeout=8000)
+        views = page.locator('[data-role="icon-tile"]').evaluate_all('(l) => l.map((x) => x.dataset.view)')
+        bad = []
+        for v in views:
+            CM.click(page, page.locator('[data-role="icon-tile"][data-view="%s"]' % v), '圖示頁導向 #/%s/%s' % (mod, v), dispatch=True)
+            page.wait_for_timeout(500)
+            if ('#/%s/%s' % (mod, v)) not in page.url:
+                bad.append((v, page.url))
+            page.click('[data-m-act="back"]')
+            page.wait_for_selector('[data-role="icon-tile"]', timeout=8000)
+        check(not bad and views, '%s 圖示頁 %s 都導到對的網址' % (label, views) if not bad else '%s 圖示頁導向錯：%s' % (label, bad))
+        return
     tabs = page.locator('[data-role="view-nav"] .nav-item[data-view]')
     views = tabs.evaluate_all('(l) => l.map((x) => x.dataset.view)')
     bad = []
@@ -560,14 +574,13 @@ def main():
             check(True, '② 店長評完全店 %d 人送出' % len(sm_rated))
             click_tabs(page, 'eval', '② 店長 績效評核')
             # 新人考核
-            # 手機分頁列一排只放 4 個，「新人考核」收在「⋯」裡：從「⋯」選單點進去
-            goto(page, base, '#/eval/results')
-            page.wait_for_selector('#ev-unit', timeout=15000)
-            CM.scan(page, 'eval/results 手機分頁列')
-            CM.click(page, page.locator('[data-vt-more]'), '手機分頁列「⋯」', dispatch=True)
-            CM.click(page, page.locator('.vt-menu-item', has_text='新人考核'), '「⋯」選單 → 新人考核', dispatch=True)
+            # 手機三項以上是圖示頁（2026-12-23，取代「⋯」）：從圖示頁點「新人考核」進去
+            goto(page, base, '#/eval')
+            page.wait_for_selector('[data-role="icon-menu"]', timeout=15000)
+            CM.scan(page, 'eval 圖示頁')
+            CM.click(page, page.locator('[data-role="icon-tile"]', has_text='新人考核'), '圖示頁 → 新人考核', dispatch=True)
             page.wait_for_selector('[data-role="ev-newbie"], :text("目前沒有待考核的新人")', timeout=15000)
-            check('#/eval/newbie' in page.url, '② 375 從「⋯」進新人考核（網址 %s）' % page.url)
+            check('#/eval/newbie' in page.url, '② 375 從圖示頁進新人考核（網址 %s）' % page.url)
             CM.scan(page, 'eval/newbie')
             check(no_hscroll(page), '② 375 新人考核沒有橫向捲軸')
             def due_on(hire):

@@ -74,7 +74,7 @@ def main():
             page2.wait_for_selector('[data-role="m-todo"]')
             # 2026-12-15 首頁改版：手機也是同一份「今天要處理的事」（卡片就是清單）；驗的行為改為：電腦版右欄的卡片（都處理好了／讀取中）在手機不佔畫面
             page2.wait_for_selector('.hn2-sidecard', state='attached')
-            check(not page2.locator('.hn2-sidecard').first.is_visible() and page2.locator('.hn2-title').is_visible(), '375px：電腦版右欄卡片收起、手機標題「今天要處理的事」在')
+            check(not page2.locator('.hn2-sidecard').first.is_visible() and page2.locator('[data-role="home-title"]').is_visible() and '件事要處理' in page2.inner_text('[data-role="home-title"]'), '375px：電腦版右欄卡片收起、手機第一句「還有 N 件事要處理」在（2026-12-23 A 版）')
             check(not page2.locator('[data-role="nav-desktop"]').is_visible(), '375px：左側選單藏起來')
             no_hscroll = page2.evaluate('() => document.documentElement.scrollWidth <= 375')
             check(no_hscroll, '375px 寬無橫向捲動')

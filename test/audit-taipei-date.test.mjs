@@ -15,6 +15,7 @@ assert.equal(Stock.currentMonth(at), '2026-11', '盤點抽查 currentMonth 用�
 const { currentMonthStr } = await import('../modules/audit-stock/index.js');
 assert.equal(currentMonthStr(at), '2026-11', '盤點抽查 badge／待辦「本月」用台北月份');
 assert.equal(currentMonthStr(new Date('2027-03-01T00:00:00Z')), '2027-03', '2027 起年份清單含 2027 → 用真實月份（2026-12-23 不再寫死 2026）');
+assert.equal(currentMonthStr(new Date('2026-12-31T16:30:00Z')), '2027-01', '台北 2027-01-01 00:30 就是 2027 年 1 月');
 assert.equal(currentMonthStr(new Date('2025-06-01T00:00:00Z')), '2026-01', '年份早於 2026（時鐘錯亂）→ 退回 2026-01');
 // 對抗驗證 C（2026-10-29）：三個畫面的「本月」預設也不能再用本機 getMonth()
 import fs from 'node:fs';

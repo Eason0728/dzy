@@ -197,3 +197,30 @@ export function homeWhoText(name, role, now) {
   const who = nameRoleText(name, role);
   return [who, homeDateText(now)].filter(Boolean).join('　');
 }
+
+/** 手機首頁最上面那一行：「12 月 23 日 星期三」（台北） */
+export function homeDateLong(now) {
+  const d = new Date((now instanceof Date ? now.getTime() : Date.now()) + 8 * 3600 * 1000);
+  return `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日 星期${WEEKDAYS[d.getUTCDay()]}`;
+}
+
+/**
+ * 手機首頁第一句與下面小字（2026-12-23 手機版 A 版）。讀取中、讀不到都照實說，不可以當成 0 件。
+ * @param {{total:number, overdue:number, today:number, loading:number, failed:number}} c
+ *   total＝合併後的行數（不含「提醒」）；loading／failed＝還沒回來／讀不到的功能數
+ * @returns {{title:string, sub:string}}
+ */
+export function homeHeadline(c) {
+  const wait = c.loading ? `還有 ${c.loading} 個功能讀取中` : '';
+  const bad = c.failed ? `${c.failed} 個功能暫時讀不到` : '';
+  if (!c.total) {
+    // 這句跟電腦版首頁、「待處理」頁同一份判斷與文字（emptyState）：還在讀或有功能讀不到就不能寫「沒有事」
+    const { text: title } = emptyState({ loading: !!c.loading, failed: !!c.failed, scope: 'all' });
+    if (c.loading) return { title, sub: '正在看有沒有你要處理的事' };
+    // 上面那句已經講了讀不到，小字不再重複
+    if (c.failed) return { title, sub: `${c.failed} 個功能沒列進來，下面可以再讀一次` };
+    return { title, sub: '有新的事會列在這裡' };
+  }
+  const parts = [c.overdue ? `${c.overdue} 件已逾期` : '', c.today ? `${c.today} 件今天要完成` : ''].filter(Boolean);
+  return { title: `還有 ${c.total} 件事要處理`, sub: [parts.length ? parts.join('，') : '沒有逾期，這週內完成就好', wait, bad].filter(Boolean).join('；') };
+}

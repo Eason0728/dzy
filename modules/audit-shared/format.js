@@ -208,7 +208,63 @@
     return { count: count, stores: n, byStore: byStore };
   }
 
+  // ── 手機版總覽（2026-12-23 手機版改版；只算畫面文字，不改任何資料） ─────────────
+
+  // mobileSentence({summary（overviewSummary 的回傳）, month（本月）, verb:'盤點'|'稽核', restText:'不抽查'|'輪休', trackCount?（營運稽核才給）})
+  // → {title, sub}：手機總覽第一句。trackCount 沒給＝盤點抽查（小字講期限與進度）。
+  function mobileSentence(o) {
+    var s = o.summary;
+    var m = Number(String(o.month).slice(5));
+    var verb = o.verb;
+    var hasTrack = typeof o.trackCount === 'number';
+    var track = !hasTrack ? '' : (o.trackCount > 0 ? o.trackCount + ' 項追蹤未完成' : '沒有追蹤中的項目');
+    var progress = s.done + ' / ' + s.due + ' 家';
+    var rest = s.rest > 0 ? '（另有 ' + s.rest + ' 家本月' + o.restText + '）' : '';
+    if (!s.total) return { title: '目前沒有門市', sub: track };
+    if (s.pending.length) {
+      return {
+        title: m + ' 月還有 ' + s.pending.length + ' 家沒' + verb,
+        sub: (hasTrack ? track : '月底前要完成') + '，目前 ' + progress + rest
+      };
+    }
+    var lead = hasTrack ? track + '，' : '';
+    if (!s.due) return { title: m + ' 月沒有要' + verb + '的店', sub: lead + s.rest + ' 家本月都' + o.restText };
+    return { title: m + ' 月都' + verb + '完了', sub: lead + '本月 ' + progress + '已完成' + rest };
+  }
+
+  // monthText('2026-07', '2026-12') → '7 月'；不同年帶年份：monthText('2026-12', '2027-01') → '2026 年 12 月'
+  function monthText(month, currentMonthStr) {
+    var y = String(month).slice(0, 4);
+    var m = Number(String(month).slice(5)) + ' 月';
+    return y === String(currentMonthStr).slice(0, 4) ? m : y + ' 年 ' + m;
+  }
+
+  // opsTrackItems({stores, records, details}) → [{store, name, month, text, record_key}]
+  // 跟 opsTrackSummary 同一套算法（每家店最新一筆已稽核紀錄裡 track===true 的明細），只是逐列列出、照店的順序。
+  function opsTrackItems(o) {
+    var latest = {};
+    (o.records || []).forEach(function (r) {
+      if (r.status !== '已稽核') return;
+      var prev = latest[r.store];
+      if (!prev || r.month > prev.month) latest[r.store] = r;
+    });
+    var out = [];
+    (o.stores || []).slice().sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
+      var r = latest[s.code];
+      if (!r) return;
+      (o.details || []).forEach(function (d) {
+        if (d.record_key === r.record_key && d.track === true) {
+          out.push({ store: s.code, name: s.name, month: r.month, text: d.text, record_key: r.record_key });
+        }
+      });
+    });
+    return out;
+  }
+
   var Format = {
+    mobileSentence: mobileSentence,
+    monthText: monthText,
+    opsTrackItems: opsTrackItems,
     recordKey: recordKey,
     monthLabel: monthLabel,
     correctRate: correctRate,

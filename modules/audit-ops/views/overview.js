@@ -19,6 +19,7 @@
  * 「本月不稽核」（按下先跳確認框、不填原因），標記後列在下面的「本月不稽核」清單、可按「取消」。
  * 後端 action＝markOpsRest／cancelOpsRest，紀錄寫在營運稽核紀錄、狀態值沿用「輪休」（畫面一律叫本月不稽核）。
  * 這裡用平台的 ctx.ui.confirm，不搬 audit-stock 那組可選任意月份的表單。
+ * 手機版（≤860px）沒有黃色區塊，改在清單下方放「標記本月不稽核」連結：同一個確認框加選店欄（2026-12-24）。
  *
  * 角色判斷：舊版用 app.state.role === 'accountant' 決定要不要顯示「開始稽核」鈕。
  * 新系統改用 ctx.can('audit.write')，理由同 audit-stock/views/overview.js 的檔頭說明
@@ -38,6 +39,8 @@ import * as sharedApi from '../../audit-shared/api.js';
 import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
 import { auditYears, defaultYear } from '../../audit-shared/years.js';
+
+const el = sharedApi.auEl;
 
 // 年份下拉＝2026 起到今年（台北時間）每一年、預設今年（2026-12-23 起不再寫死；兩個稽核模組共用 audit-shared/years.js）
 
@@ -77,7 +80,8 @@ export function mountOverview(root, ctx) {
       startStore: (store, month) => { ctx.nav('fill', { store, month }); },
       restStore: (store, month) => { markRest(store, month); },
       cancelRest: (store, month) => { sendRest('cancelOpsRest', store, month); },
-      cell: (store, month) => { ctx.nav('report', { store, month }); }
+      cell: (store, month) => { ctx.nav('report', { store, month }); },
+      markThis: () => { markThisMonth(); }
     }
   });
 
@@ -89,6 +93,38 @@ export function mountOverview(root, ctx) {
     return (n > 0 ? '+' : '−') + Math.abs(n);
   }
 
+  /** 這個月標成不稽核的店（照店的順序） */
+  function restingStores(stores, month) {
+    return stores
+      .filter((s) => records.some((r) => r.store === s.code && r.month === month && r.status === '輪休'))
+      .map((s) => ({ code: s.code, name: s.name }));
+  }
+
+  /** 手機版第一句與清單（2026-12-23）：一律講「現在這個月」，跟工具列選哪一年無關。 */
+  function buildMobile(stores) {
+    const cur = currentYm();
+    const sum = Format.overviewSummary({ stores, records, month: cur, rateKey: 'pass_rate' });
+    const items = Format.opsTrackItems({ stores, records, details });
+    const text = Format.mobileSentence({ summary: sum, month: cur, verb: '稽核', restText: '不稽核', trackCount: items.length });
+    const drafts = draftOwner ? listDrafts(draftOwner).filter((d) => d.month === cur) : [];
+    return {
+      title: text.title,
+      sub: text.sub,
+      month: cur,
+      resting: restingStores(stores, cur),
+      todoLabel: canWrite ? '選一家開始' : '還沒稽核的店',
+      rows: sum.pending.map((p) => {
+        let line = p.last ? '上次 ' + Format.monthText(p.last.month, cur) + '，合格率 ' + p.last.rate + '%' : '還沒有紀錄';
+        const n = drafts.filter((d) => d.store === p.code).length;
+        if (n > 0) line += '，有 ' + n + ' 份沒送出的草稿';
+        // 能填的人點了直接填本月；只能看的人點了看上次那份報告，沒有紀錄就不能點
+        const act = canWrite ? 'fill' : (p.last ? 'report' : null);
+        return { code: p.code, name: p.name, sub: line, act, month: canWrite ? cur : (p.last ? p.last.month : '') };
+      }),
+      track: items.map((t) => ({ store: t.store, month: t.month, text: t.text, sub: t.name + '，' + Format.monthText(t.month, cur) + '稽核' }))
+    };
+  }
+
   function buildModel() {
     const year = shell.getYear();
     const stores = (config.stores || []).slice().sort((a, b) => a.order - b.order);
@@ -98,7 +134,7 @@ export function mountOverview(root, ctx) {
     const model = {
       year, thisMonth, stores, records,
       prevMonth: thisMonth ? Format.prevMonth(thisMonth) : '',
-      kpis: [], pending: [], resting: []
+      kpis: [], pending: [], resting: [], mobile: buildMobile(stores)
     };
     if (!thisMonth) {
       model.kpis = [
@@ -136,9 +172,7 @@ export function mountOverview(root, ctx) {
       if (n > 0) parts.push('有 ' + n + ' 份沒送出的草稿');
       return { code: p.code, name: p.name, sub: parts.join(' · ') };
     });
-    model.resting = stores
-      .filter((s) => records.some((r) => r.store === s.code && r.month === thisMonth && r.status === '輪休'))
-      .map((s) => ({ code: s.code, name: s.name }));
+    model.resting = restingStores(stores, thisMonth);
     return model;
   }
 
@@ -152,15 +186,47 @@ export function mountOverview(root, ctx) {
 
   let busy = false; // 確認框開著或請求送出中，不收第二次點擊
 
+  function restQuestion(store, month) {
+    const info = (config.stores || []).find((s) => s.code === store);
+    const name = info ? info.name : store;
+    return '「' + name + '」' + month.slice(0, 4) + ' 年 ' + Number(month.slice(5)) + ' 月要標記為「本月不稽核」嗎？';
+  }
+
   async function markRest(store, month) {
     if (busy) return;
     busy = true;
-    const info = (config.stores || []).find((s) => s.code === store);
-    const name = info ? info.name : store;
-    const yes = await ctx.ui.confirm('「' + name + '」' + month.slice(0, 4) + ' 年 ' + Number(month.slice(5)) + ' 月要標記為「本月不稽核」嗎？');
+    const yes = await ctx.ui.confirm(restQuestion(store, month));
     busy = false;
     if (destroyed || !yes) return;
     await sendRest('markOpsRest', store, month);
+  }
+
+  let restDialog = null; // 開著的選店確認框（手機），卸載時要關掉
+
+  /** 手機清單下方的「標記本月不稽核」：同一個確認框（ctx.ui.confirm 底下就是這個 dialog），多一個選店欄、預選第一家還沒做的。 */
+  async function markThisMonth() {
+    if (busy) return;
+    const month = currentYm();
+    const stores = (config.stores || []).slice().sort((a, b) => a.order - b.order);
+    const pending = Format.overviewSummary({ stores, records, month, rateKey: 'pass_rate' }).pending;
+    if (!pending.length) return;
+    busy = true;
+    const select = el('select', { id: 'ops-rest-store', class: 'input' }, pending.map((p) => el('option', { value: p.code, text: p.name })));
+    select.value = pending[0].code;
+    const question = el('p', { 'data-role': 'ops-rest-question', text: restQuestion(select.value, month) });
+    select.addEventListener('change', () => { question.textContent = restQuestion(select.value, month); });
+    restDialog = ctx.ui.dialog({
+      body: el('div', { class: 'stack' }, [
+        question,
+        el('div', { class: 'field' }, [el('label', { for: 'ops-rest-store', class: 'field-label', text: '店別' }), select])
+      ]),
+      actions: [{ label: '取消', value: false, variant: 'secondary' }, { label: '確定', value: true, variant: 'primary' }]
+    });
+    const yes = (await restDialog) === true;
+    restDialog = null;
+    busy = false;
+    if (destroyed || !yes) return;
+    await sendRest('markOpsRest', select.value, month);
   }
 
   async function sendRest(action, store, month) {
@@ -192,6 +258,7 @@ export function mountOverview(root, ctx) {
       const res = await sharedApi.getAll(ctx);
       if (destroyed) return;
       if (!res || res.ok !== true) {
+        shell.setStatus('稽核資料讀不到', '請稍後再試');
         ctx.ui.toast((res && res.error) || '發生錯誤，請稍後再試', 'danger');
         return;
       }
@@ -200,6 +267,7 @@ export function mountOverview(root, ctx) {
       details = (res.data && res.data.ops_details) || [];
       renderAll();
     } catch {
+      if (!destroyed) shell.setStatus('稽核資料讀不到', '請稍後再試');
       if (!destroyed) ctx.ui.toast('發生錯誤，請稍後再試', 'danger');
     } finally {
       if (!destroyed) ctx.ui.loading(false);
@@ -210,6 +278,7 @@ export function mountOverview(root, ctx) {
 
   return function unmount() {
     destroyed = true;
+    if (restDialog && restDialog.close) restDialog.close(false);
     shell.destroy();
   };
 }

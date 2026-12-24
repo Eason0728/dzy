@@ -137,7 +137,8 @@ export function mountOverview(root, ctx) {
       startStore: (store, month) => { ctx.nav('fill', { store, month }); },
       restStore: (store, month) => openRestDialog(store, month.slice(5)),
       cell: (store, month) => { ctx.nav('report', { store, month }); },
-      markOther: () => openRestDialog(null, null)
+      markOther: () => openRestDialog(null, null),
+      markThis: () => markThisMonth()
     }
   });
   if (restDialogCard) shell.top.appendChild(restDialogCard);
@@ -154,6 +155,39 @@ export function mountOverview(root, ctx) {
     return (n > 0 ? '+' : '−') + Math.abs(n);
   }
 
+  function thisMonthSummary(stores) {
+    return Format.overviewSummary({ stores, records, month: currentYm(), rateKey: 'correct_rate' });
+  }
+
+  /** 手機版第一句與清單（2026-12-23）：一律講「現在這個月」，跟工具列選哪一年無關。 */
+  function buildMobile(stores) {
+    const cur = currentYm();
+    const sum = thisMonthSummary(stores);
+    const text = Format.mobileSentence({ summary: sum, month: cur, verb: '盤點', restText: '不抽查' });
+    const drafts = draftOwner ? listDrafts(draftOwner).filter((d) => d.month === cur) : [];
+    return {
+      title: text.title,
+      sub: text.sub,
+      todoLabel: canWrite ? '選一家開始' : '還沒盤點的店',
+      rows: sum.pending.map((p) => {
+        let line = p.last ? '上次 ' + Format.monthText(p.last.month, cur) + '，' + p.last.rate + ' 分' : '還沒有紀錄';
+        const n = drafts.filter((d) => d.store === p.code).length;
+        if (n > 0) line += '，有 ' + n + ' 份沒送出的草稿';
+        // 能填的人點了直接填本月；只能看的人點了看上次那份報告，沒有紀錄就不能點
+        const act = canWrite ? 'fill' : (p.last ? 'report' : null);
+        return { code: p.code, name: p.name, sub: line, act, month: canWrite ? cur : (p.last ? p.last.month : '') };
+      })
+    };
+  }
+
+  /** 手機清單下方的「標記本月不抽查」：同一張確認表單，年份切回今年、月份本月、店預選第一家還沒做的。 */
+  function markThisMonth() {
+    const cur = currentYm();
+    if (shell.getYear() !== cur.slice(0, 4)) shell.setYear(cur.slice(0, 4));
+    const first = thisMonthSummary(sortedStores()).pending[0];
+    openRestDialog(first ? first.code : null, cur.slice(5));
+  }
+
   function buildModel() {
     const year = shell.getYear();
     const stores = sortedStores();
@@ -163,7 +197,7 @@ export function mountOverview(root, ctx) {
     const model = {
       year, thisMonth, stores, records,
       prevMonth: thisMonth ? Format.prevMonth(thisMonth) : '',
-      kpis: [], pending: []
+      kpis: [], pending: [], mobile: buildMobile(stores)
     };
     if (!thisMonth) {
       model.kpis = [
@@ -237,6 +271,7 @@ export function mountOverview(root, ctx) {
       const res = await sharedApi.getAll(ctx);
       if (destroyed) return;
       if (!res || res.ok !== true) {
+        shell.setStatus('盤點資料讀不到', '請稍後再試');
         ctx.ui.toast((res && res.error) || '發生錯誤，請稍後再試', 'danger');
         return;
       }
@@ -244,6 +279,7 @@ export function mountOverview(root, ctx) {
       records = (res.data && res.data.records) || [];
       renderAll();
     } catch {
+      if (!destroyed) shell.setStatus('盤點資料讀不到', '請稍後再試');
       if (!destroyed) ctx.ui.toast('發生錯誤，請稍後再試', 'danger');
     } finally {
       if (!destroyed) ctx.ui.loading(false);

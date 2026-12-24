@@ -328,6 +328,9 @@ td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
 /* ---- 對話框卡片（本月不抽查）：放在工具列下面 ---- */
 .au-dlg{margin:0;max-width:560px}
 
+/* ---- 手機版改版（2026-12-23）：總覽的現況句子＋點一列就做；電腦版這些節點一律不顯示 ---- */
+.au-m{display:none}
+
 @media (max-width:860px){
   .au-bar .au-mark{order:3;flex:1 1 100%;margin:0;text-align:right}
   .au-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -345,7 +348,80 @@ td.grid-cell[data-clickable="1"]:hover .au-sc{border-color:currentColor}
   .au-grid thead th:first-child,.au-grid tbody th{width:116px;padding-left:12px}
   .au-ct,.au-legend,.au-note{padding-left:12px;padding-right:12px}
 }
+` + auMobileCss();
+
+// 手機版改版（2026-12-23）的顏色、圓角、按鈕高度，以及總覽重排。一律 screen＋860px：列印與電腦版不受影響。
+// --ma-* 由平台定義（platform/css/mobile-a.css），這裡每個都帶後備值。用函式宣告是因為 AU_CSS 在它前面就要呼叫。
+function auMobileCss() {
+  const line = 'var(--ma-line, #e0e5eb)';
+  const soft = 'var(--ma-soft, #e2e7ee)';
+  const rCard = 'var(--ma-r-card, 14px)';
+  const rBtn = 'var(--ma-r-btn, 11px)';
+  return `
+@media screen and (max-width:860px){
+  .au-root,.au-mcard{--ink:var(--ma-text, #14243a);--muted:var(--ma-sub, #566477);--line:${line};--hairline:${line};--bg:var(--ma-bg, #eef1f5);--card:#fff;--brand:var(--ma-main, #1d4b80);--brand-dark:var(--ma-main, #1d4b80);--brand-light:${soft};--danger:var(--ma-red, #c4281c);color:var(--ink)}
+  .au-mcard.card{border:0;border-radius:${rCard};box-shadow:none}
+  .au-root .au-card,.au-root .auo-listcard,.au-root .auo-sum{border-radius:${rCard};box-shadow:none}
+  .au-root .au-pend{background:var(--card);border-color:transparent;border-radius:${rCard}}
+  .au-root .au-ps,.au-root .au-dh{color:var(--muted)}
+  .au-root .au-pi,.au-root .au-dr{border-top-color:${line}}
+  .au-root .au-fold,.au-root.au-root .au-warn.tag{border-radius:${rCard}}
+  .au-root.au-root .btn,.au-mcard.au-mcard .btn{min-height:44px;border-radius:${rBtn}}
+  .au-root.au-root .btn.btn-secondary{background:${soft};border-color:transparent;color:var(--ink)}
+  .au-root .au-sel,.au-root input.au-in,.au-root .au-selw.is-fill .au-sel,.au-root .auo-inw{min-height:44px;border-radius:${rBtn}}
+  .au-root textarea.au-in,.au-root .auo-note{border-radius:${rBtn}}
+  .au-root .au-seg,.au-root .auo-seg{border-radius:${rBtn};background:${soft}}
+  .au-root .au-seg .au-sgb,.au-root .auo-seg .ops-vbtn{min-height:44px;border-radius:9px}
+  .au-root .au-dots,.au-root .auo-list .ops-tbtn{min-width:44px;min-height:44px;border-radius:${rBtn}}
+  .au-root .au-link,.au-root .au-dr .audit-draft-resume,.au-root .auo-tag,.au-root .auo-draft{min-height:44px}
+  .au-root .au-mr{min-height:62px}
+
+  /* ---- 總覽重排：現況句子 → 清單 → 其他資訊 ---- */
+  .au-root > .au-m{display:block}
+  .au-root > .au-m[hidden]{display:none}
+  .au-root > .au-mhead{order:1}
+  .au-root > [data-role="au-mtodo"]{order:2}
+  .au-root > .au-mmark{order:3;align-self:flex-start}
+  .au-root > [data-role="au-rest"]{order:3}
+  .au-root > [data-role="au-rest"]:empty{display:none}
+  .au-root > [data-role="au-top"]{order:4}
+  .au-root > [data-role="au-mtrack"]{order:5}
+  .au-root > .au-mmore{order:6}
+  .au-root > .au-bar.overview-toolbar{order:7}
+  .au-root > .au-kpis{order:8}
+  .au-root > .au-mob{order:9}
+  .au-root > .au-gridcard{order:10}
+  .au-root > [data-role="au-pend"],.au-root > [data-role="au-top"]:not(:has(> :not([hidden]))){display:none}
+  .au-root[data-role="au-root"]:not([data-ready="1"]) > .au-kpis,
+  .au-root[data-role="au-root"]:not([data-ready="1"]) > .au-mob{display:none}
+  .au-mtitle{margin:6px 0 0;font-size:calc(22px * var(--fz));font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+  .au-msub{margin:4px 0 0;font-size:calc(14px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+  .au-mlab{margin:4px 2px 8px;font-size:calc(13.5px * var(--fz));font-weight:700;color:var(--muted)}
+  .au-mlist{background:var(--card);border-radius:${rCard};overflow:hidden}
+  .au-mrowb{display:flex;align-items:center;gap:12px;width:100%;min-height:62px;margin:0;padding:10px 16px;border:0;background:none;color:var(--ink);font:inherit;text-align:left}
+  button.au-mrowb{cursor:pointer}
+  button.au-mrowb:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+  .au-mrowb + .au-mrowb{border-top:1px solid ${line}}
+  .au-mtx{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .au-mtx b{font-size:calc(16px * var(--fz));overflow-wrap:anywhere}
+  .au-mtx span{font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+  .au-chev{flex:0 0 auto;width:8px;height:8px;margin-right:3px;border:solid var(--muted);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+  .au-root > .au-mmark{min-height:44px;border:0;background:none;padding:0 2px;font:inherit;font-size:calc(14.5px * var(--fz));font-weight:700;color:var(--brand);cursor:pointer}
+  .au-root > .au-mmore{margin:8px 2px -4px;font-size:calc(13.5px * var(--fz));font-weight:700;color:var(--muted)}
+  .au-root > .au-bar.overview-toolbar .au-add{background:${soft};border-color:transparent;color:var(--ink)}
+  .au-root > .au-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .au-root > .au-kpis .au-kpi:nth-child(1),.au-root > .au-kpis .au-kpi:nth-child(3){display:none}
+  .au-root > .au-kpis .au-kpi:nth-child(2){border-left:0}
+  .au-root > .au-kpis .au-kpi:nth-child(4){display:block}
+  .au-root .au-dlg{scroll-margin-bottom:110px}
+}
 `;
+}
+
+/** 不在 .au-root 裡的頁面（營運稽核「我的門市」）只要顏色、圓角、按鈕高度時用。 */
+export function auMobileStyleText() {
+  return auMobileCss();
+}
 
 /** 建 DOM 節點（hidden 走 IDL 屬性；text 走 textContent，不經 innerHTML，店名等後端字串不會被當 HTML）。 */
 export function auEl(tag, attrs, children) {
@@ -825,9 +901,44 @@ export function createOverviewShell(root, ctx, cfg) {
     mobList
   ]);
 
+  // ---- 手機版（2026-12-23）：現況句子、點一列就做、不抽查連結、追蹤清單 ----
+  // 只在手機寬度（≤860px）才放進畫面：電腦版的 DOM 維持原樣（藏起來的重複店名會讓電腦版照文字找元素時找錯）。
+  const narrowMq = typeof window !== 'undefined' && window && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 860px)') : null;
+  const isNarrow = () => !!(narrowMq && narrowMq.matches);
+  const mTitle = auEl('h2', { class: 'au-mtitle', text: '讀取中…' });
+  const mSub = auEl('p', { class: 'au-msub', hidden: true });
+  const mHead = auEl('div', { class: 'au-m au-mhead', 'data-role': 'au-mhead', 'aria-live': 'polite' }, [mTitle, mSub]);
+  const mTodo = auEl('div', { class: 'au-m', 'data-role': 'au-mtodo', hidden: true });
+  const mMark = cfg.canWrite && cfg.hasRest
+    ? auEl('button', { type: 'button', class: 'au-m au-mmark', 'data-act': 'm-mark', text: '標記' + (cfg.restLabel || '本月不抽查'), hidden: true })
+    : null;
+  const mTrack = auEl('div', { class: 'au-m', 'data-role': 'au-mtrack', hidden: true });
+  const mMore = auEl('div', { class: 'au-m au-mmore', text: '本月結果與全年', hidden: true });
+  const onMMark = () => { if (on.markThis) on.markThis(); };
+  if (mMark) mMark.addEventListener('click', onMMark);
+
+  const mNodes = [mHead, mTodo, mMark, mTrack, mMore].filter(Boolean);
+
   [bar, top, kpiHost, pendHost, restHost, mobCard, gridCard].forEach((n) => { if (n) wrapEl.appendChild(n); });
   root.appendChild(styleEl);
   root.appendChild(wrapEl);
+
+  /** 依目前寬度放進或拿掉手機節點（轉橫、拉視窗跨過 860px 時也會跟著換）。 */
+  function syncMobileNodes() {
+    const narrow = isNarrow();
+    mNodes.forEach((n) => {
+      if (narrow && n.parentNode !== wrapEl) {
+        if (typeof wrapEl.insertBefore === 'function') wrapEl.insertBefore(n, bar);
+        else wrapEl.appendChild(n);
+      } else if (!narrow && n.parentNode === wrapEl) wrapEl.removeChild(n);
+    });
+    if (narrow) renderMobileTop();
+    if (model) renderResting(); // 清單講哪一個月跟寬度有關，跨過 860px 要重畫
+  }
+  const onMqChange = () => syncMobileNodes();
+  if (narrowMq && typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', onMqChange);
+  syncMobileNodes();
 
   // ============================================================
   // 渲染
@@ -897,8 +1008,11 @@ export function createOverviewShell(root, ctx, cfg) {
   // 本月標成不做的店（目前只有營運稽核給 model.resting）：列出來，有寫入權限的人可按「取消」
   function renderResting() {
     auClear(restHost);
-    const list = model.resting || [];
-    if (!model.thisMonth || !list.length) return;
+    // 手機一律講「現在這個月」（同第一句，不受年份下拉影響）；電腦版跟著年份下拉
+    const mob = isNarrow() && model.mobile && model.mobile.resting ? model.mobile : null;
+    const list = mob ? mob.resting : (model.resting || []);
+    const month = mob ? mob.month : model.thisMonth;
+    if (!month || !list.length) return;
     const card = auEl('div', { class: 'au-card au-resting', 'data-role': 'au-resting' }, [
       auEl('div', { class: 'au-ct', text: cfg.restText + ' ' + list.length + ' 家' })
     ]);
@@ -906,7 +1020,7 @@ export function createOverviewShell(root, ctx, cfg) {
       let btn = null;
       if (cfg.canWrite) {
         btn = auEl('button', { type: 'button', class: 'btn btn-secondary', 'data-act': 'cancel-rest', 'data-store': s.code, text: '取消' });
-        btn.addEventListener('click', () => { if (on.cancelRest) on.cancelRest(s.code, model.thisMonth); });
+        btn.addEventListener('click', () => { if (on.cancelRest) on.cancelRest(s.code, month); });
       }
       card.appendChild(auEl('div', { class: 'au-mr', 'data-store': s.code }, [
         auEl('div', { class: 'au-mn' }, [auEl('b', { text: s.name })]),
@@ -984,8 +1098,51 @@ export function createOverviewShell(root, ctx, cfg) {
     });
   }
 
+  function setHead(title, sub) {
+    mTitle.textContent = title;
+    mSub.textContent = sub || '';
+    mSub.hidden = !sub;
+  }
+
+  /** 手機清單的一列：有 onClick 就是按鈕（帶右箭頭），沒有就只是一列字。 */
+  function mRow(main, sub, attrs, onClick) {
+    const node = auEl(onClick ? 'button' : 'div', Object.assign({ class: 'au-mrowb' }, onClick ? { type: 'button' } : {}, attrs), [
+      auEl('span', { class: 'au-mtx' }, [auEl('b', { text: main }), auEl('span', { text: sub })]),
+      onClick ? auEl('i', { class: 'au-chev', 'aria-hidden': 'true' }) : null
+    ]);
+    if (onClick) node.addEventListener('click', onClick);
+    return node;
+  }
+
+  function mSection(host, label, rows) {
+    auClear(host);
+    host.hidden = !rows.length;
+    if (!rows.length) return;
+    host.appendChild(auEl('div', { class: 'au-mlab', text: label }));
+    host.appendChild(auEl('div', { class: 'au-mlist' }, rows));
+  }
+
+  function renderMobileTop() {
+    const m = model && model.mobile;
+    if (!m || !isNarrow()) return;
+    setHead(m.title, m.sub);
+    mSection(mTodo, m.todoLabel, (m.rows || []).map((r) => {
+      let click = null;
+      if (r.act === 'fill') click = () => { if (on.startStore) on.startStore(r.code, r.month); };
+      else if (r.act === 'report') click = () => { if (on.cell) on.cell(r.code, r.month); };
+      return mRow(r.name, r.sub, { 'data-store': r.code, 'data-act': r.act ? 'm-' + r.act : null }, click);
+    }));
+    if (mMark) mMark.hidden = !(m.rows || []).length;
+    const track = m.track || [];
+    mSection(mTrack, '追蹤未完成（' + track.length + ' 項）', track.map((t) =>
+      mRow(t.text, t.sub, { 'data-store': t.store, 'data-act': 'm-track' }, () => { if (on.cell) on.cell(t.store, t.month); })));
+    mMore.hidden = false;
+  }
+
   function render() {
     if (!model) return;
+    wrapEl.setAttribute('data-ready', '1');
+    renderMobileTop();
     renderKpis();
     renderPending();
     renderResting();
@@ -1016,11 +1173,20 @@ export function createOverviewShell(root, ctx, cfg) {
     el: wrapEl,
     top,
     getYear: () => year,
+    setYear(y) {
+      if (cfg.years.indexOf(y) === -1) return;
+      yearSelect.value = y;
+      onYearChange();
+    },
     setModel(m) { model = m; render(); },
+    /** 手機第一句：還沒有資料（讀取中／讀不到）時如實寫，不可當成 0 家。 */
+    setStatus(title, sub) { if (!model) setHead(title, sub); },
     destroy() {
       yearSelect.removeEventListener('change', onYearChange);
       if (startBtn) startBtn.removeEventListener('click', onStart);
       if (markBtn) markBtn.removeEventListener('click', onMark);
+      if (mMark) mMark.removeEventListener('click', onMMark);
+      if (narrowMq && typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onMqChange);
       fullBtn.removeEventListener('click', onShowFull);
       backBtn.removeEventListener('click', onHideFull);
       if (wrapEl.parentNode) wrapEl.parentNode.removeChild(wrapEl);

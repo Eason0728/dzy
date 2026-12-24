@@ -179,6 +179,12 @@ class FakeElement extends withEvents(Object) {
   hasAttribute(name) {
     return Object.prototype.hasOwnProperty.call(this._attrs, name);
   }
+  insertBefore(node, ref) {
+    const i = ref ? this.children.indexOf(ref) : -1;
+    this.appendChild(node);
+    if (i >= 0) { this.children.splice(this.children.indexOf(node), 1); this.children.splice(i, 0, node); }
+    return node;
+  }
   removeAttribute(name) {
     delete this._attrs[name];
   }
@@ -1570,178 +1576,357 @@ await at('已有 alerts() 的模組逾時：照舊顯示「暫時讀不到」，
 });
 
 // ============================================================
-// 分頁列（2026-12-19，營運工具改外觀第 2、4 點；所有模組共用同一條分頁列）
-//   - 全部分頁一律在 DOM（電腦版照舊全部可點）；第 5 個起加 vt-over（手機 CSS 藏起來）、改放「⋯」選單
-//   - ≤4 個：沒有「⋯」；>4 個：有「⋯」，點開才建選單，選單內是第 5 個起
-//   - 選中分頁在「⋯」裡：「⋯」變選中樣式、選單裡那項打勾
-//   - manifest.tabLink：連結在分頁最後面（CSS 靠右）、手機放進「⋯」選單
+// 分頁列與手機圖示頁（2026-12-19 分頁列；2026-12-23 手機版 A 版取代「一排四個＋⋯」）
+//   電腦：全部分頁都在分頁列、manifest.tabLink 在最右邊；沒有圖示頁
+//   手機（假 matchMedia＝窄、假 history）：三項以上先出現圖示頁、兩項保留上方切換、一項直接進；
+//     返回順序 某一項 → 圖示頁 → 原本的殼頁面，左上角返回與瀏覽器返回到同一個地方
 // ============================================================
 
 const vtNames = ['一', '二', '三', '四', '五', '六', '七', '八'];
 const vtViews = (n) => vtNames.slice(0, n).map((x, i) => ({ id: 'v' + (i + 1), name: '分頁' + x, requires: [] }));
 const vtNav = (appEl) => appEl.querySelector('[data-role="view-nav"]');
 const vtTabs = (appEl) => findAllDescendants(vtNav(appEl), (n) => n.classList && n.classList.contains('nav-item'));
-const vtMore = (appEl) => findDescendant(vtNav(appEl), (n) => n.classList && n.classList.contains('vt-more'));
-const vtMenu = (appEl) => findDescendant(vtNav(appEl), (n) => n.getAttribute && n.getAttribute('data-role') === 'view-menu');
-const vtOpenModule = async (m, hash) => {
+const vtLink = (appEl) => findDescendant(vtNav(appEl), (n) => n.classList && n.classList.contains('vt-link'));
+const icMenu = (appEl) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'icon-menu');
+const icItems = (appEl) => (icMenu(appEl) ? findAllDescendants(icMenu(appEl), (n) => n.getAttribute && n.getAttribute('data-role') === 'icon-tile') : []);
+const mTitle = (appEl) => findDescendant(appEl, (n) => n.className === 'm-title');
+const mBack = (appEl) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-m-act') === 'back');
+const mTab = (appEl, id) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-m-tab') === id);
+const vtOpenModule = async (m, hash, before) => {
   MODULES.push({ load: () => Promise.resolve({ default: m }) });
   seedSession({ id: 'u190', name: '測試員', role: 'manager', node: '' }, [m.ns + '.read']);
+  if (before) before();
   await freshShellImport();
   await flush();
   const appEl = getAppEl();
-  fakeWindow.location.hash = hash;
+  if (hash) fakeWindow.location.hash = hash;
   await flush();
   return appEl;
 };
 
-for (const n of [1, 2, 4]) {
-  await at(`分頁列：${n} 個分頁（≤4）→ 全部直接顯示，沒有「⋯」、沒有被收起來的`, async () => {
+for (const n of [1, 2, 4, 5, 8]) {
+  await at(`分頁列（電腦）：${n} 個分頁全部直接顯示，沒有圖示頁、沒有「⋯」`, async () => {
     await resetGlobalState();
     const m = makeManifest({ id: 'demo-vt' + n, ns: 'demovt' + n, requires: ['demovt' + n + '.read'], views: vtViews(n), body: { mount: async () => undefined } });
-    const appEl = await vtOpenModule(m, `#/demo-vt${n}/v1`);
-    assert.equal(vtTabs(appEl).length, n);
-    assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('vt-over')).length, 0);
-    assert.equal(vtMore(appEl), null, '沒有「⋯」');
-    assert.equal(findDescendant(vtNav(appEl), (x) => x.classList && x.classList.contains('vt-link')), null, '沒設 tabLink 就沒有連結');
-  });
-}
-
-for (const n of [5, 8]) {
-  await at(`分頁列：${n} 個分頁（>4）→ 前 4 個直接顯示，其餘 ${n - 4} 個標 vt-over 並放進「⋯」；每個分頁在選單展開後都點得到`, async () => {
-    await resetGlobalState();
-    const m = makeManifest({ id: 'demo-vt' + n, ns: 'demovt' + n, requires: ['demovt' + n + '.read'], views: vtViews(n), body: { mount: async () => undefined } });
-    const appEl = await vtOpenModule(m, `#/demo-vt${n}/v1`);
-    const tabs = vtTabs(appEl);
-    assert.equal(tabs.length, n, '電腦版：全部分頁仍在（照舊）');
-    assert.deepEqual(tabs.map((b) => b.classList.contains('vt-over')), tabs.map((_, i) => i >= 4), '第 5 個起才標 vt-over');
-    const more = vtMore(appEl);
-    assert.ok(more, '有「⋯」');
-    assert.equal(more.getAttribute('aria-expanded'), 'false');
-    assert.ok(!more.classList.contains('is-active'), '目前在第 1 個分頁 → 「⋯」不是選中樣式');
-    assert.equal(vtMenu(appEl), null, '選單沒展開時不建項目（DOM 裡每個分頁只有一份）');
-    assert.equal(findAllDescendants(vtNav(appEl), (x) => x.getAttribute && x.getAttribute('data-view') === 'v5').length, 1);
-    dispatchClick(more);
-    await flush();
-    const menu = vtMenu(appEl);
-    assert.ok(menu, '點「⋯」→ 展開選單');
-    assert.equal(vtMore(appEl).getAttribute('aria-expanded'), 'true');
-    const items = findAllDescendants(menu, (x) => x.getAttribute && x.getAttribute('data-view'));
-    assert.deepEqual(items.map((x) => x.getAttribute('data-view')), vtViews(n).slice(4).map((v) => v.id), '選單＝第 5 個起，順序照舊');
-    // 選單裡最後一個分頁點了會到那一頁，選單收起
-    const last = items[items.length - 1];
-    dispatchClick(last);
+    const appEl = await vtOpenModule(m, `#/demo-vt${n}`);
+    assert.deepEqual(vtTabs(appEl).map((b) => b.getAttribute('data-view')), vtViews(n).map((v) => v.id));
+    assert.equal(icMenu(appEl), null, '電腦版 #/<功能> 照舊＝第一個分頁');
+    assert.ok(vtTabs(appEl)[0].classList.contains('is-active'));
+    assert.equal(findDescendant(vtNav(appEl), (x) => x.classList && x.classList.contains('vt-more')), null);
+    assert.equal(vtLink(appEl), null, '沒設 tabLink 就沒有連結');
+    dispatchClick(vtTabs(appEl)[n - 1]);
     await flush();
     assert.equal(fakeWindow.location.hash, `#/demo-vt${n}/v${n}`);
-    assert.equal(vtMenu(appEl), null, '點選單項目後收起');
-    assert.ok(vtMore(appEl).classList.contains('is-active'), '目前分頁在「⋯」裡 → 「⋯」變選中樣式');
-    assert.match(vtMore(appEl).getAttribute('aria-label'), new RegExp('目前在：分頁' + vtNames[n - 1]));
-    assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('is-active')).length, 1, '被收起來的那顆（手機藏起來）仍保有選中標記，電腦版照舊亮');
-    // 再展開：那一項打勾（is-active + aria-current）
-    dispatchClick(vtMore(appEl));
-    await flush();
-    const cur = findAllDescendants(vtMenu(appEl), (x) => x.classList && x.classList.contains('is-active'));
-    assert.equal(cur.length, 1);
-    assert.equal(cur[0].getAttribute('data-view'), 'v' + n);
-    assert.equal(cur[0].getAttribute('aria-current'), 'page');
-    // 再點「⋯」收起
-    dispatchClick(vtMore(appEl));
-    await flush();
-    assert.equal(vtMenu(appEl), null);
+    assert.deepEqual(vtTabs(appEl).filter((b) => b.classList.contains('is-active')).map((b) => b.getAttribute('data-view')), ['v' + n]);
   });
 }
 
-await at('分頁列：選中第 1～4 個分頁時，「⋯」不是選中樣式；點別處與按 Esc 會收起選單', async () => {
-  await resetGlobalState();
-  const m = makeManifest({ id: 'demo-vtx', ns: 'demovtx', requires: ['demovtx.read'], views: vtViews(6), body: { mount: async () => undefined } });
-  const appEl = await vtOpenModule(m, '#/demo-vtx/v4');
-  assert.ok(!vtMore(appEl).classList.contains('is-active'));
-  dispatchClick(vtMore(appEl));
-  await flush();
-  assert.ok(vtMenu(appEl));
-  // 點別處（document 層）→ 收起
-  const outside = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'view-content');
-  fakeDocument.dispatchEvent(makeEvent('click', { bubbles: true, target: outside }));   // 測試用的假 DOM 不會把事件冒泡到 document，直接送
-  await flush();
-  assert.equal(vtMenu(appEl), null, '點別處收起');
-  // Esc 收起
-  dispatchClick(vtMore(appEl));
-  await flush();
-  assert.ok(vtMenu(appEl));
-  fakeDocument.dispatchEvent(makeEvent('keydown', { bubbles: true, key: 'Escape' }));
-  await flush();
-  assert.equal(vtMenu(appEl), null, 'Esc 收起');
-});
+const LINK = { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' };
 
-await at('分頁列：manifest.tabLink → 連結在分頁最後面（電腦靠右）；手機收進「⋯」選單的最後一項；只有 ≤4 個分頁也有「⋯」放連結', async () => {
-  await resetGlobalState();
-  const link = { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' };
-  const m = { ...makeManifest({ id: 'demo-vtl', ns: 'demovtl', requires: ['demovtl.read'], views: vtViews(3), body: { mount: async () => undefined } }), tabLink: link };
-  const appEl = await vtOpenModule(m, '#/demo-vtl/v1');
-  const nav = vtNav(appEl);
-  const kids = nav.children;
-  const a = kids[tabsLen(kids)];
-  function tabsLen(ks) { return ks.filter((k) => k.classList && k.classList.contains('nav-item')).length; }
-  assert.equal(a.tagName.toLowerCase(), 'a', '連結緊接在分頁按鈕後面');
-  assert.equal(a.getAttribute('href'), link.href);
-  assert.equal(a.getAttribute('target'), '_blank');
-  assert.match(a.getAttribute('rel'), /noopener/);
-  assert.equal(a.textContent, '在新分頁開啟');
-  assert.ok(a.classList.contains('vt-link'));
-  assert.ok(vtMore(appEl), '手機要有「⋯」放連結');
-  assert.ok(!vtMore(appEl).classList.contains('is-active'));
-  assert.equal(vtTabs(appEl).filter((b) => b.classList.contains('vt-over')).length, 0, '3 個分頁都不收');
-  dispatchClick(vtMore(appEl));
-  await flush();
-  const menuKids = vtMenu(appEl).children;
-  assert.equal(menuKids.length, 1, '3 個分頁都在外面，選單裡只有連結');
-  assert.equal(menuKids[0].getAttribute('href'), link.href);
-  assert.equal(menuKids[0].getAttribute('target'), '_blank');
-});
-
-await at('分頁列：動態分頁模組（營運工具）— 分頁由 ctx.tabs 給，>4 個收進「⋯」，被收起的分頁待辦數字用小點提示；連結在最右', async () => {
+await at('分頁列（電腦）：manifest.tabLink 緊接在分頁後面，開新分頁；動態分頁還沒來就先有', async () => {
   await resetGlobalState();
   let cap = null;
-  const link = { text: '在新分頁開啟', href: 'https://dzy-bulletin.github.io/dzy-store/' };
-  const m = { ...makeManifest({ id: 'demo-vtd', ns: 'demovtd', requires: ['demovtd.read'], dynamicTabs: true, views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (el, ctx) => { cap = ctx; } } }), tabLink: link };
+  const m = { ...makeManifest({ id: 'demo-vtd', ns: 'demovtd', requires: ['demovtd.read'], dynamicTabs: true, views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (el, ctx) => { cap = ctx; } } }), tabLink: LINK };
   const appEl = await vtOpenModule(m, '#/demo-vtd/main');
-  assert.ok(cap && typeof cap.tabs === 'function');
-  assert.ok(findDescendant(vtNav(appEl), (x) => x.classList && x.classList.contains('vt-link')), '分頁還沒來就先有連結（連不上時的備案）');
-  assert.equal(cap.tabs([{ id: 'home', name: '首頁' }, { id: 'purchase', name: '貨單辨識' }, { id: 'cash', name: '收支登記', badge: 1 }, { id: 'inv', name: '庫存盤點' }, { id: 'ck', name: '開收班巡檢', badge: 10, err: true }, { id: 'perm', name: '本店同仁權限' }]), true);
-  await flush();
-  const tabs = vtTabs(appEl);
-  assert.equal(tabs.length, 6);
-  assert.deepEqual(tabs.map((b) => b.classList.contains('vt-over')), [false, false, false, false, true, true]);
-  const more = vtMore(appEl);
-  const dot = findDescendant(more, (x) => x.classList && x.classList.contains('vt-dot'));
-  assert.ok(dot && dot.classList.contains('err'), '被收起的「開收班巡檢」有紅色數字 → 「⋯」上有紅點');
-  dispatchClick(more);
-  await flush();
-  const menu = vtMenu(appEl);
-  const rows = menu.children;
-  assert.deepEqual(rows.map((r) => r.getAttribute('data-view') || 'LINK'), ['ck', 'perm', 'LINK']);
-  assert.equal(findDescendant(rows[0], (x) => x.classList && x.classList.contains('badge')).textContent, '10', '選單項目保留待辦數字');
-  // 分頁更新（營運系統每次換頁都會送新選單）時選單維持展開
-  assert.equal(cap.tabs([{ id: 'home', name: '首頁' }, { id: 'purchase', name: '貨單辨識' }, { id: 'cash', name: '收支登記' }, { id: 'inv', name: '庫存盤點' }, { id: 'ck', name: '開收班巡檢', badge: 3 }, { id: 'perm', name: '本店同仁權限' }]), true);
-  assert.ok(vtMenu(appEl), '選單展開中收到新分頁清單，不自己收起來');
-  dispatchClick(findDescendant(vtMenu(appEl), (x) => x.getAttribute && x.getAttribute('data-view') === 'ck'));
-  await flush();
-  assert.equal(fakeWindow.location.hash, '#/demo-vtd/ck');
-  assert.ok(vtMore(appEl).classList.contains('is-active'));
+  assert.ok(vtLink(appEl), '分頁還沒來就先有連結（連不上時的備案）');
+  assert.equal(cap.tabs([{ id: 'home', name: '首頁' }, { id: 'ck', name: '開收班巡檢', badge: 10, err: true }, { id: 'perm', name: '本店同仁權限' }]), true);
+  const kids = vtNav(appEl).children;
+  assert.equal(vtTabs(appEl).length, 3);
+  assert.equal(findDescendant(vtTabs(appEl)[1], (x) => x.classList && x.classList.contains('badge')).textContent, '10');
+  const a = kids[3];
+  assert.equal(a.tagName.toLowerCase(), 'a');
+  assert.equal(a.getAttribute('href'), LINK.href);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.match(a.getAttribute('rel'), /noopener/);
+  assert.equal(a.textContent, LINK.text);
 });
 
-await at('分頁列：離開模組再回來，「⋯」選單不會是展開的', async () => {
+/** 把假 window 變成手機：matchMedia 一律符合；history 照瀏覽器的規矩（push 砍掉前面的、go 非同步、換 hash＝疊一筆沒有 state 的） */
+function makePhone(startHash) {
+  const st = { list: [{ state: null, hash: startHash || '' }], i: 0, phone: true, watchers: [] };
+  const loc = fakeWindow.location;
+  const fire = (type) => fakeWindow.dispatchEvent(makeEvent(type, { bubbles: false }));
+  const fakeLoc = {
+    get hash() { return st.list[st.i].hash; },
+    set hash(v) {
+      const h = String(v).startsWith('#') ? String(v) : '#' + v;
+      if (h === st.list[st.i].hash) return;
+      st.list.length = st.i + 1;
+      st.list.push({ state: null, hash: h }); st.i++;
+      fire('popstate'); fire('hashchange');
+    },
+    get pathname() { return loc.pathname; }, get search() { return loc.search; }, get href() { return 'http://t/' + this.hash; },
+    replace(u) { st.list[st.i] = { state: null, hash: String(u).slice(String(u).indexOf('#')) }; fire('hashchange'); }, reload() {}
+  };
+  Object.defineProperty(fakeWindow, 'location', { value: fakeLoc, configurable: true });
+  fakeWindow.history = {
+    get length() { return st.fixedLen || st.list.length; },   // fixedLen：模擬到了瀏覽器上限、長度不再變
+    get state() { return st.list[st.i].state; },
+    pushState(state, _t, h) { st.list.length = st.i + 1; st.list.push({ state, hash: h }); st.i++; },
+    replaceState(state, _t, h) { st.list[st.i] = { state, hash: h === undefined ? st.list[st.i].hash : h }; },
+    go(d) { setImmediate(() => { const k = st.i + d; if (k < 0 || k >= st.list.length || !d) return; const same = st.list[k].state === st.list[st.i].state; st.i = k; if (!same) fire('popstate'); }); },   // 只有嵌入頁換了、上層沒換 → 上層收不到 popstate
+    back() { this.go(-1); }
+  };
+  fakeWindow.scrollTo = () => {};
+  fakeWindow.matchMedia = () => ({ get matches() { return st.phone; }, addEventListener: (_e, f) => st.watchers.push(f), addListener: (f) => st.watchers.push(f) });
+  /** 嵌入頁自己換網址：多一筆，殼收不到事件；標籤沿用同一份（瀏覽器共用上層那一筆的 state） */
+  st.framePush = () => { const c = st.list[st.i]; st.list.length = st.i + 1; st.list.push({ state: c.state, hash: c.hash }); st.i++; };
+  st.rotate = (phone) => { st.phone = phone; for (const f of st.watchers) f({ matches: phone }); };
+  return st;
+}
+const phoneCase = async (m, startHash) => {
   await resetGlobalState();
-  const m = makeManifest({ id: 'demo-vtr', ns: 'demovtr', requires: ['demovtr.read'], views: vtViews(6), body: { mount: async () => undefined } });
-  const appEl = await vtOpenModule(m, '#/demo-vtr/v1');
-  dispatchClick(vtMore(appEl));
-  await flush();
-  assert.ok(vtMenu(appEl));
-  fakeWindow.location.hash = '#/home';
-  await flush();
-  fakeWindow.location.hash = '#/demo-vtr/v1';
-  await flush();
-  assert.equal(vtMenu(appEl), null);
-  assert.ok(vtMore(appEl));
+  let st;
+  const appEl = await vtOpenModule(m, '', () => { st = makePhone(startHash); });
+  return { appEl, st, hash: () => st.list[st.i].hash };
+};
+
+for (const n of [1, 2]) {
+  await at(`手機：只有 ${n} 項 → 直接進第一項，沒有圖示頁；標題是功能名稱${n === 2 ? '；上方保留切換' : ''}；返回回到原本的殼頁面`, async () => {
+    const m = makeManifest({ id: 'demo-p' + n, ns: 'demop' + n, name: '示範功能', requires: [`demop${n}.read`], views: vtViews(n), body: { mount: async () => undefined } });
+    const { appEl, st, hash } = await phoneCase(m, '');
+    dispatchClick(mTab(appEl, 'apps')); await flush();
+    dispatchClick(findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-tile' && x.getAttribute('data-module') === m.id)); await flush();
+    assert.equal(hash(), `#/${m.id}/v1`);
+    assert.equal(icMenu(appEl), null);
+    assert.equal(vtTabs(appEl).length, n === 2 ? 2 : 0);
+    assert.equal(mTitle(appEl).textContent, '示範功能');
+    if (n === 2) {
+      const len = st.list.length;
+      dispatchClick(vtTabs(appEl)[1]); await flush();
+      assert.equal(hash(), `#/${m.id}/v2`);
+      assert.equal(st.list.length, len, '切換不疊歷史');
+    }
+    dispatchClick(mBack(appEl)); await flush();
+    assert.equal(hash(), '#/apps');
+  });
+}
+
+for (const how of ['左上角返回', '手機返回手勢']) {
+  await at(`手機：三項以上先圖示頁 → 某一項（標題換成那一項、沒有分頁列）→ 返回圖示頁 → 功能；來回三次堆疊不變長（${how}）`, async () => {
+    let mounts = 0;
+    const m = makeManifest({ id: 'demo-p5', ns: 'demop5', name: '示範功能', requires: ['demop5.read'], views: vtViews(5), body: { mount: async () => { mounts++; }, onRoute() {} } });
+    const { appEl, st, hash } = await phoneCase(m, '');
+    const back = async () => { if (how === '左上角返回') dispatchClick(mBack(appEl)); else fakeWindow.history.back(); await flush(); };
+    dispatchClick(mTab(appEl, 'apps')); await flush();
+    const tile = () => findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-tile' && x.getAttribute('data-module') === m.id);
+    const seen = [];
+    for (let k = 0; k < 3; k++) {
+      dispatchClick(tile()); await flush();
+      assert.equal(hash(), '#/demo-p5');
+      assert.equal(icItems(appEl).length, 5);
+      assert.equal(mTitle(appEl).textContent, '示範功能');
+      assert.equal(mounts, k, '圖示頁還不用載入模組');
+      dispatchClick(icItems(appEl)[3]); await flush();
+      assert.equal(hash(), '#/demo-p5/v4');
+      assert.equal(icMenu(appEl), null);
+      assert.equal(vtNav(appEl).children.length, 0, '上方沒有分頁列');
+      assert.equal(mTitle(appEl).textContent, '分頁四');
+      seen.push(st.list.length);
+      await back(); assert.equal(hash(), '#/demo-p5'); assert.ok(icMenu(appEl));
+      await back(); assert.equal(hash(), '#/apps'); assert.equal(icMenu(appEl), null);
+    }
+    assert.deepEqual(new Set(seen).size, 1, '每一輪堆疊一樣長：' + seen);
+  });
+
+  await at(`手機：從網址直接打開某一項 → 不先經過圖示頁；返回 → 圖示頁 → 首頁（${how}）`, async () => {
+    const m = makeManifest({ id: 'demo-pd', ns: 'demopd', requires: ['demopd.read'], views: vtViews(4), body: { mount: async () => undefined } });
+    const { appEl, hash } = await phoneCase(m, '#/demo-pd/v3?q=1');
+    const back = async () => { if (how === '左上角返回') dispatchClick(mBack(appEl)); else fakeWindow.history.back(); await flush(); };
+    assert.equal(hash(), '#/demo-pd/v3?q=1');
+    assert.equal(icMenu(appEl), null);
+    assert.equal(mTitle(appEl).textContent, '分頁三');
+    await back(); assert.equal(hash(), '#/demo-pd'); assert.equal(icItems(appEl).length, 4);
+    await back(); assert.equal(hash(), '#/home');
+  });
+}
+
+await at('手機：圖示頁只列有權限的；權限少到剩兩項就沒有圖示頁', async () => {
+  const views = vtViews(4).map((v, i) => (i < 2 ? v : { ...v, requires: ['demopr.admin'] }));
+  const m = makeManifest({ id: 'demo-pr', ns: 'demopr', requires: ['demopr.read'], views, body: { mount: async () => undefined } });
+  const { appEl, hash } = await phoneCase(m, '#/demo-pr');
+  assert.equal(hash(), '#/demo-pr/v1');
+  assert.equal(icMenu(appEl), null);
+  assert.equal(vtTabs(appEl).length, 2);
+});
+
+await at('手機：沒權限的項目 → 說「沒有權限」回首頁', async () => {
+  const views = vtViews(4).map((v, i) => (i < 3 ? v : { ...v, requires: ['demopn.admin'] }));
+  const m = makeManifest({ id: 'demo-pn', ns: 'demopn', requires: ['demopn.read'], views, body: { mount: async () => undefined } });
+  const { hash } = await phoneCase(m, '#/demo-pn/v4');
+  assert.equal(hash(), '#/home');
+  assertLatestToast('沒有權限', 'warn');
+});
+
+await at('手機：從某一項回圖示頁再點同一項，畫面還在（不重新掛載、不重畫）；點另一項才通知模組', async () => {
+  let mounts = 0; const routed = [];
+  const m = makeManifest({ id: 'demo-pk', ns: 'demopk', requires: ['demopk.read'], views: vtViews(4), body: { mount: async (el) => { mounts++; el.appendChild(fakeDocument.createElement('form')); }, onRoute: (c) => routed.push(c.viewId) } });
+  const { appEl } = await phoneCase(m, '#/demo-pk/v1');
+  const form = findDescendant(appEl, (x) => x.tagName && x.tagName.toLowerCase() === 'form');
+  dispatchClick(mBack(appEl)); await flush();
+  dispatchClick(icItems(appEl)[0]); await flush();
+  assert.equal(findDescendant(appEl, (x) => x.tagName && x.tagName.toLowerCase() === 'form'), form);
+  assert.deepEqual([mounts, routed], [1, []]);
+  dispatchClick(mBack(appEl)); await flush();
+  dispatchClick(icItems(appEl)[1]); await flush();
+  assert.deepEqual([mounts, routed], [1, ['v2']]);
+});
+
+const dynCase = async (startHash, extra) => {
+  const cap = { mounts: 0, routed: [] };
+  const m = { ...makeManifest({ id: 'demo-dy', ns: 'demody', name: '動態功能', requires: ['demody.read'], dynamicTabs: true, views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (el, ctx) => { cap.mounts++; cap.ctx = ctx; cap.el = el; }, onRoute: (c) => cap.routed.push(c.viewId) } }), ...(extra || {}) };
+  return { cap, m, ...(await phoneCase(m, startHash)) };
+};
+const tabsOf = (n) => vtNames.slice(0, n).map((x, i) => ({ id: 'd' + (i + 1), name: '項目' + x, badge: i === 1 ? 7 : 0 }));
+const hostBehind = (cap) => cap.el.classList.contains('m-behind');
+
+await at('手機（嵌入頁）：先顯示載入中、看得到嵌入頁；項目來了變圖示頁（帶數字、連結在下方）；嵌入頁自己回報分頁不會把人拉走', async () => {
+  const { cap, appEl, hash, st } = await dynCase('#/demo-dy', { tabLink: LINK });
+  assert.equal(cap.mounts, 1, '要先載入才知道有哪些項目');
+  assert.ok(findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait'), '顯示載入中');
+  assert.ok(!hostBehind(cap), '等的時候不蓋住嵌入頁：選門市、登入失敗馬上看得到'); assert.equal(icMenu(appEl), null);
+  cap.ctx.tabs(tabsOf(4)); await flush();
+  assert.ok(hostBehind(cap), '有項目了 → 嵌入頁退到背景');
+  assert.deepEqual(icItems(appEl).map((x) => x.getAttribute('data-view')), ['d1', 'd2', 'd3', 'd4']);
+  assert.equal(findDescendant(icItems(appEl)[1], (x) => x.classList && x.classList.contains('badge')).textContent, '7');
+  const link = findDescendant(icMenu(appEl), (x) => x.getAttribute && x.getAttribute('href') === LINK.href);
+  assert.ok(link, '連結在圖示頁下方'); assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(vtNav(appEl).children.length, 0);
+  const len = st.list.length;
+  cap.ctx.nav('d1'); await flush();
+  assert.equal(hash(), '#/demo-dy', '停在圖示頁'); assert.equal(st.list.length, len);
+  dispatchClick(icItems(appEl)[2]); await flush();
+  assert.equal(hash(), '#/demo-dy/d3'); assert.ok(!hostBehind(cap)); assert.deepEqual(cap.routed, ['d3']);
+  assert.equal(mTitle(appEl).textContent, '項目三');
+  cap.ctx.nav('d1'); await flush();
+  assert.equal(hash(), '#/demo-dy/d3', '晚到的「我在 d1」不跟著跑'); assert.deepEqual(cap.routed, ['d3', 'd3'], '再請它去一次');
+  cap.ctx.nav('d3'); cap.ctx.nav('d2'); await flush();
+  assert.equal(hash(), '#/demo-dy/d2', '人在嵌入頁裡自己換分頁就跟上'); assert.equal(st.list.length, len + 1, '不疊歷史');
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/demo-dy'); assert.ok(hostBehind(cap)); assert.equal(cap.mounts, 1, '嵌入頁沒有重新載入');
+});
+
+await at('手機（嵌入頁）：只有兩項 → 直接顯示、上方切換＋連結；返回直接回殼頁面', async () => {
+  const { cap, appEl, hash } = await dynCase('#/demo-dy', { tabLink: LINK });
+  cap.ctx.tabs(tabsOf(2)); cap.ctx.nav('d1'); await flush();
+  assert.equal(icMenu(appEl), null); assert.ok(!hostBehind(cap));
+  assert.equal(hash(), '#/demo-dy/d1');
+  assert.equal(vtTabs(appEl).length, 2); assert.ok(vtLink(appEl));
+  assert.equal(mTitle(appEl).textContent, '動態功能');
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/home');
+});
+
+await at('手機（嵌入頁）：換店後項目變少 → 圖示頁跟著更新；剩兩項就不再有圖示頁；變回三項以上又補回來', async () => {
+  const { cap, appEl, hash } = await dynCase('#/demo-dy');
+  cap.ctx.tabs(tabsOf(5)); await flush();
+  assert.equal(icItems(appEl).length, 5);
+  cap.ctx.tabs(tabsOf(3)); await flush();
+  assert.equal(icItems(appEl).length, 3);
+  dispatchClick(icItems(appEl)[0]); await flush();
+  cap.ctx.tabs(tabsOf(2)); await flush();
+  assert.equal(vtTabs(appEl).length, 2);
+  cap.ctx.tabs(tabsOf(4)); await flush();
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/demo-dy'); assert.equal(icItems(appEl).length, 4);
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/home');
+});
+
+await at('手機（嵌入頁）：嵌入頁自己疊了歷史，左上角返回與返回手勢都還是 某一項 → 圖示頁 → 首頁', async () => {
+  for (const how of ['左上角', '手勢']) {
+    const { cap, appEl, st, hash } = await dynCase('#/demo-dy');
+    const back = async () => { if (how === '左上角') dispatchClick(mBack(appEl)); else fakeWindow.history.back(); await flush(20); };
+    cap.ctx.tabs(tabsOf(4)); await flush();
+    dispatchClick(icItems(appEl)[1]); await flush();
+    st.framePush(); st.framePush();
+    cap.ctx.tabs(tabsOf(4)); await flush();   // 嵌入頁換頁會送訊息
+    await back(); assert.equal(hash(), '#/demo-dy', how); assert.equal(icItems(appEl).length, 4, how);
+    await back(); assert.equal(hash(), '#/home', how);
+  }
+});
+
+await at('手機（嵌入頁）：往回退的途中嵌入頁回報換了分頁，不會打斷返回', async () => {
+  const { cap, appEl, st, hash } = await dynCase('#/demo-dy');
+  cap.ctx.tabs(tabsOf(4)); await flush();
+  dispatchClick(icItems(appEl)[1]); await flush();
+  st.fixedLen = st.list.length;
+  st.framePush(); st.framePush();   // 殼看不出來多了兩筆 → 返回要分幾次
+  dispatchClick(mBack(appEl)); await flush();
+  cap.ctx.nav('d1');
+  await new Promise((r) => setTimeout(r, 1600)); await flush();
+  assert.equal(hash(), '#/demo-dy'); assert.equal(icItems(appEl).length, 4);
+});
+
+await at('手機（嵌入頁）：等不到項目 → 8 秒後收起「載入中」，只剩嵌入頁原本的畫面；之後項目來了換回圖示頁', async () => {
+  const timers = installFakeLongTimers();
+  try {
+    const { cap, appEl } = await dynCase('#/demo-dy', { tabLink: LINK });
+    const wait = findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait');
+    assert.ok(!hostBehind(cap)); assert.ok(!wait.hidden);
+    await timers.advance(8100);
+    assert.ok(!hostBehind(cap), '嵌入頁還在前面'); assert.equal(wait.hidden, true);
+    assert.ok(vtLink(appEl), '連結改放上方，看得到');
+    cap.ctx.tabs(tabsOf(4)); await flush();
+    assert.ok(hostBehind(cap)); assert.equal(icItems(appEl).length, 4);
+  } finally { timers.restore(); }
+});
+
+await at('手機（嵌入頁）：送來空清單（要選門市、登入失敗）→ 嵌入頁一直看得到，「載入中」很快收起來', async () => {
+  const timers = installFakeLongTimers();
+  try {
+    const { cap, appEl } = await dynCase('#/demo-dy');
+    cap.ctx.tabs([]); await flush();
+    await timers.advance(1600);
+    const wait = findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'menu-wait');
+    assert.ok(!hostBehind(cap)); assert.ok(!wait.hidden, '第一次空的多半是正在連線，再等一下');
+    cap.ctx.tabs([]); await flush();
+    await timers.advance(1600);
+    assert.ok(!hostBehind(cap)); assert.equal(wait.hidden, true);
+  } finally { timers.restore(); }
+});
+
+await at('手機：圖示頁轉成電腦寬度 → 那個功能的畫面（分頁列回來）；轉回手機 → 還是圖示頁，歷史不多一筆，返回到原本的殼頁面', async () => {
+  const m = makeManifest({ id: 'demo-rt', ns: 'demort', requires: ['demort.read'], views: vtViews(4), body: { mount: async () => undefined } });
+  const { appEl, st, hash } = await phoneCase(m, '#/demo-rt');
+  assert.equal(icItems(appEl).length, 4);
+  const len = st.list.length;
+  for (let round = 0; round < 2; round++) {
+    st.rotate(false); await flush();
+    assert.equal(icMenu(appEl), null); assert.equal(vtTabs(appEl).length, 4);
+    st.rotate(true); await flush();
+    assert.equal(icItems(appEl).length, 4, '轉回手機停在圖示頁'); assert.equal(vtTabs(appEl).length, 0);
+    assert.equal(hash(), '#/demo-rt');
+    assert.equal(st.list.length, len, '歷史沒有變多');
+  }
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/home');
+});
+
+await at('手機：停在某一項時轉成電腦寬度再轉回 → 仍在那一項，歷史不多一筆；返回依序到圖示頁、殼頁面', async () => {
+  const m = makeManifest({ id: 'demo-ri', ns: 'demori', requires: ['demori.read'], views: vtViews(4), body: { mount: async () => undefined } });
+  const { appEl, st, hash } = await phoneCase(m, '#/demo-ri');
+  dispatchClick(icItems(appEl)[2]); await flush();
+  const at2 = hash(); const len = st.list.length;
+  assert.notEqual(at2, '#/demo-ri');
+  st.rotate(false); await flush();
+  st.rotate(true); await flush();
+  assert.equal(hash(), at2); assert.equal(icMenu(appEl), null);
+  assert.equal(st.list.length, len);
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/demo-ri'); assert.equal(icItems(appEl).length, 4);
+  dispatchClick(mBack(appEl)); await flush();
+  assert.equal(hash(), '#/home');
+});
+
+await at('手機：從「待處理」切到「我」，標題不會黏成「待處理＋姓名」（2026-12-23）', async () => {
+  const m = makeManifest({ id: 'demo-ti', ns: 'demoti', requires: ['demoti.read'], views: vtViews(1), body: { mount: async () => undefined } });
+  const { appEl } = await phoneCase(m, '');
+  dispatchClick(mTab(appEl, 'todo')); await flush();
+  assert.equal(mTitle(appEl).textContent, '待處理');
+  dispatchClick(mTab(appEl, 'account')); await flush();
+  assert.equal(mTitle(appEl).textContent, '', '用 textContent 寫的字已清掉');
+  assert.equal(mTitle(appEl).children[0].textContent, '測試員');
 });
 
 // ============================================================
@@ -1754,7 +1939,7 @@ const FT_SEG = '這一段沒有要處理的事';
 const FT_SEG_FAIL = '有功能暫時讀不到，這一段其他沒有要處理的事';
 
 /** 開一個情境：bodies＝{ 模組代號: 模組本體 }；muted＝這個帳號關掉提醒的模組代號 */
-async function ftOpen(bodies, { hash, muted, oldUi, mobile, noPerm = [] } = {}) {
+async function ftOpen(bodies, { hash, muted, oldUi, mobile, before, noPerm = [] } = {}) {
   await resetGlobalState();
   if (!oldUi) fakeDocument.documentElement.setAttribute('data-ui', 'new');   // 舊外觀（?ui=old）＝沒有 data-ui
   if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
@@ -1774,6 +1959,7 @@ async function ftOpen(bodies, { hash, muted, oldUi, mobile, noPerm = [] } = {}) 
     localStorage.setItem(`dzy.u.${uid}.alert_off`, JSON.stringify(muted));
   }
   seedSession({ id: uid, name: '虛構同仁', role: 'manager', node: '' }, perms);
+  if (before) before();   // 手機情境：開機前把假 window 換成手機
   if (hash) fakeWindow.location.hash = hash;
   await freshShellImport();
   await flush(20);
@@ -1785,6 +1971,14 @@ function ftList(appEl) {
   const box = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo');
   assert.ok(box, '找得到清單區');
   const pick = (cls) => findAllDescendants(box, (n) => n.classList && n.classList.contains(cls));
+  const hero = (role) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === role);
+  if (hero('home-title')) {
+    // 手機版 A 版首頁沒有清單裡那一行：同一句寫在深藍第一句，讀取中／讀不到的件數寫在下面小字。
+    // 這個版面沒有綠色樣式，第二欄只代表「這句是不是寫沒有事」。
+    const title = hero('home-title').textContent;
+    const notes = (hero('home-sub').textContent.match(/還有 \d+ 個功能讀取中|\d+ 個功能暫時讀不到/g) || []).map((x) => (x.startsWith('還有') ? `${x}…` : x));
+    return { empty: pick('m-row').length ? [] : [[title, title === FT_OK]], notes };
+  }
   return { empty: pick('m-empty').map((n) => [n.textContent, n.classList.contains('ok')]), notes: pick('m-note').map((n) => n.textContent) };
 }
 
@@ -1887,6 +2081,49 @@ await at('待處理頁：有待辦列時讀不到 → 畫面照舊（沒有空�
   assert.deepEqual(ftList(appEl), { empty: [], notes: ['1 個功能暫時讀不到'] });
 });
 
+// ---- 手機版 A 版：深藍那一句與「待處理」頁的三種狀態（2026-12-24，跟上面電腦版同一份 emptyState） ----
+
+const ftPhone = async (bodies, hash) => {
+  let st;
+  const appEl = await ftOpen(bodies, { before: () => { st = makePhone(hash || ''); } });
+  const byRole = (r) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === r);
+  return { appEl, st, title: () => byRole('home-title').textContent, sub: () => byRole('home-sub').textContent };
+};
+const ftCount = (appEl, re) => findAllDescendants(appEl, (n) => n.children.length === 0 && re.test(String(n.textContent))).length;
+
+await at('手機首頁第一句：沒有待辦且全部讀得到 → 「目前沒有你要處理的事」', async () => {
+  const p = await ftPhone({ 'ft-empty': { alerts: async () => [] } });
+  assert.equal(p.title(), FT_OK);
+});
+
+await at('手機首頁第一句：沒有待辦但有功能讀不到 → 不寫「沒有事」，寫讀不到版本，小字不重複', async () => {
+  for (const bad of [{ alerts: ftBoom }, { badge: ftBoom }]) {
+    const p = await ftPhone({ 'ft-empty': { alerts: async () => [] }, 'ft-bad': bad });
+    assert.equal(p.title(), FT_FAIL);
+    assert.doesNotMatch(p.sub(), /讀不到/);
+    assert.equal(ftCount(p.appEl, /^目前沒有你要處理的事$/), 0, '畫面上任何地方都沒有「沒有事」');
+  }
+});
+
+await at('手機首頁第一句：讀取中（就算已經有功能讀不到）→ 「讀取中…」', async () => {
+  const p = await ftPhone({ 'ft-bad': { alerts: ftBoom }, 'ft-slow': { alerts: ftNever } });
+  assert.equal(p.title(), '讀取中…');
+  assert.equal(ftCount(p.appEl, /^(目前|有功能暫時讀不到，其他)沒有你要處理的事$/), 0, '讀取中不能寫出任何一句「沒有事」');
+});
+
+await at('手機首頁：有待辦時照舊「還有 N 件」，讀不到的提示在小字裡一次', async () => {
+  const p = await ftPhone({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-bad': { alerts: ftBoom } });
+  assert.equal(p.title(), '還有 1 件事要處理');
+  assert.equal(p.sub().split('1 個功能暫時讀不到').length, 2);
+});
+
+await at('手機「待處理」頁：沒有待辦但讀不到（含只靠 badge 的功能）→ 中性讀不到版本，不再多一行', async () => {
+  for (const bad of [{ alerts: ftBoom }, { badge: ftBoom }]) {
+    const p = await ftPhone({ 'ft-bad': bad }, '#/todo');
+    assert.deepEqual(ftList(p.appEl), { empty: [[FT_FAIL, false]], notes: [] });
+  }
+});
+
 await at('首頁：篩到空的段、有功能讀不到但還有功能讀取中 → 照舊「這一段沒有要處理的事」，讀完才換讀不到版本', async () => {
   let release;
   const appEl = await ftOpen({
@@ -1916,7 +2153,8 @@ for (const [where, opts] of [['待處理頁', { hash: '#/todo' }], ['手機首�
 
   await at(`舊外觀${where}：有待辦列時只靠 badge 的功能讀不到 → 畫面照舊（沒有空清單那句、不加說明行）`, async () => {
     const appEl = await ftOpen({ 'ft-row': { alerts: async () => [{ level: 'warn', text: '虛構待辦' }] }, 'ft-badge': { badge: ftBoom } }, { ...opts, oldUi: true });
-    assert.deepEqual(ftList(appEl), { empty: [], notes: [] });
+    // A 版手機首頁例外（主線是「不加說明行」）：讀不到的功能要看得到提示，寫在深藍底小字一次
+    assert.deepEqual(ftList(appEl), { empty: [], notes: opts.mobile ? ['1 個功能暫時讀不到'] : [] });
   });
 }
 
