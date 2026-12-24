@@ -10,7 +10,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const DIR = path.join(ROOT, 'apps-script', 'platform');
+// HR_GS_DIR：改載別份 .gs（fx1223_eval_compare.mjs 用來載修正前的版本做對照）；沒設＝本 repo 的 apps-script/platform
+const DIR = process.env.HR_GS_DIR || path.join(ROOT, 'apps-script', 'platform');
 const SRC = ['Auth.gs', 'Users.gs', 'Staff.gs', 'Regions.gs', 'StaffClock.gs', 'Perms.gs', 'PermActions.gs',
   'ApprovalRoute.gs', 'Approvals.gs', 'EvalCalc.gs', 'Eval.gs', 'Code.gs'].map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8')]);
 

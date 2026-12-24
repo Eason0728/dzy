@@ -47,8 +47,13 @@ export function mountMine(el, ctx) {
         <p class="ev-note">到職滿一個月由店長考核一次，不併入每季分數。</p>${pt() ? wageTable(d.newbie.total) : ''}</div>`;
     }
 
+    // 人資「解除公布」修正中的季度（fx1223 #2）：先告訴同仁，不是不見了
+    if ((d.paused || []).length) {
+      html += `<div class="card" data-role="ev-paused"><p class="ev-note">${(d.paused || []).map((q) => esc(qLabel(q))).join('、')} 的成績正在修正，人資重新公布後就會出現在這裡。</p></div>`;
+    }
     if (!qs.length) {
-      html += '<div class="card"><p>目前還沒有可以查詢的季度成績。每季第一個月 10 號以後會公布上一季的成績。</p></div>';
+      // 有「正在修正」的季度時只留那句說明，不再接「還沒有成績…10 號以後會公布」（會讓人以為還沒公布；fx1223 驗收 #5）
+      if (!(d.paused || []).length) html += '<div class="card" data-role="ev-none"><p>目前還沒有可以查詢的季度成績。每季第一個月 10 號以後會公布上一季的成績。</p></div>';
       el.innerHTML = html;
       return;
     }
@@ -59,7 +64,9 @@ export function mountMine(el, ctx) {
       qs.slice().reverse().map((q) => {
         const adj = (Number(q.adjAtt) || 0) + (Number(q.adjPerf) || 0);
         const hasAdj = Number(q.adjAtt) !== 0 || Number(q.adjPerf) !== 0;
-        return `<tr><td>${esc(qLabel(q.quarter))}</td><td class="num">${r1(q.attitude)}</td><td class="num">${q.performance === null ? '未計' : r1(q.performance)}</td>
+        // splitHidden：只有 1 位同事評時後端不拆態度／表現（fx1223 #9），這兩格顯示「—」
+        const perfCell = q.splitHidden && q.performance === null ? '—' : (q.performance === null ? '未計' : r1(q.performance));
+        return `<tr><td>${esc(qLabel(q.quarter))}</td><td class="num">${q.splitHidden ? '—' : r1(q.attitude)}</td><td class="num">${perfCell}</td>
           <td class="num">${hasAdj ? (adj > 0 ? '+' : '') + r1(adj) : '—'}</td><td class="num"><strong>${r1(q.total)}</strong>${q.total === 100 ? '（上限100）' : ''}</td>${isFt ? `<td>${esc(q.grade || '—')}</td>` : ''}</tr>`;
       }).join('') + '</tbody></table></div></div>';
 
@@ -95,6 +102,22 @@ export function mountMine(el, ctx) {
       const rows = [];
       // 評分同事少於兩位時後端不回逐題（attItems／perfItems＝null，itemsHidden），只留小計（避免反推是誰給的分）
       const hidden = '<tr><td colspan="4" class="ev-note">評分人數不足（同事少於兩位），為了保護匿名不顯示逐題分數</td></tr>';
+      if (cur.splitHidden) {
+        // 只有 1 位同事評：小計×2－自評＝那一位給的合計 → 只給實際分數（fx1223 #9）
+        const gradeTxt1 = cur.kind === 'ft' && cur.grade ? `　<span class="tag">${esc(cur.grade)} 等</span>` : '';
+        const adj1 = (Number(cur.adjAtt) || 0) + (Number(cur.adjPerf) || 0);
+        const hasAdj1 = Number(cur.adjAtt) !== 0 || Number(cur.adjPerf) !== 0;
+        let o1 = `<div class="card" data-role="ev-split-hidden"><div class="card-title">${esc(qLabel(q))} 細項</div>
+          <p class="ev-note">這一季只有 1 位同事評你，為了保護那位同事的匿名，只顯示實際分數，不拆態度、表現與逐題分數。</p>
+          <div class="table-wrap"><table class="table ev-table"><tbody>
+          ${cur.kind === 'ft' ? `<tr class="sub"><td colspan="2">職能表現｜主管 KPI（滿分 70 分）</td></tr>${(cur.kpi || []).map((k) => `<tr><td>${esc(k.label)}</td><td class="num">${k.score === null ? '未評' : r1(k.score)}</td></tr>`).join('')}<tr class="sub"><td>表現小計</td><td class="num">${cur.performance === null ? '未計' : r1(cur.performance)}</td></tr>` : ''}
+          ${hasAdj1 ? `<tr><td>主管加減分</td><td class="num">${adj1 > 0 ? '+' : ''}${r1(adj1)}</td></tr>` : ''}
+          <tr class="grand"><td>實際分數${hasAdj1 ? '（含加減分）' : ''}${gradeTxt1}</td><td class="num">${r1(cur.total)}${cur.total === 100 ? '（上限100）' : ''}</td></tr></tbody></table></div></div>`;
+        o1 += cur.kind === 'ft'
+          ? `<div class="card"><div class="card-title">考核等第 × 獎金發放基數</div>${gradeTable(cur.grade)}</div>`
+          : `<div class="card"><div class="card-title">下一季時薪對照</div>${wageTable(cur.total)}</div>`;
+        return o1;
+      }
       const items = (labels, vals, max, prevVals) => (!vals && cur.itemsHidden && labels && labels.length) ? hidden
         : (labels || []).map((lb, j) => `<tr><td>${esc(lb)}</td><td class="num">${vals ? r1(vals[j]) : '—'}</td><td class="num">${max}</td><td class="num">${vals && prevVals ? diff(vals[j], prevVals[j]) : ''}</td></tr>`).join('');
       const attMax = cur.kind === 'ft' ? 6 : 5;
