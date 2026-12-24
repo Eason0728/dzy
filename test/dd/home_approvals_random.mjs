@@ -263,8 +263,9 @@ function post(app, who, action, payload) {
   return JSON.parse(app.sb.doPost({ postData: { contents: JSON.stringify({ action, token: app.tok[who] || who, payload: payload || {} }) } }).getContent());
 }
 const SHA = 'b'.repeat(64);
-function upload(app, emp, kind) {
-  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: SHA });
+let upN = 0;
+function upload(app, emp, kind) {   // 2026-12-24：每次上傳雜湊都不同（真實照片不會重複；後端會把同人同種類同雜湊的附件去重）
+  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: crypto.createHash('sha256').update('dd-upload-' + (++upN)).digest('hex') });
   app.sb.apvFileCommit_(r.id);
   return r.id;
 }
@@ -523,7 +524,10 @@ const submitted = sec1.slice();   // {id, sender, amount, exp, type}（含第 1 
   const cidX = newCid();
   const r1 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 10 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
   const r2 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 999 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
-  ok(r1.ok && r2.ok && r1.data.id === r2.data.id, '同 client_id 重送回原單號');
+  // 2026-12-24 fx1223 APV：同 client_id「內容不同」不再悄悄回原單，改回 dup_changed；原樣重送仍回原單號
+  const r3 = post(app, s.emp, 'apvSubmit', { client_id: cidX, type: 'purchase', body: { items: [{ name: 'a', qty: 1, unit: 'u', price: 10 }], purpose: 'p', need_date: '2026-12-01' }, files: [] });
+  ok(r1.ok && r3.ok && r1.data.id === r3.data.id, '同 client_id 原樣重送回原單號');
+  ok(r1.ok && r2.ok === false && r2.error === 'dup_changed', '同 client_id 改了金額再送 → dup_changed（不建第二張、不改原單）', r2);
 }
 
 // ============================================================

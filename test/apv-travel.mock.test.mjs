@@ -300,9 +300,12 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(mine.data.forms[0].type === 'travel' && mine.data.forms[0].warn_n === 1 && mine.data.forms[0].body === undefined, 'A1 列表帶 warn_n（1）、不帶 body', mine.data.forms[0]);
   // 重送同一 client_id 回原單
   const cidX = newCid();
-  const s1 = post(app, 'DZY901', 'apvSubmit', { client_id: cidX, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }) });
-  const s2 = post(app, 'DZY901', 'apvSubmit', { client_id: cidX, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }) });
+  const shaX = newSha();   // 2026-12-24：同一份照片重傳（新檔號、同內容雜湊）才算同一份內容；換成不同的照片＝改了內容（見 apv-fx1223.mock.test.mjs）
+  const s1 = post(app, 'DZY901', 'apvSubmit', { client_id: cidX, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901', 'receipt', shaX), 100)] }) });
+  const s2 = post(app, 'DZY901', 'apvSubmit', { client_id: cidX, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901', 'receipt', shaX), 100)] }) });
   ok(s1.ok && s2.ok && s1.data.id === s2.data.id, 'A1 同 client_id 重送回原單（冪等）');
+  const s3 = post(app, 'DZY901', 'apvSubmit', { client_id: cidX, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }) });
+  ok(s3.error === 'dup_changed', 'A1 同 client_id 換成不同的照片 → dup_changed（不建新單）', s3);
 }
 {
   // 前端塞任何金額、公里、核給、合計：全部被忽略（結果與乾淨的送法逐字相同）
@@ -420,10 +423,11 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   const c = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }));                    // 之後作廢
   const d0 = sendT(app, 'DZY901', baseBody({ items: [metroIt(upload(app, 'DZY901'), 100)] }));                   // 走到待出帳 → 匯款
   const cidK = newCid();
-  const e0 = post(app, 'DZY901', 'apvSubmit', { client_id: cidK, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 60)] }) });
+  const shaK = newSha();   // 重送要用同一份照片（同內容雜湊）才算同一份內容（2026-12-24）
+  const e0 = post(app, 'DZY901', 'apvSubmit', { client_id: cidK, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901', 'receipt', shaK), 60)] }) });
   ok([a, b, c, d0, e0].every((x) => x.ok), 'E2 開關開著送出 5 張', [a, b, c, d0, e0].map((x) => x.error));
   app.props.APV_TRAVEL_ON = '0';                                                     // 關掉
-  ok(post(app, 'DZY901', 'apvSubmit', { client_id: cidK, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901'), 60)] }) }).data.id === e0.data.id, 'E2 開關關掉後同一 client_id 重送 → 仍回原單');
+  ok(post(app, 'DZY901', 'apvSubmit', { client_id: cidK, type: 'travel', body: baseBody({ items: [metroIt(upload(app, 'DZY901', 'receipt', shaK), 60)] }) }).data.id === e0.data.id, 'E2 開關關掉後同一 client_id 重送 → 仍回原單');
   ok(getForm(app, 'DZY901', a.data.id).ok && post(app, 'DZY901', 'apvMine', {}).data.forms.length === 5, 'E3 開關關掉：舊單照常看得到、列表照常出現');
   ok(decide(app, 'DZY902', a.data.id, 'approve').ok, 'E3 開關關掉：舊單可以簽（店長）');
   ok(decide(app, 'DZY912', a.data.id, 'approve').data.status === 'handling', 'E3 開關關掉：舊單簽完進待出帳（財務部主管）');

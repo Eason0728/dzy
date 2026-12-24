@@ -77,9 +77,10 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     draw();
     for (const f of files.slice(0, room)) {
       let r;
-      try { r = await pickAndUpload(f, { fetchFn }); } catch (e) { r = { ok: false, error: 'file_invalid' }; }
+      try { r = await pickAndUpload(f, { fetchFn, has: (d) => items.some((x) => x.digest === d) }); } catch (e) { r = { ok: false, error: 'file_invalid' }; }
+      if (!r.ok && r.error === 'dup_photo') { ctx.ui.toast('這張照片已經附過了，不重複附', 'warn'); continue; }
       if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText({ error: r.error }), 'danger'); continue; }
-      items.push({ id: r.id, previewUrl: r.previewUrl });
+      items.push({ id: r.id, previewUrl: r.previewUrl, digest: r.digest || '' });
       draw();
     }
     if (files.length > room) ctx.ui.toast(`最多 ${max} 張，多的沒收`, 'warn');

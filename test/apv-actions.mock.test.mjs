@@ -186,8 +186,9 @@ const SHA = 'a'.repeat(64);
 
 let cid = 0;
 const newCid = () => 'client-' + (++cid) + '-' + crypto.randomBytes(4).toString('hex');
-function upload(app, emp, kind) {
-  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: SHA });
+let upN = 0;
+function upload(app, emp, kind) {   // 2026-12-24：每次上傳雜湊都不同（真實照片不會重複；後端會把同人同種類同雜湊的附件去重）
+  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: crypto.createHash('sha256').update('actions-upload-' + (++upN)).digest('hex') });
   if (!r.ok) throw new Error('upload 失敗 ' + J(r));
   if (!app.sb.apvFileCommit_(r.id).ok) throw new Error('commit 失敗');   // jobs 在 rename 成功後呼叫
   return r.id;
@@ -875,14 +876,14 @@ const idRe = (() => { const d = new Date(Date.now() + 8 * HOUR); const p = (n) =
   ok(sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 180 * 1024, sha256: SHA }).ok, '剛好 180 KB 可以');
   ok(sb.apvFileRegister_('DZY901', { kind: 'sign', bytes: 100 * 1024 + 1, sha256: SHA }).error === 'file_too_large', '簽名檔超過 100 KB → file_too_large');
   ok(sb.apvFileRegister_('DZY901', { kind: 'pdf', bytes: 10, sha256: SHA }).error === 'file_invalid' && sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 10, sha256: 'xyz' }).error === 'file_invalid' && sb.apvFileRegister_('bad', { kind: 'receipt', bytes: 10, sha256: SHA }).ok === false, '種類／sha256／emp 格式檢查');
-  // 配額：每人每天 60
+  // 配額（2026-12-24 改）：每日 60 張只算掛在單上的；沒掛上的每人同時最多 120 張（細節見 apv-fx1223.mock.test.mjs）
   const q = freshApp();
   let last;
-  for (let i = 0; i < 60; i++) last = q.sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 10, sha256: SHA });
-  ok(last.ok && q.sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 10, sha256: SHA }).error === 'quota', '每人每天 60 張，第 61 張 → quota');
+  for (let i = 0; i < 120; i++) last = q.sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 10, sha256: SHA });
+  ok(last.ok && q.sb.apvFileRegister_('DZY901', { kind: 'receipt', bytes: 10, sha256: SHA }).error === 'quota', '沒掛到單上的上傳，每人同時最多 120 張，第 121 張 → quota');
   ok(q.sb.apvFileRegister_('DZY902', { kind: 'receipt', bytes: 10, sha256: SHA }).ok, '別人不受影響');
   const ids = new Set(FILEROWS(q).map((x) => x.id));
-  ok(ids.size === 61, '61 個檔號（含別人那張）全部不重複', ids.size);
+  ok(ids.size === 121, '121 個檔號（含別人那張）全部不重複', ids.size);
   // canRead
   const s = sendExpense(app, 'DZY901', 8600);
   const can = (tok, id) => sb.apvFileCanRead_(app.tok[tok] || tok, id);
@@ -1253,8 +1254,10 @@ const idRe = (() => { const d = new Date(Date.now() + 8 * HOUR); const p = (n) =
 
   // 支出月防呆：早於台北當月往前 12 個月 → claim 直接標 failed(BAD_MONTH)，不出現在待推清單
   ok(sb.apvPnlCutoffMonth_(NOW) === '2025-11' && sb.apvPnlCutoffMonth_(Date.UTC(2026, 0, 15)) === '2025-01', '12 個月前的月份算法（含跨年）');
-  const oldF = mkDone(app, { spend_date: '2025-10-31' }, 66);
-  const edgeF = mkDone(app, { spend_date: '2025-11-01' }, 67);
+  // 2026-12-24：送單的日期欄不可離「現在」超過一年，所以這兩張舊日期的單用當時（2026-01-10）的時鐘送出、結案（模擬「單子卡了好幾個月才結案」）
+  const atClock = (ms, fn) => { const keep = sb.apvNow_; sb.apvNow_ = () => ms; try { return fn(); } finally { sb.apvNow_ = keep; } };
+  const oldF = atClock(Date.UTC(2026, 0, 10), () => mkDone(app, { spend_date: '2025-10-31' }, 66));
+  const edgeF = atClock(Date.UTC(2026, 0, 10), () => mkDone(app, { spend_date: '2025-11-01' }, 67));
   const cl = sb.apvPnlClaim_(NOW, 50).map((x) => x.form_id);
   ok(!cl.includes(oldF) && cl.includes(edgeF), '超過 12 個月的不出現；剛好 12 個月內的出現', cl);
   ok(P1(oldF).length === 1 && P1(oldF)[0].state === 'failed' && P1(oldF)[0].last_code === 'BAD_MONTH', 'claim 把它標 failed／BAD_MONTH', P1(oldF));

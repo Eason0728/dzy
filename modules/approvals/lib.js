@@ -160,12 +160,30 @@ export function errText(res) {
     case 'file_too_large': return '照片太大，請重新拍一張';
     case 'quota': return '今天上傳的照片太多了，明天再試';
     case 'busy': return '系統忙碌，請稍後再試';
+    case 'dup_changed': return msg || '這張單已經送出過了，這次填的內容和當時送出的不一樣，所以沒有再建新單。請到「我的申請」看那一張；要送另一張新的，請重新整理這個頁面再填';   // 同一個 client_id 改了內容再送（2026-12-24）
     case 'bad_amount': return msg || '金額不對，請檢查數量與單價';
     case 'bad_request': return msg || '有欄位沒填對';
     case 'trip_unavailable': return msg || '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';   // 差旅單送出時後端讀不到出差單（2026-12-16 主管：先擋住不能送）
     case 'trip_refresh': return '出差單資料已過期，請改一下日期或按「重新帶入」讓系統重新讀取，試算完成後再送出';   // 差旅單送出時後端發現快照過期（頂層 error＝trip_refresh）
     default: return msg || (typeof code === 'string' && code ? code : '操作失敗，請稍後再試');
   }
+}
+
+// ── 日期欄範圍（2026-12-24：離今天前後超過一年一律擋；與後端 apvDateNearFail_ 同規則——日曆年份往前後各推一年、含邊界）──
+const ymdOf = (ms) => { const d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
+/** today＝'YYYY-MM-DD'。回 {min, max}（'YYYY-MM-DD'）；today 格式不對回 null */
+export function dateYearRange(today) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(today || ''));
+  if (!m) return null;
+  const y = +m[1], mo = +m[2] - 1, d = +m[3];
+  return { min: ymdOf(Date.UTC(y - 1, mo, d)), max: ymdOf(Date.UTC(y + 1, mo, d)) };
+}
+/** 日期欄超出範圍的提示；沒問題（或空的、今天未知）回 ''。label＝欄位中文名 */
+export function dateRangeMsg(label, value, today) {
+  const r = dateYearRange(today);
+  if (!r || !/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return '';
+  if (value >= r.min && value <= r.max) return '';
+  return `「${label}」${value} 離今天超過一年（只能填 ${r.min} 到 ${r.max}），可能是年份打錯了，請改正`;
 }
 
 export function isConflict(res) { return !!res && res.ok === false && res.error === 'conflict'; }

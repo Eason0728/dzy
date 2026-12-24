@@ -149,7 +149,8 @@ purchase → 採購部 `pur`；expense → 財務部 `fin`；personnel → 人�
 ## 8. 照片
 - 上傳：`POST /platform/svc/apv-file-put` body `{token, mime:'image/jpeg', b64}` → jobs.js 呼叫 `runGas('apvFileAuthorize_', token)` 拿 DZY 編號 → 驗 JPEG 檔頭、≤ 180 KB → 寫 `apv-files/YYYY/MM/<檔號>.jpg`（權限 600）→ `runGas('apvFileRegister_')` 記帳 → 回檔號。
 - 讀取：`POST /platform/svc/apv-file-get` `{token, id}` → 驗「看得到這張單」才回 base64。
-- 每人每天上傳上限 60 張（防灌爆磁碟）。
+- 每人每天上傳上限 60 張（防灌爆磁碟）。**2026-12-24 起**：只算「今天掛在單上」的照片；上傳後沒用到的（送單失敗重傳、選錯重選）不算；沒掛上的另有每人同時 120 張的上限（超過回 `quota`，24 小時後沒用到的會被清掉、名額回來）。mini 端 `apv.js` 另有每人每天 300 次上傳動作的保險絲。
+- **附件去重（2026-12-24）**：同一個人、同種類、內容雜湊 sha256（mini 收檔時自己算的）相同＝同一份照片，同一張單只掛清單裡第一張，其餘不掛（維持已上傳、沒綁單，24 小時後清掉）。差旅單照原本 `file_dup` 規則（重複直接擋）。前端挑照片時也會先擋「同一張選兩次」。
 - 備份：jobs 每天 03:50 把當天新增的照片送到既有的通用備份端（`BACKUP_URL`）。**通用備份端能不能收圖檔＝未確認**，task 第一項先探；收不了就退而求其次：每天 tar 一份到 `~/dzy-platform-data/apv-backup/`，並在 Eason 決定前標「照片只有本機一份」的風險。
 
 ## 9. 通知
@@ -191,7 +192,8 @@ purchase → 採購部 `pur`；expense → 財務部 `fin`；personnel → 人�
 
 ### 14.2 並行與重送（審 #7、#8）
 - 所有寫入 action 本來就在平台全域寫入鎖內（`Code.gs:96` LockService，一次一筆）。另外每支改單的 action 必帶 `rev`＋`step`（前端畫面當下的值），後端不符回 `conflict`（「這張單剛被別人處理過，請重新整理」）。
-- `apvSubmit` 必帶 `client_id`（前端產生 UUID）；同一 sender＋client_id 已存在 → 回原單號，不另開。apv_forms 加欄 `client_id`。
+- `apvSubmit` 必帶 `client_id`（前端產生 UUID）；同一 sender＋client_id 已存在 → **內容與第一次送出的（第 1 版）相同**才回原單號，不另開；**內容不同**回 `dup_changed`（不建新單、不改舊單，2026-12-24）。比法：整理後的 body、金額、附件（比種類＋內容雜湊，同一份照片重傳不算改）、對象、單種。apv_forms 加欄 `client_id`。
+- **日期欄範圍（2026-12-24）**：需求日、支出日、希望付款日、人事異動生效日（最後上班日）不可離今天（台北）前後超過一年（含邊界，日曆年份推算），前後端都擋，錯誤 `bad_request`＋說明。差旅單有自己更嚴的日期規則，不受影響。
 
 ### 14.3 狀態與每支 action 的前置條件（審 #3、#6、#14）
 新增狀態 `exception`（路線找不到合格權限人）與 `voided`（作廢）。

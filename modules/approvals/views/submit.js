@@ -15,7 +15,7 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
+  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, dateYearRange, dateRangeMsg, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat
 } from '../lib.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
@@ -48,6 +48,7 @@ export function mountSubmit(el, ctx) {
   let tform = null;       // 差旅餐費表單（travel-form.js）
 
   const today = () => ctx.fmt.date(new Date());
+  const DATE_ATTR = () => { const r = dateYearRange(today()); return r ? ` min="${r.min}" max="${r.max}"` : ''; };   // 日期欄只能選今天前後一年（後端同規則）
 
   // ── 表單 HTML ───────────────────────────────────────
   // 欄位名稱：不寫「必填」，可以不填的才標「選填」（對照 build() 的驗證）；必填欄位加 aria-required
@@ -74,7 +75,7 @@ export function mountSubmit(el, ctx) {
       <div class="card-row"><div class="card-title">合計</div><div data-role="total">NT$ 0</div></div>
       <div class="field">${lab('f-vendor', '廠商', true)}<input class="input" id="f-vendor" data-field="vendor" maxlength="60" value="${esc(v.vendor || '')}"></div>
       <div class="field">${lab('f-purpose', '用途')}<textarea class="input" id="f-purpose" data-field="purpose" rows="2" maxlength="200"${REQ}>${esc(v.purpose || '')}</textarea></div>
-      <div class="field">${lab('f-need', '需求日')}<input class="input" id="f-need" data-field="need_date" type="date"${REQ} value="${esc(v.need_date || '')}"></div>
+      <div class="field">${lab('f-need', '需求日')}<input class="input" id="f-need" data-field="need_date" type="date"${DATE_ATTR()}${REQ} value="${esc(v.need_date || '')}"></div>
       <div class="field">${grp('照片', true)}<div data-role="photo-slot"></div></div>`;
   }
   function expenseHtml(v) {
@@ -83,7 +84,7 @@ export function mountSubmit(el, ctx) {
     return `
       <div class="apv-row3">
         <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
-        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || today())}"></div>
+        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${DATE_ATTR()}${REQ} value="${esc(v.spend_date || today())}"></div>
         <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${cat}</select></div>
       </div>
       <div class="field">${lab('f-desc', '說明')}<textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200"${REQ}>${esc(v.desc || '')}</textarea></div>
@@ -115,7 +116,7 @@ export function mountSubmit(el, ctx) {
       <p class="apv-intro">你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。</p>
       <div class="apv-row3">
         <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
-        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || today())}"></div>
+        <div class="field">${lab('f-date', '支出日')}<input class="input" id="f-date" data-field="spend_date" type="date"${DATE_ATTR()}${REQ} value="${esc(v.spend_date || today())}"></div>
         ${advCatField(v)}
       </div>
       ${advCatNewField(v)}
@@ -138,7 +139,7 @@ export function mountSubmit(el, ctx) {
       <p class="apv-intro">請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。</p>
       <div class="apv-row3">
         <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
-        <div class="field">${lab('f-pdate', '希望付款日')}<input class="input" id="f-pdate" data-field="pay_date" type="date"${REQ} value="${esc(v.pay_date || '')}"></div>
+        <div class="field">${lab('f-pdate', '希望付款日')}<input class="input" id="f-pdate" data-field="pay_date" type="date"${DATE_ATTR()}${REQ} value="${esc(v.pay_date || '')}"></div>
         <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${catOptions(v)}</select></div>
       </div>
       <div class="field">${lab('f-vname', '付款對象：廠商名稱')}<input class="input" id="f-vname" data-field="vendor_name" maxlength="60" list="f-vname-list" autocomplete="off"${REQ} value="${esc(v.vendor_name || '')}"><datalist id="f-vname-list" data-role="vendor-list">${opts}</datalist>
@@ -167,7 +168,7 @@ export function mountSubmit(el, ctx) {
     return `
       <div class="form-grid-2">
         <div class="field">${lab('f-kind', '種類')}<select class="input" id="f-kind" data-field="kind" data-rerender="1"${REQ}>${sel('leave')}${sel('transfer')}${sel('raise')}</select></div>
-        <div class="field">${lab('f-eff', kind === 'leave' ? '最後上班日' : '生效日')}<input class="input" id="f-eff" data-field="effective" type="date"${REQ} value="${esc(v.effective || '')}">${kind === 'leave' ? '<p class="field-hint">填最後一天上班的日期</p>' : ''}</div>
+        <div class="field">${lab('f-eff', kind === 'leave' ? '最後上班日' : '生效日')}<input class="input" id="f-eff" data-field="effective" type="date"${DATE_ATTR()}${REQ} value="${esc(v.effective || '')}">${kind === 'leave' ? '<p class="field-hint">填最後一天上班的日期</p>' : ''}</div>
       </div>
       ${kind === 'leave' ? `<div class="field">${grp('誰要離職')}
         <div class="apv-choices"><div class="checkbox-row"><input type="radio" name="mode" id="f-mode-self" value="self" data-field="mode" data-rerender="1"${mode === 'self' ? ' checked' : ''}><label for="f-mode-self">我自己</label></div>
@@ -361,12 +362,14 @@ export function mountSubmit(el, ctx) {
       if (!calc.ok) return warn('數量或單價不對（數量最多兩位小數，單價要是整數元，都要大於 0）');
       if (!v.purpose.trim()) return warn('請填用途');
       if (!v.need_date) return warn('請選需求日');
+      { const dm = dateRangeMsg('需求日', v.need_date, today()); if (dm) return warn(dm); }
       return { amount: calc.amount, payload: {
         body: { items: items.map((it) => ({ name: it.name, qty: toNum(it.qty), unit: it.unit, price: toNum(it.price) })), ...(v.vendor.trim() ? { vendor: v.vendor.trim() } : {}), purpose: v.purpose.trim(), need_date: v.need_date },
         files }, previewExtra: { amount: calc.amount } };
     }
     if (type === 'expense') {
       if (!v.spend_date) return warn('請選支出日');
+      { const dm = dateRangeMsg('支出日', v.spend_date, today()); if (dm) return warn(dm); }
       if (!checkExpenseAmount(v.amount)) return warn('金額要是 1 以上的整數元');
       if (!v.desc.trim()) return warn('請填說明');
       if (v.payee === 'vendor' && !v.vendor_name.trim()) return warn('請填廠商名稱');
@@ -379,6 +382,7 @@ export function mountSubmit(el, ctx) {
     if (type === 'advance' || type === 'unitpay') {
       const isU = type === 'unitpay';
       if (isU ? !v.pay_date : !v.spend_date) return warn(isU ? '請選希望付款日' : '請選支出日');
+      { const dm = dateRangeMsg(isU ? '希望付款日' : '支出日', isU ? v.pay_date : v.spend_date, today()); if (dm) return warn(dm); }
       if (!checkExpenseAmount(v.amount)) return warn('金額要是 1 以上的整數元');
       if (isU && !(v.vendor_name || '').trim()) return warn('請填廠商名稱');
       if (!v.desc.trim()) return warn('請填說明');
@@ -396,6 +400,7 @@ export function mountSubmit(el, ctx) {
     const subject = (v.subject || '').trim().toUpperCase();
     if (!self && !/^DZY\d{3,}$/.test(subject)) return warn('請填對象同仁的 DZY 編號');
     if (!v.effective) return warn(kind === 'leave' ? '請選最後上班日' : '請選生效日');
+    { const dm = dateRangeMsg(kind === 'leave' ? '最後上班日' : '生效日', v.effective, today()); if (dm) return warn(dm); }
     if (!v.reason.trim()) return warn('請填原因');
     const b = { kind, effective: v.effective, from: {}, to: {}, reason: v.reason.trim() };
     if (v.from.unit.trim()) b.from.unit = v.from.unit.trim();

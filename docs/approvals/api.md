@@ -36,7 +36,7 @@ ThrRow = { seq, max:number|null, store_role, hq_role }
 ## 寫入（全部進 MUTATING_ACTIONS）
 | action | payload | data |
 |---|---|---|
-| apvSubmit | `{client_id, type, body, files:[id], subject?}` | `{id, status, route}`（同 client_id 重送回原單） |
+| apvSubmit | `{client_id, type, body, files:[id], subject?}` | `{id, status, route}`（同 client_id 重送：內容相同回原單；內容不同回 `dup_changed`，不建新單；日期欄離今天超過一年回 `bad_request`） |
 | apvResubmit | `{id, rev, step, body, files:[id]}`（rejected 單的 step 是 null，要送 null） | `{id, rev, status, route}` |
 | apvWithdraw | `{id, rev, step}` | `{status:'withdrawn'}` |
 | apvDecide | `{id, rev, step, decision:'approve'|'reject', note?}` | `{status, step}` |
@@ -62,7 +62,7 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 ## 照片路由（jobs.js；body ≤256 KB）
 | 路徑 | body | 回 |
 |---|---|---|
-| `POST /platform/svc/apv-file-put` | `{token, kind:'receipt'|'sign', mime, b64}` | `{ok:true, data:{id, bytes}}`；錯 `file_invalid`／`file_too_large`／`quota`（每人每天 60） |
+| `POST /platform/svc/apv-file-put` | `{token, kind:'receipt'|'sign', mime, b64}` | `{ok:true, data:{id, bytes}}`；錯 `file_invalid`／`file_too_large`／`quota`（每人每天 60 張「掛在單上」的；沒掛上的同時最多 120 張） |
 | `POST /platform/svc/apv-file-get` | `{token, id}` | `{ok:true, data:{mime, b64}}`；看不到 → `forbidden` |
 
 ## jobs 專用全域函式（不進 Code.gs 分派表）

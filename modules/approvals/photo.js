@@ -143,14 +143,29 @@ export async function uploadB64(kind, mime, b64, fetchFn) {
   } catch (e) { return { ok: false, error: 'network' }; }
 }
 
-/** File → 壓縮 → 上傳。回 {ok, id, bytes, previewUrl} */
+/** 壓好的照片內容的 SHA-256（16 進位小寫；取不到 crypto.subtle 回 ''）。同一張照片壓出來的內容一樣，拿來擋「同一張選了兩次」 */
+export async function b64Digest(b64) {
+  try {
+    const sub = typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle;
+    if (!sub) return '';
+    const buf = await sub.digest('SHA-256', new TextEncoder().encode(String(b64)));
+    return Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return ''; }
+}
+
+/**
+ * File → 壓縮 → 上傳。回 {ok, id, bytes, previewUrl, digest} 或 {ok:false, error}。
+ * deps.has(digest)：已經附過同一份內容就回 {ok:false, error:'dup_photo'}、不上傳（不占每日額度；2026-12-24 附件去重，後端另有以內容雜湊去重當保險）。
+ */
 export async function pickAndUpload(file, deps = {}) {
   const c = await compressFile(file, deps.createCanvas);
   if (!c.ok) return { ok: false, error: 'file_too_large' };
   const b64 = await blobToB64(c.blob);
+  const digest = typeof deps.has === 'function' ? await b64Digest(b64) : '';
+  if (digest && deps.has(digest)) return { ok: false, error: 'dup_photo' };
   const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);
   if (!r.ok) return r;
-  return { ok: true, id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64 };
+  return { ok: true, id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64, digest };
 }
 
 /** 簽名板 dataURL（PNG）→ 上傳 kind=sign（≤100 KB；太大就縮小重畫一次） */
