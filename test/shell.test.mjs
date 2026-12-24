@@ -2370,6 +2370,80 @@ await at('手機：歷史走不回原本那一筆（試滿次數）也會放手�
   assert.equal(hash(), '#/todo');
 });
 
+// 2026-12-25 返回提早放棄（goSeek）：只在「確定退不回去」才提早換成上層，重試同一步不可重複計入
+/** 慢手機：history.go 過了 delay 毫秒才落地；前一次還沒落地時再呼叫 go 一律沒反應（模擬瀏覽器還在處理上一次的跳轉）。落地方式與 makePhone 的 go 相同 */
+function slowGo(st, delay, log) {
+  const h = fakeWindow.history;
+  const origReplace = h.replaceState.bind(h);
+  h.replaceState = (...a) => { log.replaces.push(st.i); return origReplace(...a); };
+  h.go = (d) => {
+    log.goCalls.push(d);
+    if (log.pending || !d) return;
+    log.pending = true;
+    setTimeout(() => {
+      log.pending = false;
+      const k = st.i + d;
+      if (k < 0 || k >= st.list.length) return;
+      const same = st.list[k].state === st.list[st.i].state;
+      st.i = k;
+      if (!same) fakeWindow.dispatchEvent(makeEvent('popstate', { bubbles: false }));
+    }, delay);
+  };
+}
+for (const delay of [600, 1100]) {
+  await at(`手機：歷史很短、history.go 落地慢（${delay}ms，重試 ${delay > 900 ? 2 : 1} 次）→ 不提早換成上層，停在圖示頁、沒有多退`, async () => {
+    const { appEl, st, hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+    assert.ok(st.list.length <= 3, `歷史很短（${st.list.length}）`);
+    const log = { goCalls: [], replaces: [], pending: false };
+    slowGo(st, delay, log);
+    const before = st.i;
+    dispatchClick(mBack(appEl));
+    await new Promise((r) => setTimeout(r, delay + 700)); await flush(20);
+    assert.deepEqual(log.replaces, [], '沒有提早 replace（backByReplace）');
+    assert.equal(hash(), '#/demo-dg');
+    assert.equal(st.i, before - 1, '只退了一層（沒有多退）');
+    assert.equal(icItems(appEl).length, 4);
+  });
+}
+
+/** 歷史滿 50 筆：嵌入頁一直疊歷史、殼補 guard，位置一路加上去；歷史照瀏覽器上限只留最後 50 筆（圖示頁與底下的殼頁面被擠掉） */
+async function fullHistoryCase() {
+  const c = await dynCase('#/demo-dy');
+  const { cap, appEl, st } = c;
+  cap.ctx.tabs(tabsOf(4)); await flush();
+  dispatchClick(icItems(appEl)[1]); await flush();
+  for (let k = 0; k < 40; k++) {
+    st.framePush(); cap.ctx.tabs(tabsOf(4)); await flush();
+    if (st.list.length > 50) { const n = st.list.length - 50; st.list.splice(0, n); st.i -= n; }
+  }
+  assert.equal(st.list.length, 50, '歷史滿 50 筆');
+  const goCalls = []; const orig = fakeWindow.history.go.bind(fakeWindow.history);
+  fakeWindow.history.go = (d) => { goCalls.push(d); orig(d); };
+  return { ...c, goCalls };
+}
+
+await at('手機：歷史滿 50 筆、要退的步數超過歷史筆數 → 立即換成上層（不呼叫 history.go、不空等重試）', async () => {
+  const { appEl, st, hash, goCalls } = await fullHistoryCase();
+  st.list.splice(0, 3); st.i -= 3;   // 瀏覽器又多擠掉 3 筆（殼不知道）：要退的 49 筆比歷史 47 筆還多
+  const t0 = Date.now();
+  dispatchClick(mBack(appEl)); await flush(20);
+  assert.ok(Date.now() - t0 < 300, '立即換，不等 450ms 的重試');
+  assert.deepEqual(goCalls, [], '要退的步數比歷史還多，不呼叫 history.go');
+  assert.equal(hash(), '#/demo-dy');
+  assert.equal(icItems(appEl).length, 4, '換成圖示頁');
+});
+
+await at('手機：歷史滿 50 筆、退到最舊那一筆還沒到上層 → 落地後下一次重試就換成上層（不再空等 8 次）', async () => {
+  const { appEl, hash, goCalls } = await fullHistoryCase();
+  const t0 = Date.now();
+  dispatchClick(mBack(appEl));
+  await new Promise((r) => setTimeout(r, 700)); await flush(20);
+  assert.deepEqual(goCalls, [-49], '只退了一次（49 筆退到最舊那一筆），之後直接換');
+  assert.ok(Date.now() - t0 < 1200);
+  assert.equal(hash(), '#/demo-dy');
+  assert.equal(icItems(appEl).length, 4, '換成圖示頁');
+});
+
 await at('電腦寬度：開對話框不動歷史', async () => {
   const { st } = await phoneCase(dlgModule(), '#/demo-dg/v2');
   st.rotate(false); await flush();

@@ -78,19 +78,14 @@ export function monthYear(month, now) {
  * 報告頁一進來選哪一年。順序：
  * 1. 網址參數（從總覽點格子進來）帶的月份的年份；
  * 2. 模組層記住的月份（切分頁再切回來，月份沿用上次選的，年份要跟著，不然月份下拉會對不到選項）；
- * 3. 有資料的最新一年（只算可選年份內的）；
- * 4. 都沒有 → defaultYear()（今年）。
- * opts：{ paramMonth, carriedMonth, dataMonths（有紀錄的月份字串陣列） }
+ * 3. 都沒有 → defaultYear()（今年，台北時間）。
+ * 刻意不看「有資料的最新一年」（2026-12-25 改）：跨年後今年還沒紀錄時，若退回有資料的舊年，預設月份會變成
+ * 舊年一月（2026-01）；預設就是今年／當月，沒紀錄顯示空狀態，要看舊的自己切年份下拉（選項＝auditYears()，一定含今年）。
+ * opts：{ paramMonth, carriedMonth }
  */
 export function pickReportYear(opts, now) {
   const o = opts || {};
-  const fromParam = monthYear(o.paramMonth, now);
-  if (fromParam) return fromParam;
-  const fromCarried = monthYear(o.carriedMonth, now);
-  if (fromCarried) return fromCarried;
-  const years = (o.dataMonths || []).map((m) => monthYear(m, now)).filter(Boolean).sort();
-  if (years.length) return years[years.length - 1];
-  return defaultYear(now);
+  return monthYear(o.paramMonth, now) || monthYear(o.carriedMonth, now) || defaultYear(now);
 }
 
 /** 某一年的 12 個月（'YYYY-01' … 'YYYY-12'）。 */
