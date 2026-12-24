@@ -123,7 +123,15 @@ function runWorld(dir, steps) {
       const o = steps[s.of];
       if (o.type === 'travel') {
         if (s.changed) { res = { ok: false, error: 'skip' }; }
-        else { const r = doSubmit(o, o.cid, null, []); res = norm(r, s.idx); }
+        else {
+          const r = doSubmit(o, o.cid, null, []); res = norm(r, s.idx);
+          if (process.env.CMP_DEBUG && !r.ok && r.error === 'dup_changed') {
+            const cc = app.sb.apvEnter_(app.tok[o.emp]); const pf = rowsOf(app, 'apv_forms').find((x) => x.id === fid[o.idx]);
+            const nn = app.sb.apvNormalize_(cc, 'travel', sentBody[o.idx], [], '', rowsOf(app, 'apv_forms').map((x) => ({ f: x })), pf);
+            const rv1 = rowsOf(app, 'apv_revisions').find((x) => x.form_id === pf.id && Number(x.rev) === 1);
+            console.error('DEBUG travel retry 步驟', s.idx, 'norm.ok', nn.ok, nn.error, nn.message, '\n  新 items', J(nn.body && nn.body.items && nn.body.items.map((i) => { const c = Object.assign({}, i); delete c.calc; return c; })), '\n  舊 items', J(JSON.parse(rv1.body_json).items.map((i) => { const c = Object.assign({}, i); delete c.calc; return c; })), '\n  date', nn.body && nn.body.date_from, JSON.parse(rv1.body_json).date_from, 'desc', nn.body && nn.body.desc, JSON.parse(rv1.body_json).desc);
+          }
+        }
       } else {
         const ids = o.files.map((f) => upl[f.k]).filter(Boolean);
         let body = o.body;
@@ -216,6 +224,7 @@ function compare(seed, mixed, steps, A, B) {
       if (a.ok && b.ok && a.n - b.n === delta) cls = '「我的申請」張數差＝前面已歸類的那幾張單（①舊版多建的、④舊版被額度擋掉的）';
     } else if (s.t === 'submit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠：舊版建單、新版 bad_request';
     else if (s.t === 'submit' && s.tag === 'oor' && !a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠且另有欄位不合法：兩版都擋、新版先講日期（錯誤碼不同）';
+    else if (s.t === 'resubmit' && s.tag === 'oor' && !a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠且另有欄位不合法（改完再送）：兩版都擋、新版先講日期（錯誤碼不同）';
     else if (s.t === 'resubmit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠（改完再送）：舊版通過、新版 bad_request';
     else if (s.t === 'retry' && s.tag === 'retry-changed' && a.ok && !b.ok && b.error === 'dup_changed') cls = '②同 client_id 改內容：舊版悄悄回舊單、新版 dup_changed';
     else if (s.t === 'churn' && s.tag === 'churn' && (a.okN || 0) <= (b.okN || 0)) cls = '④沒用到的上傳：舊版 60 張擋、新版放行';
@@ -248,7 +257,7 @@ function compare(seed, mixed, steps, A, B) {
   console.log(`${label}：步驟 ${steps.length} 步、單據 ${formN} 張；逐步差異 ${diffs} 步、單據內容差異 ${formDiff} 張；未預期 ${unexp + 0}`);
 }
 
-for (const mixed of [false, true]) {
+for (const mixed of (process.env.ONLY_A ? [false] : [false, true])) {
   for (const seed of SEEDS) {
     const steps = gen(seed * (mixed ? 7 : 3) + (mixed ? 1 : 0), mixed, N);
     const A = runWorld(OLD_DIR, steps), B = runWorld(undefined, steps);

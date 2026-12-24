@@ -137,6 +137,17 @@ console.log('\n── 2. 同一個 client_id ──');
   ok(other.ok && other.data.id !== t1.data.id, '同一天再送另一張差旅單（不同 client_id）→ 另開一張', other);
   const t4 = post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body });
   ok(t4.ok && t4.data.id === t1.data.id, '另一張同日差旅單出現後，原單原樣重送 → 仍回原單', t4);
+  // 出差單快照過了 2 小時（試算要重讀、整理不過）：改拿原始欄位比——原樣重送仍回原單；改了金額／備註／事由／日期仍 dup_changed
+  app.now += 3 * 3600 * 1000;
+  const t5 = post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body });
+  ok(t5.ok && t5.data.id === t1.data.id, '快照過期（試算算不出來）時，原樣重送 → 仍回原單', t5);
+  const body5 = JSON.parse(J(body)); body5.items[0].paid = 81;
+  ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body5 }).error === 'dup_changed', '快照過期時改金額 → dup_changed');
+  const body6 = JSON.parse(J(body)); body6.items[0].note = '改了備註';
+  ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body6 }).error === 'dup_changed', '快照過期時改備註 → dup_changed');
+  const body7 = JSON.parse(J(body)); body7.desc = '改了事由';
+  ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body7 }).error === 'dup_changed', '快照過期時改事由 → dup_changed');
+  app.now -= 3 * 3600 * 1000;
   const body3 = JSON.parse(J(body)); body3.items[0].note = '改了備註';
   ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body3 }).error === 'dup_changed', '差旅單只改明細備註 → dup_changed');
   const body4 = JSON.parse(J(body)); body4.desc = '改了事由';

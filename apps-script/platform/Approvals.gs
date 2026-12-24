@@ -1008,6 +1008,25 @@ function apvCanon_(v) {
 }
 
 /**
+ * 差旅單同 client_id 重送的保底比對（出差單快照過期、試算算不出來時用）：送來的 body（date_from、date_to、desc、每一筆明細的每個欄位，不含 calc）
+ * 必須逐項對得上第 1 版存下的（存的可以多出系統補的欄位）；收據檔號換成內容雜湊再比；字串去頭尾空白、數字用字串比。
+ */
+function apvTravelRawSame_(raw, stored, sig) {
+  if (!raw || typeof raw !== 'object' || !stored || typeof stored !== 'object') return false;
+  var eqv = function (a, b, key) {
+    if (a && typeof a === 'object' && !Array.isArray(a)) {
+      if (!b || typeof b !== 'object') return false;
+      return Object.keys(a).every(function (k) { return k === 'calc' || eqv(a[k], b[k], k); });
+    }
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every(function (x, i) { return eqv(x, b[i], key); });
+    if (key === 'file' && typeof a === 'string') return typeof b === 'string' && sig(a) === sig(b);
+    return String(a === undefined || a === null ? '' : a).trim() === String(b === undefined || b === null ? '' : b).trim();
+  };
+  return ['date_from', 'date_to', 'desc'].every(function (k) { return eqv(raw[k], stored[k], k); }) &&
+    Array.isArray(raw.items) && Array.isArray(stored.items) && raw.items.length === stored.items.length && eqv(raw.items, stored.items, 'items');
+}
+
+/**
  * 同一個人＋同一個 client_id 又送一次：這次的內容跟第一次送出的那份（第 1 版）一樣嗎？（2026-12-24 fx1223 APV）
  * 一樣（連按兩次、回應遺失後原樣重送）→ true，呼叫端回原單；不一樣（改了金額、日期、說明、附件、對象、單種）→ false，呼叫端回 dup_changed，不建新單也不改舊單。
  * 比法：新內容照正常送單同一套 apvNormalize_ 整理（差旅、人事單帶原單＝跟再送同一個查重排除），與第 1 版存下的 body／金額／附件比；
@@ -1020,16 +1039,20 @@ function apvSameSubmit_(c, prev, type, payload, forms) {
   var rev1 = null;
   apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) { if (apvStr_(r.o.form_id) === pf.id && Number(r.o.rev) === 1) rev1 = r.o; });
   if (!rev1) return true;
+  var info = {};
+  apvReadFiles_().forEach(function (x) { info[x.o.id] = x.o; });
+  var sig = function (id) { var o = info[id]; return o ? o.kind + '|' + o.sha256 : 'id|' + id; };
   var norm = apvNormalize_(c, type, payload.body, payload.files, payload.subject, forms, pf);
-  if (!norm.ok) return false;
+  if (!norm.ok) {
+    // 差旅單只因「出差單快照超過 2 小時要重讀」整理不過（跟填的內容無關）：改拿原始送來的欄位逐項對第 1 版存下的（原始欄位必須都對得上）
+    if (type === 'travel' && (norm.error === 'trip_refresh' || norm.error === 'trip_unavailable')) return apvTravelRawSame_(payload.body, apvParseJson_(rev1.body_json, {}), sig);
+    return false;
+  }
   if (type === 'personnel') {
     var subj = apvFindPerson_(c, apvStr_(payload.subject) ? payload.subject : c.me.emp);
     if (!subj || subj.emp !== pf.subject) return false;
   }
   apvDedupGroups_(norm, c.me.emp);
-  var info = {};
-  apvReadFiles_().forEach(function (x) { info[x.o.id] = x.o; });
-  var sig = function (id) { var o = info[id]; return o ? o.kind + '|' + o.sha256 : 'id|' + id; };
   var amt = function (v) { return v === null || v === undefined || v === '' ? '' : String(Number(v)); };
   var travel = type === 'travel';
   // 差旅單的金額、calc、warns、days 是後端照「當下」的出差單快照與本人其他差旅單算的，同樣的輸入晚幾分鐘重算就可能多一個重複提醒；
