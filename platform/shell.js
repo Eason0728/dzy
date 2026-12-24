@@ -52,6 +52,7 @@ import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, r
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
+import { PRELOAD } from './preload-map.js';
 import * as mnav from './mobile-nav.js';
 import { svgOf, moduleIcon, viewIcon } from './line-icons.js';
 
@@ -67,6 +68,12 @@ const BADGE_FAILED = Symbol('badge-failed');
  * 不限同時數，所以呼叫 entry() 當下就開始載，時限從那裡起算），程式檔合計壓縮後約 800KB，慢速手機網路第一次要好幾秒。
  */
 const HOME_ENTRY_TIMEOUT_MS = 10000;
+/** 首頁「再讀一次」、功能頁「再試一次」重新整理前，確認程式檔抓不抓得到最多等多久 */
+const HOME_PROBE_TIMEOUT_MS = 8000;
+/** 確認抓得到之後，用 GET 刷新程式檔最多等多久（整組） */
+const RELOAD_REFRESH_TIMEOUT_MS = 3000;
+/** 進功能時本體過這麼久還沒到才顯示「載入中…」（正常很快就到，不閃一下）；時限同 HOME_ENTRY_TIMEOUT_MS */
+const MOUNT_LOADING_DELAY_MS = 400;
 /** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
 const ALERTS_NONE = Symbol('alerts-none');
 
@@ -88,6 +95,10 @@ let viewContentEl = null;
 let keepRootEl = null;
 let currentHost = null;
 const parked = new Map();   // moduleId → { host, body, unmount, ctx, timer }
+/** 本體還沒到（或到不了）的功能容器 → 那一次載入的狀態（watchModuleLoad） */
+const moduleLoads = new Map();
+/** 每離開一次目前畫面就 +1：功能頁「再試一次」確認到一半離開就作廢 */
+let leaveSeq = 0;
 
 /** registry 載入、驗證過的全部 manifest（不論這個使用者有沒有權限） */
 let allManifests = [];
@@ -120,6 +131,8 @@ let lastShellPage = 'home';
 const alertCache = {};
 /** 每個模組最新一輪的首頁讀取：moduleId → 那一輪的物件。超過時限的舊一輪遲到時，靠它知道自己被取代了 */
 const homeEntryLoads = {};
+/** 首頁「再讀一次」正在確認能不能重新整理的功能：moduleId → 當時那一輪讀取（homeEntryLoads） */
+const homeReloads = {};
 
 // ------------------------------------------------------------
 // 首頁少等（2026-11-10，開關 config.js HOME_FAST／?homefast=1）：先顯示「上次件數」（灰色、更新中），最新資料到了就換掉。
@@ -449,18 +462,30 @@ function deptNameOf(m) {
 
 function alertPrefsCtx(manifest) {
   return {
-    /** 這個人看得到、而且會跳提醒的功能：[{id, name, desc, group, keep, off}]，照側邊欄部門順序 */
+    /**
+     * 這個人看得到、而且會跳提醒的功能：[{id, name, desc, group, keep, off, rank}]，照側邊欄部門順序（rank 由小到大）。
+     * 各功能各自計時（HOME_ENTRY_TIMEOUT_MS）：超過時限、載入失敗的不列，件數放在陣列的 unread。
+     * 陣列的 later＝那些讀不到的：之後載入完成才回值（那一列；不會跳提醒＝null），失敗或已登出回 undefined。
+     */
     async list() {
-      const rows = await Promise.all(permittedModules.map(async (m) => {
-        let body = null;
-        try { body = (await m.entry()).default; } catch (e) { return null; }
-        if (!body || !['badge', 'alerts', 'quick'].some((f) => typeof body[f] === 'function')) return null;
-        return { m, id: m.id, name: m.name, desc: m.desc || '', group: deptNameOf(m), keep: !!m.alertsKeep, off: alertPrefs.isMuted(m.id) };
-      }));
       const order = ['首頁'].concat(DEPARTMENTS.map((d) => d.name));
-      return rows.filter(Boolean)
-        .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
-        .map(({ m, ...r }) => r);
+      const later = [];
+      const rows = await Promise.all(permittedModules.map(async (m, i) => {
+        const rowOf = (body) => {
+          if (!body || !['badge', 'alerts', 'quick'].some((f) => typeof body[f] === 'function')) return null;
+          const group = deptNameOf(m);
+          return { id: m.id, name: m.name, desc: m.desc || '', group, keep: !!m.alertsKeep, off: alertPrefs.isMuted(m.id), rank: order.indexOf(group) * 1000 + i };
+        };
+        const loading = (async () => ({ body: (await m.entry()).default }))();
+        const loaded = await withTimeout(loading, HOME_ENTRY_TIMEOUT_MS);
+        if (loaded) return rowOf(loaded.body);
+        later.push({ loading, rowOf });
+        return null;
+      }));
+      const list = rows.filter(Boolean).sort((a, b) => a.rank - b.rank);
+      list.unread = later.length;
+      list.later = later.map(({ loading, rowOf }) => loading.then((x) => (auth.getUser() ? rowOf(x.body) : undefined), () => undefined));
+      return list;
     },
     off: () => alertPrefs.offList(),
     /** 存檔：成功才換本機狀態並重算；試跑模式不存 */
@@ -682,17 +707,21 @@ function applyLastBadges() {
   }
 }
 
-/** 首頁讀取：開始到全部結束之間才併請求（api.beginHomeBatch）；開關關閉時 api 端不併 */
+/** 首頁讀取：開始到全部結束之間才併請求（api.beginHomeBatch）；開關關閉時 api 端不併。本體滿時限還沒到的不再等它 */
 function runHomeLoads(isStale) {
   const end = beginHomeBatch();
-  Promise.all(permittedModules.map((m) => loadHomeGroup(m, isStale).catch(() => {}))).then(end, end);
+  Promise.all(permittedModules.map((m) => new Promise((done) => {
+    loadHomeGroup(m, isStale, done).catch(() => {}).then(done);
+  }))).then(end, end);
 }
 
 /** 本體讀不到（載入失敗，或超過時限還沒回來）：紀錄與卡片用同一種寫法 */
 function showHomeUnread(manifest, isStale) {
+  // 正在確認能不能重新整理的那一輪：卡片停在讀取中，結果由那一邊決定。之後另起的新一輪（例：切到待處理）照常寫結果
+  if (homeReloads[manifest.id] && homeReloads[manifest.id] === homeEntryLoads[manifest.id]) return;
   if (homeFastOn()) markStaleOff(manifest.id);
   // 新舊外觀都要記下「讀不到」：沒有紀錄的功能 collectTodos 會一直算成讀取中（2026-12-24）。登出後不寫
-  if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true }; onAlertsChanged(); }
+  if (auth.getUser()) { alertCache[manifest.id] = { items: null, badge: null, failed: true, noBody: true }; onAlertsChanged(); }   // noBody：本體沒載入，「再讀一次」要重新整理才救得回來
   if (!isStale()) fillGroup(manifest, null, null, true);   // 舊外觀電腦版卡片（新外觀 fillGroup 不做事）
 }
 
@@ -700,7 +729,7 @@ function showHomeUnread(manifest, isStale) {
  * 首頁每一組：載模組本體 → 並行跑 badge() 與（選填的）alerts()，各自 5 秒逾時、拋錯視同算不出來
  * （spec §4.6）。badge 數字寫進卡片與側邊欄；alerts 畫成提醒列。
  */
-async function loadHomeGroup(manifest, isStale) {
+async function loadHomeGroup(manifest, isStale, onSlow) {
   const load = { late: false };
   homeEntryLoads[manifest.id] = load;
   const replaced = () => homeEntryLoads[manifest.id] !== load;
@@ -708,6 +737,7 @@ async function loadHomeGroup(manifest, isStale) {
   const dropped = () => load.late && (replaced() || !auth.getUser());
   const slow = setTimeout(() => {
     load.late = true;
+    if (onSlow) onSlow();
     if (replaced() || !auth.getUser()) return;   // 畫面交給較新的那一輪（它有自己的時限）
     console.warn(`[shell] 模組本體超過時限還沒載入，先記成讀不到：${manifest.id}`);
     showHomeUnread(manifest, isStale);
@@ -716,6 +746,7 @@ async function loadHomeGroup(manifest, isStale) {
   try {
     const modBody = await manifest.entry();
     body = modBody && modBody.default;
+    load.arrived = true;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗，首頁這組略過：${manifest.id}`, err);
     if (!dropped()) showHomeUnread(manifest, isStale);
@@ -803,6 +834,7 @@ async function loadHomeGroup(manifest, isStale) {
 
 async function teardownCurrent(opts) {
   const destroy = !!(opts && opts.destroy);
+  leaveSeq++;
   if (!destroy && currentModule && currentModule.keepAlive > 0 && currentHost) {
     // 保留：藏起來、計時，時間到才真的卸載
     const id = currentModule.id;
@@ -838,7 +870,7 @@ async function teardownCurrent(opts) {
   currentModule = null;
   currentView = null;
   currentCtx = null;
-  if (currentHost) { if (currentHost.parentNode) currentHost.parentNode.removeChild(currentHost); currentHost = null; }
+  if (currentHost) { endModuleLoad(currentHost); if (currentHost.parentNode) currentHost.parentNode.removeChild(currentHost); currentHost = null; }
 }
 
 /** 清內容區，但保留中的模組（keepRootEl）不動 */
@@ -852,6 +884,7 @@ async function destroyParked(id) {
   if (!e) return;
   parked.delete(id);
   clearTimeout(e.timer);
+  endModuleLoad(e.host);
   if (e.body && typeof e.body.unmount === 'function') {
     try { await e.body.unmount(); } catch (err) { console.error('[shell] 模組 unmount() 失敗', err); }
   }
@@ -1728,14 +1761,137 @@ function toggleHomeDone() {
   layoutHome(homeUi.root);
 }
 
-/** 右欄「再讀一次」：只重讀這個功能（其他功能不動） */
+/**
+ * 右欄「再讀一次」：只重讀這個功能（其他功能不動）。
+ * 本體沒載入（noBody）例外：同一份頁面裡瀏覽器記得那次 import 失敗／還沒回的請求，再 import 不會重新下載，
+ * 只能整頁重新整理（reloadForHomeModule）。
+ */
 function retryHomeModule(id) {
   const m = permittedModules.find((x) => x.id === id);
   if (!m || !homeUi) return;
+  const noBody = !!(alertCache[id] && alertCache[id].noBody);
+  if (noBody && reloadBlocked()) return;   // 別的正在確認、或登出中：這張維持「暫時讀不到」可再按
   delete alertCache[id];
   layoutHome(homeUi.root);
+  if (noBody) { reloadForHomeModule(m); return; }
   const tok = homeToken;
   loadHomeGroup(m, () => tok !== homeToken || currentModule !== null).catch(() => {});
+}
+
+/** 程式檔抓得到才重新整理（斷線時重新整理，整頁會變成瀏覽器的錯誤畫面）；不重新整理就回到「暫時讀不到」 */
+async function reloadForHomeModule(m) {
+  const tok = homeToken;
+  const load = homeEntryLoads[m.id];
+  homeReloads[m.id] = load;
+  // 還要不要做：同一份首頁、還登入著、本體沒有在這段時間自己回來
+  const wanted = () => tok === homeToken && currentShellPage === 'home' && !currentModule && !!auth.getUser() && !load.arrived;
+  const go = await readyToReload(m.id, wanted, '再讀一次');
+  if (homeReloads[m.id] === load) delete homeReloads[m.id];
+  if (go) { window.location.reload(); return; }
+  // 本體回來了（loadHomeGroup 自己寫結果）、有新一輪接手、已登出：都不補寫
+  if (!alertCache[m.id] && homeEntryLoads[m.id] === load && !load.arrived && auth.getUser()) {
+    showHomeUnread(m, () => tok !== homeToken || currentModule !== null);
+  }
+}
+
+/** 整頁一次只確認一組（首頁與功能頁共用） */
+let reloadChecking = false;
+/** 進行中的登出數、開始過幾次：登出要等後端，這段時間重新整理會砍掉登出請求 */
+let loggingOut = 0;
+let logoutSeq = 0;
+function reloadBlocked() { return reloadChecking || loggingOut > 0; }
+
+/**
+ * 本體沒載入、要靠重新整理救回來之前（首頁「再讀一次」、功能頁「再試一次」共用）：
+ * 檔案抓得到、重新整理不會弄丟東西、而且還要做（wanted、期間沒按過登出）才回 true。呼叫前先看 reloadBlocked()。
+ * 順序 HEAD 確認 → GET 刷新 → 詢問：刷新最多 3 秒，放在詢問前，按下「重新整理」就馬上重整，沒送出內容的檢查也緊貼著重整。
+ */
+async function readyToReload(id, wanted, retryLabel) {
+  const seq = logoutSeq;
+  const still = () => seq === logoutSeq && wanted();
+  reloadChecking = true;
+  try {
+    let go = await moduleFilesReachable(id);
+    if (go && still()) await refreshModuleFiles(id);
+    if (go && still()) go = await confirmReload(retryLabel);
+    return go && still();
+  } finally {
+    reloadChecking = false;
+  }
+}
+
+/** 這個功能要用的程式檔網址 */
+function moduleFileUrls(id) {
+  return [...new Set([`modules/${id}/index.js`, ...(PRELOAD[id] || [])])].map((path) => new URL('../' + path, import.meta.url).href);
+}
+
+/**
+ * 重新整理前把這個功能的程式檔用 GET cache:'reload' 再抓一次。跟上面的 HEAD 兩種都要：
+ * - Chromium＋sw.js：GET 會排在同網址卡住的那一筆後面，只有 HEAD 判得出伺服器好了沒。
+ * - WebKit：記著 503／斷線的失敗結果，只有 GET cache:'reload' 會換掉；沒做的話重新整理後一個模組檔都不發，仍讀不到。
+ * 盡力而為：整組最多 3 秒，逾時、失敗、非 200 都照樣重新整理。
+ */
+async function refreshModuleFiles(id) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), RELOAD_REFRESH_TIMEOUT_MS);
+  await Promise.all(moduleFileUrls(id).map(async (url) => {
+    try {
+      const res = await fetch(url, { cache: 'reload', signal: ctrl.signal });
+      await res.arrayBuffer();   // 收完才會換掉瀏覽器記著的那一份
+    } catch (err) {
+      console.warn(`[shell] 程式檔沒刷新到，照樣重新整理：${url}`, err);
+    }
+  }));
+  clearTimeout(timer);
+}
+
+/**
+ * 首頁本身與這個功能要用的程式檔現在抓不抓得到。
+ * 一律 HEAD＋no-store，每一支都真的連網：sw.js 只攔 GET（GET 會被它改成 no-cache 重發、排在同網址卡住的那一筆後面，
+ * 伺服器好了也收不到），no-store 不用 HTTP 快取、不排隊。所以斷線、伺服器沒回都判得出來。
+ * HEAD 不讀內容：傳到一半卡住的檔會判成抓得到；重新整理後如果還是卡住，畫面再顯示讀不到。
+ * 程式檔回 404 不擋：清單（preload-map.js）可能是舊版的，檔案改名／拿掉了等再久也不會出現，重新整理才拿得到新的。
+ */
+async function moduleFilesReachable(id) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HOME_PROBE_TIMEOUT_MS);
+  const get = async (url, missingOk) => {
+    const res = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok && !(missingOk && res.status === 404)) throw new Error(`HTTP ${res.status}：${url}`);
+  };
+  try {
+    await Promise.all([
+      get(window.location.pathname + window.location.search, false),
+      ...moduleFileUrls(id).map((url) => get(url, true))
+    ]);
+    return true;
+  } catch (err) {
+    ctrl.abort();
+    console.warn(`[shell] 程式檔還抓不到，先不重新整理：${id}`, err);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 重新整理會弄丟的東西：開著的對話框、小幫手打到一半或還在查的問題 → 這次不重新整理；
+ * 保留中的功能（keepAlive）看不到裡面打了什麼（多半是嵌入頁）→ 先問。
+ */
+async function confirmReload(retryLabel) {
+  const ask = document.body.querySelector('[data-role="aih-input"]');
+  if (document.body.querySelector('.dialog-overlay') || document.body.querySelector('[data-role="aih-pending"]') || (ask && String(ask.value || '').trim())) {
+    ui.toast(`還有沒送出的內容，處理完再按一次「${retryLabel}」`, 'warn');
+    return false;
+  }
+  if (!parked.size) return true;
+  const names = [...parked.keys()].map((id) => (permittedModules.find((x) => x.id === id) || { name: id }).name).join('、');
+  const v = await ui.dialog({
+    title: '要重新整理嗎',
+    body: `重新整理後，剛剛開過的「${names}」裡還沒送出的內容會不見。`,
+    actions: [{ label: '先不要', value: null }, { label: '重新整理', value: 'go', variant: 'primary' }]
+  });
+  return v === 'go';
 }
 
 function renderAppsPage() {
@@ -2539,6 +2695,7 @@ function closeMenu() {
   clearTimeout(menuState.timer);
   if (menuState.el.parentNode) menuState.el.parentNode.removeChild(menuState.el);
   menuState = null;
+  paintModuleLoad(currentHost);
 }
 
 /** 圖示格已經畫出來＝嵌入頁退到背景。還在等嵌入頁交出項目時不蓋住它：選門市、登入失敗馬上看得到、按得到 */
@@ -2552,6 +2709,7 @@ function openMenu(manifest) {
   viewContentEl.insertBefore(box, viewContentEl.children[0] || null);
   if (manifest.dynamicTabs && !menuItems(manifest).length) menuState.timer = setTimeout(revealFrame, MENU_WAIT_MS);
   fillMenu();
+  paintModuleLoad(currentHost);
 }
 
 /** 等不到項目、或嵌入頁需要人操作（選門市、登入失敗）→「載入中」那條收起來，只剩嵌入頁原本的畫面；之後項目來了會自己換回圖示頁 */
@@ -2560,6 +2718,7 @@ function revealFrame() {
   menuState.revealed = true;
   setBehind(currentHost, false);
   fillMenu();
+  paintModuleLoad(currentHost);
 }
 
 function fillMenu() {
@@ -2889,6 +3048,7 @@ async function mountModuleView(manifest, view, params, opts) {
     currentMountUnmount = kept.unmount;
     currentCtx = kept.ctx;
     setBehind(currentHost, asMenu && menuCovers());
+    paintModuleLoad(currentHost);   // 藏著的時候本體還沒到：接上「載入中…」或提示
     if (asMenu) return;
     // 從左側選單點回來（網址是模組的第一個分頁）→ 停在上次離開的那一頁，網址也改成那一頁
     let vid = view.id;
@@ -2926,20 +3086,22 @@ async function mountModuleView(manifest, view, params, opts) {
   const leftIn = () => [...parked.values()].find((e) => e.host === mountEl) || null;
   const fail = () => { if (here()) goHomeWithWarning(); };
 
+  const load = watchModuleLoad(manifest.id, mountEl);
   let body;
   try {
     const modBody = await manifest.entry();
     body = modBody && modBody.default;
   } catch (err) {
     console.error(`[shell] 模組本體載入失敗：${manifest.id}`, err);
-    fail();
+    load.fail();
     return;
   }
   if (!body || typeof body.mount !== 'function') {
     console.error(`[shell] 模組本體格式不符（缺 mount）：${manifest.id}`);
-    fail();
+    load.fail();
     return;
   }
+  endModuleLoad(mountEl);   // mount 拿到的要是空容器
 
   if (!here() && !leftIn()) return;
 
@@ -2965,6 +3127,76 @@ async function mountModuleView(manifest, view, params, opts) {
   currentMountUnmount = unmount;
   // currentCtx 就是這個 ctx 物件本身：同模組內換分頁時要原地更新它，不能換一個新物件（spec §4.7）。
   if (ctx.viewId !== startView) callOnRoute(manifest);
+}
+
+// ------------------------------------------------------------
+// 進功能時本體還沒到（2026-12-24）：容器裡先放「載入中…」；超過時限、載入失敗、格式不符放提示與「再試一次」，
+// 人留在功能頁。本體一到整個清掉。寫在容器裡面：保留型藏起來、圖示頁蓋住時跟著藏。
+// ------------------------------------------------------------
+function watchModuleLoad(id, host) {
+  const load = { id, host, state: '', shown: '', node: null, delay: null, limit: null };
+  const stop = () => { clearTimeout(load.delay); clearTimeout(load.limit); };
+  load.fail = () => {
+    if (moduleLoads.get(host) !== load) return;   // 人已經離開、容器拿掉了
+    stop();
+    load.state = 'problem';
+    paintModuleLoad(host);
+  };
+  load.delay = setTimeout(() => { load.state = 'loading'; paintModuleLoad(host); }, MOUNT_LOADING_DELAY_MS);
+  // 時限到不放棄：本體之後真的到了照常清掉提示、mount
+  load.limit = setTimeout(() => { console.warn(`[shell] 模組本體超過時限還沒載入：${id}`); load.fail(); }, HOME_ENTRY_TIMEOUT_MS);
+  moduleLoads.set(host, load);
+  return load;
+}
+
+function endModuleLoad(host) {
+  const load = moduleLoads.get(host);
+  if (!load) return;
+  moduleLoads.delete(host);
+  clearTimeout(load.delay);
+  clearTimeout(load.limit);
+  if (load.node) host.removeChild(load.node);
+}
+
+function paintModuleLoad(host) {
+  const load = moduleLoads.get(host);
+  if (!load) return;
+  // 手機圖示頁還在等嵌入頁交出項目：它自己有一行「載入中…」，容器露在下面
+  const waiting = host === currentHost && !!menuState && !menuState.revealed && !menuCovers();
+  if (waiting && load.state === 'problem') { revealFrame(); return; }   // 收掉那一行，revealFrame 會再畫一次
+  const show = waiting ? '' : load.state;
+  if (show === load.shown) return;
+  if (load.node) host.removeChild(load.node);
+  load.shown = show;
+  load.node = show === 'problem' ? moduleProblemNode(load)
+    : show ? el('p', { class: 'm-empty', role: 'status', 'data-role': 'module-loading', text: '載入中…' }) : null;
+  if (load.node) host.appendChild(load.node);
+}
+
+function moduleProblemNode(load) {
+  const retry = el('button', { type: 'button', class: 'btn btn-primary', 'data-role': 'module-retry', text: '再試一次' });
+  const home = el('button', { type: 'button', class: 'btn btn-secondary', text: '回首頁' });
+  retry.addEventListener('click', () => retryModuleLoad(load, retry));
+  home.addEventListener('click', () => navigateTo('#/home'));
+  return el('div', { class: 'card', role: 'alert', 'data-role': 'module-load-error' }, [
+    el('h2', { class: 'card-title', text: '這個功能暫時載入不了' }),
+    el('p', { class: 'text-muted', text: '可能是網路不穩，其他功能不受影響。' }),
+    el('div', { class: 'btn-row' }, [retry, home])
+  ]);
+}
+
+/** 同一份頁面裡再 import 不會重新下載（同首頁「再讀一次」）→ 確認抓得到才整頁重新整理，網址不動＝回到同一個功能與分頁 */
+async function retryModuleLoad(load, btn) {
+  if (reloadBlocked()) return;
+  btn.setAttribute('aria-disabled', 'true');   // 不用 disabled：鍵盤焦點留在鈕上
+  btn.textContent = '確認中…';
+  const seq = leaveSeq;
+  const hash = window.location.hash;
+  // 沒離開過、沒換分頁、還登入著、本體沒有在這段時間自己到
+  const wanted = () => seq === leaveSeq && window.location.hash === hash && !!auth.getUser() && moduleLoads.get(load.host) === load;
+  if (await readyToReload(load.id, wanted, '再試一次')) { window.location.reload(); return; }
+  btn.removeAttribute('aria-disabled');
+  btn.textContent = '再試一次';
 }
 
 function goHomeWithWarning(text) {
@@ -3175,6 +3407,12 @@ function showLogin() {
  *   只清本機、不打後端 logout（token 已失效；也不該因此把其他裝置一起登出）。
  */
 async function doLogout(opts) {
+  loggingOut++;
+  logoutSeq++;   // 確認到一半的重新整理一律作廢
+  try { await runLogout(opts); } finally { loggingOut--; }
+}
+
+async function runLogout(opts) {
   const expired = !!(opts && opts.expired);
   const leavingUser = auth.getUser();   // 先記下是誰（teardown／logout 之後就拿不到了）
   unmountHelperSafe();
