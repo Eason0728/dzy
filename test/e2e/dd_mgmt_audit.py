@@ -627,6 +627,19 @@ def acct_stock(page, mock):
     check_report_year_select(page, mock, 'audit-stock', 'report-store-select', 'report-year-select', 'report-month-select', target['month'],
                              lambda m: check_stock_report(page, mock, target['store'], m, '報告（年份下拉）'))
 
+    # 「全部合格」折疊鈕（展開明細 ▾／收起 ▴）：不靠隨機選到的月份剛好全部合格——只要資料裡有任何一筆全部合格的紀錄，
+    # 就一定走一趟，兩個狀態都點（check_stock_report 內）；資料裡一筆都沒有時，畫面上也不會出現這顆鈕、沒有東西漏點
+    ok_recs = [r for r in mock.records.values() if r['status'] == '已稽核'
+               and [d for d in mock.details if d['record_key'] == r['record_key']]
+               and all(d['verdict'] == '正確' for d in mock.details if d['record_key'] == r['record_key'])]
+    if ok_recs:
+        okr = sorted(ok_recs, key=lambda r: r['record_key'])[0]   # 不動用 RNG：後面各步的隨機抽選維持原本的序列
+        select(page, '#report-store-select', okr['store'], '報告店別下拉')
+        select(page, '#report-month-select', okr['month'], '報告月份下拉')
+        check_stock_report(page, mock, okr['store'], okr['month'], '報告（全部合格的月份：折疊鈕兩個狀態）')
+    else:
+        print('  （這個種子沒有全部合格的盤點紀錄，折疊鈕不會出現）')
+
     # 換店／換月下拉
     other = RNG.choice([r for r in mock.records.values()] + [{'store': DS.store_codes[0], 'month': '2026-12'}])
     select(page, '#report-store-select', other['store'], '報告店別下拉')
