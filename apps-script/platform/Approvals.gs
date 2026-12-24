@@ -2405,6 +2405,44 @@ function handleApvAcctGet_(token) {
   return { ok: true, data: { units: units, candidates: cands, can_edit: apvAcctCanEdit_(c) } };
 }
 
+/**
+ * action payrollNoMasterAlerts（2026-12-25，薪酬計算首頁提醒）：有打卡、薪資主檔沒有這個人（payroll_diff 的 nomaster）的新人，
+ * 依「同仁自己的所屬單位」分組，只回給負責那個單位的人：
+ *   - 單位有至少一位有效的單位會計（apvAcctLive_；離職、停用、調出財務部的不算）→ 只有這幾位看得到，no_acct:false；
+ *   - 單位沒有有效單位會計 → 只有能設定單位會計的人（apvAcctCanEdit_＝admin、財務部主管）看得到，no_acct:true；
+ *   其他人（別單位的會計、一般同仁）一律回空。不放寬成所有人／所有會計。
+ * 單位的對照直接用同仁名單的所屬單位，與單位會計設定（apv_accountants.unit）同一套代碼，不另建對照表。
+ * 回 {items:[{unit, unit_name, count, names[], no_acct}]}；只有單位名稱與姓名，沒有任何薪資金額、電話等個資。純讀取。
+ */
+function handlePayrollNoMasterAlerts_(token) {
+  var c = apvEnter_(token);
+  if (!c.ok) return c;
+  if (!clkSheetsReady_()) return { ok: true, data: { items: [] } };
+  var staff = clkStaffIndex_(), accts = apvReadAccts_();
+  var canEdit = apvAcctCanEdit_(c);
+  var byUnit = {}, order = [], seenEmp = {};
+  clkStores_().forEach(function (st) {
+    (clkSyncState_(st.store_code).payroll_diff || []).forEach(function (p) {
+      if (!p || p.kind !== 'nomaster' || !p.emp_no || seenEmp[p.emp_no]) return;
+      var s = staff[p.emp_no];
+      var unit = s ? clkStaffUnit_(s) : '';
+      if (!unit) return;
+      seenEmp[p.emp_no] = true;
+      if (!byUnit[unit]) { byUnit[unit] = []; order.push(unit); }
+      byUnit[unit].push(clkStaffName_(s) || stfStr_(p.roster_name) || p.emp_no);
+    });
+  });
+  var items = [];
+  order.forEach(function (unit) {
+    var live = apvAcctLive_(c, accts[unit] ? accts[unit].emps : []);
+    var noAcct = live.length === 0;
+    var mine = noAcct ? canEdit : (!!c.me && live.indexOf(c.me.emp) !== -1);
+    if (!mine) return;
+    items.push({ unit: unit, unit_name: apvUnitName_(c, unit), count: byUnit[unit].length, names: byUnit[unit].slice(0, 10), no_acct: noAcct });
+  });
+  return { ok: true, data: { items: items } };
+}
+
 /** action apvAcctSave {unit, emps:[DZY…], expected_updated_at}：admin 或財務部主管；只能選財務部同仁、最多 5 位 */
 function handleApvAcctSave_(token, payload) {
   var c = apvRemitEnter_(token);

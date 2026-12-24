@@ -55,6 +55,8 @@ export const READ_ACTIONS = {
     'payrollStaffRoster',
     // 跨店支援時數自動帶入（2026-11-05）：同仁 ↔ 各店打卡帳號對照，純讀取
     'payrollXmap',
+    // 薪酬計算首頁提醒（2026-12-25）：有打卡、還沒建薪資主檔的新人，純讀取
+    'payrollNoMasterAlerts',
     // AI 小幫手管理（2026-11-02，docs/ai-helper/spec.md §8）：純讀取；aihSetup／aihKbSave／aihPendingSet／aihPauseSet 不列（寫入，試跑會攔）
     'aihKbList', 'aihKbHist', 'aihPendingList', 'aihUsage',
     // 問答紀錄清單（2026-11-05）：純讀取

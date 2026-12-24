@@ -1733,6 +1733,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
     if (Array.isArray(payrollNames) && payrollNames.length > 0) {
       var chk = clkPayrollCheck_(rows, payrollNames, clkPayCodesOf_(st));
       payrollDiff = chk.items.concat(clkNoMasterCheck_(rows, payrollNames, clkPayCodesOf_(st), store, maps, staff, clkStores_(), clkTodayOf_(d), chk.items));
+      clkStampNoMasterFirstSeen_(payrollDiff, prevSync, clkTodayOf_(d), store);   // 只加欄位 first_seen，不改判定；出錯時照舊寫入（沒有 first_seen）
       payState = chk.master_n > 0 ? 'ok' : 'none';   // none＝這家店在薪資主檔沒有任何一筆（例如還沒建薪資的新店），沒東西可比
       payAt = nowText;
     } else {
@@ -1810,6 +1811,27 @@ function clkPayrollCheck_(roster, pay, codes) {
       master_active: l.every(function (m) { return m.act === true; }) ? true : null, hint_emp_ids: [] });
   });
   return { items: items, master_n: masterN, skipped: skipped };
+}
+
+/**
+ * kind 'nomaster' 的每一筆加 first_seen（台北日期 YYYY-MM-DD）＝第一次被同步偵測到的日期（2026-12-25；給「單位會計登入提醒」與行政群每日提醒算「幾天沒建主檔」）。
+ * 同一個打卡帳號代碼（emp_id）上一份同步結果也是 nomaster 且有合法 first_seen → 沿用；否則＝today。
+ * 中間消失過（上一份沒有他）→ 重新起算。只加欄位、不動判定與筆數；整段包在自己的 try/catch：
+ * 出錯就記錄、已經寫好的先留著，沒寫到的那幾筆照舊（沒有 first_seen），不能讓整段同步失敗。
+ */
+function clkStampNoMasterFirstSeen_(items, prevSync, today, store) {
+  try {
+    var prev = {};
+    var prevItems = prevSync ? prevSync.payroll_diff : null;
+    (Array.isArray(prevItems) ? prevItems : []).forEach(function (p) {
+      if (p && p.kind === 'nomaster' && /^\d{4}-\d{2}-\d{2}$/.test(stfStr_(p.first_seen))) prev[stfStr_(p.emp_id)] = p.first_seen;
+    });
+    items.forEach(function (it) {
+      if (it && it.kind === 'nomaster') it.first_seen = prev.hasOwnProperty(stfStr_(it.emp_id)) ? prev[stfStr_(it.emp_id)] : today;
+    });
+  } catch (e) {
+    console.error('[clkStampNoMasterFirstSeen_] ' + store + ' ' + (e && e.message ? e.message : e));
+  }
 }
 
 /** 「近期有打卡」的天數（35 天）。⚠ 這是「近期有核定工時」的替代：平台拿不到核定工時，只有打卡端回的最近打卡日（staff_clock.last_punch） */
@@ -2641,9 +2663,11 @@ function handleClockAlerts_(token) {
     if (a.isHq) {
       ss.unmapped.forEach(function (u) { out.unmapped.push({ store_code: st.store_code, emp_id: u.emp_id, name: u.name }); });
       (ss.payroll_diff || []).forEach(function (p) {
-        out.payroll_diff.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), emp_id: p.emp_id, emp_no: p.emp_no || '', last_punch: p.last_punch || '', kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
+        var item = { store_code: st.store_code, store_name: stfStr_(st.store_name), emp_id: p.emp_id, emp_no: p.emp_no || '', last_punch: p.last_punch || '', kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
           roster_active: p.roster_active === undefined ? null : p.roster_active, master_active: p.master_active === undefined ? null : p.master_active,
-          hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] });
+          hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] };
+        if (p.kind === 'nomaster' && stfStr_(p.first_seen)) item.first_seen = stfStr_(p.first_seen);   // 2026-12-25：第一次偵測到的日期（沒有就不帶）
+        out.payroll_diff.push(item);
       });
       if (st.enabled && ss.at && ss.pay_state === 'unavailable') out.payroll_check_missing.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), at: stfStr_(ss.pay_at) });
     }

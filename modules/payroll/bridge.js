@@ -115,3 +115,23 @@ export function parseGo(data) {
   if (typeof data.p !== 'string' || !PAYROLL_PAGES.some((x) => x[0] === data.p)) return null;
   return { p: data.p };
 }
+
+/**
+ * payrollNoMasterAlerts 的回應 → 首頁提醒列（純函式，node 測試直接 import；2026-12-25）。
+ * 後端 data.items[i]＝{unit, unit_name, count, names[], no_acct}；一個單位一則，級別 warn（需要處理），點了到「1 員工設定」（差異清單在那裡）。
+ * 沒有項目、回應不是 ok、格式不對 → undefined（殼視為沒有可列的，不顯示錯誤）。只用單位名稱與姓名。
+ */
+export function noMasterAlertRows(r) {
+  const items = r && r.ok && r.data && Array.isArray(r.data.items) ? r.data.items : [];
+  const out = [];
+  items.forEach((it) => {
+    if (!it || typeof it.unit_name !== 'string' || !it.unit_name) return;
+    const names = Array.isArray(it.names) ? it.names.filter((n) => typeof n === 'string' && n) : [];
+    const n = Number(it.count) > 0 ? Math.floor(Number(it.count)) : names.length;
+    if (!n) return;
+    const more = names.length < n ? '…等' : '';
+    const text = `${it.unit_name} 有 ${n} 位新人有打卡、還沒建薪資主檔：${names.join('、')}${more}。請到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。${it.no_acct ? '（此單位尚未設定單位會計）' : ''}`;
+    out.push({ level: 'warn', text, view: 'emp' });
+  });
+  return out.length ? out : undefined;
+}
