@@ -172,6 +172,27 @@ function clkSetState_(key, obj) {
   PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(obj));
 }
 
+/**
+ * 每店同步結果（payroll_diff 可能帶 nomaster 的 first_seen）專用的寫入關卡（2026-12-25，獨立審查 B1）。
+ * 不變式：改動前寫得進去的內容，改動後一定也寫得進去，而且除了 first_seen 以外逐位元組相同。
+ * 先照原樣（帶 first_seen）寫；寫入丟例外（例如屬性值超過容量）→ 把這份裡的 first_seen 全部拿掉、用與改動前完全相同的內容再寫一次並記錄；
+ * 這份本來就沒有 first_seen，或第二次還是失敗 → 例外原樣往外丟（與改動前同一個行為，不多吞）。
+ */
+function clkSetSyncState_(key, obj) {
+  try {
+    clkSetState_(key, obj);
+    return;
+  } catch (e) {
+    var n = 0;
+    (Array.isArray(obj && obj.payroll_diff) ? obj.payroll_diff : []).forEach(function (it) {
+      if (it && typeof it === 'object' && Object.prototype.hasOwnProperty.call(it, 'first_seen')) { delete it.first_seen; n++; }
+    });
+    if (!n) throw e;
+    console.error('[clkSetSyncState_] ' + key + ' 因容量／寫入錯誤略過 first_seen（' + n + ' 筆）：' + (e && e.message ? e.message : e));
+  }
+  clkSetState_(key, obj);
+}
+
 // ============================================================
 // 2. 分頁讀寫
 // ============================================================
@@ -879,7 +900,7 @@ function handleStaffRename_(token, payload) {
     var st = clkGetState_(CLK_PROP_SYNC_PREFIX + m.store_code, { at: '', unmapped: [], name_diff: [], payroll_diff: [] });
     if (!st.name_diff.some(function (x) { return x.emp_no === s.emp && x.emp_id === m.emp_id; })) {
       st.name_diff.push({ emp_no: s.emp, emp_id: m.emp_id });
-      clkSetState_(CLK_PROP_SYNC_PREFIX + m.store_code, st);
+      clkSetSyncState_(CLK_PROP_SYNC_PREFIX + m.store_code, st);
     }
     pending.push(m.store_code);
   });
@@ -1741,7 +1762,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
       payState = 'unavailable';
       payAt = stfStr_(prevSync.pay_at);
     }
-    clkSetState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
+    clkSetSyncState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
     summary.unmapped = unmapped.length; summary.name_diff = nameDiff.length; summary.payroll_diff = payrollDiff.length;
     return { ok: true, data: summary };
   });
@@ -1824,7 +1845,7 @@ function clkStampNoMasterFirstSeen_(items, prevSync, today, store) {
     var prev = {};
     var prevItems = prevSync ? prevSync.payroll_diff : null;
     (Array.isArray(prevItems) ? prevItems : []).forEach(function (p) {
-      if (p && p.kind === 'nomaster' && /^\d{4}-\d{2}-\d{2}$/.test(stfStr_(p.first_seen))) prev[stfStr_(p.emp_id)] = p.first_seen;
+      if (p && p.kind === 'nomaster' && clkValidYmd_(stfStr_(p.first_seen))) prev[stfStr_(p.emp_id)] = p.first_seen;   // 要是真的日期（2026-99-99 不沿用）
     });
     items.forEach(function (it) {
       if (it && it.kind === 'nomaster') it.first_seen = prev.hasOwnProperty(stfStr_(it.emp_id)) ? prev[stfStr_(it.emp_id)] : today;

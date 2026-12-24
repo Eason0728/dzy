@@ -2409,10 +2409,11 @@ function handleApvAcctGet_(token) {
  * action payrollNoMasterAlerts（2026-12-25，薪酬計算首頁提醒）：有打卡、薪資主檔沒有這個人（payroll_diff 的 nomaster）的新人，
  * 依「同仁自己的所屬單位」分組，只回給負責那個單位的人：
  *   - 單位有至少一位有效的單位會計（apvAcctLive_；離職、停用、調出財務部的不算）→ 只有這幾位看得到，no_acct:false；
- *   - 單位沒有有效單位會計 → 只有能設定單位會計的人（apvAcctCanEdit_＝admin、財務部主管）看得到，no_acct:true；
+ *   - 單位沒有有效單位會計 → 只有能設定單位會計的人（apvAcctCanEdit_＝系統管理者 admin 或財務部主管，兩者都在這個退路內）看得到，no_acct:true；
  *   其他人（別單位的會計、一般同仁）一律回空。不放寬成所有人／所有會計。
  * 單位的對照直接用同仁名單的所屬單位，與單位會計設定（apv_accountants.unit）同一套代碼，不另建對照表。
- * 所屬單位空白或不在組織裡的新人歸「單位不明」（unit:''、unknown_unit:true），只給 apvAcctCanEdit_。
+ * 所屬單位空白、不在組織裡、對不到同仁名單的新人歸「單位不明」（unit:''、unknown_unit:true），只給 apvAcctCanEdit_（系統管理者或財務部主管）。
+ * names 只放姓名（沒有姓名的放「姓名未填」，仍計入 count），最多 10 筆，永遠不放員工編號或打卡帳號代碼。
  * 回 {items:[{unit, unit_name, count, names[], no_acct, unknown_unit}]}；只有單位名稱與姓名，沒有任何薪資金額、電話等個資。純讀取。
  */
 function handlePayrollNoMasterAlerts_(token) {
@@ -2428,7 +2429,7 @@ function handlePayrollNoMasterAlerts_(token) {
       seenEmp[p.emp_no] = true;
       var s = staff[p.emp_no];
       var unit = s ? clkStaffUnit_(s) : '';
-      var name = (s ? clkStaffName_(s) : '') || stfStr_(p.roster_name) || p.emp_no;
+      var name = (s ? clkStaffName_(s) : '') || stfStr_(p.roster_name) || '姓名未填';   // names 永遠不放員工編號或任何代碼（獨立審查 B2）；沒姓名的照樣計入 count
       // 所屬單位空白、對不到 org、對不到同仁名單：歸「單位不明」，不讓這位新人沒人看到（只給 apvAcctCanEdit_，見下）
       if (!unit || !c.org.unit[unit]) { unknown.push(name); return; }
       if (!byUnit[unit]) { byUnit[unit] = []; order.push(unit); }

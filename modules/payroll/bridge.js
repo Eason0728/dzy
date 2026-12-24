@@ -131,7 +131,7 @@ export function noMasterAlertRows(r) {
     if (!n) return;
     const more = names.length < n ? '…等' : '';
     if (it.unknown_unit) {
-      out.push({ level: 'warn', text: `有 ${n} 位新人有打卡、還沒建薪資主檔，但同仁名單沒有填所屬單位：${names.join('、')}${more}。請先補單位，再到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。`, view: 'emp' });
+      out.push({ level: 'warn', text: `有 ${n} 位新人有打卡、還沒建薪資主檔，但同仁名單沒有填所屬單位，或填的單位對不上：${names.join('、')}${more}。請先補正單位，再到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。`, view: 'emp' });
       return;
     }
     const text = `${it.unit_name} 有 ${n} 位新人有打卡、還沒建薪資主檔：${names.join('、')}${more}。請到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。${it.no_acct ? '（此單位尚未設定單位會計）' : ''}`;

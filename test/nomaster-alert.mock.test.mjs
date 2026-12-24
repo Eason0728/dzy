@@ -74,7 +74,7 @@ function bytes(v) {
 }
 function signed(buf) { return Array.from(buf, (b) => (b > 127 ? b - 256 : b)); }
 
-function load(seed) {
+function load(seed, srcList) {
   const sheets = {};
   Object.keys(seed).forEach((k) => { sheets[k] = makeSheet(seed[k]); });
   const ss = {
@@ -105,7 +105,7 @@ function load(seed) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }
   };
   vm.createContext(sandbox);
-  SRC.forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
+  (srcList || SRC).forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
   return { sb: sandbox, sheets, cache, props };
 }
 
@@ -128,8 +128,8 @@ function freshSeed(h) {
 }
 const HASHER = load({ users: [[]], roles: [[]], module_secrets: [[]], login_log: [[]] }).sb;
 
-function fresh() {
-  const app = load(freshSeed(HASHER));
+function fresh(srcList) {
+  const app = load(freshSeed(HASHER), srcList);
   app.sb.setupStaff();
   app.tok = post(app.sb, 'login', { username: 'BOSS', password: ADMIN_PW }).data.token;
   return app;
@@ -468,6 +468,114 @@ const bridge = await import('../modules/payroll/bridge.js');
   ok(row.length === 1 && row[0].text.indexOf('有 13 位新人') !== -1 && row[0].text.indexOf('…等') !== -1, 'T13 前端文字寫 13 位、並標「…等」', row);
 })();
 
+
+// ============================================================
+// 第四部分：獨立審查第 1 輪 B1（寫入容量）、B2（names 不放員工編號）、first_seen 日期要合法
+// ============================================================
+(() => {
+  // origin/main 的 StaffClock.gs（改動前的基準，用來對照「改動前寫得進去的、改動後一定也寫得進去」）
+  const ORIGIN_SRC = SRC.map(([f, code]) => (f === 'StaffClock.gs' ? [f, fs.readFileSync(path.join(__dirname, 'fixtures', 'StaffClock.origin.gs.txt'), 'utf8')] : [f, code]));
+  const build = (srcList, nBig) => {
+    const app = fresh(srcList);
+    const mk = (name, eid) => { const x = claimApprove(app, name, 'pw-' + name + '-0001', MZT_GF('pt')).emp; giveMap(app, x, 'mztgf', eid, 'home'); return x; };
+    mk('舊同事', 'N01');
+    const roster = [R('N01', '舊同事')];
+    for (let i = 0; i < nBig; i++) { mk('新人' + String.fromCharCode(65 + i), 'M' + (10 + i)); roster.push(R('M' + (10 + i), '新人' + String.fromCharCode(65 + i))); }
+    return { app, roster };
+  };
+  // 有容量上限的假 setProperty：CLOCK_SYNC_ 開頭的值超過 limit 個字元就丟例外（Apps Script 單值上限的縮影）
+  const capLimit = (app, limit) => {
+    const props = app.props;
+    app.sb.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => {
+      if (k.indexOf('CLOCK_SYNC_') === 0 && String(v).length > limit) throw new Error('Argument too large: value');
+      props[k] = v;
+    } }) };
+  };
+  const syncOnce = (b) => b.app.sb.clockRosterApply_('mztgf', b.roster, [M('MZTGF', 'N01', '舊同事')], at(0));
+  const strip = (str) => { const o = JSON.parse(str); o.payroll_diff.forEach((x) => { delete x.first_seen; }); return JSON.stringify(o); };
+  const quiet = (app) => { const errs = []; app.sb.console = Object.assign({}, app.sb.console, { error: (...x) => errs.push(x.join(' ')) }); return errs; };
+  const N = 5;
+
+  // 量尺寸：無上限跑一次
+  const ref = build(SRC, N); syncOnce(ref);
+  const withStr = ref.app.props.CLOCK_SYNC_mztgf, withoutStr = strip(withStr);
+  ok(nomasterOf(ref.app, 'mztgf').length === N && withStr.length - withoutStr.length === N * ',"first_seen":"2026-12-25"'.length, 'CAP0 前置：5 位 nomaster，帶 first_seen 比不帶多 5×26 字元', [withStr.length, withoutStr.length]);
+  const LIMIT = withoutStr.length;   // 剛好放得下「不帶 first_seen」的版本
+
+  // (i) 不帶剛好寫得進去、帶了會超限：同步 ok、存下的內容與 origin/main 逐位元組相同（＝沒有 first_seen）、有錯誤記錄
+  const orig = build(ORIGIN_SRC, N); capLimit(orig.app, LIMIT);
+  const ro = syncOnce(orig);
+  const mine = build(SRC, N); capLimit(mine.app, LIMIT); const errs = quiet(mine.app);
+  const rm = syncOnce(mine);
+  ok(ro.ok && rm.ok && rm.data.payroll_diff === ro.data.payroll_diff, 'CAP1 (i) 超限時同步仍成功（origin/main 在這個上限本來就寫得進去）', [ro, rm]);
+  ok(mine.app.props.CLOCK_SYNC_mztgf === orig.app.props.CLOCK_SYNC_mztgf && mine.app.props.CLOCK_SYNC_mztgf === withoutStr && mine.app.props.CLOCK_SYNC_mztgf.indexOf('first_seen') === -1, 'CAP1 (i) 存下的 state 與 origin/main 寫出的逐位元組相同，沒有 first_seen', mine.app.props.CLOCK_SYNC_mztgf);
+  ok(errs.some((e) => e.indexOf('clkSetSyncState_') !== -1 && e.indexOf('略過 first_seen') !== -1), 'CAP1 (i) 有錯誤記錄「略過 first_seen」', errs);
+
+  // (ii) 不帶也超限：行為與 origin/main 相同（同樣丟同樣的錯、state 沒被改動）
+  const orig2 = build(ORIGIN_SRC, N), mine2 = build(SRC, N);
+  syncOnce(orig2); syncOnce(mine2);   // 先各寫一份舊 state（無上限）
+  const before1 = orig2.app.props.CLOCK_SYNC_mztgf, before2 = mine2.app.props.CLOCK_SYNC_mztgf;
+  capLimit(orig2.app, LIMIT - 1); capLimit(mine2.app, LIMIT - 1); quiet(mine2.app);
+  const tryRun = (b) => { try { syncOnce(b); return ''; } catch (e) { return e.message; } };
+  const e1 = tryRun(orig2), e2 = tryRun(mine2);
+  ok(e1 !== '' && e1 === e2, 'CAP2 (ii) 不帶 first_seen 也超限：origin/main 與改動後都丟出同一個錯誤（不多吞）', [e1, e2]);
+  ok(orig2.app.props.CLOCK_SYNC_mztgf === before1 && mine2.app.props.CLOCK_SYNC_mztgf === before2 && before2.indexOf('first_seen') !== -1, 'CAP2 (ii) 寫入失敗時 state 都維持寫入前的內容', 1);
+
+  // (iii) 正常大小：帶 first_seen 寫入；上限剛好放得下帶的版本也是
+  const ok3 = build(SRC, N); capLimit(ok3.app, withStr.length); const e3 = quiet(ok3.app);
+  syncOnce(ok3);
+  ok(ok3.app.props.CLOCK_SYNC_mztgf === withStr && e3.length === 0, 'CAP3 (iii) 上限剛好放得下帶 first_seen 的版本 → 帶 first_seen 寫入、沒有錯誤記錄');
+
+  // 關卡本身（staffRename 讀改寫同一份 state 也走它）：帶 first_seen 超限 → 去掉再寫；本來就沒有 first_seen → 原錯誤照丟
+  const g = fresh(); const ge = quiet(g);
+  g.sb.PropertiesService = { getScriptProperties: () => ({ getProperty: () => null, setProperty: (k, v) => { if (String(v).length > 100) throw new Error('too big'); g.props[k] = v; } }) };
+  g.sb.clkSetSyncState_('CLOCK_SYNC_x', { a: 1, payroll_diff: [{ kind: 'nomaster', emp_id: 'E1', first_seen: '2026-12-25' }, { kind: 'name', emp_id: 'E2' }] });
+  ok(g.props.CLOCK_SYNC_x === '{"a":1,"payroll_diff":[{"kind":"nomaster","emp_id":"E1"},{"kind":"name","emp_id":"E2"}]}' && ge.length === 1, 'CAP4 關卡：帶 first_seen 超限 → 拿掉後內容與改動前一致、記錄一筆', [g.props.CLOCK_SYNC_x, ge]);
+  let thrown = '';
+  try { g.sb.clkSetSyncState_('CLOCK_SYNC_y', { pad: 'x'.repeat(100), payroll_diff: [{ kind: 'name', emp_id: 'E2' }] }); } catch (e) { thrown = e.message; }
+  ok(thrown === 'too big' && !('CLOCK_SYNC_y' in g.props), 'CAP4 關卡：沒有 first_seen 可拿的內容超限 → 原錯誤照丟、不寫入');
+})();
+
+// B2：names 不放員工編號；first_seen 沿用要是真的日期
+(() => {
+  const app = fresh();
+  const { sb, sheets } = app;
+  const sCol = (h) => sheets.staff._data[0].indexOf(h);
+  const FIN = { brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' };
+  const acct = claimApprove(app, '會計無名', 'pw-acct-noname-1', FIN);
+  const finHead = claimApprove(app, '主管無名', 'pw-head-noname-1', Object.assign({}, FIN, { title: 'hm' }));
+  sheets.apv_accountants = makeSheet([['unit', 'emps', 'updated_at', 'updated_by'], ['mzt-gf', acct.emp, 1, 'x']]);
+  const old = claimApprove(app, '舊同事', 'pw-old-noname1', MZT_GF('pt')).emp;
+  const noName = claimApprove(app, '將無名', 'pw-noname-0001', MZT_GF('pt')).emp;
+  const ghost = claimApprove(app, '將消失', 'pw-ghost-0001', MZT_GF('pt')).emp;
+  giveMap(app, old, 'mztgf', 'N01', 'home'); giveMap(app, noName, 'mztgf', 'N90', 'home'); giveMap(app, ghost, 'mztgf', 'N91', 'home');
+  sb.clockRosterApply_('mztgf', [R('N01', '舊同事'), R('N90', ''), R('N91', '')], [M('MZTGF', 'N01', '舊同事')], at(0));
+  // 同仁名單的姓名之後被清空（狀態是舊的）；另一位在同仁名單裡查無此人
+  sheets.staff._data.find((y) => y[sCol('emp_no')] === noName)[sCol('name')] = '';
+  const st = JSON.parse(app.props.CLOCK_SYNC_mztgf);
+  st.payroll_diff.find((x) => x.emp_id === 'N91').emp_no = 'DZY999';
+  app.props.CLOCK_SYNC_mztgf = JSON.stringify(st);
+  const a1 = post(sb, 'payrollNoMasterAlerts', {}, acct.token).data.items, a2 = post(sb, 'payrollNoMasterAlerts', {}, finHead.token).data.items;
+  const allNames = a1.concat(a2).reduce((acc, it) => acc.concat(it.names), []);
+  ok(a1.length === 1 && a1[0].unit === 'mzt-gf' && a1[0].count === 1 && a1[0].names.join() === '姓名未填', 'NN1 B2 姓名全空：仍計入 count，names 放固定文字「姓名未填」（單位會計看到正常單位那一位）', a1);
+  ok(a2.length === 1 && a2[0].unknown_unit === true && a2[0].count === 1 && a2[0].names.join() === '姓名未填', 'NN2 B2 對不到同仁名單且打卡名冊也沒姓名：單位不明那則也是「姓名未填」', a2);
+  ok(allNames.length === 2 && allNames.every((n) => !/^DZY\d+$/i.test(n) && !/^[A-Z]{1,3}-?\d{2,}$/.test(n) && [noName, ghost, 'DZY999', 'N90', 'N91'].indexOf(n) === -1), 'NN3 白名單斷言：names 每個元素都不是員工編號或打卡帳號代碼的樣式', allNames);
+
+  // first_seen 沿用要是合法日期
+  const app2 = fresh();
+  const e = claimApprove(app2, '新人甲', 'pw-newa-0000001', MZT_GF('pt')).emp, o = claimApprove(app2, '舊同事', 'pw-old2-0000001', MZT_GF('pt')).emp;
+  giveMap(app2, o, 'mztgf', 'N01', 'home'); giveMap(app2, e, 'mztgf', 'N90', 'home');
+  for (const bad of ['2026-99-99', '2026-02-30', '2026-13-01']) {
+    app2.props.CLOCK_SYNC_mztgf = JSON.stringify({ at: '', unmapped: [], name_diff: [], payroll_diff: [{ kind: 'nomaster', emp_id: 'N90', first_seen: bad }], pay_state: 'ok', pay_at: '' });
+    app2.sb.clockRosterApply_('mztgf', [R('N01', '舊同事'), R('N90', '新人甲')], [M('MZTGF', 'N01', '舊同事')], at(0));
+    const x = nomasterOf(app2, 'mztgf');
+    ok(x.length === 1 && x[0].first_seen === dayT(0), 'FS11 上一份 first_seen=' + bad + '（格式對但不是真的日期）→ 不沿用，改用今天', x);
+  }
+  app2.props.CLOCK_SYNC_mztgf = JSON.stringify({ at: '', unmapped: [], name_diff: [], payroll_diff: [{ kind: 'nomaster', emp_id: 'N90', first_seen: '2026-02-28' }], pay_state: 'ok', pay_at: '' });
+  app2.sb.clockRosterApply_('mztgf', [R('N01', '舊同事'), R('N90', '新人甲')], [M('MZTGF', 'N01', '舊同事')], at(0));
+  ok(nomasterOf(app2, 'mztgf')[0].first_seen === '2026-02-28', 'FS11 合法日期（2026-02-28）照常沿用');
+})();
+
 // 前端轉換：modules/payroll/bridge.js noMasterAlertRows
 (() => {
   const f = bridge.noMasterAlertRows;
@@ -481,7 +589,7 @@ const bridge = await import('../modules/payroll/bridge.js');
   const many = f({ ok: true, data: { items: [{ unit_name: 'A', count: 12, names: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'] }] } });
   ok(many[0].text.indexOf('有 12 位') !== -1 && many[0].text.indexOf('10…等') !== -1, 'FE4 名單被截斷時標「…等」、件數仍是實際人數', many);
   const unk = f({ ok: true, data: { items: [{ unit: '', unit_name: '', count: 2, names: ['甲', '乙'], no_acct: false, unknown_unit: true }] } });
-  ok(unk.length === 1 && unk[0].level === 'warn' && unk[0].view === 'emp' && unk[0].text === '有 2 位新人有打卡、還沒建薪資主檔，但同仁名單沒有填所屬單位：甲、乙。請先補單位，再到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。', 'FE6 單位不明：文字照交辦格式', unk);
+  ok(unk.length === 1 && unk[0].level === 'warn' && unk[0].view === 'emp' && unk[0].text === '有 2 位新人有打卡、還沒建薪資主檔，但同仁名單沒有填所屬單位，或填的單位對不上：甲、乙。請先補正單位，再到「薪酬管理 → 差異清單」的「① 新人」按「帶入」。', 'FE6 單位不明：文字照交辦格式', unk);
   ok(f({ ok: true, data: { items: [{ unit: '', unit_name: '', count: 0, names: [], unknown_unit: true }, { unit: 'x', unit_name: '', count: 1, names: ['甲'] }] } }) === undefined, 'FE7 單位不明但沒有人、或一般項目沒有單位名稱 → 不畫');
   ok(f({ ok: true, data: { items: [] } }) === undefined && f({ ok: false }) === undefined && f(null) === undefined && f({ ok: true, data: {} }) === undefined, 'FE5 沒有項目、讀不到、舊後端（不認得 action）→ undefined（殼照沒有 alerts() 畫，不顯示錯誤）');
 })();
