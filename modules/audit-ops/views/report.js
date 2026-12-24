@@ -314,11 +314,10 @@ export function mountReport(root, ctx, moduleState) {
 
       const stores = storeList();
       if (!store || !stores.some((s) => s.code === store)) store = (stores[0] && stores[0].code) || '';
-      // 年份：網址月份 → 記住的月份 → 有資料的最新年 → 今年（規則在 audit-shared/years.js）
+      // 年份：網址月份 → 記住的月份 → 今年（規則在 audit-shared/years.js）
       year = pickReportYear({
         paramMonth: params.month,
-        carriedMonth: month,
-        dataMonths: opsData.ops_records.map((r) => r.month || String(r.record_key || '').split('_').pop())
+        carriedMonth: month
       });
       if (!month) month = defaultMonthOfYear(year, currentMonth());   // 台北時間（2026-10-29）
       // 月份一定要落在年份下拉選的那一年（記住的月份年份不可選時，沿用同一個月到那一年）
