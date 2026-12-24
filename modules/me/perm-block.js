@@ -28,6 +28,8 @@ export function sourceText(src, profile) {
     case 'implied': return '因為能填稽核單';
     case 'acting': return '因為兼任店長';
     case 'fin': return src.via === 'extra' ? '因為兼任財務部' : '因為財務部';   // 2026-11-17 財務部身分＝薪酬全部門市
+    case 'hr': return src.via === 'extra' ? '因為兼任人資部' : '因為人資部';   // 2026-12-25 人資部、管理部同仁／總監也是薪酬全部門市（Perms.gs PERM_PAYROLL_ALL_DEPTS）
+    case 'mgmt': return src.via === 'extra' ? '因為兼任管理部' : '因為管理部';
     case 'role': return '系統角色';
     default: return String(src.source || '');
   }

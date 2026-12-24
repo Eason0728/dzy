@@ -58,6 +58,10 @@ var PERM_PAYROLL_STORE_PREFIX = 'payroll.store@';
 var PERM_PAYROLL_STORE_RE = /^payroll\.store@([A-Z0-9]{2,12})$/;
 // 2026-11-17 財務部身分＝薪酬全部門市（permCompute_ 衍生 payroll.write＋payroll.admin；permPayrollAll_ 是唯一判斷「不限門市」的地方）
 var PERM_PAYROLL_FIN_DEPT = 'fin';
+// 2026-12-25 主管指示：薪酬全部門市＋集團總覽的部門名單（總部階梯；主要部門或兼任部門都算）。值＝該部門哪些職稱算（'*'＝不分職稱）。
+//   fin：2026-11-17 起不分職稱（照舊）。hr、mgmt：部門同仁 hs、總監 hm——主要部門填管理部的董事長／執行長／總經理（chair／ceo／gm）不因此拿到，
+//   跟 C8 其他功能的管理部規則一樣逐職稱給。要調人進出這三個部門會牽動鎖碼 payroll.write（Perms.gs permStaffChangeCheck_ 照鎖碼規則擋）。
+var PERM_PAYROLL_ALL_DEPTS = { fin: '*', hr: ['hs', 'hm'], mgmt: ['hs', 'hm'] };
 
 var PERM_SHEET_MAP = 'perm_map';
 var PERM_SHEET_EX = 'perm_ex';
@@ -354,7 +358,28 @@ function permPayrollStoreCode_(perm) {
   var m = PERM_PAYROLL_STORE_RE.exec(permStr_(perm));
   return m ? m[1] : '';
 }
-/** 薪酬不限門市：系統管理者（*）或財務部身分（衍生的 payroll.admin）。scope '*'、同仁名單、打卡對照都用這一支判斷 */
+/**
+ * 一個身分（permCompute_ 的 ident：階梯、部門集合、職稱）是否在「薪酬全部門市」部門名單 PERM_PAYROLL_ALL_DEPTS 裡（2026-12-25）。
+ * 回對到的部門代碼（照名單順序第一個），對不到回 ''。只認總部階梯。
+ */
+function permPayrollAllDeptOf_(ladder, depts, title) {
+  if (permStr_(ladder) !== 'hq' || !depts) return '';
+  var t = permStr_(title);
+  var hit = '';
+  Object.keys(PERM_PAYROLL_ALL_DEPTS).some(function (d) {
+    var titles = PERM_PAYROLL_ALL_DEPTS[d];
+    if (!depts[d] || !(titles === '*' || (Array.isArray(titles) && titles.indexOf(t) !== -1))) return false;
+    hit = d;
+    return true;
+  });
+  return hit;
+}
+/** 部門在 PERM_PAYROLL_ALL_DEPTS 的順序（排序用；不在名單＝排最後） */
+function permPayrollDeptRank_(dept) {
+  var i = Object.keys(PERM_PAYROLL_ALL_DEPTS).indexOf(permStr_(dept));
+  return i === -1 ? 99 : i;
+}
+/** 薪酬不限門市：系統管理者（*）或財務部／人資部／管理部身分（衍生的 payroll.admin，部門名單 PERM_PAYROLL_ALL_DEPTS）。scope '*'、同仁名單、打卡對照都用這一支判斷 */
 function permPayrollAll_(perms) {
   return Array.isArray(perms) && (perms.indexOf('*') !== -1 || perms.indexOf('payroll.admin') !== -1);
 }
@@ -568,11 +593,18 @@ function permCompute_(input) {
   // 2026-11-17 財務部身分＝薪酬計算全部門市（Eason：「只要有財務部同仁身份都可以編輯、觀看、修改內容，不分門市也不綁限定單位」；
   //   主要部門或兼任部門是財務部都算、不分總監／同仁；含集團總覽；開關與 remove 例外都關不掉，要擋只能調部門）。
   //   payroll.admin 不在 PERM_GRANTABLE：只由這裡衍生，permPayrollAll_ 看到它就給 scope '*'。
-  if (idents.some(function (id) { return id.ladder === 'hq' && !!id.depts[PERM_PAYROLL_FIN_DEPT]; })) {
-    var finVia = idents.some(function (id) { return !id.extra && id.ladder === 'hq' && !!id.depts[PERM_PAYROLL_FIN_DEPT]; }) ? null : 'extra';
+  //   2026-12-25 主管指示：人資部、管理部（同仁＋總監，含兼任）比照財務部，名單見 PERM_PAYROLL_ALL_DEPTS。
+  //   來源 source＝對到的部門代碼（fin／hr／mgmt）；有財務部身分時一律標 fin（跟改之前逐欄相同），否則主要身分優先、再照名單順序。
+  var payDeptOf = function (id) { return permPayrollAllDeptOf_(id.ladder, id.depts, id.title); };
+  var payHits = idents.filter(function (id) { return !!payDeptOf(id); });
+  if (payHits.length) {
+    var finHits = payHits.filter(function (id) { return payDeptOf(id) === PERM_PAYROLL_FIN_DEPT; });
+    var pool = finHits.length ? finHits : payHits;
+    var payMain = pool.filter(function (id) { return !id.extra; });
+    var payPick = (payMain.length ? payMain : pool).slice().sort(function (a, b) { return permPayrollDeptRank_(payDeptOf(a)) - permPayrollDeptRank_(payDeptOf(b)); })[0];
     ['payroll.write', 'payroll.admin'].forEach(function (p) {
-      var fs = { perm: p, source: 'fin' };
-      if (finVia) fs.via = finVia;
+      var fs = { perm: p, source: payDeptOf(payPick) };
+      if (!payMain.length) fs.via = 'extra';
       addSource(p, fs);
       if (perms.indexOf(p) === -1) perms.push(p);
     });

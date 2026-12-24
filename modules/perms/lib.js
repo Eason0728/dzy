@@ -578,6 +578,10 @@ export function sourceText(src, profile) {
     case 'exception': return src.until ? `個別例外，到 ${shortDate(src.until)}` : '個別例外';
     case 'implied': return '因為能填稽核單';
     case 'acting': return '因為兼任店長';
+    // 薪酬全部門市的部門身分（Perms.gs PERM_PAYROLL_ALL_DEPTS；財務部 2026-11-17、人資部與管理部 2026-12-25）
+    case 'fin': return src.via === 'extra' ? '因為兼任財務部' : '因為財務部';
+    case 'hr': return src.via === 'extra' ? '因為兼任人資部' : '因為人資部';
+    case 'mgmt': return src.via === 'extra' ? '因為兼任管理部' : '因為管理部';
     case 'role': return '系統角色';
     default: return String(src.source || '');
   }

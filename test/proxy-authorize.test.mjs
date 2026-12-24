@@ -553,11 +553,15 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   const hrStaff = mkStaff(sb, boss, '人資同仁壬', { brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hs' });
   ok(sb.permInit_({ role: 'admin', id: 'u001' }).ok === true, '13 前置：permInit_');
   turnOn(sb);
-  ok(sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l: 人資主管預設沒有薪酬權限 → FORBIDDEN');
+  // 2026-12-25 主管指示：人資部、管理部（同仁＋總監，含兼任）比照財務部＝薪酬全部門市（Perms.gs PERM_PAYROLL_ALL_DEPTS）
+  { const r = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*' && r.secret === PAY, "13l: 人資主管不用例外就有薪酬權限、scope '*'（主管 2026-12-25 指示）", r); }
+  { const itHead = mkStaff(sb, boss, '資訊總監甲', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }); ok(sb.proxyAuthorize_(itHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l2: 其他部門總監（資訊部）照舊 FORBIDDEN'); }
+  { const mg = mkStaff(sb, boss, '管理同仁乙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'hs' }); const r = sb.proxyAuthorize_(mg.token, 'payroll', 'payroll_calc'); ok(r.ok && r.isWrite && r.scope === '*', "13l3: 管理部同仁 → 讀寫都過、scope '*'", r); }
+  { const ceo = mkStaff(sb, boss, '執行長丙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'ceo' }); ok(sb.proxyAuthorize_(ceo.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l4: 主要部門管理部的執行長（不是同仁／總監）照舊 FORBIDDEN'); }
   sheets.perm_ex.appendRow(['X901', hrHead.emp, 'payroll.write', 'add', '', 'Eason 開', 'TRUE', '', 'u001', '', '']);
   const h = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_calc');
   ok(h.ok && h.secret === PAY && h.isWrite === true && /人資主管辛（DZY\d+）（管理系統）/.test(h.operator), '13m: 個別例外給了 payroll.write 的人資主管 → 可寫、操作人是本人', h);
-  ok(sb.proxyAuthorize_(hrStaff.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13n: 同部門其他人資同仁仍 FORBIDDEN');
+  { const r = sb.proxyAuthorize_(hrStaff.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*', "13n: 人資同仁也有、scope '*'（主管 2026-12-25 指示）", r); }
   const me = post(sb, 'me', {}, hrHead.token);
   ok(me.ok && !hasPay(me) && me.data.perms.indexOf('payroll.write') !== -1, '13o: 人資主管 me 有 payroll.write 但不含金鑰', me.data && me.data.perms);
 
