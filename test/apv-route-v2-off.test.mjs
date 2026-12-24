@@ -54,6 +54,13 @@ function walk(app) {
   });
   return out;
 }
+/** apvThresholdGet 回應拿掉 2026-12-24 新增的 data.log、data.log_total（其餘鍵與順序不動）；改版前的 .gs 沒有這兩欄＝原樣 */
+const thrLogSeen = [];
+function withoutThrLog(r) {
+  const x = JSON.parse(J(r));
+  if (x && x.data) { delete x.data.log; delete x.data.log_total; }
+  return x;
+}
 /** 從送單走到匯款：只看寫進表裡的東西與回應（個人代墊、單位請款、差旅餐費） */
 function flow(app) {
   const log = [];
@@ -69,7 +76,10 @@ function flow(app) {
     if (type !== 'travel') log.push(post(app, emp, 'apvRoutePreview', { type, amount: amt }));
   })));
   log.push(post(app, 'DZY909', 'apvRemitList', {}).data.rows.map((r) => [r.id, r.state, r.amount]));
-  log.push(post(app, 'DZY901', 'apvThresholdGet', {}), post(app, 'admin', 'apvThresholdGet', {}), Object.keys(post(app, 'DZY903', 'apvTodo', {}).data), Object.keys(app.sheets).sort());
+  // 管理者的核決權限資料：2026-12-24 起多了修改紀錄 log／log_total（改版前沒有）。拿掉這兩欄再與對照檔逐字比，兩欄的值另外記下、在下面逐字驗（這段流程沒存過核決權限＝[] 與 0）
+  const adm = post(app, 'admin', 'apvThresholdGet', {});
+  thrLogSeen.push(adm.ok ? [adm.data.log, adm.data.log_total] : null);
+  log.push(post(app, 'DZY901', 'apvThresholdGet', {}), withoutThrLog(adm), Object.keys(post(app, 'DZY903', 'apvTodo', {}).data), Object.keys(app.sheets).sort());
   log.push(rowsOf(app, 'apv_events').map((e) => [e.form_id, e.actor, e.action, e.note]));
   return log;
 }
@@ -105,6 +115,7 @@ VALS.forEach(([name, v]) => {
   T.ok(J(flow(mk({ on: '1', heads: HEADS, v2: v }))) === J(gold.flowOn), `第二版開關＝${name}（核決表開）：個人代墊＋單位請款＋差旅從送單、逐關簽、預覽、匯款清單、核決權限頁（含管理者）、事件紀錄都與改版前相同`);
   T.ok(J(flow(mk({ v2: v }))) === J(gold.flowOff), `第二版開關＝${name}（核決表關）：整段流程與改版前相同`);
 });
+T.ok(thrLogSeen.length === 4 && thrLogSeen.every((x) => J(x) === J([[], 0])), '核決權限頁（管理者）新增的修改紀錄兩欄：這段流程沒存過核決權限 → log＝[]、log_total＝0（逐字）', thrLogSeen);
 const v2 = walk(mk({ on: '1', heads: HEADS, v2: '1' }));
 const other = diff(gold.walkOn, v2, (k) => !k.startsWith('advance|') && !k.startsWith('travel|'));
 T.ok(other.length === 0, '第二版開關＝1：個人代墊、差旅以外的單種（請購、費用請款、單位請款、人事）仍與改版前逐字相同', other.slice(0, 5));

@@ -679,6 +679,43 @@ function apvNotInited_() { return apvFail_('not_inited', '表單簽核還沒初�
 
 function apvThrRowView_(r) { return { seq: r.seq, max: r.max, store_role: r.store_role, hq_role: r.hq_role }; }
 
+/**
+ * 核決權限修改紀錄的一邊（before_json／after_json 原字串）→ apvThrRowView_ 形狀的陣列，或 null。只讀、不丟錯。
+ * null 的情況：解析失敗（含空白）、不是陣列、任一元素不是物件（null、陣列也算不是）、元素超過 100 個（正常存檔最多 APV_TABLE_MAX_ROWS 列，防巨大陣列撐爆回應）。
+ * 每個元素只留四個鍵、型別固定：seq／max＝有限數字否則 null；store_role／hq_role＝字串（數字、布林轉字串，其他給 ''，最長 40 字）。
+ */
+function apvThrLogSide_(raw) {
+  var a = apvParseJson_(raw === undefined || raw === null ? '' : String(raw), null);
+  if (!Array.isArray(a) || a.length > 100) return null;
+  var num = function (v) { return typeof v === 'number' && isFinite(v) ? v : null; };
+  var str = function (v) { return (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '').slice(0, 40); };
+  var out = [];
+  for (var i = 0; i < a.length; i++) {
+    var e = a[i];
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+    out.push({ seq: num(e.seq), max: num(e.max), store_role: str(e.store_role), hq_role: str(e.hq_role) });
+  }
+  return out;
+}
+
+/**
+ * 讀 apv_threshold_log（只讀；只給 handleApvThresholdGet_ 的系統管理者區塊用）。回 {log, log_total}：
+ * 只看 form_type 'spend' 的列；log＝依分頁列序最新在前、最多 20 筆 {at, by, by_name, before, after}；log_total＝spend 列總數；分頁不存在 → {log:[], log_total:0}。
+ * at、by、by_name 比照差旅設定修改紀錄（handleApvTravelCfgGet_）：at＝Number 否則 0、by＝apvStr_、by_name＝apvName_（查不到＝原編號）。
+ */
+function apvThrLogView_(c) {
+  var spend = stfSheet_(APV_SHEET_THRLOG)
+    ? apvRows_(APV_SHEET_THRLOG, APV_THRLOG_HEADERS).filter(function (r) { return apvStr_(r.o.form_type) === 'spend'; })
+    : [];
+  var log = spend.slice(-20).reverse().map(function (r) {
+    var by = apvStr_(r.o.actor);
+    // byEmp 是一般物件：'constructor'、'__proto__' 這類名字不能拿去查（會查到內建屬性），查不到一律回原編號，與 apvName_ 相同
+    var name = (by === 'system' || Object.prototype.hasOwnProperty.call(c.byEmp, by)) ? apvName_(c, by) : by;
+    return { at: Number(r.o.at) || 0, by: by, by_name: String(name), before: apvThrLogSide_(r.o.before_json), after: apvThrLogSide_(r.o.after_json) };
+  });
+  return { log: log, log_total: spend.length };
+}
+
 function handleApvThresholdGet_(token) {
   var c = apvEnter_(token);
   if (!c.ok) return c;
@@ -693,6 +730,10 @@ function handleApvThresholdGet_(token) {
     data.adv = Object.assign({ on: apvAdvMatrixOn_(), monthly_on: typeof apvAdvMonthlyOn_ === 'function' && apvAdvMonthlyOn_() },
       apvAdvInfo_({ org: c.org, people: c.people, byEmp: c.byEmp, advHeads: apvAdvHeadsNow_(c) }, v2 ? 2 : 1));
     if (v2) data.adv.v2_on = true;   // 第二版開著才多這欄（關＝回應與改版前逐字相同）
+    // 修改紀錄（2026-12-24，只讀）：一樣只給系統管理者；其他人的回應沒有 log、log_total 這兩欄（不是空陣列）
+    var thrLog = apvThrLogView_(c);
+    data.log = thrLog.log;
+    data.log_total = thrLog.log_total;
   }
   if (apvUnitpayV2On_()) data.unitpay_v2_on = true;   // 單位請款不看這張表（固定三關）；關＝沒有這欄
   return { ok: true, data: data };

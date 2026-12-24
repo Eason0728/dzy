@@ -22,6 +22,12 @@ const TYPES = ['purchase', 'expense', 'advance', 'unitpay', 'travel'];
 const HEADS = 'training:DZY915,eng:DZY905,fin:DZY904';
 const SETS = { prod: { on: '1', heads: HEADS, v2: '1' }, matrix: { on: '1', heads: HEADS }, none: {} };
 const sha = (x) => crypto.createHash('sha256').update(J(x)).digest('hex').slice(0, 12);
+/** apvThresholdGet 回應拿掉 2026-12-24 新增的 data.log、data.log_total（其餘鍵與順序不動）；改版前的 .gs 沒有這兩欄＝原樣。兩欄的值在比對處另外逐字驗 */
+function withoutThrLog(r) {
+  const x = JSON.parse(J(r));
+  if (x && x.data) { delete x.data.log; delete x.data.log_total; }
+  return x;
+}
 const ACCTS = { 'mala-gf': 'DZY909', 'dzy-hq': 'DZY909,DZY904', ck: 'DZY912', 'mzt-gf': 'DZY909' };   // 有設單位會計（正式站現況），舊路線不能因此變
 
 function mk(set, sw, dir) {
@@ -86,7 +92,7 @@ const wi = process.argv.indexOf('--write');
 if (wi !== -1) {
   const dir = path.resolve(process.argv[wi + 1]);
   const g = {};
-  Object.keys(SETS).forEach((s) => { g[s] = { walk: pack(walk(mk(s, undefined, dir))), flowAll: flow(mk(s, undefined, dir), FLOWS.all), flowOther: flow(mk(s, undefined, dir), FLOWS.other), thr: sha(post(mk(s, undefined, dir), 'admin', 'apvThresholdGet', {})) }; });
+  Object.keys(SETS).forEach((s) => { g[s] = { walk: pack(walk(mk(s, undefined, dir))), flowAll: flow(mk(s, undefined, dir), FLOWS.all), flowOther: flow(mk(s, undefined, dir), FLOWS.other), thr: sha(withoutThrLog(post(mk(s, undefined, dir), 'admin', 'apvThresholdGet', {}))) }; });
   fs.writeFileSync(GOLD, JSON.stringify(g).replace(/\},"/g, '},\n"') + '\n');
   console.log('寫好 ' + GOLD);
   process.exit(0);
@@ -107,7 +113,9 @@ Object.keys(SETS).forEach((s) => {
     T.ok(d.length === 0 && Object.keys(w).length === Object.keys(base).length, `${NAME[s]}、開關＝${name}：${n} 筆（單種×身分×金額）與改版前逐筆相同`, d.slice(0, 5));
   });
   T.ok(flow(mk(s), FLOWS.all) === gold[s].flowAll && flow(mk(s, '0'), FLOWS.all) === gold[s].flowAll, `${NAME[s]}、開關關：送單、按鈕、逐關簽、預覽（含沒填金額）、匯款清單、事件紀錄與改版前相同`);
-  T.ok(sha(post(mk(s, '0'), 'admin', 'apvThresholdGet', {})) === gold[s].thr, `${NAME[s]}、開關關：核決權限頁資料與改版前相同`);
+  const thr = post(mk(s, '0'), 'admin', 'apvThresholdGet', {});
+  T.ok(sha(withoutThrLog(thr)) === gold[s].thr, `${NAME[s]}、開關關：核決權限頁資料與改版前相同（2026-12-24 新增的修改紀錄兩欄另驗）`);
+  T.ok(thr.ok && J(thr.data.log) === '[]' && thr.data.log_total === 0, `${NAME[s]}：新增的修改紀錄兩欄（沒存過核決權限）＝log []、log_total 0`, thr.data && [thr.data.log, thr.data.log_total]);
   const on = pack(walk(mk(s, '1')));
   const notUp = (k) => !k.startsWith('unitpay|');
   const d1 = diff(on, notUp), n1 = count(base, notUp);
