@@ -182,12 +182,17 @@ function apvNotifyAttSecret_() {
   return { key: v };
 }
 
-/** 招呼語規則：1–40 字、不准換行、網址、「【」「】」 */
+/**
+ * 招呼語（第一行）規則——與打卡端 ApvNotify.gs 的 apvNotifyGreetOk_ 第一行規則一字不差（打卡端是最後把關，這裡只能比它嚴或相同）：
+ * 1–40 字（JS length）、不全是空白、沒有控制字元（U+0000–001F、007F–009F，含換行、tab、\r）與零寬／方向控制字元（U+200B–200F、2028–202E、2060–2064、FEFF）、
+ * 沒有「【」「】」、沒有 http（不分大小寫）與 ://。不合格的招呼語由呼叫端退回預設招呼語（不擋發送）。範例檔 apv-notify-greet-v1.json 三端逐字相同。
+ * 注意：這裡不 trim；呼叫端先 trim 再驗，所以驗的就是最後送出的那一行。
+ */
 function apvNotifyGreetOk_(s) {
   if (typeof s !== 'string') return false;
-  var t = s.trim();
-  if (t.length < 1 || t.length > APV_NOTIFY_EXEC_GREET_MAX) return false;
-  if (/[\r\n]/.test(t) || /https?:|:\/\//i.test(t) || t.indexOf('【') !== -1 || t.indexOf('】') !== -1) return false;
+  if (s.length < 1 || s.length > APV_NOTIFY_EXEC_GREET_MAX || !/\S/.test(s)) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/.test(s)) return false;
+  if (/[【】]/.test(s) || /http|:\/\//i.test(s)) return false;
   return true;
 }
 
