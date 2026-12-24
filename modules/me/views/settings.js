@@ -1,6 +1,7 @@
 /**
  * modules/me/views/settings.js — 我的資料 → 設定：每個功能的提醒開關（2026-11-17 Eason；docs/alert-prefs/spec.md）
  * 清單、存檔都走殼給的 ctx.alertPrefs（manifest alertSettings）：list() 只列這個人看得到、會跳提醒的功能。
+ * 讀不到的功能不顯示開關，清單下方寫幾個；之後讀到了自動補上那一列。存檔時沒列在畫面上、原本關掉的維持關掉。
  * 一按就存（跟著帳號走，手機電腦一樣）；存失敗開關退回原狀並說明。試跑模式不存。
  *
  * 最上面多一張「字體大小」卡（2026-12-04 Eason「字體大小設定」）：標準／大／特大，點了立刻生效、不用存檔；走殼給的 ctx.fontSize。
@@ -99,39 +100,43 @@ export function mountSettings(el, ctx) {
     return stop;
   }
   body.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
-  ap.list().then((items) => {
-    if (!alive) return;
-    if (!items.length) {
-      body.innerHTML = '<div class="card"><p class="text-muted">你目前用得到的功能都不會跳提醒，沒有要設定的。</p></div>';
-      return;
-    }
+  const row = (it) => {
+    const sub = ALERT_SUBS[it.id] || it.desc;
+    const id = `ap-${it.id}`;
+    return `<label class="ap-row" for="${id}" data-role="alert-pref" data-module="${esc(it.id)}">
+        <span class="ap-tx"><b>${esc(it.name)}</b><small>${esc(sub)}</small></span>
+        <span class="ap-sw"><input type="checkbox" role="switch" id="${id}" data-mod="${esc(it.id)}"${it.off ? '' : ' checked'} aria-label="${esc(it.name)}提醒"><span aria-hidden="true"></span></span>
+      </label>`;
+  };
+  const unreadText = (n) => `${n} 個功能暫時讀不到，它們的提醒設定維持原樣。`;
+  const message = (text) => { body.innerHTML = `<div class="card"><p class="text-muted">${text}</p></div>`; };
+
+  /** 畫出清單；回傳補一列、更新「讀不到幾個」用的兩支 */
+  const draw = (items, unread) => {
     const groups = [];
     for (const it of items) {
       let g = groups.find((x) => x.name === it.group);
       if (!g) { g = { name: it.group, items: [] }; groups.push(g); }
       g.items.push(it);
     }
-    const row = (it) => {
-      const sub = ALERT_SUBS[it.id] || it.desc;
-      const id = `ap-${it.id}`;
-      return `<label class="ap-row" for="${id}" data-role="alert-pref" data-module="${esc(it.id)}">
-        <span class="ap-tx"><b>${esc(it.name)}</b><small>${esc(sub)}</small></span>
-        <span class="ap-sw"><input type="checkbox" role="switch" id="${id}" data-mod="${esc(it.id)}"${it.off ? '' : ' checked'} aria-label="${esc(it.name)}提醒"><span aria-hidden="true"></span></span>
-      </label>`;
-    };
     body.innerHTML = `<style>${STYLE}</style><div class="ap-wrap">
       <div class="card"><div class="card-title">提醒設定</div>
         <p class="text-muted">關掉的功能不會在首頁、待處理和側邊欄跳提醒，功能本身照常可以用。設定跟著帳號走，手機、電腦一樣。</p>
         <div class="ap-st" data-role="ap-status" aria-live="polite"></div></div>
-      ${groups.map((g) => `<div class="card ap-grp"><h3>${esc(g.name)}</h3>${g.items.map(row).join('')}</div>`).join('')}
+      ${groups.map((g) => `<div class="card ap-grp"><h3>${esc(g.name)}</h3>${g.items.map(row).join('')}</div>`).join('')}${unread ? `<p class="text-muted" data-role="ap-unread" role="status">${unreadText(unread)}</p>` : ''}
     </div>`;
+    const wrap = body.querySelector('.ap-wrap');
+    const note = body.querySelector('[data-role=ap-unread]');
     const status = body.querySelector('[data-role=ap-status]');
     const boxes = [...body.querySelectorAll('input[data-mod]')];
     let saving = Promise.resolve();
-    boxes.forEach((box) => box.addEventListener('change', () => {
+    const wire = (box) => box.addEventListener('change', () => {
       saving = saving.then(async () => {
         if (!alive) return;
-        const want = boxes.filter((b) => !b.checked).map((b) => b.getAttribute('data-mod'));
+        // 沒列在畫面上的（讀不到、沒權限）原本關掉的照樣關著，不可以因為存別的開關被打開
+        const shown = boxes.map((b) => b.getAttribute('data-mod'));
+        const want = boxes.filter((b) => !b.checked).map((b) => b.getAttribute('data-mod'))
+          .concat(ap.off().filter((id) => !shown.includes(id)));
         box.disabled = true;
         status.className = 'ap-st';
         status.textContent = '存檔中…';
@@ -146,7 +151,54 @@ export function mountSettings(el, ctx) {
           status.textContent = (r && r.error) || '存檔失敗，請稍後再試';
         }
       });
-    }));
+    });
+    boxes.forEach(wire);
+
+    // 補列只插新節點、不重畫：正在操作或存檔中的開關與焦點不受影響
+    const cards = [...body.querySelectorAll('.ap-grp')];
+    const rows = [...body.querySelectorAll('[data-role=alert-pref]')];
+    let at = 0;
+    for (const [i, g] of groups.entries()) {
+      g.card = cards[i];
+      g.rows = g.items.map((it) => ({ rank: it.rank, node: rows[at++] }));
+    }
+    const make = (html) => { const t = document.createElement('div'); t.innerHTML = html; return t.firstElementChild; };
+    const add = (it) => {
+      let g = groups.find((x) => x.name === it.group);
+      if (!g) {
+        g = { name: it.group, rows: [], card: make(`<div class="card ap-grp"><h3>${esc(it.group)}</h3></div>`) };
+        const next = groups.findIndex((x) => x.rows[0].rank > it.rank);
+        wrap.insertBefore(g.card, next < 0 ? note : groups[next].card);
+        groups.splice(next < 0 ? groups.length : next, 0, g);
+      }
+      const node = make(row(it));
+      const next = g.rows.findIndex((x) => x.rank > it.rank);
+      g.card.insertBefore(node, next < 0 ? null : g.rows[next].node);
+      g.rows.splice(next < 0 ? g.rows.length : next, 0, { rank: it.rank, node });
+      const box = node.querySelector('input[data-mod]');
+      boxes.push(box);
+      wire(box);
+    };
+    const setUnread = (n) => {
+      if (!note) return;
+      if (n) note.textContent = unreadText(n); else wrap.removeChild(note);
+    };
+    return { add, setUnread };
+  };
+
+  ap.list().then((items) => {
+    if (!alive) return;
+    let unread = items.unread || 0;
+    let ui = null;
+    const empty = () => message(unread ? '功能清單暫時讀不到，請稍後再試。' : '你目前用得到的功能都不會跳提醒，沒有要設定的。');
+    if (items.length) ui = draw(items, unread); else empty();
+    for (const p of items.later || []) {
+      p.then((it) => {
+        if (!alive || it === undefined) return;   // 已離開，或還是讀不到
+        unread--;
+        if (ui) { if (it) ui.add(it); ui.setUnread(unread); } else if (it) ui = draw([it], unread); else empty();
+      }).catch((err) => console.error('[me] 提醒設定補列失敗', err));
+    }
   }).catch(() => {
     if (alive) body.innerHTML = '<div class="card"><p class="text-muted">讀不到功能清單，請重新整理頁面。</p></div>';
   });
