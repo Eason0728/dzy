@@ -376,5 +376,63 @@ const dropHr = (id) => { if (!id || typeof id !== 'object') return id; const { h
   ok(FIX.responses.ident_director.data.hr_sched === false && keysOf(FIX.responses.ident_director.data).slice(-3)[0] === 'hr_sched', '6 契約 ident_director 有 hr_sched=false');
 })();
 
+// ============================================================
+// 7. 2026-12-25 主管指示：管理部同仁／總監（主要或兼任）比照人資部排所有單位的班（stfIsSchedAll_）
+//    白話：hr_sched／排班選單＝人資部（主要部門、任何職稱，照舊不含兼任）或 管理部 hs／hm（主要或兼任）。
+//    手算：管理同仁→true、管理總監→true、資訊同仁兼任管理部同仁→true、主要部門管理部的執行長／董事長→false、
+//          資訊同仁兼任人資部同仁→false（人資部照舊只認主要部門）、財務同仁→false
+// ============================================================
+(() => {
+  const CAST2 = [
+    ['DZY401', '管理同仁', 'dzy-hq', 'mgmt', 'hs', 'active', '2026-01-01'],
+    ['DZY402', '管理總監', 'dzy-hq', 'mgmt', 'hm', 'active', '2026-01-02'],       // 沒有打卡對照
+    ['DZY403', '兼任管理同仁', 'dzy-hq', 'it', 'hs', 'active', '2026-01-03'],     // 沒有打卡對照；兼任 mgmt:hs
+    ['DZY404', '管理部執行長', 'dzy-hq', 'mgmt', 'ceo', 'active', '2026-01-04'],
+    ['DZY405', '管理部董事長', 'dzy-hq', 'mgmt', 'chair', 'active', '2026-01-05'],
+    ['DZY406', '兼任人資同仁', 'dzy-hq', 'it', 'hs', 'active', '2026-01-06'],     // 沒有打卡對照；兼任 hr:hs
+    ['DZY407', '財務同仁二', 'dzy-hq', 'fin', 'hs', 'active', '2026-01-07'],      // 沒有打卡對照
+    ['DZY408', '光復店長二', 'mzt-gf', '', 'sm', 'active', '2026-01-08'],
+    ['DZY409', '光復計時二', 'mzt-gf', '', 'pt', 'active', '2026-01-09'],
+    ['DZY410', '管理同仁離職', 'dzy-hq', 'mgmt', 'hs', 'disabled', '2026-01-10']
+  ];
+  const app = world(CAST2, { pilot: PILOT });
+  const { sb, sheets } = app;
+  app.props.PERMS_ON = '1';
+  const noClock = ['DZY402', 'DZY403', 'DZY406', 'DZY407'];
+  const scd = sheets.staff_clock._data;
+  for (let i = scd.length - 1; i > 0; i--) if (noClock.indexOf(scd[i][0]) !== -1) scd.splice(i, 1);
+  const setExtra = (emp, list) => { const r = post(sb, 'staffEdit', { emp_no: emp, extra_depts: list }, app.adminTok); sb.permActingReset_(); return r; };
+  ok(setExtra('DZY403', [{ dept: 'mgmt', title: 'hs' }]).ok && setExtra('DZY406', [{ dept: 'hr', title: 'hs' }]).ok, '7 前置：兼任欄（mgmt:hs、hr:hs）');
+  const perms = (emp) => { const r = post(sb, 'login', { username: emp, password: PW }); return r.ok ? r.data.perms : null; };
+  const sched = (emp) => { const p = perms(emp); return !!p && has(p, 'platform.sched'); };
+  const YES = ['DZY401', 'DZY402', 'DZY403'];
+  const NO = ['DZY404', 'DZY405', 'DZY406', 'DZY407', 'DZY408', 'DZY409'];
+  ok(YES.every((e) => app.ident(e).hr_sched === true), '7 ★管理同仁、管理總監、兼任管理部同仁：ident.hr_sched=true', YES.map((e) => [e, app.ident(e).hr_sched]));
+  ok(NO.every((e) => app.ident(e).hr_sched === false), '7 ★執行長／董事長（主要部門管理部）、兼任人資部、財務、門市：hr_sched=false', NO.map((e) => [e, app.ident(e).hr_sched]));
+  ok(YES.every((e) => app.ident(e).hr_head === false), '7 ★管理部仍不是人資主管（hr_head=false）');
+  ok(sched('DZY402') && sched('DZY403') && sched('DZY401'), '7 ★管理同仁、管理總監、兼任管理部同仁（後兩位沒有打卡對照）都有排班選單 platform.sched');
+  ok(!sched('DZY406') && !sched('DZY407'), '7 ★兼任人資部同仁、財務同仁（都沒有打卡對照）照舊沒有排班選單');
+  ok(sb.storeSchedGate_(sheets.staff._data.find((r) => r[0] === 'DZY410')) === false && app.ident('DZY410').active === false, '7 離職的管理同仁：閘門 false、ident inactive');
+  ok(YES.every((e) => { const id = app.ident(e); return eq(id.units_managed, []) && eq(id.void_units, []) && eq(id.att.people, []) && eq(id.att.req_people, []); }), '7 ★管理部只多排班：沒有管理門市、作廢門市、考勤核定名單');
+  ok(YES.every((e) => ['att.void', 'platform.permmap', 'store.void'].every((c) => !has(perms(e) || [], c))) && ['DZY401', 'DZY403'].every((e) => !has(perms(e) || [], 'platform.att')), '7 ★登入權限沒有因此多 att.void／permmap／store.void；管理同仁、兼任管理同仁沒有考勤管理（管理總監的考勤選單是總監職稱原本就有）');
+  // 除了 hr_sched 與 platform.sched，其他一律跟舊版（只認人資部）相同
+  const subs = CAST2.map((p) => p[0]);
+  const snap = () => { const o = {}; subs.forEach((e) => { o[e] = { ident: dropHr(app.ident(e)), perms: (perms(e) || []).filter((p) => p !== 'platform.sched').sort(), sched: sched(e), hr: app.ident(e).hr_sched }; }); return o; };
+  const now = snap();
+  const realFn = sb.stfIsSchedAll_;
+  sb.stfIsSchedAll_ = function (p) { return sb.stfIsHrStaff_(p); };   // 舊版：只有人資部
+  sb.permActingReset_();
+  const old = snap();
+  sb.stfIsSchedAll_ = realFn;
+  sb.permActingReset_();
+  ok(subs.every((e) => eq(now[e].ident, old[e].ident) && eq(now[e].perms, old[e].perms)), '7 ★全員 ident（拿掉 hr_sched）與登入權限（不看 platform.sched）跟舊版相同', subs.filter((e) => !eq(now[e], old[e])));
+  ok(eq(subs.filter((e) => now[e].hr !== old[e].hr), YES), '7 ★hr_sched 只有三位管理部從 false 變 true', subs.map((e) => [e, old[e].hr, now[e].hr]));
+  // 管理同仁靠總部打卡對照、管理總監靠總監排班（sched_hq_shift）本來就有選單 → 只有沒對照的兼任管理同仁從無到有
+  ok(eq(subs.filter((e) => now[e].sched !== old[e].sched), ['DZY403']), '7 ★排班選單只有「兼任管理部、沒有打卡對照」的 DZY403 從無到有', subs.map((e) => [e, old[e].sched, now[e].sched]));
+  const P = (status, dept, title, extra) => ({ status, dept, title, extra });
+  ok(sb.stfIsSchedAll_(P('active', 'mgmt', 'hs')) && sb.stfIsSchedAll_(P('active', 'mgmt', 'hm')) && sb.stfIsSchedAll_(P('active', 'hr', 'gm')) && sb.stfIsSchedAll_(P('active', 'it', 'hm', ['mgmt:hm'])) && sb.stfIsSchedAll_(P('active', 'it', 'hs', ['mgmt'])), '7 stfIsSchedAll_：管理部同仁／總監、人資部任何職稱、兼任 mgmt（含舊格式只寫代碼）→ true');
+  ok(!sb.stfIsSchedAll_(P('active', 'mgmt', 'ceo')) && !sb.stfIsSchedAll_(P('active', 'mgmt', 'chair')) && !sb.stfIsSchedAll_(P('disabled', 'mgmt', 'hs')) && !sb.stfIsSchedAll_(P('active', 'it', 'hs', ['hr:hs'])) && !sb.stfIsSchedAll_(P('disabled', 'it', 'hs', ['mgmt:hs'])) && !sb.stfIsSchedAll_(null), '7 stfIsSchedAll_：管理部高層、停用、兼任人資部、空 → false');
+})();
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
