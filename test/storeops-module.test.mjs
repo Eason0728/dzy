@@ -54,7 +54,7 @@ const schedule = (await import('../modules/schedule/index.js')).default;
 const embedA = await import('../modules/storeops/embed.js');
 const embedB = await import('../modules/attendance/embed.js');
 
-for (const [label, mod, query] of [['門市營運', storeops, ''], ['考勤管理', attendance, '&only=duty'], ['排班管理', schedule, '&only=schedule']]) {
+for (const [label, mod, query, use] of [['門市營運', storeops, '', 'ops'], ['考勤管理', attendance, '&only=duty', 'duty'], ['排班管理', schedule, '&only=schedule', 'schedule']]) {
   const root = new El('div');
   sent.length = 0; calls.length = 0;
   const unmount = mod.mount(root, mkCtx());
@@ -95,11 +95,11 @@ for (const [label, mod, query] of [['門市營運', storeops, ''], ['考勤管�
     }
     assert.equal(calls.length, 0); assert.equal(sent.length, 0);
   });
-  await t(label + '：正確 ready → 向平台換券 {aud:store}，回 dzy-store-sso（targetOrigin 寫死）', async () => {
+  await t(label + '：正確 ready → 向平台換券 {aud:store, use}，回 dzy-store-sso（targetOrigin 寫死）', async () => {
     await winListeners.message({ origin: ORIGIN, source: frame.contentWindow, data: ready });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].action, 'ssoTicket');
-    assert.deepEqual(calls[0].payload, { aud: 'store' });
+    assert.deepEqual(calls[0].payload, { aud: 'store', use });   // use（2026-12-24）：營運工具 ops 要有 platform.storeops；考勤、排班照舊
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0].m, { type: 'dzy-store-sso', v: 1, ticket: TICKET });
     assert.equal(sent[0].o, ORIGIN);
@@ -211,13 +211,81 @@ await t('return 流程：合格但換不到券 → 回到正常模組，不導�
   assert.equal(root.all((n) => n.tagName === 'iframe').length, 1);
   un();
 });
-await t('考勤管理不處理 return（照樣顯示 iframe）', async () => {
-  calls.length = 0; replaced.length = 0;
+// 2026-12-24：獨立網址 ?only=duty／?only=schedule 的「用管理系統帳號登入」改走各自的模組（營運工具只開放小辛辣、墨竹亭；央廚、一悟的人原本借 #/storeops 進來）
+for (const [label, mod, use] of [['考勤管理', attendance, 'duty'], ['排班管理', schedule, 'schedule']]) {
+  await t(label + '：處理 return → 用自己的 use 取券後導回；不合格的網址忽略、照樣顯示 iframe', async () => {
+    calls.length = 0; replaced.length = 0;
+    const url = 'https://dzy-bulletin.github.io/dzy-store/?only=' + use;
+    const root = new El('div');
+    const un = mod.mount(root, mkCtx({ return: url }));
+    await tick(); await tick();
+    assert.deepEqual(replaced, [url + '#sso=' + TICKET]);
+    assert.deepEqual(calls.map((c) => c.payload), [{ aud: 'store', use }]);
+    assert.equal(root.all((n) => n.tagName === 'iframe').length, 0);
+    un();
+    calls.length = 0; replaced.length = 0;
+    const root2 = new El('div');
+    const un2 = mod.mount(root2, mkCtx({ return: 'https://evil.example/dzy-store/' }));
+    await tick();
+    assert.equal(replaced.length, 0); assert.equal(calls.length, 0);
+    assert.equal(root2.all((n) => n.tagName === 'iframe').length, 1);
+    un2();
+  });
+}
+// 沒有選單的人（廚藝總監的排班、加開考勤同仁的排班…）：殼只叫 returnOnly 做登入導回；入場券用途看網址的 only，營運工具的導回不走這條
+await t('returnUse：?only=duty／schedule 之外都算營運工具（跟營運系統同一套判斷：看第一個 only、大小寫要一樣）', () => {
+  const B = 'https://dzy-bulletin.github.io/dzy-store/';
+  for (const [q, want] of [['?only=duty', 'duty'], ['?x=1&only=schedule', 'schedule'], ['', 'ops'], ['?only=', 'ops'], ['?only=Duty', 'ops'], ['?only=ops&only=duty', 'ops'], ['?only=duty&only=ops', 'duty'], ['?only=duty%20', 'ops']]) assert.equal(embedA.returnUse(B + q), want, q);
+  assert.equal(embedA.returnUse('x'), 'ops');
+});
+for (const [label, mod] of [['門市營運', storeops], ['考勤管理', attendance], ['排班管理', schedule]]) {
+  await t(label + ' returnOnly：考勤／排班網址 → 用網址的用途取券後導回、不掛 iframe；營運工具網址、不合格網址 → 不取券、回 false；取不到券 → 回說明', async () => {
+    const S = 'https://dzy-bulletin.github.io/dzy-store/';
+    for (const use of ['duty', 'schedule']) {
+      calls.length = 0; replaced.length = 0;
+      assert.equal(await mod.returnOnly(mkCtx({ return: S + '?only=' + use })), true);
+      assert.deepEqual(replaced, [S + '?only=' + use + '#sso=' + TICKET]);
+      assert.deepEqual(calls.map((c) => c.payload), [{ aud: 'store', use }]);
+    }
+    calls.length = 0; replaced.length = 0;
+    for (const bad of [S, S + '?only=ops', S + '?s=1', 'https://evil.example/dzy-store/?only=duty', '', undefined]) assert.equal(await mod.returnOnly(mkCtx({ return: bad })), false, String(bad));
+    assert.equal(calls.length + replaced.length, 0);
+    ticketReply = { ok: false, error: 'x' };
+    const r = await mod.returnOnly(mkCtx({ return: S + '?only=duty' }));
+    ticketReply = { ok: true, data: { ticket: TICKET } };
+    assert.ok(typeof r === 'string' && r.length > 5); assert.equal(replaced.length, 0);
+    // 等券的時候使用者已經去別頁 → 不拉回來
+    const ctx = mkCtx({ return: S + '?only=duty' }), call = ctx.api.call;
+    window.location.hash = '#/a';
+    ctx.api.call = async (...a) => { window.location.hash = '#/home'; return call(...a); };
+    assert.equal(await mod.returnOnly(ctx), true); assert.equal(replaced.length, 0);
+    delete window.location.hash;
+  });
+}
+await t('從營運工具（舊的營運系統網頁還在送 #/storeops）帶考勤、排班網址進來 → 入場券用途是 duty／schedule，不是 ops', async () => {
+  for (const use of ['duty', 'schedule']) {
+    calls.length = 0; replaced.length = 0;
+    const un = storeops.mount(new El('div'), mkCtx({ return: 'https://dzy-bulletin.github.io/dzy-store/?only=' + use }));
+    await tick(); await tick();
+    assert.deepEqual(calls.map((c) => c.payload), [{ aud: 'store', use }]); assert.equal(replaced.length, 1);
+    un();
+  }
+});
+await t('門市營運：後端回 no_perm（不是小辛辣、墨竹亭的單位）→ 顯示後端那句話，不叫人重新整理、不給「在新分頁開啟」', async () => {
   const root = new El('div');
-  const un = attendance.mount(root, mkCtx({ return: 'https://dzy-bulletin.github.io/dzy-store/' }));
+  sent.length = 0;
+  const un = storeops.mount(root, mkCtx());
   await tick();
-  assert.equal(replaced.length, 0); assert.equal(calls.length, 0);
-  assert.equal(root.all((n) => n.tagName === 'iframe').length, 1);
+  const frame = root.all((n) => n.tagName === 'iframe')[0];
+  ticketReply = { ok: false, error: '營運工具目前只開放小辛辣、墨竹亭的門市與品牌辦公室使用', data: { code: 'no_perm' } };   // platform/api.js transformResponse_ 的形狀
+  await winListeners.message({ origin: ORIGIN, source: frame.contentWindow, data: { type: 'dzy-store-ready', v: 1 } });
+  ticketReply = { ok: true, data: { ticket: TICKET } };
+  assert.equal(sent.length, 0);
+  const n = root.all((x) => x.attrs && x.attrs['data-role'] === 'store-denied');
+  assert.equal(n.length, 1);
+  assert.equal(n[0].textContent, '營運工具目前只開放小辛辣、墨竹亭的門市與品牌辦公室使用');
+  assert.equal(n[0].all((x) => x.tagName === 'a').length, 0);
+  assert.equal(root.all((x) => x.attrs && x.attrs['data-role'] === 'store-noticket').length, 0);
   un();
 });
 
