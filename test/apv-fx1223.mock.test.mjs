@@ -132,6 +132,15 @@ console.log('\n── 2. 同一個 client_id ──');
   const t3 = post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body2 });
   ok(t3.error === 'dup_changed', '差旅單改金額再送 → dup_changed', t3);
   ok(formsOf(app).length === 1, '只有一張差旅單', formsOf(app).length);
+  // 之後又送了另一張同一天的差旅單（試算會多出「同一天重複」提醒）：原單的原樣重送仍回原單（差旅單只比使用者填的部分，不比試算結果）
+  const other = post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0002', type: 'travel', body: travelBody(app, EMP, 90) });
+  ok(other.ok && other.data.id !== t1.data.id, '同一天再送另一張差旅單（不同 client_id）→ 另開一張', other);
+  const t4 = post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body });
+  ok(t4.ok && t4.data.id === t1.data.id, '另一張同日差旅單出現後，原單原樣重送 → 仍回原單', t4);
+  const body3 = JSON.parse(J(body)); body3.items[0].note = '改了備註';
+  ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body3 }).error === 'dup_changed', '差旅單只改明細備註 → dup_changed');
+  const body4 = JSON.parse(J(body)); body4.desc = '改了事由';
+  ok(post(app, EMP, 'apvSubmit', { client_id: 'trav-cid-0001', type: 'travel', body: body4 }).error === 'dup_changed', '差旅單只改事由 → dup_changed');
 }
 
 // ═══ 3. 附件去重 ═════════════════════════════════════════════

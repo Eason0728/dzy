@@ -263,8 +263,9 @@ function post(app, who, action, payload) {
   return JSON.parse(app.sb.doPost({ postData: { contents: JSON.stringify({ action, token: app.tok[who] || who, payload: payload || {} }) } }).getContent());
 }
 const SHA = 'b'.repeat(64);
-function upload(app, emp, kind) {
-  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: SHA });
+let upN = 0;
+function upload(app, emp, kind) {   // 2026-12-24：每次上傳雜湊都不同（真實照片不會重複；後端會把同人同種類同雜湊的附件去重）
+  const r = app.sb.apvFileRegister_(emp, { kind: kind || 'receipt', bytes: 1000, sha256: crypto.createHash('sha256').update('dd-upload-' + (++upN)).digest('hex') });
   app.sb.apvFileCommit_(r.id);
   return r.id;
 }

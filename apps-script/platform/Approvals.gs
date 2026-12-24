@@ -1031,12 +1031,18 @@ function apvSameSubmit_(c, prev, type, payload, forms) {
   apvReadFiles_().forEach(function (x) { info[x.o.id] = x.o; });
   var sig = function (id) { var o = info[id]; return o ? o.kind + '|' + o.sha256 : 'id|' + id; };
   var amt = function (v) { return v === null || v === undefined || v === '' ? '' : String(Number(v)); };
-  if (amt(norm.amount) !== amt(rev1.amount)) return false;
+  var travel = type === 'travel';
+  // 差旅單的金額、calc、warns、days 是後端照「當下」的出差單快照與本人其他差旅單算的，同樣的輸入晚幾分鐘重算就可能多一個重複提醒；
+  // 所以差旅單只比使用者填的部分（起訖日、事由、逐筆明細去掉 calc），不比金額與試算結果
+  if (!travel && amt(norm.amount) !== amt(rev1.amount)) return false;
   var swap = function (body) {   // body 裡的檔號 → 內容雜湊
     var b = JSON.parse(JSON.stringify(body || {}));
     if (typeof b.sign_file === 'string') b.sign_file = sig(b.sign_file);
     if (Array.isArray(b.paper_files)) b.paper_files = b.paper_files.map(sig).sort();
     if (Array.isArray(b.items)) b.items.forEach(function (it) { if (it && typeof it.file === 'string') it.file = sig(it.file); });
+    if (travel) {
+      b = { date_from: b.date_from, date_to: b.date_to, desc: b.desc, items: (Array.isArray(b.items) ? b.items : []).map(function (it) { if (it && typeof it === 'object') delete it.calc; return it; }) };
+    }
     return apvCanon_(b);
   };
   if (swap(norm.body) !== swap(apvParseJson_(rev1.body_json, {}))) return false;

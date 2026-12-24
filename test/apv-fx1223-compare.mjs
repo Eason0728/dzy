@@ -79,6 +79,7 @@ function runWorld(dir, steps) {
   const upl = {};      // 符號檔 → 檔號
   const sentBody = {}; // 步驟編號 → 實際送出的 body（retry 用）
   const out = [];
+  let lastDay = -1;
   const DAYS_PER = 60;   // 每 60 步過一天（台北日期換日），每人每天的上傳額度重算；兩個版本吃同樣的時鐘
   const up = (emp, f) => {
     if (upl[f.k]) return upl[f.k];
@@ -106,7 +107,13 @@ function runWorld(dir, steps) {
     return post(app, s.emp, 'apvSubmit', { client_id: cid, type: s.type, body, files: ids, ...(s.subject ? { subject: s.subject } : {}) });
   };
   for (const s of steps) {
-    app.now = NOW + Math.floor(s.idx / DAYS_PER) * DAY;
+    const day = Math.floor(s.idx / DAYS_PER);
+    if (day !== lastDay) {   // 換日：照正式機的做法清掉「上傳超過 24 小時還沒掛上單」的孤兒檔（jobs 每天做）
+      app.now = NOW + day * DAY; lastDay = day;
+      const l = app.sb.apvFileSweepList_();
+      app.sb.apvFileSweepDone_(l.map((x) => x.id));
+    }
+    app.now = NOW + day * DAY;
     let res;
     if (s.t === 'submit') {
       const u = s.type === 'travel' ? { ids: [] } : upAll(s.emp, s.files);
@@ -123,6 +130,10 @@ function runWorld(dir, steps) {
         if (s.changed) { body = JSON.parse(J(o.body)); if (body.amount !== undefined) body.amount = Number(body.amount) + 7; else if (body.to) body.to = { pay: body.to.pay + 1000 }; }
         const r = doSubmit(o, o.cid, body, ids);
         res = norm(r, s.idx);
+        if (process.env.CMP_DEBUG && !r.ok && r.error === 'dup_changed' && !s.changed) {
+          const fid0 = fid[o.idx]; const rv = rowsOf(app, 'apv_revisions').filter((x) => x.form_id === fid0);
+          console.error('DEBUG retry-same→dup_changed 步驟', s.idx, '原步驟', J(o).slice(0, 400), '\n  版本們', J(rv.map((x) => ({ rev: x.rev, amount: x.amount, body: x.body_json, files: x.files_json }))).slice(0, 900), '\n  這次 body', J(body), 'ids', J(ids), 'now', app.now);
+        }
       }
     } else if (s.t === 'decide') {
       const id = fid[s.form];
@@ -208,7 +219,9 @@ function compare(seed, mixed, steps, A, B) {
     else if (s.t === 'resubmit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠（改完再送）：舊版通過、新版 bad_request';
     else if (s.t === 'retry' && s.tag === 'retry-changed' && a.ok && !b.ok && b.error === 'dup_changed') cls = '②同 client_id 改內容：舊版悄悄回舊單、新版 dup_changed';
     else if (s.t === 'churn' && s.tag === 'churn' && (a.okN || 0) <= (b.okN || 0)) cls = '④沒用到的上傳：舊版 60 張擋、新版放行';
+    else if (s.t === 'churn' && s.tag === 'churn' && b.err === 'quota' && b.okN < a.okN) cls = '④沒用到的上傳：新版改由「沒掛上的同時 120 張」上限擋（之前堆著還沒清的算進去）';
     else if (s.tag === 'churn' && (a.error || '').startsWith('upload:quota') && b.ok) cls = '④沒用到的上傳之後，舊版連附照片送單都被額度擋、新版正常送出';
+    else if (s.tag === 'churn' && s.t === 'submit' && a.ok && (b.error || '').startsWith('upload:quota')) cls = '④灌了一堆沒用到的上傳之後，新版被「沒掛上的同時 120 張」上限擋（舊版是當天 60 張還沒滿）';
     if (cls) bump(cls); else { unexp++; unexpected++; if (unexp <= 8) console.error('  未預期差異 [' + label + '] 步驟 ' + i + ' ' + J(s).slice(0, 200) + '\n    舊=' + J(a) + '\n    新=' + J(b)); }
   });
   // 單據內容
@@ -220,7 +233,11 @@ function compare(seed, mixed, steps, A, B) {
     if (J(a) === J(b)) continue;
     const st = steps[Number(k.slice(1))];
     let cls = '';
-    if (a && !b && st && st.tag === 'oor') cls = '①日期過遠：舊版有這張單、新版沒有';
+    const oorResub = steps.some((x) => x.t === 'resubmit' && x.tag === 'oor' && 'S' + x.form === k);
+    const churnForm = st && st.tag === 'churn';
+    if (a && b && oorResub && a.rev > b.rev) cls = '①日期過遠（改完再送）：舊版的單被改成過遠日期、新版擋下（單維持被退回）';
+    else if (a && !b && churnForm) cls = '④灌了一堆沒用到的上傳之後：新版被「沒掛上的同時 120 張」上限擋、單沒建出來';
+    else if (a && !b && st && st.tag === 'oor') cls = '①日期過遠：舊版有這張單、新版沒有';
     else if (a && b && st && st.tag === 'dupfile' && J({ ...a, bound: '', nbound: 0 }) === J({ ...b, bound: '', nbound: 0 }) && b.nbound < a.nbound && b.nbound === new Set(b.bound.split('|')).size) cls = '③同一份照片重複：新版只掛一次';
     else if (a && b && st && st.tag === '' && J({ ...a, bound: '', nbound: 0 }) === J({ ...b, bound: '', nbound: 0 }) && b.nbound <= a.nbound && b.bound === [...new Set(a.bound.split('|'))].sort().join('|') && a.nbound !== b.nbound) cls = '③同一份照片重複（正常單裡剛好抽到同雜湊）：新版只掛一次';
     else if (a && b && st && st.tag === 'churn') cls = '④沒用到的上傳之後的單（舊版因額度擋掉、新版有）';
