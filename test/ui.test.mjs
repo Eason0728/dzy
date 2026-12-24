@@ -567,6 +567,116 @@ await at('dialog: 可以從外部 close() 強制關閉（模組 unmount 用）',
   p.close(null); // 重複呼叫要安全，不得重複 resolve 或拋錯
 });
 
+// ── 2026-12-24：對話框堆疊、手機連按第二下（docs/mobile-v2/spec.md「對話框」） ──
+
+const { topDialog, closeTopDialog, onDialogOpen } = await import('../platform/ui.js');
+const overlays = () => fakeDocument.body.children.filter((n) => n.classList && n.classList.contains('dialog-overlay'));
+const buttonsOf = (overlay) => overlay.children[0].children.find((c) => c.className === 'dialog-actions').children;
+const okCancel = [{ label: '取消', value: false }, { label: '確定', value: true, variant: 'primary' }];
+function clickAt(target, x, y, detail = 1) {
+  const e = new Event('click', { bubbles: true, cancelable: true });
+  Object.assign(e, { clientX: x, clientY: y });
+  Object.defineProperty(e, 'detail', { value: detail });
+  target.dispatchEvent(e);
+  return e;
+}
+/** 按一下 window（連按防護掛在 window 的 capture），回傳有沒有被吃掉 */
+const eaten = (x, y, detail) => clickAt(fakeWindow, x, y, detail).defaultPrevented;
+const setPhone = (on) => { fakeWindow.matchMedia = () => ({ matches: on }); };
+
+await at('dialog: 關最上面那個回 null，下面那個還開著；沒有開著回 false', async () => {
+  assert.equal(closeTopDialog(), false);
+  assert.equal(topDialog(), null);
+  let opened = 0;
+  onDialogOpen(() => opened++);
+  const a = dialog({ body: '甲', actions: okCancel });
+  const b = dialog({ body: '乙', actions: okCancel });
+  assert.equal(opened, 2, '每開一個通知一次');
+  assert.equal(closeTopDialog(), true);
+  assert.equal(await b, null);
+  assert.equal(overlays().length, 1);
+  assert.equal(closeTopDialog(), true);
+  assert.equal(await a, null);
+  assert.equal(closeTopDialog(), false);
+  onDialogOpen(null);
+});
+
+await at('dialog: 先關下面那個只清自己；把手重複呼叫不會關到別人', async () => {
+  const a = dialog({ body: '甲', actions: okCancel });
+  const b = dialog({ body: '乙', actions: okCancel });
+  a.close('x');
+  assert.equal(await a, 'x');
+  const handle = topDialog();
+  handle();
+  assert.equal(await b, null);
+  const c = dialog({ body: '丙', actions: okCancel });
+  handle();
+  assert.equal(overlays().length, 1, '舊把手關不到後開的');
+  c.close(1);
+  assert.equal(closeTopDialog(), false);
+});
+
+await at('dialog: confirm 被返回手勢關掉＝取消', async () => {
+  const p = confirm('確定？');
+  closeTopDialog();
+  assert.equal(await p, false);
+});
+
+await at('dialog: 畫面被別的程式拿掉的對話框不算開著', async () => {
+  const p = dialog({ body: '甲', actions: okCancel });
+  fakeDocument.body.removeChild(overlays()[0]);
+  assert.equal(closeTopDialog(), false);
+  assert.equal(await p, null);
+});
+
+const realNow = Date.now;
+let now = 1000000;
+Date.now = () => now;
+
+await at('連按（電腦寬度）：按鈕關掉對話框後的下一下照常', async () => {
+  setPhone(false);
+  const p = dialog({ body: '甲', actions: okCancel });
+  clickAt(buttonsOf(overlays()[0])[1], 200, 500);
+  assert.equal(await p, true);
+  assert.equal(eaten(200, 500, 2), false);
+});
+
+await at('連按（手機）：同一位置附近的第二下被吃、後面的監聽收不到；別處、鍵盤與程式點擊、超過時間照常', async () => {
+  setPhone(true);
+  const p = dialog({ body: '甲', actions: okCancel });
+  clickAt(buttonsOf(overlays()[0])[1], 200, 500);
+  assert.equal(await p, true);
+  let reached = 0;
+  const later = () => reached++;
+  fakeWindow.addEventListener('click', later, true);
+  now += 150;
+  assert.equal(eaten(200, 500, 2), true);
+  assert.equal(eaten(216, 516), true, '約 22px 內');
+  assert.equal(reached, 0);
+  assert.equal(eaten(200, 530), false, '30px 外');
+  assert.equal(eaten(40, 500), false, '別的按鈕');
+  assert.equal(eaten(200, 500, 0), false, '鍵盤／程式觸發');
+  assert.equal(reached, 3);
+  now += 300;
+  assert.equal(eaten(200, 500), false, '過了 400ms');
+  fakeWindow.removeEventListener('click', later, true);
+});
+
+await at('連按（手機）：鍵盤按確定、點遮罩關掉，都不擋下一下', async () => {
+  setPhone(true);
+  const p = dialog({ body: '甲', actions: okCancel });
+  clickAt(buttonsOf(overlays()[0])[1], 0, 0, 0);
+  assert.equal(await p, true);
+  assert.equal(eaten(0, 0), false);
+  const q = dialog({ body: '乙', actions: okCancel });
+  clickAt(overlays()[0], 10, 10);
+  assert.equal(await q, null);
+  assert.equal(eaten(10, 10), false);
+});
+
+Date.now = realNow;
+delete fakeWindow.matchMedia;
+
 // ── 收尾：印出結果 ──────────────────────────────────────
 if (failed > 0) {
   console.error('\n失敗清單：');
