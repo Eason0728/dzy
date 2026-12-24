@@ -584,6 +584,34 @@ function clickAt(target, x, y, detail = 1) {
 const eaten = (x, y, detail) => clickAt(fakeWindow, x, y, detail).defaultPrevented;
 const setPhone = (on) => { fakeWindow.matchMedia = () => ({ matches: on }); };
 
+await at('registerDialog：模組自己做的彈窗也關得到；release 後不再算開著；忘了 release 也不會卡死', async () => {
+  const { registerDialog } = await import('../platform/ui.js');
+  let opened = 0;
+  onDialogOpen(() => opened++);
+  const mk = () => { const o = fakeDocument.createElement('div'); fakeDocument.body.appendChild(o); return o; };
+  const got = [];
+  const o = mk();
+  const release = registerDialog(o, (v) => { got.push(v); fakeDocument.body.removeChild(o); release(); });
+  assert.equal(opened, 1);
+  assert.equal(closeTopDialog(), true);
+  assert.deepEqual(got, [null]);
+  assert.equal(topDialog(), null);
+  release();   // 重複呼叫安全
+  const lost = mk();
+  registerDialog(lost, () => {});
+  fakeDocument.body.removeChild(lost);
+  assert.equal(topDialog(), null);
+  setPhone(true);
+  const g = mk();
+  const rel = registerDialog(g, () => {});
+  fakeDocument.body.removeChild(g);
+  rel({ detail: 1, clientX: 50, clientY: 60 });
+  assert.equal(eaten(52, 61), true);
+  assert.equal(eaten(200, 61), false);
+  setPhone(false);
+  onDialogOpen(null);
+});
+
 await at('dialog: 關最上面那個回 null，下面那個還開著；沒有開著回 false', async () => {
   assert.equal(closeTopDialog(), false);
   assert.equal(topDialog(), null);
