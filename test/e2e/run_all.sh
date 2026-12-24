@@ -26,6 +26,7 @@ TESTS=(
   e2e_t17_dorm_handover_give.py
   e2e_t16_transfer_fin.py
   e2e_t18_eval.py
+  e2e_t18c_eval_brandlock.py
   e2e_t19_inspection.py
   e2e_t20_acting_switch.py
   e2e_t21_ai_helper.py
@@ -39,6 +40,7 @@ TESTS=(
   e2e_t31b_mktplan_year.py
   e2e_t32_mobile_icons.py
   e2e_t33_mobile_dialog.py
+  e2e_t34_mobile_residual.py
   e2e_mobile_bars.py
 )
 
