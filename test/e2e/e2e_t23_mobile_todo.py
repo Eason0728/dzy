@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """e2e ㉓：手機版「待處理」（docs/mobile-v2/spec.md 第二段，2026-11-06）。全部假名、全程 mock 後端。
 
-① 首頁依「已逾期／今天／這週」分段：考勤沒核定的天＝已逾期、申請＝今天。
+① 首頁第一句講剩幾件，下面依「已逾期／今天／這週」分段：考勤沒核定的天＝已逾期、申請＝今天（2026-12-23 手機版 A 版）。
 ② 待處理 → 待我處理：「可以直接核准」卡片；核准一按就送、退回沒寫原因不送、寫了才送，卡片消失。
 ③ 我送出的：考勤申請列出狀態（處理中／已核准／已退回＋原因）。
 ④ 已處理：列出你已核准／你已退回。
@@ -46,17 +46,16 @@ def main():
             mock.install(pg)
             pg.on('pageerror', lambda e: errors.append(str(e)))
             login(pg, base, 'admin')
-            # 2026-12-15 首頁改版：手機首頁改成「依部門分段的功能白卡，每行左邊是狀態標籤」（不再是「已逾期／今天」分段標題）。
-            # 驗的行為不變：沒核定的天數那一行在「已逾期」、有它的標籤；篩選「已逾期」只剩逾期的行
-            pg.wait_for_selector('[data-role="m-todo"] .hn2-row')
-            pg.wait_for_function("() => [...document.querySelectorAll('[data-role=m-todo] .hn2-row')].some(r => r.textContent.includes('本月還有 3 天沒核定'))", timeout=10000)
-            row = pg.locator('[data-role="m-todo"] .hn2-row:has-text("本月還有 3 天沒核定")')
+            # 2026-12-23 手機版 A 版：回到「已逾期／今天／這週」分段標題（取代 12/15 的功能白卡＋狀態標籤＋篩選鈕）。
+            # 驗的行為不變：沒核定的天數那一行在「已逾期」那一段、那一段只有逾期的行；第一句的件數對得起來
+            pg.wait_for_function("() => [...document.querySelectorAll('[data-role=m-todo] .m-row')].some(r => r.textContent.includes('本月還有 3 天沒核定'))", timeout=10000)
+            pg.wait_for_function("() => !document.querySelector('[data-role=home-sub]').textContent.includes('讀取中')", timeout=10000)
+            row = pg.locator('[data-role="m-todo"] .m-row:has-text("本月還有 3 天沒核定")')
             check(row.get_attribute('data-g') == 'overdue', '①沒核定的天數在「已逾期」：%s' % row.get_attribute('data-g'))
-            check(pg.evaluate("() => getComputedStyle(document.querySelector('[data-role=m-todo] .hn2-row[data-g=overdue]'), '::before').content") == '"已逾期"', '①那一行左邊的標籤寫「已逾期」')
-            pg.click('[data-hn-seg="overdue"]')
-            gs = pg.locator('[data-role="m-todo"] .hn2-row:visible').evaluate_all('els => els.map(e => e.dataset.g)')
-            check(gs and set(gs) == {'overdue'}, '①篩選「已逾期」只剩逾期的行：%s' % gs)
-            pg.click('[data-hn-seg="all"]')
+            secs = pg.evaluate("() => [...document.querySelectorAll('[data-role=m-todo] h3')].map(h => [h.textContent, [...h.nextElementSibling.querySelectorAll('.m-row')].map(r => r.dataset.g)])")
+            check(secs[0][0] == '已逾期' and set(secs[0][1]) == {'overdue'} and [x[0] for x in secs] == [n for n in ('已逾期', '今天', '這週', '提醒') if n in [x[0] for x in secs]], '①分段標題與順序：%s' % secs)
+            n_all = sum(len(x[1]) for x in secs if x[0] != '提醒')
+            check(pg.inner_text('[data-role="home-title"]') == '還有 %d 件事要處理' % n_all and pg.inner_text('[data-role="home-sub"]').startswith('%d 件已逾期' % len(secs[0][1])), '①第一句件數對得起來：%s／%s' % (pg.inner_text('[data-role="home-title"]'), pg.inner_text('[data-role="home-sub"]')))
 
             # ② 可以直接核准
             pg.click('[data-m-tab="todo"]')

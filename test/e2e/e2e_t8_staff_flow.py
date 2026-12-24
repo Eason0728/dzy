@@ -111,7 +111,7 @@ def main():
             staff.fill('#login-password', 'e2e-staff-pw-1')
             staff.click('[data-role="submit"]')
             # 2026-11-06 手機版：首頁沒有模組卡片，模組在「功能」頁
-            staff.wait_for_selector('[data-role="m-todo"]')
+            staff.wait_for_selector('[data-role="home-title"]')   # 2026-12-23 A 版：沒有待辦時清單是空的，第一句會講
             staff.click('[data-m-tab="apps"]')
             staff.wait_for_selector('[data-role="m-tile"]')
             check(staff.locator('[data-role="m-tile"]').count() == 4, '★通過後可登入，同仁只看得到「我的資料」「公告專區」「表單簽核」「績效評核」四個模組')
@@ -124,15 +124,21 @@ def main():
             staff.wait_for_function("() => { const r = document.querySelector('[data-role=\"nav-desktop\"] .rl') || document.querySelector('.su-main .rl'); return r && r.textContent === '墨竹亭 計時同仁'; }", timeout=5000)
             check(True, '★2026-10-26 名字下方顯示品牌＋職稱「墨竹亭 計時同仁」（不是「員工」）')
             staff.goto(base + '/index.html#/claim')
-            staff.wait_for_selector('[data-role="m-todo"]')
+            staff.wait_for_selector('[data-role="home-title"]')
+            staff.wait_for_function("() => /要處理的事|件事要處理/.test(document.querySelector('[data-role=\"home-title\"]').textContent)", timeout=8000)
             check(staff.locator('.toast-warn:has-text("沒有權限")').count() == 0, '已登入打開 #/claim 不跳「沒有權限」')
             staff.screenshot(path=os.path.join(SHOTS, 'staff-home-375.png'), full_page=True)
             staff.goto(base + '/index.html#/me/profile')
             staff.wait_for_selector('[data-role="id-card"]')
             staff.click('[data-act="edit-profile"]')   # 2026-12-22 改版：修改表單按了「修改資料」才展開
             staff.wait_for_selector('#me-phone')
-            tabs = staff.locator('[data-role="view-nav"] .nav-item').all_inner_texts()
+            staff.click('[data-m-act="back"]')   # 2026-12-23：手機的分頁改在圖示頁，返回就看得到
+            staff.wait_for_selector('[data-role="icon-tile"]')
+            tabs = staff.locator('[data-role="icon-tile"] .nm').all_inner_texts()
             check(any('個人資料' in t for t in tabs) and not any('待審核' in t for t in tabs), '一般同仁在「我的資料」看不到「待審核」分頁：%s' % tabs)
+            staff.locator('[data-role="icon-tile"]', has_text='個人資料').click()
+            staff.click('[data-act="edit-profile"]')
+            staff.wait_for_selector('#me-phone')
             staff.fill('#me-phone', '0912000999')
             check(staff.is_visible('#me-curpw'), '改手機時出現「目前的密碼」欄')
             staff.fill('#me-phone', '0912000111')

@@ -230,9 +230,9 @@ def _pending_more(page, w, scope):
 
 PAGES = [
     {'name': '盤點抽查總覽', 'keep': 'audit-stock', 'hash': '#/audit-stock/overview',
-     'wait': '[data-keep="audit-stock"] [data-role="au-kpis"] .au-kpi', 'extra': [_pending_more, _mobile_full]},
+     'wait': '[data-keep="audit-stock"] [data-role="au-kpis"] .au-kpi:nth-child(2)', 'extra': [_pending_more, _mobile_full]},
     {'name': '營運稽核總覽', 'keep': 'audit-ops', 'hash': '#/audit-ops/overview',
-     'wait': '[data-keep="audit-ops"] [data-role="au-kpis"] .au-kpi', 'extra': [_mobile_full]},
+     'wait': '[data-keep="audit-ops"] [data-role="au-kpis"] .au-kpi:nth-child(2)', 'extra': [_mobile_full]},
 ]
 
 # ---- 第 2 批：盤點抽查的填寫、報告、異常分析、門市管理（只用「有未做」一個情境；noscene＝檔名不加情境）----

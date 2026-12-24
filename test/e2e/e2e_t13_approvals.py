@@ -237,8 +237,9 @@ def main():
             ld.wait_for_selector('[data-role="m-todo"]', timeout=10000)
             shot(ld, 'home-375')
             open_module(ld, 'approvals')
-            ld.wait_for_selector('[data-role="view-nav"] .nav-item')
-            tabs = [t.strip() for t in ld.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
+            # 手機三項以上先出現圖示頁（2026-12-23）
+            ld.wait_for_selector('[data-role="icon-tile"]')
+            tabs = [t.strip() for t in ld.locator('[data-role="icon-tile"] .nm').all_inner_texts()]
             check(tabs == ['送單', '我的單', '待我簽', '待我辦', '全部單據'], '★店長看不到「核決權限」：%s' % tabs)
             ld.evaluate("location.hash = '#/approvals/thr'")
             ld.wait_for_timeout(600)

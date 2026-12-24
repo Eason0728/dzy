@@ -26,6 +26,11 @@ from common import AUDIT_SECRET, MockBackend, USERS, finish, login, start_server
 CHECKS = [0]
 
 
+def ym_label(m):
+    """草稿一覽的月份標籤（2026-12-24 起帶年份）：'2026-02' → '2026 年 2 月'"""
+    return '%s 年 %d 月' % (m[:4], int(m[5:7]))
+
+
 def check(cond, label):
     CHECKS[0] += 1
     common.check(cond, label)
@@ -587,8 +592,8 @@ def acct_stock_fill(page, mock):
     rows = texts(page, '#audit-drafts-list .audit-draft-resume')
     exp_rows = sorted([(own_b['month'], s1, '%s　%s（只填異常項·已填 0 項）'), (own_a['month'], s0, '%s　%s（完整 20 項·已填 1 項）')], key=lambda x: (x[0], x[1]), reverse=True)
     # 系統排序：新月份在前；同月依店代碼升冪 → own_b(03) 先、own_a(02) 後
-    exp_labels = ['%s　%s（只填異常項·已填 0 項）' % (DS.name_of[s1], month_label(draft_month_b)),
-                  '%s　%s（完整 20 項·已填 1 項）' % (DS.name_of[s0], month_label(draft_month_a))]
+    exp_labels = ['%s　%s（只填異常項·已填 0 項）' % (DS.name_of[s1], ym_label(draft_month_b)),
+                  '%s　%s（完整 20 項·已填 1 項）' % (DS.name_of[s0], ym_label(draft_month_a))]
     # 若 own_b 沒有內容（items 空、vault 只有 tip_amount）仍算有內容（tip_amount 非空）
     check(rows == exp_labels, '草稿一覽只列自己的兩份、不列別人的與舊格式：%s' % rows)
     cm.scan(page, 'stock-fill')
@@ -1079,7 +1084,7 @@ def acct_ops_fill(page, mock):
     select(page, '#ops-store', store, '營運填寫店別下拉')
     select(page, '#ops-month', month, '營運填寫月份下拉')
     links = texts(page, '#ops-drafts .ops-draft-link')
-    check(links == ['%s %s' % (DS.name_of[s0], month_label('2026-01'))], '營運草稿一覽只列自己的：%s' % links)
+    check(links == ['%s %s' % (DS.name_of[s0], ym_label('2026-01'))], '營運草稿一覽只列自己的：%s' % links)
     cm.scan(page, 'ops-fill')
     cm.click(page, '#ops-drafts .ops-draft-link', '點草稿連結')
     page.wait_for_function("(s) => document.querySelector('#ops-store').value === s && document.querySelector('#ops-auditor').value === '草稿人'", arg=s0, timeout=5000)
@@ -1332,16 +1337,19 @@ def run_lead(browser, mock):
     ctx, page = new_page(browser, mock, width=375)
     login(page, BASE, 'lead')
     code = DS.lead_store
-    page.wait_for_selector('[data-role="module-card"]', state='attached', timeout=8000)   # 手機版卡片藏起來但仍在頁面上
-    ids = [c.get_attribute('data-module') for c in page.locator('[data-role="module-card"]').all()]
-    check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids, '店長首頁有兩張稽核卡片、沒有人員管理：%s' % ids)
-    page.wait_for_function("""() => { const l = document.querySelector('[data-role="alert-list"][data-module="audit-stock"]'); return l && !l.textContent.includes('讀取中'); }""", timeout=10000)
+    page.click('[data-m-tab="apps"]')   # 2026-12-23：手機首頁不再藏一份電腦版卡片，看得到哪些功能以「功能」頁為準
+    page.wait_for_selector('[data-role="m-tile"]', timeout=8000)
+    ids = [c.get_attribute('data-module') for c in page.locator('[data-role="m-tile"]').all()]
+    check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids and 'staff' not in ids, '店長功能頁有兩個稽核功能、沒有人員管理：%s' % ids)
+    page.click('[data-m-tab="home"]')
+    # 2026-12-23 手機版 A 版：提醒列在「已逾期／今天／這週」清單裡，不再放在功能卡片上
+    page.wait_for_function("() => !document.querySelector('[data-role=home-sub]').textContent.includes('讀取中')", timeout=10000)
     pend = DS.pending_stock_nodes([code], mock.records.values())
-    rows = alert_rows(page, 'audit-stock')
+    rows = texts(page, '[data-role="m-todo"] [data-role="alert-row"][data-target^="#/audit-stock"] .m-t')
     check(rows == ['%s：%d 月還沒盤點' % (DS.name_of[code], CUR_MM)] if pend else rows == [], '店長盤點待辦只算自己店：%s' % rows)
     enter_module(page, 'audit-stock')
-    tabs = view_tabs(page)
-    check(tabs == ['我的門市'], '店長只有「我的門市」：%s' % tabs)
+    # 只有一項：直接進、上方沒有分頁列也沒有圖示頁（2026-12-23）
+    check(page.evaluate('location.hash') == '#/audit-stock/my' and page.locator('[data-role="view-nav"] .nav-item').count() == 0 and page.locator('[data-role="icon-menu"]').count() == 0, '店長只有「我的門市」：直接進去 %s' % page.evaluate('location.hash'))
     check_my_stock(page, mock, code, '店長我的門市')
     check(page.evaluate("() => document.querySelectorAll('[data-keep=\"audit-stock\"] button, [data-keep=\"audit-stock\"] input, [data-keep=\"audit-stock\"] select, [data-keep=\"audit-stock\"] textarea, [data-keep=\"audit-stock\"] a').length") == 0, '店長我的門市零控制項（唯讀）')
     content = page.locator('[data-keep="audit-stock"]').inner_text()

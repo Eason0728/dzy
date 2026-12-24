@@ -241,7 +241,7 @@ def main():
             check(dsizes and all(x == '16px' for x in dsizes), '④桌機 1280 登入頁輸入框 16px：%s' % dsizes)
             # 登入後的輸入框（同仁名單搜尋等）手機也要 ≥16px
             for pgx, nm in ((adm, '管理者 #/staff'),):
-                pgx.goto(base + '/index.html#/staff')
+                pgx.goto(base + '/index.html#/staff/list')   # 手機的 #/staff 是圖示頁（2026-12-23），量那一頁要寫到分頁
                 pgx.wait_for_selector('[data-role="view-content"]', state='attached', timeout=10000)
                 pgx.wait_for_timeout(500)
                 s2 = pgx.evaluate("[...document.querySelectorAll('input,select,textarea')].filter(e=>e.type!=='hidden'&&e.type!=='checkbox'&&e.offsetParent!==null).map(e=>parseFloat(getComputedStyle(e).fontSize))")
