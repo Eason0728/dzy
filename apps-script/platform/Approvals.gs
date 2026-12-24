@@ -770,6 +770,7 @@ function handleApvThresholdSave_(token, payload) {
  */
 function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) {
   var b = rawBody;
+  var nowMs = c && typeof c.now === 'number' && isFinite(c.now) ? c.now : apvNow_();   // 日期範圍用；正式流程 c.now 一定有，缺時（測試手組的 c）退回現在時間
   if (!b || typeof b !== 'object' || Array.isArray(b)) return apvFail_('bad_request', 'body 格式錯誤');
   var bad = function (field) { return apvFail_('bad_request', '欄位「' + field + '」格式錯誤或沒填'); };
   if (type === 'travel') return apvTravelNormalize_(c, b, existing);   // 金額、明細全由 apvTravelCalc_ 後端重算；rawFiles 不看（收據檔號從明細取）
@@ -789,7 +790,7 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     if (vendor === null) return bad('vendor');
     if (purpose === null) return bad('purpose');
     if (typeof b.need_date !== 'string' || !apvDateOk_(b.need_date)) return bad('need_date');
-    var dfail = apvDateNearFail_(b.need_date, '需求日', c.now);
+    var dfail = apvDateNearFail_(b.need_date, '需求日', nowMs);
     if (dfail) return dfail;
     var calc = apvCalcAmount_('purchase', { items: items });
     if (!calc.ok) return apvFail_(calc.error, calc.error === 'bad_amount' ? '金額不合法（數量、單價要是正數且在範圍內）' : 'items 格式錯誤');
@@ -799,7 +800,7 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
   }
   if (type === 'expense') {
     if (typeof b.spend_date !== 'string' || !apvDateOk_(b.spend_date)) return bad('spend_date');
-    var efail = apvDateNearFail_(b.spend_date, '支出日', c.now);
+    var efail = apvDateNearFail_(b.spend_date, '支出日', nowMs);
     if (efail) return efail;
     if (APV_CATEGORIES.indexOf(b.category) === -1) return bad('category');
     var desc = apvText_(b.desc, 1, 200);
@@ -833,7 +834,7 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     // 2026-11-18：個人代墊＝支出日；單位請款＝希望付款日＋廠商名稱（付款對象）
     var dKey = type === 'advance' ? 'spend_date' : 'pay_date';
     if (typeof b[dKey] !== 'string' || !apvDateOk_(b[dKey])) return bad(dKey);
-    var rfail = apvDateNearFail_(b[dKey], type === 'advance' ? '支出日' : '希望付款日', c.now);
+    var rfail = apvDateNearFail_(b[dKey], type === 'advance' ? '支出日' : '希望付款日', nowMs);
     if (rfail) return rfail;
     if (APV_CATEGORIES.indexOf(b.category) === -1) return bad('category');
     var rdesc = apvText_(b.desc, 1, 200);
@@ -866,7 +867,7 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     var subj = apvFindPerson_(c, existing ? existing.subject : (apvStr_(rawSubject) ? rawSubject : c.me.emp));
     if (!subj || ['unclaimed', 'pending', 'active'].indexOf(subj.status) === -1) return apvFail_('bad_request', '找不到這位對象同仁');
     if (typeof b.effective !== 'string' || !apvDateOk_(b.effective)) return bad('effective');
-    var pfail = apvDateNearFail_(b.effective, kind === 'leave' ? '最後上班日' : '生效日', c.now);
+    var pfail = apvDateNearFail_(b.effective, kind === 'leave' ? '最後上班日' : '生效日', nowMs);
     if (pfail) return pfail;
     var reason = apvText_(b.reason, 1, 200);
     if (reason === null) return bad('reason');

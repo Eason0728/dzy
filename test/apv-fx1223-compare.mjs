@@ -190,7 +190,16 @@ function compare(seed, mixed, steps, A, B) {
     if (J(a) === J(b)) return;
     diffs++; totalDiff++;
     let cls = '';
-    if (s.t === 'submit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠：舊版建單、新版 bad_request';
+    if (s.t === 'list') {   // 「我的申請」張數：差的就是前面已歸類的那幾張（舊版多建的過遠日期單、舊版被額度擋掉而新版有的單）
+      let delta = 0;
+      for (let j = 0; j < i; j++) {
+        const sj = steps[j];
+        if (sj.t !== 'submit' || sj.emp !== s.emp) continue;
+        if (sj.tag === 'oor' && A.out[j].ok && !B.out[j].ok) delta++;
+        if (sj.tag === 'churn' && B.out[j].ok && !A.out[j].ok) delta--;
+      }
+      if (a.ok && b.ok && a.n - b.n === delta) cls = '「我的申請」張數差＝前面已歸類的那幾張單（①舊版多建的、④舊版被額度擋掉的）';
+    } else if (s.t === 'submit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠：舊版建單、新版 bad_request';
     else if (s.t === 'submit' && s.tag === 'oor' && !a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠且另有欄位不合法：兩版都擋、新版先講日期（錯誤碼不同）';
     else if (s.t === 'resubmit' && s.tag === 'oor' && a.ok && !b.ok && b.error === 'bad_request') cls = '①日期過遠（改完再送）：舊版通過、新版 bad_request';
     else if (s.t === 'retry' && s.tag === 'retry-changed' && a.ok && !b.ok && b.error === 'dup_changed') cls = '②同 client_id 改內容：舊版悄悄回舊單、新版 dup_changed';
