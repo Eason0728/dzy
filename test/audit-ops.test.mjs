@@ -1016,7 +1016,7 @@ await at('report 換年份：月份下拉改列那一年、沿用同一個月、
   });
 });
 
-await at('report 年份預設：沒帶網址月份 → 有資料的最新一年；沒資料 → 今年', async () => {
+await at('report 年份預設：沒帶網址月份 → 今年（2026-12-25 改：資料只有舊年也不退回舊年）', async () => {
   resetAll();
   await withFakeNowOps('2027-03-10T04:00:00Z', async () => {
     const root = new FakeElement('div');
@@ -1024,8 +1024,8 @@ await at('report 年份預設：沒帶網址月份 → 有資料的最新一年�
     state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [opsRep('2026-08', 89)], ops_details: [] });
     const unmount = mountReport(root, ctx);
     await flush();
-    assert.equal(byId(root, 'opsreport-year').value, '2026', '資料只到 2026 → 2026');
-    assert.equal(byId(root, 'opsreport-month').value, '2026-01');
+    assert.equal(byId(root, 'opsreport-year').value, '2027', '資料只到 2026 → 仍是今年 2027');
+    assert.equal(byId(root, 'opsreport-month').value, '2027-03');
     unmount();
     resetAll();
     const root2 = new FakeElement('div');
@@ -1038,6 +1038,54 @@ await at('report 年份預設：沒帶網址月份 → 有資料的最新一年�
     unmount2();
   });
 });
+
+// ============================================================
+// L3. 跨年回歸（2026-12-25）：沒帶網址月份時，預設一定是「今天所在的月」，不因為資料只有舊年就退回 2026-01
+//     情境：(a) 只有 2026 年紀錄、(b) 2026 與 2027-01 都有、(c) 完全沒有紀錄；今天固定 2027-01-05 與 2026-12-25。
+//     MATRIX=1 node test/audit-ops.test.mjs 會把每個情境觀察到的值印成一行，方便貼進回報。
+// ============================================================
+
+const SCEN_OPS_1225 = {
+  a: () => [opsRep('2026-08', 89), opsRep('2026-11', 90)],
+  b: () => [opsRep('2026-08', 89), opsRep('2027-01', 95)],
+  c: () => []
+};
+async function observeOpsReport1225(iso, scen) {
+  resetAll();
+  let seen = null;
+  await withFakeNowOps(iso, async () => {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx({ params: {} });
+    state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: SCEN_OPS_1225[scen](), ops_details: [] });
+    const unmount = mountReport(root, ctx);
+    await flush();
+    const ys = byId(root, 'opsreport-year');
+    const ms = byId(root, 'opsreport-month');
+    seen = { year: ys.value, month: ms.value, years: opsOptionValues(ys), months: opsOptionValues(ms), empty: !!findDescendant(root, (n) => n.classList && n.classList.contains('report-empty')) };
+    unmount();
+  });
+  if (process.env.MATRIX) console.log('MATRIX ops ' + iso.slice(0, 10) + ' ' + scen + ' ' + JSON.stringify({ year: seen.year, month: seen.month, years: seen.years, monthsOf: seen.months[0] + '..' + seen.months[seen.months.length - 1] + '(' + seen.months.length + ')', empty: seen.empty }));
+  return seen;
+}
+
+for (const scen of ['a', 'b', 'c']) {
+  await at('report 跨年預設（今天 2027-01-05，情境 ' + scen + '）：預設＝2027-01、年份下拉有 2026 與 2027、2027 沒紀錄顯示「無稽核紀錄」', async () => {
+    const r = await observeOpsReport1225('2027-01-05T04:00:00Z', scen);
+    assert.equal(r.year, '2027');
+    assert.equal(r.month, '2027-01', '預設月份＝當月，不是 2026-01');
+    assert.deepEqual(r.years, ['2026', '2027']);
+    assert.deepEqual(r.months, ['2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06', '2027-07', '2027-08', '2027-09', '2027-10', '2027-11', '2027-12']);
+    assert.equal(r.empty, scen !== 'b', scen === 'b' ? '2027-01 有紀錄 → 不是空狀態' : '2027-01 沒紀錄 → 空狀態');
+  });
+  await at('report 2026 年內不變（今天 2026-12-25，情境 ' + scen + '）：預設＝2026-12、年份下拉只有 2026', async () => {
+    const r = await observeOpsReport1225('2026-12-25T04:00:00Z', scen);
+    assert.equal(r.year, '2026');
+    assert.equal(r.month, '2026-12');
+    assert.deepEqual(r.years, ['2026']);
+    assert.equal(r.months.length, 12);
+    assert.ok(r.empty, '2026-12 這個情境沒有紀錄 → 空狀態');
+  });
+}
 
 // ============================================================
 // M. index.js：ctx.viewId 分派到正確分頁，未實作的 'my' 顯示占位卡片而不是崩潰

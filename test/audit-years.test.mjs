@@ -73,10 +73,10 @@ console.log('PASS: 稽核可選年份（跨年、台北時間、月份清單）'
   assert.equal(monthYear(undefined, t27), '');
   assert.equal(monthYear('2026-8', t27), '', '格式不對');
   // 預設年份：網址月份 → 記住的月份 → 有資料的最新年 → 今年
-  assert.equal(pickReportYear({ paramMonth: '2026-05', carriedMonth: '2027-01', dataMonths: ['2027-02'] }, t27), '2026');
-  assert.equal(pickReportYear({ carriedMonth: '2026-11', dataMonths: ['2027-02'] }, t27), '2026');
-  assert.equal(pickReportYear({ dataMonths: ['2026-03', '2027-02', '2026-12'] }, t27), '2027');
-  assert.equal(pickReportYear({ dataMonths: ['2026-03'] }, t27), '2026', '資料只有舊年 → 舊年，不被今年蓋掉');
+  assert.equal(pickReportYear({ paramMonth: '2026-05', carriedMonth: '2027-01' }, t27), '2026');
+  assert.equal(pickReportYear({ carriedMonth: '2026-11' }, t27), '2026');
+  assert.equal(pickReportYear({ dataMonths: ['2026-03', '2027-02', '2026-12'] }, t27), '2027', '沒網址月份、沒記住的月份 → 今年（資料月份不參與）');
+  assert.equal(pickReportYear({ dataMonths: ['2026-03'] }, t27), '2027', '資料只有舊年 → 仍是今年（2026-12-25 改：不退回舊年一月；要看舊的切年份下拉）');
   assert.equal(pickReportYear({ dataMonths: [] }, t27), '2027', '都沒有 → defaultYear()');
   assert.equal(pickReportYear({}, t26), '2026');
   assert.equal(pickReportYear(undefined, t26), '2026');
