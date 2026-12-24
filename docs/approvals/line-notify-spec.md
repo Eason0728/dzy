@@ -279,3 +279,18 @@ https://dzy.mozhuting.com/#/todo
 **mini**：`greetFirstOk` 改驗全文規則（GREET_FIRST＝1 時不合格的項目就地標 `bad_input`、不送）；開機（與第一次組名單參數時）檢查 `APV_EXEC_GREET`／`APV_EXEC_GREET_<DZY>`：不管職稱是什麼都一定不合格的 → log 一行「招呼語設定不合格，改用預設」，health（normal 等級）多一個原因 `apv_exec_greet`；平台那邊本來就會退回預設，所以只是讓人看得到。
 **共用檔（三個 repo 逐字相同，各自釘 sha256）**：`apv-notify-greet-v1.json`（規則＋全文範例；打卡端為正本，sha256 `8d6fda6d…`）、`apv-greet-line-cases-v1.json`（第一行判定表 55 筆，ok＝打卡端判定，sha256 `c296673a…`）。測試：dzy `test/apv-notify-greet-align.mock.test.mjs`、dzy-minikit `test/apps/apv-notify-greet-align.test.js`、mala-clock-in `tests/line-hub-apv-notify.test.js` 最後一段。
 **退回**：revert 對應 PR；不影響已發出的 LINE。
+
+## L. 名單專屬模式（v1.4，2026-12-24）：只有名單上的人收私訊，其他主管一律不發
+**動機**：主管 12/24「其他主管不主動收到訊息」。J 節之後名單上的人是每天 07:00 一則，名單外的簽核主管仍在 08:00–21:59 即時收；現在要的是名單外完全不發。
+**開關**：mini `.env` 的 `APV_LINE_NOTIFY_EXEC_ONLY`（node 端 jobs 讀的鍵，**不是** `GAS_PROP_` 屬性；恰好 `1` 才開，沒設或其他值＝以前的行為逐字不變）。要同時開著 `APV_LINE_NOTIFY_ON=1` 與 `APV_EXEC_NOTIFY_EMPS`。
+**開著時（mini）**：每輪 claim 一律帶 `execOnly:true`（08:00–21:59 與 06:45 起的名單時段都是）→ 名單外的人不建列、不判 gone、不選、不送；名單上的人與原本相同（時段彙整、錯過補發、出勤、招呼語、`APV_EXEC_FORM_INSTANT=1` 的即時）。名單沒設或解析後是空的＝**不發任何人**（log 一行、health 多 `apv_exec_only_empty`），不會變回全發。
+**平台三處（`ApprovalNotify.gs`，其餘逐字不變）**：
+1. claim 的 execOnly 分支改成「清名單上的人 120 天前的終態列」（原本 execOnly 完全不清、分頁會一直變長）；名單外的列仍一個字不動。沒帶 execOnly 時行為與改前逐字相同。
+2. 新函式 `apvNotifySeed_(nowMs, opts)`（jobs 專用、不進分派表）：名單外的人「現況已在等」的鍵——沒列就建成 `seeded`、列是 `pending` 或可復活的 `gone` 就改 `seeded`；不碰名單上的人、`sending`、`sent`、`gone_sending`；分頁沒建＝不做。回 `{ok:true, seeded:n}`。
+3. preview 認 `opts.execOnly===true`（dry 只算名單上的人）。
+**關回去不爆發**：關掉後分頁已存在、名單外的人又沒有列，若直接恢復正常 claim，這些人所有在等的單會被當新鍵、1 分鐘後一次補發。所以 mini 在開著期間於 `<dataDir>/apv-notify-execonly.json` 留記號；關掉後第一輪、第一次正常 claim **之前**先呼叫 `apvNotifySeed_`，成功才刪記號、才恢復正常 claim（即使當下是 22:00–07:59 也先記，之後新來的單照一般規則發）。失敗（含平台還是舊版、沒有這個函式）＝這輪不 claim、不送，health 多 `apv_notify_seed`，下一輪再試。**部署順序：平台 .gs 先上、再開／關開關。**
+**不補發的代價**：seed 到下一個正常 claim 之間來不及發的名單外新單（最多幾分鐘）也會被記為已處理，不會收到通知。
+**舊列清理**：開著時由上面第 1 點的 claim 順手清名單上的人 120 天前的終態列（每輪最多 200 列）；名單外的人沒有列。
+**限制**：`apv_notify` 分頁還沒建時 execOnly 什麼都不做（正式機分頁已存在）；全新環境要先關著跑一輪正常 claim 才會建。
+**退回**：把 `APV_LINE_NOTIFY_EXEC_ONLY` 刪掉或改 0、重啟 dzy-platform（不在 03:20–04:50、08:00–11:00）。已發出的 LINE 收不回。
+**測試**：dzy `test/apv-notify-execonly.mock.test.mjs`；dzy-minikit `test/apps/apv-notify-execonly.test.js`。
