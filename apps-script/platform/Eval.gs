@@ -550,7 +550,7 @@ function handleEvUnitResults_(token, payload) {
   });
   var company = (c.scope.all || c.isAdmin || c.scope.units[unit]) ? cache.msg.filter(function (m) { return m.kind === 'company' && m.quarter === q && evStr_(m.to) === unit; }).map(function (m) { return evStr_(m.text); }) : [];
   return { ok: true, data: { units: units, unit: unit, unitName: c.org.unit[unit].name, brand: c.org.unit[unit].parent, quarter: q, finalized: finalized,
-    windowOpen: evWindowOpen_(c.today), rows: rows, company: company, wageTiers: evWageOf_(c.org.unit[unit].parent), gradeTable: evGradeOf_(c.org.unit[unit].parent), canFinalize: c.scope.admin } };
+    windowOpen: evWindowOpen_(c.today), rows: rows, company: company, wageTiers: evWageOf_(c.org.unit[unit].parent), gradeTable: evGradeOf_(c.org.unit[unit].parent), canFinalize: c.scope.admin && evIsAllBrandAdmin_(c) } };
 }
 
 /** 一人一季明細（不含評分者身分）＋主管可編的欄位。payload {emp, quarter} */
@@ -628,7 +628,7 @@ function handleEvSupSave_(token, payload) {
 }
 
 // ============================================================
-// 7. 設定（platform.eval-admin）
+// 7. 設定（platform.eval-admin；品牌範圍見 evAdminBrands_）
 // ============================================================
 
 function evAdminEnter_(token) {
@@ -636,9 +636,62 @@ function evAdminEnter_(token) {
   if (!c.ok) return c;
   if (!c.scope.admin) return evFail_('forbidden', '只有評核管理者（預設人資總監）可以操作');
   if (!evReady_()) return evNotInited_();
+  c.access = evAdminBrands_(c);
   return c;
 }
 function evBrandOk_(b) { return EV_BRANDS.indexOf(evStr_(b)) !== -1; }
+
+// ── 題目設定的品牌範圍（2026-12-25 Eason：題目由各單位主管設定、只能看自己品牌；人資部、管理部全開）──
+// 「全部品牌管理者」四個品牌都能看能改（含時薪級距、等第表），另可定稿／解除定稿／匯入舊成績：
+//   系統管理者（role admin 或權限 *）、董事長／執行長／總經理（總部職稱 EV_ALL_BRAND_TITLES）、
+//   總部 EV_ALL_BRAND_DEPTS 部門的全員（總監 hm＋部門同仁 hs），含兼任這些部門（staff 第 27 欄，同 Perms.gs permCompute_ 的兼任身分）。
+// 其他有 platform.eval-admin 的人：只有自己品牌（本人單位的上層品牌）的題目與 KPI 範本可看可改；時薪級距、等第表只能看。
+// 判斷不出身分或品牌＝當成沒有（往關的方向）。之後「各單位一套題目」要把範圍再細到單位：改 evAdminBrands_ 與用到 access 的地方。
+var EV_ALL_BRAND_DEPTS = ['hr', 'mgmt'];
+var EV_ALL_BRAND_TITLES = ['ceo', 'gm', 'chair'];
+var EV_MSG_NO_BRAND = '你的單位目前沒有可設定的題目（題目由各品牌的主管設定）';
+var EV_MSG_ALL_ONLY = '這個動作只有人資部、管理部、董事長、執行長、總經理或系統管理者可以操作';
+
+/** 是不是全部品牌管理者（見上方說明）；主要身分要有效（單位啟用、職稱屬於該單位階梯），同 permCompute_ 的一致性檢查 */
+function evIsAllBrandAdmin_(c) {
+  if (c.isAdmin || hasPerm_(c.perms, '*')) return true;
+  var me = c.me, org = c.org;
+  if (!me || evStr_(me.status) !== 'active' || !org) return false;
+  var u = org.unit[me.unit];
+  if (!u || !u.active || !stfTitleFitsUnit_(org, me.title, me.unit)) return false;
+  var allDept = function (d) { var x = org.dept[d]; return EV_ALL_BRAND_DEPTS.indexOf(d) !== -1 && !!x && x.active; };
+  if (me.ladder === 'hq' && (EV_ALL_BRAND_TITLES.indexOf(me.title) !== -1 || allDept(me.dept))) return true;
+  return stfExtraRoles_(me.extraRaw, me.title).some(function (r) {
+    var t = org.title[r.title];
+    return allDept(r.dept) && !!t && t.active && t.parent === 'hq';
+  });
+}
+
+/** 題目設定權限：{all, brands:[可看的品牌], bank, tpl, wage, grade（對可看的品牌能不能改）, manage（定稿、解除定稿、匯入舊成績）} */
+function evAdminBrands_(c) {
+  if (evIsAllBrandAdmin_(c)) return { all: true, brands: EV_BRANDS.slice(), bank: true, tpl: true, wage: true, grade: true, manage: true };
+  var me = c.me;
+  var u = me && evStr_(me.status) === 'active' ? c.org.unit[me.unit] : null;
+  var own = u && u.active ? evStr_(u.parent) : '';
+  var has = evBrandOk_(own);
+  return { all: false, brands: has ? [own] : [], bank: has, tpl: has, wage: false, grade: false, manage: false };
+}
+function evBrandName_(c, b) { return (c.org.brand && c.org.brand[b] && c.org.brand[b].name) || b; }
+/** 能不能讀／改這個品牌的某一塊（what＝'read'|'bank'|'tpl'|'wage'|'grade'）；可以回 null，不行回 forbidden */
+function evSettingsDeny_(c, b, what) {
+  var a = c.access;
+  if (!a || !a.brands.length) { var f = evFail_('forbidden', EV_MSG_NO_BRAND); f.reason = 'no_brand'; return f; }
+  if (a.brands.indexOf(b) === -1) return evFail_('forbidden', '你只能看、改自己品牌（' + a.brands.map(function (x) { return evBrandName_(c, x); }).join('、') + '）的題目設定');
+  if (what !== 'read' && !a[what]) return evFail_('forbidden', (what === 'wage' ? '時薪級距' : '等第獎金表') + '只有人資部、管理部、董事長、執行長、總經理可以改；你可以看、不能改');
+  return null;
+}
+/** 定稿、解除定稿、匯入舊成績：只給全部品牌管理者 */
+function evAdminAllEnter_(token) {
+  var c = evAdminEnter_(token);
+  if (!c.ok) return c;
+  if (!c.access.manage) return evFail_('forbidden', EV_MSG_ALL_ONLY);
+  return c;
+}
 
 /** 建 12 張 ev_ 分頁（只補不覆蓋）、四品牌時薪與等第預設、perm_map 補預設規則。只有 role admin */
 function setupEval(auth) {
@@ -683,15 +736,24 @@ function handleEvSetup_(token) {
   try { return { ok: true, data: setupEval(sess.user) }; } catch (e) { return evFail_('bad_request', String(e && e.message || e)); }
 }
 
-/** 題庫、範本、時薪、等第一次讀（設定頁）。payload {brand} */
+/**
+ * 題庫、範本、時薪、等第一次讀（設定頁）。payload {brand, auto?}
+ * auto＝true（新版設定頁）：要的品牌不能看時改回第一個能看的品牌（回傳 brand 是實際讀的那個）；沒帶 auto 就照要的品牌、不能看回 forbidden。
+ * 回傳多一個 access（evAdminBrands_）：前端只列 access.brands、不能改的區塊唯讀。
+ */
 function handleEvBankGet_(token, payload) {
   var c = evAdminEnter_(token);
   if (!c.ok) return c;
   var b = evStr_(payload && payload.brand);
-  if (!evBrandOk_(b)) return evFail_('bad_request', '品牌代碼錯誤');
+  var a = c.access;
+  if (a.brands.length && a.brands.indexOf(b) === -1 && payload && payload.auto === true) b = a.brands[0];
+  if (!evBrandOk_(b) && a.brands.length) return evFail_('bad_request', '品牌代碼錯誤');
+  var deny = evSettingsDeny_(c, b, 'read');
+  if (deny) return deny;
   var tpls = {};
   evTplTitles_(b).forEach(function (t) { tpls[t] = evTplOf_(b, t); });
-  return { ok: true, data: { brand: b, bank: evBankOf_(b), tpls: tpls, wage: evWageOf_(b), grade: evGradeOf_(b) } };
+  return { ok: true, data: { brand: b, bank: evBankOf_(b), tpls: tpls, wage: evWageOf_(b), grade: evGradeOf_(b),
+    access: { all: a.all, brands: a.brands.slice(), bank: a.bank, tpl: a.tpl, wage: a.wage, grade: a.grade, manage: a.manage } } };
 }
 
 /** payload {brand, set, items:[{key, label, levels:[5 句，5★→1★]}]}：整組取代 */
@@ -701,6 +763,8 @@ function handleEvBankSave_(token, payload) {
   payload = payload || {};
   var b = evStr_(payload.brand), set = evStr_(payload.set);
   if (!evBrandOk_(b) || EV_SETS.indexOf(set) === -1) return evFail_('bad_request', '品牌或題組代碼錯誤');
+  var deny = evSettingsDeny_(c, b, 'bank');
+  if (deny) return deny;
   // 填寫期間改題目＝同一季前後送出的題數不同、會混在一起平均（審查 #3）→ 擋，請在 6 號以後改
   if (evWindowOpen_(c.today)) return evFail_('window_closed', '填寫期間（每季第一個月 1～5 號）不能改題目，請 6 號以後再改');
   var items = payload.items;
@@ -728,6 +792,8 @@ function handleEvTplSave_(token, payload) {
   payload = payload || {};
   var b = evStr_(payload.brand), title = evStr_(payload.title);
   if (!evBrandOk_(b) || !/^[a-z]{1,10}$/.test(title)) return evFail_('bad_request', '品牌或職稱代碼錯誤');
+  var deny = evSettingsDeny_(c, b, 'tpl');
+  if (deny) return deny;
   var items = Array.isArray(payload.items) ? payload.items : null;
   if (!items || items.length > 20) return evFail_('bad_request', '項目要 0～20 項');
   var keys = {}, rows = [];
@@ -754,6 +820,8 @@ function handleEvWageSave_(token, payload) {
   payload = payload || {};
   var b = evStr_(payload.brand);
   if (!evBrandOk_(b) || !Array.isArray(payload.rows) || !payload.rows.length || payload.rows.length > 20) return evFail_('bad_request', '時薪級距格式錯誤');
+  var deny = evSettingsDeny_(c, b, 'wage');
+  if (deny) return deny;
   var rows = payload.rows.map(function (r, i) { return { brand: b, ord: i + 1, range_text: evStr_(r && r[0]).slice(0, 40), wage: evStr_(r && r[1]).slice(0, 20) }; });
   if (rows.some(function (r) { return !r.range_text; })) return evFail_('bad_request', '每一列都要有分數區間');
   return evWithLock_(function () { evRewrite_('wage', function (r) { return evStr_(r.brand) !== b; }, rows); return { ok: true, data: { count: rows.length } }; });
@@ -766,6 +834,8 @@ function handleEvGradeSave_(token, payload) {
   payload = payload || {};
   var b = evStr_(payload.brand);
   if (!evBrandOk_(b) || !Array.isArray(payload.rows) || !payload.rows.length || payload.rows.length > 10) return evFail_('bad_request', '等第表格式錯誤');
+  var deny = evSettingsDeny_(c, b, 'grade');
+  if (deny) return deny;
   var rows = [];
   for (var i = 0; i < payload.rows.length; i++) {
     var r = payload.rows[i] || {};
@@ -779,7 +849,7 @@ function handleEvGradeSave_(token, payload) {
 
 /** 定稿：payload {unit, quarter}。把該單位該季每人的即時結果凍結進 ev_final（重按＝重新定稿） */
 function handleEvFinalize_(token, payload) {
-  var c = evAdminEnter_(token);
+  var c = evAdminAllEnter_(token);
   if (!c.ok) return c;
   payload = payload || {};
   var unit = evStr_(payload.unit), q = evStr_(payload.quarter);
@@ -801,7 +871,7 @@ function handleEvFinalize_(token, payload) {
   });
 }
 function handleEvUnfinalize_(token, payload) {
-  var c = evAdminEnter_(token);
+  var c = evAdminAllEnter_(token);
   if (!c.ok) return c;
   payload = payload || {};
   var unit = evStr_(payload.unit), q = evStr_(payload.quarter);
@@ -814,7 +884,7 @@ function handleEvUnfinalize_(token, payload) {
 
 /** 舊成績匯入第一步：瀏覽器送姓名清單＋單位，回同名同仁的編號（同名多人全列，由人選）。payload {unit, names:[…]} */
 function handleEvImportPreview_(token, payload) {
-  var c = evAdminEnter_(token);
+  var c = evAdminAllEnter_(token);
   if (!c.ok) return c;
   payload = payload || {};
   var unit = evStr_(payload.unit);
@@ -827,7 +897,7 @@ function handleEvImportPreview_(token, payload) {
 }
 /** 第二步：payload {rows:[{quarter, emp, kind, result:{attitude, performance, adjAtt, adjPerf, total, attItems?, perfItems?, attLabels?, perfLabels?}}]}；同季同人取代 */
 function handleEvImportCommit_(token, payload) {
-  var c = evAdminEnter_(token);
+  var c = evAdminAllEnter_(token);
   if (!c.ok) return c;
   var list = payload && payload.rows;
   if (!Array.isArray(list) || !list.length || list.length > 2000) return evFail_('bad_request', '沒有要匯入的資料');
