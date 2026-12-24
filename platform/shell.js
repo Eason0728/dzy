@@ -3405,7 +3405,7 @@ async function enterApp() {
   ensureShellDom();
   const loaded = await loadManifests(reportManifest);
   allManifests = loaded;
-  failedModuleIds = loaded.failed;
+  failedModuleIds = loaded.failed || [];   // 上線交接時可能配到還沒帶 failed 的舊 registry.js
   permittedModules = loaded.filter(isModulePermitted);
   initAlertPrefs();   // 提醒開關：本機快取先套，後端背景讀（要在 route() 前，首頁第一次跑就知道哪些不用算）
   route();
