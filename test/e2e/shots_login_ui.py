@@ -579,6 +579,12 @@ MEASURE_JS = r"""(newui) => {
     const r = e.getBoundingClientRect();
     if (r.height < 43.5) out.small.push((e.id || e.getAttribute('data-role') || e.tagName) + ':' + Math.round(r.height));
   });
+  // 下拉選單高度要跟同頁文字輸入框一樣（誤差 1px 內，2026-12-25）：WebKit 的原生下拉會無視 min-height，以前只有 23px
+  out.selh = [];
+  const txt = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]):not([type=checkbox]):not([type=radio])')).filter(vis)[0];
+  out.txth = txt ? txt.getBoundingClientRect().height : null;
+  document.querySelectorAll('.login-card select').forEach((e) => { if (vis(e)) out.selh.push((e.id || e.getAttribute('data-role') || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1)); });
+  out.selbad = txt ? Array.from(document.querySelectorAll('.login-card select')).filter(vis).filter((e) => Math.abs(e.getBoundingClientRect().height - out.txth) > 1).map((e) => (e.id || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1) + '≠' + out.txth.toFixed(1)) : [];
   // 輸入框字級（px，已乘倍率）
   out.inputfs = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]), .login-card select')).filter(vis).map((e) => parseFloat(getComputedStyle(e).fontSize));
   if (!newui) return out;
@@ -795,6 +801,8 @@ def shoot(out, port, only=(), old_tree=None):
                     if newui:
                         if m['small']:
                             probs.append('點擊區 <44px：%s' % ','.join(m['small'][:4]))
+                        if m.get('selbad'):
+                            probs.append('下拉選單與輸入框不同高：%s' % ','.join(m['selbad'][:4]))
                         small_fs = [f for f in m['inputfs'] if f < 16 - 0.01]   # 電腦、手機輸入框都 ≥16px（2026-12-23 主管同意電腦 15→16）
                         if small_fs:
                             probs.append('輸入框字級 <16px：%s' % small_fs)
@@ -814,6 +822,8 @@ def shoot(out, port, only=(), old_tree=None):
                         note = '｜按鈕：進來時%s、捲到後%s' % ('在視窗內' if (m.get('btn') and m['btn']['bottom'] <= m['ih'] and m['btn']['top'] >= 0) else '需捲動', '可點' if reach['hitOk'] else '被蓋住')
                     if dis:
                         note += '｜停用中元件對比 %s（停用不要求）' % ','.join('%.1f' % r['ratio'] for r in dis[:3])
+                    if m.get('selh'):
+                        note += '｜下拉高度 %s 輸入框 %s' % (','.join(m['selh']), ('%.1f' % m['txth']) if m.get('txth') else '無')
                     minr = min([r['ratio'] for r in m.get('contrast', []) if not r['disabled']] or [0])
                     lines.append('%s｜%s｜%s｜scrollWidth=%d innerWidth=%d%s%s｜%s' % (
                         'FAIL' if probs else 'OK', name, tag, m['sw'], m['iw'],
