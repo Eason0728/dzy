@@ -612,6 +612,18 @@ await at('registerDialog：模組自己做的彈窗也關得到；release 後不
   onDialogOpen(null);
 });
 
+await at('連按防護：中間點過別的地方就結束，回到原位置的點擊照常（快速核准連續退回兩次）', async () => {
+  setPhone(true);
+  const { registerDialog } = await import('../platform/ui.js');
+  const arm = () => { const o = fakeDocument.createElement('div'); fakeDocument.body.appendChild(o); const rel = registerDialog(o, () => {}); fakeDocument.body.removeChild(o); rel({ detail: 1, clientX: 50, clientY: 60 }); };
+  arm();
+  assert.equal(eaten(50, 60), true, '同一位置連按的第二下照樣吃掉');
+  arm();
+  assert.equal(eaten(200, 300), false, '點別的地方不吃');
+  assert.equal(eaten(50, 60), false, '再回到原位置是新的動作，不吃');
+  setPhone(false);
+});
+
 await at('dialog: 關最上面那個回 null，下面那個還開著；沒有開著回 false', async () => {
   assert.equal(closeTopDialog(), false);
   assert.equal(topDialog(), null);
