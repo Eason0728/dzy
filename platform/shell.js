@@ -70,6 +70,8 @@ const BADGE_FAILED = Symbol('badge-failed');
 const HOME_ENTRY_TIMEOUT_MS = 10000;
 /** 首頁「再讀一次」、功能頁「再試一次」重新整理前，確認程式檔抓不抓得到最多等多久 */
 const HOME_PROBE_TIMEOUT_MS = 8000;
+/** 確認抓得到之後，用 GET 刷新程式檔最多等多久（整組） */
+const RELOAD_REFRESH_TIMEOUT_MS = 3000;
 /** 進功能時本體過這麼久還沒到才顯示「載入中…」（正常很快就到，不閃一下）；時限同 HOME_ENTRY_TIMEOUT_MS */
 const MOUNT_LOADING_DELAY_MS = 400;
 /** alerts() 正常回 undefined：這次當作模組沒實作 alerts()（有 badge 數字顯示「N 件待處理」，否則模組說明），不顯示「沒有待辦」 */
@@ -1802,6 +1804,7 @@ function reloadBlocked() { return reloadChecking || loggingOut > 0; }
 /**
  * 本體沒載入、要靠重新整理救回來之前（首頁「再讀一次」、功能頁「再試一次」共用）：
  * 檔案抓得到、重新整理不會弄丟東西、而且還要做（wanted、期間沒按過登出）才回 true。呼叫前先看 reloadBlocked()。
+ * 順序 HEAD 確認 → GET 刷新 → 詢問：刷新最多 3 秒，放在詢問前，按下「重新整理」就馬上重整，沒送出內容的檢查也緊貼著重整。
  */
 async function readyToReload(id, wanted, retryLabel) {
   const seq = logoutSeq;
@@ -1809,11 +1812,37 @@ async function readyToReload(id, wanted, retryLabel) {
   reloadChecking = true;
   try {
     let go = await moduleFilesReachable(id);
+    if (go && still()) await refreshModuleFiles(id);
     if (go && still()) go = await confirmReload(retryLabel);
     return go && still();
   } finally {
     reloadChecking = false;
   }
+}
+
+/** 這個功能要用的程式檔網址 */
+function moduleFileUrls(id) {
+  return [...new Set([`modules/${id}/index.js`, ...(PRELOAD[id] || [])])].map((path) => new URL('../' + path, import.meta.url).href);
+}
+
+/**
+ * 重新整理前把這個功能的程式檔用 GET cache:'reload' 再抓一次。跟上面的 HEAD 兩種都要：
+ * - Chromium＋sw.js：GET 會排在同網址卡住的那一筆後面，只有 HEAD 判得出伺服器好了沒。
+ * - WebKit：記著 503／斷線的失敗結果，只有 GET cache:'reload' 會換掉；沒做的話重新整理後一個模組檔都不發，仍讀不到。
+ * 盡力而為：整組最多 3 秒，逾時、失敗、非 200 都照樣重新整理。
+ */
+async function refreshModuleFiles(id) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), RELOAD_REFRESH_TIMEOUT_MS);
+  await Promise.all(moduleFileUrls(id).map(async (url) => {
+    try {
+      const res = await fetch(url, { cache: 'reload', signal: ctrl.signal });
+      await res.arrayBuffer();   // 收完才會換掉瀏覽器記著的那一份
+    } catch (err) {
+      console.warn(`[shell] 程式檔沒刷新到，照樣重新整理：${url}`, err);
+    }
+  }));
+  clearTimeout(timer);
 }
 
 /**
@@ -1830,11 +1859,10 @@ async function moduleFilesReachable(id) {
     const res = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
     if (!res.ok && !(missingOk && res.status === 404)) throw new Error(`HTTP ${res.status}：${url}`);
   };
-  const files = new Set([`modules/${id}/index.js`, ...(PRELOAD[id] || [])]);
   try {
     await Promise.all([
       get(window.location.pathname + window.location.search, false),
-      ...[...files].map((path) => get(new URL('../' + path, import.meta.url).href, true))
+      ...moduleFileUrls(id).map((url) => get(url, true))
     ]);
     return true;
   } catch (err) {

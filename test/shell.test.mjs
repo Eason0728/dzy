@@ -2913,27 +2913,36 @@ for (const [tab, label, hook, role, , unreadText] of FT_SEG_TABS) {
 // ============================================================
 
 const PROBE_MS = 8000;
+const REFRESH_MS = 3000;
 
 /** 假的網路與重新整理：開好畫面之後才裝（開機那幾個請求照舊）。mode：'ok'｜'offline'｜'hang'｜'manual' */
 function ftNet(mode = 'ok') {
-  const net = { mode, status: {}, down: [], calls: [], reloads: 0, waiting: [], timers: new Map() };
+  // calls＝確認用的 HEAD；gets＝之後刷新用的 GET（getMode：'ok'｜'fail'｜'hang'｜'503'｜'cut'＝內容傳到一半斷）
+  const net = { mode, status: {}, down: [], calls: [], gets: [], getMode: 'ok', read: 0, reloads: 0, waiting: [], timers: new Map(), getTimers: new Map() };
   const guard = globalThis.fetch;
   const realSet = globalThis.setTimeout;
   const realClear = globalThis.clearTimeout;
   if (!(Object.getOwnPropertyDescriptor(fakeWindow.location, 'pathname') || {}).get) Object.assign(fakeWindow.location, { pathname: '/', search: '' });   // 假手機的 pathname 只能讀，由情境自己先設好
   fakeWindow.location.reload = () => { net.reloads += 1; };
   globalThis.setTimeout = (fn, ms, ...args) => {
-    if (ms !== PROBE_MS) return realSet(fn, ms, ...args);
+    if (ms !== PROBE_MS && ms !== REFRESH_MS) return realSet(fn, ms, ...args);
     const h = { probeTimer: true };
-    net.timers.set(h, fn);
+    (ms === PROBE_MS ? net.timers : net.getTimers).set(h, fn);
     return h;
   };
-  globalThis.clearTimeout = (h) => { if (h && h.probeTimer) net.timers.delete(h); else realClear(h); };
+  globalThis.clearTimeout = (h) => { if (h && h.probeTimer) { net.timers.delete(h); net.getTimers.delete(h); } else realClear(h); };
   globalThis.fetch = (url, opts) => {
     const u = String(url);
     const name = u.startsWith('file:') ? u.slice(u.indexOf('/modules/') + 1) : u;
     if (!(name === '/' || name.startsWith('modules/'))) return guard(url, opts);
-    net.calls.push({ name, method: opts && opts.method, cache: opts && opts.cache });
+    if (opts.method !== 'HEAD') {
+      net.gets.push({ name, method: opts.method, cache: opts.cache });
+      const res = (status) => ({ ok: status < 300, status, arrayBuffer: async () => { if (net.getMode === 'cut') throw new TypeError('斷線（測試）'); net.read += 1; return new ArrayBuffer(0); } });
+      if (net.getMode === 'fail') return Promise.reject(new TypeError('Failed to fetch（測試）'));
+      if (net.getMode !== 'hang') return Promise.resolve(res(net.getMode === '503' ? 503 : 200));
+      return new Promise((done, rej) => { opts.signal.addEventListener('abort', () => rej(new Error('abort（測試）'))); });
+    }
+    net.calls.push({ name, method: opts.method, cache: opts.cache });
     const answer = () => {
       if (net.mode === 'offline' || net.down.includes(name)) return Promise.reject(new TypeError('Failed to fetch（測試）'));
       const status = net.status[name] || 200;
@@ -2947,12 +2956,15 @@ function ftNet(mode = 'ok') {
     });
   };
   net.release = async () => { net.mode = net.after || 'ok'; net.waiting.splice(0).forEach((go) => go()); await flush(20); };
-  net.timeout = async () => { for (const [h, fn] of [...net.timers]) { net.timers.delete(h); fn(); } await flush(20); };
+  const fire = async (map) => { for (const [h, fn] of [...map]) { map.delete(h); fn(); } await flush(20); };
+  net.timeout = () => fire(net.timers);
+  net.getTimeout = () => fire(net.getTimers);
   net.names = () => net.calls.map((c) => c.name).sort();
-  // 每個確認請求都要是 HEAD＋no-store：GET 會被 sw.js 接走，排在卡住的那一筆後面
+  // 每個確認請求都要是 HEAD＋no-store：GET 會被 sw.js 接走，排在卡住的那一筆後面；刷新用的 GET 一律 cache:'reload'、不含首頁
   net.restore = () => {
     globalThis.fetch = guard; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
     for (const c of net.calls) assert.deepEqual([c.method, c.cache], ['HEAD', 'no-store'], c.name);
+    for (const c of net.gets) assert.deepEqual([c.method, c.cache, c.name === '/'], [undefined, 'reload', false], c.name);
   };
   return net;
 }
@@ -4090,6 +4102,79 @@ await atM('審查4：一個功能本體永不回 → 滿時限這一批就算結
     assert.deepEqual(await hbSend(ctx), ['regionList', 'staffList'], '這一批結束');
   } finally { __setHomeFast(null); }
 });
+
+// ============================================================
+// 2026-12-24 重新整理前用 GET cache:'reload' 刷新程式檔（WebKit 記著失敗結果）：盡力而為、最多 3 秒
+// ============================================================
+
+for (const where of ['首頁', '功能頁']) {
+  const open = async (body, others = {}) => {
+    const appEl = await ftOpen({ 'ft-late': body, ...others }, where === '首頁' ? {} : { hash: '#/ft-late/overview' });
+    const press = () => (where === '首頁' ? ftRetry(appEl, 'ft-late') : mlClick(mlRetryBtn(appEl)));
+    return { appEl, press };
+  };
+
+  await atM(`${where}：HEAD 全過後才發 GET reload（不含首頁）、內容收完才重新整理`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet('manual');
+    await o.press();
+    assert.equal(net.gets.length, 0, 'HEAD 還沒回不發 GET');
+    await net.release();
+    assert.deepEqual(net.gets.map((c) => c.name), ['modules/ft-late/index.js']);
+    assert.deepEqual([net.read, net.reloads, net.getTimers.size], [1, 1, 0]);
+  });
+
+  await atM(`${where}：GET 永不回 → 3 秒後仍重新整理一次`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet();
+    net.getMode = 'hang';
+    await o.press();
+    assert.deepEqual([net.gets.length, net.reloads, net.getTimers.size], [1, 0, 1]);
+    if (where === '功能頁') await o.press();   // 首頁刷新中卡片是「讀取中…」，沒有鈕可按
+    assert.equal(net.gets.length, 1, '刷新中再按不發第二組');
+    await net.getTimeout();
+    assert.deepEqual([net.reloads, net.getTimers.size], [1, 0]);
+  });
+
+  for (const [kind, mode] of [['連不上', 'fail'], ['回 503', '503'], ['內容傳到一半斷', 'cut']]) {
+    await atM(`${where}：GET ${kind} → 照樣重新整理`, async (timers, useNet) => {
+      const o = await open(ftBroken().body);
+      const net = useNet();
+      net.getMode = mode;
+      await o.press();
+      assert.deepEqual([net.gets.length, net.reloads, net.getTimers.size], [1, 1, 0]);
+    });
+  }
+
+  await atM(`${where}：HEAD 失敗 → 不發 GET、不重新整理`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet('offline');
+    await o.press();
+    assert.deepEqual([net.gets.length, net.reloads], [0, 0]);
+  });
+
+  for (const [kind, act] of [
+    ['離開', async () => ftGo('#/account')],
+    ['登出', async (o) => { slowLogout(); await mlClick(mlFind(o.appEl, 'data-nav', '__logout__')); }],
+    ['本體自己回來', async (o, late) => late.arrive()]
+  ]) {
+    await atM(`${where}：GET 刷新期間${kind} → 不重新整理、也不跳詢問框`, async (timers, useNet) => {
+      const late = ftLate();
+      const o = await open(late.body, { 'ft-other': { __keep: ML_KEEP_MS } });
+      await ftGo('#/ft-other/overview');
+      await ftGo(where === '首頁' ? '#/home' : '#/ft-late/overview');
+      await timers.fire(ENTRY_MS);
+      const net = useNet();
+      net.getMode = 'hang';
+      await o.press();
+      assert.equal(net.gets.length, 1);
+      await act(o, late);
+      await net.getTimeout();
+      assert.equal(net.reloads, 0);
+      assert.equal(fakeDocument.body.querySelector('.dialog-overlay'), null);
+    });
+  }
+}
 
 // ============================================================
 // 收尾
