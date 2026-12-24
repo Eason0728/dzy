@@ -596,7 +596,9 @@ function permCompute_(input) {
   var has = function (p) { return perms.indexOf(p) !== -1; };
   var scope = 'none';
   var storeMap = input.storeMap || {};
-  if (has('audit.read') || has('audit.write')) {
+  // 2026-12-25 主管指示（區經理、區督導、品牌總監保留填寫、範圍收成本品牌／負責區域）：audit.write 只有在「沒有 audit.read.brand／own」時才算全部；
+  //   同時有 brand／own 的填單者照下面 brand／own 的範圍（permAuditWriteScoped_）。有 audit.read 的照舊全部。
+  if (has('audit.read') || (has('audit.write') && !permAuditWriteScoped_(perms))) {
     scope = 'all';
   } else if (has('audit.read.brand')) {
     var list = [];
@@ -906,11 +908,24 @@ function permComputeRow_(ctx, values, extraCodes, rulesOverride) {
   });
 }
 
-/** 角色權限 ∪ 計算結果；audit.write 存在時補 audit.read（決定 2026-10-17） */
+/**
+ * 填稽核單的範圍受限（2026-12-25 主管指示）：有 audit.write、沒有 audit.read，而且有 audit.read.brand 或 audit.read.own
+ *（例：區經理、區督導、品牌總監）→ 只能看、只能填自己範圍內的店；稽核範圍照 brand／own 算，不是全部，也不補「看全部店」audit.read。
+ * 代轉寫入時平台照範圍擋別的店（Auth.gs proxyAuthorize_ 帶 filterNode、mini 的 proxy-hook.js 檢查店別）；門市管理（新增、停用、改名門市）只給範圍＝全部的人。
+ */
+function permAuditWriteScoped_(perms) {
+  if (!Array.isArray(perms)) return false;
+  var has = function (p) { return perms.indexOf(p) !== -1; };
+  return has('audit.write') && !has('audit.read') && !has('*') && (has('audit.read.brand') || has('audit.read.own'));
+}
+
+/** 角色權限 ∪ 計算結果；audit.write 存在時補 audit.read（決定 2026-10-17）。範圍受限的填單者不補（permAuditWriteScoped_，2026-12-25） */
 function permMergePerms_(base, computed) {
   var out = base.slice();
   computed.forEach(function (p) { if (out.indexOf(p) === -1) out.push(p); });
-  if (out.indexOf('*') === -1 && out.indexOf('audit.write') !== -1 && out.indexOf('audit.read') === -1) out.push('audit.read');
+  // 角色本身就有 audit.write（roles 分頁）＝範圍本來就放寬成全部（permSessionCompute_），照舊補
+  var scoped = base.indexOf('audit.write') === -1 && permAuditWriteScoped_(out);
+  if (out.indexOf('*') === -1 && out.indexOf('audit.write') !== -1 && out.indexOf('audit.read') === -1 && !scoped) out.push('audit.read');
   return out;
 }
 

@@ -485,7 +485,7 @@ function proxyAuthorize_(token, ns, action) {
     }
     var sSecret = proxyPickSecret_(perms, ns, byBackend);
     if (!sSecret) return { ok: false, code: 'NO_SECRET', error: '這個系統尚未設定通行碼，請聯絡管理者' };
-    return proxyWithOperator_({ ok: true, secret: sSecret, filterNode: sNode, isWrite: isWrite }, ns, sess.user, perms);
+    return proxyWithAuditScope_(proxyWithOperator_({ ok: true, secret: sSecret, filterNode: sNode, isWrite: isWrite }, ns, sess.user, perms), ns);
   }
 
   var canWrite = hasPerm_(perms, ns + '.write');
@@ -502,7 +502,7 @@ function proxyAuthorize_(token, ns, action) {
   // 6. 店長裁切：沒有 <ns>.read 但有 <ns>.read.own → 只給自己節點（.write 不豁免）；'' ＝沒節點→空列
   var filterNode = (!canRead && canOwn) ? String(sess.user.node || '') : null;
 
-  return proxyWithOperator_({ ok: true, secret: secret, filterNode: filterNode, isWrite: isWrite }, ns, sess.user, perms);
+  return proxyWithAuditScope_(proxyWithOperator_({ ok: true, secret: secret, filterNode: filterNode, isWrite: isWrite }, ns, sess.user, perms), ns);
 }
 
 /**
@@ -520,6 +520,21 @@ function proxyWithOperator_(res, ns, user, perms) {
   // 薪酬系統（2026-10-29，docs/payroll-scope/spec.md §2）：scope 決定薪資後端能碰哪些門市。role admin（或 perms 含 *）→ '*'；
   // 其他 → payroll.store@X 的 X 組成的陣列（排序去重，可為空陣列）。mini 的 proxy-hook 強制覆寫上游 body.scope。
   if (ns === 'payroll') res.scope = permPayrollAll_(perms) ? '*' : permPayrollStoresOf_(perms);   // 2026-11-17 財務部身分（payroll.admin）也是 '*'
+  return res;
+}
+
+/**
+ * 稽核寫入的店別範圍（2026-12-25 主管指示：區經理、區督導、品牌總監保留填寫，但只能填自己範圍內的店）：
+ * ns audit 的授權結果一律帶 scope——filterNode 是 null（看全部）→ '*'；陣列 → 同一份店代碼；字串（系統帳號店長的節點）→ [節點]（空字串＝[]）。
+ * kit/runner/proxy.js 原樣把 scope 交給 mini 的 proxy-hook.js buildBody：寫入 action 的店不在範圍內、或範圍不是 '*' 卻要動門市清單（addStore／setStoreStatus／renameStore）→ 403 OP_FORBIDDEN。
+ * scope 只給 hook 判斷，hook 組上游 body 前一律刪掉，不送到稽核後端（稽核後端不改）。讀取（getAll）照舊靠 filterNode 裁回應。
+ */
+function proxyWithAuditScope_(res, ns) {
+  if (ns !== 'audit' || !res || res.ok !== true) return res;
+  var n = res.filterNode;
+  if (n === null || n === undefined) res.scope = '*';
+  else if (Array.isArray(n)) res.scope = n.map(String);
+  else res.scope = String(n) ? [String(n)] : [];
   return res;
 }
 
