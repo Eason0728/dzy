@@ -11,7 +11,7 @@
  *  4. 身分 ident 計算（storeIdent_）、試點開關 STORE_SSO_UNITS
  *  5. 衍生權限 platform.att／platform.sched／platform.storeops 的閘門（storeAttGate_／storeSchedGate_／storeOpsGate_；Staff.gs stfLoginGate_ 呼叫）
  *     ＋ 營運工具只開放小辛辣、墨竹亭（storeOpsScope_，2026-12-24；選單、入場券 use:'ops'、ident.ops_units 同一套）
- *  6. 人資主管判斷 stfIsHrHead_（人資部同仁 stfIsHrStaff_、管理部同仁／總監 stfIsSchedAll_ 只給排班）、perm_map 補預設規則 storeopsPermSeed_
+ *  6. 人資主管判斷 stfIsHrHead_（人資部同仁 stfIsHrStaff_、人資部／管理部含兼任 stfIsSchedAll_ 只給排班）、perm_map 補預設規則 storeopsPermSeed_
  *
  * ⚠ ssoTicket／svcStoreRedeem／svcStoreWho／svcStoreRoster 永遠不可列進 minikit app.json 的 readActions，
  *    也不可列進 platform/dryrun.js 的 READ_ACTIONS（重放＝券能用兩次；審查 dzy-bulletin#42-6、approver spec §11-11）。
@@ -72,7 +72,7 @@ var STORE_ATT_HR_ONLY_DEPTS = [];
 var STORE_ATT_GATE_TITLES = ['sm', 'fm', 'am', 'rdd', 'osv', 'odir', 'hm', 'ceo', 'gm', 'chair'];
 // 排班管理選單（platform.sched，2026-10-24 Eason）：只給「能排班」的人＝店長同等職（店長、廠長、區經理）；人資主管另算，admin 是 '*'。
 // 2026-12-06 主管定案：人資部同仁（主要部門 hr，任何職稱）也有（stfIsHrStaff_），營運系統依 ident.hr_sched 讓他排所有試點門市、央廚、總部（只有排班）。
-// 2026-12-25 主管指示：管理部同仁／總監（主要或兼任）比照人資部（stfIsSchedAll_）。
+// 2026-12-25 主管指示：管理部（全部職稱）比照人資部，兩個部門都含兼任（stfIsSchedAll_）。
 // 不含區督導／總監／執行長以上、廚藝總監，也不含 att.extra 例外。
 var STORE_SCHED_GATE_TITLES = ['sm', 'fm', 'am'];
 // 2026-10-25 起另加：ladder 為 hq（總部）或 office（品牌辦公室）單位的在職同仁，且有 hq 打卡對照（總部自填排班，docs/schedule-hq/spec.md §5）。
@@ -170,20 +170,19 @@ function stfIsHrStaff_(p) {
 }
 
 /**
- * 排所有單位的班（ident.hr_sched、排班選單 storeSchedGate_）：人資部同仁 stfIsHrStaff_（主要部門 hr、任何職稱，照舊不含兼任），
- * 再加管理部的部門同仁 hs／總監 hm（2026-12-25 主管指示「管理部比照人資部」；主要部門或兼任部門都算）。
- * 主要部門填管理部的董事長／執行長／總經理（chair／ceo／gm）不算（跟 C8 其他功能的管理部規則一樣逐職稱）。
- * p＝{status, dept, title, extra}；extra＝兼任欄拆開的字串陣列（storePeople_ 的 p.extra；'mgmt:hs' 這種格式，沒寫職稱照主要職稱換算，見 Staff.gs stfExtraRoles_）。
- * 只拿來給排班：考勤核定、作廢、權限設定、個別例外仍只認 stfIsHrHead_。
+ * 排所有單位的班（ident.hr_sched、排班選單 storeSchedGate_）：在職，且主要部門或兼任部門是人資部 hr 或管理部 mgmt（任何職稱，
+ * 含主要部門填管理部的董事長／執行長／總經理）。2026-12-06 主管定案人資部同仁（主要部門 hr）；2026-12-25 主管指示
+ * 「人資同仁跟總監跟管理部要人資六個功能全開」＝加管理部、並含兼任部門。
+ * p＝{status, dept, title, extra}；extra＝兼任欄拆開的字串陣列（storePeople_ 的 p.extra；'mgmt:hs' 這種格式，見 Staff.gs stfExtraRoles_）。
+ * 只拿來給排班：考勤核定、作廢、權限設定、個別例外仍只認 stfIsHrHead_（主要部門 hr 的總監）。
  */
-var STORE_SCHED_ALL_MGMT_TITLES = ['hs', 'hm'];
+var STORE_SCHED_ALL_DEPTS = ['hr', 'mgmt'];   // 'mgmt'＝Staff.gs STF_MGMT_DEPT（寫字面值：Apps Script 檔案載入順序不保證 Staff.gs 先跑）
 function stfIsSchedAll_(p) {
-  if (!p) return false;
-  if (stfIsHrStaff_(p)) return true;
-  if (stfStr_(p.status) !== 'active') return false;
-  if (stfStr_(p.dept) === STF_MGMT_DEPT && STORE_SCHED_ALL_MGMT_TITLES.indexOf(stfStr_(p.title)) !== -1) return true;
+  if (stfIsHrStaff_(p)) return true;   // 主要部門 hr：2026-12-06 那一條，照舊只走 stfIsHrStaff_
+  if (!p || stfStr_(p.status) !== 'active') return false;
+  if (stfStr_(p.dept) === 'mgmt') return true;   // 主要部門管理部（任何職稱）
   return stfExtraRoles_(Array.isArray(p.extra) ? p.extra : [], stfStr_(p.title)).some(function (r) {
-    return r.dept === STF_MGMT_DEPT && STORE_SCHED_ALL_MGMT_TITLES.indexOf(r.title) !== -1;
+    return STORE_SCHED_ALL_DEPTS.indexOf(r.dept) !== -1;
   });
 }
 
@@ -1217,7 +1216,7 @@ function storeIdent_(sub) {
   var admin = String(user.role) === 'admin';
   var perms = p ? storePermsOf_(p) : [];
   var hrHead = p ? stfIsHrHead_(p) : false;
-  var hrSched = p ? stfIsSchedAll_(p) : false;   // 人資部同仁排所有單位的班（2026-12-06）＋管理部同仁／總監（含兼任，2026-12-25）：只進 ident.hr_sched，不進 flags（考勤名單照舊）
+  var hrSched = p ? stfIsSchedAll_(p) : false;   // 人資部同仁排所有單位的班（2026-12-06）＋人資部／管理部全部職稱（含兼任，2026-12-25）：只進 ident.hr_sched，不進 flags（考勤名單照舊）
   var flags = { admin: admin, hrHead: hrHead, attExtra: perms.indexOf(STORE_PERM_ATT_EXTRA) !== -1 };
   var me = p || { emp: '', status: 'active', unit: '', dept: '', title: '' };
   var people = (p || admin) ? storePeople_() : [];
@@ -1312,7 +1311,7 @@ function storeIdent_(sub) {
     sched_units: storeUniqSorted_(dirSched.units.concat(schedEx)),   // 總監排班（2026-10-30）：odir＝本品牌試點內門市；＋個別例外「排班管理」sched.admin@<門市>（2026-11-15）；其他＝[]
     sched_hq_shift: dirSched.hqShift,     // hm／odir 在職＝true（改總部班別清單）
     own_clocks: storeOwnClocks_(p),       // 本人全部打卡帳號（2026-11-06）：只給「我送出的」過濾本人申請用，不給任何權限
-    hr_sched: hrSched,                    // 人資部同仁（主要部門 hr、在職、任何職稱）＝排班跟人資主管一樣排所有試點門市、央廚、總部（2026-12-06；契約 rules.hr_sched）；2026-12-25 加管理部同仁／總監（含兼任，stfIsSchedAll_）；只有排班，不給考勤核定、作廢、權限
+    hr_sched: hrSched,                    // 人資部同仁（主要部門 hr、在職、任何職稱）＝排班跟人資主管一樣排所有試點門市、央廚、總部（2026-12-06；契約 rules.hr_sched）；2026-12-25 加管理部全部職稱、兩部門都含兼任（stfIsSchedAll_）；只有排班，不給考勤核定、作廢、權限
     ops_units: ops.units,                 // 可以用營運工具的門市（2026-12-24，契約 rules.ops_units）：不在裡面的店，營運系統只留出勤核定、排班
     ops_view_units: ops.view_units        // 其中另外給「只看」的門市（品牌辦公室、跨品牌高階職稱）
   };
@@ -1432,7 +1431,7 @@ function storeAttGate_(values) {
 
 /**
  * 衍生權限 platform.sched（「排班管理」選單；不寫進 roles）。
- * 總開關（STORE_SSO_UNITS）空 → false。否則在職且（職稱 STORE_SCHED_GATE_TITLES：sm／fm／am、或人資主管、或人資部同仁（2026-12-06，任何職稱）、或管理部同仁／總監（2026-12-25，含兼任）、
+ * 總開關（STORE_SSO_UNITS）空 → false。否則在職且（職稱 STORE_SCHED_GATE_TITLES：sm／fm／am、或人資主管、或人資部同仁（2026-12-06，任何職稱）、或人資部／管理部含兼任（2026-12-25，任何職稱）、
  * 或總監排班 storeSchedDirector_ 的 units 非空／hqShift（2026-10-30：odir、hm，不必有打卡對照），
  * 或所在單位階梯為 hq／office 的總部、品牌辦公室同仁，且本人有 confirmed、roster_active 不是 FALSE 的 hq 打卡對照）→ true。不含 att.extra。admin 是 '*'，不在這裡判斷。values＝staff 分頁一列。
  */
@@ -1443,7 +1442,7 @@ function storeSchedGate_(values) {
   if (STORE_SCHED_GATE_TITLES.indexOf(p.title) !== -1) return true;
   if (stfIsHrHead_(p)) return true;
   if (stfIsHrStaff_(p)) return true;   // 人資部同仁（任何職稱）排所有單位的班（2026-12-06 主管定案；ident.hr_sched）
-  // 管理部同仁／總監（主要或兼任，2026-12-25 主管指示）比照人資部（同一個判斷 stfIsSchedAll_；兼任欄只在這裡才讀）
+  // 人資部／管理部（主要或兼任、任何職稱，2026-12-25 主管指示）（同一個判斷 stfIsSchedAll_；兼任欄只在這裡才讀）
   if (stfIsSchedAll_({ status: 'active', dept: p.dept, title: p.title, extra: stfSplitCodes_(stfReadExtraMap_()[stfNormEmp_(values[STF_COL.emp_no])]) })) return true;
   if (storeRowActingPilot_(values, storePilotUnits_()).length) return true;   // 兼任店長（Q1 A：可排兼任店的班）
   if (storeSchedViewGate_(values)) return true;   // 督導／總監「只看」名單非空＝唯讀看班表（2026-10-25 Eason）
