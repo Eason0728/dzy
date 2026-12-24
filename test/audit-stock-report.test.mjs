@@ -546,6 +546,106 @@ await at('★單月報告與年度總表永遠同一家店：單月切店→年�
 });
 
 // ============================================================
+// B2. 年份下拉（2026-12-24）：店別與月份之間；換年份只換畫面、不打後端
+// ============================================================
+
+/** 把「現在」固定在某個時間點跑 fn（views 內部用 new Date() 取台北今年，要跨年只能假時鐘）。 */
+async function withFakeNow(iso, fn) {
+  const RealDate = Date;
+  const fixed = new RealDate(iso).getTime();
+  class FakeNow extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(fixed); }
+    static now() { return fixed; }
+  }
+  globalThis.Date = FakeNow;
+  try { return await fn(); } finally { globalThis.Date = RealDate; }
+}
+const selectIds = (root) => allByTag(root, 'select').map((n) => n.getAttribute('id'));
+const optionValues = (sel) => sel.children.map((o) => o.getAttribute('value'));
+const records2027 = () => reportRecords().concat([Object.assign({}, reportRecords()[0], { record_key: 'sxl-gf_2027-02', month: '2027-02', audit_date: '2027-02-05', correct_rate: 95 })]);
+
+await at('年份下拉：在店別與月份之間、有 aria-label「年份」；只有 2026 一年也照樣顯示（用真實時鐘，選項＝auditYears()）', async () => {
+  resetAll();
+  const { auditYears } = await import('../modules/audit-shared/years.js');
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ params: { store: 'sxl-gf', month: '2026-01' } });
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), records: reportRecords(), details: reportDetails() });
+  const unmount = mountReport(root, ctx);
+  await flush();
+  assert.deepEqual(selectIds(root), ['report-store-select', 'report-year-select', 'report-month-select']);
+  const ys = byId(root, 'report-year-select');
+  assert.equal(ys.getAttribute('aria-label'), '年份');
+  assert.deepEqual(optionValues(ys), auditYears());
+  assert.equal(ys.value, '2026');
+  unmount();
+});
+
+await at('年份下拉：換到另一年 → 月份下拉改列那一年、月份沿用同一個月、內容重畫、不發任何請求；切回來恢復', async () => {
+  resetAll();
+  await withFakeNow('2027-03-10T04:00:00Z', async () => {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx({ params: { store: 'sxl-gf', month: '2026-01' } });
+    state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), records: records2027(), details: reportDetails() });
+    const unmount = mountReport(root, ctx);
+    await flush();
+    assert.deepEqual(optionValues(byId(root, 'report-year-select')), ['2026', '2027']);
+    assert.equal(byId(root, 'report-year-select').value, '2026', '網址帶 2026-01 → 預設 2026（不是有資料的最新年 2027）');
+    assert.ok(deepText(byClass(root, 'report-print-area')).includes('80%'));
+    const calls = state.apiCalls.length;
+    fireChange(byId(root, 'report-year-select'), '2027');
+    await flush();
+    let ms = byId(root, 'report-month-select');
+    assert.ok(optionValues(ms).every((v) => v.startsWith('2027-')) && optionValues(ms).length === 12, '月份下拉只列 2027 的 12 個月');
+    assert.equal(ms.value, '2027-01', '沿用同一個月（一月）');
+    assert.ok(deepText(byClass(root, 'report-print-area')).includes('無稽核紀錄'), '2027-01 沒紀錄 → 內容跟著重畫');
+    fireChange(ms, '2027-02');
+    await flush();
+    assert.ok(deepText(byClass(root, 'report-print-area')).includes('95%'));
+    assert.equal(byId(root, 'report-year-select').value, '2027', '重畫控制列後年份還是 2027');
+    fireChange(byId(root, 'report-year-select'), '2026');
+    await flush();
+    ms = byId(root, 'report-month-select');
+    assert.equal(ms.value, '2026-02', '切回 2026：月份沿用二月');
+    assert.ok(optionValues(ms).every((v) => v.startsWith('2026-')));
+    fireChange(ms, '2026-01');
+    await flush();
+    assert.ok(deepText(byClass(root, 'report-print-area')).includes('80%'), '切回來內容恢復');
+    assert.equal(state.apiCalls.length, calls, '換年份、換月份不發任何請求（沒有寫入、也沒有重抓）');
+    // 年度總表跟著年份
+    fireClick(byDataAttr(root, 'data-mode', 'annual'));
+    await flush();
+    assert.deepEqual(selectIds(root), ['report-annual-store-select', 'report-year-select']);
+    fireChange(byId(root, 'report-year-select'), '2027');
+    await flush();
+    assert.ok(deepText(byClass(root, 'report-annual')).includes('2027 年度總表'));
+    unmount();
+  });
+});
+
+await at('年份下拉預設：沒帶網址月份 → 有資料的最新一年；資料全是舊年也不會被今年蓋掉', async () => {
+  resetAll();
+  await withFakeNow('2027-03-10T04:00:00Z', async () => {
+    const root = new FakeElement('div');
+    const { ctx, state } = makeFakeCtx({ params: {} });
+    state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), records: records2027(), details: reportDetails() });
+    const unmount = mountReport(root, ctx);
+    await flush();
+    assert.equal(byId(root, 'report-year-select').value, '2027');
+    assert.equal(byId(root, 'report-month-select').value, '2027-03', '看的是今年 → 預設當月');
+    unmount();
+    resetAll();
+    const root2 = new FakeElement('div');
+    const c2 = makeFakeCtx({ params: {} });
+    c2.state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), records: reportRecords(), details: reportDetails() });
+    const unmount2 = mountReport(root2, c2.ctx);
+    await flush();
+    assert.equal(byId(root2, 'report-year-select').value, '2026', '只有 2026 有資料 → 2026');
+    assert.equal(byId(root2, 'report-month-select').value, '2026-01', '別的年份 → 該年一月');
+    unmount2();
+  });
+});
+
+// ============================================================
 // C. 資料為空時不崩潰
 // ============================================================
 

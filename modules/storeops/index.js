@@ -25,6 +25,7 @@ import { createEmbed } from './embed.js';
 const embed = createEmbed({
   title: '營運工具',
   query: '',
+  use: 'ops',   // 入場券用途：平台會驗 platform.storeops（只開放小辛辣、墨竹亭，2026-12-24）
   allowReturn: true,
   tabs: true,   // 營運系統的選單（依人依店、帶待辦數字）畫在管理系統頁頂，2026-10-20
   slim: true    // 不畫上方「說明＋在新分頁開啟」一列（2026-12-19 主管：拿掉灰字；「在新分頁開啟」改放分頁列最右邊，見 manifest.js tabLink）；連不上時提示卡裡仍有連結

@@ -449,6 +449,7 @@ function handleAihPendingSet_(token, payload) {
  * payload {month:'YYYY-MM'}（台北；沒給＝本月）→ {month, count, answered_ratio, down_ratio, by_day:[{day,count}], paused}
  * 由 aih_log 統計（只算題數與比例）：費用 usd 不在這裡（§12.7：費用正本是 node 帳本，管理頁另打 svc op usage）；
  * answered_ratio＝kind=answered 的列 / count；down_ratio＝feedback=down 的列 / count（count 0 時兩者為 0）；比例四捨五入到小數 4 位。
+ * 另回實際題數（同一趟迴圈的計數，不是由比例反推）：unanswered_count＝count − answered（整數）、down_count＝feedback=down 的列數（整數）；該月沒資料時兩者為 0。
  */
 function handleAihUsage_(token, payload) {
   var c = aihEnter_(token, false);
@@ -470,7 +471,8 @@ function handleAihUsage_(token, payload) {
   var ratio = function (n) { return count ? Math.round(n / count * 10000) / 10000 : 0; };
   return { ok: true, data: {
     month: month, count: count, answered_ratio: ratio(answered), down_ratio: ratio(down),
-    by_day: Object.keys(byDay).sort().map(function (d) { return { day: d, count: byDay[d] }; }), paused: aihPaused_()
+    by_day: Object.keys(byDay).sort().map(function (d) { return { day: d, count: byDay[d] }; }), paused: aihPaused_(),
+    unanswered_count: count - answered, down_count: down
   } };
 }
 

@@ -2726,6 +2726,11 @@ function handleSsoTicket_(token, payload) {
     // 門市營運系統（StoreOps.gs）：sub＝DZY 編號；沒有同仁編號的 admin＝'U:'+users.id；其他回 no_emp
     var storeSub = storeSubForUser_(res.user);
     if (!storeSub) return clkErr_('no_emp', '這個帳號沒有同仁編號');
+    // use（選填，2026-12-24）：營運工具帶 'ops' → 要有 platform.storeops；考勤 'duty'、排班 'schedule' 與沒帶的（舊畫面）照舊發券——
+    //   那種券換到的身分帶 ident.ops_units，不能用營運工具的人在營運系統一樣拿不到營運功能
+    var use = payload.use === undefined ? '' : payload.use;
+    if (use !== '' && STORE_TICKET_USES.indexOf(use) === -1) return clkErr_('bad_input', '用途格式錯誤');
+    if (use === 'ops' && !hasPerm_(res.perms, 'platform.storeops')) return clkErr_('no_perm', STORE_MSG.NO_OPS);
     rec = { sub: storeSub, aud: aud };
   } else if (aud === 'purchase') {
     // 貨單核對（PurchaseSso.gs）：要有 platform.purchase（財務部門預設有、可個別例外加人；不鎖碼）；sub＝DZY 編號或 'U:'+users.id
