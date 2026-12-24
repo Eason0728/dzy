@@ -1946,10 +1946,11 @@ async function ftOpen(bodies, { hash, muted, oldUi, mobile, before, noPerm = [] 
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    const { __entry, __open, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const { __entry, __open, __keep, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
     const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...hooks } });
     if (__entry) manifest.entry = __entry;
     if (__open) manifest.openHooks = __open;
+    if (__keep) manifest.keepAlive = __keep;
     MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
     if (!noPerm.includes(id)) perms.push(`${ns}.read`);
   }
@@ -2231,15 +2232,6 @@ await at('舊外觀電腦版首頁卡片：載入失敗＝暫時讀不到、沒�
   assert.deepEqual(ftCard(appEl, 'ft-hang'), ['讀取中…']);
 });
 
-await at('新外觀首頁：本體載入失敗按「再讀一次」成功 → 回綠色原文', async () => {
-  const broken = ftBroken();
-  const appEl = await ftOpen({ 'ft-load': broken.body });
-  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
-  broken.sw.broken = false;
-  await ftRetry(appEl, 'ft-load');
-  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
-});
-
 for (const [kind, settle] of [
   ['載入失敗', (p) => p.rej(new Error('本體載入失敗（測試）'))],
   ['沒有本體', (p) => p.res({})]
@@ -2459,36 +2451,17 @@ await atT('提醒已關閉的功能：時限後本體回來 → 換回「提醒�
 
 const ftCards = (appEl) => findAllDescendants(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'module-card' && n.getAttribute('data-module') === 'ft-late').length;
 
-await atT('「再讀一次」本體還沒回來（同一個請求）→ 讀取中 → 再到時限讀不到；回來後只讀一次、一張卡', async (timers) => {
-  const late = ftLate();
-  const appEl = await ftOpen({ 'ft-late': late.body });
-  await timers.fire();
-  for (let i = 0; i < 3; i++) {
-    await ftRetry(appEl, 'ft-late');
-    assert.deepEqual(ftList(appEl).empty, [['讀取中…', false]]);
-    assert.equal(timers.count(), 1);
-    assert.equal(ftCards(appEl), 1);
-    await timers.fire();
-    assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
-    assert.equal(ftCards(appEl), 1);
-  }
-  await late.arrive();
-  assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
-  assert.equal(late.alertsCalls, 1);
-  assert.equal(ftCards(appEl), 1);
-  assert.equal(timers.count(), 0);
-});
-
 for (const [kind, settle] of [
   ['回舊資料', (late) => late.arrive(0, { alerts: async () => [{ level: 'warn', text: '虛構舊資料' }] })],
   ['載入失敗', (late) => late.fail(0)],
   ['沒有本體', async (late) => { late.entries[0].res({}); await flush(20); }]
 ]) {
-  await atT(`「再讀一次」成功後，舊的那輪才${kind} → 不蓋掉新的`, async (timers) => {
+  await atT(`新一輪成功後，舊的那輪才${kind} → 不蓋掉新的`, async (timers) => {
     const late = ftLate({ shared: false });
     const appEl = await ftOpen({ 'ft-late': late.body });
     await timers.fire();
-    await ftRetry(appEl, 'ft-late');
+    await ftGo('#/account');
+    await ftGo('#/home');
     await late.arrive(1);
     await settle(late);
     assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
@@ -2835,6 +2808,300 @@ for (const [tab, label, hook, role, , unreadText] of FT_SEG_TABS) {
     ftNoClaim(p.appEl);
   });
 }
+
+// ============================================================
+// 2026-12-24 本體沒載入（載入失敗／超過時限）按「再讀一次」：同一份頁面再 import 不會重新下載 → 確認抓得到才重新整理
+// ============================================================
+
+const PROBE_MS = 8000;
+
+/** 假的網路與重新整理：開好畫面之後才裝（開機那幾個請求照舊）。mode：'ok'｜'offline'｜'hang'｜'manual' */
+function ftNet(mode = 'ok') {
+  const net = { mode, status: {}, down: [], calls: [], reloads: 0, waiting: [], timers: new Map() };
+  const guard = globalThis.fetch;
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  Object.assign(fakeWindow.location, { pathname: '/', search: '' });
+  fakeWindow.location.reload = () => { net.reloads += 1; };
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms !== PROBE_MS) return realSet(fn, ms, ...args);
+    const h = { probeTimer: true };
+    net.timers.set(h, fn);
+    return h;
+  };
+  globalThis.clearTimeout = (h) => { if (h && h.probeTimer) net.timers.delete(h); else realClear(h); };
+  globalThis.fetch = (url, opts) => {
+    const u = String(url);
+    const name = u.startsWith('file:') ? u.slice(u.indexOf('/modules/') + 1) : u;
+    if (!(name === '/' || name.startsWith('modules/'))) return guard(url, opts);
+    net.calls.push({ name, cache: opts && opts.cache });
+    const answer = () => {
+      if (net.mode === 'offline' || net.down.includes(name)) return Promise.reject(new TypeError('Failed to fetch（測試）'));
+      const status = net.status[name] || 200;
+      return Promise.resolve({ ok: status < 300, status, arrayBuffer: async () => new ArrayBuffer(0) });
+    };
+    if (net.mode !== 'hang' && net.mode !== 'manual') return answer();
+    // 不回的請求：跟真的 fetch 一樣，時限到（abort）才失敗
+    return new Promise((res, rej) => {
+      opts.signal.addEventListener('abort', () => rej(new Error('abort（測試）')));
+      if (net.mode === 'manual') net.waiting.push(() => answer().then(res, rej));
+    });
+  };
+  net.release = async () => { net.mode = net.after || 'ok'; net.waiting.splice(0).forEach((go) => go()); await flush(20); };
+  net.timeout = async () => { for (const [h, fn] of [...net.timers]) { net.timers.delete(h); fn(); } await flush(20); };
+  net.names = () => net.calls.map((c) => c.name).sort();
+  net.restore = () => { globalThis.fetch = guard; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; };
+  return net;
+}
+
+/** 本體時限＋假網路一起開；最後一定不可有 unhandledrejection、假計時器要清乾淨 */
+async function atR(name, fn) {
+  await atT(name, async (timers) => {
+    const nets = [];
+    try {
+      await fn(timers, (mode) => { const n = ftNet(mode); nets.push(n); return n; });
+    } finally { nets.reverse().forEach((n) => n.restore()); }
+  });
+}
+
+const ftHasRetry = (appEl, id) => !!findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-hn-retry') === id);
+const ftIsFailed = (appEl, id = 'ft-late') => { assert.deepEqual(ftCard(appEl, id), ['暫時讀不到']); assert.ok(ftHasRetry(appEl, id), '有「再讀一次」'); };
+const ftIsLoading = (appEl, id = 'ft-late') => { assert.deepEqual(ftCard(appEl, id), ['讀取中…']); assert.ok(!ftHasRetry(appEl, id)); };
+const FT_PROBE = ['/', 'modules/ft-late/index.js'];
+
+for (const [where, opts] of [['新外觀電腦版', {}], ['新外觀手機', { mobile: true }], ['舊外觀手機（?ui=old）', { mobile: true, oldUi: true }]]) {
+  await atR(`${where}：本體載入失敗、檔案恢復 → 按一下確認後只重新整理一次`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    const net = useNet('manual');
+    await late.fail();
+    ftIsFailed(appEl);
+    assert.deepEqual([net.calls.length, net.reloads], [0, 0], '沒按不做任何事');
+    await ftRetry(appEl, 'ft-late');
+    ftIsLoading(appEl);
+    assert.deepEqual(net.names(), FT_PROBE);
+    assert.deepEqual(net.calls.map((c) => c.cache), ['reload', 'reload']);
+    await net.release();
+    assert.equal(net.reloads, 1);
+    assert.equal(late.entries.length, 1, '不再 import 一次');
+    assert.equal(net.timers.size, 0, '時限計時器清掉');
+  });
+
+  await atR(`${where}：本體超過時限一直不回 → 按下同樣是確認後重新整理`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await timers.fire();
+    const net = useNet();
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+    assert.deepEqual(net.names(), FT_PROBE);
+    assert.equal(late.entries.length, 1);
+  });
+
+  await atR(`${where}：仍斷線 → 不重新整理、回到可再按；連上後再按才重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body }, opts);
+    const net = useNet('offline');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 0);
+    ftIsFailed(appEl);
+    net.mode = 'ok';
+    assert.equal(net.reloads, 0, '連上了也不自動重新整理');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  });
+}
+
+await atR('舊外觀電腦版首頁卡片沒有「再讀一次」', async () => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body }, { oldUi: true });
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['暫時讀不到']);
+  assert.ok(!ftHasRetry(appEl, 'ft-late'));
+});
+
+for (const [kind, set, reloads] of [
+  ['程式檔抓不到、首頁拿得到', (n) => { n.down = ['modules/ft-late/index.js']; }, 0],
+  ['程式檔拿得到（裝置快取）、首頁抓不到', (n) => { n.down = ['/']; }, 0],
+  ['程式檔伺服器錯 500', (n) => { n.status['modules/ft-late/index.js'] = 500; }, 0],
+  ['首頁 503', (n) => { n.status['/'] = 503; }, 0],
+  ['首頁 404', (n) => { n.status['/'] = 404; }, 0],
+  ['程式檔 404（改版拿掉了）', (n) => { n.status['modules/ft-late/index.js'] = 404; }, 1]
+]) {
+  await atR(`「再讀一次」${kind} → ${reloads ? '重新整理' : '不重新整理'}`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+    const net = useNet();
+    set(net);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, reloads);
+    if (!reloads) ftIsFailed(appEl);
+  });
+}
+
+await atR('「再讀一次」確認清單裡的每個檔；清單列了不存在的檔不擋，有一個抓不到就不重新整理', async (timers, useNet) => {
+  // users 在預載清單裡，殼會往 <head> 加 modulepreload：假畫面要有 head
+  const appEl = await ftOpen({ users: ftBroken().body }, { before: () => { fakeDocument.head = fakeDocument.createElement('head'); } });
+  const net = useNet('ok');
+  net.down = ['modules/users/views/list.js'];
+  await ftRetry(appEl, 'users');
+  assert.deepEqual(net.names(), ['/', 'modules/users/index.js', 'modules/users/views/list.js']);
+  assert.equal(net.reloads, 0);
+  net.down = [];
+  net.status['modules/users/views/list.js'] = 404;
+  await ftRetry(appEl, 'users');
+  assert.equal(net.reloads, 1);
+});
+
+await atR('「再讀一次」確認逾時 → 不重新整理、回到可再按', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('hang');
+  await ftRetry(appEl, 'ft-late');
+  ftIsLoading(appEl);
+  assert.equal(net.timers.size, 1);
+  await net.timeout();
+  assert.equal(net.reloads, 0);
+  ftIsFailed(appEl);
+});
+
+await atR('連按同一顆鈕 → 只確認一次、只重新整理一次', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('manual');
+  const b = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-hn-retry') === 'ft-late');
+  for (let i = 0; i < 3; i++) b.dispatchEvent({ type: 'click', target: b, bubbles: true });
+  await flush(20);
+  assert.equal(net.calls.length, 2);
+  await net.release();
+  assert.equal(net.reloads, 1);
+});
+
+await atR('確認期間遲到的本體自己載入完成 → 不重新整理，照常顯示', async (timers, useNet) => {
+  const late = ftLate();
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await late.arrive();
+  await net.release();
+  assert.equal(net.reloads, 0);
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['虛構待辦']);
+});
+
+await atR('確認期間本體回來了、alerts() 還在讀 → 不重新整理、維持讀取中', async (timers, useNet) => {
+  const alerts = ftDeferred();
+  const late = ftLate({ hooks: { alerts: () => alerts.promise } });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await late.arrive();
+  await net.release();
+  assert.equal(net.reloads, 0);
+  ftIsLoading(appEl);
+  alerts.res([{ level: 'warn', text: '虛構待辦' }]);
+  await flush(20);
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['虛構待辦']);
+});
+
+for (const [kind, after, reloads] of [['抓得到', 'ok', 1], ['抓不到', 'offline', 0]]) {
+  await atR(`確認期間那個還沒回的請求失敗了（${kind}）→ 卡片停在讀取中，由確認結果決定`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body });
+    await timers.fire();
+    const net = useNet('manual');
+    net.after = after;
+    await ftRetry(appEl, 'ft-late');
+    await late.fail();
+    ftIsLoading(appEl);
+    await net.release();
+    assert.equal(net.reloads, reloads);
+    if (!reloads) ftIsFailed(appEl);
+  });
+}
+
+for (const [kind, leave] of [['去「我」頁', ['#/account']], ['點進功能', ['#/ft-other/overview']], ['離開又回到首頁', ['#/account', '#/home']]]) {
+  await atR(`確認期間${kind} → 不重新整理`, async (timers, useNet) => {
+    const broken = ftBroken();
+    const appEl = await ftOpen({ 'ft-late': broken.body, 'ft-other': { alerts: async () => [] } });
+    const net = useNet('manual');
+    await ftRetry(appEl, 'ft-late');
+    for (const hash of leave) await ftGo(hash);
+    await net.release();
+    assert.equal(net.reloads, 0);
+    await ftGo('#/home');
+    ftIsFailed(appEl);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1, '回首頁後再按照常可用');
+  });
+}
+
+await atR('確認期間登出 → 不重新整理', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  __setTransport(async () => ({ ok: true, data: {} }));
+  await authLogout();
+  await net.release();
+  assert.equal(net.reloads, 0);
+});
+
+await atR('本體有載入、只是 alerts() 讀不到 → 「再讀一次」照舊只重讀，不抓檔、不重新整理', async (timers, useNet) => {
+  let calls = 0;
+  const appEl = await ftOpen({ 'ft-late': { alerts: async () => { calls += 1; if (calls < 3) throw new Error('讀不到（測試）'); return []; } } });
+  const net = useNet();
+  await ftRetry(appEl, 'ft-late');
+  ftIsFailed(appEl);
+  await ftRetry(appEl, 'ft-late');
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+  assert.deepEqual([calls, net.calls.length, net.reloads], [3, 0, 0]);
+});
+
+/** 在畫面上放一個假的東西（小幫手的輸入框、查詢中泡泡、開著的對話框） */
+function ftPut(attrs, value) {
+  const node = fakeDocument.createElement('div');
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') node.className = v; else node.setAttribute(k, v); }
+  node.value = value;
+  fakeDocument.body.appendChild(node);
+  return node;
+}
+
+for (const [kind, attrs, value] of [
+  ['小幫手打到一半', { 'data-role': 'aih-input' }, '虛構的問題'],
+  ['小幫手還在查', { 'data-role': 'aih-pending' }, ''],
+  ['有對話框開著', { class: 'dialog-overlay' }, '']
+]) {
+  await atR(`${kind} → 不重新整理、提示；處理完再按才重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+    const net = useNet();
+    const node = ftPut(attrs, value);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 0);
+    ftIsFailed(appEl);
+    assertLatestToast('還有沒送出的內容，處理完再按一次「再讀一次」', 'warn');
+    fakeDocument.body.removeChild(node);
+    ftPut({ 'data-role': 'aih-input' }, '  ');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  });
+}
+
+await atR('有保留中的功能 → 先問；先不要＝不重新整理，按重新整理才做', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-other': { __keep: 60000, alerts: async () => [] } });
+  await ftGo('#/ft-other/overview');
+  await ftGo('#/home');
+  const net = useNet();
+  const answer = async (label) => {
+    const dlg = fakeDocument.body.querySelector('.dialog-overlay');
+    assert.ok(dlg, '有跳詢問框');
+    const btn = findDescendant(dlg, (n) => n.tagName === 'BUTTON' && n.innerHTML === label);
+    dispatchClick(btn);
+    await flush(20);
+  };
+  await ftRetry(appEl, 'ft-late');
+  assert.equal(net.reloads, 0);
+  await answer('先不要');
+  assert.equal(net.reloads, 0);
+  ftIsFailed(appEl);
+  await ftRetry(appEl, 'ft-late');
+  await answer('重新整理');
+  assert.equal(net.reloads, 1);
+});
 
 // ============================================================
 // 收尾
