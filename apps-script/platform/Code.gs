@@ -71,6 +71,8 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'payrollStaffRoster',
   // 2026-11-05：跨店支援時數自動帶入（mala-clock-in docs/support-auto/spec.md §2）。純讀取，要 payroll.write；同仁 ↔ 各店打卡帳號對照
   'payrollXmap',
+  // 2026-12-25：薪酬計算首頁提醒「有打卡、還沒建薪資主檔的新人」（Approvals.gs；只回給負責該單位的單位會計；沒設有效會計的單位與「單位不明」只給 apvAcctCanEdit_＝系統管理者或財務部主管）。純讀取
+  'payrollNoMasterAlerts',
   // 2026-10-25：區域（督導負責區，Regions.gs；docs/regions/spec.md 第 9 節）。regionList／regionCheck 是讀取；regionSave／regionSwitch 寫入（上鎖）
   'regionList', 'regionSave', 'regionCheck', 'regionSwitch',
   // 2026-10-25：LINE 認身分的人資操作（LineAuth.gs；docs/line-auth/spec.md §3.2）。lineRevoke 寫入（上鎖）、lineAuthLog 讀取。
@@ -347,6 +349,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'attUpperGaps': return handleAttUpperGaps_(token);
     case 'payrollStaffRoster': return handlePayrollStaffRoster_(token, payload);
     case 'payrollXmap': return handlePayrollXmap_(token, payload);
+    case 'payrollNoMasterAlerts': return handlePayrollNoMasterAlerts_(token);
     case 'regionList': return handleRegionList_(token);
     case 'regionSave': return handleRegionSave_(token, payload);
     case 'regionCheck': return handleRegionCheck_(token);

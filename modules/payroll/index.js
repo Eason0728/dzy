@@ -6,7 +6,7 @@
 import { fzParam, bindFrameFz } from '../../platform/font-size.js';
 
 
-import { payrollTarget, parseCall, toPageResult, navMessage, routeOf, wantsSteps, stepsMessage, parseGo, permittedIds } from './bridge.js';
+import { payrollTarget, parseCall, toPageResult, navMessage, routeOf, wantsSteps, stepsMessage, parseGo, permittedIds, noMasterAlertRows } from './bridge.js';
 import manifest from './manifest.js';
 
 /** 新外觀（管理系統 <html data-ui="new">，2026-11-16）＋字體大小（2026-12-04，&fz=1|2|3）：帶給嵌入頁，讓子系統跟著換 */
@@ -144,5 +144,14 @@ export default {
     if (!state) return;
     state.ctx = ctx;
     sendNav();
+  },
+  /**
+   * 首頁提醒（2026-12-25）：有打卡、薪資主檔還沒有這個人的新人。誰看得到由後端 payrollNoMasterAlerts 決定
+   * （負責該單位的單位會計；單位沒設會計時只有財務部主管），這裡只畫後端回來的列。
+   * 沒有可列的、或後端讀不到／還沒更新 → 回 undefined＝照以前（沒實作 alerts() 的樣子），不顯示「暫時讀不到」。
+   */
+  async alerts(ctx) {
+    const r = await ctx.api.call('platform', 'payrollNoMasterAlerts', {});
+    return noMasterAlertRows(r);
   }
 };

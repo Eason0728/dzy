@@ -172,6 +172,27 @@ function clkSetState_(key, obj) {
   PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(obj));
 }
 
+/**
+ * 每店同步結果（payroll_diff 可能帶 nomaster 的 first_seen）專用的寫入關卡（2026-12-25，獨立審查 B1）。
+ * 不變式：改動前寫得進去的內容，改動後一定也寫得進去，而且除了 first_seen 以外逐位元組相同。
+ * 先照原樣（帶 first_seen）寫；寫入丟例外（例如屬性值超過容量）→ 把這份裡的 first_seen 全部拿掉、用與改動前完全相同的內容再寫一次並記錄；
+ * 這份本來就沒有 first_seen，或第二次還是失敗 → 例外原樣往外丟（與改動前同一個行為，不多吞）。
+ */
+function clkSetSyncState_(key, obj) {
+  try {
+    clkSetState_(key, obj);
+    return;
+  } catch (e) {
+    var n = 0;
+    (Array.isArray(obj && obj.payroll_diff) ? obj.payroll_diff : []).forEach(function (it) {
+      if (it && typeof it === 'object' && Object.prototype.hasOwnProperty.call(it, 'first_seen')) { delete it.first_seen; n++; }
+    });
+    if (!n) throw e;
+    console.error('[clkSetSyncState_] ' + key + ' 因容量／寫入錯誤略過 first_seen（' + n + ' 筆）：' + (e && e.message ? e.message : e));
+  }
+  clkSetState_(key, obj);
+}
+
 // ============================================================
 // 2. 分頁讀寫
 // ============================================================
@@ -879,7 +900,7 @@ function handleStaffRename_(token, payload) {
     var st = clkGetState_(CLK_PROP_SYNC_PREFIX + m.store_code, { at: '', unmapped: [], name_diff: [], payroll_diff: [] });
     if (!st.name_diff.some(function (x) { return x.emp_no === s.emp && x.emp_id === m.emp_id; })) {
       st.name_diff.push({ emp_no: s.emp, emp_id: m.emp_id });
-      clkSetState_(CLK_PROP_SYNC_PREFIX + m.store_code, st);
+      clkSetSyncState_(CLK_PROP_SYNC_PREFIX + m.store_code, st);
     }
     pending.push(m.store_code);
   });
@@ -1733,6 +1754,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
     if (Array.isArray(payrollNames) && payrollNames.length > 0) {
       var chk = clkPayrollCheck_(rows, payrollNames, clkPayCodesOf_(st));
       payrollDiff = chk.items.concat(clkNoMasterCheck_(rows, payrollNames, clkPayCodesOf_(st), store, maps, staff, clkStores_(), clkTodayOf_(d), chk.items));
+      clkStampNoMasterFirstSeen_(payrollDiff, prevSync, clkTodayOf_(d), store);   // 只加欄位 first_seen，不改判定；出錯時照舊寫入（沒有 first_seen）
       payState = chk.master_n > 0 ? 'ok' : 'none';   // none＝這家店在薪資主檔沒有任何一筆（例如還沒建薪資的新店），沒東西可比
       payAt = nowText;
     } else {
@@ -1740,7 +1762,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
       payState = 'unavailable';
       payAt = stfStr_(prevSync.pay_at);
     }
-    clkSetState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
+    clkSetSyncState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
     summary.unmapped = unmapped.length; summary.name_diff = nameDiff.length; summary.payroll_diff = payrollDiff.length;
     return { ok: true, data: summary };
   });
@@ -1810,6 +1832,27 @@ function clkPayrollCheck_(roster, pay, codes) {
       master_active: l.every(function (m) { return m.act === true; }) ? true : null, hint_emp_ids: [] });
   });
   return { items: items, master_n: masterN, skipped: skipped };
+}
+
+/**
+ * kind 'nomaster' 的每一筆加 first_seen（台北日期 YYYY-MM-DD）＝第一次被同步偵測到的日期（2026-12-25；給「單位會計登入提醒」與行政群每日提醒算「幾天沒建主檔」）。
+ * 同一個打卡帳號代碼（emp_id）上一份同步結果也是 nomaster 且有合法 first_seen → 沿用；否則＝today。
+ * 中間消失過（上一份沒有他）→ 重新起算。只加欄位、不動判定與筆數；整段包在自己的 try/catch：
+ * 出錯就記錄、已經寫好的先留著，沒寫到的那幾筆照舊（沒有 first_seen），不能讓整段同步失敗。
+ */
+function clkStampNoMasterFirstSeen_(items, prevSync, today, store) {
+  try {
+    var prev = {};
+    var prevItems = prevSync ? prevSync.payroll_diff : null;
+    (Array.isArray(prevItems) ? prevItems : []).forEach(function (p) {
+      if (p && p.kind === 'nomaster' && clkValidYmd_(stfStr_(p.first_seen))) prev[stfStr_(p.emp_id)] = p.first_seen;   // 要是真的日期（2026-99-99 不沿用）
+    });
+    items.forEach(function (it) {
+      if (it && it.kind === 'nomaster') it.first_seen = prev.hasOwnProperty(stfStr_(it.emp_id)) ? prev[stfStr_(it.emp_id)] : today;
+    });
+  } catch (e) {
+    console.error('[clkStampNoMasterFirstSeen_] ' + store + ' ' + (e && e.message ? e.message : e));
+  }
 }
 
 /** 「近期有打卡」的天數（35 天）。⚠ 這是「近期有核定工時」的替代：平台拿不到核定工時，只有打卡端回的最近打卡日（staff_clock.last_punch） */
@@ -2641,9 +2684,11 @@ function handleClockAlerts_(token) {
     if (a.isHq) {
       ss.unmapped.forEach(function (u) { out.unmapped.push({ store_code: st.store_code, emp_id: u.emp_id, name: u.name }); });
       (ss.payroll_diff || []).forEach(function (p) {
-        out.payroll_diff.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), emp_id: p.emp_id, emp_no: p.emp_no || '', last_punch: p.last_punch || '', kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
+        var item = { store_code: st.store_code, store_name: stfStr_(st.store_name), emp_id: p.emp_id, emp_no: p.emp_no || '', last_punch: p.last_punch || '', kind: p.kind || 'name', pay_store: p.pay_store || '', roster_name: p.roster_name, payroll_name: p.payroll_name,
           roster_active: p.roster_active === undefined ? null : p.roster_active, master_active: p.master_active === undefined ? null : p.master_active,
-          hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] });
+          hint_emp_ids: Array.isArray(p.hint_emp_ids) ? p.hint_emp_ids : [], pay_stores: Array.isArray(p.pay_stores) ? p.pay_stores : [] };
+        if (p.kind === 'nomaster' && stfStr_(p.first_seen)) item.first_seen = stfStr_(p.first_seen);   // 2026-12-25：第一次偵測到的日期（沒有就不帶）
+        out.payroll_diff.push(item);
       });
       if (st.enabled && ss.at && ss.pay_state === 'unavailable') out.payroll_check_missing.push({ store_code: st.store_code, store_name: stfStr_(st.store_name), at: stfStr_(ss.pay_at) });
     }
