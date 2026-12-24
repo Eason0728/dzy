@@ -119,6 +119,7 @@ function parseHtmlToNodes(doc, html) {
       const attrs = parseAttrString(m[3] || '');
       const node = doc.createElement(tagName);
       for (const k of Object.keys(attrs)) node.setAttribute(k, attrs[k]);
+      if (attrs.class) node.className = attrs.class;
       stack[stack.length - 1].appendChild(node);
       const selfClosing = m[4] === '/' || VOID_TAGS.has(tagName.toLowerCase());
       if (!selfClosing) stack.push(node);
@@ -136,10 +137,11 @@ function parseHtmlToNodes(doc, html) {
 function elementMatchesSelector(node, selector) {
   const s = selector.trim();
   if (s.startsWith('#')) return node.getAttribute('id') === s.slice(1);
-  if (s.startsWith('[')) {
-    const m = /^\[([a-zA-Z0-9_:-]+)(?:="([^"]*)")?\]$/.exec(s);
-    if (!m) return false;
-    const [, name, val] = m;
+  const attr = /^([a-z0-9]*)\[([a-zA-Z0-9_:-]+)(?:="?([^"\]]*)"?)?\]$/.exec(s);
+  if (attr || s.startsWith('[')) {
+    if (!attr) return false;
+    const [, tag, name, val] = attr;
+    if (tag && String(node.tagName).toLowerCase() !== tag) return false;
     if (val === undefined) return node.hasAttribute(name);
     return node.getAttribute(name) === val;
   }
@@ -242,6 +244,12 @@ class FakeElement extends withEvents(Object) {
   querySelector(selector) {
     return findDescendant(this, (n) => elementMatchesSelector(n, selector));
   }
+  querySelectorAll(selector) {
+    return findAllDescendants(this, (n) => elementMatchesSelector(n, selector));
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get checked() { return this._checked === undefined ? this.hasAttribute('checked') : this._checked; }
+  set checked(v) { this._checked = !!v; }
 
   focus() {}
   blur() {}
@@ -365,6 +373,9 @@ armFetchGuard();
 import { __setTransport, logout as authLogout, restore as authRestore } from '../platform/auth.js';
 import { MODULES } from '../platform/registry.js';
 import { BACKENDS } from '../platform/config.js';
+import { mountSettings } from '../modules/me/views/settings.js';
+import { __setHomeFast } from '../platform/api.js';
+import { loading as uiLoading } from '../platform/ui.js';
 
 // ============================================================
 // 6. 測試小工具（沿用 test/ui.test.mjs 的 t()/at() 風格）
@@ -718,6 +729,34 @@ await at('非法路由：模組不存在／分頁不存在／權限不足 → �
   await flush();
   assert.equal(fakeWindow.location.hash, '#/home', '權限不足應導回 #/home');
   assertLatestToast('沒有權限', 'warn');
+});
+
+// 登入導回（manifest.openReturn，2026-12-24）：沒有模組選單的人帶 ?return= 進來 → 只跑 returnOnly，不掛模組；沒宣告的模組照舊擋
+await at('openReturn：沒有權限的人帶 return → 只跑 returnOnly、不 mount；回 false 或字串 → 導回首頁；沒帶 return、沒宣告的模組照舊「沒有權限」', async () => {
+  await resetGlobalState();
+  const seen = [];
+  let answer = true, mounts = 0;
+  const mk = (id, open) => ({ ...makeManifest({ id, ns: id.replace('-', ''), requires: [id.replace('-', '') + '.read'], views: [{ id: 'main', name: '主頁', requires: [id.replace('-', '') + '.read'] }],
+    body: { mount: async () => { mounts++; }, returnOnly: async (ctx) => { seen.push([id, ctx.params.return]); if (answer instanceof Error) throw answer; return answer; } } }), ...(open ? { openReturn: true } : {}) });
+  const mA = mk('demo-a', true), mB = mk('demo-b', false);
+  MODULES.push({ load: () => Promise.resolve({ default: mA }) }, { load: () => Promise.resolve({ default: mB }) });
+  seedSession({ id: 'u104', name: '測試員', role: 'storelead', node: '' }, []);
+  await freshShellImport();
+  await flush();
+  const goTo = async (h) => { fakeWindow.location.hash = h; await flush(20); };
+  await goTo('#/demo-a?return=abc');
+  assert.deepEqual(seen, [['demo-a', 'abc']]);
+  assert.equal(fakeWindow.location.hash, '#/demo-a?return=abc', '導回由模組做，殼不動網址');
+  answer = false; await goTo('#/demo-a?return=x2');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  answer = '取不到'; await goTo('#/demo-a?return=x3');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('取不到', 'warn');
+  answer = new Error('boom'); await goTo('#/demo-a?return=x4');
+  assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('暫時沒辦法帶你回去，請回原本的頁面再登入一次', 'warn');
+  const n = seen.length;
+  await goTo('#/demo-a'); assert.equal(fakeWindow.location.hash, '#/home');
+  await goTo('#/demo-b?return=abc'); assert.equal(fakeWindow.location.hash, '#/home'); assertLatestToast('沒有權限', 'warn');
+  assert.equal(seen.length, n, '沒帶 return、沒宣告 openReturn 都不跑'); assert.equal(mounts, 0, '從頭到尾沒有掛模組');
 });
 
 // ============================================================
@@ -1946,12 +1985,14 @@ async function ftOpen(bodies, { hash, muted, oldUi, mobile, before, noPerm = [] 
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    const { __entry, __open, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
-    const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined, ...hooks } });
+    const { __entry, __open, __keep, __views, __dyn, __manifest, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: __views || [{ id: 'overview', name: '總覽', requires: [] }], dynamicTabs: __dyn, body: { mount: async () => undefined, ...hooks } });
     if (__entry) manifest.entry = __entry;
     if (__open) manifest.openHooks = __open;
+    if (__keep) manifest.keepAlive = __keep;
+    Object.assign(manifest, __manifest);
     MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
-    if (!noPerm.includes(id)) perms.push(`${ns}.read`);
+    if (!noPerm.includes(id)) perms.push(...manifest.requires);
   }
   const uid = `uft${caseCounter + 1}`;
   if (muted) {
@@ -2229,15 +2270,6 @@ await at('舊外觀電腦版首頁卡片：載入失敗＝暫時讀不到、沒�
   assert.deepEqual(ftCard(appEl, 'ft-load'), ['暫時讀不到']);
   assert.deepEqual(ftCard(appEl, 'ft-nobody'), ['示範描述']);
   assert.deepEqual(ftCard(appEl, 'ft-hang'), ['讀取中…']);
-});
-
-await at('新外觀首頁：本體載入失敗按「再讀一次」成功 → 回綠色原文', async () => {
-  const broken = ftBroken();
-  const appEl = await ftOpen({ 'ft-load': broken.body });
-  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
-  broken.sw.broken = false;
-  await ftRetry(appEl, 'ft-load');
-  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
 });
 
 for (const [kind, settle] of [
@@ -2546,36 +2578,17 @@ await atT('提醒已關閉的功能：時限後本體回來 → 換回「提醒�
 
 const ftCards = (appEl) => findAllDescendants(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'module-card' && n.getAttribute('data-module') === 'ft-late').length;
 
-await atT('「再讀一次」本體還沒回來（同一個請求）→ 讀取中 → 再到時限讀不到；回來後只讀一次、一張卡', async (timers) => {
-  const late = ftLate();
-  const appEl = await ftOpen({ 'ft-late': late.body });
-  await timers.fire();
-  for (let i = 0; i < 3; i++) {
-    await ftRetry(appEl, 'ft-late');
-    assert.deepEqual(ftList(appEl).empty, [['讀取中…', false]]);
-    assert.equal(timers.count(), 1);
-    assert.equal(ftCards(appEl), 1);
-    await timers.fire();
-    assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
-    assert.equal(ftCards(appEl), 1);
-  }
-  await late.arrive();
-  assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
-  assert.equal(late.alertsCalls, 1);
-  assert.equal(ftCards(appEl), 1);
-  assert.equal(timers.count(), 0);
-});
-
 for (const [kind, settle] of [
   ['回舊資料', (late) => late.arrive(0, { alerts: async () => [{ level: 'warn', text: '虛構舊資料' }] })],
   ['載入失敗', (late) => late.fail(0)],
   ['沒有本體', async (late) => { late.entries[0].res({}); await flush(20); }]
 ]) {
-  await atT(`「再讀一次」成功後，舊的那輪才${kind} → 不蓋掉新的`, async (timers) => {
+  await atT(`新一輪成功後，舊的那輪才${kind} → 不蓋掉新的`, async (timers) => {
     const late = ftLate({ shared: false });
     const appEl = await ftOpen({ 'ft-late': late.body });
     await timers.fire();
-    await ftRetry(appEl, 'ft-late');
+    await ftGo('#/account');
+    await ftGo('#/home');
     await late.arrive(1);
     await settle(late);
     assert.deepEqual(ftRowTexts(appEl), ['虛構待辦']);
@@ -2922,6 +2935,1748 @@ for (const [tab, label, hook, role, , unreadText] of FT_SEG_TABS) {
     ftNoClaim(p.appEl);
   });
 }
+
+// ============================================================
+// 2026-12-24 本體沒載入（載入失敗／超過時限）按「再讀一次」：同一份頁面再 import 不會重新下載 → 確認抓得到才重新整理
+// ============================================================
+
+const PROBE_MS = 8000;
+const REFRESH_MS = 3000;
+
+/** 假的網路與重新整理：開好畫面之後才裝（開機那幾個請求照舊）。mode：'ok'｜'offline'｜'hang'｜'manual' */
+function ftNet(mode = 'ok') {
+  // calls＝確認用的 HEAD；gets＝之後刷新用的 GET（getMode：'ok'｜'fail'｜'hang'｜'503'｜'cut'＝內容傳到一半斷）
+  const net = { mode, status: {}, down: [], calls: [], gets: [], getMode: 'ok', read: 0, reloads: 0, waiting: [], timers: new Map(), getTimers: new Map() };
+  const guard = globalThis.fetch;
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  if (!(Object.getOwnPropertyDescriptor(fakeWindow.location, 'pathname') || {}).get) Object.assign(fakeWindow.location, { pathname: '/', search: '' });   // 假手機的 pathname 只能讀，由情境自己先設好
+  fakeWindow.location.reload = () => { net.reloads += 1; };
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms !== PROBE_MS && ms !== REFRESH_MS) return realSet(fn, ms, ...args);
+    const h = { probeTimer: true };
+    (ms === PROBE_MS ? net.timers : net.getTimers).set(h, fn);
+    return h;
+  };
+  globalThis.clearTimeout = (h) => { if (h && h.probeTimer) { net.timers.delete(h); net.getTimers.delete(h); } else realClear(h); };
+  globalThis.fetch = (url, opts) => {
+    const u = String(url);
+    const name = u.startsWith('file:') ? u.slice(u.indexOf('/modules/') + 1) : u;
+    if (!(name === '/' || name.startsWith('modules/'))) return guard(url, opts);
+    if (opts.method !== 'HEAD') {
+      net.gets.push({ name, method: opts.method, cache: opts.cache });
+      const res = (status) => ({ ok: status < 300, status, arrayBuffer: async () => { if (net.getMode === 'cut') throw new TypeError('斷線（測試）'); net.read += 1; return new ArrayBuffer(0); } });
+      if (net.getMode === 'fail') return Promise.reject(new TypeError('Failed to fetch（測試）'));
+      if (net.getMode !== 'hang') return Promise.resolve(res(net.getMode === '503' ? 503 : 200));
+      return new Promise((done, rej) => { opts.signal.addEventListener('abort', () => rej(new Error('abort（測試）'))); });
+    }
+    net.calls.push({ name, method: opts.method, cache: opts.cache });
+    const answer = () => {
+      if (net.mode === 'offline' || net.down.includes(name)) return Promise.reject(new TypeError('Failed to fetch（測試）'));
+      const status = net.status[name] || 200;
+      return Promise.resolve({ ok: status < 300, status });   // HEAD：沒有內容可讀
+    };
+    if (net.mode !== 'hang' && net.mode !== 'manual') return answer();
+    // 不回的請求：跟真的 fetch 一樣，時限到（abort）才失敗
+    return new Promise((res, rej) => {
+      opts.signal.addEventListener('abort', () => rej(new Error('abort（測試）')));
+      if (net.mode === 'manual') net.waiting.push(() => answer().then(res, rej));
+    });
+  };
+  net.release = async () => { net.mode = net.after || 'ok'; net.waiting.splice(0).forEach((go) => go()); await flush(20); };
+  const fire = async (map) => { for (const [h, fn] of [...map]) { map.delete(h); fn(); } await flush(20); };
+  net.timeout = () => fire(net.timers);
+  net.getTimeout = () => fire(net.getTimers);
+  net.names = () => net.calls.map((c) => c.name).sort();
+  // 每個確認請求都要是 HEAD＋no-store：GET 會被 sw.js 接走，排在卡住的那一筆後面；刷新用的 GET 一律 cache:'reload'、不含首頁
+  net.restore = () => {
+    globalThis.fetch = guard; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
+    for (const c of net.calls) assert.deepEqual([c.method, c.cache], ['HEAD', 'no-store'], c.name);
+    for (const c of net.gets) assert.deepEqual([c.method, c.cache, c.name === '/'], [undefined, 'reload', false], c.name);
+  };
+  return net;
+}
+
+/** 本體時限＋假網路一起開；最後一定不可有 unhandledrejection、假計時器要清乾淨 */
+async function atR(name, fn) {
+  await atT(name, async (timers) => {
+    const nets = [];
+    try {
+      await fn(timers, (mode) => { const n = ftNet(mode); nets.push(n); return n; });
+    } finally { nets.reverse().forEach((n) => n.restore()); }
+  });
+}
+
+const ftHasRetry = (appEl, id) => !!findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-hn-retry') === id);
+const ftIsFailed = (appEl, id = 'ft-late') => { assert.deepEqual(ftCard(appEl, id), ['暫時讀不到']); assert.ok(ftHasRetry(appEl, id), '有「再讀一次」'); };
+const ftIsLoading = (appEl, id = 'ft-late') => { assert.deepEqual(ftCard(appEl, id), ['讀取中…']); assert.ok(!ftHasRetry(appEl, id)); };
+const FT_PROBE = ['/', 'modules/ft-late/index.js'];
+
+for (const [where, opts] of [['新外觀電腦版', {}], ['新外觀手機', { mobile: true }], ['舊外觀手機（?ui=old）', { mobile: true, oldUi: true }]]) {
+  await atR(`${where}：本體載入失敗、檔案恢復 → 按一下確認後只重新整理一次`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    const net = useNet('manual');
+    await late.fail();
+    ftIsFailed(appEl);
+    assert.deepEqual([net.calls.length, net.reloads], [0, 0], '沒按不做任何事');
+    await ftRetry(appEl, 'ft-late');
+    ftIsLoading(appEl);
+    assert.deepEqual(net.names(), FT_PROBE);
+    assert.deepEqual(net.calls.map((c) => [c.method, c.cache]), [['HEAD', 'no-store'], ['HEAD', 'no-store']]);
+    await net.release();
+    assert.equal(net.reloads, 1);
+    assert.equal(late.entries.length, 1, '不再 import 一次');
+    assert.equal(net.timers.size, 0, '時限計時器清掉');
+  });
+
+  await atR(`${where}：本體超過時限一直不回 → 按下同樣是確認後重新整理`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+    await timers.fire();
+    const net = useNet();
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+    assert.deepEqual(net.names(), FT_PROBE);
+    assert.equal(late.entries.length, 1);
+  });
+
+  await atR(`${where}：仍斷線 → 不重新整理、回到可再按；連上後再按才重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body }, opts);
+    const net = useNet('offline');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 0);
+    ftIsFailed(appEl);
+    net.mode = 'ok';
+    assert.equal(net.reloads, 0, '連上了也不自動重新整理');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  });
+}
+
+await atR('舊外觀電腦版首頁卡片沒有「再讀一次」', async () => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body }, { oldUi: true });
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['暫時讀不到']);
+  assert.ok(!ftHasRetry(appEl, 'ft-late'));
+});
+
+for (const [kind, set, reloads] of [
+  ['程式檔抓不到、首頁拿得到', (n) => { n.down = ['modules/ft-late/index.js']; }, 0],
+  ['程式檔拿得到（裝置快取）、首頁抓不到', (n) => { n.down = ['/']; }, 0],
+  ['程式檔伺服器錯 500', (n) => { n.status['modules/ft-late/index.js'] = 500; }, 0],
+  ['首頁 503', (n) => { n.status['/'] = 503; }, 0],
+  ['首頁 404', (n) => { n.status['/'] = 404; }, 0],
+  ['程式檔 404（改版拿掉了）', (n) => { n.status['modules/ft-late/index.js'] = 404; }, 1]
+]) {
+  await atR(`「再讀一次」${kind} → ${reloads ? '重新整理' : '不重新整理'}`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+    const net = useNet();
+    set(net);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, reloads);
+    if (!reloads) ftIsFailed(appEl);
+  });
+}
+
+await atR('「再讀一次」確認清單裡的每個檔；清單列了不存在的檔不擋，有一個抓不到就不重新整理', async (timers, useNet) => {
+  // users 在預載清單裡，殼會往 <head> 加 modulepreload：假畫面要有 head
+  const appEl = await ftOpen({ users: ftBroken().body }, { before: () => { fakeDocument.head = fakeDocument.createElement('head'); } });
+  const net = useNet('ok');
+  net.down = ['modules/users/views/list.js'];
+  await ftRetry(appEl, 'users');
+  assert.deepEqual(net.names(), ['/', 'modules/users/index.js', 'modules/users/views/list.js']);
+  assert.equal(net.reloads, 0);
+  net.down = [];
+  net.status['modules/users/views/list.js'] = 404;
+  await ftRetry(appEl, 'users');
+  assert.equal(net.reloads, 1);
+});
+
+await atR('「再讀一次」確認逾時 → 不重新整理、回到可再按', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('hang');
+  await ftRetry(appEl, 'ft-late');
+  ftIsLoading(appEl);
+  assert.equal(net.timers.size, 1);
+  await net.timeout();
+  assert.equal(net.reloads, 0);
+  ftIsFailed(appEl);
+});
+
+await atR('連按同一顆鈕 → 只確認一次、只重新整理一次', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('manual');
+  const b = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-hn-retry') === 'ft-late');
+  for (let i = 0; i < 3; i++) b.dispatchEvent({ type: 'click', target: b, bubbles: true });
+  await flush(20);
+  assert.equal(net.calls.length, 2);
+  await net.release();
+  assert.equal(net.reloads, 1);
+});
+
+await atR('確認期間遲到的本體自己載入完成 → 不重新整理，照常顯示', async (timers, useNet) => {
+  const late = ftLate();
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await late.arrive();
+  await net.release();
+  assert.equal(net.reloads, 0);
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['虛構待辦']);
+});
+
+await atR('確認期間本體回來了、alerts() 還在讀 → 不重新整理、維持讀取中', async (timers, useNet) => {
+  const alerts = ftDeferred();
+  const late = ftLate({ hooks: { alerts: () => alerts.promise } });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await timers.fire();
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await late.arrive();
+  await net.release();
+  assert.equal(net.reloads, 0);
+  ftIsLoading(appEl);
+  alerts.res([{ level: 'warn', text: '虛構待辦' }]);
+  await flush(20);
+  assert.deepEqual(ftCard(appEl, 'ft-late'), ['虛構待辦']);
+});
+
+for (const [kind, after, reloads] of [['抓得到', 'ok', 1], ['抓不到', 'offline', 0]]) {
+  await atR(`確認期間那個還沒回的請求失敗了（${kind}）→ 卡片停在讀取中，由確認結果決定`, async (timers, useNet) => {
+    const late = ftLate();
+    const appEl = await ftOpen({ 'ft-late': late.body });
+    await timers.fire();
+    const net = useNet('manual');
+    net.after = after;
+    await ftRetry(appEl, 'ft-late');
+    await late.fail();
+    ftIsLoading(appEl);
+    await net.release();
+    assert.equal(net.reloads, reloads);
+    if (!reloads) ftIsFailed(appEl);
+  });
+}
+
+for (const [kind, leave] of [['去「我」頁', ['#/account']], ['點進功能', ['#/ft-other/overview']], ['離開又回到首頁', ['#/account', '#/home']]]) {
+  await atR(`確認期間${kind} → 不重新整理`, async (timers, useNet) => {
+    const broken = ftBroken();
+    const appEl = await ftOpen({ 'ft-late': broken.body, 'ft-other': { alerts: async () => [] } });
+    const net = useNet('manual');
+    await ftRetry(appEl, 'ft-late');
+    for (const hash of leave) await ftGo(hash);
+    await net.release();
+    assert.equal(net.reloads, 0);
+    await ftGo('#/home');
+    ftIsFailed(appEl);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1, '回首頁後再按照常可用');
+  });
+}
+
+await atR('確認期間登出 → 不重新整理', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  __setTransport(async () => ({ ok: true, data: {} }));
+  await authLogout();
+  await net.release();
+  assert.equal(net.reloads, 0);
+});
+
+await atR('本體有載入、只是 alerts() 讀不到 → 「再讀一次」照舊只重讀，不抓檔、不重新整理', async (timers, useNet) => {
+  let calls = 0;
+  const appEl = await ftOpen({ 'ft-late': { alerts: async () => { calls += 1; if (calls < 3) throw new Error('讀不到（測試）'); return []; } } });
+  const net = useNet();
+  await ftRetry(appEl, 'ft-late');
+  ftIsFailed(appEl);
+  await ftRetry(appEl, 'ft-late');
+  assert.deepEqual(ftList(appEl).empty, [[FT_OK, true]]);
+  assert.deepEqual([calls, net.calls.length, net.reloads], [3, 0, 0]);
+});
+
+/** 在畫面上放一個假的東西（小幫手的輸入框、查詢中泡泡、開著的對話框） */
+function ftPut(attrs, value) {
+  const node = fakeDocument.createElement('div');
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') node.className = v; else node.setAttribute(k, v); }
+  node.value = value;
+  fakeDocument.body.appendChild(node);
+  return node;
+}
+
+for (const [kind, attrs, value] of [
+  ['小幫手打到一半', { 'data-role': 'aih-input' }, '虛構的問題'],
+  ['小幫手還在查', { 'data-role': 'aih-pending' }, ''],
+  ['有對話框開著', { class: 'dialog-overlay' }, '']
+]) {
+  await atR(`${kind} → 不重新整理、提示；處理完再按才重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+    const net = useNet();
+    const node = ftPut(attrs, value);
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 0);
+    ftIsFailed(appEl);
+    assertLatestToast('還有沒送出的內容，處理完再按一次「再讀一次」', 'warn');
+    fakeDocument.body.removeChild(node);
+    ftPut({ 'data-role': 'aih-input' }, '  ');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  });
+}
+
+await atR('有保留中的功能 → 先問；先不要＝不重新整理，按重新整理才做', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-other': { __keep: 60000, alerts: async () => [] } });
+  await ftGo('#/ft-other/overview');
+  await ftGo('#/home');
+  const net = useNet();
+  const answer = async (label) => {
+    const dlg = fakeDocument.body.querySelector('.dialog-overlay');
+    assert.ok(dlg, '有跳詢問框');
+    const btn = findDescendant(dlg, (n) => n.tagName === 'BUTTON' && n.innerHTML === label);
+    dispatchClick(btn);
+    await flush(20);
+  };
+  await ftRetry(appEl, 'ft-late');
+  assert.equal(net.reloads, 0);
+  await answer('先不要');
+  assert.equal(net.reloads, 0);
+  ftIsFailed(appEl);
+  await ftRetry(appEl, 'ft-late');
+  await answer('重新整理');
+  assert.equal(net.reloads, 1);
+});
+
+// ============================================================
+// 2026-12-24 直接點進功能、本體沒回／載入失敗：內容區不可以一直空白，也不可以跳回首頁說「沒有權限」
+// ============================================================
+
+const ML_DELAY_MS = 400;
+const ML_PROBLEM = ['這個功能暫時載入不了', '可能是網路不穩，其他功能不受影響。', '再試一次', '回首頁'];
+const ML_HASH = '#/ft-late/overview';
+const ML_KEEP_MS = 60000;
+
+/** 假計時器：載入中延遲、本體時限、圖示頁等待、保留時間；開機後背景補算（2500）直接丟掉 */
+function mlTimers() {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const held = [ML_DELAY_MS, ENTRY_MS, PROBE_MS, ML_KEEP_MS, 2500];
+  const pending = new Map();
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (!held.includes(ms)) return realSet(fn, ms, ...args);
+    const h = { mlTimer: true };
+    if (ms !== 2500) pending.set(h, { fn, ms });
+    return h;
+  };
+  globalThis.clearTimeout = (h) => { if (h && h.mlTimer) pending.delete(h); else realClear(h); };
+  return {
+    count: (ms) => [...pending.values()].filter((x) => x.ms === ms).length,
+    async fire(ms) {
+      for (const [h, x] of [...pending]) if (x.ms === ms && pending.has(h)) { pending.delete(h); x.fn(); }
+      await flush(20);
+    },
+    restore() { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
+  };
+}
+
+async function atM(name, fn) {
+  await at(name, async () => {
+    const timers = mlTimers();
+    const nets = [];
+    ftUnhandled.length = 0;
+    try {
+      await fn(timers, (mode) => { const n = ftNet(mode); nets.push(n); return n; });
+      await flush(20);
+      assert.deepEqual(ftUnhandled, [], '不可有 unhandledrejection');
+    } finally { nets.reverse().forEach((n) => n.restore()); timers.restore(); }
+  });
+}
+
+/** 本體由測試決定何時回來；記下 mount 幾次、每次拿到的容器長什麼樣 */
+function mlModule(extra = {}, hooks = {}) {
+  const late = ftLate();
+  const s = { late, mounts: [], body: { ...late.body, ...extra } };
+  const mount = async (host, ctx) => {
+    s.mounts.push({ children: host.children.length, attrs: { ...host._attrs }, cls: host.className, hidden: !!host.hidden, view: ctx.viewId });
+    s.ctx = ctx;
+    host.appendChild(fakeDocument.createElement('form'));
+    if (hooks.onMount) hooks.onMount(ctx);
+  };
+  s.arrive = () => late.arrive(0, { mount });
+  s.fail = () => late.fail(0);
+  s.noMount = async () => { late.entries[0].res({ default: {} }); await flush(20); };
+  return s;
+}
+
+const mlFind = (appEl, attr, val) => findDescendant(appEl, (n) => n.getAttribute && n.getAttribute(attr) === val);
+const mlHost = (appEl) => mlFind(appEl, 'data-host', 'ft-late') || mlFind(appEl, 'data-keep', 'ft-late');
+const mlTexts = (node) => findAllDescendants(node, (n) => !n.children.length && String(n.textContent).trim()).map((n) => n.textContent);
+/** 功能的容器裡現在是什麼 */
+function mlShown(appEl) {
+  const host = mlHost(appEl);
+  if (!host) return 'no-host';
+  if (!host.children.length) return 'blank';
+  const texts = mlTexts(host);
+  if (texts.length === 1 && texts[0] === '載入中…') return 'loading';
+  if (texts.join('|') === ML_PROBLEM.join('|')) return 'problem';
+  if (!texts.length) return 'mounted';
+  return texts.join('|');
+}
+const mlBtn = (appEl, label) => findDescendant(mlHost(appEl), (n) => n.tagName === 'BUTTON' && n.textContent === label);
+const mlRetryBtn = (appEl) => mlFind(mlHost(appEl), 'data-role', 'module-retry');
+const mlClick = async (node) => { assert.ok(node, '找得到按鈕'); dispatchClick(node); await flush(20); };
+const mlNoWarn = () => {
+  const stack = findToastStack();
+  assert.ok(!stack || !stack.children.some((x) => x.innerHTML === '沒有權限'), '不可以說「沒有權限」');
+};
+
+/** 開到功能頁。look：desktop／desktop-old／mobile／mobile-old */
+async function mlOpen(s, look = 'desktop', { hash = ML_HASH, others = {} } = {}) {
+  const mobile = look.startsWith('mobile');
+  let st = null;
+  const appEl = await ftOpen({ 'ft-late': s.body, ...others }, {
+    oldUi: look.endsWith('-old'),
+    hash: mobile ? undefined : hash,
+    before: mobile ? () => { Object.assign(fakeWindow.location, { pathname: '/', search: '' }); st = makePhone(hash); } : undefined
+  });
+  if (!mobile) Object.assign(fakeWindow.location, { pathname: '/', search: '' });
+  const win = fakeWindow;
+  return { appEl, st, hash: () => (st ? st.list[st.i].hash : win.location.hash) };
+}
+async function mlGo(o, hash) {
+  if (o.st) return mlClick(mlFind(o.appEl, 'data-m-tab', hash.replace('#/', '')));   // 手機用下排切頁
+  return ftGo(hash);
+}
+
+const ML_LOOKS = [['desktop', '桌面'], ['desktop-old', '桌面 ?ui=old'], ['mobile', '手機'], ['mobile-old', '手機 ?ui=old']];
+const mlBare = () => ({ children: 0, attrs: { 'data-host': 'ft-late' }, cls: '', hidden: false, view: 'overview' });
+const mlCounts = (timers) => [timers.count(ML_DELAY_MS), timers.count(ENTRY_MS)];
+
+for (const [look, name] of ML_LOOKS) {
+  await atM(`${name}：本體不回 → 400 毫秒後「載入中…」、10 秒後提示（留在功能頁）→ 之後回來自動清掉並只 mount 一次`, async (timers) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    assert.equal(mlShown(o.appEl), 'blank', '剛進來不閃');
+    assert.deepEqual(mlCounts(timers), [1, 1]);
+    await timers.fire(ML_DELAY_MS);
+    assert.equal(mlShown(o.appEl), 'loading');
+    await timers.fire(ENTRY_MS);
+    assert.equal(mlShown(o.appEl), 'problem');
+    assert.equal(o.hash(), ML_HASH, '留在該功能頁');
+    mlNoWarn();
+    for (const label of ['再試一次', '回首頁']) {
+      const b = mlBtn(o.appEl, label);
+      assert.equal(b.getAttribute('type'), 'button');
+      assert.ok(b.classList.contains('btn'), '用既有按鈕樣式（高度 44px 以上、鍵盤可按）');
+    }
+    await s.arrive();
+    assert.equal(mlShown(o.appEl), 'mounted');
+    assert.deepEqual(s.mounts, [mlBare()], 'mount 拿到的是空容器、屬性與 class 不變');
+    assert.equal(mlHost(o.appEl).children.length, 1);
+    assert.deepEqual(mlCounts(timers), [0, 0]);
+  });
+
+  for (const [kind, settle] of [['載入失敗', (s) => s.fail()], ['格式不符（缺 mount）', (s) => s.noMount()], ['沒有本體', async (s) => { s.late.entries[0].res({}); await flush(20); }]]) {
+    await atM(`${name}：本體${kind} → 馬上提示、留在功能頁、不說沒有權限`, async (timers) => {
+      const s = mlModule();
+      const o = await mlOpen(s, look);
+      await settle(s);
+      assert.equal(mlShown(o.appEl), 'problem');
+      assert.equal(o.hash(), ML_HASH);
+      mlNoWarn();
+      assert.deepEqual(mlCounts(timers), [0, 0]);
+    });
+  }
+
+  await atM(`${name}：正常很快載入 → 沒出現過「載入中…」、計時器清掉、mount 拿到空容器`, async (timers) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    assert.equal(mlShown(o.appEl), 'blank');
+    await s.arrive();
+    assert.deepEqual(s.mounts, [mlBare()]);
+    assert.deepEqual(mlCounts(timers), [0, 0]);
+    assert.equal(mlShown(o.appEl), 'mounted');
+  });
+
+  await atM(`${name}：載入中那幾秒回來 → 「載入中…」先清掉才 mount`, async (timers) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    await timers.fire(ML_DELAY_MS);
+    assert.equal(mlShown(o.appEl), 'loading');
+    await s.arrive();
+    assert.deepEqual(s.mounts, [mlBare()]);
+  });
+
+  await atM(`${name}：「再試一次」檔抓得到 → 只重新整理一次、網址不變、不再 import`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    await s.fail();
+    const net = useNet('manual');
+    assert.deepEqual([net.calls.length, net.reloads], [0, 0], '沒按不做事');
+    const b = mlRetryBtn(o.appEl);
+    for (let i = 0; i < 3; i++) dispatchClick(b);
+    await flush(20);
+    assert.deepEqual(net.names(), FT_PROBE, '連按只確認一次');
+    assert.equal(mlRetryBtn(o.appEl).textContent, '確認中…');
+    await net.release();
+    assert.equal(net.reloads, 1);
+    assert.equal(o.hash(), ML_HASH);
+    assert.equal(s.late.entries.length, 1);
+    assert.equal(net.timers.size, 0);
+  });
+
+  await atM(`${name}：「再試一次」仍抓不到 → 回到同一個提示、連上後再按才重新整理`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    await timers.fire(ENTRY_MS);
+    const net = useNet('offline');
+    await mlClick(mlRetryBtn(o.appEl));
+    assert.equal(net.reloads, 0);
+    assert.equal(mlShown(o.appEl), 'problem');
+    assert.equal(o.hash(), ML_HASH);
+    net.mode = 'ok';
+    await mlClick(mlRetryBtn(o.appEl));
+    assert.equal(net.reloads, 1);
+  });
+
+  await atM(`${name}：「回首頁」→ 回首頁`, async () => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    await s.fail();
+    await mlClick(mlBtn(o.appEl, '回首頁'));
+    assert.equal(o.hash(), '#/home');
+    assert.equal(mlHost(o.appEl), null);
+    mlNoWarn();
+  });
+}
+
+await atM('「再試一次」確認逾時 → 回到同一個提示', async (timers, useNet) => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  await s.fail();
+  const net = useNet('hang');
+  await mlClick(mlRetryBtn(o.appEl));
+  await net.timeout();
+  assert.equal(net.reloads, 0);
+  assert.equal(mlShown(o.appEl), 'problem');
+});
+
+for (const [kind, after] of [['抓得到', 'ok'], ['抓不到', 'offline']]) {
+  await atM(`「再試一次」確認期間本體自己回來（檔${kind}）→ 不重新整理、只 mount 一次`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s);
+    await timers.fire(ENTRY_MS);
+    const net = useNet('manual');
+    net.after = after;
+    await mlClick(mlRetryBtn(o.appEl));
+    await s.arrive();
+    await net.release();
+    assert.equal(net.reloads, 0);
+    assert.equal(s.mounts.length, 1);
+    assert.equal(mlShown(o.appEl), 'mounted');
+  });
+
+  await atM(`「再試一次」確認期間那個請求失敗了（檔${kind}）→ 仍是提示，由確認結果決定`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s);
+    await timers.fire(ENTRY_MS);
+    const net = useNet('manual');
+    net.after = after;
+    await mlClick(mlRetryBtn(o.appEl));
+    await s.fail();
+    assert.equal(mlShown(o.appEl), ML_PROBLEM.join('|').replace('再試一次', '確認中…'), '提示不重畫，鈕維持確認中');
+    await net.release();
+    assert.equal(net.reloads, after === 'ok' ? 1 : 0);
+  });
+}
+
+const ML_VIEWS = [{ id: 'overview', name: '總覽', requires: [] }, { id: 'detail', name: '明細', requires: [] }];
+for (const [kind, keep, leave] of [
+  ['去「我」頁', 0, async () => ftGo('#/account')],
+  ['回首頁', 0, async () => ftGo('#/home')],
+  ['換別的功能', 0, async () => ftGo('#/ft-other/overview')],
+  ['同功能換分頁', 0, async () => ftGo('#/ft-late/detail')],
+  ['離開又回來（保留型）', ML_KEEP_MS, async () => { await ftGo('#/account'); await ftGo(ML_HASH); }],
+  ['登出', 0, async () => { __setTransport(async () => ({ ok: true, data: {} })); await mlClick(mlFind(getAppEl(), 'data-nav', '__logout__')); }]
+]) {
+  await atM(`「再試一次」確認期間${kind} → 不重新整理`, async (timers, useNet) => {
+    const s = mlModule({ __views: ML_VIEWS, ...(keep ? { __keep: keep } : {}) });
+    const o = await mlOpen(s, 'desktop', { others: { 'ft-other': {} } });
+    await timers.fire(ENTRY_MS);
+    const net = useNet('manual');
+    await mlClick(mlRetryBtn(o.appEl));
+    await leave();
+    const before = net.reloads;   // 登出本身會整頁重載
+    await net.release();
+    assert.equal(net.reloads, before);
+    if (keep || kind === '同功能換分頁') {
+      assert.equal(mlShown(o.appEl), 'problem');
+      assert.equal(mlRetryBtn(o.appEl).textContent, '再試一次', '回到可再按');
+      await mlClick(mlRetryBtn(o.appEl));
+      assert.equal(net.reloads, before + 1);
+    }
+  });
+}
+
+for (const [kind, attrs, value] of [
+  ['小幫手打到一半', { 'data-role': 'aih-input' }, '虛構的問題'],
+  ['有對話框開著', { class: 'dialog-overlay' }, '']
+]) {
+  await atM(`功能頁「再試一次」${kind} → 不重新整理、提示按「再試一次」`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s);
+    await s.fail();
+    const net = useNet();
+    ftPut(attrs, value);
+    await mlClick(mlRetryBtn(o.appEl));
+    assert.equal(net.reloads, 0);
+    assert.equal(mlShown(o.appEl), 'problem');
+    assertLatestToast('還有沒送出的內容，處理完再按一次「再試一次」', 'warn');
+  });
+}
+
+await atM('功能頁「再試一次」有保留中的功能 → 先問', async (timers, useNet) => {
+  const s = mlModule();
+  const o = await mlOpen(s, 'desktop', { hash: '#/ft-other/overview', others: { 'ft-other': { __keep: ML_KEEP_MS } } });
+  await ftGo(ML_HASH);
+  await s.fail();
+  const net = useNet();
+  const answer = async (label) => {
+    const dlg = fakeDocument.body.querySelector('.dialog-overlay');
+    assert.ok(dlg, '有跳詢問框');
+    await mlClick(findDescendant(dlg, (n) => n.tagName === 'BUTTON' && n.innerHTML === label));
+  };
+  await mlClick(mlRetryBtn(o.appEl));
+  await answer('先不要');
+  assert.equal(net.reloads, 0);
+  await mlClick(mlRetryBtn(o.appEl));
+  await answer('重新整理');
+  assert.equal(net.reloads, 1);
+});
+
+for (const [kind, settle] of [['回來了', (s) => s.arrive()], ['失敗', (s) => s.fail()]]) {
+  for (const [to, hash] of [['「我」頁', '#/account'], ['別的功能', '#/ft-other/overview']]) {
+    await atM(`載入中就去${to}，之後本體${kind} → 不蓋掉新畫面、計時器清掉`, async (timers) => {
+      const s = mlModule();
+      const o = await mlOpen(s, 'desktop', { others: { 'ft-other': {} } });
+      await ftGo(hash);
+      assert.deepEqual(mlCounts(timers), [0, 0]);
+      await settle(s);
+      assert.equal(s.mounts.length, 0);
+      assert.equal(mlHost(o.appEl), null);
+      assert.equal(mlFind(o.appEl, 'data-role', 'module-load-error'), null);
+      assert.equal(mlFind(o.appEl, 'data-role', 'module-loading'), null);
+      assert.equal(o.hash(), hash);
+      mlNoWarn();
+    });
+  }
+}
+
+await atM('載入中就登出 → 計時器清掉、遲到的本體不 mount', async (timers) => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  assert.deepEqual(mlCounts(timers), [1, 1]);
+  __setTransport(async () => ({ ok: true, data: {} }));
+  await mlClick(mlFind(o.appEl, 'data-nav', '__logout__'));
+  assert.deepEqual(mlCounts(timers), [0, 0]);
+  await s.arrive();
+  assert.equal(s.mounts.length, 0);
+});
+
+await atM('非保留型：離開後再點回來 → 照舊重新載入（新的一輪計時）', async (timers) => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  await timers.fire(ENTRY_MS);
+  await ftGo('#/account');
+  await ftGo(ML_HASH);
+  assert.equal(s.late.entries.length, 2);
+  assert.equal(mlShown(o.appEl), 'blank');
+  assert.deepEqual(mlCounts(timers), [1, 1]);
+});
+
+for (const [kind, settle] of [['逾時', (s, timers) => timers.fire(ENTRY_MS)], ['失敗', (s) => s.fail()]]) {
+  for (const [look, name] of [['desktop', '桌面'], ['mobile', '手機']]) {
+    await atM(`保留型（${name}）：離開後才${kind} → 再點回來看到提示，不是空白`, async (timers) => {
+      const s = mlModule({ __keep: ML_KEEP_MS });
+      const o = await mlOpen(s, look);
+      await mlGo(o, '#/account');
+      await settle(s, timers);
+      assert.equal(mlHost(o.appEl).hidden, true, '藏著的容器，不蓋掉現在的畫面');
+      assert.equal(o.hash(), '#/account');
+      if (o.st) await mlGo(o, '#/apps');
+      await ftGo(ML_HASH);
+      assert.equal(mlShown(o.appEl), 'problem');
+      assert.equal(!!mlHost(o.appEl).hidden, false);
+      mlNoWarn();
+      if (kind === '逾時') {
+        await s.arrive();
+        assert.equal(mlShown(o.appEl), 'mounted');
+        assert.equal(s.mounts.length, 1);
+      }
+    });
+  }
+}
+
+await atM('保留型：藏著的時候本體回來 → mount 一次、回來看到功能不是提示', async (timers) => {
+  const s = mlModule({ __keep: ML_KEEP_MS });
+  const o = await mlOpen(s);
+  await timers.fire(ENTRY_MS);
+  await ftGo('#/account');
+  await s.arrive();
+  await ftGo(ML_HASH);
+  assert.equal(mlShown(o.appEl), 'mounted');
+  assert.equal(s.mounts.length, 1);
+  assert.equal(s.mounts[0].children, 0);
+});
+
+await atM('保留型：載入中離開、保留時間到被卸掉 → 本體計時器一起清掉', async (timers) => {
+  const s = mlModule({ __keep: ML_KEEP_MS });
+  const o = await mlOpen(s);
+  await ftGo('#/account');
+  assert.equal(timers.count(ENTRY_MS), 1, '藏著時照常計時');
+  await timers.fire(ML_KEEP_MS);
+  assert.equal(mlHost(o.appEl), null);
+  assert.deepEqual(mlCounts(timers), [0, 0]);
+  await s.arrive();
+  assert.equal(s.mounts.length, 0);
+});
+
+await atM('同功能換分頁時還在載 → 提示留著，回來後用最新的分頁 mount 一次', async (timers) => {
+  const s = mlModule({ __views: ML_VIEWS });
+  const o = await mlOpen(s);
+  await timers.fire(ENTRY_MS);
+  await ftGo('#/ft-late/detail');
+  assert.equal(mlShown(o.appEl), 'problem');
+  assert.equal(s.late.entries.length, 1);
+  await s.arrive();
+  assert.deepEqual(s.mounts.map((m) => m.view), ['detail']);
+});
+
+// ---- 手機圖示頁 ----
+
+const mlWaitShown = (appEl) => { const w = mlFind(appEl, 'data-role', 'menu-wait'); return !!w && !w.hidden; };
+const mlLoadingCount = (appEl) => findAllDescendants(appEl, (n) => !n.children.length && n.textContent === '載入中…').length;
+const mlTabs = () => [1, 2, 3, 4].map((i) => ({ id: 'd' + i, name: '虛構項目' + i }));
+
+await atM('手機嵌入頁圖示頁：本體不回 → 全程只有一個「載入中…」，圖示頁等待收掉後接著顯示、10 秒後提示；回來後變圖示頁', async (timers) => {
+  const s = mlModule({ __dyn: true }, { onMount: (ctx) => ctx.tabs(mlTabs()) });
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  assert.ok(mlWaitShown(o.appEl));
+  await timers.fire(ML_DELAY_MS);
+  assert.equal(mlLoadingCount(o.appEl), 1, '不重複兩個「載入中…」');
+  assert.equal(mlShown(o.appEl), 'blank');
+  await timers.fire(PROBE_MS);   // 圖示頁等嵌入頁的 8 秒：收掉後不可以露出空白
+  assert.ok(!mlWaitShown(o.appEl));
+  assert.equal(mlShown(o.appEl), 'loading');
+  await timers.fire(ENTRY_MS);
+  assert.equal(mlShown(o.appEl), 'problem');
+  assert.equal(o.hash(), '#/ft-late');
+  mlNoWarn();
+  await s.arrive();
+  assert.equal(s.mounts.length, 1);
+  assert.equal(s.mounts[0].children, 0);
+  assert.ok(icMenu(o.appEl) && !icMenu(o.appEl).hidden, '項目來了自己換回圖示頁');
+  assert.equal(icItems(o.appEl).length, 4);
+});
+
+await atM('手機嵌入頁圖示頁：本體馬上失敗 → 收掉「載入中…」顯示提示；再試一次回到同一個網址', async (timers, useNet) => {
+  const s = mlModule({ __dyn: true });
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  await s.fail();
+  assert.ok(!mlWaitShown(o.appEl));
+  assert.equal(mlLoadingCount(o.appEl), 0);
+  assert.equal(mlShown(o.appEl), 'problem');
+  assert.equal(mlHost(o.appEl).classList.contains('m-behind'), false);
+  const net = useNet();
+  await mlClick(mlRetryBtn(o.appEl));
+  assert.equal(net.reloads, 1);
+  assert.equal(o.hash(), '#/ft-late');
+});
+
+await atM('手機嵌入頁圖示頁：已經知道項目時提示藏在圖示頁後面；點進項目看得到', async (timers) => {
+  let calls = 0;
+  const first = { default: { mount: async (el, ctx) => { ctx.tabs(mlTabs()); } } };
+  const hang = ftDeferred();
+  const s = { body: { __dyn: true, __entry: () => (++calls === 1 ? Promise.resolve(first) : hang.promise) } };
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  assert.equal(icItems(o.appEl).length, 4);
+  await mlGo(o, '#/account');
+  await ftGo('#/ft-late');
+  assert.equal(icItems(o.appEl).length, 4);
+  await timers.fire(ML_DELAY_MS);
+  await timers.fire(ENTRY_MS);
+  assert.ok(icMenu(o.appEl) && !icMenu(o.appEl).hidden, '圖示頁還在');
+  assert.ok(mlHost(o.appEl).classList.contains('m-behind'), '提示不蓋住圖示頁');
+  assert.equal(mlShown(o.appEl), 'problem');
+  await mlClick(icItems(o.appEl)[1]);
+  assert.equal(mlHost(o.appEl).classList.contains('m-behind'), false);
+  assert.equal(mlShown(o.appEl), 'problem');
+  assert.equal(o.hash(), '#/ft-late/d2');
+});
+
+for (const [kind, settle] of [['逾時', (s, timers) => timers.fire(ENTRY_MS)], ['失敗', (s) => s.fail()]]) {
+  await atM(`手機嵌入頁圖示頁（保留型）：離開後才${kind} → 再點回來看到提示，不是「載入中…」也不是空白`, async (timers) => {
+    const s = mlModule({ __dyn: true, __keep: ML_KEEP_MS });
+    const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+    await mlGo(o, '#/account');
+    await settle(s, timers);
+    await ftGo('#/ft-late');
+    assert.ok(!mlWaitShown(o.appEl));
+    assert.equal(mlLoadingCount(o.appEl), 0);
+    assert.equal(mlShown(o.appEl), 'problem');
+    assert.equal(mlHost(o.appEl).classList.contains('m-behind'), false);
+  });
+}
+
+for (const [look, name] of [['mobile', '手機'], ['mobile-old', '手機 ?ui=old']]) {
+  await atM(`${name}圖示頁（一般功能）：點進項目看到提示；返回圖示頁不被蓋住、再點進去還在`, async (timers) => {
+    const views = [1, 2, 3, 4].map((i) => ({ id: 'v' + i, name: '虛構分頁' + i, requires: [] }));
+    const s = mlModule({ __views: views });
+    const o = await mlOpen(s, look, { hash: '#/ft-late' });
+    assert.equal(icItems(o.appEl).length, 4);
+    assert.equal(s.late.entries.length, 0, '圖示頁不靠本體');
+    await mlClick(icItems(o.appEl)[0]);
+    await timers.fire(ML_DELAY_MS);
+    assert.equal(mlShown(o.appEl), 'loading');
+    await timers.fire(ENTRY_MS);
+    assert.equal(mlShown(o.appEl), 'problem');
+    await mlClick(mBack(o.appEl));
+    assert.ok(icMenu(o.appEl), '回到圖示頁');
+    assert.equal(mlHost(o.appEl).hidden, true);
+    await mlClick(icItems(o.appEl)[1]);
+    assert.equal(mlShown(o.appEl), 'problem');
+    assert.equal(mlHost(o.appEl).hidden, false);
+  });
+}
+
+// ---- mount() 自己拋錯（2026-12-24）：留在功能頁放提示卡，不說「沒有權限」 ----
+
+const MF_PROBLEM = ['這個功能出了問題，暫時打不開', '其他功能不受影響。再試一次還是不行的話，請截圖回報。', '再試一次', '回首頁'];
+const mfShown = MF_PROBLEM.join('|');
+const mfError = () => new Error('掛載失敗（測試）');
+const mfThrow = () => { throw mfError(); };              // 同步拋錯
+const mfReject = async () => { throw mfError(); };       // 非同步 reject
+const mfHalf = async (host) => { host.appendChild(fakeDocument.createElement('form')); await null; throw mfError(); };
+const mfCards = (appEl) => findAllDescendants(appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'module-load-error').length;
+const mfForms = (appEl) => findAllDescendants(appEl, (n) => n.tagName === 'FORM').length;
+/** 期間的 console.error 收起來：斷言殼有記下來 */
+async function mfQuiet(fn) {
+  const real = console.error;
+  const logs = [];
+  console.error = (...args) => { logs.push(args.map(String).join(' ')); };
+  try { await fn(); } finally { console.error = real; }
+  return logs;
+}
+
+for (const [look, name] of ML_LOOKS) {
+  for (const [kind, mount] of [['同步拋錯', mfThrow], ['非同步 reject', mfReject], ['畫到一半才拋錯', mfHalf]]) {
+    await atM(`${name}：mount ${kind} → 留在功能頁、提示卡、不說沒有權限`, async (timers) => {
+      const s = mlModule();
+      const o = await mlOpen(s, look);
+      const logs = await mfQuiet(() => s.late.arrive(0, { mount }));
+      assert.equal(mlShown(o.appEl), mfShown, '只有提示卡：畫到一半的清掉、沒有錯誤原文');
+      assert.equal(mlHost(o.appEl).children.length, 1);
+      assert.equal(mfForms(o.appEl), 0);
+      assert.equal(!!mlHost(o.appEl).hidden, false);
+      assert.equal(o.hash(), ML_HASH);
+      mlNoWarn();
+      assert.ok(logs.some((x) => x.includes('模組掛載失敗') && x.includes('掛載失敗（測試）')), 'console.error 照舊');
+      for (const label of ['再試一次', '回首頁']) assert.ok(mlBtn(o.appEl, label).classList.contains('btn'));
+      assert.deepEqual(mlCounts(timers), [0, 0]);
+      await mlClick(mlBtn(o.appEl, '回首頁'));
+      assert.equal(o.hash(), '#/home');
+      assert.equal(mlHost(o.appEl), null);
+      assert.equal(mfCards(o.appEl), 0);
+    });
+  }
+}
+
+await atM('mount 拋錯後模組遲到的程式寫舊容器 → 提示卡不受影響', async () => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  let old = null;
+  await mfQuiet(() => s.late.arrive(0, { mount: async (host) => { old = host; throw mfError(); } }));
+  old.innerHTML = '';
+  old.appendChild(fakeDocument.createElement('form'));
+  assert.equal(mlShown(o.appEl), mfShown);
+  assert.equal(mfForms(o.appEl), 0);
+});
+
+for (const [kind, unmount] of [
+  ['正常', (host) => {}],
+  ['會清掉容器', (host) => { host.innerHTML = ''; }],
+  ['自己也拋錯', () => { throw new Error('卸載也失敗（測試）'); }],
+  ['非同步、之後才清容器', async (host) => { await flush(2); host.innerHTML = ''; }],
+  ['非同步 reject', async () => { throw new Error('卸載也失敗（測試）'); }],
+  ['永遠不回', () => new Promise(() => {})]
+]) {
+  await atM(`mount 拋錯 → 叫一次 unmount（${kind}）、提示卡還在；離開不再叫`, async () => {
+    const s = mlModule();
+    const o = await mlOpen(s);
+    let held = null;
+    let calls = 0;
+    await mfQuiet(async () => {
+      await s.late.arrive(0, { mount: async (host) => { held = host; throw mfError(); }, unmount: () => { calls += 1; return unmount(held); } });
+      await flush(20);
+    });
+    assert.equal(calls, 1);
+    assert.equal(mlShown(o.appEl), mfShown);
+    await ftGo('#/account');
+    await ftGo('#/home');
+    assert.equal(calls, 1, '離開不重複卸載');
+    assert.equal(mfCards(o.appEl), 0);
+  });
+}
+
+await atM('mount 拋錯的提示卡：同功能換分頁 → 不拋錯、卡留著、不叫 onRoute', async () => {
+  const s = mlModule({ __views: ML_VIEWS });
+  const o = await mlOpen(s);
+  let routed = 0;
+  await mfQuiet(() => s.late.arrive(0, { mount: mfReject, onRoute: () => { routed += 1; } }));
+  await ftGo('#/ft-late/detail');
+  assert.equal(mlShown(o.appEl), mfShown);
+  assert.equal(o.hash(), '#/ft-late/detail');
+  assert.equal(routed, 0);
+});
+
+await atM('mount 拋錯後沒有權限／不存在的網址仍是「沒有權限」回首頁', async () => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  await mfQuiet(() => s.late.arrive(0, { mount: mfReject }));
+  await ftGo('#/ft-late/no-such');
+  assert.equal(o.hash(), '#/home');
+  assertLatestToast('沒有權限', 'warn');
+});
+
+for (const [to, hash] of [['「我」頁', '#/account'], ['別的功能', '#/ft-other/overview'], ['首頁', '#/home']]) {
+  await atM(`mount 還沒完就去${to}，之後才拋錯（一般型）→ 不蓋新畫面、照樣卸載一次`, async () => {
+    const s = mlModule();
+    const o = await mlOpen(s, 'desktop', { others: { 'ft-other': {} } });
+    const d = ftDeferred();
+    let calls = 0;
+    await s.late.arrive(0, { mount: () => d.promise, unmount: () => { calls += 1; } });
+    await ftGo(hash);
+    await mfQuiet(async () => { d.rej(mfError()); await flush(20); });
+    assert.equal(o.hash(), hash);
+    assert.equal(mlHost(o.appEl), null);
+    assert.equal(mfCards(o.appEl), 0);
+    assert.equal(calls, 1);
+    mlNoWarn();
+  });
+}
+
+for (const [look, name] of [['desktop', '桌面'], ['mobile', '手機']]) {
+  await atM(`保留型（${name}）：離開後 mount 才拋錯 → 再點回來看到提示卡，不是空白`, async (timers) => {
+    const s = mlModule({ __keep: ML_KEEP_MS });
+    const o = await mlOpen(s, look);
+    const d = ftDeferred();
+    let calls = 0;
+    await s.late.arrive(0, { mount: (host) => { host.appendChild(fakeDocument.createElement('form')); return d.promise; }, unmount: () => { calls += 1; } });
+    await mlGo(o, '#/account');
+    await mfQuiet(async () => { d.rej(mfError()); await flush(20); });
+    assert.equal(mlHost(o.appEl).hidden, true, '藏著的容器，不蓋掉現在的畫面');
+    assert.equal(o.hash(), '#/account');
+    if (o.st) await mlGo(o, '#/apps');
+    await ftGo(ML_HASH);
+    assert.equal(mlShown(o.appEl), mfShown);
+    assert.equal(!!mlHost(o.appEl).hidden, false);
+    assert.equal(mfForms(o.appEl), 0);
+    mlNoWarn();
+    await timers.fire(ML_KEEP_MS);
+    await ftGo('#/account');
+    await timers.fire(ML_KEEP_MS);
+    assert.equal(mlHost(o.appEl), null, '保留時間到照常拿掉');
+    assert.equal(calls, 1, '不重複卸載');
+  });
+}
+
+await atM('舊的那次 mount 遲到失敗、同一功能已經重新掛好 → 不卸載到新的那份', async () => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  const d = ftDeferred();
+  let mounts = 0;
+  let calls = 0;
+  await s.late.arrive(0, { mount: (host) => { mounts += 1; if (mounts === 1) return d.promise; host.appendChild(fakeDocument.createElement('form')); return undefined; }, unmount: () => { calls += 1; } });
+  await ftGo('#/account');
+  await ftGo(ML_HASH);
+  assert.equal(mounts, 2);
+  await mfQuiet(async () => { d.rej(mfError()); await flush(20); });
+  assert.equal(calls, 0);
+  assert.equal(mlShown(o.appEl), 'mounted');
+});
+
+await atM('mount 還沒完就登出，之後才拋錯 → 不寫任何東西', async () => {
+  const s = mlModule({ __keep: ML_KEEP_MS });
+  const o = await mlOpen(s);
+  const d = ftDeferred();
+  await s.late.arrive(0, { mount: () => d.promise });
+  __setTransport(async () => ({ ok: true, data: {} }));
+  await mlClick(mlFind(o.appEl, 'data-nav', '__logout__'));
+  await mfQuiet(async () => { d.rej(mfError()); await flush(20); });
+  assert.equal(mfCards(getAppEl()), 0);
+  mlNoWarn();
+});
+
+for (const [look, name] of [['desktop', '桌面'], ['mobile', '手機']]) {
+  await atM(`${name}：mount 拋錯後「再試一次」檔抓得到 → 重新整理一次、網址不變`, async (timers, useNet) => {
+    const s = mlModule();
+    const o = await mlOpen(s, look);
+    await mfQuiet(() => s.late.arrive(0, { mount: mfReject }));
+    const net = useNet('offline');
+    await mlClick(mlRetryBtn(o.appEl));
+    assert.equal(net.reloads, 0);
+    assert.equal(mlShown(o.appEl), mfShown);
+    net.mode = 'ok';
+    await mlClick(mlRetryBtn(o.appEl));
+    assert.equal(net.reloads, 1);
+    assert.equal(o.hash(), ML_HASH);
+  });
+}
+
+await atM('mount 拋錯後「再試一次」確認中離開 → 不重新整理', async (timers, useNet) => {
+  const s = mlModule();
+  const o = await mlOpen(s);
+  await mfQuiet(() => s.late.arrive(0, { mount: mfReject }));
+  const net = useNet('manual');
+  await mlClick(mlRetryBtn(o.appEl));
+  await ftGo('#/account');
+  await net.release();
+  assert.equal(net.reloads, 0);
+});
+
+await atM('手機嵌入頁圖示頁：還在等項目時 mount 拋錯 → 收掉「載入中…」、看得到提示卡', async (timers) => {
+  const s = mlModule({ __dyn: true });
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  assert.ok(mlWaitShown(o.appEl));
+  await mfQuiet(() => s.late.arrive(0, { mount: mfHalf }));
+  assert.ok(!mlWaitShown(o.appEl));
+  assert.equal(mlLoadingCount(o.appEl), 0);
+  assert.equal(mlShown(o.appEl), mfShown);
+  assert.equal(mlHost(o.appEl).classList.contains('m-behind'), false);
+  assert.equal(o.hash(), '#/ft-late');
+});
+
+await atM('手機嵌入頁圖示頁：交出項目後才拋錯 → 圖示頁照舊（同 load.fail），點進項目看得到提示卡、卡留著', async () => {
+  const s = mlModule({ __dyn: true });
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  await mfQuiet(() => s.late.arrive(0, { mount: async (host, ctx) => { ctx.tabs(mlTabs()); throw mfError(); } }));
+  assert.ok(icMenu(o.appEl) && !icMenu(o.appEl).hidden);
+  assert.ok(mlHost(o.appEl).classList.contains('m-behind'));
+  assert.equal(mlShown(o.appEl), mfShown);
+  await mlClick(icItems(o.appEl)[1]);
+  assert.equal(mlHost(o.appEl).classList.contains('m-behind'), false);
+  assert.equal(mlShown(o.appEl), mfShown);
+  assert.equal(o.hash(), '#/ft-late/d2');
+});
+
+await atM('手機圖示頁（一般功能）：回到圖示頁後 mount 才拋錯 → 圖示頁不動，點進項目看得到提示卡', async () => {
+  const views = [1, 2, 3, 4].map((i) => ({ id: 'v' + i, name: '虛構分頁' + i, requires: [] }));
+  const s = mlModule({ __views: views });
+  const o = await mlOpen(s, 'mobile', { hash: '#/ft-late' });
+  await mlClick(icItems(o.appEl)[0]);
+  const d = ftDeferred();
+  await s.late.arrive(0, { mount: () => d.promise });
+  await mlClick(mBack(o.appEl));
+  await mfQuiet(async () => { d.rej(mfError()); await flush(20); });
+  assert.ok(icMenu(o.appEl), '圖示頁還在');
+  assert.equal(mlHost(o.appEl).hidden, true);
+  await mlClick(icItems(o.appEl)[1]);
+  assert.equal(mlHost(o.appEl).hidden, false);
+  assert.equal(mlShown(o.appEl), mfShown);
+});
+
+// ============================================================
+// 2026-12-24 manifest 下載失敗／驗證不過的功能：開它的網址不可以寫「沒有權限」
+// ============================================================
+
+const MB_MSG = '這個功能暫時載入不了，請關掉這個頁面，重新打開再試';
+const mbToasts = () => { const stack = findToastStack(); return stack ? stack.children.map((x) => x.innerHTML) : []; };
+const MB_KINDS = [
+  ['下載失敗', () => Promise.reject(new TypeError('Failed to fetch dynamically imported module（測試）'))],
+  ['驗證不過', () => Promise.resolve({ default: { id: 'mb-bad' } })],
+  ['沒有 export default', () => Promise.resolve({})]
+];
+const mbOk = () => makeManifest({ id: 'mb-ok', ns: 'mbok', requires: ['mbok.read'], views: [{ id: 'overview', name: '總覽', requires: [] }, { id: 'priv', name: '私有', requires: ['mbok.write'] }], body: { mount: async (host) => { host.appendChild(fakeDocument.createElement('form')); } } });
+const mbBad = () => makeManifest({ id: 'mb-bad', ns: 'mbbad', requires: ['mbbad.read'], views: [{ id: 'overview', name: '總覽', requires: [] }], body: { mount: async () => undefined } });
+const mbPerms = ['mbok.read', 'mbbad.read'];
+
+/** state：直接放進第一筆歷史的標籤（手機重整後，殼的標籤還在） */
+async function mbOpen(load, { mobile, hash = '#/home', state } = {}) {
+  await resetGlobalState();
+  MODULES.push({ id: 'mb-ok', load: () => Promise.resolve({ default: mbOk() }) }, { id: 'mb-bad', load });
+  seedSession({ id: 'u-mb', name: '虛構同仁', role: 'manager', node: '' }, mbPerms);
+  let st = null;
+  if (mobile) { st = makePhone(hash); if (state) st.list[0].state = state; } else fakeWindow.location.hash = hash;
+  const win = fakeWindow;
+  await mfQuiet(async () => { await freshShellImport(); await flush(20); });
+  return { appEl: getAppEl(), st, hash: () => (st ? st.list[st.i].hash : win.location.hash) };
+}
+const mbGo = async (hash) => { fakeWindow.location.hash = hash; await flush(20); };
+const mbMounted = (appEl) => !!findDescendant(appEl, (n) => n.getAttribute && (n.getAttribute('data-host') === 'mb-ok' || n.getAttribute('data-keep') === 'mb-ok'));
+
+for (const [kind, load] of MB_KINDS) {
+  for (const [name, mobile] of [['電腦', false], ['手機', true]]) {
+    await atM(`${name}：manifest ${kind} → 直接開它的網址：新提示、回首頁`, async () => {
+      for (const hash of ['#/mb-bad', '#/mb-bad/overview', '#/mb-bad/whatever?x=1']) {
+        const o = await mbOpen(load, { mobile, hash });
+        assert.equal(o.hash(), '#/home', hash);
+        assert.deepEqual(mbToasts(), [MB_MSG], hash);
+      }
+    });
+
+    await atM(`${name}：manifest ${kind} → 開著系統時換到它的網址：新提示、回首頁；其他功能照常`, async () => {
+      const o = await mbOpen(load, { mobile });
+      assert.deepEqual(mbToasts(), [], '首頁不多加提示');
+      await mbGo('#/mb-bad/overview');
+      assert.equal(o.hash(), '#/home');
+      assert.deepEqual(mbToasts(), [MB_MSG]);
+      await mbGo('#/mb-ok/overview');
+      assert.equal(o.hash(), '#/mb-ok/overview');
+      assert.ok(mbMounted(o.appEl), '其他功能照常掛載');
+      assert.deepEqual(mbToasts(), [MB_MSG], '沒有多的提示');
+    });
+
+    await atM(`${name}：manifest ${kind} 時，沒權限的分頁、不存在的分頁、亂打的網址仍是「沒有權限」`, async () => {
+      for (const hash of ['#/mb-ok/priv', '#/mb-ok/no-such', '#/no-such-module', '#/no-such-module/overview']) {
+        const o = await mbOpen(load, { mobile });
+        await mbGo(hash);
+        assert.equal(o.hash(), '#/home', hash);
+        assert.deepEqual(mbToasts(), ['沒有權限'], hash);
+      }
+    });
+  }
+
+  for (const [lvl, label, hash] of [
+    ['項目頁', { ma: 1, pos: 1, lvl: 'item', mod: 'mb-bad', page: 'home', base: 0, up: 0 }, '#/mb-bad/overview'],
+    ['圖示頁', { ma: 1, pos: 1, lvl: 'menu', mod: 'mb-bad', page: 'home', base: 0, up: 0 }, '#/mb-bad']
+  ]) {
+    await atM(`手機：停在${lvl}重新整理、這次 manifest ${kind} → 新提示、回首頁`, async () => {
+      const o = await mbOpen(load, { mobile: true, hash, state: label });
+      assert.equal(o.hash(), '#/home');
+      assert.deepEqual(mbToasts(), [MB_MSG]);
+    });
+  }
+}
+
+await atM('手機：停在項目頁重新整理、權限剛被拿掉 → 仍是「沒有權限」回首頁', async () => {
+  const label = { ma: 1, pos: 1, lvl: 'item', mod: 'mb-ok', page: 'home', base: 0, up: 0 };
+  const o = await mbOpen(() => Promise.resolve({ default: mbBad() }), { mobile: true, hash: '#/mb-ok/priv', state: label });
+  assert.equal(o.hash(), '#/home');
+  assert.deepEqual(mbToasts(), ['沒有權限']);
+});
+
+await atM('manifest 正常但整個功能沒權限 → 仍是「沒有權限」', async () => {
+  await resetGlobalState();
+  MODULES.push({ id: 'mb-ok', load: () => Promise.resolve({ default: mbOk() }) }, { id: 'mb-bad', load: () => Promise.resolve({ default: mbBad() }) });
+  seedSession({ id: 'u-mb', name: '虛構同仁', role: 'manager', node: '' }, ['mbok.read']);
+  await freshShellImport();
+  await flush(20);
+  await mbGo('#/mb-bad/overview');
+  assert.equal(fakeWindow.location.hash, '#/home');
+  assert.deepEqual(mbToasts(), ['沒有權限']);
+});
+
+for (const [kind, secondOk] of [['這次載得到', true], ['這次還是失敗', false]]) {
+  await atM(`登出再登入（${kind}）→ 以新的清單為準`, async () => {
+    let fail = true;
+    const o = await mbOpen(() => (fail ? Promise.reject(new TypeError('Failed to fetch（測試）')) : Promise.resolve({ default: mbBad() })));
+    __setTransport(async (req) => (req.action === 'login'
+      ? { ok: true, data: { token: 'tok-mb2', user: { id: 'u-mb2', name: '虛構二號', role: 'manager', node: '' }, perms: ['mbok.read'] } }
+      : { ok: true, data: {} }));
+    await mlClick(mlFind(o.appEl, 'data-nav', '__logout__'));
+    fail = !secondOk;
+    o.appEl.querySelector('#login-username').value = 'u-mb2';
+    o.appEl.querySelector('#login-password').value = 'password-for-test';
+    await mfQuiet(async () => {
+      o.appEl.querySelector('[data-role="form"]').dispatchEvent(makeEvent('submit', { preventDefault() {} }));
+      await flush(30);
+    });
+    assert.equal(o.appEl.querySelector('#login-username'), null, '登入成功');
+    await mbGo('#/mb-bad/overview');
+    assert.equal(o.hash(), '#/home');
+    assert.equal(mbToasts().at(-1), secondOk ? '沒有權限' : MB_MSG);
+  });
+}
+
+await atM('registry：每列的 id 與那份 manifest 的 id 相同、不重複', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../platform/registry.js', import.meta.url), 'utf8');
+  const rows = [...src.matchAll(/\{ id: '([^']+)', load: \(\) => import\('(\.\.\/modules\/[^']+\/manifest\.js)'\) \}/g)];
+  assert.equal(rows.length, (src.match(/import\('\.\.\/modules\//g) || []).length, '每一列都有 id');
+  for (const [, id, path] of rows) {
+    const mod = await import(new URL(path, new URL('../platform/registry.js', import.meta.url)).href);
+    assert.equal(mod.default.id, id, path);
+  }
+  assert.equal(new Set(rows.map((r) => r[1])).size, rows.length);
+});
+
+// ============================================================
+// 2026-12-24 我的資料 → 設定：清單不可卡在「讀取中…」，讀不到的功能原本關掉的提醒不可以被存檔打開
+// ============================================================
+
+const AP_NOTE = (n) => `${n} 個功能暫時讀不到，它們的提醒設定維持原樣。`;
+const AP_ALL_FAIL = '功能清單暫時讀不到，請稍後再試。';
+const AP_NONE = '你目前用得到的功能都不會跳提醒，沒有要設定的。';
+const AP_ON = { alerts: async () => [] };
+const apDept = (dept) => ({ __manifest: { dept } });
+/** ctx.api 要打得到平台後端的假模組（ns＝backend＝platform，同真的「我的資料」） */
+const AP_PLATFORM = { ns: 'platform', backend: 'platform', requires: ['platform.read'] };
+
+/** 開「我的資料 → 設定」（真的 settings.js ＋殼的 ctx.alertPrefs）。saves＝送出的 alerts_off；manual＝存檔回應由測試放行 */
+async function apOpen(bodies, { muted = [], manual = false, look = 'desktop' } = {}) {
+  const s = { saves: [], release: [] };
+  const me = {
+    __manifest: { ...AP_PLATFORM, alertSettings: true },
+    mount: async (el, ctx) => { s.stop = mountSettings(el, ctx); },
+    unmount: () => { if (s.stop) s.stop(); }
+  };
+  const mobile = look === 'mobile';
+  const appEl = await ftOpen({ me, ...bodies }, {
+    muted, hash: '#/me/overview', oldUi: look.endsWith('-old'),
+    before: () => {
+      fakeWindow.localStorage = localStorage;
+      fakeDocument.head = fakeDocument.createElement('head');   // 存檔後重算提醒會預載程式檔
+      const guard = globalThis.fetch;
+      globalThis.fetch = (url, opts) => {
+        let req = null;
+        try { req = JSON.parse(opts.body); } catch (e) { req = null; }
+        if (!req || req.action !== 'myPrefsSave') return guard(url, opts);
+        s.saves.push([...req.payload.alerts_off].sort());
+        const res = () => ({ status: 200, json: async () => ({ ok: true, data: { alerts_off: req.payload.alerts_off, updated_at: '2026-12-24 10:00:00' } }) });
+        if (!manual) return Promise.resolve(res());
+        return new Promise((done) => s.release.push(async (ok = true) => { done(ok ? res() : { status: 200, json: async () => ({ ok: false, error: '系統忙碌（測試）' }) }); await flush(20); }));
+      };
+      if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
+    }
+  });
+  s.appEl = appEl;
+  return s;
+}
+
+const apRows = (s) => findAllDescendants(s.appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-pref').map((n) => n.getAttribute('data-module'));
+const apBox = (s, id) => findDescendant(s.appEl, (n) => n.tagName === 'INPUT' && n.getAttribute('data-mod') === id);
+const apLine = (s, text) => findDescendant(s.appEl, (n) => n.tagName === 'P' && n.textContent === text);
+const apNotes = (s) => findAllDescendants(s.appEl, (n) => n.tagName === 'P' && /讀不到|讀取中|都不會跳提醒/.test(n.textContent)).map((n) => n.textContent);
+const apGroups = (s) => findAllDescendants(s.appEl, (n) => n.classList && n.classList.contains('ap-grp'))
+  .map((g) => [findDescendant(g, (n) => n.tagName === 'H3').textContent, ...findAllDescendants(g, (n) => n.getAttribute('data-role') === 'alert-pref').map((n) => n.getAttribute('data-module'))]);
+async function apToggle(s, id) {
+  const box = apBox(s, id);
+  assert.ok(box, `找得到開關 ${id}`);
+  box.checked = !box.checked;
+  box.dispatchEvent({ type: 'change', target: box, bubbles: true });
+  await flush(20);
+}
+
+for (const [look, name] of [['desktop', '桌面'], ['desktop-old', '桌面 ?ui=old'], ['mobile', '手機']]) {
+  await atM(`設定（${name}）：一個功能一直不回 → 時限到先列讀得到的，下方寫 1 個讀不到`, async (timers) => {
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': ftLate().body }, { look });
+    assert.deepEqual(apNotes(s), ['讀取中…']);
+    await timers.fire(ENTRY_MS);
+    assert.deepEqual(apRows(s), ['ft-on']);
+    assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+    assert.equal(timers.count(ENTRY_MS), 0);
+  });
+}
+
+await atM('設定：載入失敗的功能寫讀不到、不顯示開關（不用等時限）', async (timers) => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-bad': ftBroken().body, 'ft-bad2': ftBroken().body });
+  assert.deepEqual(apRows(s), ['ft-on']);
+  assert.deepEqual(apNotes(s), [AP_NOTE(2)]);
+  assert.equal(timers.count(ENTRY_MS), 0);
+});
+
+for (const [kind, make] of [['載入失敗', () => ftBroken().body], ['超過時限', () => ftLate().body]]) {
+  await atM(`設定：${kind}的功能原本是關的，切換別的開關 → 送出的 alerts_off 仍含它；沒權限的功能也保留`, async (timers) => {
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-two': AP_ON, 'ft-hide': make() }, { muted: ['ft-hide', 'ft-gone', 'ft-two'] });
+    await timers.fire(ENTRY_MS);
+    await apToggle(s, 'ft-on');
+    assert.deepEqual(s.saves, [['ft-gone', 'ft-hide', 'ft-on', 'ft-two']]);
+    await apToggle(s, 'ft-two');
+    assert.deepEqual(s.saves[1], ['ft-gone', 'ft-hide', 'ft-on'], '畫面上打開的那個要拿掉');
+  });
+}
+
+await atM('設定：全部讀得到時，沒權限功能原本關掉的也保留', async () => {
+  const s = await apOpen({ 'ft-on': AP_ON }, { muted: ['ft-gone'] });
+  await apToggle(s, 'ft-on');
+  assert.deepEqual(s.saves, [['ft-gone', 'ft-on']]);
+});
+
+await atM('設定：連續切兩個開關（第一個還在存）→ 第二次送出兩個都在，藏著的也在', async (timers) => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-two': AP_ON, 'ft-hide': ftBroken().body }, { muted: ['ft-hide'], manual: true });
+  await apToggle(s, 'ft-on');
+  await apToggle(s, 'ft-two');
+  assert.equal(s.saves.length, 1);
+  await s.release[0]();
+  await s.release[1]();
+  assert.deepEqual(s.saves, [['ft-hide', 'ft-on'], ['ft-hide', 'ft-on', 'ft-two']]);
+});
+
+await atM('設定：存檔失敗照舊退回原狀', async () => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-hide': ftBroken().body }, { muted: ['ft-hide'], manual: true });
+  await apToggle(s, 'ft-on');
+  await s.release[0](false);
+  assert.equal(apBox(s, 'ft-on').checked, true);
+  assert.equal(apBox(s, 'ft-on').disabled, false);
+});
+
+await atM('設定：遲到載入完成 → 補上那一列（順序照原規則），原有開關不重畫、存檔中的狀態不動', async (timers) => {
+  const lateA = ftLate();
+  const lateB = ftLate();
+  const lateQuiet = ftLate({ hooks: {} });
+  const s = await apOpen({
+    'ft-a': { ...AP_ON, ...apDept('hr') },
+    'ft-b': { ...lateB.body, ...apDept('hr') },
+    'ft-c': { ...AP_ON, ...apDept('hr') },
+    'ft-d': { ...lateA.body, ...apDept('ops') },
+    'ft-q': lateQuiet.body,
+    'ft-z': { ...AP_ON, ...apDept('it') }
+  }, { muted: ['ft-b'], manual: true });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apGroups(s), [['人資部門', 'ft-a', 'ft-c'], ['資訊部門', 'ft-z']]);
+  assert.deepEqual(apNotes(s), [AP_NOTE(3)]);
+  const before = apBox(s, 'ft-a');
+  await apToggle(s, 'ft-a');
+  assert.equal(before.disabled, true, '存檔中');
+  await lateB.arrive();
+  assert.deepEqual(apGroups(s), [['人資部門', 'ft-a', 'ft-b', 'ft-c'], ['資訊部門', 'ft-z']]);
+  assert.equal(apBox(s, 'ft-b').checked, false, '原本關掉的補上來仍是關的');
+  assert.equal(apBox(s, 'ft-a'), before, '原有開關是同一個節點');
+  assert.deepEqual([before.disabled, before.checked], [true, false]);
+  assert.deepEqual(apNotes(s), [AP_NOTE(2)]);
+  await lateA.arrive();
+  assert.deepEqual(apGroups(s), [['營運部門', 'ft-d'], ['人資部門', 'ft-a', 'ft-b', 'ft-c'], ['資訊部門', 'ft-z']]);
+  await lateQuiet.arrive();
+  assert.deepEqual(apNotes(s), [], '不會跳提醒的功能回來：只扣件數');
+  assert.equal(apRows(s).length, 5);
+  await s.release[0]();
+  assert.equal(before.disabled, false);
+  await apToggle(s, 'ft-b');
+  await s.release[1]();
+  assert.deepEqual(s.saves[1], ['ft-a'], '補上來的開關能存');
+});
+
+await atM('設定：遲到的才載入失敗 → 維持讀不到', async (timers) => {
+  const late = ftLate();
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': late.body });
+  await timers.fire(ENTRY_MS);
+  await late.fail();
+  assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+  assert.deepEqual(apRows(s), ['ft-on']);
+});
+
+await atM('設定：全部讀不到 → 不寫「都不會跳提醒」；遲到回來補出完整清單', async (timers) => {
+  const one = ftLate();
+  const two = ftLate();
+  const s = await apOpen({ 'ft-a': one.body, 'ft-b': two.body });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apNotes(s), [AP_ALL_FAIL]);
+  await two.arrive();
+  assert.deepEqual(apRows(s), ['ft-b']);
+  assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+  await one.arrive();
+  assert.deepEqual(apRows(s), ['ft-a', 'ft-b']);
+  assert.deepEqual(apNotes(s), []);
+  await apToggle(s, 'ft-a');
+  assert.deepEqual(s.saves, [['ft-a']]);
+});
+
+await atM('設定：讀不到的回來後都不會跳提醒 → 才寫「都不會跳提醒」', async (timers) => {
+  const one = ftLate({ hooks: {} });
+  const s = await apOpen({ 'ft-a': one.body });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apNotes(s), [AP_ALL_FAIL]);
+  await one.arrive();
+  assert.deepEqual(apNotes(s), [AP_NONE]);
+});
+
+await atM('設定：全部正常 → 跟原本一樣（沒有多的行、沒有等時限）', async (timers) => {
+  const s = await apOpen({ 'ft-a': AP_ON, 'ft-b': AP_ON, 'ft-quiet': {} });
+  assert.deepEqual(apRows(s), ['ft-a', 'ft-b']);
+  assert.deepEqual(apNotes(s), []);
+  const wrap = findDescendant(s.appEl, (n) => n.classList && n.classList.contains('ap-wrap'));
+  assert.deepEqual(wrap.children.map((n) => n.className), ['card', 'card ap-grp']);
+  assert.equal(timers.count(ENTRY_MS), 0);
+  const none = await apOpen({ 'ft-quiet': {} });
+  assert.deepEqual(apNotes(none), [AP_NONE]);
+});
+
+for (const [kind, leave] of [
+  ['離開設定頁', async () => ftGo('#/account')],
+  ['登出', async (s) => { __setTransport(async () => ({ ok: true, data: {} })); await mlClick(mlFind(s.appEl, 'data-nav', '__logout__')); }]
+]) {
+  await atM(`設定：${kind}後遲到的結果不寫入`, async (timers) => {
+    const late = ftLate();
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': late.body });
+    await timers.fire(ENTRY_MS);
+    const box = apBox(s, 'ft-on');
+    let host = box;
+    while (host && !(host.getAttribute && host.getAttribute('data-host') === 'me')) host = host.parentNode;
+    await leave(s);
+    await late.arrive();
+    assert.equal(findDescendant(host, (n) => n.tagName === 'INPUT' && n.getAttribute('data-mod') === 'ft-hang'), null);
+    assert.equal(timers.count(ENTRY_MS), 0);
+  });
+}
+
+// ============================================================
+// 2026-12-24 外部審查（#278＋#280）：重試中換頁、整頁一把鎖、登出中不重新整理、首頁併請求要收掉
+// ============================================================
+
+for (const [when, order] of [['確認還沒完新的一輪就失敗', 'fail-first'], ['確認先結束、新的一輪才失敗', 'probe-first'], ['確認一直沒回、新的一輪先失敗', 'no-probe']]) {
+  for (const [look, opts] of [['桌面', {}], ['手機 ?ui=old', { mobile: true, oldUi: true }]]) {
+    await atM(`審查1（${look}）：首頁「再讀一次」確認中切到待處理，${when} → 有結果，不停在讀取中`, async (timers, useNet) => {
+      const late = ftLate({ shared: false });
+      const appEl = await ftOpen({ 'ft-late': late.body }, opts);
+      await late.fail(0);
+      const net = useNet('manual');
+      await ftRetry(appEl, 'ft-late');
+      await ftGo('#/todo');
+      assert.ok(late.entries.length > 1, '待處理頁重新載入本體');
+      const failNew = async () => { for (let i = 1; i < late.entries.length; i++) await late.fail(i); };
+      if (order === 'probe-first') { await net.release(); await failNew(); } else await failNew();
+      if (order === 'fail-first') await net.release();
+      assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+      assert.equal(net.reloads, 0);
+    });
+  }
+}
+
+await atM('審查1：確認中切到待處理、新的一輪一直不回 → 時限到讀不到', async (timers, useNet) => {
+  const late = ftLate({ shared: false });
+  const appEl = await ftOpen({ 'ft-late': late.body });
+  await late.fail(0);
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-late');
+  await ftGo('#/todo');
+  await net.release();
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(ftList(appEl).empty, [[FT_FAIL, false]]);
+});
+
+const probed = (net) => [...new Set(net.calls.map((c) => c.name).filter((n) => n !== '/').map((n) => n.split('/')[1]))].sort();
+
+for (const [kind, mode, reloads] of [['抓得到', 'ok', 1], ['抓不到', 'offline', 0]]) {
+  await atM(`審查2：首頁兩張卡連按（檔${kind}）→ 只確認一組，另一張維持「再讀一次」`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-a': ftBroken().body, 'ft-b': ftBroken().body });
+    const net = useNet('manual');
+    net.after = mode;
+    await ftRetry(appEl, 'ft-a');
+    await ftRetry(appEl, 'ft-b');
+    assert.deepEqual(probed(net), ['ft-a']);
+    assert.deepEqual(ftCard(appEl, 'ft-b'), ['暫時讀不到']);
+    assert.ok(ftHasRetry(appEl, 'ft-b'));
+    await net.release();
+    assert.equal(net.reloads, reloads);
+    if (!reloads) {   // 鎖放掉了：另一張可以按
+      net.mode = 'ok';
+      await ftRetry(appEl, 'ft-b');
+      assert.equal(net.reloads, 1);
+    }
+  });
+}
+
+await atM('審查2：首頁確認中點進壞掉的功能按「再試一次」→ 不發第二組、鈕維持可按', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-b': ftBroken().body });
+  const net = useNet('manual');
+  await ftRetry(appEl, 'ft-b');
+  await ftGo('#/ft-late/overview');
+  await mlClick(mlRetryBtn(appEl));
+  assert.deepEqual(probed(net), ['ft-b']);
+  assert.equal(mlRetryBtn(appEl).textContent, '再試一次');
+  await net.release();
+  assert.equal(net.reloads, 0);
+  await mlClick(mlRetryBtn(appEl));
+  assert.equal(net.reloads, 1);
+});
+
+await atM('審查2：功能頁確認中回首頁按「再讀一次」→ 不發第二組、卡片不停在讀取中', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body, 'ft-b': ftBroken().body }, { hash: '#/ft-late/overview' });
+  Object.assign(fakeWindow.location, { pathname: '/', search: '' });
+  const net = useNet('manual');
+  await mlClick(mlRetryBtn(appEl));
+  await ftGo('#/home');
+  await ftRetry(appEl, 'ft-b');
+  assert.deepEqual(probed(net), ['ft-late']);
+  assert.deepEqual(ftCard(appEl, 'ft-b'), ['暫時讀不到']);
+  await net.release();
+  assert.equal(net.reloads, 0);
+});
+
+const slowLogout = () => {
+  const d = ftDeferred();
+  __setTransport(async (req) => (req.action === 'logout' ? d.promise : { ok: true, data: {} }));
+  return async () => { d.res({ ok: true, data: {} }); await flush(20); };
+};
+
+for (const where of ['首頁', '功能頁']) {
+  await atM(`審查3：${where}確認中按登出，後端還沒回時確認成功 → 不重新整理`, async (timers, useNet) => {
+    const appEl = await ftOpen({ 'ft-late': ftBroken().body }, where === '首頁' ? {} : { hash: '#/ft-late/overview' });
+    const net = useNet('manual');
+    if (where === '首頁') await ftRetry(appEl, 'ft-late'); else await mlClick(mlRetryBtn(appEl));
+    const finish = slowLogout();
+    await mlClick(mlFind(appEl, 'data-nav', '__logout__'));
+    await net.release();
+    assert.equal(net.reloads, 0, '重新整理會砍掉還在路上的登出請求');
+    const before = net.calls.length;
+    await finish();
+    assert.equal(net.calls.length, before);
+  });
+}
+
+await atM('審查3：登出進行中再按「再讀一次」→ 不確認、不重新整理', async (timers, useNet) => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = useNet('ok');
+  const finish = slowLogout();
+  await mlClick(mlFind(appEl, 'data-nav', '__logout__'));
+  const b = mlFind(appEl, 'data-hn-retry', 'ft-late');
+  if (b) await mlClick(b);
+  assert.deepEqual([net.calls.length, net.reloads], [0, 0]);
+  await finish();
+});
+
+await at('審查3：登出中途失敗 → 之後「再讀一次」照常可用', async () => {
+  const appEl = await ftOpen({ 'ft-late': ftBroken().body });
+  const net = ftNet('ok');
+  const body = fakeDocument.body;
+  const append = body.appendChild;
+  body.appendChild = () => { throw new Error('登出中斷（測試）'); };   // ui.loading(true) 在呼叫後端前就丟錯
+  ftUnhandled.length = 0;
+  try {
+    dispatchClick(mlFind(appEl, 'data-nav', '__logout__'));
+    await flush(20);
+    body.appendChild = append;
+    uiLoading(false);
+    assert.equal(ftUnhandled.length, 1, '登出確實中途丟錯');
+    await ftRetry(appEl, 'ft-late');
+    assert.equal(net.reloads, 1);
+  } finally { body.appendChild = append; net.restore(); ftUnhandled.length = 0; }
+});
+
+/** 同時讀兩個可併的：回傳實際送出的 action */
+async function hbSend(ctx) {
+  const sent = [];
+  const guard = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const req = JSON.parse(opts.body);
+    sent.push(req.action);
+    return { status: 200, json: async () => (req.action === 'batchRead' ? { ok: true, data: { results: req.payload.items.map(() => ({ ok: true, data: {} })) } } : { ok: true, data: {} }) };
+  };
+  try {
+    ctx.api.call('ft-probe', 'staffList');
+    ctx.api.call('ft-probe', 'regionList');
+    await new Promise((res) => setTimeout(res, 150));
+  } finally { globalThis.fetch = guard; }
+  return sent.sort();
+}
+
+await atM('審查4：一個功能本體永不回 → 滿時限這一批就算結束；時限前、其他功能還在讀時照舊併', async (timers) => {
+  let ctx;
+  const slow = ftDeferred();
+  const probe = { __manifest: AP_PLATFORM, alerts: async (c) => { ctx = c; return []; } };
+  __setHomeFast(true);
+  try {
+    await ftOpen({ 'ft-probe': probe, 'ft-slow': { alerts: () => slow.promise }, 'ft-hang': ftLate().body });
+    assert.deepEqual(await hbSend(ctx), ['batchRead'], '時限前照舊併');
+    await timers.fire(ENTRY_MS);
+    assert.deepEqual(await hbSend(ctx), ['batchRead'], '還有功能的提醒在讀：不提早結束');
+    slow.res([]);
+    await flush(20);
+    assert.deepEqual(await hbSend(ctx), ['regionList', 'staffList'], '這一批結束');
+  } finally { __setHomeFast(null); }
+});
+
+// ============================================================
+// 2026-12-24 重新整理前用 GET cache:'reload' 刷新程式檔（WebKit 記著失敗結果）：盡力而為、最多 3 秒
+// ============================================================
+
+for (const where of ['首頁', '功能頁']) {
+  const open = async (body, others = {}) => {
+    const appEl = await ftOpen({ 'ft-late': body, ...others }, where === '首頁' ? {} : { hash: '#/ft-late/overview' });
+    const press = () => (where === '首頁' ? ftRetry(appEl, 'ft-late') : mlClick(mlRetryBtn(appEl)));
+    return { appEl, press };
+  };
+
+  await atM(`${where}：HEAD 全過後才發 GET reload（不含首頁）、內容收完才重新整理`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet('manual');
+    await o.press();
+    assert.equal(net.gets.length, 0, 'HEAD 還沒回不發 GET');
+    await net.release();
+    assert.deepEqual(net.gets.map((c) => c.name), ['modules/ft-late/index.js']);
+    assert.deepEqual([net.read, net.reloads, net.getTimers.size], [1, 1, 0]);
+  });
+
+  await atM(`${where}：GET 永不回 → 3 秒後仍重新整理一次`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet();
+    net.getMode = 'hang';
+    await o.press();
+    assert.deepEqual([net.gets.length, net.reloads, net.getTimers.size], [1, 0, 1]);
+    if (where === '功能頁') await o.press();   // 首頁刷新中卡片是「讀取中…」，沒有鈕可按
+    assert.equal(net.gets.length, 1, '刷新中再按不發第二組');
+    await net.getTimeout();
+    assert.deepEqual([net.reloads, net.getTimers.size], [1, 0]);
+  });
+
+  for (const [kind, mode] of [['連不上', 'fail'], ['回 503', '503'], ['內容傳到一半斷', 'cut']]) {
+    await atM(`${where}：GET ${kind} → 照樣重新整理`, async (timers, useNet) => {
+      const o = await open(ftBroken().body);
+      const net = useNet();
+      net.getMode = mode;
+      await o.press();
+      assert.deepEqual([net.gets.length, net.reloads, net.getTimers.size], [1, 1, 0]);
+    });
+  }
+
+  await atM(`${where}：HEAD 失敗 → 不發 GET、不重新整理`, async (timers, useNet) => {
+    const o = await open(ftBroken().body);
+    const net = useNet('offline');
+    await o.press();
+    assert.deepEqual([net.gets.length, net.reloads], [0, 0]);
+  });
+
+  for (const [kind, act] of [
+    ['離開', async () => ftGo('#/account')],
+    ['登出', async (o) => { slowLogout(); await mlClick(mlFind(o.appEl, 'data-nav', '__logout__')); }],
+    ['本體自己回來', async (o, late) => late.arrive()]
+  ]) {
+    await atM(`${where}：GET 刷新期間${kind} → 不重新整理、也不跳詢問框`, async (timers, useNet) => {
+      const late = ftLate();
+      const o = await open(late.body, { 'ft-other': { __keep: ML_KEEP_MS } });
+      await ftGo('#/ft-other/overview');
+      await ftGo(where === '首頁' ? '#/home' : '#/ft-late/overview');
+      await timers.fire(ENTRY_MS);
+      const net = useNet();
+      net.getMode = 'hang';
+      await o.press();
+      assert.equal(net.gets.length, 1);
+      await act(o, late);
+      await net.getTimeout();
+      assert.equal(net.reloads, 0);
+      assert.equal(fakeDocument.body.querySelector('.dialog-overlay'), null);
+    });
+  }
+}
+
+// ============================================================
+// 營運工具只開放小辛辣、墨竹亭（2026-12-24）× 手機版 A 版：用真的 manifest 與 embed.js
+//   品牌不符的人後端不給 platform.storeops（test/storeops-brand.mock.test.mjs）；這裡驗手機的殼拿到這種權限時的行為
+// ============================================================
+
+const OPS_BASE = 'https://dzy-bulletin.github.io/dzy-store/';
+const DUTY_URL = OPS_BASE + '?only=duty';
+const SCHED_URL = OPS_BASE + '?only=schedule';
+const TICKET = 'a'.repeat(64);
+
+/** 手機開真的三個嵌入模組；回傳 uses＝要過哪幾種入場券、left＝被導去哪裡 */
+async function opsPhone(perms, startHash, before) {
+  await resetGlobalState();
+  fakeDocument.head = fakeDocument.createElement('head');   // 真模組 id 在 preload-map 裡，殼會往 head 插 modulepreload
+  const uses = [], left = [];
+  globalThis.fetch = async (url, o) => {
+    const b = JSON.parse((o && o.body) || '{}');
+    if (b.action === 'ssoTicket') { uses.push(b.payload.use); return { json: async () => ({ ok: true, data: { ticket: TICKET } }) }; }
+    return { json: async () => ({ ok: false, error: '(mock)' }) };
+  };
+  for (const id of ['storeops', 'attendance', 'schedule']) MODULES.push({ load: () => import(`../modules/${id}/manifest.js`) });
+  seedSession({ id: 'u191', name: '測試員', role: 'staff', node: '' }, perms);
+  const st = makePhone(startHash);
+  const replace = fakeWindow.location.replace;
+  fakeWindow.location.replace = (u) => { if (String(u).startsWith('http')) left.push(String(u)); else replace(u); };
+  if (before) before(st);
+  await freshShellImport();
+  await flush(30);
+  // 收尾不裝回哨兵：一開就在模組頁時殼 2.5 秒後才補算側邊欄（NAV_BADGE_DEFER_MS），晚到的呼叫仍要落在假 fetch。這一段放在整支最後
+  const done = () => { globalThis.fetch = async () => ({ json: async () => ({ ok: false, error: '(mock)' }) }); };
+  return { st, uses, left, appEl: getAppEl(), hash: () => st.list[st.i].hash, done };
+}
+const opsFrames = (appEl) => findAllDescendants(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'store-frame');
+const mTile = (appEl, id) => findDescendant(appEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-tile' && x.getAttribute('data-module') === id);
+
+await at('手機×品牌限制：沒有 platform.storeops 的人，功能頁沒有營運工具；直接開網址都回首頁＋「沒有權限」，沒有圖示頁、沒有嵌入頁', async () => {
+  for (const perms of [['platform.att', 'platform.sched'], ['platform.sched'], []]) {
+    for (const h of ['#/storeops', '#/storeops/main', '#/storeops/checklist', '#/storeops/purchase?x=1', '#/storeops?tab=checklist', '#/storeops?return=' + encodeURIComponent(OPS_BASE)]) {
+      const c = await opsPhone(perms, h);
+      try {
+        assert.equal(c.hash(), '#/home', h);
+        assertLatestToast('沒有權限', 'warn');
+        assert.equal(icMenu(c.appEl), null, h);
+        assert.equal(opsFrames(c.appEl).length, 0, h);
+        assert.deepEqual([c.uses, c.left], [[], []], h + '：不要入場券、不導走');
+      } finally { c.done(); }
+    }
+    const c = await opsPhone(perms, '');
+    try {
+      dispatchClick(mTab(c.appEl, 'apps')); await flush();
+      assert.equal(mTile(c.appEl, 'storeops'), null, '功能頁沒有營運工具');
+      fakeWindow.location.hash = '#/storeops'; await flush(20);
+      assert.equal(c.hash(), '#/home'); assertLatestToast('沒有權限', 'warn');
+    } finally { c.done(); }
+  }
+});
+
+await at('手機×品牌限制：歷史紀錄還留著營運工具的圖示頁／某一項（重新整理、同一台換人）→ 回首頁，不會停在圖示頁', async () => {
+  for (const [lvl, h] of [['menu', '#/storeops'], ['item', '#/storeops/checklist']]) {
+    const c = await opsPhone(['platform.sched'], h, (st) => { st.list[0] = { state: { ma: 1, pos: 2, lvl, mod: 'storeops', page: 'home', base: 0, up: lvl === 'menu' ? 0 : 1 }, hash: h }; });
+    try {
+      assert.equal(c.hash(), '#/home', lvl);
+      assert.equal(icMenu(c.appEl), null, lvl);
+      assert.equal(opsFrames(c.appEl).length, 0, lvl);
+    } finally { c.done(); }
+  }
+});
+
+await at('手機×登入導回：沒有該模組選單的人帶 ?return=（考勤／排班網址）→ 取券導回營運系統，不掛模組', async () => {
+  for (const [h, url, use] of [
+    ['#/attendance?return=' + encodeURIComponent(DUTY_URL), DUTY_URL, 'duty'],
+    ['#/schedule?return=' + encodeURIComponent(SCHED_URL), SCHED_URL, 'schedule'],
+    ['#/storeops?return=' + encodeURIComponent(DUTY_URL), DUTY_URL, 'duty']
+  ]) {
+    for (const how of ['一開就是這個網址', '已在系統裡改網址']) {
+      const c = await opsPhone([], how === '一開就是這個網址' ? h : '');
+      try {
+        if (how === '已在系統裡改網址') { fakeWindow.location.hash = h; await flush(30); }
+        assert.deepEqual(c.uses, [use], h + how);
+        assert.deepEqual(c.left, [url + '#sso=' + TICKET], h + how);
+        assert.equal(opsFrames(c.appEl).length, 0, h + how);
+      } finally { c.done(); }
+    }
+  }
+});
+
+await at('手機×品牌限制：有 platform.storeops 的人照常：功能頁點進去 → 載入中 → 圖示頁 → 某一項；直接開某一項也進得去', async () => {
+  const c = await opsPhone(['platform.storeops'], '');
+  try {
+    dispatchClick(mTab(c.appEl, 'apps')); await flush();
+    dispatchClick(mTile(c.appEl, 'storeops')); await flush(30);
+    assert.equal(c.hash(), '#/storeops');
+    const [frame] = opsFrames(c.appEl);
+    assert.ok(frame, '嵌入頁已掛');
+    const sent = [];
+    frame.contentWindow = { postMessage: (m) => sent.push(m) };
+    const nav = (cur) => fakeWindow.dispatchEvent(makeEvent('message', { origin: 'https://dzy-bulletin.github.io', source: frame.contentWindow,
+      data: { type: 'dzy-store-nav', v: 1, items: ['home', 'purchase', 'checklist'].map((id) => ({ id, label: id })), cur } }));
+    nav('home'); await flush();
+    assert.deepEqual(icItems(c.appEl).map((x) => x.getAttribute('data-view')), ['home', 'purchase', 'checklist']);
+    assert.equal(c.hash(), '#/storeops');
+    dispatchClick(icItems(c.appEl)[1]); await flush();
+    assert.equal(c.hash(), '#/storeops/purchase');
+    assert.ok(sent.some((m) => m.type === 'dzy-store-go' && m.id === 'purchase'));
+  } finally { c.done(); }
+  const d = await opsPhone(['platform.storeops'], '#/storeops/checklist');
+  try {
+    assert.equal(d.hash(), '#/storeops/checklist');
+    assert.equal(opsFrames(d.appEl).length, 1);
+  } finally { d.done(); }
+});
+
+await at('手機×登入導回：有該模組選單的人帶 ?return= → 掛載時照樣取券導回（手機先走圖示頁那條路）', async () => {
+  for (const [perm, mod, url, use] of [['platform.att', 'attendance', DUTY_URL, 'duty'], ['platform.sched', 'schedule', SCHED_URL, 'schedule'], ['platform.storeops', 'storeops', OPS_BASE, 'ops']]) {
+    const c = await opsPhone([perm], `#/${mod}?return=` + encodeURIComponent(url));
+    try {
+      assert.deepEqual([c.uses, c.left], [[use], [url + '#sso=' + TICKET]], mod);
+    } finally { c.done(); }
+  }
+});
 
 // ============================================================
 // 收尾

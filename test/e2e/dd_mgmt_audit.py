@@ -490,6 +490,109 @@ def fill_vault(page, cf, pc, tip, tm, note):
     page.fill('#audit-note', note)
 
 
+def check_report_year_select(page, mock, module, store_id, year_id, month_id, month, recheck):
+    """報告頁年份下拉（2026-12-24）：在店別與月份之間、aria-label「年份」、選項由舊到新且含 2026、預設＝目前月份的年、
+    選同一年不改內容、不送出任何寫入。真實時鐘下可能只有 2026 一個選項（今年還沒跨年）也照樣要在。"""
+    ids = page.evaluate("(m) => [...document.querySelectorAll('[data-keep=\"' + m + '\"] select')].map(s => s.id)", module)
+    check(ids == [store_id, year_id, month_id], '%s 報告：下拉順序＝店別、年份、月份（實際 %s）' % (module, ids))
+    check(page.get_attribute('#' + year_id, 'aria-label') == '年份', '%s 報告：年份下拉 aria-label＝年份' % module)
+    years = page.evaluate("(i) => [...document.querySelectorAll('#' + i + ' option')].map(o => o.value)", year_id)
+    check(bool(years) and years[0] == '2026' and years == sorted(years), '%s 報告：年份選項由舊到新、從 2026 起 %s' % (module, years))
+    check(page.locator('#' + year_id).input_value() == month[:4], '%s 報告：年份預設＝網址月份的年（%s）' % (module, month[:4]))
+    mopts = page.evaluate("(i) => [...document.querySelectorAll('#' + i + ' option')].map(o => o.value)", month_id)
+    check(mopts == ['%s-%02d' % (month[:4], m) for m in range(1, 13)], '%s 報告：月份下拉只列那一年的 12 個月' % module)
+    n_writes = len(mock.writes)
+    p0 = len(getattr(mock, 'proxy_calls', []))
+    select(page, '#' + year_id, month[:4], '報告年份下拉')
+    check(page.locator('#' + month_id).input_value() == month, '%s 報告：選同一年，月份不變 %s' % (module, month))
+    recheck(month)
+    check(len(mock.writes) == n_writes and all(c[1] == 'getAll' for c in getattr(mock, 'proxy_calls', [])[p0:]), '%s 報告：換年份沒有任何寫入請求' % module)
+
+
+def two_year_clone(mock):
+    """跨兩年的假資料：挑一筆「已稽核」盤點與營運紀錄，各複製成 2027 同月（日期改 2027、明細一併複製）；回傳 (盤點, 營運, 還原用的 key 清單)。"""
+    st = RNG.choice([r for r in mock.records.values() if r['status'] == '已稽核'])
+    op = RNG.choice(list(mock.ops_records.values()))
+    added = {'records': [], 'ops_records': [], 'details': [], 'ops_details': []}
+
+    def clone(rec, dets, recs_dict, key_name, det_list, det_name):
+        m27 = '2027' + rec['month'][4:]
+        new = dict(rec, record_key='%s_%s' % (rec['store'], m27), month=m27, audit_date=m27 + '-05')
+        recs_dict[new['record_key']] = new
+        added[key_name].append(new['record_key'])
+        for d in dets:
+            nd = dict(d, record_key=new['record_key'], month=m27)
+            det_list.append(nd)
+            added[det_name].append(nd)
+        return new
+    st27 = clone(st, [d for d in mock.details if d['record_key'] == st['record_key']], mock.records, 'records', mock.details, 'details')
+    op27 = clone(op, [d for d in mock.ops_details if d['record_key'] == op['record_key']], mock.ops_records, 'ops_records', mock.ops_details, 'ops_details')
+    return st, st27, op, op27, added
+
+
+def undo_two_year(mock, added):
+    for k in added['records']:
+        mock.records.pop(k, None)
+    for k in added['ops_records']:
+        mock.ops_records.pop(k, None)
+    mock.details[:] = [d for d in mock.details if not any(d is x for x in added['details'])]
+    mock.ops_details[:] = [d for d in mock.ops_details if not any(d is x for x in added['ops_details'])]
+
+
+def check_report_year_switch(browser, mock):
+    """兩個報告頁：年份下拉有 2026、2027 兩年；切到 2027 後月份清單與內容跟著換；切回 2026 恢復；全程沒有寫入請求。
+    「今年＝2027」用攔截 audit-shared/years.js 把「今年」固定成 2027 來模擬（不動系統時鐘、不改正式程式），
+    再替盤點與營運各補一筆 2027 同月的假資料（測完還原）。"""
+    st, st27, op, op27, added = two_year_clone(mock)
+    ctx, page = new_page(browser, mock)
+    patched = [0]
+
+    def years_route(route):
+        resp = route.fetch()
+        body = resp.text()
+        new = body.replace('Math.max(FIRST_YEAR, taipeiYear(now))', 'Math.max(FIRST_YEAR, 2027)')
+        if new != body:
+            patched[0] += 1
+        route.fulfill(response=resp, body=new)
+    page.route(re.compile(r'.*/modules/audit-shared/years\.js.*'), years_route)
+    n_writes = len(mock.writes)
+    p0 = len(getattr(mock, 'proxy_calls', []))
+    try:
+        login(page, BASE, 'acct')
+        for module, store_id, year_id, month_id, rec26, rec27, recheck in [
+            ('audit-stock', 'report-store-select', 'report-year-select', 'report-month-select', st, st27,
+             lambda m: check_stock_report(page, mock, st['store'], m, '年份切換（盤點）')),
+            ('audit-ops', 'opsreport-store', 'opsreport-year', 'opsreport-month', op, op27,
+             lambda m: check_ops_report(page, mock, op['store'], m, '年份切換（營運）'))]:
+            page.goto(BASE + '/index.html#/%s/report?store=%s&month=%s' % (module, rec26['store'], rec26['month']))
+            page.wait_for_selector('#' + year_id, timeout=10000)
+            check(patched[0] >= 1, '年份切換：years.js 已攔截改成今年＝2027')
+            years = page.evaluate("(i) => [...document.querySelectorAll('#' + i + ' option')].map(o => o.value)", year_id)
+            check(years == ['2026', '2027'], '%s 報告：年份選項 2026、2027（實際 %s）' % (module, years))
+            check(page.locator('#' + year_id).input_value() == '2026', '%s 報告：網址帶 2026 的月份 → 預設 2026' % module)
+            recheck(rec26['month'])
+            select(page, '#' + year_id, '2027', '報告年份下拉→2027')
+            mopts = page.evaluate("(i) => [...document.querySelectorAll('#' + i + ' option')].map(o => o.value)", month_id)
+            check(mopts == ['2027-%02d' % m for m in range(1, 13)], '%s 報告：切到 2027 後月份清單換成 2027 的 12 個月' % module)
+            check(page.locator('#' + month_id).input_value() == rec27['month'], '%s 報告：月份沿用同一個月 %s' % (module, rec27['month']))
+            recheck(rec27['month'])
+            select(page, '#' + year_id, '2026', '報告年份下拉→2026')
+            check(page.locator('#' + month_id).input_value() == rec26['month'], '%s 報告：切回 2026，月份恢復 %s' % (module, rec26['month']))
+            recheck(rec26['month'])
+        check(len(mock.writes) == n_writes and all(c[1] == 'getAll' for c in getattr(mock, 'proxy_calls', [])[p0:]), '兩個報告頁換年份沒有任何寫入請求')
+        # 手機寬度：控制列不橫向捲動（390、320）
+        for w in (390, 320):
+            page.set_viewport_size({'width': w, 'height': 900})
+            for module, year_id in (('audit-stock', 'report-year-select'), ('audit-ops', 'opsreport-year')):
+                page.goto(BASE + '/index.html#/%s/report' % module)
+                page.wait_for_selector('#' + year_id, timeout=10000)
+                over = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                check(over <= 0, '%s 報告：寬 %d 控制列不橫向捲動（超出 %d px）' % (module, w, over))
+    finally:
+        undo_two_year(mock, added)
+        ctx.close()
+
+
 def acct_stock(page, mock):
     enter_module(page, 'audit-stock')
     tabs = view_tabs(page)
@@ -514,6 +617,8 @@ def acct_stock(page, mock):
     check_stock_report(page, mock, target['store'], target['month'], '報告（從格子進）')
     cm.scan(page, 'stock-report')
     shot(page, '02_acct_stock_report')
+    check_report_year_select(page, mock, 'audit-stock', 'report-store-select', 'report-year-select', 'report-month-select', target['month'],
+                             lambda m: check_stock_report(page, mock, target['store'], m, '報告（年份下拉）'))
 
     # 換店／換月下拉
     other = RNG.choice([r for r in mock.records.values()] + [{'store': DS.store_codes[0], 'month': '2026-12'}])
@@ -1000,6 +1105,8 @@ def acct_ops(page, mock):
     wait_hash(page, '#/audit-ops/report?store=%s&month=%s' % (target['store'], target['month']))
     check_ops_report(page, mock, target['store'], target['month'], '營運報告（從格子進）')
     cm.scan(page, 'ops-report')
+    check_report_year_select(page, mock, 'audit-ops', 'opsreport-store', 'opsreport-year', 'opsreport-month', target['month'],
+                             lambda m: check_ops_report(page, mock, target['store'], m, '營運報告（年份下拉）'))
     other = RNG.choice(list(mock.ops_records.values()) + [{'store': DS.store_codes[-1], 'month': '2026-12'}])
     select(page, '#opsreport-store', other['store'], '營運報告店別下拉')
     select(page, '#opsreport-month', other['month'], '營運報告月份下拉')
@@ -1354,7 +1461,11 @@ def run_lead(browser, mock):
     check(page.evaluate("() => document.querySelectorAll('[data-keep=\"audit-stock\"] button, [data-keep=\"audit-stock\"] input, [data-keep=\"audit-stock\"] select, [data-keep=\"audit-stock\"] textarea, [data-keep=\"audit-stock\"] a').length") == 0, '店長我的門市零控制項（唯讀）')
     content = page.locator('[data-keep="audit-stock"]').inner_text()
     other_names = [s['name'] for s in mock.all_stores if s['code'] != code]
-    check(all(nm not in content for nm in other_names), '畫面上沒有其他店名')
+    # 隨機店名可能是自己店名的前綴（例：「一悟新豐」是「一悟新豐3」的一部分）：先把自己店名整段拿掉再找別店名，
+    # 原寫法直接在整段文字裡找，遇到這種店名組合會把自己店名誤判成別店
+    own_name = next(s['name'] for s in mock.all_stores if s['code'] == code)
+    content_wo_own = content.replace(own_name, '')
+    check(all(nm not in content_wo_own for nm in other_names), '畫面上沒有其他店名')
     shot(page, '14_lead_my_stock_375')
     go_hash(page, '#/audit-stock/overview')
     page.wait_for_function("() => location.hash === '#/home'", timeout=5000)
@@ -1518,6 +1629,8 @@ def main():
             for t in ['總覽', '報告', '異常分析', '稽核填寫', '門市管理']:
                 click_tab(page, t, '分頁→' + t)
             ctx.close()
+            # 報告頁年份下拉：兩年資料、切換、切回（2026-12-24）
+            check_report_year_switch(browser, mock)
             # 其他角色
             run_mgr(browser, mock)
             run_lead(browser, mock)

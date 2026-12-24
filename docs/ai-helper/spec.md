@@ -180,7 +180,7 @@ ask／feedback／draft 順序改為：Origin → body 大小 → **驗 token** �
 - `aiHelpAuthorize_` 輸出多一個頂層鍵 `can_manage`（boolean，有 platform.aihelp）；給 node 的 draft／usage 判斷。白名單＝ok、who、me、perms、can_manage。
 - node 專用全域函式共 **8 支**：aiHelpAuthorize_、aihKbVisible_、aihLogAppend_、aihPendingAdd_、aihFeedback_、aihPurge_、aihConvGet_、aihDigest_（每日彙整用）。`aihKbVisible_` 回 `{ok, paused, items}`。
 - 管理 action 共 **8 支**：讀 aihKbList、aihKbHist、aihPendingList、aihUsage；寫 aihSetup、aihKbSave、aihPendingSet、aihPauseSet。
-- `aihUsage` 不回金額（題數、答得出比例、👎 比例、每日題數）；**金額只有 node 帳本有**，管理頁另打 svc `op:'usage'`（需 can_manage）取 `{month, usd, cap_usd}`。
+- `aihUsage` 不回金額（題數、答得出比例、👎 比例、每日題數；2026-12-24 起另回實際題數 `unanswered_count`＝count − 答得出來的列數、`down_count`＝👎 的列數，皆整數、該月沒資料為 0，與比例同一趟掃描算出）；**金額只有 node 帳本有**，管理頁另打 svc `op:'usage'`（需 can_manage）取 `{month, usd, cap_usd}`。
 - 頁面可見性＝模組層 requires 且分頁層 requires 都通過（與殼 isModulePermitted ∧ isViewPermitted 相同）。
 - `expires_at` 空白的 live 題視為過期（fail-closed）。
 

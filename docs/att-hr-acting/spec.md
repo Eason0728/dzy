@@ -47,7 +47,8 @@
 | 支援到六張犁的別店同仁（storeSupportApprovers_ 第 1 層） | 兼任者算進第 1 層店長（§5 Q2） |
 | 兼任者本人 | 完全照原身分：辦公室督導 → 同辦公室總監核（F5 已保證他的六張犁打卡帳號不算支援）；他的申請也照 req-upper 往上 |
 | ident units_managed | 加入兼任單位（§5 Q1）→ 營運系統裡他在六張犁＝店長（整店功能、可排班） |
-| platform.att／platform.sched／platform.storeops 閘門 | 有任一合法兼任單位（在試點）→ 開 |
+| platform.att／platform.sched 閘門 | 有任一合法兼任單位（在試點）→ 開 |
+| platform.storeops 閘門（營運工具） | 2026-12-24 起：兼任單位在試點、而且品牌是小辛辣或墨竹亭才開（storeOpsScope_） |
 | attUpperGaps（首頁「沒有上層」提醒） | 不改。兼任者不會變成任何值班主管的上層（他只補店長那層），所以不會讓提醒消失或多出來 |
 | 收支作廢 void_units | 不給（店長本來也沒有，要另設 store.void） |
 

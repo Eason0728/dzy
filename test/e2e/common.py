@@ -122,7 +122,7 @@ def registry_modules():
     reg = open(os.path.join(ROOT, 'platform', 'registry.js'), encoding='utf-8').read()
     out = []
     for line in reg.splitlines():
-        m = re.match(r"\s*\{\s*load:\s*\(\)\s*=>\s*import\('\.\./(modules/[^']+/manifest\.js)'\)", line)
+        m = re.match(r"\s*\{\s*(?:id:\s*'[^']+',\s*)?load:\s*\(\)\s*=>\s*import\('\.\./(modules/[^']+/manifest\.js)'\)", line)
         if not m:
             continue
         src = open(os.path.join(ROOT, 'platform', '..', m.group(1)), encoding='utf-8').read()
