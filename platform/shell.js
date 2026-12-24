@@ -97,6 +97,8 @@ let currentHost = null;
 const parked = new Map();   // moduleId → { host, body, unmount, ctx, timer }
 /** 本體還沒到（或到不了）的功能容器 → 那一次載入的狀態（watchModuleLoad） */
 const moduleLoads = new Map();
+/** 本體 → 最近一次交給它 mount() 的 ctx：舊的那次掛載遲到失敗時，不可卸載到新的那一份 */
+const lastMount = new WeakMap();
 /** 每離開一次目前畫面就 +1：功能頁「再試一次」確認到一半離開就作廢 */
 let leaveSeq = 0;
 
@@ -104,6 +106,8 @@ let leaveSeq = 0;
 let allManifests = [];
 /** 依 can() 過濾出「這個使用者有權限」的 manifest 清單——首頁卡片與第一層導覽只認這份 */
 let permittedModules = [];
+/** 這次登入沒載到（下載失敗、驗證不過）的功能 id：開它的網址不能說「沒有權限」 */
+let failedModuleIds = [];
 
 /** 目前掛載的模組（manifest）與分頁 id；home 畫面時兩者皆為 null */
 let currentModule = null;
@@ -2506,7 +2510,7 @@ function applySteps(steps) {
 function mobileTargetOrHome(hash) {
   const t = mobileTarget(hash);
   if (t) return t;
-  ui.toast('沒有權限', 'warn');
+  warnCannotOpen(hash);
   return { lvl: 'shell', page: 'home', hash: '#/home' };
 }
 
@@ -2799,7 +2803,7 @@ function mobileRoute() {
   else if (!navCur) {   // 重新整理：標籤還在，照著用
     navCur = label;
     navLen = window.history.length;
-    if (!mobileTarget(window.location.hash)) { navigateTo('#/__none__'); return; }   // 權限剛被拿掉
+    if (!mobileTarget(window.location.hash)) { navigateTo(window.location.hash); return; }   // 權限剛被拿掉、或這次清單沒載到：帶原網址去，提示才分得出來
   }
   lastShellPage = navCur.page;
   const { moduleId, viewId, params } = parseHash(window.location.hash);
@@ -3085,7 +3089,6 @@ async function mountModuleView(manifest, view, params, opts) {
   // 載入期間人已經離開：保留型的還在 parked 裡（回來要接得上），一般的容器已經拿掉
   const here = () => currentHost === mountEl;
   const leftIn = () => [...parked.values()].find((e) => e.host === mountEl) || null;
-  const fail = () => { if (here()) goHomeWithWarning(); };
 
   const load = watchModuleLoad(manifest.id, mountEl);
   let body;
@@ -3107,12 +3110,15 @@ async function mountModuleView(manifest, view, params, opts) {
   if (!here() && !leftIn()) return;
 
   const startView = ctx.viewId;
+  lastMount.set(body, ctx);
   let maybeUnmount;
   try {
     maybeUnmount = await body.mount(mountEl, ctx);
   } catch (err) {
     console.error(`[shell] 模組掛載失敗：${manifest.id}`, err);
-    fail();
+    // 不等它做完：同步的 unmount 這一行就跑完；非同步的之後只清得到舊容器，提示卡在新的那個
+    if (lastMount.get(body) === ctx) unmountFailedMount(body);
+    showMountProblem(manifest, mountEl);
     return;
   }
 
@@ -3130,10 +3136,41 @@ async function mountModuleView(manifest, view, params, opts) {
   if (ctx.viewId !== startView) callOnRoute(manifest);
 }
 
+/** mount() 拋錯後收掉它可能已經開的計時器：只叫 body.unmount（mount 沒跑完，拿不到回傳的函式） */
+async function unmountFailedMount(body) {
+  if (typeof body.unmount !== 'function') return;
+  try { await body.unmount(); } catch (err) { console.error('[shell] 模組卸載失敗', err); }
+}
+
+/**
+ * mount() 拋錯：人留在功能頁放提示卡。整個容器換新的（畫到一半的內容、掛在容器上的事件一起丟掉，
+ * 模組之後的非同步程式寫進舊容器也蓋不到提示卡）。人已經離開：保留型換藏著的那個，一般型什麼都不做。
+ */
+function showMountProblem(manifest, host) {
+  const kept = [...parked.values()].find((e) => e.host === host) || null;
+  if (!kept && currentHost !== host) return;
+  const fresh = el('div', { [manifest.keepAlive > 0 ? 'data-keep' : 'data-host']: manifest.id });
+  host.parentNode.insertBefore(fresh, host);
+  host.parentNode.removeChild(host);
+  if (kept) {
+    kept.host = fresh;
+    fresh.hidden = true;
+  } else {
+    currentHost = fresh;
+    setBehind(fresh, menuCovers());
+  }
+  moduleLoads.set(fresh, { id: manifest.id, host: fresh, state: 'problem', shown: '', node: null, delay: null, limit: null, copy: MOUNT_PROBLEM_COPY });
+  paintModuleLoad(fresh);
+}
+
 // ------------------------------------------------------------
 // 進功能時本體還沒到（2026-12-24）：容器裡先放「載入中…」；超過時限、載入失敗、格式不符放提示與「再試一次」，
 // 人留在功能頁。本體一到整個清掉。寫在容器裡面：保留型藏起來、圖示頁蓋住時跟著藏。
+// mount() 拋錯也用同一張提示卡（showMountProblem），只有文字不同。
 // ------------------------------------------------------------
+const LOAD_PROBLEM_COPY = { title: '這個功能暫時載入不了', body: '可能是網路不穩，其他功能不受影響。' };
+const MOUNT_PROBLEM_COPY = { title: '這個功能出了問題，暫時打不開', body: '其他功能不受影響。再試一次還是不行的話，請截圖回報。' };
+
 function watchModuleLoad(id, host) {
   const load = { id, host, state: '', shown: '', node: null, delay: null, limit: null };
   const stop = () => { clearTimeout(load.delay); clearTimeout(load.limit); };
@@ -3179,9 +3216,10 @@ function moduleProblemNode(load) {
   const home = el('button', { type: 'button', class: 'btn btn-secondary', text: '回首頁' });
   retry.addEventListener('click', () => retryModuleLoad(load, retry));
   home.addEventListener('click', () => navigateTo('#/home'));
+  const copy = load.copy || LOAD_PROBLEM_COPY;
   return el('div', { class: 'card', role: 'alert', 'data-role': 'module-load-error' }, [
-    el('h2', { class: 'card-title', text: '這個功能暫時載入不了' }),
-    el('p', { class: 'text-muted', text: '可能是網路不穩，其他功能不受影響。' }),
+    el('h2', { class: 'card-title', text: copy.title }),
+    el('p', { class: 'text-muted', text: copy.body }),
     el('div', { class: 'btn-row' }, [retry, home])
   ]);
 }
@@ -3200,8 +3238,15 @@ async function retryModuleLoad(load, btn) {
   btn.textContent = '再試一次';
 }
 
+/** 網址進不去時要說的話（回首頁由呼叫端做）：清單這次沒載到的不知道有沒有權限，其他才是沒有權限 */
+function warnCannotOpen(hash) {
+  const failed = failedModuleIds.includes(parseHash(hash).moduleId);
+  ui.toast(failed ? '這個功能暫時載入不了，請關掉這個頁面，重新打開再試' : '沒有權限', 'warn');
+}
+
 function goHomeWithWarning(text) {
-  ui.toast(typeof text === 'string' && text ? text : '沒有權限', 'warn');
+  if (typeof text === 'string' && text) ui.toast(text, 'warn');
+  else warnCannotOpen(window.location.hash);
   navigateTo('#/home');
 }
 
@@ -3217,7 +3262,10 @@ async function runOpenReturn(manifest, params) {
   try {
     const body = (await manifest.entry()).default;
     if (body && typeof body.returnOnly === 'function') r = await body.returnOnly(buildCtx(manifest, null, params));
-  } catch (err) { console.error(`[shell] 登入導回失敗：${manifest.id}`, err); } finally { ui.loading(false); }
+  } catch (err) {
+    console.error(`[shell] 登入導回失敗：${manifest.id}`, err);
+    r = '暫時沒辦法帶你回去，請回原本的頁面再登入一次';   // 出錯不等於沒有權限
+  } finally { ui.loading(false); }
   if (r === true || window.location.hash !== from) return;
   goHomeWithWarning(r);
 }
@@ -3383,6 +3431,7 @@ async function enterApp() {
   ensureShellDom();
   const loaded = await loadManifests(reportManifest);
   allManifests = loaded;
+  failedModuleIds = loaded.failed || [];   // 上線交接時可能配到還沒帶 failed 的舊 registry.js
   permittedModules = loaded.filter(isModulePermitted);
   initAlertPrefs();   // 提醒開關：本機快取先套，後端背景讀（要在 route() 前，首頁第一次跑就知道哪些不用算）
   route();
@@ -3440,6 +3489,7 @@ async function runLogout(opts) {
   navCur = null;
   for (const o of [menuTabs, menuAt]) for (const k of Object.keys(o)) delete o[k];
   allManifests = [];
+  failedModuleIds = [];
   permittedModules = [];
   for (const k of Object.keys(navBadgeCache)) delete navBadgeCache[k];
   for (const k of Object.keys(alertCache)) delete alertCache[k];
