@@ -2265,6 +2265,93 @@ for (const [kind, settle] of [
 }
 
 // ============================================================
+// 手機：開著對話框時按返回手勢（2026-12-24；docs/mobile-v2/spec.md「對話框」）
+// ============================================================
+
+const dlgUi = await import('../platform/ui.js');
+const dlgCount = () => findAllDescendants(fakeDocument.body, (n) => n.classList && n.classList.contains('dialog-overlay')).length;
+const dlgOpen = () => dlgUi.dialog({ body: '確定嗎', actions: [{ label: '確定', value: true }] });
+const backGesture = async () => { fakeWindow.history.back(); await flush(20); };
+const dlgModule = (extra) => makeManifest({ id: 'demo-dg', ns: 'demodg', requires: ['demodg.read'], views: vtViews(4), body: { mount: async () => undefined, onRoute() {} }, ...extra });
+
+await at('手機：某一項上開對話框，返回手勢只關對話框（回 null）、人留在原頁；再返回才是圖示頁 → 首頁', async () => {
+  const { appEl, hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  let got = 'open';
+  dlgOpen().then((v) => { got = v; });
+  await backGesture();
+  assert.equal(got, null);
+  assert.equal(dlgCount(), 0);
+  assert.equal(hash(), '#/demo-dg/v2');
+  assert.equal(mTitle(appEl).textContent, '分頁二');
+  await backGesture(); assert.equal(hash(), '#/demo-dg'); assert.equal(icItems(appEl).length, 4);
+  await backGesture(); assert.equal(hash(), '#/home');
+});
+
+await at('手機：疊兩個對話框，一次返回只關最上面那個', async () => {
+  const { hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  dlgOpen(); dlgOpen();
+  await backGesture(); assert.equal(dlgCount(), 1); assert.equal(hash(), '#/demo-dg/v2');
+  await backGesture(); assert.equal(dlgCount(), 0); assert.equal(hash(), '#/demo-dg/v2');
+  await backGesture(); assert.equal(hash(), '#/demo-dg');
+});
+
+await at('手機：最前面那一頁的對話框，返回也只關對話框；之後底部四格照常、按鈕關掉的不留多一次返回', async () => {
+  const { appEl, st, hash } = await phoneCase(dlgModule(), '#/home');
+  dlgOpen();
+  assert.equal(st.i, 1, '底下墊了一筆');
+  await backGesture();
+  assert.equal(dlgCount(), 0); assert.equal(hash(), '#/home'); assert.equal(st.i, 1);
+  const p = dlgOpen(); p.close(null);
+  assert.equal(st.list.length, 2, '不重複墊');
+  await backGesture();
+  assert.equal(st.i, 0, '墊的那一筆退回時直接再往外退（前面沒有紀錄就停在首頁）');
+  dispatchClick(mTab(appEl, 'apps')); await flush();
+  assert.equal(hash(), '#/apps');
+});
+
+await at('手機：關對話框後接著換頁（模組等到 null 才 ctx.nav 之類），歷史先回原位再換', async () => {
+  const { appEl, hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  dlgOpen().then(() => { fakeWindow.location.hash = '#/demo-dg/v3'; });
+  await backGesture();
+  assert.equal(hash(), '#/demo-dg/v3');
+  assert.equal(mTitle(appEl).textContent, '分頁三');
+  await backGesture(); assert.equal(hash(), '#/demo-dg');
+});
+
+await at('手機：開著對話框連續快按兩次返回不會卡住，之後底部四格能導頁', async () => {
+  const { appEl, hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  dlgOpen();
+  fakeWindow.history.back(); fakeWindow.history.back();
+  await new Promise((r) => setTimeout(r, 1500)); await flush(20);
+  assert.equal(dlgCount(), 0);
+  assert.equal(hash(), '#/demo-dg/v2');
+  dispatchClick(mTab(appEl, 'todo')); await flush();
+  assert.equal(hash(), '#/todo');
+});
+
+await at('手機：歷史走不回原本那一筆（試滿次數）也會放手，之後照常導頁', async () => {
+  const { appEl, hash } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  dlgOpen();
+  const go = fakeWindow.history.go.bind(fakeWindow.history);
+  fakeWindow.history.go = (d) => { if (d < 0) go(d); };   // 往前一律沒反應
+  fakeWindow.history.back();
+  await new Promise((r) => setTimeout(r, 450 * 9)); await flush(20);
+  assert.equal(dlgCount(), 0);
+  assert.equal(hash(), '#/demo-dg');
+  dispatchClick(mTab(appEl, 'todo')); await flush();
+  assert.equal(hash(), '#/todo');
+});
+
+await at('電腦寬度：開對話框不動歷史', async () => {
+  const { st } = await phoneCase(dlgModule(), '#/demo-dg/v2');
+  st.rotate(false); await flush();
+  const n = st.list.length, i = st.i;
+  const p = dlgOpen();
+  assert.deepEqual([st.list.length, st.i], [n, i]);
+  p.close(null);
+});
+
+// ============================================================
 // 2026-12-24 模組本體一直不回（也不失敗）：超過時限先記「讀不到」，之後回來照常蓋掉
 // ============================================================
 

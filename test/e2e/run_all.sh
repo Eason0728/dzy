@@ -38,6 +38,7 @@ TESTS=(
   e2e_t31_mktplan.py
   e2e_t31b_mktplan_year.py
   e2e_t32_mobile_icons.py
+  e2e_t33_mobile_dialog.py
   e2e_mobile_bars.py
 )
 
