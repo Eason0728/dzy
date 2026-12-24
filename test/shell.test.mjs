@@ -119,6 +119,7 @@ function parseHtmlToNodes(doc, html) {
       const attrs = parseAttrString(m[3] || '');
       const node = doc.createElement(tagName);
       for (const k of Object.keys(attrs)) node.setAttribute(k, attrs[k]);
+      if (attrs.class) node.className = attrs.class;
       stack[stack.length - 1].appendChild(node);
       const selfClosing = m[4] === '/' || VOID_TAGS.has(tagName.toLowerCase());
       if (!selfClosing) stack.push(node);
@@ -136,10 +137,11 @@ function parseHtmlToNodes(doc, html) {
 function elementMatchesSelector(node, selector) {
   const s = selector.trim();
   if (s.startsWith('#')) return node.getAttribute('id') === s.slice(1);
-  if (s.startsWith('[')) {
-    const m = /^\[([a-zA-Z0-9_:-]+)(?:="([^"]*)")?\]$/.exec(s);
-    if (!m) return false;
-    const [, name, val] = m;
+  const attr = /^([a-z0-9]*)\[([a-zA-Z0-9_:-]+)(?:="?([^"\]]*)"?)?\]$/.exec(s);
+  if (attr || s.startsWith('[')) {
+    if (!attr) return false;
+    const [, tag, name, val] = attr;
+    if (tag && String(node.tagName).toLowerCase() !== tag) return false;
     if (val === undefined) return node.hasAttribute(name);
     return node.getAttribute(name) === val;
   }
@@ -242,6 +244,12 @@ class FakeElement extends withEvents(Object) {
   querySelector(selector) {
     return findDescendant(this, (n) => elementMatchesSelector(n, selector));
   }
+  querySelectorAll(selector) {
+    return findAllDescendants(this, (n) => elementMatchesSelector(n, selector));
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get checked() { return this._checked === undefined ? this.hasAttribute('checked') : this._checked; }
+  set checked(v) { this._checked = !!v; }
 
   focus() {}
   blur() {}
@@ -365,6 +373,7 @@ armFetchGuard();
 import { __setTransport, logout as authLogout, restore as authRestore } from '../platform/auth.js';
 import { MODULES } from '../platform/registry.js';
 import { BACKENDS } from '../platform/config.js';
+import { mountSettings } from '../modules/me/views/settings.js';
 
 // ============================================================
 // 6. 測試小工具（沿用 test/ui.test.mjs 的 t()/at() 風格）
@@ -1946,13 +1955,14 @@ async function ftOpen(bodies, { hash, muted, oldUi, mobile, before, noPerm = [] 
   const perms = [];
   for (const [id, body] of Object.entries(bodies)) {
     const ns = id.replace(/-/g, '');
-    const { __entry, __open, __keep, __views, __dyn, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
+    const { __entry, __open, __keep, __views, __dyn, __manifest, ...hooks } = body;   // __entry＝換掉 manifest.entry（模擬本體載入失敗、沒有本體、一直載不完）
     const manifest = makeManifest({ id, ns, requires: [`${ns}.read`], views: __views || [{ id: 'overview', name: '總覽', requires: [] }], dynamicTabs: __dyn, body: { mount: async () => undefined, ...hooks } });
     if (__entry) manifest.entry = __entry;
     if (__open) manifest.openHooks = __open;
     if (__keep) manifest.keepAlive = __keep;
+    Object.assign(manifest, __manifest);
     MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
-    if (!noPerm.includes(id)) perms.push(`${ns}.read`);
+    if (!noPerm.includes(id)) perms.push(...manifest.requires);
   }
   const uid = `uft${caseCounter + 1}`;
   if (muted) {
@@ -3609,6 +3619,215 @@ for (const [look, name] of [['mobile', '手機'], ['mobile-old', '手機 ?ui=old
     await mlClick(icItems(o.appEl)[1]);
     assert.equal(mlShown(o.appEl), 'problem');
     assert.equal(mlHost(o.appEl).hidden, false);
+  });
+}
+
+// ============================================================
+// 2026-12-24 我的資料 → 設定：清單不可卡在「讀取中…」，讀不到的功能原本關掉的提醒不可以被存檔打開
+// ============================================================
+
+const AP_NOTE = (n) => `${n} 個功能暫時讀不到，它們的提醒設定維持原樣。`;
+const AP_ALL_FAIL = '功能清單暫時讀不到，請稍後再試。';
+const AP_NONE = '你目前用得到的功能都不會跳提醒，沒有要設定的。';
+const AP_ON = { alerts: async () => [] };
+const apDept = (dept) => ({ __manifest: { dept } });
+/** ctx.api 要打得到平台後端的假模組（ns＝backend＝platform，同真的「我的資料」） */
+const AP_PLATFORM = { ns: 'platform', backend: 'platform', requires: ['platform.read'] };
+
+/** 開「我的資料 → 設定」（真的 settings.js ＋殼的 ctx.alertPrefs）。saves＝送出的 alerts_off；manual＝存檔回應由測試放行 */
+async function apOpen(bodies, { muted = [], manual = false, look = 'desktop' } = {}) {
+  const s = { saves: [], release: [] };
+  const me = {
+    __manifest: { ...AP_PLATFORM, alertSettings: true },
+    mount: async (el, ctx) => { s.stop = mountSettings(el, ctx); },
+    unmount: () => { if (s.stop) s.stop(); }
+  };
+  const mobile = look === 'mobile';
+  const appEl = await ftOpen({ me, ...bodies }, {
+    muted, hash: '#/me/overview', oldUi: look.endsWith('-old'),
+    before: () => {
+      fakeWindow.localStorage = localStorage;
+      fakeDocument.head = fakeDocument.createElement('head');   // 存檔後重算提醒會預載程式檔
+      const guard = globalThis.fetch;
+      globalThis.fetch = (url, opts) => {
+        let req = null;
+        try { req = JSON.parse(opts.body); } catch (e) { req = null; }
+        if (!req || req.action !== 'myPrefsSave') return guard(url, opts);
+        s.saves.push([...req.payload.alerts_off].sort());
+        const res = () => ({ status: 200, json: async () => ({ ok: true, data: { alerts_off: req.payload.alerts_off, updated_at: '2026-12-24 10:00:00' } }) });
+        if (!manual) return Promise.resolve(res());
+        return new Promise((done) => s.release.push(async (ok = true) => { done(ok ? res() : { status: 200, json: async () => ({ ok: false, error: '系統忙碌（測試）' }) }); await flush(20); }));
+      };
+      if (mobile) fakeWindow.matchMedia = () => ({ matches: true, addEventListener() {} });
+    }
+  });
+  s.appEl = appEl;
+  return s;
+}
+
+const apRows = (s) => findAllDescendants(s.appEl, (n) => n.getAttribute && n.getAttribute('data-role') === 'alert-pref').map((n) => n.getAttribute('data-module'));
+const apBox = (s, id) => findDescendant(s.appEl, (n) => n.tagName === 'INPUT' && n.getAttribute('data-mod') === id);
+const apLine = (s, text) => findDescendant(s.appEl, (n) => n.tagName === 'P' && n.textContent === text);
+const apNotes = (s) => findAllDescendants(s.appEl, (n) => n.tagName === 'P' && /讀不到|讀取中|都不會跳提醒/.test(n.textContent)).map((n) => n.textContent);
+const apGroups = (s) => findAllDescendants(s.appEl, (n) => n.classList && n.classList.contains('ap-grp'))
+  .map((g) => [findDescendant(g, (n) => n.tagName === 'H3').textContent, ...findAllDescendants(g, (n) => n.getAttribute('data-role') === 'alert-pref').map((n) => n.getAttribute('data-module'))]);
+async function apToggle(s, id) {
+  const box = apBox(s, id);
+  assert.ok(box, `找得到開關 ${id}`);
+  box.checked = !box.checked;
+  box.dispatchEvent({ type: 'change', target: box, bubbles: true });
+  await flush(20);
+}
+
+for (const [look, name] of [['desktop', '桌面'], ['desktop-old', '桌面 ?ui=old'], ['mobile', '手機']]) {
+  await atM(`設定（${name}）：一個功能一直不回 → 時限到先列讀得到的，下方寫 1 個讀不到`, async (timers) => {
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': ftLate().body }, { look });
+    assert.deepEqual(apNotes(s), ['讀取中…']);
+    await timers.fire(ENTRY_MS);
+    assert.deepEqual(apRows(s), ['ft-on']);
+    assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+    assert.equal(timers.count(ENTRY_MS), 0);
+  });
+}
+
+await atM('設定：載入失敗的功能寫讀不到、不顯示開關（不用等時限）', async (timers) => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-bad': ftBroken().body, 'ft-bad2': ftBroken().body });
+  assert.deepEqual(apRows(s), ['ft-on']);
+  assert.deepEqual(apNotes(s), [AP_NOTE(2)]);
+  assert.equal(timers.count(ENTRY_MS), 0);
+});
+
+for (const [kind, make] of [['載入失敗', () => ftBroken().body], ['超過時限', () => ftLate().body]]) {
+  await atM(`設定：${kind}的功能原本是關的，切換別的開關 → 送出的 alerts_off 仍含它；沒權限的功能也保留`, async (timers) => {
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-two': AP_ON, 'ft-hide': make() }, { muted: ['ft-hide', 'ft-gone', 'ft-two'] });
+    await timers.fire(ENTRY_MS);
+    await apToggle(s, 'ft-on');
+    assert.deepEqual(s.saves, [['ft-gone', 'ft-hide', 'ft-on', 'ft-two']]);
+    await apToggle(s, 'ft-two');
+    assert.deepEqual(s.saves[1], ['ft-gone', 'ft-hide', 'ft-on'], '畫面上打開的那個要拿掉');
+  });
+}
+
+await atM('設定：全部讀得到時，沒權限功能原本關掉的也保留', async () => {
+  const s = await apOpen({ 'ft-on': AP_ON }, { muted: ['ft-gone'] });
+  await apToggle(s, 'ft-on');
+  assert.deepEqual(s.saves, [['ft-gone', 'ft-on']]);
+});
+
+await atM('設定：連續切兩個開關（第一個還在存）→ 第二次送出兩個都在，藏著的也在', async (timers) => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-two': AP_ON, 'ft-hide': ftBroken().body }, { muted: ['ft-hide'], manual: true });
+  await apToggle(s, 'ft-on');
+  await apToggle(s, 'ft-two');
+  assert.equal(s.saves.length, 1);
+  await s.release[0]();
+  await s.release[1]();
+  assert.deepEqual(s.saves, [['ft-hide', 'ft-on'], ['ft-hide', 'ft-on', 'ft-two']]);
+});
+
+await atM('設定：存檔失敗照舊退回原狀', async () => {
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-hide': ftBroken().body }, { muted: ['ft-hide'], manual: true });
+  await apToggle(s, 'ft-on');
+  await s.release[0](false);
+  assert.equal(apBox(s, 'ft-on').checked, true);
+  assert.equal(apBox(s, 'ft-on').disabled, false);
+});
+
+await atM('設定：遲到載入完成 → 補上那一列（順序照原規則），原有開關不重畫、存檔中的狀態不動', async (timers) => {
+  const lateA = ftLate();
+  const lateB = ftLate();
+  const lateQuiet = ftLate({ hooks: {} });
+  const s = await apOpen({
+    'ft-a': { ...AP_ON, ...apDept('hr') },
+    'ft-b': { ...lateB.body, ...apDept('hr') },
+    'ft-c': { ...AP_ON, ...apDept('hr') },
+    'ft-d': { ...lateA.body, ...apDept('ops') },
+    'ft-q': lateQuiet.body,
+    'ft-z': { ...AP_ON, ...apDept('it') }
+  }, { muted: ['ft-b'], manual: true });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apGroups(s), [['人資部門', 'ft-a', 'ft-c'], ['資訊部門', 'ft-z']]);
+  assert.deepEqual(apNotes(s), [AP_NOTE(3)]);
+  const before = apBox(s, 'ft-a');
+  await apToggle(s, 'ft-a');
+  assert.equal(before.disabled, true, '存檔中');
+  await lateB.arrive();
+  assert.deepEqual(apGroups(s), [['人資部門', 'ft-a', 'ft-b', 'ft-c'], ['資訊部門', 'ft-z']]);
+  assert.equal(apBox(s, 'ft-b').checked, false, '原本關掉的補上來仍是關的');
+  assert.equal(apBox(s, 'ft-a'), before, '原有開關是同一個節點');
+  assert.deepEqual([before.disabled, before.checked], [true, false]);
+  assert.deepEqual(apNotes(s), [AP_NOTE(2)]);
+  await lateA.arrive();
+  assert.deepEqual(apGroups(s), [['營運部門', 'ft-d'], ['人資部門', 'ft-a', 'ft-b', 'ft-c'], ['資訊部門', 'ft-z']]);
+  await lateQuiet.arrive();
+  assert.deepEqual(apNotes(s), [], '不會跳提醒的功能回來：只扣件數');
+  assert.equal(apRows(s).length, 5);
+  await s.release[0]();
+  assert.equal(before.disabled, false);
+  await apToggle(s, 'ft-b');
+  await s.release[1]();
+  assert.deepEqual(s.saves[1], ['ft-a'], '補上來的開關能存');
+});
+
+await atM('設定：遲到的才載入失敗 → 維持讀不到', async (timers) => {
+  const late = ftLate();
+  const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': late.body });
+  await timers.fire(ENTRY_MS);
+  await late.fail();
+  assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+  assert.deepEqual(apRows(s), ['ft-on']);
+});
+
+await atM('設定：全部讀不到 → 不寫「都不會跳提醒」；遲到回來補出完整清單', async (timers) => {
+  const one = ftLate();
+  const two = ftLate();
+  const s = await apOpen({ 'ft-a': one.body, 'ft-b': two.body });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apNotes(s), [AP_ALL_FAIL]);
+  await two.arrive();
+  assert.deepEqual(apRows(s), ['ft-b']);
+  assert.deepEqual(apNotes(s), [AP_NOTE(1)]);
+  await one.arrive();
+  assert.deepEqual(apRows(s), ['ft-a', 'ft-b']);
+  assert.deepEqual(apNotes(s), []);
+  await apToggle(s, 'ft-a');
+  assert.deepEqual(s.saves, [['ft-a']]);
+});
+
+await atM('設定：讀不到的回來後都不會跳提醒 → 才寫「都不會跳提醒」', async (timers) => {
+  const one = ftLate({ hooks: {} });
+  const s = await apOpen({ 'ft-a': one.body });
+  await timers.fire(ENTRY_MS);
+  assert.deepEqual(apNotes(s), [AP_ALL_FAIL]);
+  await one.arrive();
+  assert.deepEqual(apNotes(s), [AP_NONE]);
+});
+
+await atM('設定：全部正常 → 跟原本一樣（沒有多的行、沒有等時限）', async (timers) => {
+  const s = await apOpen({ 'ft-a': AP_ON, 'ft-b': AP_ON, 'ft-quiet': {} });
+  assert.deepEqual(apRows(s), ['ft-a', 'ft-b']);
+  assert.deepEqual(apNotes(s), []);
+  const wrap = findDescendant(s.appEl, (n) => n.classList && n.classList.contains('ap-wrap'));
+  assert.deepEqual(wrap.children.map((n) => n.className), ['card', 'card ap-grp']);
+  assert.equal(timers.count(ENTRY_MS), 0);
+  const none = await apOpen({ 'ft-quiet': {} });
+  assert.deepEqual(apNotes(none), [AP_NONE]);
+});
+
+for (const [kind, leave] of [
+  ['離開設定頁', async () => ftGo('#/account')],
+  ['登出', async (s) => { __setTransport(async () => ({ ok: true, data: {} })); await mlClick(mlFind(s.appEl, 'data-nav', '__logout__')); }]
+]) {
+  await atM(`設定：${kind}後遲到的結果不寫入`, async (timers) => {
+    const late = ftLate();
+    const s = await apOpen({ 'ft-on': AP_ON, 'ft-hang': late.body });
+    await timers.fire(ENTRY_MS);
+    const box = apBox(s, 'ft-on');
+    let host = box;
+    while (host && !(host.getAttribute && host.getAttribute('data-host') === 'me')) host = host.parentNode;
+    await leave(s);
+    await late.arrive();
+    assert.equal(findDescendant(host, (n) => n.tagName === 'INPUT' && n.getAttribute('data-mod') === 'ft-hang'), null);
+    assert.equal(timers.count(ENTRY_MS), 0);
   });
 }
 

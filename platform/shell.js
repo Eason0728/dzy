@@ -460,18 +460,30 @@ function deptNameOf(m) {
 
 function alertPrefsCtx(manifest) {
   return {
-    /** 這個人看得到、而且會跳提醒的功能：[{id, name, desc, group, keep, off}]，照側邊欄部門順序 */
+    /**
+     * 這個人看得到、而且會跳提醒的功能：[{id, name, desc, group, keep, off, rank}]，照側邊欄部門順序（rank 由小到大）。
+     * 各功能各自計時（HOME_ENTRY_TIMEOUT_MS）：超過時限、載入失敗的不列，件數放在陣列的 unread。
+     * 陣列的 later＝那些讀不到的：之後載入完成才回值（那一列；不會跳提醒＝null），失敗或已登出回 undefined。
+     */
     async list() {
-      const rows = await Promise.all(permittedModules.map(async (m) => {
-        let body = null;
-        try { body = (await m.entry()).default; } catch (e) { return null; }
-        if (!body || !['badge', 'alerts', 'quick'].some((f) => typeof body[f] === 'function')) return null;
-        return { m, id: m.id, name: m.name, desc: m.desc || '', group: deptNameOf(m), keep: !!m.alertsKeep, off: alertPrefs.isMuted(m.id) };
-      }));
       const order = ['首頁'].concat(DEPARTMENTS.map((d) => d.name));
-      return rows.filter(Boolean)
-        .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
-        .map(({ m, ...r }) => r);
+      const later = [];
+      const rows = await Promise.all(permittedModules.map(async (m, i) => {
+        const rowOf = (body) => {
+          if (!body || !['badge', 'alerts', 'quick'].some((f) => typeof body[f] === 'function')) return null;
+          const group = deptNameOf(m);
+          return { id: m.id, name: m.name, desc: m.desc || '', group, keep: !!m.alertsKeep, off: alertPrefs.isMuted(m.id), rank: order.indexOf(group) * 1000 + i };
+        };
+        const loading = (async () => ({ body: (await m.entry()).default }))();
+        const loaded = await withTimeout(loading, HOME_ENTRY_TIMEOUT_MS);
+        if (loaded) return rowOf(loaded.body);
+        later.push({ loading, rowOf });
+        return null;
+      }));
+      const list = rows.filter(Boolean).sort((a, b) => a.rank - b.rank);
+      list.unread = later.length;
+      list.later = later.map(({ loading, rowOf }) => loading.then((x) => (auth.getUser() ? rowOf(x.body) : undefined), () => undefined));
+      return list;
     },
     off: () => alertPrefs.offList(),
     /** 存檔：成功才換本機狀態並重算；試跑模式不存 */
