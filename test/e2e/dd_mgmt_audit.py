@@ -1461,7 +1461,11 @@ def run_lead(browser, mock):
     check(page.evaluate("() => document.querySelectorAll('[data-keep=\"audit-stock\"] button, [data-keep=\"audit-stock\"] input, [data-keep=\"audit-stock\"] select, [data-keep=\"audit-stock\"] textarea, [data-keep=\"audit-stock\"] a').length") == 0, '店長我的門市零控制項（唯讀）')
     content = page.locator('[data-keep="audit-stock"]').inner_text()
     other_names = [s['name'] for s in mock.all_stores if s['code'] != code]
-    check(all(nm not in content for nm in other_names), '畫面上沒有其他店名')
+    # 隨機店名可能是自己店名的前綴（例：「一悟新豐」是「一悟新豐3」的一部分）：先把自己店名整段拿掉再找別店名，
+    # 原寫法直接在整段文字裡找，遇到這種店名組合會把自己店名誤判成別店
+    own_name = next(s['name'] for s in mock.all_stores if s['code'] == code)
+    content_wo_own = content.replace(own_name, '')
+    check(all(nm not in content_wo_own for nm in other_names), '畫面上沒有其他店名')
     shot(page, '14_lead_my_stock_375')
     go_hash(page, '#/audit-stock/overview')
     page.wait_for_function("() => location.hash === '#/home'", timeout=5000)
