@@ -78,6 +78,9 @@ var CLK_MSG = {
   NAME_TOO_LONG: '姓名最多 20 個字（打卡系統的限制）',
   NAME_CLASH_UNIT: '這個單位已經有同名的在職同仁，請在姓名後加註（例如「姓名-B」）區分',
   NAME_CLASH_UNCLAIMED: '名單上已有同名、還沒認領的人，請在姓名後加註（例如「姓名-B」）區分',
+  // 店長／可新增同仁的人按「新增同仁」撞到全名單同名、還沒開通的人時用（staffCreateByUnit 專用；改名、候選新人建檔仍用上面那句）。
+  // 畫面用語與系統標籤逐字一致：登入頁「第一次使用」、我的資料→「待審核」。人資在同仁名單對「還沒開通」的人沒有「改資料」，所以不承諾人資能代調單位
+  NAME_CLASH_UNCLAIMED_ADD: '名單上已經有同名、還沒開通的同仁。如果是同一個人，不用重新新增：請他本人在登入頁按「第一次使用」，單位選本單位，送出後再請店長到「我的資料」的「待審核」按通過（不確定是不是同一個人，請洽人資）。如果是另一位同名的人，才在姓名後加註（例如「姓名-B」）區分',
   PHONE: '手機要是 09 開頭的 10 碼數字',
   HIRE_DATE: '到職日格式要是 YYYY-MM-DD，且要是有效的日期',
   UNIT_REQUIRED: '請選擇單位',
@@ -727,7 +730,8 @@ function handleStaffCreateByUnit_(token, payload) {
   var today = clkTodayOf_(d);
   if (!clkValidYmd_(hire) || hire < '2000-01-01' || hire > clkAddDays_(today, CLK_LEAVE_FWD_DAYS)) return clkErr_('bad_input', CLK_MSG.HIRE_DATE);
   var clash = clkNameClash_(name, o.unit, '');
-  if (clash) return clash;
+  // 只換提示文字：同名還沒開通的人，教他走「第一次使用→待審核」；錯誤碼、擋不擋都不變
+  if (clash) return clash.error === CLK_MSG.NAME_CLASH_UNCLAIMED ? clkErr_('duplicate_name', CLK_MSG.NAME_CLASH_UNCLAIMED_ADD) : clash;
 
   var n = stfMaxEmpNum_() + 1;
   if (n > 999) return clkErr_('full', CLK_MSG.FULL);
