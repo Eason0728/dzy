@@ -99,7 +99,9 @@ export async function write(action, payload, reqId) {
 
 /* ───────────────────────── 身分與功能開關（engExtMe） ───────────────────────── */
 
-export const forget = () => { ME = null; meAt = 0; };
+// epoch：每次 forget 加 1。boot 讀 engExtMe 時若中途被 forget（例如剛按完「開始正式使用」），讀回來的舊資料不准寫進快取（開放前修正 F4）
+let epoch = 0;
+export const forget = () => { ME = null; meAt = 0; epoch += 1; };
 export const me = () => ME;
 export const sitesOf = () => (ME && Array.isArray(ME.sites) ? ME.sites : []);
 export const skillsOf = (opts) => ((ME && Array.isArray(ME.skills)) ? ME.skills : []).filter((s) => (opts && opts.all) || !s.off);
@@ -125,6 +127,7 @@ export function viewerOf(me0, feat) {
 export async function boot(ctx, feat, force) {
   CTX = ctx;
   if (!force && ME && Date.now() - meAt < ME_TTL) return fromMe(ME, feat);
+  const ep = epoch;
   let r = await call('engExtMe');
   if (r.ok) {
     const f = (r.data.features || {})[feat] || {};
@@ -139,6 +142,11 @@ export async function boot(ctx, feat, force) {
     // 舊後端沒有這支 action：平台回的是一句中文（不是代碼）→ 當成「功能還沒部署」
     const state = r.network ? (r.detail ? 'unsupported' : 'error') : r.code === 'forbidden' ? 'forbidden' : r.code === 'not_open' ? 'not_open' : r.code === 'not_inited' ? 'not_inited' : 'error';
     return { ok: false, state, error: state === 'unsupported' ? '暫時用不了，請稍後再試' : r.error, admin: false };
+  }
+  if (ep !== epoch) {
+    // 讀的途中功能狀態變了（有人按了初始化／清除／開始正式使用）：這份可能是變之前的舊資料，這次照用，但算「已過期」（meAt＝0），下一次畫面一定重讀
+    ME = r.data; meAt = 0;
+    return fromMe(ME, feat);
   }
   ME = r.data; meAt = Date.now();
   return fromMe(ME, feat);
@@ -180,10 +188,11 @@ export function alertItems(block) {
 
 /* ───────────────────────── 管理員：上線準備與設定 ───────────────────────── */
 
-export async function setup(feature) { return call('engExtSetup', { feature }); }
+// 初始化、清除測試資料、復原、開始正式使用：成功後功能狀態（engExtMe 快取）一律作廢，下一次畫面重讀（開放前修正 F4）
+export async function setup(feature) { const r = await call('engExtSetup', { feature }); if (r.ok) forget(); return r; }
 export async function goLive(feature, confirm) { const r = await call('engExtGoLive', { feature, confirm }); if (r.ok) forget(); return r; }
-export async function purge(feature, confirm) { return call('engExtPurge', { feature, confirm }); }
-export async function undoPurge(feature, batch) { return call('engExtPurge', { feature, undo_batch: batch }); }
+export async function purge(feature, confirm) { const r = await call('engExtPurge', { feature, confirm }); if (r.ok) forget(); return r; }
+export async function undoPurge(feature, batch) { const r = await call('engExtPurge', { feature, undo_batch: batch }); if (r.ok) forget(); return r; }
 /** key ∈ skills、repair_slow_days、fee_due_days、equip_cats、equip_remind_days；expectedAt＝上次讀到的 updated_at */
 export async function saveSetting(key, value, expectedAt) {
   const r = await call('engExtSettingSave', { key, value, expected_at: expectedAt || '' });
