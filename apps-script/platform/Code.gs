@@ -104,6 +104,9 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'engPriceList', 'engPriceSave', 'engPriceSet', 'engPriceVoid',
   'engFeeList', 'engFeeGet', 'engFeeSave', 'engFeeSign', 'engFeeVoid',
   'engStmtList', 'engStmtGet', 'engStmtGenerate', 'engStmtConfirm', 'engStmtVoid', 'engStmtPay',
+  // 2026-12-26：工程部門第四批（設備與保養；docs/eng/spec-batch2.md 5.5）。讀取 2 支（engEquipList／engEquipGet），寫入 4 支（engEquipSave／engEquipRetire／engMaintAdd／engMaintVoid；engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 報修連設備用的 engEquipCheck_、首頁提醒用的 engEquipAlerts_ 都是底線函式，刻意不在這裡，也不可加進來
+  'engEquipList', 'engEquipGet', 'engEquipSave', 'engEquipRetire', 'engMaintAdd', 'engMaintVoid',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -490,6 +493,13 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'engStmtConfirm': return typeof handleEngStmtConfirm_ === 'function' ? handleEngStmtConfirm_(token, payload) : codeExtMissing_();
     case 'engStmtVoid': return typeof handleEngStmtVoid_ === 'function' ? handleEngStmtVoid_(token, payload) : codeExtMissing_();
     case 'engStmtPay': return typeof handleEngStmtPay_ === 'function' ? handleEngStmtPay_(token, payload) : codeExtMissing_();
+    // 2026-12-26：工程部門第四批（設備與保養，EngEquip.gs）。檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engEquipList': return typeof handleEngEquipList_ === 'function' ? handleEngEquipList_(token, payload) : codeExtMissing_();
+    case 'engEquipGet': return typeof handleEngEquipGet_ === 'function' ? handleEngEquipGet_(token, payload) : codeExtMissing_();
+    case 'engEquipSave': return typeof handleEngEquipSave_ === 'function' ? handleEngEquipSave_(token, payload) : codeExtMissing_();
+    case 'engEquipRetire': return typeof handleEngEquipRetire_ === 'function' ? handleEngEquipRetire_(token, payload) : codeExtMissing_();
+    case 'engMaintAdd': return typeof handleEngMaintAdd_ === 'function' ? handleEngMaintAdd_(token, payload) : codeExtMissing_();
+    case 'engMaintVoid': return typeof handleEngMaintVoid_ === 'function' ? handleEngMaintVoid_(token, payload) : codeExtMissing_();
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);
