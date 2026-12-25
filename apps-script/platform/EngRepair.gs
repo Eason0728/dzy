@@ -33,16 +33,21 @@ var ENG_REPAIR_MSG_CLOSED = '已結案，只能補備註';
 // 純函式：廠商統計（4.4）、提醒（4.6）
 // ============================================================
 
-/** 一張已結案報修單的完工天數＝最後一次 to=sent 的 on 到最後一次 to=check 的 on（日曆天）；不是已結案、或缺事件 → null。steps＝這張單的 repair_step 事件（依發生順序） */
+/**
+ * 一張已結案報修單的完工天數（日曆天）＝最後一次「待處理→已派廠商」（from=wait 且 to=sent，跳站寫的那筆也算）的 on，
+ * 到最後一次 to=check 的 on。「處理中退回已派廠商」那筆 to 也是 sent，但不重算起點（from 不是 wait）。
+ * 不是已結案、缺事件、日期不合法、或算出來小於 0（舊資料補登較早完工日）→ null（不進平均、不拋錯）。steps＝這張單的 repair_step 事件（依發生順序）
+ */
 function engRepairDays_(repair, steps) {
   if (!repair || repair.state !== 'closed') return null;
   var lastSent = null, lastCheck = null;
   (steps || []).forEach(function (e) {
-    if (e.to_state === 'sent') lastSent = e;
+    if (e.from_state === 'wait' && e.to_state === 'sent') lastSent = e;
     if (e.to_state === 'check') lastCheck = e;
   });
   if (!lastSent || !lastCheck) return null;
-  return engDays_(lastSent.on, lastCheck.on);
+  var d = engDays_(lastSent.on, lastCheck.on);
+  return (d === null || d < 0) ? null : d;
 }
 
 /** 事件依 parent_id 分組（只收沒作廢、沒被清的 repair_step），組內保持傳入順序（＝發生順序） */
@@ -509,7 +514,16 @@ function handleEngRepairStep_(token, p) {
     var on = onIn || c.today, lo = engRepairStateDate_(r);
     if (!engDateOk_(on)) return engFail_('bad_date', '日期格式錯誤', { field: 'on' });
     if (on > c.today) return engFail_('bad_date', '日期不能晚於今天', { field: 'on' });
-    if (lo && on < lo) return engFail_('bad_date', '日期不能早於目前這一站的日期（' + engMD_(lo) + '）', { field: 'on' });
+    // 下限＝目前這一站的日期、與這張單最後一筆換站／退回事件的日期，取較晚者（退回那筆固定記退回當天，之後補登不能比它早，時間線才不會倒序）
+    var lastEv = '';
+    st.vis('eng_events').forEach(function (e) {
+      if (e.type === 'repair_step' && e.parent_id === r.id && e.state !== 'void' && engDateOk_(e.on) && e.on > lastEv) lastEv = e.on;
+    });
+    if (lastEv > (lo || '')) {
+      if (on < lastEv) return engFail_('bad_date', '日期不能早於最近一次換站或退回的日期，最早可填 ' + engMD_(lastEv), { field: 'on' });
+    } else if (lo && on < lo) {
+      return engFail_('bad_date', '日期不能早於目前這一站的日期（' + engMD_(lo) + '），最早可填 ' + engMD_(lo), { field: 'on' });
+    }
     var chk = engRepairFilesCheck_(c, p.photos, ['photo', 'video'], ENG_REPAIR_FILES_MAX, 'photos');
     if (!chk.ok) return chk;
     if (chk.videoN > ENG_REPAIR_VIDEO_MAX) return engRepairBad_('影片最多 ' + ENG_REPAIR_VIDEO_MAX + ' 支', 'photos');

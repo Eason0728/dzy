@@ -16,6 +16,8 @@ import * as Forms from '../modules/eng-repair/forms.js';
 import manifest from '../modules/eng-repair/manifest.js';
 import mod from '../modules/eng-repair/index.js';
 import { validateManifest } from '../platform/manifest-check.js';
+import { parse, installDocument, El } from './eng-minidom.mjs';
+import { settleToasts } from '../modules/eng-repair/index.js';
 
 let passed = 0;
 let failed = 0;
@@ -229,7 +231,7 @@ await t('R1 空狀態：目前沒有進行中的報修＋新增報修；已結�
   const d = await D.listRepairs('open');
   const html = S.listPage(v, d, { filter: 'open', sub: '', q: '' });
   assert.ok(html.includes('目前沒有進行中的報修') && html.includes('新增報修'));
-  assert.ok(act(html, 'rp-new') >= 2, '空狀態一顆、底部固定列一顆');
+  assert.equal(act(html, 'rp-new'), 1, '2F（F5③）：空狀態不再放第二顆，只剩底部固定列那一顆（原本斷言是 >= 2）');
   assert.ok(S.ticketList([], {}, 'closed').includes('還沒有已結案的報修'));
   assert.ok(S.ticketList([], {}, 'void').includes('沒有作廢的報修單'));
 });
@@ -969,6 +971,259 @@ await t('範圍：沒有動第一批共用檔、沒有真名真電話進程式',
   sh.forEach((f) => assert.ok(fs.existsSync(`modules/eng-shared/${f}`)));
   const files = ['modules/eng-repair/index.js', 'modules/eng-repair/screens.js', 'modules/eng-repair/forms.js', 'modules/eng-repair/data.js', 'modules/eng-shared/ext-api.js', 'modules/eng-shared/ext-pick.js', 'modules/eng-shared/ext-launch.js', 'test/e2e/eng_ext_backend.mjs'];
   files.forEach((f) => assert.ok(!/09\d{8}/.test(fs.readFileSync(f, 'utf8')), `${f} 有手機號碼樣式`));
+});
+
+/* ═══════════════════════ 2F：F3 錯誤標在欄位上、F4 類別沒廠商改列全部、F5 小修 ═══════════════════════ */
+
+installDocument();
+/** 畫出一張表單的 HTML，解析成迷你 DOM，回 { box, def }（box 是 .eng-fbody，forms.js 的 box） */
+async function formBox(name, b, params) {
+  const html = await formHtml(name, b.v, b.ctx, params);
+  const root = parse(html);
+  return { box: root.querySelector('.eng-fbody'), def: Forms.FORMS[name], root };
+}
+const errsIn = (box) => box.querySelectorAll('.eng-field.is-err');
+
+await t('F3 後端每個 field 名都對得到表單上的那一格：紅框 class＋欄位下一行白話＋捲到那一格', async () => {
+  fresh();
+  const b = await as('admin');
+  const vid = await mkVendor('示範水電行', ['s03']);
+  const wait = await mkRepair({});
+  const sentId = await mkRepair({ title: '排風扇很吵' });
+  await D.stepRepair(sentId, (await D.getRepair(sentId)).repair.ver, { to: 'sent', vendor_id: vid });
+  // [欄位名, 表單名, 參數]：後端 payload 的欄位名（規格 5.1）與它出現的表單
+  const MAP = [
+    ['site', 'rp-new', {}], ['title', 'rp-new', {}], ['detail', 'rp-new', {}], ['skill', 'rp-new', {}], ['urgent', 'rp-new', {}], ['reported_on', 'rp-new', {}], ['reporter', 'rp-new', {}], ['photos', 'rp-new', {}],
+    ['vendor_id', 'rp-dispatch', { id: wait }], ['on', 'rp-dispatch', { id: wait }], ['to', 'rp-dispatch', { id: wait }],
+    ['reason', 'rp-back', { id: sentId }], ['text', 'rp-note', { id: sentId }],
+    ['name', 'vd-new', {}], ['contact', 'vd-new', {}], ['phone', 'vd-new', {}], ['skills', 'vd-new', {}], ['note', 'vd-new', {}],
+    ['amount', 'vd-quote', { id: vid }], ['ref_id', 'vd-quote', { id: vid }], ['files', 'vd-quote', { id: vid }], ['title', 'vd-quote', { id: vid }], ['on', 'vd-quote', { id: vid }], ['note', 'vd-quote', { id: vid }],
+    ['reason', 'rp-void', { id: sentId }], ['reason', 'vd-qvoid', null]
+  ];
+  let n = 0;
+  for (const [field, form, params] of MAP) {
+    if (params === null) continue;   // vd-qvoid 要先有報價，下面單獨測
+    const { box, def } = await formBox(form, b, params);
+    // 模擬後端回錯：{ ok:false, code:'bad_request', field, error:'白話' }，走跟送出失敗一樣的挑欄位（errorField）＋標欄位（reportError）
+    const msg = `（${form}）${field} 不對`;
+    const shown = Forms.reportError(box, def, Forms.errorField({ ok: false, code: 'bad_request', field, error: msg }), msg);
+    assert.equal(shown, true, `${form} 的 ${field}：找不到欄位`);
+    const hit = errsIn(box);
+    assert.equal(hit.length, 1, `${form} 的 ${field}：要剛好一個欄位紅框`);
+    const p = hit[0].querySelector('.eng-field-e');
+    assert.ok(p && p.textContent === msg && p.getAttribute('role') === 'alert', `${form} 的 ${field}：欄位下要有那句白話`);
+    assert.ok(hit[0].querySelector(`[name="${field}"], .eng-chips[data-name="${field}"], .eng-up[data-name="${field}"]`), `${form} 的 ${field}：紅框的那一格要真的是這個欄位`);
+    assert.equal(hit[0].scrolled, true, `${form} 的 ${field}：要捲到那一格`);
+    // 再標一次別的欄位：前一個紅框要清掉（不累積）
+    Forms.reportError(box, def, 'zzz_none', 'x');
+    assert.equal(errsIn(box).length, 0, '標到沒有的欄位 → 舊的紅框清掉');
+    n += 1;
+  }
+  assert.ok(n >= 24, `共驗了 ${n} 個欄位`);
+  // 輸入框（有 name）要被聚焦；膠囊與上傳區沒有游標可放，只捲過去
+  const t = await formBox('rp-new', b, {});
+  Forms.reportError(t.box, t.def, 'title', 'x');
+  assert.equal(t.box.querySelector('[name="title"]').focused, true, '輸入框要放游標');
+  // 沒有 field 但有錯誤碼：ext-api 依碼猜（need_photo→photos、need_vendor→vendor_id、dup_name→name、reason_required→reason…），同一條路
+  const g = Api.CODE_FIELD;
+  for (const [code, form, params, el] of [['need_photo', 'rp-new', {}, 'photos'], ['need_vendor', 'rp-dispatch', { id: wait }, 'vendor_id'], ['vendor_off', 'rp-dispatch', { id: wait }, 'vendor_id'], ['dup_name', 'vd-new', {}, 'name'],
+    ['reason_required', 'rp-back', { id: sentId }, 'reason'], ['amount_invalid', 'vd-quote', { id: vid }, 'amount'], ['bad_amount', 'vd-quote', { id: vid }, 'amount'], ['file_invalid', 'rp-new', {}, 'photos']]) {
+    assert.equal(g[code], el, `CODE_FIELD.${code}`);
+    const { box, def } = await formBox(form, b, params);
+    assert.equal(Forms.reportError(box, def, Forms.errorField({ code, guess: g[code] }), '白話'), true, `${code} → ${el}`);
+    assert.equal(errsIn(box).length, 1, code);
+  }
+  // 後端寫的 field 優先於猜的
+  assert.equal(Forms.errorField({ field: 'on', guess: 'photos' }), 'on');
+  assert.equal(Forms.errorField({ code: 'x' }), '');
+});
+await t('F3 設定存檔：後端說 field 是 value → 對到「幾天要提醒」那一格；類別清單（一個清單對好幾格）與別的 field 顯示一般訊息', async () => {
+  fresh();
+  const b = await as('admin');
+  assert.equal(Forms.settingErrField('repair_slow_days', { field: 'value' }), 'repair_slow_days');
+  assert.equal(Forms.settingErrField('repair_slow_days', { code: 'bad_request' }), 'repair_slow_days');
+  assert.equal(Forms.settingErrField('skills', { field: 'value' }), '');
+  assert.equal(Forms.settingErrField('skills', { field: 'key' }), '');
+  const { box, def } = await formBox('vd-settings', b, {});
+  assert.equal(Forms.reportError(box, def, Forms.settingErrField('repair_slow_days', { field: 'value' }), '幾天要填 1～60'), true);
+  assert.equal(errsIn(box).length, 1);
+  assert.ok(errsIn(box)[0].querySelector('[name="repair_slow_days"]'));
+  assert.equal(Forms.reportError(box, def, Forms.settingErrField('skills', { field: 'value' }), '類別有問題'), false, '類別清單：對不到單一格 → 一般訊息（回 false）');
+  assert.equal(errsIn(box).length, 0);
+});
+await t('F3 對不到欄位的錯誤回 false（只顯示一般訊息）：這張表單沒有那一格、沒給欄位、亂寫的欄位', async () => {
+  fresh();
+  const b = await as('admin');
+  const vid = await mkVendor('示範水電行', ['s03']);
+  const id = await mkRepair({});
+  await D.stepRepair(id, 1, { to: 'sent', vendor_id: vid });
+  const step = await formBox('rp-step', b, { id, to: 'doing' });
+  assert.equal(Forms.reportError(step.box, step.def, 'to', '只能往後換站'), false, 'rp-step 的 to 是網址參數，沒有那一格');
+  assert.equal(Forms.reportError(step.box, step.def, 'vendor_id', '已派給廠商'), false);
+  const edit = await formBox('rp-edit', b, { id });
+  assert.equal(Forms.reportError(edit.box, edit.def, 'site', '已派廠商，不能改店'), false, '派了廠商的修改表單沒有選店那一格');
+  assert.equal(Forms.reportError(edit.box, edit.def, 'photos', 'x'), false, '修改表單不收照片');
+  for (const f of ['', undefined, null, 'no_such_field', 'key']) assert.equal(Forms.reportError(step.box, step.def, f, 'x'), false, `欄位 ${String(f)}`);
+  assert.equal(errsIn(step.box).length + errsIn(edit.box).length, 0, '對不到的不會亂標紅框');
+});
+await t('F3 前端自己的必填檢查也走同一條路：每張表單缺什麼 → missingAt 指出那一格 → 紅框＋欄位下白話', async () => {
+  fresh();
+  const b = await as('admin');
+  const vid = await mkVendor('示範水電行', ['s03']);
+  const id = await mkRepair({});
+  const sentId = await mkRepair({ title: '排風扇很吵' });
+  await D.stepRepair(sentId, (await D.getRepair(sentId)).repair.ver, { to: 'sent', vendor_id: vid });
+  const env = { v: b.v };
+  const rn = Forms.FORMS['rp-new'];
+  const full = { site: 'U:demo-zb', title: '冷藏櫃不冷', reported_on: today };
+  // 每一句缺什麼，都附帶指出欄位（missing 的字一個都沒改）
+  const cases = [
+    ['rp-new', {}, rn.missing({}, {}, { ok: 0 }, null, env), rn.missingAt({}, {}, { ok: 0 }, null, env), '還沒選是哪一家店', 'site'],
+    ['rp-new', {}, rn.missing({ site: 's' }, {}, { ok: 0 }, null, env), rn.missingAt({ site: 's' }, {}, { ok: 0 }, null, env), '還沒寫狀況', 'title'],
+    ['rp-new', {}, rn.missing({ site: 's', title: 't' }, {}, { ok: 0 }, null, env), rn.missingAt({ site: 's', title: 't' }, {}, { ok: 0 }, null, env), '還沒選門市報修日', 'reported_on'],
+    ['rp-new', {}, rn.missing(Object.assign({}, full, { reported_on: '2027-02-01' }), {}, { ok: 1 }, null, env), rn.missingAt(Object.assign({}, full, { reported_on: '2027-02-01' }), {}, { ok: 1 }, null, env), '門市報修日不能晚於今天', 'reported_on'],
+    ['rp-new', {}, rn.missing(full, {}, { ok: 0 }, null, env), rn.missingAt(full, {}, { ok: 0 }, null, env), '還沒附照片（至少 1 張）', 'photos'],
+    ['rp-dispatch', { id }, Forms.FORMS['rp-dispatch'].missing({ on: today }, null), Forms.FORMS['rp-dispatch'].missingAt({ on: today }, null), '還沒挑廠商', 'vendor_id'],
+    ['rp-dispatch', { id }, Forms.FORMS['rp-dispatch'].missing({ vendor_id: 'x', on: '' }, null), Forms.FORMS['rp-dispatch'].missingAt({ vendor_id: 'x', on: '' }, null), '還沒選派工日', 'on'],
+    ['rp-back', { id: sentId }, Forms.FORMS['rp-back'].missing({}), Forms.FORMS['rp-back'].missingAt({}), '還沒寫退回的原因', 'reason'],
+    ['rp-void', { id: sentId }, Forms.FORMS['rp-void'].missing({}), Forms.FORMS['rp-void'].missingAt({}), '還沒寫作廢的原因', 'reason'],
+    ['rp-note', { id: sentId }, Forms.FORMS['rp-note'].missing({}, null, { ok: 0 }), Forms.FORMS['rp-note'].missingAt({}, null, { ok: 0 }), '要寫一句話，或附一張照片', 'text'],
+    ['vd-new', {}, Forms.FORMS['vd-new'].missing({}), Forms.FORMS['vd-new'].missingAt({}), '還沒寫廠商名稱', 'name'],
+    ['vd-quote', { id: vid }, Forms.FORMS['vd-quote'].missing({}, null, { ok: 0 }), Forms.FORMS['vd-quote'].missingAt({}, null, { ok: 0 }), '還沒寫報價標題', 'title'],
+    ['vd-quote', { id: vid }, Forms.FORMS['vd-quote'].missing({ title: 't', on: '' }, null, { ok: 0 }), Forms.FORMS['vd-quote'].missingAt({ title: 't', on: '' }, null, { ok: 0 }), '還沒選報價日', 'on'],
+    ['vd-quote', { id: vid }, Forms.FORMS['vd-quote'].missing({ title: 't', on: today, amount: '3.5' }, null, { ok: 0 }), Forms.FORMS['vd-quote'].missingAt({ title: 't', on: today, amount: '3.5' }, null, { ok: 0 }), '金額只能填整數元', 'amount'],
+    ['vd-quote', { id: vid }, Forms.FORMS['vd-quote'].missing({ title: 't', on: today }, null, { ok: 6 }), Forms.FORMS['vd-quote'].missingAt({ title: 't', on: today }, null, { ok: 6 }), '報價單檔案最多 5 個', 'files']
+  ];
+  for (const [form, params, msg, at, wantMsg, wantAt] of cases) {
+    assert.equal(msg, wantMsg, `${form} 的白話字不能變`);
+    assert.equal(at, wantAt, `${form}「${wantMsg}」要指到 ${wantAt}`);
+    const { box, def } = await formBox(form, b, params);
+    assert.equal(Forms.reportError(box, def, at, msg), true, `${form}「${wantMsg}」：標得到欄位`);
+    const hit = errsIn(box);
+    assert.equal(hit.length, 1);
+    assert.equal(hit[0].querySelector('.eng-field-e').textContent, wantMsg);
+  }
+  // 設定頁：類別名稱空白 → 那一格（sk_<code>）；天數不對 → repair_slow_days；沒改東西 → 沒有欄位（一般訊息）
+  const st = await formBox('vd-settings', b, {});
+  const dv = await Forms.FORMS['vd-settings'].load(envFor(b.v, b.ctx, {}));
+  const base = Forms.FORMS['vd-settings'].initial({}, dv);
+  const first = dv.v.skills[0].code;
+  assert.equal(Forms.FORMS['vd-settings'].missingAt(Object.assign({}, base, { ['sk_' + first]: '' }), dv), 'sk_' + first);
+  assert.equal(Forms.FORMS['vd-settings'].missingAt(Object.assign({}, base, { repair_slow_days: '99' }), dv), 'repair_slow_days');
+  assert.equal(Forms.FORMS['vd-settings'].missing(base, dv), '還沒有改任何東西');
+  assert.equal(Forms.FORMS['vd-settings'].missingAt(base, dv), '', '沒改東西沒有對應的格子 → 只講一般訊息');
+  assert.equal(Forms.reportError(st.box, st.def, 'sk_' + first, '類別的名稱不能空白'), true);
+  const ed = await Forms.FORMS['rp-edit'].load(envFor(b.v, b.ctx, { id }));
+  assert.equal(Forms.FORMS['rp-edit'].missingAt({ title: '' }, ed), 'title');
+  assert.equal(Forms.FORMS['rp-edit'].missingAt(Object.assign({ site: 'U:demo-zb', title: '冷藏櫃不冷', detail: '', skill: 's03', urgent: '', reported_on: '2027-01-10', reporter: '' }), ed), '', '沒改東西＝一般訊息');
+  // 送出前的檢查真的走這條路（attempt 裡呼叫 reportError，不是只 say 一句）
+  const src = fs.readFileSync('modules/eng-repair/forms.js', 'utf8');
+  assert.ok(/def\.missingAt\(/.test(src) && /reportError\(box, def, at, m\)/.test(src) && /reportError\(box, def, field, r\.error\)/.test(src), '必填檢查與後端錯誤共用 reportError');
+});
+await t('F3 作廢報價表單（vd-qvoid）：reason 紅框', async () => {
+  fresh();
+  const b = await as('admin');
+  const vid = await mkVendor('示範水電行', []);
+  const q = await D.addQuote({ id: nid('EN'), vendor_id: vid, on: today, title: '更換壓縮機', amount: 38000, files: [], ref_id: '', note: '' });
+  assert.ok(q.ok, JSON.stringify(q));
+  const { box, def } = await formBox('vd-qvoid', b, { id: vid, q: q.id });
+  assert.equal(def.missingAt({}), 'reason');
+  assert.equal(Forms.reportError(box, def, 'reason', def.missing({})), true);
+  assert.equal(errsIn(box).length, 1);
+});
+
+await t('F4 派工頁：這個類別沒有任何廠商 → 自動改列全部，清單上方一行灰字說明；有符合的照舊只留符合的', async () => {
+  fresh();
+  const b = await as('admin');
+  const water = await mkVendor('示範水電行', ['s01']);
+  const cold = await mkVendor('示範冷凍行', ['s03']);
+  const none = await mkRepair({ skill: 's05' });        // 瓦斯：沒有任何瓦斯廠商
+  const some = await mkRepair({ title: '冷藏櫃不冷', skill: 's03' });
+  // 畫面 HTML：灰字那一行在清單上方、預設藏著；舊的「還沒有這個類別的廠商」不見了
+  const html = await formHtml('rp-dispatch', b.v, b.ctx, { id: none });
+  assert.ok(html.includes('data-vfall hidden') && html.includes(Pick.VFALL_TEXT) && Pick.VFALL_TEXT === '這個類別還沒有廠商，先列出全部');
+  assert.ok(html.indexOf('data-vfall') < html.indexOf('data-name="vendor_id"'), '灰字在廠商清單上方');
+  assert.ok(!html.includes('還沒有這個類別的廠商'));
+  // 接上篩選之後（迷你 DOM 跑真的 applyPick）
+  const run = async (repairId, pickCode) => {
+    const { box } = await formBox('rp-dispatch', b, { id: repairId });
+    if (pickCode !== undefined) {   // 換成別的類別膠囊
+      box.querySelectorAll('.eng-chips[data-name="vskill"] .eng-chip').forEach((c) => c.classList.remove('is-on'));
+      const target = box.querySelector(`.eng-chips[data-name="vskill"] .eng-chip[data-v="${pickCode}"]`);
+      target.classList.add('is-on');
+    } else {   // 預設＝報修類別（initial 的 vskill）
+      const want = repairId === none ? 's05' : 's03';
+      box.querySelectorAll('.eng-chips[data-name="vskill"] .eng-chip').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-v') === want));
+    }
+    Pick.applyPick(box);
+    const cells = box.querySelectorAll('.eng-pickg[data-pick="vendor"] .eng-chip');
+    return { shown: cells.filter((c) => !c.hidden).map((c) => c.getAttribute('data-v')), note: box.querySelector('p[data-vfall]') };
+  };
+  const a = await run(none);
+  assert.deepEqual(a.shown.sort(), [cold, water].sort(), '瓦斯沒有廠商 → 列出全部');
+  assert.equal(a.note.hidden, false, '灰字打開');
+  assert.equal(a.note.textContent, '這個類別還沒有廠商，先列出全部');
+  const c = await run(some);
+  assert.deepEqual(c.shown, [cold], '冷凍有廠商 → 只留符合的');
+  assert.equal(c.note.hidden, true, '有符合的 → 灰字不出現');
+  const d = await run(some, '');
+  assert.deepEqual(d.shown.sort(), [cold, water].sort(), '選「全部類別」→ 全部');
+  assert.equal(d.note.hidden, true);
+  const e = await run(some, 's01');
+  assert.deepEqual(e.shown, [water], '點水電 → 只留水電');
+  const f = await run(some, 's05');
+  assert.equal(f.shown.length, 2, '手動點到沒有廠商的類別也一樣改列全部');
+  assert.equal(f.note.hidden, false);
+  // 廠商一家都沒有：維持原本的「還沒有廠商」引導（不是這條灰字）
+  fresh();
+  const b2 = await as('admin');
+  const id2 = await mkRepair({ skill: 's05' });
+  const h2 = await formHtml('rp-dispatch', b2.v, b2.ctx, { id: id2 });
+  assert.ok(h2.includes('還沒有廠商') && h2.includes('去新增廠商') && !h2.includes('data-vfall'));
+});
+
+await t('F5 ① 處理紀錄空狀態那行字有內距（style.js 的「p 一律 padding:0」壓掉了 .eng-none，這裡用更高優先序補回）', () => {
+  assert.ok(/\.eng-root p\.eng-none\{padding:\d+px 16px\}/.test(EXT_STYLE), 'ext-style 補了 .eng-root p.eng-none 的內距');
+  const html = S.timelineHtml([]);
+  assert.ok(html.includes('class="eng-none"') && html.includes('還沒有處理紀錄'));
+  const sty = fs.readFileSync('modules/eng-shared/style.js', 'utf8');
+  assert.ok(/:is\(h2,h3,p,ol,ul\)\{margin:0;padding:0\}/.test(sty), '根因：第一批 style.js 這條會把 p 的內距清掉（那一檔不改）');
+});
+await t('F5 ② 底部提示條：換頁時上一頁就陪過的清掉、剛發的留給這一頁；提示條在時頁面底部多留空間', () => {
+  const doc = new El('#root');
+  const stack = doc.appendChild(new El('div'));
+  stack.className = 'toast-stack';
+  const mk = (txt) => { const el = new El('div'); el.className = 'toast toast-ok'; el.textContent = txt; stack.appendChild(el); return el; };
+  const t1 = mk('報修單建好了');
+  settleToasts(doc);   // 第一次畫新頁：剛發的留下，記一個「已陪過一頁」的記號
+  assert.equal(stack.children.length, 1);
+  assert.equal(t1.getAttribute('data-eng-seen'), '1');
+  const t2 = mk('已停用');
+  settleToasts(doc);   // 再換一頁：t1 已經陪過上一頁 → 清掉；t2 剛發的留下
+  assert.deepEqual(stack.children.map((c) => c.textContent), ['已停用']);
+  assert.equal(t2.getAttribute('data-eng-seen'), '1');
+  settleToasts(doc);
+  assert.equal(stack.children.length, 0, '再換頁就都沒了');
+  settleToasts(doc);   // 沒有提示條也不出錯
+  settleToasts({ querySelectorAll() { throw new Error('沒有畫面環境'); } });
+  assert.ok(/body:has\(\.toast-stack \.toast\) \.eng-root\{padding-bottom:calc\(76px \* var\(--fz\)\)\}/.test(EXT_STYLE), '提示條還在時 .eng-root 底部多留空間');
+  assert.ok(/max-width:860px\) and \(min-height:501px\)\{[^}]*\.eng-root:has\(\.eng-foot\)\{padding-bottom:calc\(var\(--eng-foot-h, 67px\) \+ 4px \+ 76px \* var\(--fz\)\)/.test(EXT_STYLE), '有固定底部列的頁面：留的是底部列＋提示條');
+  const src = fs.readFileSync('modules/eng-repair/index.js', 'utf8');
+  assert.ok(/runCleanup\(\);\n  settleToasts\(\);/.test(src), '每次畫新的一頁都清一次');
+});
+await t('F5 ③ 空狀態只有一顆「新增報修」：進行中的空狀態沒有按鈕；底部固定列那顆還在；有資料時不變', async () => {
+  fresh();
+  const v = await viewerAdmin();
+  const d = await D.listRepairs('open');
+  const empty = S.ticketList([], { sub: '', q: '' }, 'open');
+  assert.equal(act(empty, 'rp-new'), 0, '空狀態裡不再放按鈕');
+  assert.ok(empty.includes('按下面的「新增報修」'));
+  const page = S.listPage(v, d, { filter: 'open', sub: '', q: '' });
+  assert.equal(act(page, 'rp-new'), 1);
+  assert.ok(page.includes('eng-foot'));
+  await mkRepair({});
+  const d2 = await D.listRepairs('open');
+  assert.equal(act(S.listPage(v, d2, { filter: 'open', sub: '', q: '' }), 'rp-new'), 1);
 });
 
 console.log(`eng-repair-ui：通過 ${passed}、失敗 ${failed}`);

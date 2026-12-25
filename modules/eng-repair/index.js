@@ -31,6 +31,20 @@ function runCleanup() {
 }
 const STYLES = [STYLE, EXT_STYLE].join('\n');
 
+/**
+ * 提示條（平台 ui.toast，貼在畫面底部）只該陪「剛做完那個動作」的那一頁：
+ * 每次畫新的一頁，已經陪過上一頁的提示條（有 data-eng-seen 記號）收掉；這一刻才發出、還沒陪過任何頁的，留給這一頁並做記號。
+ * 提示條還在的時候，頁面底部多留一段空間不讓它蓋住最後一段內容（ext-style.js：body:has(.toast-stack .toast)）。
+ */
+export function settleToasts(doc) {
+  try {
+    const list = (doc || document).querySelectorAll('.toast-stack .toast');
+    Array.from(list).forEach((t) => {
+      if (t.hasAttribute('data-eng-seen')) { if (t.parentNode) t.parentNode.removeChild(t); } else t.setAttribute('data-eng-seen', '1');
+    });
+  } catch (_) { /* 沒有畫面環境 */ }
+}
+
 async function render(el, ctx, force) {
   const mine = (seq += 1);
   const params = ctx.params || {};
@@ -75,6 +89,7 @@ async function render(el, ctx, force) {
   if (mine !== seq) return;                   // 等資料的時候又換頁了：這一張作廢
 
   runCleanup();
+  settleToasts();
   F.revokeUrls();
   while (el.firstChild) el.removeChild(el.firstChild);
   const style = document.createElement('style');

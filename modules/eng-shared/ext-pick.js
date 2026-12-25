@@ -67,9 +67,12 @@ export function vendorPick(vendors, picked, name) {
     return `<button type="button" class="eng-chip${on ? ' is-on' : ''}" data-v="${E(v.id)}" data-skills="${E((v.skills || []).map((s) => s.code).join(' '))}" aria-pressed="${on ? 'true' : 'false'}">`
       + `<span>${E(v.name)}</span><small>${E(sk ? sk + '・' : '')}${E(statsText(v.stats))}${E(open)}</small></button>`;
   }).join('');
-  return `<div class="eng-chips eng-pickg" role="group" data-name="${E(name || 'vendor_id')}" data-pick="vendor">${cells}</div>`
-    + `<p class="eng-pick-none" data-vnone hidden>還沒有這個類別的廠商</p>`;
+  // 類別篩不到任何廠商時，applyPick 改列全部，並把清單上方這一行灰字打開（不是只說「沒有」就沒下文了）
+  return `<p class="eng-pick-fall" data-vfall hidden>${VFALL_TEXT}</p>`
+    + `<div class="eng-chips eng-pickg" role="group" data-name="${E(name || 'vendor_id')}" data-pick="vendor">${cells}</div>`;
 }
+/** 這個類別一家廠商都沒有時，清單上方的說明 */
+export const VFALL_TEXT = '這個類別還沒有廠商，先列出全部';
 
 /** 把搜尋框與「vskill」類別膠囊接起來：打字或點類別就只留符合的格子。重複呼叫沒關係 */
 export function applyPick(box) {
@@ -89,14 +92,13 @@ export function applyPick(box) {
   }
   const vg = box.querySelector('.eng-pickg[data-pick="vendor"]');
   if (vg) {
-    let n = 0;
-    vg.querySelectorAll('.eng-chip').forEach((c) => {
-      const ok = !code || String(c.getAttribute('data-skills') || '').split(' ').includes(code);
-      c.hidden = !ok;
-      if (ok) n += 1;
-    });
-    const note = box.querySelector('p[data-vnone]');
-    if (note) note.hidden = n > 0;
+    const cells = Array.from(vg.querySelectorAll('.eng-chip'));
+    const has = (c) => String(c.getAttribute('data-skills') || '').split(' ').includes(code);
+    // 這個類別沒有任何廠商（例如報修類別是「瓦斯」但還沒登錄瓦斯廠商）→ 改列全部，上面一行灰字說明；有符合的照舊只留符合的
+    const fallback = !!code && cells.length > 0 && !cells.some(has);
+    cells.forEach((c) => { c.hidden = !!code && !fallback && !has(c); });
+    const note = box.querySelector('p[data-vfall]');
+    if (note) note.hidden = !fallback;
   }
 }
 /** 表單畫完後呼叫：接上搜尋與類別篩選（用事件委派，整個表單只接一次） */

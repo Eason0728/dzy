@@ -1,4 +1,4 @@
-// node test/eng-repair-calc.test.mjs —— 工程部門第二批：廠商統計與首頁提醒的算例（apps-script/platform/EngRepair.gs；docs/eng/spec-batch2.md 4.4 A1～A8、4.6 T6）
+// node test/eng-repair-calc.test.mjs —— 工程部門第二批：廠商統計與首頁提醒的算例（apps-script/platform/EngRepair.gs；docs/eng/spec-batch2.md 4.4 A1～A10、4.6 T6；A9、A10 是 2F 修正包加的）
 // 純函式測試：engRepairStats_（派工次數、完工天數、平均）、engRepairDays_、engRepairAlertItems_。數字照規格，不調整。
 // ⚠ dzy 是公開 repo：全部假資料（示範水電行、示範竹北店）。
 'use strict';
@@ -72,6 +72,33 @@ eq(sb.engRepairDays_(a5.repair, a5.events), null, 'A5：還在處理中的單沒
   ok(J(s) === '{}', 'A8：完工待確認時作廢的單，不算任何廠商的任何次數（派工、完工、處理中都不算）', s);
   const s2 = sb.engRepairStats_(...Object.values(flat([a1, a8])));
   ok(s2[V_A].dispatchN === 1 && s2[V_A].doneN === 1, 'A8：混在一起時作廢的那張不影響別張', s2);
+}
+// A9（規格 4.4 的「派工後退回已派廠商」算例）：12/1 派、12/2 處理中、12/8 退回已派廠商、12/8 處理中、12/10 完工、結案 → 9 天
+// （起算日只認「待處理→已派廠商」那一筆；處理中退回已派廠商那筆 to 也是 sent，但不重算起點）
+const a9 = mk('ER-A9', 'closed', V_A, [['wait', 'sent', '2026-12-01', V_A], ['sent', 'doing', '2026-12-02'], ['doing', 'sent', '2026-12-08'], ['sent', 'doing', '2026-12-08'], ['doing', 'check', '2026-12-10'], ['check', 'closed', '2026-12-11']]);
+eq(sb.engRepairDays_(a9.repair, a9.events), 9, 'A9：12/1 派、12/8 退回已派廠商、12/10 完工 → 9 天（12/1 到 12/10；不從退回那天 12/8 算）');
+{
+  const s = sb.engRepairStats_(...Object.values(flat([a9])))[V_A];
+  ok(s.dispatchN === 1 && s.doneN === 1 && s.avgDays === 9 && s.lastSentOn === '2026-12-01', 'A9：統計 dispatchN 1、doneN 1、avgDays 9（退回那筆沒有廠商，不影響 lastSentOn）', s);
+}
+// A10（舊資料防線）：12/2 派、12/3 處理中、12/20 退回已派廠商、補登 12/5 完工、12/6 結案 → 3 天（12/2 到 12/5；新資料已擋不下這種補登，這裡只驗純函式）
+const a10 = mk('ER-A10', 'closed', V_A, [['wait', 'sent', '2026-12-02', V_A], ['sent', 'doing', '2026-12-03'], ['doing', 'sent', '2026-12-20'], ['sent', 'check', '2026-12-05'], ['check', 'closed', '2026-12-06']]);
+eq(sb.engRepairDays_(a10.repair, a10.events), 3, 'A10：補登較早完工日 → 3 天（不再算成負數）');
+// 跳站（待處理直接到完工）：跳站寫的那筆是 wait→sent，也算起點。12/1 跳站派＋完工 12/4 → 3 天
+{
+  const jump = mk('ER-J', 'closed', V_B, [['wait', 'sent', '2026-12-01', V_B], ['sent', 'doing', '2026-12-01'], ['doing', 'check', '2026-12-04'], ['check', 'closed', '2026-12-05']]);
+  eq(sb.engRepairDays_(jump.repair, jump.events), 3, '跳站：wait→sent 12/1、完工 12/4 → 3 天');
+}
+// 日期非法、或完工早於派工（舊資料）的單：不計入平均、不拋例外，其他單照算
+{
+  const badDate = mk('ER-BD', 'closed', V_C, [['wait', 'sent', '2026-12-01', V_C], ['sent', 'doing', '2026-12-01'], ['doing', 'check', '2026-13-45'], ['check', 'closed', '2026-12-05']]);
+  const emptyDate = mk('ER-ED', 'closed', V_C, [['wait', 'sent', '', V_C], ['sent', 'doing', ''], ['doing', 'check', ''], ['check', 'closed', '']]);
+  const neg = mk('ER-NG', 'closed', V_C, [['wait', 'sent', '2026-12-10', V_C], ['sent', 'doing', '2026-12-10'], ['doing', 'check', '2026-12-05'], ['check', 'closed', '2026-12-11']]);
+  const good = mk('ER-GD', 'closed', V_C, [['wait', 'sent', '2026-12-01', V_C], ['sent', 'doing', '2026-12-01'], ['doing', 'check', '2026-12-03'], ['check', 'closed', '2026-12-04']]);
+  eq([sb.engRepairDays_(badDate.repair, badDate.events), sb.engRepairDays_(emptyDate.repair, emptyDate.events), sb.engRepairDays_(neg.repair, neg.events)], [null, null, null], '[非法] 日期不合法（13 月 45 日、空白）、完工早於派工 → engRepairDays_ 回 null（不是負數）');
+  let s = null, threw = null;
+  try { s = sb.engRepairStats_(...Object.values(flat([badDate, emptyDate, neg, good])))[V_C]; } catch (e) { threw = e; }
+  ok(!threw && s && s.dispatchN === 4 && s.doneN === 1 && s.avgDays === 2 && s.openN === 0, '[非法] 統計不丟例外：壞資料的單不進 doneN／平均，好的那張 2 天照算', { threw: String(threw), s });
 }
 // 其他邊界：被清掉的單不算；事件被作廢不算；結案單缺事件不進平均
 {
