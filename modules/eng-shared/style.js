@@ -212,6 +212,9 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
 .eng-link{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;margin:-12px 0;padding:0;border:0;border-radius:6px;background:none;color:var(--brand);font-size:${f(14)};font-weight:600;line-height:1.3;text-decoration:none;white-space:nowrap;cursor:pointer}
 .eng-link .eng-ic{width:18px;height:18px}
 .eng-link:active{opacity:.55}
+.eng-pm-link{margin-top:10px}
+.eng-pm-link .eng-link{margin:0;justify-content:flex-start;font-size:${f(15)}}
+.eng-pm-add{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:99px;background:var(--brand-light);color:var(--brand);font-size:${f(14)};font-weight:600}
 .eng-card > .eng-link{display:flex;width:100%;min-height:48px;margin:0;padding:0 16px;border-top:1px solid ${H};border-radius:0;font-size:${f(15)}}
 .eng-card > .eng-link:active{background:${PRESS};opacity:1}
 

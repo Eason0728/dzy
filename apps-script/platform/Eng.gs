@@ -442,14 +442,45 @@ function handleEngSetup_(token) {
 // 讀取
 // ============================================================
 
-/** 工程部（部門代號 eng，含兼任 extra_depts）在職同仁 [{emp, name}]：讀 engEnter_ 已經讀好的同仁名單（apvDirectory_／apvPerson_，emp 已轉成字串） */
-function engStaffList_(c) {
+/** 這個人是不是工程部（部門代號 eng，含兼任 extra_depts）的在職同仁 */
+function engIsEngPerson_(p) {
+  return p.status === 'active' && !!p.emp && !!p.name && (p.dept === 'eng' || (p.extra || []).indexOf('eng') !== -1);
+}
+/** eng_settings 裡存成 JSON 陣列字串的員工編號清單（pm_extra、pm_hidden）；壞掉或沒有＝空陣列，去重 */
+function engSettingList_(st, key) {
+  var s = engSetting_(st, key), out = [];
+  if (!s || !s.value) return out;
+  try {
+    var a = JSON.parse(String(s.value));
+    if (Array.isArray(a)) a.forEach(function (e) { e = engStr_(e); if (e && out.indexOf(e) === -1) out.push(e); });
+  } catch (e) { /* 壞掉當空 */ }
+  return out;
+}
+/**
+ * 負責工程師的有效名單 [{emp, name}]＝（工程部在職同仁 ∪ pm_extra）− pm_hidden，且人員狀態為在職（emp 一律字串）。
+ * 沒給 st（單元測試用）＝只算工程部在職同仁，不看手動加入與移除。名單順序跟著同仁名單。
+ */
+function engStaffList_(c, st) {
+  var extra = st ? engSettingList_(st, 'pm_extra') : [], hidden = st ? engSettingList_(st, 'pm_hidden') : [];
   var out = [];
   (c.people || []).forEach(function (p) {
     if (p.status !== 'active' || !p.emp || !p.name) return;
-    if (p.dept === 'eng' || (p.extra || []).indexOf('eng') !== -1) out.push({ emp: String(p.emp), name: String(p.name) });
+    var emp = String(p.emp);
+    if (hidden.indexOf(emp) !== -1) return;
+    if (engIsEngPerson_(p) || extra.indexOf(emp) !== -1) out.push({ emp: emp, name: String(p.name) });
   });
   return out;
+}
+function engStaffHas_(list, emp) { return list.some(function (x) { return x.emp === emp; }); }
+/** 主管管理名單用：全公司在職同仁（只給員工編號、姓名、部門名、是否屬工程部）＋手動加入／移除清單 */
+function engPmAdminInfo_(c, st) {
+  var cands = [];
+  (c.people || []).forEach(function (p) {
+    if (p.status !== 'active' || !p.emp || !p.name) return;
+    var d = c.org && c.org.dept ? c.org.dept[p.dept] : null;
+    cands.push({ emp: String(p.emp), name: String(p.name), dept: (d && d.name) || p.dept || '', inEng: engIsEngPerson_(p) });
+  });
+  return { candidates: cands, extra: engSettingList_(st, 'pm_extra'), hidden: engSettingList_(st, 'pm_hidden') };
 }
 /** 開始正式使用的日期 YYYY-MM-DD（台北）：新的記在 live_at；沒有 live_at 的舊資料用 live 那一列的更新時間 */
 function engLiveAt_(st) {
@@ -462,7 +493,7 @@ function engLiveAt_(st) {
   return t.y + '-' + t.m + '-' + t.d;
 }
 
-function handleEngMe_(token) {
+function handleEngMe_(token, payload) {
   var c = engEnter_(token, 'any');
   if (!c.ok) return c;
   var st = engStore_();
@@ -473,10 +504,13 @@ function handleEngMe_(token) {
     trades: ENG_TRADES.slice(), docCats: ENG_DOC_CATS.map(function (d) { return { code: d.code, name: d.name }; }),
     limits: { partBytes: 184320, photoMax: 184320, docMax: 20971520 }
   };
-  if (r.edit) info.staff = engStaffList_(c);   // 負責工程師選單用；營、財不算也不給（ENG_FIELDS.me 只有工有 staff）
+  if (r.edit) info.staff = engStaffList_(c, st);   // 負責工程師選單用；營、財不算也不給（ENG_FIELDS.me 只有工有 staff）
   if (r.edit) info.hvList = ENG_HV_DEFAULT.map(function (x) { return { area: x.area, name: x.name }; });   // 「先看點交清單」用：開始點交時會建的預設項目（營、財不給）
   var data = engViewMe_(c.roles, info);   // 營、財不給 trades、docCats、limits，canUpload＝false（修正單 10；由 EngCalc 裁）
   if (!data) return engFail_('forbidden', '你沒有新店工程的權限');
+  // 主管管理負責工程師名單用：帶 pmAdmin:1 而且有工程部身分才給（營、財帶了也沒有這個鍵）
+  var pa = payload && payload.pmAdmin;
+  if (r.edit && (pa === 1 || pa === '1' || pa === true)) data.pmAdmin = engPmAdminInfo_(c, st);
   return { ok: true, data: data };
 }
 
@@ -719,7 +753,7 @@ function handleEngProjectCreate_(token, p) {
   var am = engAmountCheck_('budget', p.budget);
   if (!am.ok) return am;
   if (!engUnitOk_(c, unit)) return engFail_('bad_request', '門市代號不存在');
-  if (pm && !c.byEmp[pm]) return engFail_('bad_request', '找不到負責工程師');
+  if (pm && !c.byEmp[pm]) return engFail_('bad_request', '找不到負責工程師', { field: 'pm_emp' });
   var ow = engOwnerIn_(p.owner);
   if (!ow.ok) return ow;
   var perr = engPlansOk_(p.plans);
@@ -729,6 +763,7 @@ function handleEngProjectCreate_(token, p) {
     var st = engStore_();
     var dup = engDupCreate_(c, st, 'eng_projects', id, null);
     if (dup) { if (dup.ok) dup.data.project = engProjectView_(c, st, st.find('eng_projects', id)); return dup; }
+    if (pm && !engStaffHas_(engStaffList_(c, st), pm)) return engFail_('bad_request', '找不到負責工程師', { field: 'pm_emp' });   // 要在有效名單內（可用「管理名單」加人）
     var ownerName = ow.owner && kind === '加盟店' ? ow.owner.name : '';
     var le = engOpsLeak_(st, '', name, [ownerName], []);
     if (le) return engLeakAt_(le, 'store_name');
@@ -767,7 +802,7 @@ function handleEngProjectSave_(token, p) {
   if (has('unit')) { v.unit = engStr_(p.unit); if (!engUnitOk_(c, v.unit)) return engFail_('bad_request', '門市代號不存在'); }
   if (has('brand')) { v.brand = engStr_(p.brand); if (ENG_BRAND_CODES.indexOf(v.brand) === -1) return engFail_('bad_request', '品牌錯誤'); }
   if (has('kind')) { v.kind = engStr_(p.kind); if (ENG_KINDS.indexOf(v.kind) === -1) return engFail_('bad_request', '種類錯誤'); }
-  if (has('pm_emp')) { v.pm_emp = engStr_(p.pm_emp); if (v.pm_emp && !c.byEmp[v.pm_emp]) return engFail_('bad_request', '找不到負責工程師'); }
+  if (has('pm_emp')) { v.pm_emp = engStr_(p.pm_emp); if (v.pm_emp && !c.byEmp[v.pm_emp]) return engFail_('bad_request', '找不到負責工程師', { field: 'pm_emp' }); }
   if (has('budget')) { var am = engAmountCheck_('budget', p.budget); if (!am.ok) return am; v.budget = p.budget; }
   var ow = null;
   if (has('owner')) { ow = engOwnerIn_(p.owner); if (!ow.ok) return ow; if (!ow.owner) return engFail_('bad_request', '加盟主資料不能清空'); }
@@ -779,6 +814,8 @@ function handleEngProjectSave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);
     if (g) return g.replay ? engOkWrite_(c, st, proj.id, proj.ver, proj, { dup: true }) : g;
+    // 負責工程師要在有效名單內；沒改負責人（等於原本的）就不檢查，免得原負責人被移除或離職後其他欄位存不了
+    if (has('pm_emp') && v.pm_emp && v.pm_emp !== proj.pm_emp && !engStaffHas_(engStaffList_(c, st), v.pm_emp)) return engFail_('bad_request', '找不到負責工程師', { field: 'pm_emp' });
     var bg = has('budget') ? engBudgetGate_(proj.budget, v.budget, reason) : { ok: true, changed: false };   // 改原預算要帶原因（修正單 15）
     if (!bg.ok) return bg;
     var ownerRow = null;
@@ -1064,6 +1101,40 @@ function handleEngTplSave_(token, p) {
   var items = [];
   for (var i = 0; i < p.items.length; i++) { var r = engTplNormItem_(p.items[i], i); if (!r.ok) return r; items.push(r.item); }
   return engWithLock_(function () { return engTplReplace_(c, engStore_(), items, p.expected_ver); });
+}
+
+/**
+ * 主管自己增減負責工程師名單（規格 O 節）：op add／remove＋emp。只動 eng_settings 的 pm_extra、pm_hidden，不碰任何專案。
+ * add：emp 要是在職同仁；在 pm_hidden 就拿掉；不屬工程部且不在 pm_extra 就加進去。
+ * remove：在 pm_extra 就拿掉；屬工程部就加進 pm_hidden。冪等；有變動才寫設定與 eng_log。
+ */
+function handleEngPmSave_(token, p) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  p = p || {};
+  var op = engStr_(p.op), emp = engStr_(p.emp);
+  if (op !== 'add' && op !== 'remove') return engFail_('bad_request', '操作不對', { field: 'op' });
+  var person = emp ? c.byEmp[emp] : null;
+  if (!person) { if (!emp || op === 'add') return engFail_('bad_request', '找不到這位同仁', { field: 'emp' }); }
+  if (op === 'add' && (person.status !== 'active' || !person.name)) return engFail_('bad_request', '這位同仁不是在職狀態，不能加入名單', { field: 'emp' });
+  return engWithLock_(function () {
+    var st = engStore_();
+    var extra = engSettingList_(st, 'pm_extra'), hidden = engSettingList_(st, 'pm_hidden');
+    var inEng = !!person && engIsEngPerson_(person);
+    var nameOf = person && person.name ? person.name : emp;
+    var chExtra = false, chHidden = false, ix;
+    if (op === 'add') {
+      if ((ix = hidden.indexOf(emp)) !== -1) { hidden.splice(ix, 1); chHidden = true; }
+      if (!inEng && extra.indexOf(emp) === -1) { extra.push(emp); chExtra = true; }
+    } else {
+      if ((ix = extra.indexOf(emp)) !== -1) { extra.splice(ix, 1); chExtra = true; }
+      if (inEng && hidden.indexOf(emp) === -1) { hidden.push(emp); chHidden = true; }
+    }
+    if (chExtra) engSetSetting_(st, c, 'pm_extra', JSON.stringify(extra));
+    if (chHidden) engSetSetting_(st, c, 'pm_hidden', JSON.stringify(hidden));
+    if (chExtra || chHidden) engLog_(st, c, 'engPmSave', '', emp, '負責工程師名單' + (op === 'add' ? '加入 ' : '移除 ') + nameOf);
+    return { ok: true, data: { staff: engStaffList_(c, st), extra: extra, hidden: hidden } };
+  });
 }
 
 /** 把貼上的文字（CSV 或 Tab 分隔）解成範本項；回 {items, errors:[{row,message}]} */

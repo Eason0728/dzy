@@ -34,13 +34,96 @@ const dateIn = (name, o) => U.input(name, { type: 'date', attrs: o || {} });
 
 /* ───────────────────────── 共用的欄位 ───────────────────────── */
 
-/** 負責工程師：點選（膠囊），不用打字。名單來自 engMe.staff；「先不選」也是一個選項；目前的人不在名單裡（離職、調部門）還是列出來，免得存檔時被清掉 */
+/** 負責工程師：點選（膠囊），不用打字。名單來自 engMe.staff（工程部在職同仁，加上主管在「管理名單」自己加入、減掉移除的）；「先不選」也是一個選項；目前的人不在名單裡（離職、調部門、被移除）還是列出來，免得存檔時被清掉 */
 const pmField = (extra) => {
   const list = Store.staffList().map((x) => ({ v: x.emp, text: E(x.name) }));
   if (extra && extra.emp && !list.some((x) => x.v === extra.emp)) list.push({ v: extra.emp, text: E(extra.name || extra.emp) });
-  if (!list.length) return U.field(`負責工程師${opt('可不選')}`, U.note('工程部還沒有同仁') + '<input type="hidden" name="pm">', '先不選也可以，之後再補');
-  return U.field(`負責工程師${opt('可不選')}`, U.chips([{ v: '', text: '先不選' }].concat(list), { name: 'pm' }), '點一下選人；選錯了點「先不選」');
+  const manage = `<div class="eng-pm-link">${U.link('管理名單', 'pm-manage')}</div>`;
+  if (!list.length) return U.field(`負責工程師${opt('可不選')}`, U.note('名單是空的。點下面的「管理名單」，把負責工程師加進來') + manage + '<input type="hidden" name="pm">', '先不選也可以，之後再補');
+  return U.field(`負責工程師${opt('可不選')}`, U.chips([{ v: '', text: '先不選' }].concat(list), { name: 'pm' }) + manage, '點一下選人；選錯了點「先不選」。名單裡沒有要的人，或想拿掉某個人：點「管理名單」');
 };
+
+/* ───────────────────────── 管理負責工程師名單（整頁；主管自己加人、移除） ───────────────────────── */
+
+const PM_SHOW = 40;   // 「加人」那一段最多先列幾位，太多請用搜尋縮小
+/** 管理名單頁的兩段內容（純字串，測試直接驗）。info：{ candidates, extra, hidden }；staff：目前有效名單 [{emp,name}]；q：搜尋字 */
+export function pmCurrentHtml(info, staff) {
+  const dept = {};
+  ((info && info.candidates) || []).forEach((c) => { dept[c.emp] = c; });
+  if (!staff.length) return U.empty('名單是空的', '還沒有人可以選為負責工程師。從下面「加人」點一下就能加進來');
+  return U.card(staff.map((x) => {
+    const c = dept[x.emp];
+    return U.row({ title: E(x.name), sub: E(`${c && c.dept ? c.dept + '・' : ''}員編 ${x.emp}`), right: U.link('移除', 'pm-remove', { 'data-emp': x.emp, 'aria-label': `把 ${x.name} 從名單移除` }) });
+  }).join(''));
+}
+export function pmCandidatesHtml(info, staff, q) {
+  const have = {};
+  staff.forEach((x) => { have[x.emp] = true; });
+  const key = String(q || '').trim().toLowerCase();
+  const rest = ((info && info.candidates) || []).filter((c) => !have[c.emp] && (!key || c.name.toLowerCase().includes(key) || c.emp.toLowerCase().includes(key)));
+  if (!rest.length) return U.card(U.none(key ? '沒有符合的同仁' : '所有在職同仁都已經在名單裡了'));
+  const shown = rest.slice(0, PM_SHOW);
+  return U.card(shown.map((c) => U.row({
+    title: E(c.name), sub: E(`${c.dept ? c.dept + '・' : ''}員編 ${c.emp}${c.inEng ? '・工程部（之前被移除）' : ''}`),
+    right: '<span class="eng-pm-add">加入</span>', act: 'pm-add', attrs: { 'data-emp': c.emp, 'aria-label': `把 ${c.name} 加進名單` }
+  })).join('') + (rest.length > shown.length ? U.none(`還有 ${rest.length - shown.length} 位，打姓名或員工編號縮小範圍`) : ''));
+}
+const pmBack = (env) => (env.params.from === 'proj-edit' && env.params.id ? { id: env.params.id, form: 'proj-edit' } : { form: 'proj-new' });
+
+async function pmPage(env) {
+  const back = pmBack(env);
+  const top = U.backRow('回到專案表單', C.goAttr(back));
+  if (!env.v.edit) return { html: top + U.empty('只有工程部可以管理名單', ''), after: () => () => {} };
+  const info = await Store.pmAdminLoad();
+  if (!info) return { html: top + U.empty('讀不到名單', '稍後再試一次，或回上一頁'), after: () => () => {} };
+  let staff = Store.staffList().slice();
+  let q = '';
+  const html = top + U.pageTitle('管理負責工程師名單')
+    + `<div class="eng-stack eng-pmbox">`
+    + U.note('這份名單決定「新增專案」「改基本資料」裡負責工程師可以選誰。拿掉一個人，不會改到已經建好的專案；之後想用他，在下面「加人」再加回來就好。')
+    + U.label('目前的名單') + `<div class="eng-pm-cur">${pmCurrentHtml(info, staff)}</div>`
+    + U.label('加人') + U.searchBox('打姓名或員工編號找同仁', 'pm-search', '')
+    + `<div class="eng-pm-cand">${pmCandidatesHtml(info, staff, '')}</div>`
+    + `</div>`
+    + U.footerBar('', U.btn('完成，回到專案表單', 'pm-done', { kind: 'primary' }));
+  const after = (host) => {
+    const box = host.querySelector('.eng-pmbox');
+    const cur = box.querySelector('.eng-pm-cur');
+    const cand = box.querySelector('.eng-pm-cand');
+    const note = host.querySelector('.eng-foot-n');
+    let busy = false;
+    const draw = () => { cur.innerHTML = pmCurrentHtml(info, staff); cand.innerHTML = pmCandidatesHtml(info, staff, q); };
+    const lock = (on) => host.querySelectorAll('.eng-pmbox button, [data-act="pm-add"], [data-act="pm-done"]').forEach((b) => { b.disabled = on; });
+    const stopIn = U.onInput(host, (act, el) => { if (act === 'pm-search') { q = el.value; cand.innerHTML = pmCandidatesHtml(info, staff, q); } });
+    const onClick = async (e) => {
+      const a = e.target.closest ? e.target.closest('[data-act]') : null;
+      if (!a || !host.contains(a)) return;
+      const act = a.getAttribute('data-act');
+      if (act === 'pm-done') { e.preventDefault(); if (!busy) env.nav(back); return; }
+      if (act !== 'pm-add' && act !== 'pm-remove') return;
+      e.preventDefault();
+      if (busy) return;
+      busy = true; lock(true); note.classList.remove('is-bad'); note.textContent = '處理中…';
+      let res;
+      try { res = await Store.pmSave(act === 'pm-add' ? 'add' : 'remove', a.getAttribute('data-emp')); } catch (_) { res = null; }
+      busy = false; lock(false);
+      if (res && res.ok) {
+        staff = res.staff.slice();
+        info.extra = res.extra; info.hidden = res.hidden;
+        note.textContent = act === 'pm-add' ? '已加進名單' : '已從名單移除';
+        draw();
+      } else if (res && res.dryrun) {
+        note.textContent = '試跑模式：這次沒有真的存下去';
+      } else {
+        note.classList.add('is-bad');
+        note.textContent = (res && res.error) || '沒成功，你的操作沒有送出去，再按一次就好。';
+      }
+    };
+    host.addEventListener('click', onClick);
+    return () => { host.removeEventListener('click', onClick); stopIn(); };
+  };
+  return { html, after };
+}
 
 const projFields = (withDates, pmExtra) => [
   U.card(
@@ -447,6 +530,7 @@ const upMessage = (up) => (up.busy ? '檔案上傳中，等一下…' : up.fail 
  * after 會把上傳框、草稿、底部存檔列接起來，回傳拆掉用的函式。
  */
 export async function page(env) {
+  if (env.params.form === 'pm-manage') return pmPage(env);
   const def = FORMS[env.params.form];
   const back = (b) => U.backRow(E(b.text), C.goAttr(goParams(b)));
   if (!def || !env.v.edit) {
@@ -580,6 +664,11 @@ export async function page(env) {
         const m = miss();
         if (m) { say(m); return; }
         await attempt(() => def.submit(vals(), env, data, Up.status(box), h), (res) => (def.done(res, env, data).toast || '存好了'), (res) => { const to = def.done(res, env, data); return to.params || to.view ? to : b; });
+      } else if (act === 'pm-manage') {   // 去「管理名單」：先把現在填的存進草稿，回來還在
+        e.preventDefault();
+        if (busy) return;
+        Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
+        env.nav({ form: 'pm-manage', from: env.params.form, id: env.params.id || '' });
       } else if (act === 'form-discard') {
         e.preventDefault();
         if (busy) return;

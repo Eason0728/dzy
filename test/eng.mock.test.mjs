@@ -20,7 +20,7 @@ const nid = (pre) => rid(pre, ++N);
 const ALL_ACTIONS = ['engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory', 'engSetup', 'engProjectCreate', 'engProjectSave',
   'engProjectVoid', 'engStationPlan', 'engStationDone', 'engTodoSave', 'engTodoCheck', 'engTodoVoid', 'engTplSave', 'engTplImport', 'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify',
   'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid', 'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
-  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest'];
+  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave'];
 const READS = ['engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory'];
 
 // ── 通用斷言：每個「回錯誤」的寫入呼叫，前後各拍一次全部 eng_* 表的快照，必須完全相同（回錯誤時一格都不能寫；2026-12-25）──
@@ -73,10 +73,10 @@ const sumOf = (d) => d.sum;
   ok(eq(Array.from(sb.PERM_GRANTABLE), FEATURE_ORDER), '[登記] 前端權限設定清單 FEATURE_ORDER 與後端 PERM_GRANTABLE 逐字一致');
   ok(sb.permName_('platform.eng-edit') === '新店工程：工程部（看全部、可修改）' && sb.permName_('platform.eng-ops') === '新店工程：只看進度與待辦' && sb.permName_('platform.eng-fin') === '新店工程：只看預算與變更單', '[登記] 三碼中文名');
   const code = fs.readFileSync(new URL('../apps-script/platform/Code.gs', import.meta.url), 'utf8');
-  ok(ALL_ACTIONS.length === 41 && ALL_ACTIONS.every((a) => sb.CODE_ALLOWED_ACTIONS.indexOf(a) !== -1 && new RegExp("case '" + a + "': return handle").test(code)), '[登記] 41 支 action 都在 CODE_ALLOWED_ACTIONS 與分派');
+  ok(ALL_ACTIONS.length === 42 && ALL_ACTIONS.every((a) => sb.CODE_ALLOWED_ACTIONS.indexOf(a) !== -1 && new RegExp("case '" + a + "': return handle").test(code)), '[登記] 42 支 action 都在 CODE_ALLOWED_ACTIONS 與分派');
   const mut = code.slice(code.indexOf('var MUTATING_ACTIONS'), code.indexOf('if (MUTATING_ACTIONS[action])'));
   ok(mut.length > 100 && !/\beng[A-Z]/.test(mut), '[登記] 不列 MUTATING_ACTIONS（engWithLock_ 自己上鎖）');
-  ok(READS.every((a) => READ_ACTIONS.platform.includes(a)) && ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1).every((a) => !READ_ACTIONS.platform.includes(a)), '[登記] dryrun.js READ_ACTIONS 只放 9 支讀取，32 支寫入不在');
+  ok(READS.every((a) => READ_ACTIONS.platform.includes(a)) && ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1).every((a) => !READ_ACTIONS.platform.includes(a)), '[登記] dryrun.js READ_ACTIONS 只放 9 支讀取，33 支寫入（含 engPmSave）不在');
   ok(eq(Array.from(sb.CODE_BATCH_READ_ACTIONS).filter((a) => /^eng/.test(a)), ['engAlerts']) && BATCH_READ_ACTIONS.includes('engAlerts') && eq(Array.from(sb.CODE_BATCH_READ_ACTIONS), BATCH_READ_ACTIONS), '[登記] batchRead 白名單只有 engAlerts（後端與 dryrun.js 逐字一致）');
   ok(!/'engFile|'engFiles/.test(code), '[登記] 檔案用的全域函式（engFile*_）不在 Code.gs 白名單');
   ok(Array.isArray(sb.ENG_PERM_DEFAULT_RULES) && sb.ENG_PERM_DEFAULT_RULES.length === 0, '[登記] ENG_PERM_DEFAULT_RULES 是空陣列');
@@ -845,7 +845,7 @@ const sumOf = (d) => d.sum;
   w.app.counters.lockBusy = false;
   const src = fs.readFileSync(new URL('../apps-script/platform/Eng.gs', import.meta.url), 'utf8');
   const handlers = Array.from(src.matchAll(/^function (handleEng(?!Me_|ProjectList_|ProjectGet_|TodoList_|TplGet_|DocFolders_|DocList_|Alerts_|History_)\w+)_\(token(?:, p(?:ayload)?)?\) \{[\s\S]*?\n\}\n/gm));
-  ok(handlers.length >= 30 && handlers.every((m) => /engWithLock_|engStationOp_/.test(m[0])), '[鎖] 32 支寫入 handler 都經 engWithLock_（含 engStationOp_ 共用體）', handlers.filter((m) => !/engWithLock_|engStationOp_/.test(m[0])).map((m) => m[1]));
+  ok(handlers.length >= 30 && handlers.every((m) => /engWithLock_|engStationOp_/.test(m[0])), '[鎖] 33 支寫入 handler 都經 engWithLock_（含 engStationOp_ 共用體）', handlers.filter((m) => !/engWithLock_|engStationOp_/.test(m[0])).map((m) => m[1]));
   // 寫入中途失敗：不會留下半套
   const s1 = snap();
   w.app.counters.failNextWrite = true;
@@ -1165,12 +1165,103 @@ const sumOf = (d) => d.sum;
   ok(c3.ok === false && c3.error === 'ops_text_leak' && c3.field === 'owner.name', '[engProjectCreate] 範本項目含加盟主姓名 → field owner.name', c3);
 }
 
-// ── 通用斷言收尾：全部回錯誤的寫入呼叫，前後快照都相同；32 支寫入每支至少一個錯誤案例被檢查 ──
+{
+  // 丙：負責工程師名單可由主管自己增減（規格 O 節）：pm_extra／pm_hidden、有效名單、engPmSave、建立與修改專案的驗證
+  const { w, P, setup, mkProj, get, rowsOf } = fresh();
+  setup();
+  const emp = (who) => w.people[who].emp;
+  const names = (r) => (r.data.staff || []).map((x) => x.name).sort();
+  const ENG3 = ['示範工程己', '示範工程師乙', '示範工程師甲'];
+  const base = (extra) => Object.assign({ id: nid('EP'), store_name: '示範竹北店', brand: 'mala', kind: '加盟店', budget: 1000, plans: DEMO_PLANS.slice() }, extra || {});
+  ok(JSON.stringify(names(P('engMe', {}, 'eng1'))) === JSON.stringify(ENG3), '[engPmSave] 起點：有效名單＝工程部三位在職同仁');
+
+  // 加入別部門同仁
+  const a1 = P('engPmSave', { op: 'add', emp: emp('other') }, 'eng1');
+  ok(a1.ok && a1.data.staff.some((x) => x.emp === emp('other')) && a1.data.extra.join() === emp('other') && a1.data.hidden.length === 0, '[engPmSave] add 別部門在職同仁：進有效名單、extra 記一筆', a1);
+  const a2 = P('engPmSave', { op: 'add', emp: emp('other') }, 'eng1');
+  const logN = () => rowsOf('eng_log').filter((r) => String(r[2]).indexOf('engPmSave') !== -1).length;
+  const n1 = logN();
+  ok(a2.ok && a2.data.extra.join() === emp('other') && a2.data.staff.length === 4, '[engPmSave] 重複 add 冪等：extra 沒有重複項、名單還是 4 人', a2);
+  ok(logN() === n1, '[engPmSave] 重複 add 沒變動就不再寫 eng_log');
+  const lg = rowsOf('eng_log').filter((r) => String(r[2]).indexOf('engPmSave') !== -1);
+  ok(lg.length === 1 && String(lg[0][5]).indexOf('負責工程師名單加入') !== -1 && String(lg[0][5]).indexOf('示範行銷庚') !== -1, '[engPmSave] eng_log 一筆：負責工程師名單加入 示範行銷庚', lg);
+  ok(JSON.stringify(names(P('engMe', {}, 'eng1'))) === JSON.stringify(ENG3.concat(['示範行銷庚']).sort()), '[engMe] staff 帶出手動加入的同仁');
+
+  // 移除工程部同仁
+  const r1 = P('engPmSave', { op: 'remove', emp: emp('plain') }, 'eng1');
+  ok(r1.ok && !r1.data.staff.some((x) => x.emp === emp('plain')) && r1.data.hidden.join() === emp('plain'), '[engPmSave] remove 工程部同仁：離開有效名單、hidden 記一筆', r1);
+  const r2 = P('engPmSave', { op: 'remove', emp: emp('plain') }, 'eng1');
+  ok(r2.ok && r2.data.hidden.join() === emp('plain'), '[engPmSave] 重複 remove 冪等：hidden 沒有重複項', r2);
+  // 移除手動加入的人：extra 拿掉；他本來不屬工程部，不進 hidden
+  const r3 = P('engPmSave', { op: 'remove', emp: emp('other') }, 'eng1');
+  ok(r3.ok && r3.data.extra.length === 0 && r3.data.hidden.join() === emp('plain') && r3.data.staff.length === 2, '[engPmSave] remove 手動加入的人：extra 清掉，不會進 hidden', r3);
+  // 被移除的工程部同仁加回：hidden 拿掉，不進 extra
+  const b1 = P('engPmSave', { op: 'add', emp: emp('plain') }, 'eng1');
+  ok(b1.ok && b1.data.hidden.length === 0 && b1.data.extra.length === 0 && b1.data.staff.length === 3, '[engPmSave] 被移除的工程部同仁 add 回來：hidden 拿掉、不進 extra', b1);
+
+  // 擋點：不存在的人、空的、op 錯
+  const e1 = P('engPmSave', { op: 'add', emp: 'ZZ9999' }, 'eng1');
+  ok(e1.ok === false && e1.error === 'bad_request' && e1.field === 'emp', '[engPmSave] add 不存在的員工編號 → bad_request field emp', e1);
+  ok(P('engPmSave', { op: 'add', emp: '' }, 'eng1').error === 'bad_request' && P('engPmSave', { op: 'zap', emp: emp('other') }, 'eng1').field === 'op', '[engPmSave] 空 emp、op 不對 → bad_request');
+  // 非在職：停用後不能加；已在名單裡的人離職後自動不出現
+  const e2 = P('engPmSave', { op: 'add', emp: emp('other') }, 'eng1');
+  ok(e2.ok, '[engPmSave] （前置）加入 示範行銷庚');
+  ok(w.post('staffSetActive', { emp_no: emp('other'), active: false }, w.admin).ok, '[engPmSave] （前置）示範行銷庚離職（停用）');
+  ok(JSON.stringify(names(P('engMe', {}, 'eng1'))) === JSON.stringify(ENG3), '[engMe] 有效名單：手動加入的人離職後不出現（公式要求在職）');
+  const e3 = P('engPmSave', { op: 'add', emp: emp('other') }, 'eng1');
+  ok(e3.ok === false && e3.error === 'bad_request' && e3.field === 'emp', '[engPmSave] 非在職同仁不能 add → bad_request field emp', e3);
+  ok(P('engPmSave', { op: 'remove', emp: emp('other') }, 'eng1').ok && P('engPmSave', { op: 'remove', emp: emp('other') }, 'eng1').data.extra.length === 0, '[engPmSave] 離職者還能 remove（把殘留的 extra 清掉）');
+  // 權限
+  ok(['ops', 'fin', 'both', 'plain'].every((x) => P('engPmSave', { op: 'add', emp: emp('eng1') }, x).error === 'forbidden'), '[engPmSave] 營、財、聯集、沒碼的人 → forbidden');
+  ok(w.post('engPmSave', { op: 'remove', emp: emp('eng2') }, w.admin).ok, '[engPmSave] 系統管理者可以（算 edit）');
+  ok(P('engPmSave', { op: 'add', emp: emp('eng2') }, 'eng1').ok, '[engPmSave] （收尾）把乙加回來');
+
+  // engMe pmAdmin
+  const pa = P('engMe', { pmAdmin: 1 }, 'eng1').data.pmAdmin;
+  const stopped = Object.keys(pa.candidates[0]).sort().join();
+  ok(pa && Array.isArray(pa.candidates) && pa.candidates.length === 6 && stopped === 'dept,emp,inEng,name', '[engMe] pmAdmin:1：candidates＝全公司在職同仁 6 位（行銷庚已離職不列），每筆只有 emp、name、dept、inEng', pa && pa.candidates.length);
+  ok(pa.candidates.every((c) => !('phone' in c) && !('status' in c) && !('title' in c)) && pa.candidates.filter((c) => c.inEng).length === 3, '[engMe] candidates 沒有電話、身分、職稱；inEng 標出三位工程部同仁', pa.candidates);
+  ok(!('pmAdmin' in P('engMe', {}, 'eng1').data) && !('pmAdmin' in P('engMe', { pmAdmin: 0 }, 'eng1').data), '[engMe] 不帶 pmAdmin（或 0）：沒有 pmAdmin 鍵');
+  ok(['ops', 'fin', 'both'].every((x) => !('pmAdmin' in P('engMe', { pmAdmin: 1 }, x).data)), '[engMe] 營、財帶 pmAdmin:1 也沒有 pmAdmin 鍵');
+}
+{
+  // 丙：建立與修改專案的負責人驗證
+  const { w, P, setup, mkProj, get } = fresh();
+  setup();
+  const emp = (who) => w.people[who].emp;
+  const base = (extra) => Object.assign({ id: nid('EP'), store_name: '示範竹北店', brand: 'mala', kind: '加盟店', budget: 1000, plans: DEMO_PLANS.slice() }, extra || {});
+  const c0 = P('engProjectCreate', base({ pm_emp: emp('ops') }), 'eng1');
+  ok(c0.ok === false && c0.error === 'bad_request' && c0.field === 'pm_emp' && c0.message === '找不到負責工程師', '[engProjectCreate] 負責人是不在名單的同仁（營運丙）→ bad_request「找不到負責工程師」field pm_emp', c0);
+  ok(P('engProjectCreate', base({ pm_emp: 'ZZ9999' }), 'eng1').field === 'pm_emp', '[engProjectCreate] 負責人不存在 → field pm_emp');
+  ok(P('engPmSave', { op: 'add', emp: emp('ops') }, 'eng1').ok, '[engPmSave] （前置）把營運丙加進名單');
+  const c1 = P('engProjectCreate', base({ pm_emp: emp('ops') }), 'eng1');
+  ok(c1.ok && c1.data.project.pm === '示範營運丙', '[engProjectCreate] 手動加入的別部門同仁可以當負責人', c1);
+  // 舊專案：原負責人被移除後，其他欄位照樣存；改成另一個不在名單的人被擋
+  const pidE = mkProj({ pm_emp: emp('eng2') });
+  ok(P('engPmSave', { op: 'remove', emp: emp('eng2') }, 'eng1').ok, '[engPmSave] （前置）把原負責人乙從名單移除');
+  const before = get(pidE);
+  ok(before.pm === '示範工程師乙' && before.pmEmp === emp('eng2'), '[engPmSave] 移除後舊專案的負責人與 pm 姓名一格沒變', { pm: before.pm, pmEmp: before.pmEmp });
+  const s1 = P('engProjectSave', { id: pidE, ver: before.ver, store_name: '示範竹北二店', pm_emp: emp('eng2') }, 'eng1');
+  ok(s1.ok && s1.data.project.store === '示範竹北二店' && s1.data.project.pm === '示範工程師乙', '[engProjectSave] 原負責人已被移除：不改負責人時照樣能存其他欄位', s1);
+  const s2 = P('engProjectSave', { id: pidE, ver: s1.data.ver, pm_emp: emp('fin') }, 'eng1');
+  ok(s2.ok === false && s2.error === 'bad_request' && s2.field === 'pm_emp' && s2.message === '找不到負責工程師', '[engProjectSave] 改成另一個不在名單的人 → 擋 field pm_emp', s2);
+  const s3 = P('engProjectSave', { id: pidE, ver: s1.data.ver, pm_emp: emp('ops') }, 'eng1');
+  ok(s3.ok && s3.data.project.pm === '示範營運丙', '[engProjectSave] 改成手動加入的人可以', s3);
+  const s4 = P('engProjectSave', { id: pidE, ver: s3.data.ver, pm_emp: '' }, 'eng1');
+  ok(s4.ok && s4.data.project.pm === '', '[engProjectSave] 清空負責人（先不選）可以', s4);
+  // 從名單移除不改任何專案資料
+  const pid2 = mkProj({ pm_emp: emp('eng1') });
+  const snapProj = JSON.stringify(w.app.sheets.eng_projects._rows());
+  ok(P('engPmSave', { op: 'remove', emp: emp('eng1') }, 'eng1').ok && JSON.stringify(w.app.sheets.eng_projects._rows()) === snapProj, '[engPmSave] 移除負責人之後，eng_projects 整張表一格沒變（pm_emp、pm_name 照舊）');
+  ok(get(pid2).pm === '示範工程師甲', '[engProjectGet] 被移除的人在舊專案上仍顯示 pm 姓名');
+}
+
+// ── 通用斷言收尾：全部回錯誤的寫入呼叫，前後快照都相同；33 支寫入每支至少一個錯誤案例被檢查 ──
 {
   const WRITE_ACTIONS = ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1);
   ok(errBad.length === 0, '[回錯誤不寫] 全部測試中所有「回錯誤」的寫入呼叫（共 ' + Object.values(errChecked).reduce((a, b) => a + b, 0) + ' 次），前後 eng_* 全表快照完全相同', errBad);
   const missing = WRITE_ACTIONS.filter((a) => !errChecked[a]);
-  ok(missing.length === 0, '[回錯誤不寫] 32 支寫入 action 每支至少有一個錯誤案例被檢查', missing);
+  ok(missing.length === 0, '[回錯誤不寫] 33 支寫入 action 每支至少有一個錯誤案例被檢查', missing);
 }
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');
