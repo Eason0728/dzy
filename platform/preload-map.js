@@ -167,6 +167,26 @@ export const PRELOAD = {
   "modules/eng-shared/ui.js",
   "modules/eng-shared/uploader.js"
  ],
+ "eng-repair": [
+  "modules/eng-repair/data.js",
+  "modules/eng-repair/forms.js",
+  "modules/eng-repair/index.js",
+  "modules/eng-repair/screens.js",
+  "modules/eng-shared/calc.js",
+  "modules/eng-shared/consts.js",
+  "modules/eng-shared/draft.js",
+  "modules/eng-shared/ext-api.js",
+  "modules/eng-shared/ext-launch.js",
+  "modules/eng-shared/ext-pick.js",
+  "modules/eng-shared/ext-style.js",
+  "modules/eng-shared/files.js",
+  "modules/eng-shared/host.js",
+  "modules/eng-shared/launch.js",
+  "modules/eng-shared/store.js",
+  "modules/eng-shared/style.js",
+  "modules/eng-shared/ui.js",
+  "modules/eng-shared/uploader.js"
+ ],
  "mktplan": [
   "modules/mktplan/dialogs.js",
   "modules/mktplan/index.js",
