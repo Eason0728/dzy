@@ -31,18 +31,29 @@ var ENG_H = {
   eng_hv_items: ['id', 'project_id', 'seq', 'area', 'name', 'result', 'photos', 'checked_by', 'checked_at'].concat(ENG_C),
   eng_defects: ['id', 'project_id', 'item_id', 'text', 'vendor', 'due', 'photos', 'fixed_on', 'fixed_photos', 'closed_on', 'closed_by', 'recheck_note'].concat(ENG_C),
   eng_docs: ['id', 'group_id', 'folder', 'cat', 'title', 'ver_no', 'file_id', 'note'].concat(ENG_C),
-  eng_log: ['at', 'by', 'action', 'project_id', 'target_id', 'summary']
+  eng_log: ['at', 'by', 'action', 'project_id', 'target_id', 'summary'],
+  // ---- 第二～四批（spec-batch2.md 2.3）：七張表一次宣告齊；不在 ENG_SHEET_ORDER／ENG_PURGE_TABLES，建表與清測試資料都在 EngExt.gs 的 ENG_EXT_FEATURES ----
+  eng_vendors: ['id', 'name', 'contact', 'phone', 'skills', 'note', 'off_reason'].concat(ENG_C),
+  eng_repairs: ['id', 'site', 'title', 'detail', 'skill', 'urgent', 'reported_on', 'reporter', 'equip_id', 'vendor_id', 'photos', 'sent_on', 'doing_on', 'check_on', 'closed_on', 'void_reason'].concat(ENG_C),
+  eng_events: ['id', 'type', 'parent_id', 'on', 'from_state', 'to_state', 'vendor_id', 'text', 'amount', 'files', 'ref_id', 'next_before', 'next_after', 'void_reason'].concat(ENG_C),
+  eng_prices: ['id', 'item_id', 'cat', 'name', 'unit', 'price', 'eff_from', 'note', 'void_reason'].concat(ENG_C),
+  eng_fees: ['id', 'site', 'title', 'fee_on', 'repair_id', 'lines', 'total', 'quote_files', 'signed_files', 'signed_on', 'stmt_id', 'note', 'void_reason'].concat(ENG_C),
+  eng_stmts: ['id', 'site_key', 'site_name', 'month', 'rev', 'fee_ids', 'snap', 'total', 'gen_by', 'due_on', 'confirmed_on', 'confirmed_by', 'paid_on', 'pay_note', 'replaces', 'void_reason'].concat(ENG_C),
+  eng_equip: ['id', 'site', 'cat', 'name', 'brand_model', 'installed_on', 'cycle_months', 'next_due', 'last_maint_on', 'vendor_id', 'photos', 'note', 'retire_reason', 'void_reason'].concat(ENG_C)
 };
 /** 各表表頭。eng_files 只認 EngFiles.gs（B 包）的 ENG_FILES_H：在函式內才取用，不靠 GAS 檔案載入順序 */
 function engHeaders_(name) { return name === 'eng_files' ? ENG_FILES_H : ENG_H[name]; }
 var ENG_SHEET_ORDER = ['eng_projects', 'eng_owners', 'eng_stations', 'eng_delays', 'eng_todos', 'eng_tpl', 'eng_settings', 'eng_changes', 'eng_bills', 'eng_diary', 'eng_hv_items', 'eng_defects', 'eng_docs', 'eng_files', 'eng_log'];
-var ENG_KEYCOL = { eng_projects: 'id', eng_owners: 'project_id', eng_stations: 'project_id', eng_delays: 'id', eng_todos: 'id', eng_tpl: 'id', eng_settings: 'key', eng_changes: 'id', eng_bills: 'id', eng_diary: 'id', eng_hv_items: 'id', eng_defects: 'id', eng_docs: 'id', eng_files: 'id', eng_log: 'at' };
+var ENG_KEYCOL = { eng_projects: 'id', eng_owners: 'project_id', eng_stations: 'project_id', eng_delays: 'id', eng_todos: 'id', eng_tpl: 'id', eng_settings: 'key', eng_changes: 'id', eng_bills: 'id', eng_diary: 'id', eng_hv_items: 'id', eng_defects: 'id', eng_docs: 'id', eng_files: 'id', eng_log: 'at',
+  eng_vendors: 'id', eng_repairs: 'id', eng_events: 'id', eng_prices: 'id', eng_fees: 'id', eng_stmts: 'id', eng_equip: 'id' };
 // 有 test／purged 欄的表（清測試資料、上線前把關用）
 var ENG_PURGE_TABLES = ['eng_projects', 'eng_todos', 'eng_changes', 'eng_bills', 'eng_diary', 'eng_hv_items', 'eng_defects', 'eng_docs'];
-var ENG_NUMCOLS = { budget: 1, ver: 1, idx: 1, late: 1, days: 1, seq: 1, anchor_idx: 1, offset_days: 1, amount: 1, ver_no: 1, bytes: 1 };
-var ENG_JSONCOLS = { trades: 1, photos: 1, moved: 1, signed_files: 1, quote_files: 1, fixed_photos: 1 };
+var ENG_NUMCOLS = { budget: 1, ver: 1, idx: 1, late: 1, days: 1, seq: 1, anchor_idx: 1, offset_days: 1, amount: 1, ver_no: 1, bytes: 1,
+  price: 1, total: 1, rev: 1, cycle_months: 1 };   // 後四個是第二～四批（spec-batch2.md 2.3）
+var ENG_JSONCOLS = { trades: 1, photos: 1, moved: 1, signed_files: 1, quote_files: 1, fixed_photos: 1,
+  skills: 1, files: 1, lines: 1, fee_ids: 1, snap: 1 };   // 後五個是第二～四批（spec-batch2.md 2.3）
 
-var ENG_ID_PREFIXES = ['EP', 'ET', 'EK', 'EC', 'EB', 'ED', 'EH', 'EX', 'EV', 'EG'];
+var ENG_ID_PREFIXES = ['EP', 'ET', 'EK', 'EC', 'EB', 'ED', 'EH', 'EX', 'EV', 'EG', 'ER', 'EW', 'EN', 'EI', 'EF', 'ES', 'EQ'];   // 後七個是第二～四批；清測試批次 FB 見 EngExt.gs
 var ENG_TRADES = ['拆除', '泥作', '水電', '木作', '油漆', '空調', '消防', '設備', '清潔'];
 var ENG_DOC_CATS = [{ code: 'plan', name: '平面圖' }, { code: 'mep', name: '水電圖' }, { code: 'fire', name: '消防安檢' }, { code: 'other', name: '其他' }];
 var ENG_LIVE_CONFIRM = '開始正式使用';
@@ -1956,6 +1967,7 @@ function engFileReadable_(c, fileRow) {
   var pid = engStr_(fileRow.project_id);
   if (pid !== '' && !st.find('eng_projects', pid)) return false;
   var table = bt.indexOf('change_') === 0 ? 'eng_changes' : bt === 'diary' ? 'eng_diary' : bt === 'hv_item' ? 'eng_hv_items' : (bt === 'defect' || bt === 'defect_fix') ? 'eng_defects' : bt === 'doc' ? 'eng_docs' : '';
+  if (table === '' && typeof engExtFileReadable_ === 'function') return engExtFileReadable_(c, r, st, fileRow);   // 第二～四批新綁定類型的讀取規則（EngExt.gs）
   if (table === '') return false;
   var target = st.find(table, engStr_(fileRow.bound_id));
   if (!target) return false;                                        // 綁定對象被清掉或不存在

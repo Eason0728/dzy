@@ -1,0 +1,85 @@
+/**
+ * modules/eng-shared/ext-launch.js — 第二～四批的「上線準備」卡：版面與字照第一批的 launch.js，差別只有參數化 feature（repair／fee／equip）。
+ * 只有系統管理者（engExtMe.isAdmin）看得到。上線當天主管用手機照著按：①看現在是測試還是正式 ②清除測試資料（要再輸入一次確認字樣，可以復原）
+ * ③開始正式使用（還有測試資料就擋）。live 之後兩顆按鈕收起來，只留「已於 M/D 開始正式使用」＋一句請通知資訊部打開給工程部同仁。
+ * 每一步都是後端執行（engExtPurge／engExtGoLive），這裡只負責講白話。
+ */
+'use strict';
+
+import * as U from './ui.js';
+import * as Api from './ext-api.js';
+
+export const PURGE_WORD = '清除測試資料';
+export const LIVE_WORD = '開始正式使用';
+const NAMES = {
+  eng_vendors: '廠商', eng_repairs: '報修單', eng_events: '處理紀錄', eng_prices: '單價', eng_fees: '費用', eng_stmts: '對帳單',
+  eng_equip: '設備', eng_files: '檔案'
+};
+const FEAT_NAMES = { equip: { eng_events: '保養紀錄' } };
+const KEY = 'eng.fpurge.';
+
+const store = () => { try { return window.sessionStorage; } catch (_) { return null; } };
+const last = (feat) => { const s = store(); try { return s ? JSON.parse(s.getItem(KEY + feat) || 'null') : null; } catch (_) { return null; } };
+const setLast = (feat, o) => { const s = store(); if (!s) return; try { if (o) s.setItem(KEY + feat, JSON.stringify(o)); else s.removeItem(KEY + feat); } catch (_) { /* 沒關係 */ } };
+export const countsText = (feat, c) => {
+  const parts = Object.keys(c || {}).map((k) => `${((FEAT_NAMES[feat] || {})[k]) || NAMES[k] || k} ${c[k]} 筆`);
+  return parts.length ? parts.join('、') : '沒有任何測試資料';
+};
+
+/** 提示條：這個功能還在測試階段時，每一頁、每個身分都看得到 */
+export const testBanner = (v) => (v && v.open !== false && !v.live ? '<p class="eng-test" role="status">測試中：現在輸入的資料之後會清掉</p>' : '');
+
+/** 上線準備那一塊；不是系統管理者回空字串。st.msg 是上一個動作的結果；v＝Api.viewerOf 的結果 */
+export function panel(v, st, feat) {
+  if (!v || !v.isAdmin) return '';
+  const head = U.cardHead('上線準備', '只有系統管理者看得到');
+  if (v.live) {
+    const d = v.liveAt && /^\d{4}-\d\d-\d\d$/.test(v.liveAt) ? `已於 ${Number(v.liveAt.slice(5, 7))}/${Number(v.liveAt.slice(8, 10))} 開始正式使用` : '已正式使用中';
+    return U.card(head + `<div class="eng-pad eng-launch"><p><b>${d}</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p><p class="eng-ln">要讓工程部同仁看到這個功能，請通知資訊部打開。</p></div>`);
+  }
+  const lb = last(feat);
+  return U.card(head + `<div class="eng-pad eng-launch" data-launch>
+    <p><b>現在是測試階段</b>：輸入的資料之後會清掉。上線當天照下面兩步按：先清掉測試資料，再開始正式使用。</p>
+    ${st && st.msg ? U.note(U.esc(st.msg), st.bad ? 'bad' : '') : ''}
+    ${U.field('第一步　清除測試資料', U.input('purgeConfirm', { placeholder: `輸入「${PURGE_WORD}」` }), `為了防止按錯，要再輸入一次「${PURGE_WORD}」。清掉之後如果發現清錯了，可以按「復原這次清除」`)}
+    ${U.btn('清除測試資料', 'live-purge', { kind: 'danger', block: true })}
+    ${lb && lb.batch ? `<p class="eng-ln">上一次清掉了：${U.esc(countsText(feat, lb.purged))}</p>${U.btn('復原這次清除', 'live-undo', { kind: 'secondary', block: true, attrs: { 'data-batch': lb.batch } })}` : ''}
+    ${U.field('第二步　開始正式使用', U.input('goConfirm', { placeholder: `輸入「${LIVE_WORD}」` }), '還有測試資料沒清掉的話會擋下來。開始之後就不能再清除、也不能復原。')}
+    ${U.btn('開始正式使用', 'live-go', { kind: 'primary', block: true })}
+  </div>`);
+}
+
+/** 按鈕處理；回 true 代表有處理。env：{ st, busy, confirm, rerender, reboot, feat } */
+export async function on(act, el, env) {
+  if (act !== 'live-purge' && act !== 'live-undo' && act !== 'live-go') return false;
+  if (env.busy) return true;
+  const feat = env.feat;
+  const box = el.closest('[data-launch]');
+  const val = (name) => { const i = box && box.querySelector(`[name="${name}"]`); return i ? String(i.value || '').trim() : ''; };
+  const done = (msg, bad) => { env.st.msg = msg; env.st.bad = !!bad; env.rerender(); return true; };
+  if (act === 'live-purge') {
+    if (val('purgeConfirm') !== PURGE_WORD) return done(`要先在上面那一格輸入「${PURGE_WORD}」才能清除`, true);
+    if (!(await env.confirm('真的要清掉所有測試資料嗎？清完還可以按「復原這次清除」救回來。'))) return true;
+    env.busy = true; el.disabled = true;
+    const r = await Api.purge(feat, PURGE_WORD);
+    env.busy = false;
+    if (r.ok) { setLast(feat, { batch: r.data.batch, purged: r.data.purged || {} }); return done(`清好了：${countsText(feat, r.data.purged)}`, false); }
+    return done(r.error, true);
+  }
+  if (act === 'live-undo') {
+    env.busy = true; el.disabled = true;
+    const r = await Api.undoPurge(feat, el.getAttribute('data-batch'));
+    env.busy = false;
+    if (r.ok) { setLast(feat, null); return done(`已復原：${countsText(feat, r.data.restored)}`, false); }
+    return done(r.error, true);
+  }
+  if (val('goConfirm') !== LIVE_WORD) return done(`要先在上面那一格輸入「${LIVE_WORD}」才能開始`, true);
+  if (!(await env.confirm('開始正式使用之後，不能再清除測試資料。確定嗎？'))) return true;
+  env.busy = true; el.disabled = true;
+  const r = await Api.goLive(feat, LIVE_WORD);
+  env.busy = false;
+  if (r.ok) { setLast(feat, null); env.st.msg = ''; await env.reboot(); return true; }
+  // test_rows_left：後端附各表剩幾筆，講出來讓主管知道還要清什麼
+  if (r.code === 'test_rows_left' && r.data && r.data.tables) return done(`${r.error}（${countsText(feat, r.data.tables)}）`, true);
+  return done(r.error, true);
+}

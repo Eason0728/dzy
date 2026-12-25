@@ -51,6 +51,8 @@ export const READ_ACTIONS = {
     'mktplanMeta', 'mktplanGet', 'mktplanHistory',
     // 工程部門新店工程（2026-12-25，Eng.gs）：純讀取 9 支；其餘 eng* 都是寫入（engSetup／engProjectCreate…／engTplImport 的 preview 也一起攔，試跑會攔）
     'engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory',
+    // 工程部門第二批（2026-12-26，報修派工＋廠商）：純讀取 6 支；engExtSetup／engExtGoLive／engExtPurge／engExtSettingSave 與 engVendor*／engRepair* 的寫入都不列（試跑會攔）
+    'engExtMe', 'engExtAlerts', 'engVendorList', 'engVendorGet', 'engRepairList', 'engRepairGet',
     // 值班主管本人的申請改由上層審（2026-10-28，docs/req-upper）：找不到上層的提醒，純讀取
     'attUpperGaps',
     // 薪酬管理差異清單（2026-10-28）：依薪酬門市列同仁名單，純讀取；帶入／停用走 payroll_master_set（已在 WRITE_ACTIONS.payroll）
@@ -91,7 +93,7 @@ export const READ_ACTIONS = {
  * ssoTicket／clockJobStatus 這類有副作用的、apvMine 這類首頁不用的，一律不收。
  */
 export const BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts'];   // engAlerts（2026-12-25）：工程部門首頁提醒與 badge 共用同一次呼叫
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];   // engAlerts（2026-12-25）：工程部門首頁提醒與 badge 共用同一次呼叫；engExtAlerts（2026-12-26）：第二～四批三個模組的提醒合成一次
 
 /**
  * audit／dorm 代轉的「寫入」action 白名單（必須與 apps-script/platform/Auth.gs PROXY_WRITE_ACTIONS 一致，

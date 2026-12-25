@@ -77,7 +77,7 @@ const sumOf = (d) => d.sum;
   const mut = code.slice(code.indexOf('var MUTATING_ACTIONS'), code.indexOf('if (MUTATING_ACTIONS[action])'));
   ok(mut.length > 100 && !/\beng[A-Z]/.test(mut), '[登記] 不列 MUTATING_ACTIONS（engWithLock_ 自己上鎖）');
   ok(READS.every((a) => READ_ACTIONS.platform.includes(a)) && ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1).every((a) => !READ_ACTIONS.platform.includes(a)), '[登記] dryrun.js READ_ACTIONS 只放 9 支讀取，33 支寫入（含 engPmSave）不在');
-  ok(eq(Array.from(sb.CODE_BATCH_READ_ACTIONS).filter((a) => /^eng/.test(a)), ['engAlerts']) && BATCH_READ_ACTIONS.includes('engAlerts') && eq(Array.from(sb.CODE_BATCH_READ_ACTIONS), BATCH_READ_ACTIONS), '[登記] batchRead 白名單只有 engAlerts（後端與 dryrun.js 逐字一致）');
+  ok(eq(Array.from(sb.CODE_BATCH_READ_ACTIONS).filter((a) => /^eng/.test(a)), ['engAlerts', 'engExtAlerts']) && BATCH_READ_ACTIONS.includes('engAlerts') && BATCH_READ_ACTIONS.includes('engExtAlerts') && eq(Array.from(sb.CODE_BATCH_READ_ACTIONS), BATCH_READ_ACTIONS), '[登記] batchRead 白名單 eng 開頭只有 engAlerts（第一批）與 engExtAlerts（第二批起，spec-batch2 5.6）（後端與 dryrun.js 逐字一致）');
   ok(!/'engFile|'engFiles/.test(code), '[登記] 檔案用的全域函式（engFile*_）不在 Code.gs 白名單');
   ok(Array.isArray(sb.ENG_PERM_DEFAULT_RULES) && sb.ENG_PERM_DEFAULT_RULES.length === 0, '[登記] ENG_PERM_DEFAULT_RULES 是空陣列');
   const src = fs.readFileSync(new URL('../apps-script/platform/Eng.gs', import.meta.url), 'utf8');

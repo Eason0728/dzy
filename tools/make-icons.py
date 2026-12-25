@@ -9,6 +9,7 @@ S = 'fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-li
 ICONS = {
     'eng-newstore': ('#c9741a', f'<path {S} d="M46 110 A44 44 0 0 1 134 110"/><path {S} d="M34 110 H146 V124 H34 Z"/><path {S} d="M80 68 V96 M100 68 V96"/>'),   # 工程部門：新店工程（工程帽）
     'eng-docs': ('#2c7a7b', f'<path {S} d="M40 62 H76 L88 74 H140 V132 H40 Z"/><path {S} d="M60 96 H120 M60 114 H100"/>'),   # 工程部門：文件圖面（資料夾）
+    'eng-repair': ('#b0482f', '<path fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" transform="translate(30 30) scale(5)" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'),   # 工程部門：報修派工（扳手；2026-12-26）
     'home': ('#5b6b7c', f'<path {S} d="M40 88 L90 46 L140 88"/><path {S} d="M54 78 V134 H126 V78"/><path {S} d="M80 134 V106 H100 V134"/>'),
     'me': ('#c8402c', f'<circle {S} cx="90" cy="70" r="20"/><path {S} d="M50 134 C54 108 70 98 90 98 C110 98 126 108 130 134 Z"/>'),
     'bulletin': ('#e07a2c', f'<path {S} d="M48 78 V104 H64 L112 128 V54 L64 78 Z"/><path {S} d="M64 104 L72 132 H86 L80 106"/><path {S} d="M128 76 C136 84 136 98 128 106"/>'),

@@ -50,6 +50,8 @@ var AIH_PAGES = [
   {"m":"eng-newstore","v":"todo","name":"新店工程","view_name":"全部待辦","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit","platform.eng-ops"]},
   {"m":"eng-newstore","v":"tpl","name":"新店工程","view_name":"檢核表範本","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit"]},
   {"m":"eng-docs","v":"stores","name":"文件圖面","view_name":"門市圖面","dept":"eng","requires_module":["platform.eng-edit"],"requires":["platform.eng-edit"]},
+  {"m":"eng-repair","v":"tickets","name":"報修派工","view_name":"報修單","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
+  {"m":"eng-repair","v":"vendors","name":"報修派工","view_name":"廠商","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
   {"m":"mktplan","v":"plan","name":"年度計畫","view_name":"年度計畫","dept":"marketing","requires_module":["platform.mktplan-view","platform.mktplan-edit"],"requires":["platform.mktplan-view","platform.mktplan-edit"]},
   {"m":"attendance","v":"main","name":"考勤管理","view_name":"考勤管理","dept":"hr","requires_module":["platform.att"],"requires":["platform.att"]},
   {"m":"schedule","v":"main","name":"排班管理","view_name":"排班管理","dept":"hr","requires_module":["platform.sched"],"requires":["platform.sched"]},

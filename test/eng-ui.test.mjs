@@ -814,6 +814,29 @@ await t('管理名單：試跑模式（?dryrun=1）按加入不會真的寫入�
   assert.equal(bad.field, 'emp');
 });
 
+// ── 管理名單：沒改任何欄位就不存草稿（名單功能審查留下的問題）──
+await t('管理名單：點「管理名單」時，欄位沒改（只有預填內容）→ 不存草稿；改了字或有上傳檔案 → 才存', async () => {
+  const init = { brand: 'mzt', kind: '加盟店', signDate: '2026-12-24', pm: '', store: '示範竹北店' };
+  const baseline = JSON.stringify(init);
+  assert.equal(FORMS_MOD.draftChanged(baseline, Object.assign({}, init), {}), false, '預填內容原封不動 → 沒改');
+  assert.equal(FORMS_MOD.draftChanged(baseline, Object.assign({}, init), { photos: [] }), false, '上傳框空的 → 沒改');
+  assert.equal(FORMS_MOD.draftChanged(baseline, Object.assign({}, init, { store: '示範竹北店二號' }), {}), true, '改了字 → 要存');
+  assert.equal(FORMS_MOD.draftChanged(baseline, Object.assign({}, init, { pm: 'E0001' }), {}), true, '選了人 → 要存');
+  assert.equal(FORMS_MOD.draftChanged(baseline, Object.assign({}, init), { photos: [{ name: 'a.jpg', state: 'ok', id: 'EX1' }] }), true, '有上傳檔案 → 要存');
+  // 接線：pm-manage 那一支只在 draftChanged 為真時才呼叫 Draft.save（沒有畫面環境可跑，直接驗原始碼的接法）
+  const src = (await import('node:fs')).readFileSync(new URL('../modules/eng-shared/forms.js', import.meta.url), 'utf8');
+  const blk = src.slice(src.indexOf("act === 'pm-manage'"), src.indexOf("act === 'form-discard'"));
+  assert.match(blk, /if \(draftChanged\(baseline, vals\(\), Up\.snapshot\(box\)\)\) Draft\.save\(/, 'pm-manage 的草稿要先過 draftChanged');
+  assert.equal((blk.match(/Draft\.save\(/g) || []).length, 1, 'pm-manage 只有這一處存草稿');
+  assert.match(src, /const baseline = JSON\.stringify\(vals\(\)\);/, '剛畫好時記下 baseline');
+  // 草稿沒被存 → 下次開同一張單載到的還是後端最新的預填（不是舊草稿）
+  const key = 'proj-edit:EP-NODRAFT';
+  DRAFT.clear(key);
+  if (FORMS_MOD.draftChanged(baseline, Object.assign({}, init), {})) DRAFT.save(key, { values: init, uploads: {} });
+  assert.equal(DRAFT.load(key), null, '沒改 → 沒有草稿');
+  assert.equal(DRAFT.hasContent(DRAFT.load(key)), false);
+});
+
 // ── 首頁提醒 ──
 await t('alerts：後端 engAlerts 的 items 與 badge 原樣給首頁（badge 是數字）', async () => {
   await as('eng1');

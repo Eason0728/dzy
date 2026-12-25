@@ -14,7 +14,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.join(HERE, '..', 'apps-script', 'platform');
 const CALC = process.env.ENG_CALC_PATH || path.join(DIR, 'EngCalc.gs');
-const SRC = ['Auth.gs', 'Users.gs', 'Staff.gs', 'Perms.gs', 'PermActions.gs', 'ApprovalRoute.gs', 'Approvals.gs', 'EngCalc.gs', 'EngFiles.gs', 'Eng.gs', 'Code.gs']
+// 第二～四批的 6 個檔（EngCalc2、EngExt、EngVendor、EngRepair、EngFee、EngEquip）：檔案在才載（各包先後進來，第三、四批不用再改這裡）
+const EXT_FILES = ['EngCalc2.gs', 'EngExt.gs', 'EngVendor.gs', 'EngRepair.gs', 'EngFee.gs', 'EngEquip.gs'].filter((f) => fs.existsSync(path.join(DIR, f)));
+const SRC = ['Auth.gs', 'Users.gs', 'Staff.gs', 'Perms.gs', 'PermActions.gs', 'ApprovalRoute.gs', 'Approvals.gs', 'EngCalc.gs', 'EngFiles.gs', 'Eng.gs'].concat(EXT_FILES, ['Code.gs'])
   .map((f) => [f, fs.readFileSync(f === 'EngCalc.gs' ? CALC : path.join(DIR, f), 'utf8')]);
 
 export function coerce(v) {

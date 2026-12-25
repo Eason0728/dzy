@@ -94,6 +94,11 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid',
   'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
   'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave',
+  // 2026-12-26：工程部門第二批（報修派工＋廠商；docs/eng/spec-batch2.md 5.0～5.3）。讀取 6 支（engExtMe／engExtAlerts／engVendorList／engVendorGet／engRepairList／engRepairGet），寫入 14 支（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // 第三批（費用）、第四批（設備）的 action 各自上線時再加。⚠ 底線結尾的函式（engExtFileReadable_ 等）刻意不在這裡，也不可加進來
+  'engExtMe', 'engExtAlerts', 'engExtSetup', 'engExtGoLive', 'engExtPurge', 'engExtSettingSave',
+  'engVendorList', 'engVendorGet', 'engVendorSave', 'engVendorOff', 'engVendorQuoteAdd', 'engVendorQuoteVoid',
+  'engRepairList', 'engRepairGet', 'engRepairCreate', 'engRepairSave', 'engRepairStep', 'engRepairBack', 'engRepairNote', 'engRepairVoid',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -107,7 +112,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
 // ③ 內部（含它呼叫到的所有函式）完全不呼叫 UrlFetchApp——會去問 Google 或外部的慢請求不准進來，免得拖住同一批的其他筆。
 // 不收：寫入、ssoTicket／svc* 這類有副作用或給機器用的、batchRead 自己（不准巢狀）。
 var CODE_BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts'];
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];
 var CODE_BATCH_MAX = 20;
 var CODE_BATCH_MSG_TOO_MANY = '一次最多讀取 20 筆';
 var CODE_MSG_BAD_REQUEST = '請求格式錯誤';
@@ -443,6 +448,27 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'engDocVoid': return handleEngDocVoid_(token, payload);
     case 'engGoLive': return handleEngGoLive_(token, payload);
     case 'engPurgeTest': return handleEngPurgeTest_(token, payload);
+    // 2026-12-26：工程部門第二批（報修派工＋廠商）。EngExt.gs 一定在；廠商、報修的 handler 在別的檔，檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engExtMe': return handleEngExtMe_(token, payload);
+    case 'engExtAlerts': return handleEngExtAlerts_(token);
+    case 'engExtSetup': return handleEngExtSetup_(token, payload);
+    case 'engExtGoLive': return handleEngExtGoLive_(token, payload);
+    case 'engExtPurge': return handleEngExtPurge_(token, payload);
+    case 'engExtSettingSave': return handleEngExtSettingSave_(token, payload);
+    case 'engVendorList': return typeof handleEngVendorList_ === 'function' ? handleEngVendorList_(token, payload) : codeExtMissing_();
+    case 'engVendorGet': return typeof handleEngVendorGet_ === 'function' ? handleEngVendorGet_(token, payload) : codeExtMissing_();
+    case 'engVendorSave': return typeof handleEngVendorSave_ === 'function' ? handleEngVendorSave_(token, payload) : codeExtMissing_();
+    case 'engVendorOff': return typeof handleEngVendorOff_ === 'function' ? handleEngVendorOff_(token, payload) : codeExtMissing_();
+    case 'engVendorQuoteAdd': return typeof handleEngVendorQuoteAdd_ === 'function' ? handleEngVendorQuoteAdd_(token, payload) : codeExtMissing_();
+    case 'engVendorQuoteVoid': return typeof handleEngVendorQuoteVoid_ === 'function' ? handleEngVendorQuoteVoid_(token, payload) : codeExtMissing_();
+    case 'engRepairList': return typeof handleEngRepairList_ === 'function' ? handleEngRepairList_(token, payload) : codeExtMissing_();
+    case 'engRepairGet': return typeof handleEngRepairGet_ === 'function' ? handleEngRepairGet_(token, payload) : codeExtMissing_();
+    case 'engRepairCreate': return typeof handleEngRepairCreate_ === 'function' ? handleEngRepairCreate_(token, payload) : codeExtMissing_();
+    case 'engRepairSave': return typeof handleEngRepairSave_ === 'function' ? handleEngRepairSave_(token, payload) : codeExtMissing_();
+    case 'engRepairStep': return typeof handleEngRepairStep_ === 'function' ? handleEngRepairStep_(token, payload) : codeExtMissing_();
+    case 'engRepairBack': return typeof handleEngRepairBack_ === 'function' ? handleEngRepairBack_(token, payload) : codeExtMissing_();
+    case 'engRepairNote': return typeof handleEngRepairNote_ === 'function' ? handleEngRepairNote_(token, payload) : codeExtMissing_();
+    case 'engRepairVoid': return typeof handleEngRepairVoid_ === 'function' ? handleEngRepairVoid_(token, payload) : codeExtMissing_();
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);
@@ -460,6 +486,11 @@ function dispatchAction_(action, token, payload, ipHash) {
       // 理論上到不了這裡（上面白名單已擋），留著防呆
       return { ok: false, error: CODE_MSG_UNKNOWN_ACTION };
   }
+}
+
+/** 分派到的 handler 所在的檔案還沒部署（例：後端先上了登記、EngVendor.gs／EngRepair.gs 還沒進來）：回明確的錯誤碼，不拋例外、不讓整個後端載入失敗 */
+function codeExtMissing_() {
+  return { ok: false, error: CODE_MSG_UNKNOWN_ACTION, code: 'not_deployed' };
 }
 
 /**
