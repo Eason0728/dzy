@@ -1390,6 +1390,133 @@ await at('我的門市：最新一筆是本月不稽核時，上一次留下的�
 });
 
 // ============================================================
+// 報告頁統計標籤「未完成／追蹤」缺欄位不可顯示 undefined（2026-12-25）
+// 規則：欄位有（含 0）照原樣；缺欄位 → 有逐題明細就用明細數出來的；數不出來顯示「—」，不拿 0 代替
+// ============================================================
+const statRecord = (extra) => Object.assign({
+  record_key: 'sxl-gf_2026-08', store: 'sxl-gf', month: '2026-08', status: '已稽核',
+  audit_date: '2026-08-15', auditor: '測試稽核員', total_count: 3, pass_count: 1, pending_count: 0, pass_rate: 33
+}, extra);
+const statDetails = [
+  { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目甲', verdict: '未完成', track: true, note: '說明甲' },
+  { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目乙', verdict: '未完成', track: false, note: '說明乙' },
+  { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目丙', verdict: '合格', track: false, note: '' }
+];
+async function statChips(record, details) {
+  resetAll();
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ params: { store: 'sxl-gf', month: '2026-08' } });
+  state.apiHandlers.getAll = () => okGetAll({ config: makeConfig(), ops_records: [record], ops_details: details });
+  const unmount = mountReport(root, ctx);
+  await flush();
+  const box = findDescendant(root, (n) => n.classList && n.classList.contains('ops-stats'));
+  assert.ok(box, '應該有統計標籤列');
+  const chips = {};
+  box.children.forEach((c) => { chips[c.children[0].textContent.trim()] = c.children[1].innerHTML; });
+  const whole = allText(root);
+  unmount();
+  return { chips, whole };
+}
+
+await at('report 統計標籤：兩個欄位都有（含 0）→ 照原樣顯示，0 不當成缺值', async () => {
+  const a = await statChips(statRecord({ fail_count: 2, track_count: 1 }), statDetails);
+  assert.equal(a.chips['未完成'], '2');
+  assert.equal(a.chips['追蹤'], '1');
+  const z = await statChips(statRecord({ fail_count: 0, track_count: 0 }), statDetails);
+  assert.equal(z.chips['未完成'], '0', '欄位是 0 就顯示 0（不拿明細數出的 2 蓋掉）');
+  assert.equal(z.chips['追蹤'], '0');
+  const s = await statChips(statRecord({ fail_count: '0', track_count: '3' }), []);
+  assert.equal(s.chips['未完成'], '0');
+  assert.equal(s.chips['追蹤'], '3');
+  assert.ok(!/undefined/.test(a.whole + z.whole + s.whole));
+});
+
+await at('report 統計標籤：只缺一個欄位 → 缺的那個用明細數、有的那個照原樣（各自判斷）', async () => {
+  const a = await statChips(statRecord({ fail_count: 5 }), statDetails);
+  assert.equal(a.chips['未完成'], '5', '有的欄位照原樣（不被明細覆蓋）');
+  assert.equal(a.chips['追蹤'], '1', '缺的追蹤用明細數：1 筆打星');
+  const b = await statChips(statRecord({ track_count: 0 }), statDetails);
+  assert.equal(b.chips['未完成'], '2', '缺的未完成用明細數：2 筆');
+  assert.equal(b.chips['追蹤'], '0');
+  const c = await statChips(statRecord({ fail_count: 4 }), []);
+  assert.equal(c.chips['未完成'], '4');
+  assert.equal(c.chips['追蹤'], '—', '缺的、又沒明細 → 「—」');
+  assert.ok(!/undefined/.test(a.whole + b.whole + c.whole));
+});
+
+await at('report 統計標籤：兩個都缺、有明細 → 用明細數出來的（0 也是數得出來的 0）', async () => {
+  const a = await statChips(statRecord({}), statDetails);
+  assert.equal(a.chips['未完成'], '2');
+  assert.equal(a.chips['追蹤'], '1');
+  const allPass = statDetails.map((d) => Object.assign({}, d, { verdict: '合格', track: false }));
+  const z = await statChips(statRecord({ fail_count: null, track_count: '' }), allPass);
+  assert.equal(z.chips['未完成'], '0', '明細全合格，數得出來沒有未完成 → 0');
+  assert.equal(z.chips['追蹤'], '0');
+  assert.ok(!/undefined|null/.test(a.whole + z.whole));
+});
+
+await at('report 統計標籤：兩個都缺、沒有明細 → 「—」，不是 0、不是 undefined', async () => {
+  const a = await statChips(statRecord({}), []);
+  assert.equal(a.chips['未完成'], '—');
+  assert.equal(a.chips['追蹤'], '—');
+  const b = await statChips(statRecord({ fail_count: null, track_count: undefined }), []);
+  assert.equal(b.chips['未完成'], '—');
+  assert.equal(b.chips['追蹤'], '—');
+  assert.ok(!/undefined|null|NaN/.test(a.whole + b.whole));
+});
+
+await at('report 統計標籤「未檢查」：有值（含 0）照原樣；缺值有明細就數明細的「未檢查」；沒明細顯示「—」', async () => {
+  const withPending = statDetails.concat([
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目丁', verdict: '未檢查', track: false, note: '' },
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目戊', verdict: '未檢查', track: false, note: '' }
+  ]);
+  const base = { fail_count: 2, track_count: 1 };
+  const has = await statChips(statRecord(Object.assign({ pending_count: 7 }, base)), withPending);
+  assert.equal(has.chips['未檢查'], '7', '有值照原樣（不被明細數覆蓋）');
+  const zero = await statChips(statRecord(Object.assign({ pending_count: 0 }, base)), withPending);
+  assert.equal(zero.chips['未檢查'], '0', '0 是合法值，不當成缺值');
+  const rec = (extra) => { const r = statRecord(Object.assign({}, base, extra)); delete r.pending_count; return r; };
+  const miss = await statChips(rec({}), withPending);
+  assert.equal(miss.chips['未檢查'], '2', '缺值有明細：數出 2 項未檢查');
+  const missNull = await statChips(rec({ pending_count: null }), withPending);
+  assert.equal(missNull.chips['未檢查'], '2');
+  const allDone = await statChips(rec({}), statDetails);
+  assert.equal(allDone.chips['未檢查'], '0', '明細裡沒有未檢查項，數得出來是 0');
+  const noDet = await statChips(rec({}), []);
+  assert.equal(noDet.chips['未檢查'], '—', '缺值又沒明細：「—」，不是 0');
+  assert.ok(!/undefined|null|NaN/.test(has.whole + zero.whole + miss.whole + missNull.whole + allDone.whole + noDet.whole));
+});
+
+await at('report 統計標籤「細項／合格」：有值（含 0）照原樣；缺值有明細就數（總項數／判定合格）；沒明細顯示「—」', async () => {
+  const mixed = statDetails.concat([
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目丁', verdict: '合格', track: false, note: '' },
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目戊', verdict: '未檢查', track: false, note: '' }
+  ]); // 5 項：2 未完成、2 合格、1 未檢查
+  const rec = (extra, drop) => { const r = statRecord(Object.assign({ fail_count: 2, track_count: 1 }, extra)); (drop || []).forEach((k) => { delete r[k]; }); return r; };
+  const has = await statChips(rec({ total_count: 19, pass_count: 8 }), mixed);
+  assert.equal(has.chips['細項'], '19', '有值照原樣（不被明細數覆蓋）');
+  assert.equal(has.chips['合格'], '8');
+  const zero = await statChips(rec({ total_count: 0, pass_count: 0 }), mixed);
+  assert.equal(zero.chips['細項'], '0', '0 是合法值，不當成缺值');
+  assert.equal(zero.chips['合格'], '0');
+  const onlyPass = await statChips(rec({ pass_count: 6 }, ['total_count']), mixed);
+  assert.equal(onlyPass.chips['細項'], '5', '只缺細項：數明細總項數');
+  assert.equal(onlyPass.chips['合格'], '6', '有的照原樣');
+  const onlyTotal = await statChips(rec({ total_count: 19 }, ['pass_count']), mixed);
+  assert.equal(onlyTotal.chips['細項'], '19');
+  assert.equal(onlyTotal.chips['合格'], '2', '只缺合格：數判定合格的項數（未檢查不算）');
+  const both = await statChips(rec({ pass_count: null, total_count: '' }), mixed);
+  assert.equal(both.chips['細項'], '5');
+  assert.equal(both.chips['合格'], '2');
+  const none = await statChips(rec({}, ['total_count', 'pass_count']), []);
+  assert.equal(none.chips['細項'], '—', '缺值又沒明細：「—」，不是 0');
+  assert.equal(none.chips['合格'], '—');
+  const all5 = await statChips(rec({}, ['total_count', 'pass_count', 'fail_count', 'track_count', 'pending_count']), []);
+  assert.deepEqual(Object.values(all5.chips), ['—', '—', '—', '—', '—'], '五個標籤都缺且沒明細：全部「—」');
+  assert.ok(!/undefined|null|NaN/.test(has.whole + zero.whole + onlyPass.whole + onlyTotal.whole + both.whole + none.whole + all5.whole));
+});
+
+// ============================================================
 if (failed > 0) {
   console.error('\n失敗清單：');
   failures.forEach(({ name, err }) => {

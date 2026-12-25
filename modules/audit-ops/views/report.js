@@ -51,6 +51,25 @@ function el(tag, attrs, children) {
   return node;
 }
 
+/**
+ * 統計標籤的數字（只影響顯示）：紀錄上有這個欄位（含 0）就照原樣顯示；
+ * 欄位缺少（undefined／null／空字串／不是數字：較舊的紀錄或後端沒回）時，
+ * 有逐題明細就用明細數出來的，數不出來就顯示「—」。絕不拿 0 代替不知道的數字（0 代表「沒有未完成」）。
+ */
+export function statText(value, details, kind) {
+  const has = value !== undefined && value !== null && String(value).trim() !== '' && Number.isFinite(Number(value));
+  if (has) return String(value);
+  if (!details || !details.length) return '—';
+  if (kind === 'total') return String(details.length); // 細項＝明細總項數（填寫送出時 19 項全送，等於 total_count）
+  const n = details.filter((d) => {
+    if (kind === 'track') return d.track;
+    if (kind === 'pass') return d.verdict === '合格'; // 同 fill.js 篩選與 opsCounts 的判定字樣
+    if (kind === 'pending') return d.verdict === '未檢查'; // 同 fill.js 篩選與 emptyEntry 的判定字樣
+    return d.verdict === '未完成';
+  }).length;
+  return String(n);
+}
+
 function escEl(ctx, tag, attrs, value) {
   const node = el(tag, attrs);
   node.innerHTML = ctx.fmt.esc(value);
@@ -179,16 +198,16 @@ export function mountReport(root, ctx, moduleState) {
       '稽核日期：' + (record.audit_date || '') + '　稽核人員：' + (record.auditor || '')));
     bodyEl.appendChild(escEl(ctx, 'div', { class: 'report-rate tag tag-ok' }, '合格率 ' + record.pass_rate + '%'));
 
+    const details = findDetails(record.record_key);
+
     // 統計用橫排 chip 不用表格：手機 390px 塞十格表格會把「細項總數」擠成一行一個字（同舊版註解）。
     bodyEl.appendChild(el('div', { class: 'ops-stats' }, [
-      el('span', { class: 'tag' }, [el('span', { text: '細項 ' }), escEl(ctx, 'b', {}, String(record.total_count))]),
-      el('span', { class: 'tag tag-ok' }, [el('span', { text: '合格 ' }), escEl(ctx, 'b', {}, String(record.pass_count))]),
-      el('span', { class: 'tag tag-danger' }, [el('span', { text: '未完成 ' }), escEl(ctx, 'b', {}, String(record.fail_count))]),
-      el('span', { class: 'tag' }, [el('span', { text: '未檢查 ' }), escEl(ctx, 'b', {}, String(record.pending_count))]),
-      el('span', { class: 'tag tag-warn' }, [el('span', { text: '追蹤 ' }), escEl(ctx, 'b', {}, String(record.track_count))])
+      el('span', { class: 'tag' }, [el('span', { text: '細項 ' }), escEl(ctx, 'b', {}, statText(record.total_count, details, 'total'))]),
+      el('span', { class: 'tag tag-ok' }, [el('span', { text: '合格 ' }), escEl(ctx, 'b', {}, statText(record.pass_count, details, 'pass'))]),
+      el('span', { class: 'tag tag-danger' }, [el('span', { text: '未完成 ' }), escEl(ctx, 'b', {}, statText(record.fail_count, details, 'fail'))]),
+      el('span', { class: 'tag' }, [el('span', { text: '未檢查 ' }), escEl(ctx, 'b', {}, statText(record.pending_count, details, 'pending'))]),
+      el('span', { class: 'tag tag-warn' }, [el('span', { text: '追蹤 ' }), escEl(ctx, 'b', {}, statText(record.track_count, details, 'track'))])
     ]));
-
-    const details = findDetails(record.record_key);
 
     // 未完成清單擺最前面：主管翻報告要看的是「哪裡沒過、要改什麼」（同舊版）。
     const fails = details.filter((d) => d.verdict === '未完成');
