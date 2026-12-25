@@ -99,6 +99,11 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'engExtMe', 'engExtAlerts', 'engExtSetup', 'engExtGoLive', 'engExtPurge', 'engExtSettingSave',
   'engVendorList', 'engVendorGet', 'engVendorSave', 'engVendorOff', 'engVendorQuoteAdd', 'engVendorQuoteVoid',
   'engRepairList', 'engRepairGet', 'engRepairCreate', 'engRepairSave', 'engRepairStep', 'engRepairBack', 'engRepairNote', 'engRepairVoid',
+  // 2026-12-26：工程部門第三批（加盟店費用與對帳單；docs/eng/spec-batch2.md 5.4）。讀取 5 支（engPriceList／engFeeList／engFeeGet／engStmtList／engStmtGet），寫入 10 支（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 每月產生對帳單的排程函式（EngFee.gs 的 engFeeMonthJob_）由 kit 直接呼叫，刻意不在這裡，也不可加進來
+  'engPriceList', 'engPriceSave', 'engPriceSet', 'engPriceVoid',
+  'engFeeList', 'engFeeGet', 'engFeeSave', 'engFeeSign', 'engFeeVoid',
+  'engStmtList', 'engStmtGet', 'engStmtGenerate', 'engStmtConfirm', 'engStmtVoid', 'engStmtPay',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -469,6 +474,22 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'engRepairBack': return typeof handleEngRepairBack_ === 'function' ? handleEngRepairBack_(token, payload) : codeExtMissing_();
     case 'engRepairNote': return typeof handleEngRepairNote_ === 'function' ? handleEngRepairNote_(token, payload) : codeExtMissing_();
     case 'engRepairVoid': return typeof handleEngRepairVoid_ === 'function' ? handleEngRepairVoid_(token, payload) : codeExtMissing_();
+    // 2026-12-26：工程部門第三批（加盟店費用與對帳單，EngFee.gs）。檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engPriceList': return typeof handleEngPriceList_ === 'function' ? handleEngPriceList_(token, payload) : codeExtMissing_();
+    case 'engPriceSave': return typeof handleEngPriceSave_ === 'function' ? handleEngPriceSave_(token, payload) : codeExtMissing_();
+    case 'engPriceSet': return typeof handleEngPriceSet_ === 'function' ? handleEngPriceSet_(token, payload) : codeExtMissing_();
+    case 'engPriceVoid': return typeof handleEngPriceVoid_ === 'function' ? handleEngPriceVoid_(token, payload) : codeExtMissing_();
+    case 'engFeeList': return typeof handleEngFeeList_ === 'function' ? handleEngFeeList_(token, payload) : codeExtMissing_();
+    case 'engFeeGet': return typeof handleEngFeeGet_ === 'function' ? handleEngFeeGet_(token, payload) : codeExtMissing_();
+    case 'engFeeSave': return typeof handleEngFeeSave_ === 'function' ? handleEngFeeSave_(token, payload) : codeExtMissing_();
+    case 'engFeeSign': return typeof handleEngFeeSign_ === 'function' ? handleEngFeeSign_(token, payload) : codeExtMissing_();
+    case 'engFeeVoid': return typeof handleEngFeeVoid_ === 'function' ? handleEngFeeVoid_(token, payload) : codeExtMissing_();
+    case 'engStmtList': return typeof handleEngStmtList_ === 'function' ? handleEngStmtList_(token, payload) : codeExtMissing_();
+    case 'engStmtGet': return typeof handleEngStmtGet_ === 'function' ? handleEngStmtGet_(token, payload) : codeExtMissing_();
+    case 'engStmtGenerate': return typeof handleEngStmtGenerate_ === 'function' ? handleEngStmtGenerate_(token, payload) : codeExtMissing_();
+    case 'engStmtConfirm': return typeof handleEngStmtConfirm_ === 'function' ? handleEngStmtConfirm_(token, payload) : codeExtMissing_();
+    case 'engStmtVoid': return typeof handleEngStmtVoid_ === 'function' ? handleEngStmtVoid_(token, payload) : codeExtMissing_();
+    case 'engStmtPay': return typeof handleEngStmtPay_ === 'function' ? handleEngStmtPay_(token, payload) : codeExtMissing_();
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);
