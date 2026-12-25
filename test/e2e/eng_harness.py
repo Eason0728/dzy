@@ -27,6 +27,7 @@ class EngEnv(MH.Env):
         self.responses = []      # [{'who', 'action', 'text'}]：每一個平台回應（掃描用）
         self.svc = []            # svc 呼叫的 op 紀錄
         self.who = ''
+        self.bodies = []         # 送給平台 api 的每個請求（看 req_id 有沒有重送同一個）
 
     def start(self):
         env = dict(os.environ, PORT=str(self.backend_port))
@@ -74,6 +75,8 @@ class EngEnv(MH.Env):
                 except urllib.error.HTTPError as e:
                     route.fulfill(status=e.code, headers=CORS, body=e.read())
             return handle
+        # 櫃台探活：測試裡櫃台是活的（只有被注入失敗的那一個請求斷線），不然平台會判成櫃台故障改走舊網址
+        context.route(re.compile(r'/__gw/ping'), lambda route: route.fulfill(status=200, headers=CORS, body='{"ok":true}'))
         context.route(base + '/svc/eng-file-put', svc('eng-file-put'))
         context.route(base + '/svc/eng-file-get', svc('eng-file-get'))
 
@@ -95,6 +98,13 @@ class EngEnv(MH.Env):
                     env.responses.append({'who': env.who, 'action': action, 'text': r.text()})
             except Exception:
                 pass
+        def on_req(r):
+            try:
+                if r.url.split('?')[0] == env.urls['platform'] and r.post_data:
+                    env.bodies.append(json.loads(r.post_data))
+            except Exception:
+                pass
+        page.on('request', on_req)
         page.on('response', on_resp)
         return ctx, page
 
