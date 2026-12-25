@@ -4,7 +4,7 @@
 
 用法：
   python3 test/e2e/shots_apv_cfg.py <輸出資料夾> [埠] [--root <資料夾>] [--tag <檔名前綴>]
-    拍 1384、390、320 寬：核決權限（初始、改了上限尚未存、確認框、舊後端沒有個人代墊區）、差旅設定（初始、編輯地點、修改紀錄展開、確認框）。
+    拍 1384、390、320 寬：核決權限（初始、改了上限尚未存、確認框、修改紀錄展開［2026-12-24］、舊後端沒有個人代墊區與修改紀錄）、差旅設定（初始、編輯地點、修改紀錄展開、確認框）。
     每張量 document.documentElement.scrollWidth <= innerWidth，結果寫 <輸出資料夾>/橫捲量測.txt；有一張超過印 FAIL、結束碼非 0。
     --root：拿另一份程式碼（例如改版前的 git worktree）來拍，用來產「改版前」對照圖；這時只拍兩邊都有的畫面（初始、改上限、編輯地點）。
     --tag：輸出檔名前綴（對照圖用，例 改版前）。
@@ -64,6 +64,20 @@ FAKE_ADV = {
     ],
 }
 
+# 核決權限「修改紀錄」（apvThresholdGet.data.log／log_total；只有系統管理者拿得到；格式照後端：最新在前、before／after 是逐級列）
+def _lv(*rows):
+    return [{'seq': i + 1, 'max': r[0], 'store_role': r[1], 'hq_role': r[2]} for i, r in enumerate(rows)]
+
+
+THR_LOG = [
+    {'at': apv_mock.NOW - 2 * 3600 * 1000, 'by': 'DZY901', 'by_name': '示範管理員', 'before': _lv((3000, 'head', 'head'), (8000, 'brand_dir', 'head'), (20000, 'gm', 'gm'), (None, 'chair', 'chair')),
+     'after': _lv((3000, 'head', 'head'), (9000, 'brand_dir', 'head'), (20000, 'gm', 'gm'), (None, 'chair', 'chair'))},
+    {'at': apv_mock.NOW - 3 * 24 * 3600 * 1000, 'by': 'DZY902', 'by_name': '', 'before': None,
+     'after': _lv((3000, 'head', 'head'), (None, 'chair', 'chair'))},
+]
+THR_LOG_TOTAL = 25
+THR_LOG_ROWS = 2
+
 LANDMARKS = [
     {'id': 'LMA', 'name': '測試地標甲', 'lat': 24.1000, 'lng': 120.1000, 'on': True},
     {'id': 'LMB', 'name': '測試地標乙', 'lat': 24.2000, 'lng': 120.2000, 'on': True},
@@ -83,9 +97,10 @@ USERS['admin']['user']['name'] = '示範管理員'
 
 
 class Mock(TravelMock):
-    def __init__(self, base_url, with_adv=True):
+    def __init__(self, base_url, with_adv=True, with_log=True):
         super().__init__(base_url)
         self.with_adv = with_adv
+        self.with_log = with_log      # False ＝舊後端（沒有 data.log）
         self.apv_state = apv_mock.new_state()
         self.apv_state['rows'] = copy.deepcopy(THR_ROWS)
         self.cfg = copy.deepcopy(FAKE_CFG)
@@ -98,6 +113,9 @@ class Mock(TravelMock):
         who = (token or '').replace('e2e-token-', '')
         if action == 'apvThresholdGet' and who == 'admin' and self.with_adv:
             res['data']['adv'] = copy.deepcopy(FAKE_ADV)
+        if action == 'apvThresholdGet' and who == 'admin' and self.with_log:
+            res['data']['log'] = copy.deepcopy(THR_LOG)
+            res['data']['log_total'] = THR_LOG_TOTAL
         return res
 
 
@@ -216,10 +234,19 @@ def main():
                 page.wait_for_timeout(200)
                 snap(page, '核決權限_儲存確認框', w)
                 page.locator('.dialog-actions .btn', has_text='取消').click()
-                # 舊後端（沒有個人代墊區）
+                # 修改紀錄展開（點右上角「修改紀錄」連結；頁內展開）
+                page.locator('[data-role="thr-log-link"]').click()
+                page.wait_for_selector('[data-role="thr-log"]')
+                page.wait_for_timeout(200)
+                snap(page, '核決權限_修改紀錄展開', w)
+                tgt = page.evaluate('() => { const r = document.querySelector(\'[data-role="thr-log-link"]\').getBoundingClientRect(); return [r.width, r.height]; }')
+                lines.append('核決權限_修改紀錄連結｜寬 %d｜大小 %dx%d｜%s' % (w, tgt[0], tgt[1], '點擊處夠大（高 >= 44）' if tgt[1] >= 44 else 'FAIL 太小'))
+                if tgt[1] < 44:
+                    bad += 1
+                # 舊後端（沒有個人代墊區、沒有修改紀錄）
                 ctx2 = new_ctx(browser, w, 900, blocked)
                 p2 = ctx2.new_page()
-                mock2 = Mock(base, with_adv=False)
+                mock2 = Mock(base, with_adv=False, with_log=False)
                 mock2.install_travel(p2)
                 login(p2, base, 'admin', '?ui=new')
                 open_view(p2, base, 'thr', '[data-role="thr-row"]')

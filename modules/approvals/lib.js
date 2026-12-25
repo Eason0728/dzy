@@ -397,6 +397,42 @@ export function diffThr(before, after) {
   return out;
 }
 
+// ── 核決權限「修改紀錄」（2026-12-24；資料＝apvThresholdGet.data.log，只有系統管理者拿得到）──
+export const THR_LOG_SHOW_MAX = 20;      // 後端最多回 20 筆；畫面也最多畫 20 筆
+const THR_LOG_LEVELS_MAX = 20;           // 一邊超過 20 級就當壞資料（正常最多四五級）
+export const THR_LOG_UNREADABLE = '這一筆的內容讀不出來';
+export const THR_LOG_SAME = '沒有變更內容';
+/** 有 data.log 陣列才畫「修改紀錄」連結；舊後端或不是系統管理者沒有這個鍵 → false */
+export function thrLogVisible(data) { return !!data && typeof data === 'object' && Array.isArray(data.log); }
+/** 紀錄裡的一邊（before 或 after）→ 可以餵給 diffThr 的列；壞資料（不是陣列、元素不是物件、金額或權限人不合法）回 null */
+export function thrLogSide(v) {
+  if (!Array.isArray(v) || v.length > THR_LOG_LEVELS_MAX) return null;
+  if (!v.every((r) => r && typeof r === 'object' && !Array.isArray(r))) return null;
+  const sorted = v.map((r, i) => ({ r, i })).sort((a, b) => (Number(a.r.seq) - Number(b.r.seq)) || (a.i - b.i)).map((x) => x.r);
+  const out = normThrRows(sorted.map((r) => ({ max: r.max, store_role: r.store_role, hq_role: r.hq_role })));
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i];
+    if (i < out.length - 1 && !(typeof r.max === 'number' && isFinite(r.max))) return null;
+    if (THR_ROLES.indexOf(r.store_role) < 0 || THR_ROLES.indexOf(r.hq_role) < 0) return null;
+  }
+  return out;
+}
+/** 一筆紀錄「改了什麼」：{kind:'unreadable'|'same'|'diff', lines:[文字]}；比較與文字重用 diffThr（儲存前確認用的同一支） */
+export function thrLogChange(entry) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const b = thrLogSide(e.before);
+  const a = thrLogSide(e.after);
+  if (!b || !a) return { kind: 'unreadable', lines: [THR_LOG_UNREADABLE] };
+  const lines = diffThr(b, a);
+  return lines.length ? { kind: 'diff', lines } : { kind: 'same', lines: [THR_LOG_SAME] };
+}
+/** 底下那一行：畫出 shown 筆、後端總數 total 比較多才有字，否則空字串 */
+export function thrLogNote(shown, total) {
+  const n = Number(shown);
+  const t = Number(total);
+  return isFinite(n) && isFinite(t) && t > n ? `只顯示最近 ${n} 筆（共 ${t} 筆）` : '';
+}
+
 // ── 雜項 ───────────────────────────────────────────────
 export function newClientId() {
   try {
