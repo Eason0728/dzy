@@ -27,7 +27,8 @@ var ENG_FILE_OWNER_RE = /^(U:)?[A-Za-z0-9_-]{1,40}$/;
 var ENG_FILE_LIMIT_PHOTO = 180 * 1024;          // photo：只收 JPEG，前端縮圖後 ≤180KB
 var ENG_FILE_LIMIT_PDF = 20 * 1024 * 1024;      // doc：PDF ≤20MB
 var ENG_FILE_LIMIT_DOCIMG = 8 * 1024 * 1024;    // doc：JPEG／PNG ≤8MB
-var ENG_FILE_BOUND_TYPES = ['change_signed', 'change_quote', 'diary', 'hv_item', 'defect', 'defect_fix', 'doc'];
+var ENG_FILE_BOUND_TYPES = ['change_signed', 'change_quote', 'diary', 'hv_item', 'defect', 'defect_fix', 'doc',
+  'repair', 'repair_note', 'vendor_quote', 'fee_quote', 'fee_signed', 'equip', 'maint'];   // 後七個是第二～四批（spec-batch2.md 2.3）；讀取規則在 EngExt.gs engExtFileReadable_
 var ENG_FILE_MAX_IDS = 60;
 var ENG_FILE_UPLOADED_TTL_MS = 24 * 60 * 60 * 1000;   // uploaded 超過 24 小時沒綁 → 清除
 var ENG_FILE_PUTTING_TTL_MS = 60 * 60 * 1000;         // putting 超過 1 小時 → 清除
@@ -100,6 +101,11 @@ function engFilesRule_(kind, mime) {
     if (mime === 'application/pdf') return { ext: 'pdf', max: ENG_FILE_LIMIT_PDF };
     if (mime === 'image/jpeg') return { ext: 'jpg', max: ENG_FILE_LIMIT_DOCIMG };
     if (mime === 'image/png') return { ext: 'png', max: ENG_FILE_LIMIT_DOCIMG };
+  }
+  // 第二批 M5：報修影片（mp4／mov，≤20MB）。kit eng-files.js 要同步認得才收得進來（2D 包）；這裡先把後端的規則備好
+  if (kind === 'video') {
+    if (mime === 'video/mp4') return { ext: 'mp4', max: (20 * 1024 * 1024) };
+    if (mime === 'video/quicktime') return { ext: 'mov', max: (20 * 1024 * 1024) };
   }
   return null;
 }
