@@ -3,8 +3,8 @@
  *
  * 兩種東西：
  * 1. 回傳 HTML 字串的小函式（esc、row、card、pills…）：不碰畫面，組好字串交給外殼 innerHTML。
- * 2. 會碰畫面的：openPanel（整頁面板）、dialogForm（平台對話框表單）、fitFooter（固定底部列）、
- *    wireForm／read（表單裡用點的選項）、onInput／keepFocus（搜尋框）、closeAll（離開時收乾淨）。
+ * 2. 會碰畫面的：fitFooter（固定底部列）、wireForm／read／fill（表單裡用點的選項）、onInput／keepFocus（搜尋框）。
+ *    資料輸入一律是「整頁表單」（forms.js），沒有彈出框、沒有點外面就關的東西。
  *
  * 約定：
  * - 顯示用的文字參數一律「當 HTML 原樣放進去」，所以可以塞 bad('晚 8 天')、muted()、tag()、icon。
@@ -340,10 +340,16 @@ export function chips(items, o) {
   }).join('')}</div>`;
 }
 
-/** 拍照／選檔的虛線框（示意：點一下多一張灰色縮圖）。name 預設 photos */
-export function photoBox(text, hint, name) {
-  return `<div class="eng-photo-w" data-name="${esc(has(name) ? name : 'photos')}" data-n="0"><div class="eng-thumbs" hidden></div>` +
-    `<button type="button" class="eng-photo"><span class="eng-photo-in">${icon.camera}<span class="eng-photo-t">${has(text) ? text : '拍照或選照片'}</span></span>` +
+/**
+ * 拍照／選檔：點了開相機或檔案（手機可以直接拍），選好就立刻上傳，一個檔一列，哪一個沒上去、可以只重傳那一個。
+ * 這裡只畫空的框；列與上傳由 uploader.js 接手（forms.js 畫完表單後呼叫）。name＝欄位名；accept 預設照片與 PDF。
+ */
+export function uploadBox(text, hint, name, o) {
+  const x = o || {};
+  return `<div class="eng-up" data-name="${esc(has(name) ? name : 'photos')}" data-n="0"${x.multi === false ? ' data-single' : ''}>` +
+    `<div class="eng-up-list"></div>` +
+    `<input class="eng-up-file" type="file" accept="${esc(x.accept || 'image/*,application/pdf')}"${x.multi === false ? '' : ' multiple'}${x.camera ? ' capture="environment"' : ''} tabindex="-1" aria-hidden="true">` +
+    `<button type="button" class="eng-photo" data-up-add><span class="eng-photo-in">${icon.camera}<span class="eng-photo-t">${has(text) ? text : '拍照或選照片'}</span></span>` +
     `${has(hint) ? `<span class="eng-photo-h">${hint}</span>` : ''}</button></div>`;
 }
 
@@ -388,7 +394,7 @@ export function footerBar(noteText, btnHtml) {
  */
 export function projCard(o) {
   const tel = o.owner ? String(o.owner.phone || '').replace(/[^\d+]/g, '') : '';
-  return `<div class="eng-card eng-pj"><div class="eng-pj-a"><h2 class="eng-pj-n">${o.name}</h2><p class="eng-pj-d"><b>${o.date}</b>${has(o.dateWord) ? o.dateWord : '開幕'}</p>` +
+  return `<div class="eng-card eng-pj"><div class="eng-pj-a"><h2 class="eng-pj-n">${o.name}</h2>${has(o.date) ? `<p class="eng-pj-d"><b>${o.date}</b>${has(o.dateWord) ? o.dateWord : '開幕'}</p>` : '<span></span>'}` +
     `<p class="eng-pj-m">${o.meta}</p>${has(o.tag) ? `<p class="eng-pj-t">${o.tag}</p>` : ''}</div>` +
     (o.owner ? `<div class="eng-pj-b"><span class="eng-pj-o"><i>加盟主</i>${o.owner.name}</span><a class="eng-pj-p" data-act="tel" href="tel:${esc(tel)}" aria-label="打電話給加盟主 ${esc(o.owner.phone)}">${icon.phone}<span>${o.owner.phone}</span></a></div>` : '') + '</div>';
 }
@@ -460,7 +466,7 @@ function needKeys() {
 
 const setOn = (el, on) => { el.classList.toggle('is-on', !!on); el.setAttribute('aria-pressed', on ? 'true' : 'false'); };
 
-/** 讀出一塊表單現在的值：{ 欄位名: 值 }。chips 多選是陣列；切換鈕與兩段按鈕的欄位名是它的 act；拍照框是張數 */
+/** 讀出一塊表單現在的值：{ 欄位名: 值 }。chips 多選是陣列；切換鈕與兩段按鈕的欄位名是它的 act；上傳框是已經傳上去幾個 */
 export function read(box) {
   const out = {};
   if (!box || !box.querySelectorAll) return out;
@@ -476,8 +482,34 @@ export function read(box) {
     const on = g.querySelector('.is-on');
     if (first) out[first.getAttribute('data-act')] = on ? on.getAttribute('data-v') : '';
   });
-  box.querySelectorAll('.eng-photo-w[data-name]').forEach((w) => { out[w.getAttribute('data-name')] = Number(w.getAttribute('data-n')) || 0; });
+  box.querySelectorAll('.eng-up[data-name]').forEach((w) => { out[w.getAttribute('data-name')] = Number(w.getAttribute('data-n')) || 0; });
   return out;
+}
+
+/**
+ * 把 read() 讀出來的值填回表單（草稿還原用）。找不到的欄位略過。上傳框不在這裡還原（uploader.js 管）。
+ */
+export function fill(box, values) {
+  if (!box || !box.querySelectorAll || !values) return;
+  box.querySelectorAll('input[name], select[name], textarea[name]').forEach((el) => {
+    if (!Object.prototype.hasOwnProperty.call(values, el.name)) return;
+    if (el.type === 'checkbox') el.checked = !!values[el.name];
+    else el.value = values[el.name] == null ? '' : String(values[el.name]);
+  });
+  box.querySelectorAll('.eng-chips[data-name]').forEach((g) => {
+    const n = g.getAttribute('data-name');
+    if (!Object.prototype.hasOwnProperty.call(values, n)) return;
+    const want = [].concat(values[n] == null ? [] : values[n]).map(String);
+    g.querySelectorAll('.eng-chip').forEach((c) => setOn(c, want.includes(c.getAttribute('data-v'))));
+  });
+  box.querySelectorAll('.eng-seg, .eng-two').forEach((g) => {
+    const first = g.querySelector('[data-act]');
+    if (!first) return;
+    const n = first.getAttribute('data-act');
+    if (!Object.prototype.hasOwnProperty.call(values, n)) return;
+    g.querySelectorAll('[data-act]').forEach((b) => setOn(b, b.getAttribute('data-v') === String(values[n])));
+  });
+  syncWhen(box);
 }
 
 function syncWhen(box) {
@@ -493,11 +525,12 @@ function syncWhen(box) {
   });
 }
 
+export { syncWhen };
 const wired = typeof WeakSet === 'function' ? new WeakSet() : null;
 
 /**
- * 讓一塊表單裡「用點的」東西可以按：chips（單選／多選）、切換鈕、兩段按鈕、拍照框（示意），以及 field 的 when。
- * openPanel 與 dialogForm 會自己呼叫；只有把表單直接畫在頁面上時才需要自己叫。
+ * 讓一塊表單裡「用點的」東西可以按：chips（單選／多選）、切換鈕、兩段按鈕、field 的 when。
+ * 表單畫在頁面上之後要自己叫一次（forms.js 會叫）。
  */
 export function wireForm(box) {
   if (!box || !box.addEventListener) return box;
@@ -516,229 +549,10 @@ export function wireForm(box) {
     if (sb) sb.parentElement.querySelectorAll('.eng-seg-b').forEach((b) => setOn(b, b === sb));
     const tb = t.closest('.eng-two-b');
     if (tb) { const was = tb.classList.contains('is-on'); tb.parentElement.querySelectorAll('.eng-two-b').forEach((b) => setOn(b, b === tb && !was)); }
-    const ph = t.closest('.eng-photo');
-    if (ph) {
-      const w = ph.closest('.eng-photo-w');
-      const n = Math.min(6, (Number(w.getAttribute('data-n')) || 0) + 1);
-      w.setAttribute('data-n', String(n));
-      const list = w.querySelector('.eng-thumbs');
-      list.hidden = false;
-      list.setAttribute('role', 'img');
-      list.setAttribute('aria-label', `已經加了 ${n} 張`);
-      list.innerHTML = '<i></i>'.repeat(n);
-      const tx = w.querySelector('.eng-photo-t');
-      if (tx) tx.textContent = '再加一張';
-    }
-    if (chip || sb || tb || ph) syncWhen(box);
+    if (chip || sb || tb) syncWhen(box);
   });
   syncWhen(box);
   return box;
-}
-
-const kept = new Map();        // key → 面板的內容節點（關掉再開，打的字還在）
-const opened = new Set();      // 開著的面板與對話框（closeAll 用）
-
-/** 把某個 key 留著的面板內容丟掉（資料變了、不想接著填的時候） */
-export function forget(key) { kept.delete(key); }
-
-/** 離開畫面（unmount）時呼叫：把開著的面板、對話框都關掉 */
-export function closeAll() {
-  Array.from(opened).forEach((h) => { try { h.close(); } catch (_) { /* 已經關了 */ } });
-}
-
-function focusables(root) {
-  return Array.from(root.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
-    .filter((el) => !el.disabled && !el.closest('[hidden]') && el.offsetParent !== null);
-}
-
-/**
- * 整頁面板：手機蓋住整個畫面（含平台頂列與底部四格），電腦是右側 420px。
- * o：key 同一個 key 關掉再開內容還在（存檔成功才清掉；請帶專案代號，例 'chg-new:P1'；不給就不留）
- *    title 標題｜body HTML 字串或節點（底色跟頁面一樣，欄位請放在 card(…, 'eng-form') 裡）
- *    okLabel 底部主按鈕的字（不給就沒有底部列，左上角是「關閉」）
- *    note 底部左邊那句話：字串＝固定的一句；函式 (values, box) => '還沒填金額'＝還缺什麼，回空字串＝都好了。
- *         還有缺的時候按主按鈕不會關，那句話會變紅。ready＝都好了的時候顯示的字。
- *    onOk(values, box)：存檔。回 false 或一句錯誤訊息＝先不要關；其他＝關掉並清掉留著的內容。可以是 async。
- *    onAct(act, el, handle)：面板裡自己的 data-act 被按了｜onClose()｜cancelLabel｜fresh 不要用留著的內容
- * 回傳 handle：{ close(), box, values(), refresh() }
- */
-export function openPanel(ctx, o) {
-  const p = o || {};
-  if (!hasDom) return { close() {}, box: null, values: () => ({}), refresh() {} };
-  for (const h of opened) if (h.key && h.key === p.key) { h.focus(); return h; }
-  if (p.key && p.fresh) kept.delete(p.key);
-
-  let box = p.key ? kept.get(p.key) : null;
-  if (!box) {
-    box = document.createElement('div');
-    box.className = 'eng-panel-body';
-    if (p.body && p.body.nodeType === 1) box.appendChild(p.body);
-    else box.innerHTML = p.body == null ? '' : String(p.body);
-    if (p.key) kept.set(p.key, box);
-  }
-  wireForm(box);
-
-  const wrap = document.createElement('div');
-  wrap.className = 'eng-panel-w';
-  wrap.innerHTML = `<div class="eng-panel-scrim"></div>` +
-    `<section class="eng-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(plain(p.title))}">` +
-    `<header class="eng-panel-top"><button type="button" class="eng-panel-x">${esc(p.cancelLabel || (p.okLabel ? '取消' : '關閉'))}</button>` +
-    `<h2 class="eng-panel-t">${has(p.title) ? p.title : ''}</h2><span></span></header></section>`;
-  const panel = wrap.querySelector('.eng-panel');
-  panel.appendChild(box);
-  let noteEl = null;
-  let okBtn = null;
-  if (p.okLabel) {
-    const foot = document.createElement('footer');
-    foot.className = 'eng-panel-foot';
-    foot.innerHTML = `<p class="eng-foot-n" role="status"></p><button type="button" class="btn btn-primary eng-btn eng-panel-ok">${p.okLabel}</button>`;
-    panel.appendChild(foot);
-    noteEl = foot.querySelector('.eng-foot-n');
-    okBtn = foot.querySelector('.eng-panel-ok');
-  }
-
-  const before = document.activeElement;
-  const values = () => read(box);
-  const missing = () => (typeof p.note === 'function' ? String(p.note(values(), box) || '') : '');
-  let closed = false;
-  let busy = false;
-
-  function say(text, isBad) {
-    if (!noteEl) return;
-    noteEl.classList.toggle('is-bad', !!isBad);
-    noteEl.innerHTML = text;
-  }
-  function refresh() {
-    syncWhen(box);
-    if (!noteEl) return;
-    const miss = missing();
-    say(typeof p.note === 'function' ? (miss || (has(p.ready) ? p.ready : '')) : (has(p.note) ? p.note : ''), false);
-    okBtn.classList.toggle('btn-primary', !miss);
-    okBtn.classList.toggle('btn-secondary', !!miss);
-  }
-  function close(e) {
-    if (closed) return;
-    closed = true;
-    release(e && e.type === 'click' ? e : undefined);
-    opened.delete(handle);
-    document.removeEventListener('keydown', onKey);
-    wrap.classList.remove('is-open');
-    const gone = () => { if (box.parentNode === panel) panel.removeChild(box); if (wrap.parentNode) wrap.parentNode.removeChild(wrap); };
-    if (noMotion()) gone(); else setTimeout(gone, 220);
-    if (before && typeof before.focus === 'function' && document.contains(before)) before.focus({ preventScroll: true });
-    if (typeof p.onClose === 'function') p.onClose();
-  }
-  async function ok(e) {
-    if (busy) return;
-    const miss = missing();
-    if (miss) { say(miss, true); return; }
-    busy = true;
-    okBtn.disabled = true;
-    let res;
-    try { res = typeof p.onOk === 'function' ? await p.onOk(values(), box) : undefined; }
-    catch (_) { res = '存不進去，再試一次'; }
-    busy = false;
-    okBtn.disabled = false;
-    if (res === false) return;
-    if (typeof res === 'string' && res) { say(res, true); return; }
-    if (p.key) kept.delete(p.key);
-    close(e);
-  }
-  function onKey(e) {
-    if (closed || e.defaultPrevented) return;
-    if (e.key === 'Escape' || e.key === 'Esc') {
-      if (document.querySelector('.dialog-overlay')) return;     // 上面還有平台對話框：讓它自己關
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key !== 'Tab' || document.querySelector('.dialog-overlay')) return;
-    const list = focusables(panel);
-    if (!list.length) return;
-    const first = list[0];
-    const last = list[list.length - 1];
-    if (!panel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
-    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  }
-
-  const handle = { key: p.key || '', box, values, refresh, close, focus: () => panel.focus({ preventScroll: true }) };
-
-  wrap.addEventListener('click', (e) => {
-    const t = e.target && e.target.closest ? e.target : null;
-    if (!t) return;
-    if (t.closest('.eng-panel-x') || t.classList.contains('eng-panel-scrim')) { close(e); return; }
-    if (t.closest('.eng-panel-ok')) { ok(e); return; }
-    const a = t.closest('[data-act]');
-    if (a && box.contains(a) && typeof p.onAct === 'function') p.onAct(a.getAttribute('data-act'), a, handle, e);
-    if (box.contains(t)) refresh();
-  });
-  wrap.addEventListener('input', refresh);
-  wrap.addEventListener('change', refresh);
-  const scrim = wrap.querySelector('.eng-panel-scrim');
-  const hold = (e) => e.preventDefault();
-  scrim.addEventListener('wheel', hold, { passive: false });
-  scrim.addEventListener('touchmove', hold, { passive: false });
-  document.addEventListener('keydown', onKey);
-
-  document.body.appendChild(wrap);
-  const release = ctx && ctx.ui && typeof ctx.ui.registerDialog === 'function' ? ctx.ui.registerDialog(wrap, () => close()) : () => {};
-  opened.add(handle);
-  refresh();
-  const show = () => wrap.classList.add('is-open');
-  if (noMotion()) show();
-  else { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(show)); setTimeout(show, 80); }
-  handle.focus();
-  return handle;
-}
-
-/**
- * 平台對話框裡的小表單（三個欄位以內）。驗證沒過會把同一塊內容重開，打的字還在，錯誤寫在對話框裡的紅字。
- * o：title｜body HTML 字串或節點｜okLabel（預設「存檔」）｜cancelLabel（預設「取消」）｜danger 主按鈕用紅色
- *    check(box, values)：回一句錯誤訊息＝不給過；回空的＝過。可以是 async。
- * 回傳 Promise：按主按鈕而且驗證過＝values（{ 欄位名: 值 }）；取消、點旁邊、按返回＝null。Promise 上有 close()。
- */
-export function dialogForm(ctx, o) {
-  const d = o || {};
-  const box = document.createElement('div');
-  box.className = 'eng-dlg';
-  if (d.body && d.body.nodeType === 1) box.appendChild(d.body);
-  else box.innerHTML = d.body == null ? '' : String(d.body);
-  const err = document.createElement('p');
-  err.className = 'eng-err';
-  err.setAttribute('role', 'alert');
-  box.appendChild(err);
-  wireForm(box);
-
-  let current = null;
-  let stopped = false;
-  const handle = { close() { stopped = true; if (current && typeof current.close === 'function') current.close(null); } };
-  const run = (async () => {
-    opened.add(handle);
-    try {
-      for (;;) {
-        current = ctx.ui.dialog({
-          title: d.title,
-          body: box,
-          actions: [
-            { label: d.cancelLabel || '取消', value: null, variant: 'secondary' },
-            { label: d.okLabel || '存檔', value: 'ok', variant: d.danger ? 'danger' : 'primary' }
-          ]
-        });
-        const go = await current;
-        if (go !== 'ok' || stopped) return null;
-        const values = read(box);
-        const msg = typeof d.check === 'function' ? await d.check(box, values) : '';
-        if (typeof msg === 'string' && msg) { err.textContent = msg; continue; }     // 寫進對話框裡，同一塊再開一次
-        return values;
-      }
-    } finally {
-      opened.delete(handle);
-    }
-  })();
-  run.close = handle.close;
-  run.box = box;
-  return run;
 }
 
 /**

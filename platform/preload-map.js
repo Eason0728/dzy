@@ -130,7 +130,10 @@ export const PRELOAD = {
  "eng-newstore": [
   "modules/eng-newstore/index.js",
   "modules/eng-shared/calc.js",
+  "modules/eng-shared/consts.js",
   "modules/eng-shared/data.js",
+  "modules/eng-shared/draft.js",
+  "modules/eng-shared/forms.js",
   "modules/eng-shared/sec-changes.js",
   "modules/eng-shared/sec-diary.js",
   "modules/eng-shared/sec-docs.js",
@@ -139,16 +142,23 @@ export const PRELOAD = {
   "modules/eng-shared/sec-todo.js",
   "modules/eng-shared/sections.js",
   "modules/eng-shared/shell.js",
+  "modules/eng-shared/store.js",
   "modules/eng-shared/style.js",
-  "modules/eng-shared/ui.js"
+  "modules/eng-shared/ui.js",
+  "modules/eng-shared/uploader.js"
  ],
  "eng-docs": [
   "modules/eng-docs/index.js",
   "modules/eng-shared/calc.js",
+  "modules/eng-shared/consts.js",
   "modules/eng-shared/data.js",
+  "modules/eng-shared/draft.js",
+  "modules/eng-shared/forms.js",
   "modules/eng-shared/sec-docs.js",
+  "modules/eng-shared/store.js",
   "modules/eng-shared/style.js",
-  "modules/eng-shared/ui.js"
+  "modules/eng-shared/ui.js",
+  "modules/eng-shared/uploader.js"
  ],
  "mktplan": [
   "modules/mktplan/dialogs.js",

@@ -3,8 +3,7 @@
  *
  * 規矩（照 house-platform.md 第 6 節）：
  * - class 一律 eng- 開頭，狀態用 is-；顏色只用平台變數；字級一律乘 --fz；手機斷點 860px。
- * - 零件會出現在三個地方：頁面（.eng-root）、整頁面板（.eng-panel，掛在 body）、平台對話框（.eng-dlg，掛在 body）。
- *   所以零件自己的選擇器不掛在 .eng-root 底下；只有要蓋過平台 class（.btn、.input）的才用 SC 這個範圍。
+ * - 零件只出現在頁面（.eng-root）裡；要蓋過平台 class（.btn、.input）的才用 SC 這個範圍。
  * - 手機上可以按的東西高度一律 44px 以上：看起來比較小的（膠囊 36、打勾圓圈 26）是「按鈕本身 44、裡面畫小的」。
  */
 'use strict';
@@ -13,7 +12,7 @@ const H = 'var(--hairline, var(--line))';                              // 列與
 const SOFT = 'var(--ma-soft, var(--hairline, var(--line)))';           // 淡灰底：膠囊、切換鈕的軌道、縮圖
 const PRESS = 'color-mix(in srgb, var(--ink) 6%, transparent)';        // 按下去的底色回饋
 const FAINT = 'color-mix(in srgb, var(--muted) 52%, transparent)';     // 很淡的灰：右箭頭、空心圈
-const SC = ':is(.eng-root, .eng-panel, .eng-dlg)';
+const SC = '.eng-root';
 const f = (n) => `calc(${n}px * var(--fz))`;
 
 export const STYLE = `
@@ -239,28 +238,13 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
 .eng-tr.is-sel{background:var(--brand-light)}
 
 /* ───────── 固定在底部的操作列（電腦是一般的一列） ───────── */
-.eng-foot,.eng-panel-foot{display:flex;align-items:center;gap:12px;min-width:0;background:var(--card)}
+.eng-foot{display:flex;align-items:center;gap:12px;min-width:0;background:var(--card)}
 .eng-foot{padding:10px 16px;border-radius:14px}
 .eng-foot-n{flex:1 1 0;min-width:0;font-size:${f(14)};color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
 .eng-foot-n.is-bad{font-weight:600;color:var(--danger)}
-:is(.eng-foot,.eng-panel-foot):is(.eng-foot,.eng-panel-foot) .btn.btn{flex:0 0 auto;min-height:46px;max-width:64%;padding:6px 22px;font-weight:600;line-height:1.25;white-space:normal}
+.eng-foot.eng-foot .btn.btn{flex:0 0 auto;min-height:46px;max-width:64%;padding:6px 22px;font-weight:600;line-height:1.25;white-space:normal}
 
-/* ───────── 整頁面板（手機整頁、電腦右側 420px） ───────── */
-.eng-panel-w{position:fixed;inset:0;z-index:calc(var(--z-dialog, 300) - 5);display:flex;justify-content:flex-end}
-.eng-panel-scrim{position:absolute;inset:0;background:rgba(0,0,0,.22);opacity:0;transition:opacity .2s ease}
-.eng-panel{position:relative;display:flex;flex-direction:column;width:420px;max-width:100%;height:100%;background:var(--bg);box-shadow:-10px 0 40px rgba(0,0,0,.14);color:var(--ink);font-size:${f(15)};line-height:1.5;outline:0;opacity:0;transform:translateX(28px);transition:transform .24s cubic-bezier(.16,1,.3,1),opacity .16s ease}
-.eng-panel-w.is-open .eng-panel{opacity:1;transform:none}
-.eng-panel-w.is-open .eng-panel-scrim{opacity:1}
-.eng-panel-top{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;min-height:52px;padding:calc(4px + env(safe-area-inset-top, 0px)) 6px 4px;border-bottom:1px solid ${H}}
-.eng-panel-x{justify-self:start;min-height:44px;margin:0;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--brand);font-size:${f(16)};line-height:1.3;cursor:pointer}
-.eng-panel-x:active{opacity:.55}
-.eng-panel-t{max-width:100%;font-size:${f(17)};font-weight:700;line-height:1.35;text-align:center;overflow-wrap:anywhere}
-.eng-panel-body{flex:1 1 auto;display:flex;flex-direction:column;gap:12px;min-height:0;padding:12px 16px 28px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-.eng-panel-body > *{flex:0 0 auto}
-.eng-panel-foot{flex:0 0 auto;padding:10px 16px calc(10px + env(safe-area-inset-bottom, 0px));border-top:1px solid var(--line)}
 
-/* ───────── 平台對話框裡的表單 ───────── */
-.eng-dlg{display:flex;flex-direction:column;gap:16px;min-width:0;color:var(--ink);font-size:${f(15)};line-height:1.5;text-align:left}
 .eng-err{font-size:${f(14)};font-weight:600;color:var(--danger);line-height:1.45}
 .eng-err:empty{display:none}
 
@@ -280,7 +264,6 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
   .eng-seg{display:inline-grid;align-self:flex-start;grid-auto-columns:minmax(108px,1fr);max-width:100%}
   .eng-search{max-width:320px}
   .eng-foot{border:1px solid ${H};box-shadow:var(--shadow)}
-  body:has(.aih-fab:not([hidden])) .eng-panel-foot{padding-right:96px}
 }
 
 @media (max-width:860px){
@@ -294,15 +277,13 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
   .eng-root:has(.eng-foot){padding-bottom:calc(var(--eng-foot-h, 67px) + 4px)}
   .eng-foot{position:fixed;left:0;right:0;bottom:var(--eng-nav, calc(var(--bottom-nav-h, 56px) + 9px + env(safe-area-inset-bottom, 0px)));z-index:25;border-top:1px solid var(--line);border-radius:0}
   body:has(.eng-foot) .toast-stack{bottom:var(--eng-toast, calc(150px + env(safe-area-inset-bottom, 0px)))}
-  .eng-panel{width:100%;box-shadow:none;transform:translateY(20px)}
-  .eng-panel-scrim{display:none}
 }
 @media (max-width:860px) and (max-height:500px){
   .eng-root:has(.eng-foot){padding-bottom:0}
   .eng-foot{position:static;margin:0 -16px;border-radius:0}
 }
 @media (prefers-reduced-motion:reduce){
-  .eng-panel,.eng-panel-scrim,.eng-check-c,.eng-check-c .eng-ic,.eng-two-b,.eng-chip{transition:none}
+  .eng-check-c,.eng-check-c .eng-ic,.eng-two-b,.eng-chip{transition:none}
 }
 
 /* ═════════ 排法照舊版的幾塊 ═════════ */
@@ -409,4 +390,28 @@ ${SC} .btn.eng-btn{min-height:46px;padding:6px 14px;gap:6px}
   .eng-kp-c:nth-child(n){border-top:0;border-left:1px solid ${H}}
   .eng-kp-c:first-child{border-left:0}
 }
+
+/* ═════════ 整頁表單、上傳框 ═════════ */
+.eng-fbody{gap:12px}
+.eng-end{display:flex;justify-content:flex-end}
+.eng-draft{background:var(--warn-light)}
+.eng-form .input,.eng-form .eng-in{width:100%;min-height:48px;font-size:${f(16)}}
+.eng-form textarea.eng-in{min-height:88px;line-height:1.5}
+.eng-form input[type="date"].eng-in{display:block;min-width:0;-webkit-appearance:none;appearance:none}
+.eng-up{display:flex;flex-direction:column;gap:8px;min-width:0}
+.eng-up-list{display:flex;flex-direction:column;gap:8px;min-width:0}
+.eng-up-list:empty{display:none}
+.eng-up-file{display:none}
+.eng-up-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:8px 10px;border:1px solid ${H};border-radius:12px;background:var(--bg)}
+.eng-up-row.is-fail{border-color:var(--danger);background:var(--danger-light)}
+.eng-up-ic{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:8px;background:${SOFT};color:var(--muted)}
+.eng-up-ic .eng-ic{width:20px;height:20px}
+.eng-up-t{flex:1 1 0;min-width:0;display:flex;flex-direction:column;font-size:${f(14)};line-height:1.4}
+.eng-up-t b{font-size:${f(15)};font-weight:600;overflow-wrap:anywhere}
+.eng-up-t > span{color:var(--muted)}
+.eng-up-row.is-fail .eng-up-t > span{color:var(--danger)}
+.eng-up-row.is-fail .eng-up-t{flex-basis:calc(100% - 52px)}
+.eng-up-row.is-fail .eng-up-b:first-of-type{margin-left:50px}
+.eng-up-b.btn.btn{flex:none;min-height:44px;padding:4px 12px;font-size:${f(14)}}
+.eng-root .eng-field .eng-note[hidden],.eng-root .eng-note[hidden]{display:none}
 `;
