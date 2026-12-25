@@ -350,7 +350,7 @@ export function resolvePerson(text, staff) {
 /** 拿掉「看全部店稽核」時，對方若同時有填單權限，畫面要提醒 */
 export function removeAuditReadHint(perm, mode) {
   return perm === 'audit.read' && mode === 'remove'
-    ? '提醒：如果對方有「填稽核單」的權限，填單權限仍可看全部店；要連填單都拿掉，請另外拿掉「填稽核單與門市管理」。'
+    ? '提醒：如果對方有「填稽核單」的權限（區經理、區督導、品牌總監除外：他們只看得到自己品牌／負責區域），填單權限仍可看全部店；要連填單都拿掉，請另外拿掉「填稽核單與門市管理」。'
     : '';
 }
 
@@ -395,7 +395,7 @@ export const FEATURE_DESC = {
   'audit.read.own': '看自己那家店的盤點與稽核結果',
   'audit.read.brand': '看同品牌所有店的總覽與報告',
   'audit.read': '看全公司每家店的總覽、報告、異常分析',
-  'audit.write': '到店填盤點與營運稽核、管理門市清單',
+  'audit.write': '到店填盤點與營運稽核、管理門市清單（區經理、區督導、品牌總監只能填自己品牌／負責區域的店、不能管門市清單）',
   'dorm.read': '看宿舍合約清單',
   'dorm.write': '建立合約、退宿點交、終止',
   'platform.staff': '新增、離職、匯入同仁',
@@ -578,6 +578,10 @@ export function sourceText(src, profile) {
     case 'exception': return src.until ? `個別例外，到 ${shortDate(src.until)}` : '個別例外';
     case 'implied': return '因為能填稽核單';
     case 'acting': return '因為兼任店長';
+    // 薪酬全部門市的部門身分（Perms.gs PERM_PAYROLL_ALL_DEPTS；財務部 2026-11-17、人資部與管理部 2026-12-25）
+    case 'fin': return src.via === 'extra' ? '因為兼任財務部' : '因為財務部';
+    case 'hr': return src.via === 'extra' ? '因為兼任人資部' : '因為人資部';
+    case 'mgmt': return src.via === 'extra' ? '因為兼任管理部' : '因為管理部';
     case 'role': return '系統角色';
     default: return String(src.source || '');
   }
