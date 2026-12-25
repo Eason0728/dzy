@@ -1487,6 +1487,35 @@ await at('report 統計標籤「未檢查」：有值（含 0）照原樣；缺�
   assert.ok(!/undefined|null|NaN/.test(has.whole + zero.whole + miss.whole + missNull.whole + allDone.whole + noDet.whole));
 });
 
+await at('report 統計標籤「細項／合格」：有值（含 0）照原樣；缺值有明細就數（總項數／判定合格）；沒明細顯示「—」', async () => {
+  const mixed = statDetails.concat([
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目丁', verdict: '合格', track: false, note: '' },
+    { record_key: 'sxl-gf_2026-08', cat: '營運管理', group: '消防安全', text: '題目戊', verdict: '未檢查', track: false, note: '' }
+  ]); // 5 項：2 未完成、2 合格、1 未檢查
+  const rec = (extra, drop) => { const r = statRecord(Object.assign({ fail_count: 2, track_count: 1 }, extra)); (drop || []).forEach((k) => { delete r[k]; }); return r; };
+  const has = await statChips(rec({ total_count: 19, pass_count: 8 }), mixed);
+  assert.equal(has.chips['細項'], '19', '有值照原樣（不被明細數覆蓋）');
+  assert.equal(has.chips['合格'], '8');
+  const zero = await statChips(rec({ total_count: 0, pass_count: 0 }), mixed);
+  assert.equal(zero.chips['細項'], '0', '0 是合法值，不當成缺值');
+  assert.equal(zero.chips['合格'], '0');
+  const onlyPass = await statChips(rec({ pass_count: 6 }, ['total_count']), mixed);
+  assert.equal(onlyPass.chips['細項'], '5', '只缺細項：數明細總項數');
+  assert.equal(onlyPass.chips['合格'], '6', '有的照原樣');
+  const onlyTotal = await statChips(rec({ total_count: 19 }, ['pass_count']), mixed);
+  assert.equal(onlyTotal.chips['細項'], '19');
+  assert.equal(onlyTotal.chips['合格'], '2', '只缺合格：數判定合格的項數（未檢查不算）');
+  const both = await statChips(rec({ pass_count: null, total_count: '' }), mixed);
+  assert.equal(both.chips['細項'], '5');
+  assert.equal(both.chips['合格'], '2');
+  const none = await statChips(rec({}, ['total_count', 'pass_count']), []);
+  assert.equal(none.chips['細項'], '—', '缺值又沒明細：「—」，不是 0');
+  assert.equal(none.chips['合格'], '—');
+  const all5 = await statChips(rec({}, ['total_count', 'pass_count', 'fail_count', 'track_count', 'pending_count']), []);
+  assert.deepEqual(Object.values(all5.chips), ['—', '—', '—', '—', '—'], '五個標籤都缺且沒明細：全部「—」');
+  assert.ok(!/undefined|null|NaN/.test(has.whole + zero.whole + onlyPass.whole + onlyTotal.whole + both.whole + none.whole + all5.whole));
+});
+
 // ============================================================
 if (failed > 0) {
   console.error('\n失敗清單：');

@@ -60,8 +60,10 @@ export function statText(value, details, kind) {
   const has = value !== undefined && value !== null && String(value).trim() !== '' && Number.isFinite(Number(value));
   if (has) return String(value);
   if (!details || !details.length) return '—';
+  if (kind === 'total') return String(details.length); // 細項＝明細總項數（填寫送出時 19 項全送，等於 total_count）
   const n = details.filter((d) => {
     if (kind === 'track') return d.track;
+    if (kind === 'pass') return d.verdict === '合格'; // 同 fill.js 篩選與 opsCounts 的判定字樣
     if (kind === 'pending') return d.verdict === '未檢查'; // 同 fill.js 篩選與 emptyEntry 的判定字樣
     return d.verdict === '未完成';
   }).length;
@@ -200,8 +202,8 @@ export function mountReport(root, ctx, moduleState) {
 
     // 統計用橫排 chip 不用表格：手機 390px 塞十格表格會把「細項總數」擠成一行一個字（同舊版註解）。
     bodyEl.appendChild(el('div', { class: 'ops-stats' }, [
-      el('span', { class: 'tag' }, [el('span', { text: '細項 ' }), escEl(ctx, 'b', {}, String(record.total_count))]),
-      el('span', { class: 'tag tag-ok' }, [el('span', { text: '合格 ' }), escEl(ctx, 'b', {}, String(record.pass_count))]),
+      el('span', { class: 'tag' }, [el('span', { text: '細項 ' }), escEl(ctx, 'b', {}, statText(record.total_count, details, 'total'))]),
+      el('span', { class: 'tag tag-ok' }, [el('span', { text: '合格 ' }), escEl(ctx, 'b', {}, statText(record.pass_count, details, 'pass'))]),
       el('span', { class: 'tag tag-danger' }, [el('span', { text: '未完成 ' }), escEl(ctx, 'b', {}, statText(record.fail_count, details, 'fail'))]),
       el('span', { class: 'tag' }, [el('span', { text: '未檢查 ' }), escEl(ctx, 'b', {}, statText(record.pending_count, details, 'pending'))]),
       el('span', { class: 'tag tag-warn' }, [el('span', { text: '追蹤 ' }), escEl(ctx, 'b', {}, statText(record.track_count, details, 'track'))])
