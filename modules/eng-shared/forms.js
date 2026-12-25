@@ -22,6 +22,7 @@ import * as C from './calc.js';
 import * as Store from './store.js';
 import * as Draft from './draft.js';
 import * as Up from './uploader.js';
+import * as Ext from './ext-api.js';
 import { defaultPlans } from './sched.js';
 import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, OPENED_LOCK_MSG } from './consts.js';
 
@@ -144,13 +145,77 @@ const projFields = (withDates, pmExtra) => [
 
 const projMissing = (v, withDates) => (!v.store ? '還沒寫店名' : !money(v.budget) && v.budget !== '0' ? '還沒填原預算' : withDates && !v.openDate ? '還沒選預計開幕日' : withDates && v.signDate && v.openDate <= v.signDate ? '開幕日要在簽約日之後' : '');
 
+/* ───────── 變更單「從廠商名單挑」（第二批 D6／2E）：只改前端——vendor 仍是 ≤40 字的文字，挑一家就把名稱填進文字框（還能再改），不存 vendor_id ───────── */
+const VENDOR_MAX = 40;                     // 後端變更單廠商欄的字數上限（Eng.gs）
+const VPICK = new WeakMap();               // load 回的那個物件 → 可挑的廠商名稱。表單 html() 是同步畫的，名單在 load 時先讀好
+/**
+ * 讀可挑的廠商名稱。三個條件都成立才回名單，其餘一律回 []（表單跟以前完全一樣、不顯示錯誤）：
+ *  1. 這個人有工程部權限（整頁表單本來就只有工程部進得來）；
+ *  2. 報修派工已「正式使用」（engExtMe 的 features.repair.live＝true；試用期的廠商都是測試資料，不能讓正式變更單填到測試廠商名）；
+ *  3. 廠商名單讀得到，而且至少一家「使用中」。
+ * 只讀不寫：不會觸發初始化。engExtMe 若這次登入已經讀過而且說已正式使用（不會倒退），就不再讀第二次。
+ */
+export async function loadVendorNames(env) {
+  try {
+    if (!env || !env.v || !env.v.edit || !env.ctx) return [];
+    Ext.attach(env.ctx);
+    const live = (m) => !!(m && m.features && m.features.repair && m.features.repair.inited && m.features.repair.live);
+    if (!live(Ext.me())) {
+      const me = await Ext.call('engExtMe');
+      if (!me.ok || !live(me.data)) return [];
+    }
+    const r = await Ext.call('engVendorList', {});
+    if (!r.ok || !r.data || !Array.isArray(r.data.rows)) return [];
+    const seen = new Set();
+    const out = [];
+    r.data.rows.filter((x) => x && x.state === 'active' && String(x.name || '').trim()).forEach((x) => {
+      const n = String(x.name).trim().slice(0, VENDOR_MAX);
+      if (!seen.has(n)) { seen.add(n); out.push(n); }
+    });
+    return out;
+  } catch (_) { return []; }
+}
+/** 挑選區：一顆「從廠商名單挑」鈕＋（點了才展開的）廠商名稱格子。沒有名單回空字串＝表單與以前一字不差 */
+export function vendorPickHtml(names) {
+  const list = (names || []).filter(Boolean);
+  if (!list.length) return '';
+  return `<div class="eng-vpick">${U.btn('從廠商名單挑', 'chg-vpick-toggle', { attrs: { 'aria-expanded': 'false' } })}`
+    + `<div class="eng-chips eng-vpick-list" role="group" aria-label="廠商名單" hidden>${list.map((n) => `<button type="button" class="eng-chip" data-act="chg-vpick" data-v="${E(n)}" aria-pressed="false">${E(n)}</button>`).join('')}</div></div>`;
+}
+/** 展開／收起名單 */
+export function toggleVendorPick(box) {
+  const list = box && box.querySelector ? box.querySelector('.eng-vpick-list') : null;
+  const btn = box && box.querySelector ? box.querySelector('[data-act="chg-vpick-toggle"]') : null;
+  if (!list) return false;
+  list.hidden = !list.hidden;
+  if (btn) btn.setAttribute('aria-expanded', list.hidden ? 'false' : 'true');
+  return !list.hidden;
+}
+/** 挑了一家：把名稱（截到 40 字）填進「廠商」文字框、標出挑的那一格、把名單收起來。文字框還是可以再手改。回 true＝有填 */
+export function pickVendor(box, name) {
+  const input = box && box.querySelector ? box.querySelector('input[name="vendor"]') : null;
+  const n = String(name == null ? '' : name).trim().slice(0, VENDOR_MAX);
+  if (!input || !n) return false;
+  input.value = n;
+  box.querySelectorAll('[data-act="chg-vpick"]').forEach((b) => { const on = b.getAttribute('data-v') === n; if (b.classList) b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  const list = box.querySelector('.eng-vpick-list');
+  if (list) { list.hidden = true; const btn = box.querySelector('[data-act="chg-vpick-toggle"]'); if (btn) btn.setAttribute('aria-expanded', 'false'); }
+  return true;
+}
+/** 變更單表單的 load：照原本讀完之後，順便把可挑的廠商名單掛在回傳的物件上（讀不到＝空，不影響表單） */
+const withVendors = (load) => async (env) => {
+  const d = await load(env);
+  if (d && typeof d === 'object') VPICK.set(d, await loadVendorNames(env));
+  return d;
+};
+
 /** 新開的單才有「廠商報價單」（選填）與存檔後怎麼走的說明；改單時報價單已經存了，不重傳 */
 const CHG_AFTER = '存檔後會是「等加盟主簽回」。上傳簽回的報價單之後，才能通知廠商，金額也才會算進預估總額。';
-const chgFields = (isNew) => U.card(
+const chgFields = (isNew, vendors) => U.card(
   U.field('改什麼', U.input('title', { placeholder: '例：加一組插座' })) +
   U.field('加錢還是減錢', U.seg([{ v: 'plus', text: '加錢' }, { v: 'minus', text: '減錢' }], 'plus', 'dir'), '減錢請選「減錢」，金額只填數字，不用打負號') +
   U.field('金額（元）', num('amt', '例：38000')) +
-  U.field('哪個廠商', U.input('vendor', { placeholder: '例：示範水電行' }), '財務部看得到廠商，不要寫加盟主姓名或電話') +
+  U.field('哪個廠商', U.input('vendor', { placeholder: '例：示範水電行' }) + vendorPickHtml(vendors), '財務部看得到廠商，不要寫加盟主姓名或電話') +
   U.field('影響工期', U.chips([{ v: '0', text: '不影響' }, { v: '1', text: '1 天' }, { v: '2', text: '2 天' }, { v: '3', text: '3 天' }, { v: '5', text: '5 天' }, { v: '7', text: '7 天' }], { name: 'days' }), '只記天數；要不要推後開幕，到進度頁改預計日')
   + (isNew ? U.field(`廠商報價單${opt('可不傳')}`, U.uploadBox('拍照或選檔案', '廠商給的報價單；照片或 PDF 都可以（PDF 最大 20 MB），一次可以多張', 'quote', { kind: 'doc' })) : ''), 'eng-form')
   + (isNew ? U.note(CHG_AFTER, 'warn') : '');
@@ -214,9 +279,9 @@ export const FORMS = {
   },
   'chg-new': {
     title: () => '開變更單', okLabel: '存檔，開單',
-    load: projectOf,
+    load: withVendors(projectOf),
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: () => chgFields(true),
+    html: (env, d) => chgFields(true, d && VPICK.get(d)),
     initial: () => ({ dir: 'plus', days: '0' }),
     missing: chgMissing, leak: CHG_LEAK,
     submit: (v, env, p, up, h) => Store.createChange(env.params.id, { id: h.id('EC'), title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0, quoteFiles: up.ids }),
@@ -224,9 +289,9 @@ export const FORMS = {
   },
   'chg-edit': {
     title: (env) => `改變更單 ${env.params.no}`, okLabel: '存檔',
-    load: (env) => changeOf(env, 'wait'),
+    load: withVendors((env) => changeOf(env, 'wait')),
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: () => chgFields(false),
+    html: (env, d) => chgFields(false, d && VPICK.get(d)),
     initial: (env, d) => ({ title: d.c.title, dir: d.c.amt < 0 ? 'minus' : 'plus', amt: String(Math.abs(d.c.amt)), vendor: d.c.vendor, days: String(d.c.days || 0) }),
     missing: chgMissing, leak: CHG_LEAK,
     hint: '只有還沒簽回的單改得動',
@@ -679,6 +744,12 @@ export async function page(env) {
         if (busy) return;
         if (draftChanged(baseline, vals(), Up.snapshot(box))) Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });   // 沒改任何欄位就不存（預填內容存成草稿，下次開會先帶出舊的、存檔時蓋掉別人的改動）
         env.nav({ form: 'pm-manage', from: env.params.form, id: env.params.id || '' });
+      } else if (act === 'chg-vpick-toggle') {   // 變更單：展開／收起「從廠商名單挑」
+        e.preventDefault();
+        toggleVendorPick(box);
+      } else if (act === 'chg-vpick') {          // 挑了一家：名稱填進文字框（可再手改），同打字一樣存草稿、更新底部那句話
+        e.preventDefault();
+        if (pickVendor(box, a.getAttribute('data-v'))) onChange();
       } else if (act === 'form-discard') {
         e.preventDefault();
         if (busy) return;
