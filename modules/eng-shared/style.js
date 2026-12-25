@@ -186,7 +186,8 @@ button.eng-step-b:focus-visible{outline-offset:-2px}
 
 /* ───────── 照片縮圖（示意）、空狀態、說明 ───────── */
 .eng-thumbs{display:flex;flex-wrap:wrap;gap:8px}
-.eng-thumbs i{width:56px;height:56px;border-radius:8px;background:${SOFT}}
+.eng-thumbs i,.eng-thumbs img{width:56px;height:56px;border-radius:8px;background:${SOFT};object-fit:cover;display:block}
+.eng-thumbs img.is-fail{outline:1px dashed var(--line)}
 .eng-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:40px 20px;text-align:center}
 .eng-empty-t{font-size:${f(18)};font-weight:700;line-height:1.4}
 .eng-empty-s{max-width:30em;font-size:${f(14)};color:var(--muted);line-height:1.5}
@@ -417,4 +418,14 @@ ${SC} .btn.eng-btn{min-height:46px;padding:6px 14px;gap:6px}
 .eng-root .btn.btn-block.eng-btn{white-space:normal;line-height:1.3}
 .eng-up-b.btn.btn{flex:none;min-height:44px;padding:4px 12px;font-size:${f(14)}}
 .eng-root .eng-field .eng-note[hidden],.eng-root .eng-note[hidden]{display:none}
+.eng-root [hidden]{display:none !important}
+.eng-field.is-err .eng-in{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+.eng-field.is-err .eng-field-l{color:var(--danger)}
+.eng-test{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--warn-light, #fff4d6);color:var(--text);font-size:${f(14)};font-weight:600;line-height:1.5}
+.eng-launch .eng-field{margin-top:12px}
+.eng-launch p{line-height:1.6}
+.eng-launch .eng-ln{margin:8px 0 0;font-size:${f(14)};color:var(--muted)}
+.eng-launch .eng-acts{margin-top:12px}
+.eng-foot.eng-foot .btn.btn-secondary[data-act="form-ok"]{background:var(--card);border:1.5px solid var(--line);color:var(--muted);box-shadow:none}
+.eng-foot.eng-foot .btn[data-act="form-ok"][disabled]{opacity:.7}
 `;

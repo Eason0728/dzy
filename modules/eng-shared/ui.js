@@ -247,10 +247,10 @@ export function twoSeg(o) {
   return `<div class="eng-two" role="group">${one('yes', has(t.yes) ? t.yes : '確認')}${one('no', has(t.no) ? t.no : '有問題')}</div>`;
 }
 
-/** 照片縮圖一排（示意用的灰色方塊） */
-export function thumbs(n) {
-  const k = Math.max(0, Math.min(12, Number(n) || 0));
-  return k ? `<div class="eng-thumbs" role="img" aria-label="照片 ${k} 張">${'<i></i>'.repeat(k)}</div>` : '';
+/** 照片縮圖一排：ids 是檔號，畫好之後由 files.hydrate() 換成讀回來的縮圖（Blob 網址） */
+export function thumbs(ids) {
+  const list = (Array.isArray(ids) ? ids : []).slice(0, 12);
+  return list.length ? `<div class="eng-thumbs" role="group" aria-label="照片 ${list.length} 張">${list.map((id, i) => `<img data-fid="${esc(id)}" alt="第 ${i + 1} 張照片" width="56" height="56">`).join('')}</div>` : '';
 }
 
 /** 空狀態（自己就是一張白卡）：一句話講什麼沒有、一句灰字講接下來、可以放一顆按鈕 */
@@ -346,7 +346,7 @@ export function chips(items, o) {
  */
 export function uploadBox(text, hint, name, o) {
   const x = o || {};
-  return `<div class="eng-up" data-name="${esc(has(name) ? name : 'photos')}" data-n="0"${x.multi === false ? ' data-single' : ''}>` +
+  return `<div class="eng-up" data-name="${esc(has(name) ? name : 'photos')}" data-kind="${x.kind === 'photo' ? 'photo' : 'doc'}" data-n="0"${x.multi === false ? ' data-single' : ''}>` +
     `<div class="eng-up-list"></div>` +
     `<input class="eng-up-file" type="file" accept="${esc(x.accept || 'image/*,application/pdf')}"${x.multi === false ? '' : ' multiple'}${x.camera ? ' capture="environment"' : ''} tabindex="-1" aria-hidden="true">` +
     `<button type="button" class="eng-photo" data-up-add><span class="eng-photo-in">${icon.camera}<span class="eng-photo-t">${has(text) ? text : '拍照或選照片'}</span></span>` +

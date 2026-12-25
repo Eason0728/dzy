@@ -1,0 +1,278 @@
+/**
+ * modules/eng-shared/files.js — 檔案上傳與讀回（工程檔案庫 svc 協議，見 spec H 節）。
+ *
+ * 上傳 POST <平台主機>/platform/svc/eng-file-put（body 都帶 token）：
+ *   照片：先壓成 JPEG ≤180KB，op=one 一段送完。
+ *   PDF／大圖：op=begin（kind、mime、size、sha256、name）→ part×N（n 從 0 起，每段 184,320 bytes）→ end；
+ *   節流每分鐘最多 80 段、遇 429 退避後重送「那一段」、end 回 parts_missing 就只補缺的段；
+ *   同一個檔失敗後重傳（session 保留）只送還沒送到的段，不從頭來。
+ * 讀回 POST …/svc/eng-file-get {token,id,part}：每段 1MiB，組成 Blob；離開頁面要 revokeAll()。
+ * 試跑模式（?dryrun=1）：上傳是寫入，不送，回假檔號（同 approvals 的照片上傳）。
+ * 全部對使用者講白話；token、網址、fetch 都可換（單元測試用 __set）。
+ */
+'use strict';
+
+import { BACKENDS } from '../../platform/config.js';
+import { routeUrl } from '../../platform/route.js';
+import { getToken } from '../../platform/auth.js';
+import { LIMITS } from './consts.js';
+
+export const PART_BYTES = 184320;
+export const PARTS_PER_MIN = 80;
+
+const env = { fetch: null, token: null, url: null, sleep: null, now: null, dry: null, compress: null, sha: null };
+/** 測試用：換掉 fetch／token／網址／睡覺／時鐘／試跑判斷／壓圖／sha256 */
+export function __set(o) { Object.assign(env, o || {}); stamps.length = 0; urls.clear(); }
+const sleep = (ms) => (env.sleep ? env.sleep(ms) : new Promise((r) => setTimeout(r, ms)));
+const nowMs = () => (env.now ? env.now() : Date.now());
+
+function svcUrl(name) {
+  if (env.url) return env.url.replace('{name}', name);
+  const u = routeUrl(BACKENDS.platform || '');
+  return /\/api$/.test(u) ? u.replace(/\/api$/, '/svc/' + name) : '';
+}
+function token() { try { return env.token ? env.token() : (getToken() || ''); } catch (_) { return ''; } }
+export function isDryRun() {
+  if (env.dry !== null) return !!env.dry;
+  try { return new URLSearchParams(window.location.search).get('dryrun') === '1'; } catch (_) { return false; }
+}
+
+/* ───────────────────────── 白話 ───────────────────────── */
+const ERR = {
+  file_invalid: '這個檔案格式不對或已經損壞，換一個檔再試',
+  file_too_large: '這個檔案太大了',
+  quota: '今天上傳的檔案已達上限，明天再傳，或請工程部主管處理',
+  disk_full: '伺服器空間不足，請通知系統管理者',
+  forbidden: '你的帳號不能上傳檔案',
+  unauthorized: '登入過期了，請重新登入後再傳',
+  busy: '系統忙碌中，等一下再按「重傳這張」',
+  network: '網路不穩，沒傳上去。按「重傳這張」會接著傳，不用重來'
+};
+const errText = (c) => ERR[c] || '沒傳上去，請按「重傳這張」再試一次';
+export const sizeText = (n) => { const b = Number(n) || 0; return b >= 1048576 ? `${Math.round(b / 104857.6) / 10} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; };
+
+const extOf = (n) => { const m = /\.([A-Za-z0-9]+)$/.exec(String(n || '')); return m ? m[1].toLowerCase() : ''; };
+export function kindOfFile(f) {
+  const t = String(f.type || '').toLowerCase(); const e = extOf(f.name);
+  if (t === 'application/pdf' || e === 'pdf') return 'pdf';
+  if (t.indexOf('image/') === 0 || ['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'].indexOf(e) !== -1) return 'image';
+  return '';
+}
+
+/** 上傳前先擋：不收的格式、太大的檔。kind：photo（只收照片）｜doc（照片或 PDF）。回 {ok:true} 或 {ok:false,error} */
+export function precheck(file, kind, limits) {
+  const lim = Object.assign({}, LIMITS, limits || {});
+  const k = kindOfFile(file || {});
+  if (!k) return { ok: false, error: '這個檔不是照片，也不是 PDF，沒辦法上傳' };
+  if (k === 'pdf' && kind === 'photo') return { ok: false, error: '這裡只收照片，PDF 請到圖面或變更單上傳' };
+  if (k === 'pdf' && Number(file.size) > lim.docMax) return { ok: false, error: `這個檔 ${sizeText(file.size)}，最大只能 ${sizeText(lim.docMax)}` };
+  if (k === 'image' && Number(file.size) > 60 * 1048576) return { ok: false, error: `這張照片 ${sizeText(file.size)}，太大了，請換一張` };
+  return { ok: true, kind: k };
+}
+
+/* ───────────────────────── 壓圖、編碼 ───────────────────────── */
+async function loadSource(file) {
+  if (typeof createImageBitmap === 'function') {
+    try { const b = await createImageBitmap(file); return { src: b, w: b.width, h: b.height }; } catch (_) { /* 退回 Image */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => reject(new Error('讀不到圖片')); im.src = url; });
+    return { src: img, w: img.naturalWidth, h: img.naturalHeight };
+  } finally { URL.revokeObjectURL(url); }
+}
+const QUALITY = [0.85, 0.72, 0.6, 0.5, 0.4];
+/** 照片 → JPEG Blob，≤maxBytes；縮到底還太大回 null */
+async function compressImage(file, maxBytes, maxEdge) {
+  if (env.compress) return env.compress(file, maxBytes, maxEdge);
+  const { src, w: sw, h: sh } = await loadSource(file);
+  const long = Math.max(sw, sh);
+  const s = long > maxEdge ? maxEdge / long : 1;
+  let w = Math.max(1, Math.round(sw * s)); let h = Math.max(1, Math.round(sh * s));
+  for (let round = 0; round < 5; round++) {
+    for (const q of (round === 0 ? QUALITY : QUALITY.slice(1))) {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(src, 0, 0, w, h);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+      if (blob && blob.size <= maxBytes) return blob;
+    }
+    w = Math.max(1, Math.round(w * 0.8)); h = Math.max(1, Math.round(h * 0.8));
+  }
+  return null;
+}
+const toBytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
+const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+async function sha256(bytes) {
+  if (env.sha) return env.sha(bytes);
+  const sub = globalThis.crypto && globalThis.crypto.subtle;
+  if (!sub) throw new Error('nosha');
+  return toHex(await sub.digest('SHA-256', bytes));
+}
+function b64Of(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function bytesOfB64(b64) {
+  const s = atob(b64); const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i += 1) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/* ───────────────────────── 傳送 ───────────────────────── */
+const stamps = [];
+async function throttle() {
+  for (;;) {
+    const t = nowMs();
+    while (stamps.length && t - stamps[0] >= 60000) stamps.shift();
+    if (stamps.length < PARTS_PER_MIN) { stamps.push(t); return; }
+    await sleep(Math.max(200, 60000 - (t - stamps[0]) + 50));
+  }
+}
+const urls = new Map();
+async function post(name, body) {
+  const f = env.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  const url = svcUrl(name);
+  if (!f || !url) return { ok: false, error: 'network' };
+  try {
+    const res = await f(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ token: token() }, body)) });
+    if (res.status === 429) return { ok: false, error: 'rate', status: 429 };
+    let j = null;
+    try { j = await res.json(); } catch (_) { j = null; }
+    if (!j) return { ok: false, error: 'network' };
+    if (j.ok === true) return { ok: true, data: j.data || {} };
+    return Object.assign({ ok: false, error: j.error || 'network' }, j.missing ? { missing: j.missing } : {}, j.data && j.data.missing ? { missing: j.data.missing } : {});
+  } catch (_) { return { ok: false, error: 'network' }; }
+}
+/** 送一段（遇 429 退避重送、網路錯誤快速重試兩次） */
+async function postRetry(name, body) {
+  let wait = 1000;
+  let net = 0;
+  for (let i = 0; i < 8; i += 1) {
+    await throttle();
+    const r = await post(name, body);
+    if (r.error === 'rate') { await sleep(wait); wait = Math.min(wait * 2, 16000); continue; }
+    if (r.error === 'network' && net < 2) { net += 1; await sleep(600); continue; }
+    return r;
+  }
+  return { ok: false, error: 'busy' };
+}
+
+let dryN = 0;
+/**
+ * 上傳一個檔案。opts：kind 'photo'｜'doc'；limits；onProgress({sent,total})；session（上次失敗留下的，傳進來就接著傳）。
+ * 回 {ok:true,id,name,bytes} 或 {ok:false,error(白話),code,session}。
+ */
+export async function uploadFile(file, opts) {
+  const o = opts || {};
+  const kind = o.kind === 'photo' ? 'photo' : 'doc';
+  const name = String(file.name || '').trim() || '照片.jpg';
+  if (isDryRun()) { dryN += 1; return { ok: true, id: 'E-DRYRUN-' + dryN, name, bytes: 0, dryRun: true }; }
+  const lim = Object.assign({}, LIMITS, o.limits || {});
+  const sess = o.session || {};
+  const fail = (code, extra) => Object.assign({ ok: false, code, error: errText(code), session: sess }, extra || {});
+  if (!sess.bytes) {
+    const pre = precheck(file, kind, lim);
+    if (!pre.ok) return { ok: false, code: 'precheck', error: pre.error, session: null, final: true };
+    try {
+      if (pre.kind === 'image') {
+        const blob = await compressImage(file, kind === 'photo' ? lim.photoMax : 1.5 * 1048576, kind === 'photo' ? 2000 : 3200);
+        if (!blob) return { ok: false, code: 'precheck', error: '這張照片壓不下來，請換一張或拍小一點', session: null, final: true };
+        sess.bytes = await toBytes(blob); sess.mime = 'image/jpeg';
+      } else { sess.bytes = await toBytes(file); sess.mime = 'application/pdf'; }
+      sess.sha = await sha256(sess.bytes);
+    } catch (e) {
+      return { ok: false, code: 'read', error: e && e.message === 'nosha' ? '這個瀏覽器不能上傳檔案（缺少檢查功能），請改用手機瀏覽器或電腦' : '讀不到這個檔案，請重選一次', session: null, final: true };
+    }
+    sess.kind = kind; sess.size = sess.bytes.length; sess.name = name;
+    sess.parts = Math.max(1, Math.ceil(sess.size / PART_BYTES));
+    sess.sent = {};
+  }
+  const prog = () => { if (typeof o.onProgress === 'function') o.onProgress({ sent: Object.keys(sess.sent).length, total: sess.parts }); };
+  const slice = (n) => sess.bytes.subarray(n * PART_BYTES, Math.min(sess.size, (n + 1) * PART_BYTES));
+  const finishOk = (d) => { sess.done = { id: d.id, bytes: d.bytes }; return { ok: true, id: d.id, name, bytes: d.bytes != null ? d.bytes : sess.size }; };
+  if (sess.done) return { ok: true, id: sess.done.id, name, bytes: sess.done.bytes };
+  // 照片、小檔：一段送完
+  if (sess.parts === 1) {
+    prog();
+    const r = await postRetry('eng-file-put', { op: 'one', kind: sess.kind, mime: sess.mime, name: sess.name, sha256: sess.sha, b64: b64Of(slice(0)) });
+    if (!r.ok) return fail(r.error);
+    sess.sent[0] = true; prog();
+    return finishOk(r.data);
+  }
+  // 大檔：begin → part × N → end
+  if (!sess.id) {
+    const b = await postRetry('eng-file-put', { op: 'begin', kind: sess.kind, mime: sess.mime, size: sess.size, sha256: sess.sha, name: sess.name });
+    if (!b.ok) return fail(b.error);
+    sess.id = b.data.id; sess.parts = b.data.parts || sess.parts; sess.sent = {};
+  }
+  const sendParts = async (list) => {
+    for (const n of list) {
+      if (sess.sent[n]) continue;
+      const r = await postRetry('eng-file-put', { op: 'part', id: sess.id, n, b64: b64Of(slice(n)) });
+      if (!r.ok) {
+        if (r.error === 'forbidden') { sess.id = ''; }   // 上傳階段不見了：下次從頭開始
+        return r;
+      }
+      sess.sent[n] = true; prog();
+    }
+    return { ok: true };
+  };
+  const all = []; for (let n = 0; n < sess.parts; n += 1) all.push(n);
+  let r = await sendParts(all);
+  if (!r.ok) return fail(r.error, { failedPart: all.find((n) => !sess.sent[n]) });
+  let e = await postRetry('eng-file-put', { op: 'end', id: sess.id });
+  if (!e.ok && e.error === 'parts_missing') {
+    (e.missing || []).forEach((n) => { delete sess.sent[n]; });
+    r = await sendParts(e.missing || []);
+    if (!r.ok) return fail(r.error);
+    e = await postRetry('eng-file-put', { op: 'end', id: sess.id });
+  }
+  if (!e.ok) { if (e.error === 'file_invalid') { sess.id = ''; sess.sent = {}; } return fail(e.error); }
+  return finishOk(e.data);
+}
+
+/* ───────────────────────── 讀回 ───────────────────────── */
+const blobs = new Map();     // id → Promise<{ok, blob, mime}>
+const objUrls = [];
+/** 檔號 → { ok:true, blob, mime }｜{ ok:false, error }；同一個檔號只抓一次 */
+export function readFile(id) {
+  if (blobs.has(id)) return blobs.get(id);
+  const p = (async () => {
+    const chunks = []; let mime = ''; let parts = 1;
+    for (let n = 0; n < parts; n += 1) {
+      const r = await post('eng-file-get', { id, part: n });
+      if (!r.ok) return { ok: false, error: r.error === 'forbidden' ? '你沒有權限看這個檔案，或它已經不在了' : r.error === 'unauthorized' ? '登入過期了，請重新登入' : '讀不到這個檔案，稍後再試' };
+      mime = r.data.mime || mime; parts = r.data.parts || 1;
+      chunks.push(bytesOfB64(r.data.b64 || ''));
+    }
+    return { ok: true, blob: new Blob(chunks, { type: mime || 'application/octet-stream' }), mime };
+  })().then((x) => { if (!x.ok) blobs.delete(id); return x; });
+  blobs.set(id, p);
+  return p;
+}
+/** 檔號 → 可放進 <img src> 或新分頁的 blob 網址；讀不到回 null。離開頁面要呼叫 revokeAll() */
+export async function objectUrl(id) {
+  const r = await readFile(id);
+  if (!r.ok) return null;
+  const u = URL.createObjectURL(r.blob);
+  objUrls.push(u);
+  return u;
+}
+/** 每次重畫前：把這一頁用過的 blob 網址收掉（檔案內容還留在記憶體，下次畫不必重抓） */
+export function revokeUrls() {
+  objUrls.splice(0).forEach((u) => { try { URL.revokeObjectURL(u); } catch (_) { /* 沒關係 */ } });
+}
+/** 離開模組：網址與記憶體裡的檔案內容都清掉 */
+export function revokeAll() {
+  revokeUrls();
+  blobs.clear();
+}
+/** 畫面畫好之後呼叫：把 [data-fid] 的 <img> 換成讀回來的縮圖（照片）；讀不到顯示「讀不到」 */
+export function hydrate(host) {
+  host.querySelectorAll('img[data-fid]').forEach(async (img) => {
+    const u = await objectUrl(img.getAttribute('data-fid'));
+    if (!img.isConnected) return;
+    if (u) img.src = u; else { img.removeAttribute('src'); img.alt = '讀不到這張照片'; img.classList.add('is-fail'); }
+  });
+}

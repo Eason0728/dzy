@@ -1,525 +1,327 @@
 /**
- * modules/eng-shared/store.js — 資料從哪來，全部集中在這一檔。
+ * modules/eng-shared/store.js — 資料從哪來，全部集中在這一檔：呼叫後端（ctx.api.call('platform', '<eng…>', …)）。
  *
- * 所有畫面只透過這裡的 async 函式拿資料、送出動作；畫面檔不准 import data.js。
- * 現階段內部是記憶體裡的假資料（data.js），重新整理就回到原樣。之後接後端：只換這一檔，畫面不用改。
- *
- * ★ 正式版由後端依權限裁欄位、算金額、擋流程。這裡的裁法與算法只為了原型：
- *   - 裁：viewerOf(ctx) 依權限碼分三種身分（工程部 eng-edit／營運部 eng-ops／財務部 eng-fin），同時有兩種＝兩者相加（R-6）。
- *     營運部的回應沒有任何金額、廠商、加盟主、日誌、點交、圖面；財務部的回應沒有加盟主、待辦、時間線、日誌、點交、圖面。
- *   - 算：專案上的 c 欄位（c.stations／c.todo／c.changes／c.diary／c.handover）是算好的數字，畫面直接讀，不自己算。
- *   - 擋：沒有簽回檔案不能「通知廠商」；延後一站一定要寫原因；改不了的事回 { ok:false, error:'一句人話' }。
- *
- * 回傳約定：讀取回資料（拿不到或沒權限回 null／空陣列）；動作回 { ok:true, ... } 或 { ok:false, error }。
- * 上傳：uploadFile(file) 是假的，只記檔名。原型的假失敗規則：檔名含「fail」的檔第一次傳會失敗，重傳才成功。
+ * 規矩（主管定的）：
+ *  - 權限由後端裁：後端沒回的欄位，畫面就不畫；這裡不再裁欄位、不藏欄位。viewer（v）只用來決定按鈕：
+ *    v.edit＝engMe.roles.edit（工程部）；按鈕再看每個專案的 can.edit、每一項待辦的 canCheck、engMe.canUpload。
+ *  - 金額、延後、狀態由後端算：這裡只把後端的鍵整理成畫面好讀的樣子（加 live、stations[].i…），不做任何加減。
+ *  - 資料不遺失：每個寫入都帶規格要求的編號（新增類：前端先產生，重送同一個編號＝同一筆）、ver（修改類）、req_id（重送判斷）。
+ *  - 回傳約定：讀取回資料（拿不到回 null／空）；寫入回
+ *      { ok:true, id, ver, project?, dup? }
+ *      { ok:false, code, error:'白話', conflict?, project?（conflict 時：最新的）, hits?, network?, dryrun? }
+ *    錯誤的白話優先用後端的 message；網路斷線 network:true（表單要保留內容、重送用同一個 req_id）。
+ * 寫入一律走 ctx.api.call（平台的試跑模式才攔得到）。
  */
 'use strict';
 
-import { PROJECTS, DOC_STORES, DOC_FILES, TEMPLATE } from './data.js';
-import { STATIONS, DEPTS, TODAY, TODAY_TEXT, MAX_UPLOAD_MB } from './consts.js';
 import * as C from './calc.js';
+import { STATIONS } from './consts.js';
 
-const clone = (x) => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
-const ok = (extra) => Object.assign({ ok: true }, extra || {});
-const no = (error) => ({ ok: false, error });
-const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+let CTX = null;
+let ME = null;
+let meAt = 0;
+const ME_TTL = 20000;
+
+const isCode = (s) => /^[a-z][a-z0-9_]*$/.test(String(s || ''));
+const NETWORK = '網路不穩，這次沒送出去。你打的字都還在，網路好了再按一次就好。';
+/** 後端沒附 message 時的白話 */
+const ERR_TEXT = {
+  unauthorized: '登入過期了，請重新登入', forbidden: '你沒有這項權限', not_inited: '新店工程還沒開放使用',
+  bad_request: '填的內容有地方不對，請檢查一下', not_found: '找不到這筆資料，可能已經被作廢了',
+  conflict: '剛被別人改過，已更新成最新的', busy: '系統忙碌中，請稍後再按一次',
+  reason_required: '要寫原因', need_reason: '改原預算要寫原因', need_signed_file: '要先上傳加盟主簽回的報價單',
+  not_signed: '加盟主還沒簽回，不能通知廠商', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
+  ops_text_leak: '這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名', fin_text_leak: '這一句財務部看得到，不能寫加盟主姓名或電話',
+  amount_invalid: '金額要填整數元', bad_amount: '這樣改會讓預估總額變成負的', file_invalid: '檔案不對，請重新上傳', test_rows_left: '還有測試資料沒清掉',
+  already_live: '已經開始正式使用了'
+};
+
+/** 平台回應 → 統一格式 */
+export function normalize(r) {
+  if (!r) return { ok: false, network: true, code: 'network', error: NETWORK };
+  if (r.dryrun) return { ok: false, dryrun: true, code: 'dryrun', error: '試跑模式：這次沒有真的存下去' };
+  if (r.ok) return { ok: true, data: r.data || {} };
+  const data = r.data || {};
+  if (!isCode(r.error)) return { ok: false, network: true, code: 'network', error: NETWORK, detail: String(r.error || '') };
+  const out = { ok: false, code: r.error, error: data.message || ERR_TEXT[r.error] || '沒成功，請再試一次', data };
+  if (Array.isArray(data.hits)) out.hits = data.hits;
+  if (r.error === 'conflict') out.conflict = true;
+  return out;
+}
+const call = async (action, payload) => {
+  try { return normalize(await CTX.api.call('platform', action, payload || {})); } catch (_) { return normalize(null); }
+};
 
 /* ───────────────────────── 身分 ───────────────────────── */
 
-/** 權限碼 → 這個人能看、能改什麼。同時有兩種＝兩者相加 */
-export function viewerOf(ctx) {
-  const can = (code) => !!(ctx && typeof ctx.can === 'function' && ctx.can(code));
-  const eng = can('platform.eng-edit');
-  const ops = can('platform.eng-ops');
-  const fin = can('platform.eng-fin');
+/** 只登記 ctx（首頁提醒用，不讀 engMe） */
+export function attach(ctx) { CTX = ctx; }
+
+/**
+ * 每次畫面開始畫之前呼叫：登記 ctx、讀 engMe。回
+ *  { ok:true, v, me } 或 { ok:false, state:'not_inited'|'forbidden'|'error', error }
+ * v：{ edit, eng, ops, fin, isAdmin, canUpload, todo, tpl, today, live, me }
+ */
+export async function boot(ctx, force) {
+  CTX = ctx;
+  if (!force && ME && Date.now() - meAt < ME_TTL) return { ok: true, v: viewerOf(ME), me: ME };
+  let r = await call('engMe');
+  const admin = ctx && ctx.user && ctx.user.role === 'admin';
+  if (!r.ok && r.code === 'not_inited' && admin && !boot.triedSetup) {
+    boot.triedSetup = true;
+    const s = await call('engSetup');
+    if (s.ok) r = await call('engMe');
+  }
+  if (!r.ok) return { ok: false, state: r.code === 'not_inited' ? 'not_inited' : r.code === 'forbidden' ? 'forbidden' : 'error', error: r.error, admin: !!admin };
+  ME = r.data; meAt = Date.now();
+  return { ok: true, v: viewerOf(ME), me: ME };
+}
+export function viewerOf(me) {
+  const roles = (me && me.roles) || {};
   return {
-    eng, ops, fin,
-    edit: eng,                       // 能改
-    money: eng || fin,               // 看得到金額
-    owner: eng,                      // 看得到加盟主姓名與電話
-    progress: eng || ops,            // 進度與時間線
-    todo: eng || ops,                // 待辦
-    changes: eng || fin,             // 預算與變更單
-    diary: eng, handover: eng, docs: eng, tpl: eng
+    me, today: (me && me.today) || '', live: !!(me && me.live), isAdmin: !!(me && me.isAdmin), canUpload: !!(me && me.canUpload),
+    eng: !!roles.edit, ops: !!roles.ops, fin: !!roles.fin,
+    edit: !!roles.edit,
+    todo: !!(roles.edit || roles.ops), tpl: !!roles.edit,
+    limits: (me && me.limits) || null
   };
 }
-let V = viewerOf(null);
-/** 每次畫面開始畫之前呼叫：記下目前是誰（對應後端「每一次呼叫都帶身分」） */
-export function setViewer(ctx) { V = viewerOf(ctx); return V; }
-export const viewer = () => V;
-const needEdit = () => (V.edit ? null : no('只有工程部可以改'));
+export const forgetMe = () => { ME = null; meAt = 0; };
+export const me = () => ME;
+/** 部門名稱 → 後端代號（engMe.depts） */
+export const deptCode = (name) => { const d = ((ME && ME.depts) || []).find((x) => x.name === name || x.code === name); return d ? d.code : ''; };
+export const deptList = () => ((ME && ME.depts) || []).map((x) => x.name);
+export const tradeList = () => ((ME && ME.trades) || []);
+export const docCatList = () => ((ME && ME.docCats) || []);
 
-/* ───────────────────────── 假資料庫（記憶體） ───────────────────────── */
+/* ───────────────────────── 編號 ───────────────────────── */
 
-let DB = null;
-function seedDocs() {
-  const extra = [
-    { cat: '其他', name: '設備規格書', ver: 1, date: '11/20', by: '示範工程師乙', type: 'PDF', why: '' },
-    { cat: '消防安檢', name: '消防安檢合格證明', ver: 1, date: '12/01', by: '示範工程師乙', type: 'PDF', why: '' }
-  ];
-  const out = {};
-  DOC_STORES.forEach((s) => {
-    let list;
-    if (!s.files) list = [];
-    else if (s.id === 'P1') list = clone(DOC_FILES);
-    else {
-      list = clone(DOC_FILES.concat(extra).slice(0, s.files));
-      const cap = C.dateNum(s.updated);
-      list.forEach((f) => { if (C.dateNum(f.date) > cap) f.date = s.updated; });
-      if (list.length && !list.some((f) => C.dateNum(f.date) === cap)) list[0].date = s.updated;
-    }
-    // 舊版保留：每份檔案帶一串版本，最新的在最前面
-    list.forEach((f) => {
-      f.versions = [];
-      for (let v = f.ver; v >= 1; v -= 1) {
-        const back = (f.ver - v) * 12;
-        f.versions.push({ ver: v, date: back ? C.addDays(f.date, -back) : f.date, by: f.by, why: v === f.ver ? f.why : (v === 1 ? '' : '調整配置'), file: `${f.name}_v${v}` });
-      }
-    });
-    out[s.id] = list;
-  });
-  return out;
-}
-function db() {
-  if (DB) return DB;
-  DB = {
-    projects: clone(PROJECTS),
-    docStores: clone(DOC_STORES),
-    docs: seedDocs(),
-    template: clone(TEMPLATE),
-    uploads: {},            // id → { name, size }
-    failedOnce: {}          // 假失敗：傳過一次失敗的檔
-  };
-  DB.projects.forEach((p) => {
-    p.changes.forEach((c) => { c.files = c.state === 'wait' ? [] : [`報價單_${c.no}.pdf`]; });
-  });
-  return DB;
-}
-/** 測試用：回到最初的假資料 */
-export function reset() { DB = null; }
+const B36 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const rand4 = () => { let s = ''; for (let i = 0; i < 4; i += 1) s += B36[Math.floor(Math.random() * 36)]; return s; };
+/** 新增類的編號：EP-<時間>-<4 碼>（重送同一個編號＝同一筆） */
+export const newId = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase().slice(-9)}-${rand4()}`;
+/** 修改類的重送判斷：同一次按下「存檔」＝同一個 req_id */
+export const newReq = () => `R-${Date.now().toString(36).toUpperCase()}-${rand4()}${rand4()}`;
 
-/* ───────────────────────── 算好、裁好再給畫面 ───────────────────────── */
+/* ───────────────────────── 後端的專案 → 畫面好讀的樣子（只整理鍵，不算數字） ───────────────────────── */
 
-/** 一個專案 → 畫面用的樣子：先用完整資料算好 c，再依身分把看不到的欄位拿掉 */
-function shape(raw) {
-  const p = clone(raw);
-  const stations = C.stationInfo(p);
-  const dates = C.openDates(p);
-  p.open = dates.open; p.origOpen = dates.origOpen; p.late = dates.late;
-  p.live = !stations.opened;
-  p.c = {
-    stations,
-    todo: C.todoStats(p, ''),
-    changes: C.changeStats(p),
-    diary: C.diaryInfo(p),
-    handover: C.handoverStats(p)
-  };
-  // 依身分裁
-  if (!V.progress) { delete p.stations; delete p.open; delete p.origOpen; delete p.late; delete p.pm; delete p.c.stations; }
-  if (!V.todo) { delete p.todos; delete p.c.todo; }
-  if (!V.money) { delete p.budget; delete p.billed; }
-  if (!V.changes) { delete p.changes; delete p.c.changes; }
-  else if (!V.money) { delete p.c.changes; delete p.changes; }
-  if (!V.owner) delete p.owner;
-  if (!V.diary) { delete p.diary; delete p.c.diary; }
-  if (!V.handover) { delete p.handover; delete p.c.handover; }
+export function adaptProject(raw) {
+  if (!raw) return null;
+  const p = Object.assign({}, raw);
+  p.live = !raw.opened;
+  p.c = {};
+  if (Array.isArray(raw.stations)) {
+    const list = raw.stations.map((s) => Object.assign({}, s, { i: s.idx - 1 }));
+    const pr = raw.progress || {};
+    p.c.stations = { list, doneN: pr.doneN, total: pr.total, next: pr.nextIdx ? list.find((s) => s.idx === pr.nextIdx) || null : null, opened: !!raw.opened };
+  }
+  if (Array.isArray(raw.todos)) p.todos = raw.todos.map((t) => Object.assign({}, t, { pid: raw.id, store: raw.store }));
   return p;
 }
-const findRaw = (id) => db().projects.find((p) => p.id === id) || null;
-const anyVisible = () => V.progress || V.changes;
 
-/** 全部專案（進行中與已開幕） */
+/* ───────────────────────── 讀取 ───────────────────────── */
+
+/** 全部專案：{ live:[…], done:[…], kpis } ；沒權限／失敗回 null */
 export async function listProjects() {
-  if (!anyVisible()) return [];
-  return db().projects.map(shape);
+  const [a, b] = await Promise.all([call('engProjectList', { filter: 'live' }), call('engProjectList', { filter: 'done' })]);
+  if (!a.ok) return null;
+  const rows = (x) => ((x.ok ? x.data.rows : []) || []).map(adaptProject);
+  return { live: rows(a), done: rows(b), kpis: a.data.kpis || {}, doneKpis: b.ok ? b.data.kpis || {} : {} };
 }
 export async function getProject(id) {
-  if (!anyVisible()) return null;
-  const raw = findRaw(id);
-  return raw ? shape(raw) : null;
+  const r = await call('engProjectGet', { id });
+  return r.ok ? adaptProject(r.data) : null;
 }
-/** 全部待辦（跨專案，只算進行中的專案）。dept 空＝全部部門 */
+/** 全部待辦（跨專案，後端只給進行中的專案）。dept＝部門代號，空＝全部 */
 export async function listTodos(dept) {
-  if (!V.todo) return { overdue: [], soon: [], later: [], doneList: [] };
-  return C.mergeTodoStats(db().projects.map(shape), dept || '');
+  const r = await call('engTodoList', Object.assign({ include_done: true }, dept ? { dept } : {}));
+  if (!r.ok) return null;
+  return C.groupTodos((r.data.items || []).map((t) => Object.assign({}, t, { pid: t.projectId })));
 }
-/** 檢核表範本 */
 export async function getTemplate() {
-  if (!V.tpl) return [];
-  return db().template.map((t, i) => Object.assign({ i, rule: `${t.st} ${t.dir} ${t.days} 天` }, t));
+  const r = await call('engTplGet');
+  return r.ok ? { ver: r.data.ver, items: (r.data.items || []).map((t, i) => Object.assign({ i }, t)) } : null;
 }
+export async function history(projectId) {
+  const r = await call('engHistory', { project_id: projectId, limit: 50 });
+  return r.ok ? r.data.items || [] : [];
+}
+export async function alerts() {
+  const r = await call('engAlerts');
+  return r.ok ? r.data : { badge: 0, items: [] };
+}
+
+/* 文件圖面：後端一份圖面一個 group，每版一列 */
+const catLabel = (c) => c.name;
+function adaptDocs(list) {
+  const files = [];
+  (list.cats || []).forEach((cat) => {
+    (cat.docs || []).forEach((g) => {
+      const cur = g.current;
+      files.push({
+        group: g.group, id: cur.id, dver: cur.dver, cat: catLabel(cat), catCode: cat.cat, name: cur.title, ver: cur.ver, date: cur.date, by: cur.by,
+        type: cur.type, bytes: cur.bytes, why: cur.why, fileId: cur.fileId,
+        versions: [{ id: cur.id, dver: cur.dver, ver: cur.ver, date: cur.date, by: cur.by, why: cur.why, fileId: cur.fileId, type: cur.type, bytes: cur.bytes }]
+          .concat((g.olds || []).map((o) => ({ id: o.id, dver: o.dver, ver: o.ver, date: o.date, by: '', why: '', fileId: o.fileId })))
+      });
+    });
+  });
+  return files;
+}
+const docInfo = (files) => {
+  const latest = files.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] || null;
+  return { n: files.length, latest: latest ? { name: latest.name, date: latest.date } : null };
+};
+export async function listDocStores() {
+  const r = await call('engDocFolders');
+  if (!r.ok) return null;
+  return (r.data.folders || []).map((f) => ({ id: f.folder, store: f.store, brand: f.brand, note: f.note, n: f.files, latest: f.files ? { name: '', date: f.updated } : null, updated: f.updated }));
+}
+/** 一家店（資料夾）的圖面。folder＝'P:<專案id>' 或 'U:<門市代號>' */
+export async function getDocStore(folder) {
+  const [l, fs] = await Promise.all([call('engDocList', { folder }), call('engDocFolders')]);
+  if (!l.ok) return null;
+  const meta = ((fs.ok && fs.data.folders) || []).find((x) => x.folder === folder) || {};
+  const files = adaptDocs(l.data);
+  return { id: folder, store: l.data.name || meta.store || '', brand: meta.brand || '', note: meta.note || '', files, info: docInfo(files) };
+}
+
+/* ───────────────────────── 寫入共通 ───────────────────────── */
+
+async function write(action, payload) {
+  const r = await call(action, payload);
+  if (r.ok) {
+    const d = r.data;
+    return { ok: true, id: d.id, ver: d.ver, dup: !!d.dup, project: d.project ? adaptProject(d.project) : null, data: d };
+  }
+  if (r.conflict && r.data && r.data.current) r.project = r.data.current.id ? adaptProject(r.data.current) : null;
+  if (r.conflict) r.error = '剛被別人改過，已更新成最新的';
+  return r;
+}
+const num = (v) => Number(v);
 
 /* ───────────────────────── 專案 ───────────────────────── */
 
-const FRAC = [0, 0.12, 0.22, 0.55, 0.75, 0.85, 0.92, 1];
-function templateTodos(stations) {
-  return db().template.map((t) => {
-    const at = stations[STATIONS.indexOf(t.st)];
-    return { dept: t.dept, text: t.text, due: C.addDays(at.plan, t.dir === '前' ? -t.days : t.days), done: '' };
-  });
-}
-function checkProject(v, editing) {
-  if (!String(v.store || '').trim()) return '還沒寫店名';
-  if (!(Number(v.budget) > 0)) return '原預算要大於 0';
-  if (!editing) {
-    if (!C.fromIso(v.openDate)) return '還沒選預計開幕日';
-    const sign = C.fromIso(v.signDate) || TODAY;
-    if (C.daysBetween(sign, C.fromIso(v.openDate)) < 14) return '開幕日離簽約日太近（至少 14 天）';
-  }
-  return '';
-}
+/** v：{ id, store, brand(代號), kind, budget, ownerName, ownerPhone, plans[8], reqId } */
 export async function createProject(v) {
-  const e = needEdit(); if (e) return e;
-  const bad = checkProject(v, false); if (bad) return no(bad);
-  const d0 = db();
-  const sign = C.fromIso(v.signDate) || TODAY;
-  const open = C.fromIso(v.openDate);
-  const span = C.daysBetween(sign, open);
-  const stations = FRAC.map((f, i) => {
-    const plan = i === 7 ? open : C.addDays(sign, Math.round(span * f));
-    return { orig: plan, plan, done: i === 0 && sign === TODAY ? sign : '', late: 0, why: '' };
-  });
-  const id = `P${d0.projects.length + 1}`;
-  d0.projects.push({
-    id, store: String(v.store).trim(), brand: v.brand, kind: v.kind, pm: v.pm,
-    owner: String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : null,
-    budget: Number(v.budget), billed: 0, stations, todos: templateTodos(stations),
-    changes: [], diary: [], handover: { state: 'todo', date: C.addDays(stations[4].plan, 0), items: [], defects: [] }
-  });
-  d0.docStores.push({ id, store: String(v.store).trim(), brand: v.brand, note: '新店・剛建立', files: 0, updated: '' });
-  d0.docs[id] = [];
-  return ok({ id });
+  const owner = v.kind === '加盟店' && String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : undefined;
+  return write('engProjectCreate', Object.assign({ id: v.id, store_name: String(v.store || '').trim(), brand: v.brand, kind: v.kind, budget: num(v.budget), plans: v.plans, use_tpl: true }, owner ? { owner } : {}));
 }
+/** v：{ ver, reqId, store, brand, kind, budget, budgetReason, ownerName, ownerPhone } */
 export async function updateProject(id, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(id); if (!p) return no('找不到這個專案');
-  const bad = checkProject(v, true); if (bad) return no(bad);
-  p.store = String(v.store).trim(); p.brand = v.brand; p.kind = v.kind; p.pm = v.pm; p.budget = Number(v.budget);
-  p.owner = String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : null;
-  const ds = db().docStores.find((s) => s.id === id);
-  if (ds) { ds.store = p.store; ds.brand = p.brand; }
-  return ok();
+  const owner = String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : undefined;
+  const p = { id, ver: v.ver, req_id: v.reqId, store_name: String(v.store || '').trim(), brand: v.brand, kind: v.kind, budget: num(v.budget) };
+  if (owner && v.kind === '加盟店') p.owner = owner;
+  if (v.budgetReason) { p.reason = v.budgetReason; p.budget_reason = v.budgetReason; }
+  return write('engProjectSave', p);
 }
 
 /* ───────────────────────── 進度 ───────────────────────── */
 
-/**
- * 改一站的日子。還沒完成的站＝改預計日：晚了一定要寫原因；後面還沒完成的站與期限在這一站原預計日之後的未完成待辦，都跟著推同樣的天數。
- * 已完成的站＝改實際完成日（只改那一站，不連動）。
- */
-export async function moveStation(pid, i, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const s = p && p.stations[i]; if (!s) return no('找不到這一站');
-  const date = C.fromIso(v.date); if (!date) return no('還沒選日期');
-  const reason = String(v.reason || '').trim();
-  if (s.done) { s.done = date; return ok(); }
-  const delta = C.daysBetween(s.plan, date);
-  if (delta === 0) return ok({ moved: 0 });
-  if (delta > 0 && !reason) return no('晚了要寫原因，後面的日子才推得有道理');
-  const oldPlan = s.plan;
-  s.plan = date;
-  s.late = Math.max(0, s.late + delta);
-  if (reason) s.why = reason;
-  for (let k = i + 1; k < p.stations.length; k += 1) if (!p.stations[k].done) p.stations[k].plan = C.addDays(p.stations[k].plan, delta);
-  p.todos.forEach((t) => { if (!t.done && C.daysBetween(oldPlan, t.due) >= 0) t.due = C.addDays(t.due, delta); });
-  return ok({ moved: delta });
+/** 改預計日。idx 1～8 */
+export async function planStation(pid, idx, v) {
+  return write('engStationPlan', { project_id: pid, idx, plan: v.date, reason: v.reason || '', ver: v.ver, req_id: v.reqId });
 }
-/** 「某站完成了」：只能是下一站 */
-export async function finishStation(pid, i) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const s = p && p.stations[i]; if (!s) return no('找不到這一站');
-  const next = p.stations.findIndex((x) => !x.done);
-  if (next !== i) return no('要照順序，前面的站還沒完成');
-  s.done = TODAY;
-  return ok();
+/** 標完成（done 空字串＝取消完成） */
+export async function doneStation(pid, idx, v) {
+  return write('engStationDone', { project_id: pid, idx, done: v.date || '', reason: v.reason || '', ver: v.ver, req_id: v.reqId });
 }
 
 /* ───────────────────────── 待辦 ───────────────────────── */
 
-export async function toggleTodo(pid, i) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const t = p && p.todos[i]; if (!t) return no('找不到這項待辦');
-  t.done = t.done ? '' : TODAY;
-  return ok({ done: !!t.done });
+export async function checkTodo(id, done, ver, reqId) { return write('engTodoCheck', { id, done: !!done, ver, req_id: reqId }); }
+/** v：{ id(新增才要), ver(改才要), text, dept(部門名稱或代號), due, reqId } */
+export async function saveTodo(pid, v) {
+  return write('engTodoSave', Object.assign({ id: v.id, project_id: pid, text: v.text, dept: deptCode(v.dept) || v.dept, due: v.due, req_id: v.reqId }, v.ver != null ? { ver: v.ver } : {}));
 }
-export async function saveTodo(pid, i, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p) return no('找不到這個專案');
-  const text = String(v.text || '').trim(); const due = C.fromIso(v.due);
-  if (!text) return no('還沒寫待辦的名稱');
-  if (!due) return no('還沒選期限');
-  if (!DEPTS.includes(v.dept)) return no('還沒選負責部門');
-  if (i == null || i === '') p.todos.push({ dept: v.dept, text, due, done: '' });
-  else { const t = p.todos[Number(i)]; if (!t) return no('找不到這項待辦'); t.dept = v.dept; t.text = text; t.due = due; }
-  return ok();
-}
-export async function removeTodo(pid, i) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p || !p.todos[i]) return no('找不到這項待辦');
-  p.todos.splice(i, 1);
-  return ok();
-}
+export async function removeTodo(id, ver, reqId) { return write('engTodoVoid', { id, ver, req_id: reqId }); }
 
-/* ───────────────────────── 變更單與預算 ───────────────────────── */
+/* ───────────────────────── 變更單與請款 ───────────────────────── */
 
-function checkChange(v) {
-  if (!String(v.title || '').trim()) return '還沒寫改什麼';
-  if (!(Number(v.amt) > 0)) return '還沒填金額（填數字，加或減用上面的選項）';
-  if (!String(v.vendor || '').trim()) return '還沒選廠商';
-  return '';
+const signedAmt = (dir, amt) => (dir === 'minus' ? -1 : 1) * Math.abs(num(amt));
+/** v：{ id, title, dir, amt, vendor, days } */
+export async function createChange(pid, v) {
+  return write('engChangeCreate', { id: v.id, project_id: pid, title: String(v.title || '').trim(), amount: signedAmt(v.dir, v.amt), days: Number(v.days) || 0, vendor: String(v.vendor || '').trim() });
 }
-const signedAmt = (v) => (v.dir === 'minus' ? -1 : 1) * Math.abs(Number(v.amt));
-/** 開單；no 有給＝修改（只有「等加盟主簽回」的單改得動，簽回之後金額是加盟主簽過的，要改請另開一張） */
-export async function saveChange(pid, noStr, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p) return no('找不到這個專案');
-  const bad = checkChange(v); if (bad) return no(bad);
-  const days = Math.max(0, Number(v.days) || 0);
-  if (noStr) {
-    const c = p.changes.find((x) => x.no === noStr);
-    if (!c) return no('找不到這張變更單');
-    if (c.state !== 'wait') return no('簽回之後不能改，請另開一張變更單');
-    Object.assign(c, { title: String(v.title).trim(), amt: signedAmt(v), vendor: v.vendor, days });
-    return ok({ no: noStr });
-  }
-  const n = String(p.changes.reduce((m, c) => Math.max(m, Number(c.no)), 0) + 1).padStart(2, '0');
-  p.changes.unshift({ no: n, title: String(v.title).trim(), amt: signedAmt(v), days, state: 'wait', opened: TODAY, waitDays: 1, vendor: v.vendor, files: [] });
-  return ok({ no: n });
+export async function saveChange(c, v) {
+  return write('engChangeSave', { id: c.id, ver: v.ver, req_id: v.reqId, title: String(v.title || '').trim(), amount: signedAmt(v.dir, v.amt), days: Number(v.days) || 0, vendor: String(v.vendor || '').trim() });
 }
-export async function voidChange(pid, noStr) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const i = p ? p.changes.findIndex((x) => x.no === noStr) : -1;
-  if (i < 0) return no('找不到這張變更單');
-  if (p.changes[i].state !== 'wait') return no('簽回之後不能作廢');
-  p.changes.splice(i, 1);
-  return ok();
-}
-/** 上傳加盟主簽回的報價單：一定要有檔案（fileIds 是 uploadFile 回的代號） */
-export async function signChange(pid, noStr, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const c = p && p.changes.find((x) => x.no === noStr);
-  if (!c) return no('找不到這張變更單');
-  const names = (v.fileIds || []).map((id) => db().uploads[id]).filter(Boolean).map((u) => u.name);
-  if (!names.length) return no('還沒上傳簽回的報價單');
-  c.files = c.files.concat(names);
-  if (c.state === 'wait') { c.state = 'signed'; c.signed = C.fromIso(v.date) || TODAY; }
-  return ok();
-}
-/** 通知廠商：沒有簽回檔案就擋（正式版由後端擋，不能只靠畫面） */
-export async function notifyVendor(pid, noStr) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const c = p && p.changes.find((x) => x.no === noStr);
-  if (!c) return no('找不到這張變更單');
-  if (c.state !== 'signed' || !(c.files || []).length) return no('還沒有加盟主簽回的報價單，不能通知廠商');
-  c.state = 'work'; c.notified = TODAY;
-  return ok();
-}
-export async function finishChange(pid, noStr) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const c = p && p.changes.find((x) => x.no === noStr);
-  if (!c) return no('找不到這張變更單');
-  if (c.state !== 'work') return no('要先通知廠商');
-  c.state = 'done'; c.finished = TODAY;
-  return ok();
-}
-/** 一張變更單與它簽回的報價單（財務部也看得到簽回的報價單） */
-export async function getChange(pid, noStr) {
-  if (!V.changes) return null;
-  const p = findRaw(pid); const c = p && p.changes.find((x) => x.no === noStr);
-  if (!c) return null;
-  return { store: p.store, change: clone(c) };
-}
-export async function registerBill(pid, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p) return no('找不到這個專案');
-  const amt = Number(v.amt);
-  if (!(amt > 0)) return no('還沒填這次請款的金額');
-  const est = C.changeStats(p).est;
-  if (p.billed + amt > est) return no(`加起來會超過預估總額（還能請 ${Math.max(0, est - p.billed).toLocaleString('en-US')}）`);
-  p.billed += amt;
-  return ok({ billed: p.billed });
-}
+export async function voidChange(c, v) { return write('engChangeVoid', { id: c.id, ver: v.ver, reason: v.reason, req_id: v.reqId }); }
+/** v：{ ver, date, fileIds, reqId } */
+export async function signChange(c, v) { return write('engChangeSign', { id: c.id, ver: v.ver, signed_on: v.date, files: v.fileIds || [], req_id: v.reqId }); }
+export async function notifyVendor(c, v) { return write('engChangeNotify', { id: c.id, ver: v.ver, req_id: v.reqId }); }
+export async function finishChange(c, v) { return write('engChangeDone', { id: c.id, ver: v.ver, finished_on: v.date, req_id: v.reqId }); }
+/** v：{ id, date, amt, note } */
+export async function addBill(pid, v) { return write('engBillAdd', { id: v.id, project_id: pid, billed_on: v.date, amount: num(v.amt), note: String(v.note || '').trim() }); }
+export async function voidBill(b, v) { return write('engBillVoid', { id: b.id, ver: v.ver, reason: v.reason, req_id: v.reqId }); }
 
 /* ───────────────────────── 日誌 ───────────────────────── */
 
-/** idx 有給＝改那一篇（只改字，工種與日期不動；照片不能少） */
-export async function saveDiary(pid, idx, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p) return no('找不到這個專案');
-  if (!(v.trades || []).length) return no('還沒點今天做了哪些工種');
-  const issue = v.issue === 'yes' ? String(v.issueText || '').trim() : '';
-  if (v.issue === 'yes' && !issue) return no('選了「有狀況」，請寫一句是什麼狀況');
-  if (idx != null && idx !== '') {
-    const x = p.diary[Number(idx)]; if (!x) return no('找不到這一篇');
-    x.text = String(v.text || '').trim(); x.issue = issue; x.trades = v.trades.slice();
-    return ok();
-  }
-  if (!(Number(v.photos) > 0)) return no('還沒拍照');
-  p.diary.unshift({ date: TODAY_TEXT, by: V.eng ? '示範工程師甲' : '', trades: v.trades.slice(), text: String(v.text || '').trim(), photos: Number(v.photos), issue });
-  return ok();
+/** v：{ id, date, trades[], text, issue, photos[檔號], ver?(改既有那一天才要), reqId } */
+export async function saveDiary(pid, v) {
+  return write('engDiarySave', Object.assign({ id: v.id, project_id: pid, date: v.date, trades: v.trades || [], note: String(v.text || '').trim(), issue: String(v.issue || '').trim(), photos: v.photos || [], req_id: v.reqId }, v.ver != null ? { ver: v.ver } : {}));
 }
 
 /* ───────────────────────── 點交 ───────────────────────── */
 
-const HANDOVER_ITEMS = [
-  ['廚房設備', ['排煙機', '爐台', '冷藏工作台', '製冰機', '洗碗機']],
-  ['水電消防', ['濾水設備', '滅火器與偵煙器', '緊急照明']],
-  ['裝修', ['吧台檯面', '招牌燈箱']]
-];
-/** 開始點交：帶出預設的清單，狀態變成點交中 */
-export async function startHandover(pid) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); if (!p) return no('找不到這個專案');
-  if (p.handover.state !== 'todo') return no('點交已經開始了');
-  p.handover.state = 'doing';
-  p.handover.items = [];
-  HANDOVER_ITEMS.forEach(([area, names]) => names.forEach((name) => p.handover.items.push({ area, name, ok: false })));
-  return ok();
+export async function startHandover(pid, v) { return write('engHvStart', { project_id: pid, ver: v.ver, req_id: v.reqId }); }
+export async function confirmItem(item, v) { return write('engHvItemCheck', { id: item.id, ver: v.ver, result: 'ok', photos: v.photos || [], req_id: v.reqId }); }
+/** 記缺失＝這一項點成「有問題」：要有照片；v：{ ver, photos, text, vendor, due, reqId } */
+export async function reportDefect(item, v) {
+  return write('engHvItemCheck', { id: item.id, ver: v.ver, result: 'bad', photos: v.photos || [], defect: { text: String(v.text || '').trim(), vendor: String(v.vendor || '').trim(), due: v.due || '' }, req_id: v.reqId });
 }
-export async function confirmItem(pid, name, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const it = p && p.handover.items.find((x) => x.name === name);
-  if (!it) return no('找不到這一項');
-  if (!(v && (v.fileIds || []).length)) return no('還沒拍照');
-  it.ok = true; it.bad = false;
-  return ok();
-}
-export async function reportDefect(pid, v) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const h = p && p.handover; if (!h) return no('找不到這個專案');
-  if (!String(v.text || '').trim()) return no('還沒寫哪裡有問題');
-  if (!v.vendor) return no('還沒選哪個廠商要修');
-  const due = C.fromIso(v.due); if (!due) return no('還沒選哪天以前修好');
-  const it = v.item ? h.items.find((x) => x.name === v.item) : null;
-  if (it) { it.bad = true; it.ok = false; }
-  h.defects.unshift({ item: v.item || '', text: String(v.text).trim(), vendor: v.vendor, due, state: 'open' });
-  return ok();
-}
-export async function defectFixed(pid, i) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const x = p && p.handover.defects[i];
-  if (!x || x.state !== 'open') return no('這一項不是「待修」');
-  x.state = 'fixed'; x.fixed = TODAY;
-  return ok();
-}
-/** 複查通過：缺失關掉；對應的項目如果沒有別的缺失，就算確認 */
-export async function defectPass(pid, i) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const h = p && p.handover; const x = h && h.defects[i];
-  if (!x || x.state !== 'fixed') return no('這一項還沒修好，不能複查');
-  x.state = 'closed'; x.passed = TODAY;
-  const it = x.item ? h.items.find((y) => y.name === x.item) : null;
-  if (it && !h.defects.some((y) => y.item === x.item && y.state !== 'closed')) { it.bad = false; it.ok = true; }
-  return ok();
-}
-export async function finishHandover(pid) {
-  const e = needEdit(); if (e) return e;
-  const p = findRaw(pid); const h = p && p.handover; if (!h) return no('找不到這個專案');
-  if (h.items.some((x) => !x.ok)) return no('還有項目沒確認');
-  if (h.defects.some((x) => x.state !== 'closed')) return no('還有缺失沒複查通過');
-  h.state = 'done'; h.date = TODAY;
-  return ok();
-}
+export async function defectFixed(d, v) { return write('engDefectFix', { id: d.id, ver: v.ver, fixed_on: v.date, photos: v.photos || [], req_id: v.reqId }); }
+export async function defectRecheck(d, v) { return write('engDefectRecheck', { id: d.id, ver: v.ver, pass: !!v.pass, note: v.note || '', req_id: v.reqId }); }
 
 /* ───────────────────────── 文件圖面 ───────────────────────── */
 
-const docInfo = (files) => { const x = C.docsInfo(files); return { n: x.n, latest: x.latest ? { name: x.latest.name, date: x.latest.date } : null }; };
-export async function listDocStores() {
-  if (!V.docs) return [];
-  return db().docStores.map((s) => Object.assign({}, s, docInfo(db().docs[s.id] || [])));
+/** v：{ id, cat(中文名或代號), title, fileId, note, groupId?(給＝上傳新版) } */
+export async function addDoc(folder, v) {
+  const cat = ((ME && ME.docCats) || []).find((x) => x.name === v.cat || x.code === v.cat);
+  return write('engDocAdd', Object.assign({ id: v.id, folder, cat: cat ? cat.code : v.cat, title: String(v.title || '').trim(), file_id: v.fileId, note: String(v.note || '').trim() }, v.groupId ? { group_id: v.groupId } : {}));
 }
-export async function getDocStore(id) {
-  if (!V.docs) return null;
-  const s = db().docStores.find((x) => x.id === id); if (!s) return null;
-  const files = clone(db().docs[id] || []);
-  return Object.assign({}, s, { files, info: docInfo(files) });
-}
-/** 上傳新圖面或新版：同分類同名稱就是新版（舊版保留）；沒有檔案不給過 */
-export async function uploadDoc(storeId, v) {
-  const e = needEdit(); if (e) return e;
-  const list = db().docs[storeId]; if (!list) return no('找不到這家店');
-  const name = String(v.name || '').trim();
-  if (!name) return no('還沒寫圖面的名稱');
-  if (!v.cat) return no('還沒選分類');
-  const files = (v.fileIds || []).map((id) => db().uploads[id]).filter(Boolean);
-  if (!files.length) return no('還沒選檔案');
-  const cur = list.find((f) => f.name === name && f.cat === v.cat);
-  const entry = { ver: cur ? cur.ver + 1 : 1, date: TODAY, by: '示範工程師甲', why: String(v.why || '').trim(), file: files[0].name };
-  if (cur) {
-    if (!entry.why) return no('上傳新版請寫一句改了什麼');
-    cur.versions.unshift(entry); cur.ver = entry.ver; cur.date = TODAY; cur.why = entry.why; cur.by = entry.by;
-  } else {
-    list.push({ cat: v.cat, name, ver: 1, date: TODAY, by: entry.by, type: /\.pdf$/i.test(files[0].name) ? 'PDF' : '照片', why: entry.why, versions: [entry] });
-  }
-  const s = db().docStores.find((x) => x.id === storeId);
-  if (s) { s.files = list.length; s.updated = TODAY; }
-  return ok({ ver: entry.ver });
-}
-export async function renameDoc(storeId, oldName, v) {
-  const e = needEdit(); if (e) return e;
-  const list = db().docs[storeId]; const f = list && list.find((x) => x.name === oldName);
-  if (!f) return no('找不到這份圖面');
-  const name = String(v.name || '').trim(); if (!name) return no('名稱不能空白');
-  if (list.some((x) => x !== f && x.cat === f.cat && x.name === name)) return no('這個分類裡已經有同名的圖面');
-  f.name = name;
-  return ok({ name });
-}
+export async function renameDoc(doc, v) { return write('engDocSave', { id: doc.id, ver: v.ver, title: String(v.title || '').trim(), req_id: v.reqId }); }
 
 /* ───────────────────────── 檢核表範本 ───────────────────────── */
 
-function checkTpl(v) {
-  if (!String(v.text || '').trim()) return '還沒寫項目名稱';
-  if (!DEPTS.includes(v.dept)) return '還沒選負責部門';
-  if (!STATIONS.includes(v.st)) return '還沒選哪一站';
-  if (!(Number(v.days) >= 0)) return '天數要填 0 以上的數字';
-  return '';
+const tplOut = (t) => ({ id: t.id, text: t.text, dept: t.deptCode || deptCode(t.dept), anchor_idx: t.anchorIdx, offset_days: t.offset });
+/** 整份取代：items＝完整清單（後端格式），expected＝讀到時的版本 */
+export async function saveTemplate(items, expected) {
+  const r = await call('engTplSave', { items, expected_ver: expected });
+  if (r.ok) return { ok: true, ver: r.data.ver };
+  if (r.conflict && r.data && r.data.current) r.template = r.data.current;
+  if (r.conflict) r.error = '範本剛被別人改過，已更新成最新的';
+  return r;
 }
-export async function saveTemplateItem(i, v) {
-  const e = needEdit(); if (e) return e;
-  const bad = checkTpl(v); if (bad) return no(bad);
-  const row = { text: String(v.text).trim(), dept: v.dept, st: v.st, dir: v.dir === '後' ? '後' : '前', days: Number(v.days) };
-  if (i == null || i === '') db().template.push(row);
-  else { if (!db().template[Number(i)]) return no('找不到這一項'); db().template[Number(i)] = row; }
-  return ok();
+/** 範本一項的表單值 → 後端格式：dir 前／後＋days → offset */
+export function tplItem(v, id) {
+  const days = Math.abs(Number(v.days) || 0);
+  return { id: id || undefined, text: String(v.text || '').trim(), dept: deptCode(v.dept) || v.dept, anchor_idx: STATIONS.indexOf(v.st) + 1, offset_days: v.dir === '後' ? days : -days };
 }
-export async function removeTemplateItem(i) {
-  const e = needEdit(); if (e) return e;
-  if (!db().template[Number(i)]) return no('找不到這一項');
-  db().template.splice(Number(i), 1);
-  return ok();
+export async function tplUpsert(cur, id, item) {
+  const items = cur.items.map(tplOut);
+  if (id) { const k = items.findIndex((x) => x.id === id); if (k < 0) return { ok: false, code: 'not_found', error: '找不到這一項，可能已經被改掉了' }; items[k] = item; } else items.push(item);
+  return saveTemplate(items, cur.ver);
 }
-/** 匯入：一行一項，用逗號或 Tab 分開：項目,部門,哪一站,前或後,天數（例：招牌安裝,工程部,點交,前,7）。有一行不對就整批不收，講第幾行 */
-export async function importTemplate(text) {
-  const e = needEdit(); if (e) return e;
-  const lines = String(text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  if (!lines.length) return no('還沒貼任何內容');
-  const rows = [];
-  for (let k = 0; k < lines.length; k += 1) {
-    const a = lines[k].split(/[,\t，]/).map((s) => s.trim());
-    const row = { text: a[0], dept: a[1], st: a[2], dir: a[3] === '後' ? '後' : '前', days: Number(a[4]) };
-    const bad = a.length < 5 ? '欄位不夠（要 5 欄）' : checkTpl(row);
-    if (bad) return no(`第 ${k + 1} 行：${bad}`);
-    rows.push(row);
-  }
-  rows.forEach((r) => db().template.push(r));
-  return ok({ n: rows.length });
+export async function tplRemove(cur, id) {
+  return saveTemplate(cur.items.filter((t) => t.id !== id).map(tplOut), cur.ver);
+}
+/** 貼上匯入：先請後端檢查（第一行補上表頭），沒錯才接在現有項目後面存回去 */
+export async function tplImport(cur, text) {
+  const body = String(text || '').replace(/^﻿/, '').trim();
+  const head = '項目,負責部門,哪一站,前或後,天數';
+  const full = /^項目[,\t]/.test(body) ? body : `${head}\n${body}`;
+  const pv = await call('engTplImport', { mode: 'preview', text: full, expected_ver: cur.ver });
+  if (!pv.ok) return pv;
+  const errs = pv.data.errors || [];
+  if (errs.length) return { ok: false, code: 'bad_request', error: errs.map((e) => `第 ${Math.max(1, e.row - 1)} 行：${e.message}`).join('；') };
+  const add = (pv.data.items || []).map(tplOut);
+  const r = await saveTemplate(cur.items.map(tplOut).concat(add), cur.ver);
+  return r.ok ? { ok: true, n: add.length } : r;
 }
 
-/* ───────────────────────── 上傳（假的） ───────────────────────── */
+/* ───────────────────────── 上線準備（只有系統管理者） ───────────────────────── */
 
-let upSeq = 0;
-/**
- * 上傳一個檔案（照片或 PDF）。假的：只記檔名。檔名含「fail」第一次會傳不上去（原型用來示範失敗與重傳）。
- * file：{ name, size, type, retryOf? }；retryOf 是上次失敗時回的 id，重傳要帶回來。
- */
-export async function uploadFile(file) {
-  const f = file || {};
-  await tick(150);
-  const name = String(f.name || '').trim() || '照片.jpg';
-  if (Number(f.size) > MAX_UPLOAD_MB * 1048576) return no(`檔案太大（單檔上限 ${MAX_UPLOAD_MB} MB）`);
-  if (f.type && !/^(image\/|application\/pdf)/.test(f.type)) return no('只收照片與 PDF');
-  const key = f.retryOf || `up${(upSeq += 1)}`;
-  if (/fail/i.test(name) && !db().failedOnce[key]) { db().failedOnce[key] = true; return Object.assign(no('網路不穩，沒傳上去'), { retryOf: key }); }
-  db().uploads[key] = { name, size: Number(f.size) || 0 };
-  return ok({ id: key, name });
-}
+export async function goLive(confirm) { const r = await call('engGoLive', { confirm }); if (r.ok) forgetMe(); return r.ok ? { ok: true, data: r.data } : r; }
+export async function purgeTest(confirm) { return call('engPurgeTest', { confirm }); }
+export async function undoPurge(batch) { return call('engPurgeTest', { undo_batch: batch }); }

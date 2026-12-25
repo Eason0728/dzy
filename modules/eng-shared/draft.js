@@ -33,11 +33,31 @@ export function save(key, draft) {
   if (s) { try { s.setItem(PREFIX + key, raw); } catch (_) { /* 滿了：記憶體那份還在 */ } }
 }
 
-/** 清掉草稿（存檔成功、使用者放棄） */
+/** 清掉草稿（存檔成功、使用者放棄）；一起清掉這張表單的編號與 req_id */
 export function clear(key) {
   mem.delete(key);
+  mem.delete('meta:' + key);
   const s = store();
-  if (s) { try { s.removeItem(PREFIX + key); } catch (_) { /* 沒關係 */ } }
+  if (s) { try { s.removeItem(PREFIX + key); s.removeItem(META + key); } catch (_) { /* 沒關係 */ } }
+}
+
+const META = 'eng.meta:';
+/**
+ * 這張表單送出時用的編號與 req_id（新增類的前端編號、修改類的 req_id）。
+ * 跟著草稿存：斷線後重按、重新整理再按，用的是同一個編號，後端才認得「這是同一筆」，不會變兩筆。
+ */
+export function meta(key) {
+  const s = store();
+  let raw = null;
+  if (s) { try { raw = s.getItem(META + key); } catch (_) { raw = null; } }
+  if (raw == null) raw = mem.get('meta:' + key) || null;
+  try { return raw ? JSON.parse(raw) : {}; } catch (_) { return {}; }
+}
+export function saveMeta(key, obj) {
+  const raw = JSON.stringify(obj || {});
+  mem.set('meta:' + key, raw);
+  const s = store();
+  if (s) { try { s.setItem(META + key, raw); } catch (_) { /* 滿了：記憶體那份還在 */ } }
 }
 
 /** 草稿裡有沒有東西（有填任何字、選任何項目、或有上傳的檔案） */

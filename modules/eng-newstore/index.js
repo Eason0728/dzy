@@ -1,7 +1,7 @@
 /**
  * modules/eng-newstore/index.js — 新店工程
- * 這一檔只管：先向 store 拿好資料、畫哪一頁、把點擊分給外殼或各段、首頁提醒。畫面在 eng-shared/shell.js、sec-*.js、forms.js。
- * 資料一律來自 eng-shared/store.js（現階段是假資料，按鈕是真的會改記憶體裡的資料；重新整理就回到原樣）。
+ * 這一檔只管：開門（讀 engMe）、向 store 拿資料、畫哪一頁、把點擊分給外殼或各段、首頁提醒（badge／alerts 來自 engAlerts，後端已依身分裁好）。
+ * 畫面在 eng-shared/shell.js、sec-*.js、forms.js、launch.js；資料一律來自 eng-shared/store.js（後端）。
  */
 'use strict';
 
@@ -10,13 +10,18 @@ import * as U from '../eng-shared/ui.js';
 import * as C from '../eng-shared/calc.js';
 import * as Store from '../eng-shared/store.js';
 import * as Forms from '../eng-shared/forms.js';
-import { SECTIONS, visible, allCss } from '../eng-shared/sections.js';
+import * as F from '../eng-shared/files.js';
+import * as Launch from '../eng-shared/launch.js';
+import * as Host from '../eng-shared/host.js';
+import { SECTIONS, allCss } from '../eng-shared/sections.js';
 import * as SH from '../eng-shared/shell.js';
 import todoSec from '../eng-shared/sec-todo.js';
 
 /** 畫面狀態（篩選選到哪）。放在模組記憶體，離開模組就清掉 */
-const st = { list: { filter: 'live' }, sec: {} };
+const st = { list: { filter: 'live' }, sec: {}, launch: {} };
 SECTIONS.forEach((s) => { st.sec[s.id] = {}; });
+const reqs = {};
+const primedMap = {};
 
 let currentEl = null;
 let cleanup = [];
@@ -27,66 +32,68 @@ function runCleanup() {
   cleanup = [];
 }
 
-async function render(el, ctx) {
+async function render(el, ctx, force) {
   const mine = (seq += 1);
-  const v = Store.setViewer(ctx);
   const params = ctx.params || {};
-  const env = {
-    ctx, v, p: null, params, st,
+  const boot = await Store.boot(ctx, force);
+  let v = boot.ok ? boot.v : null;
+  const env = Host.makeEnv({
+    ctx, params, st, reqs,
     nav: (prm, view) => ctx.nav(view || 'projects', prm || {}),
     rerender: () => render(el, ctx),
-    toast: (text, kind) => ctx.ui.toast(text, kind),
-    confirm: (text) => ctx.ui.confirm(text),
-    /** 送出一個資料動作：失敗講原因、成功講一句並重畫 */
-    run: async (fn, okText) => {
-      let r;
-      try { r = await fn(); } catch (_) { r = { ok: false, error: '沒成功，再試一次' }; }
-      if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '沒成功，再試一次', 'warn'); return r; }
-      if (okText) ctx.ui.toast(okText, 'ok');
-      render(el, ctx);
-      return r;
-    },
-    docParams: (x) => Object.assign({ id: params.id, tab: 'docs' }, x)
-  };
-  const secEnv = (s) => Object.assign({}, env, { st: st.sec[s.id] });
+    reboot: () => render(el, ctx, true),
+    docParams: (x) => Object.assign({ id: params.id, tab: 'docs' }, x),
+    primed: (p) => { primedMap[p.id] = p; }
+  }, v);
+  const secEnv = (s) => Object.assign(Object.create(env), { st: st.sec[s.id] });
 
   let html = '';
   let shown = null;
   let formAfter = null;
-  if (params.form) {
+  if (!boot.ok) {
+    html = Host.bootFail(boot);
+  } else if (params.form) {
     const out = await Forms.page(env);
     html = out.html; formAfter = out.after;
   } else if (ctx.viewId === 'todo') {
-    if (st.sec.todo.allDept === undefined) st.sec.todo.allDept = v.eng ? '' : '營運部';
-    html = todoSec.allTodoPage(v, st.sec.todo, await Store.listTodos(st.sec.todo.allDept));
+    if (st.sec.todo.allDept === undefined) st.sec.todo.allDept = v.eng ? '' : 'ops';
+    const g = await Store.listTodos(st.sec.todo.allDept);
+    html = g ? todoSec.allTodoPage(v, st.sec.todo, g) : U.empty('讀不到待辦', '稍後再試一次');
     shown = todoSec;
   } else if (ctx.viewId === 'tpl') {
-    html = todoSec.templatePage(v, st.sec.todo, await Store.getTemplate());
+    const t = await Store.getTemplate();
+    html = t ? todoSec.templatePage(v, st.sec.todo, t) : U.empty('讀不到範本', '稍後再試一次');
     shown = todoSec;
   } else if (params.id) {
-    const p = await Store.getProject(params.id);
+    const p = primedMap[params.id] || await Store.getProject(params.id);
+    delete primedMap[params.id];
     env.p = p;
     if (!p) html = U.backRow('全部專案', C.goAttr({})) + U.empty('找不到這個專案', '可能被刪掉了，回清單看看');
     else {
-      const sec = SH.pickSection(v, params);
-      const data = sec && sec.load ? await sec.load(p, v, Store) : null;
+      const pv = Object.assign({}, v, { edit: !!(p.can && p.can.edit) });
+      const sec = SH.pickSection(pv, params, p);
+      const data = sec && sec.load ? await sec.load(p, pv, Store) : null;
       const out = SH.projectView(p, v, st, params, data);
       html = out.html; shown = out.sec;
+      env.v = pv;
     }
   } else {
-    html = SH.listView(v, st, await Store.listProjects());
+    const lists = await Store.listProjects();
+    html = lists ? SH.listView(v, st, lists) + (v.isAdmin ? Launch.panel(v, st.launch) : '') : U.empty('讀不到專案清單', '稍後再試一次', U.btn('再試一次', 'retry', { kind: 'primary' }));
   }
   if (mine !== seq) return;                   // 等資料的時候又換頁了：這一張作廢
 
   runCleanup();
+  F.revokeUrls();
   while (el.firstChild) el.removeChild(el.firstChild);
   const style = document.createElement('style');
   style.textContent = [STYLE, SH.css || '', allCss()].join('\n');
   el.appendChild(style);
   const host = document.createElement('div');
   host.className = 'eng-root';
-  host.innerHTML = html;
+  host.innerHTML = Host.banner(v) + html;
   el.appendChild(host);
+  Host.afterPaint(host);
 
   const onClick = (e) => {
     const b = e.target.closest('[data-act]');
@@ -102,9 +109,11 @@ async function render(el, ctx) {
       env.nav(prm, view);
       return;
     }
-    if (params.form) return;                         // 表單頁的按鈕（存檔、放棄、選項）由 forms.js 接
+    if (params.form && act !== 'retry') return;      // 表單頁的按鈕（存檔、放棄、選項）由 forms.js 接
     e.preventDefault();
     (async () => {
+      if (act === 'retry') { render(el, ctx, true); return; }
+      if (await Launch.on(act, b, Object.assign(Object.create(env), { st: st.launch }))) return;
       if (await SH.on(act, b, env)) return;
       for (const s of SECTIONS) { if (s.on && await s.on(act, b, secEnv(s))) return; }
     })();
@@ -118,49 +127,24 @@ async function render(el, ctx) {
   if (typeof unfit === 'function') cleanup.push(unfit);
 }
 
-/** 首頁提醒：句子與數字都從各段的 today() 與 store 算好的欄位來，跟畫面同一個來源 */
-async function buildAlerts(v, projects) {
-  const live = projects.filter((p) => p.live);
-  const out = [];
-  live.forEach((p) => {
-    visible(v).forEach((s) => {
-      (s.today(p, v) || []).forEach((t) => {
-        if (!v.eng && !t.overdue) return;      // 不是工程部：快到期的不逐項列，最後用一句「7 天內到期 N 項」講
-        out.push({ level: t.bad ? 'error' : 'warn', when: t.overdue ? 'overdue' : 'today', text: `${p.store}：${t.title}${t.alertTail ? '，' + t.alertTail : ''}`, view: 'projects', params: t.go });
-      });
-    });
-  });
-  if (v.progress && !v.eng) {
-    live.filter((p) => p.late > 0).forEach((p) => {
-      const o = C.openLine(p);
-      out.unshift({ level: 'warn', when: 'today', text: `${p.store}：${o.main}，${o.tail}`, view: 'projects', params: { id: p.id } });
-    });
-  }
-  if (v.changes && !v.eng) {
-    live.forEach((p) => {
-      const b = C.budgetLine(p, U.money);
-      if (b.kind === 'bad') out.push({ level: 'warn', when: 'today', text: `${p.store}：${b.text}`, view: 'projects', params: { id: p.id } });
-    });
-  }
-  if (v.todo) {
-    const soon = C.mergeTodoStats(projects, v.eng ? '' : '營運部').soon.length;
-    if (soon) out.push({ level: 'info', when: 'week', text: `${v.eng ? '' : '營運部 '}7 天內到期的待辦 ${soon} 項`, view: 'todo' });
-  }
-  return out;
-}
-
 export default {
   mount(el, ctx) {
     currentEl = el;
     render(el, ctx);
-    return function unmount() { seq += 1; runCleanup(); currentEl = null; };
+    return function unmount() { seq += 1; runCleanup(); F.revokeAll(); currentEl = null; };
   },
   onRoute(ctx) {
     if (currentEl) render(currentEl, ctx);
   },
-  /** 首頁「待辦與異常」：正式版由後端算，這裡跟畫面同一個 store */
+  /** 首頁「待辦與異常」：後端 engAlerts 已依身分裁好，這裡原樣轉給首頁 */
   async alerts(ctx) {
-    const v = Store.setViewer(ctx);
-    return buildAlerts(v, await Store.listProjects());
+    Store.attach(ctx);
+    const a = await Store.alerts();
+    return (a.items || []).map((it) => ({ level: it.level, when: it.when, text: it.text, sub: it.sub, view: it.view, params: it.params }));
+  },
+  async badge(ctx) {
+    Store.attach(ctx);
+    const a = await Store.alerts();
+    return Number(a.badge) || 0;
   }
 };

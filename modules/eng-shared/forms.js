@@ -5,8 +5,15 @@
  * 一頁表單＝返回列＋標題＋欄位（卡片）＋固定在底部的「存檔」列（左邊一句還缺什麼）。網址是 ?form=名稱&…，
  * 所以瀏覽器／手機的上一頁就是返回。打過的字每次輸入都存進草稿（draft.js：sessionStorage），按返回、切到別頁、
  * 重新整理再回來都還在；只有「存檔成功」或按「放棄，不存了」才清掉。
+ *
+ * 送出（資料不遺失）：
+ *  - 送出中按鈕停用、寫「存檔中…」，不能連點。
+ *  - 新增類的編號、修改類的 req_id 跟著草稿存（draft.meta）：斷線重按、重新整理再按，用的是同一個，後端認得是同一筆。
+ *  - 失敗一律顯示後端的白話 message，表單內容保留；網路斷線可原樣重送；
+ *    conflict（剛被別人改過）：重讀最新的資料換掉手上那份，但使用者打的字不動，確認後再按一次存檔。
+ *  - ops_text_leak／fin_text_leak：把可能出事的欄位標紅、寫出是哪幾格。
+ * 前端的「還缺什麼」只是先提示；後端回錯一定處理，不當成已經擋過。
  * 上傳框（拍照或選檔）選好就上傳、一個檔一列，沒傳上去的那一個可以單獨重傳（uploader.js）。
- * 所有資料動作都走 store.js。
  */
 'use strict';
 
@@ -15,49 +22,67 @@ import * as C from './calc.js';
 import * as Store from './store.js';
 import * as Draft from './draft.js';
 import * as Up from './uploader.js';
-import { STATIONS, DEPTS, TRADES, DOC_CATS, BRANDS, KINDS, VENDORS, ENGINEERS, TODAY, TODAY_TEXT } from './consts.js';
+import { defaultPlans } from './sched.js';
+import { STATIONS, BRANDS, KINDS } from './consts.js';
 
 const E = U.esc;
-const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d.]/g, '')) || 0;
+const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d]/g, '')) || 0;
 const num = (name, ph) => U.input(name, { inputmode: 'numeric', placeholder: ph });
 const opt = (txt) => ` <span class="eng-muted">${txt}</span>`;
 const goParams = (b) => Object.assign({}, b.params, b.view ? { _view: b.view } : {});
+const dateIn = (name, o) => U.input(name, { type: 'date', attrs: o || {} });
 
-/* ───────────────────────── 各張表單 ───────────────────────── */
+/* ───────────────────────── 共用的欄位 ───────────────────────── */
 
 const projFields = (withDates) => [
   U.card(
-    U.field('店名', U.input('store', { placeholder: '例：示範竹北店' }), '新店還不在門市名單也沒關係，先照招牌寫') +
+    U.field('店名', U.input('store', { placeholder: '例：示範竹北店' }), '新店還不在門市名單也沒關係，先照招牌寫；營運部與財務部也看得到店名') +
     U.field('品牌', U.chips(BRANDS, { name: 'brand' })) +
-    U.field('類型', U.chips(KINDS, { name: 'kind' })) +
-    U.field('負責工程師', U.chips(ENGINEERS, { name: 'pm' })), 'eng-form'),
+    U.field('類型', U.chips(KINDS, { name: 'kind' })), 'eng-form'),
   U.card(
     U.field('原預算（元）', num('budget', '例：2800000'), withDates ? '簽約時的金額' : '改原預算，預估總額會跟著變') +
+    (withDates ? '' : U.field('為什麼改原預算', U.textarea('budgetReason', { rows: 2, placeholder: '例：加盟主追加設備' }), '改了原預算一定要寫原因，會記在操作紀錄', { when: 'budgetChanged=1' }) + '<input type="hidden" name="budgetChanged">') +
     (withDates
-      ? U.field('簽約日', U.input('signDate', { type: 'date' }), '還沒簽就留今天') + U.field('預計開幕日', U.input('openDate', { type: 'date' }), '八站的預計日會照這天自動排，之後可以一站一站改')
+      ? U.field('簽約日', dateIn('signDate'), '還沒簽就留今天') + U.field('預計開幕日', dateIn('openDate'), '八站的預計日會照這兩天自動排，之後可以一站一站改')
       : ''), 'eng-form'),
-  U.card(
+  `<div data-when="kind=加盟店" hidden>${U.card(
     U.field(`加盟主姓名${opt('可不填')}`, U.input('ownerName', { placeholder: '只有工程部看得到' })) +
-    U.field(`加盟主電話${opt('可不填')}`, U.input('ownerPhone', { type: 'tel', inputmode: 'tel', placeholder: '例：0900-000-000' })), 'eng-form')
+    U.field(`加盟主電話${opt('可不填')}`, U.input('ownerPhone', { type: 'tel', inputmode: 'tel', placeholder: '例：0900-000-000' })), 'eng-form')}</div>`
 ].join('');
 
-const projMissing = (v, withDates) => (!v.store ? '還沒寫店名' : !money(v.budget) ? '還沒填原預算' : withDates && !v.openDate ? '還沒選預計開幕日' : '');
+const projMissing = (v, withDates) => (!v.store ? '還沒寫店名' : !money(v.budget) && v.budget !== '0' ? '還沒填原預算' : withDates && !v.openDate ? '還沒選預計開幕日' : withDates && v.signDate && v.openDate <= v.signDate ? '開幕日要在簽約日之後' : '');
 
 const chgFields = () => U.card(
   U.field('改什麼', U.input('title', { placeholder: '例：加一組插座' })) +
   U.field('加錢還是減錢', U.seg([{ v: 'plus', text: '加錢' }, { v: 'minus', text: '減錢' }], 'plus', 'dir')) +
   U.field('金額（元）', num('amt', '例：38000')) +
-  U.field('哪個廠商', U.chips(VENDORS, { name: 'vendor' })) +
-  U.field('影響工期', U.chips([{ v: '0', text: '不影響' }, { v: '1', text: '1 天' }, { v: '2', text: '2 天' }, { v: '3', text: '3 天' }, { v: '5', text: '5 天' }, { v: '7', text: '7 天' }], { name: 'days' }), '會讓開幕晚幾天就選幾天'), 'eng-form');
-
-const dayOpts = (p) => p.c.stations.list.map((s) => ({ v: String(s.i), text: `${s.name}（${s.done ? '已完成 ' + C.d(s.done) : '預計 ' + C.d(s.plan)}）` }));
-const dateOf = (s) => (s.done || s.plan);
+  U.field('哪個廠商', U.input('vendor', { placeholder: '例：示範水電行' }), '財務部看得到廠商，不要寫加盟主姓名或電話') +
+  U.field('影響工期', U.chips([{ v: '0', text: '不影響' }, { v: '1', text: '1 天' }, { v: '2', text: '2 天' }, { v: '3', text: '3 天' }, { v: '5', text: '5 天' }, { v: '7', text: '7 天' }], { name: 'days' }), '只記天數；要不要推後開幕，到進度頁改預計日'), 'eng-form');
+const chgMissing = (v) => (!v.title ? '還沒寫改什麼' : !money(v.amt) ? '還沒填金額' : !v.vendor ? '還沒寫廠商' : '');
+const CHG_LEAK = { fin_text_leak: [['title', '改什麼'], ['vendor', '廠商']], ops_text_leak: [['vendor', '廠商']] };
 
 /** 往下層找到網址上的專案 */
 const projectOf = (env) => Store.getProject(env.params.id);
 const projBack = (env, tab) => ({ params: Object.assign({ id: env.params.id }, tab ? { tab } : {}) });
 const todoBack = (env) => (env.params.from === 'all' ? { params: {}, view: 'todo' } : projBack(env, 'todo'));
 const docBase = (env) => (x) => Object.assign({ id: env.params.id }, env.params.tab ? { tab: 'docs' } : {}, x);
+const folderOf = (env) => (env.params.tab ? `P:${env.params.id}` : env.params.id);
+const changeOf = async (env, wantState) => {
+  const p = await projectOf(env);
+  const c = p && p.changes && p.changes.find((x) => x.no === env.params.no);
+  return c && (!wantState || c.state === wantState) ? { p, c } : null;
+};
+const stationOpts = (p) => p.c.stations.list.map((s) => ({ v: String(s.idx), text: `${s.name}（${s.done ? '已完成 ' + C.d(s.done) : '預計 ' + C.d(s.plan)}）` }));
+const dateOf = (s) => (s.done || s.plan);
+const stationBy = (p, idx) => p.c.stations.list.find((s) => String(s.idx) === String(idx));
+const todoFields = () => U.card(
+  U.field('待辦名稱', U.input('text', { placeholder: '例：消防安檢申請' }), '營運部看得到，不要寫金額、電話、加盟主或廠商名') +
+  U.field('負責部門', U.chips(Store.deptList(), { name: 'dept' })) +
+  U.field('期限', dateIn('due')), 'eng-form');
+const todoMissing = (v) => (!v.text ? '還沒寫待辦名稱' : !v.dept ? '還沒選負責部門' : !v.due ? '還沒選期限' : '');
+const TODO_LEAK = { ops_text_leak: [['text', '待辦名稱']] };
+
+/* ───────────────────────── 各張表單 ───────────────────────── */
 
 export const FORMS = {
   'proj-new': {
@@ -65,9 +90,14 @@ export const FORMS = {
     load: async () => ({}),
     back: () => ({ params: {} }), backText: () => '全部專案',
     html: () => projFields(true),
-    initial: () => ({ brand: BRANDS[0], kind: KINDS[0], pm: ENGINEERS[0], signDate: C.toIso(TODAY) }),
+    initial: (env) => ({ brand: BRANDS[0].v, kind: KINDS[0], signDate: env.v.today }),
     missing: (v) => projMissing(v, true),
-    submit: (v) => Store.createProject({ store: v.store, brand: v.brand, kind: v.kind, pm: v.pm, budget: money(v.budget), signDate: v.signDate, openDate: v.openDate, ownerName: v.ownerName, ownerPhone: v.ownerPhone }),
+    leak: { ops_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']], fin_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']] },
+    submit: (v, env, d, up, h) => {
+      const plans = defaultPlans(v.signDate || env.v.today, v.openDate);
+      if (!plans) return { ok: false, error: '日期不對：開幕日要在簽約日之後' };
+      return Store.createProject({ id: h.id('EP'), store: v.store, brand: v.brand, kind: v.kind, budget: money(v.budget), ownerName: v.ownerName, ownerPhone: v.ownerPhone, plans });
+    },
     done: (res) => ({ toast: '專案建好了，檢核表已經帶進來', params: { id: res.id } })
   },
   'proj-edit': {
@@ -75,9 +105,11 @@ export const FORMS = {
     load: projectOf,
     back: (env) => projBack(env), backText: (env, p) => p.store,
     html: () => projFields(false),
-    initial: (env, p) => ({ store: p.store, brand: p.brand, kind: p.kind, pm: p.pm, budget: String(p.budget), ownerName: p.owner ? p.owner.name : '', ownerPhone: p.owner ? p.owner.phone : '' }),
-    missing: (v) => projMissing(v, false),
-    submit: (v, env) => Store.updateProject(env.params.id, { store: v.store, brand: v.brand, kind: v.kind, pm: v.pm, budget: money(v.budget), ownerName: v.ownerName, ownerPhone: v.ownerPhone }),
+    initial: (env, p) => ({ store: p.store, brand: p.brandCode, kind: p.kind, budget: String(p.budget), ownerName: p.owner ? p.owner.name : '', ownerPhone: p.owner ? p.owner.phone : '' }),
+    change: (box, env, p) => { const h = box.querySelector('[name=budgetChanged]'); const b = box.querySelector('[name=budget]'); if (h && b) { h.value = String(money(b.value)) !== String(p.budget) ? '1' : ''; U.syncWhen(box); } },
+    missing: (v, p) => (projMissing(v, false) || (String(money(v.budget)) !== String(p.budget) && !v.budgetReason ? '改了原預算，要寫原因' : '')),
+    leak: { ops_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']], fin_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']] },
+    submit: (v, env, p, up, h) => Store.updateProject(p.id, { ver: p.ver, reqId: h.reqId, store: v.store, brand: v.brand, kind: v.kind, budget: money(v.budget), budgetReason: String(money(v.budget)) !== String(p.budget) ? v.budgetReason : '', ownerName: v.ownerName, ownerPhone: v.ownerPhone }),
     done: (res, env) => ({ toast: '改好了', params: { id: env.params.id } })
   },
   'chg-new': {
@@ -86,139 +118,176 @@ export const FORMS = {
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
     html: () => chgFields(),
     initial: () => ({ dir: 'plus', days: '0' }),
-    missing: (v) => (!v.title ? '還沒寫改什麼' : !money(v.amt) ? '還沒填金額' : !v.vendor ? '還沒選廠商' : ''),
+    missing: chgMissing, leak: CHG_LEAK,
     hint: '存檔後要請加盟主簽回報價單，簽回才算進預估總額',
-    submit: (v, env) => Store.saveChange(env.params.id, null, { title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0 }),
-    done: (res) => ({ toast: `變更單 ${res.no} 開好了，等加盟主簽回` })
+    submit: (v, env, p, up, h) => Store.createChange(env.params.id, { id: h.id('EC'), title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0 }),
+    done: (res, env, p) => ({ toast: '變更單開好了，等加盟主簽回' })
   },
   'chg-edit': {
     title: (env) => `改變更單 ${env.params.no}`, okLabel: '存檔',
-    load: async (env) => { const p = await projectOf(env); const c = p && p.changes && p.changes.find((x) => x.no === env.params.no); return c && c.state === 'wait' ? { p, c } : null; },
+    load: (env) => changeOf(env, 'wait'),
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
     html: () => chgFields(),
     initial: (env, d) => ({ title: d.c.title, dir: d.c.amt < 0 ? 'minus' : 'plus', amt: String(Math.abs(d.c.amt)), vendor: d.c.vendor, days: String(d.c.days || 0) }),
-    missing: (v) => (!v.title ? '還沒寫改什麼' : !money(v.amt) ? '還沒填金額' : !v.vendor ? '還沒選廠商' : ''),
+    missing: chgMissing, leak: CHG_LEAK,
     hint: '只有還沒簽回的單改得動',
-    submit: (v, env) => Store.saveChange(env.params.id, env.params.no, { title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0 }),
+    submit: (v, env, d, up, h) => Store.saveChange(d.c, { ver: d.c.ver, reqId: h.reqId, title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0 }),
     done: () => ({ toast: '改好了' })
+  },
+  'chg-void': {
+    title: (env) => `作廢變更單 ${env.params.no}`, okLabel: '作廢這張單',
+    load: (env) => changeOf(env, 'wait'),
+    back: (env) => projBack(env, 'changes'), backText: () => '變更單',
+    html: (env, d) => U.lead(`變更單 ${E(d.c.no)}　${E(d.c.title)}`, `${U.signed(d.c.amt)} 元`)
+      + U.card(U.field('為什麼作廢', U.textarea('reason', { rows: 3, placeholder: '例：加盟主決定不加了' }), '作廢之後不能復原；已簽回的單不能作廢，要另開一張減項'), 'eng-form'),
+    initial: () => ({}),
+    missing: (v) => (!v.reason ? '還沒寫為什麼作廢' : ''),
+    submit: (v, env, d, up, h) => Store.voidChange(d.c, { ver: d.c.ver, reason: v.reason, reqId: h.reqId }),
+    done: (res, env) => ({ toast: `變更單 ${env.params.no} 已作廢` })
   },
   'chg-signed': {
     title: () => '上傳簽回的報價單', okLabel: '存檔，已簽回',
-    load: async (env) => { const p = await projectOf(env); const c = p && p.changes && p.changes.find((x) => x.no === env.params.no); return c ? { p, c } : null; },
+    load: (env) => changeOf(env, 'wait'),
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: (env, d) => U.lead(`變更單 ${E(d.c.no)}　${E(d.c.title)}`, `${U.signed(d.c.amt)} 元 · ${E(d.c.vendor)}`)
-      + U.card(U.field('簽好的報價單', U.uploadBox('拍簽好的報價單，或選檔案', '照片或 PDF 都可以，一次可以多張', 'files', { camera: false })) + U.field('簽回日期', U.input('date', { type: 'date' })), 'eng-form'),
-    initial: () => ({ date: C.toIso(TODAY) }),
+    html: (env, d) => U.lead(`變更單 ${E(d.c.no)}　${E(d.c.title)}`, `${U.signed(d.c.amt)} 元${d.c.vendor ? ' · ' + E(d.c.vendor) : ''}`)
+      + U.card(U.field('簽好的報價單', U.uploadBox('拍簽好的報價單，或選檔案', '照片或 PDF 都可以（PDF 最大 20 MB），一次可以多張', 'files', { kind: 'doc' })) + U.field('簽回日期', dateIn('date', { max: env.v.today, min: d.c.opened }), '不能晚於今天'), 'eng-form'),
+    initial: (env) => ({ date: env.v.today }),
     missing: (v, d, up) => (up.ok < 1 ? '還沒上傳簽回的報價單' : !v.date ? '還沒選簽回日期' : ''),
     hint: '傳好之後，這張單才能通知廠商',
-    submit: (v, env, d, up) => Store.signChange(env.params.id, env.params.no, { fileIds: up.ids, date: v.date }),
+    submit: (v, env, d, up, h) => Store.signChange(d.c, { ver: d.c.ver, date: v.date, fileIds: up.ids, reqId: h.reqId }),
     done: () => ({ toast: '簽回記下了，可以通知廠商' })
   },
   'chg-bill': {
     title: () => '登記請款', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: (env, p) => {
-      const s = p.c.changes;
-      return U.lead(`已請款 ${U.money(p.billed)}`, `預估總額 ${U.money(s.est)} · 還能請 ${U.money(Math.max(0, s.est - p.billed))}`)
-        + U.card(U.field('這次請款金額（元）', num('amt', '例：500000'), '填這一次請的，不是累計'), 'eng-form');
-    },
+    html: (env, p) => U.lead(`已請款 ${U.money(p.billed)}`, `預估總額 ${U.money(p.sum.est)}`)
+      + U.card(U.field('這次請款金額（元）', num('amt', '例：500000'), '填這一次請的，不是累計') + U.field('請款日期', dateIn('date', { max: env.v.today })) + U.field(`備註${opt('可不寫')}`, U.input('note', { placeholder: '例：第一期' }), '財務部看得到，不要寫加盟主姓名或電話'), 'eng-form'),
+    initial: (env) => ({ date: env.v.today }),
+    missing: (v) => (!money(v.amt) ? '還沒填這次請款的金額' : !v.date ? '還沒選請款日期' : ''),
+    leak: { fin_text_leak: [['note', '備註']] },
+    submit: (v, env, p, up, h) => Store.addBill(env.params.id, { id: h.id('EB'), date: v.date, amt: money(v.amt), note: v.note }),
+    done: (res) => ({ toast: res.project && res.project.billed != null ? `記下了，已請款合計 ${U.money(res.project.billed)}` : '記下了' })
+  },
+  'bill-void': {
+    title: () => '作廢一筆請款', okLabel: '作廢這筆',
+    load: async (env) => { const p = await projectOf(env); const b = p && (p.bills || []).find((x) => x.id === env.params.bid && x.state !== 'void'); return b ? { p, b } : null; },
+    back: (env) => projBack(env, 'changes'), backText: () => '變更單',
+    html: (env, d) => U.lead(`${C.d(d.b.on)} 請款 ${U.money(d.b.amt)}`, E(d.b.note)) + U.card(U.field('為什麼作廢', U.textarea('reason', { rows: 3, placeholder: '例：金額登錯了' }), '作廢後可以再重新登一筆正確的'), 'eng-form'),
     initial: () => ({}),
-    missing: (v) => (!money(v.amt) ? '還沒填這次請款的金額' : ''),
-    submit: (v, env) => Store.registerBill(env.params.id, { amt: money(v.amt) }),
-    done: (res) => ({ toast: `記下了，已請款合計 ${U.money(res.billed)}` })
+    missing: (v) => (!v.reason ? '還沒寫為什麼作廢' : ''),
+    submit: (v, env, d, up, h) => Store.voidBill(d.b, { ver: d.b.ver, reason: v.reason, reqId: h.reqId }),
+    done: () => ({ toast: '這筆請款作廢了' })
   },
   'diary-new': {
     title: () => '寫今天的日誌', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env, 'diary'), backText: () => '施工日誌',
-    html: (env, p) => U.lead(E(p.store), `今天 ${TODAY_TEXT}`)
+    html: (env, p) => U.lead(E(p.store), `今天 ${C.d(env.v.today)}`)
       + U.card(
-        U.field('今天做了哪些工種', U.chips(TRADES, { name: 'trades', multi: true })) +
-        U.field('現場照片', U.uploadBox('拍照或選照片', '一次可以多張，沒傳上去的可以重傳', 'photos', { accept: 'image/*' })) +
+        U.field('今天做了哪些工種', U.chips(Store.tradeList(), { name: 'trades', multi: true })) +
+        U.field('現場照片', U.uploadBox('拍照或選照片', '一次可以多張（最多 12 張），沒傳上去的可以重傳', 'photos', { accept: 'image/*', kind: 'photo' })) +
         U.field(`補充一句${opt('可不寫')}`, U.textarea('text', { rows: 3, placeholder: '例：天花板骨架完成約七成' })) +
         U.field('有沒有狀況', U.seg([{ v: 'no', text: '沒有' }, { v: 'yes', text: '有狀況' }], 'no', 'issue')) +
         U.field('什麼狀況', U.textarea('issueText', { rows: 3, placeholder: '例：原管線跟樑衝突' }), '會顯示在日誌上，也提醒大家注意', { when: 'issue=yes' }), 'eng-form'),
     initial: () => ({ issue: 'no' }),
-    missing: (v, d, up) => ((v.trades || []).length < 1 ? '還沒點今天做了哪些工種' : up.ok < 1 ? '還沒拍照' : v.issue === 'yes' && !v.issueText ? '選了「有狀況」，請寫一句是什麼狀況' : ''),
-    submit: (v, env, d, up) => Store.saveDiary(env.params.id, null, { trades: v.trades, text: v.text, issue: v.issue, issueText: v.issueText, photos: up.ok }),
+    missing: (v, d, up) => ((v.trades || []).length < 1 ? '還沒點今天做了哪些工種' : up.ok < 1 ? '還沒拍照' : up.ok > 12 ? '照片最多 12 張' : v.issue === 'yes' && !v.issueText ? '選了「有狀況」，請寫一句是什麼狀況' : ''),
+    submit: (v, env, p, up, h) => Store.saveDiary(env.params.id, { id: h.id('ED'), date: env.v.today, trades: v.trades, text: v.text, issue: v.issue === 'yes' ? v.issueText : '', photos: up.ids, reqId: h.reqId }),
     done: () => ({ toast: '日誌存好了' })
   },
   'diary-edit': {
     title: () => '改這篇日誌', okLabel: '存檔',
-    load: async (env) => { const p = await projectOf(env); const e = p && p.diary && p.diary[Number(env.params.i)]; return e ? { p, e } : null; },
+    load: async (env) => { const p = await projectOf(env); const e = p && p.diary && p.diary.find((x) => x.id === env.params.did); return e ? { p, e } : null; },
     back: (env) => projBack(env, 'diary'), backText: () => '施工日誌',
-    html: (env, d) => U.lead(E(d.e.date), `${E(d.e.by)} · 照片 ${d.e.photos} 張（照片不能改）`)
+    html: (env, d) => U.lead(C.d(d.e.date), `${E(d.e.by)} · 照片 ${(d.e.photos || []).length} 張（照片不能改）`)
       + U.card(
-        U.field('做了哪些工種', U.chips(TRADES, { name: 'trades', multi: true })) +
+        U.field('做了哪些工種', U.chips(Store.tradeList(), { name: 'trades', multi: true })) +
         U.field(`補充一句${opt('可不寫')}`, U.textarea('text', { rows: 3 })) +
         U.field('有沒有狀況', U.seg([{ v: 'no', text: '沒有' }, { v: 'yes', text: '有狀況' }], 'no', 'issue')) +
         U.field('什麼狀況', U.textarea('issueText', { rows: 3 }), '', { when: 'issue=yes' }), 'eng-form'),
     initial: (env, d) => ({ trades: d.e.trades, text: d.e.text, issue: d.e.issue ? 'yes' : 'no', issueText: d.e.issue }),
     missing: (v) => ((v.trades || []).length < 1 ? '還沒點工種' : v.issue === 'yes' && !v.issueText ? '請寫一句是什麼狀況' : ''),
-    submit: (v, env) => Store.saveDiary(env.params.id, env.params.i, { trades: v.trades, text: v.text, issue: v.issue, issueText: v.issueText }),
+    submit: (v, env, d, up, h) => Store.saveDiary(env.params.id, { id: d.e.id, date: d.e.date, ver: d.e.ver, trades: v.trades, text: v.text, issue: v.issue === 'yes' ? v.issueText : '', photos: d.e.photos || [], reqId: h.reqId }),
     done: () => ({ toast: '改好了' })
   },
   'prog-edit': {
     title: () => '改日期', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env, 'progress'), backText: () => '進度',
-    html: (env, p) => U.lead(E(p.store), '還沒完成的站改的是預計日，已完成的站改的是實際完成日')
+    html: (env, p) => U.lead(E(p.store), '改的是還沒完成的那一站的「預計日」')
       + U.card(
-        U.field('哪一站', U.select('station', dayOpts(p), '')) +
-        U.field('日期', U.input('date', { type: 'date' }), '') +
+        U.field('哪一站', U.select('station', stationOpts(p), '')) +
+        U.field('日期', dateIn('date'), '') +
         `<p class="eng-note eng-prog-pre" hidden></p>` +
-        U.field('為什麼改', U.textarea('reason', { rows: 3, placeholder: '例：材料沒到、加盟主要求改設計' }), '晚了一定要寫原因，會顯示在那一站下面'), 'eng-form'),
+        U.field('為什麼改', U.textarea('reason', { rows: 3, placeholder: '例：材料沒到、加盟主要求改設計' }), '往後延一定要寫原因，會顯示在那一站下面；營運部看得到，不要寫金額、電話、加盟主或廠商名'), 'eng-form'),
     initial: (env, p) => {
       const s = p.c.stations;
-      const i = env.params.i !== undefined && env.params.i !== '' ? Number(env.params.i) : (s.next ? s.next.i : 0);
-      return { station: String(i), date: C.toIso(dateOf(s.list[i])) };
+      const idx = env.params.i !== undefined && env.params.i !== '' ? Number(env.params.i) + 1 : (s.next ? s.next.idx : 1);
+      return { station: String(idx), date: dateOf(stationBy(p, idx)) };
     },
     change: (box, env, p, first) => {
       const sel = box.querySelector('[name=station]');
-      const st = p.c.stations.list[Number(sel.value)];
+      const st = stationBy(p, sel.value);
       const dateEl = box.querySelector('[name=date]');
       if (box._lastStation !== sel.value) {
-        if (!first || !dateEl.value) dateEl.value = C.toIso(dateOf(st));
+        if (!first || !dateEl.value) dateEl.value = dateOf(st);
         box._lastStation = sel.value;
       }
-      const hint = dateEl.closest('.eng-field').querySelector('.eng-field-h');
-      if (hint) hint.textContent = st.done ? '已完成的站：只改實際完成日，後面不連動' : '後面還沒完成的站與待辦的期限，會跟著推同樣的天數';
       const pre = box.querySelector('.eng-prog-pre');
-      const delta = st.done || !dateEl.value ? 0 : C.daysBetween(st.plan, C.fromIso(dateEl.value));
-      pre.hidden = !delta;
-      pre.textContent = delta > 0 ? `晚 ${delta} 天：後面的站與還沒完成的待辦都會往後推 ${delta} 天` : delta < 0 ? `提早 ${-delta} 天：後面的站與待辦會往前提 ${-delta} 天` : '';
+      let text = '';
+      if (st.done) text = '這一站已經完成了，不能直接改日期。要改請先取消完成（下面的連結），再重新標完成。';
+      else if (dateEl.value && dateEl.value > st.plan) text = '往後延：要寫原因；後面還沒完成的站與待辦，系統會跟著往後推。';
+      else if (dateEl.value && dateEl.value < st.plan) text = '提早：後面還沒完成的站與待辦，系統會跟著往前提。';
+      pre.hidden = !text; pre.textContent = text;
     },
     missing: (v, p) => {
-      const st = p.c.stations.list[Number(v.station)];
+      const st = stationBy(p, v.station);
       if (!v.date) return '還沒選日期';
-      const delta = st.done ? C.daysBetween(st.done, C.fromIso(v.date)) : C.daysBetween(st.plan, C.fromIso(v.date));
-      if (delta === 0) return '日期還是原來的，沒有要改';
-      if (!st.done && delta > 0 && !v.reason) return '晚了要寫原因（一句就好）';
+      if (st.done) return '這一站已經完成了，要改請先取消完成';
+      if (v.date === st.plan) return '日期還是原來的，沒有要改';
+      if (v.date > st.plan && !v.reason) return '往後延要寫原因（一句就好）';
       return '';
     },
-    submit: (v, env) => Store.moveStation(env.params.id, Number(v.station), { date: v.date, reason: v.reason }),
-    done: (res) => ({ toast: res.moved ? `改好了，後面的站與待辦推了 ${res.moved} 天` : '改好了' })
+    leak: { ops_text_leak: [['reason', '為什麼改']] },
+    remove: {
+      label: '取消這一站的完成', ask: '要取消這一站的完成嗎？日期不會往回推，只是變回「還沒完成」。', toast: '取消完成了',
+      when: (v, p) => { const st = stationBy(p, v.station); return !!(st && st.done); },
+      run: (env, p, v, h) => Store.doneStation(p.id, Number(v.station), { date: '', ver: p.ver, reqId: h.reqId })
+    },
+    submit: (v, env, p, up, h) => Store.planStation(p.id, Number(v.station), { date: v.date, reason: v.reason, ver: p.ver, reqId: h.reqId }),
+    done: () => ({ toast: '改好了，後面的日期系統已經跟著調整' })
+  },
+  'prog-done': {
+    title: (env) => `${STATIONS[Number(env.params.i)] || ''}完成了`, okLabel: '存檔，這一站完成了',
+    load: async (env) => { const p = await projectOf(env); const st = p && stationBy(p, Number(env.params.i) + 1); return st && !st.done ? { p, st } : null; },
+    back: (env) => projBack(env, 'progress'), backText: () => '進度',
+    html: (env, d) => U.lead(E(d.p.store), `「${E(d.st.name)}」原本預計 ${C.d(d.st.plan)}`)
+      + U.card(U.field('哪天完成的', dateIn('date', { max: env.v.today }), '不能晚於今天') + U.field(`為什麼比預計晚${opt('晚了才要寫')}`, U.textarea('reason', { rows: 3, placeholder: '例：材料延遲到貨' }), '營運部看得到，不要寫金額、電話、加盟主或廠商名'), 'eng-form'),
+    initial: (env) => ({ date: env.v.today }),
+    missing: (v, d) => (!v.date ? '還沒選完成日期' : v.date > d.st.plan && !v.reason ? '比預計日晚完成，要寫原因（一句就好）' : ''),
+    leak: { ops_text_leak: [['reason', '為什麼比預計晚']] },
+    submit: (v, env, d, up, h) => Store.doneStation(d.p.id, d.st.idx, { date: v.date, reason: v.reason, ver: d.p.ver, reqId: h.reqId }),
+    done: (res, env, d) => ({ toast: `「${d.st.name}」完成了` })
   },
   'todo-add': {
     title: () => '加一項待辦', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env, 'todo'), backText: () => '待辦',
     html: (env, p) => U.lead(E(p.store)) + todoFields(),
-    initial: () => ({ dept: DEPTS[0] }),
-    missing: todoMissing,
-    submit: (v, env) => Store.saveTodo(env.params.id, null, { text: v.text, dept: v.dept, due: v.due }),
+    initial: () => ({ dept: Store.deptList()[0] || '' }),
+    missing: todoMissing, leak: TODO_LEAK,
+    submit: (v, env, p, up, h) => Store.saveTodo(env.params.id, { id: h.id('ET'), text: v.text, dept: v.dept, due: v.due, reqId: h.reqId }),
     done: () => ({ toast: '加好了' })
   },
   'todo-edit': {
     title: () => '改待辦', okLabel: '存檔',
-    load: async (env) => { const p = await projectOf(env); const t = p && p.todos && p.todos[Number(env.params.i)]; return t ? { p, t } : null; },
+    load: async (env) => { const p = await projectOf(env); const t = p && p.todos && p.todos.find((x) => x.id === env.params.t); return t ? { p, t } : null; },
     back: todoBack, backText: (env, d) => (env.params.from === 'all' ? '全部待辦' : d.p.store),
     html: (env, d) => U.lead(E(d.p.store)) + todoFields(),
-    initial: (env, d) => ({ text: d.t.text, dept: d.t.dept, due: C.toIso(d.t.due) }),
-    missing: todoMissing,
-    remove: { label: '刪掉這項待辦', ask: '刪掉這項待辦嗎？不能復原。', run: (env) => Store.removeTodo(env.params.id, Number(env.params.i)), toast: '刪掉了' },
-    submit: (v, env) => Store.saveTodo(env.params.id, env.params.i, { text: v.text, dept: v.dept, due: v.due }),
+    initial: (env, d) => ({ text: d.t.text, dept: d.t.dept, due: d.t.due }),
+    missing: todoMissing, leak: TODO_LEAK,
+    remove: { label: '刪掉這項待辦', ask: '刪掉這項待辦嗎？不能復原。', toast: '刪掉了', run: (env, d, v, h) => Store.removeTodo(d.t.id, d.t.ver, h.reqId) },
+    submit: (v, env, d, up, h) => Store.saveTodo(env.params.id, { id: d.t.id, ver: d.t.ver, text: v.text, dept: v.dept, due: v.due, reqId: h.reqId }),
     done: () => ({ toast: '改好了' })
   },
   'ho-defect': {
@@ -227,98 +296,108 @@ export const FORMS = {
     back: (env) => projBack(env, 'handover'), backText: () => '點交',
     html: (env, p) => U.lead(E(p.store))
       + U.card(
-        U.field('哪一項', U.select('item', [{ v: '', text: '（不是清單裡的項目）' }].concat(p.handover.items.map((x) => ({ v: x.name, text: x.name }))), '')) +
+        U.field('哪一項', U.select('item', [{ v: '', text: '（選一項）' }].concat(p.handover.items.filter((x) => !x.ok && !x.bad).map((x) => ({ v: x.id, text: x.name }))), '')) +
         U.field('哪裡有問題', U.textarea('text', { rows: 3, placeholder: '例：右側有刮痕' })) +
-        U.field('哪個廠商要修', U.chips(VENDORS, { name: 'vendor' })) +
-        U.field('哪天以前修好', U.input('due', { type: 'date' })) +
-        U.field(`拍下來${opt('可不拍')}`, U.uploadBox('拍照或選照片', '', 'photos', { accept: 'image/*' })), 'eng-form'),
-    initial: (env) => ({ item: env.params.item || '', due: C.toIso(C.addDays(TODAY, 5)) }),
-    missing: (v) => (!v.text ? '還沒寫哪裡有問題' : !v.vendor ? '還沒選哪個廠商要修' : !v.due ? '還沒選哪天以前修好' : ''),
-    submit: (v, env) => Store.reportDefect(env.params.id, { item: v.item, text: v.text, vendor: v.vendor, due: v.due }),
+        U.field(`哪個廠商要修${opt('可不填')}`, U.input('vendor', { placeholder: '例：示範水電行' })) +
+        U.field(`哪天以前修好${opt('可不選')}`, dateIn('due')) +
+        U.field('拍下來', U.uploadBox('拍照或選照片', '至少一張', 'photos', { accept: 'image/*', kind: 'photo' })), 'eng-form'),
+    initial: (env) => ({ item: env.params.item || '' }),
+    missing: (v, p, up) => (!v.item ? '還沒選是哪一項' : !v.text ? '還沒寫哪裡有問題' : up.ok < 1 ? '還沒拍照' : ''),
+    submit: (v, env, p, up, h) => { const it = p.handover.items.find((x) => x.id === v.item); return it ? Store.reportDefect(it, { ver: it.ver, photos: up.ids, text: v.text, vendor: v.vendor, due: v.due, reqId: h.reqId }) : { ok: false, error: '找不到這一項' }; },
     done: () => ({ toast: '缺失記下了，修好之後再來複查' })
   },
+  'ho-nopass': {
+    title: () => '複查沒過', okLabel: '存檔，退回去修',
+    load: async (env) => { const p = await projectOf(env); const d = p && p.handover && p.handover.defects.find((x) => x.id === env.params.fid && x.state === 'fixed'); return d ? { p, d } : null; },
+    back: (env) => projBack(env, 'handover'), backText: () => '點交',
+    html: (env, d) => U.lead(E(d.d.text), '廠商說修好了，但你複查發現還沒好') + U.card(U.field('還差什麼', U.textarea('note', { rows: 3, placeholder: '例：刮痕還在，要再補漆' })), 'eng-form'),
+    initial: () => ({}),
+    missing: (v) => (!v.note ? '還沒寫還差什麼' : ''),
+    submit: (v, env, d, up, h) => Store.defectRecheck(d.d, { ver: d.d.ver, pass: false, note: v.note, reqId: h.reqId }),
+    done: () => ({ toast: '退回去了，等廠商再修' })
+  },
   'doc-upload': {
-    title: (env) => (env.params.name ? '上傳新版' : '上傳圖面'), okLabel: '存檔，上傳',
-    load: async (env) => Store.getDocStore(env.params.id),
-    back: (env) => ({ params: docBase(env)(env.params.name ? { doc: env.params.name } : {}) }), backText: (env) => (env.params.name ? env.params.name : '圖面'),
+    title: (env) => (env.params.group ? '上傳新版' : '上傳圖面'), okLabel: '存檔，上傳',
+    load: async (env) => Store.getDocStore(folderOf(env)),
+    back: (env) => ({ params: docBase(env)(env.params.group ? { doc: env.params.group } : {}) }), backText: (env, ds) => { const f = env.params.group && ds.files.find((x) => x.group === env.params.group); return f ? f.name : '圖面'; },
     html: (env, ds) => {
-      const cur = env.params.name ? ds.files.find((f) => f.name === env.params.name && f.cat === env.params.cat) : null;
+      const cur = env.params.group ? ds.files.find((f) => f.group === env.params.group) : null;
       return U.lead(E(ds.store), cur ? `「${E(cur.name)}」現在是第 ${cur.ver} 版，這次會變成第 ${cur.ver + 1} 版，舊版會保留` : '新的一份圖面；同分類同名稱再傳一次，就是新版，舊版會保留')
         + U.card(
-          U.field('分類', U.chips(DOC_CATS, { name: 'cat' })) +
-          U.field('圖面名稱', U.input('name', { placeholder: '例：平面配置圖' })) +
-          U.field('檔案', U.uploadBox('選圖面檔案或拍照', 'PDF 或照片，單檔 20 MB 以內', 'files', { multi: false })) +
+          (cur ? '' : U.field('分類', U.chips(Store.docCatList().map((x) => x.name), { name: 'cat' })) + U.field('圖面名稱', U.input('title', { placeholder: '例：平面配置圖' }))) +
+          U.field('檔案', U.uploadBox('選圖面檔案或拍照', 'PDF 或照片，PDF 最大 20 MB', 'files', { multi: false, kind: 'doc' })) +
           U.field(cur ? '這一版改了什麼' : `這份圖面的說明${opt('可不寫')}`, U.textarea('why', { rows: 2, placeholder: '例：吧台改到入口右側' })), 'eng-form');
     },
-    initial: (env) => ({ cat: env.params.cat || DOC_CATS[0], name: env.params.name || '' }),
-    missing: (v, ds, up) => {
-      if (!v.name) return '還沒寫圖面的名稱';
+    initial: (env, ds) => ({ cat: Store.docCatList()[0] ? Store.docCatList()[0].name : '' }),
+    missing: (v, ds, up, box, env) => {
+      const cur = env.params.group ? ds.files.find((f) => f.group === env.params.group) : null;
+      if (!cur && !v.title) return '還沒寫圖面的名稱';
       if (up.ok < 1) return '還沒選檔案';
-      if (ds.files.some((f) => f.name === v.name && f.cat === v.cat) && !v.why) return '上傳新版請寫一句改了什麼';
+      const same = cur || ds.files.find((f) => f.name === v.title && f.cat === v.cat);
+      if (same && !v.why) return '上傳新版請寫一句改了什麼';
       return '';
     },
-    submit: (v, env, ds, up) => Store.uploadDoc(env.params.id, { cat: v.cat, name: v.name, why: v.why, fileIds: up.ids }),
-    done: (res) => ({ toast: res.ver > 1 ? `第 ${res.ver} 版上傳好了，舊版還在` : '上傳好了' })
+    submit: (v, env, ds, up, h) => {
+      const cur = env.params.group ? ds.files.find((f) => f.group === env.params.group) : ds.files.find((f) => f.name === v.title && f.cat === v.cat);
+      return Store.addDoc(folderOf(env), { id: h.id('EV'), cat: cur ? cur.catCode : v.cat, title: cur ? cur.name : v.title, fileId: up.ids[0], note: v.why, groupId: cur ? cur.group : '' });
+    },
+    done: (res, env, ds) => ({ toast: '上傳好了，舊版還在' })
   },
   'doc-rename': {
     title: () => '改檔名', okLabel: '存檔',
-    load: async (env) => { const ds = await Store.getDocStore(env.params.id); return ds && ds.files.some((f) => f.name === env.params.name) ? ds : null; },
-    back: (env) => ({ params: docBase(env)({ doc: env.params.name }) }), backText: (env) => env.params.name,
-    html: () => U.card(U.field('新的名稱', U.input('name')), 'eng-form'),
-    initial: (env) => ({ name: env.params.name }),
-    missing: (v, ds, up, box, env) => (!v.name ? '名稱不能空白' : v.name === env.params.name ? '名稱沒有變' : ''),
-    submit: (v, env) => Store.renameDoc(env.params.id, env.params.name, { name: v.name }),
-    done: (res, env) => ({ toast: '改好了', params: docBase(env)({ doc: res.name }) })
+    load: async (env) => { const ds = await Store.getDocStore(folderOf(env)); const f = ds && ds.files.find((x) => x.group === env.params.group); return f ? { ds, f } : null; },
+    back: (env) => ({ params: docBase(env)({ doc: env.params.group }) }), backText: (env, d) => d.f.name,
+    html: () => U.card(U.field('新的名稱', U.input('title')), 'eng-form'),
+    initial: (env, d) => ({ title: d.f.name }),
+    missing: (v, d) => (!v.title ? '名稱不能空白' : v.title === d.f.name ? '名稱沒有變' : ''),
+    submit: (v, env, d, up, h) => Store.renameDoc({ id: d.f.id }, { ver: d.f.dver, title: v.title, reqId: h.reqId }),
+    done: (res, env) => ({ toast: '改好了', params: docBase(env)({ doc: env.params.group }) })
   },
   'tpl-add': tplForm(false),
   'tpl-edit': tplForm(true),
   'tpl-import': {
     title: () => '貼上匯入範本', okLabel: '匯入',
-    load: async () => ({}),
+    load: async () => { const cur = await Store.getTemplate(); return cur ? { cur } : null; },
     back: () => ({ params: {}, view: 'tpl' }), backText: () => '檢核表範本',
-    html: () => U.card(U.field('貼上內容', U.textarea('text', { rows: 10, placeholder: '招牌安裝,工程部,點交,前,7\n發票機申請,財務部,試營運,前,30' }), '一行一項，用逗號分開：項目、部門、哪一站、前或後、幾天。可以從試算表整欄貼過來'), 'eng-form'),
+    html: () => U.card(U.field('貼上內容', U.textarea('text', { rows: 10, placeholder: '招牌安裝,工程部,點交,前,7\n發票機申請,財務部,試營運,前,30' }), '一行一項，用逗號分開：項目、部門、哪一站、前或後、幾天。可以從試算表整欄貼過來，會接在現有項目後面'), 'eng-form'),
     initial: () => ({}),
     missing: (v) => (!v.text ? '還沒貼任何內容' : ''),
-    submit: (v) => Store.importTemplate(v.text),
+    leak: { ops_text_leak: [['text', '貼上內容']] },
+    submit: (v, env, d) => Store.tplImport(d.cur, v.text),
     done: (res) => ({ toast: `匯入了 ${res.n} 項`, params: {}, view: 'tpl' })
   }
 };
 
-function todoFields() {
-  return U.card(
-    U.field('待辦名稱', U.input('text', { placeholder: '例：消防安檢申請' })) +
-    U.field('負責部門', U.chips(DEPTS, { name: 'dept' })) +
-    U.field('期限', U.input('due', { type: 'date' })), 'eng-form');
-}
-function todoMissing(v) { return !v.text ? '還沒寫待辦名稱' : !v.dept ? '還沒選負責部門' : !v.due ? '還沒選期限' : ''; }
-
 function tplForm(edit) {
   return {
     title: () => (edit ? '改範本項目' : '加一項範本'), okLabel: '存檔',
-    load: async (env) => { const list = await Store.getTemplate(); if (!edit) return { list }; const t = list.find((x) => String(x.i) === String(env.params.i)); return t ? { list, t } : null; },
+    load: async (env) => { const cur = await Store.getTemplate(); if (!cur) return null; if (!edit) return { cur }; const t = cur.items.find((x) => x.id === env.params.tpl); return t ? { cur, t } : null; },
     back: () => ({ params: {}, view: 'tpl' }), backText: () => '檢核表範本',
     html: () => U.card(
-      U.field('項目名稱', U.input('text', { placeholder: '例：招牌安裝' })) +
-      U.field('負責部門', U.chips(DEPTS, { name: 'dept' })) +
+      U.field('項目名稱', U.input('text', { placeholder: '例：招牌安裝' }), '營運部看得到，不要寫金額、電話、加盟主或廠商名') +
+      U.field('負責部門', U.chips(Store.deptList(), { name: 'dept' })) +
       U.field('哪一站', U.chips(STATIONS, { name: 'st' })) +
       U.field('前還是後', U.seg([{ v: '前', text: '那一站之前' }, { v: '後', text: '那一站之後' }], '前', 'dir')) +
       U.field('幾天', num('days', '例：7'), '期限＝那一站的預計日往前（或往後）推這麼多天，新專案建立時自動算'), 'eng-form'),
-    initial: (env, d) => (edit ? { text: d.t.text, dept: d.t.dept, st: d.t.st, dir: d.t.dir, days: String(d.t.days) } : { dept: DEPTS[0], st: STATIONS[1], dir: '前' }),
+    initial: (env, d) => (edit
+      ? { text: d.t.text, dept: d.t.dept, st: STATIONS[d.t.anchorIdx - 1], dir: d.t.offset < 0 ? '前' : '後', days: String(Math.abs(d.t.offset)) }
+      : { dept: Store.deptList()[0] || '', st: STATIONS[1], dir: '前' }),
     missing: (v) => (!v.text ? '還沒寫項目名稱' : !v.dept ? '還沒選負責部門' : !v.st ? '還沒選哪一站' : v.days === '' || v.days == null ? '還沒填幾天' : ''),
-    remove: edit ? { label: '刪掉這個範本項目', ask: '刪掉這個範本項目嗎？之後新建的專案不會再帶這一項（已建好的專案不受影響）。', run: (env) => Store.removeTemplateItem(env.params.i), toast: '刪掉了' } : null,
-    submit: (v, env) => Store.saveTemplateItem(edit ? env.params.i : null, { text: v.text, dept: v.dept, st: v.st, dir: v.dir, days: money(v.days) }),
+    leak: { ops_text_leak: [['text', '項目名稱']] },
+    remove: edit ? { label: '刪掉這個範本項目', ask: '刪掉這個範本項目嗎？之後新建的專案不會再帶這一項（已建好的專案不受影響）。', toast: '刪掉了', run: (env, d) => Store.tplRemove(d.cur, d.t.id) } : null,
+    submit: (v, env, d) => Store.tplUpsert(d.cur, edit ? d.t.id : '', Store.tplItem(v, edit ? d.t.id : '')),
     done: () => ({ toast: '存好了', params: {}, view: 'tpl' })
   };
 }
 
 /* ───────────────────────── 整頁表單的外殼 ───────────────────────── */
 
-const keyOf = (env, def) => {
+const keyOf = (env) => {
   const u = (env.ctx && env.ctx.user && (env.ctx.user.id || env.ctx.user.name)) || '';
   const p = env.params;
-  return [p.form, u, p.id || '', p.i != null ? p.i : '', p.no || '', p.name || '', p.item || ''].join(':');
+  return [p.form, u, p.id || '', p.i != null ? p.i : '', p.no || '', p.t || '', p.did || '', p.fid || '', p.bid || '', p.item || '', p.group || '', p.tpl || ''].join(':');
 };
-const upMessage = (up) => (up.busy ? '照片上傳中，等一下…' : up.fail ? `第 ${up.failIdx.join('、')} 個沒傳上去：點「重傳這張」，或移除它` : '');
+const upMessage = (up) => (up.busy ? '檔案上傳中，等一下…' : up.fail ? `第 ${up.failIdx.join('、')} 個沒傳上去：點「重傳這張」，或移除它` : '');
 
 /**
  * 畫一頁表單。回 { html, after(host, env) }；找不到的、沒權限的回一頁說明。
@@ -330,7 +409,7 @@ export async function page(env) {
   if (!def || !env.v.edit) {
     return { html: back({ text: '回上一頁', params: {} }) + U.empty(def ? '只有工程部可以填這張表' : '找不到這張表單', ''), after: () => () => {} };
   }
-  const data = await def.load(env);
+  let data = await def.load(env);
   if (data == null) {
     return { html: back({ text: '回上一頁', params: {} }) + U.empty('找不到要改的東西', '可能已經被改掉或作廢了，回上一頁看看'), after: () => () => {} };
   }
@@ -340,7 +419,7 @@ export async function page(env) {
     + `<div class="eng-stack eng-fbody" data-form="${E(env.params.form)}">`
     + `<p class="eng-note eng-draft" hidden>上次沒填完的字幫你留著，接著填就好。</p>`
     + def.html(env, data)
-    + (def.remove ? `<div class="eng-end">${U.link(def.remove.label, 'form-remove')}</div>` : '')
+    + (def.remove ? `<div class="eng-end eng-rm">${U.link(def.remove.label, 'form-remove')}</div>` : '')
     + `<div class="eng-end">${U.link('放棄，不存了', 'form-discard')}</div>`
     + `</div>`
     + U.footerBar('', U.btn(E(def.okLabel), 'form-ok', { kind: 'primary' }));
@@ -349,28 +428,46 @@ export async function page(env) {
     const box = host.querySelector('.eng-fbody');
     const note = host.querySelector('.eng-foot-n');
     const okBtn = host.querySelector('[data-act="form-ok"]');
-    const key = keyOf(env, def);
+    const rmWrap = host.querySelector('.eng-rm');
+    const key = keyOf(env);
+    const meta = Draft.meta(key);
+    const h = {
+      id: (prefix) => { meta.ids = meta.ids || {}; if (!meta.ids[prefix]) { meta.ids[prefix] = Store.newId(prefix); Draft.saveMeta(key, meta); } return meta.ids[prefix]; },
+      get reqId() { if (!meta.reqId) { meta.reqId = Store.newReq(); Draft.saveMeta(key, meta); } return meta.reqId; }
+    };
     let busy = false;
     let closed = false;
+    let notice = '';
+    const label = okBtn.textContent;
     const vals = () => U.read(box);
     const miss = () => { const up = Up.status(box); return upMessage(up) || def.missing(vals(), data, up, box, env) || ''; };
     const refresh = () => {
       if (closed) return;
       const m = miss();
       note.classList.remove('is-bad');
-      note.textContent = m || def.hint || '';
+      note.textContent = m || notice || def.hint || '';
+      if (m) notice = '';
       okBtn.classList.toggle('btn-primary', !m);
       okBtn.classList.toggle('btn-secondary', !!m);
+      if (rmWrap && def.remove && def.remove.when) rmWrap.hidden = !def.remove.when(vals(), data);
+    };
+    const markLeak = (code) => {
+      box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
+      const list = (def.leak && def.leak[code]) || [];
+      list.forEach(([name]) => { const el = box.querySelector(`[name="${name}"]`); if (el && el.closest('.eng-field')) el.closest('.eng-field').classList.add('is-err'); });
+      return list.map(([, lab]) => `「${lab}」`).join('、');
     };
     const onChange = () => {
       if (closed) return;
       if (def.change) def.change(box, env, data, false);
+      box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
       Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
       refresh();
     };
+    const say = (text) => { note.textContent = text; note.classList.add('is-bad'); notice = ''; };
 
     U.wireForm(box);
-    box.querySelectorAll('.eng-up[data-name]').forEach((w) => Up.mount(w, onChange));
+    box.querySelectorAll('.eng-up[data-name]').forEach((w) => Up.mount(w, onChange, (name, why) => { notice = `「${name}」${why}`; refresh(); note.textContent = notice; note.classList.add('is-bad'); }));
     const saved = Draft.load(key);
     if (saved && Draft.hasContent(saved)) {
       U.fill(box, saved.values);
@@ -386,6 +483,33 @@ export async function page(env) {
     box.addEventListener('click', (e) => { if (e.target.closest('.eng-chip, .eng-seg-b')) onChange(); });
 
     const leave = (to) => env.nav(to.params || {}, to.view);
+    /** 送出一個動作（存檔或刪除）：處理忙碌、conflict、網路、leak、試跑 */
+    const attempt = async (fn, okToast, nextTo) => {
+      busy = true; okBtn.disabled = true; okBtn.textContent = '存檔中…';
+      let res;
+      try { res = await fn(); } catch (_) { res = { ok: false, network: true, error: '網路不穩，這次沒送出去。你打的字都還在，網路好了再按一次就好。' }; }
+      busy = false; okBtn.disabled = false; okBtn.textContent = label;
+      if (res && res.ok) {
+        closed = true;
+        Draft.clear(key);
+        env.toast(okToast(res), 'ok');
+        leave(nextTo(res));
+        return;
+      }
+      const r = res || { error: '存不進去，再試一次' };
+      if (r.conflict) {
+        const fresh = await def.load(env);
+        if (fresh != null) { data = fresh; if (def.change) def.change(box, env, data, false); }
+        say(`${r.error}（你打的字都還在，看一下再按一次「${label}」）`);
+        return;
+      }
+      let msg = r.error || '存不進去，再試一次';
+      if (r.code === 'ops_text_leak' || r.code === 'fin_text_leak') {
+        const labs = markLeak(r.code);
+        if (labs) msg = `${msg}　請看 ${labs}`;
+      }
+      say(msg);
+    };
     const onClick = async (e) => {
       const a = e.target.closest ? e.target.closest('[data-act]') : null;
       if (!a || !host.contains(a)) return;
@@ -394,32 +518,20 @@ export async function page(env) {
         e.preventDefault();
         if (busy) return;
         const m = miss();
-        if (m) { note.textContent = m; note.classList.add('is-bad'); return; }
-        busy = true; okBtn.disabled = true;
-        let res;
-        try { res = await def.submit(vals(), env, data, Up.status(box)); } catch (_) { res = { ok: false, error: '存不進去，再試一次' }; }
-        busy = false; okBtn.disabled = false;
-        if (!res || !res.ok) { note.textContent = (res && res.error) || '存不進去，再試一次'; note.classList.add('is-bad'); return; }
-        closed = true;
-        Draft.clear(key);
-        const to = def.done(res, env, data);
-        env.toast(to.toast || '存好了', 'ok');
-        leave(to.params || to.view ? to : b);
+        if (m) { say(m); return; }
+        await attempt(() => def.submit(vals(), env, data, Up.status(box), h), (res) => (def.done(res, env, data).toast || '存好了'), (res) => { const to = def.done(res, env, data); return to.params || to.view ? to : b; });
       } else if (act === 'form-discard') {
         e.preventDefault();
+        if (busy) return;
         if (!(await env.confirm('不存了嗎？剛填的會全部清掉。'))) return;
         closed = true;
         Draft.clear(key);
         leave(b);
       } else if (act === 'form-remove') {
         e.preventDefault();
+        if (busy) return;
         if (!(await env.confirm(def.remove.ask))) return;
-        const res = await def.remove.run(env);
-        if (!res || !res.ok) { note.textContent = (res && res.error) || '刪不掉，再試一次'; note.classList.add('is-bad'); return; }
-        closed = true;
-        Draft.clear(key);
-        env.toast(def.remove.toast, 'ok');
-        leave(b);
+        await attempt(() => def.remove.run(env, data, vals(), h), () => def.remove.toast, () => b);
       }
     };
     host.addEventListener('click', onClick);

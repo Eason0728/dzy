@@ -1,75 +1,85 @@
-/** modules/eng-shared/sec-handover.js — 點交：四格數字＋缺失＋逐項清單（每一列看得到狀態與按鈕） */
+/** modules/eng-shared/sec-handover.js — 點交：四格數字＋缺失＋逐項清單（每一列看得到狀態與按鈕）。狀態（點交中／完成）與缺失的流程由後端定。 */
 'use strict';
 import * as U from './ui.js';
 import * as C from './calc.js';
+import * as F from './files.js';
 import * as Store from './store.js';
 
 const PHOTO = `<i class="eng-ho-ph" role="img" aria-label="有照片">${U.icon.photo}</i>`;
 
-function defectRow(x, i, v) {
+function defectRow(x, v) {
   const open = x.state === 'open';
   const fixed = x.state === 'fixed';
   const tag = open ? U.tag('待修', 'bad') : fixed ? U.tag('等複查', 'warn') : U.okMark('複查通過');
-  const line = open ? `${C.d(x.due)} 前修好` : fixed ? `${C.d(x.fixed)} 修好` : `${C.d(x.passed)} 複查通過`;
-  return `<div class="eng-ho-r"><div class="eng-ho-t"><h4>${U.esc(x.text)}</h4><p>${tag}<span>${U.esc(x.vendor)}・${line}</span></p></div>` +
-    `${v.edit && !x.state.match(/closed/) ? U.btn(open ? '修好了' : '複查通過', open ? 'ho-fixed' : 'ho-pass', { kind: 'tonal', attrs: { 'data-d': i } }) : ''}</div>`;
+  const line = open ? (x.due ? `${C.d(x.due)} 前修好` : '待修') : fixed ? `${C.d(x.fixed)} 修好` : `${C.d(x.closed)} 複查通過`;
+  const who = x.vendor ? `${U.esc(x.vendor)}・` : '';
+  const acts = !v.edit || x.state === 'closed' ? ''
+    : open ? U.btn('修好了', 'ho-fixed', { kind: 'tonal', attrs: { 'data-fid': x.id, 'data-ver': x.ver } })
+      : U.btn('複查通過', 'ho-pass', { kind: 'tonal', attrs: { 'data-fid': x.id, 'data-ver': x.ver } }) + U.link('還沒修好', 'ho-nopass', { 'data-fid': x.id });
+  return `<div class="eng-ho-r"><div class="eng-ho-t"><h4>${U.esc(x.text)}</h4><p>${tag}<span>${who}${line}</span></p></div>${acts ? `<div class="eng-ho-ra">${acts}</div>` : ''}</div>`;
 }
 function itemRow(x, v, fail) {
   const right = x.ok ? PHOTO + U.okMark('已確認')
     : x.bad ? PHOTO + U.tag('有問題', 'bad')
       : !v.edit ? U.muted('還沒確認')
-        : fail ? `<span class="eng-ho-f">${U.tag('照片沒傳上去', 'bad')}</span>` + U.btn('重傳這張', 'ho-retry', { kind: 'secondary', attrs: { 'data-n': x.name } })
-          : U.btn('有問題', 'ho-bad', { kind: 'secondary', attrs: { 'data-n': x.name } }) + U.btn(`${U.icon.camera}<span>拍照確認</span>`, 'ho-ok', { kind: 'tonal', attrs: { 'data-n': x.name } });
+        : fail ? `<span class="eng-ho-f">${U.tag('照片沒傳上去', 'bad')}</span>` + U.btn('重傳這張', 'ho-retry', { kind: 'secondary', attrs: { 'data-iid': x.id } })
+          : U.btn('有問題', 'ho-bad', { kind: 'secondary', attrs: { 'data-iid': x.id } }) + U.btn(`${U.icon.camera}<span>拍照確認</span>`, 'ho-ok', { kind: 'tonal', attrs: { 'data-iid': x.id } });
   return `<div class="eng-ho-i"><h4>${U.esc(x.name)}${fail ? `<span class="eng-ho-fe">${U.esc(fail.err)}</span>` : ''}</h4><div class="eng-ho-a${x.ok || x.bad ? ' is-seen' : ''}">${right}</div></div>`;
 }
 
 /** 拍照確認：選好照片就上傳，傳上去才算確認；沒傳上去就在那一列寫清楚、留一顆「重傳這張」 */
-async function confirmWith(env, name, meta) {
-  const res = await Store.uploadFile(meta);
+async function confirmWith(env, item, file, session) {
+  const res = await F.uploadFile(file, { kind: 'photo', limits: env.v.limits, session });
+  env.st.fail = env.st.fail || {};
   if (!res.ok) {
-    env.st.fail = env.st.fail || {};
-    env.st.fail[name] = { err: res.error, meta: Object.assign({}, meta, { retryOf: res.retryOf }) };
-    env.toast(`「${name}」的照片沒傳上去：${res.error}`, 'warn');
+    if (res.final) { delete env.st.fail[item.id]; env.toast(`「${item.name}」：${res.error}`, 'warn'); return; }
+    env.st.fail[item.id] = { err: res.error, file, session: res.session };
+    env.toast(`「${item.name}」的照片沒傳上去：${res.error}`, 'warn');
     env.rerender();
     return;
   }
-  if (env.st.fail) delete env.st.fail[name];
-  await env.run(() => Store.confirmItem(env.p.id, name, { fileIds: [res.id] }), `「${name}」確認了`);
+  delete env.st.fail[item.id];
+  await env.run(`hvok:${item.id}`, (reqId) => Store.confirmItem(item, { ver: item.ver, photos: [res.id], reqId }), `「${item.name}」確認了`);
 }
 
 export default {
   id: 'handover', name: '點交', short: '點交',
-  can: (v) => v.handover,
-  today(p) {
-    const h = p.c.handover;
-    return h.openDefects.map((x) => ({ title: `點交缺失：${x.text}`, sub: `${x.vendor} · ${C.d(x.due)} 前修好`, go: { id: p.id, tab: 'handover' } }))
-      .concat(h.fixedDefects.map((x) => ({ title: `缺失修好了，等你複查：${x.text}`, sub: `${x.vendor} · ${C.d(x.fixed)} 修好`, go: { id: p.id, tab: 'handover' } })));
-  },
-  badge(p) { const h = p.c.handover; return h.openDefects.length + h.fixedDefects.length; },
+  can: (v, p) => !!(p && p.handover),
+  today() { return []; },
+  badge(p) { return (p.handover.defects || []).filter((x) => x.state === 'open' || x.state === 'fixed').length; },
   page(p, v, st) {
-    const h = p.c.handover;
+    const h = p.handover;
+    const items = h.items || [];
+    const defects = h.defects || [];
     if (h.state === 'todo') {
       return U.empty('點交還沒開始', `預計 ${C.d(h.date)} 點交。開始後這裡會列出設備與裝修，逐項拍照確認`,
         v.edit ? U.btn('開始點交', 'ho-start', { kind: 'primary' }) : '');
     }
-    if (h.state === 'done') return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了');
-    const areas = Array.from(new Set(h.items.map((x) => x.area)));
-    const pending = h.notOkN + h.openDefects.length + h.fixedDefects.length;
-    const closedN = h.defects.filter((x) => x.state === 'closed').length;
+    const openD = defects.filter((x) => x.state === 'open');
+    const fixedD = defects.filter((x) => x.state === 'fixed');
+    const closedN = defects.filter((x) => x.state === 'closed').length;
+    if (h.state === 'done') {
+      const st5 = (p.c.stations && p.c.stations.list[4]) || null;
+      return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了' + (defects.length ? '' : ''),
+        v.edit && st5 && !st5.done ? U.btn('把「點交」這一站標成完成', 'ho-station', { kind: 'primary' }) : '')
+        + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '');
+    }
+    const areas = Array.from(new Set(items.map((x) => x.area)));
+    const okN = items.filter((x) => x.ok).length;
+    const untouched = items.filter((x) => !x.ok && !x.bad).length;
     const fails = st.fail || {};
     const hide = '<input class="eng-ho-file" type="file" accept="image/*" capture="environment" hidden tabindex="-1" aria-hidden="true">';
     return U.kpis([
-      { k: '已確認', v: `${h.okN} / ${h.total}`, unit: '項', s: `預計 ${C.d(h.date)} 點交` },
-      { k: '還沒確認', v: h.untouchedN, unit: '項', s: h.untouchedN ? '要拍照確認' : '都看過了' },
-      { k: '缺失待修', v: h.openDefects.length, unit: '項', s: h.openDefects.length ? '修好才算點交完成' : '沒有', bad: h.openDefects.length > 0 },
-      { k: '等你複查', v: h.fixedDefects.length, unit: '項', s: h.fixedDefects.length ? '廠商說修好了' : '沒有', warn: h.fixedDefects.length > 0 }
+      { k: '已確認', v: `${okN} / ${items.length}`, unit: '項', s: `預計 ${C.d(h.date)} 點交` },
+      { k: '還沒確認', v: untouched, unit: '項', s: untouched ? '要拍照確認' : '都看過了' },
+      { k: '缺失待修', v: openD.length, unit: '項', s: openD.length ? '修好才算點交完成' : '沒有', bad: openD.length > 0 },
+      { k: '等你複查', v: fixedD.length, unit: '項', s: fixedD.length ? '廠商說修好了' : '沒有', warn: fixedD.length > 0 }
     ])
-      + (h.defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + h.defects.map((x, i) => defectRow(x, i, v)).join('')) : '')
+      + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '')
       + areas.map((a) => {
-        const list = h.items.filter((x) => x.area === a);
-        return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.name])).join(''));
+        const list = items.filter((x) => x.area === a);
+        return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.id])).join(''));
       }).join('')
-      + (v.edit ? U.btn(pending ? `全部處理完才能完成點交（還有 ${pending} 項）` : '完成點交', 'ho-finish', { kind: 'primary', block: true, disabled: pending > 0 }) : '')
       + hide;
   },
   footer() { return null; },
@@ -78,38 +88,44 @@ export default {
     if (!input) return;
     input.addEventListener('change', async () => {
       const f = input.files && input.files[0];
-      const name = input._item;
+      const id = input._item;
       input.value = '';
-      if (!f || !name) return;
-      await confirmWith(env, name, { name: f.name || `${name}.jpg`, size: f.size, type: f.type });
+      const item = ((env.p.handover || {}).items || []).find((x) => x.id === id);
+      if (!f || !item) return;
+      await confirmWith(env, item, f, null);
     });
   },
   async on(act, el, env) {
-    const pid = env.p && env.p.id;
-    const n = el.getAttribute('data-n');
-    if (act === 'ho-start') { await env.run(() => Store.startHandover(pid), '開始點交了'); return true; }
+    const p = env.p;
+    const pid = p && p.id;
+    const iid = el.getAttribute('data-iid');
+    const find = (id) => ((p.handover || {}).items || []).find((x) => x.id === id);
+    if (act === 'ho-start') { await env.run(`hvstart:${pid}`, (reqId) => Store.startHandover(pid, { ver: p.ver, reqId }), '開始點交了', el); return true; }
     if (act === 'ho-ok') {
       const input = el.closest('.eng-root').querySelector('.eng-ho-file');
-      if (input) { input._item = n; input.click(); }
+      if (input) { input._item = iid; input.click(); }
       return true;
     }
     if (act === 'ho-retry') {
-      const f = env.st.fail && env.st.fail[n];
-      if (f) await confirmWith(env, n, f.meta);
+      const f = env.st.fail && env.st.fail[iid];
+      const item = find(iid);
+      if (f && item) await confirmWith(env, item, f.file, f.session);
       return true;
     }
-    if (act === 'ho-bad') { env.nav({ id: pid, tab: 'handover', form: 'ho-defect', item: n }); return true; }
-    if (act === 'ho-fixed') { await env.run(() => Store.defectFixed(pid, Number(el.getAttribute('data-d'))), '記下了：廠商說修好了'); return true; }
+    if (act === 'ho-bad') { env.nav({ id: pid, tab: 'handover', form: 'ho-defect', item: iid }); return true; }
+    if (act === 'ho-fixed') {
+      const fid = el.getAttribute('data-fid');
+      await env.run(`fix:${fid}`, (reqId) => Store.defectFixed({ id: fid }, { ver: Number(el.getAttribute('data-ver')), date: env.v.today, reqId }), '記下了：廠商說修好了', el);
+      return true;
+    }
     if (act === 'ho-pass') {
       if (!(await env.confirm('你看過了，真的修好了嗎？通過後這個缺失就結案。'))) return true;
-      await env.run(() => Store.defectPass(pid, Number(el.getAttribute('data-d'))), '複查通過');
+      const fid = el.getAttribute('data-fid');
+      await env.run(`pass:${fid}`, (reqId) => Store.defectRecheck({ id: fid }, { ver: Number(el.getAttribute('data-ver')), pass: true, reqId }), '複查通過', el);
       return true;
     }
-    if (act === 'ho-finish') {
-      if (!(await env.confirm('每一項都確認、缺失都結案了。要完成點交嗎？'))) return true;
-      await env.run(() => Store.finishHandover(pid), '點交完成');
-      return true;
-    }
+    if (act === 'ho-nopass') { env.nav({ id: pid, tab: 'handover', form: 'ho-nopass', fid: el.getAttribute('data-fid') }); return true; }
+    if (act === 'ho-station') { env.nav({ id: pid, tab: 'progress', form: 'prog-done', i: '4' }); return true; }
     return false;
   },
   css: `
@@ -120,6 +136,8 @@ export default {
 .eng-ho-t{min-width:0}
 .eng-ho-t p{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px;font-size:calc(14px * var(--fz));color:var(--muted);line-height:1.45}
 .eng-ho-r > .btn{flex:0 0 auto}
+.eng-ho-ra{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:0}
+.eng-ho-ra .eng-link{margin:0}
 .eng-ho-a{flex:0 0 auto;display:flex;align-items:center;gap:8px}
 .eng-ho-a.is-seen{display:grid;grid-template-columns:auto minmax(calc(66px * var(--fz)),auto);gap:12px}
 .eng-ho-a.is-seen > :last-child{justify-self:end}
