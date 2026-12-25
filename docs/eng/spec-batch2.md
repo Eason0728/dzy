@@ -386,7 +386,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 
 只看未清（purged 空）、未作廢的報修單。
 - **派工次數 dispatchN**＝曾經派給這家（有任何一筆 to=sent 且 vendor_id＝這家的事件）的報修單**張數**（同一張派兩次算 1）。後來被退回換別家的也算。
-- **完工天數**（每張已結案的單算一個數，只算給「結案時的廠商」）＝`engDays_(最後一次 to=sent 的 on, 最後一次 to=check 的 on)`，日曆天、含假日、同一天＝0。開始用「派工日」不用報修日（門市報修到派工的等待不算在廠商身上）；結束用「完工待確認」不用結案日（工程部確認慢不算在廠商身上）；退回重修（check→doing→check）用最後一次完工，重修的時間算在廠商身上。
+- **完工天數**（每張已結案的單算一個數，只算給「結案時的廠商」）＝`engDays_(起算日, 完工日)`，日曆天、含假日、同一天＝0。**起算日＝這張單最後一筆 `from_state==='wait' && to_state==='sent'` 的事件的 on**（待處理→已派廠商；跳站時寫的那一筆也算；「處理中退回已派廠商」那筆 to 也是 sent，但 from 不是 wait，**不重算起點**）；**完工日＝最後一筆 `to_state==='check'` 的 on**。開始用「派工日」不用報修日（門市報修到派工的等待不算在廠商身上）；結束用「完工待確認」不用結案日（工程部確認慢不算在廠商身上）；退回重修（check→doing→check）用最後一次完工，重修的時間算在廠商身上。缺起算或完工事件、日期不合法、或算出來小於 0（舊資料補登較早的完工日）的單**不計入平均**、不讓整個統計丟例外；廠商資料卡裡每張單的天數用同一個函式，同樣不會出現負數。
+- 換站的日期下限（`engRepairStep` 的 `on`）＝「目前這一站的日期」與「這張單最後一筆換站／退回事件（repair_step）的日期」取較晚者；早於下限回 `bad_date`（field `on`），白話訊息寫出最早可填哪一天。所以新資料不會出現「12/20 退回、接著 12/5 完工」的倒序時間線（下面 A10 只防舊資料）。
 - **平均完工天數 avgDays**＝`engRound1_(Σ天數 / 張數)`（四捨五入到小數一位）；沒有已結案的單＝null（顯示「—」）。**未結案的不算**，另外給 openN（目前 sent／doing／check 且派給這家）與 doneN（算進平均的張數）。
 
 | # | 情境 | 預期 |
@@ -399,6 +400,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | A6 | 示範水電行有 A1、A2、A4 → 4、0、8 | dispatchN 3（加 A5 則 4）、doneN 3、avgDays 4.0 |
 | A7 | 天數 1、1、2；2、2、1；1、2 | 1.3；1.7；1.5 |
 | A8 | 單 6 派 12/1 完工 12/3 但後來作廢（3.1 不准結案後作廢，這是 check 時作廢） | 不算任何次數 |
+| A9 | 12/1 派、12/2 處理中、12/8 退回已派廠商、12/8 處理中、12/10 完工、結案 | **9 天**（12/1 到 12/10；退回已派廠商那筆 from 不是 wait，不重算起點） |
+| A10 | 12/2 派、12/3 處理中、12/20 退回已派廠商、補登 12/5 完工、12/6 結案（舊資料；新資料因換站日期下限已不可能發生，純函式仍要算對） | **3 天**（12/2 到 12/5；不得算成負數） |
 
 ### 4.5 下次保養日（`engNextDue_(on, cycleMonths, override)`，放 `EngEquip.gs`）
 
@@ -454,6 +457,17 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - `platform/dryrun.js`：`READ_ACTIONS.platform`（`:52-53` 後）加該批讀取；`BATCH_READ_ACTIONS`（`:94`）加 `engExtAlerts`。
 - dzy-minikit `apps/dzy-platform/app.json`：`gas` 與 `gasSource` 在 `gas/Eng.gs` 之後、`gas/Code.gs` 之前依序插 `EngCalc2.gs, EngExt.gs, EngVendor.gs, EngRepair.gs`（第二批）、`EngFee.gs`（第三批）、`EngEquip.gs`（第四批）；`readActions` 加該批讀取（5.5）；`backupExclude` 已有 `eng_*`，不動。`gas/SOURCE.sha256` **不手寫**：用 minikit `kit/bin/sync-gas.sh` 產生，行序＝gas 陣列順序（新檔在 `gas/Eng.gs` 那行之後）。
 - 每支讀取回 `{ok:true,data:{…}}`；每支寫入回 `{ok:true,data:{id, ver, <物件名>: 該物件最新的完整樣子}}`（前端直接換掉手上那份），重送同號回 `{dup:true}`。修改類 ver 必填、req_id 重送判斷同一批規格 I 節。
+
+**後端實際形狀（2F 回寫，行為以 `.gs` 為準；以下補上上面表格沒寫的細節）：**
+- 報修寫入（engRepairCreate／Save／Step／Back／Note／Void）回 `{id, ver, repair, stations, timeline, vendor, docsLink}`（＝engRepairGet 的整包，前端整份換掉）；重送同號另帶 `dup:true`；conflict 的 `current` 也是這一整包。
+- 廠商寫入（engVendorSave／Off）回 `{id, ver, vendor, quotes, repairs}`（＝engVendorGet 的整包）。報價寫入（engVendorQuoteAdd／Void）的 `id`／`ver` 是**報價那一筆**的，另帶 `quote`，同時帶 `vendor, quotes, repairs`。
+- 檔案物件一律 `{id, kind, type, bytes}`；`type` 值域：`pdf`（PDF 文件）／`doc`（其他文件，例：拍成 JPG、PNG 的報價單）／`photo`／`video`。
+- 時間線每筆的 `vendor` 是**廠商名字字串**（廠商被清掉＝「（找不到這家廠商）」），另附 `vendorId`；一次跳多站時，中間站的 `skip:true`（存在 `eng_events.ref_id='skip'`，eng_events 沒有 skip 欄）。
+- 報價備註沒有獨立欄位：併在 `text` 欄存成「標題＋換行＋備註」，輸出時拆成 `title`／`note`。
+- `engRepairList` 的 `all` 最多 500 筆（`closed` 最近 200 筆）。
+- engRepairStep：已派廠商的單換站時帶了不同的 `vendor_id` → `bad_state`（field `vendor_id`，要換廠商先退回待處理）；換站日期下限見 4.4。
+- `engExtMe` 另回 `settingsAt{key: updated_at}`（設定存檔的 `expected_at` 用它）。
+- `engExtAlerts` 掛鉤（`engRepairAlerts_`／`engFeeAlerts_`／`engEquipAlerts_`）各回 `{badge, items[]}`，`badge`＝error＋warn 的則數；`items` 每則 `{level, when, text, sub, view, params}`。
 
 ### 5.1 共用（EngExt.gs；第二批）
 
@@ -526,7 +540,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | engMaintAdd | 寫 | id(EN), equip_id, on, vendor_id?, note?, photos?, next_due? | 同上 | eng_events（maint）、eng_equip、eng_files（maint）、eng_log | bad_date、vendor_off、bad_state |
 | engMaintVoid | 寫 | id, ver, req_id, reason | 同上 | eng_events、eng_equip、eng_log | reason_required、bad_state |
 
-`engEquipCheck_(st, equipId, site)`：給報修用；設備存在、state≠void、`engSiteKey_` 與報修單相同 → true。第四批上線前（函式不存在）報修的 equip_id 一律要空，否則 bad_request field equip_id。
+`engEquipCheck_(st, equipId, site)`：給報修用；**存在、使用中（非報廢、非作廢）、同店**才可連 → true（同店＝`engSiteKey_` 與報修單相同）。第四批上線前（函式不存在）報修的 equip_id 一律要空，否則 bad_request field equip_id。
 
 ### 5.6 數量與要加進 readActions 的清單
 
@@ -670,7 +684,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | 包 | 大小 | 只准改／新增的檔 | 測試（新檔） | 驗收指令 |
 |---|---|---|---|---|
 | **2A 共用後端＋登記** | 中 | 新：`apps-script/platform/EngExt.gs`、`EngCalc2.gs`。改：`Eng.gs`（只限 2.3 的常數與 `engFileReadable_` 一行掛鉤）、`EngFiles.gs`（只限 `ENG_FILE_BOUND_TYPES`、`engFilesRule_` 的 video）、`Code.gs`（第二批 14＋6 支一次登記，handler 名稱照本規格）、`platform/dryrun.js`、`test/eng-world.mjs`（SRC 加 6 個新 .gs，用 `fs.existsSync` 包住，第三、四批不用再改）；minikit：`apps/dzy-platform/app.json`、`gas/*`（sync-gas.sh 產生） | `test/eng-calc2.test.mjs`（4.1–4.6 共用函式算例）、`test/eng-ext.mock.test.mjs`（開關、not_open、setup 只補不覆蓋、purge 只清該功能、undo、golive 把關、settings）、`test/eng-ext-backup-sheets.test.mjs`（三個功能建出的表全是 eng_ 開頭、第一批 engSetup 仍剛好 15 張） | `node test/eng-calc2.test.mjs && node test/eng-ext.mock.test.mjs && node test/eng-ext-backup-sheets.test.mjs && node test/eng.mock.test.mjs && node test/eng-backup-sheets.test.mjs && node test/batch-read.mock.test.mjs` |
-| **2B 廠商＋報修後端** | 大 | 新：`EngVendor.gs`、`EngRepair.gs` | `test/eng-repair.mock.test.mjs`（3.1、3.2 每個擋點、跳站、退回、結案後只能備註、冪等、conflict、錯誤時全表快照不變）、`test/eng-repair-calc.test.mjs`（A1–A8、T6）、`test/eng-ext-perms.mock.test.mjs`（營、財、無權限、非管且未開放各打每一支新 action） | `node test/eng-repair.mock.test.mjs && node test/eng-repair-calc.test.mjs && node test/eng-ext-perms.mock.test.mjs` |
+| **2B 廠商＋報修後端** | 大 | 新：`EngVendor.gs`、`EngRepair.gs` | `test/eng-repair.mock.test.mjs`（3.1、3.2 每個擋點、跳站、退回、結案後只能備註、冪等、conflict、錯誤時全表快照不變）、`test/eng-repair-calc.test.mjs`（A1–A10、T6）、`test/eng-ext-perms.mock.test.mjs`（營、財、無權限、非管且未開放各打每一支新 action） | `node test/eng-repair.mock.test.mjs && node test/eng-repair-calc.test.mjs && node test/eng-ext-perms.mock.test.mjs` |
 | **2C 前端** | 大 | 新：`modules/eng-repair/**`、`modules/eng-shared/ext-api.js`、`ext-launch.js`、`ext-pick.js`、`ext-style.js`、`assets/icons/eng-repair.png`、`test/e2e/eng_ext_backend.mjs`、`test/e2e/e2e_eng_repair.py`。改：`platform/registry.js`（一行）、`platform/line-icons.js`、`tools/make-icons.py`、`platform/preload-map.js`（gen）、`apps-script/platform/AiHelpPages.gs`（gen） | `test/eng-repair-ui.test.mjs`（畫面函式、空狀態、錯誤字、連點、manifest 用試用碼） | `node test/eng-repair-ui.test.mjs && node test/preload-map.test.mjs && node test/ai-help.mock.test.mjs && node test/manifest.test.mjs`；390／1280 截圖 |
 | **2D 影片上傳**（M5，可不做） | 小～中 | minikit：`apps/dzy-platform/eng-files.js`（video 的 begin 檢查、end 驗 `ftyp`、`MIME_OF`、讀回副檔名、備份與雲端的副檔名）。dzy：`modules/eng-shared/files.js`（precheck／kindOfFile 收影片、超過 20MB 提示） | minikit `test/apps/eng-files-video.test.js`；dzy `test/eng-files-video.test.mjs` | 同左逐支 `node`；minikit `test/apps/eng-files.test.js` 照過 |
 | **2E 變更單廠商可挑**（可不做） | 小 | `modules/eng-shared/forms.js`（只限變更單表單的廠商那一格：多一排「從廠商名單挑」膠囊，點了把名稱填進文字格，仍可手打；工且 repair 功能 open 時才出現） | `test/eng-change-vendor-pick.test.mjs` | `node test/eng-change-vendor-pick.test.mjs && node test/eng-ui.test.mjs` |
@@ -710,7 +724,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 - [ ] R-02 營、財、無權限各打第二批 20 支 → 全部 `forbidden`（engExtMe 也是）；回應全文掃描沒有金額樣式、`0900-`、廠商名、`EW-`／`ER-` 編號（`test/eng-ext-perms.mock.test.mjs`）。
 - [ ] R-03 試跑模式：前端開試跑 → 新增報修按存檔 → 顯示「試跑模式：這次沒有真的存下去」，`eng_repairs` 列數不變；讀取正常。
 - [ ] R-04 試用期建的報修、廠商、處理紀錄 `test=TRUE`；正式後新建的 `test=FALSE`（就算第一批 `live` 早已是 TRUE）。
-- [ ] R-05 engExtPurge feature=repair：只清 eng_vendors、eng_repairs、eng_events 的報修類 test 列與綁到它們的檔；**第一批 15 張表每一格前後快照相同**、第一批 `purge:` 紀錄不變。undo 救回後狀態原樣。
+- [ ] R-05 engExtPurge feature=repair：只清 eng_vendors、eng_repairs、eng_events 的報修類 test 列與綁到它們的檔；**第一批 15 張表裡，12 張每一格前後快照相同**（實際設計：清測試資料時 `eng_log` 會多一筆操作紀錄、`eng_settings` 會多這次清除的紀錄 key〔`fpurge:repair:…`〕、`eng_files` 只動第二批綁定的檔〔報修、處理紀錄、報價〕，其餘 12 張表逐格不變）、第一批 `purge:` 紀錄不變。undo 救回後狀態原樣。
 - [ ] R-06 還有 test 列時 engExtGoLive → `test_rows_left`＋各表筆數；清完再按 → live；之後 purge → `already_live`。第一批 engMe 的 `live`、`liveAt` 不變。
 - [ ] R-07 部署第二批後端、**還沒初始化**時：第一批 engMe、engProjectList、engAlerts 照常（不會 not_inited）；`node test/eng.mock.test.mjs`、`eng-perms.mock.test.mjs`、`eng-files.mock.test.mjs`、`eng-backup-sheets.test.mjs`、`eng-calc.test.mjs` 全過。
 - [ ] R-08 建單沒照片 → `need_photo`；只有影片 → `need_photo`；照片 1 張 → ok、檔案綁成 `repair`。
@@ -730,7 +744,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 - [ ] R-22 檔案讀回：工讀得到報修照片；營、財 `eng-file-get` 同一檔號 → forbidden；報修被清測試後連工也 forbidden。
 - [ ] V-01 新增同名廠商（大小寫、空白不同）→ `dup_name` field name。
 - [ ] V-02 停用廠商：派工選單不出現；舊報修單照樣顯示廠商名與電話；恢復使用後又出現。
-- [ ] V-03 統計＝A1–A8 算例（`test/eng-repair-calc.test.mjs`），畫面 V1 顯示「派工 3 次・平均 4.0 天」。
+- [ ] V-03 統計＝A1–A10 算例（`test/eng-repair-calc.test.mjs`），畫面 V1 顯示「派工 3 次・平均 4.0 天」。
 - [ ] V-04 報價：金額送 `"38,000"` → amount_invalid；附 PDF → 綁成 vendor_quote、工點得開。
 - [ ] V-05 電話 `0900-000-002` 存回來開頭 0 還在；顯示成 `tel:` 連結。
 - [ ] V-06（2E 做時）變更單表單可從廠商名單挑也可手打；財看變更單仍看到廠商名；第一批 `eng-ui.test.mjs` 過。

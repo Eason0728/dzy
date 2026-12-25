@@ -85,7 +85,8 @@ export function ticketList(rows, st, filter) {
   if (!base.length) {
     if (filter === 'closed') return U.empty('還沒有已結案的報修', '結案的報修單會收在這裡，可以回頭查');
     if (filter === 'void') return U.empty('沒有作廢的報修單', '');
-    return U.empty('目前沒有進行中的報修', '門市用 LINE 報修時，按下面的「新增報修」幫他們建單', U.btn('新增報修', 'rp-new', { kind: 'primary' }));
+    // 底部固定列（listPage）已經有「新增報修」，這裡不再放第二顆
+    return U.empty('目前沒有進行中的報修', '門市用 LINE 報修時，按下面的「新增報修」幫他們建單');
   }
   if (!shown.length) return U.card(U.none(st.q ? `沒有符合「${E(st.q)}」的報修單` : '這一類目前沒有報修單'));
   return U.card(shown.map(ticketRow).join(''));
