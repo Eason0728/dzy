@@ -93,6 +93,13 @@ export function mountMonth(el, ctx) {
   const here = (store, month) => alive && store === sel.store && month === sel.month;
   const storeName = (id) => { const s = storeOptions(settings, false).filter((x) => x.store_id === id)[0]; return s ? s.name : id; };
   const accOf = (id) => (data.accounts || accounts).filter((a) => a.acc_id === id)[0] || null;
+  // 當日損益（估）卡片：getDailyPnl 回 enabled:true 才出現。views/daily.js 延後載入（不進預載清單），載不到＝沒有這張卡，原頁不受影響
+  let daily = null;
+  import('./daily.js').then((m) => {
+    if (!alive) return;
+    daily = m.createDaily(ctx, { nameOf: (id) => { const a = data && accOf(id); return a ? showName(a.name) : id; }, thisMonth: () => currentMonth() });
+    if (data && dataKey === sel.store + '|' + sel.month) { daily.attach(q('[data-role="pm-daily-slot"]')); daily.load(sel.store, sel.month, false); }
+  }).catch(() => { /* 沒有這張卡 */ });
   const findRow = (id) => { let r = null; sheet.groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((x) => { if (x.id === id || (x.last && x.last.id === id)) r = x; }))); return r; };
 
   // ---------- 畫面 ----------
@@ -170,7 +177,7 @@ export function mountMonth(el, ctx) {
       <div data-k="income"><span>收入</span><b>${esc(fmtInt(sheet.income))}</b></div>
       <div data-k="expense"><span>支出</span><b>${esc(fmtInt(sheet.expense))}</b>${!sheet.own && sheet.income > 0 ? `<small>占收入 ${Math.round(sheet.expense / sheet.income * 100)}%</small>` : ''}</div>
       <div data-k="net"${card.neg ? ' class="neg"' : ''}><span>${esc(card.title)}</span><b>${esc(card.big)}</b><small>${esc(card.small)}</small></div>
-      ${writer ? `<div data-k="missing"${miss.length ? ' class="todo"' : ''}><span>還缺</span><b>${miss.length} 項</b>${miss.length && editable ? `<button type="button" class="pm-link" data-act="jump" data-acc="${esc(miss[0].id)}">從第一項開始填</button>` : ''}</div>` : ''}</div>`;
+      ${writer ? `<div data-k="missing"${miss.length ? ' class="todo"' : ''}><span>還缺</span><b>${miss.length} 項</b>${miss.length && editable ? `<button type="button" class="pm-link" data-act="jump" data-acc="${esc(miss[0].id)}">從第一項開始填</button>` : ''}</div>` : ''}</div><div data-role="pm-daily-slot"></div>`;
     const lines = `<div class="pm-grp" data-role="pm-result">${sheet.lines.map((l) => `<div class="pm-res${l[2] ? ' t' : ''}"><span>${esc(l[0])}</span><span>${esc(fmtInt(l[1]))}</span></div>`).join('')}</div>`;
     const groups = sheet.groups.filter((g) => writer || g.sum).map(groupHtml).join('');
     if (!writer) return h + groups + lines;
@@ -203,6 +210,7 @@ export function mountMonth(el, ctx) {
     rendering = true;
     if (slot) slot.el.remove();
     b.innerHTML = bodyHtml();
+    if (daily) daily.attach(b.querySelector('[data-role="pm-daily-slot"]'));
     if (slot) {
       const a = b.querySelector(slot.anchor);
       if (a && editable | slot.kind === 'panel') { a.after(slot.el); if (slot.fill) slot.fill(); } else slot = null;
@@ -231,6 +239,7 @@ export function mountMonth(el, ctx) {
     dataKey = store + '|' + month;
     Object.keys(rowOf).forEach((k) => { delete rowOf[k]; });
     render();
+    if (daily) daily.load(store, month, !!(opts && opts.keep));   // getMonth 先畫完，這張卡才另外讀
   }
 
   // ---------- 格子：離開就存 ----------
@@ -688,6 +697,7 @@ export function mountMonth(el, ctx) {
     const act = document.activeElement;
     if (act && el.contains(act) && act.dataset.cell) commit(act);      // 還停在格子裡就切走：照樣存
     alive = false;
+    if (daily) daily.destroy();
     clearTimeout(reloadTimer);
     offMp();
     on.forEach((x) => el.removeEventListener(x[0], x[1]));
