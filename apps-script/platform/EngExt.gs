@@ -189,12 +189,275 @@ function engExtFileReadable_(c, roles, st, fileRow) {
 }
 
 // ============================================================
-// handler（Code.gs 的分派呼叫）：這個 commit 先是空殼，完整實作在下一個 commit
+// 設定值（eng_settings）讀寫小工具
 // ============================================================
 
-function handleEngExtMe_(token, payload) { return engFail_('bad_request', '尚未實作'); }
-function handleEngExtAlerts_(token) { return engFail_('bad_request', '尚未實作'); }
-function handleEngExtSetup_(token, p) { return engFail_('bad_request', '尚未實作'); }
-function handleEngExtGoLive_(token, p) { return engFail_('bad_request', '尚未實作'); }
-function handleEngExtPurge_(token, p) { return engFail_('bad_request', '尚未實作'); }
-function handleEngExtSettingSave_(token, p) { return engFail_('bad_request', '尚未實作'); }
+/** 清單類設定（skills、equip_cats）→ [{code,name,off}]；壞掉或沒有＝空陣列 */
+function engExtList_(st, key) {
+  var s = engSetting_(st, key), out = [];
+  if (!s || !s.value) return out;
+  try {
+    var a = JSON.parse(String(s.value));
+    if (Array.isArray(a)) a.forEach(function (x) {
+      if (x && typeof x === 'object' && engStr_(x.code)) out.push({ code: engStr_(x.code), name: engStr_(x.name), off: x.off === true });
+    });
+  } catch (e) { /* 壞掉當空 */ }
+  return out;
+}
+/** 數字類設定（repair_slow_days、fee_due_days、equip_remind_days）→ 整數；沒有或超出範圍＝預設值 */
+function engExtNum_(st, key) {
+  var d = ENG_EXT_NUM_SETTINGS[key], s = engSetting_(st, key);
+  if (!d) return null;
+  var n = s ? Number(s.value) : NaN;
+  return (isFinite(n) && n % 1 === 0 && n >= d.min && n <= d.max) ? n : d.def;
+}
+/** 建表時補進 eng_settings 的種子值 */
+function engExtSeedValue_(key) {
+  if (key === 'skills') return JSON.stringify(ENG_EXT_SKILLS_DEFAULT.map(function (n, i) { return { code: 's' + (i < 9 ? '0' : '') + (i + 1), name: n, off: false }; }));
+  if (key === 'equip_cats') return JSON.stringify(ENG_EXT_EQUIP_CATS_DEFAULT);
+  if (ENG_EXT_NUM_SETTINGS[key]) return String(ENG_EXT_NUM_SETTINGS[key].def);
+  return '';
+}
+function engExtSettingAt_(st, key) { var s = engSetting_(st, key); return s ? engStr_(s.updated_at) : ''; }
+
+// ============================================================
+// engExtMe：給前端一次拿齊（工；不看開關，要告訴非管「還沒開放」）
+// ============================================================
+
+function handleEngExtMe_(token, payload) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  var st = engStore_();
+  var features = {};
+  ENG_EXT_FEATURE_ORDER.forEach(function (f) {
+    var inited = engExtInited_(f), live = inited && engExtLive_(st, f);
+    features[f] = { inited: inited, live: live, liveAt: live ? engExtLiveAt_(st, f) : '', open: !!c.isAdmin || live };
+  });
+  var settings = { repairSlowDays: engExtNum_(st, 'repair_slow_days'), feeDueDays: engExtNum_(st, 'fee_due_days'), equipRemindDays: engExtNum_(st, 'equip_remind_days') };
+  var at = {};
+  Object.keys(ENG_EXT_SETTING_FEAT).forEach(function (k) { at[k] = engExtSettingAt_(st, k); });   // 存設定時帶回 expected_at 用（規格 5.1 的 expected_at 要有地方拿）
+  return { ok: true, data: {
+    today: c.today, isAdmin: !!c.isAdmin, features: features,
+    sites: engSites_(c, st), skills: engExtList_(st, 'skills'), equipCats: engExtList_(st, 'equip_cats'),
+    settings: settings, settingsAt: at,
+    limits: { partBytes: 184320, photoMax: 184320, docMax: 20971520, videoMax: 20971520 }
+  } };
+}
+
+// ============================================================
+// engExtAlerts：首頁提醒與 badge（三個模組合計只打一次；batchRead 白名單）
+// 只含「已初始化且對此人 open」的功能；各功能的 engXxxAlerts_ 還沒進來＝空的一塊（badge 0）
+// 讀不到就拋錯（不吞掉）：前端 badge() 要看得到失敗，不能把壞掉當成 0（spec.md §4.6 2026-11-10 規則）
+// ============================================================
+
+function handleEngExtAlerts_(token) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  var st = engStore_();
+  var out = {};
+  ENG_EXT_FEATURE_ORDER.forEach(function (f) {
+    if (!engExtInited_(f)) return;
+    if (!c.isAdmin && !engExtLive_(st, f)) return;
+    c.feat = f; c.st = st;
+    var r = null;
+    if (f === 'repair' && typeof engRepairAlerts_ === 'function') r = engRepairAlerts_(c, st);
+    else if (f === 'fee' && typeof engFeeAlerts_ === 'function') r = engFeeAlerts_(c, st);
+    else if (f === 'equip' && typeof engEquipAlerts_ === 'function') r = engEquipAlerts_(c, st);
+    var items = r && Array.isArray(r.items) ? r.items : [];
+    out[f] = { badge: r && typeof r.badge === 'number' ? r.badge : 0, items: items };
+  });
+  return { ok: true, data: out };
+}
+
+// ============================================================
+// engExtSetup：建該功能的表、補設定種子（只補不覆蓋；只有管）
+// ============================================================
+
+function handleEngExtSetup_(token, p) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  if (!c.isAdmin) return engFail_('forbidden', '只有系統管理者可以初始化');
+  var feat = engStr_(p && p.feature), def = engExtDef_(feat);
+  if (!def) return engFail_('bad_request', '功能代號錯誤', { field: 'feature' });
+  return engWithLock_(function () {
+    try {
+      var ss = SpreadsheetApp.getActive(), created = [], seeded = [];
+      def.tables.forEach(function (n) {
+        if (!ss.getSheetByName(n)) created.push(n);
+        stfEnsureSheet_(ss, n, engHeaders_(n), []);
+      });
+      var st = engStore_();
+      def.seeds.forEach(function (k) {
+        if (!engSetting_(st, k)) { engSetSetting_(st, c, k, engExtSeedValue_(k)); seeded.push(k); }
+      });
+      if (created.length || seeded.length) engLog_(st, c, 'engExtSetup', '', feat, '初始化' + def.name + '：建 ' + created.length + ' 張表、補 ' + seeded.length + ' 項設定');
+      return { ok: true, data: { feature: feat, created: created, seeded: seeded } };
+    } catch (e) { return engFail_('bad_request', String(e && e.message || e)); }
+  });
+}
+
+// ============================================================
+// engExtGoLive、engExtPurge：照第一批 handleEngGoLive_／handleEngPurgeTest_，範圍只取該功能（spec 2.5）
+// ============================================================
+
+/** 該功能範圍內還沒清掉的測試列：{tables:{表:筆數}, total} */
+function engExtTestLeft_(st, feat) {
+  var def = engExtDef_(feat), out = {}, total = 0;
+  def.purge.forEach(function (pt) {
+    var n = st.all(pt.table).filter(function (o) {
+      return o.test === true && o.purged === '' && (!pt.types || pt.types.indexOf(o.type) !== -1);
+    }).length;
+    if (n) { out[pt.table] = (out[pt.table] || 0) + n; total += n; }
+  });
+  return { tables: out, total: total };
+}
+
+function handleEngExtGoLive_(token, p) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  if (!c.isAdmin) return engFail_('forbidden', '只有系統管理者可以開始正式使用');
+  p = p || {};
+  var feat = engStr_(p.feature), def = engExtDef_(feat);
+  if (!def) return engFail_('bad_request', '功能代號錯誤', { field: 'feature' });
+  if (p.confirm !== ENG_LIVE_CONFIRM) return engFail_('bad_request', '請輸入「' + ENG_LIVE_CONFIRM + '」確認');
+  return engWithLock_(function () {
+    var st = engStore_();
+    if (!engExtInited_(feat)) return engFail_('not_inited', def.name + '還沒初始化，請先打開一次');
+    if (engExtLive_(st, feat)) return { ok: true, data: { feature: feat, live: true, liveAt: engExtLiveAt_(st, feat), already: true } };
+    var left = engExtTestLeft_(st, feat);
+    if (left.total) return engFail_('test_rows_left', '還有 ' + left.total + ' 筆測試資料沒清掉，請先清除測試資料', { tables: left.tables });
+    engSetSetting_(st, c, 'live_' + feat, 'TRUE');
+    engSetSetting_(st, c, 'live_' + feat + '_at', c.today);
+    engLog_(st, c, 'engExtGoLive', '', feat, def.name + '開始正式使用');
+    return { ok: true, data: { feature: feat, live: true, liveAt: c.today } };
+  });
+}
+
+function engExtBatchOk_(s) { return typeof s === 'string' && /^FB-[0-9A-Z]{6,12}-[0-9A-Z]{4}$/.test(s); }
+
+function handleEngExtPurge_(token, p) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  if (!c.isAdmin) return engFail_('forbidden', '只有系統管理者可以清除測試資料');
+  p = p || {};
+  var feat = engStr_(p.feature), def = engExtDef_(feat);
+  if (!def) return engFail_('bad_request', '功能代號錯誤', { field: 'feature' });
+  var undo = engStr_(p.undo_batch);
+  if (!undo && p.confirm !== ENG_PURGE_CONFIRM) return engFail_('bad_request', '請輸入「' + ENG_PURGE_CONFIRM + '」確認');
+  return engWithLock_(function () {
+    var st = engStore_();
+    if (!engExtInited_(feat)) return engFail_('not_inited', def.name + '還沒初始化，請先打開一次');
+    if (engExtLive_(st, feat)) return engFail_('already_live', '已經開始正式使用，不能再清測試資料或救回');
+    var counts = {}, recKey = function (b) { return 'fpurge:' + feat + ':' + b; };
+    if (undo) {
+      if (!engExtBatchOk_(undo)) return engFail_('bad_request', '批次編號格式錯誤');
+      if (!engSetting_(st, recKey(undo))) return engFail_('not_found', '找不到這個批次');
+      if (engSetting_(st, recKey(undo) + ':undone')) return { ok: true, data: { feature: feat, batch: undo, restored: {}, already: true } };
+      def.purge.forEach(function (pt) {
+        st.all(pt.table).forEach(function (o) {
+          if (o.purged !== undo || (pt.types && pt.types.indexOf(o.type) === -1)) return;
+          o.purged = ''; st.save(pt.table, o); counts[pt.table] = (counts[pt.table] || 0) + 1;
+        });
+      });
+      var fileIds = [];
+      st.all('eng_settings').forEach(function (s) {
+        if (s.key.indexOf(recKey(undo) + ':f') === 0) { try { fileIds = fileIds.concat(JSON.parse(s.value)); } catch (e) { /* 略過壞掉的 */ } }
+      });
+      var fset = {};
+      fileIds.forEach(function (x) { fset[x] = true; });
+      st.all('eng_files').forEach(function (f) {
+        if (fset[f.id] && f.purged === undo) { engFilePurgeWrite_(st, f._row, ''); f.purged = ''; counts.eng_files = (counts.eng_files || 0) + 1; }
+      });
+      engSetSetting_(st, c, recKey(undo) + ':undone', engNowIso_());
+      engLog_(st, c, 'engExtPurgeUndo', '', undo, '救回' + def.name + '測試資料批次 ' + undo);
+      return { ok: true, data: { feature: feat, batch: undo, restored: counts } };
+    }
+    var batch = engNewId_('FB', null), ids = {};
+    def.purge.forEach(function (pt) {
+      st.all(pt.table).forEach(function (o) {
+        if (o.test !== true || o.purged !== '' || (pt.types && pt.types.indexOf(o.type) === -1)) return;
+        o.purged = batch; st.save(pt.table, o); counts[pt.table] = (counts[pt.table] || 0) + 1; ids[o.id] = true;
+      });
+    });
+    // 綁到被清掉的資料的檔（只算這個功能的綁定類型）：一起隱藏（磁碟檔留著、讀不到）；批次紀錄存檔號，undo 才救得回
+    var files = [];
+    st.all('eng_files').forEach(function (f) {
+      if (f.purged === '' && def.bound.indexOf(f.bound_type) !== -1 && ids[f.bound_id]) { engFilePurgeWrite_(st, f._row, batch); f.purged = batch; files.push(f.id); }
+    });
+    if (files.length) counts.eng_files = files.length;
+    engSetSetting_(st, c, recKey(batch), JSON.stringify({ at: engNowIso_(), counts: counts }));
+    for (var i = 0, n = 0; i < files.length; i += 1500, n++) engSetSetting_(st, c, recKey(batch) + ':f' + n, JSON.stringify(files.slice(i, i + 1500)));
+    engLog_(st, c, 'engExtPurge', '', batch, '清除' + def.name + '測試資料批次 ' + batch);
+    return { ok: true, data: { feature: feat, batch: batch, purged: counts } };
+  });
+}
+
+// ============================================================
+// engExtSettingSave：改專長類別、設備類別、提醒天數、付款期限（工；依 key 對應的功能過 engExtEnter_）
+// 清單類（skills、equip_cats）：代號由後端產生、只可停用不可刪（舊資料還指著它）
+// ============================================================
+
+function engExtListNormalize_(key, cur, input) {
+  var bad = function (msg) { return engFail_('bad_request', msg, { field: 'value' }); };
+  if (!Array.isArray(input)) return bad('清單格式錯誤');
+  if (input.length > ENG_EXT_LIST_MAX) return bad('最多 ' + ENG_EXT_LIST_MAX + ' 項');
+  var curCodes = {}, seenCode = {}, seenName = {}, maxN = 0, prefix = key === 'skills' ? 's' : 'q', list = [];
+  cur.forEach(function (x) { curCodes[x.code] = true; });
+  Object.keys(curCodes).concat(input.map(function (x) { return x && typeof x === 'object' ? engStr_(x.code) : ''; })).forEach(function (cd) {
+    var m = new RegExp('^' + prefix + '(\\d+)$').exec(cd);
+    if (m && +m[1] > maxN) maxN = +m[1];
+  });
+  for (var i = 0; i < input.length; i++) {
+    var x = input[i];
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return bad('清單格式錯誤');
+    var name = engStr_(x.name), code = engStr_(x.code);
+    if (!name || engTextLen_(name) > ENG_EXT_NAME_MAX) return bad('名稱要 1～' + ENG_EXT_NAME_MAX + ' 字');
+    if (x.off !== undefined && typeof x.off !== 'boolean') return bad('停用欄位格式錯誤');
+    if (code) {
+      if (!curCodes[code]) return bad('找不到這個代號：' + code);
+      if (seenCode[code]) return bad('代號重複');
+      seenCode[code] = true;
+    }
+    var nk = name.toLowerCase();
+    if (seenName[nk]) return bad('「' + name + '」重複了');
+    seenName[nk] = true;
+    list.push({ code: code, name: name, off: x.off === true });
+  }
+  var lost = Object.keys(curCodes).filter(function (cd) { return !seenCode[cd]; });
+  if (lost.length) return bad('既有的項目不能刪除，只能停用');
+  list.forEach(function (x) { if (!x.code) { maxN++; x.code = prefix + (maxN < 10 ? '0' : '') + maxN; } });
+  if (key === 'equip_cats' && !list.some(function (x) { return !x.off; })) return bad('至少要留一個沒停用的類別');
+  return { ok: true, list: list };
+}
+
+function handleEngExtSettingSave_(token, p) {
+  p = p || {};
+  var key = engStr_(p.key), feat = Object.prototype.hasOwnProperty.call(ENG_EXT_SETTING_FEAT, key) ? ENG_EXT_SETTING_FEAT[key] : '';
+  if (!feat) {
+    var c0 = engEnter_(token, 'edit');
+    return c0.ok ? engFail_('bad_request', '設定項目錯誤', { field: 'key' }) : c0;
+  }
+  var c = engExtEnter_(token, feat);
+  if (!c.ok) return c;
+  var isList = key === 'skills' || key === 'equip_cats', num = ENG_EXT_NUM_SETTINGS[key], n = null;
+  if (!isList) {
+    var v = p.value;
+    n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d{1,3}$/.test(v.trim()) ? Number(v.trim()) : NaN);
+    if (!isFinite(n) || n % 1 !== 0 || n < num.min || n > num.max) return engFail_('bad_request', num.label + '要填 ' + num.min + '～' + num.max + ' 的整數', { field: 'value' });
+  }
+  return engWithLock_(function () {
+    var st = engStore_();
+    var curAt = engExtSettingAt_(st, key);
+    var shown = function () { return isList ? engExtList_(st, key) : engExtNum_(st, key); };
+    if (engStr_(p.expected_at) !== curAt) return engFail_('conflict', '剛被別人改過，已更新成最新的', { current: { key: key, value: shown(), updatedAt: curAt } });
+    var value;
+    if (isList) {
+      var r = engExtListNormalize_(key, engExtList_(st, key), p.value);
+      if (!r.ok) return r;
+      value = JSON.stringify(r.list);
+    } else value = String(n);
+    engSetSetting_(st, c, key, value);
+    engLog_(st, c, 'engExtSettingSave', '', key, '改設定 ' + key);
+    return { ok: true, data: { key: key, value: shown(), updatedAt: engExtSettingAt_(st, key) } };
+  });
+}
