@@ -16,6 +16,7 @@ import * as Launch from '../eng-shared/ext-launch.js';
 import * as D from './data.js';
 import * as S from './screens.js';
 import * as Forms from './forms.js';
+import * as Player from './player.js';
 
 /** 畫面狀態（篩選選到哪）。放在模組記憶體，離開模組就清掉 */
 const st = { tickets: { filter: 'open', sub: '', q: '' }, vendors: { q: '', skill: '', showOff: false }, launch: {} };
@@ -131,7 +132,10 @@ async function render(el, ctx, force) {
         case 'rp-kpi': { const k = b.getAttribute('data-v'); st.tickets.sub = st.tickets.sub === k ? '' : k; env.rerender(); return; }
         case 'rp-dispatch': case 'rp-edit': case 'rp-back': case 'rp-note': case 'rp-void': go({ form: act, id }); return;
         case 'rp-step': go({ form: 'rp-step', id, to: b.getAttribute('data-to') }); return;
-        case 'rp-openfile': await env.openFile(b.getAttribute('data-id')); return;
+        case 'rp-openfile':
+          if (b.hasAttribute('data-video')) await Player.openVideo(ctx, b.getAttribute('data-id'));      // 影片：頁內播放器
+          else await env.openFile(b.getAttribute('data-id'));                                              // 圖面、報價單 PDF：開新分頁
+          return;
         case 'vd-new': go({ form: 'vd-new' }, 'vendors'); return;
         case 'vd-edit': case 'vd-quote': go({ form: act, id }, 'vendors'); return;
         case 'vd-qvoid': go({ form: 'vd-qvoid', id, q: b.getAttribute('data-id') }, 'vendors'); return;
@@ -171,7 +175,7 @@ export default {
   mount(el, ctx) {
     currentEl = el;
     render(el, ctx);
-    return function unmount() { seq += 1; runCleanup(); F.revokeAll(); currentEl = null; };
+    return function unmount() { seq += 1; runCleanup(); Player.closePlayer(); F.revokeAll(); currentEl = null; };
   },
   onRoute(ctx) {
     if (currentEl) render(currentEl, ctx);

@@ -17,6 +17,8 @@ const digits = (s) => String(s == null ? '' : s).replace(/[^\d+]/g, '');
 const idsOf = (list) => (Array.isArray(list) ? list : []).map((f) => (f && typeof f === 'object' ? f.id : f)).filter(Boolean);
 const isPhotoFile = (f) => { if (!f || typeof f !== 'object') return true; const k = String(f.kind || f.type || '').toLowerCase(); return !k || k === 'photo' || k === 'image' || k.indexOf('image/') === 0; };
 const isVideoFile = (f) => !!f && typeof f === 'object' && /video/i.test(String(f.kind || f.type || ''));
+/** 「看影片」：data-video 讓 index.js 走頁內播放器（player.js），不是開新分頁。data-act 維持 rp-openfile（文件／圖面照舊開新分頁） */
+const vidBtn = (f) => `<button type="button" class="eng-link" data-act="rp-openfile" data-video="1" data-id="${E(f.id)}">${U.icon.video}<span>看影片</span></button>`;
 const nameOf = (x) => (x && typeof x === 'object' ? x.name || '' : String(x || ''));
 /** '2027-01-11T02:10:00Z' → '10:10'（台北時間）；不是時間字串回空 */
 export function hm(at) {
@@ -161,7 +163,7 @@ export function timelineHtml(list) {
     const by = [t.by ? E(t.by) : '', hm(t.at)].filter(Boolean).join('・');
     const files = (t.files || []);
     const photos = U.thumbs(idsOf(files.filter(isPhotoFile)));
-    const vids = files.filter(isVideoFile).map((f) => `<button type="button" class="eng-link" data-act="rp-openfile" data-id="${E(f.id)}">${U.icon.file}<span>看影片</span></button>`).join('');
+    const vids = files.filter(isVideoFile).map(vidBtn).join('');
     if (t.type === 'repair_note') {
       return U.row({ title: '處理紀錄', sub: by, right: t.on ? C.dw(t.on) : '', below: (t.text ? `<span class="eng-pre">${E(t.text)}</span>` : '') + photos + vids });
     }
@@ -239,7 +241,7 @@ export function detailPage(v, d) {
     stationsHtml(r, d.stations),
     next,
     vendorCard(d.vendor, r.state),
-    photos.length || vids.length ? U.card(U.cardHead('報修照片', `${photos.length + vids.length} 個`) + `<div class="eng-pad">${U.thumbs(idsOf(photos))}${vids.map((f) => `<button type="button" class="eng-link" data-act="rp-openfile" data-id="${E(f.id)}">${U.icon.file}<span>看影片</span></button>`).join('')}</div>`) : '',
+    photos.length || vids.length ? U.card(U.cardHead('報修照片', `${photos.length + vids.length} 個`) + `<div class="eng-pad">${U.thumbs(idsOf(photos))}${vids.map(vidBtn).join('')}</div>`) : '',
     U.card(U.cardHead('處理紀錄', (d.timeline || []).length ? `${d.timeline.length} 筆` : '') + `<div class="eng-tlr">${timelineHtml(d.timeline)}</div>`),
     noteBtn,
     equip,

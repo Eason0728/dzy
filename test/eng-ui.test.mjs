@@ -505,6 +505,15 @@ await t('開變更單：有「廠商報價單」上傳（選填）與「存檔�
   assert.equal(f['chg-new'].missing({ title: 'a', amt: '100', vendor: 'b' }, null, { ok: 0 }), '', '報價單不傳也能存');
   assert.ok(!f['chg-edit'].html().includes('data-name="quote"') && !f['chg-edit'].html().includes('存檔後會是'), '改單沒有報價單與開單說明');
 });
+await t('變更單表單沒有廠商名單可挑時（d 沒帶、或空名單）：HTML 與改「從廠商名單挑」之前一字不差（挑選區只在報修已正式使用、有使用中廠商時才出現；詳見 eng-change-vendor-pick.test.mjs）', async () => {
+  const before = JSON.parse((await import('node:fs')).readFileSync(new URL('./fixtures/eng-chgform-before.json', import.meta.url), 'utf8'));
+  const norm = (h) => String(h).replace(/(eng-f-[A-Za-z]+)-\d+/g, '$1-N');
+  const f = FORMS_MOD.FORMS;
+  assert.equal(norm(f['chg-new'].html()), norm(before.new));
+  assert.equal(norm(f['chg-edit'].html()), norm(before.edit));
+  assert.equal(norm(f['chg-new'].html({}, {})), norm(before.new));
+  assert.ok(!f['chg-new'].html().includes('從廠商名單挑') && !f['chg-edit'].html().includes('從廠商名單挑'));
+});
 await t('開變更單：帶報價單 → quote_files 送後端、後端綁定；專案回 quoteFiles 一張；沒帶＝payload 沒有 quote_files', async () => {
   await as('eng1'); setF(); puts = [];
   const QP = await S.createProject({ id: nid('EP'), store: '示範報價單店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });

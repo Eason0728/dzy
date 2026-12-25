@@ -17,7 +17,7 @@
 | D3 | 對帳單 | 系統只產生、給工確認、提供列印／存 PDF／下載 CSV，**不傳給加盟主**。每月 1 日自動產生上個月草稿＋「產生上月對帳單」按鈕（兩者都有）；首頁提醒 5 號前確認；確認後鎖定，要改只能作廢重開並留紀錄；付款未付／已付（付款日、備註）由工手動登錄 | 大腦；方案 168–169、252 |
 | D4 | 金額 | 系統不內建任何價格；單價表在畫面維護（品項、單位、單價、生效日；改價不回溯）。每筆費用都要上傳加盟主簽回的報價單，沒上傳不能列入對帳單（後端擋，比照變更單 `not_signed`）。整數新台幣、後端算、前端不算 | 大腦；方案 166–167、251 |
 | D5 | 報修 | 門市照舊 LINE 報修，工登入建單（門市端不開入口）。至少一張照片；五站：待處理→已派廠商→廠商處理中→完工待確認→結案；每站記日期、時間與操作人；可補處理紀錄（文字＋照片）；可退回上一站要寫原因；結案後只能加備註；派工必選廠商；店＝平台門市或「尚未對應門市的新店工程專案」 | 大腦；方案 154–158、249 |
-| D6 | 廠商 | 資料卡（名稱、聯絡人、電話、專長類別、備註、停用）＋歷次報價（可附檔）＋自動統計派工次數、平均完工天數。停用的不能再被選，舊單照樣顯示。變更單廠商欄改成「可挑也可手打」排在第二批最後、可不做 | 大腦；方案 184 |
+| D6 | 廠商 | 資料卡（名稱、聯絡人、電話、專長類別、備註、停用）＋歷次報價（可附檔）＋自動統計派工次數、平均完工天數。停用的不能再被選，舊單照樣顯示。變更單廠商欄改成「可挑也可手打」排在第二批最後、可不做。**2026-12-26 已做（2E，只改前端）**：變更單（開單與修改）的「哪個廠商」仍是 ≤40 字的文字欄（後端 `Eng.gs` 不動、資料格式不變、不存 `vendor_id`），文字框旁多一顆「從廠商名單挑」，點了展開使用中廠商的名稱格，挑一家就把名稱（超過 40 字截到 40 字）填進文字框，還可以再手改；只有「工程部＋報修派工已正式使用（engExtMe `features.repair.live`）＋廠商名單讀得到且至少一家使用中」才出現，其餘（試用期、未初始化、讀取失敗、名單空）表單與以前一字不差、不顯示錯誤；營運部看不到廠商欄、財務部只看得到廠商文字，兩者都進不了這張表單，畫面不變 | 大腦；方案 184 |
 | D7 | 設備 | 每店清冊（類別、品項、廠牌型號、裝設日、保養週期、下次保養日、負責廠商選填、備註、照片）；到期前 N 天（預設 14，可改）與逾期上首頁；登錄保養自動算下一次；報修單可選填連到設備，設備卡看得到報修與保養歷史；先消防、濾水兩類，類別可擴充 | 大腦；方案 177 |
 | D8 | 檔案 | 一律走既有檔案庫（`EngFiles.gs`＋kit `eng-files.js` 的 `eng-file-put`／`eng-file-get`），不另建儲存 | 大腦；一批規格 H |
 | D9 | 資料表 | 新表一律 `eng_` 開頭（03:40 試算表備份以 `eng_*` 整批排除）；表數能少就少 → 共 **7 張** | 大腦；一批規格 I |
@@ -45,7 +45,7 @@
 | M2 | 對帳單確認後幾天內要付款（超過算逾期）？ | **確認日起 15 天**，可在「單價表」頁的設定改（`fee_due_days`，1～90） | 只改設定值；已確認的對帳單期限不跟著變 |
 | M3 | 單價表誰能改？（方案寫「工程主管維護」） | **工程部每個人都能改**，每次改價留紀錄（誰、何時、前後單價） | 只限主管：`eng_settings` 加 `price_editors`（員工編號清單）＋`EngFee.gs` 三支單價寫入加擋點（錯誤碼 forbidden），畫面多一格名單 |
 | M4 | 下次保養日以哪天為基準？ | **實際保養日＋週期**（提早保養，下次也提早；延後保養，下次也延後） | `EngEquip.gs` 的 `engNextDue_` 一處；若要「原訂到期日＋週期」改成以 `next_due` 為基準 |
-| M5 | 報修要不要收影片？ | **收**，單檔 ≤20MB（同現有檔案庫文件上限），超過擋下並提示「請改傳照片或剪短」。手機錄多長會超過未實測 | 不收＝不做 2D 包、`EngFiles.gs` 不加 video 規則；報修表單拿掉影片格 |
+| M5 | 報修要不要收影片？ | **收**，單檔 ≤20MB（同現有檔案庫文件上限），超過擋下並提示「請改傳照片或剪短」。手機錄多長會超過未實測 | 不收＝不做 2D 包、`EngFiles.gs` 不加 video 規則；報修表單拿掉影片格。**2026-12-26 已做（2D 包）**：只有「新增報修」表單收影片（mp4／mov、每支 ≤20MB、最多 3 支、不壓縮不轉檔）；前端白話「影片太大（上限 20MB），請剪短一點再傳」；實作見 2D 列 |
 | M6 | 已付款的對帳單發現有錯怎麼辦？ | **先「撤回付款」（要寫原因）→ 作廢 → 重開**，三步都留紀錄 | `EngFee.gs engStmtGate_` 放寬「已付可直接作廢」 |
 | M7 | 直營店能不能開「加盟店費用」？ | 系統分不出門市是不是加盟店（門市資料沒有這個欄位）。**不擋**；選到新店工程裡標「直營店」的專案時提示一句 | 要擋：`eng_settings` 加 `fee_direct_units`（直營門市代號清單）＋`engFeeGate_` 擋 `bad_site` |
 | M8 | 報修派出去幾天還沒修好要上首頁提醒？ | **7 天**（`repair_slow_days`，1～60，畫面可改） | 只改設定值 |
@@ -634,7 +634,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | 畫面 id | 放什麼 | 主要按鈕 | 空狀態 | 錯誤狀態 |
 |---|---|---|---|---|
 | R1 `tickets` | 上方四格數字（待處理、已派、處理中、等確認）可點篩選；分段「進行中／已結案／作廢」；搜尋店名；每列：店名、狀況、狀態標籤（待處理＝紅〔影響營業〕或橘、處理中＝藍、等確認＝橘、結案＝綠勾）、「第 N 天」、廠商名；最下面上線準備卡（管） | 新增報修（底部固定） | 「目前沒有進行中的報修」＋新增報修 | 讀不到：「暫時讀不到報修單，請稍後再試」＋重新整理；not_open：「這個功能還在試用」 |
-| R2 `tickets?form=new`／`form=edit&id=` | 選店（ext-pick）、狀況一句話、說明、類別膠囊、影響營業開關、門市報修日（預設今天）、誰報的、照片（≥1，可拍照）、影片（M5）、連到設備（第四批且 equip open 才出現） | 存檔 | — | 上傳失敗逐張標「這張沒上去」＋只重傳那張；need_photo 紅框照片區 |
+| R2 `tickets?form=new`／`form=edit&id=` | 選店（ext-pick）、狀況一句話、說明、類別膠囊、影響營業開關、門市報修日（預設今天）、誰報的、照片（≥1）與影片（M5，同一格：點了跳出「拍照或錄影／照片圖庫／選擇檔案」，不加 capture 才能選相簿裡的影片；只有「新增」有，「修改」沒有照片格）、連到設備（第四批且 equip open 才出現） | 存檔 | — | 上傳失敗逐張標「這張沒上去」＋只重傳那張；need_photo 紅框照片區 |
 | R3 `tickets?id=` | 店頭（店名、狀況、報修日、影響營業）；五站進度條（每站日期與誰）；**目前這一站的下一步按鈕**（派廠商／廠商開始處理／廠商說修好了／確認結案）＋小字連結「退回上一站」；廠商卡（名稱、聯絡人、電話藍字 `tel:` 連結）；照片；處理紀錄時間線（新的在上，照片縮圖點開）；「看這家店的圖面」連到 `#/eng-docs/stores?id=<site>`（方案 191）；連到的設備；作廢（收在最下面） | 補一筆處理紀錄 | — | 狀態被別人改了：conflict 提示並重畫 |
 | R4 派廠商（整頁） | 類別篩選膠囊（預設＝報修類別）；廠商列（名稱、專長、派工次數、平均完工天數、處理中幾件）；派工日（預設今天）；「同時標成廠商處理中／已完工」勾選（跳站） | 派給這家 | 「還沒有這個類別的廠商」＋去新增廠商 | vendor_off：「這家剛被停用，請挑別家」並重讀清單 |
 | R5 完工／結案確認 | 日期（預設今天）、備註、完工照片（選填） | 確認 | — | bad_date 紅框 |
@@ -709,8 +709,8 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | **2A 共用後端＋登記** | 中 | 新：`apps-script/platform/EngExt.gs`、`EngCalc2.gs`。改：`Eng.gs`（只限 2.3 的常數與 `engFileReadable_` 一行掛鉤）、`EngFiles.gs`（只限 `ENG_FILE_BOUND_TYPES`、`engFilesRule_` 的 video）、`Code.gs`（第二批 14＋6 支一次登記，handler 名稱照本規格）、`platform/dryrun.js`、`test/eng-world.mjs`（SRC 加 6 個新 .gs，用 `fs.existsSync` 包住，第三、四批不用再改）；minikit：`apps/dzy-platform/app.json`、`gas/*`（sync-gas.sh 產生） | `test/eng-calc2.test.mjs`（4.1–4.6 共用函式算例）、`test/eng-ext.mock.test.mjs`（開關、not_open、setup 只補不覆蓋、purge 只清該功能、undo、golive 把關、settings）、`test/eng-ext-backup-sheets.test.mjs`（三個功能建出的表全是 eng_ 開頭、第一批 engSetup 仍剛好 15 張） | `node test/eng-calc2.test.mjs && node test/eng-ext.mock.test.mjs && node test/eng-ext-backup-sheets.test.mjs && node test/eng.mock.test.mjs && node test/eng-backup-sheets.test.mjs && node test/batch-read.mock.test.mjs` |
 | **2B 廠商＋報修後端** | 大 | 新：`EngVendor.gs`、`EngRepair.gs` | `test/eng-repair.mock.test.mjs`（3.1、3.2 每個擋點、跳站、退回、結案後只能備註、冪等、conflict、錯誤時全表快照不變）、`test/eng-repair-calc.test.mjs`（A1–A10、T6）、`test/eng-ext-perms.mock.test.mjs`（營、財、無權限、非管且未開放各打每一支新 action） | `node test/eng-repair.mock.test.mjs && node test/eng-repair-calc.test.mjs && node test/eng-ext-perms.mock.test.mjs` |
 | **2C 前端** | 大 | 新：`modules/eng-repair/**`、`modules/eng-shared/ext-api.js`、`ext-launch.js`、`ext-pick.js`、`ext-style.js`、`assets/icons/eng-repair.png`、`test/e2e/eng_ext_backend.mjs`、`test/e2e/e2e_eng_repair.py`。改：`platform/registry.js`（一行）、`platform/line-icons.js`、`tools/make-icons.py`、`platform/preload-map.js`（gen）、`apps-script/platform/AiHelpPages.gs`（gen） | `test/eng-repair-ui.test.mjs`（畫面函式、空狀態、錯誤字、連點、manifest 用試用碼） | `node test/eng-repair-ui.test.mjs && node test/preload-map.test.mjs && node test/ai-help.mock.test.mjs && node test/manifest.test.mjs`；390／1280 截圖 |
-| **2D 影片上傳**（M5，可不做） | 小～中 | minikit：`apps/dzy-platform/eng-files.js`（video 的 begin 檢查、end 驗 `ftyp`、`MIME_OF`、讀回副檔名、備份與雲端的副檔名）。dzy：`modules/eng-shared/files.js`（precheck／kindOfFile 收影片、超過 20MB 提示） | minikit `test/apps/eng-files-video.test.js`；dzy `test/eng-files-video.test.mjs` | 同左逐支 `node`；minikit `test/apps/eng-files.test.js` 照過 |
-| **2E 變更單廠商可挑**（可不做） | 小 | `modules/eng-shared/forms.js`（只限變更單表單的廠商那一格：多一排「從廠商名單挑」膠囊，點了把名稱填進文字格，仍可手打；工且 repair 功能 open 時才出現） | `test/eng-change-vendor-pick.test.mjs` | `node test/eng-change-vendor-pick.test.mjs && node test/eng-ui.test.mjs` |
+| **2D 影片上傳**（M5，可不做；**2026-12-26 已做，分支 `eng-video`**） | 小～中 | minikit：`apps/dzy-platform/eng-files.js`（video 規則：mp4／mov、≤20,971,520 bytes；begin 就檢查大小與「檔名副檔名＝mime」；end 只驗開頭 ISO BMFF `ftyp`——box 長度 16～4096 且不超過檔案、major brand 在白名單 `isom iso2～iso6 mp41 mp42 avc1 M4V/M4VH/M4VP qt(空白) 3gp4～3gp7 3g2a～3g2c MSNV`，iPhone 錄影是 `qt  `，Android 多為 `mp42`／`isom`；總大小要等於宣告值，不符或不是影片就作廢並清暫存、回 `file_invalid`；不轉檔、不執行外部程式、不看 ftyp 以外的內容；`MIME_OF`、`REL_RE`、雲端檔名規則、本機備份 tar、`tools/eng-restore.js` 都認 mp4／mov）。dzy：`modules/eng-shared/files.js`（`kindOfFile`／`videoInfo`／`precheck` 收影片，新上傳種類 `media`＝照片或影片，只有報修建單用；`readFile` 多一個讀取進度）、`ui.js`（`uploadBox` 支援 `kind:'media'`、`maxVideo`）、`uploader.js`（第 4 支影片先擋；列上顯示影片檔名與大小、「上傳中 37／114（32%）」；`status` 多 `photoOk`／`videoOk`，建單「至少 1 張照片」只算照片）、**節流（2026-12-26 審查後）**：平台對同一個對外 IP 每分鐘 120 次、整個 /api 共用，所以影片上傳自己放慢到**每分鐘 40 段**（`VIDEO_PUT_PER_MIN`，20MB＝116 個請求約 2 分鐘），照片與 PDF 仍是每分鐘 80；讀回每段之間隔 1 秒（每分鐘 ≤60 段，單段小檔不等），遇 429 退避 2、4、8、16 秒最多重試 4 次（播放器顯示「系統忙碌，稍等再試…」），關掉播放器就中止；上傳與讀回共用同一個 429 退避函式。`modules/eng-repair/player.js`（「看影片」改頁內播放器：用平台共用 `ctx.ui.dialog`，讀取中顯示「讀取影片中… n／N」，讀完放 `<video controls playsinline>`，關閉／離開模組時收 blob 網址與記憶體；播不出來給「下載這支影片」）。`.gs` 不用改（`engFilesRule_` 的 video 早已備好）。每人每天配額照舊（300 檔、400MB＝20 支 20MB 影片），到了顯示「今天上傳的檔案已達上限…」 | minikit `test/apps/eng-files-video.test.js`；dzy `test/eng-files-video.test.mjs` | 同左逐支 `node`；minikit `test/apps/eng-files.test.js` 照過 |
+| **2E 變更單廠商可挑**（可不做；**2026-12-26 已做，分支 `eng-video`**） | 小 | `modules/eng-shared/forms.js`（只限變更單表單 chg-new／chg-edit 的廠商那一格：文字框旁多一顆「從廠商名單挑」鈕（不是膠囊排），點了展開名稱格，挑一家把名稱填進文字格，仍可手打；工且報修已**正式使用**（`features.repair.live`，不是只看 open）、名單讀得到且至少一家使用中才出現；`loadVendorNames` 只讀不寫，不會觸發初始化；變更單檔案在 `eng-shared/forms.js`，`modules/eng-newstore/` 底下只有 index.js 與 manifest.js） | `test/eng-change-vendor-pick.test.mjs` | `node test/eng-change-vendor-pick.test.mjs && node test/eng-ui.test.mjs` |
 | **2V 驗收** | 中 | 不改程式 | — | 第 9.1 節逐項 |
 
 時點：**2A 第一個 commit**＝`Eng.gs`／`EngFiles.gs` 常數＋`Code.gs`／`dryrun.js`／`app.json` 全部登記＋`EngExt.gs` 的介面（`engExtEnter_`、`engExtStamp_`、`engExtSiteKey_`、`engSites_`、`ENG_EXT_FEATURES`）。2B 從這個 commit 開分支；2C 先用 5.7 的 JSON 做 `eng_ext_backend.mjs` 假後端，2B 合併後改跑真的。合併順序 2A → 2B →（2D）→ 2C → 2E。**2A 開工前先確認 `eng-engineers` 分支已合併進主線並 rebase**（它改了 `Eng.gs`、`Code.gs`、`forms.js`、`store.js`）；2E 一定排在它與 2C 之後。整套 e2e 全機一次一組、走 `bg-test.py`。
@@ -751,7 +751,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 - [ ] R-06 還有 test 列時 engExtGoLive → `test_rows_left`＋各表筆數；清完再按 → live；之後 purge → `already_live`。第一批 engMe 的 `live`、`liveAt` 不變。
 - [ ] R-07 部署第二批後端、**還沒初始化**時：第一批 engMe、engProjectList、engAlerts 照常（不會 not_inited）；`node test/eng.mock.test.mjs`、`eng-perms.mock.test.mjs`、`eng-files.mock.test.mjs`、`eng-backup-sheets.test.mjs`、`eng-calc.test.mjs` 全過。
 - [ ] R-08 建單沒照片 → `need_photo`；只有影片 → `need_photo`；照片 1 張 → ok、檔案綁成 `repair`。
-- [ ] R-09 21MB 影片 → 上傳前提示超過 20MB、後端也回 `file_too_large`；19MB mp4 → ok（M5 做時）。
+- [ ] R-09 21MB 影片 → 上傳前提示超過 20MB、後端也回 `file_too_large`；19MB mp4 → ok（M5，2D 包已做；要用手機實測：iPhone 選相簿的 .MOV、Android 的 .mp4，看上傳進度與「看影片」播放）。
 - [ ] R-10 待處理直接按「廠商開始處理」不給廠商 → `need_vendor`；挑停用廠商 → `vendor_off`。
 - [ ] R-11 跳站：sent 直接到 check（同天）→ doing、check 兩站同一天、事件標 skip；往前跳 → bad_state。
 - [ ] R-12 退回沒寫原因 → `reason_required`；sent→wait 後 vendor 清空、sent_on 清空；時間線多一筆「退回」含原因與操作人。
@@ -838,7 +838,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | Q1 | D2「沿用第一批機制，按開始正式使用後同仁才看得到」：第一批其實是靠**權限碼還沒開給人**藏卡片，`live` 只決定資料是不是測試；現在同仁已有 eng-edit，平台殼又只看 manifest 的 requires（`shell.js:274-277`），所以光按後端開關擋不住卡片 | 照 6.1：試用碼 `platform.eng-trial`（不可授權、只有管符合）＋後端 `not_open`；每批開放多一個一行的前端修改（10.1 第 5 步）。替代方案：新增三個鎖碼（違反 D1）、或改平台殼支援「依後端開關藏卡片」（違反加模組只改 registry.js 的規矩）。請大腦確認可接受 |
 | Q2 | 方案 158、222 寫「門市可以查自己店的單修到哪」「店長只看自己店的報修進度」，D5 定門市端不開入口 | 本批照 D5；資料已按 site 存，之後要開只需加一支「店長讀自己店」的讀取＋店長權限裁切。請主管確認是延後還是不做 |
 | Q3 | 方案 221 寫「會計部只看…對帳單」，D1 定財看不到 | 照 D1；之後要開：財只讀 engStmtList／Get（不給廠商電話、費用明細另議），屬另一小批 |
-| Q4 | D5「影片沿用現有檔案庫大小上限」：現有檔案庫**根本不收影片**（只收 JPEG 照片、PDF／JPEG／PNG 文件，`EngFiles.gs:97`），要加 video 種類並改 kit `eng-files.js` | 已列 M5 與 2D 包，可整包不做 |
+| Q4 | D5「影片沿用現有檔案庫大小上限」：現有檔案庫**根本不收影片**（只收 JPEG 照片、PDF／JPEG／PNG 文件，`EngFiles.gs:97`），要加 video 種類並改 kit `eng-files.js` | 已列 M5 與 2D 包；**2026-12-26 已做**（kit `eng-files.js` 收 mp4／mov，上限 20MB 與 `EngFiles.gs` 一致） |
 | Q5 | 門市資料沒有「加盟／直營」欄位，「加盟店費用」無法自動限定加盟店 | 已列 M7；長期由加盟部門資料提供這個欄位 |
 | Q6 | 方案 252「工程部確認後送出」：系統不對外發送，「送出」在系統裡沒有對應動作 | 「已確認」＝可以送出；若工程部想記「哪天交給加盟主」，之後在對帳單加 `sent_on` 一格（純新增欄位，第三批上線後再加就要注意 10.3 的退回原則：只加在新表 eng_stmts 可以） |
 | Q7 | 新店工程的變更單（加盟主也簽回）要不要進每月對帳單？方案沒說 | 不進：新店工程款另有「已請款」；若要進，之後讓 engStmtPlan_ 也收 eng_changes（金額與簽回已有），但會讓第一批資料被第三批讀，需另審 |
