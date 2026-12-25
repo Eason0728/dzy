@@ -1,10 +1,11 @@
 // test/e2e/eng_ext_backend.mjs —— 工程部門第二批（報修派工＋廠商）前端用的「假後端」（2026-12-26，工作包 2C）。
 // 為什麼是假的：真後端（2A 共用、2B 廠商＋報修）由別的工程師同時在做，前端先照規格 5.7 的回傳形狀與 3.1／3.2 的狀態機、擋點、錯誤碼做一個放在記憶體裡的版本。
-// 2B 合併之後，e2e 改跑真的後端（把 ExtFake 換成真的 Eng*.gs，做法同 eng_backend.mjs）；這支留著給單元測試與前端開發用。
+// 2I（對接包）之後：① buildFake 的回傳形狀已逐項對照真後端（EngExt／EngVendor／EngRepair.gs；test/eng-repair-wire.test.mjs 第 10 節每次都拿同一串呼叫打真假兩邊、比鍵的結構，漂移就會紅），
+//   留給單元測試用（它能調時鐘、功能開關、檔案種類）；② 直接執行（e2e 用）改成跑「真的」Eng*.gs——第一批的測試後端 eng_backend.mjs 的世界本來就把第二批的 .gs 一起載進來，這裡不再攔截任何 action。
 // 兩種用法：
 //   ① 單元測試 import { buildFake }：fake.dispatch(action, payload, who) 回後端的 JSON；ctxOf(who) 給 ext-api 當 ctx.api（跟平台 api.call 一樣的整理）。
-//   ② 直接執行 node test/e2e/eng_ext_backend.mjs：包住第一批的測試後端（eng_backend.mjs，真的 Eng.gs＋登入與權限），第二批的 action 與檔案讀回走這裡的假後端。
-//      只聽 127.0.0.1（PORT 預設 8856）；全部假資料。POST /__test/today {date} 調假時鐘、POST /__ext/state {features:{repair:{live:true}}} 改功能開關。
+//   ② 直接執行 node test/e2e/eng_ext_backend.mjs：包住第一批的測試後端（eng_backend.mjs，真的 Eng*.gs＋登入與權限）；第二批的 action 也走真的 .gs，檔案讀回走 eng_backend 的記憶體檔案庫。
+//      只聽 127.0.0.1（PORT 預設 8856）；全部假資料。POST /__test/today {date} 調假時鐘、POST /__ext/state {features:{repair:{live:true}}} 改功能開關（真後端：live:true 會呼叫 engExtGoLive，要先清掉測試資料）。
 // who：'admin'（管，perms *）｜'eng1'、'eng2'（工，platform.eng-edit）｜'ops'（營）｜'fin'（財）｜'plain'（沒權限）。營、財、無權限第二批一律 forbidden（D1）。
 'use strict';
 
@@ -38,7 +39,7 @@ export function buildFake(opts) {
     features: { repair: { inited: true, live: false, liveAt: '' }, fee: { inited: false, live: false, liveAt: '' }, equip: { inited: false, live: false, liveAt: '' } },
     skills: DEMO_SKILLS.map(([code, name]) => ({ code, name, off: false })),
     settings: { repair_slow_days: '7', fee_due_days: '15', equip_remind_days: '14' },
-    settingsAt: { skills: 'v1', repair_slow_days: 'v1' },
+    settingsAt: { skills: 'v1', repair_slow_days: 'v1', fee_due_days: '', equip_cats: '', equip_remind_days: '' },
     vendors: [], repairs: [], events: [], bound: {}, purgeBatch: 0,
     sites: o.sites || [
       { site: 'U:demo-zb', name: '示範竹北店', brand: '小辛辣', kind: 'store' },
@@ -85,10 +86,23 @@ export function buildFake(opts) {
       openN: rs.filter((r) => ['sent', 'doing', 'check'].includes(r.state) && r.vendor_id === vid).length, lastSentOn: sentOns.pop() || ''
     };
   }
+  /** 清單一列（沒有 offReason）；資料卡的 vendor 才多 offReason（vendorFull） */
   const vendorView = (v) => ({
     id: v.id, name: v.name, contact: v.contact, phone: v.phone, skills: (v.skills || []).map((c) => ({ code: c, name: (S.skills.find((s) => s.code === c) || {}).name || c })),
-    state: v.state, note: v.note, offReason: v.off_reason || '', ver: v.ver, stats: stats(v.id)
+    state: v.state, note: v.note, ver: v.ver, stats: stats(v.id)
   });
+  const vendorFull = (v) => Object.assign(vendorView(v), { offReason: v.off_reason || '' });
+  const quoteView = (x) => {
+    const i = String(x.text).indexOf('\n');
+    return { id: x.id, on: x.on, title: i === -1 ? x.text : x.text.slice(0, i), note: i === -1 ? '' : x.text.slice(i + 1), amount: x.amount, files: (x.files || []).map(fileView), repairId: x.ref_id || '', state: x.state, voidReason: x.void_reason || '', ver: x.ver };
+  };
+  /** 廠商資料卡整包（engVendorGet 的 data；寫入成功與 conflict 的 current 也是它） */
+  const vendorBundle = (v) => {
+    const quotes = S.events.filter((x) => x.type === 'vendor_quote' && x.parent_id === v.id && x.state === 'active' && !x.purged).map(quoteView).reverse();
+    const repairs = live().filter((r) => r.state !== 'void' && S.events.some((x) => x.type === 'repair_step' && x.parent_id === r.id && x.vendor_id === v.id && x.to_state === 'sent'))
+      .slice(-50).reverse().map((r) => ({ id: r.id, store: siteName(r.site), title: r.title, state: r.state, sentOn: r.sent_on, checkOn: r.check_on, days: r.state === 'closed' && r.sent_on && r.check_on ? dayDiff(r.sent_on, r.check_on) : null }));
+    return { id: v.id, ver: v.ver, vendor: vendorFull(v), quotes, repairs };
+  };
 
   /* ── 報修單的樣子 ── */
   const stationsOf = (r) => {
@@ -100,27 +114,33 @@ export function buildFake(opts) {
       return { key: k, name: NAME[k], on: col || '', at: col && last ? last.created_at : '', by: col && last ? last.created_by : '' };
     });
   };
-  const fileView = (id) => ({ id, kind: o.kindOf(id), bytes: 150000 });
+  /** 檔案一律是物件 {id, kind, type, bytes}；type 值域 pdf／doc／photo／video（doc 且不是圖檔＝pdf；id 含 JPG／PNG 的文件＝doc） */
+  const fileView = (id) => { const kind = o.kindOf(id); return { id, kind, type: kind === 'doc' ? (/JPG|PNG/i.test(id) ? 'doc' : 'pdf') : kind, bytes: 150000 }; };
+  const GONE = '（找不到這家廠商）';
   function repairView(r) {
     const stepDate = r.state === 'wait' ? r.reported_on : r[DATE_COL[r.state]] || r.reported_on;
     const v = vendorById(r.vendor_id);
+    const isOpen = ['wait', 'sent', 'doing', 'check'].includes(r.state);
+    const sk = S.skills.find((x) => x.code === r.skill);
     return {
       id: r.id, site: r.site, store: siteName(r.site), title: r.title, detail: r.detail, skill: r.skill, urgent: r.urgent, state: r.state, stateName: NAME[r.state],
-      reportedOn: r.reported_on, reporter: r.reporter, ageDays: Math.max(0, dayDiff(r.reported_on, o.today())), stepOn: stepDate, stepDays: Math.max(0, dayDiff(stepDate, o.today())),
-      vendor: v ? { id: v.id, name: v.name } : null, photoN: (r.photos || []).length, photos: (r.photos || []).map(fileView), equip: null, voidReason: r.void_reason || '', ver: r.ver
+      reportedOn: r.reported_on, reporter: r.reporter, ageDays: Math.max(0, dayDiff(r.reported_on, r.state === 'closed' && r.closed_on ? r.closed_on : o.today())), stepOn: stepDate, stepDays: isOpen && stepDate ? Math.max(0, dayDiff(stepDate, o.today())) : null,
+      vendor: r.vendor_id ? { id: r.vendor_id, name: v && !v.purged ? v.name : GONE } : null, photoN: (r.photos || []).length, photos: (r.photos || []).map(fileView), equip: null, voidReason: r.void_reason || '', ver: r.ver,
+      skillName: sk ? sk.name : r.skill, vendorId: r.vendor_id || '', sentOn: r.sent_on || '', doingOn: r.doing_on || '', checkOn: r.check_on || '', closedOn: r.closed_on || '',
+      createdBy: r.created_by, createdAt: r.created_at
     };
   }
   function repairGet(r) {
     const v = vendorById(r.vendor_id);
     const tl = S.events.filter((e) => ['repair_step', 'repair_note'].includes(e.type) && e.parent_id === r.id && e.state === 'active' && !e.purged)
-      .map((e) => ({ id: e.id, type: e.type, on: e.on, at: e.created_at, by: e.created_by, from: e.from_state, to: e.to_state, vendor: (vendorById(e.vendor_id) || {}).name || '', text: e.text, files: (e.files || []).map(fileView), skip: !!e.skip }))
+      .map((e) => { const ev = vendorById(e.vendor_id); return { id: e.id, type: e.type, on: e.on, at: e.created_at, by: e.created_by, from: e.from_state, to: e.to_state, fromName: NAME[e.from_state] || '', toName: NAME[e.to_state] || '', vendorId: e.vendor_id || '', vendor: e.vendor_id ? (ev && !ev.purged ? ev.name : GONE) : '', text: e.text, files: (e.files || []).map(fileView), skip: !!e.skip }; })
       .reverse();
     return {
-      repair: repairView(r), stations: stationsOf(r), timeline: tl,
-      vendor: v ? { id: v.id, name: v.name, contact: v.contact, phone: v.phone, state: v.state } : null, docsLink: { view: 'stores', params: { id: r.site } }
+      id: r.id, ver: r.ver, repair: repairView(r), stations: stationsOf(r), timeline: tl,
+      vendor: v && !v.purged ? { id: v.id, name: v.name, contact: v.contact, phone: v.phone, state: v.state } : (r.vendor_id ? { id: r.vendor_id, name: GONE, contact: '', phone: '', state: 'gone' } : null), docsLink: { view: 'stores', params: { id: r.site } }
     };
   }
-  const row = (r) => { const x = repairView(r); delete x.photos; delete x.detail; delete x.reporter; delete x.voidReason; delete x.equip; return x; };
+  const row = (r) => { const x = repairView(r); ['photos', 'detail', 'reporter', 'voidReason', 'equip', 'skillName', 'vendorId', 'sentOn', 'doingOn', 'checkOn', 'closedOn', 'createdBy', 'createdAt'].forEach((k) => { delete x[k]; }); return x; };
 
   /* ── 檔案：照片 ≥1、每個檔不能已被綁走 ── */
   function takeFiles(ids, who, bindType, bindId, o2) {
@@ -200,7 +220,7 @@ export function buildFake(opts) {
     if (p.expected_at !== undefined && p.expected_at !== '' && p.expected_at !== S.settingsAt[p.key]) return fail('conflict', '剛被別人改過，已更新成最新的');
     if (p.key === 'repair_slow_days') {
       const n = Number(p.value);
-      if (!Number.isInteger(n) || n < 1 || n > 60) return fail('bad_request', '幾天要填 1～60 的整數', { field: 'repair_slow_days' });
+      if (!Number.isInteger(n) || n < 1 || n > 60) return fail('bad_request', '幾天要填 1～60 的整數', { field: 'value' });
       S.settings.repair_slow_days = String(n);
     } else {
       const list = Array.isArray(p.value) ? p.value : [];
@@ -228,12 +248,8 @@ export function buildFake(opts) {
   H.engVendorGet = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const v = vendorById(p.id);
-    if (!v || v.purged) return fail('not_found', '找不到這家廠商');
-    const quotes = S.events.filter((x) => x.type === 'vendor_quote' && x.parent_id === v.id && x.state === 'active' && !x.purged)
-      .map((x) => ({ id: x.id, on: x.on, title: x.text, amount: x.amount, files: (x.files || []).map((id) => ({ id, type: o.kindOf(id), bytes: 150000 })), repairId: x.ref_id || '', ver: x.ver })).reverse();
-    const repairs = live().filter((r) => r.state !== 'void' && S.events.some((x) => x.type === 'repair_step' && x.parent_id === r.id && x.vendor_id === v.id && x.to_state === 'sent'))
-      .slice(-50).reverse().map((r) => ({ id: r.id, store: siteName(r.site), title: r.title, state: r.state, sentOn: r.sent_on, checkOn: r.check_on, days: r.state === 'closed' && r.sent_on && r.check_on ? dayDiff(r.sent_on, r.check_on) : null }));
-    return ok({ vendor: vendorView(v), quotes, repairs });
+    if (!v || v.purged) return fail('not_found', '找不到這家廠商，或它已被清除');
+    return ok(vendorBundle(v));
   };
   H.engVendorSave = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
@@ -247,30 +263,31 @@ export function buildFake(opts) {
     if (!v) {
       v = stamp({ id: p.id, name, contact: p.contact || '', phone: p.phone || '', skills, note: p.note || '', off_reason: '', state: 'active' }, who);
       S.vendors.push(v);
-      return ok({ id: v.id, ver: v.ver, vendor: vendorView(v) });
+      return ok(vendorBundle(v));
     }
-    if (p.req_id && v.req_id === p.req_id) return ok({ id: v.id, ver: v.ver, vendor: vendorView(v), dup: true });
-    if (p.ver !== v.ver) return fail('conflict', '剛被別人改過', { current: vendorView(v) });
+    if (p.ver === undefined && v.created_by === nameOf(who)) return ok(Object.assign(vendorBundle(v), { dup: true }));   // 新增的重送（斷線重按）
+    if (p.req_id && v.req_id === p.req_id) return ok(Object.assign(vendorBundle(v), { dup: true }));
+    if (p.ver !== v.ver) return fail('conflict', '剛被別人改過，已更新成最新的', { current: vendorBundle(v) });
     Object.assign(v, { name, contact: p.contact || '', phone: p.phone || '', skills, note: p.note || '', req_id: p.req_id });
     bump(v, who);
-    return ok({ id: v.id, ver: v.ver, vendor: vendorView(v) });
+    return ok(vendorBundle(v));
   };
   H.engVendorOff = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const v = vendorById(p.id);
     if (!v) return fail('not_found', '找不到這家廠商');
-    if (p.ver !== v.ver) return fail('conflict', '剛被別人改過', { current: vendorView(v) });
-    if (p.off ? v.state !== 'active' : v.state !== 'off') return fail('bad_state', '現在這個狀態不能做這件事');
+    if (p.ver !== v.ver) return fail('conflict', '剛被別人改過，已更新成最新的', { current: vendorBundle(v) });
+    if (p.off ? v.state !== 'active' : v.state !== 'off') return fail('bad_state', p.off ? '這家廠商已經停用了' : '這家廠商沒有停用');
     v.state = p.off ? 'off' : 'active'; v.off_reason = p.off ? p.reason || '' : '';
     bump(v, who);
-    return ok({ id: v.id, ver: v.ver, vendor: vendorView(v) });
+    return ok(vendorBundle(v));
   };
   H.engVendorQuoteAdd = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const dup = S.events.find((x) => x.id === p.id);
-    if (dup) return ok({ id: dup.id, ver: dup.ver, dup: true });
     const v = vendorById(p.vendor_id);
-    if (!v) return fail('not_found', '找不到這家廠商');
+    if (!v) return fail('not_found', '找不到這家廠商，或它已被清除');
+    if (dup) return ok(Object.assign(vendorBundle(v), { id: dup.id, ver: dup.ver, quote: quoteView(dup), dup: true }));
     if (p.on > o.today()) return fail('bad_date', '日期不能晚於今天', { field: 'on' });
     const title = String(p.title || '').trim();
     if (!title || title.length > 60) return fail('bad_request', '報價標題要 1～60 個字', { field: 'title' });
@@ -280,17 +297,17 @@ export function buildFake(opts) {
     const x = stamp({ id: p.id, type: 'vendor_quote', parent_id: v.id, on: p.on, text: title, amount: p.amount === undefined ? null : p.amount, files: t.list, ref_id: p.ref_id || '', state: 'active' }, who);
     t.commit();
     S.events.push(x);
-    return ok({ id: x.id, ver: x.ver });
+    return ok(Object.assign(vendorBundle(v), { id: x.id, ver: x.ver, quote: quoteView(x) }));
   };
   H.engVendorQuoteVoid = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const x = S.events.find((y) => y.id === p.id && y.type === 'vendor_quote');
     if (!x) return fail('not_found', '找不到這筆報價');
     if (!String(p.reason || '').trim()) return fail('reason_required', '要寫原因', { field: 'reason' });
-    if (p.ver !== x.ver) return fail('conflict', '剛被別人改過');
-    if (x.state !== 'active') return fail('bad_state', '現在這個狀態不能做這件事');
+    if (p.ver !== x.ver) return fail('conflict', '剛被別人改過，已更新成最新的', { current: { id: x.id, ver: x.ver, quote: quoteView(x) } });
+    if (x.state !== 'active') return fail('bad_state', '這筆報價已經作廢了');
     x.state = 'void'; x.void_reason = p.reason; bump(x, who);
-    return ok({ id: x.id, ver: x.ver });
+    return ok(Object.assign(vendorBundle(vendorById(x.parent_id)), { id: x.id, ver: x.ver, quote: quoteView(x) }));
   };
 
   /* 報修 */
@@ -315,7 +332,7 @@ export function buildFake(opts) {
   H.engRepairCreate = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const old = S.repairs.find((x) => x.id === p.id);
-    if (old) return ok({ id: old.id, ver: old.ver, repair: repairGet(old).repair, dup: true });
+    if (old) return ok(Object.assign(repairGet(old), { dup: true }));
     if (!S.sites.some((s) => s.site === p.site)) return fail('bad_request', '要選一家店', { field: 'site' });
     const title = String(p.title || '').trim();
     if (!title || title.length > 60) return fail('bad_request', '狀況要 1～60 個字', { field: 'title' });
@@ -325,40 +342,41 @@ export function buildFake(opts) {
     const r = stamp({ id: p.id, site: p.site, title, detail: p.detail || '', skill: p.skill || '', urgent: p.urgent === '1' ? '1' : '', reported_on: p.reported_on, reporter: p.reporter || '', equip_id: '', vendor_id: '', photos: t.list, sent_on: '', doing_on: '', check_on: '', closed_on: '', void_reason: '', state: 'wait' }, who);
     t.commit();
     S.repairs.push(r);
-    return ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
   const loadRepair = (p, who) => {
     const e = enter(who, 'repair'); if (e) return { err: e };
     const r = S.repairs.find((x) => x.id === p.id && !x.purged);
     if (!r) return { err: fail('not_found', '找不到這張報修單') };
-    if (p.req_id && r.req_id === p.req_id) return { err: ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair }) };   // 同一次按下重送：回現況
-    if (p.ver !== undefined && p.ver !== r.ver) return { err: fail('conflict', '剛被別人改過', { current: repairGet(r).repair }) };
+    if (p.req_id && r.req_id === p.req_id) return { err: ok(repairGet(r)) };   // 同一次按下重送：回現況
+    if (p.ver !== undefined && p.ver !== r.ver) return { err: fail('conflict', '剛被別人改過', { current: repairGet(r) }) };
     return { r };
   };
   const stepEvent = (r, who, x) => S.events.push(stamp(Object.assign({ id: nid('EN'), type: 'repair_step', parent_id: r.id, files: [], text: '', vendor_id: '', skip: false, state: 'active' }, x), who));
   H.engRepairSave = (p, who) => {
     const { r, err } = loadRepair(p, who); if (err) return err;
     if (!['wait', 'sent', 'doing', 'check'].includes(r.state)) return fail('bad_state', '已結案，只能補備註');
-    if (p.site !== undefined && p.site !== r.site && r.state !== 'wait') return fail('bad_state', '已派廠商，不能改店，要先退回待處理');
+    if (p.site !== undefined && p.site !== r.site && r.state !== 'wait') return fail('bad_state', '已派廠商，不能改店，要先退回待處理', { field: 'site' });
     if (p.title !== undefined && (!String(p.title).trim() || String(p.title).length > 60)) return fail('bad_request', '狀況要 1～60 個字', { field: 'title' });
     if (p.reported_on !== undefined && p.reported_on > o.today()) return fail('bad_date', '門市報修日不能晚於今天', { field: 'reported_on' });
     ['site', 'title', 'detail', 'skill', 'urgent', 'reported_on', 'reporter'].forEach((k) => { if (p[k] !== undefined) r[k] = p[k]; });
     r.req_id = p.req_id; bump(r, who);
-    return ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
   H.engRepairStep = (p, who) => {
     const { r, err } = loadRepair(p, who); if (err) return err;
     const from = STATES.indexOf(r.state);
     const to = STATES.indexOf(p.to);
-    if (from < 0 || to < 1 || to <= from) return fail('bad_state', '現在這個狀態不能這樣換站');
+    if (from < 0 || r.state === 'closed') return fail('bad_state', r.state === 'closed' ? '已結案，只能補備註' : '這張報修單已作廢');
+    if (to < 1 || to <= from) return fail('bad_state', '只能往後換站；要退回請用「退回上一站」', { field: 'to' });
     let vendorId = r.vendor_id;
     if (!vendorId) {
-      if (!p.vendor_id) return fail('need_vendor', '派工一定要挑一家廠商', { field: 'vendor_id' });
+      if (!p.vendor_id) return fail('need_vendor', '請先選派工的廠商', { field: 'vendor_id' });
       vendorId = p.vendor_id;
-    }
-    const vd = vendorById(vendorId);
-    if (!vd) return fail('not_found', '找不到這家廠商');
-    if (vd.state !== 'active' && vendorId !== r.vendor_id) return fail('vendor_off', '這家廠商已停用，請挑別家', { field: 'vendor_id' });
+      const vd0 = vendorById(vendorId);
+      if (!vd0 || vd0.purged) return fail('bad_request', '找不到這家廠商', { field: 'vendor_id' });
+      if (vd0.state !== 'active') return fail('vendor_off', '這家廠商已停用，請挑別家', { field: 'vendor_id' });
+    } else if (p.vendor_id && p.vendor_id !== r.vendor_id) return fail('bad_state', '已派給廠商，要換廠商請先退回待處理', { field: 'vendor_id' });
     const on = p.on || o.today();
     const floor = r.state === 'wait' ? r.reported_on : r[DATE_COL[r.state]] || r.reported_on;
     if (on > o.today() || on < floor) return fail('bad_date', '日期不能早於上一站、也不能晚於今天', { field: 'on' });
@@ -368,11 +386,13 @@ export function buildFake(opts) {
     for (let i = from + 1; i <= to; i += 1) {
       const k = STATES[i];
       r[DATE_COL[k]] = on;
-      stepEvent(r, who, { from_state: STATES[i - 1], to_state: k, on, vendor_id: k === 'sent' ? vendorId : '', text: i === to ? p.note || '' : '', files: i === to ? t.list : [], skip: i !== to });
+      stepEvent(r, who, { from_state: STATES[i - 1], to_state: k, on, vendor_id: k === 'sent' ? vendorId : '', skip: i !== to });
     }
+    // 換站時附的備註或照片：另開一筆處理紀錄（同真後端）
+    if (p.note || t.list.length) S.events.push(stamp({ id: nid('EN'), type: 'repair_note', parent_id: r.id, on, text: String(p.note || '').trim(), files: t.list, vendor_id: '', from_state: '', to_state: '', state: 'active' }, who));
     t.commit();
     r.state = p.to; r.req_id = p.req_id; bump(r, who);
-    return ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
   H.engRepairBack = (p, who) => {
     const { r, err } = loadRepair(p, who); if (err) return err;
@@ -384,12 +404,12 @@ export function buildFake(opts) {
     r[DATE_COL[r.state]] = '';
     if (to === 'wait') r.vendor_id = '';
     r.state = to; r.req_id = p.req_id; bump(r, who);
-    return ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
   H.engRepairNote = (p, who) => {
     const e = enter(who, 'repair'); if (e) return e;
     const dup = S.events.find((x) => x.id === p.id);
-    if (dup) { const r0 = S.repairs.find((x) => x.id === dup.parent_id); return ok({ id: dup.id, ver: dup.ver, repair: repairGet(r0).repair, dup: true }); }
+    if (dup) { const r0 = S.repairs.find((x) => x.id === dup.parent_id); return ok(Object.assign(repairGet(r0), { dup: true })); }
     const r = S.repairs.find((x) => x.id === p.repair_id && !x.purged);
     if (!r) return fail('not_found', '找不到這張報修單');
     if (r.state === 'void') return fail('bad_state', '這張單已經作廢了');
@@ -398,9 +418,9 @@ export function buildFake(opts) {
     if (!text && !files.length) return fail('bad_request', '要寫一句話，或附一張照片', { field: 'text' });
     const t = takeFiles(files, who, 'repair_note', p.id);
     if (t.error) return t;
-    S.events.push(stamp({ id: p.id, type: 'repair_note', parent_id: r.id, on: o.today(), text, files: t.list, vendor_id: '', state: 'active' }, who));
+    S.events.push(stamp({ id: p.id, type: 'repair_note', parent_id: r.id, on: o.today(), text, files: t.list, vendor_id: '', from_state: '', to_state: '', state: 'active' }, who));
     t.commit();
-    return ok({ id: p.id, ver: 1, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
   H.engRepairVoid = (p, who) => {
     const { r, err } = loadRepair(p, who); if (err) return err;
@@ -410,7 +430,7 @@ export function buildFake(opts) {
     if (!reason || reason.length > 200) return fail('reason_required', '要寫原因', { field: 'reason' });
     stepEvent(r, who, { from_state: r.state, to_state: 'void', on: o.today(), text: reason });
     r.state = 'void'; r.void_reason = reason; r.req_id = p.req_id; bump(r, who);
-    return ok({ id: r.id, ver: r.ver, repair: repairGet(r).repair });
+    return ok(repairGet(r));
   };
 
   /* ── 對外 ── */
@@ -441,19 +461,18 @@ export function buildFake(opts) {
   return { S, dispatch, ctxOf, EXT_ACTIONS, stats };
 }
 
-/* ═════════════ ② 直接執行：包住第一批的測試後端 ═════════════ */
+/* ═════════════ ② 直接執行：真的 Eng*.gs（第一批的測試後端世界已經把第二批的 .gs 載進來）═════════════ */
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const { world: w, put, store, state } = await import('./eng_backend.mjs');
+  const { world: w, put, get, state } = await import('./eng_backend.mjs');
   const PORT = Number(process.env.EXT_PORT || 8856);
-  const who = new Map([[w.admin, 'admin']]);
-  Object.keys(w.people).forEach((k) => who.set(w.T(k), k));
-  const fake = buildFake({
-    today: () => state.today || new Date(w.clock.ms + 8 * 3600e3).toISOString().slice(0, 10),
-    kindOf: (id) => { const f = store.get(id); return f && /pdf/.test(f.mime) ? 'doc' : 'photo'; },
-    people: { admin: '示範管理者', eng1: '示範工程師甲', eng2: '示範工程師乙' }
-  });
+  // 報修派工要先初始化（管理者打開畫面時前端也會自動呼叫 engExtSetup；e2e 先備好，省一步）
+  if (!process.env.ENG_NO_SETUP) {
+    const r = w.post('engExtSetup', { feature: 'repair' }, w.admin);
+    if (!r.ok) throw new Error('engExtSetup 失敗 ' + JSON.stringify(r));
+  }
   const sendJson = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end(JSON.stringify(obj)); };
+  const count = (name) => { const sh = w.app.sheets[name]; return sh ? Math.max(0, sh._rows().length - 1) : 0; };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -463,25 +482,24 @@ if (isMain) {
       try { j = body ? JSON.parse(body) : {}; } catch (_) { j = {}; }
       const u = req.url.split('?')[0];
       if (req.method === 'OPTIONS') return sendJson(res, 204, {});
-      const callOne = (action, payload, token) => (fake.EXT_ACTIONS.includes(action) ? fake.dispatch(action, payload, who.get(token) || '') : JSON.parse(w.sb.doPost({ postData: { contents: JSON.stringify({ action, token, payload }) } }).getContent()));
-      if (u === '/platform/api') {
-        if (j.action === 'batchRead' && j.payload && Array.isArray(j.payload.items) && j.payload.items.some((it) => fake.EXT_ACTIONS.includes(it.action))) {
-          return sendJson(res, 200, { ok: true, data: { results: j.payload.items.map((it) => callOne(it.action, it.payload, j.token)) } });
-        }
-        if (fake.EXT_ACTIONS.includes(j.action)) return sendJson(res, 200, callOne(j.action, j.payload, j.token));
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-        return res.end(w.sb.doPost({ postData: { contents: body } }).getContent());
-      }
+      if (u === '/platform/api') { res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); return res.end(w.sb.doPost({ postData: { contents: body } }).getContent()); }
       if (u === '/platform/svc/eng-file-put') { const r = put(j); return r.status ? sendJson(res, r.status, { ok: false, error: 'rate' }) : sendJson(res, 200, r); }
-      if (u === '/platform/svc/eng-file-get') {
-        const f = who.get(j.token) ? store.get(j.id) : null;
-        if (!f) return sendJson(res, 200, { ok: false, error: 'forbidden' });
-        return sendJson(res, 200, { ok: true, data: { mime: f.mime, size: f.buf.length, parts: 1, part: 0, b64: f.buf.toString('base64') } });
-      }
+      if (u === '/platform/svc/eng-file-get') return sendJson(res, 200, get(j));
       if (u === '/platform/proxy') return sendJson(res, 200, { ok: false, error: 'not_available', message: '測試後端不代轉其他系統' });
       if (u === '/__test/today') { w.setToday(j.date); state.today = j.date; return sendJson(res, 200, { ok: true }); }
-      if (u === '/__ext/state') { Object.keys(j.features || {}).forEach((k) => Object.assign(fake.S.features[k], j.features[k])); return sendJson(res, 200, { ok: true }); }
-      if (u === '/__ext/dump') return sendJson(res, 200, { ok: true, repairs: fake.S.repairs.length, vendors: fake.S.vendors.length, events: fake.S.events.length });
+      if (u === '/__test/rate') { state.rate = Number(j.n) || 0; return sendJson(res, 200, { ok: true }); }
+      // 種資料用：用管理者的名義假上傳一張照片（跟 eng-world.mjs 的 upload 一樣，走真的 engFileRegister_／engFileCommit_），回檔號
+      if (u === '/__ext/photo') return sendJson(res, 200, { ok: true, id: w.upload(w.sb.engEnter_(w.admin, 'edit').actor, 'photo') });
+      // 開放給工程部同仁：真後端要先清掉測試資料才能開始正式使用（engExtPurge → engExtGoLive）
+      if (u === '/__ext/state') {
+        const out = {};
+        if (j.features && j.features.repair && j.features.repair.live === true) {
+          out.purge = w.post('engExtPurge', { feature: 'repair', confirm: '清除測試資料' }, w.admin);
+          out.golive = w.post('engExtGoLive', { feature: 'repair', confirm: '開始正式使用' }, w.admin);
+        }
+        return sendJson(res, 200, Object.assign({ ok: true }, out));
+      }
+      if (u === '/__ext/dump') return sendJson(res, 200, { ok: true, repairs: count('eng_repairs'), vendors: count('eng_vendors'), events: count('eng_events') });
       return sendJson(res, 404, { ok: false, error: 'not_found' });
     });
   });

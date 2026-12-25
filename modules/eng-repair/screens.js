@@ -169,18 +169,26 @@ export function timelineHtml(list) {
     let title;
     if (t.to === 'void') title = '作廢';
     else if (from >= 0 && to >= 0 && to < from) title = `退回：${E(stateName(t.from))} → ${E(stateName(t.to))}`;
-    else title = `${E(stateName(t.to) || t.to || '')}${t.to === 'sent' && nameOf(t.vendor) ? ` 派給 ${E(nameOf(t.vendor))}` : ''}${t.skip ? '（同一天一併標記）' : ''}`;
+    else title = `${E(stateName(t.to) || t.to || '')}${t.to === 'sent' && nameOf(t.vendor) ? ` 派給 ${E(nameOf(t.vendor))}` : ''}${t.skip && t.to !== 'sent' ? '（同一天一併標記）' : ''}`;   // 待處理直接跳站時，「已派廠商」那一筆就是派工本身，不寫「一併標記」
     const why = t.text ? `<span class="eng-pre">${(t.to === 'void' || (from >= 0 && to >= 0 && to < from)) ? '原因：' : ''}${E(t.text)}</span>` : '';
     return U.row({ title, sub: by, right: t.on ? C.dw(t.on) : '', below: why + photos + vids });
   }).join('');
 }
 
-/** 廠商卡：名稱、聯絡人、電話（可撥）；廠商後來被停用，單上照樣顯示 */
-export function vendorCard(vendor) {
+/**
+ * 廠商卡：名稱、聯絡人、電話（可撥）；廠商後來被停用，單上照樣顯示。
+ * 後端說這家廠商被清掉了（vendor.state 是 'gone'、名字是「（找不到這家廠商）」）：只顯示名字，不給連結、不給電話（點進去只會找不到）。
+ * 已經派出去的單（sent／doing／check）加一行小字：要換廠商，要先退回「待處理」（後端也擋：派了廠商再帶別家會回 bad_state）。
+ */
+export function vendorCard(vendor, state) {
   if (!vendor) return '';
+  const hint = state === 'sent' || state === 'doing' || state === 'check' ? `<div class="eng-pad">${U.hint('要換廠商，請先退回到「待處理」，再重新派工')}</div>` : '';
+  if (vendor.state === 'gone') {
+    return U.card(U.row({ title: E(vendor.name || '（找不到這家廠商）'), sub: '這家廠商的資料已經被清除了' }) + hint);
+  }
   return U.card(
     U.row({ title: E(vendor.name) + (vendor.state === 'off' ? ` ${U.tag('已停用', 'mute')}` : ''), sub: vendor.contact ? `聯絡人 ${E(vendor.contact)}` : '', chevron: true, act: 'go', attrs: GO({ id: vendor.id, _view: 'vendors' }) })
-    + (vendor.phone ? `<div class="eng-pad">${telLink(vendor.phone)}</div>` : ''));
+    + (vendor.phone ? `<div class="eng-pad">${telLink(vendor.phone)}</div>` : '') + hint);
 }
 
 /** d：engRepairGet 的 data；v：viewer；回整頁 HTML */
@@ -191,7 +199,7 @@ export function detailPage(v, d) {
   const subs = [
     `${C.dw(r.reportedOn)} 門市報修`,
     r.reporter ? `${E(r.reporter)} 報的` : '',
-    skill ? E(skill.name) : ''
+    skill ? E(skill.name) : (r.skillName ? E(r.skillName) : '')
   ].filter(Boolean);
   const urgent = r.urgent === '1' || r.urgent === true;
   const photos = (r.photos || []).filter(isPhotoFile);
@@ -211,7 +219,7 @@ export function detailPage(v, d) {
     r.detail ? U.card(`<div class="eng-pad"><p class="eng-pre">${E(r.detail)}</p></div>`) : '',
     stationsHtml(r, d.stations),
     next,
-    vendorCard(d.vendor),
+    vendorCard(d.vendor, r.state),
     photos.length || vids.length ? U.card(U.cardHead('報修照片', `${photos.length + vids.length} 個`) + `<div class="eng-pad">${U.thumbs(idsOf(photos))}${vids.map((f) => `<button type="button" class="eng-link" data-act="rp-openfile" data-id="${E(f.id)}">${U.icon.file}<span>看影片</span></button>`).join('')}</div>`) : '',
     U.card(U.cardHead('處理紀錄', (d.timeline || []).length ? `${d.timeline.length} 筆` : '') + `<div class="eng-tlr">${timelineHtml(d.timeline)}</div>`),
     noteBtn,

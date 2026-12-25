@@ -384,7 +384,7 @@ await t('R3 狀態被別人改過：舊 ver 送出 → conflict（附最新）�
   const ok1 = await D.stepRepair(id, g.repair.ver, { to: 'sent', vendor_id: vid });
   assert.ok(ok1.ok);
   const r = await D.stepRepair(id, g.repair.ver, { to: 'doing', vendor_id: vid });
-  assert.equal(r.ok, false); assert.equal(r.conflict, true); assert.ok(r.current && r.current.state === 'sent');
+  assert.equal(r.ok, false); assert.equal(r.conflict, true); assert.ok(r.current && r.current.repair && r.current.repair.state === 'sent' && Array.isArray(r.current.timeline), 'conflict 附的是整包（同 engRepairGet）');
   assert.equal(r.error, '剛被別人改過，已更新成最新的');
 });
 
@@ -514,7 +514,7 @@ await t('R4 規則：沒給廠商直接跳站 → need_vendor；日期早於報�
   const vid = await mkVendor('示範水電行', []);
   const id = await mkRepair({});
   let r = await D.stepRepair(id, 1, { to: 'sent' });
-  assert.equal(r.code, 'need_vendor'); assert.equal(r.error, '派工一定要挑一家廠商');
+  assert.equal(r.code, 'need_vendor'); assert.equal(r.error, '請先選派工的廠商');
   r = await D.stepRepair(id, 1, { to: 'sent', vendor_id: vid, on: '2027-01-09' });
   assert.equal(r.code, 'bad_date');
   r = await D.stepRepair(id, 1, { to: 'sent', vendor_id: vid, on: '2027-01-13' });
@@ -747,7 +747,9 @@ await t('設定頁：類別改名／停用／新增（只能停用不能刪）�
   assert.equal(stale.ok, false); assert.equal(stale.conflict, true); assert.equal(stale.error, '剛被別人改過，已更新成最新的');
   Api.forget();
   const bad = await Api.saveSetting('repair_slow_days', '0', '');
-  assert.ok(!bad.ok && bad.field === 'repair_slow_days');
+  assert.ok(!bad.ok && bad.field === 'value', '真後端說 field 是 value（不是畫面上輸入框的名字）');
+  assert.equal(Forms.settingErrField('repair_slow_days', bad), 'repair_slow_days', '畫面把它對到天數那一格');
+  assert.equal(Forms.settingErrField('skills', { field: 'value' }), '', '類別清單指不出是哪一格 → 一般訊息');
 });
 await t('廠商統計（後端算）＝規格 A1／A2／A4：4、0、8 天 → 派工 3 次、平均 4.0；V1 顯示「派工 3 次・平均 4.0 天」', async () => {
   fresh();

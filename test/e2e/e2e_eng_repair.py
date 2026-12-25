@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""工程部門第二批：報修派工與廠商管理的畫面（2C）。後端是 eng_ext_backend.mjs（第一批世界＋第二批 action 假後端，照規格 5.7）。
+"""工程部門第二批：報修派工與廠商管理的畫面（2C）。後端是 eng_ext_backend.mjs（2I 起是真的 Eng*.gs；2C 時期是照規格 5.7 做的假後端）。
 全程假資料、只連 127.0.0.1。手機 390 寬為主。
 涵蓋：R1 清單、R2 新增（草稿）、R3 詳情五站、R4 派廠商（停用的不出現）、R6 退回要原因、R7 加備註、V1 廠商清單、V2 資料卡、V3 新增廠商、V4 報價、
 手機做工（不橫向捲動、可點≥44、字≥13、有星期、千分位）、連點只送一次、?dryrun=1 不寫入、試用期卡片只有管理者看得到。
@@ -31,7 +31,7 @@ def check(name, ok, extra=''):
 
 
 class ExtEnv(H.EngEnv):
-    """啟動 eng_ext_backend.mjs（在第一批後端外面加第二批 action）。"""
+    """啟動 eng_ext_backend.mjs（2I 起跑真的 Eng*.gs：第一批的測試後端世界，第二批 action 也是真的）。"""
 
     def start(self):
         env = dict(os.environ, EXT_PORT=str(self.backend_port), PORT=str(self.backend_port))
@@ -89,7 +89,10 @@ def seed(env, who='admin'):
     off = r['data']['id'] if 'data' in r else r['id']
     g = env.api('engVendorGet', {'id': off}, t)
     env.api('engVendorOff', {'id': off, 'ver': (g.get('data') or g)['vendor']['ver'], 'off': True, 'reason': '', 'req_id': 'R-SEED-OFF'}, t)
-    r = env.api('engRepairCreate', {'id': nid('ER'), 'site': 'U:demo-zb', 'title': '冷藏櫃不冷', 'detail': '下午開始 12 度', 'skill': 's03', 'urgent': '1', 'reported_on': '2027-01-10', 'photos': ['E-PH-E2E-1'], 'req_id': 'R-SEED-1'}, t)
+    me = env.api('engExtMe', {}, t)
+    site = [x for x in (me.get('data') or me)['sites'] if x['kind'] == 'store'][0]['site']      # 真後端的門市清單（第一家營業中的店）
+    photo = env.raw('/__ext/photo', {})['id']                                                   # 真後端要真的有檔案（owner＝管理者、已上傳、未綁定）
+    r = env.api('engRepairCreate', {'id': nid('ER'), 'site': site, 'title': '冷藏櫃不冷', 'detail': '下午開始 12 度', 'skill': 's03', 'urgent': '1', 'reported_on': '2027-01-10', 'photos': [photo], 'req_id': 'R-SEED-1'}, t)
     assert r.get('ok'), r
     rid = r['data']['id'] if 'data' in r else r['id']
     return vid, off, rid

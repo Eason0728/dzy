@@ -526,6 +526,15 @@ const carryUploads = (old, snap) => {
 const upMessage = (up) => (up.busy ? '檔案上傳中，等一下…' : up.fail ? `第 ${up.failIdx.join('、')} 個沒傳上去：點「重傳這張」，或移除它` : '');
 
 /**
+ * 去「管理名單」之前，要不要把現在的內容存成草稿：只有真的改過（欄位的值跟剛畫好時不一樣，或有上傳的檔案）才存。
+ * baseline＝剛畫好時 JSON.stringify(欄位值)；values＝現在的欄位值；uploads＝Up.snapshot()。
+ */
+export function draftChanged(baseline, values, uploads) {
+  if (JSON.stringify(values) !== baseline) return true;
+  return Draft.hasContent({ values: {}, uploads: uploads || {} });
+}
+
+/**
  * 畫一頁表單。回 { html, after(host, env) }；找不到的、沒權限的回一頁說明。
  * after 會把上傳框、草稿、底部存檔列接起來，回傳拆掉用的函式。
  */
@@ -610,6 +619,7 @@ export async function page(env) {
       U.fill(box, def.initial(env, data));
     }
     if (def.change) def.change(box, env, data, true);
+    const baseline = JSON.stringify(vals());   // 剛畫好時的樣子：去「管理名單」前拿來比，沒改就不存草稿
     refresh();
     box.addEventListener('input', onChange);
     box.addEventListener('change', onChange);
@@ -667,7 +677,7 @@ export async function page(env) {
       } else if (act === 'pm-manage') {   // 去「管理名單」：先把現在填的存進草稿，回來還在
         e.preventDefault();
         if (busy) return;
-        Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
+        if (draftChanged(baseline, vals(), Up.snapshot(box))) Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });   // 沒改任何欄位就不存（預填內容存成草稿，下次開會先帶出舊的、存檔時蓋掉別人的改動）
         env.nav({ form: 'pm-manage', from: env.params.form, id: env.params.id || '' });
       } else if (act === 'form-discard') {
         e.preventDefault();

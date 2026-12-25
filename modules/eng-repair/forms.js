@@ -220,7 +220,7 @@ export const FORMS = {
       let last = null;
       for (const key of Object.keys(ch)) {
         const r = await Api.saveSetting(key, ch[key], (d.v.settingsAt || {})[key]);
-        if (!r.ok) { if (key === 'repair_slow_days' && !r.field) r.field = 'repair_slow_days'; return r; }
+        if (!r.ok) { if (r.field || r.code === 'bad_request') r.field = settingErrField(key, r); return r; }
         last = r;
       }
       return last || { ok: true };
@@ -257,6 +257,16 @@ export function changes(v, r) {
   ['title', 'detail', 'skill', 'urgent', 'reported_on', 'reporter'].forEach((k) => { if (String(v[k] == null ? '' : v[k]) !== String(init[k])) out[k] = v[k] == null ? '' : v[k]; });
   if (r.state === 'wait' && v.site && v.site !== init.site) out.site = v.site;
   return out;
+}
+/**
+ * 設定存檔的錯誤要標在哪一格：後端 engExtSettingSave 的 bad_request 一律說 field 是 'value'（不是畫面上輸入框的名字）。
+ * 天數（repair_slow_days）：畫面上就是那一格；類別清單（skills）：一個清單對到好幾格，指不出是哪一格 → 回空字串，顯示成一般訊息。
+ * 其他的 field（例 key）本來就沒有對應的格子，也一律當一般訊息。
+ */
+export function settingErrField(key, r) {
+  const f = r && r.field;
+  if (key === 'repair_slow_days' && (f === 'value' || (!f && r && r.code === 'bad_request'))) return 'repair_slow_days';
+  return '';
 }
 /** 設定頁：有改的 key → 要存的值（skills 一次存整份；新類別不給 code，由後端產生） */
 export function settingChanges(v, me) {
@@ -381,6 +391,7 @@ export async function page(env) {
       U.fill(box, def.initial(env, data));
     }
     Pick.applyPick(box);
+    const baseline = JSON.stringify(vals());   // 剛畫好時的樣子：去別頁（例：新增廠商）前拿來比，沒改就不存草稿（同 eng-shared/forms.js draftChanged）
     refresh();
     if (flash.has(key)) { say(flash.get(key)); flash.delete(key); }
     box.addEventListener('input', onChange);
@@ -428,7 +439,7 @@ export async function page(env) {
       else if (act === 'form-nav') {   // 去別的頁（例：去新增廠商）：先把現在填的存進草稿，回來還在
         e.preventDefault();
         if (sendG.busy) return;
-        Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
+        if (JSON.stringify(vals()) !== baseline || Draft.hasContent({ values: {}, uploads: Up.snapshot(box) })) Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
         let prm = {};
         try { prm = JSON.parse(a.getAttribute('data-go') || '{}'); } catch (_) { prm = {}; }
         const view = prm._view; delete prm._view;
