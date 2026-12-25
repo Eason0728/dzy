@@ -490,12 +490,18 @@ if (isMain) {
       if (u === '/__test/rate') { state.rate = Number(j.n) || 0; return sendJson(res, 200, { ok: true }); }
       // 種資料用：用管理者的名義假上傳一張照片（跟 eng-world.mjs 的 upload 一樣，走真的 engFileRegister_／engFileCommit_），回檔號
       if (u === '/__ext/photo') return sendJson(res, 200, { ok: true, id: w.upload(w.sb.engEnter_(w.admin, 'edit').actor, 'photo') });
+      // 第三批（加盟店費用）種資料用：假上傳一份文件（PDF）→ 回檔號；簽回報價單的 e2e 用（跟上面 /__ext/photo 同一個做法，只是檔案種類是 doc）
+      if (u === '/__ext/doc') return sendJson(res, 200, { ok: true, id: w.upload(w.sb.engEnter_(w.admin, 'edit').actor, 'doc') });
       // 開放給工程部同仁：真後端要先清掉測試資料才能開始正式使用（engExtPurge → engExtGoLive）
       if (u === '/__ext/state') {
         const out = {};
         if (j.features && j.features.repair && j.features.repair.live === true) {
           out.purge = w.post('engExtPurge', { feature: 'repair', confirm: '清除測試資料' }, w.admin);
           out.golive = w.post('engExtGoLive', { feature: 'repair', confirm: '開始正式使用' }, w.admin);
+        }
+        if (j.features && j.features.fee && j.features.fee.live === true) {   // 第三批：費用功能同一套開法（加盟店費用）
+          out.feePurge = w.post('engExtPurge', { feature: 'fee', confirm: '清除測試資料' }, w.admin);
+          out.feeGolive = w.post('engExtGoLive', { feature: 'fee', confirm: '開始正式使用' }, w.admin);
         }
         return sendJson(res, 200, Object.assign({ ok: true }, out));
       }
