@@ -346,6 +346,7 @@ function engShift_(stations, todos, op, today) {
   if (idx === 5 && op.handoverState !== 'done') return engErr_('handover_open', '點交還沒完成（每項確認、缺失都複查通過）');
   var diff = engDays_(s.plan, value);
   if (diff === null) diff = 0;
+  // 規格待釐清（已記 spec N5）：修正單 16 只說標完成不推；晚完成仍要原因、記該站 late。
   if (diff > 0) {
     var rc2 = engReasonCheck_(op.reason, op.leak);
     if (!rc2.ok) return rc2;
@@ -902,6 +903,7 @@ function engAlerts_(roles, views, today) {
         }
       });
     }
+    // 規格待釐清（已記 spec G）：M 節說工不收開幕延後／超支；管＝三種都有，照聯集規則仍會收到。
     if (r.ops && v.late > 0) {
       var parts = (v.stations || []).filter(function (s) { return s.late > 0; }).map(function (s) { return s.name + '晚 ' + s.late + ' 天'; }).join('、');
       push({ level: 'warn', when: 'today', text: v.store + '：預計 ' + engMD_(v.open) + ' 開幕，比原訂晚 ' + v.late + ' 天',
@@ -952,6 +954,7 @@ function engNormText_(s) {
 function engSqueeze_(s) { return engNormText_(s).replace(/\s+/g, ''); }
 
 /** 電話樣式：8 位以上數字（中間可夾空白或 -），且（0 或 +886 開頭、或中間有分隔），且至少一段 ≥3 位。年月日 20xx-mm-dd 不算 */
+// 規格待釐清（已記 spec N2）：另要求一段 ≥3 位＋（0／+886 開頭或有分隔），免得誤擋櫃位編號與財的整數金額。
 function engHasPhone_(t) {
   var s = t.replace(/20\d\d-\d{1,2}-\d{1,2}(?!\d)/g, ' 〔日〕 ');
   var re = /\+?\d(?:[ \-]{0,3}\d)*/g, m;
@@ -978,6 +981,7 @@ function engHasAmount_(t) {
   return false;
 }
 
+// 規格待釐清（已記 spec N1）：「長度 ≥2 的子字串比對」讀成「整個名字出現在句子裡」，不是名字的任兩個字。
 function engNameIn_(text, names) {
   var t = engSqueeze_(text);
   var list = names || [];
