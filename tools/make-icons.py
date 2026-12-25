@@ -11,6 +11,7 @@ ICONS = {
     'eng-docs': ('#2c7a7b', f'<path {S} d="M40 62 H76 L88 74 H140 V132 H40 Z"/><path {S} d="M60 96 H120 M60 114 H100"/>'),   # 工程部門：文件圖面（資料夾）
     'eng-repair': ('#b0482f', '<path fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" transform="translate(30 30) scale(5)" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'),   # 工程部門：報修派工（扳手；2026-12-26）
     'eng-fees': ('#3f7a4d', f'<rect {S} x="48" y="44" width="84" height="92" rx="10"/><path {S} d="M64 72 H116 M64 92 H116 M64 112 H92"/><path {S} d="M104 112 L112 120 L124 104"/>'),   # 工程部門：加盟店費用與對帳單（有明細的單據加勾；2026-12-26）
+    'eng-equip': ('#2f6f9f', f'<rect {S} x="62" y="76" width="44" height="66" rx="14"/><path {S} d="M76 76 V60 H92 V76 M70 50 H98 M76 60 V50"/><path {S} d="M92 64 H108 L122 70 L126 88"/><path {S} d="M74 108 L82 116 L96 98"/><path {S} d="M74 130 H94"/>'),   # 工程部門：設備與保養（滅火器加保養勾；2026-12-26，圖檔因這台沒有 Playwright 用 PIL 以同一組線條畫）
     'home': ('#5b6b7c', f'<path {S} d="M40 88 L90 46 L140 88"/><path {S} d="M54 78 V134 H126 V78"/><path {S} d="M80 134 V106 H100 V134"/>'),
     'me': ('#c8402c', f'<circle {S} cx="90" cy="70" r="20"/><path {S} d="M50 134 C54 108 70 98 90 98 C110 98 126 108 130 134 Z"/>'),
     'bulletin': ('#e07a2c', f'<path {S} d="M48 78 V104 H64 L112 128 V54 L64 78 Z"/><path {S} d="M64 104 L72 132 H86 L80 106"/><path {S} d="M128 76 C136 84 136 98 128 106"/>'),

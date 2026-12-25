@@ -80,7 +80,11 @@ async function render(el, ctx, force) {
   } else if (params.id) {
     const d = await D.getRepair(params.id);
     if (!d) html = D.lastError && D.lastError.code === 'not_found' ? U.backRow('全部報修單', C.goAttr({})) + U.empty('找不到這張報修單', '可能被作廢了，回清單看看') : S.readFail('報修單', D.lastError);
-    else html = S.detailPage(v, d);
+    else {
+      // 連到設備（第四批）：設備功能對這個人開著才去讀那台設備現在的狀態（報廢、被清掉的只顯示文字，不給連結）
+      if (d.repair && d.repair.equip && d.repair.equip.id && Forms.equipOpen(v)) d.equipInfo = await D.equipInfo(d.repair.equip.id);
+      html = S.detailPage(v, d);
+    }
   } else {
     const d = await D.listRepairs(st.tickets.filter);
     if (!d) html = S.readFail('報修單', D.lastError);

@@ -192,7 +192,25 @@ export function vendorCard(vendor, state) {
     + (vendor.phone ? `<div class="eng-pad">${telLink(vendor.phone)}</div>` : '') + hint);
 }
 
-/** d：engRepairGet 的 data；v：viewer；回整頁 HTML */
+/**
+ * 連到的設備（第四批）：寫出設備名；設備還在用、而且這個人進得去設備頁（info.state 是 active）才做成可以點到設備頁的連結；
+ * 設備已報廢、作廢、被清掉（名字是空的）、讀不到（info 是 null）只顯示文字，不給連結，頁面不會壞。
+ * info：index.js 讀 engEquipGet 回來的 { id, name, state }；沒傳或讀不到就是 null。
+ */
+export function equipCard(v, r, info) {
+  const eq = r && r.equip;
+  if (!eq || !eq.id) return '';
+  const name = (info && info.name) || eq.name || '';
+  if (!name) return U.card(U.row({ title: '連到設備', sub: '這台設備的資料已經被清除了' }));
+  if (info && info.state === 'active') {
+    return U.card(`<a class="eng-row is-act eng-rlink" href="#/eng-equip/stores?id=${encodeURIComponent(eq.id)}"><span class="eng-row-t">連到設備：${E(name)}</span>`
+      + `<span class="eng-row-s">點開看這台設備的保養與報修紀錄</span><span class="eng-row-chev">${U.icon.chevron}</span></a>`);
+  }
+  const why = info && info.state === 'retired' ? '這台設備已報廢' : info && info.state === 'void' ? '這台設備已作廢' : '';
+  return U.card(U.row({ title: `連到設備：${E(name)}`, sub: why }));
+}
+
+/** d：engRepairGet 的 data（index.js 會另外附 equipInfo）；v：viewer；回整頁 HTML */
 export function detailPage(v, d) {
   const r = d.repair || {};
   const acts = actionsOf(r.state);
@@ -212,7 +230,7 @@ export function detailPage(v, d) {
     ? U.card(`<div class="eng-next"><p class="eng-next-t">${r.state === 'wait' ? '下一步：挑一家廠商派工' : '下一步'}</p>${primary}${backL ? `<div class="eng-acts">${U.link(E(backL.text), backL.act)}</div>` : ''}</div>`)
     : '';
   const noteBtn = acts.note ? U.btn(E(acts.note.text), acts.note.act, { kind: acts.primary.length ? 'secondary' : 'primary', block: true }) : '';
-  const equip = r.equip && r.equip.name ? U.card(U.row({ title: `連到設備：${E(r.equip.name)}`, sub: '' })) : '';
+  const equip = equipCard(v, r, d.equipInfo);
   const docs = d.docsLink && d.docsLink.params ? `<a class="eng-link eng-docs-link" href="#/eng-docs/stores?id=${encodeURIComponent(d.docsLink.params.id || r.site || '')}">${U.icon.file}<span>看這家店的圖面</span></a>` : '';
   return [
     U.backRow('全部報修單', GO({})),

@@ -203,7 +203,8 @@ const base = (o) => Object.assign({ id: ID('ER'), site: SITE, title: '冷藏櫃�
   rej('[R-14] 報修日晚於今天', C({ reported_on: D(25), photos: [ph] }), 'bad_date', 'reported_on');
   rej('[R-14] 報修日格式錯', C({ reported_on: '12/20', photos: [ph] }), 'bad_date', 'reported_on');
   rej('[建單] 編號格式錯', C({ id: 'ER-1', photos: [ph] }), 'bad_request', 'id');
-  rej('[建單] 連到設備（第四批還沒上線）', C({ equip_id: 'EQ-MJB201-0001', photos: [ph] }), 'bad_request', 'equip_id');
+  rej('[建單] 連到設備（設備功能還沒初始化）', C({ equip_id: 'EQ-MJB201-0001', photos: [ph] }), 'bad_request', 'equip_id');
+  rej('[建單] 設備編號格式錯', C({ equip_id: 'EQ-1', photos: [ph] }), 'bad_request', 'equip_id');
   rej('[建單] 檔案不存在', C({ photos: ['EZZZZZZZZZZZZ'] }), 'file_invalid', 'photos');
   rej('[建單] 別人上傳的檔', C({ photos: [up('eng1', 'photo')] }), 'file_invalid', 'photos');
   rej('[建單] 超過 12 個檔', C({ photos: [ph].concat(Array.from({ length: 12 }, (_, i) => 'E0000000000' + String(i).padStart(2, '0'))) }), 'bad_request', 'photos');
@@ -402,7 +403,7 @@ const R6 = ID('ER');
   rej('[Save] 用舊 ver', () => P('engRepairSave', { id: R6, ver: 99, title: 'x' }, 'admin'), 'conflict');
   rej('[Save] 沒帶 ver', () => P('engRepairSave', { id: R6, title: 'x' }, 'admin'), 'conflict');
   rej('[Save] 不存在', () => P('engRepairSave', { id: ID('ER'), ver: 1, title: 'x' }, 'admin'), 'not_found');
-  rej('[Save] 設備（第四批還沒上線）', SV({ equip_id: 'EQ-MJB201-0001' }), 'bad_request', 'equip_id');
+  rej('[Save] 設備（設備功能還沒初始化）', SV({ equip_id: 'EQ-MJB201-0001' }), 'bad_request', 'equip_id');
   const sites = P('engExtMe', {}, 'admin').data.sites.filter((x) => x.kind === 'store');
   const other = sites.find((x) => x.site !== SITE).site;
   const s = P('engRepairSave', { id: R6, ver: 1, req_id: 'rq-sv', title: '改過的標題', detail: '', urgent: false, site: other, skill: 's01', reporter: '示範店長乙' }, 'admin');
@@ -517,6 +518,40 @@ const R6 = ID('ER');
   const s2 = P('engRepairStep', { id: rr, ver: s.data.ver, to: 'closed', on: D(24) }, 'eng2');
   ok(s2.ok && s2.data.stations[1].by === '示範工程師甲' && s2.data.stations[4].by === '示範工程師乙', '[五站] 不同人操作各站記各自的操作人', s2.data && s2.data.stations && s2.data.stations.map((x) => x.by));
   rej('[R-06] 上線後清測試', () => P('engExtPurge', { feature: 'repair', confirm: '清除測試資料' }, 'admin'), 'already_live');
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 10. 報修連到設備（第四批 EngEquip.gs 的 engEquipCheck_）：設備功能初始化後，同店可連；不同店、不存在、已報廢被擋（Q-11）
+// 報修功能這時已正式使用，設備功能也先開始正式使用（兩邊都正式，所以連得上正式設備）：報修已正式而設備還在試用時，後端一律擋（測試設備不能被正式報修連結，見 eng-equip.mock.test.mjs 第 7 節）
+// ════════════════════════════════════════════════════════════════════
+{
+  const sites = P('engExtMe', {}, 'admin').data.sites.filter((x) => x.kind === 'store');
+  const other = sites.find((x) => x.site !== SITE).site;
+  ok(P('engExtSetup', { feature: 'equip' }, 'admin').ok, '[設備] （前置）設備功能初始化（只建 eng_equip，eng_events 已在）');
+  ok(P('engExtGoLive', { feature: 'equip', confirm: '開始正式使用' }, 'admin').ok, '[設備] 設備功能也先開始正式使用，之後建的設備 test＝FALSE');
+  const mkEq = (site, name) => { const id = ID('EQ'); const r = P('engEquipSave', { id, site, cat: 'fire', name, cycle_months: 6, next_due: '2027-03-01' }, 'admin'); if (!r.ok) throw new Error(J(r)); return id; };
+  const eqSame = mkEq(SITE, '示範滅火器'), eqOther = mkEq(other, '示範濾水器'), eqGone = mkEq(SITE, '示範舊冷氣');
+  const ret = P('engEquipRetire', { id: eqGone, ver: 1, reason: '示範：報廢' }, 'admin');
+  ok(ret.ok && ret.data.equip.state === 'retired', '[設備] （前置）一台報廢');
+  const phs = [up('eng1', 'photo'), up('eng1', 'photo'), up('eng1', 'photo')];   // 先上傳好：rej 比對快照的那段不能有上傳
+  const E = (o) => () => P('engRepairCreate', base(Object.assign({ id: ID('ER'), photos: [phs[0]] }, o)), 'eng1');
+  rej('[Q-11] 連到別家店的設備', E({ equip_id: eqOther }), 'bad_request', 'equip_id');
+  rej('[Q-11] 連到不存在的設備', E({ equip_id: ID('EQ') }), 'bad_request', 'equip_id');
+  rej('[Q-11] 連到已報廢的設備', E({ equip_id: eqGone }), 'bad_request', 'equip_id');
+  const okR = P('engRepairCreate', base({ id: ID('ER'), equip_id: eqSame, photos: [up('eng1', 'photo')] }), 'eng1');
+  ok(okR.ok && okR.data.repair.equip && okR.data.repair.equip.id === eqSame && okR.data.repair.equip.name === '示範滅火器', '[Q-11] 連到同店、使用中的設備 → 成功，報修單帶出設備名稱', okR);
+  const rid = okR.data.id;
+  const sv = (p) => () => P('engRepairSave', Object.assign({ id: rid, ver: stRow('eng_repairs', rid).ver }, p), 'eng1');
+  rej('[Q-11] Save 改連到別家店的設備', sv({ equip_id: eqOther }), 'bad_request', 'equip_id');
+  rej('[Q-11] Save 改連到已報廢的設備', sv({ equip_id: eqGone }), 'bad_request', 'equip_id');
+  ok(P('engRepairSave', { id: rid, ver: stRow('eng_repairs', rid).ver, equip_id: '' }, 'eng1').ok, '[Q-11] Save 把設備拿掉（空字串）→ 成功');
+  ok(P('engRepairSave', { id: rid, ver: stRow('eng_repairs', rid).ver, equip_id: eqSame }, 'eng1').ok, '[Q-11] Save 再連回同店設備 → 成功');
+  rej('[Q-11] Save 改店（待處理）但設備是原店的 → 設備不屬於新店', sv({ site: other }), 'bad_request', 'equip_id');
+  // 設備之後報廢：已連的舊報修單照樣顯示（不重驗），只是不能再被新的連結
+  ok(P('engEquipRetire', { id: eqSame, ver: stRow('eng_equip', eqSame).ver, reason: '示範：報廢' }, 'admin').ok, '[設備] （前置）把已連報修的設備報廢');
+  const g = P('engRepairGet', { id: rid }, 'eng1').data;
+  ok(g.repair.equip && g.repair.equip.id === eqSame && g.repair.equip.name === '示範滅火器', '[Q-11] 設備報廢後，舊報修單照樣顯示設備名稱', g.repair.equip);
+  ok(P('engRepairSave', { id: rid, ver: stRow('eng_repairs', rid).ver, title: '示範改標題' }, 'eng1').ok, '[Q-11] 設備報廢後，舊報修單改別的欄位不受影響（沒動 equip_id 就不重驗）');
 }
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');

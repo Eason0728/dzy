@@ -507,7 +507,24 @@ if (isMain) {
           out.feePurge = w.post('engExtPurge', { feature: 'fee', confirm: '清除測試資料' }, w.admin);
           out.feeGolive = w.post('engExtGoLive', { feature: 'fee', confirm: '開始正式使用' }, w.admin);
         }
+        if (j.features && j.features.equip && j.features.equip.live === true) {   // 第四批：設備與保養同一套開法
+          out.equipPurge = w.post('engExtPurge', { feature: 'equip', confirm: '清除測試資料' }, w.admin);
+          out.equipGolive = w.post('engExtGoLive', { feature: 'equip', confirm: '開始正式使用' }, w.admin);
+        }
         return sendJson(res, 200, Object.assign({ ok: true }, out));
+      }
+      // 第四批（設備與保養）種資料用：以管理者名義初始化設備功能（e2e 要先有設備才有畫面可看；沒先打這支時前端管理者第一次打開也會自動初始化）
+      if (u === '/__ext/equip-setup') return sendJson(res, 200, w.post('engExtSetup', { feature: 'equip' }, w.admin));
+      // 種一台設備（真的 engEquipSave）：{ site?, cat?, name, cycle_months?, next_due?, installed_on? } → 回後端的整包；site 沒給就用第一家門市、cat 沒給用第一個啟用的類別
+      if (u === '/__ext/equip') {
+        const me = w.post('engExtMe', {}, w.admin);
+        if (!me.ok) return sendJson(res, 200, me);
+        const store = (me.data.sites || []).find((s) => s.kind === 'store');
+        const cat = (me.data.equipCats || []).find((c) => !c.off);
+        const id = 'EQ-E2E' + b36(4) + '-' + b36(4);
+        const p = Object.assign({ id, site: store ? store.site : '', cat: cat ? cat.code : '', name: '示範設備', cycle_months: null, next_due: '' }, j);
+        if (!p.id || !/^EQ-/.test(p.id)) p.id = id;
+        return sendJson(res, 200, w.post('engEquipSave', p, w.admin));
       }
       if (u === '/__ext/dump') return sendJson(res, 200, { ok: true, repairs: count('eng_repairs'), vendors: count('eng_vendors'), events: count('eng_events') });
       return sendJson(res, 404, { ok: false, error: 'not_found' });

@@ -55,6 +55,8 @@ export const READ_ACTIONS = {
     'engExtMe', 'engExtAlerts', 'engVendorList', 'engVendorGet', 'engRepairList', 'engRepairGet',
     // 工程部門第三批（2026-12-26，加盟店費用與對帳單）：純讀取 5 支；engPrice*／engFee*／engStmt* 其餘 10 支是寫入（試跑會攔）
     'engPriceList', 'engFeeList', 'engFeeGet', 'engStmtList', 'engStmtGet',
+    // 工程部門第四批（2026-12-26，設備與保養）：純讀取 2 支；engEquipSave／engEquipRetire／engMaintAdd／engMaintVoid 是寫入（試跑會攔）
+    'engEquipList', 'engEquipGet',
     // 值班主管本人的申請改由上層審（2026-10-28，docs/req-upper）：找不到上層的提醒，純讀取
     'attUpperGaps',
     // 薪酬管理差異清單（2026-10-28）：依薪酬門市列同仁名單，純讀取；帶入／停用走 payroll_master_set（已在 WRITE_ACTIONS.payroll）

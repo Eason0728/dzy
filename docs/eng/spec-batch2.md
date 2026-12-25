@@ -119,7 +119,7 @@
 | amount | 整數 | 只有 vendor_quote（選填，0～99,999,999） |
 | files | JSON | 檔號；綁成 `repair_note`／`vendor_quote`／`maint` |
 | ref_id | 文字 | vendor_quote 可連報修單 ER（選填） |
-| next_before, next_after | 日期 | 只有 maint：這次保養前後的下次保養日（作廢時還原用） |
+| next_before, next_after | 日期 | 只有 maint：這次保養前後的下次保養日（作廢時算下次保養日用，規則見 4.5） |
 | void_reason | 文字 | |
 | C | | state＝active／void |
 
@@ -322,11 +322,11 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 
 | 呼叫 | 條件 | 錯誤碼 |
 |---|---|---|
-| engEquipSave（新增或改） | state＝active；cat 在清單且未停用（改既有時保留原本已停用的類別可以）；cycle_months 1–60 或空；cycle 有值 → next_due 必填；installed_on ≤今天；vendor_id 空或 active 廠商；photos ≤12 | bad_request＋field next_due「有保養週期就要填下次保養日」；vendor_off；bad_date |
+| engEquipSave（新增或改） | state＝active；cat 在清單且未停用（改既有時保留原本已停用的類別可以）；cycle_months 1–60 或空；cycle 有值 → next_due 必填（沒週期但填了 next_due ＝存得下來、只是不提醒）；installed_on ≤今天；vendor_id 空或 active 廠商（設備功能已正式使用時，試用期的測試廠商 `v.test===true` 一律不准挑，回 vendor_off、field vendor_id，白話訊息說明這家是測試資料；沒換廠商的修改不重驗）；photos ≤12，只收照片（kind photo） | bad_request＋field next_due「有保養週期就要填下次保養日」；vendor_off；bad_date |
 | engEquipRetire back:false | state＝active；reason 1–200 → retired（不再提醒） | reason_required；bad_state |
 | engEquipRetire back:true | state＝retired → active | bad_state |
-| engMaintAdd | 設備 state＝active；on ≤今天；vendor_id 空或 active；note 0–500；photos ≤12；next_due（選填覆寫）> on | bad_date；vendor_off；bad_state（停用的設備） |
-| engMaintVoid | 該筆 state＝active；reason 1–200；只有「最新一筆」保養能作廢（作廢後 next_due、last_maint_on 還原成 next_before 與前一筆的日期） | reason_required；bad_state「只能作廢最近一次保養」 |
+| engMaintAdd | 設備 state＝active；on ≤今天（台北）；vendor_id 空或 active，且設備功能已正式使用時不是測試廠商（同 engEquipSave）；note 0–500；photos ≤12，只收照片；next_due（選填覆寫）> on；**補登較早的保養（on 早於 last_maint_on）同時指定 next_due → bad_request field next_due**（只記歷史，不改下次保養日） | bad_date；vendor_off；bad_state（停用的設備）；bad_request |
+| engMaintVoid | 該筆 state＝active；reason 1–200；只有「最新一筆」保養能作廢。作廢後 next_due、last_maint_on 照 4.5 的新規則（剩下最新一筆保養日＋週期；沒有其他才退回 next_before；有週期的設備不會沒有下次保養日） | reason_required；bad_state「只能作廢最近一次保養」 |
 
 ---
 
@@ -417,7 +417,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - `engAddMonths_(d, n)`：加 n 個月，日子超過該月天數就用該月最後一天（月底、閏年照日曆）。
 - 登錄一次保養（on）：override 有給（> on）就用 override；否則 cycle 有值 → `engAddMonths_(on, cycle)`（M4 預設以**實際保養日**為基準）；cycle 空 → next_due 不變。
 - 補登較早的保養（on < last_maint_on）：只記歷史，next_due、last_maint_on 都不動。
-- 作廢最新一筆：next_due ← 該筆 next_before；last_maint_on ← 前一筆有效保養的 on（沒有＝空）。
+- 作廢最新一筆（4G 改，取代原本「next_due 一律退回該筆 next_before」）：last_maint_on ← **剩下最新一筆**有效保養的 on（沒有＝空）；next_due 依序：①還有其他有效保養、設備有週期 → 剩下最新一筆的 on ＋週期（`engNextDue_`）；②沒有其他有效保養 → 退回該筆的 next_before（該筆沒改過 next_due——補登、沒週期、沒指定——就維持現在的值）；③算出來是空字串、但設備有週期 → 保留作廢前的 next_due（有週期的設備不可以沒有下次保養日）；④設備沒有週期 → 退回該筆的 next_before（可為空）。engEquipGet 的最新一筆保養另帶 `voidNextDue`、`voidLastOn`（作廢之後的樣子，畫面二次確認用）。
+- 手動改過 next_due（engEquipSave）之後再作廢：照上面規則重算，手改的日期會被取代（①剩下那筆＋週期；②該筆的 next_before）。
 
 | # | 輸入 | 預期 |
 |---|---|---|
@@ -429,6 +430,9 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | N6 | 原訂 2027-03-15，延後 4/10 保養，週期 6 | 2027-10-10 |
 | N7 | 週期 6，on 3/1，override 2027-08-15 | 2027-08-15；override 2027-03-01（≤on）→ bad_date |
 | N8 | last_maint_on 2027-03-01，補登 2026-09-01 | next_due、last_maint_on 不變 |
+| N9 | 週期 6；登 12/10（next 2027-06-10）、補登 12/05；作廢 12/10 那筆 | next_due＝12/05＋6 個月＝2027-06-05、last_maint_on＝12/05（規則①；修正前會退回 12/10 之前的舊值） |
+| N10 | 不定期的設備登保養 12/10 並指定下次 2027-01-05，之後改成每 6 個月；作廢那一筆 | next_due 保留 2027-01-05（規則③：算出空字串但有週期）、last_maint_on 空；設備仍在提醒裡、改備註不被擋 |
+| N11 | 週期 6；只有一筆保養（12/10，作廢前 next_due 是 2026-12-01）；作廢它；另：設備沒週期、登保養時指定 2027-03-01 再作廢 | 2026-12-01（規則②）；空字串（規則④，沒週期可為空） |
 
 ### 4.6 提醒的判斷（全部用台灣今天）
 
@@ -544,14 +548,14 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 
 | action | 讀寫 | 參數 | 回傳 data | 寫哪些表 | 特有錯誤 |
 |---|---|---|---|---|---|
-| engEquipList | 讀 | site?, cat?, due?（overdue／soon）, include_retired? | `stores[{siteKey,store,n,overdueN,soonN}]`（沒給 site 時）、`rows[{id,site,store,cat,catName,name,brandModel,nextDue,left,dueLevel,vendor{id,name}|null,state,ver}]` | — | — |
-| engEquipGet | 讀 | id | `equip{…全部欄位＋photos[]}`、`maints[{id,on,vendor,text,files[],nextBefore,nextAfter,state,ver}]`、`repairs[{id,title,state,reportedOn,closedOn}]`、`repairN365`（近 365 天報修張數） | — | not_found |
-| engEquipSave | 寫 | id, ver?, req_id, site, cat, name, brand_model?, installed_on?, cycle_months?, next_due?, vendor_id?, photos?, note? | `{id, ver, equip}` | eng_equip、eng_files（equip）、eng_log | vendor_off、bad_date、bad_request |
+| engEquipList | 讀 | site?, cat?, due?（`overdue`＝逾期；`soon`＝今天到期＋快到期；`due`＝逾期＋今天＋快到期，跨店到期頁用；其他值 bad_request field due）, include_retired? | `stores[{siteKey,store,n,overdueN,soonN}]`（沒給 site 時；**只列有設備的店**，沒設備的店畫面用 engExtMe.sites 補 0 台）、`rows[{id,site,store,cat,catName,name,brandModel,nextDue,left,dueLevel,vendor{id,name}|null,state,ver}]` | — | — |
+| engEquipGet | 讀 | id | `equip{…全部欄位＋photos[]}`、`maints[{id,on,vendor,text,files[],nextBefore,nextAfter,state,voidReason,latest,by,at,ver，最新一筆另有 voidNextDue、voidLastOn}]`、`repairs[{id,title,state,reportedOn,closedOn}]`、`repairN365`（近 365 天報修張數） | — | not_found |
+| engEquipSave | 寫 | id, ver?, req_id, site, cat, name, brand_model?, installed_on?, cycle_months?, next_due?, vendor_id?, photos?, note? | 寫入一律回 engEquipGet 的整包 `{id, ver, equip, maints[], repairs[], repairN365}`（engMaintAdd／engMaintVoid 的 id、ver 是那筆保養的，另帶 `maint`） | eng_equip、eng_files（equip）、eng_log | vendor_off、bad_date、bad_request |
 | engEquipRetire | 寫 | id, ver, req_id, reason?, back? | 同上 | eng_equip、eng_log | reason_required、bad_state |
 | engMaintAdd | 寫 | id(EN), equip_id, on, vendor_id?, note?, photos?, next_due? | 同上 | eng_events（maint）、eng_equip、eng_files（maint）、eng_log | bad_date、vendor_off、bad_state |
 | engMaintVoid | 寫 | id, ver, req_id, reason | 同上 | eng_events、eng_equip、eng_log | reason_required、bad_state |
 
-`engEquipCheck_(st, equipId, site)`：給報修用；**存在、使用中（非報廢、非作廢）、同店**才可連 → true（同店＝`engSiteKey_` 與報修單相同）。第四批上線前（函式不存在）報修的 equip_id 一律要空，否則 bad_request field equip_id。
+`engEquipCheck_(st, equipId, site)`：給報修用；**存在、使用中（非報廢、非作廢）、同店，且「報修已正式使用時不可連測試設備」**（`e.test===true` 且報修 live → false；之後清設備測試資料，正式報修單的 equip_id 會指向不存在）才可連 → true（同店＝`engSiteKey_` 與報修單相同）。報修畫面對應：報修已正式、設備還在試用時，「連到設備」那一格不畫。第四批上線前（函式不存在）報修的 equip_id 一律要空，否則 bad_request field equip_id。
 
 ### 5.6 數量與要加進 readActions 的清單
 
@@ -614,7 +618,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | `ext-launch.js` | 「上線準備」卡（同 `launch.js` 版面與字，參數化 feature；計數表名稱：廠商、報修單、處理紀錄、單價、費用、對帳單、設備、保養紀錄、檔案）；只有 isAdmin 看得到；live 後顯示「已於 M/D 開始正式使用」＋一句「請通知資訊部打開給工程部同仁」 |
 | `ext-pick.js` | 選店（搜尋框＋依品牌分組膠囊；新店專案標「新店」；電腦版一列三個、手機一列一個）、選廠商（依報修類別篩、顯示「派工 4 次・平均 4.0 天」；停用的不列）、類別膠囊 |
 | `ext-style.js` | 五站進度條、費用明細表、對帳單列印版（6.5）、設備到期標籤的 CSS；沿用 `style.js` 的字級與顏色變數 |
-| `ext-form.js`（第三批起） | 整頁表單外殼 `makeFormPage(FORMS, prefix)`、`markField`、`guard`，以及（3F 加）`rules(fn)`：把「還缺什麼」寫成一支回 `[白話, 欄位名]` 的函式，同時產出 `missing`（底部那句）與 `missingAt`（要標紅框的那一格）。**錯誤一律標在欄位上**：前端必填檢查擋下時用 `def.missingAt`、後端回錯時用 `field`（或 `guess`，經 `def.fieldName` 轉成畫面欄位名，例如 `lines[1].qty`→`l1_qty`）；找得到那一格就紅框＋欄位下一行白話＋捲過去＋游標，找不到才只講底部一般訊息。只加能力，沒給 `missingAt` 的表單（第四批的設備表單）行為不變 |
+| `ext-form.js`（第三批起） | 整頁表單外殼 `makeFormPage(FORMS, prefix)`、`markField`、`guard`，以及（3F 加）`rules(fn)`：把「還缺什麼」寫成一支回 `[白話, 欄位名]` 的函式，同時產出 `missing`（底部那句）與 `missingAt`（要標紅框的那一格）。**錯誤一律標在欄位上**：前端必填檢查擋下時用 `def.missingAt`、後端回錯時用 `field`（或 `guess`，經 `def.fieldName` 轉成畫面欄位名，例如 `lines[1].qty`→`l1_qty`）；找得到那一格就紅框＋欄位下一行白話＋捲過去＋游標，找不到才只講底部一般訊息。只加能力，沒給 `missingAt` 的表單行為不變（4G 起設備的六張表單都已改用 `rules`） |
 
 ### 6.3 畫面清單（手機 390 寬為主；做工照一批交辦第 5 節）
 
@@ -783,7 +787,9 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 - [ ] Q-01～Q-06 同 R-01～R-06（feature=equip；清測試只清 eng_equip 與 maint 事件，**報修的事件不動**）。
 - [ ] Q-07 算例 N1–N8、T1–T4 全過。
 - [ ] Q-08 有週期沒填下次保養日 → bad_request field next_due。
-- [ ] Q-09 登錄保養後 next_due 照 4.5；作廢最新一筆 → 還原；作廢較早一筆 → bad_state。
+- [ ] Q-09 登錄保養後 next_due 照 4.5；作廢最新一筆 → 照 4.5 新規則（N9–N11）；作廢較早一筆 → bad_state。
+- [ ] Q-15 設備已正式使用、廠商還是測試資料 → 設備負責廠商與保養紀錄的廠商都不准挑（vendor_off，field vendor_id）；兩邊都試用、兩邊都正式 → 可。
+- [ ] Q-16 修改報修單時，設備清單還沒讀完就存檔，原本連的設備不會被清掉。
 - [ ] Q-10 停用（報廢）的設備不出現在到期提醒，歷史照樣看得到。
 - [ ] Q-11 報修單連到別家店的設備 → bad_request field equip_id；連同店 → 設備卡看得到這張報修、近一年報修次數 +1。
 - [ ] Q-12 改提醒天數 14→30，首頁與 Q2 即時跟著變。
