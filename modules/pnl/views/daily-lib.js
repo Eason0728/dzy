@@ -3,9 +3,12 @@
  * 「怎麼估的」分組文字、「資料算到哪一天」、黃框提醒。不碰畫面、不連網路，test/pnl-daily.test.mjs 直接測。
  *
  * 資料來源是後端 getDailyPnl 的 data（欄位見設計書 §2.3）：
- *   {enabled, store_id, month, status, n, finalized, available, reason?, through, d, mtd:{blocks,operating_profit,net_profit},
+ *   {enabled, store_id, month, status, n, finalized, available, reason?, message?, through, d, mtd:{blocks,operating_profit,net_profit},
  *    days:[{day,date,pos,revenue,blocks,operating_profit,net_profit}], items:{acc_id:{kind,value,basis}}, labor_basis, opening_basis,
- *    notes:[{code,…}], asof:{pos_through, labor_as_of, intraday:null｜{date,at,status,last,last_ok}, generated_at}}
+ *    notes:[{code,…}], asof:{pos_through, labor_as_of, intraday:null｜{date,at,status,last,last_ok}, generated_at, rev_diff?:{daily,ledger}}}
+ * 已定稿月份（finalized===true）：mtd＝帳上定稿的數字（與「本月損益」相同），days 仍用每天的營業額估，所以每天加起來不一定等於 mtd
+ * （後端有差超過 1 元才帶 asof.rev_diff）——這是規格，畫面只照 rev_diff 說明，不自己比對報錯。
+ * 欄位與提示碼對照後端 gas/dailyPnlCore.js、gas/dailyPnl.js：見 ~/加盟名單平台/_brain_out/pnl-daily-1225/reports/P6b.md
  * 星期一律用日期字串本身算（日期已是台北日期，不經過瀏覽器時區）。
  */
 'use strict';
@@ -89,11 +92,19 @@ export function taipeiMD(iso) {
 export function cardState(r, thisMonth) {
   if (!r || r.ok !== true || !r.data || typeof r.data !== 'object' || r.data.enabled !== true) return 'hide';
   const d = r.data;
-  if (d.available === false) return d.month === thisMonth ? 'wait' : 'hide';
+  // available:false 的原因（後端 reason）：只有認得的才寫白話；不認得的碼不顯示、也不報錯
+  if (d.available === false) return d.month === thisMonth && unavailableText(d.reason) ? 'wait' : 'hide';
   if (!Array.isArray(d.days) || !d.days.length || !d.mtd || typeof d.mtd !== 'object' || !isDate(d.through)) return 'hide';
   // 任何一天的日期不是合法日期，整張不畫（畫出來會有 NaN、星期空白）
   if (d.days.some((x) => !x || typeof x !== 'object' || !isDate(x.date))) return 'hide';
   return 'show';
+}
+
+/** available:false 時卡片上寫的白話（後端 reason：NO_DAILY_REVENUE、ENGINE_ERROR）；不認得的碼回 '' */
+export function unavailableText(reason) {
+  if (reason === 'NO_DAILY_REVENUE') return '這個月的營業額明天早上才會進來。';
+  if (reason === 'ENGINE_ERROR') return '這個月的當日損益暫時算不出來，請通知總部。';
+  return '';
 }
 
 /** 卡片上半（收合狀態）要寫的字 */
@@ -162,13 +173,17 @@ export function asofLine(d) {
   return parts.join('；');
 }
 
-/** 黃框提醒：POS_LEDGER_DIFF、DAY_SUM_MISMATCH */
+/**
+ * 黃框提醒：POS_LEDGER_DIFF、DAY_SUM_MISMATCH。
+ * 已定稿月份不列 POS_LEDGER_DIFF：定稿月份本月合計用帳上的數字、每天用每天的營業額，兩者不同是規格，由 asof.rev_diff 那一行說明（revDiffText）。
+ */
 export function warnBoxes(d, nameOf) {
   const nm = nameOf || ((id) => id);
+  const fin = !!d && (d.finalized === true || d.status === '定稿');
   const out = [];
   (Array.isArray(d.notes) ? d.notes : []).forEach((n) => {
-    if (!n) return;
-    if (n.code === 'POS_LEDGER_DIFF') {
+    if (!n || typeof n !== 'object') return;
+    if (n.code === 'POS_LEDGER_DIFF' && !fin) {
       const diffs = Array.isArray(n.diffs) ? n.diffs : [];
       out.push('逐日營業額加總和月損益裡的營業額對不起來' + (diffs.length ? '：' + diffs.map((x) => nm(x.acc_id) + '（逐日 ' + fmtNum(x.daily) + '、月損益 ' + fmtNum(x.ledger) + '）').join('、') : '') + '。以逐日營業額為準，請通知總部查一下。');
     } else if (n.code === 'DAY_SUM_MISMATCH') {
@@ -176,6 +191,30 @@ export function warnBoxes(d, nameOf) {
     }
   });
   return out;
+}
+
+/**
+ * 已定稿月份、每天的營業額加總和帳上營業額差超過 1 元時（後端才會帶 asof.rev_diff:{daily, ledger}）卡片上半的一行說明。
+ * 沒有、格式不對 → ''。差額＝兩個顯示金額（四捨五入到元）相減的絕對值，畫面上三個數字自己對得起來。
+ */
+export function revDiffText(d) {
+  const rd = d && d.asof && typeof d.asof === 'object' ? d.asof.rev_diff : null;
+  if (!rd || typeof rd !== 'object' || num(rd.daily) === null || num(rd.ledger) === null) return '';
+  const a = Math.round(rd.daily), b = Math.round(rd.ledger);
+  return '每天的營業額加起來是 ' + fmtNum(a) + ' 元，帳上的營業額是 ' + fmtNum(b) + ' 元，相差 ' + fmtNum(Math.abs(a - b)) + ' 元。每天的數字是照每天的營業額估的，加起來不一定等於本月合計。';
+}
+
+/** POS_MANUAL（帳上的營業額有人工輸入的列）：卡片上半的白話說明；沒有這個碼 → ''。未定稿與已定稿的說法不同（已定稿的本月合計本來就照帳上） */
+export function manualText(d, nameOf) {
+  const nm = nameOf || ((id) => id);
+  const note = (Array.isArray(d && d.notes) ? d.notes : []).filter((x) => x && x.code === 'POS_MANUAL')[0];
+  if (!note) return '';
+  const ids = Array.isArray(note.acc_ids) ? note.acc_ids.filter((x) => typeof x === 'string' && x) : [];
+  const which = ids.length ? '（' + ids.map((id) => nm(id)).join('、') + '）' : '';
+  const fin = d.finalized === true || d.status === '定稿';
+  return fin
+    ? '這個月帳上的營業額有人工輸入的數字' + which + '。本月合計照帳上的數字，每天的數字照每天採集到的營業額估。'
+    : '這個月帳上的營業額有人工輸入的數字' + which + '，「本月損益」和這裡的營業額可能不同。這裡的營業額以每天採集到的為準。';
 }
 
 /**
@@ -194,7 +233,9 @@ export function howGroups(d, nameOf) {
   const add = (key, title, lines) => { if (lines.length) groups.push({ key, title, lines }); };
 
   if (fin) {
-    add('final', '已定稿', ['成本是整月實際金額，每天的數字是依營業額與天數分開來算' + (D !== null && n !== null && D < n ? '；營業額只到 ' + mdText(d.through) + '，成本仍是整月' : '')]);
+    const fullCosts = (Array.isArray(d.notes) ? d.notes : []).some((x) => x && x.code === 'FINAL_FULL_MONTH_COSTS') || (D !== null && n !== null && D < n);
+    add('final', '已定稿', ['成本是整月實際金額，本月合計是帳上定稿的數字；每天的數字是照每天的營業額、成本依天數分開來估的，所以加起來不一定等於本月合計' +
+      (fullCosts ? '；營業額只到 ' + mdText(d.through) + '，成本仍是整月' : '')]);
   }
 
   const prorate = ofKind('prorate', 'mixed').filter(nonZero);
@@ -250,8 +291,7 @@ export function howGroups(d, nameOf) {
   const others = [];
   (Array.isArray(d.notes) ? d.notes : []).forEach((x) => {
     if (!x) return;
-    if (x.code === 'POS_MANUAL') others.push('營業額有人工輸入的項目，仍以逐日營業額為準' + (Array.isArray(x.acc_ids) && x.acc_ids.length ? '（' + x.acc_ids.map((id) => nm(id)).join('、') + '）' : ''));
-    else if (x.code === 'NO_REVENUE_RATIO') others.push('這段期間營業額是 0，食材、包材改成平均分到每一天');
+    if (x.code === 'NO_REVENUE_RATIO') others.push('這段期間營業額是 0，食材、包材改成平均分到每一天');
     else if (x.code === 'FORMULA_NOT_SCALED') others.push('有公式太長，裡面的固定金額沒有按天攤');
   });
   add('other', '其他', others);

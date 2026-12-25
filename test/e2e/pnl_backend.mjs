@@ -42,7 +42,9 @@ if (process.env.PNL_E2E_STORE_INV === '1') {
 
 const { loadApp } = require(path.join(KIT, 'kit/lib/config'));
 const { createRunner } = require(path.join(KIT, 'kit/runner/server'));
-const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY, ...storeInv, ...(process.env.PNL_E2E_HQ === '1' ? { GAS_PROP_PNL_PAYROLL_UNITS: 'S30' } : {}) });
+const cfg = loadApp(dir, { MINIKIT_DATA_DIR: data, MINIKIT_PORT: String(port), GAS_PROP_PNL_DZY_KEY: KEY, ...storeInv, ...(process.env.PNL_E2E_HQ === '1' ? { GAS_PROP_PNL_PAYROLL_UNITS: 'S30' } : {}),
+  // PNL_E2E_DAILY=1：開「當日損益」（光復）＋假的 POS 推送金鑰，讓 e2e 能用 posDaily 寫入逐日營業額、拿真後端算出的 getDailyPnl 回應
+  ...(process.env.PNL_E2E_DAILY === '1' ? { GAS_PROP_PNL_DAILY_UNITS: 'S01', GAS_PROP_PNL_PUSH_KEY: 'test-push-key-0123456789ABCDEFGH' } : {}) });
 const r = createRunner(dir, { config: cfg, log: () => {} });
 await r.listen(port);
 await r.runGas('initSystem');

@@ -68,17 +68,25 @@ BLOCKS = ['營收', '食材', '包材', '人事', '可控', '不可控', '營業
 
 
 def daily_payload(month, variant, d=23):
-    """variant：ok（D=d、第 6 天沒有營業額、含估算與各種標記）｜warn（ok＋兩個黃框）｜final（已定稿、D＝月底）｜nodata（本月還沒有逐日營業額）｜off（enabled:false）"""
+    """variant：ok（D=d、第 6 天沒有營業額、含估算與各種標記）｜warn（ok＋兩個黃框）｜final（已定稿、D＝月底、日營收加總＝帳上、沒有 rev_diff）｜
+    final_diff（已定稿、D＝月底前一天、帳上營業額比每天加總多 12,345：asof.rev_diff、FINAL_FULL_MONTH_COSTS、POS_MANUAL）｜
+    nodata（本月還沒有逐日營業額）｜engine_error（核心算不出來）｜off（enabled:false）
+    形狀對照真後端（gas/dailyPnl.js apiGetDailyPnl_＋gas/dailyPnlCore.js），e2e 的「真後端」情境會逐鍵比對。"""
     if variant == 'off':
         return {'enabled': False}
     n = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
     base = copy.deepcopy(json.loads(DAILY_FIXTURE_JSON))
     out = {'enabled': True, 'store_id': 'S01', 'month': month, 'status': '草稿', 'n': n, 'finalized': False, 'available': True}
-    if variant == 'nodata':
-        out.update({'available': False, 'reason': 'NO_DAILY_REVENUE'})
+    gen = '%s-%02dT12:00:00+08:00' % (month, min(d, n))   # 後端 nowIso_()＝台北時間 ISO
+    if variant in ('nodata', 'engine_error'):
+        out['asof'] = {'pos_through': None, 'labor_as_of': None, 'intraday': None, 'generated_at': gen}
+        if variant == 'nodata':
+            out.update({'available': False, 'reason': 'NO_DAILY_REVENUE'})
+        else:
+            out.update({'available': False, 'reason': 'ENGINE_ERROR', 'message': 'formula error'})
         return out
-    final = variant == 'final'
-    D = n if final else d
+    final = variant in ('final', 'final_diff')
+    D = n if variant == 'final' else (n - 1 if variant == 'final_diff' else d)
     days = base['days'][:D]
     for i, x in enumerate(days):
         x['date'] = '%s-%02d' % (month, i + 1)
@@ -96,9 +104,19 @@ def daily_payload(month, variant, d=23):
         'mtd': {'blocks': mtd, 'operating_profit': round(sum(x['operating_profit'] for x in days), 2), 'net_profit': round(sum(x['net_profit'] for x in days), 2)},
         'food_ratio': base['food_ratio'], 'items': base['items'], 'labor_basis': None, 'opening_basis': None,
         'notes': [{'code': 'POS_MANUAL', 'acc_ids': ['A001']}], 'engine_errors': [],
-        'asof': {'pos_through': days[-1]['date'], 'labor_as_of': None, 'intraday': None, 'generated_at': '%s-%02dT03:00:00.000Z' % (month, D)}})
+        'asof': {'pos_through': days[-1]['date'], 'labor_as_of': None, 'intraday': None, 'generated_at': gen}})
     if final:
         out.update({'status': '定稿', 'finalized': True})
+        for a in ('A001', 'A002', 'A003', 'A004', 'A005', 'A070'):   # 已定稿：通路營業額用帳上有效明細
+            out['items'][a]['basis'] = {'source': 'ledger'}
+        if variant == 'final_diff':
+            daily = round(sum(x['blocks']['營收'] for x in days), 2)
+            ledger = round(daily + 12345, 2)
+            out['mtd']['blocks']['營收'] = round(out['mtd']['blocks']['營收'] + 12345, 2)   # 本月合計＝帳上定稿的數字；每天仍是每天營業額估的
+            out['mtd']['operating_profit'] = round(out['mtd']['operating_profit'] + 12345, 2)
+            out['mtd']['net_profit'] = round(out['mtd']['net_profit'] + 12345, 2)
+            out['asof']['rev_diff'] = {'daily': daily, 'ledger': ledger}
+            out['notes'].append({'code': 'FINAL_FULL_MONTH_COSTS'})
         return out
     ym = int(month[:4]) * 12 + int(month[5:]) - 1 - 4
     prev = '%04d-%02d' % (ym // 12, ym % 12 + 1)   # 往前 4 個月
@@ -131,7 +149,7 @@ def daily_payload(month, variant, d=23):
 
 
 def daily_response(spec, payload):
-    """spec＝None（照舊轉給後端）｜'forbidden'｜'bad'｜'off'｜'ok'｜'warn'｜'final'｜'nodata'｜可呼叫的函式(payload)→(status, body)"""
+    """spec＝None（照舊轉給後端）｜'forbidden'｜'bad'｜'off'｜'ok'｜'warn'｜'fail'｜'final'｜'final_diff'｜'nodata'｜'engine_error'｜可呼叫的函式(payload)→(status, body)"""
     if spec is None:
         return None
     if callable(spec):

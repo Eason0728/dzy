@@ -8,7 +8,7 @@
 'use strict';
 
 import { call } from '../lib/api.js';
-import { cardState, summary, tableRows, howGroups, warnBoxes, asofLine, fmtNum, fmtSigned } from './daily-lib.js';
+import { cardState, summary, tableRows, howGroups, warnBoxes, asofLine, revDiffText, manualText, unavailableText, fmtNum, fmtSigned } from './daily-lib.js';
 
 const STYLE = `
 .pd{background:var(--card);border-radius:14px;margin-bottom:18px;min-width:0;max-width:100%;overflow:hidden}
@@ -23,6 +23,7 @@ const STYLE = `
 .pd .neg{color:var(--danger)}
 .pd-line.sub{color:var(--ink)}
 .pd-asof{margin:8px 0 0;color:var(--muted);font-size:calc(14px*var(--fz))}
+.pd-note{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--bg);color:var(--ink);font-size:calc(15px*var(--fz));line-height:1.6}
 .pd-warn{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--warn-light,#fff4e5);color:var(--warn);font-size:calc(15px*var(--fz))}
 .pd-acts{display:flex;flex-wrap:wrap;gap:6px 18px;padding:2px 20px 10px}
 .pd-link{font:inherit;font-size:calc(15px*var(--fz));color:var(--brand);background:none;border:0;padding:0;min-height:44px;cursor:pointer;text-align:left}
@@ -66,6 +67,8 @@ export function createDaily(ctx, opts) {
     const warns = warnBoxes(d, nameOf);
     const how = howGroups(d, nameOf);
     const asof = asofLine(d);
+    const revDiff = revDiffText(d);
+    const manual = manualText(d, nameOf);
     const latest = s.latest;
     const l1 = latest
       ? `<p class="pd-line" data-role="pd-latest"><span>${esc(latest.label)} ${latest.missing ? '<b>沒有營業額資料（公休或未採集）</b>' : `營業額 <b>${esc(fmtNum(latest.rev))}</b>`}<span class="sep">｜</span></span><span>${esc(s.netLabel)} <b class="${neg(latest.net).trim()}">${esc(fmtSigned(latest.net))}</b></span></p>`
@@ -85,20 +88,21 @@ export function createDaily(ctx, opts) {
     return `<section class="pd" data-role="pd-card" data-final="${s.finalized ? '1' : '0'}">
       <div class="pd-top"><div class="pd-head"><h3 data-role="pd-title">${esc(s.title)}</h3><small data-role="pd-through">資料算到 ${esc(s.through)}</small></div>
       ${l1}${l2}${asof ? `<p class="pd-asof" data-role="pd-asof">${esc(asof)}</p>` : ''}
+      ${revDiff ? `<p class="pd-note" data-role="pd-revdiff">${esc(revDiff)}</p>` : ''}${manual ? `<p class="pd-note" data-role="pd-manual">${esc(manual)}</p>` : ''}
       ${warns.map((w) => `<div class="pd-warn" data-role="pd-warn" role="note">${esc(w)}</div>`).join('')}</div>
       <div class="pd-acts"><button type="button" class="pd-link" data-pd="days" aria-expanded="false">展開每天</button><button type="button" class="pd-link" data-pd="how" aria-expanded="false" hidden>怎麼估的</button></div>
       ${table}${howHtml}</section>`;
   }
 
-  function waitHtml() {
-    return `<section class="pd" data-role="pd-card" data-wait="1"><div class="pd-top"><div class="pd-head"><h3 data-role="pd-title">當日損益（估）</h3></div><p class="pd-asof" data-role="pd-wait">這個月的營業額明天早上才會進來。</p></div></section>`;
+  function waitHtml(d) {
+    return `<section class="pd" data-role="pd-card" data-wait="1"><div class="pd-top"><div class="pd-head"><h3 data-role="pd-title">當日損益（估）</h3></div><p class="pd-asof" data-role="pd-wait">${esc(unavailableText(d && d.reason))}</p></div></section>`;
   }
 
   function paint(d, keepOpen) {
     const was = keepOpen ? ['days', 'how'].map((k) => { const w = host.querySelector('[data-role="pd-' + k + '"]'); return !!w && !w.hidden; }) : [false, false];
     const sx = keepOpen ? (host.querySelector('[data-role="pd-days"]') || {}).scrollLeft || 0 : 0;
     host.hidden = state === 'hide';
-    host.innerHTML = state === 'hide' ? '' : `<style data-pnl="daily">${STYLE}</style>` + (state === 'wait' ? waitHtml() : cardHtml(d));
+    host.innerHTML = state === 'hide' ? '' : `<style data-pnl="daily">${STYLE}</style>` + (state === 'wait' ? waitHtml(d) : cardHtml(d));
     ['days', 'how'].forEach((k, i) => { const b = host.querySelector('[data-pd="' + k + '"]'); if (was[i] && b) onClick({ target: b }); });
     const w = host.querySelector('[data-role="pd-days"]');
     if (w && sx) w.scrollLeft = sx;
@@ -140,7 +144,7 @@ export function createDaily(ctx, opts) {
       if (quiet && next === 'hide' && state !== 'hide') return;
       try {
         state = next;
-        paint(next === 'show' ? r.data : null, !!quiet);
+        paint(next === 'hide' ? null : r.data, !!quiet);
       } catch (e) {
         state = 'hide';
         paint(null);

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { fmtNum, fmtSigned, weekdayOf, mdText, dayLabel, pctText, taipeiHM, taipeiMD, intradayText, cardState, summary, tableRows, asofLine, warnBoxes, howGroups } from '../modules/pnl/views/daily-lib.js';
+import { fmtNum, fmtSigned, weekdayOf, mdText, dayLabel, pctText, taipeiHM, taipeiMD, intradayText, cardState, summary, tableRows, asofLine, warnBoxes, howGroups, revDiffText, manualText, unavailableText } from '../modules/pnl/views/daily-lib.js';
 import { PNL_ACTIONS } from '../modules/pnl/bridge.js';
 import { READ_ACTIONS, WRITE_ACTIONS } from '../platform/dryrun.js';
 
@@ -277,7 +277,7 @@ t('怎麼估的：按天攤、估算（依哪個月）、人事、庫存沒調�
   assert.deepEqual(by.excluded.lines, ['本月期初沒有數字，上月盤點也還沒抓到：食材-上月庫存、食材-本月庫存']);
   assert.equal(by.excluded.title, '庫存沒調整');
   assert.deepEqual(by.missing.lines, ['支援MDSSL收入、支援DZY收入']);
-  assert.ok(by.other.lines[0].includes('營業額有人工輸入'));
+  assert.ok(!by.other, 'POS_MANUAL 已移到卡片上半（manualText），不在「怎麼估的」');
   assert.ok(!by.final, '草稿月份沒有「已定稿」那一組');
 });
 
@@ -301,6 +301,131 @@ t('怎麼估的：全是實際數字時沒有任何組（畫面寫「沒有估�
   assert.deepEqual(howGroups(d, nameOf), []);
   assert.deepEqual(howGroups({ days: [], items: null, notes: null }, nameOf), []);
   assert.deepEqual(howGroups({}, undefined), []);
+});
+
+// ---------- 2026-12-25 後端定版後（外部審查）：已定稿月份、asof.rev_diff、POS_MANUAL、提示碼全部有白話 ----------
+// 已定稿月份的真實形狀（真後端算出來的）：mtd＝帳上定稿的數字；days＝每天用每天的營業額估；asof.rev_diff＝{daily, ledger}，所以每天加總 ≠ mtd 是規格。
+const finalDiff = (extra) => {
+  const d = build('2026-11', 29, { status: '定稿', finalized: true, n: 30 });
+  const sum = d.days.reduce((s, x) => s + x.blocks['營收'], 0);
+  d.mtd.blocks['營收'] = r2(sum + 12345);          // 帳上的營業額比每天加總多 12,345
+  d.mtd.net_profit = r2(d.mtd.net_profit + 12345);
+  d.asof = { pos_through: '2026-11-29', labor_as_of: null, intraday: null, generated_at: '2026-12-25T12:00:00+08:00', rev_diff: { daily: r2(sum), ledger: r2(sum + 12345) } };
+  d.notes = [{ code: 'FINAL_FULL_MONTH_COSTS' }];
+  return Object.assign(d, extra || {});
+};
+const allText = (d) => JSON.stringify([asofLine(d), warnBoxes(d, nameOf), howGroups(d, nameOf), revDiffText(d), manualText(d, nameOf)]);
+
+t('已定稿＋有 rev_diff：上半多一行白話說明（金額千分位、差額），意思照規格', () => {
+  const d = finalDiff();
+  const dd = d.asof.rev_diff.daily, ll = d.asof.rev_diff.ledger;
+  assert.equal(revDiffText(d), '每天的營業額加起來是 ' + fmtNum(dd) + ' 元，帳上的營業額是 ' + fmtNum(ll) + ' 元，相差 12,345 元。每天的數字是照每天的營業額估的，加起來不一定等於本月合計。');
+  assert.ok(/\d{1,3}(,\d{3})+ 元/.test(revDiffText(d)), '千分位');
+  assert.ok(!/rev_diff|daily|ledger|mtd|finalized/.test(revDiffText(d)), '不用術語');
+  // 帳上比每天少時，差額也是正數
+  const d2 = finalDiff(); d2.asof.rev_diff = { daily: 1004388, ledger: 1000000.4 };
+  assert.ok(revDiffText(d2).includes('相差 4,388 元'), revDiffText(d2));
+});
+
+t('已定稿＋有 rev_diff：本月合計用 mtd（帳上定稿），不拿每天加總；每天加總 ≠ 本月合計畫面不自己比對報錯', () => {
+  const d = finalDiff();
+  const s = summary(d);
+  assert.equal(s.finalized, true);
+  assert.equal(s.mtd.rev, d.mtd.blocks['營收']);
+  assert.equal(s.mtd.net, d.mtd.net_profit);
+  const sumDays = d.days.reduce((a, x) => a + x.blocks['營收'], 0);
+  assert.notEqual(Math.round(sumDays), Math.round(s.mtd.rev), '前提：每天加總和本月合計真的不同');
+  const tr = tableRows(d);
+  assert.equal(tr.total.cells.rev, d.mtd.blocks['營收'], '最下面一列＝mtd');
+  assert.equal(tr.total.cells.net, d.mtd.net_profit);
+  assert.equal(tr.rows.length, d.days.length, '每天仍是每天自己的數字');
+  assert.equal(tr.rows[0].cells.rev, d.days[0].blocks['營收']);
+  assert.deepEqual(warnBoxes(d, nameOf), [], '畫面不可以自己再比對報錯（沒有黃框）');
+  assert.ok(!/對不起來/.test(allText(d)));
+  const g = Object.fromEntries(howGroups(d, nameOf).map((x) => [x.key, x]));
+  assert.ok(g.final && /整月/.test(g.final.lines.join('')), '已定稿那一組說成本是整月');
+  assert.ok(g.final.lines.join('').includes('11/29'), 'FINAL_FULL_MONTH_COSTS：營業額只到 11/29，成本仍是整月');
+});
+
+t('已定稿＋沒有 rev_diff：不顯示那一行（也不顯示空白行、不報錯）', () => {
+  const d = build('2026-11', 30, { status: '定稿', finalized: true, n: 30, asof: { pos_through: '2026-11-30', labor_as_of: null, intraday: null } });
+  assert.equal(revDiffText(d), '');
+  assert.equal(revDiffText(Object.assign(d, { asof: undefined })), '');
+  assert.equal(revDiffText({}), '');
+  assert.equal(revDiffText(null), '');
+  // 格式不對的 rev_diff 不顯示（不會出現 NaN）
+  [null, {}, { daily: 1 }, { daily: 'x', ledger: 2 }, { daily: NaN, ledger: 2 }, 'abc', 5].forEach((bad) => {
+    const e = build('2026-11', 30, { status: '定稿', finalized: true, asof: { rev_diff: bad } });
+    assert.equal(revDiffText(e), '', JSON.stringify(bad));
+  });
+});
+
+t('POS_MANUAL（帳上營業額有人工輸入）：上半有白話說明，未定稿與已定稿各一種說法；沒有這個碼就沒有這行', () => {
+  const draft = build('2026-12', 23, { notes: [{ code: 'POS_MANUAL', acc_ids: ['A001', 'A002'] }] });
+  const tx = manualText(draft, nameOf);
+  assert.ok(tx.includes('帳上的營業額有人工輸入的數字') && tx.includes('「本月損益」和這裡的營業額可能不同'), tx);
+  assert.ok(tx.includes('UE 營收'), '列出是哪些科目：' + tx);
+  const fin = finalDiff(); fin.notes.push({ code: 'POS_MANUAL', acc_ids: ['A001'] });
+  const tf = manualText(fin, nameOf);
+  assert.ok(tf.includes('帳上的營業額有人工輸入的數字') && tf !== tx, tf);
+  assert.ok(!tf.includes('「本月損益」和這裡的營業額可能不同'), '已定稿的說法不同：本月合計照帳上的');
+  assert.equal(manualText(build('2026-12', 23, { notes: [] }), nameOf), '');
+  assert.equal(manualText(build('2026-12', 23, { notes: [{ code: 'POS_MANUAL' }] }), nameOf).includes('undefined'), false, 'acc_ids 缺也不出 undefined');
+  assert.equal(manualText({}, nameOf), '');
+});
+
+t('不認得的提示碼：不顯示、不丟例外（notes 裡的、備註格式亂的、不認得的 reason／item kind）', () => {
+  const junk = [{ code: 'FUTURE_CODE_X', acc_ids: ['A001'] }, { code: null }, { code: 5 }, {}, null, 'POS_MANUAL', 7, [], { code: 'POS_LEDGER_DIFF_2' }];
+  const d = build('2026-12', 23, { notes: junk });
+  d.items.A065 = { kind: 'brand_new_kind', value: 100, basis: { source: 'from_the_future' } };
+  assert.deepEqual(warnBoxes(d, nameOf), []);
+  assert.deepEqual(howGroups(d, nameOf), []);
+  assert.equal(manualText(d, nameOf), '');
+  assert.equal(revDiffText(d), '');
+  assert.ok(!/FUTURE|future|brand_new|undefined|NaN/.test(allText(d)), allText(d));
+  // 不認得的 reason：不畫；本月也不寫「明天早上才會進來」
+  const un = (reason, m) => ({ ok: true, data: { enabled: true, store_id: 'S01', month: m, available: false, reason, status: '草稿', n: 31, finalized: false } });
+  assert.equal(cardState(un('SOMETHING_NEW', '2026-12'), '2026-12'), 'hide');
+  assert.equal(cardState(un(undefined, '2026-12'), '2026-12'), 'hide');
+  assert.equal(unavailableText('SOMETHING_NEW'), '');
+  assert.equal(unavailableText(undefined), '');
+});
+
+t('後端可能回的每一個提示碼都有白話文字（reason 與 notes 逐一）', () => {
+  // 後端 gas/dailyPnlCore.js：reason＝NO_DAILY_REVENUE、ENGINE_ERROR；notes.code＝FORMULA_NOT_SCALED、NO_REVENUE_RATIO、DAY_SUM_MISMATCH、
+  // POS_LEDGER_DIFF、POS_MANUAL、FINAL_FULL_MONTH_COSTS、MISSING、INVENTORY_NOT_ADJUSTED
+  assert.ok(/明天早上才會進來/.test(unavailableText('NO_DAILY_REVENUE')));
+  assert.ok(/算不出來/.test(unavailableText('ENGINE_ERROR')));
+  const un = (reason, m) => ({ ok: true, data: { enabled: true, store_id: 'S01', month: m, available: false, reason, message: 'x', status: '草稿', n: 31, finalized: false } });
+  assert.equal(cardState(un('NO_DAILY_REVENUE', '2026-12'), '2026-12'), 'wait');
+  assert.equal(cardState(un('ENGINE_ERROR', '2026-12'), '2026-12'), 'wait');
+  assert.equal(cardState(un('ENGINE_ERROR', '2026-11'), '2026-12'), 'hide', '過去月份不畫');
+  const cases = {
+    FORMULA_NOT_SCALED: [{ code: 'FORMULA_NOT_SCALED', acc_ids: ['A071'] }, false],
+    NO_REVENUE_RATIO: [{ code: 'NO_REVENUE_RATIO' }, false],
+    DAY_SUM_MISMATCH: [{ code: 'DAY_SUM_MISMATCH', blocks: ['食材'] }, false],
+    POS_LEDGER_DIFF: [{ code: 'POS_LEDGER_DIFF', diffs: [{ acc_id: 'A002', daily: 100, ledger: 200 }] }, false],
+    POS_MANUAL: [{ code: 'POS_MANUAL', acc_ids: ['A001'] }, false],
+    MISSING: [{ code: 'MISSING', acc_ids: ['A050'] }, false],
+    INVENTORY_NOT_ADJUSTED: [{ code: 'INVENTORY_NOT_ADJUSTED', acc_ids: ['A020'] }, true],
+    FINAL_FULL_MONTH_COSTS: [{ code: 'FINAL_FULL_MONTH_COSTS' }, false]
+  };
+  Object.keys(cases).forEach((code) => {
+    const fin = code === 'FINAL_FULL_MONTH_COSTS';
+    const d = fin ? finalDiff({ notes: [cases[code][0]] }) : build('2026-12', 23, { notes: [cases[code][0]] });
+    if (cases[code][1]) d.items.A020 = { kind: 'excluded', value: 0, basis: { reason: 'NO_OPENING' } };
+    const lines = [].concat(warnBoxes(d, nameOf), howGroups(d, nameOf).map((g) => g.title + g.lines.join('')), manualText(d, nameOf));
+    const text = lines.join('');
+    assert.ok(text.length > 0, code + ' 沒有任何白話文字');
+    assert.ok(!text.includes(code), code + ' 不可把碼原樣印給使用者：' + text);
+    assert.ok(/[一-鿿]/.test(text), code);
+  });
+});
+
+t('asof.rev_diff 與 mtd 同時存在時，asofLine 與標題不受影響', () => {
+  const d = finalDiff();
+  assert.equal(summary(d).title, '當月逐日損益（已定稿，成本為實際）');
+  assert.equal(asofLine(d), '營業額到 11/29（每天早上 5 點多更新）');
 });
 
 t('白名單：getDailyPnl 只在「讀」清單，bridge／dryrun／Auth.gs 三處都有，寫清單沒有', () => {
