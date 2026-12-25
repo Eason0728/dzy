@@ -22,10 +22,12 @@ var PERM_GRANTABLE = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit
   'platform.insp-void',
   'platform.remit',   // 2026-11-18 匯款清單（財務部門；不鎖碼，預設規則 hq/fin/*；docs/remit/progress.md）。插在 aihelp 前：aihelp 固定最後一碼
   'platform.mktplan-view', 'platform.mktplan-edit',   // 2026-12-22 行銷部門年度計畫：查看／編輯（編輯隱含可看；不鎖碼；預設規則 hq/marketing/* 在 MktPlan.gs MKT_PERM_DEFAULT_RULES，mktplanSetup 補進 perm_map）。插在 aihelp 前
+  'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin',   // 2026-12-25 工程部門新店工程：工程部可改全部／營運部只看進度與待辦／財務部只看預算與變更單（鎖碼，只有 admin 能開；沒有任何預設規則，ENG_PERM_DEFAULT_RULES=[]，docs/eng/spec.md C 節）。插在 aihelp 前
   'platform.aihelp'];   // 2026-11-02 AI 小幫手管理（docs/ai-helper §8、§12.5；鎖碼：只有 admin 能給）；上一碼 platform.insp-void 的註解：2026-10-30 作廢巡檢獨立權限碼（Eason 照推薦；預設只給營運部，不鎖碼；正式環境 admin 要再按一次「初始化營運巡檢」補規則）   // 2026-10-27 營運巡檢（docs/inspection/spec.md；預設規則在 Inspect.gs INSP_PERM_DEFAULT_RULES，inspSetup 補進 perm_map；不鎖碼）   // 2026-10-26 績效評核（docs/eval/spec.md §2.2；預設規則在 Eval.gs EV_PERM_DEFAULT_RULES，evSetup 補進 perm_map）
 // 鎖碼：只有 role admin 能在對照表新增／刪除含這些碼的規則，也只有 admin 能改變某人有無這些碼（2026-10-17 擴大到四碼）
 // 角色（roles 分頁）含 * 或與 PERM_LOCKED 有交集＝高權限角色，只有 admin 能指派（Users.gs usrRoleIsSuper_，同一份清單）
-var PERM_LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp'];   // 2026-11-02 加 AI 小幫手管理；2026-10-19 加薪酬系統；2026-10-25 加收支管理、2026-10-27 Eason 改回不鎖（人資可開，與貨單／調撥／損益同一套）
+var PERM_LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp',
+  'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin'];   // 2026-12-25 加工程部門三碼（金額與加盟主電話，先只有 admin 看得到）；   // 2026-11-02 加 AI 小幫手管理；2026-10-19 加薪酬系統；2026-10-25 加收支管理、2026-10-27 Eason 改回不鎖（人資可開，與貨單／調撥／損益同一套）
 // 2026-10-26 指定門市只看考勤（docs/att-support/spec.md §2，Eason 7A）：帶單位的功能碼 att.view@<單位代碼>，例 att.view@mala-gf。
 //   不在 PERM_GRANTABLE：對照表規則一律不收（permValidateRule_／permCompute_ 規則迴圈都只認 PERM_GRANTABLE），只能用個別例外給、只能「多給」；
 //   只有 admin 能設（不在 StoreOps.gs STORE_HR_GRANTABLE）；單位要存在、啟用、store 階梯（含央廚 ck）。效果在 StoreOps.gs（ident att.view_people、platform.att）。
@@ -868,6 +870,7 @@ var PERM_NAMES = {
   'platform.eval-manage': '績效評核：替所屬同仁打分', 'platform.eval-brand': '績效評核：看自己品牌各店', 'platform.eval-all': '績效評核：看全集團', 'platform.eval-admin': '績效評核：題目設定與定稿',
   'platform.insp-do': '營運巡檢：到店巡檢', 'platform.insp-own': '營運巡檢：看自己店', 'platform.insp-brand': '營運巡檢：看自己品牌各店', 'platform.insp-all': '營運巡檢：看全集團', 'platform.insp-bank': '營運巡檢：題目設定', 'platform.insp-void': '營運巡檢：作廢巡檢',
   'platform.mktplan-view': '年度計畫：查看', 'platform.mktplan-edit': '年度計畫：編輯',
+  'platform.eng-edit': '新店工程：工程部（看全部、可修改）', 'platform.eng-ops': '新店工程：只看進度與待辦', 'platform.eng-fin': '新店工程：只看預算與變更單',
   'platform.aihelp': 'AI 小幫手管理'
 };
 function permName_(code) {
@@ -1041,7 +1044,8 @@ function permSessionCompute_(base, staffValues) {
 
 var PERM_MSG_ADMIN_ONLY = '人資主管要請系統管理員設定';
 // 非 admin 的調動改變了對方的鎖碼：依實際變動的碼組出中文訊息（含 platform.permmap 沿用原句）
-var PERM_LOCKED_PHRASE = { 'audit.write': '稽核填單', 'platform.staff': '同仁名單', 'platform.users': '系統管理', 'platform.permmap': '系統管理', 'payroll.write': '薪酬計算', 'pnl.admin': '損益試算定稿與設定', 'platform.aihelp': 'AI 小幫手管理' };
+var PERM_LOCKED_PHRASE = { 'audit.write': '稽核填單', 'platform.staff': '同仁名單', 'platform.users': '系統管理', 'platform.permmap': '系統管理', 'payroll.write': '薪酬計算', 'pnl.admin': '損益試算定稿與設定', 'platform.aihelp': 'AI 小幫手管理',
+  'platform.eng-edit': '新店工程（工程部）', 'platform.eng-ops': '新店工程（只看進度與待辦）', 'platform.eng-fin': '新店工程（只看預算與變更單）' };
 function permLockedMsg_(changedCodes) {
   if (changedCodes.indexOf('platform.permmap') !== -1) return PERM_MSG_ADMIN_ONLY;
   var ph = [];
