@@ -29,7 +29,7 @@ const STYLE = `
 .pd-link{font:inherit;font-size:calc(15px*var(--fz));color:var(--brand);background:none;border:0;padding:0;min-height:44px;cursor:pointer;text-align:left}
 .pd-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-top:1px solid var(--pm-hair,var(--hairline,var(--line)))}
 .pd-t{border-collapse:separate;border-spacing:0;min-width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
-.pd-t th,.pd-t td{padding:8px 12px;text-align:right;font-size:calc(15px*var(--fz-tbl,1));border-bottom:1px solid var(--pm-hair,var(--hairline,var(--line)));background:var(--card)}
+.pd-t th,.pd-t td{padding:8px 12px;text-align:right;font-size:calc(15px*var(--fz-tbl));border-bottom:1px solid var(--pm-hair,var(--hairline,var(--line)));background:var(--card)}
 .pd-t th{font-weight:600;color:var(--muted);vertical-align:bottom}
 .pd-t th .pd-est{display:block;font-weight:400;font-size:calc(12px*var(--fz))}
 .pd-t th:first-child,.pd-t td:first-child{position:sticky;left:0;z-index:1;text-align:left;border-right:1px solid var(--pm-hair,var(--hairline,var(--line)))}
