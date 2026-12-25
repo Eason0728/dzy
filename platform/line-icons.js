@@ -28,6 +28,7 @@ export const ICONS = {
   link: P('M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'),
   home: P('M4 11l8-7l8 7v9h-5.5v-6h-5v6H4z'),
   helmet: P('M5 15a7 7 0 0 1 14 0', 'M3 15h18v3.5H3z', 'M10 8.4V12', 'M14 8.4V12'),
+  wrench: P('M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'),
   folder: P('M3 6.5h6l2 2.5h10v10.5H3z', 'M7.5 14h9'),
   grid: R(4, 4, 6.5, 6.5, 1) + R(13.5, 4, 6.5, 6.5, 1) + R(4, 13.5, 6.5, 6.5, 1) + R(13.5, 13.5, 6.5, 6.5, 1),
   check: P('M4 13l5 5L20 7'),
@@ -99,13 +100,13 @@ export const MODULE_ICONS = {
   cashbook: 'money', dorm: 'bed', eval: 'star', inspection: 'clipcheck', me: 'person', mktplan: 'plan', payroll: 'calc',
   perms: 'shield', pnl: 'chart', purchase: 'receipt', remit: 'bank', schedule: 'calendar', staff: 'people', storeops: 'shop',
   'transfer-fin': 'swap', users: 'key',
-  'eng-newstore': 'helmet', 'eng-docs': 'folder'
+  'eng-newstore': 'helmet', 'eng-docs': 'folder', 'eng-repair': 'wrench'
 };
 
 /** 分頁 → 圖示。鍵是 '<模組>/<分頁>'；同一個分頁 id 在不同模組都一樣時可以只寫 '<分頁>' */
 export const VIEW_ICONS = {
   // 工程部門
-  'eng-newstore/projects': 'helmet', 'eng-newstore/todo': 'clipcheck', 'eng-newstore/tpl': 'cliplist', 'eng-docs/stores': 'folder',
+  'eng-newstore/projects': 'helmet', 'eng-newstore/todo': 'clipcheck', 'eng-newstore/tpl': 'cliplist', 'eng-docs/stores': 'folder', 'eng-repair/tickets': 'wrench', 'eng-repair/vendors': 'people',
   // 小幫手管理
   'ai-help/pending': 'question', 'ai-help/kb': 'book', 'ai-help/usage': 'chart',
   // 表單簽核
