@@ -5,7 +5,7 @@
  * 資料來源是後端 getDailyPnl 的 data（欄位見設計書 §2.3）：
  *   {enabled, store_id, month, status, n, finalized, available, reason?, through, d, mtd:{blocks,operating_profit,net_profit},
  *    days:[{day,date,pos,revenue,blocks,operating_profit,net_profit}], items:{acc_id:{kind,value,basis}}, labor_basis, opening_basis,
- *    notes:[{code,…}], asof:{pos_through, labor_as_of, intraday:{at,status}, generated_at}}
+ *    notes:[{code,…}], asof:{pos_through, labor_as_of, intraday:null｜{date,at,status,last,last_ok}, generated_at}}
  * 星期一律用日期字串本身算（日期已是台北日期，不經過瀏覽器時區）。
  */
 'use strict';
@@ -29,7 +29,13 @@ export function fmtSigned(n) {
   return (r < 0 ? '－' : '＋') + String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+/** 合法的 'YYYY-MM-DD'（連月份、日數都要真的存在；2026-02-30 不算） */
+const isDate = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7)), d = Number(s.slice(8, 10));
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+};
 
 /** 'YYYY-MM-DD' → 星期（一…日）；不合法 → '' */
 export function weekdayOf(date) {
@@ -57,7 +63,8 @@ export function pctText(net, rev) {
 
 /** ISO 時間 → 台北時間的 Date（用 UTC 欄位讀）；不合法 → null */
 function taipei(iso) {
-  const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
+  // 一定要帶 Z 或 ±hh:mm：沒帶時區的字串 Date.parse 會照瀏覽器時區算，換時區的電腦就會差幾個小時
+  const t = typeof iso === 'string' && /(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? Date.parse(iso) : NaN;
   return isFinite(t) ? new Date(t + 8 * 3600 * 1000) : null;
 }
 
@@ -84,6 +91,8 @@ export function cardState(r, thisMonth) {
   const d = r.data;
   if (d.available === false) return d.month === thisMonth ? 'wait' : 'hide';
   if (!Array.isArray(d.days) || !d.days.length || !d.mtd || typeof d.mtd !== 'object' || !isDate(d.through)) return 'hide';
+  // 任何一天的日期不是合法日期，整張不畫（畫出來會有 NaN、星期空白）
+  if (d.days.some((x) => !x || typeof x !== 'object' || !isDate(x.date))) return 'hide';
   return 'show';
 }
 
@@ -123,15 +132,31 @@ export function tableRows(d) {
   return { cols: cols.map((c) => ({ id: c[0], name: c[1], est: c[2] && !fin })), rows, total };
 }
 
+/**
+ * 白天更新那一段文字。asof.intraday＝null，或 {date, at(ISO UTC), status:'done'|'partial'|'fail'|'skipped', last:{slot,status,at,codes}, last_ok:{slot,at}|null}
+ * （最外層 at、status 就是最後一個有紀錄的時段）。時間一律換成台北時間。不顯示：null、skipped、不認得的 status、at 解不出時間。
+ */
+export function intradayText(it) {
+  if (!it || typeof it !== 'object') return '';
+  const hm = taipeiHM(it.at);
+  if (!hm) return '';
+  if (it.status === 'done') return '現金帳、調撥 ' + hm + ' 更新';
+  if (it.status === 'partial') return '現金帳、調撥 ' + hm + ' 更新（有一部分沒拉到）';
+  if (it.status === 'fail') {
+    const ok = it.last_ok && typeof it.last_ok === 'object' ? taipeiHM(it.last_ok.at) : '';
+    return hm + ' 現金帳、調撥沒拉到，數字停在' + (ok || '今天早上');
+  }
+  return '';
+}
+
 /** 「資料算到哪一天」那一行 */
 export function asofLine(d) {
   const a = d.asof && typeof d.asof === 'object' ? d.asof : {};
   const parts = [];
   const pos = mdText(a.pos_through || d.through);
   if (pos) parts.push('營業額到 ' + pos + '（每天早上 5 點多更新）');
-  const it = a.intraday && typeof a.intraday === 'object' ? a.intraday : null;
-  const hm = it ? taipeiHM(it.at) : '';
-  if (it && hm) parts.push(it.status === 'fail' ? hm + ' 現金帳、調撥沒拉到，數字停在上一次更新' : '現金帳、調撥 ' + hm + ' 更新');
+  const it = intradayText(a.intraday);
+  if (it) parts.push(it);
   const lab = mdText(a.labor_as_of || (d.labor_basis && d.labor_basis.as_of) || '');
   if (lab) parts.push('人事依打卡算到 ' + lab);
   return parts.join('；');

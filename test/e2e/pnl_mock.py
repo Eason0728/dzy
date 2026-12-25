@@ -117,7 +117,14 @@ def daily_payload(month, variant, d=23):
     out['labor_basis'] = {'source': 'labor', 'as_of': '%s-%02d' % (month, D), 'days': D, 'scale': 1, 'label': '依打卡工時推估（至 %d/%d）' % (int(month[5:]), D)}
     out['notes'] += [{'code': 'MISSING', 'acc_ids': ['A050', 'A051']}, {'code': 'INVENTORY_NOT_ADJUSTED', 'acc_ids': ['A020', 'A021']}]
     out['asof']['labor_as_of'] = '%s-%02d' % (month, D)
-    out['asof']['intraday'] = {'at': '%s-%02dT06:10:00.000Z' % (month, D), 'status': 'done'}   # 台北 14:10
+    day = '%s-%02d' % (month, D)
+    # 後端定版的形狀：{date, at(ISO UTC), status, last:{slot,status,at,codes}, last_ok:{slot,at}|null}；最外層 at／status＝最後一個有紀錄的時段
+    if variant == 'fail':   # 14:10 這一輪失敗，最後一次成功是 13:10
+        out['asof']['intraday'] = {'date': day, 'at': day + 'T06:10:00.000Z', 'status': 'fail', 'last': {'slot': '14', 'status': 'fail', 'at': day + 'T06:10:00.000Z', 'codes': ['CONNECTOR_FAIL']},
+                                   'last_ok': {'slot': '13', 'at': day + 'T05:10:00.000Z'}}
+    else:
+        out['asof']['intraday'] = {'date': day, 'at': day + 'T06:10:00.000Z', 'status': 'done', 'last': {'slot': '14', 'status': 'done', 'at': day + 'T06:10:00.000Z', 'codes': []},
+                                   'last_ok': {'slot': '14', 'at': day + 'T06:10:00.000Z'}}   # 台北 14:10
     if variant == 'warn':
         out['notes'] += [{'code': 'POS_LEDGER_DIFF', 'diffs': [{'acc_id': 'A002', 'daily': 150000, 'ledger': 151200}]}, {'code': 'DAY_SUM_MISMATCH', 'blocks': ['食材']}]
     return out

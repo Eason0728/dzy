@@ -101,9 +101,11 @@ def run():
         with sync_playwright() as p:
             browser = p.chromium.launch()
 
-            def new_page(user, w=1280, h=900):
+            def new_page(user, w=1280, h=900, init=None):
                 ctx = browser.new_context(viewport={'width': w, 'height': h}, has_touch=w < 500, is_mobile=w < 500)
                 pg = ctx.new_page()
+                if init:
+                    pg.add_init_script(init)
                 pg.on('pageerror', lambda e: errors.append(str(e)))
                 mock.install(pg)
                 pg.goto(base + '/index.html')
@@ -133,11 +135,11 @@ def run():
                     pg.wait_for_timeout(100)
                 pg.wait_for_timeout(ms)
 
-            def fresh(user, spec, store='S01', m=M, w=1280):
+            def fresh(user, spec, store='S01', m=M, w=1280, init=None):
                 """開新頁、換好假回應、進本月損益；回 (頁面, 進頁前的呼叫數)"""
                 mock.daily = spec
                 n0 = calls()
-                pg = new_page(user, w)
+                pg = new_page(user, w, init=init)
                 if w < 500:
                     pg.evaluate("() => { location.hash = '#/pnl/month'; }")
                 else:
@@ -325,6 +327,39 @@ def run():
                 check(sums(pg) == base_sums, '%s：四格摘要的數字與有卡片時一樣' % label)
                 check(pg.locator(K + '[data-cell]').count() > 0 and wide(pg) <= 0, '%s：科目表的格子還在、可以填' % label)
                 pg.context.close()
+
+            # ---------- ④b 白天更新失敗、getDailyPnl 慢 3 秒 ----------
+            pg, n0 = fresh('pnladm', 'fail')
+            after_daily(pg, n0)
+            pg.wait_for_selector(card)
+            asof = squash(pg.inner_text(C('[data-role="pd-asof"]')))
+            check('14:10 現金帳、調撥沒拉到，數字停在13:10' in asof, '白天更新失敗：寫「14:10 現金帳、調撥沒拉到，數字停在13:10」：%s' % asof)
+            pg.context.close()
+
+            # getDailyPnl 慢 3 秒才回：四格摘要與科目表先出現，3 秒後卡片才畫出。伺服器端在回應前睡 3 秒（會卡住測試這一端），
+            # 所以用頁面裡的 MutationObserver 記下各元素第一次出現的時間，事後比對。
+            arrivals = []
+
+            def slow(payload):
+                arrivals.append(time.time() * 1000)
+                time.sleep(3)
+                return 200, {'ok': True, 'data': pnl_mock.daily_payload(payload.get('month'), 'ok')}
+
+            watch = ("window.__t = {}; new MutationObserver(() => { [['sum', '[data-role=pm-sum]'], ['grp', '[data-role=pm-group]'], ['card', '[data-role=pd-card]']].forEach((x) => {"
+                     " if (!window.__t[x[0]] && document.querySelector('[data-keep=pnl] ' + x[1])) window.__t[x[0]] = Date.now(); }); }).observe(document, { subtree: true, childList: true });")
+            pg, n0 = fresh('pnladm', slow, init=watch)
+            after_daily(pg, n0, 300)
+            pg.wait_for_selector(card, timeout=15000)
+            pg.wait_for_timeout(200)
+            tt = pg.evaluate("() => window.__t")
+            check(bool(arrivals) and tt.get('sum') and tt.get('grp') and tt.get('card'), '慢 3 秒：三樣東西都有出現過：%s' % tt)
+            if arrivals and tt.get('sum') and tt.get('grp') and tt.get('card'):
+                first = arrivals[0]   # 第一次 getDailyPnl 送到的時間（之後換頁可能再讀一次，那是第二次）
+                check(tt['sum'] <= first and tt['grp'] <= first, '慢 3 秒：四格摘要與科目表在 getDailyPnl 送出之前就畫好了（領先 %d ms）' % (first - tt['sum']))
+                check(tt['card'] - first >= 2900 and tt['card'] - tt['sum'] >= 2900, '慢 3 秒：卡片在回應之後才出現（比請求晚 %d ms、比四格摘要晚 %d ms）' % (tt['card'] - first, tt['card'] - tt['sum']))
+            check(pg.inner_text(C('[data-role="pd-title"]')) == '當日損益（估）' and fnum(last['blocks']['營收']) in pg.inner_text(C('[data-role="pd-latest"]')), '慢 3 秒：卡片內容正確')
+            check(tiles(pg) == base_tiles and groups(pg) == base_groups and sums(pg) == base_sums, '慢 3 秒：四格摘要與科目表沒被卡片影響')
+            pg.context.close()
 
             # ---------- ⑥ 只能看的人、手機 ----------
             pg, n0 = fresh('pnlrd', 'ok')

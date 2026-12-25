@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { fmtNum, fmtSigned, weekdayOf, mdText, dayLabel, pctText, taipeiHM, taipeiMD, cardState, summary, tableRows, asofLine, warnBoxes, howGroups } from '../modules/pnl/views/daily-lib.js';
+import { fmtNum, fmtSigned, weekdayOf, mdText, dayLabel, pctText, taipeiHM, taipeiMD, intradayText, cardState, summary, tableRows, asofLine, warnBoxes, howGroups } from '../modules/pnl/views/daily-lib.js';
 import { PNL_ACTIONS } from '../modules/pnl/bridge.js';
 import { READ_ACTIONS, WRITE_ACTIONS } from '../platform/dryrun.js';
 
@@ -99,6 +99,28 @@ t('什麼時候畫：只有 ok 且 enabled:true；其他一律 hide（不報錯�
   assert.equal(cardState({ ok: true, data: Object.assign(build('2026-12', 23), { through: 'x' }) }, '2026-12'), 'hide');
 });
 
+t('亂日期防呆：days 裡只要有一筆不是合法日期，整張不畫，也不會產生 NaN 字樣', () => {
+  const bads = ['2026-12-xx', '2026-13-01', '2026-02-30', '2026-12-5', '12/23', '', null, undefined, 20261223, '2026-12-23T00:00:00Z'];
+  bads.forEach((bad) => {
+    [0, 10, 22].forEach((i) => {
+      const d = build('2026-12', 23);
+      d.days[i].date = bad;
+      assert.equal(cardState({ ok: true, data: d }, '2026-12'), 'hide', String(bad) + ' @' + i);
+    });
+  });
+  const d2 = build('2026-12', 23); d2.days[3] = null;
+  assert.equal(cardState({ ok: true, data: d2 }, '2026-12'), 'hide', '某一天不是物件');
+  const d3 = build('2026-12', 23); d3.days[3] = 'x';
+  assert.equal(cardState({ ok: true, data: d3 }, '2026-12'), 'hide');
+  // 全部合法時照畫；而且畫出來的所有文字都沒有 NaN／undefined／null
+  const ok = build('2026-12', 23);
+  assert.equal(cardState({ ok: true, data: ok }, '2026-12'), 'show');
+  const text = JSON.stringify([summary(ok), tableRows(ok), asofLine(ok), howGroups(ok, nameOf), warnBoxes(ok, nameOf)]);
+  assert.ok(!/NaN|undefined|Invalid/.test(text), text.match(/.{20}(NaN|undefined|Invalid).{20}/));
+  assert.equal(dayLabel('2026-02-30'), '');
+  assert.equal(mdText('2026-13-01'), '');
+});
+
 t('這個月還沒有營業額：本月顯示等待文字，過去的月份不畫', () => {
   const nodata = (m) => ({ ok: true, data: { enabled: true, store_id: 'S01', month: m, available: false, reason: 'NO_DAILY_REVENUE' } });
   assert.equal(cardState(nodata('2026-12'), '2026-12'), 'wait');
@@ -171,11 +193,54 @@ t('每天一列：當日損益＝營業額 − 食材包材 − 人事 − 可�
 t('資料算到哪一天：營業額、現金帳調撥、人事', () => {
   const d = build('2026-12', 23, { asof: { pos_through: '2026-12-23', labor_as_of: '2026-12-23', intraday: { at: '2026-12-23T06:10:00.000Z', status: 'done' } } });
   assert.equal(asofLine(d), '營業額到 12/23（每天早上 5 點多更新）；現金帳、調撥 14:10 更新；人事依打卡算到 12/23');
-  d.asof.intraday = { at: '2026-12-23T06:10:00.000Z', status: 'fail' };
-  assert.ok(asofLine(d).includes('14:10 現金帳、調撥沒拉到，數字停在上一次更新'));
   d.asof.intraday = null; d.asof.labor_as_of = null;
   assert.equal(asofLine(d), '營業額到 12/23（每天早上 5 點多更新）');
   assert.equal(asofLine(Object.assign(build('2026-12', 23), { asof: undefined })), '營業額到 12/23（每天早上 5 點多更新）');
+});
+
+// 後端定版的 asof.intraday：null，或 {date, at(ISO UTC), status, last:{slot,status,at,codes}, last_ok:{slot,at}|null}；最外層 at／status＝最後一個有紀錄的時段
+const IT = (status, at, lastOk) => ({ date: '2026-12-23', at, status, last: { slot: '14', status, at, codes: [] }, last_ok: lastOk === undefined ? null : lastOk });
+const line = (it) => intradayText(it);
+
+t('白天更新 done：現金帳、調撥 14:10 更新（台北時間）', () => {
+  assert.equal(line(IT('done', '2026-12-23T06:10:00.000Z')), '現金帳、調撥 14:10 更新');
+  const d = build('2026-12', 23, { asof: { pos_through: '2026-12-23', labor_as_of: '2026-12-23', intraday: IT('done', '2026-12-23T06:10:00.000Z') } });
+  assert.equal(asofLine(d), '營業額到 12/23（每天早上 5 點多更新）；現金帳、調撥 14:10 更新；人事依打卡算到 12/23');
+});
+t('白天更新 partial：加「（有一部分沒拉到）」', () => {
+  assert.equal(line(IT('partial', '2026-12-23T06:10:00Z')), '現金帳、調撥 14:10 更新（有一部分沒拉到）');
+});
+t('白天更新 fail：有 last_ok 寫停在哪一點；沒有就寫「今天早上」', () => {
+  assert.equal(line(IT('fail', '2026-12-23T06:10:00.000Z', { slot: '13', at: '2026-12-23T05:10:00.000Z' })), '14:10 現金帳、調撥沒拉到，數字停在13:10');
+  assert.equal(line(IT('fail', '2026-12-23T06:10:00.000Z', null)), '14:10 現金帳、調撥沒拉到，數字停在今天早上');
+  assert.equal(line(IT('fail', '2026-12-23T06:10:00.000Z')), '14:10 現金帳、調撥沒拉到，數字停在今天早上');
+  assert.equal(line(IT('fail', '2026-12-23T06:10:00.000Z', { slot: '13', at: '壞掉' })), '14:10 現金帳、調撥沒拉到，數字停在今天早上', 'last_ok 的時間解不出來也不寫壞字');
+  assert.equal(line(IT('fail', '2026-12-23T06:10:00.000Z', {})), '14:10 現金帳、調撥沒拉到，數字停在今天早上');
+});
+t('白天更新 skipped／不認得的狀態／at 解不出：這一段不顯示；null 也不顯示、整行不丟例外', () => {
+  assert.equal(line(IT('skipped', '2026-12-23T06:10:00Z')), '');
+  assert.equal(line(IT('running', '2026-12-23T06:10:00Z')), '');
+  assert.equal(line(IT('', '2026-12-23T06:10:00Z')), '');
+  assert.equal(line(IT('done', '壞掉')), '');
+  assert.equal(line(IT('done', '')), '');
+  assert.equal(line(IT('done', undefined)), '');
+  assert.equal(line(IT('done', '2026-12-23T14:10:00')), '', '沒帶時區的時間不猜（換時區的電腦會差幾小時）');
+  assert.equal(line(IT('done', 1766470200000)), '');
+  assert.equal(line(null), '');
+  assert.equal(line(undefined), '');
+  assert.equal(line('done'), '');
+  const base = '營業額到 12/23（每天早上 5 點多更新）';
+  ['skipped', 'running'].forEach((s) => {
+    assert.equal(asofLine(build('2026-12', 23, { asof: { pos_through: '2026-12-23', intraday: IT(s, '2026-12-23T06:10:00Z') } })), base);
+  });
+  assert.equal(asofLine(build('2026-12', 23, { asof: { pos_through: '2026-12-23', intraday: null } })), base);
+  assert.equal(asofLine(build('2026-12', 23, { asof: { pos_through: '2026-12-23', intraday: 5 } })), base);
+});
+t('白天更新時間換成台北時間：跨日也對，與執行這台電腦的時區無關', () => {
+  assert.equal(line(IT('done', '2026-12-23T16:30:00Z')), '現金帳、調撥 00:30 更新');
+  assert.equal(line(IT('done', '2026-12-23T01:10:00+00:00')), '現金帳、調撥 09:10 更新');
+  assert.equal(line(IT('done', '2026-12-23T14:10:00+08:00')), '現金帳、調撥 14:10 更新');
+  assert.equal(taipeiHM('2026-12-23T06:10:00Z'), '14:10', 'TZ=' + (process.env.TZ || '(系統)'));
 });
 
 t('黃框：POS_LEDGER_DIFF、DAY_SUM_MISMATCH 才有，其他備註不進黃框', () => {
