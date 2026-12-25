@@ -93,7 +93,7 @@ export function wireEquip(box, o) {
   let seq = 0;
   let lastSite = siteOf();
   let gone = false;
-  const load = async (want) => {
+  const load = async (want, resave) => {
     const mine = (seq += 1);
     const site = siteOf();
     const rows = site ? await D.equipOfSite(site) : [];
@@ -104,15 +104,25 @@ export function wireEquip(box, o) {
     const picked = rows.some((r) => r.id === want) || keepOld ? want : '';
     holder.outerHTML = equipChips(rows, picked, keepOld ? rep.equip.name : '');
     if (rep) EQUIP_LOADING.delete(rep);
-    if (typeof o.refresh === 'function') o.refresh();      // 只更新底部那句話；不存草稿（沒動過的表單不留草稿）
+    // 還原草稿後的第一次讀完：把套回去的設備也寫回草稿（草稿裡的設備不會因為清單讀完前的任何一次存檔而掉成「不連」）；其他情況只更新底部那句話，不存草稿（沒動過的表單不留草稿）
+    if (resave && typeof o.change === 'function') o.change();
+    else if (typeof o.refresh === 'function') o.refresh();
   };
   const onSite = (e) => {
     if (!(e.target.closest && e.target.closest('.eng-chips[data-name="site"] .eng-chip'))) return;
     setTimeout(() => { const s = siteOf(); const changed = s !== lastSite; lastSite = s; load(changed ? '' : ((box.querySelector('.eng-chips[data-name="equip_id"] .eng-chip.is-on') || { getAttribute: () => '' }).getAttribute('data-v') || '')); }, 0);
   };
   box.addEventListener('click', onSite);
-  if (siteOf()) load((o.values && o.values.equip_id) || picked0());   // 第一次讀：沿用畫面上已經選著的（修改＝原本連的那一格；還原的草稿也已填進畫面）
-  else EQUIP_LOADING.delete(rep);
+  // 第一次讀：沿用畫面上已經選著的（修改＝原本連的那一格）；還原的草稿裡選過的設備（o.restored＝草稿值；那時膠囊只有「不連」，畫面上選不到）清單讀完套回去，
+  // 清單讀完前先放一格「（已選的設備）」選著，讓這段時間任何一次存草稿都不會把它掉成「不連」；那台設備已經不在清單（報廢、換店…）就維持「不連」
+  if (siteOf()) {
+    const want0 = (o.restored && o.restored.equip_id) || (o.values && o.values.equip_id) || picked0();
+    if (o.restored && o.restored.equip_id && !picked0()) {
+      const h0 = box.querySelector('.eng-chips[data-name="equip_id"]');
+      if (h0) h0.outerHTML = equipChips([], want0, rep && rep.equip && rep.equip.id === want0 ? rep.equip.name : '');
+    }
+    load(want0, !!o.restored);
+  } else EQUIP_LOADING.delete(rep);
   return () => { gone = true; box.removeEventListener('click', onSite); };
 }
 const lead = (r) => U.lead(E(r.store), E(r.title));
@@ -478,7 +488,8 @@ export async function page(env) {
     Pick.applyPick(box);
     const baseline = JSON.stringify(vals());   // 剛畫好時的樣子：去別頁（例：新增廠商）前拿來比，沒改就不存草稿（同 eng-shared/forms.js draftChanged）
     // 表單自己的動態行為（目前只有「連到設備」）；要拿到還原草稿之前的值，才知道原本選了哪一台
-    const stopWire = def.wire ? def.wire(box, { env, data, change: onChange, refresh, values: saved && Draft.hasContent(saved) ? saved.values : def.initial(env, data) }) : null;
+    // restored＝這次有還原草稿才有值（草稿裡的欄位值），沒還原＝null；wireEquip 靠它把草稿選過的設備套回去
+    const stopWire = def.wire ? def.wire(box, { env, data, change: onChange, refresh, restored: saved && Draft.hasContent(saved) ? saved.values : null, values: saved && Draft.hasContent(saved) ? saved.values : def.initial(env, data) }) : null;
     refresh();
     if (flash.has(key)) { say(flash.get(key)); flash.delete(key); }
     box.addEventListener('input', onChange);

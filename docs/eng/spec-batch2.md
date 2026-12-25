@@ -357,6 +357,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 2. 依 `siteKey` 分組；有給 onlySite 只做那一家。
 3. 每組看同店同月「未作廢」的對帳單：有草稿 → 補進草稿（refresh）；有 confirmed／paid → 這組這次不收、等下個月（skipped reason `locked`）；都沒有 → 開新草稿，`rev = 1 + 同店同月所有版本（含作廢）的最大 rev`，`replaces`＝同店同月最新一張作廢的 id。
 4. 總額 `total = Σ fee.total`（草稿每次補進或拿掉都重算；確認後不再變）。
+5. **多張草稿合併（開放前修正 F7；手動「產生」與排程都一樣）**：歸戶後同店同月若有 2 張以上**草稿**（新店專案對應門市前後各開過一張、或兩個專案對應到同一家門市）且沒有已確認／已付的單 → **留最早建立（`created_at`，相同看編號）的那張當主單**：其餘草稿裡仍指著它們的費用改指主單、併進主單的 `fee_ids`，新的可列入費用也補進主單，主單合計重算、歸戶鍵更新；被併的草稿 `state=void`、`void_reason`＝「已併入 <主單編號>」（費用清單 `fee_ids` 留著當歷史）、寫 eng_log（engStmtVoid）。plan 的 refresh 項多一個 `mergeIds`（沒有要併的就沒有這個欄位）；就算這次沒有新費用也會併。有已確認／已付的單 → 草稿一律不動（同店同月已有鎖定單的現況）。已確認／已付款的單任何欄位都不動；版次規則照舊（主單保留自己的 rev；日後作廢重開仍是 1＋最大 rev）。`engStmtGenerate`／`engFeeMonthJob_` 的回傳多 `merged[{id（被併的）, into（主單）, siteKey, store, moved（搬了幾筆）, total, feeN（主單合計與筆數）}]`（沒有＝空陣列）；只併、沒有新費用時 `refreshed` 不列。
 
 **已定的規則（3F 回寫，程式與測試都照這樣）**：
 - **同店同月最多一張有效（未作廢）對帳單，一律用「重新歸戶後的鍵」比**：對帳單存的 `site_key` 是產生當時的歸戶鍵；新店專案（`P:<專案>`）後來對應到門市（`U:<門市>`）後，舊單存的還是 `P:`、新費用歸成 `U:`，比對時**兩邊都要再經 `siteKeyOf` 歸戶**才會認出是同一家。`engStmtPlan_` 的「找同店同月的單」是全檔唯一做這件事的地方（產生、重新整理、排程 `engFeeMonthJob_` 都經過 `engStmtRun_` → `engStmtPlan_`；確認、作廢、付款是用 id 找單，不比店）。
@@ -375,6 +376,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | S5 | 今天 2/1，要產生 2 月 | bad_month |
 | S6 | 1 月沒有任何可列入的費用 | `{created:[], refreshed:[], skipped:[]}`，ok（不是錯誤），畫面「1 月沒有要對帳的費用」 |
 | S7 | 示範新店專案 P:X 已對應門市 U:demo-zb；F4 掛 P:X、F5 掛 U:demo-zb | 同一張對帳單（siteKey U:demo-zb） |
+| S8 | （開放前修正 F7）門市 U:demo-zb 的 1 月已有草稿 A（1,000，最早建立）、專案 P:X 也有 1 月草稿 B（2,000）；專案對應到 U:demo-zb 後，U:demo-zb 又簽回 8,000；按「產生」或排程跑 1 月 | A 是主單：B 的費用併進 A、補進 8,000，A 合計 11,000；B 作廢、原因「已併入 <A 的編號>」；只剩一張有效草稿。三張草稿同理（留最早的）。再按一次什麼都不變 |
+| S9 | 接 S8，但 A、B 其中一張已確認（或已付款） | 完全照現況：不併、草稿不作廢、已確認的單逐欄不變，新費用 skipped locked 等下個月 |
 
 付款期限與逾期：`due_on = engAddDays_(confirmed_on, fee_due_days)`；逾期天數 `= engDays_(due_on, 今天)`，>0 且未付＝逾期。例：2/3 確認、15 天 → 2/18 到期；2/18 不算逾期；2/19 逾期 1 天；設定改成 30 天後，2/3 那張仍是 2/18。
 
@@ -396,7 +399,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 只看未清（purged 空）、未作廢的報修單。
 - **派工次數 dispatchN**＝曾經派給這家（有任何一筆 to=sent 且 vendor_id＝這家的事件）的報修單**張數**（同一張派兩次算 1）。後來被退回換別家的也算。
 - **完工天數**（每張已結案的單算一個數，只算給「結案時的廠商」）＝`engDays_(起算日, 完工日)`，日曆天、含假日、同一天＝0。**起算日＝這張單最後一筆 `from_state==='wait' && to_state==='sent'` 的事件的 on**（待處理→已派廠商；跳站時寫的那一筆也算；「處理中退回已派廠商」那筆 to 也是 sent，但 from 不是 wait，**不重算起點**）；**完工日＝最後一筆 `to_state==='check'` 的 on**。開始用「派工日」不用報修日（門市報修到派工的等待不算在廠商身上）；結束用「完工待確認」不用結案日（工程部確認慢不算在廠商身上）；退回重修（check→doing→check）用最後一次完工，重修的時間算在廠商身上。缺起算或完工事件、日期不合法、或算出來小於 0（舊資料補登較早的完工日）的單**不計入平均**、不讓整個統計丟例外；廠商資料卡裡每張單的天數用同一個函式，同樣不會出現負數。
-- 換站的日期下限（`engRepairStep` 的 `on`）＝「目前這一站的日期」與「這張單最後一筆換站／退回事件（repair_step）的日期」取較晚者；早於下限回 `bad_date`（field `on`），白話訊息寫出最早可填哪一天。所以新資料不會出現「12/20 退回、接著 12/5 完工」的倒序時間線（下面 A10 只防舊資料）。
+- 換站的日期下限（`engRepairStep` 的 `on`）＝「目前這一站的日期」與「這張單最後一筆換站／退回事件（repair_step）的日期」取較晚者；早於下限回 `bad_date`（field `on`），白話訊息是一句話：「日期不能早於 12/20（目前這一站的日期）」或「日期不能早於 12/24（上一次換站或退回的日期）」（開放前修正 F10）。所以新資料不會出現「12/20 退回、接著 12/5 完工」的倒序時間線（下面 A10 只防舊資料）。
 - **平均完工天數 avgDays**＝`engRound1_(Σ天數 / 張數)`（四捨五入到小數一位）；沒有已結案的單＝null（顯示「—」）。**未結案的不算**，另外給 openN（目前 sent／doing／check 且派給這家）與 doneN（算進平均的張數）。
 
 | # | 情境 | 預期 |
@@ -417,8 +420,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - `engAddMonths_(d, n)`：加 n 個月，日子超過該月天數就用該月最後一天（月底、閏年照日曆）。
 - 登錄一次保養（on）：override 有給（> on）就用 override；否則 cycle 有值 → `engAddMonths_(on, cycle)`（M4 預設以**實際保養日**為基準）；cycle 空 → next_due 不變。
 - 補登較早的保養（on < last_maint_on）：只記歷史，next_due、last_maint_on 都不動。
-- 作廢最新一筆（4G 改，取代原本「next_due 一律退回該筆 next_before」）：last_maint_on ← **剩下最新一筆**有效保養的 on（沒有＝空）；next_due 依序：①還有其他有效保養、設備有週期 → 剩下最新一筆的 on ＋週期（`engNextDue_`）；②沒有其他有效保養 → 退回該筆的 next_before（該筆沒改過 next_due——補登、沒週期、沒指定——就維持現在的值）；③算出來是空字串、但設備有週期 → 保留作廢前的 next_due（有週期的設備不可以沒有下次保養日）；④設備沒有週期 → 退回該筆的 next_before（可為空）。engEquipGet 的最新一筆保養另帶 `voidNextDue`、`voidLastOn`（作廢之後的樣子，畫面二次確認用）。
-- 手動改過 next_due（engEquipSave）之後再作廢：照上面規則重算，手改的日期會被取代（①剩下那筆＋週期；②該筆的 next_before）。
+- 作廢最新一筆（4G 改，取代原本「next_due 一律退回該筆 next_before」）：last_maint_on ← **剩下最新一筆**有效保養的 on（沒有＝空）；next_due 依序：①還有其他有效保養、設備有週期 → 剩下最新一筆的 on ＋週期（`engNextDue_`）；**但那一筆若當初是人工指定下次保養日（開放前修正 F1：它的 next_after 不等於 next_before、也不等於「它的 on ＋現在的週期」）→ 用它的 next_after**（補登的那筆 next_before＝next_after，算「自動算的」；紀錄沒存當時的週期，登記後又改過週期的視同指定、沿用當時存的日期）；②**已經沒有任何有效保養 → 退回「這台設備最早建立的那筆保養紀錄（含已作廢）」的 next_before＝登任何保養之前的原始值**（F1 改；原本是被作廢那筆的 next_before、沒改過就維持現在的值）；③算出來是空字串、但設備有週期 → 保留作廢前的 next_due（有週期的設備不可以沒有下次保養日）；④還有其他有效保養、但設備沒有週期 → 退回被作廢那筆的 next_before（可為空；沒改過 next_due 就不動）。engEquipGet 的最新一筆保養另帶 `voidNextDue`、`voidLastOn`（作廢之後的樣子，畫面二次確認用）。
+- 手動改過 next_due（engEquipSave）之後再作廢：照上面規則重算，手改的日期會被取代（①剩下那筆＋週期或它指定的日期；②最早一筆保養的 next_before）。
 
 | # | 輸入 | 預期 |
 |---|---|---|
@@ -432,14 +435,16 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | N8 | last_maint_on 2027-03-01，補登 2026-09-01 | next_due、last_maint_on 不變 |
 | N9 | 週期 6；登 12/10（next 2027-06-10）、補登 12/05；作廢 12/10 那筆 | next_due＝12/05＋6 個月＝2027-06-05、last_maint_on＝12/05（規則①；修正前會退回 12/10 之前的舊值） |
 | N10 | 不定期的設備登保養 12/10 並指定下次 2027-01-05，之後改成每 6 個月；作廢那一筆 | next_due 保留 2027-01-05（規則③：算出空字串但有週期）、last_maint_on 空；設備仍在提醒裡、改備註不被擋 |
-| N11 | 週期 6；只有一筆保養（12/10，作廢前 next_due 是 2026-12-01）；作廢它；另：設備沒週期、登保養時指定 2027-03-01 再作廢 | 2026-12-01（規則②）；空字串（規則④，沒週期可為空） |
+| N11 | 週期 6；只有一筆保養（12/10，作廢前 next_due 是 2026-12-01）；作廢它；另：設備沒週期、登保養時指定 2027-03-01 再作廢 | 2026-12-01（規則②）；空字串（沒週期、最早一筆的 next_before 為空，可為空） |
+| N12 | 週期 6；12/10 保養並指定下次 2027-03-01、12/20 保養（自動算 2027-06-20）；作廢 12/20 那筆 | next_due＝**2027-03-01**（規則①：前一筆是人工指定的，沿用；不是 12/10＋6 個月）、last_maint_on＝12/10；若 12/10 那筆是自動算的則＝2027-06-10 |
+| N13 | 週期 6；登 12/10（作廢前 next_due 2026-12-01）、補登 12/05；作廢 12/10 → 2027-06-05；再作廢 12/05 | **2026-12-01**（規則②：已沒有有效保養，退回最早一筆的 next_before；修正前會停在 2027-06-05） |
 
 ### 4.6 提醒的判斷（全部用台灣今天）
 
 - **設備**：`left = engDays_(今天, next_due)`；只看 state active、cycle 有值的。left<0＝逾期（error）；left=0＝今天到期（warn）；1 ≤ left ≤ N（`equip_remind_days`）＝快到期（info，left ≤7 時 when=week）。同一家店同一類合成一則（首頁件數＝行數，spec.md §4.6）。
 - **報修**：wait 每張一則（urgent＝error，否則 warn），第幾天＝`max(1, engDays_(reported_on, 今天))`；sent／doing 且 `engDays_(sent_on, 今天) > repair_slow_days` 每張 warn；check 每張 warn「等你確認」。
 - **對帳單**：月份 M 的草稿確認期限＝M 的下個月 5 日；今天 ≤ 期限 → 一則 warn（when today）；> 期限 → 一則 error（when overdue）。已確認未付且逾期 → 每張 warn。等簽回的費用（draft）→ 每筆 warn，第幾天＝`max(1, engDays_(created_at 的台北日期, 今天))`。
-- **已簽回、還沒列入任何有效對帳單的費用**（state signed、`stmt_id` 空、費用月份早於本月；上個月那份則要 `fee_gen:<上個月>` 已記過才算，沒做過是「還沒到」不是「漏了」）→ 合成**一則 info**「有 N 筆已簽回的費用還沒列入對帳單」，sub 寫最早是哪個月，點了到對帳單清單（`view stmts`、`params.month`＝最早那個月）。情境：上個月的單已產生、排程已記做過，之後才補登並簽回該月費用，要有人手動按「產生」。info 不算 badge、不是紅字。
+- **已簽回、還沒列入任何有效對帳單的費用**（state signed、`stmt_id` 空、費用月份早於本月；上個月那份則要 `fee_gen:<上個月>` 已記過才算，沒做過是「還沒到」不是「漏了」）→ 合成**一則 info**「有 N 筆已簽回的費用還沒列入對帳單」，sub 寫「最早是 2027 年 1 月的」（年份一律寫全，照資料；開放前修正 F8），**但該店該月已有已確認／已付款的對帳單、而下個月的對帳單還沒產生（沒有 `fee_gen:<下個月>`）的費用不算**（那是「要等下個月自動列入」，不是漏掉；F8 選擇「不進提醒、也不另列一則」），點了到對帳單清單（`view stmts`、`params.month`＝最早那個月）。情境：上個月的單已產生、排程已記做過，之後才補登並簽回該月費用，要有人手動按「產生」。info 不算 badge、不是紅字。
 - badge＝error＋warn 的則數（info 不算）。
 
 | # | 情境（N=14） | 預期 |
@@ -537,7 +542,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | engFeeVoid | 寫 | id, ver, req_id, reason | 同上 | eng_fees、（eng_stmts）、eng_log | reason_required、bad_state |
 | engStmtList | 讀 | month（預設上個月）, filter?（all／draft／confirmed／paid／overdue／void；all＝不含作廢） | `month, deadline, sum{draftN,confirmedN,paidN,overdueN,voidN,total（未作廢的合計）,unpaid}`、`rows[{id,siteKey,store,month,rev,total,state,stateName,dueOn,overdueDays,paidOn,feeN,genBy,ver}]`（依店名、版次新的在前；同月的各店都列，不依 siteKey 比） | — | bad_request（field month／filter） |
 | engStmtGet | 讀 | id | `{id, ver, stmt{…rows 的欄位＋deadline,confirmedOn,confirmedBy,payNote,replaces,replacedBy,voidReason,createdAt,lines[{feeId,feeOn,title,detail,items[{name,unit,qty,price,amount}],total,signedOn,signedFiles[]}]（草稿即時、確認後讀 snap）}}`；寫入類的回傳同形（同 req_id 重送多 `dup:true`） | — | not_found |
-| engStmtGenerate | 寫 | month, site_key?（P: 或 U: 都可，會先歸戶） | `{month, created[{id,siteKey,store,rev,total,feeN,replaces}], refreshed[{id,siteKey,store,rev,total,feeN,added}], skipped[{siteKey,store,reason:'locked'}]}`；沒有可列入的費用＝三個陣列皆空 | eng_stmts、eng_fees（stmt_id）、eng_settings（`fee_gen:`，只有不帶 site_key 才寫）、eng_log | bad_month（field month） |
+| engStmtGenerate | 寫 | month, site_key?（P: 或 U: 都可，會先歸戶） | `{month, created[{id,siteKey,store,rev,total,feeN,replaces}], refreshed[{id,siteKey,store,rev,total,feeN,added}], skipped[{siteKey,store,reason:'locked'}], merged[{id,into,siteKey,store,moved,total,feeN}]}`（merged＝同店同月多張草稿併成一張，見 4.2 第 5 點）；沒有可列入的費用且沒有要併的＝四個陣列皆空 | eng_stmts、eng_fees（stmt_id）、eng_settings（`fee_gen:`，只有不帶 site_key 才寫）、eng_log | bad_month（field month） |
 | engStmtConfirm | 寫 | id, ver, req_id | `{id, ver, stmt}` | eng_stmts、eng_fees（→billed）、eng_log | no_fees、not_signed、bad_state |
 | engStmtVoid | 寫 | id, ver, req_id, reason | 同上 | eng_stmts、eng_fees（→signed）、eng_log | reason_required、bad_state |
 | engStmtPay | 寫 | id, ver, req_id, paid, paid_on?, note?, reason? | 同上 | eng_stmts、eng_log | bad_date（field paid_on）、reason_required（field reason）、bad_state；`paid` 不是布林 → bad_request（field paid）、note 太長 → bad_request（field note） |

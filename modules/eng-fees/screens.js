@@ -171,16 +171,17 @@ export function stmtRow(s) {
 /** 產生對帳單後，把後端回的結果講白話：{ month, created[], refreshed[], skipped[] } */
 export function generateResult(res) {
   const m = monthShort(res.month);
-  const created = res.created || [], refreshed = res.refreshed || [], skipped = res.skipped || [];
-  if (!created.length && !refreshed.length && !skipped.length) {
+  const created = res.created || [], refreshed = res.refreshed || [], skipped = res.skipped || [], merged = res.merged || [];
+  if (!created.length && !refreshed.length && !skipped.length && !merged.length) {
     return U.note(`${E(m)}沒有要對帳的費用。要先有「已簽回」的費用，才會列進對帳單。`, '');
   }
   const rows = [].concat(
     created.map((x) => U.row({ title: E(x.store), sub: `新開第 ${Number(x.rev)} 版，${Number(x.feeN)} 筆費用`, right: amt(x.total), chevron: true, act: 'go', attrs: GO({ id: x.id }) })),
     refreshed.map((x) => U.row({ title: E(x.store), sub: `草稿補進 ${Number(x.added)} 筆，共 ${Number(x.feeN)} 筆費用`, right: amt(x.total), chevron: true, act: 'go', attrs: GO({ id: x.id }) })),
+    merged.map((x) => U.row({ title: E(x.store), sub: `同一家店有重複的草稿，已併成一張（搬進 ${Number(x.moved)} 筆費用）`, right: amt(x.total), chevron: true, act: 'go', attrs: GO({ id: x.into }) })),
     skipped.map((x) => U.row({ title: E(x.store), sub: x.reason === 'locked' ? '這個月的對帳單已經確認了，新簽回的費用會放到下個月' : '這次沒有收' }))
   ).join('');
-  return U.card(U.cardHead(`${E(m)}對帳單已處理`, `新開 ${created.length}・補進 ${refreshed.length}${skipped.length ? `・沒收 ${skipped.length}` : ''}`) + rows);
+  return U.card(U.cardHead(`${E(m)}對帳單已處理`, `新開 ${created.length}・補進 ${refreshed.length}${merged.length ? `・合併 ${merged.length}` : ''}${skipped.length ? `・沒收 ${skipped.length}` : ''}`) + rows);
 }
 /** data：engStmtList 的 data；st：{ month, filter, result }。v.today 用來決定下個月鈕能不能按 */
 export function stmtsPage(v, data, st) {

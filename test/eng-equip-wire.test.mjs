@@ -170,7 +170,7 @@ const PH1 = up('photo'), PH2 = up('photo');
   ok(['id', 'ver', 'equip', 'maints', 'repairs', 'repairN365'].every((k) => k in r.res.data), '[新增] 寫入回傳＝整包 {id, ver, equip, maints, repairs, repairN365}', Object.keys(r.res.data));
   ok(e.photos.length === 2 && e.photos[0].id === PH1 && e.photos[0].kind === 'photo' && e.cycleMonths === 6 && e.nextDue === '2027-01-15' && e.vendor.name === '示範水電行', '[新增] photos 是檔案物件 {id,kind,type,bytes}；週期 6、下次保養日、廠商名', e);
   eq(r.def.done(r.res, r.env).params, { id: EQ1 }, '[新增] 存好之後導去這台設備（用後端回的 id）');
-  scan('剛新增的設備卡', S.equipPage(v, r.res.data, { repairLink: true }), [SA.name,'示範滅火器', '示範型號 X', '每 6 個月', '示範水電行', '下次保養日', '2027/1/15（五）', '還有', '登錄保養', '修改設備資料', '報廢這台設備', '還沒有保養紀錄', '還沒有連到這台設備的報修單', '示範備註含逗號,與&quot;引號&quot;'], r.res.data);
+  scan('剛新增的設備卡', S.equipPage(v, r.res.data, { repairLink: true }), [SA.name,'示範滅火器', '示範型號 X', '每 6 個月', '示範水電行', '下次保養日', '2027/1/15（五）', '天後', '登錄保養', '修改設備資料', '報廢這台設備', '還沒有保養紀錄', '還沒有連到這台設備的報修單', '示範備註含逗號,與&quot;引號&quot;'], r.res.data);
   const again = await D.saveEquip({ id: EQ1, site: SA.site, cat: CAT_FIRE, name: '示範滅火器', photos: [] });
   ok(again.ok && again.dup === true && again.id === EQ1 && again.data.equip.photos.length === 2, '[新增] 同編號重送 → dup:true（斷線重按不會多一筆、不動內容）', again);
   // EQ2：站 A 濾水、自己填 4 個月；EQ3：站 A 不定期；EQ4：站 B 逾期；EQ5：站 B 快到期

@@ -669,9 +669,16 @@ invariants('全部流程之後');
   inv2('情境 2（鎖住）之後');
   // S4：已簽回沒列入 → 首頁 info 提醒（11 月已做過，所以算）
   const al = P2('engExtAlerts').data.fee;
-  const inf = al.items.filter((i) => i.level === 'info');
-  ok(inf.length === 1 && inf[0].text === '有 1 筆已簽回的費用還沒列入對帳單' && inf[0].view === 'stmts' && inf[0].params.month === '2026-11' && inf[0].sub, '[3F-S4] 有 1 筆已簽回沒列入 → info 提醒、點了到對帳單清單（2026-11）', al);
-  ok(al.badge === al.items.filter((i) => i.level !== 'info').length && al.items[al.items.length - 1].level === 'info', '[3F-S4] info 不算 badge、排最後', al);
+  const inf0 = al.items.filter((i) => i.level === 'info');
+  // 開放前修正 F8：這筆（fNew）是因為該店 11 月的單已確認、要等下個月才會自動列入 → 不算「漏掉」，不進這則提醒（原本這裡斷言有 1 筆 info）
+  ok(inf0.length === 0, '[F8] 該店當月單已確認、新簽回的費用要等下個月 → 不進「還沒列入」提醒', al);
+  // 另一家店（沒有已確認的單）11 月已產生過、之後才簽回一筆 11 月的費用 → 才是真的漏掉：info 提醒、點了到對帳單清單（2026-11）
+  const fStray = signed2({ site: U1, fee_on: '2026-11-20', lines: [line('示範工資', 1, 70)] });
+  const al1 = P2('engExtAlerts').data.fee;
+  const inf = al1.items.filter((i) => i.level === 'info');
+  ok(inf.length === 1 && inf[0].text === '有 1 筆已簽回的費用還沒列入對帳單' && inf[0].view === 'stmts' && inf[0].params.month === '2026-11' && inf[0].sub === '到對帳單清單按「產生」才會列入・最早是 2026 年 11 月的', '[3F-S4][F8] 有 1 筆已簽回沒列入（沒有已確認的單）→ info 提醒（副句年份寫全：2026 年 11 月）、點了到對帳單清單（2026-11）', al1);
+  ok(al1.badge === al1.items.filter((i) => i.level !== 'info').length && al1.items[al1.items.length - 1].level === 'info', '[3F-S4] info 不算 badge、排最後', al1);
+  void fStray;
   // 下個月（今天 2027-01-05）：產生 12 月 → 11/12 那筆被收進 12 月那張（新簽回的費用留到下一張）
   w2.setToday('2027-01-05');
   const gD = P2('engStmtGenerate', { month: '2026-12' });
@@ -693,6 +700,156 @@ invariants('全部流程之後');
   const b = sb.engFeeAlertItems_({ drafts: [{ month: '2026-11' }], unlisted: [{ month: '2026-11' }] }, '2026-12-24');
   eq(b.items.map((i) => i.level), ['error', 'info'], '[3F-S4] 有 error 時 info 排最後');
   eq(sb.engFeeAlertItems_({ unlisted: [] }, '2026-12-24'), { badge: 0, items: [] }, '[3F-S4] 沒有 → 空');
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 19. 開放前修正 F7：同店同月歸戶後有多張草稿 → 留最早建立的當主單、費用全併進去、其餘草稿作廢（原因「已併入 主單編號」）；已確認／已付的單完全不動
+//     每個情境各開一個全新的世界；產生（按鈕）與排程（engFeeMonthJob_）都測
+// ════════════════════════════════════════════════════════════════════
+{
+  const mkWorld = (tag) => {
+    const w3 = buildWorld(), sb3 = w3.sb;
+    const P3 = (a, p) => w3.post(a, p || {}, w3.admin);
+    const row3 = (t, id) => sb3.engStore_().all(t).find((o) => o.id === id);
+    let n3 = 0; const ID3 = (pre) => { n3++; return pre + '-MJF7' + String(n3).padStart(2, '0') + '-' + String(n3).padStart(4, '0'); };
+    let f3 = 0;
+    const up3 = () => { f3++; const hex = crypto.createHash('sha256').update('f7' + tag + f3).digest('hex'); const actor = sb3.engEnter_(w3.admin, 'edit').actor;
+      const r = sb3.engFileRegister_(actor, { kind: 'doc', mime: 'application/pdf', bytes: 3000 + f3, sha256: hex, name: 'x' }); sb3.engFileCommit_(r.id, { bytes: 3000 + f3, sha256: hex }); return r.id; };
+    const signed3 = (o) => { const id = ID3('EF'); const r = P3('engFeeSave', Object.assign({ id, title: '示範費用', fee_on: '2026-11-07', lines: [line('示範工資', 1, 500)] }, o)); if (!r.ok) throw new Error(J(r));
+      const s = P3('engFeeSign', { id, ver: row3('eng_fees', id).ver, req_id: 'rs-' + id, signed_on: '2026-11-25', files: [up3()] }); if (!s.ok) throw new Error(J(s)); return id; };
+    const proj3 = (pid) => { const r = P3('engProjectCreate', { id: pid, store_name: '示範新店', brand: 'mzt', kind: '加盟店', budget: 1000000, owner: { name: '示範加盟主', phone: '0900-000-009' }, plans: ['2026-11-03', '2026-11-17', '2026-11-24', '2026-12-21', '2027-01-12', '2027-01-19', '2027-01-26', '2027-01-29'], use_tpl: false }); if (!r.ok) throw new Error(J(r)); };
+    const map3 = (pid, unitSite) => { const st = sb3.engStore_(), pr = st.find('eng_projects', pid); pr.unit = unitSite.slice(2); st.save('eng_projects', pr); };
+    const gen3 = (month, site) => P3('engStmtGenerate', site ? { month, site_key: site } : { month });
+    const tick = () => { w3.clock.ms += 60000; };
+    P3('engSetup'); P3('engExtSetup', { feature: 'fee' }); P3('engExtSetup', { feature: 'repair' });
+    const stores = P3('engExtMe').data.sites.filter((s) => s.kind === 'store').map((s) => s.site);
+    w3.setToday('2026-12-24');
+    /** 有效單的不變量：同店（歸戶後）同月一張、一筆費用只在一張有效單、各張合計＝費用相加；回問題清單 */
+    const inv3 = () => {
+      const st = sb3.engStore_(), live = st.vis('eng_stmts').filter((s) => s.state !== 'void'), fees = st.vis('eng_fees'), per = {}, seen = {}, bad = [];
+      live.forEach((s) => {
+        const k = sb3.engExtSiteKey_(st, s.site_key) + '|' + s.month; per[k] = (per[k] || 0) + 1;
+        let sum = 0; s.fee_ids.forEach((fid) => { if (seen[fid]) bad.push('兩張都有 ' + fid); seen[fid] = s.id; const f = fees.find((x) => x.id === fid); if (!f || f.stmt_id !== s.id) bad.push('費用 ' + fid + ' 沒指回 ' + s.id); sum += f ? f.total : 0; });
+        if (sum !== s.total) bad.push('合計不符 ' + s.id);
+      });
+      Object.keys(per).forEach((k) => { if (per[k] > 1) bad.push('同店同月 ' + per[k] + ' 張 ' + k); });
+      fees.filter((f) => f.stmt_id).forEach((f) => { const s = live.find((x) => x.id === f.stmt_id); if (!s) bad.push('費用 ' + f.id + ' 指向的單不是有效單'); });
+      return bad;
+    };
+    return { w3, sb3, P3, row3, signed3, proj3, map3, gen3, tick, stores, inv3 };
+  };
+
+  // ---- 兩張草稿：門市 U1 先有一張（最早建立）、專案 P: 也有一張，專案對應到 U1 之後 U1 又簽回新費用 ----
+  {
+    const W = mkWorld('a'), U1 = W.stores[3];
+    ok(true, '[F7] 情境 a 前置：世界就緒');
+    W.proj3('EP-MJF7PA-0001');
+    W.signed3({ site: U1, fee_on: '2026-11-05', lines: [line('示範工資', 1, 1000)] });
+    const gU = W.gen3('2026-11', U1); W.tick();
+    W.signed3({ site: 'P:EP-MJF7PA-0001', fee_on: '2026-11-06', lines: [line('示範工資', 1, 2000)] });
+    const gP = W.gen3('2026-11', 'P:EP-MJF7PA-0001'); W.tick();
+    const sU = gU.data.created[0].id, sP = gP.data.created[0].id;
+    ok(gU.ok && gP.ok && sU !== sP, '[F7-a] 前置：門市一張草稿（1000）、專案一張草稿（2000）', [gU.data, gP.data]);
+    W.map3('EP-MJF7PA-0001', U1);
+    ok(W.inv3().length >= 1, '[F7-a] 對應門市之後、還沒再產生：歸戶後同店同月有 2 張草稿（現況的問題）', W.inv3());
+    const fNew = W.signed3({ site: U1, fee_on: '2026-11-08', lines: [line('示範工資', 1, 8000)] });
+    const g = W.gen3('2026-11');
+    ok(g.ok && g.data.created.length === 0 && g.data.refreshed.length === 1 && g.data.refreshed[0].id === sU && g.data.refreshed[0].added === 1 && g.data.refreshed[0].total === 11000 && g.data.refreshed[0].feeN === 3, '[F7-a] 產生：主單＝最早建立的那張（門市那張）、補進 1 筆新的、合計 11000、3 筆', g.data);
+    ok(g.data.merged.length === 1 && g.data.merged[0].id === sP && g.data.merged[0].into === sU && g.data.merged[0].moved === 1, '[F7-a] 回傳 merged：專案那張併進門市那張（搬 1 筆）', g.data.merged);
+    ok(W.row3('eng_stmts', sP).state === 'void' && W.row3('eng_stmts', sP).void_reason === '已併入 ' + sU, '[F7-a] 被併的草稿作廢、原因＝「已併入 ' + sU + '」', W.row3('eng_stmts', sP));
+    ok(W.row3('eng_stmts', sU).state === 'draft' && W.row3('eng_stmts', sU).rev === 1 && W.row3('eng_stmts', sU).site_key === U1 && W.row3('eng_stmts', sU).total === 11000, '[F7-a] 主單仍是草稿、版次不變、歸戶鍵＝門市、合計 11000');
+    eq(W.row3('eng_stmts', sU).fee_ids.slice().sort(), W.sb3.engStore_().vis('eng_fees').filter((f) => f.stmt_id === sU).map((f) => f.id).sort(), '[F7-a] 主單 fee_ids＝所有指向它的費用（不重複不遺漏）');
+    ok(W.row3('eng_fees', fNew).stmt_id === sU, '[F7-a] 新費用也在主單');
+    eq(W.inv3(), [], '[F7-a] 不變量：同店同月只剩一張有效單、費用不重複、合計相符');
+    ok(W.sb3.engStore_().all('eng_log').some((l) => l.target_id === sP && /已併入/.test(l.note || l.detail || J(l))), '[F7-a] 操作紀錄寫了作廢與原因');
+    // 冪等：再按一次什麼都不變
+    const s0 = J([W.sb3.engStore_().all('eng_stmts'), W.sb3.engStore_().all('eng_fees')]);
+    const g2 = W.gen3('2026-11');
+    ok(g2.ok && g2.data.created.length === 0 && g2.data.refreshed.length === 0 && g2.data.merged.length === 0 && g2.data.skipped.length === 0 && J([W.sb3.engStore_().all('eng_stmts'), W.sb3.engStore_().all('eng_fees')]) === s0, '[F7-a] 重跑冪等：不開、不補、不併、資料列逐欄不變', g2.data);
+    // 版次規則照既有：作廢主單後重新產生，版次＝1＋同店同月所有版本（含作廢）最大的 rev
+    const vv = W.P3('engStmtVoid', { id: sU, ver: W.row3('eng_stmts', sU).ver, reason: '示範：重開' });
+    const g3 = W.gen3('2026-11', U1);
+    ok(vv.ok && g3.ok && g3.data.created.length === 1 && g3.data.created[0].rev === 2 && g3.data.created[0].total === 11000 && g3.data.created[0].replaces === sU, '[F7-a] 版次規則照舊：作廢主單後重開 rev 2、費用全收回（11000）', g3.data);
+    eq(W.inv3(), [], '[F7-a] 重開之後不變量仍成立');
+  }
+
+  // ---- 三張草稿：門市 + 兩個專案都對應到同一家門市；只做這一家（site_key）也會併 ----
+  {
+    const W = mkWorld('b'), U1 = W.stores[4];
+    W.proj3('EP-MJF7PB-0001'); W.proj3('EP-MJF7PB-0002');
+    W.signed3({ site: U1, fee_on: '2026-11-05', lines: [line('示範工資', 1, 1000)] });
+    const g1 = W.gen3('2026-11', U1); W.tick();
+    W.signed3({ site: 'P:EP-MJF7PB-0001', fee_on: '2026-11-06', lines: [line('示範工資', 1, 2000)] });
+    const g2 = W.gen3('2026-11', 'P:EP-MJF7PB-0001'); W.tick();
+    W.signed3({ site: 'P:EP-MJF7PB-0002', fee_on: '2026-11-07', lines: [line('示範工資', 1, 4000)] });
+    const g3 = W.gen3('2026-11', 'P:EP-MJF7PB-0002');
+    const sids = [g1, g2, g3].map((g) => g.data.created[0].id);
+    W.map3('EP-MJF7PB-0001', U1); W.map3('EP-MJF7PB-0002', U1);
+    ok(W.inv3().length >= 1, '[F7-b] 前置：對應之後有 3 張草稿並存', W.inv3());
+    const g = W.gen3('2026-11', U1);   // 沒有任何新費用，只做這一家：照樣併
+    ok(g.ok && g.data.created.length === 0 && g.data.refreshed.length === 0 && g.data.merged.length === 2 && g.data.merged.every((m) => m.into === sids[0] && m.total === 7000 && m.feeN === 3), '[F7-b] 三張併成一張（主單＝最早建立的、合計 7000、3 筆）；沒有新費用也會併', g.data);
+    eq(['draft', 'void', 'void'], sids.map((id) => W.row3('eng_stmts', id).state), '[F7-b] 只剩最早的一張有效');
+    ok(sids.slice(1).every((id) => W.row3('eng_stmts', id).void_reason === '已併入 ' + sids[0]), '[F7-b] 兩張被併的作廢原因都寫主單編號');
+    eq(W.inv3(), [], '[F7-b] 不變量成立（合計＝1000＋2000＋4000）');
+    const gAgain = W.gen3('2026-11');
+    ok(gAgain.ok && gAgain.data.merged.length === 0 && gAgain.data.refreshed.length === 0 && gAgain.data.created.length === 0, '[F7-b] 重跑冪等', gAgain.data);
+  }
+
+  // ---- 其中一張已確認：完全不動（草稿也不併）；新費用等下個月 ----
+  {
+    const W = mkWorld('c'), U1 = W.stores[3];
+    W.proj3('EP-MJF7PC-0001'); W.proj3('EP-MJF7PC-0002');
+    W.signed3({ site: 'P:EP-MJF7PC-0001', fee_on: '2026-11-06', lines: [line('示範工資', 1, 2000)] });
+    const g1 = W.gen3('2026-11', 'P:EP-MJF7PC-0001'); W.tick();
+    const sLocked = g1.data.created[0].id;
+    ok(W.P3('engStmtConfirm', { id: sLocked, ver: W.row3('eng_stmts', sLocked).ver, req_id: 'rq-f7c' }).ok, '[F7-c] 前置：專案 1 的單已確認');
+    W.signed3({ site: U1, fee_on: '2026-11-05', lines: [line('示範工資', 1, 1000)] });
+    const g2 = W.gen3('2026-11', U1); W.tick();
+    W.signed3({ site: 'P:EP-MJF7PC-0002', fee_on: '2026-11-07', lines: [line('示範工資', 1, 4000)] });
+    const g3 = W.gen3('2026-11', 'P:EP-MJF7PC-0002');
+    const sD1 = g2.data.created[0].id, sD2 = g3.data.created[0].id;
+    W.map3('EP-MJF7PC-0001', U1); W.map3('EP-MJF7PC-0002', U1);
+    const fNew = W.signed3({ site: U1, fee_on: '2026-11-08', lines: [line('示範工資', 1, 8000)] });
+    const before = J(['eng_stmts', 'eng_fees'].map((t) => W.sb3.engStore_().all(t).filter((o) => o.id !== fNew)));
+    const lockedBefore = J(W.row3('eng_stmts', sLocked));
+    const g = W.gen3('2026-11');
+    ok(g.ok && g.data.created.length === 0 && g.data.refreshed.length === 0 && g.data.merged.length === 0 && g.data.skipped.some((x) => x.siteKey === U1 && x.reason === 'locked'), '[F7-c] 有已確認的單 → 不併、不補、不開新單；新費用 skipped locked（等下個月）', g.data);
+    ok(J(W.row3('eng_stmts', sLocked)) === lockedBefore, '[F7-c] 已確認的單逐欄不變（深比對）');
+    ok(W.row3('eng_stmts', sD1).state === 'draft' && W.row3('eng_stmts', sD2).state === 'draft', '[F7-c] 兩張草稿都沒被作廢');
+    ok(J(['eng_stmts', 'eng_fees'].map((t) => W.sb3.engStore_().all(t).filter((o) => o.id !== fNew))) === before && W.row3('eng_fees', fNew).stmt_id === '', '[F7-c] 其餘單與費用逐欄不變、新費用沒被收');
+    // 已付款的單也一樣
+    ok(W.P3('engStmtPay', { id: sLocked, ver: W.row3('eng_stmts', sLocked).ver, paid: true }).ok, '[F7-c] 前置：登錄已付款');
+    const paidBefore = J(W.row3('eng_stmts', sLocked)), draftsBefore = J([W.row3('eng_stmts', sD1), W.row3('eng_stmts', sD2)]);
+    const g2b = W.gen3('2026-11');
+    ok(g2b.ok && g2b.data.merged.length === 0 && J(W.row3('eng_stmts', sLocked)) === paidBefore && J([W.row3('eng_stmts', sD1), W.row3('eng_stmts', sD2)]) === draftsBefore, '[F7-c] 已付款的單：同樣完全不動、草稿不併', g2b.data);
+  }
+
+  // ---- 排程路徑：engFeeMonthJob_ 也要併；第二次跑 skipped done ----
+  {
+    const W = mkWorld('d'), U1 = W.stores[3];
+    W.proj3('EP-MJF7PD-0001');
+    W.signed3({ site: U1, fee_on: '2026-11-05', lines: [line('示範工資', 1, 1000)] });
+    const g1 = W.gen3('2026-11', U1); W.tick();
+    W.signed3({ site: 'P:EP-MJF7PD-0001', fee_on: '2026-11-06', lines: [line('示範工資', 1, 2000)] });
+    const g2 = W.gen3('2026-11', 'P:EP-MJF7PD-0001');
+    const s1 = g1.data.created[0].id, s2 = g2.data.created[0].id;
+    W.map3('EP-MJF7PD-0001', U1);
+    W.signed3({ site: U1, fee_on: '2026-11-09', lines: [line('示範工資', 1, 300)] });
+    const job = W.sb3.engFeeMonthJob_('2026-12-02');
+    ok(job.ok && job.data.month === '2026-11' && job.data.merged.length === 1 && job.data.merged[0].id === s2 && job.data.merged[0].into === s1 && job.data.refreshed.length === 1 && job.data.refreshed[0].total === 3300, '[F7-d] 排程：併進最早那張（合計 3300）', job.data);
+    ok(W.row3('eng_stmts', s2).state === 'void' && W.row3('eng_stmts', s2).void_reason === '已併入 ' + s1, '[F7-d] 排程併掉的草稿作廢、原因寫主單編號');
+    eq(W.inv3(), [], '[F7-d] 不變量成立');
+    ok(W.sb3.engFeeMonthJob_('2026-12-02').data.skipped === 'done', '[F7-d] 排程第二次 → skipped done（冪等）');
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 20. 開放前修正 F8：副句年份寫全；因當月單已確認而「等下個月」的費用不進「還沒列入」提醒（情境見第 17 節）
+// ════════════════════════════════════════════════════════════════════
+{
+  const a = sb.engFeeAlertItems_({ unlisted: [{ month: '2027-01' }] }, '2027-02-20');
+  eq(a.items[0].sub, '到對帳單清單按「產生」才會列入・最早是 2027 年 1 月的', '[F8] 副句：最早是 2027 年 1 月的（年份照資料，與其他地方的寫法一致）');
+  eq(sb.engFeeAlertItems_({ unlisted: [{ month: '2026-12' }] }, '2027-02-20').items[0].sub, '到對帳單清單按「產生」才會列入・最早是 2026 年 12 月的', '[F8] 去年的月份也寫年份');
 }
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');

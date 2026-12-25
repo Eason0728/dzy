@@ -46,7 +46,7 @@ function feeGroup(l) {
   const head = `<tr class="is-fee"><td class="d" data-l="日期">${E(dw(l.feeOn))}</td><td class="t" colspan="4"><b>${E(l.title)}</b><span class="s">${E(signed)}</span></td></tr>`;
   // 表頭 5 欄（日期｜項目｜數量｜單價｜金額）：每一種列的格數（含 colspan）都要是 5。品項列第一格留空（日期只寫在費用標題列）。
   const body = items.map((it) => `<tr class="is-item"><td class="e"></td><td class="n">${E(it.name)}</td>`
-    + `<td class="q" data-l="數量">${E(fmtQty(it.qty))} ${E(it.unit)}</td>`
+    + `<td class="q is-right" data-l="數量">${E(fmtQty(it.qty))} ${E(it.unit)}</td>`
     + `<td class="p is-right" data-l="單價">${amt(it.price, false)}</td>`
     + `<td class="a is-right" data-l="金額">${amt(it.amount, false)}</td></tr>`).join('');
   const sub = `<tr class="is-sub"><td class="k" colspan="4">小計・${E(l.title)}</td><td class="a is-right">${amt(l.total, false)}</td></tr>`;
@@ -113,7 +113,7 @@ export const csvName = (stmt) => `對帳單-${String(stmt.store || '').replace(F
 
 /** fee：engFeeGet 的 fee。列印出來請加盟主簽名、蓋章後拍照上傳（簽回）。 */
 export function quoteHtml(fee) {
-  const rows = (fee.lines || []).map((l) => `<tr class="is-item"><td class="n">${E(l.name)}</td><td class="q" data-l="數量">${E(fmtQty(l.qty))} ${E(l.unit)}</td>`
+  const rows = (fee.lines || []).map((l) => `<tr class="is-item"><td class="n">${E(l.name)}</td><td class="q is-right" data-l="數量">${E(fmtQty(l.qty))} ${E(l.unit)}</td>`
     + `<td class="p is-right" data-l="單價">${amt(l.price, false)}</td><td class="a is-right" data-l="金額">${amt(l.amount, false)}</td></tr>`).join('');
   return `<section class="eng-print is-quote" data-fee="${E(fee.id)}" aria-label="工程費用報價確認單">`
     + `<h2 class="eng-print-h">工程費用報價確認單</h2>`

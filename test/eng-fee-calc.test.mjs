@@ -150,6 +150,32 @@ const sum = (fees, ids) => ids.reduce((s, id) => s + fees.find((f) => f.id === i
   eq(sb.engStmtPlan_(multi, [], '2027-13', keyOf, ''), { create: [], refresh: [], skipped: [] }, '[月份] 不合法的月份 → 什麼都不做');
 }
 
+// ═════════════════════════════════════════════════════════════════
+// 開放前修正 F7：同店同月（歸戶後）多張草稿 → 主單＝最早建立的、其餘 mergeIds；有已確認／已付 → 不併
+// ═════════════════════════════════════════════════════════════════
+{
+  const dr = (id, createdAt, extra) => stmt(id, '2027-01', 1, 'draft', Object.assign({ created_at: createdAt }, extra || {}));
+  const newFee = [fee('F9', '2027-01-09', 100, 'signed')];
+  // 兩張草稿（一張存的是舊的 P: 鍵、歸戶後同一家店）＋ 1 筆新費用：主單＝較早建立的那張（即使編號排後面）
+  const two = sb.engStmtPlan_(newFee, [dr('ES-B', '2027-01-03T01:00:00Z'), dr('ES-A', '2027-01-04T01:00:00Z', { site_key: 'P:X' })], '2027-01', keyOf, '');
+  eq(two, { create: [], refresh: [{ stmtId: 'ES-B', siteKey: ZB, addIds: ['F9'], mergeIds: ['ES-A'] }], skipped: [] }, 'F7：兩張草稿 → 主單＝建立較早的 ES-B、ES-A 併進去、新費用補進主單');
+  // 三張；建立時間相同就看編號
+  const three = sb.engStmtPlan_(newFee, [dr('ES-C', '2027-01-05T00:00:00Z'), dr('ES-B', '2027-01-05T00:00:00Z'), dr('ES-A', '2027-01-06T00:00:00Z')], '2027-01', keyOf, '');
+  eq(three.refresh, [{ stmtId: 'ES-B', siteKey: ZB, addIds: ['F9'], mergeIds: ['ES-C', 'ES-A'] }], 'F7：三張草稿 → 建立時間相同看編號（ES-B 先）；其餘依序併入');
+  // 沒有新費用也要併；只做一家時只併那一家
+  const none = sb.engStmtPlan_([], [dr('ES-1', '2027-01-03T00:00:00Z'), dr('ES-2', '2027-01-04T00:00:00Z'), dr('ES-3', '2027-01-03T00:00:00Z', { site_key: 'U:other' }), dr('ES-4', '2027-01-04T00:00:00Z', { site_key: 'U:other' })], '2027-01', keyOf, '');
+  eq(none.refresh.map((x) => [x.stmtId, x.siteKey, x.addIds, x.mergeIds]), [['ES-1', ZB, [], ['ES-2']], ['ES-3', 'U:other', [], ['ES-4']]], 'F7：沒有新費用也會併（依歸戶鍵排序）');
+  eq(sb.engStmtPlan_([], [dr('ES-1', '2027-01-03T00:00:00Z'), dr('ES-2', '2027-01-04T00:00:00Z'), dr('ES-3', '2027-01-03T00:00:00Z', { site_key: 'U:other' }), dr('ES-4', '2027-01-04T00:00:00Z', { site_key: 'U:other' })], '2027-01', keyOf, 'U:other').refresh.map((x) => x.stmtId), ['ES-3'], 'F7：指定一家店 → 只併那一家');
+  // 只有一張草稿、沒有新費用 → 什麼都不做（沒有 mergeIds 欄位）
+  eq(sb.engStmtPlan_([], [dr('ES-1', '2027-01-03T00:00:00Z')], '2027-01', keyOf, ''), { create: [], refresh: [], skipped: [] }, 'F7：只有一張草稿又沒有新費用 → 不動');
+  // 其中一張已確認（或已付款）→ 草稿不併；新費用 skipped locked
+  const lk = sb.engStmtPlan_(newFee, [dr('ES-A', '2027-01-03T00:00:00Z'), dr('ES-B', '2027-01-04T00:00:00Z'), stmt('ES-L', '2027-01', 1, 'confirmed', { site_key: 'P:X' })], '2027-01', keyOf, '');
+  eq(lk, { create: [], refresh: [], skipped: [{ siteKey: ZB, reason: 'locked', feeIds: ['F9'] }] }, 'F7：有已確認的單 → 不併、不補（等下個月）');
+  eq(sb.engStmtPlan_([], [dr('ES-A', '2027-01-03T00:00:00Z'), dr('ES-B', '2027-01-04T00:00:00Z'), stmt('ES-P', '2027-01', 1, 'paid')], '2027-01', keyOf, ''), { create: [], refresh: [], skipped: [] }, 'F7：有已付款的單、沒有新費用 → 什麼都不做（草稿不併）');
+  // 別的月份的草稿、作廢的、被清掉的不算
+  eq(sb.engStmtPlan_([], [dr('ES-A', '2027-01-03T00:00:00Z'), Object.assign(dr('ES-B', '2027-01-04T00:00:00Z'), { month: '2027-02' }), Object.assign(dr('ES-C', '2027-01-05T00:00:00Z'), { state: 'void' }), Object.assign(dr('ES-D', '2027-01-06T00:00:00Z'), { purged: 'FB-X00000-0000' })], '2027-01', keyOf, ''), { create: [], refresh: [], skipped: [] }, 'F7：別的月份、作廢、被清掉的不算草稿');
+}
+
 // ════════════════════════════════════════════════════════════════════
 // 4.2 邊界：月底跨月（1/31、2/28、閏年 2/29）
 // ════════════════════════════════════════════════════════════════════

@@ -72,7 +72,8 @@ async function render(el, ctx, force) {
     else {
       const first = (d.rows || [])[0];
       const known = (v.sites || []).find((s) => s.site === params.site);
-      html = S.storePage(v, d, { name: known ? known.name : (first ? first.store : '這家店'), site: params.site, showRetired: st.stores.showRetired });
+      const sameName = known ? (v.sites || []).filter((s) => s.name === known.name).length > 1 : false;   // 不同品牌同店名 → 標題也帶品牌
+      html = S.storePage(v, d, { name: known ? (sameName && known.brand ? `${known.name}（${known.brand}）` : known.name) : (first ? first.store : '這家店'), site: params.site, showRetired: st.stores.showRetired });
     }
   } else {
     const d = await D.listStores();

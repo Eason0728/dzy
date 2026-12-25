@@ -12,7 +12,7 @@
  * - 保養事件存 eng_events（type=maint，parent_id＝設備編號，text＝保養內容，vendor_id＝哪家保養，next_before／next_after＝這次保養前後的下次保養日）。
  * - 寫入成功回 engEquipGet 的整包（equip、maints、repairs、repairN365）＋ id、ver；engMaintAdd／engMaintVoid 的 id、ver 是那一筆保養紀錄的，另帶 maint。
  * - 保養紀錄的日期不可是未來；補登較早的保養（早於最近一次）只記歷史，不動 next_due、last_maint_on，也不能指定下次保養日；
- *   只有「最新一筆」保養能作廢，作廢後 last_maint_on＝剩下最新一筆有效保養的日期（沒有就空）；next_due 的算法見 engMaintVoidPlan_（有其他保養且有週期＝剩下最新一筆＋週期；否則退回該筆的 next_before；有週期的設備不會變成沒有下次保養日）。
+ *   只有「最新一筆」保養能作廢，作廢後 last_maint_on＝剩下最新一筆有效保養的日期（沒有就空）；next_due 的算法見 engMaintVoidPlan_（有其他保養且有週期＝剩下最新一筆＋週期，那一筆若當初人工指定過下次日就沿用指定的；已沒有任何有效保養＝退回最早一筆保養（含已作廢）的 next_before；沒週期＝退回該筆的 next_before；有週期的設備不會變成沒有下次保養日）。
  * - 設備已正式使用時，不能挑試用期的測試廠商（設備的負責廠商、保養紀錄的廠商都一樣，vendor_off）；engEquipGet 的最新一筆保養另帶 voidNextDue／voidLastOn（作廢後的樣子，畫面二次確認用）。
  * - 停用（報廢）、作廢的設備：不進提醒、不能再加保養、不能被新的報修連結；舊保養紀錄與舊報修單照樣讀得到。
  * ⚠ dzy 是公開 repo：註解與測試一律假資料。
@@ -83,23 +83,32 @@ function engMaintPlan_(cur, cycleMonths, on, override) {
 }
 
 /**
- * 作廢「最新一筆」保養後，設備的 next_due、last_maint_on 要變成什麼（純函式）。cur＝現在的設備；ev＝被作廢那筆（next_before、next_after）；prevOn＝前一筆有效保養的日期（沒有＝空）。
+ * 作廢「最新一筆」保養後，設備的 next_due、last_maint_on 要變成什麼（純函式）。cur＝現在的設備；ev＝被作廢那筆（next_before、next_after）；
+ * prev＝前一筆（剩下最新一筆）有效保養：可以是日期字串（只知道日期＝當成「自動算的」），或整筆 {on, next_before, next_after}（沒有＝空）；
+ * first＝這台設備最早建立的那筆保養紀錄（含已作廢；要有 next_before；不給＝當成被作廢的這一筆，舊呼叫方式）。
  * last_maint_on 改成「剩下最新一筆有效保養」的日期（沒有＝空）；next_due：
  *  ① 還有其他有效保養、設備有週期 → 剩下最新一筆的保養日＋週期（engNextDue_，月底照日曆）；
- *  ② 沒有其他有效保養 → 退回該筆的 next_before（該筆沒改過 next_due——沒週期、沒指定——就不動，避免把設備改回更舊的值）；
+ *     但那一筆若當初是人工指定下次保養日（它的 next_after 不等於 next_before，也不等於「它的保養日＋現在的週期」）→ 用它的 next_after；
+ *  ② 已經沒有任何有效保養 → 退回「這台設備最早建立的那筆保養紀錄（含已作廢）」的 next_before＝登任何保養之前的原始值；
  *  ③ 算出來是空字串、但設備有週期 → 保留作廢前的下次保養日（有週期的設備不可以沒有下次保養日）；
- *  ④ 設備沒有週期 → 退回該筆的 next_before（可為空）。
+ *  ④ 還有其他保養但設備沒有週期 → 退回被作廢那筆的 next_before（沒改過 next_due 就不動；可為空）。
+ * 判斷「人工指定」只看紀錄裡存的 next_before／next_after 與現在的週期（紀錄沒存當時的週期；登記後又改過週期的，視同指定，沿用當時存的日期）。
  */
-function engMaintVoidPlan_(cur, ev, prevOn) {
+function engMaintVoidPlan_(cur, ev, prev, first) {
   var keep = cur.next_due || '';
   var cyc = typeof cur.cycle_months === 'number' && isFinite(cur.cycle_months) && cur.cycle_months >= 1 ? cur.cycle_months : null;
-  var nextDue = ev.next_before !== ev.next_after ? ev.next_before : keep;       // ②④
+  var pv = prev && typeof prev === 'object' ? prev : (prev ? { on: prev } : null);
+  var prevOn = pv && pv.on ? pv.on : '';
+  var nextDue = ev.next_before !== ev.next_after ? ev.next_before : keep;       // ④
+  if (!prevOn && first && typeof first.next_before === 'string') nextDue = first.next_before;   // ②
   if (cyc !== null && prevOn) {                                                    // ①
     var nd = engNextDue_(prevOn, cyc, '');
-    if (nd.ok && nd.date) nextDue = nd.date;
+    var picked = typeof pv.next_after === 'string' && pv.next_after !== '' && pv.next_after !== pv.next_before && pv.next_after !== (nd.ok ? nd.date : '');
+    if (picked) nextDue = pv.next_after;
+    else if (nd.ok && nd.date) nextDue = nd.date;
   }
   if (nextDue === '' && cyc !== null) nextDue = keep;                              // ③
-  return { nextDue: nextDue, lastMaintOn: prevOn || '' };
+  return { nextDue: nextDue, lastMaintOn: prevOn };
 }
 
 /**
@@ -230,6 +239,15 @@ function engEquipMaintsOf_(st, equipId) {
   return list;
 }
 
+/** 這台設備「最早建立」的那筆保養紀錄（含已作廢；ms＝engEquipMaintsOf_ 的結果）。沒有保養＝null。作廢規則②退回它的 next_before（登任何保養之前的原始值） */
+function engEquipFirstMaint_(ms) {
+  var first = null;
+  (ms || []).forEach(function (e) {
+    if (!first || e.created_at < first.created_at || (e.created_at === first.created_at && e.id < first.id)) first = e;
+  });
+  return first;
+}
+
 function engEquipMaintOut_(L, e, latest) {
   return {
     id: e.id, on: e.on, vendor: L.vendorOut(e.vendor_id), text: e.text, files: L.filesOut(e.files), nextBefore: e.next_before, nextAfter: e.next_after,
@@ -257,11 +275,11 @@ function engEquipBundle_(c, st, r) {
   var L = engEquipLookups_(c, st), ms = engEquipMaintsOf_(st, r.id), latestId = '';
   ms.forEach(function (e) { if (!latestId && e.state === 'active') latestId = e.id; });
   var rep = engEquipRepairsOf_(c, st, r.id);
-  var prevOn = '', seenLatest = false;
-  ms.forEach(function (e) { if (e.state !== 'active') return; if (seenLatest && !prevOn) prevOn = e.on; if (e.id === latestId) seenLatest = true; });
+  var prevEv = null, seenLatest = false, firstEv = engEquipFirstMaint_(ms);
+  ms.forEach(function (e) { if (e.state !== 'active') return; if (seenLatest && !prevEv) prevEv = e; if (e.id === latestId) seenLatest = true; });
   return { id: r.id, ver: r.ver, equip: engEquipObj_(L, r), maints: ms.map(function (e) {
     var o = engEquipMaintOut_(L, e, e.id === latestId);
-    if (o.latest) { var back = engMaintVoidPlan_(r, e, prevOn); o.voidNextDue = back.nextDue; o.voidLastOn = back.lastMaintOn; }   // 作廢這一筆之後設備的下次保養日與最近一次保養日（畫面的二次確認用）
+    if (o.latest) { var back = engMaintVoidPlan_(r, e, prevEv, firstEv); o.voidNextDue = back.nextDue; o.voidLastOn = back.lastMaintOn; }   // 作廢這一筆之後設備的下次保養日與最近一次保養日（畫面的二次確認用）
     return o;
   }), repairs: rep.list, repairN365: rep.n365 };
 }
@@ -629,7 +647,7 @@ function handleEngMaintVoid_(token, p) {
     e.state = 'void'; e.void_reason = reason;
     engStampUpd_(c, e, p.req_id);
     st.save('eng_events', e);
-    var back = engMaintVoidPlan_(r, e, prev ? prev.on : ''), changed = false;
+    var back = engMaintVoidPlan_(r, e, prev, engEquipFirstMaint_(ms)), changed = false;
     if (r.next_due !== back.nextDue) { r.next_due = back.nextDue; changed = true; }
     if (r.last_maint_on !== back.lastMaintOn) { r.last_maint_on = back.lastMaintOn; changed = true; }
     if (changed) { engStampUpd_(c, r, ''); st.save('eng_equip', r); }

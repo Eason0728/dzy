@@ -347,7 +347,8 @@ const R2 = ID('ER'), R3 = ID('ER'), R4 = ID('ER'), R5 = ID('ER');
   // 重新派給別家
   // 2F（F2）：退回待處理那筆記退回當天 12/24，重派的日期不能比它早——原本填 D(20)，改成 D(24)；早於退回日的情形在下面另測
   rej('[F2] 退回待處理後重派，日期早於退回那天 → bad_date（field on），訊息寫出最早可填哪天', () => P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin'), 'bad_date', 'on');
-  ok(/最早可填 12\/24/.test(P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin').message), '[F2] 訊息：最早可填 12/24');
+  // 開放前修正 F10：訊息改成一句白話（原本「…，最早可填 12/24」）
+  ok(P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin').message === '日期不能早於 12/24（上一次換站或退回的日期）', '[F2][F10] 訊息：日期不能早於 12/24（上一次換站或退回的日期）');
   const again = P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(24) }, 'admin');
   ok(again.ok && again.data.repair.vendorId === V1 && again.data.repair.sentOn === D(24), '[派工] 退回後可重派給別家', again);
   const st4 = P('engVendorList', { include_off: true }, 'admin').data.rows;
@@ -359,7 +360,7 @@ const R2 = ID('ER'), R3 = ID('ER'), R4 = ID('ER'), R5 = ID('ER');
     const bk4 = P('engRepairBack', { id: R4, ver: stRow('eng_repairs', R4).ver, reason: '示範：還沒修好' }, 'admin');
     ok(bk4.ok && bk4.data.repair.state === 'sent' && bk4.data.timeline[0].on === D(28), '[F2] （前置）12/28 處理中退回已派廠商：退回那筆記 12/28', bk4);
     const early = rej('[F2] 退回後補登早於退回日的完工日（12/25）', () => P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'check', on: D(25) }, 'admin'), 'bad_date', 'on');
-    ok(/最早可填 12\/28/.test(early.message), '[F2] 訊息寫出最早可填 12/28', early.message);
+    ok(early.message === '日期不能早於 12/28（上一次換站或退回的日期）' && !/最早可填/.test(early.message), '[F2][F10] 訊息：日期不能早於 12/28（上一次換站或退回的日期）', early.message);
     rej('[F2] 同樣擋「跳到結案」早於退回日', () => P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'closed', on: D(27) }, 'admin'), 'bad_date', 'on');
     ok(P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'doing', on: D(28) }, 'admin').ok && P('engRepairBack', { id: R4, ver: stRow('eng_repairs', R4).ver, reason: '示範：再退回，回到已派廠商' }, 'admin').ok, '[F2] 不早於退回日（12/28）可以換站；（前置）再退回一次');
     w.setToday('2026-12-24');
@@ -383,6 +384,9 @@ const R2 = ID('ER'), R3 = ID('ER'), R4 = ID('ER'), R5 = ID('ER');
   ok(stv.dispatchN === 1 && stv.openN === 0, '[A8] 作廢的單不算任何派工、處理中次數', stv);
   // 完工待確認時作廢可以
   mkRepair(R5, { reported_on: D(23), title: '待確認時作廢' });
+  // 開放前修正 F10：沒有換站事件、日期早於「目前這一站的日期」（待處理＝報修日）→ 一句白話
+  const badOn = rej('[F10] 待處理派工日（12/20）早於報修日（12/23）', () => P('engRepairStep', { id: R5, ver: 1, to: 'sent', vendor_id: V2, on: D(20) }, 'admin'), 'bad_date', 'on');
+  ok(badOn.message === '日期不能早於 12/23（目前這一站的日期）', '[F10] 訊息：日期不能早於 12/23（目前這一站的日期）', badOn.message);
   P('engRepairStep', { id: R5, ver: 1, to: 'check', vendor_id: V2, on: D(23) }, 'admin');
   ok(P('engRepairVoid', { id: R5, ver: stRow('eng_repairs', R5).ver, reason: '示範：誤報' }, 'admin').data.repair.state === 'void', '[作廢] 完工待確認時作廢可以');
   const AFTER = P('engVendorList', { include_off: true }, 'admin').data.rows.find((x) => x.id === V2).stats;

@@ -51,13 +51,13 @@ export function dueTag(r) {
     default: return r.cycleMonths ? '' : U.tag('不定期', 'mute');
   }
 }
-/** 設備卡上「下次保養日」下面那句：逾期 3 天／就是今天／還有 10 天；沒有週期＝不定期 */
+/** 設備卡上「下次保養日」下面那句：逾期 3 天／就是今天；沒有週期＝不定期。「N 天後」已經是旁邊的徽章（dueTag），不再重複寫一次「還有 N 天」（開放前修正 F3） */
 export function leftWords(r) {
   const left = Number(r.left);
   switch (r.dueLevel) {
     case 'overdue': return `已經逾期 ${-left} 天`;
     case 'today': return '就是今天，請安排保養';
-    case 'soon': case 'ok': return `還有 ${left} 天`;
+    case 'soon': case 'ok': return '';
     default: return r.cycleMonths ? '' : '不定期：沒有下次保養日，系統不會提醒';
   }
 }
@@ -87,12 +87,19 @@ export function storeEntries(stores, sites) {
   const names = new Set(have.map((s) => s.store));
   const zero = (sites || []).filter((s) => !keys.has(s.site) && !(s.kind === 'project' && names.has(s.name)))
     .map((s) => ({ siteKey: s.site, store: s.name, n: 0, overdueN: 0, soonN: 0 }));
-  return have.concat(zero);
+  const all = have.concat(zero);
+  // 不同品牌有同名的店（例如兩個品牌都有「新竹光復」）→ 只有同名衝突的才在店名旁標品牌（品牌來源＝engExtMe.sites，跟新增設備選店那頁的品牌分組同一份）；其他店不變
+  const brandOf = {};
+  (sites || []).forEach((s) => { brandOf[s.site] = s.brand || ''; });
+  const cnt = {};
+  all.forEach((s) => { cnt[s.store] = (cnt[s.store] || 0) + 1; });
+  all.forEach((s) => { s.brand = brandOf[s.siteKey] || ''; if (cnt[s.store] > 1 && s.brand) s.label = `${s.store}（${s.brand}）`; });
+  return all;
 }
 export function storeRow(s) {
   const sub = s.n ? `${s.n} 台設備` : '還沒登記設備';
   return U.row({
-    title: E(s.store), sub, right: s.overdueN ? U.bad(`逾期 ${s.overdueN} 台`) : '', tag: s.soonN ? U.tag(`快到期 ${s.soonN} 台`, 'warn') : '',
+    title: E(s.label || s.store), sub, right: s.overdueN ? U.bad(`逾期 ${s.overdueN} 台`) : '', tag: s.soonN ? U.tag(`快到期 ${s.soonN} 台`, 'warn') : '',
     chevron: true, act: 'go', attrs: GO({ site: s.siteKey, _view: 'stores' })
   });
 }
@@ -201,7 +208,7 @@ export function nextDueBlock(e, today) {
   if (!e.nextDue) {
     return U.card(`<div class="eng-eq-due"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${e.cycleMonths ? '還沒有日期' : '不定期'}</span><span class="eng-eq-due-s">${E(leftWords(e) || '請按「修改設備資料」補上下次保養日')}</span></div>`);
   }
-  return U.card(`<div class="eng-eq-due${cls}"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${E(dw(e.nextDue, today))}</span><span class="eng-eq-due-s">${dueTag(e)} <span>${E(leftWords(e))}</span></span></div>`);
+  return U.card(`<div class="eng-eq-due${cls}"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${E(dw(e.nextDue, today))}</span><span class="eng-eq-due-s">${dueTag(e)}${leftWords(e) ? ` <span>${E(leftWords(e))}</span>` : ''}</span></div>`);
 }
 
 const repairTag = (r) => (r.state === 'closed' ? U.okMark(E(r.stateName || '結案')) : r.state === 'wait' || r.state === 'check' ? U.tag(E(r.stateName || ''), 'warn') : U.tag(E(r.stateName || ''), 'info'));
