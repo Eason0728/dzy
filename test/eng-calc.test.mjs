@@ -259,8 +259,20 @@ isErr(C.engShift_(zlSt, [], { kind: 'plan', idx: 4, value: '2026-12-10', reason:
   ok(cancel8.ok && cancel8.stations[0].set.done === '', '取消第 8 站完成：不受限制', cancel8);
   const again = C.engShift_(apply(opened, [], cancel8).st, [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L);
   ok(again.ok && again.stations[0].set.done === '2026-12-20', '取消後再標完成：前 7 站還是都完成 → 可以', again);
-  const cancel4 = C.engShift_(opened, [], { kind: 'done', idx: 4, value: '' }, TODAY_L);
-  ok(cancel4.ok && cancel4.stations[0].set.done === '', '開幕已完成時取消第 4 站完成：不受限制（資料以後端現況為準，不連動）', cancel4);
+  // 第四輪（審查 NOTE 1）：開幕已完成時，取消第 1～7 站要擋 opened_locked（先取消開幕）；取消第 8 站不受限；取消開幕後前面的站又可以取消
+  const beforeOpened = J(opened);
+  for (let i = 1; i <= 7; i++) {
+    const lk = C.engShift_(opened, [], { kind: 'done', idx: i, value: '' }, TODAY_L);
+    ok(lk.ok === false && lk.error === 'opened_locked' && lk.message === '已經標開幕了，要先取消開幕才能改前面的站', '開幕已完成：取消第 ' + i + ' 站 → opened_locked（白話 message）', lk);
+  }
+  ok(J(opened) === beforeOpened, '開幕已完成取消前站被擋：傳進去的站資料原封不動');
+  ok(C.engOpenedLockGate_(opened, 3).error === 'opened_locked' && C.engOpenedLockGate_(opened, 8) === null && C.engOpenedLockGate_(allBut([]), 3) === null, 'engOpenedLockGate_：第 8 站已完成才擋 1～7；取消第 8 站、或第 8 站沒完成都放行');
+  const afterCancel8 = apply(opened, [], cancel8).st;
+  const cancel4 = C.engShift_(afterCancel8, [], { kind: 'done', idx: 4, value: '' }, TODAY_L);
+  ok(cancel4.ok && cancel4.stations[0].set.done === '', '取消開幕（第 8 站）之後，前面的站又可以取消（第 4 站）', cancel4);
+  ok(C.engShift_(allBut([8]), [], { kind: 'done', idx: 4, value: '' }, TODAY_L).ok, '第 8 站沒完成時取消第 4 站：不受限制');
+  // 沒完成的前站取消＝noop，不因開幕鎖而報錯（取消是「設成未完成」，本來就沒完成）
+  ok(C.engShift_(stations(LO, null, LO.map((d, i) => (i === 3 ? '' : d))), [], { kind: 'done', idx: 4, value: '' }, TODAY_L).noop === true, '本來就沒完成的站取消 → 照舊 noop');
   ok(C.engShift_(opened, [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L).noop === true, '開幕已完成、同一天重送 → 照舊 noop');
 }
 {

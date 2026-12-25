@@ -196,6 +196,25 @@ def run_engineer(env, browser, st):
     page.wait_for_selector('.eng-thumbs img[src^="blob:"]', timeout=10000)
     check('照片縮圖是讀回來的 Blob 網址', True)
 
+    # 同一天第二篇日誌（第四輪 NOTE 4）：這次拍的照片要帶進改字表單，按存檔後原本照片＋新照片都在
+    first_photo = dd[0]['photos'][0]
+    H.open_view(env, page, NS + '?id=%s&tab=diary&form=diary-new' % pid)
+    chip(page, 'trades', '木作')
+    fill(page, text='下午補的一句')
+    page.locator('.eng-up-file').first.set_input_files([{'name': 'second.jpg', 'mimeType': 'image/jpeg', 'buffer': jp}])
+    page.wait_for_function("document.querySelector('.eng-up[data-name=\"photos\"]').getAttribute('data-n') === '1'", timeout=15000)
+    ok_click(page)
+    page.wait_for_function("location.href.indexOf('form=diary-edit') >= 0", timeout=15000)
+    page.wait_for_selector('.eng-up[data-name="photos"] .eng-up-row', timeout=10000)
+    check('同日第二篇：這次拍的照片出現在改字表單的照片區（1 張、已上傳）', page.locator('.eng-up[data-name="photos"] .eng-up-row.is-ok').count() == 1 and 'second.jpg' in page.inner_text('.eng-up[data-name="photos"]'), page.inner_text('.eng-fbody')[:300])
+    check('提示說照片已放在照片區、確認後按存檔才加進去，沒有再說「沒有存進去」', '照片已經放在照片區' in page.inner_text('body') and '沒有存進去' not in page.inner_text('body'))
+    d_mid = stations(env, 'eng1', pid)['diary']
+    check('按存檔前：後端那一篇還是原本 1 張照片、字沒被改', len(d_mid) == 1 and d_mid[0]['photos'] == [first_photo] and d_mid[0]['text'] == '天花板骨架完成七成', d_mid)
+    ok_click(page)
+    page.wait_for_function("document.querySelector('[data-act=\"proj-tab\"]') !== null && location.href.indexOf('form=') < 0", timeout=15000)
+    d_end = stations(env, 'eng1', pid)['diary']
+    check('存檔後：原本的照片還在、新照片接在後面（共 2 張）、字與工種合進去了', len(d_end) == 1 and len(d_end[0]['photos']) == 2 and d_end[0]['photos'][0] == first_photo and '下午補的一句' in d_end[0]['text'] and sorted(d_end[0]['trades']) == ['木作', '水電'], d_end)
+
     # 點交
     H.open_view(env, page, NS + '?id=%s&tab=handover' % pid)
     page.locator('[data-act="ho-start"]').click()
@@ -235,6 +254,44 @@ def run_engineer(env, browser, st):
     ok_click(page)
     page.wait_for_timeout(1500)
     check('頁面沒有 JS 錯誤', not page.errors, page.errors)
+
+    # 開幕後不能取消前面的站（第四輪 NOTE 1）：前 7 站補完成 → 先開著「取消第 3 站」的表單 → 另一邊標開幕 → 按取消，畫面要講白話
+    today = api(env, 'eng1', 'engMe')['data']['today']
+    LOCK = '已經標開幕了，要先取消開幕才能改前面的站'
+
+    def mark(idx, done):
+        pr = stations(env, 'eng1', pid)
+        return api(env, 'eng1', 'engStationDone', {'project_id': pid, 'idx': idx, 'done': done, 'reason': '補登', 'ver': pr['ver']})
+    for i in (1, 2, 3, 4, 6, 7):
+        r = mark(i, today)
+        assert r.get('ok'), (i, r)
+    H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=2' % pid)
+    page.wait_for_selector('[name="station"]')
+    check('開幕前：第 3 站已完成，有「取消這一站的完成」', page.locator('[data-act="form-remove"]').is_visible())
+    r8 = mark(8, today)
+    assert r8.get('ok') and stations(env, 'eng1', pid)['opened'] is True, r8
+    page.locator('[data-act="form-remove"]').click()
+    confirm_yes(page)
+    page.wait_for_function("document.querySelector('.eng-foot-n') && document.querySelector('.eng-foot-n').innerText.indexOf('已經標開幕了') >= 0", timeout=15000)
+    check('開幕後（畫面還是舊的）按取消第 3 站：底部列顯示白話「%s」' % LOCK, LOCK in page.inner_text('.eng-foot-n'), page.inner_text('.eng-foot-n'))
+    st_now = stations(env, 'eng1', pid)
+    check('後端：第 3 站仍完成、專案仍已開幕（擋在寫入之前）', st_now['stations'][2]['done'] == today and st_now['opened'] is True)
+    H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=2' % pid)
+    page.wait_for_selector('[name="station"]')
+    check('重新開表單：前面站的「取消完成」入口收起，改顯示一句說明', not page.locator('[data-act="form-remove"]').is_visible() and LOCK in page.inner_text('.eng-fbody'), page.inner_text('.eng-fbody')[:300])
+    H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=7' % pid)
+    page.wait_for_selector('[name="station"]')
+    check('開幕（第 8 站）自己仍可取消完成', page.locator('[data-act="form-remove"]').is_visible())
+    page.locator('[data-act="form-remove"]').click()
+    confirm_yes(page)
+    page.wait_for_function("document.querySelector('[data-act=\"proj-tab\"]') !== null && location.href.indexOf('form=') < 0", timeout=15000)
+    check('取消開幕後專案不再是已開幕', stations(env, 'eng1', pid)['opened'] is False)
+    H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=2' % pid)
+    page.wait_for_selector('[name="station"]')
+    check('取消開幕後：前面站的「取消完成」又出現', page.locator('[data-act="form-remove"]').is_visible())
+    for i in (7, 6, 4, 3, 2, 1):   # 還原：後面的檢查不依賴這幾站完成
+        assert mark(i, '').get('ok'), i
+    check('頁面沒有 JS 錯誤（開幕鎖）', not page.errors, page.errors)
 
     # 文件圖面
     H.open_view(env, page, 'eng-docs/stores')

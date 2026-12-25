@@ -30,7 +30,7 @@ const ERR_TEXT = {
   bad_request: '填的內容有地方不對，請檢查一下', not_found: '找不到這筆資料，可能已經被作廢了',
   conflict: '剛被別人改過，已更新成最新的', busy: '系統忙碌中，請稍後再按一次',
   reason_required: '要寫原因', need_reason: '改原預算要寫原因', need_signed_file: '要先上傳加盟主簽回的報價單',
-  not_signed: '加盟主還沒簽回，不能通知廠商', earlier_open: '前面還有站沒完成，不能標開幕', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
+  not_signed: '加盟主還沒簽回，不能通知廠商', earlier_open: '前面還有站沒完成，不能標開幕', opened_locked: '已經標開幕了，要先取消開幕才能改前面的站', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
   ops_text_leak: '這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名', fin_text_leak: '這一句財務部看得到，不能寫加盟主姓名或電話',
   amount_invalid: '金額要填整數元', bad_amount: '這樣改會讓預估總額變成負的', file_invalid: '檔案不對，請重新上傳', test_rows_left: '還有測試資料沒清掉',
   already_live: '已經開始正式使用了'

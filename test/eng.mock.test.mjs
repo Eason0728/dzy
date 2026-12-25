@@ -388,9 +388,15 @@ const sumOf = (d) => d.sum;
   // 同一天重送＝什麼都不做（照舊 noop，不被新規則擋）
   const s3 = snap();
   ok(done(8).ok && snap() === s3, '[engStationDone] 第 8 站已完成、同一天重送 → 照舊成功且什麼都沒改');
-  // 開幕已完成後取消前面某站：照舊不受限制（不連動）；但之後要重新標開幕就得先把那一站補回來
-  ok(done(4, '').ok, '[engStationDone] 開幕完成後取消第 4 站：不受限制');
-  ok(done(8, '').ok, '[engStationDone] （前置）取消第 8 站');
+  // 第四輪：開幕已完成後，取消第 1～7 站要擋 opened_locked（先取消開幕）；取消第 8 站本身可以；取消開幕後前面的站又可以取消
+  const LOCK = /已經標開幕了，要先取消開幕才能改前面的站/;
+  for (const i of [1, 4, 5, 7]) {
+    const sl = snap();
+    const el = done(i, '');
+    ok(el.ok === false && el.error === 'opened_locked' && LOCK.test(el.message) && snap() === sl && get(oid).opened === true && get(oid).stations[i - 1].done === plans[i - 1], '[engStationDone] 開幕已完成：取消第 ' + i + ' 站 → opened_locked＋白話 message，全表快照不變、專案仍已開幕、該站仍完成', el);
+  }
+  ok(done(8, '').ok && get(oid).opened === false, '[engStationDone] （前置）取消第 8 站（開幕）本身可以');
+  ok(done(4, '').ok && get(oid).stations[3].done === '', '[engStationDone] 取消開幕之後，前面的站又可以取消（第 4 站）');
   const s4 = snap();
   ok(done(8).error === 'earlier_open' && /設備進場/.test(done(8).message) && snap() === s4, '[engStationDone] 第 4 站被取消後再標開幕 → 擋下，指出設備進場');
   ok(done(4).ok && done(8).ok, '[engStationDone] 補回第 4 站完成後，開幕又可以標');
@@ -678,14 +684,17 @@ const sumOf = (d) => d.sum;
   ok(second.ok && second.data.id === did && get(pid).diary.length === 1 && get(pid).diary[0].text === '補寫', '[engDiarySave] 同一天第二次（帶該筆 ver）＝改那一筆，回該筆編號', second);
   ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-25', trades: [], note: 'x' }).error === 'bad_date', '[engDiarySave] 日期晚於今天 → bad_date');
   ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: ['不存在的工種'], note: 'x' }).error === 'bad_request', '[engDiarySave] 工種不在清單 → bad_request');
+  const noTr = P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: [], note: 'x' });
+  ok(noTr.ok === false && noTr.error === 'bad_request' && noTr.field === 'trades' && /工種/.test(noTr.message), '[engDiarySave] 工種是空陣列 → bad_request＋field trades（規格 M 節：工種必填；補驗建議 3）', noTr);
+  ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', note: 'x' }).field === 'trades' && P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: ['', ' '], note: 'x' }).field === 'trades', '[engDiarySave] 沒給工種、或全是空白 → 一樣擋（field trades）');
   const many = Array.from({ length: 13 }, (_, i) => 'EMJ3K' + String(100 + i).padStart(8, '0'));
-  ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: [], note: 'x', photos: many }).error === 'bad_request', '[engDiarySave] 照片超過 12 張 → bad_request');
-  ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: [], note: 'x', photos: [w.upload('eng2')] }).error === 'file_invalid', '[engDiarySave] 照片是別人上傳的 → file_invalid');
+  ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: ['空調'], note: 'x', photos: many }).error === 'bad_request', '[engDiarySave] 照片超過 12 張 → bad_request');
+  ok(P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: ['空調'], note: 'x', photos: [w.upload('eng2')] }).error === 'file_invalid', '[engDiarySave] 照片是別人上傳的 → file_invalid');
   const dv = P('engDiaryVoid', { id: did, ver: 99 });
   ok(dv.error === 'conflict', '[engDiaryVoid] ver 不符 → conflict');
   const dvok = P('engDiaryVoid', { id: did, ver: second.data.ver });
   ok(dvok.ok && dvok.data.project.diary.length === 0 && rowsOf('eng_diary').length === 1, '[engDiaryVoid] 作廢：畫面沒有、列還在', dvok);
-  const again = P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-23', trades: [], note: '作廢後重寫' });
+  const again = P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-23', trades: ['空調'], note: '作廢後重寫' });
   ok(again.ok && get(pid).diary.length === 1, '[engDiarySave] 作廢後同一天可以再寫新的');
 
   // 點交項目
@@ -864,7 +873,7 @@ const sumOf = (d) => d.sum;
   ok(sb.engFileReadable_(cx('ops'), row) === false && sb.engFileReadable_(cx('plain'), row) === false && sb.engFileReadable_(cx('other'), row) === false, '[engFileReadable_] 營、沒碼的人一律 false');
   ok(sb.engFileReadable_(cx('admin'), row) === true, '[engFileReadable_] 管理者 true');
   const diaryPhoto = w.upload('eng1');
-  P('engDiarySave', { id: nid('ED'), project_id: id, date: '2026-12-23', trades: [], note: 'x', photos: [diaryPhoto] });
+  P('engDiarySave', { id: nid('ED'), project_id: id, date: '2026-12-23', trades: ['空調'], note: 'x', photos: [diaryPhoto] });
   ok(sb.engFileReadable_(cx('eng1'), w.fileRow(diaryPhoto)) === true && sb.engFileReadable_(cx('fin'), w.fileRow(diaryPhoto)) === false, '[engFileReadable_] 財只讀得到簽回報價單（change_signed），日誌照片 false');
   const up = w.upload('eng1');
   ok(sb.engFileReadable_(cx('eng1'), w.fileRow(up)) === true && sb.engFileReadable_(cx('eng2'), w.fileRow(up)) === false, '[engFileReadable_] uploaded 只有上傳者本人讀得到（工的別人不行）');
@@ -1030,6 +1039,24 @@ const sumOf = (d) => d.sum;
   const e1 = P('engStationDone', { project_id: pid2, idx: 1, done: '2026-11-05', ver: pl.data.project.ver });
   const e2 = P('engStationDone', { project_id: pid2, idx: 1, done: '', ver: e1.data.project.ver });
   ok(e1.ok && e2.ok && e2.data.project.stations[0].late === 2, '[engStationDone] 準時完成再取消：之前累積的 late 2 不動', e2.data && e2.data.project.stations[0]);
+  // 第四輪（審查 NOTE 3 重現）：準時完成沒有延後紀錄，這時 engProjectSave 的 origs 還能改原訂日；之後取消完成，late 不能被扣成負數
+  const pid3 = mkProj({ use_tpl: false });
+  let g3 = get(pid3);
+  const f1 = P('engStationDone', { project_id: pid3, idx: 1, done: '2026-11-03', ver: g3.ver });
+  ok(f1.ok && f1.data.project.stations[0].late === 0, '[engStationDone] （前置）第 1 站準時完成（沒有延後紀錄、late 0）', f1);
+  const earlier = DEMO_PLANS.slice(); earlier[0] = '2026-10-29';
+  const so3 = P('engProjectSave', { id: pid3, ver: f1.data.project.ver, origs: earlier });
+  const s3a = so3.data && so3.data.project.stations;
+  ok(so3.ok && s3a[0].orig === '2026-10-29' && s3a[0].done === '2026-11-03' && s3a[0].plan === '2026-11-03' && s3a[1].plan === DEMO_PLANS[1], '[engProjectSave] 改原訂日：已完成的站只改原訂日、預計日留著（標完成當時對照的日子）；沒完成的站原訂與預計一起改', so3);
+  const cc = P('engStationDone', { project_id: pid3, idx: 1, done: '', ver: so3.data.project.ver });
+  ok(cc.ok && cc.data.project.stations[0].late === 0 && cc.data.project.stations[0].done === '', '[engStationDone] 準時完成→改原訂日→取消完成：late 還是 0，不會變負數（審查 NOTE 3）', cc.data && cc.data.project.stations[0]);
+  // 提早完成也一樣；專案開幕晚幾天只看第 8 站與原訂，不受影響
+  const pid4 = mkProj({ use_tpl: false });
+  const g4 = get(pid4);
+  const f4 = P('engStationDone', { project_id: pid4, idx: 1, done: '2026-11-01', ver: g4.ver });
+  const so4 = P('engProjectSave', { id: pid4, ver: f4.data.project.ver, origs: earlier });
+  const cc4 = P('engStationDone', { project_id: pid4, idx: 1, done: '', ver: so4.data.project.ver });
+  ok(f4.ok && so4.ok && cc4.ok && cc4.data.project.stations[0].late === 0 && cc4.data.project.late === 0, '[engStationDone] 提早完成→改原訂日→取消完成：站 late 0、專案 late 不變', cc4.data && cc4.data.project);
 }
 {
   // 乙 5：engMe.staff（工程部同仁名單）只給工程部

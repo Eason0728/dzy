@@ -586,7 +586,10 @@ await t('同一天第二篇日誌：後端回 conflict → 前端改成「今天
   assert.equal(r.did, 'ED-OLD');
   assert.equal(r.say, '今天的日誌已經寫過了，已打開讓你接著改');
   assert.deepEqual(r.carry, { trades: ['水電', '木作'], text: '早上做的\n下午補的', issue: 'yes', issueText: '管線衝突' });
-  assert.ok(dup(p, env, { trades: [], text: '', issue: 'no' }, { ok: 2 }, h).say.includes('這次拍的照片沒有存進去'), '有拍照時要老實說照片沒加進去');
+  assert.ok(dup(p, env, { trades: [], text: '', issue: 'no' }, { ok: 2 }, h).say.includes('這次拍的 2 張照片已經放在照片區，確認後按存檔才會加進去'), '有拍照時：照片會一起帶過去，要確認後按存檔');
+  assert.ok(!dup(p, env, { trades: [], text: '', issue: 'no' }, { ok: 2 }, h).say.includes('沒有存進去'), '不再說照片沒存進去');
+  assert.equal(dup(p, env, { trades: [], text: '', issue: 'no' }, { ok: 2 }, h).keepPhotos, true, '有拍照 → 要把上傳列帶去改字表單');
+  assert.equal(r.keepPhotos, false, '沒拍照 → 不帶');
   assert.equal(dup(p, env, { trades: [], text: '' }, { ok: 0 }, { id: () => 'ED-OLD' }), null, '那一篇就是自己（編號相同）→ 不當重複');
   assert.equal(dup({ diary: [{ id: 'ED-X', date: '2026-12-23' }] }, env, {}, { ok: 0 }, h), null, '只有別天的日誌 → 不是重複');
   // 真的打後端：同一天另一個編號、沒帶 ver → conflict，且最新的專案裡有今天那一篇
@@ -602,6 +605,55 @@ await t('同一天第二篇日誌：後端回 conflict → 前端改成「今天
   assert.equal(fresh.diary.length, 1, '資料行為沒變：還是只有一篇');
   assert.equal(dup(fresh, { v }, { trades: ['木作'], text: '第二篇', issue: 'no' }, { ok: 0 }, { id: () => 'ED-NEW0' }).did, fresh.diary[0].id);
 });
+await t('同日第二篇日誌：這次的照片帶進改字表單，存檔後原本照片＋新照片都在；合計超過 12 張擋下（第四輪 NOTE 4）', async () => {
+  await as('eng1'); setF(); puts = [];
+  const jpgBytes = () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).buffer;
+  F.__set({ compress: async () => ({ arrayBuffer: async () => jpgBytes(), size: 9 }) });
+  const mkJpg = (name) => ({ name, type: 'image/jpeg', size: 9, arrayBuffer: async () => jpgBytes() });
+  const v = (await S.boot(ctxOf('eng1'), true)).v;
+  const pr = await S.createProject({ id: nid('EP'), store: '示範日誌照片店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });
+  const old1 = await F.uploadFile(mkJpg('old1.jpg'), { kind: 'photo' });
+  const first = await S.saveDiary(pr.id, { id: nid('ED'), date: v.today, trades: ['水電'], text: '第一篇', issue: '', photos: [old1.id], reqId: S.newReq() });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const now1 = await S.getProject(pr.id);
+  const e = now1.diary[0];
+  assert.deepEqual(e.photos, [old1.id]);
+  // 第二篇（新編號）被後端當成要改那一篇；這次已上傳的照片還沒綁
+  const fresh1 = await F.uploadFile(mkJpg('fresh1.jpg'), { kind: 'photo' });
+  assert.equal(fresh1.ok, true);
+  const conf = await S.saveDiary(pr.id, { id: nid('ED'), date: v.today, trades: ['木作'], text: '第二篇', issue: '', photos: [fresh1.id], reqId: S.newReq() });
+  assert.equal(conf.conflict, true, '後端回 conflict，不會自己把照片綁上去');
+  assert.equal((await S.getProject(pr.id)).diary[0].photos.length, 1, '按存檔前，既有那一篇一張照片都沒多');
+  // 改字表單：畫面有照片區；missing 把原本的張數也算進 12 張；submit 把原本的接上新的
+  const D = FORMS_MOD.FORMS['diary-edit'];
+  const d = { p: now1, e };
+  const html = D.html({ v: { today: v.today } }, d);
+  assert.ok(html.includes('data-name="photos"') && html.includes('原本的照片會留著'), '改字表單有照片區，說明原本的會留著');
+  assert.equal(D.missing({ trades: ['水電'], issue: 'no' }, d, { ok: 1 }), '', '1 原本＋1 新＝2 張，可以存');
+  assert.match(D.missing({ trades: ['水電'], issue: 'no' }, d, { ok: 12 }), /最多 12 張.*原本已有 1 張.*再加 11 張/, '1 原本＋12 新＝13 張 → 擋、白話講還能加幾張');
+  assert.equal(D.missing({ trades: ['水電'], issue: 'no' }, d, { ok: 11 }), '', '1 原本＋11 新＝剛好 12 張');
+  const r = await D.submit({ trades: ['水電', '木作'], text: '第一篇\n第二篇', issue: 'no' }, { params: { id: pr.id } }, d, { ids: [fresh1.id] }, { reqId: S.newReq() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(last('engDiarySave').payload.photos, [old1.id, fresh1.id], '送出的是原本的＋這次的，原本的在前');
+  const after = (await S.getProject(pr.id)).diary;
+  assert.equal(after.length, 1);
+  assert.deepEqual(after[0].photos, [old1.id, fresh1.id], '存檔後原本照片＋新照片都在');
+  // 沒加新照片：原本的原樣送回（改字不會清掉照片）
+  const r2 = await D.submit({ trades: ['水電'], text: '只改字', issue: 'no' }, { params: { id: pr.id } }, { p: await S.getProject(pr.id), e: after[0] }, { ids: [] }, { reqId: S.newReq() });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.deepEqual((await S.getProject(pr.id)).diary[0].photos, [old1.id, fresh1.id], '只改字：照片不少');
+});
+await t('開幕後取消前面的站：前端 store 回白話（opened_locked）；表單把前面站的取消完成入口收起', async () => {
+  await as('eng1');
+  // 後端真的擋（全表快照不變）由 eng.mock 驗；這裡驗 store 對 opened_locked 的白話與表單的取消入口
+  assert.equal(S.normalize({ ok: false, error: 'opened_locked' }).error, '已經標開幕了，要先取消開幕才能改前面的站');
+  const F2 = FORMS_MOD.FORMS['prog-edit'];
+  const mk = (s8done) => ({ id: 'EP-1', ver: 1, c: { stations: { list: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ idx: i, name: '站' + i, plan: '2026-12-01', done: (i <= 7 || s8done) ? '2026-12-01' : '' })) } } });
+  assert.equal(F2.remove.when({ station: '3' }, mk(true)), false, '開幕已完成：第 3 站的取消完成入口收起');
+  assert.equal(F2.remove.when({ station: '8' }, mk(true)), true, '開幕已完成：第 8 站（開幕）自己可以取消');
+  assert.equal(F2.remove.when({ station: '3' }, mk(false)), true, '開幕沒完成：第 3 站照舊可以取消');
+});
+
 await t('清單頁：工程部有等簽回張數與每列待辦；財務部有已請款合計、沒有待辦；營運部有「只能查看」、沒有任何金額', async () => {
   const live = (o) => Object.assign({ id: 'EP-1', store: '示範竹北店', brand: '小辛辣', open: '2027-01-29', late: 0, opened: false, progress: { nextName: '設備進場', nextPlan: '2026-12-21' } }, o);
   const todoSum = { doneN: 3, total: 13, overdueN: 1, soonN: 2 };

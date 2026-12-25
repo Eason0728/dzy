@@ -23,3 +23,5 @@ export const LIMITS = { partBytes: 184320, photoMax: 184320, docMax: 20971520 };
 export const SIGN_HINT = '「簽回」＝加盟主簽好報價單，確認要做這筆變更。';
 /** 第 5 站（點交）已標完成時，後端擋「新增項目、判有問題」（station_done）的白話；前端不給按、改顯示這一句 */
 export const HV_LOCK_MSG = '點交這一站已經標完成，要先取消完成才能再加';
+/** 開幕（第 8 站）已標完成時，後端擋「取消第 1～7 站的完成」（opened_locked）的白話；前端把前面站的取消入口收起、改顯示這一句 */
+export const OPENED_LOCK_MSG = '已經標開幕了，要先取消開幕才能改前面的站';

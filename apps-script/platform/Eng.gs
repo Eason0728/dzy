@@ -820,7 +820,8 @@ function handleEngProjectSave_(token, p) {
     }
     if (has('origs')) {
       var rows = engStationsOf_(st, proj.id);
-      rows.forEach(function (s) { s.orig = p.origs[s.idx - 1]; s.plan = p.origs[s.idx - 1]; s.updated_by = c.actor; s.updated_at = now; st.save('eng_stations', s); });
+      // 已完成的站只改原訂日、預計日不動：預計日是「標完成當時對照的日子」，取消完成要用它算回晚的天數（2026-12-25 第四輪，審查 NOTE 3）
+      rows.forEach(function (s) { s.orig = p.origs[s.idx - 1]; if (!s.done) s.plan = p.origs[s.idx - 1]; s.updated_by = c.actor; s.updated_at = now; st.save('eng_stations', s); });
       engTodosOf_(st, proj.id).forEach(function (t) {
         if (t.state === 'void' || t.done_at || !t.anchor_idx) return;
         t.due = engAddDays_(p.origs[t.anchor_idx - 1], t.offset_days || 0);
@@ -1387,6 +1388,7 @@ function handleEngDiarySave_(token, p) {
     seenT[trades[i]] = true;
   }
   trades = Object.keys(seenT);
+  if (!trades.length) return engFail_('bad_request', '要點至少一個工種', { field: 'trades' });   // 規格 M 節：日誌工種必填（2026-12-25 第四輪，補驗建議 3）
   if (engTextLen_(note) > 1000) return engFail_('bad_request', '內容最多 1000 字');
   if (engTextLen_(issue) > 500) return engFail_('bad_request', '狀況最多 500 字');
   var photos = Array.isArray(p.photos) ? p.photos.map(engStr_).filter(Boolean) : [];

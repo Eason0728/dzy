@@ -300,6 +300,15 @@ function engLastStationGate_(stations) {
   return engErr_('earlier_open', '前面還有站沒完成，不能標開幕（還沒完成：' + open.map(function (x) { return ENG_STATION_NAMES[x.idx - 1]; }).join('、') + '）');
 }
 
+/** 開幕（第 8 站）已完成時，不能取消第 1～7 站的完成：不然專案仍算已開幕、卻有一站沒完成（2026-12-25 第四輪，M 節替主管做的決定）。
+ *  取消第 8 站本身不受限（要改前面的站，先取消開幕）。回 null＝可以；否則回 opened_locked 錯誤。純函式，由 engShift_ 在任何寫入前呼叫 */
+function engOpenedLockGate_(stations, idx) {
+  if (!(idx >= 1 && idx < 8)) return null;
+  var s8 = engStation_(engCopyStations_(stations), 8);
+  if (!s8 || !s8.done) return null;
+  return engErr_('opened_locked', '已經標開幕了，要先取消開幕才能改前面的站');
+}
+
 function engShift_(stations, todos, op, today) {
   op = op || {};
   var idx = Number(op.idx);
@@ -351,6 +360,8 @@ function engShift_(stations, todos, op, today) {
   // kind 'done'：只改這一站，不推任何站與待辦（修正單 16）
   if (value === '') {
     if (!s.done) return noop;
+    var lockGap = engOpenedLockGate_(next, idx);   // 開幕已完成：前面的站先不能取消（取消第 8 站本身可以）
+    if (lockGap) return lockGap;
     // 標完成時晚了幾天就記了幾天的 late；取消完成要扣回來，否則再標一次會重複累加（2026-12-25 審查 NOTE 3）。
     // 已完成的站不能改預計日，所以 s.plan 與標完成當時相同，差幾天算得回來。
     var undo = engDays_(s.plan, s.done);

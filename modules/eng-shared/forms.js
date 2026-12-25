@@ -23,7 +23,7 @@ import * as Store from './store.js';
 import * as Draft from './draft.js';
 import * as Up from './uploader.js';
 import { defaultPlans } from './sched.js';
-import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG } from './consts.js';
+import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, OPENED_LOCK_MSG } from './consts.js';
 
 const E = U.esc;
 const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d]/g, '')) || 0;
@@ -88,6 +88,8 @@ const changeOf = async (env, wantState) => {
 const stationOpts = (p) => p.c.stations.list.map((s) => ({ v: String(s.idx), text: `${s.name}（${s.done ? '已完成 ' + C.d(s.done) : '預計 ' + C.d(s.plan)}）` }));
 const dateOf = (s) => (s.done || s.plan);
 const stationBy = (p, idx) => p.c.stations.list.find((s) => String(s.idx) === String(idx));
+/** 開幕（第 8 站）已完成：後端不准取消第 1～7 站的完成（opened_locked）；以後端回的站狀態為準，畫面把前面站的「取消完成」收起來、改顯示一句 */
+const openedLock = (p, idx) => { const s8 = stationBy(p, 8); return !!(s8 && s8.done && Number(idx) < 8); };
 const todoFields = () => U.card(
   U.field('待辦名稱', U.input('text', { placeholder: '例：消防安檢申請' }), '營運部看得到，不要寫金額、電話、加盟主或廠商名') +
   U.field('負責部門', U.chips(Store.deptList(), { name: 'dept' })) +
@@ -213,7 +215,8 @@ export const FORMS = {
       const issue = [e.issue, v.issue === 'yes' ? v.issueText : ''].filter(Boolean).join('；');
       return {
         did: e.id,
-        say: `今天的日誌已經寫過了，已打開讓你接著改${up.ok > 0 ? '（這次拍的照片沒有存進去，照片只能在第一次存檔時加）' : ''}`,
+        say: `今天的日誌已經寫過了，已打開讓你接著改${up.ok > 0 ? `（這次拍的 ${up.ok} 張照片已經放在照片區，確認後按存檔才會加進去）` : ''}`,
+        keepPhotos: up.ok > 0,   // 這次已上傳的照片一起帶去改字表單（forms 的 attempt 把上傳列存進那張表單的草稿）
         carry: { trades: uniq((e.trades || []).concat(v.trades || [])), text: [e.text, v.text].filter(Boolean).join('\n'), issue: issue ? 'yes' : 'no', issueText: issue }
       };
     },
@@ -225,15 +228,21 @@ export const FORMS = {
     title: () => '改這篇日誌', okLabel: '存檔',
     load: async (env) => { const p = await projectOf(env); const e = p && p.diary && p.diary.find((x) => x.id === env.params.did); return e ? { p, e } : null; },
     back: (env) => projBack(env, 'diary'), backText: () => '施工日誌',
-    html: (env, d) => U.lead(C.dw(d.e.date), `${E(d.e.by)} · 照片 ${(d.e.photos || []).length} 張（照片不能改）`)
+    html: (env, d) => U.lead(C.dw(d.e.date), `${E(d.e.by)} · 原本有照片 ${(d.e.photos || []).length} 張（原本的照片會留著，不會被換掉）`)
       + U.card(
         U.field('做了哪些工種', U.chips(Store.tradeList(), { name: 'trades', multi: true })) +
+        U.field(`要加的新照片${opt('可不加')}`, U.uploadBox('拍照或選照片', `原本的 ${(d.e.photos || []).length} 張不動；這裡加的會接在後面，合計最多 12 張`, 'photos', { accept: 'image/*', kind: 'photo' })) +
         U.field(`補充一句${opt('可不寫')}`, U.textarea('text', { rows: 3 })) +
         U.field('有沒有狀況', U.seg([{ v: 'no', text: '沒有' }, { v: 'yes', text: '有狀況' }], 'no', 'issue')) +
         U.field('什麼狀況', U.textarea('issueText', { rows: 3 }), '', { when: 'issue=yes' }), 'eng-form'),
     initial: (env, d) => ({ trades: d.e.trades, text: d.e.text, issue: d.e.issue ? 'yes' : 'no', issueText: d.e.issue }),
-    missing: (v) => ((v.trades || []).length < 1 ? '還沒點工種' : v.issue === 'yes' && !v.issueText ? '請寫一句是什麼狀況' : ''),
-    submit: (v, env, d, up, h) => Store.saveDiary(env.params.id, { id: d.e.id, date: d.e.date, ver: d.e.ver, trades: v.trades, text: v.text, issue: v.issue === 'yes' ? v.issueText : '', photos: d.e.photos || [], reqId: h.reqId }),
+    missing: (v, d, up) => {
+      const have = (d.e.photos || []).length;
+      return (v.trades || []).length < 1 ? '還沒點工種'
+        : have + up.ok > 12 ? `照片最多 12 張：這篇原本已有 ${have} 張，這次最多再加 ${Math.max(0, 12 - have)} 張，多的請按「移除」`
+          : v.issue === 'yes' && !v.issueText ? '請寫一句是什麼狀況' : '';
+    },
+    submit: (v, env, d, up, h) => Store.saveDiary(env.params.id, { id: d.e.id, date: d.e.date, ver: d.e.ver, trades: v.trades, text: v.text, issue: v.issue === 'yes' ? v.issueText : '', photos: (d.e.photos || []).concat((up.ids || []).filter((x) => (d.e.photos || []).indexOf(x) < 0)), reqId: h.reqId }),
     done: () => ({ toast: '改好了' })
   },
   'prog-edit': {
@@ -261,7 +270,8 @@ export const FORMS = {
       }
       const pre = box.querySelector('.eng-prog-pre');
       let text = '';
-      if (st.done) text = '這一站已經完成了，不能直接改日期。要改請先取消完成（下面的連結），再重新標完成。';
+      if (st.done && openedLock(p, st.idx)) text = `這一站已經完成了，不能直接改日期。${OPENED_LOCK_MSG}（選「開幕」那一站，按下面的取消完成）。`;
+      else if (st.done) text = '這一站已經完成了，不能直接改日期。要改請先取消完成（下面的連結），再重新標完成。';
       else if (dateEl.value && dateEl.value > st.plan) text = '往後延：要寫原因；後面還沒完成的站與待辦，系統會跟著往後推。';
       else if (dateEl.value && dateEl.value < st.plan) text = '提早：後面還沒完成的站與待辦，系統會跟著往前提。';
       pre.hidden = !text; pre.textContent = text;
@@ -277,7 +287,7 @@ export const FORMS = {
     leak: { ops_text_leak: [['reason', '為什麼改']] },
     remove: {
       label: '取消這一站的完成', ask: '要取消這一站的完成嗎？日期不會往回推，只是變回「還沒完成」。', toast: '取消完成了',
-      when: (v, p) => { const st = stationBy(p, v.station); return !!(st && st.done); },
+      when: (v, p) => { const st = stationBy(p, v.station); return !!(st && st.done) && !openedLock(p, st.idx); },
       run: (env, p, v, h) => Store.doneStation(p.id, Number(v.station), { date: '', ver: p.ver, reqId: h.reqId })
     },
     submit: (v, env, p, up, h) => Store.planStation(p.id, Number(v.station), { date: v.date, reason: v.reason, ver: p.ver, reqId: h.reqId }),
@@ -423,6 +433,13 @@ const keyOf = (env) => {
   const p = env.params;
   return [p.form, u, p.id || '', p.i != null ? p.i : '', p.no || '', p.t || '', p.did || '', p.fid || '', p.bid || '', p.item || '', p.group || '', p.tpl || ''].join(':');
 };
+/** 同日第二篇日誌：把這次已上傳好的照片（state ok）接在那張改字表單原有的草稿照片後面（同檔號不重複），其餘沒傳完的不帶 */
+const carryUploads = (old, snap) => {
+  const ok = (list) => (list || []).filter((x) => x && x.state === 'ok' && x.id);
+  const merged = ok(old && old.uploads && old.uploads.photos).slice();
+  ok(snap && snap.photos).forEach((x) => { if (!merged.some((y) => y.id === x.id)) merged.push(x); });
+  return { photos: merged };
+};
 const upMessage = (up) => (up.busy ? '檔案上傳中，等一下…' : up.fail ? `第 ${up.failIdx.join('、')} 個沒傳上去：點「重傳這張」，或移除它` : '');
 
 /**
@@ -535,7 +552,8 @@ export async function page(env) {
         if (dup) {
           closed = true;
           const to = { id: env.params.id, tab: 'diary', form: 'diary-edit', did: dup.did };
-          Draft.save(keyOf({ ctx: env.ctx, params: to }), { values: dup.carry, uploads: {} });
+          const toKey = keyOf({ ctx: env.ctx, params: to });
+          Draft.save(toKey, { values: dup.carry, uploads: dup.keepPhotos ? carryUploads(Draft.load(toKey), Up.snapshot(box)) : {} });
           Draft.clear(key);
           env.toast(dup.say, 'warn');
           leave({ params: to });

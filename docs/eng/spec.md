@@ -67,7 +67,7 @@
 | engChangeDone | 寫 | 工 | id, ver, finished_on | 見 E |
 | engChangeVoid | 寫 | 工 | id, ver, reason | 只限 wait |
 | engBillAdd／engBillVoid | 寫 | 工 | id, project_id, billed_on, amount, note? ／ id, ver, reason | billed_on ≤ 今天（`bad_date`）〔修1-13〕；note 過 fin_text_leak（`engBillGate_`） |
-| engDiarySave／engDiaryVoid | 寫 | 工 | id, project_id, date, trades[], note?, issue?, photos[≤12], ver? ／ id, ver | date ≤ 今天 |
+| engDiarySave／engDiaryVoid | 寫 | 工 | id, project_id, date, trades[≥1，空陣列＝bad_request＋field trades], note?, issue?, photos[≤12], ver? ／ id, ver | date ≤ 今天 |
 | engHvStart | 寫 | 工 | project_id, ver, req_id, items?[{area,name}] | 沒給 items＝預設清單；同 req_id 重送回原狀、不重複建項目；已開始又是別的請求＝bad_state〔修1-17〕（`engHvStartGate_`） |
 | engHvItemSave／engHvItemVoid | 寫 | 工 | id, project_id, area, name, ver（改既有列必填） ／ id, ver | 增改點交項目；有 open 或 fixed 缺失的項目不能作廢（`has_open_defect`）〔修1-6〕 |
 | engHvItemCheck | 寫 | 工 | id, ver, result ok／bad, photos[≥1], defect?{text,vendor,due} | 見 E |
@@ -180,11 +180,12 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 5. 寫一列 eng_delays（含 moved 前後值）＋eng_log；專案 ver+1，被推的待辦各自 ver+1。
 
 **標完成 engStationDone(idx, done)**——**不論早晚都不推任何站與待辦**〔修1-16〕
-- done 晚於 plan → reason 必填（同上 1～200 字、過 ops_text_leak），該站 late += 差、why＝reason，寫一列 eng_delays（kind done、moved 空）；後面的站要不要跟著延，由工程師另外用 engStationPlan 改（要寫原因）。提早或準時完成：只記 done、不用原因。**取消完成**（done 空）時，把標完成當初加的晚幾天扣回該站 late（plan 在已完成時不能改，差得回來），再標完成不會重複累加（2026-12-25 審查 NOTE 3）；改預計日累積的 late 不動。
+- done 晚於 plan → reason 必填（同上 1～200 字、過 ops_text_leak），該站 late += 差、why＝reason，寫一列 eng_delays（kind done、moved 空）；後面的站要不要跟著延，由工程師另外用 engStationPlan 改（要寫原因）。提早或準時完成：只記 done、不用原因。**取消完成**（done 空）時，把標完成當初加的晚幾天扣回該站 late（plan 在已完成時不能改，差得回來），再標完成不會重複累加（2026-12-25 審查 NOTE 3）；改預計日累積的 late 不動。「plan 在已完成時不能改」也包含 engProjectSave 改原訂日（origs）：已完成的站只改原訂日、預計日不動，所以準時或提早完成的站不會因為改原訂日而在取消完成時被扣成負數（2026-12-25 第四輪）。
 - done 不可晚於今天（bad_date）、不可早於前一站完成日（station_order；前一站沒完成就不比）。**站點不要求照順序完成**〔修1-16〕。
 - 已完成的站：同一天重送＝什麼都不做；換別天＝station_done（要先取消完成）。取消完成（done 空）不回推日期、late 不退。
 - 第 5 站（點交）在點交未完成時擋 handover_open（E 節）。
-- **最後一站（第 8 站＝開幕）要前 7 站都完成才能標完成**，否則擋 `earlier_open`，message「前面還有站沒完成，不能標開幕（還沒完成：…站名）」；只擋第 8 站，其他站順序不限（工地會交錯）；取消完成不受限；已完成的第 8 站同一天重送照舊什麼都不做。判斷在 `EngCalc.gs engLastStationGate_`，由 `engShift_` 在寫入前呼叫（2026-12-25 工程部驗收，M 節「替主管做的決定」）。
+- **最後一站（第 8 站＝開幕）要前 7 站都完成才能標完成**，否則擋 `earlier_open`，message「前面還有站沒完成，不能標開幕（還沒完成：…站名）」；只擋第 8 站，其他站順序不限（工地會交錯）；已完成的第 8 站同一天重送照舊什麼都不做。判斷在 `EngCalc.gs engLastStationGate_`，由 `engShift_` 在寫入前呼叫（2026-12-25 工程部驗收，M 節「替主管做的決定」）。
+- **開幕（第 8 站）已完成後，不能取消第 1～7 站的完成**：擋 `opened_locked`，message「已經標開幕了，要先取消開幕才能改前面的站」；取消第 8 站本身照舊可以，取消後前面的站又可以取消。判斷在 `EngCalc.gs engOpenedLockGate_`，由 `engShift_` 取消完成那段在任何寫入前呼叫（2026-12-25 第四輪審查 NOTE 1，M 節「替主管做的決定」）。前端以後端回的第 8 站狀態為準：第 8 站已完成時，前面各站的「取消這一站的完成」入口收起、改顯示同一句。
 
 專案 late＝(第 8 站 done 或 plan) − 第 8 站 orig（可為負）；opened＝第 8 站已完成。顯示句 `lateLine`：late>0「比原訂晚 N 天」bad、late<0「比原訂早 N 天」ok〔修1-16〕、0「照原訂日期」。
 樂觀鎖與重送：`engVerCheck_(row, ver, reqId)`（I 節）。
@@ -229,7 +230,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 讀回 | `POST /platform/svc/eng-file-get {token, id, part}`，每段原始 1MiB，回 `{mime, size, sha256, parts, part, b64}`。**每一段**都先 engFileCanRead_(token,id)：工＝所有 bound 與自己的 uploaded；財＝只有 change_signed 且單未作廢、專案未清；營與其他人＝forbidden；**檔不存在也回 forbidden**（不讓人探測檔號）〔修1-12〕；token 壞才是 unauthorized。標 `readOnlySafe`（回退唯讀時照讀） |
 | 每日額度 | 每人每天 300 個檔、合計 400MB（`eng-files/quota.json`）；磁碟剩 <10GB 一律 disk_full |
 | 本機備份 | 04:30 增量 tar（上次之後新綁定的檔）到 `<dataDir>/eng-backup/eng-YYYYMMDD.tar`，含 manifest（檔號、sha256、綁到哪），留 30 份；同 apv.js runBackup 的水位＋pending 重試 |
-| 公司雲端 | 04:40 增量逐檔送 Google 雲端硬碟資料夾 `dzy-eng-files`（檔名 `<檔號>.<副檔名>`，不分享）：沿用 `kit/offsite/gdrive.js GDriveSink`（已授權、每日 05:30 異地備份在用，8MiB 分段續傳），用同一組 `~/offsite-backup/google/client.json`／`token.json`（範圍 drive.file、權限 600、同一個使用者跑）。GDriveSink 加一個選填參數 `nameRe`（沒給＝原行為）。送前先列一次雲端檔名，已有就跳過（冪等）；水位＋pending 與 apv offsite 相同。**不走照片庫的通用備份端**：它只收 jpg／png、一次 ≤8MB（`kit/gas/backup/Code.js:26-27,66-67`），改它是紅燈第 7 條；**不併進每日加密整包**：整包保留 30 日＋13 月，大檔會被存 43 份 |
+| 公司雲端 | 04:40（**預設關，要設 `ENG_OFFSITE_ON=1` 才開，上線步驟會開**）增量逐檔送 Google 雲端硬碟資料夾 `dzy-eng-files`（檔名 `<檔號>.<副檔名>`，不分享）：沿用 `kit/offsite/gdrive.js GDriveSink`（已授權、每日 05:30 異地備份在用，8MiB 分段續傳），用同一組 `~/offsite-backup/google/client.json`／`token.json`（範圍 drive.file、權限 600、同一個使用者跑）。GDriveSink 加一個選填參數 `nameRe`（沒給＝原行為）。送前先列一次雲端檔名，已有就跳過（冪等）；水位＋pending 與 apv offsite 相同。**不走照片庫的通用備份端**：它只收 jpg／png、一次 ≤8MB（`kit/gas/backup/Code.js:26-27,66-67`），改它是紅燈第 7 條；**不併進每日加密整包**：整包保留 30 日＋13 月，大檔會被存 43 份 |
 | 雲端保留空間 | 送雲端前先查雲端硬碟剩餘空間（GDriveSink 既有的 `checkSpace`，`about?fields=storageQuota`）：剩餘 < 這批要送的大小＋**保留 5GB**（常數 `ENG_OFFSITE_MIN_FREE_GB_DEFAULT`，環境變數 `ENG_OFFSITE_MIN_FREE_GB` 可覆寫，小數可）就**整批不送**、記 `offsiteErr=NO_SPACE`、health 亮 `eng_offsite_error`（soft）。為的是工程檔案（永不刪）不把空間吃到讓 05:30 每日整包異地備份 E_NO_SPACE。每日整包備份的程式與行為不動（2026-12-25 審查 NOTE 6） |
 | health | eng_offsite_off、eng_offsite_stale（48 小時沒送完）、eng_backup_problem 第一批先列 **soft**（只列原因、不讓 update-all 退版），穩定一個月再升 warn |
 | 還原步驟 | ①本機：從 eng_files 查該檔的綁定日，`tar -tf eng-YYYYMMDD.tar` 列出找到 `files/<檔號>.pdf` → `tar -xf … files/<檔號>.pdf -C <暫存>` → `shasum -a 256` 對 manifest。②雲端：`node apps/dzy-platform/tools/eng-restore.js --id <檔號> --dest <暫存>`（GDriveSink.get，比對 eng_files 的 sha256）。驗收：上線當天把測試上傳的一個 PDF 從雲端還原到 scratchpad 比對 sha256，**不覆蓋正式檔** |
@@ -239,7 +240,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 - 上鎖：所有寫入（含 EngFiles.gs 的 register／commit）在 `engWithLock_`（ScriptLock tryLock 20 秒，拿不到回 busy）內讀—檢查—寫。
 - 重複送出：新增類用前端產生的編號，同編號同人重送（這次沒帶 ver）回 `{dup:true}` 原筆、不改內容（待辦、日誌、點交項目也一樣，2026-12-25）；同編號不同人 → conflict。修改類帶 `ver`（**必填**，沒帶＝不符〔修1-3〕）＋`req_id`：ver 不符但該列 `last_req`＝這次 req_id **且上次改的人（updated_by）＝這次的人** → 視為已成功、回現況（斷線重按不會變兩次）；不同人用同一個 req_id → conflict；否則 conflict。打勾、簽回這類一律「設成某值」而不是切換。
 - 多人同時改：**樂觀鎖**（選它不選後寫覆蓋：延後連動一次改很多格，覆蓋會吃掉別人的改動）。conflict 回 `current`（該身分裁切後的專案），前端提示「剛被別人改過，已更新成最新的」並保留使用者打的字。
-- 退回上一版：新表只增不改舊表；上一版 Code.gs 沒有 eng action（回「不支援的操作」），新表留著不影響；前端上一版沒有這兩個模組。重新部署新版即恢復。eng_* 15 張**全部列入 backupExclude**（dzy-minikit `apps/dzy-platform/app.json` 以 `eng_*` 一條涵蓋）：備份端單批上限 60 張分頁、超過整批失敗（12/24 曾因 61 張整晚失敗），platform 現送 53 張，再加 15 張會變 68 張；eng_* 改由每天 05:30 加密整庫異地備份（涵蓋 platform 的 app.db）與本機快照保護，eng 檔案本體另有 04:30／04:40 備份，加盟主電話也不會送到試算表備份端。新增 eng 分頁時有測試把關（`test/eng-backup-sheets.test.mjs`、minikit `test/apps/eng-backup-exclude.test.js`）。
+- 退回上一版：新表只增不改舊表；上一版 Code.gs 沒有 eng action（回「不支援的操作」），新表留著不影響；前端上一版沒有這兩個模組。重新部署新版即恢復。eng_* 15 張**全部列入 backupExclude**（dzy-minikit `apps/dzy-platform/app.json` 以 `eng_*` 一條涵蓋）：備份端單批上限 60 張分頁、超過整批失敗（12/24 曾因 61 張整晚失敗），platform 現送 53 張，再加 15 張會變 68 張；eng_* 改由每天 05:30 加密整庫異地備份（涵蓋 platform 的 app.db）與本機快照保護，加盟主電話也不會送到試算表備份端。**工程資料表（eng_*）不送每日試算表備份**；單獨救回工程資料沒有現成工具：要用 `kit/offsite/restore.js` 把整庫解到測試資料夾，再手動挑 eng_* 的列回來；把資料寫回正式庫屬紅燈，要主管同意。**eng 檔案本體（圖面、照片）**：04:30 本機增量備份每天都做；04:40 雲端備份預設關，要設 `ENG_OFFSITE_ON=1` 才開（上線步驟會開）；沒開之前，檔案本體只有同一顆硬碟上的本機備份。新增 eng 分頁時有測試把關（`test/eng-backup-sheets.test.mjs`、minikit `test/apps/eng-backup-exclude.test.js`）。
 - 清測試資料（只限管）：engSetup 後 `live` 未設＝每一列 test＝TRUE。上線當天順序：管跑一輪正式模式冒煙測試（真的寫入並讀回）→ `engPurgeTest {confirm:'清除測試資料'}`：所有 test＝TRUE 的列**只填 `purged`＝batch 編號、不動 state**〔修1-4〕，綁到它們的檔改 purged（磁碟檔留著、讀不到），回各表筆數與 batch 編號；`undo_batch` 只把該 batch 的 purged 清空（state 原樣回來）→ `engGoLive`（還有 test=TRUE 且 purged 空的列就拒絕 `test_rows_left`，回各表筆數）→ 主管按第一筆真實資料（之後新列 test＝FALSE，purge 碰不到）。live=TRUE 之後 engPurgeTest 與 undo_batch 一律拒絕 `already_live`〔修1-5〕。沒有 test 欄的子表跟著父專案隱藏（A 節）。
 
 ## J. 工作分包與介面
@@ -343,9 +344,10 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 變更單影響工期 | 只記天數，不自動推時間線 | 推不推、推哪站由工程師在時間線決定並寫原因 | engChangeNotify 時呼叫 engShift_ |
 | 簽回後能不能改金額／作廢 | 不能，改開負數變更單 | 簽回的報價單是證據 | engChangeSave／Void 放寬狀態 |
 | 點交 | ok 要照片；缺失全複查通過項目才 ok；點交未完才能標第 5 站完成 | 交辦「修好、複查過才算完成」 | 拿掉 handover_open 擋點 |
-| 日誌 | 一天一筆、可補寫過去日期、最多 12 張照片；**照片選填（0 張可存）**，工種必填。同一天第二個編號＝改那一篇（要帶 ver），後端回 conflict，前端改說「今天的日誌已經寫過了，已打開讓你接著改」並把剛打的字合進那一篇（資料行為不變） | 每天一筆；照片配額；交辦寫「可附照片」 | 常數 |
+| 日誌 | 一天一筆、可補寫過去日期、最多 12 張照片；**照片選填（0 張可存）**，工種必填。同一天第二個編號＝改那一篇（要帶 ver），後端回 conflict，前端改說「今天的日誌已經寫過了，已打開讓你接著改」並把剛打的字、這次已上傳的照片合進那一篇的改字表單（資料行為不變：要按存檔才寫入；原本的照片留著、合計 ≤12 張，超過前端擋下並提示） | 每天一筆；照片配額；交辦寫「可附照片」 | 常數 |
 | 開幕（最後一站）完成的前提 | 前 7 站都完成才能標第 8 站完成（只擋最後一站，其他站不限順序）；錯誤碼 earlier_open〔2026-12-25 工程部驗收，替主管做的決定〕 | 防止直接打後端或誤按，把專案標成已開幕卻還有站沒做完；工地實際會交錯，所以其他站不加限制 | 拿掉 `engShift_` 裡的 `engLastStationGate_` 呼叫 |
-| 原訂日能不能改 | 只在還沒有延後紀錄時（打錯用） | 原訂是比較基準 | engProjectSave 放寬 |
+| 開幕後能不能取消前面的站 | 不能：第 8 站已完成時，取消第 1～7 站擋 `opened_locked`（要先取消開幕，也就是取消第 8 站，再改前面的站）〔2026-12-25 第四輪，替主管做的決定；連同上一輪「開幕前各站要完成」〕 | 上一輪只擋「標開幕」，取消前站仍能做出「已開幕但有一站沒完成」，專案會掉進已開幕清單、提醒也不再出現；先取消開幕再改，狀態才一致 | 拿掉 `engShift_` 裡的 `engOpenedLockGate_` 呼叫 |
+| 原訂日能不能改 | 只在還沒有延後紀錄時（打錯用）；已完成的站只改原訂日、預計日不動（取消完成要用它算回晚的天數） | 原訂是比較基準 | engProjectSave 放寬 |
 | 改原預算 | 要寫原因（need_reason），eng_log 記前後值〔修1-15〕 | 原預算是超支判斷的基準 | engBudgetGate_ |
 | 首頁提醒誰收 | 照 refined：工不收開幕延後與超支 | 工程部自己就是延的人；避免重複 | ENG_ALERTS 表加角色 |
 | 檔案 | 另開 eng 檔案庫（不用照片庫） | 照片庫每人每天 60 張會被點交日用完、要改 Approvals.gs、擋管上傳 | photo kind 改綁照片庫 |
@@ -385,4 +387,5 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 正式使用日期 | engGoLive 另記設定 `live_at`；engMe.liveAt；上線準備區顯示「已於 M/D 開始正式使用」 |
 | 防漏指出哪一格 | 錯誤多 field（B 節）；範本項目含加盟主姓名時 field＝`owner.name`（要改的是姓名那一格） |
 | 沒修（主管決定或只是提醒） | NOTE 5、7、8、9、10、11、12、13、14、15、16；NOTE 2（ai-help 合併後已全過）不用修 |
-| N5 | I 節原寫「eng_* 不列 backupExclude」 | 改成 15 張全部排除（`eng_*`），理由見 I 節與 M 節；分頁清單與排除同步由兩支測試把關 | 備份端單批 60 張上限 |
+| 審查 NOTE 5（備份） | I 節原寫「eng_* 不列 backupExclude」，改成 15 張全部排除（`eng_*`），理由見 I、M 節；分頁清單與排除同步由兩支測試把關（為的是備份端單批 60 張上限） |
+| 第四輪（2026-12-25） | ①開幕後不能取消前面的站（`opened_locked`，F、M 節）②改原訂日不動已完成站的預計日，取消完成不會把 late 扣成負數（F、M 節）③同一天第二篇日誌：這次已上傳的照片帶進改字表單的照片區，按存檔才一起加進那一篇（原本的照片不動、合計 ≤12 張）④後端 engDiarySave 工種空陣列擋 `bad_request`＋field `trades`（M 節「工種必填」）⑤備份文字修正（I 節） |

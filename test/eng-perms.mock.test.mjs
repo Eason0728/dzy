@@ -172,7 +172,7 @@ const REAL = {
   engChangeCreate: { id: nid('EC'), project_id: pid, title: '新單', amount: 100 }, engChangeSave: { id: cid, ver: 1, title: '改' }, engChangeSign: { id: cid, ver: 1, signed_on: '2026-12-24', files: [doc] },
   engChangeNotify: { id: cid, ver: 1 }, engChangeDone: { id: cid, ver: 1, finished_on: '2026-12-24' }, engChangeVoid: { id: cid, ver: 1, reason: '測試' },
   engBillAdd: { id: nid('EB'), project_id: pid, billed_on: '2026-12-10', amount: 100 }, engBillVoid: { id: 'EB-AAAAAA-0001', ver: 1, reason: '測試' },
-  engDiarySave: { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: [], note: '測試' }, engDiaryVoid: { id: 'ED-AAAAAA-0001', ver: 1 }, engHvStart: { project_id: pid, ver: proj.ver },
+  engDiarySave: { id: nid('ED'), project_id: pid, date: '2026-12-22', trades: ['空調'], note: '測試' }, engDiaryVoid: { id: 'ED-AAAAAA-0001', ver: 1 }, engHvStart: { project_id: pid, ver: proj.ver },
   engHvItemSave: { id: nid('EH'), project_id: pid, area: '倉庫', name: '門' }, engHvItemVoid: { id: it.id, ver: it.ver }, engHvItemCheck: { id: it.id, ver: it.ver, result: 'ok', photos: [doc] },
   engDefectFix: { id: 'EX-AAAAAA-0001', ver: 1, fixed_on: '2026-12-24' }, engDefectRecheck: { id: 'EX-AAAAAA-0001', ver: 1, pass: true }, engDocAdd: { id: nid('EV'), folder, cat: 'plan', title: '圖', file_id: doc },
   engDocSave: { id: 'EV-AAAAAA-0001', ver: 1, title: '改' }, engDocVoid: { id: 'EV-AAAAAA-0001', ver: 1, reason: '測試' },
