@@ -196,6 +196,11 @@ isErr(C.engShift_(zlSt, [], { kind: 'plan', idx: 4, value: '2026-12-10', reason:
   isErr(b, 'conflict', 'F7 乙也用 ver 5');
   eq(planOf(st, 2), '2027-01-02', 'F7 乙被擋：只有甲的 +3，不會變成 +5');
   ok(C.engVerCheck_(row, 5, 'req-A').replay === true, 'F7 甲斷線重送（同 req_id）→ 視為已成功');
+  ok(C.engVerCheck_({ ver: 6, last_req: 'req-A', updated_by: 'E001' }, 5, 'req-A', 'E001').replay === true, '重送：同 req_id 且上次改的人＝這次的人 → replay');
+  isErr(C.engVerCheck_({ ver: 6, last_req: 'req-A', updated_by: 'E001' }, 5, 'req-A', 'E002'), 'conflict', '不同人用同一個 req_id → conflict（不當重送）');
+  isErr(C.engVerCheck_({ ver: 6, last_req: 'req-A', updated_by: 'E001' }, undefined, 'req-A', 'E002'), 'conflict', '不同人、沒帶 ver、同 req_id → conflict');
+  ok(C.engHvStartGate_({ hv_started_at: '2026-12-23T02:00:00Z', last_req: 'r1', updated_by: 'E001' }, 'r1', 'E001').replay === true, '點交開始重送：同人同 req_id → replay');
+  isErr(C.engHvStartGate_({ hv_started_at: '2026-12-23T02:00:00Z', last_req: 'r1', updated_by: 'E001' }, 'r1', 'E002'), 'bad_state', '點交開始：不同人同 req_id → bad_state');
   isErr(C.engVerCheck_(row, undefined, 'req-C'), 'conflict', '修正單 3：ver 沒帶 → conflict');
   isErr(C.engVerCheck_(row, '', ''), 'conflict', 'ver 空字串 → conflict');
 }
@@ -592,20 +597,24 @@ for (const [name, fn] of Object.entries(VIEWS)) {
     '加盟主要求改吧台位置（變更單 01）', '排煙風管改道（變更單 03），等材料到', '預計 2/6 開幕', '比原訂晚 8 天', '延 3 天',
     '冷凍櫃 2 台先到', '第 3 期工程', '變更單 03 簽回後再排', '12/29-1/17 之間進場', '2027-01-17 點交', '2027年1月開幕', '2027 年底前',
     '2027/1/17 前完成', 'POS 與外送平台開通', '水電圖送審', '示範竹北店', '教育訓練 3 梯次、每梯 12 人', '100% 完成', '下午 2:30 驗收',
-    '變更單 03、04、05 一起處理', '以防萬一先備料', '千萬不要先封板', '冷凍櫃 200kg 要兩人搬', '03 04 05 06 號櫃位', '1F 與 B1 都要清', '第 12 項到第 14 項', '補 3 塊磁磚', '換 2 塊層板'
+    '變更單 03、04、05 一起處理', '以防萬一先備料', '千萬不要先封板', '冷凍櫃 200kg 要兩人搬', '03 04 05 06 號櫃位', '1F 與 B1 都要清', '第 12 項到第 14 項', '補 3 塊磁磚', '換 2 塊層板',
+    '2027/01/17 點交', '2027/01/17', '12/29', '拾起來放好', '萬一缺料先備料', '拾級而上的階梯', '階梯拾級而上'
   ];
   PASS.forEach((t) => isOk(C.engTextLeak_(t, ctx), '不該擋：' + t));
   const BLOCK = [
     ['多花 38,000', 'amount'], ['追加 5萬', 'amount'], ['NT$52000', 'amount'], ['$ 1200 押金', 'amount'], ['300 元', 'amount'],
     ['38，000', 'amount'], ['報價 52000', 'amount'], ['大概三萬', 'amount'], ['5k 以內', 'amount'], ['兩千就好', 'amount'], ['3.8萬', 'amount'],
     ['請聯絡 0900-000-001', 'phone'], ['0900000001', 'phone'], ['02 2345 6789', 'phone'], ['０９００-０００-００１', 'phone'], ['+886 900 000 001', 'phone'],
+    ['0900.123.987', 'phone'], ['0900/123/987', 'phone'], ['(03)5551234', 'phone'], ['(03) 555-1234', 'phone'], ['(03)555 1234', 'phone'],
+    ['拾萬元', 'amount'], ['壹拾萬', 'amount'], ['伍仟元', 'amount'], ['貳佰萬', 'amount'],
     ['示範加盟主甲要求延後', 'owner'], ['示範 加盟主甲 說', 'owner'], ['等示範水電行報價', 'vendor'], ['示範空調工程來不及', 'vendor']
   ];
   BLOCK.forEach(([t, hit]) => { const r = C.engTextLeak_(t, ctx); ok(r.ok === false && r.error === 'ops_text_leak' && r.hit === hit && r.message === '這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名', '該擋（' + hit + '）：' + t, r); });
   ok(PASS.length >= 12 && BLOCK.length >= 8, `防漏測試句數：不該擋 ${PASS.length}、該擋 ${BLOCK.length}`);
   // 財可見文字（修正單 2）：只擋加盟主與電話，金額不擋
   ['加裝一組冷藏展示櫃電源', '示範水電行', '第一期 1,120,000', '38000', '2026-12-10 第一期', '請款 12000000', 'NT$52,000'].forEach((t) => isOk(C.engFinTextLeak_(t, { owners: ['示範加盟主甲'] }), '財不該擋：' + t));
-  [['示範加盟主甲同意', 'owner'], ['聯絡 0900-000-001', 'phone'], ['02-2345-6789', 'phone']].forEach(([t, hit]) => {
+  ['2027/01/17', '2027-01-17', '12/29', '03 04 05 06 號櫃位', '2027/01/17 點交', '拾起', '萬一'].forEach((t) => isOk(C.engFinTextLeak_(t, { owners: ['示範加盟主甲'] }), '財不該擋（日期、櫃位號）：' + t));
+  [['示範加盟主甲同意', 'owner'], ['聯絡 0900-000-001', 'phone'], ['02-2345-6789', 'phone'], ['0900.123.987', 'phone'], ['0900/123/987', 'phone'], ['(03)5551234', 'phone'], ['(03) 555-1234', 'phone']].forEach(([t, hit]) => {
     const r = C.engFinTextLeak_(t, { owners: ['示範加盟主甲'] });
     ok(r.ok === false && r.error === 'fin_text_leak' && r.hit === hit, '財該擋（' + hit + '）：' + t, r);
   });

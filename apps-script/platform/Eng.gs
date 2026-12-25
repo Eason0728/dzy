@@ -31,9 +31,10 @@ var ENG_H = {
   eng_hv_items: ['id', 'project_id', 'seq', 'area', 'name', 'result', 'photos', 'checked_by', 'checked_at'].concat(ENG_C),
   eng_defects: ['id', 'project_id', 'item_id', 'text', 'vendor', 'due', 'photos', 'fixed_on', 'fixed_photos', 'closed_on', 'closed_by', 'recheck_note'].concat(ENG_C),
   eng_docs: ['id', 'group_id', 'folder', 'cat', 'title', 'ver_no', 'file_id', 'note'].concat(ENG_C),
-  eng_files: ENG_FILES_H,   // 表頭只認 EngFiles.gs（B 包）的 ENG_FILES_H，不另列（GAS 檔案順序：EngFiles.gs 要在 Eng.gs 前面）
   eng_log: ['at', 'by', 'action', 'project_id', 'target_id', 'summary']
 };
+/** 各表表頭。eng_files 只認 EngFiles.gs（B 包）的 ENG_FILES_H：在函式內才取用，不靠 GAS 檔案載入順序 */
+function engHeaders_(name) { return name === 'eng_files' ? ENG_FILES_H : ENG_H[name]; }
 var ENG_SHEET_ORDER = ['eng_projects', 'eng_owners', 'eng_stations', 'eng_delays', 'eng_todos', 'eng_tpl', 'eng_settings', 'eng_changes', 'eng_bills', 'eng_diary', 'eng_hv_items', 'eng_defects', 'eng_docs', 'eng_files', 'eng_log'];
 var ENG_KEYCOL = { eng_projects: 'id', eng_owners: 'project_id', eng_stations: 'project_id', eng_delays: 'id', eng_todos: 'id', eng_tpl: 'id', eng_settings: 'key', eng_changes: 'id', eng_bills: 'id', eng_diary: 'id', eng_hv_items: 'id', eng_defects: 'id', eng_docs: 'id', eng_files: 'id', eng_log: 'at' };
 // 有 test／purged 欄的表（清測試資料、上線前把關用）
@@ -137,7 +138,7 @@ function engStore_() {
   st.all = function (name) {
     if (!cache[name]) {
       st.reads[name] = (st.reads[name] || 0) + 1;
-      var H = ENG_H[name], key = ENG_KEYCOL[name];
+      var H = engHeaders_(name), key = ENG_KEYCOL[name];
       cache[name] = stfReadRows_(name, H.length).map(function (v, i) {
         var o = { _row: i + 2 };
         H.forEach(function (h, j) { o[h] = engDec_(h, v[j]); });
@@ -149,7 +150,7 @@ function engStore_() {
   /** 沒被清掉的列（有 purged 欄的表才濾；其他表原樣） */
   st.vis = function (name) {
     var rows = st.all(name);
-    if (ENG_H[name].indexOf('purged') === -1) return rows;
+    if (engHeaders_(name).indexOf('purged') === -1) return rows;
     return rows.filter(function (o) { return o.purged === ''; });
   };
   st.find = function (name, id) {
@@ -168,13 +169,13 @@ function engStore_() {
     st.vis(name).forEach(function (o) { var k = o.project_id; (out[k] = out[k] || []).push(o); });
     return out;
   };
-  st.toArr = function (name, o) { return ENG_H[name].map(function (h) { return engEnc_(h, o[h]); }); };
-  st.save = function (name, o) { stfWriteRow_(name, o._row, st.toArr(name, o), ENG_H[name].length); return o; };
+  st.toArr = function (name, o) { return engHeaders_(name).map(function (h) { return engEnc_(h, o[h]); }); };
+  st.save = function (name, o) { stfWriteRow_(name, o._row, st.toArr(name, o), engHeaders_(name).length); return o; };
   st.add = function (name, o) {
     var rows = st.all(name);
     var sh = stfSheet_(name);
     o._row = sh.getLastRow() + 1;
-    stfAppendBlock_(name, [st.toArr(name, o)], ENG_H[name].length, true);
+    stfAppendBlock_(name, [st.toArr(name, o)], engHeaders_(name).length, true);
     rows.push(o);
     return o;
   };
@@ -314,7 +315,7 @@ var ENG_MSG_NOT_FOUND = '找不到這筆資料，或它已被作廢、清除';
 
 /** 改已存在的列：ver 必填（修正單 3）。回 null＝通過；{replay:true}＝同一次請求重送（視為已成功）；否則 conflict 回應 */
 function engVerGate_(c, st, row, p, projectRow) {
-  var chk = engVerCheck_(row, p.ver, engStr_(p.req_id));   // ver 沒帶也算不符（修正單 3）
+  var chk = engVerCheck_(row, p.ver, engStr_(p.req_id), c.actor);   // ver 沒帶也算不符（修正單 3）
   if (chk && chk.ok) return chk.replay ? { replay: true } : null;
   var cur = projectRow ? engProjectView_(c, st, projectRow) : { ver: row.ver };
   return engFail_('conflict', '剛被別人改過，已更新成最新的', { current: cur });
@@ -324,6 +325,10 @@ function engOkWrite_(c, st, id, ver, projectRow, extra) {
   if (projectRow) data.project = engProjectView_(c, st, projectRow);
   if (extra) Object.keys(extra).forEach(function (k) { data[k] = extra[k]; });
   return { ok: true, data: data };
+}
+/** 同編號、同一人、這次沒帶 ver ＝新增類的重送（斷線重按）：回原列＋dup:true；不同人或帶了 ver 的不算 */
+function engIsCreateReplay_(c, ex, p) {
+  return !!ex && ex.state !== 'void' && ex.purged === '' && (p.ver === undefined || p.ver === null || p.ver === '') && ex.created_by === c.actor;
 }
 /** 新增類重送：同編號同人＝回原本那筆；同編號不同人（或已被清掉）＝conflict */
 function engDupCreate_(c, st, table, id, projectRow) {
@@ -352,6 +357,7 @@ function engLeakCtx_(st, projectId) {
   var owners = [], vendors = [];
   st.all('eng_owners').forEach(function (o) { if (o.project_id === projectId && o.name) owners.push(o.name); });
   st.vis('eng_changes').forEach(function (x) { if (x.project_id === projectId && x.vendor) vendors.push(x.vendor); });
+  st.vis('eng_defects').forEach(function (x) { if (x.project_id === projectId && x.vendor && x.state !== 'void') vendors.push(x.vendor); });   // 缺失的廠商也算（2026-12-25）
   return { owners: owners, vendors: vendors };
 }
 /** 營運部看得到的文字寫入前檢查（待辦名稱、延後原因、店名）。回 null 或 ops_text_leak 錯誤 */
@@ -401,7 +407,7 @@ function handleEngSetup_(token) {
       var ss = SpreadsheetApp.getActive(), created = [];
       ENG_SHEET_ORDER.forEach(function (n) {
         if (!ss.getSheetByName(n)) created.push(n);
-        stfEnsureSheet_(ss, n, ENG_H[n], []);
+        stfEnsureSheet_(ss, n, engHeaders_(n), []);
       });
       var st = engStore_();
       var by = 'U:' + String(sess.user.id), seeded = 0;
@@ -757,13 +763,15 @@ function handleEngProjectSave_(token, p) {
       var sf = engScanFinTexts_(c, st, proj, [newOwnerName], has('store_name') ? v.store_name : undefined);
       if (sf) return sf;
     }
-    var now = engNowIso_(), sum = [];
-    if (bg.changed) {
-      // 預估總額不能變成負的
+    // 所有會回錯誤的檢查都在第一個寫入之前（回錯誤時一格都不能寫）
+    if (has('origs') && st.all('eng_delays').some(function (d) { return d.project_id === proj.id; })) return engFail_('bad_state', '已經有延後紀錄，原訂日不能再改');
+    if (bg.changed) {   // 預估總額不能變成負的
       var ch = st.vis('eng_changes').filter(function (x) { return x.project_id === proj.id; });
       var bl = st.vis('eng_bills').filter(function (x) { return x.project_id === proj.id; });
-      var s2 = engSum_(v.budget, ch.map(engChangePlain_), bl.map(engBillPlain_));
-      if (s2.est < 0) return engFail_('bad_amount', '改完後預估總額會是負的，請先確認變更單');
+      if (engSum_(v.budget, ch.map(engChangePlain_), bl.map(engBillPlain_)).est < 0) return engFail_('bad_amount', '改完後預估總額會是負的，請先確認變更單');
+    }
+    var now = engNowIso_(), sum = [];
+    if (bg.changed) {
       sum.push('原預算 ' + engMoney_(proj.budget) + ' → ' + engMoney_(v.budget) + '（' + reason + '）');
       proj.budget = v.budget;
     }
@@ -775,8 +783,6 @@ function handleEngProjectSave_(token, p) {
       sum.push('更新加盟主資料');
     }
     if (has('origs')) {
-      var hasDelay = st.all('eng_delays').some(function (d) { return d.project_id === proj.id; });
-      if (hasDelay) return engFail_('bad_state', '已經有延後紀錄，原訂日不能再改');
       var rows = engStationsOf_(st, proj.id);
       rows.forEach(function (s) { s.orig = p.origs[s.idx - 1]; s.plan = p.origs[s.idx - 1]; s.updated_by = c.actor; s.updated_at = now; st.save('eng_stations', s); });
       engTodosOf_(st, proj.id).forEach(function (t) {
@@ -900,6 +906,7 @@ function handleEngTodoSave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var ex = st.findAny('eng_todos', id);
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
+    if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
     var tg = engTodoGate_({ text: text, dept: dept, due: due }, engLeakCtx_(st, proj.id));   // bad_request／bad_dept／bad_date／ops_text_leak
     if (!tg.ok) return tg;
     var rows = engStationsOf_(st, proj.id);
@@ -1354,6 +1361,7 @@ function handleEngDiarySave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var ex = st.findAny('eng_diary', id);
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
+    if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
     var target = ex;
     if (!target) {   // 同一專案同一天只能一筆有效：已有就改那一筆（ver 必填，修正單 3）
       st.vis('eng_diary').forEach(function (d) { if (d.project_id === proj.id && d.date === p.date && d.state !== 'void') target = d; });
@@ -1433,7 +1441,7 @@ function handleEngHvStart_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);   // 帶 req_id 重送＝視為已成功，不重複建項目（修正單 17）
     if (g) return g.replay ? engOkWrite_(c, st, proj.id, proj.ver, proj, { dup: true }) : g;
-    var hg = engHvStartGate_(engPickRow_(proj, ['id', 'hv_started_at', 'last_req', 'state']), engStr_(p.req_id));
+    var hg = engHvStartGate_(engPickRow_(proj, ['id', 'hv_started_at', 'last_req', 'updated_by', 'state']), engStr_(p.req_id), c.actor);
     if (!hg.ok) return hg;
     if (hg.replay) return engOkWrite_(c, st, proj.id, proj.ver, proj, { dup: true });
     var taken = {};
@@ -1468,6 +1476,7 @@ function handleEngHvItemSave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var ex = st.findAny('eng_hv_items', id);
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
+    if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
     if (ex) {
       if (ex.state === 'void') return engFail_('not_found', ENG_MSG_NOT_FOUND);
       var g = engVerGate_(c, st, ex, p, proj);
@@ -1535,6 +1544,7 @@ function handleEngHvItemCheck_(token, p) {
       if (engTextLen_(vendor) > 40) return engFail_('bad_request', '廠商名稱最多 40 字');
       if (due && !engDateOk_(due)) return engFail_('bad_date', '缺失期限日期格式錯誤');
       df = { text: text, vendor: vendor, due: due };
+      if (vendor) { var sv = engScanOpsTexts_(c, st, proj, [vendor]); if (sv) return sv; }   // 反向掃：缺失廠商名不能已出現在營運部看得到的文字
     }
     var bound = engFilesTry_(c, st, photos, ['photo'], 'hv_item', h.id, proj.id, '');
     if (!bound.ok) return bound;
@@ -1754,7 +1764,7 @@ function handleEngGoLive_(token, p) {
 
 function engBatchOk_(s) { return typeof s === 'string' && /^PB-[0-9A-Z]{6,12}-[0-9A-Z]{4}$/.test(s); }
 function engFilePurgeWrite_(st, row, value) {
-  var col = ENG_H.eng_files.indexOf('purged') + 1;
+  var col = ENG_FILES_H.indexOf('purged') + 1;
   stfSheet_('eng_files').getRange(row, col, 1, 1).setValues([[value === '' ? '' : JSON.stringify(value)]]);
 }
 

@@ -57,7 +57,7 @@
  *       錯誤碼：bad_request、bad_date、station_done、station_order、reason_required、handover_open、ops_text_leak。
  *   engTodoAnchor_(stations, due, anchorIdx?) → {anchor_idx, offset_days}
  *       沒給 anchorIdx＝新增：錨站＝當時下一個未完成站（全完成＝第 8 站）；給了＝手動改 due：錨站不變、重算 offset。
- *   engVerCheck_(row, ver, reqId) → {ok:true} | {ok:true, replay:true} | 錯誤 conflict   // ver 沒帶也算不符（修正單 3）
+ *   engVerCheck_(row, ver, reqId[, actor]) → {ok:true} | {ok:true, replay:true} | 錯誤 conflict   // ver 沒帶也算不符（修正單 3）
  *
  * 【E 流程擋點】（只看資料本身；檔案是否本人上傳、未綁等由 EngFiles.gs engFilesCheck_ 另驗）
  *   engChangeGate_(action, change, input, today) → {ok:true} | 錯誤
@@ -75,7 +75,7 @@
  *   engTodoGate_(input, ctx) → {ok:true} | 錯誤                     // input {text, dept, due}；ctx 同 engTextLeak_
  *       text 空＝bad_request；dept 不在 ENG_DEPTS＝bad_dept；due 非日期＝bad_date；text 夾帶＝ops_text_leak
  *   engHandoverState_(startedAt, items, defects) → 'todo'|'doing'|'done'   // done＝已開始、項目≥1、全 ok、沒有 open／fixed 缺失
- *   engHvStartGate_(project, reqId) → {ok:true} | {ok:true, replay:true} | 錯誤 bad_state   // 已開始＋同 req_id＝重送
+ *   engHvStartGate_(project, reqId[, actor]) → {ok:true} | {ok:true, replay:true} | 錯誤 bad_state   // 已開始＋同 req_id＝重送
  *   engHvItemGate_(action, item, input, defects) → {ok:true} | 錯誤
  *       'check' input {result:'ok'|'bad', photos[], defect?{text}} → 少照片／bad 沒寫缺失＝bad_request
  *       'void'  → 該項還有 open／fixed 缺失＝has_open_defect
@@ -125,6 +125,7 @@
  *   engHvStart：engHvStartGate_；engHvItemCheck／Void：engHvItemGate_；engDefectFix／Recheck：engDefectGate_ → engHvItemAuto_
  *
  * 【介面變更紀錄】
+ *   2026-12-25 A 包驗收後：engVerCheck_、engHvStartGate_ 多選用第 4／3 參數 actor：req_id 相同視為重送時，還要 row.updated_by＝actor（不同人用同一個 req_id → conflict）；不給 actor 維持舊行為。
  *   2026-12-25 修正單 1 後（commit「EngCalc 介面定稿」之後的第一次改）：
  *     - 日期不合一律回 bad_date（原寫 bad_request）：engShift_、engChangeGate_ sign／notify／done。
  *     - engChangeGate_ 'done' 的 finished_on<notified_on 由 bad_state 改 bad_date；'sign' 的 input 多 est（擋 bad_amount）。
@@ -373,9 +374,10 @@ function engTodoAnchor_(stations, due, anchorIdx) {
   return { anchor_idx: st.idx, offset_days: off === null ? '' : off };
 }
 
-function engVerCheck_(row, ver, reqId) {
+function engVerCheck_(row, ver, reqId, actor) {
   if (row && ver !== undefined && ver !== null && ver !== '' && Number(ver) === Number(row.ver)) return { ok: true };
-  if (row && reqId && row.last_req && String(row.last_req) === String(reqId)) return { ok: true, replay: true };
+  // 同 req_id＝同一人斷線重送；有給 actor 時還要「上次改的人＝這次的人」，不同人拿到同一個 req_id 不算重送（2026-12-25）
+  if (row && reqId && row.last_req && String(row.last_req) === String(reqId) && (actor === undefined || actor === null || String(row.updated_by) === String(actor))) return { ok: true, replay: true };
   return engErr_('conflict', '剛被別人改過，已更新成最新的');
 }
 
@@ -455,10 +457,10 @@ function engHandoverState_(startedAt, items, defects) {
   return 'doing';
 }
 
-function engHvStartGate_(project, reqId) {
+function engHvStartGate_(project, reqId, actor) {
   project = project || {};
   if (!project.hv_started_at) return { ok: true };
-  if (reqId && project.last_req && String(project.last_req) === String(reqId)) return { ok: true, replay: true };
+  if (reqId && project.last_req && String(project.last_req) === String(reqId) && (actor === undefined || actor === null || String(project.updated_by) === String(actor))) return { ok: true, replay: true };
   return engErr_('bad_state', '點交已經開始了');
 }
 
@@ -956,8 +958,9 @@ function engSqueeze_(s) { return engNormText_(s).replace(/\s+/g, ''); }
 /** 電話樣式：8 位以上數字（中間可夾空白或 -），且（0 或 +886 開頭、或中間有分隔），且至少一段 ≥3 位。年月日 20xx-mm-dd 不算 */
 // 規格待釐清（已記 spec N2）：另要求一段 ≥3 位＋（0／+886 開頭或有分隔），免得誤擋櫃位編號與財的整數金額。
 function engHasPhone_(t) {
-  var s = t.replace(/20\d\d-\d{1,2}-\d{1,2}(?!\d)/g, ' 〔日〕 ');
-  var re = /\+?\d(?:[ \-]{0,3}\d)*/g, m;
+  var s = t.replace(/20\d\d[-\/]\d{1,2}[-\/]\d{1,2}(?!\d)/g, ' 〔日〕 ');   // 日期 2027-01-17、2027/01/17 不是電話
+  // 分隔符：空白、-、.、/、括號（0900.123.987、0900/123/987、(03)5551234、(03) 555-1234 都要擋；2026-12-25）
+  var re = /\+?\(?\d(?:[ \-.\/()]{0,3}\d)*/g, m;
   while ((m = re.exec(s)) !== null) {
     var run = m[0];
     var digits = run.replace(/\D/g, '');
@@ -976,7 +979,7 @@ function engHasAmount_(t) {
   if (/\d{1,3}(?:,\d{3})+/.test(t)) return true;
   // 「塊」不算金額單位（工地常寫「補 3 塊磁磚」「2 塊層板」，誤擋代價比漏擋大；2026-12-25 大腦定案）
   if (/\d\s*(?:[元萬千]|[Kk](?![A-Za-z]))/.test(t)) return true;
-  if (/[一二兩三四五六七八九十百][萬千]/.test(t)) return true;
+  if (/[一二兩三四五六七八九十百壹貳參叄肆伍陸柒捌玖拾佰仟][萬千仟]/.test(t)) return true;   // 含大寫：拾萬元、壹拾萬、伍仟；「拾起」「萬一」不擋
   var noYear = t.replace(/20\d\d(?=\s*年|[\/\-])/g, '〔年〕');
   if (/\d{4,}/.test(noYear)) return true;
   return false;

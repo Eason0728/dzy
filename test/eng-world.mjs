@@ -71,7 +71,7 @@ function makeSheet(rows, counters, name) {
 const bytes = (v) => (Buffer.isBuffer(v) ? v : typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v.map((b) => (b < 0 ? b + 256 : b) & 0xff)));
 const signed = (buf) => Array.from(buf, (b) => (b > 127 ? b - 256 : b));
 
-function load(seed) {
+function load(seed, engOrder) {
   const counters = { locks: 0, writes: 0, bySheet: {}, reads: {}, failNextWrite: false, lockBusy: false };
   const sheets = {};
   Object.keys(seed).forEach((k) => { sheets[k] = makeSheet(seed[k], counters, k); });
@@ -103,7 +103,17 @@ function load(seed) {
     LockService: { getScriptLock: () => ({ tryLock: () => { counters.locks++; return !counters.lockBusy; }, releaseLock() {} }) }
   };
   vm.createContext(sandbox);
-  SRC.forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
+  // engOrder：Eng／EngCalc／EngFiles 三個檔的載入順序（測「不靠載入順序」用）；其他檔照原順序
+  const ENG3 = ['EngCalc.gs', 'EngFiles.gs', 'Eng.gs'];
+  const list = [];
+  let placed = false;
+  SRC.forEach(([f, code]) => {
+    if (ENG3.indexOf(f) === -1) { list.push([f, code]); return; }
+    if (placed) return;
+    placed = true;
+    (engOrder || ENG3).forEach((n) => list.push(SRC.find((x) => x[0] === n)));
+  });
+  list.forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
   return { sb: sandbox, sheets, cache, props, counters };
 }
 function post(sb, action, payload, token) {
@@ -150,8 +160,8 @@ const TEXTCOLS = ['id', 'kind', 'mime', 'ext', 'sha256', 'path', 'state', 'owner
  * eng1／eng2：工程部同仁（各有 platform.eng-edit）；ops：營運部（eng-ops）；fin：財務部（eng-fin）；both：營＋財；
  * plain：有同仁帳號但沒有任何 eng 碼（工程部同仁，沒被開權限）；fileFake：把 engFilesCheck_／engFilesBind_ 假函式裝進 vm
  */
-export function buildWorld() {
-  const app = load(freshSeed());
+export function buildWorld(opts) {
+  const app = load(freshSeed(), opts && opts.engOrder);
   const { sb } = app;
   sb.setupStaff();
   app.sheets.staff.getRange(1, sb.STF_EXTRA_DEPTS_COL_NO).setValue('extra_depts');

@@ -23,9 +23,28 @@ const ALL_ACTIONS = ['engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 
   'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest'];
 const READS = ['engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory'];
 
+// ── 通用斷言：每個「回錯誤」的寫入呼叫，前後各拍一次全部 eng_* 表的快照，必須完全相同（回錯誤時一格都不能寫；2026-12-25）──
+const errChecked = {};   // action → 檢查過的錯誤回應次數
+const errBad = [];       // 回錯誤卻改了表的呼叫
+function wrapNoWriteOnError(w) {
+  const raw = w.post;
+  const snapAll = () => JSON.stringify(Object.keys(w.app.sheets).filter((k) => /^eng_/.test(k)).sort().map((k) => [k, w.app.sheets[k]._rows()]));
+  w.post = (a, p, t) => {
+    const isWrite = READS.indexOf(a) === -1;
+    const before = isWrite ? snapAll() : null;
+    const r = raw(a, p, t);
+    if (isWrite && r && r.ok === false) {
+      errChecked[a] = (errChecked[a] || 0) + 1;
+      if (snapAll() !== before) errBad.push(a + ' → ' + r.error);
+    }
+    return r;
+  };
+}
+
 // ── 世界 ──
 function fresh() {
   const w = buildWorld();
+  wrapNoWriteOnError(w);
   const E = w.T('eng1');
   const P = (a, p, who) => w.post(a, p, who ? (w.people[who] ? w.T(who) : who) : E);
   const snap = () => JSON.stringify(Object.keys(w.app.sheets).filter((k) => /^eng_/.test(k)).sort().map((k) => [k, w.app.sheets[k]._rows()]));
@@ -83,8 +102,8 @@ const sumOf = (d) => d.sum;
   ok(hit.length === 0, '[engSetup] 權限對照表找不到任何一列含三個新碼');
   const mapGet = w.post('permMapGet', {}, w.admin);
   ok(mapGet.ok && !JSON.stringify(mapGet.data.rules).includes('platform.eng-'), '[engSetup] permMapGet 回應裡也沒有（沒有任何職位預設拿得到）');
-  const sheetsNow = w.sb.ENG_SHEET_ORDER.every((n) => w.app.sheets[n] && JSON.stringify(w.app.sheets[n]._rows()[0]) === JSON.stringify(w.sb.ENG_H[n]));
-  ok(sheetsNow, '[engSetup] 15 張表的表頭與 ENG_H 一致');
+  const sheetsNow = w.sb.ENG_SHEET_ORDER.every((n) => w.app.sheets[n] && JSON.stringify(w.app.sheets[n]._rows()[0]) === JSON.stringify(w.sb.engHeaders_(n)));
+  ok(sheetsNow, '[engSetup] 15 張表的表頭與 engHeaders_（eng_files 用 EngFiles.gs 的 ENG_FILES_H）一致');
   ok(rowsOf('eng_tpl').length === 14 && rowsOf('eng_settings').length === 1, '[engSetup] eng_tpl 14 列、eng_settings 只有 tpl_ver（live 沒設）');
   const before = JSON.stringify(Object.keys(w.app.sheets).filter((k) => /^eng_/.test(k)).map((k) => w.app.sheets[k]._rows()));
   const s2 = w.post('engSetup', {}, w.admin);
@@ -339,7 +358,12 @@ const sumOf = (d) => d.sum;
   ok(t1.ok && t1.data.ver === 1, '[engTodoSave] 新增待辦', t1);
   let t = t1.data.project.todos.find((x) => x.id === tid);
   ok(t.anchor.idx === 1, '[engTodoSave] 錨站＝第一個還沒完成的站（簽約）', t.anchor);
-  ok(P('engTodoSave', { id: tid, project_id: id, text: '申請招牌許可', dept: 'eng', due: '2026-12-31' }).error === 'conflict', '[engTodoSave] 改既有待辦沒帶 ver → conflict');
+  const dupT = P('engTodoSave', { id: tid, project_id: id, text: '申請招牌許可', dept: 'eng', due: '2026-12-31' });
+  ok(dupT.ok && dupT.data.dup === true && dupT.data.ver === 1 && rowsOf('eng_todos').filter((r) => r[0] === JSON.stringify(tid)).length === 1, '[engTodoSave] 新增重送（同人、同編號、沒帶 ver）→ 回原列＋dup:true，不重複寫（修正單 3 之後）', dupT);
+  const altT = P('engTodoSave', { id: tid, project_id: id, text: '別人想改', dept: 'eng', due: '2026-12-31' }, 'eng2');
+  ok(altT.error === 'conflict' && get(id).todos.find((x) => x.id === tid).text === '申請招牌許可', '[engTodoSave] 不同人、同編號、沒帶 ver → conflict，原列不變');
+  const chgd = P('engTodoSave', { id: tid, project_id: id, text: '帶錯 ver 的改法', dept: 'eng', due: '2026-12-31', ver: 7 });
+  ok(chgd.error === 'conflict' && chgd.current, '[engTodoSave] 改既有待辦帶錯 ver → conflict＋current');
   const t2 = P('engTodoSave', { id: tid, project_id: id, text: '申請招牌許可（改）', dept: 'purchase', due: '2027-01-10', ver: 1, req_id: 'tq1' });
   t = t2.data.project.todos.find((x) => x.id === tid);
   ok(t2.ok && t.text === '申請招牌許可（改）' && t.deptCode === 'purchase' && t.due === '2027-01-10' && t.ver === 2 && t.anchor.idx === 1 && t.anchor.offset === 68, '[engTodoSave] 改名稱、部門、期限：錨站不變、offset 依新期限重算（11/03 → 1/10＝68 天；修正單 16）', t);
@@ -593,7 +617,10 @@ const sumOf = (d) => d.sum;
   ok(ds.ok && ds.data.project.diary.length === 1 && eq(ds.data.project.diary[0].trades, ['空調', '木作']) && ds.data.project.diary[0].photos[0] === ph1, '[engDiarySave] 寫日誌：工種去重、照片檔號記下', ds);
   ok(w.fileRow(ph1).state === 'bound' && w.fileRow(ph1).bound_type === 'diary', '[engDiarySave] 照片在鎖內綁成 diary');
   const dd = P('engDiarySave', { id: did, project_id: pid, date: '2026-12-23', trades: ['空調'], note: 'x', photos: [ph1] });
-  ok(dd.error === 'conflict' && dd.current, '[engDiarySave] 同編號再存沒帶 ver → conflict（改既有列 ver 必填，修正單 3）');
+  ok(dd.ok && dd.data.dup === true && dd.data.ver === 1 && get(pid).diary[0].text === '天花板骨架完成約七成', '[engDiarySave] 新增重送（同人、同編號、沒帶 ver）→ 回原列＋dup:true，內容不被覆蓋');
+  const ddOther = P('engDiarySave', { id: did, project_id: pid, date: '2026-12-23', trades: ['空調'], note: '別人要改', photos: [] }, 'eng2');
+  ok(ddOther.error === 'conflict' && get(pid).diary[0].text === '天花板骨架完成約七成', '[engDiarySave] 不同人、同編號、沒帶 ver → conflict（改既有列 ver 必填，修正單 3）');
+  ok(P('engDiarySave', { id: did, project_id: pid, date: '2026-12-23', trades: ['空調'], note: '帶錯 ver', photos: [], ver: 9 }).error === 'conflict', '[engDiarySave] 改既有列帶錯 ver → conflict');
   const another = P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-23', trades: ['水電'], note: '又寫一次', photos: [] });
   ok(another.error === 'conflict' && get(pid).diary.length === 1, '[engDiarySave] 同一天已有日誌，用新編號、沒帶 ver 再寫 → conflict，不會悄悄多一筆或覆蓋');
   const second = P('engDiarySave', { id: nid('ED'), project_id: pid, date: '2026-12-23', trades: ['水電'], note: '補寫', photos: [ph1], ver: 1 });
@@ -622,7 +649,9 @@ const sumOf = (d) => d.sum;
   const hid = nid('EH');
   const hi = P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '冷凍庫門封條' });
   ok(hi.ok && hi.data.project.handover.items.length === 13, '[engHvItemSave] 加點交項目', hi);
-  ok(P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '改名' }).error === 'conflict', '[engHvItemSave] 改既有項目沒帶 ver → conflict（修正單 3）');
+  const hiDup = P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '冷凍庫門封條' });
+  ok(hiDup.ok && hiDup.data.dup === true && hiDup.data.project.handover.items.length === 13, '[engHvItemSave] 新增重送（同人、同編號、沒帶 ver）→ 回原列＋dup:true，不重複');
+  ok(P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '改名' }, 'eng2').error === 'conflict' && P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '改名', ver: 9 }).error === 'conflict', '[engHvItemSave] 不同人沒帶 ver、或帶錯 ver → conflict（修正單 3）');
   const hi2 = P('engHvItemSave', { id: hid, project_id: pid, area: '倉庫', name: '冷凍庫門封條（改）', ver: 1 });
   ok(hi2.ok && hi2.data.project.handover.items.find((x) => x.id === hid).name === '冷凍庫門封條（改）', '[engHvItemSave] 改項目名稱（帶 ver）', hi2);
   ok(P('engHvItemSave', { id: nid('EH'), project_id: mkProj({ use_tpl: false }), area: 'a', name: 'b' }).error === 'bad_state', '[engHvItemSave] 還沒開始點交就加項目 → bad_state');
@@ -802,6 +831,94 @@ const sumOf = (d) => d.sum;
   // batchRead 內只有 engAlerts 能用
   const br = w.post('batchRead', { items: [{ action: 'engAlerts', payload: {} }, { action: 'engProjectList', payload: {} }, { action: 'engTodoSave', payload: {} }] }, w.T('eng1'));
   ok(br.ok && br.data.results[0].ok === true && br.data.results[1].error === '不支援的操作' && br.data.results[2].error === '不支援的操作', '[engAlerts] batchRead：engAlerts 可併讀；其他 eng 讀取與所有寫入都不行', br);
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 10. 驗收後補強（2026-12-25）：回錯誤不寫、載入順序、req_id 同人、缺失廠商防漏、電話與中文數字
+// ════════════════════════════════════════════════════════════════════
+{
+  // 10-1 engProjectSave：有延後紀錄時改原訂日回 bad_state，同一次送的加盟主資料也不能寫進去
+  const { w, P, setup, mkProj, get, rowsOf, snap } = fresh();
+  setup();
+  const id = mkProj({ id: nid('EP'), store_name: '示範中壢店' });
+  ok(P('engStationPlan', { project_id: id, idx: 6, plan: '2027-01-22', reason: '場地交期', ver: 1 }).ok, '[engProjectSave] （前置）先有一筆延後紀錄');
+  const before = snap();
+  const g0 = get(id);
+  const r = P('engProjectSave', { id, ver: g0.ver, origs: DEMO_PLANS.slice(), owner: { name: '示範加盟主丙', phone: '0900-000-009' }, store_name: '示範中壢二店' });
+  ok(r.error === 'bad_state' && snap() === before && get(id).owner.name === '示範加盟主甲' && get(id).store === '示範中壢店', '[engProjectSave] 原訂日不能改（bad_state）時，同一次送的加盟主與店名一個字都沒寫進去', r);
+  const neg = nid('EC');
+  ok(P('engChangeCreate', { id: neg, project_id: id, title: '追減', amount: -2790000 }).ok && P('engChangeSign', { id: neg, ver: 1, signed_on: '2026-12-24', files: [w.upload('eng1', 'doc')] }).ok, '[engProjectSave] （前置）簽回一張大額追減');
+  const before2 = snap();
+  const g1 = get(id);
+  const r2 = P('engProjectSave', { id, ver: g1.ver, budget: 1000000, reason: '縮小', owner: { name: '示範加盟主丁', phone: '0900-000-010' } });
+  ok(r2.error === 'bad_amount' && snap() === before2 && get(id).owner.name === '示範加盟主甲', '[engProjectSave] 預估總額會變負（bad_amount）時，預算與同次送的加盟主都沒寫');
+
+  // 10-3 req_id：同一人重送才算重送；不同人用同一個 req_id 不行
+  const idr = mkProj({ id: nid('EP'), store_name: '示範南屯店' });
+  const gr = get(idr);
+  const s1 = P('engProjectSave', { id: idr, ver: gr.ver, req_id: 'rq-shared', note: '甲改' }, 'eng1');
+  ok(s1.ok && s1.data.ver === gr.ver + 1, '[engProjectSave] （前置）甲用 req_id 改一次');
+  ok(P('engProjectSave', { id: idr, ver: gr.ver, req_id: 'rq-shared', note: '乙借用同一個 req_id' }, 'eng2').error === 'conflict', '[engProjectSave] 不同人拿同一個 req_id、舊 ver → conflict（不是重送）');
+  const rep = P('engProjectSave', { id: idr, ver: gr.ver, req_id: 'rq-shared', note: '甲改' }, 'eng1');
+  ok(rep.ok && rep.data.dup === true, '[engProjectSave] 甲自己同 req_id 重送 → 視為已成功（dup）');
+  const hid = mkProj({ id: nid('EP'), store_name: '示範永康店' });
+  const hs = P('engHvStart', { project_id: hid, ver: 1, items: [{ area: '吧台', name: '檯面' }], req_id: 'hv-shared' }, 'eng1');
+  ok(hs.ok && P('engHvStart', { project_id: hid, ver: 1, items: [{ area: '吧台', name: '檯面' }], req_id: 'hv-shared' }, 'eng1').data.dup === true && P('engHvStart', { project_id: hid, ver: 1, items: [{ area: '吧台', name: '檯面' }], req_id: 'hv-shared' }, 'eng2').error === 'conflict', '[engHvStart] 同人同 req_id＝重送；不同人同 req_id → conflict（沒帶新的 ver）');
+
+  // 10-5、10-6 電話與中文數字（經由真的 action）
+  const tdo = (text, who) => P('engTodoSave', { id: nid('ET'), project_id: id, text, dept: 'eng', due: '2027-01-10' }, who);
+  ok(['0900.123.987', '0900/123/987', '(03)5551234', '(03) 555-1234'].every((t) => tdo('聯絡 ' + t).error === 'ops_text_leak'), '[engTodoSave] 待辦名稱含 0900.123.987／0900/123/987／(03)5551234／(03) 555-1234 → ops_text_leak');
+  ok(['2027/01/17 點交', '2027-01-17 點交', '12/29 進場', '03 04 05 06 號櫃位'].every((t) => tdo(t).ok), '[engTodoSave] 日期（2027/01/17、2027-01-17、12/29）與櫃位號不被當電話擋');
+  ok(['拾萬元', '壹拾萬', '伍仟元'].every((t) => tdo('追加 ' + t).error === 'ops_text_leak') && tdo('拾起地上的釘子').ok && tdo('萬一缺料先備料').ok, '[engTodoSave] 中文大寫金額（拾萬元、壹拾萬、伍仟元）擋；「拾起」「萬一」不擋');
+  ok(P('engChangeCreate', { id: nid('EC'), project_id: id, title: '聯絡 0900.123.987', amount: 100 }).error === 'fin_text_leak' && P('engChangeCreate', { id: nid('EC'), project_id: id, title: '電話 (03) 555-1234', amount: 100 }).error === 'fin_text_leak', '[engChangeCreate] 變更單標題含新樣式電話 → fin_text_leak');
+  ok(P('engChangeCreate', { id: nid('EC'), project_id: id, title: '2027/01/17 進場', amount: 100 }).ok, '[engChangeCreate] 財看得到的標題寫日期不被擋');
+}
+{
+  // 10-7 缺失的廠商也算「廠商名」：正向（營運部看得到的文字不能寫）與反向（寫缺失廠商前先掃營運部可見文字）
+  const { w, P, setup, mkProj, get, rowsOf, snap } = fresh();
+  setup();
+  const pid = mkProj({ use_tpl: false });
+  ok(P('engHvStart', { project_id: pid, ver: 1, items: [{ area: '吧台', name: '檯面' }, { area: '倉庫', name: '門' }] }).ok, '[engHvItemCheck] （前置）開始點交');
+  let h = get(pid).handover.items;
+  const ck = P('engHvItemCheck', { id: h[0].id, ver: h[0].ver, result: 'bad', photos: [w.upload('eng1')], defect: { text: '檯面刮痕', vendor: '示範石材行', due: '2026-12-30' } });
+  ok(ck.ok, '[engHvItemCheck] 缺失廠商＝示範石材行', ck);
+  const tdo = (text) => P('engTodoSave', { id: nid('ET'), project_id: pid, text, dept: 'eng', due: '2027-01-10' });
+  ok(tdo('催示範石材行來補').error === 'ops_text_leak', '[engTodoSave] 正向：待辦名稱含缺失廠商名 → ops_text_leak');
+  ok(P('engStationPlan', { project_id: pid, idx: 7, plan: '2027-01-27', reason: '等示範石材行補件', ver: get(pid).ver }).error === 'ops_text_leak', '[engStationPlan] 正向：延後原因含缺失廠商名 → ops_text_leak');
+  ok(tdo('等示範玻璃行來量').ok, '[engTodoSave] （前置）待辦先寫了「示範玻璃行」');
+  const ph2 = w.upload('eng1');
+  const s0 = snap();
+  const ck2 = P('engHvItemCheck', { id: h[1].id, ver: h[1].ver, result: 'bad', photos: [ph2], defect: { text: '門關不緊', vendor: '示範玻璃行', due: '2026-12-30' } });
+  ok(ck2.error === 'ops_text_leak' && snap() === s0, '[engHvItemCheck] 反向：缺失廠商名已出現在營運部看得到的待辦 → ops_text_leak，沒寫（照片也沒綁走）', ck2);
+  const ck3 = P('engHvItemCheck', { id: h[1].id, ver: h[1].ver, result: 'bad', photos: [ph2], defect: { text: '門關不緊', vendor: '示範五金行', due: '2026-12-30' } });
+  ok(ck3.ok, '[engHvItemCheck] 沒出現過的廠商名可以寫');
+}
+{
+  // 10-2 載入順序不靠運氣：三個檔不論先後都能 engSetup、讀取、寫入
+  const orders = [['Eng.gs', 'EngCalc.gs', 'EngFiles.gs'], ['EngFiles.gs', 'EngCalc.gs', 'Eng.gs'], ['EngCalc.gs', 'Eng.gs', 'EngFiles.gs']];
+  for (const order of orders) {
+    let msg = order.join('→');
+    try {
+      const w = buildWorld({ engOrder: order });
+      const su = w.post('engSetup', {}, w.admin);
+      const pid = nid('EP');
+      const cr = w.post('engProjectCreate', { id: pid, store_name: '示範竹北店', brand: 'mala', kind: '直營店', budget: 1000, plans: DEMO_PLANS.slice(), use_tpl: false }, w.T('eng1'));
+      const rd = w.post('engProjectList', {}, w.T('ops'));
+      const hdr = JSON.stringify(w.app.sheets.eng_files._rows()[0]) === JSON.stringify(w.sb.ENG_FILES_H);
+      ok(su.ok && cr.ok && rd.ok && rd.data.rows.length === 1 && hdr, '[載入順序] ' + msg + '：engSetup、建專案、營運部讀清單都能跑，eng_files 表頭＝ENG_FILES_H', { su, cr: cr.error, rd: rd.error });
+    } catch (e) { ok(false, '[載入順序] ' + msg + ' 載入或執行丟錯：' + e.message); }
+  }
+  const src = fs.readFileSync(new URL('../apps-script/platform/Eng.gs', import.meta.url), 'utf8');
+  const top = src.split('\n').filter((l) => /^(var|const|let) /.test(l)).join('\n');
+  ok(!/ENG_FILES_H|ENG_FILES_/.test(top), '[載入順序] Eng.gs 頂層（載入當下就執行的 var）沒有引用 EngFiles.gs 的名稱');
+}
+
+// ── 通用斷言收尾：全部回錯誤的寫入呼叫，前後快照都相同；32 支寫入每支至少一個錯誤案例被檢查 ──
+{
+  const WRITE_ACTIONS = ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1);
+  ok(errBad.length === 0, '[回錯誤不寫] 全部測試中所有「回錯誤」的寫入呼叫（共 ' + Object.values(errChecked).reduce((a, b) => a + b, 0) + ' 次），前後 eng_* 全表快照完全相同', errBad);
+  const missing = WRITE_ACTIONS.filter((a) => !errChecked[a]);
+  ok(missing.length === 0, '[回錯誤不寫] 32 支寫入 action 每支至少有一個錯誤案例被檢查', missing);
 }
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');
