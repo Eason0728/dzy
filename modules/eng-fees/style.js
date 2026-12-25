@@ -85,7 +85,7 @@ export const FEES_STYLE = `
   .eng-print .eng-print-t tr.is-fee td.d::before{content:none}
   .eng-print .eng-print-t tr.is-item td.e{display:none}
   .eng-print .eng-print-t tr.is-item td.n{grid-column:1 / -1;font-weight:600}
-  .eng-print .eng-print-t tr.is-item td.q{grid-column:1;grid-row:2}
+  .eng-print .eng-print-t tr.is-item td.q{grid-column:1;grid-row:2;text-align:left}
   .eng-print .eng-print-t tr.is-item td.p{grid-column:2;grid-row:2;text-align:left}
   .eng-print .eng-print-t tr.is-item td.a{grid-column:3;grid-row:2;text-align:right;font-weight:600}
   .eng-print .eng-print-t tr.is-sub td.k,.eng-print .eng-print-t tr.is-total td.k{grid-column:1 / 3}

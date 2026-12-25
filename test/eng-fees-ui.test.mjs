@@ -547,6 +547,17 @@ function tableOf(html) {
 }
 const bigStmt = (state, n) => stmt({ state, stateName: Fmt.STMT_STATE_NAME[state] || state, voidReason: state === 'void' ? '示範' : '', lines: Array.from({ length: n }, (_, i) => ({
   feeId: 'EF-' + i, feeOn: '2026-11-' + String((i % 28) + 1).padStart(2, '0'), title: '示範費用 ' + i, detail: '', items: [{ name: '示範品項 ' + i + 'A', unit: '台', qty: 1.5, price: 1000 + i, amount: 1500 + i }, { name: '示範品項 ' + i + 'B', unit: '式', qty: 2, price: 7 + i, amount: 14 + 2 * i }], total: 1514 + 3 * i, signedOn: '2026-11-28', signedFiles: [] })), total: 99999, feeN: n });
+await t('[F9] 列印版「數量」欄：表頭與內容對齊一致（都靠右，跟單價、金額同）——對帳單與報價確認單；手機排法的數量格仍靠左', () => {
+  const s = bigStmt('confirmed', 2);
+  const html1 = Print.statementHtml(s), html2 = Print.quoteHtml(fee({ total: 3000 }));
+  for (const [name, html] of [['對帳單', html1], ['報價確認單', html2]]) {
+    const th = [...html.matchAll(/<th scope="col"( class="([^"]*)")?>(數量|單價（元）|金額（元）)<\/th>/g)].map((m) => [m[3], (m[2] || '').includes('is-right')]);
+    assert.deepEqual(th, [['數量', true], ['單價（元）', true], ['金額（元）', true]], name + '：表頭三個數字欄都靠右');
+    const qs = [...html.matchAll(/<td class="([^"]*)" data-l="數量">/g)].map((m) => m[1]);
+    assert.ok(qs.length >= 1 && qs.every((c) => /\bq\b/.test(c) && /\bis-right\b/.test(c)), name + '：每列數量格也靠右（class 含 is-right）', qs);
+  }
+  assert.ok(/tr\.is-item td\.q\{[^}]*text-align:left/.test(FEES_STYLE), '手機卡片排法：數量格維持靠左（不被 is-right 蓋掉）');
+});
 await t('列印版表格：每一種列（費用標題、品項、小計、合計、空列）的格數（含 colspan）都等於表頭欄數；草稿／已確認／已作廢／40 列以上', () => {
   for (const [state, n] of [['draft', 2], ['confirmed', 2], ['paid', 3], ['void', 2], ['confirmed', 45], ['draft', 0]]) {
     const s = bigStmt(state, n), tb = tableOf(Print.statementHtml(s));
