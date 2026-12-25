@@ -1,0 +1,21 @@
+/**
+ * modules/eng-shared/consts.js — 不是資料、不會變的常數（站名、部門、工種、圖面分類…）。
+ * 「今天」「站名」「部門」「工種」的正本在後端（engMe）；這裡只放畫面標籤用的固定字，engMe 回來的東西以後端為準。
+ */
+'use strict';
+
+export const STATIONS = ['簽約', '圖面定稿', '進場施工', '設備進場', '點交', '教育訓練', '試營運', '開幕'];
+export const DEPTS = ['工程部', '營運部', '採購部', '財務部', '行銷部'];
+export const TRADES = ['拆除', '泥作', '水電', '木作', '油漆', '空調', '消防', '設備', '清潔'];
+export const DOC_CATS = ['平面圖', '水電圖', '消防安檢', '其他'];
+/** 品牌：值＝後端代號 */
+export const BRANDS = [{ v: 'mala', text: '小辛辣' }, { v: 'mzt', text: '墨竹亭' }, { v: 'yiwu', text: '一悟' }];
+export const KINDS = ['加盟店', '直營店'];
+/** 變更單四步 */
+export const CHANGE_STEPS = ['開單', '加盟主簽回', '通知廠商', '廠商完工'];
+/** 「快到期」的分組門檻（天）：只用來把待辦分段顯示，跟後端 soonDays 同值 */
+export const SOON_DAYS = 7;
+/** 圖面分類：中文名 → 後端代號 */
+export const DOC_CAT_CODES = { 平面圖: 'plan', 水電圖: 'mep', 消防安檢: 'fire', 其他: 'other' };
+/** 上傳上限（位元組）：照片壓成 ≤180KB；PDF ≤20MB；後端 engMe.limits 有給就以它為準 */
+export const LIMITS = { partBytes: 184320, photoMax: 184320, docMax: 20971520 };

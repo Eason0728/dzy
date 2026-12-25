@@ -1,0 +1,420 @@
+// 工程部門前端 store／檔案上傳 單元測試：store 對「真的 Eng.gs」（test/eng-world.mjs 載進 vm 的後端）說話，
+// 驗每支 action 的呼叫參數、錯誤處理、conflict 保留輸入、重送同 req_id、上傳分段與重傳、試跑模式、上線準備。純 node：node test/eng-ui.test.mjs
+// 全部假資料（示範竹北店、示範工程師甲…）。
+
+import assert from 'node:assert/strict';
+import { world as W, put, get, state } from './e2e/eng_backend.mjs';
+import * as S from '../modules/eng-shared/store.js';
+import * as F from '../modules/eng-shared/files.js';
+import * as C from '../modules/eng-shared/calc.js';
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+async function t(name, fn) {
+  try { await fn(); passed++; } catch (err) { failed++; failures.push({ name, err }); }
+}
+
+// ── 假的 ctx：跟平台 api.call 一樣的整理（ok:false 時 error＝代碼，其餘欄位放 data）──
+let calls = [];
+let dry = false;
+let netDown = false;
+const READS = ['engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory'];
+function ctxOf(who) {
+  const tok = who === 'admin' ? W.admin : W.T(who);
+  return {
+    user: { role: who === 'admin' ? 'admin' : 'staff' },
+    api: {
+      call: async (be, action, payload) => {
+        calls.push({ action, payload });
+        if (netDown) return { ok: false, error: '連線逾時，請檢查網路' };
+        if (dry && READS.indexOf(action) < 0) return { ok: true, dryrun: true, data: { dryRun: true, action } };
+        const r = W.post(action, payload, tok);
+        if (r.ok === true) return { ok: true, data: r.data };
+        const rest = Object.assign({}, r); delete rest.ok; delete rest.error;
+        return { ok: false, error: r.error || r.message || '請求失敗', data: rest };
+      }
+    }
+  };
+}
+const last = (action) => calls.filter((c) => c.action === action).pop();
+const as = async (who) => { netDown = false; dry = false; S.forgetMe(); calls = []; return S.boot(ctxOf(who), true); };
+const PLANS = ['2026-12-28', '2027-01-04', '2027-01-11', '2027-01-25', '2027-02-08', '2027-02-15', '2027-02-22', '2027-02-26'];
+let n = 0;
+const nid = (p) => S.newId(p);
+
+// ── 上線準備（admin）前，後端 setup 已做過；先看 boot ──
+await t('boot：工程部拿到 roles、today、depts；v.edit 為真', async () => {
+  const b = await as('eng1');
+  assert.equal(b.ok, true);
+  assert.equal(b.v.edit, true);
+  assert.equal(b.v.live, false);
+  assert.ok(b.v.today && /^\d{4}-\d\d-\d\d$/.test(b.v.today));
+  assert.ok(S.deptList().length >= 3);
+  assert.ok(S.tradeList().length > 0);
+});
+await t('boot：沒有任何 eng 權限 → forbidden（不畫空殼）', async () => {
+  const b = await as('plain');
+  assert.equal(b.ok, false);
+  assert.equal(b.state, 'forbidden');
+});
+await t('boot：營運部 v.edit 為假、財務部也是', async () => {
+  assert.equal((await as('ops')).v.edit, false);
+  const f = await as('fin');
+  assert.equal(f.v.edit, false);
+  assert.equal(f.v.fin, true);
+});
+await t('boot：沒初始化時 非管理者 → not_inited；管理者會自動 engSetup 一次', async () => {
+  const w2 = (await import('./eng-world.mjs')).buildWorld();
+  const mk = (who) => ({ user: { role: who === 'admin' ? 'admin' : 'staff' }, api: { call: async (b, a, p) => { calls.push({ action: a }); const r = w2.post(a, p, who === 'admin' ? w2.admin : w2.T(who)); return r.ok === true ? { ok: true, data: r.data } : { ok: false, error: r.error, data: r }; } } });
+  S.forgetMe(); calls = [];
+  let b = await S.boot(mk('eng1'), true);
+  assert.equal(b.state, 'not_inited');
+  assert.equal(calls.filter((c) => c.action === 'engSetup').length, 0);
+  S.forgetMe(); S.boot.triedSetup = false;
+  b = await S.boot(mk('admin'), true);
+  assert.equal(b.ok, true);
+  assert.equal(calls.filter((c) => c.action === 'engSetup').length, 1);
+  S.forgetMe();
+});
+
+// ── 空狀態 ──
+await t('沒有專案：listProjects 回空陣列（畫面顯示「還沒有新店專案」）', async () => {
+  await as('eng1');
+  const l = await S.listProjects();
+  assert.deepEqual([l.live.length, l.done.length], [0, 0]);
+});
+
+// ── 新增專案：呼叫參數 ──
+let PID;
+await t('createProject：帶前端編號、八站日期、預算整數、加盟主；後端回 project', async () => {
+  await as('eng1');
+  PID = nid('EP');
+  const r = await S.createProject({ id: PID, store: '示範竹北店', brand: 'mala', kind: '加盟店', budget: '2800000', ownerName: '示範加盟主甲', ownerPhone: '0900-000-001', plans: PLANS });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const c = last('engProjectCreate').payload;
+  assert.equal(c.id, PID);
+  assert.equal(c.budget, 2800000);
+  assert.equal(c.plans.length, 8);
+  assert.equal(c.owner.name, '示範加盟主甲');
+  assert.equal(c.use_tpl, true);
+  assert.equal(r.project.store, '示範竹北店');
+  assert.equal(r.project.can.edit, true);
+});
+await t('createProject 重送同一個編號＝同一筆（dup），不會變兩個專案', async () => {
+  await as('eng1');
+  const r = await S.createProject({ id: PID, store: '示範竹北店', brand: 'mala', kind: '加盟店', budget: '2800000', plans: PLANS });
+  assert.equal(r.ok, true);
+  assert.equal(r.dup, true);
+  const l = await S.listProjects();
+  assert.equal(l.live.length, 1);
+});
+await t('專案資料全部來自後端：金額、延後、狀態不在前端算（sum／late／todoSum 直接取用）', async () => {
+  await as('eng1');
+  const p = await S.getProject(PID);
+  assert.equal(p.budget, 2800000);
+  assert.equal(typeof p.sum.est, 'number');
+  assert.equal(p.sum.est, 2800000);               // 沒有變更單：後端算出來等於預算
+  assert.equal(p.late, 0);
+  assert.equal(p.todoSum.total > 0, true);
+  assert.equal(C.budgetLine(p).text, p.sum.line.text);
+});
+
+// ── 改預計日：沒寫原因被擋、寫了成功、後面跟著推 ──
+await t('planStation：往後延沒寫原因 → 後端擋（need_reason 白話），帶 ver 與 req_id', async () => {
+  await as('eng1');
+  const p = await S.getProject(PID);
+  const r = await S.planStation(PID, 3, { date: '2027-01-18', reason: '', ver: p.ver, reqId: S.newReq() });
+  assert.equal(r.ok, false);
+  assert.ok(r.error && r.error.length > 3);
+  const pl = last('engStationPlan').payload;
+  assert.equal(pl.project_id, PID); assert.equal(pl.idx, 3); assert.equal(pl.ver, p.ver); assert.ok(pl.req_id);
+});
+let REQ;
+await t('planStation：寫了原因成功；後面的站跟著往後推；重送同 req_id 當成功', async () => {
+  await as('eng1');
+  const p = await S.getProject(PID);
+  const before4 = p.stations.find((s) => s.idx === 4).plan;
+  REQ = S.newReq();
+  const r = await S.planStation(PID, 3, { date: '2027-01-18', reason: '材料延遲到貨', ver: p.ver, reqId: REQ });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const q = r.project;
+  assert.equal(q.stations.find((s) => s.idx === 3).plan, '2027-01-18');
+  assert.ok(q.stations.find((s) => s.idx === 4).plan > before4, '後面的站要跟著推');
+  assert.ok(q.late > 0);
+  const again = await S.planStation(PID, 3, { date: '2027-01-18', reason: '材料延遲到貨', ver: p.ver, reqId: REQ });
+  assert.equal(again.ok, true, '同 req_id 重送要成功：' + JSON.stringify(again));
+});
+await t('conflict：用舊 ver 改 → 回最新 project，錯誤是白話；呼叫端的輸入不被動到', async () => {
+  await as('eng1');
+  const input = { store: '示範竹北二店', brand: 'mala', kind: '加盟店', budget: '2900000', budgetReason: '追加設備', ownerName: '示範加盟主甲', ownerPhone: '0900-000-001' };
+  const keep = JSON.stringify(input);
+  const r = await S.updateProject(PID, Object.assign({ ver: 1, reqId: S.newReq() }, input));
+  assert.equal(r.ok, false);
+  assert.equal(r.conflict, true);
+  assert.equal(r.error, '剛被別人改過，已更新成最新的');
+  assert.ok(r.project && r.project.id === PID && r.project.ver > 1);
+  assert.equal(JSON.stringify(input), keep);
+  const ok = await S.updateProject(PID, Object.assign({ ver: r.project.ver, reqId: S.newReq() }, input));
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.equal(last('engProjectSave').payload.reason, '追加設備');
+});
+await t('updateProject：改預算沒寫原因 → 後端擋，錯誤是後端的白話', async () => {
+  await as('eng1');
+  const p = await S.getProject(PID);
+  const r = await S.updateProject(PID, { ver: p.ver, reqId: S.newReq(), store: p.store, brand: 'mala', kind: '加盟店', budget: '3000000' });
+  assert.equal(r.ok, false);
+  assert.ok(r.error && !/^[a-z_]+$/.test(r.error));
+});
+
+// ── 網路斷線 ──
+await t('網路斷線：回 network:true、白話；重送用同一個 req_id 仍能成功', async () => {
+  const today = (await as('eng1')).v.today;
+  const p = await S.getProject(PID);
+  const req = S.newReq();
+  netDown = true;
+  const r = await S.doneStation(PID, 1, { date: today, ver: p.ver, reqId: req });
+  netDown = false;
+  assert.equal(r.ok, false); assert.equal(r.network, true);
+  assert.ok(/網路/.test(r.error));
+  const r2 = await S.doneStation(PID, 1, { date: today, reason: '提早完成', ver: p.ver, reqId: req });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.equal(last('engStationDone').payload.req_id, req);
+});
+
+// ── 變更單、請款 ──
+let CID;
+await t('createChange：金額帶正負號整數、前端編號；重送同編號不變兩張', async () => {
+  await as('eng1');
+  CID = nid('EC');
+  const a = await S.createChange(PID, { id: CID, title: '加一組插座', dir: 'minus', amt: '14000', vendor: '示範水電行', days: 0 });
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(last('engChangeCreate').payload.amount, -14000);
+  const b = await S.createChange(PID, { id: CID, title: '加一組插座', dir: 'minus', amt: '14000', vendor: '示範水電行', days: 0 });
+  assert.equal(b.ok, true);
+  const p = await S.getProject(PID);
+  assert.equal(p.changes.length, 1);
+});
+await t('通知廠商：還沒簽回 → 後端回 need_signed_file／not_signed 的白話', async () => {
+  await as('eng1');
+  const p = await S.getProject(PID);
+  const c = p.changes[0];
+  const r = await S.notifyVendor(c, { ver: c.ver, reqId: S.newReq() });
+  assert.equal(r.ok, false);
+  assert.ok(r.error.length > 4);
+});
+await t('登記請款：帶前端編號、日期、整數金額', async () => {
+  await as('eng1');
+  const v = await S.boot(ctxOf('eng1'), true);
+  const r = await S.addBill(PID, { id: nid('EB'), date: v.v.today, amt: '500000', note: '第一期' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(last('engBillAdd').payload.amount, 500000);
+  assert.equal(r.project.billed, 500000);
+});
+
+// ── 洩漏：營運部看得到的字不能放金額／電話 ──
+await t('ops_text_leak：待辦名稱寫電話 → 後端擋，code 與 message 都在', async () => {
+  await as('eng1');
+  const r = await S.saveTodo(PID, { id: nid('ET'), text: '打給示範加盟主甲 0900-000-001', dept: 'ops', due: '2027-01-05', reqId: S.newReq() });
+  assert.equal(r.ok, false);
+  assert.ok(r.code === 'ops_text_leak' || r.code === 'fin_text_leak' || r.code === 'bad_request', r.code);
+  assert.ok(r.error.length > 4);
+});
+
+// ── 營運／財務看到什麼：後端沒給的鍵前端沒有 ──
+await t('營運部：拿不到加盟主、廠商、金額相關的鍵', async () => {
+  await as('ops');
+  const p = await S.getProject(PID);
+  const raw = JSON.stringify(p);
+  assert.ok(!/示範加盟主甲|0900-000-001|示範水電行/.test(raw));
+  assert.equal(p.changes, undefined);
+  assert.equal(p.can.edit, false);
+  const l = await S.listProjects();
+  assert.ok(!/budget/.test(JSON.stringify(l.live)) || l.live[0].budget === undefined);
+});
+await t('財務部：拿不到待辦、日誌、點交、圖面', async () => {
+  await as('fin');
+  const p = await S.getProject(PID);
+  for (const k of ['todos', 'diary', 'handover', 'docs']) assert.equal(p[k], undefined, k);
+  assert.ok(Array.isArray(p.changes));
+});
+
+// ── 上傳 ──
+const fakeFile = (name, type, size) => { const u = new Uint8Array(size); for (let i = 0; i < size; i += 1) u[i] = (i * 7 + 3) & 255; return { name, type, size, arrayBuffer: async () => u.buffer }; };
+let puts = [];
+const tokOf = () => W.T('eng1');
+const mkFetch = (hook) => async (url, init) => {
+  const body = JSON.parse(init.body);
+  const name = url.split('/').pop();
+  puts.push(Object.assign({ name }, body, { b64: undefined }));
+  if (hook) { const h = hook(name, body); if (h) return h; }
+  if (name === 'eng-file-put') { const r = put(body); return r.status ? { status: 429, json: async () => ({ ok: false, error: 'rate' }) } : { status: 200, json: async () => r }; }
+  return { status: 200, json: async () => get(body) };
+};
+const setF = (hook) => F.__set({ fetch: mkFetch(hook), token: tokOf, url: 'http://x/platform/svc/{name}', sleep: async () => {}, dry: false });
+await t('上傳前擋：26MB 的 PDF → 「這個檔 26 MB，最大只能 20 MB」；不是照片也不是 PDF 也擋；PDF 不能放進照片欄', async () => {
+  const a = F.precheck({ name: 'big.pdf', type: 'application/pdf', size: 26 * 1048576 }, 'doc', null);
+  assert.equal(a.ok, false);
+  assert.ok(a.error.includes('26 MB') && a.error.includes('最大只能 20 MB'), a.error);
+  assert.equal(F.precheck({ name: 'a.exe', type: 'application/x-msdownload', size: 10 }, 'doc', null).ok, false);
+  assert.equal(F.precheck({ name: 'a.pdf', type: 'application/pdf', size: 10 }, 'photo', null).ok, false);
+  assert.equal(F.precheck({ name: 'a.pdf', type: 'application/pdf', size: 10 }, 'doc', null).ok, true);
+});
+let BIG;
+await t('分段上傳：PDF 450KB → begin、part 從 n=0、end；回檔號；之後讀回內容一致', async () => {
+  puts = []; setF();
+  const prog = [];
+  const f = fakeFile('平面圖.pdf', 'application/pdf', 450000);
+  const r = await F.uploadFile(f, { kind: 'doc', onProgress: (p) => prog.push(p.sent) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  BIG = r.id;
+  const ops = puts.map((x) => x.op + (x.n !== undefined ? x.n : ''));
+  assert.deepEqual(ops, ['begin', 'part0', 'part1', 'part2', 'end']);
+  assert.ok(prog.length >= 3 && prog[prog.length - 1] === 3);
+  assert.equal(puts[0].size, 450000);
+  assert.match(puts[0].sha256, /^[0-9a-f]{64}$/);
+});
+await t('429 退避：第一段被限流 → 睡一下重送「那一段」，總共成功', async () => {
+  puts = []; setF(); state.rate = 1;
+  const slept = [];
+  F.__set({ sleep: async (ms) => { slept.push(ms); } });
+  const r = await F.uploadFile(fakeFile('b.pdf', 'application/pdf', 400000), { kind: 'doc' });
+  state.rate = 0;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(slept.length >= 1, true);
+  const p0 = puts.filter((x) => x.op === 'part' && x.n === 0).length;
+  assert.equal(p0, 2, '第 0 段被擋後重送一次');
+});
+await t('parts_missing：伺服器漏收一段 → 只補缺的那一段再 end', async () => {
+  puts = [];
+  let dropped = false;
+  setF((name, body) => { if (body.op === 'part' && body.n === 1 && !dropped) { dropped = true; return { status: 200, json: async () => ({ ok: true, data: { n: 1 } }) }; } return null; });
+  const r = await F.uploadFile(fakeFile('c.pdf', 'application/pdf', 400000), { kind: 'doc' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const ops = puts.map((x) => x.op + (x.n !== undefined ? x.n : ''));
+  assert.deepEqual(ops, ['begin', 'part0', 'part1', 'part2', 'end', 'part1', 'end']);
+});
+await t('失敗只重傳那一個檔：中途斷線 → 回 session；再傳只送沒送到的段', async () => {
+  puts = [];
+  let cut = true;
+  setF((name, body) => { if (cut && body.op === 'part' && body.n === 2) throw new Error('offline'); return null; });
+  const file = fakeFile('d.pdf', 'application/pdf', 500000);
+  const r1 = await F.uploadFile(file, { kind: 'doc' });
+  assert.equal(r1.ok, false);
+  assert.ok(r1.session && /網路/.test(r1.error), r1.error);
+  const sentOps = puts.filter((x) => x.op === 'part').map((x) => x.n);
+  cut = false; puts = [];
+  const r2 = await F.uploadFile(file, { kind: 'doc', session: r1.session });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  const again = puts.filter((x) => x.op === 'part').map((x) => x.n);
+  assert.ok(!again.includes(0) && !again.includes(1), '已送到的段不重送：' + again + ' / 之前 ' + sentOps);
+  assert.ok(puts.every((x) => x.op !== 'begin'), '不重新 begin');
+});
+await t('讀回：分段組成 Blob，內容與長度一致；沒權限的人（營運部）讀不到', async () => {
+  setF();
+  const r = await F.readFile(BIG);
+  assert.equal(r.ok, true);
+  assert.equal(r.blob.size, 450000);
+  F.__set({ token: () => W.T('ops') });
+  const o = await F.readFile('E' + 'X'.repeat(11));
+  assert.equal(o.ok, false);
+  assert.ok(/權限|不在/.test(o.error));
+});
+await t('試跑模式：上傳不送出、回假檔號；store 寫入由平台攔下（回 dryrun，不重畫）', async () => {
+  puts = []; F.__set({ dry: true });
+  const r = await F.uploadFile(fakeFile('e.pdf', 'application/pdf', 1000), { kind: 'doc' });
+  assert.equal(r.ok, true); assert.ok(/^E-DRYRUN/.test(r.id)); assert.equal(puts.length, 0);
+  F.__set({ dry: false });
+  await as('eng1'); dry = true;
+  const w = await S.addBill(PID, { id: nid('EB'), date: '2026-12-24', amt: '100', note: '' });
+  dry = false;
+  assert.equal(w.ok, false); assert.equal(w.dryrun, true);
+  const p = await S.getProject(PID);
+  assert.equal(p.bills.length, 1, '試跑沒有真的寫入');
+});
+
+// ── 日誌帶照片、點交（需要真的上傳過的檔）──
+await t('日誌帶照片：上傳 JPEG（一段 one）→ saveDiary 帶檔號', async () => {
+  await as('eng1'); setF(); puts = [];
+  F.__set({ compress: async () => ({ arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).buffer, size: 9 }) });
+  // 沒有瀏覽器可以壓圖：直接用一個小 JPEG 位元組當「已壓好」；precheck 走 image 路徑
+  const jpg = { name: 'a.jpg', type: 'image/jpeg', size: 9, arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).buffer };
+  const up = await F.uploadFile(jpg, { kind: 'photo' });
+  assert.equal(up.ok, true, JSON.stringify(up));
+  assert.equal(puts[0].op, 'one');
+  const v = (await S.boot(ctxOf('eng1'), true)).v;
+  const p0 = await S.getProject(PID);
+  const r = await S.saveDiary(PID, { id: nid('ED'), date: v.today, trades: [S.tradeList()[0]], text: '天花板骨架完成七成', issue: '', photos: [up.id], reqId: S.newReq() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(last('engDiarySave').payload.photos, [up.id]);
+  assert.equal(r.project.diary.length, 1);
+  assert.ok(p0.diary.length === 0);
+});
+
+// ── 檢核表範本 ──
+await t('範本：加一項→改→匯入（後端先檢查、接在後面）→刪；整份取代帶 expected_ver，過期回 conflict 並帶最新', async () => {
+  await as('eng1');
+  const t0 = await S.getTemplate();
+  const n0 = t0.items.length;
+  const a = await S.tplUpsert(t0, '', S.tplItem({ text: '招牌安裝', dept: '工程部', st: '點交', dir: '前', days: '7' }, ''));
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(last('engTplSave').payload.expected_ver, t0.ver);
+  const stale = await S.tplUpsert(t0, '', S.tplItem({ text: '另一項', dept: '工程部', st: '點交', dir: '後', days: '1' }, ''));
+  assert.equal(stale.ok, false); assert.equal(stale.conflict, true);
+  assert.ok(stale.template && stale.template.items.length === n0 + 1, '衝突時帶回最新範本');
+  const t1 = await S.getTemplate();
+  const imp = await S.tplImport(t1, '發票機申請,財務部,試營運,前,30');
+  assert.equal(imp.ok, true, JSON.stringify(imp));
+  assert.equal(imp.n, 1);
+  assert.equal(last('engTplImport').payload.mode, 'preview');
+  const bad = await S.tplImport(await S.getTemplate(), '亂寫一行');
+  assert.equal(bad.ok, false);
+  assert.ok(bad.error.length > 3);
+  const t2 = await S.getTemplate();
+  assert.equal(t2.items.length, n0 + 2);
+  const del = await S.tplRemove(t2, t2.items[t2.items.length - 1].id);
+  assert.equal(del.ok, true, JSON.stringify(del));
+  assert.equal((await S.getTemplate()).items.length, n0 + 1);
+});
+
+// ── 上線準備（admin）──
+await t('上線準備：確認字樣不對 → 後端擋；清除→復原→再清除；還有測試資料不能開始；清乾淨後開始；開始後不能再清', async () => {
+  await as('admin');
+  assert.equal((await S.boot(ctxOf('admin'), true)).v.isAdmin, true);
+  const bad = await S.purgeTest('隨便');
+  assert.equal(bad.ok, false);
+  const left = await S.goLive('開始正式使用');
+  assert.equal(left.ok, false);
+  assert.equal(left.code, 'test_rows_left');
+  assert.ok(/還有 \d+ 筆測試資料/.test(left.error), left.error);
+  const a = await S.purgeTest('清除測試資料');
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.ok(a.data.batch && a.data.purged);
+  assert.equal(Object.keys(a.data.purged).length > 0, true);
+  const u = await S.undoPurge(a.data.batch);
+  assert.equal(u.ok, true, JSON.stringify(u));
+  const l1 = await S.listProjects();
+  assert.equal(l1.live.length, 1, '復原後專案回來');
+  const b = await S.purgeTest('清除測試資料');
+  assert.equal(b.ok, true);
+  assert.equal((await S.listProjects()).live.length, 0);
+  const g = await S.goLive('開始正式使用');
+  assert.equal(g.ok, true, JSON.stringify(g));
+  assert.equal((await S.boot(ctxOf('admin'), true)).v.live, true);
+  const c = await S.purgeTest('清除測試資料');
+  assert.equal(c.ok, false);
+  assert.equal(c.code, 'already_live');
+});
+
+// ── 首頁提醒 ──
+await t('alerts：後端 engAlerts 的 items 與 badge 原樣給首頁（badge 是數字）', async () => {
+  await as('eng1');
+  const a = await S.alerts();
+  assert.equal(typeof a.badge, 'number');
+  assert.ok(Array.isArray(a.items));
+  assert.equal(last('engAlerts') !== undefined, true);
+});
+
+console.log(`eng-ui: ${passed} passed, ${failed} failed`);
+failures.forEach((f) => console.log('FAIL:', f.name, '\n  ', String(f.err && f.err.stack || f.err).split('\n').slice(0, 4).join('\n   ')));
+process.exit(failed ? 1 : 0);
