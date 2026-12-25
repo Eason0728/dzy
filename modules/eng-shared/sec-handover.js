@@ -4,7 +4,10 @@ import * as U from './ui.js';
 import * as C from './calc.js';
 import * as F from './files.js';
 import * as Store from './store.js';
+import { HV_LOCK_MSG } from './consts.js';
 
+/** 第 5 站（點交）已標完成：後端不准再新增項目、不准把項目判有問題（station_done）；畫面不給按，改顯示這一行 */
+const locked = (p) => { const s = p && p.c && p.c.stations && p.c.stations.list && p.c.stations.list[4]; return !!(s && s.done); };
 const PHOTO = `<i class="eng-ho-ph" role="img" aria-label="有照片">${U.icon.photo}</i>`;
 
 function defectRow(x, v) {
@@ -18,12 +21,12 @@ function defectRow(x, v) {
       : U.btn('複查通過', 'ho-pass', { kind: 'tonal', attrs: { 'data-fid': x.id, 'data-ver': x.ver } }) + U.link('還沒修好', 'ho-nopass', { 'data-fid': x.id });
   return `<div class="eng-ho-r"><div class="eng-ho-t"><h4>${U.esc(x.text)}</h4><p>${tag}<span>${who}${line}</span></p></div>${acts ? `<div class="eng-ho-ra">${acts}</div>` : ''}</div>`;
 }
-function itemRow(x, v, fail) {
+function itemRow(x, v, fail, lock) {
   const right = x.ok ? PHOTO + U.okMark('已確認')
     : x.bad ? PHOTO + U.tag('有問題', 'bad')
       : !v.edit ? U.muted('還沒確認')
         : fail ? `<span class="eng-ho-f">${U.tag('照片沒傳上去', 'bad')}</span>` + U.btn('重傳這張', 'ho-retry', { kind: 'secondary', attrs: { 'data-iid': x.id } })
-          : U.btn('有問題', 'ho-bad', { kind: 'secondary', attrs: { 'data-iid': x.id } }) + U.btn(`${U.icon.camera}<span>拍照確認</span>`, 'ho-ok', { kind: 'tonal', attrs: { 'data-iid': x.id } });
+          : (lock ? '' : U.btn('有問題', 'ho-bad', { kind: 'secondary', attrs: { 'data-iid': x.id } })) + U.btn(`${U.icon.camera}<span>拍照確認</span>`, 'ho-ok', { kind: 'tonal', attrs: { 'data-iid': x.id } });
   return `<div class="eng-ho-i"><h4>${U.esc(x.name)}${fail ? `<span class="eng-ho-fe">${U.esc(fail.err)}</span>` : ''}</h4><div class="eng-ho-a${x.ok || x.bad ? ' is-seen' : ''}">${right}</div></div>`;
 }
 
@@ -60,8 +63,9 @@ export default {
     const closedN = defects.filter((x) => x.state === 'closed').length;
     if (h.state === 'done') {
       const st5 = (p.c.stations && p.c.stations.list[4]) || null;
-      return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了' + (defects.length ? '' : ''),
+      return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了',
         v.edit && st5 && !st5.done ? U.btn('把「點交」這一站標成完成', 'ho-station', { kind: 'primary' }) : '')
+        + (v.edit && locked(p) ? U.note(`${HV_LOCK_MSG}（到「進度」把點交取消完成）`) : '')
         + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '');
     }
     const areas = Array.from(new Set(items.map((x) => x.area)));
@@ -69,7 +73,8 @@ export default {
     const untouched = items.filter((x) => !x.ok && !x.bad).length;
     const fails = st.fail || {};
     const hide = '<input class="eng-ho-file" type="file" accept="image/*" capture="environment" hidden tabindex="-1" aria-hidden="true">';
-    return U.kpis([
+    const lock = !!v.edit && locked(p);
+    return (lock ? U.note(`${HV_LOCK_MSG}（到「進度」把點交取消完成）。現在只能拍照確認還沒看的項目。`, 'warn') : '') + U.kpis([
       { k: '已確認', v: `${okN} / ${items.length}`, unit: '項', s: `預計 ${C.d(h.date)} 點交` },
       { k: '還沒確認', v: untouched, unit: '項', s: untouched ? '要拍照確認' : '都看過了' },
       { k: '缺失待修', v: openD.length, unit: '項', s: openD.length ? '修好才算點交完成' : '沒有', bad: openD.length > 0 },
@@ -78,7 +83,7 @@ export default {
       + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '')
       + areas.map((a) => {
         const list = items.filter((x) => x.area === a);
-        return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.id])).join(''));
+        return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.id], lock)).join(''));
       }).join('')
       + hide;
   },

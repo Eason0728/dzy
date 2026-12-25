@@ -240,7 +240,7 @@ function engFileCanRead_(token, id) {
  * 水位用 bound_at 而不是 seq：seq 是登記順序，檔案可能登記得早、幾小時後才綁定，用 seq 會漏掉。
  */
 function engFileBackupList_(afterBoundAt, pendingIds) {
-  if (!engFilesReady_()) return [];
+  if (!engFilesReady_()) return engFilesFail_('not_inited', '工程部門還沒初始化');   // 不是空陣列：mini 端把「問到空清單」當成工程部門已在用，會提早亮 eng_offsite_off（審查 NOTE 4）
   var after = engFilesStr_(afterBoundAt);
   var pend = {};
   (Array.isArray(pendingIds) ? pendingIds : []).forEach(function (x) { pend[String(x)] = 1; });

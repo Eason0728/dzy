@@ -375,6 +375,20 @@ function engFinLeak_(st, projectId, text, extraOwners) {
   var r = engFinTextLeak_(String(text), { owners: ctx.owners });
   return r && r.ok ? null : r;
 }
+/** 防漏被擋時指出是哪一格（只有工程部打得到這些寫入；訊息只講「哪一格、哪一類」，不回被擋的那段字或名字）。
+ *  field：store_name／todo.text／why／change.title／vendor／defect.vendor／bill.note／owner.name；正向檢查的訊息在這裡補成白話，反向檢查（hits）保留 EngCalc 原訊息 */
+var ENG_LEAK_LABELS = { store_name: '店名', 'todo.text': '待辦名稱', why: '延後原因', 'change.title': '變更單標題', vendor: '廠商', 'defect.vendor': '缺失的廠商', 'bill.note': '請款備註', 'owner.name': '加盟主姓名' };
+var ENG_LEAK_WHAT = { amount: '金額', phone: '電話', owner: '加盟主的名字', vendor: '廠商名' };
+function engLeakAt_(err, field) {
+  if (!err || err.ok !== false || (err.error !== 'ops_text_leak' && err.error !== 'fin_text_leak')) return err;
+  err.field = field;
+  if (!err.hits) {
+    var who = err.error === 'fin_text_leak' ? '財務部' : '營運部';
+    var what = ENG_LEAK_WHAT[err.hit] || (err.error === 'fin_text_leak' ? '加盟主的名字或電話' : '金額、電話、廠商或加盟主的名字');
+    err.message = '『' + (ENG_LEAK_LABELS[field] || field) + '』裡不能寫' + what + '（' + who + '看得到這一格）';
+  }
+  return err;
+}
 /** 一個專案的完整 raw（工的視野；反向掃用）。storeName 有給就用它取代現在的店名（同一次存檔要改店名時） */
 function engRawFull_(c, st, proj, storeName) {
   var raw = engRawBuilder_(c, st, engNeeds_({ edit: true }))(proj);
@@ -428,17 +442,38 @@ function handleEngSetup_(token) {
 // 讀取
 // ============================================================
 
+/** 工程部（部門代號 eng，含兼任 extra_depts）在職同仁 [{emp, name}]：讀 engEnter_ 已經讀好的同仁名單（apvDirectory_／apvPerson_，emp 已轉成字串） */
+function engStaffList_(c) {
+  var out = [];
+  (c.people || []).forEach(function (p) {
+    if (p.status !== 'active' || !p.emp || !p.name) return;
+    if (p.dept === 'eng' || (p.extra || []).indexOf('eng') !== -1) out.push({ emp: String(p.emp), name: String(p.name) });
+  });
+  return out;
+}
+/** 開始正式使用的日期 YYYY-MM-DD（台北）：新的記在 live_at；沒有 live_at 的舊資料用 live 那一列的更新時間 */
+function engLiveAt_(st) {
+  if (!engLive_(st)) return '';
+  var a = engSetting_(st, 'live_at');
+  if (a && engDateOk_(String(a.value))) return String(a.value);
+  var l = engSetting_(st, 'live'), ms = l ? Date.parse(String(l.updated_at)) : NaN;
+  if (isNaN(ms)) return '';
+  var t = apvTaipei_(ms);
+  return t.y + '-' + t.m + '-' + t.d;
+}
+
 function handleEngMe_(token) {
   var c = engEnter_(token, 'any');
   if (!c.ok) return c;
   var st = engStore_();
   var r = c.roles;
   var info = {
-    today: c.today, roles: { edit: r.edit, ops: r.ops, fin: r.fin }, isAdmin: !!c.isAdmin, canUpload: r.edit, live: engLive_(st),
+    today: c.today, roles: { edit: r.edit, ops: r.ops, fin: r.fin }, isAdmin: !!c.isAdmin, canUpload: r.edit, live: engLive_(st), liveAt: engLiveAt_(st),
     stations: ENG_STATION_NAMES.slice(), depts: ENG_DEPTS.map(function (d) { return { code: d.code, name: d.name }; }),
     trades: ENG_TRADES.slice(), docCats: ENG_DOC_CATS.map(function (d) { return { code: d.code, name: d.name }; }),
     limits: { partBytes: 184320, photoMax: 184320, docMax: 20971520 }
   };
+  if (r.edit) info.staff = engStaffList_(c);   // 負責工程師選單用；營、財不算也不給（ENG_FIELDS.me 只有工有 staff）
   var data = engViewMe_(c.roles, info);   // 營、財不給 trades、docCats、limits，canUpload＝false（修正單 10；由 EngCalc 裁）
   if (!data) return engFail_('forbidden', '你沒有新店工程的權限');
   return { ok: true, data: data };
@@ -695,9 +730,9 @@ function handleEngProjectCreate_(token, p) {
     if (dup) { if (dup.ok) dup.data.project = engProjectView_(c, st, st.find('eng_projects', id)); return dup; }
     var ownerName = ow.owner && kind === '加盟店' ? ow.owner.name : '';
     var le = engOpsLeak_(st, '', name, [ownerName], []);
-    if (le) return le;
+    if (le) return engLeakAt_(le, 'store_name');
     var fe = engFinLeak_(st, '', name, [ownerName]);
-    if (fe) return fe;
+    if (fe) return engLeakAt_(fe, 'store_name');
     var tplItems = p.use_tpl === true ? engTplActive_(st) : [];
     var todoRows = [];
     var taken = {};
@@ -705,7 +740,7 @@ function handleEngProjectCreate_(token, p) {
     for (var i = 0; i < tplItems.length; i++) {
       var t = tplItems[i];
       var l2 = engOpsLeak_(st, '', t.text, [ownerName], []);
-      if (l2) return l2;
+      if (l2) return engLeakAt_(l2, l2.hit === 'owner' ? 'owner.name' : 'todo.text');   // 範本項目含加盟主姓名：要改的是姓名那一格
       var anchor = t.anchor_idx || null;
       todoRows.push({ id: engNewId_('ET', taken), project_id: id, seq: i + 1, dept: t.dept, text: t.text, anchor_idx: anchor, offset_days: anchor ? (t.offset_days || 0) : null,
         due: anchor ? engAddDays_(plans[anchor - 1], t.offset_days || 0) : plans[7], done_at: '', done_by: '', checker: 'eng', tpl_id: t.id });
@@ -753,15 +788,15 @@ function handleEngProjectSave_(token, p) {
     // 自由文字防漏（修正單 1、2）：新店名要過營、財的檢查；新加盟主姓名反向掃營、財看得到的文字
     if (has('store_name') && v.store_name !== proj.store_name) {
       var le = engOpsLeak_(st, proj.id, v.store_name, [newOwnerName], []);
-      if (le) return le;
+      if (le) return engLeakAt_(le, 'store_name');
       var fe = engFinLeak_(st, proj.id, v.store_name, [newOwnerName]);
-      if (fe) return fe;
+      if (fe) return engLeakAt_(fe, 'store_name');
     }
     if (newOwnerName && newOwnerName !== oldOwnerName) {
       var se = engScanOpsTexts_(c, st, proj, [newOwnerName], has('store_name') ? v.store_name : undefined);
-      if (se) return se;
+      if (se) return engLeakAt_(se, 'owner.name');
       var sf = engScanFinTexts_(c, st, proj, [newOwnerName], has('store_name') ? v.store_name : undefined);
-      if (sf) return sf;
+      if (sf) return engLeakAt_(sf, 'owner.name');
     }
     // 所有會回錯誤的檢查都在第一個寫入之前（回錯誤時一格都不能寫）
     if (has('origs') && st.all('eng_delays').some(function (d) { return d.project_id === proj.id; })) return engFail_('bad_state', '已經有延後紀錄，原訂日不能再改');
@@ -849,7 +884,7 @@ function engStationOp_(token, p, kind) {
     var r = engShift_(engStationsPlain_(rows), todos.map(function (t) {
       return { id: t.id, due: t.due, anchor_idx: t.anchor_idx, offset_days: t.offset_days, done_at: t.done_at, state: t.state };
     }), op, c.today);
-    if (!r || !r.ok) return r;
+    if (!r || !r.ok) return engLeakAt_(r, 'why');
     if (r.noop) return engOkWrite_(c, st, proj.id, proj.ver, proj);
     var now = engNowIso_();
     // 先寫只追加的紀錄，再改列
@@ -908,7 +943,7 @@ function handleEngTodoSave_(token, p) {
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
     if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
     var tg = engTodoGate_({ text: text, dept: dept, due: due }, engLeakCtx_(st, proj.id));   // bad_request／bad_dept／bad_date／ops_text_leak
-    if (!tg.ok) return tg;
+    if (!tg.ok) return engLeakAt_(tg, 'todo.text');
     var rows = engStationsOf_(st, proj.id);
     var plain = engStationsPlain_(rows);
     var now = engNowIso_();
@@ -1003,7 +1038,7 @@ function engTplReplace_(c, st, items, expectedVer) {
   if (engStr_(expectedVer) !== cur) return engFail_('conflict', '範本剛被別人改過，已更新成最新的', { current: { ver: cur, items: engTplActive_(st).map(engTplItemOut_) } });
   for (var i = 0; i < items.length; i++) {
     var le = engOpsLeak_(st, '', items[i].text, [], []);
-    if (le) return le;
+    if (le) { engLeakAt_(le, 'todo.text'); le.row = i + 1; return le; }   // row＝第幾項（從 1 起）
   }
   var now = engNowIso_(), taken = {};
   st.all('eng_tpl').forEach(function (t) { taken[t.id] = true; if (t.state === 'active') { t.state = 'void'; st.save('eng_tpl', t); } });
@@ -1127,9 +1162,11 @@ function handleEngChangeCreate_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var dup = engDupCreate_(c, st, 'eng_changes', id, proj);
     if (dup) return dup;
-    var fe = engFinLeak_(st, proj.id, title, []) || (vendor ? engFinLeak_(st, proj.id, vendor, []) : null);
-    if (fe) return fe;
-    if (vendor) { var se = engScanOpsTexts_(c, st, proj, [vendor]); if (se) return se; }   // 反向掃：新廠商名不能已出現在營運部看得到的文字（修正單 1b）
+    var fe = engFinLeak_(st, proj.id, title, []);
+    if (fe) return engLeakAt_(fe, 'change.title');
+    var fv = vendor ? engFinLeak_(st, proj.id, vendor, []) : null;
+    if (fv) return engLeakAt_(fv, 'vendor');
+    if (vendor) { var se = engScanOpsTexts_(c, st, proj, [vendor]); if (se) return engLeakAt_(se, 'vendor'); }   // 反向掃：新廠商名不能已出現在營運部看得到的文字（修正單 1b）
     var no = 0;
     st.all('eng_changes').forEach(function (x) { if (x.project_id === proj.id) { var n = Number(x.no); if (n > no) no = n; } });   // 作廢也佔號、被清掉的也佔，不重用
     var bound = engFilesTry_(c, st, p.quote_files, ['photo', 'doc'], 'change_quote', id, proj.id, '');
@@ -1162,10 +1199,10 @@ function handleEngChangeSave_(token, p) {
     if (g) return g.replay ? engOkWrite_(c, st, x.id, x.ver, proj, { dup: true }) : g;
     var gate = engChangeGate_('save', engChangePlain_(x), { amount: input.amount }, c.today);
     if (!gate.ok) return gate;
-    if (has('title') && input.title !== x.title) { var e1 = engFinLeak_(st, proj.id, input.title, []); if (e1) return e1; }
+    if (has('title') && input.title !== x.title) { var e1 = engFinLeak_(st, proj.id, input.title, []); if (e1) return engLeakAt_(e1, 'change.title'); }
     if (has('vendor') && input.vendor !== x.vendor && input.vendor) {
-      var e2 = engFinLeak_(st, proj.id, input.vendor, []); if (e2) return e2;
-      var e3 = engScanOpsTexts_(c, st, proj, [input.vendor]); if (e3) return e3;
+      var e2 = engFinLeak_(st, proj.id, input.vendor, []); if (e2) return engLeakAt_(e2, 'vendor');
+      var e3 = engScanOpsTexts_(c, st, proj, [input.vendor]); if (e3) return engLeakAt_(e3, 'vendor');
     }
     ['title', 'vendor', 'days', 'amount'].forEach(function (f) { if (has(f)) x[f] = input[f]; });
     engStampUpd_(c, x, p.req_id);
@@ -1300,7 +1337,7 @@ function handleEngBillAdd_(token, p) {
     var dup = engDupCreate_(c, st, 'eng_bills', id, proj);
     if (dup) return dup;
     var fe = note ? engFinLeak_(st, proj.id, note, []) : null;
-    if (fe) return fe;
+    if (fe) return engLeakAt_(fe, 'bill.note');
     var row = { id: id, project_id: proj.id, billed_on: p.billed_on, amount: p.amount, note: note, void_reason: '' };
     engStampNew_(c, st, row, 'active');
     st.add('eng_bills', row);
@@ -1459,6 +1496,12 @@ function handleEngHvStart_(token, p) {
   });
 }
 
+/** 第 5 站（點交）是不是已標完成 */
+function engHvStationDone_(st, proj) {
+  var done = false;
+  engStationsOf_(st, proj.id).forEach(function (x) { if (Number(x.idx) === 5 && x.done) done = true; });
+  return done;
+}
 function engOpenDefectsOf_(st, itemId) {
   return st.vis('eng_defects').filter(function (d) { return d.item_id === itemId && (d.state === 'open' || d.state === 'fixed'); });
 }
@@ -1488,6 +1531,8 @@ function handleEngHvItemSave_(token, p) {
       return engOkWrite_(c, st, id, ex.ver, proj);
     }
     if (!proj.hv_started_at) return engFail_('bad_state', '還沒開始點交');
+    var ag = engHvItemGate_('add', {}, {}, [], engHvStationDone_(st, proj));   // 第 5 站已標完成：不能再加項目（station_done）
+    if (!ag.ok) return ag;
     var seq = 0;
     st.vis('eng_hv_items').forEach(function (h) { if (h.project_id === proj.id && h.seq > seq) seq = h.seq; });
     var row = { id: id, project_id: proj.id, seq: seq + 1, area: area, name: name, result: 'todo', photos: [], checked_by: '', checked_at: '' };
@@ -1533,7 +1578,7 @@ function handleEngHvItemCheck_(token, p) {
     var g = engVerGate_(c, st, h, p, proj);
     if (g) return g.replay ? engOkWrite_(c, st, h.id, h.ver, proj, { dup: true }) : g;
     var gate = engHvItemGate_('check', engPickRow_(h, ['id', 'result', 'photos', 'state']), { result: p.result, photos: photos, defect: p.defect },
-      st.vis('eng_defects').filter(function (d) { return d.item_id === h.id && d.state !== 'void'; }).map(engDefectPlain_));
+      st.vis('eng_defects').filter(function (d) { return d.item_id === h.id && d.state !== 'void'; }).map(engDefectPlain_), engHvStationDone_(st, proj));   // 第 5 站已標完成：不能判有問題（station_done）
     if (!gate.ok) return gate;
     if (engOpenDefectsOf_(st, h.id).length) return engFail_('bad_state', '這一項還有沒複查通過的缺失');
     var df = null;
@@ -1544,7 +1589,7 @@ function handleEngHvItemCheck_(token, p) {
       if (engTextLen_(vendor) > 40) return engFail_('bad_request', '廠商名稱最多 40 字');
       if (due && !engDateOk_(due)) return engFail_('bad_date', '缺失期限日期格式錯誤');
       df = { text: text, vendor: vendor, due: due };
-      if (vendor) { var sv = engScanOpsTexts_(c, st, proj, [vendor]); if (sv) return sv; }   // 反向掃：缺失廠商名不能已出現在營運部看得到的文字
+      if (vendor) { var sv = engScanOpsTexts_(c, st, proj, [vendor]); if (sv) return engLeakAt_(sv, 'defect.vendor'); }   // 反向掃：缺失廠商名不能已出現在營運部看得到的文字
     }
     var bound = engFilesTry_(c, st, photos, ['photo'], 'hv_item', h.id, proj.id, '');
     if (!bound.ok) return bound;
@@ -1757,6 +1802,7 @@ function handleEngGoLive_(token, p) {
     var left = engTestRowsLeft_(st);
     if (left.total) return engFail_('test_rows_left', '還有 ' + left.total + ' 筆測試資料沒清掉，請先清除測試資料', { tables: left.tables });
     engSetSetting_(st, c, 'live', 'TRUE');
+    engSetSetting_(st, c, 'live_at', c.today);
     engLog_(st, c, 'engGoLive', '', '', '開始正式使用');
     return { ok: true, data: { live: true } };
   });

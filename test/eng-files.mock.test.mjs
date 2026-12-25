@@ -320,7 +320,8 @@ const ED1 = 'DZY901', ED2 = 'U:ue2';
   ok(eq(sb.engFileBackupList_(new Date(Date.parse(water) + 60000).toISOString(), [notBound]), []), '備份清單：pending 裡不是 bound 的不列');
   const f = new freshApp(); f.sheets.eng_files = null;
   delete f.sheets.eng_files;
-  ok(eq(f.sb.engFileBackupList_('', []), []), '備份清單：表還沒建 → 空陣列');
+  const nb = f.sb.engFileBackupList_('', []);
+  ok(nb && nb.ok === false && nb.error === 'not_inited' && !Array.isArray(nb), '備份清單：表還沒建 → not_inited（不是空陣列；2026-12-25 審查 NOTE 4：mini 端不會把它當成「已在用」而提早亮 eng_offsite_off）');
 }
 
 // ============================================================

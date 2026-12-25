@@ -913,6 +913,180 @@ const sumOf = (d) => d.sum;
   ok(!/ENG_FILES_H|ENG_FILES_/.test(top), '[載入順序] Eng.gs 頂層（載入當下就執行的 var）沒有引用 EngFiles.gs 的名稱');
 }
 
+// ════════════════════════════════════════════════════════════════════
+// 12. 本輪補強（2026-12-25）：點交完成後擋新增缺失、晚幾天不重複累加、負責工程師名單、正式使用日期、防漏指出哪一格
+// ════════════════════════════════════════════════════════════════════
+{
+  // NOTE 1：第 5 站（點交）已標完成 → 不能新增點交項目、不能把項目判有問題；取消完成後可以
+  const { w, P, setup, mkProj, get, rowsOf, snap } = fresh();
+  setup();
+  const pid = mkProj({ use_tpl: false });
+  let g = get(pid);
+  const hs = P('engHvStart', { project_id: pid, ver: g.ver, items: [{ area: '吧台', name: '檯面' }, { area: '倉庫', name: '門' }] });
+  ok(hs.ok, '[engHvStart] （前置）開始點交兩項', hs);
+  let items = hs.data.project.handover.items;
+  for (const it of items) {
+    const c = P('engHvItemCheck', { id: it.id, ver: it.ver, result: 'ok', photos: [w.upload('eng1')] });
+    ok(c.ok, '[engHvItemCheck] （前置）項目通過', c);
+  }
+  g = get(pid);
+  for (let i = 1; i <= 4; i++) { const r = P('engStationDone', { project_id: pid, idx: i, done: g.stations[i - 1].plan, ver: g.ver }); ok(r.ok, '[engStationDone] （前置）第 ' + i + ' 站完成', r); g = r.data.project; }
+  const d5 = P('engStationDone', { project_id: pid, idx: 5, done: '2026-12-24', ver: g.ver });
+  ok(d5.ok && d5.data.project.stations[4].done === '2026-12-24', '[engStationDone] （前置）點交全過、第 5 站標完成', d5);
+  items = get(pid).handover.items;
+  const ph = w.upload('eng1'), ph2 = w.upload('eng1');
+  const s0 = snap();
+  const addId = nid('EH');
+  const add1 = P('engHvItemSave', { id: addId, project_id: pid, area: '倉庫', name: '新增的一項' });
+  ok(add1.error === 'station_done' && add1.message === '點交這一站已經標完成，要先取消完成才能再加' && snap() === s0, '[engHvItemSave] 第 5 站已完成：新增點交項目 → station_done（白話 message），資料不變', add1);
+  const bad1 = P('engHvItemCheck', { id: items[0].id, ver: items[0].ver, result: 'bad', photos: [ph], defect: { text: '又發現刮痕' } });
+  ok(bad1.error === 'station_done' && snap() === s0 && rowsOf('eng_defects').length === 0, '[engHvItemCheck] 第 5 站已完成：判「有問題」→ station_done，沒有新缺失、第 5 站與項目都不變', bad1);
+  ok(get(pid).stations[4].done === '2026-12-24' && get(pid).handover.state === 'done', '[engHvItemCheck] 被擋之後：第 5 站仍完成、點交仍 done');
+  const same = P('engHvItemCheck', { id: items[0].id, ver: items[0].ver, result: 'ok', photos: [ph2] });
+  ok(same.ok, '[engHvItemCheck] 第 5 站已完成：重新判「沒問題」不擋（不會產生缺失）', same);
+  // 改項目名稱不是新增：不擋
+  const rn = P('engHvItemSave', { id: items[1].id, project_id: pid, area: '倉庫', name: '門（改名）', ver: items[1].ver });
+  ok(rn.ok, '[engHvItemSave] 第 5 站已完成：改既有項目名稱不擋', rn);
+  const un = P('engStationDone', { project_id: pid, idx: 5, done: '', ver: get(pid).ver });
+  ok(un.ok && un.data.project.stations[4].done === '', '[engStationDone] 取消第 5 站完成', un);
+  const add2 = P('engHvItemSave', { id: addId, project_id: pid, area: '倉庫', name: '新增的一項' });
+  ok(add2.ok, '[engHvItemSave] 取消完成後可以新增點交項目', add2);
+  const bad2 = P('engHvItemCheck', { id: items[0].id, ver: get(pid).handover.items.find((x) => x.id === items[0].id).ver, result: 'bad', photos: [w.upload('eng1')], defect: { text: '又發現刮痕' } });
+  ok(bad2.ok && rowsOf('eng_defects').length === 1, '[engHvItemCheck] 取消完成後可以判「有問題」並開缺失', bad2);
+}
+{
+  // NOTE 3：站點「晚幾天」取消完成再標完成不重複累加
+  const { P, setup, mkProj, get, rowsOf } = fresh();
+  setup();
+  const pid = mkProj({ use_tpl: false });
+  let g = get(pid);
+  for (let i = 1; i <= 3; i++) { const r = P('engStationDone', { project_id: pid, idx: i, done: g.stations[i - 1].plan, ver: g.ver }); g = r.data.project; }
+  const plan4 = g.stations[3].plan;   // 2026-12-21，今天 2026-12-24
+  const d1 = P('engStationDone', { project_id: pid, idx: 4, done: '2026-12-24', reason: '材料延遲到貨', ver: g.ver });
+  ok(d1.ok && d1.data.project.stations[3].late === 3 && d1.data.project.stations[3].plan === plan4, '[engStationDone] 第 4 站晚 3 天完成：late 3', d1);
+  const c1 = P('engStationDone', { project_id: pid, idx: 4, done: '', ver: d1.data.project.ver });
+  ok(c1.ok && c1.data.project.stations[3].late === 0 && c1.data.project.stations[3].done === '', '[engStationDone] 取消完成：晚的 3 天扣回來（late 0）', c1);
+  const d2 = P('engStationDone', { project_id: pid, idx: 4, done: '2026-12-24', reason: '材料延遲到貨', ver: c1.data.project.ver });
+  ok(d2.ok && d2.data.project.stations[3].late === 3, '[engStationDone] 再標完成：late 仍是 3，不是 6（審查 NOTE 3）', d2.data && d2.data.project.stations[3]);
+  const c2 = P('engStationDone', { project_id: pid, idx: 4, done: '', ver: d2.data.project.ver });
+  const d3 = P('engStationDone', { project_id: pid, idx: 4, done: '2026-12-22', reason: '改成 12/22 才完成', ver: c2.data.project.ver });
+  ok(d3.ok && d3.data.project.stations[3].late === 1, '[engStationDone] 取消後改標另一天（晚 1 天）：late 1', d3.data && d3.data.project.stations[3]);
+  // 之前延後預計日累積的 late 不會被取消完成扣掉
+  const pid2 = mkProj({ use_tpl: false });
+  let g2 = get(pid2);
+  const pl = P('engStationPlan', { project_id: pid2, idx: 1, plan: '2026-11-05', reason: '加盟主晚簽', ver: g2.ver });
+  ok(pl.ok && pl.data.project.stations[0].late === 2, '[engStationPlan] （前置）第 1 站預計日晚 2 天', pl);
+  const e1 = P('engStationDone', { project_id: pid2, idx: 1, done: '2026-11-05', ver: pl.data.project.ver });
+  const e2 = P('engStationDone', { project_id: pid2, idx: 1, done: '', ver: e1.data.project.ver });
+  ok(e1.ok && e2.ok && e2.data.project.stations[0].late === 2, '[engStationDone] 準時完成再取消：之前累積的 late 2 不動', e2.data && e2.data.project.stations[0]);
+}
+{
+  // 乙 5：engMe.staff（工程部同仁名單）只給工程部
+  const { w, P } = fresh();
+  w.post('engSetup', {}, w.admin);
+  const names = (r) => (r.data.staff || []).map((x) => x.name).sort();
+  const eng = P('engMe', {}, 'eng1');
+  ok(eng.ok && JSON.stringify(names(eng)) === JSON.stringify(['示範工程己', '示範工程師乙', '示範工程師甲']) && eng.data.staff.every((x) => typeof x.emp === 'string' && x.emp && Object.keys(x).sort().join() === 'emp,name'), '[engMe] 工程部：staff＝工程部在職同仁 {emp, name}（含沒被開權限的工程部同仁，不含營運、財務、行銷）', eng.data && eng.data.staff);
+  const adm = w.post('engMe', {}, w.admin);
+  ok(adm.ok && Array.isArray(adm.data.staff) && adm.data.staff.length === 3, '[engMe] 系統管理者也有 staff', adm.data && adm.data.staff);
+  for (const who of ['ops', 'fin', 'both']) {
+    const r = P('engMe', {}, who);
+    const j = JSON.stringify(r);
+    ok(r.ok && !('staff' in r.data) && !/示範工程|示範營運丙|示範財務丁|示範營財戊|示範行銷庚/.test(j), '[engMe] ' + who + '：沒有 staff 鍵、整包回應沒有任何同仁姓名', Object.keys(r.data));
+  }
+  // 篩選規則：在職、部門 eng 或兼任 eng；emp 是純數字也轉成字串
+  const sb = w.sb;
+  const people = [
+    { emp: 12345, name: '示範甲', status: 'active', dept: 'eng', extra: [] },
+    { emp: 'D2', name: '示範乙', status: 'active', dept: 'marketing', extra: ['eng'] },
+    { emp: 'D3', name: '示範丙', status: 'disabled', dept: 'eng', extra: [] },
+    { emp: 'D4', name: '示範丁', status: 'pending', dept: 'eng', extra: [] },
+    { emp: 'D5', name: '示範戊', status: 'active', dept: 'ops', extra: ['fin'] },
+    { emp: 'D6', name: '', status: 'active', dept: 'eng', extra: [] }
+  ];
+  const lst = sb.engStaffList_({ people });
+  ok(JSON.stringify(lst) === JSON.stringify([{ emp: '12345', name: '示範甲' }, { emp: 'D2', name: '示範乙' }]), '[engMe] staff 篩選：在職＋（部門 eng 或兼任 eng）；停用、待審、其他部門、沒名字的不列；emp 一律字串', lst);
+  // 用名單裡的人當負責工程師可存
+  const pm = eng.data.staff.find((x) => x.name === '示範工程師乙');
+  const pid = P('engProjectCreate', { id: nid('EP'), store_name: '示範竹北店', brand: 'mala', kind: '加盟店', budget: 1000, plans: DEMO_PLANS.slice(), pm_emp: pm.emp }, 'eng1');
+  ok(pid.ok && pid.data.project.pm === '示範工程師乙' && pid.data.project.pmEmp === pm.emp, '[engProjectCreate] 用 staff 的 emp 當負責工程師：存成功，專案回 pm 姓名與 pmEmp（只有工程部看得到 pmEmp）', pid.data && pid.data.project);
+  const opsView = P('engProjectGet', { id: pid.data.id }, 'ops');
+  ok(opsView.ok && !('pmEmp' in opsView.data) && !JSON.stringify(opsView).includes(pm.emp), '[engProjectGet] 營運部：沒有 pmEmp（員工編號）', opsView.data && Object.keys(opsView.data));
+}
+{
+  // 乙 6：開始正式使用的日期
+  const { w, P, setup } = fresh();
+  setup();
+  const before = P('engMe', {}, 'eng1');
+  ok(before.data.live === false && before.data.liveAt === '', '[engMe] 還沒正式使用：liveAt 空字串', before.data);
+  w.setToday('2026-12-30');
+  const gl = w.post('engGoLive', { confirm: '開始正式使用' }, w.admin);
+  ok(gl.ok && gl.data.live === true, '[engGoLive] 沒有測試資料可直接開始', gl);
+  w.setToday('2027-01-05');
+  for (const who of ['eng1', 'ops', 'fin']) { const r = P('engMe', {}, who); ok(r.data.live === true && r.data.liveAt === '2026-12-30', '[engMe] ' + who + '：liveAt＝按下「開始正式使用」那天（之後不會變）', r.data); }
+  ok(w.post('engGoLive', { confirm: '開始正式使用' }, w.admin).data.already === true && P('engMe', {}, 'eng1').data.liveAt === '2026-12-30', '[engGoLive] 再按一次：already，日期不變');
+  // 舊資料沒有 live_at：用 live 那一列的更新時間（台北日期）
+  const rows = w.app.sheets.eng_settings._rows();
+  const li = rows.findIndex((r) => String(r[0]).includes('live_at'));
+  ok(li > 0, '[engGoLive] 設定表有 live_at 一列');
+  w.app.sheets.eng_settings._data[li][0] = '"live_at_old"';
+  const me2 = P('engMe', {}, 'eng1');
+  ok(/^\d{4}-\d\d-\d\d$/.test(me2.data.liveAt) && me2.data.liveAt === '2026-12-30', '[engMe] 沒有 live_at 的舊資料：用 live 那一列的更新日當日期', me2.data);
+}
+{
+  // 乙 7：防漏被擋時指出是哪一格（field）＋白話 message；不回被擋的字
+  const { w, P, setup, mkProj, get } = fresh();
+  setup();
+  const SECRET = ['38,000', '示範加盟主甲', '0900-000-001', '示範水電行'];
+  const noEcho = (r) => !SECRET.some((x) => JSON.stringify(r).includes(x));
+  const F = (r, error, field) => r.ok === false && r.error === error && r.field === field && typeof r.message === 'string' && r.message.length > 6 && noEcho(r);
+  const base = { id: nid('EP'), store_name: '示範竹北店', brand: 'mala', kind: '加盟店', budget: 1000, owner: { name: '示範加盟主甲', phone: '0900-000-001' }, plans: DEMO_PLANS.slice() };
+  const c1 = P('engProjectCreate', Object.assign({}, base, { store_name: '示範竹北店 NT$38,000' }));
+  ok(F(c1, 'ops_text_leak', 'store_name') && c1.message === '『店名』裡不能寫金額（營運部看得到這一格）', '[engProjectCreate] 店名含金額 → field store_name＋白話 message（不回金額）', c1);
+  const c2 = P('engProjectCreate', Object.assign({}, base, { id: nid('EP'), store_name: '示範加盟主甲的店' }));
+  ok(F(c2, 'ops_text_leak', 'store_name') && /加盟主的名字/.test(c2.message), '[engProjectCreate] 店名含加盟主姓名 → field store_name', c2);
+  const pid = mkProj({ use_tpl: false });
+  let g = get(pid);
+  const w1 = P('engStationPlan', { project_id: pid, idx: 5, plan: '2027-01-25', reason: '追加 38,000 元', ver: g.ver });
+  ok(F(w1, 'ops_text_leak', 'why') && w1.message === '『延後原因』裡不能寫金額（營運部看得到這一格）', '[engStationPlan] 延後原因含金額 → field why', w1);
+  const w2 = P('engStationDone', { project_id: pid, idx: 1, done: '2026-11-10', reason: '示範加盟主甲晚簽', ver: g.ver });
+  ok(F(w2, 'ops_text_leak', 'why'), '[engStationDone] 晚完成原因含加盟主姓名 → field why', w2);
+  const t1 = P('engTodoSave', { id: nid('ET'), project_id: pid, text: '付 38,000 元', dept: 'eng', due: '2027-01-10' });
+  ok(F(t1, 'ops_text_leak', 'todo.text') && /待辦名稱/.test(t1.message), '[engTodoSave] 待辦名稱含金額 → field todo.text', t1);
+  const tp = P('engTplSave', { items: [{ text: '正常項目', dept: 'eng', anchorIdx: 1, offset: 0 }, { text: '付 38,000 元訂金', dept: 'fin', anchorIdx: 1, offset: 0 }], expected_ver: 'tpl-v1' });
+  ok(F(tp, 'ops_text_leak', 'todo.text') && tp.row === 2, '[engTplSave] 範本第 2 項含金額 → field todo.text、row 2', tp);
+  const ch1 = P('engChangeCreate', { id: nid('EC'), project_id: pid, title: '示範加盟主甲指定', amount: 100, vendor: '' });
+  ok(F(ch1, 'fin_text_leak', 'change.title') && /財務部/.test(ch1.message) && /標題/.test(ch1.message), '[engChangeCreate] 標題含加盟主姓名 → fin_text_leak field change.title', ch1);
+  const ch2 = P('engChangeCreate', { id: nid('EC'), project_id: pid, title: '加裝', amount: 100, vendor: '0900-000-001' });
+  ok(F(ch2, 'fin_text_leak', 'vendor') && /電話/.test(ch2.message), '[engChangeCreate] 廠商欄填電話 → fin_text_leak field vendor', ch2);
+  const okc = P('engChangeCreate', { id: nid('EC'), project_id: pid, title: '加裝', amount: 100, vendor: '示範水電行' });
+  ok(okc.ok, '[engChangeCreate] （前置）變更單廠商＝示範水電行', okc);
+  const ch3 = P('engChangeSave', { id: okc.data.id, ver: okc.data.ver, title: '示範加盟主甲指定' });
+  ok(F(ch3, 'fin_text_leak', 'change.title'), '[engChangeSave] 改標題含加盟主姓名 → field change.title', ch3);
+  const ch4 = P('engChangeSave', { id: okc.data.id, ver: okc.data.ver, vendor: '0900-000-001' });
+  ok(F(ch4, 'fin_text_leak', 'vendor'), '[engChangeSave] 改廠商填電話 → field vendor', ch4);
+  const b1 = P('engBillAdd', { id: nid('EB'), project_id: pid, billed_on: '2026-12-10', amount: 100, note: '示範加盟主甲代付' });
+  ok(F(b1, 'fin_text_leak', 'bill.note') && /請款備註/.test(b1.message), '[engBillAdd] 備註含加盟主姓名 → field bill.note', b1);
+  // 反向：新名字已出現在對方看得到的文字 → field 是「正在填的那一格」，hits 說明命中哪一段
+  const td = P('engTodoSave', { id: nid('ET'), project_id: pid, text: '聯絡示範新廠商', dept: 'eng', due: '2027-01-10' });
+  ok(td.ok, '[engTodoSave] （前置）待辦寫了「示範新廠商」');
+  const v1 = P('engChangeCreate', { id: nid('EC'), project_id: pid, title: '再加', amount: 100, vendor: '示範新廠商' });
+  ok(v1.ok === false && v1.error === 'ops_text_leak' && v1.field === 'vendor' && Array.isArray(v1.hits) && v1.hits[0].kind === 'todo', '[engChangeCreate] 反向：廠商名已出現在待辦 → field vendor、hits 指出是待辦', v1);
+  const og = get(pid);
+  const o1 = P('engProjectSave', { id: pid, ver: og.ver, owner: { name: '示範新廠商', phone: '0900-000-009' } });
+  ok(o1.ok === false && o1.error === 'ops_text_leak' && o1.field === 'owner.name' && o1.hits && o1.hits.length >= 1, '[engProjectSave] 反向：新加盟主姓名已出現在待辦 → field owner.name', o1);
+  // 缺失廠商
+  const hs = P('engHvStart', { project_id: pid, ver: get(pid).ver, items: [{ area: '吧台', name: '檯面' }] });
+  const it = hs.data.project.handover.items[0];
+  const d1 = P('engHvItemCheck', { id: it.id, ver: it.ver, result: 'bad', photos: [w.upload('eng1')], defect: { text: '刮痕', vendor: '示範新廠商' } });
+  ok(d1.ok === false && d1.error === 'ops_text_leak' && d1.field === 'defect.vendor', '[engHvItemCheck] 反向：缺失廠商名已出現在待辦 → field defect.vendor', d1);
+  // 範本項目含加盟主姓名 → 要改的是姓名那一格
+  const tpl = P('engTplSave', { items: [{ text: '聯絡示範加盟主乙', dept: 'eng', anchorIdx: 1, offset: 0 }], expected_ver: 'tpl-v1' });
+  ok(tpl.ok, '[engTplSave] （前置）範本一項含人名', tpl);
+  const c3 = P('engProjectCreate', Object.assign({}, base, { id: nid('EP'), owner: { name: '示範加盟主乙', phone: '0900-000-002' }, use_tpl: true }));
+  ok(c3.ok === false && c3.error === 'ops_text_leak' && c3.field === 'owner.name', '[engProjectCreate] 範本項目含加盟主姓名 → field owner.name', c3);
+}
+
 // ── 通用斷言收尾：全部回錯誤的寫入呼叫，前後快照都相同；32 支寫入每支至少一個錯誤案例被檢查 ──
 {
   const WRITE_ACTIONS = ALL_ACTIONS.filter((a) => READS.indexOf(a) === -1);

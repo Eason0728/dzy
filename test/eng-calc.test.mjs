@@ -217,6 +217,17 @@ isErr(C.engShift_(zlSt, [], { kind: 'plan', idx: 4, value: '2026-12-10', reason:
   ok(cancel.ok && cancel.stations[0].set.done === '' && cancel.todos.length === 0 && cancel.delay === null, '取消完成：不回推日期', cancel);
   ok(C.engShift_(st3, [], { kind: 'done', idx: 4, value: '2026-12-23' }, '2026-12-24').noop === true, '同一天重送標完成 → noop（冪等）');
   isErr(C.engShift_(st3, [], { kind: 'done', idx: 4, value: '2026-12-22' }, '2026-12-24'), 'station_done', '已完成的站換完成日要先取消');
+  // 審查 NOTE 3：晚完成記進該站 late；取消完成要扣回來，再標完成不重複累加
+  const stL = clone(st); stL[3].plan = '2026-12-20'; stL[3].late = 0;
+  const lateDone = C.engShift_(stL, [], { kind: 'done', idx: 4, value: '2026-12-23', reason: '材料延遲' }, '2026-12-24');
+  ok(lateDone.ok && lateDone.stations[0].set.late === 3 && lateDone.next[3].late === 3, 'NOTE3：晚 3 天完成 → late 3', lateDone);
+  const stL2 = clone(stL); stL2[3].done = '2026-12-23'; stL2[3].late = 3;
+  const lateCancel = C.engShift_(stL2, [], { kind: 'done', idx: 4, value: '' }, '2026-12-24');
+  ok(lateCancel.ok && lateCancel.stations[0].set.done === '' && lateCancel.stations[0].set.late === 0 && lateCancel.next[3].late === 0, 'NOTE3：取消完成 → late 扣回 0', lateCancel);
+  const stL3 = clone(stL2); stL3[3].late = 5;   // 之前改預計日已累積 2 天
+  eq(C.engShift_(stL3, [], { kind: 'done', idx: 4, value: '' }, '2026-12-24').stations[0].set, { done: '', late: 2 }, 'NOTE3：只扣標完成時加的 3 天，之前改預計日累積的 2 天留著');
+  const stL4 = clone(stL3); stL4[3].late = 5; stL4[3].done = '2026-12-19';   // 提早完成的站：取消完成不動 late
+  eq(C.engShift_(stL4, [], { kind: 'done', idx: 4, value: '' }, '2026-12-24').stations[0].set, { done: '' }, 'NOTE3：提早完成再取消：late 不動');
   const st4 = clone(st); st4[3].done = '2026-12-23';
   isErr(C.engShift_(st4, [], { kind: 'done', idx: 5, value: '2026-12-24', handoverState: 'doing' }, '2026-12-24'), 'handover_open', 'E 點交未完不能把第 5 站標完成');
   ok(C.engShift_(st4, [], { kind: 'done', idx: 5, value: '2026-12-24', handoverState: 'done', reason: 'x' }, '2026-12-24').ok, 'E 點交完成後可以標第 5 站');
@@ -386,6 +397,14 @@ const TODAY = '2026-12-24';
   isErr(C.engHvItemGate_('check', {}, { result: 'ok', photos: [] }), 'bad_request', '點交 ok 沒照片');
   isErr(C.engHvItemGate_('check', {}, { result: 'bad', photos: ['p'], defect: { text: ' ' } }), 'bad_request', '點交 bad 沒寫缺失');
   isOk(C.engHvItemGate_('check', {}, { result: 'bad', photos: ['p'], defect: { text: '刮痕' } }), '點交 bad 有照片有缺失');
+  // 審查 NOTE 1：第 5 站已完成（hvDone）→ 不能新增項目、不能判有問題；判沒問題不擋
+  isErr(C.engHvItemGate_('add', {}, {}, [], true), 'station_done', 'NOTE1：第 5 站已完成 → 不能新增點交項目');
+  isOk(C.engHvItemGate_('add', {}, {}, [], false), 'NOTE1：第 5 站還沒完成 → 可以新增');
+  isOk(C.engHvItemGate_('add', {}, {}, []), 'NOTE1：沒傳 hvDone（舊呼叫）＝不擋');
+  isErr(C.engHvItemGate_('check', {}, { result: 'bad', photos: ['p'], defect: { text: '刮痕' } }, [], true), 'station_done', 'NOTE1：第 5 站已完成 → 不能判有問題');
+  isOk(C.engHvItemGate_('check', {}, { result: 'ok', photos: ['p'] }, [], true), 'NOTE1：第 5 站已完成 → 判沒問題不擋');
+  isErr(C.engHvItemGate_('check', {}, { result: 'bad', photos: [], defect: { text: '刮痕' } }, [], true), 'bad_request', 'NOTE1：輸入不合時仍先回 bad_request（沒照片）');
+  eq(C.engHvItemGate_('add', {}, {}, [], true).message, '點交這一站已經標完成，要先取消完成才能再加', 'NOTE1：白話 message');
   // 修正單 6：點交不可靠作廢繞過
   isErr(C.engHvItemGate_('void', { id: 'i2' }, {}, [{ item_id: 'i2', state: 'fixed' }]), 'has_open_defect', '修正單 6：有等複查缺失的項目不能作廢');
   isErr(C.engHvItemGate_('void', { id: 'i2' }, {}, [{ item_id: 'i2', state: 'open' }]), 'has_open_defect', '有待修缺失的項目不能作廢');
@@ -492,7 +511,7 @@ for (const [name, fn] of Object.entries(VIEWS)) {
   else scan(`C ${name} 營：沒有金額、廠商、加盟主、0900-、只給工的值與鍵`, o, OPS_RULE);
   if (FIN_NULL.includes(name)) ok(f === null, `C ${name} 財 → null`, f);
   else scan(`C ${name} 財：沒有加盟主、待辦、時間線、日誌、點交、圖面`, f, name === 'engViewMe_' ? Object.assign({}, FIN_RULE, { noKeys: FIN_RULE.noKeys.filter((k) => k !== 'stations' && k !== 'live') }) : FIN_RULE);
-  scan(`C ${name} 工：白名單以外的 secretX 不漏`, e, { noVals: NEVER.filter((v) => !v.includes('VOID')), noKeys: ['secretX', 'path'] });
+  scan(`C ${name} 工：白名單以外的 secretX 不漏`, e, { noVals: NEVER.filter((v) => !v.includes('VOID') && v !== 'EMP-UQ-PM'), noKeys: ['secretX', 'path'] });   // EMP-UQ-PM＝pm_emp：2026-12-25 起工程部看得到（改負責工程師要預選）；營、財、營＋財的掃描仍在 NEVER 裡
   ok(J(a) === J(e) && J(a2) === J(e) || name === 'engAlerts_' || name === 'engViewMe_', `C ${name} 管（'*'／admin）＝三種都有`, { a, e });
   scan(`C ${name} 營＋財聯集：仍沒有加盟主、日誌、點交`, of, { noVals: OWNER_VALS.concat(EDIT_ONLY_VALS, NEVER), noKeys: ['owner', 'diary', 'handover', 'docs', 'ver', 'test', 'quoteFiles'] });
   for (const n of NONE) ok(fn(n) === null, `C ${name} 沒有 eng 權限 ${J(n)} → null`);
@@ -537,6 +556,13 @@ for (const [name, fn] of Object.entries(VIEWS)) {
   const meO = C.engViewMe_(R.ops, { today: TODAY, trades: ['水電'], docCats: [1], limits: {} });
   ok(meO.canUpload === false && !('trades' in meO) && !('docCats' in meO) && !('limits' in meO), '修正單 10：營的 engMe 不給 trades、docCats、limits，canUpload false', meO);
   ok(C.engViewMe_(R.admin, { trades: ['水電'] }).canUpload === true, '管可以上傳');
+  {
+    const info = { today: TODAY, live: true, liveAt: '2026-12-20', staff: [{ emp: 'D001', name: '示範工程師甲' }], trades: ['水電'] };
+    const me = C.engViewMe_(R.edit, info), mo = C.engViewMe_(R.ops, info), mf = C.engViewMe_(R.fin, info), mof = C.engViewMe_(R.opsfin, info);
+    ok(J(me.staff) === J(info.staff) && me.liveAt === '2026-12-20' && mo.liveAt === '2026-12-20' && mf.liveAt === '2026-12-20', 'engViewMe_：工有 staff；工、營、財都有 liveAt');
+    ok(!('staff' in mo) && !('staff' in mf) && !('staff' in mof) && !J([mo, mf, mof]).includes('示範工程師甲'), 'engViewMe_：營、財、營＋財沒有 staff，也沒有任何同仁姓名');
+    ok(C.engViewMe_(R.admin, info).staff.length === 1, 'engViewMe_：管有 staff');
+  }
   eq(C.engPick_({ a: 1, b: 2 }, ['b', 'c']), { b: 2 }, 'engPick_ 只挑清單內、src 有的鍵');
   const noDelete = SRC.split('\n').filter((l) => /\bdelete\s/.test(l));
   ok(noDelete.length === 0, '裁切不用 delete（黑名單）', noDelete);

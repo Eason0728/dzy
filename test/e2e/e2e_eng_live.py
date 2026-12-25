@@ -93,6 +93,10 @@ def run_engineer(env, browser, st):
     page.locator('[data-act="new-project"]').click()
     page.wait_for_selector('[name="store"]')
     fill(page, store='示範竹北店', budget='2800000', openDate='2027-04-30', ownerName='示範加盟主甲', ownerPhone='0900-000-001')
+    # 負責工程師：點選（名單來自後端 engMe.staff），不用打字
+    pm_chips = page.locator('.eng-chips[data-name="pm"] .eng-chip').all_inner_texts()
+    check('負責工程師是膠囊點選：有「先不選」與工程部同仁（甲、乙、己），沒有營運、財務同仁', '先不選' in pm_chips and all(n in pm_chips for n in ['示範工程師甲', '示範工程師乙', '示範工程己']) and not any('營運' in n or '財務' in n for n in pm_chips), pm_chips)
+    chip(page, 'pm', '示範工程師乙')
     ok_click(page)
     page.wait_for_function("document.body.innerText.indexOf('示範竹北店') >= 0 && document.querySelector('[data-act=\"proj-tab\"]')", timeout=15000)
     pid = pid_of(page)
@@ -100,6 +104,8 @@ def run_engineer(env, browser, st):
     st['pid'] = pid
     d = stations(env, 'eng1', pid)
     check('後端有這個專案、預算 2,800,000、八站', d['budget'] == 2800000 and len(d['stations']) == 8)
+    check('負責工程師存成「示範工程師乙」（pm_emp 是員工編號）', d['pm'] == '示範工程師乙' and d['pmEmp'] != '' and d['pmEmp'] != d['pm'], (d['pm'], d['pmEmp']))
+    check('專案頁顯示「負責 示範工程師乙」', '負責 示範工程師乙' in page.inner_text('.eng-root'))
     plan4 = d['stations'][3]['plan']
     plan3 = d['stations'][2]['plan']
 
@@ -122,6 +128,17 @@ def run_engineer(env, browser, st):
     check('後面的站跟著往後推', d2['stations'][3]['plan'] > plan4, (plan4, d2['stations'][3]['plan']))
     check('晚幾天由後端算（late>0）並顯示在專案卡', d2['late'] > 0 and ('晚 %d 天' % d2['late']) in page.inner_text('.eng-root'))
 
+    # 防漏：廠商欄寫了電話 → 後端擋，並指出是「廠商」這一格；紅框與游標落在那一格，標題欄不亮
+    H.open_view(env, page, NS + '?id=%s&tab=changes&form=chg-new' % pid)
+    fill(page, title='加一組插座', amt='38000', vendor='0900-123-456')
+    ok_click(page)
+    page.wait_for_selector('.eng-field.is-err', timeout=10000)
+    errs = page.evaluate("Array.from(document.querySelectorAll('.eng-field.is-err [name]')).map(e => e.name)")
+    check('防漏被擋：紅框只落在「廠商」這一格（不是標題、金額）', errs == ['vendor'], errs)
+    check('游標在那一格', page.evaluate("document.activeElement ? document.activeElement.name : ''") == 'vendor')
+    foot = page.inner_text('.eng-foot-n')
+    check('提示是白話：『廠商』裡不能寫電話（財務部看得到這一格），沒有把電話回給畫面以外', '廠商' in foot and '電話' in foot and '財務部' in foot, foot)
+    check('被擋的變更單沒有寫進去', len(stations(env, 'eng1', pid)['changes']) == 0)
     # 變更單
     H.open_view(env, page, NS + '?id=%s&tab=changes&form=chg-new' % pid)
     fill(page, title='加一組插座', amt='38000', vendor='示範水電行')
@@ -346,8 +363,10 @@ def run_admin(env, browser, st):
     fill(page, goConfirm='開始正式使用')
     page.locator('[data-act="live-go"]').click()
     confirm_yes(page)
-    page.wait_for_function("document.body.innerText.indexOf('已正式使用中') >= 0", timeout=15000)
+    page.wait_for_function("document.body.innerText.indexOf('已於') >= 0", timeout=15000)
     t = page.inner_text('.eng-root')
+    today = api(env, 'admin', 'engMe')['data']['today']
+    check('上線準備區顯示「已於 M/D 開始正式使用」（日期是按下去那天）', ('已於 %d/%d 開始正式使用' % (int(today[5:7]), int(today[8:10]))) in t, t[-200:])
     check('開始正式使用後：橫幅消失、兩顆按鈕收起來、只留「已正式使用」', '測試中：' not in t and page.locator('[data-act="live-purge"], [data-act="live-go"]').count() == 0)
     r = api(env, 'admin', 'engPurgeTest', {'confirm': '清除測試資料'})
     check('開始之後再清除：後端擋（already_live）', not r.get('ok') and r.get('error') == 'already_live', r)

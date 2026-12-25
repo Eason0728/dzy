@@ -8,7 +8,7 @@
  *  - 資料不遺失：每個寫入都帶規格要求的編號（新增類：前端先產生，重送同一個編號＝同一筆）、ver（修改類）、req_id（重送判斷）。
  *  - 回傳約定：讀取回資料（拿不到回 null／空）；寫入回
  *      { ok:true, id, ver, project?, dup? }
- *      { ok:false, code, error:'白話', conflict?, project?（conflict 時：最新的）, hits?, network?, dryrun? }
+ *      { ok:false, code, error:'白話', conflict?, project?（conflict 時：最新的）, hits?, field?（防漏：哪一格）, network?, dryrun? }
  *    錯誤的白話優先用後端的 message；網路斷線 network:true（表單要保留內容、重送用同一個 req_id）。
  * 寫入一律走 ctx.api.call（平台的試跑模式才攔得到）。
  */
@@ -45,6 +45,10 @@ export function normalize(r) {
   if (!isCode(r.error)) return { ok: false, network: true, code: 'network', error: NETWORK, detail: String(r.error || '') };
   const out = { ok: false, code: r.error, error: data.message || ERR_TEXT[r.error] || '沒成功，請再試一次', data };
   if (Array.isArray(data.hits)) out.hits = data.hits;
+  // 防漏（ops_text_leak／fin_text_leak）：後端指出是哪一格（store_name、todo.text、why、change.title、vendor、defect.vendor、bill.note、owner.name）；範本另有 row（第幾項）
+  const field = typeof data.field === 'string' ? data.field : typeof r.field === 'string' ? r.field : '';
+  if (field) out.field = field;
+  if (data.row !== undefined && data.row !== null) out.row = Number(data.row);
   if (r.error === 'conflict') out.conflict = true;
   return out;
 }
@@ -79,7 +83,7 @@ export async function boot(ctx, force) {
 export function viewerOf(me) {
   const roles = (me && me.roles) || {};
   return {
-    me, today: (me && me.today) || '', live: !!(me && me.live), isAdmin: !!(me && me.isAdmin), canUpload: !!(me && me.canUpload),
+    me, today: (me && me.today) || '', live: !!(me && me.live), liveAt: (me && me.liveAt) || '', isAdmin: !!(me && me.isAdmin), canUpload: !!(me && me.canUpload),
     eng: !!roles.edit, ops: !!roles.ops, fin: !!roles.fin,
     edit: !!roles.edit,
     todo: !!(roles.edit || roles.ops), tpl: !!roles.edit,
@@ -91,6 +95,8 @@ export const me = () => ME;
 /** 部門名稱 → 後端代號（engMe.depts） */
 export const deptCode = (name) => { const d = ((ME && ME.depts) || []).find((x) => x.name === name || x.code === name); return d ? d.code : ''; };
 export const deptList = () => ((ME && ME.depts) || []).map((x) => x.name);
+/** 工程部在職同仁 [{emp, name}]（engMe.staff，只有工程部拿得到；負責工程師選單用）。營運、財務沒有這個鍵 → 空陣列 */
+export const staffList = () => ((ME && Array.isArray(ME.staff)) ? ME.staff : []);
 export const tradeList = () => ((ME && ME.trades) || []);
 export const docCatList = () => ((ME && ME.docCats) || []);
 
@@ -205,13 +211,15 @@ const num = (v) => Number(v);
 /** v：{ id, store, brand(代號), kind, budget, ownerName, ownerPhone, plans[8], reqId } */
 export async function createProject(v) {
   const owner = v.kind === '加盟店' && String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : undefined;
-  return write('engProjectCreate', Object.assign({ id: v.id, store_name: String(v.store || '').trim(), brand: v.brand, kind: v.kind, budget: num(v.budget), plans: v.plans, use_tpl: true }, owner ? { owner } : {}));
+  const pm = String(v.pm || '').trim();
+  return write('engProjectCreate', Object.assign({ id: v.id, store_name: String(v.store || '').trim(), brand: v.brand, kind: v.kind, budget: num(v.budget), plans: v.plans, use_tpl: true }, owner ? { owner } : {}, pm ? { pm_emp: pm } : {}));
 }
-/** v：{ ver, reqId, store, brand, kind, budget, budgetReason, ownerName, ownerPhone } */
+/** v：{ ver, reqId, store, brand, kind, pm(員工編號，空＝不指定), budget, budgetReason, ownerName, ownerPhone } */
 export async function updateProject(id, v) {
   const owner = String(v.ownerName || '').trim() ? { name: String(v.ownerName).trim(), phone: String(v.ownerPhone || '').trim() } : undefined;
   const p = { id, ver: v.ver, req_id: v.reqId, store_name: String(v.store || '').trim(), brand: v.brand, kind: v.kind, budget: num(v.budget) };
   if (owner && v.kind === '加盟店') p.owner = owner;
+  if (v.pm !== undefined) p.pm_emp = String(v.pm || '').trim();   // 空字串＝先不指定
   if (v.budgetReason) { p.reason = v.budgetReason; p.budget_reason = v.budgetReason; }
   return write('engProjectSave', p);
 }

@@ -28,7 +28,7 @@ export const testBanner = (v) => (v && !v.live ? '<p class="eng-test" role="stat
 export function panel(v, st) {
   if (!v || !v.isAdmin) return '';
   if (v.live) {
-    return U.card(U.cardHead('上線準備', '只有系統管理者看得到') + `<div class="eng-pad eng-launch"><p><b>已正式使用中</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p></div>`);
+    return U.card(U.cardHead('上線準備', '只有系統管理者看得到') + `<div class="eng-pad eng-launch"><p><b>${v.liveAt && /^\d{4}-\d\d-\d\d$/.test(v.liveAt) ? `已於 ${Number(v.liveAt.slice(5, 7))}/${Number(v.liveAt.slice(8, 10))} 開始正式使用` : '已正式使用中'}</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p></div>`);
   }
   const lb = last();
   return U.card(U.cardHead('上線準備', '只有系統管理者看得到') + `<div class="eng-pad eng-launch" data-launch>

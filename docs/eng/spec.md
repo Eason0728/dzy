@@ -40,7 +40,7 @@
 
 | action | 讀寫 | 權限 | 輸入 | 輸出 |
 |---|---|---|---|---|
-| engMe | 讀 | 任一 eng 碼 | — | today, roles{edit,ops,fin}, isAdmin, canUpload, live, stations[8], depts[]；**只有工**另給 trades[], docCats[], limits{partBytes,photoMax,docMax}；營、財 canUpload=false〔修1-10〕（`engViewMe_` 裁） |
+| engMe | 讀 | 任一 eng 碼 | — | today, roles{edit,ops,fin}, isAdmin, canUpload, live, **liveAt**（`YYYY-MM-DD`，按「開始正式使用」那天；還沒開始＝空字串；舊資料沒記就用 live 那一列的更新日）, stations[8], depts[]；**只有工**另給 trades[], docCats[], limits{partBytes,photoMax,docMax}、**staff[{emp,name}]**（工程部 `eng`＋兼任 `extra_depts` 含 eng、狀態 active 的同仁，讀 `engEnter_` 已載入的同仁名單，emp 一律字串；負責工程師選單用，存 `pm_emp`）；營、財 canUpload=false〔修1-10〕、沒有 staff 鍵（`engViewMe_` 裁；專案的 `pmEmp` 同樣只有工） |
 | engProjectList | 讀 | 任一 | filter: live／done | kpis, rows[]（C 表裁切） |
 | engProjectGet | 讀 | 任一 | id | project（C 表裁切） |
 | engTodoList | 讀 | 工、營 | dept?, include_done? | items[]（跨專案，只算進行中專案） |
@@ -82,6 +82,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 
 登記：上表所有 action 進 `CODE_ALLOWED_ACTIONS`＋分派；**讀取 9 支**（engMe、engProjectList、engProjectGet、engTodoList、engTplGet、engDocFolders、engDocList、engAlerts、engHistory）進 app.json `readActions` 與 `platform/dryrun.js READ_ACTIONS.platform`；**只有 engAlerts** 進 batchRead 白名單（`CODE_BATCH_READ_ACTIONS`＝`dryrun.js BATCH_READ_ACTIONS`，純讀、不呼叫 UrlFetchApp）。engTplImport 的 preview 也不列讀取（同 mktplanImport）。
 
+防漏錯誤（ops_text_leak／fin_text_leak）另帶 **field**＝被擋的是哪一格（`store_name`、`todo.text`、`why`、`change.title`、`vendor`、`defect.vendor`、`bill.note`、`owner.name`；範本存檔另帶 `row`＝第幾項），message 白話指明那一格與哪一類（例「『延後原因』裡不能寫金額（營運部看得到這一格）」）；**不回被擋的那段字或名字**（反向檢查的 `hits[]` 標籤只回給工程部，這些寫入只有工打得到）。前端依 field 把游標與紅框放到那一格。
 共通錯誤碼（`{ok:false,error,message}`）：unauthorized、forbidden（沒有該權限碼）、not_inited、bad_request、not_found（含作廢／清掉的、或你看不到的）、conflict（ver 不符，附 `current`）、busy（拿不到鎖）。特有：reason_required、need_reason（改原預算沒寫原因）、station_done、station_order、handover_open、has_open_defect、amount_invalid、bad_amount（簽回會讓預估總額 <0）、bad_date（日期格式不對或超出允許範圍）、bad_dept、need_signed_file、not_signed、bad_state、ops_text_leak、fin_text_leak、test_rows_left、already_live、file_invalid、file_too_large、quota、disk_full。
 
 ## C. 三種身分各回哪些欄位
@@ -166,6 +167,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 簽回不分金額一律要檔（主管定案）；簽回時檔案綁成 change_signed，之後財讀得到。開單時的廠商報價單（quote_files）選填、只給工。
 
 點交：engHvStart（設 hv_started_at、建項目）→ 每項 engHvItemCheck：ok 要 ≥1 張照片；bad 要 ≥1 張照片＋defect.text，同時開一筆缺失 open（項目 result＝bad）。缺失 `open →(engDefectFix)→ fixed →(engDefectRecheck pass)→ closed`；複查不通過 `fixed → open`（note 必填）。某項的缺失全部 closed → 該項自動改 ok（`engHvItemAuto_`）。有 open 或 fixed 缺失的項目不能作廢（`has_open_defect`，防止靠作廢繞過複查）〔修1-6〕。engDefectFix 的 fixed_on ≤今天（bad_date）。
+**點交這一站（第 5 站）已標完成後**：新增點交項目（engHvItemSave 新增）、把項目判「有問題」（engHvItemCheck result bad，會開新缺失）一律擋 `station_done`，message「點交這一站已經標完成，要先取消完成才能再加」；判「沒問題」、改項目名稱不擋；判斷式在 `engHvItemGate_(…, hvDone)`（2026-12-25 審查 NOTE 1）。前端點交頁在該站完成時不顯示「有問題」鈕，改顯示這一句。
 **點交完成**＝已開始、項目 ≥1、全部 ok、沒有 open／fixed 缺失（`engHandoverState_` 算，回 `handover.state`＝todo／doing／done；作廢與 purged 的項目、缺失不算）。engStationDone 第 5 站（點交）在點交未完成時擋 handover_open。
 
 ## F. 延後連動（後端 `engShift_`，日曆天，不跳假日）
@@ -178,7 +180,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 5. 寫一列 eng_delays（含 moved 前後值）＋eng_log；專案 ver+1，被推的待辦各自 ver+1。
 
 **標完成 engStationDone(idx, done)**——**不論早晚都不推任何站與待辦**〔修1-16〕
-- done 晚於 plan → reason 必填（同上 1～200 字、過 ops_text_leak），該站 late += 差、why＝reason，寫一列 eng_delays（kind done、moved 空）；後面的站要不要跟著延，由工程師另外用 engStationPlan 改（要寫原因）。提早或準時完成：只記 done、不用原因。
+- done 晚於 plan → reason 必填（同上 1～200 字、過 ops_text_leak），該站 late += 差、why＝reason，寫一列 eng_delays（kind done、moved 空）；後面的站要不要跟著延，由工程師另外用 engStationPlan 改（要寫原因）。提早或準時完成：只記 done、不用原因。**取消完成**（done 空）時，把標完成當初加的晚幾天扣回該站 late（plan 在已完成時不能改，差得回來），再標完成不會重複累加（2026-12-25 審查 NOTE 3）；改預計日累積的 late 不動。
 - done 不可晚於今天（bad_date）、不可早於前一站完成日（station_order；前一站沒完成就不比）。**站點不要求照順序完成**〔修1-16〕。
 - 已完成的站：同一天重送＝什麼都不做；換別天＝station_done（要先取消完成）。取消完成（done 空）不回推日期、late 不退。
 - 第 5 站（點交）在點交未完成時擋 handover_open（E 節）。
@@ -227,6 +229,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 每日額度 | 每人每天 300 個檔、合計 400MB（`eng-files/quota.json`）；磁碟剩 <10GB 一律 disk_full |
 | 本機備份 | 04:30 增量 tar（上次之後新綁定的檔）到 `<dataDir>/eng-backup/eng-YYYYMMDD.tar`，含 manifest（檔號、sha256、綁到哪），留 30 份；同 apv.js runBackup 的水位＋pending 重試 |
 | 公司雲端 | 04:40 增量逐檔送 Google 雲端硬碟資料夾 `dzy-eng-files`（檔名 `<檔號>.<副檔名>`，不分享）：沿用 `kit/offsite/gdrive.js GDriveSink`（已授權、每日 05:30 異地備份在用，8MiB 分段續傳），用同一組 `~/offsite-backup/google/client.json`／`token.json`（範圍 drive.file、權限 600、同一個使用者跑）。GDriveSink 加一個選填參數 `nameRe`（沒給＝原行為）。送前先列一次雲端檔名，已有就跳過（冪等）；水位＋pending 與 apv offsite 相同。**不走照片庫的通用備份端**：它只收 jpg／png、一次 ≤8MB（`kit/gas/backup/Code.js:26-27,66-67`），改它是紅燈第 7 條；**不併進每日加密整包**：整包保留 30 日＋13 月，大檔會被存 43 份 |
+| 雲端保留空間 | 送雲端前先查雲端硬碟剩餘空間（GDriveSink 既有的 `checkSpace`，`about?fields=storageQuota`）：剩餘 < 這批要送的大小＋**保留 5GB**（常數 `ENG_OFFSITE_MIN_FREE_GB_DEFAULT`，環境變數 `ENG_OFFSITE_MIN_FREE_GB` 可覆寫，小數可）就**整批不送**、記 `offsiteErr=NO_SPACE`、health 亮 `eng_offsite_error`（soft）。為的是工程檔案（永不刪）不把空間吃到讓 05:30 每日整包異地備份 E_NO_SPACE。每日整包備份的程式與行為不動（2026-12-25 審查 NOTE 6） |
 | health | eng_offsite_off、eng_offsite_stale（48 小時沒送完）、eng_backup_problem 第一批先列 **soft**（只列原因、不讓 update-all 退版），穩定一個月再升 warn |
 | 還原步驟 | ①本機：從 eng_files 查該檔的綁定日，`tar -tf eng-YYYYMMDD.tar` 列出找到 `files/<檔號>.pdf` → `tar -xf … files/<檔號>.pdf -C <暫存>` → `shasum -a 256` 對 manifest。②雲端：`node apps/dzy-platform/tools/eng-restore.js --id <檔號> --dest <暫存>`（GDriveSink.get，比對 eng_files 的 sha256）。驗收：上線當天把測試上傳的一個 PDF 從雲端還原到 scratchpad 比對 sha256，**不覆蓋正式檔** |
 
@@ -366,3 +369,16 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | N11 | KPI 形狀 | firstOpen＝{id, store, open}（進行中最早開幕）；late[]＝{id, store, late}（只列 late>0） | 原文只有鍵名 |
 | N12 | 清單 KPI 怎麼算 | 只用該身分讀得到的那幾塊算（營不碰 changes／bills、財不碰 todos），算完再依白名單挑 | 與 C.4「營、財的路徑不讀」一致，測試用 getter 驗證 |
 | N13 | 驗收後補強（2026-12-25） | ①所有會回錯誤的檢查都在第一個寫入之前（回錯誤＝eng_* 一格都沒變；eng.mock 用前後全表快照通用斷言涵蓋 32 支寫入）②`eng_files` 表頭在函式內取 `ENG_FILES_H`，Eng／EngCalc／EngFiles 三檔不論載入順序都能跑 ③`engVerCheck_`、`engHvStartGate_` 的 req_id 重送要求同一人 ④缺失（eng_defects）的廠商名也算廠商名：待辦、延後原因等營運部看得到的字不能寫；寫缺失廠商前反向掃營運部可見文字 ⑤電話樣式分隔符、中文大寫金額如上 | 防漏與資料不遺失 |
+
+### N14. 2026-12-25 審查建議與畫面缺口補強（fix2）
+
+| 項 | 做法 |
+|---|---|
+| 審查 NOTE 1 | 第 5 站完成後擋新增點交項目、判有問題（`station_done`）；見 E 節 |
+| 審查 NOTE 3 | 取消完成扣回晚完成的天數；見 F 節 |
+| 審查 NOTE 4 | `engFileBackupList_` 在 `eng_files` 還沒建時回 `{ok:false,error:'not_inited'}`（原回空陣列，mini 端把「問到空清單」當成已在用，提早亮 `eng_offsite_off`）；mini 端 NOT_DEPLOYED 本來就吞 not_inited，未初始化＝health 不多任何原因 |
+| 審查 NOTE 6 | 雲端保留 5GB；見 H 節 |
+| 負責工程師 | engMe.staff＋專案 `pmEmp`（工）；前端用膠囊點選（含「先不選」），名單空時顯示「工程部還沒有同仁」；目前負責人不在名單（離職、調部門）也列出來，免得存檔被清成空 |
+| 正式使用日期 | engGoLive 另記設定 `live_at`；engMe.liveAt；上線準備區顯示「已於 M/D 開始正式使用」 |
+| 防漏指出哪一格 | 錯誤多 field（B 節）；範本項目含加盟主姓名時 field＝`owner.name`（要改的是姓名那一格） |
+| 沒修（主管決定或只是提醒） | NOTE 5、7、8、9、10、11、12、13、14、15、16；NOTE 2（ai-help 合併後已全過）不用修 |

@@ -7,6 +7,9 @@ import { world as W, put, get, state } from './e2e/eng_backend.mjs';
 import * as S from '../modules/eng-shared/store.js';
 import * as F from '../modules/eng-shared/files.js';
 import * as C from '../modules/eng-shared/calc.js';
+import * as LAUNCH from '../modules/eng-shared/launch.js';
+import HANDOVER from '../modules/eng-shared/sec-handover.js';
+import { HV_LOCK_MSG } from '../modules/eng-shared/consts.js';
 
 let passed = 0;
 let failed = 0;
@@ -400,10 +403,67 @@ await t('上線準備：確認字樣不對 → 後端擋；清除→復原→再
   assert.equal((await S.listProjects()).live.length, 0);
   const g = await S.goLive('開始正式使用');
   assert.equal(g.ok, true, JSON.stringify(g));
-  assert.equal((await S.boot(ctxOf('admin'), true)).v.live, true);
+  const bt = await S.boot(ctxOf('admin'), true);
+  assert.equal(bt.v.live, true);
+  assert.equal(bt.v.liveAt, bt.v.today, '開始正式使用的日期＝今天');
+  const md = Number(bt.v.today.slice(5, 7)) + '/' + Number(bt.v.today.slice(8, 10));
+  assert.ok(LAUNCH.panel(bt.v, {}).includes('已於 ' + md + ' 開始正式使用'), '上線準備區顯示「已於 M/D 開始正式使用」');
+  assert.ok(LAUNCH.panel(Object.assign({}, bt.v, { liveAt: '' }), {}).includes('已正式使用中'), '舊資料沒有日期：維持「已正式使用中」');
   const c = await S.purgeTest('清除測試資料');
   assert.equal(c.ok, false);
   assert.equal(c.code, 'already_live');
+});
+
+// ── 2026-12-25 補強：負責工程師名單、防漏指出哪一格、點交完成後的畫面、正式使用日期 ──
+await t('負責工程師：工程部有 staff 名單（點選用），營運部、財務部沒有；建專案帶 pm_emp、改專案可清空', async () => {
+  await as('eng1');
+  const names = S.staffList().map((x) => x.name).sort();
+  assert.deepEqual(names, ['示範工程己', '示範工程師乙', '示範工程師甲']);
+  assert.ok(S.staffList().every((x) => typeof x.emp === 'string' && x.emp));
+  await as('ops'); assert.deepEqual(S.staffList(), []);
+  await as('fin'); assert.deepEqual(S.staffList(), []);
+  await as('eng1');
+  const pm = S.staffList().find((x) => x.name === '示範工程師乙');
+  const id = nid('EP');
+  const r = await S.createProject({ id, store: '示範新竹店', brand: 'mala', kind: '直營店', pm: pm.emp, budget: '1000', plans: PLANS });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(last('engProjectCreate').payload.pm_emp, pm.emp);
+  assert.equal(r.project.pm, '示範工程師乙');
+  assert.equal(r.project.pmEmp, pm.emp);
+  const none = await S.createProject({ id: nid('EP'), store: '示範苗栗店', brand: 'mala', kind: '直營店', pm: '', budget: '1000', plans: PLANS });
+  assert.equal(none.ok, true);
+  assert.equal('pm_emp' in last('engProjectCreate').payload, false, '先不選＝不送 pm_emp');
+  const up = await S.updateProject(id, { ver: r.project.ver, reqId: S.newReq(), store: '示範新竹店', brand: 'mala', kind: '直營店', pm: '', budget: '1000' });
+  assert.equal(up.ok, true, JSON.stringify(up));
+  assert.equal(last('engProjectSave').payload.pm_emp, '');
+  assert.equal(up.project.pm, '');
+  assert.equal(up.project.pmEmp, '');
+});
+await t('防漏：錯誤帶 field（哪一格）與白話 message；前端 store 原樣給表單', async () => {
+  await as('eng1');
+  const mp = await S.createProject({ id: nid('EP'), store: '示範竹南店', brand: 'mala', kind: '加盟店', budget: '1000', plans: PLANS });
+  assert.equal(mp.ok, true, JSON.stringify(mp));
+  const PID = mp.id;
+  const r = await S.saveTodo(PID, { id: nid('ET'), text: '打給 0900-000-001', dept: 'ops', due: '2027-01-05', reqId: S.newReq() });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'ops_text_leak');
+  assert.equal(r.field, 'todo.text');
+  assert.ok(/待辦名稱/.test(r.error) && !/0900/.test(r.error), r.error);
+  const p = await S.getProject(PID);
+  const u = await S.updateProject(PID, { ver: p.ver, reqId: S.newReq(), store: '示範竹北店 NT$38,000', brand: 'mala', kind: '加盟店', budget: '1000' });
+  assert.equal(u.ok, false);
+  assert.equal(u.field, 'store_name');
+});
+await t('點交畫面：第 5 站已完成 → 不顯示「有問題」，改一行說明；沒完成才有「有問題」', async () => {
+  const items = [{ id: 'EH-1', area: '吧台', name: '檯面', ok: false, bad: false, ver: 1 }];
+  const mk = (done) => ({ id: 'EP-1', ver: 1, handover: { state: 'doing', date: '2027-01-12', items, defects: [] }, c: { stations: { list: [0, 1, 2, 3, 4].map((i) => ({ idx: i + 1, done: i === 4 ? done : '2026-12-01' })) } } });
+  const v = { edit: true };
+  const open = HANDOVER.page(mk(''), v, {});
+  assert.ok(open.includes('ho-bad') && !open.includes(HV_LOCK_MSG));
+  const shut = HANDOVER.page(mk('2026-12-24'), v, {});
+  assert.ok(!shut.includes('ho-bad') && shut.includes(HV_LOCK_MSG) && shut.includes('ho-ok'), '只剩拍照確認');
+  const done = HANDOVER.page(Object.assign(mk('2026-12-24'), { handover: { state: 'done', date: '2027-01-12', items, defects: [] } }), v, {});
+  assert.ok(done.includes(HV_LOCK_MSG));
 });
 
 // ── 首頁提醒 ──

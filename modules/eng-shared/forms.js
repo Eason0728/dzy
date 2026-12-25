@@ -23,7 +23,7 @@ import * as Store from './store.js';
 import * as Draft from './draft.js';
 import * as Up from './uploader.js';
 import { defaultPlans } from './sched.js';
-import { STATIONS, BRANDS, KINDS } from './consts.js';
+import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG } from './consts.js';
 
 const E = U.esc;
 const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d]/g, '')) || 0;
@@ -34,11 +34,20 @@ const dateIn = (name, o) => U.input(name, { type: 'date', attrs: o || {} });
 
 /* ───────────────────────── 共用的欄位 ───────────────────────── */
 
-const projFields = (withDates) => [
+/** 負責工程師：點選（膠囊），不用打字。名單來自 engMe.staff；「先不選」也是一個選項；目前的人不在名單裡（離職、調部門）還是列出來，免得存檔時被清掉 */
+const pmField = (extra) => {
+  const list = Store.staffList().map((x) => ({ v: x.emp, text: E(x.name) }));
+  if (extra && extra.emp && !list.some((x) => x.v === extra.emp)) list.push({ v: extra.emp, text: E(extra.name || extra.emp) });
+  if (!list.length) return U.field(`負責工程師${opt('可不選')}`, U.note('工程部還沒有同仁') + '<input type="hidden" name="pm">', '先不選也可以，之後再補');
+  return U.field(`負責工程師${opt('可不選')}`, U.chips([{ v: '', text: '先不選' }].concat(list), { name: 'pm' }), '點一下選人；選錯了點「先不選」');
+};
+
+const projFields = (withDates, pmExtra) => [
   U.card(
     U.field('店名', U.input('store', { placeholder: '例：示範竹北店' }), '新店還不在門市名單也沒關係，先照招牌寫；營運部與財務部也看得到店名') +
     U.field('品牌', U.chips(BRANDS, { name: 'brand' })) +
-    U.field('類型', U.chips(KINDS, { name: 'kind' })), 'eng-form'),
+    U.field('類型', U.chips(KINDS, { name: 'kind' })) +
+    pmField(pmExtra), 'eng-form'),
   U.card(
     U.field('原預算（元）', num('budget', '例：2800000'), withDates ? '簽約時的金額' : '改原預算，預估總額會跟著變') +
     (withDates ? '' : U.field('為什麼改原預算', U.textarea('budgetReason', { rows: 2, placeholder: '例：加盟主追加設備' }), '改了原預算一定要寫原因，會記在操作紀錄', { when: 'budgetChanged=1' }) + '<input type="hidden" name="budgetChanged">') +
@@ -81,6 +90,8 @@ const todoFields = () => U.card(
   U.field('期限', dateIn('due')), 'eng-form');
 const todoMissing = (v) => (!v.text ? '還沒寫待辦名稱' : !v.dept ? '還沒選負責部門' : !v.due ? '還沒選期限' : '');
 const TODO_LEAK = { ops_text_leak: [['text', '待辦名稱']] };
+/** 後端防漏回的 field → 這張表單上的輸入框名稱（有對到就只標那一格、把游標放進去；沒對到才退回上面各表單 leak 清單的「可能的幾格」） */
+const LEAK_INPUT = { store_name: 'store', 'owner.name': 'ownerName', 'todo.text': 'text', why: 'reason', 'change.title': 'title', vendor: 'vendor', 'defect.vendor': 'vendor', 'bill.note': 'note' };
 
 /* ───────────────────────── 各張表單 ───────────────────────── */
 
@@ -90,13 +101,13 @@ export const FORMS = {
     load: async () => ({}),
     back: () => ({ params: {} }), backText: () => '全部專案',
     html: () => projFields(true),
-    initial: (env) => ({ brand: BRANDS[0].v, kind: KINDS[0], signDate: env.v.today }),
+    initial: (env) => ({ brand: BRANDS[0].v, kind: KINDS[0], signDate: env.v.today, pm: '' }),
     missing: (v) => projMissing(v, true),
     leak: { ops_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']], fin_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']] },
     submit: (v, env, d, up, h) => {
       const plans = defaultPlans(v.signDate || env.v.today, v.openDate);
       if (!plans) return { ok: false, error: '日期不對：開幕日要在簽約日之後' };
-      return Store.createProject({ id: h.id('EP'), store: v.store, brand: v.brand, kind: v.kind, budget: money(v.budget), ownerName: v.ownerName, ownerPhone: v.ownerPhone, plans });
+      return Store.createProject({ id: h.id('EP'), store: v.store, brand: v.brand, kind: v.kind, pm: v.pm, budget: money(v.budget), ownerName: v.ownerName, ownerPhone: v.ownerPhone, plans });
     },
     done: (res) => ({ toast: '專案建好了，檢核表已經帶進來', params: { id: res.id } })
   },
@@ -104,12 +115,12 @@ export const FORMS = {
     title: () => '改基本資料', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env), backText: (env, p) => p.store,
-    html: () => projFields(false),
-    initial: (env, p) => ({ store: p.store, brand: p.brandCode, kind: p.kind, budget: String(p.budget), ownerName: p.owner ? p.owner.name : '', ownerPhone: p.owner ? p.owner.phone : '' }),
+    html: (env, p) => projFields(false, p && p.pmEmp ? { emp: p.pmEmp, name: p.pm } : null),
+    initial: (env, p) => ({ store: p.store, brand: p.brandCode, kind: p.kind, pm: p.pmEmp || '', budget: String(p.budget), ownerName: p.owner ? p.owner.name : '', ownerPhone: p.owner ? p.owner.phone : '' }),
     change: (box, env, p) => { const h = box.querySelector('[name=budgetChanged]'); const b = box.querySelector('[name=budget]'); if (h && b) { h.value = String(money(b.value)) !== String(p.budget) ? '1' : ''; U.syncWhen(box); } },
     missing: (v, p) => (projMissing(v, false) || (String(money(v.budget)) !== String(p.budget) && !v.budgetReason ? '改了原預算，要寫原因' : '')),
     leak: { ops_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']], fin_text_leak: [['store', '店名'], ['ownerName', '加盟主姓名']] },
-    submit: (v, env, p, up, h) => Store.updateProject(p.id, { ver: p.ver, reqId: h.reqId, store: v.store, brand: v.brand, kind: v.kind, budget: money(v.budget), budgetReason: String(money(v.budget)) !== String(p.budget) ? v.budgetReason : '', ownerName: v.ownerName, ownerPhone: v.ownerPhone }),
+    submit: (v, env, p, up, h) => Store.updateProject(p.id, { ver: p.ver, reqId: h.reqId, store: v.store, brand: v.brand, kind: v.kind, pm: v.pm, budget: money(v.budget), budgetReason: String(money(v.budget)) !== String(p.budget) ? v.budgetReason : '', ownerName: v.ownerName, ownerPhone: v.ownerPhone }),
     done: (res, env) => ({ toast: '改好了', params: { id: env.params.id } })
   },
   'chg-new': {
@@ -302,7 +313,7 @@ export const FORMS = {
         U.field(`哪天以前修好${opt('可不選')}`, dateIn('due')) +
         U.field('拍下來', U.uploadBox('拍照或選照片', '至少一張', 'photos', { accept: 'image/*', kind: 'photo' })), 'eng-form'),
     initial: (env) => ({ item: env.params.item || '' }),
-    missing: (v, p, up) => (!v.item ? '還沒選是哪一項' : !v.text ? '還沒寫哪裡有問題' : up.ok < 1 ? '還沒拍照' : ''),
+    missing: (v, p, up) => (p.c.stations && p.c.stations.list[4] && p.c.stations.list[4].done ? HV_LOCK_MSG : !v.item ? '還沒選是哪一項' : !v.text ? '還沒寫哪裡有問題' : up.ok < 1 ? '還沒拍照' : ''),
     submit: (v, env, p, up, h) => { const it = p.handover.items.find((x) => x.id === v.item); return it ? Store.reportDefect(it, { ver: it.ver, photos: up.ids, text: v.text, vendor: v.vendor, due: v.due, reqId: h.reqId }) : { ok: false, error: '找不到這一項' }; },
     done: () => ({ toast: '缺失記下了，修好之後再來複查' })
   },
@@ -451,8 +462,14 @@ export async function page(env) {
       okBtn.classList.toggle('btn-secondary', !!m);
       if (rmWrap && def.remove && def.remove.when) rmWrap.hidden = !def.remove.when(vals(), data);
     };
-    const markLeak = (code) => {
+    const markLeak = (code, field) => {
       box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
+      const hit = field && LEAK_INPUT[field] ? box.querySelector(`[name="${LEAK_INPUT[field]}"]`) : null;
+      if (hit && hit.closest('.eng-field')) {
+        hit.closest('.eng-field').classList.add('is-err');
+        try { hit.focus(); if (hit.scrollIntoView) hit.scrollIntoView({ block: 'center' }); } catch (_) { /* 沒有畫面環境 */ }
+        return '';   // 後端的 message 已經講了是哪一格
+      }
       const list = (def.leak && def.leak[code]) || [];
       list.forEach(([name]) => { const el = box.querySelector(`[name="${name}"]`); if (el && el.closest('.eng-field')) el.closest('.eng-field').classList.add('is-err'); });
       return list.map(([, lab]) => `「${lab}」`).join('、');
@@ -505,7 +522,7 @@ export async function page(env) {
       }
       let msg = r.error || '存不進去，再試一次';
       if (r.code === 'ops_text_leak' || r.code === 'fin_text_leak') {
-        const labs = markLeak(r.code);
+        const labs = markLeak(r.code, r.field);
         if (labs) msg = `${msg}　請看 ${labs}`;
       }
       say(msg);

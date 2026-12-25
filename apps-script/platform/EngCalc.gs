@@ -76,8 +76,9 @@
  *       text 空＝bad_request；dept 不在 ENG_DEPTS＝bad_dept；due 非日期＝bad_date；text 夾帶＝ops_text_leak
  *   engHandoverState_(startedAt, items, defects) → 'todo'|'doing'|'done'   // done＝已開始、項目≥1、全 ok、沒有 open／fixed 缺失
  *   engHvStartGate_(project, reqId[, actor]) → {ok:true} | {ok:true, replay:true} | 錯誤 bad_state   // 已開始＋同 req_id＝重送
- *   engHvItemGate_(action, item, input, defects) → {ok:true} | 錯誤
- *       'check' input {result:'ok'|'bad', photos[], defect?{text}} → 少照片／bad 沒寫缺失＝bad_request
+ *   engHvItemGate_(action, item, input, defects, hvDone?) → {ok:true} | 錯誤        // hvDone＝第 5 站（點交）已標完成（Eng.gs 讀站點傳進來；沒傳＝不擋）
+ *       'add'   → hvDone＝station_done（點交這一站已經標完成，要先取消完成才能再加）
+ *       'check' input {result:'ok'|'bad', photos[], defect?{text}} → 少照片／bad 沒寫缺失＝bad_request；result 'bad' 且 hvDone＝station_done（判沒問題不擋）
  *       'void'  → 該項還有 open／fixed 缺失＝has_open_defect
  *   engDefectGate_(action, defect, input, today) → {ok:true, state:'<新狀態>'} | 錯誤
  *       'fix'（open→fixed；input.fixed_on 非日期／>today＝bad_date）／'recheck'（fixed→closed；input.pass=false → open，
@@ -101,7 +102,7 @@
  *   engViewChange_(roles, change, today, files?) → 物件 | null       // 只有營＝null
  *   engViewBill_(roles, bill) → 物件 | null                          // 只有營＝null
  *   engViewStation_(roles, station, today) → 物件 | null            // 只有財＝null
- *   engViewMe_(roles, info) → engMe 的 data | null                  // info＝Eng.gs 組好的完整 engMe；營、財不給 trades／docCats／limits
+ *   engViewMe_(roles, info) → engMe 的 data | null                  // info＝Eng.gs 組好的完整 engMe；營、財不給 trades／docCats／limits／staff；liveAt（開始正式使用的日期）三種都給
  *
  * 【自由文字防漏】（盡力而為；真正的保證是營、財的讀取路徑拿不到那些欄位）
  *   engTextLeak_(text, ctx) → {ok:true} | 錯誤 ops_text_leak（多帶 hit:'amount'|'phone'|'owner'|'vendor'）
@@ -125,6 +126,11 @@
  *   engHvStart：engHvStartGate_；engHvItemCheck／Void：engHvItemGate_；engDefectFix／Recheck：engDefectGate_ → engHvItemAuto_
  *
  * 【介面變更紀錄】
+ *   2026-12-25 審查建議與畫面缺口（fix2）：
+ *     - engHvItemGate_ 多第 5 參數 hvDone、多 'add'：第 5 站（點交）已完成時，新增點交項目與判「有問題」擋 station_done。
+ *     - engShift_ kind 'done' 取消完成：標完成時晚了幾天（plan→done 的差，>0）就把該站 late 扣回來（set 多 late），再標完成不重複累加。
+ *     - ENG_FIELDS.me 多 liveAt（三種身分）、staff（只有工）；ENG_FIELDS.project.edit 多 pmEmp（負責工程師的員工編號，營、財沒有）。
+ *     - 防漏錯誤（ops_text_leak／fin_text_leak）的 field／row 由 Eng.gs 補（engLeakAt_），本檔的函式仍只回 hit／hits。
  *   2026-12-25 A 包驗收後：engVerCheck_、engHvStartGate_ 多選用第 4／3 參數 actor：req_id 相同視為重送時，還要 row.updated_by＝actor（不同人用同一個 req_id → conflict）；不給 actor 維持舊行為。
  *   2026-12-25 修正單 1 後（commit「EngCalc 介面定稿」之後的第一次改）：
  *     - 日期不合一律回 bad_date（原寫 bad_request）：engShift_、engChangeGate_ sign／notify／done。
@@ -336,8 +342,13 @@ function engShift_(stations, todos, op, today) {
   // kind 'done'：只改這一站，不推任何站與待辦（修正單 16）
   if (value === '') {
     if (!s.done) return noop;
+    // 標完成時晚了幾天就記了幾天的 late；取消完成要扣回來，否則再標一次會重複累加（2026-12-25 審查 NOTE 3）。
+    // 已完成的站不能改預計日，所以 s.plan 與標完成當時相同，差幾天算得回來。
+    var undo = engDays_(s.plan, s.done);
     s.done = '';
-    return { ok: true, noop: false, delta: 0, stations: [{ idx: idx, set: { done: '' } }], todos: [], delay: null, next: next };
+    var setCancel = { done: '' };
+    if (undo !== null && undo > 0) { s.late = s.late - undo; setCancel.late = s.late; }
+    return { ok: true, noop: false, delta: 0, stations: [{ idx: idx, set: setCancel }], todos: [], delay: null, next: next };
   }
   if (!engIsDate_(value)) return engErr_('bad_date', '日期格式不對');
   if (s.done === value) return noop;
@@ -464,13 +475,20 @@ function engHvStartGate_(project, reqId, actor) {
   return engErr_('bad_state', '點交已經開始了');
 }
 
-function engHvItemGate_(action, item, input, defects) {
+var ENG_HV_DONE_MSG = '點交這一站已經標完成，要先取消完成才能再加';
+function engHvItemGate_(action, item, input, defects, hvDone) {
   item = item || {}; input = input || {};
+  // 第 5 站（點交）已標完成：不能再新增點交項目、不能把項目判有問題（會冒出新缺失）；hvDone＝第 5 站已完成（Eng.gs 從站點讀出來傳進來）
+  if (action === 'add') {
+    if (hvDone) return engErr_('station_done', ENG_HV_DONE_MSG);
+    return { ok: true };
+  }
   if (action === 'check') {
     var photos = Array.isArray(input.photos) ? input.photos : [];
     if (input.result !== 'ok' && input.result !== 'bad') return engErr_('bad_request', '結果要選沒問題或有問題');
     if (photos.length < 1) return engErr_('bad_request', '要拍至少一張照片');
     if (input.result === 'bad' && !(input.defect && engTrim_(input.defect.text))) return engErr_('bad_request', '有問題要寫缺失內容');
+    if (input.result === 'bad' && hvDone) return engErr_('station_done', ENG_HV_DONE_MSG);
     return { ok: true };
   }
   if (action === 'void') {
@@ -511,10 +529,10 @@ var ENG_FIELDS = (function () {
   var todoItem = ['projectId', 'store', 'id', 'dept', 'deptCode', 'text', 'due', 'left', 'done', 'canCheck'];
   var chg = ['id', 'no', 'title', 'amt', 'days', 'vendor', 'state', 'opened', 'waitDays', 'signed', 'notified', 'finished', 'signedFiles'];
   var bill = ['id', 'on', 'amt', 'note'];
-  var me = ['today', 'roles', 'isAdmin', 'canUpload', 'live', 'stations', 'depts'];
+  var me = ['today', 'roles', 'isAdmin', 'canUpload', 'live', 'liveAt', 'stations', 'depts'];
   return {
     project: {
-      edit: base.concat(['can', 'owner', 'stations', 'progress', 'todos', 'todoSum', 'budget', 'billed', 'sum', 'changes', 'bills', 'diary', 'handover', 'docs', 'ver', 'test']),
+      edit: base.concat(['pmEmp', 'can', 'owner', 'stations', 'progress', 'todos', 'todoSum', 'budget', 'billed', 'sum', 'changes', 'bills', 'diary', 'handover', 'docs', 'ver', 'test']),
       ops: base.concat(['can', 'stations', 'progress', 'todos', 'todoSum']),
       fin: base.concat(['can', 'budget', 'billed', 'sum', 'changes', 'bills'])
     },
@@ -536,7 +554,7 @@ var ENG_FIELDS = (function () {
     diary: { edit: ['id', 'date', 'by', 'trades', 'text', 'photos', 'issue', 'ver'], ops: [], fin: [] },
     hvItem: { edit: ['id', 'seq', 'area', 'name', 'result', 'ok', 'bad', 'photos', 'checkedBy', 'checkedAt', 'ver'], ops: [], fin: [] },
     defect: { edit: ['id', 'itemId', 'text', 'vendor', 'due', 'photos', 'fixed', 'fixedPhotos', 'closed', 'closedBy', 'note', 'state', 'ver'], ops: [], fin: [] },
-    me: { edit: me.concat(['trades', 'docCats', 'limits']), ops: me, fin: me }
+    me: { edit: me.concat(['trades', 'docCats', 'limits', 'staff']), ops: me, fin: me }
   };
 })();
 
@@ -749,6 +767,7 @@ function engProjectBuilders_(r, raw, today, opts) {
     brandCode: function () { return p.brand || ''; },
     kind: function () { return p.kind || ''; },
     pm: function () { return p.pm_name || ''; },
+    pmEmp: function () { return p.pm_emp || ''; },
     unit: function () { return p.unit || ''; },
     open: function () { return dates().open; },
     origOpen: function () { return dates().origOpen; },
