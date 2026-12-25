@@ -186,7 +186,7 @@ def main():
             check('報修詳情：顯示設備名並可點到設備頁', page.locator('a[href="#/eng-equip/stores?id=%s"]' % eq_late).count() == 1, page.inner_text('.eng-root')[:300])
             page.locator('a[href="#/eng-equip/stores?id=%s"]' % eq_late).click()
             # 報修詳情頁也有「報修紀錄」字樣，會先命中、等不到設備卡：改等設備卡才有的元素（下次保養日那一塊、「近一年報修」）
-            page.wait_for_selector('.eng-eq-due, text=近一年報修', timeout=10000)
+            page.wait_for_selector('text=近一年報修', timeout=10000)
             check('設備卡：報修紀錄有這張報修單', '示範壓力表異常' in page.inner_text('.eng-root') and '近一年報修 1 次' in page.inner_text('.eng-root'))
 
             print('== 類別與提醒設定 ==')
