@@ -54,6 +54,7 @@ export const icon = {
   camera: svg('<path d="M4 9a1.5 1.5 0 0 1 1.5-1.5h2.25L9.25 5h5.5l1.5 2.5h2.25A1.5 1.5 0 0 1 20 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.25"/>'),
   file: svg('<path d="M7.5 3.5h6L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M13.5 3.5V8H18"/>'),
   photo: svg('<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="8.75" cy="10" r="1.5"/><path d="M4 17l5-4l3.5 2.5L16 12l4.5 4"/>'),
+  video: svg('<rect x="3.5" y="6.5" width="12" height="11" rx="2"/><path d="M15.5 10.5L20.5 7.75v8.5L15.5 13.5"/>'),
   search: svg('<circle cx="11" cy="11" r="6.25"/><path d="M15.75 15.75L20 20"/>')
 };
 
@@ -347,10 +348,12 @@ export function chips(items, o) {
 /**
  * 拍照／選檔：點了開相機或檔案（手機可以直接拍），選好就立刻上傳，一個檔一列，哪一個沒上去、可以只重傳那一個。
  * 這裡只畫空的框；列與上傳由 uploader.js 接手（forms.js 畫完表單後呼叫）。name＝欄位名；accept 預設照片與 PDF。
+ * kind：photo｜doc（預設）｜media（照片或影片，第二批只有報修建單用；要自己傳 accept）。media 可再傳 maxVideo（最多幾支影片，uploader 先擋）。
  */
 export function uploadBox(text, hint, name, o) {
   const x = o || {};
-  return `<div class="eng-up" data-name="${esc(has(name) ? name : 'photos')}" data-kind="${x.kind === 'photo' ? 'photo' : 'doc'}" data-n="0"${x.multi === false ? ' data-single' : ''}>` +
+  const kind = x.kind === 'photo' ? 'photo' : x.kind === 'media' ? 'media' : 'doc';
+  return `<div class="eng-up" data-name="${esc(has(name) ? name : 'photos')}" data-kind="${kind}" data-n="0"${x.multi === false ? ' data-single' : ''}${kind === 'media' && Number(x.maxVideo) > 0 ? ` data-max-video="${Math.floor(Number(x.maxVideo))}"` : ''}>` +
     `<div class="eng-up-list"></div>` +
     `<input class="eng-up-file" type="file" accept="${esc(x.accept || 'image/*,application/pdf')}"${x.multi === false ? '' : ' multiple'}${x.camera ? ' capture="environment"' : ''} tabindex="-1" aria-hidden="true">` +
     `<button type="button" class="eng-photo" data-up-add><span class="eng-photo-in">${icon.camera}<span class="eng-photo-t">${has(text) ? text : '拍照或選照片'}</span></span>` +

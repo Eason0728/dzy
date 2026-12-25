@@ -43,7 +43,12 @@ const rules = (fn) => ({
 const siteField = (v, locked, name) => (locked
   ? U.field('哪一家店', U.note('已經派給廠商了，不能換店。要換，請先退回到「待處理」。'))
   : U.field('哪一家店', Pick.sitePick(v.sites, '', name || 'site'), '門市用 LINE 報修的那一家；還沒對應門市的新店，點有「新店」標記的'));
-const reqFields = (v, o) => (o.noPhoto ? '' : U.field('照片（至少 1 張）', U.uploadBox('拍照或選照片', '至少附一張，一次可以多張', 'photos', { kind: 'photo', camera: true }), '影片這一輪先不收，請用拍照的'));
+/**
+ * 建單的照片／影片格（整個系統只有這一格收影片）：kind media＝照片或影片；影片 mp4／mov、每支 ≤20MB、最多 3 支，原檔照傳不壓縮。
+ * 不加 capture：手機才能從相簿選已經錄好的影片（點了會跳出「拍照或錄影／照片圖庫／選擇檔案」）。至少要 1 張照片，只有影片不行（後端 need_photo）。
+ */
+export const REPAIR_ACCEPT = 'image/*,video/mp4,video/quicktime';
+const reqFields = (v, o) => (o.noPhoto ? '' : U.field('照片（至少 1 張）', U.uploadBox('拍照或選照片、影片', '可附照片，或最多 3 支影片（每支 20MB 以內）', 'photos', { kind: 'media', accept: REPAIR_ACCEPT, maxVideo: 3 }), '至少要有 1 張照片（只有影片不行）；影片只收 mp4、mov，傳的時候請留在這一頁'));
 /**
  * 「連到設備」（第四批）：設備功能已初始化、而且這個人進得去（engExtMe.features.equip：inited 且 open）才會出現；
  * 選了店才列出那家店「使用中」的設備（wireEquip 負責），換店要清掉已選的設備。沒開的時候整格不出現（表單與送出的內容都跟以前一樣）。
@@ -138,7 +143,7 @@ export const FORMS = {
     html: (env) => repairFields(env.v, {}),
     initial: (env) => ({ site: '', skill: '', urgent: '', reported_on: env.v.today }),
     wire: wireEquip,
-    ...rules((v, d, up, box, env) => (!v.site ? ['還沒選是哪一家店', 'site'] : !v.title ? ['還沒寫狀況', 'title'] : !v.reported_on ? ['還沒選門市報修日', 'reported_on'] : v.reported_on > env.v.today ? ['門市報修日不能晚於今天', 'reported_on'] : up.ok < 1 ? ['還沒附照片（至少 1 張）', 'photos'] : null)),
+    ...rules((v, d, up, box, env) => (!v.site ? ['還沒選是哪一家店', 'site'] : !v.title ? ['還沒寫狀況', 'title'] : !v.reported_on ? ['還沒選門市報修日', 'reported_on'] : v.reported_on > env.v.today ? ['門市報修日不能晚於今天', 'reported_on'] : (up.photoOk === undefined ? up.ok : up.photoOk) < 1 ? ['還沒附照片（至少 1 張）', 'photos'] : null)),
     submit: (v, env, d, up, h) => D.createRepair({ id: h.id('ER'), site: v.site, title: v.title, detail: v.detail, skill: v.skill, urgent: v.urgent === '1', reported_on: v.reported_on, reporter: v.reporter, photos: up.ids, equip_id: v.equip_id }),
     done: (res) => ({ toast: '報修單建好了', params: { id: res.id } })
   },

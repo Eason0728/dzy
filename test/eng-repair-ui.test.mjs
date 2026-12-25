@@ -399,11 +399,11 @@ await t('R2 新增報修表單：選店（品牌分組、新店標記、搜尋�
   fresh();
   const b = await as('admin');
   const html = await formHtml('rp-new', b.v, b.ctx);
-  ['name="title"', 'name="detail"', 'name="reported_on"', 'name="reporter"', 'data-name="site"', 'data-name="skill"', 'data-name="urgent"', 'data-name="photos"', 'data-act="form-ok"', 'data-act="form-discard"', 'capture="environment"', 'data-act="pick-q"'].forEach((x) => assert.ok(html.includes(x), x));
+  ['name="title"', 'name="detail"', 'name="reported_on"', 'name="reporter"', 'data-name="site"', 'data-name="skill"', 'data-name="urgent"', 'data-name="photos"', 'data-act="form-ok"', 'data-act="form-discard"', 'data-kind="media"', 'video/mp4,video/quicktime', 'data-act="pick-q"'].forEach((x) => assert.ok(html.includes(x), x));
   assert.ok(html.includes('示範竹北店') && html.includes('示範新豐店') && html.includes('eng-pick-new') && html.includes('小辛辣') && html.includes('墨竹亭'));
   assert.ok(html.includes('data-wd="reported_on"'), '報修日欄位旁有星期');
   assert.ok(html.includes('建立報修單') && html.includes('至少 1 張'));
-  assert.equal(html.includes('type="file"') && /accept="image\/\*,application\/pdf"/.test(html), true);
+  assert.equal(html.includes('type="file"') && /accept="image\/\*,video\/mp4,video\/quicktime"/.test(html), true, '建單的上傳框：照片或 mp4／mov 影片，不收 PDF');
 });
 await t('R2 還缺什麼：沒選店、沒寫狀況、沒附照片、日期晚於今天 → 各一句白話；補齊才空字串', async () => {
   fresh();
@@ -953,11 +953,11 @@ await t('做工標準（HTML）：每一頁的存檔列在底部、每個輸入�
     for (const m of html.matchAll(/<(?:input|textarea|select)\b[^>]*?\bid="([^"]+)"[^>]*>/g)) assert.ok(html.includes(`for="${m[1]}"`) || /aria-label=/.test(m[0]), `${name}：${m[1]} 沒有 label`);
   }
 });
-await t('檔案上傳（報修附件這一輪只做照片）：上傳框是 photo 種類、可拍照；報修表單不收 PDF；沒有動到第一批的 files.js', async () => {
+await t('檔案上傳（報修建單可附照片或影片；2D 包）：上傳框是 media 種類（照片或 mp4／mov 影片，最多 3 支）；報修表單不收 PDF；報價單照舊', async () => {
   fresh();
   const b = await as('admin');
   const html = await formHtml('rp-new', b.v, b.ctx);
-  assert.ok(/data-name="photos" data-kind="photo"/.test(html));
+  assert.ok(/data-name="photos" data-kind="media"/.test(html));
   const q = await formHtml('vd-quote', b.v, b.ctx, { id: await mkVendor('示範水電行', []) });
   assert.ok(/data-name="files" data-kind="doc"/.test(q), '報價單照片或 PDF 都可以');
 });

@@ -171,6 +171,7 @@ export const PRELOAD = {
   "modules/eng-repair/data.js",
   "modules/eng-repair/forms.js",
   "modules/eng-repair/index.js",
+  "modules/eng-repair/player.js",
   "modules/eng-repair/screens.js",
   "modules/eng-shared/calc.js",
   "modules/eng-shared/consts.js",

@@ -10,14 +10,20 @@ import * as U from './ui.js';
 import * as F from './files.js';
 import * as Store from './store.js';
 
+/** 這一列是不是影片（只有 data-kind="media" 的框會收到；草稿還原的列沒有 file，用檔名與類型判斷） */
+const isVid = (x) => F.kindOfFile({ name: x.name, type: x.type }) === 'video';
+const kindOfBox = (box) => { const k = box.getAttribute('data-kind'); return k === 'photo' || k === 'media' ? k : 'doc'; };
+
 function rowHtml(it, i) {
+  const vid = isVid(it);
+  const pct = it.total > 1 ? Math.min(100, Math.floor(((it.sent || 0) / it.total) * 100)) : 0;
   const tail = it.state === 'ok' ? U.okMark('已上傳')
-    : it.state === 'up' ? `<span class="eng-muted">${it.total > 1 ? `上傳中 ${it.sent || 0}／${it.total}` : '上傳中…'}</span>`
+    : it.state === 'up' ? `<span class="eng-muted">${it.total > 1 ? `上傳中 ${it.sent || 0}／${it.total}${vid ? `（${pct}%）· 傳完前請留在這一頁` : ''}` : '上傳中…'}</span>`
       : `<span class="eng-bad">${U.esc(it.err || '沒傳上去')}</span>`;
   const retryText = it.lost ? '重新選檔' : '重傳這張';
   return `<div class="eng-up-row is-${it.state}" data-i="${i}">` +
-    `<span class="eng-up-ic">${U.icon.photo}</span>` +
-    `<span class="eng-up-t"><b>${U.esc(it.name)}</b><span>第 ${i + 1} 個 · ${tail}</span></span>` +
+    `<span class="eng-up-ic">${vid ? U.icon.video : U.icon.photo}</span>` +
+    `<span class="eng-up-t"><b>${U.esc(it.name)}</b><span>${vid ? `影片 · ${U.esc(F.sizeText(it.size))}` : `第 ${i + 1} 個`} · ${tail}</span></span>` +
     (it.state === 'fail' ? `<button type="button" class="btn eng-btn is-line eng-up-b" data-up-retry="${i}">${retryText}</button>` : '') +
     (it.state !== 'up' ? `<button type="button" class="btn eng-btn is-text eng-up-b" data-up-del="${i}" aria-label="移除 ${U.esc(it.name)}">移除</button>` : '') +
     `</div>`;
@@ -35,7 +41,7 @@ function draw(box, quiet) {
 async function send(box, it) {
   it.state = 'up'; it.err = ''; it.sent = 0; it.lost = false;
   draw(box);
-  const kind = box.getAttribute('data-kind') === 'photo' ? 'photo' : 'doc';
+  const kind = kindOfBox(box);
   let res;
   try {
     res = await F.uploadFile(it.file, { kind, limits: box._up.limits, session: it.session, onProgress: (p) => { it.sent = p.sent; it.total = p.total; draw(box, true); } });
@@ -54,7 +60,8 @@ export function mount(box, onChange, onReject) {
   const lim = Store.me() && Store.me().limits;
   box._up = { items: [], onChange, onReject, limits: lim || null, replace: -1 };
   const input = box.querySelector('.eng-up-file');
-  const kind = box.getAttribute('data-kind') === 'photo' ? 'photo' : 'doc';
+  const kind = kindOfBox(box);
+  const maxVid = kind === 'media' ? Number(box.getAttribute('data-max-video')) || 0 : 0;      // 最多幾支影片（沒設＝不限；只有報修建單的框會設 3）
   box.addEventListener('click', (e) => {
     const el = e.target && e.target.closest ? e.target : null;
     if (!el) return;
@@ -79,6 +86,10 @@ export function mount(box, onChange, onReject) {
     files.forEach((f, n) => {
       const pre = F.precheck(f, kind, box._up.limits);
       if (!pre.ok) { if (onReject) onReject(f.name || '這個檔', pre.error); return; }
+      if (maxVid && pre.kind === 'video') {      // 第 4 支影片先擋（換掉某一支的重新選檔不算多一支）
+        const have = box._up.items.filter((x, idx) => isVid(x) && !(rep >= 0 && n === 0 && idx === rep)).length;
+        if (have >= maxVid) { if (onReject) onReject(f.name || '這支影片', `影片最多 ${maxVid} 支，這支沒有加進去`); return; }
+      }
       const it = { name: f.name || '照片.jpg', size: f.size || 0, type: f.type || '', state: 'up', err: '', file: f, session: null, total: 1 };
       if (rep >= 0 && n === 0 && box._up.items[rep]) box._up.items[rep] = it; else box._up.items.push(it);
       send(box, it);
@@ -114,6 +125,8 @@ export function status(box) {
   box.querySelectorAll('.eng-up[data-name]').forEach((w) => { if (w._up) all.push(...w._up.items); });
   return {
     ok: all.filter((x) => x.state === 'ok').length,
+    photoOk: all.filter((x) => x.state === 'ok' && !isVid(x)).length,      // 已上傳的照片（不含影片）：報修建單「至少 1 張照片」看這個，只有影片不算
+    videoOk: all.filter((x) => x.state === 'ok' && isVid(x)).length,
     fail: all.filter((x) => x.state === 'fail').length,
     busy: all.filter((x) => x.state === 'up').length,
     ids: all.filter((x) => x.state === 'ok').map((x) => x.id),

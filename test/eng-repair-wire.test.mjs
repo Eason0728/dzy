@@ -172,7 +172,7 @@ let R1, R1ver;
   ok(!noPhotoBack.ok && noPhotoBack.code === 'need_photo' && noPhotoBack.field === 'photos', '[建單] 後端 need_photo → field photos（表單有 photos 上傳框）', noPhotoBack);
   ok(noPhoto.html.indexOf('data-name="photos"') !== -1 && noPhoto.html.indexOf('data-name="site"') !== -1 && noPhoto.html.indexOf('name="reported_on"') !== -1, '[建單] 表單上找得到 photos、site、reported_on 欄位');
   ok(!/equip|連到設備/.test(noPhoto.html), '[建單] 報修表單這一輪沒有「連到設備」欄位（equip_id 後端一律 bad_request）');
-  ok(noPhoto.html.indexOf('data-kind="photo"') !== -1 && !/video|accept="[^"]*(mp4|mov|video)/.test(noPhoto.html), '[建單] 表單只收照片（上傳框 data-kind=photo），不收影片');
+  ok(noPhoto.html.indexOf('data-kind="media"') !== -1 && /accept="image\/\*,video\/mp4,video\/quicktime"/.test(noPhoto.html) && noPhoto.html.indexOf('data-max-video="3"') !== -1, '[建單] 表單收照片或影片（上傳框 data-kind=media、accept 照片＋mp4／mov、最多 3 支影片）');
   const eqTry = await Api.write('engRepairCreate', { id: Api.newId('ER'), site: SITE.site, title: 'x', reported_on: D_(22), photos: [ph1], equip_id: 'EQ-ABCDEF-ABCD' });
   ok(!eqTry.ok && eqTry.code === 'bad_request' && eqTry.field === 'equip_id', '[建單] 後端對 equip_id 給值一律 bad_request（設備是第四批）', eqTry);
   const badSite = await D.createRepair({ id: Api.newId('ER'), site: 'U:nope', title: 'x', reported_on: D_(22), photos: [ph1] });
@@ -526,7 +526,8 @@ let R2, R3, R4;
   ok(/if \(JSON\.stringify\(vals\(\)\) !== baseline \|\| Draft\.hasContent\(\{ values: \{\}, uploads: Up\.snapshot\(box\) \}\)\) Draft\.save\(/.test(blk) && (blk.match(/Draft\.save\(/g) || []).length === 1, '[草稿] form-nav（去新增廠商）只在欄位改過或有上傳檔案時才存草稿（預填的派工日不會變成舊草稿）');
   const files = ['data.js', 'forms.js', 'index.js', 'manifest.js', 'screens.js'].map((f) => fs.readFileSync(new URL('../modules/eng-repair/' + f, import.meta.url), 'utf8'));
   const uploadBoxes = files.join('\n').match(/uploadBox\([^)]*\)/g) || [];
-  ok(uploadBoxes.length >= 4 && uploadBoxes.every((x) => /kind: '(photo|doc)'/.test(x)) && !/kind: 'video'|accept=[^\n]*video|video\/(mp4|quicktime)/.test(files.join('\n')), '[影片] 前端沒有任何上傳框收影片（只有 photo、doc 兩種）；後端雖接受 kind=video，但 kit 端上傳與讀回都還不支援，前端未開', uploadBoxes);
+  const vidBoxes = uploadBoxes.filter((x) => /kind: 'media'/.test(x));
+  ok(uploadBoxes.length >= 4 && vidBoxes.length === 1 && /accept: REPAIR_ACCEPT/.test(vidBoxes[0]) && uploadBoxes.filter((x) => !/kind: 'media'/.test(x)).every((x) => /kind: '(photo|doc)'/.test(x)) && !/kind: 'video'|accept=[^\n]*video/.test(files.join('\n')), '[影片] 2D：報修只有「建單」這一個上傳框收影片（kind media、accept 用 REPAIR_ACCEPT）；其餘（完工照、補充備註、報價單）仍只有 photo、doc 兩種', uploadBoxes);
 }
 
 /* ═════════════ 10. 假後端（test/e2e/eng_ext_backend.mjs buildFake）的回傳形狀要跟真後端一致 ═════════════ */

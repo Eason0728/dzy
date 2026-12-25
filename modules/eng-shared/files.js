@@ -7,6 +7,7 @@
  *   節流每分鐘最多 80 段、遇 429 退避後重送「那一段」、end 回 parts_missing 就只補缺的段；
  *   同一個檔失敗後重傳（session 保留）只送還沒送到的段，不從頭來。
  * 讀回 POST …/svc/eng-file-get {token,id,part}：每段 1MiB，組成 Blob；離開頁面要 revokeAll()。
+ *   影片（報修建單才收，kind 'media'）：mp4／mov、≤20MB，原檔照傳（不壓縮、不轉檔），一律分段（20MB＝114 段）。
  * 試跑模式（?dryrun=1）：上傳是寫入，不送，回假檔號（同 approvals 的照片上傳）。
  * 全部對使用者講白話；token、網址、fetch 都可換（單元測試用 __set）。
  */
@@ -48,23 +49,52 @@ const ERR = {
   busy: '系統忙碌中，等一下再按「重傳這張」',
   network: '網路不穩，沒傳上去。按「重傳這張」會接著傳，不用重來'
 };
-const errText = (c) => ERR[c] || '沒傳上去，請按「重傳這張」再試一次';
+const errText = (c, video) => (video && VID_ERR[c]) || ERR[c] || '沒傳上去，請按「重傳這張」再試一次';
+/** 影片專用的白話（其餘錯誤沿用上面那一份） */
+const VID_ERR = {
+  file_invalid: '這支影片格式不對（只收 mp4、mov）或已經損壞，換一支再試',
+  file_too_large: '影片太大（上限 20MB），請剪短一點再傳'
+};
 export const sizeText = (n) => { const b = Number(n) || 0; return b >= 1048576 ? `${Math.round(b / 104857.6) / 10} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; };
 
 const extOf = (n) => { const m = /\.([A-Za-z0-9]+)$/.exec(String(n || '')); return m ? m[1].toLowerCase() : ''; };
+/** 報修影片：mp4、mov 兩種，單檔 20MB（與後端 EngFiles.gs、mini eng-files.js 一致）；不壓縮、不轉檔 */
+export const VIDEO_MAX = 20971520;
+const VIDEO_EXTS = ['mp4', 'mov'];
+const VIDEO_MIME_OF = { mp4: 'video/mp4', mov: 'video/quicktime' };
+const OTHER_VIDEO_EXTS = ['m4v', '3gp', '3g2', 'avi', 'mkv', 'webm', 'wmv', 'mpg', 'mpeg', 'flv', 'ogv'];
+/** 影片的 {ext, mime}：以副檔名為準（mini 要求檔名副檔名與 mime 一致）；沒有副檔名時看 file.type。不是 mp4／mov 回 null */
+export function videoInfo(f) {
+  const t = String((f && f.type) || '').toLowerCase(); const e = extOf(f && f.name);
+  if (VIDEO_EXTS.indexOf(e) !== -1) return { ext: e, mime: VIDEO_MIME_OF[e] };
+  if (!e) { if (t === 'video/mp4') return { ext: 'mp4', mime: 'video/mp4' }; if (t === 'video/quicktime') return { ext: 'mov', mime: 'video/quicktime' }; }
+  return null;
+}
 export function kindOfFile(f) {
   const t = String(f.type || '').toLowerCase(); const e = extOf(f.name);
   if (t === 'application/pdf' || e === 'pdf') return 'pdf';
   if (t.indexOf('image/') === 0 || ['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'].indexOf(e) !== -1) return 'image';
+  if (t.indexOf('video/') === 0 || VIDEO_EXTS.indexOf(e) !== -1 || OTHER_VIDEO_EXTS.indexOf(e) !== -1) return 'video';
   return '';
 }
 
-/** 上傳前先擋：不收的格式、太大的檔。kind：photo（只收照片）｜doc（照片或 PDF）。回 {ok:true} 或 {ok:false,error} */
+/**
+ * 上傳前先擋：不收的格式、太大的檔。kind：photo（只收照片）｜doc（照片或 PDF）｜media（照片或影片；只有報修建單用）。
+ * 影片只在 media 收：mp4／mov、單檔 ≤20MB（limits.videoMax 可覆寫）。回 {ok:true,kind} 或 {ok:false,error}
+ */
 export function precheck(file, kind, limits) {
   const lim = Object.assign({}, LIMITS, limits || {});
   const k = kindOfFile(file || {});
-  if (!k) return { ok: false, error: '這個檔不是照片，也不是 PDF，沒辦法上傳' };
-  if (k === 'pdf' && kind === 'photo') return { ok: false, error: '這裡只收照片，PDF 請到圖面或變更單上傳' };
+  if (k === 'video') {
+    if (kind !== 'media') return { ok: false, error: kind === 'photo' ? '這裡只收照片，影片請到報修單附上' : '這裡只收照片或 PDF，影片請到報修單附上' };
+    if (!videoInfo(file)) return { ok: false, error: '影片只收 mp4 或 mov 格式，這支沒辦法上傳（手機錄影通常就是這兩種）' };
+    const max = Number(lim.videoMax) > 0 ? Number(lim.videoMax) : VIDEO_MAX;
+    if (!(Number(file.size) > 0)) return { ok: false, error: '這支影片是空的，換一支再傳' };
+    if (Number(file.size) > max) return { ok: false, error: `影片太大（上限 ${Math.round(max / 1048576)}MB），請剪短一點再傳` };
+    return { ok: true, kind: 'video' };
+  }
+  if (!k) return { ok: false, error: kind === 'media' ? '這個檔不是照片，也不是影片，沒辦法上傳' : '這個檔不是照片，也不是 PDF，沒辦法上傳' };
+  if (k === 'pdf' && (kind === 'photo' || kind === 'media')) return { ok: false, error: kind === 'media' ? '這裡只收照片或影片，PDF 請到圖面或變更單上傳' : '這裡只收照片，PDF 請到圖面或變更單上傳' };
   if (k === 'pdf' && Number(file.size) > lim.docMax) return { ok: false, error: `這個檔 ${sizeText(file.size)}，最大只能 ${sizeText(lim.docMax)}` };
   if (k === 'image' && Number(file.size) > 60 * 1048576) return { ok: false, error: `這張照片 ${sizeText(file.size)}，太大了，請換一張` };
   return { ok: true, kind: k };
@@ -160,31 +190,36 @@ async function postRetry(name, body) {
 
 let dryN = 0;
 /**
- * 上傳一個檔案。opts：kind 'photo'｜'doc'；limits；onProgress({sent,total})；session（上次失敗留下的，傳進來就接著傳）。
- * 回 {ok:true,id,name,bytes} 或 {ok:false,error(白話),code,session}。
+ * 上傳一個檔案。opts：kind 'photo'｜'doc'｜'media'（照片或影片，只有報修建單）；limits；onProgress({sent,total})；session（上次失敗留下的，傳進來就接著傳）。
+ * 影片（kind 'media' 才收）：原檔照傳、不壓縮不轉檔，一律分段（20MB 約 114 段）。回 {ok:true,id,name,bytes} 或 {ok:false,error(白話),code,session}。
  */
 export async function uploadFile(file, opts) {
   const o = opts || {};
-  const kind = o.kind === 'photo' ? 'photo' : 'doc';
-  const name = String(file.name || '').trim() || '照片.jpg';
+  const kind = o.kind === 'photo' || o.kind === 'media' ? o.kind : 'doc';
+  let name = String(file.name || '').trim() || '照片.jpg';
   if (isDryRun()) { dryN += 1; return { ok: true, id: 'E-DRYRUN-' + dryN, name, bytes: 0, dryRun: true }; }
   const lim = Object.assign({}, LIMITS, o.limits || {});
   const sess = o.session || {};
-  const fail = (code, extra) => Object.assign({ ok: false, code, error: errText(code), session: sess }, extra || {});
+  const fail = (code, extra) => Object.assign({ ok: false, code, error: errText(code, sess.kind === 'video'), session: sess }, extra || {});
   if (!sess.bytes) {
     const pre = precheck(file, kind, lim);
     if (!pre.ok) return { ok: false, code: 'precheck', error: pre.error, session: null, final: true };
     try {
       if (pre.kind === 'image') {
-        const blob = await compressImage(file, kind === 'photo' ? lim.photoMax : 1.5 * 1048576, kind === 'photo' ? 2000 : 3200);
+        const asPhoto = kind !== 'doc';
+        const blob = await compressImage(file, asPhoto ? lim.photoMax : 1.5 * 1048576, asPhoto ? 2000 : 3200);
         if (!blob) return { ok: false, code: 'precheck', error: '這張照片壓不下來，請換一張或拍小一點', session: null, final: true };
         sess.bytes = await toBytes(blob); sess.mime = 'image/jpeg';
+      } else if (pre.kind === 'video') {      // 影片：原檔位元組照傳，不壓縮、不轉檔
+        const vi = videoInfo(file);
+        sess.bytes = await toBytes(file); sess.mime = vi.mime;
+        if (extOf(name) !== vi.ext) name = name.replace(/\.[A-Za-z0-9]+$/, '') + '.' + vi.ext;      // 沒有副檔名（或副檔名大小寫以外不同）時補上，mini 要求檔名與格式一致
       } else { sess.bytes = await toBytes(file); sess.mime = 'application/pdf'; }
       sess.sha = await sha256(sess.bytes);
     } catch (e) {
       return { ok: false, code: 'read', error: e && e.message === 'nosha' ? '這個瀏覽器不能上傳檔案（缺少檢查功能），請改用手機瀏覽器或電腦' : '讀不到這個檔案，請重選一次', session: null, final: true };
     }
-    sess.kind = kind; sess.size = sess.bytes.length; sess.name = name;
+    sess.kind = pre.kind === 'video' ? 'video' : kind === 'doc' ? 'doc' : 'photo'; sess.size = sess.bytes.length; sess.name = name;
     sess.parts = Math.max(1, Math.ceil(sess.size / PART_BYTES));
     sess.sent = {};
   }
@@ -236,7 +271,7 @@ export async function uploadFile(file, opts) {
 const blobs = new Map();     // id → Promise<{ok, blob, mime}>
 const objUrls = [];
 /** 檔號 → { ok:true, blob, mime }｜{ ok:false, error }；同一個檔號只抓一次 */
-export function readFile(id) {
+export function readFile(id, onProgress) {
   if (blobs.has(id)) return blobs.get(id);
   const p = (async () => {
     const chunks = []; let mime = ''; let parts = 1;
@@ -245,6 +280,7 @@ export function readFile(id) {
       if (!r.ok) return { ok: false, error: r.error === 'forbidden' ? '你沒有權限看這個檔案，或它已經不在了' : r.error === 'unauthorized' ? '登入過期了，請重新登入' : '讀不到這個檔案，稍後再試' };
       mime = r.data.mime || mime; parts = r.data.parts || 1;
       chunks.push(bytesOfB64(r.data.b64 || ''));
+      if (typeof onProgress === 'function') { try { onProgress({ got: n + 1, total: parts }); } catch (_) { /* 進度只是顯示用 */ } }
     }
     return { ok: true, blob: new Blob(chunks, { type: mime || 'application/octet-stream' }), mime };
   })().then((x) => { if (!x.ok) blobs.delete(id); return x; });
@@ -263,6 +299,8 @@ export async function objectUrl(id) {
 export function revokeUrls() {
   objUrls.splice(0).forEach((u) => { try { URL.revokeObjectURL(u); } catch (_) { /* 沒關係 */ } });
 }
+/** 這一個檔的內容從記憶體拿掉（影片看完就放掉，不讓 20MB 一直留著） */
+export function dropFile(id) { blobs.delete(id); }
 /** 離開模組：網址與記憶體裡的檔案內容都清掉 */
 export function revokeAll() {
   revokeUrls();
