@@ -83,6 +83,7 @@ export const FEES_STYLE = `
   .eng-print .eng-print-t tr.is-fee td{grid-column:1 / -1;background:none}
   .eng-print .eng-print-t tr.is-fee td.d{font-size:${f(13)};color:var(--muted)}
   .eng-print .eng-print-t tr.is-fee td.d::before{content:none}
+  .eng-print .eng-print-t tr.is-item td.e{display:none}
   .eng-print .eng-print-t tr.is-item td.n{grid-column:1 / -1;font-weight:600}
   .eng-print .eng-print-t tr.is-item td.q{grid-column:1;grid-row:2}
   .eng-print .eng-print-t tr.is-item td.p{grid-column:2;grid-row:2;text-align:left}

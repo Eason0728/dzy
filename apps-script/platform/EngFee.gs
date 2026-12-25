@@ -131,7 +131,7 @@ function engPriceNextRow_(rows, itemId, d) {
 /**
  * 對帳單規劃（純函式）。fees、stmts＝已解碼的列；month＝'YYYY-MM'；siteKeyOf(site)＝歸戶鍵；onlySite＝只做這一家（歸戶鍵，空＝全部）。
  * 1. 可列入＝state signed、stmt_id 空、沒被清、fee_on ≤ 該月最後一天（較早月份漏掉的也收）。
- * 2. 依店分組。3. 同店同月未作廢的：有草稿 → refresh（補進去）；有已確認／已付 → skipped（locked，等下個月）；都沒有 → create，
+ * 2. 依店分組。3. 同店同月（對帳單存下來的 site_key 也要用 siteKeyOf 重新歸戶後再比：新店專案後來對應到門市，舊單的 P: 鍵與新費用的 U: 鍵是同一家店）未作廢的：有草稿 → refresh（補進去）；有已確認／已付 → skipped（locked，等下個月）；都沒有 → create，
  *    rev＝1＋同店同月所有版本（含作廢）最大的 rev，replaces＝同店同月最新一張作廢的。
  * 回 {create:[{siteKey, feeIds, rev, replaces}], refresh:[{stmtId, siteKey, addIds}], skipped:[{siteKey, reason, feeIds}]}（店依歸戶鍵排序；費用依日期、編號排序）。
  */
@@ -148,7 +148,7 @@ function engStmtPlan_(fees, stmts, month, siteKeyOf, onlySite) {
   });
   Object.keys(groups).sort().forEach(function (k) {
     var ids = groups[k].slice().sort(function (a, b) { return a.fee_on < b.fee_on ? -1 : a.fee_on > b.fee_on ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }).map(function (f) { return f.id; });
-    var same = (stmts || []).filter(function (s) { return s && engStr_(s.purged) === '' && s.site_key === k && s.month === month; });
+    var same = (stmts || []).filter(function (s) { return s && engStr_(s.purged) === '' && s.month === month && siteKeyOf(engStr_(s.site_key)) === k; });
     var locked = null, draft = null, maxRev = 0, lastVoid = null;
     same.forEach(function (s) {
       var rv = Number(s.rev) || 0;
@@ -208,7 +208,8 @@ function engFeeTaipeiDate_(iso) {
  * 首頁提醒的判斷（4.6；純函式）。in＝{drafts:[{month}], unpaid:[{id, store, month, dueOn}], waitFees:[{id, store, title, createdOn, feeOn}]}。
  * - 月份 M 的草稿：今天 ≤ M 的下個月 5 日 → 一則 warn（when today）；超過 → 一則 error（when overdue）。
  * - 已確認未付且逾期 → 每張一則 warn。等簽回的費用 → 每筆 warn，第幾天＝max(1, 建立日到今天)。
- * badge＝error＋warn 的則數。回 {badge, items:[{level, when, text, sub, view, params}]}（error 在前）。
+ * - 已簽回但還沒列入任何有效對帳單的費用（in.unlisted:[{month}]，費用月份早於本月）→ 合成一則 info「有 N 筆已簽回的費用還沒列入對帳單」，點了到對帳單清單（最早那個月）。
+ * badge＝error＋warn 的則數（info 不算）。回 {badge, items:[{level, when, text, sub, view, params}]}（error 在前，info 最後）。
  */
 function engFeeAlertItems_(input, today) {
   input = input || {};
@@ -230,24 +231,34 @@ function engFeeAlertItems_(input, today) {
     var n = Math.max(1, engDays_(f.createdOn, today) || 0);
     list.push({ level: 'warn', when: 'today', text: f.store + '：' + f.title + ' 等加盟主簽回（第 ' + n + ' 天）', sub: '費用日期 ' + engMD_(f.feeOn) + '・簽回後才能列入對帳單', view: 'fees', params: { id: f.id } });
   });
-  var rank = { error: 0, warn: 1 };
+  var un = input.unlisted || [];
+  if (un.length) {
+    var first = un.map(function (u) { return u.month; }).sort()[0];
+    list.push({ level: 'info', when: 'week', text: '有 ' + un.length + ' 筆已簽回的費用還沒列入對帳單', sub: '到對帳單清單按「產生」才會列入・最早是' + engFeeMonthLabel_(first, today) + '的', view: 'stmts', params: { month: first } });
+  }
+  var rank = { error: 0, warn: 1, info: 2 };
   var items = list.map(function (it, i) { return { it: it, i: i }; })
     .sort(function (a, b) { return (rank[a.it.level] - rank[b.it.level]) || (a.i - b.i); })
     .map(function (x) { return x.it; });
-  return { badge: items.length, items: items };
+  return { badge: items.filter(function (it) { return it.level !== 'info'; }).length, items: items };
 }
 
 /** 首頁提醒掛鉤（EngExt.gs engExtAlerts 呼叫；c.feat、c.st 已設）。只看沒被清的資料 */
 function engFeeAlerts_(c, st) {
-  var drafts = [], unpaid = [], waitFees = [];
+  var drafts = [], unpaid = [], waitFees = [], unlisted = [], thisMonth = String(c.today).slice(0, 7), prev = engPrevMonth_(c.today);
   st.vis('eng_stmts').forEach(function (s) {
     if (s.state === 'draft') drafts.push({ month: s.month });
     else if (s.state === 'confirmed') unpaid.push({ id: s.id, store: s.site_name, month: s.month, dueOn: s.due_on });
   });
   st.vis('eng_fees').forEach(function (f) {
     if (f.state === 'draft') waitFees.push({ id: f.id, store: engExtSiteName_(c, st, f.site), title: f.title, createdOn: engFeeTaipeiDate_(f.created_at), feeOn: f.fee_on });
+    // 已簽回、還沒列入任何對帳單、費用月份早於本月（上個月那份還沒跑過 fee_gen 時不算：排程或按鈕還沒做就不算漏）
+    else if (f.state === 'signed' && engStr_(f.stmt_id) === '' && engIsDate_(f.fee_on)) {
+      var fm = String(f.fee_on).slice(0, 7);
+      if (fm < thisMonth && (fm !== prev || engSetting_(st, 'fee_gen:' + fm))) unlisted.push({ month: fm });
+    }
   });
-  return engFeeAlertItems_({ drafts: drafts, unpaid: unpaid, waitFees: waitFees }, c.today);
+  return engFeeAlertItems_({ drafts: drafts, unpaid: unpaid, waitFees: waitFees, unlisted: unlisted }, c.today);
 }
 
 // ============================================================
@@ -873,6 +884,7 @@ function engStmtRun_(c, st, month, onlySite, genBy) {
     attach(x.addIds, s.id);
     s.fee_ids = (Array.isArray(s.fee_ids) ? s.fee_ids : []).concat(x.addIds);
     s.total = engStmtSum_(st, s);
+    s.site_key = x.siteKey;   // 只有草稿會走到這裡；把歸戶鍵更新成最新的（已確認／已付款／已作廢的單不動）
     s.site_name = engExtSiteName_(c, st, s.site_key);
     engStampUpd_(c, s, '');
     st.save('eng_stmts', s);

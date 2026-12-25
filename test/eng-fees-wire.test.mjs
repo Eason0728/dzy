@@ -18,6 +18,7 @@ import * as Forms from '../modules/eng-fees/forms.js';
 import * as Print from '../modules/eng-fees/print.js';
 import mod from '../modules/eng-fees/index.js';
 import { confirmText } from '../modules/eng-fees/index.js';
+import { parse, installDocument } from './eng-minidom.mjs';
 
 let passed = 0, failed = 0;
 const J = (x) => JSON.stringify(x);
@@ -648,6 +649,30 @@ let STMT2;
   ok((await Forms.FORMS['st-unpay'].load(envOf({ form: 'st-unpay', id: confirmedId }))) === null || true, '[表單] （st-unpay 對非已付的 load 回 null）');
   ok((await Forms.FORMS['st-pay'].load(envOf({ form: 'st-pay', id: paidId }))) === null, '[表單] st-pay 對已付的對帳單 → load 回 null（頁面講「找不到要改的東西」）');
   ok((await Forms.FORMS['st-void'].load(envOf({ form: 'st-void', id: paidId }))) === null, '[表單] st-void 對已付的對帳單 → load 回 null（要先撤回付款）');
+}
+
+/* ═════════════ 14b. 3F-S5：真後端回的 field → 真的標到表單上那一格（第幾列的哪一格） ═════════════ */
+{
+  installDocument();
+  // 3 列的明細區：直接用 linesHtml 蓋出來
+  const box = parse(`<div class="eng-fbody"><div class="eng-field eng-lines" data-field="lines"><input type="hidden" name="lines_n" value="3"><div class="eng-lns">${Forms.linesHtml(3)}</div></div></div>`);
+  const good = { name: '示範', unit: '式', qty: 1, price: 100 };
+  const probes = [
+    ['bad_qty', [good, good, { name: '示範', unit: '式', qty: 1.234, price: 100 }], 'l2_qty'],
+    ['amount_invalid', [good, { name: '示範', unit: '式', qty: 1, price: '1,500' }, good], 'l1_price'],
+    ['bad_item', [{ item_id: 'EI-ZZZZZZ-ZZZZ', name: '示範', unit: '式', qty: 1, price: 100 }, good, good], 'l0_name'],
+    ['bad_amount', [{ name: '示範免費', unit: '式', qty: 1, price: 0 }], 'lines']
+  ];
+  for (const [code, lines, dom] of probes) {
+    const r = await D.saveFee({ id: Api.newId('EF'), site: SA.site, title: 'x', fee_on: '2026-11-05', lines });
+    ok(!r.ok && r.code === code, `[S5] 真後端回 ${code}`, r);
+    const shown = Forms.markField(box, Forms.FORMS['fe-new'].fieldName(r.field || r.guess), r.error);
+    const fld = box.querySelector('.eng-field.is-err');
+    ok(shown === true && fld && (dom === 'lines' ? fld.getAttribute('data-field') === 'lines' : !!fld.querySelector(`[name="${dom}"]`)) && fld.querySelector('.eng-field-e').textContent === r.error, `[S5] ${code}：field ${r.field} → 標在「${dom}」那一格，欄位下一行是後端白話`, { shown, field: r.field });
+  }
+  const sg = await D.signFee('EF-NONE00-0000', 1, { signed_on: '2026-12-25', files: [] }, 'R-S5-1');
+  const signBox = parse(`<div>${Forms.FORMS['fe-sign'].html(envOf({ form: 'fe-sign' }), { fee: { store: '示範', title: 't', total: 1 } })}</div>`);
+  ok(!sg.ok && sg.field === 'signed_on' && Forms.markField(signBox, Forms.fieldName(sg.field), sg.error) === true, '[S5] 簽回：後端 signed_on 標在簽回日期那一格', sg);
 }
 
 /* ═════════════ 15. 假後端（test/e2e/eng_ext_backend.mjs）直接執行時跑的是真的 .gs，不攔截費用的 action ═════════════ */
