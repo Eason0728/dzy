@@ -28,6 +28,15 @@ const STEP_FROM = { doing: 'sent', check: 'doing', closed: 'check' };
 const STEP_TOAST = { sent: '派給廠商了', doing: '已標成廠商處理中', check: '已標成完工，等你確認', closed: '結案了' };
 const EDITABLE = ['wait', 'sent', 'doing', 'check'];
 const money = (s) => String(s == null ? '' : s).replace(/[,\s]/g, '');
+/**
+ * 「還缺什麼」的規則寫成一支函式：缺的話回 [白話, 欄位名]，齊了回 null。
+ * 同一份規則拿出兩個東西：missing（只要白話，底部那一句）與 missingAt（欄位名，要標紅框的那一格；沒有對應欄位＝'' ＝只講白話）。
+ * 前端自己的必填檢查跟後端回的錯誤（field）走同一條路：reportError。
+ */
+const rules = (fn) => ({
+  missing: (...a) => { const r = fn(...a); return r ? r[0] : ''; },
+  missingAt: (...a) => { const r = fn(...a); return r && r[1] ? r[1] : ''; }
+});
 
 /* ───────────────────────── 共用小塊 ───────────────────────── */
 
@@ -106,7 +115,7 @@ export const FORMS = {
     html: (env) => repairFields(env.v, {}),
     initial: (env) => ({ site: '', skill: '', urgent: '', reported_on: env.v.today }),
     wire: wireEquip,
-    missing: (v, d, up, box, env) => (!v.site ? '還沒選是哪一家店' : !v.title ? '還沒寫狀況' : !v.reported_on ? '還沒選門市報修日' : v.reported_on > env.v.today ? '門市報修日不能晚於今天' : up.ok < 1 ? '還沒附照片（至少 1 張）' : ''),
+    ...rules((v, d, up, box, env) => (!v.site ? ['還沒選是哪一家店', 'site'] : !v.title ? ['還沒寫狀況', 'title'] : !v.reported_on ? ['還沒選門市報修日', 'reported_on'] : v.reported_on > env.v.today ? ['門市報修日不能晚於今天', 'reported_on'] : up.ok < 1 ? ['還沒附照片（至少 1 張）', 'photos'] : null)),
     submit: (v, env, d, up, h) => D.createRepair({ id: h.id('ER'), site: v.site, title: v.title, detail: v.detail, skill: v.skill, urgent: v.urgent === '1', reported_on: v.reported_on, reporter: v.reporter, photos: up.ids, equip_id: v.equip_id }),
     done: (res) => ({ toast: '報修單建好了', params: { id: res.id } })
   },
@@ -118,11 +127,11 @@ export const FORMS = {
     html: (env, d) => repairFields(env.v, { noPhoto: true, lockSite: d.repair.state !== 'wait' }),
     initial: (env, d) => repairInit(d.repair),
     wire: wireEquip,
-    missing: (v, d) => {
-      if (!v.title) return '狀況不能空白';
+    ...rules((v, d) => {
+      if (!v.title) return ['狀況不能空白', 'title'];
       const ch = changes(v, d.repair);
-      return Object.keys(ch).length ? '' : '還沒有改任何東西';
-    },
+      return Object.keys(ch).length ? null : ['還沒有改任何東西', ''];
+    }),
     submit: (v, env, d, up, h) => D.saveRepair(d.repair.id, d.repair.ver, changes(v, d.repair), h.reqId),
     done: (res, env) => ({ toast: '改好了', params: { id: env.params.id } })
   },
@@ -143,7 +152,7 @@ export const FORMS = {
       U.field('派工日', dateIn('on', env.v), wd('on', '不能早於報修日，也不能晚於今天')) +
       U.field('派出去之後', U.chips([{ v: 'sent', text: '只先派出去' }, { v: 'doing', text: '廠商已在處理' }, { v: 'check', text: '已修好，等我確認' }], { name: 'to' }), '廠商當天來、當天修好的，可以一次標到位，不用一站一站按'), 'eng-form'),
     initial: (env, x) => ({ vskill: x.d.repair.skill || '', on: env.v.today, to: 'sent', vendor_id: '' }),
-    missing: (v) => (!v.vendor_id ? '還沒挑廠商' : !v.on ? '還沒選派工日' : ''),
+    ...rules((v) => (!v.vendor_id ? ['還沒挑廠商', 'vendor_id'] : !v.on ? ['還沒選派工日', 'on'] : null)),
     submit: (v, env, x, up, h) => D.stepRepair(x.d.repair.id, x.d.repair.ver, { to: v.to || 'sent', on: v.on, vendor_id: v.vendor_id }, h.reqId),
     done: (res, env, x, v) => ({ toast: STEP_TOAST[(v && v.to) || 'sent'] || '派出去了', params: { id: env.params.id } })
   },
@@ -162,7 +171,7 @@ export const FORMS = {
       U.field(`備註${opt('可不寫')}`, U.textarea('note', { rows: 2, placeholder: '例：廠商換了壓縮機', attrs: { maxlength: '500' } })) +
       (env.params.to === 'check' ? U.field(`完工照片${opt('可不傳')}`, U.uploadBox('拍照或選照片', '修好之後的樣子', 'photos', { kind: 'photo', camera: true })) : ''), 'eng-form'),
     initial: (env) => ({ on: env.v.today }),
-    missing: (v) => (!v.on ? '還沒選日期' : ''),
+    ...rules((v) => (!v.on ? ['還沒選日期', 'on'] : null)),
     submit: (v, env, d, up, h) => D.stepRepair(d.repair.id, d.repair.ver, { to: env.params.to, on: v.on, note: v.note, photos: up.ids }, h.reqId),
     done: (res, env) => ({ toast: STEP_TOAST[env.params.to] || '好了', params: { id: env.params.id } })
   },
@@ -178,7 +187,7 @@ export const FORMS = {
         U.field('為什麼要退回', U.textarea('reason', { rows: 3, placeholder: '例：零件不對，要重修', attrs: { maxlength: '200' } }), '一定要寫原因，會記在處理紀錄裡'), 'eng-form');
     },
     initial: () => ({}),
-    missing: (v) => (!v.reason ? '還沒寫退回的原因' : ''),
+    ...rules((v) => (!v.reason ? ['還沒寫退回的原因', 'reason'] : null)),
     submit: (v, env, d, up, h) => D.backRepair(d.repair.id, d.repair.ver, v.reason, h.reqId),
     done: (res, env) => ({ toast: '退回了', params: { id: env.params.id } })
   },
@@ -192,7 +201,7 @@ export const FORMS = {
       U.field('寫了什麼', U.textarea('text', { rows: 4, placeholder: '例：廠商說要等零件，週四來', attrs: { maxlength: '500' } })) +
       U.field(`照片${opt('可不傳')}`, U.uploadBox('拍照或選照片', '現場的狀況', 'photos', { kind: 'photo', camera: true })), 'eng-form'),
     initial: () => ({}),
-    missing: (v, d, up) => (!v.text && up.ok < 1 ? '要寫一句話，或附一張照片' : ''),
+    ...rules((v, d, up) => (!v.text && up.ok < 1 ? ['要寫一句話，或附一張照片', 'text'] : null)),
     submit: (v, env, d, up, h) => D.noteRepair({ id: h.id('EN'), repair_id: d.repair.id, text: v.text, photos: up.ids }),
     done: (res, env) => ({ toast: '紀錄存好了', params: { id: env.params.id } })
   },
@@ -206,7 +215,7 @@ export const FORMS = {
       U.note('例如：建錯了、門市說不用修了。作廢之後不能復原。', 'warn') +
       U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：重複建單', attrs: { maxlength: '200' } }), '一定要寫原因'), 'eng-form'),
     initial: () => ({}),
-    missing: (v) => (!v.reason ? '還沒寫作廢的原因' : ''),
+    ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
     submit: (v, env, d, up, h) => D.voidRepair(d.repair.id, d.repair.ver, v.reason, h.reqId),
     done: (res, env) => ({ toast: '作廢了', params: { id: env.params.id } })
   },
@@ -226,7 +235,7 @@ export const FORMS = {
       U.field(`報價單檔案${opt('可不傳')}`, U.uploadBox('拍照或選檔案', '照片或 PDF 都可以（PDF 最大 20 MB），最多 5 個', 'files', { kind: 'doc' })) +
       U.field(`備註${opt('可不寫')}`, U.textarea('note', { rows: 2, attrs: { maxlength: '500' } })), 'eng-form'),
     initial: (env) => ({ on: env.v.today, ref_id: '' }),
-    missing: (v, d, up) => (!v.title ? '還沒寫報價標題' : !v.on ? '還沒選報價日' : v.amount && !/^\d+$/.test(money(v.amount)) ? '金額只能填整數元' : up.ok > 5 ? '報價單檔案最多 5 個' : ''),
+    ...rules((v, d, up) => (!v.title ? ['還沒寫報價標題', 'title'] : !v.on ? ['還沒選報價日', 'on'] : v.amount && !/^\d+$/.test(money(v.amount)) ? ['金額只能填整數元', 'amount'] : up.ok > 5 ? ['報價單檔案最多 5 個', 'files'] : null)),
     submit: (v, env, d, up, h) => D.addQuote({ id: h.id('EN'), vendor_id: d.vendor.id, on: v.on, title: v.title, amount: v.amount ? Number(money(v.amount)) : null, files: up.ids, ref_id: v.ref_id, note: v.note }),
     done: (res, env) => ({ toast: '報價存好了', params: { id: env.params.id } })
   },
@@ -238,7 +247,7 @@ export const FORMS = {
     html: (env, x) => U.lead(E(x.q.title), x.q.amount == null || x.q.amount === '' ? '沒填金額' : `${U.money(x.q.amount)} 元`) + U.card(
       U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：打錯金額', attrs: { maxlength: '200' } }), '一定要寫原因'), 'eng-form'),
     initial: () => ({}),
-    missing: (v) => (!v.reason ? '還沒寫作廢的原因' : ''),
+    ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
     submit: (v, env, x, up, h) => D.voidQuote(x.q.id, x.q.ver, v.reason, h.reqId),
     done: (res, env) => ({ toast: '作廢了', params: { id: env.params.id } })
   },
@@ -257,12 +266,12 @@ export const FORMS = {
       (d.v.skills || []).forEach((s) => { o['sk_' + s.code] = s.name; o['off_' + s.code] = s.off ? '1' : ''; });
       return o;
     },
-    missing: (v, d) => {
-      for (const s of d.v.skills || []) if (!String(v['sk_' + s.code] || '').trim()) return '類別的名稱不能空白';
+    ...rules((v, d) => {
+      for (const s of d.v.skills || []) if (!String(v['sk_' + s.code] || '').trim()) return ['類別的名稱不能空白', 'sk_' + s.code];
       const n = Number(v.repair_slow_days);
-      if (!Number.isInteger(n) || n < 1 || n > 60) return '幾天要填 1～60 的整數';
-      return Object.keys(settingChanges(v, d.v)).length ? '' : '還沒有改任何東西';
-    },
+      if (!Number.isInteger(n) || n < 1 || n > 60) return ['幾天要填 1～60 的整數', 'repair_slow_days'];
+      return Object.keys(settingChanges(v, d.v)).length ? null : ['還沒有改任何東西', ''];
+    }),
     submit: async (v, env, d) => {
       const ch = settingChanges(v, d.v);
       let last = null;
@@ -292,7 +301,7 @@ function vendorForm(edit) {
     initial: (env, d) => (edit
       ? { name: d.vendor.name || '', contact: d.vendor.contact || '', phone: d.vendor.phone || '', skills: (d.vendor.skills || []).map((s) => s.code), note: d.vendor.note || '' }
       : { skills: [] }),
-    missing: (v) => (!v.name ? '還沒寫廠商名稱' : ''),
+    ...rules((v) => (!v.name ? ['還沒寫廠商名稱', 'name'] : null)),
     submit: (v, env, d, up, h) => D.saveVendor({ id: edit ? d.vendor.id : h.id('EW'), ver: edit ? d.vendor.ver : undefined, name: v.name, contact: v.contact, phone: v.phone, skills: v.skills || [], note: v.note }, h.reqId),
     done: (res, env) => ({ toast: edit ? '改好了' : '廠商建好了', params: { id: res.id || env.params.id } })
   };
@@ -357,6 +366,17 @@ export function markField(box, name, message) {
   fld.appendChild(p);
   try { if (el.focus && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) el.focus(); (fld.scrollIntoView || (() => {})).call(fld, { block: 'center' }); } catch (_) { /* 沒有畫面環境 */ }
   return true;
+}
+
+/** 後端錯誤要標在哪一格：後端明講的 field 優先，沒有就用 ext-api 依錯誤碼猜的（r.guess） */
+export const errorField = (r) => (r && (r.field || r.guess)) || '';
+/**
+ * 錯誤標在欄位上的唯一入口：前端自己的必填檢查（def.missingAt）與後端回的 field／猜的欄位（errorField）都走這裡。
+ * 欄位名先查這張表單自己的別名（def.fieldMap，目前沒有表單需要），再交給 markField 找那一格；找不到（這張表單上沒有這一格）回 false，呼叫的人只講底部那一句。
+ */
+export function reportError(box, def, field, message) {
+  const name = (def && def.fieldMap && def.fieldMap[field]) || field || '';
+  return markField(box, name, message);
 }
 
 /**
@@ -453,7 +473,12 @@ export async function page(env) {
     const attempt = async () => {
       if (sendG.busy) return;                       // 送出中：再按沒有用（也不動按鈕的樣子）
       const m = miss();
-      if (m) { say(m); return; }
+      if (m) {   // 前端自己的必填檢查：跟後端回錯同一條路——對得到欄位就紅框＋欄位下一行白話＋捲到那一格，對不到才只講底部那一句
+        say(m);
+        const at = !upMessage(Up.status(box)) && def.missingAt ? def.missingAt(vals(), data, Up.status(box), box, env) : '';
+        if (at) reportError(box, def, at, m);
+        return;
+      }
       if (def.ask && !(await env.confirm(def.ask))) return;
       const sent = vals();
       okBtn.disabled = true; okBtn.textContent = '存檔中…';
@@ -478,8 +503,8 @@ export async function page(env) {
         env.rerender();
         return;
       }
-      const field = r.field || r.guess || '';
-      const shown = markField(box, field, r.error);
+      const field = errorField(r);
+      const shown = reportError(box, def, field, r.error);
       say(shown ? `${r.error}（看上面紅框的那一格）` : r.error);
     };
     const onClick = async (e) => {

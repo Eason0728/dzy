@@ -18,6 +18,7 @@ import * as RF from '../modules/eng-repair/forms.js';
 import * as RS from '../modules/eng-repair/screens.js';
 import * as RD from '../modules/eng-repair/data.js';
 import { validateManifest } from '../platform/manifest-check.js';
+import { parse, installDocument } from './eng-minidom.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -539,6 +540,106 @@ await t('首頁提醒：alerts()／badge() 共用一次 engExtAlerts；單台帶
   await assert.rejects(() => mod.badge(down));
   Api.forgetAlerts();
 });
+/* ═══════════════════════ 4F：錯誤標在欄位上（設備表單與報修的「連到設備」）、報修詳情讀設備失敗 ═══════════════════════ */
+
+installDocument();
+/** 把一張表單的欄位 HTML 包成 .eng-fbody 解析成迷你 DOM（跟 ext-form.js 的 box 同樣的外層） */
+const boxOf = (inner) => parse(`<div class="eng-stack eng-fbody">${inner}</div>`).querySelector('.eng-fbody');
+const hit = (box) => box.querySelectorAll('.eng-field.is-err');
+/** 後端錯誤標欄位的走法（跟 ext-form.js attempt 一樣）：field 或猜的 → def.fieldName → markField */
+const reportVia = (box, def, r) => { const raw = r.field || r.guess || ''; return Forms.markField(box, def.fieldName ? def.fieldName(raw, r) : raw, r.error); };
+
+await t('4F 設備表單：後端回的每個 field（site cat name cycle_months next_due photos on vendor_id note reason）都標在畫面上對應的那一格（紅框＋欄位下白話＋捲到那一格）', () => {
+  const env = { v, params: {}, ctx: {} };
+  const eqNew = Forms.FORMS['eq-new'];
+  const mtAdd = Forms.FORMS['mt-add'];
+  const forms = [
+    ['eq-new', eqNew, () => boxOf(eqNew.html(env, { vendors: [{ id: 'EV-1', name: '示範水電行', state: 'on' }] })), [['site', 'site'], ['cat', 'cat'], ['name', 'name'], ['cycle_months', 'cycle_custom'], ['next_due', 'next_due'], ['photos', 'photos'], ['vendor_id', 'vendor_id'], ['note', 'note'], ['brand_model', 'brand_model'], ['installed_on', 'installed_on']]],
+    ['mt-add', mtAdd, () => boxOf(mtAdd.html(env, Object.assign({ vendors: [{ id: 'EV-1', name: '示範水電行', state: 'on' }] }, bundle()))), [['on', 'on'], ['vendor_id', 'vendor_id'], ['note', 'note'], ['photos', 'photos'], ['next_due', 'next_due']]],
+    ['eq-retire', Forms.FORMS['eq-retire'], () => boxOf(Forms.FORMS['eq-retire'].html(env, bundle())), [['reason', 'reason']]],
+    ['mt-void', Forms.FORMS['mt-void'], () => boxOf(Forms.FORMS['mt-void'].html(env, Object.assign({ m: maint() }, bundle()))), [['reason', 'reason']]]
+  ];
+  let n = 0;
+  for (const [name, def, mk, cases] of forms) {
+    for (const [field, want] of cases) {
+      const box = mk();
+      const msg = `（${name}）${field} 不對`;
+      assert.equal(reportVia(box, def, { ok: false, code: 'bad_request', field, error: msg }), true, `${name} 的 ${field}：標不到欄位`);
+      const h = hit(box);
+      assert.equal(h.length, 1, `${name} 的 ${field}：要剛好一個紅框`);
+      const p = h[0].querySelector('.eng-field-e');
+      assert.ok(p && p.textContent === msg && p.getAttribute('role') === 'alert', `${name} 的 ${field}：欄位下要有白話`);
+      assert.ok(h[0].querySelector(`[name="${want}"], .eng-chips[data-name="${want}"], .eng-up[data-name="${want}"]`), `${name} 的 ${field}：紅框的格子要是 ${want}`);
+      assert.equal(h[0].scrolled, true, `${name} 的 ${field}：要捲到那一格`);
+      n += 1;
+    }
+  }
+  assert.ok(n >= 17, `共驗了 ${n} 個欄位`);
+  // 這幾張表單上沒有的欄位（equip_id、id、沒畫出廠商那一格）：不亂標紅框，回 false（只在底部講一般訊息）
+  for (const f of ['equip_id', 'id', 'ver', '']) { const box = boxOf(eqNew.html(env, { vendors: [] })); assert.equal(reportVia(box, eqNew, { ok: false, field: f, error: 'x' }), false, `欄位「${f}」`); assert.equal(hit(box).length, 0); }
+  const noVendor = boxOf(eqNew.html(env, { vendors: null }));
+  assert.equal(reportVia(noVendor, eqNew, { ok: false, field: 'vendor_id', error: 'x' }), false, '報修功能沒開、沒畫出廠商那格 → 一般訊息');
+  // 沒有 field、只有錯誤碼：用 ext-api 猜的欄位（need_photo→photos 等）也走同一條路
+  assert.equal(reportVia(boxOf(eqNew.html(env, { vendors: [] })), eqNew, { code: 'dup_name', guess: Api.CODE_FIELD.dup_name, error: 'x' }), Api.CODE_FIELD.dup_name === 'name');
+});
+await t('4F 報修表單的「連到設備」接上錯誤標欄位：後端回 field:equip_id（不同店、已報廢、不存在）→ 那一格紅框＋欄位下白話＋捲到；沒畫出這一格 → 一般訊息', () => {
+  const rv = (equipFeat) => ({ me: { features: { repair: feat(), fee: feat(), equip: equipFeat } }, sites: [SITE], today: '2026-12-24', isAdmin: true, skills: [] });
+  const def = RF.FORMS['rp-new'];
+  for (const [why, error] of [['不同店', '這台設備不是這家店的'], ['已報廢', '這台設備已經報廢了，不能再連'], ['不存在', '找不到這台設備']]) {
+    const box = boxOf(def.html({ v: rv(feat()), params: {} }));
+    const r = { ok: false, code: 'bad_request', field: 'equip_id', error };
+    assert.equal(RF.errorField(r), 'equip_id');
+    assert.equal(RF.reportError(box, def, RF.errorField(r), r.error), true, `${why}：標得到「連到設備」`);
+    const h = hit(box);
+    assert.equal(h.length, 1, why);
+    assert.ok(h[0].querySelector('.eng-chips[data-name="equip_id"]') && /連到設備/.test(h[0].querySelector('label') ? h[0].querySelector('label').textContent : h[0].textContent), `${why}：紅框在「連到設備」那一格`);
+    assert.equal(h[0].querySelector('.eng-field-e').textContent, error);
+    assert.equal(h[0].scrolled, true, `${why}：要捲到那一格`);
+  }
+  // 修改報修（rp-edit）也一樣
+  const edit = RF.FORMS['rp-edit'];
+  const eb = boxOf(edit.html({ v: rv(feat()), params: {} }, { repair: { state: 'wait' } }));
+  assert.equal(RF.reportError(eb, edit, 'equip_id', '這台設備不是這家店的'), true);
+  assert.equal(hit(eb).length, 1);
+  // 設備功能沒開（或進不去）：整格不畫 → 對不到 → false，不亂標別格
+  for (const f of [feat({ inited: false }), feat({ open: false }), undefined]) {
+    const box = boxOf(def.html({ v: rv(f), params: {} }));
+    assert.equal(RF.reportError(box, def, 'equip_id', '這台設備不是這家店的'), false);
+    assert.equal(hit(box).length, 0);
+  }
+  // 送出的路徑真的把後端的 field 交給 reportError，沒畫出來時才退回底部一般訊息
+  const src = read('modules/eng-repair/forms.js');
+  assert.ok(/const shown = reportError\(box, def, field, r\.error\);\n\s+say\(shown \? `\$\{r\.error\}（看上面紅框的那一格）` : r\.error\)/.test(src));
+  // 選了別的設備（點膠囊）就清掉紅框：onChange 會清 is-err（由共用的 click → onChange 路徑）
+  assert.ok(/box\.addEventListener\('click', \(e\) => \{ if \(e\.target\.closest && e\.target\.closest\('\.eng-chip, \.eng-seg-b'\)\) onChange\(\); \}\);/.test(src));
+  assert.ok(/box\.querySelectorAll\('\.eng-field\.is-err'\)\.forEach\(\(f\) => f\.classList\.remove\('is-err'\)\);/.test(src));
+});
+await t('4F 報修詳情多打的那一次 engEquipGet：失敗、沒權限、設備被清掉、設備功能沒初始化、丟錯、回的東西不完整 → 都回 null，詳情頁照畫、不壞；功能沒開根本不打', async () => {
+  const mk = (fn) => ({ api: { call: async (be, action, payload) => fn(action, payload) } });
+  const cases = [
+    ['not_found（設備被清掉）', () => ({ ok: false, error: 'x', code: 'not_found' })],
+    ['forbidden（沒權限）', () => ({ ok: false, error: 'x', code: 'forbidden' })],
+    ['not_open（設備功能沒初始化）', () => ({ ok: false, error: 'x', code: 'not_open' })],
+    ['丟錯（斷線）', () => { throw new Error('network'); }],
+    ['回 null', () => null],
+    ['ok 但沒有 equip', () => ({ ok: true, data: {} })],
+    ['ok 但 data 是 null', () => ({ ok: true, data: null })]
+  ];
+  for (const [name, fn] of cases) {
+    Api.attach(mk(fn));
+    const info = await RD.equipInfo('EQ-1');
+    assert.equal(info, null, `${name} → null`);
+    const page = RS.detailPage(v, { repair: { id: 'ER-1', ver: 1, site: SITE.site, store: SITE.name, title: '示範冷藏櫃不冷', detail: '', state: 'wait', stateName: '待處理', urgent: false, reportedOn: '2026-12-20', reporter: '', skill: '', photos: [], equip: { id: 'EQ-1', name: '示範滅火器' }, createdAt: '2026-12-20T02:00:00.000Z', createdBy: '示範', events: [] }, events: [], vendor: null, equipInfo: info });
+    has(page, '連到設備：示範滅火器', '示範冷藏櫃不冷'); hasNot(page, 'href="#/eng-equip');
+  }
+  Api.attach(mk((action) => ({ ok: true, data: { equip: { id: 'EQ-1', name: '示範滅火器', state: 'retired' } } })));
+  assert.deepEqual(await RD.equipInfo('EQ-1'), { id: 'EQ-1', name: '示範滅火器', state: 'retired' });
+  // index.js：只有設備功能對這個人開著才去讀（沒開 → 不多打）；讀的結果不影響其他部分
+  const idx = read('modules/eng-repair/index.js');
+  assert.ok(/d\.repair\.equip\.id && Forms\.equipOpen\(v\)\) d\.equipInfo = await D\.equipInfo\(d\.repair\.equip\.id\);/.test(idx));
+  assert.ok(/export async function equipInfo/.test(read('modules/eng-repair/data.js')) && /Api\.call\('engEquipGet'/.test(read('modules/eng-repair/data.js')), '走 Api.call（內部接住丟錯）');
+});
+
 await t('範圍與公開 repo：沒有真名真電話；模組結構完整', () => {
   const files = ['index.js', 'screens.js', 'forms.js', 'data.js', 'style.js', 'manifest.js'].map((f) => `modules/eng-equip/${f}`).concat(['test/eng-equip-ui.test.mjs', 'test/eng-equip-wire.test.mjs', 'modules/eng-repair/forms.js', 'modules/eng-repair/screens.js', 'modules/eng-repair/data.js']);
   files.forEach((f) => assert.ok(!/09\d{8}/.test(read(f).replace(/0900-000-00\d/g, '')), `${f} 有手機號碼樣式`));

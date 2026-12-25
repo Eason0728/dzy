@@ -346,7 +346,7 @@ let R2, R3, R4;
   const all = await D.listVendors({ include_off: true });
   scan('廠商清單（含停用）', S.vendorsPage(v, all, { q: '', skill: '', showOff: true }), ['示範冷凍空調行', '示範水電行', '已停用', '派工 1 次', '平均', '已停用 1 家']);
   const vendorStats = all.rows.find((x) => x.id === vend1).stats;
-  ok(vendorStats.dispatchN === 1 && vendorStats.doneN === 1 && vendorStats.avgDays === 0 && vendorStats.openN === 0 && vendorStats.lastSentOn === D_(23), '[統計] 示範冷凍空調行：派工 1、完工 1、openN 0、lastSentOn 12/23（平均 0：後端以「最後一次 to=sent」＝12/24 退回那筆算起，同 4.4 規格字面）', vendorStats);
+  ok(vendorStats.dispatchN === 1 && vendorStats.doneN === 1 && vendorStats.avgDays === 1 && vendorStats.openN === 0 && vendorStats.lastSentOn === D_(23), '[統計] 示範冷凍空調行：派工 1、完工 1、openN 0、lastSentOn 12/23（平均 1：2F 起起算日＝「待處理→已派廠商」那筆 12/23，到完工 12/24＝1 天；原本取最後一筆 to=sent＝12/24 退回那筆而算成 0）', vendorStats);
   // 新單挑停用廠商 → vendor_off（表單 field vendor_id）；停用的不在可選名單
   const c5 = await mk('排風扇很吵', SITE.site, {});
   const pickDef = Forms.FORMS['rp-dispatch'], pickEnv = envOf({ form: 'rp-dispatch', id: c5.id });

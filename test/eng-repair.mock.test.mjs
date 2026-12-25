@@ -345,12 +345,27 @@ const R2 = ID('ER'), R3 = ID('ER'), R4 = ID('ER'), R5 = ID('ER');
   eq(r4.timeline.slice(0, 2).map((t) => t.text), ['示範：換別家', '示範：廠商沒來'], '[R-12] 時間線有兩筆退回，原因都在');
   rej('[R-12] 待處理再退回', () => P('engRepairBack', { id: R4, ver: r4.ver, reason: '示範' }, 'admin'), 'bad_state');
   // 重新派給別家
-  const again = P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin');
-  ok(again.ok && again.data.repair.vendorId === V1 && again.data.repair.sentOn === D(20), '[派工] 退回後可重派給別家', again);
+  // 2F（F2）：退回待處理那筆記退回當天 12/24，重派的日期不能比它早——原本填 D(20)，改成 D(24)；早於退回日的情形在下面另測
+  rej('[F2] 退回待處理後重派，日期早於退回那天 → bad_date（field on），訊息寫出最早可填哪天', () => P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin'), 'bad_date', 'on');
+  ok(/最早可填 12\/24/.test(P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(20) }, 'admin').message), '[F2] 訊息：最早可填 12/24');
+  const again = P('engRepairStep', { id: R4, ver: r4.ver, to: 'sent', vendor_id: V1, on: D(24) }, 'admin');
+  ok(again.ok && again.data.repair.vendorId === V1 && again.data.repair.sentOn === D(24), '[派工] 退回後可重派給別家', again);
   const st4 = P('engVendorList', { include_off: true }, 'admin').data.rows;
   ok(st4.find((x) => x.id === V2).stats.dispatchN === 3 && st4.find((x) => x.id === V1).stats.dispatchN === 2 && st4.find((x) => x.id === V1).stats.openN === 1, '[V-03] 派過但被退回的也算派工次數（A3）；openN 只算目前派給這家的', st4.map((x) => x.name + J(x.stats)));
+  // 2F（F2）：處理中退回已派廠商（記退回當天），之後補登「更早的完工日」→ bad_date、全表不變；不早於退回日就可以
+  {
+    ok(P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'doing', on: D(24) }, 'admin').ok, '[F2] （前置）R4 派 12/24、處理中 12/24');
+    w.setToday('2026-12-28');
+    const bk4 = P('engRepairBack', { id: R4, ver: stRow('eng_repairs', R4).ver, reason: '示範：還沒修好' }, 'admin');
+    ok(bk4.ok && bk4.data.repair.state === 'sent' && bk4.data.timeline[0].on === D(28), '[F2] （前置）12/28 處理中退回已派廠商：退回那筆記 12/28', bk4);
+    const early = rej('[F2] 退回後補登早於退回日的完工日（12/25）', () => P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'check', on: D(25) }, 'admin'), 'bad_date', 'on');
+    ok(/最早可填 12\/28/.test(early.message), '[F2] 訊息寫出最早可填 12/28', early.message);
+    rej('[F2] 同樣擋「跳到結案」早於退回日', () => P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'closed', on: D(27) }, 'admin'), 'bad_date', 'on');
+    ok(P('engRepairStep', { id: R4, ver: stRow('eng_repairs', R4).ver, to: 'doing', on: D(28) }, 'admin').ok && P('engRepairBack', { id: R4, ver: stRow('eng_repairs', R4).ver, reason: '示範：再退回，回到已派廠商' }, 'admin').ok, '[F2] 不早於退回日（12/28）可以換站；（前置）再退回一次');
+    w.setToday('2026-12-24');
+  }
   // 作廢規則
-  const VO = (id, p) => () => P('engRepairVoid', Object.assign({ id, ver: stRow('eng_repairs', id).ver }, p), 'admin');
+  const VO =(id, p) => () => P('engRepairVoid', Object.assign({ id, ver: stRow('eng_repairs', id).ver }, p), 'admin');
   rej('[作廢] 沒寫原因', VO(R4, {}), 'reason_required', 'reason');
   rej('[作廢] 原因 201 字', VO(R4, { reason: '字'.repeat(201) }), 'bad_request', 'reason');
   rej('[作廢] 用舊 ver', () => P('engRepairVoid', { id: R4, ver: 1, reason: '示範' }, 'admin'), 'conflict');
@@ -513,6 +528,7 @@ const R6 = ID('ER');
   const sites = P('engExtMe', {}, 'admin').data.sites.filter((x) => x.kind === 'store');
   const other = sites.find((x) => x.site !== SITE).site;
   ok(P('engExtSetup', { feature: 'equip' }, 'admin').ok, '[設備] （前置）設備功能初始化（只建 eng_equip，eng_events 已在）');
+  ok(P('engExtGoLive', { feature: 'equip', confirm: '開始正式使用' }, 'admin').ok, '[設備] 設備功能也先開始正式使用，之後建的設備 test＝FALSE');
   const mkEq = (site, name) => { const id = ID('EQ'); const r = P('engEquipSave', { id, site, cat: 'fire', name, cycle_months: 6, next_due: '2027-03-01' }, 'admin'); if (!r.ok) throw new Error(J(r)); return id; };
   const eqSame = mkEq(SITE, '示範滅火器'), eqOther = mkEq(other, '示範濾水器'), eqGone = mkEq(SITE, '示範舊冷氣');
   const ret = P('engEquipRetire', { id: eqGone, ver: 1, reason: '示範：報廢' }, 'admin');

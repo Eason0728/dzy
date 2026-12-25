@@ -76,9 +76,10 @@ export function buildFake(opts) {
     const days = [];
     rs.filter((r) => r.state === 'closed' && r.vendor_id === vid).forEach((r) => {
       const e = ev(r);
-      const lastSent = e.filter((x) => x.to_state === 'sent').pop();
+      // 起算＝最後一筆「待處理→已派廠商」（退回已派廠商那筆不算）；終點＝最後一筆 to=check；算出來小於 0 的不計
+      const lastSent = e.filter((x) => x.from_state === 'wait' && x.to_state === 'sent').pop();
       const lastCheck = e.filter((x) => x.to_state === 'check').pop();
-      if (lastSent && lastCheck) days.push(dayDiff(lastSent.on, lastCheck.on));
+      if (lastSent && lastCheck) { const d = dayDiff(lastSent.on, lastCheck.on); if (d >= 0) days.push(d); }
     });
     const sentOns = sentTo.map((r) => r.sent_on).filter(Boolean).sort();
     return {
@@ -378,8 +379,11 @@ export function buildFake(opts) {
       if (vd0.state !== 'active') return fail('vendor_off', '這家廠商已停用，請挑別家', { field: 'vendor_id' });
     } else if (p.vendor_id && p.vendor_id !== r.vendor_id) return fail('bad_state', '已派給廠商，要換廠商請先退回待處理', { field: 'vendor_id' });
     const on = p.on || o.today();
-    const floor = r.state === 'wait' ? r.reported_on : r[DATE_COL[r.state]] || r.reported_on;
-    if (on > o.today() || on < floor) return fail('bad_date', '日期不能早於上一站、也不能晚於今天', { field: 'on' });
+    const stateFloor = r.state === 'wait' ? r.reported_on : r[DATE_COL[r.state]] || r.reported_on;
+    const lastEv = S.events.filter((e) => e.type === 'repair_step' && e.parent_id === r.id && e.state === 'active').map((e) => e.on).sort().pop() || '';
+    const floor = lastEv > stateFloor ? lastEv : stateFloor;   // 下限＝目前這一站的日期與最近一次換站／退回的日期取較晚者（同真後端）
+    if (on > o.today()) return fail('bad_date', '日期不能晚於今天', { field: 'on' });
+    if (on < floor) return fail('bad_date', '日期不能早於' + (lastEv > stateFloor ? '最近一次換站或退回的日期' : '目前這一站的日期') + '，最早可填 ' + (+floor.slice(5, 7)) + '/' + (+floor.slice(8, 10)), { field: 'on' });
     const t = takeFiles(p.photos, who, 'repair_note', r.id);
     if (t.error) return t;
     r.vendor_id = vendorId;

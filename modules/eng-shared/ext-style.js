@@ -42,10 +42,20 @@ export const EXT_STYLE = `
 .eng-pickg .eng-chip.is-on small{color:inherit;opacity:.85}
 .eng-pick-new{display:inline-flex;align-items:center;min-height:24px;margin-left:6px;padding:0 6px;border-radius:6px;background:var(--brand-light);color:var(--brand);font-size:${f(13)};font-weight:600;line-height:1.4}
 .eng-pick-none{padding:12px 4px;font-size:${f(14)};color:var(--muted)}
+.eng-pick-fall{margin:0 0 8px;font-size:${f(13)};color:var(--muted);line-height:1.5}
+.eng-pick-fall[hidden]{display:none}
+/* 一般 p 的 padding 被 style.js 的「.eng-root :is(h2,h3,p…){padding:0}」壓掉了：空狀態那行字貼著卡片邊，這裡補回來（只在第二批以後的模組有效） */
+.eng-root p.eng-none{padding:20px 16px}
 
 /* ───────── 欄位錯誤：紅框＋一行白話 ───────── */
 .eng-field-e{margin:6px 0 0;font-size:${f(14)};font-weight:600;color:var(--danger);line-height:1.45}
 .eng-field.is-err .eng-chips,.eng-field.is-err .eng-up,.eng-field.is-err .eng-pickg{padding:6px;border-radius:12px;box-shadow:0 0 0 1.5px var(--danger)}
+
+/* ───────── 底部提示條（平台 toast）還在時，頁面底部多留一段空間，不蓋住最後一段內容 ───────── */
+body:has(.toast-stack .toast) .eng-root{padding-bottom:calc(76px * var(--fz))}
+@media (max-width:860px) and (min-height:501px){
+  body:has(.toast-stack .toast) .eng-root:has(.eng-foot){padding-bottom:calc(var(--eng-foot-h, 67px) + 4px + 76px * var(--fz))}
+}
 
 /* ───────── 下一步按鈕那一塊 ───────── */
 .eng-next{display:flex;flex-direction:column;gap:6px;padding:14px 16px}
