@@ -272,8 +272,10 @@ def run_engineer(env, browser, st):
     assert r8.get('ok') and stations(env, 'eng1', pid)['opened'] is True, r8
     page.locator('[data-act="form-remove"]').click()
     confirm_yes(page)
-    page.wait_for_function("document.querySelector('.eng-foot-n') && document.querySelector('.eng-foot-n').innerText.indexOf('已經標開幕了') >= 0", timeout=15000)
-    check('開幕後（畫面還是舊的）按取消第 3 站：底部列顯示白話「%s」' % LOCK, LOCK in page.inner_text('.eng-foot-n'), page.inner_text('.eng-foot-n'))
+    page.wait_for_function("document.querySelector('.eng-foot-n') && document.querySelector('.eng-foot-n').innerText.indexOf('剛被別人改過') >= 0", timeout=15000)
+    check('開幕後（畫面還是舊的）按取消第 3 站：先走「剛被別人改過」（ver 已變），畫面重讀最新並把前站的取消入口收起', not page.locator('[data-act="form-remove"]').is_visible(), page.inner_text('.eng-foot-n'))
+    lk = api(env, 'eng1', 'engStationDone', {'project_id': pid, 'idx': 3, 'done': '', 'ver': stations(env, 'eng1', pid)['ver']})
+    check('後端（帶最新 ver 直接打）：取消第 3 站 → opened_locked＋白話「%s」' % LOCK, lk.get('ok') is False and lk.get('error') == 'opened_locked' and lk.get('message') == LOCK, lk)
     st_now = stations(env, 'eng1', pid)
     check('後端：第 3 站仍完成、專案仍已開幕（擋在寫入之前）', st_now['stations'][2]['done'] == today and st_now['opened'] is True)
     H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=2' % pid)

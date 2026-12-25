@@ -559,7 +559,7 @@ export async function page(env) {
           leave({ params: to });
           return;
         }
-        if (fresh != null) { data = fresh; if (def.change) def.change(box, env, data, false); }
+        if (fresh != null) { data = fresh; if (def.change) def.change(box, env, data, false); if (rmWrap && def.remove && def.remove.when) rmWrap.hidden = !def.remove.when(vals(), data); }
         say(`${r.error}（你打的字都還在，看一下再按一次「${label}」）`);
         return;
       }
