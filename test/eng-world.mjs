@@ -1,6 +1,6 @@
 // test/eng-world.mjs —— 工程部門（新店工程）後端的測試世界（2026-12-25）：把 apps-script/platform 的 .gs 載進 vm，種假人員與假檔案庫。
 // 做法同 e2e/mktplan_backend.mjs：假試算表跟 Mac mini 一樣，寫入時把「像數字的字串」變成數字；另外數每張分頁被讀幾次（證明營、財的讀取路徑根本不讀某些表）。
-// EngFiles.gs（B 包）不在這裡載：用 fakeFiles 注入假的 engFilesCheck_／engFilesBind_（與規格 J 節 A↔B 介面同簽名）。
+// EngFiles.gs（B 包）是真的載進來（檔案「上傳」用它的 engFileRegister_／engFileCommit_ 假造）。
 // ⚠ dzy 是公開 repo：姓名、店名、電話一律假資料。
 
 'use strict';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.join(HERE, '..', 'apps-script', 'platform');
 const CALC = process.env.ENG_CALC_PATH || path.join(DIR, 'EngCalc.gs');
-const SRC = ['Auth.gs', 'Users.gs', 'Staff.gs', 'Perms.gs', 'PermActions.gs', 'ApprovalRoute.gs', 'Approvals.gs', 'EngCalc.gs', 'Eng.gs', 'Code.gs']
+const SRC = ['Auth.gs', 'Users.gs', 'Staff.gs', 'Perms.gs', 'PermActions.gs', 'ApprovalRoute.gs', 'Approvals.gs', 'EngCalc.gs', 'EngFiles.gs', 'Eng.gs', 'Code.gs']
   .map((f) => [f, fs.readFileSync(f === 'EngCalc.gs' ? CALC : path.join(DIR, f), 'utf8')]);
 
 export function coerce(v) {
@@ -181,62 +181,26 @@ export function buildWorld() {
   sb.apvNow_ = () => clock.ms;
   const setToday = (ymd) => { clock.ms = Date.parse(ymd + 'T04:00:00Z'); };
 
-  // ---- 假檔案庫（B 包介面）----
+  // ---- 檔案庫：用真的 EngFiles.gs（B 包）。假「上傳」＝engFileRegister_＋engFileCommit_（跟 svc 路由落地後做的事一樣）----
   let fileSeq = 0;
-  const files = {};   // 檔號 → 列物件
-  const filesSheetRow = (o) => sb.ENG_H.eng_files.map((h) => (TEXTCOLS.indexOf(h) !== -1 ? ENC(o[h]) : (o[h] === undefined ? '' : o[h])));
-  const writeFile = (o) => {
-    const sh = app.sheets.eng_files;
-    if (o._row) sh.getRange(o._row, 1, 1, sb.ENG_H.eng_files.length).setValues([filesSheetRow(o)]);
-    else { o._row = sh.getLastRow() + 1; sh.getRange(o._row, 1, 1, sb.ENG_H.eng_files.length).setValues([filesSheetRow(o)]); }
-  };
-  /** 假上傳：owner＝上傳者（員工編號）；回檔號 */
-  const upload = (who, kind = 'photo', extra = {}) => {
+  const ownerOf = (who) => (people[who] ? people[who].emp : who === 'admin' ? 'U:' + sb.__adminId : who);
+  /** 假上傳：owner＝上傳者（員工編號）；kind photo＝JPEG、doc＝PDF；回檔號 */
+  const upload = (who, kind = 'photo') => {
     fileSeq++;
-    const id = 'E' + ('MJ3K' + String(fileSeq).padStart(8, '0')).toUpperCase();
-    const o = Object.assign({ id, seq: fileSeq, kind, mime: kind === 'photo' ? 'image/jpeg' : 'application/pdf', ext: kind === 'photo' ? 'jpg' : 'pdf', bytes: 1000 + fileSeq, sha256: 'a'.repeat(64),
-      path: '', state: 'uploaded', owner: people[who] ? people[who].emp : who, name: 'x', created_at: '2026-12-24T04:00:00.000Z', bound_type: '', bound_id: '', project_id: '', bound_at: '', purged: '' }, extra);
-    writeFile(o);
-    files[id] = o;
-    return id;
+    const hex = crypto.createHash('sha256').update('f' + fileSeq).digest('hex');
+    const r = sb.engFileRegister_(ownerOf(who), { kind, mime: kind === 'photo' ? 'image/jpeg' : 'application/pdf', bytes: 1000 + fileSeq, sha256: hex, name: 'x' });
+    if (!r.ok) throw new Error('engFileRegister_ 失敗 ' + JSON.stringify(r));
+    const c = sb.engFileCommit_(r.id, { bytes: 1000 + fileSeq, sha256: hex });
+    if (!c.ok) throw new Error('engFileCommit_ 失敗 ' + JSON.stringify(c));
+    return r.id;
   };
-  const fileRow = (id) => {
-    const sh = app.sheets.eng_files;
-    const rows = sh._rows();
-    for (let i = 1; i < rows.length; i++) {
-      if (JSON.parse(String(rows[i][0]).charAt(0) === '"' ? rows[i][0] : JSON.stringify(rows[i][0])) === id) {
-        const o = {};
-        sb.ENG_H.eng_files.forEach((h, j) => { const v = rows[i][j]; o[h] = TEXTCOLS.indexOf(h) !== -1 && typeof v === 'string' && v.charAt(0) === '"' ? JSON.parse(v) : v; });
-        return o;
-      }
-    }
-    return null;
-  };
-  const decodeRows = () => app.sheets.eng_files._rows().slice(1).map((r) => {
-    const o = {};
-    sb.ENG_H.eng_files.forEach((h, j) => { const v = r[j]; o[h] = TEXTCOLS.indexOf(h) !== -1 && typeof v === 'string' && v.charAt(0) === '"' ? JSON.parse(v) : v; });
-    return o;
-  });
-  sb.engFilesCheck_ = (ids, actor, kinds) => {
-    const all = decodeRows();
-    const items = [];
-    for (const id of ids) {
-      const hit = all.find((o) => o.id === id);
-      if (!hit) return { ok: false, error: 'file_invalid', message: '找不到檔案' };
-      if (hit.owner !== actor) return { ok: false, error: 'file_invalid', message: '檔案不是你上傳的' };
-      if (hit.purged) return { ok: false, error: 'file_invalid', message: '檔案已失效' };
-      if (kinds && kinds.length && kinds.indexOf(hit.kind) === -1) return { ok: false, error: 'file_invalid', message: '檔案種類不符' };
-      if (hit.state !== 'uploaded') return { ok: false, error: 'file_invalid', message: '檔案已使用或已失效' };
-      items.push({ row: all.indexOf(hit) + 2, o: hit });
-    }
-    return { ok: true, items };
-  };
-  sb.engFilesBind_ = (items, boundType, boundId, projectId) => {
-    items.forEach((it) => { Object.assign(it.o, { state: 'bound', bound_type: boundType, bound_id: boundId, project_id: projectId || '', bound_at: new Date(clock.ms).toISOString() }); it.o._row = it.row; writeFile(it.o); });
-    return { ok: true, ids: items.map((it) => it.o.id) };
-  };
+  const fileRow = (id) => sb.engFilesGet_(id);
   /** 直接改某檔的狀態（測「簽回檔不見了」） */
-  const setFileState = (id, state) => { const o = fileRow(id); o.state = state; const sh = app.sheets.eng_files; const rows = sh._rows(); const i = rows.findIndex((r, k) => k > 0 && JSON.parse(r[0]) === id); o._row = i + 1; writeFile(o); };
+  const setFileState = (id, state) => {
+    const hit = sb.engFilesReadAll_().find((r) => r.o.id === id);
+    hit.o.state = state;
+    sb.engFilesSave_(hit);
+  };
 
   const w = { app, sb, people, post: (action, payload, token) => post(sb, action, payload, token), admin: sb.__admin, clock, setToday, upload, fileRow, setFileState, T: (k) => people[k].token };
   return w;

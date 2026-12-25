@@ -31,7 +31,7 @@ var ENG_H = {
   eng_hv_items: ['id', 'project_id', 'seq', 'area', 'name', 'result', 'photos', 'checked_by', 'checked_at'].concat(ENG_C),
   eng_defects: ['id', 'project_id', 'item_id', 'text', 'vendor', 'due', 'photos', 'fixed_on', 'fixed_photos', 'closed_on', 'closed_by', 'recheck_note'].concat(ENG_C),
   eng_docs: ['id', 'group_id', 'folder', 'cat', 'title', 'ver_no', 'file_id', 'note'].concat(ENG_C),
-  eng_files: ['id', 'seq', 'kind', 'mime', 'ext', 'bytes', 'sha256', 'path', 'state', 'owner', 'name', 'created_at', 'bound_type', 'bound_id', 'project_id', 'bound_at', 'purged'],   // 與 EngFiles.gs ENG_FILES_H 逐字一致
+  eng_files: ENG_FILES_H,   // 表頭只認 EngFiles.gs（B 包）的 ENG_FILES_H，不另列（GAS 檔案順序：EngFiles.gs 要在 Eng.gs 前面）
   eng_log: ['at', 'by', 'action', 'project_id', 'target_id', 'summary']
 };
 var ENG_SHEET_ORDER = ['eng_projects', 'eng_owners', 'eng_stations', 'eng_delays', 'eng_todos', 'eng_tpl', 'eng_settings', 'eng_changes', 'eng_bills', 'eng_diary', 'eng_hv_items', 'eng_defects', 'eng_docs', 'eng_files', 'eng_log'];
@@ -1813,22 +1813,22 @@ function handleEngPurgeTest_(token, p) {
 function engFileReadable_(c, fileRow) {
   if (!c || !fileRow) return false;
   var r = engRoles_(c);
-  var purged = engStr_(fileRow.purged);
-  if (purged !== '') return false;
+  if (engStr_(fileRow.purged) !== '') return false;
   var state = engStr_(fileRow.state);
   var actor = c.me && c.me.emp ? String(c.me.emp) : (c.user ? 'U:' + String(c.user.id) : '');
-  if (r.edit) {
-    if (state === 'bound') return true;
-    if (state === 'uploaded') return actor !== '' && engStr_(fileRow.owner) === actor;
-    return false;
-  }
-  if (r.fin) {
-    if (state !== 'bound' || engStr_(fileRow.bound_type) !== 'change_signed') return false;
-    var st = engStore_();
-    var x = st.find('eng_changes', engStr_(fileRow.bound_id));
-    if (!x || x.state === 'void') return false;
-    var proj = st.find('eng_projects', x.project_id);   // 專案被清掉（purged）＝find 看不到
-    return !!proj;
-  }
-  return false;
+  if (state === 'uploaded') return !!r.edit && actor !== '' && engStr_(fileRow.owner) === actor;   // 還沒綁的檔：只有上傳者本人（工）
+  if (state !== 'bound') return false;
+  if (!r.edit && !r.fin) return false;   // 營與其他人：一律不行
+  var bt = engStr_(fileRow.bound_type);
+  if (r.fin && !r.edit && bt !== 'change_signed') return false;   // 財：只有簽回報價單
+  var st = engStore_();
+  // 專案被清測試資料（purged）＝find 看不到：連工也讀不到
+  var pid = engStr_(fileRow.project_id);
+  if (pid !== '' && !st.find('eng_projects', pid)) return false;
+  var table = bt.indexOf('change_') === 0 ? 'eng_changes' : bt === 'diary' ? 'eng_diary' : bt === 'hv_item' ? 'eng_hv_items' : (bt === 'defect' || bt === 'defect_fix') ? 'eng_defects' : bt === 'doc' ? 'eng_docs' : '';
+  if (table === '') return false;
+  var target = st.find(table, engStr_(fileRow.bound_id));
+  if (!target) return false;                                        // 綁定對象被清掉或不存在
+  if (table === 'eng_changes' && target.state === 'void') return false;   // 變更單作廢：誰都不行
+  return true;
 }
