@@ -341,6 +341,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - 每列 `amount = Math.floor((q100 × price + 50) / 100)`（四捨五入到元，整數運算）。每列 ≤99,999,999。
 - `table_price`＝該 item_id 在 **fee_on 當天**生效的單價（4.3）；自由品項＝null。前端顯示「與單價表不同（單價表 1,200）」用。
 - `total = Σ amount`；1 ≤ total ≤ 99,999,999，否則 bad_amount。稅：M1 預設不另計。
+- **已定的業務規則（3F 回寫）**：①數量最多兩位小數；每一列先四捨五入到元（`amount`），再把各列的整數加總，不是先加再四捨五入。②**不可開負數列**（qty 要 > 0、price 要 ≥ 0），沒有折讓列；要扣款就不要開那一列、或請廠商重開報價。③費用**歸屬月份＝費用日期（`fee_on`），不看簽回日**；費用日期落在已確認過的月份、之後才簽回的，收進下一張對帳單（見 4.2）。
 
 | # | 輸入 | 預期 |
 |---|---|---|
@@ -356,6 +357,14 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 2. 依 `siteKey` 分組；有給 onlySite 只做那一家。
 3. 每組看同店同月「未作廢」的對帳單：有草稿 → 補進草稿（refresh）；有 confirmed／paid → 這組這次不收、等下個月（skipped reason `locked`）；都沒有 → 開新草稿，`rev = 1 + 同店同月所有版本（含作廢）的最大 rev`，`replaces`＝同店同月最新一張作廢的 id。
 4. 總額 `total = Σ fee.total`（草稿每次補進或拿掉都重算；確認後不再變）。
+
+**已定的規則（3F 回寫，程式與測試都照這樣）**：
+- **同店同月最多一張有效（未作廢）對帳單，一律用「重新歸戶後的鍵」比**：對帳單存的 `site_key` 是產生當時的歸戶鍵；新店專案（`P:<專案>`）後來對應到門市（`U:<門市>`）後，舊單存的還是 `P:`、新費用歸成 `U:`，比對時**兩邊都要再經 `siteKeyOf` 歸戶**才會認出是同一家。`engStmtPlan_` 的「找同店同月的單」是全檔唯一做這件事的地方（產生、重新整理、排程 `engFeeMonthJob_` 都經過 `engStmtRun_` → `engStmtPlan_`；確認、作廢、付款是用 id 找單，不比店）。
+- **只有草稿會被改歸戶鍵**：補進草稿（refresh）時，順手把草稿的 `site_key` 寫成最新歸戶鍵（`site_name` 也重取）；**已確認、已付款、已作廢的單任何欄位都不動**。舊鍵的單已確認時，同店同月不再開第二張（skipped `locked`），新簽回的費用留到下一個月那張。
+- **版次含自動作廢的草稿**：`rev = 1 + 同店同月所有版本（包含因費用全作廢而自動作廢的草稿）的最大 rev`。
+- **沒有可列入的費用就不開單**（不開零元單）：三個陣列都是空的、`ok`，畫面講「N 月沒有要對帳的費用」。
+- **只有「產生全部店」才記這個月做過**（`fee_gen:<月份>`）；只做某一家（帶 `site_key`）不記，所以按鈕補做單一店不會害排程跳過其他店。排程（全部店）跑完一次就記，同一個月第二次起 `skipped:'done'`。
+- 試用期（`test`）建的費用、對帳單、**單價表**，在「清測試資料」時一起清掉（含綁在它們身上的檔案）；正式上線之後新建的才是正式資料。
 
 | # | 情境（示範竹北店） | 預期 |
 |---|---|---|
@@ -426,6 +435,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - **設備**：`left = engDays_(今天, next_due)`；只看 state active、cycle 有值的。left<0＝逾期（error）；left=0＝今天到期（warn）；1 ≤ left ≤ N（`equip_remind_days`）＝快到期（info，left ≤7 時 when=week）。同一家店同一類合成一則（首頁件數＝行數，spec.md §4.6）。
 - **報修**：wait 每張一則（urgent＝error，否則 warn），第幾天＝`max(1, engDays_(reported_on, 今天))`；sent／doing 且 `engDays_(sent_on, 今天) > repair_slow_days` 每張 warn；check 每張 warn「等你確認」。
 - **對帳單**：月份 M 的草稿確認期限＝M 的下個月 5 日；今天 ≤ 期限 → 一則 warn（when today）；> 期限 → 一則 error（when overdue）。已確認未付且逾期 → 每張 warn。等簽回的費用（draft）→ 每筆 warn，第幾天＝`max(1, engDays_(created_at 的台北日期, 今天))`。
+- **已簽回、還沒列入任何有效對帳單的費用**（state signed、`stmt_id` 空、費用月份早於本月；上個月那份則要 `fee_gen:<上個月>` 已記過才算，沒做過是「還沒到」不是「漏了」）→ 合成**一則 info**「有 N 筆已簽回的費用還沒列入對帳單」，sub 寫最早是哪個月，點了到對帳單清單（`view stmts`、`params.month`＝最早那個月）。情境：上個月的單已產生、排程已記做過，之後才補登並簽回該月費用，要有人手動按「產生」。info 不算 badge、不是紅字。
 - badge＝error＋warn 的則數（info 不算）。
 
 | # | 情境（N=14） | 預期 |
@@ -436,6 +446,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | T4 | 示範竹北店消防 3 台，2 台逾期（3、5 天）、1 台 10 天後 | 兩則：error「示範竹北店：消防設備 2 台保養逾期（最久 5 天）」＋info「…1 台 10 天內到期」 |
 | T5 | 今天 2/4，1 月草稿 3 張；今天 2/6 | warn「1 月對帳單還有 3 張沒確認（請在 2/5 前）」；error「已過 2/5，1 月對帳單還有 3 張沒確認」 |
 | T6 | 報修 wait，報修日 12/20，今天 12/24；設定 7 天，sent_on 12/16 今天 12/24 | 「…還沒派廠商（第 4 天）」；「派給示範水電行 8 天還沒修好」 |
+| T7 | 今天 12/24；11 月的單已產生並記做過（`fee_gen:2026-11`），之後才簽回一筆 11/12 的費用，沒列入任何單 | info「有 1 筆已簽回的費用還沒列入對帳單」→ 對帳單清單 2026-11；badge 不加；產生 12 月單把它收進去後提醒消失。上個月還沒記做過時不提醒 |
 
 ---
 
@@ -511,23 +522,23 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 
 | action | 讀寫 | 參數 | 回傳 data | 寫哪些表 | 特有錯誤 |
 |---|---|---|---|---|---|
-| engPriceList | 讀 | q?, cat?, at?（日期，預設今天）, include_void? | `items[{itemId,cat,name,unit,price,effFrom,next{price,effFrom}|null,history[{id,price,effFrom,note,by,ver}],recent[{feeOn,price}]}]`、`cats[]` | — | — |
+| engPriceList | 讀 | q?, cat?, at?（日期，預設今天）, include_void? | `at`、`items[{itemId,cat,name,unit,price（at 當天生效的，沒有＝null）,effFrom,priceId,next{id,price,effFrom}|null,active,history[{id,price,effFrom,note,by,at,state,voidReason,ver}],recent[{feeOn,price,feeId}],ver}]`、`cats[]` | — | bad_date（field at） |
 | engPriceSave | 寫 | item_id（新品項＝本次 id）, id(EI), name, unit, cat?, price（新品項必填）, eff_from（新品項必填）；改名＝帶 item_id＋ver（該品項最新版本的 ver） | `{id, ver, item}` | eng_prices、eng_log | amount_invalid、price_dup_date |
 | engPriceSet | 寫 | id(EI), item_id, price, eff_from, note? | 同上 | eng_prices、eng_log（記前後單價） | price_dup_date、amount_invalid |
 | engPriceVoid | 寫 | id, ver, reason | 同上 | eng_prices、eng_log | reason_required |
-| engFeeList | 讀 | filter: draft／signed／billed／all, site?, month?（看 fee_on） | `counts{draft,signed,billed}`、`rows[{id,site,store,title,feeOn,total,state,stateName,signedOn,stmt{id,month,state}|null,repairId,ver}]` | — | — |
-| engFeeGet | 讀 | id | `fee{…＋lines[{itemId,name,unit,qty,price,amount,tablePrice,diff}],quoteFiles[],signedFiles[],note,voidReason}`、`repair{id,title,state}|null`、`stmt|null` | — | not_found |
-| engFeeSave | 寫 | id, ver?, req_id, site, title, fee_on, repair_id?, lines[{item_id?,name,unit,qty,price}], quote_files?, note? | `{id, ver, fee}` | eng_fees、eng_files（fee_quote）、eng_log | bad_qty、amount_invalid、bad_item、bad_amount、bad_state |
-| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file、file_invalid、bad_date |
+| engFeeList | 讀 | filter: draft／signed／billed／void／all（all＝不含作廢）, site?（P: 已對應門市也能用門市鍵篩）, month?（看 fee_on） | `counts{draft,signed,billed}`、`rows[{id,site,siteKey,store,title,feeOn,total,state,stateName,signedOn,stmt{id,month,rev,state,stateName}|null,repairId,ver}]`（最多 `ENG_FEE_LIST_LIMIT` 列，新的在前） | — | bad_request（field filter／month） |
+| engFeeGet | 讀 | id | `{id, ver, fee{…engFeeList 一列的欄位＋stmtId,note,voidReason,lines[{itemId,name,unit,qty,price,amount,tablePrice,diff}],quoteFiles[{id,kind,type,bytes}],signedFiles[],createdBy,createdAt}, repair{id,title,state,stateName}|null, stmt{id,month,rev,state,stateName}|null}` | — | not_found |
+| engFeeSave | 寫 | id, ver?, req_id, site, title, fee_on, repair_id?, lines[{item_id?,name,unit,qty,price}], quote_files?, note? | `{id, ver, fee, repair, stmt}`（同 engFeeGet；同 req_id 重送多一個 `dup:true`） | eng_fees、eng_files（fee_quote）、eng_log | bad_qty、amount_invalid、bad_item、bad_amount、bad_state；field：`site,title,fee_on,lines,lines[i].{item_id,name,unit,qty,price},repair_id,quote_files` |
+| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file（field files）、file_invalid、bad_date（field signed_on）、bad_state |
 | engFeeVoid | 寫 | id, ver, req_id, reason | 同上 | eng_fees、（eng_stmts）、eng_log | reason_required、bad_state |
-| engStmtList | 讀 | month（預設上個月）, filter?（all／draft／confirmed／paid／overdue） | `month, deadline, sum{draftN,confirmedN,paidN,overdueN,total,unpaid}`、`rows[{id,siteKey,store,rev,total,state,stateName,dueOn,overdueDays,paidOn,feeN,ver}]` | — | — |
-| engStmtGet | 讀 | id | `stmt{…＋lines[{feeId,feeOn,title,detail,total,signedOn,signedFiles[]}]（草稿即時、確認後讀 snap）,replaces,replacedBy,voidReason,confirmedBy,genBy}` | — | not_found |
-| engStmtGenerate | 寫 | month, site_key? | `{month, created[], refreshed[], skipped[{siteKey,store,reason}]}` | eng_stmts、eng_fees（stmt_id）、eng_settings（`fee_gen:`）、eng_log | bad_month |
+| engStmtList | 讀 | month（預設上個月）, filter?（all／draft／confirmed／paid／overdue／void；all＝不含作廢） | `month, deadline, sum{draftN,confirmedN,paidN,overdueN,voidN,total（未作廢的合計）,unpaid}`、`rows[{id,siteKey,store,month,rev,total,state,stateName,dueOn,overdueDays,paidOn,feeN,genBy,ver}]`（依店名、版次新的在前；同月的各店都列，不依 siteKey 比） | — | bad_request（field month／filter） |
+| engStmtGet | 讀 | id | `{id, ver, stmt{…rows 的欄位＋deadline,confirmedOn,confirmedBy,payNote,replaces,replacedBy,voidReason,createdAt,lines[{feeId,feeOn,title,detail,items[{name,unit,qty,price,amount}],total,signedOn,signedFiles[]}]（草稿即時、確認後讀 snap）}}`；寫入類的回傳同形（同 req_id 重送多 `dup:true`） | — | not_found |
+| engStmtGenerate | 寫 | month, site_key?（P: 或 U: 都可，會先歸戶） | `{month, created[{id,siteKey,store,rev,total,feeN,replaces}], refreshed[{id,siteKey,store,rev,total,feeN,added}], skipped[{siteKey,store,reason:'locked'}]}`；沒有可列入的費用＝三個陣列皆空 | eng_stmts、eng_fees（stmt_id）、eng_settings（`fee_gen:`，只有不帶 site_key 才寫）、eng_log | bad_month（field month） |
 | engStmtConfirm | 寫 | id, ver, req_id | `{id, ver, stmt}` | eng_stmts、eng_fees（→billed）、eng_log | no_fees、not_signed、bad_state |
 | engStmtVoid | 寫 | id, ver, req_id, reason | 同上 | eng_stmts、eng_fees（→signed）、eng_log | reason_required、bad_state |
-| engStmtPay | 寫 | id, ver, req_id, paid, paid_on?, note?, reason? | 同上 | eng_stmts、eng_log | bad_date、reason_required、bad_state |
+| engStmtPay | 寫 | id, ver, req_id, paid, paid_on?, note?, reason? | 同上 | eng_stmts、eng_log | bad_date（field paid_on）、reason_required（field reason）、bad_state；`paid` 不是布林 → bad_request（field paid）、note 太長 → bad_request（field note） |
 
-排程函式 `engFeeMonthJob_(todayOverride?)`（**不進 Code.gs**）：fee 功能未初始化 → `{ok:false,error:'not_inited'}`；`fee_gen:<上個月>` 已有 → `{ok:true,data:{skipped:'done'}}`；否則以 actor `system`、gen_by auto 跑一次 engStmtGenerate（全部店），成功後寫 `fee_gen:<上個月>`。
+排程函式 `engFeeMonthJob_(todayOverride?)`（**不進 Code.gs**）：fee 功能未初始化 → `{ok:false,error:'not_inited'}`；`fee_gen:<上個月>` 已有 → `{ok:true,data:{skipped:'done',month}}`；否則以 actor `system`、gen_by auto 跑一次 engStmtGenerate（全部店），回 `{ok:true,data:{month,created[],refreshed[],skipped[]}}`，並寫 `fee_gen:<上個月>`（沒有可列入的費用＝三個空陣列，照樣記「做過」）。月份用台北今天；todayOverride 只給測試用，格式不對 → `bad_request`。排程時的比對同 4.2（歸戶後的鍵）。
 
 ### 5.5 設備（EngEquip.gs；第四批）——全部過 `engExtEnter_(token,'equip')`
 
@@ -565,8 +576,8 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 // engVendorList 一列
 {"id":"EW-MJ8Z00-0001","name":"示範冷凍空調行","contact":"示範聯絡人","phone":"0900-000-002","skills":[{"code":"s03","name":"冷凍冷藏"}],"state":"active","note":"","ver":2,"stats":{"dispatchN":4,"doneN":3,"avgDays":4.0,"openN":1,"lastSentOn":"2027-01-10"}}
 // engStmtGet（已確認）
-{"ok":true,"data":{"stmt":{"id":"ES-MJA000-0001","siteKey":"U:demo-zb","store":"示範竹北店","month":"2027-01","rev":1,"state":"confirmed","stateName":"已確認","total":2500,"dueOn":"2027-02-18","confirmedOn":"2027-02-03","confirmedBy":"示範工程師甲","paidOn":"","genBy":"auto","replaces":"","replacedBy":"","ver":3,
- "lines":[{"feeId":"EF-MJ9B00-0001","feeOn":"2027-01-05","title":"冷藏櫃溫控器更換","detail":"溫控器 1 個 × 1,500；工資 1 式 × 500","total":2000,"signedOn":"2027-01-06","signedFiles":["EMJ9B010000CD"]}]}}}
+{"ok":true,"data":{"id":"ES-MJA000-0001","ver":3,"stmt":{"id":"ES-MJA000-0001","siteKey":"U:demo-zb","store":"示範竹北店","month":"2027-01","rev":1,"state":"confirmed","stateName":"已確認","total":2500,"dueOn":"2027-02-18","confirmedOn":"2027-02-03","confirmedBy":"示範工程師甲","paidOn":"","genBy":"auto","replaces":"","replacedBy":"","ver":3,
+ "lines":[{"feeId":"EF-MJ9B00-0001","feeOn":"2027-01-05","title":"冷藏櫃溫控器更換","detail":"溫控器 1 個 × 1,500；工資 1 式 × 500","items":[{"name":"溫控器","unit":"個","qty":1,"price":1500,"amount":1500},{"name":"工資","unit":"式","qty":1,"price":500,"amount":500}],"total":2000,"signedOn":"2027-01-06","signedFiles":["EMJ9B010000CD"]}]}}}
 // engExtAlerts（管）
 {"ok":true,"data":{"repair":{"badge":2,"items":[{"level":"error","when":"today","text":"示範竹北店：冷藏櫃不冷 還沒派廠商（第 2 天）","sub":"影響營業・1/10 報修","view":"tickets","params":{"id":"ER-MJ9A1B-0001"}}]}}}
 ```
@@ -603,6 +614,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | `ext-launch.js` | 「上線準備」卡（同 `launch.js` 版面與字，參數化 feature；計數表名稱：廠商、報修單、處理紀錄、單價、費用、對帳單、設備、保養紀錄、檔案）；只有 isAdmin 看得到；live 後顯示「已於 M/D 開始正式使用」＋一句「請通知資訊部打開給工程部同仁」 |
 | `ext-pick.js` | 選店（搜尋框＋依品牌分組膠囊；新店專案標「新店」；電腦版一列三個、手機一列一個）、選廠商（依報修類別篩、顯示「派工 4 次・平均 4.0 天」；停用的不列）、類別膠囊 |
 | `ext-style.js` | 五站進度條、費用明細表、對帳單列印版（6.5）、設備到期標籤的 CSS；沿用 `style.js` 的字級與顏色變數 |
+| `ext-form.js`（第三批起） | 整頁表單外殼 `makeFormPage(FORMS, prefix)`、`markField`、`guard`，以及（3F 加）`rules(fn)`：把「還缺什麼」寫成一支回 `[白話, 欄位名]` 的函式，同時產出 `missing`（底部那句）與 `missingAt`（要標紅框的那一格）。**錯誤一律標在欄位上**：前端必填檢查擋下時用 `def.missingAt`、後端回錯時用 `field`（或 `guess`，經 `def.fieldName` 轉成畫面欄位名，例如 `lines[1].qty`→`l1_qty`）；找得到那一格就紅框＋欄位下一行白話＋捲過去＋游標，找不到才只講底部一般訊息。只加能力，沒給 `missingAt` 的表單（第四批的設備表單）行為不變 |
 
 ### 6.3 畫面清單（手機 390 寬為主；做工照一批交辦第 5 節）
 
@@ -658,6 +670,8 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 - `ext-style.js` 的 `@media print`：`body *{visibility:hidden}`、`.eng-print, .eng-print *{visibility:visible}`、`.eng-print{position:absolute;left:0;top:0;width:100%}`——只動模組自己的 CSS，不改平台。按「列印／存 PDF」＝`window.print()`。
 - 「下載 CSV」：用後端回的數字直接組（UTF-8 BOM、逗號分隔），檔名 `對帳單-<店名>-<YYYY-MM>-v<rev>.csv`；前端不加總。
 - 草稿列印時頁首加大字「草稿，尚未確認」。
+- **實際做法與規矩（3F 回寫）**：對帳單明細表表頭 5 欄（日期（星期）｜項目｜數量｜單價（元）｜金額（元））——費用標題列＝日期格＋項目格（colspan 4），品項列＝空日期格＋品名＋數量＋單價＋金額，小計列＝colspan 4＋金額，合計列＝colspan 4＋金額，空列 colspan 5：**每一種列的「格數＋colspan」都要等於表頭欄數**，否則品名會掉進日期欄、金額欄整欄空白（3F-S1 修的錯）。報價確認單表頭 4 欄（項目｜數量｜單價｜金額），同樣規矩。測試逐列解析 HTML 斷言，並用欄位索引比對後端 `items[].amount`。
+- CSV：文字格（店名、費用標題、品項、單位）開頭是 `=`、`+`、`-`、`@`、tab、CR 時，前面加一個單引號 `'`（避免被試算表當公式執行），再照原本規則加引號跳脫；數量、單價、金額、小計是純數字（含負數）不加，所以金額欄加總＝合計。
 
 ### 6.6 每批要動的平台登記（只動這些）
 
@@ -670,7 +684,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 
 | 事 | 放哪 | 時間 | 失敗怎麼補 |
 |---|---|---|---|
-| 每月產生上月對帳單草稿 | 新檔 minikit `apps/dzy-platform/eng-jobs.js`（`createEngJobs({gas, now, setTimer, log, dataDir})`，骨架照 `eng-files.js:453-490` 的 TASKS／runDue／runOnce／arm；在 `jobs.js` 跟 `engFiles` 同樣接 start、stop、health） | **每天 06:30**（避開 03:20–04:50、08:00–11:00）呼叫 `gas('engFeeMonthJob_')`；函式自己判斷「上個月做過沒」，所以 1 號沒跑到，2 號 06:30 或開機補跑會補上 | 同 eng-files：失敗 30 分鐘後重試、一天最多 6 次；`unknown_fn／not_inited` 當成「功能還沒部署」安靜成功（同 `eng-files.js:497 NOT_DEPLOYED`）；health 在每月 3 日起仍沒產生時列 soft `eng_fee_gen_late`；人工補＝工按「產生上月對帳單」（同一套規則、冪等） |
+| 每月產生上月對帳單草稿 | 新檔 minikit `apps/dzy-platform/eng-jobs.js`（`createEngJobs({gas, now, setTimer, log, dataDir})`，骨架照 `eng-files.js:453-490` 的 TASKS／runDue／runOnce／arm；在 `jobs.js` 跟 `engFiles` 同樣接 start、stop、health） | **每天 06:30**（避開 03:20–04:50、08:00–11:00）呼叫 `gas('engFeeMonthJob_')`；函式自己判斷「上個月做過沒」，所以 1 號沒跑到，2 號 06:30 或開機補跑會補上 | 同 eng-files：失敗 30 分鐘後重試、一天最多 6 次（重試的時間點若落進 03:20–04:50 或 08:00–11:00，順延到 30 分鐘格線上第一個禁區外的時間；開機補跑遇到禁區也不跑，等禁區結束）；`unknown_fn／not_inited` 當成「功能還沒部署」安靜成功（同 `eng-files.js:497 NOT_DEPLOYED`）；health 在每月 3 日起仍沒產生時列 soft `eng_fee_gen_late`；人工補＝工按「產生上月對帳單」（同一套規則、冪等） |
 | 每日保養到期檢查 | **不設排程**〔設計補充〕 | — | 提醒是首頁讀取時用台灣今天算（4.6），不發訊息、不寫資料，排程沒有事可做；少一個會失敗的東西。日後若要發 LINE，再在 eng-jobs.js 加 TASKS 一列 |
 
 `engFeeMonthJob_` 在試用期也會跑：產生的是 test 草稿（之後清測試資料一起清）。開始正式使用不重設 `fee_gen:`：正式費用的日期就算落在已標過的月份，也會被「較早月份漏掉的也收」（4.2-1）收進下個月的對帳單。

@@ -47,7 +47,7 @@ ok(P('engSetup', {}, 'admin').ok, '[前置] 第一批初始化（15 張表）');
   ok(NEW_READS.every((a) => READ_ACTIONS.platform.includes(a)) && NEW20.filter((a) => NEW_READS.indexOf(a) === -1).every((a) => !READ_ACTIONS.platform.includes(a)), '[登記] dryrun.js READ_ACTIONS 只放 6 支讀取，14 支寫入不在（試跑會攔）');
   ok(Array.from(sb.CODE_BATCH_READ_ACTIONS).includes('engExtAlerts') && BATCH_READ_ACTIONS.includes('engExtAlerts') && J(Array.from(sb.CODE_BATCH_READ_ACTIONS)) === J(BATCH_READ_ACTIONS), '[登記] batchRead 白名單加 engExtAlerts（後端與 dryrun.js 逐字一致）');
   ok(!/'eng[A-Za-z]*_'/.test(code), '[登記] 底線結尾的函式（engExtFileReadable_、engFeeMonthJob_ 等）不在 Code.gs 白名單', code.match(/'eng[A-Za-z]*_'/g));
-  ok(!/'engFee|'engPrice|'engStmt|'engEquip|'engMaint/.test(code), '[登記] 第三、四批的 action 還沒登記（各批上線時才加）');
+  ok(!/'engEquip|'engMaint/.test(code), '[登記] 第四批（設備）的 action 還沒登記（該批上線時才加）');
   // 第一批 15 張、清測試範圍：一個字都沒動
   eq(FIRST15.length, 15, '[常數] ENG_SHEET_ORDER 仍是 15 張');
   eq(Array.from(sb.ENG_PURGE_TABLES), ['eng_projects', 'eng_todos', 'eng_changes', 'eng_bills', 'eng_diary', 'eng_hv_items', 'eng_defects', 'eng_docs'], '[常數] ENG_PURGE_TABLES 仍是第一批 8 張');
