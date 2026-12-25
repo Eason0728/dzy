@@ -33,13 +33,17 @@ export async function openVideo(ctx, id) {
   let url = '';
   let closed = false;
   let video = null;
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;      // 關掉播放器時中止還在讀的請求（含 429 退避等待中的）
   const release = () => {
     if (video) { try { video.pause(); } catch (_) { /* 沒有播也沒關係 */ } try { video.removeAttribute('src'); if (typeof video.load === 'function') video.load(); } catch (_) { /* 略 */ } video = null; }
     if (url) { try { URL.revokeObjectURL(url); } catch (_) { /* 略 */ } url = ''; }
     F.dropFile(id);
   };
-  Promise.resolve(dlg).then(() => { closed = true; release(); if (current === dlg) current = null; });
-  const r = await F.readFile(id, (p) => { if (!closed) msg.textContent = `讀取影片中… ${p.got}／${p.total}`; });
+  Promise.resolve(dlg).then(() => { closed = true; if (ac) ac.abort(); release(); if (current === dlg) current = null; });
+  const r = await F.readFile(id, (p) => {
+    if (closed) return;
+    msg.textContent = p.busy ? '系統忙碌，稍等再試…' : `讀取影片中… ${p.got}／${p.total}`;
+  }, ac ? { signal: ac.signal } : undefined);
   if (closed) { release(); return dlg; }                    // 讀的時候他已經關掉了：讀到的內容也放掉
   if (!r.ok) { msg.textContent = r.error || '這支影片讀不到，稍後再試一次'; return dlg; }
   url = URL.createObjectURL(r.blob);

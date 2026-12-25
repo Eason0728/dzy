@@ -173,7 +173,7 @@ await t('中途斷線：回 session、白話；重傳只補沒送到的段（不
   assert.equal(Math.min(...again), 60, '前 60 段不重送'); assert.ok(calls.every((c) => c.op !== 'begin'));
   assert.ok(store[r2.id].bytes.equals(Buffer.from(f._u)));
 });
-await t('每分鐘最多 80 段的節流照舊：114 段會等一輪（假時鐘記到睡了 ≥ 一分鐘）', async () => {
+await t('節流：114 段會等好幾輪（假時鐘記到睡了 ≥ 一分鐘；影片的每分鐘 40 段另見「影片節流」那一則）', async () => {
   setF(); store = {};
   const slept = [];
   F.__set({ sleep: async (ms) => { slept.push(ms); clock += ms; } });
@@ -417,6 +417,115 @@ await t('播放器：瀏覽器播不出來（video error）→ 白話說明＋�
     assert.match(body.querySelector('[data-role="rp-video-msg"]').textContent, /播不出來/);
     Player.closePlayer(); await done;
   } finally { spy.restore(); }
+});
+
+/* ═════════════ 3. 2026-12-26 審查後小修：影片上傳放慢、讀回加間隔與 429 重試、可中止 ═════════════ */
+/** 跑一次上傳，回「每個請求送出時的（假）時間」 */
+async function stampsOf(file, opts) {
+  const times = [];
+  setF(() => { times.push(clock); return null; }); store = {};
+  F.__set({ sleep: async (ms) => { clock += ms; } });
+  const r = await F.uploadFile(file, opts);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return times;
+}
+await t('影片節流：每分鐘最多 40 個請求（任一個請求與它前面第 40 個至少差 60 秒）；常數 VIDEO_PUT_PER_MIN＝40', async () => {
+  assert.equal(F.VIDEO_PUT_PER_MIN, 40);
+  const ts = await stampsOf(mkFile('a.mp4', 'video/mp4', 8 * MB), { kind: 'media' });
+  assert.ok(ts.length >= 48, '8MB＝begin＋46 段＋end：' + ts.length);
+  assert.ok(ts[39] - ts[0] < 60000, '前 40 個一起送，不會一開始就乾等');
+  for (let i = 40; i < ts.length; i += 1) assert.ok(ts[i] - ts[i - 40] >= 60000, `第 ${i} 個請求離前面第 40 個不到 60 秒`);
+  assert.ok(ts[40] - ts[0] >= 60000, '第 41 個要等一輪');
+});
+await t('照片與 PDF 的節流不變：仍是每分鐘 80（PARTS_PER_MIN＝80，第 41 個請求不用等、第 81 個才等）', async () => {
+  assert.equal(F.PARTS_PER_MIN, 80);
+  const ts = await stampsOf(mkFile('大圖面.pdf', 'application/pdf', 16 * MB), { kind: 'doc', limits: { docMax: 30 * MB } });
+  assert.ok(ts.length >= 90, '16MB PDF＝begin＋88 段＋end：' + ts.length);
+  assert.ok(ts[79] - ts[0] < 60000 && ts[40] - ts[0] < 60000, '前 80 個一起送');
+  for (let i = 80; i < ts.length; i += 1) assert.ok(ts[i] - ts[i - 80] >= 60000, `第 ${i} 個請求離前面第 80 個不到 60 秒`);
+  assert.ok(ts[80] - ts[0] >= 60000, '第 81 個要等一輪');
+});
+await t('影片單段小檔（op=one）也走 40 的額度；照片 op=one 走 80（單段先後送 41 個，影片第 41 個要等、照片不用）', async () => {
+  const run = async (mk, kind) => {
+    const times = []; setF(() => { times.push(clock); return null; }); store = {};
+    F.__set({ sleep: async (ms) => { clock += ms; }, compress: async () => ({ arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]).buffer, size: 7 }) });
+    for (let i = 0; i < 41; i += 1) { const r = await F.uploadFile(mk(i), { kind }); assert.equal(r.ok, true, JSON.stringify(r)); }
+    return times;
+  };
+  const v = await run((i) => mkFile(`v${i}.mp4`, 'video/mp4', 3000, i), 'media');
+  assert.ok(v[40] - v[0] >= 60000, '影片第 41 個要等');
+  const p = await run((i) => ({ name: `p${i}.jpg`, type: 'image/jpeg', size: 900000, arrayBuffer: async () => new ArrayBuffer(0) }), 'media');
+  assert.ok(p[40] - p[0] < 60000, '照片第 41 個不用等');
+});
+/* 讀回 */
+const MULTI = (id, n) => { store[id] = { meta: {}, bytes: Buffer.from(bytesFor(n, 5)), mime: 'video/mp4' }; return id; };
+const busy429 = () => ({ status: 429, json: async () => ({}) });
+await t('讀回多段：每段之間隔 1 秒（每分鐘 ≤60 段）；單段小檔一秒都不等', async () => {
+  F.revokeAll(); setF(); store = {};
+  const slept = []; F.__set({ sleep: async (ms) => { slept.push(ms); clock += ms; } });
+  const r = await F.readFile(MULTI('EMULTI000001', 2.5 * MB | 0));
+  assert.equal(r.ok, true); assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 3);
+  assert.deepEqual(slept, [F.READ_GAP_MS, F.READ_GAP_MS]); assert.equal(F.READ_GAP_MS, 1000);
+  F.revokeAll(); calls = []; slept.length = 0;
+  const one = await F.readFile(MULTI('EMULTI000002', 4000));
+  assert.equal(one.ok, true); assert.deepEqual(slept, [], '單段不等'); assert.equal(calls.length, 1);
+});
+await t('讀回遇 429：退避 2、4 秒後成功；等的時候進度回報 busy（播放器顯示「系統忙碌，稍等再試…」）；內容與原檔相同', async () => {
+  F.revokeAll(); let n = 0;
+  setF((name) => (name === 'eng-file-get' && (n += 1) <= 2 ? busy429() : null)); store = {};
+  const slept = []; F.__set({ sleep: async (ms) => { slept.push(ms); clock += ms; } });
+  const id = MULTI('EBUSY0000001', 2.5 * MB | 0); const prog = [];
+  const r = await F.readFile(id, (p) => prog.push(p));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(slept.slice(0, 2), [2000, 4000]);
+  assert.equal(prog.filter((p) => p.busy).length, 2); assert.deepEqual(prog[prog.length - 1], { got: 3, total: 3 });
+  assert.equal(Buffer.from(await r.blob.arrayBuffer()).equals(store[id].bytes), true);
+});
+await t('讀回遇 429 一直不好：共試 5 次（等 2、4、8、16 秒）後才回原本的白話錯誤；失敗不留在快取（下次重新讀）', async () => {
+  F.revokeAll(); setF((name) => (name === 'eng-file-get' ? busy429() : null)); store = {};
+  const slept = []; F.__set({ sleep: async (ms) => { slept.push(ms); clock += ms; } });
+  const r = await F.readFile(MULTI('EBUSY0000002', 4000));
+  assert.equal(r.ok, false); assert.equal(r.error, '讀不到這個檔案，稍後再試');
+  assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 5); assert.deepEqual(slept, [2000, 4000, 8000, 16000]);
+  setF(); calls = [];
+  const again = await F.readFile('EBUSY0000002');
+  assert.equal(again.ok, true, '快取沒有留著失敗'); assert.equal(calls.length, 1);
+});
+await t('讀回中止：退避等待中被中止 → 睡醒後不再發請求、回 aborted、不留快取；一開始就中止則一個請求都不送', async () => {
+  F.revokeAll(); setF((name) => (name === 'eng-file-get' ? busy429() : null)); store = {};
+  const ac = new AbortController();
+  F.__set({ sleep: async (ms) => { clock += ms; if (ms === 4000) ac.abort(); } });
+  const r = await F.readFile(MULTI('EABORT000001', 4000), null, { signal: ac.signal });
+  assert.equal(r.ok, false); assert.equal(r.aborted, true);
+  assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 2, '中止後沒有第 3 次請求');
+  setF(); calls = [];
+  const ac2 = new AbortController(); ac2.abort();
+  const r2 = await F.readFile('EABORT000002', null, { signal: ac2.signal });
+  assert.equal(r2.aborted, true); assert.equal(calls.length, 0);
+});
+await t('播放器：關掉就中止讀回——429 退避中關閉，之後不再發請求，也不產生 blob 網址', async () => {
+  F.revokeAll(); store = {}; MULTI('EPLAY0000001', 2.5 * MB | 0);
+  setF((name) => (name === 'eng-file-get' ? busy429() : null));
+  const waits = []; let wake;
+  const hold = new Promise((r) => { wake = r; });
+  F.__set({ sleep: async (ms) => { waits.push(ms); await hold; } });
+  const spy = urlSpy();
+  try {
+    const ctx = fakeCtx();
+    const done = Player.openVideo(ctx, 'EPLAY0000001');
+    await until(() => ctx.dialogs.length === 1);
+    const msg = ctx.dialogs[0].o.body.querySelector('[data-role="rp-video-msg"]');
+    assert.ok(await until(() => /系統忙碌，稍等再試/.test(msg.textContent)), msg.textContent);
+    const before = calls.filter((c) => c.name === 'eng-file-get').length;
+    Player.closePlayer(); wake(); await done; await tick(40);
+    assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, before, '關掉後沒有新請求');
+    assert.equal(spy.created.length, 0);
+  } finally { spy.restore(); }
+});
+await t('forms.js 的「從廠商名單挑」：樣式檔有 .eng-vpick 間距，表單 HTML 本身不加 style（條件不成立時與主線一字不差）', () => {
+  const css = fs.readFileSync(new URL('../modules/eng-shared/style.js', import.meta.url), 'utf8');
+  assert.ok(/\.eng-vpick\{margin-top:8px\}/.test(css));
+  assert.ok(!/eng-vpick[^`]*style=/.test(fs.readFileSync(new URL('../modules/eng-shared/forms.js', import.meta.url), 'utf8')));
 });
 
 console.log(`eng-files-video：通過 ${passed}、失敗 ${failed}`);

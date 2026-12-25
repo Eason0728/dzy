@@ -227,6 +227,8 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
 .eng-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 .eng-chip{min-height:44px;margin:0;padding:0 16px;border:1px solid transparent;border-radius:999px;background:${SOFT};color:var(--ink);font-size:${f(15)};font-weight:400;line-height:1.2;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}
 .eng-chip.is-on{border-color:var(--brand);background:var(--brand-light);color:var(--brand);font-weight:600}
+.eng-vpick{margin-top:8px}
+.eng-vpick-list{margin-top:8px}
 .eng-photo-w{display:flex;flex-direction:column;gap:8px;min-width:0}
 .eng-photo{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-height:88px;margin:0;padding:10px 12px;border:1.5px dashed ${FAINT};border-radius:12px;background:var(--bg);color:var(--ink);font-size:${f(15)};font-weight:600;line-height:1.4;cursor:pointer}
 .eng-photo-in{display:inline-flex;align-items:center;gap:8px}
