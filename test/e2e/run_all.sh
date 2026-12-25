@@ -42,6 +42,8 @@ TESTS=(
   e2e_t33_mobile_dialog.py
   e2e_t34_mobile_residual.py
   e2e_mobile_bars.py
+  e2e_eng_live.py
+  e2e_eng_forms.py
 )
 
 for i in "${!TESTS[@]}"; do
