@@ -392,7 +392,7 @@ const parseCsv = (text) => {
     const g = groups[gi];
     ok(g.includes(`data-fee="${l.feeId}"`) && g.includes(l.title) && g.includes(sbDw(l.feeOn)) && (!l.signedOn || g.includes(`${Number(l.signedOn.slice(5, 7))}/${Number(l.signedOn.slice(8))} 簽回報價單`)), `[列印] 第 ${gi + 1} 筆：費用 id、標題、日期（含星期）、簽回日 與後端一致`, g.slice(0, 300));
     const names = [...g.matchAll(/<td class="n">(.*?)<\/td>/g)].map((m) => m[1]);
-    const qtys = [...g.matchAll(/<td class="q"[^>]*>(.*?)<\/td>/g)].map((m) => m[1]);
+    const qtys = [...g.matchAll(/<td class="q is-right"[^>]*>(.*?)<\/td>/g)].map((m) => m[1]);
     eq(names, l.items.map((it) => it.name), `[列印] 第 ${gi + 1} 筆：品項名稱逐項對上後端 items`);
     eq(qtys, l.items.map((it) => `${it.qty} ${it.unit}`), `[列印] 第 ${gi + 1} 筆：數量與單位逐項對上`);
     const amts = [...g.matchAll(/data-amt="(\d+)"/g)].map((m) => Number(m[1]));
