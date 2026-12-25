@@ -163,6 +163,47 @@ const setF = (el, f) => { const n = new FakeNode(); n.attrs['data-f'] = f; el.qu
   ok(call && !('extra_depts' in call.payload), 'T5 沒權限不帶 extra_depts');
 }
 
+// ── 2026-12-26：還沒開通（unclaimed）的人，人資也能「改資料」填單位與職稱（只送組織欄） ──
+{
+  const U1 = { emp_no: 'DZY090', name: '測試戊', status: 'unclaimed', brand: '', unit: '', dept: '', title: '', p_brand: '', p_unit: '', p_dept: '', p_title: '', phone: '', address: '', birthday: '', extra_depts: [], extra_dept_names: [], flags: [] };
+  const UH = (a) => (a === 'staffList' ? { ok: true, data: { staff: [P1, U1] } } : null);
+  const ctx = makeCtx(baseHandler(UH), { perms: ['platform.staff'] });
+  const el = await mount(ctx);
+  const panel = async (emp) => { const n = new FakeNode(); n.attrs['data-open'] = emp; el.querySelector('[data-role="rows"]').fire('click', { target: n }); await flush(); return el.querySelector('[data-role="panel"]').innerHTML; };
+  const pn = await panel('DZY090');
+  const common = (/data-role="grp-common">[\s\S]*?<\/div><\/div>/.exec(pn) || [''])[0];
+  ok(/data-act="edit"/.test(common) && /data-act="rename"/.test(pn), 'U1 ★還沒開通的人：面板有「改資料」，原本的「改姓名」照舊');
+  ok(!/data-act="confirm"|data-act="unclaim"/.test(pn), 'U1 還沒開通的人仍沒有確認／撤回認領');
+  // 打開對話框、選單位與職稱
+  ctx.answers.push('ok');
+  ctx.fills.push((body) => {
+    const set = (k, v) => { body.querySelector('#ed-' + k).value = v; };
+    set('brand', 'ck'); set('unit', 'ck'); set('dept', ''); set('title', 'hs');
+  });
+  el.querySelector('[data-role="panel"]').fire('click', { target: btn('edit', 'DZY090') }); await flush();
+  const dlg = ctx.dialogs[ctx.dialogs.length - 1];
+  const db = dlg.body.innerHTML;
+  ok(/改資料 DZY090/.test(dlg.title) && db.includes('這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。'), 'U2 對話框有「這位同仁還沒開通…」小字');
+  ok(db.includes('id="ed-brand"') && db.includes('id="ed-unit"') && db.includes('id="ed-title"'), 'U2 對話框有品牌／單位／職稱');
+  ok(!/id="ed-(name|birthday|phone|address)"/.test(db) && !db.includes('data-code='), 'U2 ★對話框沒有姓名、生日、手機、地址、兼任部門（不會送空白個資蓋掉東西）');
+  const call = ctx.calls.filter((c) => c.action === 'staffEdit').pop();
+  ok(call && JSON.stringify(Object.keys(call.payload).sort()) === JSON.stringify(['brand', 'dept', 'emp_no', 'title', 'unit']), 'U3 ★送出的請求只有 emp_no 與組織四欄', call);
+  ok(call && call.payload.emp_no === 'DZY090' && call.payload.brand === 'ck' && call.payload.unit === 'ck' && call.payload.title === 'hs', 'U3 組織欄值是選的值', call);
+  // 什麼都沒選就按儲存：不送請求、提示
+  const before = ctx.calls.filter((c) => c.action === 'staffEdit').length;
+  ctx.answers.push('ok');
+  el.querySelector('[data-role="panel"]').fire('click', { target: btn('edit', 'DZY090') }); await flush();
+  ok(ctx.calls.filter((c) => c.action === 'staffEdit').length === before && ctx.toasts.some((t) => /請選擇品牌、單位和職稱/.test(t[0]) && t[1] === 'danger'), 'U4 沒選就儲存：不送 staffEdit、跳提示');
+  // 已開通的人對話框不變（姓名、個資、兼任都還在）
+  ctx.answers.push(null);
+  el.querySelector('[data-role="panel"]').fire('click', { target: btn('edit', 'DZY001') }); await flush();
+  const db1 = ctx.dialogs[ctx.dialogs.length - 1].body.innerHTML;
+  ok(/id="ed-name"/.test(db1) && /id="ed-birthday"/.test(db1) && /id="ed-phone"/.test(db1) && /id="ed-address"/.test(db1) && db1.includes('data-code="training"') && !db1.includes('還沒開通'), 'U5 已開通的人：對話框與以前一樣');
+  // 店長（我的單位）那邊沒有改資料：整個店長端畫面不含 staffEdit
+  const src = ['modules/me/views/team.js', 'modules/staff-shared/clock-ui.js', 'modules/staff-shared/clock-lib.js'].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  ok(!/call\([^)]*'staffEdit'/.test(src) && !/'staffEdit',\s*\{/.test(src.replace(/\/\/.*$/gm, '')), 'U6 ★店長端（我的單位）畫面沒有任何 staffEdit 呼叫');
+}
+
 // ── T5：切換組織 ──
 const PREVIEW = { ok: true, data: { dryrun: true, backup: 'created', org: [{ code: 'ck', kind: 'brand', field: 'name', from: '央廚', to: '中央工廠' }, { code: 'yiwu-hq', kind: 'unit', field: 'row', from: '', to: 'added' }], clock: 'custom', staffColumn: 'added', titles: [{ emp_no: 'DZY010', name: '測試丙', from: 'hs', to: 'ofs', from_name: '部門同仁', to_name: '行政同仁' }], todo: [{ emp_no: 'DZY002', name: '測試乙', unit_name: '舊店', flag: 'title_ladder' }] } };
 {
