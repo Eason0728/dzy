@@ -189,7 +189,13 @@ await t('設備卡：下次保養日（帶星期）、還剩幾天、資料、�
     repairs: [{ id: 'ER-1', title: '示範壓力異常', state: 'closed', stateName: '已結案', reportedOn: '2026-10-01', closedOn: '2026-10-05' }], repairN365: 1
   });
   const h = S.equipPage(v, d, { repairLink: true });
-  has(h, '示範竹北店', '示範滅火器', '消防', '示範型號 X', '下次保養日', '1/10（日）', '還有 17 天', '保養週期', '每 12 個月', '示範水電行', '放在後場', '2025/1/10（五）', '保養紀錄', '12/1（二）', '檢查壓力，換封條', '下次保養', '報修紀錄', '近一年報修 1 次', '示範壓力異常', '已結案');
+  has(h, '示範竹北店', '示範滅火器', '消防', '示範型號 X', '下次保養日', '1/10（日）', '17 天後', '保養週期', '每 12 個月', '示範水電行', '放在後場', '2025/1/10（五）', '保養紀錄', '12/1（二）', '檢查壓力，換封條', '下次保養', '報修紀錄', '近一年報修 1 次', '示範壓力異常', '已結案');
+  // 開放前修正 F3：「17 天後」徽章留著，不再重複寫「還有 17 天」（原本這裡斷言兩個都在）
+  assert.equal((plain(h).match(/17 天/g) || []).length, 1, '下次保養日那一塊只出現一次「17 天」（徽章）');
+  hasNot(h, '還有 17 天');
+  hasNot(S.nextDueBlock({ state: 'active', nextDue: '2027-06-20', left: 180, dueLevel: 'ok', cycleMonths: 6 }, '2026-12-22'), '還有 180 天');
+  has(S.nextDueBlock({ state: 'active', nextDue: '2027-06-20', left: 180, dueLevel: 'ok', cycleMonths: 6 }, '2026-12-22'), '180 天後');
+  assert.equal(S.leftWords({ dueLevel: 'soon', left: 5 }), '');
   assert.ok(h.includes('href="#/eng-repair/tickets?id=ER-1"'), '報修功能開著 → 報修紀錄是連結');
   hasNot(S.equipPage(v, d, { repairLink: false }), 'href="#/eng-repair');
   has(S.equipPage(v, d, { repairLink: false }), '示範壓力異常');
