@@ -69,7 +69,7 @@ export default {
         const list = h.items.filter((x) => x.area === a);
         return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.name])).join(''));
       }).join('')
-      + (v.edit ? U.btn(pending ? `還有 ${pending} 項沒處理完，全部做完才能完成點交` : '完成點交', 'ho-finish', { kind: 'primary', block: true, disabled: pending > 0 }) : '')
+      + (v.edit ? U.btn(pending ? `全部處理完才能完成點交（還有 ${pending} 項）` : '完成點交', 'ho-finish', { kind: 'primary', block: true, disabled: pending > 0 }) : '')
       + hide;
   },
   footer() { return null; },

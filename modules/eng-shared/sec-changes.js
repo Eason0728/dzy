@@ -61,7 +61,7 @@ export default {
       { k: '已請款', v: U.money(p.billed), s: `佔預估總額 ${s.billedPct}%`, link: v.edit ? U.link('登記請款', 'chg-bill') : '' }
     ], s.waitN ? `<span>另有 ${s.waitN} 張等簽回 <b>${U.signed(s.waitSum)}</b>，簽回後才算進預估總額</span>` : '')
       + (v.edit ? U.btn(`${U.icon.plus}<span>開變更單</span>`, 'chg-new', { kind: busy ? 'outline' : 'primary', block: true }) : '')
-      + live.map((c) => openCard(c, v)).join('')
+      + (live.length ? `<div class="eng-cg-grid eng-stack">${live.map((c) => openCard(c, v)).join('')}</div>` : '')
       + (done.length ? U.card(U.cardHead(`已完工 ${done.length} 張`) + done.map(doneRow).join('')) : '')
       + (p.changes.length ? '' : U.empty('還沒有變更單', '現場要改東西時，先開單給加盟主簽'));
   },
@@ -111,7 +111,7 @@ export default {
 .eng-cg{display:flex;flex-direction:column;padding:14px 16px 16px}
 .eng-cg-h{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px;font-size:calc(14px * var(--fz));color:var(--muted);line-height:1.4}
 .eng-cg-m{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;margin-top:4px}
-.eng-cg-m h3{font-size:calc(17px * var(--fz));font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.eng-cg-m h3{font-size:calc(18px * var(--fz));font-weight:700;line-height:1.4;overflow-wrap:anywhere}
 .eng-cg-m b{font-size:calc(24px * var(--fz));font-weight:700;line-height:1.3;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .eng-card .eng-row-t{font-variant-numeric:tabular-nums}
 .eng-cg-s{font-size:calc(14px * var(--fz));color:var(--muted);line-height:1.5}
