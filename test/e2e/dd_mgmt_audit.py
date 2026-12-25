@@ -426,6 +426,13 @@ def check_stock_report(page, mock, store, month, label):
         check(not visible(page, root + ' .report-detail-table'), '%s：折疊時明細表藏起來' % label)
         cm.click(page, fold, '全部合格・展開明細')
         check(visible(page, root + ' .report-detail-table'), '%s：按了展開看得到明細表' % label)
+        # 切換鈕有兩個狀態（「展開明細 ▾」／「收起 ▴」），按鈕稽核把兩個字樣當兩顆鈕：只點展開、留著展開狀態，
+        # 後面的掃描就會看到沒點過的「收起 ▴」（只在剛好選到全部合格月份的種子才紅，例：E2E_SEED=134825126）。
+        # 所以展開之後一定要再按一次收起，兩個狀態都點到、驗到，並把畫面還原成折疊。
+        check(page.locator(fold).inner_text() == '收起 ▴', '%s：展開後切換鈕改寫「收起 ▴」' % label)
+        cm.click(page, fold, '全部合格・收起明細')
+        check(not visible(page, root + ' .report-detail-table'), '%s：按了收起明細表藏起來' % label)
+        check(page.locator(fold).inner_text() == '展開明細 ▾', '%s：收起後切換鈕改回「展開明細 ▾」' % label)
     vault = page.evaluate("(s) => [...document.querySelectorAll(s + ' .report-vault-table td')].map(td => td.textContent)", root)
     exp_vault = [rec['change_fund'], rec['petty_cash'], str(rec['tip_amount']), rec['tip_match']]
     check(vault == exp_vault, '%s：金庫抽查 %s' % (label, vault))
@@ -619,6 +626,19 @@ def acct_stock(page, mock):
     shot(page, '02_acct_stock_report')
     check_report_year_select(page, mock, 'audit-stock', 'report-store-select', 'report-year-select', 'report-month-select', target['month'],
                              lambda m: check_stock_report(page, mock, target['store'], m, '報告（年份下拉）'))
+
+    # 「全部合格」折疊鈕（展開明細 ▾／收起 ▴）：不靠隨機選到的月份剛好全部合格——只要資料裡有任何一筆全部合格的紀錄，
+    # 就一定走一趟，兩個狀態都點（check_stock_report 內）；資料裡一筆都沒有時，畫面上也不會出現這顆鈕、沒有東西漏點
+    ok_recs = [r for r in mock.records.values() if r['status'] == '已稽核'
+               and [d for d in mock.details if d['record_key'] == r['record_key']]
+               and all(d['verdict'] == '正確' for d in mock.details if d['record_key'] == r['record_key'])]
+    if ok_recs:
+        okr = sorted(ok_recs, key=lambda r: r['record_key'])[0]   # 不動用 RNG：後面各步的隨機抽選維持原本的序列
+        select(page, '#report-store-select', okr['store'], '報告店別下拉')
+        select(page, '#report-month-select', okr['month'], '報告月份下拉')
+        check_stock_report(page, mock, okr['store'], okr['month'], '報告（全部合格的月份：折疊鈕兩個狀態）')
+    else:
+        print('  （這個種子沒有全部合格的盤點紀錄，折疊鈕不會出現）')
 
     # 換店／換月下拉
     other = RNG.choice([r for r in mock.records.values()] + [{'store': DS.store_codes[0], 'month': '2026-12'}])
