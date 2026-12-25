@@ -170,7 +170,8 @@ export function mountList(el, ctx) {
     const out = [];
     const b = (act, label) => { BTN_LABEL[act] = label; out.push({ act, label }); };
     if (needsConfirm(p)) { b('confirm', '確認'); b('reject', '退回'); }
-    if (p.status !== 'unclaimed' && p.status !== 'disabled') b('edit', '改資料');
+    // 2026-12-26：還沒開通的人也能由人資填單位、職稱（後端 staffEdit 不擋狀態；對話框只放組織欄，個資由本人認領時填）
+    if (p.status !== 'disabled') b('edit', '改資料');
     // 登入鎖定存在後台快取、名單看不到，所以已開通的同仁一律給這顆（2026-10-25 審查 A-01）
     if (p.reset_locked || p.status === 'active') b('unlock', '解除鎖定');
     if (['pending', 'rejected', 'active'].indexOf(p.status) !== -1) b('unclaim', '撤回認領');
@@ -994,24 +995,31 @@ export function mountList(el, ctx) {
       const v = await ctx.ui.dialog({ title: `退回 ${who}`, body, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '退回', value: 'ok', variant: 'danger' }] });
       if (v === 'ok') run('staffReject', { emp_no: p.emp_no, reason: body.querySelector('#rj-reason').value.trim() }, '已退回');
     } else if (act === 'edit') {
-      const body = domOf(`${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}
+      // 還沒開通（unclaimed）：只放品牌／單位／部門／職稱。姓名走「改姓名」；生日、手機、地址由本人第一次使用時填，這裡不放、也不送
+      const unopened = p.status === 'unclaimed';
+      const body = domOf(unopened
+        ? `${orgFieldsHtml('ed')}<p class="field-hint" data-role="unclaimed-hint">這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。</p>`
+        : `${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}
         <div class="form-grid-2">${field('ed-birthday', '生日', p.birthday, 'date')}${field('ed-phone', '手機', p.phone, 'tel')}</div>
         ${field('ed-address', '居住地址', p.address)}${canExtra ? extraHtml(p) : ''}<p class="field-hint">後台直接改正式資料，不必再確認。</p>`);
       bindOrgFields(body, 'ed', org, { brand: p.brand, unit: p.unit, dept: p.dept, title: p.title });
       const v = await ctx.ui.dialog({ title: `改資料 ${who}`, body, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '儲存', value: 'ok', variant: 'primary' }] });
       if (v !== 'ok') return;
       const payload = { emp_no: p.emp_no };
-      const nm = body.querySelector('#ed-name').value.trim();
-      if (nm !== p.name) payload.name = nm;
-      const bd = body.querySelector('#ed-birthday').value;
-      if (bd && bd !== p.birthday) payload.birthday = bd;
-      const ph = body.querySelector('#ed-phone').value.replace(/[\s-]/g, '');
-      if (ph && ph !== p.phone) payload.phone = ph;
-      const ad = body.querySelector('#ed-address').value.trim();
-      if (ad && ad !== p.address) payload.address = ad;
+      if (!unopened) {
+        const nm = body.querySelector('#ed-name').value.trim();
+        if (nm !== p.name) payload.name = nm;
+        const bd = body.querySelector('#ed-birthday').value;
+        if (bd && bd !== p.birthday) payload.birthday = bd;
+        const ph = body.querySelector('#ed-phone').value.replace(/[\s-]/g, '');
+        if (ph && ph !== p.phone) payload.phone = ph;
+        const ad = body.querySelector('#ed-address').value.trim();
+        if (ad && ad !== p.address) payload.address = ad;
+      }
       const o = readOrgFields(body, 'ed');
       if (o.brand && (o.brand !== p.brand || o.unit !== p.unit || o.dept !== p.dept || o.title !== p.title)) Object.assign(payload, o);
-      if (canExtra) {
+      if (unopened && !('brand' in payload)) { ctx.ui.toast('請選擇品牌、單位和職稱（沒有要改請按取消）', 'danger'); return; }
+      if (canExtra && !unopened) {
         // 停用部門的舊代碼也是勾選框（預設勾選）；取消勾選＝移除，保持勾選＝原樣送回
         const checked = Array.from(body.querySelectorAll('input[data-code]')).filter((n) => n.checked).map((n) => n.getAttribute('data-code'));
         const order = extraChoices(p).map((c) => c.code).concat(extraHidden(p).map((x) => x.code));

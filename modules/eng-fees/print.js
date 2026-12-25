@@ -44,11 +44,12 @@ function feeGroup(l) {
   const items = Array.isArray(l.items) ? l.items : [];
   const signed = l.signedOn ? `（${C.d(l.signedOn)} 簽回報價單）` : '';
   const head = `<tr class="is-fee"><td class="d" data-l="日期">${E(dw(l.feeOn))}</td><td class="t" colspan="4"><b>${E(l.title)}</b><span class="s">${E(signed)}</span></td></tr>`;
-  const body = items.map((it) => `<tr class="is-item"><td class="n">${E(it.name)}</td>`
+  // 表頭 5 欄（日期｜項目｜數量｜單價｜金額）：每一種列的格數（含 colspan）都要是 5。品項列第一格留空（日期只寫在費用標題列）。
+  const body = items.map((it) => `<tr class="is-item"><td class="e"></td><td class="n">${E(it.name)}</td>`
     + `<td class="q" data-l="數量">${E(fmtQty(it.qty))} ${E(it.unit)}</td>`
     + `<td class="p is-right" data-l="單價">${amt(it.price, false)}</td>`
     + `<td class="a is-right" data-l="金額">${amt(it.amount, false)}</td></tr>`).join('');
-  const sub = `<tr class="is-sub"><td class="k" colspan="3">小計・${E(l.title)}</td><td class="a is-right">${amt(l.total, false)}</td></tr>`;
+  const sub = `<tr class="is-sub"><td class="k" colspan="4">小計・${E(l.title)}</td><td class="a is-right">${amt(l.total, false)}</td></tr>`;
   return `<tbody class="eng-print-fee" data-fee="${E(l.feeId)}">${head}${body}${sub}</tbody>`;
 }
 
@@ -73,13 +74,19 @@ export function statementHtml(stmt) {
 
 export const CSV_HEAD = ['對帳單編號', '店名', '對帳月份', '版次', '狀態', '費用日期', '費用', '品項', '單位', '數量', '單價', '金額', '費用小計', '簽回日'];
 
-/** 一格：含逗號、雙引號、換行就加引號（雙引號寫兩個）；數字原樣、空值空白 */
+/**
+ * 一格：含逗號、雙引號、換行就加引號（雙引號寫兩個）；數字原樣、空值空白。
+ * 文字開頭是 = + - @、tab、CR 時（Excel／Sheets 會當公式執行），前面先加一個單引號 '，再照上面的規則加引號。數字（typeof number）不動，負數也一樣。
+ */
 export function csvCell(v) {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-  const s = String(v);
+  let s = String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+/** 數字欄（數量、單價、金額、小計）：後端給的是數字就原樣；萬一是數字字串，轉成數字（不能被當文字加單引號）；空的留空 */
+const csvNum = (v) => (v === '' || v === null || v === undefined ? '' : (Number.isFinite(Number(v)) ? Number(v) : v));
 const csvLine = (cells) => cells.map(csvCell).join(',');
 
 /**
@@ -92,10 +99,10 @@ export function statementCsv(stmt) {
   (stmt.lines || []).forEach((l) => {
     const items = Array.isArray(l.items) && l.items.length ? l.items : [null];
     items.forEach((it, i) => {
-      out.push(csvLine(head.concat([l.feeOn, l.title, it ? it.name : '', it ? it.unit : '', it ? it.qty : '', it ? it.price : '', it ? it.amount : '', i === 0 ? l.total : '', l.signedOn || ''])));
+      out.push(csvLine(head.concat([l.feeOn, l.title, it ? it.name : '', it ? it.unit : '', it ? csvNum(it.qty) : '', it ? csvNum(it.price) : '', it ? csvNum(it.amount) : '', i === 0 ? csvNum(l.total) : '', l.signedOn || ''])));
     });
   });
-  out.push(csvLine(head.concat(['', '合計', '', '', '', '', '', stmt.total, ''])));
+  out.push(csvLine(head.concat(['', '合計', '', '', '', '', '', csvNum(stmt.total), ''])));
   return '﻿' + out.join('\r\n') + '\r\n';
 }
 const FILE_BAD = /[\\/:*?"<>|\r\n]/g;

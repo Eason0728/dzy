@@ -10,7 +10,7 @@ import * as U from '../eng-shared/ui.js';
 import * as C from '../eng-shared/calc.js';
 import * as Pick from '../eng-shared/ext-pick.js';
 import * as Api from '../eng-shared/ext-api.js';
-import { makeFormPage, guard, markField } from '../eng-shared/ext-form.js';
+import { makeFormPage, guard, markField, rules } from '../eng-shared/ext-form.js';
 import * as D from './data.js';
 import { amtText, monthLabel, idsOf, isDocFile } from './fmt.js';
 import { isDirectSite, DIRECT_HINT } from './screens.js';
@@ -66,19 +66,24 @@ export function linesFromVals(v) {
   }
   return out;
 }
-/** 明細還缺什麼（一句白話；都齊了回空字串） */
-export function linesMissing(v) {
+/** 明細還缺什麼：缺的話回 [白話, 欄位名]（欄位名是「第幾項的哪一格」，例 l2_qty；一項都沒有就是整塊 lines），齊了回 null */
+export function linesMissingAt(v) {
   const n = Math.max(0, Number(v.lines_n) || 0);
-  if (n < 1) return '至少要有一項明細';
+  if (n < 1) return ['至少要有一項明細', 'lines'];
   for (let i = 0; i < n; i += 1) {
     const k = lineKeys(i);
     const no = `第 ${i + 1} 項`;
-    if (!String(v[k.name] || '').trim()) return `${no}還沒寫品項`;
-    if (!String(v[k.unit] || '').trim()) return `${no}還沒寫單位`;
-    if (Number.isNaN(parseQty(v[k.qty]))) return `${no}的數量要大於 0，最多兩位小數`;
-    if (Number.isNaN(parsePrice(v[k.price]))) return `${no}的單價要填整數元`;
+    if (!String(v[k.name] || '').trim()) return [`${no}還沒寫品項`, k.name];
+    if (!String(v[k.unit] || '').trim()) return [`${no}還沒寫單位`, k.unit];
+    if (Number.isNaN(parseQty(v[k.qty]))) return [`${no}的數量要大於 0，最多兩位小數`, k.qty];
+    if (Number.isNaN(parsePrice(v[k.price]))) return [`${no}的單價要填整數元`, k.price];
   }
-  return '';
+  return null;
+}
+/** 明細還缺什麼（一句白話；都齊了回空字串） */
+export function linesMissing(v) {
+  const r = linesMissingAt(v);
+  return r ? r[0] : '';
 }
 /** 後端的欄位名 → 畫面上的欄位名：lines[2].qty → l2_qty */
 export function fieldName(field) {
@@ -148,16 +153,17 @@ const feeFields = (v, o) => U.card(
     + U.field(`廠商原始報價單${opt('可不傳')}`, U.uploadBox('拍照或選檔案', '照片或 PDF 都可以，最多 10 個', 'quote_files', { kind: 'doc' }))
     + U.field(`備註${opt('可不寫')}`, U.textarea('note', { rows: 2, attrs: { maxlength: '500' } })), 'eng-form');
 
-const feeMissing = (v, d, up, box, env) => {
-  if (!v.site) return '還沒選是哪一家店';
-  if (!v.title) return '還沒寫標題';
-  if (!v.fee_on) return '還沒選費用日期';
-  if (env && env.v && env.v.today && v.fee_on > addDaysISO(env.v.today, FEE_DAYS_AHEAD)) return `費用日期最晚只能填今天起 ${FEE_DAYS_AHEAD} 天內`;
-  const lm = linesMissing(v);
+const feeRules = (v, d, up, box, env) => {
+  if (!v.site) return ['還沒選是哪一家店', 'site'];
+  if (!v.title) return ['還沒寫標題', 'title'];
+  if (!v.fee_on) return ['還沒選費用日期', 'fee_on'];
+  if (env && env.v && env.v.today && v.fee_on > addDaysISO(env.v.today, FEE_DAYS_AHEAD)) return [`費用日期最晚只能填今天起 ${FEE_DAYS_AHEAD} 天內`, 'fee_on'];
+  const lm = linesMissingAt(v);
   if (lm) return lm;
-  if ((v.qkeep || []).length + (up ? up.ok : 0) > 10) return '廠商原始報價單最多 10 個';
-  return '';
+  if ((v.qkeep || []).length + (up ? up.ok : 0) > 10) return ['廠商原始報價單最多 10 個', 'quote_files'];
+  return null;
 };
+const feeMissing = rules(feeRules).missing;
 const feeSubmit = (edit) => (v, env, d, up, h) => D.saveFee({
   id: edit ? d.fee.id : h.id('EF'), ver: edit ? d.fee.ver : undefined, site: v.site, title: v.title, fee_on: v.fee_on, repair_id: v.repair_id || '',
   lines: linesFromVals(v), quote_files: (v.qkeep || []).concat(up.ids || []), note: v.note
@@ -291,7 +297,7 @@ const feeForm = (edit) => ({
   },
   wire: wireFee,
   fieldName,
-  missing: feeMissing,
+  ...rules(feeRules),
   submit: feeSubmit(edit),
   done: (res, env) => ({ toast: edit ? '費用改好了' : '費用存好了，等加盟主簽回報價單', params: { id: res.id || env.params.id } })
 });
@@ -313,7 +319,7 @@ const FEE_SIGN = {
     + U.field('加盟主簽回的報價單（至少 1 個）', U.uploadBox('拍照或選檔案', '照片或 PDF 都可以，最多 10 個', 'files', { kind: 'doc' })), 'eng-form'),
   initial: (env) => ({ signed_on: env.v.today }),
   fieldName,
-  missing: (v, d, up, box, env) => (!v.signed_on ? '還沒選簽回日期' : v.signed_on > env.v.today ? '簽回日期不能晚於今天' : up.ok < 1 ? '還沒上傳簽回的報價單（至少 1 個）' : up.ok > 10 ? '最多 10 個檔案' : ''),
+  ...rules((v, d, up, box, env) => (!v.signed_on ? ['還沒選簽回日期', 'signed_on'] : v.signed_on > env.v.today ? ['簽回日期不能晚於今天', 'signed_on'] : up.ok < 1 ? ['還沒上傳簽回的報價單（至少 1 個）', 'files'] : up.ok > 10 ? ['最多 10 個檔案', 'files'] : null)),
   submit: (v, env, d, up, h) => D.signFee(d.fee.id, d.fee.ver, { signed_on: v.signed_on, files: up.ids }, h.reqId),
   done: (res, env) => ({ toast: '簽回了，這筆費用之後會列進對帳單', params: { id: env.params.id } })
 };
@@ -328,7 +334,7 @@ const FEE_VOID = {
     U.note(d.fee.state === 'signed' && d.stmt ? '這筆已經簽回，而且在草稿對帳單裡；作廢之後會從那張草稿拿掉，草稿的合計由系統重算。' : '例如：建錯了、加盟主不做了。作廢之後不能復原。', 'warn')
     + U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：重複開單', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
   initial: () => ({}),
-  missing: (v) => (!v.reason ? '還沒寫作廢的原因' : ''),
+  ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.voidFee(d.fee.id, d.fee.ver, v.reason, h.reqId),
   done: (res, env) => ({ toast: '作廢了', params: { id: env.params.id } })
 };
@@ -349,7 +355,7 @@ const STMT_VOID = Object.assign({
     U.note(d.stmt.state === 'confirmed' ? '這張已經確認過了。作廢之後會留下紀錄，費用回到「已簽回」，可以重新產生。' : '作廢之後裡面的費用會回到「已簽回」，可以重新產生。', 'warn')
     + U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：有一筆金額打錯', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
   initial: () => ({}),
-  missing: (v) => (!v.reason ? '還沒寫作廢的原因' : ''),
+  ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.voidStmt(d.stmt.id, d.stmt.ver, v.reason, h.reqId),
   done: (res, env) => ({ toast: '作廢了，費用都回到「已簽回」', params: { id: env.params.id } })
 }, stmtBack);
@@ -363,7 +369,7 @@ const STMT_PAY = Object.assign({
     U.field('付款日', dateIn('paid_on', { max: env.v.today, min: d.stmt.confirmedOn }), wd('paid_on', `加盟主付款的那一天；不能早於確認日（${C.d(d.stmt.confirmedOn)}），也不能晚於今天`))
     + U.field(`備註${opt('可不寫')}`, U.input('note', { placeholder: '例：匯款後四碼 1234', attrs: { maxlength: '200' } })), 'eng-form'),
   initial: (env) => ({ paid_on: env.v.today }),
-  missing: (v, d, up, box, env) => (!v.paid_on ? '還沒選付款日' : v.paid_on > env.v.today ? '付款日不能晚於今天' : d.stmt.confirmedOn && v.paid_on < d.stmt.confirmedOn ? `付款日不能早於確認日（${C.d(d.stmt.confirmedOn)}）` : ''),
+  ...rules((v, d, up, box, env) => (!v.paid_on ? ['還沒選付款日', 'paid_on'] : v.paid_on > env.v.today ? ['付款日不能晚於今天', 'paid_on'] : d.stmt.confirmedOn && v.paid_on < d.stmt.confirmedOn ? [`付款日不能早於確認日（${C.d(d.stmt.confirmedOn)}）`, 'paid_on'] : null)),
   submit: (v, env, d, up, h) => D.payStmt(d.stmt.id, d.stmt.ver, { paid_on: v.paid_on, note: v.note }, h.reqId),
   done: (res, env) => ({ toast: '付款登錄好了', params: { id: env.params.id } })
 }, stmtBack);
@@ -377,7 +383,7 @@ const STMT_UNPAY = Object.assign({
     U.note(`目前登錄的付款日是 ${E(dw(d.stmt.paidOn))}。撤回之後回到「已確認」，要作廢的話才有辦法作廢。`, 'warn')
     + U.field('為什麼要撤回', U.textarea('reason', { rows: 3, placeholder: '例：登錄錯了，其實還沒收到款', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
   initial: () => ({}),
-  missing: (v) => (!v.reason ? '還沒寫撤回的原因' : ''),
+  ...rules((v) => (!v.reason ? ['還沒寫撤回的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.unpayStmt(d.stmt.id, d.stmt.ver, v.reason, h.reqId),
   done: (res, env) => ({ toast: '撤回了，回到「已確認」', params: { id: env.params.id } })
 }, stmtBack);
@@ -400,7 +406,7 @@ const PR_NEW = {
   html: () => priceFields({ price: true }),
   initial: (env) => ({ eff_from: env.v.today }),
   fieldName,
-  missing: (v) => (!v.name ? '還沒寫品項名稱' : !v.unit ? '還沒寫單位' : Number.isNaN(parsePrice(v.price)) ? '單價要填整數元（0～9,999,999）' : !v.eff_from ? '還沒選從哪天開始用' : ''),
+  ...rules((v) => (!v.name ? ['還沒寫品項名稱', 'name'] : !v.unit ? ['還沒寫單位', 'unit'] : Number.isNaN(parsePrice(v.price)) ? ['單價要填整數元（0～9,999,999）', 'price'] : !v.eff_from ? ['還沒選從哪天開始用', 'eff_from'] : null)),
   submit: (v, env, d, up, h) => D.addItem({ id: h.id('EI'), name: v.name, unit: v.unit, cat: v.cat, price: parsePrice(v.price), eff_from: v.eff_from, note: v.note }, h.reqId),
   done: (res) => ({ toast: '品項加好了', params: { id: res.id } })
 };
@@ -419,7 +425,7 @@ const PR_SET = Object.assign({
     + U.field(`原因${opt('可不寫')}`, U.input('note', { placeholder: '例：材料漲價', attrs: { maxlength: '200' } })), 'eng-form'),
   initial: (env) => ({ eff_from: env.v.today }),
   fieldName,
-  missing: (v) => (Number.isNaN(parsePrice(v.price)) ? '單價要填整數元（0～9,999,999）' : !v.eff_from ? '還沒選從哪天開始用' : ''),
+  ...rules((v) => (Number.isNaN(parsePrice(v.price)) ? ['單價要填整數元（0～9,999,999）', 'price'] : !v.eff_from ? ['還沒選從哪天開始用', 'eff_from'] : null)),
   submit: (v, env, d, up, h) => D.setPrice({ id: h.id('EI'), item_id: d.item.itemId, price: parsePrice(v.price), eff_from: v.eff_from, note: v.note }, h.reqId),
   done: (res, env) => ({ toast: '新的單價存好了', params: { id: env.params.id } })
 }, itemBack);
@@ -431,7 +437,7 @@ const PR_EDIT = Object.assign({
   html: () => priceFields({}),
   initial: (env, d) => ({ name: d.item.name, unit: d.item.unit, cat: d.item.cat || '' }),
   fieldName,
-  missing: (v, d) => (!v.name ? '品項名稱不能空白' : !v.unit ? '單位不能空白' : v.name === d.item.name && v.unit === d.item.unit && String(v.cat || '') === String(d.item.cat || '') ? '還沒有改任何東西' : ''),
+  ...rules((v, d) => (!v.name ? ['品項名稱不能空白', 'name'] : !v.unit ? ['單位不能空白', 'unit'] : v.name === d.item.name && v.unit === d.item.unit && String(v.cat || '') === String(d.item.cat || '') ? ['還沒有改任何東西', ''] : null)),
   submit: (v, env, d, up, h) => D.renameItem(d.item, { name: v.name, unit: v.unit, cat: v.cat }, h.reqId),
   done: (res, env) => ({ toast: '改好了（已開立的費用不會變）', params: { id: env.params.id } })
 }, itemBack);
@@ -448,7 +454,7 @@ const PR_VOID = Object.assign({
   html: (env, d) => U.lead(E(d.item.name), `${E(dw(d.ver.effFrom))} 起 ${E(amtText(d.ver.price))}`) + U.card(
     U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：打錯價格', attrs: { maxlength: '200' } }), '一定要寫原因'), 'eng-form'),
   initial: () => ({}),
-  missing: (v) => (!v.reason ? '還沒寫作廢的原因' : ''),
+  ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.voidPrice(d.ver.id, d.ver.ver, v.reason, h.reqId),
   done: (res, env) => ({ toast: '作廢了', params: { id: env.params.id } })
 }, itemBack);
@@ -462,11 +468,11 @@ const FEE_SETTINGS = {
   html: () => U.card(U.field('對帳單確認後幾天內要付款', U.input('fee_due_days', { inputmode: 'numeric', placeholder: '例：15' }), '1～90 天。超過就算逾期、會出現在首頁提醒。已經確認的對帳單期限不會跟著變。'), 'eng-form'),
   initial: (env, d) => ({ fee_due_days: String((d.v.settings && d.v.settings.feeDueDays) || 15) }),
   fieldName,
-  missing: (v, d) => {
+  ...rules((v, d) => {
     const n = Number(v.fee_due_days);
-    if (!Number.isInteger(n) || n < 1 || n > 90) return '天數要填 1～90 的整數';
-    return String(n) === String((d.v.settings && d.v.settings.feeDueDays) || 15) ? '還沒有改任何東西' : '';
-  },
+    if (!Number.isInteger(n) || n < 1 || n > 90) return ['天數要填 1～90 的整數', 'fee_due_days'];
+    return String(n) === String((d.v.settings && d.v.settings.feeDueDays) || 15) ? ['還沒有改任何東西', ''] : null;
+  }),
   submit: async (v, env, d) => Api.saveSetting('fee_due_days', String(Number(v.fee_due_days)), (d.v.settingsAt || {}).fee_due_days),
   done: () => ({ toast: '付款期限存好了', params: {} })
 };

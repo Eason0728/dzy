@@ -17,6 +17,8 @@ import { FEES_STYLE } from '../modules/eng-fees/style.js';
 import manifest from '../modules/eng-fees/manifest.js';
 import mod, { confirmText } from '../modules/eng-fees/index.js';
 import { validateManifest } from '../platform/manifest-check.js';
+import * as ExtForm from '../modules/eng-shared/ext-form.js';
+import { parse, installDocument } from './eng-minidom.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -103,6 +105,115 @@ await t('錯誤標在對應欄位：後端 field → 表單欄位（明細第 N 
   assert.equal(f('lines[0].qty'), 'l0_qty'); assert.equal(f('lines[3].price'), 'l3_price'); assert.equal(f('lines[2].name'), 'l2_name');
   assert.equal(f('lines[1].item_id'), 'l1_name'); assert.equal(f('lines'), 'lines'); assert.equal(f('value'), 'fee_due_days');
   assert.equal(f('title'), 'title'); assert.equal(f('files'), 'files');
+});
+
+await t('錯誤標在欄位（3F-S5）：每張表單、後端回的每個 field 都標得到對應那一格（紅框＋欄位下一行白話＋游標／捲過去）；這張表單上沒有的格才回 false', () => {
+  installDocument();
+  const vRep = Object.assign({}, v, { me: { features: { repair: { inited: true, open: true } } } });
+  const fee2 = fee({ lines: [line(), line({ name: '第二項' })], quoteFiles: [] });
+  // [表單, 資料, 後端 field 清單（要標得到的）]
+  const cases = [
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, ['site', 'title', 'fee_on', 'lines', 'lines[0].qty', 'lines[1].qty', 'lines[1].price', 'lines[1].name', 'lines[1].unit', 'lines[1].item_id', 'lines[1]', 'repair_id', 'quote_files']],
+    ['fe-new', { items: [], repairs: [] }, ['site', 'title', 'fee_on', 'lines', 'lines[0].price', 'repair_id', 'quote_files']],
+    ['fe-sign', { fee: fee() }, ['signed_on', 'files']],
+    ['fe-void', { fee: fee() }, ['reason']],
+    ['st-void', { stmt: stmt() }, ['reason']],
+    ['st-pay', { stmt: stmt() }, ['paid_on']],
+    ['st-unpay', { stmt: stmt({ state: 'paid', paidOn: '2026-12-24' }) }, ['reason']],
+    ['pr-new', {}, ['name', 'unit', 'cat', 'price', 'eff_from']],
+    ['pr-set', { item: item() }, ['price', 'eff_from']],
+    ['pr-edit', { item: item() }, ['name', 'unit', 'cat']],
+    ['pr-void', { item: item(), ver: { id: 'EP-1', ver: 1, price: 1200, effFrom: '2026-01-01' } }, ['reason']],
+    ['fee-settings', { v }, ['value', 'fee_due_days']]
+  ];
+  for (const [name, data, fields] of cases) {
+    const def = Forms.FORMS[name];
+    const env = { v: vRep, params: { form: name, id: 'ID' } };
+    for (const field of fields) {
+      const box = parse(def.html(env, data));
+      const dom = def.fieldName ? def.fieldName(field) : field;
+      assert.equal(Forms.markField(box, dom, '白話訊息'), true, `${name}：後端 field「${field}」（畫面上是「${dom}」）標不到`);
+      const bad = box.querySelectorAll('.eng-field.is-err');
+      assert.equal(bad.length, 1, `${name}/${field}：只標一格`);
+      assert.equal(bad[0].querySelectorAll('.eng-field-e').length, 1); assert.equal(bad[0].querySelector('.eng-field-e').textContent, '白話訊息');
+      assert.equal(bad[0].scrolled, true, `${name}/${field}：捲到那一格`);
+    }
+  }
+  // 明細的錯誤標到「第幾列的哪一格」：第 2 列的數量，不是第 1 列
+  const box = parse(Forms.FORMS['fe-edit'].html({ v: vRep, params: {} }, { fee: fee2, items: [], repairs: [] }));
+  Forms.markField(box, Forms.fieldName('lines[1].qty'), '第 2 列的數量要大於 0');
+  const hit = box.querySelector('.eng-field.is-err');
+  assert.ok(hit.querySelector('[name="l1_qty"]') && !hit.querySelector('[name="l0_qty"]'), '第 2 列（l1）的數量格紅框');
+  assert.equal(box.querySelector('[name="l1_qty"]').focused, true, '游標放進那一格');
+  // 對不到的 → false（只在底部講一般訊息）
+  const sign = parse(Forms.FORMS['fe-sign'].html({ v, params: {} }, { fee: fee() }));
+  for (const f of ['', undefined, null, 'no_such', 'site', 'month', 'a"b']) assert.equal(Forms.markField(sign, Forms.fieldName(f), 'x'), false, `fe-sign 沒有「${String(f)}」那一格`);
+  assert.equal(sign.querySelectorAll('.eng-field.is-err').length, 0);
+  // 沒有開報修功能 → 表單上沒有連報修那格 → 一般訊息
+  const noRep = parse(Forms.FORMS['fe-new'].html({ v, params: {} }, { items: [], repairs: [] }));
+  assert.equal(Forms.markField(noRep, 'repair_id', 'x'), false);
+});
+await t('前端必填檢查也標在欄位（3F-S5）：每張表單缺什麼 → missingAt 指出那一格 → 紅框＋欄位下白話；白話與原本一字不差；ext-form 的送出會呼叫 missingAt', () => {
+  installDocument();
+  const today = v.today, noUp = { ok: 0, ids: [], busy: 0 };
+  const env = { v: Object.assign({}, v, { me: { features: { repair: { inited: true, open: true } } } }), params: {} };
+  const base = { site: SITE.site, title: '示範', fee_on: '2026-11-05', lines_n: '2', l0_item: '', l0_tp: '', l0_name: '甲', l0_unit: '式', l0_qty: '1', l0_price: '100', l1_item: '', l1_tp: '', l1_name: '乙', l1_unit: '式', l1_qty: '1', l1_price: '100' };
+  const fee2 = fee({ lines: [line(), line({ name: '第二項' })] });
+  const pr = (o) => Object.assign({}, o);
+  // [表單, 資料, 值, up, 白話, 欄位]
+  const cases = [
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ site: '' }), noUp, '還沒選是哪一家店', 'site'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ title: '' }), noUp, '還沒寫標題', 'title'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ fee_on: '' }), noUp, '還沒選費用日期', 'fee_on'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ fee_on: '2099-01-01' }), noUp, '費用日期最晚只能填今天起 60 天內', 'fee_on'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ lines_n: '0' }), noUp, '至少要有一項明細', 'lines'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ l1_name: '' }), noUp, '第 2 項還沒寫品項', 'l1_name'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ l0_unit: '' }), noUp, '第 1 項還沒寫單位', 'l0_unit'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ l1_qty: '0' }), noUp, '第 2 項的數量要大於 0，最多兩位小數', 'l1_qty'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({ l0_price: '1.5' }), noUp, '第 1 項的單價要填整數元', 'l0_price'],
+    ['fe-edit', { fee: fee2, items: [], repairs: [] }, pr({}), { ok: 11, ids: [], busy: 0 }, '廠商原始報價單最多 10 個', 'quote_files'],
+    ['fe-sign', { fee: fee() }, { signed_on: '' }, noUp, '還沒選簽回日期', 'signed_on'],
+    ['fe-sign', { fee: fee() }, { signed_on: '2099-01-01' }, { ok: 1 }, '簽回日期不能晚於今天', 'signed_on'],
+    ['fe-sign', { fee: fee() }, { signed_on: today }, noUp, '還沒上傳簽回的報價單（至少 1 個）', 'files'],
+    ['fe-sign', { fee: fee() }, { signed_on: today }, { ok: 11 }, '最多 10 個檔案', 'files'],
+    ['fe-void', { fee: fee() }, {}, noUp, '還沒寫作廢的原因', 'reason'],
+    ['st-void', { stmt: stmt() }, {}, noUp, '還沒寫作廢的原因', 'reason'],
+    ['st-unpay', { stmt: stmt({ state: 'paid' }) }, {}, noUp, '還沒寫撤回的原因', 'reason'],
+    ['pr-void', { item: item(), ver: { id: 'EP-1', ver: 1, price: 1200, effFrom: '2026-01-01' } }, {}, noUp, '還沒寫作廢的原因', 'reason'],
+    ['st-pay', { stmt: stmt() }, { paid_on: '' }, noUp, '還沒選付款日', 'paid_on'],
+    ['st-pay', { stmt: stmt() }, { paid_on: '2099-01-01' }, noUp, '付款日不能晚於今天', 'paid_on'],
+    ['st-pay', { stmt: stmt() }, { paid_on: '2020-01-01' }, noUp, '付款日不能早於確認日（12/24）', 'paid_on'],
+    ['pr-new', {}, { name: '', unit: 'u', price: '1', eff_from: today }, noUp, '還沒寫品項名稱', 'name'],
+    ['pr-new', {}, { name: 'n', unit: '', price: '1', eff_from: today }, noUp, '還沒寫單位', 'unit'],
+    ['pr-new', {}, { name: 'n', unit: 'u', price: '1.5', eff_from: today }, noUp, '單價要填整數元（0～9,999,999）', 'price'],
+    ['pr-new', {}, { name: 'n', unit: 'u', price: '1', eff_from: '' }, noUp, '還沒選從哪天開始用', 'eff_from'],
+    ['pr-set', { item: item() }, { price: 'x', eff_from: today }, noUp, '單價要填整數元（0～9,999,999）', 'price'],
+    ['pr-set', { item: item() }, { price: '5', eff_from: '' }, noUp, '還沒選從哪天開始用', 'eff_from'],
+    ['pr-edit', { item: item() }, { name: '', unit: 'u' }, noUp, '品項名稱不能空白', 'name'],
+    ['pr-edit', { item: item() }, { name: 'n', unit: '' }, noUp, '單位不能空白', 'unit'],
+    ['fee-settings', { v: { settings: { feeDueDays: 15 } } }, { fee_due_days: '0' }, noUp, '天數要填 1～90 的整數', 'fee_due_days']
+  ];
+  for (const [name, data, vals0, up, msg, field] of cases) {
+    const def = Forms.FORMS[name];
+    const vals = ['fe-new', 'fe-edit'].includes(name) ? Object.assign({}, base, vals0) : vals0;
+    assert.equal(def.missing(vals, data, up, null, env), msg, `${name}：白話`);
+    assert.equal(def.missingAt(vals, data, up, null, env), field, `${name}「${msg}」：欄位`);
+    const box = parse(def.html(Object.assign({}, env, { params: { form: name } }), data));
+    assert.equal(Forms.markField(box, field, msg), true, `${name}「${msg}」：標得到「${field}」`);
+  }
+  // 沒有對應欄位的（還沒有改任何東西）只講白話：missingAt 回空
+  const same = { name: item().name, unit: item().unit, cat: item().cat };
+  assert.equal(Forms.FORMS['pr-edit'].missing(same, { item: item() }, noUp), '還沒有改任何東西'); assert.equal(Forms.FORMS['pr-edit'].missingAt(same, { item: item() }, noUp), '');
+  assert.equal(Forms.FORMS['fee-settings'].missingAt({ fee_due_days: '15' }, { v: { settings: { feeDueDays: 15 } } }, noUp), '');
+  // 齊了＝都是空
+  assert.equal(Forms.FORMS['fe-edit'].missing(base, { fee: fee2 }, noUp, null, env), ''); assert.equal(Forms.FORMS['fe-edit'].missingAt(base, { fee: fee2 }, noUp, null, env), '');
+  // ext-form：送出被擋時真的呼叫 missingAt 標欄位（舊表單沒有 missingAt 照舊只講底部）；rules 是新增的共用輸出
+  const src = read('modules/eng-shared/ext-form.js');
+  assert.ok(/def\.missingAt \? def\.missingAt\(/.test(src) && /markField\(box, at, m\)/.test(src), 'attempt 擋下時標欄位');
+  assert.equal(typeof ExtForm.rules, 'function'); assert.equal(typeof ExtForm.markField, 'function'); assert.equal(typeof ExtForm.makeFormPage, 'function'); assert.equal(typeof ExtForm.guard, 'function');
+  const r = ExtForm.rules((x) => (x ? ['缺', 'f'] : null));
+  assert.deepEqual([r.missing(1), r.missingAt(1), r.missing(0), r.missingAt(0)], ['缺', 'f', '', '']);
+  assert.deepEqual([ExtForm.rules(() => ['只有白話']).missingAt()], [''], '沒給欄位名＝空字串');
 });
 
 /* ═══════════════════════ 費用 ═══════════════════════ */
@@ -408,6 +519,95 @@ await t('報價確認單（給加盟主簽）：店名、費用、每列、合�
   const h = Print.quoteHtml(fee({ total: 3000 }));
   has(h, '報價確認單', SITE.name, '示範冷藏櫃維修', '示範冷氣清洗', '1,500', '3,000', '簽名', '金額均含稅');
   assert.ok(h.includes('data-amt="3000"'));
+});
+/** 解析列印 HTML 的 <table class="eng-print-t">：表頭欄數、每一列的格（起始欄位、跨欄、內容）。沒有瀏覽器，用正規式拆。 */
+function tableOf(html) {
+  const t0 = html.match(/<table class="eng-print-t">([\s\S]*?)<\/table>/);
+  assert.ok(t0, '找不到明細表');
+  const head = t0[1].match(/<thead>([\s\S]*?)<\/thead>/);
+  const headCols = [...head[1].matchAll(/<th\b([^>]*)>/g)].reduce((a, m) => a + Number((m[1].match(/colspan="(\d+)"/) || [0, 1])[1]), 0);
+  const headNames = [...head[1].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => plain(m[1]));
+  const rows = [...t0[1].replace(head[0], '').matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/g)].map((m) => {
+    let col = 0;
+    const cells = [...m[2].matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/g)].map((c) => {
+      const span = Number((c[1].match(/colspan="(\d+)"/) || [0, 1])[1]);
+      const cell = { col, span, html: c[2], text: plain(c[2]), amt: (c[2].match(/data-amt="(-?\d+)"/) || [])[1] };
+      col += span; return cell;
+    });
+    return { cls: (m[1].match(/class="([^"]*)"/) || [0, ''])[1], cells, width: col };
+  });
+  return { headCols, headNames, rows };
+}
+const bigStmt = (state, n) => stmt({ state, stateName: Fmt.STMT_STATE_NAME[state] || state, voidReason: state === 'void' ? '示範' : '', lines: Array.from({ length: n }, (_, i) => ({
+  feeId: 'EF-' + i, feeOn: '2026-11-' + String((i % 28) + 1).padStart(2, '0'), title: '示範費用 ' + i, detail: '', items: [{ name: '示範品項 ' + i + 'A', unit: '台', qty: 1.5, price: 1000 + i, amount: 1500 + i }, { name: '示範品項 ' + i + 'B', unit: '式', qty: 2, price: 7 + i, amount: 14 + 2 * i }], total: 1514 + 3 * i, signedOn: '2026-11-28', signedFiles: [] })), total: 99999, feeN: n });
+await t('列印版表格：每一種列（費用標題、品項、小計、合計、空列）的格數（含 colspan）都等於表頭欄數；草稿／已確認／已作廢／40 列以上', () => {
+  for (const [state, n] of [['draft', 2], ['confirmed', 2], ['paid', 3], ['void', 2], ['confirmed', 45], ['draft', 0]]) {
+    const s = bigStmt(state, n), tb = tableOf(Print.statementHtml(s));
+    assert.equal(tb.headCols, 5, '表頭 5 欄');
+    assert.deepEqual(tb.headNames, ['日期（星期）', '項目', '數量', '單價（元）', '金額（元）']);
+    assert.ok(tb.rows.length >= 1);
+    tb.rows.forEach((r, i) => assert.equal(r.width, 5, `${state}/${n} 第 ${i} 列（${r.cls}）格數＋colspan＝${r.width}，不是 5`));
+    const kinds = new Set(tb.rows.map((r) => r.cls));
+    if (n) ['is-fee', 'is-item', 'is-sub', 'is-total'].forEach((k) => assert.ok(kinds.has(k), `缺 ${k} 列`));
+    else assert.ok(kinds.has('is-none') && kinds.has('is-total'));
+  }
+});
+await t('列印版表格：每個品項的品名、數量、單價、金額落在對的欄（用欄位索引比對後端 items[]）；小計在金額欄、合計在金額欄', () => {
+  const s = bigStmt('confirmed', 45), tb = tableOf(Print.statementHtml(s));
+  const at = (r, col) => r.cells.find((c) => c.col <= col && col < c.col + c.span);
+  let fi = -1, ii = 0, seen = 0;
+  tb.rows.forEach((r) => {
+    if (r.cls === 'is-fee') { fi += 1; ii = 0; const l = s.lines[fi]; assert.ok(at(r, 0).text.length > 0 && /^\d+\/\d+/.test(at(r, 0).text), '標題列日期在第 0 欄'); assert.ok(at(r, 1).text.includes(l.title), '標題在項目欄（跨 4 欄）'); }
+    else if (r.cls === 'is-item') {
+      const it = s.lines[fi].items[ii++]; seen++;
+      assert.equal(at(r, 0).text, '', '品項列的日期欄是空的'); assert.equal(at(r, 1).text, it.name, '品名在「項目」欄');
+      assert.ok(at(r, 2).text.startsWith(String(it.qty)) && at(r, 2).text.includes(it.unit), '數量在「數量」欄');
+      assert.equal(at(r, 3).amt, String(it.price), '單價在「單價」欄'); assert.equal(at(r, 4).amt, String(it.amount), '金額在「金額」欄');
+    } else if (r.cls === 'is-sub') { assert.equal(at(r, 4).amt, String(s.lines[fi].total), '小計在金額欄'); assert.ok(at(r, 0).span === 4 && at(r, 0).text.includes(s.lines[fi].title)); }
+    else if (r.cls === 'is-total') { assert.equal(at(r, 4).amt, String(s.total), '合計在金額欄'); assert.equal(at(r, 0).span, 4); }
+  });
+  assert.equal(seen, 90, '45 筆 × 2 項都有檢查到');
+});
+await t('報價確認單列印版：表頭 4 欄，品項列、合計列格數都是 4；品名／數量／單價／金額落在對的欄', () => {
+  const f = fee({ total: 3000, lines: [line(), line({ name: '示範管線', unit: '米', qty: 1.5, price: 999, amount: 1499 })] });
+  const tb = tableOf(Print.quoteHtml(f));
+  assert.equal(tb.headCols, 4); assert.deepEqual(tb.headNames, ['項目', '數量', '單價（元）', '金額（元）']);
+  tb.rows.forEach((r, i) => assert.equal(r.width, 4, `第 ${i} 列格數＋colspan＝${r.width}`));
+  const items = tb.rows.filter((r) => r.cls === 'is-item');
+  assert.equal(items.length, 2);
+  items.forEach((r, i) => { const l = f.lines[i]; assert.equal(r.cells[0].text, l.name); assert.ok(r.cells[1].text.startsWith(String(l.qty))); assert.equal(r.cells[2].amt, String(l.price)); assert.equal(r.cells[3].amt, String(l.amount)); });
+  assert.equal(tb.rows.find((r) => r.cls === 'is-total').cells[1].amt, '3000');
+  assert.equal(tableOf(Print.quoteHtml(fee({ lines: [] }))).rows.every((r) => r.width === 4), true, '沒有品項也不錯位');
+});
+/** 很小的 CSV 解析（BOM、CRLF、雙引號跳脫），測試用 */
+function parseCsv(text) {
+  const rows = []; let row = [], cur = '', q = false; const s = text.replace(/^﻿/, '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) { if (ch === '"') { if (s[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { row.push(cur); cur = ''; } else if (ch === '\r' && s[i + 1] === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; i++; } else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+await t('CSV 公式注入：文字格開頭是 = + - @ tab CR 前面加單引號；數字欄（含負數）維持純數字；金額欄加總＝總額', () => {
+  ['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\t=x', '\r=x'].forEach((x) => assert.ok(Print.csvCell(x).replace(/^"/, '').startsWith("'"), JSON.stringify(x)));
+  assert.equal(Print.csvCell('=1+1'), "'=1+1"); assert.equal(Print.csvCell('+1'), "'+1"); assert.equal(Print.csvCell('-1'), "'-1"); assert.equal(Print.csvCell('@a'), "'@a");
+  assert.equal(Print.csvCell('=a,"b"'), `"'=a,""b"""`, '先加單引號再照原本規則加引號跳脫');
+  assert.equal(Print.csvCell('\t=x'), "'\t=x"); assert.equal(Print.csvCell('\r=x'), `"'\r=x"`);
+  assert.equal(Print.csvCell(-500), '-500', '負數（number）不加單引號'); assert.equal(Print.csvCell(0), '0'); assert.equal(Print.csvCell('平常'), '平常'); assert.equal(Print.csvCell('a=b'), 'a=b', '只看開頭');
+  const s = stmt({ store: '=HYPERLINK("x")', total: 1000, lines: [
+    { feeId: 'EF-1', feeOn: '2026-11-05', title: '+標題', detail: '', items: [{ name: '=品項', unit: '@台', qty: 1, price: 1500, amount: 1500 }, { name: '-折讓', unit: '式', qty: 1, price: -500, amount: -500 }], total: 1000, signedOn: '2026-11-10', signedFiles: [] }] });
+  const csv = Print.statementCsv(s), tbl = parseCsv(csv), head = tbl[0];
+  const col = (name) => head.indexOf(name);
+  const body = tbl.slice(1).filter((r) => r.length > 1);
+  assert.equal(body[0][col('店名')], `'=HYPERLINK("x")`); assert.equal(body[0][col('費用')], "'+標題"); assert.equal(body[0][col('品項')], "'=品項"); assert.equal(body[0][col('單位')], "'@台"); assert.equal(body[1][col('品項')], "'-折讓");
+  assert.equal(body[1][col('金額')], '-500', '負數金額欄是純數字、沒有單引號'); assert.equal(body[1][col('單價')], '-500');
+  const sum = body.reduce((a, r) => a + (r[col('金額')] === '' ? 0 : Number(r[col('金額')])), 0);
+  assert.equal(sum, s.total, '金額欄加總＝總額');
+  assert.equal(body[body.length - 1][col('費用小計')], '1000');
+  const strNum = Print.statementCsv(stmt({ total: '-300', lines: [{ feeId: 'EF-1', feeOn: '2026-11-05', title: 't', detail: '', items: [{ name: 'n', unit: 'u', qty: '2', price: '-150', amount: '-300' }], total: '-300', signedOn: '', signedFiles: [] }] }));
+  assert.ok(!strNum.includes("'-"), '就算數字欄拿到字串，也當數字處理、不加單引號');
 });
 await t('列印 CSS：A4 直式、列印時隱藏其他東西、表頭每頁重複、同一列不被切開、預覽以外的手機排法只在 screen；字用 pt', () => {
   assert.ok(/@page\{size:A4 portrait/.test(Print.PRINT_ROOT_CSS));

@@ -11,7 +11,8 @@
  * 表單定義（def）的欄位：view、load(env)、title(env,data)、okLabel(env,data)、back(env,data)→{params,view?}、backText(env,data)、html(env,data)、
  *   initial(env,data)、missing(vals,data,up,box,env)→'還缺什麼'或''、submit(vals,env,data,up,h)→寫入結果、done(res,env,data,vals)→{toast,params?,view?}；
  *   選用：ask（二次確認的字；可以是字串，或 (env,data,vals)=>字串）、reloadOn[錯誤碼]、restore(box,values,data,env)（還原草稿前先把動態列補齊）、
- *   wire(box,{env,data,change,say})（接上動態行為；可回傳清理函式）、fieldName(field,res)→畫面上欄位名。
+ *   wire(box,{env,data,change,say})（接上動態行為；可回傳清理函式）、fieldName(field,res)→畫面上欄位名、
+ *   missingAt(vals,data,up,box,env)→'要標紅框的欄位名'或''（前端必填檢查標在欄位上；用 rules() 一次產出 missing＋missingAt；沒給就只在底部講）。
  */
 'use strict';
 
@@ -30,7 +31,8 @@ export function markField(box, name, message) {
   box.querySelectorAll('.eng-field-e').forEach((p) => p.remove());
   if (!name) return false;
   const sel = `[name="${name}"], .eng-chips[data-name="${name}"], .eng-up[data-name="${name}"], [data-field="${name}"]`;
-  const el = box.querySelector(sel);
+  let el = null;
+  try { el = box.querySelector(sel); } catch (_) { el = null; }       // 欄位名帶了怪字元＝找不到那一格，只講底部那一句
   const fld = el && el.closest ? el.closest('.eng-field') : null;
   if (!fld) return false;
   fld.classList.add('is-err');
@@ -42,6 +44,15 @@ export function markField(box, name, message) {
   try { if (el.focus && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) el.focus(); (fld.scrollIntoView || (() => {})).call(fld, { block: 'center' }); } catch (_) { /* 沒有畫面環境 */ }
   return true;
 }
+
+/**
+ * 「還缺什麼」的規則寫成一支函式：缺的話回 [白話, 欄位名]（欄位名＝畫面上那一格的 name、chips／上傳框的 data-name，或 data-field；沒有對應欄位就只給白話），齊了回 null／空。
+ * 同一份規則拿出兩個東西：missing（只要白話，底部那一句）與 missingAt（要標紅框的那一格）。用法：{ ...rules((v, d, up, box, env) => (!v.x ? ['還沒填 x', 'x'] : null)) }。
+ */
+export const rules = (fn) => ({
+  missing: (...a) => { const r = fn(...a); return r ? r[0] : ''; },
+  missingAt: (...a) => { const r = fn(...a); return r && r[1] ? r[1] : ''; }
+});
 
 /** 一次只送一個：busy 期間再按不會再送。run(fn) 回 fn 的結果；送出中再呼叫回 { ok:false, busy:true }；fn 丟錯當成斷線 */
 export function guard() {
@@ -153,7 +164,12 @@ export function makeFormPage(FORMS, prefix) {
       const attempt = async () => {
         if (sendG.busy) return;                       // 送出中：再按沒有用（也不動按鈕的樣子）
         const m = miss();
-        if (m) { say(m); return; }
+        if (m) {   // 前端自己的必填檢查：跟後端回錯同一條路——def.missingAt 給得出欄位就紅框＋欄位下一行白話＋捲到那一格；沒有 missingAt（舊的表單）或對不到才只講底部那一句
+          say(m);
+          const at = !upMessage(Up.status(box)) && def.missingAt ? def.missingAt(vals(), data, Up.status(box), box, env) : '';
+          if (at) markField(box, at, m);
+          return;
+        }
         const sent = vals();
         const askText = typeof def.ask === 'function' ? def.ask(env, data, sent) : def.ask;
         if (askText && !(await env.confirm(askText))) return;

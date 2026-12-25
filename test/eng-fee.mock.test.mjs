@@ -590,5 +590,110 @@ invariants('全部流程之後');
   invariants('正式後');
 }
 
+// ════════════════════════════════════════════════════════════════════
+// 17. 3F-S2／S4：新店專案後來對應到門市 → 同店同月仍只有一張有效對帳單（用重新歸戶後的鍵比）；已簽回沒列入的費用有首頁提醒
+//     另開一個全新的世界，不影響上面各節的數字
+// ════════════════════════════════════════════════════════════════════
+{
+  const w2 = buildWorld(), sb2 = w2.sb;
+  const P2 = (a, p) => w2.post(a, p || {}, w2.admin);
+  const st2 = () => sb2.engStore_();
+  const row2 = (t, id) => st2().all(t).find((o) => o.id === id);
+  let n2 = 0; const ID2 = (pre) => { n2++; return pre + '-MJF3' + String(n2).padStart(2, '0') + '-' + String(n2).padStart(4, '0'); };
+  let f2 = 0;
+  const up2 = () => { f2++; const hex = crypto.createHash('sha256').update('b3f2' + f2).digest('hex'); const actor = sb2.engEnter_(w2.admin, 'edit').actor;
+    const r = sb2.engFileRegister_(actor, { kind: 'doc', mime: 'application/pdf', bytes: 2000 + f2, sha256: hex, name: 'x' }); sb2.engFileCommit_(r.id, { bytes: 2000 + f2, sha256: hex }); return r.id; };
+  const signed2 = (o) => { const id = ID2('EF'); const r = P2('engFeeSave', Object.assign({ id, title: '示範費用', fee_on: '2026-11-07', lines: [line('示範工資', 1, 500)] }, o)); if (!r.ok) throw new Error(J(r));
+    const s = P2('engFeeSign', { id, ver: row2('eng_fees', id).ver, req_id: 'rs-' + id, signed_on: '2026-11-25', files: [up2()] }); if (!s.ok) throw new Error(J(s)); return id; };
+  const projectOf = (pid) => P2('engProjectCreate', { id: pid, store_name: '示範新店', brand: 'mzt', kind: '加盟店', budget: 1000000, owner: { name: '示範加盟主', phone: '0900-000-009' }, plans: ['2026-11-03', '2026-11-17', '2026-11-24', '2026-12-21', '2027-01-12', '2027-01-19', '2027-01-26', '2027-01-29'], use_tpl: false });
+  const mapTo = (pid, unitSite) => { const st = st2(), pr = st.find('eng_projects', pid); pr.unit = unitSite.slice(2); st.save('eng_projects', pr); };
+  /** 不變量（歸戶後的鍵）：同店同月最多一張未作廢；一筆費用不在兩張有效對帳單 */
+  const inv2 = (label) => {
+    const st = st2(), live = st.vis('eng_stmts').filter((s) => s.state !== 'void'), per = {}, seen = {}, bad = [];
+    live.forEach((s) => { const k = sb2.engExtSiteKey_(st, s.site_key) + '|' + s.month; per[k] = (per[k] || 0) + 1; s.fee_ids.forEach((fid) => { if (seen[fid]) bad.push('兩張都有 ' + fid); seen[fid] = 1; }); });
+    Object.keys(per).forEach((k) => { if (per[k] > 1) bad.push('歸戶後同店同月兩張 ' + k); });
+    ok(bad.length === 0, '[不變量·歸戶後] ' + label, bad);
+  };
+  ok(P2('engSetup').ok && P2('engExtSetup', { feature: 'fee' }).ok && P2('engExtSetup', { feature: 'repair' }).ok, '[3F-S2] （前置）新世界初始化');
+  const stores = P2('engExtMe').data.sites.filter((s) => s.kind === 'store').map((s) => s.site);
+  const [, , , U1, U2] = stores;
+  w2.setToday('2026-12-24');
+
+  // ---- 情境 1（審查員 adv.mjs 第 3 段）：P: 草稿 → 專案對應門市 → 門市新費用 → 再產生／排程再跑 ----
+  const pid = 'EP-MJF3P1-0001'; ok(projectOf(pid).ok, '[3F-S2] （前置）新店專案');
+  const fNovP = signed2({ site: 'P:' + pid, fee_on: '2026-11-07' });                 // 500
+  const fOctP = signed2({ site: 'P:' + pid, fee_on: '2026-10-07', lines: [line('示範工資', 1, 100)] });
+  const gOct = P2('engStmtGenerate', { month: '2026-10', site_key: 'P:' + pid });   // 只做這一家：不記「這個月做過」
+  const gNov = P2('engStmtGenerate', { month: '2026-11' });
+  ok(gOct.ok && gNov.ok && gOct.data.created.length === 1 && gNov.data.created.length === 1 && gNov.data.created[0].siteKey === 'P:' + pid, '[3F-S2] 專案費用簽回 → 產生 → 草稿的鍵是 P:專案', gNov.data);
+  const sidNov = gNov.data.created[0].id, sidOct = gOct.data.created[0].id;
+  mapTo(pid, U1);
+  const fNovU = signed2({ site: U1, fee_on: '2026-11-08', lines: [line('示範工資', 1, 200)] });
+  const g2 = P2('engStmtGenerate', { month: '2026-11' });
+  ok(g2.ok && g2.data.created.length === 0 && g2.data.refreshed.length === 1 && g2.data.refreshed[0].id === sidNov && g2.data.refreshed[0].added === 1 && g2.data.refreshed[0].siteKey === U1 && g2.data.refreshed[0].total === 700, '[3F-S2] 專案對應門市後再產生 → 不開新單、補進同一張草稿（總額 700）', g2.data);
+  const novLive = P2('engStmtList', { month: '2026-11' }).data.rows;
+  eq(novLive.map((r) => [r.id, r.siteKey, r.state, r.total, r.feeN]), [[sidNov, U1, 'draft', 700, 2]], '[3F-S2] 11 月只有一張有效單；歸戶鍵已更新成門市；2 筆、700 元');
+  ok(row2('eng_stmts', sidNov).site_key === U1 && J(row2('eng_stmts', sidNov).fee_ids) === J([fNovP, fNovU]), '[3F-S2] 草稿存下來的 site_key 是 U:門市、fee_ids 兩筆');
+  // 按「重新整理」（只做這一家，用舊鍵或新鍵都一樣）動到的就是那一張
+  const fNovU2 = signed2({ site: U1, fee_on: '2026-11-09', lines: [line('示範工資', 1, 50)] });
+  const gOld = P2('engStmtGenerate', { month: '2026-11', site_key: 'P:' + pid });
+  ok(gOld.ok && gOld.data.created.length === 0 && gOld.data.refreshed.length === 1 && gOld.data.refreshed[0].id === sidNov && gOld.data.refreshed[0].total === 750, '[3F-S2] 用專案鍵按重新整理 → 動到的就是那一張（750）', gOld.data);
+  // 排程：10 月那張（P: 鍵）還是草稿；之後對應完成才簽回的門市費用，由排程補進同一張
+  const fOctU = signed2({ site: U1, fee_on: '2026-10-09', lines: [line('示範工資', 1, 30)] });
+  const job = sb2.engFeeMonthJob_('2026-11-03');
+  ok(job.ok && job.data.month === '2026-10' && job.data.created.length === 0 && job.data.refreshed.length === 1 && job.data.refreshed[0].id === sidOct && job.data.refreshed[0].total === 130, '[3F-S2] 排程跑 10 月 → 不開新單、補進同一張（130）', job);
+  ok(sb2.engFeeMonthJob_('2026-11-03').data.skipped === 'done', '[3F-S2] 排程同月第二次 → skipped done');
+  eq(P2('engStmtList', { month: '2026-10' }).data.rows.map((r) => [r.id, r.siteKey, r.total]), [[sidOct, U1, 130]], '[3F-S2] 10 月也只有一張，歸戶鍵更新');
+  inv2('情境 1 之後');
+  // 已作廢的單不動：作廢 10 月那張後，舊 P: 鍵的作廢單、新的草稿版次接續
+  const v = P2('engStmtVoid', { id: sidOct, ver: row2('eng_stmts', sidOct).ver, reason: '示範：重開' });
+  const gRe = P2('engStmtGenerate', { month: '2026-10', site_key: U1 });
+  ok(v.ok && gRe.ok && gRe.data.created.length === 1 && gRe.data.created[0].rev === 2 && gRe.data.created[0].replaces === sidOct, '[3F-S2] 作廢後重開 → 版次 2、接續作廢的那張（同店歸戶後比對）', gRe.data);
+  inv2('作廢重開之後');
+
+  // ---- 情境 2：舊鍵的單已確認 → 同店同月不可再開第二張、已確認單逐欄不變；新費用留到下一張 ----
+  const pid2 = 'EP-MJF3P2-0001'; ok(projectOf(pid2).ok, '[3F-S2] （前置）第二個新店專案');
+  const fOld = signed2({ site: 'P:' + pid2, fee_on: '2026-11-07', lines: [line('示範工資', 1, 400)] });
+  const gA = P2('engStmtGenerate', { month: '2026-11', site_key: 'P:' + pid2 });
+  const sidC = gA.data.created[0].id;
+  ok(P2('engStmtConfirm', { id: sidC, ver: row2('eng_stmts', sidC).ver, req_id: 'rq-f3-c' }).ok, '[3F-S2] （前置）舊鍵的 11 月單已確認');
+  const lockedBefore = J(row2('eng_stmts', sidC));
+  mapTo(pid2, U2);
+  const fNew = signed2({ site: U2, fee_on: '2026-11-12', lines: [line('示範工資', 1, 90)] });
+  const gB = P2('engStmtGenerate', { month: '2026-11' });
+  ok(gB.ok && gB.data.created.filter((x) => x.siteKey === U2).length === 0 && gB.data.refreshed.filter((x) => x.siteKey === U2).length === 0 && gB.data.skipped.some((x) => x.siteKey === U2 && x.reason === 'locked'), '[3F-S2] 舊單已確認 → 同店同月不開第二張（skipped locked）', gB.data);
+  ok(J(row2('eng_stmts', sidC)) === lockedBefore, '[3F-S2] 已確認的那張逐欄不變（含 site_key 仍是 P:、ver、更新時間）');
+  ok(row2('eng_fees', fNew).state === 'signed' && row2('eng_fees', fNew).stmt_id === '', '[3F-S2] 新簽回的費用留著（還沒列入任何單）');
+  const jobB = sb2.engFeeMonthJob_('2026-12-02');   // 11 月已做過 → done
+  ok(jobB.ok && jobB.data.skipped === 'done', '[3F-S2] 排程：11 月已記做過 → 不重做');
+  inv2('情境 2（鎖住）之後');
+  // S4：已簽回沒列入 → 首頁 info 提醒（11 月已做過，所以算）
+  const al = P2('engExtAlerts').data.fee;
+  const inf = al.items.filter((i) => i.level === 'info');
+  ok(inf.length === 1 && inf[0].text === '有 1 筆已簽回的費用還沒列入對帳單' && inf[0].view === 'stmts' && inf[0].params.month === '2026-11' && inf[0].sub, '[3F-S4] 有 1 筆已簽回沒列入 → info 提醒、點了到對帳單清單（2026-11）', al);
+  ok(al.badge === al.items.filter((i) => i.level !== 'info').length && al.items[al.items.length - 1].level === 'info', '[3F-S4] info 不算 badge、排最後', al);
+  // 下個月（今天 2027-01-05）：產生 12 月 → 11/12 那筆被收進 12 月那張（新簽回的費用留到下一張）
+  w2.setToday('2027-01-05');
+  const gD = P2('engStmtGenerate', { month: '2026-12' });
+  ok(gD.ok && gD.data.created.some((x) => x.siteKey === U2 && x.feeN === 1 && x.total === 90), '[3F-S2] 下個月的單收進留著的費用（90 元）', gD.data);
+  eq(row2('eng_fees', fNew).state, 'signed', '[3F-S2] 費用仍在草稿單裡（已簽回、尚未確認）');
+  const al2 = P2('engExtAlerts').data.fee;
+  ok(al2.items.every((i) => i.level !== 'info'), '[3F-S4] 都列入單之後 info 提醒消失', al2);
+  inv2('下個月之後');
+  void fOld; void fOctU; void fOctP;
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 18. 3F-S4：提醒的判斷（純函式）— 上個月那份還沒做過就不提醒（不是漏，是還沒到）
+// ════════════════════════════════════════════════════════════════════
+{
+  const a = sb.engFeeAlertItems_({ unlisted: [{ month: '2026-11' }, { month: '2026-10' }, { month: '2026-11' }] }, '2026-12-24');
+  eq(a.items.map((i) => [i.level, i.text, i.view, i.params]), [['info', '有 3 筆已簽回的費用還沒列入對帳單', 'stmts', { month: '2026-10' }]], '[3F-S4] 3 筆（跨兩個月）→ 一則 info，點了到最早那個月');
+  eq(a.badge, 0, '[3F-S4] 只有 info → badge 0（不算紅字）');
+  const b = sb.engFeeAlertItems_({ drafts: [{ month: '2026-11' }], unlisted: [{ month: '2026-11' }] }, '2026-12-24');
+  eq(b.items.map((i) => i.level), ['error', 'info'], '[3F-S4] 有 error 時 info 排最後');
+  eq(sb.engFeeAlertItems_({ unlisted: [] }, '2026-12-24'), { badge: 0, items: [] }, '[3F-S4] 沒有 → 空');
+}
+
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');
 process.exit(failed ? 1 : 0);
