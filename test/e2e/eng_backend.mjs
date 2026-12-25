@@ -97,6 +97,7 @@ const server = http.createServer((req, res) => {
     if (u === '/platform/api') { res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); return res.end(sb.doPost({ postData: { contents: body } }).getContent()); }
     if (u === '/platform/svc/eng-file-put') { const r = put(j); return r.status ? send(r.status, { ok: false, error: 'rate' }) : send(200, r); }
     if (u === '/platform/svc/eng-file-get') return send(200, get(j));
+    if (u === '/platform/proxy') return send(200, { ok: false, error: 'not_available', message: '測試後端不代轉其他系統' });
     if (u === '/__test/today') { w.setToday(j.date); state.today = j.date; return send(200, { ok: true }); }
     if (u === '/__test/rate') { state.rate = Number(j.n) || 0; return send(200, { ok: true }); }
     if (u === '/__test/files') return send(200, { ok: true, n: store.size });
