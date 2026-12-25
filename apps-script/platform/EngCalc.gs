@@ -974,7 +974,8 @@ function engHasPhone_(t) {
 function engHasAmount_(t) {
   if (/NT\s*\$/i.test(t) || /\$\s*\d/.test(t)) return true;
   if (/\d{1,3}(?:,\d{3})+/.test(t)) return true;
-  if (/\d\s*(?:[元萬千塊]|[Kk](?![A-Za-z]))/.test(t)) return true;
+  // 「塊」不算金額單位（工地常寫「補 3 塊磁磚」「2 塊層板」，誤擋代價比漏擋大；2026-12-25 大腦定案）
+  if (/\d\s*(?:[元萬千]|[Kk](?![A-Za-z]))/.test(t)) return true;
   if (/[一二兩三四五六七八九十百][萬千]/.test(t)) return true;
   var noYear = t.replace(/20\d\d(?=\s*年|[\/\-])/g, '〔年〕');
   if (/\d{4,}/.test(noYear)) return true;
