@@ -363,7 +363,7 @@ var PROXY_READ_ACTIONS = {
   // 排班管理首頁待辦（2026-10-24，營運系統 docs/autoschedule/hr-move-spec.md §5）：與 platform/dryrun.js READ_ACTIONS.schedule 一致
   schedule: ['schedAlerts'],
   // 損益試算（2026-10-24，損益 Apps Script 的 dzyProxy 入口；損益後端 gas/dzyProxy.js DZY_PROXY_ACTIONS_ 另有一份第二道白名單）
-  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getJob', 'adminSelfCheck'],
+  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getDailyPnl', 'getJob', 'adminSelfCheck'],
   // 調撥管理（2026-10-24）：只有 transfer.write，讀寫都要它；分讀寫只為了試跑模式能照常讀。與 platform/dryrun.js READ_ACTIONS.transfer 一致
   transfer: ['bootstrap', 'adminData', 'adminOverview', 'getDoc']
 };
