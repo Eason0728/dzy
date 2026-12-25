@@ -1,6 +1,7 @@
 /**
  * Eval.gs — 績效評核（docs/eval/spec.md；契約 plan.md「共用契約」）
  * 舊站 mala-eval（只給新竹光復）搬進管理系統、四個「品牌」各一套題目與表：mzt、mala、yiwu、ck。
+ * 題目與 KPI 範本讀取：先找單位自己的一套（歸屬 <品牌>@u:<單位>）、沒有再用品牌那一套（見 4. 題庫與表的 evBankFor_／evTplFor_）；目前只開讀取，單位那一套還不能從設定頁寫入。
  *
  * 1. 常數與分頁　2. 小工具　3. 脈絡（evEnter_）與範圍（evScope_）　4. 題庫與表
  * 5. 同仁：evMe、evPeerSubmit、evSelfSubmit、evMyScores
@@ -208,36 +209,106 @@ function evScope_(c) {
 // 4. 題庫與表
 // ============================================================
 
-function evBankOf_(brand) {
+// ── 歸屬（owner）：ev_bank、ev_kpi_tpl 的 brand 欄一格兩用（docs/eval 單位題庫設計；欄名不改）──
+//   <品牌>＝品牌那一套（現有資料全部是這種）；<品牌>@u:<單位代碼>＝單位自己一套；dzy@d:<部門代碼>＝總部部門一套。
+//   讀取一律用「完全相等」比對（evStr_ 去頭尾空白），所以舊版程式讀不到含 @ 的列、也不會刪它們（退版安全）。
+//   時薪級距、等第表維持品牌層級（evWageOf_／evGradeOf_ 不分單位）。
+
+/** 單位代碼、部門代碼只准小寫英數與 -（組織代碼的格式）；別的字元一律不當成可查的單位（往「用品牌那一套」的方向） */
+function evCodeOk_(s) { return /^[a-z0-9-]+$/.test(s); }
+/** 歸屬字串：沒有 unitKey＝品牌那一套；unitKey 形如 'u:mala-gf'、'd:fin' */
+function evOwnerKey_(brand, unitKey) { return unitKey ? brand + '@' + unitKey : brand; }
+/** 這個人的單位歸屬鍵：門市／辦公室＝'u:'+單位、總部＝'d:'+部門；單位不存在、品牌空、代碼不合格式＝''（只用品牌那一套） */
+function evUnitKeyOf_(p, org) {
+  if (!p || !org || !evStr_(p.brand)) return '';
+  var u = org.unit && org.unit[p.unit];
+  if (!u) return '';
+  if ((p.ladder || 'store') === 'hq') return evCodeOk_(evStr_(p.dept)) ? 'd:' + evStr_(p.dept) : '';
+  return evCodeOk_(evStr_(p.unit)) ? 'u:' + evStr_(p.unit) : '';
+}
+/** 同一次請求內重複讀同一張表只讀一次（c.rowsMemo）；沒有 c 就每次重讀。只用在這次請求不會被改寫的表 */
+function evRowsMemo_(c, key) {
+  if (!c) return evRows_(key);
+  if (!c.rowsMemo) c.rowsMemo = {};
+  return c.rowsMemo[key] || (c.rowsMemo[key] = evRows_(key));
+}
+
+/** 從已讀好的 ev_bank 列取某個歸屬的三個題組（略過停用題與不認得的題組、依 ord 排序） */
+function evBankSets_(rows, owner) {
   var out = { pt_att: [], pt_perf: [], ft_att: [] };
-  evRows_('bank').forEach(function (r) {
-    if (evStr_(r.brand) !== brand || !out[evStr_(r.set)] || String(r.active).toUpperCase() === 'FALSE') return;
+  rows.forEach(function (r) {
+    if (evStr_(r.brand) !== owner || !out[evStr_(r.set)] || String(r.active).toUpperCase() === 'FALSE') return;
     out[evStr_(r.set)].push({ key: evStr_(r.key), ord: Number(r.ord) || 0, label: evStr_(r.label), levels: evJson_(r.levels, []) });
   });
   EV_SETS.forEach(function (s) { out[s].sort(function (a, b) { return a.ord - b.ord; }); });
   return out;
 }
-function evTplOf_(brand, title) {
-  return evRows_('tpl').filter(function (r) { return evStr_(r.brand) === brand && evStr_(r.title) === title; })
+/** 品牌那一套（設定頁、時薪等第用；只認品牌歸屬，不會讀到單位列） */
+function evBankOf_(brand) { return evBankSets_(evRows_('bank'), brand); }
+/**
+ * 某人用的題庫：單位自己的題組優先、沒有（或一題都沒啟用）就用品牌的；三個題組各自判斷。
+ * 回 {pt_att, pt_perf, ft_att, source:{pt_att:'unit'|'brand', …}}（source 只給程式內部用，不進任何回應）
+ */
+function evBankFor_(c, p) {
+  var rows = evRowsMemo_(c, 'bank');
+  var brandSets = evBankSets_(rows, p.brand);
+  var uk = evUnitKeyOf_(p, c && c.org);
+  var unitSets = uk ? evBankSets_(rows, evOwnerKey_(p.brand, uk)) : null;
+  var out = { pt_att: [], pt_perf: [], ft_att: [], source: {} };
+  EV_SETS.forEach(function (s) {
+    var useUnit = !!unitSets && unitSets[s].length > 0;
+    out[s] = useUnit ? unitSets[s] : brandSets[s];
+    out.source[s] = useUnit ? 'unit' : 'brand';
+  });
+  return out;
+}
+/** 只取三個題組（回給前端的 bank 形狀＝舊版 evBankOf_ 的輸出，不帶 source） */
+function evBankPlain_(bank) { return { pt_att: bank.pt_att, pt_perf: bank.pt_perf, ft_att: bank.ft_att }; }
+
+function evTplItems_(rows, owner, title) {
+  return rows.filter(function (r) { return evStr_(r.brand) === owner && evStr_(r.title) === title; })
     .map(function (r) {
       return { key: evStr_(r.key), ord: Number(r.ord) || 0, type: evStr_(r.type), label: evStr_(r.label), target: evStr_(r.target),
         a: evStr_(r.a), b: evStr_(r.b), c: evStr_(r.c), d: evStr_(r.d), weight: Number(r.weight) || 0 };
     }).sort(function (a, b) { return a.ord - b.ord; });
 }
+/** 品牌那一張範本（設定頁用；只認品牌歸屬） */
+function evTplOf_(brand, title) { return evTplItems_(evRows_('tpl'), brand, title); }
 function evTplTitles_(brand) {
   var m = {};
   evRows_('tpl').forEach(function (r) { if (evStr_(r.brand) === brand) m[evStr_(r.title)] = true; });
   return Object.keys(m);
 }
-/** 這個正職用哪張範本：個別指定 > 本人職稱 > 'ft' */
-function evTplFor_(p, supRow) {
-  var titles = evTplTitles_(p.brand);
+/** 某人能選的範本職稱＝單位有的職稱 ∪ 品牌有的職稱（依列出現順序） */
+function evTplTitlesFor_(c, p) {
+  var uk = evUnitKeyOf_(p, c && c.org);
+  var unitOwner = uk ? evOwnerKey_(p.brand, uk) : null;
+  var m = {};
+  evRowsMemo_(c, 'tpl').forEach(function (r) {
+    var o = evStr_(r.brand);
+    if (o === p.brand || (unitOwner !== null && o === unitOwner)) m[evStr_(r.title)] = true;
+  });
+  return Object.keys(m);
+}
+/** 某人某職稱的範本項目：單位有這一張就用單位的，沒有用品牌的（每個職稱各自回退） */
+function evTplItemsFor_(c, p, title) {
+  var rows = evRowsMemo_(c, 'tpl');
+  var uk = evUnitKeyOf_(p, c && c.org);
+  if (uk) {
+    var own = evTplItems_(rows, evOwnerKey_(p.brand, uk), title);
+    if (own.length) return own;
+  }
+  return evTplItems_(rows, p.brand, title);
+}
+/** 這個正職用哪張範本：個別指定 > 個別對應（ev_kpi_assign）> 本人職稱 > 'ft'；範本清單與內容先看單位、再看品牌 */
+function evTplFor_(c, p, supRow) {
+  var titles = evTplTitlesFor_(c, p);
   var pick = '';
   if (supRow && evStr_(supRow.tpl_title) && titles.indexOf(evStr_(supRow.tpl_title)) !== -1) pick = evStr_(supRow.tpl_title);
-  if (!pick) evRows_('assign').forEach(function (r) { if (stfNormEmp_(r.emp_no) === p.emp && titles.indexOf(evStr_(r.title)) !== -1) pick = evStr_(r.title); });
+  if (!pick) evRowsMemo_(c, 'assign').forEach(function (r) { if (stfNormEmp_(r.emp_no) === p.emp && titles.indexOf(evStr_(r.title)) !== -1) pick = evStr_(r.title); });
   if (!pick && titles.indexOf(p.title) !== -1) pick = p.title;
   if (!pick && titles.indexOf('ft') !== -1) pick = 'ft';
-  return { title: pick, items: pick ? evTplOf_(p.brand, pick) : [] };
+  return { title: pick, items: pick ? evTplItemsFor_(c, p, pick) : [] };
 }
 function evWageOf_(brand) {
   return evRows_('wage').filter(function (r) { return evStr_(r.brand) === brand; })
@@ -272,9 +343,9 @@ function handleEvMe_(token) {
     perms: { manage: c.scope.manage, readBrand: !c.scope.all && Object.keys(c.scope.units).length > 0, read: c.scope.all, admin: c.scope.admin }
   };
   if (!out.evaluable) return { ok: true, data: out };
-  var bank = evBankOf_(me.brand);
+  var bank = evBankFor_(c, me);
   out.me = { emp: me.emp, name: me.name, unit: me.unit, unitName: (c.org.unit[me.unit] || {}).name || me.unit, brand: me.brand, kind: evKind_(me) };
-  out.bank = bank;
+  out.bank = evBankPlain_(bank);
   out.bankReady = evBankReady_(bank);
   out.peers = c.people.filter(function (p) { return p.emp !== me.emp && p.unit === me.unit && evEvaluable_(p, c.org); })
     .map(function (p) { return { emp: p.emp, name: p.name, kind: evKind_(p) }; });
@@ -291,11 +362,11 @@ function handleEvPeerSubmit_(token, payload) {
   var me = c.me;
   if (!me || !evEvaluable_(me, c.org)) return evFail_('forbidden', '你不在本季評核範圍');
   if (!evWindowOpen_(c.today)) return evFail_('window_closed', '現在不是填寫期間（每季第一個月 1～5 號）');
-  if (!evBankReady_(evBankOf_(me.brand))) return evFail_('bad_request', '這個品牌的題目還沒設定好');
+  var bank = evBankFor_(c, me);
+  if (!evBankReady_(bank)) return evFail_('bad_request', '這個品牌的題目還沒設定好');
   var list = payload && payload.ratings;
   if (!Array.isArray(list) || !list.length) return evFail_('bad_request', '至少要完整評完一位同仁');
   var q = evQuarterNow_(c.today);
-  var bank = evBankOf_(me.brand);
   var rows = [], seen = {};
   for (var i = 0; i < list.length; i++) {
     var r = list[i] || {};
@@ -326,7 +397,7 @@ function handleEvSelfSubmit_(token, payload) {
   if (!evWindowOpen_(c.today)) return evFail_('window_closed', '現在不是填寫期間（每季第一個月 1～5 號）');
   payload = payload || {};
   var q = evQuarterNow_(c.today);
-  var bank = evBankOf_(me.brand), kind = evKind_(me), sets = evSetsFor_(kind);
+  var bank = evBankFor_(c, me), kind = evKind_(me), sets = evSetsFor_(kind);
   if (!evBankReady_(bank)) return evFail_('bad_request', '這個品牌的題目還沒設定好');
   if (!evStarsOk_(payload.att, bank[sets.att].length)) return evFail_('bad_request', '態度題沒評完');
   if (sets.perf && !evStarsOk_(payload.perf, bank[sets.perf].length)) return evFail_('bad_request', '工作表現題沒評完');
@@ -369,11 +440,11 @@ function evPersonQuarter_(c, p, q, cache) {
   var sup = cache.sup.filter(function (r) { return r.quarter === q && stfNormEmp_(r.ratee) === p.emp; })[0];
   if (!peers.length && !self && !sup) return null;
   var kind = evKind_(p);
-  var lab = evJson_((self && self.labels) || (peers[0] && peers[0].labels), null) || evLabels_(evBankOf_(p.brand), kind);
+  var lab = evJson_((self && self.labels) || (peers[0] && peers[0].labels), null) || evLabels_(evBankFor_(c, p), kind);
   var attL = peers.map(function (r) { return evJson_(r.att, []); });
   var perfL = peers.map(function (r) { return evJson_(r.perf, []); });
   var selfAtt = self ? evJson_(self.att, []) : null, selfPerf = self ? evJson_(self.perf, []) : null;
-  var tpl = kind === 'ft' ? evTplFor_(p, sup) : { title: '', items: [] };
+  var tpl = kind === 'ft' ? evTplFor_(c, p, sup) : { title: '', items: [] };
   var kpiSel = sup ? evJson_(sup.kpi, {}) : {};
   var agg = evAggregate_({
     kind: kind,
@@ -489,8 +560,14 @@ function handleEvNewbieList_(token) {
       return { emp: p.emp, name: p.name, unit: p.unit, brand: p.brand, unitName: (c.org.unit[p.unit] || {}).name || p.unit, state: s.state, hire: s.hire || '', dueOn: s.dueOn || '', overdueDays: s.overdueDays || 0, daysLeft: s.daysLeft || 0, late: !!s.late };
     }).filter(function (x) { return x.state === 'due' || x.state === 'waiting'; })
     .sort(function (a, b) { return (b.state === 'due') - (a.state === 'due') || b.overdueDays - a.overdueDays; });
+  // banks 的鍵＝bankKey：這個人的計時題組有任何一組來自單位自己一套 → 單位歸屬（<品牌>@u:<單位>），否則是品牌代碼（舊前端用 brand 查，照常）
   var banks = {};
-  list.forEach(function (x) { if (!banks[x.brand]) { var b = evBankOf_(x.brand); banks[x.brand] = { pt_att: b.pt_att, pt_perf: b.pt_perf }; } });
+  list.forEach(function (x) {
+    var p = c.byEmp[x.emp], b = evBankFor_(c, p);
+    var own = b.source.pt_att === 'unit' || b.source.pt_perf === 'unit';
+    x.bankKey = own ? evOwnerKey_(p.brand, evUnitKeyOf_(p, c.org)) : x.brand;
+    if (!banks[x.bankKey]) banks[x.bankKey] = { pt_att: b.pt_att, pt_perf: b.pt_perf };
+  });
   return { ok: true, data: { list: list, banks: banks } };
 }
 
@@ -504,7 +581,7 @@ function handleEvNewbieSubmit_(token, payload) {
   if (!p || !evEvaluable_(p, c.org) || !c.scope.canManage(p)) return evFail_('forbidden', '你不能考核這位同仁');
   var s = evNewbieStatus_(evHireMap_()[p.emp] || '', c.today, false, EV_NEWBIE_SINCE);
   if (s.state !== 'due') return evFail_('bad_request', '這位同仁目前不是待考核狀態');
-  var bank = evBankOf_(p.brand);
+  var bank = evBankFor_(c, p);
   if (!evStarsOk_(payload.att, bank.pt_att.length) || !evStarsOk_(payload.perf, bank.pt_perf.length)) return evFail_('bad_request', '題目沒評完');
   return evWithLock_(function () {
     if (evRows_('newbie').some(function (r) { return stfNormEmp_(r.emp_no) === p.emp; })) return evFail_('duplicate', '這位同仁已考核過');
@@ -565,7 +642,7 @@ function handleEvPersonDetail_(token, payload) {
   var cache = evCache_();
   var r = evPersonQuarter_(c, p, q, cache);
   var sup = cache.sup.filter(function (x) { return x.quarter === q && stfNormEmp_(x.ratee) === p.emp; })[0];
-  var tpl = evKind_(p) === 'ft' ? evTplFor_(p, sup) : { title: '', items: [] };
+  var tpl = evKind_(p) === 'ft' ? evTplFor_(c, p, sup) : { title: '', items: [] };
   var nb = cache.newbie.filter(function (x) { return stfNormEmp_(x.emp_no) === p.emp; })[0];
   var f = r ? evFreeze_(r) : null;
   if (f) {
@@ -582,7 +659,7 @@ function handleEvPersonDetail_(token, payload) {
     finalized: cache.fin.some(function (x) { return x.quarter === q && stfNormEmp_(x.emp_no) === p.emp; }),   // 個人有定稿列才算鎖（KPI 沒評完被略過的人仍可補打，審查 #1）
     result: f, source: r ? r.source : null,
     sup: { kpi: sup ? evJson_(sup.kpi, {}) : {}, adjAtt: sup ? Number(sup.adj_att) || 0 : 0, adjPerf: sup ? Number(sup.adj_perf) || 0 : 0, adjReason: sup ? evStr_(sup.adj_reason) : '', feedback: sup ? evStr_(sup.feedback) : '' },
-    tpl: tpl, tplTitles: evTplTitles_(p.brand),
+    tpl: tpl, tplTitles: evTplTitlesFor_(c, p),
     newbie: nb ? Object.assign({ at: evStr_(nb.at).slice(0, 10), labels: evJson_(nb.labels, {}), att: evJson_(nb.att, []), perf: evJson_(nb.perf, []) }, evNewbieScore_(evJson_(nb.att, []), evJson_(nb.perf, []))) : null
   } };
 }
