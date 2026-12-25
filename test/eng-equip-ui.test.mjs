@@ -119,6 +119,27 @@ await t('各店清單：有設備的店（台數、逾期紅字、快到期橘�
   assert.equal(dup.find((s) => s.store === SITE.name).n, 0);
   assert.ok(/data-go="[^"]*site[^"]*"/.test(h) || /data-go=/.test(h));
 });
+await t('[F2] 各店清單：不同品牌同店名 → 店名旁標品牌；沒有同名的店不標', () => {
+  const A1 = { site: 'U:demo-a1', name: '示範光復店', brand: '示範品牌甲', kind: 'store' }, A2 = { site: 'U:demo-a2', name: '示範光復店', brand: '示範品牌乙', kind: 'store' };
+  const sv = Object.assign({}, v, { sites: [SITE, A1, A2, NEWP] });
+  const data = { stores: [{ siteKey: A1.site, store: A1.name, n: 2, overdueN: 0, soonN: 0 }], rows: [] };
+  const entries = S.storeEntries(data.stores, sv.sites);
+  const one = entries.find((s) => s.siteKey === A1.site), two = entries.find((s) => s.siteKey === A2.site);
+  assert.equal(one.label, '示範光復店（示範品牌甲）');
+  assert.equal(two.label, '示範光復店（示範品牌乙）');
+  const h = S.storesPage(sv, data, { q: '' });
+  has(h, '示範光復店（示範品牌甲）', '示範光復店（示範品牌乙）', '2 台設備', '還沒登記設備');
+  assert.ok(!entries.find((s) => s.siteKey === SITE.site).label, '沒有同名的店：不標品牌');
+  hasNot(h, `${SITE.name}（`);
+  // 沒有 brand 資料的同名店：不會變成「名（）」
+  const nb = S.storeEntries([], [{ site: 'U:x1', name: '示範同名', brand: '', kind: 'store' }, { site: 'U:x2', name: '示範同名', brand: '', kind: 'store' }]);
+  assert.ok(nb.every((s) => !s.label));
+  // 搜尋店名照舊
+  has(S.storeList(entries, { q: '光復' }), '示範光復店（示範品牌甲）');
+  // 品牌名帶特殊字會被跳脫
+  const evil = S.storeEntries([], [{ site: 'U:e1', name: '示範甲', brand: '<b>x</b>', kind: 'store' }, { site: 'U:e2', name: '示範甲', brand: 'y', kind: 'store' }]);
+  hasNot(S.storeList(evil, {}), '<b>x</b>');
+});
 await t('各店清單：全部店都沒設備＝引導文字；沒有門市資料；搜尋沒有結果', () => {
   has(S.storesPage(v, { stores: [], rows: [] }, { q: '' }), '還沒有任何設備資料', '還沒登記設備');
   has(S.storesPage(Object.assign({}, v, { sites: [] }), { stores: [], rows: [] }, { q: '' }), '還沒有可以選的門市');

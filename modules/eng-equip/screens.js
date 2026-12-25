@@ -87,12 +87,19 @@ export function storeEntries(stores, sites) {
   const names = new Set(have.map((s) => s.store));
   const zero = (sites || []).filter((s) => !keys.has(s.site) && !(s.kind === 'project' && names.has(s.name)))
     .map((s) => ({ siteKey: s.site, store: s.name, n: 0, overdueN: 0, soonN: 0 }));
-  return have.concat(zero);
+  const all = have.concat(zero);
+  // 不同品牌有同名的店（例如兩個品牌都有「新竹光復」）→ 只有同名衝突的才在店名旁標品牌（品牌來源＝engExtMe.sites，跟新增設備選店那頁的品牌分組同一份）；其他店不變
+  const brandOf = {};
+  (sites || []).forEach((s) => { brandOf[s.site] = s.brand || ''; });
+  const cnt = {};
+  all.forEach((s) => { cnt[s.store] = (cnt[s.store] || 0) + 1; });
+  all.forEach((s) => { s.brand = brandOf[s.siteKey] || ''; if (cnt[s.store] > 1 && s.brand) s.label = `${s.store}（${s.brand}）`; });
+  return all;
 }
 export function storeRow(s) {
   const sub = s.n ? `${s.n} 台設備` : '還沒登記設備';
   return U.row({
-    title: E(s.store), sub, right: s.overdueN ? U.bad(`逾期 ${s.overdueN} 台`) : '', tag: s.soonN ? U.tag(`快到期 ${s.soonN} 台`, 'warn') : '',
+    title: E(s.label || s.store), sub, right: s.overdueN ? U.bad(`逾期 ${s.overdueN} 台`) : '', tag: s.soonN ? U.tag(`快到期 ${s.soonN} 台`, 'warn') : '',
     chevron: true, act: 'go', attrs: GO({ site: s.siteKey, _view: 'stores' })
   });
 }
