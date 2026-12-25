@@ -389,3 +389,25 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 沒修（主管決定或只是提醒） | NOTE 7、8、9、10、11、12、13、14、15、16；NOTE 2（ai-help 合併後已全過）不用修 |
 | 審查 NOTE 5（備份） | I 節原寫「eng_* 不列 backupExclude」，改成 15 張全部排除（`eng_*`），理由見 I、M 節；分頁清單與排除同步由兩支測試把關（為的是備份端單批 60 張上限） |
 | 第四輪（2026-12-25） | ①開幕後不能取消前面的站（`opened_locked`，F、M 節）②改原訂日不動已完成站的預計日，取消完成不會把 late 扣成負數（F、M 節）③同一天第二篇日誌：這次已上傳的照片帶進改字表單的照片區，按存檔才一起加進那一篇（原本的照片不動、合計 ≤12 張）④後端 engDiarySave 工種空陣列擋 `bad_request`＋field `trades`（M 節「工種必填」）⑤備份文字修正（I 節） |
+
+## O. 負責工程師名單可由主管自己增減（2026-12-26，主管要求）
+
+原本負責工程師的選項＝工程部在職同仁，寫死。改成主管（工）可以在畫面上把別部門的在職同仁加進名單、把不該出現的人移除、之後再加回。**不加新表**，用既有 `eng_settings`（key／value）兩個 key：
+
+| key | 內容 |
+|---|---|
+| `pm_extra` | 手動加入的員工編號，JSON 陣列字串（例 `["T001"]`）。只記「不屬工程部」的人 |
+| `pm_hidden` | 手動移除的員工編號，JSON 陣列字串。只記「屬工程部」的人 |
+
+- **有效名單**＝（工程部在職同仁 ∪ `pm_extra`）− `pm_hidden`，且人員狀態為在職（離職、停用、待審的人自動不出現；`pm_extra` 裡殘留的離職者也不算）。工程部＝部門代號 eng 或兼任 eng。`engStaffList_(c, st)` 回這份名單，形狀不變 `[{emp,name}]`，所以 `engMe.staff` 與前端 `Store.staffList()` 不用改。
+- **engMe**：payload 帶 `pmAdmin:1` 且呼叫者有工身分（管也算）時，多回 `pmAdmin:{ candidates:[{emp,name,dept,inEng}], extra:[], hidden:[] }`。candidates＝全公司在職同仁，**只有員編、姓名、部門名、是否屬工程部**，沒有電話、職稱、權限、薪資任何其他欄位。營、財（沒有工身分）帶了也**沒有**這個鍵；不帶參數時 engMe 回應與原本完全相同（鍵集合不變）。
+- **engPmSave**（寫入，入口 `engEnter_(token,'edit')`，與建立專案同一層；`engWithLock_` 內讀—改—寫）：payload `{op:'add'|'remove', emp}`。
+  - add：emp 必須是在職同仁（否則 `bad_request`＋`field:'emp'`）；若在 `pm_hidden` 就拿掉；若不屬工程部且不在 `pm_extra` 就加進去。
+  - remove：若在 `pm_extra` 就拿掉；若屬工程部就加進 `pm_hidden`（離職者的殘留項也能清）。
+  - 冪等（重複 add／remove 不報錯、不產生重複項）；**有變動才寫設定與 eng_log**（摘要「負責工程師名單加入／移除 <姓名>」，action `engPmSave`）。回 `{staff:[…有效名單], extra, hidden}`。op 不對＝`bad_request`＋`field:'op'`。
+- **建立專案**（engProjectCreate）：`pm_emp` 從「任何員工編號」收緊成「必須在有效名單內」，不在＝`bad_request`、訊息「找不到負責工程師」、`field:'pm_emp'`。重送同一個專案編號（dup）不重驗，照回原筆。
+- **修改專案**（engProjectSave）：`pm_emp` 必須在有效名單內，**或等於這個專案原本的 pm_emp**（被移除或離職的人，舊專案不改負責人時照樣能存其他欄位）；改成另一個不在名單的人＝同上錯誤。清空（先不選）可以。
+- **從名單移除某人不改任何 `eng_projects` 資料**：舊專案的 `pm_emp`、`pm_name` 快照照舊；專案表單的膠囊仍會列出該專案目前的負責人（forms.js `pmField` 的 extra），所以編輯時不會被清成空。
+- **權限**：engPmSave 只有工（管也算）；營、財、沒碼、沒登入一律 forbidden／unauthorized；它不是讀取 action，不進 app.json `readActions`、`dryrun.js READ_ACTIONS`（試跑模式照中央規則攔下，不寫入）。
+- **畫面**：新增專案、改基本資料的「負責工程師」欄位下方有「管理名單」入口 → 整頁 `?form=pm-manage&from=proj-new|proj-edit[&id=…]`：上半「目前的名單」每人一列＋「移除」，下半「加人」搜尋框（姓名或員編即時過濾，已在名單的不列；被移除的工程部同仁標「工程部（之前被移除）」可加回），點一列就加入；送出中全部按鈕停用；名單空時有白話說明。進入前把已填的內容存進草稿（draft.js），回來還在；成功後 `Store` 的 `ME.staff` 即時更新，回表單時膠囊是新的。
+- 為什麼這樣選：不改資料表結構（eng_* 15 張、備份排除清單都不動）；用「例外清單」而不是整份名單，工程部新進同仁仍自動出現；移除不動舊專案，資料不遺失。

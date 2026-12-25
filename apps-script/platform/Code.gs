@@ -93,7 +93,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'engTplSave', 'engTplImport', 'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify',
   'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid',
   'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
-  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest',
+  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -401,7 +401,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'mktplanCellSave': return handleMktplanCellSave_(token, payload);
     case 'mktplanImport': return handleMktplanImport_(token, payload);
     // 2026-12-25：工程部門新店工程（Eng.gs）。每支自己驗權限；寫入自己上鎖（engWithLock_）
-    case 'engMe': return handleEngMe_(token);
+    case 'engMe': return handleEngMe_(token, payload);
     case 'engProjectList': return handleEngProjectList_(token, payload);
     case 'engProjectGet': return handleEngProjectGet_(token, payload);
     case 'engTodoList': return handleEngTodoList_(token, payload);
@@ -420,6 +420,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'engTodoCheck': return handleEngTodoCheck_(token, payload);
     case 'engTodoVoid': return handleEngTodoVoid_(token, payload);
     case 'engTplSave': return handleEngTplSave_(token, payload);
+    case 'engPmSave': return handleEngPmSave_(token, payload);
     case 'engTplImport': return handleEngTplImport_(token, payload);
     case 'engChangeCreate': return handleEngChangeCreate_(token, payload);
     case 'engChangeSave': return handleEngChangeSave_(token, payload);

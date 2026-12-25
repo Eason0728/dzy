@@ -693,6 +693,127 @@ await t('最後一站：前面還有站沒完成 → 後端擋（earlier_open）
   assert.equal(p.c.stations.list[7].done, '', '沒有被標完成');
 });
 
+// ── 負責工程師名單：主管自己加人、移除（管理名單入口、膠囊跟著變、表單已填內容保留）──
+const DRAFT = await import('../modules/eng-shared/draft.js');
+await t('管理名單：新增專案與改基本資料的負責工程師欄位都有「管理名單」入口；名單空時的說明會引導去那裡', async () => {
+  await as('eng1');
+  const hn = FORMS_MOD.FORMS['proj-new'].html({ v: { today: '2026-12-24' } });
+  const he = FORMS_MOD.FORMS['proj-edit'].html({ v: { today: '2026-12-24' } }, { pmEmp: '', pm: '' });
+  for (const h of [hn, he]) {
+    assert.match(h, /data-act="pm-manage"[^>]*>管理名單</, '有管理名單入口');
+    assert.ok(h.includes('data-name="pm"') && h.includes('先不選'), '膠囊選人還在');
+  }
+  S.me().staff = [];
+  const empty = FORMS_MOD.FORMS['proj-new'].html({ v: { today: '2026-12-24' } });
+  assert.match(empty, /名單是空的[^<]*「管理名單」/);
+  assert.ok(!empty.includes('工程部還沒有同仁'), '舊說法拿掉');
+  assert.ok(empty.includes('data-act="pm-manage"'), '名單空的時候入口一樣在');
+});
+await t('管理名單：營運、財務拿不到管理資料（pmAdminLoad 回 null、沒有 candidates）', async () => {
+  for (const who of ['ops', 'fin']) {
+    await as(who);
+    assert.equal(await S.pmAdminLoad(), null);
+    assert.deepEqual(S.staffList(), []);
+  }
+});
+await t('管理名單：加人後膠囊多一顆、移除後少一顆；舊專案與已填的草稿不動', async () => {
+  await as('eng1');
+  const info = await S.pmAdminLoad();
+  assert.deepEqual(last('engMe').payload, { pmAdmin: 1 });
+  assert.ok(info && info.candidates.length >= 6);
+  const chipsOf = () => { const h = FORMS_MOD.FORMS['proj-new'].html({ v: { today: '2026-12-24' } }); const g = /data-name="pm"[^>]*>(.*?)<\/div>/.exec(h); return count(g ? g[1] : '', /class="eng-chip[ "]/g); };
+  const base = S.staffList().length;
+  assert.equal(chipsOf(), base + 1, '先不選＋每位同仁一顆');
+  const other = info.candidates.find((c) => !c.inEng);
+  const eng = info.candidates.find((c) => c.inEng);
+  // 填到一半的專案表單（草稿）
+  const key = 'proj-new:test';
+  DRAFT.save(key, { values: { store: '示範填一半店', brand: 'mala', kind: '加盟店', budget: '2800000', pm: eng.emp }, uploads: {} });
+  const a = await S.pmSave('add', other.emp);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.deepEqual(last('engPmSave').payload, { op: 'add', emp: other.emp });
+  assert.equal(S.staffList().length, base + 1);
+  assert.equal(chipsOf(), base + 2, '加人後多一顆');
+  assert.ok(FORMS_MOD.FORMS['proj-new'].html({ v: { today: '2026-12-24' } }).includes(`data-v="${other.emp}"`));
+  const rm = await S.pmSave('remove', eng.emp);
+  assert.equal(rm.ok, true, JSON.stringify(rm));
+  assert.equal(S.staffList().length, base);
+  assert.equal(chipsOf(), base + 1, '移除後少一顆');
+  assert.ok(!FORMS_MOD.FORMS['proj-new'].html({ v: { today: '2026-12-24' } }).includes(`data-v="${eng.emp}"`));
+  const d = DRAFT.load(key);
+  assert.equal(d.values.store, '示範填一半店', '填到一半的表單內容還在');
+  assert.equal(d.values.budget, '2800000');
+  assert.equal(d.values.pm, eng.emp);
+  assert.equal(DRAFT.hasContent(d), true);
+  DRAFT.clear(key);
+  // 被移除的人在「加人」那一段出現、可以加回；手動加入的人從「加人」段消失、出現在目前名單
+  const fresh2 = await S.pmAdminLoad();
+  const staff = S.staffList();
+  const cand = FORMS_MOD.pmCandidatesHtml(fresh2, staff, '');
+  assert.ok(cand.includes(`data-emp="${eng.emp}"`) && cand.includes('工程部（之前被移除）'), '被移除的工程部同仁可以加回');
+  assert.ok(!cand.includes(`data-emp="${other.emp}"`));
+  const cur = FORMS_MOD.pmCurrentHtml(fresh2, staff);
+  assert.ok(cur.includes(`data-emp="${other.emp}"`) && !cur.includes(`data-emp="${eng.emp}"`));
+  assert.equal(count(cur, /data-act="pm-remove"/g), staff.length, '每人一列、每列一個移除');
+  // 還原，免得影響後面的測試
+  assert.equal((await S.pmSave('add', eng.emp)).ok, true);
+  assert.equal((await S.pmSave('remove', other.emp)).ok, true);
+  assert.ok(S.staffList().some((x) => x.emp === eng.emp) && !S.staffList().some((x) => x.emp === other.emp));
+});
+await t('管理名單：搜尋姓名或員工編號即時過濾；名字有特殊字元不會破版；名單空時有白話說明', async () => {
+  await as('eng1');
+  const info = await S.pmAdminLoad();
+  const staff = S.staffList();
+  const all = FORMS_MOD.pmCandidatesHtml(info, staff, '');
+  const out = info.candidates.filter((c) => !staff.some((x) => x.emp === c.emp));
+  assert.equal(count(all, /data-act="pm-add"/g), out.length);
+  const one = out[0];
+  const byName = FORMS_MOD.pmCandidatesHtml(info, staff, one.name.slice(0, 3));
+  assert.ok(byName.includes(`data-emp="${one.emp}"`));
+  const byEmp = FORMS_MOD.pmCandidatesHtml(info, staff, one.emp.toLowerCase());
+  assert.ok(byEmp.includes(`data-emp="${one.emp}"`) && count(byEmp, /data-act="pm-add"/g) <= out.length);
+  assert.match(FORMS_MOD.pmCandidatesHtml(info, staff, '查無此人zzz'), /沒有符合的同仁/);
+  const evil = { candidates: [{ emp: 'T001', name: '<img src=x onerror=alert(1)>', dept: '測試部', inEng: false }], extra: [], hidden: [] };
+  const h = FORMS_MOD.pmCandidatesHtml(evil, [], '');
+  assert.ok(!h.includes('<img') && h.includes('&lt;img'), '人名先跳脫');
+  assert.match(FORMS_MOD.pmCurrentHtml(evil, []), /名單是空的/);
+  const tiny = '<div>' + all + FORMS_MOD.pmCurrentHtml(info, staff) + '</div>';
+  assert.ok(!/style="[^"]*font-size:\s*(?:[0-9]|1[0-2])px/.test(tiny));
+});
+await t('管理名單頁：上半目前名單（每人一個移除）、下半搜尋加人；返回回到原本那張表單；不是工程部看不到', async () => {
+  const b = await as('eng1');
+  const out = await FORMS_MOD.page({ params: { form: 'pm-manage', from: 'proj-edit', id: 'EP-X1' }, v: b.v });
+  assert.match(out.html, /目前的名單/);
+  assert.match(out.html, /data-act="pm-search"/);
+  assert.match(out.html, /data-act="pm-done"/);
+  assert.equal(count(out.html, /data-act="pm-remove"/g), S.staffList().length);
+  assert.ok(out.html.includes('&quot;form&quot;:&quot;proj-edit&quot;') && out.html.includes('EP-X1'), '返回＝回到改基本資料那一張');
+  const nw = await FORMS_MOD.page({ params: { form: 'pm-manage', from: 'proj-new' }, v: b.v });
+  assert.ok(nw.html.includes('&quot;form&quot;:&quot;proj-new&quot;'));
+  const o = await as('ops');
+  const no = await FORMS_MOD.page({ params: { form: 'pm-manage', from: 'proj-new' }, v: o.v });
+  assert.match(no.html, /只有工程部可以管理名單/);
+  assert.ok(!no.html.includes('data-act="pm-add"'));
+});
+await t('管理名單：試跑模式（?dryrun=1）按加入不會真的寫入；後端驗證擋下不在職的人', async () => {
+  await as('eng1');
+  const info = await S.pmAdminLoad();
+  const other = info.candidates.find((c) => !c.inEng);
+  const before = S.staffList().length;
+  dry = true;
+  const r = await S.pmSave('add', other.emp);
+  assert.equal(r.ok, false);
+  assert.equal(r.dryrun, true);
+  assert.equal(S.staffList().length, before, '名單沒變');
+  dry = false;
+  const check = await S.pmAdminLoad();
+  assert.ok(!check.extra.includes(other.emp), '後端也沒寫');
+  const bad = await S.pmSave('add', 'ZZ9999');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, 'bad_request');
+  assert.equal(bad.field, 'emp');
+});
+
 // ── 首頁提醒 ──
 await t('alerts：後端 engAlerts 的 items 與 badge 原樣給首頁（badge 是數字）', async () => {
   await as('eng1');

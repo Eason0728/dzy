@@ -97,6 +97,23 @@ export const deptCode = (name) => { const d = ((ME && ME.depts) || []).find((x) 
 export const deptList = () => ((ME && ME.depts) || []).map((x) => x.name);
 /** 工程部在職同仁 [{emp, name}]（engMe.staff，只有工程部拿得到；負責工程師選單用）。營運、財務沒有這個鍵 → 空陣列 */
 export const staffList = () => ((ME && Array.isArray(ME.staff)) ? ME.staff : []);
+/** 主管管理負責工程師名單用：讀 engMe（帶 pmAdmin:1），回 { candidates:[{emp,name,dept,inEng}], extra, hidden }；順便把最新的 staff 放進身分快取。失敗回 null */
+export async function pmAdminLoad() {
+  const r = await call('engMe', { pmAdmin: 1 });
+  if (!r.ok) return null;
+  const d = Object.assign({}, r.data);
+  const info = d.pmAdmin || null;
+  delete d.pmAdmin;
+  ME = d; meAt = Date.now();
+  return info;
+}
+/** 加人或移除（op：'add'｜'remove'）。成功回 { ok:true, staff, extra, hidden }，同時更新身分快取的 staff（表單的膠囊選項跟著變） */
+export async function pmSave(op, emp) {
+  const r = await call('engPmSave', { op, emp });
+  if (!r.ok) return r;
+  if (ME && Array.isArray(r.data.staff)) ME.staff = r.data.staff;
+  return { ok: true, staff: r.data.staff || [], extra: r.data.extra || [], hidden: r.data.hidden || [] };
+}
 export const tradeList = () => ((ME && ME.trades) || []);
 export const docCatList = () => ((ME && ME.docCats) || []);
 /** 開始點交時後端會建的預設項目 [{area,name}]（只有工程部拿得到；其他身分是空的） */

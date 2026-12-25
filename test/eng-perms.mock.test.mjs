@@ -157,8 +157,8 @@ for (const who of ['plain', 'other']) {
 // ── 寫入類 action：沒權限的人打每一支都被擋，而且一格都沒寫 ──
 const WRITES = ['engSetup', 'engProjectCreate', 'engProjectSave', 'engProjectVoid', 'engStationPlan', 'engStationDone', 'engTodoSave', 'engTodoCheck', 'engTodoVoid', 'engTplSave', 'engTplImport',
   'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify', 'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid', 'engHvStart', 'engHvItemSave',
-  'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck', 'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest'];
-ok(WRITES.length + READ_NAMES.length === 41, '[登記] 41 支 action＝9 讀取＋32 寫入');
+  'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck', 'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave'];
+ok(WRITES.length + READ_NAMES.length === 42, '[登記] 42 支 action＝9 讀取＋33 寫入');
 const snap = () => JSON.stringify(Object.keys(w.app.sheets).filter((k) => /^eng_/.test(k)).sort().map((k) => [k, w.app.sheets[k]._rows()]));
 // 用「像樣的 payload」：帶了真的 id 與正確的 ver，證明被擋的原因是權限，不是 payload 不合格
 const proj = P('engProjectGet', { id: pid }, 'eng1').data;
@@ -176,18 +176,18 @@ const REAL = {
   engHvItemSave: { id: nid('EH'), project_id: pid, area: '倉庫', name: '門' }, engHvItemVoid: { id: it.id, ver: it.ver }, engHvItemCheck: { id: it.id, ver: it.ver, result: 'ok', photos: [doc] },
   engDefectFix: { id: 'EX-AAAAAA-0001', ver: 1, fixed_on: '2026-12-24' }, engDefectRecheck: { id: 'EX-AAAAAA-0001', ver: 1, pass: true }, engDocAdd: { id: nid('EV'), folder, cat: 'plan', title: '圖', file_id: doc },
   engDocSave: { id: 'EV-AAAAAA-0001', ver: 1, title: '改' }, engDocVoid: { id: 'EV-AAAAAA-0001', ver: 1, reason: '測試' },
-  engGoLive: { confirm: '開始正式使用' }, engPurgeTest: { confirm: '清除測試資料' }
+  engGoLive: { confirm: '開始正式使用' }, engPurgeTest: { confirm: '清除測試資料' }, engPmSave: { op: 'add', emp: w.people.other.emp }
 };
 const before = snap();
 const ADMIN_ONLY = ['engSetup', 'engGoLive', 'engPurgeTest'];
 for (const who of ['plain', 'other', 'ops', 'fin', 'both']) {
   const bad = WRITES.filter((a) => { const r = P(a, REAL[a], who); return !(r.ok === false && r.error === 'forbidden'); });
-  ok(bad.length === 0, '[權限] ' + who + '：32 支寫入 action 全部 → forbidden', bad);
+  ok(bad.length === 0, '[權限] ' + who + '：33 支寫入 action 全部 → forbidden', bad);
 }
-ok(snap() === before, '[權限] 沒權限的人打完 160 次寫入，eng_* 每一格都沒變');
+ok(snap() === before, '[權限] 沒權限的人打完 165 次寫入，eng_* 每一格都沒變');
 {
   const bad = WRITES.filter((a) => { const r = P(a, REAL[a], 'anon'); return !(r.ok === false && r.error === 'unauthorized'); });
-  ok(bad.length === 0 && snap() === before, '[權限] 沒登入：32 支寫入全部 unauthorized、沒寫', bad);
+  ok(bad.length === 0 && snap() === before, '[權限] 沒登入：33 支寫入全部 unauthorized、沒寫', bad);
 }
 {
   // 工（有 eng-edit 但不是管理者）：管理者專用的三支也要擋
@@ -197,7 +197,25 @@ ok(snap() === before, '[權限] 沒權限的人打完 160 次寫入，eng_* 每�
 {
   // 工能寫的（不是管理者專用的）：同樣的 payload 不會被權限擋
   const notForbidden = WRITES.filter((a) => ADMIN_ONLY.indexOf(a) === -1).filter((a) => P(a, { id: 'x' }, 'eng1').error === 'forbidden');
-  ok(notForbidden.length === 0, '[權限] 工：29 支寫入沒有一支被權限擋掉（被擋也只會是 payload 不合格）', notForbidden);
+  ok(notForbidden.length === 0, '[權限] 工：30 支寫入沒有一支被權限擋掉（被擋也只會是 payload 不合格）', notForbidden);
+}
+
+// ── 負責工程師名單管理（engMe pmAdmin）：只有工程部（edit）拿得到；不帶參數時 engMe 的鍵集合不變 ──
+{
+  const keys = (who) => Object.keys(P('engMe', {}, who).data).sort().join();
+  const EDIT_KEYS = 'canUpload,depts,docCats,hvList,isAdmin,limits,live,liveAt,roles,staff,stations,today,trades';
+  const VIEW_KEYS = 'canUpload,depts,isAdmin,live,liveAt,roles,stations,today';
+  ok(keys('eng1') === EDIT_KEYS && keys('admin') === EDIT_KEYS && keys('ops') === VIEW_KEYS && keys('fin') === VIEW_KEYS && keys('both') === VIEW_KEYS, '[權限] 不帶參數的 engMe：鍵集合跟改動前完全相同（工／管＝13 鍵，營、財、聯集＝8 鍵）', [keys('eng1'), keys('ops')]);
+  const withPm = (who) => P('engMe', { pmAdmin: 1 }, who);
+  for (const who of ['ops', 'fin', 'both']) {
+    const r = withPm(who);
+    const j = JSON.stringify(r);
+    ok(r.ok && !('pmAdmin' in r.data) && keys(who) === Object.keys(r.data).sort().join() && !/candidates|inEng|示範工程|示範營運丙|示範財務丁|示範營財戊|示範行銷庚/.test(j), '[權限] ' + who + '：帶 pmAdmin:1 呼叫 engMe，沒有 pmAdmin 鍵、整包回應沒有 candidates 或任何同仁姓名', Object.keys(r.data));
+  }
+  for (const who of ['plain', 'other']) ok(withPm(who).error === 'forbidden', '[權限] ' + who + '：沒有任何 eng 碼，帶 pmAdmin:1 一樣 forbidden');
+  const e = withPm('eng1').data, a = withPm('admin').data;
+  ok(e.pmAdmin && a.pmAdmin && e.pmAdmin.candidates.length === 7 && Object.keys(e.pmAdmin).sort().join() === 'candidates,extra,hidden' && e.pmAdmin.candidates.every((c) => Object.keys(c).sort().join() === 'dept,emp,inEng,name'), '[權限] 工與管理者帶 pmAdmin:1：candidates 7 位，每筆只有 dept、emp、inEng、name', e.pmAdmin && e.pmAdmin.candidates[0]);
+  ok(!/phone|0900|birthday|address|perm|salary/i.test(JSON.stringify(e.pmAdmin)), '[權限] candidates 整包沒有電話、生日、地址、權限、薪資這類字');
 }
 
 // ── 新權限碼：預設沒有任何職位拿得到 ──
