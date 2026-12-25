@@ -51,6 +51,7 @@ class Mock21(MockBackend):
         self.kbn = 1
         self.ask_extra_go = True
         self.evil = False
+        self.usage_keys = True        # 2026-12-24：aihUsage 是否回 unanswered_count／down_count（False＝後端還沒更新）
 
     # ---- svc /platform/svc/ai-help ----
     def uid_of(self, body):
@@ -169,8 +170,12 @@ class Mock21(MockBackend):
         if not self.inited:
             return {'ok': False, 'error': 'not_inited', 'message': 'AI 小幫手還沒初始化'}
         if action == 'aihUsage':
-            return {'ok': True, 'data': {'month': p.get('month') or '2026-11', 'count': 12, 'answered_ratio': 0.75, 'down_ratio': 0.0833,
-                                         'by_day': [{'day': '2026-11-01', 'count': 5}, {'day': '2026-11-02', 'count': 7}], 'paused': self.paused}}
+            data = {'month': p.get('month') or '2026-11', 'count': 12, 'answered_ratio': 0.75, 'down_ratio': 0.0833,
+                    'by_day': [{'day': '2026-11-01', 'count': 5}, {'day': '2026-11-02', 'count': 7}], 'paused': self.paused}
+            if self.usage_keys:   # 數字故意和比例反推（沒答出來 3、👎 1）不同，才看得出畫面用的是新鍵
+                data['unanswered_count'] = 4
+                data['down_count'] = 2
+            return {'ok': True, 'data': data}
         if action == 'aihLogList':
             return self.log_list(p)
         if action == 'aihPauseSet':
@@ -503,7 +508,19 @@ def main():
             ut = pg.locator('[data-role="usage-body"]').inner_text()
             check('12' in ut and '75%' in ut and '8.3%' in ut and 'US$ 1.23' in ut and 'US$ 28.00' in ut, '⑤ 用量：題數 12、答得出來 75%%、👎 8.3%%、花費 US$ 1.23／28.00：%s' % ut.replace('\n', ' ')[:140])
             check(pg.locator('[data-role="usage-day"]').count() == 2, '⑤ 每日題數 2 天')
+            check('4 題沒答出來' in ut and '2 題' in ut and '3 題沒答出來' not in ut, '⑤ 用量：後端有回新鍵 → 顯示實際數「4 題沒答出來」「2 題」（不是反推的 3、1）：%s' % ut.replace('\n', ' ')[:140])
             pg.context.close()
+
+            # 用量：後端還沒更新（aihUsage 沒回 unanswered_count／down_count）→ 照舊顯示比例反推（12 題×0.75 → 3 題沒答出來；12×0.0833 → 1 題）
+            mock.usage_keys = False
+            pg = new_page()
+            login(pg, 'admin')
+            pg.goto(base + '/index.html#/ai-help/usage')
+            pg.wait_for_selector('[data-role="usage-body"] .aim-grid', timeout=8000)
+            ut2 = pg.locator('[data-role="usage-body"]').inner_text()
+            check('3 題沒答出來' in ut2 and '1 題' in ut2 and '75%' in ut2, '⑤ 用量：後端沒回新鍵 → 仍顯示反推值「3 題沒答出來」「1 題」：%s' % ut2.replace('\n', ' ')[:140])
+            pg.context.close()
+            mock.usage_keys = True
 
             # ====== ⑧ 用量頁「問答紀錄」 ======
             for width, height in ((1280, 900), (375, 812)):
