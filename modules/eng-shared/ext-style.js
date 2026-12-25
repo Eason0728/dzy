@@ -57,6 +57,13 @@ body:has(.toast-stack .toast) .eng-root{padding-bottom:calc(76px * var(--fz))}
   body:has(.toast-stack .toast) .eng-root:has(.eng-foot){padding-bottom:calc(var(--eng-foot-h, 67px) + 4px + 76px * var(--fz))}
 }
 
+/* 手機：提示條改貼在頂列與分頁列的下面，並在頁面最上面留出同高的空間——頁面捲在最上面時，提示條不會蓋住畫面下方的「下一步」按鈕或第一列內容
+   （開放前修正 F10；上面「底部多留空間」那兩條照舊，捲到最底時也不被蓋）。電腦版（>860）照平台原本的右下角 */
+@media (max-width:860px){
+  body:has(.eng-root) .toast-stack{top:calc(var(--m-bar-h, 0px) + var(--m-nav-h, 0px) + 8px);bottom:auto}
+  body:has(.toast-stack .toast) .eng-root{padding-top:calc(64px * var(--fz))}
+}
+
 /* ───────── 下一步按鈕那一塊 ───────── */
 .eng-next{display:flex;flex-direction:column;gap:6px;padding:14px 16px}
 .eng-next-t{font-size:${f(14)};color:var(--muted);line-height:1.5}

@@ -383,7 +383,7 @@ export function buildFake(opts) {
     const lastEv = S.events.filter((e) => e.type === 'repair_step' && e.parent_id === r.id && e.state === 'active').map((e) => e.on).sort().pop() || '';
     const floor = lastEv > stateFloor ? lastEv : stateFloor;   // 下限＝目前這一站的日期與最近一次換站／退回的日期取較晚者（同真後端）
     if (on > o.today()) return fail('bad_date', '日期不能晚於今天', { field: 'on' });
-    if (on < floor) return fail('bad_date', '日期不能早於' + (lastEv > stateFloor ? '最近一次換站或退回的日期' : '目前這一站的日期') + '，最早可填 ' + (+floor.slice(5, 7)) + '/' + (+floor.slice(8, 10)), { field: 'on' });
+    if (on < floor) return fail('bad_date', '日期不能早於 ' + (+floor.slice(5, 7)) + '/' + (+floor.slice(8, 10)) + (lastEv > stateFloor ? '（上一次換站或退回的日期）' : '（目前這一站的日期）'), { field: 'on' });
     const t = takeFiles(p.photos, who, 'repair_note', r.id);
     if (t.error) return t;
     r.vendor_id = vendorId;

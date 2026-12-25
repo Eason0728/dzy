@@ -520,9 +520,9 @@ function handleEngRepairStep_(token, p) {
       if (e.type === 'repair_step' && e.parent_id === r.id && e.state !== 'void' && engDateOk_(e.on) && e.on > lastEv) lastEv = e.on;
     });
     if (lastEv > (lo || '')) {
-      if (on < lastEv) return engFail_('bad_date', '日期不能早於最近一次換站或退回的日期，最早可填 ' + engMD_(lastEv), { field: 'on' });
+      if (on < lastEv) return engFail_('bad_date', '日期不能早於 ' + engMD_(lastEv) + '（上一次換站或退回的日期）', { field: 'on' });
     } else if (lo && on < lo) {
-      return engFail_('bad_date', '日期不能早於目前這一站的日期（' + engMD_(lo) + '），最早可填 ' + engMD_(lo), { field: 'on' });
+      return engFail_('bad_date', '日期不能早於 ' + engMD_(lo) + '（目前這一站的日期）', { field: 'on' });
     }
     var chk = engRepairFilesCheck_(c, p.photos, ['photo', 'video'], ENG_REPAIR_FILES_MAX, 'photos');
     if (!chk.ok) return chk;

@@ -1208,6 +1208,9 @@ await t('F5 ② 底部提示條：換頁時上一頁就陪過的清掉、剛發�
   settleToasts({ querySelectorAll() { throw new Error('沒有畫面環境'); } });
   assert.ok(/body:has\(\.toast-stack \.toast\) \.eng-root\{padding-bottom:calc\(76px \* var\(--fz\)\)\}/.test(EXT_STYLE), '提示條還在時 .eng-root 底部多留空間');
   assert.ok(/max-width:860px\) and \(min-height:501px\)\{[^}]*\.eng-root:has\(\.eng-foot\)\{padding-bottom:calc\(var\(--eng-foot-h, 67px\) \+ 4px \+ 76px \* var\(--fz\)\)/.test(EXT_STYLE), '有固定底部列的頁面：留的是底部列＋提示條');
+  // 開放前修正 F10：手機上提示條改貼在頂列與分頁列下面、頁面最上面留出同高的空間（捲在最上面時不蓋住「下一步」或第一列）；電腦版不動
+  assert.ok(/@media \(max-width:860px\)\{\s*body:has\(\.eng-root\) \.toast-stack\{top:calc\(var\(--m-bar-h, 0px\) \+ var\(--m-nav-h, 0px\) \+ 8px\);bottom:auto\}\s*body:has\(\.toast-stack \.toast\) \.eng-root\{padding-top:calc\(64px \* var\(--fz\)\)\}\s*\}/.test(EXT_STYLE), '手機：提示條貼頂、頁面頂端留空間');
+  assert.ok(!/@media \(min-width:861px\)\{[^}]*toast-stack/.test(EXT_STYLE), '電腦版不動提示條位置');
   const src = fs.readFileSync('modules/eng-repair/index.js', 'utf8');
   assert.ok(/runCleanup\(\);\n  settleToasts\(\);/.test(src), '每次畫新的一頁都清一次');
 });
