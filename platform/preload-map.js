@@ -127,6 +127,29 @@ export const PRELOAD = {
   "modules/inspection/views/fill.js",
   "modules/inspection/views/list.js"
  ],
+ "eng-newstore": [
+  "modules/eng-newstore/index.js",
+  "modules/eng-shared/calc.js",
+  "modules/eng-shared/data.js",
+  "modules/eng-shared/sec-changes.js",
+  "modules/eng-shared/sec-diary.js",
+  "modules/eng-shared/sec-docs.js",
+  "modules/eng-shared/sec-handover.js",
+  "modules/eng-shared/sec-progress.js",
+  "modules/eng-shared/sec-todo.js",
+  "modules/eng-shared/sections.js",
+  "modules/eng-shared/shell.js",
+  "modules/eng-shared/style.js",
+  "modules/eng-shared/ui.js"
+ ],
+ "eng-docs": [
+  "modules/eng-docs/index.js",
+  "modules/eng-shared/calc.js",
+  "modules/eng-shared/data.js",
+  "modules/eng-shared/sec-docs.js",
+  "modules/eng-shared/style.js",
+  "modules/eng-shared/ui.js"
+ ],
  "mktplan": [
   "modules/mktplan/dialogs.js",
   "modules/mktplan/index.js",
