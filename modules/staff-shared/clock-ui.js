@@ -245,7 +245,7 @@ export async function openAddFlow(env) {
         <div class="field"><label class="field-label" for="ad-hire">到職日</label><input class="input" id="ad-hire" type="date" value="${esc(val.hire_date)}"></div>
         <div class="field"><label class="field-label" for="ad-phone">手機</label><input class="input" id="ad-phone" type="tel" inputmode="numeric" value="${esc(val.phone)}" placeholder="09xxxxxxxx"></div>
       </div>
-      <p class="field-hint">同單位有同名的在職同仁時會擋下，請在姓名後加註（例如「王小明（二）」）。</p>`);
+      <p class="field-hint">同單位有同名的在職同仁時會擋下，請在姓名後加註（例如「王小明（二）」）。名單上有同名、還沒開通的同仁（不分單位）也會擋，遇到時照提示處理。</p>`);
     if (viewer.isHq) bindOrgFields(body, 'ad', org, { brand: val.brand, unit: val.unit, dept: val.dept, title: val.title });
     const v = await ctx.ui.dialog({ title: '新增同仁', body, actions: [CANCEL, { label: '送出', value: 'ok', variant: 'primary' }] });
     if (v !== 'ok') return false;
@@ -267,6 +267,11 @@ export async function openAddFlow(env) {
     const errs = addFormErrors({ name: val.name, title: payload.title, hire_date: val.hire_date, phone: val.phone }, today);
     if (errs.length) { ctx.ui.toast(errs[0], 'warn'); continue; }
     const r = await callBusy(ctx, mod, 'staffCreateByUnit', payload);
+    // 同名被擋的提示比較長（要教人下一步），toast 只停 3 秒、手機看不完：改用跟「還要到打卡端改名」一樣的「知道了」對話框，按完回表單（填的值還在）
+    if (r && !r.ok && r.error && ((r.data && r.data.code) || r.code) === 'duplicate_name') {   // api.js 把後端 code 放在 r.data.code
+      await ctx.ui.dialog({ title: '已有同名的同仁', body: domOf(`<p>${esc(r.error)}</p>`), actions: [{ label: '知道了', value: 'ok', variant: 'primary' }] });
+      continue;
+    }
     if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '新增失敗，請稍後再試', 'danger'); continue; }
     if (isDryRunResult(r)) { ctx.ui.toast('試跑模式，未寫入（不會建立同仁，也不會輪詢打卡）', 'warn'); return false; }
     await showAddResult(env, r.data, val.name);

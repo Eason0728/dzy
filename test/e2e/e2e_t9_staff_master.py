@@ -27,6 +27,8 @@ TODAY = datetime.date.today()
 UNIT_STORE = {'mzt-gf': ('mztgf', '墨竹亭 新竹光復'), 'dzy-hq': ('hq', '鼎兆元 總部')}  # mzt-ml（台中美村）故意沒有打卡
 UNIT_BRAND = {'mzt-gf': 'mzt', 'mzt-ml': 'mzt', 'dzy-hq': 'dzy'}
 LINK_KEY = 'TESTKEY123'
+UNCLAIMED_ADD_MSG = ('名單上已經有同名、還沒開通的同仁。如果是同一個人，不用重新新增：請他本人在登入頁按「第一次使用」，單位選本單位，'
+                     '送出後再請店長到「我的資料」的「待審核」按通過（不確定是不是同一個人，請洽人資）。如果是另一位同名的人，才在姓名後加註（例如「姓名-B」）區分')
 
 
 class Mock9(MockBackend):
@@ -38,6 +40,7 @@ class Mock9(MockBackend):
         super().__init__(base)
         self.today = TODAY
         self.fail_next_add = False
+        self.unclaimed_names = {'同名待開通'}   # 名單上「還沒開通」的同名者（全集團都擋；訊息逐字同後端 CLK_MSG.NAME_CLASH_UNCLAIMED_ADD）
         self.next_clock = 10
         self.jobs = {}
         self.escalated = []
@@ -116,6 +119,8 @@ class Mock9(MockBackend):
 
     def a_staffCreateByUnit(self, p, hq, me, lead):
         unit = me['unit'] if lead else p.get('unit')
+        if p.get('name') in self.unclaimed_names:
+            return self.err('duplicate_name', UNCLAIMED_ADD_MSG)
         if any(r['name'] == p.get('name') and r.get('unit') == unit and r['status'] != 'disabled' for r in self.staff):
             return self.err('duplicate_name', '同單位已有同名的在職同仁，請在姓名後加註')
         emp = 'DZY%03d' % (max(int(r['emp_no'][3:]) for r in self.staff) + 1)
@@ -315,8 +320,11 @@ def main():
             lead.keyboard.press('Escape')
             # 同名擋下
             add_person(lead, '測試新人', '0912000778')
-            lead.wait_for_selector('.toast-danger:has-text("同名")')
-            check(True, '同單位同名 → 後端擋下，訊息教加註，表單保留重填')
+            lead.wait_for_selector('.dialog:has-text("已有同名的同仁")')   # 2026-12-25 起同名擋下改用「知道了」對話框（訊息變長，toast 看不完）
+            check('加註' in lead.inner_text('.dialog'), '同單位同名 → 後端擋下，訊息教加註（對話框）')
+            lead.click('.dialog .btn-primary:has-text("知道了")')
+            lead.wait_for_selector('#ad-name')
+            check(lead.input_value('#ad-name') == '測試新人', '按「知道了」後回表單、姓名還在（保留重填）')
             lead.click('.dialog .btn:has-text("取消")')
 
             # ② 離職
@@ -365,6 +373,21 @@ def main():
             ph.screenshot(path=os.path.join(SHOTS, 'master-add-success-375.png'))
             check(ph.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), '375px：新增成功畫面沒有橫向捲動')
             ph.click('.dialog .btn:has-text("關閉")')
+            # 同名「還沒開通」被擋：長訊息用「知道了」對話框完整顯示（toast 只停 3 秒、手機看不完），按完回表單、填的值還在
+            ph.wait_for_selector('[data-role="add-staff"]')
+            add_person(ph, '同名待開通', '0912000780')
+            ph.wait_for_selector('.dialog:has-text("已有同名的同仁")', timeout=8000)
+            dtxt = ph.inner_text('.dialog')
+            check('第一次使用' in dtxt and '待審核' in dtxt and '人資' in dtxt and dtxt.count('姓名-B') == 1, '★同名還沒開通：對話框完整顯示「第一次使用」「待審核」「人資」與加註範例：' + dtxt.replace('\n', ' ')[:60])
+            box = ph.locator('.dialog').first.bounding_box()
+            check(box and box['x'] >= 0 and box['x'] + box['width'] <= 375 + 1 and box['y'] >= 0 and box['y'] + box['height'] <= 900, '★375px：對話框完整在畫面內（沒被切掉）：%s' % box)
+            check(ph.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), '375px：同名對話框沒有橫向捲動')
+            ph.screenshot(path=os.path.join(SHOTS, 'master-add-unclaimed-clash-375.png'))
+            ph.wait_for_timeout(600)   # 手機版「送出」剛關掉的 400ms 內，同位置的點擊會被連按防護吃掉（platform/ui.js GHOST_MS）；真人讀完訊息遠超過這個時間
+            ph.click('.dialog .btn-primary:has-text("知道了")')
+            ph.wait_for_selector('#ad-name')
+            check(ph.input_value('#ad-name') == '同名待開通' and ph.input_value('#ad-phone') == '0912000780', '★按「知道了」回到表單、姓名與手機還在（不用重打）')
+            ph.click('.dialog .btn:has-text("取消")')
             ph.goto(base + '/index.html#/me/clock')
             ph.wait_for_selector('[data-role="cm-row"]')
             ph.screenshot(path=os.path.join(SHOTS, 'master-clockmap-375.png'), full_page=True)
