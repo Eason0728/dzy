@@ -1293,6 +1293,71 @@ await t('G1 修改報修：清單還沒回來就換店（待處理）→ equip_i
   const v1 = { site: 'U:demo-xz', title: '冷藏櫃不冷', detail: '', skill: '', urgent: '', reported_on: '2027-01-10', reporter: '', equip_id: '' };
   assert.deepEqual(Forms.changes(v1, rep), { site: 'U:demo-xz', equip_id: '' });
 });
+/** F5 用的迷你 box：店已選好（還原草稿填進去的），設備膠囊一開始只有「不連」、沒有選著任何一格（草稿裡選的設備那時還不在膠囊裡） */
+function nBox(site) {
+  const st = { picked: '', html: '', replaced: 0, site };
+  const holder = { set outerHTML(h) { st.html = h; st.replaced += 1; const m = /class="eng-chip is-on"[^>]*data-v="([^"]*)"|data-v="([^"]*)"[^>]*class="eng-chip is-on"/.exec(h); st.picked = m ? (m[1] !== undefined ? m[1] : m[2]) : ''; } };
+  const box = {
+    querySelector(sel) {
+      if (sel === '.eng-chips[data-name="equip_id"]') return holder;
+      if (sel === '.eng-chips[data-name="equip_id"] .eng-chip.is-on') return st.picked ? { getAttribute: () => st.picked } : null;
+      if (sel === '.eng-chips[data-name="site"] .eng-chip.is-on') return { getAttribute: () => st.site };
+      return null;
+    },
+    addEventListener() {}, removeEventListener() {}
+  };
+  return { st, box };
+}
+const listApi = (rows, gate) => Api.attach({ api: { call: async (ns, action) => { if (action === 'engEquipList') { if (gate) await gate; return { ok: true, data: { rows } }; } return { ok: false, error: 'x' }; } } });
+await t('[F5] 新增報修還原草稿：草稿裡選的設備，清單讀完後套回去（不會變回「不連」）；讀完前任何一次存草稿也不會把它掉成「不連」', async () => {
+  fresh();
+  let release; const gate = new Promise((res) => { release = res; });
+  listApi([{ id: 'EQ-D1', name: '示範冷氣', catName: '冷氣', brandModel: '', state: 'active' }, { id: 'EQ-D2', name: '示範濾水器', catName: '濾水', brandModel: '', state: 'active' }], gate);
+  const { st, box } = nBox('U:demo-zb');
+  let changed = 0, refreshed = 0;
+  const draft = { site: 'U:demo-zb', title: '冷氣不冷', equip_id: 'EQ-D1' };
+  const stop = Forms.wireEquip(box, { data: {}, change: () => { changed += 1; }, refresh: () => { refreshed += 1; }, restored: draft, values: draft });
+  assert.equal(st.picked, 'EQ-D1', '清單還沒回來：先放一格選著，這時存草稿讀到的是 EQ-D1，不是空字串');
+  assert.ok(/已選的設備/.test(st.html.replace(/<[^>]*>/g, '')));
+  release();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(st.picked, 'EQ-D1', '清單讀完：仍選著草稿裡的那台');
+  assert.ok(/示範冷氣/.test(st.html) && /示範濾水器/.test(st.html) && !/已選的設備/.test(st.html.replace(/<[^>]*>/g, '')), '清單裡有它，不再是「已選的設備」那一格');
+  assert.equal(changed, 1, '讀完把套回去的設備寫回草稿（一次）');
+  assert.equal(refreshed, 0);
+  stop();
+});
+await t('[F5] 新增報修還原草稿：草稿裡的設備已不在清單（報廢、被作廢）→ 維持「不連」；沒有還原草稿的新表單行為照舊（不預放、不存草稿）', async () => {
+  fresh();
+  listApi([{ id: 'EQ-D2', name: '示範濾水器', catName: '濾水', brandModel: '', state: 'active' }, { id: 'EQ-D3', name: '已報廢冷氣', state: 'retired' }]);
+  const a = nBox('U:demo-zb');
+  const draft = { site: 'U:demo-zb', title: 'x', equip_id: 'EQ-D1' };
+  Forms.wireEquip(a.box, { data: {}, change: () => {}, refresh: () => {}, restored: draft, values: draft });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(a.st.picked, '', '不在清單 → 不連');
+  assert.ok(/示範濾水器/.test(a.st.html) && !/已報廢冷氣/.test(a.st.html), '只列使用中的設備');
+  // 沒有還原草稿（全新表單）：行為跟以前一樣
+  const b = nBox('U:demo-zb');
+  let changed = 0, refreshed = 0;
+  Forms.wireEquip(b.box, { data: {}, change: () => { changed += 1; }, refresh: () => { refreshed += 1; }, restored: null, values: { site: '', equip_id: '' } });
+  assert.equal(b.st.replaced, 0, '全新表單：讀完之前不動那一格');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(b.st.replaced, 1);
+  assert.equal(b.st.picked, '');
+  assert.equal(changed, 0, '全新表單：讀完不存草稿');
+  assert.equal(refreshed, 1);
+  // 還原的草稿沒選設備（equip_id 空）：不預放、也不多存
+  const c = nBox('U:demo-zb');
+  let ch = 0;
+  Forms.wireEquip(c.box, { data: {}, change: () => { ch += 1; }, refresh: () => {}, restored: { site: 'U:demo-zb', title: 'x', equip_id: '' }, values: { equip_id: '' } });
+  assert.equal(c.st.replaced, 0);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(c.st.picked, '');
+});
+await t('[F5] 報修表單的草稿還原把 restored 交給 wire（只有真的還原了草稿才有值）', () => {
+  const src = fs.readFileSync('modules/eng-repair/forms.js', 'utf8');
+  assert.ok(/restored: saved && Draft\.hasContent\(saved\) \? saved\.values : null/.test(src));
+});
 await t('G5 報修已正式使用、設備還在試用 → 報修表單不畫「連到設備」（新增、修改都一樣）；其他組合照舊', () => {
   const draws = (v, form, d) => Forms.FORMS[form].html({ v, params: {} }, d || { repair: Object.assign({}, G_REP, { equip: null }) }).includes('data-name="equip_id"');
   // 報修正式、設備試用 → 不畫（只會列出測試設備，選了後端一定擋）
