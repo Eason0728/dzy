@@ -1532,15 +1532,7 @@ def run_sup(browser, mock, who, scope, label):
     check(page.locator('#btn-start-audit').count() == 0, '%s：沒有開始稽核鈕' % label)
     content = page.locator('[data-keep="audit-stock"]').inner_text()
     outside = [s['name'] for s in mock.all_stores if s['code'] not in scope]
-    # 隨機店名可能撞名或是範圍內店名的一部分（例：範圍內外各有一間「央廚金山」，種子 20261225）：
-    # 這類店名先把範圍內店名整段拿掉再找，其餘店名照原樣在整段文字裡找。
-    # 原寫法一律直接在整段文字裡找，遇到撞名的種子會把範圍內的店誤判成範圍外而紅
-    own_names = sorted((s['name'] for s in mock.all_stores if s['code'] in scope), key=len, reverse=True)
-    content_wo_scope = content
-    for nm in own_names:
-        content_wo_scope = content_wo_scope.replace(nm, '')
-    leaked = [nm for nm in outside if nm in (content_wo_scope if any(nm in o for o in own_names) else content)]
-    check(not leaked, '%s：畫面沒有範圍外店名 %s' % (label, leaked if leaked else outside))
+    check(all(nm not in content for nm in outside), '%s：畫面沒有範圍外店名 %s' % (label, outside))
     click_tab(page, '異常分析', '分頁→異常分析')
     page.wait_for_selector('#an-stores table, #an-stores .an-empty', timeout=8000)
     rep, reasons, stores = DS.analysis(None, None, scope, mock.records.values(), mock.details, active_stores(mock))
