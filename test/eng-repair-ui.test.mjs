@@ -1226,6 +1226,90 @@ await t('F5 ③ 空狀態只有一顆「新增報修」：進行中的空狀態�
   assert.equal(act(S.listPage(v, d2, { filter: 'open', sub: '', q: '' }), 'rp-new'), 1);
 });
 
+/* ═══════════════════════ 4G：修改報修時設備連結不可被悄悄清掉（G1）、報修已正式而設備還在試用時不畫「連到設備」（G5） ═══════════════════════ */
+
+const G_FEAT = (o) => Object.assign({ inited: true, live: false, liveAt: '', open: true }, o || {});
+const G_V = (repair, equip) => ({ me: { features: { repair: G_FEAT(repair), fee: G_FEAT(), equip: G_FEAT(equip) } }, sites: [{ site: 'U:demo-zb', name: '示範竹北店', brand: '示範', kind: 'store', projKind: null }], today: '2027-01-12', isAdmin: true, skills: [] });
+const G_REP = { id: 'ER-G1', state: 'wait', site: 'U:demo-zb', title: '冷藏櫃不冷', detail: '', skill: '', urgent: '', reportedOn: '2027-01-10', reporter: '', equip: { id: 'EQ-G1', name: '示範冷氣' }, ver: 3 };
+/** 迷你 box：只有 wireEquip 會碰到的幾個選擇器；equip_id 那一格的 outerHTML 被換掉時記下來 */
+function gBox(initialPicked) {
+  const st = { picked: initialPicked, html: RF_G.equipChips([], initialPicked, '示範冷氣'), replaced: 0 };
+  const holder = { set outerHTML(h) { st.html = h; st.replaced += 1; const m = /class="eng-chip is-on"[^>]*data-v="([^"]*)"|data-v="([^"]*)"[^>]*class="eng-chip is-on"/.exec(h); st.picked = m ? (m[1] !== undefined ? m[1] : m[2]) : ''; } };
+  const box = {
+    querySelector(sel) {
+      if (sel === '.eng-chips[data-name="equip_id"]') return holder;
+      if (sel === '.eng-chips[data-name="equip_id"] .eng-chip.is-on') return st.picked ? { getAttribute: () => st.picked } : null;
+      return null;   // 店那一格鎖住（已派廠商）：siteOf 退回報修單的店
+    },
+    addEventListener() {}, removeEventListener() {}
+  };
+  return { st, box };
+}
+const RF_G = Forms;
+await t('G1 修改報修：第一次畫就先放一格「目前連的設備」並選好（設備清單還沒回來也看得到、選著）', () => {
+  const html = Forms.FORMS['rp-edit'].html({ v: G_V(), params: {} }, { repair: G_REP });
+  assert.ok(html.includes('data-name="equip_id"'), '有「連到設備」那一格');
+  assert.ok(/示範冷氣（目前連的設備）/.test(html.replace(/<[^>]*>/g, '')), '有一格「目前連的設備」');
+  const box = parse(`<div class="eng-fbody">${html}</div>`).querySelector('.eng-fbody');
+  const on = box.querySelectorAll('.eng-chips[data-name="equip_id"] .eng-chip.is-on');
+  assert.equal(on.length, 1, '剛好選著一格');
+  assert.equal(on[0].getAttribute('data-v'), 'EQ-G1', '選的是原本連的設備，不是「不連」');
+  // 沒連設備的報修單：只有「不連」，且選著它
+  const none = parse(`<div class="eng-fbody">${Forms.FORMS['rp-edit'].html({ v: G_V(), params: {} }, { repair: Object.assign({}, G_REP, { equip: null }) })}</div>`).querySelector('.eng-fbody');
+  assert.equal(none.querySelectorAll('.eng-chips[data-name="equip_id"] .eng-chip').length, 1);
+  assert.equal(none.querySelectorAll('.eng-chips[data-name="equip_id"] .eng-chip.is-on')[0].getAttribute('data-v'), '');
+});
+await t('G1 修改報修：設備清單回來之前改標題存檔 → 送出的內容沒有 equip_id（連結不變）；清單回來後原本連的設備仍選著', async () => {
+  fresh();
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  Api.attach({ api: { call: async (ns, action) => { if (action === 'engEquipList') { await gate; return { ok: true, data: { rows: [{ id: 'EQ-G2', name: '示範濾水器', catName: '濾水', brandModel: '', state: 'active' }] } }; } return { ok: false, error: 'not_found' }; } } });
+  const { st, box } = gBox('EQ-G1');
+  const rep = Object.assign({}, G_REP);
+  let refreshed = 0;
+  const stop = Forms.wireEquip(box, { data: { repair: rep }, refresh: () => { refreshed += 1; } });
+  // 清單還沒回來：畫面讀到的值（修好之後）＝原本連的那一格 → 沒有 equip_id
+  const v0 = { site: 'U:demo-zb', title: '冷凍櫃不冷', detail: '', skill: '', urgent: '', reported_on: '2027-01-10', reporter: '', equip_id: st.picked };
+  assert.deepEqual(Forms.changes(v0, rep), { title: '冷凍櫃不冷' }, '只送改的標題');
+  // 就算讀到的是空字串（舊行為：那一格還沒有選項）：清單還沒回來、沒換店 → 不送 equip_id
+  assert.deepEqual(Forms.changes(Object.assign({}, v0, { equip_id: '' }), rep), { title: '冷凍櫃不冷' }, '清單還沒讀完時，空字串不是使用者選的');
+  release();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(st.replaced, 1, '清單回來後重畫了那一格');
+  assert.equal(st.picked, 'EQ-G1', '原本連的設備仍選著');
+  assert.ok(/示範濾水器/.test(st.html) && /示範冷氣（目前連的設備）/.test(st.html.replace(/<[^>]*>/g, '')), '清單裡有別台，也保留「目前連的設備」');
+  assert.equal(refreshed >= 1, true);
+  // 清單讀完後：使用者明確改成「不連」→ 照送空字串（既有行為）
+  assert.deepEqual(Forms.changes(Object.assign({}, v0, { equip_id: '' }), rep), { title: '冷凍櫃不冷', equip_id: '' });
+  assert.deepEqual(Forms.changes(Object.assign({}, v0, { equip_id: 'EQ-G2' }), rep), { title: '冷凍櫃不冷', equip_id: 'EQ-G2' });
+  stop();
+});
+await t('G1 修改報修：清單還沒回來就換店（待處理）→ equip_id 空字串照送（換店一定要清掉原本連的設備）', () => {
+  fresh();
+  Api.attach({ api: { call: async () => new Promise(() => {}) } });
+  const { box } = gBox('EQ-G1');
+  const rep = Object.assign({}, G_REP);
+  Forms.wireEquip(box, { data: { repair: rep }, refresh: () => {} });
+  const v1 = { site: 'U:demo-xz', title: '冷藏櫃不冷', detail: '', skill: '', urgent: '', reported_on: '2027-01-10', reporter: '', equip_id: '' };
+  assert.deepEqual(Forms.changes(v1, rep), { site: 'U:demo-xz', equip_id: '' });
+});
+await t('G5 報修已正式使用、設備還在試用 → 報修表單不畫「連到設備」（新增、修改都一樣）；其他組合照舊', () => {
+  const draws = (v, form, d) => Forms.FORMS[form].html({ v, params: {} }, d || { repair: Object.assign({}, G_REP, { equip: null }) }).includes('data-name="equip_id"');
+  // 報修正式、設備試用 → 不畫（只會列出測試設備，選了後端一定擋）
+  assert.equal(Forms.equipOpen(G_V({ live: true }, { live: false })), false);
+  assert.equal(draws(G_V({ live: true }, { live: false }), 'rp-new'), false);
+  assert.equal(draws(G_V({ live: true }, { live: false }), 'rp-edit'), false);
+  // 兩邊都試用、兩邊都正式、報修試用＋設備正式 → 畫
+  assert.equal(draws(G_V({ live: false }, { live: false }), 'rp-new'), true);
+  assert.equal(draws(G_V({ live: true }, { live: true }), 'rp-new'), true);
+  assert.equal(draws(G_V({ live: false }, { live: true }), 'rp-edit'), true);
+  // 設備沒初始化、不開放 → 照舊不畫
+  assert.equal(draws(G_V({ live: false }, { inited: false }), 'rp-new'), false);
+  assert.equal(draws(G_V({ live: false }, { open: false }), 'rp-new'), false);
+  // 沒畫出這一格 → changes 不碰 equip_id（v.equip_id 是 undefined）
+  assert.deepEqual(Forms.changes({ site: 'U:demo-zb', title: '冷凍櫃不冷', detail: '', skill: '', urgent: '', reported_on: '2027-01-10', reporter: '' }, G_REP), { title: '冷凍櫃不冷' });
+});
+
 console.log(`eng-repair-ui：通過 ${passed}、失敗 ${failed}`);
 if (failed) {
   failures.forEach((f) => console.log('FAIL', f.name, '\n   ', (f.err && f.err.stack ? f.err.stack : String(f.err)).split('\n').slice(0, 6).join('\n    ')));

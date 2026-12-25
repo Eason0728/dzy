@@ -47,16 +47,23 @@ const reqFields = (v, o) => (o.noPhoto ? '' : U.field('照片（至少 1 張）'
 /**
  * 「連到設備」（第四批）：設備功能已初始化、而且這個人進得去（engExtMe.features.equip：inited 且 open）才會出現；
  * 選了店才列出那家店「使用中」的設備（wireEquip 負責），換店要清掉已選的設備。沒開的時候整格不出現（表單與送出的內容都跟以前一樣）。
+ * 報修已正式使用、設備還在試用：整格不畫（這時只會列出測試設備，選了後端一定擋：正式報修單不能連測試設備）。
  */
-export const equipOpen = (v) => { const f = v && v.me && v.me.features && v.me.features.equip; return !!(f && f.inited && f.open); };
+export const equipOpen = (v) => {
+  const fs = v && v.me && v.me.features;
+  const f = fs && fs.equip;
+  if (!(f && f.inited && f.open)) return false;
+  return !(fs.repair && fs.repair.live && !f.live);
+};
 /** 設備膠囊：「不連」＋這家店使用中的設備（rows：engEquipList 的 rows）；picked 不在名單裡（例如設備後來報廢）也留一格，舊資料才看得到 */
 export function equipChips(rows, picked, pickedName) {
   const list = (rows || []).map((r) => ({ v: r.id, text: `${E(r.name)}${r.catName || r.brandModel ? `（${[r.catName, r.brandModel].filter(Boolean).map(E).join('・')}）` : ''}` }));
   if (picked && !list.some((x) => x.v === picked)) list.push({ v: picked, text: pickedName ? `${E(pickedName)}（目前連的設備）` : '（已選的設備）' });
   return U.chips([{ v: '', text: '不連' }].concat(list), { name: 'equip_id', picked: picked || '' });
 }
-const equipField = (v) => (equipOpen(v)
-  ? U.field(`連到設備${opt('可不選')}`, equipChips([], ''), '先選上面的店，才會列出那家店使用中的設備；換店之後要重新選') : '');
+/** 修改報修時第一次畫就先放一格「目前連的設備」並選好（設備清單是非同步讀的；沒有這一格，表單讀到空字串，存檔會把連結悄悄清掉） */
+const equipField = (v, cur) => (equipOpen(v)
+  ? U.field(`連到設備${opt('可不選')}`, cur && cur.id ? equipChips([], cur.id, cur.name) : equipChips([], ''), '先選上面的店，才會列出那家店使用中的設備；換店之後要重新選') : '');
 function repairFields(v, o) {
   return U.card(
     siteField(v, o.lockSite) +
@@ -66,11 +73,13 @@ function repairFields(v, o) {
     U.field('影響營業嗎', U.chips([{ v: '', text: '不影響營業' }, { v: '1', text: '影響營業' }], { name: 'urgent' }), '影響營業的，首頁會標成紅色') +
     U.field('門市報修日', dateIn('reported_on', v), wd('reported_on', '門市在 LINE 報修的那一天，不能晚於今天')) +
     U.field(`誰報的${opt('可不填')}`, U.input('reporter', { placeholder: '例：示範店長', attrs: { maxlength: '20' } })) +
-    equipField(v) +
+    equipField(v, o.equip) +
     reqFields(v, o), 'eng-form');
 }
 const repairInit = (r) => ({ site: r.site, title: r.title || '', detail: r.detail || '', skill: r.skill || '', urgent: r.urgent === '1' || r.urgent === true ? '1' : '', reported_on: r.reportedOn || '', reporter: r.reporter || '', equip_id: r.equip && r.equip.id ? r.equip.id : '' });
 
+/** 設備清單還在讀的報修單（wireEquip 開始時放進來、讀完拿掉）；changes() 看它決定要不要送 equip_id */
+const EQUIP_LOADING = new WeakSet();
 /**
  * 接上「連到設備」：選了店就去讀那家店使用中的設備排進膠囊；換店（跟上一次選的不一樣）清掉已選的設備；草稿還原與修改時，沿用原本選的。
  * 這一格沒有畫出來（設備功能沒開）就什麼都不做。回清理函式。
@@ -78,6 +87,8 @@ const repairInit = (r) => ({ site: r.site, title: r.title || '', detail: r.detai
 export function wireEquip(box, o) {
   if (!box.querySelector('.eng-chips[data-name="equip_id"]')) return null;
   const rep = o.data && o.data.repair ? o.data.repair : null;
+  if (rep) EQUIP_LOADING.add(rep);                // 設備清單還沒讀完：changes() 不送 equip_id（見下）
+  const picked0 = () => (box.querySelector('.eng-chips[data-name="equip_id"] .eng-chip.is-on') || { getAttribute: () => '' }).getAttribute('data-v') || '';
   const siteOf = () => { const g = box.querySelector('.eng-chips[data-name="site"] .eng-chip.is-on'); return g ? g.getAttribute('data-v') : (rep ? rep.site : ''); };
   let seq = 0;
   let lastSite = siteOf();
@@ -92,6 +103,7 @@ export function wireEquip(box, o) {
     const keepOld = rep && rep.equip && want === rep.equip.id && site === rep.site;
     const picked = rows.some((r) => r.id === want) || keepOld ? want : '';
     holder.outerHTML = equipChips(rows, picked, keepOld ? rep.equip.name : '');
+    if (rep) EQUIP_LOADING.delete(rep);
     if (typeof o.refresh === 'function') o.refresh();      // 只更新底部那句話；不存草稿（沒動過的表單不留草稿）
   };
   const onSite = (e) => {
@@ -99,7 +111,8 @@ export function wireEquip(box, o) {
     setTimeout(() => { const s = siteOf(); const changed = s !== lastSite; lastSite = s; load(changed ? '' : ((box.querySelector('.eng-chips[data-name="equip_id"] .eng-chip.is-on') || { getAttribute: () => '' }).getAttribute('data-v') || '')); }, 0);
   };
   box.addEventListener('click', onSite);
-  if (siteOf()) load((o.values && o.values.equip_id) || '');
+  if (siteOf()) load((o.values && o.values.equip_id) || picked0());   // 第一次讀：沿用畫面上已經選著的（修改＝原本連的那一格；還原的草稿也已填進畫面）
+  else EQUIP_LOADING.delete(rep);
   return () => { gone = true; box.removeEventListener('click', onSite); };
 }
 const lead = (r) => U.lead(E(r.store), E(r.title));
@@ -124,7 +137,7 @@ export const FORMS = {
     load: async (env) => { const d = await D.getRepair(env.params.id); return d && d.repair && EDITABLE.includes(d.repair.state) ? d : null; },
     title: () => '修改報修內容', okLabel: () => '存檔',
     back: (env) => ({ params: { id: env.params.id } }), backText: (env, d) => E(d.repair.title),
-    html: (env, d) => repairFields(env.v, { noPhoto: true, lockSite: d.repair.state !== 'wait' }),
+    html: (env, d) => repairFields(env.v, { noPhoto: true, lockSite: d.repair.state !== 'wait', equip: d.repair.equip }),
     initial: (env, d) => repairInit(d.repair),
     wire: wireEquip,
     ...rules((v, d) => {
@@ -313,7 +326,10 @@ export function changes(v, r) {
   const out = {};
   ['title', 'detail', 'skill', 'urgent', 'reported_on', 'reporter'].forEach((k) => { if (String(v[k] == null ? '' : v[k]) !== String(init[k])) out[k] = v[k] == null ? '' : v[k]; });
   if (r.state === 'wait' && v.site && v.site !== init.site) out.site = v.site;
-  if (v.equip_id !== undefined && String(v.equip_id || '') !== String(init.equip_id)) out.equip_id = v.equip_id || '';   // 設備那一格沒畫出來（設備功能沒開）就不碰，免得把原本連的設備清掉
+  // 設備那一格沒畫出來（設備功能沒開）就不碰，免得把原本連的設備清掉；
+  // 設備清單還沒讀完、而且沒換店：空字串不是使用者選的（畫面上那一格還沒就位）→ 不送，原本連的設備不動
+  const loading = EQUIP_LOADING.has(r) && !('site' in out);
+  if (v.equip_id !== undefined && String(v.equip_id || '') !== String(init.equip_id) && !(loading && !v.equip_id)) out.equip_id = v.equip_id || '';
   return out;
 }
 /**

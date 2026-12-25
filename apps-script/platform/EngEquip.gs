@@ -12,7 +12,8 @@
  * - 保養事件存 eng_events（type=maint，parent_id＝設備編號，text＝保養內容，vendor_id＝哪家保養，next_before／next_after＝這次保養前後的下次保養日）。
  * - 寫入成功回 engEquipGet 的整包（equip、maints、repairs、repairN365）＋ id、ver；engMaintAdd／engMaintVoid 的 id、ver 是那一筆保養紀錄的，另帶 maint。
  * - 保養紀錄的日期不可是未來；補登較早的保養（早於最近一次）只記歷史，不動 next_due、last_maint_on，也不能指定下次保養日；
- *   只有「最新一筆」保養能作廢，作廢後 last_maint_on 退回前一筆有效保養的日期，next_due 退回該筆的 next_before（該筆沒改過 next_due 就不動）。
+ *   只有「最新一筆」保養能作廢，作廢後 last_maint_on＝剩下最新一筆有效保養的日期（沒有就空）；next_due 的算法見 engMaintVoidPlan_（有其他保養且有週期＝剩下最新一筆＋週期；否則退回該筆的 next_before；有週期的設備不會變成沒有下次保養日）。
+ * - 設備已正式使用時，不能挑試用期的測試廠商（設備的負責廠商、保養紀錄的廠商都一樣，vendor_off）；engEquipGet 的最新一筆保養另帶 voidNextDue／voidLastOn（作廢後的樣子，畫面二次確認用）。
  * - 停用（報廢）、作廢的設備：不進提醒、不能再加保養、不能被新的報修連結；舊保養紀錄與舊報修單照樣讀得到。
  * ⚠ dzy 是公開 repo：註解與測試一律假資料。
  */
@@ -83,10 +84,21 @@ function engMaintPlan_(cur, cycleMonths, on, override) {
 
 /**
  * 作廢「最新一筆」保養後，設備的 next_due、last_maint_on 要變成什麼（純函式）。cur＝現在的設備；ev＝被作廢那筆（next_before、next_after）；prevOn＝前一筆有效保養的日期（沒有＝空）。
- * last_maint_on 退回前一筆的日期；next_due 退回該筆的 next_before（該筆沒改過 next_due——補登、沒週期——就不動，避免把設備改回更舊的值）。
+ * last_maint_on 改成「剩下最新一筆有效保養」的日期（沒有＝空）；next_due：
+ *  ① 還有其他有效保養、設備有週期 → 剩下最新一筆的保養日＋週期（engNextDue_，月底照日曆）；
+ *  ② 沒有其他有效保養 → 退回該筆的 next_before（該筆沒改過 next_due——沒週期、沒指定——就不動，避免把設備改回更舊的值）；
+ *  ③ 算出來是空字串、但設備有週期 → 保留作廢前的下次保養日（有週期的設備不可以沒有下次保養日）；
+ *  ④ 設備沒有週期 → 退回該筆的 next_before（可為空）。
  */
 function engMaintVoidPlan_(cur, ev, prevOn) {
-  var nextDue = ev.next_before !== ev.next_after ? ev.next_before : (cur.next_due || '');
+  var keep = cur.next_due || '';
+  var cyc = typeof cur.cycle_months === 'number' && isFinite(cur.cycle_months) && cur.cycle_months >= 1 ? cur.cycle_months : null;
+  var nextDue = ev.next_before !== ev.next_after ? ev.next_before : keep;       // ②④
+  if (cyc !== null && prevOn) {                                                    // ①
+    var nd = engNextDue_(prevOn, cyc, '');
+    if (nd.ok && nd.date) nextDue = nd.date;
+  }
+  if (nextDue === '' && cyc !== null) nextDue = keep;                              // ③
   return { nextDue: nextDue, lastMaintOn: prevOn || '' };
 }
 
@@ -245,7 +257,13 @@ function engEquipBundle_(c, st, r) {
   var L = engEquipLookups_(c, st), ms = engEquipMaintsOf_(st, r.id), latestId = '';
   ms.forEach(function (e) { if (!latestId && e.state === 'active') latestId = e.id; });
   var rep = engEquipRepairsOf_(c, st, r.id);
-  return { id: r.id, ver: r.ver, equip: engEquipObj_(L, r), maints: ms.map(function (e) { return engEquipMaintOut_(L, e, e.id === latestId); }), repairs: rep.list, repairN365: rep.n365 };
+  var prevOn = '', seenLatest = false;
+  ms.forEach(function (e) { if (e.state !== 'active') return; if (seenLatest && !prevOn) prevOn = e.on; if (e.id === latestId) seenLatest = true; });
+  return { id: r.id, ver: r.ver, equip: engEquipObj_(L, r), maints: ms.map(function (e) {
+    var o = engEquipMaintOut_(L, e, e.id === latestId);
+    if (o.latest) { var back = engMaintVoidPlan_(r, e, prevOn); o.voidNextDue = back.nextDue; o.voidLastOn = back.lastMaintOn; }   // 作廢這一筆之後設備的下次保養日與最近一次保養日（畫面的二次確認用）
+    return o;
+  }), repairs: rep.list, repairN365: rep.n365 };
 }
 function engEquipOkWrite_(c, st, r, extra) {
   var data = engEquipBundle_(c, st, r);
@@ -362,12 +380,17 @@ function engEquipBind_(st, chk, boundType, boundId) {
   return null;
 }
 
-/** 廠商：空＝沒挑；要是沒被清、沒停用的廠商。廠商功能（repair）沒初始化＝找不到 */
+/**
+ * 廠商：空＝沒挑；要是沒被清、沒停用的廠商。廠商功能（repair）沒初始化＝找不到。
+ * 設備功能已正式使用、而這家廠商是試用期的測試資料 → 不准挑（vendor_off，field 同上）：之後清廠商測試資料，正式的設備與保養紀錄會指向不存在的廠商。
+ * 兩邊都還在試用、或兩邊都正式 → 可以。
+ */
 function engEquipVendorGate_(st, vendorId, field) {
   if (vendorId === '') return null;
   var v = stfSheet_('eng_vendors') ? st.find('eng_vendors', vendorId) : null;
   if (!v) return engEquipBad_('找不到這家廠商', field);
   if (v.state !== 'active') return engFail_('vendor_off', '這家廠商已停用，請挑別家', { field: field });
+  if (v.test === true && engExtLive_(st, 'equip')) return engFail_('vendor_off', '這家廠商還是試用期的測試資料，設備已經正式使用，請挑別家', { field: field });
   return null;
 }
 

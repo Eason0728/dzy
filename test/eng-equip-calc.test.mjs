@@ -183,6 +183,25 @@ const alerts = (rows, today, n) => sb.engEquipAlertItems_(rows, today, n === und
   eq(JSON.parse(info('active', 6, '', '2027-03-01', 14)), { left: null, level: 'none' }, '到期狀態：沒日期不看（none）');
 }
 
+// ---- 4G 作廢最新一筆保養後的下次保養日（規格 4.5 新規則；算例 N9～N11）----
+{
+  const vp = (cur, ev, prev) => sb.engMaintVoidPlan_(cur, ev, prev);
+  // N9（規則①）：週期 6，登 12/10（next 2027-06-10）、補登 12/05；作廢 12/10 → 12/05＋6 個月
+  eq(vp({ cycle_months: 6, next_due: '2027-06-10', last_maint_on: '2026-12-10' }, { next_before: '2026-12-01', next_after: '2027-06-10' }, '2026-12-05'), { nextDue: '2027-06-05', lastMaintOn: '2026-12-05' }, 'N9：還有其他保養＋有週期 → 剩下最新一筆＋週期（2027-06-05），最近一次＝12/05');
+  eq(vp({ cycle_months: 6, next_due: '2027-01-31', last_maint_on: '2026-12-10' }, { next_before: '2026-12-01', next_after: '2027-06-10' }, '2026-08-31'), { nextDue: '2027-02-28', lastMaintOn: '2026-08-31' }, 'N9：月底照日曆（2026-08-31＋6 個月＝2027-02-28）；手改過的 next_due 被取代');
+  eq(vp({ cycle_months: 12, next_due: '2028-03-01', last_maint_on: '2027-03-01' }, { next_before: '2027-01-01', next_after: '2028-03-01' }, '2027-02-28'), { nextDue: '2028-02-28', lastMaintOn: '2027-02-28' }, 'N9：週期 12（2027-02-28＋12 個月＝2028-02-28）');
+  // 規則②：沒有其他有效保養 → 退回該筆的 next_before（沒改過就維持現在的值）
+  eq(vp({ cycle_months: 6, next_due: '2027-06-10', last_maint_on: '2026-12-10' }, { next_before: '2026-12-01', next_after: '2027-06-10' }, ''), { nextDue: '2026-12-01', lastMaintOn: '' }, 'N11 規則②：只有這一筆 → 退回 next_before（2026-12-01）');
+  eq(vp({ cycle_months: 6, next_due: '2027-06-05', last_maint_on: '' }, { next_before: '2027-06-10', next_after: '2027-06-10' }, ''), { nextDue: '2027-06-05', lastMaintOn: '' }, '規則②：沒改過 next_due 的那筆（補登）→ 維持現在的值，不被它的舊紀錄蓋掉');
+  // 規則③：算出來是空字串、但有週期 → 保留作廢前的下次保養日（N10）
+  eq(vp({ cycle_months: 6, next_due: '2027-01-05', last_maint_on: '2026-12-10' }, { next_before: '', next_after: '2027-01-05' }, ''), { nextDue: '2027-01-05', lastMaintOn: '' }, 'N10 規則③：原本沒有下次日、後來設了週期 → 保留 2027-01-05（有週期的設備不可以沒有下次保養日）');
+  eq(vp({ cycle_months: 6, next_due: '2027-01-05', last_maint_on: '' }, { next_before: '', next_after: '' }, ''), { nextDue: '2027-01-05', lastMaintOn: '' }, '規則③：該筆沒改過 → 維持現在的值');
+  // 規則④：設備沒有週期 → 退回 next_before（可為空）
+  eq(vp({ cycle_months: null, next_due: '2027-03-01', last_maint_on: '2026-12-10' }, { next_before: '', next_after: '2027-03-01' }, ''), { nextDue: '', lastMaintOn: '' }, 'N11 規則④：沒週期 → 退回 next_before（空）');
+  eq(vp({ cycle_months: null, next_due: '2027-03-01', last_maint_on: '2026-12-10' }, { next_before: '', next_after: '2027-03-01' }, '2026-11-01'), { nextDue: '', lastMaintOn: '2026-11-01' }, '規則④：沒週期、還有其他保養 → 不套週期，仍退回 next_before');
+  eq(vp({ next_due: '2027-03-01', last_maint_on: '2026-12-10' }, { next_before: '2027-01-01', next_after: '2027-03-01' }, '2026-11-01'), { nextDue: '2027-01-01', lastMaintOn: '2026-11-01' }, '規則④：cur 沒帶週期欄位（舊呼叫方式）→ 當沒週期');
+}
+
 // ---- 與時區無關（測試用不同 TZ 各跑一次；這裡確認字串運算沒有碰 Date 的本地時間）----
 ok(process.env.TZ === undefined || typeof process.env.TZ === 'string', '（資訊）本次 TZ＝' + (process.env.TZ || '系統預設'));
 

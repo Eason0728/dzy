@@ -647,6 +647,128 @@ await t('範圍與公開 repo：沒有真名真電話；模組結構完整', () 
   assert.ok(!/eng-fees/.test(read('modules/eng-equip/index.js').replace(/\/\*[\s\S]*?\*\//g, '')), '沒有借用費用模組的程式');
 });
 
+/* ═══════════════════════ 4G：缺漏標在欄位上（G6）、登錄保養的預設廠商（G4）、測試廠商不列（G2）、作廢保養後的下次保養日（G3） ═══════════════════════ */
+
+const G6_UP = { ok: 0, ids: [] };
+/** 一張表單的必填檢查：缺的白話＋要標哪一格；再用 markField 真的標一次，驗紅框＋欄位下白話＋捲到、而且就是那一格 */
+function g6(label, def, mkBox, vals, d, want, up) {
+  const env = { v, params: {}, ctx: {} };
+  const msg = def.missing(vals, d, up || G6_UP, null, env);
+  const at = def.missingAt(vals, d, up || G6_UP, null, env);
+  assert.equal(at, want.field, `${label}：該標的欄位`);
+  assert.equal(msg, want.msg, `${label}：白話字不變`);
+  const box = mkBox();
+  assert.equal(Forms.markField(box, at, msg), true, `${label}：標得到 ${at}`);
+  const h = hit(box);
+  assert.equal(h.length, 1, `${label}：要剛好一個紅框`);
+  assert.ok(h[0].querySelector(`[name="${at}"], .eng-chips[data-name="${at}"], .eng-up[data-name="${at}"]`), `${label}：紅框的格子要是 ${at}`);
+  const p = h[0].querySelector('.eng-field-e');
+  assert.ok(p && p.textContent === msg, `${label}：欄位下要有白話`);
+  assert.equal(h[0].scrolled, true, `${label}：要捲到那一格`);
+}
+await t('4G-G6 設備表單（新增、修改）每個前端必填檢查都標在欄位上（紅框＋欄位下白話＋捲到），白話字不變', () => {
+  const env = { v, params: {}, ctx: {} };
+  const base = { site: 'U:demo-a', cat: 'fire', name: '示範滅火器', brand_model: '', installed_on: '', cycle: '', cycle_custom: '', next_due: '', pkeep: [] };
+  for (const [name, def] of [['eq-new', Forms.FORMS['eq-new']], ['eq-edit', Forms.FORMS['eq-edit']]]) {
+    const d = { vendors: [{ id: 'EV-1', name: '示範水電行', state: 'on' }] };
+    const dd = name === 'eq-edit' ? Object.assign(bundle(), d) : d;
+    const mk = () => boxOf(def.html(env, dd));
+    assert.equal(def.missing(base, dd, G6_UP, null, env), '', `${name}：齊了不缺`);
+    assert.equal(def.missingAt(base, dd, G6_UP, null, env), '');
+    g6(`${name} 沒選店`, def, mk, Object.assign({}, base, { site: '' }), dd, { field: 'site', msg: '還沒選是哪一家店' });
+    g6(`${name} 沒選類別`, def, mk, Object.assign({}, base, { cat: '' }), dd, { field: 'cat', msg: '還沒選設備類別' });
+    g6(`${name} 沒寫品項`, def, mk, Object.assign({}, base, { name: '' }), dd, { field: 'name', msg: '還沒寫品項' });
+    g6(`${name} 裝設日晚於今天`, def, mk, Object.assign({}, base, { installed_on: '2099-01-01' }), dd, { field: 'installed_on', msg: '裝設日不能晚於今天' });
+    g6(`${name} 自己填的週期不是整數`, def, mk, Object.assign({}, base, { cycle: 'custom', cycle_custom: '0' }), dd, { field: 'cycle_custom', msg: '保養週期要填 1～60 個月的整數' });
+    g6(`${name} 有週期沒填下次保養日`, def, mk, Object.assign({}, base, { cycle: '6' }), dd, { field: 'next_due', msg: '有保養週期就要填下次保養日' });
+    g6(`${name} 照片太多`, def, mk, Object.assign({}, base, { pkeep: ['a', 'b', 'c'] }), dd, { field: 'photos', msg: '照片最多 12 張' }, { ok: 10, ids: [] });
+  }
+});
+await t('4G-G6 登錄保養：保養日、下次保養日（三種）、照片都標在欄位上', () => {
+  const env = { v, params: {}, ctx: {} };
+  const def = Forms.FORMS['mt-add'];
+  const d = Object.assign({ vendors: [{ id: 'EV-1', name: '示範水電行', state: 'on' }] }, bundle({ lastMaintOn: '2026-12-01' }));
+  const mk = () => boxOf(def.html(env, d));
+  const base = { on: '2026-12-10', vendor_id: '', note: '', own_next: '', next_due: '' };
+  assert.equal(def.missing(base, d, G6_UP, null, env), '');
+  g6('沒選保養日', def, mk, Object.assign({}, base, { on: '' }), d, { field: 'on', msg: '還沒選保養日' });
+  g6('保養日晚於今天', def, mk, Object.assign({}, base, { on: '2099-01-01' }), d, { field: 'on', msg: '保養日不能晚於今天' });
+  g6('自己指定但沒選日期', def, mk, Object.assign({}, base, { own_next: '1' }), d, { field: 'next_due', msg: '還沒選下次保養日' });
+  g6('指定的下次保養日不晚於保養日', def, mk, Object.assign({}, base, { own_next: '1', next_due: '2026-12-10' }), d, { field: 'next_due', msg: '下次保養日要晚於這次保養日' });
+  g6('補登較早的保養又指定下次保養日', def, mk, Object.assign({}, base, { on: '2026-11-01', own_next: '1', next_due: '2027-05-01' }), d, { field: 'next_due', msg: '補登較早的保養只記歷史，不能指定下次保養日' });
+  g6('照片太多', def, mk, base, d, { field: 'photos', msg: '照片最多 12 張' }, { ok: 13, ids: [] });
+});
+await t('4G-G6 作廢保養、報廢：沒寫原因 → 標在「原因」那一格；設定頁：類別名稱空白、全部停用、天數不對標在各自那一格，「沒改東西」只講底部那句', () => {
+  const env = { v, params: {}, ctx: {} };
+  const mv = Forms.FORMS['mt-void'], rt = Forms.FORMS['eq-retire'];
+  g6('作廢保養沒寫原因', mv, () => boxOf(mv.html(env, Object.assign({ m: maint() }, bundle()))), {}, Object.assign({ m: maint() }, bundle()), { field: 'reason', msg: '還沒寫作廢的原因' });
+  g6('報廢沒寫原因', rt, () => boxOf(rt.html(env, bundle())), {}, bundle(), { field: 'reason', msg: '還沒寫報廢的原因' });
+  const st = Forms.FORMS['eq-settings'];
+  const sd = { v: { me: me() } };
+  const sbox = () => boxOf(st.html(env, sd));
+  const sbase = { equip_remind_days: '14', ec_new: '', ec_fire: '消防', ec_water: '濾水', eoff_fire: '', eoff_water: '' };
+  g6('類別名稱空白', st, sbox, Object.assign({}, sbase, { ec_water: '' }), sd, { field: 'ec_water', msg: '類別的名稱不能空白' });
+  g6('類別全部停用', st, sbox, Object.assign({}, sbase, { eoff_fire: '1', eoff_water: '1' }), sd, { field: 'eoff_fire', msg: '至少要留一個使用中的類別' });
+  g6('天數不對', st, sbox, Object.assign({}, sbase, { equip_remind_days: '0' }), sd, { field: 'equip_remind_days', msg: '天數要填 1～90 的整數' });
+  assert.equal(st.missing(sbase, sd, G6_UP, null, env), '還沒有改任何東西');
+  assert.equal(st.missingAt(sbase, sd, G6_UP, null, env), '', '沒改東西：沒有對應欄位，只在底部講');
+  assert.equal(st.missing(Object.assign({}, sbase, { equip_remind_days: '30' }), sd, G6_UP, null, env), '');
+});
+await t('4G-G6 六張設備表單都有 missingAt（缺漏標欄位），沒有人還在用舊的只回文字的 missing', () => {
+  Object.keys(Forms.FORMS).forEach((k) => { assert.equal(typeof Forms.FORMS[k].missing, 'function', k); assert.equal(typeof Forms.FORMS[k].missingAt, 'function', `${k} 缺 missingAt`); });
+  assert.deepEqual(Object.keys(Forms.FORMS).sort(), ['eq-edit', 'eq-new', 'eq-retire', 'eq-settings', 'mt-add', 'mt-void']);
+});
+await t('4G-G4 登錄保養的預設廠商：設備的負責廠商停用、被清掉、或是被擋的測試廠商（不在可選名單）→ 預設「不指定」；在名單裡才預選', () => {
+  const vs = [{ id: 'EV-1', name: '示範水電行', state: 'on' }];
+  assert.equal(Forms.maintVendorDefault(Object.assign({ vendors: vs }, bundle({ vendorId: 'EV-1' }))), 'EV-1', '在名單裡 → 預選');
+  assert.equal(Forms.maintVendorDefault(Object.assign({ vendors: vs }, bundle({ vendorId: 'EV-STOP' }))), '', '已停用（不在使用中名單）→ 不指定');
+  assert.equal(Forms.maintVendorDefault(Object.assign({ vendors: [] }, bundle({ vendorId: 'EV-1' }))), '', '測試廠商被濾掉（名單空）→ 不指定');
+  assert.equal(Forms.maintVendorDefault(Object.assign({ vendors: null }, bundle({ vendorId: 'EV-1' }))), '', '廠商那一格沒畫出來 → 空');
+  assert.equal(Forms.maintVendorDefault(bundle({ vendorId: '' })), '');
+  const def = Forms.FORMS['mt-add'];
+  const env = { v, params: {}, ctx: {} };
+  assert.equal(def.initial(env, Object.assign({ vendors: vs }, bundle({ vendorId: 'EV-1' }))).vendor_id, 'EV-1');
+  assert.equal(def.initial(env, Object.assign({ vendors: vs }, bundle({ vendorId: 'EV-GONE' }))).vendor_id, '', '預設值是空字串，不是預選一個一定被擋的值');
+  const html = def.html(env, Object.assign({ vendors: vs }, bundle({ vendorId: 'EV-GONE', vendor: { id: 'EV-GONE', name: '示範停用行' } })));
+  assert.ok(!html.includes('EV-GONE'), '不為了預設再畫一格「已停用或找不到」的選項');
+  const box = boxOf(html);
+  assert.equal(box.querySelectorAll('.eng-chips[data-name="vendor_id"] .eng-chip').length, 2, '只有「不指定」與使用中的那一家');
+});
+await t('4G-G2 設備已正式使用、報修派工還在試用：廠商都是測試資料，設備表單與登錄保養的廠商清單不列任何廠商（只剩「不指定」），也不呼叫廠商清單；其他組合照舊', async () => {
+  const mkv = (repair, equip) => Object.assign({}, v, { me: me({ features: { repair: feat(repair), fee: feat(), equip: feat(equip) } }) });
+  assert.equal(Forms.vendorsTestOnly(mkv({ live: false }, { live: true })), true);
+  assert.equal(Forms.vendorsTestOnly(mkv({ live: false }, { live: false })), false, '兩邊都試用 → 可挑');
+  assert.equal(Forms.vendorsTestOnly(mkv({ live: true }, { live: true })), false, '兩邊都正式 → 可挑');
+  assert.equal(Forms.vendorsTestOnly(mkv({ live: true }, { live: false })), false);
+  let called = 0;
+  Api.attach({ api: { call: async (ns, action) => { if (action === 'engVendorList') { called += 1; return { ok: true, data: { rows: [{ id: 'EV-1', name: '示範水電行', state: 'on' }] } }; } if (action === 'engEquipGet') return { ok: true, data: bundle() }; return { ok: false, error: 'not_found' }; } } });
+  const blocked = mkv({ live: false }, { live: true });
+  for (const f of ['eq-new', 'mt-add']) {
+    const d = await Forms.FORMS[f].load({ v: blocked, params: { id: 'EQ-AAAAAAAA-AAAA' }, ctx: {} });
+    assert.deepEqual(d.vendors, [], `${f}：測試廠商一個都不列`);
+    const box = boxOf(Forms.FORMS[f].html({ v: blocked, params: {}, ctx: {} }, d));
+    assert.equal(box.querySelectorAll('.eng-chips[data-name="vendor_id"] .eng-chip').length, 1, `${f}：只剩「不指定」`);
+  }
+  assert.equal(called, 0, '不用去讀廠商清單');
+  const open = mkv({ live: false }, { live: false });
+  const d2 = await Forms.FORMS['eq-new'].load({ v: open, params: {}, ctx: {} });
+  assert.equal(d2.vendors.length, 1, '兩邊都試用：照常列出');
+  assert.equal(called, 1);
+  const d3 = await Forms.FORMS['eq-new'].load({ v: mkv({ inited: false }, { live: true }), params: {}, ctx: {} });
+  assert.equal(d3.vendors, null, '報修功能沒開：整格不畫');
+});
+await t('4G-G3 作廢保養的二次確認與提示：用後端算好的 voidNextDue（剩下最新一筆＋週期），不再說「回到這次之前」', () => {
+  const e = equip({ nextDue: '2027-06-10' });
+  const m = maint({ nextBefore: '2026-11-07', nextAfter: '2027-06-10', voidNextDue: '2027-06-05', voidLastOn: '2026-12-05' });
+  assert.match(Forms.voidMaintAsk(e, m), /下次保養日會回到 2027\/6\/5/, '寫的是作廢之後真的會變成的日期');
+  assert.ok(!/2026\/11\/7/.test(Forms.voidMaintAsk(e, m)), '不再寫這一筆之前的舊值（nextBefore）');
+  assert.match(Forms.voidMaintAsk(e, maint({ voidNextDue: '' })), /沒有日期/);
+  assert.match(Forms.voidMaintAsk(equip({ nextDue: '2027-01-05' }), maint({ voidNextDue: '2027-01-05' })), /不變/, '作廢後跟現在一樣 → 不變');
+  assert.match(Forms.voidMaintAsk(e, maint()), /會回到 2026\/12\/10（/, '舊版後端沒帶 voidNextDue → 照 nextBefore');
+  const html = Forms.FORMS['mt-void'].html({ v, params: {}, ctx: {} }, Object.assign({ m: m }, bundle()));
+  assert.ok(/剩下最新一筆保養再加一個週期/.test(plain(html)), '頁面上的說明也跟新規則一致');
+});
+
 console.log(`eng-equip-ui：通過 ${passed}、失敗 ${failed}`);
 if (failed) {
   failures.forEach((f) => console.log('FAIL', f.name, '\n   ', (f.err && f.err.stack ? f.err.stack : String(f.err)).split('\n').slice(0, 6).join('\n    ')));

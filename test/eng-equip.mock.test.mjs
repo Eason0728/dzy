@@ -303,15 +303,16 @@ const M1 = ID('EN'), M2 = ID('EN'), M3 = ID('EN');
   const repairEv = sb.engStore_().all('eng_events').find((e) => e.type !== 'maint');
   rej('[作廢] 拿別種事件的編號來作廢', () => P('engMaintVoid', { id: repairEv ? repairEv.id : ID('EN'), ver: 1, reason: '示範' }), 'not_found');
   const vv = P('engMaintVoid', { id: M2, ver: stRow('eng_events', M2).ver, req_id: 'rq-v2', reason: '示範：登錯日期' });
-  ok(vv.ok && vv.data.id === M2 && vv.data.maint.state === 'void' && vv.data.maint.voidReason === '示範：登錯日期' && vv.data.equip.nextDue === '2027-06-20' && vv.data.equip.lastMaintOn === D(20), '[Q-09] 作廢最新一筆（M2）：next_due 還原成 2027-06-20（該筆的 next_before）、last_maint_on 退回前一筆（12/20）', vv.data && vv.data.equip);
+  ok(vv.ok && vv.data.id === M2 && vv.data.maint.state === 'void' && vv.data.maint.voidReason === '示範：登錯日期' && vv.data.equip.nextDue === '2027-06-20' && vv.data.equip.lastMaintOn === D(20), '[Q-09] 作廢最新一筆（M2）：next_due＝剩下最新一筆 M1（12/20）＋6 個月＝2027-06-20（4G 規則①）、last_maint_on 退回前一筆（12/20）', vv.data && vv.data.equip);
   ok(vv.data.maints.find((m) => m.id === M1).latest === true && vv.data.maints.find((m) => m.id === M2).latest === false, '[作廢] 作廢後 M1 變成最新一筆');
   ok(P('engMaintVoid', { id: M2, ver: 1, req_id: 'rq-v2', reason: '示範：登錯日期' }).data.dup === true, '[冪等] 作廢同 req_id 重送 → dup:true');
   rej('[作廢] 再作廢已作廢的', () => P('engMaintVoid', { id: M2, ver: stRow('eng_events', M2).ver, reason: '再一次' }), 'bad_state');
   ok(sb.engFileCanRead_(X.A, phM).ok === true, '[作廢] 作廢保養後，它的照片照樣讀得到（證據）');
   const vm1 = P('engMaintVoid', { id: M1, ver: stRow('eng_events', M1).ver, reason: '示範：重來' });
-  ok(vm1.ok && vm1.data.equip.nextDue === '2027-01-15' && vm1.data.equip.lastMaintOn === '2026-11-01', '[Q-09] 再作廢 M1：next_due 還原 2027-01-15、last_maint_on 退回補登那筆（2026-11-01）', vm1.data && vm1.data.equip);
+  // 4G 規則改變（取代「退回該筆的 next_before」）：還有其他有效保養且有週期 → 剩下最新一筆的保養日＋週期；沒有其他 → 退回 next_before；有週期的設備不會沒有下次保養日
+  ok(vm1.ok && vm1.data.equip.nextDue === '2027-05-01' && vm1.data.equip.lastMaintOn === '2026-11-01', '[Q-09][4G] 再作廢 M1：剩下補登那筆（2026-11-01）→ next_due＝2026-11-01＋6 個月＝2027-05-01、last_maint_on 退回 2026-11-01', vm1.data && vm1.data.equip);
   const vm3 = P('engMaintVoid', { id: M3, ver: stRow('eng_events', M3).ver, reason: '示範：補登的也不要了' });
-  ok(vm3.ok && vm3.data.equip.nextDue === '2027-01-15' && vm3.data.equip.lastMaintOn === '', '[Q-09] 最後作廢補登那筆：next_due 不被它的舊紀錄蓋掉（仍 2027-01-15）、last_maint_on 變空', vm3.data && vm3.data.equip);
+  ok(vm3.ok && vm3.data.equip.nextDue === '2027-05-01' && vm3.data.equip.lastMaintOn === '', '[Q-09][4G] 最後作廢補登那筆：沒有其他保養，該筆沒改過 next_due → 不動（仍 2027-05-01）、last_maint_on 變空', vm3.data && vm3.data.equip);
   ok(vm3.data.maints.length === 3 && vm3.data.maints.every((m) => m.state === 'void'), '[作廢] 三筆都留在歷史（state void），不刪除');
   // 作廢之後可以再登
   const again = P('engMaintAdd', { id: ID('EN'), equip_id: EQ_A, on: D(21) });
@@ -616,6 +617,80 @@ let RP1;
   ok(Z2.P('engEquipSave', { id: eL, site: SITE, cat: 'fire', name: '示範正式滅火器' }).ok && Z2.stRow('eng_equip', eL).test === false, '[試用連結] 正式後新建的設備 test＝FALSE');
   const r2 = Z2.P('engRepairSave', { id: okRp, ver: 1, equip_id: eL });
   ok(r2.ok && r2.data.repair.equip && r2.data.repair.equip.id === eL, '[試用連結] 兩邊都正式 → 報修單可連正式設備', r2);
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 8. 4G-G2：設備已正式使用，不可掛試用期的測試廠商（設備負責廠商、保養紀錄的廠商兩處都擋）
+// ════════════════════════════════════════════════════════════════════
+{
+  const mkWorld = (tag) => { const Z = env(buildWorld(), tag); ok(Z.P('engSetup', {}).ok && Z.P('engExtSetup', { feature: 'repair' }).ok && Z.P('engExtSetup', { feature: 'equip' }).ok, '[G2] ' + tag + ' 前置：初始化'); return Z; };
+  // 兩邊都在試用 → 可
+  const Y1 = mkWorld('G2A'); const vT1 = Y1.ID('EW');
+  ok(Y1.P('engVendorSave', { id: vT1, name: '示範水電行', skills: [] }).ok && Y1.stRow('eng_vendors', vT1).test === true, '[G2] 試用期建的廠商 test＝TRUE');
+  const q1 = Y1.ID('EQ');
+  ok(Y1.P('engEquipSave', { id: q1, site: SITE, cat: 'fire', name: '示範滅火器', cycle_months: 6, next_due: '2027-01-15', vendor_id: vT1 }).ok, '[G2] 兩邊都在試用 → 設備可掛測試廠商');
+  ok(Y1.P('engMaintAdd', { id: Y1.ID('EN'), equip_id: q1, on: D(20), vendor_id: vT1 }).ok, '[G2] 兩邊都在試用 → 保養可記測試廠商');
+  // 設備正式、廠商（報修）還在試用 → 擋
+  const Y2 = mkWorld('G2B'); const vT2 = Y2.ID('EW');
+  ok(Y2.P('engVendorSave', { id: vT2, name: '示範冷凍行', skills: [] }).ok && Y2.stRow('eng_vendors', vT2).test === true, '[G2] Y2 前置：試用期廠商');
+  ok(Y2.P('engExtGoLive', { feature: 'equip', confirm: '開始正式使用' }).ok && Y2.P('engExtMe', {}).data.features.equip.live === true && Y2.P('engExtMe', {}).data.features.repair.live === false, '[G2] Y2：設備已正式、報修還在試用');
+  const qOk = Y2.ID('EQ');
+  ok(Y2.P('engEquipSave', { id: qOk, site: SITE, cat: 'fire', name: '示範正式設備', cycle_months: 6, next_due: '2027-01-15', vendor_id: '' }).ok && Y2.stRow('eng_equip', qOk).test === false, '[G2] Y2 前置：正式設備（不指定廠商）');
+  const rv = Y2.rej('[G2] 新增設備挑測試廠商 → 擋', () => Y2.P('engEquipSave', { id: Y2.ID('EQ'), site: SITE, cat: 'fire', name: '示範正式設備乙', vendor_id: vT2 }), 'vendor_off', 'vendor_id');
+  ok(/測試資料/.test(rv.message || ''), '[G2] 白話訊息說明這家是測試資料', rv);
+  Y2.rej('[G2] 修改設備換成測試廠商 → 擋', () => Y2.P('engEquipSave', { id: qOk, ver: Y2.stRow('eng_equip', qOk).ver, vendor_id: vT2 }), 'vendor_off', 'vendor_id');
+  Y2.rej('[G2] 登錄保養挑測試廠商 → 擋', () => Y2.P('engMaintAdd', { id: Y2.ID('EN'), equip_id: qOk, on: D(20), vendor_id: vT2 }), 'vendor_off', 'vendor_id');
+  ok(Y2.P('engMaintAdd', { id: Y2.ID('EN'), equip_id: qOk, on: D(20), vendor_id: '' }).ok, '[G2] 同一台設備不指定廠商的保養照常登');
+  // 兩邊都正式 → 可（報修要先清測試資料才能正式使用；之後新建的廠商是正式資料）
+  ok(Y2.P('engExtPurge', { feature: 'repair', confirm: '清除測試資料' }).ok && Y2.P('engExtGoLive', { feature: 'repair', confirm: '開始正式使用' }).ok, '[G2] Y2：報修清掉測試資料、也開始正式使用');
+  const vL = Y2.ID('EW');
+  ok(Y2.P('engVendorSave', { id: vL, name: '示範正式水電行', skills: [] }).ok && Y2.stRow('eng_vendors', vL).test === false, '[G2] 報修正式後新建的廠商 test＝FALSE');
+  ok(Y2.P('engEquipSave', { id: qOk, ver: Y2.stRow('eng_equip', qOk).ver, vendor_id: vL }).ok, '[G2] 兩邊都正式 → 設備可掛這家廠商');
+  ok(Y2.P('engMaintAdd', { id: Y2.ID('EN'), equip_id: qOk, on: D(21), vendor_id: vL }).ok, '[G2] 兩邊都正式 → 保養可記這家廠商');
+}
+
+// ════════════════════════════════════════════════════════════════════
+// 9. 4G-G3：作廢最新一筆保養後的下次保養日（①剩下最新一筆＋週期 ②沒有其他→退回 next_before ③有週期不可變空→保留 ④沒週期→退回 next_before）
+// ════════════════════════════════════════════════════════════════════
+{
+  const Z = env(buildWorld(), 'G3');
+  ok(Z.P('engSetup', {}).ok && Z.P('engExtSetup', { feature: 'repair' }).ok && Z.P('engExtSetup', { feature: 'equip' }).ok, '[G3] 前置：初始化');
+  const mk = (o) => { const id = Z.ID('EQ'); const r = Z.P('engEquipSave', Object.assign({ id, site: SITE, cat: 'fire', name: '示範滅火器', cycle_months: 6, next_due: D(1) }, o)); if (!r.ok) throw new Error(J(r)); return id; };
+  const add = (q, on, extra) => { const id = Z.ID('EN'); const r = Z.P('engMaintAdd', Object.assign({ id, equip_id: q, on }, extra || {})); if (!r.ok) throw new Error(J(r)); return id; };
+  const vd = (m) => Z.P('engMaintVoid', { id: m, ver: Z.stRow('eng_events', m).ver, reason: '示範：登錯' });
+  const nx = (q) => { const e = Z.stRow('eng_equip', q); return [e.next_due, e.last_maint_on]; };
+  // 情境 a：登 12/10、補登 12/05、作廢 12/10 → 12/05＋6 個月（修前＝退回登 12/10 之前的 2026-12-01）
+  const qa = mk(); const a1 = add(qa, D(10)); add(qa, D(5));
+  ok(J(nx(qa)) === J(['2027-06-10', D(10)]), '[G3-a] 前置：登 12/10 → 下次 2027-06-10；補登 12/05 不動', nx(qa));
+  const va = vd(a1);
+  ok(va.ok && J(nx(qa)) === J(['2027-06-05', D(5)]) && va.data.equip.nextDue === '2027-06-05' && va.data.equip.lastMaintOn === D(5), '[G3-a] 作廢 12/10 → 下次保養日＝12/05＋6 個月＝2027-06-05、最近一次＝12/05', va.data && va.data.equip);
+  // 情境 b：登保養後手動改過下次日再作廢（沒有其他保養 → 規則②：退回該筆的 next_before）
+  const qb = mk(); const b1 = add(qb, D(10));
+  ok(Z.P('engEquipSave', { id: qb, ver: Z.stRow('eng_equip', qb).ver, next_due: '2027-01-31' }).ok, '[G3-b] 前置：手動把下次日改成 2027-01-31');
+  const vb = vd(b1);
+  ok(vb.ok && J(nx(qb)) === J([D(1), '']), '[G3-b] 沒有其他保養 → 退回該筆的 next_before（2026-12-01）；手改的 2027-01-31 被取代', nx(qb));
+  // 情境 b2：同上但還有較早的保養（規則①）→ 手改的日期也被「剩下最新一筆＋週期」取代
+  const qb2 = mk(); add(qb2, D(5)); const b2 = add(qb2, D(10));
+  ok(Z.P('engEquipSave', { id: qb2, ver: Z.stRow('eng_equip', qb2).ver, next_due: '2027-01-31' }).ok && vd(b2).ok && J(nx(qb2)) === J(['2027-06-05', D(5)]), '[G3-b2] 有其他保養＋手改過 → 作廢最新那筆後＝剩下那筆＋週期（2027-06-05）', nx(qb2));
+  // 情境 c：不定期、登保養並指定下次日、再設成每 6 個月、作廢 → 下次日保留、仍在提醒裡、之後改備註不被擋（修前＝下次日變空、不提醒、改備註 bad_request）
+  const qc = mk({ cycle_months: null, next_due: '' }); const c1 = add(qc, D(10), { next_due: '2027-01-05' });
+  ok(J(nx(qc)) === J(['2027-01-05', D(10)]), '[G3-c] 前置：不定期登保養、指定下次 2027-01-05', nx(qc));
+  ok(Z.P('engEquipSave', { id: qc, ver: Z.stRow('eng_equip', qc).ver, cycle_months: 6 }).ok, '[G3-c] 前置：改成每 6 個月');
+  const vc = vd(c1);
+  ok(vc.ok && J(nx(qc)) === J(['2027-01-05', '']) && vc.data.equip.nextDue === '2027-01-05' && vc.data.equip.lastMaintOn === '', '[G3-c] 作廢 → 下次保養日保留 2027-01-05（規則③）、最近一次空', vc.data && vc.data.equip);
+  const alc = Z.P('engExtAlerts', {}).data.equip;
+  ok(alc.items.some((i) => J(i.params).indexOf(qc) !== -1 || /示範滅火器/.test(i.sub || '')), '[G3-c] 設備仍在首頁提醒裡（2027-01-05 在 14 天內）', alc);
+  ok(Z.P('engEquipSave', { id: qc, ver: Z.stRow('eng_equip', qc).ver, note: '示範：改備註' }).ok, '[G3-c] 之後改備註不被擋');
+  // 規則④：沒週期的設備 → 退回 next_before（可為空）
+  const qd = mk({ cycle_months: null, next_due: '' }); const d1 = add(qd, D(10), { next_due: '2027-03-01' });
+  const vdd = vd(d1);
+  ok(vdd.ok && J(nx(qd)) === J(['', '']), '[G3-④] 沒週期的設備作廢 → 退回 next_before（空）', nx(qd));
+  // 作廢後 engEquipGet 的最新一筆帶 voidNextDue／voidLastOn（畫面二次確認用）：作廢前就預告作廢後的樣子
+  const qe = mk(); add(qe, D(5)); add(qe, D(10));
+  const ge = Z.P('engEquipGet', { id: qe }).data;
+  ok(ge.maints[0].latest === true && ge.maints[0].voidNextDue === '2027-06-05' && ge.maints[0].voidLastOn === D(5) && ge.maints[1].voidNextDue === undefined, '[G3] engEquipGet：最新一筆帶 voidNextDue（2027-06-05）／voidLastOn（12/05），其他筆不帶', ge.maints.map((m) => [m.latest, m.voidNextDue, m.voidLastOn]));
+  const vqe = vd(ge.maints[0].id);
+  ok(vqe.ok && vqe.data.equip.nextDue === ge.maints[0].voidNextDue, '[G3] 預告的跟實際作廢後一致');
 }
 
 // ---- engEquipCheck_ 簽名與型別（報修呼叫的就是這個形狀）----
