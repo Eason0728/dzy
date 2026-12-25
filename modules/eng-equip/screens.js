@@ -12,7 +12,8 @@ import { EXT_ERR } from '../eng-shared/ext-api.js';
 
 const E = U.esc;
 const GO = (o) => C.goAttr(o);
-const dw = (d) => (d ? C.dw(d) : '');
+import { dwNear, dNear } from './fmt.js';
+const dw = (d, today) => dwNear(d, today);
 
 /* ───────────────────────── 啟動失敗與讀不到 ───────────────────────── */
 
@@ -69,7 +70,7 @@ export function equipRow(r, o) {
   const showStore = !!(o && o.showStore);
   const sub = [r.brandModel ? E(r.brandModel) : '', showStore ? E(r.store) : '', r.state === 'active' && !r.nextDue ? (r.cycleMonths ? '' : '不定期') : ''].filter(Boolean).join('・');
   return U.row({
-    title: E(r.name), sub, right: r.nextDue && r.state === 'active' ? `<span class="eng-eq-d">${E(dw(r.nextDue))}</span>` : '', tag: dueTag(r),
+    title: E(r.name), sub, right: r.nextDue && r.state === 'active' ? `<span class="eng-eq-d">${E(dw(r.nextDue, o && o.today))}</span>` : '', tag: dueTag(r),
     chevron: true, act: 'go', attrs: GO({ id: r.id, _view: 'stores' })
   });
 }
@@ -141,9 +142,9 @@ export function storePage(v, data, o) {
     return U.backRow('全部店', GO({ _view: 'stores' })) + head
       + U.empty('還沒登記設備', '把這家店的消防、濾水設備登記進來，快到保養日時首頁會提醒你', U.btn('新增設備', 'eq-new', { kind: 'primary' })) + addBtn;
   }
-  const groups = groupByCat(active).map((g) => U.card(U.cardHead(E(g.catName), `${g.rows.length} 台`) + g.rows.map((r) => equipRow(r)).join(''))).join('');
+  const groups = groupByCat(active).map((g) => U.card(U.cardHead(E(g.catName), `${g.rows.length} 台`) + g.rows.map((r) => equipRow(r, { today: v.today })).join(''))).join('');
   const retiredBlock = retired.length
-    ? `<div class="eng-acts">${U.link(`已報廢 ${retired.length} 台${o.showRetired ? '（收起來）' : '（點開看）'}`, 'eq-retired-toggle')}</div>` + (o.showRetired ? U.card(retired.map((r) => equipRow(r)).join('')) : '')
+    ? `<div class="eng-acts">${U.link(`已報廢 ${retired.length} 台${o.showRetired ? '（收起來）' : '（點開看）'}`, 'eq-retired-toggle')}</div>` + (o.showRetired ? U.card(retired.map((r) => equipRow(r, { today: v.today })).join('')) : '')
     : '';
   return [
     U.backRow('全部店', GO({ _view: 'stores' })), head,
@@ -163,7 +164,7 @@ export function duePage(v, data) {
   if (!rows.length) {
     return U.pageTitle('保養到期') + U.empty(`最近 ${days} 天沒有要保養的設備`, '逾期或快到保養日的設備，會列在這裡，首頁也會提醒');
   }
-  const block = (title, list) => (list.length ? U.label(E(title), `${list.length} 台`) + U.card(list.map((r) => equipRow(r, { showStore: true })).join('')) : '');
+  const block = (title, list) => (list.length ? U.label(E(title), `${list.length} 台`) + U.card(list.map((r) => equipRow(r, { showStore: true, today: v.today })).join('')) : '');
   return [
     U.pageTitle('保養到期'),
     block('逾期', late),
@@ -194,37 +195,37 @@ const stateTagOf = (e) => (e.state === 'retired' ? U.tag('已報廢', 'mute') : 
 const kv = (k, v) => (v ? U.row({ title: E(k), right: v }) : '');
 
 /** 下次保養日那一大塊（只有使用中的設備）：日期大字＋標籤＋還剩幾天 */
-export function nextDueBlock(e) {
+export function nextDueBlock(e, today) {
   if (e.state !== 'active') return '';
   const cls = e.dueLevel === 'overdue' ? ' is-late' : e.dueLevel === 'today' || e.dueLevel === 'soon' ? ' is-soon' : '';
   if (!e.nextDue) {
     return U.card(`<div class="eng-eq-due"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${e.cycleMonths ? '還沒有日期' : '不定期'}</span><span class="eng-eq-due-s">${E(leftWords(e) || '請按「修改設備資料」補上下次保養日')}</span></div>`);
   }
-  return U.card(`<div class="eng-eq-due${cls}"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${E(dw(e.nextDue))}</span><span class="eng-eq-due-s">${dueTag(e)} <span>${E(leftWords(e))}</span></span></div>`);
+  return U.card(`<div class="eng-eq-due${cls}"><span class="eng-eq-due-k">下次保養日</span><span class="eng-eq-due-d">${E(dw(e.nextDue, today))}</span><span class="eng-eq-due-s">${dueTag(e)} <span>${E(leftWords(e))}</span></span></div>`);
 }
 
 const repairTag = (r) => (r.state === 'closed' ? U.okMark(E(r.stateName || '結案')) : r.state === 'wait' || r.state === 'check' ? U.tag(E(r.stateName || ''), 'warn') : U.tag(E(r.stateName || ''), 'info'));
 /** 報修紀錄一列：能打開報修頁就做成連結（報修功能對這個人開著才行），不然只顯示文字 */
-export function repairRow(r, linkOk) {
-  const sub = [r.reportedOn ? `${dw(r.reportedOn)} 報修` : '', r.closedOn ? `${dw(r.closedOn)} 結案` : ''].filter(Boolean).join('・');
+export function repairRow(r, linkOk, today) {
+  const sub = [r.reportedOn ? `${dw(r.reportedOn, today)} 報修` : '', r.closedOn ? `${dw(r.closedOn, today)} 結案` : ''].filter(Boolean).join('・');
   if (!linkOk) return U.row({ title: E(r.title), sub, right: repairTag(r) });
   return `<a class="eng-row is-act eng-rlink" href="#/eng-repair/tickets?id=${encodeURIComponent(r.id)}"><span class="eng-row-t">${E(r.title)}</span><span class="eng-row-r">${repairTag(r)}</span>`
     + `<span class="eng-row-s">${sub}</span><span class="eng-row-chev">${U.icon.chevron}</span></a>`;
 }
 
 /** 保養紀錄一列：日期、廠商、內容、照片；作廢的標灰；只有 latest（最新一筆有效的）那筆有「作廢這筆保養」 */
-export function maintRow(m, equip) {
+export function maintRow(m, equip, today) {
   const void_ = m.state === 'void';
   const vend = m.vendor && m.vendor.name ? E(m.vendor.name) : '';
   const by = m.by ? E(m.by) : '';
-  const next = !void_ && m.nextAfter && m.nextAfter !== m.nextBefore ? `下次保養 ${E(C.d(m.nextAfter))}` : '';
+  const next = !void_ && m.nextAfter && m.nextAfter !== m.nextBefore ? `下次保養 ${E(dNear(m.nextAfter, today))}` : '';
   const photos = U.thumbs((m.files || []).map((f) => (f && typeof f === 'object' ? f.id : f)).filter(Boolean));
   const canVoid = !void_ && m.latest && equip && equip.state !== 'void';
   const below = (m.text ? `<span class="eng-pre">${E(m.text)}</span>` : '') + photos
     + (void_ ? `<span class="eng-pre">作廢原因：${E(m.voidReason)}</span>` : '')
     + (canVoid ? `<div class="eng-acts">${U.link('作廢這筆保養', 'mt-void', { 'data-id': m.id })}</div>` : '');
   return U.row({
-    title: void_ ? `<s>${E(dw(m.on))}</s>` : E(dw(m.on)), sub: [vend, by].filter(Boolean).join('・'), right: void_ ? U.tag('已作廢', 'mute') : next, below
+    title: void_ ? `<s>${E(dw(m.on, today))}</s>` : E(dw(m.on, today)), sub: [vend, by].filter(Boolean).join('・'), right: void_ ? U.tag('已作廢', 'mute') : next, below
   });
 }
 
@@ -244,21 +245,21 @@ export function equipPage(v, d, o) {
     ? U.note(`這台設備已報廢，不再提醒保養，也不能再加保養紀錄。${e.retireReason ? `原因：${E(e.retireReason)}。` : ''}如果還要用，按「恢復使用」。`, '') : '';
   const voidNote = e.state === 'void' ? U.note(`這台設備已作廢（建錯了）。${e.voidReason ? `原因：${E(e.voidReason)}` : ''}`, '') : '';
   const info = U.card(U.cardHead('設備資料')
-    + kv('類別', E(e.catName)) + kv('廠牌型號', E(e.brandModel)) + kv('裝設日', E(dw(e.installedOn))) + kv('保養週期', E(CYCLE_TEXT(e.cycleMonths)))
-    + kv('負責廠商', e.vendor && e.vendor.name ? E(e.vendor.name) : '') + kv('最近一次保養', E(dw(e.lastMaintOn)))
+    + kv('類別', E(e.catName)) + kv('廠牌型號', E(e.brandModel)) + kv('裝設日', E(dw(e.installedOn, v.today))) + kv('保養週期', E(CYCLE_TEXT(e.cycleMonths)))
+    + kv('負責廠商', e.vendor && e.vendor.name ? E(e.vendor.name) : '') + kv('最近一次保養', E(dw(e.lastMaintOn, v.today)))
     + (e.note ? `<div class="eng-pad"><p class="eng-meta">備註</p><p class="eng-pre">${E(e.note)}</p></div>` : ''), 'eng-kv');
   const photoIds = (e.photos || []).map((f) => (f && typeof f === 'object' ? f.id : f)).filter(Boolean);
   const photos = photoIds.length ? U.card(U.cardHead('照片', `${photoIds.length} 張`) + `<div class="eng-pad">${U.thumbs(photoIds)}</div>`) : '';
   const maints = d.maints || [];
   const maintCard = U.card(U.cardHead('保養紀錄', maints.length ? `${maints.length} 筆` : '')
-    + (maints.length ? maints.map((m) => maintRow(m, e)).join('') : U.none('還沒有保養紀錄。保養完，按上面的「登錄保養」記下來')));
+    + (maints.length ? maints.map((m) => maintRow(m, e, v.today)).join('') : U.none('還沒有保養紀錄。保養完，按上面的「登錄保養」記下來')));
   const repairs = d.repairs || [];
   const linkOk = !!(o && o.repairLink);
   const repairCard = U.card(U.cardHead('報修紀錄', `近一年報修 ${Number(d.repairN365) || 0} 次`)
-    + (repairs.length ? repairs.map((r) => repairRow(r, linkOk)).join('') : U.none('還沒有連到這台設備的報修單。建報修單時可以選這台設備')));
+    + (repairs.length ? repairs.map((r) => repairRow(r, linkOk, v.today)).join('') : U.none('還沒有連到這台設備的報修單。建報修單時可以選這台設備')));
   return [
     U.backRow(E(e.store), GO({ site: e.siteKey || e.site, _view: 'stores' })),
-    head, retiredNote, voidNote, nextDueBlock(e),
+    head, retiredNote, voidNote, nextDueBlock(e, v.today),
     primary || second ? `<div class="eng-stack">${primary}${second}</div>` : '',
     info, photos, maintCard, repairCard,
     links ? `<div class="eng-acts eng-tail">${links}</div>` : ''

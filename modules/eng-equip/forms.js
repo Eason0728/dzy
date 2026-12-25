@@ -13,13 +13,14 @@ import * as Pick from '../eng-shared/ext-pick.js';
 import * as Api from '../eng-shared/ext-api.js';
 import { makeFormPage, guard, markField } from '../eng-shared/ext-form.js';
 import * as D from './data.js';
+import { dwFull } from './fmt.js';
 
 export { guard, markField };
 const E = U.esc;
 const opt = (txt) => ` <span class="eng-muted">${txt}</span>`;
 const wd = (name, more) => `<span data-wd="${E(name)}"></span>${more ? (more.startsWith('　') ? '' : '　') + more : ''}`;
 const dateIn = (name, o) => U.input(name, { type: 'date', attrs: Object.assign({}, o && o.max ? { max: o.max } : {}, o && o.min ? { min: o.min } : {}) });
-const dw = (d) => (d ? C.dw(d) : '');
+const dw = (d) => (d ? dwFull(d) : '');   // 表單、確認字、toast 的日期一律寫出年份（設備的日期常跨年）
 const idsOf = (list) => (Array.isArray(list) ? list : []).map((f) => (f && typeof f === 'object' ? f.id : f)).filter(Boolean);
 
 export const PHOTOS_MAX = 12;

@@ -213,6 +213,7 @@ export const PRELOAD = {
  ],
  "eng-equip": [
   "modules/eng-equip/data.js",
+  "modules/eng-equip/fmt.js",
   "modules/eng-equip/forms.js",
   "modules/eng-equip/index.js",
   "modules/eng-equip/screens.js",
