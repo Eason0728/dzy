@@ -1101,6 +1101,22 @@ textarea.input:disabled {
   border-color: var(--login-accent);
   box-shadow: 0 0 0 3px var(--login-input-bg);
 }
+/* 登入前畫面（登入卡片內）的下拉選單：自己畫外觀（2026-12-24）。
+   原本沿用瀏覽器原生下拉（appearance: auto），macOS 的 WebKit 會無視 min-height，量到只有 23px、點不到。
+   改成 appearance none（跟同頁輸入框同一套盒子），右側用兩塊漸層拼出向下的小三角形當箭頭，顏色用 --muted。
+   範圍只限 .login-card（登入／第一次使用／申請帳號／忘記密碼），不動全域 select.input、登入後各頁的下拉。
+   權重 (0,2,1) > 全域 select.input (0,1,1) 的 appearance: auto／-webkit-appearance: menulist，且在其後。 */
+.login-card select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 40px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-size: 7px 7px, 7px 7px;
+  background-position: right 21px center, right 14px center;
+}
 
 /* 登入頁下方「第一次使用／忘記密碼」連結，以及這兩個畫面的說明文字（2026-10-11 個人帳號管理） */
 .login-links {

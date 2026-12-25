@@ -20,7 +20,7 @@
         量登入頁的品牌標誌有沒有完整顯示（用 .login-blur 的實際框＋background-size／position 算出照片實際貼法，標誌在照片上的比例框要整個落在可見範圍內）、
         帳號欄是否一進來就在視窗內、無橫向捲動；截圖 <輸出資料夾>/橫向_<寬>x<高>_<照片>.png，結果併進量測.txt（用 --only 篩情境時不跑；--only 橫向 只跑這一段）。
       → 橫向尺寸另含 800×600、860×640（2026-12-24）；除登入頁外，橫向也拍忘記密碼、第一次使用（只用麻的小辛辣一張照片）；
-        登入頁在視窗高 ≤340 的橫向（568×320）另斷言「送出鈕與下方連結的 bottom ≤ 視窗高」（不用捲就看得到）；高於 340 的橫向只記錄；忘記密碼頁欄位多、本來就要捲，只記錄不判 FAIL。
+        登入頁在視窗高 ≤400 的橫向（568×320、667×375、844×390；341–400 是 2026-12-25 加判）另斷言「送出鈕與下方連結的 bottom ≤ 視窗高」（不用捲就看得到）；高於 400 的橫向只記錄；忘記密碼頁欄位多、本來就要捲，只記錄不判 FAIL。
 引擎：環境變數 E2E_ENGINE（預設 chromium，可設 webkit，接近 iPhone Safari；webkit 要先 playwright install webkit）。
 預覽埠只用 9331–9339。
 """
@@ -579,6 +579,12 @@ MEASURE_JS = r"""(newui) => {
     const r = e.getBoundingClientRect();
     if (r.height < 43.5) out.small.push((e.id || e.getAttribute('data-role') || e.tagName) + ':' + Math.round(r.height));
   });
+  // 下拉選單高度要跟同頁文字輸入框一樣（誤差 1px 內，2026-12-25）：WebKit 的原生下拉會無視 min-height，以前只有 23px
+  out.selh = [];
+  const txt = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]):not([type=checkbox]):not([type=radio])')).filter(vis)[0];
+  out.txth = txt ? txt.getBoundingClientRect().height : null;
+  document.querySelectorAll('.login-card select').forEach((e) => { if (vis(e)) out.selh.push((e.id || e.getAttribute('data-role') || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1)); });
+  out.selbad = txt ? Array.from(document.querySelectorAll('.login-card select')).filter(vis).filter((e) => Math.abs(e.getBoundingClientRect().height - out.txth) > 1).map((e) => (e.id || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1) + '≠' + out.txth.toFixed(1)) : [];
   // 輸入框字級（px，已乘倍率）
   out.inputfs = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]), .login-card select')).filter(vis).map((e) => parseFloat(getComputedStyle(e).fontSize));
   if (!newui) return out;
@@ -716,8 +722,8 @@ def landscape_pass(browser, base, out):
                         probs.append('帳號欄一進來不在視窗內（top=%d bottom=%d）' % (m['input']['top'], m['input']['bottom']))
                     if m['sw'] > m['iw']:
                         probs.append('橫向捲動 %d>%d' % (m['sw'], m['iw']))
-                    # 送出鈕與下方連結的 bottom ≤ 視窗高：登入頁、視窗高 ≤340（本次修的範圍，568×320）一律要過；
-                    # 高於 340 的橫向（例 667×375 本來就超出約 4px）本包不動規則，只記錄不判；其他頁欄位多、本來就要捲，只記錄
+                    # 送出鈕與下方連結的 bottom ≤ 視窗高：登入頁、視窗高 ≤400（≤340 是 568×320 那一包、341–400 是 667×375／844×390，2026-12-25 加判）一律要過；
+                    # 高於 400 的橫向（800×600、860×640）只記錄不判；其他頁欄位多、本來就要捲，只記錄
                     rc = m.get('reach') or {}
                     note = ''
                     if rc.get('submit') is None or rc.get('maxLink') is None:
@@ -726,12 +732,12 @@ def landscape_pass(browser, base, out):
                     else:
                         over = max(rc['submit'], rc['maxLink']) > m['ih']
                         note = '｜送出鈕底 %s、連結底 %s（視窗高 %d）' % (rc['submit'], rc['links'], m['ih'])
-                        if over and not hash_ and m['ih'] <= 340:
+                        if over and not hash_ and m['ih'] <= 400:
                             probs.append('送出鈕或下方連結超出視窗（送出鈕底 %s、連結底 %s，視窗高 %d）' % (rc['submit'], rc['links'], m['ih']))
                         elif over and hash_:
                             note += '（這頁欄位多、需捲動，只記錄）'
                         elif over:
-                            note += '（視窗高 >340，不在這次修的範圍，只記錄）'
+                            note += '（視窗高 >400，只記錄）'
                     if blocked or mock.leaked:
                         probs.append('外網請求被擋或流出')
                     lines.append('%s｜橫向%s｜照片框 %s、%s %s｜標誌落在 %s（約 %s px）可見 %.0f%%｜帳號欄 %s%s｜%s' % (
@@ -795,6 +801,8 @@ def shoot(out, port, only=(), old_tree=None):
                     if newui:
                         if m['small']:
                             probs.append('點擊區 <44px：%s' % ','.join(m['small'][:4]))
+                        if m.get('selbad'):
+                            probs.append('下拉選單與輸入框不同高：%s' % ','.join(m['selbad'][:4]))
                         small_fs = [f for f in m['inputfs'] if f < 16 - 0.01]   # 電腦、手機輸入框都 ≥16px（2026-12-23 主管同意電腦 15→16）
                         if small_fs:
                             probs.append('輸入框字級 <16px：%s' % small_fs)
@@ -814,6 +822,8 @@ def shoot(out, port, only=(), old_tree=None):
                         note = '｜按鈕：進來時%s、捲到後%s' % ('在視窗內' if (m.get('btn') and m['btn']['bottom'] <= m['ih'] and m['btn']['top'] >= 0) else '需捲動', '可點' if reach['hitOk'] else '被蓋住')
                     if dis:
                         note += '｜停用中元件對比 %s（停用不要求）' % ','.join('%.1f' % r['ratio'] for r in dis[:3])
+                    if m.get('selh'):
+                        note += '｜下拉高度 %s 輸入框 %s' % (','.join(m['selh']), ('%.1f' % m['txth']) if m.get('txth') else '無')
                     minr = min([r['ratio'] for r in m.get('contrast', []) if not r['disabled']] or [0])
                     lines.append('%s｜%s｜%s｜scrollWidth=%d innerWidth=%d%s%s｜%s' % (
                         'FAIL' if probs else 'OK', name, tag, m['sw'], m['iw'],
