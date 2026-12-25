@@ -4,13 +4,15 @@
  * 每日題數下面是「問答紀錄」（aihLogList，2026-11-05）：所選月份每一題，新的在前，一次 50 筆、按「再顯示更多」往下接。
  * 問題與回答一律當純文字（h() 建文字節點）；問題在寫進紀錄前已遮掉手機、身分證、email、DZY 編號與在職同仁姓名。
  * 2026-12-23 改外觀（只改畫面）：四格一排（題數、答得出來、👎、花費）＋每日題數長條＋問答紀錄一題一列，點一列展開看完整的問與答。
- * 四格與長條只用 aihUsage／svc usage 已回的資料：「沒答出來幾題」「👎 幾題」由 題數×比例 四捨五入算出（比例本來就是題數的商，算得準）；
+ * 四格與長條只用 aihUsage／svc usage 已回的資料：「沒答出來幾題」「👎 幾題」優先用後端逐列數出來的 unanswered_count／down_count（2026-12-24）；
+ * 後端沒回或數字不合理（不是 0 以上、不大於題數的整數）→ 退回舊算法：題數×比例 四捨五入（見 ../usage-count.js）；
  * 沒有問題的日子（by_day 不回）補成 0 的細條；原型的「比上月」「NT$」沒有資料可算，不顯示。
  */
 'use strict';
 
 import { h, clear, errText, pct, loadPages, pageLabel, taipeiDay } from '../lib.js';
 import { getClient } from '../../../platform/helper/client.js';
+import { unansweredOf, downOf } from '../usage-count.js';
 
 const usd = (n) => (typeof n === 'number' && isFinite(n) ? 'US$ ' + n.toFixed(2) : '—');
 const KIND_ZH = { answered: '答得出來', unknown: '沒答出來' };
@@ -40,7 +42,6 @@ function months() {
 
 const monthLabel = (ym) => ym.slice(0, 4) + ' 年 ' + Number(ym.slice(5, 7)) + ' 月';
 const md = (ymd) => Number(ymd.slice(5, 7)) + '/' + Number(ymd.slice(8, 10));
-const countOf = (n, ratio) => (typeof n === 'number' && typeof ratio === 'number' && isFinite(ratio) ? Math.round(n * ratio) : null);
 
 /** by_day（只列有問題的日子）→ 這個月每一天一格：沒人問的日子補 0；當月只補到今天 */
 export function fillDays(days, month) {
@@ -94,8 +95,8 @@ export function mountUsage(el, ctx, shared) {
     const spent = cur ? money.data.usd : null;
     const cap = cur ? money.data.cap_usd : null;
     const ratio = (typeof spent === 'number' && typeof cap === 'number' && cap > 0) ? Math.min(1, spent / cap) : null;
-    const noAns = typeof d.count === 'number' && countOf(d.count, d.answered_ratio) !== null ? d.count - countOf(d.count, d.answered_ratio) : null;
-    const downN = countOf(d.count, d.down_ratio);
+    const noAns = unansweredOf(d);
+    const downN = downOf(d);
     body.appendChild(h('div', { class: 'aim-grid' }, [
       stat('題數', String(d.count === undefined ? '—' : d.count)),
       stat('答得出來', pct(d.answered_ratio), noAns === null ? null : noAns + ' 題沒答出來'),
