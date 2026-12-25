@@ -85,6 +85,15 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'inspSetup', 'inspMe', 'inspList', 'inspGet', 'inspSubmit', 'inspVoid', 'inspBankGet', 'inspBankSave',
   // 2026-12-22：行銷部門年度計畫（MktPlan.gs）。mktplanMeta／mktplanGet／mktplanHistory 讀取；mktplanSetup／mktplanCreate／mktplanCellSave／mktplanImport 寫入（mktWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）
   'mktplanSetup', 'mktplanMeta', 'mktplanGet', 'mktplanHistory', 'mktplanCreate', 'mktplanCellSave', 'mktplanImport',
+  // 2026-12-25：工程部門新店工程（Eng.gs；docs/eng/spec.md B 節）。讀取 9 支（engMe／engProjectList／engProjectGet／engTodoList／engTplGet／engDocFolders／engDocList／engAlerts／engHistory），其餘寫入（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 檔案用的全域函式（EngFiles.gs 內結尾底線的 engFile*_ 與 engFilesCheck_／engFilesBind_）刻意不在這裡，也不可加進來
+  'engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders',
+  'engDocList', 'engAlerts', 'engHistory', 'engSetup', 'engProjectCreate', 'engProjectSave',
+  'engProjectVoid', 'engStationPlan', 'engStationDone', 'engTodoSave', 'engTodoCheck', 'engTodoVoid',
+  'engTplSave', 'engTplImport', 'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify',
+  'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid',
+  'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
+  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -98,7 +107,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
 // ③ 內部（含它呼叫到的所有函式）完全不呼叫 UrlFetchApp——會去問 Google 或外部的慢請求不准進來，免得拖住同一批的其他筆。
 // 不收：寫入、ssoTicket／svc* 這類有副作用或給機器用的、batchRead 自己（不准巢狀）。
 var CODE_BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList'];
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts'];
 var CODE_BATCH_MAX = 20;
 var CODE_BATCH_MSG_TOO_MANY = '一次最多讀取 20 筆';
 var CODE_MSG_BAD_REQUEST = '請求格式錯誤';
@@ -391,6 +400,48 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'mktplanCreate': return handleMktplanCreate_(token, payload);
     case 'mktplanCellSave': return handleMktplanCellSave_(token, payload);
     case 'mktplanImport': return handleMktplanImport_(token, payload);
+    // 2026-12-25：工程部門新店工程（Eng.gs）。每支自己驗權限；寫入自己上鎖（engWithLock_）
+    case 'engMe': return handleEngMe_(token);
+    case 'engProjectList': return handleEngProjectList_(token, payload);
+    case 'engProjectGet': return handleEngProjectGet_(token, payload);
+    case 'engTodoList': return handleEngTodoList_(token, payload);
+    case 'engTplGet': return handleEngTplGet_(token);
+    case 'engDocFolders': return handleEngDocFolders_(token);
+    case 'engDocList': return handleEngDocList_(token, payload);
+    case 'engAlerts': return handleEngAlerts_(token);
+    case 'engHistory': return handleEngHistory_(token, payload);
+    case 'engSetup': return handleEngSetup_(token);
+    case 'engProjectCreate': return handleEngProjectCreate_(token, payload);
+    case 'engProjectSave': return handleEngProjectSave_(token, payload);
+    case 'engProjectVoid': return handleEngProjectVoid_(token, payload);
+    case 'engStationPlan': return handleEngStationPlan_(token, payload);
+    case 'engStationDone': return handleEngStationDone_(token, payload);
+    case 'engTodoSave': return handleEngTodoSave_(token, payload);
+    case 'engTodoCheck': return handleEngTodoCheck_(token, payload);
+    case 'engTodoVoid': return handleEngTodoVoid_(token, payload);
+    case 'engTplSave': return handleEngTplSave_(token, payload);
+    case 'engTplImport': return handleEngTplImport_(token, payload);
+    case 'engChangeCreate': return handleEngChangeCreate_(token, payload);
+    case 'engChangeSave': return handleEngChangeSave_(token, payload);
+    case 'engChangeSign': return handleEngChangeSign_(token, payload);
+    case 'engChangeNotify': return handleEngChangeNotify_(token, payload);
+    case 'engChangeDone': return handleEngChangeDone_(token, payload);
+    case 'engChangeVoid': return handleEngChangeVoid_(token, payload);
+    case 'engBillAdd': return handleEngBillAdd_(token, payload);
+    case 'engBillVoid': return handleEngBillVoid_(token, payload);
+    case 'engDiarySave': return handleEngDiarySave_(token, payload);
+    case 'engDiaryVoid': return handleEngDiaryVoid_(token, payload);
+    case 'engHvStart': return handleEngHvStart_(token, payload);
+    case 'engHvItemSave': return handleEngHvItemSave_(token, payload);
+    case 'engHvItemVoid': return handleEngHvItemVoid_(token, payload);
+    case 'engHvItemCheck': return handleEngHvItemCheck_(token, payload);
+    case 'engDefectFix': return handleEngDefectFix_(token, payload);
+    case 'engDefectRecheck': return handleEngDefectRecheck_(token, payload);
+    case 'engDocAdd': return handleEngDocAdd_(token, payload);
+    case 'engDocSave': return handleEngDocSave_(token, payload);
+    case 'engDocVoid': return handleEngDocVoid_(token, payload);
+    case 'engGoLive': return handleEngGoLive_(token, payload);
+    case 'engPurgeTest': return handleEngPurgeTest_(token, payload);
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);
