@@ -58,6 +58,14 @@ var PERM_PAYROLL_STORE_PREFIX = 'payroll.store@';
 var PERM_PAYROLL_STORE_RE = /^payroll\.store@([A-Z0-9]{2,12})$/;
 // 2026-11-17 財務部身分＝薪酬全部門市（permCompute_ 衍生 payroll.write＋payroll.admin；permPayrollAll_ 是唯一判斷「不限門市」的地方）
 var PERM_PAYROLL_FIN_DEPT = 'fin';
+// 2026-12-25 主管指示：薪酬全部門市＋集團總覽的部門名單（總部階梯；主要部門或兼任部門都算）。值＝該部門哪些職稱算（'*'＝不分職稱）。
+//   fin：2026-11-17 起不分職稱（照舊）。hr、mgmt：「人資同仁跟總監跟管理部要人資六個功能全開」＝部門全部職稱，
+//   含主要部門填管理部的董事長／執行長／總經理（chair／ceo／gm）。
+//   要調人進出這三個部門會牽動鎖碼 payroll.write：非 admin 的調動由 permStaffChangeCheck_／permNewRowBlock_ 照鎖碼規則擋（要系統管理者處理）。
+var PERM_PAYROLL_ALL_DEPTS = { fin: '*', hr: '*', mgmt: '*' };
+// 2026-12-25 主管指示（C1ALT）：稽核填寫範圍收成本品牌／負責區域的職稱（階梯:職稱）。只有主要身分是這三種的人會被收；
+//   其他任何人（店長、廠長、廚藝總監…另外被給了 audit.write）照改動前的行為＝全部。判斷見 permAuditWriteScoped_。
+var PERM_AUDIT_SCOPED_TITLES = ['store:am', 'office:osv', 'office:odir'];
 
 var PERM_SHEET_MAP = 'perm_map';
 var PERM_SHEET_EX = 'perm_ex';
@@ -354,7 +362,41 @@ function permPayrollStoreCode_(perm) {
   var m = PERM_PAYROLL_STORE_RE.exec(permStr_(perm));
   return m ? m[1] : '';
 }
-/** 薪酬不限門市：系統管理者（*）或財務部身分（衍生的 payroll.admin）。scope '*'、同仁名單、打卡對照都用這一支判斷 */
+/**
+ * 一個身分（permCompute_ 的 ident：階梯、部門集合、職稱）是否在「薪酬全部門市」部門名單 PERM_PAYROLL_ALL_DEPTS 裡（2026-12-25）。
+ * 回對到的部門代碼（照名單順序第一個），對不到回 ''。只認總部階梯。
+ */
+function permPayrollAllDeptOf_(ladder, depts, title) {
+  if (permStr_(ladder) !== 'hq' || !depts) return '';
+  var t = permStr_(title);
+  var hit = '';
+  Object.keys(PERM_PAYROLL_ALL_DEPTS).some(function (d) {
+    var titles = PERM_PAYROLL_ALL_DEPTS[d];
+    if (!depts[d] || !(titles === '*' || (Array.isArray(titles) && titles.indexOf(t) !== -1))) return false;
+    hit = d;
+    return true;
+  });
+  return hit;
+}
+/**
+ * 兼任身分 {dept, title} 是否有效（2026-12-25 抽出；permCompute_ 的兼任身分與排班 StoreOps.gs stfIsSchedAll_ 共用同一套）：
+ * 部門存在且啟用；職稱存在、啟用、屬於總部階梯（hq）。中央工廠 ck 沒有職稱 → false。
+ * depts／titles＝{代碼:{active, parent}}：permOrgIndex_ 的 depts／titles，或 Staff.gs stfReadOrg_ 的 dept／title（欄位同義）。
+ */
+function permExtraRoleOk_(x, depts, titles) {
+  if (!x || !permStr_(x.title)) return false;
+  var d = permStr_(x.dept);
+  var def = d && depts ? depts[d] : null;
+  if (!def || def.active === false) return false;
+  var tx = titles ? titles[permStr_(x.title)] : null;
+  return !!(tx && tx.active !== false && permStr_(tx.parent) === 'hq');
+}
+/** 部門在 PERM_PAYROLL_ALL_DEPTS 的順序（排序用；不在名單＝排最後） */
+function permPayrollDeptRank_(dept) {
+  var i = Object.keys(PERM_PAYROLL_ALL_DEPTS).indexOf(permStr_(dept));
+  return i === -1 ? 99 : i;
+}
+/** 薪酬不限門市：系統管理者（*）或財務部／人資部／管理部身分（衍生的 payroll.admin，部門名單 PERM_PAYROLL_ALL_DEPTS）。scope '*'、同仁名單、打卡對照都用這一支判斷 */
 function permPayrollAll_(perms) {
   return Array.isArray(perms) && (perms.indexOf('*') !== -1 || perms.indexOf('payroll.admin') !== -1);
 }
@@ -506,15 +548,14 @@ function permCompute_(input) {
       return { dept: i === -1 ? s : s.slice(0, i).trim(), title: t === 'hm' || t === 'hs' ? t : 'hs' };
     });
   roles.forEach(function (x) {
-    if (!x || !x.title || !deptOk(x.dept)) return;   // 中央工廠 ck 沒有職稱、不是部門：不產生身分
-    var tx = org.titles && org.titles[x.title];
-    if (!tx || tx.active === false || permStr_(tx.parent) !== 'hq') return;
+    if (!permExtraRoleOk_(x, org.depts, org.titles)) return;   // 部門、職稱要有效；中央工廠 ck 沒有職稱、不是部門：不產生身分
     var dd = {}; dd[permStr_(x.dept)] = true;
     idents.push({ ladder: 'hq', title: x.title, depts: dd, extra: true });
   });
 
   // 3. 規則聯集
   var granted = {};   // perm -> [sources]
+  var auditWriteByExtra = false;
   var addSource = function (perm, src) {
     if (!granted[perm]) granted[perm] = [];
     granted[perm].push(src);
@@ -528,6 +569,7 @@ function permCompute_(input) {
     if (!hits.length) return;
     var src = { perm: perm, source: (rd !== '' && rt === '*') ? 'dept' : 'title' };
     if (!hits.some(function (id) { return !id.extra; })) src.via = 'extra';   // 只因兼任部門拿到
+    if (perm === 'audit.write' && hits.some(function (id) { return id.extra; })) auditWriteByExtra = true;   // 稽核填寫另有兼任身分來源（permAuditWriteScoped_）
     if (permStr_(r.rule_id)) src.rule_id = permStr_(r.rule_id);
     addSource(perm, src);
   });
@@ -568,11 +610,18 @@ function permCompute_(input) {
   // 2026-11-17 財務部身分＝薪酬計算全部門市（Eason：「只要有財務部同仁身份都可以編輯、觀看、修改內容，不分門市也不綁限定單位」；
   //   主要部門或兼任部門是財務部都算、不分總監／同仁；含集團總覽；開關與 remove 例外都關不掉，要擋只能調部門）。
   //   payroll.admin 不在 PERM_GRANTABLE：只由這裡衍生，permPayrollAll_ 看到它就給 scope '*'。
-  if (idents.some(function (id) { return id.ladder === 'hq' && !!id.depts[PERM_PAYROLL_FIN_DEPT]; })) {
-    var finVia = idents.some(function (id) { return !id.extra && id.ladder === 'hq' && !!id.depts[PERM_PAYROLL_FIN_DEPT]; }) ? null : 'extra';
+  //   2026-12-25 主管指示：人資部、管理部（全部職稱，含兼任）比照財務部，名單見 PERM_PAYROLL_ALL_DEPTS。
+  //   來源 source＝對到的部門代碼（fin／hr／mgmt）；有財務部身分時一律標 fin（跟改之前逐欄相同），否則主要身分優先、再照名單順序。
+  var payDeptOf = function (id) { return permPayrollAllDeptOf_(id.ladder, id.depts, id.title); };
+  var payHits = idents.filter(function (id) { return !!payDeptOf(id); });
+  if (payHits.length) {
+    var finHits = payHits.filter(function (id) { return payDeptOf(id) === PERM_PAYROLL_FIN_DEPT; });
+    var pool = finHits.length ? finHits : payHits;
+    var payMain = pool.filter(function (id) { return !id.extra; });
+    var payPick = (payMain.length ? payMain : pool).slice().sort(function (a, b) { return permPayrollDeptRank_(payDeptOf(a)) - permPayrollDeptRank_(payDeptOf(b)); })[0];
     ['payroll.write', 'payroll.admin'].forEach(function (p) {
-      var fs = { perm: p, source: 'fin' };
-      if (finVia) fs.via = finVia;
+      var fs = { perm: p, source: payDeptOf(payPick) };
+      if (!payMain.length) fs.via = 'extra';
       addSource(p, fs);
       if (perms.indexOf(p) === -1) perms.push(p);
     });
@@ -596,9 +645,18 @@ function permCompute_(input) {
   var has = function (p) { return perms.indexOf(p) !== -1; };
   var scope = 'none';
   var storeMap = input.storeMap || {};
-  if (has('audit.read') || has('audit.write')) {
+  // 2026-12-25 主管指示（區經理、區督導、品牌總監保留填寫、範圍收成本品牌／負責區域）：audit.write 只有在「沒有 audit.read.brand／own」時才算全部；
+  //   只有主要身分是 PERM_AUDIT_SCOPED_TITLES 三種職稱、又有 brand／own 的填單者照下面 brand／own 的範圍（permAuditWriteScoped_）；
+  //   其他填單者、有 audit.read 的、填寫權另有兼任身分來源的照舊全部。
+  //   判斷「收不收」與收的時候的範圍，看同一份有效權限＝計算結果 ∪ 角色權限（input.rolePerms，登入時 permSessionCompute_ 帶 roles 分頁的權限；
+  //   Codex 審查 R2-1）：角色帶 audit.write＝視同規則給的；角色帶 audit.read 或 *＝不收（照舊全部）。不收的人照改動前只看計算結果。
+  var rolePerms = Array.isArray(input.rolePerms) ? input.rolePerms.map(permStr_).filter(function (p) { return p; }) : [];
+  var eff = perms.concat(rolePerms.filter(function (p) { return perms.indexOf(p) === -1; }));
+  var auditScoped = permAuditWriteScoped_(eff, ladder + ':' + title, auditWriteByExtra);
+  var hasA = auditScoped ? function (p) { return eff.indexOf(p) !== -1; } : has;
+  if (!auditScoped && (has('audit.read') || has('audit.write'))) {
     scope = 'all';
-  } else if (has('audit.read.brand')) {
+  } else if (hasA('audit.read.brand')) {
     var list = [];
     var units = org.units || {};
     var rc = input.regionCtx;
@@ -621,7 +679,7 @@ function permCompute_(input) {
       });
     }
     scope = permUniqSorted_(list);
-  } else if (has('audit.read.own')) {
+  } else if (hasA('audit.read.own')) {
     var own = permStr_(storeMap[permStr_(staff.unit)]);
     var ownList = own ? [own] : [];
     // 區經理當區域負責人（2026-11-03）：另外看他負責區域的門市（開關開才算）
@@ -638,7 +696,7 @@ function permCompute_(input) {
     }
     scope = permUniqSorted_(ownList);
   }
-  return { perms: perms, auditScope: scope, sources: sources };
+  return { perms: perms, auditScope: scope, sources: sources, auditScoped: auditScoped };
 }
 
 // ============================================================
@@ -898,19 +956,37 @@ function permStaffObj_(values, extraCodes) {
     extra_depts: stfExtraCodes_(toks), extra_roles: stfExtraRoles_(toks, s('title')) };
 }
 
-/** 對一列 staff 算權限（ctx 來自 permLoadCtx_；rules 可覆寫成假設的規則集） */
-function permComputeRow_(ctx, values, extraCodes, rulesOverride) {
+/** 對一列 staff 算權限（ctx 來自 permLoadCtx_；rules 可覆寫成假設的規則集；rolePerms＝角色權限，只拿來判斷稽核範圍收不收，見 permCompute_ 第 6 步） */
+function permComputeRow_(ctx, values, extraCodes, rulesOverride, rolePerms) {
   return permCompute_({
     staff: permStaffObj_(values, extraCodes), org: ctx.org,
-    rules: rulesOverride || ctx.rules, exs: ctx.exs, storeMap: ctx.storeMap, today: ctx.today, regionCtx: ctx.regionCtx || null
+    rules: rulesOverride || ctx.rules, exs: ctx.exs, storeMap: ctx.storeMap, today: ctx.today, regionCtx: ctx.regionCtx || null,
+    rolePerms: rolePerms || []
   });
 }
 
-/** 角色權限 ∪ 計算結果；audit.write 存在時補 audit.read（決定 2026-10-17） */
-function permMergePerms_(base, computed) {
+/**
+ * 填稽核單的範圍受限（2026-12-25 主管指示）：主要身分（階梯:職稱）在 PERM_AUDIT_SCOPED_TITLES（區經理、區督導、品牌總監），
+ * 有 audit.write（不論來自規則或個別例外）、沒有 audit.read（不論來自哪個身分或例外）、沒有 *，有 audit.read.brand 或 audit.read.own，
+ * 而且 audit.write 不是由兼任身分的規則給的（writeByExtra 不是 true）→ 只能看、只能填自己範圍內的店；不補「看全部店」audit.read。
+ * 其他人（例：店長、廠長、廚藝總監另被給了 audit.write）照改動前＝全部。
+ * 代轉寫入時平台照範圍擋別的店（Auth.gs proxyAuthorize_ 帶 filterNode、mini 的 proxy-hook.js 檢查店別）；門市管理（新增、停用、改名門市）只給範圍＝全部的人。
+ */
+function permAuditWriteScoped_(perms, ladderTitle, writeByExtra) {
+  if (!Array.isArray(perms) || writeByExtra === true) return false;
+  if (PERM_AUDIT_SCOPED_TITLES.indexOf(permStr_(ladderTitle)) === -1) return false;
+  var has = function (p) { return perms.indexOf(p) !== -1; };
+  return has('audit.write') && !has('audit.read') && !has('*') && (has('audit.read.brand') || has('audit.read.own'));
+}
+
+/** 角色權限 ∪ 計算結果；audit.write 存在時補 audit.read（決定 2026-10-17）。
+ *  範圍受限的填單者不補：auditScoped＝permCompute_ 回的 auditScoped（permAuditWriteScoped_，2026-12-25）；沒傳＝照舊補 */
+function permMergePerms_(base, computed, auditScoped) {
   var out = base.slice();
   computed.forEach(function (p) { if (out.indexOf(p) === -1) out.push(p); });
-  if (out.indexOf('*') === -1 && out.indexOf('audit.write') !== -1 && out.indexOf('audit.read') === -1) out.push('audit.read');
+  // auditScoped 已含角色權限（permCompute_ 的 rolePerms）：角色帶 audit.write 照收、不補；角色帶 audit.read／* 本來就不會收（這裡再擋一次）
+  var scoped = auditScoped === true && base.indexOf('audit.read') === -1 && base.indexOf('*') === -1;
+  if (out.indexOf('*') === -1 && out.indexOf('audit.write') !== -1 && out.indexOf('audit.read') === -1 && !scoped) out.push('audit.read');
   return out;
 }
 
@@ -923,17 +999,18 @@ function permSessionCompute_(base, staffValues) {
   var ctx = permLoadCtx_(false);
   var emp = permStr_(staffValues[STF_COL.emp_no]).toUpperCase();
   var extra = stfSplitCodes_(stfReadExtraMap_()[emp]);
-  var r = permComputeRow_(ctx, staffValues, extra);
-  var perms = permMergePerms_(base, r.perms);
+  var r = permComputeRow_(ctx, staffValues, extra, null, base);   // 角色權限一起判斷稽核範圍收不收（R2-1）
+  var perms = permMergePerms_(base, r.perms, r.auditScoped);
   var sources = [];
   base.forEach(function (p) { sources.push({ perm: p, source: 'role' }); });
   r.sources.forEach(function (s) { sources.push(s); });
   if (perms.indexOf('audit.read') !== -1 && !sources.some(function (s) { return s.perm === 'audit.read'; })) {
     sources.push({ perm: 'audit.read', source: 'implied' });
   }
-  // 角色本身就給稽核全部（roles 分頁被改過）→ 範圍跟著放寬到全部；否則以計算結果為準
+  // 角色本身就給稽核全部（roles 分頁被改過）→ 範圍跟著放寬到全部；否則以計算結果為準。
+  //   範圍受限的填單者（r.auditScoped，已含角色權限）不放寬：角色帶 audit.write 視同規則給的（2026-12-25 大腦決定，R2-1）
   var scope = r.auditScope;
-  if (base.indexOf('*') !== -1 || base.indexOf('audit.read') !== -1 || base.indexOf('audit.write') !== -1) scope = 'all';
+  if (!r.auditScoped && (base.indexOf('*') !== -1 || base.indexOf('audit.read') !== -1 || base.indexOf('audit.write') !== -1)) scope = 'all';
   // 兼任店長（docs/att-hr-acting/spec.md §2.3）：主要身分有效（permCompute_ 沒回空）才給——稽核範圍加兼任店、沒有稽核讀權限就補「看自己店」；
   //   績效評核「替所屬同仁打分」（範圍仍由 Eval.gs evScope_ 走 stfReviewScope_）。
   var acting = permStr_(staffValues[STF_COL.status]) === 'active' ? permActingUnitsOf_(emp) : [];

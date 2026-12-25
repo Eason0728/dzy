@@ -200,8 +200,9 @@ ok(dbInit.sheets.perm_audit._data[0].join('|') === 'at|by|emp_no|added|removed|c
 // ===== 總部 =====
 {
   const cases = [
-    ['ops', 'hs', ['audit.read']], ['mgmt', 'hs', ['audit.read', 'audit.write']], ['fin', 'hm', ['audit.read', 'audit.write', 'cashbook.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.purchase', 'platform.remit', 'pnl.write', 'transfer.write']],
-    ['hr', 'hs', ['dorm.read', 'dorm.write', 'platform.staff']], ['hr', 'hm', ['dorm.read', 'dorm.write', 'platform.bulletin', 'platform.permmap', 'platform.staff']]
+    // 2026-12-25 主管指示：人資部、管理部的同仁／總監也衍生 payroll.write＋payroll.admin（PERM_PAYROLL_ALL_DEPTS）
+    ['ops', 'hs', ['audit.read']], ['mgmt', 'hs', ['audit.read', 'audit.write', 'payroll.admin', 'payroll.write']], ['fin', 'hm', ['audit.read', 'audit.write', 'cashbook.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.purchase', 'platform.remit', 'pnl.write', 'transfer.write']],
+    ['hr', 'hs', ['dorm.read', 'dorm.write', 'payroll.admin', 'payroll.write', 'platform.staff']], ['hr', 'hm', ['dorm.read', 'dorm.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.permmap', 'platform.staff']]
   ];
   for (const [dept, title, expect] of cases) {
     const r = run({ brand: 'dzy', unit: 'dzy-hq', dept, title });
@@ -231,8 +232,11 @@ ok(dbInit.sheets.perm_audit._data[0].join('|') === 'at|by|emp_no|added|removed|c
   ok(has(rm, 'payroll.write') && has(rm, 'payroll.admin'), '財務部：remove 例外拿不掉薪酬（Eason：關不掉）', rm.perms);
   const xh = run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm', extra_depts: ['fin:hm'] });
   ok(has(xh, 'payroll.write') && has(xh, 'payroll.admin'), '兼任財務部總監也有', xh.perms);
-  const no = [run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' }), run({ brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hm' }), run({ unit: 'mala-gf', title: 'sm' }), run({ status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' })];
-  ok(no.every((r) => !has(r, 'payroll.admin') && !has(r, 'payroll.write')), '資訊／人資總監／店長／停用的財務同仁都沒有薪酬', no.map((r) => r.perms));
+  // 2026-12-25 主管指示：人資總監改成有（PERM_PAYROLL_ALL_DEPTS；細項見 test/perm-pack-1225.mock.test.mjs），這裡改驗資訊部總監
+  const no = [run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' }), run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }), run({ unit: 'mala-gf', title: 'sm' }), run({ status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' })];
+  ok(no.every((r) => !has(r, 'payroll.admin') && !has(r, 'payroll.write')), '資訊同仁／資訊總監／店長／停用的財務同仁都沒有薪酬', no.map((r) => r.perms));
+  const hrHm = run({ brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hm' });
+  ok(has(hrHm, 'payroll.write') && has(hrHm, 'payroll.admin') && hrHm.sources.some((x) => x.perm === 'payroll.admin' && x.source === 'hr'), '人資總監：有薪酬全部門市、來源 hr（主管 2026-12-25 指示）', hrHm.sources);
   ok(P.permPayrollAll_(['payroll.write', 'payroll.admin']) && P.permPayrollAll_(['*']) && !P.permPayrollAll_(['payroll.write', 'payroll.store@CF']) && !P.permPayrollAll_(null), 'permPayrollAll_：* 或 payroll.admin 才算全部門市');
   ok(P.PERM_GRANTABLE.indexOf('payroll.admin') === -1, 'payroll.admin 不在可給清單（只由財務部身分衍生）');
 }
