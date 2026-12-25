@@ -30,6 +30,7 @@ export const MODULES = [
   { id: 'eng-docs', load: () => import('../modules/eng-docs/manifest.js') },   // 工程部門：文件圖面（排在新店工程後）
   { id: 'eng-repair', load: () => import('../modules/eng-repair/manifest.js') },   // 工程部門：報修派工與廠商（第二批；試用期只有管理者，排在文件圖面後）
   { id: 'eng-fees', load: () => import('../modules/eng-fees/manifest.js') },   // 工程部門：加盟店費用與對帳單（第三批；試用期只有管理者，排在報修派工後）
+  { id: 'eng-equip', load: () => import('../modules/eng-equip/manifest.js') },   // 工程部門：設備與保養（第四批；試用期只有管理者，排在加盟店費用後）
   { id: 'mktplan', load: () => import('../modules/mktplan/manifest.js') },   // 行銷部門：年度計畫（2026-12-22）
   { id: 'attendance', load: () => import('../modules/attendance/manifest.js') },
   { id: 'schedule', load: () => import('../modules/schedule/manifest.js') },

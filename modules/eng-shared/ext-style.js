@@ -62,6 +62,13 @@ export const EXT_STYLE = `
 .eng-due.is-today{background:var(--warn-light);color:var(--warn)}
 .eng-due.is-soon{background:var(--brand-light);color:var(--brand)}
 
+/* ───────── 整列是連結（a，不是 button；連到別的模組：報修詳情的設備、設備卡的報修紀錄） ───────── */
+.eng-rlink{text-decoration:none;color:inherit;cursor:pointer}
+.eng-rlink:active{background:${PRESS}}
+@media (hover:hover){
+  .eng-rlink:hover{background:var(--bg)}
+}
+
 /* ───────── 費用明細表（第三批）：電腦是表格，手機每一項上下兩行排，不橫向捲動 ───────── */
 .eng-ft{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .eng-ft th{padding:8px 12px;border-bottom:1px solid ${H};font-size:${f(13)};font-weight:600;color:var(--muted);text-align:left}

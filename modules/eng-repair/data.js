@@ -28,11 +28,21 @@ export const listVendors = (o) => read('engVendorList', o || {});
 export const getVendor = (id) => read('engVendorGet', { id });
 
 /* ───────── 報修單 ───────── */
-/** v：{ id, site, title, detail, skill, urgent('1'｜''), reported_on, reporter, photos[檔號] } */
-export const createRepair = (v) => Api.write('engRepairCreate', {
+/** v：{ id, site, title, detail, skill, urgent('1'｜''), reported_on, reporter, photos[檔號], equip_id?（第四批：同店、使用中的設備；沒選就不送） } */
+export const createRepair = (v) => Api.write('engRepairCreate', Object.assign({
   id: v.id, site: v.site, title: v.title, detail: v.detail || '', skill: v.skill || '', urgent: v.urgent ? '1' : '',
   reported_on: v.reported_on, reporter: v.reporter || '', photos: v.photos || []
-});
+}, v.equip_id ? { equip_id: v.equip_id } : {}));
+/** 「連到設備」可挑的：這家店使用中的設備（設備功能沒開、讀不到就回 []，表單只剩「不連」） */
+export async function equipOfSite(site) {
+  const r = await Api.call('engEquipList', { site });
+  return r.ok ? ((r.data && r.data.rows) || []).filter((x) => x.state === 'active') : [];
+}
+/** 報修詳情用：連到的那台設備現在是什麼狀態（active／retired／void）；讀不到（設備功能沒開、這個人看不到、已被清掉）回 null */
+export async function equipInfo(id) {
+  const r = await Api.call('engEquipGet', { id });
+  return r.ok && r.data && r.data.equip ? { id, name: r.data.equip.name, state: r.data.equip.state } : null;
+}
 /** changes：只放有改的欄位（site／title／detail／skill／urgent／reported_on／reporter） */
 export const saveRepair = (id, ver, changes, reqId) => Api.write('engRepairSave', Object.assign({ id, ver }, changes), reqId);
 /** to：sent／doing／check／closed；vendor_id 在目前沒有廠商時一定要給 */

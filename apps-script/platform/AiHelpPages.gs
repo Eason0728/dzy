@@ -55,6 +55,8 @@ var AIH_PAGES = [
   {"m":"eng-fees","v":"fees","name":"加盟店費用","view_name":"費用","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
   {"m":"eng-fees","v":"stmts","name":"加盟店費用","view_name":"對帳單","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
   {"m":"eng-fees","v":"prices","name":"加盟店費用","view_name":"單價表","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
+  {"m":"eng-equip","v":"stores","name":"設備與保養","view_name":"設備清冊","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
+  {"m":"eng-equip","v":"due","name":"設備與保養","view_name":"保養到期","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
   {"m":"mktplan","v":"plan","name":"年度計畫","view_name":"年度計畫","dept":"marketing","requires_module":["platform.mktplan-view","platform.mktplan-edit"],"requires":["platform.mktplan-view","platform.mktplan-edit"]},
   {"m":"attendance","v":"main","name":"考勤管理","view_name":"考勤管理","dept":"hr","requires_module":["platform.att"],"requires":["platform.att"]},
   {"m":"schedule","v":"main","name":"排班管理","view_name":"排班管理","dept":"hr","requires_module":["platform.sched"],"requires":["platform.sched"]},

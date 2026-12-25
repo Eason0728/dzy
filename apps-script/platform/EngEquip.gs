@@ -277,6 +277,8 @@ function engEquipCheck_(st, equipId, site) {
   if (typeof equipId !== 'string' || !equipId || !stfSheet_('eng_equip')) return false;
   var e = st.find('eng_equip', equipId);
   if (!e || e.state !== 'active') return false;
+  // 試用期的測試設備不能被「已正式使用」的報修單連結：之後清設備測試資料，正式報修單的 equip_id 會指向不存在
+  if (e.test === true && engExtLive_(st, 'repair')) return false;
   return engExtSiteKey_(st, e.site) === engExtSiteKey_(st, engStr_(site));
 }
 

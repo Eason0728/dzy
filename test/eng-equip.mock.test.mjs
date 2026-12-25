@@ -584,6 +584,40 @@ let RP1;
   ok(al2.items.length >= 1 && /保養逾期/.test(al2.items[0].text), '[W2] 時間往後走（2027-01-04）：提醒跟著變', al2.items);
 }
 
+// ════════════════════════════════════════════════════════════════════
+// 7. 試用期的測試設備不能被「已正式使用」的報修單連結（4C 後端小修；engEquipCheck_）
+//    報修 live＋設備試用 → 擋（bad_request field equip_id，全表不變）；兩邊都試用 → 可連；兩邊都 live → 可連
+// ════════════════════════════════════════════════════════════════════
+{
+  // 世界 Z1：兩邊都在試用 → 可連
+  const Z1 = env(buildWorld(), 'C');
+  ok(Z1.P('engSetup', {}).ok && Z1.P('engExtSetup', { feature: 'repair' }).ok && Z1.P('engExtSetup', { feature: 'equip' }).ok, '[試用連結] 前置：初始化第一批、報修、設備');
+  const eT = Z1.ID('EQ');
+  ok(Z1.P('engEquipSave', { id: eT, site: SITE, cat: 'fire', name: '示範試用滅火器' }).ok && Z1.stRow('eng_equip', eT).test === true, '[試用連結] 試用期建的設備 test＝TRUE');
+  const mkRp = (Z, o) => Z.P('engRepairCreate', Object.assign({ id: Z.ID('ER'), site: SITE, title: '示範：試用連結', reported_on: D(20), photos: [Z.up('admin', 'photo')] }, o));
+  const r1 = mkRp(Z1, { equip_id: eT });
+  ok(r1.ok && r1.data.repair.equip && r1.data.repair.equip.id === eT, '[試用連結] 兩邊都在試用 → 報修單可連試用設備', r1);
+
+  // 世界 Z2：報修已正式使用、設備還在試用 → 擋；設備清掉並正式後 → 可連
+  const Z2 = env(buildWorld(), 'D');
+  ok(Z2.P('engSetup', {}).ok && Z2.P('engExtSetup', { feature: 'repair' }).ok && Z2.P('engExtSetup', { feature: 'equip' }).ok, '[試用連結] Z2 前置：初始化');
+  const eT2 = Z2.ID('EQ');
+  ok(Z2.P('engEquipSave', { id: eT2, site: SITE, cat: 'fire', name: '示範試用濾水器' }).ok && Z2.stRow('eng_equip', eT2).test === true, '[試用連結] Z2 設備建在試用期（test＝TRUE）');
+  ok(Z2.P('engExtGoLive', { feature: 'repair', confirm: '開始正式使用' }).ok && Z2.P('engExtMe', {}).data.features.repair.live === true && Z2.P('engExtMe', {}).data.features.equip.live === false, '[試用連結] Z2 報修已正式使用、設備還在試用');
+  ok(Z2.sb.engEquipCheck_(Z2.sb.engStore_(), eT2, SITE) === false, '[試用連結] engEquipCheck_ 直接呼叫：報修 live＋設備試用 → false');
+  const ph = Z2.up('admin', 'photo');
+  Z2.rej('[試用連結] 報修已正式、設備還是測試資料 → 擋下', () => Z2.P('engRepairCreate', { id: Z2.ID('ER'), site: SITE, title: '示範：正式報修', reported_on: D(20), photos: [ph], equip_id: eT2 }), 'bad_request', 'equip_id');
+  const okRp = Z2.ID('ER');
+  ok(Z2.P('engRepairCreate', { id: okRp, site: SITE, title: '示範：正式報修（不連設備）', reported_on: D(20), photos: [ph] }).ok, '[試用連結] 同一個世界，不連設備的正式報修照常建');
+  Z2.rej('[試用連結] 正式報修改連試用設備（Save）→ 也擋下', () => Z2.P('engRepairSave', { id: okRp, ver: 1, equip_id: eT2 }), 'bad_request', 'equip_id');
+  // 設備清掉測試資料、開始正式使用後新建的設備 → 可連（兩邊都 live）
+  ok(Z2.P('engExtPurge', { feature: 'equip', confirm: '清除測試資料' }).ok && Z2.P('engExtGoLive', { feature: 'equip', confirm: '開始正式使用' }).ok, '[試用連結] Z2 清掉設備測試資料、設備開始正式使用');
+  const eL = Z2.ID('EQ');
+  ok(Z2.P('engEquipSave', { id: eL, site: SITE, cat: 'fire', name: '示範正式滅火器' }).ok && Z2.stRow('eng_equip', eL).test === false, '[試用連結] 正式後新建的設備 test＝FALSE');
+  const r2 = Z2.P('engRepairSave', { id: okRp, ver: 1, equip_id: eL });
+  ok(r2.ok && r2.data.repair.equip && r2.data.repair.equip.id === eL, '[試用連結] 兩邊都正式 → 報修單可連正式設備', r2);
+}
+
 // ---- engEquipCheck_ 簽名與型別（報修呼叫的就是這個形狀）----
 ok(typeof sb.engEquipCheck_ === 'function' && sb.engEquipCheck_.length === 3 && sb.engEquipCheck_(sb.engStore_(), undefined, SITE) === false && sb.engEquipCheck_(sb.engStore_(), '', SITE) === false && sb.engEquipCheck_(sb.engStore_(), EQ_A, undefined) === false, '[介面] engEquipCheck_(st, equipId, site)：缺參數回 false（不拋錯）、一律回布林');
 
