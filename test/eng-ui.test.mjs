@@ -351,6 +351,32 @@ await t('日誌帶照片：上傳 JPEG（一段 one）→ saveDiary 帶檔號', 
   assert.ok(p0.diary.length === 0);
 });
 
+// ── 檢核表範本 ──
+await t('範本：加一項→改→匯入（後端先檢查、接在後面）→刪；整份取代帶 expected_ver，過期回 conflict 並帶最新', async () => {
+  await as('eng1');
+  const t0 = await S.getTemplate();
+  const n0 = t0.items.length;
+  const a = await S.tplUpsert(t0, '', S.tplItem({ text: '招牌安裝', dept: '工程部', st: '點交', dir: '前', days: '7' }, ''));
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(last('engTplSave').payload.expected_ver, t0.ver);
+  const stale = await S.tplUpsert(t0, '', S.tplItem({ text: '另一項', dept: '工程部', st: '點交', dir: '後', days: '1' }, ''));
+  assert.equal(stale.ok, false); assert.equal(stale.conflict, true);
+  assert.ok(stale.template && stale.template.items.length === n0 + 1, '衝突時帶回最新範本');
+  const t1 = await S.getTemplate();
+  const imp = await S.tplImport(t1, '發票機申請,財務部,試營運,前,30');
+  assert.equal(imp.ok, true, JSON.stringify(imp));
+  assert.equal(imp.n, 1);
+  assert.equal(last('engTplImport').payload.mode, 'preview');
+  const bad = await S.tplImport(await S.getTemplate(), '亂寫一行');
+  assert.equal(bad.ok, false);
+  assert.ok(bad.error.length > 3);
+  const t2 = await S.getTemplate();
+  assert.equal(t2.items.length, n0 + 2);
+  const del = await S.tplRemove(t2, t2.items[t2.items.length - 1].id);
+  assert.equal(del.ok, true, JSON.stringify(del));
+  assert.equal((await S.getTemplate()).items.length, n0 + 1);
+});
+
 // ── 上線準備（admin）──
 await t('上線準備：確認字樣不對 → 後端擋；清除→復原→再清除；還有測試資料不能開始；清乾淨後開始；開始後不能再清', async () => {
   await as('admin');

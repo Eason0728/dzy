@@ -1,5 +1,5 @@
 /**
- * modules/eng-newstore/manifest.js — 工程部門：新店工程（第一批完工預覽；正式版規格見交辦）
+ * modules/eng-newstore/manifest.js — 工程部門：新店工程（第一批；資料來自後端 Eng.gs，規格 docs/eng/spec.md）
  * 三種身分：eng-edit 工程部可修改全部／eng-ops 營運部只看進度與待辦／eng-fin 財務部只看預算與變更。
  * 分頁看不看得到只看這裡的 requires；真正回哪些欄位一律後端裁。
  */

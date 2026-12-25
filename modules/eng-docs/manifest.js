@@ -1,5 +1,5 @@
 /**
- * modules/eng-docs/manifest.js — 工程部門：文件圖面（第一批完工預覽）
+ * modules/eng-docs/manifest.js — 工程部門：文件圖面（第一批；資料與檔案來自後端 Eng.gs／檔案庫）
  * 每家店一個資料夾：平面圖、水電圖、消防安檢；新版上傳時舊版保留。
  */
 'use strict';
