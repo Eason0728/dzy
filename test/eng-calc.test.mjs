@@ -235,6 +235,35 @@ isErr(C.engShift_(zlSt, [], { kind: 'plan', idx: 4, value: '2026-12-10', reason:
   ok(C.engShift_(st5, [], { kind: 'done', idx: 4, value: '2026-12-23' }, '2026-12-24').ok, '前一站沒完成也能標完成（不要求照順序）');
 }
 {
+  // 最後一站（開幕）要前面各站都完成才能標完成（2026-12-25 工程部驗收；M 節替主管做的決定）。只擋第 8 站，其他站順序不限
+  const LO = ['2026-11-03', '2026-11-17', '2026-11-24', '2026-12-01', '2026-12-08', '2026-12-10', '2026-12-15', '2026-12-20'];
+  const allBut = (open) => stations(LO, null, LO.map((d, i) => (open.indexOf(i + 1) >= 0 || i === 7 ? '' : d)));
+  const TODAY_L = '2026-12-24';
+  ok(C.engLastStationGate_(allBut([])) === null, '最後一站：前 7 站都完成 → 可以（gate 回 null）');
+  const g1 = C.engLastStationGate_(allBut([4]));
+  ok(g1 && g1.ok === false && g1.error === 'earlier_open' && /前面還有站沒完成，不能標開幕/.test(g1.message) && /設備進場/.test(g1.message) && !/簽約/.test(g1.message), '最後一站：缺第 4 站 → earlier_open、message 白話並指出是設備進場', g1);
+  ok(/設備進場、教育訓練/.test(C.engLastStationGate_(allBut([4, 6])).message), '最後一站：缺兩站 → message 列出兩個站名');
+  const okAll = C.engShift_(allBut([]), [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L);
+  ok(okAll.ok && !okAll.noop && okAll.stations.length === 1 && okAll.stations[0].idx === 8 && okAll.stations[0].set.done === '2026-12-20', '最後一站：前 7 站都完成 → engShift_ 可標完成', okAll);
+  const stOpen = allBut([4]);
+  const before = J(stOpen);
+  isErr(C.engShift_(stOpen, [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L), 'earlier_open', '最後一站：缺一站 → engShift_ 擋下');
+  ok(J(stOpen) === before, '最後一站被擋：傳進去的站資料原封不動');
+  isErr(C.engShift_(allBut([1, 2, 3, 4, 5, 6, 7]), [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L), 'earlier_open', '最後一站：前面一站都沒完成 → 擋下');
+  // 其他站不加順序限制：第 7 站在前面都沒完成時照樣能標
+  ok(C.engShift_(allBut([1, 2, 3, 4, 5, 6, 7]), [], { kind: 'done', idx: 7, value: '2026-12-15' }, TODAY_L).ok, '其他站不受影響：第 7 站不用前面都完成');
+  ok(C.engShift_(allBut([1, 2, 3, 4, 5, 6, 7]), [], { kind: 'done', idx: 3, value: '2026-11-24' }, TODAY_L).ok, '其他站不受影響：第 3 站不用第 1、2 站完成');
+  // 取消完成再完成：取消不受限；取消後再標回去，一樣要前面都完成
+  const opened = stations(LO, null, LO);
+  const cancel8 = C.engShift_(opened, [], { kind: 'done', idx: 8, value: '' }, TODAY_L);
+  ok(cancel8.ok && cancel8.stations[0].set.done === '', '取消第 8 站完成：不受限制', cancel8);
+  const again = C.engShift_(apply(opened, [], cancel8).st, [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L);
+  ok(again.ok && again.stations[0].set.done === '2026-12-20', '取消後再標完成：前 7 站還是都完成 → 可以', again);
+  const cancel4 = C.engShift_(opened, [], { kind: 'done', idx: 4, value: '' }, TODAY_L);
+  ok(cancel4.ok && cancel4.stations[0].set.done === '', '開幕已完成時取消第 4 站完成：不受限制（資料以後端現況為準，不連動）', cancel4);
+  ok(C.engShift_(opened, [], { kind: 'done', idx: 8, value: '2026-12-20' }, TODAY_L).noop === true, '開幕已完成、同一天重送 → 照舊 noop');
+}
+{
   // 錨站（F 第 4 步＋修正單 16）
   eq(C.engTodoAnchor_(cbSt, '2027-01-01'), { anchor_idx: 4, offset_days: 3 }, '新增待辦：錨站＝下一個未完成站（設備進場 12/29）、offset＝due−plan');
   eq(C.engTodoAnchor_(cbSt, '2027-01-10', 5), { anchor_idx: 5, offset_days: -7 }, '手動改 due：錨站不變、重算 offset');
@@ -562,6 +591,9 @@ for (const [name, fn] of Object.entries(VIEWS)) {
     ok(J(me.staff) === J(info.staff) && me.liveAt === '2026-12-20' && mo.liveAt === '2026-12-20' && mf.liveAt === '2026-12-20', 'engViewMe_：工有 staff；工、營、財都有 liveAt');
     ok(!('staff' in mo) && !('staff' in mf) && !('staff' in mof) && !J([mo, mf, mof]).includes('示範工程師甲'), 'engViewMe_：營、財、營＋財沒有 staff，也沒有任何同仁姓名');
     ok(C.engViewMe_(R.admin, info).staff.length === 1, 'engViewMe_：管有 staff');
+  const infoHv = Object.assign({}, info, { hvList: [{ area: '外觀', name: '招牌與外牆' }] });
+  ok(J(C.engViewMe_(R.edit, infoHv).hvList) === J(infoHv.hvList) && J(C.engViewMe_(R.admin, infoHv).hvList) === J(infoHv.hvList), 'engViewMe_：工、管有 hvList（先看點交清單用）');
+  ok(!('hvList' in C.engViewMe_(R.ops, infoHv)) && !('hvList' in C.engViewMe_(R.fin, infoHv)) && !('hvList' in C.engViewMe_(R.opsfin || { ops: true, fin: true, edit: false }, infoHv)) && !J([mo, mf]).includes('招牌與外牆'), 'engViewMe_：營、財、營＋財沒有 hvList，也沒有清單裡的字');
   }
   eq(C.engPick_({ a: 1, b: 2 }, ['b', 'c']), { b: 2 }, 'engPick_ 只挑清單內、src 有的鍵');
   const noDelete = SRC.split('\n').filter((l) => /\bdelete\s/.test(l));

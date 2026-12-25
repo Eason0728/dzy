@@ -61,7 +61,7 @@ export default {
   page(p, v, st, params, ds) {
     if (!ds) return U.empty('讀不到圖面', '稍後再試一次');
     const base = (x) => Object.assign({ id: p.id, tab: 'docs' }, x);
-    return U.lead(U.esc(line(ds.info))) + filesCard(ds, v, base);
+    return U.lead(U.esc(line(ds.info))) + filesCard(ds, v, base) + U.hint('上傳新版時舊版會留著，不會被蓋掉。這裡跟「文件圖面」是同一個資料夾。');
   },
   sub(p, v, params, ds) {
     if (!ds) return null;

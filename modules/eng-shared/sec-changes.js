@@ -4,7 +4,7 @@ import * as U from './ui.js';
 import * as C from './calc.js';
 import * as F from './files.js';
 import * as Store from './store.js';
-import { CHANGE_STEPS } from './consts.js';
+import { CHANGE_STEPS, SIGN_HINT } from './consts.js';
 
 const AT = { wait: 1, signed: 2, work: 3, done: 4 };       // 現在在第幾步（前面的都做完了）
 
@@ -33,6 +33,7 @@ function openCard(c, v) {
     <div class="eng-cg-m"><h3>${U.esc(c.title)}</h3><b>${U.signed(c.amt)}</b></div>
     <p class="eng-cg-s">${[U.esc(c.vendor), c.days ? `工期多 ${c.days} 天` : '不影響工期'].filter(Boolean).join('・')}</p>
     ${U.flow(CHANGE_STEPS.map((text, i) => ({ text, sub: i < at ? dates[i] : '', state: i < at ? 'done' : i === at ? 'now' : 'todo' })))}
+    ${c.state === 'wait' ? '<p class="eng-cg-w">簽回後才能通知廠商，金額也才會算進預估總額。</p>' : ''}
     ${nextStep(c, v)}`, 'eng-cg');
 }
 /** 完工的：一張一列，點下去看簽回的報價單 */
@@ -71,6 +72,7 @@ export default {
       { k: '預估總額', v: U.money(s.est), s: b.text, bad: b.kind === 'bad', ok: b.kind === 'ok' },
       { k: '已請款', v: U.money(p.billed), s: s.billedPct == null ? '—' : `佔預估總額 ${s.billedPct}%`, link: v.edit ? U.link('登記請款', 'chg-bill') : '' }
     ], s.waitN ? `<span>另有 ${s.waitN} 張等簽回 <b>${U.signed(s.waitAmt)}</b>，簽回後才算進預估總額</span>` : '')
+      + (changes.length ? U.hint(SIGN_HINT) : '')
       + (v.edit ? U.btn(`${U.icon.plus}<span>開變更單</span>`, 'chg-new', { kind: busy ? 'outline' : 'primary', block: true }) : '')
       + (live.length ? `<div class="eng-cg-grid eng-stack">${live.map((c) => openCard(c, v)).join('')}</div>` : '')
       + (done.length ? U.card(U.cardHead(`已完工 ${done.length} 張`) + done.map(doneRow).join('')) : '')
@@ -127,6 +129,8 @@ export default {
 .eng-cg-m b{font-size:calc(24px * var(--fz));font-weight:700;line-height:1.3;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .eng-card .eng-row-t{font-variant-numeric:tabular-nums}
 .eng-cg-s{font-size:calc(14px * var(--fz));color:var(--muted);line-height:1.5}
+.eng-cg .eng-cg-w{margin:12px 0 0;font-size:calc(14px * var(--fz));color:var(--muted);line-height:1.5}
+.eng-cg .eng-cg-w + .btn,.eng-cg .eng-cg-w + .eng-cg-f{margin-top:12px}
 .eng-cg .eng-fl{margin-top:16px}
 .eng-cg > .btn,.eng-cg-f{margin-top:16px}
 .eng-cg-f{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;min-height:44px}

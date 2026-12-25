@@ -72,8 +72,9 @@ export function backRow(text, attrs) {
 
 /** 一句現況（大字）＋一到兩行灰字。name＝上面那一行店名（這一頁在講誰），可省略 */
 export function headline(title, sub, sub2, name) {
+  const subs = [].concat(sub, sub2).filter(has);       // 灰字行：可以給字串、也可以給字串陣列，每個一行
   return `<div class="eng-hl">${has(name) ? `<p class="eng-hl-n">${name}</p>` : ''}<h2 class="eng-hl-t">${title}</h2>` +
-    `${has(sub) ? `<p class="eng-hl-s">${sub}</p>` : ''}${has(sub2) ? `<p class="eng-hl-s">${sub2}</p>` : ''}</div>`;
+    `${subs.map((x) => `<p class="eng-hl-s">${x}</p>`).join('')}</div>`;
 }
 
 /** 分段頁的標題（比 headline 小一級）；右邊可以放連結或按鈕 */
@@ -287,6 +288,9 @@ export function note(text, kind) {
   return `<p class="eng-note${kind === 'bad' || kind === 'warn' ? ' is-' + kind : ''}">${text}</p>`;
 }
 
+/** 一行小字白話說明（灰字、13px 以上）：第一次出現的生字旁邊用，不是按鈕也不是卡片 */
+export const hint = (text) => `<p class="eng-hint">${text}</p>`;
+
 /** 頁面最下面一行灰字：只能查看的身分 */
 export const readonlyLine = (text) => `<p class="eng-ro">${has(text) ? text : '只能查看，要改請找工程部'}</p>`;
 
@@ -371,7 +375,7 @@ export function table(o) {
   const body = rows.map((r) => {
     const cells = r.cells || {};
     const tds = cols.map((c) => `<td${right(c)}>${has(cells[c.k]) ? cells[c.k] : ''}</td>`).join('');
-    const m = row({ title: has(r.title) ? r.title : cells[(cols[0] || {}).k], sub: r.sub, right: r.right, rightSub: r.rightSub, tag: r.tag });
+    const m = row({ title: has(r.title) ? r.title : cells[(cols[0] || {}).k], sub: r.sub, right: r.right, rightSub: r.rightSub, tag: r.tag, below: r.below });
     if (r.act) needKeys();
     return `<tr class="eng-tr${r.act ? ' is-act' : ''}${r.sel ? ' is-sel' : ''}"${r.act ? ' tabindex="0"' : ''}${actAt(r.act)}${at(r.attrs)}>${tds}<td class="eng-td-m">${m}</td></tr>`;
   }).join('');

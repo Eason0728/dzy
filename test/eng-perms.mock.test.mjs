@@ -108,6 +108,7 @@ for (const who of ['plain', 'other']) {
   const me = JSON.parse(scan.ops.engMe).data;
   ok(me.canUpload === false && me.docCats === undefined && me.limits === undefined && me.trades === undefined, '[權限] 營：engMe 沒有 docCats、limits、trades，canUpload false');
   ok(STAFF_TEXT.every((m) => all.indexOf(m) === -1) && !keyRe('staff').test(all) && !keyRe('pmEmp').test(all) && !('staff' in me) && 'liveAt' in me, '[權限] 營：九支讀取全文沒有 staff 鍵、沒有工程部同仁姓名、沒有 pmEmp；engMe 有 liveAt（只是一個日期）');
+  ok(!('hvList' in me) && !keyRe('hvList').test(all) && all.indexOf('招牌與外牆') === -1, '[權限] 營：engMe 與九支讀取全文都沒有 hvList（先看點交清單只給工程部）');
   ok(NEVER_READ.ops.every((t) => !readsSeen.ops[t]), '[權限] 營：九支讀取跑完，這幾張表一次都沒被讀（根本不讀，不是讀了再刪）：' + NEVER_READ.ops.join('、'), readsSeen.ops);
 }
 
@@ -125,6 +126,7 @@ for (const who of ['plain', 'other']) {
   ok(me.canUpload === false && me.docCats === undefined && me.limits === undefined && me.trades === undefined, '[權限] 財：engMe 同營');
   ok(JSON.parse(scan.fin.engAlerts).data.items.every((x) => !/逾期|待辦/.test(x.text)), '[權限] 財：首頁提醒沒有工程待辦逾期（只有財務相關）', JSON.parse(scan.fin.engAlerts).data);
   ok(STAFF_TEXT.every((m) => all.indexOf(m) === -1) && !keyRe('staff').test(all) && !keyRe('pmEmp').test(all) && !('staff' in me), '[權限] 財：九支讀取全文沒有 staff 鍵、沒有工程部同仁姓名、沒有 pmEmp');
+  ok(!('hvList' in me) && !keyRe('hvList').test(all) && all.indexOf('招牌與外牆') === -1, '[權限] 財：engMe 與九支讀取全文都沒有 hvList');
   ok(NEVER_READ.fin.every((t) => !readsSeen.fin[t]), '[權限] 財：這幾張表一次都沒被讀：' + NEVER_READ.fin.join('、'), readsSeen.fin);
 }
 
@@ -137,6 +139,7 @@ for (const who of ['plain', 'other']) {
   ok(P('engTodoList', {}, 'both').ok && P('engTplGet', {}, 'both').error === 'forbidden' && P('engDocFolders', {}, 'both').error === 'forbidden' && P('engHistory', { project_id: pid }, 'both').error === 'forbidden', '[權限] 營＋財：工專屬的讀取（範本、圖面、歷史）仍 forbidden');
   ok(pj.can.edit === false && JSON.parse(scan.both.engMe).data.canUpload === false, '[權限] 營＋財：can.edit false、canUpload false');
   ok(STAFF_TEXT.every((m) => all.indexOf(m) === -1) && !keyRe('staff').test(all) && !keyRe('pmEmp').test(all), '[權限] 營＋財：沒有 staff 鍵、工程部同仁姓名、pmEmp');
+  ok(!keyRe('hvList').test(all) && !('hvList' in JSON.parse(scan.both.engMe).data) && all.indexOf('招牌與外牆') === -1, '[權限] 營＋財：沒有 hvList');
   ok(NEVER_READ.both.every((t) => !readsSeen.both[t]), '[權限] 營＋財：owner、日誌、點交、缺失、圖面表一次都沒被讀', readsSeen.both);
 }
 
@@ -146,6 +149,8 @@ for (const who of ['plain', 'other']) {
   ok(e.owner.phone === '0900-000-001' && a.owner.phone === '0900-000-001' && e.can.edit === true && a.can.edit === true, '[權限] 工與管理者：看得到加盟主與電話、can.edit true');
   const es = JSON.parse(scan.eng1.engMe).data.staff, as = JSON.parse(scan.admin.engMe).data.staff;
   ok(Array.isArray(es) && es.length === 3 && STAFF_TEXT.every((n) => es.some((x) => x.name === n)) && Array.isArray(as) && as.length === 3 && JSON.parse(scan.eng1.engProjectGet).data.pmEmp === '', '[權限] 工與管理者：engMe.staff 是工程部三位同仁；專案有 pmEmp（沒指定＝空字串）', es);
+  const hvE = JSON.parse(scan.eng1.engMe).data.hvList, hvA = JSON.parse(scan.admin.engMe).data.hvList;
+  ok(Array.isArray(hvE) && hvE.length === 12 && hvE.every((x) => Object.keys(x).sort().join() === 'area,name') && Array.isArray(hvA) && hvA.length === 12, '[權限] 工與管理者：engMe.hvList 是預設點交清單 12 項 {area, name}', hvE);
   ok(JSON.parse(scan.eng1.engMe).data.docCats.length === 4 && JSON.parse(scan.admin.engMe).data.canUpload === true, '[權限] 工：engMe 有圖面分類；管理者可以上傳');
 }
 

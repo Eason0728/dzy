@@ -346,6 +346,57 @@ const sumOf = (d) => d.sum;
 }
 
 // ════════════════════════════════════════════════════════════════════
+// 4b. 最後一站（開幕）要前面各站都完成才能標完成（2026-12-25 工程部驗收；spec M 節「替主管做的決定」）。只擋第 8 站
+// ════════════════════════════════════════════════════════════════════
+{
+  const { w, P, setup, mkProj, get, snap } = fresh();
+  setup();
+  const plans = ['2026-10-01', '2026-10-05', '2026-10-10', '2026-10-15', '2026-10-20', '2026-10-25', '2026-11-01', '2026-11-10'];
+  const oid = mkProj({ id: nid('EP'), store_name: '示範開幕店', plans });
+  const done = (idx, d) => P('engStationDone', { project_id: oid, idx, done: d === undefined ? plans[idx - 1] : d, ver: get(oid).ver });
+  const BLOCK = /前面還有站沒完成，不能標開幕/;
+  // 直接打後端：前面一站都沒完成就標第 8 站 → 擋下、整個資料不變、專案沒變已開幕
+  const s0 = snap();
+  const e1 = done(8);
+  ok(e1.ok === false && e1.error === 'earlier_open' && BLOCK.test(e1.message) && /簽約、圖面定稿/.test(e1.message) && snap() === s0 && get(oid).opened === false && get(oid).stations[7].done === '', '[engStationDone] 前面都沒完成就標第 8 站 → earlier_open＋白話 message，全表快照不變、專案沒有變已開幕', e1);
+  // 其他站不受影響：前面沒完成也能先標第 7 站、第 3 站（工地會交錯）
+  ok(done(7).ok && get(oid).stations[6].done === plans[6], '[engStationDone] 其他站不加順序限制：第 7 站先標完成可以');
+  ok(done(3).ok && get(oid).stations[2].done === plans[2], '[engStationDone] 其他站不加順序限制：第 3 站先標完成可以');
+  ok(done(7, '').ok && done(3, '').ok, '[engStationDone] （前置）把第 7、3 站取消完成');
+  for (const i of [1, 2, 3, 4]) ok(done(i).ok, '[engStationDone] （前置）第 ' + i + ' 站完成');
+  const s1 = snap();
+  const e2 = done(8);
+  ok(e2.error === 'earlier_open' && /點交、教育訓練、試營運/.test(e2.message) && snap() === s1, '[engStationDone] 前 4 站完成、還缺 5～7 → 擋下並列出站名，全表快照不變', e2);
+  // 第 5 站要先把點交做完（原本的擋點照舊）
+  ok(done(5).error === 'handover_open', '[engStationDone] 點交沒做完，第 5 站仍擋 handover_open（原本規則不變）');
+  const hs = P('engHvStart', { project_id: oid, ver: get(oid).ver, items: [{ area: '吧台', name: '檯面' }], req_id: 'ob-hs' });
+  ok(hs.ok, '[engHvStart] （前置）開始點交', hs);
+  const it = hs.data.project.handover.items[0];
+  ok(P('engHvItemCheck', { id: it.id, ver: it.ver, result: 'ok', photos: [w.upload('eng1')] }).ok, '[engHvItemCheck] （前置）點交唯一一項確認');
+  ok(done(5).ok && done(6).ok, '[engStationDone] （前置）第 5、6 站完成');
+  const s2 = snap();
+  const e3 = done(8);
+  ok(e3.error === 'earlier_open' && /（還沒完成：試營運）/.test(e3.message) && snap() === s2 && get(oid).opened === false, '[engStationDone] 只剩第 7 站沒完成 → 還是擋，message 只列試營運', e3);
+  ok(done(7).ok, '[engStationDone] （前置）第 7 站完成');
+  const ok8 = done(8);
+  ok(ok8.ok && ok8.data.project.opened === true && ok8.data.project.stations[7].done === plans[7], '[engStationDone] 前 7 站都完成 → 第 8 站可以標完成、專案變已開幕', ok8);
+  // 取消完成再完成：前面還是都完成 → 不受影響
+  const c8 = done(8, '');
+  ok(c8.ok && c8.data.project.opened === false && c8.data.project.stations[7].done === '', '[engStationDone] 取消第 8 站完成：不受限制');
+  const again = done(8);
+  ok(again.ok && again.data.project.opened === true, '[engStationDone] 取消後再標第 8 站完成：前面都完成 → 照樣可以（不受影響）', again);
+  // 同一天重送＝什麼都不做（照舊 noop，不被新規則擋）
+  const s3 = snap();
+  ok(done(8).ok && snap() === s3, '[engStationDone] 第 8 站已完成、同一天重送 → 照舊成功且什麼都沒改');
+  // 開幕已完成後取消前面某站：照舊不受限制（不連動）；但之後要重新標開幕就得先把那一站補回來
+  ok(done(4, '').ok, '[engStationDone] 開幕完成後取消第 4 站：不受限制');
+  ok(done(8, '').ok, '[engStationDone] （前置）取消第 8 站');
+  const s4 = snap();
+  ok(done(8).error === 'earlier_open' && /設備進場/.test(done(8).message) && snap() === s4, '[engStationDone] 第 4 站被取消後再標開幕 → 擋下，指出設備進場');
+  ok(done(4).ok && done(8).ok, '[engStationDone] 補回第 4 站完成後，開幕又可以標');
+}
+
+// ════════════════════════════════════════════════════════════════════
 // 5. 待辦與檢核表範本
 // ════════════════════════════════════════════════════════════════════
 {

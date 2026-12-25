@@ -474,6 +474,7 @@ function handleEngMe_(token) {
     limits: { partBytes: 184320, photoMax: 184320, docMax: 20971520 }
   };
   if (r.edit) info.staff = engStaffList_(c);   // 負責工程師選單用；營、財不算也不給（ENG_FIELDS.me 只有工有 staff）
+  if (r.edit) info.hvList = ENG_HV_DEFAULT.map(function (x) { return { area: x.area, name: x.name }; });   // 「先看點交清單」用：開始點交時會建的預設項目（營、財不給）
   var data = engViewMe_(c.roles, info);   // 營、財不給 trades、docCats、limits，canUpload＝false（修正單 10；由 EngCalc 裁）
   if (!data) return engFail_('forbidden', '你沒有新店工程的權限');
   return { ok: true, data: data };

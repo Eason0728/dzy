@@ -66,6 +66,8 @@ ${SC} :is(button,a,[role="button"],input,select,textarea):focus-visible{outline:
 .eng-row-chev{grid-column:4;grid-row:1 / span 2;align-self:center;width:18px;height:18px;margin:0 -6px 0 6px;color:${FAINT}}
 .eng-row-chev .eng-ic{width:18px;height:18px}
 .eng-row-below{grid-column:1 / -1;grid-row:3;display:flex;flex-direction:column;gap:10px;min-width:0;margin-top:10px}
+.eng-tr .eng-row-below{margin-top:2px}
+.eng-row-todo{font-size:${f(14)};color:var(--muted);line-height:1.45;font-variant-numeric:tabular-nums}
 .eng-row.is-act{min-height:62px;cursor:pointer}
 .eng-row.is-act:active{background:${PRESS}}
 .eng-row.is-act:focus-visible{outline-offset:-2px}
@@ -152,7 +154,7 @@ ${SC} .eng-search-i:focus{outline:none;border-color:var(--brand);box-shadow:0 0 
 button.eng-step-b{min-height:56px;cursor:pointer}
 button.eng-step-b:active{background:${PRESS}}
 button.eng-step-b:focus-visible{outline-offset:-2px}
-.eng-step-dot{grid-column:1;grid-row:1 / span 2;align-self:start;display:grid;place-items:center;width:20px;height:20px;margin-top:var(--eng-dot);border:1.75px solid ${FAINT};border-radius:50%;color:var(--card)}
+.eng-step-dot{grid-column:1;grid-row:1 / span 2;align-self:start;display:grid;place-items:center;width:20px;height:20px;margin-top:var(--eng-dot);border:2px solid var(--eng-ring);border-radius:50%;color:var(--card)}
 .eng-step-dot .eng-ic{width:13px;height:13px;stroke-width:3}
 .eng-step.is-done .eng-step-dot{border-color:var(--ok);background:var(--ok)}
 .eng-step.is-now .eng-step-dot{border:2px solid var(--brand)}
@@ -171,7 +173,7 @@ button.eng-step-b:focus-visible{outline-offset:-2px}
 
 /* ───────── 打勾的圓圈：按鈕 44，圓圈 26 ───────── */
 .eng-check{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:50%;background:none;color:var(--card);cursor:pointer}
-.eng-check-c{display:grid;place-items:center;width:26px;height:26px;border:1.75px solid ${FAINT};border-radius:50%;background:var(--card);transition:background-color .15s ease,border-color .15s ease,transform .1s ease}
+.eng-check-c{display:grid;place-items:center;width:26px;height:26px;border:2px solid var(--eng-ring);border-radius:50%;background:var(--card);transition:background-color .15s ease,border-color .15s ease,transform .1s ease}
 .eng-check-c .eng-ic{width:16px;height:16px;stroke-width:2.75;opacity:0;transition:opacity .15s ease}
 .eng-check.is-on .eng-check-c{border-color:var(--ok);background:var(--ok)}
 .eng-check.is-on .eng-check-c .eng-ic{opacity:1}
@@ -192,10 +194,13 @@ button.eng-step-b:focus-visible{outline-offset:-2px}
 .eng-empty-t{font-size:${f(18)};font-weight:700;line-height:1.4}
 .eng-empty-s{max-width:30em;font-size:${f(14)};color:var(--muted);line-height:1.5}
 .eng-empty .btn{margin-top:10px}
+.eng-empty .eng-acts{margin-top:10px;justify-content:center;align-self:stretch}
+.eng-empty .eng-acts > .btn{margin-top:0}
 .eng-none{padding:24px 16px;font-size:${f(14)};color:var(--muted);text-align:center}
 .eng-note{padding:10px 14px;border-radius:10px;background:var(--brand-light);font-size:${f(14)};line-height:1.5;overflow-wrap:anywhere}
 .eng-note.is-bad{background:var(--danger-light)}
 .eng-note.is-warn{background:var(--warn-light)}
+.eng-hint{margin:0;padding:0 4px;font-size:${f(13)};color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 .eng-ro{margin-top:4px;padding:0 16px;font-size:${f(13)};color:var(--muted);text-align:center}
 
 /* ───────── 按鈕、文字連結 ───────── */
@@ -258,6 +263,8 @@ ${SC} .eng-btn.is-text{padding:0 10px;border-color:transparent;background:none;c
   .eng-link:hover,.eng-back:hover{text-decoration:underline;text-underline-offset:3px}
   .eng-card > .eng-link:hover{text-decoration:none}
 }
+/* 滑鼠停在上面時 :hover 的底色（同樣的權重、寫在後面）會蓋掉 :active，所以按下去的底色要寫在 hover 之後 */
+.eng-row.is-act:active,.eng-tr.is-act:active,button.eng-step-b:active,.eng-card > .eng-link:active{background:${PRESS}}
 
 @media (min-width:861px){
   .eng-card{box-shadow:var(--shadow);border:1px solid ${H}}
@@ -383,9 +390,18 @@ ${SC} .btn.eng-btn:disabled{border-color:transparent;background:var(--card);colo
 ${SC} .btn.eng-btn.is-outline{border:1.5px solid var(--brand);background:var(--card);color:var(--brand)}
 ${SC} .btn.eng-btn.is-tonal{border:1.5px solid transparent;background:var(--brand-light);color:var(--brand)}
 ${SC} .btn.eng-btn{min-height:46px;padding:6px 14px;gap:6px}
+/* 按下去要有反應：白底框線、淡藍底、實心主色按鈕原本只有平台的 :hover（手機點了才亮、放開還留著），補 :active */
+${SC} .btn.eng-btn:active:not(:disabled){transform:scale(.97)}
+${SC} .btn.eng-btn.is-line:active:not(:disabled),${SC} .btn.eng-btn.is-outline:active:not(:disabled){background:color-mix(in srgb, var(--ink) 9%, var(--card))}
+${SC} .btn.eng-btn.is-tonal:active:not(:disabled){background:color-mix(in srgb, var(--brand) 22%, var(--brand-light))}
+${SC} .btn.btn-primary.eng-btn:active:not(:disabled){background:var(--brand-dark);border-color:var(--brand-dark)}
+${SC} .btn.eng-btn.is-text:active:not(:disabled){background:${PRESS}}
 .eng-btn .eng-ic{margin:0 0 0 -2px}
 
 @media (min-width:861px){
+  /* 電腦寬度：這一站的兩顆按鈕只佔需要的寬度，不拉成整列（手機仍是滿寬、平分） */
+  .eng-tl-a{grid-template-columns:auto minmax(0,max-content);justify-content:start}
+  .eng-empty .eng-acts > .btn{flex:0 1 auto}
   .eng-fbody{max-width:680px}
   .eng-cg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
   .eng-tray{grid-template-columns:repeat(var(--n),minmax(0,1fr));border:1px solid ${H};box-shadow:var(--shadow)}

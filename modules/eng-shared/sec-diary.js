@@ -4,6 +4,8 @@ import * as U from './ui.js';
 import * as C from './calc.js';
 
 const wroteToday = (p, v) => !!(p.diary && p.diary[0] && p.diary[0].date === v.today);
+/** 底部那一列會不會出現（會的話，「今天還沒寫」就只在那一列講，頁面上不重複） */
+const hasFooter = (p, v) => !!(v.edit && p.live && p.diary && !wroteToday(p, v));
 
 export default {
   id: 'diary', name: '施工日誌', short: '日誌',
@@ -13,13 +15,12 @@ export default {
   page(p, v) {
     const list = p.diary;
     if (!list.length) return U.empty('還沒有日誌', '進場施工後，每天寫一篇：點工種、拍照就好', v.edit && p.live ? U.btn('寫今天的日誌', 'diary-new', { kind: 'primary' }) : '');
-    return U.lead(wroteToday(p, v) ? '今天寫過了' : `今天 ${C.d(v.today)} 還沒寫`)
-      + U.card(list.map((e) => U.band(C.d(e.date), U.esc(e.by))
+    return (hasFooter(p, v) ? '' : U.lead(wroteToday(p, v) ? '今天寫過了' : `今天 ${C.dw(v.today)}還沒寫`))
+      + U.card(list.map((e) => U.band(C.dw(e.date), U.esc(e.by))
         + `<div class="eng-pad"><b>${U.esc((e.trades || []).join('、'))}</b>${e.text ? `<p>${U.esc(e.text)}</p>` : ''}${e.issue ? `<p>${U.bad('狀況：' + U.esc(e.issue))}</p>` : ''}${U.thumbs(e.photos)}${v.edit ? `<div class="eng-pad-a">${U.link('改這篇的字', 'diary-edit', { 'data-did': e.id })}</div>` : ''}</div>`).join(''));
   },
   footer(p, v) {
-    if (!v.edit || !p.live || !p.diary) return null;
-    return wroteToday(p, v) ? null : { note: `今天 ${C.d(v.today)} 還沒寫日誌`, html: U.btn('寫今天的日誌', 'diary-new', { kind: 'primary' }) };
+    return hasFooter(p, v) ? { note: `今天 ${C.dw(v.today)}還沒寫日誌`, html: U.btn('寫今天的日誌', 'diary-new', { kind: 'primary' }) } : null;
   },
   async on(act, el, env) {
     if (act === 'diary-new') { env.nav({ id: env.p.id, tab: 'diary', form: 'diary-new' }); return true; }

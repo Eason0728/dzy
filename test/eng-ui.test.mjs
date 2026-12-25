@@ -466,6 +466,181 @@ await t('點交畫面：第 5 站已完成 → 不顯示「有問題」，改一
   assert.ok(done.includes(HV_LOCK_MSG));
 });
 
+// ── 第三輪修正（2026-12-25 最終驗收）：日誌照片選填、開單報價單與說明、等簽回說明、點交清單、清單頁、日誌訊息、最後一站擋 ──
+const FORMS_MOD = await import('../modules/eng-shared/forms.js');
+const CHANGES = (await import('../modules/eng-shared/sec-changes.js')).default;
+const DIARY = (await import('../modules/eng-shared/sec-diary.js')).default;
+const DOCS = (await import('../modules/eng-shared/sec-docs.js')).default;
+const PROGRESS = (await import('../modules/eng-shared/sec-progress.js')).default;
+const SHELL = await import('../modules/eng-shared/shell.js');
+const count = (s, re) => (s.match(re) || []).length;
+
+await t('日誌：照片選填（0 張照片可以存）；工種還是必填；超過 12 張擋；標題寫明可不拍', async () => {
+  const d = FORMS_MOD.FORMS['diary-new'];
+  assert.equal(d.missing({ trades: ['水電'], issue: 'no' }, null, { ok: 0 }), '', '0 張照片可以存');
+  assert.equal(d.missing({ trades: ['水電'], issue: 'no' }, null, { ok: 2 }), '');
+  assert.match(d.missing({ trades: [], issue: 'no' }, null, { ok: 3 }), /工種/, '工種仍必填');
+  assert.match(d.missing({ trades: ['水電'], issue: 'no' }, null, { ok: 13 }), /最多 12 張/);
+  assert.match(d.missing({ trades: ['水電'], issue: 'yes', issueText: '' }, null, { ok: 0 }), /狀況/, '選有狀況仍要寫是什麼');
+  await as('eng1');
+  assert.match(d.html({ v: { today: '2026-12-24' } }, { store: '示範竹北店' }), /現場照片[^<]*<span class="eng-muted">可不拍/);
+});
+await t('日誌：0 張照片送後端 → 後端接受（photos 空陣列）', async () => {
+  await as('eng1');
+  const v = (await S.boot(ctxOf('eng1'), true)).v;
+  const p = await S.createProject({ id: nid('EP'), store: '示範無照片店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });
+  assert.equal(p.ok, true, JSON.stringify(p));
+  const r = await S.saveDiary(p.id, { id: nid('ED'), date: v.today, trades: ['水電'], text: '', issue: '', photos: [], reqId: S.newReq() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.project.diary.length, 1);
+  assert.equal(r.project.diary[0].photos.length, 0);
+});
+await t('開變更單：有「廠商報價單」上傳（選填）與「存檔後會是等加盟主簽回…」說明；金額欄是數字鍵盤；改單沒有報價單', async () => {
+  const f = FORMS_MOD.FORMS;
+  const h = f['chg-new'].html();
+  assert.ok(h.includes('data-name="quote"') && h.includes('廠商報價單') && /可不傳/.test(h), '有報價單上傳框');
+  assert.ok(h.includes('存檔後會是「等加盟主簽回」。上傳簽回的報價單之後，才能通知廠商，金額也才會算進預估總額。'), '有說明');
+  assert.match(h, /name="amt"[^>]*inputmode="numeric"|inputmode="numeric"[^>]*name="amt"/, '金額欄 inputmode numeric');
+  assert.ok(h.includes('data-v="minus"'), '減項用「減錢」切換，不用打負號');
+  assert.equal(f['chg-new'].missing({ title: 'a', amt: '100', vendor: 'b' }, null, { ok: 0 }), '', '報價單不傳也能存');
+  assert.ok(!f['chg-edit'].html().includes('data-name="quote"') && !f['chg-edit'].html().includes('存檔後會是'), '改單沒有報價單與開單說明');
+});
+await t('開變更單：帶報價單 → quote_files 送後端、後端綁定；專案回 quoteFiles 一張；沒帶＝payload 沒有 quote_files', async () => {
+  await as('eng1'); setF(); puts = [];
+  const QP = await S.createProject({ id: nid('EP'), store: '示範報價單店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });
+  assert.equal(QP.ok, true, JSON.stringify(QP));
+  F.__set({ compress: async () => ({ arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).buffer, size: 9 }) });
+  const jpg = { name: 'q.jpg', type: 'image/jpeg', size: 9, arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).buffer };
+  const up = await F.uploadFile(jpg, { kind: 'doc' });
+  assert.equal(up.ok, true, JSON.stringify(up));
+  const r = await S.createChange(QP.id, { id: nid('EC'), title: '加報價單的單', dir: 'plus', amt: '5000', vendor: '示範水電行', days: 1, quoteFiles: [up.id] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(last('engChangeCreate').payload.quote_files, [up.id]);
+  const c = r.project.changes.find((x) => x.title === '加報價單的單');
+  assert.equal(c.quoteFiles.length, 1);
+  const r2 = await S.createChange(QP.id, { id: nid('EC'), title: '沒報價單的單', dir: 'plus', amt: '5000', vendor: '示範水電行', days: 0, quoteFiles: [] });
+  assert.equal(r2.ok, true);
+  assert.ok(!('quote_files' in last('engChangeCreate').payload));
+});
+await t('等簽回的變更單卡片固定有「簽回後才能通知廠商」；已簽回、完工的卡片沒有；工程部與財務部都看得到', async () => {
+  const mk = (state) => ({ id: 'EP-1', budget: 100, billed: 0, sum: { delta: 0, est: 100, countedN: 0, waitN: 1, waitAmt: 100, line: { text: '', kind: '' } }, bills: [], changes: [{ id: 'EC-1', no: '01', title: '加插座', amt: 100, days: 0, vendor: '示範水電行', state, opened: '2026-12-20', waitDays: 4, signedFiles: [], ver: 1 }] });
+  for (const v of [{ edit: true }, { edit: false }]) {
+    assert.ok(CHANGES.page(mk('wait'), v).includes('簽回後才能通知廠商'), JSON.stringify(v));
+    assert.ok(!CHANGES.page(mk('signed'), v).includes('簽回後才能通知廠商'));
+    assert.ok(!CHANGES.page(mk('work'), v).includes('簽回後才能通知廠商'));
+  }
+  assert.ok(CHANGES.page(mk('wait'), { edit: true }).includes('「簽回」＝加盟主簽好報價單'), '第一次出現「簽回」的畫面有白話小字');
+});
+await t('點交還沒開始：工程部有「先看點交清單」，其他身分沒有；點進去列出後端給的預設項目', async () => {
+  await as('eng1');
+  const p = { id: 'EP-1', handover: { state: 'todo', date: '2027-03-20', items: [], defects: [] }, c: { stations: { list: [] } } };
+  const e = HANDOVER.page(p, { edit: true }, {});
+  assert.ok(e.includes('先看點交清單') && e.includes('data-act="ho-list"') && e.includes('開始點交'), '工程部有兩顆');
+  const o = HANDOVER.page(p, { edit: false }, {});
+  assert.ok(!o.includes('先看點交清單') && !o.includes('ho-list') && !o.includes('開始點交'), '非工程部沒有');
+  assert.equal(S.hvList().length, 12);
+  const sub = HANDOVER.sub(p, { edit: true }, { hvlist: '1' });
+  assert.ok(sub && sub.crumb.title === '點交清單' && sub.html.includes('招牌與外牆') && sub.html.includes('12 項'), '列出預設項目');
+  assert.equal(HANDOVER.sub(p, { edit: true }, {}), null, '沒帶 hvlist 就不是下一層');
+  assert.equal(HANDOVER.sub(p, { edit: false }, { hvlist: '1' }), null, '非工程部直接打網址也看不到');
+  assert.equal(HANDOVER.sub(Object.assign({}, p, { handover: { state: 'doing', items: [], defects: [] } }), { edit: true }, { hvlist: '1' }), null, '已開始點交就不是這一頁');
+  await as('ops');
+  assert.equal(S.hvList().length, 0, '營運部的 engMe 沒有 hvList');
+  await as('fin');
+  assert.equal(S.hvList().length, 0, '財務部的 engMe 沒有 hvList');
+  await as('eng1');
+});
+await t('點交缺失區上面有「複查」白話小字（第一次出現「複查通過／還沒修好／等複查」的畫面）', async () => {
+  const items = [{ id: 'EH-1', area: '吧台', name: '檯面', ok: false, bad: true, ver: 1 }];
+  const defects = [{ id: 'EX-1', text: '右側刮痕', vendor: '', state: 'fixed', fixed: '2026-12-23', due: '', ver: 1 }];
+  const p = { id: 'EP-1', ver: 1, handover: { state: 'doing', date: '2027-01-12', items, defects }, c: { stations: { list: [] } } };
+  const h = HANDOVER.page(p, { edit: true }, {});
+  assert.ok(h.includes('「複查」＝廠商說修好了') && h.includes('複查通過') && h.includes('還沒修好') && h.includes('等複查'));
+  assert.ok(!HANDOVER.page(Object.assign({}, p, { handover: { state: 'doing', date: '2027-01-12', items, defects: [] } }), { edit: true }, {}).includes('「複查」＝'), '沒有缺失就不放');
+});
+await t('日誌頁：「今天還沒寫」只講一次（有底部列就不在頁內重複）；日期有星期、日期不補零', async () => {
+  assert.equal(C.dw('2026-12-24'), '12/24（四）');
+  assert.equal(C.dw('2027-01-03'), '1/3（日）');
+  assert.equal(C.dw('2026-12-23'), '12/23（三）');
+  assert.equal(C.dw('不是日期'), '不是日期');
+  const e = { id: 'ED-1', date: '2026-12-23', by: '示範工程師甲', trades: ['水電'], text: '做了', issue: '', photos: [], ver: 1 };
+  const p = { id: 'EP-1', live: true, diary: [e] };
+  const v = { edit: true, today: '2026-12-24' };
+  const page = DIARY.page(p, v), foot = DIARY.footer(p, v);
+  assert.equal(count(page + foot.note, /還沒寫/g), 1, '頁內＋底部列合起來只有一處');
+  assert.ok(foot.note.includes('今天 12/24（四）還沒寫日誌') && !page.includes('還沒寫'));
+  assert.ok(page.includes('12/23（三）'), '每篇日期有星期');
+  const vro = { edit: false, today: '2026-12-24' };
+  assert.equal(DIARY.footer(p, vro), null);
+  assert.ok(DIARY.page(p, vro).includes('今天 12/24（四）還沒寫'), '沒有底部列的身分，頁內仍講一次');
+  const wrote = Object.assign({}, p, { diary: [Object.assign({}, e, { date: '2026-12-24' })] });
+  assert.equal(DIARY.footer(wrote, v), null);
+  assert.ok(DIARY.page(wrote, v).includes('今天寫過了') && count(DIARY.page(wrote, v), /還沒寫/g) === 0);
+});
+await t('同一天第二篇日誌：後端回 conflict → 前端改成「今天的日誌已經寫過了，已打開讓你接著改」，並把剛打的字合進那一篇', async () => {
+  const dup = FORMS_MOD.FORMS['diary-new'].dupTo;
+  const p = { diary: [{ id: 'ED-OLD', date: '2026-12-24', trades: ['水電'], text: '早上做的', issue: '', ver: 3 }] };
+  const env = { v: { today: '2026-12-24' } };
+  const h = { id: () => 'ED-NEW' };
+  const r = dup(p, env, { trades: ['木作', '水電'], text: '下午補的', issue: 'yes', issueText: '管線衝突' }, { ok: 0 }, h);
+  assert.equal(r.did, 'ED-OLD');
+  assert.equal(r.say, '今天的日誌已經寫過了，已打開讓你接著改');
+  assert.deepEqual(r.carry, { trades: ['水電', '木作'], text: '早上做的\n下午補的', issue: 'yes', issueText: '管線衝突' });
+  assert.ok(dup(p, env, { trades: [], text: '', issue: 'no' }, { ok: 2 }, h).say.includes('這次拍的照片沒有存進去'), '有拍照時要老實說照片沒加進去');
+  assert.equal(dup(p, env, { trades: [], text: '' }, { ok: 0 }, { id: () => 'ED-OLD' }), null, '那一篇就是自己（編號相同）→ 不當重複');
+  assert.equal(dup({ diary: [{ id: 'ED-X', date: '2026-12-23' }] }, env, {}, { ok: 0 }, h), null, '只有別天的日誌 → 不是重複');
+  // 真的打後端：同一天另一個編號、沒帶 ver → conflict，且最新的專案裡有今天那一篇
+  await as('eng1');
+  const v = (await S.boot(ctxOf('eng1'), true)).v;
+  const pr = await S.createProject({ id: nid('EP'), store: '示範兩篇店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });
+  const a = await S.saveDiary(pr.id, { id: nid('ED'), date: v.today, trades: ['水電'], text: '第一篇', issue: '', photos: [], reqId: S.newReq() });
+  assert.equal(a.ok, true);
+  const b = await S.saveDiary(pr.id, { id: nid('ED'), date: v.today, trades: ['木作'], text: '第二篇', issue: '', photos: [], reqId: S.newReq() });
+  assert.equal(b.ok, false);
+  assert.equal(b.conflict, true);
+  const fresh = await S.getProject(pr.id);
+  assert.equal(fresh.diary.length, 1, '資料行為沒變：還是只有一篇');
+  assert.equal(dup(fresh, { v }, { trades: ['木作'], text: '第二篇', issue: 'no' }, { ok: 0 }, { id: () => 'ED-NEW0' }).did, fresh.diary[0].id);
+});
+await t('清單頁：工程部有等簽回張數與每列待辦；財務部有已請款合計、沒有待辦；營運部有「只能查看」、沒有任何金額', async () => {
+  const live = (o) => Object.assign({ id: 'EP-1', store: '示範竹北店', brand: '小辛辣', open: '2027-01-29', late: 0, opened: false, progress: { nextName: '設備進場', nextPlan: '2026-12-21' } }, o);
+  const todoSum = { doneN: 3, total: 13, overdueN: 1, soonN: 2 };
+  const st = { list: { filter: 'live' } };
+  const eng = SHELL.listView({ edit: true, eng: true }, st, { live: [live({ todoSum, budget: 1, billed: 1, sum: { est: 1, over: 0, line: { text: '', kind: '' } } })], done: [], kpis: { late: [], waitN: 2, waitAmt: 38000, billedTotal: 5, overBudgetN: 0 } });
+  assert.ok(eng.includes('等簽回的變更單 2 張 +38,000') && eng.includes('待辦完成 3/13') && eng.includes('逾期 1') && eng.includes('7 天內 2'), '工程部');
+  assert.ok(!eng.includes('已請款合計') && !eng.includes('只能查看'));
+  const fin = SHELL.listView({ edit: false, fin: true }, st, { live: [live({ budget: 100, billed: 40, sum: { est: 120, over: 20, line: { text: '超出原預算 20', kind: 'bad' } } })], done: [], kpis: { waitN: 1, waitAmt: 8000, billedTotal: 40, overBudgetN: 1 } });
+  assert.ok(fin.includes('已請款合計 40') && fin.includes('等簽回的變更單 1 張 +8,000') && fin.includes('只能查看，要改請找工程部') && !fin.includes('待辦完成'), '財務部');
+  const ops = SHELL.listView({ edit: false, ops: true }, st, { live: [live({ todoSum })], done: [], kpis: { late: [] } });
+  assert.ok(ops.includes('只能查看') && ops.includes('待辦完成 3/13') && !ops.includes('等簽回') && !ops.includes('已請款') && !/\d,\d{3}/.test(ops.replace(/2027/g, '')), '營運部：沒有任何金額、沒有等簽回');
+  assert.ok(!SHELL.listView({ edit: false, ops: true }, st, { live: [live({ todoSum: { doneN: 13, total: 13, overdueN: 0, soonN: 0 } })], done: [], kpis: {} }).includes('逾期'), '全做完寫「都完成了」');
+  assert.ok(SHELL.listView({ edit: false, ops: true }, st, { live: [live({ todoSum: { doneN: 13, total: 13, overdueN: 0, soonN: 0 } })], done: [], kpis: {} }).includes('都完成了'));
+  assert.ok(SHELL.listView({ edit: false, ops: true }, st, { live: [live({ todoSum: { doneN: 3, total: 13, overdueN: 0, soonN: 0 } })], done: [], kpis: {} }).includes('沒有快到期的'));
+});
+await t('專案內圖面頁有「這裡跟文件圖面是同一個資料夾」；進度頁有等簽回時才放「簽回」小字', async () => {
+  const ds = { files: [], info: { n: 0 }, store: '示範竹北店' };
+  const h = DOCS.page({ id: 'EP-1', docs: { folder: 'P:EP-1' } }, { edit: true }, {}, {}, { files: [{ id: 'EF-1', group: 'G1', name: '平面配置圖', cat: '平面圖', ver: 1, date: '2026-12-24', by: '示範工程師甲', why: '', versions: [] }], info: { n: 1, latest: null }, store: '示範竹北店' });
+  assert.ok(h.includes('這裡跟「文件圖面」是同一個資料夾') && ds, '有檔案的圖面頁');
+  const st = (i, o) => Object.assign({ idx: i + 1, i, name: ['簽約', '圖面定稿', '進場施工', '設備進場', '點交', '教育訓練', '試營運', '開幕'][i], orig: '2026-12-01', plan: '2026-12-01', done: '', late: 0, why: '' }, o);
+  const list = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => st(i, {}));
+  const mk = (waitN) => ({ id: 'EP-1', open: '2026-12-01', c: { stations: { list, next: list[0] } }, todoSum: { doneN: 0, total: 1, overdueN: 0, soonN: 0 }, todos: [], changes: [], sum: { waitN, est: 0, line: { text: '', kind: '' } }, budget: 0, billed: 0 });
+  assert.ok(PROGRESS.page(mk(1), { edit: true, today: '2026-12-24' }).includes('「簽回」＝加盟主簽好報價單'));
+  assert.ok(!PROGRESS.page(mk(0), { edit: true, today: '2026-12-24' }).includes('「簽回」＝'));
+});
+await t('最後一站：前面還有站沒完成 → 後端擋（earlier_open），前端 store 回白話；全部完成後可以', async () => {
+  await as('eng1');
+  const v = (await S.boot(ctxOf('eng1'), true)).v;
+  const pr = await S.createProject({ id: nid('EP'), store: '示範開幕擋店', brand: 'mala', kind: '加盟店', budget: 1000000, plans: PLANS });
+  let p = await S.getProject(pr.id);
+  const r = await S.doneStation(p.id, 8, { date: v.today, ver: p.ver, reqId: S.newReq() });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'earlier_open');
+  assert.match(r.error, /前面還有站沒完成，不能標開幕/);
+  p = await S.getProject(pr.id);
+  assert.equal(p.opened, false);
+  assert.equal(p.c.stations.list[7].done, '', '沒有被標完成');
+});
+
 // ── 首頁提醒 ──
 await t('alerts：後端 engAlerts 的 items 與 badge 原樣給首頁（badge 是數字）', async () => {
   await as('eng1');

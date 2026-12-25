@@ -54,7 +54,8 @@
  *       op ＝ {kind:'plan'|'done', idx:1–8, value:'YYYY-MM-DD'|''（done 空＝取消完成）, reason, handoverState?:'todo'|'doing'|'done',
  *              leak?:{owners:[名字], vendors:[廠商名]}}               // reason 會過 engTextLeak_
  *       只有 kind 'plan' 會推後面的站與待辦；kind 'done' 不論早晚都不推（晚完成只記該站 late 與原因）。
- *       錯誤碼：bad_request、bad_date、station_done、station_order、reason_required、handover_open、ops_text_leak。
+ *       錯誤碼：bad_request、bad_date、station_done、station_order、reason_required、handover_open、earlier_open（第 8 站標完成時前面還有站沒完成）、ops_text_leak。
+ *   engLastStationGate_(stations) → null | earlier_open 錯誤        // 第 8 站標完成的前置檢查（engShift_ 內部呼叫；只擋最後一站）
  *   engTodoAnchor_(stations, due, anchorIdx?) → {anchor_idx, offset_days}
  *       沒給 anchorIdx＝新增：錨站＝當時下一個未完成站（全完成＝第 8 站）；給了＝手動改 due：錨站不變、重算 offset。
  *   engVerCheck_(row, ver, reqId[, actor]) → {ok:true} | {ok:true, replay:true} | 錯誤 conflict   // ver 沒帶也算不符（修正單 3）
@@ -291,6 +292,14 @@ function engReasonCheck_(reason, leakCtx) {
   return { ok: true, reason: r };
 }
 
+/** 最後一站（第 8 站＝開幕）要前面 1～7 站都完成才能標完成（2026-12-25 工程部驗收，M 節替主管做的決定）。只管最後一站；其他站不要求順序。
+ *  回 null＝可以；否則回 earlier_open 錯誤（白話、帶還沒完成的站名） */
+function engLastStationGate_(stations) {
+  var open = engCopyStations_(stations).filter(function (x) { return x.idx < 8 && !x.done; });
+  if (!open.length) return null;
+  return engErr_('earlier_open', '前面還有站沒完成，不能標開幕（還沒完成：' + open.map(function (x) { return ENG_STATION_NAMES[x.idx - 1]; }).join('、') + '）');
+}
+
 function engShift_(stations, todos, op, today) {
   op = op || {};
   var idx = Number(op.idx);
@@ -356,6 +365,7 @@ function engShift_(stations, todos, op, today) {
   if (value > today) return engErr_('bad_date', '完成日不能晚於今天');
   if (prev && prev.done && value < prev.done) return engErr_('station_order', '不能早於前一站完成日（' + engMD_(prev.done) + '）');
   if (idx === 5 && op.handoverState !== 'done') return engErr_('handover_open', '點交還沒完成（每項確認、缺失都複查通過）');
+  if (idx === 8) { var gap = engLastStationGate_(next); if (gap) return gap; }   // 最後一站（開幕）：前面各站都完成才能標；其他站順序不限（工地會交錯）
   var diff = engDays_(s.plan, value);
   if (diff === null) diff = 0;
   // 規格待釐清（已記 spec N5）：修正單 16 只說標完成不推；晚完成仍要原因、記該站 late。
@@ -554,7 +564,7 @@ var ENG_FIELDS = (function () {
     diary: { edit: ['id', 'date', 'by', 'trades', 'text', 'photos', 'issue', 'ver'], ops: [], fin: [] },
     hvItem: { edit: ['id', 'seq', 'area', 'name', 'result', 'ok', 'bad', 'photos', 'checkedBy', 'checkedAt', 'ver'], ops: [], fin: [] },
     defect: { edit: ['id', 'itemId', 'text', 'vendor', 'due', 'photos', 'fixed', 'fixedPhotos', 'closed', 'closedBy', 'note', 'state', 'ver'], ops: [], fin: [] },
-    me: { edit: me.concat(['trades', 'docCats', 'limits', 'staff']), ops: me, fin: me }
+    me: { edit: me.concat(['trades', 'docCats', 'limits', 'staff', 'hvList']), ops: me, fin: me }
   };
 })();
 

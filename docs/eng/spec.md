@@ -40,7 +40,7 @@
 
 | action | 讀寫 | 權限 | 輸入 | 輸出 |
 |---|---|---|---|---|
-| engMe | 讀 | 任一 eng 碼 | — | today, roles{edit,ops,fin}, isAdmin, canUpload, live, **liveAt**（`YYYY-MM-DD`，按「開始正式使用」那天；還沒開始＝空字串；舊資料沒記就用 live 那一列的更新日）, stations[8], depts[]；**只有工**另給 trades[], docCats[], limits{partBytes,photoMax,docMax}、**staff[{emp,name}]**（工程部 `eng`＋兼任 `extra_depts` 含 eng、狀態 active 的同仁，讀 `engEnter_` 已載入的同仁名單，emp 一律字串；負責工程師選單用，存 `pm_emp`）；營、財 canUpload=false〔修1-10〕、沒有 staff 鍵（`engViewMe_` 裁；專案的 `pmEmp` 同樣只有工） |
+| engMe | 讀 | 任一 eng 碼 | — | today, roles{edit,ops,fin}, isAdmin, canUpload, live, **liveAt**（`YYYY-MM-DD`，按「開始正式使用」那天；還沒開始＝空字串；舊資料沒記就用 live 那一列的更新日）, stations[8], depts[]；**只有工**另給 trades[], docCats[], limits{partBytes,photoMax,docMax}、**staff[{emp,name}]**（工程部 `eng`＋兼任 `extra_depts` 含 eng、狀態 active 的同仁，讀 `engEnter_` 已載入的同仁名單，emp 一律字串；負責工程師選單用，存 `pm_emp`）；營、財 canUpload=false〔修1-10〕、沒有 staff 鍵（`engViewMe_` 裁；專案的 `pmEmp` 同樣只有工）；**只有工**另給 **hvList[{area,name}]**（開始點交時會建的預設項目；「先看點交清單」用，營、財沒有此鍵）〔2026-12-25 第三輪〕 |
 | engProjectList | 讀 | 任一 | filter: live／done | kpis, rows[]（C 表裁切） |
 | engProjectGet | 讀 | 任一 | id | project（C 表裁切） |
 | engTodoList | 讀 | 工、營 | dept?, include_done? | items[]（跨專案，只算進行中專案） |
@@ -184,6 +184,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 - done 不可晚於今天（bad_date）、不可早於前一站完成日（station_order；前一站沒完成就不比）。**站點不要求照順序完成**〔修1-16〕。
 - 已完成的站：同一天重送＝什麼都不做；換別天＝station_done（要先取消完成）。取消完成（done 空）不回推日期、late 不退。
 - 第 5 站（點交）在點交未完成時擋 handover_open（E 節）。
+- **最後一站（第 8 站＝開幕）要前 7 站都完成才能標完成**，否則擋 `earlier_open`，message「前面還有站沒完成，不能標開幕（還沒完成：…站名）」；只擋第 8 站，其他站順序不限（工地會交錯）；取消完成不受限；已完成的第 8 站同一天重送照舊什麼都不做。判斷在 `EngCalc.gs engLastStationGate_`，由 `engShift_` 在寫入前呼叫（2026-12-25 工程部驗收，M 節「替主管做的決定」）。
 
 專案 late＝(第 8 站 done 或 plan) − 第 8 站 orig（可為負）；opened＝第 8 站已完成。顯示句 `lateLine`：late>0「比原訂晚 N 天」bad、late<0「比原訂早 N 天」ok〔修1-16〕、0「照原訂日期」。
 樂觀鎖與重送：`engVerCheck_(row, ver, reqId)`（I 節）。
@@ -342,7 +343,8 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 變更單影響工期 | 只記天數，不自動推時間線 | 推不推、推哪站由工程師在時間線決定並寫原因 | engChangeNotify 時呼叫 engShift_ |
 | 簽回後能不能改金額／作廢 | 不能，改開負數變更單 | 簽回的報價單是證據 | engChangeSave／Void 放寬狀態 |
 | 點交 | ok 要照片；缺失全複查通過項目才 ok；點交未完才能標第 5 站完成 | 交辦「修好、複查過才算完成」 | 拿掉 handover_open 擋點 |
-| 日誌 | 一天一筆、可補寫過去日期、最多 12 張照片 | 每天一筆；照片配額 | 常數 |
+| 日誌 | 一天一筆、可補寫過去日期、最多 12 張照片；**照片選填（0 張可存）**，工種必填。同一天第二個編號＝改那一篇（要帶 ver），後端回 conflict，前端改說「今天的日誌已經寫過了，已打開讓你接著改」並把剛打的字合進那一篇（資料行為不變） | 每天一筆；照片配額；交辦寫「可附照片」 | 常數 |
+| 開幕（最後一站）完成的前提 | 前 7 站都完成才能標第 8 站完成（只擋最後一站，其他站不限順序）；錯誤碼 earlier_open〔2026-12-25 工程部驗收，替主管做的決定〕 | 防止直接打後端或誤按，把專案標成已開幕卻還有站沒做完；工地實際會交錯，所以其他站不加限制 | 拿掉 `engShift_` 裡的 `engLastStationGate_` 呼叫 |
 | 原訂日能不能改 | 只在還沒有延後紀錄時（打錯用） | 原訂是比較基準 | engProjectSave 放寬 |
 | 改原預算 | 要寫原因（need_reason），eng_log 記前後值〔修1-15〕 | 原預算是超支判斷的基準 | engBudgetGate_ |
 | 首頁提醒誰收 | 照 refined：工不收開幕延後與超支 | 工程部自己就是延的人；避免重複 | ENG_ALERTS 表加角色 |

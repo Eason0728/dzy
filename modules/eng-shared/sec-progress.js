@@ -2,6 +2,7 @@
 'use strict';
 import * as U from './ui.js';
 import * as C from './calc.js';
+import { SIGN_HINT } from './consts.js';
 
 function fourCells(p, v) {
   const s = p.c.stations;
@@ -53,7 +54,7 @@ export default {
   page(p, v) {
     // 能改的人：標題右邊是「改日期」；其他人看到今天是哪天（今天讀後端）
     const head = U.cardHead('時間線', v.edit ? U.link('改日期', 'prog-edit') : `今天 ${C.d(v.today)}`);
-    return fourCells(p, v) + U.card(head + U.timeline(stationRows(p, v)));
+    return fourCells(p, v) + (v.edit && p.sum && p.sum.waitN ? U.hint(SIGN_HINT) : '') + U.card(head + U.timeline(stationRows(p, v)));
   },
   footer() { return null; },
   async on(act, el, env) {

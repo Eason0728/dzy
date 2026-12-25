@@ -42,6 +42,10 @@ def confirm_yes(page):
     page.wait_for_timeout(500)
 
 
+def wait_toast_or(page, text, timeout=8000):
+    page.wait_for_function("t => document.body.innerText.indexOf(t) >= 0", arg=text, timeout=timeout)
+
+
 def main():
     env = H.EngEnv(port=int(os.environ.get('ENG_E2E_PORT', '8782')), backend_port=int(os.environ.get('ENG_BACKEND_PORT', '8847'))).start()
     try:
@@ -167,6 +171,95 @@ def main():
             page.wait_for_function("document.body.innerText.indexOf('試跑') >= 0", timeout=15000)
             check('試跑：講「試跑模式，沒有真的存」，字還在', page.locator('[name="store"]').input_value() == '示範竹北四店')
             check('後端沒有被改', env.api('engProjectGet', {'id': PID}, t1)['data']['ver'] == ver0)
+
+            print('== ⑧ 第三輪修正（最終驗收 2026-12-25）==')
+            # 開變更單：報價單上傳（選填）、存檔後怎麼走的說明、金額欄數字鍵盤
+            H.open_view(env, page, NS + '?id=%s&tab=changes&form=chg-new' % PID)
+            body = page.inner_text('.eng-fbody')
+            check('開變更單：有「廠商報價單」上傳框（選填）', page.locator('.eng-up[data-name="quote"]').count() == 1 and '廠商報價單' in body and '可不傳' in body, body[:300])
+            check('開變更單：有「存檔後會是「等加盟主簽回」…」說明', '存檔後會是「等加盟主簽回」。上傳簽回的報價單之後，才能通知廠商，金額也才會算進預估總額。' in body)
+            check('金額欄 inputmode=numeric（手機出數字鍵盤）、減錢用「減錢」切換不用打負號', page.locator('[name="amt"]').get_attribute('inputmode') == 'numeric' and '減錢' in body)
+            page.locator('[name="title"]').fill('有報價單的單')
+            page.locator('[name="amt"]').fill('12000')
+            page.locator('[name="vendor"]').fill('示範水電行')
+            page.locator('.eng-up[data-name="quote"] .eng-up-file').set_input_files([{'name': 'quote.pdf', 'mimeType': 'application/pdf', 'buffer': PDF}])
+            page.wait_for_function("document.body.innerText.indexOf('quote.pdf') >= 0", timeout=10000)
+            page.wait_for_function("document.querySelector('.eng-foot-n') && document.querySelector('.eng-foot-n').innerText.indexOf('上傳中') < 0", timeout=20000)
+            page.locator('[data-act="form-ok"]').click()
+            page.wait_for_function("document.querySelector('[data-act=\"proj-tab\"]') !== null && document.body.innerText.indexOf('有報價單的單') >= 0", timeout=15000)
+            chs = env.api('engProjectGet', {'id': PID}, t1)['data']['changes']
+            mine = [c for c in chs if c['title'] == '有報價單的單']
+            check('開單時傳的廠商報價單存進去了（quoteFiles 1 張），狀態是等簽回', len(mine) == 1 and len(mine[0].get('quoteFiles', [])) == 1 and mine[0]['state'] == 'wait', mine)
+            tx = page.inner_text('.eng-root')
+            check('等簽回的卡片固定有「簽回後才能通知廠商」（每張等簽回的單一句）', tx.count('簽回後才能通知廠商') == len([c for c in chs if c['state'] == 'wait']) and tx.count('簽回後才能通知廠商') >= 2, tx.count('簽回後才能通知廠商'))
+            check('變更單頁有「簽回」白話小字', '「簽回」＝加盟主簽好報價單' in tx)
+
+            # 日誌：不拍照也能存；「今天還沒寫」只講一次；同一天第二篇不說「被別人改過」
+            H.open_view(env, page, NS + '?id=%s&tab=diary' % PID)
+            check('日誌頁「今天 … 還沒寫」只出現一處（頁內與底部列合計）', page.inner_text('body').count('還沒寫') == 1, page.inner_text('body').count('還沒寫'))
+            H.open_view(env, page, NS + '?id=%s&tab=diary&form=diary-new' % PID)
+            page.locator('.eng-chips[data-name="trades"] .eng-chip', has_text='水電').first.click()
+            page.wait_for_timeout(300)
+            check('日誌表單：只選工種、沒拍照 → 存檔列沒有「還沒拍照」，標題寫「可不拍」', '拍照' not in page.inner_text('.eng-foot-n') and '可不拍' in page.inner_text('.eng-fbody'), page.inner_text('.eng-foot-n'))
+            page.locator('[data-act="form-ok"]').click()
+            page.wait_for_function("document.querySelector('[data-act=\"proj-tab\"]') !== null && document.body.innerText.indexOf('水電') >= 0", timeout=15000)
+            dd = env.api('engProjectGet', {'id': PID}, t1)['data']['diary']
+            check('0 張照片的日誌存成功', len(dd) == 1 and dd[0]['photos'] == [] and dd[0]['trades'] == ['水電'], dd)
+            check('寫過之後：頁內講「今天寫過了」、日期後面有星期', '今天寫過了' in page.inner_text('.eng-root') and re.search(r'\d+/\d+（[日一二三四五六]）', page.inner_text('.eng-root')) is not None)
+            H.open_view(env, page, NS + '?id=%s&tab=diary&form=diary-new' % PID)
+            page.locator('.eng-chips[data-name="trades"] .eng-chip', has_text='木作').first.click()
+            page.locator('[name="text"]').fill('下午補的一句')
+            page.locator('[data-act="form-ok"]').click()
+            page.wait_for_function("location.href.indexOf('form=diary-edit') >= 0", timeout=15000)
+            wait_toast_or(page, '今天的日誌已經寫過了，已打開讓你接著改')
+            check('同一天第二篇：訊息是「今天的日誌已經寫過了，已打開讓你接著改」，不是「剛被別人改過」', '剛被別人改過' not in page.inner_text('body'))
+            page.wait_for_selector('[name="text"]')
+            check('已打開那一篇的改字表單，剛打的字合進去了（水電＋木作都選著）', page.locator('[name="text"]').input_value() == '下午補的一句' and page.locator('.eng-chips[data-name="trades"] .eng-chip.is-on').count() == 2, page.locator('[name="text"]').input_value())
+            check('資料行為沒變：還是只有一篇日誌', len(env.api('engProjectGet', {'id': PID}, t1)['data']['diary']) == 1)
+            page.locator('[data-act="form-discard"]').click()
+            confirm_yes(page)
+
+            # 點交還沒開始：先看點交清單
+            H.open_view(env, page, NS + '?id=%s&tab=handover' % PID)
+            check('點交還沒開始：有「開始點交」與「先看點交清單」', page.locator('[data-act="ho-start"]').count() == 1 and page.locator('[data-act="ho-list"]').count() == 1)
+            page.locator('[data-act="ho-list"]').click()
+            page.wait_for_function("document.body.innerText.indexOf('招牌與外牆') >= 0", timeout=10000)
+            check('先看點交清單：列出預設 12 項、分區', '12 項' in page.inner_text('.eng-root') and '大門與玻璃' in page.inner_text('.eng-root'))
+            check('看清單沒有開始點交（後端還是還沒開始）', env.api('engProjectGet', {'id': PID}, t1)['data']['handover']['state'] == 'todo')
+
+            # 最後一站：前面還有站沒完成 → 後端擋，畫面顯示白話
+            H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-done&i=7' % PID)
+            page.wait_for_selector('[name="date"]')
+            page.locator('[data-act="form-ok"]').click()
+            page.wait_for_function("document.querySelector('.eng-foot-n') && document.querySelector('.eng-foot-n').innerText.indexOf('前面還有站沒完成，不能標開幕') >= 0", timeout=15000)
+            check('最後一站被擋：底部列顯示「前面還有站沒完成，不能標開幕…」，表單還在', page.locator('[data-act="form-ok"]').count() == 1 and '簽約' in page.inner_text('.eng-foot-n'), page.inner_text('.eng-foot-n'))
+            d8 = env.api('engProjectGet', {'id': PID}, t1)['data']
+            check('後端：專案沒有變已開幕、第 8 站沒完成', d8['opened'] is False and d8['stations'][7]['done'] == '')
+
+            # 待辦方框對比、按下去有反應
+            LUM = """(c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#000'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data;
+              const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); }"""
+            H.open_view(env, page, NS + '?id=%s&tab=todo' % PID)
+            page.wait_for_selector('.eng-check-c', timeout=10000)
+            ring = page.evaluate("e => getComputedStyle(e).borderTopColor", page.locator('.eng-check:not(.is-on) .eng-check-c').first.element_handle())
+            for label, bg in (('白底', '#ffffff'), ('卡片底', page.evaluate("e => getComputedStyle(e).backgroundColor", page.locator('.eng-check-c').first.element_handle()))):
+                l1, l2 = page.evaluate(LUM, ring), page.evaluate(LUM, bg)
+                ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+                check('沒勾的方框邊線對%s對比 ≥ 3:1（%.2f）' % (label, ratio), ratio >= 3.0, (ring, bg))
+            H.open_view(env, page, NS + '?id=%s&tab=changes' % PID)
+            STYLE = "e => { const c = getComputedStyle(e); return [c.backgroundColor, c.transform].join('|'); }"
+            for sel, name in (('[data-act="chg-new"]', '開變更單'), ('[data-act="chg-signed"]', '上傳簽回的報價單')):
+                loc = page.locator(sel).first
+                loc.scroll_into_view_if_needed()
+                bx = loc.bounding_box()
+                page.mouse.move(bx['x'] + bx['width'] / 2, bx['y'] + bx['height'] / 2)
+                before = page.evaluate(STYLE, loc.element_handle())
+                page.mouse.down()
+                page.wait_for_timeout(300)
+                during = page.evaluate(STYLE, loc.element_handle())
+                page.mouse.move(2, 2)
+                page.mouse.up()
+                check('「%s」按下去有反應（背景或縮放不同）' % name, before != during, (before, during))
 
             print('== ⑦ 版面 ==')
             page.goto(env.base + '/index.html#/' + NS + '?id=%s' % PID)

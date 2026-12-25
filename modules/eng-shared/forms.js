@@ -61,12 +61,16 @@ const projFields = (withDates, pmExtra) => [
 
 const projMissing = (v, withDates) => (!v.store ? '還沒寫店名' : !money(v.budget) && v.budget !== '0' ? '還沒填原預算' : withDates && !v.openDate ? '還沒選預計開幕日' : withDates && v.signDate && v.openDate <= v.signDate ? '開幕日要在簽約日之後' : '');
 
-const chgFields = () => U.card(
+/** 新開的單才有「廠商報價單」（選填）與存檔後怎麼走的說明；改單時報價單已經存了，不重傳 */
+const CHG_AFTER = '存檔後會是「等加盟主簽回」。上傳簽回的報價單之後，才能通知廠商，金額也才會算進預估總額。';
+const chgFields = (isNew) => U.card(
   U.field('改什麼', U.input('title', { placeholder: '例：加一組插座' })) +
-  U.field('加錢還是減錢', U.seg([{ v: 'plus', text: '加錢' }, { v: 'minus', text: '減錢' }], 'plus', 'dir')) +
+  U.field('加錢還是減錢', U.seg([{ v: 'plus', text: '加錢' }, { v: 'minus', text: '減錢' }], 'plus', 'dir'), '減錢請選「減錢」，金額只填數字，不用打負號') +
   U.field('金額（元）', num('amt', '例：38000')) +
   U.field('哪個廠商', U.input('vendor', { placeholder: '例：示範水電行' }), '財務部看得到廠商，不要寫加盟主姓名或電話') +
-  U.field('影響工期', U.chips([{ v: '0', text: '不影響' }, { v: '1', text: '1 天' }, { v: '2', text: '2 天' }, { v: '3', text: '3 天' }, { v: '5', text: '5 天' }, { v: '7', text: '7 天' }], { name: 'days' }), '只記天數；要不要推後開幕，到進度頁改預計日'), 'eng-form');
+  U.field('影響工期', U.chips([{ v: '0', text: '不影響' }, { v: '1', text: '1 天' }, { v: '2', text: '2 天' }, { v: '3', text: '3 天' }, { v: '5', text: '5 天' }, { v: '7', text: '7 天' }], { name: 'days' }), '只記天數；要不要推後開幕，到進度頁改預計日')
+  + (isNew ? U.field(`廠商報價單${opt('可不傳')}`, U.uploadBox('拍照或選檔案', '廠商給的報價單；照片或 PDF 都可以（PDF 最大 20 MB），一次可以多張', 'quote', { kind: 'doc' })) : ''), 'eng-form')
+  + (isNew ? U.note(CHG_AFTER, 'warn') : '');
 const chgMissing = (v) => (!v.title ? '還沒寫改什麼' : !money(v.amt) ? '還沒填金額' : !v.vendor ? '還沒寫廠商' : '');
 const CHG_LEAK = { fin_text_leak: [['title', '改什麼'], ['vendor', '廠商']], ops_text_leak: [['vendor', '廠商']] };
 
@@ -127,18 +131,17 @@ export const FORMS = {
     title: () => '開變更單', okLabel: '存檔，開單',
     load: projectOf,
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: () => chgFields(),
+    html: () => chgFields(true),
     initial: () => ({ dir: 'plus', days: '0' }),
     missing: chgMissing, leak: CHG_LEAK,
-    hint: '存檔後要請加盟主簽回報價單，簽回才算進預估總額',
-    submit: (v, env, p, up, h) => Store.createChange(env.params.id, { id: h.id('EC'), title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0 }),
+    submit: (v, env, p, up, h) => Store.createChange(env.params.id, { id: h.id('EC'), title: v.title, dir: v.dir, amt: money(v.amt), vendor: v.vendor, days: Number(v.days) || 0, quoteFiles: up.ids }),
     done: (res, env, p) => ({ toast: '變更單開好了，等加盟主簽回' })
   },
   'chg-edit': {
     title: (env) => `改變更單 ${env.params.no}`, okLabel: '存檔',
     load: (env) => changeOf(env, 'wait'),
     back: (env) => projBack(env, 'changes'), backText: () => '變更單',
-    html: () => chgFields(),
+    html: () => chgFields(false),
     initial: (env, d) => ({ title: d.c.title, dir: d.c.amt < 0 ? 'minus' : 'plus', amt: String(Math.abs(d.c.amt)), vendor: d.c.vendor, days: String(d.c.days || 0) }),
     missing: chgMissing, leak: CHG_LEAK,
     hint: '只有還沒簽回的單改得動',
@@ -194,15 +197,27 @@ export const FORMS = {
     title: () => '寫今天的日誌', okLabel: '存檔',
     load: projectOf,
     back: (env) => projBack(env, 'diary'), backText: () => '施工日誌',
-    html: (env, p) => U.lead(E(p.store), `今天 ${C.d(env.v.today)}`)
+    html: (env, p) => U.lead(E(p.store), `今天 ${C.dw(env.v.today)}`)
       + U.card(
         U.field('今天做了哪些工種', U.chips(Store.tradeList(), { name: 'trades', multi: true })) +
-        U.field('現場照片', U.uploadBox('拍照或選照片', '一次可以多張（最多 12 張），沒傳上去的可以重傳', 'photos', { accept: 'image/*', kind: 'photo' })) +
+        U.field(`現場照片${opt('可不拍')}`, U.uploadBox('拍照或選照片', '一次可以多張（最多 12 張），沒傳上去的可以重傳', 'photos', { accept: 'image/*', kind: 'photo' })) +
         U.field(`補充一句${opt('可不寫')}`, U.textarea('text', { rows: 3, placeholder: '例：天花板骨架完成約七成' })) +
         U.field('有沒有狀況', U.seg([{ v: 'no', text: '沒有' }, { v: 'yes', text: '有狀況' }], 'no', 'issue')) +
         U.field('什麼狀況', U.textarea('issueText', { rows: 3, placeholder: '例：原管線跟樑衝突' }), '會顯示在日誌上，也提醒大家注意', { when: 'issue=yes' }), 'eng-form'),
     initial: () => ({ issue: 'no' }),
-    missing: (v, d, up) => ((v.trades || []).length < 1 ? '還沒點今天做了哪些工種' : up.ok < 1 ? '還沒拍照' : up.ok > 12 ? '照片最多 12 張' : v.issue === 'yes' && !v.issueText ? '選了「有狀況」，請寫一句是什麼狀況' : ''),
+    /** 同一天、同一個專案只能一篇（規格 A、M）：後端把「另一個編號寫同一天」當成要改那一篇、回 conflict。畫面不說「被別人改過」，改成打開那一篇，並把剛打的字合進去讓他確認 */
+    dupTo: (p, env, v, up, h) => {
+      const e = (p.diary || []).find((x) => x.date === env.v.today && x.id !== h.id('ED'));
+      if (!e) return null;
+      const uniq = (a) => a.filter((x, i) => a.indexOf(x) === i);
+      const issue = [e.issue, v.issue === 'yes' ? v.issueText : ''].filter(Boolean).join('；');
+      return {
+        did: e.id,
+        say: `今天的日誌已經寫過了，已打開讓你接著改${up.ok > 0 ? '（這次拍的照片沒有存進去，照片只能在第一次存檔時加）' : ''}`,
+        carry: { trades: uniq((e.trades || []).concat(v.trades || [])), text: [e.text, v.text].filter(Boolean).join('\n'), issue: issue ? 'yes' : 'no', issueText: issue }
+      };
+    },
+    missing: (v, d, up) => ((v.trades || []).length < 1 ? '還沒點今天做了哪些工種' : up.ok > 12 ? '照片最多 12 張' : v.issue === 'yes' && !v.issueText ? '選了「有狀況」，請寫一句是什麼狀況' : ''),
     submit: (v, env, p, up, h) => Store.saveDiary(env.params.id, { id: h.id('ED'), date: env.v.today, trades: v.trades, text: v.text, issue: v.issue === 'yes' ? v.issueText : '', photos: up.ids, reqId: h.reqId }),
     done: () => ({ toast: '日誌存好了' })
   },
@@ -210,7 +225,7 @@ export const FORMS = {
     title: () => '改這篇日誌', okLabel: '存檔',
     load: async (env) => { const p = await projectOf(env); const e = p && p.diary && p.diary.find((x) => x.id === env.params.did); return e ? { p, e } : null; },
     back: (env) => projBack(env, 'diary'), backText: () => '施工日誌',
-    html: (env, d) => U.lead(C.d(d.e.date), `${E(d.e.by)} · 照片 ${(d.e.photos || []).length} 張（照片不能改）`)
+    html: (env, d) => U.lead(C.dw(d.e.date), `${E(d.e.by)} · 照片 ${(d.e.photos || []).length} 張（照片不能改）`)
       + U.card(
         U.field('做了哪些工種', U.chips(Store.tradeList(), { name: 'trades', multi: true })) +
         U.field(`補充一句${opt('可不寫')}`, U.textarea('text', { rows: 3 })) +
@@ -516,6 +531,16 @@ export async function page(env) {
       const r = res || { error: '存不進去，再試一次' };
       if (r.conflict) {
         const fresh = await def.load(env);
+        const dup = fresh != null && def.dupTo ? def.dupTo(fresh, env, vals(), Up.status(box), h) : null;
+        if (dup) {
+          closed = true;
+          const to = { id: env.params.id, tab: 'diary', form: 'diary-edit', did: dup.did };
+          Draft.save(keyOf({ ctx: env.ctx, params: to }), { values: dup.carry, uploads: {} });
+          Draft.clear(key);
+          env.toast(dup.say, 'warn');
+          leave({ params: to });
+          return;
+        }
         if (fresh != null) { data = fresh; if (def.change) def.change(box, env, data, false); }
         say(`${r.error}（你打的字都還在，看一下再按一次「${label}」）`);
         return;

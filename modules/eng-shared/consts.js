@@ -19,5 +19,7 @@ export const SOON_DAYS = 7;
 export const DOC_CAT_CODES = { 平面圖: 'plan', 水電圖: 'mep', 消防安檢: 'fire', 其他: 'other' };
 /** 上傳上限（位元組）：照片壓成 ≤180KB；PDF ≤20MB；後端 engMe.limits 有給就以它為準 */
 export const LIMITS = { partBytes: 184320, photoMax: 184320, docMax: 20971520 };
+/** 「簽回」白話：第一次出現的畫面（變更單頁、進度頁）各放一行小字 */
+export const SIGN_HINT = '「簽回」＝加盟主簽好報價單，確認要做這筆變更。';
 /** 第 5 站（點交）已標完成時，後端擋「新增項目、判有問題」（station_done）的白話；前端不給按、改顯示這一句 */
 export const HV_LOCK_MSG = '點交這一站已經標完成，要先取消完成才能再加';

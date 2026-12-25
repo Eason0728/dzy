@@ -8,6 +8,8 @@ import { HV_LOCK_MSG } from './consts.js';
 
 /** 第 5 站（點交）已標完成：後端不准再新增項目、不准把項目判有問題（station_done）；畫面不給按，改顯示這一行 */
 const locked = (p) => { const s = p && p.c && p.c.stations && p.c.stations.list && p.c.stations.list[4]; return !!(s && s.done); };
+/** 缺失卡上面一行白話：第一次看到「複查」的地方 */
+const RECHECK = U.hint('「複查」＝廠商說修好了，你自己再去看一次：好了按「複查通過」，還沒好按「還沒修好」退回去。');
 const PHOTO = `<i class="eng-ho-ph" role="img" aria-label="有照片">${U.icon.photo}</i>`;
 
 function defectRow(x, v) {
@@ -56,7 +58,7 @@ export default {
     const defects = h.defects || [];
     if (h.state === 'todo') {
       return U.empty('點交還沒開始', `預計 ${C.d(h.date)} 點交。開始後這裡會列出設備與裝修，逐項拍照確認`,
-        v.edit ? U.btn('開始點交', 'ho-start', { kind: 'primary' }) : '');
+        v.edit ? U.acts(U.btn('開始點交', 'ho-start', { kind: 'primary' }), U.btn('先看點交清單', 'ho-list', { kind: 'secondary' })) : '');
     }
     const openD = defects.filter((x) => x.state === 'open');
     const fixedD = defects.filter((x) => x.state === 'fixed');
@@ -66,7 +68,7 @@ export default {
       return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了',
         v.edit && st5 && !st5.done ? U.btn('把「點交」這一站標成完成', 'ho-station', { kind: 'primary' }) : '')
         + (v.edit && locked(p) ? U.note(`${HV_LOCK_MSG}（到「進度」把點交取消完成）`) : '')
-        + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '');
+        + (defects.length ? RECHECK + U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '');
     }
     const areas = Array.from(new Set(items.map((x) => x.area)));
     const okN = items.filter((x) => x.ok).length;
@@ -80,12 +82,25 @@ export default {
       { k: '缺失待修', v: openD.length, unit: '項', s: openD.length ? '修好才算點交完成' : '沒有', bad: openD.length > 0 },
       { k: '等你複查', v: fixedD.length, unit: '項', s: fixedD.length ? '廠商說修好了' : '沒有', warn: fixedD.length > 0 }
     ])
-      + (defects.length ? U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '')
+      + (defects.length ? RECHECK + U.card(U.cardHead('點交缺失', closedN ? `${closedN} 項已複查通過` : '') + defects.map((x) => defectRow(x, v)).join('')) : '')
       + areas.map((a) => {
         const list = items.filter((x) => x.area === a);
         return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.id], lock)).join(''));
       }).join('')
       + hide;
+  },
+  /** 下一層：還沒開始點交時的「先看點交清單」（只有工程部；內容是後端給的預設項目） */
+  sub(p, v, params) {
+    if (!params.hvlist || !v.edit || !p.handover || p.handover.state !== 'todo') return null;
+    const list = Store.hvList();
+    const areas = Array.from(new Set(list.map((x) => x.area)));
+    return {
+      crumb: { backText: '點交', backGo: { id: p.id, tab: 'handover' }, title: '點交清單' },
+      html: list.length
+        ? U.lead(`${list.length} 項，分 ${areas.length} 區`, '按「開始點交」時，系統會照這份清單建好項目，到時候逐項拍照確認')
+          + areas.map((a) => { const rows = list.filter((x) => x.area === a); return U.card(U.cardHead(U.esc(a), `${rows.length} 項`) + rows.map((x) => U.row({ title: U.esc(x.name) })).join('')); }).join('')
+        : U.empty('讀不到點交清單', '回上一頁再試一次')
+    };
   },
   footer() { return null; },
   after(host, env) {
@@ -105,6 +120,7 @@ export default {
     const pid = p && p.id;
     const iid = el.getAttribute('data-iid');
     const find = (id) => ((p.handover || {}).items || []).find((x) => x.id === id);
+    if (act === 'ho-list') { env.nav({ id: pid, tab: 'handover', hvlist: '1' }); return true; }
     if (act === 'ho-start') { await env.run(`hvstart:${pid}`, (reqId) => Store.startHandover(pid, { ver: p.ver, reqId }), '開始點交了', el); return true; }
     if (act === 'ho-ok') {
       const input = el.closest('.eng-root').querySelector('.eng-ho-file');

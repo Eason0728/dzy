@@ -13,6 +13,14 @@ export const d = (s) => {
   return m ? `${Number(m[1])}/${Number(m[2])}` : String(s || '');
 };
 
+/** '2026-12-24' → '12/24（四）'：日期後面加星期（日誌用）。不是 ISO 的原樣放回 */
+export const dw = (s) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+  if (!m) return d(s);
+  const wd = '日一二三四五六'[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()];
+  return `${d(s)}（${wd}）`;
+};
+
 /** 換頁用：row({ act: 'go', attrs: goAttr({ id: 'P1', tab: 'changes' }) })；index.js 會讀 data-go 去換頁 */
 export const goAttr = (params) => ` data-go="${JSON.stringify(params || {}).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
 

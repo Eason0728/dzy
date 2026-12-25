@@ -30,7 +30,7 @@ const ERR_TEXT = {
   bad_request: '填的內容有地方不對，請檢查一下', not_found: '找不到這筆資料，可能已經被作廢了',
   conflict: '剛被別人改過，已更新成最新的', busy: '系統忙碌中，請稍後再按一次',
   reason_required: '要寫原因', need_reason: '改原預算要寫原因', need_signed_file: '要先上傳加盟主簽回的報價單',
-  not_signed: '加盟主還沒簽回，不能通知廠商', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
+  not_signed: '加盟主還沒簽回，不能通知廠商', earlier_open: '前面還有站沒完成，不能標開幕', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
   ops_text_leak: '這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名', fin_text_leak: '這一句財務部看得到，不能寫加盟主姓名或電話',
   amount_invalid: '金額要填整數元', bad_amount: '這樣改會讓預估總額變成負的', file_invalid: '檔案不對，請重新上傳', test_rows_left: '還有測試資料沒清掉',
   already_live: '已經開始正式使用了'
@@ -99,6 +99,8 @@ export const deptList = () => ((ME && ME.depts) || []).map((x) => x.name);
 export const staffList = () => ((ME && Array.isArray(ME.staff)) ? ME.staff : []);
 export const tradeList = () => ((ME && ME.trades) || []);
 export const docCatList = () => ((ME && ME.docCats) || []);
+/** 開始點交時後端會建的預設項目 [{area,name}]（只有工程部拿得到；其他身分是空的） */
+export const hvList = () => ((ME && Array.isArray(ME.hvList)) ? ME.hvList : []);
 
 /* ───────────────────────── 編號 ───────────────────────── */
 
@@ -249,7 +251,8 @@ export async function removeTodo(id, ver, reqId) { return write('engTodoVoid', {
 const signedAmt = (dir, amt) => (dir === 'minus' ? -1 : 1) * Math.abs(num(amt));
 /** v：{ id, title, dir, amt, vendor, days } */
 export async function createChange(pid, v) {
-  return write('engChangeCreate', { id: v.id, project_id: pid, title: String(v.title || '').trim(), amount: signedAmt(v.dir, v.amt), days: Number(v.days) || 0, vendor: String(v.vendor || '').trim() });
+  return write('engChangeCreate', Object.assign({ id: v.id, project_id: pid, title: String(v.title || '').trim(), amount: signedAmt(v.dir, v.amt), days: Number(v.days) || 0, vendor: String(v.vendor || '').trim() },
+    Array.isArray(v.quoteFiles) && v.quoteFiles.length ? { quote_files: v.quoteFiles } : {}));
 }
 export async function saveChange(c, v) {
   return write('engChangeSave', { id: c.id, ver: v.ver, req_id: v.reqId, title: String(v.title || '').trim(), amount: signedAmt(v.dir, v.amt), days: Number(v.days) || 0, vendor: String(v.vendor || '').trim() });
