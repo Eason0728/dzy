@@ -755,3 +755,9 @@
   :root[data-ui="new"] .login-card .card > .btn { margin-top: 8px; }
   :root[data-ui="new"] .login-links { margin-top: 0; }
 }
+/* 矮橫放手機（高 341–400px，例如 667×375 iPhone SE 二代橫拿）：上面兩條的盒模型加起來，登入鈕下方的連結列底邊落在 378.8px，超出 375px 的視窗約 4px。
+   只把卡片上下內距各收 6px（16→10 上、16→10＋安全區 下），共省 12px，其餘（欄位、標題、連結）原樣；輸入框、按鈕 48px、連結 44px 的點擊範圍不動。
+   高 340 以下由上一條處理；高 401 以上不受影響。 */
+@media (min-width: 480px) and (max-width: 860px) and (min-height: 341px) and (max-height: 400px) and (orientation: landscape) {
+  :root[data-ui="new"] .login-bg .login-card-form { padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+}

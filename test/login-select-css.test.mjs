@@ -89,5 +89,14 @@ t('停用狀態：停用的下拉規則排在畫箭頭規則之前或同組，�
   assert.ok(r, '畫箭頭的規則要連 :disabled 一起寫，不然停用時箭頭被 background 簡寫洗掉');
 });
 
+t('矮橫放（高 341–400）：登入卡片只收上下內距，不動輸入框／按鈕／連結的點擊高度', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'platform', 'css', 'ui-new.css'), 'utf8');
+  const m = css.match(/@media \(min-width: 480px\) and \(max-width: 860px\) and \(min-height: 341px\) and \(max-height: 400px\) and \(orientation: landscape\) \{([\s\S]*?)\n\}/);
+  assert.ok(m, '找不到高 341–400 的橫放規則');
+  const body = strip(m[1]);
+  assert.match(body, /\.login-card-form \{ padding-top: 10px; padding-bottom: calc\(10px \+ env\(safe-area-inset-bottom, 0px\)\); \}/);
+  assert.ok(!/min-height|height:|\.btn|\.input|\.login-links/.test(body), '不可動點擊範圍相關規則');
+});
+
 if (failed) { console.error('\n' + failed + ' 項失敗'); process.exit(1); }
 console.log('\n全部通過');
