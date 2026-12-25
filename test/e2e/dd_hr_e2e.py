@@ -1122,6 +1122,24 @@ def main():
             click_dialog(page, '儲存')
             page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('假改名'); }", arg=unc, timeout=15000)
             check(True, '⑦ 未開通同仁改姓名')
+            # 未開通 → 改資料（2026-12-26：只填單位與職稱；個資、狀態不動；真的 .gs 在 node vm 裡驗）
+            lst0 = api('staffList', {}, admin_tok)['data']['staff']
+            bu = next(x for x in lst0 if x['emp_no'] == unc)
+            rowu = page.locator('tbody[data-role="rows"] tr', has_text=unc)
+            pnu = stf_panel(page, rowu)
+            check(pnu.locator('[data-act="edit"]').count() == 1 and pnu.locator('[data-act="confirm"]').count() == 0, '⑦ 未開通同仁面板有「改資料」、沒有「確認」')
+            CM.click(page, pnu.locator('[data-act="edit"]'), '未開通改資料對話框')
+            page.wait_for_selector('#ed-brand', timeout=10000)
+            dtxt = page.locator('.dialog').inner_text()
+            check('這位同仁還沒開通' in dtxt and page.locator('#ed-name').count() == 0 and page.locator('#ed-birthday').count() == 0 and page.locator('#ed-phone').count() == 0 and page.locator('#ed-address').count() == 0, '⑦ 未開通改資料：只有組織欄與說明，沒有姓名／生日／手機／地址')
+            page.select_option('#ed-brand', by_key[ui_sm]['brand'])
+            page.select_option('#ed-unit', sm_unit)
+            page.select_option('#ed-title', 'pt')
+            click_dialog(page, '儲存')
+            page.wait_for_timeout(800)
+            au = next(x for x in api('staffList', {}, admin_tok)['data']['staff'] if x['emp_no'] == unc)
+            check(au['status'] == 'unclaimed' and au['unit'] == sm_unit and au['title'] == 'pt' and au['brand'] == by_key[ui_sm]['brand'], '⑦ 未開通改資料後：單位職稱寫進去、狀態仍是未開通（%s／%s／%s）' % (au['status'], au['unit'], au['title']))
+            check(all(au.get(k) == bu.get(k) for k in ('name', 'phone', 'birthday', 'address', 'p_unit', 'p_title', 'claimed_at')), '⑦ 未開通改資料後：姓名、手機、生日、地址、待確認欄、認領時間都沒被動到')
             # 被鎖 → 解除鎖定
             lk = seed['extra']['locked']
             rowl = page.locator('tbody[data-role="rows"] tr', has_text=lk)

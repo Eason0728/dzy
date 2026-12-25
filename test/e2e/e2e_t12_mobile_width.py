@@ -64,6 +64,9 @@ def main():
                        'phone': '0912000060', 'birthday': '1990-02-03', 'address': '新竹市測試區測試超級長的路名一段一百二十三巷四十五弄六號七樓之八'})
     mock.staff.append({'emp_no': 'DZY061', 'name': '測試已停用', 'status': 'disabled', 'unit': 'mzt-gf', 'brand': 'mzt', 'title': 'pt',
                        'hire_date': '2026-01-05', 'last_day': '', 'phone': '0912000061'})
+    # ⑥ 還沒開通（unclaimed、單位職稱空白）的人：人資在面板也要看得到「改資料」（2026-12-26）
+    mock.staff.append({'emp_no': 'DZY065', 'name': LONG + '未開通', 'status': 'unclaimed', 'unit': '', 'brand': '', 'title': '',
+                       'hire_date': '', 'last_day': ''})
     # ⑦ 我的單位：未開通／待確認／已退回各一位（長姓名），統計列＋帳號標籤要在 375／320 寬不撐出橫向捲動
     for n, stt in ((62, 'unclaimed'), (63, 'pending'), (64, 'rejected')):
         mock.staff.append({'emp_no': 'DZY%03d' % n, 'name': LONG + stt, 'status': stt, 'unit': 'mzt-gf', 'brand': 'mzt', 'title': 'pt',
@@ -166,6 +169,20 @@ def main():
                 sp.screenshot(path=os.path.join(SHOTS, 't12_staff_panel_%d.png' % vw), full_page=False)
                 sp.locator('[data-role="panel"] button.stf-back').click()
                 check(sp.locator('[data-role="panel"][data-open="1"]').count() == 0, '⑥%d 寬按「返回」關閉面板' % vw)
+                # 還沒開通的人：面板有「改資料」（沒有確認／撤回認領），對話框只有組織欄＋說明，在這個寬度放得下
+                sp.locator('[data-role="rows"] tr[data-row="DZY065"] td.c-name').click()
+                sp.wait_for_selector('[data-role="panel"][data-open="1"]')
+                check(sp.locator('[data-role="panel"] [data-act="edit"][data-emp="DZY065"]').count() == 1 and sp.locator('[data-role="panel"] [data-act="confirm"][data-emp="DZY065"]').count() == 0, '⑥%d 寬還沒開通的人面板有「改資料」、沒有「確認」' % vw)
+                sp.locator('[data-role="panel"] [data-act="edit"][data-emp="DZY065"]').click()
+                sp.wait_for_selector('.dialog', timeout=5000)
+                dbox = sp.locator('.dialog').first.bounding_box()
+                check(dbox['x'] >= 0 and dbox['x'] + dbox['width'] <= vw + 1, '⑥%d 寬未開通「改資料」對話框在畫面內（x=%.0f w=%.0f）' % (vw, dbox['x'], dbox['width']))
+                check('這位同仁還沒開通' in sp.locator('.dialog').first.inner_text() and sp.locator('.dialog #ed-name').count() == 0 and sp.locator('.dialog #ed-phone').count() == 0 and sp.locator('.dialog #ed-unit').count() == 1, '⑥%d 寬未開通「改資料」只有組織欄與說明（沒有姓名、手機）' % vw)
+                check(sp.evaluate('document.documentElement.scrollWidth') <= vw, '⑥%d 寬未開通「改資料」對話框開著沒有橫向捲動' % vw)
+                sp.screenshot(path=os.path.join(SHOTS, 't12_staff_unclaimed_edit_%d.png' % vw), full_page=False)
+                sp.locator('.dialog button', has_text='取消').first.dispatch_event('click')
+                sp.wait_for_selector('.dialog', state='detached', timeout=5000)
+                sp.locator('[data-role="panel"] button.stf-back').click()
             dsk = browser.new_context(viewport={'width': 1384, 'height': 900}).new_page()
             mock.install(dsk)
             dsk.goto(base + '/index.html')
