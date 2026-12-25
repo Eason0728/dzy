@@ -312,7 +312,8 @@ const M1 = ID('EN'), M2 = ID('EN'), M3 = ID('EN');
   // 4G 規則改變（取代「退回該筆的 next_before」）：還有其他有效保養且有週期 → 剩下最新一筆的保養日＋週期；沒有其他 → 退回 next_before；有週期的設備不會沒有下次保養日
   ok(vm1.ok && vm1.data.equip.nextDue === '2027-05-01' && vm1.data.equip.lastMaintOn === '2026-11-01', '[Q-09][4G] 再作廢 M1：剩下補登那筆（2026-11-01）→ next_due＝2026-11-01＋6 個月＝2027-05-01、last_maint_on 退回 2026-11-01', vm1.data && vm1.data.equip);
   const vm3 = P('engMaintVoid', { id: M3, ver: stRow('eng_events', M3).ver, reason: '示範：補登的也不要了' });
-  ok(vm3.ok && vm3.data.equip.nextDue === '2027-05-01' && vm3.data.equip.lastMaintOn === '', '[Q-09][4G] 最後作廢補登那筆：沒有其他保養，該筆沒改過 next_due → 不動（仍 2027-05-01）、last_maint_on 變空', vm3.data && vm3.data.equip);
+  // 開放前修正 F1 改：全部作廢完 → 退回「最早建立的那筆保養（M1，含已作廢）的 next_before」＝登任何保養之前的原始值 2027-01-15（原本是「該筆沒改過 next_due → 維持 2027-05-01」）
+  ok(vm3.ok && vm3.data.equip.nextDue === '2027-01-15' && vm3.data.equip.lastMaintOn === '', '[Q-09][F1] 最後作廢補登那筆：已沒有有效保養 → 退回最早一筆保養的 next_before（登保養之前的原始值 2027-01-15）、last_maint_on 變空', vm3.data && vm3.data.equip);
   ok(vm3.data.maints.length === 3 && vm3.data.maints.every((m) => m.state === 'void'), '[作廢] 三筆都留在歷史（state void），不刪除');
   // 作廢之後可以再登
   const again = P('engMaintAdd', { id: ID('EN'), equip_id: EQ_A, on: D(21) });
@@ -685,6 +686,34 @@ let RP1;
   const qd = mk({ cycle_months: null, next_due: '' }); const d1 = add(qd, D(10), { next_due: '2027-03-01' });
   const vdd = vd(d1);
   ok(vdd.ok && J(nx(qd)) === J(['', '']), '[G3-④] 沒週期的設備作廢 → 退回 next_before（空）', nx(qd));
+  // ---- 開放前修正 F1：①前一筆人工指定過下次保養日 → 作廢後面那筆回到那個指定日；②全部作廢完 → 退回最早一筆（含已作廢）的 next_before ----
+  const prevOf = (q) => { const m = Z.P('engEquipGet', { id: q }).data.maints.find((x) => x.latest); return m ? [m.voidNextDue, m.voidLastOn] : null; };
+  const f1 = mk(); const f1a = add(f1, D(10), { next_due: '2027-03-01' }); const f1b = add(f1, D(20));
+  ok(J(nx(f1)) === J(['2027-06-20', D(20)]), '[F1-S1] 前置：12/10 指定 2027-03-01、12/20 自動算 → 下次 2027-06-20', nx(f1));
+  const f1pv = prevOf(f1), f1v = vd(f1b);
+  ok(f1v.ok && J(nx(f1)) === J(['2027-03-01', D(10)]) && J(f1pv) === J(nx(f1)), '[F1-S1] 作廢後面那筆 → 回到前一筆人工指定的 2027-03-01（不是 12/10＋6 個月）、預覽＝實際', [nx(f1), f1pv]);
+  const f1w = vd(f1a);
+  ok(f1w.ok && J(nx(f1)) === J([D(1), '']), '[F1-S1] 再作廢最後一筆 → 原始值 ' + D(1), nx(f1));
+  // 前一筆是自動算的 → 照舊（日期＋現在的週期）
+  const f1c = mk(); add(f1c, D(10)); const f1d = add(f1c, D(20));
+  ok(vd(f1d).ok && J(nx(f1c)) === J(['2027-06-10', D(10)]), '[F1-S1b] 前一筆是自動算的 → 作廢後面那筆＝前一筆日期＋6 個月（2027-06-10）', nx(f1c));
+  // S2/S4：登 12/10、補登 12/05；作廢 12/10 → 12/05＋6；再作廢 12/05 → 原始值（不是被作廢那筆補登紀錄記的「當時的下次日」）
+  const f2 = mk(); const f2a = add(f2, D(10)); const f2b = add(f2, D(5));
+  const f2pv = prevOf(f2), f2v = vd(f2a);
+  ok(f2v.ok && J(nx(f2)) === J(['2027-06-05', D(5)]) && J(f2pv) === J(nx(f2)), '[F1-S2] 作廢 12/10 → 補登那筆是自動算的（沒動過下次日）→ 12/05＋6 個月、預覽＝實際', [nx(f2), f2pv]);
+  const f2w = vd(f2b);
+  ok(f2w.ok && J(nx(f2)) === J([D(1), '']) && f2w.data.equip.nextDue === D(1), '[F1-S2] 再作廢補登那筆（已沒有有效保養）→ 原始值 ' + D(1) + '（修前是 2027-06-05）', nx(f2));
+  // 作廢後再補登、再作廢（S4）
+  const f4 = mk(); const f4a = add(f4, D(10)); const f4b = add(f4, D(20)); vd(f4b); const f4c = add(f4, D(5));
+  ok(J(nx(f4)) === J(['2027-06-10', D(10)]), '[F1-S4] 前置：作廢 12/20 後補登 12/05，下次日不動', nx(f4));
+  ok(vd(f4a).ok && J(nx(f4)) === J(['2027-06-05', D(5)]), '[F1-S4] 作廢 12/10 → 12/05＋6 個月', nx(f4));
+  ok(vd(f4c).ok && J(nx(f4)) === J([D(1), '']), '[F1-S4] 全部作廢完 → 原始值 ' + D(1), nx(f4));
+  // 沒週期：登保養指定日期、再登一筆，全部作廢完 → 最早一筆的 next_before（空）
+  const f5 = mk({ cycle_months: null, next_due: '' }); const f5a = add(f5, D(10), { next_due: '2027-03-01' }); const f5b = add(f5, D(15));
+  ok(vd(f5b).ok && J(nx(f5)) === J(['2027-03-01', D(10)]) && vd(f5a).ok && J(nx(f5)) === J(['', '']), '[F1-④] 沒週期：作廢後面那筆＝不動（仍 2027-03-01）；全部作廢完＝空（最早一筆的 next_before）', nx(f5));
+  // 手改過 next_due 之後全部作廢完 → 一樣退回原始值（手改的被取代，規格 4.5）
+  const f6 = mk(); const f6a = add(f6, D(10));
+  ok(Z.P('engEquipSave', { id: f6, ver: Z.stRow('eng_equip', f6).ver, next_due: '2027-01-31' }).ok && vd(f6a).ok && J(nx(f6)) === J([D(1), '']), '[F1-S10] 手改 next_due 後只剩一筆被作廢 → 原始值', nx(f6));
   // 作廢後 engEquipGet 的最新一筆帶 voidNextDue／voidLastOn（畫面二次確認用）：作廢前就預告作廢後的樣子
   const qe = mk(); add(qe, D(5)); add(qe, D(10));
   const ge = Z.P('engEquipGet', { id: qe }).data;
