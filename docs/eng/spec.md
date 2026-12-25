@@ -238,7 +238,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 - 上鎖：所有寫入（含 EngFiles.gs 的 register／commit）在 `engWithLock_`（ScriptLock tryLock 20 秒，拿不到回 busy）內讀—檢查—寫。
 - 重複送出：新增類用前端產生的編號，同編號同人重送（這次沒帶 ver）回 `{dup:true}` 原筆、不改內容（待辦、日誌、點交項目也一樣，2026-12-25）；同編號不同人 → conflict。修改類帶 `ver`（**必填**，沒帶＝不符〔修1-3〕）＋`req_id`：ver 不符但該列 `last_req`＝這次 req_id **且上次改的人（updated_by）＝這次的人** → 視為已成功、回現況（斷線重按不會變兩次）；不同人用同一個 req_id → conflict；否則 conflict。打勾、簽回這類一律「設成某值」而不是切換。
 - 多人同時改：**樂觀鎖**（選它不選後寫覆蓋：延後連動一次改很多格，覆蓋會吃掉別人的改動）。conflict 回 `current`（該身分裁切後的專案），前端提示「剛被別人改過，已更新成最新的」並保留使用者打的字。
-- 退回上一版：新表只增不改舊表；上一版 Code.gs 沒有 eng action（回「不支援的操作」），新表留著不影響；前端上一版沒有這兩個模組。重新部署新版即恢復。eng_* 不列 backupExclude（跟著每日資料庫備份）。
+- 退回上一版：新表只增不改舊表；上一版 Code.gs 沒有 eng action（回「不支援的操作」），新表留著不影響；前端上一版沒有這兩個模組。重新部署新版即恢復。eng_* 15 張**全部列入 backupExclude**（dzy-minikit `apps/dzy-platform/app.json` 以 `eng_*` 一條涵蓋）：備份端單批上限 60 張分頁、超過整批失敗（12/24 曾因 61 張整晚失敗），platform 現送 53 張，再加 15 張會變 68 張；eng_* 改由每天 05:30 加密整庫異地備份（涵蓋 platform 的 app.db）與本機快照保護，eng 檔案本體另有 04:30／04:40 備份，加盟主電話也不會送到試算表備份端。新增 eng 分頁時有測試把關（`test/eng-backup-sheets.test.mjs`、minikit `test/apps/eng-backup-exclude.test.js`）。
 - 清測試資料（只限管）：engSetup 後 `live` 未設＝每一列 test＝TRUE。上線當天順序：管跑一輪正式模式冒煙測試（真的寫入並讀回）→ `engPurgeTest {confirm:'清除測試資料'}`：所有 test＝TRUE 的列**只填 `purged`＝batch 編號、不動 state**〔修1-4〕，綁到它們的檔改 purged（磁碟檔留著、讀不到），回各表筆數與 batch 編號；`undo_batch` 只把該 batch 的 purged 清空（state 原樣回來）→ `engGoLive`（還有 test=TRUE 且 purged 空的列就拒絕 `test_rows_left`，回各表筆數）→ 主管按第一筆真實資料（之後新列 test＝FALSE，purge 碰不到）。live=TRUE 之後 engPurgeTest 與 undo_batch 一律拒絕 `already_live`〔修1-5〕。沒有 test 欄的子表跟著父專案隱藏（A 節）。
 
 ## J. 工作分包與介面
@@ -330,6 +330,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 三碼鎖碼 | 進 PERM_LOCKED（只有管能開） | 保證「先只有管看得到」，含加盟主電話與金額 | 從 PERM_LOCKED 拿掉（之後人資調部門才不會被擋） |
 | 財看得到開幕日、負責人、整張變更單與廠商 | 照原型（R-3） | 對帳要知道是哪張、哪家廠商；不含加盟主、待辦、時間線 | ENG_FIELDS.change.fin 拿掉 vendor 等鍵 |
 | 營看得到全部部門待辦、延後原因、負責人 | 照原型（R-1），寫入時擋金額／電話／廠商 | 營運要接訓練與開幕 | ENG_FIELDS.todo.ops 加 dept 過濾 |
+| eng_* 分頁不送每日試算表備份 | 15 張全進 backupExclude（`eng_*`） | 備份端上限 60 張、現送 53＋15＝68 會整批失敗；改由 05:30 加密整庫異地備份與本機快照涵蓋；電話也不上雲端試算表 | 請主管同意調高備份端上限（要動另一個帳號的 Apps Script）後，從 backupExclude 拿掉 `eng_*` |
 | 加盟主存哪 | 獨立 eng_owners 表 | 營、財的路徑根本不讀，漏不出去 | 併回專案表（不建議） |
 | 其他部門待辦誰勾 | checker 欄＝eng | 主管定案先工程部勾，欄位留好 | checker 改 dept＋engTodoCheck 加「同部門」判斷 |
 | 待辦期限跟哪站走 | 錨站＋天數；手動新增也自動補錨站 | 延後時才知道要不要推 | anchor_idx 設空＝固定日期 |
@@ -382,3 +383,4 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 | 正式使用日期 | engGoLive 另記設定 `live_at`；engMe.liveAt；上線準備區顯示「已於 M/D 開始正式使用」 |
 | 防漏指出哪一格 | 錯誤多 field（B 節）；範本項目含加盟主姓名時 field＝`owner.name`（要改的是姓名那一格） |
 | 沒修（主管決定或只是提醒） | NOTE 5、7、8、9、10、11、12、13、14、15、16；NOTE 2（ai-help 合併後已全過）不用修 |
+| N5 | I 節原寫「eng_* 不列 backupExclude」 | 改成 15 張全部排除（`eng_*`），理由見 I 節與 M 節；分頁清單與排除同步由兩支測試把關 | 備份端單批 60 張上限 |
