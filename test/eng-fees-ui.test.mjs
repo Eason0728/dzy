@@ -293,6 +293,13 @@ await t('產生結果：新開／補進／跳過；沒有可列入的費用時�
   has(g, '新開 2', '5,099 元', '新開第 1 版，2 筆費用', '第 2 版', '補進 1 筆', '8,099 元');
   has(S.generateResult({ created: [], refreshed: [], skipped: [] }), '沒有要對帳的費用', '已簽回');
 });
+await t('[F7] 產生結果：同店同月重複草稿併成一張 → 講白話、連到主單；只有合併、沒有新開／補進也不會說「沒有要對帳的費用」', () => {
+  const g = S.generateResult({ month: '2026-11', created: [], refreshed: [], skipped: [], merged: [{ id: 'ES-OLD', into: 'ES-MAIN', siteKey: 'U:a', store: SITE.name, moved: 2, total: 7000, feeN: 3 }] });
+  has(g, '合併 1', '已併成一張', '搬進 2 筆費用', '7,000 元', 'ES-MAIN');
+  assert.ok(!/沒有要對帳的費用/.test(plain(g)));
+  assert.ok(!/ES-OLD/.test(g), '連到的是主單，不是被併掉的那張');
+  assert.ok(!/合併/.test(plain(S.generateResult({ month: '2026-11', created: [{ id: 'ES-1', siteKey: 'U:a', store: SITE.name, rev: 1, total: 100, feeN: 1, replaces: '' }], refreshed: [], skipped: [] }))), '沒有合併就不出現「合併」');
+});
 await t('對帳單詳情：每個狀態的按鈕（草稿：確認／重新整理／列印／作廢；已確認：登錄付款／列印／CSV／作廢；已付：列印／CSV／撤回付款、沒有作廢；作廢：只有列印）', () => {
   const acts = (state, o) => { const h = S.stmtDetailPage(v, { id: 'ES-AAAAAAAA-AAAA', ver: 3, stmt: stmt(Object.assign({ state, stateName: Fmt.STMT_STATE_NAME[state] }, o || {})) }, {}); return ['st-confirm', 'st-refresh', 'st-pay', 'st-unpay', 'st-print', 'st-csv', 'st-void'].filter((a) => h.includes(`data-act="${a}"`)); };
   assert.deepEqual(acts('draft'), ['st-confirm', 'st-refresh', 'st-print', 'st-void']);

@@ -42,6 +42,7 @@ var ENG_FEE_MSG_NOT_FOUND = '找不到這筆費用，或它已被清除';
 var ENG_STMT_MSG_NOT_FOUND = '找不到這張對帳單，或它已被清除';
 var ENG_PRICE_MSG_NOT_FOUND = '找不到這個品項，或它已被清除';
 var ENG_STMT_EMPTY_REASON = '裡面的費用都作廢了';
+var ENG_STMT_MERGED_REASON_PREFIX = '已併入 ';   // 同店同月多張草稿合併時，被併掉的那張的作廢原因＝這句＋主單編號
 
 // ============================================================
 // 純函式：數字檢查、費用小計與合計（4.1）
@@ -133,7 +134,9 @@ function engPriceNextRow_(rows, itemId, d) {
  * 1. 可列入＝state signed、stmt_id 空、沒被清、fee_on ≤ 該月最後一天（較早月份漏掉的也收）。
  * 2. 依店分組。3. 同店同月（對帳單存下來的 site_key 也要用 siteKeyOf 重新歸戶後再比：新店專案後來對應到門市，舊單的 P: 鍵與新費用的 U: 鍵是同一家店）未作廢的：有草稿 → refresh（補進去）；有已確認／已付 → skipped（locked，等下個月）；都沒有 → create，
  *    rev＝1＋同店同月所有版本（含作廢）最大的 rev，replaces＝同店同月最新一張作廢的。
- * 回 {create:[{siteKey, feeIds, rev, replaces}], refresh:[{stmtId, siteKey, addIds}], skipped:[{siteKey, reason, feeIds}]}（店依歸戶鍵排序；費用依日期、編號排序）。
+ * 4. 同店同月有 2 張以上草稿（新店專案對應到門市前後各開過一張、兩個專案對應到同一家門市）且沒有已確認／已付的 → 留最早建立的（建立時間、編號）當主單，
+ *    refresh 項多一個 mergeIds（其餘草稿，呼叫端把它們的費用併進主單後作廢）；這時就算沒有新費用也會出現（addIds 可為空）。有已確認／已付的 → 草稿不動。
+ * 回 {create:[{siteKey, feeIds, rev, replaces}], refresh:[{stmtId, siteKey, addIds[, mergeIds]}], skipped:[{siteKey, reason, feeIds}]}（店依歸戶鍵排序；費用依日期、編號排序）。
  */
 function engStmtPlan_(fees, stmts, month, siteKeyOf, onlySite) {
   var out = { create: [], refresh: [], skipped: [] }, end = engMonthEnd_(month);
@@ -146,20 +149,37 @@ function engStmtPlan_(fees, stmts, month, siteKeyOf, onlySite) {
     if (onlySite && k !== onlySite) return;
     (groups[k] = groups[k] || []).push(f);
   });
-  Object.keys(groups).sort().forEach(function (k) {
-    var ids = groups[k].slice().sort(function (a, b) { return a.fee_on < b.fee_on ? -1 : a.fee_on > b.fee_on ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }).map(function (f) { return f.id; });
-    var same = (stmts || []).filter(function (s) { return s && engStr_(s.purged) === '' && s.month === month && siteKeyOf(engStr_(s.site_key)) === k; });
-    var locked = null, draft = null, maxRev = 0, lastVoid = null;
+  // 同店同月的對帳單（用歸戶鍵重新歸戶後分組）；同店同月有 2 張以上草稿（又沒有已確認／已付的）時，即使這次沒有新費用也要併
+  var stmtsOf = {};
+  (stmts || []).forEach(function (s) {
+    if (!s || engStr_(s.purged) !== '' || s.month !== month) return;
+    var k = siteKeyOf(engStr_(s.site_key));
+    if (onlySite && k !== onlySite) return;
+    (stmtsOf[k] = stmtsOf[k] || []).push(s);
+  });
+  var keys = {};
+  Object.keys(groups).forEach(function (k) { keys[k] = true; });
+  Object.keys(stmtsOf).forEach(function (k) { if (stmtsOf[k].filter(function (s) { return s.state === 'draft'; }).length > 1) keys[k] = true; });
+  Object.keys(keys).sort().forEach(function (k) {
+    var ids = (groups[k] || []).slice().sort(function (a, b) { return a.fee_on < b.fee_on ? -1 : a.fee_on > b.fee_on ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }).map(function (f) { return f.id; });
+    var same = stmtsOf[k] || [];
+    var locked = null, drafts = [], maxRev = 0, lastVoid = null;
     same.forEach(function (s) {
       var rv = Number(s.rev) || 0;
       if (rv > maxRev) maxRev = rv;
       if (s.state === 'confirmed' || s.state === 'paid') locked = s;
-      else if (s.state === 'draft') draft = s;
+      else if (s.state === 'draft') drafts.push(s);
       else if (s.state === 'void' && (!lastVoid || rv > (Number(lastVoid.rev) || 0))) lastVoid = s;
     });
-    if (locked) out.skipped.push({ siteKey: k, reason: 'locked', feeIds: ids });
-    else if (draft) out.refresh.push({ stmtId: draft.id, siteKey: k, addIds: ids });
-    else out.create.push({ siteKey: k, feeIds: ids, rev: maxRev + 1, replaces: lastVoid ? lastVoid.id : '' });
+    if (locked) { if (ids.length) out.skipped.push({ siteKey: k, reason: 'locked', feeIds: ids }); }   // 有已確認／已付的：草稿不併（照現況）
+    else if (drafts.length) {
+      // 多張草稿：留最早建立的當主單（建立時間、編號），其餘併進主單後作廢
+      drafts.sort(function (a, b) { var ca = engStr_(a.created_at), cb = engStr_(b.created_at); return ca < cb ? -1 : ca > cb ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+      var item = { stmtId: drafts[0].id, siteKey: k, addIds: ids };
+      if (drafts.length > 1) item.mergeIds = drafts.slice(1).map(function (s) { return s.id; });
+      out.refresh.push(item);
+    }
+    else if (ids.length) out.create.push({ siteKey: k, feeIds: ids, rev: maxRev + 1, replaces: lastVoid ? lastVoid.id : '' });
   });
   return out;
 }
@@ -234,7 +254,7 @@ function engFeeAlertItems_(input, today) {
   var un = input.unlisted || [];
   if (un.length) {
     var first = un.map(function (u) { return u.month; }).sort()[0];
-    list.push({ level: 'info', when: 'week', text: '有 ' + un.length + ' 筆已簽回的費用還沒列入對帳單', sub: '到對帳單清單按「產生」才會列入・最早是' + engFeeMonthLabel_(first, today) + '的', view: 'stmts', params: { month: first } });
+    list.push({ level: 'info', when: 'week', text: '有 ' + un.length + ' 筆已簽回的費用還沒列入對帳單', sub: '到對帳單清單按「產生」才會列入・最早是 ' + first.slice(0, 4) + ' 年 ' + (+first.slice(5, 7)) + ' 月的', view: 'stmts', params: { month: first } });
   }
   var rank = { error: 0, warn: 1, info: 2 };
   var items = list.map(function (it, i) { return { it: it, i: i }; })
@@ -246,16 +266,21 @@ function engFeeAlertItems_(input, today) {
 /** 首頁提醒掛鉤（EngExt.gs engExtAlerts 呼叫；c.feat、c.st 已設）。只看沒被清的資料 */
 function engFeeAlerts_(c, st) {
   var drafts = [], unpaid = [], waitFees = [], unlisted = [], thisMonth = String(c.today).slice(0, 7), prev = engPrevMonth_(c.today);
+  var locked = {}, keyOfSite = {};   // 已確認／已付款的單：歸戶鍵|月份 → 該店該月的新費用要等下個月才會列入（系統會自動處理，不算漏）
+  var siteKey = function (site) { return Object.prototype.hasOwnProperty.call(keyOfSite, site) ? keyOfSite[site] : (keyOfSite[site] = engExtSiteKey_(st, site)); };
   st.vis('eng_stmts').forEach(function (s) {
     if (s.state === 'draft') drafts.push({ month: s.month });
     else if (s.state === 'confirmed') unpaid.push({ id: s.id, store: s.site_name, month: s.month, dueOn: s.due_on });
+    if (s.state === 'confirmed' || s.state === 'paid') locked[siteKey(engStr_(s.site_key)) + '|' + s.month] = true;
   });
   st.vis('eng_fees').forEach(function (f) {
     if (f.state === 'draft') waitFees.push({ id: f.id, store: engExtSiteName_(c, st, f.site), title: f.title, createdOn: engFeeTaipeiDate_(f.created_at), feeOn: f.fee_on });
     // 已簽回、還沒列入任何對帳單、費用月份早於本月（上個月那份還沒跑過 fee_gen 時不算：排程或按鈕還沒做就不算漏）
     else if (f.state === 'signed' && engStr_(f.stmt_id) === '' && engIsDate_(f.fee_on)) {
       var fm = String(f.fee_on).slice(0, 7);
-      if (fm < thisMonth && (fm !== prev || engSetting_(st, 'fee_gen:' + fm))) unlisted.push({ month: fm });
+      // 該店該月已有確認／已付款的單、而下個月的對帳單還沒產生過 → 這筆要等下個月才會自動列入，不算「漏掉」，不進這則提醒
+      var waitNext = locked[siteKey(f.site) + '|' + fm] && !engSetting_(st, 'fee_gen:' + engAddMonths_(fm + '-01', 1).slice(0, 7));
+      if (fm < thisMonth && (fm !== prev || engSetting_(st, 'fee_gen:' + fm)) && !waitNext) unlisted.push({ month: fm });
     }
   });
   return engFeeAlertItems_({ drafts: drafts, unpaid: unpaid, waitFees: waitFees, unlisted: unlisted }, c.today);
@@ -862,7 +887,7 @@ function engStmtRun_(c, st, month, onlySite, genBy) {
   var keys = {};
   var siteKeyOf = function (site) { return Object.prototype.hasOwnProperty.call(keys, site) ? keys[site] : (keys[site] = engExtSiteKey_(st, site)); };
   var plan = engStmtPlan_(st.vis('eng_fees'), st.vis('eng_stmts'), month, siteKeyOf, onlySite);
-  var feeById = {}, taken = {}, out = { month: month, created: [], refreshed: [], skipped: [] };
+  var feeById = {}, taken = {}, out = { month: month, created: [], refreshed: [], skipped: [], merged: [] };
   st.vis('eng_fees').forEach(function (f) { feeById[f.id] = f; });
   st.all('eng_stmts').forEach(function (s) { taken[s.id] = true; });
   var attach = function (ids, stmtId) {
@@ -880,16 +905,35 @@ function engStmtRun_(c, st, month, onlySite, genBy) {
     out.created.push({ id: sid, siteKey: x.siteKey, store: row.site_name, rev: x.rev, total: total, feeN: x.feeIds.length, replaces: x.replaces });
   });
   plan.refresh.forEach(function (x) {
-    var s = st.find('eng_stmts', x.stmtId);
+    var s = st.find('eng_stmts', x.stmtId), moved = [], mergedHere = [];
+    // 同店同月的其他草稿（歸戶後變成同一家店）：費用併進主單、那張草稿作廢（原因寫「已併入 主單編號」；已確認／已付的單 plan 不會走到這裡）
+    (x.mergeIds || []).forEach(function (oid) {
+      var o = st.find('eng_stmts', oid);
+      if (!o || o.state !== 'draft') return;
+      var n = 0;
+      (Array.isArray(o.fee_ids) ? o.fee_ids : []).forEach(function (fid) {
+        var f = feeById[fid];
+        if (!f || f.stmt_id !== o.id || f.state !== 'signed') return;
+        f.stmt_id = s.id; engStampUpd_(c, f, ''); st.save('eng_fees', f);
+        moved.push(fid); n++;
+      });
+      o.state = 'void'; o.void_reason = ENG_STMT_MERGED_REASON_PREFIX + s.id;
+      engStampUpd_(c, o, '');
+      st.save('eng_stmts', o);
+      engLog_(st, c, 'engStmtVoid', '', o.id, '對帳單自動作廢：' + o.void_reason + '（' + n + ' 筆費用併進 ' + s.id + '，' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
+      mergedHere.push({ id: o.id, into: s.id, siteKey: x.siteKey, store: engExtSiteName_(c, st, x.siteKey), moved: n });
+    });
     attach(x.addIds, s.id);
-    s.fee_ids = (Array.isArray(s.fee_ids) ? s.fee_ids : []).concat(x.addIds);
+    var have = {};
+    s.fee_ids = (Array.isArray(s.fee_ids) ? s.fee_ids : []).concat(moved, x.addIds).filter(function (fid) { if (have[fid]) return false; have[fid] = true; return true; });
     s.total = engStmtSum_(st, s);
     s.site_key = x.siteKey;   // 只有草稿會走到這裡；把歸戶鍵更新成最新的（已確認／已付款／已作廢的單不動）
     s.site_name = engExtSiteName_(c, st, s.site_key);
     engStampUpd_(c, s, '');
     st.save('eng_stmts', s);
-    engLog_(st, c, 'engStmtGenerate', '', s.id, '補進 ' + x.addIds.length + ' 筆費用，合計 ' + engMoney_(s.total) + ' 元（' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
-    out.refreshed.push({ id: s.id, siteKey: x.siteKey, store: s.site_name, rev: s.rev, total: s.total, feeN: s.fee_ids.length, added: x.addIds.length });
+    if (x.addIds.length || moved.length) engLog_(st, c, 'engStmtGenerate', '', s.id, (x.addIds.length ? '補進 ' + x.addIds.length + ' 筆費用' : '') + (moved.length ? (x.addIds.length ? '、' : '') + '併入 ' + mergedHere.length + ' 張草稿的 ' + moved.length + ' 筆費用' : '') + '，合計 ' + engMoney_(s.total) + ' 元（' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
+    if (x.addIds.length) out.refreshed.push({ id: s.id, siteKey: x.siteKey, store: s.site_name, rev: s.rev, total: s.total, feeN: s.fee_ids.length, added: x.addIds.length });
+    mergedHere.forEach(function (m) { m.total = s.total; m.feeN = s.fee_ids.length; out.merged.push(m); });
   });
   plan.skipped.forEach(function (x) { out.skipped.push({ siteKey: x.siteKey, store: engExtSiteName_(c, st, x.siteKey), reason: x.reason }); });
   if (!onlySite) engSetSetting_(st, c, 'fee_gen:' + month, engNowIso_());

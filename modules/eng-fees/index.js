@@ -151,7 +151,10 @@ async function render(el, ctx, force) {
           if (!s) return;
           await env.run(`st-refresh:${s.id}`, async (reqId) => {
             const r = await D.generate(s.month, s.siteKey, reqId);
-            if (r.ok) { const n = (r.data.refreshed || []).reduce((a, x) => a + (Number(x.added) || 0), 0); env.toast(n ? `補進來了，新增 ${n} 筆費用` : '沒有新的費用可以補', 'ok'); }
+            if (r.ok) {
+              const n = (r.data.refreshed || []).reduce((a, x) => a + (Number(x.added) || 0), 0), mg = (r.data.merged || []).length;
+              env.toast(mg ? `同一家店重複的草稿已併成一張${n ? `，另外補進 ${n} 筆費用` : ''}` : n ? `補進來了，新增 ${n} 筆費用` : '沒有新的費用可以補', 'ok');
+            }
             return r;
           }, '', b);
           return;
