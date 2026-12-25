@@ -1,0 +1,321 @@
+# 工程部門第一批（新店工程＋文件圖面）規格 v1（2026-12-25）
+
+依據：交辦 `eng-needs-survey/handoff-mini-batch1.md`（第 0 節第 3、5 點已被主管更正：做好驗過就上線）、方案正本第 01／06／08 節、原型 `docs/preview/refined/`（`calc.js` 為數字與狀態的準）、功能清單第 1、2、4、6 節。
+寫法照 `Inspect.gs`／`MktPlan.gs`：後端正本 `apps-script/platform/Eng.gs`＋`EngFiles.gs`，鏡像到 dzy-minikit；資料在 mini 的 rows 表（程式寫工作表）。**本文件公開：例子全是假資料。**
+名詞：工＝`platform.eng-edit`（工程部）、營＝`platform.eng-ops`（只看進度與待辦）、財＝`platform.eng-fin`（只看預算、變更單、已請款）、管＝role admin。
+
+## A. 資料表
+
+共通規則
+- 共通尾欄 **C**＝`test, state, ver, last_req, created_by, created_at, updated_by, updated_at`。`ver` 每次寫入 +1（樂觀鎖，見 I）；`last_req`＝最後一次成功寫入的請求編號（重送判斷）；`test`＝建立當下 `eng_settings.live` 不是 TRUE 就記 TRUE（見 I 清測試資料）。
+- **文字欄（含電話、日期、代號）一律 `JSON.stringify` 後存**（同 MktPlan.gs：假試算表會把全是數字的電話變成數字、吃掉開頭的 0）；金額、天數、序號存整數。日期一律台北 `YYYY-MM-DD`；時間 ISO。
+- **不刪列**：作廢＝`state='void'`＋`void_reason`；清測試資料＝`state='purged'`。讀取一律濾掉 void／purged（工可帶 `include_void` 看作廢）。
+- 編號由前端產生（同巡檢 `INS-…`，重送同一個編號＝回原本那筆）：`<字首>-<6～12 位 base36 時間>-<4 位亂數>`，字首 EP 專案、ET 待辦、EK 範本項、EC 變更單、EB 請款、ED 日誌、EH 點交項目、EX 缺失、EV 圖面版本、EG 圖面群組。檔號由後端產生：`E`＋base36 時間＋6 位（`/^E[0-9A-Z]{10,24}$/`，與照片庫 `F…` 不撞）。
+
+| 工作表 | 欄位（主鍵粗體） | 說明 |
+|---|---|---|
+| `eng_projects` | **id**, store_name, unit, brand, kind, pm_emp, pm_name, budget, hv_started_at, note, void_reason, C | 一家新店一列。unit＝對應的門市代號（可空，之後再對應）；brand＝mzt／mala／yiwu；kind＝加盟店／直營店；budget 整數元 ≥0。開幕日不另存（＝第 8 站），延後天數不另存（算出來，見 F） |
+| `eng_owners` | **project_id**, name, phone, updated_by, updated_at | 加盟主聯絡人。**獨立一張表**：營、財的讀取路徑根本不讀這張（見 C）。直營店沒有列 |
+| `eng_stations` | **project_id＋idx**(1–8), orig, plan, done, late, why, updated_by, updated_at | 八站固定：簽約、圖面定稿、進場施工、設備進場、點交、教育訓練、試營運、開幕。orig 原訂（建立時＝plan，之後不動）、plan 目前預計、done 實際完成（空＝未完成）、late＝這一站自己延的天數累計、why＝最近一次延後原因。版本跟著專案的 ver |
+| `eng_delays` | **id**, project_id, idx, kind(plan／done), before, after, days, reason, moved(JSON), by, at | 只追加。moved＝這次連動推了哪些站與待辦的前後日期，供查與退回 |
+| `eng_todos` | **id**, project_id, seq, dept, text, due, anchor_idx, offset_days, done_at, done_by, checker, tpl_id, C | 開店檢核表的一項。dept＝eng／ops／purchase／fin／marketing（org 部門代號）。anchor_idx＋offset_days＝期限跟哪一站走（例 點交 −20）。**checker＝誰能打勾**：第一批一律 `eng`；之後改 `dept`＝該部門自己勾（見 M） |
+| `eng_tpl` | **id**, seq, text, dept, anchor_idx, offset_days, state | 檢核表範本。setup 時空表才放原型 14 項（`data.js TEMPLATE`）。版本記在 `eng_settings.tpl_ver` |
+| `eng_settings` | **key**, value, updated_by, updated_at | `live`（TRUE＝正式資料）、`tpl_ver` |
+| `eng_changes` | **id**, project_id, no, title, amount, days, vendor, opened_on, signed_on, signed_files, quote_files, notified_on, finished_on, void_reason, C | 變更單。state＝wait 等簽回／signed 已簽回／work 廠商施工中／done 完工／void。no＝每專案 01 起、作廢也佔號不重用。amount 有正負（追減為負）、≠0 |
+| `eng_bills` | **id**, project_id, billed_on, amount, note, void_reason, C | 已請款手動登錄一筆一列，amount >0；改錯＝作廢再登一筆 |
+| `eng_diary` | **id**, project_id, date, trades, note, issue, photos, C | 施工日誌。同一專案同一天只能一筆有效（第二次＝改那一筆）。issue 空＝沒狀況 |
+| `eng_hv_items` | **id**, project_id, seq, area, name, result, photos, checked_by, checked_at, C | 點交項目。result＝todo／ok／bad |
+| `eng_defects` | **id**, project_id, item_id, text, vendor, due, photos, fixed_on, fixed_photos, closed_on, closed_by, recheck_note, C | 點交缺失。state＝open 待修／fixed 修好等複查／closed 複查通過／void |
+| `eng_docs` | **id**, group_id, folder, cat, title, ver_no, file_id, note, C | 圖面一個版本一列。folder＝`P:<專案id>` 或 `U:<門市代號>`；cat＝plan 平面圖／mep 水電圖／fire 消防安檢／other 其他。新版＝同 group_id、ver_no+1，舊版列不動 |
+| `eng_files` | **id**, seq, kind, mime, ext, bytes, sha256, path, state, owner, name, created_at, bound_type, bound_id, project_id, bound_at | 檔案索引（實體在磁碟，見 H）。state＝putting／uploaded／bound／deleting／deleted／purged。bound_type＝change_signed／change_quote／diary／hv_item／defect／defect_fix／doc |
+| `eng_log` | at, by, action, project_id, target_id, summary | 只追加的操作紀錄（誰、何時、做了什麼；變更單簽回記金額） |
+
+檢核表匯入格式（CSV 或從試算表直接貼上，UTF-8、可有 BOM、逗號或 Tab 分隔、≤200 列、≤180KB）：表頭 `項目,負責部門,哪一站,前或後,天數`，例 `消防安檢申請,工程部,點交,前,20`。部門寫中文名（工程部／營運部／採購部／財務部／行銷部），站名照八站，天數 0–365。匯入＝整份取代範本，先 preview 再 commit（帶 expected_ver，同 mktplanImport）；只影響之後新建的專案。
+
+## B. Action 表
+
+全部寫在 `Eng.gs`，每支自己驗權限；寫入用 `engWithLock_`（同 `inspWithLock_`），**不列** `Code.gs MUTATING_ACTIONS`。專案內的寫入一律回 `{id, ver, project}`，project＝該身分的 `engProjectGet` 結果（前端直接換掉手上那份）。
+
+| action | 讀寫 | 權限 | 輸入 | 輸出 |
+|---|---|---|---|---|
+| engMe | 讀 | 任一 eng 碼 | — | today, roles{edit,ops,fin}, isAdmin, canUpload, live, stations[8], depts[], trades[], docCats[], limits{partBytes,photoMax,docMax} |
+| engProjectList | 讀 | 任一 | filter: live／done | kpis, rows[]（C 表裁切） |
+| engProjectGet | 讀 | 任一 | id | project（C 表裁切） |
+| engTodoList | 讀 | 工、營 | dept?, include_done? | items[]（跨專案，只算進行中專案） |
+| engTplGet | 讀 | 工 | — | ver, items[] |
+| engDocFolders | 讀 | 工 | — | folders[] |
+| engDocList | 讀 | 工 | folder | folder, name, cats[{cat, docs[{group, current, olds[]}]}] |
+| engAlerts | 讀 | 任一 | — | items[], badge（見 G） |
+| engHistory | 讀 | 工 | project_id, limit≤200 | items[]（eng_log＋eng_delays） |
+| engSetup | 寫 | 管 | — | 建 15 張表（只補不覆蓋）、空範本放 14 項；**不補任何權限規則** |
+| engProjectCreate | 寫 | 工 | id, store_name, unit?, brand, kind, pm_emp?, budget, owner?{name,phone}, plans[8], use_tpl | 新專案；use_tpl＝依範本產生待辦（期限＝錨站 plan＋offset） |
+| engProjectSave | 寫 | 工 | id, ver, req_id, 任選 store_name／unit／brand／kind／pm_emp／budget／owner／origs[8] | origs 只在還沒有任何 eng_delays 時可改（建立時打錯用） |
+| engProjectVoid | 寫 | 工 | id, ver, reason | — |
+| engStationPlan | 寫 | 工 | project_id, idx, plan, reason, ver, req_id | 見 F |
+| engStationDone | 寫 | 工 | project_id, idx, done（空＝取消完成）, reason?, ver, req_id | 見 F；第 5 站另見 E |
+| engTodoSave | 寫 | 工 | id, project_id, text, dept, due, anchor_idx?, ver?, req_id | 新增或改（期限、部門、名稱） |
+| engTodoCheck | 寫 | 工（checker 規則） | id, done: true／false, ver, req_id | 設成指定值，不是切換（重送無害） |
+| engTodoVoid | 寫 | 工 | id, ver | — |
+| engTplSave | 寫 | 工 | items[], expected_ver | ver |
+| engTplImport | 寫 | 工 | mode preview／commit, text, expected_ver | preview: items[], errors[]；commit: ver |
+| engChangeCreate | 寫 | 工 | id, project_id, title, amount, days, vendor, quote_files? | state wait |
+| engChangeSave | 寫 | 工 | id, ver, title?, amount?, days?, vendor? | 只限 wait |
+| engChangeSign | 寫 | 工 | id, ver, signed_on, files[≥1] | 見 E |
+| engChangeNotify | 寫 | 工 | id, ver, notified_on? | 見 E |
+| engChangeDone | 寫 | 工 | id, ver, finished_on | 見 E |
+| engChangeVoid | 寫 | 工 | id, ver, reason | 只限 wait |
+| engBillAdd／engBillVoid | 寫 | 工 | id, project_id, billed_on, amount, note? ／ id, ver, reason | — |
+| engDiarySave／engDiaryVoid | 寫 | 工 | id, project_id, date, trades[], note?, issue?, photos[≤12], ver? ／ id, ver | date ≤ 今天 |
+| engHvStart | 寫 | 工 | project_id, ver, items?[{area,name}] | 沒給 items＝預設清單 |
+| engHvItemSave／engHvItemVoid | 寫 | 工 | id, project_id, area, name, ver? ／ id, ver | 增改點交項目 |
+| engHvItemCheck | 寫 | 工 | id, ver, result ok／bad, photos[≥1], defect?{text,vendor,due} | 見 E |
+| engDefectFix | 寫 | 工 | id, ver, fixed_on, photos? | open→fixed |
+| engDefectRecheck | 寫 | 工 | id, ver, pass, note? | 見 E |
+| engDocAdd | 寫 | 工 | id, folder, cat, title, file_id, note?, group_id?（給＝上傳新版） | — |
+| engDocSave／engDocVoid | 寫 | 工 | id, ver, title?, cat? ／ id, ver, reason | 改名、改分類、作廢（檔案不刪） |
+| engGoLive | 寫 | 管 | confirm:'開始正式使用' | live＝TRUE |
+| engPurgeTest | 寫 | 管 | confirm:'清除測試資料', undo_batch? | 見 I |
+
+jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分派表**，同 `apvFileAuthorize_`）：`engFileAuthorize_`、`engFileRegister_`、`engFileCommit_`、`engFileAbort_`、`engFileCanRead_`、`engFileBackupList_`、`engFileSweepList_`、`engFileSweepDone_`。svc 路由（dzy-minikit `eng-files.js`）：`eng-file-put`、`eng-file-get`。
+
+登記：上表所有 action 進 `CODE_ALLOWED_ACTIONS`＋分派；**讀取 9 支**（engMe、engProjectList、engProjectGet、engTodoList、engTplGet、engDocFolders、engDocList、engAlerts、engHistory）進 app.json `readActions` 與 `platform/dryrun.js READ_ACTIONS.platform`；**只有 engAlerts** 進 batchRead 白名單（`CODE_BATCH_READ_ACTIONS`＝`dryrun.js BATCH_READ_ACTIONS`，純讀、不呼叫 UrlFetchApp）。engTplImport 的 preview 也不列讀取（同 mktplanImport）。
+
+共通錯誤碼（`{ok:false,error,message}`）：unauthorized、forbidden（沒有該權限碼）、not_inited、bad_request、not_found（含作廢／清掉的、或你看不到的）、conflict（ver 不符，附 `current`）、busy（拿不到鎖）。特有：reason_required、station_done、station_order、handover_open、amount_invalid、need_signed_file、not_signed、bad_state、ops_text_leak、file_invalid、file_too_large、quota、disk_full。
+
+## C. 三種身分各回哪些欄位
+
+**做法（後端，`Eng.gs`）**
+1. `engRoles_(c)`＝`{edit: hasPerm_(perms,'platform.eng-edit'), ops: …'platform.eng-ops', fin: …'platform.eng-fin'}`；三個都 false → forbidden。
+2. **白名單挑欄位**：`ENG_FIELDS = {project:{edit:[…],ops:[…],fin:[…]}, change:{…}, todo:{…}, …}`；輸出物件一律由 `engPick_(src, keys)` **新建**（只複製清單內的鍵），不准「先組完整物件再 delete」。巢狀陣列（todos、changes…）整個鍵也在清單裡才出現，否則**連鍵都沒有**。
+3. 同時有兩種以上權限＝各自清單的**聯集**（功能清單 R-6）；有工＝全部。分頁可見性也是聯集（營＋財＝進度、待辦、預算與變更單）。
+4. 營、財的路徑**不讀** `eng_owners`、`eng_diary`、`eng_hv_items`、`eng_defects`、`eng_docs`；營不讀 `eng_changes`、`eng_bills`（KPI 也不算金額）。
+5. 管：roles 表 `admin` 的 perms 是 `*`（`sqlite3 -readonly` 查 roles 第 2 列；正式機 admin 帳號 1 個，其他角色、perm_map、perm_ex 都沒有 `*`），`hasPerm_` 遇 `*` 一律 true（`Auth.gs:232-235`），前端 `can()` 同（`platform/auth.js:415`），選單判斷走 `can`（`platform/shell.js:271-283`）。所以**新碼不給任何規則＝只有管看得到**：`ENG_PERM_DEFAULT_RULES = []`、engSetup 不寫 perm_map；三碼進 `PERM_GRANTABLE` 才能在「權限設定」開給人。管＝三碼都有＝工的全部。
+
+| 欄位（輸出鍵） | 出現在 | 工 | 營 | 財 | 備註 |
+|---|---|---|---|---|---|
+| id, store, brand, kind, pm, unit | List 列、Get | ✓ | ✓ | ✓ | pm＝負責工程師名（R-1、R-3 保留） |
+| open, origOpen, late, opened | List 列、Get | ✓ | ✓ | ✓ | 財只拿到開幕日與晚幾天，不拿各站 |
+| owner{name, phone} | Get | ✓ | — | — | 只讀 eng_owners 給工 |
+| stations[{idx,name,orig,plan,done,late,why,left}] | Get | ✓ | ✓ | — | why＝延後原因，營照給（受 ops_text_leak 保護） |
+| progress{doneN,total,nextIdx,nextName,nextPlan} | List 列 | ✓ | ✓ | — | 清單的八格 |
+| todos[{id,dept,deptCode,text,due,left,done,doneBy,checker,anchor}]、todoSum{doneN,total,overdueN,soonN} | Get、List 列 | ✓ | ✓ | — | 營看全部部門、不能勾（canCheck:false） |
+| budget, billed, sum{delta,est,over,countedN,waitN,waitAmt,unbilled,billedPct,line} | Get、List 列 | ✓ | — | ✓ | D 節算 |
+| changes[{id,no,title,amt,days,vendor,state,opened,waitDays,signed,notified,finished,signedFiles[]}] | Get | ✓ | — | ✓ | 財拿整張單（R-3 接受），signedFiles 只有檔號、型態、大小 |
+| changes[].quoteFiles, ver, voidReason | Get | ✓ | — | — | 廠商原始報價單只給工 |
+| bills[{id,on,amt,note}] | Get | ✓ | — | ✓ | — |
+| diary[]、handover{}、docs 資料夾連結 | Get | ✓ | — | — | — |
+| ver, test, can{edit:true} | Get | ✓ | — | — | 唯讀身分 can.edit＝false |
+| kpis: live, firstOpen, late[], overdueN, soonN | List | ✓ | ✓ | — | — |
+| kpis: waitN, waitAmt | List | ✓ | — | ✓ | — |
+| kpis: overBudgetN, overBudgetSum, billedTotal | List | ✓ | — | ✓ | — |
+| engTodoList items[{projectId,store,dept,text,due,left,done}] | TodoList | ✓ | ✓ | forbidden | — |
+| engTplGet、engDocFolders、engDocList、engHistory | 各自 | ✓ | forbidden | forbidden | 文件圖面只給工 |
+| engAlerts items | Alerts | 工的句子 | 營的句子 | 財的句子 | G 節；聯集去重 |
+| eng-file-get | svc | 全部已綁定的檔 | **一律 forbidden** | 只有 bound_type＝change_signed、且單未作廢 | 每次（每一段）都重驗 |
+
+**自由文字會不會夾帶**：營看得到的文字＝待辦名稱、延後原因、店名、負責人名。寫入這幾欄（engTodoSave、engStationPlan／Done 的 reason、engTplSave／Import、engProjectSave 的 store_name）時後端擋 `ops_text_leak`：含金額樣式（`\d{1,3}(,\d{3})+`、數字接「元／萬／塊」、`NT$`、`$` 接數字）、8 位以上數字（可夾空白或 -，電話樣式）、本專案加盟主姓名、本專案任一變更單的廠商名（長度 ≥2 的子字串比對）。訊息：「這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名」。「變更單 03」這種編號照給。變更單標題、廠商、日誌、缺失文字營根本拿不到，不必擋。財看得到變更單標題與廠商（交辦允許）。
+
+## D. 數字怎麼算（後端 `EngCalc` 純函式，前端只顯示）
+
+- 金額一律整數元：budget 0～999,999,999；變更單 amount 非 0、絕對值 ≤99,999,999；請款 amount 1～99,999,999。只收 number 型別整數（`38000`），字串、小數、`"38,000"` → amount_invalid（逗號由前端拿掉）。
+- **已同意的變更 delta**＝state ∈ {signed, work, done} 的 amount 加總（含負數）；wait、void 不計。countedN＝張數。
+- **預估總額 est**＝budget＋delta；over＝est−budget。line：over>0「超出原預算 {over}」；over<0「比原預算少 {−over}」；over=0「在原預算內」（照 refined `budgetLine`）。
+- waitN／waitAmt＝wait 的張數與金額合計（顯示「簽回後才計入」）。billed＝有效請款加總；unbilled＝est−billed；billedPct＝est>0 ? Math.round(billed×100/est) : null（前端顯示「—」）。
+- 跨專案（清單 KPI）只算進行中（第 8 站未完成、未作廢）的專案。
+
+| # | 輸入 | 預期輸出 |
+|---|---|---|
+| D1 | 示範竹北店 budget 2,800,000；04 wait +38,000、03 work +52,000、02 done −14,000、01 done +48,000；請款 1,120,000 | delta +86,000（3 張）、est 2,886,000、over 86,000「超出原預算 86,000」、waitN 1 waitAmt 38,000、billedPct 39 |
+| D2 | 示範中壢店 2,600,000；02 done +66,000、01 done +58,000；請款 2,180,000 | est 2,724,000「超出原預算 124,000」、billedPct 80 |
+| D3 | 示範南屯店 3,200,000；沒有變更單；請款 320,000 | delta 0、countedN 0、est 3,200,000「在原預算內」、billedPct 10 |
+| D4 | 示範永康店 2,400,000；01 done −30,000；請款 2,370,000 | est 2,370,000「比原預算少 30,000」、unbilled 0、billedPct 100 |
+| D5 | D1 再對 04 做 engChangeSign | delta +124,000（4 張）、est 2,924,000、waitN 0 |
+| D6 | budget 1,000,000；+20,000 signed、−20,000 work、+5,000 void | delta 0、countedN 2、「在原預算內」 |
+| D7 | 請款 +300,000、+200,000，再作廢第一筆 | billed 200,000 |
+| D8 | budget 0、沒有變更 | est 0、billedPct null |
+| D9 | amount 送 `"38,000"`、`1.5`、`0` | 都回 amount_invalid，不寫 |
+| D10 | 清單 KPI（D1～D4 四家，永康已開幕） | 財：超出原預算 2 家合計 210,000、等簽回 1 張 +38,000、已請款合計 3,620,000 |
+
+## E. 流程擋點（全部在後端）
+
+變更單：`wait →(engChangeSign)→ signed →(engChangeNotify)→ work →(engChangeDone)→ done`；`wait →(engChangeVoid)→ void`。
+
+| 呼叫 | 條件（不符就擋） | 錯誤碼 |
+|---|---|---|
+| engChangeSign | state＝wait；files ≥1 張、每張是本人或工上傳、state uploaded、kind photo 或 doc、還沒綁別的；signed_on ≤今天且 ≥opened_on | 沒檔＝need_signed_file；檔不對＝file_invalid；狀態不對＝bad_state |
+| engChangeNotify | state＝signed **且** signed_files 至少一張仍有效（bound、未 purged） | wait＝not_signed；檔不見＝need_signed_file |
+| engChangeDone | state＝work；finished_on ≥notified_on | bad_state |
+| engChangeSave／Void | state＝wait（簽回後金額以簽回的報價單為準；要取消就開一張負數變更單） | bad_state |
+
+簽回不分金額一律要檔（主管定案）；簽回時檔案綁成 change_signed，之後財讀得到。開單時的廠商報價單（quote_files）選填、只給工。
+
+點交：engHvStart（設 hv_started_at、建項目）→ 每項 engHvItemCheck：ok 要 ≥1 張照片；bad 要 ≥1 張照片＋defect.text，同時開一筆缺失 open（項目 result＝bad）。缺失 `open →(engDefectFix)→ fixed →(engDefectRecheck pass)→ closed`；複查不通過 `fixed → open`（note 必填）。某項的缺失全部 closed → 該項自動改 ok。
+**點交完成**＝已開始、項目 ≥1、全部 ok、沒有 open／fixed 缺失（後端算，回 `handover.state`＝todo／doing／done）。engStationDone 第 5 站（點交）在點交未完成時擋 handover_open。
+
+## F. 延後連動（後端 `engShift_`，日曆天，不跳假日）
+
+**改預計日 engStationPlan(idx, plan, reason)**
+1. 該站已完成 → station_done。新 plan 早於前一站（done 或 plan）→ station_order。delta＝新 plan − 舊 plan；delta＝0 什麼都不做（回 ok）。
+2. delta≠0 時 reason 必填（去空白後 1～200 字，過 ops_text_leak）→ 否則 reason_required，**一格都不寫**。
+3. 該站 plan＝新日、late += delta、why＝reason。後面各站 j>idx **未完成的** plan += delta；已完成的不動；**所有 orig 不動**。
+4. 未完成、未作廢、anchor_idx ≥ idx 的待辦 due += delta；已完成的不動。沒有錨站的待辦（舊資料）不動——新增待辦時後端一律補錨站＝當時下一個未完成站、offset＝due−該站 plan。
+5. 寫一列 eng_delays（含 moved 前後值）＋eng_log；專案 ver+1，被推的待辦各自 ver+1。
+**標完成 engStationDone(idx, done)**：done 晚於 plan → reason 必填，該站 late += 差、後面照第 3、4 步推 delta＝done−plan；提早或準時完成不推、不用原因。done 不可晚於今天、不可早於前一站完成日。取消完成（done 空）不回推日期。
+專案 late＝(第 8 站 done 或 plan) − 第 8 站 orig；opened＝第 8 站已完成。
+
+| # | 情境（示範資料） | 預期 |
+|---|---|---|
+| F1 | 竹北：圖面定稿 plan 11/17，11/20 才標完成，原因「加盟主要求改吧台位置（變更單 01）」 | 圖面定稿 late 3；進場施工 11/24→11/27、設備進場 12/21→12/24 … 開幕 1/29→2/1；orig 全不動 |
+| F2 | 接 F1：設備進場 12/24→12/29，原因「排煙風管改道（變更單 03）」 | 設備進場 late 5；點交 1/17、教育訓練 1/24、試營運 2/4、開幕 2/6；專案 late 8（＝原型數字）；錨在第 4～8 站的未完成待辦 +5，已完成的「店長人選確認」不動 |
+| F3 | 接 F2：改點交 plan 但 reason 空白 | reason_required；所有日期與 ver 不變 |
+| F4 | 南屯：圖面定稿 12/30→12/27，原因「加盟主提早確認」 | delta −3；後面各站與錨站 ≥2 的未完成待辦都 −3；簽約（已完成）不動 |
+| F5 | 南屯：圖面定稿改成 12/07（早於簽約完成日 12/08） | station_order，不寫 |
+| F6 | 中壢：已完成的設備進場改 plan | station_done |
+| F7 | 兩人同時：甲用 ver 5 推 +3 成功（ver→6），乙也用 ver 5 推 +2 | 乙 conflict＋current（不會變成 +5） |
+
+## G. 首頁提醒
+
+用殼現有機制：模組匯出 `alerts(ctx)` 與 `badge(ctx)`，兩者共用一次 `ctx.api.call('platform','engAlerts',{})`（同一輪首頁只打一次；HOME_FAST 開時自動併進 batchRead）。句子與數字由後端組好；前端不另算。每則 `{level, when, text, sub, view, params}`；**每一則都帶 sub**（店名以外的差異放 sub），避免手機合併時把天數加總或連結掉 id（功能清單 3.4）。badge＝error＋warn 的則數。
+
+| 類 | 給誰 | level／when | text（例） | sub | 去哪 |
+|---|---|---|---|---|---|
+| 逾期待辦（每項一則） | 工、營 | error／overdue | 示範竹北店：開店物料下單 逾期 4 天 | 採購部・期限 12/20 | projects?id&tab=todo |
+| 等簽回 | 工、財 | warn／today | 示範竹北店：變更單 04 等加盟主簽回，第 4 天 | 工：單的標題；財：同 | 工 tab=changes；財 tab=budget |
+| 已簽回未通知廠商 | 工 | warn／today | 示範竹北店：變更單 05 已簽回，還沒通知廠商 | 單的標題 | tab=changes |
+| 點交缺失待修／等複查 | 工 | warn／today | 示範中壢店：點交缺失：吧台檯面右側有刮痕 | 廠商・期限 | tab=handover |
+| 開幕延後 | 營 | warn／today | 示範竹北店：預計 2/6 開幕，比原訂晚 8 天 | 晚在哪幾站 | projects?id |
+| 超出原預算 | 財 | warn／today | 示範中壢店：超出原預算 124,000 | 已請款 80% | projects?id&tab=budget |
+| 7 天內到期 | 工（全部）、營（營運部的） | info／week | 7 天內到期的待辦 6 項／營運部 7 天內到期的待辦 2 項 | 最近一項的店名與期限 | todo（營帶 dept=ops） |
+
+營的句子只用店名、待辦名稱、部門、日期、天數，**不含**金額、廠商、變更單內容；財沒有待辦類。有多種權限＝各類聯集、同一句去重。只算進行中專案。工程部是否也收「開幕延後」「超出預算」：照原型不給（見 M）。
+
+## H. 檔案存法（不多花錢：本機磁碟＋已授權的公司雲端硬碟）
+
+| 項目 | 定案 |
+|---|---|
+| 兩種 kind | **photo**：施工日誌、點交項目、缺失照片。只收 JPEG ≤180KB、長邊 ≤4000（前端照 `modules/approvals/photo.js` 的壓法縮圖；後端用 apv.js 匯出的 `cleanJpeg` 去 EXIF／定位）。**doc**：圖面、簽回的報價單。收 PDF ≤20MB（開頭 `%PDF-`、結尾附近有 `%%EOF`）、JPEG／PNG ≤8MB（JPEG 一樣 cleanJpeg、PNG 用 checkPng）。不收 HEIC、Office 檔（前端拍照一律轉 JPEG） |
+| 上限理由 | 照片 180KB＝照片庫現值、一次請求就送完；PDF 20MB 涵蓋 CAD 匯出與多頁掃描圖面，再大請對方壓縮；簽回報價單拍照轉 JPEG 約 0.5–2MB |
+| 上傳方式 | **分段**（不放大請求上限）：`POST /platform/svc/eng-file-put`，op＝`one`（≤1 段）或 `begin`→`part`×N→`end`。每段原始 184,320 bytes（180KiB），base64 後 245,760 字＋JSON 外殼 <256KB。begin 帶 kind、mime、size、sha256、name（原檔名 ≤80 字）→ 回 id、parts；part 帶 id、n、b64（同一段重送＝覆寫同位置，冪等）；end 驗總大小、sha256、格式 → 搬到正式路徑 → engFileCommit_ → uploaded。每一次呼叫都帶 token、都經 engFileAuthorize_（要工；**管可以上傳**，owner 記 `U:<帳號id>`，不像照片庫擋管）。前端節流 ≤80 段／分鐘（同來源限流 120 次／分鐘與 /api 共用），遇 429 退避重送該段；20MB 約 114 段、約 1.5 分鐘 |
+| 為什麼不用 maxBodyByAction | 它只放大 /api，svc 路由一律 256KB（`kit/runner/server.js:221-223` 只用在 /api；svc 在 `:459`、`:464` 用 maxBody）；改 kit 核心風險大；分段同時給手機斷線續傳與「只重傳那一張」 |
+| 存放 | `<dataDir>/eng-files/YYYY/MM/<檔號>.<副檔名>`（jpg、png、pdf）（600），暫存 `eng-files/tmp/`。索引在 `eng_files`。**舊版保留**：新版是新檔號＋新 eng_docs 列，舊檔永不覆蓋；作廢只改列、不刪檔 |
+| 綁定 | 上傳完是 uploaded（只有上傳者看得到）；業務 action 在鎖內把它綁成 bound（engChangeSign、engDiarySave、engHvItemCheck、engDefectFix、engDocAdd、engChangeCreate）。uploaded 超過 24 小時沒綁 → 04:50 清除（putting 超過 1 小時也清）；bound 永不清 |
+| 讀回 | `POST /platform/svc/eng-file-get {token, id, part}`，每段原始 1MiB，回 `{mime, size, sha256, parts, part, b64}`。**每一段**都先 engFileCanRead_(token,id)：工＝所有 bound 與自己的 uploaded；財＝只有 change_signed 且單未作廢、專案未清；營與其他人＝forbidden；token 壞＝unauthorized。標 `readOnlySafe`（回退唯讀時照讀） |
+| 每日額度 | 每人每天 300 個檔、合計 400MB（`eng-files/quota.json`）；磁碟剩 <10GB 一律 disk_full |
+| 本機備份 | 04:30 增量 tar（上次之後新綁定的檔）到 `<dataDir>/eng-backup/eng-YYYYMMDD.tar`，含 manifest（檔號、sha256、綁到哪），留 30 份；同 apv.js runBackup 的水位＋pending 重試 |
+| 公司雲端 | 04:40 增量逐檔送 Google 雲端硬碟資料夾 `dzy-eng-files`（檔名 `<檔號>.<副檔名>`，不分享）：沿用 `kit/offsite/gdrive.js GDriveSink`（已授權、每日 05:30 異地備份在用，8MiB 分段續傳），用同一組 `~/offsite-backup/google/client.json`／`token.json`（範圍 drive.file、權限 600、同一個使用者跑）。GDriveSink 加一個選填參數 `nameRe`（沒給＝原行為）。送前先列一次雲端檔名，已有就跳過（冪等）；水位＋pending 與 apv offsite 相同。**不走照片庫的通用備份端**：它只收 jpg／png、一次 ≤8MB（`kit/gas/backup/Code.js:26-27,66-67`），改它是紅燈第 7 條；**不併進每日加密整包**：整包保留 30 日＋13 月，大檔會被存 43 份 |
+| health | eng_offsite_off、eng_offsite_stale（48 小時沒送完）、eng_backup_problem 第一批先列 **soft**（只列原因、不讓 update-all 退版），穩定一個月再升 warn |
+| 還原步驟 | ①本機：從 eng_files 查該檔的綁定日，`tar -tf eng-YYYYMMDD.tar` 列出找到 `files/<檔號>.pdf` → `tar -xf … files/<檔號>.pdf -C <暫存>` → `shasum -a 256` 對 manifest。②雲端：`node apps/dzy-platform/tools/eng-restore.js --id <檔號> --dest <暫存>`（GDriveSink.get，比對 eng_files 的 sha256）。驗收：上線當天把測試上傳的一個 PDF 從雲端還原到 scratchpad 比對 sha256，**不覆蓋正式檔** |
+
+## I. 資料不遺失與可退回
+
+- 上鎖：所有寫入（含 EngFiles.gs 的 register／commit）在 `engWithLock_`（ScriptLock tryLock 20 秒，拿不到回 busy）內讀—檢查—寫。
+- 重複送出：新增類用前端產生的編號，同編號同人重送回 `{dup:true}` 原筆；同編號不同人 → conflict。修改類帶 `ver`＋`req_id`：ver 不符但該列 `last_req`＝這次 req_id → 視為已成功、回現況（斷線重按不會變兩次）；否則 conflict。打勾、簽回這類一律「設成某值」而不是切換。
+- 多人同時改：**樂觀鎖**（選它不選後寫覆蓋：延後連動一次改很多格，覆蓋會吃掉別人的改動）。conflict 回 `current`（該身分裁切後的專案），前端提示「剛被別人改過，已更新成最新的」並保留使用者打的字。
+- 退回上一版：新表只增不改舊表；上一版 Code.gs 沒有 eng action（回「不支援的操作」），新表留著不影響；前端上一版沒有這兩個模組。重新部署新版即恢復。eng_* 不列 backupExclude（跟著每日資料庫備份）。
+- 清測試資料（只限管）：engSetup 後 `live` 未設＝每一列 test＝TRUE。上線當天順序：管跑一輪正式模式冒煙測試（真的寫入並讀回）→ `engPurgeTest {confirm:'清除測試資料'}`：所有 test＝TRUE 的列改 state＝purged、綁到它們的檔改 purged（磁碟檔留著、讀不到）、回各表筆數與 batch 編號；`undo_batch` 可整批救回 → `engGoLive` → 主管按第一筆真實資料（之後新列 test＝FALSE，purge 碰不到）。
+
+## J. 工作分包與介面
+
+| 包 | 範圍（新增／修改的檔；互不重疊） | 測試 | 驗收指令 |
+|---|---|---|---|
+| A 後端資料與 action（dzy＋minikit 登記） | 新：`apps-script/platform/Eng.gs`、`EngCalc.gs`（純函式：D、F、G）。改：`Code.gs`（白名單、分派、batch）、`Perms.gs`（PERM_GRANTABLE 在 aihelp 前插三碼、PERM_LOCKED、PERM_NAMES）、`AiHelpPages.gs`（四列）、`modules/perms/lib.js`（FEATURE_ORDER、FEATURE_NAMES、FEATURE_DESC、PERM_WORK＝store）、`platform/dryrun.js`（READ_ACTIONS、BATCH_READ_ACTIONS）、dzy-minikit `apps/dzy-platform/app.json`（gas、gasSource 加 Eng.gs、EngCalc.gs、EngFiles.gs；readActions 加 9 支） | 新：`test/eng-calc.test.mjs`（D1–D10、F1–F7）、`test/eng.mock.test.mjs`（每支 action、擋點、冪等、conflict、purge）、`test/eng-perms.mock.test.mjs`（三身分＋營財聯集＋無權限打每支讀取，**掃回應全文**：營不得出現金額樣式、廠商名、加盟主名、`0900-`、owner／changes／bills／diary／handover 鍵；財不得出現加盟主、todos、stations、diary、handover、docs 鍵）。改：`perms.mock.test.mjs:114`、`perms-front.test.mjs:48`（34→37 列）、`e2e/e2e_t11_perms.py:24`、`batch-read.mock.test.mjs` | `node test/eng-calc.test.mjs && node test/eng.mock.test.mjs && node test/eng-perms.mock.test.mjs && node test/perms.mock.test.mjs && node test/batch-read.mock.test.mjs` |
+| B 檔案上傳與備份 | 新：dzy `apps-script/platform/EngFiles.gs`（jobs 專用 8 支＋給 A 的三個介面）、minikit `apps/dzy-platform/eng-files.js`（svc 兩路由、04:30 tar、04:40 雲端、04:50 清除、health、quota）、`apps/dzy-platform/tools/eng-restore.js`。改：minikit `jobs.js`（routes、health、start、stop 接上）、`kit/offsite/gdrive.js`（nameRe 選填） | 新：minikit `test/apps/eng-files.test.js`（分段、亂序重送、sha 不符、20MB 邊界、PDF 尾巴、配額、讀回每段驗權限、營 forbidden、財只拿 change_signed、tar、雲端假伺服器冪等、還原）、`test/offsite-gdrive-namere.test.js`；dzy `test/eng-files.mock.test.mjs` | 同左逐支 `node`；minikit 既有 `test/apps/apv-jobs.test.js` 照過 |
+| C 前端畫面（另一工作樹 `~/dev/_wt/eng1-dzy-ui`） | `modules/eng-newstore/`、`modules/eng-docs/`、`modules/eng-shared/`（以 refined 為底）；`platform/registry.js`、`platform/line-icons.js`、`tools/make-icons.py`、`assets/icons/eng-*.png`；`node tools/gen-preload.mjs` | `test/eng-ui.test.mjs`、`test/e2e/eng_backend.mjs`（先用本節 JSON 當假資料，A 合併後改跑真的 Eng.gs，同 `inspect_backend.mjs`）、`preload-map.test.mjs` | `node test/eng-ui.test.mjs && node test/preload-map.test.mjs`；390／1280 截圖 |
+| D 驗收與審查 | 不改程式：功能清單 210 項、三身分截圖、洩漏掃描、還原演練、獨立審查 | — | 交辦第 7 節逐項 |
+
+順序：A、B、C 同時開工（B 先寫死 A 的三個介面假函式；C 先用下方 JSON）；A 合併後 B、C 接真的；最後 D。整套 e2e 一次一組。
+
+**A↔B 介面**：B（EngFiles.gs）提供、A 在鎖內呼叫：`engFilesCheck_(ids, actor, kinds)` → `{ok:true, items}` 或 `{ok:false, error}`（檔要 uploaded、本人或工上傳、kind 對、未綁）；`engFilesBind_(items, boundType, boundId, projectId, folder)`。A（Eng.gs）提供、B 的 engFileCanRead_ 呼叫：`engFileReadable_(c, fileRow)` → boolean（C 表最後一列的規則，放 A 是因為要看變更單與專案狀態）。
+
+**A↔C 介面（前端只換資料來源）**：回傳鍵名刻意照原型 `data.js`（store、brand、kind、pm、owner、budget、billed、late、origOpen、open、stations、todos、changes、diary、handover），另加 id、ver、sum 等。前端改動只限：① `data.js` 換成 `source.js`（呼叫下列 action、快取、把沒拿到的陣列補成空陣列以免畫面報錯——**內容從不在前端補**）；② `calc.js` 的 `TODAY`（改用 engMe.today）、`utc()` 與 `d()`（改吃 `YYYY-MM-DD`）、`changeStats()`／`budgetLine()`（改讀 `p.sum`）；③ 按鈕呼叫寫入 action、用回傳的 project 重畫。日誌 photos 由「張數」改成檔號陣列（畫面用 `.length`）；dept 給中文名＋deptCode。
+
+```jsonc
+// engMe（工）
+{"ok":true,"data":{"today":"2026-12-24","roles":{"edit":true,"ops":false,"fin":false},"isAdmin":false,"canUpload":true,"live":true,
+ "stations":["簽約","圖面定稿","進場施工","設備進場","點交","教育訓練","試營運","開幕"],"depts":[{"code":"eng","name":"工程部"},{"code":"ops","name":"營運部"}],
+ "trades":["拆除","泥作","水電","木作","油漆","空調","消防","設備","清潔"],"docCats":[{"code":"plan","name":"平面圖"}],"limits":{"partBytes":184320,"photoMax":184320,"docMax":20971520}}}
+// engProjectGet（工；營＝少 owner、budget、billed、sum、changes、bills、diary、handover、ver；財＝少 owner、stations、progress、todos、todoSum、diary、handover、ver）
+{"ok":true,"data":{"id":"EP-MJ3K2A-7Q4X","store":"示範竹北店","brand":"小辛辣","brandCode":"mala","kind":"加盟店","pm":"示範工程師甲","unit":"",
+ "owner":{"name":"示範加盟主甲","phone":"0900-000-001"},"open":"2027-02-06","origOpen":"2027-01-29","late":8,"opened":false,
+ "stations":[{"idx":4,"name":"設備進場","orig":"2026-12-21","plan":"2026-12-29","done":"","late":5,"why":"排煙風管改道（變更單 03），等材料到","left":5}],
+ "todos":[{"id":"ET-MJ3K2B-0001","dept":"採購部","deptCode":"purchase","text":"開店物料下單","due":"2026-12-20","left":-4,"done":"","checker":"eng","canCheck":true,"anchor":{"idx":4,"offset":-9}}],
+ "todoSum":{"doneN":3,"total":13,"overdueN":1,"soonN":2},"budget":2800000,"billed":1120000,
+ "sum":{"delta":86000,"est":2886000,"over":86000,"countedN":3,"waitN":1,"waitAmt":38000,"unbilled":1766000,"billedPct":39,"line":{"text":"超出原預算 86,000","kind":"bad"}},
+ "changes":[{"id":"EC-MJ3K2C-0004","no":"04","title":"加裝一組冷藏展示櫃電源","amt":38000,"days":0,"vendor":"示範水電行","state":"wait","opened":"2026-12-20","waitDays":4,"signed":"","notified":"","finished":"","signedFiles":[],"quoteFiles":[]}],
+ "bills":[{"id":"EB-MJ3K2D-0001","on":"2026-12-10","amt":1120000,"note":"第一期"}],
+ "diary":[{"id":"ED-MJ3K2E-0001","date":"2026-12-23","by":"示範工程師甲","trades":["空調","木作"],"text":"天花板骨架完成約七成","photos":["EMJ3K2F0000AB"],"issue":""}],
+ "handover":{"state":"todo","date":"2027-01-17","items":[],"defects":[]},"ver":12,"test":false,"can":{"edit":true}}}
+// engProjectList（財）
+{"ok":true,"data":{"kpis":{"live":3,"overBudgetN":2,"overBudgetSum":210000,"waitN":1,"waitAmt":38000,"billedTotal":3620000},
+ "rows":[{"id":"EP-MJ3K2A-7Q4X","store":"示範竹北店","brand":"小辛辣","kind":"加盟店","pm":"示範工程師甲","open":"2027-02-06","origOpen":"2027-01-29","late":8,"opened":false,"budget":2800000,"billed":1120000,"sum":{"est":2886000,"over":86000,"billedPct":39,"waitN":1,"waitAmt":38000}}]}}
+// engTodoList（營，dept=ops）
+{"ok":true,"data":{"items":[{"projectId":"EP-MJ3K2A-7Q4X","store":"示範竹北店","id":"ET-MJ3K2B-0006","dept":"營運部","deptCode":"ops","text":"人員招募","due":"2026-12-31","left":7,"done":"","canCheck":false}]}}
+// engTplGet
+{"ok":true,"data":{"ver":"tpl-v1","items":[{"id":"EK-MJ3K00-0003","text":"消防安檢申請","dept":"工程部","deptCode":"eng","anchorIdx":5,"offset":-20,"rule":"點交 前 20 天"}]}}
+// engDocFolders／engDocList
+{"ok":true,"data":{"folders":[{"folder":"P:EP-MJ3K2A-7Q4X","store":"示範竹北店","brand":"小辛辣","note":"新店・施工中","files":7,"updated":"2026-12-22"},{"folder":"U:demo-gf","store":"示範光復店","brand":"小辛辣","note":"營業中","files":0,"updated":""}]}}
+{"ok":true,"data":{"folder":"P:EP-MJ3K2A-7Q4X","name":"示範竹北店","cats":[{"cat":"plan","name":"平面圖","docs":[{"group":"EG-MJ3K10-0001",
+ "current":{"id":"EV-MJ3K11-0003","title":"平面配置圖","ver":3,"date":"2026-12-02","by":"示範工程師甲","type":"PDF","bytes":2400000,"why":"吧台改到入口右側","fileId":"EMJ3K120000CD"},"olds":[{"id":"EV-MJ3K11-0002","ver":2,"date":"2026-11-20","fileId":"EMJ3K130000EF"}]}]}]}}
+// engAlerts（營）
+{"ok":true,"data":{"badge":2,"items":[{"level":"warn","when":"today","text":"示範竹北店：預計 2/6 開幕，比原訂晚 8 天","sub":"圖面定稿晚 3 天、設備進場晚 5 天","view":"projects","params":{"id":"EP-MJ3K2A-7Q4X"}},
+ {"level":"error","when":"overdue","text":"示範竹北店：開店物料下單 逾期 4 天","sub":"採購部・期限 12/20","view":"projects","params":{"id":"EP-MJ3K2A-7Q4X","tab":"todo"}}]}}
+// engHistory
+{"ok":true,"data":{"items":[{"at":"2026-12-22T09:12:00Z","by":"示範工程師甲","action":"engChangeSign","target":"變更單 03","summary":"簽回 +52,000"}]}}
+// 寫入（例 engTodoCheck）
+{"ok":true,"data":{"id":"ET-MJ3K2B-0001","ver":3,"project":{ "…同 engProjectGet 該身分的形狀…": true }}}
+// 錯誤
+{"ok":false,"error":"need_signed_file","message":"要先上傳加盟主簽回的報價單"}
+// svc eng-file-put begin → {"ok":true,"data":{"id":"EMJ3K2F0000AB","parts":12,"partBytes":184320}}；end → {"ok":true,"data":{"id":"EMJ3K2F0000AB","bytes":2100000}}
+```
+
+**要登記的所有地方**：Perms.gs `PERM_GRANTABLE`（:12-25，插在 `platform.aihelp` 前）、`PERM_LOCKED`（:28）、`PERM_NAMES`（:859 起）；Eng.gs `ENG_PERM_DEFAULT_RULES=[]`；`AiHelpPages.gs`（:49 後加 eng-newstore／projects、todo、tpl 與 eng-docs／stores 四列）；`modules/perms/lib.js` 四處（:8、:27、:394、:629）；Code.gs `CODE_ALLOWED_ACTIONS`（:17）、分派（:393 前）、`CODE_BATCH_READ_ACTIONS`（:100）；`platform/dryrun.js`（:51、:91）；app.json `gas`、`gasSource`、`readActions`；`platform/registry.js`、`platform/line-icons.js`、`tools/make-icons.py`、`assets/icons/`；`node tools/gen-preload.mjs`。中文名：`新店工程：工程部（看全部、可修改）`、`新店工程：只看進度與待辦`、`新店工程：只看預算與變更單`。
+
+## K. 交辦項 → 規格節
+
+| 交辦項 | 節 | 交辦項 | 節 |
+|---|---|---|---|
+| §4-1 新店專案（先填店名、之後對應門市） | A eng_projects.unit、B Create／Save | §6-1 「通知廠商」「複查通過」按鈕 | B engChangeNotify、engDefectRecheck；E |
+| §4-2 時間線、延後原因、連動 | A stations／delays、F | §6-2 圖面檔名點得開 | H 讀回、B engDocList.fileId |
+| §4-3 檢核表、範本 14 項、可匯入、首頁提醒 | A todos／tpl＋匯入格式、B、G | §6-3 三張整頁表單、打過的字還在 | C 包（前端）；I conflict 保留打的字 |
+| §4-4 變更單四步 | A changes、E | §6-4 基本資料、待辦期限與部門可改；R-7 | B engProjectSave、engTodoSave、engDocSave；M |
+| §4-5 預算、簽回才計入、已請款手動 | D、A bills | §6-5 上傳失敗講清楚、只重傳那張 | H 分段與逐檔綁定 |
+| §4-6 施工日誌 | A diary、B DiarySave | §7-1 金額 | D 算例→eng-calc.test |
+| §4-7 點交與缺失 | A hv／defects、E | §7-2 沒簽回打後端被擋 | E→eng.mock.test |
+| §4-8 文件圖面、舊版保留、專案連得到 | A docs、H、C 表 | §7-3 延後 | F→eng-calc／eng.mock |
+| §4-9 加盟主只給工程部 | A eng_owners、C | §7-4 權限比對回應、聯集、直接打後端被擋 | C、J eng-perms.mock.test |
+| §7-5 功能清單 210 項 | J 包 D | §7-6 手機 390／電腦 1280 截圖 | J 包 C、D |
+| §7-7 平台層只動三檔＋白名單 | J 登記清單（dryrun.js 是必要白名單） | §7-8 備份並實際還原一檔 | H 還原步驟 |
+| §7-9 新模組測試全過、整套對主線 | J 各包驗收指令 | §0 不搶打卡／薪資 | J 順序；長測試走 bg-test |
+
+## L. 未確認（上線前怎麼驗）
+
+1. Google 雲端硬碟剩餘空間：未確認 → 上線前跑唯讀的 `kit/bin/offsite-backup.sh gdrive-check --config ~/offsite-backup/offsite.json` 看 storageQuota；估第一年 eng 檔 1–1.5GB。
+2. Cloudflare 櫃台：請求本文先整包收（`dzy-cf-gateway prod/src/index.js:35`，註解寫上限 100MB，官方方案上限未查證）；本設計每段 <256KB 不受影響。回應 1MiB 分段經櫃台是否穩：未確認 → 上線後用測試 PDF（20MB）實際傳一次、讀一次，再清掉。
+3. 同一份 OAuth token 給兩個排程（04:40 eng、05:30 每日整包）同時使用：依 Google 文件 refresh token 可重複使用，未實測 → B 包測試用假伺服器，上線第一晚看兩邊 log。
+4. iPhone Safari 開 blob 網址的 20MB PDF 是否順：未確認 → C 包手機實測。
+5. 平台回退 Apps Script（ROLLBACK.md）時檔案讀不到（同照片庫）：已知限制，不處理。
+
+## M. 替主管做的決定
+
+| 題目 | 選了什麼 | 為什麼 | 要改回怎麼改 |
+|---|---|---|---|
+| 權限碼名稱 | 沿用 eng-edit／eng-ops／eng-fin | 原型、功能清單都用它；營運部已停用但碼是「能力」不是部門 | 改三碼字串與登記處 |
+| 三碼鎖碼 | 進 PERM_LOCKED（只有管能開） | 保證「先只有管看得到」，含加盟主電話與金額 | 從 PERM_LOCKED 拿掉（之後人資調部門才不會被擋） |
+| 財看得到開幕日、負責人、整張變更單與廠商 | 照原型（R-3） | 對帳要知道是哪張、哪家廠商；不含加盟主、待辦、時間線 | ENG_FIELDS.change.fin 拿掉 vendor 等鍵 |
+| 營看得到全部部門待辦、延後原因、負責人 | 照原型（R-1），寫入時擋金額／電話／廠商 | 營運要接訓練與開幕 | ENG_FIELDS.todo.ops 加 dept 過濾 |
+| 加盟主存哪 | 獨立 eng_owners 表 | 營、財的路徑根本不讀，漏不出去 | 併回專案表（不建議） |
+| 其他部門待辦誰勾 | checker 欄＝eng | 主管定案先工程部勾，欄位留好 | checker 改 dept＋engTodoCheck 加「同部門」判斷 |
+| 待辦期限跟哪站走 | 錨站＋天數；手動新增也自動補錨站 | 延後時才知道要不要推 | anchor_idx 設空＝固定日期 |
+| 延後算法 | 日曆天；提前也連動；提早完成不連動 | 簡單可預期；廠商已排的不自動提前 | engShift_ 一處 |
+| 變更單影響工期 | 只記天數，不自動推時間線 | 推不推、推哪站由工程師在時間線決定並寫原因 | engChangeNotify 時呼叫 engShift_ |
+| 簽回後能不能改金額／作廢 | 不能，改開負數變更單 | 簽回的報價單是證據 | engChangeSave／Void 放寬狀態 |
+| 點交 | ok 要照片；缺失全複查通過項目才 ok；點交未完才能標第 5 站完成 | 交辦「修好、複查過才算完成」 | 拿掉 handover_open 擋點 |
+| 日誌 | 一天一筆、可補寫過去日期、最多 12 張照片 | 每天一筆；照片配額 | 常數 |
+| 原訂日能不能改 | 只在還沒有延後紀錄時（打錯用） | 原訂是比較基準 | engProjectSave 放寬 |
+| 首頁提醒誰收 | 照 refined：工不收開幕延後與超支 | 工程部自己就是延的人；避免重複 | ENG_ALERTS 表加角色 |
+| 檔案 | 另開 eng 檔案庫（不用照片庫） | 照片庫每人每天 60 張會被點交日用完、要改 Approvals.gs、擋管上傳 | photo kind 改綁照片庫 |
+| 上傳 | 分段 180KiB，不放大上限 | 不改 kit 核心、可續傳 | kit 加 svc 版 maxBody |
+| 雲端備份 | GDriveSink 逐檔增量到 dzy-eng-files | 已授權、免費、不碰紅燈的備份端 | 改備份端收 PDF（要主管同意） |
+| 單檔上限 | 照片 180KB、PDF 20MB、JPEG／PNG 文件 8MB | 見 H | 常數 |
+| 清測試資料 | live 旗標＋purged（不實刪、可整批救回） | 資料不遺失 | — |
+| 已開幕的專案 | 照樣可改（補請款、補文件） | 開幕後還有尾款與保固 | 寫入時擋 opened |
