@@ -68,7 +68,11 @@ t('星期用日期實際算（不照設計書範例）：2026-12-23 是星期三
 
 t('淨利率：一位小數；營業額 0 或負數不顯示', () => {
   assert.equal(pctText(83591, 865951), '9.7%');
-  assert.equal(pctText(-1000, 100000), '-1.0%');
+  assert.equal(pctText(-1000, 100000), '\u22121.0%');
+  assert.ok(!pctText(-1000, 100000).includes('-'), '負的淨利率不含半形負號');
+  assert.equal(pctText(-84300, 100000), '\u221284.3%');
+  assert.equal(pctText(0, 100000), '0.0%');
+  assert.equal(pctText(-1, 1000000), '0.0%');
   assert.equal(pctText(100, 0), '');
   assert.equal(pctText(null, 100), '');
 });

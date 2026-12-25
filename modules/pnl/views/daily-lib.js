@@ -58,10 +58,11 @@ export function dayLabel(date) {
   return mdText(date) + (w ? '（' + w + '）' : '');
 }
 
-/** 淨利率：'9.7%'；營業額 ≤ 0 或不是數字 → '' */
+/** 淨利率：'9.7%'；負數的負號跟金額同一個字元「−」；營業額 ≤ 0 或不是數字 → '' */
 export function pctText(net, rev) {
   if (num(net) === null || num(rev) === null || rev <= 0) return '';
-  return (Math.round(net / rev * 1000) / 10).toFixed(1) + '%';
+  const v = Math.round(net / rev * 1000) / 10;
+  return (v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
 }
 
 /** ISO 時間 → 台北時間的 Date（用 UTC 欄位讀）；不合法 → null */
