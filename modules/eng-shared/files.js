@@ -24,6 +24,8 @@ export const PARTS_PER_MIN = 80;
 export const VIDEO_PUT_PER_MIN = 40;
 /** 讀回分段（每段 1MiB）：每段之間至少隔這麼久＝每分鐘最多 60 段；單段的小檔不會等 */
 export const READ_GAP_MS = 1000;
+/** 前幾段不隔（5MB 以內的圖面、PDF 跟以前一樣快）；第 6 段起才每段隔 READ_GAP_MS */
+export const READ_FREE_PARTS = 5;
 /** 429 退避等多久（毫秒），一格＝重試一次：上傳 7 次（共 8 次嘗試）、讀回 4 次 */
 const UP_WAITS = [1000, 2000, 4000, 8000, 16000, 16000, 16000];
 const READ_WAITS = [2000, 4000, 8000, 16000];
@@ -295,7 +297,7 @@ const blobs = new Map();     // id → Promise<{ok, blob, mime}>
 const objUrls = [];
 /**
  * 檔號 → { ok:true, blob, mime }｜{ ok:false, error }；同一個檔號只抓一次。
- * 多段的大檔（影片）每段之間隔 READ_GAP_MS（每分鐘最多約 60 段，單段小檔不等）；遇 429 退避 2、4、8、16 秒最多重試 4 次，
+ * 大檔（影片、大圖面）第 6 段起每段之間隔 READ_GAP_MS（每分鐘最多約 60 段；前 5 段不等，5MB 以內跟以前一樣快）；遇 429 退避 2、4、8、16 秒最多重試 4 次，
  * 等的時候 onProgress 收到 {got,total,busy:true}（畫面顯示「系統忙碌，稍等再試…」）；用完仍失敗才回「讀不到」。
  * opts.signal（AbortSignal）：中止後不再發請求，回 {ok:false,aborted:true}，也不留在快取裡（播放器關掉時用）
  */
@@ -307,7 +309,7 @@ export function readFile(id, onProgress, opts) {
   const p = (async () => {
     const chunks = []; let mime = ''; let parts = 1;
     for (let n = 0; n < parts; n += 1) {
-      if (n > 0) await sleep(READ_GAP_MS);
+      if (n >= READ_FREE_PARTS) await sleep(READ_GAP_MS);
       const r = await retryRate(() => post('eng-file-get', { id, part: n }), READ_WAITS, { aborted, onWait: () => tell({ got: n, total: n > 0 ? parts : 0, busy: true }) });
       if (r.error === 'aborted') return { ok: false, aborted: true, error: '已取消讀取' };
       if (!r.ok) return { ok: false, error: r.error === 'forbidden' ? '你沒有權限看這個檔案，或它已經不在了' : r.error === 'unauthorized' ? '登入過期了，請重新登入' : '讀不到這個檔案，稍後再試' };

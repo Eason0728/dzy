@@ -460,12 +460,16 @@ await t('影片單段小檔（op=one）也走 40 的額度；照片 op=one 走 8
 /* 讀回 */
 const MULTI = (id, n) => { store[id] = { meta: {}, bytes: Buffer.from(bytesFor(n, 5)), mime: 'video/mp4' }; return id; };
 const busy429 = () => ({ status: 429, json: async () => ({}) });
-await t('讀回多段：每段之間隔 1 秒（每分鐘 ≤60 段）；單段小檔一秒都不等', async () => {
+await t('讀回多段：前 5 段不隔、第 6 段起每段隔 1 秒（每分鐘 ≤60 段）；5MB 以內與單段小檔一秒都不等', async () => {
   F.revokeAll(); setF(); store = {};
   const slept = []; F.__set({ sleep: async (ms) => { slept.push(ms); clock += ms; } });
-  const r = await F.readFile(MULTI('EMULTI000001', 2.5 * MB | 0));
-  assert.equal(r.ok, true); assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 3);
-  assert.deepEqual(slept, [F.READ_GAP_MS, F.READ_GAP_MS]); assert.equal(F.READ_GAP_MS, 1000);
+  const r = await F.readFile(MULTI('EMULTI000001', 7.5 * MB | 0));
+  assert.equal(r.ok, true); assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 8);
+  assert.deepEqual(slept, [F.READ_GAP_MS, F.READ_GAP_MS, F.READ_GAP_MS]); assert.equal(F.READ_GAP_MS, 1000); assert.equal(F.READ_FREE_PARTS, 5);
+  F.revokeAll(); calls = []; slept.length = 0;
+  const small = await F.readFile(MULTI('EMULTI000003', 2.5 * MB | 0));
+  assert.equal(small.ok, true); assert.equal(calls.filter((c) => c.name === 'eng-file-get').length, 3);
+  assert.deepEqual(slept, [], '3 段的檔（約 2.5MB）不該多等');
   F.revokeAll(); calls = []; slept.length = 0;
   const one = await F.readFile(MULTI('EMULTI000002', 4000));
   assert.equal(one.ok, true); assert.deepEqual(slept, [], '單段不等'); assert.equal(calls.length, 1);
