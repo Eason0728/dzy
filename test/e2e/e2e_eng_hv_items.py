@@ -273,7 +273,7 @@ def run_store(env, page, jp, want):
     row(page, '示範層板').locator('[data-act="ho-edit"]').click()
     page.wait_for_selector('[name="name"]')
     fill(page, name='示範打到一半')
-    page.go_back()
+    page.locator('.eng-root .eng-back').click()
     wait_handover(page)
     it = hit[0]
     r = api(env, 'eng1', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範別處', 'name': '示範層板', 'ver': it['ver'], 'req_id': 'R-e2e-tab2-1'})
