@@ -225,5 +225,87 @@ function fresh() {
   ok(P('engHvTplGet', {}, 'admin').ok && P('engHvTplGet', {}, 'eng2').ok, '[權限] 工程部與系統管理者可以讀');
 }
 
+// ════════ 6. 單店點交項目最多 100 項 ════════
+{
+  const t = fresh();
+  const { P, rej, items, item, get } = t;
+  const pid = t.mkProj();
+  const st99 = P('engHvStart', { project_id: pid, ver: get(pid).ver, items: Array.from({ length: 99 }, (_, i) => ({ area: '示範區', name: '示範項' + (i + 1) })) });
+  ok(st99.ok && items(pid).length === 99, '[前置] 開始點交 99 項', st99);
+  const id100 = nid('EH');
+  ok(P('engHvItemSave', { id: id100, project_id: pid, area: '示範區', name: '示範第一百項' }).ok && items(pid).length === 100, '[上限] 第 100 項可以加');
+  const full = rej('[上限] 第 101 項被拒', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '示範區', name: '示範第一百零一項' }, 'bad_request');
+  ok(full.message === '點交項目最多 100 項，要先刪掉不用的才能再加', '[上限] 白話訊息', full.message);
+  const dup = P('engHvItemSave', { id: id100, project_id: pid, area: '示範區', name: '示範第一百項' });
+  ok(dup.ok && dup.data.dup === true && items(pid).length === 100, '[上限] 滿了之後，第 100 項的斷線重送仍回成功', dup);
+  const ed = P('engHvItemSave', { id: id100, project_id: pid, area: '示範區', name: '示範改名', ver: item(pid, id100).ver });
+  ok(ed.ok && item(pid, id100).name === '示範改名', '[上限] 滿了還是可以改', ed);
+  ok(P('engHvItemVoid', { id: id100, ver: item(pid, id100).ver }).ok && P('engHvItemSave', { id: nid('EH'), project_id: pid, area: '示範區', name: '示範補一項' }).ok && items(pid).length === 100, '[上限] 刪掉一項（作廢的不算）就能再加');
+}
+
+// ════════ 7. 區域／名稱：看不見的字、不是字串 ════════
+{
+  const t = fresh();
+  const { P, rej, items, item, tpl } = t;
+  const pid = t.mkProj();
+  t.start(pid);
+  const BLANKS = [['零寬空白 U+200B', '\u200b'], ['零寬不連字 U+200C', '\u200c'], ['零寬連字 U+200D', '\u200d'], ['BOM U+FEFF', '\ufeff'], ['全形空白', '\u3000'], ['字詞連接 U+2060', '\u2060']];
+  for (const [label, ch] of BLANKS) {
+    rej('[' + label + '] 單店名稱只有它', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '吧台', name: ch + ' ' + ch }, 'bad_request');
+    rej('[' + label + '] 單店區域只有它', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: ch, name: '示範' }, 'bad_request');
+    rej('[' + label + '] 預設清單名稱只有它', 'engHvTplSave', { items: [{ area: '吧台', name: ch }], expected_ver: 'hv-v1' }, 'bad_request');
+    rej('[' + label + '] 預設清單區域只有它', 'engHvTplSave', { items: [{ area: ch, name: '示範' }], expected_ver: 'hv-v1' }, 'bad_request');
+  }
+  const BAD = [['物件', { a: 1 }], ['陣列', ['示範']], ['數字', 12], ['布林', true], ['null', null]];
+  for (const [label, v] of BAD) {
+    rej('[名稱是' + label + '] 單店', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '吧台', name: v }, 'bad_request');
+    rej('[區域是' + label + '] 單店', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: v, name: '示範' }, 'bad_request');
+    rej('[名稱是' + label + '] 預設清單', 'engHvTplSave', { items: [{ area: '吧台', name: v }], expected_ver: 'hv-v1' }, 'bad_request');
+    rej('[區域是' + label + '] 預設清單', 'engHvTplSave', { items: [{ area: v, name: '示範' }], expected_ver: 'hv-v1' }, 'bad_request');
+  }
+  const other = t.mkProj();
+  rej('[開始點交帶 items] 名稱是物件', 'engHvStart', { project_id: other, ver: t.get(other).ver, items: [{ area: '吧台', name: {} }] }, 'bad_request');
+  const id = nid('EH');
+  const add = P('engHvItemSave', { id, project_id: pid, area: '\u200b\u3000示範區\ufeff', name: '\u200d 示範\u200d拉門 \u200b' });
+  ok(add.ok && item(pid, id).area === '示範區' && item(pid, id).name === '示範\u200d拉門', '[頭尾的看不見字] 去掉後才存，中間的留著', item(pid, id));
+  ok(P('engHvTplSave', { items: [{ area: '\ufeff吧台\u200b', name: '\u3000示範\u200c' }], expected_ver: 'hv-v1' }).ok && J(tpl().items) === J([{ area: '吧台', name: '示範' }]), '[預設清單] 一樣去掉頭尾', tpl());
+  ok(items(pid).length === 13, '[被擋的都沒有多加]', items(pid).length);
+}
+
+// ════════ 8. req_id 與整格長度的保護 ════════
+{
+  const t = fresh();
+  const { P, rej, tpl } = t;
+  const list = [{ area: '吧台', name: '示範' }];
+  const long = rej('[req_id 81 字] 被拒', 'engHvTplSave', { items: list, expected_ver: 'hv-v1', req_id: 'R'.repeat(81) }, 'bad_request');
+  ok(/重新整理/.test(long.message), '[req_id 過長] 白話訊息', long.message);
+  rej('[req_id 十萬字] 被拒', 'engHvTplSave', { items: list, expected_ver: 'hv-v1', req_id: 'R'.repeat(100000) }, 'bad_request');
+  ok(P('engHvTplSave', { items: list, expected_ver: 'hv-v1', req_id: 'R'.repeat(80) }).ok && tpl().ver === 'hv-v2', '[req_id 80 字] 可以存');
+  // 正常輸入碰不到 40000 字，把上限調小驗這道保護
+  const keep = t.w.sb.ENG_SETTING_CHUNK;
+  ok(keep === 40000, '[整格上限] 40000', keep);
+  t.w.sb.ENG_SETTING_CHUNK = 50;
+  const big = rej('[序列化超過上限] 不存', 'engHvTplSave', { items: list, expected_ver: 'hv-v2', req_id: 'R-big' }, 'bad_request');
+  ok(/太長/.test(big.message), '[整格上限] 白話訊息', big.message);
+  t.w.sb.ENG_SETTING_CHUNK = keep;
+}
+
+// ════════ 9. 存的預設清單壞掉：退回內建 12 項，開始點交／存檔時記一筆 ════════
+{
+  const t = fresh();
+  const { P, tpl, logs } = t;
+  ok(P('engHvTplSave', { items: [{ area: '吧台', name: '示範' }], expected_ver: 'hv-v1' }).ok, '[前置] 存一次');
+  const sh = t.w.app.sheets.eng_settings;
+  const row = sh._data.find((r) => /hv_tpl/.test(String(r[0])));
+  row[1] = '{"ver":"hv-v2","items":[{"area":"吧'; // 截斷的壞資料
+  ok(J(keys(tpl().items)) === J(DEFAULT12) && J(keys(P('engMe', {}).data.hvList)) === J(DEFAULT12), '[壞資料] 讀到的是內建 12 項');
+  ok(logs('engHvTplBad').length === 0, '[壞資料] 純讀取不寫紀錄', logs('engHvTplBad').length);
+  const pid = t.mkProj();
+  ok(J(keys(t.start(pid))) === J(DEFAULT12) && logs('engHvTplBad').length === 1, '[壞資料] 開始點交用內建 12 項，記一筆', logs('engHvTplBad'));
+  ok(P('engHvTplSave', { items: [{ area: '吧台', name: '示範' }], expected_ver: 'hv-v1' }).ok && logs('engHvTplBad').length === 2, '[壞資料] 存檔蓋掉時記一筆', logs('engHvTplBad').length);
+  const after = t.mkProj();
+  ok(t.start(after).length === 1 && logs('engHvTplBad').length === 2, '[修好後] 不再記', logs('engHvTplBad').length);
+}
+
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');
 process.exit(failed ? 1 : 0);

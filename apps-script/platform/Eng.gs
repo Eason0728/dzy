@@ -62,6 +62,8 @@ var ENG_PHOTO_MAX = 12;
 var ENG_REASON_MAX = 200;
 var ENG_TPL_MAX = 200;
 var ENG_HV_MAX = 100;   // 點交項目、預設點交清單的上限
+var ENG_HV_REQ_MAX = 80;   // 預設清單存檔的 req_id 上限（它跟清單存在同一格）
+var ENG_HV_BLANK_RE = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\u3000\ufeff]/;   // 區域／名稱頭尾要去掉的「看不見的字」
 var ENG_TPL_CSV_MAX_BYTES = 180 * 1024;
 var ENG_LOG_LIMIT_MAX = 200;
 var ENG_SETTING_CHUNK = 40000;
@@ -1544,15 +1546,24 @@ function handleEngDiaryVoid_(token, p) {
 // 整份存在 eng_settings 的一格（key hv_tpl：{ver, items, req}），不另開分頁：
 // ENG_SHEET_ORDER 多一張表的話，部署後到重新初始化之前整個工程部門會回 not_inited。eng_settings 本來就在每日整庫備份裡。
 function engCopyItems_(list) { return list.map(function (x) { return { area: x.area, name: x.name }; }); }
+/** 區域／名稱：頭尾的空白、全形空白、零寬字元、控制字元一起去掉（中間的留著，不拆壞組合表情符號）；不是字串＝空字串（當沒填，不存成 "[object Object]"） */
+function engHvText_(v) {
+  if (typeof v !== 'string') return '';
+  var a = 0, b = v.length;
+  while (a < b && ENG_HV_BLANK_RE.test(v.charAt(a))) a++;
+  while (b > a && ENG_HV_BLANK_RE.test(v.charAt(b - 1))) b--;
+  return v.slice(a, b);
+}
+/** bad＝有存過但讀不懂（照樣退回內建清單）；只在開始點交、存檔時記一筆操作紀錄，純讀取不寫 */
 function engHvTplRead_(st) {
   var s = engSetting_(st, 'hv_tpl');
   if (s) {
     try {
       var o = JSON.parse(s.value);
       if (o && Array.isArray(o.items) && o.items.length) return { ver: String(o.ver), items: engCopyItems_(o.items), req: engStr_(o.req), by: s.updated_by };
-    } catch (e) { /* 讀不懂＝當沒存過 */ }
+    } catch (e) { /* 讀不懂＝走下面的內建清單 */ }
   }
-  return { ver: 'hv-v1', items: engCopyItems_(ENG_HV_DEFAULT), req: '', by: '' };
+  return { ver: 'hv-v1', items: engCopyItems_(ENG_HV_DEFAULT), req: '', by: '', bad: !!s };
 }
 
 function handleEngHvTplGet_(token) {
@@ -1570,6 +1581,7 @@ function handleEngHvTplSave_(token, p) {
   var it = engItemsIn_(p.items);
   if (!it.ok) return it;
   var reqId = engStr_(p.req_id);
+  if (reqId.length > ENG_HV_REQ_MAX) return engFail_('bad_request', '這次送出的資料格式不對，請重新整理後再試一次');
   return engWithLock_(function () {
     var st = engStore_();
     var cur = engHvTplRead_(st);
@@ -1579,8 +1591,12 @@ function handleEngHvTplSave_(token, p) {
       return engFail_('conflict', '清單剛被別人改過，已更新成最新的', { current: { ver: cur.ver, items: cur.items } });
     }
     var ver = 'hv-v' + ((Number(String(cur.ver).replace(/^\D+/, '')) || 0) + 1);
-    engSetSetting_(st, c, 'hv_tpl', JSON.stringify({ ver: ver, items: it.items, req: reqId }));
-    engLog_(st, c, 'engHvTplSave', '', '', '預設點交清單改為 ' + it.items.length + ' 項（' + ver + '）');
+    var packed = JSON.stringify({ ver: ver, items: it.items, req: reqId });
+    // 超過一格放得下的長度：每日備份會在 49000 字截斷成壞資料，所以不存
+    if (packed.length > ENG_SETTING_CHUNK) return engFail_('bad_request', '預設點交清單的內容太長，存不下，請把名稱改短一點再存');
+    if (cur.bad) engLog_(st, c, 'engHvTplBad', '', '', '原本存的預設點交清單讀不懂，改用這次存的內容蓋掉');
+    engSetSetting_(st, c, 'hv_tpl', packed);
+    engLog_(st, c, 'engHvTplSave','', '', '預設點交清單改為 ' + it.items.length + ' 項（' + ver + '）');
     return { ok: true, data: { ver: ver, items: it.items } };
   });
 }
@@ -1589,7 +1605,7 @@ function engItemsIn_(items) {
   if (!Array.isArray(items) || !items.length || items.length > ENG_HV_MAX) return engFail_('bad_request', '點交項目要 1～' + ENG_HV_MAX + ' 項');
   var out = [];
   for (var i = 0; i < items.length; i++) {
-    var area = engStr_(items[i] && items[i].area), name = engStr_(items[i] && items[i].name);
+    var area = engHvText_(items[i] && items[i].area), name = engHvText_(items[i] && items[i].name);
     if (!area || !name || engTextLen_(area) > 20 || engTextLen_(name) > 40) return engFail_('bad_request', '第 ' + (i + 1) + ' 項的區域與名稱要填（區域 20 字、名稱 40 字內）');
     out.push({ area: area, name: name });
   }
@@ -1605,7 +1621,8 @@ function handleEngHvStart_(token, p) {
   if (!it.ok) return it;
   return engWithLock_(function () {
     var st = engStore_();
-    if (!given) it.items = engHvTplRead_(st).items;   // 沒給 items＝用目前的預設清單（鎖內讀，拿到最新的）
+    var tpl = given ? null : engHvTplRead_(st);
+    if (tpl) it.items = tpl.items;   // 沒給 items＝用目前的預設清單（鎖內讀，拿到最新的）
     var proj = engGetProject_(st, p.project_id);
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);   // 帶 req_id 重送＝視為已成功，不重複建項目（修正單 17）
@@ -1624,6 +1641,7 @@ function handleEngHvStart_(token, p) {
     engStampUpd_(c, proj, p.req_id);
     st.save('eng_projects', proj);
     engLog_(st, c, 'engHvStart', proj.id, proj.id, '開始點交，' + it.items.length + ' 項');
+    if (tpl && tpl.bad) engLog_(st, c, 'engHvTplBad', proj.id, proj.id, '存的預設點交清單讀不懂，這次開始點交改用內建的 ' + it.items.length + ' 項');
     return engOkWrite_(c, st, proj.id, proj.ver, proj);
   });
 }
@@ -1642,7 +1660,7 @@ function handleEngHvItemSave_(token, p) {
   var c = engEnter_(token, 'edit');
   if (!c.ok) return c;
   p = p || {};
-  var id = engStr_(p.id), area = engStr_(p.area), name = engStr_(p.name);
+  var id = engStr_(p.id), area = engHvText_(p.area), name = engHvText_(p.name);
   if (!engIdOk_('EH', id)) return engFail_('bad_request', '點交項目編號格式錯誤');
   if (!area || !name || engTextLen_(area) > 20 || engTextLen_(name) > 40) return engFail_('bad_request', '區域與名稱都要填（區域 20 字、名稱 40 字內）');
   return engWithLock_(function () {
@@ -1671,8 +1689,13 @@ function handleEngHvItemSave_(token, p) {
     if (!proj.hv_started_at) return engFail_('bad_state', '還沒開始點交');
     var ag = engHvItemGate_('add', {}, {}, [], engHvStationDone_(st, proj));   // 第 5 站已標完成：不能再加項目（station_done）
     if (!ag.ok) return ag;
-    var seq = 0;
-    st.vis('eng_hv_items').forEach(function (h) { if (h.project_id === proj.id && h.seq > seq) seq = h.seq; });
+    var seq = 0, live = 0;
+    st.vis('eng_hv_items').forEach(function (h) {
+      if (h.project_id !== proj.id) return;
+      if (h.seq > seq) seq = h.seq;
+      if (h.state !== 'void') live++;
+    });
+    if (live >= ENG_HV_MAX) return engFail_('bad_request', '點交項目最多 ' + ENG_HV_MAX + ' 項，要先刪掉不用的才能再加');
     var row = { id: id, project_id: proj.id, seq: seq + 1, area: area, name: name, result: 'todo', photos: [], checked_by: '', checked_at: '' };
     engStampNew_(c, st, row, 'active');
     st.add('eng_hv_items', row);
