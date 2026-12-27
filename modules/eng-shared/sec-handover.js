@@ -4,7 +4,7 @@ import * as U from './ui.js';
 import * as C from './calc.js';
 import * as F from './files.js';
 import * as Store from './store.js';
-import { HV_LOCK_MSG } from './consts.js';
+import { HV_LOCK_MSG, HV_MAX, HV_FULL_MSG } from './consts.js';
 
 /** 灰底提示（有內距；.eng-root p 會把一般 .eng-note 的內距歸零） */
 const padNote = (text) => `<p class="eng-note is-warn is-pad">${text}</p>`;
@@ -44,8 +44,13 @@ function areaCards(items, v, fails, lock) {
     return U.card(U.cardHead(U.esc(a), `已確認 ${list.filter((x) => x.ok).length} / ${list.length}`) + list.map((x) => itemRow(x, v, fails[x.id], lock)).join(''));
   }).join('');
 }
-/** 清單最下面：加一項；這一站已標完成就換成一句怎麼辦；只能看的人什麼都沒有 */
-const listEnd = (v, lock) => (!v.edit ? '' : lock ? padNote(HV_LOCK_MSG) : U.btn(`${U.icon.plus}<span>加一項</span>`, 'ho-add', { kind: 'secondary', block: true }));
+/** 清單最下面：加一項（滿了變灰並說明）；這一站已標完成就換成一句怎麼辦；只能看的人什麼都沒有 */
+const listEnd = (v, lock, count) => {
+  if (!v.edit) return '';
+  if (lock) return padNote(HV_LOCK_MSG);
+  const full = count >= HV_MAX;
+  return U.btn(`${U.icon.plus}<span>加一項</span>`, 'ho-add', { kind: 'secondary', block: true, disabled: full }) + (full ? U.hint(HV_FULL_MSG) : '');
+};
 
 /** 拍照確認：選好照片就上傳，傳上去才算確認；沒傳上去就在那一列寫清楚、留一顆「重傳這張」 */
 async function confirmWith(env, item, file, session) {
@@ -85,7 +90,7 @@ export default {
       const st5 = (p.c.stations && p.c.stations.list[4]) || null;
       return U.empty(`${C.d(h.date)} 點交完成`, '每一項都拍照確認過，缺失都修好了',
         v.edit && st5 && !st5.done ? U.btn('把「點交」這一站標成完成', 'ho-station', { kind: 'primary' }) : '')
-        + defectCard + areaCards(items, v, fails, lock) + listEnd(v, lock);
+        + defectCard + areaCards(items, v, fails, lock) + listEnd(v, lock, items.length);
     }
     const okN = items.filter((x) => x.ok).length;
     const untouched = items.filter((x) => !x.ok && !x.bad).length;
@@ -96,7 +101,7 @@ export default {
       { k: '缺失待修', v: openD.length, unit: '項', s: openD.length ? '修好才算點交完成' : '沒有', bad: openD.length > 0 },
       { k: '等你複查', v: fixedD.length, unit: '項', s: fixedD.length ? '廠商說修好了' : '沒有', warn: fixedD.length > 0 }
     ]) : U.empty('點交清單是空的', v.edit && !lock ? '按下面的「加一項」把要點交的項目加進來' : '');
-    return head + defectCard + areaCards(items, v, fails, lock) + listEnd(v, lock) + hide;
+    return head + defectCard + areaCards(items, v, fails, lock) + listEnd(v, lock, items.length) + hide;
   },
   /** 下一層：還沒開始點交時的「先看點交清單」（只有工程部；內容是後端給的預設項目） */
   sub(p, v, params) {

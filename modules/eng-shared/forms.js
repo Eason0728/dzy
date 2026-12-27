@@ -24,7 +24,7 @@ import * as Draft from './draft.js';
 import * as Up from './uploader.js';
 import * as Ext from './ext-api.js';
 import { defaultPlans } from './sched.js';
-import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, HV_LOCK_DEFECT_MSG, HV_OPEN_DEFECT_MSG, HV_MAX, OPENED_LOCK_MSG } from './consts.js';
+import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, HV_LOCK_EDIT_MSG, HV_LOCK_DEFECT_MSG, HV_OPEN_DEFECT_MSG, HV_MAX, HV_FULL_MSG, OPENED_LOCK_MSG } from './consts.js';
 
 const E = U.esc;
 const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d]/g, '')) || 0;
@@ -584,7 +584,11 @@ function hvItemForm() {
     back: (env) => projBack(env, 'handover'), backText: () => '點交',
     html: (env, d) => U.lead(E(d.p.store)) + hvFields(hvAreas(d.items)),
     initial: (env, d) => hvInitial(hvAreas(d.items), cur(env, d)),
-    missing: (v, d) => (d.p.c.stations && d.p.c.stations.list[4] && d.p.c.stations.list[4].done ? HV_LOCK_MSG : hvMissing(v)),
+    missing: (v, d, up, box, env) => {
+      if (d.p.c.stations && d.p.c.stations.list[4] && d.p.c.stations.list[4].done) return env.params.item ? HV_LOCK_EDIT_MSG : HV_LOCK_MSG;
+      if (!env.params.item && d.items.length >= HV_MAX) return HV_FULL_MSG;
+      return hvMissing(v);
+    },
     submit: (v, env, d, up, h) => {
       const it = cur(env, d);
       if (env.params.item && !it) return { ok: false, error: '找不到這一項，可能已經被刪掉了' };

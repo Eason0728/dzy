@@ -9,7 +9,7 @@ import * as S from '../modules/eng-shared/store.js';
 import * as FORMS from '../modules/eng-shared/forms.js';
 import HANDOVER from '../modules/eng-shared/sec-handover.js';
 import TODO from '../modules/eng-shared/sec-todo.js';
-import { HV_LOCK_MSG, HV_OPEN_DEFECT_MSG, HV_STALE_MSG } from '../modules/eng-shared/consts.js';
+import { HV_LOCK_MSG, HV_OPEN_DEFECT_MSG, HV_STALE_MSG, HV_FULL_MSG } from '../modules/eng-shared/consts.js';
 import manifest from '../modules/eng-newstore/manifest.js';
 
 let passed = 0;
@@ -142,6 +142,29 @@ await t('預設清單存檔後：「先看點交清單」重讀到最新的（�
   const old = await S.saveHvTemplate(cur.items, cur.ver, S.newReq());
   assert.equal(old.ok, false);
   assert.equal(old.conflict, true);
+});
+
+await t('單店滿 100 項：「加一項」變灰並說明；99 項不灰', () => {
+  const mk = (n) => Array.from({ length: n }, (_, i) => ({ id: 'EH-' + i, area: '示範區', name: '示範項' + (i + 1), ok: false, bad: false, ver: 1 }));
+  const full = HANDOVER.page(proj('doing', '', mk(100)), { edit: true }, {});
+  assert.ok(/data-act="ho-add" disabled/.test(full) && full.includes(HV_FULL_MSG));
+  assert.equal(HV_FULL_MSG, '點交項目最多 100 項，要先刪掉不用的才能再加');
+  const near = HANDOVER.page(proj('doing', '', mk(99)), { edit: true }, {});
+  assert.ok(near.includes('data-act="ho-add"') && !/data-act="ho-add" disabled/.test(near) && !near.includes(HV_FULL_MSG));
+  const allOk = HANDOVER.page(proj('done', '', mk(100).map((x) => Object.assign(x, { ok: true }))), { edit: true }, {});
+  assert.ok(/data-act="ho-add" disabled/.test(allOk));
+});
+
+await t('表單底部那一句：這一站已完成時，修改與新增各說各的；滿 100 項時新增表單說明、修改照常', () => {
+  const form = FORMS.FORMS['ho-item'];
+  const v = { area: '吧台', name: '示範' };
+  const data = (done5, n) => ({ p: { c: { stations: stations(done5) } }, items: Array.from({ length: n }, () => ({})) });
+  const msg = (d, item) => form.missing(v, d, {}, null, { params: { item } });
+  assert.equal(msg(data('2026-12-24', 2), 'EH-1'), '點交這一站已經標完成。要改或刪項目，請先到『進度』把這一站取消完成。');
+  assert.equal(msg(data('2026-12-24', 2), undefined), HV_LOCK_MSG);
+  assert.equal(msg(data('', 100), undefined), HV_FULL_MSG);
+  assert.equal(msg(data('', 100), 'EH-1'), '');
+  assert.equal(msg(data('', 99), undefined), '');
 });
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');

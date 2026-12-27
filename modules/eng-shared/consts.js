@@ -23,6 +23,8 @@ export const LIMITS = { partBytes: 184320, photoMax: 184320, docMax: 20971520 };
 export const SIGN_HINT = '「簽回」＝加盟主簽好報價單，確認要做這筆變更。';
 /** 第 5 站（點交）已標完成時，點交頁「加一項」那個位置改顯示這一句（後端也擋 station_done） */
 export const HV_LOCK_MSG = '點交這一站已經標完成。要再加項目，請先到「進度」把這一站取消完成。';
+/** 同上，已經打開「修改一項」表單時底部那一句（改、刪都會被擋） */
+export const HV_LOCK_EDIT_MSG = '點交這一站已經標完成。要改或刪項目，請先到『進度』把這一站取消完成。';
 /** 同上，「記一個點交缺失」表單底部那一句（判有問題也會被擋） */
 export const HV_LOCK_DEFECT_MSG = '點交這一站已經標完成，要先取消完成才能再加';
 /** 點交項目還有待修／等複查的缺失：不能刪（後端 has_open_defect 同一句） */
@@ -31,5 +33,7 @@ export const HV_OPEN_DEFECT_MSG = '這一項還有缺失沒處理完，要先把
 export const HV_STALE_MSG = '清單剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。';
 /** 預設點交清單最多幾項（後端 ENG_HV_MAX 同值） */
 export const HV_MAX = 100;
+/** 單店點交項目已滿（後端同一句） */
+export const HV_FULL_MSG = `點交項目最多 ${HV_MAX} 項，要先刪掉不用的才能再加`;
 /** 開幕（第 8 站）已標完成時，後端擋「取消第 1～7 站的完成」（opened_locked）的白話；前端把前面站的取消入口收起、改顯示這一句 */
 export const OPENED_LOCK_MSG = '已經標開幕了，要先取消開幕才能改前面的站';
