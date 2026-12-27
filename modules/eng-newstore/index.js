@@ -98,7 +98,7 @@ async function render(el, ctx, force) {
   host.innerHTML = Host.banner(v) + html;
   el.appendChild(host);
   Host.afterPaint(host);
-  if (!params.form) st.sec.todo.hvStale = false;   // 「別人剛改過」那一行只顯示這一次
+  if (!params.form) st.sec.todo.hvStale = st.sec.handover.hvStale = false;   // 「別人剛改過」那一行只顯示這一次
 
   const onClick = (e) => {
     const b = e.target.closest('[data-act]');

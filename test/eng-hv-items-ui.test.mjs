@@ -186,7 +186,7 @@ async function openForm(who, params, net = {}) {
     return r;
   } } };
   await S.boot(ctx, true);
-  const env = { v: me.v, params, ctx, st: { sec: { todo: {} } }, toasts: [], navs: [] };
+  const env = { v: me.v, params, ctx, st: { sec: { todo: {}, handover: {} } }, toasts: [], navs: [] };
   env.toast = (msg) => env.toasts.push(msg);
   env.nav = (p, view) => env.navs.push([p, view]);
   env.confirm = async () => true;
@@ -209,7 +209,8 @@ async function openForm(who, params, net = {}) {
     ownShown: () => !q('.eng-own').hidden,
     hint: () => (q('.eng-draft').hidden ? '' : q('.eng-draft').textContent),
     note: () => q('.eng-foot-n').textContent,
-    save: () => fire(q('[data-act="form-ok"]'), 'click')
+    save: () => fire(q('[data-act="form-ok"]'), 'click'),
+    remove: () => fire(q('[data-act="form-remove"]'), 'click')
   };
 }
 const STALE_DRAFT = '這一項剛被改過，已顯示最新內容';
@@ -238,6 +239,52 @@ await t('改一項的舊草稿：別處改過同一項之後重開，不帶舊�
   const now = await itemOf(pid, first.id);
   assert.equal(now.area, '廚房', '別的分頁存好的區域還在：' + JSON.stringify(now));
   assert.equal(now.name, first.name);
+});
+
+const ITEM_STALE = '這一項剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。';
+/** 表單開著時，另一邊把同一項改掉 */
+async function changeElsewhere(pid, item) {
+  await as('eng1');
+  assert.equal((await S.saveHvItem(pid, { id: item.id, ver: item.ver, area: '廚房', name: '示範別人改的', reqId: S.newReq() })).ok, true);
+}
+const backToHandover = (a, pid) => {
+  assert.equal(a.env.navs.length, 1, '要回點交頁：' + a.note());
+  assert.deepEqual([a.env.navs[0][0].id, a.env.navs[0][0].tab, a.env.navs[0][0].form], [pid, 'handover', undefined]);
+  assert.equal(a.env.st.sec.handover.hvStale, true);
+  assert.equal(a.env.toasts.length, 1);
+};
+
+await t('改一項的表單開著時別人改了同一項：回點交頁說明沒存進去，不會再按一次就蓋掉；重開是最新內容', async () => {
+  const pid = await newStore();
+  const first = (await S.getProject(pid)).handover.items[0];
+  const a = await openForm('eng1', editParams(pid, first.id));
+  await a.type('name', '示範我改的');
+  await changeElsewhere(pid, first);
+  await a.save();
+  backToHandover(a, pid);
+  const now = await itemOf(pid, first.id);
+  assert.deepEqual([now.area, now.name], ['廚房', '示範別人改的']);
+  const h = HANDOVER.page(await S.getProject(pid), { edit: true }, a.env.st.sec.handover);
+  assert.ok(h.includes(ITEM_STALE) && h.includes('示範別人改的'), '點交頁有提示、是最新內容');
+  assert.ok(!HANDOVER.page(await S.getProject(pid), { edit: true }, {}).includes(ITEM_STALE), '沒撞到就沒有提示');
+  const b = await openForm('eng1', editParams(pid, first.id));
+  assert.equal(b.val('name'), '示範別人改的');
+  assert.deepEqual(b.picked(), ['廚房']);
+  assert.equal(b.hint(), '', '草稿已清掉');
+});
+
+await t('按「刪掉這一項」時別人剛改過：回點交頁、沒有刪掉，重看之後才刪得掉', async () => {
+  const pid = await newStore();
+  const first = (await S.getProject(pid)).handover.items[0];
+  const a = await openForm('eng1', editParams(pid, first.id));
+  await changeElsewhere(pid, first);
+  await a.remove();
+  backToHandover(a, pid);
+  assert.equal((await itemOf(pid, first.id)).name, '示範別人改的', '沒有刪掉');
+  const b = await openForm('eng1', editParams(pid, first.id));
+  assert.equal(b.val('name'), '示範別人改的');
+  await b.remove();
+  assert.equal(await itemOf(pid, first.id), undefined, b.note());
 });
 
 await t('改一項的草稿：這一項沒被別人改過，重開照舊接著填', async () => {

@@ -20,6 +20,7 @@ PLANS = ['2026-11-03', '2026-11-17', '2026-11-24', '2026-12-21', '2027-01-12', '
 STALE = '清單剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。'
 LOCK = '點交這一站已經標完成。要再加項目，請先到「進度」把這一站取消完成。'
 NEED_FIX = '這一項還有缺失沒處理完，要先把缺失複查通過，才能刪掉。'
+ITEM_STALE = '這一項剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。'
 
 
 def shot(page, name, full=True):
@@ -287,6 +288,41 @@ def run_store(env, page, jp, want):
     now = [x for x in items_of(env, pid) if x['id'] == it['id']][0]
     check('存檔後，另一個分頁改的區域還在', now['area'] == '示範別處' and now['name'] == '示範層板', now)
     r = api(env, 'eng1', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範儲藏室', 'name': '示範層板', 'ver': now['ver'], 'req_id': 'R-e2e-tab2-2'})
+    assert r.get('ok'), r
+    H.open_view(env, page, NS + '?id=%s&tab=handover' % pid)
+
+    # 表單開著時，另一個人改了同一項：按存檔、按刪除都回點交頁看最新的，不能蓋掉
+    for how in ['存檔', '刪掉']:
+        row(page, '示範層板').locator('[data-act="ho-edit"]').click()
+        page.wait_for_selector('[name="name"]')
+        if how == '存檔':
+            fill(page, name='示範我改的')
+        cur = [x for x in items_of(env, pid) if x['id'] == it['id']][0]
+        r = api(env, 'eng2', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範別人區', 'name': '示範層板', 'ver': cur['ver'], 'req_id': 'R-e2e-open-' + str(cur['ver'])})
+        assert r.get('ok'), r
+        if how == '存檔':
+            ok_click(page)
+        else:
+            page.locator('[data-act="form-remove"]').click()
+            confirm_yes(page)
+        wait_handover(page)
+        now = [x for x in items_of(env, pid) if x['id'] == it['id']]
+        check('表單開著時別人改了同一項（按%s）：回點交頁看到提示、項目是對方的內容' % how,
+              ITEM_STALE in text(page) and '示範別人區' in text(page) and '示範我改的' not in text(page)
+              and len(now) == 1 and now[0]['area'] == '示範別人區' and now[0]['name'] == '示範層板', (now, text(page)[:300]))
+        if how == '存檔':
+            both_widths(page, '點交頁撞到別人剛改過')
+            shot(page, '13-item-conflict')
+        row(page, '示範層板').locator('[data-act="ho-edit"]').click()
+        page.wait_for_selector('[name="name"]')
+        check('按%s撞到之後重開：表單是最新內容、沒有舊草稿' % how,
+              page.locator('[name="name"]').input_value() == '示範層板' and page.locator('.eng-chip.is-on').inner_text() == '示範別人區'
+              and '上次沒填完的字' not in text(page) and '這一項剛被改過，已顯示最新內容' not in text(page), text(page)[:300])
+        page.locator('.eng-root .eng-back').click()
+        wait_handover(page)
+        check('提示只出現一次', ITEM_STALE not in text(page))
+    now = [x for x in items_of(env, pid) if x['id'] == it['id']][0]
+    r = api(env, 'eng1', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範儲藏室', 'name': '示範層板', 'ver': now['ver'], 'req_id': 'R-e2e-open-back'})
     assert r.get('ok'), r
     H.open_view(env, page, NS + '?id=%s&tab=handover' % pid)
 

@@ -31,6 +31,8 @@ export const HV_LOCK_DEFECT_MSG = '點交這一站已經標完成，要先取消
 export const HV_OPEN_DEFECT_MSG = '這一項還有缺失沒處理完，要先把缺失複查通過，才能刪掉。';
 /** 預設點交清單存檔時版本不合 */
 export const HV_STALE_MSG = '清單剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。';
+/** 單店點交：修改／刪掉一項時撞到別人剛改過同一項，回點交頁最上面寫這一句 */
+export const HV_ITEM_STALE_MSG = '這一項剛被別人改過，已更新成最新的。你剛才的修改沒有存進去，請再改一次。';
 /** 預設點交清單最多幾項（後端 ENG_HV_MAX 同值） */
 export const HV_MAX = 100;
 /** 單店點交項目已滿（後端同一句） */

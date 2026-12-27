@@ -606,6 +606,8 @@ function hvItemForm() {
       }
       return res;
     },
+    /** 改／刪一項時別人剛改過：表單上的字是舊版本打的，留著再按一次會蓋掉別人的，所以回點交頁看最新的。加一項回 null＝照預設留在表單 */
+    onConflict: (env) => { if (!env.params.item) return null; env.st.sec.handover.hvStale = true; return projBack(env, 'handover'); },
     remove: {
       label: '刪掉這一項', apart: true, toast: '刪掉了',
       shown: (env) => !!env.params.item,
@@ -814,12 +816,12 @@ export async function page(env) {
         return;
       }
       const r = res || { error: '存不進去，再試一次' };
-      if (r.conflict && def.onConflict) {
+      const away = r.conflict && def.onConflict ? def.onConflict(env, data) : null;   // 回 null＝照預設：重讀、留在表單
+      if (away) {
         closed = true;
         Draft.clear(key);
-        const to = def.onConflict(env, data);
         env.toast(r.error, 'warn');
-        leave(to);
+        leave(away);
         return;
       }
       if (r.conflict) {
