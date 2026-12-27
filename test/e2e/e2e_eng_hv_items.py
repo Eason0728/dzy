@@ -269,6 +269,27 @@ def run_store(env, page, jp, want):
     hit = [x for x in items_of(env, pid) if x['name'] == '示範層板']
     check('改好了（區域、名稱）', len(hit) == 1 and hit[0]['area'] == '示範儲藏室' and '示範儲藏室' in text(page), hit)
 
+    # 兩個分頁：這邊打到一半沒存就返回，同一人在另一邊改了同一項的區域，回來重開不能把它蓋掉
+    row(page, '示範層板').locator('[data-act="ho-edit"]').click()
+    page.wait_for_selector('[name="name"]')
+    fill(page, name='示範打到一半')
+    page.go_back()
+    wait_handover(page)
+    it = hit[0]
+    r = api(env, 'eng1', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範別處', 'name': '示範層板', 'ver': it['ver'], 'req_id': 'R-e2e-tab2-1'})
+    assert r.get('ok'), r
+    row(page, '示範層板').locator('[data-act="ho-edit"]').click()
+    page.wait_for_selector('[name="name"]')
+    check('舊草稿不帶入：名稱與區域都是最新的，並寫一句提示',
+          page.locator('[name="name"]').input_value() == '示範層板' and page.locator('.eng-chip.is-on').inner_text() == '示範別處' and '這一項剛被改過，已顯示最新內容' in text(page), text(page)[:300])
+    ok_click(page)
+    wait_handover(page)
+    now = [x for x in items_of(env, pid) if x['id'] == it['id']][0]
+    check('存檔後，另一個分頁改的區域還在', now['area'] == '示範別處' and now['name'] == '示範層板', now)
+    r = api(env, 'eng1', 'engHvItemSave', {'id': it['id'], 'project_id': pid, 'area': '示範儲藏室', 'name': '示範層板', 'ver': now['ver'], 'req_id': 'R-e2e-tab2-2'})
+    assert r.get('ok'), r
+    H.open_view(env, page, NS + '?id=%s&tab=handover' % pid)
+
     # 刪一項（還沒拍照的）
     row(page, '示範層板').locator('[data-act="ho-edit"]').click()
     page.wait_for_selector('[data-act="form-remove"]')

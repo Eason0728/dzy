@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { buildWorld, DEMO_PLANS } from './eng-world.mjs';
+import { El, parse } from './eng-minidom.mjs';
 import * as S from '../modules/eng-shared/store.js';
 import * as FORMS from '../modules/eng-shared/forms.js';
 import HANDOVER from '../modules/eng-shared/sec-handover.js';
@@ -165,6 +166,168 @@ await t('表單底部那一句：這一站已完成時，修改與新增各說�
   assert.equal(msg(data('', 100), undefined), HV_FULL_MSG);
   assert.equal(msg(data('', 100), 'EH-1'), '');
   assert.equal(msg(data('', 99), undefined), '');
+});
+
+/* ───── 整頁表單真的跑起來（迷你 DOM）：打字、存草稿、返回、重開、按存檔 ───── */
+Object.defineProperty(El.prototype, 'name', { configurable: true, get() { return this.getAttribute('name') || ''; } });
+Object.defineProperty(El.prototype, 'type', { configurable: true, get() { return this.getAttribute('type') || ''; } });
+El.prototype.addEventListener = function (type, fn) { this._ls = this._ls || {}; this._ls[type] = (this._ls[type] || []).concat(fn); };
+El.prototype.removeEventListener = function (type, fn) { if (this._ls && this._ls[type]) this._ls[type] = this._ls[type].filter((x) => x !== fn); };
+async function fire(target, type) {
+  for (let n = target; n; n = n.parent) for (const fn of (n._ls && n._ls[type]) || []) await fn({ type, target, preventDefault() {} });
+}
+/** who＝誰；net.lose＝下一次寫入後端照做、但回應在路上掉了 */
+async function openForm(who, params, net = {}) {
+  const me = await as(who);
+  const base = ctxOf(who);
+  const ctx = { user: base.user, api: { call: async (be, action, payload) => {
+    const r = await base.api.call(be, action, payload);
+    if (net.lose && action === net.lose) { net.lose = ''; throw new Error('示範斷線'); }
+    return r;
+  } } };
+  await S.boot(ctx, true);
+  const env = { v: me.v, params, ctx, st: { sec: { todo: {} } }, toasts: [], navs: [] };
+  env.toast = (msg) => env.toasts.push(msg);
+  env.nav = (p, view) => env.navs.push([p, view]);
+  env.confirm = async () => true;
+  const out = await FORMS.page(env);
+  const host = parse(out.html);
+  const stop = out.after(host);
+  const q = (sel) => host.querySelector(sel);
+  const chips = () => host.querySelectorAll('.eng-chips[data-name="area"] .eng-chip');
+  return {
+    env, host, chips,
+    close: stop,
+    val: (name) => q(`[name="${name}"]`).value,
+    async type(name, v) { const el = q(`[name="${name}"]`); el.value = v; await fire(el, 'input'); },
+    async pick(text) {
+      const c = chips().find((x) => x.textContent === text);
+      chips().forEach((x) => x.classList.toggle('is-on', x === c));
+      await fire(c, 'click');
+    },
+    picked: () => chips().filter((x) => x.classList.contains('is-on')).map((x) => x.textContent),
+    ownShown: () => !q('.eng-own').hidden,
+    hint: () => (q('.eng-draft').hidden ? '' : q('.eng-draft').textContent),
+    note: () => q('.eng-foot-n').textContent,
+    save: () => fire(q('[data-act="form-ok"]'), 'click')
+  };
+}
+const STALE_DRAFT = '這一項剛被改過，已顯示最新內容';
+async function newStore() {
+  await as('eng1');
+  const id = S.newId('EP');
+  assert.equal((await S.createProject({ id, store: '示範一店', brand: 'mala', kind: '加盟店', budget: '1000', plans: DEMO_PLANS })).ok, true);
+  assert.equal((await S.startHandover(id, { ver: (await S.getProject(id)).ver, reqId: S.newReq() })).ok, true);
+  return id;
+}
+const itemOf = async (pid, hid) => { await as('eng1'); return (await S.getProject(pid)).handover.items.find((x) => x.id === hid); };
+const editParams = (id, item) => ({ form: 'ho-item', id, tab: 'handover', item });
+
+await t('改一項的舊草稿：別處改過同一項之後重開，不帶舊草稿、顯示最新內容，存檔不會蓋掉', async () => {
+  const pid = await newStore();
+  const first = (await S.getProject(pid)).handover.items[0];
+  const a = await openForm('eng1', editParams(pid, first.id));
+  await a.type('name', '示範打到一半的名稱');
+  a.close();   // 沒存就返回
+  assert.equal((await S.saveHvItem(pid, { id: first.id, ver: first.ver, area: '廚房', name: first.name, reqId: S.newReq() })).ok, true, '另一個分頁改區域');
+  const b = await openForm('eng1', editParams(pid, first.id));
+  assert.equal(b.val('name'), first.name, '名稱是最新的，不是舊草稿');
+  assert.deepEqual(b.picked(), ['廚房'], '區域是最新的');
+  assert.equal(b.hint(), STALE_DRAFT);
+  await b.save();
+  const now = await itemOf(pid, first.id);
+  assert.equal(now.area, '廚房', '別的分頁存好的區域還在：' + JSON.stringify(now));
+  assert.equal(now.name, first.name);
+});
+
+await t('改一項的草稿：這一項沒被別人改過，重開照舊接著填', async () => {
+  const pid = await newStore();
+  const first = (await S.getProject(pid)).handover.items[0];
+  const a = await openForm('eng1', editParams(pid, first.id));
+  await a.type('name', '示範打到一半的名稱');
+  a.close();
+  const b = await openForm('eng1', editParams(pid, first.id));
+  assert.equal(b.val('name'), '示範打到一半的名稱');
+  assert.equal(b.hint(), '上次沒填完的字幫你留著，接著填就好。');
+});
+
+await t('預設清單改一項：清單改過之後，舊草稿不會被帶進新版本的表單', async () => {
+  await as('eng1');
+  const cur = await S.getHvTemplate();
+  const params = (tv) => ({ form: 'hvt-item', n: '0', tv });
+  const a = await openForm('eng1', params(cur.ver));
+  await a.type('name', '示範打到一半的名稱');
+  a.close();
+  const next = cur.items.map((x, i) => (i === 0 ? { area: '廚房', name: x.name } : x));
+  const r = await S.saveHvTemplate(next, cur.ver, S.newReq());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const b = await openForm('eng1', params((await S.getHvTemplate()).ver));
+  assert.equal(b.val('name'), cur.items[0].name);
+  assert.deepEqual(b.picked(), ['廚房']);
+  assert.equal((await S.saveHvTemplate(cur.items, (await S.getHvTemplate()).ver, S.newReq())).ok, true, '還原');
+});
+
+await t('加一項：回應遺失後改了字再按，先說明已經加進去了；再按一次改那一項，不會多一項', async () => {
+  const pid = await newStore();
+  const n = (await S.getProject(pid)).handover.items.length;
+  const net = { lose: 'engHvItemSave' };
+  const a = await openForm('eng1', { form: 'ho-item', id: pid, tab: 'handover' }, net);
+  await a.pick('吧台');
+  await a.type('name', '示範第一次');
+  await a.save();
+  assert.ok(a.note().includes('網路不穩'), a.note());
+  await a.type('name', '示範改過的');
+  await a.save();
+  assert.equal(a.env.navs.length, 0, '不能當成存好了');
+  assert.ok(a.note().includes('已經加進清單了') && a.note().includes('吧台｜示範第一次') && a.note().includes('不會多一項'), a.note());
+  await a.save();
+  assert.equal(a.env.navs.length, 1, a.note());
+  const items = (await S.getProject(pid)).handover.items;
+  assert.equal(items.length, n + 1);
+  assert.equal(items[items.length - 1].name, '示範改過的');
+});
+
+await t('加一項：加的是第 100 項、回應遺失後改了字，「滿 100 項」不能把這次修改擋住', async () => {
+  const pid = await newStore();
+  let cur = (await S.getProject(pid)).handover.items.length;
+  for (; cur < 99; cur++) assert.equal((await S.saveHvItem(pid, { id: S.newId('EH'), area: '示範區', name: '示範項' + cur, reqId: S.newReq() })).ok, true);
+  const a = await openForm('eng1', { form: 'ho-item', id: pid, tab: 'handover' }, { lose: 'engHvItemSave' });
+  await a.pick('示範區');
+  await a.type('name', '示範第一次');
+  await a.save();
+  await a.type('name', '示範改過的');
+  await a.save();
+  await a.save();
+  assert.equal(a.env.navs.length, 1, a.note());
+  const items = (await S.getProject(pid)).handover.items;
+  assert.equal(items.length, 100);
+  assert.equal(items[99].name, '示範改過的');
+});
+
+await t('區域名稱剛好叫 __own：跟「自己打」分得開，不改字直接存還是 __own', async () => {
+  const pid = await newStore();
+  const hid = S.newId('EH');
+  assert.equal((await S.saveHvItem(pid, { id: hid, area: '__own', name: '示範項', reqId: S.newReq() })).ok, true);
+  const a = await openForm('eng1', editParams(pid, hid));
+  const values = a.chips().map((x) => x.getAttribute('data-v'));
+  assert.equal(new Set(values).size, values.length, '膠囊的值不能重複：' + JSON.stringify(values));
+  assert.deepEqual(a.picked(), ['__own']);
+  assert.equal(a.ownShown(), false, '選的是真的區域，不是自己打');
+  await a.save();
+  assert.equal(a.env.navs.length, 1, a.note());
+  assert.equal((await itemOf(pid, hid)).area, '__own');
+  const b = await openForm('eng1', editParams(pid, hid));
+  await b.pick('自己打');
+  assert.equal(b.ownShown(), true);
+  await b.type('own', '示範儲藏室');
+  await b.save();
+  assert.equal((await itemOf(pid, hid)).area, '示範儲藏室');
+});
+
+await t('試跑模式（?dryrun=1）：預設清單讀得到、存檔照攔', async () => {
+  const { isReadAction } = await import('../platform/dryrun.js');
+  assert.equal(isReadAction('platform', 'engHvTplGet', {}), true);
+  assert.equal(isReadAction('platform', 'engHvTplSave', {}), false);
 });
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');

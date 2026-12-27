@@ -556,7 +556,7 @@ export const FORMS = {
 
 /* ── 點交項目（單店）與預設點交清單：同一套欄位 ── */
 
-const OWN = '__own';   // 「自己打」那顆膠囊的值（不會跟真的區域名稱撞在一起）
+const OWN = '\u200bown';   // 「自己打」那顆膠囊的內部值：開頭是零寬空白，區域名稱存檔時頭尾的看不見字一律去掉（Eng.gs engHvText_），撞不到
 const hvAreas = (list) => Array.from(new Set(list.map((x) => x.area)));
 const hvLen = (s) => Array.from(String(s || '')).length;
 const hvFields = (areas) => U.card(
@@ -586,13 +586,25 @@ function hvItemForm() {
     initial: (env, d) => hvInitial(hvAreas(d.items), cur(env, d)),
     missing: (v, d, up, box, env) => {
       if (d.p.c.stations && d.p.c.stations.list[4] && d.p.c.stations.list[4].done) return env.params.item ? HV_LOCK_EDIT_MSG : HV_LOCK_MSG;
-      if (!env.params.item && d.items.length >= HV_MAX) return HV_FULL_MSG;
+      if (!env.params.item && d.items.length >= HV_MAX && !(env.hvMade && d.items.some((x) => x.id === env.hvMade))) return HV_FULL_MSG;
       return hvMissing(v);
     },
-    submit: (v, env, d, up, h) => {
+    // 改一項的草稿是對「那個版本」打的：這一項後來被改過，舊草稿整份丟掉（否則沒改到的欄位會把別處存好的蓋回去）
+    base: (env, d) => (env.params.item ? String(cur(env, d).ver) : null),
+    staleDraft: '這一項剛被改過，已顯示最新內容',
+    submit: async (v, env, d, up, h) => {
       const it = cur(env, d);
       if (env.params.item && !it) return { ok: false, error: '找不到這一項，可能已經被刪掉了' };
-      return Store.saveHvItem(d.p.id, { id: it ? it.id : h.id('EH'), ver: it ? it.ver : null, area: hvArea(v), name: v.name, reqId: h.reqId });
+      const id = it ? it.id : h.id('EH');
+      // 新增的回應遺失後又改了字：後端回 conflict（那一項其實加進去了）。看過提示再按一次＝改那一項，不會多一項
+      const made = !it && env.hvMade ? d.items.find((x) => x.id === env.hvMade) : null;
+      const res = await Store.saveHvItem(d.p.id, { id, ver: it ? it.ver : made ? made.ver : null, area: hvArea(v), name: v.name, reqId: h.reqId });
+      const saved = !env.params.item && res.conflict && res.project && res.project.handover && res.project.handover.items.find((x) => x.id === id);
+      if (saved) {
+        env.hvMade = id;
+        res.error = `剛才那一次其實已經加進清單了（${saved.area}｜${saved.name}），存檔會把那一項改成現在填的，不會多一項`;
+      }
+      return res;
     },
     remove: {
       label: '刪掉這一項', apart: true, toast: '刪掉了',
@@ -724,6 +736,10 @@ export async function page(env) {
     const okBtn = host.querySelector('[data-act="form-ok"]');
     const rmWrap = host.querySelector('.eng-rm');
     const key = keyOf(env);
+    const base = def.base ? def.base(env, data) : null;   // 打開表單當下的版本（之後 conflict 重讀也不換）
+    let saved = Draft.load(key);
+    const stale = base !== null && !!saved && Draft.hasContent(saved) && saved.base !== base;
+    if (stale) { Draft.clear(key); saved = null; }
     const meta = Draft.meta(key);
     const h = {
       id: (prefix) => { meta.ids = meta.ids || {}; if (!meta.ids[prefix]) { meta.ids[prefix] = Store.newId(prefix); Draft.saveMeta(key, meta); } return meta.ids[prefix]; },
@@ -761,20 +777,20 @@ export async function page(env) {
       if (closed) return;
       if (def.change) def.change(box, env, data, false);
       box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
-      Draft.save(key, { values: vals(), uploads: Up.snapshot(box) });
+      Draft.save(key, Object.assign({ values: vals(), uploads: Up.snapshot(box) }, base === null ? {} : { base }));
       refresh();
     };
     const say = (text) => { note.textContent = text; note.classList.add('is-bad'); notice = ''; };
 
     U.wireForm(box);
     box.querySelectorAll('.eng-up[data-name]').forEach((w) => Up.mount(w, onChange, (name, why) => { notice = `「${name}」${why}`; refresh(); note.textContent = notice; note.classList.add('is-bad'); }));
-    const saved = Draft.load(key);
     if (saved && Draft.hasContent(saved)) {
       U.fill(box, saved.values);
       Up.restore(box, saved.uploads);
       box.querySelector('.eng-draft').hidden = false;
     } else {
       U.fill(box, def.initial(env, data));
+      if (stale) { const p = box.querySelector('.eng-draft'); p.textContent = def.staleDraft; p.hidden = false; }
     }
     if (def.change) def.change(box, env, data, true);
     const baseline = JSON.stringify(vals());   // 剛畫好時的樣子：去「管理名單」前拿來比，沒改就不存草稿
