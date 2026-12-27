@@ -61,11 +61,14 @@ var ENG_PURGE_CONFIRM = '清除測試資料';
 var ENG_PHOTO_MAX = 12;
 var ENG_REASON_MAX = 200;
 var ENG_TPL_MAX = 200;
+var ENG_HV_MAX = 100;   // 點交項目、預設點交清單的上限
+var ENG_HV_REQ_MAX = 80;   // 預設清單存檔的 req_id 上限（它跟清單存在同一格）
+var ENG_HV_BLANK_RE = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\u3000\ufeff]/;   // 區域／名稱頭尾要去掉的「看不見的字」
 var ENG_TPL_CSV_MAX_BYTES = 180 * 1024;
 var ENG_LOG_LIMIT_MAX = 200;
 var ENG_SETTING_CHUNK = 40000;
 var ENG_FILE_ERRORS = { file_invalid: 1, file_too_large: 1, quota: 1, disk_full: 1, bad_request: 1 };
-// 第一次建專案時的點交預設清單（沒給 items 就用這份；示範內容，可在畫面增刪）
+// 預設點交清單的初始內容：工程部還沒在畫面存過時用這份（存過之後以 eng_settings 的 hv_tpl 為準，見 engHvTplRead_）
 var ENG_HV_DEFAULT = [
   { area: '外觀', name: '招牌與外牆' }, { area: '外觀', name: '大門與玻璃' },
   { area: '用餐區', name: '地坪與牆面' }, { area: '用餐區', name: '桌椅與燈光' },
@@ -516,7 +519,7 @@ function handleEngMe_(token, payload) {
     limits: { partBytes: 184320, photoMax: 184320, docMax: 20971520 }
   };
   if (r.edit) info.staff = engStaffList_(c, st);   // 負責工程師選單用；營、財不算也不給（ENG_FIELDS.me 只有工有 staff）
-  if (r.edit) info.hvList = ENG_HV_DEFAULT.map(function (x) { return { area: x.area, name: x.name }; });   // 「先看點交清單」用：開始點交時會建的預設項目（營、財不給）
+  if (r.edit) info.hvList = engHvTplRead_(st).items;   // 「先看點交清單」用：開始點交時會建的預設項目（目前的預設清單；營、財不給）
   var data = engViewMe_(c.roles, info);   // 營、財不給 trades、docCats、limits，canUpload＝false（修正單 10；由 EngCalc 裁）
   if (!data) return engFail_('forbidden', '你沒有新店工程的權限');
   // 主管管理負責工程師名單用：帶 pmAdmin:1 而且有工程部身分才給（營、財帶了也沒有這個鍵）
@@ -1539,12 +1542,70 @@ function handleEngDiaryVoid_(token, p) {
 // 點交與缺失
 // ============================================================
 
+// ---- 預設點交清單（2026-12-27：工程部自己加、改、刪、調順序；只影響之後才「開始點交」的店）----
+// 整份存在 eng_settings 的一格（key hv_tpl：{ver, items, req}），不另開分頁：
+// ENG_SHEET_ORDER 多一張表的話，部署後到重新初始化之前整個工程部門會回 not_inited。eng_settings 本來就在每日整庫備份裡。
+function engCopyItems_(list) { return list.map(function (x) { return { area: x.area, name: x.name }; }); }
+/** 區域／名稱：頭尾的空白、全形空白、零寬字元、控制字元一起去掉（中間的留著，不拆壞組合表情符號）；不是字串＝空字串（當沒填，不存成 "[object Object]"） */
+function engHvText_(v) {
+  if (typeof v !== 'string') return '';
+  var a = 0, b = v.length;
+  while (a < b && ENG_HV_BLANK_RE.test(v.charAt(a))) a++;
+  while (b > a && ENG_HV_BLANK_RE.test(v.charAt(b - 1))) b--;
+  return v.slice(a, b);
+}
+/** bad＝有存過但讀不懂（照樣退回內建清單）；只在開始點交、存檔時記一筆操作紀錄，純讀取不寫 */
+function engHvTplRead_(st) {
+  var s = engSetting_(st, 'hv_tpl');
+  if (s) {
+    try {
+      var o = JSON.parse(s.value);
+      if (o && Array.isArray(o.items) && o.items.length) return { ver: String(o.ver), items: engCopyItems_(o.items), req: engStr_(o.req), by: s.updated_by };
+    } catch (e) { /* 讀不懂＝走下面的內建清單 */ }
+  }
+  return { ver: 'hv-v1', items: engCopyItems_(ENG_HV_DEFAULT), req: '', by: '', bad: !!s };
+}
+
+function handleEngHvTplGet_(token) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  var cur = engHvTplRead_(engStore_());
+  return { ok: true, data: { ver: cur.ver, items: cur.items } };
+}
+
+function handleEngHvTplSave_(token, p) {
+  var c = engEnter_(token, 'edit');
+  if (!c.ok) return c;
+  p = p || {};
+  if (!Array.isArray(p.items) || !p.items.length || p.items.length > ENG_HV_MAX) return engFail_('bad_request', '預設點交清單要 1～' + ENG_HV_MAX + ' 項');
+  var it = engItemsIn_(p.items);
+  if (!it.ok) return it;
+  var reqId = engStr_(p.req_id);
+  if (reqId.length > ENG_HV_REQ_MAX) return engFail_('bad_request', '這次送出的資料格式不對，請重新整理後再試一次');
+  return engWithLock_(function () {
+    var st = engStore_();
+    var cur = engHvTplRead_(st);
+    if (engStr_(p.expected_ver) !== cur.ver) {
+      // 同一人、同 req_id、內容也一樣＝斷線重送：回現況、不重寫
+      if (reqId && cur.req === reqId && cur.by === c.actor && JSON.stringify(cur.items) === JSON.stringify(it.items)) return { ok: true, data: { ver: cur.ver, items: cur.items, dup: true } };
+      return engFail_('conflict', '清單剛被別人改過，已更新成最新的', { current: { ver: cur.ver, items: cur.items } });
+    }
+    var ver = 'hv-v' + ((Number(String(cur.ver).replace(/^\D+/, '')) || 0) + 1);
+    var packed = JSON.stringify({ ver: ver, items: it.items, req: reqId });
+    // 超過一格放得下的長度：每日備份會在 49000 字截斷成壞資料，所以不存
+    if (packed.length > ENG_SETTING_CHUNK) return engFail_('bad_request', '預設點交清單的內容太長，存不下，請把名稱改短一點再存');
+    if (cur.bad) engLog_(st, c, 'engHvTplBad', '', '', '原本存的預設點交清單讀不懂，改用這次存的內容蓋掉');
+    engSetSetting_(st, c, 'hv_tpl', packed);
+    engLog_(st, c, 'engHvTplSave','', '', '預設點交清單改為 ' + it.items.length + ' 項（' + ver + '）');
+    return { ok: true, data: { ver: ver, items: it.items } };
+  });
+}
+
 function engItemsIn_(items) {
-  if (items === undefined || items === null) return { ok: true, items: ENG_HV_DEFAULT.map(function (x) { return { area: x.area, name: x.name }; }) };
-  if (!Array.isArray(items) || !items.length || items.length > 100) return engFail_('bad_request', '點交項目要 1～100 項');
+  if (!Array.isArray(items) || !items.length || items.length > ENG_HV_MAX) return engFail_('bad_request', '點交項目要 1～' + ENG_HV_MAX + ' 項');
   var out = [];
   for (var i = 0; i < items.length; i++) {
-    var area = engStr_(items[i] && items[i].area), name = engStr_(items[i] && items[i].name);
+    var area = engHvText_(items[i] && items[i].area), name = engHvText_(items[i] && items[i].name);
     if (!area || !name || engTextLen_(area) > 20 || engTextLen_(name) > 40) return engFail_('bad_request', '第 ' + (i + 1) + ' 項的區域與名稱要填（區域 20 字、名稱 40 字內）');
     out.push({ area: area, name: name });
   }
@@ -1555,10 +1616,13 @@ function handleEngHvStart_(token, p) {
   var c = engEnter_(token, 'edit');
   if (!c.ok) return c;
   p = p || {};
-  var it = engItemsIn_(p.items);
+  var given = p.items !== undefined && p.items !== null;
+  var it = given ? engItemsIn_(p.items) : { ok: true };
   if (!it.ok) return it;
   return engWithLock_(function () {
     var st = engStore_();
+    var tpl = given ? null : engHvTplRead_(st);
+    if (tpl) it.items = tpl.items;   // 沒給 items＝用目前的預設清單（鎖內讀，拿到最新的）
     var proj = engGetProject_(st, p.project_id);
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);   // 帶 req_id 重送＝視為已成功，不重複建項目（修正單 17）
@@ -1577,6 +1641,7 @@ function handleEngHvStart_(token, p) {
     engStampUpd_(c, proj, p.req_id);
     st.save('eng_projects', proj);
     engLog_(st, c, 'engHvStart', proj.id, proj.id, '開始點交，' + it.items.length + ' 項');
+    if (tpl && tpl.bad) engLog_(st, c, 'engHvTplBad', proj.id, proj.id, '存的預設點交清單讀不懂，這次開始點交改用內建的 ' + it.items.length + ' 項');
     return engOkWrite_(c, st, proj.id, proj.ver, proj);
   });
 }
@@ -1595,7 +1660,7 @@ function handleEngHvItemSave_(token, p) {
   var c = engEnter_(token, 'edit');
   if (!c.ok) return c;
   p = p || {};
-  var id = engStr_(p.id), area = engStr_(p.area), name = engStr_(p.name);
+  var id = engStr_(p.id), area = engHvText_(p.area), name = engHvText_(p.name);
   if (!engIdOk_('EH', id)) return engFail_('bad_request', '點交項目編號格式錯誤');
   if (!area || !name || engTextLen_(area) > 20 || engTextLen_(name) > 40) return engFail_('bad_request', '區域與名稱都要填（區域 20 字、名稱 40 字內）');
   return engWithLock_(function () {
@@ -1604,11 +1669,20 @@ function handleEngHvItemSave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var ex = st.findAny('eng_hv_items', id);
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
-    if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
+    if (engIsCreateReplay_(c, ex, p)) {   // 新增重送：內容一樣才回原列；改了字再按（第一次的回應遺失）不能假裝存了
+      if (ex.area === area && ex.name === name) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });
+      return engFail_('conflict', '剛被別人改過，已更新成最新的', { current: engProjectView_(c, st, proj) });
+    }
     if (ex) {
       if (ex.state === 'void') return engFail_('not_found', ENG_MSG_NOT_FOUND);
       var g = engVerGate_(c, st, ex, p, proj);
-      if (g) return g.replay ? engOkWrite_(c, st, id, ex.ver, proj, { dup: true }) : g;
+      if (g && !g.replay) return g;
+      if (g) {   // 同 req_id 重送：內容一樣才算已經存好；改了字再按不能假裝存了
+        if (ex.area === area && ex.name === name) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });
+        return engFail_('conflict', '剛被別人改過，已更新成最新的', { current: engProjectView_(c, st, proj) });
+      }
+      var eg = engHvItemGate_('edit', {}, {}, [], engHvStationDone_(st, proj));
+      if (!eg.ok) return eg;
       ex.area = area; ex.name = name;
       engStampUpd_(c, ex, p.req_id);
       st.save('eng_hv_items', ex);
@@ -1618,8 +1692,13 @@ function handleEngHvItemSave_(token, p) {
     if (!proj.hv_started_at) return engFail_('bad_state', '還沒開始點交');
     var ag = engHvItemGate_('add', {}, {}, [], engHvStationDone_(st, proj));   // 第 5 站已標完成：不能再加項目（station_done）
     if (!ag.ok) return ag;
-    var seq = 0;
-    st.vis('eng_hv_items').forEach(function (h) { if (h.project_id === proj.id && h.seq > seq) seq = h.seq; });
+    var seq = 0, live = 0;
+    st.vis('eng_hv_items').forEach(function (h) {
+      if (h.project_id !== proj.id) return;
+      if (h.seq > seq) seq = h.seq;
+      if (h.state !== 'void') live++;
+    });
+    if (live >= ENG_HV_MAX) return engFail_('bad_request', '點交項目最多 ' + ENG_HV_MAX + ' 項，要先刪掉不用的才能再加');
     var row = { id: id, project_id: proj.id, seq: seq + 1, area: area, name: name, result: 'todo', photos: [], checked_by: '', checked_at: '' };
     engStampNew_(c, st, row, 'active');
     st.add('eng_hv_items', row);
@@ -1636,11 +1715,16 @@ function handleEngHvItemVoid_(token, p) {
     var st = engStore_();
     var h = st.find('eng_hv_items', engStr_(p.id));
     var proj = h ? engGetProject_(st, h.project_id) : null;
-    if (!h || !proj || h.state === 'void') return engFail_('not_found', ENG_MSG_NOT_FOUND);
+    if (!h || !proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
+    if (h.state === 'void') {   // 刪除的斷線重送（同一人、同 req_id）＝已經刪好了
+      if (engStr_(p.req_id) && h.last_req === engStr_(p.req_id) && h.updated_by === c.actor) return engOkWrite_(c, st, h.id, h.ver, proj, { dup: true });
+      return engFail_('not_found', ENG_MSG_NOT_FOUND);
+    }
     var g = engVerGate_(c, st, h, p, proj);
-    if (g) return g.replay ? engOkWrite_(c, st, h.id, h.ver, proj, { dup: true }) : g;
-    var vg = engHvItemGate_('void', engPickRow_(h, ['id', 'result', 'photos', 'state']), {}, st.vis('eng_defects').filter(function (d) { return d.item_id === h.id && d.state !== 'void'; }).map(engDefectPlain_));
-    if (!vg.ok) return vg;   // has_open_defect（修正單 6）
+    // 這一列還沒刪掉：同 req_id 但版本不合，代表上次做的是別的事（不是刪除），不能回成功
+    if (g) return g.replay ? engFail_('conflict', '剛被別人改過，已更新成最新的', { current: engProjectView_(c, st, proj) }) : g;
+    var vg = engHvItemGate_('void', engPickRow_(h, ['id', 'result', 'photos', 'state']), {}, st.vis('eng_defects').filter(function (d) { return d.item_id === h.id && d.state !== 'void'; }).map(engDefectPlain_), engHvStationDone_(st, proj));
+    if (!vg.ok) return vg;   // station_done／has_open_defect（修正單 6）
     h.state = 'void';
     engStampUpd_(c, h, p.req_id);
     st.save('eng_hv_items', h);

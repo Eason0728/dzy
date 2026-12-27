@@ -77,7 +77,7 @@
  *       text 空＝bad_request；dept 不在 ENG_DEPTS＝bad_dept；due 非日期＝bad_date；text 夾帶＝ops_text_leak
  *   engHandoverState_(startedAt, items, defects) → 'todo'|'doing'|'done'   // done＝已開始、項目≥1、全 ok、沒有 open／fixed 缺失
  *   engHvStartGate_(project, reqId[, actor]) → {ok:true} | {ok:true, replay:true} | 錯誤 bad_state   // 已開始＋同 req_id＝重送
- *   engHvItemGate_(action, item, input, defects, hvDone?) → {ok:true} | 錯誤        // hvDone＝第 5 站（點交）已標完成（Eng.gs 讀站點傳進來；沒傳＝不擋）
+ *   engHvItemGate_(action, item, input, defects, hvDone?) → {ok:true} | 錯誤        // action add／edit／check／void；hvDone＝第 5 站（點交）已標完成（Eng.gs 讀站點傳進來；沒傳＝不擋）
  *       'add'   → hvDone＝station_done（點交這一站已經標完成，要先取消完成才能再加）
  *       'check' input {result:'ok'|'bad', photos[], defect?{text}} → 少照片／bad 沒寫缺失＝bad_request；result 'bad' 且 hvDone＝station_done（判沒問題不擋）
  *       'void'  → 該項還有 open／fixed 缺失＝has_open_defect
@@ -497,11 +497,18 @@ function engHvStartGate_(project, reqId, actor) {
 }
 
 var ENG_HV_DONE_MSG = '點交這一站已經標完成，要先取消完成才能再加';
+var ENG_HV_LOCKED_MSG = '點交這一站已經標完成，要先到「進度」取消完成才能改';
+var ENG_HV_OPEN_DEFECT_MSG = '這一項還有缺失沒處理完，要先把缺失複查通過，才能刪掉。';
 function engHvItemGate_(action, item, input, defects, hvDone) {
   item = item || {}; input = input || {};
   // 第 5 站（點交）已標完成：不能再新增點交項目、不能把項目判有問題（會冒出新缺失）；hvDone＝第 5 站已完成（Eng.gs 從站點讀出來傳進來）
   if (action === 'add') {
     if (hvDone) return engErr_('station_done', ENG_HV_DONE_MSG);
+    return { ok: true };
+  }
+  // 改區域／名稱、刪掉一項：第 5 站已標完成也擋（2026-12-27）
+  if (action === 'edit') {
+    if (hvDone) return engErr_('station_done', ENG_HV_LOCKED_MSG);
     return { ok: true };
   }
   if (action === 'check') {
@@ -513,8 +520,9 @@ function engHvItemGate_(action, item, input, defects, hvDone) {
     return { ok: true };
   }
   if (action === 'void') {
+    if (hvDone) return engErr_('station_done', ENG_HV_LOCKED_MSG);
     var open = (defects || []).some(function (d) { return engValid_(d) && d.item_id === item.id && (d.state === 'open' || d.state === 'fixed'); });
-    if (open) return engErr_('has_open_defect', '這一項還有缺失沒複查通過，不能作廢');
+    if (open) return engErr_('has_open_defect', ENG_HV_OPEN_DEFECT_MSG);
     return { ok: true };
   }
   return engErr_('bad_request', '動作不對');

@@ -83,7 +83,7 @@ const sumOf = (d) => d.sum;
   const src = fs.readFileSync(new URL('../apps-script/platform/Eng.gs', import.meta.url), 'utf8');
   ok(/var ENG_PERM_DEFAULT_RULES = \[\];/.test(src) && !/PERM_SHEET_MAP|permAcNextId_|perm_map/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '[登記] Eng.gs 沒有任何寫 perm_map 的程式碼');
   const aih = fs.readFileSync(new URL('../apps-script/platform/AiHelpPages.gs', import.meta.url), 'utf8');
-  ok((aih.match(/"m":"eng-newstore"/g) || []).length === 3 && (aih.match(/"m":"eng-docs"/g) || []).length === 1, '[登記] AiHelpPages.gs 有四列（新店專案、全部待辦、檢核表範本、門市圖面）');
+  ok((aih.match(/"m":"eng-newstore"/g) || []).length === 4 && (aih.match(/"m":"eng-docs"/g) || []).length === 1, '[登記] AiHelpPages.gs 有五列（新店專案、全部待辦、檢核表範本、預設點交清單、門市圖面）');
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -844,7 +844,7 @@ const sumOf = (d) => d.sum;
   ok(busy.error === 'busy' && snap() === s0, '[鎖] 拿不到鎖 → busy，什麼都沒寫');
   w.app.counters.lockBusy = false;
   const src = fs.readFileSync(new URL('../apps-script/platform/Eng.gs', import.meta.url), 'utf8');
-  const handlers = Array.from(src.matchAll(/^function (handleEng(?!Me_|ProjectList_|ProjectGet_|TodoList_|TplGet_|DocFolders_|DocList_|Alerts_|History_)\w+)_\(token(?:, p(?:ayload)?)?\) \{[\s\S]*?\n\}\n/gm));
+  const handlers = Array.from(src.matchAll(/^function (handleEng(?!Me_|ProjectList_|ProjectGet_|TodoList_|TplGet_|HvTplGet_|DocFolders_|DocList_|Alerts_|History_)\w+)_\(token(?:, p(?:ayload)?)?\) \{[\s\S]*?\n\}\n/gm));
   ok(handlers.length >= 30 && handlers.every((m) => /engWithLock_|engStationOp_/.test(m[0])), '[鎖] 33 支寫入 handler 都經 engWithLock_（含 engStationOp_ 共用體）', handlers.filter((m) => !/engWithLock_|engStationOp_/.test(m[0])).map((m) => m[1]));
   // 寫入中途失敗：不會留下半套
   const s1 = snap();
@@ -1004,9 +1004,10 @@ const sumOf = (d) => d.sum;
   ok(get(pid).stations[4].done === '2026-12-24' && get(pid).handover.state === 'done', '[engHvItemCheck] 被擋之後：第 5 站仍完成、點交仍 done');
   const same = P('engHvItemCheck', { id: items[0].id, ver: items[0].ver, result: 'ok', photos: [ph2] });
   ok(same.ok, '[engHvItemCheck] 第 5 站已完成：重新判「沒問題」不擋（不會產生缺失）', same);
-  // 改項目名稱不是新增：不擋
+  // 2026-12-27 改規則：第 5 站已完成，改既有項目也擋（要先到「進度」取消完成）
+  const s1 = snap();
   const rn = P('engHvItemSave', { id: items[1].id, project_id: pid, area: '倉庫', name: '門（改名）', ver: items[1].ver });
-  ok(rn.ok, '[engHvItemSave] 第 5 站已完成：改既有項目名稱不擋', rn);
+  ok(rn.error === 'station_done' && snap() === s1, '[engHvItemSave] 第 5 站已完成：改既有項目名稱 → station_done，資料不變', rn);
   const un = P('engStationDone', { project_id: pid, idx: 5, done: '', ver: get(pid).ver });
   ok(un.ok && un.data.project.stations[4].done === '', '[engStationDone] 取消第 5 站完成', un);
   const add2 = P('engHvItemSave', { id: addId, project_id: pid, area: '倉庫', name: '新增的一項' });

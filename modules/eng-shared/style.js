@@ -418,6 +418,14 @@ ${SC} .btn.eng-btn.is-text:active:not(:disabled){background:${PRESS}}
 /* ═════════ 整頁表單、上傳框 ═════════ */
 .eng-fbody{gap:12px}
 .eng-end{display:flex;justify-content:flex-end}
+/* 紅字的刪除跟「放棄，不存了」分開：兩顆 44 高的點擊範圍不重疊 */
+.eng-rm.is-apart .eng-link,.eng-rm.is-apart ~ .eng-end .eng-link{margin:0}
+.eng-rm.is-apart{margin-bottom:8px}
+.eng-link.is-danger{color:var(--danger)}
+.eng-link:disabled{color:var(--muted);opacity:.55;cursor:default;text-decoration:none}
+.eng-root p.eng-why{margin:0;padding:0 4px;font-size:${f(14)};color:var(--muted);line-height:1.5}
+.eng-root p.eng-note.is-pad{padding:10px 14px}
+.eng-own{margin-top:12px}
 .eng-draft{background:var(--warn-light)}
 .eng-form .input,.eng-form .eng-in{width:100%;min-height:48px;font-size:${f(16)}}
 .eng-form textarea.eng-in{min-height:88px;line-height:1.5}

@@ -85,7 +85,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'inspSetup', 'inspMe', 'inspList', 'inspGet', 'inspSubmit', 'inspVoid', 'inspBankGet', 'inspBankSave',
   // 2026-12-22：行銷部門年度計畫（MktPlan.gs）。mktplanMeta／mktplanGet／mktplanHistory 讀取；mktplanSetup／mktplanCreate／mktplanCellSave／mktplanImport 寫入（mktWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）
   'mktplanSetup', 'mktplanMeta', 'mktplanGet', 'mktplanHistory', 'mktplanCreate', 'mktplanCellSave', 'mktplanImport',
-  // 2026-12-25：工程部門新店工程（Eng.gs；docs/eng/spec.md B 節）。讀取 9 支（engMe／engProjectList／engProjectGet／engTodoList／engTplGet／engDocFolders／engDocList／engAlerts／engHistory），其餘寫入（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // 2026-12-25：工程部門新店工程（Eng.gs；docs/eng/spec.md B 節）。讀取 10 支（engMe／engProjectList／engProjectGet／engTodoList／engTplGet／engHvTplGet／engDocFolders／engDocList／engAlerts／engHistory），其餘寫入（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
   // ⚠ 檔案用的全域函式（EngFiles.gs 內結尾底線的 engFile*_ 與 engFilesCheck_／engFilesBind_）刻意不在這裡，也不可加進來
   'engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders',
   'engDocList', 'engAlerts', 'engHistory', 'engSetup', 'engProjectCreate', 'engProjectSave',
@@ -93,6 +93,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'engTplSave', 'engTplImport', 'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify',
   'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid',
   'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
+  'engHvTplGet', 'engHvTplSave',
   'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave',
   // 2026-12-26：工程部門第二批（報修派工＋廠商；docs/eng/spec-batch2.md 5.0～5.3）。讀取 6 支（engExtMe／engExtAlerts／engVendorList／engVendorGet／engRepairList／engRepairGet），寫入 14 支（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
   // 第三批（費用）、第四批（設備）的 action 各自上線時再加。⚠ 底線結尾的函式（engExtFileReadable_ 等）刻意不在這裡，也不可加進來
@@ -445,6 +446,8 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'engBillVoid': return handleEngBillVoid_(token, payload);
     case 'engDiarySave': return handleEngDiarySave_(token, payload);
     case 'engDiaryVoid': return handleEngDiaryVoid_(token, payload);
+    case 'engHvTplGet': return handleEngHvTplGet_(token);
+    case 'engHvTplSave': return handleEngHvTplSave_(token, payload);
     case 'engHvStart': return handleEngHvStart_(token, payload);
     case 'engHvItemSave': return handleEngHvItemSave_(token, payload);
     case 'engHvItemVoid': return handleEngHvItemVoid_(token, payload);

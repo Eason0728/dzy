@@ -49,6 +49,7 @@ var AIH_PAGES = [
   {"m":"eng-newstore","v":"projects","name":"新店工程","view_name":"新店專案","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit","platform.eng-ops","platform.eng-fin"]},
   {"m":"eng-newstore","v":"todo","name":"新店工程","view_name":"全部待辦","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit","platform.eng-ops"]},
   {"m":"eng-newstore","v":"tpl","name":"新店工程","view_name":"檢核表範本","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit"]},
+  {"m":"eng-newstore","v":"hvtpl","name":"新店工程","view_name":"預設點交清單","dept":"eng","requires_module":["platform.eng-edit","platform.eng-ops","platform.eng-fin"],"requires":["platform.eng-edit"]},
   {"m":"eng-docs","v":"stores","name":"文件圖面","view_name":"門市圖面","dept":"eng","requires_module":["platform.eng-edit"],"requires":["platform.eng-edit"]},
   {"m":"eng-repair","v":"tickets","name":"報修派工","view_name":"報修單","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
   {"m":"eng-repair","v":"vendors","name":"報修派工","view_name":"廠商","dept":"eng","requires_module":["platform.eng-trial"],"requires":["platform.eng-trial"]},
