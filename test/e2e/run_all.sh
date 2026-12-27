@@ -44,6 +44,7 @@ TESTS=(
   e2e_mobile_bars.py
   e2e_eng_live.py
   e2e_eng_forms.py
+  e2e_eng_hv_items.py
 )
 
 for i in "${!TESTS[@]}"; do

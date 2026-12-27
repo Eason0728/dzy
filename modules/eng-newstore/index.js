@@ -64,6 +64,10 @@ async function render(el, ctx, force) {
     const t = await Store.getTemplate();
     html = t ? todoSec.templatePage(v, st.sec.todo, t) : U.empty('讀不到範本', '稍後再試一次');
     shown = todoSec;
+  } else if (ctx.viewId === 'hvtpl') {
+    const t = v.tpl ? await Store.getHvTemplate() : null;
+    html = t ? todoSec.hvTplPage(v, st.sec.todo, t) : U.empty('讀不到預設點交清單', v.tpl ? '稍後再試一次' : '只有工程部可以看');
+    shown = todoSec;
   } else if (params.id) {
     const p = primedMap[params.id] || await Store.getProject(params.id);
     delete primedMap[params.id];
@@ -94,6 +98,7 @@ async function render(el, ctx, force) {
   host.innerHTML = Host.banner(v) + html;
   el.appendChild(host);
   Host.afterPaint(host);
+  if (!params.form) st.sec.todo.hvStale = false;   // 「別人剛改過」那一行只顯示這一次
 
   const onClick = (e) => {
     const b = e.target.closest('[data-act]');

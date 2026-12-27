@@ -20,7 +20,8 @@ export default {
   views: [
     { id: 'projects', name: '新店專案', requires: ANY },
     { id: 'todo', name: '全部待辦', requires: ['platform.eng-edit', 'platform.eng-ops'] },
-    { id: 'tpl', name: '檢核表範本', requires: ['platform.eng-edit'] }
+    { id: 'tpl', name: '檢核表範本', requires: ['platform.eng-edit'] },
+    { id: 'hvtpl', name: '預設點交清單', requires: ['platform.eng-edit'] }
   ],
   entry: () => import('./index.js')
 };

@@ -24,7 +24,7 @@ import * as Draft from './draft.js';
 import * as Up from './uploader.js';
 import * as Ext from './ext-api.js';
 import { defaultPlans } from './sched.js';
-import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, OPENED_LOCK_MSG } from './consts.js';
+import { STATIONS, BRANDS, KINDS, HV_LOCK_MSG, HV_LOCK_DEFECT_MSG, HV_OPEN_DEFECT_MSG, HV_MAX, OPENED_LOCK_MSG } from './consts.js';
 
 const E = U.esc;
 const money = (s) => Number(String(s == null ? '' : s).replace(/[^\d]/g, '')) || 0;
@@ -486,7 +486,7 @@ export const FORMS = {
         U.field(`哪天以前修好${opt('可不選')}`, dateIn('due')) +
         U.field('拍下來', U.uploadBox('拍照或選照片', '至少一張', 'photos', { accept: 'image/*', kind: 'photo' })), 'eng-form'),
     initial: (env) => ({ item: env.params.item || '' }),
-    missing: (v, p, up) => (p.c.stations && p.c.stations.list[4] && p.c.stations.list[4].done ? HV_LOCK_MSG : !v.item ? '還沒選是哪一項' : !v.text ? '還沒寫哪裡有問題' : up.ok < 1 ? '還沒拍照' : ''),
+    missing: (v, p, up) => (p.c.stations && p.c.stations.list[4] && p.c.stations.list[4].done ? HV_LOCK_DEFECT_MSG : !v.item ? '還沒選是哪一項' : !v.text ? '還沒寫哪裡有問題' : up.ok < 1 ? '還沒拍照' : ''),
     submit: (v, env, p, up, h) => { const it = p.handover.items.find((x) => x.id === v.item); return it ? Store.reportDefect(it, { ver: it.ver, photos: up.ids, text: v.text, vendor: v.vendor, due: v.due, reqId: h.reqId }) : { ok: false, error: '找不到這一項' }; },
     done: () => ({ toast: '缺失記下了，修好之後再來複查' })
   },
@@ -537,6 +537,8 @@ export const FORMS = {
     submit: (v, env, d, up, h) => Store.renameDoc({ id: d.f.id }, { ver: d.f.dver, title: v.title, reqId: h.reqId }),
     done: (res, env) => ({ toast: '改好了', params: docBase(env)({ doc: env.params.group }) })
   },
+  'ho-item': hvItemForm(),
+  'hvt-item': hvTplForm(),
   'tpl-add': tplForm(false),
   'tpl-edit': tplForm(true),
   'tpl-import': {
@@ -551,6 +553,86 @@ export const FORMS = {
     done: (res) => ({ toast: `匯入了 ${res.n} 項`, params: {}, view: 'tpl' })
   }
 };
+
+/* ── 點交項目（單店）與預設點交清單：同一套欄位 ── */
+
+const OWN = '__own';   // 「自己打」那顆膠囊的值（不會跟真的區域名稱撞在一起）
+const hvAreas = (list) => Array.from(new Set(list.map((x) => x.area)));
+const hvLen = (s) => Array.from(String(s || '')).length;
+const hvFields = (areas) => U.card(
+  U.field('區域', U.chips(areas.map((a) => ({ v: a, text: E(a) })).concat([{ v: OWN, text: '自己打' }]), { name: 'area' })
+    + `<div class="eng-own" data-when="area=${OWN}" hidden>${U.input('own', { placeholder: '20 字內', attrs: { 'aria-label': '自己打區域名稱' } })}</div>`) +
+  U.field('名稱', U.input('name', { placeholder: '40 字內' })), 'eng-form');
+const hvInitial = (areas, it) => (it
+  ? { area: areas.indexOf(it.area) >= 0 ? it.area : OWN, own: areas.indexOf(it.area) >= 0 ? '' : it.area, name: it.name }
+  : { area: areas.length ? '' : OWN });
+const hvArea = (v) => String(v.area === OWN ? v.own || '' : v.area || '').trim();
+const hvMissing = (v) => (!v.area ? '還沒選區域' : !hvArea(v) ? '還沒寫區域' : hvLen(hvArea(v)) > 20 ? '區域最多 20 字' : !v.name ? '還沒寫名稱' : hvLen(v.name) > 40 ? '名稱最多 40 字' : '');
+
+/** 單店：加一項（?form=ho-item）、改一項（再帶 item＝項目編號） */
+function hvItemForm() {
+  const cur = (env, d) => (env.params.item ? d.items.find((x) => x.id === env.params.item) : null);
+  return {
+    title: (env) => (env.params.item ? '修改一項' : '加一項'), okLabel: '存檔',
+    load: async (env) => {
+      const p = await projectOf(env);
+      if (!p || !p.handover || p.handover.state === 'todo') return null;
+      const items = p.handover.items || [];
+      if (env.params.item && !items.some((x) => x.id === env.params.item)) return null;
+      return { p, items };
+    },
+    back: (env) => projBack(env, 'handover'), backText: () => '點交',
+    html: (env, d) => U.lead(E(d.p.store)) + hvFields(hvAreas(d.items)),
+    initial: (env, d) => hvInitial(hvAreas(d.items), cur(env, d)),
+    missing: (v, d) => (d.p.c.stations && d.p.c.stations.list[4] && d.p.c.stations.list[4].done ? HV_LOCK_MSG : hvMissing(v)),
+    submit: (v, env, d, up, h) => {
+      const it = cur(env, d);
+      if (env.params.item && !it) return { ok: false, error: '找不到這一項，可能已經被刪掉了' };
+      return Store.saveHvItem(d.p.id, { id: it ? it.id : h.id('EH'), ver: it ? it.ver : null, area: hvArea(v), name: v.name, reqId: h.reqId });
+    },
+    remove: {
+      label: '刪掉這一項', apart: true, toast: '刪掉了',
+      shown: (env) => !!env.params.item,
+      blocked: (env, d) => ((d.p.handover.defects || []).some((x) => x.itemId === env.params.item && (x.state === 'open' || x.state === 'fixed')) ? HV_OPEN_DEFECT_MSG : ''),
+      ask: (env, d) => { const it = cur(env, d); return it && (it.ok || it.bad) ? '這一項已經拍照確認過。刪掉後，這一項和它的照片紀錄都會從清單消失。確定刪掉嗎？' : `確定刪掉「${it ? `${it.area}｜${it.name}` : '這一項'}」嗎？`; },
+      // 刪除用自己的 req_id（不跟存檔共用，後端才分得出重送的是哪一件事）
+      run: (env, d, v, h) => { const it = cur(env, d); return it ? Store.removeHvItem(it, { ver: it.ver, reqId: h.id('RD') }) : { ok: false, error: '找不到這一項，可能已經被刪掉了' }; }
+    },
+    done: (res, env) => ({ toast: env.params.item ? '改好了' : '加好了' })
+  };
+}
+
+/** 預設點交清單：加一項（?form=hvt-item）、改一項（再帶 n＝第幾項、tv＝點下去時的版本） */
+function hvTplForm() {
+  const back = () => ({ params: {}, view: 'hvtpl' });
+  const idx = (env) => (env.params.n != null && env.params.n !== '' ? Number(env.params.n) : -1);
+  const replaced = (d, i, row) => (i < 0 ? d.cur.items.concat([row]) : d.cur.items.map((x, k) => (k === i ? row : x)));
+  return {
+    title: (env) => (idx(env) < 0 ? '加一項' : '修改一項'), okLabel: '存檔',
+    load: async (env) => {
+      const cur = await Store.getHvTemplate();
+      if (!cur) return null;
+      // 用「第幾項」指認：版本跟點下去那時不一樣就不能拿舊的序號來改
+      if (idx(env) >= 0 && (env.params.tv !== cur.ver || !cur.items[idx(env)])) return null;
+      return { cur };
+    },
+    back, backText: () => '預設點交清單',
+    html: (env, d) => hvFields(hvAreas(d.cur.items)),
+    initial: (env, d) => hvInitial(hvAreas(d.cur.items), idx(env) < 0 ? null : d.cur.items[idx(env)]),
+    missing: (v, d, up, box, env) => (idx(env) < 0 && d.cur.items.length >= HV_MAX ? `已經 ${HV_MAX} 項，要先刪掉一項才能再加` : hvMissing(v)),
+    submit: (v, env, d, up, h) => Store.saveHvTemplate(replaced(d, idx(env), { area: hvArea(v), name: v.name }), d.cur.ver, h.reqId),
+    remove: {
+      label: '刪掉這一項', apart: true, toast: '刪掉了',
+      shown: (env) => idx(env) >= 0,
+      blocked: (env, d) => (d.cur.items.length <= 1 ? '清單至少要留一項，這是最後一項，不能刪掉。' : ''),
+      ask: (env, d) => { const it = d.cur.items[idx(env)]; return `確定刪掉「${it.area}｜${it.name}」嗎？之後開始點交的店不會再帶這一項（已經開始點交的店不變）。`; },
+      run: (env, d, v, h) => Store.saveHvTemplate(d.cur.items.filter((x, k) => k !== idx(env)), d.cur.ver, h.id('RD'))
+    },
+    /** 別人剛改過：序號已經對不上，回清單看最新的、重新改 */
+    onConflict: (env) => { env.st.sec.todo.hvStale = true; return back(); },
+    done: () => ({ toast: '存好了', params: {}, view: 'hvtpl' })
+  };
+}
 
 function tplForm(edit) {
   return {
@@ -579,7 +661,8 @@ function tplForm(edit) {
 const keyOf = (env) => {
   const u = (env.ctx && env.ctx.user && (env.ctx.user.id || env.ctx.user.name)) || '';
   const p = env.params;
-  return [p.form, u, p.id || '', p.i != null ? p.i : '', p.no || '', p.t || '', p.did || '', p.fid || '', p.bid || '', p.item || '', p.group || '', p.tpl || ''].join(':');
+  const base = [p.form, u, p.id || '', p.i != null ? p.i : '', p.no || '', p.t || '', p.did || '', p.fid || '', p.bid || '', p.item || '', p.group || '', p.tpl || ''].join(':');
+  return p.n != null || p.tv ? `${base}:${p.n != null ? p.n : ''}:${p.tv || ''}` : base;   // 預設點交清單：第幾項、哪個版本
 };
 /** 同日第二篇日誌：把這次已上傳好的照片（state ok）接在那張改字表單原有的草稿照片後面（同檔號不重複），其餘沒傳完的不帶 */
 const carryUploads = (old, snap) => {
@@ -615,12 +698,18 @@ export async function page(env) {
     return { html: back({ text: '回上一頁', params: {} }) + U.empty('找不到要改的東西', '可能已經被改掉或作廢了，回上一頁看看'), after: () => () => {} };
   }
   const b = def.back(env, data);
+  // 刪除那一顆：shown 決定有沒有；apart＝紅字、跟「放棄」拉開；blocked 回原因就變灰並寫出來
+  const rm = def.remove && (!def.remove.shown || def.remove.shown(env, data)) ? def.remove : null;
+  const why = rm && rm.blocked ? rm.blocked(env, data) : '';
+  const rmHtml = !rm ? '' : rm.apart
+    ? `<div class="eng-end eng-rm is-apart"><button type="button" class="eng-link is-danger" data-act="form-remove"${why ? ' disabled' : ''}>${rm.label}</button></div>${why ? `<p class="eng-why">${why}</p>` : ''}`
+    : `<div class="eng-end eng-rm">${U.link(rm.label, 'form-remove')}</div>`;
   const html = back({ text: def.backText(env, data), params: b.params, view: b.view })
     + U.pageTitle(E(def.title(env)))
     + `<div class="eng-stack eng-fbody" data-form="${E(env.params.form)}">`
     + `<p class="eng-note eng-draft" hidden>上次沒填完的字幫你留著，接著填就好。</p>`
     + def.html(env, data)
-    + (def.remove ? `<div class="eng-end eng-rm">${U.link(def.remove.label, 'form-remove')}</div>` : '')
+    + rmHtml
     + `<div class="eng-end">${U.link('放棄，不存了', 'form-discard')}</div>`
     + `</div>`
     + U.footerBar('', U.btn(E(def.okLabel), 'form-ok', { kind: 'primary' }));
@@ -705,6 +794,14 @@ export async function page(env) {
         return;
       }
       const r = res || { error: '存不進去，再試一次' };
+      if (r.conflict && def.onConflict) {
+        closed = true;
+        Draft.clear(key);
+        const to = def.onConflict(env, data);
+        env.toast(r.error, 'warn');
+        leave(to);
+        return;
+      }
       if (r.conflict) {
         const fresh = await def.load(env);
         const dup = fresh != null && def.dupTo ? def.dupTo(fresh, env, vals(), Up.status(box), h) : null;
@@ -760,7 +857,7 @@ export async function page(env) {
       } else if (act === 'form-remove') {
         e.preventDefault();
         if (busy) return;
-        if (!(await env.confirm(def.remove.ask))) return;
+        if (!(await env.confirm(typeof def.remove.ask === 'function' ? def.remove.ask(env, data) : def.remove.ask))) return;
         await attempt(() => def.remove.run(env, data, vals(), h), () => def.remove.toast, () => b);
       }
     };

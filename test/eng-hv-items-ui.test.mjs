@@ -1,0 +1,148 @@
+// test/eng-hv-items-ui.test.mjs —— 點交清單與預設點交清單的畫面（純字串）與前端 store，對「真的 Eng.gs」（test/eng-world.mjs）。
+// 驗：誰看得到「改／加一項」、全部確認完未標完成照列項目、這一站已完成不給改、刪除鈕變灰的條件、預設清單頁與重讀。
+// ⚠ dzy 是公開 repo：全部假資料。
+'use strict';
+
+import assert from 'node:assert/strict';
+import { buildWorld, DEMO_PLANS } from './eng-world.mjs';
+import * as S from '../modules/eng-shared/store.js';
+import * as FORMS from '../modules/eng-shared/forms.js';
+import HANDOVER from '../modules/eng-shared/sec-handover.js';
+import TODO from '../modules/eng-shared/sec-todo.js';
+import { HV_LOCK_MSG, HV_OPEN_DEFECT_MSG, HV_STALE_MSG } from '../modules/eng-shared/consts.js';
+import manifest from '../modules/eng-newstore/manifest.js';
+
+let passed = 0;
+let failed = 0;
+async function t(name, fn) {
+  try { await fn(); passed++; console.log('PASS: ' + name); } catch (err) { failed++; console.error('FAIL: ' + name + '\n  ' + (err && err.stack)); }
+}
+
+const W = buildWorld();
+if (!W.post('engSetup', {}, W.admin).ok) throw new Error('engSetup 失敗');
+const ctxOf = (who) => ({
+  user: { role: who === 'admin' ? 'admin' : 'staff', id: who },
+  api: { call: async (be, action, payload) => {
+    const r = W.post(action, payload, who === 'admin' ? W.admin : W.T(who));
+    if (r.ok === true) return { ok: true, data: r.data };
+    const rest = Object.assign({}, r); delete rest.ok; delete rest.error;
+    return { ok: false, error: r.error, data: rest };
+  } }
+});
+const as = async (who) => { S.forgetMe(); return S.boot(ctxOf(who), true); };
+const count = (html, re) => (html.match(re) || []).length;
+
+const stations = (done5) => ({ list: [1, 2, 3, 4, 5].map((i) => ({ idx: i, done: i === 5 ? done5 : '2026-12-01' })) });
+const ITEMS = [
+  { id: 'EH-1', area: '吧台', name: '檯面', ok: true, bad: false, ver: 2 },
+  { id: 'EH-2', area: '廚房', name: '地排', ok: false, bad: false, ver: 1 }
+];
+const proj = (state, done5, items = ITEMS, defects = []) => ({ id: 'EP-1', ver: 1, handover: { state, date: '2027-01-12', items, defects }, c: { stations: stations(done5) } });
+const ALL_OK = ITEMS.map((x) => Object.assign({}, x, { ok: true }));
+
+await t('進行中：每一項有「改」、最下面有「加一項」', () => {
+  const h = HANDOVER.page(proj('doing', ''), { edit: true }, {});
+  assert.equal(count(h, /data-act="ho-edit"/g), 2);
+  assert.equal(count(h, /data-act="ho-add"/g), 1);
+  assert.ok(h.lastIndexOf('data-act="ho-add"') > h.lastIndexOf('data-act="ho-edit"'), '加一項在最下面');
+  assert.ok(!h.includes(HV_LOCK_MSG));
+});
+await t('只能看的人：沒有「改」、沒有「加一項」、沒有拍照鈕', () => {
+  for (const state of ['doing', 'done']) {
+    const h = HANDOVER.page(proj(state, '', state === 'done' ? ALL_OK : ITEMS), { edit: false }, {});
+    assert.ok(!/ho-edit|ho-add|ho-ok|ho-bad|ho-station/.test(h), state + h);
+    assert.ok(h.includes('檯面'), '項目照列');
+  }
+});
+await t('全部確認完、這一站還沒標完成：保留標完成按鈕，下面照列項目、可改、可加', () => {
+  const h = HANDOVER.page(proj('done', '', ALL_OK), { edit: true }, {});
+  assert.ok(h.includes('點交完成') && h.includes('data-act="ho-station"'));
+  assert.ok(h.includes('檯面') && h.includes('地排'));
+  assert.equal(count(h, /data-act="ho-edit"/g), 2);
+  assert.equal(count(h, /data-act="ho-add"/g), 1);
+});
+await t('這一站已標完成：項目照列、沒有「改」與「加一項」，那個位置寫怎麼辦（只講一次）', () => {
+  for (const state of ['done', 'doing']) {
+    const h = HANDOVER.page(proj(state, '2026-12-24', state === 'done' ? ALL_OK : ITEMS), { edit: true }, {});
+    assert.ok(h.includes('檯面') && h.includes('地排'), state);
+    assert.ok(!/ho-edit|ho-add|ho-station/.test(h), state);
+    assert.equal(h.split(HV_LOCK_MSG).length - 1, 1, state);
+    assert.equal(count(h, /點交這一站已經標/g), 1, state);
+    assert.ok(/class="eng-note is-warn is-pad"/.test(h));
+  }
+});
+await t('刪到 0 項：有空狀態，「加一項」還在', () => {
+  const h = HANDOVER.page(proj('doing', '', []), { edit: true }, {});
+  assert.ok(h.includes('點交清單是空的') && h.includes('data-act="ho-add"'));
+});
+
+await t('項目表單：現有區域＋自己打；修改才有「刪掉這一項」；有未結案缺失就變灰並說明', async () => {
+  await as('eng1');
+  const id = S.newId('EP');
+  const made = await S.createProject({ id, store: '示範一店', brand: 'mala', kind: '加盟店', budget: '1000', plans: DEMO_PLANS });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal((await S.startHandover(id, { ver: (await S.getProject(id)).ver, reqId: S.newReq() })).ok, true);
+  let p = await S.getProject(id);
+  const hid = S.newId('EH');
+  assert.equal((await S.saveHvItem(id, { id: hid, area: '示範包廂', name: '示範拉門', reqId: S.newReq() })).ok, true);
+  p = await S.getProject(id);
+  const v = (await as('eng1')).v;
+  const env = (item) => ({ v, params: { form: 'ho-item', id, tab: 'handover', item }, ctx: ctxOf('eng1'), st: { sec: { todo: {} } } });
+  const add = (await FORMS.page(env(undefined))).html;
+  assert.ok(add.includes('加一項') && add.includes('data-v="示範包廂"') && add.includes('data-v="外觀"') && add.includes('自己打') && !add.includes('form-remove'));
+  const edit = (await FORMS.page(env(hid))).html;
+  assert.ok(edit.includes('修改一項') && edit.includes('form-remove') && !/data-act="form-remove" disabled/.test(edit));
+  const first = p.handover.items[0];
+  const up = W.upload('eng1');
+  assert.equal((await S.reportDefect(first, { ver: first.ver, photos: [up], text: '示範刮痕', reqId: S.newReq() })).ok, true);
+  const blocked = (await FORMS.page(env(first.id))).html;
+  assert.ok(/data-act="form-remove" disabled/.test(blocked) && blocked.includes(HV_OPEN_DEFECT_MSG), '變灰＋說明');
+});
+
+await t('入口：全部待辦裡「預設點交清單」緊接「檢核表範本」；營運部看不到', () => {
+  const g = { overdue: [], soon: [], later: [], doneList: [] };
+  const eng = TODO.allTodoPage({ edit: true, eng: true, tpl: true }, {}, g);
+  assert.ok(eng.indexOf('預設點交清單') > eng.indexOf('檢核表範本') && eng.indexOf('檢核表範本') > 0);
+  assert.ok(eng.includes('之後開始點交的店，會自動帶入這份清單') && eng.includes('hvtpl'));
+  const ops = TODO.allTodoPage({ edit: false, eng: false, tpl: false }, {}, g);
+  assert.ok(!ops.includes('預設點交清單') && !ops.includes('hvtpl'));
+  const view = manifest.views.find((x) => x.id === 'hvtpl');
+  assert.deepEqual(view.requires, ['platform.eng-edit']);
+});
+
+await t('預設清單頁：序號、頭尾箭頭變灰、按鈕不包在可點的列裡、100 項不能再加、別人改過的提示', () => {
+  const mk = (n) => ({ ver: 'hv-v1', items: Array.from({ length: n }, (_, i) => ({ area: '示範區', name: '示範項' + (i + 1) })) });
+  const st = {};
+  const h = TODO.hvTplPage({ edit: true }, st, mk(3));
+  assert.ok(h.includes('3 項（最少 1、最多 100）') && h.includes('已經開始點交的店不會變'));
+  assert.equal(count(h, /data-act="hvt-up"/g), 3);
+  assert.ok(/data-act="hvt-up" data-n="0" aria-label="[^"]*" disabled/.test(h));
+  assert.ok(/data-act="hvt-down" data-n="2" aria-label="[^"]*" disabled/.test(h));
+  assert.equal(count(h, / disabled/g), 2);
+  assert.ok(!/<button[^>]*>(?:(?!<\/button>).)*<button/.test(h), '沒有巢狀按鈕');
+  assert.ok(!h.includes(HV_STALE_MSG));
+  assert.equal(st.hvTpl.ver, 'hv-v1');
+  assert.ok(TODO.hvTplPage({ edit: true }, { hvStale: true }, mk(1)).includes(HV_STALE_MSG));
+  const full = TODO.hvTplPage({ edit: true }, {}, mk(100));
+  assert.ok(/data-act="hvt-add" disabled/.test(full) && full.includes('要先刪掉一項'));
+});
+
+await t('預設清單存檔後：「先看點交清單」重讀到最新的（不吃身分快取）；舊版本存不進去', async () => {
+  await as('eng1');
+  const cur = await S.getHvTemplate();
+  assert.equal(S.hvList().length, cur.items.length);
+  const next = cur.items.concat([{ area: '示範包廂', name: '示範拉門' }]);
+  const r = await S.saveHvTemplate(next, cur.ver, S.newReq());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  await S.boot(ctxOf('eng1'));   // 不強制：存檔後快取已丟掉，照樣要拿到新的
+  assert.equal(S.hvList().length, 13);
+  const p = { id: 'EP-1', handover: { state: 'todo', date: '2027-03-20', items: [], defects: [] }, c: { stations: { list: [] } } };
+  const sub = HANDOVER.sub(p, { edit: true }, { hvlist: '1' });
+  assert.ok(sub.html.includes('示範拉門') && sub.html.includes('13 項'));
+  const old = await S.saveHvTemplate(cur.items, cur.ver, S.newReq());
+  assert.equal(old.ok, false);
+  assert.equal(old.conflict, true);
+});
+
+console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');
+process.exit(failed ? 1 : 0);

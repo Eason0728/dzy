@@ -106,7 +106,7 @@ export const MODULE_ICONS = {
 /** 分頁 → 圖示。鍵是 '<模組>/<分頁>'；同一個分頁 id 在不同模組都一樣時可以只寫 '<分頁>' */
 export const VIEW_ICONS = {
   // 工程部門
-  'eng-newstore/projects': 'helmet', 'eng-newstore/todo': 'clipcheck', 'eng-newstore/tpl': 'cliplist', 'eng-docs/stores': 'folder', 'eng-repair/tickets': 'wrench', 'eng-repair/vendors': 'people',
+  'eng-newstore/projects': 'helmet', 'eng-newstore/todo': 'clipcheck', 'eng-newstore/tpl': 'cliplist', 'eng-newstore/hvtpl': 'door', 'eng-docs/stores': 'folder', 'eng-repair/tickets': 'wrench', 'eng-repair/vendors': 'people',
   'eng-fees/fees': 'money', 'eng-fees/stmts': 'receiptcheck', 'eng-fees/prices': 'tag',
   'eng-equip/stores': 'shop', 'eng-equip/due': 'bell',
   // 小幫手管理

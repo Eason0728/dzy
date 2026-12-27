@@ -293,6 +293,11 @@ export async function saveDiary(pid, v) {
 /* ───────────────────────── 點交 ───────────────────────── */
 
 export async function startHandover(pid, v) { return write('engHvStart', { project_id: pid, ver: v.ver, req_id: v.reqId }); }
+/** 加一項（不帶 ver）或改一項（帶 ver）。v：{ id, ver?, area, name, reqId } */
+export async function saveHvItem(pid, v) {
+  return write('engHvItemSave', Object.assign({ id: v.id, project_id: pid, area: String(v.area || '').trim(), name: String(v.name || '').trim(), req_id: v.reqId }, v.ver != null ? { ver: v.ver } : {}));
+}
+export async function removeHvItem(item, v) { return write('engHvItemVoid', { id: item.id, ver: v.ver, req_id: v.reqId }); }
 export async function confirmItem(item, v) { return write('engHvItemCheck', { id: item.id, ver: v.ver, result: 'ok', photos: v.photos || [], req_id: v.reqId }); }
 /** 記缺失＝這一項點成「有問題」：要有照片；v：{ ver, photos, text, vendor, due, reqId } */
 export async function reportDefect(item, v) {
@@ -346,6 +351,21 @@ export async function tplImport(cur, text) {
   const add = (pv.data.items || []).map(tplOut);
   const r = await saveTemplate(cur.items.map(tplOut).concat(add), cur.ver);
   return r.ok ? { ok: true, n: add.length } : r;
+}
+
+/* ───────────────────────── 預設點交清單 ───────────────────────── */
+
+/** { ver, items:[{area,name}] }；讀不到回 null */
+export async function getHvTemplate() {
+  const r = await call('engHvTplGet');
+  return r.ok ? { ver: r.data.ver, items: r.data.items || [] } : null;
+}
+/** 整份存回去。expected＝讀到時的版本。成功後丟掉身分快取（engMe.hvList＝「先看點交清單」要重讀） */
+export async function saveHvTemplate(items, expected, reqId) {
+  const r = await call('engHvTplSave', { items: items.map((x) => ({ area: x.area, name: x.name })), expected_ver: expected, req_id: reqId });
+  if (r.ok) { forgetMe(); return { ok: true, ver: r.data.ver }; }
+  if (r.conflict) r.error = '清單剛被別人改過，已更新成最新的';
+  return r;
 }
 
 /* ───────────────────────── 上線準備（只有系統管理者） ───────────────────────── */
