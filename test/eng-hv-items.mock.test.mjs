@@ -65,6 +65,9 @@ function fresh() {
   ok(add.ok && items(pid).length === 13 && item(pid, id).area === '示範包廂' && item(pid, id).name === '示範拉門', '[加] 加一項（自己打的區域、頭尾空白去掉）', add);
   const addDup = P('engHvItemSave', { id, project_id: pid, area: '示範包廂', name: '示範拉門', req_id: 'R-add' });
   ok(addDup.ok && addDup.data.dup === true && items(pid).length === 13, '[加] 重送同一筆：不重複', addDup);
+  rej('[加] 重送但改了名稱（第一次的回應遺失、使用者改了字再按）', 'engHvItemSave', { id, project_id: pid, area: '示範包廂', name: '示範滑門', req_id: 'R-add' }, 'conflict');
+  const addOther = rej('[加] 重送但改了區域', 'engHvItemSave', { id, project_id: pid, area: '吧台', name: '示範拉門', req_id: 'R-add' }, 'conflict');
+  ok(addOther.current && addOther.current.handover.items.some((x) => x.id === id && x.name === '示範拉門'), '[加] 回現況，看得到第一次存進去的那一項', addOther);
   rej('[加] 名稱超過 40 字', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '吧台', name: '長'.repeat(41) }, 'bad_request');
   rej('[加] 區域超過 20 字', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '長'.repeat(21), name: '示範' }, 'bad_request');
   rej('[加] 名稱只有空白', 'engHvItemSave', { id: nid('EH'), project_id: pid, area: '吧台', name: '   ' }, 'bad_request');
@@ -305,6 +308,20 @@ function fresh() {
   ok(P('engHvTplSave', { items: [{ area: '吧台', name: '示範' }], expected_ver: 'hv-v1' }).ok && logs('engHvTplBad').length === 2, '[壞資料] 存檔蓋掉時記一筆', logs('engHvTplBad').length);
   const after = t.mkProj();
   ok(t.start(after).length === 1 && logs('engHvTplBad').length === 2, '[修好後] 不再記', logs('engHvTplBad').length);
+}
+
+// ════════ 10. 新增重送：內容相同才算重送（全是數字的內容也認得出來；編輯過的不能被重送蓋回去） ════════
+{
+  const t = fresh();
+  const { P, rej, items, item } = t;
+  const pid = t.mkProj();
+  t.start(pid);
+  const id = nid('EH');
+  ok(P('engHvItemSave', { id, project_id: pid, area: '0900', name: '0012', req_id: 'R-num' }).ok, '[前置] 加一項全是數字的');
+  const dup = P('engHvItemSave', { id, project_id: pid, area: ' 0900 ', name: '0012\u3000', req_id: 'R-num' });
+  ok(dup.ok && dup.data.dup === true && items(pid).length === 13, '[加] 原樣重送（頭尾空白不算改）仍算重送', dup);
+  ok(P('engHvItemSave', { id, project_id: pid, area: '吧台', name: '示範別人改的', ver: item(pid, id).ver, req_id: 'R-num-edit' }, 'eng2').ok, '[前置] 另一個人改了這一項');
+  rej('[加] 別人改過之後，原本那次新增重送', 'engHvItemSave', { id, project_id: pid, area: '0900', name: '0012', req_id: 'R-num' }, 'conflict');
 }
 
 console.log('\n通過 ' + passed + ' / 失敗 ' + failed + '（共 ' + (passed + failed) + '）');

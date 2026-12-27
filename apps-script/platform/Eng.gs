@@ -1669,7 +1669,10 @@ function handleEngHvItemSave_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var ex = st.findAny('eng_hv_items', id);
     if (ex && (ex.purged !== '' || ex.project_id !== proj.id)) return engFail_('conflict', '這個編號已被使用，請重新整理後再送一次');
-    if (engIsCreateReplay_(c, ex, p)) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });   // 新增重送：回原列，不回 conflict
+    if (engIsCreateReplay_(c, ex, p)) {   // 新增重送：內容一樣才回原列；改了字再按（第一次的回應遺失）不能假裝存了
+      if (ex.area === area && ex.name === name) return engOkWrite_(c, st, id, ex.ver, proj, { dup: true });
+      return engFail_('conflict', '剛被別人改過，已更新成最新的', { current: engProjectView_(c, st, proj) });
+    }
     if (ex) {
       if (ex.state === 'void') return engFail_('not_found', ENG_MSG_NOT_FOUND);
       var g = engVerGate_(c, st, ex, p, proj);
