@@ -198,7 +198,7 @@ await t('試跑模式（?dryrun=1）：影片也只回假檔號、不送出', as
   F.__set({ dry: false });
 });
 
-const EXPIRED_TEXT = '這個檔案放太久沒傳完，已經取消。請再按一次上傳，會從頭開始傳。';
+const EXPIRED_TEXT = '這個檔案放太久沒傳完，已經取消。請按「重傳這張」，會從頭開始傳。';
 const expired = () => ({ status: 200, json: async () => ({ ok: false, error: 'upload_expired' }) });
 await t('mini 回 upload_expired（分段、end、補缺段三處）：白話、清掉舊階段；同一個 session 再按一次＝重新 begin、從第 0 段整支重傳（不用重選檔）', async () => {
   let n = 0;
