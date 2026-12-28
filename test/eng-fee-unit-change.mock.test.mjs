@@ -252,14 +252,25 @@ scene(() => { // 草稿：只作廢專案那筆費用，甲店自己的費用留
   ok(x.P('engProjectVoid', { id: p.slice(2), ver: x.pver(p), reason: '示範' }).ok && x.confirm(s1).ok, '[作廢專案] 草稿：作廢專案那筆費用 → 專案可作廢、甲店草稿照常確認');
   eq(x.live(), [[x.A, '2026-11', 'confirmed', 50, [f2]]], '[作廢專案] 甲店 50 元沒有被卡住');
 });
-scene(() => { // 不擋的：對帳單都作廢了、沒掛費用、費用沒列入、還沒初始化加盟店費用
+scene(() => { // 已簽回、還沒列入有效對帳單的費用也擋（fee_open）；費用作廢後才能作廢專案，開不出「（已作廢的專案）」的單
   const x = mk('pvoid3'), kill = (s) => x.P('engProjectVoid', { id: s.slice(2), ver: x.pver(s), reason: '示範' });
-  const p = x.proj(x.A); x.fee(p, 100); const s1 = x.gen('2026-11').created[0].id;
+  const drop = (id) => x.must(x.P('engFeeVoid', { id, ver: x.row('eng_fees', id).ver, req_id: 'rq-fv' + id, reason: '示範' }));
+  const p = x.proj(x.A), f1 = x.fee(p, 100), s1 = x.gen('2026-11').created[0].id;
+  const f2 = x.fee(p, 7, '2026-11-09');
+  const both = x.rej('[作廢專案] 一筆在草稿、一筆還沒列入', () => kill(p), 'stmt_active');
+  ok(/另外還有 1 筆已簽回、還沒收款的費用/.test(both.message), '[作廢專案] 兩種都有：訊息一次講完', both.message);
   x.must(x.P('engStmtVoid', { id: s1, ver: x.row('eng_stmts', s1).ver, req_id: 'rq-sv', reason: '示範' }));
-  ok(kill(p).ok, '[作廢專案] 對帳單都作廢了 → 可以作廢');
+  const r = x.rej('[作廢專案] 只作廢對帳單、沒作廢費用', () => kill(p), 'fee_open');
+  ok(/還有 2 筆已簽回、還沒收款的費用/.test(r.message) && r.feeN === 2 && !/ 元|0900|107/.test(r.message), '[作廢專案] 訊息寫幾筆、要先作廢費用；不帶金額', r);
+  drop(f1); drop(f2);
+  ok(kill(p).ok, '[作廢專案] 費用也作廢後 → 可以作廢');
+  x.gen('2026-11');
+  eq(x.live(), [], '[作廢專案] 再產生 → 沒有「（已作廢的專案）」的單');
+  // 不擋的：沒掛費用、只有等簽回的費用、還沒初始化加盟店費用
   ok(kill(x.proj(x.A)).ok, '[作廢專案] 沒掛費用 → 照舊可以作廢');
-  const u = x.proj(x.A); x.fee(u, 5);
-  ok(kill(u).ok, '[作廢專案] 有費用但沒列入任何對帳單 → 照舊可以作廢');
+  const u = x.proj(x.A);
+  x.must(x.P('engFeeSave', { id: x.ID('EF'), site: u, title: '示範費用', fee_on: '2026-11-07', lines: [line(5)] }));
+  ok(kill(u).ok, '[作廢專案] 只有等簽回的費用 → 照舊可以作廢');
   const y = mk('pvoid4', { noFee: true }), z = y.proj(y.A);
   ok(y.P('engProjectVoid', { id: z.slice(2), ver: y.pver(z), reason: '示範' }).ok, '[作廢專案] 還沒初始化加盟店費用 → 照舊可以作廢');
 });

@@ -1003,24 +1003,31 @@ function engStmtHitNames_(hits) {
 }
 
 /**
- * 作廢專案前的檢查（唯讀；Eng.gs engProjectVoid 在鎖內、第一個寫入之前呼叫）：掛在這個專案的費用還在有效（沒作廢）的對帳單裡 → 擋下 stmt_active。
+ * 作廢專案前的檢查（唯讀；Eng.gs engProjectVoid 在鎖內、第一個寫入之前呼叫）：掛在這個專案的費用
+ * ① 還在有效（沒作廢）的對帳單裡 → 擋下 stmt_active（點名是哪一張）；② 已簽回、還沒列入任何有效對帳單 → 擋下 fee_open（說有幾筆）。兩種都有＝stmt_active，訊息連 ② 一起講。
  * 為什麼：專案一作廢，這些費用就歸不到店：原草稿不能確認（同一張裡別的費用也一起卡住），再產生還會開出店名是「（已作廢的專案）」的單。
- * 沒有費用在有效對帳單裡（沒掛費用、沒列入、對帳單都作廢了、加盟店費用還沒初始化）→ 回 null，作廢照舊。
+ * 其他（沒掛費用、只有等簽回或已作廢的費用、加盟店費用還沒初始化）→ 回 null，作廢照舊。
  */
 function engFeeProjVoidCheck_(c, st, proj) {
   if (!engExtInited_('fee')) return null;
-  var site = 'P:' + proj.id, found = {};
+  var site = 'P:' + proj.id, found = {}, open = 0;
   st.vis('eng_fees').forEach(function (f) {
-    if (engStr_(f.site) !== site || engStr_(f.stmt_id) === '') return;
-    var s = engStmtFind_(st, f.stmt_id);
+    if (engStr_(f.site) !== site) return;
+    var s = engStr_(f.stmt_id) === '' ? null : engStmtFind_(st, f.stmt_id);
     if (s && s.state !== 'void') found[s.id] = { id: s.id, store: s.site_name, month: s.month, rev: s.rev, state: s.state };
+    else if (f.state !== 'draft' && f.state !== 'void') open++;
   });
   var hits = Object.keys(found).map(function (k) { return found[k]; });
-  if (!hits.length) return null;
+  var trial = !c.isAdmin && !engExtLive_(st, 'fee');
+  if (!hits.length) {
+    return !open ? null : engFail_('fee_open', '這個專案還有 ' + open + ' 筆已簽回、還沒收款的費用，不能作廢專案。'
+      + (trial ? '加盟店費用還在試用，請系統管理者先處理。' : '要先到「加盟店費用」把這些費用作廢；費用還要收的話，改開在門市名下。處理完再回來作廢專案。'), { feeN: open });
+  }
   var names = engStmtHitNames_(hits), has = function (x) { return hits.some(function (h) { return h.state === x; }); }, steps = [];
   if (has('draft')) steps.push('草稿裡的，到「加盟店費用」把這個專案的費用作廢');
   if (has('confirmed') || has('paid')) steps.push((has('paid') ? '已付的先撤回付款；' : '') + '確認過的對帳單要先作廢，再把這個專案的費用作廢');
-  var how = !c.isAdmin && !engExtLive_(st, 'fee') ? '加盟店費用還在試用，請系統管理者先處理。'
+  if (open) steps.push('另外還有 ' + open + ' 筆已簽回、還沒收款的費用，也要先作廢');
+  var how = trial ? '加盟店費用還在試用，請系統管理者先處理。'
     : steps.join('；') + '。費用還要收的話，改開在門市名下。處理完再回來作廢專案。';
   return engFail_('stmt_active', '這個專案的費用還在對帳單裡，不能作廢專案：' + names + '。' + how, { hits: hits });
 }
