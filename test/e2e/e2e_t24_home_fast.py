@@ -305,7 +305,7 @@ def main():
             check(ab.inner_text() == '' and 'stale' not in (ab.get_attribute('class') or ''), '⑧b讀得到、真的沒有待辦：數字拿掉、不留「未更新」：%r／%s' % (ab.inner_text(), ab.get_attribute('class')))
             ctx.close()
 
-            # ---------- ⑨ 手機首頁常用磚第一次畫就有上次件數 ----------
+            # ---------- ⑨ 手機首頁卡片、「功能」頁常用磚第一次畫就有上次件數 ----------
             ctx = browser.new_context(viewport={'width': 375, 'height': 812})
             page = ctx.new_page()
             m9 = MockBackend(base)
@@ -318,9 +318,13 @@ def main():
             page.evaluate("() => localStorage.setItem('e2e.hold', '2500')")
             page.reload()
             page.wait_for_selector('[data-role="m-tabs"]')
-            t9 = page.locator('[data-role="m-tile"][data-module="audit-stock"] .badge.stale')
+            c9 = page.locator('[data-role="hn-home"] [data-role="badge"][data-module="audit-stock"]')
+            c9.wait_for(state='attached', timeout=1500)
+            check('stale' in (c9.get_attribute('class') or '') and c9.text_content() == '6', '⑨手機首頁卡片第一次畫出就有上次件數 6：%r／%s' % (c9.text_content(), c9.get_attribute('class')))
+            page.click('[data-m-tab="apps"]')
+            t9 = page.locator('[data-role="m-grid"][data-kind="fav"] [data-role="m-tile"][data-module="audit-stock"] .badge.stale')
             t9.wait_for(timeout=1500)
-            check(t9.inner_text() == '6', '⑨手機首頁「常用」磚第一次畫出就有上次件數 6（不等後續重畫）')
+            check(t9.inner_text() == '6', '⑨「功能」頁「常用」磚第一次畫出就有上次件數 6（不等後續重畫）')
             ctx.close()
 
             # ---------- ⑩ 開關關閉：登出仍移除本人的上次件數（其餘不讀不寫） ----------

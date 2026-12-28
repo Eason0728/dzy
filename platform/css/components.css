@@ -1728,7 +1728,7 @@ textarea.input:disabled {
 .g-note.bad { color: var(--danger); }
 .g-note.idle { color: var(--muted); font-weight: normal; }
 
-/* 首頁「常用」編輯（2026-11-06） */
+/* 「常用」編輯（2026-11-06；入口在手機「功能」頁） */
 .m-h-row { display: flex; align-items: center; justify-content: space-between; }
 .m-edit { background: none; border: 0; color: var(--brand); font: inherit; font-weight: var(--fw-bold); padding: 6px 2px; cursor: pointer; }
 .m-fav-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
