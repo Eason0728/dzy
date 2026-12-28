@@ -3,7 +3,7 @@
 一句話：主管職送個人代墊時可以選「費用算哪個單位」；錢仍匯給送件人、簽核仍依送件人職位，只有**匯款清單列在哪個單位／哪位會計處理、推損益進哪家店、月底清單的小計**跟著歸屬單位走。
 
 - 開關：`APV_ADV_COST_UNIT_ON`（.env `GAS_PROP_APV_ADV_COST_UNIT_ON`），恰好 `1` 才開。沒開＝與改版前逐字相同（測試第 8 段比對上一版程式）。
-- 狀態：後端核心＋測試已寫完；**畫面、一次送多張還沒做**（第 9 節待辦）。
+- 狀態：後端、畫面、一次送多張、測試已寫完（分支 `apv-adv-cost-unit`），尚未合併、上線。
 
 ## 1. 資料存法
 
@@ -127,7 +127,7 @@
 
 沒有放寬任何簽核或查看權限（測試第 7 段比對全員）。
 
-## 9. 給工程師的待辦
+## 9. 給工程師的待辦（2026-12-28 已做完）
 
 後端不用再改。改完畫面跑 `node tools/gen-preload.mjs`（如有新檔）。
 
@@ -142,8 +142,8 @@
    - 驗（純邏輯測試，用假的 api）：全成功；中間一張欄位錯；逾時但其實已收下（再送回同一單號、不多一張）；逾時且沒收下；斷線停在第 3 張；登入過期；重新整理後續送；連按兩次送出；離開畫面時還在送。
 3. **`modules/approvals/cards.js`**：`cardHtml`、詳情（197 行附近）、`tableRowHtml`、右側面板（350–366 行）：有 `f.cost_unit` 就顯示「替 品牌・單位 代墊」。沒有就什麼都不加。
 4. **`modules/approvals/monthly.js`**：明細列有 `it.cost_unit` 顯示同一句；`l.by_unit` 有值時在合計下面列小計。
-5. **`modules/approvals/lib.js`** `CSV_COLUMNS` 最後面加 `['cost_unit_name','費用歸屬單位']`；既有欄序不動。
-6. **`modules/remit/views/list.js`**（119、261、313 行）、`modules/remit/lib.js` `CSV_COLUMNS` 最後面：有 `r.sender_unit` 顯示「送件人單位：…」。單位下拉與篩選不用改（已看 `r.unit`）。
+5. **`modules/approvals/lib.js`**：CSV 最後面加 `['cost_unit_name','費用歸屬單位']`（`CSV_COST_COLUMN`，匯出的列裡有人替別單位代墊才加這欄，沒有就跟改版前逐字相同）；既有欄序不動。
+6. **`modules/remit/views/list.js`**（119、261、313 行）、`modules/remit/lib.js` CSV 最後面（`CSV_SENDER_COLUMN`，同上，有才加）：有 `r.sender_unit` 顯示「送件人單位：…」。單位下拉與篩選不用改（已看 `r.unit`）。
 7. **e2e**：`test/e2e/apv_mock.py` 加 `apvCostUnits`；新檔 `e2e_apv_adv_cost_unit.py`：一般同仁看不到欄位、主管單張、主管三張其中一張失敗再重送、手機寬 375 不橫向捲動。既有 `e2e_apv_adv.py`、`e2e_apv_adv_custom_cat.py`、`e2e_t13_approvals.py` 要照過。
 8. **文件**：`docs/approvals/api.md` 加第 6 節契約的連結；AI 小幫手題庫「怎麼送個人代墊」加一句（正式題庫由大腦改）。
 
@@ -156,7 +156,9 @@
 
 ## 11. 測試
 
-`node test/apv-adv-cost-unit.mock.test.mjs`，九段：範圍（每種職稱手算對照）、後端驗證、退回再送、簽核路線不變（3 套規則 × 8 組 × 9 種金額）、匯款清單、推損益（9 組店別對照、重試、去重、太舊的月份）、月底小計、誰看得到、沒選時與上一版逐字相同、退回上一版再升回來。
+畫面與多張：`node test/apv-adv-batch.test.mjs`（送出狀態機＋顯示字樣）、`python3 test/e2e/e2e_apv_adv_cost_unit.py`（全 mock）。
+
+後端：`node test/apv-adv-cost-unit.mock.test.mjs`，九段：範圍（每種職稱手算對照）、後端驗證、退回再送、簽核路線不變（3 套規則 × 8 組 × 9 種金額）、匯款清單、推損益（9 組店別對照、重試、去重、太舊的月份）、月底小計、誰看得到、沒選時與上一版逐字相同、退回上一版再升回來。
 
 已知限制：
 - 拆成多張各自看金額級距，跟現在分開送多張一樣，不會合併計算。

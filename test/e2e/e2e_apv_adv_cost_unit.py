@@ -2,7 +2,9 @@
 # -*- coding: utf-8 -*-
 """e2e：個人代墊「費用歸屬單位」與一次送多張（docs/approvals/adv-cost-unit.md 第 9 節）。全部假名、全程 mock、零真實網路。
 
-① 一般同仁（沒得選）：送單畫面的 HTML、草稿與送出內容，跟加這個功能之前的版本（git 2b8555a）逐字比對；開關關：沒有欄位。
+① 一般同仁（沒得選）：送單畫面的 HTML、草稿、確認框、送出內容，跟開關關時逐字相同；開關關：有得選的人也沒有欄位。
+   設 APV_COST_BASE=<git 版本>（本功能之前的 main 是 2b8555a）再多比一次「跟那一版逐字相同」；
+   不設不比，免得日後合法改版面時這支跟著紅。
 ② 主管單張：預設自己單位、品牌・單位、沒有損益表的提示、草稿帶得回、確認框、送出內容、清單與明細顯示「替…代墊」。
 ③ 三筆不同單位：一筆沒填好一張都不送；中間一張被後端擋 → 說明、只重送那一張、不重複；連按兩次只送一輪。
 ④ 回應遺失（後端已收下）自動再問不多一張；兩次都不通 → 停住、重新整理後照原 client_id 續送。
@@ -32,7 +34,7 @@ from playwright.sync_api import sync_playwright
 
 PORT = int(os.environ.get('E2E_PORT') or random.randint(41000, 49000))
 SHOT_DIR = os.environ.get('APV_COST_SHOTS') or os.path.join(common.SHOTS, 'cost-unit')
-BASE_REV = '2b8555a'   # 加這個功能之前的 main
+BASE_REV = os.environ.get('APV_COST_BASE') or ''
 TINY_JPEG = __import__('base64').b64decode(apv_mock.TINY_JPEG_B64)
 PHOTO = {'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': TINY_JPEG}
 
@@ -197,9 +199,9 @@ def serve_base():
     return httpd, 'http://127.0.0.1:%d' % port
 
 
-def general_user_run(browser, base):
+def general_user_run(browser, base, on=True):
     """一般同仁走一次：回（剛進畫面的 HTML、填完的 HTML、草稿、確認框文字、送出內容、有沒有叫 apvCostUnits）"""
-    mock = CostMock(base)
+    mock = CostMock(base, on=on)
     ctx, page, errors = open_page(browser, mock, base, 'plain')
     to_submit(page)
     settle(page)
@@ -222,17 +224,22 @@ def general_user_run(browser, base):
 
 def main():
     httpd, base = start_server(PORT)
-    old_httpd, old_base = serve_base()
+    old_httpd, old_base = serve_base() if BASE_REV else (None, '')
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
 
             # ── ① 一般同仁、開關關 ─────────────────────────
-            before, asked_old = general_user_run(browser, old_base)
             after, asked_new = general_user_run(browser, base)
-            check(not asked_old and asked_new, '對照組真的是舊版（舊版沒問可選單位、新版有問）')
-            for label, a, b in zip(['剛進畫面的表單', '送出區', '填完的表單', '草稿', '確認框', '送出內容'], before, after):
-                check(a == b, '★一般同仁：%s跟加功能之前逐字相同%s' % (label, '' if a == b else '：%r ≠ %r' % (a, b)))
+            check(asked_new, '一般同仁：有問過後端能不能選（下面的比對不是因為沒問）')
+            pairs = [('開關關時', general_user_run(browser, base, on=False)[0])]
+            if BASE_REV:
+                old, asked_old = general_user_run(browser, old_base)
+                check(not asked_old, '對照組真的是舊版（沒問可選單位）')
+                pairs.append(('加功能之前（%s）' % BASE_REV, old))
+            for name, before in pairs:
+                for label, a, b in zip(['剛進畫面的表單', '送出區', '填完的表單', '草稿', '確認框', '送出內容'], before, after):
+                    check(a == b, '★一般同仁：%s跟%s逐字相同%s' % (label, name, '' if a == b else '：%r ≠ %r' % (a, b)))
             check('cost_unit' not in after[5]['body'], '一般同仁：payload 沒有 cost_unit 這個鍵')
 
             off = CostMock(base, on=False)
@@ -523,7 +530,8 @@ def main():
             browser.close()
     finally:
         httpd.shutdown()
-        old_httpd.shutdown()
+        if old_httpd:
+            old_httpd.shutdown()
     finish()
 
 
