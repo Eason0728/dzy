@@ -161,6 +161,9 @@ def record(out, port):
             page.wait_for_selector('#lv-date')
             page.fill('#lv-date', '2026-12-22')
             page.click('.dialog .btn-primary:has-text("送出")')
+            page.wait_for_timeout(500)
+            if page.locator('.dialog [data-role="leave-checklist-items"]').count():   # 離職提醒：關掉再往下（改版前的程式沒有）
+                page.click('.dialog .btn:has-text("知道了")')
         r.step('我的單位：登記離職', leave)
 
         def leave_cancel():
