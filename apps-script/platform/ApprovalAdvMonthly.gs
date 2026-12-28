@@ -437,15 +437,21 @@ function handleApvAdvMonthlyGet_(token, payload) {
     return sees[id] ? id : '';
   };
   v.total_valid = 0;
+  var costs = apvCostUnitByRev_(), byUnit = {}, anyCost = false;      // 費用歸屬單位：看「該列凍結的那一版」（docs/approvals/adv-cost-unit.md）
   v.items = (items[o.id] || []).map(function (it) {
     var f = forms[it.form_id];
     var same = !!f && f.rev === it.form_rev, newer = !!f && f.rev > it.form_rev;
     var valid = same && APV_ADVM_COUNTED.indexOf(f.status) !== -1;
     if (valid) v.total_valid += it.amount;
-    return { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: apvCatNameOf_(it.category),
+    var cost = costs[apvAdvmKey_(it)] || '', cu = cost || o.unit;
+    if (cost) anyCost = true;
+    if (valid) { var g = byUnit[cu] = byUnit[cu] || Object.assign(apvCostUnitView_(c, cu), { count: 0, total: 0 }); g.count++; g.total += it.amount; }
+    return Object.assign(cost ? { cost_unit: apvCostUnitView_(c, cost) } : {}, { form_id: it.form_id, form_rev: it.form_rev, submitted_at: it.submitted_at, date: it.spend_date, desc: it.desc, category: apvCatNameOf_(it.category),
       amount: it.amount, status: it.status, need: it.need.map(function (r) { return { role: r, label: r === 'adv_dept' ? apvAdvRoleLabel_(r, o.dept, c.org) : apvRoleLabel_(r) }; }), carry: apvMonth_(it.submitted_at) !== o.month,
-      prev_list: other(it.prev_list), now: same ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: newer, moved_to: newer ? other(last[it.form_id]) : '' };
+      prev_list: other(it.prev_list), now: same ? { status: f.status, rev: f.rev, amount: f.amount } : null, valid: valid, superseded: newer, moved_to: newer ? other(last[it.form_id]) : '' });
   });
+  // 依歸屬單位小計（仍算數的列；各組 total 相加＝total_valid）。整張都歸自己單位＝不加這欄。清單仍是每人每月一張、簽核人看送件人單位
+  if (anyCost) v.by_unit = Object.keys(byUnit).sort(function (a, b) { return (a === o.unit ? 0 : 1) - (b === o.unit ? 0 : 1) || apvCmp_(a, b); }).map(function (k) { return byUnit[k]; });
   v.events = q.events.filter(function (e) { return e.rev <= o.rev; }).map(function (e) { return { at: e.at, rev: e.rev, actor: { emp: e.actor, name: apvName_(c, e.actor) }, action: e.action, note: e.note }; });
   return { ok: true, data: { list: v } };
 }

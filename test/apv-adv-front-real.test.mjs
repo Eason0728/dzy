@@ -259,6 +259,19 @@ function realLists(app, who) {
   noCode(vc + vd, 'voided 畫面不含 adv_');
 }
 
+// ===== 5b. 替別的單位代墊（開關開）：清單的 by_unit、明細列的 cost_unit 由真後端給、真前端畫 =====
+{
+  const app = make();
+  app.props.APV_ADV_COST_UNIT_ON = '1';
+  at(app, '2026-12-05 10:00');
+  const sent = send(app, 'DZY915', 800, { b: { cost_unit: 'mala-gf' } });   // 總部總監替門市代墊
+  at(app, '2026-12-31 23:30'); run(app);
+  const d = realList(app, 'DZY915', 'ADM-202612-DZY915');
+  const h = d.ok ? monthly.monthlyDetailHtml({ list: d.data.list }, esc, fmt) : '';
+  ok(sent.ok && d.ok && d.data.list.items[0].cost_unit.unit === 'mala-gf' && h.includes('代墊') && h.includes('data-role="monthly-by-unit"'),
+    '替別單位代墊：月底清單明細標示歸屬單位、有依單位小計', [sent, d.ok ? text(h) : d]);
+}
+
 // ===== 6. 欄位名稱對照：前端讀的每個欄位，真後端都有給 =====
 {
   const src = fs.readFileSync(path.join(ROOT, 'modules/approvals/monthly.js'), 'utf8');

@@ -91,6 +91,9 @@ var APV_ROUTE_V2_PROP_ON = 'APV_ROUTE_V2_ON';
 // 單位請款固定三關（2026-12-23 主管定案；docs/approvals/spec.md 第 18 節）：APV_UNITPAY_V2_ON 恰好 '1'＝新送與退回再送的單位請款不分金額走
 // 單位主管→單位會計→財務部主管。其他值＝與改版前逐字相同。已送出的單看路線快照（route.unitpay）、不看開關。
 var APV_UNITPAY_V2_PROP_ON = 'APV_UNITPAY_V2_ON';
+// 2026-12-28 個人代墊「費用歸屬單位」（docs/approvals/adv-cost-unit.md，第 2b 節）：恰好 '1' 才能替別的單位代墊。
+// 其他值＝新單一律歸送件人自己的單位；已經帶歸屬單位的單照單上的內容走、不看開關。
+var APV_COST_PROP_ON = 'APV_ADV_COST_UNIT_ON';
 var APV_TRAVEL_FILE_MAX = 30;
 var APV_TRAVEL_BODY_MAX = 40000;                                  // body_json 上限：備份到 Google 試算表單格 50,000 字，保守設 40,000
 var APV_TRAVEL_OTHER_STATUS = ['signing', 'handling', 'done', 'exception'];   // 算「有效」的差旅單（跨張查重用）；退回、撤回、作廢不算
@@ -468,6 +471,103 @@ function apvEffChanged_(f, eff) {
 }
 
 // ============================================================
+// 2b. 個人代墊「費用歸屬單位」（2026-12-28；docs/approvals/adv-cost-unit.md）
+//   存法：body_json.cost_unit＝單位代碼，只有跟送件人單位（f.unit）不同時才存。f.unit 仍是送件人單位：簽核路線、月底清單的分張與簽核人都看它。
+//   要看「費用算誰的」一律走 apvCostUnitOf_（匯款清單、推損益），不要直接讀 f.unit。
+// ============================================================
+
+/** 可以改選歸屬單位的職稱：區經理、區督導、品牌總監、廚藝總監、總部總監、執行長、總經理、董事長。其他職稱（含兼任店長的店長）不開放 */
+var APV_COST_TITLES = ['am', 'osv', 'odir', 'rdd', 'hm', 'ceo', 'gm', 'chair'];
+// 可以選全部啟用單位的總監職（2026-12-28 主管決定開放）：總部總監 hm（職稱只屬 hq 階梯，stfTitleFitsUnit_ 會擋掉放錯單位的）、
+// 廚藝總監 rdd（只能在中央工廠；資料上是 store 階梯，簽核上比照總監）。品牌辦公室總監 odir 不在這裡，仍只有自己品牌。
+var APV_COST_ALL_UNIT_TITLES = ['hm', 'rdd'];
+var APV_COST_NOPNL_TEXT = '未入損益：歸屬單位沒有損益表對照，代墊款不會自動進損益，請會計手動入帳';
+
+/** 開關開著、而且推損益的分頁在（沒有它就沒地方放保留列，見 apvPnlHold_） */
+function apvCostUnitOn_() { return PropertiesService.getScriptProperties().getProperty(APV_COST_PROP_ON) === '1' && !!stfSheet_(APV_SHEET_PNL); }
+
+/** 單上存的歸屬單位代碼；沒有（舊單、歸自己單位、其他單種）回 '' */
+function apvCostUnitRaw_(f) { return f.type === 'advance' ? apvStr_((apvBodyOf_(f) || {}).cost_unit) : ''; }
+/** 這張單的費用算哪個單位（唯一判定） */
+function apvCostUnitOf_(f) { return apvCostUnitRaw_(f) || f.unit; }
+
+/** 畫面用：{unit, unit_name, brand_name}。不同品牌有同名門市，一定要帶品牌 */
+function apvCostUnitView_(c, unit) {
+  var u = c.org.unit[unit], b = u ? c.org.brand[u.parent] : null;
+  return { unit: unit, unit_name: apvUnitName_(c, unit), brand_name: b ? b.name : '' };
+}
+
+/**
+ * p（目錄人員）可以替哪些「別的」單位代墊 → 單位代碼陣列（依 org 順序、不含自己的單位；沒有＝[]）。只用既有的負責範圍資料：
+ *   執行長以上、總部總監、廚藝總監（APV_COST_ALL_UNIT_TITLES）＝全部啟用單位；品牌總監＝自己品牌啟用中的門市；區督導、區經理＝自己負責區域的門市（regions 分頁）；
+ *   任何上面職稱另加：兼任店長的門市、兼任部門所屬單位（總部部門＝總部；中央工廠＝中央工廠）。
+ * 身分失效（離職、單位或職稱停用、職稱不屬於該單位）→ []，由 stfReviewScope_／stfTitleFitsUnit_ 同一套規則判斷。
+ */
+function apvCostUnitsOf_(c, p) {
+  if (!p || !p.opened || APV_COST_TITLES.indexOf(p.title) === -1) return [];
+  var org = c.org, home = org.unit[p.unit], title = org.title[p.title];
+  if (!home || !home.active || !title || !title.active || !stfTitleFitsUnit_(org, p.title, p.unit)) return [];
+  var hit = {};
+  var scope = stfReviewScope_(p.values, org, p.extraRaw);
+  if ((scope && scope.kinds.indexOf('exec') !== -1) || APV_COST_ALL_UNIT_TITLES.indexOf(p.title) !== -1) org.list.unit.forEach(function (u) { hit[u.code] = true; });
+  if (scope) scope.acting.forEach(function (u) { hit[u] = true; });
+  if (p.title === 'odir') regAssignableStores_(org, home.parent).forEach(function (u) { hit[u.code] = true; });
+  if (p.title === 'osv' || p.title === 'am') regionStoresOf_(regionIndexLive_(), p.emp).forEach(function (u) { hit[u] = true; });
+  p.extra.forEach(function (code) {
+    if (code === STF_EXTRA_CK) { hit[STF_EXTRA_CK] = true; return; }
+    var d = org.dept[code];
+    if (d && d.active) hit[d.parent] = true;
+  });
+  return org.list.unit.filter(function (u) { return u.active && hit[u.code] === true && u.code !== p.unit; }).map(function (u) { return u.code; });
+}
+
+/**
+ * 驗送件人選的歸屬單位。raw＝payload.body.cost_unit；existing＝再送時原本那張單。回 {ok:true, unit}（''＝歸自己單位）或 {ok:false,...}。
+ * - 空字串或自己的單位＝歸自己，任何人、任何時候都可以。
+ * - 再送時沒帶這個欄位（舊畫面還開著）＝沿用原本的，不默默改回自己單位；沿用也要重驗範圍。
+ * - 選別的單位：開關要開（沿用原本的不看開關），而且要在 apvCostUnitsOf_ 裡。
+ */
+function apvCostUnitCheck_(c, raw, existing) {
+  var prior = existing ? apvCostUnitRaw_(existing) : '';
+  var bad = apvCostUnitTypeErr_(raw);
+  if (bad) return bad;
+  var unit = apvStr_(raw === undefined || raw === null ? prior : raw);
+  if (unit === '' || unit === c.me.unit) return { ok: true, unit: '' };
+  if (unit !== prior && !apvCostUnitOn_()) return apvFail_('bad_request', '目前不能替別的單位代墊，請重新整理畫面再送');
+  if (apvCostUnitsOf_(c, c.me).indexOf(unit) === -1) {
+    var u = c.org.unit.hasOwnProperty(unit) ? c.org.unit[unit] : null;
+    return apvFail_('bad_request', (u ? '「' + u.name + '」' : '選的單位') + '不在你負責的範圍，請重新選費用歸屬單位');
+  }
+  return { ok: true, unit: unit };
+}
+/** 歸屬單位的型別檢查（首次送件與重送比對共用）：不是字串回錯誤；undefined／null＝沒帶，回 null */
+function apvCostUnitTypeErr_(raw) {
+  return raw === undefined || raw === null || typeof raw === 'string' ? null : apvFail_('bad_request', '欄位「費用歸屬單位」格式錯誤');
+}
+
+/** action apvCostUnits：送單畫面用（純讀取）。{on, own, units:[{unit, unit_name, brand_name, pnl}]}；units 不含自己單位，空＝畫面不出現這個欄位。pnl:false＝那個單位沒有損益表 */
+function handleApvCostUnits_(token) {
+  var c = apvEnter_(token);
+  if (!c.ok) return c;
+  if (!apvReady_()) return apvNotInited_();
+  if (!c.me || !c.me.opened) return apvForbidden_('只有已開通帳號的同仁可以送單');
+  var on = apvCostUnitOn_();
+  var view = function (code) { return Object.assign(apvCostUnitView_(c, code), { pnl: APV_PNL_UNIT_STORE.hasOwnProperty(code) }); };
+  return { ok: true, data: { on: on, own: view(c.me.unit), units: on ? apvCostUnitsOf_(c, c.me).map(view) : [] } };
+}
+
+/** 月底清單明細用：各版次凍結的歸屬單位 {'單號#版次': 單位代碼}（只有帶歸屬單位的版次） */
+function apvCostUnitByRev_() {
+  var m = {};
+  apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) {
+    if (String(r.o.body_json).indexOf('"cost_unit"') === -1) return;
+    var u = apvStr_((apvParseJson_(r.o.body_json, null) || {}).cost_unit);
+    if (u) m[apvStr_(r.o.form_id) + '#' + Number(r.o.rev)] = u;
+  });
+  return m;
+}
+
+// ============================================================
 // 3. 看得到什麼、能做什麼（spec §14.7）
 // ============================================================
 
@@ -594,6 +694,8 @@ function apvFormView_(c, f, eff, allFiles, opts) {
     can: apvCan_(c, f, status, route, index, cands)
   };
   if (remitDue) view.remit_due = remitDue;   // 只有代墊等匯款的單才有；畫面到期前顯示「預計 M/10 匯款」
+  var costUnit = apvCostUnitRaw_(f);
+  if (costUnit) view.cost_unit = apvCostUnitView_(c, costUnit);   // 替哪個單位代墊；只有歸屬單位跟送件人單位不同的個人代墊才有
   if (f.subject) view.subject = { emp: f.subject, name: apvName_(c, f.subject) };
   if (f.type === 'travel') view.warn_n = apvTravelWarnN_(f);   // 列表卡片「有 N 項要注意」用（列表不帶 body）
   if (opts.body) view.body = apvBodyOf_(f);
@@ -901,6 +1003,11 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     if (rfs.length < 1) return apvFail_('no_files', type === 'advance' ? '個人代墊至少要附一張收據' : '單位請款至少要附一張單據');
     var rb = { category: rcat, amount: rc0.amount, desc: rdesc, payee: type === 'advance' ? 'self' : 'vendor' };
     if (rnote) rb.category_note = rnote;
+    if (type === 'advance') {   // 費用歸屬單位（第 2b 節）；單位請款帶了也不看
+      var rcu = apvCostUnitCheck_(c, b.cost_unit, existing);
+      if (!rcu.ok) return rcu;
+      if (rcu.unit) rb.cost_unit = rcu.unit;
+    }
     rb[dKey] = b[dKey];
     if (rv) rb.vendor_name = rv;
     return { ok: true, body: rb, amount: rc0.amount, subject: null, kind: '', fileGroups: [{ ids: rfs, kind: 'receipt' }] };
@@ -1013,6 +1120,7 @@ function apvWriteVersion_(c, fr, isNew, norm, eff, items, signedAtSubmit, note) 
   f.step_at = c.now;
   f.updated_at = c.now;
   f.route = eff.route;
+  if (f.type === 'advance') apvPnlHold_(f);   // 要在寫單之前：單在、保留列不在的空窗會讓舊版程式推到錯的店
   if (isNew) { apvAppendObj_(APV_SHEET_FORMS, APV_FORM_HEADERS, Object.assign({}, f, { route_json: JSON.stringify(f.route) })); }
   else { apvSaveForm_(fr); }
   apvAddEvent_(f, c.actor, 'submit', note, sha, c.now);
@@ -1041,7 +1149,12 @@ function handleApvSubmit_(token, payload) {
   var forms = apvReadForms_();
   for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id 回原單
     if (forms[i].f.sender === c.me.emp && forms[i].f.client_id === clientId) {
-      return { ok: true, data: { id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route } };
+      if (type === 'advance') {
+        var badUnit = apvCostUnitTypeErr_((payload.body || {}).cost_unit);   // 型別不對：照首次送件的錯誤回，不進比對
+        if (badUnit) return badUnit;
+        if (!apvSameAdvance_(c, forms[i].f, payload)) return apvDupMismatch_(forms[i].f.id);   // 內容不同不是重送：不寫、不改原單
+      }
+      return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f)) };
     }
   }
   // 差旅餐費「新送」看開關（spec 1.5）；放在 client_id 回原單之後：已送成功的單重複送出仍回原單。退回再送（apvResubmit）不看開關
@@ -1060,7 +1173,52 @@ function handleApvSubmit_(token, payload) {
   var chk = apvCheckGroups_(norm.fileGroups, c.me.emp, '', norm.fileMax);
   if (!chk.ok) return chk;
   apvWriteVersion_(c, { row: 0, f: f }, true, norm, rt.eff, chk.items, signed, '');
-  return { ok: true, data: { id: f.id, status: f.status, route: f.route } };
+  return { ok: true, data: Object.assign({ id: f.id, status: f.status, route: f.route }, apvCostUnitEcho_(f)) };
+}
+/** 送出、再送的回應：帶歸屬單位的單多回 cost_unit，前端拿來確認後端真的收下了（舊後端不會回） */
+function apvCostUnitEcho_(f) { var u = apvCostUnitRaw_(f); return u ? { cost_unit: u } : {}; }
+
+/**
+ * 個人代墊：同一人＋同一個 client_id 再送一次，內容跟「當初用這個 client_id 送的那一版（第 1 版）」是不是同一件事（docs/approvals/adv-cost-unit.md 第 7 節）。
+ * 比會影響錢與歸屬的欄位：支出日、金額、類別（含自訂名稱）、說明、歸屬單位；寫法上的差別（空白、沒帶欄位＝自己單位、自訂名稱同既有類別）照送出時的規則收成一樣。
+ * 照片比檔號（不看順序）：payload.files 有就比它；沒帶（重新整理後再問）比 payload.sent_files（那次送的檔號，只用來比對、不綁檔）；兩個都沒有就不比。
+ * 不重跑 apvNormalize_：原單收下之後開關、範圍、照片狀態可能變了，同內容重送仍要回原單。
+ */
+function apvSameAdvance_(c, f, payload) {
+  var b = payload.body;
+  if (f.type !== 'advance' || !b || typeof b !== 'object' || Array.isArray(b)) return false;
+  var first = apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).filter(function (r) { return apvStr_(r.o.form_id) === f.id && Number(r.o.rev) === 1; })[0];
+  var was = (first ? apvParseJson_(first.o.body_json, null) : apvBodyOf_(f)) || {};
+  var cat = b.category, note = '';
+  if (cat === 'other') {
+    var cn = apvCatNoteCheck_(b.category_note);
+    if (!cn.ok) return false;
+    note = cn.note;
+    var sameId = note ? apvCatIdByName_(note) : '';
+    if (sameId) { cat = sameId; note = ''; }
+  }
+  var money = apvCalcAmount_('advance', { amount: b.amount });
+  if (!money.ok || money.amount !== Number(was.amount) || b.spend_date !== was.spend_date || cat !== was.category || note !== (was.category_note || '')
+    || apvText_(b.desc, 1, 200) !== was.desc || !apvSameCostUnit_(c, f, apvStr_(b.cost_unit), apvStr_(was.cost_unit))) return false;
+  var files = apvFileIds_(payload.files, APV_FILE_MAX_PER_FORM);
+  if (files && !files.length) files = apvFileIds_(payload.sent_files, APV_FILE_MAX_PER_FORM);
+  if (files === null) return false;
+  if (!files.length || !first) return true;
+  return files.slice().sort().join() === (apvParseJson_(first.o.files_json, []) || []).slice().sort().join();
+}
+/**
+ * 重送帶的歸屬單位（now）跟原單存的（was）是不是同一件事。送完之後送件人可能調職，「歸自己單位」要認原單當時的單位：
+ * - 原單沒存 cost_unit（歸自己）：沒帶、原單當時的單位（f.unit）、現在的自己單位（畫面預設自動帶的「我的單位」）都算相同。
+ * - 原單存了別的單位：帶同一個才相同；沒帶只有在那個單位現在就是自己單位（調職調進那裡）時算相同。
+ * f.unit 在「退回再送」時會換成再送當時的單位：再送過又調職的單，更早的單位認不出來（回衝突並帶原單號，不會多開單）。
+ */
+function apvSameCostUnit_(c, f, now, was) {
+  if (was) return now === was || (!now && was === c.me.unit);
+  return !now || now === c.me.unit || now === f.unit;
+}
+/** 回應帶原單號（前端拿來告訴使用者是哪一張）；舊畫面只會顯示 message */
+function apvDupMismatch_(id) {
+  return Object.assign(apvFail_('duplicate_mismatch', '這筆已用不同內容送過（單號 ' + id + '），這次的內容沒有送出。請到「我的單」確認；要另外送一張，重新整理畫面後再填'), { id: id });
 }
 
 function handleApvResubmit_(token, payload) {
@@ -1083,7 +1241,7 @@ function handleApvResubmit_(token, payload) {
   var chk = apvCheckGroups_(norm.fileGroups, c.me.emp, f.id, norm.fileMax);
   if (!chk.ok) return chk;
   apvWriteVersion_(c, fr, false, norm, rt.eff, chk.items, signed, '修改再送');
-  return { ok: true, data: { id: f.id, rev: f.rev, status: f.status, route: f.route } };
+  return { ok: true, data: Object.assign({ id: f.id, rev: f.rev, status: f.status, route: f.route }, apvCostUnitEcho_(f)) };
 }
 
 function handleApvWithdraw_(token, payload) {
@@ -1531,6 +1689,10 @@ function handleApvExport_(token, payload) {
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
     };
+    if (apvCostUnitRaw_(f)) {   // unit_name 維持送件人單位；費用算別的單位時另列，帶品牌（不同品牌有同名門市）
+      var cv = apvCostUnitView_(c, apvCostUnitRaw_(f));
+      xr.cost_unit_name = [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
+    }
     if (f.type === 'travel') xr.travel = apvTravelPartsOf_(b);   // 四欄小計：開車騎車、大眾運輸、停車、餐費（只有差旅單有）
     if (apvTravelNoPnlStore_(f)) xr.pnl_note = APV_TRAVEL_NOPNL_TEXT;   // B3：匯出 CSV 在「說明」欄後面加註（前端 toCsv）
     rows.push(xr);
@@ -1808,6 +1970,35 @@ function apvPnlRows_() {
   return apvRows_(APV_SHEET_PNL, APV_PNL_HEADERS).filter(function (r) { return apvStr_(r.o.form_id) !== ''; });
 }
 
+// 帶歸屬單位的個人代墊：apv_pnl 那一列在損益收下之前一律存 state='failed'＋last_code='CU_…'（保留列），送單當下就寫。
+//   為什麼：上一版程式不認得 cost_unit，會用送件人單位推損益、推了收不回來。它看到 failed 就不推、列進問題清單；這一版把保留列當成 pending 照常推對的店。
+//   真的失敗（BAD_INPUT／BAD_MONTH）存原本的代碼，沒有 CU_ 前綴。讀 state／last_code 一律走下面兩支。
+var APV_PNL_CU = 'CU_';
+var APV_PNL_CU_HOLD = 'CU_HOLD';      // 還沒推過
+function apvPnlHeld_(o) { return !!o && apvStr_(o.state) === 'failed' && apvStr_(o.last_code).indexOf(APV_PNL_CU) === 0; }
+function apvPnlStateOf_(o) { return !o || apvPnlHeld_(o) ? 'pending' : apvStr_(o.state); }
+function apvPnlCodeOf_(o) {
+  if (!apvPnlHeld_(o)) return o ? apvStr_(o.last_code) : '';
+  return apvStr_(o.last_code) === APV_PNL_CU_HOLD ? '' : apvStr_(o.last_code).slice(APV_PNL_CU.length);
+}
+
+/** 送出／再送個人代墊時（寫單之前、鎖內）：帶歸屬單位 → 寫或更新保留列；改回自己單位 → 原本的保留列還原成一般待推 */
+function apvPnlHold_(f) {
+  var cost = apvCostUnitRaw_(f), cur = null;
+  if (!stfSheet_(APV_SHEET_PNL)) return;
+  apvPnlRows_().forEach(function (r) { if (apvStr_(r.o.form_id) === f.id) cur = r; });
+  if (!cost) {
+    if (cur && apvPnlHeld_(cur.o)) apvPutRow_(APV_SHEET_PNL, APV_PNL_HEADERS, cur.row, Object.assign({}, cur.o, { state: 'pending', store_id: '', tries: 0, last_code: '', next_at: 0, updated_at: apvNow_() }));
+    return;
+  }
+  if (cur && apvPnlStateOf_(cur.o) !== 'pending') return;      // 已推完或真的失敗：不動（正常流程走不到，退回的單還沒結案）
+  var b = apvBodyOf_(f);
+  var o = { form_id: f.id, state: 'failed', store_id: APV_PNL_UNIT_STORE.hasOwnProperty(cost) ? APV_PNL_UNIT_STORE[cost] : '', month: apvStr_(b.spend_date).slice(0, 7),
+    acc_id: APV_PNL_CATEGORY_ACC[b.category] || '', amount: f.amount, row_id: '', tries: 0, last_code: APV_PNL_CU_HOLD, next_at: 0, updated_at: apvNow_() };
+  if (cur) apvPutRow_(APV_SHEET_PNL, APV_PNL_HEADERS, cur.row, o);
+  else apvAppendObj_(APV_SHEET_PNL, APV_PNL_HEADERS, o);
+}
+
 /** 明天（台北）06:00 的毫秒時間 */
 function apvPnlTomorrow6_(ms) {
   var dayMs = 24 * 60 * 60 * 1000, tz = 8 * 60 * 60 * 1000;
@@ -1825,7 +2016,8 @@ function apvPnlCutoffMonth_(ms) {
 /** 這張單該推的內容；不是 expense、單位或類別沒對照、日期或金額壞 → null。金額取「目前這一版」的 rev 金額（沒有就用單上金額） */
 function apvPnlItemOf_(f, revAmount) {
   if (APV_PAY_TYPES.indexOf(f.type) === -1 || f.status !== 'done') return null;
-  var store = APV_PNL_UNIT_STORE.hasOwnProperty(f.unit) ? APV_PNL_UNIT_STORE[f.unit] : '';
+  var cost = apvCostUnitOf_(f);   // 個人代墊看歸屬單位（第 2b 節）；其他單種＝f.unit
+  var store = APV_PNL_UNIT_STORE.hasOwnProperty(cost) ? APV_PNL_UNIT_STORE[cost] : '';
   var b = apvBodyOf_(f);
   var acc = f.type === 'travel' ? APV_TRAVEL_PNL_ACC : (APV_PNL_CATEGORY_ACC.hasOwnProperty(b.category) ? APV_PNL_CATEGORY_ACC[b.category] : '');
   var day = f.type === 'unitpay' ? b.pay_date : f.type === 'travel' ? b.date_from : b.spend_date;   // 單位請款沒有支出日，用希望付款日的月份（2026-11-18）；差旅單一張只推一列，月份＝出差起日的月份（spec 7.2）
@@ -1862,7 +2054,7 @@ function apvPnlClaimIn_(nowMs, limit) {
     var f = fr.f;
     if (APV_PAY_TYPES.indexOf(f.type) === -1 || f.status !== 'done') return;
     var p = pnl[f.id];
-    if (p && (apvStr_(p.state) === 'done' || apvStr_(p.state) === 'failed')) return;
+    if (p && apvPnlStateOf_(p) !== 'pending') return;
     var item = apvPnlItemOf_(f, revAmt[f.id + '#' + f.rev]);
     if (!item) return;
     if (item.spend_month < cutoff) { badMonth.push(f.id); return; }       // 不送損益，直接 failed（走 failed 通知）
@@ -1933,7 +2125,7 @@ function apvPnlMarkIn_(formId, result, nowMs) {
     var cur = null;
     (apvPnlRows_() || []).forEach(function (r) { if (apvStr_(r.o.form_id) === id) cur = r; });
     var o = cur ? cur.o : { form_id: id, state: 'pending', store_id: item.store_id, month: item.spend_month, acc_id: item.acc_id, amount: item.amount, row_id: '', tries: 0, last_code: '', next_at: 0, updated_at: 0 };
-    if (cur && (apvStr_(o.state) === 'done' || apvStr_(o.state) === 'failed')) return { ok: true, state: apvStr_(o.state), tries: Number(o.tries) || 0, last_code: apvStr_(o.last_code) };
+    if (cur && apvPnlStateOf_(o) !== 'pending') return { ok: true, state: apvStr_(o.state), tries: Number(o.tries) || 0, last_code: apvStr_(o.last_code) };
     o.store_id = item.store_id; o.acc_id = item.acc_id; o.amount = item.amount;
     if (!apvStr_(o.month)) o.month = item.spend_month;
     var tries = Number(o.tries) || 0;
@@ -1968,9 +2160,10 @@ function apvPnlMarkIn_(formId, result, nowMs) {
     }
     o.tries = tries;
     o.updated_at = now;
+    if (o.state === 'pending' && fr && apvCostUnitRaw_(fr.f)) { o.state = 'failed'; o.last_code = APV_PNL_CU + apvStr_(o.last_code); }   // 還要再試的，續存成保留列
     if (cur) apvPutRow_(APV_SHEET_PNL, APV_PNL_HEADERS, cur.row, o);
     else apvAppendObj_(APV_SHEET_PNL, APV_PNL_HEADERS, o);
-    return { ok: true, state: o.state, tries: tries, last_code: apvStr_(o.last_code) };
+    return { ok: true, state: apvPnlStateOf_(o), tries: tries, last_code: apvPnlCodeOf_(o) };
   })();
 }
 
@@ -2016,14 +2209,14 @@ function apvPnlStat_(nowMs) {
       if (now - (Number(f.updated_at) || now) <= APV_TRAVEL_NOSTORE_ALERT_MS) out.push({ form_id: f.id, state: 'failed', tries: 0, last_code: 'NO_PNL_STORE', aged: false, no_store: true });
       return;
     }
-    var p = pnl[f.id], st = p ? apvStr_(p.state) : 'pending';
+    var p = pnl[f.id], st = apvPnlStateOf_(p);
     if (st === 'done') return;
     if (!apvPnlItemOf_(f, undefined)) return;
     var tries = p ? Number(p.tries) || 0 : 0;
     if (st === 'failed') { out.push({ form_id: f.id, state: 'failed', tries: tries, last_code: apvStr_(p.last_code), aged: false }); return; }
     pending++;
     var aged = now - (Number(f.updated_at) || now) > APV_PNL_AGED_MS;
-    if (tries >= APV_PNL_ALERT_TRIES || aged) out.push({ form_id: f.id, state: 'pending', tries: tries, last_code: p ? apvStr_(p.last_code) : '', aged: aged });
+    if (tries >= APV_PNL_ALERT_TRIES || aged) out.push({ form_id: f.id, state: 'pending', tries: tries, last_code: apvPnlCodeOf_(p), aged: aged });
   });
   var curMonth = apvMonth_(now);
   apvReadExtra_().forEach(function (x) {   // 例行款、手動款（第 12 節）；付款日在未來月份的還不該推，不算
@@ -2160,7 +2353,8 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
   var b = apvBodyOf_(f);
   var paid = f.status === 'done';
   var date = f.type === 'unitpay' ? apvStr_(b.pay_date) : f.type === 'travel' ? apvStr_(b.date_from) : apvStr_(b.spend_date);
-  var acc = apvAcctLive_(c, accts[f.unit] ? accts[f.unit].emps : []);
+  var cost = apvCostUnitOf_(f);   // 哪個單位的會計處理、列在哪個單位底下：看歸屬單位（第 2b 節）；其他單種＝f.unit
+  var acc = apvAcctLive_(c, accts[cost] ? accts[cost].emps : []);
   var bank = null;
   if (f.type === 'unitpay') {
     if (paid && rm && rm.o.state === 'paid') bank = rm.o.bank_json ? apvParseJson_(rm.o.bank_json, null) : null;   // 已匯款＝只看標記當時的快照；沒帳號就標記的，之後廠商補了帳號也不回頭顯示（2026-12-09）
@@ -2168,7 +2362,7 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
   }
   var today = apvTodayYmd_(c.now);
   var row = {
-    id: f.id, rev: f.rev, type: f.type, type_name: APV_TYPE_NAME[f.type], unit: f.unit, unit_name: apvUnitName_(c, f.unit),
+    id: f.id, rev: f.rev, type: f.type, type_name: APV_TYPE_NAME[f.type], unit: cost, unit_name: apvUnitName_(c, cost),
     sender: { emp: f.sender, name: apvName_(c, f.sender) },
     date: date, date_label: f.type === 'unitpay' ? '希望付款日' : f.type === 'travel' ? '出差日' : '支出日',
     payee: f.type === 'unitpay' ? apvStr_(b.vendor_name) : apvName_(c, f.sender) + '（' + f.sender + '）',
@@ -2181,6 +2375,11 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
     mine: !!c.me && acc.indexOf(c.me.emp) !== -1,
     own: !!c.me && f.sender === c.me.emp
   };
+  if (cost !== f.unit) {
+    row.sender_unit = apvCostUnitView_(c, f.unit);   // 送件人單位（只有替別的單位代墊時才有這欄）
+    row.cost_brand_name = apvCostUnitView_(c, cost).brand_name;
+    if (!APV_PNL_UNIT_STORE.hasOwnProperty(cost)) { row.pnl_state = 'no_store'; row.pnl_text = APV_COST_NOPNL_TEXT; }
+  }
   if (f.type === 'travel') row.travel = apvTravelPartsOf_(b);   // 四小計（spec 7.1）：開車騎車、大眾運輸、停車、餐費
   if (apvTravelNoPnlStore_(f)) { row.pnl_state = 'no_store'; row.pnl_text = APV_TRAVEL_NOPNL_TEXT; }   // B3：差旅單單位沒有損益對照，清單與匯出看得到
   if (paid) {

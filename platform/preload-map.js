@@ -92,6 +92,7 @@ export const PRELOAD = {
  "approvals": [
   "modules/approvals-shared/amount.js",
   "modules/approvals/actions.js",
+  "modules/approvals/adv-batch.js",
   "modules/approvals/cards.js",
   "modules/approvals/index.js",
   "modules/approvals/lib.js",

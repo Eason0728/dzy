@@ -36,6 +36,8 @@ export const READ_ACTIONS = {
     'apvRecurList',
     // 2026-12-13 差旅餐費：apvTravelCfgGet、apvTravelQuote 純讀取（apvTravelCfgSave 是寫入，不列；apvSubmit 照舊攔）
     'apvTravelCfgGet', 'apvTravelQuote',
+    // 2026-12-28 個人代墊費用歸屬單位：可選單位，純讀取
+    'apvCostUnits',
     // 2026-12-14 個人代墊月底彙整清單：純讀取（apvAdvMonthlyDecide／apvAdvMonthlyResend 是寫入，不列）
     'apvAdvMonthlyList', 'apvAdvMonthlyGet',
     // 區域（2026-10-25，docs/regions/spec.md 第 9 節）：純讀取；regionSave（preview:false）／regionSwitch 不列（寫入，試跑會攔）
