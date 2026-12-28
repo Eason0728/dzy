@@ -52,6 +52,8 @@ export const EXT_ERR = {
   bad_month: '只能產生已經過完的月份',
   no_fees: '這個月沒有要對帳的費用',
   not_signed: '有費用加盟主還沒簽回',
+  site_changed: '有費用現在不屬於這家店了，請作廢這張對帳單再重新產生',
+  project_void: '這筆費用的專案已作廢，不能簽回，要先把這筆費用作廢',
   need_signed_file: '要先上傳加盟主簽回的報價單',
   network: '網路不穩，這次沒送出去。你打的字都還在，網路好了再按一次就好。'
 };

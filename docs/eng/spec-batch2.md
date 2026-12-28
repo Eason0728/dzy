@@ -297,7 +297,7 @@ draft／signed ─作廢→ void           billed ─(對帳單作廢)→ signed
 | 呼叫 | 條件 | 錯誤碼 |
 |---|---|---|
 | engFeeSave（新增或改） | 只限 draft；site 有效；title 1–60；fee_on 合法且 ≤今天+60；lines 1–50，每列見 4.1；repair_id 要同店（`engSiteKey_` 相同）的報修單；quote_files 選填 | bad_state「已簽回，金額以簽回的報價單為準」；bad_qty／amount_invalid＋field `lines[i].qty`／`lines[i].price`；`bad_item`（item_id 作廢或不存在）；`bad_amount`（合計 0 或 >99,999,999） |
-| engFeeSign | state＝draft；files ≥1（photo 或 doc，owner＝本人、uploaded、未綁）；signed_on ≤今天 | `need_signed_file`；file_invalid；bad_date；bad_state |
+| engFeeSign | state＝draft；files ≥1（photo 或 doc，owner＝本人、uploaded、未綁）；signed_on ≤今天；掛在專案上的，專案沒作廢（2026-12-28） | `need_signed_file`；file_invalid；bad_date；bad_state；`project_void`「這筆費用的專案已作廢，不能簽回，要先把這筆費用作廢」 |
 | engFeeVoid | state ∈ {draft, signed}；reason 1–200。signed 且在草稿對帳單裡 → 同一個鎖內從那張草稿拿掉、重算 total；草稿因此變空 → 草稿自動作廢（void_reason「裡面的費用都作廢了」） | reason_required；bad_state（billed：「已列入確認過的對帳單，要先作廢那張對帳單」） |
 
 ### 3.4 對帳單
@@ -311,7 +311,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | 呼叫 | 條件 | 錯誤碼 |
 |---|---|---|
 | engStmtGenerate | month 合法且 ≤上個月（台灣日期）；規則見 4.2 | `bad_month`「只能產生已經過完的月份」 |
-| engStmtConfirm | state＝draft；fee_ids ≥1；每筆費用仍是 signed、signed_files 至少一張仍是 bound 且未清 | `no_fees`；`not_signed`（附 hits[{id,title}]）；bad_state |
+| engStmtConfirm | state＝draft；fee_ids ≥1；每筆費用仍是 signed、signed_files 至少一張仍是 bound 且未清；每筆費用現在的歸戶鍵＝對帳單的歸戶鍵（B1，2026-12-28） | `no_fees`；`not_signed`（附 hits[{id,title}]）；`site_changed`（附 hits[{id,title,store}]）；bad_state |
 | engStmtVoid | state ∈ {draft, confirmed}；reason 1–200 | reason_required；bad_state（paid：「已登錄付款，要先撤回付款」） |
 | engStmtPay paid:true | state＝confirmed；paid_on ≥confirmed_on 且 ≤今天；note 0–200 | bad_state；bad_date |
 | engStmtPay paid:false | state＝paid；reason 1–200（寫進 eng_log） | reason_required；bad_state |
@@ -366,6 +366,22 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 - **沒有可列入的費用就不開單**（不開零元單）：三個陣列都是空的、`ok`，畫面講「N 月沒有要對帳的費用」。
 - **只有「產生全部店」才記這個月做過**（`fee_gen:<月份>`）；只做某一家（帶 `site_key`）不記，所以按鈕補做單一店不會害排程跳過其他店。排程（全部店）跑完一次就記，同一個月第二次起 `skipped:'done'`。
 - 試用期（`test`）建的費用、對帳單、**單價表**，在「清測試資料」時一起清掉（含綁在它們身上的檔案）；正式上線之後新建的才是正式資料。
+- **專案改對應門市（B1 修正，2026-12-28；`engProjectSave` 改 `unit`）**：掛在專案上（`site`＝`P:專案`）的費用跟著換店，已列入對帳單的當場處理，不留給下一次產生：
+  1. 有任何一筆在**已確認／已付款**的對帳單 → 整個擋下 `stmt_locked`（field `unit`，附 hits[{id,store,month,rev,state}]；訊息寫店名、月份、版次、狀態、單號與要先做什麼），一格都不寫（同次送的店名等也不存）。
+     唯一例外：專案**第一次**對應門市（原本沒對應），且那張單是用專案自己的名義開的（`site_key`＝`P:專案`）→ 可以對應，那張單逐欄不動（同一家新店從專案變成門市，見上面「舊鍵的單已確認」）。
+  2. 在**草稿** → 專案存好後，費用離開原草稿、原草稿重算合計（拿光了自動作廢，原因「專案改對應門市，費用改歸到「新的店」」），再照 `engStmtRun_` 同一套規則列到新的店同一個月：有草稿補進去、沒有就開新草稿、有已確認／已付的先留著等下個月。只搬這幾筆，不順便收別的費用。用專案名義開的草稿第一次對應門市 → 整張換店（編號不變），同店同月另有草稿就照第 5 點併成一張。回傳多 `feeMoves[{month,feeN,total,from,to}]`。
+  3. 確認時再逐筆核對一次（`site_changed`）：中途故障、或資料被別的方式改過造成歸戶不同時，這裡擋。做法＝作廢那張、再按「產生」。
+- **作廢專案（2026-12-28；`engProjectVoid`）**：掛在專案上的費用還在有效（草稿、已確認、已付）對帳單裡 → 擋下 `stmt_active`（附 hits[{id,store,month,rev,state}]；訊息寫店、月份、版次、狀態、單號與先做什麼，不帶金額），一格都不寫。費用已簽回、還沒列入任何有效對帳單 → 擋下 `fee_open`（附 feeN；訊息寫有幾筆、要先作廢費用）。沒掛費用、只有等簽回或已作廢的費用 → 照舊可以作廢。
+
+| # | 專案改門市的手算對照（11 月；費用都已簽回） | 改完後 |
+|---|---|---|
+| M1 | 專案對應甲店，F1 100 在甲店草稿；改成乙店；乙店另有 F2 200，再產生 | 甲 0（草稿自動作廢）、乙 300 |
+| M2 | 甲店草稿＝專案 100＋甲店自己 50；改成乙店 | 甲草稿 50、乙新草稿 100；總和 150 不變 |
+| M3 | 甲店草稿＝專案 100；乙店已有草稿 200；改成乙店 | 甲 0、乙那張草稿 300（編號不變） |
+| M4 | 甲店草稿＝專案 100＋甲 50；乙店 11 月已確認 200；改成乙店 | 甲草稿 50、乙 11 月仍 200 不動；100 先留著，產生 12 月時列進乙 12 月 |
+| M5 | 甲店 11 月已確認（或已付）100；改成乙店 | 擋下 `stmt_locked`；作廢那張後可以改，再產生 → 乙 100 |
+| M6 | 10 月草稿 30、11 月草稿 100 都在甲；改成乙店 | 乙 10 月 30、乙 11 月 100；甲兩張都作廢 |
+| M7 | 專案沒對應門市，專案草稿 100、甲店草稿 40（較早建立）；第一次對應甲店 | 併成甲店那張 140 |
 
 | # | 情境（示範竹北店） | 預期 |
 |---|---|---|
@@ -538,7 +554,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | engFeeList | 讀 | filter: draft／signed／billed／void／all（all＝不含作廢）, site?（P: 已對應門市也能用門市鍵篩）, month?（看 fee_on） | `counts{draft,signed,billed}`、`rows[{id,site,siteKey,store,title,feeOn,total,state,stateName,signedOn,stmt{id,month,rev,state,stateName}|null,repairId,ver}]`（最多 `ENG_FEE_LIST_LIMIT` 列，新的在前） | — | bad_request（field filter／month） |
 | engFeeGet | 讀 | id | `{id, ver, fee{…engFeeList 一列的欄位＋stmtId,note,voidReason,lines[{itemId,name,unit,qty,price,amount,tablePrice,diff}],quoteFiles[{id,kind,type,bytes}],signedFiles[],createdBy,createdAt}, repair{id,title,state,stateName}|null, stmt{id,month,rev,state,stateName}|null}` | — | not_found |
 | engFeeSave | 寫 | id, ver?, req_id, site, title, fee_on, repair_id?, lines[{item_id?,name,unit,qty,price}], quote_files?, note? | `{id, ver, fee, repair, stmt}`（同 engFeeGet；同 req_id 重送多一個 `dup:true`） | eng_fees、eng_files（fee_quote）、eng_log | bad_qty、amount_invalid、bad_item、bad_amount、bad_state；field：`site,title,fee_on,lines,lines[i].{item_id,name,unit,qty,price},repair_id,quote_files` |
-| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file（field files）、file_invalid、bad_date（field signed_on）、bad_state |
+| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file（field files）、file_invalid、bad_date（field signed_on）、bad_state、project_void |
 | engFeeVoid | 寫 | id, ver, req_id, reason | 同上 | eng_fees、（eng_stmts）、eng_log | reason_required、bad_state |
 | engStmtList | 讀 | month（預設上個月）, filter?（all／draft／confirmed／paid／overdue／void；all＝不含作廢） | `month, deadline, sum{draftN,confirmedN,paidN,overdueN,voidN,total（未作廢的合計）,unpaid}`、`rows[{id,siteKey,store,month,rev,total,state,stateName,dueOn,overdueDays,paidOn,feeN,genBy,ver}]`（依店名、版次新的在前；同月的各店都列，不依 siteKey 比） | — | bad_request（field month／filter） |
 | engStmtGet | 讀 | id | `{id, ver, stmt{…rows 的欄位＋deadline,confirmedOn,confirmedBy,payNote,replaces,replacedBy,voidReason,createdAt,lines[{feeId,feeOn,title,detail,items[{name,unit,qty,price,amount}],total,signedOn,signedFiles[]}]（草稿即時、確認後讀 snap）}}`；寫入類的回傳同形（同 req_id 重送多 `dup:true`） | — | not_found |
@@ -696,7 +712,7 @@ export default { id:'eng-repair', ns:'platform', backend:'platform', name:'報�
 | 每月產生上月對帳單草稿 | 新檔 minikit `apps/dzy-platform/eng-jobs.js`（`createEngJobs({gas, now, setTimer, log, dataDir})`，骨架照 `eng-files.js:453-490` 的 TASKS／runDue／runOnce／arm；在 `jobs.js` 跟 `engFiles` 同樣接 start、stop、health） | **每天 06:30**（避開 03:20–04:50、08:00–11:00）呼叫 `gas('engFeeMonthJob_')`；函式自己判斷「上個月做過沒」，所以 1 號沒跑到，2 號 06:30 或開機補跑會補上 | 同 eng-files：失敗 30 分鐘後重試、一天最多 6 次（重試的時間點若落進 03:20–04:50 或 08:00–11:00，順延到 30 分鐘格線上第一個禁區外的時間；開機補跑遇到禁區也不跑，等禁區結束）；`unknown_fn／not_inited` 當成「功能還沒部署」安靜成功（同 `eng-files.js:497 NOT_DEPLOYED`）；health 在每月 3 日起仍沒產生時列 soft `eng_fee_gen_late`；人工補＝工按「產生上月對帳單」（同一套規則、冪等） |
 | 每日保養到期檢查 | **不設排程**〔設計補充〕 | — | 提醒是首頁讀取時用台灣今天算（4.6），不發訊息、不寫資料，排程沒有事可做；少一個會失敗的東西。日後若要發 LINE，再在 eng-jobs.js 加 TASKS 一列 |
 
-`engFeeMonthJob_` 在試用期也會跑：產生的是 test 草稿（之後清測試資料一起清）。開始正式使用不重設 `fee_gen:`：正式費用的日期就算落在已標過的月份，也會被「較早月份漏掉的也收」（4.2-1）收進下個月的對帳單。
+`engFeeMonthJob_` 在試用期也會跑：產生的是 test 草稿（之後清測試資料一起清）。**按「開始正式使用」時，試用期記下的 `fee_gen:<月份>` 全部改名成 `trial_fee_gen:<月份>`**（R3 修正，2026-12-28；原本不重設，正式使用的第一份「上月對帳單」會被當成做過而不產生，要等下個月才補收）：下一次 06:30 排程就替上個月照常跑一次。跑的時候還沒有已簽回的正式費用，一樣記「做過了」，之後補簽回的照 4.2-1 收進下個月那張、或由工按「產生」。
 
 ---
 

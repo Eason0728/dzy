@@ -13,6 +13,8 @@
  * - 費用存檔時把當下單價表的價（table_price）與實際單價（price）一起寫進 lines（快照）：之後改價、作廢價格版本，已開立的費用一律不變。
  * - 沒有簽回報價單的費用不會被收進對帳單（只收 state＝signed）；確認時再驗一次「簽回檔還綁著且沒被清」，否則 not_signed。
  * - 對帳單確認時把每筆費用的明細寫進 snap，之後 engStmtGet 只讀 snap；確認後的對帳單沒有任何 action 能改內容（只有付款、撤回付款、作廢）。
+ * - 新店專案改對應門市時，掛在專案上的費用跟著換店：草稿裡的當場搬到正確的店，已確認／已付款的擋下（engFeeRebindCheck_、engFeeRebind_；engProjectSave 呼叫）；
+ *   確認對帳單時再逐筆核對「費用現在歸哪家店」，跟對帳單不同就拒絕（site_changed）。
  * - 同一家店同一個月最多一張未作廢的對帳單；同一筆費用的 stmt_id 只能指一張未作廢的對帳單。作廢＝費用回到 signed、stmt_id 清空，可再被收。
  *
  * 約定（規格沒寫死、這裡定下來的地方；回報列為設計補充）：
@@ -42,6 +44,7 @@ var ENG_FEE_MSG_NOT_FOUND = '找不到這筆費用，或它已被清除';
 var ENG_STMT_MSG_NOT_FOUND = '找不到這張對帳單，或它已被清除';
 var ENG_PRICE_MSG_NOT_FOUND = '找不到這個品項，或它已被清除';
 var ENG_STMT_EMPTY_REASON = '裡面的費用都作廢了';
+var ENG_STMT_REBIND_REASON_PREFIX = '專案改對應門市，費用改歸到';   // 專案改門市、費用全搬走的那張草稿的作廢原因＝這句＋「新的店」
 var ENG_STMT_MERGED_REASON_PREFIX = '已併入 ';   // 同店同月多張草稿合併時，被併掉的那張的作廢原因＝這句＋主單編號
 
 // ============================================================
@@ -722,6 +725,8 @@ function handleEngFeeSign_(token, p) {
     var g = engFeeVerGate_(c, f, p, function () { return engFeeBundle_(c, st, f); });
     if (g) return g.replay ? engFeeOkWrite_(c, st, f, { dup: true }) : g;
     if (f.state !== 'draft') return engFail_('bad_state', f.state === 'void' ? '這筆費用已作廢' : '這筆費用已經簽回了');
+    // 專案作廢（或測試資料被清掉）後不能再簽回：簽回就會被「產生」收進店名是「（已作廢的專案）」的單。新增、改掛由 engFeeSave 的 engExtSiteInfo_ 擋
+    if (/^P:/.test(engStr_(f.site)) && !engExtSiteInfo_(c, st, f.site)) return engFail_('project_void', '這筆費用的專案已作廢，不能簽回，要先把這筆費用作廢。還要收的話，改開在門市名下');
     var chk = engFeeFilesCheck_(c, p.files, [], 'files');
     if (!chk.ok) return chk;
     var be = engFeeBind_(st, chk, 'fee_signed', f.id);
@@ -881,12 +886,15 @@ function handleEngStmtGet_(token, p) {
 
 /**
  * 在鎖內跑一次產生（不拿鎖、不檢查月份；呼叫端負責）。onlySite＝歸戶鍵或空；genBy＝manual／auto。
+ * onlyFees（選填，{費用編號:true}）＝只列入這幾筆（專案改對應門市搬費用用：不順便收進別的費用）；同店同月多張草稿照樣會併。
  * 回 {month, created:[{id, siteKey, store, rev, total, feeN, replaces}], refreshed:[{id, siteKey, store, rev, total, feeN, added}], skipped:[{siteKey, store, reason}]}
  */
-function engStmtRun_(c, st, month, onlySite, genBy) {
+function engStmtRun_(c, st, month, onlySite, genBy, onlyFees) {
   var keys = {};
   var siteKeyOf = function (site) { return Object.prototype.hasOwnProperty.call(keys, site) ? keys[site] : (keys[site] = engExtSiteKey_(st, site)); };
-  var plan = engStmtPlan_(st.vis('eng_fees'), st.vis('eng_stmts'), month, siteKeyOf, onlySite);
+  var pool = st.vis('eng_fees');
+  if (onlyFees) pool = pool.filter(function (f) { return onlyFees[f.id] === true; });
+  var plan = engStmtPlan_(pool, st.vis('eng_stmts'), month, siteKeyOf, onlySite);
   var feeById = {}, taken = {}, out = { month: month, created: [], refreshed: [], skipped: [], merged: [] };
   st.vis('eng_fees').forEach(function (f) { feeById[f.id] = f; });
   st.all('eng_stmts').forEach(function (s) { taken[s.id] = true; });
@@ -906,24 +914,16 @@ function engStmtRun_(c, st, month, onlySite, genBy) {
   });
   plan.refresh.forEach(function (x) {
     var s = st.find('eng_stmts', x.stmtId), moved = [], mergedHere = [];
-    // 同店同月的其他草稿（歸戶後變成同一家店）：費用併進主單、那張草稿作廢（原因寫「已併入 主單編號」；已確認／已付的單 plan 不會走到這裡）
+    // 先看要併哪些（只算、不寫）：同店同月的其他草稿（歸戶後變成同一家店；已確認／已付的單 plan 不會走到這裡）
     (x.mergeIds || []).forEach(function (oid) {
       var o = st.find('eng_stmts', oid);
       if (!o || o.state !== 'draft') return;
-      var n = 0;
-      (Array.isArray(o.fee_ids) ? o.fee_ids : []).forEach(function (fid) {
-        var f = feeById[fid];
-        if (!f || f.stmt_id !== o.id || f.state !== 'signed') return;
-        f.stmt_id = s.id; engStampUpd_(c, f, ''); st.save('eng_fees', f);
-        moved.push(fid); n++;
-      });
-      o.state = 'void'; o.void_reason = ENG_STMT_MERGED_REASON_PREFIX + s.id;
-      engStampUpd_(c, o, '');
-      st.save('eng_stmts', o);
-      engLog_(st, c, 'engStmtVoid', '', o.id, '對帳單自動作廢：' + o.void_reason + '（' + n + ' 筆費用併進 ' + s.id + '，' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
-      mergedHere.push({ id: o.id, into: s.id, siteKey: x.siteKey, store: engExtSiteName_(c, st, x.siteKey), moved: n });
+      var ids = (Array.isArray(o.fee_ids) ? o.fee_ids : []).filter(function (fid) { var f = feeById[fid]; return !!f && f.stmt_id === o.id && f.state === 'signed'; });
+      moved = moved.concat(ids);
+      mergedHere.push({ id: o.id, into: s.id, siteKey: x.siteKey, store: engExtSiteName_(c, st, x.siteKey), moved: ids.length, _o: o, _ids: ids });
     });
-    attach(x.addIds, s.id);
+    // 寫入順序（B1 修正，2026-12-28）：主單先存、費用後改。反過來的話，中途斷掉會有費用指著一張沒列到它的單——那張照樣確認得過，這筆錢就漏收了；
+    // 現在的順序斷在哪裡都是「單上有列、費用還沒指過來」，確認會被擋（not_signed），作廢再產生就對了
     var have = {};
     s.fee_ids = (Array.isArray(s.fee_ids) ? s.fee_ids : []).concat(moved, x.addIds).filter(function (fid) { if (have[fid]) return false; have[fid] = true; return true; });
     s.total = engStmtSum_(st, s);
@@ -931,6 +931,17 @@ function engStmtRun_(c, st, month, onlySite, genBy) {
     s.site_name = engExtSiteName_(c, st, s.site_key);
     engStampUpd_(c, s, '');
     st.save('eng_stmts', s);
+    // 費用併進主單、那張草稿作廢（原因寫「已併入 主單編號」）
+    mergedHere.forEach(function (m) {
+      var o = m._o;
+      attach(m._ids, s.id);
+      delete m._o; delete m._ids;
+      o.state = 'void'; o.void_reason = ENG_STMT_MERGED_REASON_PREFIX + s.id;
+      engStampUpd_(c, o, '');
+      st.save('eng_stmts', o);
+      engLog_(st, c, 'engStmtVoid', '', o.id, '對帳單自動作廢：' + o.void_reason + '（' + m.moved + ' 筆費用併進 ' + s.id + '，' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
+    });
+    attach(x.addIds, s.id);
     if (x.addIds.length || moved.length) engLog_(st, c, 'engStmtGenerate', '', s.id, (x.addIds.length ? '補進 ' + x.addIds.length + ' 筆費用' : '') + (moved.length ? (x.addIds.length ? '、' : '') + '併入 ' + mergedHere.length + ' 張草稿的 ' + moved.length + ' 筆費用' : '') + '，合計 ' + engMoney_(s.total) + ' 元（' + (genBy === 'auto' ? '排程' : '按鈕') + '）');
     if (x.addIds.length) out.refreshed.push({ id: s.id, siteKey: x.siteKey, store: s.site_name, rev: s.rev, total: s.total, feeN: s.fee_ids.length, added: x.addIds.length });
     mergedHere.forEach(function (m) { m.total = s.total; m.feeN = s.fee_ids.length; out.merged.push(m); });
@@ -952,6 +963,113 @@ function handleEngStmtGenerate_(token, p) {
     var only = siteIn ? engExtSiteKey_(st, siteIn) : '';
     return { ok: true, data: engStmtRun_(c, st, month, only, 'manual') };
   });
+}
+
+// ============================================================
+// 新店專案改對應門市 → 掛在專案上、已列入對帳單的費用要歸到正確的店（規格 4.2；Eng.gs engProjectSave 在鎖內呼叫）
+// ============================================================
+
+/**
+ * 先檢查（唯讀，在任何寫入之前）：這個專案有沒有費用已經在對帳單裡。newUnit＝要改成的門市代號（可空）。
+ * - 已確認／已付款（或費用已標成「已列入」、或指著一張找不到／已作廢的單）→ 擋下 stmt_locked，說清楚是哪一張（店、月份、版次、狀態、編號）與要先做什麼。
+ * - 例外：專案「第一次」對應門市（原本沒對應），而且那張單就是用專案自己的名義開的（site_key＝P:專案）→ 不擋、那張單也不動：
+ *   同一家新店從專案變成門市，錢沒有換人收（4.2「舊鍵的單已確認」既有規則）。
+ * 回 {ok:true, drafts:[草稿對帳單]}（可能是空的）或錯誤。加盟店費用還沒初始化＝沒有費用，直接通過。
+ */
+function engFeeRebindCheck_(c, st, proj, newUnit) {
+  if (!engExtInited_('fee') || engStr_(proj.unit) === engStr_(newUnit)) return { ok: true, drafts: [] };
+  var site = 'P:' + proj.id, first = engStr_(proj.unit) === '', drafts = {}, locked = {};
+  st.vis('eng_fees').forEach(function (f) {
+    if (engStr_(f.site) !== site || engStr_(f.stmt_id) === '') return;
+    var s = engStmtFind_(st, f.stmt_id);
+    if (s && s.state === 'draft' && f.state === 'signed') { drafts[s.id] = s; return; }
+    if (s && first && (s.state === 'confirmed' || s.state === 'paid') && engStr_(s.site_key) === site) return;
+    locked[f.stmt_id] = { id: f.stmt_id, store: s ? s.site_name : '', month: s ? s.month : '', rev: s ? s.rev : '', state: s ? s.state : '' };
+  });
+  var hits = Object.keys(locked).map(function (k) { return locked[k]; });
+  if (!hits.length) return { ok: true, drafts: Object.keys(drafts).map(function (k) { return drafts[k]; }) };
+  var names = engStmtHitNames_(hits);
+  var paid = hits.some(function (x) { return x.state === 'paid'; });
+  var how = !c.isAdmin && !engExtLive_(st, 'fee') ? '加盟店費用還在試用，請系統管理者先處理這張對帳單。'
+    : '請先到「加盟店費用」把這張對帳單' + (paid ? '撤回付款、再作廢' : '作廢') + '，再回來改門市；改好後按「產生」，費用會列到正確的店。';
+  return engFail_('stmt_locked', '這個專案的費用已經列在確認過的對帳單，不能直接改門市：' + names + '。' + how, { field: 'unit', hits: hits });
+}
+
+/** 擋下時要點名的對帳單（hits＝[{id, store, month, rev, state}]，順手依月份、編號排好）→「店」年月第幾版（狀態，單號）；不帶金額 */
+function engStmtHitNames_(hits) {
+  hits.sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : (a.id < b.id ? -1 : 1); });
+  return hits.map(function (x) {
+    if (!x.month) return x.id + '（找不到這張對帳單，請通知系統管理者）';
+    return '「' + x.store + '」' + x.month.slice(0, 4) + ' 年 ' + (+x.month.slice(5, 7)) + ' 月第 ' + x.rev + ' 版（' + (ENG_STMT_NAMES[x.state] || x.state) + '，' + x.id + '）';
+  }).join('、');
+}
+
+/**
+ * 作廢專案前的檢查（唯讀；Eng.gs engProjectVoid 在鎖內、第一個寫入之前呼叫）：掛在這個專案的費用
+ * ① 還在有效（沒作廢）的對帳單裡 → 擋下 stmt_active（點名是哪一張）；② 已簽回、還沒列入任何有效對帳單 → 擋下 fee_open（說有幾筆）。兩種都有＝stmt_active，訊息連 ② 一起講。
+ * 為什麼：專案一作廢，這些費用就歸不到店：原草稿不能確認（同一張裡別的費用也一起卡住），再產生還會開出店名是「（已作廢的專案）」的單。
+ * 其他（沒掛費用、只有等簽回或已作廢的費用、加盟店費用還沒初始化）→ 回 null，作廢照舊。
+ */
+function engFeeProjVoidCheck_(c, st, proj) {
+  if (!engExtInited_('fee')) return null;
+  var site = 'P:' + proj.id, found = {}, open = 0;
+  st.vis('eng_fees').forEach(function (f) {
+    if (engStr_(f.site) !== site) return;
+    var s = engStr_(f.stmt_id) === '' ? null : engStmtFind_(st, f.stmt_id);
+    if (s && s.state !== 'void') found[s.id] = { id: s.id, store: s.site_name, month: s.month, rev: s.rev, state: s.state };
+    else if (f.state !== 'draft' && f.state !== 'void') open++;
+  });
+  var hits = Object.keys(found).map(function (k) { return found[k]; });
+  var trial = !c.isAdmin && !engExtLive_(st, 'fee');
+  if (!hits.length) {
+    return !open ? null : engFail_('fee_open', '這個專案還有 ' + open + ' 筆已簽回、還沒收款的費用，不能作廢專案。'
+      + (trial ? '加盟店費用還在試用，請系統管理者先處理。' : '要先到「加盟店費用」把這些費用作廢；費用還要收的話，改開在門市名下。處理完再回來作廢專案。'), { feeN: open });
+  }
+  var names = engStmtHitNames_(hits), has = function (x) { return hits.some(function (h) { return h.state === x; }); }, steps = [];
+  if (has('draft')) steps.push('草稿裡的，到「加盟店費用」把這個專案的費用作廢');
+  if (has('confirmed') || has('paid')) steps.push((has('paid') ? '已付的先撤回付款；' : '') + '確認過的對帳單要先作廢，再把這個專案的費用作廢');
+  if (open) steps.push('另外還有 ' + open + ' 筆已簽回、還沒收款的費用，也要先作廢');
+  var how = trial ? '加盟店費用還在試用，請系統管理者先處理。'
+    : steps.join('；') + '。費用還要收的話，改開在門市名下。處理完再回來作廢專案。';
+  return engFail_('stmt_active', '這個專案的費用還在對帳單裡，不能作廢專案：' + names + '。' + how, { hits: hits });
+}
+
+/**
+ * 專案的門市已經改好、存好之後，把草稿裡「掛在這個專案的費用」歸到正確的店（drafts＝engFeeRebindCheck_ 回的）。
+ * - 草稿本來就跟著專案走（用專案名義開的、第一次對應門市）→ 整張換成那家門市；那家店同月已有草稿就照既有規則併成一張（留最早建立的）。
+ * - 其他 → 從原草稿拿出來、原草稿重算合計（拿光了就自動作廢），再照「產生」的同一套規則列到新的店：
+ *   同店同月已有草稿＝補進去；沒有＝開新草稿；已有確認過的單＝先留著，下個月自動列入（skipped locked）。只搬這幾筆，不順便收別的費用。
+ * 寫入順序：專案（呼叫端先存）→ 費用離開原草稿 → 原草稿 → 新草稿。中途斷掉時，沒搬完的費用過不了 engStmtConfirm 的核對，不會用錯的店收錢。
+ * 回 [{month, feeN, total, from, to}]（from、to＝對帳單編號；to 空＝先留著等下個月）。
+ */
+function engFeeRebind_(c, st, proj, drafts) {
+  var site = 'P:' + proj.id, key = engExtSiteKey_(st, site), name = engExtSiteName_(c, st, site), moves = [];
+  drafts.slice().sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : (a.id < b.id ? -1 : 1); }).forEach(function (s) {
+    var month = s.month, from = s.site_name, total = 0, set = {};
+    var mine = st.vis('eng_fees').filter(function (f) { return f.stmt_id === s.id && engStr_(f.site) === site; });
+    if (!mine.length) return;
+    mine.forEach(function (f) { total += Number(f.total) || 0; set[f.id] = true; });
+    var locked = st.vis('eng_stmts').some(function (x) { return x.month === month && (x.state === 'confirmed' || x.state === 'paid') && engExtSiteKey_(st, engStr_(x.site_key)) === key; });
+    if (!locked && engExtSiteKey_(st, engStr_(s.site_key)) === key) {
+      s.site_key = key; s.site_name = name;
+      engStampUpd_(c, s, '');
+      st.save('eng_stmts', s);
+      engLog_(st, c, 'engStmtRebind', '', s.id, '專案 ' + proj.id + ' 改對應門市：' + month + ' 對帳單草稿由「' + from + '」換成「' + name + '」（' + mine.length + ' 筆，' + engMoney_(total) + ' 元）');
+    } else {
+      mine.forEach(function (f) { f.stmt_id = ''; engStampUpd_(c, f, ''); st.save('eng_fees', f); });
+      var rest = (Array.isArray(s.fee_ids) ? s.fee_ids : []).filter(function (fid) { return !set[fid]; });
+      if (rest.length) { s.fee_ids = rest; s.total = engStmtSum_(st, s); }
+      else { s.state = 'void'; s.void_reason = ENG_STMT_REBIND_REASON_PREFIX + '「' + name + '」'; }   // 作廢的草稿留著原本的 fee_ids 當歷史（同合併的做法）
+      engStampUpd_(c, s, '');
+      st.save('eng_stmts', s);
+      engLog_(st, c, 'engStmtRebind', '', s.id, '專案 ' + proj.id + ' 改對應門市：' + month + ' 對帳單草稿（' + from + '）拿出 ' + mine.length + ' 筆、' + engMoney_(total) + ' 元，改歸「' + name + '」；' + (rest.length ? '這張剩 ' + rest.length + ' 筆、合計 ' + engMoney_(s.total) + ' 元' : '這張沒有費用了、自動作廢'));
+    }
+    engStmtRun_(c, st, month, key, 'manual', set);
+    var to = st.find('eng_fees', mine[0].id).stmt_id;
+    if (!to) engLog_(st, c, 'engStmtRebind', '', s.id, '「' + name + '」' + month + ' 的對帳單已經確認過，這 ' + mine.length + ' 筆先留著，下個月的對帳單會列入');
+    moves.push({ month: month, feeN: mine.length, total: total, from: s.id, to: to });
+  });
+  return moves;
 }
 
 // ============================================================
@@ -987,6 +1105,10 @@ function handleEngStmtConfirm_(token, p) {
       else fees.push(f);
     });
     if (hits.length) return engFail_('not_signed', '有 ' + hits.length + ' 筆費用沒有簽回的報價單，不能確認', { hits: hits });
+    // 每一筆費用「現在」歸的店要跟這張對帳單的店一致（專案改了對應門市或作廢，歸戶就會變）；不一致＝會跟錯的店收錢，不給確認
+    var sk = engExtSiteKey_(st, engStr_(s.site_key));
+    var moved = fees.filter(function (f) { return engExtSiteKey_(st, f.site) !== sk; }).map(function (f) { return { id: f.id, title: f.title, store: engExtSiteName_(c, st, f.site) }; });
+    if (moved.length) return engFail_('site_changed', '有 ' + moved.length + ' 筆費用現在不屬於這家店了，不能確認。請先作廢這張對帳單，再按「產生」，費用會重新列到正確的店', { hits: moved });
     // ---- 檢查都過了，開始寫 ----
     var total = 0;
     fees.forEach(function (f) { total += Number(f.total) || 0; f.state = 'billed'; engStampUpd_(c, f, ''); st.save('eng_fees', f); });
@@ -1099,4 +1221,20 @@ function engFeeMonthJob_(todayOverride) {
     c.nameOf = function (id) { id = engStr_(id); return id === 'system' ? '系統' : (c.byEmp && c.byEmp[id] ? c.byEmp[id].name || id : id); };
     return { ok: true, data: engStmtRun_(c, st, month, '', 'auto') };
   });
+}
+
+/**
+ * 按「開始正式使用」時（EngExt.gs engExtGoLive，鎖內）：試用期留下的「這個月做過了」記號 fee_gen:<月份> 改名成 trial_fee_gen:<月份>（留紀錄、不再算數）。
+ * 為什麼：試用期的產生（排程或按鈕）收的是測試費用，都清掉了；記號留著的話，正式費用的那個月會被當成做過，排程不產生草稿。
+ * 改名後，下一次 06:30 排程照平常規則替上個月跑一次。回改了哪幾個月。
+ */
+function engFeeTrialGenReset_(st, c) {
+  var out = [];
+  st.all('eng_settings').forEach(function (s) {
+    if (String(s.key).indexOf('fee_gen:') !== 0) return;
+    out.push(s.key.slice(8));
+    s.key = 'trial_' + s.key; s.updated_by = c.actor; s.updated_at = engNowIso_();
+    st.save('eng_settings', s);
+  });
+  return out;
 }

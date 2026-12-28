@@ -857,6 +857,9 @@ function handleEngProjectSave_(token, p) {
       var bl = st.vis('eng_bills').filter(function (x) { return x.project_id === proj.id; });
       if (engSum_(v.budget, ch.map(engChangePlain_), bl.map(engBillPlain_)).est < 0) return engFail_('bad_amount', '改完後預估總額會是負的，請先確認變更單');
     }
+    // 改對應門市：掛在這個專案的加盟店費用會跟著換店。已列在確認過的對帳單 → 擋下；在草稿裡 → 專案存好後搬到正確的店（EngFee.gs）
+    var rb = has('unit') && v.unit !== proj.unit ? engFeeRebindCheck_(c, st, proj, v.unit) : { ok: true, drafts: [] };
+    if (!rb.ok) return rb;
     var now = engNowIso_(), sum = [];
     if (bg.changed) {
       sum.push('原預算 ' + engMoney_(proj.budget) + ' → ' + engMoney_(v.budget) + '（' + reason + '）');
@@ -883,7 +886,8 @@ function handleEngProjectSave_(token, p) {
     engStampUpd_(c, proj, p.req_id);
     st.save('eng_projects', proj);
     engLog_(st, c, 'engProjectSave', proj.id, proj.id, sum.join('；') || '儲存');
-    return engOkWrite_(c, st, proj.id, proj.ver, proj);
+    var moves = rb.drafts.length ? engFeeRebind_(c, st, proj, rb.drafts) : [];
+    return engOkWrite_(c, st, proj.id, proj.ver, proj, moves.length ? { feeMoves: moves } : null);
   });
 }
 
@@ -899,6 +903,8 @@ function handleEngProjectVoid_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);
     if (g) return g.replay ? engOkWrite_(c, st, proj.id, proj.ver, null, { dup: true }) : g;
+    var fb = engFeeProjVoidCheck_(c, st, proj);   // 費用還在有效對帳單裡 → 擋下（EngFee.gs）；在第一個寫入之前
+    if (fb) return fb;
     proj.state = 'void'; proj.void_reason = reason;
     engStampUpd_(c, proj, p.req_id);
     st.save('eng_projects', proj);

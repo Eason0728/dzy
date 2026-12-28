@@ -52,7 +52,7 @@
 | engSetup | 寫 | 管 | — | 建 15 張表（只補不覆蓋）、空範本放 14 項；**不補任何權限規則** |
 | engProjectCreate | 寫 | 工 | id, store_name, unit?, brand, kind, pm_emp?, budget, owner?{name,phone}, plans[8], use_tpl | 新專案；use_tpl＝依範本產生待辦（期限＝錨站 plan＋offset）。store_name 過 ops_text_leak 與 fin_text_leak〔修1-1a、1-2〕 |
 | engProjectSave | 寫 | 工 | id, ver, req_id, 任選 store_name／unit／brand／kind／pm_emp／budget／budget_reason／owner／origs[8] | origs 只在還沒有任何 eng_delays 時可改（建立時打錯用）。改 budget 要帶 budget_reason，沒寫 → `need_reason`，eng_log 記前後值〔修1-15〕（`engBudgetGate_`）。owner.name 有變 → 反向掃營、財看得到的字（C 節）〔修1-1b、1-2〕 |
-| engProjectVoid | 寫 | 工 | id, ver, reason | — |
+| engProjectVoid | 寫 | 工 | id, ver, reason | 掛在專案上的加盟店費用還在有效對帳單裡 → `stmt_active`；已簽回、還沒列入 → `fee_open`；都不寫任何東西（spec-batch2.md 4.2） |
 | engStationPlan | 寫 | 工 | project_id, idx, plan, reason, ver, req_id | 見 F |
 | engStationDone | 寫 | 工 | project_id, idx, done（空＝取消完成）, reason?, ver, req_id | 見 F；第 5 站另見 E |
 | engTodoSave | 寫 | 工 | id, project_id, text, dept, due, anchor_idx?, ver（改既有列必填）, req_id | 新增或改（期限、部門、名稱）。dept 要在代號清單內，否則 `bad_dept`〔修1-17〕；手動改 due＝錨站不變、重算 offset_days〔修1-16〕（`engTodoGate_`＋`engTodoAnchor_`） |

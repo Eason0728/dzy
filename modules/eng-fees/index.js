@@ -165,7 +165,7 @@ async function render(el, ctx, force) {
           if (!(await env.confirm(confirmText(s)))) return;
           st.stmts.err = null;
           const r = await env.run(`st-confirm:${s.id}`, (reqId) => D.confirmStmt(s.id, s.ver, reqId), '確認好了，可以列印或下載給加盟主', b);
-          if (r && !r.ok && r.code === 'not_signed') { st.stmts.err = { id: s.id, hits: r.hits || (r.data && r.data.hits) || [] }; env.rerender(); }
+          if (r && !r.ok && (r.code === 'not_signed' || r.code === 'site_changed')) { st.stmts.err = { id: s.id, code: r.code, hits: r.hits || (r.data && r.data.hits) || [] }; env.rerender(); }
           return;
         }
         case 'st-pay': case 'st-void': case 'st-unpay': go({ form: act, id }); return;
