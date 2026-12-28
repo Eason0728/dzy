@@ -277,6 +277,7 @@ export function mountSubmit(el, ctx) {
     if (type === 'advance') {
       if (v.cost_unit !== undefined) { if (cost && cost.own && v.cost_unit === cost.own.unit) delete v.cost_unit; }
       else if (pendingCost) v.cost_unit = pendingCost;   // 可選單位還沒讀到：不要把草稿裡原本選的弄丟
+      if (singlePrevId) v.prev_id = singlePrevId;   // 「另送一張」的原單號：重新整理後照樣提示重附照片（舊草稿沒這欄＝不提示）
     }
     saveDraft(store(), userId, type, v);
   }
@@ -623,7 +624,7 @@ export function mountSubmit(el, ctx) {
       const d = loadDraft(store(), userId, type);
       const many = type === 'advance' ? fromDraft(d) : null;
       if (many) { batch = many; note.textContent = `已帶入上次沒送完的 ${many.length} 筆（照片要重新附）。`; }
-      else if (d) { v = d; note.textContent = '已帶入上次沒送出的草稿（照片要重新附）。'; }
+      else if (d) { v = d; note.textContent = '已帶入上次沒送出的草稿（照片要重新附）。'; if (type === 'advance') singlePrevId = typeof d.prev_id === 'string' ? d.prev_id : ''; }
       else note.textContent = '填到一半離開也沒關係，內容會自動存成草稿（照片要重新附）。';
     }
     if (type === 'personnel') note.textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
