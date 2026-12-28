@@ -59,10 +59,12 @@ export function sourceName(src) {
   return s.replace(/^連接器:/, '');
 }
 
-/** 匯款清單推進來的明細備註去掉開頭單號：「[APV-261208-001] 12 月店面租金，12/05 匯款」→「12 月店面租金，12/05 匯款」（單位請款的照舊留單號） */
+/** 匯款清單推進來的明細備註去掉開頭單號：「[APV-261208-001] 12 月店面租金，12/05 匯款」→「12 月店面租金，12/05 匯款」（單位請款的照舊留單號）。
+ *  POS 自動帶入的備註把收款別附記（pay11=…）那段拿掉（已經分列顯示了；下載明細照原文） */
 export function entryNote(e) {
-  const n = String((e && e.note) || '');
-  return /費用請款:(例行款|手動匯款)/.test(String((e && e.source) || '')) ? n.replace(/^\[APV-[\d-]+\]\s*/, '') : n;
+  const n = String((e && e.note) || ''), src = String((e && e.source) || '');
+  if (src === POS_SOURCE) return n.split('；').filter((x) => x.indexOf('pay11=') !== 0).join('；');
+  return /費用請款:(例行款|手動匯款)/.test(src) ? n.replace(/^\[APV-[\d-]+\]\s*/, '') : n;
 }
 /** 被自動讓位取代（作廢）的那筆：「每月固定 85,000」＋「，已由 12/05 匯款取代」。依後端 getMonth.superseded 的 by（異動紀錄來的，不看備註字）；沒有 by 回 null */
 export function supersededText(e) {
@@ -106,6 +108,64 @@ export function cellText(n) { return typeof n === 'number' && isFinite(n) ? (Mat
 const bySort = (a, b) => (a.sort || 0) - (b.sort || 0);
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
+// ---------- 收款別分列（2026-12-28，墨竹亭六店）----------
+// 後端把達鈦 11 個收款欄的當月合計附記在 A001 那筆機器明細的備註：…；pay11=v1|cash:13500|card:2000|…|misc:0；…
+// 畫面讀得到、而且加總對得上帳上的 A001～A005，才把那五列換成八列；任何一條不成立就照舊顯示。金額與計算完全不動。
+const POS_SOURCE = '匯入:POS自動';
+const POS_REV_IDS = ['A001', 'A002', 'A003', 'A004', 'A005'];
+const PAY11_KEYS = ['cash', 'card', 'lp', 'lpo', 'fp', 'ue', 'jkp', 'jko', 'qy', 'qyo', 'misc'];   // 固定順序，跟後端的共同契約
+/** 畫面上的八列：[列代號, 名稱, 由哪幾欄相加] */
+const PAY_ROWS = [['cash', '現金', ['cash']], ['lp', 'LINE Pay', ['lp', 'lpo']], ['fp', 'foodpanda', ['fp']], ['ue', 'Uber Eats', ['ue']],
+  ['jk', '街口', ['jkp', 'jko']], ['qy', '全盈', ['qy', 'qyo']], ['card', '信用卡', ['card']], ['misc', '其他', ['misc']]];
+const cents = (v) => Math.round(v * 100);
+
+/** 明細備註 → {cash:…,…,misc:…}（元）；沒有附記、版本不是 v1、鍵少／多／重複／順序不對、數字格式不對 → null */
+export function parsePay11(note) {
+  const segs = String(note || '').split('；').filter((x) => x.indexOf('pay11=') === 0);
+  if (segs.length !== 1) return null;
+  const parts = segs[0].slice('pay11='.length).split('|');
+  if (parts.length !== PAY11_KEYS.length + 1 || parts[0] !== 'v1') return null;
+  const out = {};
+  for (let i = 0; i < PAY11_KEYS.length; i++) {
+    const m = /^([a-z]+):(\d{1,12}(\.\d{1,2})?)$/.exec(parts[i + 1]);
+    if (!m || m[1] !== PAY11_KEYS[i]) return null;
+    out[m[1]] = Number(m[2]);
+  }
+  return out;
+}
+
+/** 可以分列就回 {pay, count}，否則 null。vals＝result.accounts */
+function paySplit(data, vals) {
+  if (data.own_accounts === true) return null;
+  const live = (data.entries || []).filter((e) => e.void !== true && POS_REV_IDS.indexOf(e.acc_id) !== -1);
+  const machine = live.filter((e) => e.acc_id === 'A001' && e.source === POS_SOURCE);
+  if (machine.length !== 1) return null;
+  // 有人工金額就不分。A002～A005 那幾列換八列時會被拿掉，所以連人工 0 元（確認為0）也不分，不然看不到、也作廢不了
+  if (live.some((e) => e.source !== POS_SOURCE && (e.acc_id !== 'A001' || Number(e.amount) !== 0))) return null;
+  const pay = parsePay11(machine[0].note);
+  if (!pay || PAY11_KEYS.reduce((t, k) => t + cents(pay[k]), 0) !== cents(POS_REV_IDS.reduce((t, id) => t + num(vals[id]), 0))) return null;
+  return { pay, count: live.filter((e) => e.acc_id === 'A001').length };
+}
+
+/** 把營收大項裡的 A001～A005 換成八列（原地改 groups）。這八列不是科目：acc 指到 A001，點開看的是 A001 那筆明細 */
+function applyPaySplit(groups, split) {
+  if (!split) return;
+  groups.forEach((g) => g.sections.forEach((s) => {
+    const at = s.rows.findIndex((r) => r.id === 'A001');
+    if (at === -1) return;
+    const base = s.rows[at];
+    const rows = PAY_ROWS.map((p) => {
+      const id = 'A001-' + p[0];
+      const row = { id, ids: [id], acc: 'A001', name: p[1], note: '', custom: false, removable: false, sub: base.sub, group: base.group,
+        count: split.count, value: p[2].reduce((t, k) => t + cents(split.pay[k]), 0) / 100, entry: null, amount: null, miss: false, estimated: false, source: 'POS', last: null, kind: 'auto' };
+      if (base.notInPnl) row.notInPnl = true;
+      return row;
+    });
+    s.rows.splice(at, 1, ...rows);
+    s.rows = s.rows.filter((r) => POS_REV_IDS.indexOf(r.id) === -1);
+  }));
+}
+
 /**
  * 還缺的科目：後端算的待補，去掉「這個單位從來沒用過」和「本月系統還會自動帶入」的。
  * 首頁提醒、畫面上的「還缺 N 項」都用這一個。
@@ -148,6 +208,7 @@ export function itemActions(r) {
 
 /**
  * 整頁的內容。shown：這次開頁已經顯示過的列（填完不會突然消失）。
+ * 收款別分列的八列多一個 acc（實際科目 A001），kind 一律 auto。
  * 列的 kind：input 直接填｜multi 兩筆以上或有分攤（點開看）｜auto 系統帶入｜wait 系統還沒帶入｜calc 算出來的｜stock 庫存（上個月、這個月）｜inv 庫存盤點帶入（兩格都只能看，到庫存盤點頁改）
  */
 export function buildSheet({ data, accounts, month, thisMonth, shown }) {
@@ -248,6 +309,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   });
 
   (data.subs || []).forEach((x) => { if (groupOf[x.group]) { const s = section(groupOf[x.group], x.sub, x.name, true); s.name = x.name; s.custom = true; } });
+  applyPaySplit(groups, paySplit(data, vals));
 
   const rev = num(blocks['營收']);
   let stockUsed = 0;
