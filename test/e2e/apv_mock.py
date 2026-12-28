@@ -83,8 +83,18 @@ def _err(code, message=None):
     return r
 
 
+# 費用歸屬單位（2026-12-28）：st['cost_by'][帳號]＝apvCostUnits 的 data；沒設＝開關關（沒有可選單位）
+COST_OWN = {'unit': 'mzt-hq', 'unit_name': '測試品牌辦公室', 'brand_name': '測試品牌甲', 'pnl': True}
+
+
+def cost_of(st, who):
+    return st.get('cost_by', {}).get(who) or {'on': False, 'own': COST_OWN, 'units': []}
+
+
 def dispatch(st, action, payload, who):
     st['calls'].append((action, copy.deepcopy(payload), who))
+    if action == 'apvCostUnits':
+        return {'ok': True, 'data': copy.deepcopy(cost_of(st, who))}
     forms = st['forms']
     by_id = {f['id']: f for f in forms}
     if action == 'apvThresholdGet':
@@ -103,7 +113,7 @@ def dispatch(st, action, payload, who):
             steps = [{'role': 'self_sign', 'scope': 'self', 'status': 'pending', 'candidates': []}, {'role': 'direct', 'scope': 'unit', 'status': 'pending', 'candidates': [{'emp': 'DZY903', 'name': '測試主管'}]}]
         return {'ok': True, 'data': {'steps': steps, 'handler': {'purchase': 'purchase', 'expense': 'fin', 'advance': 'fin', 'unitpay': 'fin', 'personnel': 'hr'}[payload.get('type', 'expense')]}}
     if action == 'apvMine':
-        mine = [f for f in forms if (f['sender']['emp'] == 'DZY901' and who == 'lead') or (who == 'admin' and f['sender']['emp'] == 'DZY903')]
+        mine = [f for f in forms if (f['sender']['emp'] == 'DZY901' and who in ('lead', 'boss', 'plain')) or (who == 'admin' and f['sender']['emp'] == 'DZY903')]
         if payload.get('status'):
             mine = [f for f in mine if f['status'] == payload['status']]
         return {'ok': True, 'data': {'forms': [_out(f, who) for f in reversed(mine)]}}
@@ -144,25 +154,37 @@ def dispatch(st, action, payload, who):
             return _err('bad_request', 'client_id 必填')
         if cid in st['client_ids']:
             f = st['client_ids'][cid]
-            return {'ok': True, 'data': {'id': f['id'], 'status': f['status'], 'route': f['route']}}
+            echo = {'cost_unit': f['cost_unit']['unit']} if f.get('cost_unit') else {}
+            return {'ok': True, 'data': dict({'id': f['id'], 'status': f['status'], 'route': f['route']}, **echo)}
         t = payload.get('type')
         body = payload.get('body') or {}
         if t in ('expense', 'advance', 'unitpay') and not payload.get('files'):
             return _err('no_files')
+        cost, cu = cost_of(st, who), body.get('cost_unit')
+        other = None
+        if t == 'advance' and cu and cu != cost['own']['unit']:
+            other = next((u for u in cost['units'] if u['unit'] == cu), None)
+            if not other or not cost['on']:
+                return _err('bad_request', '選的單位不在你負責的範圍，請重新選費用歸屬單位')
         amount = body.get('amount') if t in ('expense', 'advance', 'unitpay') else (sum(round(i['qty'] * i['price']) for i in body.get('items', [])) if t == 'purchase' else None)
         st['seq'] += 1
         f = {'id': 'APV-261018-%03d' % st['seq'], 'type': t, 'status': 'signing', 'rev': 1, 'step': 0, 'sender': SENDER, 'amount': amount, 'body': body,
              'files': [{'id': i, 'kind': 'receipt', 'bytes': 1} for i in payload.get('files', [])], 'route': _route('brand_dir', '測試總監'),
              'handler_dept': 'fin', 'created_at': NOW, 'updated_at': NOW, 'stuck': False}
+        if other:
+            f['cost_unit'] = {k: other[k] for k in ('unit', 'unit_name', 'brand_name')}
         forms.append(f)
         st['client_ids'][cid] = f
-        return {'ok': True, 'data': {'id': f['id'], 'status': 'signing', 'route': f['route']}}
+        echo = {'cost_unit': cu} if other else {}
+        return {'ok': True, 'data': dict({'id': f['id'], 'status': 'signing', 'route': f['route']}, **echo)}
     if action == 'apvResubmit':
         f, e = need()
         if e:
             return e
         f.update(body=payload['body'], rev=f['rev'] + 1, status='signing', step=0)
-        return {'ok': True, 'data': {'id': f['id'], 'rev': f['rev'], 'status': 'signing', 'route': f['route']}}
+        cu = (payload['body'] or {}).get('cost_unit')
+        echo = {'cost_unit': cu} if cu and cu != cost_of(st, who)['own']['unit'] else {}
+        return {'ok': True, 'data': dict({'id': f['id'], 'rev': f['rev'], 'status': 'signing', 'route': f['route']}, **echo)}
     if action == 'apvDecide':
         f, e = need()
         if e:

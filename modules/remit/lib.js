@@ -180,6 +180,15 @@ export const CSV_COLUMNS = [
   // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值
   ['travel_stay', '住宿']
 ];
+/** 個人代墊費用歸屬單位（2026-12-28）：有替別的單位代墊的列（「單位」欄是歸屬單位）才在最後面多這一欄 */
+export const CSV_SENDER_COLUMN = ['sender_unit_name', '送件人單位'];
+/** 「品牌・單位」 */
+const unitLabel = (u) => [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・');
+/** 替別的單位代墊的匯款列（後端多給 sender_unit）：「送件人單位：…（替 … 代墊）」；其他列回 '' */
+export function senderUnitText(r) {
+  if (!r || !r.sender_unit) return '';
+  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.unit_name, unit: r.unit })} 代墊）`;
+}
 export function csvCell(v) {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return isFinite(v) ? String(v) : '';
@@ -202,12 +211,14 @@ export function flatRow(r) {
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
     acct_name: b.acct_name || '', acct_no: b.acct_no ? '​' + b.acct_no : '',   // 帳號前加零寬字元：Excel 不會把開頭 0 吃掉、也不會轉成科學記號
     state: r.state === 'paid' ? '已匯款' : '待出帳', paid_date: (r.paid && r.paid.date) || '', id: r.id,
-    travel_drive: travelPart(r, 'drive'), travel_transit: travelPart(r, 'transit'), travel_park: travelPart(r, 'park'), travel_meal: travelPart(r, 'meal'), travel_stay: travelPart(r, 'stay')
+    travel_drive: travelPart(r, 'drive'), travel_transit: travelPart(r, 'transit'), travel_park: travelPart(r, 'park'), travel_meal: travelPart(r, 'meal'), travel_stay: travelPart(r, 'stay'),
+    sender_unit_name: r.sender_unit ? unitLabel(r.sender_unit) : ''
   };
 }
 export function toCsv(rows) {
-  const head = CSV_COLUMNS.map((c) => csvCell(c[1])).join(',');
-  const lines = (rows || []).map((r) => { const f = flatRow(r); return CSV_COLUMNS.map(([k]) => csvCell(f[k])).join(','); });
+  const cols = (rows || []).some((r) => r && r.sender_unit) ? CSV_COLUMNS.concat([CSV_SENDER_COLUMN]) : CSV_COLUMNS;
+  const head = cols.map((c) => csvCell(c[1])).join(',');
+  const lines = (rows || []).map((r) => { const f = flatRow(r); return cols.map(([k]) => csvCell(f[k])).join(','); });
   return '﻿' + [head].concat(lines).join('\r\n');
 }
 

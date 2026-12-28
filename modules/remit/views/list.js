@@ -11,7 +11,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText } from '../lib.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
@@ -116,11 +116,12 @@ export function mountList(el, ctx) {
     const noAcct = !r.self_pay && !r.bank ? `<span class="rmx-pill is-warn" data-role="no-acct">${r.extra && r.vendor_inactive ? '廠商帳戶已停用' : '還沒設定帳戶'}</span>` : '';
     const odPill = od ? `<span class="rmx-pill is-bad rmx-dk" data-role="overdue" title="${r.extra ? '已過付款日' : '已過希望付款日'}">過 ${od} 天</span>` : '';
     const dateShort = r.date ? r.date.slice(5).replace('-', '/') : '';
-    const msub = [dateShort, r.unit_name, r.extra ? SRC_TEXT[r.kind] || '' : r.type_name].filter(Boolean).join('・');
+    const sender = senderUnitText(r);   // 只有替別的單位代墊的列才有字
+    const msub = [dateShort, r.unit_name, r.extra ? SRC_TEXT[r.kind] || '' : r.type_name, sender].filter(Boolean).join('・');
     const badPnl = r.state === 'paid' && r.pnl_text && /^(finalized|failed|no_store)$/.test(r.pnl_state || '') ? `<td class="c-mpnl"><span class="rmx-mpnl">${esc(r.pnl_text)}</span></td>` : '';
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}" class="rmx-r">
       <td class="nw c-date" data-label="${esc(r.date_label)}"><span class="${od ? 'rmx-due' : ''}">${esc(r.date || '—')}</span><div class="rmx-n2">${esc(r.date_label)}${r.own ? '・本人的單' : ''}</div></td>
-      <td class="c-main" data-label="對象"><div class="rmx-n1">${esc(r.payee)}${odPill}${noAcct}</div><div class="rmx-n2 rmx-dk">${esc(r.desc)}${r.category ? `　${esc(r.category)}` : ''}</div><div class="rmx-bank rmx-dk">${bankLine(r)}</div></td>
+      <td class="c-main" data-label="對象"><div class="rmx-n1">${esc(r.payee)}${odPill}${noAcct}</div><div class="rmx-n2 rmx-dk">${esc(r.desc)}${r.category ? `　${esc(r.category)}` : ''}</div>${sender ? `<div class="rmx-n2 rmx-dk" data-role="sender-unit">${esc(sender)}</div>` : ''}<div class="rmx-bank rmx-dk">${bankLine(r)}</div></td>
       <td class="nw c-src" data-label="來源"><span class="rmx-srct" title="${esc(r.type_name)}">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}</span></td>
       <td class="num c-amt" data-label="金額" data-role="amount">${r.need_amount ? '<span class="tag tag-warn">待填金額</span>' : esc(money(r.amount))}</td>
       <td class="c-st" data-label="狀態">${status}</td>
@@ -310,7 +311,7 @@ export function mountList(el, ctx) {
     const stat = r.state === 'paid' ? `已匯款 ${esc((r.paid && r.paid.date) || '')}${r.paid && r.paid.by_name ? `（${esc(r.paid.by_name)}）` : ''}` : (od ? `待出帳・<span class="bad">已過 ${od} 天</span>` : '待出帳');
     const box = domOf(`<div class="rmx-pn" data-role="remit-panel">
       <div class="big">${r.need_amount ? '待填金額' : `NT$ ${esc(money(r.amount))}`}</div>
-      ${kv(r.date_label || '日期', esc(r.date || '—'))}${kv('單位', esc(r.unit_name))}${kv('會計', esc(accts))}
+      ${kv(r.date_label || '日期', esc(r.date || '—'))}${kv('單位', esc(r.unit_name))}${r.sender_unit ? kv('代墊', esc(senderUnitText(r))) : ''}${kv('會計', esc(accts))}
       ${kv('來源', esc(r.extra ? SRC_TEXT[r.kind] || r.type_name : r.type_name))}${r.category ? kv('科目', esc(r.category)) : ''}${r.desc ? kv('說明', esc(r.desc)) : ''}
       ${kv('帳戶', esc(acct))}${kv('狀態', stat)}${r.state === 'paid' && r.pnl_text ? kv('損益', `<span class="${/^(finalized|failed|no_store)$/.test(r.pnl_state || '') ? 'bad' : ''}">${esc(r.pnl_text)}</span>`) : ''}</div>`);
     const actions = [];

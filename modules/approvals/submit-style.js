@@ -130,6 +130,20 @@ const CSS = `
 .apv-sub .apv-totals{background:var(--bg);border-radius:var(--radius);padding:var(--space-4);gap:var(--space-3)}
 .apv-sub .apv-totals .card-title{margin:0;font-size:calc(15px * var(--fz))}
 
+/* ── 個人代墊：一次多張、確認框 ── */
+.apv-sub .apv-entry{display:flex;flex-direction:column;gap:14px;border-top:2px solid var(--line);padding-top:var(--space-4);min-width:0;scroll-margin-top:96px}
+.apv-sub .apv-entry-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+.apv-sub .apv-entry-head .apv-link{margin-left:auto}
+.apv-sub .apv-entry-msg{margin:0;color:var(--danger);font-size:var(--fs-sm);font-weight:var(--fw-medium);line-height:var(--lh-base);overflow-wrap:anywhere}
+.apv-sub .apv-entry-msg.is-warn{color:var(--ink);background:var(--warn-light);border-radius:var(--radius);padding:var(--space-2) var(--space-3)}
+.apv-sub .apv-entry-msg:empty{display:none}
+.apv-sub .apv-entry-dl{margin:0;display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm)}
+.apv-sub .apv-entry-dl > div{display:flex;gap:var(--space-3)}
+.apv-sub .apv-entry-dl dt{flex:none;width:7em;color:var(--muted)}
+.apv-sub .apv-entry-dl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.apv-sub .apv-cost-pnl{color:var(--danger)}
+.apv-sub select.input{min-width:0;max-width:100%}
+
 /* ── 手機（860px 以下） ── */
 @media (max-width:860px){
   .apv-sub .apv-tab{font-size:var(--fs-sm);padding:0 2px}

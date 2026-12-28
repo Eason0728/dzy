@@ -304,6 +304,12 @@ export function whereText(form) {
   return '';
 }
 
+// ── 個人代墊費用歸屬單位（2026-12-28；docs/approvals/adv-cost-unit.md）──
+/** 「品牌・單位」：不同品牌有同名門市，一定要帶品牌 */
+export function unitLabel(u) { return u ? [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・') : ''; }
+/** 單上有歸屬單位（跟送件人單位不同）→「替 品牌・單位 代墊」；沒有回 '' */
+export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
+
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [
   ['id', '單號'], ['rev', '版次'], ['type', '種類'], ['unit_name', '單位'], ['sender_name', '送件人'], ['amount', '金額'],
@@ -313,6 +319,8 @@ export const CSV_COLUMNS = [
   // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值（沒有住宿的單留空）
   ['travel_stay', '住宿']
 ];
+/** 個人代墊費用歸屬單位（2026-12-28）：匯出的列裡有替別的單位代墊的單，才在最後面多這一欄（沒人用＝匯出檔與原本逐字相同） */
+export const CSV_COST_COLUMN = ['cost_unit_name', '費用歸屬單位'];
 /** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
 export function travelPart(r, part) {
   if (r && r.travel && typeof r.travel === 'object' && r.travel[part] !== undefined && r.travel[part] !== null) return r.travel[part];
@@ -331,8 +339,9 @@ export function csvCell(v) {
 export function toCsv(rows, fmtTime) {
   const ft = typeof fmtTime === 'function' ? fmtTime : (x) => x;
   const timeKeys = { created_at: 1, approved_at: 1, done_at: 1 };
-  const head = CSV_COLUMNS.map((c) => csvCell(c[1])).join(',');
-  const lines = (rows || []).map((r) => CSV_COLUMNS.map(([k]) => {
+  const cols = (rows || []).some((r) => r && r.cost_unit_name) ? CSV_COLUMNS.concat([CSV_COST_COLUMN]) : CSV_COLUMNS;
+  const head = cols.map((c) => csvCell(c[1])).join(',');
+  const lines = (rows || []).map((r) => cols.map(([k]) => {
     let v = r[k];
     if (k.indexOf('travel_') === 0) v = travelPart(r, k.slice(7));
     if (timeKeys[k] && v) v = ft(v);
