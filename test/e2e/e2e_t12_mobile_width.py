@@ -67,6 +67,10 @@ def main():
     # ⑥ 還沒開通（unclaimed、單位職稱空白）的人：人資在面板也要看得到「改資料」（2026-12-26）
     mock.staff.append({'emp_no': 'DZY065', 'name': LONG + '未開通', 'status': 'unclaimed', 'unit': '', 'brand': '', 'title': '',
                        'hire_date': '', 'last_day': ''})
+    # ⑥ 還沒開通但已有打卡對照的人（2026-12-28）：「改資料」多一句提醒。放總部單位，不影響 ⑦ 門市「我的單位」的人數
+    mock.staff.append({'emp_no': 'DZY066', 'name': LONG + '有打卡', 'status': 'unclaimed', 'unit': 'dzy-hq', 'brand': 'dzy', 'title': 'hs',
+                       'hire_date': '', 'last_day': ''})
+    mock.maps.append({'emp_no': 'DZY066', 'store_code': 'hq', 'emp_id': 'E66', 'role': 'home', 'state': 'confirmed', 'roster_active': True, 'last_punch': '2026-10-12'})
     # ⑦ 我的單位：未開通／待確認／已退回各一位（長姓名），統計列＋帳號標籤要在 375／320 寬不撐出橫向捲動
     for n, stt in ((62, 'unclaimed'), (63, 'pending'), (64, 'rejected')):
         mock.staff.append({'emp_no': 'DZY%03d' % n, 'name': LONG + stt, 'status': stt, 'unit': 'mzt-gf', 'brand': 'mzt', 'title': 'pt',
@@ -180,6 +184,24 @@ def main():
                 check('這位同仁還沒開通' in sp.locator('.dialog').first.inner_text() and sp.locator('.dialog #ed-name').count() == 0 and sp.locator('.dialog #ed-phone').count() == 0 and sp.locator('.dialog #ed-unit').count() == 1, '⑥%d 寬未開通「改資料」只有組織欄與說明（沒有姓名、手機）' % vw)
                 check(sp.evaluate('document.documentElement.scrollWidth') <= vw, '⑥%d 寬未開通「改資料」對話框開著沒有橫向捲動' % vw)
                 sp.screenshot(path=os.path.join(SHOTS, 't12_staff_unclaimed_edit_%d.png' % vw), full_page=False)
+                check(sp.locator('.dialog [data-role="unclaimed-clock-hint"]').count() == 0, '⑥%d 寬沒有打卡對照的未開通同仁不顯示打卡帳號提醒' % vw)
+                sp.locator('.dialog button', has_text='取消').first.dispatch_event('click')
+                sp.wait_for_selector('.dialog', state='detached', timeout=5000)
+                sp.locator('[data-role="panel"] button.stf-back').click()
+                # 還沒開通但已有打卡對照：多一句提醒（2026-12-28），長句在這個寬度要換行、不撐破對話框
+                sp.locator('[data-role="rows"] tr[data-row="DZY066"] td.c-name').click()
+                sp.wait_for_selector('[data-role="panel"][data-open="1"]')
+                sp.locator('[data-role="panel"] [data-act="edit"][data-emp="DZY066"]').click()
+                sp.wait_for_selector('.dialog', timeout=5000)
+                hint = sp.locator('.dialog [data-role="unclaimed-clock-hint"]')
+                check(hint.count() == 1 and hint.is_visible() and hint.inner_text().strip() == '他已經有打卡帳號；改到另一家有打卡的單位，打卡主店會跟著換過去（那家還沒有他的帳號就新開一個），原本那個改成支援。', '⑥%d 寬有打卡對照的未開通「改資料」顯示打卡帳號提醒' % vw)
+                dbox = sp.locator('.dialog').first.bounding_box()
+                hbox = hint.bounding_box()
+                check(dbox['x'] >= 0 and dbox['x'] + dbox['width'] <= vw + 1 and hbox['x'] >= dbox['x'] and hbox['x'] + hbox['width'] <= dbox['x'] + dbox['width'] + 1,
+                      '⑥%d 寬打卡帳號提醒在對話框內（提醒 x=%.0f w=%.0f；對話框 x=%.0f w=%.0f）' % (vw, hbox['x'], hbox['width'], dbox['x'], dbox['width']))
+                check(sp.evaluate("(()=>{const d=document.querySelector('.dialog');return [d,...d.querySelectorAll('*')].filter(e=>e.tagName!=='SELECT'&&e.tagName!=='INPUT'&&e.clientWidth>0&&e.scrollWidth>e.clientWidth+1).length})()") == 0
+                      and sp.evaluate('document.documentElement.scrollWidth') <= vw, '⑥%d 寬有提醒的對話框沒有橫向捲動' % vw)
+                sp.screenshot(path=os.path.join(SHOTS, 't12_staff_unclaimed_clock_%d.png' % vw), full_page=False)
                 sp.locator('.dialog button', has_text='取消').first.dispatch_event('click')
                 sp.wait_for_selector('.dialog', state='detached', timeout=5000)
                 sp.locator('[data-role="panel"] button.stf-back').click()
