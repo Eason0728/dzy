@@ -223,7 +223,7 @@ t('收款別：附記解析；版本、鍵少／多／重複／順序、數字�
 });
 t('收款別：有附記＝八列，合計＝營業收入小計；0 的也列；不能打字、不列還缺；其他大項與總計不變', () => {
   const s = build(mzt(MZT_NOTE, 22500)), g = s.groups.filter((x) => x.key === '營收')[0];
-  assert.deepEqual(view(s), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['其他', 0]]);
+  assert.deepEqual(view(s), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['外送', 0]]);
   assert.deepEqual(revRows(s).map((r) => r.id), EIGHT);
   assert.equal(revRows(s).reduce((t, r) => t + r.value, 0), g.sum);
   assert.equal(g.sum, 22500);
@@ -232,7 +232,7 @@ t('收款別：有附記＝八列，合計＝營業收入小計；0 的也列；
   const strip = (x) => Object.assign({}, x, { groups: x.groups.map((gr) => gr.key === '營收' ? Object.assign({}, gr, { sections: gr.sections.map((sec) => Object.assign({}, sec, { rows: [] })) }) : gr) });
   assert.deepEqual(strip(s), strip(plain));
 });
-t('收款別：門市＋線上相加（LINE Pay、街口、全盈）、其他；小數以分計', () => {
+t('收款別：門市＋線上相加（LINE Pay、街口、全盈）、外送；小數以分計', () => {
   const o = { cash: 10000, card: 2000, lp: 3000, lpo: 400, fp: 5000, ue: 6000, jkp: 700, jko: 80, qy: 90, qyo: 10, misc: 20 };
   assert.deepEqual(view(build(mzt(noteOf(o), 27300))).map((x) => x[1]), [10000, 3400, 5000, 6000, 780, 100, 2000, 20]);
   const d = build(mzt(noteOf({ cash: '100.1', lp: '200.2', ue: '0.7' }), 301));

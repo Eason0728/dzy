@@ -504,7 +504,7 @@ t('收款別分列（墨竹亭）：本月損益分頁是八列，小計與占�
   };
   const vals = (aoa) => aoa.map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
   const rows = vals(mk(note)).filter((x) => x[0] === '營業收入' && x[2] !== '');
-  assert.deepEqual(rows.map((x) => [x[2], x[3]]), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['其他', 0], ['小計', 22500]]);
+  assert.deepEqual(rows.map((x) => [x[2], x[3]]), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['外送', 0], ['小計', 22500]]);
   assert.deepEqual(rows.map((x) => x[4]), [0.6, 0.156, 0.053, 0.102, 0, 0, 0.089, 0, 1]);
   assert.ok(rows.slice(0, 8).every((x) => x[5] === '自動：POS'));
   const plain = vals(mk('days_covered=2；墨竹亭每日營收表'));

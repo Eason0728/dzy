@@ -111,12 +111,13 @@ const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 // ---------- 收款別分列（2026-12-28，墨竹亭六店）----------
 // 後端把達鈦 11 個收款欄的當月合計附記在 A001 那筆機器明細的備註：…；pay11=v1|cash:13500|card:2000|…|misc:0；…
 // 畫面讀得到、而且加總對得上帳上的 A001～A005，才把那五列換成八列；任何一條不成立就照舊顯示。金額與計算完全不動。
+// misc（達鈦的「其他支付」）畫面上叫「外送」：就是門市自己的外送單（主管 2026-12-28 查證）。
 const POS_SOURCE = '匯入:POS自動';
 const POS_REV_IDS = ['A001', 'A002', 'A003', 'A004', 'A005'];
 const PAY11_KEYS = ['cash', 'card', 'lp', 'lpo', 'fp', 'ue', 'jkp', 'jko', 'qy', 'qyo', 'misc'];   // 固定順序，跟後端的共同契約
 /** 畫面上的八列：[列代號, 名稱, 由哪幾欄相加] */
 const PAY_ROWS = [['cash', '現金', ['cash']], ['lp', 'LINE Pay', ['lp', 'lpo']], ['fp', 'foodpanda', ['fp']], ['ue', 'Uber Eats', ['ue']],
-  ['jk', '街口', ['jkp', 'jko']], ['qy', '全盈', ['qy', 'qyo']], ['card', '信用卡', ['card']], ['misc', '其他', ['misc']]];
+  ['jk', '街口', ['jkp', 'jko']], ['qy', '全盈', ['qy', 'qyo']], ['card', '信用卡', ['card']], ['misc', '外送', ['misc']]];
 const cents = (v) => Math.round(v * 100);
 
 /** 明細備註 → {cash:…,…,misc:…}（元）；沒有附記、版本不是 v1、鍵少／多／重複／順序不對、數字格式不對 → null */
