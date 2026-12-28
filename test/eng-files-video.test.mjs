@@ -198,6 +198,33 @@ await t('試跑模式（?dryrun=1）：影片也只回假檔號、不送出', as
   F.__set({ dry: false });
 });
 
+const EXPIRED_TEXT = '這個檔案放太久沒傳完，已經取消。請再按一次上傳，會從頭開始傳。';
+const expired = () => ({ status: 200, json: async () => ({ ok: false, error: 'upload_expired' }) });
+await t('mini 回 upload_expired（分段、end、補缺段三處）：白話、清掉舊階段；同一個 session 再按一次＝重新 begin、從第 0 段整支重傳（不用重選檔）', async () => {
+  let n = 0;
+  const cases = [
+    ['分段', (name, body) => (body.op === 'part' && body.n === 3 ? expired() : null)],
+    ['end', (name, body) => (body.op === 'end' ? expired() : null)],
+    ['補缺段', (name, body) => {
+      if (body.op === 'end') return { status: 200, json: async () => ({ ok: false, error: 'parts_missing', missing: [2] }) };
+      return body.op === 'part' && body.n === 2 && (n += 1) > 1 ? expired() : null;
+    }]
+  ];
+  for (const [label, hook] of cases) {
+    setF(hook); store = {};
+    const f = mkFile('a.mp4', 'video/mp4', 1 * MB);
+    const r1 = await F.uploadFile(f, { kind: 'media' });
+    assert.equal(r1.ok, false, label); assert.equal(r1.code, 'upload_expired', label); assert.equal(r1.error, EXPIRED_TEXT, label);
+    assert.equal(r1.session.id, '', label + '：舊階段丟掉'); assert.deepEqual(r1.session.sent, {}, label + '：已送段的紀錄清掉');
+    setF();
+    const r2 = await F.uploadFile(f, { kind: 'media', session: r1.session });
+    assert.equal(r2.ok, true, label + ' ' + JSON.stringify(r2));
+    assert.equal(calls[0].op, 'begin', label);
+    assert.deepEqual(calls.filter((c) => c.op === 'part').map((c) => c.n), [0, 1, 2, 3, 4, 5], label);
+    assert.ok(store[r2.id].bytes.equals(Buffer.from(f._u)), label);
+  }
+});
+
 /* ═════════════ 3. 上傳框：uploadBox 的 HTML、uploader 的規則 ═════════════ */
 await t('uploadBox：其他種類（photo／doc／預設）的 HTML 與改動前一字不變；media 才多 data-kind="media" 與 data-max-video', () => {
   const before = fs.readFileSync(new URL('./fixtures/eng-uploadbox-before.txt', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -284,6 +311,19 @@ await t('上傳中顯示「上傳中 37／114（32%）」；影片的列提醒�
   const html = String(box.querySelector('.eng-up-list').innerHTML);
   assert.ok(html.includes('上傳中 37／114（32%）') && html.includes('傳完前請留在這一頁') && html.includes('影片 · 20 MB'), html);
   assert.ok(html.includes('data-up-retry="1"') && html.includes('重傳這張') && html.includes('網路不穩'));
+});
+await t('上傳框遇到 upload_expired：那一列寫白話；按「重傳這張」直接從頭傳成功，不跳選檔', async () => {
+  setF((name, body) => (body.op === 'end' ? expired() : null)); store = {};
+  const { box, root, pick } = mkBox(U.uploadBox('x', 'y', 'photos', { kind: 'media', accept: Forms.REPAIR_ACCEPT, maxVideo: 3 }));
+  await pick([mkFile('a.mp4', 'video/mp4', 1 * MB)]);
+  assert.equal(box._up.items[0].state, 'fail'); assert.equal(box._up.items[0].err, EXPIRED_TEXT);
+  setF();
+  let picked = 0;
+  box.querySelector('.eng-up-file').click = () => { picked += 1; };
+  box._h.click({ target: { closest: (sel) => (sel === '[data-up-retry]' ? { getAttribute: () => '0' } : null) } });
+  assert.ok(await until(() => Up.status(root).ok === 1), JSON.stringify(box._up.items[0]));
+  assert.equal(picked, 0, '檔案還在記憶體，不用重選');
+  assert.equal(calls[0].op, 'begin');
 });
 await t('其他上傳框（photo、doc）選到影片：被擋、講白話，不佔一列', async () => {
   setF(); store = {};

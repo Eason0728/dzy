@@ -55,6 +55,7 @@ const ERR = {
   disk_full: '伺服器空間不足，請通知系統管理者',
   forbidden: '你的帳號不能上傳檔案',
   unauthorized: '登入過期了，請重新登入後再傳',
+  upload_expired: '這個檔案放太久沒傳完，已經取消。請再按一次上傳，會從頭開始傳。',
   busy: '系統忙碌中，等一下再按「重傳這張」',
   network: '網路不穩，沒傳上去。按「重傳這張」會接著傳，不用重來'
 };
@@ -248,6 +249,7 @@ export async function uploadFile(file, opts) {
     sess.sent = {};
   }
   const put = (body) => postRetry('eng-file-put', body, sess.kind === 'video' ? VIDEO_PUT_PER_MIN : PARTS_PER_MIN);   // 影片放慢到每分鐘 40 段，照片與 PDF 照舊 80
+  const restart = () => { sess.id = ''; sess.sent = {}; };      // 丟掉 mini 端的舊階段：下次按上傳從 begin 開始（檔案內容還在 sess.bytes）
   const prog = () => { if (typeof o.onProgress === 'function') o.onProgress({ sent: Object.keys(sess.sent).length, total: sess.parts }); };
   const slice = (n) => sess.bytes.subarray(n * PART_BYTES, Math.min(sess.size, (n + 1) * PART_BYTES));
   const finishOk = (d) => { sess.done = { id: d.id, bytes: d.bytes }; return { ok: true, id: d.id, name, bytes: d.bytes != null ? d.bytes : sess.size }; };
@@ -272,6 +274,7 @@ export async function uploadFile(file, opts) {
       const r = await put({ op: 'part', id: sess.id, n, b64: b64Of(slice(n)) });
       if (!r.ok) {
         if (r.error === 'forbidden') { sess.id = ''; }   // 上傳階段不見了：下次從頭開始
+        if (r.error === 'upload_expired') restart();
         return r;
       }
       sess.sent[n] = true; prog();
@@ -288,7 +291,7 @@ export async function uploadFile(file, opts) {
     if (!r.ok) return fail(r.error);
     e = await put({ op: 'end', id: sess.id });
   }
-  if (!e.ok) { if (e.error === 'file_invalid') { sess.id = ''; sess.sent = {}; } return fail(e.error); }
+  if (!e.ok) { if (e.error === 'file_invalid' || e.error === 'upload_expired') restart(); return fail(e.error); }
   return finishOk(e.data);
 }
 
