@@ -4,7 +4,7 @@
 
 後端是本機真的損益後端（pnl_backend.mjs，PNL_E2E_MZT=1），全部假資料假金鑰：
   墨竹亭（S21）A001 備註帶收款別附記 → 八列；點開看 A001 那筆（不顯示附記段）、換列、關閉；光復仍是五列；手機不橫向捲動；
-  作廢系統那筆 → 回到一般列、面板還在。
+  A001 取值方式不是匯入／公式時，八列面板的「再加一筆」送出的科目仍是 A001；作廢系統那筆 → 回到一般列、面板還在。
 分支測試時用環境變數 PNL_AUTO_DIR、DZY_KIT_DIR 指到要測的後端；PNL_SHOTS 指定資料夾就留截圖。
 """
 import os
@@ -116,6 +116,52 @@ def run():
             mb.wait_for_selector(panel)
             check(wide(mb) <= 0, '手機點開面板：沒有橫向捲動')
             shot(mb, '44-墨竹亭-面板-手機', False)
+            # A001 的取值方式被改成手動：八列面板會出現「再加一筆」，送後端的科目要是 A001，不是列代號 A001-lp（假的回應擋下，不寫資料）
+            import pnl_mock
+            real, sent = pnl_mock.proxy, []
+
+            def manual_a001(x):
+                if isinstance(x, dict):
+                    if x.get('acc_id') == 'A001' and 'mode' in x:
+                        x['mode'] = '手動'
+                    for v in x.values():
+                        manual_a001(v)
+                elif isinstance(x, list):
+                    for v in x:
+                        manual_a001(v)
+                return x
+
+            def fake(m, body):
+                if body.get('action') == 'addEntry':
+                    sent.append(body['payload']['entry']['acc_id'])
+                    return 200, {'ok': False, 'error': 'BAD_INPUT', 'message': '測試擋下'}
+                status, res = real(m, body)
+                return status, manual_a001(res)
+
+            pnl_mock.proxy = fake
+            try:
+                ed = new_page()
+                ed.click('[data-nav="pnl"]')
+                settle(ed)
+                go(ed, 'S21')
+                ed.click(row('A001-lp') + ' [data-act="open"]')
+                ed.wait_for_selector(panel + ' [data-role="pm-form"]')
+                ed.fill(panel + ' [data-role="pm-amount"]', '100')
+                ed.click(panel + ' [type="submit"]')
+                ed.wait_for_selector(panel + ' [data-role="pm-err"]:has-text("測試擋下")')
+                check(sent == ['A001'], '八列面板再加一筆：送出的科目是 A001：%s' % sent)
+                ed.click(panel + ' [data-act="close"]')
+                one = ed.locator(group('食材') + '[data-role="pm-row"] [data-act="open"]').first
+                acc = one.get_attribute('data-acc')
+                one.click()
+                ed.fill(panel + ' [data-role="pm-amount"]', '100')
+                ed.click(panel + ' [type="submit"]')
+                ed.wait_for_selector(panel + ' [data-role="pm-err"]:has-text("測試擋下")')
+                check(sent[1:] == [acc], '一般列再加一筆：送出的科目是那一列：%s／%s' % (sent, acc))
+                ed.context.close()
+            finally:
+                pnl_mock.proxy = real
+
             pg.bring_to_front()
             go(pg, 'S21')
             pg.click(row('A001-ue') + ' [data-act="open"]')

@@ -405,7 +405,7 @@ export function mountMonth(el, ctx) {
       <div class="pm-acts"><button type="submit" class="btn btn-primary">存檔</button><button type="button" class="btn soft" data-act="close">關閉</button></div></form>`
     : `<div class="pm-acts"><button type="button" class="btn soft" data-act="close">關閉</button></div>`}
       ${editable ? (r.custom ? customHtml(r.name, r) : itemActions(r).length ? listItemHtml(r) : '') : ''}`;
-    openSlot({ kind: 'panel', id, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
+    openSlot({ kind: 'panel', id, acc, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
       fill() {
         const box = this.el.querySelector('[data-role="pm-entries"]');
         box.innerHTML = targets.map((t) => {
@@ -424,7 +424,7 @@ export function mountMonth(el, ctx) {
     if (amt.empty || amt.error) { err.textContent = amt.error || '請輸入金額'; f('pm-amount').focus(); return; }
     const v = validateAdd(amt.amount, f('pm-split').value.normalize('NFKC'));
     if (!v.ok) { err.textContent = v.error; return; }
-    const store = sel.store, month = sel.month, id = f('pm-which') ? f('pm-which').value : slot.id, file = f('pm-file').files[0];
+    const store = sel.store, month = sel.month, id = f('pm-which') ? f('pm-which').value : slot.acc, file = f('pm-file').files[0];
     const btn = form.querySelector('[type=submit]');
     form.dataset.busy = '1'; btn.disabled = true;
     try {
@@ -560,7 +560,7 @@ export function mountMonth(el, ctx) {
   }
 
   async function itemOp(op) {
-    const s = slot, base = { store_id: sel.store, month: sel.month, acc_id: s.id, op };
+    const s = slot, base = { store_id: sel.store, month: sel.month, acc_id: s.acc || s.id, op };
     if (op === 'rename') {
       const name = s.el.querySelector('[data-role="pm-rename"]').value.trim();
       if (!name || name === s.name) return;

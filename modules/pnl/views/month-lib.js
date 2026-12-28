@@ -140,7 +140,8 @@ function paySplit(data, vals) {
   const live = (data.entries || []).filter((e) => e.void !== true && POS_REV_IDS.indexOf(e.acc_id) !== -1);
   const machine = live.filter((e) => e.acc_id === 'A001' && e.source === POS_SOURCE);
   if (machine.length !== 1) return null;
-  if (live.some((e) => e.source !== POS_SOURCE && Number(e.amount) !== 0)) return null;   // 有人工金額就不分
+  // 有人工金額就不分。A002～A005 那幾列換八列時會被拿掉，所以連人工 0 元（確認為0）也不分，不然看不到、也作廢不了
+  if (live.some((e) => e.source !== POS_SOURCE && (e.acc_id !== 'A001' || Number(e.amount) !== 0))) return null;
   const pay = parsePay11(machine[0].note);
   if (!pay || PAY11_KEYS.reduce((t, k) => t + cents(pay[k]), 0) !== cents(POS_REV_IDS.reduce((t, id) => t + num(vals[id]), 0))) return null;
   return { pay, count: live.filter((e) => e.acc_id === 'A001').length };

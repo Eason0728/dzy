@@ -255,7 +255,11 @@ t('收款別：任何一個條件不成立就照舊五列（自己的清單、�
   assertFive(mzt('days_covered=2；墨竹亭每日營收表', 22500), '沒有附記');
   assertFive(mzt(MZT_NOTE, 22500, { entries: [E('A002', 1, '手動', { row_id: 'h' })] }), 'A002 有人工金額');
   assertFive(mzt(MZT_NOTE, 22500, { entries: [E('A001', 5000, '匯入:T01', { row_id: 'h' })], accounts: {} }), 'A001 有人工匯入');
-  assert.ok(revRows(build(mzt(MZT_NOTE, 22500, { entries: [E('A002', 0, '確認為0', { row_id: 'h' })] }))).every((r) => r.id.startsWith('A001-')), '人工 0 元不算');
+  // A002～A005 會被整列拿掉：有人工明細（含 0 元）就不換，不然看不到、也作廢不了
+  ['A002', 'A003', 'A004', 'A005'].forEach((id) => ['確認為0', '手動', '匯入:T01'].forEach((src) => assertFive(mzt(MZT_NOTE, 22500, { entries: [E(id, 0, src, { row_id: 'h' })] }), id + ' ' + src + ' 0 元')));
+  // A001 的人工 0 元照樣分列（點任一列都看得到那筆）；作廢掉的人工明細不算
+  assert.deepEqual(revRows(build(mzt(MZT_NOTE, 22500, { entries: [E('A001', 0, '確認為0', { row_id: 'h' })] }))).map((r) => r.id), EIGHT, 'A001 人工 0 元');
+  assert.deepEqual(revRows(build(mzt(MZT_NOTE, 22500, { entries: [E('A002', 0, '確認為0', { row_id: 'h', void: true })] }))).map((r) => r.id), EIGHT, '作廢的不算');
   assertFive(mzt(MZT_NOTE, 22501), '加總少 1 元');
   assertFive(mzt(MZT_NOTE, 22500.01), '加總差 1 分');
   // 店家有人工營收、機器讓位（沒有機器營收列）＝五列原名
