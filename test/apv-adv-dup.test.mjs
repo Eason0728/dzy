@@ -228,4 +228,102 @@ function tab(app, draft, edit) {
   ok(errText({ error: 'file_invalid' }) === '照片格式不對，請重新拍一張' && errText({ error: 'file_invalid', data: { message: '檔案種類不符' } }) === '照片格式不對，請重新拍一張', 'E 其他 file_invalid 的字樣不變');
 }
 
+// ===== F. N1：送完之後送件人調職，原封不動重送不能變成衝突（外部審查第 2 輪） =====
+/** 調職：改名單那一列的單位／部門／職稱（後端每次請求重讀） */
+function move(app, unit, title, dept) {
+  const C = app.sb.STF_COL, row = app.sheets.staff._data.find((r) => r[C.emp_no] === WHO);
+  row[C.unit] = unit; row[C.title] = title; row[C.dept] = dept || '';
+}
+const own = (app) => post(app, WHO, 'apvCostUnits', {}).data.own.unit;
+/** 對同一個 client_id 逐個重送：want＝'same'（回原單）或 'clash'（衝突）；兩種都不准寫任何東西 */
+function resend(app, label, id, first, files, stored, cases) {
+  for (const [name, unit, want] of cases) {
+    const b4 = snap(app);
+    const r = submit(app, id, BODY({ cost_unit: unit }), files);
+    const good = want === 'same' ? r.ok && r.data.id === first.data.id && (r.data.cost_unit || '') === stored : r.ok === false && r.error === CODE && r.id === first.data.id;
+    ok(good && snap(app) === b4, `${label}：${name} → ${want === 'same' ? '回原單' : '衝突'}`, r);
+  }
+}
+{
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY({ cost_unit: OWN }), f);
+  move(app, 'ck', 'rdd');
+  ok(first.ok && own(app) === 'ck', 'F1 前置：原單歸自己（畫面帶了自己的代碼），之後調到中央工廠', first);
+  resend(app, 'F1 原單歸自己後調職', id, first, f, '', [['原封不動（帶舊單位代碼）', OWN, 'same'], ['沒帶欄位', undefined, 'same'], ['空字串', '', 'same'],
+    ['帶現在的自己單位（畫面預設的「我的單位」）', 'ck', 'same'], ['真的改到別店', 'mzt-js', 'clash']]);
+  ok(submit(app, id, BODY({ cost_unit: OWN, amount: 777 }), f).error === CODE, 'F1 調職後金額不同照樣衝突');
+  ok(forms(app).length === 1 && formRow(app, first.data.id).unit === OWN, 'F1 原單沒被改、沒多一張');
+}
+{
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY(), f);
+  move(app, 'mzt-js', 'sm');
+  ok(first.ok && own(app) === 'mzt-js', 'F2 前置：原單替金山代墊，之後調進金山', first);
+  resend(app, 'F2 原單歸別店、調進那家店', id, first, f, 'mzt-js', [['原封不動', 'mzt-js', 'same'], ['沒帶欄位（那家店現在就是自己單位）', undefined, 'same'],
+    ['改回舊單位', OWN, 'clash'], ['改到別店', 'mala-gf', 'clash']]);
+}
+{
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY(), f);
+  move(app, 'ck', 'rdd');
+  resend(app, 'F3 原單歸別店、調到第三個單位', id, first, f, 'mzt-js', [['原封不動', 'mzt-js', 'same'], ['沒帶欄位', undefined, 'clash'], ['改到新單位', 'ck', 'clash'], ['改回舊單位', OWN, 'clash']]);
+}
+{
+  // 舊單：沒有 cost_unit（開關關時送的，payload 沒這個鍵）
+  const app = make();
+  app.props.APV_ADV_COST_UNIT_ON = '';
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY({ cost_unit: undefined }), f);
+  app.props.APV_ADV_COST_UNIT_ON = '1';
+  move(app, 'ck', 'rdd');
+  resend(app, 'F4 舊單（無 cost_unit）調職後', id, first, f, '', [['沒帶欄位', undefined, 'same'], ['帶舊單位代碼', OWN, 'same'], ['帶新單位代碼', 'ck', 'same'], ['改到別店', 'mzt-js', 'clash']]);
+}
+{
+  // 退回再送會把 apv_forms.unit 換成再送當時的單位
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY({ cost_unit: OWN }), f);
+  const cand = app.sb.apvReadForms_().find((x) => x.f.id === first.data.id).f.route.steps[0].candidates;
+  const who = (cand && cand[0] && (cand[0].emp || cand[0])) || 'DZY905';
+  const dec = decide(app, who, first.data.id, 'reject', '重附');
+  resend(app, 'F5 退回再送前（沒調職）', id, first, f, '', [['原封不動', OWN, 'same']]);
+  move(app, 'ck', 'rdd');
+  const again = post(app, WHO, 'apvResubmit', { id: first.data.id, rev: 1, step: null, body: BODY({ cost_unit: undefined }), files: f });
+  ok(dec.ok && again.ok && formRow(app, first.data.id).unit === 'ck', 'F5 前置：退回 → 調職 → 修改再送，單上的單位換成新的', [dec, again]);
+  // 已知限制：更早的送件單位沒有另外記，認不出來 → 衝突（會告訴他原單號，不會默默多開一張）
+  resend(app, 'F5 再送過又調職', id, first, f, '', [['沒帶欄位', undefined, 'same'], ['帶現在的單位', 'ck', 'same'], ['帶最早的單位（已知限制）', OWN, 'clash']]);
+}
+
+// ===== G. N2：重送的歸屬單位型別要跟首次送件一樣檢查 =====
+for (const orig of [OWN, 'mzt-js']) {
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  submit(app, id, BODY({ cost_unit: orig }), f);
+  const fresh = submit(app, cid(), BODY({ cost_unit: [orig] }), [upload(app, WHO)]);
+  ok(fresh.ok === false && fresh.error === 'bad_request' && String(fresh.message).includes('費用歸屬單位'), `G 首次送件傳陣列會擋（${orig}）`, fresh);
+  for (const [name, v] of [['單元素陣列', [orig]], ['物件', { unit: orig }], ['數字', 1], ['布林', false]]) {
+    const b4 = snap(app);
+    const r = submit(app, id, BODY({ cost_unit: v }), f);
+    ok(r.ok === false && r.error === fresh.error && r.message === fresh.message && r.id === undefined && snap(app) === b4, `G ★重送傳${name}（原單 ${orig}）→ 與首次送件同一個錯誤、不回原單`, r);
+  }
+  const nul = submit(app, id, BODY({ cost_unit: null }), f);
+  ok(orig === OWN ? nul.ok : nul.error === CODE, `G null 照舊當作沒帶（原單 ${orig}）`, nul);
+}
+
+// ===== H. 前端：調進原單歸屬的那家店後再問，回應的單位就是自己單位，不能跳「請撤回重送」 =====
+{
+  const app = make();
+  const es = fromDraft(draftOf([newEntry(cid(), BODY({ amount: '111' }))]));
+  const files = [upload(app, WHO)];
+  const send = (e) => post(app, WHO, 'apvSubmit', batch.payloadOf(e, entryBody(e, { fileCount: 1, withCost: true, own: own(app) }).body, files));
+  await runBatch(es, { send: async (e) => { send(e); return { ok: false, error: '請求逾時，請稍後再試' }; }, chosenOf: () => 'mzt-js', filesOf: () => files });
+  ok(es[0].status === 'unsure' && forms(app).length === 1, 'H 前置：收下了但回應遺失', es[0]);
+  move(app, 'mzt-js', 'sm');
+  await runBatch(es, { send: async (e) => send(e), chosenOf: () => '', echoOf: (code) => (code === 'mzt-js' ? '' : code), filesOf: () => files });
+  ok(es[0].status === 'sent' && !es[0].msg && forms(app).length === 1, 'H ★調進金山後再問：已送出、沒有警示、沒多一張', es[0]);
+}
+
 done();

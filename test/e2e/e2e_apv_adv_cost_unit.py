@@ -633,6 +633,101 @@ def main():
             check(not errors and not two.leaked, '衝突流程沒有頁面錯誤、沒有流出請求：%s %s' % (errors, two.leaked))
             ctx.close()
 
+            # ── ⑪ 單張結果未確認後轉多張：鎖住的第 1 筆用送出當時的內容（N3）；調職後再問不跳假警示（N1） ──
+            three = CostMock(base)
+            ctx, c, errors = open_page(browser, three, base, 'boss')
+
+            def wipe():   # 先離開送單畫面（離開時會補存草稿）再清
+                c.evaluate("location.hash = '#/approvals/mine'")
+                c.wait_for_timeout(500)
+                clear_storage(c)
+            
+            def unsure_single(amount):
+                to_submit(c)
+                c.wait_for_selector('[data-act="add-entry"]', timeout=8000)
+                fill_single(c, amount, '原本送出的說明')
+                c.select_option('#f-cost', 'mzt-js')
+                press_send(c)
+                c.wait_for_function("() => document.querySelector('[data-role=\"send-msg\"]').innerText !== ''", timeout=8000)
+
+            def locked_first(amount, label):
+                r = rows(c).nth(0)
+                text = r.inner_text()
+                check(statuses(c)[0] == 'unsure' and r.locator('input, select, textarea').count() == 0 and ('NT$ %s' % amount) in text and '原本送出的說明' in text, '★%s：第 1 筆鎖住、是當時送出的內容' % label)
+
+            def send_both(label, made0, amount):
+                fill_row(c, 1, '40', 'mala-gf')
+                c.click('[data-act="send"]')
+                c.wait_for_timeout(1200)
+                if c.locator('.dialog-actions').count() == 0:
+                    check(False, '★%s：整批送得出去（卡住：%s）' % (label, c.inner_text('[data-role="send-msg"]')))
+                else:
+                    dialog_button(c, '確定送出')
+                    c.wait_for_timeout(1500)
+                    got = [f['amount'] for f in three.made()[made0:]]
+                    check(c.locator('[data-role="apv-card"]').count() > 0 and got == [amount, 40] and drafts(c) is None, '★%s：兩張各一次、沒有衝突或重複：%s' % (label, got))
+                wipe()
+
+            made0 = len(three.made())
+            three.plan = ['lost']
+            unsure_single('320')
+            c.fill('#f-amount', '')
+            c.fill('#f-desc', '')
+            c.click('[data-act="add-entry"]')
+            locked_first('320', '清掉金額與說明後再加一筆')
+            check('保留當時送出的內容' in rows(c).nth(0).inner_text(), '有改過就講明保留的是送出的那份')
+            send_both('清掉欄位後（原本已收下）', made0, 320)
+
+            made0 = len(three.made())
+            three.plan = ['drop']
+            unsure_single('330')
+            c.fill('#f-amount', '999')
+            c.click('[data-act="add-entry"]')
+            locked_first('330', '改了金額後再加一筆')
+            send_both('改了金額（原本沒收到）', made0, 330)
+
+            made0 = len(three.made())
+            three.plan = ['lost']
+            unsure_single('340')
+            c.set_input_files('[data-role="photo-file"]', PHOTO)
+            c.wait_for_selector('[data-role="photo-picker"] img[alt="照片 2"]', timeout=8000)
+            c.click('[data-act="add-entry"]')
+            locked_first('340', '多加一張照片後再加一筆')
+            send_both('多加照片（原本已收下）', made0, 340)
+
+            # 重送拿到「確定沒收到」的回應 → 解除未確認，改好的內容照常帶進第 1 筆、可改
+            three.plan = ['drop', 'bad']
+            unsure_single('350')
+            press_send(c)
+            c.wait_for_function("() => document.querySelector('[data-role=\"send-msg\"]').innerText.indexOf('不在你負責') !== -1", timeout=8000)
+            c.fill('#f-amount', '360')
+            c.click('[data-act="add-entry"]')
+            check(statuses(c)[0] != 'unsure' and rows(c).nth(0).locator('[data-bf="amount"]').count() == 1 and rows(c).nth(0).locator('[data-bf="amount"]').input_value() == '360',
+                  '★確定沒收到之後：第 1 筆可改、是改好的內容：%s' % statuses(c))
+            settle(c)
+            wipe()
+
+            # 調進原單歸屬的那家店之後，重新整理再問
+            to_submit(c)
+            c.wait_for_selector('[data-act="add-entry"]', timeout=8000)
+            fill_single(c, '70')
+            c.click('[data-act="add-entry"]')
+            fill_row(c, 1, '80', 'mzt-js')
+            three.plan = ['ok', 'lost', 'drop']
+            press_send(c)
+            c.wait_for_function("() => document.querySelectorAll('[data-role=\"adv-entry\"][data-status=\"unsure\"]').length === 1 && !document.querySelector('[data-role=\"send-btn\"]').disabled", timeout=10000)
+            made1 = len(three.made())
+            three.apv_state['cost_by']['boss'] = {'on': True, 'own': UNITS[0], 'units': UNITS[1:]}
+            c.reload()
+            c.wait_for_selector('[data-role="adv-entry"]', timeout=10000)
+            settle(c)
+            press_send(c)
+            c.wait_for_timeout(1500)
+            check(c.locator('[data-role="apv-card"]').count() > 0 and c.locator('[data-role="adv-entry"][data-status="warn"]').count() == 0 and len(three.made()) == made1,
+                  '★調進金山後再問：已送出、不叫他撤回重送：%s' % (statuses(c) if c.locator('[data-role="adv-entry"]').count() else ''))
+            check(not errors and not three.leaked, '轉多張流程沒有頁面錯誤、沒有流出請求：%s %s' % (errors, three.leaked))
+            ctx.close()
+
             # ── ⑥ 匯款清單、月底清單 ────────────────────────
             class ListMock(CostMock):
                 def apv_action(self, action, payload, token=''):

@@ -529,9 +529,9 @@ function apvCostUnitsOf_(c, p) {
  */
 function apvCostUnitCheck_(c, raw, existing) {
   var prior = existing ? apvCostUnitRaw_(existing) : '';
-  if (raw === undefined || raw === null) raw = prior;
-  if (typeof raw !== 'string') return apvFail_('bad_request', '欄位「費用歸屬單位」格式錯誤');
-  var unit = raw.trim();
+  var bad = apvCostUnitTypeErr_(raw);
+  if (bad) return bad;
+  var unit = apvStr_(raw === undefined || raw === null ? prior : raw);
   if (unit === '' || unit === c.me.unit) return { ok: true, unit: '' };
   if (unit !== prior && !apvCostUnitOn_()) return apvFail_('bad_request', '目前不能替別的單位代墊，請重新整理畫面再送');
   if (apvCostUnitsOf_(c, c.me).indexOf(unit) === -1) {
@@ -539,6 +539,10 @@ function apvCostUnitCheck_(c, raw, existing) {
     return apvFail_('bad_request', (u ? '「' + u.name + '」' : '選的單位') + '不在你負責的範圍，請重新選費用歸屬單位');
   }
   return { ok: true, unit: unit };
+}
+/** 歸屬單位的型別檢查（首次送件與重送比對共用）：不是字串回錯誤；undefined／null＝沒帶，回 null */
+function apvCostUnitTypeErr_(raw) {
+  return raw === undefined || raw === null || typeof raw === 'string' ? null : apvFail_('bad_request', '欄位「費用歸屬單位」格式錯誤');
 }
 
 /** action apvCostUnits：送單畫面用（純讀取）。{on, own, units:[{unit, unit_name, brand_name, pnl}]}；units 不含自己單位，空＝畫面不出現這個欄位。pnl:false＝那個單位沒有損益表 */
@@ -1145,7 +1149,11 @@ function handleApvSubmit_(token, payload) {
   var forms = apvReadForms_();
   for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id 回原單
     if (forms[i].f.sender === c.me.emp && forms[i].f.client_id === clientId) {
-      if (type === 'advance' && !apvSameAdvance_(c, forms[i].f, payload)) return apvDupMismatch_(forms[i].f.id);   // 內容不同不是重送：不寫、不改原單
+      if (type === 'advance') {
+        var badUnit = apvCostUnitTypeErr_((payload.body || {}).cost_unit);   // 型別不對：照首次送件的錯誤回，不進比對
+        if (badUnit) return badUnit;
+        if (!apvSameAdvance_(c, forms[i].f, payload)) return apvDupMismatch_(forms[i].f.id);   // 內容不同不是重送：不寫、不改原單
+      }
       return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f)) };
     }
   }
@@ -1190,15 +1198,23 @@ function apvSameAdvance_(c, f, payload) {
     if (sameId) { cat = sameId; note = ''; }
   }
   var money = apvCalcAmount_('advance', { amount: b.amount });
-  var unit = apvStr_(b.cost_unit);
-  if (unit === c.me.unit) unit = '';
   if (!money.ok || money.amount !== Number(was.amount) || b.spend_date !== was.spend_date || cat !== was.category || note !== (was.category_note || '')
-    || apvText_(b.desc, 1, 200) !== was.desc || unit !== apvStr_(was.cost_unit)) return false;
+    || apvText_(b.desc, 1, 200) !== was.desc || !apvSameCostUnit_(c, f, apvStr_(b.cost_unit), apvStr_(was.cost_unit))) return false;
   var files = apvFileIds_(payload.files, APV_FILE_MAX_PER_FORM);
   if (files && !files.length) files = apvFileIds_(payload.sent_files, APV_FILE_MAX_PER_FORM);
   if (files === null) return false;
   if (!files.length || !first) return true;
   return files.slice().sort().join() === (apvParseJson_(first.o.files_json, []) || []).slice().sort().join();
+}
+/**
+ * 重送帶的歸屬單位（now）跟原單存的（was）是不是同一件事。送完之後送件人可能調職，「歸自己單位」要認原單當時的單位：
+ * - 原單沒存 cost_unit（歸自己）：沒帶、原單當時的單位（f.unit）、現在的自己單位（畫面預設自動帶的「我的單位」）都算相同。
+ * - 原單存了別的單位：帶同一個才相同；沒帶只有在那個單位現在就是自己單位（調職調進那裡）時算相同。
+ * f.unit 在「退回再送」時會換成再送當時的單位：再送過又調職的單，更早的單位認不出來（回衝突並帶原單號，不會多開單）。
+ */
+function apvSameCostUnit_(c, f, now, was) {
+  if (was) return now === was || (!now && was === c.me.unit);
+  return !now || now === c.me.unit || now === f.unit;
 }
 /** 回應帶原單號（前端拿來告訴使用者是哪一張）；舊畫面只會顯示 message */
 function apvDupMismatch_(id) {

@@ -94,11 +94,17 @@ def cost_of(st, who):
 def adv_key(st, payload, who):
     """個人代墊「是不是同一件事」的比對欄位（後端 apvSameAdvance_ 的簡化版）：回 (欄位, 照片檔號)"""
     b = payload.get('body') or {}
-    unit = b.get('cost_unit') or ''
-    if unit == cost_of(st, who)['own']['unit']:
-        unit = ''
-    key = (b.get('spend_date'), b.get('amount'), b.get('category'), ' '.join((b.get('category_note') or '').split()), (b.get('desc') or '').strip(), unit)
+    key = (b.get('spend_date'), b.get('amount'), b.get('category'), ' '.join((b.get('category_note') or '').split()), (b.get('desc') or '').strip())
     return key, sorted(payload.get('files') or payload.get('sent_files') or [])
+
+
+def same_unit(st, payload, who, stored, own_then):
+    """歸屬單位比對（後端 apvSameCostUnit_）：stored＝原單存的別單位（''＝歸自己），own_then＝送出當時的自己單位"""
+    now = (payload.get('body') or {}).get('cost_unit') or ''
+    own = cost_of(st, who)['own']['unit']
+    if stored:
+        return now == stored or (not now and stored == own)
+    return not now or now in (own, own_then)
 
 
 def dispatch(st, action, payload, who):
@@ -167,7 +173,7 @@ def dispatch(st, action, payload, who):
             first = st.get('sent', {}).get(cid)
             if payload.get('type') == 'advance' and first:
                 key, files = adv_key(st, payload, who)
-                if key != first[0] or (files and files != first[1]):
+                if key != first[0] or (files and files != first[1]) or not same_unit(st, payload, who, first[2], first[3]):
                     return {'ok': False, 'error': 'duplicate_mismatch', 'id': f['id'], 'message': '這筆已用不同內容送過（單號 %s），這次的內容沒有送出' % f['id']}
             echo = {'cost_unit': f['cost_unit']['unit']} if f.get('cost_unit') else {}
             return {'ok': True, 'data': dict({'id': f['id'], 'status': f['status'], 'route': f['route']}, **echo)}
@@ -194,7 +200,7 @@ def dispatch(st, action, payload, who):
         st['client_ids'][cid] = f
         st.setdefault('bound', set()).update(payload.get('files') or [])
         if t == 'advance':
-            st.setdefault('sent', {})[cid] = adv_key(st, payload, who)
+            st.setdefault('sent', {})[cid] = adv_key(st, payload, who) + (cu if other else '', cost['own']['unit'])
         echo = {'cost_unit': cu} if other else {}
         return {'ok': True, 'data': dict({'id': f['id'], 'status': 'signing', 'route': f['route']}, **echo)}
     if action == 'apvResubmit':

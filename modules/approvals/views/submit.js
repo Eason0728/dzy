@@ -59,6 +59,7 @@ export function mountSubmit(el, ctx) {
   let batch = null;       // 一次多張：每筆（adv-batch.js）；null＝單筆，畫面與流程同以前
   let singleUnsure = false;   // 單筆送出後不確定有沒有送出（之後按「再加一筆」，第 1 筆要鎖住）
   let singleSent = [];        // 那次不確定的送出帶的照片檔號（變成第 1 筆時帶過去，給後端比對）
+  let singleSentForm = null;  // 那次不確定的送出當下的欄位：變成第 1 筆時用這份，事後清掉或改掉的不算
   let singlePrevId = '';      // 單筆按過「另送一張」的原單號：照片要重附
   const pickers = new Map();  // 多張：client_id → 照片挑選器
 
@@ -453,9 +454,15 @@ export function mountSubmit(el, ctx) {
   function addEntry() {
     if (sending || !canAddEntry()) return;
     if (!batch) {   // 單筆 → 多張：第 1 筆沿用目前的內容、client_id 與照片
-      const v = collect();
+      const kept = singleUnsure ? singleSentForm : null;   // 未確認的那筆鎖住時保留送出當時的內容與照片
+      const v = kept || collect();
       const first = newEntry(clientId, { ...v, cost_unit: otherUnit(v.cost_unit) });
-      if (singleUnsure) { first.status = 'unsure'; first.msg = '不確定有沒有送出（連線逾時或中斷）'; first.sent_files = singleSent.slice(); }
+      if (singleUnsure) {
+        first.status = 'unsure';
+        first.msg = `不確定有沒有送出（連線逾時或中斷）${kept && JSON.stringify(collect()) !== JSON.stringify(kept) ? '；這一筆保留當時送出的內容' : ''}`;
+        first.sent_files = singleSent.slice();
+        if (picker && picker.ids().slice().sort().join() !== singleSent.slice().sort().join()) { picker.destroy(); picker = null; }   // 送出後換過照片：不帶進去，只拿當時的檔號比對
+      }
       if (picker) { pickers.set(first.client_id, picker); picker = null; }
       first.prev_id = singlePrevId;
       singlePrevId = '';
@@ -915,6 +922,7 @@ export function mountSubmit(el, ctx) {
       stop = (await runBatch(my, {
         send: (e) => ctx.api.call('approvals', 'apvSubmit', payloadOf(e, by.get(e).body, by.get(e).files)),
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
+        echoOf: (code) => (cost && cost.own && code === cost.own.unit ? '' : code),
         filesOf: (e) => by.get(e).files,
         onChange: (e) => onEntryChange(my, e),
         isAlive: () => alive && batch === my && type === 'advance'
@@ -977,6 +985,7 @@ export function mountSubmit(el, ctx) {
     msg.textContent = '';
     const b = build();
     if (b.error) { msg.textContent = b.error; ctx.ui.toast(b.error, 'warn'); return; }
+    const sentForm = type === 'advance' && !resub ? collect() : null;   // 跟 payload 同一刻的欄位（試算路線時畫面還能改）
     sending = true;
     try {
       const pv = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);   // 差旅單的路線跟著試算一起回來
@@ -1008,7 +1017,13 @@ export function mountSubmit(el, ctx) {
       if (!alive) return;
       if (!r || !r.ok) {
         if (r && r.error === DUP_CODE && !resub) { await singleConflict((r.data && r.data.id) || ''); return; }
-        if (type === 'advance' && !resub && classify(r, false) === 'unsure') { singleUnsure = true; singleSent = files.slice(); }
+        if (type === 'advance' && !resub) {
+          const kind = classify(r, singleUnsure);
+          if (kind === 'unsure') {
+            if (!singleUnsure || classify(r, false) === 'unsure') { singleSent = files.slice(); singleSentForm = sentForm; }
+            singleUnsure = true;
+          } else if (kind === 'failed') singleUnsure = false;   // 後端看過 client_id 才會回的錯誤＝確定沒收到
+        }
         const t = errText(r);
         msg.textContent = t;
         ctx.ui.toast(t, isConflict(r) ? 'warn' : 'danger');
