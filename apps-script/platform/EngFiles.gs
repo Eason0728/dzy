@@ -109,7 +109,7 @@ function engFilesRule_(kind, mime) {
   }
   return null;
 }
-function engFilesMimeOfExt_(ext) { return ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : 'image/jpeg'; }
+function engFilesMimeOfExt_(ext) { return ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : ext === 'mp4' ? 'video/mp4' : ext === 'mov' ? 'video/quicktime' : 'image/jpeg'; }
 
 function engFilesNewId_(existing) {
   var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
