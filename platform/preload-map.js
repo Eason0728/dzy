@@ -56,6 +56,7 @@ export const PRELOAD = {
   "modules/staff-shared/clock-lib.js",
   "modules/staff-shared/clock-ui.js",
   "modules/staff-shared/esc.js",
+  "modules/staff-shared/leave-checklist.js",
   "modules/staff-shared/org-fields.js",
   "modules/staff/index.js",
   "modules/staff/views/clockmap.js",
@@ -79,6 +80,7 @@ export const PRELOAD = {
   "modules/staff-shared/clock-lib.js",
   "modules/staff-shared/clock-ui.js",
   "modules/staff-shared/esc.js",
+  "modules/staff-shared/leave-checklist.js",
   "modules/staff-shared/org-fields.js",
   "modules/staff-shared/viewer.js"
  ],

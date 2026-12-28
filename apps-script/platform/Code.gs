@@ -24,7 +24,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   // 2026-11-06：新進同仁自行申請帳號（docs/self-apply/spec.md）；applySubmit／applyStatus 登入前不帶 token（同 claimLookup／claimSubmit）
   'applySubmit', 'applyStatus', 'applyApprove', 'applyReject',
   // 2026-10-13：員工名單統一（StaffClock.gs，契約 docs/personnel/master-data/api.md）；內部函式（結尾底線）不在這裡
-  'staffCreateByUnit', 'staffLeave', 'staffLeaveCancel', 'staffRename', 'staffReinstate', 'staffUnitList',
+  'staffCreateByUnit', 'staffLeave', 'staffLeaveCancel', 'staffLeaveChecklist', 'staffRename', 'staffReinstate', 'staffUnitList',
   'clockMapBuild', 'clockMapList', 'clockMapDecide', 'clockCandidateCreate', 'clockCandidateDismiss',
   'clockOutboxRetry', 'clockOutboxCancel', 'clockSetHome', 'clockOldHomeDecide', 'clockLink', 'clockJobStatus', 'clockAlerts', 'svcDirectory',
   // 2026-10-14：第 4 段，總部在主店補建打卡帳號（no_home_map 異常列）
@@ -266,6 +266,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'staffCreateByUnit': return handleStaffCreateByUnit_(token, payload);
     case 'staffLeave': return handleStaffLeave_(token, payload);
     case 'staffLeaveCancel': return handleStaffLeaveCancel_(token, payload);
+    case 'staffLeaveChecklist': return handleStaffLeaveChecklist_(token, payload);
     case 'staffRename': return handleStaffRename_(token, payload);
     case 'staffReinstate': return handleStaffReinstate_(token, payload);
     case 'staffUnitList': return handleStaffUnitList_(token, payload);

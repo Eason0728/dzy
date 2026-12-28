@@ -1903,6 +1903,24 @@ function apvDigest_() {
   return { count: rows.length, title: '表單簽核：' + rows.length + ' 張卡關', text: text };
 }
 
+/**
+ * 某同仁名下「輪到他簽」的張數，判定同 apvTodo 的「待我簽」。只讀、只回數字；沒建表回 null。
+ * self＝要他本人簽名的關（self_sign：不能改派，停用後單子變 exception）；other＝其餘（含個人代墊月底彙整清單）。
+ * 已停用、未開通的人不會是任何一關的簽核人 → 兩個都是 0。
+ */
+function apvPendingSignCounts_(emp) {
+  if (!apvReady_()) return null;
+  var c = apvEnter_Anon_();
+  var out = { self: 0, other: 0 };
+  var add = function (eff) {
+    if (!eff || eff.status !== 'signing' || !eff.candidates.some(function (p) { return p.emp === emp; })) return;
+    if (eff.route.steps[eff.index].role === 'self_sign') out.self++; else out.other++;
+  };
+  apvReadForms_().forEach(function (fr) { add(apvEffOf_(c, fr.f)); });
+  if (typeof apvAdvmLists_ === 'function') apvAdvmLists_().forEach(function (x) { add(apvAdvmEff_(c, x.o)); });
+  return out;
+}
+
 /** 摘要／對帳沒有登入者：只有組織與人員目錄（沒有 me） */
 function apvEnter_Anon_() {
   var d = apvDirectory_();

@@ -11,6 +11,7 @@
 
 import { esc } from './esc.js';
 import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './org-fields.js';
+import { showLeaveChecklist } from './leave-checklist.js';
 import {
   ymd, leaveMinDate, leaveDateError, leaveLabel, stoppedLabel, personActions, addFormErrors,
   pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText
@@ -112,6 +113,7 @@ async function openLeave(env, p) {
     if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '登記失敗，請稍後再試', 'danger'); continue; }
     ctx.ui.toast(`已登記：${leaveLabel(r.data.last_day || value)}`, 'ok');
     await env.reload();
+    showLeaveChecklist(env, Object.assign({}, p, { last_day: r.data.last_day || value }));   // 純提示，不等他關
     return true;
   }
 }

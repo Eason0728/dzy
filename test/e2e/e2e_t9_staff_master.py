@@ -342,6 +342,9 @@ def main():
             lead.fill('#lv-date', today_s)
             lead.click('.dialog .btn-primary:has-text("送出")')
             lead.wait_for_selector(row + ' [data-role="leave-tag"]')
+            lead.wait_for_selector('.dialog [data-role="leave-checklist-items"]')   # 離職提醒（e2e ㉟ 驗內容）
+            check(lead.locator('.dialog [data-item="payroll"]').count() == 1, '登記離職後跳「還要人工確認的事」')
+            lead.click('.dialog .btn:has-text("知道了")')
             check(m_d in lead.inner_text(row + ' [data-role="leave-tag"]'), '★名單顯示「%s」' % m_d)
             open_team_menu(lead, 'DZY031')
             check(lead.locator(row + ' [data-act="leave-cancel"]').count() == 1, '當天可撤銷 → 出現「撤銷離職」')
@@ -354,6 +357,9 @@ def main():
             lead.wait_for_selector('#lv-date')
             lead.click('.dialog .btn-primary:has-text("送出")')
             lead.wait_for_selector(row + ' [data-role="leave-tag"]')
+            lead.wait_for_selector('.dialog [data-role="leave-checklist-items"]')   # 離職提醒（e2e ㉟ 驗內容）
+            check(lead.locator('.dialog [data-item="payroll"]').count() == 1, '登記離職後跳「還要人工確認的事」')
+            lead.click('.dialog .btn:has-text("知道了")')
             check('打卡已停 0/1' in lead.inner_text(row), '還沒到 00:10 → 顯示「打卡已停 0/1」')
             mock.midnight()  # 隔天 00:10 每日同步
             lead.reload()
