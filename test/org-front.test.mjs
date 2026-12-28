@@ -206,7 +206,7 @@ const setF = (el, f) => { const n = new FakeNode(); n.attrs['data-f'] = f; el.qu
 
 // ── 2026-12-28：還沒開通但已有打卡對照的人，「改資料」多一句提醒（只提醒，送出內容不變） ──
 {
-  const HINT = '他已經有打卡帳號；改到另一個單位，系統會在新單位再開一個打卡帳號，原本那個改成支援。';
+  const HINT = '他已經有打卡帳號；改到另一家有打卡的單位，打卡主店會跟著換過去（那家還沒有他的帳號就新開一個），原本那個改成支援。';
   const BASE = { status: 'unclaimed', brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs', phone: '', address: '', birthday: '', extra_depts: [], extra_dept_names: [], flags: [] };
   const CLK = { clocks: [{ store_code: 'hq', store_name: '鼎兆元總部', emp_id: 'E01', role: 'home', roster_active: true }], clock_total: 1, clock_stopped: 0, clock_job: null };
   const NOCLK = { clocks: [], clock_total: 0, clock_stopped: 0, clock_job: null };
@@ -235,6 +235,8 @@ const setF = (el, f) => { const n = new FakeNode(); n.attrs['data-f'] = f; el.qu
   }, 'ok');
   const call = r4.ctx.calls.find((c) => c.action === 'staffEdit');
   ok(r4.html.includes(HINT) && call && JSON.stringify(Object.keys(call.payload).sort()) === JSON.stringify(['brand', 'dept', 'emp_no', 'title', 'unit']), 'U10 ★④有提醒時送出的請求仍只有 emp_no 與組織四欄', call);
+  const r5 = await openEdit(Object.assign({}, V1, { emp_no: 'DZY093', name: '測試辛', brand: '', unit: '', dept: '', title: '' }));
+  ok(r5.html.includes('這位同仁還沒開通') && !r5.html.includes('他已經有打卡帳號'), 'U11 ★還沒開通＋有打卡對照＋單位空白：不出現提醒（第一次填單位不會新開帳號）', r5.html);
 }
 
 // ── T5：切換組織 ──

@@ -997,9 +997,10 @@ export function mountList(el, ctx) {
     } else if (act === 'edit') {
       // 還沒開通（unclaimed）：只放品牌／單位／部門／職稱。姓名走「改姓名」；生日、手機、地址由本人第一次使用時填，這裡不放、也不送
       const unopened = p.status === 'unclaimed';
-      // 已有打卡對照的人改單位，後端會走調店流程（在新單位開打卡帳號）：按儲存前先講。clock_total＝confirmed 對照筆數
-      const clockHint = (Number(p.clock_total) || 0) > 0
-        ? '<p class="field-hint" data-role="unclaimed-clock-hint">他已經有打卡帳號；改到另一個單位，系統會在新單位再開一個打卡帳號，原本那個改成支援。</p>' : '';
+      // 已有打卡對照的人改單位，後端會走調店流程（換打卡主店，必要時新開帳號）：按儲存前先講。clock_total＝confirmed 對照筆數
+      // 原本單位空白的人第一次填單位走認領分支、不會新開帳號，所以不顯示
+      const clockHint = (Number(p.clock_total) || 0) > 0 && p.unit
+        ? '<p class="field-hint" data-role="unclaimed-clock-hint">他已經有打卡帳號；改到另一家有打卡的單位，打卡主店會跟著換過去（那家還沒有他的帳號就新開一個），原本那個改成支援。</p>' : '';
       const body = domOf(unopened
         ? `${orgFieldsHtml('ed')}<p class="field-hint" data-role="unclaimed-hint">這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。</p>${clockHint}`
         : `${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}

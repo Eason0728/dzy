@@ -194,7 +194,7 @@ def main():
                 sp.locator('[data-role="panel"] [data-act="edit"][data-emp="DZY066"]').click()
                 sp.wait_for_selector('.dialog', timeout=5000)
                 hint = sp.locator('.dialog [data-role="unclaimed-clock-hint"]')
-                check(hint.count() == 1 and hint.is_visible() and '他已經有打卡帳號' in hint.inner_text(), '⑥%d 寬有打卡對照的未開通「改資料」顯示打卡帳號提醒' % vw)
+                check(hint.count() == 1 and hint.is_visible() and hint.inner_text().strip() == '他已經有打卡帳號；改到另一家有打卡的單位，打卡主店會跟著換過去（那家還沒有他的帳號就新開一個），原本那個改成支援。', '⑥%d 寬有打卡對照的未開通「改資料」顯示打卡帳號提醒' % vw)
                 dbox = sp.locator('.dialog').first.bounding_box()
                 hbox = hint.bounding_box()
                 check(dbox['x'] >= 0 and dbox['x'] + dbox['width'] <= vw + 1 and hbox['x'] >= dbox['x'] and hbox['x'] + hbox['width'] <= dbox['x'] + dbox['width'] + 1,
