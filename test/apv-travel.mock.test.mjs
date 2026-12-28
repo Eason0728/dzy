@@ -325,6 +325,16 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(q.data.calc.totals.total === bodyOf(app, r.data.id).totals.total, 'B1 試算與送單同一支計算（合計相同）');
 }
 
+// 同一個 client_id 重送（2026-12-29）：個人代墊改成會比內容，差旅單不比、行為不變
+{
+  const app = newApp();
+  const { body } = ex1852(app);
+  const id = newCid();
+  const a = sendT(app, 'DZY901', body, { client_id: id }), before = countRows(app);
+  const b = sendT(app, 'DZY901', body, { client_id: id }), c = sendT(app, 'DZY901', Object.assign({}, body, { desc: '改過的事由' }), { client_id: id });
+  ok(a.ok && b.ok && c.ok && b.data.id === a.data.id && c.data.id === a.data.id && countRows(app) === before, 'A 差旅單重送同一個 client_id：回原單、不寫任何表', [a, b, c]);
+}
+
 // ============================================================
 // C. 收據必附（停車、大眾運輸、計程車）；照片身分與重複
 // ============================================================
