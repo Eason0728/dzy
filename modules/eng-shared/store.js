@@ -33,7 +33,7 @@ const ERR_TEXT = {
   not_signed: '加盟主還沒簽回，不能通知廠商', earlier_open: '前面還有站沒完成，不能標開幕', opened_locked: '已經標開幕了，要先取消開幕才能改前面的站', bad_date: '日期不對', bad_state: '現在這個狀態不能做這件事',
   ops_text_leak: '這一句營運部看得到，不能寫金額、電話、加盟主姓名或廠商名', fin_text_leak: '這一句財務部看得到，不能寫加盟主姓名或電話',
   amount_invalid: '金額要填整數元', bad_amount: '這樣改會讓預估總額變成負的', file_invalid: '檔案不對，請重新上傳', test_rows_left: '還有測試資料沒清掉',
-  already_live: '已經開始正式使用了'
+  already_live: '已經開始正式使用了', stmt_locked: '這個專案的費用已經列在確認過的對帳單，要先作廢那張對帳單才能改門市'
 };
 
 /** 平台回應 → 統一格式 */

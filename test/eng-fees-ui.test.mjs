@@ -323,6 +323,13 @@ await t('確認失敗 not_signed：列出是哪幾筆費用、每筆可點進去
   assert.ok(h.includes('EF-X') && h.includes('EF-Y') && h.includes('data-go'));
   has(S.notSignedBlock([]), '沒有簽回');
 });
+await t('確認失敗 site_changed：列出是哪幾筆費用、現在歸到哪家店、下一步怎麼做；店名與標題都跳脫', () => {
+  const h = S.stmtDetailPage(v, { id: 'ES-1', ver: 1, stmt: stmt({ state: 'draft', stateName: '草稿' }) }, { err: { id: 'ES-AAAAAAAA-AAAA', code: 'site_changed', hits: [{ id: 'EF-X', title: '示範水管<b>', store: '示範乙店<b>' }] } });
+  has(h, '這幾筆費用現在不屬於這家店，不能確認', '示範水管', '現在歸到：示範乙店', '作廢這張對帳單', '產生');
+  assert.ok(h.includes('EF-X') && h.includes('data-go') && !h.includes('示範水管<b>') && !h.includes('示範乙店<b>'));
+  assert.ok(!h.includes('沒有簽回的報價單，不能確認'));
+  assert.ok(/作廢/.test(Api.errText('site_changed')));
+});
 
 /* ═══════════════════════ 單價表 ═══════════════════════ */
 
