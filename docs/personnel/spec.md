@@ -310,10 +310,10 @@ dryrun 模式也真的送（登出不是資料寫入；`platform/dryrun.js` 白�
 | 項目 | 內容 | 資料來源 |
 |---|---|---|
 | 宿舍 | 確認是否住宿舍、安排退宿點交 | 有 `dorm.read` 的人才用既有 `dorm list` 以姓名比對「待簽／在住」份數；宿舍合約不連同仁名單，同名不一定是本人 |
-| 表單簽核 | 輪到他簽的件數（0 件不顯示） | `staffLeaveChecklist`。簽核人停用後系統會自動找同一關其他人、沒有就往上一級（docs/approvals/spec.md §14.5），要指定接手人才需要在停用前改派。停用按鈕在停用前先讀件數 |
+| 表單簽核 | 兩個件數分開講，都是 0 就不顯示：①本人簽名關（例：他自己的離職單）——不能改派，最後上班日當天起不能登入，要在那之前簽完，停用後單子停住 ②其他輪到他簽的——停用後自動交給同一關其他人、沒有就往上一級，都沒人才停住；要指定接手人在停用前改派（月底彙整清單不能改派） | `staffLeaveChecklist` 的 `pending_self_sign`／`pending_sign`（docs/approvals/spec.md §14.5）。停用按鈕在停用前先讀件數 |
 | 門市共用密碼 | 店長／廠長、兼任店長、打卡端值班主管才出現 | `staffLeaveChecklist` 的 `store_lead`；讀不到時退回只看職稱 |
-| 薪資主檔 | 由薪資頁讀同仁名單時自動同步離職日與停用（薪資 `payMsyncPlan_`），列出不會自動處理的情況 | 固定文字 |
+| 薪資主檔 | 不是每天自動跑：有人打開該店薪資頁、讀同仁名單時才自動填離職日與停用（薪資 `payMsyncPlan_`），列出不會自動處理的情況 | 固定文字 |
 
-`staffLeaveChecklist {emp_no}` → `{emp_no, pending_sign, store_lead}`：權限同 `staffLeave`（`clkLeaveTarget_`：總部，或職級較高的本店主管，不能查自己）；唯讀；只回件數與是否。表單簽核沒建表時 `pending_sign` 為 null。
+`staffLeaveChecklist {emp_no}` → `{emp_no, pending_self_sign, pending_sign, store_lead}`：權限同 `staffLeave`（`clkLeaveTarget_`：總部，或職級較高的本店主管，不能查自己）；唯讀；只回件數與是否。表單簽核沒建表時兩個件數都是 null。
 
 宿舍、簽核、薪資的規則改了，這段與 `modules/staff-shared/leave-checklist.js` 的文字要一起改。

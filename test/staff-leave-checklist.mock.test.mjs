@@ -229,7 +229,7 @@ const todoIds = (app, who) => post(app, who, 'apvTodo').data.sign.map((f) => f.i
   r = ask(app, 'DZY910', 'DZY902');
   ok(r.ok && r.data.pending_sign === 2, 'A 兩張輪到店長簽 → 2', r);
   ok(r.data.pending_sign === todoIds(app, 'DZY902').length, 'A 件數與他自己的「待我簽」一致');
-  ok(eq(Object.keys(r.data).sort(), ['emp_no', 'pending_sign', 'store_lead']), 'A ★只回件數與是否，不回任何單據欄位', r.data);
+  ok(eq(Object.keys(r.data).sort(), ['emp_no', 'pending_self_sign', 'pending_sign', 'store_lead']) && r.data.pending_self_sign === 0, 'A ★只回件數與是否，不回任何單據欄位', r.data);
   const txt = J(r);
   ok(txt.indexOf(a.data.id) === -1 && txt.indexOf('測試維修') === -1 && txt.indexOf('800') === -1, 'A ★回應裡沒有單號、內容、金額', txt);
   ok(app.locks.tries === 0 && dump(app) === before, 'A ★純讀取：不上鎖、任何分頁都沒被改', app.locks.tries);
@@ -247,7 +247,7 @@ const todoIds = (app, who) => post(app, who, 'apvTodo').data.sign.map((f) => f.i
   sendExpense(app, 'DZY901', 800);
   const deny = (who, emp, code, label) => {
     const r = ask(app, who, emp);
-    ok(r.ok === false && (!code || r.code === code) && !r.data && J(r).indexOf('pending_sign') === -1, label, r);
+    ok(r.ok === false && (!code || r.code === code) && !r.data && J(r).indexOf('pending_') === -1, label, r);
   };
   deny('DZY901', 'DZY902', 'no_perm', 'B 一般店員查店長 → 擋');
   deny('DZY914', 'DZY902', 'no_perm', 'B 資訊部同仁 → 擋');
@@ -313,7 +313,42 @@ const todoIds = (app, who) => post(app, who, 'apvTodo').data.sign.map((f) => f.i
 {
   const app = freshApp({ noSetup: true });
   const r = ask(app, 'DZY910', 'DZY902');
-  ok(r.ok && r.data.pending_sign === null && r.data.store_lead === true, 'D 表單簽核沒建表 → pending_sign=null，其他照回', r);
+  ok(r.ok && r.data.pending_sign === null && r.data.pending_self_sign === null && r.data.store_lead === true, 'D 表單簽核沒建表 → pending_sign=null，其他照回', r);
+}
+
+// ── E. 本人簽名關與一般待簽分開數 ─────────────────────────────
+const leaveForm = (app, sender, subject) => {
+  const r = post(app, sender, 'apvSubmit', { client_id: newCid(), type: 'personnel', subject,
+    body: { kind: 'leave', effective: '2026-12-31', from: { unit: 'mala-gf', title: 'ft' }, to: {}, reason: '測試原因' }, files: [] });
+  if (!r.ok) throw new Error('送離職單失敗 ' + J(r));
+  return r.data.id;
+};
+const counts = (app, emp) => { const d = ask(app, 'DZY910', emp).data; return [d.pending_self_sign, d.pending_sign]; };
+{
+  const app = freshApp();
+  ok(eq(counts(app, 'DZY901'), [0, 0]), 'E 兩種都 0', counts(app, 'DZY901'));
+  const id = leaveForm(app, 'DZY902', 'DZY901');
+  ok(eq(todoIds(app, 'DZY901'), [id]), 'E 前置：他自己的離職單等他本人簽名');
+  ok(eq(counts(app, 'DZY901'), [1, 0]), 'E ★只有本人簽名單 → 本人 1、一般 0', counts(app, 'DZY901'));
+  sendExpense(app, 'DZY915', 800);
+  ok(eq(counts(app, 'DZY902'), [0, 1]), 'E ★只有一般待簽 → 本人 0、一般 1', counts(app, 'DZY902'));
+  // 兩者都有：讓 DZY901 也有一張一般待簽（把他升成同店店長）
+  app.sheets.staff._data.find((x) => x[0] === 'DZY901')[app.sb.STF_COL.title] = 'sm';
+  ok(eq(counts(app, 'DZY901'), [1, 1]), 'E ★兩者都有 → 各 1', counts(app, 'DZY901'));
+  for (const who of ['DZY914', 'DZY915', 'DZY913', null]) {
+    const r = ask(app, who, 'DZY901');
+    ok(r.ok === false && !r.data && J(r).indexOf('pending_') === -1, 'E 無權限（' + who + '）兩個件數都拿不到', r);
+  }
+  // 提示文字的依據：本人簽名單在停用後停住、不能改派；最後上班日當天起不能登入
+  const l = post(app, 'DZY910', 'staffLeave', { emp_no: 'DZY901', last_day: dayT(0) });
+  ok(l.ok && post(app, 'DZY901', 'apvTodo').ok === false, 'E ★最後上班日當天起本人就不能登入簽名', l);
+  ok(eq(counts(app, 'DZY901'), [1, 1]), 'E 帳號還沒停用前件數照算', counts(app, 'DZY901'));
+  post(app, 'DZY910', 'staffSetActive', { emp_no: 'DZY901', active: false });
+  const g = getForm(app, 'admin', id).data.form;
+  ok(g.status === 'exception', 'E ★停用後本人簽名單停住（exception）', g.status);
+  const re = post(app, 'DZY910', 'apvReassign', { id, rev: g.rev, step: g.step, to: 'DZY902', reason: '測試' });
+  ok(re.ok === false, 'E ★本人簽名關不能改派', re);
+  ok(eq(counts(app, 'DZY901'), [0, 0]), 'E 停用後兩個都 0', counts(app, 'DZY901'));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

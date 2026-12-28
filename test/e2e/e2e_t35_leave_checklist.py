@@ -23,8 +23,8 @@ class Mock35(Mock9):
 
     def a_staffLeaveChecklist(self, p, hq, me, lead):
         r = self.row(p['emp_no'])
-        waiting = 0 if r['status'] == 'disabled' else 2
-        return {'ok': True, 'data': {'emp_no': r['emp_no'], 'pending_sign': waiting, 'store_lead': r['title'] == 'sm'}}
+        on = r['status'] != 'disabled'
+        return {'ok': True, 'data': {'emp_no': r['emp_no'], 'pending_self_sign': 1 if on else 0, 'pending_sign': 2 if on else 0, 'store_lead': r['title'] == 'sm'}}
 
 
 def main():
@@ -61,7 +61,7 @@ def main():
             pg.wait_for_selector(box)
             text = pg.inner_text(box)
             check(all(pg.locator(box + ' [data-item="%s"]' % k).count() == 1 for k in ('dorm', 'approval', 'password', 'payroll')), '★登記離職後跳提示：四項都在')
-            check('比對到 1 份' in text and '目前有 2 件' in text, '★宿舍份數與待簽件數正確')
+            check('比對到 1 份' in text and '本人簽名的單有 1 件' in text and '其他輪到他簽的單有 2 件' in text, '★宿舍份數與兩種待簽件數正確')
             pg.screenshot(path=os.path.join(out, 'leave-dialog-1440.png'))
             pg.click('.dialog .btn:has-text("知道了")')
             panel = '[data-role="panel"] [data-role="leave-checklist"]'
@@ -79,7 +79,7 @@ def main():
             pg.click('.dialog .btn-primary:has-text("確定")')
             pg.wait_for_selector(box)
             text = pg.inner_text(box)
-            check('停用前有 2 件' in text, '★停用後提示用停用前讀到的件數')
+            check('停用前有 1 件要他本人簽名' in text and '停用前有 2 件其他' in text, '★停用後提示用停用前讀到的兩種件數')
             check(pg.locator(box + ' [data-item="password"]').count() == 0, '★計時同仁不出現密碼提醒')
             names = [c[1] for c in mock.calls]
             last_off = len(names) - 1 - names[::-1].index('staffSetActive')

@@ -851,15 +851,16 @@ function clkIsStoreLead_(s) {
 
 /**
  * 離職／停用時「系統不會全部幫你做」的提醒資料（docs/personnel/spec.md「離職提醒」）。純讀取、不寫任何東西。
- * 權限與登記離職同一套（clkLeaveTarget_）；只回件數與是/否，不回單號、內容或送件人。pending_sign＝null 表示表單簽核還沒建表。
+ * 權限與登記離職同一套（clkLeaveTarget_）；只回件數與是/否，不回單號、內容或送件人。
+ * pending_self_sign＝要他本人簽名的件數、pending_sign＝其他輪到他簽的件數；兩個都是 null 表示表單簽核還沒建表。
  */
 function handleStaffLeaveChecklist_(token, payload) {
   // 唯讀 action 不上鎖：分頁沒備齊時不能讓 clkReady_ 順手建表（同 apvLeaveInfo_）
   if (!clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return clkErr_('setup_failed', '打卡分頁還沒備齊');
   var t = clkLeaveTarget_(token, payload);
   if (!t.ok) return t;
-  return { ok: true, data: { emp_no: t.s.emp,
-    pending_sign: typeof apvPendingSignCount_ === 'function' ? apvPendingSignCount_(t.s.emp) : null,
+  var n = typeof apvPendingSignCounts_ === 'function' ? apvPendingSignCounts_(t.s.emp) : null;
+  return { ok: true, data: { emp_no: t.s.emp, pending_self_sign: n ? n.self : null, pending_sign: n ? n.other : null,
     store_lead: clkIsStoreLead_(t.s) } };
 }
 
