@@ -160,12 +160,13 @@
   html:root[data-ma] .ma-hero .ma-sub { margin: 6px 0 0; color: #d5deea; font-size: calc(16px * var(--fz)); }
   html:root[data-ma] .ma-home .ma-sheet { display: block; margin: 0; padding: 8px 20px 20px; background: var(--ma-bg); border-radius: 22px 22px 0 0; min-height: 60vh; }
   html:root[data-ma] .ma-home .hn2-side { margin-top: 24px; }
-  html:root[data-ma] .ma-home .hn2-fav { margin-top: 26px; }
+  html:root[data-ma] .ma-home .hn2-main:has(> .hn2-list:empty) + .hn2-side { margin-top: 12px; }   /* 沒有待辦時清單是空的，不要多留一段 */
   html:root[data-ma] .ma-home .hn2-donebar,
   html:root[data-ma] .ma-home .hn2-sidecard { border-radius: var(--ma-r-card); }
   html:root[data-ma] .ma-home .hn2-donebar { min-height: 52px; font-weight: 500; }
-  html:root[data-ma] .ma-home .m-h { font-size: calc(15px * var(--fz)); font-weight: 700; color: var(--ma-sub); }
   html:root[data-ma] .m-edit { min-height: 44px; min-width: 44px; padding: 0 4px; font-size: calc(15px * var(--fz)); text-align: right; }
+  html:root[data-ma] .m-grp > .m-edit { margin: -12px 0; }   /* 按得到 44px，標題列高度跟其他分段一樣 */
+  html:root[data-ma] .m-fav-setup { display: block; width: 100%; min-height: 52px; margin: 12px 0 0; padding: 0 16px; text-align: left; font-size: calc(16px * var(--fz)); background: #fff; border-radius: var(--ma-r-card); }
 
   /* ---------- 四個殼頁面共用：分段標題、白底清單、列 ---------- */
   html:root[data-ma] .m-page { padding: 0 4px; gap: 6px; }

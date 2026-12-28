@@ -2,25 +2,28 @@
 # -*- coding: utf-8 -*-
 """e2e ㉟：手機版「功能」頁最上面的「常用」（2026-12-28）。全部假名、全程 mock 後端。
 
-① 375 寬「功能」頁第一段是「常用」，項目與順序跟首頁常用一致（自動、自己排過兩種），件數跟下面分組的磚一樣。
+① 375 寬首頁沒有「常用」；「功能」頁第一段是「常用」、有「編輯」，內容照 recentModules() 的規則
+   （沒排過＝最近開過＋權限清單前面的補滿 6 個；排過＝localStorage m_fav 的順序），件數跟下面分組的磚一樣。
 ② 點常用第一個進得去那個功能；返回功能頁時常用是最新的。
 ③ 搜尋時常用收掉，清掉搜尋字再出現。
-④ 常用是空的（自己全部取消、或勾的功能都沒權限）→ 整段不出現；沒權限的功能不會出現在常用。
-⑤ 1280 寬「功能」頁沒有這一段。
+④ 在「功能」頁按「編輯」換順序：這一段立刻更新、重新整理後還在；全部取消後剩一列「設定常用」，按了能重新勾。
+   勾的功能都沒權限也一樣只有「設定常用」，沒權限的功能不會出現在常用。
+⑤ 1280 寬首頁與「功能」頁都沒有這一段。
 """
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import MockBackend, SHOTS, USERS, check, finish, login, start_server
+from common import MockBackend, SHOTS, USERS, check, finish, login, registry_modules, start_server
 
 from playwright.sync_api import sync_playwright
 
 PORT = 8853
 FAV = '[data-role="m-grid"][data-kind="fav"]'
 ALL = '[data-role="m-grid"][data-kind="apps"]'
-RECENT = '[data-role="m-grid"][data-kind="recent"]'
+EDIT = FAV + ' [data-m-act="fav-edit"]'
+LIST = '[data-role="fav-list"]'
 
 
 def ids(pg, box):
@@ -39,7 +42,24 @@ def goto_apps(pg):
 
 def goto_home(pg):
     pg.click('[data-m-tab="home"]')
-    pg.wait_for_selector(RECENT, state='attached')
+    pg.wait_for_selector('[data-role="hn-home"]')
+
+
+def home_has_no_fav(pg):
+    """首頁沒有常用：沒有功能磚、沒有那一段的標題與「編輯」鈕"""
+    return pg.evaluate("""() => { const h = document.querySelector('[data-role="hn-home"]');
+      return !!h && !h.querySelector('[data-role="m-grid"], [data-role="m-tile"], [data-m-act="fav-edit"], .hn2-fav')
+        && ![...h.querySelectorAll('h2, h3')].some(n => n.textContent.trim() === '常用'); }""")
+
+
+def auto_expected(pg, user):
+    """沒排過時 recentModules() 應該回什麼：最近開過的（localStorage m_recent）＋權限清單（registry 順序）前面的補滿 6 個"""
+    allowed = set(ids(pg, ALL))
+    order = [m for m, _ in registry_modules() if m in allowed]
+    raw = pg.evaluate('k => localStorage.getItem(k)', 'dzy.u.%s.m_recent' % USERS[user]['user']['id'])
+    out = [m for m in json.loads(raw or '[]') if m in allowed]
+    out += [m for m in order if m not in out]
+    return out[:6]
 
 
 def set_fav(pg, user, value):
@@ -59,13 +79,19 @@ def main():
             mock.install(pg)
             pg.on('pageerror', lambda e: errors.append(str(e)))
             login(pg, base, 'admin')
-            pg.wait_for_selector(RECENT + ' .m-tile')
-            home = ids(pg, RECENT)
+            pg.wait_for_selector('[data-role="m-tabs"]')
+            pg.wait_for_selector('[data-role="hn-home"]')
+            pg.wait_for_timeout(1500)
+            check(home_has_no_fav(pg), '①首頁沒有「常用」（含標題與「編輯」）')
 
             # ① 自動（沒排過）
             goto_apps(pg)
-            check(first_section(pg) == '常用', '①功能頁第一段是「常用」：%r' % first_section(pg))
-            check(len(home) == 6 and ids(pg, FAV) == home, '①沒排過：跟首頁常用一樣 %s／%s' % (ids(pg, FAV), home))
+            check(first_section(pg).startswith('常用'), '①功能頁第一段是「常用」：%r' % first_section(pg))
+            want = auto_expected(pg, 'admin')
+            check(len(want) == 6 and ids(pg, FAV) == want, '①沒排過：照 recentModules() 的規則 %s／%s' % (ids(pg, FAV), want))
+            check(pg.locator(EDIT).count() == 1 and pg.locator(EDIT).is_visible() and pg.inner_text(EDIT) == '編輯', '①「常用」標題旁有「編輯」')
+            h = pg.locator(EDIT).bounding_box()['height']
+            check(h >= 44, '①「編輯」按得到（高 %s）' % h)
             check(pg.evaluate('([a, b]) => !!(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING)', [FAV, ALL]), '①常用排在完整清單上面')
             check(pg.evaluate('document.documentElement.scrollWidth') <= 375, '①375 寬無橫向捲動')
 
@@ -73,9 +99,9 @@ def main():
             mine = ['approvals', 'attendance', 'bulletin']
             set_fav(pg, 'admin', mine)
             goto_home(pg)
-            check(ids(pg, RECENT) == mine, '①首頁常用照自己排的：%s' % ids(pg, RECENT))
+            check(home_has_no_fav(pg), '①排過常用，首頁一樣沒有')
             goto_apps(pg)
-            check(ids(pg, FAV) == mine, '①功能頁常用照同一份順序：%s' % ids(pg, FAV))
+            check(ids(pg, FAV) == mine, '①功能頁常用照 localStorage m_fav 的順序：%s' % ids(pg, FAV))
             badge = FAV + ' .m-tile[data-module="attendance"] .badge'
             pg.wait_for_selector(badge, timeout=10000)
             n_fav = pg.inner_text(badge)
@@ -104,12 +130,48 @@ def main():
             goto_apps(pg)
             check(ids(pg, FAV)[0] == target, '②回功能頁常用是最新的（%s 排第一）：%s' % (target, ids(pg, FAV)))
 
-            # ④ 自己全部取消
-            set_fav(pg, 'admin', [])
+            # ④ 按「編輯」換順序
+            set_fav(pg, 'admin', mine)
             goto_home(pg)
             goto_apps(pg)
-            check(not pg.locator(FAV).is_visible() and pg.locator(FAV + ' *').count() == 0, '④常用是空的：整段不出現')
-            check(first_section(pg) != '常用' and first_section(pg) != '', '④第一段是原本的分類：%r' % first_section(pg))
+            pg.click(EDIT)
+            pg.wait_for_selector(LIST)
+            pg.click('[data-fav-up="bulletin"]')
+            pg.click('[data-fav-up="bulletin"]')
+            pg.click('.dialog .btn:has-text("完成")')
+            pg.wait_for_selector('.dialog-overlay', state='detached')
+            swapped = ['bulletin', 'approvals', 'attendance']
+            check(ids(pg, FAV) == swapped and pg.evaluate('location.hash') == '#/apps', '④編輯換順序，「功能」頁常用立刻更新：%s' % ids(pg, FAV))
+            pg.reload()
+            pg.wait_for_selector(FAV + ' .m-tile')
+            check(ids(pg, FAV) == swapped, '④重新整理後順序還在：%s' % ids(pg, FAV))
+
+            # ④ 全部取消 → 剩「設定常用」→ 能重新勾
+            pg.click(EDIT)
+            pg.wait_for_selector(LIST)
+            while pg.locator(LIST + ' input[data-fav]:checked').count():   # 每勾一下清單會重畫，逐一取最新的
+                pg.locator(LIST + ' input[data-fav]:checked').first.click()
+            pg.click('.dialog .btn:has-text("完成")')
+            pg.wait_for_selector('.dialog-overlay', state='detached')
+            setup = FAV + ' button[data-m-act="fav-edit"]'
+            check(ids(pg, FAV) == [] and pg.locator(setup).is_visible() and pg.inner_text(setup) == '設定常用', '④全部取消：常用段只剩一列「設定常用」')
+            h = pg.locator(setup).bounding_box()['height']
+            check(h >= 44, '④「設定常用」按得到（高 %s）' % h)
+            pg.reload()
+            pg.wait_for_selector(setup)
+            check(ids(pg, FAV) == [] and first_section(pg) != '常用' and first_section(pg) != '', '④重新整理後還是「設定常用」，下面是原本的分類：%r' % first_section(pg))
+            goto_home(pg)
+            check(home_has_no_fav(pg), '④首頁一樣沒有常用')
+            goto_apps(pg)
+            pg.fill('#m-apps-q', '考勤')
+            check(not pg.locator(FAV).is_visible(), '④搜尋時「設定常用」也收掉')
+            pg.fill('#m-apps-q', '')
+            pg.click(setup)
+            pg.wait_for_selector(LIST)
+            pg.check(LIST + ' input[data-fav="bulletin"]')
+            pg.click('.dialog .btn:has-text("完成")')
+            pg.wait_for_selector('.dialog-overlay', state='detached')
+            check(ids(pg, FAV) == ['bulletin'] and pg.locator(EDIT).count() == 1, '④從「設定常用」重新勾：%s' % ids(pg, FAV))
 
             # ⑤ 電腦版
             dk = browser.new_context(viewport={'width': 1280, 'height': 800}).new_page()
@@ -119,7 +181,10 @@ def main():
             dk.wait_for_selector('[data-role="module-card"]')
             dk.evaluate("location.hash = '#/apps'")
             dk.wait_for_selector(ALL + ' [data-role="m-tile"]')
-            check(dk.locator(FAV).count() == 0 and dk.locator('.m-page .m-grp:has-text("常用")').count() == 0, '⑤1280 寬沒有「常用」段落')
+            check(dk.locator(FAV).count() == 0 and dk.locator('.m-page .m-grp:has-text("常用")').count() == 0 and dk.locator('[data-m-act="fav-edit"]').count() == 0, '⑤1280 寬「功能」頁沒有「常用」段落')
+            dk.evaluate("location.hash = '#/home'")
+            dk.wait_for_selector('[data-role="hn-home"], [data-role="module-card"]')
+            check(dk.locator('[data-role="m-tile"]').count() == 0 and dk.locator('[data-m-act="fav-edit"]').count() == 0, '⑤1280 寬首頁沒有「常用」')
             dk.context.close()
 
             # ④ 權限：一般同仁
@@ -128,13 +193,13 @@ def main():
             mock.install(st)
             st.on('pageerror', lambda e: errors.append(str(e)))
             login(st, base, 'e2e-staff')
-            st.wait_for_selector(RECENT + ' .m-tile')
+            st.wait_for_selector('[data-role="m-tabs"]')
             goto_apps(st)
             check(ids(st, FAV) and set(ids(st, FAV)) <= set(ids(st, ALL)), '④常用只有他看得到的功能：%s' % ids(st, FAV))
             set_fav(st, 'e2e-staff', ['users', 'attendance'])
             goto_home(st)
             goto_apps(st)
-            check(ids(st, FAV) == [] and not st.locator(FAV).is_visible(), '④勾的功能都沒權限：不出現、不露出沒權限的功能')
+            check(ids(st, FAV) == [] and st.locator(FAV + ' button[data-m-act="fav-edit"]').is_visible(), '④勾的功能都沒權限：只剩「設定常用」、不露出沒權限的功能')
             set_fav(st, 'e2e-staff', ['users', 'bulletin'])
             goto_home(st)
             goto_apps(st)

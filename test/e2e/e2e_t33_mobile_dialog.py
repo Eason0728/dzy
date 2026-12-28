@@ -5,7 +5,7 @@
 全程 mock（假後端、假營運系統同 e2e ㉜），不碰任何真後端。
 驗（390 標準、320 特大）：確認框開著按返回只關對話框（送出 0 筆、網址不變），再返回 → 圖示頁 → 原本的殼頁面；
     連按兩下「確定」只送一筆、不穿到底部四格；疊兩個對話框時第二下按不到第二個；連續快按兩次返回不卡住；
-    首頁的對話框（含最前面那一頁）；嵌入頁剛疊歷史時開對話框。電腦寬度（1280）行為照舊。
+    殼頁面的對話框（「功能」頁編輯常用、最前面那一頁的首頁）；嵌入頁剛疊歷史時開對話框。電腦寬度（1280）行為照舊。
 """
 import os
 import sys
@@ -149,19 +149,21 @@ def main():
                 seen.append(wait_hash(pg, '#/' + t))
             check(seen == ['#/todo', '#/apps', '#/account', '#/home'], '%s：之後底部四格照常導頁 %s' % (tag, seen))
 
-            pg.click('[data-m-act="fav-edit"]')
+            pg.click('[data-m-tab="apps"]')
+            wait_hash(pg, '#/apps')
+            pg.click('[data-m-act="fav-edit"]')   # 編輯常用在「功能」頁（2026-12-28 起首頁不放常用）
             pg.wait_for_selector('.dialog-overlay')
             back(pg)
-            check((dialogs(pg), hash_(pg)) == (0, '#/home'), '%s：首頁的對話框：返回只關對話框 %s' % (tag, (dialogs(pg), hash_(pg))))
+            check((dialogs(pg), hash_(pg)) == (0, '#/apps'), '%s：功能頁的對話框：返回只關對話框 %s' % (tag, (dialogs(pg), hash_(pg))))
             back(pg)
-            check(wait_hash(pg, '#/account') == '#/account', '%s：首頁再返回 → 上一頁 %s' % (tag, hash_(pg)))
+            check(wait_hash(pg, '#/home') == '#/home', '%s：功能頁再返回 → 上一頁 %s' % (tag, hash_(pg)))
             check(not pg.errs, '%s：沒有程式錯誤 %s' % (tag, pg.errs[:3]))
             pg.context.close()
 
             # 剛登入的首頁（底下沒有殼的紀錄）
             pg = page_for('ic-lead', width, 1) if fz == 1 else page_for('admin', width, fz)   # admin 的字體已存成特大；帶錯會多按兩次導頁，就不是剛登入
             if pg.evaluate('() => history.state && history.state.pos') == 0:
-                pg.click('[data-m-act="fav-edit"]')
+                pg.evaluate(OPEN, ['首頁上的確認'])
                 pg.wait_for_selector('.dialog-overlay')
                 back(pg)
                 check(pg.url.startswith(base) and (dialogs(pg), hash_(pg)) == (0, '#/home'), '%s：最前面那一頁的對話框：返回只關對話框 %s' % (tag, (pg.url, dialogs(pg))))
