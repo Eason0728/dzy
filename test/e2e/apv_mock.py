@@ -175,6 +175,8 @@ def dispatch(st, action, payload, who):
         body = payload.get('body') or {}
         if t in ('expense', 'advance', 'unitpay') and not payload.get('files'):
             return _err('no_files')
+        if set(payload.get('files') or []) & st.setdefault('bound', set()):   # 後端 apvCheckFiles_：已綁在別張單的照片不能再用
+            return {'ok': False, 'error': 'file_invalid', 'message': '檔案已使用或已失效'}
         cost, cu = cost_of(st, who), body.get('cost_unit')
         other = None
         if t == 'advance' and cu and cu != cost['own']['unit']:
@@ -190,6 +192,7 @@ def dispatch(st, action, payload, who):
             f['cost_unit'] = {k: other[k] for k in ('unit', 'unit_name', 'brand_name')}
         forms.append(f)
         st['client_ids'][cid] = f
+        st.setdefault('bound', set()).update(payload.get('files') or [])
         if t == 'advance':
             st.setdefault('sent', {})[cid] = adv_key(st, payload, who)
         echo = {'cost_unit': cu} if other else {}

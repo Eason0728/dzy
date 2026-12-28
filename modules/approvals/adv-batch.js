@@ -24,7 +24,8 @@ export const conflictText = (id) => `未送出：這筆已用不同內容送過�
 
 const STATUSES = ['new', 'failed', 'unsure', 'sent', 'warn', 'conflict'];
 // sent_files：送出那次的照片檔號，只給後端比對用（重新整理後照片挑選器是空的）；不拿來綁檔
-const FIELDS = ['client_id', 'status', 'id', 'msg', 'spend_date', 'category', 'category_note', 'amount', 'desc', 'cost_unit', 'sent_files'];
+// prev_id：按過「另送一張」的原單號（原照片已綁在那張單，這筆要重新附）
+const FIELDS = ['client_id', 'status', 'id', 'msg', 'spend_date', 'category', 'category_note', 'amount', 'desc', 'cost_unit', 'sent_files', 'prev_id'];
 /** 後端看過 client_id 之後才會回的錯誤碼：回這些＝這一筆確定沒有建單 */
 const NOT_RECEIVED = ['bad_request', 'no_files', 'file_invalid', 'file_too_large', 'bad_amount', 'quota', 'not_inited'];
 /** 代轉層擋下的 HTTP 狀態：請求沒進到後端 */
@@ -35,7 +36,7 @@ export function newEntry(clientId, v = {}) {
   return {
     client_id: clientId, status: 'new', id: '', msg: '',
     spend_date: v.spend_date || '', category: v.category || Object.keys(CATEGORY)[0], category_note: v.category_note || '',
-    amount: v.amount === undefined || v.amount === null ? '' : v.amount, desc: v.desc || '', cost_unit: v.cost_unit || '', sent_files: []
+    amount: v.amount === undefined || v.amount === null ? '' : v.amount, desc: v.desc || '', cost_unit: v.cost_unit || '', sent_files: [], prev_id: ''
   };
 }
 
@@ -45,9 +46,9 @@ export const pendingOf = (entries) => entries.filter(isPending);
 /** 還沒了結的（含等他決定的衝突）：有任何一筆就要留草稿、不能當成全部完成 */
 export const isOpen = (e) => isPending(e) || e.status === 'conflict';
 export const openOf = (entries) => entries.filter(isOpen);
-/** 衝突的那筆「以新內容另送一張」：換新 client_id，內容保留、回到可改 */
+/** 衝突的那筆「以新內容另送一張」：換新 client_id，內容保留、回到可改。照片不能沿用（後端不收已綁在別張單的檔），畫面要清掉挑選器 */
 export function renewEntry(e, clientId) {
-  Object.assign(e, { client_id: clientId, status: 'new', id: '', msg: '', sent_files: [] });
+  Object.assign(e, { prev_id: e.id, client_id: clientId, status: 'new', id: '', msg: '', sent_files: [] });
   return e;
 }
 

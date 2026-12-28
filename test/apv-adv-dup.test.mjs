@@ -1,6 +1,7 @@
 // node test/apv-adv-dup.test.mjs —— 同一個 client_id、內容卻不同，不能被靜默當成成功（docs/approvals/adv-cost-unit.md 第 7 節；外部審查 2026-12-28 B1／O1／O2／O3）
 // 後端＝真 .gs 進 vm＋假試算表；前端＝真的 adv-batch.js。⚠ 姓名、編號全是假資料；dzy 是 public repo。
 'use strict';
+import { errText } from '../modules/approvals/lib.js';
 import { freshApp, peopleWith, J, eq, counter, post, rowsOf, formRow, upload, decide } from './fixtures/apv-adv-harness.mjs';
 import * as batch from '../modules/approvals/adv-batch.js';
 
@@ -198,6 +199,33 @@ function tab(app, draft, edit) {
   const a = newEntry(cid(), BODY()), b = newEntry(cid(), BODY());
   const next = patchDraft(draftOf([a, b]), Object.assign({}, b, { status: 'conflict', id: 'APV-Z' }));
   ok(next && next.batch[1].status === 'conflict' && patchDraft(draftOf([Object.assign({}, a, { status: 'sent' }), b]), Object.assign({}, b, { status: 'conflict', id: 'APV-Z' })) !== null, 'D 只剩衝突的那筆時草稿不清掉', next);
+}
+
+// ===== E. 另送一張：原本的照片已綁在原單，不能沿用（驗收擋項 2026-12-29） =====
+{
+  const app = make();
+  const es = [newEntry(cid(), BODY({ amount: '111' }))];
+  let fm = [upload(app, WHO)];
+  const wire = (e) => batch.payloadOf(e, entryBody(e, { fileCount: fm.length, withCost: true, own: OWN }).body, fm);
+  const send = async (e) => { const r = post(app, WHO, 'apvSubmit', wire(e)); return r.ok ? r : { ok: false, error: r.error, data: { message: r.message, id: r.id } }; };
+  const go = () => runBatch(es, { send, filesOf: () => fm, chosenOf: () => 'mzt-js' });
+  const first = post(app, WHO, 'apvSubmit', wire(es[0]));
+  es[0].amount = '777';
+  await go();
+  ok(first.ok && es[0].status === 'conflict', 'E 前置：改了金額再送 → 衝突', es[0]);
+  batch.renewEntry(es[0], cid());
+  ok(es[0].prev_id === first.data.id && eq(es[0].sent_files, []), 'E ★另送一張：記住原單號（畫面據此要求重附）、清掉檔號', es[0]);
+  ok(fromDraft(draftOf(es))[0].prev_id === first.data.id && !/F[0-9A-Z]{8}/.test(J(draftOf(es))), 'E 草稿保留原單號、不留檔號');
+  ok(/收據照片/.test(entryBody(es[0], { fileCount: 0, withCost: true, own: OWN }).error || ''), 'E 照片清掉後：沒補照片不能送');
+  await go();   // 沿用原檔號（修之前的畫面就是這樣送的）
+  ok(es[0].status === 'failed' && forms(app).length === 1, 'E 沿用原檔號：後端照舊不收', es[0]);
+  ok(!es[0].msg.includes('格式不對') && /重新/.test(es[0].msg), 'E ★訊息不再說「格式不對」，叫他重新附', es[0].msg);
+  fm = [upload(app, WHO)];
+  await go();
+  ok(es[0].status === 'sent' && forms(app).length === 2 && formRow(app, es[0].id).amount === 777, 'E 附新照片 → 得到第二張單', es[0]);
+}
+{
+  ok(errText({ error: 'file_invalid' }) === '照片格式不對，請重新拍一張' && errText({ error: 'file_invalid', data: { message: '檔案種類不符' } }) === '照片格式不對，請重新拍一張', 'E 其他 file_invalid 的字樣不變');
 }
 
 done();

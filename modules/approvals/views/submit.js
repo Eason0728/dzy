@@ -59,6 +59,7 @@ export function mountSubmit(el, ctx) {
   let batch = null;       // 一次多張：每筆（adv-batch.js）；null＝單筆，畫面與流程同以前
   let singleUnsure = false;   // 單筆送出後不確定有沒有送出（之後按「再加一筆」，第 1 筆要鎖住）
   let singleSent = [];        // 那次不確定的送出帶的照片檔號（變成第 1 筆時帶過去，給後端比對）
+  let singlePrevId = '';      // 單筆按過「另送一張」的原單號：照片要重附
   const pickers = new Map();  // 多張：client_id → 照片挑選器
 
   const today = () => ctx.fmt.date(new Date());
@@ -355,7 +356,7 @@ export function mountSubmit(el, ctx) {
   // ── 一次送多張：畫面 ────────────────────────────────
   function newPicker(cid) {
     let p = pickers.get(cid);
-    if (!p) { p = createPhotoPicker(ctx, { label: '拍收據／選照片', hint: PHOTO_HINT.advance, onChange: () => clearPlanError(p && p.el.closest && p.el.closest('[data-role="adv-entry"]')) }); pickers.set(cid, p); }   // 用元素找那一筆：client_id 可能換新
+    if (!p) { p = createPhotoPicker(ctx, { label: '拍收據／選照片', hint: PHOTO_HINT.advance, onChange: () => onPhotos(p) }); pickers.set(cid, p); }
     return p;
   }
   /** 補了欄位或照片：清掉「第 N 筆沒填好」的提示（只清還沒送過的那筆；後端退回的原因留著） */
@@ -368,6 +369,18 @@ export function mountSubmit(el, ctx) {
     if (msg && /^第 \d+ 筆：/.test(msg.textContent)) msg.textContent = '';
   }
   function destroyPickers() { pickers.forEach((p) => p.destroy()); pickers.clear(); }
+  /** 另送一張之後的提示；補上照片就收起（沒照片不能送，靠原本的必填檢查） */
+  const photoAgainHtml = (id, hidden) => `<p class="apv-entry-msg" data-role="photo-again"${hidden ? ' hidden' : ''}>原本的照片已附在${id ? `單號 ${esc(id)}` : '原單'}，這張請重新附照片</p>`;
+  function togglePhotoAgain(scope, pk) {
+    const note = scope && scope.querySelector('[data-role="photo-again"]');
+    if (note && pk) note.hidden = pk.count() > 0;
+  }
+  /** 照片增減（單張與多張共用：單張的挑選器按「再加一筆」會搬進第 1 筆，所以用元素找它現在在哪一筆；client_id 也可能換新） */
+  function onPhotos(pk) {
+    const row = pk && pk.el.closest && pk.el.closest('[data-role="adv-entry"]');
+    togglePhotoAgain(row || formEl(), pk);
+    clearPlanError(row);
+  }
   const ENTRY_TAG = { new: ['', ''], failed: ['沒送出', 'tag-danger'], unsure: ['不確定有沒有送出', 'tag-warn'], sent: ['已送出', 'tag-ok'], warn: ['已送出・要處理', 'tag-danger'], conflict: ['未送出', 'tag-danger'] };
   function entryHtml(e, i) {
     const attempted = batch.some((x) => x.status !== 'new');
@@ -383,7 +396,7 @@ export function mountSubmit(el, ctx) {
       const p = pickers.get(e.client_id);
       const kv = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
       return `${open}<dl class="apv-entry-dl">${kv('金額', `NT$ ${esc(money(toNum(e.amount)))}`)}${kv('支出日', esc(e.spend_date))}${kv('類別', esc(cat.category_note || CATEGORY[cat.category] || ''))}${e.cost_unit && cost && cost.own ? kv('費用歸屬單位', esc(unitName(e.cost_unit))) : ''}${kv('說明', esc(e.desc))}${p && p.count() ? kv('收據照片', `${p.count()} 張`) : ''}</dl>
-      ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}${e.status === 'conflict' && !sending ? `<p class="field-hint">原單收到的是之前送的內容，上面這份沒有送出。</p>
+      ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}${e.status === 'conflict' && !sending ? `<p class="field-hint">原單收到的是之前送的內容，上面這份沒有送出。另送一張要重新附照片。</p>
       <div class="btn-row" data-role="conflict-actions"><button type="button" class="btn btn-primary" data-act="renew-entry" data-cid="${esc(e.client_id)}">以新內容另送一張</button><button type="button" class="btn btn-secondary" data-act="drop-entry" data-cid="${esc(e.client_id)}">放棄這筆</button></div>` : ''}</section>`;
     }
     const k = e.client_id;
@@ -399,7 +412,7 @@ export function mountSubmit(el, ctx) {
       <div class="field" data-bf-role="cat-new"${st.sel === CAT_NEW ? '' : ' hidden'}>${lab(`e-note-${k}`, `自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）`)}<input class="input" id="e-note-${esc(k)}" data-bf="category_note" autocomplete="off" value="${esc(st.note)}"></div>
       ${costShown() ? costFieldHtml(e.cost_unit, `e-cost-${esc(k)}`, 'data-bf="cost_unit"') : ''}
       <div class="field">${lab(`e-desc-${k}`, '說明')}<textarea class="input" id="e-desc-${esc(k)}" data-bf="desc" rows="2" maxlength="200"${REQ}>${esc(e.desc)}</textarea></div>
-      <div class="field">${grp('收據照片')}<div data-role="entry-photo"></div></div></section>`;
+      <div class="field">${grp('收據照片')}${e.prev_id ? photoAgainHtml(e.prev_id, !!(pickers.get(k) && pickers.get(k).count())) : ''}<div data-role="entry-photo"></div></div></section>`;
   }
   /** 把畫面上的欄位收回 batch（鎖住的那幾筆沒有欄位，不動） */
   function syncBatch() {
@@ -443,6 +456,8 @@ export function mountSubmit(el, ctx) {
       const first = newEntry(clientId, { ...v, cost_unit: otherUnit(v.cost_unit) });
       if (singleUnsure) { first.status = 'unsure'; first.msg = '不確定有沒有送出（連線逾時或中斷）'; first.sent_files = singleSent.slice(); }
       if (picker) { pickers.set(first.client_id, picker); picker = null; }
+      first.prev_id = singlePrevId;
+      singlePrevId = '';
       batch = [first];
       const msg = el.querySelector('[data-role="send-msg"]');
       if (msg) msg.textContent = '';
@@ -476,7 +491,7 @@ export function mountSubmit(el, ctx) {
     if (!e) return;
     renewEntry(e, newClientId());
     const p = pickers.get(cid);
-    if (p) { pickers.delete(cid); pickers.set(e.client_id, p); }
+    if (p) { p.destroy(); pickers.delete(cid); }   // 原照片已綁在原單，不能沿用
     afterResolve();
   }
   async function dropConflict(cid) {
@@ -509,6 +524,7 @@ export function mountSubmit(el, ctx) {
     batch = null;
     clientId = e.client_id;
     singleUnsure = false;
+    singlePrevId = e.prev_id || '';
     el.querySelector('[data-role="send-btn"]').textContent = '送出';
     renderForm({ spend_date: e.spend_date, category: e.category, category_note: e.category_note, amount: e.amount, desc: e.desc, cost_unit: e.cost_unit, __files: ids.map((id) => ({ id })) }, false);
   }
@@ -547,7 +563,8 @@ export function mountSubmit(el, ctx) {
     if (type === 'unitpay') loadVendorNames();
     const slot = root.querySelector('[data-role="photo-slot"]');
     if (slot) {
-      picker = createPhotoPicker(ctx, { initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片', hint: PHOTO_HINT[type] || '' });
+      if (type === 'advance' && singlePrevId) slot.insertAdjacentHTML('beforebegin', photoAgainHtml(singlePrevId, keep.length > 0));
+      const pk = picker = createPhotoPicker(ctx, { onChange: () => onPhotos(pk), initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片', hint: PHOTO_HINT[type] || '' });
       slot.appendChild(picker.el);
     }
     const cv = root.querySelector('[data-role="sign-pad"]');
@@ -597,6 +614,7 @@ export function mountSubmit(el, ctx) {
     batch = null;
     pendingCost = '';
     singleUnsure = false;
+    singlePrevId = '';
     resetRoute();
     draw();
     let v = {};
@@ -932,12 +950,19 @@ export function mountSubmit(el, ctx) {
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = conflictText(id);
     const pick = await ctx.ui.dialog({ title: '這筆已用不同內容送過',
-      body: domOf(`<p data-role="dup-warn">原單 ${esc(id || '（單號見「我的單」）')} 收到的是之前送的內容，現在畫面上這份<b>沒有送出</b>。</p><p>可以用現在的內容另送一張新的單，或放棄這筆。</p>`),
+      body: domOf(`<p data-role="dup-warn">原單 ${esc(id || '（單號見「我的單」）')} 收到的是之前送的內容，現在畫面上這份<b>沒有送出</b>。</p><p>可以用現在的內容另送一張新的單（照片要重新附），或放棄這筆。</p>`),
       actions: [{ label: '放棄這筆', value: 'drop', variant: 'secondary' }, { label: '以新內容另送一張', value: 'new', variant: 'primary' }] });
     if (!alive || (pick !== 'new' && pick !== 'drop')) return;
     clientId = newClientId();
     singleUnsure = false;
-    if (pick === 'new') { msg.textContent = '已換成新的一張，確認內容後按「送出」'; return; }
+    singleSent = [];
+    if (pick === 'new') {   // 原照片已綁在原單：整個挑選器換空的，其他欄位原樣
+      singlePrevId = id;
+      renderForm({ ...collect(), __files: [] }, false);
+      writeDraft();
+      msg.textContent = '已換成新的一張，請重新附照片後按「送出」';
+      return;
+    }
     clearTimeout(saveTimer);
     dirty = false;
     clearDraft(store(), userId, type);
@@ -995,6 +1020,7 @@ export function mountSubmit(el, ctx) {
       if (type === 'advance' && body.category_note) rememberAdvCat(store(), userId, body.category_note);   // 下次直接列在下拉；寫不進去也不影響送單
       clientId = newClientId();
       singleUnsure = false;
+      singlePrevId = '';
       const echo = (r.data && r.data.cost_unit) || '';
       if (type === 'advance' && 'cost_unit' in body && echo !== other) {   // 含「改回自己、回應卻記別家」
         await warnNoCost((r.data && r.data.id) || (resub && resub.id), echo);

@@ -156,7 +156,8 @@ export function errText(res) {
     case 'unauthorized': return '登入已過期，請重新登入';
     case 'not_found': return '找不到這張單';
     case 'no_files': return msg || '請款至少要附一張收據或單據照片';
-    case 'file_invalid': return '照片格式不對，請重新拍一張';
+    // 後端把「已綁在別張單」與「已失效」併成同一句，分不開 → 兩種都說；其他 file_invalid（格式、種類）照舊
+    case 'file_invalid': return String(msg || '').indexOf('已使用') !== -1 ? '這張照片已經用過或已失效，請移除後重新附一張' : '照片格式不對，請重新拍一張';
     case 'file_too_large': return '照片太大，請重新拍一張';
     case 'quota': return '今天上傳的照片太多了，明天再試';
     case 'busy': return '系統忙碌，請稍後再試';

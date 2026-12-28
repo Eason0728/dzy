@@ -183,6 +183,29 @@ def drafts(page):
     return page.evaluate("""() => { const k = Object.keys(localStorage).filter((x) => /\\.apv_draft_advance$/.test(x))[0]; return k ? JSON.parse(localStorage.getItem(k)) : null; }""")
 
 
+def drop_entry(page, i):
+    rows(page).nth(i).locator('[data-act="drop-entry"]').click()
+    page.wait_for_selector('.dialog-actions', timeout=8000)
+    page.locator('.dialog-actions button').last.click()
+    page.wait_for_selector('.dialog-actions', state='detached', timeout=8000)
+
+
+def need_new_photo(page, old_id, label):
+    """另送一張之後：原照片清掉、明白寫原因、沒補照片送不出去"""
+    note = page.locator('[data-role="photo-again"]')
+    check(note.count() == 1 and note.is_visible() and '原本的照片已附在單號 %s，這張請重新附照片' % old_id in note.inner_text()
+          and page.locator('[data-role="photo-picker"] img').count() == 0, '★%s：照片清掉、提示要重附' % label)
+    page.click('[data-act="send"]')
+    page.wait_for_timeout(500)
+    check(page.locator('.dialog-actions').count() == 0 and '收據照片' in page.inner_text('[data-role="send-msg"]'), '%s：沒補照片送不出去' % label)
+
+
+def attach_new(page):
+    page.set_input_files('[data-role="photo-file"]', PHOTO)
+    page.wait_for_selector('[data-role="photo-picker"] img[alt="照片 1"]', timeout=8000)
+    check(page.locator('[data-role="photo-again"]').is_hidden(), '附上新照片後提示收起')
+
+
 def clear_storage(page):
     page.evaluate("() => Object.keys(localStorage).filter((x) => /apv_draft_|apv_adv_cats/.test(x)).forEach((x) => localStorage.removeItem(x))")
 
@@ -497,13 +520,29 @@ def main():
             b.click('[data-act="send"]')
             b.wait_for_timeout(500)
             check(len(two.submits()) == n0 and '另送一張' in b.inner_text('[data-role="send-msg"]'), '還沒決定就按送出：不送任何東西')
-            rows(b).nth(1).locator('[data-act="drop-entry"]').click()
-            b.wait_for_selector('.dialog-actions', timeout=8000)
-            b.locator('.dialog-actions button').last.click()
-            b.wait_for_function("() => document.querySelectorAll('[data-role=\"adv-entry\"]').length === 1", timeout=8000)
-            rows(b).nth(0).locator('[data-act="renew-entry"]').click()
+            dropped = rows(b).nth(1).get_attribute('data-cid')
+            rows(b).nth(0).locator('[data-act="renew-entry"]').click()   # 兩筆狀態下另送（多張路徑）
+            note = rows(b).nth(0).locator('[data-role="photo-again"]')
+            note.wait_for(timeout=8000)
+            check(note.is_visible() and '原本的照片已附在單號 %s' % first_id in note.inner_text() and rows(b).nth(0).locator('[data-role="photo-picker"] img').count() == 0,
+                  '★多張另送：那一筆照片清掉、提示要重附')
+            n1 = len(two.submits())
+            b.click('[data-act="send"]')
+            b.wait_for_timeout(500)
+            check(len(two.submits()) == n1 and b.locator('.dialog-actions').count() == 0 and '收據照片' in b.inner_text('[data-role="send-msg"]'), '多張另送：沒補照片一張都不送')
+            drop_entry(b, 1)
             b.wait_for_selector('#f-amount', timeout=8000)
+            check(rows(b).count() == 0 and drafts(b) is not None and dropped not in json.dumps(drafts(b)), '★放棄另一筆：畫面與草稿都不留那一筆')
             check(b.input_value('#f-amount') == '777' and b.input_value('#f-cost') == 'mzt-hq', '★另送一張：內容保留、回到可改')
+            need_new_photo(b, first_id, '多張另送')
+            b.set_viewport_size({'width': 375, 'height': 844})
+            b.wait_for_timeout(300)
+            check(overflow(b) <= 375, '手機 375 重附照片畫面不橫向捲動（%d）' % overflow(b))
+            b.evaluate("() => document.querySelectorAll('.toast').forEach((t) => t.remove())")   # 只為截圖：提示框會蓋住那一行
+            b.locator('[data-role="photo-again"]').scroll_into_view_if_needed()
+            b.screenshot(path=os.path.join(SHOT_DIR, 'photo-again-375.png'))
+            b.set_viewport_size({'width': 1280, 'height': 900})
+            attach_new(b)
             press_send(b)
             b.wait_for_selector('[data-role="apv-card"]', timeout=8000)
             subs = two.submits()
@@ -531,13 +570,48 @@ def main():
                 if choice == '放棄這筆':
                     a.wait_for_selector('[data-role="apv-card"]', timeout=8000)
                     check(len(two.submits()) == n0 and drafts(a) is None, '放棄：不送、清草稿、到我的單')
+                    to_submit(a)
+                    settle(a)
+                    check(a.input_value('#f-amount') == '' and a.locator('[data-role="photo-picker"] img').count() == 0 and a.locator('[data-role="photo-again"]').count() == 0 and drafts(a) is None,
+                          '★單張放棄後回送單畫面：空白表單，不留殘筆')
                 else:
                     a.wait_for_timeout(300)
                     check('按「送出」' in a.inner_text('[data-role="send-msg"]') and a.input_value('#f-amount') == '320', '另送：內容留著，等他按送出')
+                    need_new_photo(a, two.made()[made0]['id'], '單張另送')
+                    attach_new(a)
                     press_send(a)
                     a.wait_for_selector('[data-role="apv-card"]', timeout=8000)
                     subs = two.submits()
                     check(len(two.made()) == made0 + 2 and subs[-1]['client_id'] != subs[n0 - 1]['client_id'] and not two.made()[-1].get('cost_unit'), '★新 client_id 另開一張、算自己單位')
+            # ── ⑩ 衝突的每一筆都放棄 → 不留殘筆 ──────
+            to_submit(a)
+            a.wait_for_selector('[data-act="add-entry"]', timeout=8000)
+            fill_single(a, '61')
+            a.click('[data-act="add-entry"]')
+            fill_row(a, 1, '62', 'mzt-js')
+            settle(a)
+            b = ctx.new_page()
+            two.install(b)
+            b.goto(base + '/index.html#/approvals/submit')
+            b.wait_for_selector('[data-role="adv-entry"]', timeout=10000)
+            settle(b)
+            for i in (0, 1):
+                rows(b).nth(i).locator('[data-role="photo-file"]').set_input_files(PHOTO)
+                rows(b).nth(i).locator('[data-role="photo-picker"] img[alt="照片 1"]').wait_for(timeout=8000)
+            press_send(a)
+            a.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            press_send(b)
+            b.wait_for_function("() => document.querySelectorAll('[data-role=\"adv-entry\"][data-status=\"conflict\"]').length === 2", timeout=10000)
+            n0 = len(two.submits())
+            drop_entry(b, 0)
+            b.wait_for_function("() => document.querySelectorAll('[data-role=\"adv-entry\"]').length === 1", timeout=8000)
+            drop_entry(b, 0)
+            b.wait_for_selector('#f-amount', timeout=8000)
+            settle(b)
+            check(rows(b).count() == 0 and b.input_value('#f-amount') == '' and drafts(b) is None and len(two.submits()) == n0 and b.inner_text('[data-role="send-btn"]') == '送出',
+                  '★兩筆都放棄：回空白單筆畫面、草稿清掉、沒有再送')
+            b.close()
+            
             check(not errors and not two.leaked, '衝突流程沒有頁面錯誤、沒有流出請求：%s %s' % (errors, two.leaked))
             ctx.close()
 
