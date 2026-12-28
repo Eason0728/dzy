@@ -840,6 +840,29 @@ function clkLeaveBlocks_(empNo) {
   return CLK_MSG.LEFT;
 }
 
+/** 是不是店長／值班主管：職稱店長或廠長、兼任店長，或打卡端標成值班主管（已確認的對照）。只回是/否 */
+function clkIsStoreLead_(s) {
+  if (STF_STORE_HEAD_TITLES.indexOf(stfStr_(s.values[STF_COL.title])) !== -1) return true;
+  if (typeof permActingUnitsOf_ === 'function' && permActingUnitsOf_(s.emp).length) return true;
+  return clkMaps_().some(function (m) {
+    return m.emp_no === s.emp && m.state === 'confirmed' && stfStr_(m.duty_mgr).toUpperCase() === 'TRUE';
+  });
+}
+
+/**
+ * 離職／停用時「系統不會全部幫你做」的提醒資料（docs/personnel/spec.md「離職提醒」）。純讀取、不寫任何東西。
+ * 權限與登記離職同一套（clkLeaveTarget_）；只回件數與是/否，不回單號、內容或送件人。pending_sign＝null 表示表單簽核還沒建表。
+ */
+function handleStaffLeaveChecklist_(token, payload) {
+  // 唯讀 action 不上鎖：分頁沒備齊時不能讓 clkReady_ 順手建表（同 apvLeaveInfo_）
+  if (!clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return clkErr_('setup_failed', '打卡分頁還沒備齊');
+  var t = clkLeaveTarget_(token, payload);
+  if (!t.ok) return t;
+  return { ok: true, data: { emp_no: t.s.emp,
+    pending_sign: typeof apvPendingSignCount_ === 'function' ? apvPendingSignCount_(t.s.emp) : null,
+    store_lead: clkIsStoreLead_(t.s) } };
+}
+
 function handleStaffLeaveCancel_(token, payload) {
   var t = clkLeaveTarget_(token, payload);
   if (!t.ok) return t;

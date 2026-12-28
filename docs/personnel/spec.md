@@ -302,3 +302,18 @@ dryrun 模式也真的送（登出不是資料寫入；`platform/dryrun.js` 白�
 - 測試：test/dd/hr_calc.mjs F 段（當天登記→舊 token 失效、密碼登入被擋、撤銷後可登、未來日期不受影響）；test/staff-clock.mock.test.mjs B3。
 - 對抗驗證補強（2026-10-30）：`storeIdent_`（svcStoreWho／svcStoreRoster）staff 分支也認 `clkLeaveBlocks_` → 離職日已到回 `active:false`，營運系統重查身分時會刪 session（server/person.js：ident inactive 或 token_after 變大都刪）。預先登記、日子到了那天沒人呼叫過 setTokenAfter_ → `clkLeaveBlocks_` 第一次擋下時補寫一次 token_after（只在 token_after 早於台北今天 00:00 時寫），之後請求不再寫；撤銷不回退 token_after（本來就要重登）。營運系統不用改。
 
+
+## 11. 離職提醒（2026-12-28）
+
+登記離職、停用帳號成功後跳「離職還要人工確認的事」；已填離職日或已停用的人，同仁名單右側面板常駐顯示（可收起）。純提示，不擋流程、不寫資料。
+
+| 項目 | 內容 | 資料來源 |
+|---|---|---|
+| 宿舍 | 確認是否住宿舍、安排退宿點交 | 有 `dorm.read` 的人才用既有 `dorm list` 以姓名比對「待簽／在住」份數；宿舍合約不連同仁名單，同名不一定是本人 |
+| 表單簽核 | 輪到他簽的件數（0 件不顯示） | `staffLeaveChecklist`。簽核人停用後系統會自動找同一關其他人、沒有就往上一級（docs/approvals/spec.md §14.5），要指定接手人才需要在停用前改派。停用按鈕在停用前先讀件數 |
+| 門市共用密碼 | 店長／廠長、兼任店長、打卡端值班主管才出現 | `staffLeaveChecklist` 的 `store_lead`；讀不到時退回只看職稱 |
+| 薪資主檔 | 由薪資頁讀同仁名單時自動同步離職日與停用（薪資 `payMsyncPlan_`），列出不會自動處理的情況 | 固定文字 |
+
+`staffLeaveChecklist {emp_no}` → `{emp_no, pending_sign, store_lead}`：權限同 `staffLeave`（`clkLeaveTarget_`：總部，或職級較高的本店主管，不能查自己）；唯讀；只回件數與是否。表單簽核沒建表時 `pending_sign` 為 null。
+
+宿舍、簽核、薪資的規則改了，這段與 `modules/staff-shared/leave-checklist.js` 的文字要一起改。

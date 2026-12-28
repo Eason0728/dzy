@@ -771,6 +771,8 @@ def main():
             click_dialog(page, '送出')
             page.wait_for_selector(row_sel + ' [data-role="leave-tag"]', timeout=15000)
             check(True, '② 登記離職後出現離職標籤')
+            page.wait_for_selector('.dialog [data-role="leave-checklist-items"]', timeout=15000)   # 離職提醒：關掉再往下
+            click_dialog(page, '知道了')
             lst = api('staffList', {}, admin_tok)['data']['staff']
             check(next(x for x in lst if x['emp_no'] == emps[target_pt['key']])['last_day'] == today_real, '② 後端 last_day＝今天')
             CM.click(page, page.locator(row_sel + ' [data-act="row-menu"]').first, '開每列「⋯」選單', dispatch=True)
@@ -1166,9 +1168,16 @@ def main():
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
             page.wait_for_function("(e) => { const tr = [...document.querySelectorAll('tbody[data-role=\"rows\"] tr')].find((t) => t.textContent.includes(e)); return tr && tr.textContent.includes('停用'); }", arg=ve, timeout=15000)
+            page.wait_for_selector('.dialog [data-role="leave-checklist-items"]', timeout=15000)   # 停用後的離職提醒：關掉再往下
+            click_dialog(page, '知道了')
             check(api('login', {'username': ve, 'password': PW}).get('ok') is not True, '⑦ 停用後不能登入')
             rowv = page.locator('tbody[data-role="rows"] tr', has_text=ve)
             pnv = stf_panel(page, rowv)
+            tgl = pnv.locator('[data-role="check-toggle"]')   # 已停用的人，面板常駐離職提醒：收起再展開
+            CM.click(page, tgl, '收起離職提醒')
+            check(pnv.locator('[data-role="leave-checklist"] [data-item]').count() == 0, '⑦ 離職提醒可收起')
+            CM.click(page, tgl, '展開離職提醒')
+            page.wait_for_selector('[data-role="panel"] [data-role="leave-checklist"] [data-item="payroll"]', timeout=15000)
             CM.click(page, pnv.locator('[data-act="enable"]'), '啟用')
             if page.locator('.dialog').count():
                 click_dialog(page, '確定')
