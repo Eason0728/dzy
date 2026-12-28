@@ -182,12 +182,12 @@ def main():
             page.reload()
             page.wait_for_selector('[data-role="m-tabs"]')
             page.click('[data-m-tab="apps"]')
-            page.wait_for_selector('[data-role="m-tile"][data-module="audit-stock"]')
-            tile = page.locator('[data-role="m-tile"][data-module="audit-stock"] .badge')
+            page.wait_for_selector('[data-kind="apps"] [data-role="m-tile"][data-module="audit-stock"]')
+            tile = page.locator('[data-kind="apps"] [data-role="m-tile"][data-module="audit-stock"] .badge')
             check(tile.count() == 1 and tile.inner_text() == '9' and 'stale' in (tile.get_attribute('class') or ''),
                   '⑤手機功能磚先顯示上次件數 9（灰色）：%s' % tile.evaluate_all('e => e.map(x => x.className + ":" + x.textContent)'))
             page.screenshot(path=os.path.join(HERE, 'shots', 'home-fast-stale-375.png'))
-            page.wait_for_function("() => { const t = document.querySelector('[data-role=m-tile][data-module=audit-stock] .badge'); return t && t.textContent === '5' && !t.className.includes('stale'); }", timeout=25000)
+            page.wait_for_function("() => { const t = document.querySelector('[data-kind=apps] [data-role=m-tile][data-module=audit-stock] .badge'); return t && t.textContent === '5' && !t.className.includes('stale'); }", timeout=25000)
             check(True, '⑤最新結果到了：磚上的數字換成 5、灰色拿掉')
             check(page.evaluate('() => document.documentElement.scrollWidth <= 375'), '⑤375 寬無橫向捲動')
 
