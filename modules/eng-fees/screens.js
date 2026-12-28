@@ -268,7 +268,14 @@ export function notSignedBlock(hits) {
     + `<div class="eng-pad"><p class="eng-meta">請先到費用頁補上簽回的報價單，或作廢那筆費用，再回來按「重新整理」與「確認」。</p></div>`);
 }
 
-/** d：engStmtGet 的 data（{ id, ver, stmt }）；st：{ err }（上一個動作失敗的資訊，例如 not_signed 的 hits） */
+/** 確認失敗（site_changed）：列出是哪幾筆費用現在歸到別家店（專案改了對應門市）。hits：[{id,title,store}] */
+export function siteChangedBlock(hits) {
+  const list = Array.isArray(hits) ? hits : [];
+  return U.card(U.cardHead('這幾筆費用現在不屬於這家店，不能確認') + list.map((h) => U.row({ title: E(h.title), sub: h.store ? `現在歸到：${E(h.store)}` : '', chevron: !!h.id, act: h.id ? 'go' : '', attrs: h.id ? GO({ id: h.id, _view: 'fees' }) : '' })).join('')
+    + `<div class="eng-pad"><p class="eng-meta">請先作廢這張對帳單，再回到對帳單清單按「產生」，費用會重新列到正確的店。</p></div>`);
+}
+
+/** d：engStmtGet 的 data（{ id, ver, stmt }）；st：{ err }（上一個動作失敗的資訊：code＋hits，例如 not_signed、site_changed） */
 export function stmtDetailPage(v, d, st) {
   const s = d.stmt || {};
   const acts = actionsOfStmt(s.state);
@@ -282,7 +289,7 @@ export function stmtDetailPage(v, d, st) {
     U.backRow('全部對帳單', GO({ month: s.month })),
     U.headline(`${E(monthLabel(s.month))}對帳單`, [`第 ${Number(s.rev)} 版・${Number(s.feeN)} 筆費用`], [stmtTag(s)], E(s.store)),
     s.state === 'void' ? U.card(`<div class="eng-pad"><p class="eng-pre">作廢原因：${E(s.voidReason)}</p></div>`) : '',
-    st && st.err && st.err.hits ? notSignedBlock(st.err.hits) : '',
+    st && st.err && st.err.hits ? (st.err.code === 'site_changed' ? siteChangedBlock : notSignedBlock)(st.err.hits) : '',
     U.card(U.cardHead('時間與狀態') + U.steps(stmtSteps(v, s)) + prev + next),
     primary || second ? `<div class="eng-stack">${primary}${second}</div>` : '',
     acts.hint ? U.hint(E(acts.hint)) : '',

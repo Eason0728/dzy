@@ -52,7 +52,7 @@
 | engSetup | 寫 | 管 | — | 建 15 張表（只補不覆蓋）、空範本放 14 項；**不補任何權限規則** |
 | engProjectCreate | 寫 | 工 | id, store_name, unit?, brand, kind, pm_emp?, budget, owner?{name,phone}, plans[8], use_tpl | 新專案；use_tpl＝依範本產生待辦（期限＝錨站 plan＋offset）。store_name 過 ops_text_leak 與 fin_text_leak〔修1-1a、1-2〕 |
 | engProjectSave | 寫 | 工 | id, ver, req_id, 任選 store_name／unit／brand／kind／pm_emp／budget／budget_reason／owner／origs[8] | origs 只在還沒有任何 eng_delays 時可改（建立時打錯用）。改 budget 要帶 budget_reason，沒寫 → `need_reason`，eng_log 記前後值〔修1-15〕（`engBudgetGate_`）。owner.name 有變 → 反向掃營、財看得到的字（C 節）〔修1-1b、1-2〕 |
-| engProjectVoid | 寫 | 工 | id, ver, reason | — |
+| engProjectVoid | 寫 | 工 | id, ver, reason | 掛在專案上的加盟店費用還在有效對帳單裡 → `stmt_active`；已簽回、還沒列入 → `fee_open`；都不寫任何東西（spec-batch2.md 4.2） |
 | engStationPlan | 寫 | 工 | project_id, idx, plan, reason, ver, req_id | 見 F |
 | engStationDone | 寫 | 工 | project_id, idx, done（空＝取消完成）, reason?, ver, req_id | 見 F；第 5 站另見 E |
 | engTodoSave | 寫 | 工 | id, project_id, text, dept, due, anchor_idx?, ver（改既有列必填）, req_id | 新增或改（期限、部門、名稱）。dept 要在代號清單內，否則 `bad_dept`〔修1-17〕；手動改 due＝錨站不變、重算 offset_days〔修1-16〕（`engTodoGate_`＋`engTodoAnchor_`） |
@@ -223,7 +223,7 @@ jobs 專用全域函式（`EngFiles.gs`，結尾底線，**絕不進 Code.gs 分
 |---|---|
 | 兩種 kind | **photo**：施工日誌、點交項目、缺失照片。只收 JPEG ≤180KB、長邊 ≤4000（前端照 `modules/approvals/photo.js` 的壓法縮圖；後端用 apv.js 匯出的 `cleanJpeg` 去 EXIF／定位）。**doc**：圖面、簽回的報價單。收 PDF ≤20MB（開頭 `%PDF-`、結尾附近有 `%%EOF`）、JPEG／PNG ≤8MB（JPEG 一樣 cleanJpeg、PNG 用 checkPng）。不收 HEIC、Office 檔（前端拍照一律轉 JPEG） |
 | 上限理由 | 照片 180KB＝照片庫現值、一次請求就送完；PDF 20MB 涵蓋 CAD 匯出與多頁掃描圖面，再大請對方壓縮；簽回報價單拍照轉 JPEG 約 0.5–2MB |
-| 上傳方式 | **分段**（不放大請求上限）：`POST /platform/svc/eng-file-put`，op＝`one`（≤1 段）或 `begin`→`part`×N→`end`。每段原始 184,320 bytes（180KiB），base64 後 245,760 字＋JSON 外殼 <256KB。begin 帶 kind、mime、size、sha256、name（原檔名 ≤80 字）→ 回 id、parts；part 帶 id、n、b64（同一段重送＝覆寫同位置，冪等）；end 驗總大小、sha256、格式 → 搬到正式路徑 → engFileCommit_ → uploaded。每一次呼叫都帶 token、都經 engFileAuthorize_（要工；**管可以上傳**，owner 記 `U:<帳號id>`，不像照片庫擋管）；part、end 一律要求該檔 owner＝呼叫者〔修1-7〕。前端節流 ≤80 段／分鐘（同來源限流 120 次／分鐘與 /api 共用），遇 429 退避重送該段；20MB 約 114 段、約 1.5 分鐘 |
+| 上傳方式 | **分段**（不放大請求上限）：`POST /platform/svc/eng-file-put`，op＝`one`（≤1 段）或 `begin`→`part`×N→`end`。每段原始 184,320 bytes（180KiB），base64 後 245,760 字＋JSON 外殼 <256KB。begin 帶 kind、mime、size、sha256、name（原檔名 ≤80 字）→ 回 id、parts；part 帶 id、n、b64（同一段重送＝覆寫同位置，冪等）；end 驗總大小、sha256、格式 → 搬到正式路徑 → engFileCommit_ → uploaded。每一次呼叫都帶 token、都經 engFileAuthorize_（要工；**管可以上傳**，owner 記 `U:<帳號id>`，不像照片庫擋管）；part、end 一律要求該檔 owner＝呼叫者〔修1-7〕；本人的上傳階段已被收掉或清掉 → `upload_expired`（前端丟掉舊階段、下次從 begin 重傳），沒權限、別人的、沒出現過的檔號仍是 `forbidden`〔12/28〕。前端節流 ≤80 段／分鐘（同來源限流 120 次／分鐘與 /api 共用），遇 429 退避重送該段；20MB 約 114 段、約 1.5 分鐘 |
 | 為什麼不用 maxBodyByAction | 它只放大 /api，svc 路由一律 256KB（`kit/runner/server.js:221-223` 只用在 /api；svc 在 `:459`、`:464` 用 maxBody）；改 kit 核心風險大；分段同時給手機斷線續傳與「只重傳那一張」 |
 | 存放 | `<dataDir>/eng-files/YYYY/MM/<檔號>.<副檔名>`（jpg、png、pdf）（600），暫存 `eng-files/tmp/`。索引在 `eng_files`。**舊版保留**：新版是新檔號＋新 eng_docs 列，舊檔永不覆蓋；作廢只改列、不刪檔 |
 | 綁定 | 上傳完是 uploaded（只有上傳者看得到）；綁定（engFilesCheck_）只收 owner＝呼叫者本人的檔（不再是「本人或工上傳都能綁」）〔修1-7〕；業務 action 在鎖內把它綁成 bound（engChangeSign、engDiarySave、engHvItemCheck、engDefectFix、engDocAdd、engChangeCreate）。uploaded 超過 24 小時沒綁 → 04:50 清除（putting 超過 1 小時也清）；bound 永不清 |

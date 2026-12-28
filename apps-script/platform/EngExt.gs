@@ -326,9 +326,10 @@ function handleEngExtGoLive_(token, p) {
     if (engExtLive_(st, feat)) return { ok: true, data: { feature: feat, live: true, liveAt: engExtLiveAt_(st, feat), already: true } };
     var left = engExtTestLeft_(st, feat);
     if (left.total) return engFail_('test_rows_left', '還有 ' + left.total + ' 筆測試資料沒清掉，請先清除測試資料', { tables: left.tables });
+    var regen = feat === 'fee' ? engFeeTrialGenReset_(st, c) : [];   // 試用期記的「這個月對帳單做過了」不能算到正式使用（先改記號再開開關：中途斷掉可以再按一次）
     engSetSetting_(st, c, 'live_' + feat, 'TRUE');
     engSetSetting_(st, c, 'live_' + feat + '_at', c.today);
-    engLog_(st, c, 'engExtGoLive', '', feat, def.name + '開始正式使用');
+    engLog_(st, c, 'engExtGoLive', '', feat, def.name + '開始正式使用' + (regen.length ? '（試用期的對帳單產生記號已重設：' + regen.join('、') + '）' : ''));
     return { ok: true, data: { feature: feat, live: true, liveAt: c.today } };
   });
 }
