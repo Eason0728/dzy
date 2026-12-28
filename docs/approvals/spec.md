@@ -75,6 +75,7 @@ signing 且還沒有任何人核准 → 送件人可撤回 → withdrawn
 ```
 - 人資可在 signing 時「改派」目前這關給指定的人（寫 reassign 事件）。
 - 卡關＝`status=signing|handling` 且 `現在 − step_at ≥ 72 小時`。
+  - 2026-12-28 例外：個人代墊（advance）的 `handling`（等匯款）不看 72 小時。公司規定代墊款統一次月 10 號匯款：到期日＝目前這一版送出月份（台北，同月底彙整清單歸月）的次月 10 日，次月 11 日 00:00 起還沒標記已匯款才算卡關。判定只在 `Approvals.gs apvIsStuck_`／`apvRemitDue_`。
 
 ## 4. 三種表單的 body_json
 | 表單 | 欄位（必填打 *） | 檢查 |

@@ -74,6 +74,7 @@ export const APL_CSS = `
 .apl-c-amt{white-space:nowrap;text-align:right;font-size:calc(16px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
 .apl-c-time{display:flex;flex-direction:column;gap:1px;font-size:calc(14px * var(--fz));min-width:0}
 .apl-wait{font-style:normal;font-size:calc(13px * var(--fz));color:var(--danger);font-weight:600}
+.apl-due{font-style:normal;font-size:calc(13px * var(--fz));color:var(--muted)}
 .apl-sec{padding:10px 16px;font-size:calc(13.5px * var(--fz));font-weight:700;background:var(--bg);border-bottom:1px solid ${H}}
 .apl-emptyc{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:44px 16px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
 .apl-emptyc p{margin:0;font-size:calc(16px * var(--fz));color:var(--muted)}
@@ -96,6 +97,7 @@ export const APL_CSS = `
 .apl-table tr.is-done .c-no,.apl-na{color:var(--muted)}
 .apl-table tr.is-void td,.apl-table tr.is-void .apl-reason{color:var(--muted)}
 .apl-wtag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--danger-light);color:var(--danger);font-size:calc(12.5px * var(--fz-tbl));font-weight:600;white-space:nowrap}
+.apl-dtag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:${H};color:var(--muted);font-size:calc(12.5px * var(--fz-tbl));font-weight:600;white-space:nowrap}
 .apl-dots{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:calc(20px * var(--fz));line-height:1;cursor:pointer}
 .apl-dots:hover{background:${H}}
 .apl-menu{position:fixed;left:0;top:0;z-index:calc(var(--z-dialog, 100) - 4);min-width:140px;max-width:calc(100vw - 16px);overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lift, 0 4px 16px rgba(0,0,0,.12));padding:4px}   /* 位置一律由 menu-place.js 量按鈕與視窗後設定（固定在視窗座標，下方放不下就往上，不會被視窗底切掉） */

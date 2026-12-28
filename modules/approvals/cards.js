@@ -145,10 +145,19 @@ export function reasonText(form, body) {
   return String(b.desc || '');
 }
 
-/** 卡在這一關多久（整天）：用 updated_at（每次簽核／處理都會更新＝輪到現在這一關的時間；沒有就用 created_at）；只算還在等人的單；未滿兩天回 0 */
+/** 個人代墊等匯款、還沒到期：後端給 remit_due 且沒卡關 →「預計 M/10 匯款」（取代等待天數）；其他回空字串。到期與否只看後端的 stuck */
+export function remitDueText(form) {
+  const f = form || {};
+  if (f.status !== 'handling' || f.stuck) return '';
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(f.remit_due || '');
+  return m ? `預計 ${Number(m[1])}/${Number(m[2])} 匯款` : '';
+}
+
+/** 卡在這一關多久（整天）：用 updated_at（每次簽核／處理都會更新＝輪到現在這一關的時間；沒有就用 created_at）；只算還在等人的單；未滿兩天回 0；代墊還沒到匯款日回 0（改顯示 remitDueText） */
 export function waitDays(form, now) {
   const f = form || {};
   if (f.status !== 'signing' && f.status !== 'handling' && f.status !== 'exception') return 0;
+  if (remitDueText(f)) return 0;
   const t = typeof f.updated_at === 'number' && f.updated_at > 0 ? f.updated_at : (typeof f.created_at === 'number' ? f.created_at : 0);
   if (!t) return 0;
   const n = Math.floor(((typeof now === 'number' ? now : Date.now()) - t) / DAY);
@@ -189,6 +198,7 @@ export function rowHtml(form, scope, esc, fmt, opts) {
   const subj = f.subject && f.subject.name ? `　對象：${f.subject.name}` : '';
   const notes = f.type === 'travel' ? travelFlagCount(f) : 0;
   const days = waitDays(f, o.now);
+  const due = remitDueText(f);
   const where = scope === 'mine' ? whereText(f) : '';
   const tags = [f.stuck ? '<span class="tag tag-danger" data-role="stuck-tag">卡關</span>' : '',
     notes ? `<span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : '',
@@ -200,7 +210,7 @@ export function rowHtml(form, scope, esc, fmt, opts) {
       ${where ? `<span class="apl-sub" data-role="apv-where">${esc(where)}</span>` : ''}
       ${rejectNoteHtml(f, esc, o.notes)}${tags ? `<span class="apl-tags">${tags}</span>` : ''}</span>
     <span class="apl-c-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</span>
-    <span class="apl-c-time">${esc(whenText(f.created_at, fmt, o.now))}${days ? `<em class="apl-wait" data-role="apv-wait">已等 ${days} 天</em>` : ''}</span>
+    <span class="apl-c-time">${esc(whenText(f.created_at, fmt, o.now))}${days ? `<em class="apl-wait" data-role="apv-wait">已等 ${days} 天</em>` : ''}${due ? `<em class="apl-due" data-role="apv-due">${esc(due)}</em>` : ''}</span>
   </div>`;
 }
 
@@ -208,12 +218,14 @@ export function rowHtml(form, scope, esc, fmt, opts) {
 export function nowHtml(f, esc, days) {
   const st = f && f.status;
   const wait = days ? ` <span class="apl-wtag" data-role="apv-wait">等 ${days} 天</span>` : '';
+  const dueText = remitDueText(f);
+  const due = dueText ? ` <span class="apl-dtag" data-role="apv-due">${esc(dueText)}</span>` : '';
   if (st === 'signing') {
     const steps = (f.route && f.route.steps) || [];
     const s = steps[f.step];
     return `${esc(s ? stepWho(s) : '簽核中')}${wait}`;
   }
-  if (st === 'handling') return `${esc(REMIT_TYPES.indexOf(f.type) !== -1 ? '財務部匯款' : `${DEPT_LABEL[f.handler_dept] || f.handler_dept || ''}承辦`)}${wait}`;
+  if (st === 'handling') return `${esc(REMIT_TYPES.indexOf(f.type) !== -1 ? '財務部匯款' : `${DEPT_LABEL[f.handler_dept] || f.handler_dept || ''}承辦`)}${wait}${due}`;
   if (st === 'exception') return `<span class="tag tag-danger">找不到簽核人</span>${wait}`;
   if (st === 'rejected') return '<span class="tag tag-warn" data-role="apv-rej-tag">退回</span>';
   if (st === 'voided') return '<span class="apl-na">已作廢</span>';
@@ -339,6 +351,7 @@ export function panelHtml(form, data, scope, esc, fmt, opts) {
   const reason = o.reason || reasonText(f, data && data.form && data.form.body) || '';
   const where = whereText(f);
   const days = waitDays(f, o.now);
+  const due = remitDueText(f);
   const evNote = (() => { const ev = ((data && data.events) || []).filter((e) => e && (e.action === 'reject' || e.action === 'handle') && e.note).pop(); return ev ? { note: ev.note, by: (ev.actor && ev.actor.name) || '' } : null; })();
   const rej = f.status === 'rejected' ? (noteOf(f, o.notes) || evNote) : null;
   const nav = o.nav && o.nav.n > 1 ? `<span class="apl-pnav" data-role="panel-nav">${o.nav.i} / ${o.nav.n}<button type="button" class="apl-nb" data-role="panel-prev" aria-label="上一張"${o.nav.i <= 1 ? ' disabled' : ''}>‹</button><button type="button" class="apl-nb" data-role="panel-next" aria-label="下一張"${o.nav.i >= o.nav.n ? ' disabled' : ''}>›</button></span>` : '';
@@ -347,7 +360,7 @@ export function panelHtml(form, data, scope, esc, fmt, opts) {
       <div class="apl-pm"><span data-role="panel-id">${esc(f.id)}・${esc(TYPE_LABEL[f.type] || f.type || '')}</span>${nav}</div>
       ${typeof f.amount === 'number' ? `<div class="apl-big" data-role="panel-amount">${esc(money(f.amount))} 元</div>` : ''}
       <div class="apl-pn" data-role="panel-reason">${esc(reason || (f.type === 'personnel' ? '人事異動' : ''))}</div>
-      <div class="apl-ptags">${statusTag(f.status, esc)}${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${days ? `<span class="apl-wait" data-role="apv-wait">已等 ${days} 天</span>` : ''}</div></div>
+      <div class="apl-ptags">${statusTag(f.status, esc)}${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${days ? `<span class="apl-wait" data-role="apv-wait">已等 ${days} 天</span>` : ''}${due ? `<span class="apl-due" data-role="apv-due">${esc(due)}</span>` : ''}</div></div>
     <div class="apl-pscroll">
       ${rej ? `<p class="apl-note apl-note-box" data-role="reject-note">退回原因：${esc(rej.note)}${rej.by ? `（${esc(rej.by)}）` : ''}</p>` : ''}
       <dl class="apl-dl">${kv('送件人', esc(sender || '—'))}${f.subject && f.subject.name && f.type !== 'personnel' ? kv('對象', esc(f.subject.name)) : (f.type === 'personnel' && f.subject && f.subject.name ? kv('對象', esc(f.subject.name)) : '')}${f.created_at ? kv('送出', esc(fmt.datetime(f.created_at))) : ''}${where ? kv('現在', esc(where)) : ''}</dl>
