@@ -90,4 +90,6 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 
 單位請款固定三關（2026-12-23，開關 `APV_UNITPAY_V2_ON`）：`Step.gate`、`Step.label`、`Step.vacant_skip`、`Route.unitpay`、`apvRoutePreview.data.unitpay`（可不帶 `amount`）、`apvThresholdGet.data.unitpay_v2_on`：形狀見 `spec.md` 第 18.2 節（正本）。
 
-個人代墊費用歸屬單位（2026-12-28，開關 `APV_ADV_COST_UNIT_ON`）：`apvCostUnits`、`body.cost_unit`、`Form.cost_unit`、匯款清單列的 `sender_unit`／`cost_brand_name`、月底清單的 `cost_unit`／`by_unit`、`apvExport` 的 `cost_unit_name`：形狀見 `adv-cost-unit.md` 第 5、6 節（正本）。
+個人代墊費用歸屬單位（2026-12-28，開關 `APV_ADV_COST_UNIT_ON`）：`apvCostUnits`、`body.cost_unit`、`Form.cost_unit`、匯款清單列的 `sender_unit`／`cost_brand_name`、月底清單的 `cost_unit`／`by_unit`、`apvExport` 的 `cost_unit_name`（「品牌・單位」）：形狀見 `adv-cost-unit.md` 第 5、6 節（正本）。
+
+個人代墊 `apvSubmit`：同一人＋同一個 `client_id` 但內容不同 → `{ok:false, error:'duplicate_mismatch', message, id}`，不寫入；`payload.sent_files`（選填）只供這個比對。規則見 `adv-cost-unit.md` 第 7 節。

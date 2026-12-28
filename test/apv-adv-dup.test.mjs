@@ -1,0 +1,203 @@
+// node test/apv-adv-dup.test.mjs —— 同一個 client_id、內容卻不同，不能被靜默當成成功（docs/approvals/adv-cost-unit.md 第 7 節；外部審查 2026-12-28 B1／O1／O2／O3）
+// 後端＝真 .gs 進 vm＋假試算表；前端＝真的 adv-batch.js。⚠ 姓名、編號全是假資料；dzy 是 public repo。
+'use strict';
+import { freshApp, peopleWith, J, eq, counter, post, rowsOf, formRow, upload, decide } from './fixtures/apv-adv-harness.mjs';
+import * as batch from '../modules/approvals/adv-batch.js';
+
+const { newEntry, entryBody, classify, runBatch, draftOf, fromDraft, patchDraft, isPending, isEditable } = batch;
+const { ok, done } = counter();
+const WHO = 'DZY915';   // 總部總監：全部啟用單位都能選
+const OWN = 'dzy-hq';
+const CODE = 'duplicate_mismatch';
+
+function make() {
+  const app = freshApp({ v2: '1', people: peopleWith({}, []) });
+  app.props.APV_ADV_COST_UNIT_ON = '1';
+  return app;
+}
+const forms = (app) => rowsOf(app, 'apv_forms');
+const snap = (app) => J([rowsOf(app, 'apv_forms'), rowsOf(app, 'apv_revisions'), rowsOf(app, 'apv_events'), rowsOf(app, 'apv_files')]);
+let n = 0;
+const cid = () => `dup-cid-${++n}-x`;
+const BODY = (o) => Object.assign({ spend_date: '2026-12-10', category: 'supplies', amount: 111, desc: '測試文具', cost_unit: 'mzt-js' }, o || {});
+const submit = (app, id, body, files, extra) => post(app, WHO, 'apvSubmit', Object.assign({ client_id: id, type: 'advance', body, files }, extra || {}));
+
+// ===== A. 後端：重複的 client_id 要比內容 =====
+{
+  const app = make();
+  const id = cid(), files = [upload(app, WHO), upload(app, WHO)];
+  const first = submit(app, id, BODY(), files);
+  ok(first.ok, 'A 第一次送出', first);
+  const before = snap(app);
+  const same = [
+    ['一字不差', BODY(), files], ['照片順序反過來', BODY(), files.slice().reverse()], ['說明前後多空白', BODY({ desc: '  測試文具 ' }), files],
+    ['沒帶照片（重新整理後再問）', BODY(), []], ['沒帶照片、sent_files 相同', BODY(), [], { sent_files: files }]
+  ];
+  for (const [name, b, f, extra] of same) {
+    const r = submit(app, id, b, f, extra);
+    ok(r.ok && r.data.id === first.data.id && r.data.cost_unit === 'mzt-js' && eq(Object.keys(r.data), Object.keys(first.data)), `A 內容相同（${name}）→ 回原單，回應形狀不變`, r);
+  }
+  const diff = [
+    ['金額', BODY({ amount: 777 }), files], ['支出日', BODY({ spend_date: '2026-12-11' }), files], ['類別', BODY({ category: 'misc' }), files], ['說明', BODY({ desc: '另一件' }), files],
+    ['歸屬改別家', BODY({ cost_unit: 'mala-gf' }), files], ['歸屬改回自己', BODY({ cost_unit: OWN }), files], ['歸屬欄位沒帶', BODY({ cost_unit: undefined }), files],
+    ['換了一張照片', BODY(), [files[0], upload(app, WHO)]], ['少了一張照片', BODY(), [files[0]]], ['沒帶照片、sent_files 不同', BODY(), [], { sent_files: ['F00000000000000000000'] }],
+    ['沒帶照片、金額不同', BODY({ amount: 777 }), []]
+  ];
+  for (const [name, b, f, extra] of diff) {
+    const b4 = snap(app);
+    const r = submit(app, id, b, f, extra);
+    ok(r.ok === false && r.error === CODE && r.id === first.data.id && String(r.message).includes(first.data.id) && snap(app) === b4, `A 內容不同（${name}）→ 衝突、帶原單號、什麼都不寫`, r);
+  }
+  ok(forms(app).length === 1 && formRow(app, first.data.id).amount === 111, 'A 原單沒被改', forms(app));
+  ok(before.length > 0 && forms(app).length === 1, 'A 沒有多一張');
+
+  // 自己單位：沒帶欄位、帶自己的代碼是同一件事
+  const id2 = cid(), f2 = [upload(app, WHO)];
+  const own = submit(app, id2, BODY({ cost_unit: undefined }), f2);
+  const own2 = submit(app, id2, BODY({ cost_unit: OWN }), f2), own3 = submit(app, id2, BODY({ cost_unit: '' }), f2);
+  ok(own.ok && own2.ok && own3.ok && own2.data.id === own.data.id && own3.data.id === own.data.id, 'A 自己單位：沒帶／空字串／自己代碼 視為相同', [own2, own3]);
+  ok(submit(app, id2, BODY(), f2).error === CODE, 'A 原本算自己、重送改成別家 → 衝突');
+
+  // 自訂類別名稱
+  const id3 = cid(), f3 = [upload(app, WHO)];
+  const c1 = submit(app, id3, BODY({ category: 'other', category_note: '外送  費' }), f3);
+  ok(c1.ok && submit(app, id3, BODY({ category: 'other', category_note: ' 外送 費 ' }), f3).data?.id === c1.data.id, 'A 自訂類別：空白寫法不同視為相同', c1);
+  ok(submit(app, id3, BODY({ category: 'other', category_note: '停車費' }), f3).error === CODE, 'A 自訂類別名稱不同 → 衝突');
+  const id4 = cid(), f4 = [upload(app, WHO)];
+  const name = app.sb.APV_CATEGORY_NAME.transport;
+  const d1 = submit(app, id4, BODY({ category: 'other', category_note: name }), f4);
+  ok(d1.ok && submit(app, id4, BODY({ category: 'transport' }), f4).data?.id === d1.data.id && submit(app, id4, BODY({ category: 'other', category_note: name }), f4).data?.id === d1.data.id,
+    'A 自訂名稱同既有類別（後端記成既有）→ 兩種寫法都認得', d1);
+
+  // 同一個 client_id 換單種
+  const id5 = cid(), pur = { items: [{ name: '測試品', qty: 2, unit: '個', price: 100 }], purpose: '測試用途', need_date: '2026-12-30' };
+  const p1 = post(app, WHO, 'apvSubmit', { client_id: id5, type: 'purchase', body: pur, files: [] });
+  ok(p1.ok && submit(app, id5, BODY(), [upload(app, WHO)]).error === CODE, 'A 原單是別的單種、這次送個人代墊 → 衝突', p1);
+}
+{
+  // 開關關掉也一樣擋（草稿可能是開著時存的）
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY({ cost_unit: undefined }), f);
+  app.props.APV_ADV_COST_UNIT_ON = '';
+  ok(submit(app, id, BODY({ cost_unit: undefined }), f).data?.id === first.data.id && submit(app, id, BODY({ cost_unit: undefined, amount: 5 }), f).error === CODE, 'A 開關關：相同回原單、不同擋下');
+}
+{
+  // 退回再送改過內容之後，舊畫面重送「原本那次」仍回原單（比的是這個 client_id 當初送的第 1 版）
+  const app = make();
+  const id = cid(), f = [upload(app, WHO)];
+  const first = submit(app, id, BODY(), f);
+  const who = ((post(app, 'admin', 'apvGet', { id: first.data.id }).data.form.route.steps.find((s) => s.status === 'pending') || {}).candidates || [])[0];
+  const rej = who ? decide(app, who.emp || who, first.data.id, 'reject', '改一下') : null;
+  const again = rej && rej.ok ? post(app, WHO, 'apvResubmit', { id: first.data.id, rev: 1, step: null, body: BODY({ amount: 222 }), files: [upload(app, WHO)] }) : null;
+  ok(again && again.ok, 'A 前置：退回、改金額再送', [rej, again]);
+  ok(submit(app, id, BODY(), f).data?.id === first.data.id && submit(app, id, BODY({ amount: 222 }), f).error === CODE, 'A 再送過的單：原內容重送回原單；拿後來的內容重送 → 衝突');
+}
+{
+  // 其他單種：行為不變（內容相同、不同都回原單）
+  const app = make();
+  const pur = (o) => Object.assign({ items: [{ name: '測試品', qty: 2, unit: '個', price: 100 }], purpose: '測試用途', need_date: '2026-12-30' }, o || {});
+  const uni = (o) => Object.assign({ pay_date: '2026-12-20', category: 'supplies', amount: 900, desc: '測試單位請款', vendor_name: '測試廠商' }, o || {});
+  const leave = (o) => Object.assign({ kind: 'leave', effective: '2026-12-20', from: { unit: 'mala-gf', title: 'ft' }, to: {}, reason: '測試原因' }, o || {});
+  const sg = app.sb.apvFileRegister_('DZY901', { kind: 'sign', bytes: 1000, sha256: 'b'.repeat(64) });
+  app.sb.apvFileCommit_(sg.id);
+  const cases = [
+    ['請購', WHO, { type: 'purchase', body: pur(), files: [] }, { body: pur({ purpose: '改過' }) }],
+    ['單位請款', WHO, { type: 'unitpay', body: uni(), files: [upload(app, WHO)] }, { body: uni({ amount: 1 }) }],
+    ['人事離職', 'DZY901', { type: 'personnel', subject: 'DZY901', body: leave({ sign_file: sg.id }), files: [] }, { body: leave({ reason: '改過' }) }]
+  ];
+  for (const [name, who, payload, change] of cases) {
+    const id = cid();
+    const a = post(app, who, 'apvSubmit', Object.assign({ client_id: id }, payload));
+    const b = post(app, who, 'apvSubmit', Object.assign({ client_id: id }, payload));
+    const c = post(app, who, 'apvSubmit', Object.assign({ client_id: id }, payload, change));
+    ok(a.ok && b.ok && c.ok && b.data.id === a.data.id && c.data.id === a.data.id, `A 其他單種行為不變（${name}）：重送回原單，不加比對`, [a, b, c]);
+  }
+}
+
+// ===== B. 前端邏輯：兩個分頁載入同一份多張草稿 =====
+const files = new Map();
+function tab(app, draft, edit) {
+  const es = fromDraft(JSON.parse(J(draft)));
+  if (edit) edit(es);
+  const fm = new Map(es.map((e) => [e, [upload(app, WHO)]]));   // 每個分頁都要自己重附照片
+  const send = async (e) => {
+    const r = entryBody(e, { fileCount: fm.get(e).length, withCost: true, own: OWN });
+    const res = post(app, WHO, 'apvSubmit', { client_id: e.client_id, type: 'advance', body: r.body, files: fm.get(e) });
+    return res.ok ? res : { ok: false, error: res.error, data: { message: res.message, id: res.id } };
+  };
+  const filesOf = (e) => fm.get(e);
+  return { es, send, filesOf, chosenOf: (e) => (e.cost_unit && e.cost_unit !== OWN ? e.cost_unit : ''), run() { return runBatch(es, { send, filesOf, chosenOf: this.chosenOf }); } };
+}
+{
+  const app = make();
+  const draft = draftOf([newEntry(cid(), BODY({ amount: '111' })), newEntry(cid(), BODY({ amount: '50', cost_unit: 'mala-gf' }))]);
+  const A = tab(app, draft), B = tab(app, draft, (es) => { es[0].amount = '777'; es[0].cost_unit = ''; });
+  await A.run();
+  await B.run();
+  const e = B.es[0];
+  ok(A.es.every((x) => x.status === 'sent') && forms(app).length === 2, 'B1 分頁 A 兩筆成功', A.es);
+  ok(e.status === 'conflict' && e.id === A.es[0].id && e.msg.includes('這筆已用不同內容送過') && e.msg.includes(e.id), 'B1 ★分頁 B 改過的那筆：不是成功，標衝突、顯示原單號', e);
+  ok(!isPending(e) && !isEditable(e) && B.es[1].status === 'conflict', 'B1 衝突的不自動重送、要使用者決定；第 2 筆照片不同也要他決定', B.es);
+  const calls = forms(app).length;
+  await B.run();
+  ok(forms(app).length === calls && B.es[0].status === 'conflict', 'B1 按重送不會把衝突的送出去');
+  ok(fromDraft(draftOf(B.es))[0].status === 'conflict', 'B1 草稿保留衝突狀態');
+  // 以新內容另送一張
+  const old = e.client_id;
+  if (batch.renewEntry) batch.renewEntry(e, cid()); else ok(false, 'B1 沒有「另送一張」的函式');
+  ok(e.client_id !== old && e.status === 'new' && e.id === '' && e.msg === '' && e.amount === '777' && isEditable(e), 'B1 另送一張：換新 client_id、內容保留、可改');
+  const fm = [upload(app, WHO)];
+  const r = post(app, WHO, 'apvSubmit', { client_id: e.client_id, type: 'advance', body: entryBody(e, { fileCount: 1, withCost: true, own: OWN }).body, files: fm });
+  ok(r.ok && r.data.id !== A.es[0].id && formRow(app, r.data.id).amount === 777 && forms(app).length === 3, 'B1 ★另送後 777 元有進庫', r);
+}
+{
+  // 文字全同、只有照片不同（另一張收據）：第一次就擋；回應遺失＋重新整理後再問（沒照片）也不能當成功
+  const app = make();
+  const draft = draftOf([newEntry(cid(), BODY({ amount: '111' }))]);
+  const A = tab(app, draft), B = tab(app, draft);
+  await A.run();
+  let saved = null;
+  const lost = async (e) => { await B.send(e); return { ok: false, error: '請求逾時，請稍後再試' }; };
+  let alive = true;
+  await runBatch(B.es, { send: async (e) => { const res = await lost(e); alive = false; return res; }, filesOf: B.filesOf, isAlive: () => alive, onChange: () => { saved = J(draftOf(B.es)); } });
+  const back = fromDraft(JSON.parse(saved));
+  ok(back[0].status === 'unsure' && Array.isArray(back[0].sent_files) && back[0].sent_files.length === 1, 'B2 前置：B 的草稿是「不確定」，記著那次送的照片檔號（只供比對）', back);
+  const r = post(app, WHO, 'apvSubmit', batch.payloadOf(back[0], entryBody(back[0], { fileCount: 0, withCost: true, own: OWN }).body, []));
+  ok(r.ok === false && r.error === CODE && forms(app).length === 1, 'B2 ★重新整理後再問：照片不是原單那張 → 衝突，不當成功', r);
+}
+
+// ===== C. O1：第一次逾時、自動重試遇登入過期 → 內容要維持鎖住 =====
+{
+  const app = make();
+  const t = tab(app, draftOf([newEntry(cid(), BODY({ amount: '111' }))]));
+  let k = 0;
+  const r = await runBatch(t.es, { send: async (e) => { k++; if (k === 1) { await t.send(e); return { ok: false, error: '請求逾時，請稍後再試' }; } return { ok: false, error: 'unauthorized' }; }, chosenOf: t.chosenOf });
+  ok(k === 2 && r.stop === 'auth' && t.es[0].status === 'unsure' && !isEditable(t.es[0]), 'C ★逾時後重試遇登入過期：仍是「不確定」、內容鎖住', [r, t.es[0]]);
+  await t.run();
+  ok(t.es[0].status === 'sent' && forms(app).length === 1, 'C 重新登入後用原內容再問：回原單', t.es[0]);
+}
+{
+  ok(classify({ ok: false, error: CODE, data: { id: 'APV-1' } }, false) === 'conflict' && classify({ ok: false, error: CODE }, true) === 'conflict', 'C 衝突是確定的結果（逾時之後問到也一樣）');
+}
+
+// ===== D. O2：回應記的歸屬單位跟這次選的不一樣（含改回自己）就要警示 =====
+{
+  for (const [name, want, echo] of [['選別家、回另一家', 'mala-gf', 'mzt-js'], ['改回自己、回別家', '', 'mzt-js'], ['選別家、沒回', 'mzt-js', undefined]]) {
+    const es = [newEntry(cid(), BODY())];
+    const r = await runBatch(es, { send: async () => ({ ok: true, data: Object.assign({ id: 'APV-X' }, echo ? { cost_unit: echo } : {}) }), chosenOf: () => want });
+    ok(r.stop === 'warn' && es[0].status === 'warn' && es[0].msg === batch.warnText('APV-X', echo), `D 警示（${name}）`, es[0]);
+  }
+  const es = [newEntry(cid(), BODY())];
+  await runBatch(es, { send: async () => ({ ok: true, data: { id: 'APV-Y' } }), chosenOf: () => '' });
+  ok(es[0].status === 'sent', 'D 自己單位、回應沒有 cost_unit → 成功');
+}
+
+// 12：畫面離開後草稿只改那一筆，衝突的要留著
+{
+  const a = newEntry(cid(), BODY()), b = newEntry(cid(), BODY());
+  const next = patchDraft(draftOf([a, b]), Object.assign({}, b, { status: 'conflict', id: 'APV-Z' }));
+  ok(next && next.batch[1].status === 'conflict' && patchDraft(draftOf([Object.assign({}, a, { status: 'sent' }), b]), Object.assign({}, b, { status: 'conflict', id: 'APV-Z' })) !== null, 'D 只剩衝突的那筆時草稿不清掉', next);
+}
+
+done();

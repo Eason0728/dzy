@@ -91,6 +91,16 @@ def cost_of(st, who):
     return st.get('cost_by', {}).get(who) or {'on': False, 'own': COST_OWN, 'units': []}
 
 
+def adv_key(st, payload, who):
+    """個人代墊「是不是同一件事」的比對欄位（後端 apvSameAdvance_ 的簡化版）：回 (欄位, 照片檔號)"""
+    b = payload.get('body') or {}
+    unit = b.get('cost_unit') or ''
+    if unit == cost_of(st, who)['own']['unit']:
+        unit = ''
+    key = (b.get('spend_date'), b.get('amount'), b.get('category'), ' '.join((b.get('category_note') or '').split()), (b.get('desc') or '').strip(), unit)
+    return key, sorted(payload.get('files') or payload.get('sent_files') or [])
+
+
 def dispatch(st, action, payload, who):
     st['calls'].append((action, copy.deepcopy(payload), who))
     if action == 'apvCostUnits':
@@ -154,6 +164,11 @@ def dispatch(st, action, payload, who):
             return _err('bad_request', 'client_id 必填')
         if cid in st['client_ids']:
             f = st['client_ids'][cid]
+            first = st.get('sent', {}).get(cid)
+            if payload.get('type') == 'advance' and first:
+                key, files = adv_key(st, payload, who)
+                if key != first[0] or (files and files != first[1]):
+                    return {'ok': False, 'error': 'duplicate_mismatch', 'id': f['id'], 'message': '這筆已用不同內容送過（單號 %s），這次的內容沒有送出' % f['id']}
             echo = {'cost_unit': f['cost_unit']['unit']} if f.get('cost_unit') else {}
             return {'ok': True, 'data': dict({'id': f['id'], 'status': f['status'], 'route': f['route']}, **echo)}
         t = payload.get('type')
@@ -175,6 +190,8 @@ def dispatch(st, action, payload, who):
             f['cost_unit'] = {k: other[k] for k in ('unit', 'unit_name', 'brand_name')}
         forms.append(f)
         st['client_ids'][cid] = f
+        if t == 'advance':
+            st.setdefault('sent', {})[cid] = adv_key(st, payload, who)
         echo = {'cost_unit': cu} if other else {}
         return {'ok': True, 'data': dict({'id': f['id'], 'status': 'signing', 'route': f['route']}, **echo)}
     if action == 'apvResubmit':

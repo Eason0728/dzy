@@ -197,7 +197,7 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   ok(nr.pnl_state === 'no_store' && /未入損益/.test(nr.pnl_text), '4 歸屬單位沒有損益表：匯款清單標「未入損益」，不靜默', nr);
   ok(mark(app, js).ok && mark(app, no).ok, '4 標記已匯款照常');
   const ex = post(app, 'DZY912', 'apvExport', { month: '2026-12' }).data.rows.find((r) => r.id === js);
-  ok(ex.unit_name === '墨竹亭品牌辦公室' && ex.cost_unit_name === '新竹金山', '4 簽核匯出：單位仍是送件人單位，另列歸屬單位', ex);
+  ok(ex.unit_name === '墨竹亭品牌辦公室' && ex.cost_unit_name === '墨竹亭・新竹金山', '4 簽核匯出：單位仍是送件人單位，另列歸屬單位', ex);
 }
 
 // ===== 5. 推損益 =====

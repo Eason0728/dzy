@@ -20,7 +20,9 @@ import {
   loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel
 } from '../lib.js';
-import { MAX_ENTRIES, newEntry, isEditable, pendingOf, entryBody, classify, runBatch, draftOf, fromDraft, patchDraft } from '../adv-batch.js';
+import {
+  MAX_ENTRIES, DUP_CODE, newEntry, renewEntry, isEditable, pendingOf, openOf, entryBody, payloadOf, classify, runBatch, draftOf, fromDraft, patchDraft, warnText, conflictText
+} from '../adv-batch.js';
 import { stepView } from '../route-card.js';
 import { createPhotoPicker, domOf } from '../widgets.js';
 import { routeHtml } from '../route-text.js';
@@ -56,6 +58,7 @@ export function mountSubmit(el, ctx) {
   let priorCost = null;   // 改完再送：原單的 cost_unit（{unit, unit_name, brand_name}）
   let batch = null;       // 一次多張：每筆（adv-batch.js）；null＝單筆，畫面與流程同以前
   let singleUnsure = false;   // 單筆送出後不確定有沒有送出（之後按「再加一筆」，第 1 筆要鎖住）
+  let singleSent = [];        // 那次不確定的送出帶的照片檔號（變成第 1 筆時帶過去，給後端比對）
   const pickers = new Map();  // 多張：client_id → 照片挑選器
 
   const today = () => ctx.fmt.date(new Date());
@@ -265,7 +268,7 @@ export function mountSubmit(el, ctx) {
   function writeDraft() {
     if (type === 'advance' && batch) {
       syncBatch();
-      if (pendingOf(batch).length) saveDraft(store(), userId, type, draftOf(batch));
+      if (openOf(batch).length) saveDraft(store(), userId, type, draftOf(batch));
       else clearDraft(store(), userId, type);
       return;
     }
@@ -352,7 +355,7 @@ export function mountSubmit(el, ctx) {
   // ── 一次送多張：畫面 ────────────────────────────────
   function newPicker(cid) {
     let p = pickers.get(cid);
-    if (!p) { p = createPhotoPicker(ctx, { label: '拍收據／選照片', hint: PHOTO_HINT.advance, onChange: () => clearPlanError(formEl() && formEl().querySelector(`[data-role="adv-entry"][data-cid="${cid}"]`)) }); pickers.set(cid, p); }
+    if (!p) { p = createPhotoPicker(ctx, { label: '拍收據／選照片', hint: PHOTO_HINT.advance, onChange: () => clearPlanError(p && p.el.closest && p.el.closest('[data-role="adv-entry"]')) }); pickers.set(cid, p); }   // 用元素找那一筆：client_id 可能換新
     return p;
   }
   /** 補了欄位或照片：清掉「第 N 筆沒填好」的提示（只清還沒送過的那筆；後端退回的原因留著） */
@@ -365,14 +368,14 @@ export function mountSubmit(el, ctx) {
     if (msg && /^第 \d+ 筆：/.test(msg.textContent)) msg.textContent = '';
   }
   function destroyPickers() { pickers.forEach((p) => p.destroy()); pickers.clear(); }
-  const ENTRY_TAG = { new: ['', ''], failed: ['沒送出', 'tag-danger'], unsure: ['不確定有沒有送出', 'tag-warn'], sent: ['已送出', 'tag-ok'], warn: ['已送出・要處理', 'tag-danger'] };
+  const ENTRY_TAG = { new: ['', ''], failed: ['沒送出', 'tag-danger'], unsure: ['不確定有沒有送出', 'tag-warn'], sent: ['已送出', 'tag-ok'], warn: ['已送出・要處理', 'tag-danger'], conflict: ['未送出', 'tag-danger'] };
   function entryHtml(e, i) {
     const attempted = batch.some((x) => x.status !== 'new');
     const tag = e.sending ? ['送出中…', 'tag-info'] : e.status === 'new' && attempted ? ['還沒送', 'tag-warn'] : ENTRY_TAG[e.status] || ['', ''];
     const editable = isEditable(e) && !e.sending && !sending;
     const msg = e.msg ? `<p class="apv-entry-msg${e.status === 'unsure' ? ' is-warn' : ''}" data-role="entry-msg">${esc(e.msg)}</p>` : '<p class="apv-entry-msg" data-role="entry-msg"></p>';
     const head = `<div class="apv-entry-head"><h3 class="apv-sec-title">第 ${i + 1} 筆</h3>
-      ${tag[0] ? `<span class="tag ${tag[1]}" data-role="entry-tag">${esc(tag[0])}${e.id ? ` ${esc(e.id)}` : ''}</span>` : ''}
+      ${tag[0] ? `<span class="tag ${tag[1]}" data-role="entry-tag">${esc(tag[0])}${e.id && (e.status === 'sent' || e.status === 'warn') ? ` ${esc(e.id)}` : ''}</span>` : ''}
       ${editable && batch.length > 1 ? `<button type="button" class="apv-link" data-act="del-entry" data-cid="${esc(e.client_id)}" aria-label="刪除第 ${i + 1} 筆">刪除這筆</button>` : ''}</div>`;
     const open = `<section class="apv-entry" data-role="adv-entry" data-cid="${esc(e.client_id)}" data-status="${esc(e.status)}">${head}${msg}`;
     if (!editable) {   // 鎖住：只列內容
@@ -380,7 +383,8 @@ export function mountSubmit(el, ctx) {
       const p = pickers.get(e.client_id);
       const kv = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
       return `${open}<dl class="apv-entry-dl">${kv('金額', `NT$ ${esc(money(toNum(e.amount)))}`)}${kv('支出日', esc(e.spend_date))}${kv('類別', esc(cat.category_note || CATEGORY[cat.category] || ''))}${e.cost_unit && cost && cost.own ? kv('費用歸屬單位', esc(unitName(e.cost_unit))) : ''}${kv('說明', esc(e.desc))}${p && p.count() ? kv('收據照片', `${p.count()} 張`) : ''}</dl>
-      ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}</section>`;
+      ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}${e.status === 'conflict' && !sending ? `<p class="field-hint">原單收到的是之前送的內容，上面這份沒有送出。</p>
+      <div class="btn-row" data-role="conflict-actions"><button type="button" class="btn btn-primary" data-act="renew-entry" data-cid="${esc(e.client_id)}">以新內容另送一張</button><button type="button" class="btn btn-secondary" data-act="drop-entry" data-cid="${esc(e.client_id)}">放棄這筆</button></div>` : ''}</section>`;
     }
     const k = e.client_id;
     const { saved, st } = advCatState_({ category: e.category, category_note: e.category_note });
@@ -413,7 +417,7 @@ export function mountSubmit(el, ctx) {
   }
   function sendLabel() {
     const left = pendingOf(batch).length;
-    if (!left) return '到我的單';
+    if (!left) return openOf(batch).length ? '請先處理沒送出的那筆' : '到我的單';
     return batch.some((e) => e.status !== 'new') ? `重送沒成功的 ${left} 筆` : `送出 ${left} 筆`;
   }
   function renderBatch() {
@@ -437,7 +441,7 @@ export function mountSubmit(el, ctx) {
     if (!batch) {   // 單筆 → 多張：第 1 筆沿用目前的內容、client_id 與照片
       const v = collect();
       const first = newEntry(clientId, { ...v, cost_unit: otherUnit(v.cost_unit) });
-      if (singleUnsure) { first.status = 'unsure'; first.msg = '不確定有沒有送出（連線逾時或中斷）'; }
+      if (singleUnsure) { first.status = 'unsure'; first.msg = '不確定有沒有送出（連線逾時或中斷）'; first.sent_files = singleSent.slice(); }
       if (picker) { pickers.set(first.client_id, picker); picker = null; }
       batch = [first];
       const msg = el.querySelector('[data-role="send-msg"]');
@@ -463,6 +467,39 @@ export function mountSubmit(el, ctx) {
     if (batch.length === 1 && isEditable(batch[0])) { toSingle(); scheduleSave(); return; }
     renderBatch();
     scheduleSave();
+  }
+  /** 衝突的那筆：換新 client_id 另送（內容與照片保留、回到可改，按送出才送） */
+  function renewConflict(cid) {
+    if (sending || !batch) return;
+    syncBatch();
+    const e = batch.find((x) => x.client_id === cid && x.status === 'conflict');
+    if (!e) return;
+    renewEntry(e, newClientId());
+    const p = pickers.get(cid);
+    if (p) { pickers.delete(cid); pickers.set(e.client_id, p); }
+    afterResolve();
+  }
+  async function dropConflict(cid) {
+    if (sending || !batch) return;
+    const my = batch;
+    const e = my.find((x) => x.client_id === cid && x.status === 'conflict');
+    if (!e || !(await ctx.ui.confirm(`放棄這筆？這份內容不會送出${e.id ? `，原單 ${e.id} 不受影響` : ''}。`))) return;
+    const i = my.indexOf(e);
+    if (!alive || batch !== my || i === -1) return;
+    syncBatch();
+    my.splice(i, 1);
+    const p = pickers.get(cid);
+    if (p) { p.destroy(); pickers.delete(cid); }
+    if (!my.length) { clearDraft(store(), userId, 'advance'); showType('advance'); return; }
+    afterResolve();
+  }
+  /** 衝突處理完：只剩一筆可改的回單筆畫面；沒有還沒了結的就清草稿 */
+  function afterResolve() {
+    const msg = el.querySelector('[data-role="send-msg"]');
+    if (msg) msg.textContent = '';
+    if (batch.length === 1 && isEditable(batch[0])) { toSingle(); writeDraft(); return; }
+    renderBatch();
+    writeDraft();
   }
   /** 只剩一筆還沒送的 → 回到原本的單筆畫面 */
   function toSingle() {
@@ -767,7 +804,7 @@ export function mountSubmit(el, ctx) {
     const items = [];
     for (let i = 0; i < batch.length; i++) {
       const e = batch[i];
-      if (e.status === 'sent' || e.status === 'warn') continue;
+      if (e.status === 'sent' || e.status === 'warn' || e.status === 'conflict') continue;
       const p = pickers.get(e.client_id);
       const bad = (m) => ({ error: `第 ${i + 1} 筆：${m}`, cid: e.client_id });
       if (p && p.busy()) return bad('照片還在上傳，請稍等');
@@ -804,7 +841,7 @@ export function mountSubmit(el, ctx) {
       const unit = costShown() ? unitName(it.body.cost_unit) : '';
       lines.push(`<li data-role="confirm-entry"><b>第 ${it.no} 筆｜${unit ? `${esc(unit)}｜` : ''}NT$ ${esc(money(amount))}</b><br>簽核：${esc(who.concat(['財務部匯款']).join(' → '))}${it.e.status === 'unsure' ? '<br><span class="field-hint">上次不確定有沒有送出，這次先確認有沒有收到。</span>' : ''}</li>`);
     }
-    const off = !costShown() && items.some((it) => it.e.cost_unit) ? '<p data-role="confirm-off">目前不能替別的單位代墊，這幾張都算在你自己的單位。</p>' : '';
+    const off = !costShown() && items.some((it) => it.e.cost_unit && it.e.status !== 'unsure') ? '<p data-role="confirm-off">目前不能替別的單位代墊，這幾張都算在你自己的單位。</p>' : '';
     return { html: `<p data-role="confirm-split">會拆成 ${items.length} 張單，各自簽核。</p>${off}<ul class="apv-confirm-list">${lines.join('')}</ul>` };
   }
   async function previewBatch() {
@@ -819,7 +856,7 @@ export function mountSubmit(el, ctx) {
   /** 狀態一變就存草稿、重畫；畫面已經離開（或換了單種）就只改草稿裡那一筆 */
   function onEntryChange(my, e) {
     if (alive && batch === my && type === 'advance') {
-      if (pendingOf(my).length) saveDraft(store(), userId, 'advance', draftOf(my));
+      if (openOf(my).length) saveDraft(store(), userId, 'advance', draftOf(my));
       else clearDraft(store(), userId, 'advance');
       renderBatch();
       const btn = el.querySelector('[data-role="send-btn"]');
@@ -834,7 +871,11 @@ export function mountSubmit(el, ctx) {
   async function sendBatch() {
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = '';
-    if (!pendingOf(batch).length) { ctx.nav('mine', {}); return; }
+    if (!pendingOf(batch).length) {
+      if (openOf(batch).length) { msg.textContent = '有一筆沒送出，請在上面選「以新內容另送一張」或「放棄這筆」'; return; }
+      ctx.nav('mine', {});
+      return;
+    }
     const plan = planBatch();
     if (plan.error) { showPlanError(plan); return; }
     const my = batch;
@@ -853,8 +894,9 @@ export function mountSubmit(el, ctx) {
       const btn = el.querySelector('[data-role="send-btn"]');
       btn.disabled = true;
       stop = (await runBatch(my, {
-        send: (e) => ctx.api.call('approvals', 'apvSubmit', { client_id: e.client_id, type: 'advance', body: by.get(e).body, files: by.get(e).files }),
+        send: (e) => ctx.api.call('approvals', 'apvSubmit', payloadOf(e, by.get(e).body, by.get(e).files)),
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
+        filesOf: (e) => by.get(e).files,
         onChange: (e) => onEntryChange(my, e),
         isAlive: () => alive && batch === my && type === 'advance'
       })).stop;
@@ -866,22 +908,40 @@ export function mountSubmit(el, ctx) {
     if (stop === 'dryrun') { ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
     const left = pendingOf(my).length;
     const warns = my.filter((e) => e.status === 'warn');
-    if (!left && !warns.length) {
+    const clashes = my.filter((e) => e.status === 'conflict').length;
+    if (!left && !warns.length && !clashes) {
       clearDraft(store(), userId, 'advance');
       ctx.ui.toast(`已送出 ${my.length} 張單`, 'ok');
       ctx.nav('mine', {});
       return;
     }
     const text = warns.length && stop === 'warn' ? warns[warns.length - 1].msg
-      : left ? `還有 ${left} 筆沒成功，看上面每一筆的說明` : warns.map((e) => e.msg).join('；');
+      : clashes ? `有 ${clashes} 筆已用不同內容送過、沒有送出，請看上面那一筆`
+        : left ? `還有 ${left} 筆沒成功，看上面每一筆的說明` : warns.map((e) => e.msg).join('；');
     msg.textContent = text;
     ctx.ui.toast(text, 'danger');
   }
 
-  /** 單筆：選了別的單位但回應沒記到（例如後端是舊版）→ 要他看到，不能只顯示「已送出」 */
-  async function warnNoCost(id) {
-    await ctx.ui.dialog({ title: '要請你處理', body: domOf(`<p class="apv-warn-red" data-role="cost-warn" style="color:var(--danger);font-weight:var(--fw-bold)">單號 ${esc(id || '')} 沒記到歸屬單位，請撤回重送</p>`),
+  /** 單筆：回應記的歸屬單位跟這次選的不一樣（例如後端是舊版）→ 要他看到，不能只顯示「已送出」 */
+  async function warnNoCost(id, echo) {
+    await ctx.ui.dialog({ title: '要請你處理', body: domOf(`<p class="apv-warn-red" data-role="cost-warn" style="color:var(--danger);font-weight:var(--fw-bold)">${esc(warnText(id || '', echo))}</p>`),
       actions: [{ label: '知道了', value: null, variant: 'primary' }] });
+  }
+  /** 單筆：這個 client_id 已經用不同內容送過（例如上次回應遺失、改了內容再按）。絕不當成功，要他選 */
+  async function singleConflict(id) {
+    const msg = el.querySelector('[data-role="send-msg"]');
+    msg.textContent = conflictText(id);
+    const pick = await ctx.ui.dialog({ title: '這筆已用不同內容送過',
+      body: domOf(`<p data-role="dup-warn">原單 ${esc(id || '（單號見「我的單」）')} 收到的是之前送的內容，現在畫面上這份<b>沒有送出</b>。</p><p>可以用現在的內容另送一張新的單，或放棄這筆。</p>`),
+      actions: [{ label: '放棄這筆', value: 'drop', variant: 'secondary' }, { label: '以新內容另送一張', value: 'new', variant: 'primary' }] });
+    if (!alive || (pick !== 'new' && pick !== 'drop')) return;
+    clientId = newClientId();
+    singleUnsure = false;
+    if (pick === 'new') { msg.textContent = '已換成新的一張，確認內容後按「送出」'; return; }
+    clearTimeout(saveTimer);
+    dirty = false;
+    clearDraft(store(), userId, type);
+    ctx.nav('mine', {});
   }
 
   async function onSend() {
@@ -921,7 +981,8 @@ export function mountSubmit(el, ctx) {
       } finally { ctx.ui.loading(false); }
       if (!alive) return;
       if (!r || !r.ok) {
-        if (type === 'advance' && !resub && classify(r, false) === 'unsure') singleUnsure = true;
+        if (r && r.error === DUP_CODE && !resub) { await singleConflict((r.data && r.data.id) || ''); return; }
+        if (type === 'advance' && !resub && classify(r, false) === 'unsure') { singleUnsure = true; singleSent = files.slice(); }
         const t = errText(r);
         msg.textContent = t;
         ctx.ui.toast(t, isConflict(r) ? 'warn' : 'danger');
@@ -934,8 +995,9 @@ export function mountSubmit(el, ctx) {
       if (type === 'advance' && body.category_note) rememberAdvCat(store(), userId, body.category_note);   // 下次直接列在下拉；寫不進去也不影響送單
       clientId = newClientId();
       singleUnsure = false;
-      if (other && !(r.data && r.data.cost_unit)) {
-        await warnNoCost((r.data && r.data.id) || (resub && resub.id));
+      const echo = (r.data && r.data.cost_unit) || '';
+      if (type === 'advance' && 'cost_unit' in body && echo !== other) {   // 含「改回自己、回應卻記別家」
+        await warnNoCost((r.data && r.data.id) || (resub && resub.id), echo);
         if (!alive) return;
       } else ctx.ui.toast(`已送出${r.data && r.data.id ? `，單號 ${r.data.id}` : ''}`, 'ok');
       ctx.nav('mine', {});
@@ -969,6 +1031,8 @@ export function mountSubmit(el, ctx) {
     } else if (a === 'clear-sign') { if (pad) pad.clear(); }
     else if (a === 'add-entry') addEntry();
     else if (a === 'del-entry') delEntry(b.getAttribute('data-cid'));
+    else if (a === 'renew-entry') renewConflict(b.getAttribute('data-cid'));
+    else if (a === 'drop-entry') dropConflict(b.getAttribute('data-cid'));
     else if (a === 'clear-draft') onClearDraft();
     else if (a === 'rm-cat') {
       const cur = fieldVal(formEl(), 'category') || '';

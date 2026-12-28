@@ -1145,6 +1145,7 @@ function handleApvSubmit_(token, payload) {
   var forms = apvReadForms_();
   for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id 回原單
     if (forms[i].f.sender === c.me.emp && forms[i].f.client_id === clientId) {
+      if (type === 'advance' && !apvSameAdvance_(c, forms[i].f, payload)) return apvDupMismatch_(forms[i].f.id);   // 內容不同不是重送：不寫、不改原單
       return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f)) };
     }
   }
@@ -1168,6 +1169,41 @@ function handleApvSubmit_(token, payload) {
 }
 /** 送出、再送的回應：帶歸屬單位的單多回 cost_unit，前端拿來確認後端真的收下了（舊後端不會回） */
 function apvCostUnitEcho_(f) { var u = apvCostUnitRaw_(f); return u ? { cost_unit: u } : {}; }
+
+/**
+ * 個人代墊：同一人＋同一個 client_id 再送一次，內容跟「當初用這個 client_id 送的那一版（第 1 版）」是不是同一件事（docs/approvals/adv-cost-unit.md 第 7 節）。
+ * 比會影響錢與歸屬的欄位：支出日、金額、類別（含自訂名稱）、說明、歸屬單位；寫法上的差別（空白、沒帶欄位＝自己單位、自訂名稱同既有類別）照送出時的規則收成一樣。
+ * 照片比檔號（不看順序）：payload.files 有就比它；沒帶（重新整理後再問）比 payload.sent_files（那次送的檔號，只用來比對、不綁檔）；兩個都沒有就不比。
+ * 不重跑 apvNormalize_：原單收下之後開關、範圍、照片狀態可能變了，同內容重送仍要回原單。
+ */
+function apvSameAdvance_(c, f, payload) {
+  var b = payload.body;
+  if (f.type !== 'advance' || !b || typeof b !== 'object' || Array.isArray(b)) return false;
+  var first = apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).filter(function (r) { return apvStr_(r.o.form_id) === f.id && Number(r.o.rev) === 1; })[0];
+  var was = (first ? apvParseJson_(first.o.body_json, null) : apvBodyOf_(f)) || {};
+  var cat = b.category, note = '';
+  if (cat === 'other') {
+    var cn = apvCatNoteCheck_(b.category_note);
+    if (!cn.ok) return false;
+    note = cn.note;
+    var sameId = note ? apvCatIdByName_(note) : '';
+    if (sameId) { cat = sameId; note = ''; }
+  }
+  var money = apvCalcAmount_('advance', { amount: b.amount });
+  var unit = apvStr_(b.cost_unit);
+  if (unit === c.me.unit) unit = '';
+  if (!money.ok || money.amount !== Number(was.amount) || b.spend_date !== was.spend_date || cat !== was.category || note !== (was.category_note || '')
+    || apvText_(b.desc, 1, 200) !== was.desc || unit !== apvStr_(was.cost_unit)) return false;
+  var files = apvFileIds_(payload.files, APV_FILE_MAX_PER_FORM);
+  if (files && !files.length) files = apvFileIds_(payload.sent_files, APV_FILE_MAX_PER_FORM);
+  if (files === null) return false;
+  if (!files.length || !first) return true;
+  return files.slice().sort().join() === (apvParseJson_(first.o.files_json, []) || []).slice().sort().join();
+}
+/** 回應帶原單號（前端拿來告訴使用者是哪一張）；舊畫面只會顯示 message */
+function apvDupMismatch_(id) {
+  return Object.assign(apvFail_('duplicate_mismatch', '這筆已用不同內容送過（單號 ' + id + '），這次的內容沒有送出。請到「我的單」確認；要另外送一張，重新整理畫面後再填'), { id: id });
+}
 
 function handleApvResubmit_(token, payload) {
   // rejected 單的 step 是 null：前端也要送 null 才算相符（spec §14.2，同 apvDecide）
@@ -1637,7 +1673,10 @@ function handleApvExport_(token, payload) {
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
     };
-    if (apvCostUnitRaw_(f)) xr.cost_unit_name = apvUnitName_(c, apvCostUnitRaw_(f));   // unit_name 維持送件人單位；費用算別的單位時另列
+    if (apvCostUnitRaw_(f)) {   // unit_name 維持送件人單位；費用算別的單位時另列，帶品牌（不同品牌有同名門市）
+      var cv = apvCostUnitView_(c, apvCostUnitRaw_(f));
+      xr.cost_unit_name = [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
+    }
     if (f.type === 'travel') xr.travel = apvTravelPartsOf_(b);   // 四欄小計：開車騎車、大眾運輸、停車、餐費（只有差旅單有）
     if (apvTravelNoPnlStore_(f)) xr.pnl_note = APV_TRAVEL_NOPNL_TEXT;   // B3：匯出 CSV 在「說明」欄後面加註（前端 toCsv）
     rows.push(xr);
