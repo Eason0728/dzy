@@ -997,8 +997,11 @@ export function mountList(el, ctx) {
     } else if (act === 'edit') {
       // 還沒開通（unclaimed）：只放品牌／單位／部門／職稱。姓名走「改姓名」；生日、手機、地址由本人第一次使用時填，這裡不放、也不送
       const unopened = p.status === 'unclaimed';
+      // 已有打卡對照的人改單位，後端會走調店流程（在新單位開打卡帳號）：按儲存前先講。clock_total＝confirmed 對照筆數
+      const clockHint = (Number(p.clock_total) || 0) > 0
+        ? '<p class="field-hint" data-role="unclaimed-clock-hint">他已經有打卡帳號；改到另一個單位，系統會在新單位再開一個打卡帳號，原本那個改成支援。</p>' : '';
       const body = domOf(unopened
-        ? `${orgFieldsHtml('ed')}<p class="field-hint" data-role="unclaimed-hint">這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。</p>`
+        ? `${orgFieldsHtml('ed')}<p class="field-hint" data-role="unclaimed-hint">這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。</p>${clockHint}`
         : `${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}
         <div class="form-grid-2">${field('ed-birthday', '生日', p.birthday, 'date')}${field('ed-phone', '手機', p.phone, 'tel')}</div>
         ${field('ed-address', '居住地址', p.address)}${canExtra ? extraHtml(p) : ''}<p class="field-hint">後台直接改正式資料，不必再確認。</p>`);
