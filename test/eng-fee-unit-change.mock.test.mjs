@@ -224,9 +224,48 @@ scene(() => { // 確認時的核對（第二道）：資料被別的方式改過
   eq(x.live().map((s) => [s[0], s[3], s[4]]).sort(), [[x.A, 50, [f2]], [x.B, 100, [f1]]].sort(), '[確認核對] 照訊息作廢再產生 → 甲 50、乙 100');
   x.inv('[確認核對]');
 });
-scene(() => { // 專案作廢：歸戶變成「已作廢的專案」→ 甲店草稿不能直接確認
+scene(() => { // 作廢專案：費用還在有效對帳單裡（草稿、已確認、已付）→ 擋下、一格不寫；照訊息處理完才能作廢
+  const x = mk('pvoid'), p = x.proj(x.A), f1 = x.fee(p, 100), f2 = x.fee(x.A, 50, '2026-11-08'), s1 = x.gen('2026-11').created[0].id;
+  const kill = () => x.P('engProjectVoid', { id: p.slice(2), ver: x.pver(p), req_id: 'rq-pv', reason: '示範' });
+  const ver = () => x.row('eng_stmts', s1).ver, name = x.row('eng_stmts', s1).site_name;
+  const said = (r, st) => !!r.message && r.message.indexOf('「' + name + '」2026 年 11 月第 1 版（' + st + '，' + s1 + '）') !== -1 && !/ 元|0900|150/.test(r.message) && r.hits.length === 1 && J(Object.keys(r.hits[0])) === J(['id', 'store', 'month', 'rev', 'state']);
+  const r1 = x.rej('[作廢專案] 費用在草稿', kill, 'stmt_active');
+  ok(said(r1, '草稿') && /把這個專案的費用作廢/.test(r1.message) && !/撤回付款/.test(r1.message), '[作廢專案] 草稿：點名店、月份、版次、單號；不帶金額、電話', r1);
+  x.must(x.confirm(s1));
+  const r2 = x.rej('[作廢專案] 費用在已確認的單', kill, 'stmt_active');
+  ok(said(r2, '已確認') && /確認過的對帳單要先作廢/.test(r2.message), '[作廢專案] 已確認：說先作廢對帳單', r2);
+  x.must(x.P('engStmtPay', { id: s1, ver: ver(), req_id: 'rq-pay', paid: true, paid_on: '2026-12-24' }));
+  const r3 = x.rej('[作廢專案] 費用在已付的單', kill, 'stmt_active');
+  ok(said(r3, '已付') && /已付的先撤回付款/.test(r3.message), '[作廢專案] 已付：說先撤回付款', r3);
+  // 照訊息做：撤回付款 → 作廢單 → 作廢這個專案的費用 → 作廢專案；再產生只有甲店自己的 50
+  x.must(x.P('engStmtPay', { id: s1, ver: ver(), req_id: 'rq-unpay', paid: false, reason: '示範' }));
+  x.must(x.P('engStmtVoid', { id: s1, ver: ver(), req_id: 'rq-sv', reason: '示範' }));
+  x.must(x.P('engFeeVoid', { id: f1, ver: x.row('eng_fees', f1).ver, req_id: 'rq-fv', reason: '示範' }));
+  ok(kill().ok && !x.row('eng_projects', p.slice(2)).purged && x.row('eng_projects', p.slice(2)).state === 'void', '[作廢專案] 照訊息處理完 → 可以作廢');
+  x.gen('2026-11');
+  eq(x.live(), [[x.A, '2026-11', 'draft', 50, [f2]]], '[作廢專案] 再產生：只有甲店自己的 50，沒有「已作廢的專案」的單');
+  x.inv('[作廢專案]');
+});
+scene(() => { // 草稿：只作廢專案那筆費用，甲店自己的費用留在原草稿、照常確認
+  const x = mk('pvoid2'), p = x.proj(x.A), f1 = x.fee(p, 100), f2 = x.fee(x.A, 50, '2026-11-08'), s1 = x.gen('2026-11').created[0].id;
+  x.must(x.P('engFeeVoid', { id: f1, ver: x.row('eng_fees', f1).ver, req_id: 'rq-fv', reason: '示範' }));
+  ok(x.P('engProjectVoid', { id: p.slice(2), ver: x.pver(p), reason: '示範' }).ok && x.confirm(s1).ok, '[作廢專案] 草稿：作廢專案那筆費用 → 專案可作廢、甲店草稿照常確認');
+  eq(x.live(), [[x.A, '2026-11', 'confirmed', 50, [f2]]], '[作廢專案] 甲店 50 元沒有被卡住');
+});
+scene(() => { // 不擋的：對帳單都作廢了、沒掛費用、費用沒列入、還沒初始化加盟店費用
+  const x = mk('pvoid3'), kill = (s) => x.P('engProjectVoid', { id: s.slice(2), ver: x.pver(s), reason: '示範' });
+  const p = x.proj(x.A); x.fee(p, 100); const s1 = x.gen('2026-11').created[0].id;
+  x.must(x.P('engStmtVoid', { id: s1, ver: x.row('eng_stmts', s1).ver, req_id: 'rq-sv', reason: '示範' }));
+  ok(kill(p).ok, '[作廢專案] 對帳單都作廢了 → 可以作廢');
+  ok(kill(x.proj(x.A)).ok, '[作廢專案] 沒掛費用 → 照舊可以作廢');
+  const u = x.proj(x.A); x.fee(u, 5);
+  ok(kill(u).ok, '[作廢專案] 有費用但沒列入任何對帳單 → 照舊可以作廢');
+  const y = mk('pvoid4', { noFee: true }), z = y.proj(y.A);
+  ok(y.P('engProjectVoid', { id: z.slice(2), ver: y.pver(z), reason: '示範' }).ok, '[作廢專案] 還沒初始化加盟店費用 → 照舊可以作廢');
+});
+scene(() => { // 第二道：專案被別的方式（直接改表）作廢 → 甲店草稿不能直接確認
   const x = mk('void'), p = x.proj(x.A); x.fee(p, 100); const s1 = x.gen('2026-11').created[0].id;
-  x.must(x.P('engProjectVoid', { id: p.slice(2), ver: x.pver(p), reason: '示範' }));
+  const st = x.sb.engStore_(), pr = st.find('eng_projects', p.slice(2)); pr.state = 'void'; st.save('eng_projects', pr);
   x.rej('[專案作廢] 甲店草稿確認', () => x.confirm(s1), 'site_changed');
 });
 scene(() => { // 重送、沒對帳單的費用、沒初始化

@@ -986,15 +986,43 @@ function engFeeRebindCheck_(c, st, proj, newUnit) {
   });
   var hits = Object.keys(locked).map(function (k) { return locked[k]; });
   if (!hits.length) return { ok: true, drafts: Object.keys(drafts).map(function (k) { return drafts[k]; }) };
-  hits.sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : (a.id < b.id ? -1 : 1); });
-  var names = hits.map(function (x) {
-    if (!x.month) return x.id + '（找不到這張對帳單，請通知系統管理者）';
-    return '「' + x.store + '」' + x.month.slice(0, 4) + ' 年 ' + (+x.month.slice(5, 7)) + ' 月第 ' + x.rev + ' 版（' + (ENG_STMT_NAMES[x.state] || x.state) + '，' + x.id + '）';
-  });
+  var names = engStmtHitNames_(hits);
   var paid = hits.some(function (x) { return x.state === 'paid'; });
   var how = !c.isAdmin && !engExtLive_(st, 'fee') ? '加盟店費用還在試用，請系統管理者先處理這張對帳單。'
     : '請先到「加盟店費用」把這張對帳單' + (paid ? '撤回付款、再作廢' : '作廢') + '，再回來改門市；改好後按「產生」，費用會列到正確的店。';
-  return engFail_('stmt_locked', '這個專案的費用已經列在確認過的對帳單，不能直接改門市：' + names.join('、') + '。' + how, { field: 'unit', hits: hits });
+  return engFail_('stmt_locked', '這個專案的費用已經列在確認過的對帳單，不能直接改門市：' + names + '。' + how, { field: 'unit', hits: hits });
+}
+
+/** 擋下時要點名的對帳單（hits＝[{id, store, month, rev, state}]，順手依月份、編號排好）→「店」年月第幾版（狀態，單號）；不帶金額 */
+function engStmtHitNames_(hits) {
+  hits.sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : (a.id < b.id ? -1 : 1); });
+  return hits.map(function (x) {
+    if (!x.month) return x.id + '（找不到這張對帳單，請通知系統管理者）';
+    return '「' + x.store + '」' + x.month.slice(0, 4) + ' 年 ' + (+x.month.slice(5, 7)) + ' 月第 ' + x.rev + ' 版（' + (ENG_STMT_NAMES[x.state] || x.state) + '，' + x.id + '）';
+  }).join('、');
+}
+
+/**
+ * 作廢專案前的檢查（唯讀；Eng.gs engProjectVoid 在鎖內、第一個寫入之前呼叫）：掛在這個專案的費用還在有效（沒作廢）的對帳單裡 → 擋下 stmt_active。
+ * 為什麼：專案一作廢，這些費用就歸不到店：原草稿不能確認（同一張裡別的費用也一起卡住），再產生還會開出店名是「（已作廢的專案）」的單。
+ * 沒有費用在有效對帳單裡（沒掛費用、沒列入、對帳單都作廢了、加盟店費用還沒初始化）→ 回 null，作廢照舊。
+ */
+function engFeeProjVoidCheck_(c, st, proj) {
+  if (!engExtInited_('fee')) return null;
+  var site = 'P:' + proj.id, found = {};
+  st.vis('eng_fees').forEach(function (f) {
+    if (engStr_(f.site) !== site || engStr_(f.stmt_id) === '') return;
+    var s = engStmtFind_(st, f.stmt_id);
+    if (s && s.state !== 'void') found[s.id] = { id: s.id, store: s.site_name, month: s.month, rev: s.rev, state: s.state };
+  });
+  var hits = Object.keys(found).map(function (k) { return found[k]; });
+  if (!hits.length) return null;
+  var names = engStmtHitNames_(hits), has = function (x) { return hits.some(function (h) { return h.state === x; }); }, steps = [];
+  if (has('draft')) steps.push('草稿裡的，到「加盟店費用」把這個專案的費用作廢');
+  if (has('confirmed') || has('paid')) steps.push((has('paid') ? '已付的先撤回付款；' : '') + '確認過的對帳單要先作廢，再把這個專案的費用作廢');
+  var how = !c.isAdmin && !engExtLive_(st, 'fee') ? '加盟店費用還在試用，請系統管理者先處理。'
+    : steps.join('；') + '。費用還要收的話，改開在門市名下。處理完再回來作廢專案。';
+  return engFail_('stmt_active', '這個專案的費用還在對帳單裡，不能作廢專案：' + names + '。' + how, { hits: hits });
 }
 
 /**

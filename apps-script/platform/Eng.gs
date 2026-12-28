@@ -903,6 +903,8 @@ function handleEngProjectVoid_(token, p) {
     if (!proj) return engFail_('not_found', ENG_MSG_NOT_FOUND);
     var g = engVerGate_(c, st, proj, p, proj);
     if (g) return g.replay ? engOkWrite_(c, st, proj.id, proj.ver, null, { dup: true }) : g;
+    var fb = engFeeProjVoidCheck_(c, st, proj);   // 費用還在有效對帳單裡 → 擋下（EngFee.gs）；在第一個寫入之前
+    if (fb) return fb;
     proj.state = 'void'; proj.void_reason = reason;
     engStampUpd_(c, proj, p.req_id);
     st.save('eng_projects', proj);
