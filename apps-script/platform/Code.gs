@@ -61,6 +61,8 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'apvSalaryPaidList', 'apvSalaryPaidMark', 'apvSalaryPaidUnmark',
   // 2026-12-13 差旅餐費（Approvals.gs 第 13 節）。apvTravelCfgGet／apvTravelQuote 是讀取（不寫表），apvTravelCfgSave 寫入（上鎖、只有 admin）；apvTravelAuth_／GeoPrep_／GeoPut_／SnapPut_ 是 jobs 專用，不在這裡
   'apvTravelCfgGet', 'apvTravelCfgSave', 'apvTravelQuote',
+  // 2026-12-28 個人代墊費用歸屬單位（Approvals.gs 第 2b 節，docs/approvals/adv-cost-unit.md）：可選單位，純讀取
+  'apvCostUnits',
   // 2026-12-14 個人代墊月底彙整清單（ApprovalAdvMonthly.gs；docs/approvals/adv-matrix.md）。List／Get 是讀取，Decide／Resend 寫入（上鎖）；產生清單 apvAdvMonthlyRun_ 是 jobs 專用，不在這裡
   'apvAdvMonthlyList', 'apvAdvMonthlyGet', 'apvAdvMonthlyDecide', 'apvAdvMonthlyResend',
   // 2026-10-18：門市營運系統（StoreOps.gs）；永遠不可列進 minikit readActions 與 dryrun READ_ACTIONS
@@ -323,6 +325,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'apvSetup': return handleApvSetup_(token);
     case 'apvThresholdSave': return handleApvThresholdSave_(token, payload);
     case 'apvRoutePreview': return handleApvRoutePreview_(token, payload);
+    case 'apvCostUnits': return handleApvCostUnits_(token);
     case 'apvMine': return handleApvMine_(token, payload);
     case 'apvTodo': return handleApvTodo_(token);
     case 'apvGet': return handleApvGet_(token, payload);
