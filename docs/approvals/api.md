@@ -9,7 +9,8 @@
 Form = {
   id, type, status, rev, step, sender:{emp,name,unit_name}, subject?:{emp,name},
   amount, body, files:[FileRef], route: Route, handler_dept, created_at, updated_at,
-  stuck: boolean,            // signing/handling/exception 且超過 72h（exception 當天即 true）
+  stuck: boolean,            // signing/handling 超過 72h、exception 當天即 true；例外：advance 的 handling 看 remit_due（到期日當天過完還沒匯才 true）
+  remit_due?: 'YYYY-MM-DD',  // 只有 type=advance 且 status=handling 才有：匯款到期日＝這一版送出月份（台北）的次月 10 日。畫面到期前顯示「預計 M/10 匯款」
   can: { decide, sign, resubmit, withdraw, handle, reassign, void }   // 伺服器算好，前端只拿來顯示按鈕
 }
 Route = { v:1, thr_ver, row:{seq,max,role}|null, steps:[Step], handler }

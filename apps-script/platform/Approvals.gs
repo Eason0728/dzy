@@ -545,8 +545,32 @@ function apvCan_(c, f, status, route, index, cands) {
   };
 }
 
-function apvIsStuck_(status, stepAt, now) {
+/**
+ * 個人代墊（advance）簽完等匯款（handling）的匯款到期日＝歸屬月份的次月 10 日（台北 'YYYY-MM-DD'）；其他情況回 ''。
+ * 公司規定所有人的代墊款統一次月 10 號匯款。歸屬月份同月底彙整清單（ApprovalAdvMonthly.gs apvAdvmAt_）：目前這一版的送出時間
+ * ——第 1 版＝created_at；退回再送＝apv_revisions 那一版的 at（沒有就 created_at）。
+ */
+function apvRemitDue_(c, f, status) {
+  if (f.type !== 'advance' || status !== 'handling') return '';
+  var at = f.created_at;
+  if (f.rev > 1) {
+    if (!c.revAt) {
+      c.revAt = {};
+      apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) { c.revAt[apvStr_(r.o.form_id) + '#' + Number(r.o.rev)] = Number(r.o.at) || 0; });
+    }
+    at = c.revAt[f.id + '#' + f.rev] || at;
+  }
+  return at > 0 ? apvIdxMonth_(apvMonthIdx_(apvMonth_(at)) + 1) + '-10' : '';
+}
+
+/**
+ * 卡關（唯一判定，畫面與每日彙整共用；前端不重算）。exception 一律算；
+ * remitDue 有值（代墊等匯款，見 apvRemitDue_）＝到期日那天（台北）過完還沒標記已匯款才算；
+ * 其他 signing／handling＝同一關停滿 72 小時。
+ */
+function apvIsStuck_(status, stepAt, now, remitDue) {
   if (status === 'exception') return true;
+  if (remitDue) return apvTodayYmd_(now) > remitDue;
   return (status === 'signing' || status === 'handling') && stepAt > 0 && now - stepAt >= APV_STUCK_MS;
 }
 
@@ -557,6 +581,7 @@ function apvFormView_(c, f, eff, allFiles, opts) {
   var status = eff ? eff.status : f.status;
   var index = eff ? (eff.status === 'handling' ? null : eff.index) : f.step;
   var cands = eff ? eff.candidates : [];
+  var remitDue = apvRemitDue_(c, f, status);
   var view = {
     id: f.id, type: f.type, status: status, rev: f.rev, step: index,
     sender: { emp: f.sender, name: apvName_(c, f.sender), unit_name: apvUnitName_(c, f.unit) },
@@ -565,9 +590,10 @@ function apvFormView_(c, f, eff, allFiles, opts) {
     route: route,
     handler_dept: f.handler_dept,
     created_at: f.created_at, updated_at: f.updated_at,
-    stuck: apvIsStuck_(status, f.step_at, c.now),
+    stuck: apvIsStuck_(status, f.step_at, c.now, remitDue),
     can: apvCan_(c, f, status, route, index, cands)
   };
+  if (remitDue) view.remit_due = remitDue;   // 只有代墊等匯款的單才有；畫面到期前顯示「預計 M/10 匯款」
   if (f.subject) view.subject = { emp: f.subject, name: apvName_(c, f.subject) };
   if (f.type === 'travel') view.warn_n = apvTravelWarnN_(f);   // 列表卡片「有 N 項要注意」用（列表不帶 body）
   if (opts.body) view.body = apvBodyOf_(f);
@@ -1687,7 +1713,7 @@ function apvBackupList_(afterSeq) {
     .map(function (x) { return { seq: x.o.seq, id: x.o.id, path: x.o.path, sha256: x.o.sha256, form_id: x.o.form_id, rev: x.o.rev }; });
 }
 
-/** 每日彙整：卡關（signing／handling 超過 72 小時，exception 當天即算）。沒有就回 count 0。文字 ≤1000 字，超過寫「…另 N 張」 */
+/** 每日彙整：卡關（判定見 apvIsStuck_：signing／handling 超過 72 小時、代墊等匯款過了次月 10 日、exception 當天即算）。沒有就回 count 0。文字 ≤1000 字，超過寫「…另 N 張」 */
 function apvDigest_() {
   if (!apvReady_()) return { count: 0, title: '', text: '' };
   var c = apvEnter_Anon_();
@@ -1697,7 +1723,7 @@ function apvDigest_() {
     if (APV_ACTIVE_STATUSES.indexOf(f.status) === -1) return;
     var eff = apvEffOf_(c, f);
     var status = eff ? eff.status : f.status;
-    if (!apvIsStuck_(status, f.step_at, c.now)) return;
+    if (!apvIsStuck_(status, f.step_at, c.now, apvRemitDue_(c, f, status))) return;
     var who;
     if (status === 'signing') {
       var step = eff.route.steps[eff.index];
