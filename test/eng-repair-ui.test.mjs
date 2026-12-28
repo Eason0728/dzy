@@ -1,7 +1,7 @@
 // 工程部門第二批前端（報修派工＋廠商）單元測試（2026-12-26，工作包 2C）。純 node、不開瀏覽器：node test/eng-repair-ui.test.mjs
 // 資料來自 test/e2e/eng_ext_backend.mjs 的假後端（照規格 5.7 的回傳形狀與 3.1／3.2 的狀態機），全部假資料（示範竹北店、示範水電行、測試冷凍工程…）。
 // 涵蓋：每個畫面的 HTML 產生函式、空狀態、每個錯誤碼的白話字、五站各自顯示的按鈕、結案後只剩「加備註」、退回要填原因、派工必選廠商、
-// 停用的廠商不出現在可選名單、連點只送一次、manifest 用試用碼、姓名與廠商名的跳脫、首頁提醒共用一次呼叫、上線準備卡、手機做工的 CSS 規矩。
+// 停用的廠商不出現在可選名單、連點只送一次、manifest 只開給工程部、姓名與廠商名的跳脫、首頁提醒共用一次呼叫、上線準備卡、手機做工的 CSS 規矩。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildFake } from './e2e/eng_ext_backend.mjs';
@@ -69,16 +69,17 @@ await t('manifest：合格、backend＝ns、名稱與說明字數合規', () => 
   assert.equal(manifest.id, 'eng-repair');
   assert.deepEqual(manifest.views.map((v) => v.id), ['tickets', 'vendors']);
 });
-await t('manifest：試用期只認 platform.eng-trial（工程部同仁的 platform.eng-edit 看不到，只有管理者的「*」看得到）', () => {
+await t('manifest：已開放給工程部，只認 platform.eng-edit（營、財、沒碼看不到；管理者的「*」看得到）', () => {
   const can = (perms) => (p) => perms.includes('*') || perms.includes(p);
   const visible = (m, perms) => m.requires.some(can(perms));
-  assert.deepEqual(manifest.requires, ['platform.eng-trial']);
-  manifest.views.forEach((v) => assert.deepEqual(v.requires, ['platform.eng-trial']));
-  assert.equal(visible(manifest, ['platform.eng-edit']), false, '工程部同仁看不到卡片');
-  assert.equal(visible(manifest, ['platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin']), false);
+  assert.deepEqual(manifest.requires, ['platform.eng-edit']);
+  manifest.views.forEach((v) => assert.deepEqual(v.requires, ['platform.eng-edit']));
+  assert.equal(visible(manifest, ['platform.eng-edit']), true, '工程部同仁看得到卡片');
+  assert.equal(visible(manifest, ['platform.eng-ops', 'platform.eng-fin']), false, '營、財看不到');
+  assert.equal(visible(manifest, []), false);
   assert.equal(visible(manifest, ['*']), true, '管理者看得到');
-  assert.equal(manifest.views.every((v) => !visible({ requires: v.requires }, ['platform.eng-edit'])), true);
-  assert.ok(!/platform\.eng-(edit|ops|fin)/.test(fs.readFileSync('modules/eng-repair/manifest.js', 'utf8').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')), '程式碼本體不能出現第一批權限碼（開放時才改）');
+  assert.equal(manifest.views.every((v) => visible({ requires: v.requires }, ['platform.eng-edit']) && !visible({ requires: v.requires }, ['platform.eng-ops', 'platform.eng-fin'])), true);
+  assert.ok(!/platform\.eng-(ops|fin|trial)/.test(fs.readFileSync('modules/eng-repair/manifest.js', 'utf8').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')), '程式碼本體只能開給工程部，不能帶到營、財');
 });
 await t('登記：registry 一行、line-icons 有模組與兩個分頁圖示、圖示檔在', () => {
   const reg = fs.readFileSync('platform/registry.js', 'utf8');
@@ -853,7 +854,7 @@ await t('試跑模式：寫入被平台攔下 → 回 dryrun（畫面講「試�
 
 /* ═══════════════════════ 上線準備（管） ═══════════════════════ */
 
-await t('上線準備：測試階段兩步、清掉才能上線；上線後只留「已於 M/D 開始正式使用」＋通知資訊部', async () => {
+await t('上線準備：測試階段兩步、清掉才能上線；上線後只留「已於 M/D 開始正式使用」＋工程部同仁看得到', async () => {
   fresh();
   const b = await as('admin');
   const html = Launch.panel(b.v, {}, 'repair');
@@ -874,7 +875,7 @@ await t('上線準備：測試階段兩步、清掉才能上線；上線後只�
   assert.equal((await Api.purge('repair', '清除測試資料')).code, 'already_live');
   const b2 = await as('admin');
   const done = Launch.panel(b2.v, {}, 'repair');
-  assert.ok(done.includes('已於 1/12 開始正式使用') && done.includes('通知資訊部') && !done.includes('live-purge') && !done.includes('live-go'));
+  assert.ok(done.includes('已於 1/12 開始正式使用') && done.includes('工程部同仁現在看得到、也能用這個功能') && !done.includes('通知資訊部') && !done.includes('live-purge') && !done.includes('live-go'));
   assert.equal(Launch.testBanner(b2.v), '');
   assert.equal(Launch.panel(Object.assign({}, b2.v, { isAdmin: false }), {}, 'repair'), '');
 });
