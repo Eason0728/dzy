@@ -114,7 +114,7 @@ def main():
             staff.wait_for_selector('[data-role="home-title"]')   # 2026-12-23 A 版：沒有待辦時清單是空的，第一句會講
             staff.click('[data-m-tab="apps"]')
             staff.wait_for_selector('[data-role="m-tile"]')
-            check(staff.locator('[data-role="m-tile"]').count() == 4, '★通過後可登入，同仁只看得到「我的資料」「公告專區」「表單簽核」「績效評核」四個模組')
+            check(staff.locator('[data-kind="apps"] [data-role="m-tile"]').count() == 4, '★通過後可登入，同仁只看得到「我的資料」「公告專區」「表單簽核」「績效評核」四個模組')
             staff.click('[data-m-tab="home"]')
             check(staff.evaluate('location.hash') in ('', '#/home'), '登入後網址不停在 #/claim')
             # 2026-10-26 側邊欄只顯示有權限的部門；績效評核（人人可填，Eason Q10 A＋10-26 確認「維持人資部門」）讓一般同仁只看到「人資部門 → 績效評核」

@@ -1466,7 +1466,7 @@ def run_lead(browser, mock):
     code = DS.lead_store
     page.click('[data-m-tab="apps"]')   # 2026-12-23：手機首頁不再藏一份電腦版卡片，看得到哪些功能以「功能」頁為準
     page.wait_for_selector('[data-role="m-tile"]', timeout=8000)
-    ids = [c.get_attribute('data-module') for c in page.locator('[data-role="m-tile"]').all()]
+    ids = [c.get_attribute('data-module') for c in page.locator('[data-kind="apps"] [data-role="m-tile"]').all()]   # 「功能」頁最上面另有「常用」，只數完整清單
     check('audit-stock' in ids and 'audit-ops' in ids and 'users' not in ids and 'staff' not in ids, '店長功能頁有兩個稽核功能、沒有人員管理：%s' % ids)
     page.click('[data-m-tab="home"]')
     # 2026-12-23 手機版 A 版：提醒列在「已逾期／今天／這週」清單裡，不再放在功能卡片上
