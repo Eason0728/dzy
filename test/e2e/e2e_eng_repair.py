@@ -3,7 +3,8 @@
 """工程部門第二批：報修派工與廠商管理的畫面（2C）。後端是 eng_ext_backend.mjs：直接執行時載入真的 Eng*.gs（2I 起；第一批的測試後端世界連第二批的 .gs 一起載入，不再攔截任何 action）。
 全程假資料、只連 127.0.0.1。手機 390 寬為主。
 涵蓋：R1 清單、R2 新增（草稿）、R3 詳情五站、R4 派廠商（停用的不出現）、R6 退回要原因、R7 加備註、V1 廠商清單、V2 資料卡、V3 新增廠商、V4 報價、
-手機做工（不橫向捲動、可點≥44、字≥13、有星期、千分位）、連點只送一次、?dryrun=1 不寫入、試用期卡片只有管理者看得到。
+手機做工（不橫向捲動、可點≥44、字≥13、有星期、千分位）、連點只送一次、?dryrun=1 不寫入、
+開放後工程部同仁看得到卡片（未正式使用＝「還在試用」；正式使用後新增廠商→報修→派工→結案走得完）、財務與營運帳號沒有卡片也進不去。
 執行：python3 test/e2e/e2e_eng_repair.py。全機 e2e 一次一組（開跑前先查有沒有別組在跑），照安靜規則：只起自己的程序（開頭起的後端與瀏覽器），收尾只停自己起的，
 不用 pkill／killall，不碰別人占用的埠（8796、8799、8803）。"""
 import json
@@ -60,6 +61,26 @@ _seq = [0]
 def nid(p):
     _seq[0] += 1
     return '%s-E2E%05d-AAAA' % (p, _seq[0])
+
+
+MP4 = b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom' + b'\x00' * 2048
+
+
+def jpeg_bytes(page, w=320, h=240):
+    """用瀏覽器畫一張小 JPEG（沒有任何真人照片）"""
+    import base64
+    b64 = page.evaluate("""([w,h]) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+      x.fillStyle = '#9ab'; x.fillRect(0, 0, w, h); x.fillStyle = '#fff'; x.fillRect(20, 20, 80, 60); return c.toDataURL('image/jpeg', 0.7).split(',')[1]; }""", [w, h])
+    return base64.b64decode(b64)
+
+
+def home(env, page):
+    page.goto(env.base + '/index.html#/home')
+    page.wait_for_timeout(1500)
+
+
+def ok_click(page):
+    page.locator('[data-act="form-ok"]').click()
 
 
 def no_hscroll(page):
@@ -201,13 +222,76 @@ def main():
 
             browser.close()
 
-            print('== 非管理者（還沒開放）看不到 ==')
+            print('== 工程部同仁：還沒「開始正式使用」==')
             browser = p.chromium.launch()
             ctx, page = env.new_page(browser, 390, 844)
             H.login(env, page, 'eng1')
-            page.goto(env.base + '/index.html#/home')
-            page.wait_for_timeout(1200)
-            check('工程部同仁首頁沒有「報修派工」卡片（試用碼）', page.locator('text=報修派工').count() == 0)
+            home(env, page)
+            check('工程部同仁首頁有「報修派工」卡片', page.locator('text=報修派工').count() >= 1)
+            check('工程部同仁首頁沒有「加盟店費用」「設備與保養」', page.locator('text=加盟店費用').count() == 0 and page.locator('text=設備與保養').count() == 0)
+            H.open_view(env, page, NS)
+            txt = page.inner_text('.eng-root')
+            check('還沒正式使用：「這個功能還在試用」、沒有任何單也沒有新增鈕', '這個功能還在試用' in txt and '開放後就能用' in txt and '冷藏櫃' not in txt and page.locator('[data-act="rp-new"]').count() == 0, txt)
+            browser.close()
+
+            print('== 沒有工程部權限的帳號 ==')
+            r = env.raw('/__ext/state', {'features': {'repair': {'live': True}}})
+            check('（準備）清測試資料後開始正式使用', r.get('golive', {}).get('ok'), r)
+            for who, label in (('fin', '財務'), ('ops', '營運')):
+                browser = p.chromium.launch()
+                ctx, page = env.new_page(browser, 390, 844)
+                H.login(env, page, who)
+                home(env, page)
+                check(label + '帳號首頁沒有「報修派工」卡片', page.locator('text=報修派工').count() == 0)
+                page.goto(env.base + '/index.html#/' + NS)
+                page.wait_for_timeout(1500)
+                check(label + '帳號打網址也進不去', page.locator('[data-act="rp-new"]').count() == 0 and page.locator('.eng-rl').count() == 0)
+                browser.close()
+
+            print('== 工程部同仁：正式使用後從頭走到結案 ==')
+            browser = p.chromium.launch()
+            ctx, page = env.new_page(browser, 390, 844)
+            H.login(env, page, 'eng1')
+            home(env, page)
+            check('首頁有「報修派工」卡片', page.locator('text=報修派工').count() >= 1)
+            H.open_view(env, page, VS)
+            txt = page.inner_text('.eng-root')
+            check('進得去廠商頁、沒有「測試中」橫幅', '還沒有廠商' in txt and '測試中' not in txt, txt[:200])
+            H.open_view(env, page, VS + '?form=vd-new')
+            page.locator('[name="name"]').fill('測試水電行')
+            ok_click(page)
+            page.wait_for_selector('text=還沒有派工紀錄', timeout=15000)
+            check('新增廠商', '測試水電行' in page.inner_text('.eng-root'))
+            H.open_view(env, page, NS)
+            check('清單頁沒有「上線準備」', '上線準備' not in page.inner_text('.eng-root') and page.locator('[data-act="live-purge"]').count() == 0 and page.locator('[data-act="live-go"]').count() == 0)
+            page.locator('[data-act="rp-new"]').first.click()
+            page.wait_for_selector('[name="title"]', timeout=15000)
+            page.locator('.eng-root [data-v^="U:"]').first.click()
+            page.locator('[name="title"]').fill('測試冷藏櫃不冷')
+            jp = jpeg_bytes(page)
+            page.locator('.eng-up-file').first.set_input_files([{'name': 'a.jpg', 'mimeType': 'image/jpeg', 'buffer': jp}, {'name': 'v.mp4', 'mimeType': 'video/mp4', 'buffer': MP4}])
+            page.wait_for_timeout(2500)
+            ok_click(page)
+            page.wait_for_selector('[data-act="rp-dispatch"]', timeout=15000)
+            txt = page.inner_text('.eng-root')
+            check('新增報修（照片＋影片）', '測試冷藏櫃不冷' in txt and '看影片' in txt and '待處理' in txt, txt[:300])
+            page.locator('[data-act="rp-dispatch"]').first.click()
+            page.wait_for_selector('[data-act="form-ok"]', timeout=15000)
+            page.locator('.eng-root [data-v^="EW-"]').first.click()
+            page.wait_for_timeout(200)
+            ok_click(page)
+            page.wait_for_selector('[data-act="rp-step"]', timeout=15000)
+            check('派廠商', '廠商開始處理' in page.inner_text('.eng-root'))
+            for to, after in (('doing', '廠商說修好了'), ('check', '確認結案'), ('closed', '加備註')):
+                page.locator('[data-act="rp-step"][data-to="%s"]' % to).first.click()
+                page.wait_for_selector('[data-act="form-ok"]', timeout=15000)
+                ok_click(page)
+                page.wait_for_function("(t) => !document.querySelector('[data-act=\"form-ok\"]') && Array.from(document.querySelectorAll('.eng-root button')).some(b => b.textContent.indexOf(t) >= 0)", arg=after, timeout=15000)
+                check('換站到 %s（下一步出現「%s」）' % (to, after), after in page.inner_text('.eng-root'))
+            H.open_view(env, page, NS)
+            page.locator('[data-act="rp-filter"][data-v="closed"]').first.click()
+            page.wait_for_selector('text=測試冷藏櫃不冷', timeout=15000)
+            check('確認結案：已結案清單看得到', '結案' in page.inner_text('.eng-root'))
             browser.close()
     finally:
         env.stop()

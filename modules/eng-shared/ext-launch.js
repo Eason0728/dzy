@@ -1,7 +1,8 @@
 /**
  * modules/eng-shared/ext-launch.js — 第二～四批的「上線準備」卡：版面與字照第一批的 launch.js，差別只有參數化 feature（repair／fee／equip）。
  * 只有系統管理者（engExtMe.isAdmin）看得到。上線當天主管用手機照著按：①看現在是測試還是正式 ②清除測試資料（要再輸入一次確認字樣，可以復原）
- * ③開始正式使用（還有測試資料就擋）。live 之後兩顆按鈕收起來，只留「已於 M/D 開始正式使用」＋一句請通知資訊部打開給工程部同仁。
+ * ③開始正式使用（還有測試資料就擋）。live 之後兩顆按鈕收起來，只留「已於 M/D 開始正式使用」＋一句工程部同仁看不看得到
+ * （入口已開放的功能列在 OPENED；還沒開放的請他通知資訊部打開）。
  * 每一步都是後端執行（engExtPurge／engExtGoLive），這裡只負責講白話。
  */
 'use strict';
@@ -17,6 +18,8 @@ const NAMES = {
 };
 const FEAT_NAMES = { equip: { eng_events: '保養紀錄' } };
 const KEY = 'eng.fpurge.';
+/** 入口（manifest 的 GATE）已開給工程部的功能；開放下一個功能時，跟它的 manifest 一起改 */
+const OPENED = ['repair'];
 
 const store = () => { try { return window.sessionStorage; } catch (_) { return null; } };
 const last = (feat) => { const s = store(); try { return s ? JSON.parse(s.getItem(KEY + feat) || 'null') : null; } catch (_) { return null; } };
@@ -35,7 +38,8 @@ export function panel(v, st, feat) {
   const head = U.cardHead('上線準備', '只有系統管理者看得到');
   if (v.live) {
     const d = v.liveAt && /^\d{4}-\d\d-\d\d$/.test(v.liveAt) ? `已於 ${Number(v.liveAt.slice(5, 7))}/${Number(v.liveAt.slice(8, 10))} 開始正式使用` : '已正式使用中';
-    return U.card(head + `<div class="eng-pad eng-launch"><p><b>${d}</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p><p class="eng-ln">要讓工程部同仁看到這個功能，請通知資訊部打開。</p></div>`);
+    const who = OPENED.includes(feat) ? '工程部同仁現在看得到、也能用這個功能。' : '要讓工程部同仁看到這個功能，請通知資訊部打開。';
+    return U.card(head + `<div class="eng-pad eng-launch"><p><b>${d}</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p><p class="eng-ln">${who}</p></div>`);
   }
   const lb = last(feat);
   return U.card(head + `<div class="eng-pad eng-launch" data-launch>
