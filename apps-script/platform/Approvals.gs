@@ -478,6 +478,9 @@ function apvEffChanged_(f, eff) {
 
 /** 可以改選歸屬單位的職稱：區經理、區督導、品牌總監、廚藝總監、總部總監、執行長、總經理、董事長。其他職稱（含兼任店長的店長）不開放 */
 var APV_COST_TITLES = ['am', 'osv', 'odir', 'rdd', 'hm', 'ceo', 'gm', 'chair'];
+// 可以選全部啟用單位的總監職（2026-12-28 主管決定開放）：總部總監 hm（職稱只屬 hq 階梯，stfTitleFitsUnit_ 會擋掉放錯單位的）、
+// 廚藝總監 rdd（只能在中央工廠；資料上是 store 階梯，簽核上比照總監）。品牌辦公室總監 odir 不在這裡，仍只有自己品牌。
+var APV_COST_ALL_UNIT_TITLES = ['hm', 'rdd'];
 var APV_COST_NOPNL_TEXT = '未入損益：歸屬單位沒有損益表對照，代墊款不會自動進損益，請會計手動入帳';
 
 /** 開關開著、而且推損益的分頁在（沒有它就沒地方放保留列，見 apvPnlHold_） */
@@ -496,7 +499,7 @@ function apvCostUnitView_(c, unit) {
 
 /**
  * p（目錄人員）可以替哪些「別的」單位代墊 → 單位代碼陣列（依 org 順序、不含自己的單位；沒有＝[]）。只用既有的負責範圍資料：
- *   執行長以上＝全部啟用單位；品牌總監＝自己品牌啟用中的門市；區督導、區經理＝自己負責區域的門市（regions 分頁）；
+ *   執行長以上、總部總監、廚藝總監（APV_COST_ALL_UNIT_TITLES）＝全部啟用單位；品牌總監＝自己品牌啟用中的門市；區督導、區經理＝自己負責區域的門市（regions 分頁）；
  *   任何上面職稱另加：兼任店長的門市、兼任部門所屬單位（總部部門＝總部；中央工廠＝中央工廠）。
  * 身分失效（離職、單位或職稱停用、職稱不屬於該單位）→ []，由 stfReviewScope_／stfTitleFitsUnit_ 同一套規則判斷。
  */
@@ -506,7 +509,7 @@ function apvCostUnitsOf_(c, p) {
   if (!home || !home.active || !title || !title.active || !stfTitleFitsUnit_(org, p.title, p.unit)) return [];
   var hit = {};
   var scope = stfReviewScope_(p.values, org, p.extraRaw);
-  if (scope && scope.kinds.indexOf('exec') !== -1) org.list.unit.forEach(function (u) { hit[u.code] = true; });
+  if ((scope && scope.kinds.indexOf('exec') !== -1) || APV_COST_ALL_UNIT_TITLES.indexOf(p.title) !== -1) org.list.unit.forEach(function (u) { hit[u.code] = true; });
   if (scope) scope.acting.forEach(function (u) { hit[u] = true; });
   if (p.title === 'odir') regAssignableStores_(org, home.parent).forEach(function (u) { hit[u.code] = true; });
   if (p.title === 'osv' || p.title === 'am') regionStoresOf_(regionIndexLive_(), p.emp).forEach(function (u) { hit[u] = true; });

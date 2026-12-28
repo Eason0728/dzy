@@ -26,7 +26,8 @@ const ADD = [
   ['DZY932', '測試女', 'staff', 'mzt-hq', '', 'osv', { extra: 'training:hs,ck' }],     // 沒負責區域，但兼任總部訓練部、中央工廠
   ['DZY933', '測試虛', 'staff', 'mzt-hq', '', 'osv', { acting: ['mzt-gf'] }],          // 沒負責區域，兼任店長
   ['DZY934', '測試危', 'staff', 'mzt-hq', '', 'osv'],                                  // 沒負責任何區域
-  ['DZY935', '測試室', 'staff', 'mala-gf', '', 'ft', { extra: 'training:hs' }]         // 一般同仁兼任部門
+  ['DZY935', '測試室', 'staff', 'mala-gf', '', 'ft', { extra: 'training:hs' }],        // 一般同仁兼任部門
+  ['DZY936', '測試壁', 'staff', 'dzy-hq', 'purchase', 'hs', { extra: 'fin:hm' }]       // 主要職稱是部門同仁、兼任財務部總監
 ];
 function make(o) {
   const x = Object.assign({ v2: '1', monthly: '1', dir: process.env.APV_GS_DIR, people: peopleWith({}, ADD) }, o);
@@ -69,8 +70,10 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
     ['DZY905', '執行長＝全部啟用單位（自己的總部除外）', all.filter((u) => u !== 'dzy-hq')],
     ['DZY904', '總經理', all.filter((u) => u !== 'dzy-hq')],
     ['DZY906', '董事長', all.filter((u) => u !== 'dzy-hq')],
-    ['DZY915', '總部總監：系統裡沒有負責門市的資料＝不能選', []],
-    ['DZY920', '廚藝總監：只負責中央工廠', []],
+    ['DZY915', '總部總監（訓練部）＝全部啟用單位（2026-12-28 主管決定開放）', all.filter((u) => u !== 'dzy-hq')],
+    ['DZY921', '總部總監（工程部）', all.filter((u) => u !== 'dzy-hq')],
+    ['DZY920', '廚藝總監＝全部啟用單位（自己的中央工廠除外）', all.filter((u) => u !== 'ck')],
+    ['DZY907', '總部同仁（非總監）', []], ['DZY917', '總部工程部同仁', []],
     ['DZY902', '店長', []], ['DZY931', '店長兼任別店店長：不是主管職', []], ['DZY901', '正職', []], ['DZY935', '正職兼任部門', []], ['DZY909', '會計', []], ['DZY919', '廠長', []]
   ];
   T.forEach(([emp, name, want]) => ok(same(units(app, emp), want), `1 範圍 ${name}：${want.length > 5 ? want.length + ' 個' : want.join('、') || '（無）'}`, units(app, emp)));
@@ -86,6 +89,26 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   const off = make();
   ok(units(off, 'DZY905').length === 0 && post(off, 'DZY905', 'apvCostUnits').data.on === false, '1 開關沒開：誰都沒有可選單位');
   ok(READ_ACTIONS.platform.includes('apvCostUnits'), '1 apvCostUnits 列在 dryrun READ_ACTIONS（純讀取，試跑模式不攔）');
+}
+
+// ===== 1b. 總部總監、廚藝總監＝全部啟用單位（2026-12-28 主管決定開放）=====
+{
+  const app = make({ cost: '1' });
+  const open = () => rowsOf(app, 'org').filter((o) => o.kind === 'unit' && String(o.active) === 'TRUE').map((o) => o.code);
+  const sent = open().filter((u) => u !== 'dzy-hq').map((u) => [u, sendTo(app, 'DZY915', 500, u)]);
+  ok(sent.length >= 7 && sent.every(([u, r]) => r.ok && r.data.cost_unit === u && formRow(app, r.data.id).unit === 'dzy-hq'), `1b 總部總監：任一啟用單位都送得出去（${sent.length} 個），送件人單位不變`, sent.filter(([, r]) => !r.ok));
+  ok(sendTo(app, 'DZY920', 500, 'mzt-js').data.cost_unit === 'mzt-js', '1b 廚藝總監：可以替門市代墊');
+  const n0 = rowsOf(app, 'apv_forms').length;
+  ['DZY915', 'DZY920'].forEach((emp) => ok(sendTo(app, emp, 500, 'mzt-wx').error === 'bad_request' && !units(app, emp).includes('mzt-wx'), `1b ${emp}：停用的單位選不到、硬送被擋`));
+  [['DZY907', '採購部同仁'], ['DZY909', '財務部同仁'], ['DZY911', '人資部同仁'], ['DZY914', '訓練部同仁'], ['DZY917', '工程部同仁'], ['DZY936', '部門同仁兼任財務部總監（看主要職稱）'], ['DZY902', '門市店長'], ['DZY919', '廠長']].forEach(([emp, name]) => {
+    const got = units(app, emp), r = sendTo(app, emp, 500, 'mzt-js');
+    ok(eq(got, []) && r.error === 'bad_request' && /負責的範圍/.test(J(r)), `1b ${name}：沒有多出選項、硬送被後端擋`, [got, r]);
+  });
+  ok(rowsOf(app, 'apv_forms').length === n0, '1b 被擋下的都沒有留下單據');
+  ok(eq(units(app, 'DZY924').slice().sort(), ['mzt-gf', 'mzt-js', 'mzt-lzl']) && eq(units(app, 'DZY903'), ['mala-gf']) && ['mala-gf', 'dzy-hq', 'ck'].every((u) => sendTo(app, 'DZY924', 500, u).error === 'bad_request'), '1b 品牌總監範圍不變：仍只有自己品牌');
+  // 單位停用即時反映
+  app.sheets.org._data.find((r) => r.includes('mala-gf') && r.includes('unit'))[7] = 'FALSE';
+  ok(!units(app, 'DZY915').includes('mala-gf') && sendTo(app, 'DZY915', 500, 'mala-gf').error === 'bad_request', '1b 單位剛停用：總部總監馬上選不到');
 }
 
 // ===== 2. 後端驗證 =====
@@ -145,7 +168,7 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
 // ===== 3. 簽核路線：同一個人、同一個金額，選別的單位＝選自己單位 =====
 [['v2', { v2: '1' }], ['第一版核決表', { v2: '0', on: '1' }], ['現行級距（開關都關）', { v2: '0', on: '0' }]].forEach(([name, o]) => {
   const app = make(Object.assign({ cost: '1' }, o));
-  const CASE = [['DZY930', 'mzt-js'], ['DZY924', 'mzt-gf'], ['DZY903', 'mala-gf'], ['DZY932', 'dzy-hq'], ['DZY932', 'ck'], ['DZY905', 'mala-gf'], ['DZY904', 'mzt-hq'], ['DZY906', 'yiwu-js']];
+  const CASE = [['DZY930', 'mzt-js'], ['DZY924', 'mzt-gf'], ['DZY903', 'mala-gf'], ['DZY932', 'dzy-hq'], ['DZY932', 'ck'], ['DZY905', 'mala-gf'], ['DZY904', 'mzt-hq'], ['DZY906', 'yiwu-js'], ['DZY915', 'mala-gf'], ['DZY920', 'mzt-js']];
   const bad = [];
   CASE.forEach(([emp, cost]) => [1, 2000, 2001, 3000, 5000, 5001, 10000, 10001, 30001].forEach((amt) => {
     const a = sendTo(app, emp, amt), b = sendTo(app, emp, amt, cost);
