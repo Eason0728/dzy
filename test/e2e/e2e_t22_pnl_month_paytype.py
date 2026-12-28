@@ -89,7 +89,7 @@ def run():
             panel = K + '[data-role="pm-panel"]'
             go(pg, 'S21')
             got = revrows(pg)
-            check([x[1:] for x in got] == [['現金', '13,500'], ['LINE Pay', '3,500'], ['foodpanda', '1,200'], ['Uber Eats', '2,300'], ['街口', '0'], ['全盈', '0'], ['信用卡', '2,000'], ['其他', '0']], '墨竹亭：八列與金額：%s' % got)
+            check([x[1:] for x in got] == [['現金', '13,500'], ['LINE Pay', '3,500'], ['foodpanda', '1,200'], ['Uber Eats', '2,300'], ['街口', '0'], ['全盈', '0'], ['信用卡', '2,000'], ['外送', '0']], '墨竹亭：八列與金額：%s' % got)
             check(pg.locator(group('營收') + '.pm-gh b').inner_text().split('\n')[-1] == '22,500' and tile(pg, 'income') == '22,500', '八列加總＝營業收入')
             check(pg.locator(group('營收') + '[data-cell]').count() == 0 and pg.locator(group('營收') + '.pm-auto').count() == 8, '八列都是自動 POS、不能打字')
             shot(pg, '40-墨竹亭-八列-電腦')
