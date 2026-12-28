@@ -2,7 +2,7 @@
  * 損益試算「本月損益」純函式（modules/pnl/views/month-lib.js）：排版分組、還缺哪些、庫存兩格、淨利拆法、輸入檢查
  */
 import assert from 'node:assert/strict';
-import { buildSheet, itemActions, listItemRemovable, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText } from '../modules/pnl/views/month-lib.js';
+import { buildSheet, itemActions, listItemRemovable, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText, parsePay11 } from '../modules/pnl/views/month-lib.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
@@ -187,4 +187,92 @@ t('單位清單裡「換成總部的項目」帶進來的選填手動項目（�
   const f = A('A300', '營收', '算式', '公式', { formula: 'A2240 * 2' });
   assert.equal(listItemRemovable(list[1], list.concat(f), true), true);
 });
+
+// ---------- 收款別分列（墨竹亭六店）。MZT_NOTE 是跟後端（mala-pnl-auto）共用的假資料，改格式兩邊都要改 ----------
+const MZT_NOTE = '本月累計至 12/3；through_date=2026-12-03；days_covered=2；pay11=v1|cash:13500|card:2000|lp:3000|lpo:500|fp:1200|ue:2300|jkp:0|jko:0|qy:0|qyo:0|misc:0；墨竹亭每日營收表';
+const KEYS = ['cash', 'card', 'lp', 'lpo', 'fp', 'ue', 'jkp', 'jko', 'qy', 'qyo', 'misc'];
+const noteOf = (o) => '本月累計至 12/3；through_date=2026-12-03；days_covered=2；pay11=v1|' + KEYS.map((k) => k + ':' + (o[k] || 0)).join('|') + '；墨竹亭每日營收表';
+const REV = [A('A001', '營收', '內用外帶其他', '匯入', {}, false), A('A002', '營收', 'UE 營收', '匯入', {}, false), A('A003', '營收', 'Panda 營收', '匯入', {}, false),
+  A('A004', '營收', 'foodomo 營收', '匯入', {}, false), A('A005', '營收', '你訂 ND 營收', '匯入', {}, false), A('A006', '營收', '營業額', '公式'),
+  A('A007', '食材', '鮮味嘉', '手動'), A('A073', '可控', 'LinePay手續費', '公式'), A('A098', '營收', '其他營業收入（手動）', '手動', { optional: true })];
+const POS = '匯入:POS自動';
+/** 六筆機器列（A001 帶備註、A002～A005 是 0、A070），total＝A001 */
+function mzt(note, total, o) {
+  o = o || {};
+  const entries = [E('A001', total, POS, { note }), E('A002', 0, POS), E('A003', 0, POS), E('A004', 0, POS), E('A005', 0, POS), E('A070', 3000, POS), E('A007', 100)].concat(o.entries || []);
+  const other = o.other || 0;
+  return { status: o.status || '草稿', own_accounts: o.own === true, manual_fixed: [], prefill: {}, suggest: {}, prev: null, subs: [], accounts: REV, entries,
+    result: { accounts: Object.assign({ A001: total, A002: 0, A003: 0, A004: 0, A005: 0, A006: total, A007: 100, A073: 69.3, A098: other }, o.accounts || {}),
+      blocks: { 營收: total + other, 食材: 100, 包材: 0, 人事: 0, 可控: 69.3, 不可控: 0, 營業稅: 0, 營業外收入: 0 }, net_profit: total + other - 169.3, pending: [] } };
+}
+const build = (d) => buildSheet({ data: d, accounts: REV, month: '2026-12', thisMonth: '2026-12' });
+const revRows = (sheet) => sheet.groups.filter((g) => g.key === '營收')[0].sections.flatMap((s) => s.rows);
+const view = (sheet) => revRows(sheet).map((r) => [r.name, r.value]);
+const FIVE = ['A001', 'A002', 'A003', 'A004', 'A005'];
+const EIGHT = ['A001-cash', 'A001-lp', 'A001-fp', 'A001-ue', 'A001-jk', 'A001-qy', 'A001-card', 'A001-misc'];
+const assertFive = (d, why) => assert.deepEqual(revRows(build(d)).map((r) => r.id), FIVE, why);
+
+t('收款別：附記解析；版本、鍵少／多／重複／順序、數字格式不對都當作沒有', () => {
+  assert.deepEqual(parsePay11(MZT_NOTE), { cash: 13500, card: 2000, lp: 3000, lpo: 500, fp: 1200, ue: 2300, jkp: 0, jko: 0, qy: 0, qyo: 0, misc: 0 });
+  assert.equal(parsePay11(noteOf({ cash: '100.1', ue: '0.70' })).cash, 100.1);
+  const seg = MZT_NOTE.split('；')[3];
+  const bad = ['', null, '本月累計至 12/3；墨竹亭每日營收表', 'x；pay11=；y', MZT_NOTE.replace('v1|', 'v2|'), MZT_NOTE.replace('|misc:0', ''), MZT_NOTE.replace('|misc:0', '|misc:0|extra:0'),
+    MZT_NOTE.replace('|misc:0', '|qyo:0'), MZT_NOTE.replace('cash:13500|card:2000', 'card:2000|cash:13500'), MZT_NOTE.replace('cash:13500', 'cash:-13500'), MZT_NOTE.replace('cash:13500', 'cash:13,500'),
+    MZT_NOTE.replace('cash:13500', 'cash:13500.001'), MZT_NOTE.replace('cash:13500', 'cash:1.35e4'), MZT_NOTE.replace('cash:13500', 'cash:'), MZT_NOTE.replace('cash:13500', 'cash: 13500'), MZT_NOTE + '；' + seg];
+  bad.forEach((x) => assert.equal(parsePay11(x), null, String(x)));
+});
+t('收款別：有附記＝八列，合計＝營業收入小計；0 的也列；不能打字、不列還缺；其他大項與總計不變', () => {
+  const s = build(mzt(MZT_NOTE, 22500)), g = s.groups.filter((x) => x.key === '營收')[0];
+  assert.deepEqual(view(s), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['外送', 0]]);
+  assert.deepEqual(revRows(s).map((r) => r.id), EIGHT);
+  assert.equal(revRows(s).reduce((t, r) => t + r.value, 0), g.sum);
+  assert.equal(g.sum, 22500);
+  revRows(s).forEach((r) => { assert.deepEqual([r.kind, r.source, r.acc, r.entry, r.miss, r.count, r.ids], ['auto', 'POS', 'A001', null, false, 1, [r.id]]); assert.ok(/^[A-Za-z0-9-]+$/.test(r.id)); });
+  const plain = build(mzt('本月累計至 12/3；墨竹亭每日營收表', 22500));
+  const strip = (x) => Object.assign({}, x, { groups: x.groups.map((gr) => gr.key === '營收' ? Object.assign({}, gr, { sections: gr.sections.map((sec) => Object.assign({}, sec, { rows: [] })) }) : gr) });
+  assert.deepEqual(strip(s), strip(plain));
+});
+t('收款別：門市＋線上相加（LINE Pay、街口、全盈）、外送；小數以分計', () => {
+  const o = { cash: 10000, card: 2000, lp: 3000, lpo: 400, fp: 5000, ue: 6000, jkp: 700, jko: 80, qy: 90, qyo: 10, misc: 20 };
+  assert.deepEqual(view(build(mzt(noteOf(o), 27300))).map((x) => x[1]), [10000, 3400, 5000, 6000, 780, 100, 2000, 20]);
+  const d = build(mzt(noteOf({ cash: '100.1', lp: '200.2', ue: '0.7' }), 301));
+  assert.deepEqual(view(d).map((x) => x[1]), [100.1, 200.2, 0, 0.7, 0, 0, 0, 0]);
+});
+t('收款別：其他營業收入排在八列之後；定稿的月份照樣分列', () => {
+  const s = build(mzt(MZT_NOTE, 22500, { other: 500, status: '定稿', entries: [E('A098', 500)] }));
+  assert.deepEqual(revRows(s).map((r) => r.id), EIGHT.concat('A098'));
+  assert.equal(revRows(s).reduce((t, r) => t + r.value, 0), 23000);
+  assert.equal(s.income, 23000);
+});
+t('收款別：任何一個條件不成立就照舊五列（自己的清單、機器列不是剛好一筆、附記壞掉、有人工金額、加總對不上）', () => {
+  const own = mzt(MZT_NOTE, 22500, { own: true });
+  own.accounts = REV.map((a) => Object.assign({}, a, { params: Object.assign({ group: '營業收入' }, a.params) }));
+  assert.ok(!build(own).groups.flatMap((g) => g.sections.flatMap((s) => s.rows)).some((r) => r.acc), '自己的清單');
+  assertFive(mzt(MZT_NOTE, 22500, { entries: [E('A001', 0, POS, { row_id: 'r2', note: MZT_NOTE })] }), '兩筆機器列');
+  const gone = mzt(MZT_NOTE, 22500); gone.entries[0].void = true;
+  assert.ok(!revRows(build(gone)).some((r) => r.acc), '機器列作廢了');
+  assertFive(mzt(MZT_NOTE.replace('v1|', 'v9|'), 22500), '版本不對');
+  assertFive(mzt('days_covered=2；墨竹亭每日營收表', 22500), '沒有附記');
+  assertFive(mzt(MZT_NOTE, 22500, { entries: [E('A002', 1, '手動', { row_id: 'h' })] }), 'A002 有人工金額');
+  assertFive(mzt(MZT_NOTE, 22500, { entries: [E('A001', 5000, '匯入:T01', { row_id: 'h' })], accounts: {} }), 'A001 有人工匯入');
+  // A002～A005 會被整列拿掉：有人工明細（含 0 元）就不換，不然看不到、也作廢不了
+  ['A002', 'A003', 'A004', 'A005'].forEach((id) => ['確認為0', '手動', '匯入:T01'].forEach((src) => assertFive(mzt(MZT_NOTE, 22500, { entries: [E(id, 0, src, { row_id: 'h' })] }), id + ' ' + src + ' 0 元')));
+  // A001 的人工 0 元照樣分列（點任一列都看得到那筆）；作廢掉的人工明細不算
+  assert.deepEqual(revRows(build(mzt(MZT_NOTE, 22500, { entries: [E('A001', 0, '確認為0', { row_id: 'h' })] }))).map((r) => r.id), EIGHT, 'A001 人工 0 元');
+  assert.deepEqual(revRows(build(mzt(MZT_NOTE, 22500, { entries: [E('A002', 0, '確認為0', { row_id: 'h', void: true })] }))).map((r) => r.id), EIGHT, '作廢的不算');
+  assertFive(mzt(MZT_NOTE, 22501), '加總少 1 元');
+  assertFive(mzt(MZT_NOTE, 22500.01), '加總差 1 分');
+  // 店家有人工營收、機器讓位（沒有機器營收列）＝五列原名
+  const y = mzt(MZT_NOTE, 5000); y.entries = [E('A001', 5000), E('A070', 3000, POS)];
+  assert.ok(!revRows(build(y)).some((r) => r.acc), '人工營收');
+  // 光復（通路分開、備註沒有附記）照舊
+  const s01 = mzt('days_covered=2；POS', 1000, { accounts: { A002: 100000, A006: 101000 } }); s01.entries[1].amount = 100000;
+  assert.deepEqual(view(build(s01)).map((x) => x[0]), ['內用、外帶', 'Uber Eats', 'foodpanda', 'foodomo', '你訂']);
+});
+t('收款別：面板備註拿掉附記段，其他照舊；人工填的備註不動', () => {
+  assert.equal(entryNote({ source: POS, note: MZT_NOTE }), '本月累計至 12/3；through_date=2026-12-03；days_covered=2；墨竹亭每日營收表');
+  assert.equal(entryNote({ source: POS, note: 'days_covered=31；POS自動採集' }), 'days_covered=31；POS自動採集');
+  assert.equal(entryNote({ source: '手動', note: 'a；pay11=自己打的' }), 'a；pay11=自己打的');
+});
+
 console.log('\n' + n + ' passed');

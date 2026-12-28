@@ -67,6 +67,16 @@ if (process.env.PNL_E2E_HQ === '1') {
   pay.unref();
   await r.runGas('__testAddPayrollConnector', 'http://127.0.0.1:' + pay.address().port + '/p', 'k');
 }
+// PNL_E2E_MZT=1：多一家墨竹亭（S21），本月寫入系統帶入的營業額（A001 備註帶收款別附記）；光復本月也寫五筆系統帶入（沒有附記）。全部假資料
+if (process.env.PNL_E2E_MZT === '1') {
+  await r.runGas('__testAddStore', 'S21');
+  const month = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
+  const note = 'through_date=' + month + '-01；days_covered=1；';
+  const pay = 'pay11=v1|cash:13500|card:2000|lp:3000|lpo:500|fp:1200|ue:2300|jkp:0|jko:0|qy:0|qyo:0|misc:0；';
+  const row = (store, acc, amount, text) => ({ row_id: 'mzt-' + store + '-' + acc, store_id: store, month, acc_id: acc, amount, split_months: 1, source: '匯入:POS自動', note: text, attach_url: '', created_by: '', created_at: '', void: false });
+  await r.runGas('__testAppendEntries', ['A001', 'A002', 'A003', 'A004', 'A005'].map((a, i) => row('S21', a, i ? 0 : 22500, i ? note + '墨竹亭每日營收表' : note + pay + '墨竹亭每日營收表'))
+    .concat([row('S21', 'A070', 3000, note + '墨竹亭每日營收表')], ['A001', 'A002', 'A003', 'A004', 'A005'].map((a, i) => row('S01', a, (i + 1) * 1000, note + 'POS自動採集'))));
+}
 // 排隊工作（建立草稿／立即拉取／建上月草稿）：用 mini 正式的 jobs.js 每秒撿一次單（沒有連接器就不連網）
 const { createJobs } = require(path.join(KIT, 'apps/pnl/jobs.js'));
 // 本月損益的 e2e 要有每日更新帶入的薪資：凌晨跑測試時，把工作程式的時鐘往後撥到同一天 06:30 以後
