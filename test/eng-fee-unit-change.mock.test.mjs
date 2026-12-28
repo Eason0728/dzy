@@ -84,7 +84,7 @@ function mk(tag, opt) {
     ok(snap() === s0, label + '：全表快照前後相同（一格都沒寫）');
     return r;
   };
-  return { w, sb, P, row, snap, ID, must, proj, fee, gen, bind, confirm, live, inv, rej, A, B, C, pver };
+  return { w, sb, P, row, snap, ID, up, must, proj, fee, gen, bind, confirm, live, inv, rej, A, B, C, pver };
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -273,6 +273,27 @@ scene(() => { // 已簽回、還沒列入有效對帳單的費用也擋（fee_op
   ok(kill(u).ok, '[作廢專案] 只有等簽回的費用 → 照舊可以作廢');
   const y = mk('pvoid4', { noFee: true }), z = y.proj(y.A);
   ok(y.P('engProjectVoid', { id: z.slice(2), ver: y.pver(z), reason: '示範' }).ok, '[作廢專案] 還沒初始化加盟店費用 → 照舊可以作廢');
+});
+scene(() => { // 等簽回 → 作廢專案 → 簽回被擋（project_void）；新增、改掛到已作廢的專案也擋；專案沒作廢的簽回照舊
+  const x = mk('psign'), p = x.proj(x.A), p2 = x.proj(''), q = x.proj(x.A), base = { title: '示範費用', fee_on: '2026-11-07', lines: [line(5)] };
+  const draft = (site) => { const id = x.ID('EF'); x.must(x.P('engFeeSave', Object.assign({ id, site }, base))); return id; };
+  const sign = (id, files) => x.P('engFeeSign', { id, ver: x.row('eng_fees', id).ver, req_id: 'rq-sg-' + id, signed_on: '2026-12-01', files });
+  const f1 = draft(p), f2 = draft(p2), f3 = draft(q), f4 = draft(x.A), up1 = [x.up()], up2 = [x.up()];
+  [p, p2].forEach((s) => x.must(x.P('engProjectVoid', { id: s.slice(2), ver: x.pver(s), reason: '示範' })));
+  const r = x.rej('[作廢專案後簽回] 專案原本有對應門市', () => sign(f1, up1), 'project_void');
+  ok(/專案已作廢，不能簽回，要先把這筆費用作廢/.test(r.message) && !/ 元|0900/.test(r.message), '[作廢專案後簽回] 訊息說要先作廢費用；不帶金額與電話', r);
+  x.rej('[作廢專案後簽回] 專案沒對應門市', () => sign(f2, up2), 'project_void');
+  x.rej('[作廢專案後] 在已作廢的專案新增費用', () => x.P('engFeeSave', Object.assign({ id: x.ID('EF'), site: p }, base)), 'bad_request');
+  x.rej('[作廢專案後] 把別的費用改掛到已作廢的專案', () => x.P('engFeeSave', Object.assign({ id: f4, site: p, ver: x.row('eng_fees', f4).ver, req_id: 'rq-mv' }, base)), 'bad_request');
+  x.gen('2026-11');
+  eq(x.live(), [], '[作廢專案後簽回] 再產生 → 沒有「（已作廢的專案）」的單');
+  ok(x.P('engFeeVoid', { id: f1, ver: x.row('eng_fees', f1).ver, req_id: 'rq-fv', reason: '示範' }).ok, '[作廢專案後簽回] 照訊息作廢那筆費用 → 可以');
+  ok(sign(f4, [x.up()]).ok && x.row('eng_fees', f4).state === 'signed', '[簽回照舊] 門市名下的費用 → 照常簽回');
+  const g = x.proj(''), f5 = draft(g);
+  ok(sign(f5, [x.up()]).ok && x.row('eng_fees', f5).state === 'signed' && x.P('engFeeVoid', { id: f5, ver: x.row('eng_fees', f5).ver, req_id: 'rq-f5', reason: '示範' }).ok, '[簽回照舊] 專案沒作廢 → 照常簽回');
+  ok(sign(f3, up1).ok, '[簽回照舊] 被擋那次上傳的檔案沒有被用掉，還能拿來簽別筆');
+  x.gen('2026-11');
+  eq(x.live(), [[x.A, '2026-11', 'draft', 10, [f3, f4]]], '[簽回照舊] 甲店一張 5＋5＝10 元');
 });
 scene(() => { // 第二道：專案被別的方式（直接改表）作廢 → 甲店草稿不能直接確認
   const x = mk('void'), p = x.proj(x.A); x.fee(p, 100); const s1 = x.gen('2026-11').created[0].id;

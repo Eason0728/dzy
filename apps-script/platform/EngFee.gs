@@ -725,6 +725,8 @@ function handleEngFeeSign_(token, p) {
     var g = engFeeVerGate_(c, f, p, function () { return engFeeBundle_(c, st, f); });
     if (g) return g.replay ? engFeeOkWrite_(c, st, f, { dup: true }) : g;
     if (f.state !== 'draft') return engFail_('bad_state', f.state === 'void' ? '這筆費用已作廢' : '這筆費用已經簽回了');
+    // 專案作廢（或測試資料被清掉）後不能再簽回：簽回就會被「產生」收進店名是「（已作廢的專案）」的單。新增、改掛由 engFeeSave 的 engExtSiteInfo_ 擋
+    if (/^P:/.test(engStr_(f.site)) && !engExtSiteInfo_(c, st, f.site)) return engFail_('project_void', '這筆費用的專案已作廢，不能簽回，要先把這筆費用作廢。還要收的話，改開在門市名下');
     var chk = engFeeFilesCheck_(c, p.files, [], 'files');
     if (!chk.ok) return chk;
     var be = engFeeBind_(st, chk, 'fee_signed', f.id);

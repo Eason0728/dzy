@@ -297,7 +297,7 @@ draft／signed ─作廢→ void           billed ─(對帳單作廢)→ signed
 | 呼叫 | 條件 | 錯誤碼 |
 |---|---|---|
 | engFeeSave（新增或改） | 只限 draft；site 有效；title 1–60；fee_on 合法且 ≤今天+60；lines 1–50，每列見 4.1；repair_id 要同店（`engSiteKey_` 相同）的報修單；quote_files 選填 | bad_state「已簽回，金額以簽回的報價單為準」；bad_qty／amount_invalid＋field `lines[i].qty`／`lines[i].price`；`bad_item`（item_id 作廢或不存在）；`bad_amount`（合計 0 或 >99,999,999） |
-| engFeeSign | state＝draft；files ≥1（photo 或 doc，owner＝本人、uploaded、未綁）；signed_on ≤今天 | `need_signed_file`；file_invalid；bad_date；bad_state |
+| engFeeSign | state＝draft；files ≥1（photo 或 doc，owner＝本人、uploaded、未綁）；signed_on ≤今天；掛在專案上的，專案沒作廢（2026-12-28） | `need_signed_file`；file_invalid；bad_date；bad_state；`project_void`「這筆費用的專案已作廢，不能簽回，要先把這筆費用作廢」 |
 | engFeeVoid | state ∈ {draft, signed}；reason 1–200。signed 且在草稿對帳單裡 → 同一個鎖內從那張草稿拿掉、重算 total；草稿因此變空 → 草稿自動作廢（void_reason「裡面的費用都作廢了」） | reason_required；bad_state（billed：「已列入確認過的對帳單，要先作廢那張對帳單」） |
 
 ### 3.4 對帳單
@@ -554,7 +554,7 @@ draft 草稿 ─確認→ confirmed 已確認（鎖定）─登錄付款→ paid
 | engFeeList | 讀 | filter: draft／signed／billed／void／all（all＝不含作廢）, site?（P: 已對應門市也能用門市鍵篩）, month?（看 fee_on） | `counts{draft,signed,billed}`、`rows[{id,site,siteKey,store,title,feeOn,total,state,stateName,signedOn,stmt{id,month,rev,state,stateName}|null,repairId,ver}]`（最多 `ENG_FEE_LIST_LIMIT` 列，新的在前） | — | bad_request（field filter／month） |
 | engFeeGet | 讀 | id | `{id, ver, fee{…engFeeList 一列的欄位＋stmtId,note,voidReason,lines[{itemId,name,unit,qty,price,amount,tablePrice,diff}],quoteFiles[{id,kind,type,bytes}],signedFiles[],createdBy,createdAt}, repair{id,title,state,stateName}|null, stmt{id,month,rev,state,stateName}|null}` | — | not_found |
 | engFeeSave | 寫 | id, ver?, req_id, site, title, fee_on, repair_id?, lines[{item_id?,name,unit,qty,price}], quote_files?, note? | `{id, ver, fee, repair, stmt}`（同 engFeeGet；同 req_id 重送多一個 `dup:true`） | eng_fees、eng_files（fee_quote）、eng_log | bad_qty、amount_invalid、bad_item、bad_amount、bad_state；field：`site,title,fee_on,lines,lines[i].{item_id,name,unit,qty,price},repair_id,quote_files` |
-| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file（field files）、file_invalid、bad_date（field signed_on）、bad_state |
+| engFeeSign | 寫 | id, ver, req_id, signed_on, files[] | 同上 | eng_fees、eng_files（fee_signed）、eng_log（記金額） | need_signed_file（field files）、file_invalid、bad_date（field signed_on）、bad_state、project_void |
 | engFeeVoid | 寫 | id, ver, req_id, reason | 同上 | eng_fees、（eng_stmts）、eng_log | reason_required、bad_state |
 | engStmtList | 讀 | month（預設上個月）, filter?（all／draft／confirmed／paid／overdue／void；all＝不含作廢） | `month, deadline, sum{draftN,confirmedN,paidN,overdueN,voidN,total（未作廢的合計）,unpaid}`、`rows[{id,siteKey,store,month,rev,total,state,stateName,dueOn,overdueDays,paidOn,feeN,genBy,ver}]`（依店名、版次新的在前；同月的各店都列，不依 siteKey 比） | — | bad_request（field month／filter） |
 | engStmtGet | 讀 | id | `{id, ver, stmt{…rows 的欄位＋deadline,confirmedOn,confirmedBy,payNote,replaces,replacedBy,voidReason,createdAt,lines[{feeId,feeOn,title,detail,items[{name,unit,qty,price,amount}],total,signedOn,signedFiles[]}]（草稿即時、確認後讀 snap）}}`；寫入類的回傳同形（同 req_id 重送多 `dup:true`） | — | not_found |
