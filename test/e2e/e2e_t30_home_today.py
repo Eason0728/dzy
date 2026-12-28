@@ -5,7 +5,7 @@
 ① 電腦 1384：標題、件數（全部／已逾期／今天／這週＝清單上的行數）、依部門分段、營運工具巡檢合成一行（副標＋區域小標籤、異常不合）、
    側邊欄與卡片件數＝合併後行數、右欄「都處理好了」「讀不到→再讀一次」。
 ② 篩選「已逾期」：只剩逾期的行、沒有逾期的功能不出現；切回全部。
-③ 手機 390：同一份清單與篩選、「都處理好了 N 個功能」收成一行點了展開、常用還在、底部「待處理」數字。
+③ 手機 390：同一份清單與篩選、「都處理好了 N 個功能」收成一行點了展開、沒有常用、底部「待處理」數字。
 ④ 舊外觀（?ui=old）：沒有新首頁、卡片照舊。
 ⑤ 沒給 sub／tags 的提醒列跟以前一樣（只有文字）。
 ⑥ 2026-12-16 三個小問題：只有 badge 的功能 badge 失敗＝暫時讀不到（正常回 0／null 仍是都處理好了）；讀取中先按篩選、被篩掉的卡片數字照樣寫進卡片；
@@ -90,9 +90,9 @@ def main():
             page.on('pageerror', lambda e: errors.append(str(e)))
             # 2026-12-23 手機版 A 版：標題改成一句「還有 N 件事要處理」，清單照 已逾期／今天／這週／提醒 分段，所以不再有篩選鈕
             check(page.inner_text('[data-role="home-title"]').startswith('還有 ') and page.locator('[data-hn-seg]').count() == 0, '③手機：第一句講剩幾件，沒有篩選鈕：%s' % page.inner_text('[data-role="home-title"]'))
-            check(page.locator('.hn2-fav [data-role="m-tile"]').count() == 6 and page.locator('[data-m-act="fav-edit"]').count() == 1, '③常用（m-tile，可編輯）還在')
-            order = page.evaluate("""() => { const q = s => document.querySelector(s).getBoundingClientRect().top; return [q('.hn2-list'), q('.hn2-fav'), q('.hn2-donebar')]; }""")
-            check(order == sorted(order), '③順序：清單 → 常用 → 都處理好了：%s' % order)
+            check(page.locator('[data-role="hn-home"] [data-role="m-tile"]').count() == 0 and page.locator('[data-m-act="fav-edit"]').count() == 0 and page.locator('[data-role="hn-home"] :text-is("常用")').count() == 0, '③首頁沒有常用（磚、標題、「編輯」都沒有）')
+            gap = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect(); return r('.hn2-donebar').top - r('.hn2-list').bottom; }""")
+            check(0 <= gap <= 32, '③清單 → 都處理好了，中間不多留空白：%.0fpx' % gap)
             bar = page.locator('.hn2-donebar')
             check('都處理好了' in bar.inner_text() and '展開' in bar.inner_text() and not page.locator('.hn2-donebox .hn2-sidecard').is_visible(), '③「都處理好了 N 個功能」收成一行：%s' % bar.inner_text().replace('\n', ' '))
             bar.click()

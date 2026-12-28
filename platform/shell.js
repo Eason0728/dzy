@@ -1075,7 +1075,7 @@ function renderHomeCards() {
   clearView();
   const tok = ++homeToken;
   const isStale = () => tok !== homeToken || currentModule !== null;
-  if (homeFastOn()) applyLastBadges();   // 手機首頁的常用磚第一次畫就要有上次件數
+  if (homeFastOn()) applyLastBadges();   // 首頁卡片（手機的「功能」頁常用磚也吃這份）第一次畫就要有上次件數
   if (homeTodayOn()) {
     // 新外觀（2026-12-15）：電腦＋手機同一份清單「今天要處理的事」；舊外觀（沒有 data-ui="new"）走下面照舊的畫法
     renderHomeToday();
@@ -1405,17 +1405,21 @@ function recentModules() {
 let appsQuery = '';
 function fillGrid(box) {
   clearChildren(box);
-  if (box.getAttribute('data-kind') === 'recent') {
-    box.appendChild(el('div', { class: 'm-grid' }, recentModules().map(moduleTile)));
-    return;
-  }
   const q = appsQuery.trim();
-  // 「功能」頁最上面的常用（2026-12-28）：跟首頁同一支 recentModules()；沒有常用、或正在搜尋時整段收掉
+  // 「功能」頁最上面的常用（2026-12-28；手機首頁不再另外放一份，「編輯」鈕在這裡）：recentModules()；正在搜尋時整段收掉
   if (box.getAttribute('data-kind') === 'fav') {
-    const favs = q ? [] : recentModules();
-    if (!favs.length) { box.setAttribute('hidden', ''); return; }
+    if (q || !permittedModules.length) { box.setAttribute('hidden', ''); return; }
     box.removeAttribute('hidden');
-    box.appendChild(el('div', { class: 'm-grp' }, [el('span', { text: '常用' })]));
+    const favs = recentModules();
+    if (!favs.length) {
+      // 一個都沒有（自己全部取消，或勾的功能都沒權限了）：留一列入口，不然沒有地方重新設定
+      box.appendChild(el('button', { type: 'button', class: 'm-more m-fav-setup', 'data-m-act': 'fav-edit', text: '設定常用' }));
+      return;
+    }
+    box.appendChild(el('div', { class: 'm-grp m-h-row' }, [
+      el('span', { text: '常用' }),
+      el('button', { type: 'button', class: 'm-edit', 'data-m-act': 'fav-edit', text: '編輯' })
+    ]));
     box.appendChild(el('div', { class: 'm-grid m-duo' }, favs.map(moduleTile)));
     return;
   }
@@ -1453,7 +1457,7 @@ function onAlertsChanged() {
     const box = findDescendant(viewContentEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-todo');
     if (box) fillTodoBox(box);
   }
-  for (const kind of ['recent', 'fav', 'apps']) {   // 「功能」頁有兩格（常用＋全部），都要換數字
+  for (const kind of ['fav', 'apps']) {   // 「功能」頁有兩格（常用＋全部），都要換數字
     const grid = findDescendant(viewContentEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-grid' && x.getAttribute('data-kind') === kind);
     if (grid) fillGrid(grid);
   }
@@ -1515,7 +1519,7 @@ async function editFav() {
   if (v === 'save') { writeFav(picked); ui.toast('常用已更新', 'ok'); }
   else if (v === 'reset') { writeFav(null); ui.toast('常用改回自動（最近用過的）', 'ok'); }
   else return;
-  const grid = viewContentEl && findDescendant(viewContentEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-grid' && x.getAttribute('data-kind') === 'recent');
+  const grid = viewContentEl && findDescendant(viewContentEl, (x) => x.getAttribute && x.getAttribute('data-role') === 'm-grid' && x.getAttribute('data-kind') === 'fav');
   if (grid) fillGrid(grid);
 }
 
@@ -1594,16 +1598,6 @@ function renderHomeToday() {
     subEl = el('p', { class: 'ma-sub', 'data-role': 'home-sub' });
   }
   const colKids = [el('div', { class: 'hn2-main' }, mobile ? [listEl] : [listEl, el('p', { class: 'hn2-note', text: HOME_FOOT_NOTE })])];
-  if (mobile) {
-    const grid = el('div', { 'data-role': 'm-grid', 'data-kind': 'recent' });
-    fillGrid(grid);
-    colKids.push(el('div', { class: 'hn2-fav' }, [
-      el('div', { class: 'm-h-row' }, [
-        el('h2', { class: 'm-h', text: '常用' }),
-        el('button', { type: 'button', class: 'm-edit', 'data-m-act': 'fav-edit', text: '編輯' })
-      ]), grid
-    ]));
-  }
   colKids.push(el('aside', { class: 'hn2-side' }, [loadBox, doneBox, failBox]));
   const root = el('div', { class: mobile ? 'hn2 ma-home' : 'hn2', 'data-role': 'hn-home' }, [
     mobile ? el('div', { class: 'ma-hero' }, [titleEl, subEl]) : el('div', { class: 'hn2-head' }, [segEl]),
