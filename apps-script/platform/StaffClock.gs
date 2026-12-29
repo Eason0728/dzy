@@ -856,7 +856,7 @@ function clkIsStoreLead_(s) {
  */
 function handleStaffLeaveChecklist_(token, payload) {
   // 唯讀 action 不上鎖：分頁沒備齊時不能讓 clkReady_ 順手建表（同 apvLeaveInfo_）
-  if (!clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return clkErr_('setup_failed', '打卡分頁還沒備齊');
+  if (!stfSheetsReady_() || !clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return clkErr_('setup_failed', '打卡分頁還沒備齊');
   var t = clkLeaveTarget_(token, payload);
   if (!t.ok) return t;
   var n = typeof apvPendingSignCounts_ === 'function' ? apvPendingSignCounts_(t.s.emp) : null;

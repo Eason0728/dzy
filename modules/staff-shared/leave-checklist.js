@@ -93,6 +93,13 @@ export async function fetchLeaveInfo(ctx, mod, p) {
   return r && r.ok && !r.dryrun && r.data ? r.data : null;
 }
 
+/** 停用前的預讀：最多等 5 秒，逾時回 null，停用照送（api.js 收到回應標頭就解除逾時，內容卡住不會自己結束） */
+export function fetchLeaveInfoBeforeDisable(ctx, mod, p) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, 5000, null); });
+  return Promise.race([fetchLeaveInfo(ctx, mod, p), limit]).finally(() => clearTimeout(timer));
+}
+
 /** 同名進行中宿舍合約份數；沒有宿舍權限或讀不到回 null */
 export async function fetchDormCount(ctx, p) {
   if (!ctx.can || !ctx.can('dorm.read')) return null;
