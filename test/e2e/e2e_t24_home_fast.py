@@ -45,6 +45,22 @@ def batch_actions():
     return re.findall(r"'([A-Za-z]+)'", re.search(r'BATCH_READ_ACTIONS = \[(.*?)\]', src, re.S).group(1))
 
 
+def batch_max_items():
+    src = open(os.path.join(HERE, '..', '..', 'platform', 'api.js'), encoding='utf-8').read()
+    return int(re.search(r'const BATCH_MAX_ITEMS = (\d+);', src).group(1))
+
+
+def batched_ok(batches, direct):
+    """白名單讀取都有併：1～3 趟，每批不超過上限。唯一可以單獨送的是「前一批裝滿、只剩 1 筆」的那個零頭
+    （platform/api.js 只剩一筆就不包 batchRead，趟數一樣；2026-12-26 起首頁有 13 種讀取＝6＋6＋1）。"""
+    cap = batch_max_items()
+    if not batches or len(batches) + len(direct) > 3 or any(len(b) > cap for b in batches):
+        return False
+    if not direct:
+        return True
+    return len(direct) == 1 and len(batches[-1]) == cap and not any(direct[0] in b for b in batches)
+
+
 def home_snapshot(page):
     """各模組卡片的數字與提醒文字（用來比對開關前後一樣）"""
     page.wait_for_selector('[data-role="module-card"]')
@@ -116,9 +132,9 @@ def main():
             plat = [a for b, a in mock.calls if b == 'platform']
             proxy_on = list(getattr(mock, 'proxy_calls', []))
             direct = [a for a in plat if a in allow]
-            check(direct == [] and plat.count('batchRead') in (1, 2, 3), '②開啟：白名單讀取沒有單獨送，只有 %d 次 batchRead：%s' % (plat.count('batchRead'), mock.batch_calls))
+            check(plat.count('batchRead') == len(getattr(mock, 'batch_calls', [])) and batched_ok(getattr(mock, 'batch_calls', []), direct), '②開啟：白名單讀取併成 %d 次 batchRead、單獨送的零頭 %s：%s' % (plat.count('batchRead'), direct, mock.batch_calls))
             inner = [a for batch in mock.batch_calls for a in batch]
-            check(sorted(set(inner)) == sorted(set(reads_off)), '②開啟：批次內是基準讀取去重後的集合（%d 筆 → %d 筆）' % (len(reads_off), len(inner)))
+            check(sorted(inner + direct) == sorted(set(reads_off)), '②開啟：批次＋零頭剛好是基準讀取去重後的集合，沒有重複、沒有漏（%d 筆 → %d 筆）' % (len(reads_off), len(inner) + len(direct)))
             check(proxy_on and collections.Counter(proxy_on) == collections.Counter(proxy_off), '②開啟：代轉 ns（audit、cashbook…）請求與基準相同、不併：%d 筆' % len(proxy_on))
             check(snap_on == snap_off, '②開啟：各卡片的數字與提醒文字跟關閉時逐字相同')
             print('併後 platform 請求（含 login、ssoTicket）：%d；batchRead %d 次（內含 %d 筆）；proxy %d；合計首頁後端請求 %d'
@@ -229,7 +245,8 @@ def main():
             if base2:
                 ctx, page, mock, snap3, errs = run_home(browser, base2)
                 plat = [a for b, a in mock.calls if b == 'platform']
-                check(plat.count('batchRead') in (1, 2, 3) and not [a for a in plat if a in allow], '③本機 8862 不帶參數自動開：%d 次 batchRead' % plat.count('batchRead'))
+                direct = [a for a in plat if a in allow]
+                check(plat.count('batchRead') == len(getattr(mock, 'batch_calls', [])) and batched_ok(getattr(mock, 'batch_calls', []), direct), '③本機 8862 不帶參數自動開：%d 次 batchRead、零頭 %s' % (plat.count('batchRead'), direct))
                 ctx.close()
 
             # ---------- ⑥ 整批失敗退回逐筆 ----------

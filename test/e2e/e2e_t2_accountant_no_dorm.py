@@ -7,11 +7,12 @@
 - 手動改網址 #/dorm/list → 彈「沒有權限」回首頁（第二道保險）
 - 會計的稽核是可寫的：總覽之外看得到「稽核填寫」分頁
 """
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import MockBackend, check, finish, login, start_server
+from common import FIXTURES, MockBackend, check, finish, login, start_server
 
 from playwright.sync_api import sync_playwright
 
@@ -53,9 +54,15 @@ def main():
                   '會計看得到「總覽」與「稽核填寫」分頁，實際：%s' % tabs)
             check('我的門市' not in tabs, '會計沒有「我的門市」分頁（那是店長專用），實際：%s' % tabs)
 
-            # 總覽是全節點視角：五家店都在
-            page.wait_for_selector('text=墨竹亭金山', timeout=8000)
-            check(True, '總覽看得到其他店（墨竹亭金山）＝會計是全節點視角')
+            # 總覽是全節點視角：五家店都在。只看 12 個月表的店名欄——「本月不抽查」表單的下拉 option 也有店名、
+            # 排在表格前面而且是藏起來的，不能拿整頁的文字比（2026-12-22 改外觀後表單移到表格上方）
+            with open(os.path.join(FIXTURES, 'audit_getall.json'), encoding='utf-8') as f:
+                stores = sorted(s['name'] for s in json.load(f)['config']['stores'])
+            rows = page.locator('.overview-grid tbody th')
+            rows.filter(has_text='墨竹亭金山').wait_for(state='visible', timeout=8000)
+            shown = sorted(rows.all_inner_texts())
+            check(len(stores) == 5 and shown == stores and all(rows.nth(i).is_visible() for i in range(rows.count())),
+                  '總覽表看得到全部五家店（含墨竹亭金山）＝會計是全節點視角，實際：%s' % shown)
 
             browser.close()
         check(mock.leaked == [], '真實網路零流出：%s' % mock.leaked)
