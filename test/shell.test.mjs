@@ -428,6 +428,16 @@ function seedSession(user, perms) {
   });
 }
 
+// 有嵌入頁的情境，殼會開一個 500ms 的 setInterval（歷史輪詢）。測試換情境只是換一份假 window，舊實例的輪詢還活著，
+// 會往新情境的假歷史裡塞紀錄（手機返回那幾案偶發失敗的原因；真瀏覽器只有一個實例）。換情境時一併清掉。
+const realSetInterval = globalThis.setInterval;
+const caseIntervals = new Set();
+globalThis.setInterval = (...args) => {
+  const handle = realSetInterval(...args);
+  caseIntervals.add(handle);
+  return handle;
+};
+
 /**
  * 每個測試情境開始前呼叫：清乾淨 MODULES／localStorage／auth 狀態，並且換一份全新的
  * fakeDocument／fakeWindow——shell.js 每個情境都用帶查詢字串的動態 import 拿一份全新
@@ -438,6 +448,8 @@ function seedSession(user, perms) {
  * 進去的物件上，自然不會再被觸發。
  */
 async function resetGlobalState() {
+  for (const handle of caseIntervals) clearInterval(handle);
+  caseIntervals.clear();
   MODULES.length = 0;
   localStorage.clear();
   // 2026-10-12：auth.logout() 會先呼叫後端 logout 再清本機（回 Promise），要等它清完才能種下一段的 session，
