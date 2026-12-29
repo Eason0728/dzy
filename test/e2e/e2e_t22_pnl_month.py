@@ -221,7 +221,7 @@ def run():
             # 25 ＝ 43 項 － 沒金額不顯示的 14 項 － 庫存 8 格併成 4 列少掉的 4（填過又作廢的項目沒金額，也不顯示）
             check(vis == 25, '檔案的項目全部列出（庫存兩格一列）：%d' % vis)
             heads = pg.locator(K + '.pm-gh h3').all_inner_texts()
-            check(heads == ['營業收入', '雜項支出', '人事', '庫存'], '大項照檔案：%s' % heads)
+            check(heads == ['營業收入', '雜項支出', '人事', '庫存盤點'], '大項照檔案：%s' % heads)
             subs = pg.locator(group('人事') + '[data-role="pm-sub"]').all_inner_texts()
             check([x.split('\n')[0] for x in subs] == ['薪資', '保險費用', '其他費用'], '人事的中項：%s' % subs)
             filled = pg.locator(K + '[data-cell]').evaluate_all("els => els.filter(e => e.value).length")
@@ -506,7 +506,10 @@ def run():
             rd = new_page('pnlrd')
             rd.click('[data-nav="pnl"]')
             settle(rd)
-            check(rd.locator(K + 'input').count() == 0 and rd.locator(K + '[data-act="add-item"]').count() == 0 and rd.locator(K + '[data-role="pm-row"]').count() == 0, '只能看的人：沒有輸入格、沒有新增、沒有逐項')
+            # 所有欄位元件（含停用、唯讀、看不見的）只准是換單位、換月份那幾個；多任何一個都不過
+            fields = rd.locator(', '.join(K + x for x in ['input', 'select', 'textarea', '[contenteditable]:not([contenteditable="false"])'])).evaluate_all(
+                "els => els.map(e => [e.tagName.toLowerCase(), e.type === 'hidden' ? 'hidden' : '', e.dataset.role || e.dataset.mp || e.dataset.cell || ''].filter(Boolean).join(':'))")
+            check(fields == ['select:pnl-store', 'input:hidden:pnl-month', 'select:y', 'select:m'] and rd.locator(K + '[data-act="add-item"]').count() == 0 and rd.locator(K + '[data-role="pm-row"]').count() == 0, '只能看的人：沒有輸入格、沒有新增、沒有逐項：%s' % fields)
             check(rd.locator(K + '[data-k]').count() == 3, '只能看的人：收入、支出、淨利')
             shot(rd, '13-只能看的人', False)
             wr = new_page('pnlwr')
