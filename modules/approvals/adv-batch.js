@@ -1,5 +1,6 @@
 /**
  * modules/approvals/adv-batch.js — 個人代墊「一次送多張」的純邏輯（docs/approvals/adv-cost-unit.md 第 7 節）
+ * 單張送出（個人代墊、單位請款）結果不明時也用同一套狀態與快照（第 7 節「單張送出結果不明」）：那一張就是只有 1 筆的 batch。
  * 不碰 DOM、不碰網路：逐張呼叫傳進來的 send()，每筆有自己的 client_id（後端同一人＋同一個 client_id 回原單，重送不會多一張）。
  *
  * 每筆的狀態：
@@ -40,6 +41,11 @@ export function newEntry(clientId, v = {}) {
   };
 }
 
+/** 單位請款的一筆（只用在單張送出結果不明時留快照；單位請款沒有「一次送多張」） */
+export function unitEntry(clientId, v = {}) {
+  return Object.assign(newEntry(clientId, v), { pay_date: v.pay_date || '', vendor_name: v.vendor_name || '' });
+}
+
 export const isPending = (e) => e.status === 'new' || e.status === 'failed' || e.status === 'unsure';
 export const isEditable = (e) => e.status === 'new' || e.status === 'failed';
 export const pendingOf = (entries) => entries.filter(isPending);
@@ -54,10 +60,11 @@ export function renewEntry(e, clientId) {
 
 /**
  * 一筆 → apvSubmit 的 body（欄位與單筆送單相同）。回 {body} 或 {error}。
- * opts: { fileCount, own（自己單位代碼）, withCost（畫面有沒有「費用歸屬單位」欄；沒有就不帶 cost_unit 這個鍵） }
+ * opts: { fileCount, own（自己單位代碼）, withCost（畫面有沒有「費用歸屬單位」欄；沒有就不帶 cost_unit 這個鍵）, type（'unitpay'＝單位請款的那一筆） }
  * unsure 的那筆不再要求照片：重新整理後照片不在草稿裡，後端先比 client_id，收過就回原單。
  */
 export function entryBody(e, opts = {}) {
+  if (opts.type === 'unitpay') return unitBody(e, opts);
   if (!e.spend_date) return { error: '請選支出日' };
   if (!checkExpenseAmount(e.amount)) return { error: '金額要是 1 以上的整數元' };
   if (!String(e.desc || '').trim()) return { error: '請填說明' };
@@ -70,9 +77,19 @@ export function entryBody(e, opts = {}) {
   return { body };
 }
 
+function unitBody(e, opts) {
+  if (!e.pay_date) return { error: '請選希望付款日' };
+  if (!checkExpenseAmount(e.amount)) return { error: '金額要是 1 以上的整數元' };
+  const vendor = String(e.vendor_name || '').trim().replace(/\s+/g, ' ');
+  if (!vendor) return { error: '請填廠商名稱' };
+  if (!String(e.desc || '').trim()) return { error: '請填說明' };
+  if (e.status !== 'unsure' && !opts.fileCount) return { error: '單位請款至少要附一張單據照片' };
+  return { body: { category: e.category, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor } };
+}
+
 /** 一筆的 apvSubmit 內容。沒有照片可帶（重新整理後再問）時，附上那次送的檔號給後端比對 */
-export function payloadOf(e, body, files) {
-  const base = { client_id: e.client_id, type: 'advance', body, files };
+export function payloadOf(e, body, files, type = 'advance') {
+  const base = { client_id: e.client_id, type, body, files };
   return !files.length && e.sent_files && e.sent_files.length ? { ...base, sent_files: e.sent_files.slice() } : base;
 }
 
@@ -160,7 +177,9 @@ export async function runBatch(entries, opts) {
 
 // ── 草稿 ────────────────────────────────────────────────
 // 跟單筆的草稿放同一個位置，形狀是 {batch:[每筆]}（不含照片檔號：未綁定 24 小時會被清）
-const clean = (e) => FIELDS.reduce((o, k) => { o[k] = e[k] === undefined ? '' : e[k]; return o; }, {});
+const UNIT_FIELDS = ['pay_date', 'vendor_name'];   // 只有單位請款的那一筆有
+const clean = (e) => UNIT_FIELDS.reduce((o, k) => { if (e[k] !== undefined) o[k] = e[k]; return o; },
+  FIELDS.reduce((o, k) => { o[k] = e[k] === undefined ? '' : e[k]; return o; }, {}));
 
 export const draftOf = (entries) => ({ batch: entries.map(clean) });
 
