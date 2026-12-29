@@ -1,7 +1,8 @@
 // node test/apv-adv-cost-unit.mock.test.mjs —— 個人代墊「費用歸屬單位」後端核心（docs/approvals/adv-cost-unit.md）
 //   1 可選範圍　2 後端驗證（不靠前端）　3 簽核路線不變　4 匯款清單　5 推損益　6 月底彙整　7 誰看得到不變
 //   8 沒有歸屬單位的單與上一版逐字相同　9 退回上一版：新單不會推到錯的店，升回來推對的店
-// 8、9 用真的上一版程式：從 git 取 BASE 那個 commit 的 .gs（取不到＝測試失敗，不略過）。
+//   10 指定名單 APV_COST_ALL_UNIT_EMPS：名單內＝全部啟用單位，名單外與加名單之前（git BEFORE_LIST）逐一相同
+// 8、9、10 用真的上一版程式：從 git 取 BASE 那個 commit 的 .gs（取不到＝測試失敗，不略過）。
 // ⚠ 姓名、編號全是假資料；dzy 是 public repo。
 'use strict';
 import fs from 'node:fs';
@@ -19,6 +20,11 @@ const OLD = fs.mkdtempSync(path.join(os.tmpdir(), 'apv-cost-old-'));
 execFileSync('git', ['-C', ROOT, 'ls-tree', '--name-only', BASE, 'apps-script/platform/'], { encoding: 'utf8' }).split('\n').filter((f) => /\.gs$/.test(f))
   .forEach((f) => fs.writeFileSync(path.join(OLD, path.basename(f)), execFileSync('git', ['-C', ROOT, 'show', `${BASE}:${f}`], { maxBuffer: 1 << 26 })));
 process.on('exit', () => fs.rmSync(OLD, { recursive: true, force: true }));
+const BEFORE_LIST = 'cfb5b50';   // 加指定名單之前的 main（已有歸屬單位功能）
+const PREV = fs.mkdtempSync(path.join(os.tmpdir(), 'apv-cost-prev-'));
+execFileSync('git', ['-C', ROOT, 'ls-tree', '--name-only', BEFORE_LIST, 'apps-script/platform/'], { encoding: 'utf8' }).split('\n').filter((f) => /\.gs$/.test(f))
+  .forEach((f) => fs.writeFileSync(path.join(PREV, path.basename(f)), execFileSync('git', ['-C', ROOT, 'show', `${BEFORE_LIST}:${f}`], { maxBuffer: 1 << 26 })));
+process.on('exit', () => fs.rmSync(PREV, { recursive: true, force: true }));
 
 const ADD = [
   ['DZY930', '測試斗', 'staff', 'mzt-hq', '', 'osv'],                                  // 墨竹亭區督導：負責 mzt-js、mzt-lzl
@@ -327,6 +333,138 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   // 只關開關、不退程式：已送出的照走
   now.props.APV_ADV_COST_UNIT_ON = '0';
   ok(remitRow(now, 'DZY912', handling).unit === 'mzt-js' && now.sb.apvPnlClaim_(now.now + 86400000, 50).find((x) => x.form_id === handling).store_id === 'S21', '9 只關開關：已送出的單照單上歸屬單位處理');
+}
+
+// ===== 10. 指定名單 APV_COST_ALL_UNIT_EMPS（2026-12-29）=====
+{
+  const EMPS = peopleWith({}, ADD).map((p) => p[0]);
+  const listed = (list, o) => { const app = make(Object.assign({ cost: '1' }, o)); if (list !== undefined) app.props.APV_COST_ALL_UNIT_EMPS = list; return app; };
+  const openUnits = (app) => app.sb.stfReadOrg_().list.unit.filter((u) => u.active).map((u) => u.code);   // 依 org 的排序
+  const allBut = (app, own) => openUnits(app).filter((u) => u !== own);
+  const answers = (app) => EMPS.map((e) => [e, J(post(app, e, 'apvCostUnits'))]);
+  const before = answers(make({ cost: '1', dir: PREV }));
+  ok(before.length >= 30 && typeof make({ dir: PREV }).sb.apvCostAllUnitEmp_ === 'undefined', '10 確認比對基準是加名單之前的程式');
+  const changed = (app) => answers(app).filter(([, x], i) => x !== before[i][1]).map(([e]) => e);
+
+  // 沒設、空字串、只有空白與逗號：沒有人
+  [[undefined, '沒設'], ['', '空字串'], ['   ', '只有空白'], [' , ,, ', '只有逗號']].forEach(([v, name]) => {
+    const app = listed(v);
+    ok(eq(changed(app), []), `10 名單${name}：全員（${EMPS.length} 人）回傳與加名單之前逐字相同`, changed(app));
+  });
+
+  // 整個代碼相等才算；分隔只認半形逗號
+  ['DZY92', 'DZY9', 'ZY924', '924', 'DZY9240', 'DZY924X', 'XDZY924', 'DZY92,4', 'DZY 924', 'DZY901 DZY924', 'DZY901;DZY924', 'DZY901，DZY924', 'DZY*', '.*'].forEach((v) => {
+    const app = listed(v);
+    ok(eq(changed(app), []), `10 名單寫「${v}」：不命中任何人`, changed(app));
+  });
+
+  // 名單放一位他品牌的品牌總監
+  {
+    const app = listed('DZY924');
+    ok(eq(changed(app), ['DZY924']), '10 名單只放墨竹亭總監：只有他變了，其他人逐字相同', changed(app));
+    ok(eq(units(app, 'DZY924'), allBut(app, 'mzt-hq')), '10 名單上的總監＝全部啟用單位、依 org 順序、不含自己單位', units(app, 'DZY924'));
+    ok(['mala-gf', 'mala-hq', 'ck', 'dzy-hq', 'yiwu-js'].every((u) => units(app, 'DZY924').includes(u)) && !units(app, 'DZY924').includes('mzt-wx'), '10 他品牌門市、總部、中央工廠都在；停用的單位不在');
+    ok(eq(units(app, 'DZY915'), allBut(app, 'dzy-hq')) && eq(units(app, 'DZY924').filter((u) => u !== 'dzy-hq'), units(app, 'DZY915').filter((u) => u !== 'mzt-hq')), '10 跟總部總監拿到的是同一份清單、同樣順序（只差各自扣掉自己單位）', [units(app, 'DZY924'), units(app, 'DZY915')]);
+    const d = post(app, 'DZY924', 'apvCostUnits').data;
+    ok(d.on === true && d.own.unit === 'mzt-hq' && d.units.every((u) => u.unit_name && u.brand_name && typeof u.pnl === 'boolean'), '10 回傳帶單位名、品牌名、有沒有損益表', d);
+  }
+
+  // 職稱不在 APV_COST_TITLES 的人
+  [['DZY901', '正職', 'mala-gf'], ['DZY902', '門市店長', 'mala-gf'], ['DZY907', '總部同仁', 'dzy-hq'], ['DZY919', '廠長', 'ck']].forEach(([emp, name, own]) => {
+    const app = listed(emp), r = sendTo(app, emp, 500, 'mzt-js');
+    ok(eq(changed(app), [emp]) && eq(units(app, emp), allBut(app, own)) && r.ok && r.data.cost_unit === 'mzt-js' && formRow(app, r.data.id).unit === own, `10 名單上的${name}（職稱不在清單）：變成全部啟用單位、送得出去；其他人不變`, [changed(app), units(app, emp), r]);
+  });
+
+  // 多個代碼、空白、大小寫（員工代碼一律 trim＋轉大寫比對）、不存在的代碼
+  {
+    const app = listed('  DZY924 ,dzy901,, DZY999 , NOPE ,BOSS');
+    ok(eq(changed(app).sort(), ['DZY901', 'DZY924']), '10 多個代碼＋空白＋小寫＋不存在的代碼：只有名單上存在的兩人生效、不報錯', changed(app));
+    ok(eq(units(app, 'DZY924'), allBut(app, 'mzt-hq')) && eq(units(app, 'DZY901'), allBut(app, 'mala-gf')), '10 兩人都是全部啟用單位');
+    ok(post(app, 'admin', 'apvCostUnits').error === 'forbidden', '10 系統帳號寫進名單也沒有作用');
+  }
+
+  // 身分失效：名單不能讓沒開通、帳號停用、離職、單位停用的人多出任何東西
+  {
+    const app = listed('DZY927');
+    ok(eq(changed(app), []), '10 名單上是還沒開通的人：沒有任何效果', changed(app));
+    const off = listed('DZY901');
+    off.sheets.users._data.find((r) => r[0] === 'u901')[7] = 'FALSE';
+    const a = post(off, 'DZY901', 'apvCostUnits'), b = sendTo(off, 'DZY901', 500, 'mzt-js');
+    ok(!a.ok && !b.ok, '10 名單上的帳號已停用：讀不到、送不出去', [a, b]);
+    const left = listed('DZY901', { people: peopleWith({ DZY901: ['mala-gf', '', 'ft', { status: 'left' }] }, ADD) });
+    const c = post(left, 'DZY901', 'apvCostUnits'), e = sendTo(left, 'DZY901', 500, 'mzt-js');
+    ok((!c.ok || c.data.units.length === 0) && !e.ok, '10 名單上的人已離職：沒有可選單位、送不出去', [c, e]);
+    const home = listed('DZY901');
+    home.sheets.org._data.find((r) => r.includes('mala-gf') && r.includes('unit'))[7] = 'FALSE';
+    ok(!sendTo(home, 'DZY901', 500, 'mzt-js').ok, '10 名單上的人所屬單位停用：照身分失效處理，不能替別的單位送');
+  }
+
+  // 開關
+  ['0', undefined, 'true', ' 1'].forEach((cost) => {
+    const app = make({ cost });
+    app.props.APV_COST_ALL_UNIT_EMPS = 'DZY924,DZY901';
+    const d = post(app, 'DZY924', 'apvCostUnits').data;
+    ok(d.on === false && d.units.length === 0 && ['DZY924', 'DZY901'].every((e) => sendTo(app, e, 500, 'mala-hq').error === 'bad_request') && sendTo(app, 'DZY924', 500).ok, `10 開關不是 1（${J(cost)}）：名單無效，自己單位照常送`, d);
+  });
+
+  // 後端驗證：名單上的人接受別品牌門市；名單外照舊拒絕
+  {
+    const app = listed('DZY924');
+    const a = sendTo(app, 'DZY924', 500, 'mala-gf');
+    ok(a.ok && a.data.cost_unit === 'mala-gf' && formRow(app, a.data.id).unit === 'mzt-hq', '10 名單上的總監送別品牌門市：收下，送件人單位不變', a);
+    const n0 = rowsOf(app, 'apv_forms').length;
+    [['DZY924', 'mzt-wx', '名單上的人選停用單位'], ['DZY924', 'no-such', '名單上的人選不存在的單位'], ['DZY903', 'mzt-js', '名單外的品牌總監選別品牌'], ['DZY930', 'mala-gf', '名單外的區督導選別品牌'], ['DZY901', 'mzt-js', '名單外的正職']]
+      .forEach(([emp, u, name]) => { const r = sendTo(app, emp, 500, u); ok(r.error === 'bad_request' && /負責的範圍/.test(J(r)), `10 ${name}：擋下`, r); });
+    ok(rowsOf(app, 'apv_forms').length === n0, '10 被擋下的沒有留下單據');
+    // 再送
+    const reject = (id) => { const f = post(app, 'admin', 'apvGet', { id }).data.form; const r = decide(app, f.route.steps[f.step].candidates[0].emp, id, 'reject', '測試退回'); if (!r.ok) throw new Error(J(r)); };
+    const cu = (id) => JSON.parse(formRow(app, id).body_json).cost_unit;
+    const id = a.data.id;
+    reject(id);
+    let r = resubmit(app, 'DZY924', id, 600, { cost_unit: 'yiwu-js' });
+    ok(r.ok && cu(id) === 'yiwu-js', '10 再送改選另一個品牌：收下', r);
+    reject(id); app.props.APV_COST_ALL_UNIT_EMPS = '';
+    r = resubmit(app, 'DZY924', id, 600);
+    ok(r.error === 'bad_request' && /負責的範圍/.test(J(r)) && cu(id) === 'yiwu-js', '10 從名單拿掉後再送原單：擋下、請他重選（不默默改）', r);
+    r = resubmit(app, 'DZY924', id, 600, { cost_unit: 'mzt-js' });
+    ok(r.ok && cu(id) === 'mzt-js', '10 拿掉後仍可改選原本就能選的自己品牌門市', r);
+  }
+
+  // 簽核路線、誰看得到：不因名單而變
+  {
+    const app = listed('DZY924');
+    const route = (r) => { const f = post(app, 'admin', 'apvGet', { id: r.data.id }).data.form; return J([f.status, f.step, f.route]); };
+    const bad = [500, 2001, 5001, 10001, 30001].filter((amt) => route(sendTo(app, 'DZY924', amt)) !== route(sendTo(app, 'DZY924', amt, 'mala-gf')));
+    ok(!bad.length, '10 簽核路線：替別品牌代墊跟歸自己單位相同', bad);
+    const seers = (id) => EMPS.filter((e) => post(app, e, 'apvGet', { id }).ok);
+    const x = sendTo(app, 'DZY924', 5001).data.id, y = sendTo(app, 'DZY924', 5001, 'mala-gf').data.id;
+    ok(eq(seers(x), seers(y)), '10 看得到的人相同（別品牌的人不會因此看到）', [seers(x), seers(y)]);
+  }
+
+  // 下游：匯款清單、推損益、月底清單
+  {
+    const app = listed('DZY924,DZY903');
+    setAcct(app, 'mzt-hq', ['DZY909']); setAcct(app, 'mala-gf', ['DZY912']);
+    const S = [['DZY924', 'mala-gf', 'S01', 500], ['DZY903', 'mzt-js', 'S21', 600], ['DZY924', 'yiwu-js', null, 700]];
+    const ids = S.map(([emp, cost, , amt]) => sendTo(app, emp, amt, cost, { spend_date: '2026-11-30' }).data.id);
+    ids.forEach((id) => signAll(app, id));
+    const rows = ids.map((id) => remitRow(app, 'DZY912', id));
+    console.log('  匯款清單：' + J(rows.map((r) => ({ unit: r.unit, brand: r.cost_brand_name, sender_unit: r.sender_unit.unit, amount: r.amount, pnl_state: r.pnl_state, pnl_text: r.pnl_text }))));
+    ok(eq(rows.map((r) => r.unit), ['mala-gf', 'mzt-js', 'yiwu-js']) && eq(rows.map((r) => r.sender_unit.unit), ['mzt-hq', 'mala-hq', 'mzt-hq']), '10 匯款清單：列在歸屬的別品牌單位、同列看得到送件人單位', rows);
+    ok(eq(rows[0].accountants.map((x) => x.emp), ['DZY912']) && rows[0].mine === true, '10 匯款清單：由歸屬單位的會計處理', rows[0]);
+    ok(rows[2].pnl_state === 'no_store' && /未入損益/.test(rows[2].pnl_text), '10 歸屬單位沒有損益表：匯款清單標「未入損益」', rows[2]);
+    ok(ids.every((id) => mark(app, id).ok), '10 三張都能標記已匯款');
+    const cl = app.sb.apvPnlClaim_(app.now, 50);
+    console.log('  推損益領到：' + J(cl.map((x) => ({ store_id: x.store_id, amount: x.amount, acc_id: x.acc_id, month: x.spend_month }))));
+    ok(eq(cl.map((x) => [x.form_id, x.store_id, x.amount]).sort(), [[ids[0], 'S01', 500], [ids[1], 'S21', 600]].sort()), '10 推損益：推到別品牌那家店；沒有損益表的那張不推', cl);
+    const np = pnlRow(app, ids[2]);
+    console.log('  沒有損益表那張的 apv_pnl：' + J(np ? { state: np.state, store_id: np.store_id, last_code: np.last_code } : null) + '；問題清單：' + J(app.sb.apvPnlStat_(app.now).problems.map((p) => [p.state, p.last_code])));
+    app.now = tp('2026-12-31 23:30');
+    const made = app.sb.apvAdvMonthlyRun_().created;
+    const list = post(app, 'DZY924', 'apvAdvMonthlyGet', { id: made.find((x) => /DZY924/.test(x)) }).data.list;
+    console.log('  月底清單小計：' + J(list.by_unit.map((g) => [g.brand_name, g.unit, g.count, g.total])));
+    ok(made.length === 2 && eq(list.by_unit.map((g) => [g.unit, g.count, g.total]).sort(), [['mala-gf', 1, 500], ['yiwu-js', 1, 700]]) && list.total_valid === 1200, '10 月底清單：照常每人一張、依歸屬單位小計相加＝合計', [made, list.by_unit]);
+  }
 }
 
 done();
