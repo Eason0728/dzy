@@ -13,7 +13,7 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/
 import { personFilter, ymd, leaveLabel } from '../../staff-shared/clock-lib.js';
 import { clockTagsHtml, clockButtonsHtml, isClockAct, handleClockAct, openAddFlow } from '../../staff-shared/clock-ui.js';
 import { STAFF_CSS } from './list-cards.js';
-import { CHECKLIST_TITLE, leaveChecklistItems, leaveChecklistHtml, fetchLeaveInfo, fetchLeaveInfoBeforeDisable, fetchDormCount, showLeaveChecklist } from '../../staff-shared/leave-checklist.js';
+import { CHECKLIST_TITLE, leaveChecklistItems, leaveChecklistHtml, fetchLeaveInfoBeforeDisable, fetchChecklistData, showLeaveChecklist } from '../../staff-shared/leave-checklist.js';
 
 export const FILTERS = [
   ['todo', '待處理'], ['all', '全部'], ['unclaimed', '未開通'], ['pending', '待確認'],
@@ -299,9 +299,9 @@ export function mountList(el, ctx) {
     if (!c) {
       c = { loading: true };
       checks.set(p.emp_no, c);
-      Promise.all([fetchLeaveInfo(ctx, 'staff', p), fetchDormCount(ctx, p)]).then(([info, dorm]) => {
+      fetchChecklistData(ctx, 'staff', p).then((data) => {
         if (checks.get(p.emp_no) !== c) return;   // 期間名單重讀過
-        checks.set(p.emp_no, { data: { info, dorm } });
+        checks.set(p.emp_no, { data });
         if (alive && state.sel === p.emp_no) drawPanel();
       });
       c = checks.get(p.emp_no);
