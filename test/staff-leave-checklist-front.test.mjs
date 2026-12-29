@@ -82,5 +82,59 @@ const { handleClockAct } = await import('../modules/staff-shared/clock-ui.js');
   ok(dialogs.every((d) => !d.title.startsWith(C.CHECKLIST_TITLE)), '登記失敗 → 不跳提示');
 }
 
+// ---- 名單頁按「停用帳號」：預讀卡住或出錯，停用都要送出 ----
+{
+  const { mountList } = await import('../modules/staff/views/list.js');
+  const realSetTimeout = globalThis.setTimeout;
+  const tick = () => new Promise((r) => realSetTimeout(r, 0));
+  const limits = [];   // 5 秒上限攔下來手動觸發，不真的等
+  globalThis.setTimeout = (fn, ms, ...a) => (ms === 5000 ? limits.push(() => fn(...a)) : realSetTimeout(fn, ms, ...a));
+  const person = P({ status: 'active', last_day: '' });
+  const fakeNode = () => {
+    const kids = {}, on = {};
+    return {
+      innerHTML: '', style: {}, on,
+      querySelector(s) { return kids[s] || (kids[s] = fakeNode()); },
+      querySelectorAll: () => [],
+      addEventListener(type, fn) { on[type] = fn; },
+      setAttribute: () => {}, getAttribute: () => null, focus: () => {}
+    };
+  };
+  const clickDisable = async (preRead) => {
+    const sent = [], loading = [];
+    const el = fakeNode();
+    const ctx = {
+      can: () => false, user: {}, params: {}, fmt: { esc: (v) => String(v) },
+      ui: { confirm: async () => true, loading: (on) => loading.push(on), toast: () => {}, dialog: () => Promise.resolve('ok') },
+      api: { call: (m, act) => {
+        sent.push(act);
+        if (act === 'staffList') return Promise.resolve({ ok: true, data: { staff: [person] } });
+        if (act === 'staffLeaveChecklist') return preRead();
+        if (act === 'staffSetActive') return Promise.resolve({ ok: true, data: { staff: Object.assign({}, person, { status: 'disabled' }) } });
+        return Promise.resolve({ ok: false });
+      } }
+    };
+    limits.length = 0;
+    mountList(el, ctx);
+    await tick();
+    const btn = { getAttribute: (k) => (k === 'data-act' ? 'disable' : person.emp_no) };
+    el.querySelector('[data-role="panel"]').on.click({ target: { closest: (s) => (s === '[data-act]' ? btn : null) } });
+    await tick();
+    return { sent, loading };
+  };
+
+  let t = await clickDisable(() => new Promise(() => {}));
+  ok(t.sent.includes('staffLeaveChecklist') && !t.sent.includes('staffSetActive') && limits.length === 1, '預讀沒回來、上限還沒到 → 先等', t.sent);
+  if (limits[0]) limits[0]();
+  await tick();
+  ok(t.sent.includes('staffSetActive'), '★預讀永不結束：5 秒上限到了照樣送出停用', t.sent);
+  ok(t.loading.filter(Boolean).length === t.loading.filter((x) => !x).length, '★載入遮罩有收掉', t.loading);
+  t = await clickDisable(() => { throw new Error('x'); });
+  ok(t.sent.includes('staffSetActive'), '★預讀丟錯 → 停用照樣送出', t.sent);
+  t = await clickDisable(() => Promise.reject(new Error('x')));
+  ok(t.sent.includes('staffSetActive'), '★預讀 reject → 停用照樣送出', t.sent);
+  globalThis.setTimeout = realSetTimeout;
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

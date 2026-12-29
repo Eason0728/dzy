@@ -13,7 +13,7 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/
 import { personFilter, ymd, leaveLabel } from '../../staff-shared/clock-lib.js';
 import { clockTagsHtml, clockButtonsHtml, isClockAct, handleClockAct, openAddFlow } from '../../staff-shared/clock-ui.js';
 import { STAFF_CSS } from './list-cards.js';
-import { CHECKLIST_TITLE, leaveChecklistItems, leaveChecklistHtml, fetchLeaveInfo, fetchDormCount, showLeaveChecklist } from '../../staff-shared/leave-checklist.js';
+import { CHECKLIST_TITLE, leaveChecklistItems, leaveChecklistHtml, fetchLeaveInfo, fetchLeaveInfoBeforeDisable, fetchDormCount, showLeaveChecklist } from '../../staff-shared/leave-checklist.js';
 
 export const FILTERS = [
   ['todo', '待處理'], ['all', '全部'], ['unclaimed', '未開通'], ['pending', '待確認'],
@@ -1078,7 +1078,7 @@ export function mountList(el, ctx) {
       // 停用後簽核單會自動改由別人簽，件數要在停用前讀
       ctx.ui.loading(true);
       let info;
-      try { info = await fetchLeaveInfo(ctx, 'staff', p); } finally { ctx.ui.loading(false); }
+      try { info = await fetchLeaveInfoBeforeDisable(ctx, 'staff', p); } finally { ctx.ui.loading(false); }
       if (await run('staffSetActive', { emp_no: p.emp_no, active: false }, '已停用')) showLeaveChecklist(clockEnv(), p, { disabled: true, info });
     } else if (act === 'enable') {
       if (await ctx.ui.confirm(`重新啟用 ${who}？`)) run('staffSetActive', { emp_no: p.emp_no, active: true }, '已啟用');

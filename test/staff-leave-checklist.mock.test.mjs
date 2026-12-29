@@ -315,6 +315,14 @@ const todoIds = (app, who) => post(app, who, 'apvTodo').data.sign.map((f) => f.i
   const r = ask(app, 'DZY910', 'DZY902');
   ok(r.ok && r.data.pending_sign === null && r.data.pending_self_sign === null && r.data.store_lead === true, 'D 表單簽核沒建表 → pending_sign=null，其他照回', r);
 }
+// 名單的紀錄分頁、組織分頁缺了：回錯誤，不可順手建表
+for (const name of ['STF_SHEET_LOG', 'STF_SHEET_ORG']) {
+  const app = freshApp();
+  delete app.sheets[app.sb[name]];
+  const before = dump(app);
+  const r = ask(app, 'DZY910', 'DZY902');
+  ok(r.ok === false && r.code === 'setup_failed' && !r.data && dump(app) === before, 'D ★缺分頁（' + name + '）→ 回錯誤，分頁集合與內容都沒變', [r, Object.keys(app.sheets)]);
+}
 
 // ── E. 本人簽名關與一般待簽分開數 ─────────────────────────────
 const leaveForm = (app, sender, subject) => {
