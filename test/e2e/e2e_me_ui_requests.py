@@ -10,7 +10,9 @@
   python3 test/e2e/e2e_me_ui_requests.py compare <改版前.json> <改版後.json>
       → 兩份逐步比對，全部相同印「全部相同」、有差異印 FAIL 與差在哪、結束碼 1。
 改版前的程式碼取法：git archive 17fbd67 解到別的資料夾，把這支與 shots_me_ui.py 複製進去，在那邊跑 record。
+登記離職填的是跑的當天（店長最多往回補 7 天，寫死日期過幾天就被擋）：要比對的兩份 record 請在同一天跑。
 """
+import datetime
 import json
 import os
 import sys
@@ -20,6 +22,9 @@ from common import start_server
 from shots_me_ui import M, free_port, login, prepare
 
 from playwright.sync_api import sync_playwright
+
+# 這份程式有沒有「離職提醒」視窗（改版前的 17fbd67 沒有）
+HAS_LEAVE_CHECKLIST = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'modules', 'staff-shared', 'leave-checklist.js'))
 
 # 對話框記錄器：每出現一個 .dialog 就記下標題、內文、按鈕
 DLG_JS = """
@@ -159,11 +164,14 @@ def record(out, port):
         def leave():
             row_act(page, 'DZY112', 'leave')
             page.wait_for_selector('#lv-date')
-            page.fill('#lv-date', '2026-12-22')
+            page.fill('#lv-date', datetime.date.today().isoformat())   # 視窗開好才取今天：剛好跨午夜也只會是明天，不會早於下限
             page.click('.dialog .btn-primary:has-text("送出")')
-            page.wait_for_timeout(500)
-            if page.locator('.dialog [data-role="leave-checklist-items"]').count():   # 離職提醒：關掉再往下（改版前的程式沒有）
+            if HAS_LEAVE_CHECKLIST:   # 離職提醒：等它列出來、關掉、確定不見了再往下
+                page.wait_for_selector('.dialog [data-role="leave-checklist-items"]')
                 page.click('.dialog .btn:has-text("知道了")')
+                page.wait_for_selector('.dialog [data-role="leave-checklist-items"]', state='detached')
+            else:
+                page.wait_for_selector('#lv-date', state='detached')
         r.step('我的單位：登記離職', leave)
 
         def leave_cancel():
