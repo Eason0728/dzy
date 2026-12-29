@@ -239,7 +239,7 @@ purchase → 採購部 `pur`；expense → 財務部 `fin`；personnel → 人�
 | 承辦部門（fin／purchase／hr） | 自己部門承辦的單，全部欄位 | 同左 |
 | platform.staff／admin | 全部 | 全部 |
 | 其他人 | 403 | 403 |
-- 人事單**不存本機草稿**；請購／請款草稿照存，登出時清掉 `dzy.u.<id>.apv_draft_*`。
+- 人事單**不存本機草稿**；請購／請款草稿照存，登出時清掉 `dzy.u.<id>.apv_draft_*`。送出結果不明的記號 `dzy.u.<id>.apv_unsure_<type>`（只有 `client_id` 與內容指紋、沒有表單內容）登出不清，見 `adv-cost-unit.md` 第 13 節。
 
 ### 14.8 承辦部門代碼（審 #13）
 purchase → **`purchase`**（org 正本 `Staff.gs:1450`），expense → `fin`，personnel → `hr`。setupApprovals 檢查三個代碼都在 org 且啟用，不在就停。

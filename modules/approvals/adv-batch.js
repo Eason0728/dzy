@@ -9,12 +9,12 @@
  *   unsure   不確定有沒有送出（逾時、斷線、送到一半離開、問到一半登入過期）：內容鎖住，只能用原本的 client_id 再問
  *   sent     已送出（有單號）
  *   warn     已送出，但回應記的歸屬單位跟這次選的不一樣（要請他撤回重送）
- *   conflict 沒送出：這個 client_id 已經用不同內容送過（id＝原單號）；要他選「換新 client_id 另送一張」或「放棄」
+ *   conflict 沒送出：這個 client_id 已經用不同內容送過（id＝原單號），或原單已撤回／作廢（was＝原單狀態）；要他選「換新 client_id 另送一張」或「放棄」
  * 送出前先把那一筆標成 unsure 並交給 onChange 存起來：頁面在等回應時被關掉，重開後就是「不確定」，不會當成沒送過。
  */
 'use strict';
 
-import { CATEGORY, checkExpenseAmount, toNum, resolveAdvCat, errText } from './lib.js';
+import { CATEGORY, checkExpenseAmount, toNum, resolveAdvCat, errText, GONE_STATUS, goneText } from './lib.js';
 
 export const MAX_ENTRIES = 10;
 export const UNSURE_TEXT = '不確定有沒有送出（連線逾時或中斷）';
@@ -55,6 +55,7 @@ export const openOf = (entries) => entries.filter(isOpen);
 /** 衝突的那筆「以新內容另送一張」：換新 client_id，內容保留、回到可改。照片不能沿用（後端不收已綁在別張單的檔），畫面要清掉挑選器 */
 export function renewEntry(e, clientId) {
   Object.assign(e, { prev_id: e.id, client_id: clientId, status: 'new', id: '', msg: '', sent_files: [] });
+  delete e.was;
   return e;
 }
 
@@ -143,7 +144,12 @@ export async function runBatch(entries, opts) {
     }
     e.sending = false;
     let stop = '';
-    if (kind === 'sent') {
+    if (kind === 'sent' && GONE_STATUS.indexOf(res.data.status) !== -1) {   // 原單已撤回／作廢：回的是那張舊單，沒有任何單在跑
+      e.status = 'conflict';
+      e.id = res.data.id;
+      e.was = res.data.status;
+      e.msg = goneText(e.id, e.was);
+    } else if (kind === 'sent') {
       const want = opts.chosenOf ? opts.chosenOf(e) : '';
       const echo = res.data.cost_unit || '';
       e.id = res.data.id;
@@ -153,6 +159,7 @@ export async function runBatch(entries, opts) {
       e.status = 'conflict';
       e.id = (res.data && res.data.id) || '';
       e.msg = conflictText(e.id);
+      if (res.data && res.data.status) e.was = res.data.status;   // 單位請款才會帶原單狀態
     } else if (kind === 'failed') {
       e.status = 'failed';
       e.msg = errText(res);
@@ -177,7 +184,7 @@ export async function runBatch(entries, opts) {
 
 // ── 草稿 ────────────────────────────────────────────────
 // 跟單筆的草稿放同一個位置，形狀是 {batch:[每筆]}（不含照片檔號：未綁定 24 小時會被清）
-const UNIT_FIELDS = ['pay_date', 'vendor_name'];   // 只有單位請款的那一筆有
+const UNIT_FIELDS = ['pay_date', 'vendor_name', 'was'];   // 有值才帶：單位請款的欄位、原單狀態
 const clean = (e) => UNIT_FIELDS.reduce((o, k) => { if (e[k] !== undefined) o[k] = e[k]; return o; },
   FIELDS.reduce((o, k) => { o[k] = e[k] === undefined ? '' : e[k]; return o; }, {}));
 
