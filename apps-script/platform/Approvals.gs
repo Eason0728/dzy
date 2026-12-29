@@ -1507,7 +1507,7 @@ function apvLeaveInfo_(token, c, f) {
   if (f.type !== 'personnel' || f.status !== 'handling' || apvBodyOf_(f).kind !== 'leave') return null;
   if (!apvIsHandlerOf_(c, f) || typeof clkLeaveTarget_ !== 'function') return null;
   // apvGet 是不上鎖的唯讀 action：分頁沒備齊時不能讓 clkReady_ 順手建表（會寫入）→ 直接不回現況，前端走原本的備註對話框
-  if (!clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return null;
+  if (!stfSheetsReady_() || !clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return null;
   var t = clkLeaveTarget_(token, { emp_no: f.subject });
   var info = { last_day: '', disabled: false, block: '' };
   if (!t.ok) { info.block = apvLeaveFail_(t).message; return info; }

@@ -115,7 +115,10 @@ export const PRELOAD = {
   "modules/approvals/views/tcfg.js",
   "modules/approvals/views/thr.js",
   "modules/approvals/views/travel-form.js",
-  "modules/approvals/widgets.js"
+  "modules/approvals/widgets.js",
+  "modules/staff-shared/clock-lib.js",
+  "modules/staff-shared/esc.js",
+  "modules/staff-shared/leave-checklist.js"
  ],
  "storeops": [
   "modules/storeops/embed.js",

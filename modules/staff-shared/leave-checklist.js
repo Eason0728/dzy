@@ -6,6 +6,7 @@
  * 宿舍用既有的 dorm list 以姓名比對（只有本來就有 dorm.read 的人才查），只顯示份數。
  * 文字要跟系統實際行為一致：
  * ・一般簽核關：簽核人停用後單子會自動交給同一關其他人或往上一級（ApprovalRoute.gs apvAdvance_）。
+ *   例外：改派給他的請購、費用請款、舊路線單位請款（不在 APV_OVCHECK_TYPES），停用後直接往上一級；月底彙整清單沒有改派。
  * ・本人簽名關（例：他自己的離職單）：停用後單子變 exception 且不能改派；最後上班日當天起就不能登入（clkLeaveBlocks_）。
  * ・薪資主檔：有人打開該店薪資頁、讀同仁名單時才自動同步（薪資.js payMsyncPlan_），不是每天自動跑。
  */
@@ -46,8 +47,9 @@ function approvalText(p, info, disabled, today) {
   if (other > 0) {
     const lead = self > 0 ? '其他' : '';
     out.push(disabled
-      ? `停用前有 ${other} 件${lead}輪到他簽的單：會自動交給同一關其他人，沒有人就往上一級；都沒有人可簽才會停住。要改交給別人，請到表單簽核「改派」。`
+      ? `停用前有 ${other} 件${lead}輪到他簽的單：會自動交給同一關其他人，沒有人就往上一級；都沒有人可簽才會停住。要改交給別人，請到表單簽核「改派」（個人代墊月底彙整清單不能改派）。`
       : `${lead}輪到他簽的單有 ${other} 件：停用後會自動交給同一關其他人，沒有人就往上一級；都沒有人可簽才會停住。想指定接手人，請在停用前到表單簽核「改派」（個人代墊月底彙整清單不能改派）。`);
+    out.push('例外：別人改派給他的請購、費用請款、舊流程的單位請款單，停用後不會交給同一關其他人，會直接往上一級。');
   }
   return out.join('');
 }
@@ -63,7 +65,7 @@ export function leaveChecklistItems(p, data, opts) {
   const today = (opts && opts.today) || ymd(new Date());
   const out = [];
 
-  const dormHit = dorm === null ? '' : dorm > 0
+  const dormHit = data && data.dormLate ? '宿舍合約這次讀不到（不代表沒有）。' : dorm === null ? '' : dorm > 0
     ? `用姓名比對到 ${dorm} 份進行中的宿舍合約（同名不一定是本人）。`
     : '用姓名比對沒有找到進行中的宿舍合約。';
   out.push({ key: 'dorm', title: '宿舍', text: `${dormHit}請確認是否住宿舍；有住請安排退宿點交（宿舍合約 → 退宿點交）。` });
@@ -71,8 +73,9 @@ export function leaveChecklistItems(p, data, opts) {
   const approval = approvalText(p, info, disabled, today);
   if (approval) out.push({ key: 'approval', title: '表單簽核', text: approval });
 
-  if (info ? info.store_lead === true : isStoreLeadTitle(p)) {
-    out.push({ key: 'password', title: '門市共用密碼', text: '他是店長／值班主管：請更換營運系統門市帳號、貨單門市帳號、現金帳、調撥的共用密碼。' });
+  const unknown = !info && p.title === undefined;   // 表單簽核那條路沒有職稱可退
+  if (unknown || (info ? info.store_lead === true : isStoreLeadTitle(p))) {
+    out.push({ key: 'password', title: '門市共用密碼', text: `${unknown ? '讀不到他是不是店長／值班主管；如果是，' : '他是店長／值班主管：'}請更換營運系統門市帳號、貨單門市帳號、現金帳、調撥的共用密碼。` });
   }
 
   out.push({ key: 'payroll', title: '薪資主檔', text: p.last_day
@@ -93,11 +96,16 @@ export async function fetchLeaveInfo(ctx, mod, p) {
   return r && r.ok && !r.dryrun && r.data ? r.data : null;
 }
 
-/** 停用前的預讀：最多等 5 秒，逾時回 null，停用照送（api.js 收到回應標頭就解除逾時，內容卡住不會自己結束） */
-export function fetchLeaveInfoBeforeDisable(ctx, mod, p) {
+/** 讀取加時間上限，逾時回 late（api.js 收到回應標頭就解除逾時，內容卡住不會自己結束） */
+function within(promise, ms, late) {
   let timer;
-  const limit = new Promise((resolve) => { timer = setTimeout(resolve, 5000, null); });
-  return Promise.race([fetchLeaveInfo(ctx, mod, p), limit]).finally(() => clearTimeout(timer));
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms, late); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+/** 停用前的預讀：最多等 5 秒，逾時回 null，停用照送 */
+export function fetchLeaveInfoBeforeDisable(ctx, mod, p) {
+  return within(fetchLeaveInfo(ctx, mod, p), 5000, null);
 }
 
 /** 同名進行中宿舍合約份數；沒有宿舍權限或讀不到回 null */
@@ -105,6 +113,15 @@ export async function fetchDormCount(ctx, p) {
   if (!ctx.can || !ctx.can('dorm.read')) return null;
   const r = await quiet(() => ctx.api.call('dorm', 'list', {}));
   return r && r.ok && r.data && Array.isArray(r.data.contracts) ? dormMatchCount(r.data.contracts, p.name) : null;
+}
+
+/** 提示視窗與面板要的資料：待簽、宿舍各最多等 8 秒（一支卡住不拖掉另一支）；info 有給（停用前讀好的）就不再讀 */
+export function fetchChecklistData(ctx, mod, p, info) {
+  const late = {};
+  return Promise.all([
+    info !== undefined ? info : within(fetchLeaveInfo(ctx, mod, p), 8000, null),
+    within(fetchDormCount(ctx, p), 8000, late)
+  ]).then(([i, dorm]) => (dorm === late ? { info: i, dorm: null, dormLate: true } : { info: i, dorm }));
 }
 
 /**
@@ -120,7 +137,6 @@ export function showLeaveChecklist(env, p, opts) {
   };
   paint(null, true);
   const dlg = ctx.ui.dialog({ title: `${CHECKLIST_TITLE} ${p.emp_no} ${p.name}`, body, actions: [{ label: '知道了', value: 'ok', variant: 'primary' }] });
-  Promise.all([o.info !== undefined ? o.info : fetchLeaveInfo(ctx, mod, p), fetchDormCount(ctx, p)])
-    .then(([info, dorm]) => paint({ info, dorm }, false));
+  fetchChecklistData(ctx, mod, p, o.info).then((data) => paint(data, false));
   return dlg;
 }

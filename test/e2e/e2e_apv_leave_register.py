@@ -108,6 +108,16 @@ def dlg(page, label):
     page.locator('.dialog-actions .btn', has_text=label).click()
 
 
+def close_checklist(page, who):
+    """登記離職成功後跳「離職還要人工確認的事」（跟同仁名單同一個視窗）：核對後按「知道了」關掉"""
+    box = '.dialog [data-role="leave-checklist-items"]'
+    page.wait_for_selector(box, timeout=8000)
+    head = page.locator('.dialog').inner_text()
+    check('離職還要人工確認的事' in head and who in head and page.locator(box + ' [data-item="payroll"]').count() == 1, '★簽核登記離職後跳提示視窗：%s' % who)
+    dlg(page, '知道了')
+    page.wait_for_selector(box, state='detached', timeout=8000)
+
+
 def goto_tab(page, tab):
     page.locator('[data-role="view-nav"] .nav-item', has_text=tab).first.click()
     if tab in ('待我辦', '待我簽', '我的單', '全部單據'):   # 2026-12-22：清單分頁改版後沒有標題卡，等清單骨架
@@ -168,6 +178,7 @@ def main():
             check(h == {'id': 'APV-261210-921', 'rev': 1, 'step': None, 'result': 'done', 'note': '交接完成', 'leave': {'last_day': '2026-12-18'}}, '★payload：只帶 leave.last_day，沒有對象編號：%s' % h)
             check(mock.registered == [('DZY921', '2026-12-18')], '假後端收到登記：%s' % mock.registered)
             check(ad.locator('.toast:has-text("已登記離職（最後上班日 2026-12-18）並結案")').count() >= 1, '★結案後提示結果（登記離職、最後上班日）')
+            close_checklist(ad, 'DZY921 測試離職甲')
             shot(ad, 'leave-after-1280')
 
             # ── 已登記離職日：對話框講現況 ───────────────────
@@ -191,6 +202,7 @@ def main():
             h = calls(mock, 'apvHandle')[-1][1]
             check(h['leave'] == {'skip': True} and h['note'] == '本人改留任', '★只結案 payload：leave.skip＋note：%s' % h)
             check(ad.locator('.toast:has-text("已結案（沒有登記離職）")').count() >= 1, '結案後提示：沒有登記離職')
+            check(ad.locator('[data-role="leave-checklist-items"]').count() == 0, '只結案不登記離職 → 不跳提示視窗')
 
             # ── ③ 登記失敗：單子仍在承辦中 ───────────────────
             mock.fail_register = True
@@ -209,6 +221,7 @@ def main():
             dlg(ad, '登記離職並結案')
             ad.wait_for_selector('[data-role="apv-card"][data-id="APV-261210-924"]', state='detached', timeout=8000)
             check(('DZY924', '2026-12-30') in mock.registered, '排除後再按 → 登記成功並結案')
+            close_checklist(ad, 'DZY924 測試離職丁')
 
             # ── ④ 調職單、舊後端：原本的備註對話框 ─────────────
             act(ad, 'APV-261210-926', 'done')

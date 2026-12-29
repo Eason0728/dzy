@@ -7,6 +7,7 @@
 import { errText, isConflict } from './lib.js';
 import { domOf } from './widgets.js';
 import { uploadSignature } from './photo.js';
+import { showLeaveChecklist } from '../staff-shared/leave-checklist.js';
 
 const REASON_HTML = (id, label, hint) => `<div class="field"><label class="field-label" for="${id}">${label}</label>
   <textarea class="input" id="${id}" rows="3" maxlength="200"></textarea>${hint ? `<p class="field-hint">${hint}</p>` : ''}</div>`;
@@ -137,6 +138,8 @@ async function leaveDoneFlow(ctx, form, base) {
         : lv.registered ? `已登記離職（最後上班日 ${lv.last_day}）並結案${lv.immediate ? '；帳號登入已停用' : '；帳號會在那天過後的半夜停用'}`
         : '已標為處理完成';
       ctx.ui.toast(msg, 'ok');
+      // 跟同仁名單登記離職同一個提示（純提示，不等他關）
+      if (lv.registered && form.subject) showLeaveChecklist({ ctx, mod: 'approvals' }, { emp_no: form.subject.emp, name: form.subject.name, last_day: lv.last_day });
       return true;
     }
     if (isConflict(r)) { ctx.ui.toast(errText(r), 'warn'); return true; }

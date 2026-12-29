@@ -359,5 +359,29 @@ const counts = (app, emp) => { const d = ask(app, 'DZY910', emp).data; return [d
   ok(eq(counts(app, 'DZY901'), [0, 0]), 'E 停用後兩個都 0', counts(app, 'DZY901'));
 }
 
+// ── F. 表單簽核 apvGet 的離職登記現況：名單分頁沒備齊不可順手建表 ─────
+for (const name of ['STF_SHEET_LOG', 'STF_SHEET_ORG']) {
+  const app = freshApp();
+  const id = leaveForm(app, 'DZY902', 'DZY901');
+  setCell(app, 'apv_forms', FORM_H, id, 'status', 'handling');
+  let r = getForm(app, 'DZY910', id);
+  ok(r.ok && !!r.data.leave_info, 'F 前置：人資開承辦中的離職單拿得到離職登記現況', r);
+  delete app.sheets[app.sb[name]];
+  const before = dump(app);
+  r = getForm(app, 'DZY910', id);
+  ok(!(r.ok && r.data.leave_info) && dump(app) === before, 'F ★缺分頁（' + name + '）→ 不回現況、分頁集合與內容都沒變', [r.ok, r.error, Object.keys(app.sheets)]);
+}
+
+// ── G. 改派給他的費用請款：停用後直接往上一級（提示文字的依據）─────
+{
+  const app = freshApp();
+  const a = sendExpense(app, 'DZY915', 800);
+  let g = getForm(app, 'admin', a.data.id).data.form;
+  const re = post(app, 'DZY910', 'apvReassign', { id: a.data.id, rev: g.rev, step: g.step, to: 'DZY904', reason: '測試' });
+  ok(re.ok && eq(todoIds(app, 'DZY904'), [a.data.id]), 'G 前置：店長那一關改派給總經理', re);
+  post(app, 'DZY910', 'staffSetActive', { emp_no: 'DZY904', active: false });
+  ok(eq(todoIds(app, 'DZY902'), []) && eq(todoIds(app, 'DZY903'), [a.data.id]), 'G ★停用後不回原本那一關的店長，直接到上一級', [todoIds(app, 'DZY902'), todoIds(app, 'DZY903')]);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

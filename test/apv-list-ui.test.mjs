@@ -166,7 +166,13 @@ const mapping = [];
   const actions = src('actions.js');
   let orig = actions;
   try { orig = execFileSync('git', ['show', '9a290c4:modules/approvals/actions.js'], { cwd: ROOT, encoding: 'utf8' }); } catch (e) { /* 沒有 git 歷史（例如打包後）：只驗字樣 */ }
-  ok(actions === orig && /apvDecide/.test(actions) && /apvHandle/.test(actions) && /apvWithdraw/.test(actions) && /apvReassign/.test(actions) && /apvVoid/.test(actions), 'actions.js：動作與確認步驟的程式沒有改（這一批不碰它）');
+  // 2026-12-29 離職提醒：只准多這三行（離職單登記成功後跳提示，不改任何送出的請求與確認步驟）；先逐字拿掉再比
+  const LEAVE_ADDED = [
+    "import { showLeaveChecklist } from '../staff-shared/leave-checklist.js';\n",
+    '      // 跟同仁名單登記離職同一個提示（純提示，不等他關）\n',
+    "      if (lv.registered && form.subject) showLeaveChecklist({ ctx, mod: 'approvals' }, { emp_no: form.subject.emp, name: form.subject.name, last_day: lv.last_day });\n"
+  ];
+  ok(LEAVE_ADDED.reduce((s, line) => s.replace(line, ''), actions) === orig && /apvDecide/.test(actions) && /apvHandle/.test(actions) && /apvWithdraw/.test(actions) && /apvReassign/.test(actions) && /apvVoid/.test(actions), 'actions.js：動作與確認步驟的程式沒有改（這一批不碰它）');
 }
 
 if (globalThis.__mapping && process.env.APV_MAPPING) fs.writeFileSync(process.env.APV_MAPPING, globalThis.__mapping.join('\n') + '\n');
