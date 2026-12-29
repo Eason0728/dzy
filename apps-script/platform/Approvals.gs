@@ -94,6 +94,8 @@ var APV_UNITPAY_V2_PROP_ON = 'APV_UNITPAY_V2_ON';
 // 2026-12-28 個人代墊「費用歸屬單位」（docs/approvals/adv-cost-unit.md，第 2b 節）：恰好 '1' 才能替別的單位代墊。
 // 其他值＝新單一律歸送件人自己的單位；已經帶歸屬單位的單照單上的內容走、不看開關。
 var APV_COST_PROP_ON = 'APV_ADV_COST_UNIT_ON';
+// 2026-12-29 指定名單：列在上面的同仁可以替全部啟用單位代墊（同總部總監）。員工代碼、逗號分隔；沒設、空字串＝沒有人。一樣受上面的開關管。
+var APV_COST_PROP_ALL_EMPS = 'APV_COST_ALL_UNIT_EMPS';
 var APV_TRAVEL_FILE_MAX = 30;
 var APV_TRAVEL_BODY_MAX = 40000;                                  // body_json 上限：備份到 Google 試算表單格 50,000 字，保守設 40,000
 var APV_TRAVEL_OTHER_STATUS = ['signing', 'handling', 'done', 'exception'];   // 算「有效」的差旅單（跨張查重用）；退回、撤回、作廢不算
@@ -486,6 +488,11 @@ var APV_COST_NOPNL_TEXT = '未入損益：歸屬單位沒有損益表對照，�
 /** 開關開著、而且推損益的分頁在（沒有它就沒地方放保留列，見 apvPnlHold_） */
 function apvCostUnitOn_() { return PropertiesService.getScriptProperties().getProperty(APV_COST_PROP_ON) === '1' && !!stfSheet_(APV_SHEET_PNL); }
 
+/** emp 在不在指定名單（APV_COST_ALL_UNIT_EMPS）：整個代碼相等才算，大小寫、前後空白照員工代碼慣例（stfNormEmp_） */
+function apvCostAllUnitEmp_(emp) {
+  return !!emp && apvStr_(PropertiesService.getScriptProperties().getProperty(APV_COST_PROP_ALL_EMPS)).split(',').map(stfNormEmp_).indexOf(emp) !== -1;
+}
+
 /** 單上存的歸屬單位代碼；沒有（舊單、歸自己單位、其他單種）回 '' */
 function apvCostUnitRaw_(f) { return f.type === 'advance' ? apvStr_((apvBodyOf_(f) || {}).cost_unit) : ''; }
 /** 這張單的費用算哪個單位（唯一判定） */
@@ -501,15 +508,18 @@ function apvCostUnitView_(c, unit) {
  * p（目錄人員）可以替哪些「別的」單位代墊 → 單位代碼陣列（依 org 順序、不含自己的單位；沒有＝[]）。只用既有的負責範圍資料：
  *   執行長以上、總部總監、廚藝總監（APV_COST_ALL_UNIT_TITLES）＝全部啟用單位；品牌總監＝自己品牌啟用中的門市；區督導、區經理＝自己負責區域的門市（regions 分頁）；
  *   任何上面職稱另加：兼任店長的門市、兼任部門所屬單位（總部部門＝總部；中央工廠＝中央工廠）。
+ *   指定名單（apvCostAllUnitEmp_）上的人＝全部啟用單位，不看職稱在不在 APV_COST_TITLES。
  * 身分失效（離職、單位或職稱停用、職稱不屬於該單位）→ []，由 stfReviewScope_／stfTitleFitsUnit_ 同一套規則判斷。
  */
 function apvCostUnitsOf_(c, p) {
-  if (!p || !p.opened || APV_COST_TITLES.indexOf(p.title) === -1) return [];
+  if (!p || !p.opened) return [];
+  var listed = apvCostAllUnitEmp_(p.emp);
+  if (!listed && APV_COST_TITLES.indexOf(p.title) === -1) return [];
   var org = c.org, home = org.unit[p.unit], title = org.title[p.title];
   if (!home || !home.active || !title || !title.active || !stfTitleFitsUnit_(org, p.title, p.unit)) return [];
   var hit = {};
   var scope = stfReviewScope_(p.values, org, p.extraRaw);
-  if ((scope && scope.kinds.indexOf('exec') !== -1) || APV_COST_ALL_UNIT_TITLES.indexOf(p.title) !== -1) org.list.unit.forEach(function (u) { hit[u.code] = true; });
+  if (listed || (scope && scope.kinds.indexOf('exec') !== -1) || APV_COST_ALL_UNIT_TITLES.indexOf(p.title) !== -1) org.list.unit.forEach(function (u) { hit[u.code] = true; });
   if (scope) scope.acting.forEach(function (u) { hit[u] = true; });
   if (p.title === 'odir') regAssignableStores_(org, home.parent).forEach(function (u) { hit[u.code] = true; });
   if (p.title === 'osv' || p.title === 'am') regionStoresOf_(regionIndexLive_(), p.emp).forEach(function (u) { hit[u] = true; });
