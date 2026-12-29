@@ -656,6 +656,9 @@ def now_scroll(env, browser):
 
     # ═════ 不捲：切到別的功能再回來（保留原位置） ═════
     scroll_to(page, 200)
+    # 去別的功能期間把頁面墊高：首頁比這個位置矮的話，瀏覽器自己就把捲動歸零（2026-12-28 手機首頁拿掉「常用」後首頁不到一個畫面高），
+    # 那不是年度計畫在搶位置。墊高後還會變動，就只可能是程式在捲。
+    page.evaluate("()=>{document.body.style.minHeight='3000px'}")
     page.evaluate("()=>{location.hash='#/home'}")
     page.wait_for_selector(MOD + '.mp-year', state='hidden', timeout=10000)
     page.wait_for_timeout(300)

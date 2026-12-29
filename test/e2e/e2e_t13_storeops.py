@@ -82,6 +82,10 @@ def main():
                 pg.click('[data-role="submit"]')
                 pg.wait_for_selector('[data-role="module-card"]', state='attached', timeout=10000)
 
+            def card_ids(pg):
+                # 一次取完：首頁卡片讀到待辦後會在左右欄之間搬動，逐張讀（.all()）會讀到重複的、漏掉別張
+                return pg.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)')
+
             def store_frame(pg):
                 for f in pg.frames:
                     if f.url.startswith(STORE + '/dzy-store/'):
@@ -92,7 +96,7 @@ def main():
             pl = new_page()
             pl.goto(base + '/index.html')
             do_login(pl, 'plain1')
-            ids = [c.get_attribute('data-module') for c in pl.locator('[data-role="module-card"]').all()]
+            ids = card_ids(pl)
             check('storeops' in ids and 'attendance' not in ids, '無 platform.att：首頁有門市營運、沒有考勤管理，實際：%s' % ids)
             check(pl.locator('[data-role="nav-desktop"] [data-nav="attendance"]').count() == 0, '無 platform.att：左側選單沒有「考勤管理」')
             check(pl.locator('[data-role="nav-desktop"] [data-nav="storeops"]').count() == 1, '左側選單有「門市營運」')
@@ -101,7 +105,7 @@ def main():
             nn = new_page()
             nn.goto(base + '/index.html')
             do_login(nn, 'none1')
-            ids = [c.get_attribute('data-module') for c in nn.locator('[data-role="module-card"]').all()]
+            ids = card_ids(nn)
             check('storeops' not in ids and 'attendance' not in ids, '無 platform.storeops：首頁沒有門市營運、考勤管理，實際：%s' % ids)
             check(nn.locator('[data-role="nav-desktop"] [data-nav="storeops"]').count() == 0, '無 platform.storeops：左側選單沒有「門市營運」')
 
@@ -124,7 +128,7 @@ def main():
             got = fr.evaluate("() => window.__got") if fr else []
             check(len(got) == 1 and got[0]['data'] == {'type': 'dzy-store-sso', 'v': 1, 'ticket': TICKET},
                   '收到 {dzy-store-sso, v:1, ticket}：%s' % got)
-            check(mock.sso_calls == [{'aud': 'store'}], '向平台換券的 payload 只有 aud=store：%s' % mock.sso_calls)
+            check(mock.sso_calls == [{'aud': 'store', 'use': 'ops'}], '向平台換券的 payload 只有 aud=store、use=ops（營運工具）：%s' % mock.sso_calls)
 
             # ③ 偽造的 ready（來自管理系統自己這一頁，origin 不對、source 不是 iframe）→ 不換券
             n0 = len(mock.sso_calls)
@@ -216,14 +220,14 @@ def main():
             at = new_page()
             at.goto(base + '/index.html')
             do_login(at, 'att1')
-            ids = [c.get_attribute('data-module') for c in at.locator('[data-role="module-card"]').all()]
+            ids = card_ids(at)
             check('attendance' in ids and 'storeops' in ids, '有 platform.att：首頁有考勤管理與門市營運，實際：%s' % ids)
             check(at.locator('[data-role="nav-desktop"] [data-nav="attendance"]').count() == 1, '有 platform.att：左側選單有「考勤管理」')
             # ⑤0 有 platform.att 沒有 platform.sched（區督導、總監類）：有考勤管理、沒有排班管理（卡片與左側選單都沒有）
             ao = new_page()
             ao.goto(base + '/index.html')
             do_login(ao, 'att2')
-            ids2 = [c.get_attribute('data-module') for c in ao.locator('[data-role="module-card"]').all()]
+            ids2 = card_ids(ao)
             check('attendance' in ids2 and 'schedule' not in ids2, '有 platform.att 沒有 platform.sched：有考勤管理、沒有排班管理，實際：%s' % ids2)
             check(ao.locator('[data-role="nav-desktop"] [data-nav="schedule"]').count() == 0, '沒有 platform.sched：左側選單沒有「排班管理」')
             check(at.locator('[data-role="nav-desktop"] [data-nav="schedule"]').count() == 1, '有 platform.sched：左側選單有「排班管理」')
@@ -272,6 +276,7 @@ def main():
             check(fa is not None and no_ui(fa.url) == STORE + '/dzy-store/?embed=dzy&only=duty', '考勤管理 iframe 網址帶 &only=duty：%s' % (fa.url if fa else None))
             ga = fa.evaluate("() => window.__got") if fa else []
             check(len(ga) == 1 and ga[0]['data']['type'] == 'dzy-store-sso' and ga[0]['data']['ticket'] == TICKET and len(mock.sso_calls) == before + 1, '考勤管理握手拿到券：%s' % ga)
+            check(mock.sso_calls[before:] == [{'aud': 'store', 'use': 'duty'}], '考勤管理換的券是 use=duty：%s' % mock.sso_calls[before:])
             # ⑤b 考勤管理頁頂分頁（2026-10-20）：出勤核定子分頁（核定工時／申請審核帶數字）畫在頁頂、點了送 go、重新整理停在原分頁
             DNAV = "(cur) => parent.postMessage({ type: 'dzy-store-nav', v: 1, cur: cur, items: [{ id: 'approve', label: '核定工時', badge: 0 }, { id: 'request', label: '申請審核', badge: 3 }] }, '*')"
             atabs = lambda: [x.replace('\n', '') for x in at.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
@@ -330,6 +335,7 @@ def main():
                         pass
                 at.wait_for_timeout(100)
             check(fs is not None and no_ui(fs.url) == STORE + '/dzy-store/?embed=dzy&only=schedule', '排班管理 iframe 網址帶 &only=schedule：%s' % (fs.url if fs else None))
+            check(mock.sso_calls[-1:] == [{'aud': 'store', 'use': 'schedule'}], '排班管理換的券是 use=schedule：%s' % mock.sso_calls[-1:])
             SNAV = "(cur) => parent.postMessage({ type: 'dzy-store-nav', v: 1, cur: cur, items: [{ id: 'board', label: '班表', badge: 0 }, { id: 'needs', label: '指定與需求', badge: 0 }, { id: 'staff', label: '同仁', badge: 0 }, { id: 'shifts', label: '班別與設定', badge: 0 }] }, '*')"
             fs.evaluate(SNAV, 'board')
             at.wait_for_function("() => document.querySelectorAll('[data-role=\"view-nav\"] .nav-item').length === 4")
