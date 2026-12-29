@@ -220,20 +220,28 @@ export function clearDraft(storage, userId, type) {
 export const GONE_STATUS = ['withdrawn', 'voided'];
 export const goneText = (id, status) => `單號 ${id} 已經${status === 'voided' ? '作廢' : '撤回'}，這次沒有送出`;
 const unsureKey = (userId, type) => `dzy.u.${userId}.apv_unsure_${type}`;
-export function loadUnsure(storage, userId, type) {
+/** 記號只認 24 小時：放太久再帶出來，多半是在填另一筆 */
+export const UNSURE_TTL_MS = 24 * 60 * 60 * 1000;
+/** keepCid＝畫面手上正拿著的 client_id：那一筆不看時間（分頁放超過一天再按，仍要知道它在等結果） */
+export function loadUnsure(storage, userId, type, keepCid) {
   if (!storage || !userId) return null;
   try {
     const v = JSON.parse(storage.getItem(unsureKey(userId, type)));
-    return v && typeof v.cid === 'string' && v.cid ? { cid: v.cid, fp: String(v.fp || '') } : null;
+    if (!v || typeof v.cid !== 'string' || !v.cid) return null;
+    if (v.cid !== keepCid && !(Date.now() - v.at < UNSURE_TTL_MS)) {   // 沒有 at 的舊記號也算過期
+      storage.removeItem(unsureKey(userId, type));
+      return null;
+    }
+    return { cid: v.cid, fp: String(v.fp || '') };
   } catch (e) { return null; }
 }
 export function saveUnsure(storage, userId, type, cid, fp) {
   if (!storage || !userId) return;
-  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp })); } catch (e) { /* ignore */ }
+  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }
 }
 /** 給 cid＝只清那一筆的記號（別筆的不動）；不給＝整個清掉 */
 export function clearUnsure(storage, userId, type, cid) {
-  const m = loadUnsure(storage, userId, type);
+  const m = loadUnsure(storage, userId, type, cid);
   if (!m || (cid && m.cid !== cid)) return;
   try { storage.removeItem(unsureKey(userId, type)); } catch (e) { /* ignore */ }
 }

@@ -60,6 +60,8 @@ const tick = () => sleep(25);
 const TIMEOUT = { ok: false, error: '請求逾時，請稍後再試' };
 const UID = 'u-dup';
 const ALL = 'unitpay,personnel,travel';
+/** 記號帶出來的衝突（三種單）的按鈕 */
+const CARRIED = ['留在這裡', '這是另一筆，另送一張', '去看原單'];
 
 /** 一個「瀏覽器」。plan 每一項對應一次 apvSubmit：'ok'｜'lost'（後端收下、回應丟掉）｜'drop'（沒到後端）｜'hold'（回應卡住，w.held.shift()() 放行）｜直接給回應物件 */
 function world(opts = {}) {
@@ -205,11 +207,11 @@ for (const on of [undefined, ALL]) {
   w.answers = ['ok', null];
   await p.send();
   ok(w.sent.length === 2 && w.sent[1].client_id === w.sent[0].client_id && w.sent[1].retry === true && w.forms().length === 1, `★${tag}：切單種再切回重送 → 同一個 client_id、不多一張`, [w.sent.map((s) => s.client_id), p.msg(), w.toasts]);
-  if (on) ok(!sentOk(w).length && J(lastDialog(w).actions) === J(['留在這裡', '去看原單']), `${tag}：收據換了一張 → 衝突，只能去看原單`, [w.toasts, lastDialog(w)]);
+  if (on) ok(!sentOk(w).length && lastDialog(w).title === '上次那筆已經收到' && J(lastDialog(w).actions) === J(CARRIED), `${tag}：收據換了一張 → 衝突（切回來＝記號帶出來的）`, [w.toasts, lastDialog(w)]);
   else ok(sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了'), `${tag}：內容沒改 → 回原單`, w.toasts);
 }
 
-// ===== 2. 改過內容再送：不管開關，絕不顯示「已送出」；人事、差旅只給「去看原單」 =====
+// ===== 2. 改過內容再送：不管開關，絕不顯示「已送出」。人事＝同一畫面（只給「去看原單」）；差旅＝切走再切回（記號帶出來的） =====
 for (const on of [undefined, ALL]) {
   for (const type of ['personnel', 'travel']) {
     let { w, p } = await lost(type, { on });
@@ -225,8 +227,10 @@ for (const on of [undefined, ALL]) {
     await p.send();
     const d = lastDialog(w);
     ok(w.sent.length === 2 && w.sent[1].client_id === w.sent[0].client_id, `${tag}：用同一個 client_id 送到後端`, [w.sent.map((x) => x.client_id), p.msg(), p.text().slice(-200)]);
-    ok(w.forms().length === 1 && !sentOk(w).length && d.title === '這筆已用不同內容送過', `★${tag}：改內容再送 → 不當成功`, [w.toasts, d]);
-    ok(J(d.actions) === J(['留在這裡', '去看原單']) && J(d.primary) === J(['去看原單']) && d.text.includes('沒有送出') && d.text.includes('撤回原單'), `${tag}：只有「去看原單」與「留在這裡」`, d);
+    const carried = type === 'travel';
+    ok(w.forms().length === 1 && !sentOk(w).length && d.title === (carried ? '上次那筆已經收到' : '這筆已用不同內容送過'), `★${tag}：改內容再送 → 不當成功`, [w.toasts, d]);
+    if (carried) ok(J(d.actions) === J(CARRIED) && J(d.primary) === J(['去看原單']) && d.text.includes('沒有送出') && !d.text.includes('撤回'), `${tag}：記號帶出來的 → 可當另一筆送，不叫他撤回原單`, d);
+    else ok(J(d.actions) === J(['留在這裡', '去看原單']) && J(d.primary) === J(['去看原單']) && d.text.includes('沒有送出') && d.text.includes('撤回原單'), `★e・${tag}：同一畫面直接改再送 → 只有「去看原單」與「留在這裡」`, d);
     ok(d.text.includes(type === 'personnel' ? '內容會清空' : '草稿會留著'), `${tag}：按鈕旁先講離開後內容怎麼了`, d.text);
     ok(marker(type) && marker(type).cid === w.sent[0].client_id, `${tag}：留在這裡 → 記號留著`, marker(type));
     w.answers = ['ok', 'see'];
@@ -245,8 +249,8 @@ for (const on of [undefined, ALL]) {
   w.answers = ['ok', null];
   await p.send();
   const d = lastDialog(w);
-  ok(w.forms().length === 1 && !sentOk(w).length && d.title === '這筆已用不同內容送過', '單位請款・開關開：改金額 → 衝突對話框', [w.toasts, d]);
-  ok(J(d.actions) === J(['留在這裡', '這是另一筆，另送一張', '去看原單']) && J(d.primary) === J(['去看原單']) && d.text.includes('兩張都會付款') && d.text.includes('單據要重新附'), '單位請款：主按鈕「去看原單」、另送寫明兩張都會付款', d);
+  ok(w.forms().length === 1 && !sentOk(w).length && d.title === '上次那筆已經收到', '單位請款・開關開：改金額 → 衝突對話框', [w.toasts, d]);
+  ok(J(d.actions) === J(CARRIED) && J(d.primary) === J(['去看原單']) && d.text.includes('原單不會取消，兩張都會付款') && d.text.includes('單據要重新附') && !d.text.includes('撤回'), '單位請款：主按鈕「去看原單」、另送寫明原單不會取消、兩張都會付款', d);
   w.answers = ['ok', 'new'];
   await p.send();
   ok(p.text().includes('已換成新的一張') && !p.all('[data-role="photo-list"] img').length && marker('unitpay') === null && !!p.q('[data-role="photo-again"]'), '另送一張：照片清空、提示重附', p.msg());
@@ -267,6 +271,142 @@ for (const on of [undefined, ALL]) {
   p = await p.reload('unitpay');
   await p.click('[data-act="drop-entry"]');
   ok(draft('unitpay') === null && marker('unitpay') === null && p.q('#f-pdate') !== null, '放棄單位請款那一筆：清的是單位請款的草稿、停在單位請款', [draft('unitpay'), p.text().slice(0, 100)]);
+}
+
+// ===== a. 記號帶出來的衝突：逾時 → 重新整理 → 填的是另一筆 → 可以當新的一筆送出 =====
+const HR = 'DZY911';   // 人資：可以替別人送人事異動
+async function fillRaise(p, subject, pay, reason) {
+  p.q('#f-kind').value = 'raise'; p.q('#f-kind').fire('change'); await tick();
+  p.set('#f-subject', subject); p.set('#f-eff', '2026-12-31'); p.set('#f-tp', pay); p.set('#f-reason', reason);
+}
+for (const on of [undefined, ALL]) {
+  for (const type of ['unitpay', 'personnel', 'travel']) {
+    const tag = `a・${type}・開關${on ? '開' : '關'}`;
+    const who = type === 'personnel' ? HR : undefined;
+    let { w, p } = await start(type, { on, who });
+    if (type === 'personnel') await fillRaise(p, 'DZY901', '32000', '第一位的調薪');
+    else await FILL[type](p, w);
+    await sleep(450);
+    w.plan = ['lost'];
+    await p.send();
+    const id = w.forms()[0] && w.forms()[0].id;
+    if (type === 'unitpay') { purgeLogoutDrafts(localStorage, UID); p.stop(); p = await open(w, type); }   // 單位請款草稿還在時是鎖住畫面
+    else p = await p.reload(type);
+    if (type === 'personnel') await fillRaise(p, 'DZY922', '33000', '第二位的調薪');
+    else if (type === 'unitpay') await fillUnit(p, '1234');
+    else {   // 差旅草稿帶回原本那一筆停車：改金額、重附收據
+      p.set('[data-f="paid"]', '77'); p.set('[data-f="desc"]', '另一趟出差');
+      await p.photo('[data-role="tv-item"] [data-role="photo-file"]'); await sleep(700);
+    }
+    w.answers = ['ok', 'new'];
+    await p.send();
+    const d = lastDialog(w);
+    ok(w.forms().length === 1 && !sentOk(w).length && d.title === '上次那筆已經收到' && d.text.includes(`上次那筆（單號 ${id}）已經收到`) && d.text.includes('可以當新的一筆送出') && !d.text.includes('撤回'),
+      `★${tag}：填的是另一筆 → 新文字（不叫他撤回原單）`, [w.toasts, d, p.msg()]);
+    ok(J(d.actions) === J(CARRIED) && J(d.primary) === J(['去看原單']) && d.text.includes('兩張都會付款') === (type === 'unitpay'), `${tag}：多一個「另送一張」；只有單位請款寫兩張都會付款`, d);
+    ok(marker(type) === null && p.msg().includes('已換成新的一張'), `${tag}：按下後清記號、留在畫面`, [p.msg(), marker(type)]);
+    if (type === 'personnel') ok(p.q('#f-subject').value === 'DZY922' && p.q('#f-reason').textContent === '第二位的調薪', `${tag}：畫面內容保留`, p.q('#f-reason').textContent);
+    else if (type === 'unitpay') ok(p.q('#f-amount').value === '1234', `${tag}：畫面內容保留`, p.q('#f-amount').value);
+    if (type === 'unitpay') await p.photo();
+    if (type === 'travel') { await p.photo('[data-role="tv-item"] [data-role="photo-file"]'); await sleep(700); }
+    await p.send();
+    ok(w.forms().length === 2 && w.sent[w.sent.length - 1].client_id !== w.sent[0].client_id && w.sent[w.sent.length - 1].retry === undefined && sentOk(w).length === 1,
+      `★${tag}：換新 client_id、成功建第二張`, [w.forms().length, w.sent.map((s) => s.client_id), w.toasts, p.msg()]);
+  }
+}
+{
+  // 個人代墊的對話框不變（記號帶出來的也一樣）
+  let { w, p } = await start('advance', {});
+  await fillAdv(p);
+  w.plan = ['lost'];
+  await p.send();
+  purgeLogoutDrafts(localStorage, UID); p.stop();
+  p = await open(w);
+  await fillAdv(p, '999');
+  w.answers = ['ok', null];
+  await p.send();
+  ok(lastDialog(w).title === '這筆已用不同內容送過' && J(lastDialog(w).actions) === J(['放棄這筆', '以新內容另送一張']), 'a・個人代墊：對話框不變', lastDialog(w));
+}
+{
+  // 不是記號帶出來的單位請款衝突（同一畫面第一次送就被回衝突）：原本的文字
+  const { w, p } = await start('unitpay', {});
+  await fillUnit(p);
+  w.plan = [{ ok: false, error: 'duplicate_mismatch', data: { id: 'APV-261229-001', status: 'signing' } }];
+  w.answers = ['ok', null];
+  await p.send();
+  ok(lastDialog(w).title === '這筆已用不同內容送過' && lastDialog(w).text.includes('撤回原單') && J(lastDialog(w).actions) === J(CARRIED), 'e・單位請款（非記號帶出）：文字不變', lastDialog(w));
+}
+{
+  // e・差旅同一畫面
+  const { w, p } = await lost('travel', { on: ALL });
+  await p.click('[data-role="tv-item"] [data-remove="0"]');   // 原收據已綁在原單，換一張
+  await p.photo('[data-role="tv-item"] [data-role="photo-file"]');
+  p.set('[data-f="desc"]', '改過的事由');
+  await sleep(700);
+  w.plan = [{ ok: false, error: 'duplicate_mismatch', data: { id: w.forms()[0].id, status: 'signing' } }];
+  w.answers = ['ok', null];
+  await p.send();
+  ok(w.sent.length === 2 && w.sent[1].client_id === w.sent[0].client_id && lastDialog(w).title === '這筆已用不同內容送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單']),
+    '★e・差旅：同一畫面直接改再送 → 只有兩個按鈕', [p.msg(), lastDialog(w)]);
+}
+
+// ===== b／c. 記號只認 24 小時；沒有 at 的舊記號不認 =====
+const age = (type, ms) => { const m = marker(type); if (ms === null) delete m.at; else m.at = Date.now() - ms; mem.set(`dzy.u.${UID}.apv_unsure_${type}`, J(m)); };
+const HOUR = 3600 * 1000;
+for (const [label, ms] of [['b・超過 24 小時', 25 * HOUR], ['c・沒有 at 的舊記號', null]]) {
+  let { w, p } = await lost('personnel', {});
+  ok(typeof marker('personnel').at === 'number' && Date.now() - marker('personnel').at < 60000, `${label}：記號有存時間`, marker('personnel'));
+  age('personnel', ms);
+  p = await p.reload('personnel');
+  ok(!p.note().includes('不確定') && marker('personnel') === null, `★${label}：不提醒、清掉`, [p.note(), marker('personnel')]);
+  fillLeave(p, '另一件事');
+  await p.send();
+  ok(w.sent[1].client_id !== w.sent[0].client_id && w.sent[1].retry === undefined && w.forms().length === 2, `★${label}：新的 client_id`, w.sent.map((s) => [s.client_id, s.retry]));
+}
+{
+  let { w, p } = await lost('personnel', {});
+  age('personnel', 23 * HOUR);
+  p = await p.reload('personnel');
+  fillLeave(p);
+  await p.send();
+  ok(w.sent[1].client_id === w.sent[0].client_id && w.forms().length === 1, 'b：23 小時的記號照用', w.sent.map((s) => s.client_id));
+}
+{
+  // 分頁一直開著超過一天：手上就是那個 client_id，改過內容仍不能顯示已送出
+  const { w, p } = await lost('personnel', {});
+  age('personnel', 25 * HOUR);
+  p.set('#f-reason', '改過的原因');
+  w.answers = ['ok', null];
+  await p.send();
+  ok(!sentOk(w).length && w.sent[1].client_id === w.sent[0].client_id && lastDialog(w).title === '這筆已用不同內容送過', 'b：同一畫面放超過一天再改內容送 → 仍不當成功', [w.toasts, lastDialog(w)]);
+}
+
+// ===== d. A 沒送到 → 改成 B 送出但回應遺失 → B 原樣再送 =====
+for (const on of [ALL, undefined]) {
+  const { w, p } = await lost('personnel', { on }, 'drop');
+  p.set('#f-reason', '改成 B');
+  w.plan = ['lost'];
+  await p.send();
+  await p.send();
+  const tag = `d・開關${on ? '開' : '關'}`;
+  ok(w.forms().length === 1 && w.sent.length === 3 && w.sent[2].retry === true, `${tag}：第三次回原單、只有一張`, [w.forms().length, w.sent.length, p.msg()]);
+  if (on) ok(w.got[w.got.length - 1].data.compared === true && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && lastDialog(w).title.startsWith('確認送出') && marker('personnel') === null,
+    `★${tag}：後端比過相同 → 已送出、不跳衝突`, [w.toasts, lastDialog(w), marker('personnel')]);
+  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '這筆已用不同內容送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單']),
+    `★${tag}：後端沒比 → 同修前（衝突對話框）`, [w.toasts, lastDialog(w)]);
+}
+
+// ===== 差旅確定沒建單的錯誤碼：第一次就回 → 不留記號；之前就不確定 → 留著 =====
+for (const code of ['trip_refresh', 'trip_unavailable']) {
+  const { w } = await lost('travel', {}, { ok: false, error: code });
+  ok(w.sent.length === 1 && marker('travel') === null, `${code}：第一次就回（確定沒建單）→ 不留記號`, [w.sent.length, marker('travel')]);
+  const x = await lost('travel', {});
+  await x.p.tab('unitpay'); await x.p.tab('travel');
+  await x.p.photo('[data-role="tv-item"] [data-role="photo-file"]');
+  await sleep(700);
+  x.w.plan = [{ ok: false, error: code }];
+  await x.p.send();
+  ok(x.w.sent.length === 2 && marker('travel') && marker('travel').cid === x.w.sent[0].client_id, `${code}：之前逾時過 → 記號留著`, [x.w.sent.length, marker('travel')]);
 }
 
 // ===== 4. 觀察項 B：送出中切走再切回、回應是衝突 → 按鈕要在 =====

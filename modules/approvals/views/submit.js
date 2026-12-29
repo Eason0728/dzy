@@ -16,7 +16,7 @@
  *   離開畫面回來都鎖住那一筆、用原 client_id 再問，直到確定收下、確定沒收到、或按「清除草稿」放棄。同一畫面裡：個人代墊表單照舊可改
  *   （後端會比內容，不同回衝突）；單位請款當場鎖住（後端不比內容，改了也不會生效）。
  * - 結果不明的記號（2026-12-29；docs/approvals/adv-cost-unit.md 第 13 節）：四種單送出前都記下 client_id 與內容指紋（不在草稿裡，登出不會清），
- *   拿到確定結果才清；差旅、人事異動逾時後換單種、重新整理也沿用同一個 client_id。
+ *   拿到確定結果才清、只認 24 小時；差旅、人事異動逾時後換單種、重新整理也沿用同一個 client_id。從記號帶出來的遇到衝突，可當另一筆送。
  */
 'use strict';
 
@@ -41,7 +41,7 @@ import { stateFromDraft, stateFromBody } from '../travel-state.js';
 /** 單張送出結果不明時要留 client_id 與快照的單種（差旅、人事異動不在內） */
 const KEEP_TYPES = ['advance', 'unitpay'];
 /** 後端回這些＝確定沒建單（差旅的試算錯誤等）；之前就不確定的那一次不靠這張表解除 */
-const NEVER_SENT = ['conflict', 'dup_item', 'meal_dup', 'trip_stale', 'cfg_bad'];
+const NEVER_SENT = ['conflict', 'dup_item', 'meal_dup', 'trip_stale', 'cfg_bad', 'trip_refresh', 'trip_unavailable'];
 /** 衝突或原單撤回後「另送一張」要重做哪些事 */
 const AGAIN_HINT = { advance: '照片要重新附', unitpay: '單據要重新附', personnel: '紙本簽名照要重附、本人離職要重新簽名', travel: '收據要重附、距離要重查' };
 
@@ -58,6 +58,7 @@ export function mountSubmit(el, ctx) {
   const sysAcct = !!(ctx.user && ctx.user.role && ctx.user.role !== 'staff');
   let resub = null;       // {id, rev, step, files:[...]} 改完再送
   let clientId = newClientId();
+  let carriedId = '';     // 從記號帶出來的 client_id（換單種、重新整理、重登之後）：衝突時手上填的可能是另一筆
   let picker = null;      // 照片挑選器
   let pad = null;         // 離職簽名板
   let saveTimer = null;
@@ -677,6 +678,7 @@ export function mountSubmit(el, ctx) {
     // 上一次沒問到結果的那一筆：沿用它的 client_id（後端收過就回原單，沒收過照常建單）
     const mark = resub ? null : loadUnsure(store(), userId, type);
     if (mark) clientId = mark.cid;
+    carriedId = mark ? mark.cid : '';
     batch = null;
     held = null;
     pendingCost = '';
@@ -706,7 +708,7 @@ export function mountSubmit(el, ctx) {
   // ── 結果不明的記號 ──────────────────────────────────
   /** 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, changed: 這次內容跟那次不同} */
   function markSending(t, cid, print) {
-    const m = loadUnsure(store(), userId, t);
+    const m = loadUnsure(store(), userId, t, cid);
     const marked = !!(m && m.cid === cid);
     const changed = marked && m.fp !== print;
     saveUnsure(store(), userId, t, cid, changed ? '*' : print);
@@ -1057,8 +1059,9 @@ export function mountSubmit(el, ctx) {
   /**
    * 單筆沒送出時的對話框。status：原單狀態（撤回／作廢＝沒有單在跑）；個人代墊的衝突後端不帶，維持原本的兩個選項。
    * 單位請款可另送但不當主按鈕（原單會付款）；人事異動、差旅只能去看原單。
+   * carried：client_id 是從記號帶出來的＝收到的是上一次那筆，手上填的可能是另一筆 → 三種單都給「另送一張」，不叫他撤回原單。
    */
-  function conflictDialog(id, status) {
+  function conflictDialog(id, status, carried) {
     const who = esc(id || '（單號見「我的單」）');
     const see = { label: '去看原單', value: 'see', variant: 'primary' };
     const stay = { label: '留在這裡', value: null, variant: 'secondary' };
@@ -1066,6 +1069,14 @@ export function mountSubmit(el, ctx) {
       return { title: status === 'voided' ? '原單已經作廢' : '原單已經撤回',
         body: domOf(`<p data-role="dup-warn">單號 ${who} 已經${status === 'voided' ? '作廢' : '撤回'}，這次<b>沒有送出</b>，現在沒有單在簽。</p><p>要送的話請送新的一張（${AGAIN_HINT[type] || ''}）。</p>`),
         actions: [{ ...see, variant: 'secondary' }, { label: '以這份內容送新的一張', value: 'new', variant: 'primary' }] };
+    }
+    const another = { label: '這是另一筆，另送一張', value: 'new', variant: 'secondary' };
+    const lose = type === 'personnel' ? '<p>去看原單會離開這個畫面，這裡填的內容會清空。</p>' : type === 'travel' ? '<p>去看原單會離開這個畫面，草稿會留著（收據要重附、距離要重查）。</p>' : '';
+    if (carried && type !== 'advance') {
+      const pay = type === 'unitpay' ? '<p>原單不會取消，兩張都會付款。</p>' : '';
+      return { title: '上次那筆已經收到',
+        body: domOf(`<p data-role="dup-warn">上次那筆（單號 ${who}）已經收到；現在畫面上這份<b>沒有送出</b>。</p><p>現在填的如果是另一筆，可以當新的一筆送出（${AGAIN_HINT[type] || ''}）。如果是同一筆，請按「去看原單」。</p>${pay}${lose}`),
+        actions: [stay, another, see] };
     }
     const lead = `<p data-role="dup-warn">原單 ${who} 收到的是之前送的內容，現在畫面上這份<b>沒有送出</b>。</p>`;
     if (type === 'advance') {
@@ -1075,16 +1086,15 @@ export function mountSubmit(el, ctx) {
     const fix = '<p>要改內容，請先撤回原單再重送，已經有人簽過就請簽核人退回。</p>';
     if (type === 'unitpay') {
       return { title: '這筆已用不同內容送過', body: domOf(`${lead}${fix}<p>如果是另一筆錢才另送一張：原單還有效，兩張都會付款（單據要重新附）。</p>`),
-        actions: [stay, { label: '這是另一筆，另送一張', value: 'new', variant: 'secondary' }, see] };
+        actions: [stay, another, see] };
     }
-    const lose = type === 'personnel' ? '去看原單會離開這個畫面，這裡填的內容會清空。' : '去看原單會離開這個畫面，草稿會留著（收據要重附、距離要重查）。';
-    return { title: '這筆已用不同內容送過', body: domOf(`${lead}${fix}<p>${lose}</p>`), actions: [stay, see] };
+    return { title: '這筆已用不同內容送過', body: domOf(`${lead}${fix}${lose}`), actions: [stay, see] };
   }
   /** 單筆：這個 client_id 已經用不同內容送過（例如上次回應遺失、改了內容再按），或原單已撤回／作廢。絕不當成功，要他選 */
   async function singleConflict(id, status) {
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = GONE_STATUS.indexOf(status) !== -1 ? goneText(id, status) : conflictText(id);
-    const pick = await ctx.ui.dialog(conflictDialog(id, status));
+    const pick = await ctx.ui.dialog(conflictDialog(id, status, carriedId === clientId));
     if (!alive) return;
     if (pick === 'see') {   // 他已經知道原單在哪：下一次是新的一筆。個人代墊、單位請款的草稿留著那一筆
       clearUnsure(store(), userId, type, clientId);
@@ -1168,8 +1178,8 @@ export function mountSubmit(el, ctx) {
       const data = (r && r.data) || {};
       const saved = !resub && r && r.ok && !r.dryrun;
       const gone = saved && GONE_STATUS.indexOf(data.status) !== -1;
-      // 後端說「這張上次就收到了」而內容改過：改的沒有生效。個人代墊後端一定比過內容，以後端為準
-      const stale = saved && data.existing === true && mark.changed && sentType !== 'advance';
+      // 後端說「這張上次就收到了」而內容改過：改的沒有生效。後端比過且相同（compared）就以後端為準；個人代墊一定比過
+      const stale = saved && data.existing === true && data.compared !== true && mark.changed && sentType !== 'advance';
       if (!keep && !resub && screen !== sentScreen) { sending = false; settleElsewhere(sentType, sentId, r, mark.marked, gone || stale); return; }
       if (gone || stale || (!resub && r && !r.ok && r.error === DUP_CODE)) {
         const id = data.id || '';

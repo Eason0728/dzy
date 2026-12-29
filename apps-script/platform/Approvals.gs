@@ -1163,15 +1163,21 @@ function handleApvSubmit_(token, payload) {
   var forms = apvReadForms_();
   for (var i = 0; i < forms.length; i++) {   // 重送：同一個人＋同一個 client_id 回原單
     if (forms[i].f.sender === c.me.emp && forms[i].f.client_id === clientId) {
+      var compared = false;   // 這次內容真的跟第 1 版比過而且相同
       if (type === 'advance') {
         var badUnit = apvCostUnitTypeErr_((payload.body || {}).cost_unit);   // 型別不對：照首次送件的錯誤回，不進比對
         if (badUnit) return badUnit;
         if (!apvSameAdvance_(c, forms[i].f, payload)) return apvDupMismatch_(forms[i].f.id);   // 內容不同不是重送：不寫、不改原單
-      } else if (apvDupOn_(type) && apvDupDiffers_(c, forms[i].f, type, payload)) {
-        return apvDupMismatch_(forms[i].f.id, forms[i].f.status);
+        compared = true;
+      } else if (apvDupOn_(type)) {
+        var diff = apvDupDiffers_(c, forms[i].f, type, payload);
+        if (diff) return apvDupMismatch_(forms[i].f.id, forms[i].f.status);
+        compared = diff === false;
       }
       // existing：畫面說「這個 client_id 是上次沒問到結果的」才回，告訴它這不是新開的單（開關沒開時，它靠這個才不會把改過的內容當成已送出）
-      return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f), payload.retry === true ? { existing: true } : {}) };
+      // compared：同樣只在 retry 時回；有它，畫面就不再用自己的指紋猜「改的沒生效」
+      var again = payload.retry === true ? Object.assign({ existing: true }, compared ? { compared: true } : {}) : {};
+      return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f), again) };
     }
   }
   // 差旅餐費「新送」看開關（spec 1.5）；放在 client_id 回原單之後：已送成功的單重複送出仍回原單。退回再送（apvResubmit）不看開關
@@ -1251,7 +1257,7 @@ function apvDupOn_(type) {
   return apvStr_(PropertiesService.getScriptProperties().getProperty(APV_DUP_PROP)).split(',').map(apvStr_).indexOf(type) !== -1;
 }
 /**
- * 跟這個 client_id 當初送的那一版（第 1 版）確定不同才回 true。第 1 版讀不到、或比對途中出錯＝無法確定 → false（照舊回原單，不擋人）。
+ * 跟這個 client_id 當初送的那一版（第 1 版）確定不同才回 true，比過相同回 false。第 1 版讀不到、或比對途中出錯＝無法確定 → null（照舊回原單，不擋人；也不回 compared）。
  * 只比同仁填的欄位：後端算的（公里、金額、上限、餐費、出差單快照、費率、旗標）不比；不重跑 apvNormalize_（原單收下後開關、廠商、單位、照片狀態可能變了）。
  */
 function apvDupDiffers_(c, f, type, payload) {
@@ -1260,7 +1266,7 @@ function apvDupDiffers_(c, f, type, payload) {
     var key = { unitpay: apvDupKeyUnitpay_, personnel: apvDupKeyPersonnel_, travel: apvDupKeyTravel_ }[type];
     var first = apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).filter(function (r) { return apvStr_(r.o.form_id) === f.id && Number(r.o.rev) === 1; })[0];
     var was = first ? apvParseJson_(first.o.body_json, null) : null;
-    if (!key || !was || typeof was !== 'object') return false;
+    if (!key || !was || typeof was !== 'object') return null;
     var b = payload.body;
     if (!b || typeof b !== 'object' || Array.isArray(b)) return true;
     if (type === 'personnel' && (apvStr_(payload.subject) || c.me.emp).toUpperCase() !== f.subject) return true;
@@ -1272,7 +1278,7 @@ function apvDupDiffers_(c, f, type, payload) {
     }
     if (type === 'personnel') return apvDupFilesDiffer_(b.paper_files, was.paper_files || []);
     return apvDupFilesDiffer_(apvDupTravelFiles_(b), apvDupTravelFiles_(was));
-  } catch (e) { return false; }
+  } catch (e) { return null; }
 }
 /** 文字去頭尾空白；沒帶、null、空字串算相同 */
 function apvDupT_(v) { return typeof v === 'string' ? v.trim() : v === undefined || v === null ? '' : 'bad:' + JSON.stringify(v); }

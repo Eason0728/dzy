@@ -324,6 +324,8 @@ for (const mode of ['tra', 'hsr', 'bus', 'taxi', 'metro']) {
   revs.splice(revs.findIndex((r) => r[0] === u.id && Number(r[1]) === 1), 1);
   const r = again(app, u, (p) => { p.body.amount = 7000; });
   ok(r.ok && r.data.id === u.id, '第 1 版列不見 → 回原單（不拿後來的版本頂替）', r);
+  const f = again(app, u, (p) => { p.retry = true; });
+  ok(f.ok && f.data.existing === true && f.data.compared === undefined, '第 1 版列不見＝沒比到 → 不回 compared', f);
 }
 
 // ===== 11. 換單種、別人用同一個 client_id =====
@@ -362,6 +364,7 @@ for (const on of [undefined, ALL]) {
   const u = first(app, unit(app));
   const plain = again(app, u), flagged = again(app, u, (p) => { p.retry = true; });
   ok(plain.ok && plain.data.existing === undefined && flagged.ok && flagged.data.existing === true && flagged.data.id === u.id, `帶 retry 才回 existing（開關${on ? '開' : '關'}）`, [plain, flagged]);
+  ok(plain.data.compared === undefined && flagged.data.compared === (on ? true : undefined), `compared 只在 retry 且真的比過才回（開關${on ? '開' : '關'}）`, [plain, flagged]);
   const fresh = unit(app); fresh.p.retry = true;
   const r = submit(app, 'DZY902', fresh.p);
   ok(r.ok && r.data.existing === undefined, '沒收到過的 client_id 帶 retry：照常建單、不回 existing', r);
@@ -372,6 +375,8 @@ for (const on of [undefined, ALL]) {
   const a = first(app, adv);
   const r = again(app, a, (p) => { p.body.amount = 501; });
   ok(!r.ok && r.error === 'duplicate_mismatch' && J(Object.keys(r).sort()) === J(['error', 'id', 'message', 'ok']) && r.message.includes('要另外送一張'), '個人代墊的衝突回應不變（不帶 status、訊息照舊）', r);
+  const plain = again(app, a), flagged = again(app, a, (p) => { p.retry = true; });
+  ok(J(Object.keys(plain.data).sort()) === J(['id', 'route', 'status']) && flagged.data.existing === true && flagged.data.compared === true, '個人代墊：不帶 retry 不多鍵；帶 retry 回 compared', [plain, flagged]);
 }
 
 // ===== 12. 隨機 400 輪（固定種子）：原樣重送全部回原單、改一處全部擋下 =====
