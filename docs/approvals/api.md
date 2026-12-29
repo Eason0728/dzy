@@ -93,3 +93,5 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 個人代墊費用歸屬單位（2026-12-28，開關 `APV_ADV_COST_UNIT_ON`）：`apvCostUnits`、`body.cost_unit`、`Form.cost_unit`、匯款清單列的 `sender_unit`／`cost_brand_name`、月底清單的 `cost_unit`／`by_unit`、`apvExport` 的 `cost_unit_name`（「品牌・單位」）：形狀見 `adv-cost-unit.md` 第 5、6 節（正本）。
 
 個人代墊 `apvSubmit`：同一人＋同一個 `client_id` 但內容不同 → `{ok:false, error:'duplicate_mismatch', message, id}`，不寫入；`payload.sent_files`（選填）只供這個比對。規則見 `adv-cost-unit.md` 第 7 節。
+
+單位請款、人事異動、差旅餐費同樣的情形，只有開關 `APV_DUP_CHECK_TYPES` 列到的單種才擋（多帶原單 `status`）；`payload.retry: true` 回原單時多回 `data.existing: true`。規則見 `adv-cost-unit.md` 第 13 節。
