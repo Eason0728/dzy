@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { STATUS, money, errText, isConflict, stepWho, advStepLine } from './lib.js';
+import { STATUS, money, errText, isConflict, stepWho, advStepLine, costText, unitLabel } from './lib.js';
 import { eventsHtml } from './cards.js';
 import { send, reasonDialog } from './actions.js';
 
@@ -168,9 +168,15 @@ function itemHtml(it, esc) {
       <div style="min-width:0;flex:1 1 auto"><div${strike}>${esc(it.date || '')}</div><div class="text-muted" style="font-size:.85em;overflow-wrap:anywhere">${esc(it.form_id)}</div></div>
       <strong data-role="monthly-item-amount" style="flex:none;white-space:nowrap${valid ? '' : ';text-decoration:line-through;opacity:.6'}">NT$ ${esc(money(it.amount))}</strong>
     </div>
-    <div${strike}>${esc(it.desc || '')}${st ? `<span class="text-muted">（${esc(st)}）</span>` : ''}</div>
+    <div${strike}>${esc(it.desc || '')}${st ? `<span class="text-muted">（${esc(st)}）</span>` : ''}</div>${it.cost_unit ? `<div class="field-hint" data-role="cost-unit">${esc(costText(it.cost_unit))}</div>` : ''}
     ${notes.map((n) => `<div class="field-hint">${n}</div>`).join('')}
   </div>`;
+}
+
+/** 依歸屬單位小計（後端只在有人替別的單位代墊時給 by_unit）；沒有就什麼都不加 */
+function byUnitHtml(byUnit, esc) {
+  if (!Array.isArray(byUnit) || !byUnit.length) return '';
+  return `<div data-role="monthly-by-unit"><div class="field-hint">依費用歸屬單位小計</div>${byUnit.map((g) => `<p data-role="monthly-unit-total">${esc(unitLabel(g))}：${esc(g.count)} 筆，NT$ ${esc(money(g.total))}</p>`).join('')}</div>`;
 }
 
 /** 展開後的明細（apvAdvMonthlyGet 回來的 {list}） */
@@ -191,7 +197,7 @@ export function monthlyDetailHtml(data, esc, fmt) {
   return `<div class="stack" data-role="monthly-detail-body">
     <p class="field-hint">這張清單把 ${esc(monthText(l.month))} 送出的個人代墊彙整在一起，請每一筆需要的主管再簽一次；不影響各單原本的簽核、匯款與損益。${l.rev > 1 ? `（第 ${esc(l.rev)} 版）` : ''}</p>
     <div>${items.map((it) => itemHtml(it, esc)).join('') || '<p class="text-muted">沒有明細</p>'}</div>
-    ${totalLine}
+    ${totalLine}${byUnitHtml(l.by_unit, esc)}
     ${steps ? `<div class="field-hint">簽核路線</div><ul>${steps}</ul>` : ''}
     ${eventsHtml(l.events, esc, fmt)}
   </div>`;

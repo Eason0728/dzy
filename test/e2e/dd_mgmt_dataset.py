@@ -140,6 +140,21 @@ class Dataset:
         self.all_stores = []
         for i, code in enumerate(codes):
             name = r.choice(STORE_NAME_PARTS[0]) + r.choice(STORE_NAME_PARTS[1]) + ('%d' % i if r.random() < 0.3 else '')
+            # 不同店代碼的店名保證不同、且彼此不互為子字串（例：「央廚金山」與「央廚金山3」）：
+            # 否則「畫面沒有範圍外店名」這類在整段文字裡找店名的檢查會把範圍內的店誤判成範圍外（種子 20261225 撞名）。
+            # 沒撞名的種子不受影響（亂數用量不變、名字不變）；撞名時依固定順序換成第一個不衝突的名字，不再多抽亂數
+            suffix = name[len(name.rstrip('0123456789')):] if name[-1:].isdigit() else ''
+            taken = [s['name'] for s in self.all_stores]
+            if any(name in t or t in name for t in taken):
+                for a in STORE_NAME_PARTS[0]:
+                    for b in STORE_NAME_PARTS[1]:
+                        cand = a + b + suffix
+                        if not any(cand in t or t in cand for t in taken):
+                            name = cand
+                            break
+                    else:
+                        continue
+                    break
             self.all_stores.append({'code': code, 'name': name, 'tab': name, 'active': i < n_active, 'order': i + 1})
         self.stores = [{'code': s['code'], 'name': s['name'], 'order': i + 1}
                        for i, s in enumerate([x for x in self.all_stores if x['active']])]

@@ -4,12 +4,15 @@
  * 請購、請款共用這一張表。
  * 2026-12-22 改外觀（只動畫面）：原本每級一張卡、每列 10 顆按鈕，改成一張表＋下拉；存出去的 payload（rows、expected_ver）逐欄不變。
  * 「下一級的起點」（上一級上限＋1）只是畫面顯示，不進 payload。
- * 修改紀錄：apvThresholdGet 沒有回紀錄（後端只寫 apv_threshold_log、沒讀出來），所以這頁沒有「修改紀錄」連結（不為了畫面改後端）。
+ * 修改紀錄（2026-12-24）：右上角「修改紀錄」連結，只有 apvThresholdGet 回了 data.log（陣列）才畫（只有系統管理者拿得到；舊後端沒有這個鍵 → 不畫、不留空白）。
+ *   點了在頁內展開最近的紀錄（跟差旅設定同一種做法），資料就是讀取時已經拿到的 data.log／data.log_total，開關不重新打後端。
+ *   「改了什麼」重用儲存前確認那一支 diffThr（lib.js thrLogChange）；來自後端的字串一律 esc。
  */
 'use strict';
 
 import {
-  THR_ROLES, THR_ROLE_STORE_LABEL, THR_ROLE_HQ_LABEL, validateThr, normThrRows, diffThr, toNum, errText, isConflict
+  THR_ROLES, THR_ROLE_STORE_LABEL, THR_ROLE_HQ_LABEL, validateThr, normThrRows, diffThr, toNum, errText, isConflict,
+  THR_LOG_SHOW_MAX, thrLogVisible, thrLogChange, thrLogNote
 } from '../lib.js';
 import { domOf } from '../widgets.js';
 import { advIntroText, advSectionHtml, THR_ADV_CSS, APVS_BASE_CSS, UNITPAY_INTRO, UNITPAY_GATES, UNITPAY_OUTRO } from '../thr-adv.js';
@@ -49,6 +52,20 @@ ${APVS_BASE_CSS}
   .apvs-trow{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"lv del" "rg rg" "st st" "hq hq"}
 }
 ${THR_ADV_CSS}
+/* ---- thr-log：右上角連結＋頁內展開 ---- */
+.apvs-thr-top{display:flex;align-items:flex-start;gap:8px 12px}
+.apvs-thr-top .apvs-desc{flex:1 1 0;min-width:0}
+.apvs-tl-link{border:0;background:none;padding:0 6px;min-height:44px;min-width:44px;margin-left:auto;font:inherit;font-size:calc(14px * var(--fz));font-weight:600;color:var(--brand);cursor:pointer;white-space:nowrap}
+.apvs-tl-link:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.apvs-tl-head{display:flex;align-items:center;gap:12px;padding:6px 18px 0;flex-wrap:wrap}
+.apvs-tl-head h2{margin:0;font-size:calc(16px * var(--fz));font-weight:700;line-height:var(--lh-tight);flex:1 1 auto;min-width:0}
+.apvs-tl-list{list-style:none;margin:0;padding:0}
+.apvs-tl-row{padding:12px 18px;border-top:1px solid ${H};display:flex;flex-direction:column;gap:3px;min-width:0}
+.apvs-tl-ch{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:calc(14px * var(--fz));font-weight:600;overflow-wrap:anywhere}
+.apvs-tl-m{font-size:calc(12.5px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+.apvs-tl-none{padding:10px 18px 16px;color:var(--muted);font-size:calc(14px * var(--fz));line-height:var(--lh-base)}
+.apvs-tl-note{padding:10px 18px 14px;border-top:1px solid ${H};color:var(--muted);font-size:calc(13px * var(--fz));line-height:var(--lh-base)}
+@media (max-width: 860px){ .apvs-tl-head,.apvs-tl-row,.apvs-tl-none,.apvs-tl-note{padding-left:16px;padding-right:16px} }
 `;
 
 export function mountThr(el, ctx) {
@@ -58,6 +75,9 @@ export function mountThr(el, ctx) {
   let orig = [];   // 伺服器上的版本（正規化）
   let rows = [];   // 編輯中：{max: string|null, store_role, hq_role}
   let adv = null;  // 個人代墊新規則（唯讀；apvThresholdGet.data.adv，只有系統管理者拿得到；其他人與舊後端沒有就 null）
+  let log = null;      // 修改紀錄（apvThresholdGet.data.log；沒有這個鍵＝null＝不畫連結）
+  let logTotal = null; // data.log_total（後端總筆數；比畫出來的多才加一行說明）
+  let logOpen = false; // 修改紀錄是否展開（只是畫面）
   let unitpayV2 = false;   // 單位請款固定三關開著（apvThresholdGet.data.unitpay_v2_on；舊後端、開關關沒有這欄）
 
   function fresh(list) {
@@ -72,12 +92,27 @@ export function mountThr(el, ctx) {
     const cur = rows[i][which === 'store' ? 'store_role' : 'hq_role'];
     return THR_ROLES.map((r) => `<option value="${r}"${cur === r ? ' selected' : ''}>${esc(labels[r])}</option>`).join('');
   }
+  function logHtml() {
+    const list = (log || []).slice(0, THR_LOG_SHOW_MAX);
+    const note = thrLogNote(list.length, logTotal);
+    const body = list.length ? `<ul class="apvs-tl-list">${list.map((e) => {
+      const en = e && typeof e === 'object' ? e : {};
+      const ch = thrLogChange(en);
+      const at = en.at ? ctx.fmt.datetime(en.at) : '';
+      const who = en.by_name ? String(en.by_name) : (en.by ? String(en.by) : '');
+      return `<li class="apvs-tl-row" data-role="thr-log-row"><ul class="apvs-tl-ch">${ch.lines.map((t) => `<li>${esc(t)}</li>`).join('')}</ul><div class="apvs-tl-m">${esc(at)}　${esc(who)}</div></li>`;
+    }).join('')}</ul>` : '<p class="apvs-tl-none">還沒有修改紀錄。</p>';
+    return `<div class="apvs-card" data-role="thr-log-card"><div class="apvs-tl-head"><h2>修改紀錄</h2><button type="button" class="apvs-tl-link" data-act="thr-log-close">關閉</button></div><div id="thr-log" data-role="thr-log">${body}</div>${note ? `<p class="apvs-tl-note" data-role="thr-log-note">${esc(note)}</p>` : ''}</div>`;
+  }
   function draw(msg) {
+    curMsg = msg || '';
+    const hasLog = log !== null;
+    const desc = `<p class="apvs-desc">請購與費用請款共用這一張表。金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>`;
     const last = rows.length - 1;
     el.innerHTML = `<style>${THR_CSS}</style>
       <div class="apvs-root apvs-thr">
         <h2 class="card-title apvs-sr">核決權限（費用請款）</h2>
-        <p class="apvs-desc">請購與費用請款共用這一張表。金額落在哪一級，就只有那一級的權限人簽一關。門市（含中央工廠、品牌辦公室）與總部各選一個權限人。目前版本 ${esc(ver)}。</p>
+        ${hasLog ? `<div class="apvs-thr-top">${desc}<button type="button" class="apvs-tl-link" data-role="thr-log-link" data-act="thr-log" aria-expanded="${logOpen ? 'true' : 'false'}" aria-controls="thr-log">修改紀錄</button></div>${logOpen ? logHtml() : ''}` : desc}
         ${adv ? `<p class="apvs-desc apvs-desc-adv" data-role="thr-adv-intro">${esc(advIntroText(adv))}</p>` : ''}${unitpayV2 ? `
         <div class="apvs-desc apvs-desc-adv" data-role="thr-unitpay"><p>${esc(UNITPAY_INTRO)}</p><ol class="apvs-adv-ul">${UNITPAY_GATES.map((g) => `<li>${esc(g)}</li>`).join('')}</ol><p>${esc(UNITPAY_OUTRO)}</p></div>` : ''}
         <div class="apvs-card">
@@ -127,13 +162,23 @@ export function mountThr(el, ctx) {
     ver = d.ver || 0;
     adv = d.adv && typeof d.adv === 'object' ? d.adv : null;
     unitpayV2 = d.unitpay_v2_on === true;
+    log = thrLogVisible(d) ? d.log : null;   // 舊後端、非系統管理者沒有 log → 不畫連結
+    logTotal = log ? d.log_total : null;
+    if (!log) logOpen = false;
     if (adv && unitpayV2) adv = Object.assign({}, adv, { unitpay_v2_on: true });   // 唯讀區的文字也要跟著改
     orig = normThrRows(fresh(Array.isArray(d.rows) ? d.rows : []));
     rows = fresh(orig);
     draw();
   }
 
-  function setMsg(t) { const m = el.querySelector('[data-role="thr-msg"]'); if (m) m.textContent = t || ''; }
+  let curMsg = '';
+  function toggleLog(open) {
+    logOpen = open;
+    draw(curMsg);
+    const l = el.querySelector && el.querySelector('[data-role="thr-log-link"]');
+    if (l && l.focus) l.focus();
+  }
+  function setMsg(t) { curMsg = t || ''; const m = el.querySelector('[data-role="thr-msg"]'); if (m) m.textContent = t || ''; }
 
   function addLevel() {
     const last = rows[rows.length - 1];
@@ -183,7 +228,10 @@ export function mountThr(el, ctx) {
     else if (a === 'del') delLevel(Number(b.getAttribute('data-i')));
     else if (a === 'reset') { rows = fresh(orig); draw('已還原成伺服器上的版本'); }
     else if (a === 'save') save();
+    else if (a === 'thr-log') toggleLog(!logOpen);
+    else if (a === 'thr-log-close') toggleLog(false);
   }
+  function onKey(e) { if (e && e.key === 'Escape' && logOpen) toggleLog(false); }
   function onInput(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
@@ -203,6 +251,7 @@ export function mountThr(el, ctx) {
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
   el.addEventListener('change', onInput);
+  el.addEventListener('keydown', onKey);
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('change', onInput); };
+  return () => { alive = false; el.removeEventListener('keydown', onKey); el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('change', onInput); };
 }

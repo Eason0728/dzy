@@ -492,6 +492,26 @@ t('占收入：自己清單的單位——營業外收入併入「收入」時�
   assert.equal(aoa.find((x) => x[0] === '總計' && x[2] === '收入')[4], 1);
 });
 
+t('收款別分列（墨竹亭）：本月損益分頁是八列，小計與占收入照舊；沒有附記時整份與原本相同', () => {
+  const note = '本月累計至 12/3；through_date=2026-12-03；days_covered=2；pay11=v1|cash:13500|card:2000|lp:3000|lpo:500|fp:1200|ue:2300|jkp:0|jko:0|qy:0|qyo:0|misc:0；墨竹亭每日營收表';
+  const accs = ['A001', 'A002', 'A003', 'A004', 'A005'].map((id, i) => A(id, '營收', ['內用外帶其他', 'UE 營收', 'Panda 營收', 'foodomo 營收', '你訂 ND 營收'][i], '匯入', {}, false))
+    .concat(A('A006', '營收', '營業額', '公式'), A('A007', '食材', '鮮味嘉', '手動'));
+  const mk = (text) => {
+    const d = { status: '草稿', manual_fixed: [], prefill: {}, suggest: {}, prev: null, accounts: accs,
+      entries: accs.slice(0, 5).map((a, i) => E(a.acc_id, i ? 0 : 22500, '匯入:POS自動', { note: i ? '' : text })).concat(E('A007', 100)),
+      result: { accounts: { A001: 22500, A002: 0, A003: 0, A004: 0, A005: 0, A006: 22500, A007: 100 }, blocks: { 營收: 22500, 食材: 100 }, net_profit: 22400, pending: [] } };
+    return buildMonthAoa(buildSheet({ data: d, accounts: accs, month: M, thisMonth: M }), { storeName: '墨竹亭', month: M, status: '草稿', values: d.result.accounts });
+  };
+  const vals = (aoa) => aoa.map((r) => r.map((c) => (c && c.v !== undefined ? c.v : '')));
+  const rows = vals(mk(note)).filter((x) => x[0] === '營業收入' && x[2] !== '');
+  assert.deepEqual(rows.map((x) => [x[2], x[3]]), [['現金', 13500], ['LINE Pay', 3500], ['foodpanda', 1200], ['Uber Eats', 2300], ['街口', 0], ['全盈', 0], ['信用卡', 2000], ['外送', 0], ['小計', 22500]]);
+  assert.deepEqual(rows.map((x) => x[4]), [0.6, 0.156, 0.053, 0.102, 0, 0, 0.089, 0, 1]);
+  assert.ok(rows.slice(0, 8).every((x) => x[5] === '自動：POS'));
+  const plain = vals(mk('days_covered=2；墨竹亭每日營收表'));
+  assert.deepEqual(plain.filter((x) => x[0] === '營業收入' && x[2] !== '').map((x) => x[2]), ['內用、外帶', 'Uber Eats', 'foodpanda', 'foodomo', '你訂', '小計']);
+  assert.deepEqual(plain, vals(mk(note.replace('v1|', 'v2|'))));
+});
+
 const keep = process.argv.indexOf('--keep');
 if (keep > 0) {
   const dir = path.resolve(process.argv[keep + 1]);

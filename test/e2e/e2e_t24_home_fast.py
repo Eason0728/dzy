@@ -182,12 +182,12 @@ def main():
             page.reload()
             page.wait_for_selector('[data-role="m-tabs"]')
             page.click('[data-m-tab="apps"]')
-            page.wait_for_selector('[data-role="m-tile"][data-module="audit-stock"]')
-            tile = page.locator('[data-role="m-tile"][data-module="audit-stock"] .badge')
+            page.wait_for_selector('[data-kind="apps"] [data-role="m-tile"][data-module="audit-stock"]')
+            tile = page.locator('[data-kind="apps"] [data-role="m-tile"][data-module="audit-stock"] .badge')
             check(tile.count() == 1 and tile.inner_text() == '9' and 'stale' in (tile.get_attribute('class') or ''),
                   '⑤手機功能磚先顯示上次件數 9（灰色）：%s' % tile.evaluate_all('e => e.map(x => x.className + ":" + x.textContent)'))
             page.screenshot(path=os.path.join(HERE, 'shots', 'home-fast-stale-375.png'))
-            page.wait_for_function("() => { const t = document.querySelector('[data-role=m-tile][data-module=audit-stock] .badge'); return t && t.textContent === '5' && !t.className.includes('stale'); }", timeout=25000)
+            page.wait_for_function("() => { const t = document.querySelector('[data-kind=apps] [data-role=m-tile][data-module=audit-stock] .badge'); return t && t.textContent === '5' && !t.className.includes('stale'); }", timeout=25000)
             check(True, '⑤最新結果到了：磚上的數字換成 5、灰色拿掉')
             check(page.evaluate('() => document.documentElement.scrollWidth <= 375'), '⑤375 寬無橫向捲動')
 
@@ -305,7 +305,7 @@ def main():
             check(ab.inner_text() == '' and 'stale' not in (ab.get_attribute('class') or ''), '⑧b讀得到、真的沒有待辦：數字拿掉、不留「未更新」：%r／%s' % (ab.inner_text(), ab.get_attribute('class')))
             ctx.close()
 
-            # ---------- ⑨ 手機首頁常用磚第一次畫就有上次件數 ----------
+            # ---------- ⑨ 手機首頁卡片、「功能」頁常用磚第一次畫就有上次件數 ----------
             ctx = browser.new_context(viewport={'width': 375, 'height': 812})
             page = ctx.new_page()
             m9 = MockBackend(base)
@@ -318,9 +318,13 @@ def main():
             page.evaluate("() => localStorage.setItem('e2e.hold', '2500')")
             page.reload()
             page.wait_for_selector('[data-role="m-tabs"]')
-            t9 = page.locator('[data-role="m-tile"][data-module="audit-stock"] .badge.stale')
+            c9 = page.locator('[data-role="hn-home"] [data-role="badge"][data-module="audit-stock"]')
+            c9.wait_for(state='attached', timeout=1500)
+            check('stale' in (c9.get_attribute('class') or '') and c9.text_content() == '6', '⑨手機首頁卡片第一次畫出就有上次件數 6：%r／%s' % (c9.text_content(), c9.get_attribute('class')))
+            page.click('[data-m-tab="apps"]')
+            t9 = page.locator('[data-role="m-grid"][data-kind="fav"] [data-role="m-tile"][data-module="audit-stock"] .badge.stale')
             t9.wait_for(timeout=1500)
-            check(t9.inner_text() == '6', '⑨手機首頁「常用」磚第一次畫出就有上次件數 6（不等後續重畫）')
+            check(t9.inner_text() == '6', '⑨「功能」頁「常用」磚第一次畫出就有上次件數 6（不等後續重畫）')
             ctx.close()
 
             # ---------- ⑩ 開關關閉：登出仍移除本人的上次件數（其餘不讀不寫） ----------

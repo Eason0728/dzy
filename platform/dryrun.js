@@ -19,7 +19,7 @@ export const READ_ACTIONS = {
     'applyStatus',
     // 員工名單統一（2026-10-13）：單位名單、打卡對照清單、首頁提醒是純讀取
     // clockJobStatus 刻意不列：查 link 單會從快取取走並刪掉一次性金鑰（有副作用）；試跑時新增／取連結本來就被攔，前端不輪詢
-    'staffUnitList', 'clockMapList', 'clockAlerts',
+    'staffUnitList', 'staffLeaveChecklist', 'clockMapList', 'clockAlerts',
     // logout 不是資料寫入（只讓自己的登入失效），試跑模式也要真的登出（2026-10-12）
     'logout',
     // 公告專區換佈告欄入場券（2026-10-16）：只在快取放一張 60 秒的券，不寫任何資料；試跑時也要能自動登入佈告欄
@@ -36,6 +36,8 @@ export const READ_ACTIONS = {
     'apvRecurList',
     // 2026-12-13 差旅餐費：apvTravelCfgGet、apvTravelQuote 純讀取（apvTravelCfgSave 是寫入，不列；apvSubmit 照舊攔）
     'apvTravelCfgGet', 'apvTravelQuote',
+    // 2026-12-28 個人代墊費用歸屬單位：可選單位，純讀取
+    'apvCostUnits',
     // 2026-12-14 個人代墊月底彙整清單：純讀取（apvAdvMonthlyDecide／apvAdvMonthlyResend 是寫入，不列）
     'apvAdvMonthlyList', 'apvAdvMonthlyGet',
     // 區域（2026-10-25，docs/regions/spec.md 第 9 節）：純讀取；regionSave（preview:false）／regionSwitch 不列（寫入，試跑會攔）
@@ -49,6 +51,15 @@ export const READ_ACTIONS = {
     'inspMe', 'inspList', 'inspGet', 'inspBankGet',
     // 年度計畫（2026-12-22，MktPlan.gs）：純讀取；mktplanSetup／mktplanCreate／mktplanCellSave／mktplanImport 不列（寫入，試跑會攔；匯入預覽也一起攔）
     'mktplanMeta', 'mktplanGet', 'mktplanHistory',
+    // 工程部門新店工程（2026-12-25，Eng.gs）：純讀取 9 支；其餘 eng* 都是寫入（engSetup／engProjectCreate…／engTplImport 的 preview 也一起攔，試跑會攔）
+    'engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders', 'engDocList', 'engAlerts', 'engHistory',
+    // 工程部門第二批（2026-12-26，報修派工＋廠商）：純讀取 6 支；engExtSetup／engExtGoLive／engExtPurge／engExtSettingSave 與 engVendor*／engRepair* 的寫入都不列（試跑會攔）
+    'engExtMe', 'engExtAlerts', 'engVendorList', 'engVendorGet', 'engRepairList', 'engRepairGet',
+    // 工程部門第三批（2026-12-26，加盟店費用與對帳單）：純讀取 5 支；engPrice*／engFee*／engStmt* 其餘 10 支是寫入（試跑會攔）
+    'engPriceList', 'engFeeList', 'engFeeGet', 'engStmtList', 'engStmtGet',
+    // 工程部門第四批（2026-12-26，設備與保養）：純讀取 2 支；engEquipSave／engEquipRetire／engMaintAdd／engMaintVoid 是寫入（試跑會攔）
+    'engEquipList', 'engEquipGet',
+    'engHvTplGet',   // 工程部門預設點交清單（2026-12-27）：純讀取；engHvTplSave 是寫入（試跑會攔）
     // 值班主管本人的申請改由上層審（2026-10-28，docs/req-upper）：找不到上層的提醒，純讀取
     'attUpperGaps',
     // 薪酬管理差異清單（2026-10-28）：依薪酬門市列同仁名單，純讀取；帶入／停用走 payroll_master_set（已在 WRITE_ACTIONS.payroll）
@@ -79,7 +90,7 @@ export const READ_ACTIONS = {
   // 排班管理首頁待辦（2026-10-24，hr-move-spec §5）：必須與 Auth.gs PROXY_READ_ACTIONS.schedule 一致；只回店名與期別的純讀取
   schedule: ['schedAlerts'],
   // 損益試算（2026-10-24）：必須與 Auth.gs PROXY_READ_ACTIONS.pnl 一致
-  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getJob', 'adminSelfCheck'],
+  pnl: ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getDailyPnl', 'getJob', 'adminSelfCheck'],
   // 調撥管理（2026-10-24）：必須與 Auth.gs PROXY_READ_ACTIONS.transfer 一致（test/proxy-authorize.test.mjs 比對）
   transfer: ['bootstrap', 'adminData', 'adminOverview', 'getDoc']
 };
@@ -91,7 +102,7 @@ export const READ_ACTIONS = {
  * ssoTicket／clockJobStatus 這類有副作用的、apvMine 這類首頁不用的，一律不收。
  */
 export const BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList'];
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];   // engAlerts（2026-12-25）：工程部門首頁提醒與 badge 共用同一次呼叫；engExtAlerts（2026-12-26）：第二～四批三個模組的提醒合成一次
 
 /**
  * audit／dorm 代轉的「寫入」action 白名單（必須與 apps-script/platform/Auth.gs PROXY_WRITE_ACTIONS 一致，

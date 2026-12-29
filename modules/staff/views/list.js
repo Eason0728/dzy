@@ -13,6 +13,7 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/
 import { personFilter, ymd, leaveLabel } from '../../staff-shared/clock-lib.js';
 import { clockTagsHtml, clockButtonsHtml, isClockAct, handleClockAct, openAddFlow } from '../../staff-shared/clock-ui.js';
 import { STAFF_CSS } from './list-cards.js';
+import { CHECKLIST_TITLE, leaveChecklistItems, leaveChecklistHtml, fetchLeaveInfo, fetchLeaveInfoBeforeDisable, fetchDormCount, showLeaveChecklist } from '../../staff-shared/leave-checklist.js';
 
 export const FILTERS = [
   ['todo', '待處理'], ['all', '全部'], ['unclaimed', '未開通'], ['pending', '待確認'],
@@ -123,6 +124,8 @@ export function mountList(el, ctx) {
   let staff = [];
   let org = { brands: [], units: [], depts: [], titles: [] };
   let showPrivate = false;
+  const checks = new Map();          // 面板「離職還要人工確認的事」：emp_no → {data}|{loading}；重讀名單就清掉
+  const checkClosed = new Set();     // 這次瀏覽按過「收起」的人
   const viewer = { isHq: true, isLead: false, user: ctx.user };
   const isAdmin = !!(ctx.user && ctx.user.role === 'admin');
   const canExtra = !!(ctx.can && ctx.can('platform.staff'));
@@ -135,6 +138,7 @@ export function mountList(el, ctx) {
     if (!alive) return;
     if (!r.ok) { el.innerHTML = `<div class="card"><p>${esc(r.error || '讀不到名單')}</p></div>`; return; }
     staff = r.data.staff || [];
+    checks.clear();
     if (o.ok) org = o.data;
     drawShell();
   }
@@ -170,7 +174,8 @@ export function mountList(el, ctx) {
     const out = [];
     const b = (act, label) => { BTN_LABEL[act] = label; out.push({ act, label }); };
     if (needsConfirm(p)) { b('confirm', '確認'); b('reject', '退回'); }
-    if (p.status !== 'unclaimed' && p.status !== 'disabled') b('edit', '改資料');
+    // 2026-12-26：還沒開通的人也能由人資填單位、職稱（後端 staffEdit 不擋狀態；對話框只放組織欄，個資由本人認領時填）
+    if (p.status !== 'disabled') b('edit', '改資料');
     // 登入鎖定存在後台快取、名單看不到，所以已開通的同仁一律給這顆（2026-10-25 審查 A-01）
     if (p.reset_locked || p.status === 'active') b('unlock', '解除鎖定');
     if (['pending', 'rejected', 'active'].indexOf(p.status) !== -1) b('unclaim', '撤回認領');
@@ -281,7 +286,27 @@ export function mountList(el, ctx) {
         <div class="stf-pn">${esc(p.name)}</div>
         <div class="stf-pm">${esc([p.emp_no, statusText(p), p.claimed_at ? '認領 ' + p.claimed_at : ''].filter(Boolean).join('・'))}</div></div>
       <dl class="stf-dl">${row('單位', esc(lineOf(Object.assign({}, p, { title_name: '' }), '') || '—'))}${row('職稱', esc(p.title_name || '—'))}${row('兼任', esc(extraOf(p).replace(/^兼任：/, '') || '沒有'))}${row('到職', esc(p.hire_date || '—'))}${row('手機', phone)}${row('打卡帳號', clocks)}</dl>
-      ${groupsHtml(p)}`;
+      ${checkHtml(p)}${groupsHtml(p)}`;
+  }
+
+  // 已填離職日或已停用的人，面板常駐提示（可收起）；資料第一次打開才讀，讀到再重畫面板
+  function checkHtml(p) {
+    if (!p.last_day && p.status !== 'disabled') return '';
+    const head = (label) => `<div class="stf-gt">${CHECKLIST_TITLE} <button type="button" class="stf-link" data-role="check-toggle">${label}</button></div>`;
+    const wrap = (inner) => `<div class="stf-grp" data-role="leave-checklist">${inner}</div>`;
+    if (checkClosed.has(p.emp_no)) return wrap(head('展開'));
+    let c = checks.get(p.emp_no);
+    if (!c) {
+      c = { loading: true };
+      checks.set(p.emp_no, c);
+      Promise.all([fetchLeaveInfo(ctx, 'staff', p), fetchDormCount(ctx, p)]).then(([info, dorm]) => {
+        if (checks.get(p.emp_no) !== c) return;   // 期間名單重讀過
+        checks.set(p.emp_no, { data: { info, dorm } });
+        if (alive && state.sel === p.emp_no) drawPanel();
+      });
+      c = checks.get(p.emp_no);
+    }
+    return wrap(head('收起') + (c.loading ? '<p class="text-muted">正在查待簽件數與宿舍…</p>' : leaveChecklistHtml(leaveChecklistItems(p, c.data))));
   }
 
   function redrawLists() {
@@ -374,6 +399,10 @@ export function mountList(el, ctx) {
     el.querySelector('[data-role="panel"]').addEventListener('click', (e) => {
       if (e.target.closest && e.target.closest('[data-role="panel-close"]')) { closePanel(); return; }
       if (e.target.closest && e.target.closest('[data-role="show-phone"]')) { state.phoneShown = state.sel; drawPanel(); return; }
+      if (e.target.closest && e.target.closest('[data-role="check-toggle"]')) {
+        if (!checkClosed.delete(state.sel)) checkClosed.add(state.sel);
+        drawPanel(); return;
+      }
       onAction(e);
     });
     el.querySelector('[data-role="add-staff"]').addEventListener('click', () => openAddFlow(clockEnv()));
@@ -414,6 +443,7 @@ export function mountList(el, ctx) {
     if (!r.ok) { ctx.ui.toast(r.error, 'danger'); return false; }
     ctx.ui.toast(okMsg, 'ok');
     const fresh = r.data && r.data.staff;
+    if (fresh) checks.delete(fresh.emp_no);
     if (fresh) staff = staff.map((p) => (p.emp_no === fresh.emp_no ? fresh : p));
     else await load();
     if (alive) redrawLists();
@@ -994,24 +1024,35 @@ export function mountList(el, ctx) {
       const v = await ctx.ui.dialog({ title: `退回 ${who}`, body, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '退回', value: 'ok', variant: 'danger' }] });
       if (v === 'ok') run('staffReject', { emp_no: p.emp_no, reason: body.querySelector('#rj-reason').value.trim() }, '已退回');
     } else if (act === 'edit') {
-      const body = domOf(`${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}
+      // 還沒開通（unclaimed）：只放品牌／單位／部門／職稱。姓名走「改姓名」；生日、手機、地址由本人第一次使用時填，這裡不放、也不送
+      const unopened = p.status === 'unclaimed';
+      // 已有打卡對照的人改單位，後端會走調店流程（換打卡主店，必要時新開帳號）：按儲存前先講。clock_total＝confirmed 對照筆數
+      // 原本單位空白的人第一次填單位走認領分支、不會新開帳號，所以不顯示
+      const clockHint = (Number(p.clock_total) || 0) > 0 && p.unit
+        ? '<p class="field-hint" data-role="unclaimed-clock-hint">他已經有打卡帳號；改到另一家有打卡的單位，打卡主店會跟著換過去（那家還沒有他的帳號就新開一個），原本那個改成支援。</p>' : '';
+      const body = domOf(unopened
+        ? `${orgFieldsHtml('ed')}<p class="field-hint" data-role="unclaimed-hint">這位同仁還沒開通；這裡填的單位與職稱會先顯示在單位名單，他本人開通時仍要自己選一次。</p>${clockHint}`
+        : `${field('ed-name', '姓名', p.name)}${orgFieldsHtml('ed')}
         <div class="form-grid-2">${field('ed-birthday', '生日', p.birthday, 'date')}${field('ed-phone', '手機', p.phone, 'tel')}</div>
         ${field('ed-address', '居住地址', p.address)}${canExtra ? extraHtml(p) : ''}<p class="field-hint">後台直接改正式資料，不必再確認。</p>`);
       bindOrgFields(body, 'ed', org, { brand: p.brand, unit: p.unit, dept: p.dept, title: p.title });
       const v = await ctx.ui.dialog({ title: `改資料 ${who}`, body, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '儲存', value: 'ok', variant: 'primary' }] });
       if (v !== 'ok') return;
       const payload = { emp_no: p.emp_no };
-      const nm = body.querySelector('#ed-name').value.trim();
-      if (nm !== p.name) payload.name = nm;
-      const bd = body.querySelector('#ed-birthday').value;
-      if (bd && bd !== p.birthday) payload.birthday = bd;
-      const ph = body.querySelector('#ed-phone').value.replace(/[\s-]/g, '');
-      if (ph && ph !== p.phone) payload.phone = ph;
-      const ad = body.querySelector('#ed-address').value.trim();
-      if (ad && ad !== p.address) payload.address = ad;
+      if (!unopened) {
+        const nm = body.querySelector('#ed-name').value.trim();
+        if (nm !== p.name) payload.name = nm;
+        const bd = body.querySelector('#ed-birthday').value;
+        if (bd && bd !== p.birthday) payload.birthday = bd;
+        const ph = body.querySelector('#ed-phone').value.replace(/[\s-]/g, '');
+        if (ph && ph !== p.phone) payload.phone = ph;
+        const ad = body.querySelector('#ed-address').value.trim();
+        if (ad && ad !== p.address) payload.address = ad;
+      }
       const o = readOrgFields(body, 'ed');
       if (o.brand && (o.brand !== p.brand || o.unit !== p.unit || o.dept !== p.dept || o.title !== p.title)) Object.assign(payload, o);
-      if (canExtra) {
+      if (unopened && !('brand' in payload)) { ctx.ui.toast('請選擇品牌、單位和職稱（沒有要改請按取消）', 'danger'); return; }
+      if (canExtra && !unopened) {
         // 停用部門的舊代碼也是勾選框（預設勾選）；取消勾選＝移除，保持勾選＝原樣送回
         const checked = Array.from(body.querySelectorAll('input[data-code]')).filter((n) => n.checked).map((n) => n.getAttribute('data-code'));
         const order = extraChoices(p).map((c) => c.code).concat(extraHidden(p).map((x) => x.code));
@@ -1033,7 +1074,12 @@ export function mountList(el, ctx) {
         run('staffUnclaim', { emp_no: p.emp_no }, '已撤回');
       }
     } else if (act === 'disable') {
-      if (await ctx.ui.confirm(`停用 ${who}？停用後不能登入，編號保留不會給別人。`)) run('staffSetActive', { emp_no: p.emp_no, active: false }, '已停用');
+      if (!(await ctx.ui.confirm(`停用 ${who}？停用後不能登入，編號保留不會給別人。`))) return;
+      // 停用後簽核單會自動改由別人簽，件數要在停用前讀
+      ctx.ui.loading(true);
+      let info;
+      try { info = await fetchLeaveInfoBeforeDisable(ctx, 'staff', p); } finally { ctx.ui.loading(false); }
+      if (await run('staffSetActive', { emp_no: p.emp_no, active: false }, '已停用')) showLeaveChecklist(clockEnv(), p, { disabled: true, info });
     } else if (act === 'enable') {
       if (await ctx.ui.confirm(`重新啟用 ${who}？`)) run('staffSetActive', { emp_no: p.emp_no, active: true }, '已啟用');
     }

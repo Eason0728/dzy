@@ -302,6 +302,13 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   // 他店的店長不能因為同名被擋（不同單位）？—— 未認領的同名全名單都擋（避免認領時查到兩個）
   const cross = post(sb, 'staffCreateByUnit', body({ name: '新人一' }), mgrJS.token);
   ok(cross.ok === false && cross.code === 'duplicate_name', 'B2 他單位也有同名「未認領」的人 → 擋（認領時會查到兩個）');
+  // 擋的規則不變，只換提示文字：教他「第一次使用→待審核」，不是叫他加註（加註會讓同一個人有兩個編號）
+  ok(cross.error.indexOf('第一次使用') !== -1 && cross.error.indexOf('人資') !== -1 && cross.error.indexOf('待審核') !== -1,
+    'B2 ★同名還沒開通：訊息教「第一次使用」「待審核」並提到人資', cross);
+  ok(cross.error.indexOf('姓名-B') !== -1 && /^名單上已經有同名、還沒開通的同仁/.test(cross.error), 'B2 同名還沒開通：仍保留「另一位同名才加註」的範例，用語是「還沒開通」', cross);
+  ok(cross.error !== dup.error && dup.error.indexOf('第一次使用') === -1 && dup.error === '這個單位已經有同名的在職同仁，請在姓名後加註（例如「姓名-B」）區分',
+    'B2 ★同單位在職同名那句不變', dup);
+  ok(Object.keys(cross).sort().join() === 'code,error,ok', 'B2 回傳形狀不變（ok／error／code）', cross);
 
   // 權限
   ok(post(sb, 'staffCreateByUnit', body({ name: '新人五' }), crew.token).code === 'no_perm', 'B2 計時同仁不能新增');

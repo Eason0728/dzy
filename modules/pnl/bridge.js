@@ -8,7 +8,7 @@
 'use strict';
 
 /** 允許代轉的 action（P2 起加 getJob 與五個維護動作，見 ~/dzy/docs/pnl-native/plan.md C4、C7） */
-export const PNL_ACTIONS = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory',
+export const PNL_ACTIONS = ['getMonth', 'getTrend', 'getTrendMulti', 'getSettings', 'exportEntries', 'getAttachment', 'getInventory', 'getDailyPnl',
   'addEntry', 'voidEntry', 'importEntries', 'uploadAttachment', 'confirmZero', 'finalize', 'unlock', 'saveSettings', 'createDraft',
   'replaceEntry', 'saveUnitItem', 'loadUnitAccounts', 'saveInventory',
   'refreshConnectors', 'refreshFixed', 'loadGroupUnits',

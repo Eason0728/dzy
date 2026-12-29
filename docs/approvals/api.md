@@ -9,7 +9,8 @@
 Form = {
   id, type, status, rev, step, sender:{emp,name,unit_name}, subject?:{emp,name},
   amount, body, files:[FileRef], route: Route, handler_dept, created_at, updated_at,
-  stuck: boolean,            // signing/handling/exception 且超過 72h（exception 當天即 true）
+  stuck: boolean,            // signing/handling 超過 72h、exception 當天即 true；例外：advance 的 handling 看 remit_due（到期日當天過完還沒匯才 true）
+  remit_due?: 'YYYY-MM-DD',  // 只有 type=advance 且 status=handling 才有：匯款到期日＝這一版送出月份（台北）的次月 10 日。畫面到期前顯示「預計 M/10 匯款」
   can: { decide, sign, resubmit, withdraw, handle, reassign, void }   // 伺服器算好，前端只拿來顯示按鈕
 }
 Route = { v:1, thr_ver, row:{seq,max,role}|null, steps:[Step], handler }
@@ -88,3 +89,7 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 - `apvGet` 對能承辦這張 handling 離職單的人多回 `data.leave_info:{last_day, disabled, block}`；其他人沒有這個欄位。
 
 單位請款固定三關（2026-12-23，開關 `APV_UNITPAY_V2_ON`）：`Step.gate`、`Step.label`、`Step.vacant_skip`、`Route.unitpay`、`apvRoutePreview.data.unitpay`（可不帶 `amount`）、`apvThresholdGet.data.unitpay_v2_on`：形狀見 `spec.md` 第 18.2 節（正本）。
+
+個人代墊費用歸屬單位（2026-12-28，開關 `APV_ADV_COST_UNIT_ON`）：`apvCostUnits`、`body.cost_unit`、`Form.cost_unit`、匯款清單列的 `sender_unit`／`cost_brand_name`、月底清單的 `cost_unit`／`by_unit`、`apvExport` 的 `cost_unit_name`（「品牌・單位」）：形狀見 `adv-cost-unit.md` 第 5、6 節（正本）。
+
+個人代墊 `apvSubmit`：同一人＋同一個 `client_id` 但內容不同 → `{ok:false, error:'duplicate_mismatch', message, id}`，不寫入；`payload.sent_files`（選填）只供這個比對。規則見 `adv-cost-unit.md` 第 7 節。

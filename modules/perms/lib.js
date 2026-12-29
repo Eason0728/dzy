@@ -4,12 +4,12 @@
  */
 'use strict';
 
-/** 可給的 34 個功能（2026-12-22 年度計畫兩碼；順序＝畫面順序＝後端 PERM_GRANTABLE；test/perms-front.test.mjs 釘住兩邊一致。2026-10-29 補績效評核四碼、營運巡檢五碼） */
+/** 可給的 37 個功能（2026-12-25 工程部門三碼；2026-12-22 年度計畫兩碼；順序＝畫面順序＝後端 PERM_GRANTABLE；test/perms-front.test.mjs 釘住兩邊一致。2026-10-29 補績效評核四碼、營運巡檢五碼） */
 export const FEATURE_ORDER = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write', 'platform.staff', 'platform.users', 'platform.permmap', 'store.void', 'att.extra', 'att.void', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase',
   'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write',
   'platform.eval-manage', 'platform.eval-brand', 'platform.eval-all', 'platform.eval-admin',
   'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank',
-  'platform.insp-void', 'platform.remit', 'platform.mktplan-view', 'platform.mktplan-edit', 'platform.aihelp'];   // 2026-12-22 年度計畫兩碼   // 2026-11-18 匯款清單；2026-11-02 AI 小幫手管理（鎖碼）；2026-10-30 作廢巡檢獨立權限碼
+  'platform.insp-void', 'platform.remit', 'platform.mktplan-view', 'platform.mktplan-edit', 'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin', 'platform.aihelp'];   // 2026-12-25 工程部門新店工程三碼；2026-12-22 年度計畫兩碼   // 2026-11-18 匯款清單；2026-11-02 AI 小幫手管理（鎖碼）；2026-10-30 作廢巡檢獨立權限碼
 
 /**
  * 個別例外的功能下拉清單（2026-10-29）：以後端 permExList 回的 grantable 為準（admin＝全部、人資主管＝STORE_HR_GRANTABLE，與對照表頁一致）；
@@ -58,6 +58,9 @@ export const FEATURE_NAMES = {
   'platform.remit': '匯款清單',
   'platform.mktplan-view': '年度計畫：查看',
   'platform.mktplan-edit': '年度計畫：編輯',
+  'platform.eng-edit': '新店工程：工程部（看全部、可修改）',
+  'platform.eng-ops': '新店工程：只看進度與待辦',
+  'platform.eng-fin': '新店工程：只看預算與變更單',
   'platform.aihelp': 'AI 小幫手管理'
 };
 
@@ -350,7 +353,7 @@ export function resolvePerson(text, staff) {
 /** 拿掉「看全部店稽核」時，對方若同時有填單權限，畫面要提醒 */
 export function removeAuditReadHint(perm, mode) {
   return perm === 'audit.read' && mode === 'remove'
-    ? '提醒：如果對方有「填稽核單」的權限，填單權限仍可看全部店；要連填單都拿掉，請另外拿掉「填稽核單與門市管理」。'
+    ? '提醒：如果對方有「填稽核單」的權限（區經理、區督導、品牌總監除外：他們只看得到自己品牌／負責區域），填單權限仍可看全部店；要連填單都拿掉，請另外拿掉「填稽核單與門市管理」。'
     : '';
 }
 
@@ -395,7 +398,7 @@ export const FEATURE_DESC = {
   'audit.read.own': '看自己那家店的盤點與稽核結果',
   'audit.read.brand': '看同品牌所有店的總覽與報告',
   'audit.read': '看全公司每家店的總覽、報告、異常分析',
-  'audit.write': '到店填盤點與營運稽核、管理門市清單',
+  'audit.write': '到店填盤點與營運稽核、管理門市清單（區經理、區督導、品牌總監只能填自己品牌／負責區域的店、不能管門市清單）',
   'dorm.read': '看宿舍合約清單',
   'dorm.write': '建立合約、退宿點交、終止',
   'platform.staff': '新增、離職、匯入同仁',
@@ -425,6 +428,9 @@ export const FEATURE_DESC = {
   'platform.remit': '進匯款清單：看個人代墊、單位請款的待出帳與已匯款、標記已匯款、設定廠商銀行帳戶（財務部門預設有）',
   'platform.mktplan-view': '看行銷年度計畫（各品牌全年每月主軸與每週項目、修改紀錄、匯出 CSV）（全公司預設有：門市、品牌辦公室、總部各一條「全部職稱」）',
   'platform.mktplan-edit': '改行銷年度計畫：新增計畫、編輯格子、匯入 CSV；有這個就能看（行銷部門預設有）',
+  'platform.eng-edit': '新店工程與文件圖面：工程部看全部、可修改（含預算、變更單、加盟主電話、施工日誌、點交、圖面檔案；只有系統管理者能給，目前沒有預設職稱）',
+  'platform.eng-ops': '新店工程：營運部只看進度與待辦（看不到金額、加盟主資料；只有系統管理者能給）',
+  'platform.eng-fin': '新店工程：財務部只看預算、變更單與已請款（看不到加盟主資料與待辦；只有系統管理者能給）',
   'platform.aihelp': '管理 AI 小幫手：上架知識庫、處理待回答、看用量、暫停小幫手（只有系統管理者能給）'
 };
 
@@ -578,6 +584,10 @@ export function sourceText(src, profile) {
     case 'exception': return src.until ? `個別例外，到 ${shortDate(src.until)}` : '個別例外';
     case 'implied': return '因為能填稽核單';
     case 'acting': return '因為兼任店長';
+    // 薪酬全部門市的部門身分（Perms.gs PERM_PAYROLL_ALL_DEPTS；財務部 2026-11-17、人資部與管理部 2026-12-25）
+    case 'fin': return src.via === 'extra' ? '因為兼任財務部' : '因為財務部';
+    case 'hr': return src.via === 'extra' ? '因為兼任人資部' : '因為人資部';
+    case 'mgmt': return src.via === 'extra' ? '因為兼任管理部' : '因為管理部';
     case 'role': return '系統角色';
     default: return String(src.source || '');
   }
@@ -632,7 +642,8 @@ export const PERM_WORK = {
   'platform.eval-manage': 'people', 'platform.eval-brand': 'people', 'platform.eval-all': 'people', 'platform.eval-admin': 'people',
   'platform.insp-do': 'store', 'platform.insp-own': 'store', 'platform.insp-brand': 'store', 'platform.insp-all': 'store', 'platform.insp-bank': 'store',
   'platform.insp-void': 'store', 'platform.remit': 'money', 'platform.aihelp': 'system',
-  'platform.mktplan-view': 'store', 'platform.mktplan-edit': 'store'
+  'platform.mktplan-view': 'store', 'platform.mktplan-edit': 'store',
+  'platform.eng-edit': 'store', 'platform.eng-ops': 'store', 'platform.eng-fin': 'store'   // 2026-12-25 工程部門新店工程三碼＝eng-newstore／eng-docs（store）
 };
 /** 分組標題（短名；順序＝platform/config.js WORK_GROUPS：人、店、錢、系統設定、公告與我；最後是沒登記的「其他」） */
 export const WORK_GROUP_TITLES = [

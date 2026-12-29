@@ -19,6 +19,9 @@
       → 另外固定加跑「橫向」一段（2026-12-23）：手機橫拿 844×390、667×375、568×320 × 三張品牌照（麻的小辛辣、墨竹亭、一悟），
         量登入頁的品牌標誌有沒有完整顯示（用 .login-blur 的實際框＋background-size／position 算出照片實際貼法，標誌在照片上的比例框要整個落在可見範圍內）、
         帳號欄是否一進來就在視窗內、無橫向捲動；截圖 <輸出資料夾>/橫向_<寬>x<高>_<照片>.png，結果併進量測.txt（用 --only 篩情境時不跑；--only 橫向 只跑這一段）。
+      → 橫向尺寸另含 800×600、860×640（2026-12-24）；除登入頁外，橫向也拍忘記密碼、第一次使用（只用麻的小辛辣一張照片）；
+        登入頁在視窗高 ≤400 的橫向（568×320、667×375、844×390；341–400 是 2026-12-25 加判）另斷言「送出鈕與下方連結的 bottom ≤ 視窗高」（不用捲就看得到）；高於 400 的橫向只記錄；忘記密碼頁欄位多、本來就要捲，只記錄不判 FAIL。
+引擎：環境變數 E2E_ENGINE（預設 chromium，可設 webkit，接近 iPhone Safari；webkit 要先 playwright install webkit）。
 預覽埠只用 9331–9339。
 """
 import copy
@@ -36,6 +39,14 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 VIEWS = [('1384', 1384, 900), ('390', 390, 844), ('375', 375, 667), ('320', 320, 568), ('390x600', 390, 600)]
 FZ3_VIEWS = {'1384', '390', '320'}
 UI = 'new'
+ENGINE = os.environ.get('E2E_ENGINE', 'chromium').strip().lower() or 'chromium'
+if ENGINE not in ('chromium', 'webkit'):
+    raise SystemExit('E2E_ENGINE 只能是 chromium 或 webkit（目前：%s）' % ENGINE)
+
+
+def launch_browser(pw, **kw):
+    """依 E2E_ENGINE 啟動瀏覽器（預設 chromium）"""
+    return getattr(pw, ENGINE).launch(**kw)
 
 
 # ---------------- 假後端 ----------------
@@ -398,6 +409,8 @@ def sc_forgot_sending(page, base, ctx):
     page.click('.login-card [data-role="submit"]')
     page.wait_for_timeout(500)
     ctx['release'] = True
+    # 放行後成功會自己切回登入畫面；要等它切完再進下一個情境，不然 WebKit 會在畫面轉換中被 goto('about:blank') 卡住（原本放行後馬上換頁）
+    ctx['settle'] = '#login-username'
 
 
 def sc_forgot_done(page, base, ctx):
@@ -566,6 +579,12 @@ MEASURE_JS = r"""(newui) => {
     const r = e.getBoundingClientRect();
     if (r.height < 43.5) out.small.push((e.id || e.getAttribute('data-role') || e.tagName) + ':' + Math.round(r.height));
   });
+  // 下拉選單高度要跟同頁文字輸入框一樣（誤差 1px 內，2026-12-25）：WebKit 的原生下拉會無視 min-height，以前只有 23px
+  out.selh = [];
+  const txt = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]):not([type=checkbox]):not([type=radio])')).filter(vis)[0];
+  out.txth = txt ? txt.getBoundingClientRect().height : null;
+  document.querySelectorAll('.login-card select').forEach((e) => { if (vis(e)) out.selh.push((e.id || e.getAttribute('data-role') || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1)); });
+  out.selbad = txt ? Array.from(document.querySelectorAll('.login-card select')).filter(vis).filter((e) => Math.abs(e.getBoundingClientRect().height - out.txth) > 1).map((e) => (e.id || 'select') + ':' + e.getBoundingClientRect().height.toFixed(1) + '≠' + out.txth.toFixed(1)) : [];
   // 輸入框字級（px，已乘倍率）
   out.inputfs = Array.from(document.querySelectorAll('.login-card input:not([type=hidden]), .login-card select')).filter(vis).map((e) => parseFloat(getComputedStyle(e).fontSize));
   if (!newui) return out;
@@ -634,8 +653,10 @@ def dark_fraction(png_path, w, h):
 
 
 # ---------------- 橫向（手機橫拿）：品牌標誌有沒有被切 ----------------
-LAND_VIEWS = [(844, 390), (667, 375), (568, 320)]
+LAND_VIEWS = [(844, 390), (667, 375), (568, 320), (800, 600), (860, 640)]
 HEROES = ['mala', 'mzt', 'yakiniku']
+# 橫向要拍的頁面：(名稱, 網址 hash, 用哪幾張照片)。登入頁三張都拍；忘記密碼、第一次使用只拍一張，避免組合爆量
+LAND_PAGES = [('登入', '', HEROES), ('忘記密碼', '#/forgot', ['mala']), ('第一次使用', '#/claim', ['mala'])]
 # 照片原尺寸與「標誌所在的比例框」(x0, y0, x1, y1)，量自照片本身（assets/brand-photos/*.jpg，標誌含文字與周圍圖樣）
 HERO_IMG = {
     'mala': (900, 650, (0.05, 0.07, 0.34, 0.28)),
@@ -664,6 +685,11 @@ LOGO_JS = r"""([nw, nh, box]) => {
   const inp = Array.from(document.querySelectorAll('.login-card input:not([type=hidden])')).filter((e) => e.getBoundingClientRect().width > 0)[0];
   if (inp) { const q = inp.getBoundingClientRect(); out.input = { top: Math.round(q.top), bottom: Math.round(q.bottom), inView: q.top >= 0 && q.bottom <= vh }; }
   out.sw = document.documentElement.scrollWidth; out.iw = vw; out.ih = vh;
+  // 送出鈕與下方連結（第一次使用／用 LINE 重設密碼／回登入）的底邊，要都在視窗內（不用捲）
+  const bottomOf = (e) => { const q = e.getBoundingClientRect(); return q.width > 0 && q.height > 0 ? Math.round(q.bottom * 10) / 10 : null; };
+  const sub = document.querySelector('.login-card [data-role="submit"]');
+  const links = Array.from(document.querySelectorAll('.login-card .login-links a, .login-card .login-links button')).map(bottomOf).filter((b) => b !== null);
+  out.reach = { submit: sub ? bottomOf(sub) : null, links: links, maxLink: links.length ? Math.max.apply(null, links) : null };
   return out;
 }"""
 
@@ -671,40 +697,57 @@ LOGO_JS = r"""([nw, nh, box]) => {
 def landscape_pass(browser, base, out):
     lines, bad = [], 0
     for (w, h) in LAND_VIEWS:
-        for hero in HEROES:
-            tag = '%dx%d_%s' % (w, h, hero)
-            context = browser.new_context(viewport={'width': w, 'height': h})
-            page = context.new_page()
-            mock = M(base)
-            blocked = prepare(context, page, mock, Hold())
-            try:
-                open_login(page, base, hero=hero)
-                page.wait_for_timeout(200)
-                nw, nh, box = HERO_IMG[hero]
-                m = page.evaluate(LOGO_JS, [nw, nh, list(box)])
-                page.screenshot(path=os.path.join(out, '橫向_%s.png' % tag))
-                probs = []
-                if m.get('unsupported'):
-                    probs.append('background-size 不是 cover／contain（%s），算不出標誌位置' % m['size'])
-                else:
-                    if m['visibleFrac'] < 0.999:
-                        probs.append('標誌被切（可見 %.0f%%）' % (m['visibleFrac'] * 100))
-                    if m['logoPx'][1] < 60:
-                        probs.append('標誌太小（高 %dpx）' % m['logoPx'][1])
-                if m.get('input') and not m['input']['inView']:
-                    probs.append('帳號欄一進來不在視窗內（top=%d bottom=%d）' % (m['input']['top'], m['input']['bottom']))
-                if m['sw'] > m['iw']:
-                    probs.append('橫向捲動 %d>%d' % (m['sw'], m['iw']))
-                if blocked or mock.leaked:
-                    probs.append('外網請求被擋或流出')
-                lines.append('%s｜橫向%s｜照片框 %s、%s %s｜標誌落在 %s（約 %s px）可見 %.0f%%｜帳號欄 %s｜%s' % (
-                    'FAIL' if probs else 'OK', tag, m['box'], m['size'], m['pos'], m.get('logo'), m.get('logoPx'),
-                    m.get('visibleFrac', 0) * 100, m.get('input'), '；'.join(probs) if probs else '標誌完整、帳號欄在視窗內、無橫向捲動'))
-                bad += 1 if probs else 0
-            except Exception as e:
-                bad += 1
-                lines.append('FAIL｜橫向%s｜準備失敗：%s' % (tag, str(e).splitlines()[0][:120]))
-            context.close()
+        for (pname, hash_, heroes) in LAND_PAGES:
+            for hero in heroes:
+                tag = '%dx%d_%s' % (w, h, hero) if not hash_ else '%dx%d_%s_%s' % (w, h, pname, hero)
+                context = browser.new_context(viewport={'width': w, 'height': h})
+                page = context.new_page()
+                mock = M(base)
+                blocked = prepare(context, page, mock, Hold())
+                try:
+                    open_login(page, base, hash_=hash_, hero=hero)
+                    page.wait_for_timeout(200)
+                    nw, nh, box = HERO_IMG[hero]
+                    m = page.evaluate(LOGO_JS, [nw, nh, list(box)])
+                    page.screenshot(path=os.path.join(out, '橫向_%s.png' % tag))
+                    probs = []
+                    if m.get('unsupported'):
+                        probs.append('background-size 不是 cover／contain（%s），算不出標誌位置' % m['size'])
+                    else:
+                        if m['visibleFrac'] < 0.999:
+                            probs.append('標誌被切（可見 %.0f%%）' % (m['visibleFrac'] * 100))
+                        if m['logoPx'][1] < 60:
+                            probs.append('標誌太小（高 %dpx）' % m['logoPx'][1])
+                    if m.get('input') and not m['input']['inView']:
+                        probs.append('帳號欄一進來不在視窗內（top=%d bottom=%d）' % (m['input']['top'], m['input']['bottom']))
+                    if m['sw'] > m['iw']:
+                        probs.append('橫向捲動 %d>%d' % (m['sw'], m['iw']))
+                    # 送出鈕與下方連結的 bottom ≤ 視窗高：登入頁、視窗高 ≤400（≤340 是 568×320 那一包、341–400 是 667×375／844×390，2026-12-25 加判）一律要過；
+                    # 高於 400 的橫向（800×600、860×640）只記錄不判；其他頁欄位多、本來就要捲，只記錄
+                    rc = m.get('reach') or {}
+                    note = ''
+                    if rc.get('submit') is None or rc.get('maxLink') is None:
+                        if not hash_:
+                            probs.append('找不到送出鈕或下方連結（submit=%s links=%s）' % (rc.get('submit'), rc.get('links')))
+                    else:
+                        over = max(rc['submit'], rc['maxLink']) > m['ih']
+                        note = '｜送出鈕底 %s、連結底 %s（視窗高 %d）' % (rc['submit'], rc['links'], m['ih'])
+                        if over and not hash_ and m['ih'] <= 400:
+                            probs.append('送出鈕或下方連結超出視窗（送出鈕底 %s、連結底 %s，視窗高 %d）' % (rc['submit'], rc['links'], m['ih']))
+                        elif over and hash_:
+                            note += '（這頁欄位多、需捲動，只記錄）'
+                        elif over:
+                            note += '（視窗高 >400，只記錄）'
+                    if blocked or mock.leaked:
+                        probs.append('外網請求被擋或流出')
+                    lines.append('%s｜橫向%s｜照片框 %s、%s %s｜標誌落在 %s（約 %s px）可見 %.0f%%｜帳號欄 %s%s｜%s' % (
+                        'FAIL' if probs else 'OK', tag, m['box'], m['size'], m['pos'], m.get('logo'), m.get('logoPx'),
+                        m.get('visibleFrac', 0) * 100, m.get('input'), note, '；'.join(probs) if probs else '標誌完整、帳號欄在視窗內、無橫向捲動、送出鈕與連結在視窗內'))
+                    bad += 1 if probs else 0
+                except Exception as e:
+                    bad += 1
+                    lines.append('FAIL｜橫向%s｜準備失敗：%s' % (tag, str(e).splitlines()[0][:120]))
+                context.close()
     return lines, bad
 
 
@@ -717,7 +760,7 @@ def shoot(out, port, only=(), old_tree=None):
     lines, bad = [], 0
     newui = UI == 'new' and not old_tree
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = launch_browser(pw)
         land_only = bool(only) and all('橫向' in k for k in only)
         for vname, w, h in ([] if land_only else VIEWS):
             for fz in (1, 3):
@@ -739,7 +782,8 @@ def shoot(out, port, only=(), old_tree=None):
                         fn(page, base, ctx)
                     except Exception as e:  # 畫面沒到要拍的樣子就明講
                         bad += 1
-                        lines.append('FAIL｜%s｜%s｜情境準備失敗：%s' % (name, tag, str(e).splitlines()[0][:120]))
+                        print('SCENE_ERR %s %s %s' % (name, tag, str(e)[:600]), flush=True)
+                        lines.append('FAIL｜%s｜%s｜情境準備失敗：%s' % (name, tag, ' / '.join(x.strip() for x in str(e).splitlines()[:3])[:300]))
                         hold.release()
                         continue
                     page.wait_for_timeout(200)
@@ -757,6 +801,8 @@ def shoot(out, port, only=(), old_tree=None):
                     if newui:
                         if m['small']:
                             probs.append('點擊區 <44px：%s' % ','.join(m['small'][:4]))
+                        if m.get('selbad'):
+                            probs.append('下拉選單與輸入框不同高：%s' % ','.join(m['selbad'][:4]))
                         small_fs = [f for f in m['inputfs'] if f < 16 - 0.01]   # 電腦、手機輸入框都 ≥16px（2026-12-23 主管同意電腦 15→16）
                         if small_fs:
                             probs.append('輸入框字級 <16px：%s' % small_fs)
@@ -776,6 +822,8 @@ def shoot(out, port, only=(), old_tree=None):
                         note = '｜按鈕：進來時%s、捲到後%s' % ('在視窗內' if (m.get('btn') and m['btn']['bottom'] <= m['ih'] and m['btn']['top'] >= 0) else '需捲動', '可點' if reach['hitOk'] else '被蓋住')
                     if dis:
                         note += '｜停用中元件對比 %s（停用不要求）' % ','.join('%.1f' % r['ratio'] for r in dis[:3])
+                    if m.get('selh'):
+                        note += '｜下拉高度 %s 輸入框 %s' % (','.join(m['selh']), ('%.1f' % m['txth']) if m.get('txth') else '無')
                     minr = min([r['ratio'] for r in m.get('contrast', []) if not r['disabled']] or [0])
                     lines.append('%s｜%s｜%s｜scrollWidth=%d innerWidth=%d%s%s｜%s' % (
                         'FAIL' if probs else 'OK', name, tag, m['sw'], m['iw'],
@@ -784,6 +832,8 @@ def shoot(out, port, only=(), old_tree=None):
                         bad += 1
                     if ctx.get('release'):
                         hold.release()
+                        if ctx.get('settle'):
+                            page.wait_for_selector(ctx['settle'], timeout=10000)
                 if blocked or mock.leaked:
                     bad += 1
                     lines.append('FAIL 有外網請求被擋或流出（%s）：%s %s' % (tag, blocked[:3], mock.leaked[:3]))
@@ -804,7 +854,7 @@ def serve(port, headless):
     httpd, base = start_server(port)
     mock = M(base)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=headless)
+        browser = launch_browser(pw, headless=headless)
         context = browser.new_context(viewport={'width': 1384, 'height': 900})
         page = context.new_page()
         blocked = prepare(context, page, mock, Hold())

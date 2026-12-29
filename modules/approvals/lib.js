@@ -156,7 +156,8 @@ export function errText(res) {
     case 'unauthorized': return '登入已過期，請重新登入';
     case 'not_found': return '找不到這張單';
     case 'no_files': return msg || '請款至少要附一張收據或單據照片';
-    case 'file_invalid': return '照片格式不對，請重新拍一張';
+    // 後端把「已綁在別張單」與「已失效」併成同一句，分不開 → 兩種都說；其他 file_invalid（格式、種類）照舊
+    case 'file_invalid': return String(msg || '').indexOf('已使用') !== -1 ? '這張照片已經用過或已失效，請移除後重新附一張' : '照片格式不對，請重新拍一張';
     case 'file_too_large': return '照片太大，請重新拍一張';
     case 'quota': return '今天上傳的照片太多了，明天再試';
     case 'busy': return '系統忙碌，請稍後再試';
@@ -304,6 +305,12 @@ export function whereText(form) {
   return '';
 }
 
+// ── 個人代墊費用歸屬單位（2026-12-28；docs/approvals/adv-cost-unit.md）──
+/** 「品牌・單位」：不同品牌有同名門市，一定要帶品牌 */
+export function unitLabel(u) { return u ? [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・') : ''; }
+/** 單上有歸屬單位（跟送件人單位不同）→「替 品牌・單位 代墊」；沒有回 '' */
+export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
+
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [
   ['id', '單號'], ['rev', '版次'], ['type', '種類'], ['unit_name', '單位'], ['sender_name', '送件人'], ['amount', '金額'],
@@ -313,6 +320,8 @@ export const CSV_COLUMNS = [
   // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值（沒有住宿的單留空）
   ['travel_stay', '住宿']
 ];
+/** 個人代墊費用歸屬單位（2026-12-28）：匯出的列裡有替別的單位代墊的單，才在最後面多這一欄（沒人用＝匯出檔與原本逐字相同） */
+export const CSV_COST_COLUMN = ['cost_unit_name', '費用歸屬單位'];
 /** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
 export function travelPart(r, part) {
   if (r && r.travel && typeof r.travel === 'object' && r.travel[part] !== undefined && r.travel[part] !== null) return r.travel[part];
@@ -331,8 +340,9 @@ export function csvCell(v) {
 export function toCsv(rows, fmtTime) {
   const ft = typeof fmtTime === 'function' ? fmtTime : (x) => x;
   const timeKeys = { created_at: 1, approved_at: 1, done_at: 1 };
-  const head = CSV_COLUMNS.map((c) => csvCell(c[1])).join(',');
-  const lines = (rows || []).map((r) => CSV_COLUMNS.map(([k]) => {
+  const cols = (rows || []).some((r) => r && r.cost_unit_name) ? CSV_COLUMNS.concat([CSV_COST_COLUMN]) : CSV_COLUMNS;
+  const head = cols.map((c) => csvCell(c[1])).join(',');
+  const lines = (rows || []).map((r) => cols.map(([k]) => {
     let v = r[k];
     if (k.indexOf('travel_') === 0) v = travelPart(r, k.slice(7));
     if (timeKeys[k] && v) v = ft(v);
@@ -395,6 +405,42 @@ export function diffThr(before, after) {
     if (parts.length) out.push(`第 ${i + 1} 級：${parts.join('；')}`);
   }
   return out;
+}
+
+// ── 核決權限「修改紀錄」（2026-12-24；資料＝apvThresholdGet.data.log，只有系統管理者拿得到）──
+export const THR_LOG_SHOW_MAX = 20;      // 後端最多回 20 筆；畫面也最多畫 20 筆
+const THR_LOG_LEVELS_MAX = 20;           // 一邊超過 20 級就當壞資料（正常最多四五級）
+export const THR_LOG_UNREADABLE = '這一筆的內容讀不出來';
+export const THR_LOG_SAME = '沒有變更內容';
+/** 有 data.log 陣列才畫「修改紀錄」連結；舊後端或不是系統管理者沒有這個鍵 → false */
+export function thrLogVisible(data) { return !!data && typeof data === 'object' && Array.isArray(data.log); }
+/** 紀錄裡的一邊（before 或 after）→ 可以餵給 diffThr 的列；壞資料（不是陣列、元素不是物件、金額或權限人不合法）回 null */
+export function thrLogSide(v) {
+  if (!Array.isArray(v) || v.length > THR_LOG_LEVELS_MAX) return null;
+  if (!v.every((r) => r && typeof r === 'object' && !Array.isArray(r))) return null;
+  const sorted = v.map((r, i) => ({ r, i })).sort((a, b) => (Number(a.r.seq) - Number(b.r.seq)) || (a.i - b.i)).map((x) => x.r);
+  const out = normThrRows(sorted.map((r) => ({ max: r.max, store_role: r.store_role, hq_role: r.hq_role })));
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i];
+    if (i < out.length - 1 && !(typeof r.max === 'number' && isFinite(r.max))) return null;
+    if (THR_ROLES.indexOf(r.store_role) < 0 || THR_ROLES.indexOf(r.hq_role) < 0) return null;
+  }
+  return out;
+}
+/** 一筆紀錄「改了什麼」：{kind:'unreadable'|'same'|'diff', lines:[文字]}；比較與文字重用 diffThr（儲存前確認用的同一支） */
+export function thrLogChange(entry) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const b = thrLogSide(e.before);
+  const a = thrLogSide(e.after);
+  if (!b || !a) return { kind: 'unreadable', lines: [THR_LOG_UNREADABLE] };
+  const lines = diffThr(b, a);
+  return lines.length ? { kind: 'diff', lines } : { kind: 'same', lines: [THR_LOG_SAME] };
+}
+/** 底下那一行：畫出 shown 筆、後端總數 total 比較多才有字，否則空字串 */
+export function thrLogNote(shown, total) {
+  const n = Number(shown);
+  const t = Number(total);
+  return isFinite(n) && isFinite(t) && t > n ? `只顯示最近 ${n} 筆（共 ${t} 筆）` : '';
 }
 
 // ── 雜項 ───────────────────────────────────────────────

@@ -24,7 +24,7 @@ export function mountNewbie(el, ctx) {
       ${waiting.length ? `<div class="card"><div class="card-title">還沒滿一個月</div><ul>${waiting.map((x) => `<li>${esc(x.name)}（${esc(x.unitName)}）到職 ${esc(x.hire)}，${esc(x.dueOn)} 起可考核（還有 ${x.daysLeft} 天）</li>`).join('')}</ul></div>` : ''}`;
     const box = el.querySelector('[data-role="due"]');
     due.forEach((x) => {
-      const bank = r.data.banks[x.brand];
+      const bank = r.data.banks[x.bankKey || x.brand];
       const det = document.createElement('details');
       det.className = 'ev-person';
       det.setAttribute('data-role', 'ev-newbie');

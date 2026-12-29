@@ -47,16 +47,21 @@ export function mountStores(root, ctx) {
   function canWrite() {
     return typeof ctx.can === 'function' ? ctx.can('audit.write') : false;
   }
+  // 2026-12-25 主管指示：區經理、區督導、品牌總監保留填寫，但稽核範圍只有自己品牌／負責區域（後端 audit_scope 是店代碼陣列）。
+  // 門市清單是全集團共用的，範圍受限的人不能新增、停用、改名（平台代轉也會擋：mini 的 proxy-hook.js 回 403 OP_FORBIDDEN）。
+  function scopeLimited() {
+    return Array.isArray(ctx && ctx.auditScope);
+  }
 
   function render() {
     auCloseMenus();
     while (root.firstChild) root.removeChild(root.firstChild);
     root.appendChild(el('style', { text: auFormStyleText() }));
 
-    if (!canWrite()) {
+    if (!canWrite() || scopeLimited()) {
       root.appendChild(el('div', { class: 'au-root' }, [el('div', { class: 'au-card' }, [
         el('div', { class: 'au-ch' }, [el('h3', { class: 'card-title', text: '門市管理' })]),
-        el('p', { class: 'au-hint is-pad', text: '僅會計可新增或停用門市。' })
+        el('p', { class: 'au-hint is-pad', text: canWrite() ? '門市清單是全集團共用的，只有看得到全部門市的人（例如會計）能新增、停用或改名門市。' : '僅會計可新增或停用門市。' })
       ])]));
       return;
     }

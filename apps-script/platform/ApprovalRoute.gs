@@ -996,6 +996,7 @@ function apvUnitpayBuild_(input) {
  * 1. 相鄰兩關同一人 → 簽一次一併完成（dup）：前一關「實際簽的那個人」在這一關現在能簽的名單裡才算，所以單位會計有兩位時，只有剛簽的那位自己算數。
  *    中間被略過（skipped）的關不算隔開；送件人自動通過（self）的關算隔開。被改派的關不自動完成。
  *    只在「剛走到這一關」時判斷（signed＝剛簽完一關，或這次有關被略過）：已經停在這一關等人簽時，後來改會計名單不會讓它自動通過。
+ *    改派失效補出來的那一關也一樣不自動完成（2026-12-25）：被改派的關本來就是停著在等人簽，換人找不能少按一次。
  * 2. 第 1 關沒人 → 依 route.unitpay.chain 往上；都沒人＝exception。第 2 關沒人 → 略過，不往上、不 exception。第 3 關沒人 → 現行做法（執行長以上）。
  * 3. 改派的人後來不能簽（離職、停用，或不再是這一關的合格人選，見 apvOverrideLive_）→ 三關都一樣：回到這一關原本的規則重新找人，
  *    不因為改派失效就少簽一關。沒有改派的第 3 關沒人時，照現行做法往上。
@@ -1005,6 +1006,7 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
   var steps = route.steps, up = route.unitpay;
   var skips = [], dups = [];
   var fresh = signed;
+  var lapsedAt = -1;   // 這次改派失效補出來的那一關（不自動完成；只在本次計算，不寫進單子）
   var out = function (status, index, cands) {
     var r = { route: route, status: status, index: index, candidates: cands, skips: skips };
     if (dups.length) r.dups = dups;
@@ -1019,7 +1021,7 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
     if (cands.length) {
       var j = i - 1;
       while (j >= 0 && steps[j].status === 'skipped') j--;
-      var prev = fresh && !step.override && j >= 0 && !steps[j].self ? steps[j] : null;
+      var prev = fresh && !step.override && i !== lapsedAt && j >= 0 && !steps[j].self ? steps[j] : null;
       if (!prev || !cands.some(function (p) { return p.emp === prev.by; })) return out('signing', i, cands);
       step.status = 'done'; step.by = prev.by; step.at = prev.at; step.dup = true;
       dups.push({ index: i, role: step.role, by: prev.by });
@@ -1032,6 +1034,7 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
       var back = step.gate === 'unit_head' ? up.chain[0] : step.gate ? step.role : 'fin_head';
       skips.push({ role: step.role, next: back, lost: true });
       steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, back, up.unit, of, ctx) : apvNewStep_(back, of, ctx));
+      lapsedAt = i + 1;
       continue;
     }
     var sk = { role: step.role, next: null };

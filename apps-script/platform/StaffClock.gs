@@ -78,6 +78,9 @@ var CLK_MSG = {
   NAME_TOO_LONG: '姓名最多 20 個字（打卡系統的限制）',
   NAME_CLASH_UNIT: '這個單位已經有同名的在職同仁，請在姓名後加註（例如「姓名-B」）區分',
   NAME_CLASH_UNCLAIMED: '名單上已有同名、還沒認領的人，請在姓名後加註（例如「姓名-B」）區分',
+  // 店長／可新增同仁的人按「新增同仁」撞到全名單同名、還沒開通的人時用（staffCreateByUnit 專用；改名、候選新人建檔仍用上面那句）。
+  // 畫面用語與系統標籤逐字一致：登入頁「第一次使用」、我的資料→「待審核」。人資在同仁名單對「還沒開通」的人沒有「改資料」，所以不承諾人資能代調單位
+  NAME_CLASH_UNCLAIMED_ADD: '名單上已經有同名、還沒開通的同仁。如果是同一個人，不用重新新增：請他本人在登入頁按「第一次使用」，單位選本單位，送出後再請店長到「我的資料」的「待審核」按通過（不確定是不是同一個人，請洽人資）。如果是另一位同名的人，才在姓名後加註（例如「姓名-B」）區分',
   PHONE: '手機要是 09 開頭的 10 碼數字',
   HIRE_DATE: '到職日格式要是 YYYY-MM-DD，且要是有效的日期',
   UNIT_REQUIRED: '請選擇單位',
@@ -748,7 +751,8 @@ function handleStaffCreateByUnit_(token, payload) {
   var today = clkTodayOf_(d);
   if (!clkValidYmd_(hire) || hire < '2000-01-01' || hire > clkAddDays_(today, CLK_LEAVE_FWD_DAYS)) return clkErr_('bad_input', CLK_MSG.HIRE_DATE);
   var clash = clkNameClash_(name, o.unit, '');
-  if (clash) return clash;
+  // 只換提示文字：同名還沒開通的人，教他走「第一次使用→待審核」；錯誤碼、擋不擋都不變
+  if (clash) return clash.error === CLK_MSG.NAME_CLASH_UNCLAIMED ? clkErr_('duplicate_name', CLK_MSG.NAME_CLASH_UNCLAIMED_ADD) : clash;
 
   var n = stfMaxEmpNum_() + 1;
   if (n > 999) return clkErr_('full', CLK_MSG.FULL);
@@ -855,6 +859,30 @@ function clkLeaveBlocks_(empNo) {
     }
   } catch (e) { /* 踢人失敗不影響擋下 */ }
   return CLK_MSG.LEFT;
+}
+
+/** 是不是店長／值班主管：職稱店長或廠長、兼任店長，或打卡端標成值班主管（已確認的對照）。只回是/否 */
+function clkIsStoreLead_(s) {
+  if (STF_STORE_HEAD_TITLES.indexOf(stfStr_(s.values[STF_COL.title])) !== -1) return true;
+  if (typeof permActingUnitsOf_ === 'function' && permActingUnitsOf_(s.emp).length) return true;
+  return clkMaps_().some(function (m) {
+    return m.emp_no === s.emp && m.state === 'confirmed' && stfStr_(m.duty_mgr).toUpperCase() === 'TRUE';
+  });
+}
+
+/**
+ * 離職／停用時「系統不會全部幫你做」的提醒資料（docs/personnel/spec.md「離職提醒」）。純讀取、不寫任何東西。
+ * 權限與登記離職同一套（clkLeaveTarget_）；只回件數與是/否，不回單號、內容或送件人。
+ * pending_self_sign＝要他本人簽名的件數、pending_sign＝其他輪到他簽的件數；兩個都是 null 表示表單簽核還沒建表。
+ */
+function handleStaffLeaveChecklist_(token, payload) {
+  // 唯讀 action 不上鎖：分頁沒備齊時不能讓 clkReady_ 順手建表（同 apvLeaveInfo_）
+  if (!stfSheetsReady_() || !clkSheetsReady_() || !clkStaffExtraReady_() || clkHeaderProblem_()) return clkErr_('setup_failed', '打卡分頁還沒備齊');
+  var t = clkLeaveTarget_(token, payload);
+  if (!t.ok) return t;
+  var n = typeof apvPendingSignCounts_ === 'function' ? apvPendingSignCounts_(t.s.emp) : null;
+  return { ok: true, data: { emp_no: t.s.emp, pending_self_sign: n ? n.self : null, pending_sign: n ? n.other : null,
+    store_lead: clkIsStoreLead_(t.s) } };
 }
 
 function handleStaffLeaveCancel_(token, payload) {

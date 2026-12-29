@@ -19,6 +19,7 @@ TESTS=(
   e2e_t12_mobile_width.py
   e2e_t13_approvals.py
   e2e_apv_travel_front.py
+  e2e_apv_adv_cost_unit.py
   e2e_t13_storeops.py
   e2e_t14_cashbook.py
   e2e_t15_regions.py
@@ -41,7 +42,12 @@ TESTS=(
   e2e_t32_mobile_icons.py
   e2e_t33_mobile_dialog.py
   e2e_t34_mobile_residual.py
+  e2e_t35_leave_checklist.py
+  e2e_t35_mobile_apps_fav.py
   e2e_mobile_bars.py
+  e2e_eng_live.py
+  e2e_eng_forms.py
+  e2e_eng_hv_items.py
 )
 
 for i in "${!TESTS[@]}"; do

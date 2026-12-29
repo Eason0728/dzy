@@ -111,8 +111,8 @@ function run(staff, extra) {
 const has = (res, p) => res.perms.indexOf(p) !== -1;
 
 // ===== T1-1 =====
-ok(eq(P.PERM_GRANTABLE, ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write', 'platform.staff', 'platform.users', 'platform.permmap', 'store.void', 'att.extra', 'att.void', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase', 'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write', 'platform.eval-manage', 'platform.eval-brand', 'platform.eval-all', 'platform.eval-admin', 'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank', 'platform.insp-void', 'platform.remit', 'platform.mktplan-view', 'platform.mktplan-edit', 'platform.aihelp']), 'PERM_GRANTABLE 與契約一致（2026-12-22 年度計畫 platform.mktplan-view／edit；2026-11-18 匯款清單 platform.remit；2026-11-02 加 AI 小幫手管理 platform.aihelp；2026-10-27 營運巡檢五碼；2026-10-26 績效評核四碼；含營運系統新增的 store.void、att.extra，薪酬系統 payroll.write，收支管理 cashbook.write，2026-10-26 加公告管理 platform.bulletin 共 14 碼）');
-ok(eq(P.PERM_LOCKED, ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp']), 'PERM_LOCKED 與契約一致（七碼，2026-11-02 加 AI 小幫手管理；2026-10-19 加薪酬系統；2026-10-26 公告管理不鎖；2026-10-27 收支管理改回不鎖）');
+ok(eq(P.PERM_GRANTABLE, ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write', 'platform.staff', 'platform.users', 'platform.permmap', 'store.void', 'att.extra', 'att.void', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase', 'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write', 'platform.eval-manage', 'platform.eval-brand', 'platform.eval-all', 'platform.eval-admin', 'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank', 'platform.insp-void', 'platform.remit', 'platform.mktplan-view', 'platform.mktplan-edit', 'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin', 'platform.aihelp']), 'PERM_GRANTABLE 與契約一致（2026-12-25 加新店工程三碼 platform.eng-edit／eng-ops／eng-fin，插在 platform.aihelp 前；2026-12-22 年度計畫 platform.mktplan-view／edit；2026-11-18 匯款清單 platform.remit；2026-11-02 加 AI 小幫手管理 platform.aihelp；2026-10-27 營運巡檢五碼；2026-10-26 績效評核四碼；含營運系統新增的 store.void、att.extra，薪酬系統 payroll.write，收支管理 cashbook.write，2026-10-26 加公告管理 platform.bulletin 共 14 碼）');
+ok(eq(P.PERM_LOCKED, ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp', 'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin']), 'PERM_LOCKED 與契約一致（十碼，2026-12-25 加新店工程三碼；2026-11-02 加 AI 小幫手管理；2026-10-19 加薪酬系統；2026-10-26 公告管理不鎖；2026-10-27 收支管理改回不鎖）');
 ok(P.PERM_LOCKED.indexOf('platform.bulletin') === -1 && P.PERM_GRANTABLE.indexOf('platform.bulletin') !== -1, '公告管理可給、不在鎖碼（人資主管可在個別例外給）');
 ok(r0.ok === true && r0.rules_seeded === 37 && r0.stores_seeded === 5, 'permInit_ admin：空庫建表＋37 條規則＋5 筆對照（2026-11-18 匯款清單 platform.remit、2026-10-20 加 am／fm／rdd 六條、10-24 加收支管理、10-26 加公告管理六條）', r0);
 ok(eq(r0.created, ['perm_map', 'perm_ex', 'perm_store_map', 'perm_audit']), '四張分頁都建出來', r0.created);
@@ -200,8 +200,9 @@ ok(dbInit.sheets.perm_audit._data[0].join('|') === 'at|by|emp_no|added|removed|c
 // ===== 總部 =====
 {
   const cases = [
-    ['ops', 'hs', ['audit.read']], ['mgmt', 'hs', ['audit.read', 'audit.write']], ['fin', 'hm', ['audit.read', 'audit.write', 'cashbook.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.purchase', 'platform.remit', 'pnl.write', 'transfer.write']],
-    ['hr', 'hs', ['dorm.read', 'dorm.write', 'platform.staff']], ['hr', 'hm', ['dorm.read', 'dorm.write', 'platform.bulletin', 'platform.permmap', 'platform.staff']]
+    // 2026-12-25 主管指示：人資部、管理部的同仁／總監也衍生 payroll.write＋payroll.admin（PERM_PAYROLL_ALL_DEPTS）
+    ['ops', 'hs', ['audit.read']], ['mgmt', 'hs', ['audit.read', 'audit.write', 'payroll.admin', 'payroll.write']], ['fin', 'hm', ['audit.read', 'audit.write', 'cashbook.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.purchase', 'platform.remit', 'pnl.write', 'transfer.write']],
+    ['hr', 'hs', ['dorm.read', 'dorm.write', 'payroll.admin', 'payroll.write', 'platform.staff']], ['hr', 'hm', ['dorm.read', 'dorm.write', 'payroll.admin', 'payroll.write', 'platform.bulletin', 'platform.permmap', 'platform.staff']]
   ];
   for (const [dept, title, expect] of cases) {
     const r = run({ brand: 'dzy', unit: 'dzy-hq', dept, title });
@@ -231,8 +232,11 @@ ok(dbInit.sheets.perm_audit._data[0].join('|') === 'at|by|emp_no|added|removed|c
   ok(has(rm, 'payroll.write') && has(rm, 'payroll.admin'), '財務部：remove 例外拿不掉薪酬（Eason：關不掉）', rm.perms);
   const xh = run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm', extra_depts: ['fin:hm'] });
   ok(has(xh, 'payroll.write') && has(xh, 'payroll.admin'), '兼任財務部總監也有', xh.perms);
-  const no = [run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' }), run({ brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hm' }), run({ unit: 'mala-gf', title: 'sm' }), run({ status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' })];
-  ok(no.every((r) => !has(r, 'payroll.admin') && !has(r, 'payroll.write')), '資訊／人資總監／店長／停用的財務同仁都沒有薪酬', no.map((r) => r.perms));
+  // 2026-12-25 主管指示：人資總監改成有（PERM_PAYROLL_ALL_DEPTS；細項見 test/perm-pack-1225.mock.test.mjs），這裡改驗資訊部總監
+  const no = [run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hs' }), run({ brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }), run({ unit: 'mala-gf', title: 'sm' }), run({ status: 'disabled', brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' })];
+  ok(no.every((r) => !has(r, 'payroll.admin') && !has(r, 'payroll.write')), '資訊同仁／資訊總監／店長／停用的財務同仁都沒有薪酬', no.map((r) => r.perms));
+  const hrHm = run({ brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hm' });
+  ok(has(hrHm, 'payroll.write') && has(hrHm, 'payroll.admin') && hrHm.sources.some((x) => x.perm === 'payroll.admin' && x.source === 'hr'), '人資總監：有薪酬全部門市、來源 hr（主管 2026-12-25 指示）', hrHm.sources);
   ok(P.permPayrollAll_(['payroll.write', 'payroll.admin']) && P.permPayrollAll_(['*']) && !P.permPayrollAll_(['payroll.write', 'payroll.store@CF']) && !P.permPayrollAll_(null), 'permPayrollAll_：* 或 payroll.admin 才算全部門市');
   ok(P.PERM_GRANTABLE.indexOf('payroll.admin') === -1, 'payroll.admin 不在可給清單（只由財務部身分衍生）');
 }

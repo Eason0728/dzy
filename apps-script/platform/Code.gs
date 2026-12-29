@@ -24,7 +24,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   // 2026-11-06：新進同仁自行申請帳號（docs/self-apply/spec.md）；applySubmit／applyStatus 登入前不帶 token（同 claimLookup／claimSubmit）
   'applySubmit', 'applyStatus', 'applyApprove', 'applyReject',
   // 2026-10-13：員工名單統一（StaffClock.gs，契約 docs/personnel/master-data/api.md）；內部函式（結尾底線）不在這裡
-  'staffCreateByUnit', 'staffLeave', 'staffLeaveCancel', 'staffRename', 'staffReinstate', 'staffUnitList',
+  'staffCreateByUnit', 'staffLeave', 'staffLeaveCancel', 'staffLeaveChecklist', 'staffRename', 'staffReinstate', 'staffUnitList',
   'clockMapBuild', 'clockMapList', 'clockMapDecide', 'clockCandidateCreate', 'clockCandidateDismiss',
   'clockOutboxRetry', 'clockOutboxCancel', 'clockSetHome', 'clockOldHomeDecide', 'clockLink', 'clockJobStatus', 'clockAlerts', 'svcDirectory',
   // 2026-10-14：第 4 段，總部在主店補建打卡帳號（no_home_map 異常列）
@@ -61,6 +61,8 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'apvSalaryPaidList', 'apvSalaryPaidMark', 'apvSalaryPaidUnmark',
   // 2026-12-13 差旅餐費（Approvals.gs 第 13 節）。apvTravelCfgGet／apvTravelQuote 是讀取（不寫表），apvTravelCfgSave 寫入（上鎖、只有 admin）；apvTravelAuth_／GeoPrep_／GeoPut_／SnapPut_ 是 jobs 專用，不在這裡
   'apvTravelCfgGet', 'apvTravelCfgSave', 'apvTravelQuote',
+  // 2026-12-28 個人代墊費用歸屬單位（Approvals.gs 第 2b 節，docs/approvals/adv-cost-unit.md）：可選單位，純讀取
+  'apvCostUnits',
   // 2026-12-14 個人代墊月底彙整清單（ApprovalAdvMonthly.gs；docs/approvals/adv-matrix.md）。List／Get 是讀取，Decide／Resend 寫入（上鎖）；產生清單 apvAdvMonthlyRun_ 是 jobs 專用，不在這裡
   'apvAdvMonthlyList', 'apvAdvMonthlyGet', 'apvAdvMonthlyDecide', 'apvAdvMonthlyResend',
   // 2026-10-18：門市營運系統（StoreOps.gs）；永遠不可列進 minikit readActions 與 dryrun READ_ACTIONS
@@ -87,6 +89,29 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   'inspSetup', 'inspMe', 'inspList', 'inspGet', 'inspSubmit', 'inspVoid', 'inspBankGet', 'inspBankSave',
   // 2026-12-22：行銷部門年度計畫（MktPlan.gs）。mktplanMeta／mktplanGet／mktplanHistory 讀取；mktplanSetup／mktplanCreate／mktplanCellSave／mktplanImport 寫入（mktWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）
   'mktplanSetup', 'mktplanMeta', 'mktplanGet', 'mktplanHistory', 'mktplanCreate', 'mktplanCellSave', 'mktplanImport',
+  // 2026-12-25：工程部門新店工程（Eng.gs；docs/eng/spec.md B 節）。讀取 10 支（engMe／engProjectList／engProjectGet／engTodoList／engTplGet／engHvTplGet／engDocFolders／engDocList／engAlerts／engHistory），其餘寫入（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 檔案用的全域函式（EngFiles.gs 內結尾底線的 engFile*_ 與 engFilesCheck_／engFilesBind_）刻意不在這裡，也不可加進來
+  'engMe', 'engProjectList', 'engProjectGet', 'engTodoList', 'engTplGet', 'engDocFolders',
+  'engDocList', 'engAlerts', 'engHistory', 'engSetup', 'engProjectCreate', 'engProjectSave',
+  'engProjectVoid', 'engStationPlan', 'engStationDone', 'engTodoSave', 'engTodoCheck', 'engTodoVoid',
+  'engTplSave', 'engTplImport', 'engChangeCreate', 'engChangeSave', 'engChangeSign', 'engChangeNotify',
+  'engChangeDone', 'engChangeVoid', 'engBillAdd', 'engBillVoid', 'engDiarySave', 'engDiaryVoid',
+  'engHvStart', 'engHvItemSave', 'engHvItemVoid', 'engHvItemCheck', 'engDefectFix', 'engDefectRecheck',
+  'engHvTplGet', 'engHvTplSave',
+  'engDocAdd', 'engDocSave', 'engDocVoid', 'engGoLive', 'engPurgeTest', 'engPmSave',
+  // 2026-12-26：工程部門第二批（報修派工＋廠商；docs/eng/spec-batch2.md 5.0～5.3）。讀取 6 支（engExtMe／engExtAlerts／engVendorList／engVendorGet／engRepairList／engRepairGet），寫入 14 支（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // 第三批（費用）、第四批（設備）的 action 各自上線時再加。⚠ 底線結尾的函式（engExtFileReadable_ 等）刻意不在這裡，也不可加進來
+  'engExtMe', 'engExtAlerts', 'engExtSetup', 'engExtGoLive', 'engExtPurge', 'engExtSettingSave',
+  'engVendorList', 'engVendorGet', 'engVendorSave', 'engVendorOff', 'engVendorQuoteAdd', 'engVendorQuoteVoid',
+  'engRepairList', 'engRepairGet', 'engRepairCreate', 'engRepairSave', 'engRepairStep', 'engRepairBack', 'engRepairNote', 'engRepairVoid',
+  // 2026-12-26：工程部門第三批（加盟店費用與對帳單；docs/eng/spec-batch2.md 5.4）。讀取 5 支（engPriceList／engFeeList／engFeeGet／engStmtList／engStmtGet），寫入 10 支（engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 每月產生對帳單的排程函式（EngFee.gs 的 engFeeMonthJob_）由 kit 直接呼叫，刻意不在這裡，也不可加進來
+  'engPriceList', 'engPriceSave', 'engPriceSet', 'engPriceVoid',
+  'engFeeList', 'engFeeGet', 'engFeeSave', 'engFeeSign', 'engFeeVoid',
+  'engStmtList', 'engStmtGet', 'engStmtGenerate', 'engStmtConfirm', 'engStmtVoid', 'engStmtPay',
+  // 2026-12-26：工程部門第四批（設備與保養；docs/eng/spec-batch2.md 5.5）。讀取 2 支（engEquipList／engEquipGet），寫入 4 支（engEquipSave／engEquipRetire／engMaintAdd／engMaintVoid；engWithLock_ 自己上鎖，不列 MUTATING_ACTIONS）。
+  // ⚠ 報修連設備用的 engEquipCheck_、首頁提醒用的 engEquipAlerts_ 都是底線函式，刻意不在這裡，也不可加進來
+  'engEquipList', 'engEquipGet', 'engEquipSave', 'engEquipRetire', 'engMaintAdd', 'engMaintVoid',
   // 2026-11-02：AI 小幫手管理（AiHelp.gs；docs/ai-helper/spec.md §8）。寫入由 AiHelp.gs aihWithLock_ 自己上鎖，不列 MUTATING_ACTIONS。
   // ⚠ 給 Mac mini node 路由用的全域函式（AiHelp.gs 內結尾底線那 8 支）刻意不在這裡，也不可加進來（test/ai-help.mock.test.mjs 會比對 Code.gs 全文）
   'aihSetup', 'aihKbList', 'aihKbSave', 'aihKbImport', 'aihKbHist', 'aihPendingList', 'aihPendingSet', 'aihUsage', 'aihLogList', 'aihPauseSet',
@@ -100,7 +125,7 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
 // ③ 內部（含它呼叫到的所有函式）完全不呼叫 UrlFetchApp——會去問 Google 或外部的慢請求不准進來，免得拖住同一批的其他筆。
 // 不收：寫入、ssoTicket／svc* 這類有副作用或給機器用的、batchRead 自己（不准巢狀）。
 var CODE_BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList'];
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];
 var CODE_BATCH_MAX = 20;
 var CODE_BATCH_MSG_TOO_MANY = '一次最多讀取 20 筆';
 var CODE_MSG_BAD_REQUEST = '請求格式錯誤';
@@ -243,6 +268,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'staffCreateByUnit': return handleStaffCreateByUnit_(token, payload);
     case 'staffLeave': return handleStaffLeave_(token, payload);
     case 'staffLeaveCancel': return handleStaffLeaveCancel_(token, payload);
+    case 'staffLeaveChecklist': return handleStaffLeaveChecklist_(token, payload);
     case 'staffRename': return handleStaffRename_(token, payload);
     case 'staffReinstate': return handleStaffReinstate_(token, payload);
     case 'staffUnitList': return handleStaffUnitList_(token, payload);
@@ -302,6 +328,7 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'apvSetup': return handleApvSetup_(token);
     case 'apvThresholdSave': return handleApvThresholdSave_(token, payload);
     case 'apvRoutePreview': return handleApvRoutePreview_(token, payload);
+    case 'apvCostUnits': return handleApvCostUnits_(token);
     case 'apvMine': return handleApvMine_(token, payload);
     case 'apvTodo': return handleApvTodo_(token);
     case 'apvGet': return handleApvGet_(token, payload);
@@ -394,6 +421,95 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'mktplanCreate': return handleMktplanCreate_(token, payload);
     case 'mktplanCellSave': return handleMktplanCellSave_(token, payload);
     case 'mktplanImport': return handleMktplanImport_(token, payload);
+    // 2026-12-25：工程部門新店工程（Eng.gs）。每支自己驗權限；寫入自己上鎖（engWithLock_）
+    case 'engMe': return handleEngMe_(token, payload);
+    case 'engProjectList': return handleEngProjectList_(token, payload);
+    case 'engProjectGet': return handleEngProjectGet_(token, payload);
+    case 'engTodoList': return handleEngTodoList_(token, payload);
+    case 'engTplGet': return handleEngTplGet_(token);
+    case 'engDocFolders': return handleEngDocFolders_(token);
+    case 'engDocList': return handleEngDocList_(token, payload);
+    case 'engAlerts': return handleEngAlerts_(token);
+    case 'engHistory': return handleEngHistory_(token, payload);
+    case 'engSetup': return handleEngSetup_(token);
+    case 'engProjectCreate': return handleEngProjectCreate_(token, payload);
+    case 'engProjectSave': return handleEngProjectSave_(token, payload);
+    case 'engProjectVoid': return handleEngProjectVoid_(token, payload);
+    case 'engStationPlan': return handleEngStationPlan_(token, payload);
+    case 'engStationDone': return handleEngStationDone_(token, payload);
+    case 'engTodoSave': return handleEngTodoSave_(token, payload);
+    case 'engTodoCheck': return handleEngTodoCheck_(token, payload);
+    case 'engTodoVoid': return handleEngTodoVoid_(token, payload);
+    case 'engTplSave': return handleEngTplSave_(token, payload);
+    case 'engPmSave': return handleEngPmSave_(token, payload);
+    case 'engTplImport': return handleEngTplImport_(token, payload);
+    case 'engChangeCreate': return handleEngChangeCreate_(token, payload);
+    case 'engChangeSave': return handleEngChangeSave_(token, payload);
+    case 'engChangeSign': return handleEngChangeSign_(token, payload);
+    case 'engChangeNotify': return handleEngChangeNotify_(token, payload);
+    case 'engChangeDone': return handleEngChangeDone_(token, payload);
+    case 'engChangeVoid': return handleEngChangeVoid_(token, payload);
+    case 'engBillAdd': return handleEngBillAdd_(token, payload);
+    case 'engBillVoid': return handleEngBillVoid_(token, payload);
+    case 'engDiarySave': return handleEngDiarySave_(token, payload);
+    case 'engDiaryVoid': return handleEngDiaryVoid_(token, payload);
+    case 'engHvTplGet': return handleEngHvTplGet_(token);
+    case 'engHvTplSave': return handleEngHvTplSave_(token, payload);
+    case 'engHvStart': return handleEngHvStart_(token, payload);
+    case 'engHvItemSave': return handleEngHvItemSave_(token, payload);
+    case 'engHvItemVoid': return handleEngHvItemVoid_(token, payload);
+    case 'engHvItemCheck': return handleEngHvItemCheck_(token, payload);
+    case 'engDefectFix': return handleEngDefectFix_(token, payload);
+    case 'engDefectRecheck': return handleEngDefectRecheck_(token, payload);
+    case 'engDocAdd': return handleEngDocAdd_(token, payload);
+    case 'engDocSave': return handleEngDocSave_(token, payload);
+    case 'engDocVoid': return handleEngDocVoid_(token, payload);
+    case 'engGoLive': return handleEngGoLive_(token, payload);
+    case 'engPurgeTest': return handleEngPurgeTest_(token, payload);
+    // 2026-12-26：工程部門第二批（報修派工＋廠商）。EngExt.gs 一定在；廠商、報修的 handler 在別的檔，檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engExtMe': return handleEngExtMe_(token, payload);
+    case 'engExtAlerts': return handleEngExtAlerts_(token);
+    case 'engExtSetup': return handleEngExtSetup_(token, payload);
+    case 'engExtGoLive': return handleEngExtGoLive_(token, payload);
+    case 'engExtPurge': return handleEngExtPurge_(token, payload);
+    case 'engExtSettingSave': return handleEngExtSettingSave_(token, payload);
+    case 'engVendorList': return typeof handleEngVendorList_ === 'function' ? handleEngVendorList_(token, payload) : codeExtMissing_();
+    case 'engVendorGet': return typeof handleEngVendorGet_ === 'function' ? handleEngVendorGet_(token, payload) : codeExtMissing_();
+    case 'engVendorSave': return typeof handleEngVendorSave_ === 'function' ? handleEngVendorSave_(token, payload) : codeExtMissing_();
+    case 'engVendorOff': return typeof handleEngVendorOff_ === 'function' ? handleEngVendorOff_(token, payload) : codeExtMissing_();
+    case 'engVendorQuoteAdd': return typeof handleEngVendorQuoteAdd_ === 'function' ? handleEngVendorQuoteAdd_(token, payload) : codeExtMissing_();
+    case 'engVendorQuoteVoid': return typeof handleEngVendorQuoteVoid_ === 'function' ? handleEngVendorQuoteVoid_(token, payload) : codeExtMissing_();
+    case 'engRepairList': return typeof handleEngRepairList_ === 'function' ? handleEngRepairList_(token, payload) : codeExtMissing_();
+    case 'engRepairGet': return typeof handleEngRepairGet_ === 'function' ? handleEngRepairGet_(token, payload) : codeExtMissing_();
+    case 'engRepairCreate': return typeof handleEngRepairCreate_ === 'function' ? handleEngRepairCreate_(token, payload) : codeExtMissing_();
+    case 'engRepairSave': return typeof handleEngRepairSave_ === 'function' ? handleEngRepairSave_(token, payload) : codeExtMissing_();
+    case 'engRepairStep': return typeof handleEngRepairStep_ === 'function' ? handleEngRepairStep_(token, payload) : codeExtMissing_();
+    case 'engRepairBack': return typeof handleEngRepairBack_ === 'function' ? handleEngRepairBack_(token, payload) : codeExtMissing_();
+    case 'engRepairNote': return typeof handleEngRepairNote_ === 'function' ? handleEngRepairNote_(token, payload) : codeExtMissing_();
+    case 'engRepairVoid': return typeof handleEngRepairVoid_ === 'function' ? handleEngRepairVoid_(token, payload) : codeExtMissing_();
+    // 2026-12-26：工程部門第三批（加盟店費用與對帳單，EngFee.gs）。檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engPriceList': return typeof handleEngPriceList_ === 'function' ? handleEngPriceList_(token, payload) : codeExtMissing_();
+    case 'engPriceSave': return typeof handleEngPriceSave_ === 'function' ? handleEngPriceSave_(token, payload) : codeExtMissing_();
+    case 'engPriceSet': return typeof handleEngPriceSet_ === 'function' ? handleEngPriceSet_(token, payload) : codeExtMissing_();
+    case 'engPriceVoid': return typeof handleEngPriceVoid_ === 'function' ? handleEngPriceVoid_(token, payload) : codeExtMissing_();
+    case 'engFeeList': return typeof handleEngFeeList_ === 'function' ? handleEngFeeList_(token, payload) : codeExtMissing_();
+    case 'engFeeGet': return typeof handleEngFeeGet_ === 'function' ? handleEngFeeGet_(token, payload) : codeExtMissing_();
+    case 'engFeeSave': return typeof handleEngFeeSave_ === 'function' ? handleEngFeeSave_(token, payload) : codeExtMissing_();
+    case 'engFeeSign': return typeof handleEngFeeSign_ === 'function' ? handleEngFeeSign_(token, payload) : codeExtMissing_();
+    case 'engFeeVoid': return typeof handleEngFeeVoid_ === 'function' ? handleEngFeeVoid_(token, payload) : codeExtMissing_();
+    case 'engStmtList': return typeof handleEngStmtList_ === 'function' ? handleEngStmtList_(token, payload) : codeExtMissing_();
+    case 'engStmtGet': return typeof handleEngStmtGet_ === 'function' ? handleEngStmtGet_(token, payload) : codeExtMissing_();
+    case 'engStmtGenerate': return typeof handleEngStmtGenerate_ === 'function' ? handleEngStmtGenerate_(token, payload) : codeExtMissing_();
+    case 'engStmtConfirm': return typeof handleEngStmtConfirm_ === 'function' ? handleEngStmtConfirm_(token, payload) : codeExtMissing_();
+    case 'engStmtVoid': return typeof handleEngStmtVoid_ === 'function' ? handleEngStmtVoid_(token, payload) : codeExtMissing_();
+    case 'engStmtPay': return typeof handleEngStmtPay_ === 'function' ? handleEngStmtPay_(token, payload) : codeExtMissing_();
+    // 2026-12-26：工程部門第四批（設備與保養，EngEquip.gs）。檔案還沒進來時回「還沒部署」，不讓整個後端壞掉
+    case 'engEquipList': return typeof handleEngEquipList_ === 'function' ? handleEngEquipList_(token, payload) : codeExtMissing_();
+    case 'engEquipGet': return typeof handleEngEquipGet_ === 'function' ? handleEngEquipGet_(token, payload) : codeExtMissing_();
+    case 'engEquipSave': return typeof handleEngEquipSave_ === 'function' ? handleEngEquipSave_(token, payload) : codeExtMissing_();
+    case 'engEquipRetire': return typeof handleEngEquipRetire_ === 'function' ? handleEngEquipRetire_(token, payload) : codeExtMissing_();
+    case 'engMaintAdd': return typeof handleEngMaintAdd_ === 'function' ? handleEngMaintAdd_(token, payload) : codeExtMissing_();
+    case 'engMaintVoid': return typeof handleEngMaintVoid_ === 'function' ? handleEngMaintVoid_(token, payload) : codeExtMissing_();
     // 2026-11-02：AI 小幫手管理（AiHelp.gs）。寫入自己上鎖
     case 'aihSetup': return handleAihSetup_(token);
     case 'aihKbList': return handleAihKbList_(token, payload);
@@ -411,6 +527,11 @@ function dispatchAction_(action, token, payload, ipHash) {
       // 理論上到不了這裡（上面白名單已擋），留著防呆
       return { ok: false, error: CODE_MSG_UNKNOWN_ACTION };
   }
+}
+
+/** 分派到的 handler 所在的檔案還沒部署（例：後端先上了登記、EngVendor.gs／EngRepair.gs 還沒進來）：回明確的錯誤碼，不拋例外、不讓整個後端載入失敗 */
+function codeExtMissing_() {
+  return { ok: false, error: CODE_MSG_UNKNOWN_ACTION, code: 'not_deployed' };
 }
 
 /**

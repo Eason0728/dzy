@@ -381,10 +381,14 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   const fin = mk('財務戊', { brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' });
   const hr = mk('人資己', { brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hs' });
   const wr = mk('純寫庚', { brand: 'mala', unit: 'mala-gf', title: 'pt' });
+  const osvW = mk('區督導填單辛', { brand: 'mzt', unit: 'mzt-hq', title: 'osv' });   // 2026-12-25：區督導保留填寫、範圍只有自己品牌
+  const smW = mk('店長填單壬', { brand: 'mala', unit: 'mala-gf', title: 'sm' });
   const ini = sb.permInit_({ role: 'admin', id: 'u001' });
   ok(ini.ok === true, '11 前置：permInit_ 建表', ini);
   // 純 write：只靠個別例外給 audit.write（沒有 audit.read）
   sheets.perm_ex.appendRow(['X001', wr.emp, 'audit.write', 'add', '', '測試', 'TRUE', '', 'u001', '', '']);
+  sheets.perm_ex.appendRow(['X002', osvW.emp, 'audit.write', 'add', '', '測試', 'TRUE', '', 'u001', '', '']);
+  sheets.perm_ex.appendRow(['X003', smW.emp, 'audit.write', 'add', '', '測試', 'TRUE', '', 'u001', '', '']);
   turnOn(sb);
 
   // 對照組：開關開了之後，系統帳號行為逐字不變
@@ -408,6 +412,19 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   ok(wrR.ok && wrR.filterNode === null && wrR.secret === SECRETS.auditWrite, '11h: 純 audit.write 的同仁（例外給）→ 讀取回 null（write 視同 read，scope all）', wrR);
   const wrMe = post(sb, 'me', {}, wr.token);
   ok(wrMe.data.perms.indexOf('audit.read') !== -1 && wrMe.data.perms.indexOf('audit.write') !== -1 && wrMe.data.audit_scope === 'all', '11h2: audit.write 存在時 perms 也補 audit.read、audit_scope=all', wrMe.data);
+  // 2026-12-25 主管指示（C1ALT）：有 audit.write 又有 audit.read.brand／own 的人＝範圍受限的填單者——讀寫都照自己品牌／自己店，不補 audit.read
+  ok(wrR.scope === '*' && finR.scope === '*', "11h3: 範圍全部的人 audit 授權帶 scope '*'（proxy-hook 照舊放行寫入）", [wrR.scope, finR.scope]);
+  const owR = sb.proxyAuthorize_(osvW.token, 'audit', 'getAll');
+  ok(owR.ok && JSON.stringify(owR.filterNode) === '["mzt-gf","mzt-js","mzt-lzl"]' && JSON.stringify(owR.scope) === '["mzt-gf","mzt-js","mzt-lzl"]' && owR.secret === SECRETS.auditWrite, '11h4: 區督導有填寫 → 讀取照自己品牌裁（filterNode 陣列）、scope 同一份、write 碼', owR);
+  const owW = sb.proxyAuthorize_(osvW.token, 'audit', 'submitOpsAudit');
+  ok(owW.ok && owW.isWrite === true && JSON.stringify(owW.scope) === '["mzt-gf","mzt-js","mzt-lzl"]', '11h5: 區督導寫入放行到 hook，scope＝自己品牌（別品牌的店由 mini 的 proxy-hook.js 擋）', owW);
+  const owMe = post(sb, 'me', {}, osvW.token);
+  ok(owMe.data.perms.indexOf('audit.write') !== -1 && owMe.data.perms.indexOf('audit.read') === -1 && JSON.stringify(owMe.data.audit_scope) === '["mzt-gf","mzt-js","mzt-lzl"]', '11h6: 區督導 me：有 audit.write、沒有補 audit.read、audit_scope＝自己品牌', owMe.data);
+  const swR = sb.proxyAuthorize_(smW.token, 'audit', 'markRest');
+  const swMe = post(sb, 'me', {}, smW.token).data;
+  ok(swR.ok && swR.scope === '*' && swR.filterNode === null && swMe.audit_scope === 'all' && swMe.perms.indexOf('audit.read') !== -1, "11h7: 店長另有 audit.write 例外 → 照改動前全部（scope '*'、補 audit.read；只有區經理／區督導／品牌總監收範圍）", [swR, swMe]);
+  const lr = sb.proxyAuthorize_(tokenOf(sb, 'lead1', PW.lead), 'audit', 'getAll');
+  ok(JSON.stringify(lr.scope) === '["sxl-gf"]' && sb.proxyAuthorize_(tokenOf(sb, 'acc1', PW.acc), 'audit', 'getAll').scope === '*', "11h8: 系統帳號店長 scope [自己節點]、會計 '*'");
   const hrD = sb.proxyAuthorize_(hr.token, 'dorm', 'list');
   ok(hrD.ok && hrD.filterNode === null && hrD.secret === SECRETS.dormWrite, '11i: 人資同仁 dorm.list → 不裁切（dorm 照舊）', hrD);
   ok(sb.proxyAuthorize_(hr.token, 'audit', 'getAll').code === 'FORBIDDEN', '11i2: 人資同仁沒有稽核權限 → FORBIDDEN');
@@ -537,11 +554,16 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   const hrStaff = mkStaff(sb, boss, '人資同仁壬', { brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hs' });
   ok(sb.permInit_({ role: 'admin', id: 'u001' }).ok === true, '13 前置：permInit_');
   turnOn(sb);
-  ok(sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l: 人資主管預設沒有薪酬權限 → FORBIDDEN');
+  // 2026-12-25 主管指示：人資部、管理部（同仁＋總監，含兼任）比照財務部＝薪酬全部門市（Perms.gs PERM_PAYROLL_ALL_DEPTS）
+  { const r = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*' && r.secret === PAY, "13l: 人資主管不用例外就有薪酬權限、scope '*'（主管 2026-12-25 指示）", r); }
+  { const itHead = mkStaff(sb, boss, '資訊總監甲', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }); ok(sb.proxyAuthorize_(itHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l2: 其他部門總監（資訊部）照舊 FORBIDDEN'); }
+  { const mg = mkStaff(sb, boss, '管理同仁乙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'hs' }); const r = sb.proxyAuthorize_(mg.token, 'payroll', 'payroll_calc'); ok(r.ok && r.isWrite && r.scope === '*', "13l3: 管理部同仁 → 讀寫都過、scope '*'", r); }
+  { const ceo = mkStaff(sb, boss, '執行長丙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'ceo' }); const r = sb.proxyAuthorize_(ceo.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*', "13l4: 主要部門管理部的執行長 → 放行、scope '*'（主管 2026-12-25：管理部全部職稱）", r); }
+  { const ceo2 = mkStaff(sb, boss, '執行長丁', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'ceo' }); ok(sb.proxyAuthorize_(ceo2.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l5: 主要部門不是財務／人資／管理部、沒兼任的執行長（假設組合）照舊 FORBIDDEN'); }
   sheets.perm_ex.appendRow(['X901', hrHead.emp, 'payroll.write', 'add', '', 'Eason 開', 'TRUE', '', 'u001', '', '']);
   const h = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_calc');
   ok(h.ok && h.secret === PAY && h.isWrite === true && /人資主管辛（DZY\d+）（管理系統）/.test(h.operator), '13m: 個別例外給了 payroll.write 的人資主管 → 可寫、操作人是本人', h);
-  ok(sb.proxyAuthorize_(hrStaff.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13n: 同部門其他人資同仁仍 FORBIDDEN');
+  { const r = sb.proxyAuthorize_(hrStaff.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*', "13n: 人資同仁也有、scope '*'（主管 2026-12-25 指示）", r); }
   const me = post(sb, 'me', {}, hrHead.token);
   ok(me.ok && !hasPay(me) && me.data.perms.indexOf('payroll.write') !== -1, '13o: 人資主管 me 有 payroll.write 但不含金鑰', me.data && me.data.perms);
 
@@ -592,7 +614,8 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   sheets.perm_ex.appendRow(['X952', finM.emp, 'payroll.write', 'remove', '', '想關掉', 'TRUE', '', 'u001', '', '']);
   ok(sb.proxyAuthorize_(finM.token, 'payroll', 'payroll_month').scope === '*', '13Sw5: 財務總監有 remove 例外也關不掉');
   // 其他 ns 不帶 scope
-  ok(!('scope' in sb.proxyAuthorize_(boss, 'audit', 'getAll')), '13Sv: audit 回傳沒有 scope 欄');
+  // 2026-12-25 起 audit 也帶 scope（稽核寫入的店別範圍，給 mini 的 proxy-hook.js 判斷；hook 不送上游）；dorm 等其他 ns 照舊不帶
+  ok(sb.proxyAuthorize_(boss, 'audit', 'getAll').scope === '*' && !('scope' in sb.proxyAuthorize_(boss, 'dorm', 'list')), "13Sv: audit 回傳 scope '*'（admin）、dorm 不帶 scope");
 
   // 停用帳號 → 下一次代轉就擋
   const rowIdx = sheets.users._rows().findIndex((r) => String(r[1]) === hrHead.emp);

@@ -93,6 +93,13 @@ export function mountMonth(el, ctx) {
   const here = (store, month) => alive && store === sel.store && month === sel.month;
   const storeName = (id) => { const s = storeOptions(settings, false).filter((x) => x.store_id === id)[0]; return s ? s.name : id; };
   const accOf = (id) => (data.accounts || accounts).filter((a) => a.acc_id === id)[0] || null;
+  // 當日損益（估）卡片：getDailyPnl 回 enabled:true 才出現。views/daily.js 延後載入（不進預載清單），載不到＝沒有這張卡，原頁不受影響
+  let daily = null;
+  import('./daily.js').then((m) => {
+    if (!alive) return;
+    daily = m.createDaily(ctx, { nameOf: (id) => { const a = data && accOf(id); return a ? showName(a.name) : id; }, thisMonth: () => currentMonth() });
+    if (data && dataKey === sel.store + '|' + sel.month) { daily.attach(q('[data-role="pm-daily-slot"]')); daily.load(sel.store, sel.month, false); }
+  }).catch(() => { /* 沒有這張卡 */ });
   const findRow = (id) => { let r = null; sheet.groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((x) => { if (x.id === id || (x.last && x.last.id === id)) r = x; }))); return r; };
 
   // ---------- 畫面 ----------
@@ -170,7 +177,7 @@ export function mountMonth(el, ctx) {
       <div data-k="income"><span>收入</span><b>${esc(fmtInt(sheet.income))}</b></div>
       <div data-k="expense"><span>支出</span><b>${esc(fmtInt(sheet.expense))}</b>${!sheet.own && sheet.income > 0 ? `<small>占收入 ${Math.round(sheet.expense / sheet.income * 100)}%</small>` : ''}</div>
       <div data-k="net"${card.neg ? ' class="neg"' : ''}><span>${esc(card.title)}</span><b>${esc(card.big)}</b><small>${esc(card.small)}</small></div>
-      ${writer ? `<div data-k="missing"${miss.length ? ' class="todo"' : ''}><span>還缺</span><b>${miss.length} 項</b>${miss.length && editable ? `<button type="button" class="pm-link" data-act="jump" data-acc="${esc(miss[0].id)}">從第一項開始填</button>` : ''}</div>` : ''}</div>`;
+      ${writer ? `<div data-k="missing"${miss.length ? ' class="todo"' : ''}><span>還缺</span><b>${miss.length} 項</b>${miss.length && editable ? `<button type="button" class="pm-link" data-act="jump" data-acc="${esc(miss[0].id)}">從第一項開始填</button>` : ''}</div>` : ''}</div><div data-role="pm-daily-slot"></div>`;
     const lines = `<div class="pm-grp" data-role="pm-result">${sheet.lines.map((l) => `<div class="pm-res${l[2] ? ' t' : ''}"><span>${esc(l[0])}</span><span>${esc(fmtInt(l[1]))}</span></div>`).join('')}</div>`;
     const groups = sheet.groups.filter((g) => writer || g.sum).map(groupHtml).join('');
     if (!writer) return h + groups + lines;
@@ -192,7 +199,7 @@ export function mountMonth(el, ctx) {
     const k = sel.store + '|' + sel.month;
     shown[k] = shown[k] || new Set();
     sheet = buildSheet({ data, accounts, month: sel.month, thisMonth: currentMonth(), shown: shown[k] });
-    sheet.groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { shown[k].add(r.id); })));
+    sheet.groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { shown[k].add(r.id); if (r.acc) shown[k].add(r.acc); })));
     editable = writer && data.status !== '定稿';
     q('[data-role="pnl-month-status"]').textContent = data.status === '定稿' ? '已定稿' : data.status === '無' ? '還沒開始填' : '填寫中，尚未定稿';
 
@@ -203,7 +210,9 @@ export function mountMonth(el, ctx) {
     rendering = true;
     if (slot) slot.el.remove();
     b.innerHTML = bodyHtml();
+    if (daily) daily.attach(b.querySelector('[data-role="pm-daily-slot"]'));
     if (slot) {
+      if (!b.querySelector(slot.anchor)) moveRevPanel(b);
       const a = b.querySelector(slot.anchor);
       if (a && editable | slot.kind === 'panel') { a.after(slot.el); if (slot.fill) slot.fill(); } else slot = null;
     }
@@ -214,6 +223,17 @@ export function mountMonth(el, ctx) {
     else if (sameAct) { const x = b.querySelector(sameAct); if (x) x.focus({ preventScroll: true }); }
     rendering = false;
   }
+
+  // 營業額面板打開時，畫面在「A001 一列」和「收款別八列」之間換了（例：作廢了系統帶入那筆）：面板移到還在的那一列，不要整個不見
+  function moveRevPanel(b) {
+    if (slot.kind !== 'panel' || !/^A001(-|$)/.test(slot.id)) return;
+    const id = ['A001', 'A001-cash'].filter((x) => b.querySelector('#pm-' + x))[0];
+    if (!id) return;
+    Object.assign(slot, { id, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]` });
+    const h = slot.el.querySelector('h4'), r = findRow(id);
+    if (h && r) h.textContent = panelTitle(r);
+  }
+  const panelTitle = (r) => (r.acc ? '系統帶入的營業額（合計）' : r.name);
 
   const renderSoon = () => setTimeout(() => { if (alive) render(); }, 0);   // 等游標移到下一格再重畫
 
@@ -231,6 +251,7 @@ export function mountMonth(el, ctx) {
     dataKey = store + '|' + month;
     Object.keys(rowOf).forEach((k) => { delete rowOf[k]; });
     render();
+    if (daily) daily.load(store, month, !!(opts && opts.keep));   // getMonth 先畫完，這張卡才另外讀
   }
 
   // ---------- 格子：離開就存 ----------
@@ -369,10 +390,11 @@ export function mountMonth(el, ctx) {
     if (slot && slot.kind === 'panel' && slot.id === id) { closeSlot(true); return; }
     const r = findRow(id);
     if (!r) return;
-    const targets = r.last ? [[r.id, '這個月'], [r.last.id, '上個月']] : [[r.id, '']];
-    const a = accOf(r.id), canAdd = editable && (a.mode !== '匯入') && a.mode !== '公式';
+    const acc = r.acc || r.id;   // 收款別分列的列不是科目：點開看的是 A001
+    const targets = r.last ? [[r.id, '這個月'], [r.last.id, '上個月']] : [[acc, '']];
+    const a = accOf(acc), canAdd = editable && (a.mode !== '匯入') && a.mode !== '公式';
     const fed = targets.map((t) => payrollFedHint(t[0], data.payroll_fed)).filter(Boolean)[0] || '';
-    const html = `<h4>${esc(r.name)}</h4><div data-role="pm-entries"></div>
+    const html = `<h4>${esc(panelTitle(r))}</h4><div data-role="pm-entries"></div>
       ${canAdd ? `<form data-role="pm-form" novalidate>${fed ? `<p class="pm-prev" style="white-space:normal">${esc(fed)}</p>` : ''}
       ${r.last ? `<label>填哪一格<select class="in" data-role="pm-which">${targets.map((t) => `<option value="${esc(t[0])}">${t[1]}</option>`).join('')}</select></label>` : ''}
       <div class="two"><label>再加一筆<input class="in" inputmode="decimal" autocomplete="off" placeholder="金額" data-role="pm-amount"></label>
@@ -383,7 +405,7 @@ export function mountMonth(el, ctx) {
       <div class="pm-acts"><button type="submit" class="btn btn-primary">存檔</button><button type="button" class="btn soft" data-act="close">關閉</button></div></form>`
     : `<div class="pm-acts"><button type="button" class="btn soft" data-act="close">關閉</button></div>`}
       ${editable ? (r.custom ? customHtml(r.name, r) : itemActions(r).length ? listItemHtml(r) : '') : ''}`;
-    openSlot({ kind: 'panel', id, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
+    openSlot({ kind: 'panel', id, acc, anchor: '#pm-' + id, from: `#pm-${id} [data-act="open"]`, html, focus: '[data-act="close"]', name: r.name,
       fill() {
         const box = this.el.querySelector('[data-role="pm-entries"]');
         box.innerHTML = targets.map((t) => {
@@ -402,7 +424,7 @@ export function mountMonth(el, ctx) {
     if (amt.empty || amt.error) { err.textContent = amt.error || '請輸入金額'; f('pm-amount').focus(); return; }
     const v = validateAdd(amt.amount, f('pm-split').value.normalize('NFKC'));
     if (!v.ok) { err.textContent = v.error; return; }
-    const store = sel.store, month = sel.month, id = f('pm-which') ? f('pm-which').value : slot.id, file = f('pm-file').files[0];
+    const store = sel.store, month = sel.month, id = f('pm-which') ? f('pm-which').value : slot.acc, file = f('pm-file').files[0];
     const btn = form.querySelector('[type=submit]');
     form.dataset.busy = '1'; btn.disabled = true;
     try {
@@ -538,7 +560,7 @@ export function mountMonth(el, ctx) {
   }
 
   async function itemOp(op) {
-    const s = slot, base = { store_id: sel.store, month: sel.month, acc_id: s.id, op };
+    const s = slot, base = { store_id: sel.store, month: sel.month, acc_id: s.acc || s.id, op };
     if (op === 'rename') {
       const name = s.el.querySelector('[data-role="pm-rename"]').value.trim();
       if (!name || name === s.name) return;
@@ -688,6 +710,7 @@ export function mountMonth(el, ctx) {
     const act = document.activeElement;
     if (act && el.contains(act) && act.dataset.cell) commit(act);      // 還停在格子裡就切走：照樣存
     alive = false;
+    if (daily) daily.destroy();
     clearTimeout(reloadTimer);
     offMp();
     on.forEach((x) => el.removeEventListener(x[0], x[1]));
