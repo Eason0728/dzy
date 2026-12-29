@@ -160,30 +160,28 @@ def run():
             settle(pg)
             tabs = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
             check(tabs == ['本月損益', '庫存盤點', '比較走勢', '設定'], '四個分頁：%s' % tabs)
-            # 達標獎金自己填過的先擋：寫出哪幾筆、換好後怎麼填；其他填過的（其他津貼、水費）原樣帶過去
+            # 自己填過的共用科目原樣帶過去。總部清單 2026-12-07 起沒有「專案津貼」A223（損益 docs/spec.md），
+            # 所以達標獎金（A036）自己填過不用先擋，原樣留在 A036
             for a, n in [('A036', 14200), ('A097', 500), ('A065', 300)]:
                 check(put('S30', M, a, n)['ok'], '準備：總部自己填了 ' + a)
-            pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
-            pg.click(K + '[data-act="unit-accounts"]')
-            pg.wait_for_selector('.dialog:has-text("還不能換")')
-            shot(pg, '31-設定-還不能換', False)
-            txt = pg.inner_text('.dialog')
-            check('兩格都要填，加起來 14,200' in txt and '水費' not in txt and '其他津貼' not in txt, '寫出哪幾筆與下一步：%s' % txt)
-            check(not backend('loadUnitAccounts', {'store_id': 'S30', 'apply': True})['ok'] and not month('S30').get('own_accounts'), '後端一樣擋下，沒有換')
-            gone = backend('loadUnitAccounts', {'store_id': 'S30', 'apply': True, 'restore': True})
-            check(gone['error'] == 'BAD_INPUT' and 'restore' in gone['message'], '已經拿掉的參數直接報錯：%s' % gone)
-            pg.click('.dialog button:has-text("知道了")')
+
             def void(*accs):
                 for a in accs:
                     for e in live('S30', a):
                         check(backend('voidEntry', {'row_id': e['row_id'], 'reason': '換清單'})['ok'], '作廢 ' + a)
-            void('A036')
-            backend('refreshConnectors', {'store_id': 'S30', 'month': M})
-            check(wait_for(lambda: [e['amount'] for e in live('S30', 'A036')] == [14000]), '作廢後薪資帶回來')
+
+            pv = backend('loadUnitAccounts', {'store_id': 'S30'})
+            check(pv['ok'] and pv['data']['conflicts'] == [] and not month('S30').get('own_accounts'), '只預覽：沒有要先作廢的，也沒有換：%s' % pv.get('data', pv))
+            gone = backend('loadUnitAccounts', {'store_id': 'S30', 'apply': True, 'restore': True})
+            check(gone['error'] == 'BAD_INPUT' and 'restore' in gone['message'], '已經拿掉的參數直接報錯：%s' % gone)
+            pg.evaluate("() => { location.hash = '#/pnl/settings'; }")
             pg.click(K + '[data-act="unit-accounts"]')
-            pg.wait_for_selector('.dialog:has-text("換成這 47 項")')
+            # 44 ＝ 總部清單 43 項（損益 gas/unitAccounts.js 的 S30）＋自己填過、清單裡沒有的水費 A065
+            pg.wait_for_selector('.dialog:has-text("換成這 44 項")')
             shot(pg, '01-設定-換成總部的項目', False)
-            check(not month('S30').get('own_accounts') and '不能自己換回來' in pg.inner_text('.dialog'), '只看還沒換，寫明不能換回來')
+            txt = pg.inner_text('.dialog')
+            check(not month('S30').get('own_accounts') and '不能自己換回來' in txt, '只看還沒換，寫明不能換回來')
+            check('水費' in txt and not [x for x in ['員旅費用', '中秋禮金', '專案津貼'] if x in txt], '填過的水費帶進清單，拿掉的三項不在清單：%s' % txt)
             before = month('S30')['result']
             open(DOWN, 'w').close()
             pg.click('.dialog .btn-primary')
@@ -193,7 +191,8 @@ def run():
             os.remove(DOWN)
             pg.click('.dialog button:has-text("再試一次")')
             pg.wait_for_selector('.toast:has-text("換好了")', timeout=30000)
-            check([e['amount'] for e in live('S30', 'A036') + live('S30', 'A223') + live('S30', 'A036', PREV)] == [12000, 2000, 12000], '再試一次：換好，薪資同時補回')
+            got = [[e['amount'] for e in live('S30', a, m)] for a, m in [('A036', M), ('A036', PREV), ('A223', M), ('A223', PREV)]]
+            check(got == [[14200], [12000], [], []], '再試一次：換好；自己填的達標獎金原樣留著、上個月薪資補回、專案津貼不進任何科目：%s' % got)
             n = len(month('S30')['entries']) + len(month('S30', PREV)['entries'])
             pg.click(K + '[data-act="unit-accounts"]')
             pg.wait_for_selector('.toast:has-text("已經換好了")')
@@ -201,11 +200,14 @@ def run():
             check(month('S30').get('own_accounts') is True and not month('S01').get('own_accounts'), '只有小辛辣總部換了')
 
             kept = month('S30')['result']
-            check([kept['accounts'].get('A097'), kept['accounts'].get('A065'), kept['blocks']['可控']] == [500, 300, before['blocks']['可控']], '填過的其他津貼、水費原樣留著，小計不變')
+            check([kept['accounts'].get('A036'), kept['accounts'].get('A097'), kept['accounts'].get('A065'), kept['blocks']['可控']] == [14200, 500, 300, before['blocks']['可控']], '填過的達標獎金、其他津貼、水費原樣留著，可控小計不變')
             go(pg, 'S30')
             shot(pg, '33-總部-填過的原樣留著')
             check('水費' in pg.inner_text(group('雜項支出')) and '其他津貼' in pg.inner_text(group('人事')), '畫面看得到帶過來的項目')
-            void('A097', 'A065')
+            void('A036', 'A097', 'A065')
+            backend('refreshConnectors', {'store_id': 'S30', 'month': M})
+            # 假薪資端業績獎金 12,000、專案津貼 2,000（pnl_backend.mjs）：帶回來只有業績獎金
+            check(wait_for(lambda: [e['amount'] for e in live('S30', 'A036')] == [12000]), '自己填的作廢後薪資帶回來，不含專案津貼')
 
             # ---------- ② 打字即存 ----------
             pg.reload()
@@ -214,9 +216,10 @@ def run():
                 pg.fill('#login-username', 'pnladm'); pg.fill('#login-password', 'e2e-pw'); pg.click('[data-role="submit"]')
             go(pg, 'S30')
             shot(pg, '02-總部-電腦-剛開始')
-            check('2,000' in pg.locator(row('A223')).inner_text() and pg.locator(row('A032')).count() == 0, '專案津貼看得到；加班費沒金額不顯示')
+            check('12,000' in pg.locator(row('A036')).inner_text() and [pg.locator(row(a)).count() for a in ['A221', 'A222', 'A223', 'A032']] == [0, 0, 0, 0], '業績獎金只有 12,000；拿掉的三項不在畫面；加班費沒金額不顯示')
             vis = pg.locator(K + '[data-role="pm-row"]').count()
-            check(vis == 28, '檔案的項目全部列出（庫存兩格一列）：%d' % vis)
+            # 25 ＝ 43 項 － 沒金額不顯示的 14 項 － 庫存 8 格併成 4 列少掉的 4（填過又作廢的項目沒金額，也不顯示）
+            check(vis == 25, '檔案的項目全部列出（庫存兩格一列）：%d' % vis)
             heads = pg.locator(K + '.pm-gh h3').all_inner_texts()
             check(heads == ['營業收入', '雜項支出', '人事', '庫存'], '大項照檔案：%s' % heads)
             subs = pg.locator(group('人事') + '[data-role="pm-sub"]').all_inner_texts()
