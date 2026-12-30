@@ -169,7 +169,7 @@ function applyPaySplit(groups, split) {
 
 /**
  * 還缺的科目：後端算的待補，去掉「這個單位從來沒用過」和「本月系統還會自動帶入」的。
- * 首頁提醒、畫面上的「還缺 N 項」都用這一個。
+ * 首頁提醒用這一個；本月損益、比較走勢的「還缺 N 項」照畫面的列數，用 missingCount。
  */
 export function missingIds(data, accounts, month, thisMonth) {
   const res = (data && data.result) || {};
@@ -365,9 +365,20 @@ export function netCard(sheet, fmt) {
   return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
 }
 
-/** 「沿用」按鈕上的字。金額是那一筆的整筆金額；分幾個月算的要寫出來（當月只認列其中一份） */
+/**
+ * 畫面上的「還缺 N 項」（本月損益、比較走勢共用）：照本月損益頁的列算，庫存上個月、這個月合成一列，兩格都缺也只算 1 項；
+ * 畫面不顯示的科目不算。args 同 buildSheet。
+ */
+export function missingCount(args) { return buildSheet(args).missing.length; }
+
+/** 「沿用」按鈕上的字。金額是那一筆的整筆金額 */
 export function prefillLabel(p, month) {
-  return '沿用 ' + monthShortText(p.month, month) + ' ' + cellText(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 個月算）' : '');
+  return '沿用 ' + monthShortText(p.month, month) + ' ' + cellText(p.amount);
+}
+
+/** 分幾個月算的要在按鈕上另起一行寫出來（當月只認列其中一份）；一個月的回 '' */
+export function prefillSplitNote(p) {
+  return p.split_months > 1 ? '（分 ' + p.split_months + ' 個月算）' : '';
 }
 
 /** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */

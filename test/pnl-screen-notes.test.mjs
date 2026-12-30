@@ -3,7 +3,8 @@
  * 沿用按鈕寫分幾個月、當日損益寫跟上面淨利算法不同、「怎麼估的」講換算方式。只加字，金額欄位不動。
  */
 import assert from 'node:assert/strict';
-import { buildSheet, netCard, prefillLabel } from '../modules/pnl/views/month-lib.js';
+import { readFileSync } from 'node:fs';
+import { buildSheet, netCard, missingCount, prefillLabel, prefillSplitNote } from '../modules/pnl/views/month-lib.js';
 import { buildMonthAoa } from '../modules/pnl/views/export-xlsx-lib.js';
 import { summary, howGroups } from '../modules/pnl/views/daily-lib.js';
 
@@ -57,21 +58,37 @@ t('庫存：Excel 說明欄帶同一句', () => {
   assert.ok(row[5].v.includes('這個月的金額目前沒算進去'), row[5].v);
 });
 t('沿用按鈕：分幾個月算的要寫出來，一個月的照舊', () => {
-  assert.equal(prefillLabel({ month: '2026-09', amount: 1234, split_months: 2 }, M), '沿用 9 月 1,234（分 2 個月算）');
-  assert.equal(prefillLabel({ month: '2026-08', amount: 4321, split_months: 1 }, M), '沿用 8 月 4,321');
+  assert.equal(prefillLabel({ month: '2026-09', amount: 1234, split_months: 2 }, M), '沿用 9 月 1,234');
+  assert.equal(prefillSplitNote({ split_months: 2 }), '（分 2 個月算）');
   assert.equal(prefillLabel({ month: '2025-12', amount: 5 }, M), '沿用 2025 年 12 月 5');
+  assert.equal(prefillSplitNote({ split_months: 1 }), '');
+  assert.equal(prefillSplitNote({}), '');
+});
+
+t('還缺項數（本月損益、比較走勢共用）：庫存兩格都缺、只缺一格都算 1 項，兩格都有算 0', () => {
+  const count = (pending) => {
+    const args = { data: data({ pending }, { prev: { accounts: { A020: 1, A021: 1 } } }), accounts: ACC, month: M, thisMonth: M };
+    assert.equal(missingCount(args), buildSheet(args).missing.length);
+    return missingCount(args);
+  };
+  assert.equal(count(['A020', 'A021']), 1);
+  assert.equal(count(['A020']), 1);
+  assert.equal(count(['A021']), 1);
+  assert.equal(count([]), 0);
+  assert.ok(readFileSync(new URL('../modules/pnl/views/dashboard.js', import.meta.url), 'utf8').includes('missingCount({ data, accounts, month, thisMonth: nowMonth() })'), '比較走勢用同一支');
 });
 
 const day = { date: '2026-12-01', pos: 'ok', blocks: { 營收: 100 }, net_profit: 10 };
 const daily = (extra) => Object.assign({ status: '草稿', d: 1, n: 31, through: '2026-12-01', days: [day], mtd: { blocks: { 營收: 100 }, net_profit: 10 }, items: {}, notes: [] }, extra || {});
 t('當日損益：草稿寫跟上面淨利算法不同，定稿不寫', () => {
-  assert.match(summary(daily()).vsMonth, /^和上面的淨利算法不同/);
+  assert.match(summary(daily()).vsMonth, /^和上面的淨利算法不同.*兩個數字可能不一樣。$/);
   assert.equal(summary(daily({ finalized: true })).vsMonth, '');
 });
 t('怎麼估的：有估算組才帶換算說明；沒有估算不帶', () => {
   const g = howGroups(daily({ items: { A065: { kind: 'estimate', value: 100, basis: { source: 'recent_month', month: '2026-09', month_raw: 200, month_days: 30, days: 1 } }, A001: { kind: 'prorate', value: 1, basis: {} } } }), (id) => id);
   const by = Object.fromEntries(g.map((x) => [x.key, x]));
-  assert.match(by.estimate.hint, /和列上「沿用」按鈕的整筆金額不同/);
+  assert.match(by.estimate.hint, /可能和列上「沿用」按鈕的整筆金額不同/);
+  assert.match(by.estimate.hint, /下面只列用以前月份估的項目，已有實際金額的不在這裡。$/);
   assert.equal(by.prorate.hint, undefined);
   assert.equal(by.estimate.lines.length, 1);
 });

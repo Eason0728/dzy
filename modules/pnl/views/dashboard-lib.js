@@ -655,7 +655,7 @@ export { textCell, numCell, roundScaled, escapeCsvField, buildCsv, withBom, sani
 
 /**
  * 每月三行（文字由後端算好，只有光復的 getMonth 會帶 three_lines；沒帶就不顯示）。
- * missingCount＝month-lib.js missingIds 的數量（同頁「還缺 N 項」、本月損益都用它）；不用後端的 pending_count，
+ * missingCount＝month-lib.js missingCount 的結果（同頁「還缺 N 項」、本月損益頁都照它）；不用後端的 pending_count，
  * 那個連「這單位從沒用過」「系統本月還會自動帶入」的科目都算。
  */
 export function threeLinesHtml(esc, tl, missingCount) {
@@ -668,6 +668,6 @@ export function threeLinesHtml(esc, tl, missingCount) {
   return `<div class="card stack" data-role="pnl-three-lines">
     <div class="pnl-three-title">每月三行${badge}</div>
     ${tl.lines.map((l) => `<p class="pnl-three-line" data-role="pnl-three-line">${esc(l)}</p>`).join('')}
-    <p class="pnl-note" data-role="pnl-three-def">營業淨利率是扣營業稅、加其他收入之前的比率；本月損益的淨利是之後的金額，兩邊算出來的百分比不一樣。</p>
+    <p class="pnl-note" data-role="pnl-three-def">營業淨利率是扣營業稅、加其他收入之前的比率；本月損益的淨利是之後的金額，兩邊算出來的百分比可能不一樣。</p>
   </div>`;
 }

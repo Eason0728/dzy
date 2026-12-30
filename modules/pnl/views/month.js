@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, prefillLabel, finalizeLists, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -52,6 +52,7 @@ const STYLE = `
 .pm-r .in.bad{border:1.5px solid var(--danger)}
 .pm .in:focus-visible,.pm button:focus-visible,.pm select:focus-visible,.pm a:focus-visible{outline:3px solid #7ab4f0;outline-offset:1px}
 .pm .btn{min-height:44px;white-space:nowrap;border-radius:10px}.pm .btn.wide{width:100%}.pm .btn.soft{background:var(--card);border:1px solid var(--line);color:var(--brand)}.pm .btn.soft:hover{background:var(--bg)}.pm .btn.red{color:var(--danger)}
+.pm-split{display:block;font-size:calc(13px*var(--fz));font-weight:400;line-height:1.3}
 .pm-prev{color:var(--muted);font-size:calc(15px*var(--fz));white-space:nowrap;font-variant-numeric:tabular-nums}
 .pm-last{display:flex;align-items:center;gap:8px}.pm-last .in{width:110px;grid-column:auto}
 .pm-more{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;padding:4px 20px;border-top:1px solid var(--pm-hair)}
@@ -136,7 +137,7 @@ export function mountMonth(el, ctx) {
     } else if (r.kind === 'input') {
       const s = r.suggest, p = r.prefill;
       if (s && editable) { mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">使用 ${esc(cellText(s.amount))}</button>`; note = storeName(s.from) + '已經填了這筆'; }
-      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">${esc(prefillLabel(p, sel.month))}</button>`;
+      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}"><span>${esc(prefillLabel(p, sel.month))}${prefillSplitNote(p) ? `<small class="pm-split">${esc(prefillSplitNote(p))}</small>` : ''}</span></button>`;
       if (r.estimated) note = (note ? note + '，' : '') + '先估 ' + fmtInt(r.value) + '，填了就換掉';
       val = cellHtml(r.id, r.entry, r.amount, r.name, r.miss ? '還沒填' : '沒有就不用填');
     } else if (r.kind === 'multi') {

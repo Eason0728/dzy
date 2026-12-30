@@ -148,6 +148,6 @@ t('threeLinesHtml：沒帶資料不顯示；三行逐行輸出且跳脫；草稿
   assert.match(draft, /data-role="pnl-three-draft">草稿（還缺 2 項，數字會變動）/);
   assert.match(L.threeLinesHtml(esc, { draft: true, pending_count: 9, lines: ['一'] }, 0), /data-role="pnl-three-draft">草稿</);
   assert.ok(!L.threeLinesHtml(esc, { draft: false, pending_count: 0, lines: ['一'] }, 3).includes('草稿'));
-  assert.match(draft, /data-role="pnl-three-def">營業淨利率是扣營業稅、加其他收入之前的比率/);
+  assert.match(draft, /data-role="pnl-three-def">營業淨利率是扣營業稅、加其他收入之前的比率.*百分比可能不一樣。</);
 });
 console.log('\n' + n + ' 項通過');

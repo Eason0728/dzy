@@ -125,7 +125,7 @@ export function summary(d) {
     netLabel: fin ? '當日損益' : '當日損益（估）',
     mtdLabel: fin ? '損益' : '損益（估）',
     // 同一頁上面的「淨利」算法不同（沒填的不估、整月費用整筆算）。已定稿時本月合計照帳上，不寫
-    vsMonth: fin ? '' : '和上面的淨利算法不同：這裡把部分還沒填的費用先估進來、整月一次的費用只算到已過的天數，兩個數字不會一樣。'
+    vsMonth: fin ? '' : '和上面的淨利算法不同：這裡把部分還沒填的費用先估進來、整月一次的費用只算到已過的天數，兩個數字可能不一樣。'
   };
 }
 
@@ -255,8 +255,8 @@ export function howGroups(d, nameOf) {
     const m = typeof b.month === 'string' ? Number(b.month.slice(5, 7)) : '';
     return nm(id) + ' ' + fmtNum(Math.abs(items[id].value)) + '（依 ' + m + ' 月 ' + fmtNum(b.month_raw) + ' ÷ ' + b.month_days + ' × ' + b.days +
       (b.fixed_to ? '；原本設定的金額只到 ' + Number(String(b.fixed_to).slice(5, 7)) + ' 月' : '') + '）';
-  }), '拿最近一個有金額的月份照天數換算（含手續費；分幾個月算的只取一個月那一份），所以和列上「沿用」按鈕的整筆金額不同。' +
-    '這些估的數字只用在這張卡；下面清單沒列出的項目，是這個月還沒有金額。');
+  }), '拿最近一個有金額的月份照天數換算（含手續費；分幾個月算的只取一個月那一份），所以可能和列上「沿用」按鈕的整筆金額不同。' +
+    '這些估的數字只用在這張卡；下面只列用以前月份估的項目，已有實際金額的不在這裡。');
 
   const labor = est.filter((id) => !items[id].basis || (items[id].basis.source !== 'recent_month' && items[id].basis.source !== 'last_inventory'));
   if (labor.length) {

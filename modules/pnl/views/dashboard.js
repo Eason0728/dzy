@@ -19,7 +19,7 @@ import {
   defaultHidden, sumMultiAt, chartGeometry, chartSvg, tooltipRows, buildStoreSeries, buildMultiSeries,
   buildPnlCsvRows, threeLinesHtml
 } from './dashboard-lib.js';
-import { missingIds } from './month-lib.js';
+import { missingCount } from './month-lib.js';
 
 const STYLE = `
 .pnl-filters{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
@@ -198,7 +198,7 @@ export function mountDashboard(el, ctx) {
 
     // 還缺 N 項（單店才有；全部門市看首頁提醒）。上面「每月三行」的草稿標示用同一個數
     const hint = q('[data-role="pnl-pending-hint"]');
-    const n = empty || isAll ? 0 : missingIds(data, accounts, month, nowMonth()).length;
+    const n = empty || isAll ? 0 : missingCount({ data, accounts, month, thisMonth: nowMonth() });
     setThreeLines(data.three_lines, n);
     hint.hidden = !n;
     hint.innerHTML = !n ? '' : canWrite(settings) ? `<a href="#/pnl/month" data-act="pnl-goto-pending" data-role="pnl-pending-link">還缺 ${n} 項，去填</a>` : `還缺 ${n} 項`;
