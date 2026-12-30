@@ -85,7 +85,7 @@ async function openAddHome(env, p) {
   const r = await callBusy(ctx, mod, 'clockAddHome', { emp_no: p.emp_no });
   if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '建立失敗，請稍後再試', 'danger'); return false; }
   if (isDryRunResult(r)) { ctx.ui.toast('試跑模式，未寫入', 'warn'); return false; }
-  ctx.ui.toast('已送出，打卡建檔中…', 'ok');
+  ctx.ui.toast(r.data && r.data.state === 'done' ? '這家店的打卡帳號本來就建好了，已設為主店' : '已送出，打卡建檔中…', 'ok');
   await env.reload();
   return true;
 }

@@ -505,6 +505,37 @@ function clkConfirmedOf_(maps, empNo) { return maps.filter(function (m) { return
 function clkHasOtherHome_(maps, empNo, store) {
   return maps.some(function (m) { return m.emp_no === empNo && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
 }
+/**
+ * 待確認（suggested）但確定是本人的帳號：本人的一般 add 單真的在打卡端建出來、因為已有別家主店才留成待確認（clockOutboxDone_ 的 map_held）。
+ * 認法：source＝created，而且有一張同人、同店、同打卡編號、已完成的 add 單。系統用姓名猜的待確認、被退回的都不算（不能停到別人的帳號）。
+ */
+function clkIsHeldAdd_(m, jobs) {
+  return m.state === 'suggested' && m.source === 'created' && !!m.emp_id && jobs.some(function (j) {
+    return j.kind === 'add' && j.state === 'done' && j.emp_no === m.emp_no && j.store_code === m.store_code && j.emp_id === m.emp_id;
+  });
+}
+/** 停用／復職要一起處理的對照：生效的＋上面那種。別的地方（核定、認人、名單）仍只看生效 */
+function clkOwnMapsOf_(maps, jobs, empNo) {
+  return maps.filter(function (m) { return m.emp_no === empNo && (m.state === 'confirmed' || clkIsHeldAdd_(m, jobs)); });
+}
+/** 開單時記的對照狀態還成立：一樣，或原本待確認、後來確認了（同一個人，由呼叫端比對） */
+function clkStateHolds_(m, ex) {
+  var want = ex.state || 'confirmed';
+  return m.state === want || (want === 'suggested' && m.state === 'confirmed');
+}
+/** 主店決定是這家（調店、總部按「在主店建打卡帳號」），而這家已有上面那種待確認帳號 → 直接接上：生效＋主店，別家降支援並問調店題。沒有回 null */
+function clkTakeHeldHome_(empNo, store, by, d) {
+  var maps = clkMaps_(), jobs = clkJobs_();
+  var here = maps.filter(function (m) { return m.emp_no === empNo && m.store_code === store; });
+  if (here.some(function (m) { return m.state === 'confirmed'; })) return null;
+  var m = here.filter(function (x) { return clkIsHeldAdd_(x, jobs); })[0];
+  if (!m) return null;
+  m.role = 'home'; m.state = 'confirmed'; m.confirmed_by = by || '管理系統'; m.confirmed_at = clkNowText_(d);
+  clkMapSave_(m, d);
+  clkAddTransferAsk_(empNo, clkPromoteHome_(clkMaps_(), empNo, store, d));
+  stfLog_(empNo, 'map_confirm', by || 'system', store + ':' + m.emp_id + ' home held');
+  return m;
+}
 function clkMapSave_(m, d) { m.updated_at = clkNowText_(d); return clkSave_(CLK_SHEET_MAP, CLK_MAP_HEADERS, m); }
 function clkNewMap_(empNo, store, empId, role, state, source, rosterActive, by, d) {
   var now = clkNowText_(d);
@@ -955,7 +986,7 @@ function handleStaffReinstate_(token, payload) {
   var s = clkStaffByEmp_(payload.emp_no);
   if (!s) return clkErr_('not_found', CLK_MSG.NOT_FOUND);
   if (clkStaffStatus_(s) !== 'disabled') return clkErr_('not_disabled', CLK_MSG.NOT_DISABLED);
-  var maps = clkConfirmedOf_(clkMaps_(), s.emp);
+  var maps = clkOwnMapsOf_(clkMaps_(), clkJobs_(), s.emp);
   var org = stfReadOrg_();
   var past = maps.map(function (m) {
     var st = clkStoreByCode_(m.store_code);
@@ -982,7 +1013,7 @@ function handleStaffReinstate_(token, payload) {
   maps.forEach(function (m) {
     if (pick.indexOf(m.store_code) === -1 || clkOpenJob_(jobs, 'reactivate', s.emp, m.store_code, m.emp_id)) return;
     var j = clkEnqueue_({ kind: 'reactivate', emp_no: s.emp, store_code: m.store_code, emp_id: m.emp_id,
-      expect: { map: m.store_code + ':' + m.emp_id, emp_no: s.emp, state: 'confirmed', staff: 'active', by: clkActorLabel_(a), uid: String(a.user.id) } }, d, used);
+      expect: { map: m.store_code + ':' + m.emp_id, emp_no: s.emp, state: m.state, staff: 'active', by: clkActorLabel_(a), uid: String(a.user.id) } }, d, used);
     made.push(j.job_id);
   });
   stfLog_(s.emp, 'reinstate', a.user.id, '恢復打卡 ' + made.length + ' 家');
@@ -1344,6 +1375,9 @@ function handleClockAddHome_(token, payload) {
   var jobs = clkJobs_();
   var open = clkOpenJob_(jobs, 'add', s.emp, store.store_code, '');
   if (open) return clkErr_('job_open', CLK_MSG.ADD_HOME_JOB_OPEN + '（' + open.job_id + '）');
+  // 這家的帳號其實已經建好、只是還待確認 → 直接接上，不再開單去撞同名
+  var held = clkTakeHeldHome_(s.emp, store.store_code, clkActorLabel_(a), d);
+  if (held) return { ok: true, data: { emp_no: s.emp, job_id: '', store_code: store.store_code, state: 'done' } };
   var name = clkStaffName_(s);
   var job = clkEnqueue_({ kind: 'add', emp_no: s.emp, store_code: store.store_code, name: name,
     expect: { emp_no: s.emp, store_code: store.store_code, name: name, by: clkActorLabel_(a), uid: String(a.user.id), demote_old: true } }, d, clkUsedIds_(jobs));
@@ -1454,7 +1488,7 @@ function clkJobInvalid_(j, maps, staffByEmp, d) {
   if (ex.map && ex.map !== key) return '對照內容已改變';
   var m = clkMapFind_(maps, j.store_code, j.emp_id);
   if (!m || m.emp_no !== j.emp_no) return '對照已被更正';
-  if (m.state !== (ex.state || 'confirmed')) return '對照已取消或改過';
+  if (!clkStateHolds_(m, ex)) return '對照已取消或改過';
   return null;
 }
 
@@ -1730,7 +1764,7 @@ function clockOutboxDone_(job_id, result, now) {
           // 一般 add 單晚成功、本人已有別家主店：帳號確實建好了（單子照樣完成），但不搶主店，也不自動給這家生效支援（那家主管會因此看得到、能核定）
           // → 留成待確認的支援（打卡對照「等確認」、首頁待辦），由人決定。這一列已經有人決定過（生效、退回）就維持原樣
           mapState = existing ? existing.state : 'suggested';
-          if (mapState === 'suggested' && existing) existing.role = 'support';   // 系統原本猜是主店：不改的話按「對」會被 home_exists 擋下
+          if (mapState === 'suggested' && existing) { existing.role = 'support'; existing.source = 'created'; }   // 系統原本用姓名猜的：現在確定是這張單建的；猜成主店的不改，按「對」會被 home_exists 擋下
           if (existing) { existing.roster_active = clkBoolText_(result.active !== false); clkMapSave_(existing, d); }
           else clkNewMap_(j.emp_no, j.store_code, eid, 'support', 'suggested', 'created', result.active !== false, '', d);
           stfLog_(j.emp_no, 'map_held', 'sync', j.store_code + ':' + eid + ' ' + mapState + ' ' + j.job_id);
@@ -1756,7 +1790,7 @@ function clockOutboxDone_(job_id, result, now) {
       } else if (j.kind === 'deactivate' || j.kind === 'reactivate') {
         var m = clkMapFind_(maps, j.store_code, j.emp_id);
         // 回填前比對 expect：送出期間這個打卡編號若被改綁給別人（或狀態變了），不拿舊單的結果去蓋新對照
-        var same = m && (ex.comp ? m.state !== 'confirmed' : (m.emp_no === j.emp_no && m.state === (ex.state || 'confirmed')));
+        var same = m && (ex.comp ? m.state !== 'confirmed' : (m.emp_no === j.emp_no && clkStateHolds_(m, ex)));
         if (same) {
           m.roster_active = j.kind === 'deactivate' ? 'FALSE' : 'TRUE';
           if (j.kind === 'deactivate' && ex.then === 'reject') { m.state = 'rejected'; }
@@ -2183,6 +2217,7 @@ function clockLineRemind_() {
 /**
  * 每日 00:10（同步員先 clockRosterApply_ 六店，再呼叫本函式）。today：'yyyy-MM-dd'（或 Date／毫秒）。
  * 1. last_day＜today 且還在職 → staff 停用（第一期 disable：token_after、登出）＋該人每個 confirmed 對照各一張 deactivate 單（同一支呼叫寫完）
+ * （1、2 的對照都含「本人 add 單建出來、還待確認」的帳號，clkIsHeldAdd_；用姓名猜的待確認不算）
  * 2. 對帳：DZY 已停用、但 confirmed 對照店名冊仍在職（roster_active＝TRUE）→ 自動補 deactivate 單（已有未完成單、或今天已完成就不重複）
  * 3. 回報異常：打卡單位在職者沒有 home 對照、也沒有有效待辦單
  * 跑兩次不重複發單。
@@ -2198,10 +2233,10 @@ function clockDailyApply_(today) {
     var out = { today: todayText, disabled: [], disable_errors: [], jobs: [], reconcile_jobs: [], no_home_map: [] };
 
     var needDeactivate = function (empNo, expectExtra) {
-      clkConfirmedOf_(maps, empNo).forEach(function (m) {
+      clkOwnMapsOf_(maps, jobs, empNo).forEach(function (m) {
         if (clkOpenJob_(jobs, 'deactivate', empNo, m.store_code, m.emp_id)) return;
         var j = clkEnqueue_({ kind: 'deactivate', emp_no: empNo, store_code: m.store_code, emp_id: m.emp_id,
-          expect: { map: m.store_code + ':' + m.emp_id, emp_no: empNo, state: 'confirmed', staff: 'disabled', by: 'daily' } }, d, used);
+          expect: { map: m.store_code + ':' + m.emp_id, emp_no: empNo, state: m.state, staff: 'disabled', by: 'daily' } }, d, used);
         jobs.push(j);
         expectExtra.push(j.job_id);
       });
@@ -2229,7 +2264,7 @@ function clockDailyApply_(today) {
     maps = clkMaps_();
     maps.forEach(function (m) {
       var s = staff[m.emp_no];
-      if (!s || clkStaffStatus_(s) !== 'disabled' || m.state !== 'confirmed' || m.roster_active !== 'TRUE') return;
+      if (!s || clkStaffStatus_(s) !== 'disabled' || m.roster_active !== 'TRUE' || !(m.state === 'confirmed' || clkIsHeldAdd_(m, jobs))) return;
       if (clkOpenJob_(jobs, 'deactivate', m.emp_no, m.store_code, m.emp_id)) return;
       var doneToday = jobs.some(function (j) {
         return j.kind === 'deactivate' && j.state === 'done' && j.emp_no === m.emp_no && j.store_code === m.store_code &&
@@ -2237,7 +2272,7 @@ function clockDailyApply_(today) {
       });
       if (doneToday) return;
       var j = clkEnqueue_({ kind: 'deactivate', emp_no: m.emp_no, store_code: m.store_code, emp_id: m.emp_id,
-        expect: { map: m.store_code + ':' + m.emp_id, emp_no: m.emp_no, state: 'confirmed', staff: 'disabled', by: 'daily' } }, d, used);
+        expect: { map: m.store_code + ':' + m.emp_id, emp_no: m.emp_no, state: m.state, staff: 'disabled', by: 'daily' } }, d, used);
       jobs.push(j);
       out.reconcile_jobs.push(j.job_id);
     });
@@ -2611,6 +2646,7 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
     var store = clkStoreOfUnit_(newUnit);
     if (!store) return null;
     var emp = stfNormEmp_(empNo);
+    if (clkTakeHeldHome_(emp, store.store_code, byLabel, new Date())) return { mode: 'promote' };
     var maps = clkMaps_();
     if (!oldUnit) {
       // 認領後單位從空變有值（不是調店，不發單）：新單位的店已有這個人的對照 → 那筆改 home、其他改 support；
@@ -3033,10 +3069,10 @@ function clkAfterDisable_(empNo, byLabel) {
     if (!clkSheetsReady_()) return null;
     var emp = stfNormEmp_(empNo), d = new Date();
     var jobs = clkJobs_(), used = clkUsedIds_(jobs), made = [];
-    clkConfirmedOf_(clkMaps_(), emp).forEach(function (m) {
+    clkOwnMapsOf_(clkMaps_(), jobs, emp).forEach(function (m) {
       if (m.roster_active === 'FALSE' || clkOpenJob_(jobs, 'deactivate', emp, m.store_code, m.emp_id)) return;
       var j = clkEnqueue_({ kind: 'deactivate', emp_no: emp, store_code: m.store_code, emp_id: m.emp_id,
-        expect: { map: m.store_code + ':' + m.emp_id, emp_no: emp, state: 'confirmed', staff: 'disabled', by: String(byLabel || 'staffSetActive') } }, d, used);
+        expect: { map: m.store_code + ':' + m.emp_id, emp_no: emp, state: m.state, staff: 'disabled', by: String(byLabel || 'staffSetActive') } }, d, used);
       jobs.push(j); made.push(j.job_id);
     });
     return made;
