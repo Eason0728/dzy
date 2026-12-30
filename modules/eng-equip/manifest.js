@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const GATE = ['platform.eng-trial'];
+const GATE = ['platform.eng-edit'];
 
 export default {
   id: 'eng-equip',
