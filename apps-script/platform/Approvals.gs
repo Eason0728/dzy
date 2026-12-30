@@ -1773,11 +1773,13 @@ function apvIsMoneyType_(f) { return f.type === 'purchase' || APV_PAY_TYPES.inde
 function apvCategoryOf_(f, b) {
   return f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || b.category) : undefined;
 }
-/** 個人代墊替別的單位付的：「品牌・單位」（不同品牌有同名門市，一定帶品牌） */
-function apvCostUnitLabel_(c, f) {
-  var cv = apvCostUnitView_(c, apvCostUnitRaw_(f));
+/** 「品牌・單位」（不同品牌有同名門市，一定帶品牌） */
+function apvBrandUnitLabel_(c, unit) {
+  var cv = apvCostUnitView_(c, unit);
   return [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
 }
+/** 個人代墊替別的單位付的那個單位 */
+function apvCostUnitLabel_(c, f) { return apvBrandUnitLabel_(c, apvCostUnitRaw_(f)); }
 
 function handleApvExport_(token, payload) {
   var c = apvEnter_(token);
@@ -1826,16 +1828,18 @@ function handleApvExport_(token, payload) {
 /**
  * 單位當月總表。已處理＝匯出 CSV 的同一批；尚未處理＝同單種、還在 signing／handling／exception（退回、撤回、作廢不算）、
  * 送件日在該月、而且呼叫者在 apvList 本來就看得到的單。
- * 分列依送件人單位（同 CSV 的「單位」欄），用單位代碼分、帶品牌名（不同品牌有同名門市）；沒有任何單的單位不列。
+ * 分列依費用歸屬單位（apvCostUnitOf_：有填算歸屬單位，沒填算送件人單位），用單位代碼分、帶品牌名（不同品牌有同名門市）。
+ * 啟用中的單位全部列出（沒單＝0）；不在啟用清單但當月有單的單位照列，不漏金額。
  * 金額用整數分累加避免浮點誤差；沒有可用金額的單照 CSV 視為空白不加總，另計 no_amount 讓畫面提醒。
  */
 function apvUnitSummary_(c, month, done, forms) {
-  var byUnit = {};
+  var byUnit = Object.create(null);   // 單位代碼當鍵；用 {} 的話代碼是 constructor 這類字會拿到原型上的東西
   var blank = function () { return { done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0, no_amount: 0 }; };
   var total = blank();
+  var row = function (code) { return byUnit[code] || (byUnit[code] = Object.assign(apvCostUnitView_(c, code), blank(), { forms: [] })); };
+  c.org.list.unit.forEach(function (x) { if (x.active) row(x.code); });
   var add = function (f, doneAt) {
-    var u = byUnit[f.unit];
-    if (!u) u = byUnit[f.unit] = Object.assign(apvCostUnitView_(c, f.unit), blank(), { forms: [] });
+    var unit = apvCostUnitOf_(f), u = row(unit);
     var has = typeof f.amount === 'number' && isFinite(f.amount);
     var cents = has ? Math.round(f.amount * 100) : 0;
     var side = f.status === 'done' ? 'done' : 'pending';
@@ -1845,7 +1849,7 @@ function apvUnitSummary_(c, month, done, forms) {
       if (!has) t.no_amount++;
     });
     var item = { id: f.id, type: f.type, sender_name: apvName_(c, f.sender), amount: has ? f.amount : null, category: apvCategoryOf_(f, apvBodyOf_(f)), status: f.status, done_at: doneAt };
-    if (apvCostUnitRaw_(f)) item.cost_unit_name = apvCostUnitLabel_(c, f);
+    if (unit !== f.unit) item.sender_unit_name = apvBrandUnitLabel_(c, f.unit);
     u.forms.push(item);
   };
   done.forEach(function (x) { add(x.f, x.row.done_at); });
