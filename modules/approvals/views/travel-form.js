@@ -31,8 +31,6 @@ const NOTE_LABEL = '備註（選填；同一天同一段路第二筆必填原因
 // 住宿（2026-12-14）：人資辦法「連續出差外縣市有住宿需求〈需提報主管〉，補助 1200 元/天，發票開立統編」；每晚上限放差旅設定（stay_cap，預設 1200），畫面一律顯示設定值
 const STAY_REASON_HINT = '請寫住宿原因，以及已向哪位主管提報';
 const stayHintText = (cap) => `每晚最多補助 ${money(typeof cap === 'number' ? cap : 1200)} 元（依設定），發票請開公司統編，超過的部分自付`;
-/** 這種明細要附照片嗎（停車、住宿、非開車的大眾運輸）；開車騎車不用 */
-const hasPhoto = (it) => it.k === 'park' || it.k === 'stay' || it.tmode !== 'drive';
 // 欄位名稱：不寫「必填」，可以不填的才標「選填」；必填欄位加 aria-required（樣式見 ../submit-style.js，只在送單頁底下生效）
 const lab = (id, text, opt) => `<label class="field-label" for="${id}">${text}${opt ? '<span class="apv-opt">選填</span>' : ''}</label>`;
 const grp = (text) => `<div class="field-label">${text}</div>`;
@@ -162,7 +160,8 @@ export function mountTravelForm(root, ctx, opts) {
             <div class="apv-choices"><div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r1" value="0" data-f="round" data-uid="${it.uid}"${it.round ? '' : ' checked'}><label for="${it.uid}-r1">單程</label></div>
             <div class="checkbox-row"><input type="radio" name="${it.uid}-round" id="${it.uid}-r2" value="1" data-f="round" data-uid="${it.uid}"${it.round ? ' checked' : ''}><label for="${it.uid}-r2">來回</label></div></div></div>
           <div data-role="geo">${geoHtml(it)}</div>
-          <div class="field">${lab(`${it.uid}-note`, NOTE_LABEL)}<input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div>`;
+          <div class="field">${lab(`${it.uid}-note`, NOTE_LABEL)}<input class="input" id="${it.uid}-note" data-f="note" data-uid="${it.uid}" maxlength="100" value="${esc(it.note)}"></div>
+          <div class="field">${grp('收據照片（選填）')}<div data-role="photo-slot"></div></div>`;
       } else {
         const sts = it.tmode === 'metro' ? '<p class="field-hint">捷運、公車不設上限，照實付金額核給。</p>'
           : `<div class="form-grid-2">${stationHtml(it, 'st_from', '起站（離你最近的火車站）')}${stationHtml(it, 'st_to', '迄站（離你最近的火車站）')}</div>
@@ -183,7 +182,7 @@ export function mountTravelForm(root, ctx, opts) {
 
   function shell() {
     root.innerHTML = `<div class="stack" data-role="tv">
-      <p class="field-hint">出差一趟填一張。金額由系統依費率、地圖距離、票價上限算出，你不能改；交通與停車一定要附收據。</p>
+      <p class="field-hint">出差一趟填一張。金額由系統依費率、地圖距離、票價上限算出，你不能改；大眾運輸、計程車與停車一定要附收據，開車騎車的收據選填。</p>
       <div class="form-grid-2">
         <div class="field">${lab('tv-from', '出差起日')}<input class="input" id="tv-from" data-f="date_from" type="date" max="${esc(today)}"${REQ} value="${esc(S.date_from)}"></div>
         <div class="field">${lab('tv-to', '出差迄日')}<input class="input" id="tv-to" data-f="date_to" type="date" max="${esc(today)}"${REQ} value="${esc(S.date_to)}"></div>
@@ -444,9 +443,11 @@ export function mountTravelForm(root, ctx, opts) {
     if (!slot) return;
     const old = pickers.get(it.uid);
     if (old) old.destroy();
+    const drive = it.tmode === 'drive';
     const pk = createPhotoPicker(ctx, {
-      max: 1, initial: it.file ? [{ id: it.file }] : [], label: it.k === 'stay' ? '拍發票／選照片' : it.k === 'park' ? '拍收據／選照片' : '拍票根／選照片',
-      onChange: (ids) => { it.file = ids[0] || ''; touch(); }
+      max: 1, initial: it.file ? [{ id: it.file }] : [], label: it.k === 'stay' ? '拍發票／選照片' : it.k === 'park' || drive ? '拍收據／選照片' : '拍票根／選照片',
+      // 上傳中把種類切成開車（或從開車切走）：舊欄位晚到的照片不寫進新種類
+      onChange: (ids) => { if ((it.tmode === 'drive') !== drive) return; it.file = ids[0] || ''; touch(); }
     });
     pickers.set(it.uid, pk);
     slot.appendChild(pk.el);
@@ -456,17 +457,18 @@ export function mountTravelForm(root, ctx, opts) {
     const box = $('[data-role="items"]');
     if (!box) return;
     box.innerHTML = S.items.map(itemHtml).join('');
-    S.items.forEach((it) => { if (hasPhoto(it)) mountPicker(it); });
+    S.items.forEach(mountPicker);
     renderAllCalc();
   }
   function rerenderItem(it) {
     const el = itemEl(it.uid);
     if (!el) return;
-    const keep = pickers.get(it.uid);
-    if (keep) { keep.destroy(); pickers.delete(it.uid); }
     const idx = S.items.indexOf(it);
     el.outerHTML = itemHtml(it, idx);
-    if (hasPhoto(it)) mountPicker(it);
+    const keep = pickers.get(it.uid);
+    // 欄位重畫時沿用同一個挑選器：換起訖地點時照片可能還在上傳，重建會讓畫面看不到那張、也擋不住「上傳中就送出」
+    if (keep) itemEl(it.uid).querySelector('[data-role="photo-slot"]').appendChild(keep.el);
+    else mountPicker(it);
     renderCalc(it);
   }
   function dateFits(d) { return daysBetween(S.date_from, S.date_to).indexOf(d) !== -1; }
@@ -476,7 +478,7 @@ export function mountTravelForm(root, ctx, opts) {
     S.items.push(it);
     const box = $('[data-role="items"]');
     box.insertAdjacentHTML('beforeend', itemHtml(it, S.items.length - 1));
-    if (hasPhoto(it)) mountPicker(it);
+    mountPicker(it);
     touch();
     const el = itemEl(it.uid);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
@@ -581,7 +583,11 @@ export function mountTravelForm(root, ctx, opts) {
     else if (f === 'tmode') {
       const wasDrive = it.tmode === 'drive';
       it.tmode = t.value;
-      if (wasDrive !== (it.tmode === 'drive')) { it.file = ''; it.paid = ''; it.geo = null; it.manual = ''; }
+      if (wasDrive !== (it.tmode === 'drive')) {
+        it.file = ''; it.paid = ''; it.geo = null; it.manual = '';
+        const p = pickers.get(uid);
+        if (p) { p.destroy(); pickers.delete(uid); }
+      }
       rerenderItem(it);
       touch();
     } else if (f === 'round') { it.round = t.value === '1'; touch(); }
