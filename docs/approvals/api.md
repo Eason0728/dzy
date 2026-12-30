@@ -32,6 +32,7 @@ ThrRow = { seq, max:number|null, store_role, hq_role }
 | apvGet | `{id}` | `{form:Form, events:[Event], revisions:[{rev,at,sha256}]}` |
 | apvList | `{month?:'YYYY-MM', type?, status?}` | `{forms:[Form 不含 body]}` |
 | apvExport | `{month:'YYYY-MM'}` | `{rows:[{id,rev,type,unit_name,sender_name,amount,category?,vendor?,desc,created_at,approved_at,done_at,handle_note}]}` |
+| apvExport（單位當月總表） | `{month:'YYYY-MM', summary:true}` | `{month, units:[{unit,unit_name,brand_name,done_count,done_amount,pending_count,pending_amount,no_amount,forms:[{id,type,sender_name,amount,category?,status,done_at,cost_unit_name?}]}], total:{同五個數字}}`；權限同匯出，口徑見 spec §14.12 |
 | apvFileMeta | `{id}` | `{id,kind,bytes,form_id}`（權限同 apvGet） |
 
 ## 寫入（全部進 MUTATING_ACTIONS）
