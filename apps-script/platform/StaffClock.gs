@@ -1558,7 +1558,7 @@ var CLK_AUTO_PAIR_WHY = {
   not_found: '同仁名單沒有同名的在職同仁', ambiguous: '同名兩位以上', not_active: '這位同仁還沒審核通過', other_unit: '同名的同仁不在這家店的單位（含跨品牌）',
   account_taken: '這個打卡帳號已經對給別人或被退回過', has_account: '這位同仁在這家店已經有別的打卡對照',
   has_home: '這位同仁已經有別家主店', job_open: '這個打卡帳號有還沒完成的停用單', store_disabled: '這家店已停用打卡', manager: '主管職要由總部確認',
-  support_account: '那個帳號是別家店來支援的', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
+  support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
 };
 
 /**
@@ -1587,13 +1587,17 @@ function clkAutoPairCheck_(o) {
   var maps = clkMaps_();
   var row = clkMapFind_(maps, store, eid);
   if (row && (row.emp_no !== s.emp || row.state === 'rejected')) return no('account_taken');
-  if (row && row.state === 'confirmed') return { ok: true, emp_no: s.emp, row: row, already: true };
+  // 本人在別家已有主店：本店這列就算是他自己的支援對照也不算「已對上」，接下去會變兩個主店（調店單本來就要換主店，不在此限）
+  var hasHome = !o.demote_old && maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
+  if (row && row.state === 'confirmed' && (row.role === 'home' || !hasHome)) return { ok: true, emp_no: s.emp, row: row, already: true };
+  // 總部在「打卡對照」按過「排除候選」的打卡帳號（TEST、錯字；記法「店代碼:打卡編號」）：整個帳號不自動接
+  if ((clkGetState_(CLK_PROP_MAP_STATE, {}).excluded || []).indexOf(store + ':' + eid) !== -1) return no('excluded');
   if (o.block_manager) {
     var t = stfReadOrg_().title[stfStr_(s.values[STF_COL.title])];
     if (t && t.rank >= (CLK_AUTO_PAIR_MGR_RANK[t.ladder || 'store'] || 1)) return no('manager');
   }
   if (maps.some(function (m) { return m.emp_no === s.emp && m.store_code === store && m.emp_id !== eid && m.state !== 'rejected'; })) return no('has_account');
-  if (!o.demote_old && maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; })) return no('has_home');
+  if (hasHome) return no('has_home');
   if (clkJobs_().some(function (j) { return j.kind === 'deactivate' && j.store_code === store && j.emp_id === eid && CLK_OPEN_STATES.indexOf(j.state) !== -1; })) return no('job_open');
   return { ok: true, emp_no: s.emp, row: row, already: false };
 }

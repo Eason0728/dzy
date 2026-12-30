@@ -2767,6 +2767,24 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   t.jobId = lastJob(t, 'add').job_id;
   const tr = t.run([R('J09', '接上庚')]);
   ok(tr.data.state === 'done' && mapOf(t, t.emp, 'mztjs')[0].role === 'home' && mapOf(t, t.emp, 'mztgf')[0].role === 'support', 'AP 調店單遇同名 → 接上，舊主店改支援', mapOf(t, t.emp));
+  // 主店在別家、這個帳號又正好是本人在本店的支援對照（不是調店單）→ 不接，不能變兩個主店
+  neg('本人已有別家主店、本店帳號是本人的支援對照', '別家主店', one, (x) => { giveMap(x, x.emp, 'mztjs', 'J03', 'home'); giveMap(x, x.emp, 'mztgf', 'E09', 'support'); });
+  // 同上但本店已是主店 → 重送照舊完成
+  const q2 = setup('接上壬'); q2.sb.clockOutboxClaim_(nowT(1)); giveMap(q2, q2.emp, 'mztgf', 'E09', 'home');
+  ok(q2.sb.clockOutboxDone_(q2.jobId, DUP([R('E09', '接上壬')]), nowT(2)).data.state === 'done' && mapOf(q2, q2.emp).length === 1, 'AP 本店已是主店 → 完成');
+  // 調店單＋新店本來就有本人的支援對照 → 照舊接上、舊主店降支援
+  const t2 = setup('接上癸'); t2.sb.clockOutboxClaim_(nowT(1)); t2.sb.clockOutboxDone_(t2.jobId, { ok: true, emp_id: 'E09' }, nowT(2));
+  setStaff(t2, t2.emp, 'unit', 'mzt-js'); t2.sb.clkAfterConfirm_(t2.emp, 'mzt-gf', 'mzt-js', 'tester');
+  t2.jobId = lastJob(t2, 'add').job_id; giveMap(t2, t2.emp, 'mztjs', 'J09', 'support');
+  ok(t2.run([R('J09', '接上癸')]).data.state === 'done' && mapOf(t2, t2.emp, 'mztjs')[0].role === 'home' && mapOf(t2, t2.emp, 'mztgf')[0].role === 'support', 'AP 調店單、新店已有本人支援對照 → 照舊改主店', mapOf(t2, t2.emp));
+  // 總部用「排除候選」排掉的打卡帳號：這個帳號整個不自動接
+  const dismiss = (x, store, eid) => {
+    x.props.CLOCK_MAP_STATE = JSON.stringify({ candidates: [{ key: store + ':' + eid, name: '接上戊', entries: [{ store_code: store, emp_id: eid }] }], needs_hq: [], excluded: [] });
+    ok(post(x.sb, 'clockCandidateDismiss', { candidate_key: store + ':' + eid }, x.tok).ok, 'AP 前置：排除候選 ' + store + ':' + eid);
+  };
+  neg('帳號被總部排除過', '總部排除過', one, (x) => dismiss(x, 'mztgf', 'E09'));
+  const ex2 = setup('接上戊'); dismiss(ex2, 'mztjs', 'E09');
+  ok(ex2.run(one).data.state === 'done', 'AP 排除的是別家店的同編號 → 不影響');
   // 讀不到名冊的暫時性錯誤：會自動重試，不是永久失敗
   const w = setup('接上辛'); w.sb.clockOutboxClaim_(nowT(1));
   w.sb.clockOutboxDone_(w.jobId, { ok: false, error: 'dup_roster_unread', message: '打卡名冊已有同名帳號，但名冊這次讀不到' }, nowT(2));

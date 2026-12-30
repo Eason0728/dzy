@@ -1953,7 +1953,15 @@ function noDirSched(id) {
   // 帳號被退回過（總部說不是他）→ 不再自動對回去
   bad.sheets.staff_clock._data.push(['DZY010', 'mztgf', 'E30', 'home', 'rejected', 'name_match', 'TRUE', '', '', '', '']);
   ok(bad.link('E30', '新人甲').data.reason === 'account_taken', '7z 被退回過的對照不自動翻案');
-  // 停用的店、金鑰、格式
+  // 主店在別家、本店帳號又是本人的支援對照 → 不能回已對上、更不能變兩個主店
+  const s2 = mk(); s2.sheets.staff_clock._data.push(['DZY080', 'mztgf', 'E81', 'support', 'confirmed', 'name_match', 'TRUE', '', 'tester', '', '']);
+  const s2b = JSON.stringify(s2.maps()), s2r = s2.link('E81', '別店癸');
+  ok(s2r.ok && s2r.data.state === 'review' && s2r.data.reason === 'has_home' && JSON.stringify(s2.maps()) === s2b, '7z ★已有別家主店、本店是支援對照 → review、對照不動', s2r);
+  // 總部用「排除候選」排掉的打卡帳號 → 不自動對
+  const s3 = mk(); s3.props.CLOCK_MAP_STATE = JSON.stringify({ candidates: [], needs_hq: [], excluded: ['mztgf:E09'] });
+  const s3r = s3.link('E09', '新人甲');
+  ok(s3r.ok && s3r.data.state === 'review' && s3r.data.reason === 'excluded' && JSON.stringify(s3.maps()) === before, '7z ★被總部排除過的打卡帳號 → review、不建對照', s3r);
+  ok(s3.link('E14', '新人甲').data.state === 'linked', '7z 沒被排除的編號照常');
   const x = mk(); x.sheets.clock_stores._data.find((r) => r[0] === 'mztgf')[3] = 'FALSE';
   ok(x.link('E13', '新人甲').data.reason === 'store_disabled', '7z 停用打卡的店不對');
   const c = mk();

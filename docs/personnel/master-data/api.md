@@ -271,6 +271,8 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - **AP 自動接上同名打卡帳號（2026-12-30）**：沒有 confirmed 對照的人不進考勤核定名單。兩條路共用 `clkAutoPairCheck_`（唯一規則來源）：
   - add 單撞 `duplicate_name`：同步員重讀該店 `svc_roster`，把同名列放進 `result.roster`；名冊恰好一個在職同名、非支援帳號（沒有 `src_*`）且過得了規則 → 單子 `done`、主店 confirmed 對照（`source=name_match`、`confirmed_by`＝`CLK_AUTO_PAIR_BY`、staff_log `map_auto`）。不行 → 照舊 `failed`，原因附在 `last_error`。沒帶 `roster`（舊同步員）＝照舊。名冊讀不到＝`dup_roster_unread`（暫時性，自動重試）。
   - 排班頁新增同仁：營運系統呼叫 `svcStoreHireLink`（契約 fixture `rules.hire_link`，金鑰 `STORE_SVC_KEY`，寫入、冪等）。另外不對主管職（門市店長以上、辦公室督導以上、總部總監以上）。
+  - 總部用「排除候選」排掉的打卡帳號（`CLOCK_MAP_STATE.excluded`，記法「店代碼:打卡編號」）是整個帳號排除：兩條路都不自動接（原因 `excluded`）。
+  - 本人在別家已有主店：（調店單以外）即使本店這個帳號是他自己的支援對照，也不算已對上、不升主店（原因 `has_home`）；本店本來就是主店的重送照回已對上。
   - 規則：全名單在職（沒停用、離職日還沒到）同名恰好一位、狀態 active／unclaimed、單位就是這家店的單位；帳號沒對給別人、沒被退回過、沒有未完成的停用單；本人在這家店沒有別的對照、（調店單以外）沒有別家主店。任一不成立＝維持總部到「打卡對照」人工確認。
   - 查自動對上的列：staff_clock 的 `confirmed_by`＝「系統自動（同單位唯一同名）」；對錯了照一般方式在「打卡對照」退回，退回後不會再自動對上。
 - **F10**：`clockLink` 支援店（role=support）的連結只給總部，店長 → `no_perm`。
