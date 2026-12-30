@@ -509,7 +509,7 @@ export function mountClockMap(el, env) {
       <div class="card stack" data-role="job-row" data-job="${esc(x.job_id)}">
         <div class="card-row"><div class="card-title">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}</div><span class="tag tag-danger">失敗（試了 ${esc(x.tries)} 次）</span></div>
         <div class="text-muted">${esc(clockStoreName(x.store_code))}｜${esc(jobErrorText(x.last_error))}</div>
-        ${isDupAdd(x.kind, x.last_error) ? `<p class="field-hint" data-role="job-hint">${esc(permanentHint(x.kind, x.last_error, true))}</p>` : ''}
+        ${isDupAdd(x.kind, x.last_error) ? `<p class="field-hint" data-role="job-hint">${esc(permanentHint(x.kind, x.last_error, true, x.transfer))}</p>` : ''}
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="job-retry" data-i="${i}">重試</button>
           <button type="button" class="btn btn-secondary" data-act="job-cancel" data-i="${i}">結案</button></div>
       </div>`).join('');
@@ -1084,7 +1084,7 @@ export function mountTeam(el, env) {
     const list = visible();
     const hadFocus = searchFocused();
     // 每筆的下一步可能不同：全部相同就在卡片底下寫一次，不同才逐筆寫
-    const hints = failed.map((x) => permanentHint(x.kind, x.last_error, false) || '請通知總部按「重試」；你不用重新新增。');
+    const hints = failed.map((x) => permanentHint(x.kind, x.last_error, false, x.transfer) || '請通知總部按「重試」；你不用重新新增。');
     const oneHint = hints.every((h) => h === hints[0]);
     const hintP = (h) => `<p class="field-hint">${esc(h)}</p>`;
     const failRows = failed.length ? `<div class="card stack" data-role="team-failed">

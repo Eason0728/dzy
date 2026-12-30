@@ -1493,8 +1493,10 @@ function clockOutboxClaim_(now, limit, kinds) {
       j.lease_until = clkNowText_(clkAddMinutes_(d, CLK_LEASE_MINUTES));
       clkJobSave_(j, d);
       var ex = clkJson_(j.expect_json, {});
-      out.push({ job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, emp_id: j.emp_id,
-        name: sendName, op_id: j.op_id, tries: j.tries, by: ex.by || '', comp: !!ex.comp });
+      var item = { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, emp_id: j.emp_id,
+        name: sendName, op_id: j.op_id, tries: j.tries, by: ex.by || '', comp: !!ex.comp };
+      if (j.kind === 'add' && !clkIsTransferAdd_(ex)) item.adopt = true;   // 撞同名時可以重讀名冊試著接上
+      out.push(item);
     }
     return { ok: true, data: { jobs: out, cancelled: cancelled } };
   });
@@ -1548,10 +1550,127 @@ function clkAddTransferAsk_(empNo, stores) {
   clkSetState_(CLK_PROP_TRANSFER_ASK, ask);
 }
 
+// ---- 自動接上同店同名的打卡帳號（2026-12-30）----
+// 新人常被建兩次：排班頁「新增同仁」先建了打卡帳號、管理系統沒有對照；或反過來，同仁名單的 add 單撞到店裡已有的同名帳號而失敗。
+// 沒有 confirmed 對照的人不進考勤核定名單，店長核不到。只有「毫無疑義」才自動接，其他一律維持總部人工確認（不改任何狀態）。
+var CLK_AUTO_PAIR_BY = '系統自動（同單位唯一同名）';   // confirmed_by 的標記（用既有欄位）；source 寫 name_match
+var CLK_AUTO_PAIR_STATUSES = ['active', 'unclaimed'];   // 在職：已開通、還沒開通。pending（單位是本人自己填的、還沒審）、rejected 不自動
+var CLK_AUTO_PAIR_MGR_RANK = { store: 3, office: 2, hq: 2 };   // 排班頁那條路：主管職（門市店長以上、辦公室督導以上、總部總監以上）不自動對。那裡建帳號的人不受「不能新增比自己職級高」的限制，對照又能拿來用 LINE 認身分
+var CLK_AUTO_PAIR_WHY = {
+  not_found: '同仁名單沒有同名的在職同仁', ambiguous: '同名兩位以上', not_active: '這位同仁還沒審核通過', other_unit: '同名的同仁不在這家店的單位（含跨品牌）',
+  account_taken: '這個打卡帳號已經對給別人或被退回過', has_account: '這位同仁在這家店已經有別的打卡對照',
+  has_home: '這位同仁已經有別家主店', other_add: '這位同仁在別家還有沒完成的建打卡單', job_open: '這個打卡帳號有還沒完成的停用單', store_disabled: '這家店已停用打卡', manager: '主管職要由總部確認',
+  support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', state_unreadable: '排除清單讀不出來', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
+};
+
+/** 調店單（clkAfterConfirm_ 開的 add 單：有 demote_old、沒有 uid；總部「在主店建打卡帳號」的單有 uid，不算）。撞同名一律不自動接。 */
+function clkIsTransferAdd_(ex) { return !!ex.demote_old && !ex.uid; }
+
+/** 自動接用的排除清單。沒有這個屬性或沒有 excluded＝空清單；讀壞（不是 JSON 物件、excluded 不是陣列）回 null＝一律不自動接。 */
+function clkAutoPairExcluded_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(CLK_PROP_MAP_STATE);
+    if (!raw) return [];
+    var st = JSON.parse(raw);
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+    if (st.excluded === undefined || st.excluded === null) return [];
+    return Array.isArray(st.excluded) ? st.excluded : null;
+  } catch (e) { return null; }
+}
+
+/**
+ * 這家店的打卡帳號（eid，姓名 name）能不能自動對給同仁名單上的人。唯讀；呼叫端要已經在寫入鎖內。
+ * o：{store, eid, name, d, emp?（指定只能是這個人，add 單用）, block_manager?}
+ * 回 {ok:true, emp_no, row（既有對照列或 null）, already（本來就是生效對照）}；不行回 {ok:false, reason}（CLK_AUTO_PAIR_WHY 的鍵）。
+ * 同名比對去掉全部空白（同打卡端擋同名的比法）；在職＝沒停用、離職日還沒到。全名單（不限單位）有第二位在職同名就不自動對。
+ */
+function clkAutoPairCheck_(o) {
+  var no = function (reason) { return { ok: false, reason: reason }; };
+  var store = clkCode_(o.store), eid = clkEid_(o.eid), key = clkNormName_(o.name);
+  if (!store || !key || !/^[A-Za-z0-9_-]{1,32}$/.test(eid)) return no('bad_input');
+  var st = clkStoreByCode_(store);
+  if (!st || !st.enabled) return no('store_disabled');
+  var today = clkTodayOf_(o.d);
+  var same = clkStaffAll_().filter(function (s) {
+    return clkNormName_(clkStaffName_(s)) === key && clkStaffStatus_(s) !== 'disabled' && !(s.last && s.last <= today);
+  });
+  if (!same.length) return no('not_found');
+  if (same.length > 1) return no('ambiguous');
+  var s = same[0];
+  if (o.emp && s.emp !== stfNormEmp_(o.emp)) return no('staff_changed');
+  if (CLK_AUTO_PAIR_STATUSES.indexOf(clkStaffStatus_(s)) === -1) return no('not_active');
+  var unit = clkStaffUnit_(s);
+  if (!unit || clkUnitsOf_(st).indexOf(unit) === -1) return no('other_unit');   // 本人的單位就是這家店的單位＝跨品牌的人也在這裡擋掉
+  var maps = clkMaps_();
+  var row = clkMapFind_(maps, store, eid);
+  if (row && (row.emp_no !== s.emp || row.state === 'rejected')) return no('account_taken');
+  // 本人在別家已有主店：本店這列就算是他自己的支援對照也不算「已對上」，接下去會變兩個主店
+  var hasHome = maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
+  var jobs = clkJobs_();
+  // 別家的 add 單只要沒結束（done／cancelled 以外；failed 還能重試）就可能再建出那一家的主店，回填端不擋跨店 → 這裡先不接
+  var otherAdd = jobs.some(function (j) { return j.kind === 'add' && j.emp_no === s.emp && j.store_code !== store && j.state !== 'done' && j.state !== 'cancelled'; });
+  var offOpen = jobs.some(function (j) { return j.kind === 'deactivate' && j.store_code === store && j.emp_id === eid && CLK_OPEN_STATES.indexOf(j.state) !== -1; });
+  // 本店支援對照要算「已對上」（會升主店）也得過這三關
+  if (row && row.state === 'confirmed' && (row.role === 'home' || !(hasHome || otherAdd || offOpen))) return { ok: true, emp_no: s.emp, row: row, already: true };
+  // 總部在「打卡對照」按過「排除候選」的打卡帳號（TEST、錯字；記法「店代碼:打卡編號」）：整個帳號不自動接
+  var excluded = clkAutoPairExcluded_();
+  if (!excluded) return no('state_unreadable');
+  if (excluded.indexOf(store + ':' + eid) !== -1) return no('excluded');
+  if (o.block_manager) {
+    var t = stfReadOrg_().title[stfStr_(s.values[STF_COL.title])];
+    if (t && t.rank >= (CLK_AUTO_PAIR_MGR_RANK[t.ladder || 'store'] || 1)) return no('manager');
+  }
+  if (maps.some(function (m) { return m.emp_no === s.emp && m.store_code === store && m.emp_id !== eid && m.state !== 'rejected'; })) return no('has_account');
+  if (hasHome) return no('has_home');
+  if (otherAdd) return no('other_add');
+  if (offOpen) return no('job_open');
+  return { ok: true, emp_no: s.emp, row: row, already: false };
+}
+
+/**
+ * add 單撞到 duplicate_name：roster＝同步員當下重讀的那家店名冊（至少含同名的列）。
+ * 名冊恰好一個在職同名帳號、不是別家店來支援的、又過得了 clkAutoPairCheck_ → {ok:true, emp_id, already}；否則 {ok:false, reason}。
+ */
+function clkAdoptDup_(j, roster, d) {
+  var s = clkStaffByEmp_(j.emp_no);
+  var name = s ? clkStaffName_(s) : '';
+  if (!name) return { ok: false, reason: 'staff_changed' };
+  var hits = roster.filter(function (r) { return r && clkTruthy_(r.active) && clkNormName_(r.name) === clkNormName_(name); });
+  if (!hits.length) return { ok: false, reason: 'staff_changed' };
+  if (hits.length > 1) return { ok: false, reason: 'ambiguous' };
+  if (clkCode_(hits[0].src_store) || clkEid_(hits[0].src_emp_id)) return { ok: false, reason: 'support_account' };
+  var chk = clkAutoPairCheck_({ store: j.store_code, eid: hits[0].emp_id, name: name, emp: j.emp_no, d: d });
+  return chk.ok ? { ok: true, emp_id: clkEid_(hits[0].emp_id), already: chk.already } : chk;
+}
+
+/**
+ * 排班頁「新增同仁」剛在打卡端建好帳號（svcStoreHireLink，StoreOps.gs；Code.gs 已上寫入鎖）→ 對得上就寫主店 confirmed 對照。
+ * p：{store, emp_id, name, by（營運系統登入者 sub，只進紀錄）}。同一組重送冪等。
+ * 回 {ok:true, data:{state}}：linked＝已對上；not_found＝同仁名單沒有這個人；review＝有同名但不能自動對（reason 只給代碼，不帶同仁資料）。
+ */
+function clkHireLink_(p, d) {
+  var ready = clkReady_();
+  if (!ready.ok) return ready;
+  var chk = clkAutoPairCheck_({ store: p.store, eid: p.emp_id, name: p.name, block_manager: true, d: d });
+  if (!chk.ok) return { ok: true, data: chk.reason === 'not_found' ? { state: 'not_found' } : { state: 'review', reason: chk.reason } };
+  if (chk.already) return { ok: true, data: { state: 'linked', already: true } };
+  var store = clkCode_(p.store), eid = clkEid_(p.emp_id);
+  if (chk.row) {
+    var m = chk.row;
+    m.role = 'home'; m.state = 'confirmed'; m.roster_active = 'TRUE'; m.confirmed_by = CLK_AUTO_PAIR_BY; m.confirmed_at = clkNowText_(d);
+    clkMapSave_(m, d);
+  } else {
+    clkNewMap_(chk.emp_no, store, eid, 'home', 'confirmed', 'name_match', true, CLK_AUTO_PAIR_BY, d);
+  }
+  stfLog_(chk.emp_no, 'map_auto', stfStr_(p.by) || 'store-ops', store + ':' + eid + ' home hire');
+  return { ok: true, data: { state: 'linked' } };
+}
+
 /**
  * 回填結果。result：
  *   成功 {ok:true, emp_id?（add）, link_key?（link）}
- *   失敗 {ok:false, error:<打卡端代碼或 network/timeout>, message?, retry?:false}
+ *   失敗 {ok:false, error:<打卡端代碼或 network/timeout>, message?, retry?:false, roster?（add 撞 duplicate_name 時同步員重讀的同名名冊列）}
+ *   非調店的 add 撞 duplicate_name 且帶 roster → 先試 clkAdoptDup_ 接上既有帳號（當成功）；接不上才照舊 failed，原因附在 last_error。
  * add 成功 → staff_clock 寫 home／created／confirmed；deactivate/reactivate 成功 → roster_active 立刻改；
  * link 成功 → 金鑰只進 CacheService 120 秒。失敗 → 暫時性錯誤依 1/5/30 分、之後 6 小時排 next_at，
  * 永久性錯誤（duplicate_name 等）直接 failed。已經 done／cancelled 的單重複回填不改任何東西。
@@ -1577,6 +1696,13 @@ function clockOutboxDone_(job_id, result, now) {
         return clkFail_(j, 'conflict', '店端實際狀態與目標不同（actual_active=' + result.actual_active + '）', false, d);
       }
     }
+    var adopted = null;
+    if (j.kind === 'add' && !clkIsTransferAdd_(ex) && result.ok !== true && stfStr_(result.error) === 'duplicate_name' && Array.isArray(result.roster)) {
+      adopted = clkAdoptDup_(j, result.roster, d);
+      var why = '（沒有自動接上：' + (CLK_AUTO_PAIR_WHY[adopted.reason] || adopted.reason) + '）';   // last_error 只留 200 字：原因要留住，先截打卡端訊息
+      result = adopted.ok ? { ok: true, emp_id: adopted.emp_id, active: true }
+        : { ok: false, error: 'duplicate_name', message: stfStr_(result.message).slice(0, 200 - 'duplicate_name：'.length - why.length) + why };
+    }
     if (result.ok === true) {
       var maps = clkMaps_();
       if (j.kind === 'add') {
@@ -1586,7 +1712,14 @@ function clockOutboxDone_(job_id, result, now) {
         if (existing && existing.emp_no !== j.emp_no) return clkFail_(j, 'conflict', '這個打卡編號已經對給別人', false, d);
         var other = maps.filter(function (m) { return m.emp_no === j.emp_no && m.store_code === j.store_code && m.state === 'confirmed' && m.emp_id !== eid; });
         if (other.length) return clkFail_(j, 'conflict', CLK_MSG.DUP_CONFIRMED, false, d);
-        if (existing) {
+        if (adopted && existing && adopted.already) {   // 本來就對好了（例：排班頁那條路先對上）：只確保是主店，不改原本的來源與確認人
+          if (existing.role !== 'home') { existing.role = 'home'; clkMapSave_(existing, d); }
+        } else if (adopted && existing) {
+          existing.role = 'home'; existing.state = 'confirmed'; existing.roster_active = 'TRUE';
+          existing.confirmed_by = CLK_AUTO_PAIR_BY; existing.confirmed_at = nowText; clkMapSave_(existing, d);
+        } else if (adopted) {
+          clkNewMap_(j.emp_no, j.store_code, eid, 'home', 'confirmed', 'name_match', true, CLK_AUTO_PAIR_BY, d);
+        } else if (existing) {
           existing.role = 'home'; existing.state = 'confirmed'; existing.source = 'created'; existing.roster_active = clkBoolText_(result.active !== false);
           existing.confirmed_by = ex.by || '管理系統'; existing.confirmed_at = nowText; clkMapSave_(existing, d);
         } else {
@@ -1594,6 +1727,7 @@ function clockOutboxDone_(job_id, result, now) {
           clkNewMap_(j.emp_no, j.store_code, eid, 'home', 'confirmed', 'created', result.active !== false, ex.by || '管理系統', d);
         }
         j.emp_id = eid;
+        if (adopted) stfLog_(j.emp_no, 'map_auto', 'sync', j.store_code + ':' + eid + ' home ' + j.job_id);
         // 排隊期間這個人已被停用（add 單照送了）：打卡端現在有個在職帳號，立刻補一張停用單，不等隔日對帳
         var gone = clkStaffByEmp_(j.emp_no);
         if (gone && (clkStaffStatus_(gone) === 'disabled' || (gone.last && gone.last < clkTodayOf_(d)))) {
@@ -2655,7 +2789,11 @@ function handleClockAlerts_(token) {
   out.outbox_failed = jobs.filter(function (j) {
     var bad = j.state === 'failed' || (CLK_OPEN_STATES.indexOf(j.state) !== -1 && j.tries >= CLK_ALERT_TRIES);
     return bad && (j.emp_no ? mine(j.emp_no) : a.isHq);
-  }).map(function (j) { return { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, state: j.state, tries: j.tries, last_error: stfStr_(j.last_error) }; });
+  }).map(function (j) {
+    var x = { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, state: j.state, tries: j.tries, last_error: stfStr_(j.last_error) };
+    if (j.kind === 'add' && clkIsTransferAdd_(clkJson_(j.expect_json, {}))) x.transfer = true;
+    return x;
+  });
   out.left_but_active = maps.filter(function (m) {
     var s = staff[m.emp_no];
     return s && clkStaffStatus_(s) === 'disabled' && m.state === 'confirmed' && m.roster_active === 'TRUE' && mine(m.emp_no);
