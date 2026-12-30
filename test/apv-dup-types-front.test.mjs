@@ -118,7 +118,8 @@ async function open(w, type) {
     el, q, all, stop,
     set(sel, v) { const x = q(sel); x.value = v; x.fire('input'); },
     async choose(sel) { const x = q(sel); x.parent.parent.querySelectorAll('input').forEach((i) => i.removeAttribute('checked')); x.attrs.set('checked', ''); x.fire('change'); await tick(); },
-    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [{ name: 'r.jpg' }]; x.value = ''; x.fire('change'); await tick(); },
+    // tag＝附的是哪一張照片（原始檔內容）；不給＝同一張
+    async photo(sel = '[data-role="photo-file"]', tag = 'A') { const x = q(sel); x.files = [{ name: 'r.jpg', arrayBuffer: async () => new TextEncoder().encode(tag).buffer }]; x.value = ''; x.fire('change'); await tick(); },
     async click(sel) { q(sel).click(); await tick(); },
     async tab(t) { await p.click(`[data-type="${t}"]`); await tick(); },
     async send() { await p.click('[data-act="send"]'); await tick(); },
@@ -202,13 +203,12 @@ for (const on of [undefined, ALL]) {
   await p.tab('unitpay');
   await p.tab('travel');
   ok(p.note().includes('不確定有沒有成功'), `${tag}：切回來提醒`, p.note());
-  await p.photo('[data-role="tv-item"] [data-role="photo-file"]');   // 草稿不存照片：重附（另一張照片檔）
+  await p.photo('[data-role="tv-item"] [data-role="photo-file"]', 'B');   // 草稿不存照片：重附時換了另一張收據
   await sleep(700);
   w.answers = ['ok', null];
   await p.send();
   ok(w.sent.length === 2 && w.sent[1].client_id === w.sent[0].client_id && w.sent[1].retry === true && w.forms().length === 1, `★${tag}：切單種再切回重送 → 同一個 client_id、不多一張`, [w.sent.map((s) => s.client_id), p.msg(), w.toasts]);
-  if (on) ok(!sentOk(w).length && lastDialog(w).title === '上次那筆已經收到' && J(lastDialog(w).actions) === J(CARRIED), `${tag}：收據換了一張 → 衝突（切回來＝記號帶出來的）`, [w.toasts, lastDialog(w)]);
-  else ok(sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了'), `${tag}：內容沒改 → 回原單`, w.toasts);
+  ok(!sentOk(w).length && lastDialog(w).title === '上次那筆已經收到' && J(lastDialog(w).actions) === J(CARRIED), `★${tag}：收據換了一張 → 衝突（切回來＝記號帶出來的）`, [w.toasts, lastDialog(w)]);
 }
 
 // ===== 2. 改過內容再送：不管開關，絕不顯示「已送出」。人事＝同一畫面（只給「去看原單」）；差旅＝切走再切回（記號帶出來的） =====
@@ -220,7 +220,7 @@ for (const on of [undefined, ALL]) {
     else {   // 收據沒換會被試算擋（跟原單重複）；切走再切回、重附另一張收據、改事由＝試算放行的那條路
       await p.tab('unitpay'); await p.tab('travel');
       p.set('[data-f="desc"]', '改過的事由');
-      await p.photo('[data-role="tv-item"] [data-role="photo-file"]');
+      await p.photo('[data-role="tv-item"] [data-role="photo-file"]', 'B');
       await sleep(700);
     }
     w.answers = ['ok', null];

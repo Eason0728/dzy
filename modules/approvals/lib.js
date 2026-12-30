@@ -215,7 +215,7 @@ export function clearDraft(storage, userId, type) {
 
 // ── 送出結果不明的記號（2026-12-29）─────────────────
 // 不放在 apv_draft_ 底下：登出、登入過期會清草稿，清掉之後再送就換了 client_id、多一張單。
-// 只存 client_id 與內容指紋（雜湊），不含任何表單內容（人事異動有薪資，spec §14.7）。
+// 只存 client_id 與內容、附件指紋（雜湊），不含任何表單內容（人事異動有薪資，spec §14.7）。
 /** 原單在這兩種狀態＝沒有單在跑 */
 export const GONE_STATUS = ['withdrawn', 'voided'];
 export const goneText = (id, status) => `單號 ${id} 已經${status === 'voided' ? '作廢' : '撤回'}，這次沒有送出`;
@@ -232,12 +232,12 @@ export function loadUnsure(storage, userId, type, keepCid) {
       storage.removeItem(unsureKey(userId, type));
       return null;
     }
-    return { cid: v.cid, fp: String(v.fp || '') };
+    return { cid: v.cid, fp: String(v.fp || ''), af: typeof v.af === 'string' ? v.af : null };   // af＝附件指紋；舊記號沒這欄＝null
   } catch (e) { return null; }
 }
-export function saveUnsure(storage, userId, type, cid, fp) {
+export function saveUnsure(storage, userId, type, cid, fp, af) {
   if (!storage || !userId) return;
-  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }
+  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, af, at: Date.now() })); } catch (e) { /* ignore */ }
 }
 /** 給 cid＝只清那一筆的記號（別筆的不動）；不給＝整個清掉 */
 export function clearUnsure(storage, userId, type, cid) {
@@ -245,7 +245,7 @@ export function clearUnsure(storage, userId, type, cid) {
   if (!m || (cid && m.cid !== cid)) return;
   try { storage.removeItem(unsureKey(userId, type)); } catch (e) { /* ignore */ }
 }
-/** 同仁填的內容的指紋：照片、簽名、地圖查詢編號每次可能不同，不算；差旅明細不看順序 */
+/** 同仁填的內容的指紋：照片、簽名、地圖查詢編號每次可能不同，不算（照片另外比：attachPrint）；差旅明細不看順序 */
 export function contentPrint(body, subject) {
   const skip = ['file', 'paper_files', 'sign_file', 'geo_id', 'geo_fail_id'];
   const b = JSON.parse(JSON.stringify(body || {}, (k, v) => (skip.indexOf(k) === -1 ? v : undefined)));
@@ -254,6 +254,11 @@ export function contentPrint(body, subject) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return `${(h >>> 0).toString(36)}-${s.length.toString(36)}`;
+}
+/** 附件指紋：附了哪幾張照片，不看順序。簽名不算（每次按送出都重傳）。keyOf(檔號)＝那張照片的識別（photo.js attachKey） */
+export function attachPrint(files, body, keyOf) {
+  const sign = body && body.sign_file;
+  return contentPrint((files || []).filter((id) => id !== sign).map(keyOf).sort());
 }
 
 // ── 卡在誰 ─────────────────────────────────────────────
