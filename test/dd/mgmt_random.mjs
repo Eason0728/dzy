@@ -274,8 +274,10 @@ function expectAuth(perms, node, secrets, ns, action) {
 // 3. permCompute_（role staff 的稽核範圍）：隨機組織／規則／區域，REGIONS 開／關各算一次
 // ============================================================
 const BRANDS = ['mala', 'mzt', 'yiwu'];
-const TITLES = { pt: { parent: 'store', rank: 1 }, sm: { parent: 'store', rank: 3 }, osv: { parent: 'office', rank: 3 }, oam: { parent: 'office', rank: 3 }, odir: { parent: 'office', rank: 4 } };
+const TITLES = { pt: { parent: 'store', rank: 1 }, sm: { parent: 'store', rank: 3 }, am: { parent: 'store', rank: 4 }, osv: { parent: 'office', rank: 3 }, oam: { parent: 'office', rank: 3 }, odir: { parent: 'office', rank: 4 } };
 const GRANTABLE = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write'];
+// 2026-12-25 主管指示（dzy#300）：主要身分是這三種職稱的填單者，填寫權保留、範圍收成自己的 brand／own 範圍
+const AUDIT_SCOPED = ['store:am', 'office:osv', 'office:odir'];
 
 function expectScope(input) {
   const s = input.staff, org = input.org;
@@ -296,10 +298,12 @@ function expectScope(input) {
   const has = (p) => granted.has(p);
   let scope = 'none';
   const sm = input.storeMap;
-  if (has('audit.read') || has('audit.write')) scope = 'all';
+  const rc = input.regionCtx;
+  // 有填寫權又沒有「看全部」：一般人＝全部；上面三種職稱另有 brand／own 時照 brand／own 算（本測試不設兼任身分、角色權限）
+  const scoped = has('audit.write') && !has('audit.read') && (has('audit.read.brand') || has('audit.read.own')) && AUDIT_SCOPED.indexOf(unit.ladder + ':' + s.title) !== -1;
+  if (has('audit.read') || (has('audit.write') && !scoped)) scope = 'all';
   else if (has('audit.read.brand')) {
     const list = [];
-    const rc = input.regionCtx;
     if (rc && rc.on && (s.title === 'osv' || s.title === 'oam')) {
       for (const code of (rc.idx.bySupervisor[s.emp_no] || [])) {
         for (const u of (rc.idx.byRegion[code] ? rc.idx.byRegion[code].stores : [])) {
@@ -315,7 +319,12 @@ function expectScope(input) {
     }
     scope = [...new Set(list)].sort();
   } else if (has('audit.read.own')) {
-    scope = sm[s.unit] ? [sm[s.unit]] : [];
+    const list = sm[s.unit] ? [sm[s.unit]] : [];
+    // docs/regions/spec.md 第 0 節第 4 題：區經理當區域負責人，另看負責區域的門市（開關開才算；正式的區域索引只列啟用中的門市）
+    if (rc && rc.on && s.title === 'am') {
+      for (const code of (rc.idx.bySupervisor[s.emp_no] || [])) for (const u of rc.idx.byRegion[code].stores) if (sm[u]) list.push(sm[u]);
+    }
+    scope = [...new Set(list)].sort();
   }
   return { perms, scope };
 }
@@ -335,7 +344,7 @@ function expectScope(input) {
     const storeMap = {};
     for (const c of unitCodes) if (chance(0.85)) storeMap[c] = pick(STORE_POOL) + '-' + c;
     const rules = [];
-    for (let i = 0; i < ri(2, 8); i++) rules.push({ rule_id: 'r' + i, ladder: pick(['store', 'office']), dept: '', title: pick(['*', 'pt', 'sm', 'osv', 'oam', 'odir']), perm: pick(GRANTABLE.concat(['bogus.perm'])) });
+    for (let i = 0; i < ri(2, 8); i++) rules.push({ rule_id: 'r' + i, ladder: pick(['store', 'office']), dept: '', title: pick(['*', 'pt', 'sm', 'am', 'osv', 'oam', 'odir']), perm: pick(GRANTABLE.concat(['bogus.perm'])) });
     // 區域：每品牌 0–2 區，各劃 1–3 家店（不重複），督導隨機
     const idx = { byStore: {}, byRegion: {}, bySupervisor: {} };
     const sups = ['DZY101', 'DZY102', 'DZY103'];
