@@ -145,8 +145,11 @@ ok(s2.ok && s2.data.created.length === 0 && s2.data.permAdded.length === 0 && ap
 {
   // 補進去的規則經得起權限設定的驗證（跟 admin 在畫面上手動加的是同一種規則）
   const org = sb.permOrgIndex_();
-  const v = Array.from(sb.MKT_PERM_DEFAULT_RULES).map((r) => sb.permValidateRule_({ ladder: r[0], dept: r[1], title: r[2], perm: r[3] }, org, false));
-  ok(v.every((x) => x === null), '3k2 五條預設規則都通過 permValidateRule_（非 admin 也能在權限設定改）', v);
+  const check = (isAdmin) => Array.from(sb.MKT_PERM_DEFAULT_RULES).map((r) => sb.permValidateRule_({ ladder: r[0], dept: r[1], title: r[2], perm: r[3] }, org, isAdmin));
+  const v = check(true);
+  ok(v.every((x) => x === null), '3k2 五條預設規則都通過 permValidateRule_（admin 能在權限設定改）', v);
+  const nv = check(false);
+  ok(nv.every((x) => x && x.error === 'perm_locked'), '3k2b 非 admin 改這五條 → perm_locked（年度計畫開給誰只有系統管理者能調）', nv);
   const mg = post('permMapGet', {}, A);
   const mine = mg.ok ? mg.data.rules.filter((r) => /mktplan/.test(r.perm)).map((r) => [r.ladder, r.dept, r.title, r.perm].join('|')) : [];
   ok(mine.length === 5 && mine.indexOf('store||*|platform.mktplan-view') !== -1, '3k3 權限設定（permMapGet）看得到這 5 條、可以個別關', mine);
