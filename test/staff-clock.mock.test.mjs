@@ -3120,31 +3120,169 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const x = pend(); setStaff(x, x.emp, 'unit', 'mzt-gf');
     ok(post(x.sb, 'clockAddHome', { emp_no: x.emp }, x.mgr.token).code === 'no_perm' && at(x, A) === PEND_A, 'OH ★A 店長不能用「在主店建打卡帳號」把待確認變主店');
   })();
-  // 任何順序：五個動作全排列（排班頁自動對上那條另見 AP ★矩陣），每一步之後生效主店都不超過一個；打卡端建出來的帳號最後都有對照列
-  const OPS = {
-    a: (x) => done(x, x.a, 'E09'),
-    a2: (x) => { fail(x, x.a); retry(x, x.a); },
-    hq: hqHomeB,
-    addB: (x) => { const r = post(x.sb, 'clockAddHome', { emp_no: x.emp }, x.tok); if (r.ok) done(x, r.data.job_id, 'J09'); },
-    set: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok)
+  // ---- 驗收第一輪補的（2026-12-31）----
+  // 按過「不對」在 add 單回填之前：回填後仍是退回、不開停用單、單子完成；總部首頁看得到（本人已停用也看得到）
+  const rejectFirst = (x) => { giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match', roster_active: 'TRUE' }); return decide(x, A, 'E09', { decision: 'reject' }); };
+  const rejSeen = (x) => post(x.sb, 'clockAlerts', {}, x.tok).data.unmapped.some((u) => u.emp_id === 'E09' && u.reason === 'rejected');
+  [['有別家主店', hqHomeB, B], ['沒有別家主店', () => {}, '']].forEach(([hl, home, exp]) => {
+    [['在職', () => {}], ['已停用', active], ['離職日已過', leave]].forEach(([sl, stop]) => {
+      const x = setup(); claim(x); x.sb.clockOutboxDone_(x.a, { ok: false, error: 'timeout' }, nowT(2));
+      home(x); ok(rejectFirst(x).ok, 'OH 前置：回填前按「不對」'); stop(x);
+      const r = done(x, x.a, 'E09'); x.sb.clockDailyApply_(dayT(0));
+      ok(r.ok && r.data.state === 'done' && at(x, A) === 'E09 support rejected' && offJobs(x).length === 0 && homes(x) === exp && rejSeen(x), 'OH ★回填前按過「不對」×' + hl + '×' + sl + ' → 仍退回、不開停用單、單子完成、首頁有提醒', { r, maps: mapOf(x, x.emp), off: offJobs(x) });
+    });
+  });
+  // 總部換主店的單（demote_old）也一樣：新店那列被退回過 → 不復活、也不把原主店降掉
+  (() => {
+    const x = setup(); done(x, x.a, 'E09'); const id = addHomeB(x);
+    giveMap(x, x.emp, B, 'J09', 'support', { state: 'rejected', source: 'name_match', roster_active: 'TRUE' });
+    done(x, id, 'J09');
+    ok(homes(x) === A && at(x, B) === 'J09 support rejected' && ask(x) === '' && jobById(x, id).state === 'done', 'OH ★在主店建帳號回填前按過「不對」→ 不復活、原主店不降', mapOf(x, x.emp));
+  })();
+  // 認領（單位從空變有值）：目標店只有待確認 → 原生效主店不動；有生效對照 → 照舊改
+  const claimA = (x) => { setStaff(x, x.emp, 'unit', 'mzt-gf'); return x.sb.clkAfterConfirm_(x.emp, '', 'mzt-gf', 'tester'); };
+  ['home', 'support'].forEach((role) => {
+    const x = setup(); hqHomeB(x); setStaff(x, x.emp, 'unit', '');
+    giveMap(x, x.emp, A, 'E09', role, { state: 'suggested', source: 'name_match' });
+    claimA(x); x.sb.clockDailyApply_(dayT(0));
+    ok(homes(x) === B && mapOf(x, x.emp, A)[0].state === 'suggested', 'OH ★認領 A、A 只有待確認（' + role + '）→ 主店仍是 B、A 仍待確認', mapOf(x, x.emp));
+    ok((decide(x, A, 'E09').data || {}).role === 'support' && homes(x) === B && post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok).ok && homes(x) === A, 'OH ★之後總部按「對」→「設為主店」走得完', mapOf(x, x.emp));
+    const y = setup(); hqHomeB(y); setStaff(y, y.emp, 'unit', ''); giveMap(y, y.emp, A, 'E09', role === 'home' ? 'support' : role, {});
+    claimA(y);
+    ok(homes(y) === A && at(y, B) === 'J09 support confirmed', 'OH 認領 A、A 已有生效對照 → 照舊改主店 A、B 降支援');
+    const z = setup(); setStaff(z, z.emp, 'unit', ''); giveMap(z, z.emp, B, 'J09', 'home', { state: 'suggested', source: 'name_match' }); giveMap(z, z.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' });
+    claimA(z);
+    ok(at(z, A) === 'E09 home suggested' && at(z, B) === 'J09 support suggested', 'OH 認領 A、都還待確認（沒有生效主店）→ 照舊改 role');
+  });
+  (() => {
+    const x = pend(); setStaff(x, x.emp, 'unit', ''); claimA(x); x.sb.clockDailyApply_(dayT(0));
+    ok(homes(x) === B && at(x, A) === PEND_A && ask(x) === '', 'OH ★認領 A、A 是確定本人的待確認帳號 → 主店仍是 B、A 仍待確認（由總部決定）', mapOf(x, x.emp));
+  })();
+  // 復職沒勾 A（A 的打卡帳號停用中）→ 不能直接接成主店，走建新帳號
+  [['按「在主店建打卡帳號」', addA], ['調到 A 店', moveA]].forEach(([label, go]) => {
+    const x = pend(); active(x); finish(x, (offJobs(x)[0] || {}).job_id);
+    ok(post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: [] }, x.tok).ok && mapOf(x, x.emp, A)[0].roster_active === 'FALSE', 'OH 前置：復職沒勾 A，A 店帳號停用中');
+    go(x);
+    const j = lastJob(x, 'add');
+    ok(homes(x) === B && at(x, A) === PEND_A && j.state === 'pending' && j.job_id !== x.a, 'OH ★復職沒勾 A × ' + label + ' → 主店不指到停用帳號、開單建新帳號', mapOf(x, x.emp));
+    done(x, j.job_id, 'E20');
+    ok(homes(x) === A && mapOf(x, x.emp, A).find((m) => m.role === 'home').emp_id === 'E20' && at(x, B) === 'J09 support confirmed' && ask(x) === B, 'OH ★' + label + '：新帳號建好 → 主店 A（在職帳號）、B 降支援並問調店題', mapOf(x, x.emp));
+  });
+  // A 單還沒完成就調到 A：原單成功就完成調店（failed 的自動重排）
+  [['pending', () => {}], ['running', claim], ['failed', (x) => { claim(x); fail(x, x.a); }]].forEach(([label, prep]) => {
+    const x = setup(); prep(x); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x);
+    const n = jobs(x).filter((j) => j.kind === 'add').length;
+    ok(n === 1 && jobById(x, x.a).state === (label === 'running' ? 'running' : 'pending') && homes(x) === B, 'OH ★A 單 ' + label + ' 時調到 A → 沿用原單、不另開；完成前主店仍是 B', jobs(x));
+    done(x, x.a, 'E09');
+    ok(homes(x) === A && at(x, B) === 'J09 support confirmed' && ask(x) === B, 'OH ★A 單 ' + label + ' 時調到 A → 原單成功後主店 A、B 降支援並問調店題', mapOf(x, x.emp));
+  });
+  // 首次支援的帳號被設成主店之後，名冊移除：不能變成沒有主店
+  (() => {
+    const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { source: 'auto_support' });
+    post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok);
+    x.sb.clockRosterApply_(A, [rosterRow('E09', '獨主甲', { active: false }), rosterRow('E01', '獨店長')], null, nowT(3));
+    ok(homes(x) === A && mapOf(x, x.emp, A)[0].roster_active === 'FALSE' && post(x.sb, 'clockAlerts', {}, x.tok).data.home_stopped.some((m) => m.emp_id === 'E09'), 'OH ★主店是首次支援帳號、名冊移除 → 仍是主店、首頁列「主店打卡被停」', mapOf(x, x.emp));
+    const y = setup(); hqHomeB(y); giveMap(y, y.emp, A, 'E09', 'support', { source: 'auto_support' });
+    y.sb.clockRosterApply_(A, [rosterRow('E09', '獨主甲', { active: false }), rosterRow('E01', '獨店長')], null, nowT(3));
+    ok(at(y, A) === 'E09 support rejected' && homes(y) === B, 'OH 首次支援（不是主店）名冊移除 → 照舊退回');
+  })();
+
+  // ---- 任何順序：配一個假打卡端（同一張單重送回同一個帳號、同名在職擋下），隨機排動作，每一步都查 ----
+  const snap = (x) => ({ sh: Object.keys(x.sheets).map((k) => [k, x.sheets[k]._rows()]), props: Object.assign({}, x.props) });
+  const restore = (x, q) => {
+    q.sh.forEach(([k, rows]) => { const d = x.sheets[k]._data; d.length = 0; rows.forEach((r) => d.push(r.slice())); });
+    Object.keys(x.props).forEach((k) => { delete x.props[k]; }); Object.assign(x.props, q.props); x.cache.forEach((v, k) => { if (String(k).indexOf('clk') === 0) x.cache.delete(k); });
   };
-  const perms = (l) => l.length < 2 ? [l] : l.flatMap((v, i) => perms(l.filter((_, k) => k !== i)).map((r) => [v].concat(r)));
-  const bad = []; let n = 0;
-  perms(Object.keys(OPS)).forEach((seq) => {
-    const x = setup(); setStaff(x, x.emp, 'unit', 'mzt-js'); n++;
-    seq.forEach((k, i) => { OPS[k](x); if (homes(x).split(',').length > 1) bad.push(seq.slice(0, i + 1).join('>')); });
-    if (jobById(x, x.a).state !== 'done' || mapOf(x, x.emp, A).length !== 1 || !homes(x)) bad.push('遺失 ' + seq.join('>') + ' ' + JSON.stringify(mapOf(x, x.emp)));
+  const base = setup(), snap0 = snap(base);
+  const NAME = '獨主甲';
+  const svcAdd = (w, store, op, createThenFail) => {
+    const l = w[store] = w[store] || [];
+    let r = l.find((q) => q.op === op);
+    if (!r) {
+      if (l.some((q) => q.on)) return { ok: false, error: 'duplicate_name', message: '同名', roster: l.map((q) => rosterRow(q.id, NAME, { active: q.on })) };
+      r = { id: (store === A ? 'E' : 'J') + (10 + l.length), op, on: true }; l.push(r);
+    }
+    return createThenFail ? { ok: false, error: 'timeout' } : { ok: true, emp_id: r.id, active: r.on };
+  };
+  // 同步員跑一輪。how：''＝正常、'timeout'＝打卡端建好了但沒回來、'refuse'＝永久失敗
+  const sync = (x, w, how) => {
+    w.t += 400;
+    x.sb.clockOutboxClaim_(nowT(w.t)).data.jobs.forEach((j) => {
+      let r = { ok: true };
+      if (j.kind === 'add') {
+        r = how === 'refuse' ? { ok: false, error: 'not_found' } : svcAdd(w, j.store_code, j.op_id, how === 'timeout');
+        if (!j.adopt) delete r.roster;
+      } else { const q = (w[j.store_code] || []).find((v) => v.id === j.emp_id); if (q) q.on = j.kind === 'reactivate'; }
+      x.sb.clockOutboxDone_(j.job_id, r, nowT(w.t));
+    });
+  };
+  const roster = (x, w) => [A, B].forEach((st) => x.sb.clockRosterApply_(st, [rosterRow(st === A ? 'E01' : 'J01', '別人')].concat((w[st] || []).map((q) => rosterRow(q.id, NAME, { active: q.on }))), null, nowT(w.t)));
+  // 姓名比對：名冊上有、還沒對照的在職帳號 → 待確認（同「建立打卡對照」寫的列）
+  const guess = (x, w) => [A, B].forEach((st) => (w[st] || []).forEach((q) => { if (q.on && !maps(x).some((m) => m.store_code === st && m.emp_id === q.id)) giveMap(x, x.emp, st, q.id, 'support', { state: 'suggested', source: 'name_match' }); }));
+  const unitTo = (x, u) => { const old = staffOf(x, x.emp).unit; setStaff(x, x.emp, 'unit', u); x.sb.clkAfterConfirm_(x.emp, old, u, 'tester'); };
+  const eachRow = (x, st, state, f) => mapOf(x, x.emp, st).filter((m) => m.state === state).forEach(f);
+  const WORLD = {
+    ok: (x, w) => sync(x, w, ''), timeout: (x, w) => sync(x, w, 'timeout'), refuse: (x, w) => sync(x, w, 'refuse'),
+    retry: (x) => jobs(x).filter((j) => j.state === 'failed').forEach((j) => retry(x, j.job_id)),
+    hqB: (x, w) => { const r = svcAdd(w, B, 'manual'); if (r.ok) decide(x, B, r.emp_id, { emp_no: x.emp, role: 'home' }); },
+    toA: (x) => unitTo(x, 'mzt-gf'), toB: (x) => unitTo(x, 'mzt-js'), unclaim: (x) => setStaff(x, x.emp, 'unit', ''),
+    addHome: (x) => post(x.sb, 'clockAddHome', { emp_no: x.emp }, x.tok),
+    link: (x, w) => { const r = svcAdd(w, B, 'sched'); if (r.ok) x.sb.clkHireLink_({ store: B, emp_id: r.emp_id, name: NAME, by: '' }, new Date()); },
+    guess, roster,
+    yes: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id))),
+    no: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }))),
+    setA: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok), setB: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok),
+    off: active, leave: (x) => { setStaff(x, x.emp, 'last_day', dayT(-1)); }, daily: (x) => x.sb.clockDailyApply_(dayT(0)),
+    back: (x) => post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: [] }, x.tok),
+    backAll: (x) => { const p = post(x.sb, 'staffReinstate', { emp_no: x.emp, preview: true }, x.tok); if (p.ok) post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: p.data.maps.map((m) => m.store_code) }, x.tok); }
+  };
+  const check = (x, prev, k) => {
+    const all = mapOf(x, x.emp), h = homes(x), out = [];
+    if (h.split(',').length > 1) out.push('兩個主店');
+    if (prev.home && !h) out.push('主店不見了');
+    const pj = prev.jobs; jobs(x).slice(pj).forEach((j) => { if (j.kind === 'deactivate' && all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id && m.state === 'rejected')) out.push('停到按過不對的'); });
+    const hm = all.find((m) => m.state === 'confirmed' && m.role === 'home'), was = hm && prev.maps.find((m) => m.store_code === hm.store_code && m.emp_id === hm.emp_id);
+    if ((k === 'toA' || k === 'toB' || k === 'addHome') && hm && was && was.state !== 'confirmed' && hm.roster_active === 'FALSE') out.push('主店指到停用帳號');
+    // 帳號不遺失：做完的 add 單，帳號一定有對照列
+    jobs(x).forEach((j) => { if (j.kind === 'add' && j.state === 'done' && !all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id)) out.push('帳號遺失'); });
+    return out;
+  };
+  const world = (seq) => {
+    restore(base, snap0); const w = { t: 0 }, x = base;
+    for (let i = 0; i < seq.length; i++) {
+      const prev = { home: homes(x), jobs: jobs(x).length, maps: mapOf(x, x.emp) };
+      WORLD[seq[i]](x, w);
+      const e = check(x, prev, seq[i]);
+      if (e.length) return e[0] + '：' + seq.slice(0, i + 1).join('>');
+    }
+    // 收尾：人在職、單位是哪家店 → 主店就是那家，不然總部首頁一定有東西可以處理
+    const p = staffOf(x, x.emp);
+    const st = { 'mzt-gf': A, 'mzt-js': B }[p.unit];
+    if (st && p.status !== 'disabled' && !p.last_day && homes(x) !== st) {
+      const al = post(x.sb, 'clockAlerts', {}, x.tok).data;
+      if (!al.no_home_map.includes(x.emp) && !al.outbox_failed.some((j) => j.emp_no === x.emp) && !jobs(x).some((j) => j.kind === 'add' && j.store_code === st && (j.state === 'pending' || j.state === 'running')) && !al.pending_confirm.items.some((m) => m.emp_no === x.emp && m.store_code === st) && !al.unmapped.some((m) => m.emp_no === x.emp && m.store_code === st)) return '主店不在單位那家又沒人知道：' + seq.join('>');
+    }
+    return '';
+  };
+  // 驗收員給的順序原樣
+  [['擋項1', ['timeout', 'hqB', 'guess', 'no', 'off', 'retry', 'ok', 'daily']], ['擋項2', ['unclaim', 'hqB', 'timeout', 'guess', 'toA', 'daily']],
+    ['建議3', ['hqB', 'ok', 'off', 'ok', 'back', 'addHome', 'ok']], ['建議3 調店', ['hqB', 'toB', 'ok', 'off', 'ok', 'back', 'toA', 'ok']], ['建議4', ['refuse', 'hqB', 'toB', 'toA', 'retry', 'ok']]].forEach(([label, seq]) => {
+    const e = world(seq); ok(e === '', 'OH ★假打卡端重現：' + label + '（' + seq.join('>') + '）', e);
   });
-  ok(n === 120 && bad.length === 0, 'OH ★全排列 120 種順序：每一步都至多一個主店、A 店帳號都有對照', [...new Set(bad)].slice(0, 8));
-  // 加上調回 A、按「對」、設 B 為主店、停用再復職：同樣每一步至多一個、最後一定有主店
-  const OPS2 = { a: OPS.a, moveA, yes: (x) => decide(x, A, 'E09', mapOf(x, x.emp, A).length ? {} : { emp_no: x.emp }), setB: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok),
-    off: (x) => { active(x); post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: [] }, x.tok); x.sb.clockDailyApply_(dayT(0)); } };
-  const bad2 = []; let n2 = 0;
-  perms(Object.keys(OPS2)).forEach((seq) => {
-    const x = setup(); claim(x); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); n2++;
-    seq.forEach((k, i) => { OPS2[k](x); if (!homes(x) || homes(x).split(',').length > 1) bad2.push(seq.slice(0, i + 1).join('>') + '＝' + homes(x)); });
+  ok(homes(base) === A, 'OH ★A 單 failed 就調到 A → 原單重試成功後主店是 A', mapOf(base, base.emp));
+  // 調到 A 之後又調回 B，A 單才成功：過期的調店不能再搶主店（沿用原單、在主店建帳號、調店單三種來源都一樣）
+  [['沿用原單', ['hqB', 'toB', 'toA', 'toB', 'ok']], ['沿用 failed 原單', ['refuse', 'hqB', 'toB', 'toA', 'toB', 'ok']], ['在主店建打卡帳號', ['ok', 'link', 'toB', 'addHome', 'toA', 'ok']], ['調店單', ['ok', 'toB', 'toA', 'ok']]].forEach(([label, seq]) => {
+    const e = world(seq), want = seq.lastIndexOf('toB') > seq.lastIndexOf('toA') ? B : A;
+    ok(e === '' && homes(base) === want, 'OH ★調店又調回 × ' + label + ' → 主店跟著最後的單位（' + want + '）', { e, maps: mapOf(base, base.emp).map((m) => [m.store_code, m.emp_id, m.role, m.state].join(' ')) });
   });
-  ok(n2 === 120 && bad2.length === 0, 'OH ★調店／對／設主店／停用復職全排列 120 種：每一步都恰好一個主店', [...new Set(bad2)].slice(0, 8));
+  // 固定亂數種子（結果可重現）
+  let rs = Number(process.env.OH_SEED) || 20261231; const rnd = (n) => { rs = (rs * 1103515245 + 12345) % 2147483648; return Math.floor(rs / 2147483648 * n); };
+  const ks = Object.keys(WORLD), bad = {}; const N = Number(process.env.OH_N) || 1500;
+  for (let i = 0; i < N; i++) {
+    const e = world(Array.from({ length: 9 }, () => ks[rnd(ks.length)]));
+    if (e) { const t = e.split('：')[0]; (bad[t] = bad[t] || []).push(e); }
+  }
+  ok(Object.keys(bad).length === 0, 'OH ★隨機 ' + N + ' 種順序、每種 9 個動作：至多一個主店、有主店不會不見、不停按過不對的、不指到停用帳號、帳號不遺失', Object.keys(bad).map((t) => [t, bad[t].length, bad[t].sort((p, q) => p.length - q.length).slice(0, 3)]));
 })();
 
 console.log(`\n通過 ${passed}／${passed + failed}`);
