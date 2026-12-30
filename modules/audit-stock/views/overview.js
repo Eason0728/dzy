@@ -229,7 +229,7 @@ export function mountOverview(root, ctx) {
     ];
     const drafts = draftOwner ? listDrafts(draftOwner).filter((d) => d.month === thisMonth) : [];
     model.pending = sum.pending.map((p) => {
-      const parts = [p.last ? '上次 ' + Number(p.last.month.slice(5)) + ' 月 · ' + p.last.rate + ' 分' : '還沒有稽核紀錄'];
+      const parts = [p.last ? '上次 ' + Format.monthText(p.last.month, cur) + ' · ' + p.last.rate + ' 分' : '還沒有稽核紀錄'];
       const n = drafts.filter((d) => d.store === p.code).length;
       if (n > 0) parts.push('有 ' + n + ' 份沒送出的草稿');
       return { code: p.code, name: p.name, sub: parts.join(' · ') };

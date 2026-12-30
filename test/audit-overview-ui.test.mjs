@@ -660,6 +660,19 @@ await at('跨年：填寫頁「已經送出過／本月不稽核」提示，別�
   }
 });
 
+await at('跨年盤點：2027-01-15 上次是 2026-12 → 「還沒做」清單帶 2026 年；2027-02 看上次 2027-01 不帶年', async () => {
+  const data = () => Object.assign(stockData(), { records: [rec('a', '2026-12', 96), rec('b', '2027-01', 90)] });
+  NOW = new RealDate('2027-01-15T10:00:00+08:00').getTime();
+  const jan = await mountWith(mountStock, data());
+  assert.match(pendText(jan.root, 'a'), /上次 2026 年 12 月 · 96 分/);
+  jan.un();
+  NOW = new RealDate('2027-02-15T10:00:00+08:00').getTime();
+  const feb = await mountWith(mountStock, data());
+  assert.match(pendText(feb.root, 'b'), /上次 1 月 · 90 分/);
+  assert.ok(!pendText(feb.root, 'b').includes('年'), pendText(feb.root, 'b'));
+  feb.un();
+});
+
 NOW = PINNED;
 
 // 以下主線的測試照電腦版寬度跑
