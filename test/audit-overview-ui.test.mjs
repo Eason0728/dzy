@@ -600,6 +600,66 @@ await at('2027-01 填寫頁：月份選單含 2027，帶 2027-01 進來就停在
   }
 });
 
+// ---- 跨年後只印月份會分不清年份：電腦版「還沒做」清單、首頁待辦、填寫頁提示 ----
+const yearData = () => ({
+  config: { stores },
+  items: [], details: [],
+  records: [],
+  ops_records: [rec('a', '2026-12', 85), rec('b', '2027-01', 90)],
+  ops_details: [
+    { record_key: 'a_2026-12', store: 'a', month: '2026-12', verdict: '未完成', track: true },
+    { record_key: 'b_2027-01', store: 'b', month: '2027-01', verdict: '未完成', track: true }
+  ]
+});
+const pendText = (root, store) => textOf(findAll(byAttr(root, 'data-role', 'au-pending'), (n) => hasCls(n, 'au-pi') && n.getAttribute('data-store') === store)[0]);
+async function opsAlertTexts() {
+  const mod = (await import('../modules/audit-ops/index.js')).default;
+  reset();
+  const { ctx } = makeCtx({ getAll: { ok: true, data: yearData() } });
+  return (await mod.alerts(ctx)).map((a) => a.text);
+}
+
+await at('跨年：2027-01-15 上次是 2026-12 → 「還沒做」清單與首頁待辦帶 2026 年；2027-01 的待辦不帶年', async () => {
+  NOW = new RealDate('2027-01-15T10:00:00+08:00').getTime();
+  const { root, un } = await mountWith(mountOps, yearData());
+  assert.match(pendText(root, 'a'), /上次 2026 年 12 月 · 85 分/);
+  un();
+  assert.deepEqual(await opsAlertTexts(), [
+    '測試一店：追蹤清單還有 1 項未完成（2026 年 12 月稽核）',
+    '測試二店：追蹤清單還有 1 項未完成（1 月稽核）'
+  ]);
+});
+
+await at('跨年：上次是 2027-01、本月 2027-02 → 「還沒做」清單不帶年', async () => {
+  NOW = new RealDate('2027-02-15T10:00:00+08:00').getTime();
+  const { root, un } = await mountWith(mountOps, yearData());
+  assert.match(pendText(root, 'b'), /上次 1 月 · 90 分/);
+  assert.ok(!pendText(root, 'b').includes('年'), pendText(root, 'b'));
+  un();
+});
+
+await at('跨年：填寫頁「已經送出過／本月不稽核」提示，別年帶年、今年不帶', async () => {
+  NOW = new RealDate('2027-01-15T10:00:00+08:00').getTime();
+  const { mountFill: mountOpsFill } = await import('../modules/audit-ops/views/fill.js');
+  const data = yearData();
+  data.ops_records.push(rest('c', '2026-12'));
+  for (const [store, month, want] of [
+    ['a', '2026-12', '這家店 2026 年 12 月已經送出過'],
+    ['b', '2027-01', '這家店 1 月已經送出過'],
+    ['c', '2026-12', '這家店 2026 年 12 月標記為本月不稽核']
+  ]) {
+    reset();
+    const root = new FakeElement('div');
+    const { ctx } = makeCtx({ getAll: { ok: true, data } });
+    ctx.params = { store, month };
+    const un = mountOpsFill(root, ctx);
+    await flush();
+    const notice = find(root, (n) => hasCls(n, 'auo-notice'));
+    assert.ok(textOf(notice).startsWith(want), textOf(notice));
+    un();
+  }
+});
+
 NOW = PINNED;
 
 // 以下主線的測試照電腦版寬度跑

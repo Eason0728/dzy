@@ -1362,7 +1362,7 @@ def acct_home_alerts(page, mock):
     badge2 = page.locator('[data-role="badge"][data-module="audit-ops"]').inner_text().strip()
     check(badge2 == (str(total) if total else ''), '營運卡片 badge＝各店最新一次追蹤項總數 %d（實際「%s」）' % (total, badge2))
     rows2 = alert_rows(page, 'audit-ops')
-    exp2 = ['%s：追蹤清單還有 %d 項未完成（%d 月稽核）' % (DS.name_of[c], v[1], int(v[0][5:])) for c, v in tr.items() if v[1] > 0]
+    exp2 = ['%s：追蹤清單還有 %d 項未完成（%s%d 月稽核）' % (DS.name_of[c], v[1], '' if v[0][:4] == CUR[:4] else v[0][:4] + ' 年 ', int(v[0][5:])) for c, v in tr.items() if v[1] > 0]
     check(sorted(rows2) == sorted(exp2), '營運待辦列 %s' % rows2 + ('' if sorted(rows2) == sorted(exp2) else '  預期 %s' % exp2))
     shot(page, '00_acct_home')
     if pend:
