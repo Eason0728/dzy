@@ -94,7 +94,7 @@ export const APL_CSS = `
 @media (min-width: 861px){
   .apl-expw{margin-left:auto}
   .apl-root[data-scope="mine"] > .apl-bar{align-items:flex-start}
-  .apl-root[data-scope="mine"] .apl-sum{line-height:38px}
+  .apl-root[data-scope="mine"] .apl-sum{display:flex;align-items:center;min-height:38px}
   .apl-root[data-scope="mine"] .apl-expw .apl-link{min-height:38px}
 }
 
