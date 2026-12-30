@@ -31,8 +31,8 @@ ThrRow = { seq, max:number|null, store_role, hq_role }
 | apvTodo | `{}` | `{sign:[Form 不含 body], handle:[Form 不含 body], exception:[...] (只給 platform.staff/admin)}` |
 | apvGet | `{id}` | `{form:Form, events:[Event], revisions:[{rev,at,sha256}]}` |
 | apvList | `{month?:'YYYY-MM', type?, status?}` | `{forms:[Form 不含 body]}` |
-| apvExport | `{month:'YYYY-MM'}` | `{rows:[{id,rev,type,unit_name,sender_name,amount,category?,vendor?,desc,created_at,approved_at,done_at,handle_note}]}` |
-| apvExport（單位當月總表） | `{month:'YYYY-MM', summary:true}` | `{month, units:[{unit,unit_name,brand_name,done_count,done_amount,pending_count,pending_amount,no_amount,forms:[{id,type,sender_name,amount,category?,status,done_at,cost_unit_name?}]}], total:{同五個數字}}`；權限同匯出，口徑見 spec §14.12 |
+| apvExport | `{month:'YYYY-MM'}` | `{rows:[{id,rev,type,unit_name,sender_name,amount,category?,vendor?,desc,created_at,approved_at,done_at,handle_note,cost_unit_name}]}`；`unit_name` 是送件人單位，`cost_unit_name`（品牌・單位）每列都有：有填歸屬＝歸屬單位、沒填＝送件人單位，是 CSV 最後一欄「費用歸屬單位」 |
+| apvExport（單位當月總表） | `{month:'YYYY-MM', summary:true}` | `{month, units:[{unit,unit_name,brand_name,done_count,done_amount,pending_count,pending_amount,no_amount,forms:[{id,type,sender_name,amount,category?,status,done_at,sender_unit_name?}]}], total:{同五個數字}}`；分列依費用歸屬單位，`sender_unit_name`（品牌・單位）只有送件人單位不同時才有；後端啟用單位全回（沒單＝0），畫面只列筆數大於 0 的單位並依品牌排序（順序取自 `orgOptions`）。權限同匯出，口徑見 spec §14.12 |
 | apvFileMeta | `{id}` | `{id,kind,bytes,form_id}`（權限同 apvGet） |
 
 ## 寫入（全部進 MUTATING_ACTIONS）
