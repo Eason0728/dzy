@@ -4,7 +4,7 @@
 全程假資料、只連 127.0.0.1。手機 390 寬為主。
 涵蓋：F1 費用清單、F2 新增費用（明細、草稿）、F3 費用詳情與簽回、F4 對帳單清單與產生、F5 對帳單詳情（確認／付款／撤回／作廢四個二次確認）、
 列印版（草稿與作廢字樣）、CSV 下載、單價表、手機做工（不橫向捲動——金額表格與對帳單明細也一樣、可點≥44、字≥13、有星期、千分位）、
-連點只送一次、?dryrun=1 不寫入、試用期卡片只有管理者看得到。
+連點只送一次、?dryrun=1 不寫入、卡片工程部同仁與管理者看得到、財務與營運帳號看不到。
 怎麼跑：全機 e2e 一次一組，要先確認沒有別組在跑，再用 python3 ~/dzy-mini-playbook/tools/bg-test.py start <名稱> -- 'python3 test/e2e/e2e_eng_fees.py' 背景跑。
 現況（3F，2026-12-26）：這支寫好之後工程師與驗收員都沒有在瀏覽器裡實際跑過整支（前端的列印表格、CSV、錯誤標欄位目前只有 node 單元／對接測試驗過 HTML）；
 選擇器與等待時間是照第二批那支的做法寫的，第一次跑有可能要微調。列印版表格欄位對齊（3F-S1）、錯誤標在欄位（3F-S5）也還沒有畫面級的檢查。"""
@@ -76,7 +76,7 @@ def main():
             ctx, page = env.new_page(browser, 390, 844)
             H.login(env, page, 'admin')
 
-            print('== 試用期：卡片只有管理者看得到 ==')
+            print('== 管理者看得到卡片 ==')
             page.goto(env.base + '/index.html#/home')
             page.wait_for_timeout(1200)
             check('管理者首頁有「加盟店費用」卡片', page.locator('text=加盟店費用').count() >= 1)
@@ -213,14 +213,15 @@ def main():
 
             browser.close()
 
-            print('== 非管理者（還沒開放）看不到 ==')
-            browser = p.chromium.launch()
-            ctx, page = env.new_page(browser, 390, 844)
-            H.login(env, page, 'eng1')
-            page.goto(env.base + '/index.html#/home')
-            page.wait_for_timeout(1200)
-            check('工程部同仁首頁沒有「加盟店費用」卡片（試用碼）', page.locator('text=加盟店費用').count() == 0)
-            browser.close()
+            print('== 工程部同仁看得到、財務與營運看不到 ==')
+            for who, label, sees in (('eng1', '工程部同仁', True), ('fin', '財務帳號', False), ('ops', '營運帳號', False)):
+                browser = p.chromium.launch()
+                ctx, page = env.new_page(browser, 390, 844)
+                H.login(env, page, who)
+                page.goto(env.base + '/index.html#/home')
+                page.wait_for_timeout(1200)
+                check(label + '首頁%s「加盟店費用」卡片' % ('有' if sees else '沒有'), (page.locator('text=加盟店費用').count() >= 1) == sees)
+                browser.close()
     finally:
         env.stop()
     print('\n通過 %d、失敗 %d' % (PASSES[0], len(FAILS)))
