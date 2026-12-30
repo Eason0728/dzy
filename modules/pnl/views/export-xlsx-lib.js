@@ -95,6 +95,7 @@ function rowNote(r) {
     bits.push('上個月 ' + (l.count ? cellText(l.amount) : r.lastNote) + '，這個月 ' + (r.nowAmount === null ? r.nowNote : cellText(r.nowAmount)) + '；自動：' + (r.source || '庫存盤點') + (r.pairNote ? '；' + r.pairNote : ''));
   } else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
   else bits.push('自動：' + (r.source || '系統帶入'));
+  if (r.estNote) bits.push(r.estNote);   // 庫存估計值（那個月沒有實際盤點）
   if (r.miss) bits.push('還缺');
   return bits.join('；');
 }

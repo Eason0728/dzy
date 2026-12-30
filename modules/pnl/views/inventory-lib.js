@@ -44,7 +44,7 @@ export function diffInfo(cat) {
 
 /** 一組的上月格：金額或說明（上月尚未定稿、第一次使用…） */
 export function lastText(g) {
-  if (typeof g.last_amount === 'number') return cellText(g.last_amount) + (g.last_source === '期初' ? '（期初）' : '');
+  if (typeof g.last_amount === 'number') return cellText(g.last_amount) + (g.last_estimate ? '（估計值）' : g.last_source === '期初' ? '（期初）' : '');
   return g.last_note || '—';
 }
 
@@ -84,7 +84,8 @@ export function exportRows(s, unitName) {
   }
   out.push([]);
   out.push(['損益科目', '上月庫存盤點', '本月庫存盤點']);
-  (s.groups || []).forEach((g) => out.push([g.name, typeof g.last_amount === 'number' ? g.last_amount : lastText(g), g.counted ? g.now_amount : '']));
+  (s.groups || []).forEach((g) => out.push([g.name, typeof g.last_amount === 'number' ? g.last_amount : lastText(g), g.counted ? g.now_amount : typeof g.now_estimate === 'number' ? g.now_estimate : '',
+    ...(g.last_estimate || typeof g.now_estimate === 'number' ? [(g.last_estimate ? '上月' : '') + (g.last_estimate && typeof g.now_estimate === 'number' ? '、' : '') + (typeof g.now_estimate === 'number' ? '本月' : '') + '是估計值'] : [])]));
   if (typeof s.total === 'number') out.push(['合計', '', s.total]);
   return out;
 }

@@ -117,6 +117,23 @@ export function mountMonth(el, ctx) {
     return ids.indexOf(savedId) !== -1 ? '<span class="msg" data-role="pm-saved">已存</span>' : '';
   }
 
+  /** 庫存兩格的「估計值」小字與標記按鈕；格子裡有還沒存好的數字時先不給按 */
+  function estHtml(r) {
+    const marks = editable ? (r.marks || []).filter((m) => !drafts[key(m.id)]) : [];
+    return (r.estNote ? `<small data-role="pm-est-note">${esc(r.estNote)}</small>` : '') +
+      marks.map((m) => `<button type="button" class="pm-link" data-act="estimate" data-acc="${esc(m.id)}" data-to="${m.to ? '1' : '0'}">${esc(m.which + (m.to ? '標成估計值' : '改成實際盤點'))}</button>`).join('');
+  }
+
+  /** 標成估計值／改成實際盤點：金額不變，只改那一筆的註記 */
+  async function markEstimate(btn) {
+    const id = btn.dataset.acc, to = btn.dataset.to === '1', r = findRow(id);
+    const e = r && (r.id === id ? r.entry : r.last && r.last.entry);
+    if (!e || btn.disabled) return;
+    btn.disabled = true;
+    const done = await run('replaceEntry', { store_id: sel.store, month: sel.month, acc_id: id, row_id: e.row_id, amount: Number(e.amount), estimate: to, client_id: newClientId() }, to ? '已標成估計值' : '已改成實際盤點');
+    if (!done) btn.disabled = false;
+  }
+
   function rowHtml(r) {
     const open = r.kind !== 'calc' && (editable || r.count > 0);
     const name = open ? `<button type="button" class="pm-nm" data-act="open" data-acc="${esc(r.id)}" aria-expanded="${slot && slot.id === r.id && slot.kind === 'panel'}">${esc(r.name)}</button>` : esc(r.name);
@@ -124,7 +141,7 @@ export function mountMonth(el, ctx) {
     if (r.kind === 'inv') {
       const l = r.last;
       return `<div class="pm-r au" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="inv">
-        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small>${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}</span>
+        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small>${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}${estHtml(r)}</span>
         <span class="pm-prev"><span class="pm-auto">自動</span>${esc(r.source)}</span>
         <span class="v">${r.nowAmount === null ? `<small>${esc(r.nowNote)}</small>` : esc(cellText(r.nowAmount))}</span></div>`;
     }
@@ -149,7 +166,7 @@ export function mountMonth(el, ctx) {
       val = `<span class="v">${wait ? '<small>還沒帶入</small>' : esc(fmtInt(r.value))}</span>`;
     }
     return `<div class="pm-r${r.miss && editable ? ' miss' : ''}${auto ? ' au' : ''}" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="${r.kind}">
-      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
+      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}${estHtml(r)}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
   }
 
   const addBtn = (g, s) => `<button type="button" class="pm-link" data-act="add-item" data-group="${esc(g.key)}" data-sub="${esc(s.key)}">＋新增項目</button>`;
@@ -649,6 +666,7 @@ export function mountMonth(el, ctx) {
     else if (!editable) return;
     else if (a === 'jump') focusRow(t.dataset.acc);
     else if (a === 'use') useValue(t);
+    else if (a === 'estimate') markEstimate(t);
     else if (a === 'retry') { const k = key(t.dataset.acc); if (drafts[k] && !drafts[k].busy) enqueue(k); }
     else if (a === 'void') doVoid(t);
     else if (a === 'add-item' || a === 'add-sub') openAdd(t);

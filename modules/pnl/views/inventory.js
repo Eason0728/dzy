@@ -39,7 +39,8 @@ const STYLE = `
 .pv .btn{min-height:40px;white-space:nowrap;border-radius:10px}
 .pv-link{font:inherit;color:var(--brand);background:none;border:0;padding:0;min-height:40px;cursor:pointer;white-space:nowrap}
 .pv th,.pv td.n{white-space:nowrap}
-.pv [data-open]{max-width:160px;margin-left:auto;display:block}
+.pv [data-open],.pv [data-est]{max-width:160px;margin-left:auto;display:block}
+.pv-est{display:flex;gap:6px;align-items:center;justify-content:flex-end;min-height:40px;cursor:pointer}
 .pv-link.red{color:var(--danger)}
 .pv-foot{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
 .pv-msg{color:var(--muted);font-size:calc(14px*var(--fz))}.pv-msg.bad{color:var(--danger)}
@@ -67,9 +68,13 @@ export function mountInventory(el, ctx) {
     return `<div class="pv-card" data-role="pv-groups"><div class="pv-ch"><h3>寫進本月損益</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
       <table class="pv-g"><thead><tr><th>損益科目</th><th class="n">上月庫存盤點</th><th class="n">本月庫存盤點</th></tr></thead><tbody>${s.groups.map((g) => {
         const opening = open && g.opening_allowed
-          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}"><small>第一次使用：上月沒有資料，填上個月底實際盤點的金額；上個月真的沒有庫存就填 0</small>`
+          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}"><label class="pv-est"><input type="checkbox" data-open-est="${esc(g.now_id)}"${g.last_estimate ? ' checked' : ''}>這是估計值</label><small>上月沒有盤點資料：填上個月底實際盤點的金額；沒有盤點就填估計金額並勾「這是估計值」。只有上個月底真的沒有庫存才填 0</small>`
           : `${esc(lastText(g))}`;
-        return `<tr data-role="pv-group" data-now="${esc(g.now_id)}"><td>${esc(g.name)}</td><td class="n">${opening}</td><td class="n">${g.counted ? esc(cellText(g.now_amount)) : '<small>還沒盤點</small>'}</td></tr>`;
+        const est = typeof g.now_estimate === 'number' ? cellText(g.now_estimate) : '';
+        const now = g.counted ? esc(cellText(g.now_amount))
+          : editable() ? `<input class="in n" inputmode="decimal" data-est="${esc(g.now_id)}" aria-label="${esc(g.name)} 估計金額" placeholder="估計金額" value="${esc(est)}" data-saved="${esc(est)}"><small>${est ? '估計值，沒有實際盤點；之後填了數量就以盤點為準' : '還沒盤點。真的沒有盤點才在這裡填估計金額'}</small>`
+            : est ? `${esc(est)}<small>估計值，沒有實際盤點</small>` : '<small>還沒盤點</small>';
+        return `<tr data-role="pv-group" data-now="${esc(g.now_id)}"><td>${esc(g.name)}</td><td class="n">${opening}</td><td class="n">${now}</td></tr>`;
       }).join('')}</tbody></table>
       <p class="pv-msg" style="padding:8px 16px;margin:0">上月、本月兩格都有數字才算進損益（只填一格不算）。</p></div>`;
   }
@@ -163,6 +168,8 @@ export function mountInventory(el, ctx) {
     const tr = x.closest('[data-role="pv-item"]');
     if (tr && x.dataset.f) return `[data-role="pv-item"][data-item="${tr.dataset.item}"][data-cat="${tr.dataset.cat}"] [data-f="${x.dataset.f}"]`;
     if (x.dataset.open) return `[data-open="${x.dataset.open}"]`;
+    if (x.dataset.openEst) return `[data-open-est="${x.dataset.openEst}"]`;
+    if (x.dataset.est) return `[data-est="${x.dataset.est}"]`;
     return '';
   }
 
@@ -313,10 +320,18 @@ export function mountInventory(el, ctx) {
       if (!canOpening() || x.value.trim() === x.dataset.saved) return;
       const v = parseAmount(x.value);
       if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
-      save({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, '期初已存');
+      const box = q(`[data-open-est="${x.dataset.open}"]`), est = !!(box && box.checked) && v.amount > 0;
+      save(Object.assign({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, est ? { estimate: true } : {}), est ? '期初已存（估計值）' : '期初已存');
       return;
     }
     if (!editable()) return;
+    if (x.dataset.est !== undefined) {   // 這個月真的沒盤點：這一組的估計金額；清空＝拿掉
+      if (x.value.trim() === x.dataset.saved) return;
+      const v = parseAmount(x.value);
+      if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
+      save({ op: 'setEstimate', now_id: x.dataset.est, amount: v.empty ? null : v.amount }, v.empty ? '已拿掉估計值' : '估計值已存');
+      return;
+    }
     const tr = x.closest('[data-role="pv-item"]');
     if (tr) { if (!tr.contains(e.relatedTarget)) saveItemRow(tr); return; }   // 同一列換格子先不存，離開這一列才存
     if (x.dataset.catName !== undefined && x.value.trim() !== x.dataset.saved) {
@@ -327,6 +342,11 @@ export function mountInventory(el, ctx) {
   function onChange(e) {
     const x = e.target, role = x.getAttribute('data-role');
     if (role === 'pnl-store' || role === 'pnl-month') { if (role === 'pnl-store') sel.store = x.value; else sel.month = x.value; load(); return; }
+    if (x.dataset.openEst !== undefined && canOpening()) {   // 格子裡已經有金額：勾／取消當下就存（剛打完還在存的排在後面）；還沒填的等填完一起存
+      const box = q(`[data-open="${x.dataset.openEst}"]`), v = parseAmount(box ? box.value : '');
+      if (!v.error && v.amount > 0) save(Object.assign({ op: 'setOpening', now_id: x.dataset.openEst, amount: v.amount }, x.checked ? { estimate: true } : {}), x.checked ? '已標成估計值' : '已改成實際盤點');
+      return;
+    }
     if (x.dataset.catAcc !== undefined && editable()) {
       const c = state.cats.filter((k) => k.cat_id === x.dataset.catAcc)[0];
       if (c) save({ op: 'saveCat', cat_id: c.cat_id, name: c.name, acc_id: x.value });
