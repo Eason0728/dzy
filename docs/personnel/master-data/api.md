@@ -211,7 +211,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - 打卡編號（emp_id）以打卡名冊原字串為準：平台只去頭尾空白，**不改大小寫**（`E5`≠`e5`，和打卡端比對一致）。
 - 已經 `done`／`cancelled` 的單重複回填 → 不改任何東西，回 `{ok:true, data:{job_id,state,already:true}}`（冪等）。
 - 成功：
-  - `add`：`emp_id` 須符合 `^[A-Za-z0-9_-]{1,32}$`（保留原字串，不轉大小寫）；寫 `staff_clock`＝`home／created／confirmed／roster_active=TRUE`（已有同鍵 suggested／rejected 列則改成 confirmed）。同鍵已對給別人、或該人此店已有別的 confirmed → 單轉 `failed`（`conflict`）。若 expect 有 `demote_old`（調店）：此人其他店的 home 改 support，並進 `transfer_ask`。
+  - `add`：`emp_id` 須符合 `^[A-Za-z0-9_-]{1,32}$`（保留原字串，不轉大小寫）；寫 `staff_clock`＝`home／created／confirmed／roster_active=TRUE`（已有同鍵 suggested／rejected 列則改成 confirmed）。同鍵已對給別人、或該人此店已有別的 confirmed → 單轉 `failed`（`conflict`）。若 expect 有 `demote_old`（調店、在主店建打卡帳號）：此人其他店的 home 改 support，並進 `transfer_ask`。**沒有 `demote_old` 而本人已有別家生效主店** → 不建主店，見下方「一個人只有一個生效主店」。
   - `deactivate`／`reactivate`：該對照 `roster_active` 立刻改 FALSE／TRUE（`expect.then=reject` 的另外把 state 標 rejected）。
   - `link`：`link_key` 只進 CacheService（`clk_link_<job_id>`、120 秒）；沒給金鑰 → `failed`。
   - 單轉 `done`、`done_at`、`next_at` 清空。
@@ -273,11 +273,18 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
   - **調店單不自動接**（`clkAfterConfirm_` 開的 `add` 單：有 `demote_old`、沒有 `uid`）：撿單不帶 `adopt`、平台收到 `roster` 也不看；撞同名一律 `failed`、不動任何對照、不問調店題。`clockAlerts.outbox_failed` 這種單多 `transfer:true`，畫面沿用「重試不會成功，請到打卡對照」的說明。
   - 排班頁新增同仁：營運系統呼叫 `svcStoreHireLink`（契約 fixture `rules.hire_link`，金鑰 `STORE_SVC_KEY`，寫入、冪等）。回 `linked`（已對上）、`not_found`（沒有同名在職的人）或 `review`（帶原因代碼）。另外不對主管職（門市店長以上、辦公室督導以上、總部總監以上）。
   - 規則：這家店打卡啟用中；全名單在職（沒停用、離職日在今天之後或沒登記）同名恰好一位、狀態 active／unclaimed、單位是這家店的單位；帳號沒對給別人、沒有被退回的同一列、沒有未完成的停用單；本人在這家店沒有別的未退回對照、沒有別家主店、別家沒有未結束的 `add` 單。本店這一列本來就生效給本人主店時回已對上；本店這列是支援時，要沒有別家主店（`has_home`）、沒有別家未結束的 `add` 單（`other_add`）、該帳號沒有未完成的停用單（`job_open`）才算已對上（才升主店）。
-  - 別家未結束的 `add` 單＝`done`／`cancelled` 以外（`pending`、`running`、`failed`；失敗單還能按重試）。建打卡回填不擋跨店主店，所以由自動接這邊先讓：總部讓那張單完成（本店就有別家主店，維持人工處理）或結案之後，才可能自動接。新同仁的一般 `add` 單只在建立同仁時開；之後開的 `add` 單（調店、在主店建打卡帳號）成功時會把別家主店降為支援，所以不會出現兩個主店。
+  - 別家未結束的 `add` 單＝`done`／`cancelled` 以外（`pending`、`running`、`failed`；失敗單還能按重試）。主店該是哪家還不確定，自動接這邊先讓：總部讓那張單完成（本店就有別家主店，維持人工處理）或結案之後，才可能自動接。
   - 總部用「排除候選」排掉的打卡帳號（`CLOCK_MAP_STATE.excluded`，記法「店代碼:打卡編號」）是整個帳號排除：兩條路都不自動接（原因 `excluded`）。本來就生效給本人的對照不受影響。
   - 排除清單讀壞（`CLOCK_MAP_STATE` 有值但不是 JSON 物件，或 `excluded` 有值但不是陣列）：兩條路都不自動接（原因 `state_unreadable`），新增同仁照常。沒有這個屬性、空字串、沒有 `excluded`、`excluded` 為 null＝沒有排除。
   - 不自動接的維持原本做法：排班頁提示找總部（或先建同仁名單）、`add` 單留在失敗清單由總部處理。被「排除候選」的帳號，「建立打卡對照」不會列出。
   - 查自動對上的列：staff_clock 的 `confirmed_by`＝「系統自動（同單位唯一同名）」。對錯了照一般方式在「打卡對照」退回：退回的那個打卡編號不會再自動接；同一人另建新編號仍可能自動接。
+- **一個人只有一個生效主店（2026-12-31）**：任何順序都不會有兩家 `confirmed`＋`home`。共用判斷 `clkHasOtherHome_`（本人在這家以外已有生效主店），會寫出生效主店的地方：
+  - `clockOutboxDone_` 的 `add` 成功：`demote_old` 的單（調店、在主店建打卡帳號）照舊把別家降支援並進 `transfer_ask`；一般 `add` 單（新增同仁）成功時本人已有別家生效主店 → **保留現有主店**，這家的帳號寫成待確認（`support／created／suggested`，staff_log `map_held`），單子照樣 `done`、記下 `emp_id`、不進 `transfer_ask`。這家原本就有本人的列：`suggested` 維持待確認並改 `support`；`confirmed`（支援）與 `rejected` 維持原狀，只更新 `roster_active`（被退回的由首頁 `unmapped` `reason:'rejected'` 列出）。同仁已停用時照樣立刻補停用單，`expect.state` 用這一列當下的狀態。
+  - `clockMapDecide`：指名主店而別家已有 → `home_exists`；沒指名 → 支援。`clkHireLink_`／`clkAdoptDup_`：不自動接（`has_home`）。
+  - `clockSetHome`、`clkAfterConfirm_`：同一次把別家降支援。`clockCandidateCreate`：新編號、只有一家給主店。
+  - `clkRecomputeRoles_`（每日、建對照、清除釘選）：推斷出來的那家還只是 `suggested`、別家已有生效主店時不動（不讓待確認的把生效主店擠掉）；確認後才照推斷換。
+  - 待確認的那筆怎麼處理：首頁「n 筆打卡對照等你確認」→ 打卡對照「全部對照」那一列（等確認、支援）。按「對」＝成為支援；要改成主店，先按「對」再按「設為主店」（原主店自動降支援）；「不對」＝退回（打卡端帳號不會自動停，首頁繼續提醒）。待確認期間不算生效對照：這家店的考勤核定、LINE 認人、佈告欄名單都不含這一筆；薪資對照（`payrollXmap`）本來就含待確認，不受影響。這家店的店長依 2.9 的既有規則也看得到、也能按「對」（只會成為支援）。
+  - 同仁之後離職：生效對照自動發停用單，還在待確認的不會（首頁「離職卻還在職」`suggested:true` 提醒），所以請先處理掉待確認。
 - **F10**：`clockLink` 支援店（role=support）的連結只給總部，店長 → `no_perm`。
 - **Fable 驗證補強**：(1) G2 的「送出中」只算 `running` 且 `lease_until` 未過期；lease 過期的 running 單視同 pending，不擋改綁／退回，且總部可重試或取消（`clockOutboxRetry`／`clockOutboxCancel` 的「卡住」條件含此情形）。(2) 送出中判斷不以對照列存在為前提：補償單 running 時，`clockMapDecide` confirm 與 `clockCandidateCreate` 都回 `job_open`。(3) 第一期 `staffImport`／`staffAdd`／`staffEdit` 改名同樣擋 `= + - @` 開頭（載入 StaffClock.gs 時）；`staffEdit` 改名對「單位有打卡或有未退回對照」的人上限 20（其餘維持 30，第一期匯入資料不受影響）。
 - **G9 actual_active**：`clockOutboxDone_` 的 result 對 deactivate／reactivate 可帶 `actual_active:boolean`（同步員讀到店端實際在職狀態）。與目標不同（deactivate 目標 false、reactivate 目標 true；`ok:true` 或 `error:'conflict'` 皆然）→ 單轉 `failed`（`last_error` 以 `conflict` 開頭）、對照 `roster_active` 照實寫、進 `outbox_failed`。一致則照常成功。
