@@ -19,7 +19,7 @@ const NAMES = {
 const FEAT_NAMES = { equip: { eng_events: '保養紀錄' } };
 const KEY = 'eng.fpurge.';
 /** 入口（manifest 的 GATE）已開給工程部的功能；開放下一個功能時，跟它的 manifest 一起改 */
-const OPENED = ['repair'];
+const OPENED = ['repair', 'fee', 'equip'];
 
 const store = () => { try { return window.sessionStorage; } catch (_) { return null; } };
 const last = (feat) => { const s = store(); try { return s ? JSON.parse(s.getItem(KEY + feat) || 'null') : null; } catch (_) { return null; } };
