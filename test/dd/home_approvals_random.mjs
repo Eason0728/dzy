@@ -1,6 +1,6 @@
 // node test/dd/home_approvals_random.mjs —— 資料帶入測試：表單簽核後端（Approvals.gs＋ApprovalRoute.gs）＋我的資料（單位通訊錄／待審核）
 // 每次執行全部重抽：組織人員（假名）、核決權限級距、單據金額（含 5,000／10,000／30,000 邊界與 .5 捨入）、空缺職位、兼任店長。
-// 預期值由本檔照 docs/approvals/spec.md §2／§5／§14 獨立算（不 import amount.js／ApprovalRoute.gs 當預期值）。
+// 預期值由本檔照 docs/approvals/spec.md §2／§5／§14／§15 獨立算（不 import amount.js／ApprovalRoute.gs 當預期值）。
 // 重現：E2E_SEED=<種子> node test/dd/home_approvals_random.mjs
 // ⚠ 全部假名、DZY9xx；dzy 是 public repo，不得出現真實同仁資料。
 
@@ -197,10 +197,23 @@ function expCands(role, of, P, exclude, acting) {
     return true;
   }).map((p) => p.emp).sort();
 }
-/** 請購請款的預期路線：{role, skips:[role...], cands, status} */
+/** 送件人自己是不是某一種權限人（spec §15：用送件人自己的組織脈絡、不比職級） */
+function holdsRole(role, p) {
+  const lad = ladderOf(p.unit);
+  if (role === 'head') {
+    if (lad === 'store') return p.title === 'sm' || p.title === 'fm';
+    if (lad === 'hq') return p.dept !== '' && p.title === 'hm';
+    return p.title === 'osv';   // 品牌辦公室區督導＝單位主管
+  }
+  if (role === 'brand_dir') return p.unit === 'ck' ? p.title === 'rdd' : p.title === 'odir' && p.unit === OFFICE[brandOf(p.unit)];
+  return p.title === role;
+}
+/** 請購請款的預期路線：{role, skips:[role...], cands, status, self} */
 function expSpendRoute(sender, amount, rows, P, acting) {
   const row = rows.find((r) => r.max === null || amount <= r.max);
   let role = ladderOf(sender.unit) === 'hq' ? row.hq_role : row.store_role;
+  // spec §15 本人核准：送件人就是這一級或更高一級的權限人 → 該關本人核准、直接交承辦
+  if (ROLES.slice(ROLES.indexOf(role)).some((r) => holdsRole(r, sender))) return { row, firstRole: role, role, skips: [], cands: [], status: 'handling', self: true };
   const skips = [];
   for (;;) {
     const c = expCands(role, sender, P, [sender.emp], acting);
@@ -363,8 +376,14 @@ const submitted = sec1.slice();   // {id, sender, amount, exp, type}（含第 1 
       const actualCands = pendingStep && pendingStep.candidates ? pendingStep.candidates.map((c) => c.emp).sort() : [];
       const actualSkips = steps.filter((st) => st.status === 'skipped').map((st) => st.role);
       const label = `${s.unit}/${s.title}${acting && acting.unit === s.unit ? '(兼任店)' : ''} 送 ${amount} → 第${exp.row.seq}級 ${exp.firstRole}` + (exp.skips.length ? ` 空缺跳過 ${exp.skips.join('→')}` : '') + ` → ${exp.status}${exp.role ? ' ' + exp.role : ''}`;
-      const good = f.status === exp.status && f.route.row.seq === exp.row.seq && f.route.row.role === exp.firstRole && J(actualSkips) === J(exp.skips) && J(actualCands) === J(exp.cands) && (exp.status !== 'signing' || pendingStep.role === exp.role) && f.amount === amount;
-      ok(good, '★' + label + `｜候選 ${J(exp.cands)}`, { status: f.status, row: f.route.row, steps: steps.map((x) => [x.role, x.status, (x.candidates || []).map((c) => c.emp)]) });
+      // 本人核准（spec §15）：只有一關、done、self、簽的人是送件人，且多一筆 approve 事件；其他單不得出現 self 關、不得有 approve 事件
+      const selfSteps = steps.filter((st) => st.self);
+      const approves = g.events.filter((e) => e.action === 'approve');
+      const selfOk = exp.self
+        ? steps.length === 1 && selfSteps.length === 1 && steps[0].status === 'done' && steps[0].role === exp.role && steps[0].by === s.emp && approves.length === 1 && approves[0].actor.emp === s.emp && approves[0].note === '本人核准（金額在自己的核決權限內）'
+        : selfSteps.length === 0 && approves.length === 0;
+      const good = f.status === exp.status && f.route.row.seq === exp.row.seq && f.route.row.role === exp.firstRole && J(actualSkips) === J(exp.skips) && J(actualCands) === J(exp.cands) && (exp.status !== 'signing' || pendingStep.role === exp.role) && f.amount === amount && selfOk;
+      ok(good, '★' + label + (exp.self ? '（本人核准）' : '') + `｜候選 ${J(exp.cands)}`, { status: f.status, row: f.route.row, steps: steps.map((x) => [x.role, x.status, (x.candidates || []).map((c) => c.emp), x.self === true]), approves: approves.map((e) => [e.actor.emp, e.note]) });
       submitted.push({ id: f.id, sender: s, amount, exp, type, form: f });
     }
   }
@@ -512,11 +531,12 @@ const submitted = sec1.slice();   // {id, sender, amount, exp, type}（含第 1 
       }
     }
   }
-  // 董事長送單 → 一律 exception（沒有更高的人）
+  // 董事長送支出單：董事長是最高一級，任何金額都在自己的權限內 → 本人核准、交承辦（spec §15；11-02 以前是 exception）
   const chair = openedPeople.find((p) => p.title === 'chair');
   if (chair) {
     const r = post(app, chair.emp, 'apvSubmit', { client_id: newCid(), type: 'expense', body: { spend_date: '2026-10-20', category: 'misc', amount: ri(1, 50000), desc: '董事長支出', payee: 'self' }, files: [upload(app, chair.emp)] });
-    ok(r.ok && r.data.status === 'exception', '★董事長送支出單 → exception', r);
+    const st = r.ok ? post(app, chair.emp, 'apvGet', { id: r.data.id }).data.form.route.steps : [];
+    ok(r.ok && r.data.status === 'handling' && st.length === 1 && st[0].self === true && st[0].status === 'done' && st[0].by === chair.emp, '★董事長送支出單 → 本人核准、交承辦', { r, st });
   }
   // client_id 重送回原單
   const s = pick(sendersAll.filter((p) => ladderOf(p.unit) === 'store'));

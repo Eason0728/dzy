@@ -457,10 +457,12 @@ function apvTravelCalc_(input) {
     else if (!inRange(date)) err('date', 'date_out', '日期要在出差起訖日內');
     var needFile = k === 'transit' || k === 'park' || k === 'stay';
     var file = typeof raw.file === 'string' ? raw.file.trim() : '';
-    if (needFile && (!file || file.length > 64)) err('file', 'need_file', '要附 1 張收據或票根照片');
-    if (!needFile && raw.file != null && raw.file !== '') err('file', 'no_file', '這種明細不用附照片');
-    if (needFile && file && fileSeen[file] !== undefined) err('file', 'file_dup', '同一張照片不能用在兩筆明細（第 ' + (fileSeen[file] + 1) + ' 筆已用過）');
-    else if (needFile && file) {
+    // 開車騎車的收據選填（2026-12-30）：沒帶照常送；有帶就跟其他收據一樣檢查
+    var hasFile = needFile || (k === 'drive' && raw.file != null && raw.file !== '');
+    if (hasFile && (!file || file.length > 64)) err('file', 'need_file', '要附 1 張收據或票根照片');
+    if (!hasFile && raw.file != null && raw.file !== '') err('file', 'no_file', '這種明細不用附照片');
+    if (hasFile && file && fileSeen[file] !== undefined) err('file', 'file_dup', '同一張照片不能用在兩筆明細（第 ' + (fileSeen[file] + 1) + ' 筆已用過）');
+    else if (hasFile && file) {
       fileSeen[file] = i;
       // B1 第 2 輪：不只比檔號，也比內容雜湊（同一張照片上傳兩次會有兩個檔號）
       var sha = apvTravelSha_(fileSha, file);
@@ -480,6 +482,7 @@ function apvTravelCalc_(input) {
       if (raw.round !== true && raw.round !== false) err('round', 'bad_round', '要選單程或來回');
       var place = function (x) { return x && x.lm ? { lm: String(x.lm) } : { text: x && typeof x.text === 'string' ? x.text.trim() : '' }; };
       it = { k: 'drive', date: date, from: place(raw.from), to: place(raw.to), round: raw.round === true, note: note };
+      if (file) it.file = file;     // 沒附就沒有這個鍵（跟改版前的單一樣）
       if (fk && it.from.text && it.from.text.length > 100) err('from', 'bad_place', '起點最多 100 字');
       if (tk && it.to.text && it.to.text.length > 100) err('to', 'bad_place', '終點最多 100 字');
       var manual = raw.manual_km != null && raw.manual_km !== '';
