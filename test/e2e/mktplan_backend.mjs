@@ -74,7 +74,8 @@ function bytes(v) {
 }
 function signed(buf) { return Array.from(buf, (b) => (b > 127 ? b - 256 : b)); }
 
-function load(seed) {
+function load(seed, extraGs) {
+  const extra = (extraGs || []).map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8')]);
   const counters = { locks: 0, writes: 0, bySheet: {}, failNextWrite: false };
   const sheets = {};
   Object.keys(seed).forEach((k) => { sheets[k] = makeSheet(seed[k], counters, k); });
@@ -106,7 +107,7 @@ function load(seed) {
     LockService: { getScriptLock: () => ({ tryLock: () => { counters.locks++; return true; }, releaseLock() {} }) }
   };
   vm.createContext(sandbox);
-  SRC.forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
+  SRC.concat(extra).forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
   return { sb: sandbox, sheets, cache, props, counters };
 }
 function post(sb, action, payload, token) {
@@ -151,8 +152,8 @@ const HQ = (dept, title) => ({ brand: 'dzy', unit: 'dzy-hq', dept, title });
  * none：人資同仁（沒有個別例外；初始化前沒有權限，初始化後只靠「全公司查看」規則能看）；gone：行銷部同仁（測試裡會被停用）
  * 2026-12-22 晚（全公司可看）：storeSm 門市店長、ckFt 央廚正職、storePt 門市計時、office 品牌辦公室行政，都沒有個別例外
  */
-export function buildWorld() {
-  const app = load(freshSeed());
+export function buildWorld(opts) {
+  const app = load(freshSeed(), opts && opts.extraGs);   // extraGs：測試要走到別支 .gs 的 action 時多載（例 StaffClock.gs 的 staffCreateByUnit）
   const { sb } = app;
   sb.setupStaff();
   app.sheets.staff.getRange(1, sb.STF_EXTRA_DEPTS_COL_NO).setValue('extra_depts');
