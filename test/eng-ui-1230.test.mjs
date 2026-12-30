@@ -10,6 +10,9 @@ import * as FS from '../modules/eng-fees/screens.js';
 import * as FF from '../modules/eng-fees/forms.js';
 import * as QS from '../modules/eng-equip/screens.js';
 import * as QF from '../modules/eng-equip/forms.js';
+import * as D from '../modules/eng-equip/data.js';
+import * as Api from '../modules/eng-shared/ext-api.js';
+import mod from '../modules/eng-equip/index.js';
 
 const EXT_STYLE = ES.EXT_STYLE;
 const TEST_BAR_STYLE = ES.TEST_BAR_STYLE || '';
@@ -90,9 +93,6 @@ await t('保養到期：一台都沒登記時寫「還沒登記設備」並給�
   assert.equal(go.textContent, '到設備清冊');
   assert.equal(JSON.parse(go.getAttribute('data-go'))._view, 'stores');
   for (const o of [{ noEquip: false }, undefined]) assert.ok(QS.duePage(v, { rows: [] }, o).includes('天沒有要保養的設備'));
-  const idx = read('modules/eng-equip/index.js');
-  assert.ok(/D\.listAll\(\)/.test(idx) && /S\.duePage\(v, d, \{ noEquip \}\)/.test(idx));
-  assert.ok(/listAll = \(\) => read\('engEquipList', \{ include_retired: true \}\)/.test(read('modules/eng-equip/data.js')), '含報廢的：全部報廢不算沒登記');
 });
 
 /* 7 */
@@ -191,6 +191,76 @@ await t('「新店」那句：清單裡真的有新店才寫', () => {
     assert.ok(!f([SITE, SAME]).includes('「新店」'));
     assert.ok(f([SITE, NEWP]).includes('點有「新店」標記的'));
   }
+});
+
+/* 5（驗收追加）：真的跑模組的畫面，數「清冊」那支讀了幾次 */
+async function equipModule() {
+  const db = { stores: [], reads: [] };
+  const me = { isAdmin: true, today: '2026-12-24', sites: [SITE], skills: [], settings: { equipRemindDays: 14 }, equipCats: [], features: { equip: { inited: true, live: false, open: true } } };
+  const ctx = {
+    params: {}, viewId: 'due', nav: () => {}, user: { id: 'demo-equip' }, ui: { toast: () => {}, confirm: async () => true },
+    api: { call: async (_m, action, p) => {
+      if (action === 'engExtMe') return { ok: true, data: me };
+      if (action === 'engExtPurge') { db.stores = []; return { ok: true, data: { batch: 'B1', purged: {} } }; }
+      if (action === 'engEquipList' && !p.due) db.reads.push(p);
+      if (action === 'engEquipList') return { ok: true, data: { stores: db.stores, rows: [] } };
+      return { ok: true, data: { id: 'EQ-DEMO', ver: 1 } };
+    } }
+  };
+  Api.forget();
+  const el = new El('div');
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  const stop = mod.mount(el, ctx);
+  await settle();
+  const go = async (viewId) => { ctx.viewId = viewId; mod.onRoute(ctx); await settle(); };
+  const page = () => el.children[el.children.length - 1].innerHTML;
+  return { db, go, page, stop };
+}
+const oneStore = [{ siteKey: SITE.site, store: SITE.name, n: 1, overdueN: 0, soonN: 0 }];
+await t('保養到期連進三次：清冊最多讀一次；清冊頁讀過就一次都不多讀', async () => {
+  const a = await equipModule();
+  await a.go('due');
+  await a.go('due');
+  assert.equal(a.db.reads.length, 1, '三次進頁只多讀一次');
+  assert.ok(a.page().includes('還沒登記設備'));
+  a.stop();
+  const b = await equipModule();   // 離開模組再進來：重認
+  assert.equal(b.db.reads.length, 1);
+  b.stop();
+  for (const stores of [oneStore, []]) {
+    const c = await equipModule();
+    c.db.stores = stores;
+    D.forgetKnown();
+    await c.go('stores');
+    const before = c.db.reads.length;
+    await c.go('due'); await c.go('due'); await c.go('due');
+    assert.equal(c.db.reads.length, before, '清冊讀過：保養到期不多讀');
+    assert.equal(c.page().includes('還沒登記設備'), !stores.length);
+    c.stop();
+  }
+});
+await t('設備新增、報廢、恢復使用、清除測試資料之後，保養到期重認一次', async () => {
+  const a = await equipModule();
+  const changes = [
+    () => D.saveEquip({ id: 'EQ-DEMO', site: SITE.site, cat: 'fire', name: '示範' }),
+    () => D.retireEquip('EQ-DEMO', 1, '示範'),
+    () => D.restoreEquip('EQ-DEMO', 1),
+    () => Api.purge('equip', '清除測試資料')
+  ];
+  for (const [i, change] of changes.entries()) {
+    const before = a.db.reads.length;
+    await change();
+    await a.go('due'); await a.go('due');
+    assert.equal(a.db.reads.length, before + 1, `第 ${i + 1} 種改動`);
+  }
+  a.stop();
+});
+await t('登錄保養：保養日清空時，缺漏清單只有「還沒選保養日」', () => {
+  const def = QF.FORMS['mt-add'];
+  const vals = { on: '', own_next: '1', next_due: '2027-06-01' };
+  const data = { equip: { lastMaintOn: '2026-10-01' } };
+  assert.deepEqual(def.missingAll(vals, data, { ok: 0 }, null, { v }).map((x) => x[0]), ['還沒選保養日']);
+  assert.deepEqual(def.missingAll(Object.assign({}, vals, { on: '2026-09-01' }), data, { ok: 0 }, null, { v }).map((x) => x[0]), ['補登較早的保養只記歷史，不能指定下次保養日'], '真的補登較早的照舊擋');
 });
 
 for (const f of failures) console.log(`FAIL ${f.name}\n    ${String(f.err && f.err.stack || f.err).split('\n').slice(0, 8).join('\n    ')}`);

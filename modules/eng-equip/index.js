@@ -61,9 +61,8 @@ async function render(el, ctx, force) {
     html = out.html; formAfter = out.after;
   } else if (viewId === 'due') {
     const d = await D.listDue();
-    // 沒有要保養的：再讀一次全部（含報廢），分得出「一台都沒登記」跟「都還沒到期」。讀不到就照舊講沒有要保養的
-    let noEquip = false;
-    if (d && !(d.rows || []).length) { const all = await D.listAll(); noEquip = !!all && !(all.stores || []).length; }
+    // 沒有要保養的：分得出「一台都沒登記」跟「都還沒到期」（清冊讀過就用記住的，沒讀過才讀一次）
+    const noEquip = !!d && !(d.rows || []).length && await D.noEquip();
     html = d ? S.duePage(v, d, { noEquip }) : S.readFail('保養到期', D.lastError);
   } else if (params.id) {
     const d = await D.getEquip(params.id);
@@ -153,7 +152,7 @@ export default {
   mount(el, ctx) {
     currentEl = el;
     render(el, ctx);
-    return function unmount() { seq += 1; runCleanup(); F.revokeAll(); currentEl = null; };
+    return function unmount() { seq += 1; runCleanup(); F.revokeAll(); D.forgetKnown(); currentEl = null; };
   },
   onRoute(ctx) {
     if (currentEl) render(currentEl, ctx);

@@ -174,7 +174,7 @@ const MT_ADD = {
     if (v.own_next === '1') {
       if (!v.next_due) out.push(['還沒選下次保養日', 'next_due', '指定的下次保養日']);
       else if (v.next_due <= v.on) out.push(['下次保養日要晚於這次保養日', 'next_due', '指定的下次保養日']);
-      else if (d.equip.lastMaintOn && v.on < d.equip.lastMaintOn) out.push(['補登較早的保養只記歷史，不能指定下次保養日', 'next_due', '指定的下次保養日']);
+      else if (v.on && d.equip.lastMaintOn && v.on < d.equip.lastMaintOn) out.push(['補登較早的保養只記歷史，不能指定下次保養日', 'next_due', '指定的下次保養日']);
     }
     if (up && up.ok > PHOTOS_MAX) out.push([`照片最多 ${PHOTOS_MAX} 張`, 'photos', '照片']);
     return out;
