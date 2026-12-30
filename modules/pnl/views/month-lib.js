@@ -302,19 +302,22 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     // 庫存兩格只有一邊有實際金額：後端判斷不能定稿的那幾組（opening_missing），列上也講；上面那句還在就接在後面，兩句都看得到。
     // 這個月還沒過完、本來就還沒盤點的不講（按定稿時才講）。
     const gap = last ? openingBlocks(data).filter((x) => x.now_id === a.acc_id)[0] : null;
-    if (gap && (gap.has_zero || month < thisMonth || (gap.reason !== 'NOW_MISSING' && gap.now_blank !== true))) {
+    if (gap && gap.outdated) row.pairNote = (row.pairNote ? row.pairNote + '；' : '') + '「上個月」還是之前的估計值，上個月現在的盤點是 ' + cellText(gap.outdated.to) + '，換掉才能定稿';
+    else if (gap && (gap.has_zero || month < thisMonth || (gap.reason !== 'NOW_MISSING' && gap.now_blank !== true))) {
       const now = gap.reason === 'NOW_MISSING', which = now ? '這個月的盤點' : '上個月的庫存';
       const why = which + (gap.has_zero ? '是 0、不是實際盤點金額' : '還沒有金額');
       row.pairNote = row.pairNote ? row.pairNote + '；' + why + '，補好才能定稿' : why + '，淨利會' + (now && gap.uncalc !== true ? '少' : '多') + '算，補好才能定稿';
     }
-    // 估計值（那個月沒有實際盤點）：列上小字；自己填的格子可以標成估計值／改成實際盤點。上個月有盤點金額時，上個月那格不給標（該由上月定稿帶過來）
+    // 估計值（那個月沒有實際盤點）：列上小字；自己填的格子可以標成估計值／改成實際盤點。上個月有盤點（盤出 0 也算）時，上個月那格不給標（該由上月定稿帶過來）。
+    // 後端沒回 inventory_estimates＝舊版，標了也不會記，不畫按鈕
     if (last) {
       const isEst = (id) => (data.inventory_estimates || []).some((x) => x.acc_id === id);
-      const canMark = (e) => row.kind === 'stock' && !!e && e.source === '手動' && Number(e.amount) > 0;
+      const canMark = (e) => Array.isArray(data.inventory_estimates) && row.kind === 'stock' && !!e && e.source === '手動' && Number(e.amount) > 0;
+      const prevCounted = (data.inventory_prev_counted || []).indexOf(a.acc_id) !== -1 || !!num(prev[a.acc_id]);
       row.estNow = isEst(a.acc_id); row.estLast = isEst(last.acc_id);
       const bits = (row.estLast ? ['上個月'] : []).concat(row.estNow ? ['這個月'] : []);
       if (bits.length) row.estNote = bits.join('、') + '是估計值，沒有實際盤點';
-      row.marks = (canMark(row.last.entry) && (row.estLast || !num(prev[a.acc_id])) ? [{ id: last.acc_id, to: !row.estLast, which: '上個月' }] : [])
+      row.marks = (canMark(row.last.entry) && !prevCounted ? [{ id: last.acc_id, to: !row.estLast, which: '上個月' }] : [])
         .concat(canMark(row.entry) ? [{ id: a.acc_id, to: !row.estNow, which: '這個月' }] : []);
     }
     if (row.kind === 'input' && !entries.length) {
@@ -402,6 +405,12 @@ export function prefillSplitNote(p) {
 /** 庫存兩格只有一邊有實際金額、現在不能定稿的那幾組（後端 getMonth 的 opening_missing；舊後端沒有這欄＝空的，由定稿那一步擋） */
 export function openingBlocks(data) {
   return data && data.status !== '定稿' && Array.isArray(data.opening_missing) ? data.opening_missing : [];
+}
+
+/** 標成估計值／改成實際盤點送出、重讀之後：後端的清單裡真的有（沒有）這一格才算成功 */
+export function estimateApplied(data, accId, want) {
+  if (!data || !Array.isArray(data.inventory_estimates)) return false;
+  return data.inventory_estimates.some((x) => x.acc_id === accId) === want;
 }
 
 /** 上個月重新定稿後金額變了、這裡還是舊的（後端 carry_stale）：定稿前提醒，不擋 */

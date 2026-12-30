@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, staleCarries, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, staleCarries, estimateApplied, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -130,8 +130,12 @@ export function mountMonth(el, ctx) {
     const e = r && (r.id === id ? r.entry : r.last && r.last.entry);
     if (!e || btn.disabled) return;
     btn.disabled = true;
-    const done = await run('replaceEntry', { store_id: sel.store, month: sel.month, acc_id: id, row_id: e.row_id, amount: Number(e.amount), estimate: to, client_id: newClientId() }, to ? '已標成估計值' : '已改成實際盤點');
-    if (!done) btn.disabled = false;
+    const before = data, store = sel.store, month = sel.month;
+    const done = await run('replaceEntry', { store_id: store, month, acc_id: id, row_id: e.row_id, amount: Number(e.amount), estimate: to, client_id: newClientId() });
+    if (!done) { btn.disabled = false; return; }
+    if (!alive || !here(store, month) || data === before) return;   // 切走了，或重讀失敗（load 已經提示）：不說成功
+    if (estimateApplied(data, id, to)) ctx.ui.toast(to ? '已標成估計值' : '已改成實際盤點', 'ok');
+    else ctx.ui.toast(to ? '沒有標成估計值，請重新整理再試一次' : '沒有改成實際盤點，請重新整理再試一次', 'danger');
   }
 
   function rowHtml(r) {

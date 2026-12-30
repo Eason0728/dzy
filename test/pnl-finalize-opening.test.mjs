@@ -3,8 +3,8 @@
  * 只加提醒：金額欄位、待補清單不動；舊後端沒有 opening_missing 時畫面與原本相同。
  */
 import assert from 'node:assert/strict';
-import { buildSheet, finalizeLists, openingBlocks, staleCarries } from '../modules/pnl/views/month-lib.js';
-import { exportRows as buildExportRows, lastText } from '../modules/pnl/views/inventory-lib.js';
+import { buildSheet, finalizeLists, openingBlocks, staleCarries, estimateApplied } from '../modules/pnl/views/month-lib.js';
+import { exportRows as buildExportRows, lastText, canEstimate, estimateMissing } from '../modules/pnl/views/inventory-lib.js';
 import * as ops from '../modules/pnl/views/settings-ops.js';
 
 let n = 0;
@@ -48,7 +48,7 @@ t('上月格缺、本月也還沒盤：過去的月份才講；這個月還沒�
   assert.equal(at({ reason: 'NOW_MISSING', now_blank: true, uncalc: true }, '2027-01', [E('A020', 30, '上月結轉')]), '這個月的盤點還沒有金額，淨利會多算，補好才能定稿');
 });
 t('估計值：列上小字、可標記的格子（只有自己填、大於 0 的；上個月有盤點金額時上月格不給標）', () => {
-  const row = (entries, more) => rowOf(data(Object.assign({ inventory: null, entries: [E('A001', 100, '匯入:POS自動')].concat(entries) }, more || {})));
+  const row = (entries, more) => rowOf(data(Object.assign({ inventory: null, inventory_estimates: [], entries: [E('A001', 100, '匯入:POS自動')].concat(entries) }, more || {})));
   let r = row([E('A020', 30, '上月結轉'), E('A021', 20)]);
   assert.equal(r.estNote, undefined);
   assert.deepEqual(r.marks, [{ id: 'A021', to: true, which: '這個月' }]);
@@ -60,6 +60,29 @@ t('估計值：列上小字、可標記的格子（只有自己填、大於 0 �
   assert.deepEqual(row([E('A020', 0), E('A021', 0, '確認為0')]).marks, []);
   assert.deepEqual(rowOf(data({ inventory_estimates: [{ acc_id: 'A020', carried: false }] })).marks, [], '盤點帶入的列不在這裡標');
   assert.equal(rowOf(data({ inventory_estimates: [{ acc_id: 'A020', carried: false }] })).estNote, '上個月是估計值，沒有實際盤點');
+});
+t('估計值：舊後端（沒回 inventory_estimates）不畫按鈕；上月真的盤出 0 也不給標上月格；上月已有盤點的估計值不給「改成實際盤點」', () => {
+  const row = (more) => rowOf(data(Object.assign({ inventory: null, entries: [E('A001', 100, '匯入:POS自動'), E('A020', 30), E('A021', 20)] }, more)));
+  assert.deepEqual(row({}).marks, []);
+  assert.deepEqual(row({ inventory_estimates: [] }).marks.map((m) => m.id), ['A020', 'A021']);
+  assert.deepEqual(row({ inventory_estimates: [], inventory_prev_counted: ['A021'], prev: { accounts: { A021: 0 } } }).marks.map((m) => m.id), ['A021']);
+  assert.deepEqual(row({ inventory_estimates: [{ acc_id: 'A020', carried: false }], inventory_prev_counted: ['A021'] }).marks.map((m) => m.id), ['A021']);
+});
+t('估計值：送出後重讀，清單裡真的有（沒有）才算成功；庫存盤點頁同一個規則，舊後端不畫欄位', () => {
+  assert.equal(estimateApplied({ inventory_estimates: [{ acc_id: 'A021' }] }, 'A021', true), true);
+  assert.equal(estimateApplied({ inventory_estimates: [] }, 'A021', true), false);
+  assert.equal(estimateApplied({}, 'A021', true), false);
+  assert.equal(estimateApplied({ inventory_estimates: [] }, 'A021', false), true);
+  assert.equal(estimateApplied({ inventory_estimates: [{ acc_id: 'A021' }] }, 'A021', false), false);
+  assert.equal(estimateMissing({ groups: [{ now_id: 'A021', last_estimate: true }] }, 'A021', 'last_estimate'), '');
+  assert.match(estimateMissing({ groups: [{ now_id: 'A021' }] }, 'A021', 'now_estimate'), /沒有標成估計值/);
+  assert.deepEqual([canEstimate({ can_estimate: true }), canEstimate({}), canEstimate(null)], [true, false, false]);
+});
+t('估計值過期（上個月才補盤）：列上講清楚要換掉，這個月還沒過完也講', () => {
+  const d = data({ inventory: null, entries: [E('A001', 100, '匯入:POS自動'), E('A020', 1234), E('A021', 20)], inventory_estimates: [{ acc_id: 'A020', carried: false }],
+    opening_missing: [gap({ has_zero: false, outdated: { from: 1234, to: 8000 } })] });
+  assert.equal(buildSheet({ data: d, accounts: ACC, month: '2026-12', thisMonth: '2026-12' }).groups.flatMap((g) => g.sections.flatMap((s) => s.rows)).filter((r) => r.id === 'A021')[0].pairNote,
+    '「上個月」還是之前的估計值，上個月現在的盤點是 8,000，換掉才能定稿');
 });
 t('庫存盤點頁：估計值寫在上月格與匯出表', () => {
   assert.equal(lastText({ last_amount: 2000, last_source: '期初', last_estimate: true }), '2,000（估計值）');

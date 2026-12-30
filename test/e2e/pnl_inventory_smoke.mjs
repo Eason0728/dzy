@@ -131,6 +131,18 @@ try {
   await call('replaceEntry', { store_id: 'S01', month: M2, acc_id: 'A021', row_id: add.row_id, amount: 7000, estimate: true });
   const m3 = await call('getMonth', { store_id: 'S01', month: M2 });
   ok(JSON.stringify(m3.inventory_estimates) === '[{"acc_id":"A021","carried":false}]', '「標成估計值」經代轉存得進去', m3.inventory_estimates);
+  // 估計值之後上個月才補盤 → 估計值讓給結轉
+  const O1 = '2026-08', O2 = '2026-09';
+  await call('addEntry', { entry: { store_id: 'S01', month: O1, acc_id: 'A065', amount: 100, split_months: 1, note: '', attach_url: '' } });
+  await call('addEntry', { entry: { store_id: 'S01', month: O2, acc_id: 'A020', amount: 1234, split_months: 1, note: '', attach_url: '', estimate: true } });
+  await call('addEntry', { entry: { store_id: 'S01', month: O2, acc_id: 'A021', amount: 20000, split_months: 1, note: '', attach_url: '' } });
+  await call('addEntry', { entry: { store_id: 'S01', month: O1, acc_id: 'A021', amount: 8000, split_months: 1, note: '', attach_url: '' } });
+  await call('addEntry', { entry: { store_id: 'S01', month: O1, acc_id: 'A020', amount: 5000, split_months: 1, note: '', attach_url: '' } });
+  const o1 = await call('getMonth', { store_id: 'S01', month: O2 });
+  ok(o1.opening_missing.length === 1 && o1.opening_missing[0].outdated.to === 8000, '上月格是估計值、上月後來補盤 → 提醒並擋', o1.opening_missing);
+  await call('finalize', { store_id: 'S01', month: O1, zero_confirm: (await call('getMonth', { store_id: 'S01', month: O1 })).result.pending });
+  const o2 = await call('getMonth', { store_id: 'S01', month: O2 });
+  ok(o2.result.accounts.A020 === 8000 && !o2.opening_missing && o2.inventory_estimates.length === 0, '上月定稿後估計值換成 8,000', [o2.result.accounts.A020, o2.opening_missing]);
 } catch (x) {
   fails++;
   console.log('FAIL 例外：' + (x && x.message));

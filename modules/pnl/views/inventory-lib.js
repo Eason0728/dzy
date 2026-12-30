@@ -48,6 +48,15 @@ export function lastText(g) {
   return g.last_note || '—';
 }
 
+/** 後端收得了估計值（舊版沒有 can_estimate，填了會存不進去或沒標上）→ 才畫估計值的欄位 */
+export function canEstimate(s) { return !!(s && s.can_estimate === true); }
+
+/** 估計值存檔後，回來的這一組真的有標上才算成功；沒標上回要顯示的話。field＝last_estimate（上月格）｜now_estimate（本月格） */
+export function estimateMissing(s, nowId, field) {
+  const g = ((s && s.groups) || []).filter((x) => x.now_id === nowId)[0];
+  return g && g[field] ? '' : '金額可能存了，但沒有標成估計值，請重新整理再試一次';
+}
+
 /** 頁首狀態一句話 */
 export function statusLine(s) {
   if (!s) return '';

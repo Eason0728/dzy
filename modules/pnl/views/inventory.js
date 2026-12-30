@@ -14,7 +14,7 @@ import { getSettings, storeOptions, settle, sel } from '../state.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml } from './common.js';
 import { cellText, parseAmount } from './month-lib.js';
-import { parseQty, visibleOptions, qtyText, diffInfo, lastText, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
+import { parseQty, visibleOptions, qtyText, diffInfo, lastText, canEstimate, estimateMissing, statusLine, exportRows, exportFilename, jobFinished, taipeiTime } from './inventory-lib.js';
 
 const STYLE = `
 .pv{font-size:calc(16px*var(--fz));line-height:1.55;container-type:inline-size}
@@ -64,15 +64,15 @@ export function mountInventory(el, ctx) {
   // ---------- 畫面 ----------
   function groupsHtml(s) {
     if (!s.groups || !s.groups.length) return '';
-    const open = canOpening();
+    const open = canOpening(), estOk = canEstimate(s);
     return `<div class="pv-card" data-role="pv-groups"><div class="pv-ch"><h3>寫進本月損益</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
       <table class="pv-g"><thead><tr><th>損益科目</th><th class="n">上月庫存盤點</th><th class="n">本月庫存盤點</th></tr></thead><tbody>${s.groups.map((g) => {
         const opening = open && g.opening_allowed
-          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}"><label class="pv-est"><input type="checkbox" data-open-est="${esc(g.now_id)}"${g.last_estimate ? ' checked' : ''}>這是估計值</label><small>上月沒有盤點資料：填上個月底實際盤點的金額；沒有盤點就填估計金額並勾「這是估計值」。只有上個月底真的沒有庫存才填 0</small>`
+          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}">${estOk ? `<label class="pv-est"><input type="checkbox" data-open-est="${esc(g.now_id)}"${g.last_estimate ? ' checked' : ''}>這是估計值</label>` : ''}<small>上月沒有盤點資料：填上個月底實際盤點的金額${estOk ? '；沒有盤點就填估計金額並勾「這是估計值」' : ''}。只有上個月底真的沒有庫存才填 0</small>`
           : `${esc(lastText(g))}`;
         const est = typeof g.now_estimate === 'number' ? cellText(g.now_estimate) : '';
         const now = g.counted ? esc(cellText(g.now_amount))
-          : editable() ? `<input class="in n" inputmode="decimal" data-est="${esc(g.now_id)}" aria-label="${esc(g.name)} 估計金額" placeholder="估計金額" value="${esc(est)}" data-saved="${esc(est)}"><small>${est ? '估計值，沒有實際盤點；之後填了數量就以盤點為準' : '還沒盤點。真的沒有盤點才在這裡填估計金額'}</small>`
+          : editable() && estOk ? `<input class="in n" inputmode="decimal" data-est="${esc(g.now_id)}" aria-label="${esc(g.name)} 估計金額" placeholder="估計金額" value="${esc(est)}" data-saved="${esc(est)}"><small>${est ? '估計值，沒有實際盤點；之後填了數量就以盤點為準' : '還沒盤點。真的沒有盤點才在這裡填估計金額'}</small>`
             : est ? `${esc(est)}<small>估計值，沒有實際盤點</small>` : '<small>還沒盤點</small>';
         return `<tr data-role="pv-group" data-now="${esc(g.now_id)}"><td>${esc(g.name)}</td><td class="n">${opening}</td><td class="n">${now}</td></tr>`;
       }).join('')}</tbody></table>
@@ -184,8 +184,8 @@ export function mountInventory(el, ctx) {
     render();
   }
 
-  /** 寫入一律排隊（同一頁連續改不會互相蓋）；成功就用後端回的整頁資料重畫 */
-  function save(payload, okText, force) {
+  /** 寫入一律排隊（同一頁連續改不會互相蓋）；成功就用後端回的整頁資料重畫。check(新資料)：回一句話＝其實沒做到，顯示它而不是 okText */
+  function save(payload, okText, force, check) {
     const store = sel.store, month = sel.month;
     queue = queue.then(async () => {
       if (!force && (!alive || store !== sel.store || month !== sel.month)) return;   // force：切走當下還停在格子裡，照樣存
@@ -201,8 +201,9 @@ export function mountInventory(el, ctx) {
       }
       state = r.data;
       render();
-      const l2 = q('[data-role="pv-live"]');
-      if (l2) l2.textContent = okText || '已存';
+      const l2 = q('[data-role="pv-live"]'), bad = check ? check(state) : '';
+      if (l2) l2.textContent = bad || okText || '已存';
+      if (bad) { ctx.ui.toast(bad, 'danger'); return false; }
       return true;
     }).catch(() => { if (alive) ctx.ui.toast('沒存成功，請再試一次', 'danger'); return false; });
     return queue;   // 解析成 true＝存成功、false＝失敗（已提示）、undefined＝已切走沒送
@@ -321,7 +322,7 @@ export function mountInventory(el, ctx) {
       const v = parseAmount(x.value);
       if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
       const box = q(`[data-open-est="${x.dataset.open}"]`), est = !!(box && box.checked) && v.amount > 0;
-      save(Object.assign({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, est ? { estimate: true } : {}), est ? '期初已存（估計值）' : '期初已存');
+      save(Object.assign({ op: 'setOpening', now_id: x.dataset.open, amount: v.empty ? null : v.amount }, est ? { estimate: true } : {}), est ? '期初已存（估計值）' : '期初已存', false, est ? (s) => estimateMissing(s, x.dataset.open, 'last_estimate') : null);
       return;
     }
     if (!editable()) return;
@@ -329,7 +330,7 @@ export function mountInventory(el, ctx) {
       if (x.value.trim() === x.dataset.saved) return;
       const v = parseAmount(x.value);
       if (v.error) { x.classList.add('bad'); ctx.ui.toast(v.error, 'warn'); return; }
-      save({ op: 'setEstimate', now_id: x.dataset.est, amount: v.empty ? null : v.amount }, v.empty ? '已拿掉估計值' : '估計值已存');
+      save({ op: 'setEstimate', now_id: x.dataset.est, amount: v.empty ? null : v.amount }, v.empty ? '已拿掉估計值' : '估計值已存', false, v.empty ? null : (s) => estimateMissing(s, x.dataset.est, 'now_estimate'));
       return;
     }
     const tr = x.closest('[data-role="pv-item"]');
@@ -344,7 +345,7 @@ export function mountInventory(el, ctx) {
     if (role === 'pnl-store' || role === 'pnl-month') { if (role === 'pnl-store') sel.store = x.value; else sel.month = x.value; load(); return; }
     if (x.dataset.openEst !== undefined && canOpening()) {   // 格子裡已經有金額：勾／取消當下就存（剛打完還在存的排在後面）；還沒填的等填完一起存
       const box = q(`[data-open="${x.dataset.openEst}"]`), v = parseAmount(box ? box.value : '');
-      if (!v.error && v.amount > 0) save(Object.assign({ op: 'setOpening', now_id: x.dataset.openEst, amount: v.amount }, x.checked ? { estimate: true } : {}), x.checked ? '已標成估計值' : '已改成實際盤點');
+      if (!v.error && v.amount > 0) save(Object.assign({ op: 'setOpening', now_id: x.dataset.openEst, amount: v.amount }, x.checked ? { estimate: true } : {}), x.checked ? '已標成估計值' : '已改成實際盤點', false, x.checked ? (s) => estimateMissing(s, x.dataset.openEst, 'last_estimate') : null);
       return;
     }
     if (x.dataset.catAcc !== undefined && editable()) {
