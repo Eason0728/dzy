@@ -278,6 +278,32 @@ def run(browser, base, width):
     check('有 1 張的事由讀不到' in t, '%s 全部單據 PDF：有讀不到的註記' % width)
     check(page.inner_text('[data-role="apv-all-pdf"]') == '匯出 PDF' and page.locator('[data-role="apv-all-pdf"]').is_enabled(), '%s 匯出後按鈕恢復' % width)
     check('全部單據' in t and '依送件月份' in t and '列印人：' in t and '現在在誰那裡' in t and '合計 7 張・共 1,383 元' + NOTE % 5 in t, '%s 全部單據列印版面' % width)
+
+    # ── 待我簽（跟「一鍵核定」共用清單骨架）：不分段、沒有月份下拉與匯出；確認清單只列篩選後看得到的單 ──
+    extra = [mk('APV-261221-101', 'signing', 300, utc(12, 21), own='lead'), mk('APV-261121-102', 'signing', 40, utc(11, 21), own='lead')]
+    extra[1]['sender'] = S.ME
+    mock.apv_state['forms'] = extra + mock.apv_state['forms']
+    mock.apv_state['events'].update({f['id']: [] for f in extra})
+    SIGN = '.apl-root[data-scope="sign"]'
+    page.goto(base + '/index.html?ui=new#/approvals/sign')
+    page.wait_for_selector('%s [data-role="apv-oneclick"]' % SIGN, state='visible', timeout=15000)
+    check(page.locator('%s [data-role="apv-card"]' % SIGN).count() == 2, '%s 待我簽：兩張待簽、一鍵核定按鈕出現' % width)
+    stray = page.locator('#apl-month, [data-role="apv-month-sec"], [data-role="apv-month-total"], [data-role="apv-mine-csv"], [data-role="apv-mine-pdf"], [data-role="apv-all-pdf"]').count()
+    check(stray == 0, '%s 待我簽：沒有月份下拉、月份分段、匯出按鈕（多出 %s 個）' % (width, stray))
+    check(page.inner_text('%s [data-role="apv-summary"]' % SIGN) == '2 張等你簽・共 340 元', '%s 待我簽：上方摘要照舊' % width)
+    narrow(page, '待我簽', width)
+    if width > 860:   # 單位下拉只在桌機有
+        page.select_option('#apl-unit', S.ME['unit_name'])
+    else:
+        page.fill('#apl-q', 'APV-261121-102')
+    page.click('[data-role="apv-oneclick"]')
+    page.wait_for_selector('.dialog [data-role="apv-oc-row"]', timeout=8000)
+    ids = page.locator('.dialog [data-role="apv-oc-row"]').evaluate_all('els => els.map(e => e.dataset.id)')
+    check(ids == ['APV-261121-102'] and '只列目前篩選出的 1 張' in page.inner_text('.dialog'), '%s 待我簽篩選後：確認清單只列看得到的單 %s' % (width, ids))
+    page.locator('.dialog-actions .btn', has_text='取消').click()
+    page.wait_for_selector('.dialog', state='detached')
+    check(not [c for c in mock.apv_state['calls'] if c[0] == 'apvDecide'], '%s 取消後沒有送出任何核定' % width)
+
     check(ext == [], '%s：沒有外網請求 %s' % (width, ext))
     check(mock.leaked == [], '%s：沒有打到真後端 %s' % (width, mock.leaked))
     ctx.close()
