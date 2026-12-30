@@ -316,7 +316,7 @@ export function mountCardList(el, ctx, cfg) {
     }
     const sum = q('[data-role="apv-summary"]');
     if (sum) sum.textContent = loaded && cfg.summary ? cfg.summary(shownForms()) : '';
-    if (topSlot && loaded) cfg.top(topSlot, shownForms(), allForms().length);
+    if (cfg.top && loaded) cfg.top(topSlot, shownForms(), allForms().length);
   }
 
   function tagsHtml() {
@@ -455,7 +455,7 @@ export function mountCardList(el, ctx, cfg) {
     try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
     if (!res || !res.ok) {
-      if (topSlot) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
+      if (cfg.top) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
       return;
     }

@@ -89,5 +89,63 @@ const t = (count, amount, rejected = 0) => ({ count, amount, rejected });
   ok(monthSummaryHtml(s, true, esc).includes(`只統計最近 ${lib.LIST_MAX} 張`) && lib.LIST_MAX === 200, '截斷時顯示「只統計最近 200 張」');
 }
 
+// ── 掛上真的「我的單」（假 DOM，寫法同 apv-sign-batch）：插槽有接上、跟篩選走、收合區塊只建一次、手機預設收起 ──
+{
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const node = () => {
+    const kids = new Map();
+    const n = { on: {}, hidden: true, innerHTML: '', textContent: '', value: '',
+      addEventListener: (k, fn) => { n.on[k] = fn; }, removeEventListener() {}, setAttribute() {}, getAttribute: () => '', removeAttribute() {},
+      querySelectorAll: () => [], querySelector: (sel) => { if (!kids.has(sel)) kids.set(sel, node()); return kids.get(sel); } };
+    return n;
+  };
+  const screen = async (phone, forms) => {
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: phone }) };
+    const el = node();
+    const slot = el.querySelector('[data-role="apv-top"]');
+    const body = node();
+    let built = 0, shell = '';
+    Object.defineProperty(slot, 'innerHTML', { get: () => shell, set: (v) => { shell = v; built++; slot.firstElementChild = { lastElementChild: body }; } });
+    const state = { fail: false };
+    const { mountMine } = await import('../modules/approvals/views/mine.js');
+    const un = mountMine(el, { fmt: { esc, date: () => '2026-12-31', datetime: () => '2026-12-31 10:00' }, nav() {}, ui: { toast() {} },
+      api: { call: async (_m, action, p) => {
+        if (action !== 'apvMine') return { ok: true, data: {} };
+        return state.fail ? { ok: false, error: 'server' } : { ok: true, data: { forms: forms.filter((x) => !p.status || x.status === p.status) } };
+      } } });
+    await tick(); await tick();
+    const chip = async (status) => { el.querySelector('.apl-root').on.click({ target: { closest: (sel) => (sel === '[data-s]' ? { getAttribute: () => status } : null) } }); await tick(); await tick(); };
+    const search = (value) => el.querySelector('#apl-q').on.input({ target: { value } });
+    return { slot, body, built: () => built, shell: () => shell, chip, search, state, un };
+  };
+  const forms = [
+    f(8600, DEC, { id: 'A1', sender: { ...OWN, name: '測試甲' } }),
+    f(400, NOV, { id: 'A2', sender: { ...OWN, name: '測試乙' }, status: 'voided' }),
+    f(300, NOV, { id: 'A3', sender: { ...OWN, name: '測試乙' } })
+  ];
+  let s = await screen(false, forms);
+  ok(s.slot.hidden === false && s.shell().includes('<summary>月份彙整</summary>') && / open>/.test(s.shell()), '★電腦：清單上方有「月份彙整」、預設展開', s.shell());
+  ok(text(s.body.innerHTML).includes('2 張 8,900 元'), '總計 2 張 8,900（作廢不算）', text(s.body.innerHTML));
+  s.search('測試乙');
+  ok(text(s.body.innerHTML).includes('1 張 300 元') && !s.body.innerHTML.includes('8,600') && s.built() === 1, '★搜尋後表跟著變；收合區塊沒有重建（使用者收合狀態保留）');
+  s.search('');
+  await s.chip('voided');
+  ok(s.slot.hidden === true, '★篩到只剩作廢：整張表不顯示');
+  await s.chip('');
+  ok(s.slot.hidden === false && s.built() === 1, '回到全部：表回來');
+  s.state.fail = true;
+  await s.chip('done');
+  ok(s.slot.hidden === true, '清單讀取失敗：不留上一批的數字');
+  s.un();
+
+  s = await screen(true, Array.from({ length: 200 }, (_, i) => f(1, DEC, { id: `B${i}` })));
+  ok(s.shell().includes('<summary>') && !/ open>/.test(s.shell()), '★手機：預設收起');
+  ok(s.body.innerHTML.includes('只統計最近 200 張'), '★載到 200 張：註明只統計最近 200 張');
+  s.un();
+  s = await screen(false, []);
+  ok(s.slot.hidden === true && s.built() === 0, '一張單都沒有：不顯示');
+  s.un();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
