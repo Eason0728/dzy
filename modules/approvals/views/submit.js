@@ -15,8 +15,8 @@
  * - 單張送出結果不明（個人代墊、單位請款；第 7 節）：送出當下就把 client_id 與內容快照存進草稿（adv-batch.js 的一筆），重新整理、切單種、
  *   離開畫面回來都鎖住那一筆、用原 client_id 再問，直到確定收下、確定沒收到、或按「清除草稿」放棄。同一畫面裡：個人代墊表單照舊可改
  *   （後端會比內容，不同回衝突）；單位請款當場鎖住（後端不比內容，改了也不會生效）。
- * - 結果不明的記號（2026-12-29；docs/approvals/adv-cost-unit.md 第 13 節）：四種單送出前都記下 client_id 與內容指紋（不在草稿裡，登出不會清），
- *   拿到確定結果才清、只認 24 小時；差旅、人事異動逾時後換單種、重新整理也沿用同一個 client_id。從記號帶出來的遇到衝突，可當另一筆送。
+ * - 結果不明的記號（2026-12-29；docs/approvals/adv-cost-unit.md 第 13 節）：四種單送出前都記下 client_id 與內容、附件指紋（不在草稿裡，登出不會清），
+ *   拿到確定結果才清、只認 24 小時（草稿裡還留著那一筆就不過期）；差旅、人事異動逾時後換單種、重新整理也沿用同一個 client_id。從記號帶出來的遇到衝突，可當另一筆送。
  */
 'use strict';
 
@@ -24,7 +24,7 @@ import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
   loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel,
-  GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint
+  GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint, attachPrint
 } from '../lib.js';
 import {
   MAX_ENTRIES, DUP_CODE, UNSURE_TEXT, newEntry, unitEntry, renewEntry, isEditable, pendingOf, openOf, entryBody, payloadOf, classify, runBatch, draftOf, fromDraft, patchDraft, warnText, conflictText
@@ -34,7 +34,7 @@ import { createPhotoPicker, domOf } from '../widgets.js';
 import { routeHtml } from '../route-text.js';
 import { routeBodyHtml } from '../route-card.js';
 import { ensureSubmitStyle } from '../submit-style.js';
-import { uploadSignature } from '../photo.js';
+import { uploadSignature, attachKey } from '../photo.js';
 import { mountTravelForm } from './travel-form.js';
 import { stateFromDraft, stateFromBody } from '../travel-state.js';
 
@@ -676,7 +676,9 @@ export function mountSubmit(el, ctx) {
     screen++;
     clientId = newClientId();
     // 上一次沒問到結果的那一筆：沿用它的 client_id（後端收過就回原單，沒收過照常建單）
-    const mark = resub ? null : loadUnsure(store(), userId, type);
+    // 草稿裡還鎖著那一筆：它的記號不看時間，不然超過一天後改過的內容會被當成已送出
+    const stored = !resub && KEEP_TYPES.indexOf(type) !== -1 ? fromDraft(loadDraft(store(), userId, type)) : null;
+    const mark = resub ? null : loadUnsure(store(), userId, type, stored ? stored[0].client_id : '');
     if (mark) clientId = mark.cid;
     carriedId = mark ? mark.cid : '';
     batch = null;
@@ -706,14 +708,20 @@ export function mountSubmit(el, ctx) {
   const dropUnsureNote = () => { const x = el.querySelector('[data-role="unsure-note"]'); if (x) x.remove(); };
 
   // ── 結果不明的記號 ──────────────────────────────────
-  /** 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, changed: 這次內容跟那次不同} */
-  function markSending(t, cid, print) {
+  /**
+   * 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, changed: 這次內容或照片跟那次不同}。
+   * photos＝附件指紋；null＝這次沒帶照片（鎖住的那一筆再問），不比、沿用上次記的。舊記號沒記照片＝認不出有沒有換，當作不同。
+   */
+  function markSending(t, cid, print, photos) {
     const m = loadUnsure(store(), userId, t, cid);
     const marked = !!(m && m.cid === cid);
-    const changed = marked && m.fp !== print;
-    saveUnsure(store(), userId, t, cid, changed ? '*' : print);
-    return { marked, changed };
+    const textChanged = marked && m.fp !== print;
+    const photoChanged = marked && photos !== null && m.af !== photos;
+    saveUnsure(store(), userId, t, cid, textChanged ? '*' : print, photos === null ? (marked ? m.af : '') : photoChanged ? '*' : photos);
+    return { marked, changed: textChanged || photoChanged };
   }
+  /** 後端說「這張上次就收到了」而這次改過：改的沒有生效。後端比過且相同（compared）就以後端為準；個人代墊一定比過 */
+  const unapplied = (t, r, mark) => t !== 'advance' && !!(r && r.ok && !r.dryrun && r.data && r.data.existing === true && r.data.compared !== true && mark.changed);
   /** 使用者看得到結果時才呼叫：確定送出、確定沒收到才清記號；衝突、不確定留著 */
   function settleMark(t, cid, r, marked) {
     const k = classify(r, marked);
@@ -1010,7 +1018,15 @@ export function mountSubmit(el, ctx) {
       const btn = el.querySelector('[data-role="send-btn"]');
       btn.disabled = true;
       stop = (await runBatch(my, {
-        send: (e) => { markSending(myType, e.client_id, contentPrint(by.get(e).body)); return ctx.api.call('approvals', 'apvSubmit', payloadOf(e, by.get(e).body, by.get(e).files, myType)); },
+        send: async (e) => {
+          const { body, files } = by.get(e);
+          const mark = markSending(myType, e.client_id, contentPrint(body), files.length ? attachPrint(files, body, attachKey) : null);
+          const payload = payloadOf(e, body, files, myType);
+          if (mark.marked && myType !== 'advance') payload.retry = true;   // 個人代墊後端一律比內容，不用帶
+          const r = await ctx.api.call('approvals', 'apvSubmit', payload);
+          if (!unapplied(myType, r, mark) || GONE_STATUS.indexOf(r.data.status) !== -1) return r;   // 撤回／作廢的原單照 runBatch 原本的處理
+          return { ok: false, error: DUP_CODE, data: { id: r.data.id, status: r.data.status } };   // 不是送成功：走「已用不同內容送過」
+        },
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
         echoOf: (code) => (cost && cost.own && code === cost.own.unit ? '' : code),
         filesOf: (e) => by.get(e).files,
@@ -1153,7 +1169,7 @@ export function mountSubmit(el, ctx) {
         files = files.concat([up.id]);
       }
       const wasUnsure = singleUnsure;
-      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, contentPrint(body, b.payload.subject));
+      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, contentPrint(body, b.payload.subject), attachPrint(files, body, attachKey));
       let sent = null;
       if (keep) {   // 送出前就記下 client_id 與快照：等回應時頁面被關掉、切走，回來仍是「不確定」
         sent = pendingEntry(sentType, sentId, sentForm, files, singlePrevId);
@@ -1172,14 +1188,13 @@ export function mountSubmit(el, ctx) {
         if (resub) throw e;
         r = { ok: false, error: (e && e.message) || '網路連線失敗' };
       } finally { ctx.ui.loading(false); }
+      const stale = !resub && unapplied(sentType, r, mark);
       // sending 要先放掉：切走再切回的鎖住畫面在收尾時重畫，衝突的按鈕只在沒有送出中時出現
-      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked); return; }
+      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked, stale); return; }
       if (!alive) return;   // 他沒看到結果：記號留著，下次用同一個 client_id 問
       const data = (r && r.data) || {};
       const saved = !resub && r && r.ok && !r.dryrun;
       const gone = saved && GONE_STATUS.indexOf(data.status) !== -1;
-      // 後端說「這張上次就收到了」而內容改過：改的沒有生效。後端比過且相同（compared）就以後端為準；個人代墊一定比過
-      const stale = saved && data.existing === true && data.compared !== true && mark.changed && sentType !== 'advance';
       if (!keep && !resub && screen !== sentScreen) { sending = false; settleElsewhere(sentType, sentId, r, mark.marked, gone || stale); return; }
       if (gone || stale || (!resub && r && !r.ok && r.error === DUP_CODE)) {
         const id = data.id || '';
@@ -1237,13 +1252,13 @@ export function mountSubmit(el, ctx) {
     ctx.ui.toast(text, 'danger');
   }
   /** 單張的回應回來時，畫面已經離開或換了單種：只照結果改那一單種的草稿；正停在那一單種就重新帶入 */
-  function settleAway(t, sent, r, wasUnsure, marked) {
+  function settleAway(t, sent, r, wasUnsure, marked, stale) {
     const list = fromDraft(loadDraft(store(), userId, t));
     if (!list || !list.some((x) => x.client_id === sent.client_id)) return;   // 已經放棄、另有結果、或登出清掉了草稿（記號留著）
     const was = (r && r.data && r.data.status) || '';
     const gone = !!(r && r.ok && !r.dryrun) && GONE_STATUS.indexOf(was) !== -1;
-    const kind = gone ? 'conflict' : r && r.ok ? (r.dryrun ? 'failed' : 'sent') : classify(r, wasUnsure);
-    if (!gone) settleMark(t, sent.client_id, r, marked);
+    const kind = gone || stale ? 'conflict' : r && r.ok ? (r.dryrun ? 'failed' : 'sent') : classify(r, wasUnsure);
+    if (!gone && !stale) settleMark(t, sent.client_id, r, marked);
     if (kind === 'unsure' || (kind === 'auth' && wasUnsure)) return;   // 草稿本來就是「不確定」
     const id = (r && r.data && r.data.id) || '';
     const status = kind === 'auth' ? 'failed' : kind;

@@ -143,13 +143,27 @@ export async function uploadB64(kind, mime, b64, fetchFn) {
   } catch (e) { return { ok: false, error: 'network' }; }
 }
 
+// ── 附件識別（2026-12-30）─────────────────────────────
+// 送出結果不明後重送，要認得「照片有沒有換」：檔號每次上傳都不同，所以記原始檔案位元組（壓縮前）的 SHA-256，同一張照片重附會得到同一個值。只放記憶體。
+const originals = new Map();   // 檔號 → 原始檔雜湊
+async function originalSha(file) {
+  try {
+    const d = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return ''; }
+}
+/** 這個附件的識別；算不出原始檔雜湊（或不是這次開頁上傳的）就用檔號：檔號不同＝當作換過 */
+export function attachKey(id) { return originals.get(id) || `id:${id}`; }
+
 /** File → 壓縮 → 上傳。回 {ok, id, bytes, previewUrl} */
 export async function pickAndUpload(file, deps = {}) {
+  const sha = await originalSha(file);
   const c = await compressFile(file, deps.createCanvas);
   if (!c.ok) return { ok: false, error: 'file_too_large' };
   const b64 = await blobToB64(c.blob);
   const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);
   if (!r.ok) return r;
+  if (sha) originals.set(r.id, sha);
   return { ok: true, id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64 };
 }
 
