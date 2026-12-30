@@ -130,6 +130,20 @@ def pdf_of(page, button, name, width):
     # 每列的（單號, 第三欄）要在存 PDF 之前讀：page.pdf 之後 afterprint 就把列印節點清掉了
     cells = page.evaluate("() => [...document.querySelectorAll('#apv-list-print tr[data-role=\"print-item\"]')].map((r) => [r.cells[0].textContent, r.cells[2].textContent])")
     page.screenshot(path=os.path.join(SHOT_DIR, '%s-print.png' % name), full_page=True)
+    layout = page.evaluate("""() => {
+      const root = document.getElementById('apv-list-print');
+      const tables = [...root.querySelectorAll('table')];
+      const widths = tables.map((t) => [...t.tHead.rows[1].cells].map((c) => Math.round(c.getBoundingClientRect().width)).join());
+      // 放大成最長的金額與狀態再量：不可斷行的格子不能超出欄寬
+      const amounts = [...root.querySelectorAll('td.r, th.r')];
+      const keep = amounts.map((c) => c.textContent);
+      amounts.forEach((c) => { c.textContent = '1,234,567'; });
+      const over = [...root.querySelectorAll('.r, .n')].filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent);
+      amounts.forEach((c, i) => { c.textContent = keep[i]; });
+      return {tables: tables.length, widths: [...new Set(widths)], over, page: document.documentElement.scrollWidth, vw: window.innerWidth};
+    }""")
+    check(layout['tables'] > 1 and len(layout['widths']) == 1, '%s：各月表格欄寬一致 %s' % (name, layout['widths']))
+    check(layout['over'] == [] and layout['page'] <= layout['vw'], '%s：單號、金額、日期不超出欄寬，整頁不超寬 %s' % (name, layout))
     path = os.path.join(SHOT_DIR, '%s.pdf' % name)
     page.pdf(path=path, prefer_css_page_size=True)
     check(os.path.getsize(path) > 3000, '%s：PDF 存檔 %s' % (name, path))
@@ -160,6 +174,12 @@ def run(browser, base, width):
     no_overflow(page, '%s 我的單' % width)
     for sel, label in (('#apl-month', '月份下拉'), ('#apl-unit', '單位下拉'), ('[data-role="apv-mine-csv"]', '匯出 CSV'), ('[data-role="apv-mine-pdf"]', '匯出 PDF')):
         tappable(page, sel, label, width)
+    if width > 860:
+        box = lambda s: page.locator('%s %s' % (MINE, s)).bounding_box()
+        sm, btn, expw, bar = box('[data-role="apv-summary"]'), box('[data-role="apv-mine-csv"]'), box('[data-role="apv-mine-export"]'), box('[data-role="apv-toolbar"]')
+        same_row = abs(sm['y'] - expw['y']) < 30
+        check(not same_row or abs((sm['y'] + sm['height'] / 2) - (btn['y'] + btn['height'] / 2)) <= 1.5, '%s：總計句與匯出按鈕中線對齊 %s %s' % (width, sm, btn))
+        check(abs((expw['x'] + expw['width']) - (bar['x'] + bar['width'])) <= 1, '%s：匯出那組靠右對齊工具列 %s %s' % (width, expw, bar))
     page.screenshot(path=os.path.join(SHOT_DIR, 'mine-%d.png' % width), full_page=True)
 
     page.select_option('#apl-month', '2026-12')
@@ -184,6 +204,12 @@ def run(browser, base, width):
     page.select_option('#apl-month', '')
     t, _ = pdf_of(page, '[data-role="apv-mine-pdf"]', 'mine-%d' % width, width)
     check('我的單' in t and '月份：全部月份' in t and '2026-12 小計' + NOTE % 3 in t and '合計 6 張・共 1,343 元' + NOTE % 5 in t and '2026-12-01' in t, '%s 我的單列印版面：標題、條件、小計、合計、台北日期' % width)
+
+    page.click('[data-role="apv-mine-pdf"]')   # 這裡的 window.print 是假的、不會發 afterprint：列印節點會留著
+    check(page.locator('#apv-list-print').count() == 1, '%s 匯出後列印節點在' % width)
+    page.select_option('#apl-month', '2026-12')
+    check(page.locator('#apv-list-print').count() == 0, '%s 換篩選後舊的列印節點清掉' % width)
+    page.select_option('#apl-month', '')
 
     page.click('%s [data-s="voided"]' % MINE)
     page.wait_for_function("() => document.querySelectorAll('.apl-root[data-scope=\"mine\"] [data-role=\"apv-card\"]').length === 3")
@@ -212,6 +238,7 @@ def run(browser, base, width):
     no_overflow(page, '%s 全部單據' % width)
     for sel, label in (('[data-role="apv-all-pdf"]', '匯出 PDF'), ('[data-role="apv-export"]', '匯出 CSV'), ('[data-role="apv-unitsum"]', '單位當月總表')):
         tappable(page, sel, label, width)
+    check(page.evaluate("() => document.querySelector('#apv-all-pdf-note span').getClientRects().length") == 1, '%s 全部單據：「儲存為 PDF」那句不拆行' % width)
     if width > 860:   # 表格版的事由是列捲進畫面才讀
         for i in range(page.locator('%s [data-role="apv-card"]' % ALLR).count()):
             page.locator('%s [data-role="apv-card"]' % ALLR).nth(i).scroll_into_view_if_needed()

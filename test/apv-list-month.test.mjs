@@ -252,5 +252,34 @@ function mountWith(mount, forms, extra) {
   ok(b.list().includes('只載入最近 200 張，較早月份可能不完整'), '我的單：滿 200 張的提示');
 }
 
+
+// ── 列印版面欄寬固定；沒收到 afterprint 時，換篩選或重讀清單要清掉舊的列印節點 ──
+{
+  const byId = new Map();
+  globalThis.window = { print() {}, addEventListener() {}, removeEventListener() {} };   // 永遠不發 afterprint
+  globalThis.document = { createElement: () => { const n = { remove() { byId.delete(n.id); } }; return n; }, getElementById: (id) => byId.get(id) || null, body: { appendChild: (n) => byId.set(n.id, n), classList: { add() {}, remove() {} } } };
+  const printed = () => (byId.get('apv-list-print') || {}).innerHTML || '';
+  const colsOk = (html, who) => {
+    const groups = html.match(/<colgroup>.*?<\/colgroup>/g) || [];
+    const widths = [...(groups[0] || '').matchAll(/width:(\d+)%/g)].map((x) => Number(x[1]));
+    ok(groups.length === (html.match(/<table>/g) || []).length && groups.length > 1 && new Set(groups).size === 1 && widths.reduce((a, b) => a + b, 0) === 100, `${who}：各月表格欄寬相同、合計 100%`, { n: groups.length, widths });
+  };
+  for (const [who, mount, btn] of [['我的單', mountMine, 'apv-mine-pdf'], ['全部單據', mountAll, 'apv-all-pdf']]) {
+    const m = mountWith(mount, ALL);
+    await m.tick();
+    if (mount === mountAll) { m.pick('#apv-all-month').value = ''; m.pick('#apv-all-month').on.change(); await m.tick(); }
+    const press = async () => { await m.pick(`[data-role="${btn}"]`).on.click(); ok(!!printed(), `${who}：匯出後列印節點在`); };
+    await press();
+    colsOk(printed(), who);
+    m.search('APV'); await m.tick();
+    ok(!printed(), `${who}：改搜尋字後舊的列印節點清掉`);
+    await press();
+    await m.chip('done');
+    ok(!printed(), `${who}：點狀態標籤（重讀）後清掉`);
+    m.unmount();
+  }
+  delete globalThis.window; delete globalThis.document;
+}
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);

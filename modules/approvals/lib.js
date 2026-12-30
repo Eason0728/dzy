@@ -557,13 +557,14 @@ export function mineCsv(shown, loaded, capNote) {
 }
 
 /**
- * 清單的列印版面（A4 直式）。o＝{title, info:[一行一句], cols:[{h, cell(f)→已跳脫的 HTML, amount?, nowrap?}], shown, loaded, capNote, units?（月份標題下列各單位）, foot?（合計後的附註）}
- * 月份標題放在 thead：跨頁時跟欄名一起重複；小計放 tbody 最後一列（tfoot 會每頁重複）。
+ * 清單的列印版面（A4 直式）。o＝{title, info:[一行一句], cols:[{h, w（欄寬 %）, cell(f)→已跳脫的 HTML, amount?, nowrap?, keep?（中文詞不拆字，只在空白與標點換行）}], shown, loaded, capNote, units?（月份標題下列各單位）, foot?（合計後的附註）}
+ * 欄寬固定（colgroup），各月的表格才會對齊。月份標題放在 thead：跨頁時跟欄名一起重複；小計放 tbody 最後一列（tfoot 會每頁重複）。
  */
 export function listPrintHtml(o, esc) {
   const at = o.cols.findIndex((c) => c.amount);
-  const cls = (c) => (c.amount ? ' class="r"' : c.nowrap ? ' class="n"' : '');
-  const table = (g) => `<table><thead><tr><th colspan="${o.cols.length}">${esc(groupTitle(g))}${g.partial ? '（可能不完整）' : ''}${o.units ? g.units.map((u) => `<div class="u">${esc(unitLine(u))}</div>`).join('') : ''}</th></tr>
+  const cls = (c) => (c.amount ? ' class="r"' : c.nowrap ? ' class="n"' : c.keep ? ' class="k"' : '');
+  const colgroup = `<colgroup>${o.cols.map((c) => `<col style="width:${c.w}%">`).join('')}</colgroup>`;
+  const table = (g) => `<table>${colgroup}<thead><tr><th colspan="${o.cols.length}">${esc(groupTitle(g))}${g.partial ? '（可能不完整）' : ''}${o.units ? g.units.map((u) => `<div class="u">${esc(unitLine(u))}</div>`).join('') : ''}</th></tr>
     <tr>${o.cols.map((c) => `<th${cls(c)}>${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${g.forms.map((f) => `<tr data-role="print-item">${o.cols.map((c) => `<td${cls(c)}>${c.cell(f)}</td>`).join('')}</tr>`).join('')}
     <tr data-role="print-subtotal"><th colspan="${at}">${esc(`${g.label} 小計${excludedNote(g.excluded)}`)}</th><th class="r">${esc(money(g.total))}</th><th colspan="${o.cols.length - at - 1}"></th></tr></tbody></table>`;
   return `<h1>${esc(o.title)}</h1><p>${o.info.map(esc).join('<br>')}</p>

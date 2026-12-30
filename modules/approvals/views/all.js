@@ -24,13 +24,14 @@ const PRINT_CSS = `@page{size:A4 portrait;margin:14mm}
   body.apv-printing > *:not(#${PRINT_ID}){display:none !important}
   body.apv-printing #${PRINT_ID}{display:block !important;color:#000;font-size:10pt;line-height:1.45}
   #${PRINT_ID} h1{font-size:16pt;margin:0 0 2mm}
-  #${PRINT_ID} table{width:100%;min-width:0;border-collapse:collapse;margin:0 0 5mm}
+  #${PRINT_ID} table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 5mm}
   #${PRINT_ID} thead{display:table-header-group}
   #${PRINT_ID} tr{break-inside:avoid;page-break-inside:avoid}
   #${PRINT_ID} tbody tr:last-child{break-before:avoid;page-break-before:avoid}
-  #${PRINT_ID} th,#${PRINT_ID} td{border:1px solid #999;padding:1.2mm 1.6mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;color:#000;background:#fff;font-size:9.5pt}
+  #${PRINT_ID} th,#${PRINT_ID} td{border:1px solid #999;padding:1.2mm 1.6mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;color:#000;background:#fff;font-size:9pt}
   #${PRINT_ID} .r{text-align:right;white-space:nowrap}
   #${PRINT_ID} .n{white-space:nowrap}
+  #${PRINT_ID} .k{word-break:keep-all}
   #${PRINT_ID} .u{font-weight:400}
   #${PRINT_ID} .t{font-size:12pt;font-weight:700;text-align:right;break-inside:avoid}
 }`;
@@ -71,13 +72,13 @@ export function allPrintHtml(shown, loaded, info, reasonOf, esc) {
   let blank = 0;
   const tag = ALL_STATUS_TAGS.concat([['withdrawn', '已撤回'], ['exception', '找不到簽核人']]).find(([s]) => s === info.status);
   const cols = [
-    { h: '單號', nowrap: true, cell: (f) => esc(f.id) },
-    { h: '種類', nowrap: true, cell: (f) => esc(TYPE_LABEL[f.type] || f.type) },
-    { h: '事由', cell: (f) => { const t = reasonOf(f); if (!t) blank++; return esc(t || '—'); } },
-    { h: '送件人', cell: (f) => [f.sender && f.sender.name, f.sender && f.sender.unit_name, f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).map(esc).join('<br>') },
-    { h: '金額', amount: true, cell: (f) => (typeof f.amount === 'number' ? esc(money(f.amount)) : '') },
-    { h: '現在在誰那裡', cell: (f) => nowHtml(f, esc, waitDays(f, info.now)) },
-    { h: '送件日期', nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }
+    { h: '單號', w: 17, nowrap: true, cell: (f) => esc(f.id) },
+    { h: '種類', w: 9, nowrap: true, cell: (f) => esc(TYPE_LABEL[f.type] || f.type) },
+    { h: '事由', w: 25, cell: (f) => { const t = reasonOf(f); if (!t) blank++; return esc(t || '—'); } },
+    { h: '送件人', w: 13, keep: true, cell: (f) => [f.sender && f.sender.name, f.sender && f.sender.unit_name, f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).map((s) => esc(s).replace(/・/g, '・<wbr>')).join('<br>') },
+    { h: '金額', w: 11, amount: true, cell: (f) => (typeof f.amount === 'number' ? esc(money(f.amount)) : '') },
+    { h: '現在在誰那裡', w: 13, keep: true, cell: (f) => nowHtml(f, esc, waitDays(f, info.now)) },
+    { h: '送件日期', w: 12, nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }
   ];
   const filters = [`月份：${info.month || '全部月份'}`, `種類：${info.type ? TYPE_LABEL[info.type] || info.type : '全部種類'}`, `狀態：${tag ? tag[1] : info.status}`, info.q ? `搜尋：${info.q}` : ''].filter(Boolean).join('｜');
   const html = listPrintHtml({ title: '全部單據', info: [`篩選條件：${filters}`, '依送件月份', `列印時間：${taipeiTime(info.now)}`, `列印人：${info.name}`], cols, shown, loaded, capNote: ALL_CAP_NOTE }, esc);
@@ -161,10 +162,12 @@ export function mountAll(el, ctx) {
     statusTags: ALL_STATUS_TAGS,
     // 依送件月份分段小計；月份欄清空（看全部月份）時最後再加合計
     byMonth: { cap: ALL_CAP_NOTE, total: () => !q.month },
+    // 換篩選、重讀時清掉上次的列印節點：瀏覽器沒發 afterprint 時它會留著，之後按系統列印會印出舊清單
+    onRedraw: cleanupPrint,
     bar: {
       html: () => `<label class="apl-sr" for="apv-all-month">月份</label><input class="apl-month" type="month" id="apv-all-month" value="${esc(q.month)}">
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
-      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-all-pdf" aria-describedby="apv-all-pdf-note">匯出 PDF</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-all-pdf-note">PDF＝畫面上的清單（依送件月份）；在列印畫面選「儲存為 PDF」</span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
+      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-all-pdf" aria-describedby="apv-all-pdf-note">匯出 PDF</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-all-pdf-note">PDF＝畫面上的清單（依送件月份）；<span style="white-space:nowrap">在列印畫面選「儲存為 PDF」</span></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
       bind: (root, reload, view) => {
         const pdfBtn = root.querySelector('[data-role="apv-all-pdf"]');
         pdfBtn.addEventListener('click', async () => {

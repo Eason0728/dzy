@@ -89,6 +89,14 @@ export const APL_CSS = `
 .apl-link:disabled{color:var(--muted);cursor:default}
 .apl-cap{margin:0;padding:10px 16px;background:var(--warn-light);color:var(--warn);font-size:calc(13.5px * var(--fz));font-weight:600}
 .apl-table tr.apl-mrow td{padding:0}
+.apl-root[data-scope="mine"] .apl-expw .apl-link{min-height:44px}
+/* 桌機：匯出那組靠右；我的單的總計句跟按鈕同一列時兩者中線對齊（都從列頂算、同高 38px，說明小字掛在按鈕下面） */
+@media (min-width: 861px){
+  .apl-expw{margin-left:auto}
+  .apl-root[data-scope="mine"] > .apl-bar{align-items:flex-start}
+  .apl-root[data-scope="mine"] .apl-sum{line-height:38px}
+  .apl-root[data-scope="mine"] .apl-expw .apl-link{min-height:38px}
+}
 
 /* ---- 全部單據的表格 ---- */
 .apl-wrap{border:0;border-radius:0;border-top:1px solid ${H};overflow-x:visible}
@@ -404,7 +412,8 @@ export function mountCardList(el, ctx, cfg) {
     observeRows();
   }
 
-  function refreshAll() { drawBar(); drawList(); relayout(); }
+  const redrawn = () => { if (cfg.onRedraw) cfg.onRedraw(); };   // 換篩選、重讀（事由補讀的重畫不算：列印視窗開著時不可清）
+  function refreshAll() { redrawn(); drawBar(); drawList(); relayout(); }
 
   /** 沒有任何單（含月底彙整清單）而且不是全部單據 → 整頁只放一張空狀態卡 */
   function relayout() {
@@ -498,6 +507,7 @@ export function mountCardList(el, ctx, cfg) {
   async function reload() {
     if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
     ready = false;
+    redrawn();   // 重讀失敗也要清
     let res;
     let baseRes = null;
     // 狀態標籤的數字要用沒篩狀態的清單算：選了狀態時先讀一份沒篩的、再讀篩過的（篩過的這次請求與改版前選狀態下拉完全相同）
