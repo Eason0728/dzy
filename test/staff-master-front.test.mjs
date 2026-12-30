@@ -341,18 +341,24 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   const hqJobs = (jobs) => render(mountClockMap, { mod: 'staff', viewer: { isHq: true } }, jobs);
 
   const tDup = await team([job('add', dup)]);
-  ok(!/按「?重試/.test(tDup) && tDup.includes('重試不會成功') && tDup.includes('打卡對照'), '我的單位：同名 → 指向打卡對照、不叫人按重試', tDup);
+  const fixFirst = (h) => h.includes('姓名與單位') && h.includes('打卡名冊') && !h.includes('重試不會成功') && h.indexOf('姓名與單位') < h.indexOf('按「重試」') && h.indexOf('按「重試」') < h.indexOf('打卡對照');
+  ok(fixFirst(tDup), '我的單位：同名 → 先核對名單、再重試、仍失敗才人工確認', tDup);
   const tTmp = await team([job('add', 'busy：打卡端忙碌')]);
   ok(tTmp.includes('請通知總部按「重試」；你不用重新新增。') && !tTmp.includes('打卡對照'), '我的單位：暫時性錯誤 → 原本的重試指引', tTmp);
   const tOther = await team([job('reactivate', dup)]);
   ok(!/按「?重試/.test(tOther) && tOther.includes('請通知總部處理') && !tOther.includes('打卡對照'), '我的單位：恢復打卡撞名 → 不叫人按重試、不套建立對照那句', tOther);
   const tMix = await team([job('add', dup), job('deactivate', 'network：逾時')]);
-  ok(tMix.indexOf('重試不會成功') < tMix.indexOf('停用打卡') && tMix.indexOf('按「重試」') > tMix.indexOf('停用打卡'), '我的單位：混合時提示跟著各自那一筆', tMix);
+  ok(tMix.indexOf('姓名與單位') > -1 && tMix.indexOf('姓名與單位') < tMix.indexOf('停用打卡') && tMix.lastIndexOf('按「重試」') > tMix.indexOf('停用打卡'), '我的單位：混合時提示跟著各自那一筆', tMix);
   ok((await team([job('add', 'x<img>')])).includes('<img') === false, '我的單位：last_error 有跳脫');
 
   const hDup = await hqJobs([job('add', dup)]);
+  ok(fixFirst(/data-role="job-hint">([^<]*)</.exec(hDup)?.[1] || ''), '總部待辦單卡：同名 → 文字符合實際', hDup);
   ok(hDup.includes('data-role="job-hint"') && hDup.indexOf('結案，再到') < hDup.indexOf('data-act="job-retry"') && hDup.includes('data-act="job-cancel"'), '總部待辦單卡：同名 → 先結案再建立對照，兩顆按鈕照舊');
   ok(!(await hqJobs([job('add', 'busy：打卡端忙碌')])).includes('data-role="job-hint"'), '總部待辦單卡：暫時性錯誤不加說明');
+  // 調店單撞同名不會自動接上 → 沿用原本的說明
+  const moved = Object.assign(job('add', dup), { transfer: true });
+  ok((await team([moved])).includes('這位同仁在本店已有同名的打卡帳號，重試不會成功。請通知總部到「打卡對照」把帳號對上，不用重新新增同仁。'), '我的單位：調店單同名 → 原文');
+  ok((await hqJobs([moved])).includes('本店已有同名在職帳號，重試不會成功。請先把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，把這位同仁對到既有帳號並確認。'), '總部待辦單卡：調店單同名 → 原文');
 }
 
 // ---- 接線：manifest／檔案存在／分層 ----
