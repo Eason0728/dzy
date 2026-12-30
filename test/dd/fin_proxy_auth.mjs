@@ -126,6 +126,11 @@ function buildEnv() {
 }
 
 const has = (perms, p) => perms.includes('*') || perms.includes(p);
+// 損益「管」級動作（只 pnl.admin）：docs/fin 原有七支；排隊查詢與維護六支＝docs/pnl-native/plan.md C4、C7（2026-11-03，PR #90）；
+// loadUnitAccounts（單位科目清單換版，損益後端 apps/pnl/gas/unitAccounts.js 也 assertAdmin_，2026-12-04）
+const PNL_ADMIN_ONLY = ['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits',
+  'getJob', 'adminSelfCheck', 'adminSyncSeed', 'adminApplyS01Connectors', 'adminCreateLastMonthDraft', 'adminLoadStoreSeedS01',
+  'loadUnitAccounts'];
 function expectAuth(person, ns, action, haveNs) {
   if (!person.active) return { code: 'BAD_TOKEN' };
   if (!haveNs.includes(ns)) return { code: 'UNKNOWN_NS' };
@@ -134,7 +139,7 @@ function expectAuth(person, ns, action, haveNs) {
   let perms = person.perms.slice();
   if (ns === 'pnl') {
     if (has(perms, 'pnl.admin') && !has(perms, 'pnl.write')) perms.push('pnl.write');
-    if (['finalize', 'unlock', 'saveSettings', 'createDraft', 'refreshConnectors', 'refreshFixed', 'loadGroupUnits'].includes(action) && !has(perms, 'pnl.admin')) return { code: 'FORBIDDEN' };
+    if (PNL_ADMIN_ONLY.includes(action) && !has(perms, 'pnl.admin')) return { code: 'FORBIDDEN' };
   }
   const canWrite = has(perms, ns + '.write'), canRead = has(perms, ns + '.read');
   if (isWrite ? !canWrite : !(canWrite || canRead)) return { code: 'FORBIDDEN' };
