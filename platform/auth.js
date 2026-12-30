@@ -324,6 +324,24 @@ export function purgeLogoutDrafts(storage, userId) {
   }
 }
 
+/**
+ * 清掉工程表單草稿（modules/eng-shared/draft.js：sessionStorage 的 `eng.draft:`／`eng.meta:`）。鍵帶使用者編號，畫面不會帶出別人的草稿；這裡是把前一人的內容從分頁裡清掉。
+ * 不帶 userId（按登出）：一律清。帶 userId（每次進 app）：跟這個分頁上次進來的是同一人就保留
+ *（登入過期後本人重登接著打），換人才清，並記下現在是誰。任何錯都吞掉。
+ */
+export function purgeEngDrafts(storage, userId) {
+  const id = userId ? String(userId) : '';
+  try {
+    if (id && storage.getItem('eng.owner') === id) return;
+    const keys = [];
+    for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (/^eng\.(draft|meta):/.test(k)) keys.push(k); }
+    keys.forEach((k) => storage.removeItem(k));
+    if (id) storage.setItem('eng.owner', id);
+  } catch (e) {
+    /* 沒有 sessionStorage 或被鎖：不擋登入登出 */
+  }
+}
+
 export async function logout() {
   const token = getToken();
   if (token) {

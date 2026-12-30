@@ -51,6 +51,7 @@ TESTS=(
   e2e_eng_live.py
   e2e_eng_forms.py
   e2e_eng_hv_items.py
+  e2e_eng_draft_logout.py
 )
 
 for i in "${!TESTS[@]}"; do

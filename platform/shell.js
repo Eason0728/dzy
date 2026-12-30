@@ -3444,6 +3444,8 @@ function route() {
 // ============================================================
 
 async function enterApp() {
+  // 工程表單草稿：換了人就把前一人留在分頁裡的清掉，要在模組掛載前（按登出那條另外直接清）
+  try { auth.purgeEngDrafts(window.sessionStorage, auth.getUser().id); } catch (e) { /* storage 被鎖也不擋登入 */ }
   ensureShellDom();
   const loaded = await loadManifests(reportManifest);
   allManifests = loaded;
@@ -3491,8 +3493,9 @@ async function runLogout(opts) {
   // 首頁少等的「上次件數」也在登出時清掉（只有開關開著才碰 localStorage）
   clearHomeBadges(homeStorage(), leavingUser && leavingUser.id);   // 不管開關：登出／登入過期都移除本人的上次件數
   if (expired) {
-    auth.expireLocal();
+    auth.expireLocal();   // 工程表單草稿先留著給本人重登接著打；換人登入時 enterApp 會清
   } else {
+    try { auth.purgeEngDrafts(window.sessionStorage); } catch (e) { /* storage 被鎖也不擋登出 */ }
     ui.loading(true); // 等後端登出最多 5 秒，期間顯示載入中
     // 2026-10-12：登出＝全部裝置一起登出。auth.logout() 先等後端（最多 5 秒）再清本機，
     // 一定要 await，否則下面的整頁重載會把還在路上的登出請求砍掉
