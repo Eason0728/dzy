@@ -106,6 +106,12 @@ function applyMutation(sb) {
     const today = addDays(d, ri(-20, 40));
     C.eq(sb.engStmtOverdueDays_(d, today), Math.max(0, diffDays(d, today)), '甲 #' + n + ' 逾期天數');
   }
+  // 兩列各有毛病時，排前面的那一列決定錯誤碼與紅框（使用者照紅框改一格、再送出會指到下一格）
+  const big = { name: '大', unit: '式', qty: 100, price: 9999999 };
+  const gone = { item_id: 'EI-DDGONE00000-0001', qty: 1, price: 1 };
+  const first = (lines) => { const r = sb.engFeeCalc_(lines, () => null); return [r.error, r.field]; };
+  C.eq(first([big, gone]), ['bad_amount', 'lines[0].qty'], '甲 超額列在前、作廢品項在後');
+  C.eq(first([gone, big]), ['bad_item', 'lines[0].item_id'], '甲 作廢品項在前、超額列在後');
 }
 
 // ============================================================
@@ -324,7 +330,7 @@ function runWorld(wi) {
     if (fault === 'no_title') title = '';
     const body = { id, site, title, fee_on: feeOn, lines: send };
     if (f) body.ver = fault === 'stale' && f ? 999 : verOf('eng_fees', f.id);
-    let exp = 'ok';
+    let exp = 'ok', expField = '';
     const total = want.reduce((t, l) => t + l.amount, 0);
     if (fault === 'no_title') exp = 'bad_request';
     else if (fault === 'future') exp = 'bad_date';
@@ -332,15 +338,20 @@ function runWorld(wi) {
     else if (f && f.state !== 'draft') exp = 'bad_state';
     else if (site.startsWith('P:') && M.projects[site.slice(2)].voided) { exp = 'bad_request'; hit('fee_on_void_project'); }   // 3.3：site 要有效
     else {
-      // 逐列檢查，第一個不合的列決定錯誤碼
-      const dead = want.findIndex((l) => l.dead);
-      if (fault === 'bad_qty') exp = dead === 0 ? 'bad_item' : 'bad_qty';
-      else if (fault === 'bad_price') exp = dead === 0 ? 'bad_item' : 'amount_invalid';
-      else if (dead >= 0) exp = 'bad_item';
-      else if (fault === 'zero' || total < 1 || total > 99999999) exp = 'bad_amount';
+      // 逐列檢查（4.1、engFeeSave 的 field＝哪一格）：第一個不合的列決定錯誤碼與紅框。
+      // 一列之內：品項 → 數量 → 單價 → 這一列金額 ≤99,999,999；每一列都過了才看合計。
+      for (let i = 0; i < want.length && exp === 'ok'; i++) {
+        const bad = want[i].dead ? ['bad_item', 'item_id']
+          : i === 0 && fault === 'bad_qty' ? ['bad_qty', 'qty']
+            : i === 0 && fault === 'bad_price' ? ['amount_invalid', 'price']
+              : fault !== 'zero' && want[i].amount > 99999999 ? ['bad_amount', 'qty'] : null;
+        if (bad) { exp = bad[0]; expField = 'lines[' + i + '].' + bad[1]; }
+      }
+      if (exp === 'ok' && (fault === 'zero' || total < 1 || total > 99999999)) { exp = 'bad_amount'; expField = 'lines'; }
     }
     const r = P('engFeeSave', body);
     expectR(r, exp, f ? '改費用' : '新費用');
+    if (expField) C.eq(r.field, expField, where() + ' ' + (f ? '改費用' : '新費用') + ' 紅框是哪一格', r.message);
     hit('fee_' + exp);
     if (exp !== 'ok' || !r.ok) return;
     if (f && f.site !== site) hit('fee_change_site');

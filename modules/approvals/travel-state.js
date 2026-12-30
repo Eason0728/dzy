@@ -148,6 +148,7 @@ export function itemBody(it) {
       if (it.geo.state === 'ok') o.geo_id = it.geo.id;
       else if (it.geo.state === 'fail' && manualKm(it) !== null) { o.manual_km = manualKm(it); o.geo_fail_id = it.geo.id; }
     }
+    if (it.file) o.file = it.file;   // 收據選填
     if (String(it.note || '').trim()) o.note = String(it.note).trim();   // 同一天同一段路第二筆要寫原因（後端 dup_need_note）
     return o;
   }
@@ -163,7 +164,7 @@ export function buildBody(S) {
   const items = S.items.map(itemBody);
   return { v: 1, date_from: S.date_from, date_to: S.date_to, desc: String(S.desc || '').trim(), items };
 }
-/** 要附的照片檔號（交通、停車每筆 1 張），照明細順序 */
+/** 附上的照片檔號（每筆最多 1 張；開車騎車選填），照明細順序 */
 export function filesOf(S) { return S.items.map((it) => it.file).filter(Boolean); }
 
 // ── 本機檢查（只擋「沒填、沒附、地圖沒查」；金額與期限的對錯由後端說了算）──
@@ -337,6 +338,7 @@ export function stateFromBody(body, cfg) {
     const c = x.calc || {};
     if (x.k === 'drive') {
       it.tmode = 'drive';
+      it.file = String(x.file || '');
       it.from = ep(x.from, c.from_label); it.to = ep(x.to, c.to_label); it.round = x.round !== false;
       if (x.geo_id) it.geo = { key: geoKey(it), state: 'ok', id: String(x.geo_id), status: 'ok', km10: c.km10, from_label: c.from_label || '', to_label: c.to_label || '' };
       else if (x.geo_fail_id) { it.geo = { key: geoKey(it), state: 'fail', id: String(x.geo_fail_id), status: 'manual' }; it.manual = x.manual_km === undefined ? '' : String(x.manual_km); }
