@@ -21,13 +21,17 @@ var PERM_GRANTABLE = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit
   'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank',
   'platform.insp-void',
   'platform.remit',   // 2026-11-18 匯款清單（財務部門；不鎖碼，預設規則 hq/fin/*；docs/remit/progress.md）。插在 aihelp 前：aihelp 固定最後一碼
-  'platform.mktplan-view', 'platform.mktplan-edit',   // 2026-12-22 行銷部門年度計畫：查看／編輯（編輯隱含可看；不鎖碼；預設規則 hq/marketing/* 在 MktPlan.gs MKT_PERM_DEFAULT_RULES，mktplanSetup 補進 perm_map）。插在 aihelp 前
+  'platform.mktplan-view', 'platform.mktplan-edit',   // 2026-12-22 行銷部門年度計畫：查看／編輯（編輯隱含可看；不進 PERM_LOCKED，但對照表規則只有 admin 能改，見 PERM_RULE_ADMIN_ONLY；預設規則 hq/marketing/* 在 MktPlan.gs MKT_PERM_DEFAULT_RULES，mktplanSetup 補進 perm_map）。插在 aihelp 前
   'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin',   // 2026-12-25 工程部門新店工程：工程部可改全部／營運部只看進度與待辦／財務部只看預算與變更單（鎖碼，只有 admin 能開；沒有任何預設規則，ENG_PERM_DEFAULT_RULES=[]，docs/eng/spec.md C 節）。插在 aihelp 前
   'platform.aihelp'];   // 2026-11-02 AI 小幫手管理（docs/ai-helper §8、§12.5；鎖碼：只有 admin 能給）；上一碼 platform.insp-void 的註解：2026-10-30 作廢巡檢獨立權限碼（Eason 照推薦；預設只給營運部，不鎖碼；正式環境 admin 要再按一次「初始化營運巡檢」補規則）   // 2026-10-27 營運巡檢（docs/inspection/spec.md；預設規則在 Inspect.gs INSP_PERM_DEFAULT_RULES，inspSetup 補進 perm_map；不鎖碼）   // 2026-10-26 績效評核（docs/eval/spec.md §2.2；預設規則在 Eval.gs EV_PERM_DEFAULT_RULES，evSetup 補進 perm_map）
 // 鎖碼：只有 role admin 能在對照表新增／刪除含這些碼的規則，也只有 admin 能改變某人有無這些碼（2026-10-17 擴大到四碼）
 // 角色（roles 分頁）含 * 或與 PERM_LOCKED 有交集＝高權限角色，只有 admin 能指派（Users.gs usrRoleIsSuper_，同一份清單）
 var PERM_LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp',
   'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin'];   // 2026-12-25 加工程部門三碼（金額與加盟主電話，先只有 admin 看得到）；   // 2026-11-02 加 AI 小幫手管理；2026-10-19 加薪酬系統；2026-10-25 加收支管理、2026-10-27 Eason 改回不鎖（人資可開，與貨單／調撥／損益同一套）
+// 只鎖「規則誰能改」：只有 admin 能在對照表新增／刪除含這些碼的規則（個別例外本來就只有 admin 能給）。
+// 刻意不併入 PERM_LOCKED：年度計畫「查看」預設開給全公司，併進去會讓非 admin 連新增、確認同仁都被擋（人事防呆與高權限角色只看 PERM_LOCKED）。
+var PERM_RULE_ADMIN_ONLY = ['platform.mktplan-view', 'platform.mktplan-edit'];
+function permRuleLocked_(perm) { return PERM_LOCKED.indexOf(perm) !== -1 || PERM_RULE_ADMIN_ONLY.indexOf(perm) !== -1; }
 // 2026-10-26 指定門市只看考勤（docs/att-support/spec.md §2，Eason 7A）：帶單位的功能碼 att.view@<單位代碼>，例 att.view@mala-gf。
 //   不在 PERM_GRANTABLE：對照表規則一律不收（permValidateRule_／permCompute_ 規則迴圈都只認 PERM_GRANTABLE），只能用個別例外給、只能「多給」；
 //   只有 admin 能設（不在 StoreOps.gs STORE_HR_GRANTABLE）；單位要存在、啟用、store 階梯（含央廚 ck）。效果在 StoreOps.gs（ident att.view_people、platform.att）。
@@ -716,7 +720,7 @@ function permValidateRule_(rule, org, isAdmin) {
   org = org || {};
   var perm = permStr_(rule.perm);
   if (!permIsGrantable_(perm)) return permErr_('bad_perm', '這個功能不能設定在對照表裡');
-  if (!isAdmin && PERM_LOCKED.indexOf(perm) !== -1) return permErr_('perm_locked', '只有系統管理者能改這個功能的對象');
+  if (!isAdmin && permRuleLocked_(perm)) return permErr_('perm_locked', '只有系統管理者能改這個功能的對象');
   var ladder = permStr_(rule.ladder);
   if (PERM_LADDERS.indexOf(ladder) === -1) return permErr_('bad_target', '單位階梯不正確');
   var title = permStr_(rule.title);
