@@ -157,7 +157,19 @@ ok(J(CFG) === J({ ver: 0, rate_c: 450, park_cap: 240, meal_amt: 100, meal_min_h:
   ok(e([{ k: 'drive', date: D16, from: HQ, to: VEND, round: true }]).includes('drive_no_km'), '沒查距離 → drive_no_km');
   ok(e([drive('G1', 'yes')]).includes('bad_round'), 'round 不是 true／false → bad_round');
   ok(e([drive('G1', true, { from: { text: '總部', lm: 'L1' } })]).includes('bad_place'), '起點同時給文字與地標 → bad_place');
-  ok(e([drive('G1', true, { file: 'F9' })]).includes('no_file'), '開車附照片 → no_file');
+  // 2026-12-30 規則改：開車騎車可以附收據（選填）
+  {
+    const bare = run({ body: { items: [drive('G1', true)] } });
+    const withF = run({ body: { items: [drive('G1', true, { file: 'F9' })] } });
+    ok(bare.errors.length === 0 && !('file' in bare.calc.items[0]), '開車不附照片照樣能送，存的明細沒有 file 鍵', bare.errors);
+    ok(withF.errors.length === 0 && withF.calc.items[0].file === 'F9', '開車附照片 → 接受，檔號存進明細', withF.errors);
+    ok(withF.amount === bare.amount && J(withF.calc.totals) === J(bare.calc.totals) && J(withF.calc.items[0].calc) === J(bare.calc.items[0].calc), '開車附不附照片，金額、合計、算式完全相同', [bare.amount, withF.amount]);
+    ok(e([drive('G1', true, { file: 'x'.repeat(65) })]).includes('need_file') && e([drive('G1', true, { file: 7 })]).includes('need_file'), '開車帶了格式不對的 file → 擋');
+    ok(e([drive('G1', true, { file: 'F9' }), park(10, { file: 'F9' })]).includes('file_dup'), '開車與停車用同一個檔號 → file_dup');
+    const H = 'a'.repeat(64);
+    ok(codes(run({ body: { items: [drive('G1', true, { file: 'FA' }), park(10, { file: 'FB' })] }, file_sha: { FA: H, FB: H } })).includes('file_dup'), '開車與停車照片內容相同 → file_dup');
+    ok(codes(run({ body: { items: [drive('G1', true, { file: 'FA' })] }, file_sha: {} })).includes('file_hash_missing'), '開車照片查不到檢查碼 → 不放行');
+  }
 
   // D5／費率快照：設定改成 5 元後，已送出的單用它自己存的 cfg 重算仍是 1,512；被退回再送用新設定 1680×500×2＝1,680,000 → 1,680
   const old = run({ body: { items: [drive('G1', true)] } });

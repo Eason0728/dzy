@@ -49,7 +49,7 @@ const bundle = (eo, extra) => Object.assign({ id: 'EQ-AAAAAAAA-AAAA', ver: 1, eq
 
 /* ═══════════════════════ manifest 與登記 ═══════════════════════ */
 
-await t('manifest：合格、backend＝ns、id／名稱／兩個分頁；試用期只認 platform.eng-trial', () => {
+await t('manifest：合格、backend＝ns、id／名稱／兩個分頁；已開放給工程部，只認 platform.eng-edit', () => {
   const r = validateManifest(manifest);
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(manifest.backend, manifest.ns);
@@ -58,11 +58,14 @@ await t('manifest：合格、backend＝ns、id／名稱／兩個分頁；試用�
   assert.deepEqual(manifest.views.map((x) => x.id), ['stores', 'due']);
   const can = (perms) => (p) => perms.includes('*') || perms.includes(p);
   const visible = (m, perms) => m.requires.some(can(perms));
-  assert.deepEqual(manifest.requires, ['platform.eng-trial']);
-  manifest.views.forEach((x) => assert.deepEqual(x.requires, ['platform.eng-trial']));
-  assert.equal(visible(manifest, ['platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin']), false);
-  assert.equal(visible(manifest, ['*']), true);
-  assert.ok(!/platform\.eng-(edit|ops|fin)/.test(read('modules/eng-equip/manifest.js').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')));
+  assert.deepEqual(manifest.requires, ['platform.eng-edit']);
+  manifest.views.forEach((x) => assert.deepEqual(x.requires, ['platform.eng-edit']));
+  assert.equal(visible(manifest, ['platform.eng-edit']), true, '工程部同仁看得到卡片');
+  assert.equal(visible(manifest, ['platform.eng-ops', 'platform.eng-fin']), false, '營、財看不到');
+  assert.equal(visible(manifest, []), false, '沒碼看不到');
+  assert.equal(visible(manifest, ['*']), true, '管理者看得到');
+  manifest.views.forEach((x) => assert.ok(visible(x, ['platform.eng-edit']) && !visible(x, ['platform.eng-ops', 'platform.eng-fin']) && !visible(x, [])));
+  assert.ok(!/platform\.eng-(ops|fin|trial)/.test(read('modules/eng-equip/manifest.js').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')));
 });
 await t('登記：registry 一行、圖示（模組、兩個分頁、圖檔、make-icons 一列）', () => {
   assert.ok(/\{ id: 'eng-equip', load: \(\) => import\('\.\.\/modules\/eng-equip\/manifest\.js'\) \}/.test(read('platform/registry.js')));

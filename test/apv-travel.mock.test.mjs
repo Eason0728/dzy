@@ -353,7 +353,7 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
   ok(no([metroIt(undefined, 45)]).ok === false, 'C1 捷運公車沒附 → 拒收');
   const fa = upload(app, 'DZY901');
   ok(codesOf(no([parkIt(fa, 100), parkIt(fa, 100)])).includes('file_dup'), 'C1 同一張照片用在兩筆 → file_dup');
-  ok(codesOf(no([driveIt(mkGeo(app, 'DZY901', HQP, VENP, 5000), { file: fa })])).includes('no_file'), 'C1 開車騎車附照片 → no_file（不用附）');
+  ok(codesOf(no([driveIt(mkGeo(app, 'DZY901', HQP, VENP, 5000), { file: fa }), parkIt(fa, 100)])).includes('file_dup'), 'C1 開車騎車與停車用同一張照片 → file_dup');
   // 別人的照片、不存在的檔號、格式不對
   const other = upload(app, 'DZY902');
   const ro = no([parkIt(other, 100)]);
@@ -1439,6 +1439,83 @@ const approveAll = (app, id) => { decide(app, 'DZY902', id, 'approve'); return d
     const e = ex1852(app);
     const r = sendT(app, 'DZY901', e.body);
     ok(r.ok && formOf(app, r.data.id).amount === 1852, 'T13 有對照、有已核准出差單 → 照舊 1,852', r);
+  }
+}
+
+// ============================================================
+// P. 開車騎車的收據照片（選填；2026-12-30）＋退回安全性（改版前的程式讀「開車明細帶 file」的單）
+// ============================================================
+{
+  const app = newApp();
+  snap(app, 'DZY901', [{ date: TODAY, rows: [ROW_OK] }]);
+  const g = mkGeo(app, 'DZY901', HQP, VENP, 168000);
+  const fd = upload(app, 'DZY901');
+  const bare = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [driveIt(g)] }) });
+  const withF = post(app, 'DZY901', 'apvTravelQuote', { body: baseBody({ items: [driveIt(g, { file: fd })] }) });
+  ok(bare.ok && withF.ok && withF.data.errors.length === 0 && withF.data.amount === bare.data.amount && J(withF.data.calc.totals) === J(bare.data.calc.totals) && J(withF.data.calc.items[0].calc) === J(bare.data.calc.items[0].calc), 'P1 試算：開車附不附照片，金額與算式相同（' + bare.data.amount + '）', withF.data.errors);
+  const A = sendT(app, 'DZY901', baseBody({ items: [driveIt(g, { file: fd })] }));
+  ok(A.ok && formOf(app, A.data.id).amount === 1612 && bodyOf(app, A.data.id).items[0].file === fd, 'P2 開車帶照片送出成功（1,512＋餐費 100），檔號存進明細', A);
+  const row = FILEROWS(app).find((x) => x.id === fd);
+  ok(row.state === 'bound' && row.form_id === A.data.id, 'P2 開車收據綁到這張單（不會被孤兒清除）', row);
+  const gA = getForm(app, 'DZY902', A.data.id);
+  ok(gA.data.form.files.length === 1 && gA.data.form.files[0].id === fd && app.sb.apvFileCanRead_(app.tok.DZY902, fd).ok === true, 'P2 簽核人看得到、讀得到這張收據', gA.data.form.files);
+  // 別張單再用同一張（停車、開車都擋）
+  const dupPark = sendT(app, 'DZY901', baseBody({ items: [parkIt(fd, 100)] }));
+  ok(dupPark.ok === false, 'P3 別張單停車用開車用過的照片 → 擋', dupPark);
+  const sha = newSha('drive-same');
+  const s1 = upload(app, 'DZY901', 'receipt', sha), s2 = upload(app, 'DZY901', 'receipt', sha);
+  const sameIn = sendT(app, 'DZY901', baseBody({ items: [driveIt(g, { file: s1, note: '第二趟' }), parkIt(s2, 100)] }));
+  ok(sameIn.ok === false && (sameIn.errors || []).some((e) => e.code === 'file_dup'), 'P3 同一張照片傳兩次，分別掛開車與停車 → file_dup', sameIn);
+  const other = sendT(app, 'DZY901', baseBody({ items: [driveIt(g, { file: upload(app, 'DZY902'), note: '第二趟' })] }));
+  ok(other.ok === false && other.error === 'file_invalid', 'P3 開車用別人上傳的照片 → file_invalid', other);
+  // 不帶照片照樣能送
+  const B = sendT(app, 'DZY901', baseBody({ items: [driveIt(g, { note: '第二趟' })] }));
+  ok(B.ok && !('file' in bodyOf(app, B.data.id).items[0]) && getForm(app, 'DZY902', B.data.id).data.form.files.length === 0, 'P4 開車不帶照片送出成功，明細沒有 file 鍵', B);
+  // 同一個 client_id 重送：換了收據照片要認得出「內容不同」
+  const cidP = newCid();
+  const d1 = upload(app, 'DZY901'), d2 = upload(app, 'DZY901');
+  const first = post(app, 'DZY901', 'apvSubmit', { client_id: cidP, type: 'travel', body: baseBody({ items: [driveIt(g, { file: d1, note: '第三趟' })] }) });
+  const fr = { id: first.data.id, type: 'travel' };
+  ok(app.sb.apvDupDiffers_({ me: { emp: 'DZY901' } }, fr, 'travel', { body: baseBody({ items: [driveIt(g, { file: d1, note: '第三趟' })] }) }) === false
+    && app.sb.apvDupDiffers_({ me: { emp: 'DZY901' } }, fr, 'travel', { body: baseBody({ items: [driveIt(g, { file: d2, note: '第三趟' })] }) }) === true, 'P5 重送比對：同照片＝相同、換照片＝不同');
+
+  // ── 退回安全性：改版前的程式（1ecbd5d6）讀新格式資料 ──
+  const PREV = '1ecbd5d6';
+  let prevSrc = null;
+  try {
+    prevSrc = FILES.map((n) => [n, execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', PREV + ':apps-script/platform/' + n], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })]);
+  } catch (e) { console.log('SKIP: P 退回安全性（讀不到舊版來源 ' + PREV + '）——請在有完整 git 歷史的環境重跑'); }
+  if (prevSrc) {
+    const seed = {};
+    Object.keys(app.sheets).forEach((n) => { seed[n] = app.sheets[n]._data.map((r) => r.slice()); });
+    const old = load(seed, prevSrc);
+    old.tok = app.tok;
+    old.props.APV_TRAVEL_ON = '1';
+    const id = A.data.id;
+    const mine = post(old, 'DZY901', 'apvMine', {});
+    ok(mine.ok && mine.data.forms.some((f) => f.id === id && f.amount === 1612), 'P6 舊版：我的單列得出來、金額對');
+    ok(post(old, 'DZY902', 'apvTodo', {}).data.sign.some((f) => f.id === id), 'P6 舊版：待我簽列得出來');
+    const got = getForm(old, 'DZY902', id);
+    ok(got.ok && got.data.form.body.items[0].calc.amount === 1512 && got.data.form.files.length === 1 && old.sb.apvFileCanRead_(old.tok.DZY902, fd).ok === true, 'P6 舊版：打開明細正常，收據照片仍在附件、讀得到', got);
+    ok(old.sb.apvFileSweepList_().every((x) => x.id !== fd), 'P6 舊版：孤兒清除不會刪掉這張收據');
+    const copyOld = () => { const sd = {}; Object.keys(old.sheets).forEach((n) => { sd[n] = old.sheets[n]._data.map((r) => r.slice()); }); const o = load(sd, prevSrc); o.tok = app.tok; o.props.APV_TRAVEL_ON = '1'; return o; };
+    // 退回 → 舊版改完再送（舊前端不帶開車照片）
+    const rj = copyOld();
+    ok(decide(rj, 'DZY902', id, 'reject', { note: '退' }).ok === true && formOf(rj, id).status === 'rejected', 'P7 舊版：退回正常');
+    const rs = post(rj, 'DZY901', 'apvResubmit', { id, rev: 1, step: null, body: baseBody({ items: [driveIt(g, { note: '再跑一趟' })] }) });   // 同段路另一張單（B）已報過 → 要寫備註（既有查重規則）
+    ok(rs.ok && rs.data.rev === 2 && formOf(rj, id).amount === 1612, 'P7 舊版：改完再送（不帶開車照片）成功、金額不變', rs);
+    // 簽核 → 匯款清單 → 結案 → 匯出 → 損益推送
+    ok(approveAll(old, id).data.status === 'handling', 'P8 舊版：兩關簽完進待出帳');
+    const rr = remitList(old, 'DZY909', {}).data.rows.find((x) => x.id === id);
+    ok(rr && rr.amount === 1612 && rr.travel.drive === 1512 && rr.travel.meal === 100, 'P8 舊版：匯款清單列得出、四小計對（沒漏算）', rr);
+    ok(post(old, 'DZY909', 'apvRemitMark', { id, rev: 1, paid_date: TODAY }).data.status === 'done', 'P8 舊版：標記已匯款（結案）');
+    const ex = post(old, 'DZY912', 'apvExport', { month: TODAY.slice(0, 7) }).data.rows.find((x) => x.id === id);
+    ok(ex && ex.amount === 1612 && ex.travel.drive === 1512, 'P8 舊版：匯出正常', ex);
+    const pnl = old.sb.apvPnlClaim_(Date.now(), 20).find((x) => x.form_id === id);
+    ok(pnl && pnl.amount === 1612 && pnl.acc_id === 'A105', 'P8 舊版：推損益列正常', pnl);
+    // 舊版新送一張：別張單裡的開車照片只被拿來查重，不會讓舊版出錯
+    const nw = sendT(old, 'DZY901', baseBody({ items: [metroIt(upload(old, 'DZY901'), 50)] }));
+    ok(nw.ok === true, 'P9 舊版：有「開車帶照片」的舊單在，照樣能送新的差旅單', nw);
   }
 }
 
