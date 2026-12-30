@@ -42,7 +42,7 @@ import { stateFromDraft, stateFromBody } from '../travel-state.js';
 const KEEP_TYPES = ['advance', 'unitpay'];
 /** 原單的內容或照片不對時怎麼辦 */
 const FIX_HOW = '還沒有人簽過可以撤回重送，已經有人簽過請簽核人退回。';
-/** 上次就收到、這次附的照片：diff＝一定沒有送到原單上；unsure＝分不出原單收的是哪一次的 */
+/** 上次就收到、這次附的照片：diff＝一定沒有送到原單上；removed＝這次一張都沒附、原單卻有照片；unsure＝分不出原單收的是哪一次的 */
 /** 送單頁那行「放掉記號、開新的一筆」的按鈕字；提醒裡叫人按它，兩邊要逐字相同 */
 const FORGET_LABEL = '我查過了，這是新的一筆';
 /** 手上這次如果是另一筆：不能讓人照著「撤回重送」把第一筆撤掉。kept＝畫面上的內容沒有被清掉（送出中切回來改過） */
@@ -50,6 +50,7 @@ const otherOne = (kept) => `如果這次是另一筆，不要撤回原單${kept 
 const CLEARED = (kept) => (kept ? '' : '這次填的內容會清掉，要重填。');
 const PHOTO_NOTE = {
   diff: { title: '照片沒有送出', text: (id, kept) => `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。${otherOne(kept)}同一筆要換照片才到那張單處理：${FIX_HOW}${CLEARED(kept)}` },
+  removed: { title: '原單上還有照片', text: (id, kept) => `上次那筆已經收到（單號 ${id}）。這次沒有附照片，但原單上還掛著上次附的照片。${otherOne(kept)}同一筆而不該有那些照片的話，到那張單處理：${FIX_HOW}${CLEARED(kept)}` },
   unsure: { title: '請確認原單的照片', text: (id, kept) => `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認。${otherOne(kept)}同一筆而照片不對的話：${FIX_HOW}${CLEARED(kept)}` }
 };
 /** 內容送過不只一種、分不出原單收到哪一次：不可以斷定沒送出，也不能讓人以為送到了 */
@@ -793,7 +794,10 @@ export function mountSubmit(el, ctx) {
       if (fp === null) return { content: 'unsure', photos: att ? 'unsure' : 'same' };   // 記號被別處清掉了：不知道原單是哪一次的
       const rest = now.att !== undefined && (known || att) ? dropPrint(now.att, att) : null;
       saveUnsure(store(), userId, t, cid, fp, rest === null ? now.att : rest, now.k, now.got);
-      return { content: seenPrint(fp, print), photos: att ? seenPrint(rest === null ? '*' : rest, att) : 'same' };
+      // 這次沒帶照片不等於相同：以前哪一次帶過，原單就可能掛著那些照片。從沒帶過才不用比
+      const hadPhotos = rest !== null && rest.split('|').some((x) => x && x !== '*');
+      const photos = att || hadPhotos ? seenPrint(rest === null ? '*' : rest, att) : 'same';
+      return { content: seenPrint(fp, print), photos: photos === 'diff' && !att ? 'removed' : photos };
     }
     return { marked: true, judge };
   }

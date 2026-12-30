@@ -685,5 +685,106 @@ await scenario(async () => {
   w.held.shift()(); await sleep(100);
   ok(sentOk(w).length === 1 && !w.toasts.some((t) => t.includes('修改前')), '正常・切回來重填一樣的：照舊已送出', w.toasts);
 });
+
+// ===== 上次帶過照片、這次一張都沒帶：不可以說成同一張（2026-12-31） =====
+const NO_PHOTO_NOW = (id) => `上次那筆已經收到（單號 ${id}）。這次沒有附照片，但原單上還掛著上次附的照片。${OTHER}同一筆而不該有那些照片的話，到那張單處理：${HOW}${CLEARED}`;
+const stillOn = (w) => w.dialogs.filter((d) => d.title === '原單上還有照片');
+function leftover(w, tag) {
+  const id = w.forms()[0] && w.forms()[0].id;
+  const d = stillOn(w);
+  ok(d.length === 1 && d[0].text === NO_PHOTO_NOW(id) && !photoWarns(w).length && !photoAsks(w).length, `★${tag}：講明已收到、原單上還掛著照片、怎麼處理`, [w.dialogs, w.toasts]);
+  ok(!sentOk(w).length && w.forms().length === 1, `★${tag}：沒有「已送出」、沒有多開一張`, [w.toasts, w.forms().length]);
+}
+const itemSel = (p, i) => `[data-role="tv-item"][data-uid="${p.all('[data-role="tv-item"]')[i].getAttribute('data-uid')}"]`;
+/** 開車明細要查距離：補上假的地圖服務 */
+async function startDrive() {
+  const { w, p } = await start('travel');
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (/apv-geo$/.test(url) ? { json: async () => {
+    const b = JSON.parse(init.body);
+    const key = (t) => w.app.sb.apvTravelPlaceKey_({ text: t });
+    const r = w.app.sb.apvTravelGeoPut_(w.who, { status: 'ok', meters: 12000, from_text: b.from.text, to_text: b.to.text, from_key: key(b.from.text), to_key: key(b.to.text), from_label: b.from.text, to_label: b.to.text }, []);
+    return { ok: true, data: { geo_id: (r.data && (r.data.geo_id || r.data.id)) || r.geo_id || r.id, status: 'ok', km10: 120, from_label: b.from.text, to_label: b.to.text } };
+  } } : base(url, init));
+  p.set('[data-f="desc"]', '測試出差');
+  await p.click('[data-act="add-transit"]');
+  p.set(`${itemSel(p, 0)} [data-f="from_text"]`, '甲地');
+  p.set(`${itemSel(p, 0)} [data-f="to_text"]`, '乙地');
+  await p.click(`${itemSel(p, 0)} [data-act="geo"]`);
+  await sleep(700);   // 等試算
+  return { w, p };
+}
+const attach = async (p, i) => { await p.photo(`${itemSel(p, i)} [data-role="photo-file"]`); await sleep(700); };
+const detach = async (p, i) => { await p.click(`${itemSel(p, i)} [data-remove="0"]`); await sleep(700); };
+/** 重新整理後草稿只帶回欄位：距離要重查 */
+const requery = async (p) => { if (p.q(`${itemSel(p, 0)} [data-act="geo"]`)) await p.click(`${itemSel(p, 0)} [data-act="geo"]`); await sleep(700); };
+
+/**
+ * 差旅要驗的是「首送還在路上」：前端先逾時（'drop'），重送發出後、後端處理前，第一次的請求才到。
+ * （首單早就落地的話，試算會以「同一天同一段路已經報過」擋住送出鈕，走不到這裡。）
+ */
+async function resendBeforeFirstArrives(w, p) {
+  w.plan = ['hold'];
+  await p.send();
+  ok(w.sent.length === 2 && w.held.length === 1 && w.forms().length === 0, '重送發出時第一次還沒到後端', [w.sent.length, w.held.length, w.forms().length, p.msg()]);
+  post(w.app, w.who, 'apvSubmit', JSON.parse(J(w.sent[0])));
+  w.held.shift()();
+  await sleep(100);
+}
+for (const how of ['同畫面拿掉', '重新整理沒重附']) await scenario(async () => {
+  let { w, p } = await startDrive();
+  await attach(p, 0);
+  w.plan = ['drop'];
+  await p.send();
+  if (how === '同畫面拿掉') await detach(p, 0);
+  else p = await p.reload('travel');
+  await requery(p);
+  w.answers = ['ok', null];
+  await resendBeforeFirstArrives(w, p);
+  ok(w.sent[1].files.length === 0 && storedFiles(w).length === 1, `${how}：原單掛著 1 張收據、重送沒帶照片`, [w.sent.map((x) => x.files), storedFiles(w)]);
+  leftover(w, `開車收據拿掉・${how}`);
+  ok(marker('travel') && marker('travel').cid === w.sent[0].client_id && draft('travel') === null, `${how}：看過提醒後清草稿、記號留著`, [marker('travel'), draft('travel')]);
+});
+for (const how of ['同畫面', '重新整理']) await scenario(async () => {
+  let { w, p } = await startDrive();
+  w.plan = ['drop'];
+  await p.send();
+  if (how === '重新整理') { p = await p.reload('travel'); await requery(p); }
+  await resendBeforeFirstArrives(w, p);
+  ok(w.sent.length === 2 && w.forms().length === 1 && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && !stillOn(w).length && !photoWarns(w).length && !photoAsks(w).length && marker('travel') === null,
+    `正常・本來就沒照片、重送也沒照片（${how}）：照舊視為同一張`, [w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
+});
+await scenario(async () => {
+  const { w, p } = await startDrive();
+  await attach(p, 0);
+  await p.click('[data-act="add-park"]');
+  p.set(`${itemSel(p, 1)} [data-f="paid"]`, '60');
+  await attach(p, 1);
+  w.plan = ['drop'];
+  await p.send();
+  await detach(p, 0);
+  await requery(p);
+  w.answers = ['ok', null];
+  await resendBeforeFirstArrives(w, p);
+  ok(w.sent[0].files.length === 2 && w.sent[1].files.length === 1, '2 張剩 1 張：送出的照片數', w.sent.map((x) => x.files));
+  warned(w, '差旅先 2 張、重送剩 1 張');
+});
+for (const step of ['lost', '首送晚到']) await scenario(async () => {
+  // 非差旅的同型：幫別人送離職，紙本簽名照改成線上簽＝照片整個拿掉，填的內容一樣
+  let { w, p } = await start('personnel', { who: HR });
+  await p.choose('#f-mode-other'); await p.choose('#f-sm-paper');
+  p.set('#f-subject', 'DZY927'); fillLeave(p); await p.photo(); await sleep(450);
+  w.plan = [step === 'lost' ? 'lost' : 'hold'];
+  await p.send();
+  if (step !== 'lost') { await p.tab('advance'); await p.tab('personnel'); }
+  await p.choose('#f-mode-other'); await p.choose('#f-sm-online');
+  p.set('#f-subject', 'DZY927'); fillLeave(p); await sleep(450);
+  if (step !== 'lost') { w.held.shift()(); await sleep(100); w.toasts.length = 0; w.dialogs.length = 0; }
+  w.answers = ['ok', null];
+  await p.send();
+  await sleep(100);
+  ok(w.sent.length === 2 && w.sent[1].files.length === 0 && storedFiles(w).length === 1, `人事紙本改線上・${step}：原單掛著簽名照、重送沒帶`, [w.sent.map((x) => x.files), storedFiles(w), p.msg(), w.toasts]);
+  leftover(w, `人事紙本改線上簽・${step}`);
+});
 done();
 process.exit(0);
