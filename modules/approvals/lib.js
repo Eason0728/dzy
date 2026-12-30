@@ -360,9 +360,12 @@ export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
 // ── 我的單「月份彙整」（2026-12-31）：月份（台北送件時間）×單位的張數與金額 ──
 /** 「我的單」一次最多載入幾張（後端 APV_LIST_MAX）。回應沒有截斷旗標，載到這麼多張就當作被截斷 */
 export const LIST_MAX = 200;
-/** 這張單算在哪個單位，同「單位當月總表」的口徑（後端 apvCostUnitOf_）：個人代墊有歸屬單位用歸屬單位，否則送件人單位 */
+/**
+ * 這張單算在哪個單位，同「單位當月總表」的口徑（後端 apvCostUnitOf_）：個人代墊有歸屬單位用歸屬單位，否則送件人單位。
+ * shortcut: 以單位名稱分欄，不同品牌同名的單位會併成一欄；要根治需後端在清單回傳單位代碼
+ */
 export function unitOfForm(f) {
-  if (f.type === 'advance' && f.cost_unit) return unitLabel(f.cost_unit);
+  if (f.type === 'advance' && f.cost_unit) return f.cost_unit.unit_name || f.cost_unit.unit;
   return (f.sender && f.sender.unit_name) || '未設單位';
 }
 /**
@@ -379,7 +382,8 @@ export function monthSummary(forms) {
   for (const f of forms || []) {
     if (GONE_STATUS.indexOf(f.status) !== -1) continue;
     const ms = Number(f.created_at);
-    const month = ms > 0 ? new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 7) : '';   // 台北時間，不靠瀏覽器時區
+    const at8 = new Date(ms + 8 * 3600 * 1000);   // 台北時間，不靠瀏覽器時區
+    const month = ms > 0 && !isNaN(at8.getTime()) ? at8.toISOString().slice(0, 7) : '';   // 缺漏、格式壞、超出日期範圍的數字都歸「—」
     const unit = unitOfForm(f);
     const m = at(months, month, () => ({ month, cells: new Map(), sum: blank() }));
     const cents = typeof f.amount === 'number' && isFinite(f.amount) ? Math.round(f.amount * 100) : 0;   // 用整數分累加，同單位當月總表

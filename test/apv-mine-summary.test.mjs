@@ -44,11 +44,26 @@ const t = (count, amount, rejected = 0) => ({ count, amount, rejected });
 
 // ── 單位 ──
 {
-  eq(lib.unitOfForm(f(1, DEC, { type: 'advance', cost_unit: COST })), '測試品牌甲・測試光復店', '★個人代墊有歸屬單位：用歸屬單位（帶品牌，同「單位當月總表」）');
+  eq(lib.unitOfForm(f(1, DEC, { type: 'advance', cost_unit: COST })), '測試光復店', '★個人代墊有歸屬單位：用歸屬單位的單位名稱（不帶品牌）');
   eq(lib.unitOfForm(f(1, DEC, { type: 'advance' })), '測試辦公室', '個人代墊沒有歸屬單位：用送件人單位');
   // 後端只有個人代墊會回 cost_unit；就算別的單種帶了也照後端 apvCostUnitOf_ 的規則用送件人單位
   for (const type of ['unitpay', 'travel', 'expense', 'purchase', 'personnel']) eq(lib.unitOfForm(f(1, DEC, { type, cost_unit: COST })), '測試辦公室', `${type}：用送件人單位`);
   eq(lib.unitOfForm({ type: 'unitpay' }), '未設單位', '沒有送件人單位');
+}
+
+{
+  const s = lib.monthSummary([
+    f(300, DEC, { type: 'advance', cost_unit: COST }),                        // 走歸屬單位
+    f(500, DEC, { sender: { ...OWN, unit_name: COST.unit_name } })            // 走送件人單位（調到該單位之後自己送）
+  ]);
+  eq(s.units.map((u) => u.unit), ['測試光復店'], '★同一單位一張走歸屬、一張走送件人：只有一欄');
+  eq(cell(s, '2026-12', '測試光復店'), t(2, 800), '★張數與金額相加');
+}
+
+// ── 時間壞掉的單：不能讓整頁壞掉 ──
+{
+  const s = lib.monthSummary([f(1, 1e20), f(2, undefined), f(4, 'abc'), f(8, DEC)]);
+  eq(s.months.map((m) => [m.month, m.sum.amount]), [['2026-12', 8], ['', 7]], '★離譜的數字（1e20）、缺漏、格式壞：都歸「—」，不丟錯');
 }
 
 // ── 合計：列＝欄＝總計＝逐張相加 ──
@@ -68,7 +83,7 @@ const t = (count, amount, rejected = 0) => ({ count, amount, rejected });
   for (const u of s.units) eq(sum(s.months.map((m) => m.cells.get(u.unit)).filter(Boolean), 'amount'), u.sum.amount, `${u.unit}：該欄各格相加＝單位合計`);
   eq(cell(s, '2026-11', '測試辦公室'), t(2, 0.3), '小數用整數分累加，沒有浮點尾差');
   eq(cell(s, '2026-12', '測試辦公室'), t(2, 8600), '沒有金額的單（人事異動）只算張數');
-  eq(s.units.map((u) => u.unit), ['測試辦公室', '測試品牌甲・測試光復店'].sort((a, b) => a.localeCompare(b, 'zh-Hant')), '單位欄照單位下拉的排序法');
+  eq(s.units.map((u) => u.unit), ['測試辦公室', '測試光復店'].sort((a, b) => a.localeCompare(b, 'zh-Hant')), '單位欄照單位下拉的排序法');
 }
 
 // ── 表格 ──
