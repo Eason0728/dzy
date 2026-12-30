@@ -3444,7 +3444,7 @@ function route() {
 // ============================================================
 
 async function enterApp() {
-  // 工程表單草稿不分人：換了人就先清，要在模組掛載前（按登出那條另外直接清）
+  // 工程表單草稿：換了人就把前一人留在分頁裡的清掉，要在模組掛載前（按登出那條另外直接清）
   try { auth.purgeEngDrafts(window.sessionStorage, auth.getUser().id); } catch (e) { /* storage 被鎖也不擋登入 */ }
   ensureShellDom();
   const loaded = await loadManifests(reportManifest);

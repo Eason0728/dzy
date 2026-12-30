@@ -990,7 +990,7 @@ await at('代轉回 401 → 登入過期：清本機、重載回登入頁、不�
   assert.ok(platformCalls.indexOf('logout') === -1, '登入過期不呼叫後端 logout（不把其他裝置一起登出）');
 });
 
-// 工程表單草稿（sessionStorage 鍵不分人）：按登出就清；登入過期留給本人，換人進來才清
+// 工程表單草稿（sessionStorage）：按登出就清；登入過期留給本人，換人進來才清
 await at('工程表單草稿：按登出清掉；過期後本人重登保留、換人登入清掉', async () => {
   const ss = new MemoryStorage();
   Object.defineProperty(ss, 'length', { get() { return this._map.size; } });
