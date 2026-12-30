@@ -80,6 +80,7 @@ const CSS = `
 .apv-sub .apv-photo-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
 .apv-sub .apv-photo-count{font-size:var(--fs-sm);font-weight:var(--fw-medium);color:var(--ink)}
 .apv-sub .apv-photo-hint{font-size:var(--fs-sm);color:var(--muted)}
+.apv-sub .apv-photo-bar .btn[data-act="add-doc"]{font-size:var(--fs-sm)}
 
 /* ── 送出後會經過 ── */
 .apv-sub .apv-route-title{margin:0;font-size:calc(16px * var(--fz));font-weight:var(--fw-bold);color:var(--ink)}
