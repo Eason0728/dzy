@@ -141,10 +141,9 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   ok(J(subsOf(ON.DZY020.att.past_people)) === J(want), '3-3 人資主管：兩家店的離職超過 7 天的人都有', subsOf(ON.DZY020.att.past_people));
   ok(J(subsOf(ON['U:a001'].att.past_people)) === J(want), '3-4 管理員（沒有同仁編號）：同人資主管', subsOf(ON['U:a001'].att.past_people));
   ok(J(subsOf(ON.DZY021.att.past_people)) === J(want), '3-5 考勤作廢持有人（人資同仁）：照人資主管那份拿到', subsOf(ON.DZY021.att.past_people));
-  const noCan = (rows) => rows.map((x) => { const c = Object.assign({}, x); delete c.can_approve; return c; });
-  ok(J(ON.DZY021.att.past_people) === J(noCan(ON.DZY020.att.past_people)), '3-6 作廢持有人的 past_people 跟人資主管逐筆相同（含 last_day），但不帶 can_approve（只能看）', ON.DZY021.att.past_people);
+  ok(J(ON.DZY021.att.past_people) === J(ON.DZY020.att.past_people), '3-6 人資考勤代理的 past_people 跟人資主管逐筆相同（含 last_day、can_approve；2026-12-30 主管「離職前的可核可審」）', ON.DZY021.att.past_people);
   ok(ON.DZY020.att.past_people.every((x) => x.can_approve === true) && ON['U:a001'].att.past_people.every((x) => x.can_approve === true), '3-7 人資主管、管理員（apprH）每一筆都 can_approve');
-  ok(ON.DZY021.att.past_people.every((x) => !('can_approve' in x)), '3-8 作廢持有人每一筆都沒有 can_approve');
+  ok(ON.DZY021.att.past_people.length > 0 && ON.DZY021.att.past_people.every((x) => x.can_approve === true && x.sub !== 'DZY021' && x.sub !== 'DZY020'), '3-8 人資考勤代理每一筆都 can_approve，不含自己與人資主管');
 }
 // (4) 督導、總監、別店店長沒有
 {
@@ -229,7 +228,7 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   ok(J(lr('DZY042')) === J(LEAVERS_GF), '8b-3 店長：本店離職計時都在（在職時計時的申請由店長審，同 req_people 有 DZY041）', lr('DZY042'));
   ok(J(lr('DZY001')) === J(['DZY079']), '8b-4 別店店長：只有他那店的離職者', lr('DZY001'));
   ok(J(lr('DZY020')) === J(LEAVERS_GF.concat(['DZY079']).sort()) && J(lr('U:a001')) === J(lr('DZY020')), '8b-5 人資主管、admin：全部離職者', [lr('DZY020'), lr('U:a001')]);
-  ok(lr('DZY021').length === 0, '8b-6 考勤作廢持有人：不給（只能看）', lr('DZY021'));
+  ok(lr('DZY021').length > 0 && J(ON.DZY021.att.left_req) === J(ON.DZY020.att.left_req), '8b-6 人資考勤代理（2026-12-30）：left_req 跟人資主管逐筆相同', lr('DZY021'));
   ok(lr('DZY014').length === 0 && lr('DZY016').length === 0, '8b-7 總監、督導：在職時本來就不審計時的申請 → 沒有', [lr('DZY014'), lr('DZY016')]);
   ok(WHO.every((s) => (ON[s].att.left_req || []).every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.last_day))), '8b-8 每筆都帶 last_day');
 }
