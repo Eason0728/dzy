@@ -1,0 +1,57 @@
+/**
+ * 上月庫存沒有實際金額 → 定稿前先擋下說明（2026-12-30；後端 getMonth 的 opening_missing，正本 mala-pnl-auto gas/inventory.js）。
+ * 只加提醒：金額欄位、待補清單不動；舊後端沒有 opening_missing 時畫面與原本相同。
+ */
+import assert from 'node:assert/strict';
+import { buildSheet, finalizeLists, openingBlocks } from '../modules/pnl/views/month-lib.js';
+import { lastText } from '../modules/pnl/views/inventory-lib.js';
+import * as ops from '../modules/pnl/views/settings-ops.js';
+
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
+const A = (acc_id, block, name, mode, params) => ({ acc_id, block, name, mode, params: params || {}, active: true, in_pnl: true, sort: Number(acc_id.slice(1)) });
+const E = (acc_id, amount, source) => ({ row_id: 'r' + acc_id, acc_id, amount, source: source || '手動', split_months: 1, void: false });
+const ACC = [A('A001', '營收', '內用外帶其他', '匯入'), A('A020', '食材', '食材-上月庫存', '手動', { carry_from: 'A021' }), A('A021', '食材', '食材-本月庫存', '手動', { sign: -1 })];
+const MSG = '「食材庫存盤點」這個月有盤點金額，但上個月的庫存只有 0、沒有實際金額。';
+const gap = (o) => Object.assign({ last_id: 'A020', now_id: 'A021', name: '食材庫存盤點', reason: 'PREV_AMOUNT', has_zero: true, driven: true, prev_month: '2026-11', prev_status: '草稿', message: MSG }, o);
+const data = (extra) => Object.assign({ status: '草稿', entries: [E('A001', 100, '匯入:POS自動'), E('A020', 0, '確認為0'), E('A021', 20, '門市盤點')], prev: null, prefill: {},
+  inventory: { driven: { A021: '門市盤點' }, last_of: { A020: 'A021' }, prev_status: '草稿' },
+  result: { accounts: { A001: 100, A020: 0, A021: -20 }, blocks: { 營收: 100, 食材: -20 }, net_profit: 120, pending: [] } }, extra || {});
+const rowOf = (d) => buildSheet({ data: d, accounts: ACC, month: '2026-12', thisMonth: '2027-01' }).groups.flatMap((g) => g.sections.flatMap((s) => s.rows)).filter((r) => r.id === 'A021')[0];
+
+t('列上說明：上個月是 0／還沒有金額；沒有 opening_missing（舊後端）或已定稿就不寫', () => {
+  assert.equal(rowOf(data({ opening_missing: [gap()] })).pairNote, '上個月的庫存是 0、不是實際盤點金額，淨利會多算，補好才能定稿');
+  const manual = data({ inventory: null, entries: [E('A001', 100, '匯入:POS自動'), E('A021', 20)], opening_missing: [gap({ has_zero: false, driven: false })] });
+  assert.equal(rowOf(manual).pairNote, '上個月的庫存還沒有金額，淨利會多算，補好才能定稿');
+  assert.equal(rowOf(data()).pairNote, undefined);
+  assert.equal(rowOf(data({ status: '定稿', opening_missing: [gap()] })).pairNote, undefined);
+});
+t('成對只填一格時沿用原本那句，不重複寫兩句', () => {
+  const d = data({ entries: [E('A001', 100, '匯入:POS自動'), E('A021', 20, '門市盤點')], opening_missing: [gap({ has_zero: false })] });
+  assert.equal(rowOf(d).pairNote, '上個月、這個月兩格都有金額才會算，這個月的金額目前沒算進去');
+});
+t('只加說明：拿掉 opening_missing 後整頁內容（金額、還缺、待補分組）相同', () => {
+  const strip = (d) => { const s = buildSheet({ data: d, accounts: ACC, month: '2026-12', thisMonth: '2027-01' }); s.groups.forEach((g) => g.sections.forEach((x) => x.rows.forEach((r) => { delete r.pairNote; }))); return s; };
+  assert.deepEqual(strip(data({ opening_missing: [gap()] })), strip(data()));
+  assert.deepEqual(finalizeLists(data({ opening_missing: [gap()] }), ACC), finalizeLists(data(), ACC));
+});
+t('openingBlocks：沒有資料、舊後端、已定稿都回空的', () => {
+  assert.deepEqual(openingBlocks(null), []);
+  assert.deepEqual(openingBlocks(data()), []);
+  assert.deepEqual(openingBlocks(data({ status: '定稿', opening_missing: [gap()] })), []);
+  assert.equal(openingBlocks(data({ opening_missing: [gap()] })).length, 1);
+});
+t('庫存盤點頁：上月格只有「確認為 0」時不顯示 0，顯示說明', () => {
+  assert.equal(lastText({ last_amount: null, last_source: '確認為0', last_note: '上月尚未定稿' }), '上月尚未定稿');
+});
+t('設定→月份作業：有缺就列原因、不給勾 0、定稿鈕不能按；沒缺照舊', () => {
+  const month = Object.values(ops).flatMap((v) => (Array.isArray(v) ? v : [v])).filter((v) => v && v.id === 'month')[0];
+  assert.ok(month, '找得到月份作業區塊');
+  const html = (gaps) => month.render({ esc: (x) => String(x), data: { stores: [{ store_id: 'S01', name: '甲店', active: true }], accounts: ACC },
+    ops: { msgs: {}, finZero: {}, fin: { store_id: 'S01', month: '2026-12', status: '草稿', pending: ['A020'], gaps } } });
+  const bad = html([gap()]), ok = html([]);
+  assert.ok(bad.includes(MSG) && !bad.includes('data-f="fin-zero"') && /data-role="pnl-fin-do" disabled/.test(bad));
+  assert.ok(ok.includes('data-f="fin-zero"') && !/data-role="pnl-fin-do" disabled/.test(ok));
+});
+
+console.log('\n' + n + ' 項通過');

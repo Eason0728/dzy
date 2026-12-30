@@ -9,6 +9,7 @@
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml } from './common.js';
+import { openingBlocks } from './month-lib.js';
 import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import {
   formatRefreshFixedResult, formatConnectorIssues, describeDraftResult, describeRefreshConnectors, jobProgressText,
@@ -49,11 +50,12 @@ const month = {
           <button type="button" class="btn btn-secondary" data-act="fin-unlock" data-role="pnl-fin-unlock">解除定稿</button>`;
       } else {
         const names = {}; S.data.accounts.forEach((a) => { names[a.acc_id] = a.name; });
-        const pend = fin.pending.length
+        const gaps = fin.gaps || [];   // 上月庫存沒有實際金額：不給勾 0，先講怎麼補
+        const pend = gaps.length ? gaps.map((x) => `<p class="field-hint pnl-set-err" data-role="pnl-fin-gap">${esc(x.message)}</p>`).join('') : fin.pending.length
           ? '<p class="field-hint">以下科目本月尚未填寫，請逐項確認：</p>' + fin.pending.map((id) => `<label class="field-hint" style="display:block"><input type="checkbox" data-f="fin-zero" data-acc="${esc(id)}"${o.finZero[id] ? ' checked' : ''}> ${esc(id)} ${esc(names[id] || '')}　本月確實為 0</label>`).join('')
           : '<p class="field-hint">所有科目都已有明細，可以直接定稿。</p>';
         finBody = `<p data-role="pnl-fin-status"><span class="tag tag-warn">${esc(fin.status)}</span> ${esc(fin.store_id)} ${esc(fin.month)}</p>${pend}
-          <button type="button" class="btn btn-primary" data-act="fin-do" data-role="pnl-fin-do">定稿</button>`;
+          <button type="button" class="btn btn-primary" data-act="fin-do" data-role="pnl-fin-do"${gaps.length ? ' disabled' : ''}>定稿</button>`;
       }
     }
     return `<div class="stack" data-role="pnl-set-month">
@@ -106,7 +108,7 @@ const month = {
         if (!sid || !mon) return S.say('fixed', '請選門市與月份', true);
         const body = S.lines([sid + ' ' + mon + '：依「門市固定值」目前的設定（含攤提、起迄月），重寫這個月「固定」與「上月結轉」兩種來源的明細。',
           '金額不同的會作廢舊的、寫新的；缺的會補寫；已不適用的（過了迄月、設定已移除）會作廢；相同的不動。',
-          '手動、匯入、連接器、確認為 0 的明細一律不動；已定稿的月份不能用（要先解鎖）。']);
+          '手動、匯入、連接器、確認為 0 的明細一律不動（只有一個例外：上月庫存那格是 0、上個月定稿的盤點有金額、這個月也有盤點金額時，會換成上個月的金額）；已定稿的月份不能用（要先解鎖）。']);
         if (!(await S.ask('重新帶入固定值', body, '確認重新帶入'))) return;
         S.say('fixed', '處理中…');
         const r = await call(ctx, 'refreshFixed', { store_id: sid, month: mon });
@@ -168,7 +170,7 @@ async function loadFin(S) {
   if (!S.alive) return;
   if (!r.ok) { S.say('fin', errText(r), true); return; }
   const d = r.data || {};
-  o.fin = { store_id: o.finStore, month: o.finMonth, status: d.status || '無', pending: d.result && Array.isArray(d.result.pending) ? d.result.pending.slice() : [] };
+  o.fin = { store_id: o.finStore, month: o.finMonth, status: d.status || '無', pending: d.result && Array.isArray(d.result.pending) ? d.result.pending.slice() : [], gaps: openingBlocks(d) };
   o.finZero = {};
   o.msgs.fin = '';
   S.redraw();

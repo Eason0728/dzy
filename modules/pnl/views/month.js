@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -592,6 +592,15 @@ export function mountMonth(el, ctx) {
   async function doFinalize() {
     const bad = Object.keys(drafts).some((k) => k.indexOf(sel.store + '|' + sel.month + '|') === 0);
     if (bad || waiting) { ctx.ui.toast('還有數字沒存好，先處理再定稿', 'warn'); return; }
+    const gaps = openingBlocks(data);
+    if (gaps.length) {   // 上月庫存沒有實際金額：不給勾 0，先講怎麼補
+      const why = document.createElement('div');
+      why.innerHTML = gaps.map((x) => `<p data-role="pnl-opening-block">${esc(x.message)}</p>`).join('');
+      const toInv = gaps.some((x) => x.driven);
+      const go = await ctx.ui.dialog({ title: '還不能定稿', body: why, actions: [{ label: '關閉', value: null, variant: 'secondary' }].concat(toInv ? [{ label: '到庫存盤點', value: 'inv', variant: 'primary' }] : []) });
+      if (go === 'inv' && alive) ctx.nav('inventory', { store: sel.store, month: sel.month });
+      return;
+    }
     const fl = finalizeLists(data, accounts), box = document.createElement('div');
     const name = (id) => { const r = findRow(id); const a = accOf(id); return r ? r.name + (r.last ? (r.last.id === id ? '（上個月）' : '（這個月）') : '') : a ? showName(a.name) : id; };
     box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'

@@ -67,7 +67,7 @@ export function mountInventory(el, ctx) {
     return `<div class="pv-card" data-role="pv-groups"><div class="pv-ch"><h3>寫進本月損益</h3>${typeof s.total === 'number' ? `<b>${esc(cellText(s.total))}</b>` : ''}</div>
       <table class="pv-g"><thead><tr><th>損益科目</th><th class="n">上月庫存盤點</th><th class="n">本月庫存盤點</th></tr></thead><tbody>${s.groups.map((g) => {
         const opening = open && g.opening_allowed
-          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}"><small>第一次使用：上月沒有資料，可填期初</small>`
+          ? `<input class="in n" inputmode="decimal" data-open="${esc(g.now_id)}" aria-label="${esc(g.name)} 期初" placeholder="期初金額" value="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}" data-saved="${esc(g.last_source === '期初' ? cellText(g.last_amount) : '')}"><small>第一次使用：上月沒有資料，填上個月底實際盤點的金額；上個月真的沒有庫存就填 0</small>`
           : `${esc(lastText(g))}`;
         return `<tr data-role="pv-group" data-now="${esc(g.now_id)}"><td>${esc(g.name)}</td><td class="n">${opening}</td><td class="n">${g.counted ? esc(cellText(g.now_amount)) : '<small>還沒盤點</small>'}</td></tr>`;
       }).join('')}</tbody></table>
