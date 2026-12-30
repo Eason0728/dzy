@@ -990,6 +990,37 @@ await at('代轉回 401 → 登入過期：清本機、重載回登入頁、不�
   assert.ok(platformCalls.indexOf('logout') === -1, '登入過期不呼叫後端 logout（不把其他裝置一起登出）');
 });
 
+// 工程表單草稿（sessionStorage 鍵不分人）：按登出就清；登入過期留給本人，換人進來才清
+await at('工程表單草稿：按登出清掉；過期後本人重登保留、換人登入清掉', async () => {
+  const ss = new MemoryStorage();
+  Object.defineProperty(ss, 'length', { get() { return this._map.size; } });
+  ss.key = (i) => Array.from(ss._map.keys())[i];
+  fakeWindow.sessionStorage = ss;
+  const enter = async (id) => {
+    await resetGlobalState();
+    fakeWindow.sessionStorage = ss;
+    fakeWindow.location.replace = () => {};
+    seedSession({ id, name: '測試員', role: 'storelead', node: '' }, []);
+    await freshShellImport();
+    await flush();
+  };
+  const seed = () => { ss.setItem('eng.draft:k', '{}'); ss.setItem('eng.meta:k', '{}'); ss.setItem('other', '1'); };
+  const left = () => Array.from(ss._map.keys()).filter((k) => /^eng\.(draft|meta):/.test(k)).length;
+
+  await enter('u201');
+  seed();
+  dispatchClick(findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === '__logout__'));
+  await flush();
+  assert.equal(left(), 0, '按登出後清掉');
+  assert.equal(ss.getItem('other'), '1', '其他鍵不動');
+
+  seed();   // 之後不經登出（過期、token 被清），直接再進來
+  await enter('u201');
+  assert.equal(left(), 2, '同一人重登保留');
+  await enter('u202');
+  assert.equal(left(), 0, '換人登入清掉');
+});
+
 // ============================================================
 // 測試 8：缺陷①——一次導覽只會讓模組 mount 一次
 //
