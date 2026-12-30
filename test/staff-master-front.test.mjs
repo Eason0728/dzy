@@ -185,7 +185,7 @@ ok(L.personFilter('nohome', { status: 'active', clock_total: 0 }, '2026-10-14') 
   const gs = fs.readFileSync(path.join(ROOT, 'apps-script/platform/StaffClock.gs'), 'utf8');
   const lit = /var empty = \{([\s\S]*?)\};\n/.exec(gs)[1];
   const backendKeys = Array.from(lit.matchAll(/(\w+):/g)).map((m) => m[1]).filter((k, i, a) => a.indexOf(k) === i && k !== 'count' && k !== 'items'); // count／items 是 pending_confirm 的內層欄位
-  const NOT_ALERT = ['counts', 'last_sync', 'name_diff_items', 'no_home_map_items']; // 非「一類提醒」：統計、同步時間、逐人明細
+  const NOT_ALERT = ['counts', 'last_sync', 'name_diff_items', 'no_home_map_items', 'unmapped_excluded']; // 非「一類提醒」：統計、同步時間、逐人明細
   // 後端 key → alertRows 的 key（count 類的欄位名不同）
   const ROW_KEY = { needs_hq_count: 'needs_hq', candidates_count: 'candidates' };
   const feed = (k) => (k === 'pending_confirm' ? { count: 1, items: [{}] } : (k === 'needs_hq_count' || k === 'candidates_count') ? 1 : [{ emp_no: 'DZY001', store_code: 'gf', emp_id: 'E1' }]);
@@ -216,7 +216,9 @@ ok(L.personFilter('nohome', { status: 'active', clock_total: 0 }, '2026-10-14') 
   const um = L.alertRows({ unmapped: [{ store_code: 'gf', emp_id: 'A' }], needs_hq_count: 1 }, hq);
   ok(um.find((r) => r.key === 'unmapped').params.t === 'unmapped' && um.find((r) => r.key === 'needs_hq').params.t === 'needs', '1 「沒有對照到同仁」導到自己的分頁，不是「需總部處理」');
   const ui = fs.readFileSync(path.join(ROOT, 'modules/staff-shared/clock-ui.js'), 'utf8');
-  ok(/\['unmapped', '沒對照到同仁'\]/.test(ui) && /unmapped: unmappedHtml/.test(ui) && /const rows = alerts\.unmapped \|\| \[\];/.test(ui) && /unmapped: \(alerts\.unmapped \|\| \[\]\)\.length/.test(ui), '1 分頁清單與分頁上的件數都用首頁那份 alerts.unmapped');
+  ok(/\['unmapped', '沒對照到同仁'\]/.test(ui) && /unmapped: unmappedHtml/.test(ui) && /const \{ rows, emptyText, note \} = unmappedView\(alerts\);/.test(ui) && /data-role="unmapped-excluded"/.test(ui) &&/unmapped: \(alerts\.unmapped \|\| \[\]\)\.length/.test(ui), '1 分頁清單與分頁上的件數都用首頁那份 alerts.unmapped');
+  const old = L.unmappedView({ unmapped: [{ store_code: 'gf', emp_id: 'A' }] });
+  ok(old.rows.length === 1 && old.note === '' && L.unmappedView({ unmapped: [] }).emptyText === '打卡上在職的帳號都對到同仁了' && L.unmappedView(null).rows.length === 0, '1 舊後端沒有 unmapped_excluded：照列、不寫小字、不報錯');
   const person = (status) => ({ status, last_day: '', clocks: [{ role: 'home', roster_active: false }] });
   ok(['active', 'unclaimed', 'pending', 'rejected'].every((s) => L.personFilter('homestopped', person(s), 'x')) && !L.personFilter('homestopped', person('disabled'), 'x'), '2 主店打卡被停：清單與首頁同一個算法（沒停用就列，含還沒開通）');
   const gs = fs.readFileSync(path.join(ROOT, 'apps-script/platform/StaffClock.gs'), 'utf8');

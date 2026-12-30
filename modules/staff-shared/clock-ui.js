@@ -14,7 +14,7 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './or
 import { showLeaveChecklist } from './leave-checklist.js';
 import {
   ymd, leaveMinDate, leaveDateError, leaveLabel, stoppedLabel, personActions, addFormErrors,
-  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText, clockStoreName, jobErrorText
+  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText, clockStoreName, jobErrorText, unmappedView
 } from './clock-lib.js';
 
 const domOf = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d; };
@@ -453,9 +453,10 @@ export function mountClockMap(el, env) {
 
   // 首頁「N 位打卡上在職、但沒有對照到同仁」的清單（clockAlerts.unmapped，唯讀）：打卡名冊在職、管理系統沒有生效對照的帳號
   function unmappedHtml() {
-    const rows = alerts.unmapped || [];
-    if (!rows.length) return '<div class="card" data-role="cm-empty"><p class="text-muted">打卡上在職的帳號都對到同仁了</p></div>';
-    return `<div class="card"><p class="text-muted">這些帳號在打卡系統是在職，但沒有對照到管理系統的同仁，清單每天同步打卡名冊時更新。按上面「建立打卡對照」會重新比對：對得到的進「全部對照」等確認，分不出來的進「需總部處理」，找不到同仁的進「候選新人」。在「候選新人」按過「排除」的帳號（例如測試帳號）目前還是會列在這裡。</p></div>`
+    const { rows, emptyText, note } = unmappedView(alerts);
+    const noteHtml = note ? `<p class="text-muted" data-role="unmapped-excluded">${esc(note)}</p>` : '';
+    if (!rows.length) return `<div class="card" data-role="cm-empty"><p class="text-muted">${esc(emptyText)}</p>${noteHtml}</div>`;
+    return `<div class="card"><p class="text-muted">這些帳號在打卡系統是在職，但沒有對照到管理系統的同仁，清單每天同步打卡名冊時更新。按上面「建立打卡對照」會重新比對：對得到的進「全部對照」等確認，分不出來的進「需總部處理」，找不到同仁的進「候選新人」。</p>${noteHtml}</div>`
       + rows.map((x) => `
       <div class="card stack" data-role="unmapped-row" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
         <div class="card-row"><div class="card-title">${esc(x.name || '')}</div>${x.reason === 'rejected' ? '<span class="tag tag-warn">對照被退回</span>' : ''}</div>

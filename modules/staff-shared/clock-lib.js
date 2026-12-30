@@ -227,6 +227,20 @@ export const CLOCK_STORE_NAME = {
 };
 export function clockStoreName(code) { const c = String(code || ''); return CLOCK_STORE_NAME[c.toLowerCase()] || c; }
 
+/**
+ * 「沒對照到同仁」分頁的內容（clockAlerts 的 data）：列出的就是首頁件數算的那一批（後端已扣掉按過「排除」的帳號）。
+ * 舊後端沒有 unmapped_excluded → 不寫那行小字
+ */
+export function unmappedView(alerts) {
+  const rows = (alerts && alerts.unmapped) || [];
+  const hidden = Number(alerts && alerts.unmapped_excluded) || 0;
+  return {
+    rows,
+    emptyText: hidden ? '沒有要處理的帳號' : '打卡上在職的帳號都對到同仁了',
+    note: hidden ? `另有 ${hidden} 個已排除的帳號沒列在這裡` : ''
+  };
+}
+
 const JOB_ERROR_TEXT = {
   duplicate_name: '打卡上已有同名的在職帳號', busy: '打卡端忙碌中', timeout: '打卡端逾時沒回應', lease_expired: '處理逾時，等著再試一次',
   not_configured: '這家店的打卡端還沒設定'
