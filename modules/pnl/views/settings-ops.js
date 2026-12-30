@@ -9,7 +9,7 @@
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml } from './common.js';
-import { openingBlocks } from './month-lib.js';
+import { openingBlocks, staleCarries } from './month-lib.js';
 import { loadXlsxStyle } from '../lib/load-xlsx-style.js';
 import {
   formatRefreshFixedResult, formatConnectorIssues, describeDraftResult, describeRefreshConnectors, jobProgressText,
@@ -50,11 +50,12 @@ const month = {
           <button type="button" class="btn btn-secondary" data-act="fin-unlock" data-role="pnl-fin-unlock">解除定稿</button>`;
       } else {
         const names = {}; S.data.accounts.forEach((a) => { names[a.acc_id] = a.name; });
-        const gaps = fin.gaps || [];   // 上月庫存沒有實際金額：不給勾 0，先講怎麼補
+        const gaps = fin.gaps || [];   // 庫存兩格只有一邊有實際金額：不給勾 0，先講怎麼補
+        const stale = (fin.stale || []).map((x) => `<p class="field-hint" data-role="pnl-carry-stale">${esc(x.message)}</p>`).join('');   // 舊結轉：只提醒
         const pend = gaps.length ? gaps.map((x) => `<p class="field-hint pnl-set-err" data-role="pnl-fin-gap">${esc(x.message)}</p>`).join('') : fin.pending.length
           ? '<p class="field-hint">以下科目本月尚未填寫，請逐項確認：</p>' + fin.pending.map((id) => `<label class="field-hint" style="display:block"><input type="checkbox" data-f="fin-zero" data-acc="${esc(id)}"${o.finZero[id] ? ' checked' : ''}> ${esc(id)} ${esc(names[id] || '')}　本月確實為 0</label>`).join('')
           : '<p class="field-hint">所有科目都已有明細，可以直接定稿。</p>';
-        finBody = `<p data-role="pnl-fin-status"><span class="tag tag-warn">${esc(fin.status)}</span> ${esc(fin.store_id)} ${esc(fin.month)}</p>${pend}
+        finBody = `<p data-role="pnl-fin-status"><span class="tag tag-warn">${esc(fin.status)}</span> ${esc(fin.store_id)} ${esc(fin.month)}</p>${stale}${pend}
           <button type="button" class="btn btn-primary" data-act="fin-do" data-role="pnl-fin-do"${gaps.length ? ' disabled' : ''}>定稿</button>`;
       }
     }
@@ -170,7 +171,7 @@ async function loadFin(S) {
   if (!S.alive) return;
   if (!r.ok) { S.say('fin', errText(r), true); return; }
   const d = r.data || {};
-  o.fin = { store_id: o.finStore, month: o.finMonth, status: d.status || '無', pending: d.result && Array.isArray(d.result.pending) ? d.result.pending.slice() : [], gaps: openingBlocks(d) };
+  o.fin = { store_id: o.finStore, month: o.finMonth, status: d.status || '無', pending: d.result && Array.isArray(d.result.pending) ? d.result.pending.slice() : [], gaps: openingBlocks(d), stale: staleCarries(d) };
   o.finZero = {};
   o.msgs.fin = '';
   S.redraw();

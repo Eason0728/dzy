@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, staleCarries, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -593,7 +593,7 @@ export function mountMonth(el, ctx) {
     const bad = Object.keys(drafts).some((k) => k.indexOf(sel.store + '|' + sel.month + '|') === 0);
     if (bad || waiting) { ctx.ui.toast('還有數字沒存好，先處理再定稿', 'warn'); return; }
     const gaps = openingBlocks(data);
-    if (gaps.length) {   // 上月庫存沒有實際金額：不給勾 0，先講怎麼補
+    if (gaps.length) {   // 庫存兩格只有一邊有實際金額：不給勾 0，先講怎麼補
       const why = document.createElement('div');
       why.innerHTML = gaps.map((x) => `<p data-role="pnl-opening-block">${esc(x.message)}</p>`).join('');
       const toInv = gaps.some((x) => x.driven);
@@ -603,7 +603,7 @@ export function mountMonth(el, ctx) {
     }
     const fl = finalizeLists(data, accounts), box = document.createElement('div');
     const name = (id) => { const r = findRow(id); const a = accOf(id); return r ? r.name + (r.last ? (r.last.id === id ? '（上個月）' : '（這個月）') : '') : a ? showName(a.name) : id; };
-    box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
+    box.innerHTML = staleCarries(data).map((x) => `<p data-role="pnl-carry-stale">${esc(x.message)}</p>`).join('') + (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
       + '<label style="display:flex;gap:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--line)"><input type="checkbox" data-role="pnl-zero-all"> <b>全選</b><span data-role="pnl-zero-count" aria-live="polite" style="margin-left:auto"></span></label>'
       + fl.ask.map((id) => `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pnl-zero-cb" value="${esc(id)}"> ${esc(name(id))}</label>`).join('') : '<p>都填好了，可以定稿。</p>')
       + (fl.rest.length ? `<p class="text-muted">另外 ${fl.rest.length} 項從來沒有用過，會當成 0。</p>` : '');

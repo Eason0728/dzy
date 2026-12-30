@@ -299,9 +299,14 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     if (last && (row.kind === 'inv' || p.pair) && (entries.length > 0) !== (lastEntries.length > 0)) {
       row.pairNote = '上個月、這個月兩格都有金額才會算，' + (entries.length ? '這個月的金額' : '上個月的金額') + '目前沒算進去';
     }
-    // 上月格是 0（或空白）、本月有盤點金額：後端判斷不能定稿的那幾組（opening_missing），列上也講
-    const gap = last && !row.pairNote ? openingBlocks(data).filter((x) => x.now_id === a.acc_id)[0] : null;
-    if (gap) row.pairNote = (gap.has_zero ? '上個月的庫存是 0、不是實際盤點金額' : '上個月的庫存還沒有金額') + '，淨利會多算，補好才能定稿';
+    // 庫存兩格只有一邊有實際金額：後端判斷不能定稿的那幾組（opening_missing），列上也講；上面那句還在就接在後面，兩句都看得到。
+    // 這個月還沒過完、本來就還沒盤點的不講（按定稿時才講）。
+    const gap = last ? openingBlocks(data).filter((x) => x.now_id === a.acc_id)[0] : null;
+    if (gap && (gap.reason !== 'NOW_MISSING' || gap.has_zero || month < thisMonth)) {
+      const now = gap.reason === 'NOW_MISSING', which = now ? '這個月的盤點' : '上個月的庫存';
+      const why = which + (gap.has_zero ? '是 0、不是實際盤點金額' : '還沒有金額');
+      row.pairNote = row.pairNote ? row.pairNote + '；' + why + '，補好才能定稿' : why + '，淨利會' + (now ? '少' : '多') + '算，補好才能定稿';
+    }
     if (row.kind === 'input' && !entries.length) {
       row.suggest = suggest[a.acc_id] || null;
       row.prefill = row.suggest ? null : prefill[a.acc_id] || null;
@@ -384,9 +389,14 @@ export function prefillSplitNote(p) {
   return p.split_months > 1 ? '（分 ' + p.split_months + ' 個月算）' : '';
 }
 
-/** 上月庫存沒有實際金額、現在不能定稿的那幾組（後端 getMonth 的 opening_missing；舊後端沒有這欄＝空的，由定稿那一步擋） */
+/** 庫存兩格只有一邊有實際金額、現在不能定稿的那幾組（後端 getMonth 的 opening_missing；舊後端沒有這欄＝空的，由定稿那一步擋） */
 export function openingBlocks(data) {
   return data && data.status !== '定稿' && Array.isArray(data.opening_missing) ? data.opening_missing : [];
+}
+
+/** 上個月重新定稿後金額變了、這裡還是舊的（後端 carry_stale）：定稿前提醒，不擋 */
+export function staleCarries(data) {
+  return data && data.status !== '定稿' && Array.isArray(data.carry_stale) ? data.carry_stale : [];
 }
 
 /** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */
