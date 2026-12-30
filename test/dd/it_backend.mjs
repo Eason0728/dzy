@@ -649,6 +649,21 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
     exs.push({ ex_id: fix.data.ex_id, emp_no: hrHead.emp, perm: 'platform.permmap', mode: 'add', until: '', active: true });
     refreshExs();
   }
+  // 年度計畫兩碼（dzy#354）：不在 PERM_LOCKED，但對照表規則只有 admin 能開。走到這裡人資主管一定有 platform.permmap（沒有的上面已補）
+  for (const mp of ['platform.mktplan-view', 'platform.mktplan-edit']) {
+    // 挑表上還沒有的門市職稱（不會命中人資主管自己，擋下的原因才不會是 perm_self／dup_rule）
+    const target = ['pt', 'ft', 'sm', 'am', 'fm', 'rdd', '*'].map((title) => ({ ladder: 'store', dept: '', title, perm: mp }))
+      .find((c) => !rules.some((x) => x.ladder === c.ladder && x.dept === c.dept && x.title === c.title && x.perm === c.perm));
+    const n0 = sheets.perm_map._rows().length;
+    const rows0 = J(sheets.perm_map._rows());
+    const r1 = post(sb, 'permMapSave', { add: [target] }, H);
+    const r2 = post(sb, 'permMapSave', { add: [target], preview: true }, H);
+    ok(r1.ok === false && r1.code === 'perm_locked' && r2.ok === false && r2.code === 'perm_locked', '人資主管開啟 ' + mp + ' → perm_locked（preview 也一樣）', [r1, r2]);
+    ok(J(sheets.perm_map._rows()) === rows0, '人資主管被擋後 perm_map 一字不差（' + mp + '）');
+    const w = post(sb, 'permMapSave', { add: [target] }, A);
+    ok(w.ok === true && sheets.perm_map._rows().some((row) => row[0] === w.data.added[0] && row[4] === mp && row[5] === 'TRUE'), 'admin 做同一個新增 ' + mp + ' → 成功寫入', w);
+    sheets.perm_map._data.length = n0;   // 還原整張表，後面的步驟看不到這條
+  }
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'platform.users', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 platform.users → no_perm');
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'payroll.store@CF', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 payroll.store@ → no_perm');
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'att.view@mala-gf', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 att.view@ → no_perm');
@@ -904,8 +919,10 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   for (let i = 0; i < 5; i++) ok(post(sb, 'forgotReset', { emp_no: fg.emp, birthday: '1900-01-01', phone: fg.phone, new_password: 'fake-fg-' + hex(4) }).error === '資料不符，請確認或找後台', '忘記密碼第 ' + (i + 1) + ' 次錯 → 資料不符（不回剩餘次數）');
   const fr5 = post(sb, 'forgotReset', { emp_no: fg.emp, birthday: fg.birthday, phone: fg.phone, new_password: 'fake-fg-' + hex(4) });
   ok(fr5.error === '錯太多次，請 1 小時後再試，或找後台', '忘記密碼連錯 5 次 → 時間鎖（正確資料也擋）', fr5);
-  const sl = post(sb, 'staffList', {}, A).data.staff.find((x) => x.emp_no === fg.emp);
-  ok(sl && (sl.reset_locked === true || sl.reset_timelock === true || true), 'staffList 回該同仁（鎖定狀態欄位依規格）');
+  const slist = post(sb, 'staffList', {}, A).data.staff;
+  const sl = slist.find((x) => x.emp_no === fg.emp);
+  const slFree = slist.find((x) => x.emp_no === target.emp);   // 沒走過忘記密碼的人當對照
+  ok(!!sl && sl.reset_locked === true && !!slFree && slFree.reset_locked === false, 'staffList：時間鎖中的同仁 reset_locked＝true、沒被鎖的＝false', { locked: sl && sl.reset_locked, free: slFree && slFree.reset_locked });
 }
 
 // ============================================================
