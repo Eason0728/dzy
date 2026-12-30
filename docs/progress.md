@@ -2,6 +2,22 @@
 
 各功能的進度多半寫在自己的資料夾（例 `docs/approvals/progress.md`、`docs/remit/progress.md`）；這裡放跨資料夾或新開的任務，新的在最上面。
 
+## 表單簽核 HEIC 上傳 2026-12-30
+
+**現況**：分支 `apv-heic-upload`，沒合併、沒上線。只改網站檔案，後端不動。
+
+### 開工說明
+電腦的 Chrome／Edge 與 Android 解不開 iPhone 的 HEIC，同仁看到「照片格式不對」。主管要求電腦與 Android 也能傳，並在上傳的地方寫清楚格式與大小。
+做法：瀏覽器原本的解碼失敗、且檔頭是 HEIC／HEIF 時，在瀏覽器端轉成影像，再走原本的縮圖壓縮與上傳。不改後端、180KB、張數與每日上限。
+
+### 決定紀錄
+- 元件用 `libheif-js` 1.23.7（LGPL-3.0，約 2.0 MB，放 `modules/approvals/vendor/`，只在需要時下載）。`heic-to` 較大且要用 blob worker，`heic2any` 2023 年起沒更新。
+- 一張一個 worker，轉完就關，手機記憶體整塊還回去。
+- `accept` 加 `.heic,.heif`：電腦的選檔視窗只給 `image/*` 時可能不列出。iPhone 若因此改送原始 HEIC，Safari 自己解得開。
+- libheif 對沒傳完的檔不會報錯（缺塊解成綠色）→ worker 先比對 mdat 宣告長度，不完整就擋。
+- 離職紙本簽名照的挑選器上限從 5 改成 2，跟送出時的檢查一致（說明文字寫的張數要是真的）。
+- `errText` 補 `network`（原本畫面直接顯示英文 network）。
+
 ## 個人代墊加費用歸屬單位（2026-12-28 開工）
 
 **現況**：後端、畫面、一次送多張、清單與匯款顯示、測試完成（分支 `apv-adv-cost-unit`，dzy 與 dzy-minikit 各一）；沒合併、沒上線。設計正本：`docs/approvals/adv-cost-unit.md`。

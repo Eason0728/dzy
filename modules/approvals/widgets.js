@@ -3,7 +3,7 @@
  */
 'use strict';
 
-import { pickAndUpload, fetchPhoto, MAX_PHOTOS } from './photo.js';
+import { pickAndUpload, fetchPhoto, MAX_PHOTOS, MAX_BYTES } from './photo.js';
 import { errText } from './lib.js';
 
 export function domOf(html) {
@@ -44,6 +44,7 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
   const wrap = document.createElement('div');
   wrap.className = 'stack apv-photo';
   wrap.setAttribute('data-role', 'photo-picker');
+  // accept 明寫 .heic／.heif：電腦的選檔視窗只給 image/* 時可能不列出它們。iPhone 因此改送原始 HEIC 也沒關係（Safari 解得開，解不開有轉檔備援）
   wrap.innerHTML = `
     <div class="apv-photo-list" data-role="photo-list"></div>
     <div class="apv-photo-bar">
@@ -51,7 +52,8 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
       <span class="apv-photo-count" data-role="photo-count"></span>
       ${hint ? `<span class="apv-photo-hint">${ctx.fmt.esc(hint)}</span>` : ''}
     </div>
-    <input type="file" accept="image/*" multiple hidden data-role="photo-file">`;
+    <p class="field-hint" data-role="photo-rule">可上傳 JPG、PNG、HEIC 照片，最多 ${max} 張。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收 PDF 與影片。</p>
+    <input type="file" accept="image/*,.heic,.heif" multiple hidden data-role="photo-file">`;
   const list = wrap.querySelector('[data-role="photo-list"]');
   const countEl = wrap.querySelector('[data-role="photo-count"]');
   const input = wrap.querySelector('[data-role="photo-file"]');
@@ -77,7 +79,8 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     draw();
     for (const f of files.slice(0, room)) {
       let r;
-      try { r = await pickAndUpload(f, { fetchFn }); } catch (e) { r = { ok: false, error: 'file_invalid' }; }
+      const onConvert = () => { countEl.textContent = '照片轉檔中…'; };
+      try { r = await pickAndUpload(f, { fetchFn, onConvert }); } catch (e) { r = { ok: false, error: e.apvError || 'file_invalid' }; }
       if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText({ error: r.error }), 'danger'); continue; }
       items.push({ id: r.id, previewUrl: r.previewUrl });
       draw();

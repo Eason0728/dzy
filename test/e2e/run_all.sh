@@ -44,6 +44,7 @@ TESTS=(
   e2e_t34_mobile_residual.py
   e2e_t35_leave_checklist.py
   e2e_t35_mobile_apps_fav.py
+  e2e_t36_apv_upload.py
   e2e_mobile_bars.py
   e2e_eng_live.py
   e2e_eng_forms.py

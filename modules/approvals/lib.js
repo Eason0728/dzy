@@ -161,6 +161,7 @@ export function errText(res) {
     case 'file_too_large': return '照片太大，請重新拍一張';
     case 'quota': return '今天上傳的照片太多了，明天再試';
     case 'busy': return '系統忙碌，請稍後再試';
+    case 'network': return msg || '連線失敗，請確認網路後再試一次';
     case 'bad_amount': return msg || '金額不對，請檢查數量與單價';
     case 'bad_request': return msg || '有欄位沒填對';
     case 'trip_unavailable': return msg || '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';   // 差旅單送出時後端讀不到出差單（2026-12-16 主管：先擋住不能送）

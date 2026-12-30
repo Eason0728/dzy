@@ -136,6 +136,17 @@ const fmt = { datetime, esc };
     ok(r.ok === false && r.error === 'too_large', '怎麼縮都超過：回失敗不卡死', r);
   }
   ok(photo.MAX_PHOTOS === 5 && photo.MAX_EDGE === 1600 && photo.MAX_BYTES === 180 * 1024, '常數：5 張、1600px、180KB');
+  // HEIC 只看檔頭（不看副檔名與 file.type）
+  const head = (hex) => new Blob([Buffer.from(hex, 'hex')]);
+  const ftyp = (...brands) => { const body = Buffer.from('ftyp' + brands[0] + '\0\0\0\0' + brands.slice(1).join(''), 'latin1'); const len = Buffer.alloc(4); len.writeUInt32BE(body.length + 4); return new Blob([len, body]); };
+  ok(await photo.isHeic(new Blob([fs.readFileSync(path.join(ROOT, 'test/e2e/fixtures/sample.heic'))])), 'isHeic：sips 產生的真 HEIC');
+  for (const b of ['heic', 'heix', 'hevc', 'mif1', 'msf1', 'heif']) ok(await photo.isHeic(ftyp(b)), `isHeic：主品牌 ${b}`);
+  ok(await photo.isHeic(ftyp('abcd', 'mif1', 'heic')), 'isHeic：相容品牌裡有 heic 也算');
+  ok(!(await photo.isHeic(ftyp('isom', 'mp42'))), 'isHeic：MP4 不算');
+  ok(!(await photo.isHeic(head('ffd8ffe000104a46494600010100004800480000'))), 'isHeic：JPEG 不算');
+  ok(!(await photo.isHeic(head('89504e470d0a1a0a0000000d49484452'))), 'isHeic：PNG 不算');
+  ok(!(await photo.isHeic(new Blob(['this is not an image, just junk heic']))) && !(await photo.isHeic(new Blob([]))), 'isHeic：亂碼、空檔不算');
+  eq(lib.errText({ error: 'network' }), '連線失敗，請確認網路後再試一次', 'network 有中文訊息');
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回
