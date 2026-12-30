@@ -7,7 +7,7 @@
 
 import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
-import { money, tallyText, formMonth, formUnit, mineCsv, listPrintHtml, taipeiDate, taipeiTime, TYPE_LABEL, STATUS } from '../lib.js';
+import { money, monthSummary, excludedNote, tallyText, formMonth, formUnit, mineCsv, listPrintHtml, taipeiDate, taipeiTime, TYPE_LABEL, STATUS } from '../lib.js';
 import { downloadCsv, exportList, cleanupPrint } from './all.js';
 
 const STATUS_TAGS = [['', '全部'], ['signing', '簽核中'], ['rejected', '退回'], ['handling', '承辦中'], ['done', '已完成'], ['voided', '作廢']];
@@ -26,6 +26,27 @@ export function minePrintHtml(shown, loaded, info, esc) {
     { h: '送單日期', w: 15, nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }
   ];
   return listPrintHtml({ title: '我的單', info: [`姓名：${info.name}`, `篩選條件：${filters}`, `列印時間：${taipeiTime(info.now)}`], cols, shown, loaded, capNote: CAP_NOTE, units: true }, esc);
+}
+
+/** 月份彙整表（可收合區塊裡面那一段）。s＝monthSummary() 的結果。不計入的張數只在每列合計欄與最下面合計列加註 */
+export function monthSummaryHtml(s, esc) {
+  const nums = (t) => `${t.count} 張<br>${money(t.total)} 元`;
+  const cells = (ts) => ts.map((t) => `<td>${t.count ? nums(t) : '—'}</td>`).join('');
+  const sum = (t) => `<td>${nums(t)}${t.excluded ? `<small>${excludedNote(t.excluded)}</small>` : ''}</td>`;
+  const rows = s.months.map((m) => `<tr data-month="${esc(m.month)}"><th>${esc(m.label)}</th>${cells(m.cells)}${sum(m.sum)}</tr>`).join('');
+  return `<div class="table-wrap"><table class="table"><thead><tr><th>月份</th>${s.units.map((u) => `<th>${esc(u)}</th>`).join('')}<th>合計</th></tr></thead>
+    <tbody>${rows}<tr data-role="apv-ms-total"><th>合計</th>${cells(s.colSums)}${sum(s.total)}</tr></tbody></table></div>`;
+}
+
+/** 畫進清單上方的插槽。收合區塊只建一次、之後只換裡面的表，篩選或搜尋重畫時才不會把使用者剛點開的又收起來 */
+function drawMonthSummary(slot, shown, esc) {
+  slot.hidden = !shown.length;
+  if (slot.hidden) return;
+  if (!slot.firstElementChild) {
+    const phone = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 860px)').matches;
+    slot.innerHTML = `<details class="apl-ms" data-role="apv-month-summary"${phone ? '' : ' open'}><summary>月份彙整</summary><div data-role="apv-ms-body"></div></details>`;
+  }
+  slot.querySelector('[data-role="apv-ms-body"]').innerHTML = monthSummaryHtml(monthSummary(shown), esc);
 }
 
 export function mountMine(el, ctx) {
@@ -77,6 +98,8 @@ export function mountMine(el, ctx) {
       right: () => '<span class="apl-expw apl-onlyhas" data-role="apv-mine-export"><span><button type="button" class="apl-link" style="margin-right:14px" data-role="apv-mine-csv">匯出 CSV</button><button type="button" class="apl-link" data-role="apv-mine-pdf" aria-describedby="apv-mine-pdf-note">匯出 PDF</button></span><span class="apl-expn" id="apv-mine-pdf-note">PDF：在列印畫面選「儲存為 PDF」</span></span>',
       bind: bindExport
     },
+    // 月份彙整：吃的是清單當下顯示的那一批（跟下面各月分段小計同一批）
+    top: (slot, shown) => drawMonthSummary(slot, shown, ctx.fmt.esc),
     // 2026-12-14：個人代墊月底彙整清單（我送的；被退回要補說明重送）。開關關且沒有清單時什麼都不顯示
     extra: (slot, reload, host) => {
       mon = mountMonthly(slot, ctx, { scope: 'mine', title: '月底代墊彙整清單', host, showEmptyOn: true, onChanged: () => mon.fetch() });

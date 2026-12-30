@@ -511,11 +511,11 @@ export function tally(fs) {
   const kept = fs.filter(isCounted);
   return { count: kept.length, total: kept.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0), excluded: fs.length - kept.length };
 }
-const excludedNote = (n) => (n ? `（另有作廢／退回／撤回 ${n} 張不計入）` : '');
+export const excludedNote = (n) => (n ? `（另有作廢／退回／撤回 ${n} 張不計入）` : '');
 /** 「N 張・共 X 元」＋被排除的加註（上方摘要與合計列共用） */
 export const tallyText = (fs) => { const t = tally(fs); return `${t.count} 張・共 ${money(t.total)} 元${excludedNote(t.excluded)}`; };
 /** 毫秒時間 → 台北（固定 UTC+8，不看瀏覽器時區；同後端 apvTaipei_）的 ISO 字串；沒有時間回 '' */
-const taipeiIso = (ms) => (typeof ms === 'number' && isFinite(ms) && ms > 0 ? new Date(ms + 8 * 3600 * 1000).toISOString() : '');
+const taipeiIso = (ms) => (typeof ms === 'number' && ms > 0 && ms < 8e15 ? new Date(ms + 8 * 3600 * 1000).toISOString() : '');
 export const taipeiDate = (ms) => taipeiIso(ms).slice(0, 10);
 export const taipeiTime = (ms) => `${taipeiDate(ms)} ${taipeiIso(ms).slice(11, 16)}`;
 /** 這張單算哪個月（送件月份 YYYY-MM，同後端 apvMonth_） */
@@ -540,6 +540,23 @@ export function monthGroups(shown, loaded) {
 export const groupTitle = (g) => `${g.label}・${g.count} 張・小計 ${money(g.total)} 元${excludedNote(g.excluded)}`;
 export const unitLine = (u) => `${u.name} ${u.count} 張 ${money(u.total)} 元`;
 export const totalLine = (fs) => `合計 ${tallyText(fs)}`;
+
+/**
+ * 「我的單」月份彙整表（月份×單位，2026-12-31）。分月、單位名稱、加總規則全部沿用上面的 monthGroups／formUnit／tally，
+ * 跟下面各月分段小計才會一致。欄只列至少有一張計入的單位。每格與合計都是 tally() 的結果。
+ * shortcut: 只統計已載入的單（上限 LIST_CAP 張），要完整統計需後端提供彙整。
+ */
+export function monthSummary(shown) {
+  const unit = (f) => formUnit(f) || '未設單位';
+  const units = Array.from(new Set(shown.filter(isCounted).map(unit))).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const cells = (fs) => units.map((u) => tally(fs.filter((f) => unit(f) === u)));
+  return {
+    units,
+    months: monthGroups(shown, []).map((g) => ({ month: g.month, label: g.label, cells: cells(g.forms), sum: tally(g.forms) })),
+    colSums: cells(shown),
+    total: tally(shown)
+  };
+}
 
 /** 「我的單」匯出 CSV 的全文（UTF-8 BOM；儲存格跳脫與公式中和沿用 csvCell） */
 export function mineCsv(shown, loaded, capNote) {
