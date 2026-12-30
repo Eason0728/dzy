@@ -189,8 +189,32 @@ const mapping = [];
   const rows = [...opened.matchAll(/<tr data-role="apv-unitsum-item">([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => text(c[1])));
   eq(rows.map((r) => [r[2], r[4]]), [['1,200', ''], ['', '40']], '總表明細：已處理的金額放已處理欄、尚未處理的放尚未處理欄');
   ok(rows[0][0].includes('APV-261201-001') && rows[0][0].includes('設備維修・已完成・2026-12-05 處理') && rows[1][0].includes('請購・待承辦') && rows[1][0].includes('送件人：麻的小辛辣・品牌辦公室') && !rows[0][0].includes('送件人：') && !opened.includes('歸屬：'), '總表明細：單號、送件人、類別、狀態、處理日（台北日期）、送件人單位不同才註明', rows);
-  const zero = unitSummaryHtml({ ...data, units: [t({ unit: 'mala-gf', unit_name: '新竹光復', brand_name: '麻的小辛辣', done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0, forms: [] })] }, new Set(), esc, date);
-  ok(text(zero).includes('麻的小辛辣・新竹光復 0 0 0 0') && !zero.includes('<button'), '總表：沒單的單位列出 0、不做成按鈕', text(zero));
+  // 品牌排序與不列 0 筆（2026-12-30 主管指示）：輸入照單位主檔 order 交錯
+  const org = {
+    brands: [['mzt', '墨竹亭'], ['mala', '麻的小辛辣'], ['yiwu', '一悟燒肉'], ['ck', '研發部'], ['dzy', '鼎兆元總部']].map(([code, name]) => ({ code, name })),
+    units: [['mzt-js', 'store'], ['mala-gf', 'store'], ['yiwu-js', 'store'], ['dzy-hq', 'hq'], ['mala-hq', 'office'], ['mzt-lzl', 'store'], ['yiwu-hq', 'office'], ['mzt-hq', 'office']].map(([code, ladder]) => ({ code, ladder }))
+  };
+  const row = (unit, brand_name, unit_name, o) => t({ unit, brand_name, unit_name, forms: [], ...o });
+  const none = { done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0 };
+  const mixed = [
+    row('x-old', '', '對不到品牌'),
+    row('mzt-js', '墨竹亭', '新竹金山', { pending_count: 0 }),
+    row('mala-gf', '麻的小辛辣', '新竹光復', { done_count: 0, done_amount: 0 }),
+    row('yiwu-js', '一悟燒肉', '新竹金山', none),
+    row('dzy-hq', '鼎兆元總部', '鼎兆元總部', { done_amount: 0, pending_amount: 0 }),
+    row('mala-hq', '麻的小辛辣', '小辛辣品牌辦公室'),
+    row('mzt-lzl', '墨竹亭', '台北六張犁'),
+    row('yiwu-hq', '一悟燒肉', '一悟燒肉品牌辦公室', none),
+    row('mzt-hq', '墨竹亭', '墨竹亭品牌辦公室')
+  ];
+  const names = (html) => [...html.matchAll(/<tr data-role="apv-unitsum-unit"><td>([\s\S]*?)<\/td>/g)].map((m) => text(m[1]).replace('▸ ', ''));
+  const total = t({ done_count: 9, done_amount: 98765, pending_count: 8, pending_amount: 4321 });
+  const sorted = unitSummaryHtml({ month: '2026-12', total, units: mixed }, new Set(), esc, date, org);
+  eq(names(sorted), ['墨竹亭・墨竹亭品牌辦公室', '墨竹亭・新竹金山', '墨竹亭・台北六張犁', '麻的小辛辣・小辛辣品牌辦公室', '麻的小辛辣・新竹光復', '鼎兆元總部・鼎兆元總部', '對不到品牌'],
+    '總表：同品牌相連、品牌照主檔順序、辦公室在前；兩種筆數都 0 不列、只有一種或金額 0 照列；對不到品牌排最後');
+  ok(text(sorted).includes('全集團合計 9 98,765 8 4,321'), '總表：合計列照後端數字，不受排序與不列影響', text(sorted));
+  const allZero = unitSummaryHtml({ month: '2026-12', total: t(none), units: [row('mzt-js', '墨竹亭', '新竹金山', none)] }, new Set(), esc, date, org);
+  ok(text(allZero).includes('這個月沒有費用請款或請購的單') && !allZero.includes('<table') && !allZero.includes('全集團合計'), '總表：全部 0 筆只顯示空狀態', text(allZero));
   ok(!opened.includes('<img src=x'), '總表明細：姓名有轉義');
   ok(!shut.includes('apv-unitsum-warn') && unitSummaryHtml({ ...data, total: t({ no_amount: 2 }) }, new Set(), esc, date).includes('有 2 筆單沒有金額'), '總表：有單沒金額才出提醒');
   ok(text(unitSummaryHtml({ month: '2020-01', units: [], total: t({}) }, new Set(), esc, date)).includes('這個月沒有費用請款或請購的單'), '總表：整個月沒有單');
@@ -207,8 +231,10 @@ const mapping = [];
     querySelector: (s) => pick(s), querySelectorAll: () => [] });
   const pick = (s) => { if (!nodes.has(s)) nodes.set(s, node()); return nodes.get(s); };
   let listOk = true;
+  const sumUnit = (unit, brand_name) => ({ unit, unit_name: unit, brand_name, done_count: 1, done_amount: 1, pending_count: 0, pending_amount: 0, forms: [] });
   const api = { call: async (_m, action, p) => (action === 'apvList' ? (listOk ? { ok: true, data: { forms: [] } } : { ok: false, error: 'busy' })
-    : { ok: true, data: { month: p.month, units: [], total: {} } }) };
+    : action === 'orgOptions' ? { ok: true, data: { brands: [{ name: '甲牌' }, { name: '乙牌' }], units: [] } }
+      : { ok: true, data: { month: p.month, units: [sumUnit('u-b', '乙牌'), sumUnit('u-a', '甲牌')], total: {} } }) };
   const unmount = mountAll(node(), { fmt, api, ui: { toast() {}, loading() {} }, nav() {} });
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const slot = () => pick('[data-role="apv-extra"]').innerHTML;
@@ -218,6 +244,7 @@ const mapping = [];
   pick('[data-role="apv-unitsum"]').on.click();
   await tick();
   ok(slot().includes('單位當月總表（2026-11）'), '總表：開起來讀到 11 月', slot());
+  ok(slot().indexOf('甲牌・u-a') !== -1 && slot().indexOf('甲牌・u-a') < slot().indexOf('乙牌・u-b'), '總表：畫面有讀單位主檔的品牌順序來排', slot());
   listOk = false;
   await month('2026-10');
   eq(slot(), '', '換月份時清單讀取失敗：舊月份的總表清掉');
