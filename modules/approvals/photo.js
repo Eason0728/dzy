@@ -3,6 +3,7 @@
  *
  * - 長邊壓到 1600px、JPEG；超過 180 KB 逐步降畫質（再不行就縮尺寸），一次傳一張（請求本體上限 256 KB）。
  * - HEIC／HEIF（iPhone 預設格式）：瀏覽器自己解不開時（電腦 Chrome／Edge、Android），用 heic-worker.js 解成影像再走同一條壓縮。
+ * - PDF：在瀏覽器用 pdf.js 把每一頁畫成一張照片（一頁一張），後端照樣只收 JPEG。
  * - 上傳／讀取不走 ctx.api（那是 JSON action 通道），走 <平台主機>/platform/svc/apv-file-put|get。
  *   主機從 platform/config.js 的 BACKENDS.platform 推：把結尾 /api 換成 /svc/…，推法同 platform/api.js proxyUrl()
  *  （模組不能 import platform/api.js 內部，所以複製一份小函式；bulletin 模組 import config.js 有先例）。
@@ -75,6 +76,9 @@ function realCreateCanvas(w, h) {
   return c;
 }
 
+// apvError＝給畫面查訊息表的代碼（lib.errText）；沒帶的一律當「照片格式不對」
+const apvError = (code, data) => Object.assign(new Error(code), { apvError: code, apvData: data });
+
 /** 看檔頭的 ftyp 品牌判斷是不是 HEIC／HEIF（Windows 上 file.type 常是空字串，副檔名也能亂改） */
 export async function isHeic(file) {
   const b = new Uint8Array(await file.slice(0, 64).arrayBuffer());
@@ -93,13 +97,54 @@ function decodeHeic(file) {
     const worker = new Worker(new URL('./heic-worker.js', import.meta.url), { type: 'module' });
     let timer = null;
     const end = (fn, value) => { clearTimeout(timer); worker.terminate(); fn(value); };
-    // apvError：元件載不到或逾時是連線問題，不要跟同仁說照片格式不對
-    const netFail = () => end(reject, Object.assign(new Error('轉檔元件沒有回應'), { apvError: 'network' }));
+    // 元件載不到或逾時是連線問題，不要跟同仁說照片格式不對
+    const netFail = () => end(reject, apvError('network'));
     timer = setTimeout(netFail, HEIC_TIMEOUT_MS);
     worker.onerror = netFail;
     worker.onmessage = ({ data }) => (data.bmp ? end(resolve, data.bmp) : end(reject, new Error(data.error)));
     worker.postMessage({ file, maxEdge: MAX_EDGE });
   });
+}
+
+export async function isPdf(file) {
+  try { return (await file.slice(0, 5).text()) === '%PDF-'; } catch (e) { return false; }   // 讀不到檔頭就當照片，由照片流程報錯
+}
+
+/** pdf.js 與它的 worker、字型對照表都是本站檔案，只有選到 PDF 才下載。回 pdf.js 的 loadingTask */
+async function openPdf(file) {
+  let lib;
+  try { lib = await import('./vendor/pdfjs/pdf.min.mjs'); } catch (e) { throw apvError('network'); }
+  const at = (p) => new URL('./vendor/pdfjs/' + p, import.meta.url).href;
+  lib.GlobalWorkerOptions.workerSrc = at('pdf.worker.min.mjs');
+  return lib.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    cMapUrl: at('cmaps/'), cMapPacked: true, standardFontDataUrl: at('standard_fonts/'), wasmUrl: at('wasm/')
+  });
+}
+
+/** PDF → 每頁一張壓好的 JPEG。頁數超過 room 就整份不收（不默默只取前幾頁）；一頁一頁畫、畫完就放掉 */
+export async function pdfToJpegs(file, room, createCanvas = realCreateCanvas, open = openPdf) {
+  const task = await open(file);
+  try {
+    const doc = await task.promise;
+    if (doc.numPages > room) throw apvError('pdf_pages', { pages: doc.numPages, room });
+    const out = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: MAX_EDGE / Math.max(base.width, base.height) });
+      const canvas = createCanvas(Math.round(viewport.width), Math.round(viewport.height));
+      await page.render({ canvas, viewport, background: '#ffffff' }).promise;   // 透明底轉 JPEG 會變黑
+      const c = await compressToLimit(canvas.width, canvas.height, canvasRenderer(createCanvas, canvas));
+      page.cleanup();
+      canvas.width = canvas.height = 0;
+      if (!c.ok) throw apvError('file_too_large');
+      out.push(c.blob);
+    }
+    return out;
+  } catch (e) {
+    throw e.apvError ? e : apvError('pdf_invalid');   // 有密碼、壞檔、這個瀏覽器畫不出來
+  } finally { await task.destroy(); }
 }
 
 async function loadNative(file) {
@@ -185,14 +230,33 @@ export async function uploadB64(kind, mime, b64, fetchFn) {
   } catch (e) { return { ok: false, error: 'network' }; }
 }
 
-/** File → 壓縮 → 上傳。回 {ok, id, bytes, previewUrl} */
-export async function pickAndUpload(file, deps = {}) {
+/** 一個檔 → 要上傳的 JPEG：照片一張；PDF 一頁一張 */
+async function toJpegs(file, deps) {
+  // PDF 要先分出來：Safari 把 PDF 當圖片也讀得進去，但只拿得到第一頁。
+  // 檔名／類型說是 PDF 的也走這裡（檔頭前面有雜訊的 PDF 一樣開得了；不是 PDF 的會得到「PDF 打不開」）
+  if (await isPdf(file) || /\.pdf$/i.test(file.name || '') || file.type === 'application/pdf') {
+    if (deps.onConvert) deps.onConvert();
+    return pdfToJpegs(file, deps.room, deps.createCanvas, deps.openPdf);
+  }
   const c = await compressFile(file, deps.createCanvas, deps.onConvert);
-  if (!c.ok) return { ok: false, error: 'file_too_large' };
-  const b64 = await blobToB64(c.blob);
-  const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);
-  if (!r.ok) return r;
-  return { ok: true, id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64 };
+  if (!c.ok) throw apvError('file_too_large');
+  return [c.blob];
+}
+
+/**
+ * File → 壓縮 → 上傳。deps.room＝這裡最多還能加幾張（PDF 用）。
+ * 回 {ok:true, items:[{id, bytes, previewUrl}]}；任一頁沒傳成功就整份算失敗（少一頁的收據不能默默收下）。
+ * 轉檔失敗丟例外（帶 apvError／apvData）。
+ */
+export async function pickAndUpload(file, deps = {}) {
+  const items = [];
+  for (const blob of await toJpegs(file, deps)) {
+    const b64 = await blobToB64(blob);
+    const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);
+    if (!r.ok) return r;
+    items.push({ id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64 });
+  }
+  return { ok: true, items };
 }
 
 /** 簽名板 dataURL（PNG）→ 上傳 kind=sign（≤100 KB；太大就縮小重畫一次） */

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""e2e ㊱：表單簽核的上傳（HEIC 轉檔、格式大小說明）。全程 mock 後端、零真實網路。
+"""e2e ㊱：表單簽核的上傳（HEIC 轉檔、PDF 轉照片、格式大小說明）。全程 mock 後端、零真實網路。
 
 HEIC 夾具 fixtures/sample.heic：Mac 的 sips 從一張自己畫的直式收據轉的（相機橫拿、EXIF 轉 90 度；紅塊轉正後在右上角）。
-截圖存 APV_SHOTS（預設系統暫存資料夾 apv-shots，不進 repo）。
+PDF 夾具（全是假資料）：invoice-1p／3p／6p＝Chromium 列印的中文 A4 請款單、locked＝有開啟密碼、cjk-nonembed＝中文字型沒內嵌。
+截圖與轉出的圖存 APV_SHOTS（預設系統暫存資料夾 apv-shots，不進 repo）。
 """
 import base64
 import io
@@ -22,12 +23,31 @@ PORT = 8836
 SHOT_DIR = os.environ.get('APV_SHOTS') or os.path.join(tempfile.gettempdir(), 'apv-shots')
 FILE_INPUT = '[data-role="photo-file"]'
 BAD_PHOTO = '照片格式不對，請重新拍一張'
+BAD_PDF = '這份 PDF 打不開（可能有密碼或檔案損壞），請改用拍照或截圖上傳'
 SERVED = []   # 本機伺服器實際被要過的路徑（worker 抓的檔也算在內）
 common.NoCacheHandler.log_message = lambda self, *a: SERVED.append(self.path)
 
 
 def heic_loads():
     return [p for p in SERVED if 'libheif' in p or 'heic-worker' in p]
+
+
+def vendor_loads():
+    return [p for p in SERVED if '/vendor/' in p or 'heic-worker' in p]
+
+
+def fixture(name):
+    return open(os.path.join(FIXTURES, name), 'rb').read()
+
+
+def count(page):
+    return page.inner_text('[data-role="photo-count"]').strip()
+
+
+def ink(im):
+    """深色像素比例（有沒有真的畫出字）"""
+    h = im.convert('L').histogram()
+    return sum(h[:128]) / float(im.width * im.height)
 
 
 def jpeg_of(mock, i=-1):
@@ -66,6 +86,17 @@ def rule_text(page):
     return page.locator('[data-role="photo-rule"]').first.inner_text()
 
 
+def check_pdf_pages(mock, n, tag):
+    for i in range(-n, 0):
+        mime, raw, im = jpeg_of(mock, i)
+        corner = im.getpixel((3, 3))
+        check(mime == 'image/jpeg' and len(raw) <= 180 * 1024 and max(im.size) <= 1600 and min(corner) >= 245 and ink(im) > 0.005,
+              '★%s 第 %d 張：%d bytes、%s、角落 %s（白底）、深色像素 %.1f%%' % (tag, n + i + 1, len(raw), im.size, corner, ink(im) * 100))
+        im.save(os.path.join(SHOT_DIR, '%s-%d.jpg' % (tag, n + i + 1)), 'JPEG', quality=95)
+        with open(os.path.join(SHOT_DIR, '%s-%d-原樣.jpg' % (tag, n + i + 1)), 'wb') as f:
+            f.write(raw)
+
+
 def check_rules(page, base, width):
     """三個上傳點都看得到說明，張數跟該處上限一致，畫面不撐出橫向捲軸"""
     for kind, label, n in (('advance', '收據', 5), ('unitpay', '單據', 5), ('personnel', '離職紙本簽名照', 2)):
@@ -76,7 +107,7 @@ def check_rules(page, base, width):
         page.wait_for_selector('[data-role="photo-rule"]')
         t = rule_text(page)
         count = page.inner_text('[data-role="photo-count"]').strip()
-        check('最多 %d 張' % n in t and '180KB' in t and 'HEIC' in t and count.endswith('/%d 張' % n),
+        check('最多 %d 張' % n in t and '180KB' in t and 'HEIC' in t and 'PDF 一頁算一張' in t and count.endswith('/%d 張' % n),
               '★%d px %s：上限 %d 張（計數 %s）｜%s' % (width, label, n, count, t))
         sw = page.evaluate('document.documentElement.scrollWidth')
         check(sw <= width, '%d px %s：沒有橫向捲軸（%d）' % (width, label, sw))
@@ -111,8 +142,8 @@ def main():
             pick(page, file_('b.png', png.getvalue(), 'image/png'), 2)
             mime, raw, im = jpeg_of(mock)
             check(mime == 'image/jpeg' and im.size == (600, 800), 'PNG 照舊轉成 JPEG 上傳：%s %s' % (mime, im.size))
-            check(not heic_loads(), '★選 JPG／PNG 沒有載入轉檔元件：%s' % heic_loads())
-            check(page.get_attribute(FILE_INPUT, 'accept').startswith('image/*,.heic,.heif'), 'accept 明列 .heic／.heif')
+            check(not vendor_loads(), '★選 JPG／PNG 沒有載入 pdf.js 與 HEIC 元件：%s' % vendor_loads())
+            check(page.get_attribute(FILE_INPUT, 'accept') == 'image/*,.heic,.heif,application/pdf,.pdf', 'accept：%s' % page.get_attribute(FILE_INPUT, 'accept'))
 
             # ── 真的 HEIC（副檔名與 file.type 都不給線索，只靠檔頭）──
             pick(page, file_('IMG_0001', heic), 3)
@@ -140,6 +171,63 @@ def main():
             pick_bad(page, file_('x.heic', heic), '連線失敗')
             check(True, '元件載不到 → 連線失敗訊息')
             page.unroute('**/libheif-bundle.mjs')
+
+            # ── PDF：一頁一張 ──
+            check(not any('pdfjs' in x for x in SERVED), '到這裡（只選過照片）都沒有載入 pdf.js')
+            open_type(page, base, 'advance')
+            pick(page, file_('one.pdf', fixture('invoice-1p.pdf'), 'application/pdf'), 1)
+            check_pdf_pages(mock, 1, 'pdf1')
+            check(any('pdf.worker' in x for x in SERVED), '（對照）選 PDF 之後伺服器才收到 pdf.js 請求')
+            pick(page, file_('three', fixture('invoice-3p.pdf')), 4)   # 沒副檔名、沒 type：只靠檔頭
+            check_pdf_pages(mock, 3, 'pdf3')
+
+            # 已選 4 張再加 3 頁：整份不收、一張都沒上傳
+            up = len(mock.apv_state['files'])
+            pick_bad(page, file_('three.pdf', fixture('invoice-3p.pdf')), '這份 PDF 有 3 頁，這裡最多還能加 1 張，請分開上傳或只留需要的頁')
+            check(count(page) == '4/5 張' and len(mock.apv_state['files']) == up, '★已 4 張＋3 頁 → 整份不加入（%s）' % count(page))
+
+            open_type(page, base, 'unitpay')
+            pick_bad(page, file_('six.pdf', fixture('invoice-6p.pdf')), '這份 PDF 有 6 頁，這裡最多還能加 5 張')
+            check(count(page) == '0/5 張' and len(mock.apv_state['files']) == up, '★6 頁、上限 5 → 整份不加入、沒有上傳')
+
+            # 打不開的
+            pick_bad(page, file_('locked.pdf', fixture('locked.pdf'), 'application/pdf'), BAD_PDF)
+            check(True, '★有密碼的 PDF → 打不開訊息')
+            pick_bad(page, file_('junk.pdf', b'this is not a pdf' * 100, 'application/pdf'), BAD_PDF)
+            check(True, '★亂碼改名 .pdf → 打不開訊息')
+            pick_bad(page, file_('broken.pdf', b'%PDF-1.7\n' + b'garbage' * 200), BAD_PDF)
+            check(True, '檔頭是 PDF 但內容壞掉 → 打不開訊息')
+            # 檔頭前面有雜訊的 PDF：靠檔名認出來，三頁都要收（不能只收第一頁）
+            pick(page, file_('bom.pdf', b'\xef\xbb\xbf\r\n' + fixture('invoice-3p.pdf'), 'application/pdf'), 3)
+            check(True, '檔頭前有雜訊的 3 頁 PDF → 3 張')
+            open_type(page, base, 'advance')
+            open_type(page, base, 'unitpay')
+
+            # 中文字型沒內嵌：靠本站的 cmaps，字不能整片消失
+            pick(page, file_('cjk.pdf', fixture('cjk-nonembed.pdf')), 1)
+            check_pdf_pages(mock, 1, 'cjk')
+            check(any('/cmaps/' in x for x in SERVED), '有載入本站的 cmaps：%s' % [x for x in SERVED if '/cmaps/' in x])
+
+            # 照片與 PDF 一起選：照順序收
+            pick(page, [file_('a.jpg', jpg.getvalue(), 'image/jpeg'), file_('three.pdf', fixture('invoice-3p.pdf'))], 5)
+            check(True, '照片＋3 頁 PDF 一起選 → 5/5 張')
+
+            # 某一頁上傳失敗：整份不加入
+            open_type(page, base, 'advance')
+            open_type(page, base, 'unitpay')
+            seen = []
+            svc = lambda r: (seen.append(1), r.fulfill(status=200, content_type='application/json', body='{"ok":false,"error":"quota"}') if len(seen) == 2 else r.fallback())
+            page.route('**/svc/apv-file-put', svc)
+            pick_bad(page, file_('three.pdf', fixture('invoice-3p.pdf')), '今天上傳的照片太多了')
+            check(count(page) == '0/5 張', '★第 2 頁傳失敗 → 整份不加入（%s）' % count(page))
+            page.unroute('**/svc/apv-file-put')
+
+            # 離職紙本簽名照：上限 2
+            open_type(page, base, 'personnel')
+            page.check('#f-mode-other')
+            page.check('#f-sm-paper')
+            pick_bad(page, file_('three.pdf', fixture('invoice-3p.pdf')), '這份 PDF 有 3 頁，這裡最多還能加 2 張')
+            check(count(page) == '0/2 張', '紙本簽名照 3 頁 → 不收')
 
             # ── 格式大小說明 ──
             check_rules(page, base, 1280)

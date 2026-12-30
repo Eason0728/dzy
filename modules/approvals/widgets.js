@@ -52,8 +52,8 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
       <span class="apv-photo-count" data-role="photo-count"></span>
       ${hint ? `<span class="apv-photo-hint">${ctx.fmt.esc(hint)}</span>` : ''}
     </div>
-    <p class="field-hint" data-role="photo-rule">可上傳 JPG、PNG、HEIC 照片，最多 ${max} 張。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收 PDF 與影片。</p>
-    <input type="file" accept="image/*,.heic,.heif" multiple hidden data-role="photo-file">`;
+    <p class="field-hint" data-role="photo-rule">可上傳 JPG、PNG、HEIC 照片或 PDF，最多 ${max} 張（PDF 一頁算一張）。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收影片。</p>
+    <input type="file" accept="image/*,.heic,.heif,application/pdf,.pdf" multiple hidden data-role="photo-file">`;
   const list = wrap.querySelector('[data-role="photo-list"]');
   const countEl = wrap.querySelector('[data-role="photo-count"]');
   const input = wrap.querySelector('[data-role="photo-file"]');
@@ -73,19 +73,20 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     const files = Array.from(input.files || []);
     input.value = '';
     if (!files.length) return;
-    const room = max - items.length;
-    if (room <= 0) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
+    if (items.length >= max) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
     busy = true;
     draw();
-    for (const f of files.slice(0, room)) {
+    const onConvert = () => { countEl.textContent = '轉檔中…'; };
+    let over = false;
+    for (const f of files) {
+      if (items.length >= max) { over = true; break; }
       let r;
-      const onConvert = () => { countEl.textContent = '照片轉檔中…'; };
-      try { r = await pickAndUpload(f, { fetchFn, onConvert }); } catch (e) { r = { ok: false, error: e.apvError || 'file_invalid' }; }
-      if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText({ error: r.error }), 'danger'); continue; }
-      items.push({ id: r.id, previewUrl: r.previewUrl });
+      try { r = await pickAndUpload(f, { fetchFn, onConvert, room: max - items.length }); } catch (e) { r = { ok: false, error: e.apvError || 'file_invalid', data: e.apvData }; }
+      if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText(r), 'danger'); continue; }
+      items.push(...r.items.map((x) => ({ id: x.id, previewUrl: x.previewUrl })));
       draw();
     }
-    if (files.length > room) ctx.ui.toast(`最多 ${max} 張，多的沒收`, 'warn');
+    if (over) ctx.ui.toast(`最多 ${max} 張，多的沒收`, 'warn');
     busy = false;
     draw();
     changed();
