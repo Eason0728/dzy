@@ -58,6 +58,8 @@ const fmt = { datetime: (t) => String(t), esc, date };
 const { ok, done } = counter();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tick = () => sleep(25);
+/** 假照片檔：上傳前會看檔頭（photo.js），要有 size 與 slice */
+const fakeShot = () => ({ name: 'r.jpg', size: 3, slice: () => new Blob(['jpg']) });
 const TIMEOUT = { ok: false, error: '請求逾時，請稍後再試' };
 const UID = 'u-lost';
 
@@ -117,7 +119,7 @@ async function open(w, type) {
     el, q, all, stop,
     set(sel, v) { const x = q(sel); x.value = v; x.fire('input'); },
     async choose(sel) { const x = q(sel); x.parent.parent.querySelectorAll('input').forEach((i) => i.removeAttribute('checked')); x.attrs.set('checked', ''); x.fire('change'); await tick(); },
-    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [{ name: 'r.jpg' }]; x.value = ''; x.fire('change'); await tick(); },
+    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [fakeShot()]; x.value = ''; x.fire('change'); await tick(); },
     async click(sel) { q(sel).click(); await tick(); },
     async tab(t) { await p.click(`[data-type="${t}"]`); await tick(); },
     async send() { await p.click('[data-act="send"]'); await tick(); },
@@ -523,7 +525,7 @@ const { attachKey = () => '', pickAndUpload, __clearOriginals = () => {} } = awa
 const { filePrint } = await import('../modules/approvals/lib.js');
 const shot = async (p, tag, sel = '[data-role="photo-file"]') => {
   const x = p.q(sel);
-  x.files = [{ name: 'r.jpg', arrayBuffer: async () => new TextEncoder().encode(`original:${tag}`).buffer }];
+  x.files = [{ ...fakeShot(), arrayBuffer: async () => new TextEncoder().encode(`original:${tag}`).buffer }];
   x.value = ''; x.fire('change'); await tick();
 };
 const SHOOT = {
