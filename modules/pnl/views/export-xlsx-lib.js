@@ -96,6 +96,7 @@ function rowNote(r) {
   } else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
   else bits.push('自動：' + (r.source || '系統帶入'));
   if (r.estNote) bits.push(r.estNote);   // 庫存估計值（那個月沒有實際盤點）
+  if (r.sumNote && r.kind !== 'input') bits.push(r.sumNote);   // input 的已經在 r.note 裡
   if (r.miss) bits.push('還缺');
   return bits.join('；');
 }
