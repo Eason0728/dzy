@@ -282,7 +282,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - **一個人只有一個生效主店（2026-12-31）**：任何順序都不會有兩家 `confirmed`＋`home`。共用判斷 `clkHasOtherHome_`（本人在這家以外已有生效主店），會寫出生效主店的地方：
   - `clockOutboxDone_` 的 `add` 成功：`demote_old` 的單（調店、在主店建打卡帳號）照舊把別家降支援並進 `transfer_ask`；一般 `add` 單（新增同仁）成功時本人已有別家生效主店 → **保留現有主店**，這家的帳號寫成待確認（`support／created／suggested`，staff_log `map_held`），單子照樣 `done`、記下 `emp_id`、不進 `transfer_ask`。這家原本就有本人的列：`suggested` 維持待確認、改 `support` 與 `source=created`；`confirmed`（支援）維持原狀，只更新 `roster_active`。同仁已停用時照樣立刻補停用單，`expect.state` 用這一列當下的狀態。
     - 這列是 `rejected`（按「不對」在回填之前）：不管有沒有別家主店、有沒有 `demote_old`，都維持退回、不降別家、**不開停用單**（可能是別人的帳號），首頁 `unmapped` `reason:'rejected'` 提醒總部。
-  - `clockMapDecide`：指名主店而別家已有 → `home_exists`；沒指名 → 支援。`clkHireLink_`／`clkAdoptDup_`：不自動接（`has_home`）。
+  - `clockMapDecide`：總部指名主店而別家已有 → `home_exists`；總部沒指名 → 支援。店長：待確認列原本就猜成主店、別家已有生效主店 → `home_exists`、什麼都不改（同 2026-12-31 前，店長不能自己把人變成本店支援，要總部處理）；猜成支援的照舊可按「對」成為支援。`clkHireLink_`／`clkAdoptDup_`：不自動接（`has_home`）。
   - `clockSetHome`、`clkAfterConfirm_`：同一次把別家降支援。`clockCandidateCreate`：新編號、只有一家給主店。
   - **降別家之前先問 `clkCanMoveHome_`**（目標店已有本人的 `confirmed`，或別家本來就沒有生效主店）：`clkRecomputeRoles_`、`clkAfterConfirm_` 認領、`clkPromoteHome_`（調店、`add` 單、接上待確認）共用；不成立就都不動，不會讓人變成沒有生效主店。
   - `clkRecomputeRoles_`（每日、建對照、清除釘選）：推斷出來的那家還只是 `suggested`、別家已有生效主店時不動（不讓待確認的把生效主店擠掉）；確認後才照推斷換。
@@ -294,7 +294,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - **Fable 驗證補強**：(1) G2 的「送出中」只算 `running` 且 `lease_until` 未過期；lease 過期的 running 單視同 pending，不擋改綁／退回，且總部可重試或取消（`clockOutboxRetry`／`clockOutboxCancel` 的「卡住」條件含此情形）。(2) 送出中判斷不以對照列存在為前提：補償單 running 時，`clockMapDecide` confirm 與 `clockCandidateCreate` 都回 `job_open`。(3) 第一期 `staffImport`／`staffAdd`／`staffEdit` 改名同樣擋 `= + - @` 開頭（載入 StaffClock.gs 時）；`staffEdit` 改名對「單位有打卡或有未退回對照」的人上限 20（其餘維持 30，第一期匯入資料不受影響）。
 - **G9 actual_active**：`clockOutboxDone_` 的 result 對 deactivate／reactivate 可帶 `actual_active:boolean`（同步員讀到店端實際在職狀態）。與目標不同（deactivate 目標 false、reactivate 目標 true；`ok:true` 或 `error:'conflict'` 皆然）→ 單轉 `failed`（`last_error` 以 `conflict` 開頭）、對照 `roster_active` 照實寫、進 `outbox_failed`。一致則照常成功。
 - **G6 svcDirectory**：回**全部** staff（在職與停用都回，`active` 表狀態；沒有 confirmed 對照的人也在，`clocks` 只放 confirmed），回應多 `total`（筆數，＝`data.length`）與 `generated_at`（`yyyy-MM-dd HH:mm:ss`），佈告欄據此判斷名單完整。
-- `clockAlerts` 沒有新增頂層類別（前端不必新增列）：rejected 但打卡在職（本人已停用也列，2026-12-31）→ 併入 `unmapped`（多 `reason:'rejected'`、`emp_no`，總部才有）；離職者只有 suggested 對照 → 併入 `left_but_active`（多 `suggested:true`）；補償停用單（未完成）→ 併入 `outbox_failed`（多 `comp:true`、`reason`，總部才有，未完成就亮）。`counts` 另有 `rejected_active`、`left_suggested`、`compensations` 筆數。
+- `clockAlerts` 沒有新增頂層類別（前端不必新增列）：rejected 但打卡在職（總部連本人已停用的也列，2026-12-31；店長的件數不含已停用的，同以前）→ 併入 `unmapped`（多 `reason:'rejected'`、`emp_no`，總部才有）；離職者只有 suggested 對照 → 併入 `left_but_active`（多 `suggested:true`）；補償停用單（未完成）→ 併入 `outbox_failed`（多 `comp:true`、`reason`，總部才有，未完成就亮）。`counts` 另有 `rejected_active`、`left_suggested`、`compensations` 筆數。
 
 ## 3.11 主店判斷與店長可見範圍（未認領者，2026-10-14）
 第一期匯入的同仁在認領前 `staff.unit` 是空的。主店判斷統一走 `clkHomeStoreFor_`（build、decide、每日同步、調店共用）：
@@ -315,7 +315,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 ## 4. Hook（Staff.gs 內的小改動，沒有 StaffClock.gs 時自動略過）
 - `setupStaff` 結尾呼叫 `clkSetup_`（建三分頁＋staff 右側欄）。
 - `handleStaffList_` 呼叫 `clkDecorateStaffList_`。
-- `staffConfirm`／`unitApprove` 確認組織變更後呼叫 `clkAfterConfirm_(emp_no, 舊單位, 新單位, 操作者)`：舊單位非空、他已有 confirmed 對照、新單位有打卡才處理——新單位已有他的 confirmed 對照＝直接升主店（舊主店降 support、進 `transfer_ask`）；那家已有沒完成的 `add` 單（含 failed）＝沿用那張，補上 `demote_old`、failed 的重新排隊（2026-12-31）；都沒有＝開一張 `add` 單（`demote_old`）。第一次認領把單位從空填成某單位**不算調店**。
+- `staffConfirm`／`unitApprove` 確認組織變更後呼叫 `clkAfterConfirm_(emp_no, 舊單位, 新單位, 操作者)`：舊單位非空、他已有 confirmed 對照、新單位有打卡才處理——新單位已有他的 confirmed 對照＝直接升主店（舊主店降 support、進 `transfer_ask`）；那家已有沒完成的 `add` 單（含 failed）＝沿用那張，補上 `demote_old`、failed 的重新排隊並記 `requeued`（2026-12-31；同調店單撞同名不自動接；送出前本人已停用等原因送不出去 → 退回 `failed`、不取消，首頁提醒留著；總部按重試會清掉 `requeued`、照一般單）；都沒有＝開一張 `add` 單（`demote_old`）。第一次認領把單位從空填成某單位**不算調店**。
 
 ## 5. 已知限制與取捨（給前端／同步員知道）
 - 第一期退回認領／撤回認領（`stfClearClaim_`）原本會清掉組織四欄；已處理：有到職日（店長新增）或已有 confirmed 打卡對照的人，退回時保留 brand／unit／dept／title（`clkKeepOrgOnClear_`），p_* 與個資照清；一般同仁（113 人匯入）行為不變。

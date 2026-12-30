@@ -1186,8 +1186,8 @@ function handleClockMapDecide_(token, payload) {
     var hs = clkHomeStoreFor_(target, maps);
     role = (hs.store === store) ? 'home' : 'support';
   }
-  // 系統推算（含待確認列上原本猜的）的 home 不去搶已經生效的主店；只有總部明確指定 role 才會報 home_exists
-  if (!roleAsked && role === 'home' && clkHasOtherHome_(maps, emp, store)) role = 'support';
+  // 推算的 home 不去搶已經生效的主店 → 支援。待確認列上原本就猜成主店的，只有總部（沒指名角色）能這樣改；店長照舊報 home_exists，不能自己把人變成本店支援
+  if ((a.isHq ? !roleAsked : !(row && row.role)) && role === 'home' && clkHasOtherHome_(maps, emp, store)) role = 'support';
   if (role === 'home' && clkHasOtherHome_(maps, emp, store)) {
     return clkErr_('home_exists', CLK_MSG.HOME_EXISTS);
   }
@@ -1322,7 +1322,8 @@ function handleClockOutboxRetry_(token, payload) {
   if (!j) return clkErr_('no_job', CLK_MSG.NO_JOB);
   var stuck = clkJobStuck_(j, clkNowText_(new Date()));
   if (!stuck) return clkErr_('not_retryable', CLK_MSG.NOT_RETRYABLE);
-  var d = new Date();
+  var d = new Date(), ex = clkJson_(j.expect_json, {});
+  if (ex.requeued) { delete ex.requeued; j.expect_json = JSON.stringify(ex); }   // 總部親自按重試：照一般單
   j.state = 'pending'; j.tries = 0; j.next_at = clkNowText_(d); j.lease_until = ''; j.last_error = '';
   clkJobSave_(j, d);
   stfLog_(j.emp_no, 'outbox_retry', a.user.id, j.job_id);
@@ -1519,6 +1520,7 @@ function clockOutboxClaim_(now, limit, kinds) {
       if (!due) continue;
       var why = clkJobInvalid_(j, maps, staff, d);
       if (why) {
+        if (clkJson_(j.expect_json, {}).requeued) { j.state = 'failed'; j.last_error = why; clkJobSave_(j, d); continue; }   // 調店時從 failed 重排的單：退回 failed，首頁提醒照舊留著
         j.state = 'cancelled'; j.last_error = why; j.lease_until = ''; j.done_at = nowText;
         clkJobSave_(j, d);
         cancelled.push(j.job_id);
@@ -1609,8 +1611,8 @@ var CLK_AUTO_PAIR_WHY = {
   support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', state_unreadable: '排除清單讀不出來', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
 };
 
-/** 調店單（clkAfterConfirm_ 開的 add 單：有 demote_old、沒有 uid；總部「在主店建打卡帳號」的單有 uid，不算）。撞同名一律不自動接。 */
-function clkIsTransferAdd_(ex) { return !!ex.demote_old && !ex.uid; }
+/** 調店單（clkAfterConfirm_ 開的 add 單：有 demote_old、沒有 uid；總部「在主店建打卡帳號」的單有 uid，不算），或調店時從 failed 重排的原單（requeued）。撞同名一律不自動接。 */
+function clkIsTransferAdd_(ex) { return !!ex.demote_old && (!ex.uid || !!ex.requeued); }
 
 /** 自動接用的排除清單。沒有這個屬性或沒有 excluded＝空清單；讀壞（不是 JSON 物件、excluded 不是陣列）回 null＝一律不自動接。 */
 function clkAutoPairExcluded_() {
@@ -2694,8 +2696,9 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
     if (openAdd.length) {
       openAdd.forEach(function (j) {
         var ex = clkJson_(j.expect_json, {});
-        ex.demote_old = true; j.expect_json = JSON.stringify(ex);
-        if (j.state === 'failed') { j.state = 'pending'; j.tries = 0; j.next_at = clkNowText_(d); j.last_error = ''; }
+        ex.demote_old = true;
+        if (j.state === 'failed') { ex.requeued = true; j.state = 'pending'; j.tries = 0; j.next_at = clkNowText_(d); }   // requeued：送不出去就退回 failed（提醒不消失），撞同名也不自動接（同調店單）
+        j.expect_json = JSON.stringify(ex);
         clkJobSave_(j, d);
       });
       stfLog_(emp, 'transfer_add', 'system', '新單位 ' + newUnit + '；沿用 ' + openAdd.map(function (j) { return j.job_id; }).join('、'));
@@ -2901,7 +2904,7 @@ function handleClockAlerts_(token) {
   // 離職者只有待確認（suggested）對照、打卡端還在職 → 併入 left_but_active（suggested:true）；
   // 補償停用單（沒有生效對照的打卡帳號要被停掉）→ 併入 outbox_failed（comp:true，未完成就先亮紅燈）。前端不必新增類別
   var rejectedActive = maps.filter(function (m) {
-    return m.state === 'rejected' && m.roster_active === 'TRUE' && !!staff[m.emp_no] && mine(m.emp_no);   // 本人已停用也列：退回的帳號不會自動停，沒列就沒人知道
+    return m.state === 'rejected' && m.roster_active === 'TRUE' && !!staff[m.emp_no] && (a.isHq || clkStaffStatus_(staff[m.emp_no]) !== 'disabled') && mine(m.emp_no);   // 總部連本人已停用的也列：退回的帳號不會自動停，沒列就沒人知道
   });
   var leftSuggested = maps.filter(function (m) {
     var s = staff[m.emp_no];
