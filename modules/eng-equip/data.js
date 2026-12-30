@@ -20,6 +20,8 @@ const read = async (action, payload) => {
 /* ───────── 讀取 ───────── */
 /** 全部店：回 { stores[{siteKey,store,n,overdueN,soonN}], rows[] }（沒設備的店不在 stores 裡，畫面用 engExtMe.sites 補 0 台） */
 export const listStores = () => read('engEquipList', {});
+/** 全部店、含報廢的：只用來分辨「一台都沒登記」（保養到期頁是空的時候） */
+export const listAll = () => read('engEquipList', { include_retired: true });
 /** 一家店：回 { rows[] }（含報廢的，畫面分開放）。site 可以是 U:… 或 P:…（後端會歸戶） */
 export const listSite = (site) => read('engEquipList', { site, include_retired: true });
 /** 跨店到期：回 { stores, rows[] }，逾期在上、再來快到期，依下次保養日 */

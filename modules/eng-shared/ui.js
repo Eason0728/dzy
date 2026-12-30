@@ -572,7 +572,11 @@ export function fitFooter(root) {
   const tabsEl = document.querySelector('.m-tabs');
   const html = document.documentElement;
   const px = (n) => Math.round(n * 100) / 100 + 'px';
+  const viewNav = document.querySelector('[data-role="view-nav"]');
   function apply() {
+    // 電腦版的分頁列黏在最上面：量它的高度，讓黏在頂端的提示條接在下面（手機用平台的 --m-bar-h／--m-nav-h，不用量）
+    const top = viewNav && !isMobile() ? viewNav.getBoundingClientRect().height : 0;
+    if (top) root.style.setProperty('--eng-top', px(top)); else root.style.removeProperty('--eng-top');
     const nav = tabsEl ? tabsEl.getBoundingClientRect().height : 0;       // 電腦沒有底部四格，量到 0
     if (nav) root.style.setProperty('--eng-nav', px(nav)); else root.style.removeProperty('--eng-nav');
     const foot = root.querySelector('.eng-foot');
@@ -596,6 +600,7 @@ export function fitFooter(root) {
   if (typeof ResizeObserver === 'function') {
     ro = new ResizeObserver(apply);
     if (tabsEl) ro.observe(tabsEl);
+    if (viewNav) ro.observe(viewNav);
     const foot = root.querySelector('.eng-foot');
     if (foot) ro.observe(foot);
   }

@@ -29,6 +29,20 @@ export const countsText = (feat, c) => {
   return parts.length ? parts.join('、') : '沒有任何測試資料';
 };
 
+/**
+ * 每個功能「清除測試資料」實際會清掉哪些，用白話寫給按的人看。範圍以後端 EngExt.gs 的 ENG_EXT_FEATURES（purge 的表、bound 的檔案）為準，
+ * tables 給測試逐表對照：後端改了清除範圍，這裡沒跟著改測試會紅。
+ */
+export const PURGE_SCOPE = {
+  repair: { tables: ['eng_vendors', 'eng_repairs', 'eng_events'], gone: '廠商、報修單、報修的處理紀錄與備註、廠商報價，以及這些資料附的照片、影片和檔案', keep: '專長類別與提醒天數的設定、其他功能的資料' },
+  fee: { tables: ['eng_prices', 'eng_fees', 'eng_stmts'], gone: '單價表（先建好的品項也會清掉）、費用、對帳單，以及費用附的原始報價單和簽回報價單', keep: '付款期限天數的設定、其他功能的資料' },
+  equip: { tables: ['eng_equip', 'eng_events'], gone: '設備清冊裡的設備、保養紀錄，以及這些資料附的照片', keep: '設備類別與提醒天數的設定、廠商和報修單、其他功能的資料' }
+};
+const scopeHtml = (feat) => {
+  const s = PURGE_SCOPE[feat];
+  return s ? `<p class="eng-scope"><b>清除測試資料會清掉：</b>${s.gone}。</p><p class="eng-scope"><b>不會清：</b>${s.keep}。</p>` : '';
+};
+
 /** 提示條：這個功能還在測試階段時，每一頁、每個身分都看得到 */
 export const testBanner = (v) => (v && v.open !== false && !v.live ? '<p class="eng-test" role="status">測試中：現在輸入的資料之後會清掉</p>' : '');
 
@@ -42,21 +56,27 @@ export function panel(v, st, feat) {
     return U.card(head + `<div class="eng-pad eng-launch"><p><b>${d}</b></p><p class="eng-ln">清除測試資料與開始正式使用的按鈕已經收起來了，之後輸入的都是正式資料。</p><p class="eng-ln">${who}</p></div>`);
   }
   const lb = last(feat);
-  return U.card(head + `<div class="eng-pad eng-launch" data-launch>
+  // 預設收合；按過裡面的鈕（或有上一步的結果要看）才維持打開，不然重畫後結果會看不到
+  const open = st && (st.open || st.msg) ? ' open' : '';
+  const toggle = U.cardHead(`<span class="eng-launch-chev">${U.icon.chevron}</span><span>上線準備</span>`, '只有系統管理者看得到');
+  return U.card(`<details class="eng-launch-d"${open}><summary>${toggle}</summary><div class="eng-pad eng-launch" data-launch>
     <p><b>現在是測試階段</b>：輸入的資料之後會清掉。上線當天照下面兩步按：先清掉測試資料，再開始正式使用。</p>
+    ${scopeHtml(feat)}
     ${st && st.msg ? U.note(U.esc(st.msg), st.bad ? 'bad' : '') : ''}
     ${U.field('第一步　清除測試資料', U.input('purgeConfirm', { placeholder: `輸入「${PURGE_WORD}」` }), `為了防止按錯，要再輸入一次「${PURGE_WORD}」。清掉之後如果發現清錯了，可以按「復原這次清除」`)}
     ${U.btn('清除測試資料', 'live-purge', { kind: 'danger', block: true })}
     ${lb && lb.batch ? `<p class="eng-ln">上一次清掉了：${U.esc(countsText(feat, lb.purged))}</p>${U.btn('復原這次清除', 'live-undo', { kind: 'secondary', block: true, attrs: { 'data-batch': lb.batch } })}` : ''}
-    ${U.field('第二步　開始正式使用', U.input('goConfirm', { placeholder: `輸入「${LIVE_WORD}」` }), '還有測試資料沒清掉的話會擋下來。開始之後就不能再清除、也不能復原。')}
-    ${U.btn('開始正式使用', 'live-go', { kind: 'primary', block: true })}
-  </div>`);
+    ${U.field('第二步　開始正式使用', U.input('goConfirm', { placeholder: `輸入「${LIVE_WORD}」` }), '還有測試資料沒清掉的話會擋下來。')}
+    ${U.note('開始之後就不能再清除、也不能復原。', 'bad')}
+    ${U.btn('開始正式使用', 'live-go', { kind: 'danger', block: true })}
+  </div></details>`);
 }
 
 /** 按鈕處理；回 true 代表有處理。env：{ st, busy, confirm, rerender, reboot, feat } */
 export async function on(act, el, env) {
   if (act !== 'live-purge' && act !== 'live-undo' && act !== 'live-go') return false;
   if (env.busy) return true;
+  env.st.open = true;   // 正在用這一塊：重畫後維持打開
   const feat = env.feat;
   const box = el.closest('[data-launch]');
   const val = (name) => { const i = box && box.querySelector(`[name="${name}"]`); return i ? String(i.value || '').trim() : ''; };

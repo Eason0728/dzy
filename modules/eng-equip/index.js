@@ -8,7 +8,7 @@
 'use strict';
 
 import { STYLE } from '../eng-shared/style.js';
-import { EXT_STYLE } from '../eng-shared/ext-style.js';
+import { EXT_STYLE, TEST_BAR_STYLE } from '../eng-shared/ext-style.js';
 import * as U from '../eng-shared/ui.js';
 import * as C from '../eng-shared/calc.js';
 import * as F from '../eng-shared/files.js';
@@ -32,7 +32,7 @@ function runCleanup() {
   cleanup.forEach((fn) => { try { fn(); } catch (_) { /* 關不掉就算了 */ } });
   cleanup = [];
 }
-const STYLES = [STYLE, EXT_STYLE, EQUIP_STYLE].join('\n');
+const STYLES = [STYLE, EXT_STYLE, EQUIP_STYLE, TEST_BAR_STYLE].join('\n');
 
 /** 報修功能對這個人開著（設備卡上的報修紀錄才做成連結） */
 const repairOpen = (v) => { const f = v && v.me && v.me.features && v.me.features.repair; return !!(f && f.inited && f.open); };
@@ -61,7 +61,10 @@ async function render(el, ctx, force) {
     html = out.html; formAfter = out.after;
   } else if (viewId === 'due') {
     const d = await D.listDue();
-    html = d ? S.duePage(v, d) : S.readFail('保養到期', D.lastError);
+    // 沒有要保養的：再讀一次全部（含報廢），分得出「一台都沒登記」跟「都還沒到期」。讀不到就照舊講沒有要保養的
+    let noEquip = false;
+    if (d && !(d.rows || []).length) { const all = await D.listAll(); noEquip = !!all && !(all.stores || []).length; }
+    html = d ? S.duePage(v, d, { noEquip }) : S.readFail('保養到期', D.lastError);
   } else if (params.id) {
     const d = await D.getEquip(params.id);
     if (!d) html = D.lastError && D.lastError.code === 'not_found' ? U.backRow('設備清冊', C.goAttr({ _view: 'stores' })) + U.empty('找不到這台設備', '可能已經被清除了，回清單看看') : S.readFail('設備', D.lastError);

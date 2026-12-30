@@ -146,8 +146,9 @@ export function storePage(v, data, o) {
   const soon = active.filter((r) => r.dueLevel === 'today' || r.dueLevel === 'soon').length;
   const head = U.headline(E(o.name), [rows.length ? `${active.length} 台使用中${retired.length ? `・${retired.length} 台已報廢` : ''}` : ''], [overdue ? U.bad(`${overdue} 台保養逾期`) : '', soon ? U.tag(`${soon} 台快到期`, 'warn') : ''].filter(Boolean));
   if (!rows.length) {
+    // 空白狀態只留中間這一顆新增鈕（不再放底部那一列）
     return U.backRow('全部店', GO({ _view: 'stores' })) + head
-      + U.empty('還沒登記設備', '把這家店的消防、濾水設備登記進來，快到保養日時首頁會提醒你', U.btn('新增設備', 'eq-new', { kind: 'primary' })) + addBtn;
+      + U.empty('還沒登記設備', '把這家店的消防、濾水設備登記進來，快到保養日時首頁會提醒你', U.btn('新增設備', 'eq-new', { kind: 'primary' }));
   }
   const groups = groupByCat(active).map((g) => U.card(U.cardHead(E(g.catName), `${g.rows.length} 台`) + g.rows.map((r) => equipRow(r, { today: v.today })).join(''))).join('');
   const retiredBlock = retired.length
@@ -162,13 +163,17 @@ export function storePage(v, data, o) {
 
 /* ───────────────────────── Q2 保養到期（跨店） ───────────────────────── */
 
-/** data：engEquipList（due=due）的 data：逾期在上、再來今天與 N 天內到期，後端已依下次保養日排好 */
-export function duePage(v, data) {
+/** data：engEquipList（due=due）的 data：逾期在上、再來今天與 N 天內到期，後端已依下次保養日排好。o.noEquip＝一台設備都沒登記 */
+export function duePage(v, data, o) {
   const rows = data.rows || [];
   const days = Number(v.settings && v.settings.equipRemindDays) || 14;
   const late = rows.filter((r) => r.dueLevel === 'overdue');
   const soon = rows.filter((r) => r.dueLevel !== 'overdue');
   if (!rows.length) {
+    if (o && o.noEquip) {
+      return U.pageTitle('保養到期') + U.empty('還沒登記設備', '先到設備清冊把各店的設備登記進來，逾期或快到保養日的才會列在這裡',
+        U.btn('到設備清冊', 'go', { kind: 'primary', attrs: GO({ _view: 'stores' }) }));
+    }
     return U.pageTitle('保養到期') + U.empty(`最近 ${days} 天沒有要保養的設備`, '逾期或快到保養日的設備，會列在這裡，首頁也會提醒');
   }
   const block = (title, list) => (list.length ? U.label(E(title), `${list.length} 台`) + U.card(list.map((r) => equipRow(r, { showStore: true, today: v.today })).join('')) : '');
