@@ -236,12 +236,13 @@ export function loadUnsure(storage, userId, type, keepCid) {
       return null;
     }
     const k = v.k && typeof v.k === 'object' ? v.k : {};   // 檔號 → 照片識別：草稿帶回來的照片沒有重傳，重開頁後靠它認
-    return { cid: v.cid, fp: String(v.fp || ''), att: typeof v.att === 'string' ? v.att : undefined, k };   // att 沒有＝舊版記號，不知道那次附了哪些照片
+    const got = typeof v.got === 'string' ? v.got : undefined;   // 有值＝已經確認原單收到了（值是單號，可能是空字串）
+    return { cid: v.cid, fp: String(v.fp || ''), att: typeof v.att === 'string' ? v.att : undefined, k, got };   // att 沒有＝舊版記號，不知道那次附了哪些照片
   } catch (e) { return null; }
 }
-export function saveUnsure(storage, userId, type, cid, fp, att, k) {
+export function saveUnsure(storage, userId, type, cid, fp, att, k, got) {
   if (!storage || !userId) return;
-  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, att, k, at: Date.now() })); } catch (e) { /* ignore */ }
+  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, att, k, got, at: Date.now() })); } catch (e) { /* ignore */ }
 }
 /** 給 cid＝只清那一筆的記號（別筆的不動）；不給＝整個清掉 */
 export function clearUnsure(storage, userId, type, cid) {

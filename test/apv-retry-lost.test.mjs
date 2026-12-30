@@ -176,6 +176,9 @@ const newReceipt = async (p) => { await p.photo(ITEM_PHOTO); await sleep(700); }
 const photoWarns = (w) => w.dialogs.filter((d) => d.title === '照片沒有送出');
 const photoAsks = (w) => w.dialogs.filter((d) => d.title === '請確認原單的照片');
 const HOW = '還沒有人簽過可以撤回重送，已經有人簽過請簽核人退回。';
+const NEW_ONE = '我查過了，這是新的一筆';
+const OTHER = `如果這次是另一筆，不要撤回原單，回送單頁點同一種單，按「${NEW_ONE}」再填。`;
+const CLEARED = '這次填的內容會清掉，要重填。';
 /** 分不出原單收到哪一次時的開頭：「可能」沒送出，不斷定、也不讓人以為送到了 */
 const MAYBE = (id) => `畫面上這份可能沒有送出。系統分不出原單 ${id} 收到的是哪一次的內容。`;
 /** 內容分不出來時，畫面任何一處都不可以斷定「沒有送出」（「可能沒有送出」、「上次不確定有沒有送出」不算） */
@@ -185,7 +188,7 @@ const storedFiles = (w, i = 0) => JSON.parse((rowsOf(w.app, 'apv_revisions')[i] 
 function warned(w, tag) {
   const id = w.forms()[0].id;
   const d = photoWarns(w);
-  ok(d.length === 1 && !photoAsks(w).length && d[0].text === `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。要換照片請到那張單處理：${HOW}`, `★${tag}：講明已收到、照片沒送出、原單是舊照片、怎麼換`, [d, w.toasts]);
+  ok(d.length === 1 && !photoAsks(w).length && d[0].text === `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。${OTHER}同一筆要換照片才到那張單處理：${HOW}${CLEARED}`, `★${tag}：講明已收到、照片沒送出、原單是舊照片、怎麼換、另一筆怎麼開`, [d, w.toasts]);
   ok(!sentOk(w).length, `★${tag}：沒有一般的「已送出」`, w.toasts);
   ok(w.forms().length === 1, `${tag}：沒有多開一張`, w.forms().length);
 }
@@ -193,7 +196,7 @@ function warned(w, tag) {
 function asked(w, tag) {
   const id = w.forms()[0].id;
   const d = photoAsks(w);
-  ok(d.length === 1 && !photoWarns(w).length && d[0].text === `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認；照片不對的話：${HOW}`, `★${tag}：請他到原單確認照片、不斷定沒送出`, [w.dialogs, w.toasts]);
+  ok(d.length === 1 && !photoWarns(w).length && d[0].text === `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認。${OTHER}同一筆而照片不對的話：${HOW}${CLEARED}`,`★${tag}：請他到原單確認照片、不斷定沒送出`, [w.dialogs, w.toasts]);
   ok(!sentOk(w).length && w.forms().length === 1, `${tag}：沒有一般的「已送出」、沒有多開一張`, [w.toasts, w.forms().length]);
 }
 async function relogin(w, p, type) { purgeLogoutDrafts(localStorage, UID); p.stop(); return open(w, type); }
@@ -206,8 +209,13 @@ async function refill(amount, o = {}) {
   return { w, p };
 }
 
+/** 每一段各自跑：中途丟例外（例如舊程式沒有那顆按鈕）記一條失敗、繼續跑後面的 */
+async function scenario(fn) {
+  try { await fn(); } catch (e) { ok(false, '這一段中途丟例外，後面的檢查沒跑', String((e && e.stack) || e).slice(0, 300)); }
+}
+
 // ===== A：重附照片再送 =====
-{
+await scenario(async () => {
   let { w, p } = await lost('travel');
   const first = w.sent[0].body.items[0].file;
   p = await p.reload('travel');
@@ -226,8 +234,8 @@ async function refill(amount, o = {}) {
   await p.click('[data-act="forget-unsure"]');
   await p.send();
   ok(w.forms().length === 2 && sentOk(w).length === 1, 'A・差旅：按「我查過了，這是新的一筆」才開新的', [w.forms().length, w.toasts, p.msg()]);
-}
-{
+});
+await scenario(async () => {
   // 回應回來前切到別的單種
   let { w, p } = await lost('travel');
   p = await p.reload('travel');
@@ -237,21 +245,21 @@ async function refill(amount, o = {}) {
   await p.tab('unitpay');
   w.held.shift()(); await sleep(60);
   warned(w, 'A・差旅送出中切走');
-}
-{
+});
+await scenario(async () => {
   let { w, p } = await refill('8600');
   await p.send();
   warned(w, 'A・單位請款重登、同內容換單據');
-}
-{
+});
+await scenario(async () => {
   let { w, p } = await refill('8600');
   w.plan = ['hold'];
   await p.send();
   await p.tab('advance');
   w.held.shift()(); await sleep(60);
   warned(w, 'A・單位請款送出中切走');
-}
-{
+});
+await scenario(async () => {
   // 第二次又逾時 → 鎖住畫面重送
   let { w, p } = await refill('8600');
   w.plan = ['lost'];
@@ -260,8 +268,8 @@ async function refill(amount, o = {}) {
   await sleep(100);
   asked(w, 'A・單位請款鎖住畫面重送');   // 送過兩組照片：第一次有沒有到，畫面分不出來
   ok(w.navs[w.navs.length - 1] === 'mine' && draft('unitpay') === null && marker('unitpay') && marker('unitpay').cid === w.sent[0].client_id, 'A・鎖住畫面：回我的單、清草稿，記號留著', [w.navs, draft('unitpay'), marker('unitpay')]);
-}
-{
+});
+await scenario(async () => {
   // 鎖住後又重新整理（照片不在草稿裡，只剩那次送的檔號）
   let { w, p } = await refill('8600');
   w.plan = ['lost'];
@@ -270,8 +278,8 @@ async function refill(amount, o = {}) {
   await p.send();
   await sleep(100);
   asked(w, 'A・單位請款鎖住後重新整理再重送');
-}
-{
+});
+await scenario(async () => {
   // 人事異動的紙本簽名照
   const paper = async (p) => {
     await p.choose('#f-mode-other'); await p.choose('#f-sm-paper');
@@ -286,10 +294,39 @@ async function refill(amount, o = {}) {
   await paper(p);
   await p.send();
   warned(w, 'A・人事紙本簽名照重附');
-}
+});
+
+// ===== 照片提醒後照著提醒做：開得了第二張、第一張還在 =====
+for (const type of ['travel', 'personnel']) await scenario(async () => {
+  // 第一次後端已收、回應丟掉 → 重開 → 同內容換一張照片 → 送出 → 照片提醒 → 回送單頁按那顆鈕 → 第二張
+  const fill = async (p, w) => {
+    if (type === 'travel') return p.q('[data-role="tv-item"]') ? newReceipt(p) : fillTravel(p, w);   // 草稿帶回來的只要重附收據
+    await p.choose('#f-mode-other'); await p.choose('#f-sm-paper'); p.set('#f-subject', 'DZY927'); fillLeave(p); await p.photo();
+  };
+  let { w, p } = await start(type, type === 'personnel' ? { who: HR } : {});
+  await fill(p, w); await sleep(450);
+  w.plan = ['lost'];
+  await p.send();
+  ok(p.note().includes('不確定有沒有成功') === false, `${type}：送出當下的畫面沒有那行提示`, p.note());
+  p = await p.reload(type);
+  ok(p.note().includes('上次有一筆送出後不確定有沒有成功'), `${type}・真的不確定時：照舊寫不確定`, p.note());
+  await fill(p, w); await sleep(450);
+  await p.send();
+  const first = w.forms()[0];
+  warned(w, `${type}・照片提醒`);
+  p = await p.reload(type);
+  const btn = p.q('[data-act="forget-unsure"]');
+  ok(p.note().includes(`上次那筆已收到（單號 ${first.id}）。要送的是另一筆，請先按`) && !p.note().includes('不確定'), `★${type}・提醒後回送單頁：寫「已收到」與單號`, p.note());
+  ok(btn && btn.textContent.trim() === NEW_ONE && photoWarns(w)[0].text.includes(`「${btn.textContent.trim()}」`), `★${type}・提醒裡的鈕名跟畫面上逐字相同`, [btn && btn.textContent, photoWarns(w)[0].text]);
+  await p.click('[data-act="forget-unsure"]');
+  await fill(p, w); await sleep(450);
+  await p.send();
+  ok(w.forms().length === 2 && w.forms()[0].id === first.id && w.forms()[0].status === first.status && sentOk(w).length === 1 && sentOk(w)[0].includes(w.forms()[1].id),
+    `★${type}・按了之後開得了第 2 張、第 1 張還在`, [w.forms().map((f) => [f.id, f.status]), w.toasts, p.msg()]);
+});
 
 // ===== B：單位請款填的是另一筆，又逾時，鎖住畫面重送 =====
-for (const second of ['lost', 'drop']) {
+for (const second of ['lost', 'drop']) await scenario(async () => {
   const tag = `B・第二次${second === 'lost' ? '回應遺失' : '沒送到'}`;
   let { w, p } = await refill('1234');
   w.plan = [second];
@@ -315,8 +352,8 @@ for (const second of ['lost', 'drop']) {
     await sleep(100);
   }
   ok(J(w.forms().map((f) => f.amount)) === J([8600, 1234]), `★${tag}：「另送一張」後第二筆真的建單`, [w.forms().map((f) => f.amount)]);
-}
-{
+});
+await scenario(async () => {
   // 第二次回應回來前切走
   let { w, p } = await refill('1234');
   w.plan = ['hold'];
@@ -325,8 +362,8 @@ for (const second of ['lost', 'drop']) {
   w.held.shift()(); await sleep(60);
   const d = draft('unitpay');
   ok(!sentOk(w).length && d && d.batch[0].status === 'conflict' && w.toasts.some((t) => t.includes('未送出')), '★B・送出中切走：不顯示已送出、草稿留著', [w.toasts, d]);
-}
-{
+});
+await scenario(async () => {
   // 鎖住的草稿放超過一天：記號不能丟
   let { w, p } = await refill('1234');
   w.plan = ['lost'];
@@ -336,10 +373,10 @@ for (const second of ['lost', 'drop']) {
   await p.send();
   await sleep(100);
   ok(!w.toasts.some((t) => /^已送出/.test(t)) && draft('unitpay') && draft('unitpay').batch[0].status === 'conflict', '★B・超過 24 小時才重送：仍不當成已送出', [w.toasts, draft('unitpay')]);
-}
+});
 
 // ===== 分不出來就不可以斷定「沒有送出」：第一次其實沒送到，後端那張就是後來這次的 =====
-{
+await scenario(async () => {
   // 單位請款：沒送到 → 登出重登改金額 → 收下但逾時 → 重送
   let { w, p } = await lost('unitpay', {}, 'drop');
   p = await relogin(w, p, 'unitpay');
@@ -354,8 +391,8 @@ for (const second of ['lost', 'drop']) {
   ok(!denies(w, p).length && p.text().includes(MAYBE(w.forms()[0].id)) && p.q('[data-act="send"]').textContent.trim() === '請先比對原單', '★V1：重新整理後仍是「請比對」', [denies(w, p), p.text().slice(-400)]);
   await p.click('[data-act="drop-entry"]');
   ok(w.confirms[w.confirms.length - 1] === `放棄這筆？畫面上這份不會再送，原單 ${w.forms()[0].id} 不受影響。原單內容跟這份一樣才放棄；不一樣請按取消，改按「另送一張」。`, '★V1：放棄確認框提醒一樣才放棄', w.confirms);
-}
-{
+});
+await scenario(async () => {
   // 單位請款照片：沒送到 → 登出重登（同內容、重附）→ 收下但逾時 → 重送
   let { w, p } = await lost('unitpay', {}, 'drop');
   p = await relogin(w, p, 'unitpay');
@@ -366,8 +403,8 @@ for (const second of ['lost', 'drop']) {
   await sleep(100);
   ok(J(storedFiles(w)) === J(w.sent[1].files), 'V2・單位請款：原單存的其實就是這次的照片', [storedFiles(w), w.sent[1].files]);
   asked(w, 'V2・單位請款沒送到後重附');
-}
-{
+});
+await scenario(async () => {
   // 差旅照片：沒送到 → 重新整理重附 → 收下但逾時 → 同畫面重送
   let { w, p } = await lost('travel', {}, 'drop');
   p = await p.reload('travel');
@@ -377,8 +414,8 @@ for (const second of ['lost', 'drop']) {
   await p.send();
   ok(J(storedFiles(w)) === J([w.sent[1].body.items[0].file]), 'V2・差旅：原單存的其實就是這次的收據', storedFiles(w));
   asked(w, 'V2・差旅沒送到後重附');
-}
-for (const type of ['personnel', 'travel']) {
+});
+for (const type of ['personnel', 'travel']) await scenario(async () => {
   // 沒送到 → 同畫面改內容 → 收下但逾時 → 重送
   let { w, p } = await lost(type, {}, 'drop');
   if (type === 'travel') { p.set('[data-f="desc"]', '改過的事由'); await sleep(700); } else p.set('#f-reason', '改過的原因');
@@ -392,10 +429,10 @@ for (const type of ['personnel', 'travel']) {
   ok(w.forms().length === 1 && !sentOk(w).length && d.title === '請先比對原單' && d.text.startsWith(MAYBE(w.forms()[0].id)) && d.text.includes(fields) && d.text.includes(HOW) && J(d.actions) === J(['留在這裡', '去看原單']) && J(d.primary) === J(['去看原單']),
     `★V3・${type}：請他比對原單`, [w.toasts, d]);
   ok(p.msg() === `${MAYBE(w.forms()[0].id)}請到那張單比對。` && !denies(w, p).length, `★V3・${type}：訊息列同步、不斷定沒送出`, [p.msg(), denies(w, p)]);
-}
+});
 
 // ===== 兩個請求同時在路上：後回來的那個不能把對方的指紋撤掉 =====
-for (const amounts of [['1234', '555'], ['1234', '1234']]) {
+for (const amounts of [['1234', '555'], ['1234', '1234']]) await scenario(async () => {
   // 第一次沒送到 → 重登填 1234（請求卡住）→ 切走再回來（舊請求還在路上）再送一次（收下但逾時）→ 卡住的那個才回來
   const tag = `並行・後送${amounts[1]}`;
   let { w, p } = await lost('unitpay', {}, 'drop');
@@ -415,10 +452,10 @@ for (const amounts of [['1234', '555'], ['1234', '1234']]) {
   ok(J(w.forms().map((f) => f.amount)) === J([Number(amounts[1])]), `${tag}：原單就是後送的那一份`, w.forms().map((f) => f.amount));
   if (amounts[0] !== amounts[1]) ok(!denies(w, p).length && p.text().includes(MAYBE(w.forms()[0].id)), `★${tag}：不可斷定沒送出`, [denies(w, p), p.text().slice(-400)]);
   else ok(!denies(w, p).length, `★${tag}：不可斷定沒送出`, [denies(w, p), w.toasts]);
-}
+});
 
 // ===== 確定的情況仍講斷定的句子 =====
-{
+await scenario(async () => {
   // 這次的內容以前從沒送過（回應直接回來）
   let { w, p } = await refill('1234');
   w.answers = ['ok', null];
@@ -427,16 +464,16 @@ for (const amounts of [['1234', '555'], ['1234', '1234']]) {
   w.answers = ['ok', null];
   await p.send();
   ok(lastDialog(w).title === '上次那筆已經收到' && lastDialog(w).text.includes('沒有送出'), '★確定沒送到：留在這裡再按一次，仍判得出來', lastDialog(w));
-}
-{
+});
+await scenario(async () => {
   // 同畫面移除收據、換一張
   let { w, p } = await lost('travel');
   await p.click('[data-role="tv-item"] [data-remove="0"]');
   await newReceipt(p);
   await p.send();
   warned(w, '確定沒送到・差旅同畫面換收據');
-}
-{
+});
+await scenario(async () => {
   // 照片提醒回來時人已經離開：回來重送仍判得出「沒送出」
   let { w, p } = await refill('8600');
   w.plan = ['hold'];
@@ -448,15 +485,15 @@ for (const amounts of [['1234', '555'], ['1234', '1234']]) {
   await p.send();
   await sleep(100);
   warned(w, '確定沒送到・離開頁面後回來重送');
-}
+});
 
 // ===== 正常的重送不能變差 =====
-{
+await scenario(async () => {
   let { w, p } = await lost('travel');
   await p.send();
   ok(w.sent[1].retry === true && w.forms().length === 1 && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && !photoWarns(w).length, '正常・差旅同畫面原樣再送：上次就收到了、不提照片', [w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
-}
-for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async (p) => p.reload('unitpay')]]) {
+});
+for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async (p) => p.reload('unitpay')]]) await scenario(async () => {
   let { w, p } = await lost('unitpay');
   p = await away(p);
   await p.send();
@@ -464,14 +501,14 @@ for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async
   ok(w.forms().length === 1 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length && draft('unitpay') === null && marker('unitpay') === null,
     `正常・單位請款鎖住畫面${how}重送：已送出、不多一張`, [w.toasts, w.forms().length, p.msg()]);
   ok(w.sent[w.sent.length - 1].retry === true, `單位請款鎖住畫面${how}重送：帶 retry`, w.sent.map((x) => x.retry));
-}
-{
+});
+await scenario(async () => {
   let { w, p } = await lost('unitpay', {}, 'drop');
   await p.send();
   await sleep(100);
   ok(w.forms().length === 1 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length, '正常・第一次沒送到：重送建一張', [w.toasts, p.msg()]);
-}
-{
+});
+await scenario(async () => {
   // 上線前留下的記號（沒有附件指紋）：鎖住後重新整理再送，沒重附照片就不要講照片
   let { w, p } = await lost('unitpay');
   const m = marker('unitpay'); delete m.att; mem.set(`dzy.u.${UID}.apv_unsure_unitpay`, J(m));
@@ -479,7 +516,7 @@ for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async
   await p.send();
   await sleep(100);
   ok(J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length, '正常・舊版記號：照常已送出', [w.toasts, w.dialogs.map((d) => d.title)]);
-}
+});
 
 // ===== 照片認內容，不認檔號：重附同一張＝回原單 =====
 const { attachKey = () => '', pickAndUpload, __clearOriginals = () => {} } = await import('../modules/approvals/photo.js');
@@ -501,7 +538,7 @@ async function shootLost(type, plan = 'lost') {
   await p.send();
   return { w, p };
 }
-for (const type of ['unitpay', 'personnel']) {
+for (const type of ['unitpay', 'personnel']) await scenario(async () => {
   for (const tag of ['A', 'B']) {
     let { w, p } = await shootLost(type);
     __clearOriginals();   // 重開頁面：上次的照片識別只剩記號裡那份
@@ -513,8 +550,8 @@ for (const type of ['unitpay', 'personnel']) {
     if (tag === 'A') ok(w.forms().length === 1 && sentOk(w).length === 1 && !photoWarns(w).length && !photoAsks(w).length && marker(type) === null, `★${type}・重附同一張：回原單、不提照片`, [w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
     else warned(w, `${type}・重附另一張`);
   }
-}
-{
+});
+await scenario(async () => {
   // 鎖住那一筆沒帶照片可比：沿用那次記的照片識別（重開頁面後也一樣）
   let { w, p } = await shootLost('unitpay');
   __clearOriginals();
@@ -522,8 +559,8 @@ for (const type of ['unitpay', 'personnel']) {
   await p.send();
   await sleep(100);
   ok(w.sent[w.sent.length - 1].files.length === 0 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length && !photoAsks(w).length, '★重開頁面後鎖住那筆重問：不提照片', [w.sent.map((x) => x.files), w.toasts, w.dialogs.map((d) => d.title)]);
-}
-{
+});
+await scenario(async () => {
   // PDF 一個檔多頁：每一頁要分得出來，刪不同頁不能算成一樣
   let n = 0;
   const canvasOf = (width, height) => ({ width, height, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 10 }) });
@@ -535,7 +572,7 @@ for (const type of ['unitpay', 'personnel']) {
   ok(a.length === 3 && new Set(a.map(attachKey)).size === 3 && a.every((id, i) => attachKey(id) && attachKey(id) === attachKey(b[i])), 'PDF：三頁各有各的識別；重傳同一檔，同一頁識別相同', [a.map(attachKey), b.map(attachKey)]);
   const print = (ids) => filePrint(ids, attachKey);
   ok(print([b[0], b[1]]) !== print([a[0], a[2]]) && print([b[1], b[0]]) === print([a[0], a[1]]), '★PDF：刪第二頁跟刪第三頁算不一樣；同樣兩頁換順序算一樣', [print([b[0], b[1]]), print([a[0], a[2]])]);
-}
+});
 
 // ===== 兩個分頁：記號被另一個分頁蓋掉，改過內容再送不能顯示「已送出」 =====
 const fillRaise = async (p, pay = '32000') => {
@@ -547,7 +584,7 @@ const TABS = {
   raise: { o: { who: HR }, fill: fillRaise, reason: '32000', changed: '33000', other: '34000' },
   paper: { o: { who: HR }, fill: async (p, v) => { await p.choose('#f-mode-other'); await p.choose('#f-sm-paper'); p.set('#f-subject', 'DZY927'); fillLeave(p, v); if (!p.all('[data-role="photo-list"] img').length) await shot(p, 'A'); }, reason: '第一版原因', changed: '改過的原因', other: '另一分頁' }
 };
-for (const [name, T] of Object.entries(TABS)) {
+for (const [name, T] of Object.entries(TABS)) await scenario(async () => {
   for (const b of ['ok', 'lost']) for (const how of ['changed', 'same']) {
     const w = world(T.o);
     const a = await open(w, 'personnel');
@@ -566,8 +603,8 @@ for (const [name, T] of Object.entries(TABS)) {
     ok(!sentOk(w).length && d.title === '請先比對原單' && a.msg().startsWith('畫面上這份可能沒有送出。') && w.sent[w.sent.length - 1].retry === true,
       `★兩分頁・${name}・B 送${b}・A ${how === 'changed' ? '改過' : '原樣'}重送：請他比對原單`, [w.toasts, d, a.msg()]);
   }
-}
-{
+});
+await scenario(async () => {
   // 後端確定沒收到之後同畫面再送：不算「記號不見了」，照常已送出
   const w = world({});
   const p = await open(w, 'personnel');
@@ -576,7 +613,7 @@ for (const [name, T] of Object.entries(TABS)) {
   await p.send();
   await p.send();
   ok(w.forms().length === 1 && sentOk(w).length === 1 && w.sent[1].retry === undefined, '正常・確定沒收到後再送：照常已送出', [w.toasts, w.sent.map((x) => x.retry), p.msg()]);
-}
+});
 
 // ===== 送出中切走再切回、改內容再按 =====
 const WAIT = '上一次送出還在等回應，請等結果出來再按；這次按的沒有送出任何東西。';
@@ -599,7 +636,7 @@ async function inflight(type, step = 'hold') {
   if (type === 'travel') await sleep(700);
   return { w, p };
 }
-for (const type of ['personnel', 'travel']) {
+for (const type of ['personnel', 'travel']) await scenario(async () => {
   const T = INFLIGHT[type];
   {
     const { w, p } = await inflight(type);
@@ -638,13 +675,13 @@ for (const type of ['personnel', 'travel']) {
     w.held.shift()(); await sleep(100);
     ok(sentOk(w).length === 1 && !w.toasts.some((t) => t.includes('修改前')), `正常・切回來沒改・${type}：照舊已送出`, w.toasts);
   }
-}
-{
+});
+await scenario(async () => {
   // 切回來重填一模一樣的：照舊已送出
   const { w, p } = await inflight('personnel');
   await INFLIGHT.personnel.fill(p); await sleep(450);
   w.held.shift()(); await sleep(100);
   ok(sentOk(w).length === 1 && !w.toasts.some((t) => t.includes('修改前')), '正常・切回來重填一樣的：照舊已送出', w.toasts);
-}
+});
 done();
 process.exit(0);

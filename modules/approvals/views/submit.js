@@ -43,9 +43,14 @@ const KEEP_TYPES = ['advance', 'unitpay'];
 /** 原單的內容或照片不對時怎麼辦 */
 const FIX_HOW = '還沒有人簽過可以撤回重送，已經有人簽過請簽核人退回。';
 /** 上次就收到、這次附的照片：diff＝一定沒有送到原單上；unsure＝分不出原單收的是哪一次的 */
+/** 送單頁那行「放掉記號、開新的一筆」的按鈕字；提醒裡叫人按它，兩邊要逐字相同 */
+const FORGET_LABEL = '我查過了，這是新的一筆';
+/** 手上這次如果是另一筆：不能讓人照著「撤回重送」把第一筆撤掉。kept＝畫面上的內容沒有被清掉（送出中切回來改過） */
+const otherOne = (kept) => `如果這次是另一筆，不要撤回原單${kept ? '（畫面上的內容還在）' : `，回送單頁點同一種單，按「${FORGET_LABEL}」再填`}。`;
+const CLEARED = (kept) => (kept ? '' : '這次填的內容會清掉，要重填。');
 const PHOTO_NOTE = {
-  diff: { title: '照片沒有送出', text: (id) => `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。要換照片請到那張單處理：${FIX_HOW}` },
-  unsure: { title: '請確認原單的照片', text: (id) => `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認；照片不對的話：${FIX_HOW}` }
+  diff: { title: '照片沒有送出', text: (id, kept) => `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。${otherOne(kept)}同一筆要換照片才到那張單處理：${FIX_HOW}${CLEARED(kept)}` },
+  unsure: { title: '請確認原單的照片', text: (id, kept) => `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認。${otherOne(kept)}同一筆而照片不對的話：${FIX_HOW}${CLEARED(kept)}` }
 };
 /** 內容送過不只一種、分不出原單收到哪一次：不可以斷定沒送出，也不能讓人以為送到了 */
 const maybeText = (id) => `畫面上這份可能沒有送出。系統分不出原單 ${id || '（單號見「我的單」）'} 收到的是哪一次的內容。`;
@@ -746,7 +751,10 @@ export function mountSubmit(el, ctx) {
       else note.textContent = '填到一半離開也沒關係，內容會自動存成草稿（照片要重新附）。';
     }
     if (type === 'personnel') note.textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
-    if (mark && !batch) note.insertAdjacentHTML('beforeend', '<span data-role="unsure-note"> 上次有一筆送出後不確定有沒有成功，送出前請先到「我的單」確認。<button type="button" class="apv-link" data-act="forget-unsure">我查過了，這是新的一筆</button></span>');
+    if (mark && !batch) {   // got 有值＝已經確認上次那筆收到了（照片提醒過），不能再說不確定
+      const why = mark.got === undefined ? '上次有一筆送出後不確定有沒有成功，送出前請先到「我的單」確認。' : `上次那筆已收到${mark.got ? `（單號 ${esc(mark.got)}）` : ''}。要送的是另一筆，請先按`;
+      note.insertAdjacentHTML('beforeend', `<span data-role="unsure-note"> ${why}<button type="button" class="apv-link" data-act="forget-unsure">${FORGET_LABEL}</button></span>`);
+    }
     renderForm(v, false);
   }
   const dropUnsureNote = () => { const x = el.querySelector('[data-role="unsure-note"]'); if (x) x.remove(); };
@@ -778,16 +786,21 @@ export function mountSubmit(el, ctx) {
     }
     const known = m.att !== undefined;   // 舊版記號沒有照片指紋
     const att = filePrint(files.length ? files : known ? sentFiles : [], keyOf);
-    saveUnsure(store(), userId, t, cid, addPrint(m.fp, print), known ? addPrint(m.att, att) : att ? `*|${att}` : undefined, k);
+    saveUnsure(store(), userId, t, cid, addPrint(m.fp, print), known ? addPrint(m.att, att) : att ? `*|${att}` : undefined, k, m.got);
     function judge() {
       const now = loadUnsure(store(), userId, t, cid);
       const fp = now && now.cid === cid ? dropPrint(now.fp, print) : null;
       if (fp === null) return { content: 'unsure', photos: att ? 'unsure' : 'same' };   // 記號被別處清掉了：不知道原單是哪一次的
       const rest = now.att !== undefined && (known || att) ? dropPrint(now.att, att) : null;
-      saveUnsure(store(), userId, t, cid, fp, rest === null ? now.att : rest, now.k);
+      saveUnsure(store(), userId, t, cid, fp, rest === null ? now.att : rest, now.k, now.got);
       return { content: seenPrint(fp, print), photos: att ? seenPrint(rest === null ? '*' : rest, att) : 'same' };
     }
     return { marked: true, judge };
+  }
+  /** 後端回了原單而且他看得到：記號上寫下單號，送單頁改說「已收到」 */
+  function noteReceived(t, cid, id) {
+    const m = loadUnsure(store(), userId, t, cid);
+    if (m && m.cid === cid) saveUnsure(store(), userId, t, cid, m.fp, m.att, m.k, id || '');
   }
   /** 這一筆有了確定結果：記號清掉，這個畫面也不用再記得送過它 */
   function forgetMark(t, cid) {
@@ -1111,6 +1124,7 @@ export function mountSubmit(el, ctx) {
           if (seen.photos === 'same') return res;
           if (!alive) return { ok: false, error: '網路連線失敗' };   // 他看不到提醒：留成「不確定」，下次重送再講
           photoNote = { id: res.data.id, kind: seen.photos };
+          noteReceived(myType, e.client_id, res.data.id);
           return res;
         },
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
@@ -1167,9 +1181,9 @@ export function mountSubmit(el, ctx) {
     await ctx.ui.dialog({ title: '要請你處理', body: domOf(`<p class="apv-warn-red" data-role="cost-warn" style="color:var(--danger);font-weight:var(--fw-bold)">${esc(warnText(id || '', echo))}</p>`),
       actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
-  async function warnPhotos(id, kind) {
+  async function warnPhotos(id, kind, kept) {
     const note = PHOTO_NOTE[kind];
-    await ctx.ui.dialog({ title: note.title, body: domOf(`<p class="apv-warn-red" data-role="photo-warn" style="color:var(--danger);font-weight:var(--fw-bold)">${esc(note.text(id))}</p>`),
+    await ctx.ui.dialog({ title: note.title, body: domOf(`<p class="apv-warn-red" data-role="photo-warn" style="color:var(--danger);font-weight:var(--fw-bold)">${esc(note.text(id, kept))}</p>`),
       actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
   /**
@@ -1314,6 +1328,7 @@ export function mountSubmit(el, ctx) {
       const stale = unchecked && seen.content !== 'same';
       const maybe = stale && seen.content === 'unsure';
       const photoKind = unchecked && !stale && seen.photos !== 'same' ? seen.photos : '';
+      if (photoKind && alive) noteReceived(sentType, sentId, data.id);   // 要在任何一條收尾重畫送單頁之前
       // sending 要先放掉：切走再切回的鎖住畫面在收尾時重畫，衝突的按鈕只在沒有送出中時出現
       if (keep && !(alive && type === sentType && clientId === sentId && !batch)) {
         sending = false;
@@ -1386,7 +1401,7 @@ export function mountSubmit(el, ctx) {
     if (r && r.ok && !unsent) {
       if (r.dryrun) { settleMark(t, cid, r, marked); ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
       if (changed) {   // 切回來改過：畫面、草稿都不動；記號留著，下次按送出會問後端、跟這次送的比
-        if (photoKind) warnPhotos(data.id || '', photoKind);
+        if (photoKind) warnPhotos(data.id || '', photoKind, true);
         if (onScreen()) dropUnsureNote();
         say(editedText(data.id));
         ctx.ui.toast(editedText(data.id), 'warn');
