@@ -687,12 +687,15 @@ await scenario(async () => {
 });
 
 // ===== 上次帶過照片、這次一張都沒帶：不可以說成同一張（2026-12-31） =====
-const NO_PHOTO_NOW = (id) => `上次那筆已經收到（單號 ${id}）。這次沒有附照片，但原單上還掛著上次附的照片。${OTHER}同一筆而不該有那些照片的話，到那張單處理：${HOW}${CLEARED}`;
+const SIGN_MORE = '這次改成線上簽名沒有生效，原單上仍是上次的紙本簽名照片。';
+const ONLY_OTHER = `只有這次是另一筆時，才回送單頁點同一種單，按「${NEW_ONE}」再填；不要撤回原單。這一頁填的內容會清掉。`;
+const KEPT_OTHER = '如果這次是另一筆，不要撤回原單（畫面上的內容還在）。';
+const NO_PHOTO_NOW = (id, more = '', tail = ONLY_OTHER) => `上次那筆已經收到（單號 ${id}），同一筆不用再送。這次沒有附照片，但原單上還掛著上次附的照片。${more}同一筆而不該有那些照片的話，到那張單處理：${HOW}${tail}`;
 const stillOn = (w) => w.dialogs.filter((d) => d.title === '原單上還有照片');
-function leftover(w, tag) {
+function leftover(w, tag, more, tail) {
   const id = w.forms()[0] && w.forms()[0].id;
   const d = stillOn(w);
-  ok(d.length === 1 && d[0].text === NO_PHOTO_NOW(id) && !photoWarns(w).length && !photoAsks(w).length, `★${tag}：講明已收到、原單上還掛著照片、怎麼處理`, [w.dialogs, w.toasts]);
+  ok(d.length === 1 && d[0].text === NO_PHOTO_NOW(id, more, tail) && J(d[0].actions) === J(['知道了']) && !photoWarns(w).length && !photoAsks(w).length, `★${tag}：先講不用再送、原單上還掛著照片、怎麼處理`, [w.dialogs, w.toasts]);
   ok(!sentOk(w).length && w.forms().length === 1, `★${tag}：沒有「已送出」、沒有多開一張`, [w.toasts, w.forms().length]);
 }
 const itemSel = (p, i) => `[data-role="tv-item"][data-uid="${p.all('[data-role="tv-item"]')[i].getAttribute('data-uid')}"]`;
@@ -784,7 +787,27 @@ for (const step of ['lost', '首送晚到']) await scenario(async () => {
   await p.send();
   await sleep(100);
   ok(w.sent.length === 2 && w.sent[1].files.length === 0 && storedFiles(w).length === 1, `人事紙本改線上・${step}：原單掛著簽名照、重送沒帶`, [w.sent.map((x) => x.files), storedFiles(w), p.msg(), w.toasts]);
-  leftover(w, `人事紙本改線上簽・${step}`);
+  leftover(w, `人事紙本改線上簽・${step}`, SIGN_MORE);
+});
+await scenario(async () => {
+  // 改線上簽那次還在路上時切走再切回、又改了畫面：回應回來畫面不清，提醒不能寫「內容會清掉」
+  let { w, p } = await start('personnel', { who: HR });
+  const online = async (reason) => { await p.choose('#f-mode-other'); await p.choose('#f-sm-online'); p.set('#f-subject', 'DZY927'); fillLeave(p, reason); await sleep(450); };
+  await p.choose('#f-mode-other'); await p.choose('#f-sm-paper');
+  p.set('#f-subject', 'DZY927'); fillLeave(p); await p.photo(); await sleep(450);
+  w.plan = ['drop'];
+  await p.send();
+  await online();
+  w.plan = ['hold'];
+  w.answers = ['ok', null];
+  await p.send();
+  await p.tab('advance'); await p.tab('personnel');
+  await online('改過的原因');
+  post(w.app, w.who, 'apvSubmit', JSON.parse(J(w.sent[0])));
+  w.dialogs.length = 0;
+  w.held.shift()(); await sleep(100);
+  leftover(w, '人事紙本改線上簽・送出中切回來改過', SIGN_MORE, KEPT_OTHER);
+  ok(p.q('#f-reason').value === '改過的原因', '改過的畫面還在', p.q('#f-reason').value);
 });
 done();
 process.exit(0);
