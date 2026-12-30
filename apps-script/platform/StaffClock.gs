@@ -2878,7 +2878,7 @@ function handleClockAlerts_(token) {
     out.candidates_count = (ms.candidates || []).length;
     // 「沒有對照到同仁」扣掉按過「排除」的帳號（同建對照用的 excluded：店代碼:打卡編號）；扣掉幾個另回，畫面註明
     var excluded = {}, hidden = {};
-    (ms.excluded || []).forEach(function (k) { excluded[k] = true; });
+    (Array.isArray(ms.excluded) ? ms.excluded : []).forEach(function (k) { excluded[k] = true; });   // 屬性壞掉（不是陣列）＝沒有排除，首頁提醒照常回
     out.unmapped = out.unmapped.filter(function (u) {
       var k = u.store_code + ':' + clkEid_(u.emp_id);
       if (!excluded[k]) return true;

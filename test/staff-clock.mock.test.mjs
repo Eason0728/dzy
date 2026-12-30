@@ -1025,6 +1025,12 @@ await (async () => {
   ok(same(d, 0, 3) && L.unmappedView(d).emptyText === '沒有要處理的帳號' && L.unmappedView(d).note === '另有 3 個已排除的帳號沒列在這裡', '排除·全部（含退回那一類）：首頁不列、分頁 0 筆、小字寫 3 個', d.unmapped);
   const m = see(mgr.token);
   ok(m.unmapped.length === 0 && !m.unmapped_excluded, '排除·店長看不到清單，也拿不到排除的個數', m.unmapped_excluded);
+  // 屬性壞掉（excluded 不是陣列）：首頁提醒照常回，當成沒有排除。連字串裡剛好寫著帳號也不扣
+  [['字串', 'mztgf:X1'], ['物件', { 'mztgf:X1': true }], ['數字', 5], ['true', true], ['null', null]].forEach(([label, bad]) => {
+    exclude(bad);
+    let r; try { r = post(app.sb, 'clockAlerts', {}, app.tok); } catch (e) { r = { ok: false, thrown: String(e) }; }
+    ok(r.ok && same(r.data, 3, 0), '排除·excluded 是' + label + '：照常回、件數＝清單＝3、扣掉 0 個', r.ok ? r.data.unmapped_excluded : r);
+  });
 })();
 
 // ============================================================
