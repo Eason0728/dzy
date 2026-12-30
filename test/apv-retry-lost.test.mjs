@@ -89,6 +89,7 @@ function world(opts = {}) {
     if (typeof step === 'object') return step;
     if (step === 'drop') return TIMEOUT;
     if (step === 'hold') return new Promise((resolve) => w.held.push(() => resolve(real())));
+    if (step === 'holdlost') return new Promise((resolve) => w.held.push(() => { real(); resolve(TIMEOUT); }));
     const r = real();
     return step === 'lost' ? TIMEOUT : r;
   };
@@ -214,7 +215,17 @@ async function refill(amount, o = {}) {
   await p.send();
   ok(w.sent[1].body.items[0].file !== first && J(storedFiles(w)) === J([first]), 'A・差旅：原單收的是第一張收據', [storedFiles(w), first]);
   warned(w, 'A・差旅重新整理換收據');
-  ok(w.navs[w.navs.length - 1] === 'mine' && marker('travel') === null && draft('travel') === null, 'A・差旅：看過提醒後收尾（回我的單、清草稿與記號）', [w.navs, marker('travel'), draft('travel')]);
+  ok(w.navs[w.navs.length - 1] === 'mine' && draft('travel') === null && marker('travel') && marker('travel').cid === w.sent[0].client_id, 'A・差旅：看過提醒後回我的單、清草稿，記號留著', [w.navs, marker('travel'), draft('travel')]);
+  p = await p.reload('travel');
+  await fillTravel(p, w);
+  w.answers = ['ok', null];
+  await p.send();
+  ok(w.forms().length === 1 && !sentOk(w).length, '★A・差旅：看過照片提醒後同一份再填一次，回去問原單、不默默開第二張', [w.forms().length, w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
+  p = await p.reload('travel');
+  await fillTravel(p, w);
+  await p.click('[data-act="forget-unsure"]');
+  await p.send();
+  ok(w.forms().length === 2 && sentOk(w).length === 1, 'A・差旅：按「我查過了，這是新的一筆」才開新的', [w.forms().length, w.toasts, p.msg()]);
 }
 {
   // 回應回來前切到別的單種
@@ -248,7 +259,7 @@ async function refill(amount, o = {}) {
   await p.send();
   await sleep(100);
   asked(w, 'A・單位請款鎖住畫面重送');   // 送過兩組照片：第一次有沒有到，畫面分不出來
-  ok(w.navs[w.navs.length - 1] === 'mine' && draft('unitpay') === null && marker('unitpay') === null, 'A・鎖住畫面：收尾', [w.navs, draft('unitpay')]);
+  ok(w.navs[w.navs.length - 1] === 'mine' && draft('unitpay') === null && marker('unitpay') && marker('unitpay').cid === w.sent[0].client_id, 'A・鎖住畫面：回我的單、清草稿，記號留著', [w.navs, draft('unitpay'), marker('unitpay')]);
 }
 {
   // 鎖住後又重新整理（照片不在草稿裡，只剩那次送的檔號）
@@ -468,6 +479,172 @@ for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async
   await p.send();
   await sleep(100);
   ok(J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length, '正常・舊版記號：照常已送出', [w.toasts, w.dialogs.map((d) => d.title)]);
+}
+
+// ===== 照片認內容，不認檔號：重附同一張＝回原單 =====
+const { attachKey = () => '', pickAndUpload, __clearOriginals = () => {} } = await import('../modules/approvals/photo.js');
+const { filePrint } = await import('../modules/approvals/lib.js');
+const shot = async (p, tag, sel = '[data-role="photo-file"]') => {
+  const x = p.q(sel);
+  x.files = [{ name: 'r.jpg', arrayBuffer: async () => new TextEncoder().encode(`original:${tag}`).buffer }];
+  x.value = ''; x.fire('change'); await tick();
+};
+const SHOOT = {
+  async unitpay(p, tag) { p.set('#f-amount', '8600'); p.set('#f-pdate', '2026-12-25'); p.set('#f-vname', '範例冷凍行'); p.set('#f-desc', '測試維修'); await shot(p, tag); },
+  async personnel(p, tag) { await p.choose('#f-mode-other'); await p.choose('#f-sm-paper'); p.set('#f-subject', 'DZY927'); fillLeave(p); await shot(p, tag); }
+};
+async function shootLost(type, plan = 'lost') {
+  const { w, p } = await start(type, type === 'personnel' ? { who: HR } : {});
+  await SHOOT[type](p, 'A');
+  await sleep(450);
+  w.plan = [plan];
+  await p.send();
+  return { w, p };
+}
+for (const type of ['unitpay', 'personnel']) {
+  for (const tag of ['A', 'B']) {
+    let { w, p } = await shootLost(type);
+    __clearOriginals();   // 重開頁面：上次的照片識別只剩記號裡那份
+    if (type === 'unitpay') p = await relogin(w, p, type); else p = await p.reload(type);
+    await SHOOT[type](p, tag);
+    await sleep(450);
+    await p.send();
+    await sleep(100);
+    if (tag === 'A') ok(w.forms().length === 1 && sentOk(w).length === 1 && !photoWarns(w).length && !photoAsks(w).length && marker(type) === null, `★${type}・重附同一張：回原單、不提照片`, [w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
+    else warned(w, `${type}・重附另一張`);
+  }
+}
+{
+  // 鎖住那一筆沒帶照片可比：沿用那次記的照片識別（重開頁面後也一樣）
+  let { w, p } = await shootLost('unitpay');
+  __clearOriginals();
+  p = await p.reload('unitpay');
+  await p.send();
+  await sleep(100);
+  ok(w.sent[w.sent.length - 1].files.length === 0 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length && !photoAsks(w).length, '★重開頁面後鎖住那筆重問：不提照片', [w.sent.map((x) => x.files), w.toasts, w.dialogs.map((d) => d.title)]);
+}
+{
+  // PDF 一個檔多頁：每一頁要分得出來，刪不同頁不能算成一樣
+  let n = 0;
+  const canvasOf = (width, height) => ({ width, height, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 10 }) });
+  const openPdf = async () => ({ destroy: async () => {}, promise: Promise.resolve({ numPages: 3, getPage: async () => ({ getViewport: () => ({ width: 100, height: 140 }), render: () => ({ promise: Promise.resolve() }), cleanup() {} }) }) });
+  const fetchFn = async () => ({ json: async () => ({ ok: true, data: { id: `P${++n}`, bytes: 1 } }) });
+  const pdf = { name: 'bill.pdf', type: 'application/pdf', slice: () => ({ text: async () => '%PDF-' }), arrayBuffer: async () => new TextEncoder().encode('pdf-bytes').buffer };
+  const up = () => pickAndUpload(pdf, { openPdf, createCanvas: canvasOf, fetchFn, room: 5 });
+  const a = (await up()).items.map((x) => x.id), b = (await up()).items.map((x) => x.id);
+  ok(a.length === 3 && new Set(a.map(attachKey)).size === 3 && a.every((id, i) => attachKey(id) && attachKey(id) === attachKey(b[i])), 'PDF：三頁各有各的識別；重傳同一檔，同一頁識別相同', [a.map(attachKey), b.map(attachKey)]);
+  const print = (ids) => filePrint(ids, attachKey);
+  ok(print([b[0], b[1]]) !== print([a[0], a[2]]) && print([b[1], b[0]]) === print([a[0], a[1]]), '★PDF：刪第二頁跟刪第三頁算不一樣；同樣兩頁換順序算一樣', [print([b[0], b[1]]), print([a[0], a[2]])]);
+}
+
+// ===== 兩個分頁：記號被另一個分頁蓋掉，改過內容再送不能顯示「已送出」 =====
+const fillRaise = async (p, pay = '32000') => {
+  const k = p.q('#f-kind'); if (k.value !== 'raise') { k.value = 'raise'; k.fire('change'); await tick(); }
+  p.set('#f-subject', 'DZY901'); p.set('#f-eff', '2026-12-31'); p.set('#f-tp', pay); p.set('#f-reason', '調薪原因');
+};
+const TABS = {
+  leave: { o: {}, fill: async (p, v) => fillLeave(p, v), reason: '第一版原因', changed: '改過的原因', other: '另一分頁' },
+  raise: { o: { who: HR }, fill: fillRaise, reason: '32000', changed: '33000', other: '34000' },
+  paper: { o: { who: HR }, fill: async (p, v) => { await p.choose('#f-mode-other'); await p.choose('#f-sm-paper'); p.set('#f-subject', 'DZY927'); fillLeave(p, v); if (!p.all('[data-role="photo-list"] img').length) await shot(p, 'A'); }, reason: '第一版原因', changed: '改過的原因', other: '另一分頁' }
+};
+for (const [name, T] of Object.entries(TABS)) {
+  for (const b of ['ok', 'lost']) for (const how of ['changed', 'same']) {
+    const w = world(T.o);
+    const a = await open(w, 'personnel');
+    const other = await open(w, 'personnel');   // 另一個分頁先開著
+    await T.fill(a, T.reason); await sleep(450);
+    w.plan = ['lost'];
+    await a.send();
+    await T.fill(other, T.other); await sleep(450);
+    w.plan = [b];
+    await other.send();
+    if (how === 'changed') { await T.fill(a, T.changed); await sleep(450); }
+    w.toasts.length = 0; w.dialogs.length = 0;
+    w.answers = ['ok', null];
+    await a.send();
+    const d = lastDialog(w);
+    ok(!sentOk(w).length && d.title === '請先比對原單' && a.msg().startsWith('畫面上這份可能沒有送出。') && w.sent[w.sent.length - 1].retry === true,
+      `★兩分頁・${name}・B 送${b}・A ${how === 'changed' ? '改過' : '原樣'}重送：請他比對原單`, [w.toasts, d, a.msg()]);
+  }
+}
+{
+  // 後端確定沒收到之後同畫面再送：不算「記號不見了」，照常已送出
+  const w = world({});
+  const p = await open(w, 'personnel');
+  fillLeave(p); await sleep(450);
+  w.plan = [{ ok: false, error: 'bad_request' }];
+  await p.send();
+  await p.send();
+  ok(w.forms().length === 1 && sentOk(w).length === 1 && w.sent[1].retry === undefined, '正常・確定沒收到後再送：照常已送出', [w.toasts, w.sent.map((x) => x.retry), p.msg()]);
+}
+
+// ===== 送出中切走再切回、改內容再按 =====
+const WAIT = '上一次送出還在等回應，請等結果出來再按；這次按的沒有送出任何東西。';
+const EDITED = (id) => `上一次送出的已經收到（單號 ${id}）。已送出的是修改前的內容，畫面上改過的還沒送出；原單要改的話：${HOW}`;
+const INFLIGHT = {
+  personnel: { fill: async (p) => fillLeave(p), edit: async (p) => { fillLeave(p, '改過的原因'); }, read: (p) => p.q('#f-reason').value, edited: '改過的原因' },
+  travel: { fill: fillTravel, edit: async (p) => {
+    p.set('[data-f="desc"]', '改過的事由');
+    if (!p.all('[data-role="tv-item"] [data-role="photo-list"] img').length) await p.photo(ITEM_PHOTO);   // 草稿帶回來的照片要重附
+    await sleep(700);
+  }, read: (p) => p.q('[data-f="desc"]').value, edited: '改過的事由' }
+};
+async function inflight(type, step = 'hold') {
+  const { w, p } = await start(type);
+  await INFLIGHT[type].fill(p, w); await sleep(450);
+  w.plan = [step];
+  await p.send();
+  await p.tab('advance');
+  await p.tab(type);
+  if (type === 'travel') await sleep(700);
+  return { w, p };
+}
+for (const type of ['personnel', 'travel']) {
+  const T = INFLIGHT[type];
+  {
+    const { w, p } = await inflight(type);
+    await T.edit(p); await sleep(450);
+    await p.send();
+    ok(w.sent.length === 1 && p.msg() === WAIT && w.toasts.includes(WAIT), `★送出中再按・${type}：有提示、沒有送第二個請求`, [w.sent.length, p.msg(), w.toasts]);
+    w.toasts.length = 0;
+    w.held.shift()(); await sleep(100);
+    const id = w.forms()[0].id;
+    ok(T.read(p) === T.edited && p.msg() === EDITED(id) && J(w.toasts) === J([EDITED(id)]) && !sentOk(w).length, `★舊回應回來・${type}：改過的畫面還在、講明送出的是修改前的`, [T.read(p), p.msg(), w.toasts]);
+    ok(!p.q('[data-role="unsure-note"]'), `舊回應回來・${type}：拿掉「不確定有沒有成功」`, p.note());
+    w.answers = ['ok', null];
+    await p.send();
+    ok(w.sent[1].client_id === w.sent[0].client_id && w.sent[1].retry === true && lastDialog(w).title === '上次那筆已經收到' && lastDialog(w).text.includes('沒有送出') && w.forms().length === 1 && !sentOk(w).length,
+      `★之後再按送出・${type}：不當成功、講明這份沒送出`, [w.sent.map((x) => x.retry), lastDialog(w), w.toasts]);
+  }
+  {
+    // 回應遺失：畫面不動，「還在等」的字要收掉
+    const { w, p } = await inflight(type, 'holdlost');
+    await T.edit(p); await sleep(450);
+    await p.send();
+    w.held.shift()(); await sleep(100);
+    ok(T.read(p) === T.edited && p.msg() !== WAIT && !sentOk(w).length, `舊回應遺失・${type}：畫面還在、「還在等回應」收掉`, [T.read(p), p.msg(), w.toasts]);
+  }
+  {
+    // 改過之後又切走：舊回應回來不能把改過的草稿清掉
+    const { w, p } = await inflight(type);
+    await T.edit(p); await sleep(450);
+    await p.tab('advance');
+    w.held.shift()(); await sleep(100);
+    ok(!sentOk(w).length && w.toasts.some((t) => t.includes('修改前的內容')) && (type !== 'travel' || (draft('travel') && J(draft('travel')).includes(T.edited))), `★改過又切走・${type}：草稿不清、講明是修改前的`, [w.toasts, draft(type)]);
+  }
+  {
+    // 切回來沒動過：照舊已送出
+    const { w } = await inflight(type);
+    w.held.shift()(); await sleep(100);
+    ok(sentOk(w).length === 1 && !w.toasts.some((t) => t.includes('修改前')), `正常・切回來沒改・${type}：照舊已送出`, w.toasts);
+  }
+}
+{
+  // 切回來重填一模一樣的：照舊已送出
+  const { w, p } = await inflight('personnel');
+  await INFLIGHT.personnel.fill(p); await sleep(450);
+  w.held.shift()(); await sleep(100);
+  ok(sentOk(w).length === 1 && !w.toasts.some((t) => t.includes('修改前')), '正常・切回來重填一樣的：照舊已送出', w.toasts);
 }
 done();
 process.exit(0);
