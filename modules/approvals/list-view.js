@@ -13,7 +13,7 @@
 import { rowHtml, tableRowHtml, panelHtml, reasonText, rejectNoteHtml } from './cards.js';
 import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
-import { errText, TYPE_LABEL, visibleActions } from './lib.js';
+import { errText, TYPE_LABEL, visibleActions, monthGroups, groupTitle, unitLine, totalLine, LIST_CAP } from './lib.js';
 import { loadStationNames } from './travel-cards.js';
 import { placeMenu } from './menu-place.js';
 
@@ -81,6 +81,13 @@ export const APL_CSS = `
 .apl-root[data-empty="1"] > .apl-bar,.apl-root[data-empty="1"] > .apl-main{display:none}
 .apl-root:not([data-empty="1"]) > .apl-emptyc{display:none}
 .apl-none{padding:28px 16px;text-align:center;color:var(--muted)}
+
+/* ---- 依月份分段與匯出（我的單、全部單據） ---- */
+.apl-root[data-has="0"] .apl-onlyhas{display:none !important}   /* 一張單都沒有：不放月份下拉與匯出 */
+.apl-msec .apl-sub{display:block;font-weight:400}
+.apl-part{margin-left:8px;color:var(--warn);font-weight:600}
+.apl-cap{margin:0;padding:10px 16px;background:var(--warn-light);color:var(--warn);font-size:calc(13.5px * var(--fz));font-weight:600}
+.apl-table tr.apl-mrow td{padding:0}
 
 /* ---- 全部單據的表格 ---- */
 .apl-wrap{border:0;border-radius:0;border-top:1px solid ${H};overflow-x:visible}
@@ -162,6 +169,9 @@ export const APL_CSS = `
   .apl-searchw{flex:1 1 100%;width:auto}
   .apl-search,.apl-sel,.apl-month{font-size:calc(16px * var(--fz))}
   .apl-root:not([data-scope="all"]) .apl-selw,.apl-sp{display:none}
+  .apl-root:not([data-scope="all"]) .apl-selw.apl-keep{display:inline-flex;flex:1 1 0}
+  .apl-keep .apl-sel{width:100%}
+  .apl-table tr.apl-mrow{display:block}
   .apl-month{flex:1 1 0}
   .apl-sum{flex:1 1 100%;font-size:calc(13.5px * var(--fz))}
   .apl-expw{flex:1 1 100%;max-width:none;flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px}
@@ -206,10 +216,22 @@ const SEARCH_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5
 const HYDRATE_PARALLEL = 3;
 const HYDRATE_FALLBACK = 40;   // 沒有 IntersectionObserver 的環境：只先讀最前面這幾張的事由
 
+const senderUnit = (f) => (f.sender && f.sender.unit_name) || '';
+/** 下拉與標籤篩選（種類、單位、月份）：sel＝目前選的值（''＝全部）。unitOf／monthOf 決定「這張單算哪個單位、哪個月」；skip＝算下拉數字時略過自己那一項 */
+export function passPick(f, sel, unitOf, monthOf, skip) {
+  if (sel.type && f.type !== sel.type && skip !== 'type') return false;
+  if (sel.unit && (unitOf || senderUnit)(f) !== sel.unit && skip !== 'unit') return false;
+  if (sel.month && monthOf && monthOf(f) !== sel.month) return false;
+  return true;
+}
+
 /**
  * @param {object} cfg { scope, empty, emptyGo?:true（沒有單時整頁一張空狀態卡、附「去送單」）, table?:true（全部單據的表格版面）,
  *   summary?: (forms)=>string（工具列右邊那句）, noType?:true（種類由 cfg.bar 自己放）, noUnit?:true,
  *   statusTags?: [[status, 標籤字]]（帶數字的狀態標籤；點標籤＝改用該狀態重讀，請求同改版前的狀態下拉；數字取自沒篩狀態的那份清單）, bar?: {html():string（搜尋後面接的欄位）, right?():string, bind(root, reload)},
+ *   unitOf?: (f)=>string（單位下拉用哪個單位；沒給＝送件人單位）, monthOf?: (f)=>'YYYY-MM'（給了就多一個月份下拉，手機也顯示月份與單位下拉）,
+ *   byMonth?: {cap: 到 200 張上限的提示字, units?: true（月份標題下列各單位）, total?: ()=>bool（清單最後要不要合計列）}（給了就依月份分段、每段小計）,
+ *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), reasonOf(f)}（匯出用）,
  *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void }
  * @returns {() => void} unmount
  */
@@ -223,7 +245,9 @@ export function mountCardList(el, ctx, cfg) {
   let loaded = false;
   let panelToken = 0;
   let typeCounts = { counts: {}, total: 0 };
-  const state = { q: '', type: '', unit: '', status: '', sel: '' };
+  const state = { q: '', type: '', unit: '', month: '', status: '', sel: '' };
+  const unitOf = cfg.unitOf || senderUnit;
+  let ready = false;             // 目前的清單讀成功了（匯出只在這時候做）
   const reasons = new Map();     // id → {rev, text}
   const notes = new Map();       // id → {note, by}（退回原因：列表沒帶時由 mine.js 補）
   const hydrateQ = [];
@@ -237,12 +261,13 @@ export function mountCardList(el, ctx, cfg) {
 
   // ── 外殼 ──
   el.innerHTML = `<style>${APL_CSS}</style>
-    <div class="apl-root" data-scope="${esc(scope)}" data-panel="0" data-empty="0">
+    <div class="apl-root" data-scope="${esc(scope)}" data-panel="0" data-empty="0"${cfg.monthOf ? ' data-has="0"' : ''}>
       <div class="apl-bar" data-role="apv-toolbar">
         <label class="apl-searchw"><span class="apl-sr">搜尋</span>${SEARCH_ICON}<input class="apl-search" id="apl-q" type="search" placeholder="找事由、送件人、單號" autocomplete="off"></label>
         ${cfg.bar ? cfg.bar.html() : ''}
+        ${cfg.monthOf ? '<label class="apl-selw apl-keep apl-onlyhas"><span class="apl-sr">月份</span><select class="apl-sel" id="apl-month" data-role="apv-month"></select></label>' : ''}
         ${cfg.noType ? '' : '<label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apl-type" data-role="apv-type"></select></label>'}
-        ${cfg.noUnit ? '' : '<label class="apl-selw"><span class="apl-sr">單位</span><select class="apl-sel" id="apl-unit" data-role="apv-unit"></select></label>'}
+        ${cfg.noUnit ? '' : `<label class="apl-selw${cfg.monthOf ? ' apl-keep' : ''}"><span class="apl-sr">單位</span><select class="apl-sel" id="apl-unit" data-role="apv-unit"></select></label>`}
         <span class="apl-sp"></span>
         <span class="apl-sum" data-role="apv-summary"></span>
         ${cfg.bar && cfg.bar.right ? cfg.bar.right() : ''}
@@ -265,8 +290,7 @@ export function mountCardList(el, ctx, cfg) {
 
   // ── 篩選（前端對已載入的清單過濾） ──
   const matches = (f, skip) => {
-    if (state.type && f.type !== state.type && skip !== 'type') return false;
-    if (state.unit && !(f.sender && f.sender.unit_name === state.unit) && skip !== 'unit') return false;
+    if (!passPick(f, state, unitOf, cfg.monthOf, skip)) return false;
     if (state.q) {
       const r = reasons.get(f.id);
       const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, r && r.rev === f.rev ? r.text : '', typeof f.amount === 'number' ? String(f.amount) : '']
@@ -282,10 +306,21 @@ export function mountCardList(el, ctx, cfg) {
 
   function drawBar() {
     const forms0 = allForms();
+    // 有月份下拉的清單（我的單）：下拉選項連沒篩狀態的那份一起看，切狀態標籤時選好的月份、單位、種類不會被清掉
+    const pool = cfg.monthOf ? statusBase.concat(forms0) : forms0;
+    const msel = cfg.monthOf ? q('#apl-month') : null;
+    if (msel) {
+      rootEl.setAttribute('data-has', pool.length ? '1' : '0');
+      const months = Array.from(new Set(pool.map(cfg.monthOf).filter(Boolean))).sort().reverse();
+      msel.innerHTML = `<option value="">全部月份</option>${months.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}`;
+      msel.value = state.month;
+      if (msel.value !== state.month) { state.month = ''; msel.value = ''; }
+    }
     const tsel = q('#apl-type');
     if (tsel) {
       const counts = {};
       forms0.forEach((f) => { if (matches(f, 'type')) counts[f.type] = (counts[f.type] || 0) + 1; });
+      if (cfg.monthOf && state.type && !counts[state.type] && pool.some((f) => f.type === state.type)) counts[state.type] = 0;
       typeCounts = { counts, total: Object.keys(counts).reduce((a, k) => a + counts[k], 0) };
       tsel.innerHTML = `<option value="">全部種類</option>${Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${counts[k]}</option>`).join('')}`;
       tsel.value = state.type;
@@ -294,7 +329,7 @@ export function mountCardList(el, ctx, cfg) {
     const usel = q('#apl-unit');
     if (usel) {
       const units = [];
-      forms0.forEach((f) => { const u = f.sender && f.sender.unit_name; if (u && units.indexOf(u) === -1) units.push(u); });
+      pool.forEach((f) => { const u = unitOf(f); if (u && units.indexOf(u) === -1) units.push(u); });
       units.sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant'));
       usel.innerHTML = `<option value="">全部單位</option>${units.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}`;
       usel.value = state.unit;
@@ -316,7 +351,7 @@ export function mountCardList(el, ctx, cfg) {
     }
     if (!cfg.noType) {
       const keys = Object.keys(typeCounts.counts);
-      if (keys.length > 1) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
+      if (keys.length > 1 || (cfg.monthOf && state.type)) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
     }
     return parts.join('');
   }
@@ -326,15 +361,27 @@ export function mountCardList(el, ctx, cfg) {
     const total = ss.reduce((a, s) => a + s.forms.length, 0);
     const now = Date.now();
     const opt = (f) => ({ now, reason: reasonOf(f), notes, sel: state.sel === `f:${f.id}`, menu: scope === 'all' && visibleActions(f, 'all').length > 0 });
+    const by = cfg.byMonth;
+    const shown = ss.reduce((a, s) => a.concat(s.forms), []);
+    const groups = by ? monthGroups(shown, allForms()) : null;
+    const cap = by && allForms().length >= LIST_CAP ? `<p class="apl-cap" data-role="apv-cap">${esc(by.cap)}</p>` : '';
+    const monthHead = (g) => `<div class="apl-sec apl-msec" data-role="apv-month-sec" data-month="${esc(g.month)}">${esc(groupTitle(g))}${g.partial ? '<span class="apl-part">可能不完整</span>' : ''}${by.units ? g.units.map((u) => `<span class="apl-sub" data-role="apv-month-unit">${esc(unitLine(u))}</span>`).join('') : ''}</div>`;
+    const grand = by && total && by.total && by.total() ? `<div class="apl-sec apl-msec" data-role="apv-month-total">${esc(totalLine(shown))}</div>` : '';
     let body;
     if (cfg.table) {
-      const rows = total ? ss.reduce((a, s) => a.concat(s.forms), []).map((f) => tableRowHtml(f, esc, ctx.fmt, opt(f))).join('')
-        : `<tr><td class="apl-none c-none" colspan="7" data-role="apv-empty">${esc(allForms().length ? '沒有符合的單' : cfg.empty)}</td></tr>`;
-      body = `${tagsHtml()}<div class="table-wrap apl-wrap"><table class="table apl-table"><thead><tr><th>單號</th><th>種類</th><th>事由</th><th>送件人</th><th class="r">金額</th><th>現在在誰那裡</th><th><span class="apl-sr">更多</span></th></tr></thead><tbody data-role="apv-results">${rows}</tbody></table></div>`;
+      const tr = (f) => tableRowHtml(f, esc, ctx.fmt, opt(f));
+      const wrap = (html) => `<tr class="apl-mrow"><td colspan="7">${html}</td></tr>`;
+      const rows = !total ? `<tr><td class="apl-none c-none" colspan="7" data-role="apv-empty">${esc(allForms().length ? '沒有符合的單' : cfg.empty)}</td></tr>`
+        : groups ? groups.map((g) => wrap(monthHead(g)) + g.forms.map(tr).join('')).join('') + (grand ? wrap(grand) : '')
+          : shown.map(tr).join('');
+      body = `${tagsHtml()}${cap}<div class="table-wrap apl-wrap"><table class="table apl-table"><thead><tr><th>單號</th><th>種類</th><th>事由</th><th>送件人</th><th class="r">金額</th><th>現在在誰那裡</th><th><span class="apl-sr">更多</span></th></tr></thead><tbody data-role="apv-results">${rows}</tbody></table></div>`;
     } else {
-      const rows = ss.map((s) => (s.forms.length ? `${s.title ? `<div class="apl-sec" data-role="apv-sec">${esc(s.title)}（${s.forms.length}）</div>` : ''}${s.forms.map((f) => rowHtml(f, scope, esc, ctx.fmt, opt(f))).join('')}` : '')).join('');
-      const none = `<div class="apl-none" data-role="apv-nomatch">${esc(allForms().length ? '沒有符合的單' : (secs.emptyText || cfg.empty))}</div>`;
-      body = `${tagsHtml()}<div class="apl-list" data-role="apv-results">${total ? `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${rows}` : none}</div>`;
+      const row = (f) => rowHtml(f, scope, esc, ctx.fmt, opt(f));
+      const rows = groups ? groups.map((g) => monthHead(g) + g.forms.map(row).join('')).join('') + grand
+        : ss.map((s) => (s.forms.length ? `${s.title ? `<div class="apl-sec" data-role="apv-sec">${esc(s.title)}（${s.forms.length}）</div>` : ''}${s.forms.map(row).join('')}` : '')).join('');
+      // 選了狀態標籤時，清單是後端篩過的：0 張不代表「沒送過單」
+      const none = `<div class="apl-none" data-role="apv-nomatch">${esc(allForms().length ? '沒有符合的單' : (state.status ? '這個條件下沒有單' : (secs.emptyText || cfg.empty)))}</div>`;
+      body = `${tagsHtml()}${cap}<div class="apl-list" data-role="apv-results">${total ? `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${rows}` : none}</div>`;
     }
     listCard.innerHTML = body;
     hydrateImages(listCard);
@@ -345,7 +392,7 @@ export function mountCardList(el, ctx, cfg) {
 
   /** 沒有任何單（含月底彙整清單）而且不是全部單據 → 整頁只放一張空狀態卡 */
   function relayout() {
-    const empty = !cfg.table && loaded && !extraInfo.busy && allForms().length === 0 && extraInfo.n === 0;
+    const empty = !cfg.table && loaded && !extraInfo.busy && !state.status && allForms().length === 0 && extraInfo.n === 0;   // 選了狀態標籤的 0 張要留著工具列與標籤
     rootEl.setAttribute('data-empty', empty ? '1' : '0');
     if (empty && state.sel) closePanel();
   }
@@ -433,6 +480,7 @@ export function mountCardList(el, ctx, cfg) {
   // ── 載入 ──
   async function reload() {
     if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
+    ready = false;
     let res;
     let baseRes = null;
     // 狀態標籤的數字要用沒篩狀態的清單算：選了狀態時先讀一份沒篩的、再讀篩過的（篩過的這次請求與改版前選狀態下拉完全相同）
@@ -450,6 +498,7 @@ export function mountCardList(el, ctx, cfg) {
     const baseSecs = baseRes && baseRes.ok ? baseRes.sections || [] : (state.status ? [] : secs);
     statusBase = baseSecs.reduce((a, s) => a.concat(s.forms || []), []);
     loaded = true;
+    ready = true;
     refreshAll();
     if (cfg.after) cfg.after(listCard, secs, forms.size, host);
   }
@@ -636,7 +685,9 @@ export function mountCardList(el, ctx, cfg) {
   if (tsel) tsel.addEventListener('change', (e) => { state.type = e.target.value; refreshAll(); });
   const usel = q('#apl-unit');
   if (usel) usel.addEventListener('change', (e) => { state.unit = e.target.value; refreshAll(); });
-  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload);
+  const msel = cfg.monthOf ? q('#apl-month') : null;
+  if (msel) msel.addEventListener('change', (e) => { state.month = e.target.value; refreshAll(); });
+  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload, { ready: () => ready, shown: shownForms, loaded: allForms, filters: () => Object.assign({}, state), reasonOf });
 
   // ── 給 monthly.js 這類掛進來的清單用 ──
   const host = {

@@ -1,14 +1,32 @@
 /**
  * 我的單（spec §7）：狀態、卡在誰、退回原因、改完再送、撤回。
  * 2026-12-22 改外觀：一張單一列＋右邊面板（撤回、改完再送在面板底部）；狀態改成一排帶數字的標籤（點標籤＝用該狀態讀 apvMine，請求與改版前的狀態下拉相同）。
+ * 2026-12-30：清單依送單月份分段、每月小計；月份／單位下拉；匯出 CSV、匯出 PDF（列印版面）。分段與版面跟「全部單據」共用（lib.js、views/all.js）。
  */
 'use strict';
 
 import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
-import { money } from '../lib.js';
+import { money, tallyText, formMonth, formUnit, mineCsv, listPrintHtml, taipeiDate, taipeiTime, TYPE_LABEL, STATUS } from '../lib.js';
+import { downloadCsv, exportList, cleanupPrint } from './all.js';
 
-const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0);
+const STATUS_TAGS = [['', '全部'], ['signing', '簽核中'], ['rejected', '退回'], ['handling', '承辦中'], ['done', '已完成'], ['voided', '作廢']];
+const CAP_NOTE = '只載入最近 200 張，較早月份可能不完整';
+
+/** 「我的單」的列印版面。info＝{month, unit, type, status, q, name, now} */
+export function minePrintHtml(shown, loaded, info, esc) {
+  const tag = STATUS_TAGS.concat([['withdrawn', '已撤回'], ['exception', '找不到簽核人']]).find(([s]) => s === info.status);
+  const filters = [`月份：${info.month || '全部月份'}`, `單位：${info.unit || '全部單位'}`, `狀態：${tag ? tag[1] : info.status}`, `種類：${info.type ? TYPE_LABEL[info.type] || info.type : '全部種類'}`, info.q ? `搜尋：${info.q}` : ''].filter(Boolean).join('｜');
+  const cols = [
+    { h: '單號', nowrap: true, cell: (f) => esc(f.id) },
+    { h: '種類', cell: (f) => esc(TYPE_LABEL[f.type] || f.type) },
+    { h: '單位', cell: (f) => esc(formUnit(f)) },
+    { h: '狀態', cell: (f) => esc((STATUS[f.status] || [f.status])[0]) },
+    { h: '金額', amount: true, cell: (f) => (typeof f.amount === 'number' ? esc(money(f.amount)) : '') },
+    { h: '送單日期', nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }
+  ];
+  return listPrintHtml({ title: '我的單', info: [`姓名：${info.name}`, `篩選條件：${filters}`, `列印時間：${taipeiTime(info.now)}`], cols, shown, loaded, capNote: CAP_NOTE, units: true }, esc);
+}
 
 export function mountMine(el, ctx) {
   let alive = true;
@@ -28,12 +46,36 @@ export function mountMine(el, ctx) {
     }
   }
 
+  /** 匯出 CSV／PDF：都是匯出目前篩選後看到的單；只讀畫面上的資料，不打後端 */
+  function bindExport(root, reload, view) {
+    root.querySelector('[data-role="apv-mine-csv"]').addEventListener('click', () => {
+      const shown = exportList(ctx, view);
+      if (!shown) return;
+      downloadCsv(mineCsv(shown, view.loaded(), CAP_NOTE), `我的單-${view.filters().month || '全部'}.csv`);
+      ctx.ui.toast(`已匯出 ${shown.length} 筆`, 'ok');
+    });
+    root.querySelector('[data-role="apv-mine-pdf"]').addEventListener('click', () => {
+      exportList(ctx, view, (shown) => {
+        const f = view.filters();
+        return minePrintHtml(shown, view.loaded(), { month: f.month, unit: f.unit, type: f.type, status: f.status, q: f.q, name: (ctx.user && ctx.user.name) || '', now: Date.now() }, ctx.fmt.esc);
+      });
+    });
+  }
+
   const un = mountCardList(el, ctx, {
     scope: 'mine',
     empty: '你還沒有送過單',
     emptyGo: true,
-    summary: (fs) => (fs.length ? `${fs.length} 張・共 ${money(sumOf(fs))} 元` : ''),
-    statusTags: [['', '全部'], ['signing', '簽核中'], ['rejected', '退回'], ['handling', '承辦中'], ['done', '已完成'], ['voided', '作廢']],
+    summary: (fs) => (fs.length ? tallyText(fs) : ''),
+    statusTags: STATUS_TAGS,
+    unitOf: formUnit,
+    monthOf: formMonth,
+    byMonth: { cap: CAP_NOTE, units: true },
+    bar: {
+      html: () => '',
+      right: () => '<span class="apl-expw apl-onlyhas" data-role="apv-mine-export"><span><button type="button" class="apl-link" style="min-height:44px;margin-right:14px" data-role="apv-mine-csv">匯出 CSV</button><button type="button" class="apl-link" style="min-height:44px" data-role="apv-mine-pdf" aria-describedby="apv-mine-pdf-note">匯出 PDF</button></span><span class="apl-expn" id="apv-mine-pdf-note">PDF：在列印畫面選「儲存為 PDF」</span></span>',
+      bind: bindExport
+    },
     // 2026-12-14：個人代墊月底彙整清單（我送的；被退回要補說明重送）。開關關且沒有清單時什麼都不顯示
     extra: (slot, reload, host) => {
       mon = mountMonthly(slot, ctx, { scope: 'mine', title: '月底代墊彙整清單', host, showEmptyOn: true, onChanged: () => mon.fetch() });
@@ -47,5 +89,5 @@ export function mountMine(el, ctx) {
     },
     after: (box, secs, total, host) => { fillReasons(secs, host); }
   });
-  return () => { alive = false; un(); };
+  return () => { alive = false; cleanupPrint(); un(); };
 }

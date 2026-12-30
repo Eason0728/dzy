@@ -1,0 +1,196 @@
+// node test/apv-list-month.test.mjs —— 我的單、全部單據的月份分段、小計（作廢／退回／撤回不計入）、匯出 CSV／PDF、篩到 0 張的畫面（2026-12-30）。全部假資料。
+'use strict';
+
+const lib = await import('../modules/approvals/lib.js');
+const { passPick } = await import('../modules/approvals/list-view.js');
+const { mountMine, minePrintHtml } = await import('../modules/approvals/views/mine.js');
+const { mountAll, allPrintHtml } = await import('../modules/approvals/views/all.js');
+const { esc, datetime, date } = await import('../platform/fmt.js');
+const fmt = { datetime, date, esc };
+
+let passed = 0, failed = 0;
+const ok = (c, l, extra) => { if (c) { passed++; console.log('PASS: ' + l); } else { failed++; console.error('FAIL: ' + l + (extra !== undefined ? '\n  ' + JSON.stringify(extra) : '')); } };
+const eq = (a, b, l) => ok(JSON.stringify(a) === JSON.stringify(b), l, { got: a, want: b });
+const text = (h) => String(h).replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+const at = (y, m, d, h = 4, mi = 0) => Date.UTC(y, m - 1, d, h, mi);
+const CU = { unit: 'mzt-js', unit_name: '測試金山店', brand_name: '測試品牌甲' };
+let seq = 0;
+const form = (created_at, amount, status = 'done', extra = {}) => ({
+  id: `APV-000000-${String(++seq).padStart(3, '0')}`, type: 'advance', status, rev: 1, step: null, sender: { emp: 'DZY901', name: '測試店員甲', unit_name: '測試光復店' }, amount, created_at, updated_at: created_at, ...extra
+});
+
+// ── 月份：台北時間（UTC+8 固定位移） ──
+eq(lib.formMonth({ created_at: at(2026, 12, 31, 16, 30) }), '2027-01', 'UTC 12/31 16:30＝台北 1/1 → 2027-01');
+eq(lib.formMonth({ created_at: at(2026, 12, 31, 15, 59) }), '2026-12', 'UTC 12/31 15:59＝台北 12/31 23:59 → 2026-12');
+eq(lib.formMonth({ created_at: at(2026, 10, 31, 16, 0) }), '2026-11', '月底 UTC 16:00 整＝台北次月 1 日 00:00');
+eq(lib.formMonth({ created_at: at(2026, 11, 1, 0, 0) }), '2026-11', 'UTC 月初 00:00＝台北當日 08:00');
+eq([lib.formMonth({}), lib.formMonth({ created_at: null }), lib.formMonth({ created_at: 'x' })], ['', '', ''], '沒有送件時間：不丟例外、回空字串');
+eq(lib.taipeiDate(at(2026, 12, 31, 16, 30)), '2027-01-01', '送單日期也是台北時間');
+
+// ── 單位 ──
+eq(lib.formUnit(form(at(2026, 12, 1), 1)), '測試光復店', '沒有費用歸屬單位 → 送件人單位');
+eq(lib.formUnit(form(at(2026, 12, 1), 1, 'done', { cost_unit: CU })), '測試品牌甲・測試金山店', '有費用歸屬單位 → 品牌・單位');
+eq(lib.formUnit({ sender: {} }), '', '兩個都沒有 → 空字串');
+
+// ── 小計 ──
+const DEC = [
+  form(at(2026, 12, 20), 1000), form(at(2026, 12, 19), 200, 'signing', { cost_unit: CU }), form(at(2026, 12, 18), 30, 'handling'), form(at(2026, 12, 17), 4, 'exception'),
+  form(at(2026, 12, 16), null, 'signing', { type: 'personnel' }),
+  form(at(2026, 12, 15), 5000, 'voided'), form(at(2026, 12, 14), 600, 'rejected', { cost_unit: CU }), form(at(2026, 12, 13), 70, 'withdrawn')
+];
+const NOV = [form(at(2026, 11, 30), 9, 'voided'), form(at(2026, 11, 29), 8, 'rejected')];
+const OCT = [form(at(2026, 10, 5), 111)];
+const ALL = DEC.concat(NOV, OCT);
+const g = lib.monthGroups(ALL, ALL);
+eq(g.map((x) => [x.month, x.count, x.total, x.excluded]), [['2026-12', 5, 1234, 3], ['2026-11', 0, 0, 2], ['2026-10', 1, 111, 0]], '月份新到舊；作廢、退回、撤回不計入張數與金額；沒金額的單算張數不加錢');
+eq(lib.groupTitle(g[0]), '2026-12・5 張・小計 1,234 元（另有作廢／退回／撤回 3 張不計入）', '標題：有排除的單加註張數（不寫金額）');
+eq(lib.groupTitle(g[1]), '2026-11・0 張・小計 0 元（另有作廢／退回／撤回 2 張不計入）', '整月都是排除狀態：0 張 0 元＋加註');
+eq(lib.groupTitle(g[2]), '2026-10・1 張・小計 111 元', '沒有排除的單：不加註');
+ok(g[1].forms.length === 2, '被排除的單仍留在清單裡');
+eq(g[0].units.map((u) => [u.name, u.count, u.total]).sort(), [['測試光復店', 4, 1034], ['測試品牌甲・測試金山店', 1, 200]].sort(), '各單位小計（也只算計入的）');
+eq(g[2].units, [], '只有一個單位：不另列');
+eq(g.reduce((a, x) => a + x.total, 0), lib.tally(ALL).total, '所有月小計相加＝總計');
+eq(g.reduce((a, x) => a + x.count, 0), lib.tally(ALL).count, '所有月張數相加＝總張數');
+eq(lib.tallyText(ALL), '6 張・共 1,345 元（另有作廢／退回／撤回 5 張不計入）', '上方總計同一條規則');
+eq(lib.tallyText(OCT), '1 張・共 111 元', '上方總計：沒有排除的單不加註');
+ok(!lib.tallyText(DEC).includes('NaN') && lib.tally([form(at(2026, 12, 1), undefined), form(at(2026, 12, 1), null)]).total === 0, '金額 null／缺欄不會讓小計變 NaN');
+
+// ── 篩選後分段 ──
+const pickBy = (sel) => ALL.filter((f) => passPick(f, sel, lib.formUnit, lib.formMonth));
+eq(lib.monthGroups(pickBy({ month: '2026-12' }), ALL).map((x) => [x.month, x.total]), [['2026-12', 1234]], '篩月份');
+eq(lib.monthGroups(pickBy({ unit: '測試品牌甲・測試金山店' }), ALL).map((x) => [x.month, x.count, x.total, x.excluded]), [['2026-12', 1, 200, 1]], '篩單位（用費用歸屬單位）');
+eq(lib.monthGroups(ALL.filter((f) => f.status === 'voided'), ALL).map((x) => [x.month, x.count, x.total, x.excluded]), [['2026-12', 0, 0, 1], ['2026-11', 0, 0, 1]], '篩狀態「作廢」：小計 0');
+eq(passPick(form(1, 1), { type: '', unit: '測試光復店' }), true, '其他分頁沒給 unitOf：照舊比送件人單位');
+eq(passPick(form(1, 1, 'done', { cost_unit: CU }), { type: '', unit: '測試光復店' }), true, '其他分頁的單位下拉不看費用歸屬單位');
+
+// ── 200 張上限 ──
+const many = Array.from({ length: lib.LIST_CAP }, (_, i) => form(at(2026, i < 150 ? 12 : 11, 10), 1));
+eq(lib.monthGroups(many, many).map((x) => x.partial), [false, true], '滿 200 張：最舊的月份標可能不完整');
+eq(lib.monthGroups(many.slice(1), many.slice(1)).map((x) => x.partial), [false, false], '199 張：不標');
+eq(lib.monthGroups(many.slice(0, 150), many).map((x) => x.partial), [false], '篩掉最舊月份後，其他月份不被誤標');
+
+// ── CSV ──
+const csvRows = (s) => { const out = [[]]; let c = '', q = false; for (let i = 0; i < s.length; i++) { const ch = s[i]; if (q) { if (ch === '"' && s[i + 1] === '"') { c += '"'; i++; } else if (ch === '"') q = false; else c += ch; } else if (ch === '"') q = true; else if (ch === ',') { out[out.length - 1].push(c); c = ''; } else if (ch === '\r' && s[i + 1] === '\n') { out[out.length - 1].push(c); c = ''; out.push([]); i++; } else c += ch; } out[out.length - 1].push(c); return out; };
+{
+  const odd = [form(at(2026, 12, 2), 50, 'done', { sender: { emp: 'DZY901', name: '=甲,"乙"\n丙', unit_name: '-單位' } }), form(at(2026, 12, 1), 60, 'voided'), form(at(2026, 11, 1), null, 'done', { type: 'personnel' })];
+  const csv = lib.mineCsv(odd, odd, '提示');
+  ok(csv.charCodeAt(0) === 0xFEFF && csv.charCodeAt(1) !== 0xFEFF, 'CSV：開頭一個 UTF-8 BOM');
+  const r = csvRows(csv.slice(1));
+  eq(r[0], ['月份', '單位', '單號', '種類', '狀態', '金額', '送單日期', '送件人', '不計入張數'], 'CSV 欄位');
+  eq(r[1], ['2026-12', "'-單位", odd[0].id, '個人代墊', '已完成', '50', '2026-12-02', "'=甲,\"乙\"\n丙", ''], 'CSV：逗號、引號、換行、公式開頭的儲存格');
+  eq(r[3], ['2026-12 小計', '', '', '', '', '50', '', '', '1'], 'CSV 小計列（作廢不加、不計入 1 張）');
+  eq(r[4][5], '', 'CSV：沒有金額的單金額欄留空');
+  eq(r[5], ['2026-11 小計', '', '', '', '', '0', '', '', '0'], 'CSV 第二個月小計');
+  eq(r[6], ['合計', '', '', '', '', '50', '', '', '1'], 'CSV 最後一列合計');
+  eq(r.length, 7, 'CSV 沒有多餘的列');
+  eq(csvRows(lib.mineCsv(many, many, '只載入最近 200 張').slice(1))[0], ['只載入最近 200 張'], 'CSV：滿 200 張第一列帶提示');
+}
+
+// ── 列印版面 ──
+{
+  const info = { month: '', unit: '', type: '', status: '', q: '', name: '<測試>', now: at(2026, 12, 30, 17, 5) };
+  const h = minePrintHtml(ALL, ALL, info, esc);
+  ok(h.includes('<h1>我的單</h1>') && h.includes('姓名：&lt;測試&gt;') && h.includes('列印時間：2026-12-31 01:05') && h.includes('月份：全部月份｜單位：全部單位｜狀態：全部｜種類：全部種類'), '我的單 PDF：標題、姓名（轉義）、台北列印時間、篩選條件');
+  eq([...h.matchAll(/<tr data-role="print-subtotal">([\s\S]*?)<\/tr>/g)].map((m) => text(m[1])), ['2026-12 小計（另有作廢／退回／撤回 3 張不計入） 1,234', '2026-11 小計（另有作廢／退回／撤回 2 張不計入） 0', '2026-10 小計 111'], '我的單 PDF：每月小計');
+  ok(text(h).includes('合計 6 張・共 1,345 元（另有作廢／退回／撤回 5 張不計入）') && !h.includes('<tfoot') && (h.match(/data-role="print-item"/g) || []).length === ALL.length, '我的單 PDF：合計、每張單一列（含被排除的）、小計不用 tfoot（會每頁重複）');
+}
+{
+  const secret = form(at(2026, 12, 2), 77, 'voided', { sender: { emp: 'DZY999', name: '測試乙', unit_name: '測試店' }, body: { desc: '不該出現的內容', payee: '不該出現的收款人' }, handle_note: '不該出現的備註', vendor: '不該出現的廠商' });
+  const h = allPrintHtml([secret], [secret], { month: '2026-12', type: 'advance', status: 'voided', q: '測', name: '測試管理員', now: at(2026, 12, 30) }, () => '畫面上的事由', esc);
+  ok(h.includes('<h1>全部單據</h1>') && h.includes('依送件月份') && h.includes('列印人：測試管理員') && h.includes('月份：2026-12｜種類：個人代墊｜狀態：作廢｜搜尋：測'), '全部單據 PDF：標題、依送件月份、列印人、篩選條件');
+  eq([...h.matchAll(/<tr>(<th[^<]*>[^<]*<\/th>(?:<th[^>]*>[^<]*<\/th>)+)<\/tr>/g)].map((m) => text(m[1]))[0], '單號 種類 事由 送件人 金額 現在在誰那裡 送件日期', '全部單據 PDF：欄位＝畫面表格＋送件日期');
+  ok(!/不該出現|DZY999/.test(h) && h.includes('畫面上的事由'), '全部單據 PDF：不含畫面沒有的欄位（工號、內容、備註、廠商）');
+  const blank = allPrintHtml([secret], [secret], { month: '', type: '', status: '', q: '', name: '', now: 1 }, () => '', esc);
+  ok(blank.includes('<td>—</td>') && blank.includes('有 1 張的事由畫面上還沒讀到'), '全部單據 PDF：事由還沒讀到的印「—」並註明');
+}
+
+// ── 掛起畫面：假 DOM（任何選擇器都回同一顆節點） ──
+function mountWith(mount, forms, extra) {
+  const nodes = new Map(), calls = [], toasts = [];
+  const node = () => ({ innerHTML: '', textContent: '', value: '', hidden: false, style: {}, on: {}, attrs: {}, classList: { toggle() {} },
+    addEventListener(e, f) { this.on[e] = f; }, removeEventListener() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] || null; }, removeAttribute() {},
+    querySelector: (s) => pick(s), querySelectorAll: () => [] });
+  const pick = (s) => { if (!nodes.has(s)) nodes.set(s, node()); return nodes.get(s); };
+  const api = { call: async (_m, action, p) => { calls.push([action, p]); if (action === 'apvMine' || action === 'apvList') return { ok: true, data: { forms: forms.filter((f) => (!p.status || f.status === p.status) && (!p.month || lib.formMonth(f) === p.month)) } }; return { ok: false, error: 'x' }; } };
+  const unmount = mount(node(), { fmt, api, user: { name: '測試店員甲' }, ui: { toast: (m) => toasts.push(m), loading() {} }, nav() {}, ...extra });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  return { pick, calls, toasts, tick, unmount, list: () => pick('[data-role="apv-list"]').innerHTML, root: () => pick('.apl-root'),
+    chip: async (s) => { pick('.apl-root').on.click({ target: { closest: (sel) => (sel === '[data-s]' ? { getAttribute: () => s } : null) } }); await tick(); await tick(); },
+    search: (v) => pick('#apl-q').on.input({ target: { value: v } }),
+    heads: () => [...pick('[data-role="apv-list"]').innerHTML.matchAll(/data-role="apv-month-sec"[^>]*>([^<]*)/g)].map((m) => m[1]),
+    total: () => (/data-role="apv-month-total">([^<]*)/.exec(pick('[data-role="apv-list"]').innerHTML) || [])[1] || '' };
+}
+
+{
+  const m = mountWith(mountMine, ALL);
+  await m.tick();
+  const sum = () => m.pick('[data-role="apv-summary"]').textContent;
+  eq(sum(), '6 張・共 1,345 元（另有作廢／退回／撤回 5 張不計入）', '我的單：上方摘要');
+  eq(m.heads().length, 3, '我的單：三個月份各一段');
+  ok(!m.total(), '我的單：清單裡不另放合計列（上方已有）');
+  await m.chip('voided');
+  eq(sum(), '0 張・共 0 元（另有作廢／退回／撤回 2 張不計入）', '點「作廢」標籤：小計 0＋加註');
+  eq(m.heads(), ['2026-12・0 張・小計 0 元（另有作廢／退回／撤回 1 張不計入）', '2026-11・0 張・小計 0 元（另有作廢／退回／撤回 1 張不計入）'], '點「作廢」標籤：各月 0');
+  await m.chip('handling');
+  await m.chip('done');
+  ok(m.root().attrs['data-empty'] === '0', '切標籤：工具列還在');
+  m.search('沒有這種單'); await m.tick();
+  ok(m.list().includes('沒有符合的單') && m.list().includes('data-role="apv-status-tags"') && m.root().attrs['data-empty'] === '0', '搜尋到 0 張：標籤與工具列留著');
+  m.unmount();
+}
+{
+  const m = mountWith(mountMine, OCT);   // 只有已完成的單
+  await m.tick();
+  await m.chip('handling');
+  ok(m.root().attrs['data-empty'] === '0' && m.list().includes('這個條件下沒有單') && m.list().includes('data-role="apv-status-tags"') && !m.list().includes('你還沒有送過單'), '狀態標籤篩到 0 張：不是整頁「你還沒有送過單」，標籤留著');
+  m.unmount();
+  const none = mountWith(mountMine, []);
+  await none.tick();
+  ok(none.root().attrs['data-empty'] === '1' && none.root().attrs['data-has'] === '0', '完全沒有任何單：維持整頁空狀態、不放月份下拉與匯出');
+  none.unmount();
+}
+{
+  const now = Date.now();
+  const cur = [form(now, 500), form(now - 1000, 40, 'voided', { sender: { emp: 'DZY902', name: '測試丙', unit_name: '測試店' } })];
+  const old = [form(at(2025, 3, 3), 7, 'signing')];
+  const m = mountWith(mountAll, cur.concat(old));
+  await m.tick();
+  const month = async (v) => { m.pick('#apv-all-month').value = v; m.pick('#apv-all-month').on.change(); await m.tick(); };
+  const mm = lib.formMonth(cur[0]);
+  await month(mm);
+  eq(m.heads(), [`${mm}・1 張・小計 500 元（另有作廢／退回／撤回 1 張不計入）`], '全部單據：選一個月，清單上方一行小計');
+  ok(!m.total(), '全部單據：選了月份不放合計列');
+  await month('');
+  eq(m.heads(), [`${mm}・1 張・小計 500 元（另有作廢／退回／撤回 1 張不計入）`, '2025-03・1 張・小計 7 元'], '全部單據：清空月份 → 依月份分段');
+  eq(m.total(), '合計 2 張・共 507 元（另有作廢／退回／撤回 1 張不計入）', '全部單據：清空月份 → 最後合計');
+  m.search('測試丙'); await m.tick();
+  eq([m.heads(), m.total()], [[`${mm}・0 張・小計 0 元（另有作廢／退回／撤回 1 張不計入）`], '合計 0 張・共 0 元（另有作廢／退回／撤回 1 張不計入）'], '全部單據：搜尋後數字跟著變');
+  m.search(''); await m.tick();
+  await m.chip('signing');
+  eq(m.total(), '合計 1 張・共 7 元', '全部單據：狀態標籤篩選後');
+
+  // 匯出 PDF：只用畫面資料，不打任何 action
+  const added = [];
+  globalThis.window = { print: () => { added.push('print'); }, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = { createElement: () => ({ remove() {} }), getElementById: () => null, body: { appendChild: (n) => added.push(n.innerHTML), classList: { add() {}, remove() {} } } };
+  const before = m.calls.length;
+  m.pick('[data-role="apv-all-pdf"]').on.click();
+  ok(added.length === 2 && added[1] === 'print' && added[0].includes('全部單據') && m.calls.length === before, '全部單據匯出 PDF：叫出列印、沒有送任何請求（含 apvExport）', { n: added.length, calls: m.calls.slice(before) });
+  m.search('沒有這種單'); await m.tick();
+  m.pick('[data-role="apv-all-pdf"]').on.click();
+  ok(added.length === 2 && m.toasts.includes('沒有可匯出的單'), '篩到 0 張：不印，提示沒有可匯出的單');
+  delete globalThis.window; delete globalThis.document;
+}
+{
+  const big = Array.from({ length: lib.LIST_CAP }, (_, i) => form(at(2026, 12, 1) - i * 1000, 2));
+  const a = mountWith(mountAll, big);
+  await a.tick();
+  a.pick('#apv-all-month').value = ''; a.pick('#apv-all-month').on.change(); await a.tick();
+  ok(a.list().includes('只載入最近 200 張，小計可能不完整') && a.list().includes('可能不完整</span>'), '全部單據：滿 200 張的提示');
+  const b = mountWith(mountMine, big);
+  await b.tick();
+  ok(b.list().includes('只載入最近 200 張，較早月份可能不完整'), '我的單：滿 200 張的提示');
+}
+
+console.log(`\n通過 ${passed}／${passed + failed}`);
+process.exit(failed ? 1 : 0);

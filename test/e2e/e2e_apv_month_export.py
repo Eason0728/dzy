@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""e2e：表單簽核「我的單」「全部單據」的月份分段小計、匯出 CSV／PDF（2026-12-30）。全程 mock 後端、全部假資料、擋外網。
+桌機 1280 與手機 375 各走一遍。規則：作廢、退回、撤回不計入張數與金額，清單照常顯示並加註張數。
+匯出 PDF 用列印版面＋window.print()：這裡把 window.print 換成計數，再用列印媒體截圖、page.pdf 存一份。
+截圖、PDF、CSV 存 APV_SHOTS（預設系統暫存資料夾 apv-month-shots，不進 repo）。
+"""
+import datetime as dt
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shots_apv_ui as S
+from common import check, finish, login, start_server
+from playwright.sync_api import sync_playwright
+
+PORT = 8847
+SHOT_DIR = os.environ.get('APV_SHOTS') or os.path.join(tempfile.gettempdir(), 'apv-month-shots')
+CU = {'unit': 'demo-js', 'unit_name': '示範金山店', 'brand_name': '示範品牌'}
+MINE = '.apl-root[data-scope="mine"]'
+ALLR = '.apl-root[data-scope="all"]'
+NOTE = '（另有作廢／退回／撤回 %d 張不計入）'
+
+
+def utc(mo, d, h=4, mi=0):
+    return int(dt.datetime(2026, mo, d, h, mi, tzinfo=dt.timezone.utc).timestamp() * 1000)
+
+
+def mk(fid, status, amount, created, own='admin', cost=None, ftype='advance'):
+    snd = S.ME if own == 'admin' else S.SND1
+    body = {'spend_date': '2026-12-01', 'category': 'supplies', 'amount': amount, 'desc': '示範事由 ' + fid, 'payee': 'self'}
+    if ftype == 'personnel':
+        body = {'kind': 'leave', 'effective': '2027-01-10', 'from': {'unit': '示範總部', 'title': '店員'}, 'to': {}, 'reason': '示範'}
+    f = S.mk_form(fid, ftype, status, snd, amount, body, 5)
+    f['created_at'] = f['updated_at'] = created
+    f['own'] = own
+    f['files'] = []
+    if cost:
+        f['cost_unit'] = cost
+    return f
+
+
+FORMS = [
+    mk('APV-261220-001', 'done', 1000, utc(12, 20)),
+    mk('APV-261219-002', 'signing', 200, utc(12, 19), cost=CU),
+    mk('APV-261218-003', 'signing', None, utc(12, 18), ftype='personnel'),
+    mk('APV-261217-004', 'done', 40, utc(12, 17), own='lead'),
+    mk('APV-261215-005', 'voided', 5000, utc(12, 15)),
+    mk('APV-261214-006', 'rejected', 600, utc(12, 14), cost=CU),
+    mk('APV-261213-007', 'withdrawn', 70, utc(12, 13)),
+    mk('APV-261201-008', 'done', 30, utc(11, 30, 16, 30)),   # UTC 11/30 16:30＝台北 12/1
+    mk('APV-261130-009', 'done', 2, utc(11, 30, 15, 59)),    # 台北 11/30 23:59
+    mk('APV-261115-010', 'done', 111, utc(11, 15)),
+    mk('APV-261110-011', 'voided', 9, utc(11, 10)),
+    mk('APV-261005-012', 'voided', 8, utc(10, 5)),           # 整個月都是排除狀態
+]
+
+
+def month_of(f):
+    return dt.datetime.fromtimestamp((f['created_at'] / 1000) + 8 * 3600, dt.timezone.utc).strftime('%Y-%m')
+
+
+class M(S.M):
+    def __init__(self, base):
+        super().__init__(base, empty=True)
+        self.apv_state['forms'] = sorted(FORMS, key=lambda f: -f['created_at'])
+        self.apv_state['events'] = {f['id']: [] for f in FORMS}
+
+    def apv_action(self, action, payload, token=''):
+        who = (token or '').replace('e2e-token-', '')
+        if action in ('apvMine', 'apvList'):
+            self.apv_state['calls'].append((action, dict(payload), who))
+            lst = [f for f in self.apv_state['forms']
+                   if (action == 'apvList' or f['own'] == who)
+                   and (not payload.get('status') or f['status'] == payload['status'])
+                   and (not payload.get('type') or f['type'] == payload['type'])
+                   and (not payload.get('month') or month_of(f) == payload['month'])]
+            return {'ok': True, 'data': {'forms': [self.out(f, who, note=True) for f in lst]}}
+        return super().apv_action(action, payload, token)
+
+
+def heads(page, root):
+    """月份標題（只取第一行文字，各單位小計另外讀）"""
+    return page.locator('%s [data-role="apv-month-sec"]' % root).evaluate_all(
+        'els => els.map(e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(""))')
+
+
+def units(page):
+    return page.locator('%s [data-role="apv-month-unit"]' % MINE).all_inner_texts()
+
+
+def summary(page):
+    return page.inner_text('%s [data-role="apv-summary"]' % MINE)
+
+
+def wait_reasons(page, root):
+    for i in range(page.locator('%s [data-role="apv-card"]' % root).count()):
+        page.locator('%s [data-role="apv-card"]' % root).nth(i).scroll_into_view_if_needed()
+    page.wait_for_function("(r) => !document.querySelector(r + ' [data-role=\"apv-reason\"].is-wait')", arg=root, timeout=15000)
+    page.evaluate('window.scrollTo(0, 0)')
+
+
+def no_overflow(page, label):
+    over = page.evaluate('() => document.documentElement.scrollWidth - document.documentElement.clientWidth')
+    check(over <= 0, '%s：沒有橫向溢出（多 %s px）' % (label, over))
+
+
+def tappable(page, sel, label, width):
+    b = page.locator(sel).bounding_box()
+    tall = 34 if width <= 860 else 1   # 手指點的大小只在手機要求；桌機的文字連結本來就矮
+    check(b is not None and b['x'] >= 0 and b['x'] + b['width'] <= width and b['height'] >= tall, '%s：%s 看得到、點得到 %s' % (width, label, b))
+
+
+def pdf_of(page, button, name, width):
+    """按匯出 PDF → 檢查叫出列印 → 列印媒體截圖＋存 PDF；回列印版面的文字"""
+    n = page.evaluate('window.__printed')
+    page.click(button)
+    check(page.evaluate('window.__printed') == n + 1, '%s：按匯出 PDF 叫出 window.print' % name)
+    page.emulate_media(media='print')
+    page.set_viewport_size({'width': 690, 'height': 980})   # A4 扣掉邊界的寬度
+    hidden = page.evaluate("() => [...document.body.children].filter(e => e.id !== 'apv-list-print' && getComputedStyle(e).display !== 'none').map(e => e.tagName + '#' + e.id)")
+    check(hidden == [], '%s：列印時導覽、按鈕、清單都藏起來 %s' % (name, hidden))
+    text = page.inner_text('#apv-list-print')
+    page.screenshot(path=os.path.join(SHOT_DIR, '%s-print.png' % name), full_page=True)
+    path = os.path.join(SHOT_DIR, '%s.pdf' % name)
+    page.pdf(path=path, prefer_css_page_size=True)
+    check(os.path.getsize(path) > 3000, '%s：PDF 存檔 %s' % (name, path))
+    page.emulate_media(media='screen')
+    page.set_viewport_size({'width': width, 'height': 900})
+    return text
+
+
+def run(browser, base, width):
+    ext = []
+    ctx = browser.new_context(viewport={'width': width, 'height': 900}, accept_downloads=True, timezone_id='America/Los_Angeles')   # 瀏覽器時區故意不是台北
+    ctx.add_init_script('window.__printed = 0; window.print = () => { window.__printed += 1; };')
+    page = ctx.new_page()
+    page.route(S.EXTERNAL, lambda route: (ext.append(route.request.url), route.abort()))
+    mock = M(base)
+    mock.install(page)
+    login(page, base, 'admin', '?ui=new')
+
+    # ── 我的單 ──
+    page.goto(base + '/index.html?ui=new#/approvals/mine')
+    page.wait_for_selector('%s [data-role="apv-month-sec"]' % MINE, timeout=15000)
+    wait_reasons(page, MINE)
+    check(heads(page, MINE) == ['2026-12・4 張・小計 1,230 元' + NOTE % 3, '2026-11・2 張・小計 113 元' + NOTE % 1, '2026-10・0 張・小計 0 元' + NOTE % 1],
+          '%s 我的單：月份分段（台北時間換月、排除三種狀態）%s' % (width, heads(page, MINE)))
+    check(summary(page) == '6 張・共 1,343 元' + NOTE % 5, '%s 我的單：上方總計＝月小計相加 %s' % (width, summary(page)))
+    check(sorted(units(page)) == sorted(['示範總部 3 張 1,030 元', '示範品牌・示範金山店 1 張 200 元']), '%s 我的單：各單位小計 %s' % (width, units(page)))
+    check(page.locator('%s [data-role="apv-card"]' % MINE).count() == 11, '%s 我的單：被排除的單仍在清單（11 張）' % width)
+    no_overflow(page, '%s 我的單' % width)
+    for sel, label in (('#apl-month', '月份下拉'), ('#apl-unit', '單位下拉'), ('[data-role="apv-mine-csv"]', '匯出 CSV'), ('[data-role="apv-mine-pdf"]', '匯出 PDF')):
+        tappable(page, sel, label, width)
+    page.screenshot(path=os.path.join(SHOT_DIR, 'mine-%d.png' % width), full_page=True)
+
+    page.select_option('#apl-month', '2026-12')
+    check(len(heads(page, MINE)) == 1 and summary(page) == '4 張・共 1,230 元' + NOTE % 3, '%s 選月份：只剩 12 月 %s' % (width, summary(page)))
+    page.select_option('#apl-unit', '示範品牌・示範金山店')
+    check(heads(page, MINE) == ['2026-12・1 張・小計 200 元' + NOTE % 1], '%s 選單位（費用歸屬）%s' % (width, heads(page, MINE)))
+
+    with page.expect_download() as d:
+        page.click('[data-role="apv-mine-csv"]')
+    check(d.value.suggested_filename == '我的單-2026-12.csv', 'CSV 檔名 %s' % d.value.suggested_filename)
+    csv_path = os.path.join(SHOT_DIR, 'mine-%d.csv' % width)
+    d.value.save_as(csv_path)
+    raw = open(csv_path, 'rb').read()
+    check(raw[:3] == b'\xef\xbb\xbf', 'CSV 開頭是 UTF-8 BOM')
+    rows = [r.split(',') for r in raw.decode('utf-8-sig').split('\r\n')]
+    check(rows[0] == ['月份', '單位', '單號', '種類', '狀態', '金額', '送單日期', '送件人', '不計入張數'], 'CSV 欄位 %s' % rows[0])
+    check(rows[1:] == [['2026-12', '示範品牌・示範金山店', 'APV-261219-002', '個人代墊', '簽核中', '200', '2026-12-19', '示範管理員', ''],
+                       ['2026-12', '示範品牌・示範金山店', 'APV-261214-006', '個人代墊', '已退回', '600', '2026-12-14', '示範管理員', ''],
+                       ['2026-12 小計', '', '', '', '', '200', '', '', '1'], ['合計', '', '', '', '', '200', '', '', '1']], 'CSV 內容 %s' % rows[1:])
+
+    page.select_option('#apl-unit', '')
+    page.select_option('#apl-month', '')
+    t = pdf_of(page, '[data-role="apv-mine-pdf"]', 'mine-%d' % width, width)
+    check('我的單' in t and '月份：全部月份' in t and '2026-12 小計' + NOTE % 3 in t and '合計 6 張・共 1,343 元' + NOTE % 5 in t and '2026-12-01' in t, '%s 我的單列印版面：標題、條件、小計、合計、台北日期' % width)
+
+    page.click('%s [data-s="voided"]' % MINE)
+    page.wait_for_function("() => document.querySelectorAll('.apl-root[data-scope=\"mine\"] [data-role=\"apv-card\"]').length === 3")
+    check(summary(page) == '0 張・共 0 元' + NOTE % 3, '%s 點「作廢」：小計 0＋加註 %s' % (width, summary(page)))
+    check(page.locator('%s [data-role="apv-status-tags"]' % MINE).is_visible() and page.locator('#apl-month').is_visible(), '%s 點「作廢」：標籤與工具列還在' % width)
+    page.click('%s [data-s="handling"]' % MINE)
+    page.wait_for_selector('%s [data-role="apv-nomatch"]' % MINE)
+    check(page.inner_text('%s [data-role="apv-nomatch"]' % MINE) == '這個條件下沒有單' and page.locator('%s [data-role="apv-status-tags"]' % MINE).is_visible(), '%s 篩到 0 張：空訊息、標籤留著' % width)
+    page.screenshot(path=os.path.join(SHOT_DIR, 'mine-%d-empty-filter.png' % width), full_page=True)
+
+    # ── 全部單據 ──
+    page.goto(base + '/index.html?ui=new#/approvals/all')
+    page.wait_for_selector('%s #apv-all-month' % ALLR, timeout=15000)
+    page.fill('#apv-all-month', '2026-12')
+    page.wait_for_function("() => document.querySelectorAll('.apl-root[data-scope=\"all\"] [data-role=\"apv-card\"]').length === 8")
+    check(heads(page, ALLR) == ['2026-12・5 張・小計 1,270 元' + NOTE % 3], '%s 全部單據選月份：一行小計 %s' % (width, heads(page, ALLR)))
+    check(page.locator('%s [data-role="apv-month-total"]' % ALLR).count() == 0, '%s 全部單據選了月份：不放合計列' % width)
+    page.fill('#apv-all-month', '')
+    page.wait_for_function("() => document.querySelectorAll('.apl-root[data-scope=\"all\"] [data-role=\"apv-card\"]').length === 12")
+    check(heads(page, ALLR)[:3] == ['2026-12・5 張・小計 1,270 元' + NOTE % 3, '2026-11・2 張・小計 113 元' + NOTE % 1, '2026-10・0 張・小計 0 元' + NOTE % 1], '%s 清空月份：分段 %s' % (width, heads(page, ALLR)))
+    total = page.inner_text('%s [data-role="apv-month-total"]' % ALLR)
+    check(total == '合計 7 張・共 1,383 元' + NOTE % 5, '%s 清空月份：合計 %s' % (width, total))
+    page.fill('#apl-q', 'APV-261217-004')
+    check(page.inner_text('%s [data-role="apv-month-total"]' % ALLR) == '合計 1 張・共 40 元', '%s 搜尋後小計跟著變' % width)
+    page.fill('#apl-q', '')
+    no_overflow(page, '%s 全部單據' % width)
+    for sel, label in (('[data-role="apv-all-pdf"]', '匯出 PDF'), ('[data-role="apv-export"]', '匯出 CSV'), ('[data-role="apv-unitsum"]', '單位當月總表')):
+        tappable(page, sel, label, width)
+    if width > 860:   # 表格版的事由是列捲進畫面才讀
+        for i in range(page.locator('%s [data-role="apv-card"]' % ALLR).count()):
+            page.locator('%s [data-role="apv-card"]' % ALLR).nth(i).scroll_into_view_if_needed()
+    page.wait_for_timeout(1500)
+    page.evaluate('window.scrollTo(0, 0)')
+    page.screenshot(path=os.path.join(SHOT_DIR, 'all-%d.png' % width), full_page=True)
+    before = len(mock.apv_state['calls'])
+    t = pdf_of(page, '[data-role="apv-all-pdf"]', 'all-%d' % width, width)
+    new = [c[0] for c in mock.apv_state['calls'][before:]]
+    check('apvExport' not in [c[0] for c in mock.apv_state['calls']], '%s 全部單據匯出 PDF：沒有送出 apvExport' % width)
+    check('apvList' not in new, '%s 全部單據匯出 PDF：沒有重讀清單 %s' % (width, new))
+    check('全部單據' in t and '依送件月份' in t and '列印人：' in t and '現在在誰那裡' in t and '合計 7 張・共 1,383 元' + NOTE % 5 in t, '%s 全部單據列印版面' % width)
+    check(ext == [], '%s：沒有外網請求 %s' % (width, ext))
+    check(mock.leaked == [], '%s：沒有打到真後端 %s' % (width, mock.leaked))
+    ctx.close()
+
+
+def main():
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    httpd, base = start_server(PORT)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for width in (1280, 375):
+            run(browser, base, width)
+        browser.close()
+    httpd.shutdown()
+    print('截圖／PDF／CSV：' + SHOT_DIR)
+    finish()
+
+
+if __name__ == '__main__':
+    main()
