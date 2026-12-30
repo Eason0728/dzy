@@ -263,7 +263,16 @@ export function seenPrint(saved, print) {
   if (seen.every((x) => x === print)) return 'same';
   return seen.indexOf(print) === -1 && seen.indexOf('*') === -1 ? 'diff' : 'unsure';
 }
-export const addPrint = (saved, print) => (String(saved).split('|').indexOf(print) === -1 ? `${saved}|${print}` : saved);
+/** 每次嘗試各記一筆（重複也記）：同一筆可能有兩個請求同時在路上，撤回時只能撤自己那一筆 */
+export const addPrint = (saved, print) => `${saved}|${print}`;
+/** 撤掉一筆 print；找不到、或撤完沒有東西了（記號中途被清掉重建）回 null */
+export function dropPrint(saved, print) {
+  const seen = String(saved).split('|');
+  const i = seen.lastIndexOf(print);
+  if (i === -1 || seen.length < 2) return null;
+  seen.splice(i, 1);
+  return seen.join('|');
+}
 function hashPrint(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);

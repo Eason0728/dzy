@@ -393,8 +393,8 @@ for (const on of [ALL, undefined]) {
   if (on) ok(w.got[w.got.length - 1].data.compared === true && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && lastDialog(w).title.startsWith('確認送出') && marker('personnel') === null,
     `★${tag}：後端比過相同 → 已送出、不跳衝突`, [w.toasts, lastDialog(w), marker('personnel')]);
   // 後端沒比、前端送過兩種內容：分不出原單收到哪一次（其實是 B），不可以斷定沒送出
-  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '這筆之前送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單'])
-    && lastDialog(w).text.includes('分不出') && !lastDialog(w).text.includes('沒有送出') && !p.msg().includes('沒有送出'),
+  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '請先比對原單' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單'])
+    && lastDialog(w).text.includes('分不出') && lastDialog(w).text.startsWith('畫面上這份可能沒有送出。') && !/(?<!能)沒有送出/.test(`${lastDialog(w).text}${p.msg()}`),
     `★${tag}：後端沒比 → 請他比對原單（衝突對話框）`, [w.toasts, lastDialog(w), p.msg()]);
 }
 

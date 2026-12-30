@@ -24,7 +24,7 @@ import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
   loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel,
-  GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint, filePrint, seenPrint, addPrint
+  GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint, filePrint, seenPrint, addPrint, dropPrint
 } from '../lib.js';
 import {
   MAX_ENTRIES, DUP_CODE, UNSURE_TEXT, newEntry, unitEntry, renewEntry, isEditable, pendingOf, openOf, entryBody, payloadOf, classify, runBatch, draftOf, fromDraft, patchDraft, warnText, conflictText
@@ -47,8 +47,10 @@ const PHOTO_NOTE = {
   diff: { title: '照片沒有送出', text: (id) => `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片。要換照片請到那張單處理：${FIX_HOW}` },
   unsure: { title: '請確認原單的照片', text: (id) => `上次那筆已經收到（單號 ${id}）。系統分不出原單上是哪一次附的照片，請到那張單確認；照片不對的話：${FIX_HOW}` }
 };
-/** 內容送過不只一種、分不出原單收到哪一次：不可以說「沒有送出」 */
-const maybeText = (id) => `這筆之前送過，系統分不出原單 ${id || '（單號見「我的單」）'} 收到的是哪一次的內容，請到那張單比對`;
+/** 內容送過不只一種、分不出原單收到哪一次：不可以斷定沒送出，也不能讓人以為送到了 */
+const maybeText = (id) => `畫面上這份可能沒有送出。系統分不出原單 ${id || '（單號見「我的單」）'} 收到的是哪一次的內容。`;
+const maybeToast = (id) => `這一筆可能沒有送出，請到原單 ${id || '（單號見「我的單」）'} 比對`;
+const MAYBE_BAR = '這一筆可能沒有送出，請先看上面的說明比對原單';
 const isMaybe = (e) => e.status === 'conflict' && e.msg === maybeText(e.id);
 /** 後端回原單（existing）而且沒有比對過內容（compared）：內容、照片有沒有生效只能靠畫面自己的記號判斷 */
 const uncompared = (r) => !!(r && r.ok && !r.dryrun && r.data && r.data.existing === true && r.data.compared !== true);
@@ -422,7 +424,7 @@ export function mountSubmit(el, ctx) {
   const ENTRY_TAG = { new: ['', ''], failed: ['沒送出', 'tag-danger'], unsure: ['不確定有沒有送出', 'tag-warn'], sent: ['已送出', 'tag-ok'], warn: ['已送出・要處理', 'tag-danger'], conflict: ['未送出', 'tag-danger'] };
   function entryHtml(e, i) {
     const attempted = batch.some((x) => x.status !== 'new');
-    const tag = e.sending ? ['送出中…', 'tag-info'] : e.status === 'new' && attempted ? ['還沒送', 'tag-warn'] : isMaybe(e) ? ['請先確認', 'tag-warn'] : ENTRY_TAG[e.status] || ['', ''];
+    const tag = e.sending ? ['送出中…', 'tag-info'] : e.status === 'new' && attempted ? ['還沒送', 'tag-warn'] : isMaybe(e) ? ['請先比對原單', 'tag-warn'] : ENTRY_TAG[e.status] || ['', ''];
     const editable = isEditable(e) && !e.sending && !sending;
     const msg = e.msg ? `<p class="apv-entry-msg${e.status === 'unsure' ? ' is-warn' : ''}" data-role="entry-msg">${esc(e.msg)}</p>` : '<p class="apv-entry-msg" data-role="entry-msg"></p>';
     const head = `<div class="apv-entry-head"><h3 class="apv-sec-title">${batch.length === 1 ? '這一筆' : `第 ${i + 1} 筆`}</h3>
@@ -466,6 +468,16 @@ export function mountSubmit(el, ctx) {
       if (cu !== undefined) e.cost_unit = cost && cost.own && cu === cost.own.unit ? '' : cu;
     });
   }
+  /** 請同仁比對原單時要看哪些欄位：只寫這張單畫面上有的 */
+  function compareFields() {
+    if (type === 'unitpay') return '金額、廠商、付款日與說明';
+    if (type === 'travel') return '出差期間、事由、明細與金額';
+    const v = collect();
+    const who = v.subject === undefined ? '' : '對象、';
+    if (v.kind === 'raise') return `種類、${who}生效日、原本的單位職稱薪資、新薪資與原因`;
+    if (v.kind === 'transfer') return `種類、${who}生效日、原本與新的單位職稱、原因`;
+    return `種類、${who}最後上班日、原本的單位職稱與原因`;
+  }
   /** 鎖住、沒送出那一筆下面的說明與按鈕 */
   function conflictActions(e) {
     const gone = GONE_STATUS.indexOf(e.was) !== -1;
@@ -478,7 +490,7 @@ export function mountSubmit(el, ctx) {
       buttons = btn('renew-entry', 'primary', '以這份內容送新的一張') + btn('see-entry', 'secondary', '去看原單') + drop;
     } else if (type === 'unitpay') {
       hint = isMaybe(e)
-        ? '這筆之前送過，系統分不出原單收到的是哪一次的內容。請先按「去看原單」比對金額與廠商；原單就是這一筆就不用再送（回來按「放棄這筆」清掉），確定不是才另送一張（另送要重新附單據，兩張都會付款）。'
+        ? `請先按「去看原單」比對${compareFields()}；原單就是這一筆就不用再送（回來按「放棄這筆」清掉），確定不是才另送一張（另送要重新附單據，兩張都會付款）。`
         : '原單收到的是之前送的內容，上面這份沒有送出。原單還有效的話，另送一張兩張都會付款。另送一張要重新附單據。';
       buttons = btn('see-entry', 'primary', '去看原單') + btn('renew-entry', 'secondary', '這是另一筆，另送一張') + drop;
     }
@@ -487,7 +499,7 @@ export function mountSubmit(el, ctx) {
   }
   function sendLabel() {
     const left = pendingOf(batch).length;
-    if (!left) return openOf(batch).length ? (batch.some(isMaybe) ? '請先確認上面那一筆' : '請先處理沒送出的那筆') : '到我的單';
+    if (!left) return openOf(batch).length ? (batch.some(isMaybe) ? '請先比對原單' : '請先處理沒送出的那筆') : '到我的單';
     if (batch.length === 1) return batch[0].status === 'new' ? '送出' : '重送';
     return batch.some((e) => e.status !== 'new') ? `重送沒成功的 ${left} 筆` : `送出 ${left} 筆`;
   }
@@ -564,7 +576,7 @@ export function mountSubmit(el, ctx) {
     if (sending || !batch) return;
     const my = batch;
     const e = my.find((x) => x.client_id === cid && x.status === 'conflict');
-    if (!e || !(await ctx.ui.confirm(`放棄這筆？${isMaybe(e) ? '畫面上這份不會再送' : '這份內容不會送出'}${e.id ? `，原單 ${e.id} 不受影響` : ''}。`))) return;
+    if (!e || !(await ctx.ui.confirm(`放棄這筆？${isMaybe(e) ? '畫面上這份不會再送' : '這份內容不會送出'}${e.id ? `，原單 ${e.id} 不受影響` : ''}。${isMaybe(e) ? '原單內容跟這份一樣才放棄；不一樣請按取消，改按「另送一張」。' : ''}`))) return;
     const i = my.indexOf(e);
     if (!alive || batch !== my || i === -1) return;
     syncBatch();
@@ -724,23 +736,32 @@ export function mountSubmit(el, ctx) {
   const dropUnsureNote = () => { const x = el.querySelector('[data-role="unsure-note"]'); if (x) x.remove(); };
 
   // ── 結果不明的記號 ──────────────────────────────────
+  /** 這次的內容、照片跟原單的一不一樣：'same'｜'diff'｜'unsure'（seenPrint） */
+  const SAME = { content: 'same', photos: 'same' };
   /**
-   * 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, content／photos: 這次的內容、照片跟以前送過的比（seenPrint）, undo}。
+   * 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, judge}。
    * files＝這次帶的照片檔號（不含簽名）；沒帶（重新整理後再問）用 sentFiles（那次送的檔號），舊版記號不知道當時附什麼就不比。
-   * undo：後端回原單＝這次送的沒有被收下，把這次的指紋拿掉（下次才判得準）。
+   * judge：後端回原單（這次送的沒有被收下）時呼叫。只撤掉自己這一次記的指紋，再拿「其他次送過的」跟這次比
+   * ——回應回來的當下才比：離開畫面再回來、開兩個分頁時，同一筆可能有另一個請求也在路上。
    */
   function markSending(t, cid, print, files, sentFiles) {
     const m = loadUnsure(store(), userId, t, cid);
     if (!(m && m.cid === cid)) {
       saveUnsure(store(), userId, t, cid, print, filePrint(files));
-      return { marked: false, content: 'same', photos: 'same', undo: () => {} };
+      return { marked: false, judge: () => SAME };
     }
     const known = m.att !== undefined;   // 舊版記號沒有照片指紋
     const att = filePrint(files.length ? files : known ? sentFiles : []);
-    const content = seenPrint(m.fp, print);
-    const photos = att ? seenPrint(known ? m.att : '*', att) : 'same';
     saveUnsure(store(), userId, t, cid, addPrint(m.fp, print), known ? addPrint(m.att, att) : att ? `*|${att}` : undefined);
-    return { marked: true, content, photos, undo: () => saveUnsure(store(), userId, t, cid, m.fp, m.att) };
+    function judge() {
+      const now = loadUnsure(store(), userId, t, cid);
+      const fp = now && now.cid === cid ? dropPrint(now.fp, print) : null;
+      if (fp === null) return { content: 'unsure', photos: att ? 'unsure' : 'same' };   // 記號被別處清掉了：不知道原單是哪一次的
+      const rest = now.att !== undefined && (known || att) ? dropPrint(now.att, att) : null;
+      saveUnsure(store(), userId, t, cid, fp, rest === null ? now.att : rest);
+      return { content: seenPrint(fp, print), photos: att ? seenPrint(rest === null ? '*' : rest, att) : 'same' };
+    }
+    return { marked: true, judge };
   }
   /** 使用者看得到結果時才呼叫：確定送出、確定沒收到才清記號；衝突、不確定留著 */
   function settleMark(t, cid, r, marked) {
@@ -1015,7 +1036,7 @@ export function mountSubmit(el, ctx) {
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = '';
     if (!pendingOf(batch).length) {
-      if (openOf(batch).length) { msg.textContent = batch.some(isMaybe) ? '請先看上面的說明確認原單' : '有一筆沒送出，請在上面選「以新內容另送一張」或「放棄這筆」'; return; }
+      if (openOf(batch).length) { msg.textContent = batch.some(isMaybe) ? MAYBE_BAR : '有一筆沒送出，請在上面選「以新內容另送一張」或「放棄這筆」'; return; }
       ctx.nav('mine', {});
       return;
     }
@@ -1049,15 +1070,15 @@ export function mountSubmit(el, ctx) {
           photoNote = null;
           maybeId = '';
           if (!uncompared(res)) return res;
-          mark.undo();
+          const seen = mark.judge();
           if (GONE_STATUS.indexOf(res.data.status) !== -1) return res;
-          if (mark.content !== 'same') {
-            if (mark.content === 'unsure') maybeId = res.data.id;
+          if (seen.content !== 'same') {
+            if (seen.content === 'unsure') maybeId = res.data.id;
             return asDup(res);
           }
-          if (mark.photos === 'same') return res;
+          if (seen.photos === 'same') return res;
           if (!alive) return { ok: false, error: '網路連線失敗' };   // 他看不到提醒：留成「不確定」，下次重送再講
-          photoNote = { id: res.data.id, kind: mark.photos };
+          photoNote = { id: res.data.id, kind: seen.photos };
           return res;
         },
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
@@ -1101,7 +1122,7 @@ export function mountSubmit(el, ctx) {
       return;
     }
     const text = warns.length && stop === 'warn' ? warns[warns.length - 1].msg
-      : my.some(isMaybe) ? '這一筆之前送過，請先看上面的說明確認原單'
+      : my.some(isMaybe) ? MAYBE_BAR
       : clashes && gones.length === clashes ? `${gones.map((e) => goneText(e.id, e.was)).join('；')}，請看上面的說明`
         : clashes ? (my.length === 1 ? '這一筆已用不同內容送過、沒有送出，請看上面的說明' : `有 ${clashes} 筆已用不同內容送過、沒有送出，請看上面那一筆`)
           : left ? (my.length === 1 ? '這一筆沒成功，看上面的說明' : `還有 ${left} 筆沒成功，看上面每一筆的說明`) : warns.map((e) => e.msg).join('；');
@@ -1140,8 +1161,8 @@ export function mountSubmit(el, ctx) {
       const how = !other ? `原單就是這一筆就不用再送；內容不對的話：${FIX_HOW}`
         : type === 'unitpay' ? '原單就是這一筆就不用再送，確定不是才另送一張（另送要重新附單據，兩張都會付款）。'
           : `原單就是這一筆就不用再送，確定不是才另送一張（${AGAIN_HINT[type] || ''}）。`;
-      return { title: '這筆之前送過',
-        body: domOf(`<p data-role="dup-warn">這筆之前送過（單號 ${who}），系統分不出原單收到的是哪一次的內容。</p><p>請先按「去看原單」比對${type === 'unitpay' ? '金額與廠商' : '內容'}；${how}</p>${lose}`),
+      return { title: '請先比對原單',
+        body: domOf(`<p data-role="dup-warn">${esc(maybeText(id))}</p><p>請先按「去看原單」比對${compareFields()}；${how}</p>${lose}`),
         actions: other ? [stay, another, see] : [stay, see] };
     }
     if (carried && type !== 'advance') {
@@ -1165,7 +1186,7 @@ export function mountSubmit(el, ctx) {
   /** 單筆：這個 client_id 已經用不同內容送過（例如上次回應遺失、改了內容再按），或原單已撤回／作廢。絕不當成功，要他選 */
   async function singleConflict(id, status, maybe) {
     const msg = el.querySelector('[data-role="send-msg"]');
-    msg.textContent = GONE_STATUS.indexOf(status) !== -1 ? goneText(id, status) : maybe ? maybeText(id) : conflictText(id);
+    msg.textContent = GONE_STATUS.indexOf(status) !== -1 ? goneText(id, status) : maybe ? `${maybeText(id)}請到那張單比對。` : conflictText(id);
     const pick = await ctx.ui.dialog(conflictDialog(id, status, carriedId === clientId, maybe));
     if (!alive) return;
     if (pick === 'see') {   // 他已經知道原單在哪：下一次是新的一筆。個人代墊、單位請款的草稿留著那一筆
@@ -1225,7 +1246,7 @@ export function mountSubmit(el, ctx) {
         files = files.concat([up.id]);
       }
       const wasUnsure = singleUnsure;
-      const mark = resub ? { marked: false, content: 'same', photos: 'same', undo: () => {} } : markSending(sentType, sentId, contentPrint(body, b.payload.subject), b.payload.files);
+      const mark = resub ? { marked: false, judge: () => SAME } : markSending(sentType, sentId, contentPrint(body, b.payload.subject), b.payload.files);
       let sent = null;
       if (keep) {   // 送出前就記下 client_id 與快照：等回應時頁面被關掉、切走，回來仍是「不確定」
         sent = pendingEntry(sentType, sentId, sentForm, files, singlePrevId);
@@ -1248,11 +1269,11 @@ export function mountSubmit(el, ctx) {
       const saved = !resub && r && r.ok && !r.dryrun;
       const gone = saved && GONE_STATUS.indexOf(data.status) !== -1;
       // 後端說「這張上次就收到了」：原單是以前某一次送的。內容或照片跟這次不一定一樣；後端比過且相同（compared）就以後端為準；個人代墊一定比過
-      if (!resub && uncompared(r)) mark.undo();
+      const seen = !resub && uncompared(r) ? mark.judge() : SAME;
       const unchecked = !resub && !gone && sentType !== 'advance' && uncompared(r);
-      const stale = unchecked && mark.content !== 'same';
-      const maybe = stale && mark.content === 'unsure';
-      const photoKind = unchecked && !stale && mark.photos !== 'same' ? mark.photos : '';
+      const stale = unchecked && seen.content !== 'same';
+      const maybe = stale && seen.content === 'unsure';
+      const photoKind = unchecked && !stale && seen.photos !== 'same' ? seen.photos : '';
       // sending 要先放掉：切走再切回的鎖住畫面在收尾時重畫，衝突的按鈕只在沒有送出中時出現
       if (keep && !(alive && type === sentType && clientId === sentId && !batch)) {
         sending = false;
@@ -1317,7 +1338,7 @@ export function mountSubmit(el, ctx) {
       return;
     }
     if (r && !r.ok) settleMark(t, cid, r, marked);
-    const text = unsent && GONE_STATUS.indexOf(data.status) !== -1 ? goneText(data.id || '', data.status) : maybe ? maybeText(data.id || '') : unsent || (r && r.error === DUP_CODE) ? conflictText(data.id || '') : errText(r);
+    const text = unsent && GONE_STATUS.indexOf(data.status) !== -1 ? goneText(data.id || '', data.status) : maybe ? maybeToast(data.id || '') : unsent || (r && r.error === DUP_CODE) ? conflictText(data.id || '') : errText(r);
     ctx.ui.toast(text, 'danger');
   }
   /** 單張的回應回來時，畫面已經離開或換了單種：只照結果改那一單種的草稿；正停在那一單種就重新帶入 */
@@ -1338,7 +1359,7 @@ export function mountSubmit(el, ctx) {
     if (!alive) return;
     if (status === 'sent' && photoKind) warnPhotos(id, photoKind);
     else if (status === 'sent') ctx.ui.toast(`已送出${id ? `，單號 ${id}` : ''}`, 'ok');
-    else ctx.ui.toast(sent.msg || errText(r), 'danger');
+    else ctx.ui.toast(isMaybe(sent) ? maybeToast(id) : sent.msg || errText(r), 'danger');
     if (type === t) showType(t);
   }
 

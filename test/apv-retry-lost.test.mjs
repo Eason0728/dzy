@@ -175,8 +175,10 @@ const newReceipt = async (p) => { await p.photo(ITEM_PHOTO); await sleep(700); }
 const photoWarns = (w) => w.dialogs.filter((d) => d.title === '照片沒有送出');
 const photoAsks = (w) => w.dialogs.filter((d) => d.title === '請確認原單的照片');
 const HOW = '還沒有人簽過可以撤回重送，已經有人簽過請簽核人退回。';
-/** 內容分不出來時，畫面任何一處都不可以斷定「沒有送出」（「上次不確定有沒有送出」是問句，不算） */
-const denies = (w, p) => [p.msg(), p.q('[data-role="adv-entry"]') ? p.q('[data-role="adv-entry"]').textContent : '', ...w.toasts, ...w.dialogs.map((d) => `${d.title} ${d.text}`)].filter((t) => /(?<!有)沒有送出|未送出|(?<!有)沒送出/.test(t));
+/** 分不出原單收到哪一次時的開頭：「可能」沒送出，不斷定、也不讓人以為送到了 */
+const MAYBE = (id) => `畫面上這份可能沒有送出。系統分不出原單 ${id} 收到的是哪一次的內容。`;
+/** 內容分不出來時，畫面任何一處都不可以斷定「沒有送出」（「可能沒有送出」、「上次不確定有沒有送出」不算） */
+const denies = (w, p) => [p.msg(), p.q('[data-role="adv-entry"]') ? p.q('[data-role="adv-entry"]').textContent : '', ...w.toasts, ...w.dialogs.map((d) => `${d.title} ${d.text}`)].filter((t) => /(?<![有能])沒有送出|未送出|(?<![有能])沒送出/.test(t));
 const storedFiles = (w, i = 0) => JSON.parse((rowsOf(w.app, 'apv_revisions')[i] || {}).files_json || '[]');
 /** 照片沒送出的提醒：三件事都要講到；不能同時出現一般的「已送出」 */
 function warned(w, tag) {
@@ -287,8 +289,9 @@ for (const second of ['lost', 'drop']) {
   ok(w.sent[w.sent.length - 1].retry === true, `${tag}：重送帶 retry`, w.sent.map((s) => s.retry));
   ok(!w.toasts.some((t) => /^已送出/.test(t)) && !w.navs.includes('mine'), `★${tag}：不顯示已送出、不跳到我的單`, [w.toasts, w.navs]);
   const card = p.q('[data-role="adv-entry"]').textContent;
-  ok(card.includes('分不出原單收到的是哪一次的內容') && card.includes('比對金額與廠商') && card.includes('確定不是才另送一張') && card.includes('兩張都會付款') && card.includes('請先確認') && !denies(w, p).length,
+  ok(card.includes(MAYBE(w.forms()[0].id)) && card.includes('比對金額、廠商、付款日與說明') && card.includes('確定不是才另送一張') && card.includes('兩張都會付款') && card.includes('請先比對原單') && !card.includes('之前送過') && !denies(w, p).length,
     `★${tag}：請他先比對原單、不斷定沒送出`, [p.msg(), card, denies(w, p)]);
+  ok(p.msg() === '這一筆可能沒有送出，請先看上面的說明比對原單' && p.q('[data-act="send"]').textContent.trim() === '請先比對原單', `★${tag}：訊息列與送出鈕同步`, [p.msg(), p.q('[data-act="send"]').textContent]);
   const btns = p.all('[data-role="conflict-actions"] button').map((b) => [b.textContent.trim(), b.getAttribute('class')]);
   ok(J(btns.map((b) => b[0])) === J(['去看原單', '這是另一筆，另送一張', '放棄這筆']) && /btn-primary/.test(btns[0][1]) && !!p.q('[data-act="renew-entry"]'), `★${tag}：主按鈕「去看原單」`, btns);
   const d = draft('unitpay');
@@ -337,7 +340,9 @@ for (const second of ['lost', 'drop']) {
   ok(J(w.forms().map((f) => f.amount)) === J([1234]) && !sentOk(w).length, 'V1：後端那張就是這次的內容、只有一張', [w.forms().map((f) => f.amount), w.toasts]);
   ok(!denies(w, p).length && p.text().includes('原單就是這一筆就不用再送') && p.q('[data-act="see-entry"]').getAttribute('class').includes('btn-primary'), '★V1：不斷定沒送出、主按鈕去看原單', [denies(w, p), p.text().slice(-400)]);
   p = await p.reload('unitpay');
-  ok(!denies(w, p).length && p.text().includes('分不出原單收到的是哪一次的內容') && p.text().includes('請先確認上面那一筆'), '★V1：重新整理後仍是「請確認」', [denies(w, p), p.text().slice(-400)]);
+  ok(!denies(w, p).length && p.text().includes(MAYBE(w.forms()[0].id)) && p.q('[data-act="send"]').textContent.trim() === '請先比對原單', '★V1：重新整理後仍是「請比對」', [denies(w, p), p.text().slice(-400)]);
+  await p.click('[data-act="drop-entry"]');
+  ok(w.confirms[w.confirms.length - 1] === `放棄這筆？畫面上這份不會再送，原單 ${w.forms()[0].id} 不受影響。原單內容跟這份一樣才放棄；不一樣請按取消，改按「另送一張」。`, '★V1：放棄確認框提醒一樣才放棄', w.confirms);
 }
 {
   // 單位請款照片：沒送到 → 登出重登（同內容、重附）→ 收下但逾時 → 重送
@@ -372,9 +377,33 @@ for (const type of ['personnel', 'travel']) {
   w.answers = ['ok', null];
   await p.send();
   const d = lastDialog(w);
-  ok(w.forms().length === 1 && !sentOk(w).length && d.title === '這筆之前送過' && d.text.includes('分不出原單收到的是哪一次的內容') && d.text.includes(HOW) && J(d.actions) === J(['留在這裡', '去看原單']) && J(d.primary) === J(['去看原單']),
+  const fields = type === 'travel' ? '比對出差期間、事由、明細與金額；' : '比對種類、最後上班日、原本的單位職稱與原因；';
+  ok(w.forms().length === 1 && !sentOk(w).length && d.title === '請先比對原單' && d.text.startsWith(MAYBE(w.forms()[0].id)) && d.text.includes(fields) && d.text.includes(HOW) && J(d.actions) === J(['留在這裡', '去看原單']) && J(d.primary) === J(['去看原單']),
     `★V3・${type}：請他比對原單`, [w.toasts, d]);
-  ok(!denies(w, p).length, `★V3・${type}：不斷定沒送出`, denies(w, p));
+  ok(p.msg() === `${MAYBE(w.forms()[0].id)}請到那張單比對。` && !denies(w, p).length, `★V3・${type}：訊息列同步、不斷定沒送出`, [p.msg(), denies(w, p)]);
+}
+
+// ===== 兩個請求同時在路上：後回來的那個不能把對方的指紋撤掉 =====
+for (const amounts of [['1234', '555'], ['1234', '1234']]) {
+  // 第一次沒送到 → 重登填 1234（請求卡住）→ 切走再回來（舊請求還在路上）再送一次（收下但逾時）→ 卡住的那個才回來
+  const tag = `並行・後送${amounts[1]}`;
+  let { w, p } = await lost('unitpay', {}, 'drop');
+  p = await relogin(w, p, 'unitpay');
+  await fillUnit(p, amounts[0]); await sleep(450);
+  w.plan = ['hold'];
+  await p.send();
+  p = await relogin(w, p, 'unitpay');
+  await fillUnit(p, amounts[1]); await sleep(450);
+  w.plan = ['lost'];
+  await p.send();
+  ok(w.held.length === 1 && w.forms().length === 1, `${tag}：後送的先到後端、先送的還卡著`, [w.held.length, w.forms().map((f) => f.amount)]);
+  w.held.shift()(); await sleep(100);
+  w.toasts.length = 0;   // 上面是先送那一次自己的結果；下面只看後送這一次
+  await p.send();
+  await sleep(100);
+  ok(J(w.forms().map((f) => f.amount)) === J([Number(amounts[1])]), `${tag}：原單就是後送的那一份`, w.forms().map((f) => f.amount));
+  if (amounts[0] !== amounts[1]) ok(!denies(w, p).length && p.text().includes(MAYBE(w.forms()[0].id)), `★${tag}：不可斷定沒送出`, [denies(w, p), p.text().slice(-400)]);
+  else ok(!denies(w, p).length, `★${tag}：不可斷定沒送出`, [denies(w, p), w.toasts]);
 }
 
 // ===== 確定的情況仍講斷定的句子 =====
