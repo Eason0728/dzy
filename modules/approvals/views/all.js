@@ -17,16 +17,21 @@ export function unitSummaryHtml(data, open, esc, fmtDate) {
   const nums = (t) => `<td>${t.done_count}</td><td>${money(t.done_amount)}</td><td>${t.pending_count}</td><td>${money(t.pending_amount)}</td>`;
   const item = (f) => {
     const done = f.status === 'done';
-    const sub = [f.category || TYPE_LABEL[f.type] || f.type, (STATUS[f.status] || [f.status])[0], done ? `${fmtDate(f.done_at)} 處理` : '', f.cost_unit_name ? `歸屬：${f.cost_unit_name}` : ''].filter(Boolean).join('・');
+    const sub = [f.category || TYPE_LABEL[f.type] || f.type, (STATUS[f.status] || [f.status])[0], done ? `${fmtDate(f.done_at)} 處理` : '', f.sender_unit_name ? `送件人：${f.sender_unit_name}` : ''].filter(Boolean).join('・');
     const amt = `<td>${f.amount === null ? '—' : money(f.amount)}</td>`;
     return `<tr data-role="apv-unitsum-item"><td>${esc(f.id)}　${esc(f.sender_name)}<br><small>${esc(sub)}</small></td><td></td>${done ? amt : '<td></td>'}<td></td>${done ? '<td></td>' : amt}</tr>`;
   };
-  const rows = data.units.map((u) => `<tr data-role="apv-unitsum-unit"><td><button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${esc(unitLabel(u) || '未設單位')}</button></td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
+  // 沒有單的單位只寫名字，不做成點了沒反應的按鈕
+  const name = (u) => {
+    const label = esc(unitLabel(u) || '未設單位');
+    return u.forms.length ? `<button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${label}</button>` : `　${label}`;
+  };
+  const rows = data.units.map((u) => `<tr data-role="apv-unitsum-unit"><td>${name(u)}</td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
   // 數字靠右、不折行；手機讓單位名與表頭換行，但中文詞不拆字（表頭只在 <wbr> 換行），放不下就在框內橫向捲
   const css = '<style>.apl-unitsum tr>*+*{text-align:right}@media (max-width:860px){.apl-unitsum{min-width:0}.apl-unitsum th,.apl-unitsum td{padding:8px 5px}.apl-unitsum th,.apl-unitsum td:first-child{white-space:normal;word-break:keep-all}.apl-unitsum .apl-link{white-space:normal;text-align:left}}</style>';
   return `${head}${css}<div class="table-wrap"><table class="table apl-unitsum" data-role="apv-unitsum-table"><thead><tr><th>單位</th><th>已處理<wbr>筆數</th><th>已處理<wbr>金額</th><th>尚未處理<wbr>筆數</th><th>尚未處理<wbr>金額</th></tr></thead><tbody>${rows}<tr data-role="apv-unitsum-total"><th>全集團合計</th>${nums(data.total)}</tr></tbody></table></div>
     ${data.total.no_amount ? `<p class="apl-none" data-role="apv-unitsum-warn">有 ${data.total.no_amount} 筆單沒有金額，沒有計入總額，請點單位查看。</p>` : ''}
-    <p class="apl-none"><small>總表只看月份，不受上方種類、狀態篩選與搜尋影響。單位＝送件人單位（同匯出 CSV 的「單位」欄），沒有單的單位不列。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
+    <p class="apl-none"><small>總表只看月份，不受上方種類、狀態篩選與搜尋影響。單位＝費用歸屬單位（沒填就是送件人單位）。啟用中的單位都列出。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
 }
 
 export function downloadCsv(text, filename) {
@@ -77,7 +82,7 @@ export function mountAll(el, ctx) {
     bar: {
       html: () => `<label class="apl-sr" for="apv-all-month">月份</label><input class="apl-month" type="month" id="apv-all-month" value="${esc(q.month)}">
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
-      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
+      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
       bind: (root, reload) => {
         const sumBtn = root.querySelector('[data-role="apv-unitsum"]');
         sumBtn.addEventListener('click', () => { on = !on; sumBtn.setAttribute('aria-expanded', String(on)); loadSum(); });
@@ -116,7 +121,10 @@ export function mountAll(el, ctx) {
       if (q.type) p.type = q.type;
       if (status) p.status = status;
       const r = await ctx.api.call('approvals', 'apvList', p);
-      if (!r || !r.ok) return r || { ok: false };
+      if (!r || !r.ok) {   // 清單讀不到就不會走到 after：舊月份的總表在這裡清掉
+        if (on && data && data.month !== q.month) { seq++; data = null; paint(''); }
+        return r || { ok: false };
+      }
       return { ok: true, sections: [{ forms: Array.isArray(r.data && r.data.forms) ? r.data.forms : [] }] };
     }
   });

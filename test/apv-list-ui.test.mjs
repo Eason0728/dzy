@@ -181,19 +181,50 @@ const mapping = [];
   const t = (o) => ({ done_count: 1, done_amount: 1200, pending_count: 1, pending_amount: 40, no_amount: 0, ...o });
   const data = { month: '2026-12', total: t({}), units: [t({ unit: 'mzt-gf', unit_name: '新竹光復', brand_name: '墨竹亭', forms: [
     { id: 'APV-261201-001', type: 'advance', sender_name: '<img src=x>', amount: 1200, category: '設備維修', status: 'done', done_at: Date.UTC(2026, 11, 4, 16, 0) },
-    { id: 'APV-261201-002', type: 'purchase', sender_name: '測試乙', amount: 40, status: 'handling', done_at: null, cost_unit_name: '麻的小辛辣・新竹光復' }
+    { id: 'APV-261201-002', type: 'purchase', sender_name: '測試乙', amount: 40, status: 'handling', done_at: null, sender_unit_name: '麻的小辛辣・品牌辦公室' }
   ] })] };
   const shut = unitSummaryHtml(data, new Set(), esc, date);
   ok(text(shut).includes('墨竹亭・新竹光復') && text(shut).includes('全集團合計 1 1,200 1 40') && !shut.includes('apv-unitsum-item') && shut.includes('aria-expanded="false"'), '總表：單位帶品牌名、有合計列、預設收合', text(shut));
   const opened = unitSummaryHtml(data, new Set(['mzt-gf']), esc, date);
   const rows = [...opened.matchAll(/<tr data-role="apv-unitsum-item">([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => text(c[1])));
   eq(rows.map((r) => [r[2], r[4]]), [['1,200', ''], ['', '40']], '總表明細：已處理的金額放已處理欄、尚未處理的放尚未處理欄');
-  ok(rows[0][0].includes('APV-261201-001') && rows[0][0].includes('設備維修・已完成・2026-12-05 處理') && rows[1][0].includes('請購・待承辦') && rows[1][0].includes('歸屬：麻的小辛辣・新竹光復'), '總表明細：單號、送件人、類別、狀態、處理日（台北日期）、費用歸屬單位', rows);
+  ok(rows[0][0].includes('APV-261201-001') && rows[0][0].includes('設備維修・已完成・2026-12-05 處理') && rows[1][0].includes('請購・待承辦') && rows[1][0].includes('送件人：麻的小辛辣・品牌辦公室') && !rows[0][0].includes('送件人：') && !opened.includes('歸屬：'), '總表明細：單號、送件人、類別、狀態、處理日（台北日期）、送件人單位不同才註明', rows);
+  const zero = unitSummaryHtml({ ...data, units: [t({ unit: 'mala-gf', unit_name: '新竹光復', brand_name: '麻的小辛辣', done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0, forms: [] })] }, new Set(), esc, date);
+  ok(text(zero).includes('麻的小辛辣・新竹光復 0 0 0 0') && !zero.includes('<button'), '總表：沒單的單位列出 0、不做成按鈕', text(zero));
   ok(!opened.includes('<img src=x'), '總表明細：姓名有轉義');
   ok(!shut.includes('apv-unitsum-warn') && unitSummaryHtml({ ...data, total: t({ no_amount: 2 }) }, new Set(), esc, date).includes('有 2 筆單沒有金額'), '總表：有單沒金額才出提醒');
   ok(text(unitSummaryHtml({ month: '2020-01', units: [], total: t({}) }, new Set(), esc, date)).includes('這個月沒有費用請款或請購的單'), '總表：整個月沒有單');
-  ok(text(unitSummaryHtml({ ...data, units: [t({ unit: '', unit_name: '', brand_name: '', forms: [] })] }, new Set(), esc, date)).includes('▸ 未設單位'), '總表：單位代碼空白顯示「未設單位」');
-  ok(text(shut).includes('總表只看月份，不受上方種類、狀態篩選與搜尋影響'), '總表：說明只看月份');
+  ok(text(unitSummaryHtml({ ...data, units: [t({ unit: '', unit_name: '', brand_name: '', forms: data.units[0].forms })] }, new Set(), esc, date)).includes('▸ 未設單位'), '總表：單位代碼空白顯示「未設單位」');
+  ok(text(shut).includes('總表只看月份，不受上方種類、狀態篩選與搜尋影響') && text(shut).includes('單位＝費用歸屬單位'), '總表：說明只看月份、依費用歸屬單位');
+}
+
+// ── 換月份時清單讀取失敗：舊月份的總表要清掉 ──
+{
+  const { mountAll } = await import('../modules/approvals/views/all.js');
+  const nodes = new Map();
+  const node = () => ({ innerHTML: '', textContent: '', value: '', hidden: false, style: {}, on: {}, classList: { toggle() {} },
+    addEventListener(e, f) { this.on[e] = f; }, removeEventListener() {}, setAttribute() {}, getAttribute: () => null, removeAttribute() {},
+    querySelector: (s) => pick(s), querySelectorAll: () => [] });
+  const pick = (s) => { if (!nodes.has(s)) nodes.set(s, node()); return nodes.get(s); };
+  let listOk = true;
+  const api = { call: async (_m, action, p) => (action === 'apvList' ? (listOk ? { ok: true, data: { forms: [] } } : { ok: false, error: 'busy' })
+    : { ok: true, data: { month: p.month, units: [], total: {} } }) };
+  const unmount = mountAll(node(), { fmt, api, ui: { toast() {}, loading() {} }, nav() {} });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const slot = () => pick('[data-role="apv-extra"]').innerHTML;
+  const month = async (v) => { pick('#apv-all-month').value = v; pick('#apv-all-month').on.change(); await tick(); };
+  await tick();
+  await month('2026-11');
+  pick('[data-role="apv-unitsum"]').on.click();
+  await tick();
+  ok(slot().includes('單位當月總表（2026-11）'), '總表：開起來讀到 11 月', slot());
+  listOk = false;
+  await month('2026-10');
+  eq(slot(), '', '換月份時清單讀取失敗：舊月份的總表清掉');
+  listOk = true;
+  await month('2026-10');
+  ok(slot().includes('單位當月總表（2026-10）'), '總表：下一次讀得到就顯示新月份', slot());
+  unmount();
 }
 
 if (globalThis.__mapping && process.env.APV_MAPPING) fs.writeFileSync(process.env.APV_MAPPING, globalThis.__mapping.join('\n') + '\n');

@@ -366,7 +366,7 @@ export const CSV_COLUMNS = [
   // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值（沒有住宿的單留空）
   ['travel_stay', '住宿']
 ];
-/** 個人代墊費用歸屬單位（2026-12-28）：匯出的列裡有替別的單位代墊的單，才在最後面多這一欄（沒人用＝匯出檔與原本逐字相同） */
+/** 費用歸屬單位（最後一欄，每列都有）：後端給「品牌・單位」，沒填歸屬＝送件人單位；按這欄加總＝單位當月總表的已處理金額 */
 export const CSV_COST_COLUMN = ['cost_unit_name', '費用歸屬單位'];
 /** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
 export function travelPart(r, part) {
@@ -386,7 +386,7 @@ export function csvCell(v) {
 export function toCsv(rows, fmtTime) {
   const ft = typeof fmtTime === 'function' ? fmtTime : (x) => x;
   const timeKeys = { created_at: 1, approved_at: 1, done_at: 1 };
-  const cols = (rows || []).some((r) => r && r.cost_unit_name) ? CSV_COLUMNS.concat([CSV_COST_COLUMN]) : CSV_COLUMNS;
+  const cols = CSV_COLUMNS.concat([CSV_COST_COLUMN]);
   const head = cols.map((c) => csvCell(c[1])).join(',');
   const lines = (rows || []).map((r) => cols.map(([k]) => {
     let v = r[k];
