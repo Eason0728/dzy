@@ -1962,6 +1962,17 @@ function noDirSched(id) {
   const s3r = s3.link('E09', '新人甲');
   ok(s3r.ok && s3r.data.state === 'review' && s3r.data.reason === 'excluded' && JSON.stringify(s3.maps()) === before, '7z ★被總部排除過的打卡帳號 → review、不建對照', s3r);
   ok(s3.link('E14', '新人甲').data.state === 'linked', '7z 沒被排除的編號照常');
+  // 排除清單讀壞 → 排班那條回要人工確認、不丟例外（新增同仁不受影響）
+  ['{"excluded":["mztgf:E09"]', '["mztgf:E09"]', '[]', '5', '"x"', 'null', '  ', '{"excluded":{}}', '{"excluded":5}', '{"excluded":"mztgf:E09"}'].forEach((raw) => {
+    const s4 = mk(); s4.props.CLOCK_MAP_STATE = raw;
+    const r = s4.link('E09', '新人甲');
+    ok(r.ok && r.data.state === 'review' && r.data.reason === 'state_unreadable' && JSON.stringify(s4.maps()) === before && s4.props.CLOCK_MAP_STATE === raw, '7z ★排除清單讀壞（' + raw + '）→ review、不建對照、不改原值', r);
+  });
+  ['', '{}', '{"excluded":null}', '{"excluded":[]}'].forEach((raw) => {
+    const s5 = mk(); s5.props.CLOCK_MAP_STATE = raw;
+    ok(s5.link('E09', '新人甲').data.state === 'linked', '7z 排除清單（' + raw + '）＝沒有排除 → 照常');
+  });
+  // 停用的店、金鑰、格式
   const x = mk(); x.sheets.clock_stores._data.find((r) => r[0] === 'mztgf')[3] = 'FALSE';
   ok(x.link('E13', '新人甲').data.reason === 'store_disabled', '7z 停用打卡的店不對');
   const c = mk();

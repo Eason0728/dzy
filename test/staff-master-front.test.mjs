@@ -355,6 +355,10 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   ok(fixFirst(/data-role="job-hint">([^<]*)</.exec(hDup)?.[1] || ''), '總部待辦單卡：同名 → 文字符合實際', hDup);
   ok(hDup.includes('data-role="job-hint"') && hDup.indexOf('結案，再到') < hDup.indexOf('data-act="job-retry"') && hDup.includes('data-act="job-cancel"'), '總部待辦單卡：同名 → 先結案再建立對照，兩顆按鈕照舊');
   ok(!(await hqJobs([job('add', 'busy：打卡端忙碌')])).includes('data-role="job-hint"'), '總部待辦單卡：暫時性錯誤不加說明');
+  // 調店單撞同名不會自動接上 → 沿用原本的說明
+  const moved = Object.assign(job('add', dup), { transfer: true });
+  ok((await team([moved])).includes('這位同仁在本店已有同名的打卡帳號，重試不會成功。請通知總部到「打卡對照」把帳號對上，不用重新新增同仁。'), '我的單位：調店單同名 → 原文');
+  ok((await hqJobs([moved])).includes('本店已有同名在職帳號，重試不會成功。請先把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，把這位同仁對到既有帳號並確認。'), '總部待辦單卡：調店單同名 → 原文');
 }
 
 // ---- 接線：manifest／檔案存在／分層 ----

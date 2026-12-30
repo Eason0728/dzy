@@ -1493,8 +1493,10 @@ function clockOutboxClaim_(now, limit, kinds) {
       j.lease_until = clkNowText_(clkAddMinutes_(d, CLK_LEASE_MINUTES));
       clkJobSave_(j, d);
       var ex = clkJson_(j.expect_json, {});
-      out.push({ job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, emp_id: j.emp_id,
-        name: sendName, op_id: j.op_id, tries: j.tries, by: ex.by || '', comp: !!ex.comp });
+      var item = { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, emp_id: j.emp_id,
+        name: sendName, op_id: j.op_id, tries: j.tries, by: ex.by || '', comp: !!ex.comp };
+      if (j.kind === 'add' && !clkIsTransferAdd_(ex)) item.adopt = true;   // 撞同名時可以重讀名冊試著接上
+      out.push(item);
     }
     return { ok: true, data: { jobs: out, cancelled: cancelled } };
   });
@@ -1558,12 +1560,27 @@ var CLK_AUTO_PAIR_WHY = {
   not_found: '同仁名單沒有同名的在職同仁', ambiguous: '同名兩位以上', not_active: '這位同仁還沒審核通過', other_unit: '同名的同仁不在這家店的單位（含跨品牌）',
   account_taken: '這個打卡帳號已經對給別人或被退回過', has_account: '這位同仁在這家店已經有別的打卡對照',
   has_home: '這位同仁已經有別家主店', job_open: '這個打卡帳號有還沒完成的停用單', store_disabled: '這家店已停用打卡', manager: '主管職要由總部確認',
-  support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
+  support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', state_unreadable: '排除清單讀不出來', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
 };
+
+/** 調店單（clkAfterConfirm_ 開的 add 單：有 demote_old、沒有 uid；總部「在主店建打卡帳號」的單有 uid，不算）。撞同名一律不自動接。 */
+function clkIsTransferAdd_(ex) { return !!ex.demote_old && !ex.uid; }
+
+/** 自動接用的排除清單。沒有這個屬性或沒有 excluded＝空清單；讀壞（不是 JSON 物件、excluded 不是陣列）回 null＝一律不自動接。 */
+function clkAutoPairExcluded_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(CLK_PROP_MAP_STATE);
+    if (!raw) return [];
+    var st = JSON.parse(raw);
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+    if (st.excluded === undefined || st.excluded === null) return [];
+    return Array.isArray(st.excluded) ? st.excluded : null;
+  } catch (e) { return null; }
+}
 
 /**
  * 這家店的打卡帳號（eid，姓名 name）能不能自動對給同仁名單上的人。唯讀；呼叫端要已經在寫入鎖內。
- * o：{store, eid, name, d, emp?（指定只能是這個人，add 單用）, demote_old?（調店單：允許他有別家主店）, block_manager?}
+ * o：{store, eid, name, d, emp?（指定只能是這個人，add 單用）, block_manager?}
  * 回 {ok:true, emp_no, row（既有對照列或 null）, already（本來就是生效對照）}；不行回 {ok:false, reason}（CLK_AUTO_PAIR_WHY 的鍵）。
  * 同名比對去掉全部空白（同打卡端擋同名的比法）；在職＝沒停用、離職日還沒到。全名單（不限單位）有第二位在職同名就不自動對。
  */
@@ -1587,11 +1604,13 @@ function clkAutoPairCheck_(o) {
   var maps = clkMaps_();
   var row = clkMapFind_(maps, store, eid);
   if (row && (row.emp_no !== s.emp || row.state === 'rejected')) return no('account_taken');
-  // 本人在別家已有主店：本店這列就算是他自己的支援對照也不算「已對上」，接下去會變兩個主店（調店單本來就要換主店，不在此限）
-  var hasHome = !o.demote_old && maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
+  // 本人在別家已有主店：本店這列就算是他自己的支援對照也不算「已對上」，接下去會變兩個主店
+  var hasHome = maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
   if (row && row.state === 'confirmed' && (row.role === 'home' || !hasHome)) return { ok: true, emp_no: s.emp, row: row, already: true };
   // 總部在「打卡對照」按過「排除候選」的打卡帳號（TEST、錯字；記法「店代碼:打卡編號」）：整個帳號不自動接
-  if ((clkGetState_(CLK_PROP_MAP_STATE, {}).excluded || []).indexOf(store + ':' + eid) !== -1) return no('excluded');
+  var excluded = clkAutoPairExcluded_();
+  if (!excluded) return no('state_unreadable');
+  if (excluded.indexOf(store + ':' + eid) !== -1) return no('excluded');
   if (o.block_manager) {
     var t = stfReadOrg_().title[stfStr_(s.values[STF_COL.title])];
     if (t && t.rank >= (CLK_AUTO_PAIR_MGR_RANK[t.ladder || 'store'] || 1)) return no('manager');
@@ -1606,7 +1625,7 @@ function clkAutoPairCheck_(o) {
  * add 單撞到 duplicate_name：roster＝同步員當下重讀的那家店名冊（至少含同名的列）。
  * 名冊恰好一個在職同名帳號、不是別家店來支援的、又過得了 clkAutoPairCheck_ → {ok:true, emp_id, already}；否則 {ok:false, reason}。
  */
-function clkAdoptDup_(j, ex, roster, d) {
+function clkAdoptDup_(j, roster, d) {
   var s = clkStaffByEmp_(j.emp_no);
   var name = s ? clkStaffName_(s) : '';
   if (!name) return { ok: false, reason: 'staff_changed' };
@@ -1614,7 +1633,7 @@ function clkAdoptDup_(j, ex, roster, d) {
   if (!hits.length) return { ok: false, reason: 'staff_changed' };
   if (hits.length > 1) return { ok: false, reason: 'ambiguous' };
   if (clkCode_(hits[0].src_store) || clkEid_(hits[0].src_emp_id)) return { ok: false, reason: 'support_account' };
-  var chk = clkAutoPairCheck_({ store: j.store_code, eid: hits[0].emp_id, name: name, emp: j.emp_no, demote_old: !!ex.demote_old, d: d });
+  var chk = clkAutoPairCheck_({ store: j.store_code, eid: hits[0].emp_id, name: name, emp: j.emp_no, d: d });
   return chk.ok ? { ok: true, emp_id: clkEid_(hits[0].emp_id), already: chk.already } : chk;
 }
 
@@ -1645,7 +1664,7 @@ function clkHireLink_(p, d) {
  * 回填結果。result：
  *   成功 {ok:true, emp_id?（add）, link_key?（link）}
  *   失敗 {ok:false, error:<打卡端代碼或 network/timeout>, message?, retry?:false, roster?（add 撞 duplicate_name 時同步員重讀的同名名冊列）}
- *   add 撞 duplicate_name 且帶 roster → 先試 clkAdoptDup_ 接上既有帳號（當成功）；接不上才照舊 failed，原因附在 last_error。
+ *   非調店的 add 撞 duplicate_name 且帶 roster → 先試 clkAdoptDup_ 接上既有帳號（當成功）；接不上才照舊 failed，原因附在 last_error。
  * add 成功 → staff_clock 寫 home／created／confirmed；deactivate/reactivate 成功 → roster_active 立刻改；
  * link 成功 → 金鑰只進 CacheService 120 秒。失敗 → 暫時性錯誤依 1/5/30 分、之後 6 小時排 next_at，
  * 永久性錯誤（duplicate_name 等）直接 failed。已經 done／cancelled 的單重複回填不改任何東西。
@@ -1672,8 +1691,8 @@ function clockOutboxDone_(job_id, result, now) {
       }
     }
     var adopted = null;
-    if (j.kind === 'add' && result.ok !== true && stfStr_(result.error) === 'duplicate_name' && Array.isArray(result.roster)) {
-      adopted = clkAdoptDup_(j, ex, result.roster, d);
+    if (j.kind === 'add' && !clkIsTransferAdd_(ex) && result.ok !== true && stfStr_(result.error) === 'duplicate_name' && Array.isArray(result.roster)) {
+      adopted = clkAdoptDup_(j, result.roster, d);
       result = adopted.ok ? { ok: true, emp_id: adopted.emp_id, active: true }
         : { ok: false, error: 'duplicate_name', message: stfStr_(result.message) + '（沒有自動接上：' + (CLK_AUTO_PAIR_WHY[adopted.reason] || adopted.reason) + '）' };
     }
@@ -2763,7 +2782,11 @@ function handleClockAlerts_(token) {
   out.outbox_failed = jobs.filter(function (j) {
     var bad = j.state === 'failed' || (CLK_OPEN_STATES.indexOf(j.state) !== -1 && j.tries >= CLK_ALERT_TRIES);
     return bad && (j.emp_no ? mine(j.emp_no) : a.isHq);
-  }).map(function (j) { return { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, state: j.state, tries: j.tries, last_error: stfStr_(j.last_error) }; });
+  }).map(function (j) {
+    var x = { job_id: j.job_id, kind: j.kind, emp_no: j.emp_no, store_code: j.store_code, state: j.state, tries: j.tries, last_error: stfStr_(j.last_error) };
+    if (j.kind === 'add' && clkIsTransferAdd_(clkJson_(j.expect_json, {}))) x.transfer = true;
+    return x;
+  });
   out.left_but_active = maps.filter(function (m) {
     var s = staff[m.emp_no];
     return s && clkStaffStatus_(s) === 'disabled' && m.state === 'confirmed' && m.roster_active === 'TRUE' && mine(m.emp_no);

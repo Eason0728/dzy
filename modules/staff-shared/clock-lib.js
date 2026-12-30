@@ -193,11 +193,15 @@ export function isDupAdd(kind, lastError) {
 }
 
 /** 永久性失敗的下一步；回 ''＝暫時性錯誤，畫面沿用原本「按重試」的文字 */
-export function permanentHint(kind, lastError, isHq) {
+export function permanentHint(kind, lastError, isHq, transfer) {
   if (!PERMANENT_ERRORS.includes(String(lastError || '').split('：')[0])) return '';
   if (!isDupAdd(kind, lastError)) return isHq ? '請依那一筆寫的失敗原因處理。' : '請通知總部處理；你不用重新新增。';
   // 總部順序不能倒過來：還有 failed 的待辦單時，後端不給建立打卡對照（precheck_outbox）
-  // 按「重試」時系統會再試著自動接上既有帳號（StaffClock.gs clkAdoptDup_），前提是同仁名單和打卡名冊對得起來
+  // 調店單撞同名不會自動接上，重試沒有用
+  if (transfer) return isHq
+    ? '本店已有同名在職帳號，重試不會成功。請先把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，把這位同仁對到既有帳號並確認。'
+    : '這位同仁在本店已有同名的打卡帳號，重試不會成功。請通知總部到「打卡對照」把帳號對上，不用重新新增同仁。';
+  // 其他建打卡單：按「重試」時系統會再試著自動接上既有帳號（StaffClock.gs clkAdoptDup_），前提是同仁名單和打卡名冊對得起來
   return isHq
     ? '本店已有同名在職帳號。請先確認同仁名單的姓名與單位和打卡名冊一致，再按「重試」；仍失敗請把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，人工確認這位同仁的既有帳號。'
     : '這位同仁在本店已有同名的打卡帳號。請通知總部確認同仁名單的姓名與單位和打卡名冊一致後按「重試」；仍失敗由總部到「打卡對照」人工確認，不用重新新增同仁。';
