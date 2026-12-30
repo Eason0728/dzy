@@ -1,0 +1,343 @@
+// node test/apv-retry-lost.test.mjs —— 逾時（後端其實收下了）後再送一次，不能讓同仁以為改過的東西送出去了（後端開關 APV_DUP_CHECK_TYPES 沒開＝線上現況）
+// A：重附另一張照片再送 → 要講明照片沒送出、原單是舊照片。B：單位請款登出重登填另一筆 → 又逾時 → 鎖住畫面重送，不能顯示「已送出」。
+// 真前端（submit.js 的 mountSubmit，跑在迷你 DOM 上）＋真後端（.gs 進 vm＋假試算表）。
+// ⚠ 姓名、編號全是假資料；dzy 是 public repo。
+'use strict';
+import crypto from 'node:crypto';
+import { freshApp, peopleWith, J, counter, post, rowsOf } from './fixtures/apv-adv-harness.mjs';
+import { El, parse } from './eng-minidom.mjs';
+
+// ── 迷你 DOM 補上送單頁用到的部分（同 apv-adv-single-unsure.test.mjs）─────
+const proto = El.prototype;
+const def = (k, d) => Object.defineProperty(proto, k, Object.assign({ configurable: true }, d));
+const adopt = (parent, nodes, at) => { nodes.forEach((n) => { n.parent = parent; }); parent.children.splice(at === undefined ? parent.children.length : at, 0, ...nodes); };
+def('innerHTML', { get() { return ''; }, set(html) { const r = parse(String(html)); this.children = []; this.text = r.text; adopt(this, r.children); } });
+def('value', {
+  get() {
+    if (this.tag === 'select') {
+      const o = this.querySelectorAll('option');
+      const s = o.find((x) => x.hasAttribute('selected')) || o[0];
+      return s ? s.getAttribute('value') : '';
+    }
+    if (this.attrs.has('value')) return this.attrs.get('value');
+    return this.tag === 'textarea' ? this.text : '';
+  },
+  set(v) {
+    if (this.tag === 'select') this.querySelectorAll('option').forEach((o) => { if (o.getAttribute('value') === String(v)) o.setAttribute('selected', ''); else o.removeAttribute('selected'); });
+    else this.attrs.set('value', String(v));
+  }
+});
+def('type', { get() { return this.getAttribute('type') || ''; } });
+def('style', { get() { return this._style || (this._style = {}); } });   // 差旅表單會改顏色
+def('outerHTML', { get() { return ''; }, set(html) { const r = parse(String(html)); adopt(this.parent, r.children, this.parent.children.indexOf(this)); this.remove(); } });
+def('checked', { get() { return this.hasAttribute('checked'); } });
+def('disabled', { get() { return this.hasAttribute('disabled'); }, set(b) { if (b) this.attrs.set('disabled', ''); else this.attrs.delete('disabled'); } });
+['querySelectorAll', 'closest'].forEach((k) => { const f = proto[k]; proto[k] = function (sel) { return f.call(this, String(sel).replace(/#([\w-]+)/g, '[id="$1"]')); }; });
+proto.insertAdjacentHTML = function (where, html) {
+  const r = parse(String(html));
+  if (where === 'beforeend') adopt(this, r.children);
+  else if (where === 'beforebegin') adopt(this.parent, r.children, this.parent.children.indexOf(this));
+  else throw new Error('不支援 ' + where);
+};
+proto.addEventListener = function (t, f) { (this.on || (this.on = {}))[t] = f; };
+proto.removeEventListener = function (t) { if (this.on) delete this.on[t]; };
+proto.fire = function (t) { for (let n = this; n; n = n.parent) if (n.on && n.on[t]) n.on[t]({ target: this }); };
+proto.click = function () { if (!this.disabled) this.fire('click'); };
+
+const canvas = { getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 10 }) };
+globalThis.document = { createElement: (t) => (t === 'canvas' ? canvas : new El(t)), getElementById: () => ({}) };
+const mem = new Map();
+globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k), get length() { return mem.size; }, key: (i) => Array.from(mem.keys())[i] };
+globalThis.createImageBitmap = async () => ({ width: 100, height: 100 });
+globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,AAAA'; queueMicrotask(() => this.onload()); } };
+
+const { mountSubmit } = await import('../modules/approvals/views/submit.js');
+const { esc, date } = await import('../platform/fmt.js');
+const { purgeLogoutDrafts } = await import('../platform/auth.js');
+const fmt = { datetime: (t) => String(t), esc, date };
+const { ok, done } = counter();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tick = () => sleep(25);
+const TIMEOUT = { ok: false, error: '請求逾時，請稍後再試' };
+const UID = 'u-lost';
+
+/** 一個「瀏覽器」。plan 每一項對應一次 apvSubmit：'ok'｜'lost'（後端收下、回應丟掉）｜'drop'（沒到後端）｜'hold'（回應卡住，w.held.shift()() 放行）｜直接給回應物件 */
+function world(opts = {}) {
+  mem.clear();
+  const app = freshApp({ v2: '1', travel: '1', people: peopleWith({}, []) });
+  if (opts.on !== undefined) app.props.APV_DUP_CHECK_TYPES = opts.on;
+  app.now = Date.now();   // 差旅表單用瀏覽器的今天，後端跟著用真的現在
+  const who = opts.who || 'DZY902';
+  const w = { app, who, plan: [], sent: [], got: [], toasts: [], navs: [], confirms: [], dialogs: [], answers: [], held: [], pads: 0, sameSha: null };
+  w.forms = () => rowsOf(app, 'apv_forms');
+  let n = 0;
+  globalThis.fetch = async (url, init) => ({ json: async () => {
+    if (!/apv-file-put$/.test(url)) return { ok: false };
+    const kind = JSON.parse(init.body).kind;
+    const sha = crypto.createHash('sha256').update(w.sameSha || `shot-${++n}`).digest('hex');
+    const r = app.sb.apvFileRegister_(who, { kind, bytes: 1000, sha256: sha });
+    app.sb.apvFileCommit_(r.id);
+    return { ok: true, data: { id: r.id, bytes: 1 } };
+  } });
+  const shape = (r) => { if (r.ok) return r; const rest = Object.assign({}, r); delete rest.ok; delete rest.error; return { ok: false, error: r.error, data: rest }; };
+  w.api = async (_m, action, payload) => {
+    const p = JSON.parse(J(payload || {}));
+    if (action !== 'apvSubmit') return shape(post(app, who, action, p));
+    w.sent.push(p);
+    const step = w.plan.shift() || 'ok';
+    const real = () => { const r = shape(post(app, who, action, p)); w.got.push(r); return r; };
+    if (typeof step === 'object') return step;
+    if (step === 'drop') return TIMEOUT;
+    if (step === 'hold') return new Promise((resolve) => w.held.push(() => resolve(real())));
+    const r = real();
+    return step === 'lost' ? TIMEOUT : r;
+  };
+  return w;
+}
+async function open(w, type) {
+  const el = new El('div');
+  const ctx = {
+    fmt, user: { id: UID }, params: {}, nav: (v) => w.navs.push(v), api: { call: w.api },
+    ui: {
+      loading: () => {}, toast: (t) => w.toasts.push(t),
+      signaturePad: () => { w.pads++; let empty = false; return { isEmpty: () => empty, toDataURL: () => 'data:image/png;base64,AAAA', clear: () => { empty = true; } }; },
+      confirm: async (m) => { w.confirms.push(m); return true; },
+      dialog: async (o) => {
+        w.dialogs.push({ title: o.title, text: o.body.textContent, actions: (o.actions || []).map((a) => a.label), primary: (o.actions || []).filter((a) => a.variant === 'primary').map((a) => a.label) });
+        return w.answers.length ? w.answers.shift() : 'ok';
+      }
+    }
+  };
+  const stop = mountSubmit(el, ctx);
+  await tick();
+  const q = (s) => el.querySelector(s);
+  const all = (s) => el.querySelectorAll(s);
+  const p = {
+    el, q, all, stop,
+    set(sel, v) { const x = q(sel); x.value = v; x.fire('input'); },
+    async choose(sel) { const x = q(sel); x.parent.parent.querySelectorAll('input').forEach((i) => i.removeAttribute('checked')); x.attrs.set('checked', ''); x.fire('change'); await tick(); },
+    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [{ name: 'r.jpg' }]; x.value = ''; x.fire('change'); await tick(); },
+    async click(sel) { q(sel).click(); await tick(); },
+    async tab(t) { await p.click(`[data-type="${t}"]`); await tick(); },
+    async send() { await p.click('[data-act="send"]'); await tick(); },
+    text: () => el.textContent,
+    note: () => q('[data-role="draft-note"]').textContent,
+    msg: () => q('[data-role="send-msg"]').textContent,
+    async reload(t) { await sleep(450); stop(); return open(w, t); }
+  };
+  if (type && type !== 'advance') {
+    if (type === 'travel') await sleep(60);   // 分頁要等後端告知開關
+    await p.tab(type);
+  }
+  return p;
+}
+const marker = (type) => { const v = mem.get(`dzy.u.${UID}.apv_unsure_${type}`); return v ? JSON.parse(v) : null; };
+const draft = (type) => { const v = mem.get(`dzy.u.${UID}.apv_draft_${type}`); return v ? JSON.parse(v) : null; };
+const lastDialog = (w) => w.dialogs[w.dialogs.length - 1];
+const sentOk = (w) => w.toasts.filter((t) => /^已送出/.test(t));
+
+async function fillUnit(p, amount = '8600') {
+  p.set('#f-amount', amount); p.set('#f-pdate', '2026-12-25'); p.set('#f-vname', '範例冷凍行'); p.set('#f-desc', '測試維修'); await p.photo();
+}
+async function fillAdv(p, amount = '500') { p.set('#f-amount', amount); p.set('#f-date', '2026-12-10'); p.set('#f-desc', '測試清潔用品'); await p.photo(); }
+function fillLeave(p, reason = '測試原因') { p.set('#f-eff', '2026-12-31'); p.set('#f-reason', reason); }
+async function fillTravel(p, w, paid = '120') {
+  p.set('[data-f="desc"]', '測試出差');   // 日期用表單預設的今天
+  await p.click('[data-act="add-park"]');
+  p.set('[data-f="paid"]', paid);
+  await p.photo('[data-role="tv-item"] [data-role="photo-file"]');
+  await sleep(700);   // 等試算
+}
+
+const FILL = { unitpay: (p) => fillUnit(p), personnel: (p) => fillLeave(p), travel: fillTravel };
+function trips(w) {
+  const iso = new Date(w.app.now - 60000).toISOString();
+  w.app.sb.apvTravelSnapPut_(w.who, [date(new Date())].map((d) => ({ date: d, state: 'none', fetched_at: iso, fresh_at: iso, rows: [] })));
+}
+async function start(type, o = {}) {
+  const w = world(o);
+  trips(w);
+  const p = await open(w, type);
+  return { w, p };
+}
+async function lost(type, o = {}, plan = 'lost') {
+  const { w, p } = await start(type, o);
+  await FILL[type](p, w);
+  await sleep(450);
+  w.plan = [plan];
+  await p.send();
+  return { w, p };
+}
+
+const HR = 'DZY911';
+const ITEM_PHOTO = '[data-role="tv-item"] [data-role="photo-file"]';
+const newReceipt = async (p) => { await p.photo(ITEM_PHOTO); await sleep(700); };
+const photoWarns = (w) => w.dialogs.filter((d) => d.title === '照片沒有送出');
+const storedFiles = (w, i = 0) => JSON.parse((rowsOf(w.app, 'apv_revisions')[i] || {}).files_json || '[]');
+/** 照片沒送出的提醒：三件事都要講到；不能同時出現一般的「已送出」 */
+function warned(w, tag) {
+  const id = w.forms()[0].id;
+  const d = photoWarns(w);
+  ok(d.length === 1 && d[0].text === `上次那筆已經收到（單號 ${id}）。這次重新附的照片沒有送出，原單上是上次的照片；要換照片請到那張單處理。`, `★${tag}：講明已收到、照片沒送出、原單是舊照片`, [d, w.toasts]);
+  ok(!sentOk(w).length, `★${tag}：沒有一般的「已送出」`, w.toasts);
+  ok(w.forms().length === 1, `${tag}：沒有多開一張`, w.forms().length);
+}
+async function relogin(w, p, type) { purgeLogoutDrafts(localStorage, UID); p.stop(); return open(w, type); }
+/** 單位請款：逾時 → 登出重登 → 重填（amount）→ 回傳畫面 */
+async function refill(amount, o = {}) {
+  let { w, p } = await lost('unitpay', o);
+  p = await relogin(w, p, 'unitpay');
+  await fillUnit(p, amount);
+  await sleep(450);
+  return { w, p };
+}
+
+// ===== A：重附照片再送 =====
+{
+  let { w, p } = await lost('travel');
+  const first = w.sent[0].body.items[0].file;
+  p = await p.reload('travel');
+  await newReceipt(p);
+  await p.send();
+  ok(w.sent[1].body.items[0].file !== first && J(storedFiles(w)) === J([first]), 'A・差旅：原單收的是第一張收據', [storedFiles(w), first]);
+  warned(w, 'A・差旅重新整理換收據');
+  ok(w.navs[w.navs.length - 1] === 'mine' && marker('travel') === null && draft('travel') === null, 'A・差旅：看過提醒後收尾（回我的單、清草稿與記號）', [w.navs, marker('travel'), draft('travel')]);
+}
+{
+  // 回應回來前切到別的單種
+  let { w, p } = await lost('travel');
+  p = await p.reload('travel');
+  await newReceipt(p);
+  w.plan = ['hold'];
+  await p.send();
+  await p.tab('unitpay');
+  w.held.shift()(); await sleep(60);
+  warned(w, 'A・差旅送出中切走');
+}
+{
+  let { w, p } = await refill('8600');
+  await p.send();
+  warned(w, 'A・單位請款重登、同內容換單據');
+}
+{
+  let { w, p } = await refill('8600');
+  w.plan = ['hold'];
+  await p.send();
+  await p.tab('advance');
+  w.held.shift()(); await sleep(60);
+  warned(w, 'A・單位請款送出中切走');
+}
+{
+  // 第二次又逾時 → 鎖住畫面重送
+  let { w, p } = await refill('8600');
+  w.plan = ['lost'];
+  await p.send();
+  await p.send();
+  await sleep(100);
+  warned(w, 'A・單位請款鎖住畫面重送');
+  ok(w.navs[w.navs.length - 1] === 'mine' && draft('unitpay') === null && marker('unitpay') === null, 'A・鎖住畫面：收尾', [w.navs, draft('unitpay')]);
+}
+{
+  // 鎖住後又重新整理（照片不在草稿裡，只剩那次送的檔號）
+  let { w, p } = await refill('8600');
+  w.plan = ['lost'];
+  await p.send();
+  p = await p.reload('unitpay');
+  await p.send();
+  await sleep(100);
+  warned(w, 'A・單位請款鎖住後重新整理再重送');
+}
+{
+  // 人事異動的紙本簽名照
+  const paper = async (p) => {
+    await p.choose('#f-mode-other'); await p.choose('#f-sm-paper');
+    p.set('#f-subject', 'DZY927'); fillLeave(p); await p.photo();
+  };
+  let { w, p } = await start('personnel', { who: HR });
+  await paper(p); await sleep(450);
+  w.plan = ['lost'];
+  await p.send();
+  ok(w.forms().length === 1 && storedFiles(w).length === 1, 'A・人事紙本：第一次後端已收下', [p.msg(), storedFiles(w)]);
+  p = await p.reload('personnel');
+  await paper(p);
+  await p.send();
+  warned(w, 'A・人事紙本簽名照重附');
+}
+
+// ===== B：單位請款填的是另一筆，又逾時，鎖住畫面重送 =====
+for (const second of ['lost', 'drop']) {
+  const tag = `B・第二次${second === 'lost' ? '回應遺失' : '沒送到'}`;
+  let { w, p } = await refill('1234');
+  w.plan = [second];
+  await p.send();
+  ok(!!p.q('[data-role="adv-entry"]'), `${tag}：鎖住畫面`, p.text().slice(0, 200));
+  await p.send();
+  await sleep(100);
+  ok(w.sent[w.sent.length - 1].retry === true, `${tag}：重送帶 retry`, w.sent.map((s) => s.retry));
+  ok(!w.toasts.some((t) => /^已送出/.test(t)) && !w.navs.includes('mine'), `★${tag}：不顯示已送出、不跳到我的單`, [w.toasts, w.navs]);
+  ok(p.msg().includes('沒有送出') && p.text().includes('上面這份沒有送出') && !!p.q('[data-act="renew-entry"]'), `★${tag}：畫面明講這一筆沒有送出`, [p.msg(), p.text().slice(-300)]);
+  const d = draft('unitpay');
+  ok(d && d.batch[0].status === 'conflict' && String(d.batch[0].amount) === '1234', `★${tag}：草稿還在`, d);
+  ok(w.forms().length === 1 && w.forms()[0].amount === 8600, `${tag}：後端只有原本那張`, w.forms().map((f) => f.amount));
+  if (p.q('[data-act="renew-entry"]')) {
+    await p.click('[data-act="renew-entry"]');
+    await p.photo();
+    await p.send();
+    await sleep(100);
+  }
+  ok(J(w.forms().map((f) => f.amount)) === J([8600, 1234]), `★${tag}：「另送一張」後第二筆真的建單`, [w.forms().map((f) => f.amount)]);
+}
+{
+  // 第二次回應回來前切走
+  let { w, p } = await refill('1234');
+  w.plan = ['hold'];
+  await p.send();
+  await p.tab('advance');
+  w.held.shift()(); await sleep(60);
+  const d = draft('unitpay');
+  ok(!sentOk(w).length && d && d.batch[0].status === 'conflict' && w.toasts.some((t) => t.includes('未送出')), '★B・送出中切走：不顯示已送出、草稿留著', [w.toasts, d]);
+}
+{
+  // 鎖住的草稿放超過一天：記號不能丟
+  let { w, p } = await refill('1234');
+  w.plan = ['lost'];
+  await p.send();
+  const m = marker('unitpay'); m.at -= 25 * 3600 * 1000; mem.set(`dzy.u.${UID}.apv_unsure_unitpay`, J(m));
+  p = await p.reload('unitpay');
+  await p.send();
+  await sleep(100);
+  ok(!w.toasts.some((t) => /^已送出/.test(t)) && draft('unitpay') && draft('unitpay').batch[0].status === 'conflict', '★B・超過 24 小時才重送：仍講沒有送出', [w.toasts, draft('unitpay')]);
+}
+
+// ===== 正常的重送不能變差 =====
+{
+  let { w, p } = await lost('travel');
+  await p.send();
+  ok(w.sent[1].retry === true && w.forms().length === 1 && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && !photoWarns(w).length, '正常・差旅同畫面原樣再送：上次就收到了、不提照片', [w.toasts, w.dialogs.map((d) => d.title), p.msg()]);
+}
+for (const [how, away] of [['同畫面', async (p) => p], ['重新整理', async (p) => p.reload('unitpay')]]) {
+  let { w, p } = await lost('unitpay');
+  p = await away(p);
+  await p.send();
+  await sleep(100);
+  ok(w.forms().length === 1 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length && draft('unitpay') === null && marker('unitpay') === null,
+    `正常・單位請款鎖住畫面${how}重送：已送出、不多一張`, [w.toasts, w.forms().length, p.msg()]);
+  ok(w.sent[w.sent.length - 1].retry === true, `單位請款鎖住畫面${how}重送：帶 retry`, w.sent.map((x) => x.retry));
+}
+{
+  let { w, p } = await lost('unitpay', {}, 'drop');
+  await p.send();
+  await sleep(100);
+  ok(w.forms().length === 1 && J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length, '正常・第一次沒送到：重送建一張', [w.toasts, p.msg()]);
+}
+{
+  // 上線前留下的記號（沒有附件指紋）：鎖住後重新整理再送，沒重附照片就不要講照片
+  let { w, p } = await lost('unitpay');
+  const m = marker('unitpay'); delete m.att; mem.set(`dzy.u.${UID}.apv_unsure_unitpay`, J(m));
+  p = await p.reload('unitpay');
+  await p.send();
+  await sleep(100);
+  ok(J(sentOk(w)) === J(['已送出 1 張單']) && !photoWarns(w).length, '正常・舊版記號：照常已送出', [w.toasts, w.dialogs.map((d) => d.title)]);
+}
+done();
+process.exit(0);
