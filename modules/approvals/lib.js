@@ -357,6 +357,47 @@ export function unitLabel(u) { return u ? [u.brand_name, u.unit_name || u.unit].
 /** 單上有歸屬單位（跟送件人單位不同）→「替 品牌・單位 代墊」；沒有回 '' */
 export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
 
+// ── 我的單「月份彙整」（2026-12-31）：月份（台北送件時間）×單位的張數與金額 ──
+/** 「我的單」一次最多載入幾張（後端 APV_LIST_MAX）。回應沒有截斷旗標，載到這麼多張就當作被截斷 */
+export const LIST_MAX = 200;
+/** 這張單算在哪個單位，同「單位當月總表」的口徑（後端 apvCostUnitOf_）：個人代墊有歸屬單位用歸屬單位，否則送件人單位 */
+export function unitOfForm(f) {
+  if (f.type === 'advance' && f.cost_unit) return unitLabel(f.cost_unit);
+  return (f.sender && f.sender.unit_name) || '未設單位';
+}
+/**
+ * 撤回、作廢（GONE_STATUS）不算；退回照算、另記張數。沒有金額的單（人事異動）只算張數。
+ * 回 {months:[{month:'YYYY-MM', cells:Map(單位→t), sum:t}]（新到舊）, units:[{unit, sum:t}], total:t}，t＝{count, amount, rejected}。
+ * shortcut: 只統計已載入的單（上限 200 張），要完整統計需後端提供彙整。
+ */
+export function monthSummary(forms) {
+  const blank = () => ({ count: 0, amount: 0, rejected: 0 });
+  const at = (map, k, make) => { if (!map.has(k)) map.set(k, make()); return map.get(k); };
+  const months = new Map();
+  const units = new Map();
+  const total = blank();
+  for (const f of forms || []) {
+    if (GONE_STATUS.indexOf(f.status) !== -1) continue;
+    const ms = Number(f.created_at);
+    const month = ms > 0 ? new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 7) : '';   // 台北時間，不靠瀏覽器時區
+    const unit = unitOfForm(f);
+    const m = at(months, month, () => ({ month, cells: new Map(), sum: blank() }));
+    const cents = typeof f.amount === 'number' && isFinite(f.amount) ? Math.round(f.amount * 100) : 0;   // 用整數分累加，同單位當月總表
+    for (const t of [at(m.cells, unit, blank), m.sum, at(units, unit, () => ({ unit, sum: blank() })).sum, total]) {
+      t.count++;
+      t.amount += cents;
+      if (f.status === 'rejected') t.rejected++;
+    }
+  }
+  const out = {
+    months: Array.from(months.values()).sort((a, b) => b.month.localeCompare(a.month)),
+    units: Array.from(units.values()).sort((a, b) => a.unit.localeCompare(b.unit, 'zh-Hant')),
+    total
+  };
+  for (const t of [total].concat(out.units.map((u) => u.sum), ...out.months.map((m) => [m.sum, ...m.cells.values()]))) t.amount /= 100;
+  return out;
+}
+
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [
   ['id', '單號'], ['rev', '版次'], ['type', '種類'], ['unit_name', '單位'], ['sender_name', '送件人'], ['amount', '金額'],

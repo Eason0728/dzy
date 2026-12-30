@@ -41,6 +41,17 @@ export const APL_CSS = `
 .apl-expw{display:flex;flex-direction:column;align-items:flex-end;gap:1px;max-width:340px;min-width:0}
 .apl-expn{font-size:calc(12px * var(--fz));line-height:1.35;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 
+/* ---- 我的單：月份彙整（可收合；欄多時在框內橫向捲，不撐寬整頁） ---- */
+.apl-ms{background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.apl-ms summary{padding:12px 16px;font-size:calc(15px * var(--fz));font-weight:700;cursor:pointer}
+.apl-root .apl-ms .table-wrap{border:0;border-radius:0;box-shadow:none;border-top:1px solid ${H}}
+.apl-root .apl-ms .table{min-width:0}
+.apl-ms tr>*{vertical-align:top;font-variant-numeric:tabular-nums}
+.apl-ms tr>*+*{text-align:right}
+.apl-ms tr>:first-child{position:sticky;left:0}
+.apl-ms small{color:var(--muted)}
+.apl-ms-note{margin:0;padding:8px 16px 12px;font-size:calc(12.5px * var(--fz));color:var(--muted)}
+
 /* ---- 清單卡 ---- */
 .apl-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 .apl-left{min-width:0;display:flex;flex-direction:column;gap:12px}
@@ -210,7 +221,8 @@ const HYDRATE_FALLBACK = 40;   // 沒有 IntersectionObserver 的環境：只先
  * @param {object} cfg { scope, empty, emptyGo?:true（沒有單時整頁一張空狀態卡、附「去送單」）, table?:true（全部單據的表格版面）,
  *   summary?: (forms)=>string（工具列右邊那句）, noType?:true（種類由 cfg.bar 自己放）, noUnit?:true,
  *   statusTags?: [[status, 標籤字]]（帶數字的狀態標籤；點標籤＝改用該狀態重讀，請求同改版前的狀態下拉；數字取自沒篩狀態的那份清單）, bar?: {html():string（搜尋後面接的欄位）, right?():string, bind(root, reload)},
- *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void }
+ *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void,
+ *   top?: (slot, shownForms, loadedCount)=>void（清單最上面的插槽；載入、篩選、搜尋後都會重呼叫，拿到的是當下顯示的那一批） }
  * @returns {() => void} unmount
  */
 export function mountCardList(el, ctx, cfg) {
@@ -249,6 +261,7 @@ export function mountCardList(el, ctx, cfg) {
       </div>
       <div class="apl-main">
         <div class="apl-left">
+          ${cfg.top ? '<div data-role="apv-top" hidden></div>' : ''}
           ${cfg.extra ? '<div class="apl-card" data-role="apv-extra" hidden></div>' : ''}
           <div class="apl-card" data-role="apv-list"><p class="text-muted apl-none">讀取中…</p></div>
         </div>
@@ -260,6 +273,7 @@ export function mountCardList(el, ctx, cfg) {
   const listCard = el.querySelector('[data-role="apv-list"]');
   const panel = el.querySelector('[data-role="apv-panel"]');
   const extraSlot = el.querySelector('[data-role="apv-extra"]');
+  const topSlot = el.querySelector('[data-role="apv-top"]');
   const q = (s) => el.querySelector(s);
   const rowNode = (id) => Array.from(el.querySelectorAll('[data-role="apv-card"]')).find((n) => n.getAttribute('data-id') === id) || null;
 
@@ -302,6 +316,7 @@ export function mountCardList(el, ctx, cfg) {
     }
     const sum = q('[data-role="apv-summary"]');
     if (sum) sum.textContent = loaded && cfg.summary ? cfg.summary(shownForms()) : '';
+    if (topSlot && loaded) cfg.top(topSlot, shownForms(), allForms().length);
   }
 
   function tagsHtml() {
@@ -440,6 +455,7 @@ export function mountCardList(el, ctx, cfg) {
     try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
     if (!res || !res.ok) {
+      if (topSlot) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
       return;
     }
