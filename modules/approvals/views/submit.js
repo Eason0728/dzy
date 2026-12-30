@@ -34,7 +34,7 @@ import { createPhotoPicker, domOf } from '../widgets.js';
 import { routeHtml } from '../route-text.js';
 import { routeBodyHtml } from '../route-card.js';
 import { ensureSubmitStyle } from '../submit-style.js';
-import { uploadSignature } from '../photo.js';
+import { uploadSignature, MAX_PHOTOS, MAX_PAPER_PHOTOS } from '../photo.js';
 import { mountTravelForm } from './travel-form.js';
 import { stateFromDraft, stateFromBody } from '../travel-state.js';
 
@@ -635,7 +635,7 @@ export function mountSubmit(el, ctx) {
     const pv = el.querySelector('[data-act="preview"]');
     if (pv) pv.disabled = !(st && st.canSend);
   }
-  const PHOTO_HINT = { purchase: '最多 5 張', expense: '至少 1 張，最多 5 張', advance: '至少 1 張，最多 5 張', unitpay: '至少 1 張，最多 5 張', personnel: '請附 1～2 張' };
+  const PHOTO_HINT = { expense: '至少 1 張', advance: '至少 1 張', unitpay: '至少 1 張', personnel: '至少 1 張' };   // 張數上限由照片挑選器自己寫
   function renderForm(v, keepPhotos) {
     const keep = keepPhotos && picker ? picker.ids().map((id) => ({ id })) : (v.__files || []);
     teardownWidgets();
@@ -655,7 +655,7 @@ export function mountSubmit(el, ctx) {
     const slot = root.querySelector('[data-role="photo-slot"]');
     if (slot) {
       if (KEEP_TYPES.indexOf(type) !== -1 && singlePrevId) slot.insertAdjacentHTML('beforebegin', photoAgainHtml(singlePrevId, keep.length > 0));
-      const pk = picker = createPhotoPicker(ctx, { onChange: () => onPhotos(pk), initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片', hint: PHOTO_HINT[type] || '' });
+      const pk = picker = createPhotoPicker(ctx, { max: type === 'personnel' ? MAX_PAPER_PHOTOS : MAX_PHOTOS, onChange: () => onPhotos(pk), initial: keep, label: type === 'unitpay' ? '拍單據／選照片' : PAY_TYPES.indexOf(type) !== -1 ? '拍收據／選照片' : '拍照／選照片', hint: PHOTO_HINT[type] || '' });
       slot.appendChild(picker.el);
     }
     const cv = root.querySelector('[data-role="sign-pad"]');
@@ -851,7 +851,7 @@ export function mountSubmit(el, ctx) {
     if (kind === 'leave') {
       if (self) { if (!pad || pad.isEmpty()) return warn('請先簽名'); needSign = true; }
       else if ((v.signMode || 'online') === 'paper') {
-        if (!files.length || files.length > 2) return warn('請附 1～2 張紙本簽名照');
+        if (!files.length || files.length > MAX_PAPER_PHOTOS) return warn(`請附 1～${MAX_PAPER_PHOTOS} 張紙本簽名照`);
         b.paper_files = files;
       }
     }

@@ -10,6 +10,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { toCsv, unitLabel } from '../modules/approvals/lib.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.join(__dirname, '..', 'apps-script', 'platform');
@@ -1279,6 +1280,155 @@ const idRe = (() => { const d = new Date(Date.now() + 8 * HOUR); const p = (n) =
   app.sheets.module_secrets._data.push(['pnl', 'read', 'FAKE-READ'], ['pnl', 'write', '  FAKE-PNL-WRITE  ']);
   ok(sb.apvPnlSecret_().key === 'FAKE-PNL-WRITE', '讀 module_secrets pnl/write（去空白）');
   ok(post(app, 'admin', 'apvPnlSecret_', {}).ok === false && post(app, 'admin', 'apvPnlClaim_', {}).ok === false && post(app, 'admin', 'apvPnlMark_', {}).ok === false, '三支函式都不能經 doPost 呼叫');
+}
+
+// ============================================================
+// 單位當月總表（apvExport summary:true）：口徑、權限、跨月、金額、與 CSV 對帳
+// ============================================================
+{
+  const app = freshApp();
+  const T = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 8, mi || 0);   // 台北時間
+  let n = 0;
+  // 直接寫列：處理日、單位、金額要能精確指定
+  const put = (o) => {
+    const x = Object.assign({ type: 'advance', status: 'done', sender: 'DZY901', unit: 'mala-gf', amount: 100, body: { category: 'repair' }, dept: 'fin', created: T(2026, 12, 5, 10), done: T(2026, 12, 6, 10) }, o);
+    const id = 'APV-261201-' + String(++n).padStart(3, '0');
+    app.sheets.apv_forms._data.push([id, x.type, x.status, x.sender, x.unit, '', x.amount, JSON.stringify(x.body), '{"v":1,"steps":[]}', 0, 0, x.dept, x.created, x.created, 1, 'c' + id]);
+    if (x.status === 'done') app.sheets.apv_events._data.push([x.done, id, 1, 'DZY909', 'handle', '', '']);
+    return id;
+  };
+  // 跨月：處理日 11/30 23:59 不算、12/1 00:00 算、12/31 23:59 算、隔年 1/1 00:00 不算
+  put({ amount: 1111, done: T(2026, 11, 30, 23, 59), created: T(2026, 11, 20, 9) });
+  const first = put({ amount: 200, done: T(2026, 12, 1, 0, 0), created: T(2026, 11, 20, 9) });
+  const last = put({ amount: 300, done: T(2026, 12, 31, 23, 59) });
+  put({ amount: 2222, done: T(2027, 1, 1, 0, 0) });
+  // 墨竹亭也有「新竹光復」：同名不同單位要分兩列
+  put({ unit: 'mzt-gf', sender: 'DZY913', amount: '1200' });                       // 字串金額
+  const empty = put({ unit: 'ck', sender: 'DZY918', amount: '' });                  // 空金額
+  put({ unit: 'ck', sender: 'DZY918', amount: 0.1 }); put({ unit: 'ck', sender: 'DZY918', amount: 0.2 });
+  const buyDone = put({ unit: 'dzy-hq', sender: 'DZY914', type: 'purchase', dept: 'purchase', body: {}, amount: 700 });
+  // 尚未處理
+  const pHandle = put({ status: 'handling', amount: 40 });
+  const pSign = put({ status: 'signing', amount: 50 });
+  const pExc = put({ status: 'exception', amount: 60 });
+  const pBuy = put({ status: 'handling', type: 'purchase', dept: 'purchase', body: {}, amount: 70, unit: 'dzy-hq', sender: 'DZY914' });
+  put({ status: 'rejected', amount: 9001 }); put({ status: 'withdrawn', amount: 9002 }); put({ status: 'voided', amount: 9003 });
+  put({ status: 'handling', type: 'personnel', dept: 'fin', body: {}, amount: '' });
+  put({ status: 'handling', amount: 9004, created: T(2026, 11, 30, 23, 59) });     // 送件日在上個月
+  put({ status: 'handling', amount: 9005, created: T(2027, 1, 1, 0, 0) });
+
+  const sum = (who, month) => post(app, who, 'apvExport', { month: month === undefined ? '2026-12' : month, summary: true });
+  const rowOf = (d, code) => d.units.find((u) => u.unit === code);
+  const items = (d, side) => d.units.reduce((a, u) => a.concat(u.forms), []).filter((f) => (f.status === 'done') === (side === 'done')).map((f) => f.id).sort();
+
+  // 權限同匯出
+  ['DZY901', 'DZY903', 'DZY907', 'DZY908', 'DZY914'].forEach((w) => ok(sum(w).error === 'forbidden', `總表：沒有匯出權限（${w}）→ forbidden`));
+  ok(sum(null).error === 'unauthorized', '總表：壞 token → unauthorized');
+  ['x', '2026-13', '2026-1', '2026-12-01', ''].forEach((m) => ok(sum('DZY909', m).error === 'bad_request', `總表：month「${m}」→ bad_request`));
+
+  const fin = sum('DZY909').data;
+  const staff = sum('DZY910').data;
+  ok(eq(sum('admin').data, staff), 'admin 與 platform.staff 看到的總表相同');
+
+  // 已處理：逐單位對帳匯出 CSV
+  const csv = toCsv(post(app, 'DZY909', 'apvExport', { month: '2026-12' }).data.rows).replace(/^﻿/, '').split('\r\n').map((l) => l.split(','));
+  const at = (name) => csv[0].indexOf(name);
+  const csvBy = {};
+  csv.slice(1).forEach((r) => { csvBy[r[at('單位')]] = (csvBy[r[at('單位')]] || 0) + Math.round(Number(r[at('金額')] || 0) * 100); });
+  [['財務', fin], ['platform.staff', staff]].forEach(([who, d]) => {
+    const by = {};
+    d.units.forEach((u) => { if (u.done_count) by[u.unit_name] = (by[u.unit_name] || 0) + Math.round(u.done_amount * 100); });
+    ok(Object.keys(by).length === Object.keys(csvBy).length && Object.keys(csvBy).every((k) => by[k] === csvBy[k]), `${who}：各單位已處理總額＝CSV 按單位名稱加總`, { by, csvBy });
+    ok(Math.round(d.total.done_amount * 100) === Object.values(csvBy).reduce((a, v) => a + v, 0) && d.total.done_count === csv.length - 1, `${who}：全集團已處理合計＝CSV 金額總和、筆數＝CSV 列數`, d.total);
+  });
+  ok(rowOf(fin, 'mala-gf').done_amount === 500 && eq(rowOf(fin, 'mala-gf').forms.filter((f) => f.status === 'done').map((f) => f.id), [first, last]), '跨月：只算處理日在 12/1 00:00～12/31 23:59 的單（送件在 11 月、12 月處理的算 12 月）', rowOf(fin, 'mala-gf'));
+  ok(rowOf(fin, 'mzt-gf').done_amount === 1200 && rowOf(fin, 'mzt-gf').unit_name === rowOf(fin, 'mala-gf').unit_name && rowOf(fin, 'mzt-gf').brand_name !== rowOf(fin, 'mala-gf').brand_name, '字串金額照數字加總；不同品牌的同名門市分兩列、各帶品牌名', fin.units);
+  const ck = rowOf(fin, 'ck');
+  ok(ck.done_amount === 0.3 && ck.done_count === 3 && ck.no_amount === 1 && fin.total.no_amount === 1 && ck.forms.find((f) => f.id === empty).amount === null, '空金額：計筆數、不加總、另外提醒；小數累加沒有浮點誤差', ck);
+  const activeUnits = app.sb.stfReadOrg_().list.unit.filter((u) => u.active).map((u) => u.code);
+  const zero = (u) => u && u.forms.length === 0 && [u.done_count, u.done_amount, u.pending_count, u.pending_amount, u.no_amount].every((v) => v === 0);
+  ok(activeUnits.indexOf('mala-hq') !== -1 && zero(rowOf(fin, 'mala-hq')), '啟用但沒單的單位列出、全部是 0', rowOf(fin, 'mala-hq'));
+  ok(eq(fin.units.map((u) => u.unit), activeUnits), '每個啟用中的單位一列，順序照單位清單');
+  const none = sum('DZY909', '2020-01').data;
+  ok(eq(none.units.map((u) => u.unit), activeUnits) && none.units.every(zero) && none.total.done_amount === 0 && none.total.pending_amount === 0, '整個月沒有單：啟用單位照列、全是 0、合計 0');
+
+  // 尚未處理：可見範圍同 apvList
+  const listed = post(app, 'DZY909', 'apvList', {}).data.forms.map((f) => f.id);
+  ok(eq(items(fin, 'pending'), [pHandle]), '財務：尚未處理只有自己部門 handling 的單（沒有簽核中、找不到簽核人、採購承辦的）', items(fin, 'pending'));
+  ok(items(fin, 'pending').every((id) => listed.indexOf(id) !== -1) && fin.total.pending_amount === 40 && fin.total.pending_count === 1, '財務：尚未處理的每一張在 apvList 本來就看得到');
+  ok(eq(items(staff, 'pending'), [pHandle, pSign, pExc, pBuy].sort()) && staff.total.pending_amount === 220, 'platform.staff：簽核中、承辦中、找不到簽核人都算；退回、撤回、作廢、人事異動、其他月份不算', items(staff, 'pending'));
+  ok(rowOf(fin, 'dzy-hq').forms.map((f) => f.id).join() === buyDone, '已處理的請購（採購承辦）財務看得到，範圍同匯出 CSV；尚未處理的那張看不到');
+  ok(sum('DZY912').ok, '財務主管也能看');
+  // 明細欄位
+  const d0 = rowOf(fin, 'mala-gf').forms[0];
+  ok(d0.sender_name === '測試甲' && d0.amount === 200 && d0.category === '設備維修' && d0.status === 'done' && d0.done_at === T(2026, 12, 1, 0, 0), '明細帶單號、送件人、金額、費用類別、狀態、處理日', d0);
+  ok(JSON.stringify(fin).indexOf('body') === -1 && JSON.stringify(fin).indexOf('vendor') === -1, '總表不回單據內文');
+}
+
+// 單位當月總表：分列依費用歸屬單位
+{
+  const app = freshApp();
+  const at = Date.UTC(2026, 11, 5, 2, 0);
+  let n = 0;
+  const put = (o) => {
+    const x = Object.assign({ status: 'done', sender: 'DZY903', unit: 'mala-hq', amount: 100, cost: '' }, o);
+    const id = 'APV-261205-' + String(++n).padStart(3, '0');
+    const body = Object.assign({ category: 'repair' }, x.cost ? { cost_unit: x.cost } : {});
+    app.sheets.apv_forms._data.push([id, 'advance', x.status, x.sender, x.unit, '', x.amount, JSON.stringify(body), '{"v":1,"steps":[]}', 0, 0, 'fin', at, at, 1, 'c' + id]);
+    if (x.status === 'done') app.sheets.apv_events._data.push([at, id, 1, 'DZY909', 'handle', '', '']);
+    return id;
+  };
+  const forGf = put({ amount: 500, cost: 'mala-gf' });                              // 辦公室的人替光復店代墊
+  const own = put({ amount: 70 });                                                  // 沒填歸屬
+  put({ amount: 30, status: 'handling', cost: 'mala-gf' });                         // 尚未處理也照歸屬
+  put({ amount: 9, sender: 'DZY901', unit: 'mala-gf' });                            // 光復店自己的
+  put({ amount: 4, sender: 'DZY918', unit: 'constructor' });                        // 代碼撞到 Object 原型、又不在單位清單
+  put({ amount: 2, cost: 'constructor' });
+  put({ amount: 8, sender: 'DZY913', unit: 'mzt-gf' });                             // 單位停用了但當月有單
+  app.sheets.org._data.forEach((r) => { if (r[0] === 'unit' && (r[1] === 'mzt-gf' || r[1] === 'ck')) r[7] = 'FALSE'; });
+
+  const res = post(app, 'DZY909', 'apvExport', { month: '2026-12', summary: true });
+  ok(res.ok, '歸屬總表：單位代碼是 constructor 不壞', res);
+  const d = res.data;
+  const rowOf = (code) => d.units.find((u) => u.unit === code);
+  const gf = rowOf('mala-gf'), hq = rowOf('mala-hq');
+  ok(gf.done_amount === 509 && gf.pending_amount === 30 && hq.done_amount === 70 && hq.pending_amount === 0, '歸屬總表：有填歸屬的算歸屬單位、沒填的算送件人單位', { gf, hq });
+  const it = gf.forms.find((f) => f.id === forGf);
+  ok(it.sender_unit_name === '麻的小辛辣・' + hq.unit_name && it.cost_unit_name === undefined, '歸屬總表：替別單位代墊的明細帶送件人單位（品牌・單位）', it);
+  ok(hq.forms.find((f) => f.id === own).sender_unit_name === undefined && gf.forms.filter((f) => f.sender_name === '測試甲')[0].sender_unit_name === undefined, '歸屬總表：歸自己單位的明細不註明送件人單位');
+  ok(rowOf('constructor').done_amount === 6 && rowOf('constructor').done_count === 2, '歸屬總表：不在單位清單的代碼照列、金額不漏', rowOf('constructor'));
+  ok(rowOf('mzt-gf').done_amount === 8 && !rowOf('ck'), '歸屬總表：停用單位有單才列、沒單不列');
+  ['done_count', 'done_amount', 'pending_count', 'pending_amount', 'no_amount'].forEach((k) => ok(d.units.reduce((a, u) => a + u[k], 0) === d.total[k], `歸屬總表：各單位 ${k} 加總＝全集團合計`));
+  ok(d.total.done_amount === 593 && d.total.pending_amount === 30, '歸屬總表：合計不受分列方式影響', d.total);
+  ok(post(app, 'DZY901', 'apvExport', { month: '2026-12', summary: true }).error === 'forbidden', '歸屬總表：沒有匯出權限仍是 forbidden');
+  checkCostCsv(app, d, '歸屬 CSV');
+}
+
+/** 匯出 CSV 最後一欄「費用歸屬單位」：每列有值，按完整「品牌・單位」字串加總＝總表各列已處理金額 */
+function checkCostCsv(app, d, label) {
+  const csv = toCsv(post(app, 'DZY909', 'apvExport', { month: '2026-12' }).data.rows).replace(/^﻿/, '').split('\r\n').map((l) => l.split(','));
+  const last = csv[0].length - 1, amount = csv[0].indexOf('金額');
+  ok(csv[0][last] === '費用歸屬單位' && csv.length > 1 && csv.slice(1).every((r) => r.length === csv[0].length && r[last] !== ''), `${label}：最後一欄是費用歸屬單位、每列有值`, csv);
+  const byCsv = {}, bySum = {};
+  csv.slice(1).forEach((r) => { byCsv[r[last]] = (byCsv[r[last]] || 0) + Number(r[amount]); });
+  d.units.forEach((u) => { if (u.done_count) bySum[unitLabel(u)] = u.done_amount; });   // unitLabel＝總表各列畫面上的單位名稱
+  const sorted = (o) => Object.keys(o).sort().map((k) => [k, o[k]]);
+  ok(eq(sorted(byCsv), sorted(bySum)), `${label}：按歸屬欄加總＝總表各列已處理金額`, { byCsv, bySum });
+}
+
+// 當月沒有任何替別單位代墊的單：歸屬欄仍在；兩個品牌的同名門市靠品牌分開
+{
+  const app = freshApp();
+  const at = Date.UTC(2026, 11, 5, 2, 0);
+  [['mala-gf', 'DZY901', 100], ['mzt-gf', 'DZY913', 40], ['mala-hq', 'DZY903', 7]].forEach(([unit, sender, amount], i) => {
+    const id = 'APV-261205-00' + (i + 1);
+    app.sheets.apv_forms._data.push([id, 'advance', 'done', sender, unit, '', amount, JSON.stringify({ category: 'repair' }), '{"v":1,"steps":[]}', 0, 0, 'fin', at, at, 1, 'c' + id]);
+    app.sheets.apv_events._data.push([at, id, 1, 'DZY909', 'handle', '', '']);
+  });
+  const d = post(app, 'DZY909', 'apvExport', { month: '2026-12', summary: true }).data;
+  const gfs = d.units.filter((u) => u.unit === 'mala-gf' || u.unit === 'mzt-gf');
+  ok(gfs.length === 2 && gfs[0].unit_name === gfs[1].unit_name && unitLabel(gfs[0]) !== unitLabel(gfs[1]), '同名門市：兩個品牌、名稱相同、帶品牌後不同', gfs);
+  checkCostCsv(app, d, '無代墊月份 CSV');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

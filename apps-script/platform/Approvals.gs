@@ -1732,25 +1732,33 @@ function handleApvGet_(token, payload) {
   return { ok: true, data: out };
 }
 
-function handleApvList_(token, payload) {
-  var c = apvEnter_(token);
-  if (!c.ok) return c;
-  if (!apvReady_()) return apvNotInited_();
-  payload = payload || {};
+/**
+ * apvList 與「單位當月總表」的尚未處理欄共用的可見範圍：platform.staff／admin 全部；承辦部門只看自己部門的 handling／done。
+ * 兩種身分都不是回 null（整支拒絕）。
+ */
+function apvListScope_(c) {
   var meDepts = [];
   if (c.me && c.me.opened) {
     [c.me.dept].concat(c.me.extra).forEach(function (d) { if (d && meDepts.indexOf(d) === -1) meDepts.push(d); });
   }
   var all = c.isStaffPerm || c.isAdmin;
   var isHandler = ['purchase', 'fin', 'hr'].some(function (d) { return meDepts.indexOf(d) !== -1; });
-  if (!all && !isHandler) return apvForbidden_();
+  if (!all && !isHandler) return null;
+  return function (f) { return all || (meDepts.indexOf(f.handler_dept) !== -1 && (f.status === 'handling' || f.status === 'done')); };
+}
+
+function handleApvList_(token, payload) {
+  var c = apvEnter_(token);
+  if (!c.ok) return c;
+  if (!apvReady_()) return apvNotInited_();
+  payload = payload || {};
+  var inScope = apvListScope_(c);
+  if (!inScope) return apvForbidden_();
   var month = apvStr_(payload.month), type = apvStr_(payload.type), status = apvStr_(payload.status);
   if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return apvFail_('bad_request', 'month 格式要是 YYYY-MM');
   var list = apvSortNewest_(apvReadForms_().filter(function (fr) {
     var f = fr.f;
-    if (!all) {
-      if (meDepts.indexOf(f.handler_dept) === -1 || (f.status !== 'handling' && f.status !== 'done')) return false;
-    }
+    if (!inScope(f)) return false;
     if (month && apvMonth_(f.created_at) !== month) return false;
     if (type && f.type !== type) return false;
     if (status && f.status !== status) return false;
@@ -1758,6 +1766,20 @@ function handleApvList_(token, payload) {
   }));
   return { ok: true, data: { forms: apvListViews_(c, list) } };
 }
+
+/** 匯出與單位總表共用：有金額的單種（費用請款與請購） */
+function apvIsMoneyType_(f) { return f.type === 'purchase' || APV_PAY_TYPES.indexOf(f.type) !== -1; }
+/** 匯出與單位總表共用的「類別」值；請購沒有類別 */
+function apvCategoryOf_(f, b) {
+  return f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || b.category) : undefined;
+}
+/** 「品牌・單位」（不同品牌有同名門市，一定帶品牌） */
+function apvBrandUnitLabel_(c, unit) {
+  var cv = apvCostUnitView_(c, unit);
+  return [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
+}
+/** 個人代墊替別的單位付的那個單位 */
+function apvCostUnitLabel_(c, f) { return apvBrandUnitLabel_(c, apvCostUnitRaw_(f)); }
 
 function handleApvExport_(token, payload) {
   var c = apvEnter_(token);
@@ -1777,30 +1799,69 @@ function handleApvExport_(token, payload) {
       if (!approvedAt[k] || e.at > approvedAt[k]) approvedAt[k] = e.at;
     }
   });
-  var rows = [];
-  apvReadForms_().forEach(function (fr) {
+  var done = [];   // {f, row}
+  var forms = apvReadForms_();
+  forms.forEach(function (fr) {
     var f = fr.f;
-    if (f.status !== 'done' || (f.type !== 'purchase' && APV_PAY_TYPES.indexOf(f.type) === -1)) return;
+    if (f.status !== 'done' || !apvIsMoneyType_(f)) return;
     var h = handleAt[f.id + '#' + f.rev];
     if (!h || apvMonth_(h.at) !== month) return;
     var b = apvBodyOf_(f);
     var xr = {
       id: f.id, rev: f.rev, type: f.type, unit_name: apvUnitName_(c, f.unit), sender_name: apvName_(c, f.sender), amount: f.amount,
-      category: f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || b.category) : undefined,
+      category: apvCategoryOf_(f, b),
       vendor: f.type !== 'purchase' ? (b.vendor_name || '') : (b.vendor || ''),
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
     };
-    if (apvCostUnitRaw_(f)) {   // unit_name 維持送件人單位；費用算別的單位時另列，帶品牌（不同品牌有同名門市）
-      var cv = apvCostUnitView_(c, apvCostUnitRaw_(f));
-      xr.cost_unit_name = [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
-    }
+    xr.cost_unit_name = apvBrandUnitLabel_(c, apvCostUnitOf_(f));   // unit_name 維持送件人單位；這欄＝單位當月總表分列用的單位（每列都有）
     if (f.type === 'travel') xr.travel = apvTravelPartsOf_(b);   // 四欄小計：開車騎車、大眾運輸、停車、餐費（只有差旅單有）
     if (apvTravelNoPnlStore_(f)) xr.pnl_note = APV_TRAVEL_NOPNL_TEXT;   // B3：匯出 CSV 在「說明」欄後面加註（前端 toCsv）
-    rows.push(xr);
+    done.push({ f: f, row: xr });
   });
-  rows.sort(function (a, b) { return a.done_at - b.done_at; });
-  return { ok: true, data: { rows: rows } };
+  done.sort(function (a, b) { return a.row.done_at - b.row.done_at; });
+  // 單位當月總表掛在匯出這支上：權限檢查與「已處理」的篩選就是上面同一段，不另寫一份
+  if (payload.summary === true) return { ok: true, data: apvUnitSummary_(c, month, done, forms) };
+  return { ok: true, data: { rows: done.map(function (x) { return x.row; }) } };
+}
+
+/**
+ * 單位當月總表。已處理＝匯出 CSV 的同一批；尚未處理＝同單種、還在 signing／handling／exception（退回、撤回、作廢不算）、
+ * 送件日在該月、而且呼叫者在 apvList 本來就看得到的單。
+ * 分列依費用歸屬單位（apvCostUnitOf_：有填算歸屬單位，沒填算送件人單位），用單位代碼分、帶品牌名（不同品牌有同名門市）。
+ * 啟用中的單位全部列出（沒單＝0）；不在啟用清單但當月有單的單位照列，不漏金額。
+ * 金額用整數分累加避免浮點誤差；沒有可用金額的單照 CSV 視為空白不加總，另計 no_amount 讓畫面提醒。
+ */
+function apvUnitSummary_(c, month, done, forms) {
+  var byUnit = Object.create(null);   // 單位代碼當鍵；用 {} 的話代碼是 constructor 這類字會拿到原型上的東西
+  var blank = function () { return { done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0, no_amount: 0 }; };
+  var total = blank();
+  var row = function (code) { return byUnit[code] || (byUnit[code] = Object.assign(apvCostUnitView_(c, code), blank(), { forms: [] })); };
+  c.org.list.unit.forEach(function (x) { if (x.active) row(x.code); });
+  var add = function (f, doneAt) {
+    var unit = apvCostUnitOf_(f), u = row(unit);
+    var has = typeof f.amount === 'number' && isFinite(f.amount);
+    var cents = has ? Math.round(f.amount * 100) : 0;
+    var side = f.status === 'done' ? 'done' : 'pending';
+    [u, total].forEach(function (t) {
+      t[side + '_count']++;
+      t[side + '_amount'] += cents;
+      if (!has) t.no_amount++;
+    });
+    var item = { id: f.id, type: f.type, sender_name: apvName_(c, f.sender), amount: has ? f.amount : null, category: apvCategoryOf_(f, apvBodyOf_(f)), status: f.status, done_at: doneAt };
+    if (unit !== f.unit) item.sender_unit_name = apvBrandUnitLabel_(c, f.unit);
+    u.forms.push(item);
+  };
+  done.forEach(function (x) { add(x.f, x.row.done_at); });
+  var inScope = apvListScope_(c);   // 有匯出權限的人一定也是 apvList 的對象；萬一不是，尚未處理一張都不給
+  forms.map(function (fr) { return fr.f; }).filter(function (f) {
+    return !!inScope && inScope(f) && apvIsMoneyType_(f) && ['signing', 'handling', 'exception'].indexOf(f.status) !== -1 && apvMonth_(f.created_at) === month;
+  }).sort(function (a, b) { return a.created_at - b.created_at; }).forEach(function (f) { add(f, null); });
+  var order = c.org.list.unit.map(function (u) { return u.code; });
+  var pos = function (code) { var i = order.indexOf(code); return i === -1 ? order.length : i; };
+  var units = Object.keys(byUnit).sort(function (a, b) { return pos(a) - pos(b); }).map(function (k) { return byUnit[k]; });
+  units.concat([total]).forEach(function (t) { t.done_amount /= 100; t.pending_amount /= 100; });
+  return { month: month, units: units, total: total };
 }
 
 function handleApvFileMeta_(token, payload) {

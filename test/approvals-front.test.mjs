@@ -136,6 +136,36 @@ const fmt = { datetime, esc };
     ok(r.ok === false && r.error === 'too_large', '怎麼縮都超過：回失敗不卡死', r);
   }
   ok(photo.MAX_PHOTOS === 5 && photo.MAX_EDGE === 1600 && photo.MAX_BYTES === 180 * 1024, '常數：5 張、1600px、180KB');
+  // HEIC 只看檔頭（不看副檔名與 file.type）
+  const head = (hex) => new Blob([Buffer.from(hex, 'hex')]);
+  const ftyp = (...brands) => { const body = Buffer.from('ftyp' + brands[0] + '\0\0\0\0' + brands.slice(1).join(''), 'latin1'); const len = Buffer.alloc(4); len.writeUInt32BE(body.length + 4); return new Blob([len, body]); };
+  ok(await photo.isHeic(new Blob([fs.readFileSync(path.join(ROOT, 'test/e2e/fixtures/sample.heic'))])), 'isHeic：sips 產生的真 HEIC');
+  for (const b of ['heic', 'heix', 'hevc', 'mif1', 'msf1', 'heif']) ok(await photo.isHeic(ftyp(b)), `isHeic：主品牌 ${b}`);
+  ok(await photo.isHeic(ftyp('abcd', 'mif1', 'heic')), 'isHeic：相容品牌裡有 heic 也算');
+  ok(!(await photo.isHeic(ftyp('isom', 'mp42'))), 'isHeic：MP4 不算');
+  ok(!(await photo.isHeic(head('ffd8ffe000104a46494600010100004800480000'))), 'isHeic：JPEG 不算');
+  ok(!(await photo.isHeic(head('89504e470d0a1a0a0000000d49484452'))), 'isHeic：PNG 不算');
+  ok(!(await photo.isHeic(new Blob(['this is not an image, just junk heic']))) && !(await photo.isHeic(new Blob([]))), 'isHeic：亂碼、空檔不算');
+  eq(lib.errText({ error: 'network' }), '連線失敗，請確認網路後再試一次', 'network 有中文訊息');
+  // PDF：看檔頭；頁數超過上限整份不收
+  ok(await photo.isPdf(new Blob(['%PDF-1.7\n...'])) && await photo.isPdf(new Blob([fs.readFileSync(path.join(ROOT, 'test/e2e/fixtures/locked.pdf'))])), 'isPdf：檔頭 %PDF-');
+  ok(!(await photo.isPdf(new Blob(['junk %PDF']))) && !(await photo.isPdf(head('ffd8ffe000104a464946'))) && !(await photo.isPdf(new Blob([]))), 'isPdf：亂碼、JPEG、空檔不算');
+  const fakePdf = (numPages, log) => async () => ({
+    promise: Promise.resolve({ numPages, getPage: async (n) => { log.push(n); return { getViewport: ({ scale }) => ({ width: 595 * scale, height: 842 * scale }), render: () => ({ promise: Promise.resolve() }), cleanup: () => {} }; } }),
+    destroy: async () => { log.push('destroy'); }
+  });
+  const run = (pages, room) => { const log = []; const sizes = []; const create = (w, h) => { sizes.push([w, h]); return { width: w, height: h, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 1000 }) }; };
+    return photo.pdfToJpegs(new Blob(['%PDF-']), room, create, fakePdf(pages, log)).then((out) => ({ out, log, sizes }), (e) => ({ e, log })); };
+  const over = await run(6, 5);
+  eq([over.e.apvError, over.e.apvData, over.log], ['pdf_pages', { pages: 6, room: 5 }, ['destroy']], 'PDF 6 頁、上限 5：一頁都不畫，整份不收');
+  eq(lib.errText({ error: over.e.apvError, data: over.e.apvData }), '這份 PDF 有 6 頁，這裡最多還能加 5 張，請分開上傳或只留需要的頁', '頁數訊息');
+  const fit = await run(3, 3);
+  eq([fit.out.length, fit.log, fit.sizes[0]], [3, [1, 2, 3, 'destroy'], [1131, 1600]], 'PDF 頁數剛好＝剩餘張數：全收，長邊 1600');
+  ok(lib.errText({ error: 'pdf_invalid' }).startsWith('這份 PDF 打不開'), 'pdf_invalid 訊息');
+  // 主按鈕的 accept 混進非圖片類型，部分 Android 會沒有「拍照」→ 嚴格等於 image/*
+  const widgetsSrc = fs.readFileSync(path.join(ROOT, 'modules/approvals/widgets.js'), 'utf8');
+  eq([...widgetsSrc.matchAll(/<input type="file" accept="([^"]*)"[^>]*data-role="([a-z-]+)"/g)].map((m) => [m[2], m[1]]),
+    [['photo-file', 'image/*'], ['doc-file', 'application/pdf,.pdf,.heic,.heif']], '兩個選檔入口：主按鈕只收 image/*，PDF／HEIC 走第二個');
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回

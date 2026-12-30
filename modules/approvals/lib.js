@@ -160,7 +160,10 @@ export function errText(res) {
     case 'file_invalid': return String(msg || '').indexOf('已使用') !== -1 ? '這張照片已經用過或已失效，請移除後重新附一張' : '照片格式不對，請重新拍一張';
     case 'file_too_large': return '照片太大，請重新拍一張';
     case 'quota': return '今天上傳的照片太多了，明天再試';
+    case 'pdf_invalid': return '這份 PDF 打不開（可能有密碼或檔案損壞），請改用拍照或截圖上傳';
+    case 'pdf_pages': return `這份 PDF 有 ${res.data.pages} 頁，這裡最多還能加 ${res.data.room} 張，請分開上傳或只留需要的頁`;
     case 'busy': return '系統忙碌，請稍後再試';
+    case 'network': return msg || '連線失敗，請確認網路後再試一次';
     case 'bad_amount': return msg || '金額不對，請檢查數量與單價';
     case 'bad_request': return msg || '有欄位沒填對';
     case 'trip_unavailable': return msg || '系統暫時讀不到出差單，請稍後再試；一直不行請找資訊部';   // 差旅單送出時後端讀不到出差單（2026-12-16 主管：先擋住不能送）
@@ -386,7 +389,7 @@ export const CSV_COLUMNS = [
   // 住宿（2026-12-14）：只加在差旅小計欄的最後，既有欄序不動；只有含住宿的差旅單有值（沒有住宿的單留空）
   ['travel_stay', '住宿']
 ];
-/** 個人代墊費用歸屬單位（2026-12-28）：匯出的列裡有替別的單位代墊的單，才在最後面多這一欄（沒人用＝匯出檔與原本逐字相同） */
+/** 費用歸屬單位（最後一欄，每列都有）：後端給「品牌・單位」，沒填歸屬＝送件人單位；按這欄加總＝單位當月總表的已處理金額 */
 export const CSV_COST_COLUMN = ['cost_unit_name', '費用歸屬單位'];
 /** 從匯出列取差旅小計：優先 r.travel.<項>，其次平的 r.travel_<項>；沒有就空（不是 0，其他種類不該有這欄） */
 export function travelPart(r, part) {
@@ -406,7 +409,7 @@ export function csvCell(v) {
 export function toCsv(rows, fmtTime) {
   const ft = typeof fmtTime === 'function' ? fmtTime : (x) => x;
   const timeKeys = { created_at: 1, approved_at: 1, done_at: 1 };
-  const cols = (rows || []).some((r) => r && r.cost_unit_name) ? CSV_COLUMNS.concat([CSV_COST_COLUMN]) : CSV_COLUMNS;
+  const cols = CSV_COLUMNS.concat([CSV_COST_COLUMN]);
   const head = cols.map((c) => csvCell(c[1])).join(',');
   const lines = (rows || []).map((r) => cols.map(([k]) => {
     let v = r[k];

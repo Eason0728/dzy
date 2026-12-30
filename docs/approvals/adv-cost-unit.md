@@ -95,7 +95,7 @@
 
 月底清單**不依歸屬單位分張**：它的用途是請送件人的主管再看一次，簽核人看送件人單位；分張會讓同一位主管為同一個人簽好幾張，也要改資料格式。改成同一張內逐筆標示＋依歸屬單位小計。
 
-另外：簽核匯出 `apvExport` 的「單位」仍是送件人單位，多回 `cost_unit_name`（「品牌・單位」，不同品牌有同名門市）。
+另外：簽核匯出 `apvExport` 的「單位」仍是送件人單位，每列另回 `cost_unit_name`（「品牌・單位」，不同品牌有同名門市；沒填歸屬＝送件人單位）。
 
 ## 6. 契約（後端已做好）
 
@@ -197,7 +197,7 @@
    - 驗（純邏輯測試，用假的 api）：全成功；中間一張欄位錯；逾時但其實已收下（再送回同一單號、不多一張）；逾時且沒收下；斷線停在第 3 張；登入過期；重新整理後續送；連按兩次送出；離開畫面時還在送。
 3. **`modules/approvals/cards.js`**：`cardHtml`、詳情（197 行附近）、`tableRowHtml`、右側面板（350–366 行）：有 `f.cost_unit` 就顯示「替 品牌・單位 代墊」。沒有就什麼都不加。
 4. **`modules/approvals/monthly.js`**：明細列有 `it.cost_unit` 顯示同一句；`l.by_unit` 有值時在合計下面列小計。
-5. **`modules/approvals/lib.js`**：CSV 最後面加 `['cost_unit_name','費用歸屬單位']`（`CSV_COST_COLUMN`，匯出的列裡有人替別單位代墊才加這欄，沒有就跟改版前逐字相同）；既有欄序不動。
+5. **`modules/approvals/lib.js`**：CSV 最後面加 `['cost_unit_name','費用歸屬單位']`（`CSV_COST_COLUMN`；2026-12-30 起固定出現、每列都有值）；既有欄序不動。
 6. **`modules/remit/views/list.js`**（119、261、313 行）、`modules/remit/lib.js` CSV 最後面（`CSV_SENDER_COLUMN`，同上，有才加）：有 `r.sender_unit` 顯示「送件人單位：…」。單位下拉與篩選不用改（已看 `r.unit`）。
 7. **e2e**：`test/e2e/apv_mock.py` 加 `apvCostUnits`；新檔 `e2e_apv_adv_cost_unit.py`：一般同仁看不到欄位、主管單張、主管三張其中一張失敗再重送、手機寬 375 不橫向捲動。既有 `e2e_apv_adv.py`、`e2e_apv_adv_custom_cat.py`、`e2e_t13_approvals.py` 要照過。
 8. **文件**：`docs/approvals/api.md` 加第 6 節契約的連結；AI 小幫手題庫「怎麼送個人代墊」加一句（正式題庫由大腦改）。
