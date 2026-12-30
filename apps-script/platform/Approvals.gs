@@ -1314,7 +1314,7 @@ function apvDupKeyTravel_(b) {
   return JSON.stringify([b.date_from, b.date_to, apvDupT_(b.desc), items]);
 }
 function apvDupTravelFiles_(b) {
-  return (Array.isArray(b.items) ? b.items : []).filter(function (it) { return it && it.k !== 'drive' && it.file; }).map(function (it) { return apvDupT_(it.file); });
+  return (Array.isArray(b.items) ? b.items : []).filter(function (it) { return it && it.file; }).map(function (it) { return apvDupT_(it.file); });
 }
 /** 檔號不看順序；檔號不同再比內容雜湊（同一張照片移除後重附，檔號會變、雜湊不變）。had 讀不到＝不比 */
 function apvDupFilesDiffer_(now, had) {
@@ -3749,7 +3749,7 @@ function apvTravelNormalize_(c, b, existing) {
   var bodyJson = JSON.stringify(r.calc);
   if (bodyJson.length > APV_TRAVEL_BODY_MAX) return apvFail_('bad_request', '明細太多，請拆成兩張');
   var need = [];
-  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park' || it.k === 'stay') need.push(it.file); });
+  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park' || it.k === 'stay' || it.file) need.push(it.file); });   // it.file：開車騎車選填的收據
   var ids = apvFileIds_(need, APV_TRAVEL_FILE_MAX);
   if (ids === null || ids.length !== need.length) return apvFail_('file_invalid', '收據檔號格式不對，或同一張照片用了兩次');
   return { ok: true, body: r.calc, amount: amount, subject: null, kind: '', fileGroups: [{ ids: ids, kind: 'receipt' }], fileMax: APV_TRAVEL_FILE_MAX };

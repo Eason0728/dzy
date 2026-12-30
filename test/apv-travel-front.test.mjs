@@ -116,6 +116,19 @@ function sampleState() {
   ok(!('manual_km' in st.itemBody(d)), '連不上路由（沒有後端紀錄）：就算填了公里也不帶（不能跳過地圖）');
 }
 
+{
+  // 2026-12-30：開車騎車可附收據（選填）
+  const { S, d } = sampleState();
+  d.file = 'FD';
+  eq(st.itemBody(d), { k: 'drive', date: '2026-12-16', from: { text: '總部' }, to: { lm: 'LM1' }, round: true, geo_id: 'G001', file: 'FD' }, '開車附了收據：body 帶 file');
+  eq(st.filesOf(S), ['FD', 'F1', 'F2', 'F3'], '要附的照片檔號含開車收據，照明細順序');
+  eq(st.localProblems(S, TODAY), [], '開車附了收據：沒有本機問題');
+  d.file = '';
+  ok(!('file' in st.itemBody(d)) && st.localProblems(S, TODAY).length === 0, '開車沒附收據：不帶 file、也不擋送出');
+  const back = st.stateFromBody({ date_from: '2026-12-16', date_to: '2026-12-16', desc: 'x', items: [{ k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, geo_id: 'G001', file: 'FD', calc: { km10: 10 } }] }, {});
+  ok(back.items[0].file === 'FD' && st.itemBody(back.items[0]).file === 'FD', '改完再送：開車收據帶回');
+}
+
 // ── 5. 本機檢查 ───────────────────────────────────────
 {
   const { S, p, t, m, d } = sampleState();
