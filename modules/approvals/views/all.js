@@ -82,7 +82,7 @@ export function mountAll(el, ctx) {
     bar: {
       html: () => `<label class="apl-sr" for="apv-all-month">月份</label><input class="apl-month" type="month" id="apv-all-month" value="${esc(q.month)}">
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
-      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，有替別的單位代墊的單時，最後面多一欄「費用歸屬單位」（其他列空白）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
+      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
       bind: (root, reload) => {
         const sumBtn = root.querySelector('[data-role="apv-unitsum"]');
         sumBtn.addEventListener('click', () => { on = !on; sumBtn.setAttribute('aria-expanded', String(on)); loadSum(); });

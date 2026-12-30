@@ -373,12 +373,12 @@ const BODY = {
   const row = { id: 'APV-T1', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 1852, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 1512, transit: 0, park: 240, meal: 100 } };
   const csv = lib.toCsv([row, { id: 'APV-A1', rev: 1, type: 'advance', unit_name: '測試店', sender_name: '測試甲', amount: 300, category: 'misc', desc: '文具', created_at: 1 }], () => 'T');
   const lines = csv.split('\r\n');
-  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費,住宿'), 'CSV 標題：四個差旅小計欄＋最後一欄「住宿」（既有欄序不動，只加在最後）');
-  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100,'), '差旅單（沒有住宿）：類別「差旅餐費」、四小計用後端的值、住宿欄空白', lines[1]);
-  ok(lines[2].endsWith(',,,,,,') || lines[2].endsWith(',,,,,'), '其他種類差旅小計欄（含住宿）留空', lines[2]);
+  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費,住宿,費用歸屬單位'), 'CSV 標題：四個差旅小計欄＋「住宿」＋最後一欄「費用歸屬單位」（既有欄序不動，只加在最後）');
+  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100,,'), '差旅單（沒有住宿）：類別「差旅餐費」、四小計用後端的值、住宿欄空白', lines[1]);
+  ok(lines[2].endsWith(',,,,,,'), '其他種類差旅小計欄（含住宿）留空', lines[2]);
   ok(lines[2].includes('個人代墊') && lines[2].includes('雜支'), '個人代墊列照舊');
   const flat = lib.toCsv([{ id: 'X', type: 'travel', travel_drive: 5, travel_meal: 7 }], () => 'T').split('\r\n')[1];
-  ok(flat.endsWith(',5,,,7,'), '也接受平的 travel_<項> 欄位');
+  ok(flat.endsWith(',5,,,7,,'), '也接受平的 travel_<項> 欄位');
 }
 
 // ── 10. 差旅設定頁的表單轉換 ────────────────────────────
@@ -473,7 +473,7 @@ const BODY = {
   ok(lib.TRAVEL_GEO_MSG.not_found.includes('縣市＋鄉鎮市區＋路名＋門牌號') && lib.TRAVEL_GEO_MSG.not_found.includes('手填公里數'), '地圖找不到的訊息：寫明完整地址格式與地點正式名稱，仍可手填');
   // B3：匯出 CSV 不加欄，差旅單無損益對照的註記加在「說明」後面
   const csv = lib.toCsv([{ id: 'APV-T9', rev: 1, type: 'travel', amount: 540, desc: '出差', pnl_note: '未入損益：測試', travel: { drive: 540, transit: 0, park: 0, meal: 0 } }, { id: 'APV-A9', rev: 1, type: 'advance', amount: 1, desc: '文具' }], () => 'T').split('\r\n');
-  ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
+  ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length + 1, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
   const remit = await import('../modules/remit/lib.js');
   const fr = remit.flatRow({ id: 'APV-T9', type: 'travel', desc: '出差', amount: 540, self_pay: true, pnl_state: 'no_store', pnl_text: '未入損益：測試' });
   const fa = remit.flatRow({ id: 'APV-A9', type: 'advance', desc: '文具', amount: 1, self_pay: true });
@@ -574,8 +574,8 @@ const BODY = {
   const rowT = { id: 'APV-T7', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 2740, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 } };
   const csv = lib.toCsv([rowT], () => 'T').split('\r\n');
   const head = csv[0].split(','), cells = csv[1].split(',');
-  eq(head.slice(-5), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿'], '核銷匯出 CSV：標題最後是 開車騎車、大眾運輸、停車、餐費、住宿');
-  eq(cells.slice(-5), ['0', '0', '240', '100', '2400'], '核銷匯出 CSV：含住宿的單住宿欄 2400');
+  eq(head.slice(-6), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿', '費用歸屬單位'], '核銷匯出 CSV：標題最後是 開車騎車、大眾運輸、停車、餐費、住宿、費用歸屬單位');
+  eq(cells.slice(-6), ['0', '0', '240', '100', '2400', ''], '核銷匯出 CSV：含住宿的單住宿欄 2400');
   eq(lib.CSV_COLUMNS.slice(0, 13).map((c) => c[0]), ['id', 'rev', 'type', 'unit_name', 'sender_name', 'amount', 'category', 'vendor', 'desc', 'created_at', 'approved_at', 'done_at', 'handle_note'], '核銷匯出 CSV：既有欄序一個字不動');
   eq(lib.CSV_COLUMNS.slice(13).map((c) => c[0]), ['travel_drive', 'travel_transit', 'travel_park', 'travel_meal', 'travel_stay'], '核銷匯出 CSV：差旅小計欄順序（住宿在最後）');
   const rl = await import('../modules/remit/lib.js');

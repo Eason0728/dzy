@@ -10,7 +10,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { toCsv } from '../modules/approvals/lib.js';
+import { toCsv, unitLabel } from '../modules/approvals/lib.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.join(__dirname, '..', 'apps-script', 'platform');
@@ -1401,17 +1401,34 @@ const idRe = (() => { const d = new Date(Date.now() + 8 * HOUR); const p = (n) =
   ['done_count', 'done_amount', 'pending_count', 'pending_amount', 'no_amount'].forEach((k) => ok(d.units.reduce((a, u) => a + u[k], 0) === d.total[k], `歸屬總表：各單位 ${k} 加總＝全集團合計`));
   ok(d.total.done_amount === 593 && d.total.pending_amount === 30, '歸屬總表：合計不受分列方式影響', d.total);
   ok(post(app, 'DZY901', 'apvExport', { month: '2026-12', summary: true }).error === 'forbidden', '歸屬總表：沒有匯出權限仍是 forbidden');
+  checkCostCsv(app, d, '歸屬 CSV');
+}
 
-  // 匯出 CSV：最後一欄「費用歸屬單位」只有替別單位代墊的列有值；空白時用「單位」欄，加總＝總表各列已處理金額
-  // （「單位」欄不帶品牌，所以這裡用單位名稱比；不同品牌的同名門市在 CSV 分不開）
+/** 匯出 CSV 最後一欄「費用歸屬單位」：每列有值，按完整「品牌・單位」字串加總＝總表各列已處理金額 */
+function checkCostCsv(app, d, label) {
   const csv = toCsv(post(app, 'DZY909', 'apvExport', { month: '2026-12' }).data.rows).replace(/^﻿/, '').split('\r\n').map((l) => l.split(','));
-  const col = (name) => csv[0].indexOf(name);
-  ok(col('費用歸屬單位') === csv[0].length - 1, '歸屬 CSV：最後一欄是費用歸屬單位', csv[0]);
+  const last = csv[0].length - 1, amount = csv[0].indexOf('金額');
+  ok(csv[0][last] === '費用歸屬單位' && csv.length > 1 && csv.slice(1).every((r) => r.length === csv[0].length && r[last] !== ''), `${label}：最後一欄是費用歸屬單位、每列有值`, csv);
   const byCsv = {}, bySum = {};
-  csv.slice(1).forEach((r) => { const k = r[col('費用歸屬單位')].split('・').pop() || r[col('單位')]; byCsv[k] = (byCsv[k] || 0) + Number(r[col('金額')]); });
-  d.units.forEach((u) => { if (u.done_count) bySum[u.unit_name] = (bySum[u.unit_name] || 0) + u.done_amount; });
+  csv.slice(1).forEach((r) => { byCsv[r[last]] = (byCsv[r[last]] || 0) + Number(r[amount]); });
+  d.units.forEach((u) => { if (u.done_count) bySum[unitLabel(u)] = u.done_amount; });   // unitLabel＝總表各列畫面上的單位名稱
   const sorted = (o) => Object.keys(o).sort().map((k) => [k, o[k]]);
-  ok(eq(sorted(byCsv), sorted(bySum)), '歸屬 CSV：歸屬欄（空白取單位欄）加總＝總表各單位已處理金額', { byCsv, bySum });
+  ok(eq(sorted(byCsv), sorted(bySum)), `${label}：按歸屬欄加總＝總表各列已處理金額`, { byCsv, bySum });
+}
+
+// 當月沒有任何替別單位代墊的單：歸屬欄仍在；兩個品牌的同名門市靠品牌分開
+{
+  const app = freshApp();
+  const at = Date.UTC(2026, 11, 5, 2, 0);
+  [['mala-gf', 'DZY901', 100], ['mzt-gf', 'DZY913', 40], ['mala-hq', 'DZY903', 7]].forEach(([unit, sender, amount], i) => {
+    const id = 'APV-261205-00' + (i + 1);
+    app.sheets.apv_forms._data.push([id, 'advance', 'done', sender, unit, '', amount, JSON.stringify({ category: 'repair' }), '{"v":1,"steps":[]}', 0, 0, 'fin', at, at, 1, 'c' + id]);
+    app.sheets.apv_events._data.push([at, id, 1, 'DZY909', 'handle', '', '']);
+  });
+  const d = post(app, 'DZY909', 'apvExport', { month: '2026-12', summary: true }).data;
+  const gfs = d.units.filter((u) => u.unit === 'mala-gf' || u.unit === 'mzt-gf');
+  ok(gfs.length === 2 && gfs[0].unit_name === gfs[1].unit_name && unitLabel(gfs[0]) !== unitLabel(gfs[1]), '同名門市：兩個品牌、名稱相同、帶品牌後不同', gfs);
+  checkCostCsv(app, d, '無代墊月份 CSV');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

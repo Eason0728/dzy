@@ -1814,7 +1814,7 @@ function handleApvExport_(token, payload) {
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
     };
-    if (apvCostUnitRaw_(f)) xr.cost_unit_name = apvCostUnitLabel_(c, f);   // unit_name 維持送件人單位；費用算別的單位時另列
+    xr.cost_unit_name = apvBrandUnitLabel_(c, apvCostUnitOf_(f));   // unit_name 維持送件人單位；這欄＝單位當月總表分列用的單位（每列都有）
     if (f.type === 'travel') xr.travel = apvTravelPartsOf_(b);   // 四欄小計：開車騎車、大眾運輸、停車、餐費（只有差旅單有）
     if (apvTravelNoPnlStore_(f)) xr.pnl_note = APV_TRAVEL_NOPNL_TEXT;   // B3：匯出 CSV 在「說明」欄後面加註（前端 toCsv）
     done.push({ f: f, row: xr });
