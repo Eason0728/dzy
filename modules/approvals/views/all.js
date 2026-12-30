@@ -64,7 +64,7 @@ export function exportList(ctx, view, build) {
 }
 
 /**
- * 「全部單據」的列印版面：只用畫面上已經有的清單資料（不打任何 action）。事由是列捲進畫面才讀的，還沒讀到的印「—」並在最後註明。
+ * 「全部單據」的列印版面：只用清單資料加事由。事由是列捲進畫面才讀的，按匯出時先補齊（同一個 apvGet 佇列）；個別讀不到的印「—」並在最後註明。
  * info＝{month（月份欄的值）, type, status, q, name（列印人）, now}
  */
 export function allPrintHtml(shown, loaded, info, reasonOf, esc) {
@@ -81,7 +81,7 @@ export function allPrintHtml(shown, loaded, info, reasonOf, esc) {
   ];
   const filters = [`月份：${info.month || '全部月份'}`, `種類：${info.type ? TYPE_LABEL[info.type] || info.type : '全部種類'}`, `狀態：${tag ? tag[1] : info.status}`, info.q ? `搜尋：${info.q}` : ''].filter(Boolean).join('｜');
   const html = listPrintHtml({ title: '全部單據', info: [`篩選條件：${filters}`, '依送件月份', `列印時間：${taipeiTime(info.now)}`, `列印人：${info.name}`], cols, shown, loaded, capNote: ALL_CAP_NOTE }, esc);
-  return blank ? `${html}<p>有 ${blank} 張的事由畫面上還沒讀到，印「—」；要完整事由請先把清單捲到底再匯出。</p>` : html;
+  return blank ? `${html}<p>有 ${blank} 張的事由讀不到，印「—」；可以再按一次匯出重試。</p>` : html;
 }
 
 /**
@@ -166,11 +166,25 @@ export function mountAll(el, ctx) {
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
       right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-all-pdf" aria-describedby="apv-all-pdf-note">匯出 PDF</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-all-pdf-note">PDF＝畫面上的清單（依送件月份）；在列印畫面選「儲存為 PDF」</span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
       bind: (root, reload, view) => {
-        root.querySelector('[data-role="apv-all-pdf"]').addEventListener('click', () => {
-          exportList(ctx, view, (shown) => {
-            const f = view.filters();
-            return allPrintHtml(shown, view.loaded(), { month: q.month, type: q.type, status: f.status, q: f.q, name: (ctx.user && ctx.user.name) || '', now: Date.now() }, view.reasonOf, esc);
-          });
+        const pdfBtn = root.querySelector('[data-role="apv-all-pdf"]');
+        pdfBtn.addEventListener('click', async () => {
+          if (pdfBtn.disabled) return;
+          const first = exportList(ctx, view);
+          if (!first) return;
+          const ids = (list) => list.map((x) => x.id).join();
+          pdfBtn.disabled = true;
+          try {
+            if (!(await view.loadReasons(first, (done, n) => { if (n) pdfBtn.textContent = `讀取事由 ${done}／${n}`; }))) return;
+            // 補讀期間換了篩選或重讀清單：不要印出跟當初按的不一樣的內容
+            if (!view.ready() || ids(view.shown()) !== ids(first)) { ctx.ui.toast('清單剛剛有變動，請再按一次匯出 PDF', 'warn'); return; }
+            exportList(ctx, view, (shown) => {
+              const f = view.filters();
+              return allPrintHtml(shown, view.loaded(), { month: q.month, type: q.type, status: f.status, q: f.q, name: (ctx.user && ctx.user.name) || '', now: Date.now() }, view.printReason, esc);
+            });
+          } finally {
+            pdfBtn.disabled = false;
+            pdfBtn.textContent = '匯出 PDF';
+          }
         });
         const sumBtn = root.querySelector('[data-role="apv-unitsum"]');
         sumBtn.addEventListener('click', () => { on = !on; sumBtn.setAttribute('aria-expanded', String(on)); loadSum(); });

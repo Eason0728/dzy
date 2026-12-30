@@ -76,13 +76,17 @@ const csvRows = (s) => { const out = [[]]; let c = '', q = false; for (let i = 0
   const csv = lib.mineCsv(odd, odd, '提示');
   ok(csv.charCodeAt(0) === 0xFEFF && csv.charCodeAt(1) !== 0xFEFF, 'CSV：開頭一個 UTF-8 BOM');
   const r = csvRows(csv.slice(1));
-  eq(r[0], ['月份', '單位', '單號', '種類', '狀態', '金額', '送單日期', '送件人', '不計入張數'], 'CSV 欄位');
-  eq(r[1], ['2026-12', "'-單位", odd[0].id, '個人代墊', '已完成', '50', '2026-12-02', "'=甲,\"乙\"\n丙", ''], 'CSV：逗號、引號、換行、公式開頭的儲存格');
-  eq(r[3], ['2026-12 小計', '', '', '', '', '50', '', '', '1'], 'CSV 小計列（作廢不加、不計入 1 張）');
+  eq(r[0], ['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數'], 'CSV 欄位');
+  eq(r[1], ['2026年12月', "'-單位", odd[0].id, '個人代墊', '已完成', '50', '是', '2026-12-02', "'=甲,\"乙\"\n丙", ''], 'CSV：逗號、引號、換行、公式開頭的儲存格；月份寫成 2026年12月');
+  eq(r[2].slice(4, 7), ['已作廢', '60', '否'], 'CSV：作廢列金額保留、計入小計＝否');
+  eq(r[3], ['2026年12月 小計', '', '', '', '', '50', '', '', '', '1'], 'CSV 小計列（作廢不加、不計入 1 張）');
   eq(r[4][5], '', 'CSV：沒有金額的單金額欄留空');
-  eq(r[5], ['2026-11 小計', '', '', '', '', '0', '', '', '0'], 'CSV 第二個月小計');
-  eq(r[6], ['合計', '', '', '', '', '50', '', '', '1'], 'CSV 最後一列合計');
+  eq(r[5], ['2026年11月 小計', '', '', '', '', '0', '', '', '', '0'], 'CSV 第二個月小計');
+  eq(r[6], ['合計', '', '', '', '', '50', '', '', '', '1'], 'CSV 最後一列合計');
   eq(r.length, 7, 'CSV 沒有多餘的列');
+  const det = csvRows(lib.mineCsv(ALL, ALL, '').slice(1)).slice(1).filter((x) => x[2]);
+  eq(det.filter((x) => x[6] === '否').map((x) => x[4]).sort(), ['已作廢', '已作廢', '已退回', '已退回', '已撤回'].sort(), 'CSV：填「否」的正是作廢、退回、撤回');
+  eq(det.filter((x) => x[6] === '是').reduce((a, x) => a + Number(x[5] || 0), 0), lib.tally(ALL).total, 'CSV：篩「是」加總金額＝合計');
   eq(csvRows(lib.mineCsv(many, many, '只載入最近 200 張').slice(1))[0], ['只載入最近 200 張'], 'CSV：滿 200 張第一列帶提示');
 }
 
@@ -101,7 +105,7 @@ const csvRows = (s) => { const out = [[]]; let c = '', q = false; for (let i = 0
   eq([...h.matchAll(/<tr>(<th[^<]*>[^<]*<\/th>(?:<th[^>]*>[^<]*<\/th>)+)<\/tr>/g)].map((m) => text(m[1]))[0], '單號 種類 事由 送件人 金額 現在在誰那裡 送件日期', '全部單據 PDF：欄位＝畫面表格＋送件日期');
   ok(!/不該出現|DZY999/.test(h) && h.includes('畫面上的事由'), '全部單據 PDF：不含畫面沒有的欄位（工號、內容、備註、廠商）');
   const blank = allPrintHtml([secret], [secret], { month: '', type: '', status: '', q: '', name: '', now: 1 }, () => '', esc);
-  ok(blank.includes('<td>—</td>') && blank.includes('有 1 張的事由畫面上還沒讀到'), '全部單據 PDF：事由還沒讀到的印「—」並註明');
+  ok(blank.includes('<td>—</td>') && blank.includes('有 1 張的事由讀不到'), '全部單據 PDF：事由讀不到的印「—」並註明');
 }
 
 // ── 掛起畫面：假 DOM（任何選擇器都回同一顆節點） ──
@@ -174,11 +178,67 @@ function mountWith(mount, forms, extra) {
   globalThis.window = { print: () => { added.push('print'); }, addEventListener() {}, removeEventListener() {} };
   globalThis.document = { createElement: () => ({ remove() {} }), getElementById: () => null, body: { appendChild: (n) => added.push(n.innerHTML), classList: { add() {}, remove() {} } } };
   const before = m.calls.length;
-  m.pick('[data-role="apv-all-pdf"]').on.click();
-  ok(added.length === 2 && added[1] === 'print' && added[0].includes('全部單據') && m.calls.length === before, '全部單據匯出 PDF：叫出列印、沒有送任何請求（含 apvExport）', { n: added.length, calls: m.calls.slice(before) });
+  await m.pick('[data-role="apv-all-pdf"]').on.click();
+  ok(added.length === 2 && added[1] === 'print' && added[0].includes('全部單據'), '全部單據匯出 PDF：叫出列印', { n: added.length });
+  eq([...new Set(m.calls.slice(before).map((c) => c[0]))], ['apvGet'], '全部單據匯出 PDF：只用 apvGet 補事由，沒有 apvExport 或其他請求');
   m.search('沒有這種單'); await m.tick();
-  m.pick('[data-role="apv-all-pdf"]').on.click();
+  await m.pick('[data-role="apv-all-pdf"]').on.click();
   ok(added.length === 2 && m.toasts.includes('沒有可匯出的單'), '篩到 0 張：不印，提示沒有可匯出的單');
+  delete globalThis.window; delete globalThis.document;
+}
+
+// ── 全部單據匯出 PDF 前補事由：進度、鎖鈕、同時最多 3 個 apvGet、讀不到印「—」、下次重試 ──
+{
+  const forms = Array.from({ length: 8 }, (_, i) => form(Date.now() - i * 1000, 10));
+  const bad = forms[5].id;
+  const waiting = [], asked = [];
+  let running = 0, peak = 0, failOne = true;
+  const get = (id) => new Promise((res) => {
+    asked.push(id); running++; peak = Math.max(peak, running);
+    waiting.push(() => { running--; res(failOne && id === bad ? { ok: false, error: 'busy' } : { ok: true, data: { form: { body: { desc: '事由' + id } }, events: [] } }); });
+  });
+  const printed = [];
+  globalThis.window = { print() {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = { createElement: () => ({ remove() {} }), getElementById: () => null, body: { appendChild: (n) => printed.push(n.innerHTML), classList: { add() {}, remove() {} } } };
+  const nodes = new Map();
+  const node = () => ({ innerHTML: '', textContent: '', value: '', style: {}, on: {}, classList: { toggle() {} }, addEventListener(e, f) { this.on[e] = f; }, removeEventListener() {}, setAttribute() {}, getAttribute: () => null, removeAttribute() {}, querySelector: (s) => pick(s), querySelectorAll: () => [] });
+  const pick = (s) => { if (!nodes.has(s)) nodes.set(s, node()); return nodes.get(s); };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const api = { call: async (_m, action, p) => (action === 'apvList' ? { ok: true, data: { forms } } : action === 'apvGet' ? get(p.id) : { ok: false }) };
+  mountAll(node(), { fmt, api, user: { name: '測' }, ui: { toast() {}, loading() {} }, nav() {} });
+  await tick();
+  const btn = pick('[data-role="apv-all-pdf"]');
+  const labels = [];
+  const drain = async () => { while (waiting.length) { waiting.shift()(); await tick(); labels.push(btn.textContent); } };
+  const run = btn.on.click();
+  await tick();
+  ok(btn.disabled === true && btn.textContent === '讀取事由 0／8' && !printed.length, '補讀中：鎖住按鈕、顯示進度、還沒列印', { d: btn.disabled, t: btn.textContent });
+  const askedSoFar = asked.length;
+  await btn.on.click();
+  ok(asked.length === askedSoFar && askedSoFar === 3, '補讀中重複按：沒有多送請求（一開始 3 個）', asked.length);
+  await drain();
+  await run;
+  ok(peak === 3 && asked.length === 8 && new Set(asked).size === 8, '同時最多 3 個 apvGet、每張讀一次', { peak, n: asked.length });
+  ok(labels.includes('讀取事由 4／8') && btn.textContent === '匯出 PDF' && btn.disabled === false, '進度有跳、讀完恢復按鈕', labels);
+  ok(printed.length === 1 && (printed[0].match(/<td>—<\/td>/g) || []).length === 1 && forms.filter((f) => f.id !== bad).every((f) => printed[0].includes('事由' + f.id)) && printed[0].includes('有 1 張的事由讀不到'), '讀得到的都有事由；讀失敗的那張印「—」並註明');
+  failOne = false;
+  const again = btn.on.click();
+  await tick();
+  await drain();
+  await again;
+  ok(asked.length === 9 && asked[8] === bad && printed.length === 2 && !printed[1].includes('<td>—</td>') && !printed[1].includes('讀不到'), '再按一次：只重讀失敗那張，PDF 沒有「—」', asked.length);
+  // 補讀中清單換了：不印
+  const changing = forms.concat([form(Date.now() - 99999, 1)]);
+  api.call = async (_m, action, p) => (action === 'apvList' ? { ok: true, data: { forms: p.type ? [] : changing } } : get(p.id));
+  pick('#apv-all-month').on.change();
+  await tick();
+  const stale = btn.on.click();
+  await tick();
+  pick('#apv-all-type').value = 'travel'; pick('#apv-all-type').on.change();
+  await tick();
+  await drain();
+  await stale;
+  ok(printed.length === 2 && btn.disabled === false, '補讀中換了篩選：不列印、按鈕解鎖');
   delete globalThis.window; delete globalThis.document;
 }
 {

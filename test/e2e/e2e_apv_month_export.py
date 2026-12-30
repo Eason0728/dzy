@@ -20,6 +20,7 @@ SHOT_DIR = os.environ.get('APV_SHOTS') or os.path.join(tempfile.gettempdir(), 'a
 CU = {'unit': 'demo-js', 'unit_name': '示範金山店', 'brand_name': '示範品牌'}
 MINE = '.apl-root[data-scope="mine"]'
 ALLR = '.apl-root[data-scope="all"]'
+NO_REASON = 'APV-261005-012'   # 清單最後一張
 NOTE = '（另有作廢／退回／撤回 %d 張不計入）'
 
 
@@ -77,6 +78,9 @@ class M(S.M):
                    and (not payload.get('type') or f['type'] == payload['type'])
                    and (not payload.get('month') or month_of(f) == payload['month'])]
             return {'ok': True, 'data': {'forms': [self.out(f, who, note=True) for f in lst]}}
+        if action == 'apvGet' and payload.get('id') == NO_REASON:   # 這一張的事由永遠讀不到
+            self.apv_state['calls'].append((action, dict(payload), who))
+            return {'ok': False, 'error': 'not_found'}
         return super().apv_action(action, payload, token)
 
 
@@ -116,19 +120,22 @@ def pdf_of(page, button, name, width):
     """按匯出 PDF → 檢查叫出列印 → 列印媒體截圖＋存 PDF；回列印版面的文字"""
     n = page.evaluate('window.__printed')
     page.click(button)
+    page.wait_for_function('(n) => window.__printed > n', arg=n, timeout=15000)   # 全部單據會先補讀事由
     check(page.evaluate('window.__printed') == n + 1, '%s：按匯出 PDF 叫出 window.print' % name)
     page.emulate_media(media='print')
     page.set_viewport_size({'width': 690, 'height': 980})   # A4 扣掉邊界的寬度
     hidden = page.evaluate("() => [...document.body.children].filter(e => e.id !== 'apv-list-print' && getComputedStyle(e).display !== 'none').map(e => e.tagName + '#' + e.id)")
     check(hidden == [], '%s：列印時導覽、按鈕、清單都藏起來 %s' % (name, hidden))
     text = page.inner_text('#apv-list-print')
+    # 每列的（單號, 第三欄）要在存 PDF 之前讀：page.pdf 之後 afterprint 就把列印節點清掉了
+    cells = page.evaluate("() => [...document.querySelectorAll('#apv-list-print tr[data-role=\"print-item\"]')].map((r) => [r.cells[0].textContent, r.cells[2].textContent])")
     page.screenshot(path=os.path.join(SHOT_DIR, '%s-print.png' % name), full_page=True)
     path = os.path.join(SHOT_DIR, '%s.pdf' % name)
     page.pdf(path=path, prefer_css_page_size=True)
     check(os.path.getsize(path) > 3000, '%s：PDF 存檔 %s' % (name, path))
     page.emulate_media(media='screen')
     page.set_viewport_size({'width': width, 'height': 900})
-    return text
+    return text, cells
 
 
 def run(browser, base, width):
@@ -168,14 +175,14 @@ def run(browser, base, width):
     raw = open(csv_path, 'rb').read()
     check(raw[:3] == b'\xef\xbb\xbf', 'CSV 開頭是 UTF-8 BOM')
     rows = [r.split(',') for r in raw.decode('utf-8-sig').split('\r\n')]
-    check(rows[0] == ['月份', '單位', '單號', '種類', '狀態', '金額', '送單日期', '送件人', '不計入張數'], 'CSV 欄位 %s' % rows[0])
-    check(rows[1:] == [['2026-12', '示範品牌・示範金山店', 'APV-261219-002', '個人代墊', '簽核中', '200', '2026-12-19', '示範管理員', ''],
-                       ['2026-12', '示範品牌・示範金山店', 'APV-261214-006', '個人代墊', '已退回', '600', '2026-12-14', '示範管理員', ''],
-                       ['2026-12 小計', '', '', '', '', '200', '', '', '1'], ['合計', '', '', '', '', '200', '', '', '1']], 'CSV 內容 %s' % rows[1:])
+    check(rows[0] == ['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數'], 'CSV 欄位 %s' % rows[0])
+    check(rows[1:] == [['2026年12月', '示範品牌・示範金山店', 'APV-261219-002', '個人代墊', '簽核中', '200', '是', '2026-12-19', '示範管理員', ''],
+                       ['2026年12月', '示範品牌・示範金山店', 'APV-261214-006', '個人代墊', '已退回', '600', '否', '2026-12-14', '示範管理員', ''],
+                       ['2026年12月 小計', '', '', '', '', '200', '', '', '', '1'], ['合計', '', '', '', '', '200', '', '', '', '1']], 'CSV 內容 %s' % rows[1:])
 
     page.select_option('#apl-unit', '')
     page.select_option('#apl-month', '')
-    t = pdf_of(page, '[data-role="apv-mine-pdf"]', 'mine-%d' % width, width)
+    t, _ = pdf_of(page, '[data-role="apv-mine-pdf"]', 'mine-%d' % width, width)
     check('我的單' in t and '月份：全部月份' in t and '2026-12 小計' + NOTE % 3 in t and '合計 6 張・共 1,343 元' + NOTE % 5 in t and '2026-12-01' in t, '%s 我的單列印版面：標題、條件、小計、合計、台北日期' % width)
 
     page.click('%s [data-s="voided"]' % MINE)
@@ -212,10 +219,14 @@ def run(browser, base, width):
     page.evaluate('window.scrollTo(0, 0)')
     page.screenshot(path=os.path.join(SHOT_DIR, 'all-%d.png' % width), full_page=True)
     before = len(mock.apv_state['calls'])
-    t = pdf_of(page, '[data-role="apv-all-pdf"]', 'all-%d' % width, width)
+    t, cells = pdf_of(page, '[data-role="apv-all-pdf"]', 'all-%d' % width, width)
     new = [c[0] for c in mock.apv_state['calls'][before:]]
     check('apvExport' not in [c[0] for c in mock.apv_state['calls']], '%s 全部單據匯出 PDF：沒有送出 apvExport' % width)
-    check('apvList' not in new, '%s 全部單據匯出 PDF：沒有重讀清單 %s' % (width, new))
+    check(set(new) <= {'apvGet'}, '%s 全部單據匯出 PDF：只補讀 apvGet，沒有重讀清單 %s' % (width, new))
+    dash = [c[0] for c in cells if c[1] == '—']
+    check(len(cells) == 12 and dash == [NO_REASON], '%s 全部單據 PDF：事由全部補齊，只有讀不到的那張印「—」 %s' % (width, dash))
+    check('有 1 張的事由讀不到' in t, '%s 全部單據 PDF：有讀不到的註記' % width)
+    check(page.inner_text('[data-role="apv-all-pdf"]') == '匯出 PDF' and page.locator('[data-role="apv-all-pdf"]').is_enabled(), '%s 匯出後按鈕恢復' % width)
     check('全部單據' in t and '依送件月份' in t and '列印人：' in t and '現在在誰那裡' in t and '合計 7 張・共 1,383 元' + NOTE % 5 in t, '%s 全部單據列印版面' % width)
     check(ext == [], '%s：沒有外網請求 %s' % (width, ext))
     check(mock.leaked == [], '%s：沒有打到真後端 %s' % (width, mock.leaked))

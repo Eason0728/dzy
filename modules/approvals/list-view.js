@@ -86,6 +86,7 @@ export const APL_CSS = `
 .apl-root[data-has="0"] .apl-onlyhas{display:none !important}   /* 一張單都沒有：不放月份下拉與匯出 */
 .apl-msec .apl-sub{display:block;font-weight:400}
 .apl-part{margin-left:8px;color:var(--warn);font-weight:600}
+.apl-link:disabled{color:var(--muted);cursor:default}
 .apl-cap{margin:0;padding:10px 16px;background:var(--warn-light);color:var(--warn);font-size:calc(13.5px * var(--fz));font-weight:600}
 .apl-table tr.apl-mrow td{padding:0}
 
@@ -231,7 +232,7 @@ export function passPick(f, sel, unitOf, monthOf, skip) {
  *   statusTags?: [[status, 標籤字]]（帶數字的狀態標籤；點標籤＝改用該狀態重讀，請求同改版前的狀態下拉；數字取自沒篩狀態的那份清單）, bar?: {html():string（搜尋後面接的欄位）, right?():string, bind(root, reload)},
  *   unitOf?: (f)=>string（單位下拉用哪個單位；沒給＝送件人單位）, monthOf?: (f)=>'YYYY-MM'（給了就多一個月份下拉，手機也顯示月份與單位下拉）,
  *   byMonth?: {cap: 到 200 張上限的提示字, units?: true（月份標題下列各單位）, total?: ()=>bool（清單最後要不要合計列）}（給了就依月份分段、每段小計）,
- *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), reasonOf(f)}（匯出用）,
+ *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), loadReasons(forms, onProgress), printReason(f)}（匯出用）,
  *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void }
  * @returns {() => void} unmount
  */
@@ -248,7 +249,9 @@ export function mountCardList(el, ctx, cfg) {
   const state = { q: '', type: '', unit: '', month: '', status: '', sel: '' };
   const unitOf = cfg.unitOf || senderUnit;
   let ready = false;             // 目前的清單讀成功了（匯出只在這時候做）
-  const reasons = new Map();     // id → {rev, text}
+  const reasons = new Map();     // id → {rev, text, miss?}（miss＝讀失敗，畫面先拿單號頂著）
+  const pinned = new Map();      // id → 讀完要叫的函式（匯出在等這幾張：不可因為捲出畫面就從佇列拿掉）
+  const inflight = new Set();
   const notes = new Map();       // id → {note, by}（退回原因：列表沒帶時由 mine.js 補）
   const hydrateQ = [];
   const hydrateSeen = new Set();
@@ -301,6 +304,19 @@ export function mountCardList(el, ctx, cfg) {
   };
   const allForms = () => secs.reduce((a, s) => a.concat(s.forms), []);
   const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
+  const gotReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev && !r.miss; };
+  /** 匯出用：把這幾張還沒讀到的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開 */
+  function loadReasons(list, onProgress) {
+    const need = list.filter((f) => !gotReason(f));
+    let done = 0;
+    onProgress(0, need.length);
+    const all = need.map((f) => new Promise((res) => {
+      pinned.set(f.id, () => { pinned.delete(f.id); onProgress(++done, need.length); res(); });
+      if (!inflight.has(f.id) && hydrateQ.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); hydrateQ.push(f.id); }
+    }));
+    pump();
+    return Promise.all(all).then(() => alive);
+  }
   const shownSecs = () => secs.map((s) => ({ title: s.title, forms: s.forms.filter((f) => matches(f) && (!state.status || f.status === state.status)) }));
   const shownForms = () => shownSecs().reduce((a, s) => a.concat(s.forms), []);
 
@@ -402,7 +418,7 @@ export function mountCardList(el, ctx, cfg) {
   // 之後捲回來會再排；離開頁面（unmount）整個清空。每張單每個版次最多讀成功一次。
   function dropReason(id) {
     const i = hydrateQ.indexOf(id);
-    if (i === -1) return;
+    if (i === -1 || pinned.has(id)) return;
     hydrateQ.splice(i, 1);
     const f = forms.get(id);
     if (f) hydrateSeen.delete(`${id}#${f.rev}`);
@@ -424,7 +440,8 @@ export function mountCardList(el, ctx, cfg) {
     while (alive && hydrateRun < HYDRATE_PARALLEL && hydrateQ.length) {
       const id = hydrateQ.shift();
       hydrateRun++;
-      fetchReason(id).catch(() => {}).then(() => { hydrateRun--; pump(); });
+      inflight.add(id);
+      fetchReason(id).catch(() => {}).then(() => { hydrateRun--; inflight.delete(id); const cb = pinned.get(id); if (cb) cb(); pump(); });
     }
   }
   async function fetchReason(id) {
@@ -435,7 +452,7 @@ export function mountCardList(el, ctx, cfg) {
     if (!alive) return;
     const text = r && r.ok && r.data && r.data.form ? reasonText(f, r.data.form.body) : '';
     if (r && r.ok && r.data) learnNote(f, r.data);
-    setReason(f, text || f.id);   // 讀不到或沒填事由：退而顯示單號
+    setReason(f, text || f.id, !(r && r.ok && r.data && r.data.form));   // 讀不到或沒填事由：退而顯示單號
   }
   /** 退回的單：列表資料（apvList）沒帶退回原因，從 apvGet 的處理紀錄補（同面板的算法：最後一筆有備註的退回／已處理） */
   function learnNote(f, data) {
@@ -456,8 +473,8 @@ export function mountCardList(el, ctx, cfg) {
     const main = row.querySelector('.apl-c-main') || row.querySelector('.c-re');
     if (main && tmp.firstChild) main.insertBefore(tmp.firstChild, main.querySelector('.apl-tags'));
   }
-  function setReason(f, text) {
-    reasons.set(f.id, { rev: f.rev, text });
+  function setReason(f, text, miss) {
+    reasons.set(f.id, { rev: f.rev, text, miss });
     const node = rowNode(f.id) && rowNode(f.id).querySelector('[data-role="apv-reason"]');
     if (node) { node.textContent = text; node.classList.remove('is-wait'); }
     if (state.q) refreshList();   // 搜尋中：新讀到的事由可能讓這張符合
@@ -687,7 +704,7 @@ export function mountCardList(el, ctx, cfg) {
   if (usel) usel.addEventListener('change', (e) => { state.unit = e.target.value; refreshAll(); });
   const msel = cfg.monthOf ? q('#apl-month') : null;
   if (msel) msel.addEventListener('change', (e) => { state.month = e.target.value; refreshAll(); });
-  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload, { ready: () => ready, shown: shownForms, loaded: allForms, filters: () => Object.assign({}, state), reasonOf });
+  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload, { ready: () => ready, shown: shownForms, loaded: allForms, filters: () => Object.assign({}, state), loadReasons, printReason: (f) => (gotReason(f) ? reasonOf(f) : '') });
 
   // ── 給 monthly.js 這類掛進來的清單用 ──
   const host = {

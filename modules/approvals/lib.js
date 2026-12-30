@@ -502,12 +502,13 @@ export function money(n) { return typeof n === 'number' && isFinite(n) ? n.toLoc
 // shortcut: 後端一次最多 200 張（APV_LIST_MAX），單量超過時要改後端加月份參數
 export const LIST_CAP = 200;
 const EXCLUDED_STATUS = ['voided', 'rejected', 'withdrawn'];
+const isCounted = (f) => EXCLUDED_STATUS.indexOf(f.status) === -1;
 /**
  * 唯一的加總規則（2026-12-30 Eason 指示）：作廢、退回、撤回的單不計入張數與金額（清單照常顯示）；
  * 其他狀態都計入，金額是數字才加（沒有金額的單算張數、不加錢）。excluded＝被排除的張數
  */
 export function tally(fs) {
-  const kept = fs.filter((f) => EXCLUDED_STATUS.indexOf(f.status) === -1);
+  const kept = fs.filter(isCounted);
   return { count: kept.length, total: kept.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0), excluded: fs.length - kept.length };
 }
 const excludedNote = (n) => (n ? `（另有作廢／退回／撤回 ${n} 張不計入）` : '');
@@ -543,13 +544,15 @@ export const totalLine = (fs) => `合計 ${tallyText(fs)}`;
 /** 「我的單」匯出 CSV 的全文（UTF-8 BOM；儲存格跳脫與公式中和沿用 csvCell） */
 export function mineCsv(shown, loaded, capNote) {
   const rows = loaded.length >= LIST_CAP ? [[capNote]] : [];
-  rows.push(['月份', '單位', '單號', '種類', '狀態', '金額', '送單日期', '送件人', '不計入張數']);
+  rows.push(['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數']);
   monthGroups(shown, loaded).forEach((g) => {
-    g.forms.forEach((f) => rows.push([g.label, formUnit(f), f.id, TYPE_LABEL[f.type] || f.type, (STATUS[f.status] || [f.status])[0], typeof f.amount === 'number' ? f.amount : '', taipeiDate(f.created_at), (f.sender && f.sender.name) || '', '']));
-    rows.push([`${g.label} 小計`, '', '', '', '', g.total, '', '', g.excluded]);
+    // 月份寫成「2026年12月」：寫 2026-12 的話 Excel 會自動轉成日期
+    const month = g.month ? `${g.month.slice(0, 4)}年${g.month.slice(5)}月` : g.label;
+    g.forms.forEach((f) => rows.push([month, formUnit(f), f.id, TYPE_LABEL[f.type] || f.type, (STATUS[f.status] || [f.status])[0], typeof f.amount === 'number' ? f.amount : '', isCounted(f) ? '是' : '否', taipeiDate(f.created_at), (f.sender && f.sender.name) || '', '']));
+    rows.push([`${month} 小計`, '', '', '', '', g.total, '', '', '', g.excluded]);
   });
   const all = tally(shown);
-  rows.push(['合計', '', '', '', '', all.total, '', '', all.excluded]);
+  rows.push(['合計', '', '', '', '', all.total, '', '', '', all.excluded]);
   return '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 

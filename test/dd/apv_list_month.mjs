@@ -105,12 +105,14 @@ for (let round = 0; round < 40; round++) {
   const wantRows = [];
   for (const m of monthsOf(want)) {
     const mine = want.filter((f) => monthOf(f.created_at) === m);
-    for (const f of mine) wantRows.push([m, f.id, f.amount === null ? '' : String(f.amount), dayOf(f.created_at), unitOf(f), f.sender.name]);
+    const zh = `${m.split('-')[0]}年${m.split('-')[1]}月`;
+    for (const f of mine) wantRows.push([zh, f.id, f.amount === null ? '' : String(f.amount), OUT.indexOf(f.status) === -1 ? '是' : '否', dayOf(f.created_at), unitOf(f), f.sender.name]);
     const w = sum(mine);
-    wantRows.push([`${m} 小計`, String(w.total), String(w.excluded)]);
+    wantRows.push([`${zh} 小計`, String(w.total), String(w.excluded)]);
   }
   wantRows.push(['合計', String(all.total), String(all.excluded)]);
-  C.eq(rows.map((r) => (/小計$|^合計$/.test(r[0]) ? [r[0], r[5], r[8]] : [r[0], r[2], r[5], r[6], r[1], r[7]])), wantRows, 'CSV 內容');
+  C.eq(rows.map((r) => (/小計$|^合計$/.test(r[0]) ? [r[0], r[5], r[9]] : [r[0], r[2], r[5], r[6], r[7], r[1], r[8]])), wantRows, 'CSV 內容');
+  C.eq(rows.filter((r) => r[6] === '是').reduce((a, r) => a + Number(r[5] || 0), 0), all.total, 'CSV：「計入小計＝是」的金額加總＝合計');
 
   // 列印版面：小計列與合計
   const html = minePrintHtml(shown, forms, { month: sel.month, unit: sel.unit, type: sel.type, status: sel.status, q: '', name: '測試甲', now: Date.UTC(2026, 11, 30) }, esc);
