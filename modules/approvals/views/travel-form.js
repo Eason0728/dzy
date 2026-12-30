@@ -441,19 +441,19 @@ export function mountTravelForm(root, ctx, opts) {
     const el = itemEl(it.uid);
     const slot = el && el.querySelector('[data-role="photo-slot"]');
     if (!slot) return;
-    const old = pickers.get(it.uid);
-    if (old) old.destroy();
+    // 欄位重畫時（換起訖地點、換出差起訖日）沿用同一個挑選器：照片可能還在上傳，重建會讓畫面看不到那張、也擋不住「上傳中就送出」
+    const keep = pickers.get(it.uid);
+    if (keep) { slot.appendChild(keep.el); return; }
     const drive = it.tmode === 'drive';
     const pk = createPhotoPicker(ctx, {
       max: 1, initial: it.file ? [{ id: it.file }] : [], label: it.k === 'stay' ? '拍發票／選照片' : it.k === 'park' || drive ? '拍收據／選照片' : '拍票根／選照片',
-      // 上傳中把種類切成開車（或從開車切走）：舊欄位晚到的照片不寫進新種類
-      onChange: (ids) => { if ((it.tmode === 'drive') !== drive) return; it.file = ids[0] || ''; touch(); }
+      // 挑選器已經換掉或拿掉（切換種類、刪除明細、表單收掉）：晚到的上傳結果丟掉，畫面看不到的照片不能寫進單子
+      onChange: (ids) => { if (pickers.get(it.uid) !== pk) return; it.file = ids[0] || ''; touch(); }
     });
     pickers.set(it.uid, pk);
     slot.appendChild(pk.el);
   }
   function renderItems() {
-    destroyPickers();
     const box = $('[data-role="items"]');
     if (!box) return;
     box.innerHTML = S.items.map(itemHtml).join('');
@@ -465,10 +465,7 @@ export function mountTravelForm(root, ctx, opts) {
     if (!el) return;
     const idx = S.items.indexOf(it);
     el.outerHTML = itemHtml(it, idx);
-    const keep = pickers.get(it.uid);
-    // 欄位重畫時沿用同一個挑選器：換起訖地點時照片可能還在上傳，重建會讓畫面看不到那張、也擋不住「上傳中就送出」
-    if (keep) itemEl(it.uid).querySelector('[data-role="photo-slot"]').appendChild(keep.el);
-    else mountPicker(it);
+    mountPicker(it);
     renderCalc(it);
   }
   function dateFits(d) { return daysBetween(S.date_from, S.date_to).indexOf(d) !== -1; }
