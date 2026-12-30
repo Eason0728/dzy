@@ -59,7 +59,7 @@ const { ok, done } = counter();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tick = () => sleep(25);
 /** 假照片檔：上傳前會看檔頭（photo.js），要有 size 與 slice */
-const fakeShot = () => ({ name: 'r.jpg', size: 3, slice: () => new Blob(['jpg']) });
+const fakeShot = () => ({ name: 'r.jpg', size: 3, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(3) }) });   // 立刻回應：真的 Blob 讀取慢一點就會超過每步等的時間
 const TIMEOUT = { ok: false, error: '請求逾時，請稍後再試' };
 const UID = 'u-lost';
 

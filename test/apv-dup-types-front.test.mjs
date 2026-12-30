@@ -118,7 +118,7 @@ async function open(w, type) {
     el, q, all, stop,
     set(sel, v) { const x = q(sel); x.value = v; x.fire('input'); },
     async choose(sel) { const x = q(sel); x.parent.parent.querySelectorAll('input').forEach((i) => i.removeAttribute('checked')); x.attrs.set('checked', ''); x.fire('change'); await tick(); },
-    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [{ name: 'r.jpg', size: 3, slice: () => new Blob(['jpg']) }]; x.value = ''; x.fire('change'); await tick(); },
+    async photo(sel = '[data-role="photo-file"]') { const x = q(sel); x.files = [{ name: 'r.jpg', size: 3, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(3) }) }]; x.value = ''; x.fire('change'); await tick(); },
     async click(sel) { q(sel).click(); await tick(); },
     async tab(t) { await p.click(`[data-type="${t}"]`); await tick(); },
     async send() { await p.click('[data-act="send"]'); await tick(); },

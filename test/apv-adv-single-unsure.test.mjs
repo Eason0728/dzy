@@ -101,7 +101,7 @@ async function open(w) {
     set(sel, v) { const x = q(sel); x.value = v; x.fire('input'); },
     async photo() {
       const x = q('[data-role="photo-file"]');
-      x.files = [{ name: 'r.jpg', size: 3, slice: () => new Blob(['jpg']) }];   // 上傳前會看檔頭，要有 size 與 slice
+      x.files = [{ name: 'r.jpg', size: 3, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(3) }) }];   // 上傳前會看檔頭，要有 size 與 slice
       x.value = '';
       x.fire('change');
       await tick();
