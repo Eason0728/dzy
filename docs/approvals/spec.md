@@ -267,6 +267,10 @@ purchase → **`purchase`**（org 正本 `Staff.gs:1450`），expense → `fin`�
 ### 14.12 匯出（審 #27、#28）
 - 匯出依「承辦按已處理（done）的日期」所在月份，只含 done；每列帶送件日、核准日、處理日、單號、rev。
 - CSV（Eason 2026-10-18 選）：UTF-8 BOM；任何以 `= + - @` 或 Tab／CR 開頭的文字格前面加 `'`。requirements「Excel」改為「Excel 打得開的 CSV」。
+- 單位當月總表（全部單據頁；誰能看＝誰能匯出）：每個單位一列＋全集團合計。
+  - 已處理＝匯出 CSV 的同一批（同一段篩選）：done 的費用請款與請購，依處理日歸月。
+  - 尚未處理＝同單種、狀態 signing／handling／exception（退回、撤回、作廢不算），依送件日（created_at）歸月，只算呼叫者在 apvList 看得到的單（承辦部門只看得到自己部門 handling 的）。不併入已處理總額。
+  - 分列依送件人單位（同 CSV「單位」欄；替別單位代墊的仍算送件人單位，明細另註「歸屬」），同名不同品牌的門市分列並帶品牌名；沒有任何單的單位不列。
 
 ### 14.13 API 契約（審 #25）
 每支 action 的 request／response／錯誤碼寫在 `api.md`（正本）；P3 的假後端照 api.md 寫。sender、unit、route、handler_dept、amount（請購）一律伺服器產生，前端送了也忽略。
