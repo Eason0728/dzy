@@ -232,7 +232,7 @@ export function loadUnsure(storage, userId, type, keepCid) {
       storage.removeItem(unsureKey(userId, type));
       return null;
     }
-    return { cid: v.cid, fp: String(v.fp || ''), af: String(v.af || '') };   // af＝附件指紋；舊記號沒有＝''
+    return { cid: v.cid, fp: String(v.fp || ''), af: typeof v.af === 'string' ? v.af : null };   // af＝附件指紋；舊記號沒這欄＝null
   } catch (e) { return null; }
 }
 export function saveUnsure(storage, userId, type, cid, fp, af) {

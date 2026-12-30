@@ -710,15 +710,16 @@ export function mountSubmit(el, ctx) {
   // ── 結果不明的記號 ──────────────────────────────────
   /**
    * 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, changed: 這次內容或照片跟那次不同}。
-   * photos＝附件指紋；null＝這次沒帶照片（鎖住的那一筆再問），不比、沿用上次記的。舊記號沒記照片＝認不出有沒有換，當作不同。
+   * photos＝附件指紋；null＝這次沒帶照片（鎖住的那一筆再問），沒得比、沿用上次記的。
+   * 改過就把兩格都記成 '*'（一直算改過）：重新整理後只剩記號、又沒照片可比，只換照片也要靠內容指紋這格認得出來。
+   * 舊記號沒記照片＝認不出有沒有換過，一律當作改過。
    */
   function markSending(t, cid, print, photos) {
     const m = loadUnsure(store(), userId, t, cid);
     const marked = !!(m && m.cid === cid);
-    const textChanged = marked && m.fp !== print;
-    const photoChanged = marked && photos !== null && m.af !== photos;
-    saveUnsure(store(), userId, t, cid, textChanged ? '*' : print, photos === null ? (marked ? m.af : '') : photoChanged ? '*' : photos);
-    return { marked, changed: textChanged || photoChanged };
+    const changed = marked && (m.fp !== print || m.af === null || (photos !== null && m.af !== photos));
+    saveUnsure(store(), userId, t, cid, changed ? '*' : print, changed ? '*' : photos !== null ? photos : marked ? m.af : '');
+    return { marked, changed };
   }
   /** 後端說「這張上次就收到了」而這次改過：改的沒有生效。後端比過且相同（compared）就以後端為準；個人代墊一定比過 */
   const unapplied = (t, r, mark) => t !== 'advance' && !!(r && r.ok && !r.dryrun && r.data && r.data.existing === true && r.data.compared !== true && mark.changed);

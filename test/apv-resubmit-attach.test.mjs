@@ -203,6 +203,8 @@ async function comeBack(w, p, type) {
 const filesOfForm = (w) => J(rowsOf(w.app, 'apv_forms')[0].body_json) + J(rowsOf(w.app, 'apv_revisions')[0].files_json);
 const notClaimed = (w) => !sentOk(w).length && !w.navs.includes('mine');
 const state = (w, p) => [w.forms().length, w.toasts, w.dialogs.map((d) => d.title), p.q('[data-role="send-msg"]') && p.msg()];
+/** 鎖住那一筆列成「沒送出」 */
+const lockedConflict = (w, p) => !!p.q('[data-role="adv-entry"][data-status="conflict"]') && !!p.q('[data-act="see-entry"]') && !!p.q('[data-act="renew-entry"]');
 
 for (const on of [undefined, ALL]) {
   const sw = `開關${on ? '全開' : '未設'}`;
@@ -326,12 +328,85 @@ for (const on of [undefined, ALL]) {
     }
   }
   {
-    // 舊記號＋鎖住的那一筆（沒有照片可帶、內容改不了）：照舊回原單
+    // 舊記號＋鎖住的那一筆（沒有照片可帶）：舊記號認不出照片換過沒有 → 開關未設不宣告成功；全開時後端比得出相同
     let { w, p } = await firstLost('unitpay', on);
     oldMarker('unitpay');
     p = await p.reload('unitpay');
     await p.send();
-    ok(w.forms().length === 1 && w.toasts.some((t) => t === '已送出 1 張單'), `舊記號・單位請款鎖住那筆・${sw}：照舊回原單`, state(w, p));
+    if (on) ok(w.forms().length === 1 && w.toasts.some((t) => t === '已送出 1 張單'), `舊記號・單位請款鎖住那筆・${sw}：後端比過相同 → 回原單`, state(w, p));
+    else ok(notClaimed(w) && !w.toasts.some((t) => /已送出/.test(t.replace('請求逾時', ''))) && lockedConflict(w, p), `★舊記號・單位請款鎖住那筆・${sw}：不顯示已送出`, state(w, p));
+  }
+  {
+    // 上線前的分頁換過照片又失敗（舊記號：指紋沒被改成 *）→ 上線後重新整理、按鎖住那一筆
+    let { w, p } = await firstLost('unitpay', on);
+    const first = marker('unitpay');
+    p = await comeBack(w, p, 'unitpay');
+    await PUT.unitpay(p, 'B');
+    w.plan = ['drop'];
+    await p.send();
+    delete first.af; mem.set(`dzy.u.${UID}.apv_unsure_unitpay`, J(first));
+    p = await p.reload('unitpay');
+    w.answers = [];
+    await p.send();
+    ok(notClaimed(w) && lockedConflict(w, p), `★舊記號・換過照片・${sw}：重新整理後不顯示已送出`, state(w, p));
+  }
+}
+
+// ── 只換照片、第二次又失敗之後：畫面上的狀態丟掉（只剩記號與草稿），再送都不可以顯示已送出
+for (const on of [undefined, ALL]) {
+  const sw = `開關${on ? '全開' : '未設'}`;
+  for (const second of ['lost', 'drop']) {
+    const how2 = second === 'lost' ? '回應丟掉' : '沒送到';
+    // 單位請款：鎖住那一筆
+    for (const how of ['重新整理', '切單種再切回', '送出中切走', '重新整理後送出中切走', '切單種後送出中切走']) {
+      let { w, p } = await firstLost('unitpay', on);
+      p = await comeBack(w, p, 'unitpay');
+      await PUT.unitpay(p, 'B');
+      w.plan = [second];
+      await p.send();
+      const tag = `只換照片・單位請款・${sw}・第二次${how2}・${how}`;
+      if (!p.q('[data-role="adv-entry"][data-status="unsure"]')) throw new Error(`${tag} 沒鎖住 ${p.msg()}`);
+      if (how.startsWith('重新整理')) p = await p.reload('unitpay');
+      if (how.startsWith('切單種')) { await p.tab('personnel'); await p.tab('unitpay'); }
+      const away = how.endsWith('送出中切走');
+      if (away) w.plan = ['hold'];
+      w.answers = [];
+      await p.send();
+      if (away) {
+        await p.tab('personnel');
+        w.held.shift()();
+        await tick();
+      }
+      ok(w.sent.length === 3 && w.got[w.got.length - 1] && notClaimed(w) && !w.toasts.some((t) => /^已送出/.test(t)) && w.forms().length === 1, `★${tag}：不顯示已送出`, state(w, p));
+      const d = draft('unitpay');
+      ok(d && d.batch[0].status === 'conflict' && !!marker('unitpay'), `★${tag}：草稿留著（列成沒送出）、記號留著`, [d, marker('unitpay')]);
+      if (away) await p.tab('unitpay');
+      ok(lockedConflict(w, p), `${tag}：畫面給「去看原單／另送一張」`, p.text().slice(0, 300));
+    }
+    // 差旅、人事（單張，沒有鎖住畫面）：第二次換照片失敗 → 重整或切單種（照片重附）、或送出中切走
+    for (const type of ['personnel', 'travel']) {
+      for (const how of ['重新整理', '切單種再切回', '送出中切走', '重新整理後送出中切走']) {
+        let { w, p } = await firstLost(type, on);
+        await p.remove(); await PUT[type](p, 'B');
+        w.plan = [second];
+        w.answers = ['ok', null];
+        await p.send();
+        const tag = `只換照片・${NAME[type]}・${sw}・第二次${how2}・${how}`;
+        if (how.startsWith('重新整理')) { p = await p.reload(type); await PUT[type](p, 'B'); }
+        if (how.startsWith('切單種')) { await p.tab('unitpay'); await p.tab(type); await PUT[type](p, 'B'); }
+        const away = how.endsWith('送出中切走');
+        if (away) w.plan = ['hold'];
+        const before = w.sent.length;
+        w.answers = ['ok', null];
+        await p.send();
+        if (away) {
+          await p.tab('unitpay');
+          w.held.shift()();
+          await tick();
+        }
+        ok(w.sent.length === before + 1 && notClaimed(w) && w.forms().length === 1 && !!marker(type), `★${tag}：不顯示已送出、記號留著`, [state(w, p), w.sent.length, before]);
+      }
+    }
   }
 }
 
