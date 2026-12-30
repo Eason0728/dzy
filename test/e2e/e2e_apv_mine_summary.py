@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """e2e：我的單「月份彙整」（月份×單位，2026-12-31）。全部假名、全程 mock、零真實網路。
 
-① 1280：預設展開；格子與總計對得上 mock（作廢不算、台北 12/1 凌晨算 12 月、歸屬單位另一欄）→ 種類篩選跟著變、不被收起
-   → 點「作廢」整張表不顯示 → 「待我簽」沒有這張表。
-② 手機 390：預設收起；點開後搜尋重畫不會又收起；欄多時框內橫向捲、整頁不撐寬。
+① 1280：預設展開；格子與總計對得上 mock（作廢、退回、撤回不算、台北 12/1 凌晨算 12 月、歸屬單位「品牌・單位」另一欄），
+   跟下面各月分段小計同數字、同單位名稱 → 月份／單位／種類／狀態／搜尋篩選跟著變、不被收起 → 「待我簽」沒有這張表。
+② 手機 390：預設收起；點開後搜尋重畫不會又收起；欄多時框內橫向捲、整頁不撐寬（含 320／375、特大字）。
 截圖存 APV_MS_SHOTS（預設系統暫存資料夾的 shots-apv-mine-summary，不進 repo）。
 """
 import datetime
@@ -24,6 +24,8 @@ PORT = int(os.environ.get('E2E_PORT') or random.randint(41000, 49000))
 SHOT_DIR = os.environ.get('APV_MS_SHOTS') or os.path.join(tempfile.gettempdir(), 'shots-apv-mine-summary')
 BOX = '[data-role="apv-month-summary"]'
 TOTAL = BOX + ' [data-role="apv-ms-total"]'
+NOTE = '（另有作廢／退回／撤回 %d 張不計入）'
+BEITUN = '測試品牌甲・測試北屯店'
 
 
 def ms(month, day, hour=4):
@@ -95,27 +97,42 @@ def main():
                 page.wait_for_selector(BOX)
                 if width > 860:
                     check(is_open(page), '1280：預設展開')
-                    total = flat(page.locator(TOTAL))
-                    check('7 張 10,710 元 其中退回 1 張' in total,'★總計＝7 張 10,710 元（作廢不算）、退回 1 張：%s' % total)
-                    dec = flat(page.locator(BOX + ' [data-month="2026-12"]'))
-                    check('3 張 9,100 元 其中退回 1 張' in dec and '4 張 9,400 元' in dec, '★12 月：光復店 3 張 9,100（含台北 12/1 凌晨那張）、月合計 4 張 9,400：%s' % dec)
-                    head = flat(page.locator(BOX + ' thead'))
-                    check('測試北屯店' in head and '測試光復店' in head and '測試品牌甲' not in head, '★歸屬單位另成一欄（欄名只有單位名稱）：%s' % head)
+                    total = flat(page.locator(TOTAL + ' > *').last)
+                    check(total == '6 張 10,310 元 ' + NOTE % 2, '★總計＝6 張 10,310 元（作廢、退回不算）：%s' % total)
+                    dec = page.locator(BOX + ' [data-month="2026-12"] > *').all_inner_texts()
+                    dec = [' '.join(x.split()) for x in dec]
+                    check('2 張 8,700 元' in dec and dec[-1] == '3 張 9,000 元 ' + NOTE % 2, '★12 月：光復店 2 張 8,700（含台北 12/1 凌晨那張）、月合計 3 張 9,000：%s' % dec)
+                    sec = flat(page.locator('[data-role="apv-month-sec"][data-month="2026-12"]'))
+                    check('3 張・小計 9,000 元' + NOTE % 2 in sec and '測試光復店 2 張 8,700 元' in sec and BEITUN + ' 1 張 300 元' in sec, '★跟下面 12 月分段同數字、同單位名稱：%s' % sec)
+                    head = page.locator(BOX + ' thead th').all_inner_texts()
+                    check(BEITUN in head and '測試光復店' in head, '★歸屬單位另成一欄（品牌・單位，同下面分段）：%s' % head)
                     months = page.locator(BOX + ' tbody tr[data-month]').evaluate_all('els => els.map(e => e.dataset.month)')
                     check(months == ['2026-12', '2026-11'], '★月份列由新到舊：%s' % months)
-                    col = page.locator(BOX + ' thead th').all_inner_texts().index('測試北屯店')
-                    unit_total = flat(page.locator(TOTAL + ' > *').nth(col))
+                    unit_total = flat(page.locator(TOTAL + ' > *').nth(head.index(BEITUN)))
                     check(unit_total == '2 張 1,500 元', '★北屯店欄合計＝2 張 1,500 元：%s' % unit_total)
                     shot(page, 'mine-summary-1280')
                     page.select_option('#apl-type', 'advance')
-                    total = flat(page.locator(TOTAL))
-                    check('5 張 10,210 元' in total and is_open(page), '★種類篩「個人代墊」：表跟著變、仍展開：%s' % total)
+                    total = flat(page.locator(TOTAL + ' > *').last)
+                    check(total == '5 張 10,210 元' and is_open(page), '★種類篩「個人代墊」：表跟著變、仍展開：%s' % total)
                     page.select_option('#apl-type', '')
-                    page.click('[data-s="voided"]')
+                    page.select_option('#apl-month', '2026-11')
+                    total = flat(page.locator(TOTAL + ' > *').last)
+                    check(total == '3 張 1,310 元', '★月份下拉：表跟著變：%s' % total)
+                    page.select_option('#apl-month', '')
+                    page.select_option('#apl-unit', BEITUN)
+                    total = flat(page.locator(TOTAL + ' > *').last)
+                    check(total == '2 張 1,500 元' and page.locator(BOX + ' thead th').count() == 3, '★單位下拉：只剩那一欄：%s' % total)
+                    page.select_option('#apl-unit', '')
+                    page.fill('#apl-q', '沒有這種單')
                     page.wait_for_selector(BOX, state='hidden', timeout=8000)
-                    check(not page.locator(BOX).is_visible(), '★只剩作廢的單：整張表不顯示')
+                    check(not page.locator(BOX).is_visible(), '★篩到一張都沒有：整張表不顯示')
+                    page.fill('#apl-q', '')
+                    page.click('[data-s="voided"]')
+                    page.wait_for_function("() => document.querySelectorAll('[data-role=\"apv-month-summary\"] tr[data-month]').length === 1")
+                    total = flat(page.locator(TOTAL + ' > *').last)
+                    check(total == '0 張 0 元 ' + NOTE % 1, '★狀態篩「作廢」：0 張 0 元＋加註：%s' % total)
                     page.click('[data-s=""]')
-                    page.wait_for_selector(BOX, state='visible', timeout=8000)
+                    page.wait_for_function("() => document.querySelectorAll('[data-role=\"apv-month-summary\"] tr[data-month]').length === 2")
                     goto(page, 'sign')
                     check(page.locator(BOX).count() == 0, '★待我簽沒有這張表')
                     goto(page, 'all')
@@ -130,6 +147,14 @@ def main():
                     over = page.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
                     check(over[0] <= over[1], '★390：整頁沒有橫向溢出：%s' % over)
                     shot(page, 'mine-summary-390')
+                    for w in (375, 320):
+                        page.set_viewport_size({'width': w, 'height': 700})
+                        for fz in (1, 3):
+                            page.evaluate("v => document.documentElement.setAttribute('data-fz', String(v))", fz)
+                            page.wait_for_timeout(200)
+                            over = page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+                            check(over <= 0, '★%d 寬（字級 %d）表展開：整頁沒有橫向溢出（多 %s px）' % (w, fz, over))
+                    shot(page, 'mine-summary-320-xl')
                 check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
             browser.close()
     finally:
