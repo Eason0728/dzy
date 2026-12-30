@@ -394,6 +394,11 @@ function setup() {
     const st = post(sb, 'applyStatus', { name: '核准甲', phone: '0955000001' });
     ok(st.ok && st.data.status === 'approved' && st.data.emp_no === 'DZY331', '3 ★查進度：approved＋編號（Q1 A）', st);
     ok(post(sb, 'applyStatus', { name: '核准甲', phone: '0955000009' }).data.status === 'none', '3 手機不對 → none');
+    // 核准後的 add 單撞到店裡已有的同名帳號（排班頁先建了）→ 直接接上（2026-12-30）
+    const pick = sb.clockOutboxClaim_(Date.now() + 60000).data.jobs.find((x) => x.emp_no === 'DZY331');
+    const dn9 = sb.clockOutboxDone_(pick.job_id, { ok: false, error: 'duplicate_name', message: '本店已有在職同仁同名', roster: [{ emp_id: 'E77', name: '核准甲', active: true, src_store: '', src_emp_id: '' }] }, Date.now() + 61000);
+    const mp = sheets.staff_clock._data.find((x) => x[0] === 'DZY331');
+    ok(dn9.ok && dn9.data.state === 'done' && mp && mp[1] === 'mztgf' && mp[2] === 'E77' && mp[3] === 'home' && mp[4] === 'confirmed', '3 ★核准新進申請：add 單遇同名、那個帳號沒對到人 → 接上並 confirmed', { dn9, mp });
     // 第二筆：店長核准 → DZY332；沒有打卡的單位（辦公室）不開單
     ok(app.submit({ name: '核准乙' }).ok && app.submit({ name: '辦公室乙', unit: 'mzt-hq', title: 'ofs' }).ok, '3 前置：再兩筆');
     const r2 = post(sb, 'applyApprove', { apply_id: app.idOf('核准乙'), hire_date: app.today }, app.tok.DZY303);

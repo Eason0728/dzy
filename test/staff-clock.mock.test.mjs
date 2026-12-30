@@ -2694,5 +2694,88 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   ok(al.payroll_diff.filter((x) => x.kind === 'nomaster').length === 0, 'NM13 ★上線第一天：8＋4 筆各種「沒有直接主檔」的形狀（支援帳號、計薪店在別家、本人主檔工號對不上、未認領單位空白、央廚帳號、美村沒主檔）全不報 → nomaster ＝ 0 筆', al.payroll_diff);
 })();
 
+// ============================================================
+// AP add 單撞 duplicate_name → 接上店裡已有的同名帳號（2026-12-30）
+// ============================================================
+(() => {
+  const DUP = (roster) => Object.assign({ ok: false, error: 'duplicate_name', message: '本店已有在職同仁同名' }, roster ? { roster } : {});
+  const setup = (name) => {
+    const app = fresh();
+    app.mgr = claimApprove(app, '接店長', 'mgr-ap-pw-01', MZT_GF('sm'));
+    giveMap(app, app.mgr.emp, 'mztgf', 'E01', 'home');
+    const c = post(app.sb, 'staffCreateByUnit', { name, title: 'pt', hire_date: dayT(0), phone: '0933000111' }, app.mgr.token);
+    app.emp = c.data.emp_no; app.jobId = c.data.job_id;
+    app.job = () => jobs(app).find((j) => j.job_id === app.jobId);
+    app.run = (roster) => { app.sb.clockOutboxClaim_(nowT(1)); return app.sb.clockOutboxDone_(app.jobId, DUP(roster), nowT(2)); };
+    return app;
+  };
+  const R = (eid, name, over) => rosterRow(eid, name, over);
+  // 正面：同仁名單新增
+  const a = setup('接上甲');
+  const r = a.run([R('E09', '接上 甲'), R('E05', '接上甲', { active: false }), R('E02', '別人')]);
+  const m = mapOf(a, a.emp, 'mztgf');
+  ok(r.ok && r.data.state === 'done' && r.data.emp_id === 'E09' && a.job().state === 'done' && a.job().last_error === '', 'AP ★恰好一個在職同名帳號、沒對到人 → 單子完成，不算失敗', r);
+  ok(m.length === 1 && m[0].emp_id === 'E09' && m[0].role === 'home' && m[0].state === 'confirmed' && m[0].source === 'name_match' && m[0].roster_active === 'TRUE' && m[0].confirmed_by === a.sb.CLK_AUTO_PAIR_BY, 'AP ★對照：主店 confirmed、來源 name_match、確認人標系統自動', m);
+  ok(post(a.sb, 'clockAlerts', {}, a.tok).data.outbox_failed.length === 0, 'AP 首頁沒有失敗單');
+  const again = a.run([R('E09', '接上甲')]);
+  ok(again.ok && again.data.already === true && mapOf(a, a.emp).length === 1, 'AP ★同一張單重送：不重複建立', again);
+  // 正面：在主店建打卡帳號
+  const h = setup('接上乙'); h.run();
+  ok(h.job().state === 'failed' && mapOf(h, h.emp).length === 0, 'AP 舊版同步員沒帶名冊 → 照舊 failed（新舊混用不壞）', h.job());
+  const ah = post(h.sb, 'clockAddHome', { emp_no: h.emp }, h.tok);
+  h.jobId = ah.data.job_id;
+  ok(ah.ok && h.run([R('E09', '接上乙')]).data.state === 'done' && mapOf(h, h.emp, 'mztgf')[0].state === 'confirmed', 'AP ★總部「在主店建打卡帳號」遇同名 → 接上');
+  // 本來就對好（排班頁那條先對上，單子才送出）→ 完成、不多一列、不改原本的來源
+  const q = setup('接上丙'); q.sb.clockOutboxClaim_(nowT(1)); giveMap(q, q.emp, 'mztgf', 'E09', 'home');
+  const qr = q.sb.clockOutboxDone_(q.jobId, DUP([R('E09', '接上丙')]), nowT(2));
+  ok(qr.data.state === 'done' && mapOf(q, q.emp).length === 1 && mapOf(q, q.emp)[0].source === 'created', 'AP ★帳號已對到本人 → 完成、不重複建立', mapOf(q, q.emp));
+  // 待確認的對照正好就是本人 → 生效
+  const sg = setup('接上丁'); giveMap(sg, sg.emp, 'mztgf', 'E09', 'support', { state: 'suggested', source: 'name_match' });
+  ok(sg.run([R('E09', '接上丁')]).data.state === 'done' && mapOf(sg, sg.emp).length === 1 && mapOf(sg, sg.emp)[0].state === 'confirmed' && mapOf(sg, sg.emp)[0].role === 'home', 'AP 待確認的對照就是本人 → 同一列改生效');
+
+  // 負面：一律照舊 failed、對照表不動
+  const neg = (label, why, roster, prep) => {
+    const x = setup('接上戊');
+    if (prep) prep(x);
+    const before = JSON.stringify(maps(x));
+    const res = x.run(typeof roster === 'function' ? roster(x) : roster);
+    ok(res.ok && x.job().state === 'failed' && x.job().last_error.indexOf('duplicate_name：') === 0 && x.job().last_error.indexOf(why) !== -1 && JSON.stringify(maps(x)) === before, 'AP ★' + label + ' → 不接、維持失敗由總部處理', x.job());
+  };
+  const one = [R('E09', '接上戊')];
+  const addStaff = (x, unit, brand) => post(x.sb, 'staffCreateByUnit', { name: '接上戊-B', title: 'pt', hire_date: dayT(0), phone: '0933000222', unit, brand }, x.tok).data.emp_no;
+  neg('名冊有兩個同名在職帳號', '同名兩位以上', [R('E09', '接上戊'), R('E10', '接上 戊')]);
+  neg('同仁名單有兩位同名（別單位也算）', '同名兩位以上', one, (x) => setStaff(x, addStaff(x, 'mzt-js', 'mzt'), 'name', '接上戊'));
+  neg('單位不符（排隊時改去別單位）', '不在這家店的單位', one, (x) => setStaff(x, x.emp, 'unit', 'mzt-js'));
+  neg('跨品牌（人在小辛辣、單子是墨竹亭）', '不在這家店的單位', one, (x) => { setStaff(x, x.emp, 'brand', 'mala'); setStaff(x, x.emp, 'unit', 'mala-gf'); });
+  neg('帳號已對到別人', '已經對給別人', one, (x) => giveMap(x, x.mgr.emp, 'mztgf', 'E09', 'support'));
+  neg('帳號有別人的待確認對照', '已經對給別人', one, (x) => giveMap(x, x.mgr.emp, 'mztgf', 'E09', 'support', { state: 'suggested' }));
+  neg('這個對照被退回過', '被退回過', one, (x) => giveMap(x, x.emp, 'mztgf', 'E09', 'home', { state: 'rejected' }));
+  neg('本人在這家店已有別的對照', '別的打卡對照', one, (x) => giveMap(x, x.emp, 'mztgf', 'E03', 'support'));
+  neg('本人已有別家主店（不是調店單）', '別家主店', one, (x) => giveMap(x, x.emp, 'mztjs', 'J03', 'home'));
+  neg('那是別家店來支援的帳號', '別家店來支援', [R('E09', '接上戊', { src_store: 'mztjs', src_emp_id: 'J09' })]);
+  neg('名冊重讀沒有同名在職帳號', '離職或改名', [R('E09', '接上戊', { active: false })]);
+  neg('帳號有還沒完成的停用單', '停用單', one, (x) => x.sb.clockCompensate_('mztgf', 'E09', 'test', '', nowT(0)));
+  // 單子送出後同仁被停用／離職日到了 → 不接
+  [['disabled', (x) => setStaff(x, x.emp, 'status', 'disabled')], ['last_day', (x) => setStaff(x, x.emp, 'last_day', dayT(0))]].forEach(([k, f]) => {
+    const x = setup('接上己'); x.sb.clockOutboxClaim_(nowT(1)); f(x);
+    x.sb.clockOutboxDone_(x.jobId, DUP([R('E09', '接上己')]), nowT(2));
+    ok(x.job().state === 'failed' && mapOf(x, x.emp).length === 0, 'AP ★離職／停用（' + k + '）→ 不接', x.job());
+  });
+  // 調店單（demote_old）：新店撞名 → 接上、舊主店降支援並問總部（同一般成功）
+  const t = setup('接上庚'); t.sb.clockOutboxClaim_(nowT(1)); t.sb.clockOutboxDone_(t.jobId, { ok: true, emp_id: 'E09' }, nowT(2));
+  setStaff(t, t.emp, 'unit', 'mzt-js'); t.sb.clkAfterConfirm_(t.emp, 'mzt-gf', 'mzt-js', 'tester');
+  t.jobId = lastJob(t, 'add').job_id;
+  const tr = t.run([R('J09', '接上庚')]);
+  ok(tr.data.state === 'done' && mapOf(t, t.emp, 'mztjs')[0].role === 'home' && mapOf(t, t.emp, 'mztgf')[0].role === 'support', 'AP 調店單遇同名 → 接上，舊主店改支援', mapOf(t, t.emp));
+  // 讀不到名冊的暫時性錯誤：會自動重試，不是永久失敗
+  const w = setup('接上辛'); w.sb.clockOutboxClaim_(nowT(1));
+  w.sb.clockOutboxDone_(w.jobId, { ok: false, error: 'dup_roster_unread', message: '打卡名冊已有同名帳號，但名冊這次讀不到' }, nowT(2));
+  ok(w.job().state === 'pending' && w.job().tries === 1 && w.job().next_at !== '', 'AP 名冊讀不到 → 排自動重試');
+  // 權限沒放寬：計時同仁不能新增、店長不能用「在主店建打卡帳號」
+  const pt = claimApprove(a, '接計時', 'pt-ap-pw-01', MZT_GF('pt'));
+  ok(post(a.sb, 'staffCreateByUnit', { name: '亂加', title: 'pt', hire_date: dayT(0), phone: '0933000333' }, pt.token).code === 'no_perm' && post(a.sb, 'clockAddHome', { emp_no: a.emp }, a.mgr.token).code === 'no_perm', 'AP ★權限不變：計時不能新增同仁、店長不能替人建主店帳號');
+  ok(post(a.sb, 'clkAdoptDup_', {}, a.tok).ok === false && post(a.sb, 'clkHireLink_', {}, a.tok).ok === false && a.sb.CODE_ALLOWED_ACTIONS.every((x) => x.indexOf('clk') !== 0), 'AP 內部函式對外打不到');
+})();
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);
