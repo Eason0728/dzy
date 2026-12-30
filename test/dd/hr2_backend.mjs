@@ -115,6 +115,9 @@ const EXEC = ['ceo', 'gm', 'chair'];
 const HR_ONLY_DEPTS = [];   // 2026-11-02 Eason：財務部改回同部門總監核（StoreOps.gs STORE_ATT_HR_ONLY_DEPTS 同步清空）
 const GATE_ATT = ['sm', 'fm', 'am', 'rdd', 'osv', 'odir', 'hm', 'ceo', 'gm', 'chair'];
 const GATE_SCHED = ['sm', 'fm', 'am'];
+// 2026-12-24 營運工具只開放小辛辣、墨竹亭（主管指示）；跨品牌高階職稱（不含品牌總監 odir）一律有
+const OPS_BRANDS = ['mala', 'mzt'];
+const OPS_EXEC = ['hm', 'ceo', 'gm', 'chair'];
 const TODAY = (() => { const d = new Date(Date.now() + 8 * 3600e3); return d.toISOString().slice(0, 10); })();
 const dateShift = (days) => { const d = new Date(Date.now() + 8 * 3600e3 + days * 86400e3); return d.toISOString().slice(0, 10); };
 
@@ -125,7 +128,7 @@ function genWorld() {
   const newName = () => pick(SURNAMES) + pick(GIVEN) + pick(GIVEN);
   // 品牌 2～3 個，每品牌 1～4 店＋1 辦公室
   const nb = ri(2, 3);
-  const bcodes = shuffle(['bk', 'bq', 'bz', 'bw']).slice(0, nb);
+  const bcodes = shuffle(['mala', 'mzt', 'bz', 'bw']).slice(0, nb);   // 兩個有營運工具的品牌＋兩個沒有的
   bcodes.forEach((b, bi) => {
     W.brands.push({ code: b, name: '品牌' + b.toUpperCase() });
     const ns = ri(1, 4);
@@ -377,7 +380,9 @@ function oracle(W) {
     regs.forEach((g) => {
       const stores = g.stores.filter((s) => storeOk(s, g.brand) && count[s] === 1);
       const sp = byEmp[g.sup];
-      const sup = sp && sp.status === 'active' && sp.title === 'osv' && unit(sp.unit) && unit(sp.unit).active && unit(sp.unit).ladder === 'office' && unit(sp.unit).parent === g.brand ? g.sup : '';
+      // 負責人：該品牌辦公室的區督導，或（2026-11-03，docs/regions/spec.md §14）該品牌啟用中門市（非 ck）的區經理
+      const spu = sp && sp.status === 'active' ? unit(sp.unit) : null;
+      const sup = spu && spu.active && spu.parent === g.brand && ((sp.title === 'osv' && spu.ladder === 'office') || (sp.title === 'am' && spu.ladder === 'store' && sp.unit !== 'ck')) ? g.sup : '';
       idx.byRegion[g.code] = { stores, sup };
       stores.forEach((s) => { idx.byStore[s] = g.code; });
       if (sup) (idx.bySupervisor[sup] = idx.bySupervisor[sup] || []).push(g.code);
@@ -387,6 +392,7 @@ function oracle(W) {
   const on = W.regionsOn;
   const covers = (a, title, u) => { if (!on) return true; if (title !== 'osv' && title !== 'oam') return true; const c = regIdx.byStore[u]; return !!c && regIdx.byRegion[c].sup === a.emp; };
   const hasSup = (u) => { if (!on) return false; const c = regIdx.byStore[u]; return !!c && regIdx.byRegion[c].sup !== ''; };
+  const isRegHead = (a, u) => { const c = regIdx.byStore[u]; return !!c && !!a.emp && regIdx.byRegion[c].sup === a.emp; };
   // 主店推算
   const homeOf = (emp) => { const hs = uniqSorted(liveAcct.filter((a) => a.emp === emp && a.role === 'home').map((a) => a.store)); return hs.length === 1 ? { store: hs[0], units: storeUnitsRaw[hs[0]] || [] } : null; };
   const incomplete = (p) => { if (!p.unit || !p.title) return true; const u = unit(p.unit); return !(u && u.active && TITLE_ACTIVE.indexOf(p.title) !== -1); };
@@ -440,7 +446,8 @@ function oracle(W) {
     }
     if (same) return false;
     if (nd.kind === 'head') {
-      if (au.ladder === 'store') return ['am', 'rdd'].indexOf(a.title) !== -1 && a.unit === nd.unit;
+      // 區經理當區域負責人（開關開）：負責區內的門市跟督導一樣
+      if (au.ladder === 'store') return (['am', 'rdd'].indexOf(a.title) !== -1 && a.unit === nd.unit) || (on && a.title === 'am' && isRegHead(a, nd.unit));
       if (au.ladder !== 'office' || au.parent !== nd.brand) return false;
       if (a.title === 'osv') return covers(a, 'osv', nd.unit);
       return a.title === 'odir' && on && !hasSup(nd.unit);
@@ -515,10 +522,10 @@ function oracle(W) {
   const viewUnitsOf = (me) => {
     if (!me || me.status !== 'active' || !identityOk(W, me)) return [];
     const u = unit(me.unit);
-    if (u.ladder !== 'office') return [];
+    if (u.ladder !== 'office' && !(u.ladder === 'store' && me.title === 'am')) return [];
     const brand = u.parent;
     const okU = (c) => { const x = unit(c); return x && x.active && x.ladder === 'store' && x.parent === brand && c !== 'ck'; };
-    if (me.title === 'osv') { const codes = regIdx.bySupervisor[me.emp] || []; return uniqSorted(codes.reduce((acc, c) => acc.concat(regIdx.byRegion[c].stores.filter(okU)), [])); }
+    if (me.title === 'osv' || (me.title === 'am' && u.ladder === 'store')) { const codes = regIdx.bySupervisor[me.emp] || []; return uniqSorted(codes.reduce((acc, c) => acc.concat(regIdx.byRegion[c].stores.filter(okU)), [])); }
     if (me.title === 'odir') return uniqSorted(W.units.filter((x) => okU(x.code)).map((x) => x.code));
     return [];
   };
@@ -544,15 +551,19 @@ function oracle(W) {
         const pClock = inter(units, W.pilot), pHome = inter(t.pilotUnits, W.pilot);
         const byClock = units.length > 0 && !t.orphan && (pClock || support);
         const away = !t.orphan && units.length > 0 && units.indexOf(t.unit) === -1;
+        // 2026-11-20（考勤驗收不符 6，PR #154）：推不出單位的人（orphan）一律給人資主管與 admin 核工時＋申請——
+        // 主店單位在試點，或這個帳號的打卡店（門市、央廚、總部）有單位在試點
+        const hrOrphan = !!t.orphan && !!(flags.admin || flags.hrHead) && (pHome || (storeUnitsRaw[a.store] || []).some((c) => { const x = unit(c); return !!x && x.active && (x.ladder === 'store' || x.ladder === 'hq') && W.pilot.indexOf(c) !== -1; }));
         let canH;
         if (byClock) {
           const hu = away ? units : [t.unit];
           const heads = clockHeads(hu);
           canH = pClock && needH && (((flags.admin || flags.hrHead) && !self) || (flags.attExtra && !!me.unit && hu.indexOf(me.unit) !== -1 && !self) || (!!me.emp && !!heads[me.emp]));
-        } else canH = pHome && !!hrsT[t.emp];
+        } else canH = (pHome || hrOrphan) && !!hrsT[t.emp];
         const pAcct = byClock ? pClock : pHome;
         if (canH) H.add(k);
         if (pAcct && reqT[t.emp] && !t.orphan && need(t, 'req')) R.add(k);
+        else if (hrOrphan && reqT[t.emp]) R.add(k);
         if (viewable && pAcct) {
           const viewHit = away ? inter(units, viewUnits) : viewUnits.indexOf(t.unit) !== -1;
           if (viewHit || (!canH && hrsT[t.emp])) V.add(k);
@@ -599,8 +610,17 @@ function oracle(W) {
     // 總監排班（#68，docs/schedule-hq/spec.md §13）：odir 的本品牌試點內門市非空、或 hm／odir 在職（sched_hq_shift）→ 不必有 hq 打卡對照也過
     const dirUnits = p.title === 'odir' ? viewUnitsOf(p).filter((c) => W.pilot.indexOf(c) !== -1) : [];
     const dirSched = dirUnits.length > 0 || p.title === 'hm' || p.title === 'odir';
-    out.sched = GATE_SCHED.indexOf(p.title) !== -1 || hrHead || acting.length > 0 || schedView || dirSched || (!!u && u.active && (u.ladder === 'hq' || u.ladder === 'office') && hasHq);
-    out.storeops = NO_ATT.indexOf(p.title) !== -1 || (W.pilot.indexOf(p.unit) !== -1 && identityOk(W, p) && !!u && u.ladder === 'store') || acting.length > 0 || perms.indexOf('att.extra') !== -1;
+    // 人資部同仁（任何職稱，2026-12-06）與管理部（2026-12-25 主管指示）排所有單位的班；本測試資料沒有兼任
+    const schedAll = p.dept === 'hr' || p.dept === 'mgmt';
+    out.sched = GATE_SCHED.indexOf(p.title) !== -1 || hrHead || schedAll || acting.length > 0 || schedView || dirSched || (!!u && u.active && (u.ladder === 'hq' || u.ladder === 'office') && hasHq);
+    // 營運工具（2026-12-24）：高階職稱／小辛辣墨竹亭的試點門市本人／該品牌辦公室（品牌要有試點門市）／兼任店／att.extra 的本店（門市）
+    const opsBrand = (c) => { const x = c && c !== 'ck' ? unit(c) : null; return x && x.active && (x.ladder === 'store' || x.ladder === 'office') && OPS_BRANDS.indexOf(x.parent) !== -1 ? x.parent : ''; };
+    const brand = opsBrand(p.unit), office = !!brand && u.ladder === 'office';
+    out.storeops = OPS_EXEC.indexOf(p.title) !== -1
+      || (!!brand && !office && W.pilot.indexOf(p.unit) !== -1 && identityOk(W, p))
+      || (office && W.pilot.some((c) => opsBrand(c) === brand && unit(c).ladder === 'store'))
+      || acting.some((c) => !!opsBrand(c))
+      || (!!brand && !office && perms.indexOf('att.extra') !== -1);
     return out;
   };
   // 找不到上層的值班主管
@@ -707,7 +727,12 @@ function run() {
     // 不可核自己的申請；工時只有 sm/fm 核自己
     if (p) {
       ok(!got.att.req_people.some((x) => x.sub === p.emp), `${label} 申請名單不含自己`);
-      if (['sm', 'fm'].indexOf(p.title) === -1) ok(!got.att.people.some((x) => x.sub === p.emp), `${label} 非店長／廠長：工時名單不含自己`);
+      // 例外只有兼任店長（2026-10-30 起跟店長一樣可核自己的工時）：限打卡店含他兼任單位的那一筆，其他店（含本人單位）出現自己照樣算錯
+      if (['sm', 'fm'].indexOf(p.title) === -1) {
+        const acting = O.actingOf(p);
+        const selfElsewhere = got.att.people.filter((x) => x.sub === p.emp && !(O.storeUnits[x.clock] || []).some((u) => acting.indexOf(u) !== -1));
+        ok(!selfElsewhere.length, `${label} 非店長／廠長：工時名單不含自己（兼任店的打卡帳號除外）`, selfElsewhere);
+      }
       ok(!got.att.view_people.some((x) => x.sub === p.emp), `${label} 只看名單不含自己`);
     }
     // 統計覆蓋到的路徑
@@ -756,7 +781,7 @@ function run() {
     ok(has('platform.storeops') === g.storeops, `${p.emp}（${p.unit}/${p.title}）platform.storeops`, { got: has('platform.storeops'), exp: g.storeops });
     // 排班閘門與 ident 一致：有 platform.sched 的總部同仁一定有 self 對照或是能排班的人
     const id = idents[p.emp];
-    if (has('platform.sched') && id && id.active && GATE_SCHED.indexOf(p.title) === -1 && !id.hr_head && !id.units_managed.length && !id.att.view_people.length && !id.sched_hq_shift && !(id.sched_units || []).length) {   // #68 總監排班：sched_units／sched_hq_shift 也是入口
+    if (has('platform.sched') && id && id.active && GATE_SCHED.indexOf(p.title) === -1 && !id.hr_head && !id.units_managed.length && !id.att.view_people.length && !id.sched_hq_shift && !(id.sched_units || []).length && !id.hr_sched) {   // #68 總監排班：sched_units／sched_hq_shift 也是入口；hr_sched＝人資部、管理部排所有班（2026-12-06、12-25）
       ok(id.self.length > 0, `${p.emp} 有排班管理選單但 ident 沒有 self／units_managed／view_people（營運系統沒有入口）`, id);
     }
     // 財務部總監：不因職稱拿到考勤
@@ -793,14 +818,14 @@ function run() {
     if (!d) return;
     const res = sb.proxyWithOperator_({ ok: true }, 'payroll', { name: p.name, username: p.emp }, d.perms);
     const codes = uniqSorted(O.permsOf(p).filter((c) => c.indexOf('payroll.store@') === 0).map((c) => c.slice(14)));
-    // 2026-11-17 財務部身分（在職、身分有效、總部階梯、主要部門 fin；本測試資料沒有兼任）＝不分門市 '*'
-    const finAll = p.status === 'active' && identityOk(W, p) && (unit(p.unit) || {}).ladder === 'hq' && p.dept === 'fin';
-    if (finAll) pathHit('payroll_fin_all');
-    ok(eq(res.scope, finAll ? '*' : codes), `${p.emp} payroll scope`, { got: res.scope, exp: finAll ? '*' : codes });
+    // 2026-11-17 財務部、2026-12-25 人資部與管理部身分（在職、身分有效、總部階梯、主要部門；本測試資料沒有兼任）＝不分門市 '*'（PR #300）
+    const payAll = p.status === 'active' && identityOk(W, p) && (unitOf(W, p.unit) || {}).ladder === 'hq' && ['fin', 'hr', 'mgmt'].indexOf(p.dept) !== -1;
+    if (payAll) pathHit('payroll_fin_all');
+    ok(eq(res.scope, payAll ? '*' : codes), `${p.emp} payroll scope`, { got: res.scope, exp: payAll ? '*' : codes });
     ok(res.operator.indexOf(p.emp) !== -1 && res.operator.indexOf('（管理系統）') !== -1, `${p.emp} payroll operator 由平台決定`);
     const other = sb.proxyWithOperator_({ ok: true }, 'audit', { name: p.name, username: p.emp }, d.perms);
     ok(other.scope === undefined, `${p.emp} 其他 ns 不帶 scope`);
-    if (codes.length && !finAll) {
+    if (codes.length && !payAll) {
       pathHit('payroll_scope');
       // payrollStaffRoster：清單內放行（不是 not_ready 以外的 forbidden）、清單外 scope_forbidden；沒有 payroll.write → FORBIDDEN
       const inS = post(sb, 'payrollStaffRoster', { store: codes[0] }, d.token);
@@ -865,13 +890,14 @@ function run() {
       g.att.req_people.forEach((x) => { const owner = byEmp[x.sub]; if (owner && unitLadder(owner.unit) === 'office') ok(false, `${p.emp}（店長）核到品牌辦公室同仁 ${x.sub} 的申請（應由總監簽）`, x); });
       g.att.req_people.forEach((x) => { const owner = byEmp[x.sub]; if (owner && unitLadder(owner.unit) === 'hq') ok(false, `${p.emp}（店長）核到總部同仁 ${x.sub} 的申請（應照原身分簽）`, x); });
     }
-    // 財務部同仁只有人資主管／admin／同單位 att.extra 能核
+    // 財務部同仁：人資主管／admin／財務部總監（2026-11-02 起同部門總監核，StoreOps.gs STORE_ATT_HR_ONLY_DEPTS 清空）／同單位 att.extra 能核
     g.att.people.concat(g.att.req_people).forEach((x) => {
       const owner = byEmp[x.sub];
       if (owner && owner.unit === 'dzy-hq' && owner.title === 'hs' && owner.dept === 'fin') {
         const viaExtra = perms.indexOf('att.extra') !== -1 && p.unit === 'dzy-hq';
         const viaStore = x.clock !== 'hq' && g.att.people.some((y) => y.clock === x.clock && y.emp_id === x.emp_id) && !g.att.req_people.some((y) => y.clock === x.clock && y.emp_id === x.emp_id);
-        ok(viaExtra || viaStore, `${p.emp} 核到財務部同仁 ${x.sub}（${x.clock}）：只有人資主管／att.extra／支援店工時才可以`, x);
+        const viaHead = p.unit === 'dzy-hq' && p.title === 'hm' && p.dept === 'fin';
+        ok(viaHead || viaExtra || viaStore, `${p.emp} 核到財務部同仁 ${x.sub}（${x.clock}）：只有人資主管／財務部總監／att.extra／支援店工時才可以`, x);
       }
     });
     // 值班主管本人的申請：同店也是值班主管的人不核
