@@ -192,9 +192,10 @@ function expectCalc(body, ctx) {
     else if (!days.includes(date)) e('date', 'date_out');
     const needFile = k === 'transit' || k === 'park' || k === 'stay';
     const file = typeof raw.file === 'string' ? raw.file.trim() : '';
-    if (needFile && (!file || file.length > 64)) e('file', 'need_file');
-    if (!needFile && raw.file != null && raw.file !== '') e('file', 'no_file');
-    if (needFile && file) {
+    const hasFile = needFile || (k === 'drive' && raw.file != null && raw.file !== '');   // 2026-12-30：開車騎車收據選填
+    if (hasFile && (!file || file.length > 64)) e('file', 'need_file');
+    if (!hasFile && raw.file != null && raw.file !== '') e('file', 'no_file');
+    if (hasFile && file) {
       if (files.has(file)) e('file', 'file_dup');
       else {
         files.add(file);
@@ -401,6 +402,7 @@ function genItem(env, kind, prev) {
       it.manual_km = pick([0.1, ri(1, 5000) / 10, ri(1, 4999) / 10, 500, String(ri(1, 500) / 10), halfMeters(rate, it.round) / 1000]);
       it.geo_fail_id = env.geo(from, to, { status: pick(['not_found', 'unavailable', 'quota']) });
     } else it.geo_id = env.geo(from, to, { meters });
+    if (chance(0.5)) it.file = env.file();   // 開車騎車收據選填：一半附、一半不附
     return it;
   }
   if (kind === 'transit') {
@@ -831,7 +833,7 @@ for (let b = 0; b < BATCHES; b++) {
     return expectCalc(body, Object.assign({ cfg, today, nowMs: clock.ms, emp, trips, geos: env.geos, others: effective(), sha: env.sha, stayOn: true, noMapping: false }, extra || {}));
   };
   const storedShape = (body, exp) => ({
-    items: body.items.map((it, i) => ({ k: it.k, date: it.date, from: it.from, to: it.to, round: it.round, mode: it.mode, st_from: it.st_from, st_to: it.st_to, nights: Number(it.nights), granted: exp.items[i] ? exp.items[i].granted : 0, file: ['park', 'transit', 'stay'].includes(it.k) ? it.file : undefined })),
+    items: body.items.map((it, i) => ({ k: it.k, date: it.date, from: it.from, to: it.to, round: it.round, mode: it.mode, st_from: it.st_from, st_to: it.st_to, nights: Number(it.nights), granted: exp.items[i] ? exp.items[i].granted : 0, file: ['drive', 'park', 'transit', 'stay'].includes(it.k) ? it.file : undefined })),
     days: exp.days.map((d) => ({ date: d.date, amount: d.amount }))
   });
   const newBody = (focus) => {
