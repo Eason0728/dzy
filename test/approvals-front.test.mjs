@@ -162,6 +162,10 @@ const fmt = { datetime, esc };
   const fit = await run(3, 3);
   eq([fit.out.length, fit.log, fit.sizes[0]], [3, [1, 2, 3, 'destroy'], [1131, 1600]], 'PDF 頁數剛好＝剩餘張數：全收，長邊 1600');
   ok(lib.errText({ error: 'pdf_invalid' }).startsWith('這份 PDF 打不開'), 'pdf_invalid 訊息');
+  // 主按鈕的 accept 混進非圖片類型，部分 Android 會沒有「拍照」→ 嚴格等於 image/*
+  const widgetsSrc = fs.readFileSync(path.join(ROOT, 'modules/approvals/widgets.js'), 'utf8');
+  eq([...widgetsSrc.matchAll(/<input type="file" accept="([^"]*)"[^>]*data-role="([a-z-]+)"/g)].map((m) => [m[2], m[1]]),
+    [['photo-file', 'image/*'], ['doc-file', 'application/pdf,.pdf,.heic,.heif']], '兩個選檔入口：主按鈕只收 image/*，PDF／HEIC 走第二個');
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回

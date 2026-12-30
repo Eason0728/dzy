@@ -13,7 +13,8 @@
 ### 決定紀錄
 - 元件用 `libheif-js` 1.23.7（LGPL-3.0，約 2.0 MB，放 `modules/approvals/vendor/`，只在需要時下載）。`heic-to` 較大且要用 blob worker，`heic2any` 2023 年起沒更新。
 - 一張一個 worker，轉完就關，手機記憶體整塊還回去。
-- `accept` 加 `.heic,.heif`：電腦的選檔視窗只給 `image/*` 時可能不列出。iPhone 若因此改送原始 HEIC，Safari 自己解得開。
+- 兩個入口：原本的「拍照／選照片」`accept` 維持 `image/*`（混進非圖片類型，部分 Android 會拿掉「拍照」，手上沒有實機可驗）；第二顆「選 PDF／HEIC 檔」收 `application/pdf,.pdf,.heic,.heif`。張數合併計算；主按鈕選到 HEIC 一樣轉檔。
+- 上限 1 的上傳點（差旅明細）只顯示一行精簡說明。
 - libheif 對沒傳完的檔不會報錯（缺塊解成綠色）→ worker 先比對 mdat 宣告長度，不完整就擋。
 - 離職紙本簽名照的挑選器上限從 5 改成 2，跟送出時的檢查一致（說明文字寫的張數要是真的）。
 - `errText` 補 `network`（原本畫面直接顯示英文 network）。

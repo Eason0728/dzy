@@ -44,19 +44,25 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
   const wrap = document.createElement('div');
   wrap.className = 'stack apv-photo';
   wrap.setAttribute('data-role', 'photo-picker');
-  // accept 明寫 .heic／.heif：電腦的選檔視窗只給 image/* 時可能不列出它們。iPhone 因此改送原始 HEIC 也沒關係（Safari 解得開，解不開有轉檔備援）
+  // 兩個入口分開：主按鈕的 accept 只能是 image/*（混進非圖片類型，部分 Android 的選檔窗會拿掉「拍照」）；
+  // PDF 與電腦選檔窗看不到的 HEIC 走第二個。兩邊走同一個 onFiles，張數合併算。
+  const rule = max === 1 ? `JPG、PNG、HEIC 或 ${max} 頁 PDF，自動縮小`
+    : `可上傳 JPG、PNG、HEIC 照片或 PDF，最多 ${max} 張（PDF 一頁算一張）。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收影片。`;
   wrap.innerHTML = `
     <div class="apv-photo-list" data-role="photo-list"></div>
     <div class="apv-photo-bar">
       <button type="button" class="btn btn-secondary" data-act="add">${ctx.fmt.esc(label)}</button>
+      <button type="button" class="btn btn-secondary" data-act="add-doc">選 PDF／HEIC 檔</button>
       <span class="apv-photo-count" data-role="photo-count"></span>
       ${hint ? `<span class="apv-photo-hint">${ctx.fmt.esc(hint)}</span>` : ''}
     </div>
-    <p class="field-hint" data-role="photo-rule">可上傳 JPG、PNG、HEIC 照片或 PDF，最多 ${max} 張（PDF 一頁算一張）。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收影片。</p>
-    <input type="file" accept="image/*,.heic,.heif,application/pdf,.pdf" multiple hidden data-role="photo-file">`;
+    <p class="field-hint" data-role="photo-rule">${rule}</p>
+    <input type="file" accept="image/*" multiple hidden data-role="photo-file">
+    <input type="file" accept="application/pdf,.pdf,.heic,.heif" multiple hidden data-role="doc-file">`;
   const list = wrap.querySelector('[data-role="photo-list"]');
   const countEl = wrap.querySelector('[data-role="photo-count"]');
   const input = wrap.querySelector('[data-role="photo-file"]');
+  const docInput = wrap.querySelector('[data-role="doc-file"]');
 
   function draw() {
     list.innerHTML = items.map((it, i) => `
@@ -69,9 +75,10 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
   }
   const changed = () => { if (typeof onChange === 'function') onChange(items.map((x) => x.id)); };
 
-  async function onFiles() {
-    const files = Array.from(input.files || []);
-    input.value = '';
+  async function onFiles(e) {
+    const from = e.target;
+    const files = Array.from(from.files || []);
+    from.value = '';
     if (!files.length) return;
     if (items.length >= max) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
     busy = true;
@@ -96,14 +103,15 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     if (rm) { items.splice(Number(rm.getAttribute('data-remove')), 1); draw(); changed(); return; }
     const big = e.target && e.target.closest ? e.target.closest('img[data-big]') : null;
     if (big) { showBig(ctx, big.getAttribute('src')); return; }
-    const add = e.target && e.target.closest ? e.target.closest('[data-act="add"]') : null;
+    const add = e.target && e.target.closest ? e.target.closest('[data-act="add"], [data-act="add-doc"]') : null;
     if (add) {
       if (busy) return;
       if (items.length >= max) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
-      input.click();
+      (add.getAttribute('data-act') === 'add' ? input : docInput).click();
     }
   }
   input.addEventListener('change', onFiles);
+  docInput.addEventListener('change', onFiles);
   wrap.addEventListener('click', onClick);
   draw();
   return {
@@ -111,6 +119,6 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     ids: () => items.map((x) => x.id),
     busy: () => busy,
     count: () => items.length,
-    destroy() { input.removeEventListener('change', onFiles); wrap.removeEventListener('click', onClick); }
+    destroy() { input.removeEventListener('change', onFiles); docInput.removeEventListener('change', onFiles); wrap.removeEventListener('click', onClick); }
   };
 }
