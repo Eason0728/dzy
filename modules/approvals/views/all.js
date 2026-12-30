@@ -21,12 +21,12 @@ export function unitSummaryHtml(data, open, esc, fmtDate) {
     const amt = `<td>${f.amount === null ? '—' : money(f.amount)}</td>`;
     return `<tr data-role="apv-unitsum-item"><td>${esc(f.id)}　${esc(f.sender_name)}<br><small>${esc(sub)}</small></td><td></td>${done ? amt : '<td></td>'}<td></td>${done ? '<td></td>' : amt}</tr>`;
   };
-  const rows = data.units.map((u) => `<tr data-role="apv-unitsum-unit"><td><button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${esc(unitLabel(u))}</button></td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
-  // 數字靠右；手機讓單位名與表頭換行，已處理金額不用捲就看得到
-  const css = '<style>.apl-unitsum tr>*+*{text-align:right}@media (max-width:860px){.apl-unitsum{min-width:0}.apl-unitsum th,.apl-unitsum td{padding:8px 5px}.apl-unitsum th,.apl-unitsum td:first-child{white-space:normal}.apl-unitsum .apl-link{white-space:normal;text-align:left}}</style>';
+  const rows = data.units.map((u) => `<tr data-role="apv-unitsum-unit"><td><button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${esc(unitLabel(u) || '未設單位')}</button></td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
+  // 數字靠右、不折行；手機讓單位名與表頭換行，但中文詞不拆字（表頭只在 <wbr> 換行），放不下就在框內橫向捲
+  const css = '<style>.apl-unitsum tr>*+*{text-align:right}@media (max-width:860px){.apl-unitsum{min-width:0}.apl-unitsum th,.apl-unitsum td{padding:8px 5px}.apl-unitsum th,.apl-unitsum td:first-child{white-space:normal;word-break:keep-all}.apl-unitsum .apl-link{white-space:normal;text-align:left}}</style>';
   return `${head}${css}<div class="table-wrap"><table class="table apl-unitsum" data-role="apv-unitsum-table"><thead><tr><th>單位</th><th>已處理<wbr>筆數</th><th>已處理<wbr>金額</th><th>尚未處理<wbr>筆數</th><th>尚未處理<wbr>金額</th></tr></thead><tbody>${rows}<tr data-role="apv-unitsum-total"><th>全集團合計</th>${nums(data.total)}</tr></tbody></table></div>
     ${data.total.no_amount ? `<p class="apl-none" data-role="apv-unitsum-warn">有 ${data.total.no_amount} 筆單沒有金額，沒有計入總額，請點單位查看。</p>` : ''}
-    <p class="apl-none"><small>單位＝送件人單位（同匯出 CSV 的「單位」欄），沒有單的單位不列。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
+    <p class="apl-none"><small>總表只看月份，不受上方種類、狀態篩選與搜尋影響。單位＝送件人單位（同匯出 CSV 的「單位」欄），沒有單的單位不列。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
 }
 
 export function downloadCsv(text, filename) {

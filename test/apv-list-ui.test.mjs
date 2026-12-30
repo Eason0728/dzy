@@ -192,6 +192,8 @@ const mapping = [];
   ok(!opened.includes('<img src=x'), '總表明細：姓名有轉義');
   ok(!shut.includes('apv-unitsum-warn') && unitSummaryHtml({ ...data, total: t({ no_amount: 2 }) }, new Set(), esc, date).includes('有 2 筆單沒有金額'), '總表：有單沒金額才出提醒');
   ok(text(unitSummaryHtml({ month: '2020-01', units: [], total: t({}) }, new Set(), esc, date)).includes('這個月沒有費用請款或請購的單'), '總表：整個月沒有單');
+  ok(text(unitSummaryHtml({ ...data, units: [t({ unit: '', unit_name: '', brand_name: '', forms: [] })] }, new Set(), esc, date)).includes('▸ 未設單位'), '總表：單位代碼空白顯示「未設單位」');
+  ok(text(shut).includes('總表只看月份，不受上方種類、狀態篩選與搜尋影響'), '總表：說明只看月份');
 }
 
 if (globalThis.__mapping && process.env.APV_MAPPING) fs.writeFileSync(process.env.APV_MAPPING, globalThis.__mapping.join('\n') + '\n');
