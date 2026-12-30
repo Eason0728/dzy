@@ -106,6 +106,11 @@ t('2026-12-30 驗收 16：店別對照下拉寫「單位名（代碼）」，沒
   assert.equal(L.storeCodeLabel(d, 'old'), 'old');
   assert.equal(L.storeCodeLabel(null, 'x'), 'x');
 });
+t('2026-12-30 驗收 17：「誰改的／建立者」顯示名稱、退回代碼，且「原因」前的全形空格還在', () => {
+  const read = (f) => _fs.readFileSync(new URL('../modules/perms/views/' + f, import.meta.url), 'utf8');
+  assert.match(read('audit.js'), /誰改的：\$\{esc\(it\.by_name \|\| it\.by\)\}\u3000原因：/);
+  assert.match(read('ex.js'), /建立者：\$\{esc\(x\.created_by_name \|\| x\.created_by\)\}\$\{x\.created_at/);
+});
 t('alerts：全部正常＝空；未初始化＝一列提醒', () => {
   assert.deepEqual(L.computeAlerts({ isAdmin: true, audit: { inited: true, unseen: 0 }, stores: { inited: true, items: [], units: [] } }), []);
   assert.deepEqual(L.computeAlerts({ isAdmin: true, map: { inited: false } }), [{ level: 'warn', text: '權限設定還沒初始化', view: 'map' }]);

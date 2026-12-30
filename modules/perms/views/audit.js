@@ -57,7 +57,7 @@ export function mountAudit(el, ctx) {
     }
     return `<div class="pu-au-r${it.seen ? ' is-dim' : ''}" data-role="audit-item" data-row="${it.row}" data-seen="${it.seen ? '1' : '0'}">
       <div class="pu-au-t">${esc(String(it.at || ''))}</div>
-      <div class="pu-au-b">${body}<div class="pu-au-w">誰改的：${esc(it.by_name || it.by)}原因：${esc(v.causeText)}</div></div>
+      <div class="pu-au-b">${body}<div class="pu-au-w">誰改的：${esc(it.by_name || it.by)}　原因：${esc(v.causeText)}</div></div>
       <div class="pu-au-x">${it.seen ? '<span class="pu-tag">已看過</span>' : `<span class="pu-tag is-warn">未看</span><button type="button" class="btn btn-secondary" data-act="seen" data-row="${it.row}">已看過</button>`}</div>
       ${people}
     </div>`;
