@@ -295,6 +295,10 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       row.kind = 'wait';
       row.source = a.block === '人事' ? '薪酬計算' : '';
     }
+    // 成對的庫存兩格（盤點帶入、或科目有 params.pair）只有一格有明細時，引擎兩格都當 0：列上的數字不在小計裡，要講出來
+    if (last && (row.kind === 'inv' || p.pair) && (entries.length > 0) !== (lastEntries.length > 0)) {
+      row.pairNote = '上個月、這個月兩格都有金額才會算，' + (entries.length ? '這個月的金額' : '上個月的金額') + '目前沒算進去';
+    }
     if (row.kind === 'input' && !entries.length) {
       row.suggest = suggest[a.acc_id] || null;
       row.prefill = row.suggest ? null : prefill[a.acc_id] || null;
@@ -327,7 +331,14 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   const net = num(res.net_profit);
   const missing = [];
   groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { if (r.miss) missing.push({ id: r.id, name: r.name }); })));
-  const out = { own, groups, missing, estimated: Object.keys(estBlocks).length > 0, income: rev };
+  // 還缺、而且沒有任何估算代打的列數（「淨利」卡片要講有幾項沒算進去）。食材／包材的區塊估算涵蓋 basis.acc_ids；
+  // 不計入小計的列（總公司帳單）就算在涵蓋清單裡，估的金額也不含它。
+  const covered = {};
+  Object.keys(est).forEach((id) => { covered[id] = true; });
+  Object.keys(res.block_estimates || {}).forEach((b) => { ((res.block_estimates[b] || {}).acc_ids || []).forEach((id) => { covered[id] = true; }); });
+  let unpriced = 0;
+  groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { if (r.miss && (r.notInPnl || !r.ids.some((id) => covered[id]))) unpriced++; })));
+  const out = { own, groups, missing, unpriced, estimated: Object.keys(estBlocks).length > 0, income: rev };
   if (own) {
     const plain = net + stockUsed;
     out.income = rev + num(blocks['營業外收入']);   // 換清單前自己加的其他收入，也列在「營業收入」這個大項
@@ -347,9 +358,16 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
  * 沒庫存資料：維持原樣，標題「淨利」、大字＝sheet.net，小字是原本的說明。只換呈現，不改任何計算。
  */
 export function netCard(sheet, fmt) {
-  const est = (t) => t + (sheet.estimated ? (t ? '，' : '') + '含估算' : '');
+  const n = sheet.unpriced || 0;
+  const left = n ? (n === sheet.missing.length ? '還缺的 ' + n + ' 項沒算進去' : '還缺的項目有 ' + n + ' 項沒算進去') : '';
+  const est = (t) => [t, sheet.estimated ? '含估算' : '', left].filter(Boolean).join('，');
   if (sheet.real === null) return { title: '淨利', big: fmt(sheet.net), small: est(sheet.own ? '' : '已扣營業稅、加其他收入'), neg: sheet.net < 0 };
   return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
+}
+
+/** 「沿用」按鈕上的字。金額是那一筆的整筆金額；分幾個月算的要寫出來（當月只認列其中一份） */
+export function prefillLabel(p, month) {
+  return '沿用 ' + monthShortText(p.month, month) + ' ' + cellText(p.amount) + (p.split_months > 1 ? '（分 ' + p.split_months + ' 個月算）' : '');
 }
 
 /** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */

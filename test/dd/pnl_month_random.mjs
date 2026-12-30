@@ -224,6 +224,9 @@ function checkRows(sheet, data, accounts, vals, own, label, dump) {
       C.eq([r.last && r.last.id, r.last && r.last.count, r.last && r.last.entry ? r.last.entry.row_id : null], [lastId, ll.length, l1 ? l1.row_id : null], label + ' 列 ' + r.id + ' 上個月那格', dump);
       C.ok(!!r.last && sameNum(r.last.amount, x.lastAmount), label + ' 列 ' + r.id + ' 上個月金額（分攤只算一個月）', { got: r.last && r.last.amount, want: x.lastAmount, entries: ll, dump });
       if (ll.some((e) => e.split_months > 1)) hit('last_split');
+      // 盤點帶入或科目帶 pair 的兩格只有一格有明細＝引擎不算，列上要講
+      if ((drivenBy || a.params.pair) && (l.length > 0) !== (ll.length > 0)) x.pairNote = '上個月、這個月兩格都有金額才會算，' + (l.length ? '這個月的金額' : '上個月的金額') + '目前沒算進去';
+      C.eq(r.pairNote, x.pairNote, label + ' 列 ' + r.id + ' 只有一格的說明', dump);
       if (drivenBy) {
         x.kind = 'inv';
         x.source = drivenBy;
@@ -282,6 +285,7 @@ function checkXlsx(sheet, aoa, data, accounts, vals, own, den, groupTitles, chec
       let note = null;
       if (x.kind === 'stock') note = '上個月 ' + (x.lastAmount === null ? '—' : fmt2(x.lastAmount)) + '，這個月 ' + (x.amount === null ? '—' : fmt2(x.amount));
       if (x.kind === 'inv') note = '上個月 ' + (x.lastCount ? fmt2(x.lastAmount) : x.lastNote) + '，這個月 ' + (x.nowAmount === null ? x.nowNote : fmt2(x.nowAmount)) + '；自動：' + x.source;
+      if (note !== null && x.pairNote) note += '；' + x.pairNote;
       if (note !== null) { C.eq(row[5].v, note + (x.miss ? '；還缺' : ''), label + ' Excel ' + r.id + ' 說明欄', dump); hit('note_' + x.kind); }
     });
     g.sections.filter((s) => s.key && s.rows.some((r) => !(own && r.notInPnl))).forEach((s) => {
@@ -439,7 +443,8 @@ for (let n = 0; n < HQ_N; n++) {
     '總部 #' + n + ' 收入／支出／淨利／耗用淨利', { got: [sheet.income, sheet.expense, sheet.net, sheet.real], want: [income, income - plain, plain, plain - used], dump });
   C.eq(sheet.lines.map((l) => [l[0], cents(l[1]) || 0]), [['收入', income], ['支出', -(income - plain)], ['淨利', plain], ['這個月用掉的庫存', -used], ['實際耗用淨利', plain - used]].map((l) => [l[0], l[1] || 0]), '總部 #' + n + ' 總計列', dump);
   const card = netCard(sheet, fmtInt);
-  C.eq([card.title, card.big, card.neg, card.small], ['耗用淨利', fmtInt((plain - used) / 100), plain - used < 0, '淨利 ' + fmtInt(sheet.net)], '總部 #' + n + ' 淨利卡', dump);
+  const left = checked.missingRows.length ? '還缺的 ' + checked.missingRows.length + ' 項沒算進去' : '';   // 這組資料沒有估算，還缺的全部沒算進去
+  C.eq([card.title, card.big, card.neg, card.small], ['耗用淨利', fmtInt((plain - used) / 100), plain - used < 0, ['淨利 ' + fmtInt(sheet.net), left].filter(Boolean).join('，')], '總部 #' + n + ' 淨利卡', dump);
   sheet.groups.forEach((g) => {
     const want = { 營業收入: income, 雜項支出: misc, 人事: people, 庫存盤點: used }[g.title];
     const shown = allRows(g).filter((r) => !r.notInPnl);

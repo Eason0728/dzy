@@ -11,7 +11,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, finalizeLists, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -123,7 +123,7 @@ export function mountMonth(el, ctx) {
     if (r.kind === 'inv') {
       const l = r.last;
       return `<div class="pm-r au" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="inv">
-        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small></span>
+        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small>${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}</span>
         <span class="pm-prev"><span class="pm-auto">自動</span>${esc(r.source)}</span>
         <span class="v">${r.nowAmount === null ? `<small>${esc(r.nowNote)}</small>` : esc(cellText(r.nowAmount))}</span></div>`;
     }
@@ -136,7 +136,7 @@ export function mountMonth(el, ctx) {
     } else if (r.kind === 'input') {
       const s = r.suggest, p = r.prefill;
       if (s && editable) { mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">使用 ${esc(cellText(s.amount))}</button>`; note = storeName(s.from) + '已經填了這筆'; }
-      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">沿用 ${esc(monthShortText(p.month, sel.month))} ${esc(cellText(p.amount))}</button>`;
+      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">${esc(prefillLabel(p, sel.month))}</button>`;
       if (r.estimated) note = (note ? note + '，' : '') + '先估 ' + fmtInt(r.value) + '，填了就換掉';
       val = cellHtml(r.id, r.entry, r.amount, r.name, r.miss ? '還沒填' : '沒有就不用填');
     } else if (r.kind === 'multi') {
@@ -148,7 +148,7 @@ export function mountMonth(el, ctx) {
       val = `<span class="v">${wait ? '<small>還沒帶入</small>' : esc(fmtInt(r.value))}</span>`;
     }
     return `<div class="pm-r${r.miss && editable ? ' miss' : ''}${auto ? ' au' : ''}" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="${r.kind}">
-      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
+      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
   }
 
   const addBtn = (g, s) => `<button type="button" class="pm-link" data-act="add-item" data-group="${esc(g.key)}" data-sub="${esc(s.key)}">＋新增項目</button>`;

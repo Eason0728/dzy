@@ -111,7 +111,7 @@ export function mountDashboard(el, ctx) {
     load();
   }
 
-  function setThreeLines(tl) { const h = q('[data-role="pnl-three-lines-host"]'); if (h) h.innerHTML = threeLinesHtml(esc, tl); }
+  function setThreeLines(tl, missingCount) { const h = q('[data-role="pnl-three-lines-host"]'); if (h) h.innerHTML = threeLinesHtml(esc, tl, missingCount); }
 
   function setBody(html) { const b = q('[data-role="pnl-dash-body"]'); if (b) b.innerHTML = html; return b; }
 
@@ -194,12 +194,12 @@ export function mountDashboard(el, ctx) {
     const accounts = accountsNow();
 
     setCsv(true);
-    setThreeLines(data.three_lines);
     q('[data-role="pnl-month-status"]').textContent = isAll ? statusTextAll(data, nameOf) : statusText(data);
 
-    // 還缺 N 項（單店才有；全部門市看首頁提醒）
+    // 還缺 N 項（單店才有；全部門市看首頁提醒）。上面「每月三行」的草稿標示用同一個數
     const hint = q('[data-role="pnl-pending-hint"]');
     const n = empty || isAll ? 0 : missingIds(data, accounts, month, nowMonth()).length;
+    setThreeLines(data.three_lines, n);
     hint.hidden = !n;
     hint.innerHTML = !n ? '' : canWrite(settings) ? `<a href="#/pnl/month" data-act="pnl-goto-pending" data-role="pnl-pending-link">還缺 ${n} 項，去填</a>` : `還缺 ${n} 項`;
 

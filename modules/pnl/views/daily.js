@@ -41,6 +41,7 @@ const STYLE = `
 .pd-how{padding:4px 20px 16px;border-top:1px solid var(--pm-hair,var(--hairline,var(--line)))}
 .pd-how h4{margin:12px 0 2px;font-size:calc(15px*var(--fz));font-weight:600}
 .pd-how p{margin:0;color:var(--ink);font-size:calc(15px*var(--fz));overflow-wrap:anywhere}
+.pd-how p.pd-hint{color:var(--muted);font-size:calc(14px*var(--fz));margin-bottom:4px}
 @container (max-width:620px){
 .pd-top{padding:14px 14px 8px}.pd-acts{padding:2px 14px 8px}.pd-how{padding-left:14px;padding-right:14px}
 .pd-line .sep{display:none}.pd-line span{display:block}.pd-t th,.pd-t td{padding:8px 10px}}
@@ -84,14 +85,14 @@ export function createDaily(ctx, opts) {
       return `<tr class="${r.kind === 'total' ? 'tot' : ''}" data-role="${r.kind === 'total' ? 'pd-total' : 'pd-row'}"${r.date ? ` data-date="${esc(r.date)}"` : ''}><td>${esc(r.label)}</td>${['rev', 'food', 'labor', 'ctrl', 'fixed', 'tax', 'net'].map((id) => cell(r.cells[id], id)).join('')}</tr>`;
     };
     const table = `<div class="pd-wrap" data-role="pd-days" hidden><table class="pd-t"><thead>${head}</thead><tbody>${t.rows.map(row).join('')}${row(t.total)}</tbody></table></div>`;
-    const howHtml = `<div class="pd-how" data-role="pd-how" hidden>${how.map((g) => `<h4 data-group="${esc(g.key)}">${esc(g.title)}</h4>${g.lines.map((x) => `<p>${esc(x)}</p>`).join('')}`).join('') || '<p>這段期間的數字都是實際金額，沒有估算。</p>'}</div>`;
+    const howHtml = `<div class="pd-how" data-role="pd-how" hidden>${how.map((g) => `<h4 data-group="${esc(g.key)}">${esc(g.title)}</h4>${g.hint ? `<p class="pd-hint">${esc(g.hint)}</p>` : ''}${g.lines.map((x) => `<p>${esc(x)}</p>`).join('')}`).join('') || '<p>這段期間的數字都是實際金額，沒有估算。</p>'}</div>`;
     return `<section class="pd" data-role="pd-card" data-final="${s.finalized ? '1' : '0'}">
       <div class="pd-top"><div class="pd-head"><h3 data-role="pd-title">${esc(s.title)}</h3><small data-role="pd-through">資料算到 ${esc(s.through)}</small></div>
-      ${l1}${l2}${asof ? `<p class="pd-asof" data-role="pd-asof">${esc(asof)}</p>` : ''}
+      ${l1}${l2}${s.vsMonth ? `<p class="pd-asof" data-role="pd-vs-month">${esc(s.vsMonth)}</p>` : ''}${asof ? `<p class="pd-asof" data-role="pd-asof">${esc(asof)}</p>` : ''}
       ${revDiff ? `<p class="pd-note" data-role="pd-revdiff">${esc(revDiff)}</p>` : ''}${manual ? `<p class="pd-note" data-role="pd-manual">${esc(manual)}</p>` : ''}
       ${warns.map((w) => `<div class="pd-warn" data-role="pd-warn" role="note">${esc(w)}</div>`).join('')}</div>
       <div class="pd-acts"><button type="button" class="pd-link" data-pd="days" aria-expanded="false">展開每天</button><button type="button" class="pd-link" data-pd="how" aria-expanded="false" hidden>怎麼估的</button></div>
-      ${table}${howHtml}</section>`;
+      ${howHtml}${table}</section>`;
   }
 
   function waitHtml(d) {
