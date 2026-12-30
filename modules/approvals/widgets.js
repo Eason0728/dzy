@@ -3,7 +3,7 @@
  */
 'use strict';
 
-import { pickAndUpload, fetchPhoto, MAX_PHOTOS } from './photo.js';
+import { pickAndUpload, fetchPhoto, MAX_PHOTOS, MAX_BYTES } from './photo.js';
 import { errText } from './lib.js';
 
 export function domOf(html) {
@@ -44,17 +44,25 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
   const wrap = document.createElement('div');
   wrap.className = 'stack apv-photo';
   wrap.setAttribute('data-role', 'photo-picker');
+  // 兩個入口分開：主按鈕的 accept 只能是 image/*（混進非圖片類型，部分 Android 的選檔窗會拿掉「拍照」）；
+  // PDF 與電腦選檔窗看不到的 HEIC 走第二個。兩邊走同一個 onFiles，張數合併算。
+  const rule = max === 1 ? `JPG、PNG、HEIC 或 ${max} 頁 PDF，自動縮小`
+    : `可上傳 JPG、PNG、HEIC 照片或 PDF，最多 ${max} 張（PDF 一頁算一張）。不限原始檔案大小，系統會自動縮小（每張約 ${MAX_BYTES / 1024}KB 以內），不用自己壓縮。不收影片。`;
   wrap.innerHTML = `
     <div class="apv-photo-list" data-role="photo-list"></div>
     <div class="apv-photo-bar">
       <button type="button" class="btn btn-secondary" data-act="add">${ctx.fmt.esc(label)}</button>
+      <button type="button" class="btn btn-secondary" data-act="add-doc">選 PDF／HEIC 檔</button>
       <span class="apv-photo-count" data-role="photo-count"></span>
       ${hint ? `<span class="apv-photo-hint">${ctx.fmt.esc(hint)}</span>` : ''}
     </div>
-    <input type="file" accept="image/*" multiple hidden data-role="photo-file">`;
+    <p class="field-hint" data-role="photo-rule">${rule}</p>
+    <input type="file" accept="image/*" multiple hidden data-role="photo-file">
+    <input type="file" accept="application/pdf,.pdf,.heic,.heif" multiple hidden data-role="doc-file">`;
   const list = wrap.querySelector('[data-role="photo-list"]');
   const countEl = wrap.querySelector('[data-role="photo-count"]');
   const input = wrap.querySelector('[data-role="photo-file"]');
+  const docInput = wrap.querySelector('[data-role="doc-file"]');
 
   function draw() {
     list.innerHTML = items.map((it, i) => `
@@ -67,22 +75,25 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
   }
   const changed = () => { if (typeof onChange === 'function') onChange(items.map((x) => x.id)); };
 
-  async function onFiles() {
-    const files = Array.from(input.files || []);
-    input.value = '';
+  async function onFiles(e) {
+    const from = e.target;
+    const files = Array.from(from.files || []);
+    from.value = '';
     if (!files.length) return;
-    const room = max - items.length;
-    if (room <= 0) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
+    if (items.length >= max) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
     busy = true;
     draw();
-    for (const f of files.slice(0, room)) {
+    const onConvert = () => { countEl.textContent = '轉檔中…'; };
+    let over = false;
+    for (const f of files) {
+      if (items.length >= max) { over = true; break; }
       let r;
-      try { r = await pickAndUpload(f, { fetchFn }); } catch (e) { r = { ok: false, error: 'file_invalid' }; }
-      if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText({ error: r.error }), 'danger'); continue; }
-      items.push({ id: r.id, previewUrl: r.previewUrl });
+      try { r = await pickAndUpload(f, { fetchFn, onConvert, room: max - items.length }); } catch (e) { r = { ok: false, error: e.apvError || 'file_invalid', data: e.apvData }; }
+      if (!r.ok) { ctx.ui.toast(r.error === 'forbidden' ? '這個帳號不能上傳收據：要用 DZY 開頭的同仁帳號登入' : errText(r), 'danger'); continue; }
+      items.push(...r.items.map((x) => ({ id: x.id, previewUrl: x.previewUrl })));
       draw();
     }
-    if (files.length > room) ctx.ui.toast(`最多 ${max} 張，多的沒收`, 'warn');
+    if (over) ctx.ui.toast(`最多 ${max} 張，多的沒收`, 'warn');
     busy = false;
     draw();
     changed();
@@ -92,14 +103,15 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     if (rm) { items.splice(Number(rm.getAttribute('data-remove')), 1); draw(); changed(); return; }
     const big = e.target && e.target.closest ? e.target.closest('img[data-big]') : null;
     if (big) { showBig(ctx, big.getAttribute('src')); return; }
-    const add = e.target && e.target.closest ? e.target.closest('[data-act="add"]') : null;
+    const add = e.target && e.target.closest ? e.target.closest('[data-act="add"], [data-act="add-doc"]') : null;
     if (add) {
       if (busy) return;
       if (items.length >= max) { ctx.ui.toast(`最多 ${max} 張`, 'warn'); return; }
-      input.click();
+      (add.getAttribute('data-act') === 'add' ? input : docInput).click();
     }
   }
   input.addEventListener('change', onFiles);
+  docInput.addEventListener('change', onFiles);
   wrap.addEventListener('click', onClick);
   draw();
   return {
@@ -107,6 +119,6 @@ export function createPhotoPicker(ctx, { max = MAX_PHOTOS, initial = [], onChang
     ids: () => items.map((x) => x.id),
     busy: () => busy,
     count: () => items.length,
-    destroy() { input.removeEventListener('change', onFiles); wrap.removeEventListener('click', onClick); }
+    destroy() { input.removeEventListener('change', onFiles); docInput.removeEventListener('change', onFiles); wrap.removeEventListener('click', onClick); }
   };
 }
