@@ -200,7 +200,8 @@ export function alertRows(d, viewer) {
     if (count > 0) out.push(Object.assign({ key, level, text: text.replace('{n}', count), count, view, params }, extra || {}));
   };
   add('outbox_failed', 'error', n(d.outbox_failed), '{n} 筆打卡待辦單失敗（打卡未建或停用失敗）', go('clockmap', 'team'), v.isHq ? { t: 'jobs' } : { f: 'jobs' }, { retry: true });
-  add('unmapped', 'warn', n(d.unmapped), '{n} 位打卡上在職、但沒有對照到同仁', 'clockmap', { t: 'needs' });
+  // 這一類的清單在「沒對照到同仁」分頁（alerts.unmapped）；「需總部處理」是另一份資料（建對照時分不出來的），件數不是同一個
+  add('unmapped', 'warn', n(d.unmapped), '{n} 位打卡上在職、但沒有對照到同仁', 'clockmap', { t: 'unmapped' });
   add('left_but_active', 'error', n(d.left_but_active), '{n} 筆同仁已離職、打卡卻還在職', go('list', 'team'), { f: 'left' });
   add('leave_overdue', 'error', n(d.leave_overdue), '{n} 位同仁離職日已過、卻還沒停用成功', go('list', 'team'), { f: 'overdue' });
   add('home_stopped', 'warn', n(d.home_stopped), '{n} 位在職同仁的主店打卡被停掉了', go('list', 'team'), { f: 'homestopped' });
@@ -217,6 +218,25 @@ export function alertRows(d, viewer) {
     add('candidates', 'info', Number(d.candidates_count) || 0, '{n} 位打卡上有、管理系統找不到的候選新人', 'clockmap', { t: 'cand' });
   }
   return out;
+}
+
+/** 打卡店代碼 → 店名（同後端 StaffClock.gs 的 CLK_DEFAULT_STORES，測試有比對；對不到就顯示代碼） */
+export const CLOCK_STORE_NAME = {
+  gf: '小辛辣 新竹光復', mztjs: '墨竹亭 新竹金山', mztgf: '墨竹亭 新竹光復', mztlzl: '墨竹亭 台北六張犁', mztmc: '墨竹亭 台中美村',
+  mztrg: '墨竹亭 內湖瑞光', mztwx: '墨竹亭 台中文心', hq: '鼎兆元 總部', cf: '中央廚房'
+};
+export function clockStoreName(code) { const c = String(code || ''); return CLOCK_STORE_NAME[c.toLowerCase()] || c; }
+
+const JOB_ERROR_TEXT = {
+  duplicate_name: '打卡上已有同名的在職帳號', busy: '打卡端忙碌中', timeout: '打卡端逾時沒回應', lease_expired: '處理逾時，等著再試一次',
+  not_configured: '這家店的打卡端還沒設定'
+};
+/** 待辦單失敗原因：後端存「代碼：中文說明」→ 只顯示中文說明；只有代碼時翻成中文（認不得的照原樣） */
+export function jobErrorText(s) {
+  const t = String(s || '');
+  const m = /^[a-z][a-z0-9_]*[：:]\s*(.+)$/s.exec(t);
+  if (m) return m[1];
+  return JOB_ERROR_TEXT[t] ? `${JOB_ERROR_TEXT[t]}（${t}）` : t;
 }
 
 /** 薪酬店代碼 → 白話店名（薪資主檔對打卡名冊的提示用；對不到就顯示代碼） */
@@ -286,7 +306,8 @@ export function personFilter(f, p, today) {
     case 'nohome': return typeof p.no_home === 'boolean' ? p.no_home : (p.status === 'active' && !p.clock_total && !p.clock_job);
     case 'namediff': return p.name_diff === true;
     case 'overdue': return !!p.last_day && p.last_day < today && p.status !== 'disabled';
-    case 'homestopped': return p.status === 'active' && !p.last_day && (p.clocks || []).some((c) => c.role === 'home' && c.roster_active === false);
+    // 「在職」照首頁件數（後端 clockAlerts.home_stopped）的算法：沒停用就算，含還沒開通、待確認、已退回
+    case 'homestopped': return p.status !== 'disabled' && !p.last_day && (p.clocks || []).some((c) => c.role === 'home' && c.roster_active === false);
     default: return true;
   }
 }

@@ -114,6 +114,32 @@ t('公告管理 → 歷史區：重新載入一般頁（等 ready 才送切換�
 });
 un2();
 
+// 2026-12-30 驗收 C2：系統帳號換不到入場券（no_emp）→ 框上方說明原因；其他失敗不顯示；管理分頁不顯示
+for (const [label, code, viewId, canManage, want] of [
+  ['系統帳號（no_emp）看公告、有公告管理權限', 'no_emp', 'board', true, '公告管理'],
+  ['系統帳號（no_emp）、沒有公告管理權限', 'no_emp', 'board', false, ''],
+  ['其他失敗（沒登入等）', 'unauthorized', 'board', true, null],
+  ['管理分頁（另一種券）', 'no_emp', 'manage', true, null]
+]) {
+  const r4 = new El('div');
+  const un4 = bulletin.mount(r4, { viewId, can: () => canManage, api: { call: async () => ({ ok: false, error: '這個帳號沒有同仁編號', data: { code } }) } });
+  const fr4 = r4.all((n) => n.tagName === 'iframe')[0];
+  fr4.contentWindow = fakeWin;
+  posted.length = 0;
+  await fire({ type: 'dzyb-sso-ready' });
+  const notes = r4.all((n) => n.attrs['data-role'] === 'bulletin-no-emp');
+  t(`no_emp 說明：${label}`, () => {
+    assert.deepEqual(posted[posted.length - 1][0], { type: 'dzy-sso', ticket: null }, '照舊回 ticket:null');
+    if (want === null) { assert.equal(notes.length, 0); return; }
+    assert.equal(notes.length, 1);
+    assert.ok(notes[0].textContent.includes('沒有對應的同仁身分') && r4.children.indexOf(notes[0]) < r4.children.indexOf(fr4));
+    assert.equal(notes[0].textContent.includes('公告管理'), want === '公告管理');
+    bulletin.onRoute({ viewId: 'manage', can: () => canManage, api: { call: async () => ({ ok: false }) } });
+    assert.equal(r4.all((n) => n.attrs['data-role'] === 'bulletin-no-emp').length, 0, '換到管理分頁要收掉');
+  });
+  un4();
+}
+
 // 試跑模式（?dryrun=1）只擋管理系統自己的 API；嵌入的佈告欄照常寫入（簽名、上架）→ iframe 上方要有明顯提示（2026-10-28 #8）
 for (const dry of [true, false]) {
   globalThis.location = { hostname: 'dzy.mozhuting.com', search: dry ? '?dryrun=1' : '' };

@@ -99,6 +99,13 @@ t('alerts：門市單位沒對照稽核店', () => {
   const a = L.computeAlerts({ isAdmin: true, audit: { inited: true, unseen: 0 }, stores });
   assert.deepEqual(a, [{ level: 'info', text: '有 2 個門市單位還沒對照稽核店', view: 'stores' }]);
 });
+t('2026-12-30 驗收 16：店別對照下拉寫「單位名（代碼）」，沒有單位名才只寫代碼', () => {
+  const d = { units: [{ code: 'a', name: '甲店' }, { code: 'b', name: '乙店' }], items: [{ unit: 'a', audit_store: 'mzt-x' }, { unit: 'b', audit_store: 'mzt-x' }, { unit: 'gone', audit_store: 'old' }, { unit: 'z', unit_name: '丙店', audit_store: 'p' }] };
+  assert.equal(L.storeCodeLabel(d, 'mzt-x'), '甲店、乙店（mzt-x）');
+  assert.equal(L.storeCodeLabel(d, 'p'), '丙店（p）');
+  assert.equal(L.storeCodeLabel(d, 'old'), 'old');
+  assert.equal(L.storeCodeLabel(null, 'x'), 'x');
+});
 t('alerts：全部正常＝空；未初始化＝一列提醒', () => {
   assert.deepEqual(L.computeAlerts({ isAdmin: true, audit: { inited: true, unseen: 0 }, stores: { inited: true, items: [], units: [] } }), []);
   assert.deepEqual(L.computeAlerts({ isAdmin: true, map: { inited: false } }), [{ level: 'warn', text: '權限設定還沒初始化', view: 'map' }]);

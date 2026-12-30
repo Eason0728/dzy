@@ -211,6 +211,33 @@ ok(L.personFilter('nohome', { status: 'active', clock_total: 0 }, '2026-10-14') 
   const fVals = L.alertRows({ left_but_active: [1], leave_overdue: [1], home_stopped: [1], no_home_map: [1], name_diff: [1] }, hq).filter((r) => r.view === 'list').map((r) => r.params.f);
   ok(fVals.every((v) => optVals.includes(v) || v === 'namediff'), '#15 提醒導到名單的 f 參數都有下拉選項', fVals);
 }
+// ---- 2026-12-30 驗收 1、2、18：首頁件數點進去要看得到同一批 ----
+{
+  const um = L.alertRows({ unmapped: [{ store_code: 'gf', emp_id: 'A' }], needs_hq_count: 1 }, hq);
+  ok(um.find((r) => r.key === 'unmapped').params.t === 'unmapped' && um.find((r) => r.key === 'needs_hq').params.t === 'needs', '1 「沒有對照到同仁」導到自己的分頁，不是「需總部處理」');
+  const ui = fs.readFileSync(path.join(ROOT, 'modules/staff-shared/clock-ui.js'), 'utf8');
+  ok(/\['unmapped', '沒對照到同仁'\]/.test(ui) && /unmapped: unmappedHtml/.test(ui) && /const rows = alerts\.unmapped \|\| \[\];/.test(ui) && /unmapped: \(alerts\.unmapped \|\| \[\]\)\.length/.test(ui), '1 分頁清單與分頁上的件數都用首頁那份 alerts.unmapped');
+  const person = (status) => ({ status, last_day: '', clocks: [{ role: 'home', roster_active: false }] });
+  ok(['active', 'unclaimed', 'pending', 'rejected'].every((s) => L.personFilter('homestopped', person(s), 'x')) && !L.personFilter('homestopped', person('disabled'), 'x'), '2 主店打卡被停：清單與首頁同一個算法（沒停用就列，含還沒開通）');
+  const gs = fs.readFileSync(path.join(ROOT, 'apps-script/platform/StaffClock.gs'), 'utf8');
+  ok(/m\.role === 'home' && m\.roster_active === 'FALSE' && clkStaffStatus_\(s\) !== 'disabled' && !s\.last/.test(gs), '2 後端 home_stopped 的條件沒變（變了清單要跟著改）');
+  const backend = Array.from(/var CLK_DEFAULT_STORES = \[([\s\S]*?)\n\];/.exec(gs)[1].matchAll(/\['(\w+)', '([^']+)', \[\[/g)).map((m) => [m[1], m[2]]);
+  ok(backend.length === 9 && backend.every(([c, n]) => L.CLOCK_STORE_NAME[c] === n) && Object.keys(L.CLOCK_STORE_NAME).length === backend.length, '18 打卡店名對照和後端預設九家一致', backend);
+  ok(L.clockStoreName('MZTJS') === '墨竹亭 新竹金山' && L.clockStoreName('zzz') === 'zzz' && L.clockStoreName('') === '', '18 店代碼大小寫都認得、不認得照原樣');
+  ok(L.jobErrorText('duplicate_name：打卡上已有同名在職同仁') === '打卡上已有同名在職同仁', '18 失敗原因：代碼＋中文 → 只留中文');
+  ok(L.jobErrorText('duplicate_name') === '打卡上已有同名的在職帳號（duplicate_name）' && L.jobErrorText('timeout').includes('timeout'), '18 只有代碼 → 中文（代碼）');
+  ok(L.jobErrorText('bad_input') === 'bad_input' && L.jobErrorText('總部取消：打卡端已有（原錯誤 x）') === '總部取消：打卡端已有（原錯誤 x）' && L.jobErrorText('') === '' && L.jobErrorText(undefined) === '', '18 認不得的、中文開頭的照原樣');
+}
+// ---- 2026-12-30 驗收 14、25：同名單位帶品牌；手機版看得到品牌／單位下拉 ----
+{
+  const { unitOptions } = await import('../modules/staff/views/list.js');
+  const u = unitOptions([{ unit: 'a', unit_name: '新竹光復', brand_name: '甲品牌' }, { unit: 'b', unit_name: '新竹光復', brand_name: '乙品牌' }, { unit: 'c', unit_name: '台中美村', brand_name: '甲品牌' }, { unit: 'a', unit_name: '新竹光復', brand_name: '甲品牌' }, { unit: '', unit_name: 'x' }]);
+  ok(u.length === 3 && u.map((x) => x[1]).sort().join('|') === ['乙品牌 新竹光復', '甲品牌 新竹光復', '台中美村'].sort().join('|'), '14 同名單位加品牌名、不同名的照舊', u);
+  ok(unitOptions([{ unit: 'z', unit_name: '' }])[0][1] === 'z' && unitOptions(null).length === 0, '14 沒有單位名用代碼；空名單不壞');
+  const css = fs.readFileSync(path.join(ROOT, 'modules/staff/views/list-cards.js'), 'utf8');
+  const mobile = css.slice(css.indexOf('@media (max-width: 860px)'));
+  ok(!/\.stf-desk\{display:none\}/.test(css) && /\.stf-selw\.stf-desk\{display:inline-flex;order:2/.test(mobile), '25 手機版不再藏掉品牌／單位下拉');
+}
 // #19 姓名上限 20
 ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026-10-13').length === 0 && L.addFormErrors({ ...good, name: 'x'.repeat(21) }, '2026-10-13').length === 1, '#19 姓名 20 字可、21 字擋下');
 {

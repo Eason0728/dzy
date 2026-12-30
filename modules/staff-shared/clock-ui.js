@@ -14,7 +14,7 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './or
 import { showLeaveChecklist } from './leave-checklist.js';
 import {
   ymd, leaveMinDate, leaveDateError, leaveLabel, stoppedLabel, personActions, addFormErrors,
-  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText
+  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText, clockStoreName, jobErrorText
 } from './clock-lib.js';
 
 const domOf = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d; };
@@ -345,7 +345,7 @@ const KIND_TEXT = {
 };
 const ROLE_TEXT = { home: '主店', support: '支援' };
 const SOURCE_TEXT = { auto_support_map: '自動（已確認身分的跨店支援）', auto_support: '自動（LINE 首次支援）' };
-const HQ_TABS = [['all', '全部對照'], ['needs', '需總部處理'], ['cand', '候選新人'], ['oldhome', '舊主店'], ['jobs', '待辦單'], ['paydiff', '薪資對照']];
+const HQ_TABS = [['all', '全部對照'], ['unmapped', '沒對照到同仁'], ['needs', '需總部處理'],['cand', '候選新人'], ['oldhome', '舊主店'], ['jobs', '待辦單'], ['paydiff', '薪資對照']];
 
 
 // 打卡對照（總部）的表格列與標籤：模組自己注入，class 一律 cmr- 前綴；只在 isHq 時才注入（店長版維持卡片）
@@ -451,13 +451,25 @@ export function mountClockMap(el, env) {
     return rows.map(mapCard).join('');
   }
 
+  // 首頁「N 位打卡上在職、但沒有對照到同仁」的清單（clockAlerts.unmapped，唯讀）：打卡名冊在職、管理系統沒有生效對照的帳號
+  function unmappedHtml() {
+    const rows = alerts.unmapped || [];
+    if (!rows.length) return '<div class="card" data-role="cm-empty"><p class="text-muted">打卡上在職的帳號都對到同仁了</p></div>';
+    return `<div class="card"><p class="text-muted">這些帳號在打卡系統是在職，但沒有對照到管理系統的同仁，清單每天同步打卡名冊時更新。按上面「建立打卡對照」會重新比對：對得到的進「全部對照」等確認，分不出來的進「需總部處理」，找不到同仁的進「候選新人」。在「候選新人」按過「排除」的帳號（例如測試帳號）目前還是會列在這裡。</p></div>`
+      + rows.map((x) => `
+      <div class="card stack" data-role="unmapped-row" data-store="${esc(x.store_code)}" data-emp-id="${esc(x.emp_id)}">
+        <div class="card-row"><div class="card-title">${esc(x.name || '')}</div>${x.reason === 'rejected' ? '<span class="tag tag-warn">對照被退回</span>' : ''}</div>
+        <div class="text-muted">打卡：${esc(clockStoreName(x.store_code))} 編號 ${esc(x.emp_id)}</div>
+      </div>`).join('');
+  }
+
   function needsHtml() {
     const rows = data.needs_hq || [];
     if (!rows.length) return '<div class="card" data-role="cm-empty"><p class="text-muted">沒有需要總部處理的對照</p></div>';
     return rows.map((x, i) => `
       <div class="card stack" data-role="needs-row">
         <div class="card-row"><div class="card-title">${esc(x.name)}</div><span class="tag tag-warn">${esc(KIND_TEXT[x.kind] || x.kind)}</span></div>
-        <div class="text-muted">打卡編號：${(x.entries || []).map((e) => `${esc(e.store_code)}:${esc(e.emp_id)}`).join('、')}</div>
+        <div class="text-muted">打卡編號：${(x.entries || []).map((e) => `${esc(clockStoreName(e.store_code))} ${esc(e.emp_id)}`).join('、')}</div>
         <div class="text-muted">可能是：${(x.options || []).map((o) => `${esc(o.emp_no)} ${esc(o.name)}（${esc(o.unit)}）`).join('、') || '—'}</div>
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="needs-assign" data-i="${i}">指定</button></div>
       </div>`).join('');
@@ -469,7 +481,7 @@ export function mountClockMap(el, env) {
     return `<div class="card"><p class="text-muted">這些人在打卡系統是在職，但管理系統找不到同名同仁。先確認是不是真人（排除測試帳號、錯字），再按「建立」補進同仁名單。</p></div>` + rows.map((x, i) => `
       <div class="card stack" data-role="cand-row" data-key="${esc(x.key)}">
         <div class="card-row"><div class="card-title">${esc(x.name)}</div></div>
-        <div class="text-muted">打卡：${(x.entries || []).map((e) => `${esc(e.store_code)}:${esc(e.emp_id)}`).join('、')}</div>
+        <div class="text-muted">打卡：${(x.entries || []).map((e) => `${esc(clockStoreName(e.store_code))} ${esc(e.emp_id)}`).join('、')}</div>
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="cand-create" data-i="${i}">建立同仁</button>
           <button type="button" class="btn btn-secondary" data-act="cand-dismiss" data-i="${i}">排除</button></div>
       </div>`).join('');
@@ -480,7 +492,7 @@ export function mountClockMap(el, env) {
     if (!rows.length) return '<div class="card" data-role="cm-empty"><p class="text-muted">沒有待決定的舊主店</p></div>';
     return `<div class="card"><p class="text-muted">這些同仁調店後，舊主店變成「支援」。要不要把舊店的打卡停掉？</p></div>` + rows.map((x, i) => `
       <div class="card stack" data-role="oldhome-row">
-        <div class="card-row"><div class="card-title">${esc(x.name || '')}　${esc(x.emp_no)}</div><span class="text-muted">舊主店 ${esc(x.store_code)}</span></div>
+        <div class="card-row"><div class="card-title">${esc(x.name || '')}　${esc(x.emp_no)}</div><span class="text-muted">舊主店 ${esc(clockStoreName(x.store_code))}</span></div>
         <div class="card-row"><button type="button" class="btn btn-danger" data-act="old-stop" data-i="${i}">停用舊店打卡</button>
           <button type="button" class="btn btn-secondary" data-act="old-keep" data-i="${i}">保留（當支援）</button></div>
       </div>`).join('');
@@ -492,7 +504,7 @@ export function mountClockMap(el, env) {
     return rows.map((x, i) => `
       <div class="card stack" data-role="job-row" data-job="${esc(x.job_id)}">
         <div class="card-row"><div class="card-title">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}</div><span class="tag tag-danger">失敗（試了 ${esc(x.tries)} 次）</span></div>
-        <div class="text-muted">${esc(x.store_code || '')}｜${esc(x.last_error || '')}</div>
+        <div class="text-muted">${esc(clockStoreName(x.store_code))}｜${esc(jobErrorText(x.last_error))}</div>
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="job-retry" data-i="${i}">重試</button>
           <button type="button" class="btn btn-secondary" data-act="job-cancel" data-i="${i}">結案</button></div>
       </div>`).join('');
@@ -517,7 +529,7 @@ export function mountClockMap(el, env) {
   }
 
   function draw() {
-    const counts = { paydiff: (alerts.payroll_diff || []).length, all: (data.suggested || []).length + (data.confirmed || []).length, needs: (data.needs_hq || []).length, cand: (data.candidates || []).length, oldhome: (alerts.transfer_ask || []).length, jobs: (alerts.outbox_failed || []).length };
+    const counts = { paydiff: (alerts.payroll_diff || []).length, unmapped: (alerts.unmapped || []).length, all: (data.suggested || []).length + (data.confirmed || []).length,needs: (data.needs_hq || []).length, cand: (data.candidates || []).length, oldhome: (alerts.transfer_ask || []).length, jobs: (alerts.outbox_failed || []).length };
     const head = isHq
       ? `<div class="card stack" data-role="cm-head">
           <div class="card-row"><div class="card-title">打卡對照</div><span class="text-muted">已生效 ${esc(data.confirmed_count)} 筆${data.built_at ? `｜上次建立 ${esc(data.built_at)}` : ''}</span></div>
@@ -527,7 +539,7 @@ export function mountClockMap(el, env) {
         </div>`
       : `<div class="me-head" data-role="cm-head"><b>打卡對照</b></div>
           <p class="me-note">打卡系統裡的人，系統猜他是你單位的哪位同仁。請核對：是本人按「對」，不是按「不對」（會轉給總部處理）。</p>`;
-    const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, needs: needsHtml, cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml, paydiff: payDiffHtml }[tab] || suggestedHtml)();
+    const bodyHtml = !isHq ? suggestedHtml() : ({ all: suggestedHtml, unmapped: unmappedHtml, needs: needsHtml,cand: candHtml, oldhome: oldHomeHtml, jobs: jobsHtml, paydiff: payDiffHtml }[tab] || suggestedHtml)();
     const inner = head + `<div data-role="cm-body" data-tab="${esc(tab)}">${bodyHtml}</div>`;
     // 店長版（我的資料 → 打卡對照）套「我的資料」共用外觀（只換外觀、版面邏輯與按鈕不動）；總部版照舊
     el.innerHTML = isHq ? `<style>${CM_CSS}</style>` + inner : `<style>${ME_CSS}</style><div class="me-root" data-role="cm-root">${inner}</div>`;
@@ -548,7 +560,7 @@ export function mountClockMap(el, env) {
   async function assignDialog(entries, options, title) {
     const optList = (options || []).map((o) => `<option value="${esc(o.emp_no)} ${esc(o.name)}"></option>`).join('');
     const body = domOf(`${entries.length > 1 ? `<div class="field"><label class="field-label" for="as-entry">哪一個打卡編號</label><select class="input" id="as-entry">
-        ${entries.map((e, i) => `<option value="${i}">${esc(e.store_code)}:${esc(e.emp_id)}</option>`).join('')}</select></div>` : `<p>打卡編號：<b>${esc(entries[0].store_code)}:${esc(entries[0].emp_id)}</b></p>`}
+        ${entries.map((e, i) => `<option value="${i}">${esc(clockStoreName(e.store_code))} ${esc(e.emp_id)}</option>`).join('')}</select></div>` : `<p>打卡編號：<b>${esc(clockStoreName(entries[0].store_code))} ${esc(entries[0].emp_id)}</b></p>`}
       <div class="field"><label class="field-label" for="as-emp">指給哪位同仁（DZY 編號）</label>
         <input class="input" id="as-emp" list="as-opts" placeholder="DZY001" autocomplete="off"><datalist id="as-opts">${optList}</datalist></div>
       <div class="field"><label class="field-label" for="as-role">這是他的</label><select class="input" id="as-role">
@@ -633,7 +645,7 @@ export function mountClockMap(el, env) {
       const x = (alerts.transfer_ask || [])[i];
       if (!x) return;
       const stop = a === 'old-stop';
-      if (stop && !(await ctx.ui.confirm(`停用 ${x.emp_no} 在 ${x.store_code} 的打卡？`))) return;
+      if (stop && !(await ctx.ui.confirm(`停用 ${x.emp_no} 在 ${clockStoreName(x.store_code)} 的打卡？`))) return;
       return act(async () => {
         const r = await callBusy(ctx, mod, 'clockOldHomeDecide', { emp_no: x.emp_no, store_code: x.store_code, deactivate: stop });
         if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '操作失敗', 'danger'); return false; }
@@ -1068,7 +1080,7 @@ export function mountTeam(el, env) {
     const hadFocus = searchFocused();
     const failRows = failed.length ? `<div class="card stack" data-role="team-failed">
         <div class="card-title">打卡待辦單失敗（${failed.length}）</div>
-        ${failed.map((x) => `<div class="text-muted">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}：${esc(x.last_error || '失敗')}</div>`).join('')}
+        ${failed.map((x) => `<div class="text-muted">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}：${esc(jobErrorText(x.last_error) || '失敗')}</div>`).join('')}
         <p class="field-hint">請通知總部按「重試」；你不用重新新增。</p></div>` : '';
     el.innerHTML = `<style>${ME_CSS}</style><div class="me-root" data-role="team-root">
       <div class="me-head"><b>我的單位｜${esc(titleUnitText())}</b><span class="me-muted">共 ${c.work + c.left} 位</span></div>

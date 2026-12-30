@@ -28,6 +28,8 @@ import { mountFill } from './views/fill.js';
 import { mountReport } from './views/report.js';
 import { mountMy } from './views/my.js';
 import * as sharedApi from '../audit-shared/api.js';
+import { Format } from '../audit-shared/umd-bridge.js';
+import { currentMonth } from './views/fill-submit.js';
 
 const VIEW_MOUNTERS = {
   overview: mountOverview,
@@ -121,12 +123,23 @@ async function trackByStore(ctx) {
       if (!prev || r.month > prev.month) latestByStore[r.store] = r;
     });
 
-    return Object.values(latestByStore).map((r) => ({
+    const out = Object.values(latestByStore).map((r) => ({
       store: r.store,
       name: nameOf(r.store),
       month: r.month,
       count: opsDetails.filter((d) => d.record_key === r.record_key && d.track === true).length
     }));
+    // 本月還沒稽核的店（同總覽「還沒做」的算法 Format.overviewSummary；只提醒能填的人）
+    out.pending = [];
+    if (ctx.can('audit.write')) {
+      const myStores = isStoreLead ? sharedApi.resolveMyStores(ctx, stores) : null;
+      const month = currentMonth();
+      out.pending = Format.overviewSummary({
+        stores: myStores ? stores.filter((s) => myStores.indexOf(s.code) !== -1) : stores,
+        records: opsRecords, month, rateKey: 'pass_rate'
+      }).pending.map((p) => ({ store: p.code, name: p.name, month }));
+    }
+    return out;
   } catch (err) {
     console.error('[audit-ops] 待辦算不出來，回 null', err);
     return null;
@@ -149,17 +162,22 @@ export default {
   },
   async badge(ctx) {
     const r = await trackByStore(ctx);
-    return r ? r.reduce((n, x) => n + x.count, 0) : null;
+    return r ? r.reduce((n, x) => n + x.count, r.pending.length) : null;
   },
-  /** 首頁「待辦與異常」（spec §4.6 alerts）：每家店最新一次營運稽核還沒完成的追蹤項目，點了進那一次的報告。 */
+  /** 首頁「待辦與異常」（spec §4.6 alerts）：本月還沒稽核的店（點了進填寫），加上每家店最新一次營運稽核還沒完成的追蹤項目（點了進那一次的報告）。 */
   async alerts(ctx) {
     const r = await trackByStore(ctx);
     if (!r) return null;
-    return r.filter((x) => x.count > 0).map((x) => ({
+    return r.pending.map((p) => ({
+      level: 'warn',
+      text: `${p.name}：${Number(p.month.slice(5))} 月還沒稽核`,
+      view: 'fill',
+      params: { store: p.store, month: p.month }
+    })).concat(r.filter((x) => x.count > 0).map((x) => ({
       level: 'warn',
       text: `${x.name}：追蹤清單還有 ${x.count} 項未完成（${Number(x.month.slice(5))} 月稽核）`,
       view: 'report',
       params: { store: x.store, month: x.month }
-    }));
+    })));
   }
 };

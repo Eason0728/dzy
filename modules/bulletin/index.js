@@ -158,6 +158,28 @@ function showDown() {
   scheduleMeasure();   // 提示卡把框往下推
 }
 
+/** 系統帳號（沒有同仁編號）換不到入場券，佈告欄會改跳「請選擇你是誰」→ 在框上方說明原因（框內文字在佈告欄那邊，這裡改不到） */
+export const NO_EMP_NOTE = '這個帳號沒有對應的同仁身分，下面的公告頁不會自動登入；要看、簽公告請改用同仁帳號登入。';
+
+function clearNoEmp() {
+  if (!state || !state.noEmp) return;
+  if (state.noEmp.parentNode) state.noEmp.parentNode.removeChild(state.noEmp);
+  state.noEmp = null;
+  scheduleMeasure();
+}
+
+function showNoEmp() {
+  if (!state || state.noEmp) return;
+  const n = document.createElement('div');
+  n.className = 'card';
+  n.setAttribute('data-role', 'bulletin-no-emp');
+  const manage = !!(state.ctx.can && state.ctx.can('platform.bulletin'));
+  n.textContent = NO_EMP_NOTE + (manage ? '上架與管理公告請用「公告管理」分頁。' : '');
+  state.el.insertBefore(n, state.frame);
+  state.noEmp = n;
+  scheduleMeasure();
+}
+
 /** 叫佈告欄切到目前的公告／歷史區（只在公告、歷史區這兩個分頁；佈告欄舊版會忽略） */
 function sendNav() {
   if (!state || !state.ready || !isBoardTab(state.view) || !state.frame.contentWindow) return;
@@ -174,6 +196,7 @@ function render(viewId) {
   // 公告 ↔ 歷史區：同一頁，不重新載入（免得重新登入），送訊息切換就好
   if (state.src === v.src && state.ready) { sendNav(); return; }
   clearDown();
+  clearNoEmp();
   state.src = v.src;
   state.ready = false;
   state.timer = setTimeout(showDown, LOAD_TIMEOUT_MS); // 佈告欄頁載好會送 dzyb-sso-ready；逾時沒收到就提示
@@ -187,11 +210,14 @@ async function onMessage(e) {
   const frame = state.frame, aud = VIEWS[state.view].aud;
   state.busy = true;
   let ticket = null;
+  let noEmp = false;
   try {
     const r = await state.ctx.api.call('bulletin', 'ssoTicket', { aud });
     if (r && r.ok && r.data && typeof r.data.ticket === 'string') ticket = r.data.ticket;
+    noEmp = aud === 'bulletin' && !!r && !r.ok && ((r.data && r.data.code) || r.code) === 'no_emp';
   } catch (err) { ticket = null; }
   if (state) state.busy = false;
+  if (noEmp && state && state.frame === frame && VIEWS[state.view].aud === aud) showNoEmp();
   // 換券期間切了分頁（iframe 已換頁）就不送，免得把管理券送給一般頁或反過來
   if (state && state.frame === frame && VIEWS[state.view].aud === aud && frame.contentWindow) {
     frame.contentWindow.postMessage({ type: 'dzy-sso', ticket }, BULLETIN_ORIGIN);
@@ -206,7 +232,7 @@ export default {
     frame.setAttribute('data-role', 'bulletin-frame');
     frame.addEventListener('error', () => showDown());
 
-    state = { el, ctx, frame, view: 'board', src: null, ready: false, busy: false, down: null, timer: null, look: '', size: null, raf: 0, watch: null };
+    state = { el, ctx, frame, view: 'board', src: null, ready: false, busy: false, down: null, noEmp: null, timer: null, look: '', size: null, raf: 0, watch: null };
     state.offFz = bindFrameFz(frame, BULLETIN_ORIGIN);   // 字體大小（2026-12-04）：切換時送 {type:'dzy-fz', fz}
     window.addEventListener('message', onMessage);
     if (isDryRunPage()) el.appendChild(dryRunWarn());

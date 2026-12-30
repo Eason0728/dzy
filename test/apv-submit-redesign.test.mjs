@@ -121,5 +121,14 @@ const mroute = (steps) => ({ steps, handler: 'fin', matrix });
   ok(!/\b(2000|5000|10000|9000|8000|3000)\b/.test(fe), 'route-card.js 沒有內建級距數字');
 }
 
+// 2026-12-30 驗收 C2：系統帳號「送出」停用；同仁、DZY 編號的管理角色、沒帶角色的照舊
+{
+  const { cannotSend } = await import('../modules/approvals/views/submit.js');
+  ok(cannotSend({ role: 'admin', username: 'BOSS' }) && cannotSend({ role: 'accountant' }), '系統帳號：停用');
+  ok(!cannotSend({ role: 'staff', username: 'DZY001' }) && !cannotSend({ role: 'admin', username: 'dzy940' }) && !cannotSend({ username: 'x' }) && !cannotSend(null), '同仁、DZY 編號的管理角色、沒角色：不停用');
+  const s = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/submit.js'), 'utf8');
+  ok(/btn\.disabled = noSend \|\| !\(st && st\.canSend\)/.test(s) && /data-role="send-btn"\$\{noSend \? ' disabled/.test(s), '畫面與差旅的狀態更新都吃這個判斷');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

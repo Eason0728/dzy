@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { errorText, unmappedStoreUnits, noPermText, PU_CSS, puTrack } from '../lib.js';
+import { errorText, unmappedStoreUnits, noPermText, PU_CSS, puTrack, storeCodeLabel } from '../lib.js';
 
 export function mountStores(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -46,7 +46,7 @@ export function mountStores(el, ctx) {
       const cur = mapOf[u.code] || '';
       const known = !cur || codes.indexOf(cur) !== -1;
       const opts = ['<option value="">（不對照）</option>']
-        .concat(codes.map((c) => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}</option>`))
+        .concat(codes.map((c) => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(storeCodeLabel(data, c))}</option>`))
         .concat(['<option value="__other__">其他代碼…</option>']).join('');
       return `<div class="pu-st-r" data-role="store-row" data-unit="${esc(u.code)}" data-cur="${esc(cur)}">
         <div class="pu-st-n">${esc(u.name)}</div>
@@ -56,7 +56,7 @@ export function mountStores(el, ctx) {
           <div class="field" data-role="store-other-wrap" hidden><label class="field-label" for="sto-${esc(u.code)}">稽核店別代碼</label>
             <input class="pu-in" id="sto-${esc(u.code)}" type="text" maxlength="32" data-role="store-other" value="${known ? '' : esc(cur)}" placeholder="英數字與 - _"></div>
         </div>
-        <div class="pu-st-s" data-role="store-state">${cur ? `<span class="pu-tag is-ok">${esc(cur)}</span>` : '<span class="pu-tag is-bad">還沒對照</span>'}</div>
+        <div class="pu-st-s" data-role="store-state">${cur ? `<span class="pu-tag is-ok">已對照</span>` : '<span class="pu-tag is-bad">還沒對照</span>'}</div>
         <div class="pu-st-a"><button type="button" class="btn btn-primary" data-act="save" data-unit="${esc(u.code)}" hidden>儲存</button></div>
       </div>`;
     }).join('');

@@ -65,7 +65,7 @@ export function mountEx(el, ctx) {
     return `<div class="pu-ex-r${st.dim ? ' is-dim' : ''}${act ? ' has-act' : ''}" data-role="ex-item" data-ex="${esc(x.ex_id)}" data-status="${esc(x.status)}">
         <div class="pu-c-who"><b>${esc(x.name || '')}</b><span class="pu-sub">${esc(x.emp_no)}</span></div>
         <div class="pu-c-perm">${modeTag}<span>${esc(featureName(x.perm, allUnits(), payStores))}</span></div>
-        <div class="pu-c-note"><span>${esc(x.note)}</span><span class="pu-sub">建立者：${esc(x.created_by)}${x.created_at ? `（${esc(String(x.created_at).slice(0, 10))}）` : ''}</span></div>
+        <div class="pu-c-note"><span>${esc(x.note)}</span><span class="pu-sub">建立者：${esc(x.created_by_name || x.created_by)}${x.created_at ? `（${esc(String(x.created_at).slice(0, 10))}）` : ''}</span></div>
         <div class="pu-c-until"><span>${esc(untilText(x.until))}</span>${st.dim ? `<span><span class="pu-tag">${st.text}</span></span>` : (soon ? `<span class="pu-soon">${dl === 0 ? '今天到期' : `剩 ${dl} 天`}</span>` : '')}</div>
         <div class="pu-c-act">${act}</div>
       </div>`;

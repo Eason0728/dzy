@@ -48,7 +48,7 @@ import { reportManifest, OPEN_HOOKS } from './manifest-check.js';
 import { render as renderLogin } from './views/login.js';
 import { sanitizeTabs, pickDynamicView, alertViewId, tabLinkOf, TAB_ID_RE } from './tabs.js';
 import { TODO_GROUPS, groupOf, cleanWhen, taipeiToday, mergeTodos } from './todo.js';
-import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeWhoText, nameRoleText, cleanSubTags, homeDateLong, homeHeadline } from './home-today.js';
+import { HOME_SEGS, cacheEntry, doneBarText, cardState, emptyState, segCounts, segNote, rowShown, homeSections,homeWhoText, nameRoleText, cleanSubTags, homeDateLong, homeHeadline } from './home-today.js';
 import * as alertPrefs from './alert-prefs.js';
 import * as fontSize from './font-size.js';
 import { preloadModules, registerDeviceCache } from './preload.js';
@@ -1591,6 +1591,7 @@ function renderHomeToday() {
   const doneBox = el('div', { class: 'hn2-blk hn2-donebox' });
   const failBox = el('div', { class: 'hn2-failbox' });
   // 手機（2026-12-23 A 版）：深藍底第一句「還有 N 件事要處理」，下面照 已逾期／今天／這週／提醒 分段（已經分好段，不再有篩選鈕）
+  const segNoteEl = el('span', { class: 'hn2-segnote', 'data-role': 'hn-seg-note' });
   let titleEl = null;
   let subEl = null;
   if (mobile) {
@@ -1600,10 +1601,10 @@ function renderHomeToday() {
   const colKids = [el('div', { class: 'hn2-main' }, mobile ? [listEl] : [listEl, el('p', { class: 'hn2-note', text: HOME_FOOT_NOTE })])];
   colKids.push(el('aside', { class: 'hn2-side' }, [loadBox, doneBox, failBox]));
   const root = el('div', { class: mobile ? 'hn2 ma-home' : 'hn2', 'data-role': 'hn-home' }, [
-    mobile ? el('div', { class: 'ma-hero' }, [titleEl, subEl]) : el('div', { class: 'hn2-head' }, [segEl]),
+    mobile ? el('div', { class: 'ma-hero' }, [titleEl, subEl]) : el('div', { class: 'hn2-head' }, [segNoteEl, segEl]),
     el('div', { class: mobile ? 'hn2-cols ma-sheet' : 'hn2-cols' }, colKids)
   ]);
-  homeUi = { root, mobile, cards, secs: new Map(), segEl, listEl, loadBox, doneBox, failBox, titleEl, subEl, filter: mobile ? 'all' : homeFilterKeep, doneOpen: homeDoneOpenKeep };
+  homeUi = { root, mobile, cards, secs: new Map(), segEl, segNoteEl, listEl,loadBox, doneBox, failBox, titleEl, subEl, filter: mobile ? 'all' : homeFilterKeep, doneOpen: homeDoneOpenKeep };
   viewContentEl.appendChild(root);
   layoutHome(root);
 }
@@ -1661,6 +1662,9 @@ function layoutHome(root) {
   const filter = ui.filter;
 
   // 篩選鈕
+  const note = segNote(counts);
+  ui.segNoteEl.textContent = note;
+  ui.segNoteEl.hidden = !note;
   clearChildren(ui.segEl);
   for (const g of HOME_SEGS) {
     const n = counts[g.id];

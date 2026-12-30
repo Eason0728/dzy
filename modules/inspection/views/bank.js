@@ -28,6 +28,12 @@ const TYPE_BY_ROLE = {
 };
 const TYPE_NAME = { score: '0～5 分', critical: '重大缺失', binary: '只有 0 或 5', bonus: '打勾加分', bonus_free: '自由填寫加分', penalty: '勾選扣總分' };
 
+/** 題數前那段字：存過寫版本；沒存過且有題目＝預設題目；沒存過又 0 題（墨竹亭、一悟預設空白）不可寫「顯示的是預設」 */
+export function verText(ver, n) {
+  if (ver) return `目前版本 ${ver}`;
+  return n ? '尚未存過（顯示的是預設）' : '尚未存過，這個品牌還沒有題目';
+}
+
 /** 一題的「給分方式」一行字（平常只看這個；點開才是下拉） */
 export function typeText(it) {
   const p = Number(it.points) || 0;
@@ -198,7 +204,7 @@ export function mountBank(el, ctx) {
     el.innerHTML = `<div class="ipx-root ipb-root" data-role="ipb-root">
       <div class="ipx-bar ipb-bar">
         <span class="ipx-selw"><select class="ipx-sel" data-role="brand" aria-label="品牌">${brands.map((b) => `<option value="${esc(b.brand)}"${b.brand === brand ? ' selected' : ''}>${esc(b.brand_name)}</option>`).join('')}</select></span>
-        <span class="ipb-ver">${ver ? `目前版本 ${esc(ver)}` : '尚未存過（顯示的是預設）'}・共 ${n} 題</span>
+        <span class="ipb-ver">${esc(verText(ver, n))}・共 ${n} 題</span>
         <div class="ipb-act"><span class="ipb-dirty${dirty ? ' is-on' : ''}" data-role="dirty">${dirty ? '有改動還沒存' : '沒有未存的改動'}</span>
           <button type="button" class="btn" data-act="reload">放棄改動</button><button type="button" class="btn btn-primary" data-act="save">存檔</button></div>
       </div>

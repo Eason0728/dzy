@@ -224,6 +224,7 @@
 :root[data-ui="new"] .hn2 [hidden] { display: none !important; }
 :root[data-ui="new"] .hn2-head { display: flex; justify-content: flex-end; margin: 2px 0 6px; }
 :root[data-ui="new"] .hn2-who { display: none; }
+:root[data-ui="new"] .hn2-segnote { align-self: center; margin-right: 10px; color: var(--muted); font-size: var(--fs-sm); }
 :root[data-ui="new"] .hn2-seg {
   display: flex;
   flex-wrap: wrap;                 /* 特大字級放不下時整顆鈕換到第二排，單顆鈕內不折行 */

@@ -48,6 +48,25 @@ await at('營運稽核 badge/alerts：staff 店長有 auditScope 陣列 → 不�
   assert.notEqual(alerts, null);
 });
 
+// 2026-12-30 驗收 3：首頁要列「本月還沒稽核」的店（同總覽「還沒做」），不可以顯示沒有待辦
+await at('營運稽核 alerts/badge：能填的人看得到本月還沒稽核的店；已稽核、本月不稽核的不列', async () => {
+  const month = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7);
+  const recs = [{ store: 'sxl-gf', month, status: '已稽核', record_key: 'k1', pass_rate: 100 }, { store: 'mala-mc', month, status: '輪休', record_key: 'k2' }];
+  const ctx = Object.assign(mkCtx({}, 'all', [], recs), { can: (p) => p === 'audit.read' || p === 'audit.write' });
+  const rows = await opsIndex.alerts(ctx);
+  assert.deepEqual(rows.map((r) => [r.text, r.view, r.params]), [[`央廚：${Number(month.slice(5))} 月還沒稽核`, 'fill', { store: 'ck', month }]]);
+  assert.equal(await opsIndex.badge(ctx), 1);
+});
+await at('營運稽核 alerts：不能填的人（只能看）不多列，只有追蹤項目（跟以前一樣）', async () => {
+  const ctx = Object.assign(mkCtx({}, 'all'), { can: (p) => p === 'audit.read' });
+  assert.deepEqual(await opsIndex.alerts(ctx), []);
+  assert.equal(await opsIndex.badge(ctx), 0);
+});
+await at('營運稽核 alerts：店長範圍以外的店不列', async () => {
+  const ctx = Object.assign(mkCtx({}, ['mala-mc']), { can: (p) => p === 'audit.read.own' || p === 'audit.write' });
+  assert.deepEqual((await opsIndex.alerts(ctx)).map((r) => r.params.store), ['mala-mc']);
+});
+
 // 區督導沒負責任何區（後端 auditScope＝[]）：總覽／報告／異常分析顯示「目前沒有負責的門市」，不是空白清單
 function fakeDoc() {
   const mk = (tag) => ({ tagName: tag, className: '', _text: '', children: [], attrs: {},

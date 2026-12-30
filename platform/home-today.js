@@ -147,6 +147,12 @@ export function segCounts(rows) {
   return n;
 }
 
+/** 「提醒」只算在「全部」裡 → 三段加起來不等於全部時，鈕旁寫明差的是什麼；沒差回空字串 */
+export function segNote(counts) {
+  const n = counts.all - counts.overdue - counts.today - counts.week;
+  return n > 0 ? `「全部」另含提醒 ${n} 件` : '';
+}
+
 /** 這一行在目前的篩選下要不要顯示 */
 export function rowShown(group, seg) {
   return seg === 'all' || !seg || group === seg;

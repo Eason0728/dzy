@@ -538,5 +538,14 @@ for (const [noted, want] of [[true, '謝謝，已通知管理人員'], [false, '
   ok((await mod.alerts(mk({ ok: false, error: 'boom' }))) === null && (await mod.alerts(mk(null))) === null, 'alerts：讀不到＝null（殼顯示算不出來）');
 }
 
+// 2026-12-30 驗收 C2：圓鈕不可蓋住表格最右欄太多；捲到底時要落在內容區下緣留白裡
+{
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const fab = /\.aih-fab \{([\s\S]*?)\}/.exec(fs.readFileSync(path.join(root, 'platform/helper/helper.css'), 'utf8'))[1];
+  const px = (k) => Number(new RegExp(`(?:^|[\\s;])${k}:\\s*(\\d+)px`).exec(fab)[1]);
+  const pad = Number(/\.app-main \.page \{ padding: \d+px \d+px (\d+)px; \}/.exec(fs.readFileSync(path.join(root, 'platform/css/ui-new.css'), 'utf8'))[1]);
+  ok(px('width') === 48 && px('height') === 48 && px('right') === 10 && px('bottom') + px('height') <= pad, '小幫手圓鈕 48px 靠邊，高度落在內容區下緣留白內', [px('width'), px('right'), px('bottom'), pad]);
+}
+
 console.log(`\n${passed} 項通過、${failed} 項失敗`);
 process.exit(failed ? 1 : 0);

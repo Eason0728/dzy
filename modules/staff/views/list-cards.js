@@ -105,9 +105,12 @@ export const STAFF_CSS = `
 
 /* ---- 手機（≤860px）：搜尋、標籤、黃色卡（最多 2 位）、一人一張卡；點卡開全螢幕面板 ---- */
 @media (max-width: 860px){
-  .stf-desk{display:none}
   .stf-sp,.stf-orgtools{display:none}
-  .stf-bar{flex-wrap:nowrap}
+  /* 品牌／單位下拉放第二列（第一列搜尋＋新增；::before 是換列用的空格子） */
+  .stf-bar{row-gap:4px}
+  .stf-bar::before{content:"";order:1;flex:0 0 100%;height:0}
+  .stf-selw.stf-desk{display:inline-flex;order:2;flex:1 1 0}
+  .stf-selw.stf-desk .stf-sel{width:100%}
   .stf-searchw{flex:1 1 0;width:auto}
   .stf-add{flex:0 0 auto;padding:0 14px}
   .stf-pi{flex-wrap:wrap;gap:6px 10px;padding:10px 12px}

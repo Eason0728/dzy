@@ -376,8 +376,14 @@ function apvEnter_(token) {
 
 function apvName_(c, emp) {
   if (emp === 'system') return '系統';
-  var p = c.byEmp[emp];
-  return p ? p.name : emp;
+  // byEmp 是一般物件：'constructor'、'__proto__' 這類名字要擋掉（會查到內建屬性）
+  if (Object.prototype.hasOwnProperty.call(c.byEmp, emp)) return c.byEmp[emp].name;
+  // 沒有同仁身分的帳號（紀錄裡存的是帳號代碼 u001…）→ 帳號的顯示名稱；查不到回原編號
+  if (/^u\d+$/.test(String(emp))) {
+    if (!c.userNames) c.userNames = readUsersRows_().reduce(function (m, r) { m[String(r[AUTH_USERS_COL.id])] = apvStr_(r[AUTH_USERS_COL.name]); return m; }, {});
+    if (c.userNames[emp]) return c.userNames[emp];
+  }
+  return emp;
 }
 function apvUnitName_(c, unit) { return c.org.unit[unit] ? c.org.unit[unit].name : unit; }
 
@@ -851,8 +857,7 @@ function apvThrLogView_(c) {
     : [];
   var log = spend.slice(-20).reverse().map(function (r) {
     var by = apvStr_(r.o.actor);
-    // byEmp 是一般物件：'constructor'、'__proto__' 這類名字不能拿去查（會查到內建屬性），查不到一律回原編號，與 apvName_ 相同
-    var name = (by === 'system' || Object.prototype.hasOwnProperty.call(c.byEmp, by)) ? apvName_(c, by) : by;
+    var name = apvName_(c, by);
     var at = Number(r.o.at);
     return { at: isFinite(at) ? at : 0, by: by, by_name: String(name), before: apvThrLogSide_(r.o.before_json), after: apvThrLogSide_(r.o.after_json) };
   });
