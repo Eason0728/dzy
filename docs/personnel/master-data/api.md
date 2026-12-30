@@ -269,10 +269,11 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - **F5**：`clockRosterApply_` 收到空 `rows` 而該店已有 confirmed 對照 → `{ok:false, code:'empty_roster'}`，不套用。
 - **F6**：`clockOutboxDone_` add 成功結果若帶 `active:false`，對照照實寫 `roster_active=FALSE`（進 `home_stopped`）。
 - **AP 自動接上同名打卡帳號（2026-12-30）**：沒有 confirmed 對照的人不進考勤核定名單。兩條路，比對規則都在 `clkAutoPairCheck_`：
-  - 非調店的 `add` 單撞 `duplicate_name`（同仁名單新增、總部「在主店建打卡帳號」）：撿單帶 `adopt:true`，同步員重讀該店 `svc_roster`、把同名列放進 `result.roster`。名冊恰好一個在職同名、非支援帳號（沒有 `src_*`）、同仁名單同名的那位就是這張單的人、且過得了下面的規則 → 單子 `done`、主店 confirmed 對照、staff_log `map_auto`。新建的列 `source=name_match`、`confirmed_by`＝`CLK_AUTO_PAIR_BY`；原本待確認的本人那一列改生效、`source` 不變；本來就生效給本人的只確保是主店、來源與確認人不變。不行 → 照舊 `failed`，原因附在 `last_error`。沒帶 `roster`（舊同步員）＝照舊。名冊讀不到＝`dup_roster_unread`（暫時性，自動重試）。
+  - 非調店的 `add` 單撞 `duplicate_name`（同仁名單新增、總部「在主店建打卡帳號」）：撿單帶 `adopt:true`，同步員重讀該店 `svc_roster`、把同名列放進 `result.roster`。名冊恰好一個在職同名、非支援帳號（沒有 `src_*`）、同仁名單同名的那位就是這張單的人、且過得了下面的規則 → 單子 `done`、主店 confirmed 對照、staff_log `map_auto`。新建的列 `source=name_match`、`confirmed_by`＝`CLK_AUTO_PAIR_BY`；原本待確認的本人那一列改生效、`source` 不變；本來就生效給本人的只確保是主店、來源與確認人不變。不行 → 照舊 `failed`，原因附在 `last_error`（超過 200 字時先截打卡端訊息、保留原因）。沒帶 `roster`（舊同步員）＝照舊。名冊讀不到＝`dup_roster_unread`（暫時性，自動重試）。
   - **調店單不自動接**（`clkAfterConfirm_` 開的 `add` 單：有 `demote_old`、沒有 `uid`）：撿單不帶 `adopt`、平台收到 `roster` 也不看；撞同名一律 `failed`、不動任何對照、不問調店題。`clockAlerts.outbox_failed` 這種單多 `transfer:true`，畫面沿用「重試不會成功，請到打卡對照」的說明。
   - 排班頁新增同仁：營運系統呼叫 `svcStoreHireLink`（契約 fixture `rules.hire_link`，金鑰 `STORE_SVC_KEY`，寫入、冪等）。回 `linked`（已對上）、`not_found`（沒有同名在職的人）或 `review`（帶原因代碼）。另外不對主管職（門市店長以上、辦公室督導以上、總部總監以上）。
-  - 規則：這家店打卡啟用中；全名單在職（沒停用、離職日在今天之後或沒登記）同名恰好一位、狀態 active／unclaimed、單位是這家店的單位；帳號沒對給別人、沒有被退回的同一列、沒有未完成的停用單；本人在這家店沒有別的未退回對照、沒有別家主店。本店這一列本來就生效給本人時回已對上，但別家另有主店而本店這列是支援時不算（原因 `has_home`、不升主店）。
+  - 規則：這家店打卡啟用中；全名單在職（沒停用、離職日在今天之後或沒登記）同名恰好一位、狀態 active／unclaimed、單位是這家店的單位；帳號沒對給別人、沒有被退回的同一列、沒有未完成的停用單；本人在這家店沒有別的未退回對照、沒有別家主店、別家沒有未結束的 `add` 單。本店這一列本來就生效給本人主店時回已對上；本店這列是支援時，要沒有別家主店（`has_home`）、沒有別家未結束的 `add` 單（`other_add`）、該帳號沒有未完成的停用單（`job_open`）才算已對上（才升主店）。
+  - 別家未結束的 `add` 單＝`done`／`cancelled` 以外（`pending`、`running`、`failed`；失敗單還能按重試）。建打卡回填不擋跨店主店，所以由自動接這邊先讓：總部讓那張單完成（本店就有別家主店，維持人工處理）或結案之後，才可能自動接。新同仁的一般 `add` 單只在建立同仁時開；之後開的 `add` 單（調店、在主店建打卡帳號）成功時會把別家主店降為支援，所以不會出現兩個主店。
   - 總部用「排除候選」排掉的打卡帳號（`CLOCK_MAP_STATE.excluded`，記法「店代碼:打卡編號」）是整個帳號排除：兩條路都不自動接（原因 `excluded`）。本來就生效給本人的對照不受影響。
   - 排除清單讀壞（`CLOCK_MAP_STATE` 有值但不是 JSON 物件，或 `excluded` 有值但不是陣列）：兩條路都不自動接（原因 `state_unreadable`），新增同仁照常。沒有這個屬性、空字串、沒有 `excluded`、`excluded` 為 null＝沒有排除。
   - 不自動接的維持原本做法：排班頁提示找總部（或先建同仁名單）、`add` 單留在失敗清單由總部處理。被「排除候選」的帳號，「建立打卡對照」不會列出。

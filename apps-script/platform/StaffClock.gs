@@ -1559,7 +1559,7 @@ var CLK_AUTO_PAIR_MGR_RANK = { store: 3, office: 2, hq: 2 };   // 排班頁那�
 var CLK_AUTO_PAIR_WHY = {
   not_found: '同仁名單沒有同名的在職同仁', ambiguous: '同名兩位以上', not_active: '這位同仁還沒審核通過', other_unit: '同名的同仁不在這家店的單位（含跨品牌）',
   account_taken: '這個打卡帳號已經對給別人或被退回過', has_account: '這位同仁在這家店已經有別的打卡對照',
-  has_home: '這位同仁已經有別家主店', job_open: '這個打卡帳號有還沒完成的停用單', store_disabled: '這家店已停用打卡', manager: '主管職要由總部確認',
+  has_home: '這位同仁已經有別家主店', other_add: '這位同仁在別家還有沒完成的建打卡單', job_open: '這個打卡帳號有還沒完成的停用單', store_disabled: '這家店已停用打卡', manager: '主管職要由總部確認',
   support_account: '那個帳號是別家店來支援的', excluded: '這個打卡帳號被總部排除過', state_unreadable: '排除清單讀不出來', bad_input: '資料格式不對', staff_changed: '這位同仁已停用、離職或改名'
 };
 
@@ -1606,7 +1606,12 @@ function clkAutoPairCheck_(o) {
   if (row && (row.emp_no !== s.emp || row.state === 'rejected')) return no('account_taken');
   // 本人在別家已有主店：本店這列就算是他自己的支援對照也不算「已對上」，接下去會變兩個主店
   var hasHome = maps.some(function (m) { return m.emp_no === s.emp && m.store_code !== store && m.state === 'confirmed' && m.role === 'home'; });
-  if (row && row.state === 'confirmed' && (row.role === 'home' || !hasHome)) return { ok: true, emp_no: s.emp, row: row, already: true };
+  var jobs = clkJobs_();
+  // 別家的 add 單只要沒結束（done／cancelled 以外；failed 還能重試）就可能再建出那一家的主店，回填端不擋跨店 → 這裡先不接
+  var otherAdd = jobs.some(function (j) { return j.kind === 'add' && j.emp_no === s.emp && j.store_code !== store && j.state !== 'done' && j.state !== 'cancelled'; });
+  var offOpen = jobs.some(function (j) { return j.kind === 'deactivate' && j.store_code === store && j.emp_id === eid && CLK_OPEN_STATES.indexOf(j.state) !== -1; });
+  // 本店支援對照要算「已對上」（會升主店）也得過這三關
+  if (row && row.state === 'confirmed' && (row.role === 'home' || !(hasHome || otherAdd || offOpen))) return { ok: true, emp_no: s.emp, row: row, already: true };
   // 總部在「打卡對照」按過「排除候選」的打卡帳號（TEST、錯字；記法「店代碼:打卡編號」）：整個帳號不自動接
   var excluded = clkAutoPairExcluded_();
   if (!excluded) return no('state_unreadable');
@@ -1617,7 +1622,8 @@ function clkAutoPairCheck_(o) {
   }
   if (maps.some(function (m) { return m.emp_no === s.emp && m.store_code === store && m.emp_id !== eid && m.state !== 'rejected'; })) return no('has_account');
   if (hasHome) return no('has_home');
-  if (clkJobs_().some(function (j) { return j.kind === 'deactivate' && j.store_code === store && j.emp_id === eid && CLK_OPEN_STATES.indexOf(j.state) !== -1; })) return no('job_open');
+  if (otherAdd) return no('other_add');
+  if (offOpen) return no('job_open');
   return { ok: true, emp_no: s.emp, row: row, already: false };
 }
 
@@ -1693,8 +1699,9 @@ function clockOutboxDone_(job_id, result, now) {
     var adopted = null;
     if (j.kind === 'add' && !clkIsTransferAdd_(ex) && result.ok !== true && stfStr_(result.error) === 'duplicate_name' && Array.isArray(result.roster)) {
       adopted = clkAdoptDup_(j, result.roster, d);
+      var why = '（沒有自動接上：' + (CLK_AUTO_PAIR_WHY[adopted.reason] || adopted.reason) + '）';   // last_error 只留 200 字：原因要留住，先截打卡端訊息
       result = adopted.ok ? { ok: true, emp_id: adopted.emp_id, active: true }
-        : { ok: false, error: 'duplicate_name', message: stfStr_(result.message) + '（沒有自動接上：' + (CLK_AUTO_PAIR_WHY[adopted.reason] || adopted.reason) + '）' };
+        : { ok: false, error: 'duplicate_name', message: stfStr_(result.message).slice(0, 200 - 'duplicate_name：'.length - why.length) + why };
     }
     if (result.ok === true) {
       var maps = clkMaps_();

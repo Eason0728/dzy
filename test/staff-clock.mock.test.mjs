@@ -2808,6 +2808,78 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const x = setup('接上戊'); x.props.CLOCK_MAP_STATE = raw;
     ok(x.run(one).data.state === 'done', 'AP 排除清單（' + label + '）＝沒有排除 → 照常接上', x.job());
   });
+  // ---- 兩個主店的順序矩陣（本店 B＝mztjs，別家 A＝mztgf）----
+  const homes = (x) => mapOf(x, x.emp).filter((m) => m.state === 'confirmed' && m.role === 'home').map((m) => m.store_code);
+  const KINDS = { '一般新增單': { uid: 'u1' }, '在主店建帳號單': { uid: 'u1', demote_old: true }, '調店單': { demote_old: true } };
+  const moveToB = (x) => { setStaff(x, x.emp, 'unit', 'mzt-js'); };
+  const enqueue = (x, kind, store, eid, expect) => x.sb.clkEnqueue_({ kind, emp_no: x.emp, store_code: store, emp_id: eid || '', name: '接上戊',
+    expect: Object.assign({ emp_no: x.emp, store_code: store }, expect) }, new Date(), {}).job_id;
+  const cancel = (x, id) => { x.sb.clockOutboxDone_(id, { ok: false, error: 'not_found' }, nowT(1)); return post(x.sb, 'clockOutboxCancel', { job_id: id }, x.tok).ok; };
+  const toState = (x, id, state, okResult) => {
+    if (state === 'running') x.sb.clockOutboxClaim_(nowT(1));
+    if (state === 'failed') x.sb.clockOutboxDone_(id, { ok: false, error: 'not_found' }, nowT(1));
+    if (state === 'done') x.sb.clockOutboxDone_(id, okResult, nowT(1));
+    if (state === 'cancelled') cancel(x, id);
+  };
+  const jobById = (x, id) => jobs(x).find((j) => j.job_id === id);
+  // 本店走排班（A 路）或本店 add 單撞名（B 路）
+  const tryB = (x, path) => {
+    if (path === '排班') { const r = x.sb.clkHireLink_({ store: 'mztjs', emp_id: 'J09', name: '接上戊', by: '' }, new Date()); return { state: r.data.state, reason: r.data.reason || '' }; }
+    const ah = post(x.sb, 'clockAddHome', { emp_no: x.emp }, x.tok);
+    x.sb.clockOutboxDone_(ah.data.job_id, DUP([R('J09', '接上戊')]), nowT(2));
+    const j = jobById(x, ah.data.job_id);
+    return { state: j.state === 'done' ? 'linked' : j.state, reason: j.last_error };
+  };
+  const want = (path, got, exp) => exp === 'linked' ? got.state === 'linked'
+    : got.state === (path === '排班' ? 'review' : 'failed') && got.reason.indexOf(path === '排班' ? exp : { other_add: '別家還有沒完成的建打卡單', has_home: '別家主店' }[exp]) !== -1;
+  const fresh2 = () => { const x = setup('接上戊'); cancel(x, x.jobId); return x; };
+  ['排班', 'add 單'].forEach((path) => {
+    Object.keys(KINDS).forEach((kind) => {
+      [['pending', 'other_add'], ['running', 'other_add'], ['failed', 'other_add'], ['done', 'has_home'], ['cancelled', 'linked']].forEach(([state, exp]) => {
+        const x = fresh2();
+        const id = enqueue(x, 'add', 'mztgf', '', KINDS[kind]);
+        toState(x, id, state, { ok: true, emp_id: 'E09' });
+        moveToB(x);
+        const got = tryB(x, path);
+        ok(jobById(x, id).state === state && want(path, got, exp) && homes(x).length <= 1, 'AP ★矩陣 別家' + kind + '×' + state + '×本店' + path + ' → ' + exp, { got, homes: homes(x), a: jobById(x, id) });
+        // 之後別家那張單才成功（failed 按重試、pending／running 直接回填）：任何順序都只有一個主店，帳號有對照、不默默遺失
+        if (state === 'failed') post(x.sb, 'clockOutboxRetry', { job_id: id }, x.tok);
+        x.sb.clockOutboxDone_(id, { ok: true, emp_id: 'E09' }, nowT(9));
+        const late = state !== 'cancelled' && state !== 'done';
+        ok(homes(x).length === 1 && (!late || (homes(x)[0] === 'mztgf' && jobById(x, id).state === 'done')), 'AP ★矩陣 別家' + kind + '×' + state + '×本店' + path + ' 之後舊單成功 → 仍只有一個主店', { homes: homes(x), maps: mapOf(x, x.emp) });
+      });
+    });
+    [['home', 'has_home'], ['support', 'linked']].forEach(([role, exp]) => {
+      ['pending', 'running', 'failed', 'done', 'cancelled'].forEach((state) => {
+        const x = fresh2(); giveMap(x, x.emp, 'mztgf', 'E09', role);
+        const id = enqueue(x, 'deactivate', 'mztgf', 'E09', { map: 'mztgf:E09', state: 'confirmed', staff: 'active' });
+        toState(x, id, state, { ok: true });
+        moveToB(x);
+        const got = tryB(x, path);
+        ok(jobById(x, id).state === state && want(path, got, exp) && homes(x).length === 1, 'AP ★矩陣 別家停用單（' + role + '）×' + state + '×本店' + path + ' → ' + exp, { got, homes: homes(x), a: jobById(x, id) });
+      });
+    });
+  });
+  // 審查情境原樣：A 店新增單未完成 → 改到 B 店 → 排班頁新增 → A 店單才回填
+  const rv = setup('接上戊'); setStaff(rv, rv.emp, 'unit', 'mzt-js'); rv.sb.clkAfterConfirm_(rv.emp, 'mzt-gf', 'mzt-js', 'tester');
+  rv.sb.clockOutboxClaim_(nowT(1));
+  const rvLink = rv.sb.clkHireLink_({ store: 'mztjs', emp_id: 'J09', name: '接上戊', by: '' }, new Date());
+  rv.sb.clockOutboxDone_(rv.jobId, { ok: true, emp_id: 'E09' }, nowT(2));
+  ok(rvLink.data.reason === 'other_add' && homes(rv).join() === 'mztgf', 'AP ★A 店舊單晚回填 → 只有一個主店', { rvLink, maps: mapOf(rv, rv.emp) });
+  // 本店支援對照＋該帳號有沒完成的停用單 → 不升主店
+  ['pending', 'running'].forEach((state) => {
+    const x = setup('接上戊'); giveMap(x, x.emp, 'mztgf', 'E09', 'support');
+    const id = enqueue(x, 'deactivate', 'mztgf', 'E09', { map: 'mztgf:E09', state: 'confirmed', staff: 'active' });
+    if (state === 'running') setCell(x, 'clock_outbox', jobs(x).findIndex((j) => j.job_id === id), 'state', 'running');
+    const before = JSON.stringify(maps(x));
+    const link = x.sb.clkHireLink_({ store: 'mztgf', emp_id: 'E09', name: '接上戊', by: '' }, new Date());
+    x.sb.clockOutboxDone_(x.jobId, DUP(one), nowT(2));
+    ok(link.data.reason === 'job_open' && x.job().state === 'failed' && x.job().last_error.indexOf('停用單') !== -1 && JSON.stringify(maps(x)) === before, 'AP ★支援對照＋停用單 ' + state + ' → 不升主店', { link, job: x.job(), maps: mapOf(x, x.emp) });
+  });
+  // 上游訊息很長：自動接失敗的原因要留得住
+  const lg = setup('接上戊'); lg.sb.clockOutboxClaim_(nowT(1));
+  lg.sb.clockOutboxDone_(lg.jobId, { ok: false, error: 'duplicate_name', message: '上'.repeat(300), roster: [R('E09', '接上戊'), R('E10', '接上戊')] }, nowT(2));
+  ok(lg.job().last_error.length === 200 && lg.job().last_error.indexOf('duplicate_name：上') === 0 && lg.job().last_error.endsWith('（沒有自動接上：同名兩位以上）'), 'AP ★長訊息先截上游、保留原因', lg.job().last_error);
   // 讀不到名冊的暫時性錯誤：會自動重試，不是永久失敗
   const w = setup('接上辛'); w.sb.clockOutboxClaim_(nowT(1));
   w.sb.clockOutboxDone_(w.jobId, { ok: false, error: 'dup_roster_unread', message: '打卡名冊已有同名帳號，但名冊這次讀不到' }, nowT(2));
