@@ -612,10 +612,10 @@ const yearData = () => ({
   ]
 });
 const pendText = (root, store) => textOf(findAll(byAttr(root, 'data-role', 'au-pending'), (n) => hasCls(n, 'au-pi') && n.getAttribute('data-store') === store)[0]);
-async function opsAlertTexts() {
+async function opsAlertTexts(can) {
   const mod = (await import('../modules/audit-ops/index.js')).default;
   reset();
-  const { ctx } = makeCtx({ getAll: { ok: true, data: yearData() } });
+  const { ctx } = makeCtx({ getAll: { ok: true, data: yearData() } }, can);
   return (await mod.alerts(ctx)).map((a) => a.text);
 }
 
@@ -624,10 +624,16 @@ await at('跨年：2027-01-15 上次是 2026-12 → 「還沒做」清單與首�
   const { root, un } = await mountWith(mountOps, yearData());
   assert.match(pendText(root, 'a'), /上次 2026 年 12 月 · 85 分/);
   un();
-  assert.deepEqual(await opsAlertTexts(), [
+  const track = [
     '測試一店：追蹤清單還有 1 項未完成（2026 年 12 月稽核）',
     '測試二店：追蹤清單還有 1 項未完成（1 月稽核）'
-  ]);
+  ];
+  // 只能看、不能填的人：整份待辦就是這兩條追蹤
+  assert.deepEqual(await opsAlertTexts(readOnly), track);
+  // 能填的人：追蹤那兩條一樣帶對年份；其餘若有，只能是「本月（1 月）還沒稽核」（PR 357 加的提醒，本月不帶年）
+  const all = await opsAlertTexts();
+  assert.deepEqual(all.filter((t) => t.includes('追蹤清單')), track);
+  all.filter((t) => !t.includes('追蹤清單')).forEach((t) => assert.match(t, /^測試.店：1 月還沒稽核$/));
 });
 
 await at('跨年：上次是 2027-01、本月 2027-02 → 「還沒做」清單不帶年', async () => {
