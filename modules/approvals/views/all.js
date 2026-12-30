@@ -10,10 +10,17 @@
 import { mountCardList } from '../list-view.js';
 import { TYPES, TYPE_LABEL, STATUS, toCsv, errText, money, unitLabel } from '../lib.js';
 
-/** 單位當月總表的 HTML。data＝後端回的 {month, units, total}；open＝展開中的單位代碼 Set */
-export function unitSummaryHtml(data, open, esc, fmtDate) {
+/**
+ * 單位當月總表的 HTML。data＝後端回的 {month, units, total}；open＝展開中的單位代碼 Set；org＝orgOptions 的 data（讀不到＝照後端順序）。
+ * 兩種筆數都 0 的單位不列。品牌順序照單位主檔的品牌清單，同品牌內辦公室／總部在前、門市照後端給的主檔順序；對不到品牌的排最後。
+ */
+export function unitSummaryHtml(data, open, esc, fmtDate, org) {
   const head = `<div class="apl-sec">單位當月總表（${esc(data.month)}）</div>`;
-  if (!data.units.length) return `${head}<p class="apl-none">這個月沒有費用請款或請購的單</p>`;
+  const brands = ((org && org.brands) || []).map((b) => b.name);
+  const office = new Set(((org && org.units) || []).filter((u) => u.ladder === 'office' || u.ladder === 'hq').map((u) => u.code));
+  const key = (u) => { const i = brands.indexOf(u.brand_name); return (i === -1 ? brands.length : i) * 2 + (office.has(u.unit) ? 0 : 1); };
+  const units = data.units.filter((u) => u.done_count > 0 || u.pending_count > 0).sort((a, b) => key(a) - key(b));
+  if (!units.length) return `${head}<p class="apl-none">這個月沒有費用請款或請購的單</p>`;
   const nums = (t) => `<td>${t.done_count}</td><td>${money(t.done_amount)}</td><td>${t.pending_count}</td><td>${money(t.pending_amount)}</td>`;
   const item = (f) => {
     const done = f.status === 'done';
@@ -21,17 +28,12 @@ export function unitSummaryHtml(data, open, esc, fmtDate) {
     const amt = `<td>${f.amount === null ? '—' : money(f.amount)}</td>`;
     return `<tr data-role="apv-unitsum-item"><td>${esc(f.id)}　${esc(f.sender_name)}<br><small>${esc(sub)}</small></td><td></td>${done ? amt : '<td></td>'}<td></td>${done ? '<td></td>' : amt}</tr>`;
   };
-  // 沒有單的單位只寫名字，不做成點了沒反應的按鈕
-  const name = (u) => {
-    const label = esc(unitLabel(u) || '未設單位');
-    return u.forms.length ? `<button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${label}</button>` : `　${label}`;
-  };
-  const rows = data.units.map((u) => `<tr data-role="apv-unitsum-unit"><td>${name(u)}</td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
+  const rows = units.map((u) => `<tr data-role="apv-unitsum-unit"><td><button type="button" class="apl-link" style="min-height:44px" data-unit="${esc(u.unit)}" aria-expanded="${open.has(u.unit)}">${open.has(u.unit) ? '▾' : '▸'} ${esc(unitLabel(u) || '未設單位')}</button></td>${nums(u)}</tr>${open.has(u.unit) ? u.forms.map(item).join('') : ''}`).join('');
   // 數字靠右、不折行；手機讓單位名與表頭換行，但中文詞不拆字（表頭只在 <wbr> 換行），放不下就在框內橫向捲
   const css = '<style>.apl-unitsum tr>*+*{text-align:right}@media (max-width:860px){.apl-unitsum{min-width:0}.apl-unitsum th,.apl-unitsum td{padding:8px 5px}.apl-unitsum th,.apl-unitsum td:first-child{white-space:normal;word-break:keep-all}.apl-unitsum .apl-link{white-space:normal;text-align:left}}</style>';
   return `${head}${css}<div class="table-wrap"><table class="table apl-unitsum" data-role="apv-unitsum-table"><thead><tr><th>單位</th><th>已處理<wbr>筆數</th><th>已處理<wbr>金額</th><th>尚未處理<wbr>筆數</th><th>尚未處理<wbr>金額</th></tr></thead><tbody>${rows}<tr data-role="apv-unitsum-total"><th>全集團合計</th>${nums(data.total)}</tr></tbody></table></div>
     ${data.total.no_amount ? `<p class="apl-none" data-role="apv-unitsum-warn">有 ${data.total.no_amount} 筆單沒有金額，沒有計入總額，請點單位查看。</p>` : ''}
-    <p class="apl-none"><small>總表只看月份，不受上方種類、狀態篩選與搜尋影響。單位＝費用歸屬單位（沒填就是送件人單位）。啟用中的單位都列出。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
+    <p class="apl-none"><small>總表只看月份，不受上方種類、狀態篩選與搜尋影響。單位＝費用歸屬單位（沒填就是送件人單位）。只列當月有單的單位，同品牌排在一起。尚未處理依送件日歸月，只算你在這一頁看得到的單（承辦部門看不到還在簽核中的單）。</small></p>`;
 }
 
 export function downloadCsv(text, filename) {
@@ -52,19 +54,23 @@ export function mountAll(el, ctx) {
   const typeOpts = ['<option value="">全部種類</option>'].concat(TYPES.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`)).join('');
 
   // ── 單位當月總表：開著的時候，清單每重讀一次（換月份、改派、作廢）就跟著重讀 ──
-  let slot = null, host = null, on = false, seq = 0, data = null;
+  let slot = null, host = null, on = false, seq = 0, data = null, org = null;
   const open = new Set();
   const paint = (html) => { slot.innerHTML = html; host.setExtra(0); };
   const note = (text) => paint(`<p class="apl-none" data-role="apv-unitsum-note">${esc(text)}</p>`);
-  const draw = () => paint(unitSummaryHtml(data, open, esc, ctx.fmt.date));
+  const draw = () => paint(unitSummaryHtml(data, open, esc, ctx.fmt.date, org));
+  // 品牌順序與單位類型（排序用）；讀不到不擋總表，下次重讀再試
+  const loadOrg = async () => { try { const o = await ctx.api.call('approvals', 'orgOptions', {}); return o && o.ok ? o.data : null; } catch (e) { return null; } };
   async function loadSum() {
     const my = ++seq;
     if (!on) { paint(''); return; }
     const month = q.month;
     if (!/^\d{4}-\d{2}$/.test(month)) { note('請先選月份'); return; }
     if (!data || data.month !== month) note('讀取中…');
+    const orgP = org || loadOrg();
     let r;
     try { r = await ctx.api.call('approvals', 'apvExport', { month, summary: true }); } catch (e) { r = null; }
+    org = await orgP;
     if (my !== seq) return;
     if (!r || !r.ok) { data = null; note(errText(r)); return; }
     if (!r.data || !Array.isArray(r.data.units)) { data = null; note('後端還沒更新，暫時看不到總表'); return; }

@@ -14,7 +14,8 @@ import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './or
 import { showLeaveChecklist } from './leave-checklist.js';
 import {
   ymd, leaveMinDate, leaveDateError, leaveLabel, stoppedLabel, personActions, addFormErrors,
-  pollJob, linkOutcome, clockLinkUrl, jobKindText, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText, clockStoreName, jobErrorText, unmappedView
+  pollJob, linkOutcome, clockLinkUrl, jobKindText, isDupAdd, permanentHint, personFilter, isDryRunResult, storeLeadOnlyText, homeAction, payDiffText,
+  clockStoreName, jobErrorText, unmappedView
 } from './clock-lib.js';
 
 const domOf = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d; };
@@ -323,7 +324,9 @@ async function showAddResult(env, data, name) {
   } else {
     created.innerHTML = `<b>${esc(empNo)} ${esc(name)}</b> 已建立，但打卡沒建成。`;
     out.setAttribute('data-state', 'failed');
-    out.innerHTML = `<p data-role="add-failed"><b>打卡建檔失敗。</b>首頁「待辦與異常」會出現這一筆，${viewer.isHq ? '你可以在那裡按「重試」。' : '請通知總部按「重試」，你不用重新新增。'}</p>
+    const next = permanentHint('add', res.job && res.job.last_error, viewer.isHq)
+      || (viewer.isHq ? '你可以在那裡按「重試」。' : '請通知總部按「重試」，你不用重新新增。');
+    out.innerHTML = `<p data-role="add-failed"><b>打卡建檔失敗。</b>首頁「待辦與異常」會出現這一筆，${esc(next)}</p>
       ${viewer.isHq ? '<div class="card-row"><button type="button" class="btn btn-secondary" data-role="add-retry">現在重試</button></div>' : ''}`;
     const rb = out.querySelector('[data-role="add-retry"]');
     if (rb) rb.addEventListener('click', async () => {
@@ -506,6 +509,7 @@ export function mountClockMap(el, env) {
       <div class="card stack" data-role="job-row" data-job="${esc(x.job_id)}">
         <div class="card-row"><div class="card-title">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}</div><span class="tag tag-danger">失敗（試了 ${esc(x.tries)} 次）</span></div>
         <div class="text-muted">${esc(clockStoreName(x.store_code))}｜${esc(jobErrorText(x.last_error))}</div>
+        ${isDupAdd(x.kind, x.last_error) ? `<p class="field-hint" data-role="job-hint">${esc(permanentHint(x.kind, x.last_error, true))}</p>` : ''}
         <div class="card-row"><button type="button" class="btn btn-primary" data-act="job-retry" data-i="${i}">重試</button>
           <button type="button" class="btn btn-secondary" data-act="job-cancel" data-i="${i}">結案</button></div>
       </div>`).join('');
@@ -1079,10 +1083,14 @@ export function mountTeam(el, env) {
     if (seg === 'unopened' && !c.unopened) seg = 'work'; // 全開通了（或換單位後沒有）→ 自動回在職，不留空畫面
     const list = visible();
     const hadFocus = searchFocused();
+    // 每筆的下一步可能不同：全部相同就在卡片底下寫一次，不同才逐筆寫
+    const hints = failed.map((x) => permanentHint(x.kind, x.last_error, false) || '請通知總部按「重試」；你不用重新新增。');
+    const oneHint = hints.every((h) => h === hints[0]);
+    const hintP = (h) => `<p class="field-hint">${esc(h)}</p>`;
     const failRows = failed.length ? `<div class="card stack" data-role="team-failed">
         <div class="card-title">打卡待辦單失敗（${failed.length}）</div>
-        ${failed.map((x) => `<div class="text-muted">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}：${esc(jobErrorText(x.last_error) || '失敗')}</div>`).join('')}
-        <p class="field-hint">請通知總部按「重試」；你不用重新新增。</p></div>` : '';
+        ${failed.map((x, i) => `<div class="text-muted">${esc(x.emp_no || '')} ${esc(jobKindText(x.kind))}：${esc(jobErrorText(x.last_error) || '失敗')}</div>${oneHint ? '' : hintP(hints[i])}`).join('')}
+        ${oneHint ? hintP(hints[0]) : ''}</div>` : '';
     el.innerHTML = `<style>${ME_CSS}</style><div class="me-root" data-role="team-root">
       <div class="me-head"><b>我的單位｜${esc(titleUnitText())}</b><span class="me-muted">共 ${c.work + c.left} 位</span></div>
       <div class="me-bar">

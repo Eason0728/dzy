@@ -186,7 +186,7 @@ function handlePermMapGet_(token) {
     counts: counts,
     rules: t.rules.map(function (r) { return { rule_id: r.rule_id, ladder: r.ladder, dept: r.dept, title: r.title, perm: r.perm }; }),
     grantable: PERM_GRANTABLE.slice(),
-    locked: PERM_LOCKED.slice(),
+    locked: PERM_GRANTABLE.filter(permRuleLocked_),
     names: PERM_GRANTABLE.reduce(function (m, p) { m[p] = permName_(p); return m; }, {}),
     ladders: PERM_LADDERS.map(function (l) { return { code: l, name: PERM_AC_LADDER_NAMES[l] || l }; }),
     titles: org.list.title.filter(function (x) { return x.active; }).map(function (x) { return { code: x.code, name: x.name, ladder: x.parent, rank: x.rank }; }),
@@ -233,7 +233,7 @@ function handlePermMapSave_(token, payload) {
     var hit = null;
     for (var k = 0; k < tables.rules.length; k++) if (tables.rules[k].rule_id === rid) hit = tables.rules[k];
     if (!hit) return permAcFail_('no_rule', '找不到這條規則：' + rid);
-    if (!isAdmin && PERM_LOCKED.indexOf(hit.perm) !== -1) return permAcFail_('perm_locked', '只有系統管理者能改這個功能的對象');
+    if (!isAdmin && permRuleLocked_(hit.perm)) return permAcFail_('perm_locked', '只有系統管理者能改這個功能的對象');
     if (!removeSet[rid]) { removeSet[rid] = true; removedRules.push(hit); }
   }
 

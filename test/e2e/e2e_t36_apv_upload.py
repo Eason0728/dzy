@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """e2e ㊱：表單簽核的上傳（HEIC 轉檔、PDF 轉照片、格式大小說明）。全程 mock 後端、零真實網路。
+需要 Playwright 的 chromium 與 webkit。壞檔、影片、各圖片格式兩個引擎都跑。
 
 HEIC 夾具 fixtures/sample.heic：Mac 的 sips 從一張自己畫的直式收據轉的（相機橫拿、EXIF 轉 90 度；紅塊轉正後在右上角）。
 PDF 夾具（全是假資料）：invoice-1p／3p／6p＝Chromium 列印的中文 A4 請款單、locked＝有開啟密碼、cjk-nonembed＝中文字型沒內嵌。
@@ -150,6 +151,113 @@ def check_travel(page, base, width, mock):
     check(press(page, 'add-doc', file_('one.pdf', fixture('invoice-1p.pdf'), 'application/pdf'), 1) == 'doc-file', '差旅：第二顆按鈕選 1 頁 PDF 成功')
 
 
+ORDER_PROBE = """
+  window.__ev = [];
+  const toBlob = HTMLCanvasElement.prototype.toBlob;
+  HTMLCanvasElement.prototype.toBlob = function (...a) { window.__ev.push('blob'); return toBlob.apply(this, a); };
+  const f = window.fetch;
+  window.fetch = function (u, ...r) { if (String(u && u.url || u).includes('apv-file-put')) window.__ev.push('put'); return f.call(this, u, ...r); };
+"""
+
+
+def uploaded(mock):
+    return len(getattr(mock, 'apv_state', {}).get('files', {}))
+
+
+def image_(fmt, size=(80, 60)):
+    b = io.BytesIO()
+    Image.new('RGB', size, (200, 40, 40)).save(b, fmt)
+    return b.getvalue()
+
+
+def fail_second(reply):
+    """第 2 個上傳請求改用 reply，其餘照 mock（handler 只能收一個參數，兩個的話 Playwright 會把 request 塞進第二個）"""
+    seen = []
+
+    def handle(route):
+        seen.append(1)
+        if len(seen) == 2:
+            reply(route)
+        else:
+            route.fallback()
+    return handle
+
+
+def engine_checks(p, kind, base, mock):
+    """同一組案例在 Chromium 與 WebKit（Safari 引擎）各跑一次：正常格式照收、壞掉的 HEIC 與影片一律擋"""
+    print('──── %s ────' % kind)
+    browser = getattr(p, kind).launch()
+    page = browser.new_context(viewport={'width': 1280, 'height': 900}).new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    mock.install_travel(page)
+    page.add_init_script(ORDER_PROBE)
+    login(page, base, 'admin')
+    page.wait_for_selector('[data-role="module-card"][data-module="approvals"]', timeout=10000)
+    open_type(page, base, 'advance')
+    heic = fixture('sample.heic')
+
+    def fresh():
+        open_type(page, base, 'advance')
+        open_type(page, base, 'unitpay')
+
+    def accept(files):
+        fresh()
+        for i, (name, buf, mime) in enumerate(files):
+            before = uploaded(mock)
+            pick(page, file_(name, buf, mime), i + 1)
+            m, raw, im = jpeg_of(mock)
+            check(uploaded(mock) == before + 1 and m == 'image/jpeg' and len(raw) <= 180 * 1024 and max(im.getextrema()[0]) > 100,
+                  '%s 收 %s → JPEG %s %d bytes（不是全黑）' % (kind, name, im.size, len(raw)))
+
+    # 正常格式（主線原本收得下的都要在）
+    del SERVED[:]
+    accept([('a.jpg', image_('JPEG'), 'image/jpeg'), ('a.png', image_('PNG'), 'image/png'), ('a.gif', image_('GIF'), 'image/gif'),
+            ('a.webp', image_('WEBP'), 'image/webp'), ('a.bmp', image_('BMP'), 'image/bmp')])
+    accept([('a.avif', fixture('sample.avif'), 'image/avif'), ('a.ico', image_('ICO', (48, 48)), 'image/x-icon'),
+            ('a.svg', b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#c82828"/></svg>', 'image/svg+xml')]
+           + ([('a.tif', image_('TIFF'), 'image/tiff')] if kind == 'webkit' else []))   # TIFF 只有 Safari 引擎本來就收
+    check(not vendor_loads(), '★%s 一般圖片格式都沒有載入 vendor／heic-worker：%s' % (kind, vendor_loads()))
+    accept([('a.heic', heic, 'image/heic')])
+    check(any('libheif' in x for x in SERVED), '%s 的 HEIC 走 libheif（不靠瀏覽器原生解碼）' % kind)
+    fresh()
+    pick(page, file_('one.pdf', fixture('invoice-1p.pdf'), 'application/pdf'), 1, DOC_INPUT)
+    pick(page, file_('three.pdf', fixture('invoice-3p.pdf'), 'application/pdf'), 4, DOC_INPUT)
+    check(True, '%s 1 頁與 3 頁 PDF 照收' % kind)
+
+    # 壞掉的 HEIC
+    fresh()
+    n = uploaded(mock)
+    meta_end = int.from_bytes(heic[:4], 'big')
+    meta_end += int.from_bytes(heic[meta_end:meta_end + 4], 'big')
+    for name, buf in (('cut60.heic', heic[:len(heic) * 6 // 10]), ('cut200.heic', heic[:-200]), ('head-meta.heic', heic[:meta_end]), ('head-ftyp.heic', heic[:32])):
+        for to in (FILE_INPUT, DOC_INPUT):
+            pick_bad(page, file_(name, buf, 'image/heic'), BAD_PHOTO, to)
+        check(uploaded(mock) == n, '★%s %s（%d bytes）→ %s、0 張上傳' % (kind, name, len(buf), BAD_PHOTO))
+
+    # 影片（含改名）
+    for name, fx, mime in (('v.mp4', 'video.mp4', 'video/mp4'), ('mp4.jpg', 'video.mp4', 'image/jpeg'), ('mp4.heic', 'video.mp4', 'image/heic'), ('v.mov', 'video.mov', 'video/quicktime')):
+        for to in (FILE_INPUT, DOC_INPUT):
+            pick_bad(page, file_(name, fixture(fx), mime), BAD_PHOTO, to)
+        check(uploaded(mock) == n, '★%s %s → %s、0 張上傳' % (kind, name, BAD_PHOTO))
+
+    # 3 頁 PDF、第 2 頁上傳失敗
+    for label, text, reply in (('quota', '今天上傳的照片太多了', lambda r: r.fulfill(status=200, content_type='application/json', body='{"ok":false,"error":"quota"}')),
+                               ('斷線', '連線失敗', lambda r: r.abort())):
+        fresh()
+        page.route('**/svc/apv-file-put', fail_second(reply))
+        page.evaluate('window.__ev.length = 0')
+        pick_bad(page, file_('three.pdf', fixture('invoice-3p.pdf'), 'application/pdf'), text, DOC_INPUT)
+        ev = page.evaluate('window.__ev.join(",")').split(',')
+        first = ev.index('put')
+        check(ev.count('put') == 2 and ev[:first].count('blob') >= 3 and 'blob' not in ev[first:],
+              '★%s 第 2 頁%s：第一次上傳前三頁都轉好了（%s）' % (kind, label, ' '.join(ev)))
+        check(count(page) == '0/5 張', '%s 第 2 頁%s：單上沒有這份 PDF 的任何一頁（%s）' % (kind, label, count(page)))
+        page.unroute('**/svc/apv-file-put')
+    check(not errors, '%s 沒有未接住的錯誤：%s' % (kind, errors))
+    browser.close()
+
+
 def main():
     os.makedirs(SHOT_DIR, exist_ok=True)
     httpd, base = start_server(PORT)
@@ -278,8 +386,10 @@ def main():
             check_travel(page, base, 390, mock)
 
             check(not errors, '沒有未接住的錯誤：%s' % errors)
-            check(not mock.leaked, '沒有流到外面的請求：%s' % mock.leaked)
             browser.close()
+            for kind in ('chromium', 'webkit'):
+                engine_checks(p, kind, base, mock)
+            check(not mock.leaked, '沒有流到外面的請求：%s' % mock.leaked)
     finally:
         httpd.shutdown()
     finish()
