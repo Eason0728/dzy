@@ -392,8 +392,10 @@ for (const on of [ALL, undefined]) {
   ok(w.forms().length === 1 && w.sent.length === 3 && w.sent[2].retry === true, `${tag}：第三次回原單、只有一張`, [w.forms().length, w.sent.length, p.msg()]);
   if (on) ok(w.got[w.got.length - 1].data.compared === true && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && lastDialog(w).title.startsWith('確認送出') && marker('personnel') === null,
     `★${tag}：後端比過相同 → 已送出、不跳衝突`, [w.toasts, lastDialog(w), marker('personnel')]);
-  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '這筆已用不同內容送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單']),
-    `★${tag}：後端沒比 → 同修前（衝突對話框）`, [w.toasts, lastDialog(w)]);
+  // 後端沒比、前端送過兩種內容：分不出原單收到哪一次（其實是 B），不可以斷定沒送出
+  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '這筆之前送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單'])
+    && lastDialog(w).text.includes('分不出') && !lastDialog(w).text.includes('沒有送出') && !p.msg().includes('沒有送出'),
+    `★${tag}：後端沒比 → 請他比對原單（衝突對話框）`, [w.toasts, lastDialog(w), p.msg()]);
 }
 
 // ===== 差旅確定沒建單的錯誤碼：第一次就回 → 不留記號；之前就不確定 → 留著 =====

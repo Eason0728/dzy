@@ -254,6 +254,16 @@ export function contentPrint(body, subject) {
 }
 /** 附件的指紋（不看順序）；沒有附件＝''。重新上傳檔號一定不同，看得出「照片換過」，內容指紋看不出來 */
 export const filePrint = (ids) => (ids && ids.length ? hashPrint(ids.slice().sort().join()) : '');
+/**
+ * 記號的 fp、att 存的是「這個 client_id 每次送過的指紋」（a|b；舊版記號的 * ＝不知道送過什麼）。後端只收其中一次，回應不會說是哪一次。
+ * 回 'same'＝每次都跟這次一樣（原單就是這份）；'diff'＝這次的以前從沒送過（原單一定不是這份）；'unsure'＝送過不只一種，分不出來。
+ */
+export function seenPrint(saved, print) {
+  const seen = String(saved).split('|');
+  if (seen.every((x) => x === print)) return 'same';
+  return seen.indexOf(print) === -1 && seen.indexOf('*') === -1 ? 'diff' : 'unsure';
+}
+export const addPrint = (saved, print) => (String(saved).split('|').indexOf(print) === -1 ? `${saved}|${print}` : saved);
 function hashPrint(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
