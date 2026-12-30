@@ -162,10 +162,38 @@ const fmt = { datetime, esc };
   const fit = await run(3, 3);
   eq([fit.out.length, fit.log, fit.sizes[0]], [3, [1, 2, 3, 'destroy'], [1131, 1600]], 'PDF 頁數剛好＝剩餘張數：全收，長邊 1600');
   ok(lib.errText({ error: 'pdf_invalid' }).startsWith('這份 PDF 打不開'), 'pdf_invalid 訊息');
+  // 三頁全部轉好才開始傳；第 2 頁上傳失敗（額度滿／斷線）整份不算
+  const Reader = globalThis.FileReader;
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,QUJD'; queueMicrotask(() => this.onload()); } };
+  for (const [label, second, want] of [['額度滿', async () => ({ json: async () => ({ ok: false, error: 'quota' }) }), 'quota'], ['斷線', async () => { throw new Error('offline'); }, 'network']]) {
+    const log = [];
+    let puts = 0;
+    const r = await photo.pickAndUpload(new Blob(['%PDF-']), {
+      room: 5, openPdf: fakePdf(3, log), createCanvas: (w, h) => ({ width: w, height: h, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 1000 }) }),
+      fetchFn: async () => { log.push('put'); return ++puts === 2 ? second() : { json: async () => ({ ok: true, data: { id: 'F' + puts, bytes: 3 } }) }; }
+    });
+    eq([log, r.ok, r.error, r.items], [[1, 2, 3, 'destroy', 'put', 'put'], false, want, undefined], `PDF 第 2 頁上傳${label}：三頁先轉完才傳第 1 頁、整份不算、不再傳第 3 頁`);
+  }
+  globalThis.FileReader = Reader;
   // 主按鈕的 accept 混進非圖片類型，部分 Android 會沒有「拍照」→ 嚴格等於 image/*
   const widgetsSrc = fs.readFileSync(path.join(ROOT, 'modules/approvals/widgets.js'), 'utf8');
   eq([...widgetsSrc.matchAll(/<input type="file" accept="([^"]*)"[^>]*data-role="([a-z-]+)"/g)].map((m) => [m[2], m[1]]),
     [['photo-file', 'image/*'], ['doc-file', 'application/pdf,.pdf,.heic,.heif']], '兩個選檔入口：主按鈕只收 image/*，PDF／HEIC 走第二個');
+  // 影片容器在任何解碼之前擋掉（Safari 會收下一格畫面）；圖片格式一個都不能被誤擋
+  const fix = (n) => new Blob([fs.readFileSync(path.join(ROOT, 'test/e2e/fixtures', n))]);
+  const ascii = (s) => new Blob([Buffer.from(s, 'latin1')]);
+  for (const [label, blob] of [
+    ['mp4（真檔）', fix('video.mp4')], ['mov（真檔）', fix('video.mov')], ['mp4 isom', ftyp('isom', 'isom', 'iso2', 'avc1', 'mp41')], ['m4v', ftyp('M4V ', 'mp42')], ['3gp', ftyp('3gp4')],
+    ['沒有 ftyp 的舊 mov', ascii('\0\0\0\x08wide\0\0\x10\0mdat')], ['舊 mov（moov 開頭）', ascii('\0\0\x10\0moov\0\0\0lmvhd')],
+    ['webm', head('1a45dfa39f4286810142f7810142f2810442f381084282847765626d')], ['mkv', head('1a45dfa3a34286810142f7810142f281044282886d6174726f736b61')],
+    ['avi', ascii('RIFF\x24\x10\0\0AVI LIST')], ['ogg', ascii('OggS\0\x02')], ['flv', ascii('FLV\x01\x05')], ['wmv', head('3026b2758e66cf11')], ['mpeg', head('000001ba44000400')]
+  ]) ok(await photo.isVideo(blob) && !(await photo.isHeic(blob)), `影片要擋：${label}`);
+  for (const [label, blob] of [
+    ['JPEG', head('ffd8ffe000104a46494600010100004800480000')], ['PNG', head('89504e470d0a1a0a0000000d49484452')], ['GIF', ascii('GIF89a\x40\0\x30\0')],
+    ['WebP', ascii('RIFF\x6e\0\0\0WEBPVP8 ')], ['BMP', ascii('BM\x36\x24\0\0\0\0\0\0')], ['TIFF', ascii('II*\0\x08\0\0\0')], ['ICO', head('0000010001003024')],
+    ['SVG', ascii('<svg xmlns="http://www.w3.org/2000/svg"/>')], ['AVIF（真檔，相容品牌含 mif1）', fix('sample.avif')], ['AVIF 序列', ftyp('avis', 'msf1', 'miaf')], ['主品牌 mif1 的 AVIF', ftyp('mif1', 'avif', 'miaf')], ['空檔', new Blob([])]
+  ]) ok(!(await photo.isVideo(blob)) && !(await photo.isHeic(blob)), `交給瀏覽器解（不擋、不轉）：${label}`);
+  ok(!(await photo.isVideo(fix('sample.heic'))), 'HEIC 不是影片');
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回

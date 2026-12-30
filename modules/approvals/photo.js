@@ -2,7 +2,7 @@
  * modules/approvals/photo.js — 照片壓縮、上傳、讀取（spec §8、§14.9；api.md「照片路由」）
  *
  * - 長邊壓到 1600px、JPEG；超過 180 KB 逐步降畫質（再不行就縮尺寸），一次傳一張（請求本體上限 256 KB）。
- * - HEIC／HEIF（iPhone 預設格式）：瀏覽器自己解不開時（電腦 Chrome／Edge、Android），用 heic-worker.js 解成影像再走同一條壓縮。
+ * - HEIC／HEIF（iPhone 預設格式）：一律用 heic-worker.js 解成影像再走同一條壓縮（不靠瀏覽器原生解碼）。影片在解碼前就擋掉。
  * - PDF：在瀏覽器用 pdf.js 把每一頁畫成一張照片（一頁一張），後端照樣只收 JPEG。
  * - 上傳／讀取不走 ctx.api（那是 JSON action 通道），走 <平台主機>/platform/svc/apv-file-put|get。
  *   主機從 platform/config.js 的 BACKENDS.platform 推：把結尾 /api 換成 /svc/…，推法同 platform/api.js proxyUrl()
@@ -79,17 +79,26 @@ function realCreateCanvas(w, h) {
 // apvError＝給畫面查訊息表的代碼（lib.errText）；沒帶的一律當「照片格式不對」
 const apvError = (code, data) => Object.assign(new Error(code), { apvError: code, apvData: data });
 
-/** 看檔頭的 ftyp 品牌判斷是不是 HEIC／HEIF（Windows 上 file.type 常是空字串，副檔名也能亂改） */
-export async function isHeic(file) {
-  const b = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+// ── 檔頭判斷（副檔名與 file.type 不可靠：Windows 常是空字串、也能亂改）──
+// 影片：Safari 會把影片當圖片讀、收下一格畫面。只列影片容器（黑名單），瀏覽器原本收得下的圖片格式一律不受影響
+const VIDEO_HEAD = new RegExp('^(?:.{4}(?:moov|mdat|wide|free|skip|pnot)'   // 沒有 ftyp 的舊式 QuickTime
+  + '|\\x1a\\x45\\xdf\\xa3|RIFF.{4}AVI |OggS|FLV\\x01|\\x30\\x26\\xb2\\x75|\\x00\\x00\\x01[\\xb3\\xba])', 's');   // WebM／MKV、AVI、Ogg、FLV、WMV、MPEG
+
+/** 'heic'｜'video'｜''（其他，交給瀏覽器） */
+async function sniff(file) {
+  let b;
+  try { b = new Uint8Array(await file.slice(0, 64).arrayBuffer()); } catch (e) { return ''; }   // 讀不到檔頭：讓原本的解碼去報錯
   const s = String.fromCharCode(...b);
-  if (s.slice(4, 8) !== 'ftyp') return false;
+  if (s.slice(4, 8) !== 'ftyp') return VIDEO_HEAD.test(s) ? 'video' : '';
+  // ftyp 開頭的有 HEIC、AVIF、MP4／MOV：看品牌（主品牌 8–11，相容品牌從 16 起；12–15 是版本號）
   const size = Math.min(s.length, ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0);
-  for (let i = 8; i + 4 <= size; i += 4) {
-    if (i !== 12 && HEIC_BRANDS.indexOf(s.slice(i, i + 4)) !== -1) return true;   // 12–15 是版本號，不是品牌
-  }
-  return false;
+  const brands = [s.slice(8, 12)];
+  for (let i = 16; i + 4 <= size; i += 4) brands.push(s.slice(i, i + 4));
+  if (brands.indexOf('avif') !== -1 || brands.indexOf('avis') !== -1) return '';   // AVIF 的相容品牌也有 mif1，要先認出來
+  return brands.some((x) => HEIC_BRANDS.indexOf(x) !== -1) ? 'heic' : 'video';
 }
+export const isHeic = async (file) => (await sniff(file)) === 'heic';
+export const isVideo = async (file) => (await sniff(file)) === 'video';
 
 /** 轉檔元件約 2 MB，只有走到這裡才下載 */
 function decodeHeic(file) {
@@ -163,14 +172,14 @@ async function loadNative(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-/** 瀏覽器自己解得開就用；解不開又是 HEIC／HEIF 才轉檔 */
+/** 影片擋掉；HEIC 一律自己轉（Safari 原生解碼遇到壞檔不報錯、給一張全黑的圖）；其餘交給瀏覽器 */
 async function loadSource(file, onConvert) {
-  try { return await loadNative(file); } catch (e) {
-    if (!(await isHeic(file))) throw e;
-    if (onConvert) onConvert();
-    const bmp = await decodeHeic(file);
-    return { src: bmp, w: bmp.width, h: bmp.height };
-  }
+  const kind = await sniff(file);
+  if (kind === 'video') throw apvError('file_invalid');
+  if (kind !== 'heic') return loadNative(file);
+  if (onConvert) onConvert();
+  const bmp = await decodeHeic(file);
+  return { src: bmp, w: bmp.width, h: bmp.height };
 }
 
 /** File（手機拍的照片）→ 壓好的 JPEG Blob。onConvert：要轉 HEIC 時叫一次（給畫面顯示提示） */
@@ -250,6 +259,8 @@ async function toJpegs(file, deps) {
  */
 export async function pickAndUpload(file, deps = {}) {
   const items = [];
+  // 整份（PDF 每一頁）都轉完壓好才開始傳：轉檔出錯時一張都還沒上傳、不吃每日額度
+  // shortcut: 傳到一半失敗時，已傳的頁收不回（後端沒有刪除路由），當天照算額度、24 小時後由後端清檔；常發生才需要加刪除路由
   for (const blob of await toJpegs(file, deps)) {
     const b64 = await blobToB64(blob);
     const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);

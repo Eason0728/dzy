@@ -27,6 +27,11 @@
 - 限制：pdf.js 官方支援 Chrome／Edge 125、Safari 18 以上；更舊的裝置會顯示「PDF 打不開，請改用拍照或截圖」。
 - 未驗：iPhone／Android 實機（拍照與相簿入口、HEIC、PDF）。
 
+**已知小問題修正（同日，分支 `apv-upload-fixes`）**
+- HEIC 一律走 libheif，不再先試瀏覽器原生解碼：Safari 原生解碼遇到截斷的 HEIC 不報錯、收下一張全黑圖。AVIF（相容品牌也有 `mif1`）排除在外，照舊由瀏覽器解。代價：Safari 上轉出的 HEIC 顏色略淡、第一次要下載元件；iPhone 主按鈕拿到的是系統轉好的 JPEG，不受影響。
+- 影片（MP4／MOV、WebM／MKV、AVI、Ogg、FLV、WMV、MPEG）在解碼前用檔頭擋掉：WebKit 會把影片收成一格畫面。用黑名單，圖片格式（含 ICO、SVG、TIFF）跟修前一樣。
+- PDF 傳到一半失敗：轉檔本來就全部做完才開始傳（補了測試）；已傳的頁收不回——後端只有上傳、讀取兩條路由。那幾頁當天照算 60 張額度，24 小時後由後端清檔。要解得加刪除路由（改後端）。
+
 ## 個人代墊加費用歸屬單位（2026-12-28 開工）
 
 **現況**：後端、畫面、一次送多張、清單與匯款顯示、測試完成（分支 `apv-adv-cost-unit`，dzy 與 dzy-minikit 各一）；沒合併、沒上線。設計正本：`docs/approvals/adv-cost-unit.md`。
