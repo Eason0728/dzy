@@ -4,7 +4,7 @@
  *
  * 內容：
  *  1. ssoTicket aud 'store' 的 sub 判斷（storeSubForUser_；StaffClock.gs handleSsoTicket_ 呼叫）
- *  2. svcStoreRedeem／svcStoreWho／svcStoreRoster（憑 Script Property STORE_SVC_KEY）
+ *  2. svcStoreRedeem／svcStoreWho／svcStoreRoster／svcStoreHireLink（寫入；憑 Script Property STORE_SVC_KEY）
  *  3. 誰核誰：attNeedOf_／attApproverOf_（純函式，分核定工時 hours／申請 req 兩張表）＋ storeAttTargets_（以人為單位）
  *     ＋ 督導／總監「只看」名單：attViewUnitsOf_／storeAttViewTargets_（ident att.view_people；掛 REGIONS_ON，docs/att-view/spec.md）
  *     ＋ 支援打卡依「打卡帳號所在的店」算（storeAttLists_，2026-10-26 docs/att-support/spec.md）＋ 指定門市只看考勤 att.view@<單位>
@@ -13,7 +13,7 @@
  *     ＋ 營運工具只開放小辛辣、墨竹亭（storeOpsScope_，2026-12-24；選單、入場券 use:'ops'、ident.ops_units 同一套）
  *  6. 人資主管判斷 stfIsHrHead_（人資部同仁 stfIsHrStaff_、人資部／管理部含兼任 stfIsSchedAll_ 只給排班）、perm_map 補預設規則 storeopsPermSeed_
  *
- * ⚠ ssoTicket／svcStoreRedeem／svcStoreWho／svcStoreRoster 永遠不可列進 minikit app.json 的 readActions，
+ * ⚠ ssoTicket／svcStoreRedeem／svcStoreWho／svcStoreRoster／svcStoreHireLink 永遠不可列進 minikit app.json 的 readActions，
  *    也不可列進 platform/dryrun.js 的 READ_ACTIONS（重放＝券能用兩次；審查 dzy-bulletin#42-6、approver spec §11-11）。
  * ⚠ 本檔不改 stfReviewNeed_；考勤的「誰核誰」是另一張表（spec §12），獨立實作。
  */
@@ -1345,7 +1345,7 @@ function storeSubForUser_(user) {
 }
 
 // ============================================================
-// 6. 三支服務 action（金鑰 STORE_SVC_KEY）
+// 6. 四支服務 action（金鑰 STORE_SVC_KEY）
 // ============================================================
 
 /** 營運系統伺服器兌換入場券。LockService 包住 get＋remove：同一張券只有一次成功。 */
@@ -1403,6 +1403,19 @@ function handleSvcStoreRoster_(payload) {
     }
     return o;
   }) } };
+}
+
+/**
+ * 排班頁「新增同仁」剛建好打卡帳號 → 對得上同仁名單就自動建主店對照（2026-12-30；規則在 StaffClock.gs clkAutoPairCheck_）。
+ * payload：{svc_key, clock（打卡店代碼）, emp_id（打卡編號）, name, by（登入者 sub，只進紀錄）}。不給任何人新的權限：能不能新增同仁由營運系統照舊判斷。
+ */
+function handleSvcStoreHireLink_(payload) {
+  if (!storeKeyOk_(payload)) return clkErr_('unauthorized', STORE_MSG.UNAUTHORIZED);
+  var str = function (k) { return typeof payload[k] === 'string' ? payload[k].trim() : ''; };
+  var p = { store: str('clock'), emp_id: str('emp_id'), name: str('name'), by: str('by') };
+  if (!/^[a-z][a-z0-9]{0,19}$/.test(p.store) || !/^[A-Za-z0-9_-]{1,32}$/.test(p.emp_id) || !p.name || p.name.length > CLK_NAME_MAX ||
+      (p.by && !(STORE_SUB_STAFF_RE.test(p.by) || STORE_SUB_ADMIN_RE.test(p.by)))) return clkErr_('bad_input', STORE_MSG.BAD_INPUT);
+  return clkHireLink_(p, new Date());
 }
 
 // ============================================================
