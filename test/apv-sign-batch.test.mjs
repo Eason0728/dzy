@@ -87,6 +87,11 @@ for (const [label, answer] of [
 }
 ok(summaryHtml(res, esc).includes('第 2 張（A2）結果不明、後面 2 張未送出，請重新整理後確認'), '結果不明的摘要文字', summaryHtml(res, esc));
 
+// 只有一張或最後一張結果不明：後面沒有未送出的，不寫「後面 0 張」
+f = fake({ A1: { ok: false, error: 'Failed to fetch' } });
+res = await runApproveBatch(pickItems(F, new Set(['A1'])), { send: f.send });
+ok(summaryHtml(res, esc).includes('第 1 張（A1）結果不明，請重新整理後確認') && !summaryHtml(res, esc).includes('未送出'), '只有 1 張結果不明：不寫「後面 0 張未送出」', summaryHtml(res, esc));
+
 // 登入過期：後面送了也一定失敗，停
 f = fake({ A2: { ok: false, error: 'unauthorized' } });
 res = await runApproveBatch(pickItems(F, ALL), { send: f.send });
@@ -130,7 +135,7 @@ function dialogBody() {   // domOf() 做出來的那層：勾選中的框＝HTML
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.document = { createElement: () => { const d = dialogBody(); d.firstChild = node(); return d; }, addEventListener() {}, removeEventListener() {} };
 
-async function screen(search) {
+async function screen(search, hooks = {}) {
   const forms = [
     form('APV-1', { decide: true }, { sender: { name: '測試阿明', unit_name: '測試店' } }),
     form('APV-2', { decide: true }, { sender: { name: '測試小華', unit_name: '測試店' } }),
@@ -139,6 +144,8 @@ async function screen(search) {
   ];
   const sent = [];
   const dialogs = [];
+  const toasts = [];
+  let closed = 0;
   const ctx = {
     fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' },
     nav() {},
@@ -147,10 +154,10 @@ async function screen(search) {
       if (action === 'apvDecide') sent.push(payload.id);
       return { ok: true, data: {} };
     } },
-    ui: { toast() {}, dialog: (o) => {
+    ui: { toast: (m) => toasts.push(m), dialog: (o) => {
       dialogs.push(o);
-      const answer = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null);
-      answer.close = () => {};
+      const answer = o.title === '一鍵核定' && hooks.held ? new Promise((res2) => { hooks.press = res2; }) : Promise.resolve(o.title === '一鍵核定' ? 'ok' : null);
+      answer.close = () => { closed++; };
       return o.actions.length ? answer : Object.assign(new Promise(() => {}), { close() {} });
     } }
   };
@@ -159,7 +166,7 @@ async function screen(search) {
   const btn = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]');
   await tick();
   if (search) el.querySelector('#apl-q').on.input({ target: { value: search } });
-  return { el, btn, sent, dialogs, unmount };
+  return { el, btn, sent, dialogs, toasts, closed: () => closed, unmount };
 }
 
 let s = await screen('');
@@ -175,6 +182,16 @@ ok(shownHtml.includes('data-id="APV-2"') && !shownHtml.includes('APV-1'), '有�
 ok(shownHtml.includes('只列目前篩選出的 1 張') && shownHtml.includes('另有 1 張需要親自簽名'), '有搜尋字：寫明範圍，親簽張數也只算篩出來的');
 ok(eq(s.sent, ['APV-2']), '有搜尋字：只送符合的單', s.sent);
 s.unmount();
+
+// 確認框開著時離開待我簽
+const hooks = { held: true };
+s = await screen('', hooks);
+const clicking = s.btn.on.click();
+s.unmount();
+ok(s.closed() === 1, '離開待我簽（unmount）→ 關掉確認框');
+hooks.press('ok');   // 萬一還是按到確認
+await clicking;
+ok(s.sent.length === 0 && s.toasts.length === 1 && s.toasts[0].includes('沒有核定任何單'), '離開後按到確認：不送，而且有提示', s.toasts);
 
 s = await screen('APV-3');
 ok(s.btn.hidden === true, '篩出來的單沒有可核定的 → 按鈕不顯示');

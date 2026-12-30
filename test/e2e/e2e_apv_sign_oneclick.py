@@ -10,6 +10,7 @@
 ⑤ ?dryrun=1：沒有任何 apvDecide 送到後端。
 ⑥ 有搜尋／種類篩選：只列、只送清單上看得到的單，親簽張數也只算篩出來的；篩出來沒有可核的 → 按鈕不顯示。
 ⑦ 鍵盤：Tab／Shift+Tab 走得到每個勾選框，空白鍵能勾、取消。
+⑧ 確認框開著時離開待我簽（切分頁、切功能）→ 框關掉、不送。
 截圖存 APV_OC_SHOTS（預設系統暫存資料夾的 shots-apv-oneclick，不進 repo）。
 """
 import json
@@ -286,6 +287,21 @@ def main():
             page.keyboard.press('Escape')
             page.wait_for_selector('.dialog', state='detached')
             check(len(decided(mock)) == 1, 'Esc 取消不送')
+            ctx.close()
+
+            # ── ⑧ 確認框開著時離開待我簽 → 框關掉、什麼都不送 ──
+            mock = OneClickMock(base, four())
+            ctx, page = new_page(browser, mock, 1280, 900, ext)
+            open_sign(page, base)
+            for hash_, label in (('#/approvals/mine', '切到我的單'), ('#/me', '切到別的功能')):
+                page.evaluate("location.hash = '#/approvals/sign'")
+                wait_list(page, 'sign')
+                page.wait_for_selector(BTN + ':visible', timeout=10000)
+                page.click(BTN)
+                page.wait_for_selector(ROWS, timeout=8000)
+                page.evaluate('(h) => { location.hash = h }', hash_)
+                page.wait_for_selector('.dialog', state='detached', timeout=5000)
+                check(decided(mock) == [], '★%s：確認框關掉、沒有送出' % label)
             ctx.close()
 
             # ── ④ 手機 375 ─────────────────────────────────

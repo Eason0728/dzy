@@ -66,7 +66,7 @@ export function summaryHtml(res, esc) {
   return `<div class="stack apv-oc" data-role="apv-oc-result">
     <p data-role="apv-oc-ok">核定成功 ${res.ok.length} 張</p>
     ${res.failed.length ? `<div data-role="apv-oc-failed">沒核成 ${res.failed.length} 張：<ul>${res.failed.map((x) => `<li>${esc(x.id)}：${esc(x.msg)}</li>`).join('')}</ul></div>` : ''}
-    ${res.unknown ? `<p class="apv-oc-bad" data-role="apv-oc-unknown">第 ${res.unknown.no} 張（${esc(res.unknown.id)}）結果不明、後面 ${res.unsent.length} 張未送出，請重新整理後確認</p>`
+    ${res.unknown ? `<p class="apv-oc-bad" data-role="apv-oc-unknown">第 ${res.unknown.no} 張（${esc(res.unknown.id)}）結果不明${res.unsent.length ? `、後面 ${res.unsent.length} 張未送出` : ''}，請重新整理後確認</p>`
     : res.unsent.length ? `<p class="apv-oc-bad" data-role="apv-oc-unsent">未送出 ${res.unsent.length} 張</p>` : ''}
   </div>`;
 }
@@ -83,7 +83,7 @@ const OC_CSS = `
 .apv-oc-main small{color:var(--muted);font-size:calc(13px * var(--fz))}
 .apv-oc-main b{white-space:nowrap}
 .apv-oc-amt{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
-.apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;font-weight:700}
+.apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;font-weight:700;box-shadow:0 4px 0 var(--card)}
 .apv-oc-bad{color:var(--danger)}`;
 
 export function confirmHtml(forms, skipped, esc, filtered) {
@@ -104,7 +104,7 @@ export function confirmHtml(forms, skipped, esc, filtered) {
   </div>`;
 }
 
-/** 確認清單 → 逐張送 → 重讀清單＋摘要。forms＝清單上看得到的單；env: {filtered, isAlive(), refresh()} */
+/** 確認清單 → 逐張送 → 重讀清單＋摘要。forms＝清單上看得到的單；env: {filtered, isAlive(), setLeave(fn), refresh()} */
 async function oneClick(ctx, forms, env) {
   const esc = ctx.fmt.esc;
   const list = approvable(forms);
@@ -133,12 +133,18 @@ async function oneClick(ctx, forms, env) {
     next.focus();
     next.scrollIntoView({ block: 'nearest' });
   };
+  // 離開待我簽就把確認框關掉。切分頁會 unmount（setLeave）；切到別的功能只是收起來（keepAlive），要看 hashchange
+  const leave = () => answer.close(null);
+  env.setLeave(leave);
+  window.addEventListener('hashchange', leave);
   window.addEventListener('keydown', onTab, true);
   const choice = await answer;
   window.removeEventListener('keydown', onTab, true);
-  if (choice !== 'ok' || !env.isAlive()) return;
+  window.removeEventListener('hashchange', leave);
+  env.setLeave(null);
+  if (choice !== 'ok') return;
   const items = pickItems(list, checked());
-  if (!items.length) return;
+  if (!env.isAlive() || !items.length) { ctx.ui.toast('沒有核定任何單，請回「待我簽」再按一次「一鍵核定」', 'warn'); return; }
 
   // 進度框沒有按鈕；送出期間蓋住畫面。按 Esc、點灰底、手機返回關掉它就再開回來
   const progress = domOf('<p data-role="apv-oc-progress" role="status"></p>').firstChild;
@@ -168,6 +174,7 @@ export function mountSign(el, ctx) {
   let shown = [];        // 清單上現在看得到的單：list-view 每次重畫清單都拿它呼叫 summary
   let btn = null;
   let panelHost = null;
+  let closeConfirm = null;   // 確認框開著時＝關掉它
   const setShown = (fs) => { shown = fs; if (btn) btn.hidden = !approvable(fs).length; };
   const unmount = mountCardList(el, ctx, {
     scope: 'sign',
@@ -186,7 +193,7 @@ export function mountSign(el, ctx) {
           if (btn.disabled) return;
           btn.disabled = true;
           try {
-            await oneClick(ctx, shown.slice(), { filtered: shown.length < loadedCount, isAlive: () => alive, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
+            await oneClick(ctx, shown.slice(), { filtered: shown.length < loadedCount, isAlive: () => alive, setLeave: (fn) => { closeConfirm = fn; }, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
           } finally { btn.disabled = false; }
         });
       }
@@ -207,5 +214,5 @@ export function mountSign(el, ctx) {
       return { ok: true, empty: lists.length ? '沒有其他等你簽的單' : undefined, sections: [{ forms }] };
     }
   });
-  return () => { alive = false; unmount(); };
+  return () => { alive = false; if (closeConfirm) closeConfirm(); unmount(); };
 }
