@@ -110,6 +110,26 @@ def no_overflow(page, label):
     check(over <= 0, '%s：沒有橫向溢出（多 %s px）' % (label, over))
 
 
+def narrow(page, label, width):
+    """320px（小手機）標準與特大字級都不可橫向溢出；量完切回原本寬度。只在手機那一輪做"""
+    if width > 860:
+        return
+    page.set_viewport_size({'width': 320, 'height': 700})
+    for fz in (1, 3):
+        page.evaluate("v => document.documentElement.setAttribute('data-fz', String(v))", fz)
+        page.wait_for_timeout(200)
+        over = page.evaluate("""() => {
+          const w = document.documentElement.clientWidth, extra = document.documentElement.scrollWidth - w;
+          const who = extra > 0 ? [...document.querySelectorAll('.apl-root *')].filter((e) => !e.closest('.apl-tagrow') && e.getBoundingClientRect().right > w + 0.5)
+            .slice(0, 4).map((e) => `${e.tagName}.${e.className}=${Math.round(e.getBoundingClientRect().right)}`) : [];
+          return {extra, who};
+        }""")
+        check(over['extra'] <= 0, '320 寬%s %s：沒有橫向溢出（多 %s px %s）' % ('（特大字）' if fz == 3 else '', label, over['extra'], over['who']))
+    page.screenshot(path=os.path.join(SHOT_DIR, '320-%s.png' % label), full_page=True)
+    page.evaluate("() => document.documentElement.setAttribute('data-fz', '1')")
+    page.set_viewport_size({'width': width, 'height': 900})
+
+
 def tappable(page, sel, label, width):
     b = page.locator(sel).bounding_box()
     tall = 34 if width <= 860 else 1   # 手指點的大小只在手機要求；桌機的文字連結本來就矮
@@ -181,6 +201,7 @@ def run(browser, base, width):
         check(not same_row or abs((sm['y'] + sm['height'] / 2) - (btn['y'] + btn['height'] / 2)) <= 1.5, '%s：總計句與匯出按鈕中線對齊 %s %s' % (width, sm, btn))
         check(abs((expw['x'] + expw['width']) - (bar['x'] + bar['width'])) <= 1, '%s：匯出那組靠右對齊工具列 %s %s' % (width, expw, bar))
     page.screenshot(path=os.path.join(SHOT_DIR, 'mine-%d.png' % width), full_page=True)
+    narrow(page, '我的單', width)
 
     page.select_option('#apl-month', '2026-12')
     check(len(heads(page, MINE)) == 1 and summary(page) == '4 張・共 1,230 元' + NOTE % 3, '%s 選月份：只剩 12 月 %s' % (width, summary(page)))
@@ -219,6 +240,7 @@ def run(browser, base, width):
     page.wait_for_selector('%s [data-role="apv-nomatch"]' % MINE)
     check(page.inner_text('%s [data-role="apv-nomatch"]' % MINE) == '這個條件下沒有單' and page.locator('%s [data-role="apv-status-tags"]' % MINE).is_visible(), '%s 篩到 0 張：空訊息、標籤留著' % width)
     page.screenshot(path=os.path.join(SHOT_DIR, 'mine-%d-empty-filter.png' % width), full_page=True)
+    narrow(page, '我的單篩到0張', width)
 
     # ── 全部單據 ──
     page.goto(base + '/index.html?ui=new#/approvals/all')
@@ -245,6 +267,7 @@ def run(browser, base, width):
     page.wait_for_timeout(1500)
     page.evaluate('window.scrollTo(0, 0)')
     page.screenshot(path=os.path.join(SHOT_DIR, 'all-%d.png' % width), full_page=True)
+    narrow(page, '全部單據', width)
     before = len(mock.apv_state['calls'])
     t, cells = pdf_of(page, '[data-role="apv-all-pdf"]', 'all-%d' % width, width)
     new = [c[0] for c in mock.apv_state['calls'][before:]]

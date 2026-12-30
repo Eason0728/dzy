@@ -182,7 +182,7 @@ export const APL_CSS = `
   .apl-keep .apl-sel{width:100%}
   .apl-table tr.apl-mrow{display:block}
   .apl-month{flex:1 1 0}
-  .apl-sum{flex:1 1 100%;font-size:calc(13.5px * var(--fz))}
+  .apl-sum{flex:1 1 100%;font-size:calc(13.5px * var(--fz));white-space:normal;word-break:keep-all;overflow-wrap:anywhere}   /* 加註「另有…不計入」後一行放不下：320 寬要換行 */
   .apl-expw{flex:1 1 100%;max-width:none;flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px}
   .apl-expn{text-align:left;flex:1 1 180px;font-size:calc(12.5px * var(--fz))}
   .apl-card{background:none;box-shadow:none;border-radius:0;overflow:visible}
