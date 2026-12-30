@@ -6,7 +6,7 @@
 // 規格：docs/eng/spec-batch2.md 3.3、3.4、4.1～4.3；docs/eng/spec.md「金額」D 節（變更單、預算、請款）。
 // ⚠ 店名、金額一律假資料（dzy 是 public repo）。不打任何網路。
 //
-// 證明抓得到錯：E2E_MUTATE=line_floor｜total_skip｜void_no_recalc｜due_days｜month_end｜change_state（只改記憶體裡的後端，預期變紅）。
+// 證明抓得到錯：E2E_MUTATE=line_floor｜total_skip｜void_no_recalc｜due_days｜month_end｜change_state｜over_one（只改記憶體裡的後端，預期變紅）。
 
 'use strict';
 
@@ -24,7 +24,8 @@ const MUTATIONS = {
   void_no_recalc: { file: 'EngFee.gs', from: 's.total = engStmtSum_(st, s);\n      if (!s.fee_ids.length)', to: 'if (!s.fee_ids.length)' },
   due_days: { file: 'EngFee.gs', from: 'engAddDays_(confirmedOn, days)', to: 'engAddDays_(confirmedOn, days + 1)' },
   month_end: { file: 'EngFee.gs', from: 'f.fee_on <= end', to: 'f.fee_on < end' },
-  change_state: { file: 'EngCalc.gs', from: "c.state === 'signed' || c.state === 'work' || c.state === 'done'", to: "c.state === 'signed' || c.state === 'work'" }
+  change_state: { file: 'EngCalc.gs', from: "c.state === 'signed' || c.state === 'work' || c.state === 'done'", to: "c.state === 'signed' || c.state === 'work'" },
+  over_one: { file: 'EngCalc.gs', from: 'else if (over > 0) line =', to: 'else if (over > 1) line =' }
 };
 const read = sourceReader(MUTATIONS);
 
@@ -706,6 +707,27 @@ function runWorld(wi) {
     if (signed.ok) checkProject(p, signed.data.project);
     save(cut - 1, 'bad_amount'); hit('budget_bad_amount');
     save(cut, 'ok');
+    // ③ 剛好超出原預算 1 元、再追減成剛好少 1 元（提示文字的邊界）
+    newProject();
+    const q1 = Object.values(M.projects).pop();
+    const budget1 = ri(20, 90) * 1000;      // 原預算要夠大，追減後預估總額才不會小於 0
+    if (q1.budget !== budget1) {
+      const r = P('engProjectSave', { id: q1.id, ver: table('eng_projects').find((o) => o.id === q1.id).ver, budget: budget1, reason: '示範追加' });
+      expectR(r, 'ok', '保底邊界改原預算');
+      if (r.ok) q1.budget = budget1;
+    }
+    [[1, '超出原預算 1', 'over_by_one'], [-2, '比原預算少 1', 'under_by_one']].forEach(([amount, text, key]) => {
+      const eid = ID('EC');
+      expectR(P('engChangeCreate', { id: eid, project_id: q1.id, title: '保底邊界', amount }), 'ok', '保底邊界變更 ' + amount);
+      M.changes[eid] = { id: eid, pid: q1.id, amount, state: 'wait', opened: today, signed: '', notified: '' };
+      const r = P('engChangeSign', { id: eid, ver: verOf('eng_changes', eid), signed_on: today, files: [upload()] });
+      expectR(r, 'ok', '保底邊界簽回 ' + amount);
+      if (!r.ok) return;
+      M.changes[eid].state = 'signed';
+      checkProject(q1, r.data.project);
+      C.eq(r.data.project.sum.line.text, text, where() + ' 剛好差 1 元的提示');
+      hit(key);
+    });
     compare();
   }
 
@@ -745,7 +767,7 @@ const MUST = ['calc_ok', 'calc_bad_qty', 'calc_amount_invalid', 'calc_bad_amount
   'gen_created', 'gen_rev2', 'gen_refreshed', 'gen_skipped_locked', 'gen_merged', 'gen_bad_month', 'job_run', 'job_done', 'confirm_ok', 'stmtvoid_ok_draft', 'stmtvoid_ok_confirmed', 'stmtvoid_bad_state_paid',
   'pay_ok', 'pay_bad_date', 'unpay_ok', 'overdue_seen', 'snap_read', 'due_days_changed', 'rebind_ok', 'rebind_stmt_locked', 'rebind_whole_stmt', 'rebind_stmt_rest', 'rebind_stmt_emptied',
   'projvoid_ok', 'projvoid_fee_open', 'projvoid_stmt_active', 'change_create_plus', 'change_create_minus', 'change_create_invalid', 'change_sign_ok', 'change_sign_bad_amount', 'change_notify_ok', 'change_done_ok', 'change_void_ok',
-  'change_save_bad_state', 'bill_ok', 'bill_void', 'budget_ok', 'budget_need_reason', 'budget_bad_amount', 'over_budget', 'under_budget', 'in_budget', 'billed_over'];
+  'change_save_bad_state', 'bill_ok', 'bill_void', 'budget_ok', 'budget_need_reason', 'budget_bad_amount', 'over_budget', 'under_budget', 'in_budget', 'billed_over', 'over_by_one', 'under_by_one'];
 C.ok(MUST.every((k) => cover[k]), '每一種分支都抽到', MUST.filter((k) => !cover[k]));
 console.log('\n抽樣分布：費用明細純計算 ' + PURE_N + ' 組；流程 ' + WORLDS + ' 個世界 × ' + STEPS + ' 步，費用 ' + made.fees + '、對帳單 ' + made.stmts + '、變更單 ' + made.changes + '、請款 ' + made.bills);
 console.log('分支次數：' + MUST.map((k) => k + '=' + (cover[k] || 0)).join(' '));

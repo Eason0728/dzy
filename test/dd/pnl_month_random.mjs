@@ -22,7 +22,12 @@ const read = sourceReader({
   drop_cost_block: { file: 'month-lib.js', from: "const COST_BLOCKS = ['食材', '包材', '人事', '可控', '不可控'];", to: "const COST_BLOCKS = ['食材', '包材', '人事', '可控'];" },
   pay_row: { file: 'month-lib.js', from: "['jk', '街口', ['jkp', 'jko']]", to: "['jk', '街口', ['jkp']]" },
   hide_negative: { file: 'month-lib.js', from: 'lastEntries.length > 0 || value !== 0 ||', to: 'lastEntries.length > 0 || value > 0 ||' },
-  daily_tax: { file: 'daily-lib.js', from: "blockOf(o, '營業外收入') - blockOf(o, '營業稅')", to: "blockOf(o, '營業外收入') + blockOf(o, '營業稅')" }
+  daily_tax: { file: 'daily-lib.js', from: "blockOf(o, '營業外收入') - blockOf(o, '營業稅')", to: "blockOf(o, '營業外收入') + blockOf(o, '營業稅')" },
+  row_amount: { file: 'month-lib.js', from: 'amount: one ? Number(one.amount) : null, miss:', to: 'amount: one ? Number(one.amount) + 1 : null, miss:' },
+  last_split: { file: 'month-lib.js', from: 'lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0)', to: 'lastEntries.reduce((t, e) => t + (Number(e.amount) || 0), 0)' },
+  inv_split: { file: 'month-lib.js', from: 'row.nowAmount = entries.length ? entries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null;', to: 'row.nowAmount = entries.length ? entries.reduce((t, e) => t + (Number(e.amount) || 0), 0) : null;' },
+  missing_empty: { file: 'month-lib.js', from: 'missingIds(data, accounts, month, thisMonth).forEach((id) => { miss[id] = true; });', to: '' },
+  xlsx_pct_blank: { file: 'export-xlsx-lib.js', from: "const pctOf = (amount, st) => P(typeof amount === 'number'", to: "const pctOf = (amount, st) => P(false && typeof amount === 'number'" }
 });
 // 受測模組一律經由 data: URL 載入（才能在記憶體裡改壞）；相對 import 改成絕對路徑
 async function loadEsm(file, rewrites) {
@@ -34,7 +39,7 @@ async function loadEsm(file, rewrites) {
 const ML = await loadEsm('month-lib.js', { './dashboard-lib.js': pathToFileURL(path.join(VIEWS, 'dashboard-lib.js')).href });
 const EX = await loadEsm('export-xlsx-lib.js', { './month-lib.js': ML.url });
 const DL = await loadEsm('daily-lib.js');
-const { buildSheet, netCard } = ML.mod;
+const { buildSheet, netCard, missingIds, finalizeLists } = ML.mod;
 const { buildMonthAoa } = EX.mod;
 const { tableRows, summary, revDiffText, fmtNum } = DL.mod;
 
@@ -145,6 +150,154 @@ const fmtInt = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ','
 const rowCents = (r, vals) => (r.acc ? cents(r.value) : r.ids.reduce((t, id) => t + (vals[id] || 0), 0));
 const allRows = (g) => g.sections.flatMap((s) => s.rows);
 
+// ---- 這個月的周邊資料：還缺清單的來源、上月用過什麼、庫存盤點帶入 ----
+const HIDDEN = ['A006', 'A024', 'A070'];
+const liveByAcc = (entries) => entries.reduce((m, e) => { if (e.void !== true) (m[e.acc_id] = m[e.acc_id] || []).push(e); return m; }, {});
+/** 庫存兩格：{這個月那格: 上個月那格}（上個月那格的 carry_from 指向 sign:-1 的這個月那格） */
+function pairsOf(list) {
+  const byId = Object.fromEntries(list.map((a) => [a.acc_id, a])), out = {};
+  list.forEach((a) => { const t = byId[a.params.carry_from]; if (t && t.params.sign === -1) out[t.acc_id] = a.acc_id; });
+  return out;
+}
+function genContext(accounts, entries) {
+  const live = liveByAcc(entries);
+  const some = (p, f) => Object.fromEntries(accounts.filter(() => chance(p)).map((a) => [a.acc_id, f()]));
+  const manual_fixed = accounts.filter((a) => a.mode === '固定' && chance(0.2)).map((a) => a.acc_id);
+  const prefill = chance(0.6) ? some(pick([0.05, 0.3]), () => ({ amount: ri(1, 9999), month: '2026-10' })) : {};
+  const suggest = chance(0.3) ? some(0.1, () => ({ amount: ri(1, 9999), from: 'S99' })) : {};
+  const prev = { accounts: chance(0.7) ? some(pick([0.1, 0.5]), () => pick([0, ri(1, 9999)])) : {} };
+  const pp = pick([0, 0.3, 0.8, 1]);
+  const pending = accounts.filter((a) => !(live[a.acc_id] || []).length && chance(pp)).map((a) => a.acc_id);   // 後端：沒有任何有效明細的科目
+  if (chance(0.1)) pending.push('Z999');
+  let inventory;
+  if (chance(0.6)) {
+    const driven = {};
+    Object.keys(pairsOf(accounts.filter((a) => a.active))).forEach((id) => { if (chance(0.7)) driven[id] = pick(['庫存盤點', '門市盤點']); });
+    inventory = { driven, prev_status: pick(['草稿', '定稿']) };
+  }
+  return { manual_fixed, prefill, suggest, prev, pending, inventory };
+}
+
+/** 「還缺」該是哪些（照 month-lib missingIds 的說明自己算）：後端待補 − 公式 − 這單位從沒用過 − 本月系統還會自動帶入的 */
+function expectMissing(accounts, ctx, own, month, thisMonth) {
+  const byId = Object.fromEntries(accounts.map((a) => [a.acc_id, a]));
+  return ctx.pending.filter((id) => {
+    const a = byId[id];
+    if (!a || a.mode === '公式') return false;
+    const used = own || a.params.custom === true || !!ctx.prefill[id] || !!ctx.suggest[id] || !!ctx.prev.accounts[id];
+    const auto = a.mode === '連接器' || a.mode === '匯入' || (a.mode === '固定' && !ctx.manual_fixed.includes(id));
+    return used && (!auto || month < thisMonth);
+  });
+}
+
+const fmt2 = (v) => {
+  const x = Math.round(v * 100) / 100, [i, d] = Math.abs(x).toFixed(2).split('.'), dec = d.replace(/0+$/, '');
+  return (x < 0 ? '-' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dec ? '.' + dec : '');
+};
+const isHumanSrc = (s) => s === '手動' || s === '確認為0' || s === '上月結轉' || /^匯入:T\d/.test(s);
+const oneHuman = (l) => (l.length === 1 && isHumanSrc(l[0].source) && !(l[0].split_months > 1) ? l[0] : null);
+const perMonth = (l) => (l.length ? l.reduce((t, e) => t + e.amount / (e.split_months > 1 ? e.split_months : 1), 0) : null);
+const sameNum = (a, b) => (a === null || b === null ? a === b : typeof a === 'number' && Math.abs(a - b) < 0.0051);
+
+/**
+ * 逐列比對：格子裡的金額、筆數、上個月金額、列的種類、庫存盤點帶入的字、還缺。
+ * 回傳 {info: Map(列 → 預期), missingRows: 應該標「還缺」的列代號}
+ */
+function checkRows(sheet, data, accounts, vals, own, label, dump) {
+  const list = accounts.filter((a) => a.active && (own || !HIDDEN.includes(a.acc_id)));
+  const byId = Object.fromEntries(list.map((a) => [a.acc_id, a]));
+  const live = liveByAcc(data.entries), lastOf = pairsOf(list), isLast = new Set(Object.values(lastOf));
+  const manualFixed = data.manual_fixed, paid = data.entries.some((e) => e.void !== true && e.source.includes('薪資'));
+  const miss = new Set(expectMissing(accounts, { pending: data.result.pending, prefill: data.prefill, suggest: data.suggest, prev: data.prev, manual_fixed: manualFixed }, own, MONTH, data.thisMonth));
+  const missingRows = list.filter((a) => !isLast.has(a.acc_id) && (miss.has(a.acc_id) || (lastOf[a.acc_id] && miss.has(lastOf[a.acc_id])))).map((a) => a.acc_id);
+  const info = new Map();
+  sheet.groups.forEach((g) => allRows(g).forEach((r) => {
+    if (r.acc) { C.eq([r.amount, r.miss, r.count], [null, false, (live.A001 || []).length], label + ' 收款別列 ' + r.id, dump); info.set(r, { kind: 'auto', amount: null, miss: false }); return; }
+    const a = byId[r.id], l = live[r.id] || [], one = oneHuman(l), lastId = lastOf[r.id];
+    const x = { amount: one ? one.amount : null, miss: missingRows.includes(r.id) };
+    C.eq([r.count, r.amount, r.entry ? r.entry.row_id : null, r.miss], [l.length, x.amount, one ? one.row_id : null, x.miss], label + ' 列 ' + r.id + ' 格子金額／筆數／還缺', dump);
+    if (x.amount !== null) hit('cell_amount');
+    if (lastId) {
+      const ll = live[lastId] || [], l1 = oneHuman(ll), drivenBy = data.inventory && data.inventory.driven[r.id];
+      x.lastAmount = perMonth(ll);
+      x.lastCount = ll.length;
+      C.eq([r.last && r.last.id, r.last && r.last.count, r.last && r.last.entry ? r.last.entry.row_id : null], [lastId, ll.length, l1 ? l1.row_id : null], label + ' 列 ' + r.id + ' 上個月那格', dump);
+      C.ok(!!r.last && sameNum(r.last.amount, x.lastAmount), label + ' 列 ' + r.id + ' 上個月金額（分攤只算一個月）', { got: r.last && r.last.amount, want: x.lastAmount, entries: ll, dump });
+      if (ll.some((e) => e.split_months > 1)) hit('last_split');
+      if (drivenBy) {
+        x.kind = 'inv';
+        x.source = drivenBy;
+        x.nowAmount = perMonth(l);
+        x.nowNote = l.length ? '' : drivenBy === '門市盤點' ? '本月尚未完成盤點' : '還沒盤點';
+        x.lastNote = ll.length ? '' : data.inventory.prev_status === '定稿' ? '還沒帶入（第一次使用到庫存盤點填期初）' : '上月尚未定稿';
+        C.eq([r.kind, r.source, r.nowNote, r.lastNote], [x.kind, x.source, x.nowNote, x.lastNote], label + ' 列 ' + r.id + ' 庫存盤點帶入', dump);
+        C.ok(sameNum(r.nowAmount, x.nowAmount), label + ' 列 ' + r.id + ' 盤點帶入的本月金額', { got: r.nowAmount, want: x.nowAmount, entries: l, dump });
+        hit('inv_row'); if (l.some((e) => e.split_months > 1)) hit('inv_split'); if (!l.length) hit('inv_now_empty'); if (!ll.length) hit('inv_last_empty_' + data.inventory.prev_status);
+      } else {
+        x.kind = l.length > 1 || (l.length === 1 && !one) ? 'multi' : 'stock';
+        C.eq(r.kind, x.kind, label + ' 列 ' + r.id + ' 庫存列種類', dump);
+      }
+    } else {
+      const manual = a.mode === '手動' || (a.mode === '固定' && manualFixed.includes(a.acc_id));
+      x.kind = a.mode === '公式' || (a.mode === '固定' && !manual) ? 'calc' : one ? 'input' : l.length && l.every((e) => !isHumanSrc(e.source)) ? 'auto'
+        : l.length ? 'multi' : manual ? 'input' : own && paid && a.block === '人事' ? 'auto' : 'wait';
+      C.eq(r.kind, x.kind, label + ' 列 ' + r.id + ' 種類', dump);
+    }
+    info.set(r, x);
+  }));
+  C.eq(sheet.missing.map((m) => m.id).sort(), missingRows.slice().sort(), label + ' 「還缺」清單', dump);
+  if (missingRows.length) hit('missing_some');
+  const wantMissIds = expectMissing(accounts, { pending: data.result.pending, prefill: data.prefill, suggest: data.suggest, prev: data.prev, manual_fixed: manualFixed }, own, MONTH, data.thisMonth);
+  C.eq(missingIds(data, accounts, MONTH, data.thisMonth), wantMissIds, label + ' missingIds（首頁提醒用）', dump);
+  const ask = expectMissing(accounts, { pending: data.result.pending, prefill: data.prefill, suggest: data.suggest, prev: data.prev, manual_fixed: manualFixed }, own, '', '9');
+  C.eq(finalizeLists(data, accounts), { ask, rest: data.result.pending.filter((id) => !ask.includes(id)) }, label + ' 定稿時要勾的清單', dump);
+  return { info, missingRows };
+}
+
+/** Excel「本月損益」分頁逐格：金額、占收入（該有數字的一定要是數字且值對，該空白的才能空白）、說明欄、狀態列的還缺 */
+function checkXlsx(sheet, aoa, data, accounts, vals, own, den, groupTitles, checked, label, dump) {
+  const val = (c) => (c && c.t === 'n' ? cents(c.v) : null);
+  const pctOk = (cell, amt, what) => {
+    if (amt === null || !(den > 0)) { C.ok(!!cell && cell.t !== 'n' && cell.v === '', label + ' Excel 占收入應空白 ' + what, { cell, dump }); hit('pct_blank'); return; }
+    const want = Math.round(amt / den * 1000) / 1000;
+    const tie = (amt * 2000) % den === 0 && ((amt * 2000) / den) % 2 !== 0;      // 正好落在 0.05% 上，浮點進哪邊都可以
+    C.ok(!!cell && cell.t === 'n' && (Math.abs(cell.v - want) < 1e-9 || (tie && Math.abs(cell.v - want) < 0.0011)), label + ' Excel 占收入 ' + what, { got: cell, want, dump });
+    hit('pct_number');
+  };
+  const inPnl = (id) => { const a = accounts.find((x) => x.acc_id === id); return !a || a.in_pnl; };
+  const nMiss = checked.missingRows.filter((id) => !(own && !inPnl(id))).length;
+  C.eq((String(aoa[1][1].v).match(/還缺 (\d+) 項/) || [null, '0'])[1], String(nMiss), label + ' Excel 狀態列的還缺項數', dump);
+  groupTitles.forEach((title) => {
+    const g = sheet.groups.find((x) => x.title === title);
+    const rowsOfG = aoa.filter((r) => r.length === 6 && r[0].v === title);
+    const items = rowsOfG.filter((r) => r[2].v !== '小計' && r[2].v !== '');
+    const uiRows = allRows(g).filter((r) => !(own && r.notInPnl));
+    C.eq(items.map((r) => r[2].v), uiRows.map((r) => r.name), label + ' Excel ' + title + ' 列名', dump);
+    uiRows.forEach((r, i) => {
+      const x = checked.info.get(r), row = items[i];
+      if (!row) return;
+      const amt = x.kind === 'wait' && !r.value ? null : rowCents(r, vals);
+      C.eq(val(row[3]), amt === null ? null : amt || 0, label + ' Excel ' + r.id + ' 金額', dump);
+      pctOk(row[4], amt, r.id);
+      let note = null;
+      if (x.kind === 'stock') note = '上個月 ' + (x.lastAmount === null ? '—' : fmt2(x.lastAmount)) + '，這個月 ' + (x.amount === null ? '—' : fmt2(x.amount));
+      if (x.kind === 'inv') note = '上個月 ' + (x.lastCount ? fmt2(x.lastAmount) : x.lastNote) + '，這個月 ' + (x.nowAmount === null ? x.nowNote : fmt2(x.nowAmount)) + '；自動：' + x.source;
+      if (note !== null) { C.eq(row[5].v, note + (x.miss ? '；還缺' : ''), label + ' Excel ' + r.id + ' 說明欄', dump); hit('note_' + x.kind); }
+    });
+    g.sections.filter((s) => s.key && s.rows.some((r) => !(own && r.notInPnl))).forEach((s) => {
+      const row = rowsOfG.find((r) => r[2].v === '小計' && r[1].v === s.name);
+      C.ok(!!row, label + ' Excel ' + title + ' 有中項小計列 ' + s.name, dump);
+      if (row) { C.eq(val(row[3]), cents(s.sum) || 0, label + ' Excel ' + title + '／' + s.name + ' 中項小計金額', dump); pctOk(row[4], val(row[3]), title + '／' + s.name + ' 小計'); }
+    });
+    const total = rowsOfG.find((r) => r[2].v === '小計' && r[1].v === '');
+    if (total) pctOk(total[4], val(total[3]), title + ' 大項小計');
+  });
+  aoa.filter((r) => r.length === 6 && r[0].v === '總計').forEach((r) => {
+    const name = r[2].v, v = val(r[3]);
+    pctOk(r[4], name === '收入' && den > 0 ? den : name === '支出' || name === '營業稅' ? Math.abs(v) : v, '總計 ' + name);
+  });
+}
+
 // ============================================================
 // 1. 一般門市（共用科目＋自己加的項目）
 // ============================================================
@@ -190,10 +343,16 @@ for (let n = 0; n < SHARED_N; n++) {
   hit('pay_' + story);
   const blocks = blocksOf(accounts, vals), net = netOf(blocks);
   const estimated = chance(0.1);
-  const data = { status: pick(['草稿', '定稿']), manual_fixed: chance(0.2) ? ['A084'] : [], prefill: {}, suggest: {}, prev: { accounts: chance(0.3) ? { A007: 5, A060: 12 } : {} }, entries, subs: [{ group: '可控', sub: 'sub1', name: '自訂分組' }],
-    result: { accounts: floatMap(vals), blocks: floatMap(blocks), net_profit: net / 100, pending: [], estimates: {}, block_estimates: estimated ? { 食材: { label: '估' } } : {} } };
-  const sheet = buildSheet({ data, accounts, month: MONTH, thisMonth: MONTH });
-  const dump = { n, story, density };
+  const ctx = genContext(accounts, entries);
+  // 墨竹亭帶入是 A001～A005 一次寫齊（其餘四科 0 元也有明細），分八列時 A002～A005 不會在待補裡
+  if (expectSplit) ctx.pending = ctx.pending.filter((id) => !/^A00[2-5]$/.test(id));
+  const thisMonth = pick([MONTH, '2026-12']);
+  hit(thisMonth === MONTH ? 'current_month' : 'past_month');
+  const data = { status: pick(['草稿', '定稿']), manual_fixed: ctx.manual_fixed, prefill: ctx.prefill, suggest: ctx.suggest, prev: ctx.prev, inventory: ctx.inventory, thisMonth, entries, subs: [{ group: '可控', sub: 'sub1', name: '自訂分組' }],
+    result: { accounts: floatMap(vals), blocks: floatMap(blocks), net_profit: net / 100, pending: ctx.pending, estimates: {}, block_estimates: estimated ? { 食材: { label: '估' } } : {} } };
+  const sheet = buildSheet({ data, accounts, month: MONTH, thisMonth });
+  const dump = { n, story, density, thisMonth };
+  const checked = checkRows(sheet, data, accounts, vals, false, '一般 #' + n, dump);
   const rev = blocks['營收'], expense = COSTS.reduce((t, k) => t + blocks[k], 0);
 
   C.eq(sheet.groups.map((g) => g.title), BLOCKS.map((b) => TITLE[b]), '一般 #' + n + ' 大項順序', dump);
@@ -250,9 +409,9 @@ for (let n = 0; n < SHARED_N; n++) {
     C.ok(!!total && val(total[3]) === blocks[b], '一般 #' + n + ' Excel ' + b + ' 小計', { got: total && total[3], want: blocks[b] / 100, dump });
     const uiRows = allRows(sheet.groups[BLOCKS.indexOf(b)]);
     C.eq(items.map((r) => val(r[3])), uiRows.map((r) => (r.kind === 'wait' && !r.value ? 0 : rowCents(r, vals))), '一般 #' + n + ' Excel ' + b + ' 各列金額＝畫面', dump);
-    if (total && den > 0 && total[4].t === 'n') C.ok(total[4].v === Math.round((blocks[b] / 100) / (den / 100) * 1000) / 1000, '一般 #' + n + ' Excel ' + b + ' 占收入', { got: total[4].v, dump });
   });
   C.eq(aoa.filter((r) => r.length === 6 && r[0].v === '總計').map((r) => [r[2].v, val(r[3])]), wantLines.map((l) => [l[0], l[1] || 0]), '一般 #' + n + ' Excel 總計列', dump);
+  checkXlsx(sheet, aoa, data, accounts, vals, false, den, BLOCKS.map((b) => TITLE[b]), checked, '一般 #' + n, dump);
 }
 
 // ============================================================
@@ -265,10 +424,12 @@ for (let n = 0; n < HQ_N; n++) {
   const density = pick([0, 0.2, 0.5, 0.9, 1]);
   const { entries, vals } = genMonth(accounts, density);
   const blocks = blocksOf(accounts, vals), net = netOf(blocks);
-  const data = { own_accounts: true, accounts, status: '草稿', manual_fixed: [], prefill: {}, suggest: {}, prev: { accounts: {} }, entries, subs: [],
-    result: { accounts: floatMap(vals), blocks: floatMap(blocks), net_profit: net / 100, pending: [], estimates: {} } };
-  const sheet = buildSheet({ data, accounts: [], month: MONTH, thisMonth: MONTH });
-  const dump = { n, density };
+  const ctx = genContext(accounts, entries), thisMonth = pick([MONTH, '2026-12']);
+  const data = { own_accounts: true, accounts, status: '草稿', manual_fixed: ctx.manual_fixed, prefill: ctx.prefill, suggest: ctx.suggest, prev: ctx.prev, inventory: ctx.inventory, thisMonth, entries, subs: [],
+    result: { accounts: floatMap(vals), blocks: floatMap(blocks), net_profit: net / 100, pending: ctx.pending, estimates: {} } };
+  const sheet = buildSheet({ data, accounts: [], month: MONTH, thisMonth });
+  const dump = { n, density, thisMonth };
+  const checked = checkRows(sheet, data, accounts, vals, true, '總部 #' + n, dump);
   const sumGroup = (name) => accounts.filter((a) => a.active && a.in_pnl && a.params.group === name).reduce((t, a) => t + (vals[a.acc_id] || 0), 0);
   const income = sumGroup('營業收入'), misc = sumGroup('雜項支出'), people = sumGroup('人事'), used = sumGroup('庫存');
   const plain = income - misc - people;
@@ -296,6 +457,7 @@ for (let n = 0; n < HQ_N; n++) {
     C.eq(items.reduce((s, r) => s + val(r[3]), 0), [income, misc, people, used][i], '總部 #' + n + ' Excel ' + t + ' 各列加起來＝小計', dump);
   });
   C.eq(aoa.filter((r) => r.length === 6 && r[0].v === '總計').map((r) => val(r[3])), [income, -(income - plain) || 0, plain, -used || 0, plain - used], '總部 #' + n + ' Excel 總計列', dump);
+  checkXlsx(sheet, aoa, data, accounts, vals, true, income, ['營業收入', '雜項支出', '人事', '庫存盤點'], checked, '總部 #' + n, dump);
 }
 
 // ============================================================
@@ -372,7 +534,8 @@ for (let n = 0; n < DAILY_N; n++) {
 
 const MUST = ['formula_negative', 'sub_section_stock', 'sub_section_custom', 'entry_negative', 'sign_minus_nonzero', 'custom_item', 'custom_not_in_pnl', 'net_negative', 'rev_zero_or_negative', 'a024_hidden_nonzero', 'split_applied',
   'pay_none', 'pay_ok', 'pay_off_by_cent', 'pay_bad_order', 'pay_missing_key', 'pay_two_segments', 'pay_v2', 'pay_manual_nonzero', 'pay_manual_zero_a001', 'pay_manual_zero_a002', 'pay_two_machine', 'pay_voided_manual',
-  'hq_disabled_item', 'hq_stock_used', 'hq_net_negative', 'daily_open', 'daily_finalized', 'daily_loss'];
+  'hq_disabled_item', 'hq_stock_used', 'hq_net_negative', 'daily_open', 'daily_finalized', 'daily_loss',
+  'cell_amount', 'last_split', 'inv_row', 'inv_split', 'inv_now_empty', 'inv_last_empty_草稿', 'inv_last_empty_定稿', 'missing_some', 'pct_number', 'pct_blank', 'note_stock', 'note_inv', 'past_month', 'current_month'];
 C.ok(MUST.every((k) => cover[k]), '每一種分支都抽到', MUST.filter((k) => !cover[k]));
 console.log('\n抽樣分布：一般門市 ' + SHARED_N + ' 組、總部清單 ' + HQ_N + ' 組、當日損益卡 ' + DAILY_N + ' 組');
 console.log('分支次數：' + MUST.map((k) => k + '=' + (cover[k] || 0)).join(' '));

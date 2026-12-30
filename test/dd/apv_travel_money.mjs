@@ -7,7 +7,8 @@
 //   乙段：走 doPost（設定存檔→出差單快照→地圖紀錄→收據→試算→送單→簽核／退回／撤回／作廢／匯款→再送），跨張單上限、匯款清單、簽核級距。
 // ⚠ 姓名、工號、店名、地址全是假資料（dzy 是 public repo）。不打任何網路。
 //
-// 證明抓得到錯：E2E_MUTATE=park_cap｜drive_floor｜drop_park_subtotal｜meal_strict｜spend_level（只改記憶體裡的原始碼，預期變紅）。
+// 「今天」不看真實時鐘：乙段每批由種子決定一個假時間（含台北 00:00 整與 23:59:59），裝進沙盒的 Date；同一個種子哪天跑都一樣。
+// 證明抓得到錯：E2E_MUTATE=park_cap｜drive_floor｜drop_park_subtotal｜meal_strict｜spend_level｜now_minus_day｜resub_route（只改記憶體裡的原始碼，預期變紅）。
 
 'use strict';
 
@@ -24,7 +25,10 @@ const read = sourceReader({
   drive_floor: { file: 'ApprovalTravel.gs', from: 'Math.floor((km10 * snap.rate_c * legs + 500) / 1000)', to: 'Math.floor((km10 * snap.rate_c * legs) / 1000)' },
   drop_park_subtotal: { file: 'ApprovalTravel.gs', from: 'totals.total = totals.drive + totals.transit + totals.park + totals.meal + stayTotal;', to: 'totals.total = totals.drive + totals.transit + totals.meal + stayTotal;' },
   meal_strict: { file: 'ApprovalTravel.gs', from: 'if (sum >= minC)', to: 'if (sum > minC)' },
-  spend_level: { file: 'Approvals.gs', from: "['spend', 1, 5000,", to: "['spend', 1, 4999," }
+  spend_level: { file: 'Approvals.gs', from: "['spend', 1, 5000,", to: "['spend', 1, 4999," },
+  now_minus_day: { file: 'Approvals.gs', from: 'function apvNow_() { return Date.now(); }', to: 'function apvNow_() { return Date.now() - 86400000; }' },
+  // 只改「再送」那一條路：路線用 1 元去算（送單不受影響）
+  resub_route: { file: 'Approvals.gs', from: "var rt = apvRouteFor_(c, f, norm.kind, norm.amount, norm.subject, f.type === 'personnel'", to: "var rt = apvRouteFor_(c, f, norm.kind, 1, norm.subject, f.type === 'personnel'" }
 });
 const FILES = ['Auth.gs', 'Users.gs', 'Staff.gs', 'StaffClock.gs', 'Regions.gs', 'Perms.gs', 'PermActions.gs', 'ApprovalRoute.gs', 'ApprovalTravelFare.gs', 'ApprovalTravel.gs', 'ApprovalAdvMonthly.gs', 'Approvals.gs', 'Code.gs'];
 const SRC = FILES.map((f) => [f, read(path.join(DIR, f))]);
@@ -608,7 +612,14 @@ function makeSheet(rows) {
 }
 const bytes = (v) => (Buffer.isBuffer(v) ? v : typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v.map((b) => (b < 0 ? b + 256 : b) & 0xff)));
 const signed = (buf) => Array.from(buf, (b) => (b > 127 ? b - 256 : b));
-function load(seed) {
+/** 沙盒專用的 Date：「現在」＝clock.ms（真實時鐘完全不進來） */
+const fakeDate = (clock) => class extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(clock.ms); }
+  static now() { return clock.ms; }
+};
+let uuidN = 0;
+const fakeUuid = () => { const h = sha('uuid-' + SEED + '-' + (++uuidN)); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20, 32); };
+function load(seed, clock = { ms: Date.parse('2027-03-15T12:00:00+08:00') }) {
   const sheets = {};
   Object.keys(seed).forEach((k) => { sheets[k] = makeSheet(seed[k]); });
   const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => { sheets[n] = makeSheet([]); return sheets[n]; } };
@@ -616,13 +627,14 @@ function load(seed) {
   const props = { HMAC_SECRET: 'fake-hmac-dd1230' };
   const sb = {
     console,
+    Date: fakeDate(clock),
     SpreadsheetApp: { getActive: () => ss },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       computeDigest: (_a, v) => signed(crypto.createHash('sha256').update(bytes(v)).digest()),
       computeHmacSha256Signature: (v, k) => signed(crypto.createHmac('sha256', bytes(k)).update(bytes(v)).digest()),
       base64Encode: (d) => bytes(d).toString('base64'), base64Decode: (s) => signed(Buffer.from(String(s), 'base64')),
-      getUuid: () => crypto.randomUUID()
+      getUuid: fakeUuid
     },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) ? cache.get(k) : null), put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) },
@@ -643,12 +655,12 @@ const PEOPLE = [
 const mz = (e) => 'u' + e.slice(3);
 const SENDERS = ['DZY901', 'DZY915'];
 let HASH = null;
-function freshApp(v2) {
+function freshApp(v2, clock) {
   if (!HASH) { const h = load({ users: [[]], roles: [[]], module_secrets: [[]], login_log: [[]] }).sb; HASH = h.hashPassword_('fake-pw-dd1230', 'salt-x'); }
   const users = [['id', 'username', 'name', 'role', 'node', 'salt', 'hash', 'active', 'created_at', 'last_login_at'], ['u001', 'BOSS', '系統管理者', 'admin', '', 'salt-x', HASH, 'TRUE', '', '']];
   PEOPLE.forEach((p) => users.push([mz(p[0]), p[0], p[1], p[2], '', 'salt-x', HASH, 'TRUE', '', '']));
   const app = load({ users, roles: [['role', 'name_zh', 'perms'], ['admin', '系統管理者', '*'], ['staff', '員工', 'platform.self'], ['hr', '人資', 'platform.staff,platform.self'], ['remit', '財務', 'platform.self,platform.remit']],
-    module_secrets: [['backend_id', 'level', 'secret']], login_log: [['at', 'username', 'ip_hash', 'result']] });
+    module_secrets: [['backend_id', 'level', 'secret']], login_log: [['at', 'username', 'ip_hash', 'result']] }, clock);
   app.sb.setupStaff();
   PEOPLE.forEach((p) => {
     const row = new Array(app.sb.STF_COL_COUNT).fill('');
@@ -681,15 +693,62 @@ function expectRoute(amount, v2) {
   return [amount <= 5000 ? 'head' : amount <= 10000 ? 'brand_dir' : amount <= 30000 ? 'gm' : 'chair', 'fin_head'];
 }
 const BOUNDARIES = { v1: [1, 4999, 5000, 5001, 10000, 10001, 30000, 30001], v2: [1, 1999, 2000, 2001, 5000, 5001, 10000, 10001] };
-const realToday = () => ymdOf(Date.now() + TZ);
+/** 乙段的「現在」：由種子抽（2027～2028），刻意含台北 00:00:00 與 23:59:59.999 */
+const fakeNow = () => Date.parse('2027-01-01T00:00:00+08:00') + ri(0, 729) * DAY + pick([0, DAY - 1, ri(0, DAY - 1), ri(0, DAY - 1), ri(0, DAY - 1)]);
+
+/** 實際路線（略過的關不算）＝規格級距 */
+function checkRoute(route, amount, v2, label, dump) {
+  const steps = ((route && route.steps) || []).filter((s) => s.status !== 'skipped').map((s) => s.role);
+  C.eq(steps, expectRoute(amount, v2), label + ' 簽核級距（金額 ' + amount + '、' + (v2 ? '第二版' : '第一版') + '）', dump);
+}
 
 const nextLimit = [0, 0];
 let e2eSubmitted = 0, e2eRejected = 0, e2eResub = 0, cid = 0;
 const BATCHES = 26, PER_BATCH = 9;
+const WHO = { head: 'DZY902', brand_dir: 'DZY903', gm: 'DZY904', chair: 'DZY906', fin_head: 'DZY912', adv_area: 'DZY916', adv_ops: 'DZY903', ceo: 'DZY905' };
+
+// ---- 乙-0：同一張單「退回→改金額再送」把兩條路線的每個級距邊界走一遍（升級、降級都有） ----
+for (const v2 of [false, true]) {
+  const clock = { ms: fakeNow() };
+  const app = freshApp(v2, clock);
+  const emp = pick(SENDERS), today = ymdOf(clock.ms + TZ), date = addDays(today, -ri(0, 5));
+  const fetched = new Date(clock.ms - 60000).toISOString();
+  const put = app.sb.apvTravelSnapPut_(emp, [{ date, state: 'none', fetched_at: fetched, fresh_at: fetched, rows: [] }]);
+  if (!put.ok) throw new Error('快照失敗 ' + JSON.stringify(put));
+  let fileN = 0;
+  const bodyFor = (amount) => {
+    const up = app.sb.apvFileRegister_(emp, { kind: 'receipt', bytes: 1000, sha256: sha('walk-' + SEED + '-' + v2 + '-' + (++fileN)) });
+    if (!up.ok || !app.sb.apvFileCommit_(up.id).ok) throw new Error('上傳失敗 ' + JSON.stringify(up));
+    return { v: 1, date_from: date, date_to: date, desc: '測試出差', items: [{ k: 'transit', date, mode: 'metro', paid: amount, file: up.id }] };
+  };
+  const lim = v2 ? BOUNDARIES.v2 : BOUNDARIES.v1;
+  const first = post(app, emp, 'apvSubmit', { client_id: 'dd1230-walk-' + (v2 ? 2 : 1) + '-' + SEED, type: 'travel', body: bodyFor(1) });
+  if (!first.ok) { C.ok(false, '乙-0 首次送單', first); continue; }
+  const id = first.data.id;
+  let level = expectRoute(1, v2).join('+');
+  for (const amount of shuffle(lim.slice()).concat(lim[lim.length - 1], 1)) {
+    const g = post(app, 'admin', 'apvGet', { id }).data.form;
+    const d = post(app, WHO[g.route.steps[g.step].role], 'apvDecide', { id, rev: g.rev, step: g.step, decision: 'reject', reason: '測試', note: '測試' });
+    if (!d.ok) { C.ok(false, '乙-0 退回', d); break; }
+    const back = post(app, 'admin', 'apvGet', { id }).data.form;
+    const rs = post(app, emp, 'apvResubmit', { id, rev: back.rev, step: null, body: bodyFor(amount) });
+    if (!rs.ok) { C.ok(false, '乙-0 再送 ' + amount, rs); break; }
+    const dump = { v2, amount, today, date };
+    checkRoute(rs.data.route, amount, v2, '乙-0 再送回應', dump);
+    checkRoute(post(app, 'admin', 'apvGet', { id }).data.form.route, amount, v2, '乙-0 再送後存的路線', dump);
+    C.eq(Number(sheetRows(app, 'apv_forms').find((f) => f.id === id).amount), amount, '乙-0 再送後存的金額', dump);
+    const next = expectRoute(amount, v2).join('+');
+    hit('resub_' + (v2 ? 'v2_' : 'v1_') + next);
+    if (next !== level) hit('resub_level_changed_' + (v2 ? 'v2' : 'v1'));
+    level = next;
+  }
+}
+
 for (let b = 0; b < BATCHES; b++) {
   const v2 = b % 2 === 1;
-  const app = freshApp(v2);
-  const today = realToday();
+  const clock = { ms: fakeNow() };
+  const app = freshApp(v2, clock);
+  const today = ymdOf(clock.ms + TZ);
   let cfg, ver = 0, lmIds = [];
   const saveCfg = () => {
     const c = genCfg();
@@ -708,8 +767,8 @@ for (let b = 0; b < BATCHES; b++) {
   const dates = [4, 3, 2, 1, 0].map((n) => addDays(today, -n));
   const trips = {};
   dates.forEach((d) => {
-    const ts = genDayTrip(cfg, Date.now(), pick(['ok', 'ok', 'ok', 'ok', 'ok', 'none', 'pending']));
-    ts.fetched_at = Date.now() - 1000; ts.fresh_at = ts.fetched_at - 60000;
+    const ts = genDayTrip(cfg, clock.ms, pick(['ok', 'ok', 'ok', 'ok', 'ok', 'none', 'pending']));
+    ts.fetched_at = clock.ms - 1000; ts.fresh_at = ts.fetched_at - 60000;
     ts.rows.forEach((r) => { if (parseHours(r.hours) === -1 && chance(0.7)) r.hours = 8; if (chance(0.8)) delete r.hours_raw_bad; });
     if (chance(0.04)) ts.state = 'unavailable', ts.rows = [];
     trips[d] = ts;
@@ -720,7 +779,7 @@ for (let b = 0; b < BATCHES; b++) {
   const model = [];      // 本人送出的單（本檔自己的帳）
   const env = { emp, today, sha: {}, geos: {}, otherShas: [], reuseLegs: [], own: {} };
   env.file = () => { const id = 'PEND' + (++seq); env.sha[id] = sha('e2e' + SEED + '-' + seq); return id; };
-  let geoClock = Date.now() - 3600000;
+  let geoClock = clock.ms - 3600000;
   const okAt = {};
   env.geo = (from, to, o) => {
     const id = 'GPEND' + (++seq);
@@ -769,7 +828,7 @@ for (let b = 0; b < BATCHES; b++) {
   const effective = () => model.filter((m) => ['signing', 'handling', 'done', 'exception'].includes(m.status));
   const expectFor = (body, extra) => {
     Object.entries(env.geos).filter(([id]) => !id.startsWith('GPEND')).forEach(([, g]) => { g.superseded = g.status !== 'ok' && (okAt[g.from_key + '\n' + g.to_key] || 0) > g.at; });
-    return expectCalc(body, Object.assign({ cfg, today, nowMs: Date.now(), emp, trips, geos: env.geos, others: effective(), sha: env.sha, stayOn: true, noMapping: false }, extra || {}));
+    return expectCalc(body, Object.assign({ cfg, today, nowMs: clock.ms, emp, trips, geos: env.geos, others: effective(), sha: env.sha, stayOn: true, noMapping: false }, extra || {}));
   };
   const storedShape = (body, exp) => ({
     items: body.items.map((it, i) => ({ k: it.k, date: it.date, from: it.from, to: it.to, round: it.round, mode: it.mode, st_from: it.st_from, st_to: it.st_to, nights: Number(it.nights), granted: exp.items[i] ? exp.items[i].granted : 0, file: ['park', 'transit', 'stay'].includes(it.k) ? it.file : undefined })),
@@ -817,15 +876,13 @@ for (let b = 0; b < BATCHES; b++) {
     const row = sheetRows(app, 'apv_forms').find((f) => f.id === r.data.id);
     C.eq(Number(row.amount), exp.totals.total, label + ' 存的金額', dump);
     C.eq(JSON.parse(row.body_json).totals, exp.totals, label + ' 存的小計', dump);
-    const steps = r.data.route.steps.filter((s) => s.status !== 'skipped').map((s) => s.role);
-    C.eq(steps, expectRoute(exp.totals.total, v2), label + ' 簽核級距（金額 ' + exp.totals.total + '、' + (v2 ? '第二版' : '第一版') + '）', dump);
+    checkRoute(r.data.route, exp.totals.total, v2, label, dump);
     hit('route_' + (v2 ? 'v2_' : 'v1_') + expectRoute(exp.totals.total, v2).join('+'));
     const m = Object.assign({ id: r.data.id, status: r.data.status, rev: 1, body, totals: exp.totals }, storedShape(body, exp));
     model.push(m);
     return m;
   };
   const getForm = (id) => post(app, 'admin', 'apvGet', { id }).data.form;
-  const WHO = { head: 'DZY902', brand_dir: 'DZY903', gm: 'DZY904', chair: 'DZY906', fin_head: 'DZY912', adv_area: 'DZY916', adv_ops: 'DZY903', ceo: 'DZY905' };
   const decide = (m, decision) => {
     const g = getForm(m.id);
     const role = g.route.steps[g.step].role;
@@ -863,6 +920,8 @@ for (let b = 0; b < BATCHES; b++) {
           e2eResub++; hit('fate_resubmit');
           Object.assign(m, { status: rs.data.status, rev: rs.data.rev, body: body2, totals: exp.totals }, storedShape(body2, exp));
           C.eq(Number(sheetRows(app, 'apv_forms').find((f) => f.id === m.id).amount), exp.totals.total, '乙 再送後存的金額', { body2, cfg });
+          checkRoute(rs.data.route, exp.totals.total, v2, '乙 batch ' + b + ' 再送回應', { body2, cfg });
+          checkRoute(getForm(m.id).route, exp.totals.total, v2, '乙 batch ' + b + ' 再送後存的路線', { body2, cfg });
         }
       }
     } else if (fate === 'withdraw') {
@@ -916,7 +975,8 @@ const MUST = ['drive_map', 'drive_manual', 'drive_landmark', 'drive_round', 'dri
   'form_resub_in', 'form_resub_out', 'form_edge_late',
   ...BOUNDARIES.v1.map((x) => 'amt_v1_' + x), ...BOUNDARIES.v2.map((x) => 'amt_v2_' + x),
   'fate_rejected', 'fate_resubmit', 'fate_withdrawn', 'fate_voided', 'fate_done', 'fate_handling', 'remit_row',
-  'route_v1_head+fin_head', 'route_v1_brand_dir+fin_head', 'route_v1_gm+fin_head', 'route_v1_chair+fin_head', 'route_v2_adv_area', 'route_v2_adv_area+adv_ops', 'route_v2_adv_area+adv_ops+ceo', 'route_v2_adv_area+adv_ops+ceo+gm'];
+  'route_v1_head+fin_head', 'route_v1_brand_dir+fin_head', 'route_v1_gm+fin_head', 'route_v1_chair+fin_head', 'route_v2_adv_area', 'route_v2_adv_area+adv_ops', 'route_v2_adv_area+adv_ops+ceo', 'route_v2_adv_area+adv_ops+ceo+gm',
+  'resub_v1_head+fin_head', 'resub_v1_brand_dir+fin_head', 'resub_v1_gm+fin_head', 'resub_v1_chair+fin_head', 'resub_v2_adv_area', 'resub_v2_adv_area+adv_ops', 'resub_v2_adv_area+adv_ops+ceo', 'resub_v2_adv_area+adv_ops+ceo+gm', 'resub_level_changed_v1', 'resub_level_changed_v2'];
 const missing = MUST.filter((k) => !cover[k]);
 C.ok(missing.length === 0, '每一種分支都抽到', missing);
 
