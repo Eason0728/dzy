@@ -138,6 +138,8 @@ const GRANTABLE = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.wr
   'platform.mktplan-view', 'platform.mktplan-edit', 'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin', 'platform.aihelp'];
 const LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp',
   'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin'];   // ＝Perms.gs PERM_LOCKED（順序一致）
+// 規則表上非 admin 不能調的碼＝PERM_LOCKED 加年度計畫兩碼（dzy#354），順序照 GRANTABLE
+const RULE_LOCKED = GRANTABLE.filter((p) => LOCKED.indexOf(p) !== -1 || /^platform\.mktplan-/.test(p));
 const HR_EX = ['store.void', 'att.extra', 'att.void', 'platform.bulletin'];   // 人資主管可設的個別例外（2026-11-13 加 att.void）
 // 非 admin 調動被擋時訊息裡的功能名稱（只列同仁組織欄會牽動到的鎖碼）
 const LOCKED_NAME = { 'platform.users': '系統管理', 'platform.permmap': '系統管理', 'audit.write': '稽核填單', 'platform.staff': '同仁名單', 'payroll.write': '薪酬計算', 'pnl.admin': '損益試算定稿與設定',
@@ -536,7 +538,7 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
     ok(!!same, 'permWho ' + s.emp + ' 與獨立算法一致（核心碼）', { expCore, got });
   }
   const mg = post(sb, 'permMapGet', {}, A);
-  ok(mg.ok && mg.data.inited && eq(mg.data.locked, LOCKED) && eq(mg.data.grantable, GRANTABLE), 'permMapGet：locked／grantable 與契約一致');
+  ok(mg.ok && mg.data.inited && eq(mg.data.locked, RULE_LOCKED) && eq(mg.data.grantable, GRANTABLE), 'permMapGet：locked／grantable 與契約一致');
   const gotRules = mg.data.rules.map((r) => [r.rule_id, r.ladder, r.dept, r.title, r.perm].join('|')).sort();
   const expRules = rules.map((r) => [r.rule_id, r.ladder, r.dept, r.title, r.perm].join('|')).sort();
   ok(eq(gotRules, expRules), 'permMapGet：規則集＝預設 − 刪除 ＋ 新增（逐條）', { missing: expRules.filter((x) => gotRules.indexOf(x) === -1), extra: gotRules.filter((x) => expRules.indexOf(x) === -1) });
@@ -596,14 +598,14 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   // 混批：一條合法＋一條鎖碼 → 整批拒絕，合法那條也不寫
   if (hrHasMap) {
     // 合法那條要挑表上還沒有的，不然先回 dup_rule、驗不到鎖碼
-    const okRule = { ladder: 'office', dept: '', title: 'ofs', perm: GRANTABLE.find((p) => LOCKED.indexOf(p) === -1 && !rules.some((x) => x.ladder === 'office' && x.dept === '' && x.title === 'ofs' && x.perm === p)) };
+    const okRule = { ladder: 'office', dept: '', title: 'ofs', perm: GRANTABLE.find((p) => RULE_LOCKED.indexOf(p) === -1 && !rules.some((x) => x.ladder === 'office' && x.dept === '' && x.title === 'ofs' && x.perm === p)) };
     const before = sheets.perm_map._rows().length;
     const r = post(sb, 'permMapSave', { add: [okRule, { ladder: 'office', dept: '', title: 'ofs', perm: 'platform.users' }] }, H);
     ok(r.ok === false && r.code === 'perm_locked' && sheets.perm_map._rows().length === before, '混批（合法＋鎖碼）整批拒絕、一條都不寫', r);
     // perm_self：人資主管加一條會命中自己的規則
     // 要挑「加了真的會改到他」的碼：他已經經由例外或連帶（audit.write 連帶 audit.read）拿到、或被 remove 例外拿掉的，加規則不算改自己
     const headPerms = (rs_) => expectPerms(hrHead, rs_, activeExs, storeMap, pilot).perms;
-    const selfRule = { ladder: 'hq', dept: 'hr', title: 'hm', perm: pick(GRANTABLE.filter((p) => LOCKED.indexOf(p) === -1 && !eq(headPerms(rules.concat([{ ladder: 'hq', dept: 'hr', title: 'hm', perm: p }])), headPerms(rules)))) };
+    const selfRule = { ladder: 'hq', dept: 'hr', title: 'hm', perm: pick(GRANTABLE.filter((p) => RULE_LOCKED.indexOf(p) === -1 && !eq(headPerms(rules.concat([{ ladder: 'hq', dept: 'hr', title: 'hm', perm: p }])), headPerms(rules)))) };
     const rs = post(sb, 'permMapSave', { add: [selfRule] }, H);
     ok(rs.ok === false && rs.code === 'perm_self', '人資主管加會命中自己的規則 → perm_self', rs);
     const rs2 = post(sb, 'permMapSave', { add: [{ ladder: 'hq', dept: '', title: '*', perm: selfRule.perm }] }, H);
