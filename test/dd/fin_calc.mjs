@@ -193,12 +193,16 @@ ok(eq(M.MONEY_COLS, [5, 6, 7]) && eq(M.COL_WIDTHS, [10, 12, 8, 14, 22, 10, 8, 10
     ok(eq(DR.READ_ACTIONS[ns], R_[ns]) && eq(DR.WRITE_ACTIONS[ns], W_[ns]), `7a: ${ns} 讀寫白名單 dryrun.js ＝ Auth.gs`, { front: [DR.READ_ACTIONS[ns], DR.WRITE_ACTIONS[ns]], back: [R_[ns], W_[ns]] });
     ok(DR.READ_ACTIONS[ns].every((a) => !DR.WRITE_ACTIONS[ns].includes(a)), `7b: ${ns} 讀寫清單沒有重疊`);
   }
-  ok(eq(PB.PNL_ACTIONS, DR.READ_ACTIONS.pnl.concat(DR.WRITE_ACTIONS.pnl)), '7c: pnl bridge 白名單＝讀＋寫');
-  const adminActs = /var PROXY_PNL_ADMIN_ACTIONS = (\[[^\]]*\]);/.exec(auth)[1];
-  ok(JSON.parse(adminActs.replace(/'/g, '"')).every((a) => DR.WRITE_ACTIONS.pnl.includes(a)), '7d: 損益「管」級動作都在寫入清單內');
+  // 三處清單要一致指「同一批 action」，排列順序不是規則（docs/pnl-native/plan.md C7）
+  const sorted = (a) => a.slice().sort();
+  ok(eq(sorted(PB.PNL_ACTIONS), sorted(DR.READ_ACTIONS.pnl.concat(DR.WRITE_ACTIONS.pnl))) && new Set(PB.PNL_ACTIONS).size === PB.PNL_ACTIONS.length, '7c: pnl bridge 白名單＝讀＋寫（無重複、不計順序）');
+  const adminActs = JSON.parse(/var PROXY_PNL_ADMIN_ACTIONS = (\[[^\]]*\]);/.exec(auth)[1].replace(/'/g, '"'));
+  // 「管」級動作裡只有兩支是純讀取：getJob（plan.md C4：查排隊工作，只 pnl.admin）、adminSelfCheck（C7：自我檢查）；其餘一律算寫入
+  const adminReads = ['adminSelfCheck', 'getJob'];
+  ok(eq(sorted(adminActs.filter((a) => !DR.WRITE_ACTIONS.pnl.includes(a))), adminReads) && adminReads.every((a) => DR.READ_ACTIONS.pnl.includes(a)), '7d: 損益「管」級動作都在寫入清單內（getJob、adminSelfCheck 兩支純讀取除外、列在讀取清單）', adminActs);
   // ssoTicket 刻意在前端試跑白名單（試跑也要能自動登入嵌入系統，dryrun.js 註解）；PurchaseSso.gs 檔頭說的「不可列入」指 minikit readActions 與 svc* 服務動作
   ok(!DR.READ_ACTIONS.platform.some((a) => /^svc/.test(a)) && DR.READ_ACTIONS.platform.includes('ssoTicket'), '7e: svc* 服務動作不在試跑讀取白名單；ssoTicket 在（試跑也能換券）');
-  ok(eq(TB.TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'cats']) && eq(PB.PNL_PAGES.map((x) => x[0]), ['month', 'dashboard', 'settings']), '7f: 分頁對照表');
+  ok(eq(TB.TRANSFER_PAGES.map((x) => x[0]), ['report', 'memory', 'cats']) && eq(PB.PNL_PAGES.map((x) => x[0]), ['month', 'inventory', 'dashboard', 'settings']), '7f: 分頁對照表');   // inventory：庫存盤點分頁（2026-12-07，PR #172）
 }
 
 // ---------- 8. transfer bridge：parseCall 刪敏感欄位、toPageResult 還原 ----------
@@ -226,37 +230,52 @@ ok(eq(M.MONEY_COLS, [5, 6, 7]) && eq(M.COL_WIDTHS, [10, 12, 8, 14, 22, 10, 8, 10
 }
 
 // ---------- 9. pnl bridge ----------
+// 2026-11-03 原生化（PR #97）後不再有 iframe 訊息，parseCall／atPage 已移除：
+// 送出端改驗 lib/api.js call()；「白名單外不給叫」改驗 Auth.gs 兩份清單（proxyAuthorize_ 實際擋的地方）。
+// action／token／key 由損益後端 gas/dzyProxy.js apiDzyProxy_ 剔除，level／account 由平台那層給，不在本 repo 這支的範圍。
 {
+  const PA = await import(path.join(ROOT, 'modules/pnl/lib/api.js'));
+  const auth = fs.readFileSync(path.join(ROOT, 'apps-script/platform/Auth.gs'), 'utf8');
+  const list = (name) => JSON.parse(new RegExp('var ' + name + ' = \\{[\\s\\S]*?\\n  pnl: (\\[[^\\]]*\\])').exec(auth)[1].replace(/'/g, '"'));
+  const reads = list('PROXY_READ_ACTIONS'), writes = list('PROXY_WRITE_ACTIONS');
   let bad = [];
-  const SENS = ['action', 'token', 'key', 'operator', 'level', 'inner'];
   for (let i = 0; i < 200; i++) {
-    const good = rand() < 0.6;
-    const id = good ? 'p' + ri(1, 1e6) : pick(['', 'a'.repeat(41), 'bad id', 7]);
-    const action = good ? pick(PB.PNL_ACTIONS) : pick(['login', 'registerWithInvite', 'createInvite', 'dzyProxy', '', null]);
-    const body = pick([{ store_id: 'gf', month: '2026-09', key: 'K', token: 'T', operator: 'O', level: 'admin', inner: 'finalize', action: 'finalize' }, {}, undefined, [1], 'x']);
-    const msg = { type: good ? 'dzy-pnl-call' : pick(['dzy-pnl-call', 'dzy-pnl-at']), v: 1, id, action, body };
-    const got = PB.parseCall(msg);
-    const valid = msg.type === 'dzy-pnl-call' && typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id) && PB.PNL_ACTIONS.includes(action) && (body === undefined || (typeof body === 'object' && !Array.isArray(body)));
-    if (!valid) { if (got !== null) bad.push({ msg, got }); continue; }
-    const wantP = Object.assign({}, body || {}); SENS.forEach((k) => delete wantP[k]);
-    if (!got || !eq(got.payload, wantP) || got.action !== action) bad.push({ msg, got });
+    const action = pick(reads.concat(writes));
+    const body = pick([{ store_id: 'gf', month: '2026-09' }, { store_id: 'gf', client_id: 'keep-' + i }, {}, undefined]);
+    const before = JSON.stringify(body);
+    let sent = null;
+    const mode = pick(['ok', 'ok', 'throw']);
+    const r = await PA.call({ api: { call: async (ns, a, b) => { sent = { ns, a, b }; if (mode === 'throw') throw new Error('net'); return { ok: true, data: { data: { n: i } } }; } } }, action, body);
+    const wantB = Object.assign({}, body || {});
+    const needId = writes.includes(action) && !wantB.client_id;
+    const gotB = sent ? Object.assign({}, sent.b) : {};
+    const idOk = needId ? /^c[0-9a-f]{24}$/.test(gotB.client_id || '') : gotB.client_id === wantB.client_id;
+    if (needId) delete gotB.client_id;
+    const wantR = mode === 'throw' ? { ok: false, error: 'BUSY', message: '網路連線失敗' } : { ok: true, data: { n: i } };
+    // 代轉層沒有 status 的失敗：中文訊息不是錯誤碼 → BUSY
+    if (!sent || sent.ns !== 'pnl' || sent.a !== action || !idOk || !eq(gotB, wantB) || !eq(r, wantR) || JSON.stringify(body) !== before) bad.push({ action, body, sent, r });
   }
-  ok(bad.length === 0, '9a: pnl parseCall 200 組：白名單外（login／createInvite／dzyProxy…）回 null；刪 key／token／operator／level／inner／action', bad.slice(0, 2));
+  ok(bad.length === 0, '9a: pnl api.call 200 組：一律走 ns pnl；只有寫入動作補 client_id（已帶的不換）；不改呼叫端物件；網路丟錯回 BUSY', bad.slice(0, 2));
+  const outside = ['login', 'registerWithInvite', 'createInvite', 'dzyProxy', 'svcPosDaily', 'posDaily', ''];
+  ok(outside.every((a) => !reads.includes(a) && !writes.includes(a) && !PB.PNL_ACTIONS.includes(a)), '9a2: 白名單外（login／createInvite／dzyProxy…）不在平台代轉清單');
   ok(eq(PB.toPageResult({ ok: true, dryrun: true, data: { dryRun: true } }), { ok: false, error: 'BAD_INPUT', message: '試跑模式，未寫入' }), '9b: 試跑 → BAD_INPUT');
   ok(eq(PB.toPageResult({ ok: false, error: '登入已失效，請重新登入', status: 401 }), { ok: false, error: 'AUTH', message: '登入已失效，請重新登入' }) && PB.toPageResult({ ok: false, error: '沒有權限', status: 403 }).error === 'BUSY', '9c: 代轉 401 → AUTH、其他狀態 → BUSY');
   ok(eq(PB.toPageResult({ ok: false, error: 'FORBIDDEN', data: { message: '不能定稿' } }), { ok: false, error: 'FORBIDDEN', message: '不能定稿' }) && PB.toPageResult({ ok: false, error: '請求失敗 中文' }).error === 'BUSY', '9d: 損益錯誤碼原樣、非碼 → BUSY');
-  ok(PB.atPage({ type: 'dzy-pnl-at', v: 1, p: 'food' }) === 'food' && PB.atPage({ type: 'dzy-pnl-at', v: 1, p: 'login' }) === null && PB.atPage({ type: 'dzy-pnl-at', v: 2, p: 'food' }) === null, '9e: atPage 只收九個分頁');
+  // 原 9e「atPage 只收九個分頁」：原生化後分頁改由 manifest.views 決定，不再收訊息
+  const manifest = (await import(path.join(ROOT, 'modules/pnl/manifest.js'))).default;
+  ok(eq(manifest.views.map((v) => v.id), ['month', 'inventory', 'dashboard', 'settings']) && eq(manifest.views.map((v) => [v.id, v.name]), PB.PNL_PAGES), '9e: 分頁只有四個，manifest.views ＝ PNL_PAGES');
   let bad2 = [];
   for (let i = 0; i < 100; i++) {
     const t = Date.UTC(ri(2024, 2028), ri(0, 11), ri(1, 28), ri(0, 23), ri(0, 59));
     const tp = new Date(t + 8 * 3600 * 1000); const want = tp.getUTCFullYear() + '-' + String(tp.getUTCMonth() + 1).padStart(2, '0');
     if (PB.currentMonth(t) !== want) bad2.push({ t, got: PB.currentMonth(t), want });
     const rows = Array.from({ length: ri(0, 5) }, (_, k) => ({ store_id: 's' + k, name: rand() < 0.8 ? '店' + k : undefined, count: pick([0, 1, ri(2, 9), '3', -1, null]) }));
-    const wantA = rows.filter((x) => typeof x.count === 'number' && x.count > 0).map((x) => ({ level: 'warn', text: `${x.name} ${Number(want.slice(5, 7))} 月損益還有 ${x.count} 項待補`, view: 'pending', params: { store: x.store_id } }));
+    // 2026-12-04 本月損益單頁（PR #169）：提醒文字改「還缺 K 項」、點了進「本月損益」
+    const wantA = rows.filter((x) => typeof x.count === 'number' && x.count > 0).map((x) => ({ level: 'warn', text: `${x.name} ${Number(want.slice(5, 7))} 月損益還缺 ${x.count} 項`, view: 'month', params: { store: x.store_id } }));
     if (!eq(PB.buildAlerts(rows, want), wantA)) bad2.push({ rows, got: PB.buildAlerts(rows, want), wantA });
   }
-  ok(bad2.length === 0, '9f: currentMonth（台北）＋buildAlerts（只列 count>0 的數字；文字「店 N 月損益還有 K 項待補」）100 組', bad2.slice(0, 2));
-  ok(PB.buildAlerts([{ store_id: 'gf', count: 2 }], '2026-09')[0].text === 'undefined 9 月損益還有 2 項待補', '9g: （觀察）rows 缺 name 時 buildAlerts 文字會出現 undefined——index.js 有補 name||store_id，bridge 本身沒守');
+  ok(bad2.length === 0, '9f: currentMonth（台北）＋buildAlerts（只列 count>0 的數字；文字「店 N 月損益還缺 K 項」）100 組', bad2.slice(0, 2));
+  ok(PB.buildAlerts([{ store_id: 'gf', count: 2 }], '2026-09')[0].text === 'undefined 9 月損益還缺 2 項', '9g: （觀察）rows 缺 name 時 buildAlerts 文字會出現 undefined——index.js 有補 name||store_id，bridge 本身沒守');
 }
 
 // ---------- 10. purchase：navTabs／wantedTab／countAlerts／parseCounts ----------
