@@ -24,7 +24,11 @@ export const MAX_PAPER_PHOTOS = 2;   // 離職紙本簽名照
 export const QUALITY_STEPS = [0.85, 0.72, 0.6, 0.5, 0.4];
 const SHRINK = 0.8;
 const MAX_ROUNDS = 4;
-const HEIC_BRANDS = ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1', 'heif'];
+const HEIC_BRANDS = ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'];
+const GENERIC_BRANDS = ['mif1', 'msf1', 'miaf', 'heif'];   // HEIC、AVIF 都會用的通用圖片品牌，要看相容品牌
+const AVIF_BRANDS = ['avif', 'avis'];
+const VIDEO_BRAND = /^(iso.|mp4.|avc1|M4..|qt  |3g..|dash|msdh|mmp4|f4v |MSNV|XAVC)$/;   // 影片的主品牌
+const HEAD_BYTES = 4096;   // ftyp 的品牌清單最多讀這麼多
 const HEIC_TIMEOUT_MS = 60000;   // 含第一次下載轉檔元件（約 0.7 MB 傳輸量）
 
 /** 長邊不超過 max 的等比縮放尺寸 */
@@ -81,21 +85,31 @@ const apvError = (code, data) => Object.assign(new Error(code), { apvError: code
 
 // ── 檔頭判斷（副檔名與 file.type 不可靠：Windows 常是空字串、也能亂改）──
 // 影片：Safari 會把影片當圖片讀、收下一格畫面。只列影片容器（黑名單），瀏覽器原本收得下的圖片格式一律不受影響
-const VIDEO_HEAD = new RegExp('^(?:.{4}(?:moov|mdat|wide|free|skip|pnot)'   // 沒有 ftyp 的舊式 QuickTime
-  + '|\\x1a\\x45\\xdf\\xa3|RIFF.{4}AVI |OggS|FLV\\x01|\\x30\\x26\\xb2\\x75|\\x00\\x00\\x01[\\xb3\\xba])', 's');   // WebM／MKV、AVI、Ogg、FLV、WMV、MPEG
+const VIDEO_HEAD = new RegExp('^(?:\\x1a\\x45\\xdf\\xa3|RIFF.{4}AVI |OggS|FLV\\x01|\\x30\\x26\\xb2\\x75|\\x00\\x00\\x01[\\xb3\\xba])', 's');   // WebM／MKV、AVI、Ogg、FLV、WMV、MPEG
+const QT_HEAD = /^.{4}(?:moov|mdat|wide|free|skip|pnot)/s;   // 沒有 ftyp 的舊式 QuickTime
 
-/** 'heic'｜'video'｜''（其他，交給瀏覽器） */
+/** 'heic'｜'video'｜'bad'（檔頭讀不到或 ftyp 長度不對）｜''（其他，交給瀏覽器） */
 async function sniff(file) {
   let b;
-  try { b = new Uint8Array(await file.slice(0, 64).arrayBuffer()); } catch (e) { return ''; }   // 讀不到檔頭：讓原本的解碼去報錯
+  try { b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer()); } catch (e) { return 'bad'; }   // 不可退回原生解碼：分不出是不是影片或壞掉的 HEIC
   const s = String.fromCharCode(...b);
-  if (s.slice(4, 8) !== 'ftyp') return VIDEO_HEAD.test(s) ? 'video' : '';
-  // ftyp 開頭的有 HEIC、AVIF、MP4／MOV：看品牌（主品牌 8–11，相容品牌從 16 起；12–15 是版本號）
-  const size = Math.min(s.length, ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0);
-  const brands = [s.slice(8, 12)];
-  for (let i = 16; i + 4 <= size; i += 4) brands.push(s.slice(i, i + 4));
-  if (brands.indexOf('avif') !== -1 || brands.indexOf('avis') !== -1) return '';   // AVIF 的相容品牌也有 mif1，要先認出來
-  return brands.some((x) => HEIC_BRANDS.indexOf(x) !== -1) ? 'heic' : 'video';
+  const u32 = (i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+  if (s.slice(4, 8) !== 'ftyp') {
+    // 舊式 QuickTime 開頭是 box 長度：不合理的就不是（例：<!--free …--> 開頭的 SVG）
+    return VIDEO_HEAD.test(s) || (QT_HEAD.test(s) && (b[0] === 0 || u32(0) <= file.size)) ? 'video' : '';
+  }
+  // ftyp 開頭的有 HEIC、AVIF、MP4／MOV：看品牌（主品牌、版本號、相容品牌…）。長度 1＝真正長度是後面的 64 位元
+  const long = u32(0) === 1;
+  const at = long ? 16 : 8;
+  const size = long ? u32(8) * 2 ** 32 + u32(12) : u32(0);
+  if (size < at + 8 || size > file.size) return 'bad';   // 含 0（一路到檔尾＝後面沒有影像）
+  const major = s.slice(at, at + 4);
+  if (VIDEO_BRAND.test(major)) return 'video';
+  if (HEIC_BRANDS.includes(major)) return 'heic';
+  const brands = [major];
+  for (let i = at + 8; i + 4 <= Math.min(size, s.length); i += 4) brands.push(s.slice(i, i + 4));
+  if (brands.some((x) => AVIF_BRANDS.includes(x))) return '';   // AVIF 的相容品牌也有 mif1，要先認出來
+  return brands.some((x) => HEIC_BRANDS.includes(x) || GENERIC_BRANDS.includes(x)) ? 'heic' : 'video';
 }
 export const isHeic = async (file) => (await sniff(file)) === 'heic';
 export const isVideo = async (file) => (await sniff(file)) === 'video';
@@ -111,7 +125,7 @@ function decodeHeic(file) {
     timer = setTimeout(netFail, HEIC_TIMEOUT_MS);
     worker.onerror = netFail;
     worker.onmessage = ({ data }) => (data.bmp ? end(resolve, data.bmp) : end(reject, new Error(data.error)));
-    worker.postMessage({ file, maxEdge: MAX_EDGE });
+    try { worker.postMessage({ file, maxEdge: MAX_EDGE }); } catch (e) { end(reject, e); }
   });
 }
 
@@ -175,7 +189,7 @@ async function loadNative(file) {
 /** 影片擋掉；HEIC 一律自己轉（Safari 原生解碼遇到壞檔不報錯、給一張全黑的圖）；其餘交給瀏覽器 */
 async function loadSource(file, onConvert) {
   const kind = await sniff(file);
-  if (kind === 'video') throw apvError('file_invalid');
+  if (kind === 'video' || kind === 'bad') throw apvError('file_invalid');
   if (kind !== 'heic') return loadNative(file);
   if (onConvert) onConvert();
   const bmp = await decodeHeic(file);

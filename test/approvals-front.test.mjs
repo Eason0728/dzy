@@ -194,6 +194,49 @@ const fmt = { datetime, esc };
     ['SVG', ascii('<svg xmlns="http://www.w3.org/2000/svg"/>')], ['AVIF（真檔，相容品牌含 mif1）', fix('sample.avif')], ['AVIF 序列', ftyp('avis', 'msf1', 'miaf')], ['主品牌 mif1 的 AVIF', ftyp('mif1', 'avif', 'miaf')], ['空檔', new Blob([])]
   ]) ok(!(await photo.isVideo(blob)) && !(await photo.isHeic(blob)), `交給瀏覽器解（不擋、不轉）：${label}`);
   ok(!(await photo.isVideo(fix('sample.heic'))), 'HEIC 不是影片');
+  // 主品牌明確就以主品牌為準：影片帶圖片相容品牌照樣擋
+  for (const major of ['isom', 'iso2', 'iso9', 'mp41', 'mp42', 'avc1', 'M4V ', 'qt  ', '3gp4', 'dash']) {
+    for (const compat of ['mif1', 'msf1', 'avif', 'heic']) ok(await photo.isVideo(ftyp(major, compat)), `影片要擋：主品牌 ${major}、相容 ${compat}`);
+  }
+  ok(await photo.isHeic(ftyp('heic', 'avif')), '主品牌 heic 就是 HEIC');
+  // 相容品牌超過 64 bytes 也要讀到
+  const filler = Array(20).fill('xxxx');
+  const late = ftyp('mif1', ...filler, 'avif');
+  ok(!(await photo.isHeic(late)) && !(await photo.isVideo(late)), '主品牌 mif1、avif 排在 64 bytes 之後：AVIF');
+  ok(await photo.isHeic(ftyp('mif1', ...filler, 'heic')), '主品牌 mif1、heic 排在 64 bytes 之後：HEIC');
+  ok(await photo.isHeic(ftyp('abcd', ...filler, 'heic')), '不認得的主品牌、heic 排在 64 bytes 之後：HEIC');
+  // size=1：真正長度在後面 8 bytes，品牌從 16 起
+  const box = (size, rest, long) => { const h = Buffer.alloc(long === undefined ? 4 : 16); h.writeUInt32BE(size, 0); if (long !== undefined) { h.write('ftyp', 4); h.writeBigUInt64BE(BigInt(long), 8); } return new Blob([h, Buffer.from(rest, 'latin1')]); };
+  ok(await photo.isHeic(box(1, 'heic\0\0\0\0mif1', 28)), 'size=1 的 HEIC');
+  ok(await photo.isVideo(box(1, 'isom\0\0\0\0mif1', 28)), 'size=1 的 MP4');
+  // 讀不出可靠品牌清單的檔：file_invalid，而且不交給瀏覽器解
+  const bitmap = globalThis.createImageBitmap;
+  let native = 0;
+  globalThis.createImageBitmap = async () => { native++; return { width: 10, height: 10, close() {} }; };
+  const create = () => ({ getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 1000 }) });
+  const codeOf = (file) => photo.compressFile(file, create).then(() => 'accepted', (e) => e.apvError || e.message);
+  for (const [label, file] of [
+    ['size=0', box(0, 'ftypheic\0\0\0\0mif1')],
+    ['ftyp 長度過短', box(12, 'ftypheic\0\0\0\0')],
+    ['宣告長度超過檔案', box(64, 'ftypmif1\0\0\0\0avif')],
+    ['size=1 但檔案太短', box(1, 'ftyp\0\0')],
+    ['size=1 的 64 位元長度超過檔案', box(1, 'heic\0\0\0\0', 2 ** 40)],
+    ['只有幾個 bytes 的 ftyp', box(24, 'ftyphe')],
+    ['讀檔拋錯', { size: 100, slice: () => ({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) }) }]
+  ]) eq([await codeOf(file), native], ['file_invalid', 0], `${label}：file_invalid、沒走原生解碼`);
+  // 開頭註解剛好在 offset 4 出現 free 的 SVG 不是影片
+  for (const word of ['free', 'skip', 'wide', 'moov', 'mdat']) {
+    const svg = ascii(`<!--${word} comment--><svg xmlns="http://www.w3.org/2000/svg"/>`);
+    eq([await photo.isVideo(svg), await codeOf(svg), native > 0], [false, 'accepted', true], `SVG（<!--${word} 開頭）照舊交給瀏覽器`);
+    native = 0;
+  }
+  globalThis.createImageBitmap = bitmap;
+  // worker 送訊同步拋錯：worker 要關掉
+  const RealWorker = globalThis.Worker;
+  let terminated = 0;
+  globalThis.Worker = class { postMessage() { throw new Error('DataCloneError'); } terminate() { terminated++; } };
+  eq([await codeOf(fix('sample.heic')), terminated], ['DataCloneError', 1], 'postMessage 同步拋錯：worker 關掉');
+  globalThis.Worker = RealWorker;
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回
