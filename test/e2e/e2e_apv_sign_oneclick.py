@@ -8,6 +8,8 @@
 ③ 全部成功後沒有可核的單 → 按鈕不顯示。
 ④ 手機 375：同一流程；沒有橫向捲動、清單可捲、勾選框與按鈕點得到。
 ⑤ ?dryrun=1：沒有任何 apvDecide 送到後端。
+⑥ 有搜尋／種類篩選：只列、只送清單上看得到的單，親簽張數也只算篩出來的；篩出來沒有可核的 → 按鈕不顯示。
+⑦ 鍵盤：Tab／Shift+Tab 走得到每個勾選框，空白鍵能勾、取消。
 截圖存 APV_OC_SHOTS（預設系統暫存資料夾的 shots-apv-oneclick，不進 repo）。
 """
 import json
@@ -233,6 +235,59 @@ def main():
             dlg(page, '知道了')
             ctx.close()
 
+            # ── ⑥ 搜尋／種類篩選 ───────────────────────────
+            mock = OneClickMock(base, four())
+            ctx, page = new_page(browser, mock, 1280, 900, ext)
+            open_sign(page, base)
+            page.select_option('#apl-type', 'personnel')
+            page.click(BTN)
+            page.wait_for_selector(ROWS, timeout=8000)
+            ids = page.locator(ROWS).evaluate_all('els => els.map(e => e.dataset.id)')
+            txt = page.inner_text('.dialog')
+            check(ids == ['APV-261230-913'] and '只列目前篩選出的 1 張' in txt and '另有 1 張需要親自簽名' in txt, '★種類篩選：只列看得到的可核單、親簽只算篩出來的：%s' % ids)
+            dlg(page, '取消')
+            page.wait_for_selector('.dialog', state='detached')
+            page.select_option('#apl-type', '')
+            page.fill('#apl-q', '25000')
+            page.click(BTN)
+            page.wait_for_selector(ROWS, timeout=8000)
+            ids = page.locator(ROWS).evaluate_all('els => els.map(e => e.dataset.id)')
+            txt = page.inner_text('.dialog')
+            check(ids == ['APV-261230-912'] and '只列目前篩選出的 1 張' in txt and '親自簽名' not in txt, '★有搜尋字：確認清單只列符合的單：%s' % ids)
+            shot(page, 'confirm-filtered-1280')
+            dlg(page, '確認核定 1 張')
+            page.wait_for_selector(RESULT, timeout=10000)
+            check([d['id'] for d in decided(mock)] == ['APV-261230-912'], '★有搜尋字：只送符合的單：%s' % decided(mock))
+            dlg(page, '知道了')
+            page.wait_for_selector('.dialog', state='detached')
+            wait_list(page, 'sign')
+            page.fill('#apl-q', '261012-904')
+            page.wait_for_selector(BTN, state='hidden', timeout=5000)
+            check(page.locator(BTN).is_hidden(), '★篩出來的單沒有可核定的 → 按鈕不顯示')
+            page.fill('#apl-q', '')
+            page.wait_for_selector(BTN, state='visible', timeout=5000)
+
+            # ── ⑦ 鍵盤 ─────────────────────────────────────
+            page.click(BTN)
+            page.wait_for_selector(ROWS, timeout=8000)
+            focused = lambda: page.evaluate("() => { const a = document.activeElement; return a.type === 'checkbox' ? a.value : a.textContent; }")
+            seq = [focused()]
+            for _ in range(5):
+                page.keyboard.press('Tab')
+                seq.append(focused())
+            check(seq == ['取消', '確認核定 3 張', 'APV-261018-901', 'APV-261230-911', 'APV-261230-913', '取消'], '★Tab 走得到每個勾選框、在框內繞：%s' % seq)
+            page.keyboard.press('Shift+Tab')
+            check(focused() == 'APV-261230-913', 'Shift+Tab 往回走到最後一個勾選框：%s' % focused())
+            page.keyboard.press('Space')
+            off = page.locator(ROWS + ' input:checked').count()
+            check(off == 2 and page.locator('.dialog-actions .btn-primary').inner_text() == '確認核定 2 張', '★空白鍵取消勾選、張數跟著變')
+            page.keyboard.press('Space')
+            check(page.locator(ROWS + ' input:checked').count() == 3, '★再按一次空白鍵勾回來')
+            page.keyboard.press('Escape')
+            page.wait_for_selector('.dialog', state='detached')
+            check(len(decided(mock)) == 1, 'Esc 取消不送')
+            ctx.close()
+
             # ── ④ 手機 375 ─────────────────────────────────
             many = [sign_form('APV-261230-%d' % (920 + i), 'advance', 100 + i) for i in range(10)]
             mock = OneClickMock(base, many)
@@ -241,6 +296,16 @@ def main():
             b = m.locator(BTN).bounding_box()
             check(overflow(m) <= 375 and b['x'] >= 0 and b['x'] + b['width'] <= 375 and b['height'] >= 44, '★手機：按鈕在畫面內、夠高、沒有橫向捲動：%s' % b)
             shot(m, 'button-375')
+            m.fill('#apl-q', '-92')
+            m.click(BTN)
+            m.wait_for_selector(ROWS, timeout=8000)
+            check(m.locator(ROWS).count() == 10 and '只列目前篩選出的 10 張' in m.inner_text('.dialog'), '★手機：有搜尋字只列符合的 10 張')
+            check(overflow(m) <= 375, '手機：篩選中的確認框沒有橫向捲動')
+            shot(m, 'confirm-filtered-375')
+            dlg(m, '取消')
+            m.wait_for_selector('.dialog', state='detached')
+            m.fill('#apl-q', '')
+            m.wait_for_timeout(500)   # 同上：手機防連按
             m.click(BTN)
             m.wait_for_selector(ROWS, timeout=8000)
             geo = m.evaluate("() => { const b = document.querySelector('.dialog-body'); const d = document.querySelector('.dialog'); return { sh: b.scrollHeight, ch: b.clientHeight, sw: b.scrollWidth, cw: b.clientWidth, top: d.getBoundingClientRect().top, bottom: d.getBoundingClientRect().bottom }; }")

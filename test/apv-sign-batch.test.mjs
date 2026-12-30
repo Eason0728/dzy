@@ -1,7 +1,7 @@
 // node test/apv-sign-batch.test.mjs —— 待我簽「一鍵核定」的純邏輯（modules/approvals/views/sign.js）：列入範圍、只送勾選的、逐張結果分類。全部假資料。
 'use strict';
 
-import { approvable, needSign, pickItems, runApproveBatch, totalText, confirmHtml, summaryHtml } from '../modules/approvals/views/sign.js';
+import { approvable, needSign, pickItems, runApproveBatch, totalText, confirmHtml, summaryHtml, mountSign } from '../modules/approvals/views/sign.js';
 
 let passed = 0;
 let failed = 0;
@@ -111,6 +111,76 @@ const html = confirmHtml(approvable(F).concat(form('<x>', { decide: true })), 1,
 ok((html.match(/type="checkbox"[^>]* checked/g) || []).length === 5, '預設全勾');
 ok(html.includes('另有 1 張需要親自簽名，請個別處理') && !confirmHtml([F[0]], 0, esc).includes('親自簽名'), '有簽名單才寫那一行');
 ok(!html.includes('<x>') && html.includes('&lt;x&gt;'), '欄位有跳脫');
+
+// 搜尋／篩選中：掛上真的待我簽畫面（假 DOM），打搜尋字 → 按一鍵核定 → 只列、只送看得到的單
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function node() {
+  const kids = new Map();
+  const n = { on: {}, hidden: true, disabled: false, textContent: '', innerHTML: '', value: '',
+    addEventListener: (t, fn) => { n.on[t] = fn; }, removeEventListener() {}, setAttribute() {}, getAttribute: () => '', removeAttribute() {},
+    querySelectorAll: () => [], querySelector: (sel) => { if (!kids.has(sel)) kids.set(sel, node()); return kids.get(sel); } };
+  return n;
+}
+function dialogBody() {   // domOf() 做出來的那層：勾選中的框＝HTML 裡的 checkbox
+  const b = node();
+  b.closest = () => node();
+  b.querySelectorAll = (sel) => (sel === 'input:checked' ? [...b.innerHTML.matchAll(/type="checkbox" value="([^"]*)" checked/g)].map((m) => ({ value: m[1] })) : []);
+  return b;
+}
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
+globalThis.document = { createElement: () => { const d = dialogBody(); d.firstChild = node(); return d; }, addEventListener() {}, removeEventListener() {} };
+
+async function screen(search) {
+  const forms = [
+    form('APV-1', { decide: true }, { sender: { name: '測試阿明', unit_name: '測試店' } }),
+    form('APV-2', { decide: true }, { sender: { name: '測試小華', unit_name: '測試店' } }),
+    form('APV-3', { sign: true }, { type: 'personnel', amount: null, sender: { name: '測試小華', unit_name: '測試店' } }),
+    form('APV-4', { sign: true }, { type: 'personnel', amount: null, sender: { name: '測試阿明', unit_name: '測試店' } })
+  ];
+  const sent = [];
+  const dialogs = [];
+  const ctx = {
+    fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' },
+    nav() {},
+    api: { call: async (_m, action, payload) => {
+      if (action === 'apvTodo') return { ok: true, data: { sign: forms, handle: [], exception: [] } };
+      if (action === 'apvDecide') sent.push(payload.id);
+      return { ok: true, data: {} };
+    } },
+    ui: { toast() {}, dialog: (o) => {
+      dialogs.push(o);
+      const answer = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null);
+      answer.close = () => {};
+      return o.actions.length ? answer : Object.assign(new Promise(() => {}), { close() {} });
+    } }
+  };
+  const el = node();
+  const unmount = mountSign(el, ctx);
+  const btn = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]');
+  await tick();
+  if (search) el.querySelector('#apl-q').on.input({ target: { value: search } });
+  return { el, btn, sent, dialogs, unmount };
+}
+
+let s = await screen('');
+ok(s.btn.hidden === false, '沒有篩選：按鈕顯示');
+await s.btn.on.click();
+ok(eq(s.sent, ['APV-1', 'APV-2']) && !s.dialogs[0].body.innerHTML.includes('apv-oc-scope') && s.dialogs[0].body.innerHTML.includes('另有 2 張'), '沒有篩選：全部可核的單、不寫篩選說明', s.sent);
+s.unmount();
+
+s = await screen('小華');
+await s.btn.on.click();
+const shownHtml = s.dialogs[0].body.innerHTML;
+ok(shownHtml.includes('data-id="APV-2"') && !shownHtml.includes('APV-1'), '有搜尋字：確認清單只列符合的單', shownHtml);
+ok(shownHtml.includes('只列目前篩選出的 1 張') && shownHtml.includes('另有 1 張需要親自簽名'), '有搜尋字：寫明範圍，親簽張數也只算篩出來的');
+ok(eq(s.sent, ['APV-2']), '有搜尋字：只送符合的單', s.sent);
+s.unmount();
+
+s = await screen('APV-3');
+ok(s.btn.hidden === true, '篩出來的單沒有可核定的 → 按鈕不顯示');
+s.el.querySelector('#apl-q').on.input({ target: { value: '' } });
+ok(s.btn.hidden === false, '清掉搜尋 → 按鈕回來');
+s.unmount();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

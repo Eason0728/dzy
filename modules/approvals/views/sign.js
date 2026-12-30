@@ -3,7 +3,8 @@
  * 2026-12-14：多一區「月底代墊彙整」（apvTodo.data.monthly；開關關且沒有待辦時後端不回這欄，當成空）。
  * 2026-12-22 改外觀：工具列（搜尋、種類、單位、「N 張等你簽・共 M 元」）、拿掉標題說明卡；請求與動作不變。
  * 2026-12-30「一鍵核定」：工具列一顆按鈕 → 確認清單（預設全勾）→ 逐張循序送既有的 apvDecide（不新增後端 action）。
- *   只收「單張的『核准』按鈕會出現」的單；月底代墊彙整、需本人簽名的單不在內。不受清單上的搜尋／篩選影響（確認清單會全部列出）。
+ *   只收「單張的『核准』按鈕會出現」的單；月底代墊彙整、需本人簽名的單不在內。
+ *   範圍＝清單上現在看得到的單（有搜尋／篩選就只算篩出來的）：核的是有金額的單，沒顯示在畫面上的不可以冒出來。
  */
 'use strict';
 
@@ -77,15 +78,15 @@ const OC_CSS = `
 .apv-oc p{margin:0}
 .apv-oc ul{margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere}
 .apv-oc-row{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:10px 0;border-bottom:1px solid var(--hairline, var(--line));cursor:pointer}
-.apv-oc-row input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--brand)}
+.apv-oc-row input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--brand);scroll-margin:8px 0 56px}
 .apv-oc-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .apv-oc-main small{color:var(--muted);font-size:calc(13px * var(--fz))}
 .apv-oc-main b{white-space:nowrap}
 .apv-oc-amt{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
-.apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 0;font-weight:700}
+.apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;font-weight:700}
 .apv-oc-bad{color:var(--danger)}`;
 
-export function confirmHtml(forms, skipped, esc) {
+export function confirmHtml(forms, skipped, esc, filtered) {
   const rows = forms.map((f) => {
     const who = f.sender ? [f.sender.name, f.sender.unit_name].filter(Boolean).join('・') : '';
     const more = [f.subject && f.subject.name ? `對象：${f.subject.name}` : '', f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).join('　');
@@ -96,18 +97,19 @@ export function confirmHtml(forms, skipped, esc) {
     </label>`;
   }).join('');
   return `<div class="apv-oc" data-role="apv-oc-confirm"><style>${OC_CSS}</style>
+    ${filtered ? `<p data-role="apv-oc-scope"><b>只列目前篩選出的 ${forms.length} 張</b>，清單上沒顯示的單不會核定</p>` : ''}
     <div>${rows}</div>
     ${skipped ? `<p data-role="apv-oc-skip">另有 ${skipped} 張需要親自簽名，請個別處理</p>` : ''}
     <div class="apv-oc-total" data-role="apv-oc-total">${esc(totalText(forms))}</div>
   </div>`;
 }
 
-/** 確認清單 → 逐張送 → 重讀清單＋摘要。env: {isAlive(), refresh()} */
+/** 確認清單 → 逐張送 → 重讀清單＋摘要。forms＝清單上看得到的單；env: {filtered, isAlive(), refresh()} */
 async function oneClick(ctx, forms, env) {
   const esc = ctx.fmt.esc;
   const list = approvable(forms);
   if (!list.length) return;
-  const body = domOf(confirmHtml(list, needSign(forms).length, esc));
+  const body = domOf(confirmHtml(list, needSign(forms).length, esc, env.filtered));
   const answer = ctx.ui.dialog({ title: '一鍵核定', body, actions: [
     { label: '取消', value: null, variant: 'secondary' }, { label: `確認核定 ${list.length} 張`, value: 'ok', variant: 'primary' }] });
   const okBtn = body.closest('.dialog').querySelector('.dialog-actions .btn-primary');
@@ -119,7 +121,22 @@ async function oneClick(ctx, forms, env) {
     okBtn.textContent = `確認核定 ${sel.length} 張`;
     okBtn.disabled = !sel.length;
   });
-  if ((await answer) !== 'ok' || !env.isAlive()) return;
+  // 共用對話框（platform/ui.js）的 Tab 只在按鈕之間繞，勾選框走不到：這個框開著時自己接手 Tab
+  const box0 = body.closest('.dialog');
+  const onTab = (e) => {
+    if (e.key !== 'Tab' || !box0.isConnected) return;
+    const els = Array.from(box0.querySelectorAll('input, button')).filter((x) => !x.disabled);
+    const i = els.indexOf(document.activeElement);
+    const next = els[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + els.length) % els.length];
+    e.preventDefault();
+    e.stopPropagation();
+    next.focus();
+    next.scrollIntoView({ block: 'nearest' });
+  };
+  window.addEventListener('keydown', onTab, true);
+  const choice = await answer;
+  window.removeEventListener('keydown', onTab, true);
+  if (choice !== 'ok' || !env.isAlive()) return;
   const items = pickItems(list, checked());
   if (!items.length) return;
 
@@ -147,15 +164,19 @@ async function oneClick(ctx, forms, env) {
 export function mountSign(el, ctx) {
   let mon = null;
   let alive = true;
-  let signForms = [];
+  let loadedCount = 0;   // 這次載入的張數（用來判斷清單有沒有被篩掉）
+  let shown = [];        // 清單上現在看得到的單：list-view 每次重畫清單都拿它呼叫 summary
   let btn = null;
   let panelHost = null;
-  const setForms = (fs) => { signForms = fs; if (btn) btn.hidden = !approvable(fs).length; };
+  const setShown = (fs) => { shown = fs; if (btn) btn.hidden = !approvable(fs).length; };
   const unmount = mountCardList(el, ctx, {
     scope: 'sign',
     empty: '目前沒有等你簽的單',
     emptyGo: true,
-    summary: (fs) => (fs.length ? `${fs.length} 張等你簽・共 ${money(sumOf(fs))} 元` : ''),
+    summary: (fs) => {
+      setShown(fs);
+      return fs.length ? `${fs.length} 張等你簽・共 ${money(sumOf(fs))} 元` : '';
+    },
     bar: {
       html: () => '',
       right: () => `<style>${OC_CSS}</style><button type="button" class="btn btn-primary apv-oc-btn" data-role="apv-oneclick" hidden>一鍵核定</button>`,
@@ -165,7 +186,7 @@ export function mountSign(el, ctx) {
           if (btn.disabled) return;
           btn.disabled = true;
           try {
-            await oneClick(ctx, signForms, { isAlive: () => alive, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
+            await oneClick(ctx, shown.slice(), { filtered: shown.length < loadedCount, isAlive: () => alive, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
           } finally { btn.disabled = false; }
         });
       }
@@ -176,13 +197,13 @@ export function mountSign(el, ctx) {
       return mon;
     },
     load: async () => {
-      setForms([]);
+      setShown([]);
       const r = await ctx.api.call('approvals', 'apvTodo', {});
       if (!r || !r.ok) return r || { ok: false };
       const lists = (Array.isArray(r.data && r.data.monthly) ? r.data.monthly : []).filter((m) => m && m.act !== 'resend');
       if (mon) mon.set(lists, false);
       const forms = Array.isArray(r.data && r.data.sign) ? r.data.sign : [];
-      setForms(forms);
+      loadedCount = forms.length;
       return { ok: true, empty: lists.length ? '沒有其他等你簽的單' : undefined, sections: [{ forms }] };
     }
   });
