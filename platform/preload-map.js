@@ -87,6 +87,7 @@ export const PRELOAD = {
   "modules/staff-shared/esc.js",
   "modules/staff-shared/leave-checklist.js",
   "modules/staff-shared/org-fields.js",
+  "modules/staff-shared/unit-order.js",
   "modules/staff-shared/viewer.js"
  ],
  "bulletin": [
