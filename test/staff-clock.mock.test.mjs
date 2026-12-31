@@ -3427,7 +3427,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const y = auto2(); syncA(y, false); const k1 = kh(y); syncA(y, true, 4);
     ok(JSON.stringify(k1) === '["E30"]' && kh(y) === undefined, 'OH 同步結果記下「是主店才留著的」；店端恢復後下次同步就沒有這個鍵', { k1, after: kh(y) });
     // 總部親自按「不對」（外部審查第三輪 S1）：不等下次同步，店長就能按另一筆
-    const z = auto2(); syncA(z, false); sug(z, A, 'E31'); decide(z, B, 'J09', { decision: 'confirm', role: 'home' }); decide(z, A, 'E30', { decision: 'reject' });
+    const z = auto2(); syncA(z, false, -3); sug(z, A, 'E31'); decide(z, A, 'E30', { decision: 'reject' });
     ok(decide(z, A, 'E31', {}, z.mgr.token).ok, 'OH ★總部親自退回首次支援帳號 → 店長不必等同步就能按另一筆', mapOf(z, z.emp));
   })();
   // 復職恢復單還沒做完，總部就改主店（外部審查第三輪擋項）：恢復後不可被退回、隔日對帳不可再開停用單
