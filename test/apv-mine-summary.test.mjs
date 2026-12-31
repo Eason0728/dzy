@@ -228,18 +228,6 @@ const t = (count, total, excluded = 0) => ({ count, total, excluded });
   s = await screen(false, []);
   ok(s.slot.hidden === true && s.built() === 0, '一張單都沒有：不顯示');
   s.un();
-
-  // 開始重讀當下就藏起上一批的彙整表，讀成功後畫回新數字
-  const rows = [f(100, DEC, { id: 'D1' })];
-  s = await screen(false, rows);
-  const before = s.slot.hidden;
-  rows.splice(0, rows.length, f(250, DEC, { id: 'D2' }));
-  const again = s.chip('');
-  const during = s.slot.hidden;
-  await again;
-  eq([before, during, s.slot.hidden], [false, true, false], '★重讀中彙整表先藏起來，讀成功後重新顯示');
-  ok(s.table().includes('1 張 250 元'), '重讀成功：彙整表是新數字', s.table());
-  s.un();
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

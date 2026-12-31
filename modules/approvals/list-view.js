@@ -572,7 +572,6 @@ export function mountCardList(el, ctx, cfg) {
   async function fetchList() {
     if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
     ready = false;
-    if (cfg.top) topSlot.hidden = true;   // 重讀中就先藏起上一批的彙整數字，讀成功由 drawBar() 畫回來
     redrawn();   // 重讀失敗也要清
     let res;
     let baseRes = null;
