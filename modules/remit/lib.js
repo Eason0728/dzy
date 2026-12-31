@@ -63,6 +63,20 @@ export function unitsOf(rows, known) {
   return Array.from(map.values()).sort((a, b) => zhCmp(a.unit_name, b.unit_name) || zhCmp(a.unit, b.unit));
 }
 
+/** 不同品牌有同名單位的（例：兩家「新竹光復」），名稱前加品牌（小辛辣用短名）：回 { 單位代號: '小辛辣・新竹光復' }。units＝apvAcctGet 回的組織單位（不看有沒有款項） */
+export function brandNames(units) {
+  const list = Array.isArray(units) ? units : [];
+  const out = {};
+  list.forEach((u) => {
+    if (u.brand_name && list.some((o) => o.unit_name === u.unit_name && o.brand_name && o.brand_name !== u.brand_name)) out[u.unit] = `${u.brand_name.replace(/^麻的/, '')}・${u.unit_name}`;
+  });
+  return out;
+}
+/** 列或單位選項換上帶品牌的顯示名稱（複本）；原名留在 org_unit_name */
+export function brandRow(r, names) {
+  return r && names && names[r.unit] ? Object.assign({}, r, { unit_name: names[r.unit], org_unit_name: r.unit_name }) : r;
+}
+
 /** 預設單位：記住的那個（還在選單裡）→ 第一個有待出帳款項的單位 → 選單第一個；沒有單位回空字串 */
 export function pickUnit(units, saved) {
   const list = Array.isArray(units) ? units : [];
@@ -187,7 +201,7 @@ const unitLabel = (u) => [u.brand_name, u.unit_name || u.unit].filter(Boolean).j
 /** 替別的單位代墊的匯款列（後端多給 sender_unit）：「送件人單位：…（替 … 代墊）」；其他列回 '' */
 export function senderUnitText(r) {
   if (!r || !r.sender_unit) return '';
-  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.unit_name, unit: r.unit })} 代墊）`;
+  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.org_unit_name || r.unit_name, unit: r.unit })} 代墊）`;
 }
 export function csvCell(v) {
   if (v === null || v === undefined) return '';

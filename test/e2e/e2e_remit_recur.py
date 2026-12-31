@@ -151,6 +151,7 @@ def main():
             ck_name = [o[1] for o in opts if o[0] == 'ck'][0].split('｜')[0]
             check('全部' not in ' '.join(o[1] for o in opts), '① 單位下拉選單沒有「全部」這一項')
             shot(page, 'm400-list-default-unit')
+            check(gf_name == '小辛辣・新竹光復' and ck_name == '中央工廠（央廚）', '① 同名的光復前面帶品牌、央廚名稱不變：%s／%s' % (gf_name, ck_name))
             pick_unit(page, 'ck')
             wait_rows(page, '[data-role="remit-row"]', 1)
             check(page.locator('[data-role="remit-row"]', has_text='電費').count() == 1 and row(page, '店面租金').count() == 0, '① 選 %s：只看到自己的電費，沒有光復的任何一筆' % ck_name)
@@ -293,6 +294,9 @@ def main():
             page.locator('[data-act="add"]', has_text='新增匯款').click()
             page.wait_for_selector('[data-role="manual-form"]', timeout=5000)
             check(page.input_value('#xf-unit') == 'mala-gf', '⑤c 切到光復 → 新增匯款的單位預設光復')
+            form_opts = page.locator('#xf-unit option').all_inner_texts()
+            check('小辛辣・新竹光復' in form_opts and '墨竹亭・新竹光復' in form_opts, '⑤c 新增匯款的單位選單：兩家光復都帶品牌（墨竹亭光復沒有款項也一樣） ' + str(form_opts))
+            shot(page, 'd1280-add-unit-brand')
             dialog_click(page, '取消')
             with page.expect_download() as dl:
                 page.locator('[data-act="export"]').click()
@@ -300,6 +304,7 @@ def main():
             check(gf_name in fname, '⑤c 匯出檔名帶單位名稱：' + fname)
             csv_text = open(dl.value.path(), encoding='utf-8-sig').read()
             check('電費' not in csv_text and '臨時清運費' in csv_text, '⑤c 匯出內容只有目前單位（光復）的款項')
+            check('小辛辣・新竹光復' in csv_text, '⑤c 匯出 CSV 單位欄帶品牌')
             ctx.close()
 
             # ② 一般 platform.remit（不是會計）

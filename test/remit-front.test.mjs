@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import manifest from '../modules/remit/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
-import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkVendor, toCsv, csvCell, flatRow } from '../modules/remit/lib.js';
+import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkVendor, toCsv, csvCell, flatRow, brandNames, brandRow, senderUnitText } from '../modules/remit/lib.js';
 import { TYPES, TYPE_LABEL, REMIT_TYPES, ROLE_LABEL } from '../modules/approvals/lib.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +57,21 @@ const csv = toCsv([{ id: 'X', date: 'd', type_name: '個人代墊', unit_name: '
 ok(csv.charCodeAt(0) === 0xfeff && csv.split('\r\n').length === 2 && /同仁代墊/.test(csv) && /已匯款,2026-11-18,X,,,,,$/.test(csv) && /,單號,開車騎車,大眾運輸,停車,餐費,住宿\r\n/.test(csv), '匯出 CSV：BOM、標題列＋資料列、同仁代墊、已匯款日；一般列最後五欄（差旅小計含住宿）留空', csv);
 const tcsv = toCsv([{ id: 'T1', date: '2026-12-16', type_name: '差旅餐費', unit_name: 'u', payee: 'p', desc: '出差', category: '差旅餐費', amount: 1852, state: 'pending', self_pay: true, travel: { drive: 1512, transit: 0, park: 240, meal: 100 } }]);
 ok(/,T1,1512,0,240,100,$/.test(tcsv), '匯出 CSV：差旅單（沒有住宿）最後五欄是後端算好的開車、大眾運輸、停車、餐費小計、住宿空白', tcsv);
+
+// 同名單位帶品牌（2026-12-31）：看組織單位，不看有沒有款項
+const names = brandNames([
+  { unit: 'mala-gf', unit_name: '新竹光復', brand_name: '麻的小辛辣' }, { unit: 'mzt-gf', unit_name: '新竹光復', brand_name: '墨竹亭' },
+  { unit: 'ck', unit_name: '中央工廠（央廚）', brand_name: '研發部' }, { unit: 'mzt-lzl', unit_name: '台北六張犁', brand_name: '墨竹亭' },
+  { unit: 'x1', unit_name: '同品牌同名', brand_name: '墨竹亭' }, { unit: 'x2', unit_name: '同品牌同名', brand_name: '墨竹亭' }
+]);
+ok(JSON.stringify(names) === JSON.stringify({ 'mala-gf': '小辛辣・新竹光復', 'mzt-gf': '墨竹亭・新竹光復' }), '只有不同品牌的同名單位加品牌（小辛辣用短名），其他單位與同品牌同名不變', names);
+const gfRow = brandRow({ id: 'G1', unit: 'mala-gf', unit_name: '新竹光復' }, names);   // 墨竹亭光復沒有任何款項，一樣標品牌
+ok(gfRow.unit_name === '小辛辣・新竹光復' && gfRow.org_unit_name === '新竹光復', '只有一家有資料也標品牌');
+const lzl = { unit: 'mzt-lzl', unit_name: '台北六張犁' };
+ok(brandRow(lzl, names) === lzl && brandRow(lzl, null) === lzl, '其他單位、還沒讀到組織單位：原樣不動');
+ok(toCsv([gfRow]).split('\r\n')[1].split(',')[2] === '小辛辣・新竹光復', 'CSV 單位欄帶品牌');
+const proxy = brandRow(Object.assign({}, gfRow, { unit_name: '新竹光復', sender_unit: { unit: 'mzt-gf', unit_name: '新竹光復', brand_name: '墨竹亭' }, cost_brand_name: '麻的小辛辣' }), names);
+ok(senderUnitText(proxy) === '送件人單位：墨竹亭・新竹光復（替 麻的小辛辣・新竹光復 代墊）', '代墊文字照舊，品牌不重複', senderUnitText(proxy));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
