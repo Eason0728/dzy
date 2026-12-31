@@ -5,6 +5,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { qLabel, r1, btnWaiting, errText } from '../lib.js';
 import { evKpiTotal, evKpiItemScore } from '../../eval-shared/calc.js';
 
@@ -104,7 +105,7 @@ export function mountResults(el, ctx) {
     el.innerHTML = `
       <div class="ev-print-head">${esc(BRAND_NAME[d.brand] || '')}　${esc(d.unitName)}　績效評核　${esc(qLabel(d.quarter))}</div>
       <div class="evr-bar2 ev-noprint">
-        <label class="evr-selw"><span class="evr-sr">單位</span><select class="evr-sel" id="ev-unit">${d.units.map((u) => `<option value="${esc(u.unit)}" ${u.unit === d.unit ? 'selected' : ''}>${esc(BRAND_NAME[u.brand] || u.brand)}　${esc(u.name)}</option>`).join('')}</select></label>
+        <label class="evr-selw"><span class="evr-sr">單位</span><select class="evr-sel" id="ev-unit">${sortUnits(d.units, (u) => u.unit).map((u) => `<option value="${esc(u.unit)}" ${u.unit === d.unit ? 'selected' : ''}>${esc(BRAND_NAME[u.brand] || u.brand)}　${esc(u.name)}</option>`).join('')}</select></label>
         <label class="evr-selw"><span class="evr-sr">季度</span><select class="evr-sel" id="ev-quarter">${quarters.map((q) => `<option value="${q}" ${q === d.quarter ? 'selected' : ''}>${esc(qLabel(q))}</option>`).join('')}</select></label>
         <span class="evr-sp"></span>
         ${d.finalized ? '<span class="tag tag-ok">已定稿</span>' : '<span class="tag">未定稿</span>'}

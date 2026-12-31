@@ -6,6 +6,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { call, errText, settleQueued, waitJob } from '../lib/api.js';
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml } from './common.js';
@@ -30,7 +31,7 @@ async function busy(t, fn) {
 
 function storeSelect(S, id, role, key, list) {
   const esc = S.esc;
-  return `<div class="field"><label class="field-label" for="${id}">門市</label><select class="input" id="${id}" data-f="${key}" data-role="${role}">${list.map((s) => opt(esc, s.store_id, (s.name || s.store_id) + '（' + s.store_id + '）', S.ops[key])).join('')}</select></div>`;
+  return `<div class="field"><label class="field-label" for="${id}">門市</label><select class="input" id="${id}" data-f="${key}" data-role="${role}">${sortUnits(list, (s) => s.store_id).map((s) => opt(esc, s.store_id, (s.name || s.store_id) + '（' + s.store_id + '）', S.ops[key])).join('')}</select></div>`;
 }
 
 // ================================================================ 月份作業
@@ -184,7 +185,7 @@ const exportTab = {
     const list = [{ store_id: 'ALL', name: '全部門市' }].concat(S.data.stores);
     return `<div class="card stack" data-role="pnl-set-export"><div class="card-title">匯出損益與明細 Excel</div>
       <p class="field-hint">匯出該店該月的 Excel（.xlsx）：第一個分頁「本月損益」與畫面相同，列出營業收入、各項費用的細項與小計、淨利；最後一個分頁「明細」是逐筆明細（含作廢）。選「全部門市」時，每家門市各有一個「本月損益」分頁。月份明細超過上限時，後端會請你改由資料庫匯出。</p>
-      <div class="form-grid-2"><div class="field"><label class="field-label" for="pnl-export-store">門市</label><select class="input" id="pnl-export-store" data-f="exportStore" data-role="pnl-export-store">${list.map((s) => opt(esc, s.store_id, (s.name || s.store_id) + (s.store_id === 'ALL' ? '' : '（' + s.store_id + '）'), o.exportStore)).join('')}</select></div>
+      <div class="form-grid-2"><div class="field"><label class="field-label" for="pnl-export-store">門市</label><select class="input" id="pnl-export-store" data-f="exportStore" data-role="pnl-export-store">${sortUnits(list, (s) => s.store_id).map((s) => opt(esc, s.store_id, (s.name || s.store_id) + (s.store_id === 'ALL' ? '' : '（' + s.store_id + '）'), o.exportStore)).join('')}</select></div>
         <div class="field"><label class="field-label" for="pnl-export-month">月份</label>${monthPickerHtml(esc, { id: 'pnl-export-month', f: 'exportMonth', role: 'pnl-export-month', value: o.exportMonth, max: currentMonth() })}</div></div>
       <div class="card-row"><button type="button" class="btn btn-primary" data-act="export-xlsx" data-role="pnl-export-xlsx">下載 Excel</button></div>${say('export')}</div>`;
   },

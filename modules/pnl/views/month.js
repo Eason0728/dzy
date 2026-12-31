@@ -6,6 +6,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { call, errText, newClientId } from '../lib/api.js';
 import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../state.js';
 import { currentMonth } from '../bridge.js';
@@ -691,7 +692,7 @@ export function mountMonth(el, ctx) {
     if (!stores.length) { el.innerHTML = noticeHtml(esc, '目前沒有你可以看的單位', 'pnl-nostore'); return; }
     settle(stores, ctx.params);
     el.innerHTML = `<style data-pnl="month">${STYLE}</style><div class="pm" data-role="pm-root"><div class="pm-pick">
-      <select aria-label="單位" data-role="pnl-store">${stores.map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
+      <select aria-label="單位" data-role="pnl-store">${sortUnits(stores, (x) => x.store_id).map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
       ${monthPickerHtml(esc, { value: sel.month, max: currentMonth(), role: 'pnl-month', cls: '' })}
       <span class="st" data-role="pnl-month-status"></span></div><span class="pm-live" role="status" data-role="pm-live"></span><div data-role="pm-body"></div></div>`;
     await load();

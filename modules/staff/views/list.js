@@ -9,6 +9,7 @@
  */
 'use strict';
 
+import { unitRank } from '../../staff-shared/unit-order.js';
 import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/org-fields.js';
 import { personFilter, ymd, leaveLabel } from '../../staff-shared/clock-lib.js';
 import { clockTagsHtml, clockButtonsHtml, isClockAct, handleClockAct, openAddFlow } from '../../staff-shared/clock-ui.js';
@@ -345,7 +346,7 @@ export function mountList(el, ctx) {
     const brandOpts = org.brands.map((b) => `<option value="${esc(b.code)}"${b.code === state.brand ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
     const seen = {};
     const unitOpts = staff.filter((p) => p.unit && !seen[p.unit] && (seen[p.unit] = 1)).map((p) => [p.unit, p.unit_name || p.unit])
-      .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'zh-Hant'))
+      .sort((a, b) => unitRank(a[0]) - unitRank(b[0]) || String(a[1]).localeCompare(String(b[1]), 'zh-Hant'))
       .map(([c, n]) => `<option value="${esc(c)}"${c === state.unit ? ' selected' : ''}>${esc(n)}</option>`).join('');
     el.innerHTML = `<style>${STAFF_CSS}</style>
       <div class="stf-root" data-panel="${state.sel ? 1 : 0}">

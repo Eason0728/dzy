@@ -27,6 +27,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
 import { auditYears, pickReportYear, monthsOfYear, monthAfterYearChange, monthYear, defaultMonthOfYear } from '../../audit-shared/years.js';
@@ -156,7 +157,7 @@ export function mountReport(root, ctx, moduleState) {
 
   function renderControls() {
     while (storeSelect.firstChild) storeSelect.removeChild(storeSelect.firstChild);
-    storeList().forEach((s) => {
+    sortUnits(storeList(), (s) => s.code).forEach((s) => {
       storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name));
     });
     storeSelect.value = store;

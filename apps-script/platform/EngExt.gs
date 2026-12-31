@@ -161,13 +161,13 @@ function engSites_(c, st) {
   var out = [], brandOrder = { mzt: 0, mala: 1, yiwu: 2 }, rows = [], isUnit = {};
   engUnits_(c).forEach(function (u) {
     isUnit[u.code] = true;
-    rows.push({ b: brandOrder[u.brand] === undefined ? 9 : brandOrder[u.brand], o: { site: 'U:' + u.code, name: u.name, brand: engBrandName_(c, u.brand), kind: 'store' } });
+    rows.push({ b: brandOrder[u.brand] === undefined ? 9 : brandOrder[u.brand], r: stfUnitRank_(u.code), o: { site: 'U:' + u.code, name: u.name, brand: engBrandName_(c, u.brand), kind: 'store' } });
   });
   st.vis('eng_projects').forEach(function (p) {
     if (p.state === 'void' || (p.unit && isUnit[p.unit])) return;
-    rows.push({ b: brandOrder[p.brand] === undefined ? 9 : brandOrder[p.brand], o: { site: 'P:' + p.id, name: p.store_name, brand: engBrandName_(c, p.brand), kind: 'project', projKind: p.kind } });
+    rows.push({ b: brandOrder[p.brand] === undefined ? 9 : brandOrder[p.brand], r: 999, o: { site: 'P:' + p.id, name: p.store_name, brand: engBrandName_(c, p.brand), kind: 'project', projKind: p.kind } });
   });
-  rows.sort(function (a, b) { return a.b !== b.b ? a.b - b.b : a.o.name < b.o.name ? -1 : a.o.name > b.o.name ? 1 : 0; });
+  rows.sort(function (a, b) { return a.b !== b.b ? a.b - b.b : a.r !== b.r ? a.r - b.r : a.o.name < b.o.name ? -1 : a.o.name > b.o.name ? 1 : 0; });
   rows.forEach(function (r) { out.push(r.o); });
   return out;
 }
