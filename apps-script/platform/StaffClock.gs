@@ -478,7 +478,7 @@ function clkRecomputeRoles_(empNo, d, why) {
   if (!clkCanMoveHome_(mine, s.emp, h.store)) return 0;
   var n = 0;
   mine.forEach(function (m) {
-    var want = clkWantRole_(m, h.store, mine);
+    var want = m.store_code === h.store ? 'home' : 'support';
     if (m.role !== want) { clkSetRole_(m, want, d); n++; }
   });
   if (n) stfLog_(s.emp, 'role_recalc', 'sync', (why || '') + ' ' + h.store + ' ' + h.by);
@@ -546,11 +546,6 @@ function clkTakeHeldHome_(empNo, store, by, d) {
   clkAddTransferAsk_(empNo, clkPromoteHome_(clkMaps_(), empNo, store, d));
   stfLog_(empNo, 'map_confirm', by || 'system', store + ':' + m.emp_id + ' home held');
   return m;
-}
-/** 主店定在 store 時，這筆該標主店還是支援：那家的標主店；但待確認的，那家已有本人生效帳號時一律支援（不標出第二筆主店）。每日重算與認領共用 */
-function clkWantRole_(m, store, maps) {
-  if (m.store_code !== store) return 'support';
-  return m.state === 'confirmed' || !clkConfirmedOf_(maps, m.emp_no).some(function (q) { return q.store_code === store; }) ? 'home' : 'support';
 }
 /** 首次支援的帳號被店端停用、人還在職 → 這筆要標退回，之後不再自動加回。還是主店的不算（退回會變成沒有主店），由首頁「主店打卡被停」提醒 */
 function clkAutoDropped_(m, s) {
@@ -2695,7 +2690,7 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
         var dd = new Date(), flips = 0;
         maps.forEach(function (m) {
           if (m.emp_no !== emp || m.state === 'rejected') return;
-          var want = clkWantRole_(m, store.store_code, maps);
+          var want = m.store_code === store.store_code ? 'home' : 'support';
           if (m.role !== want) { clkSetRole_(m, want, dd); flips++; }
         });
         if (flips) stfLog_(emp, 'role_recalc', 'system', 'claim ' + store.store_code + ' unit');
