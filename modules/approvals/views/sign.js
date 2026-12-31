@@ -76,6 +76,8 @@ export function summaryHtml(res, esc) {
 const OC_CSS = `
 .apv-oc-btn{white-space:nowrap}
 @media (max-width: 860px){.apv-oc-btn{flex:1 1 100%}}
+/* 中間寬度的明細面板固定蓋在右邊 360px（list-view.js）：面板開著時工具列讓出同樣寬度，按鈕往左排、不被蓋住 */
+@media (min-width: 861px) and (max-width: 1339px){.apl-root[data-scope="sign"][data-panel="1"] .apl-bar{padding-right:360px}}
 .apv-oc{color:var(--ink)}
 .apv-oc p{margin:0}
 .apv-oc ul{margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere}

@@ -364,6 +364,48 @@ def main():
             check(page.locator('.dialog').count() == 0, '試跑模式不顯示「核定成功」摘要')
             ctx.close()
 
+            # ── ⑨ 1024：明細面板開著，按鈕不被蓋住；確認框列出事由 ──
+            mock = OneClickMock(base, four())
+            ctx, page = new_page(browser, mock, 1024, 800, ext)
+            open_sign(page, base)
+            page.click('[data-role="apv-card"][data-id="APV-261230-911"]')
+            page.wait_for_selector('[data-role="apv-panel"][data-open="1"]')
+            hit = page.evaluate("""() => { const b = document.querySelector('[data-role="apv-oneclick"]'); const r = b.getBoundingClientRect();
+                return [0.1, 0.5, 0.9].map((k) => document.elementFromPoint(r.left + r.width * k, r.top + r.height / 2) === b); }""")
+            check(page.locator(BTN).is_visible() and hit == [True, True, True], '★1024 面板開著：「一鍵核定」看得到、沒被蓋住：%s' % hit)
+            shot(page, 'panel-open-1024')
+            page.click(BTN, timeout=5000)
+            page.wait_for_selector(ROWS, timeout=8000)
+            page.wait_for_function("() => Array.from(document.querySelectorAll('[data-role=\"apv-oc-why\"]')).every((e) => e.textContent !== '讀取中…')", timeout=8000)
+            why = page.locator('.dialog [data-role="apv-oc-why"]').all_inner_texts()
+            check(len(why) == 4 and '測試事由' in why, '★確認框每張列出事由：%s' % why)
+            shot(page, 'confirm-reason-1024')
+            dlg(page, '取消')
+            page.wait_for_selector('.dialog', state='detached')
+            check(decided(mock) == [], '★取消不送')
+            # 1280 原本整顆被面板蓋住（1024 按鈕剛好折到第二列左邊）：兩個寬度都驗
+            page.set_viewport_size({'width': 1280, 'height': 800})
+            page.click(BTN, timeout=5000)
+            page.wait_for_selector(ROWS, timeout=8000)
+            check(page.locator('[data-role="apv-panel"][data-open="1"]').count() == 1, '★1280 面板開著：按鈕點得到')
+            dlg(page, '取消')
+            page.wait_for_selector('.dialog', state='detached')
+            ctx.close()
+
+            # ── ⑩ 手機 320＋特大字：長事由一行截斷、不撐寬確認框 ──
+            mock = OneClickMock(base, [sign_form('APV-261230-931', 'unitpay', 25000, body={'desc': '很長的測試事由' * 12, 'amount': 25000, 'category': 'misc'})])
+            ctx, m = new_page(browser, mock, 320, 700, ext)
+            open_sign(m, base)
+            m.evaluate("() => document.documentElement.setAttribute('data-fz', '3')")
+            m.click(BTN)
+            m.wait_for_selector(ROWS, timeout=8000)
+            m.wait_for_function("() => Array.from(document.querySelectorAll('[data-role=\"apv-oc-why\"]')).every((e) => e.textContent !== '讀取中…')", timeout=8000)
+            g = m.evaluate("""() => { const b = document.querySelector('.dialog-body'); const rows = Array.from(document.querySelectorAll('.apv-oc-why'));
+                return { sw: b.scrollWidth, cw: b.clientWidth, cut: rows.some((e) => e.scrollWidth > e.clientWidth), lines: rows.map((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).fontSize))) }; }""")
+            check(g['sw'] <= g['cw'] and g['cut'] and all(n <= 2 for n in g['lines']) and overflow(m) <= 320, '★320 特大字：長事由一行截斷、沒有橫向溢出：%s' % g)
+            shot(m, 'confirm-reason-320-xl')
+            ctx.close()
+
             check(ext == [], '沒有外網請求（只准 127.0.0.1）：%s' % ext)
             check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
             browser.close()
