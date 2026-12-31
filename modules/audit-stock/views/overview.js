@@ -35,6 +35,7 @@
 
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
@@ -249,9 +250,10 @@ export function mountOverview(root, ctx) {
   function renderRestOptions(stores, cols) {
     const year = shell.getYear();
     while (restStoreSelect.firstChild) restStoreSelect.removeChild(restStoreSelect.firstChild);
-    stores.forEach((s) => {
+    sortUnits(stores, (s) => s.code).forEach((s) => {
       restStoreSelect.appendChild(el('option', { value: s.code, text: s.name }));
     });
+    if (stores[0]) restStoreSelect.value = stores[0].code;   // 預設店照舊
 
     while (restMonthSelect.firstChild) restMonthSelect.removeChild(restMonthSelect.firstChild);
     cols.forEach((mm) => {

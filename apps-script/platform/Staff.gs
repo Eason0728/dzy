@@ -202,6 +202,13 @@ function stfReadOrg_() {
   return stfBuildOrg_(stfReadRows_(STF_SHEET_ORG, STF_ORG_HEADERS.length));
 }
 
+/**
+ * 單位選單的共用順序（2026-12-31 Eason）：總部 → 品牌辦公室 → 中央工廠 → 門市照品牌、由北到南。只影響列出順序，不改 org 主檔。
+ * 與前端 modules/staff-shared/unit-order.js 同一份（test/unit-order.test.mjs 核對）；沒列到的單位排最後、照主檔 order。
+ */
+var STF_UNIT_ORDER = ['dzy-hq', 'mzt-hq', 'mala-hq', 'yiwu-hq', 'ck', 'mzt-rg', 'mzt-xtg', 'mzt-lzl', 'mzt-gf', 'mzt-js', 'mzt-wx', 'mzt-mc', 'mala-gf', 'mala-mc', 'mala-nc', 'yiwu-wx', 'yiwu-js'];
+function stfUnitRank_(code) { var i = STF_UNIT_ORDER.indexOf(code); return i === -1 ? STF_UNIT_ORDER.length : i; }
+
 /** org 分頁的資料列（不含表頭，八欄）→ 查表物件；升級預覽用記憶體裡改過的列來建 */
 function stfBuildOrg_(rows) {
   var org = { brand: {}, unit: {}, dept: {}, title: {}, list: { brand: [], unit: [], dept: [], title: [] } };
@@ -218,7 +225,7 @@ function stfBuildOrg_(rows) {
     org.list[kind].push(item);
   });
   Object.keys(org.list).forEach(function (k) {
-    org.list[k].sort(function (a, b) { return a.order - b.order; });
+    org.list[k].sort(function (a, b) { return (k === 'unit' ? stfUnitRank_(a.code) - stfUnitRank_(b.code) : 0) || a.order - b.order; });
   });
   org.unitRules = stfUnitTitleRules_(function (c) { return !!org.title[c] && org.title[c].active; });
   return org;

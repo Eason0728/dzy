@@ -10,6 +10,7 @@
  */
 'use strict';
 
+import { unitRank } from '../staff-shared/unit-order.js';
 import { rowHtml, tableRowHtml, panelHtml, reasonText, rejectNoteHtml } from './cards.js';
 import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
@@ -421,7 +422,7 @@ export function mountCardList(el, ctx, cfg) {
     if (usel) {
       const units = [];
       pool.concat(peers()).forEach((f) => { const u = unitOf(f); if (u && units.indexOf(u) === -1) units.push(u); });
-      units.sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant'));
+      units.sort((a, b) => unitRank(a) - unitRank(b) || String(a).localeCompare(String(b), 'zh-Hant'));
       usel.innerHTML = `<option value="">全部單位</option>${units.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}`;
       usel.value = state.unit;
       if (usel.value !== state.unit) { state.unit = ''; usel.value = ''; }

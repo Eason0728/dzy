@@ -3549,7 +3549,7 @@ await atR('「再讀一次」確認清單裡的每個檔；清單列了不存在
   const net = useNet('ok');
   net.down = ['modules/users/views/list.js'];
   await ftRetry(appEl, 'users');
-  assert.deepEqual(net.names(), ['/', 'modules/users/index.js', 'modules/users/views/list.js']);
+  assert.deepEqual(net.names(), ['/', 'modules/staff-shared/unit-order.js', 'modules/users/index.js', 'modules/users/views/list.js']);
   assert.equal(net.reloads, 0);
   net.down = [];
   net.status['modules/users/views/list.js'] = 404;

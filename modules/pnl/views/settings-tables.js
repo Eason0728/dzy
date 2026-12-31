@@ -6,6 +6,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { call, errText, settleQueued } from '../lib/api.js';
 import {
   MODES, BLOCKS, STORE_BRANDS, UNIT_TYPES, CONNECTOR_TYPES, CONNECTOR_KNOWN_KEYS, CUSTOM_KEY, STRING_VALUE_KEYS,
@@ -228,7 +229,7 @@ const storeAccounts = {
     return `<div class="card stack" data-role="pnl-set-storeaccounts">
       <div class="card-title">門市科目（固定費、攤提）</div>
       <p class="field-hint">只列「固定」取值方式的科目；有攤提月數就必填起月（迄月留白＝起月＋攤提月數−1）。</p>
-      <div class="field"><label class="field-label" for="pnl-sa-store">選門市</label><select class="input" id="pnl-sa-store" data-f="sa-store" data-role="pnl-sa-store">${S.draft.stores.map((s) => opt(esc, s.store_id, s.name + '（' + s.store_id + '）', S.saStore)).join('')}</select></div>
+      <div class="field"><label class="field-label" for="pnl-sa-store">選門市</label><select class="input" id="pnl-sa-store" data-f="sa-store" data-role="pnl-sa-store">${sortUnits(S.draft.stores, (s) => s.store_id).map((s) => opt(esc, s.store_id, s.name + '（' + s.store_id + '）', S.saStore)).join('')}</select></div>
       <div class="table-wrap"><table class="table"><thead><tr><th>科目</th><th>固定金額</th><th>攤提總額</th><th>攤提月數</th><th>起月</th><th>迄月</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
       <div class="card-row">${saveBtn('sa-save')}</div>${errLine()}</div>`;
   },
@@ -305,7 +306,7 @@ const connectors = {
           <input class="input${urlInvalid || badNew ? ' is-invalid' : ''}" type="text" inputmode="url" name="pnl-connector-endpoint-${i}" autocomplete="off" data-lpignore="true" data-1p-ignore="true" spellcheck="false" data-f="newUrl" data-i="${i}" placeholder="留白＝不變更；填入完整新 URL（https://… 或本機 http://127.0.0.1:埠/路徑）" value="${esc(r.newUrl || '')}" aria-label="連接器 URL"></td>
         <td><span class="tag tag-ok">已設定</span>
           <input class="input pnl-secret" type="text" name="pnl-connector-secret-${i}" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" spellcheck="false" data-f="key" data-i="${i}" placeholder="留白＝不變更" value="${esc(r.key || '')}" aria-label="連接器金鑰"></td>
-        <td><select class="input" data-f="store_id" data-i="${i}" aria-label="連接器門市">${r.store_id ? '' : '<option value="" selected disabled>（請選門市）</option>'}${activeStores.map((s) => opt(esc, s.store_id, s.store_id, r.store_id || '')).join('')}${inactive ? opt(esc, r.store_id, r.store_id + '（已停用）', r.store_id) : ''}</select></td>
+        <td><select class="input" data-f="store_id" data-i="${i}" aria-label="連接器門市">${r.store_id ? '' : '<option value="" selected disabled>（請選門市）</option>'}${sortUnits(activeStores, (s) => s.store_id).map((s) => opt(esc, s.store_id, s.store_id, r.store_id || '')).join('')}${inactive ? opt(esc, r.store_id, r.store_id + '（已停用）', r.store_id) : ''}</select></td>
         <td><input type="checkbox" data-f="active" data-i="${i}"${r.active ? ' checked' : ''} aria-label="連接器啟用"></td>
         <td><button type="button" class="btn btn-danger" data-act="conn-del" data-i="${i}">移除</button></td></tr>
         <tr><td colspan="7">${mappingEditorHtml(S, r, i)}</td></tr>`;
@@ -469,7 +470,7 @@ const users = {
       const hasAll = (r.stores || []).indexOf('ALL') !== -1;
       const note = scopeNote(r.role, r.stores, ids, nameOf);
       const boxes = isAdminRole ? '' : `<label><input type="checkbox" data-f="uall" data-i="${i}"${hasAll ? ' checked' : ''}> 全部門市</label> `
-        + ids.map((id) => `<label style="margin-right:8px"><input type="checkbox" data-f="ustore" data-i="${i}" data-v="${esc(id)}"${(r.stores || []).indexOf(id) !== -1 ? ' checked' : ''}${hasAll ? ' disabled' : ''}> ${esc(nameOf(id))}</label>`).join('');
+        + sortUnits(ids).map((id) => `<label style="margin-right:8px"><input type="checkbox" data-f="ustore" data-i="${i}" data-v="${esc(id)}"${(r.stores || []).indexOf(id) !== -1 ? ' checked' : ''}${hasAll ? ' disabled' : ''}> ${esc(nameOf(id))}</label>`).join('');
       return `<tr data-role="pnl-set-row" data-id="${esc(r.name)}"><td>${esc(r.name)}<div class="field-hint">管理系統的同仁帳號：角色與能不能進由管理系統的權限設定決定，這裡只能改可看門市</div></td>
         <td>${esc(r.role)}</td><td>${boxes}${note ? `<div class="field-hint" data-role="pnl-user-note">${esc(note)}</div>` : ''}</td></tr>`;
     }).join('') : '<tr><td colspan="3" class="text-muted" data-role="pnl-set-empty">目前沒有「管理系統:」開頭的帳號（同仁第一次進損益試算時系統會自動建立）</td></tr>';

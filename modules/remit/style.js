@@ -54,7 +54,7 @@ const NEW_CSS = `
 .rmx-selw{position:relative;display:inline-flex;min-width:0;max-width:100%}
 .rmx-selw::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .rmx-sel{appearance:none;-webkit-appearance:none;height:38px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:calc(15px * var(--fz));font-weight:600;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis}
-.rmx-sel.is-unit{max-width:215px}
+.rmx-sel.is-unit{max-width:300px}
 .rmx-sel:disabled{color:var(--muted);cursor:default}
 .rmx-sel:focus-visible,.rmx-search:focus-visible,.rmx-segb:focus-visible,.rmx-dots:focus-visible,.rmx-chk:focus-within{outline:2px solid var(--brand);outline-offset:1px}
 .rmx-searchw{position:relative;display:inline-flex;width:200px;max-width:100%;color:var(--muted)}
@@ -162,6 +162,7 @@ const NEW_CSS = `
   .rmx-bar{gap:8px}
   .rmx-searchw{flex:1 1 100%;width:100%}
   .rmx-bar .rmx-selw{flex:1 1 130px}
+  .rmx-bar .rmx-selw.is-unit{flex-basis:260px}
   .rmx-bar .rmx-sel,.rmx-bar .rmx-sel.is-unit{width:100%;max-width:100%}
   .rmx-sp{display:none}
   .rmx-end{margin-left:0;flex:1 1 100%}

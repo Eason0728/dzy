@@ -63,6 +63,24 @@ export function unitsOf(rows, known) {
   return Array.from(map.values()).sort((a, b) => zhCmp(a.unit_name, b.unit_name) || zhCmp(a.unit, b.unit));
 }
 
+// 兩家「新竹光復」在匯款畫面分不出來，名稱前加品牌。2026-12-31 Eason 定案只標光復，金山不標。
+// 寫死單位代號：不必另外讀組織單位，讀不到資料也標得出來
+const BRAND_PREFIX = { 'mala-gf': '小辛辣', 'mzt-gf': '墨竹亭' };
+/** 列或單位選項換上帶品牌的顯示名稱（複本）；原名留在 org_unit_name。不是兩家光復、或已帶品牌的原樣回 */
+export function brandRow(r) {
+  const brand = r && BRAND_PREFIX[r.unit];
+  if (!brand) return r;
+  const name = r.unit_name || '新竹光復';
+  if (name.indexOf(`${brand}・`) === 0) return r;
+  return Object.assign({}, r, { unit_name: `${brand}・${name}`, org_unit_name: name });
+}
+
+/** 單據明細的「送件人單位」：代墊列（後端多給 sender_unit）用它的單位代號標品牌；其他單原樣回 */
+export function brandSender(d, row) {
+  if (!row || !row.sender_unit || !d || !d.form) return d;
+  return { ...d, form: { ...d.form, sender: { ...d.form.sender, unit_name: brandRow(row.sender_unit).unit_name } } };
+}
+
 /** 預設單位：記住的那個（還在選單裡）→ 第一個有待出帳款項的單位 → 選單第一個；沒有單位回空字串 */
 export function pickUnit(units, saved) {
   const list = Array.isArray(units) ? units : [];
@@ -237,7 +255,7 @@ const unitLabel = (u) => [u.brand_name, u.unit_name || u.unit].filter(Boolean).j
 /** 替別的單位代墊的匯款列（後端多給 sender_unit）：「送件人單位：…（替 … 代墊）」；其他列回 '' */
 export function senderUnitText(r) {
   if (!r || !r.sender_unit) return '';
-  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.unit_name, unit: r.unit })} 代墊）`;
+  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.org_unit_name || r.unit_name, unit: r.unit })} 代墊）`;
 }
 export function csvCell(v) {
   if (v === null || v === undefined) return '';

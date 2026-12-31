@@ -150,5 +150,16 @@ ok(sums().join('|') === '*甲店・1 筆・共 100 元', '只看我負責的：�
 ok(el.innerHTML.indexOf('<div class="rmx-usum-h">各單位（僅前 500 筆）</div>') !== -1, '超過 500 筆被截斷：「各單位」標「僅前 500 筆」');
 off2();
 
+// ── 掛載：兩家光復帶品牌、單位照固定順序（下拉與「各單位」小計同一份）──
+const gf = [r('G1', 'mala-gf', '新竹光復', '甲', '2026-12-20', 300), r('G2', 'mzt-gf', '新竹光復', '甲', '2026-12-20', 200), r('G3', 'mzt-js', '新竹金山', '甲', '2026-12-20', 100), r('G4', 'ck', '中央工廠（央廚）', '甲', '2026-12-20', 50)];
+const off3 = mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
+  api: { call: async () => ({ ok: true, data: { rows: gf, summary: { pending: 4, paid: 0 }, can_add: false, today: TODAY } }) } });
+await tick();
+onDom('[data-group]', 'unit');
+ok(sums().map((x) => x.replace('*', '')).join('|') === '中央工廠（央廚）・1 筆・共 50 元|墨竹亭・新竹光復・1 筆・共 200 元|新竹金山・1 筆・共 100 元|小辛辣・新竹光復・1 筆・共 300 元', '「各單位」小計：固定順序、兩家光復帶品牌、金額各自對', sums());
+const gfNames = [...el.innerHTML.matchAll(/<option value="(ck|mzt-gf|mzt-js|mala-gf)"[^>]*>([^<]*)｜/g)].map((m) => m[2]);
+ok(gfNames.join('|') === sums().map((x) => x.replace('*', '').replace(/・1 筆.*$/, '')).join('|'), '下拉與小計的順序、名稱一致', gfNames);
+off3();
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

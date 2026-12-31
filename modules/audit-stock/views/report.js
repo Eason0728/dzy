@@ -48,6 +48,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { auFold } from '../../audit-shared/api.js';
 import { Format } from '../../audit-shared/umd-bridge.js';
@@ -272,7 +273,7 @@ export function mountReport(root, ctx, moduleState) {
 
   function buildMonthControls() {
     const storeSelect = el('select', { id: 'report-store-select', class: 'au-sel', 'aria-label': '店別' });
-    storeList().forEach((s) => storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
+    sortUnits(storeList(), (s) => s.code).forEach((s) => storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
     storeSelect.value = store;
     storeSelect.addEventListener('change', () => {
       store = storeSelect.value;
@@ -297,7 +298,7 @@ export function mountReport(root, ctx, moduleState) {
 
   function buildAnnualControls() {
     const sel = el('select', { id: 'report-annual-store-select', class: 'au-sel', 'aria-label': '店別' });
-    storeList().forEach((s) => sel.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
+    sortUnits(storeList(), (s) => s.code).forEach((s) => sel.appendChild(escEl(ctx, 'option', { value: s.code }, s.name)));
     sel.value = annualStore;
     sel.addEventListener('change', () => {
       annualStore = sel.value;

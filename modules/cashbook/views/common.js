@@ -5,12 +5,13 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { monthOptions } from '../lib/util.js';
 
 const SEARCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.6 10.6 14 14"/></svg>';
 
 export function storeSelectHtml(esc, stores, cur, id) {
-  return `<span class="cb-selw"><select class="cb-sel" id="${id}" data-role="cb-store" aria-label="店別">${stores.map((s) => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name || s.code)}</option>`).join('')}</select></span>`;
+  return `<span class="cb-selw"><select class="cb-sel" id="${id}" data-role="cb-store" aria-label="店別">${sortUnits(stores, (s) => s.code).map((s) => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name || s.code)}</option>`).join('')}</select></span>`;
 }
 
 /** 月份選單：最近 24 個月；目前選的月份若更早（網址帶來的）一併列出 */

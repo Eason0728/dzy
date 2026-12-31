@@ -9,6 +9,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { exFeatureList, ATT_VIEW_CHOICE, ATT_VIEW_CHOICE_NAME, attViewCode, ACTING_CHOICE, ACTING_CHOICE_NAME, actingCode, STAFF_ADD_CHOICE, STAFF_ADD_CHOICE_NAME, staffAddCode, SCHED_ADMIN_CHOICE, SCHED_ADMIN_CHOICE_NAME, schedAdminCode, PAYROLL_STORE_CHOICE, PAYROLL_STORE_CHOICE_NAME, payrollStoreCode, parsePayrollStores, payrollStoreLabel, featureName, errorText, exStatus, untilText, resolvePerson, removeAuditReadHint, exSegments, exMatches, daysLeft, noPermText, PU_CSS, PU_SEARCH_ICON, puMenuHtml, puBindMenus, puTrack } from '../lib.js';
 
 export function mountEx(el, ctx) {
@@ -113,7 +114,7 @@ export function mountEx(el, ctx) {
       (staffAddOn ? `<option value="${STAFF_ADD_CHOICE}">${esc(STAFF_ADD_CHOICE_NAME)}</option>` : '') +
       (schedOn ? `<option value="${SCHED_ADMIN_CHOICE}">${esc(SCHED_ADMIN_CHOICE_NAME)}</option>` : '') +
       (isAdmin ? `<option value="${PAYROLL_STORE_CHOICE}">${esc(PAYROLL_STORE_CHOICE_NAME)}</option>` : '');   // 薪酬負責門市：只有 admin（人資主管的 featList 只有三碼）
-    const payOpts = '<option value="">請選擇門市</option>' + (payStores || []).map((st) => `<option value="${esc(st.code)}">${esc(payrollStoreLabel(st))}</option>`).join('');
+    const payOpts = '<option value="">請選擇門市</option>' + sortUnits(payStores, (st) => st.code).map((st) => `<option value="${esc(st.code)}">${esc(payrollStoreLabel(st))}</option>`).join('');
     const unitOpts = '<option value="">請選擇門市</option>' + units.map((u) => `<option value="${esc(u.code)}">${esc(u.name || u.code)}</option>`).join('');
     const staffAddOpts = '<option value="">請選擇門市</option>' + staffAddUnits.map((u) => `<option value="${esc(u.code)}">${esc(u.name || u.code)}</option>`).join('');
     const schedOpts = '<option value="">請選擇門市</option>' + schedUnits.map((u) => `<option value="${esc(u.code)}">${esc(u.name || u.code)}</option>`).join('');

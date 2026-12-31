@@ -11,7 +11,8 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
@@ -37,13 +38,13 @@ export function mountList(el, ctx) {
   let unitChosen = false; // 使用者（或記住的值）已決定單位；第一次讀到資料前為 false
   const readSaved = () => { try { return window.localStorage.getItem(UNIT_KEY) || ''; } catch (e) { return ''; } };
   const writeSaved = (u) => { try { window.localStorage.setItem(UNIT_KEY, u); } catch (e) { /* 瀏覽器不給存就算了 */ } };
-  const unitName = () => { const u = known.find((x) => x.unit === unit); return u ? u.unit_name : ''; };
+  const unitName = () => { const u = known.find((x) => x.unit === unit); return u ? brandRow(u).unit_name : ''; };
 
   /** 台北今天：優先用後端回的（跟後端算 overdue 同一個「今天」），沒有才用瀏覽器算的 */
   const todayNow = () => (data && /^\d{4}-\d{2}-\d{2}$/.test(String(data.today || '')) ? data.today : today);
 
   /** 「單位」下拉的清單（順序、顯示名都在這裡決定）；「各單位」小計也用它，改這裡兩邊一起變 */
-  const unitList = () => unitsOf((data && data.rows) || [], known);
+  const unitList = () => sortUnits(unitsOf((data && data.rows) || [], known), (u) => u.unit).map(brandRow);
 
   /** 目前單位、勾了「只看我負責」之後的列（不分分頁、不看搜尋）：摘要四格用它 */
   function unitScopeRows() { return visibleRows(rowsOfUnit((data && data.rows) || [], unit), mineOnly); }
@@ -57,7 +58,7 @@ export function mountList(el, ctx) {
     const groups = GROUP_BY.map(([id, label]) => `<button type="button" class="rmx-segb" data-group="${id}" aria-pressed="${groupBy === id}">${esc(label)}</button>`).join('');
     return `<div class="rmx-bar" data-role="remit-bar">
         ${searchHtml(esc, 'remit-q', q, '找對象、說明、金額')}
-        <span class="rmx-selw"><select class="rmx-sel is-unit" id="remit-unit" data-role="unit" aria-label="單位"${unitOpts ? '' : ' disabled'}>${unitOpts || '<option>目前沒有款項</option>'}</select></span>
+        <span class="rmx-selw is-unit"><select class="rmx-sel is-unit" id="remit-unit" data-role="unit" aria-label="單位"${unitOpts ? '' : ' disabled'}>${unitOpts || '<option>目前沒有款項</option>'}</select></span>
         <span class="rmx-chk"><input type="checkbox" id="remit-mine" data-role="mine"${mineOnly ? ' checked' : ''}><label for="remit-mine">只看我負責的單位</label></span>
         <span class="rmx-seg">${chip('pending', `待出帳 ${pendN}`)}${chip('paid', '已匯款')}${chip('all', '全部')}</span>
         <span class="rmx-grp" role="group" aria-label="彙整方式" data-role="group-by"><span class="rmx-lbl">彙整方式</span><span class="rmx-seg">${groups}</span></span>
@@ -171,7 +172,7 @@ export function mountList(el, ctx) {
   /** 單位以外的篩選：目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋。「各單位」小計用它 */
   function rowsAllUnits() {
     const inTab = ((data && data.rows) || []).filter((r) => state === 'all' || r.state === state);
-    return visibleRows(inTab, mineOnly).filter((r) => matchRow(r, q));
+    return visibleRows(inTab, mineOnly).map(brandRow).filter((r) => matchRow(r, q));
   }
   /** 目前畫面上的列：上面那批裡、下拉選的那個單位 */
   function rowsNow() { return rowsOfUnit(rowsAllUnits(), unit); }
@@ -237,7 +238,7 @@ export function mountList(el, ctx) {
     render();
   }
 
-  const findRow = (id) => ((data && data.rows) || []).find((x) => x.id === id);
+  const findRow = (id) => brandRow(((data && data.rows) || []).find((x) => x.id === id));
 
   async function onMark(r) {
     const box = domOf(`<div class="stack">
@@ -286,7 +287,7 @@ export function mountList(el, ctx) {
     try { res = await ctx.api.call('remit', 'apvGet', { id: r.id }); } finally { ctx.ui.loading(false); }
     if (!alive) return;
     if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); return; }
-    const box = domOf(`<div>${detailHtml(res.data, esc, ctx.fmt)}</div>`);
+    const box = domOf(`<div>${detailHtml(brandSender(res.data, r), esc, ctx.fmt)}</div>`);
     box.addEventListener('click', (e) => { const img = e.target && e.target.closest && e.target.closest('img[data-file]'); if (img) showBig(ctx, img.getAttribute('src')); });
     hydrateImages(box);
     await ctx.ui.dialog({ title: `${r.type_name}　${r.id}`, body: box, actions: [{ label: '關閉', value: null, variant: 'primary' }] });

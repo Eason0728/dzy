@@ -35,6 +35,7 @@
 
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { Format, OpsChecklist } from '../../audit-shared/umd-bridge.js';
 import { currentMonth as currentYm, listDrafts } from './fill-submit.js';
@@ -211,7 +212,7 @@ export function mountOverview(root, ctx) {
     const pending = Format.overviewSummary({ stores, records, month, rateKey: 'pass_rate' }).pending;
     if (!pending.length) return;
     busy = true;
-    const select = el('select', { id: 'ops-rest-store', class: 'input' }, pending.map((p) => el('option', { value: p.code, text: p.name })));
+    const select = el('select', { id: 'ops-rest-store', class: 'input' }, sortUnits(pending, (p) => p.code).map((p) => el('option', { value: p.code, text: p.name })));
     select.value = pending[0].code;
     const question = el('p', { 'data-role': 'ops-rest-question', text: restQuestion(select.value, month) });
     select.addEventListener('change', () => { question.textContent = restQuestion(select.value, month); });
