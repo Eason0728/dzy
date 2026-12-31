@@ -315,6 +315,35 @@ ok(L.NAME_MAX === 20 && L.addFormErrors({ ...good, name: 'x'.repeat(20) }, '2026
   if (typeof stop2 === 'function') stop2();
 }
 
+// 復職：同一家店有兩個打卡帳號 → 看得出哪筆是哪個、逐個帳號送出（2026-12-31）
+{
+  const { handleClockAct } = await import('../modules/staff-shared/clock-ui.js');
+  const M = (store, eid, role, state, more) => Object.assign({ store_code: store, store_name: store === 'mztgf' ? '光復' : '巨蛋', emp_id: eid, role, state, roster_active: false, cross_brand: false }, more);
+  // 跑一次復職：choose(列, 預設有沒有勾) → 要不要勾；回送出的內容與畫面
+  const run = async (maps, choose) => {
+    const calls = [], toasts = []; let html = '';
+    globalThis.document = { createElement: () => ({ _h: '', set innerHTML(v) { this._h = v; }, get innerHTML() { return this._h; },
+      querySelectorAll() { return Array.from(this._h.matchAll(/<input type="checkbox"([^>]*)>\s*<label[^>]*>([^<]*)</g)).map((q) => ({ checked: choose(q[2], / checked/.test(q[1])), getAttribute: (k) => (new RegExp(k + '="([^"]*)"').exec(q[1]) || [])[1] })); } }) };
+    const ctx = { ui: { dialog: async (o) => { html = o.body.innerHTML; return 'ok'; }, toast: (t) => toasts.push(t), loading() {}, confirm: async () => true },
+      api: { call: async (m, a, p) => { calls.push(p); return { ok: true, data: p.preview ? { maps } : { job_ids: [] } }; } } };
+    await handleClockAct('reinstate', { emp_no: 'DZY050', name: '獨主甲' }, { ctx, mod: 'staff', viewer: hq, reload: async () => {} });
+    delete globalThis.document;
+    return { pv: calls[0], sent: calls[1], html, toast: toasts.join(), ids: ((calls[1] || {}).accounts || []).map((c) => c.store_code + ':' + c.emp_id).join() };
+  };
+  const two = [M('mztgf', 'E09', 'support', 'suggested'), M('mztgf', 'E20', 'home', 'confirmed'), M('mztjs', 'J09', 'support', 'confirmed')];
+  let r = await run(two, (t, on) => on);
+  ok(Array.isArray(r.pv.accounts) && r.pv.preview === true, '復職預覽：告訴後端是新畫面（帶 accounts）', r.pv);
+  ok(/E09（支援・對照等確認・打卡已停）/.test(r.html) && /E20（主店・已生效・打卡已停）/.test(r.html) && /J09（支援・打卡已停）/.test(r.html) && r.html.includes('data-role="rs-twin"'), '★同店兩個帳號：看得出哪筆是哪個、有提醒', r.html);
+  ok(r.ids === 'mztgf:E20,mztjs:J09' && r.toast.includes('2 個打卡帳號'), '★同店已有生效帳號：等確認的舊帳號預設不勾', r);
+  for (const [k, want] of [['E09', 'mztgf:E09'], ['E20', 'mztgf:E20']]) { r = await run(two, (t) => t.includes(k)); ok(r.ids === want && r.sent.stores.join() === 'mztgf', '★只勾 ' + k + ' → 只送 ' + want, r.sent); }
+  r = await run(two, () => true); ok(r.ids === 'mztgf:E09,mztgf:E20,mztjs:J09', '★全勾 → 三個帳號都送', r.sent);
+  r = await run(two, () => false); ok(r.ids === '' && Array.isArray(r.sent.accounts) && r.toast === '已復職', '★全不勾 → 送空的', r.sent);
+  r = await run([M('mztgf', 'E09', 'support', 'suggested'), M('mztjs', 'J09', 'home', 'confirmed')], (t, on) => on);
+  ok(r.ids === 'mztgf:E09,mztjs:J09' && !r.html.includes('rs-twin'), '那家只有等確認的帳號 → 預設勾選、不出現兩個帳號的提醒', r);
+  r = await run([M('mztgf', 'E20', 'home', undefined)], (t, on) => on);
+  ok(r.ids === 'mztgf:E20' && r.sent.stores.join() === 'mztgf' && /E20（主店・打卡已停）/.test(r.html), '舊後端（沒帶狀態）→ 照舊可用，同時帶店代碼', r);
+}
+
 // 一般 add 單晚成功、本人已有別家主店 → 留成待確認（2026-12-31）：總部畫面看得到、按鈕齊全；按「對」之後才出現「設為主店」
 {
   const { mountClockMap } = await import('../modules/staff-shared/clock-ui.js');

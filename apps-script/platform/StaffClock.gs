@@ -1003,8 +1003,9 @@ function handleStaffRename_(token, payload) {
 }
 
 /**
- * 復職（總部）。preview:true → 只列出過去的對照讓總部勾；否則 stores＝要恢復打卡的店代碼陣列，
- * 同一支呼叫內：staff 恢復＋清 last_day＋每家發一張 reactivate 單。
+ * 復職（總部）。preview:true → 只列出過去的對照讓總部勾；否則 accounts＝要恢復打卡的帳號 [{store_code, emp_id}]，
+ * 同一支呼叫內：staff 恢復＋清 last_day＋每個帳號發一張 reactivate 單。
+ * 同一家店可能有兩個帳號（生效的＋確定是本人的待確認），所以用「店＋打卡編號」認。沒帶 accounts（舊畫面只送 stores 店代碼）→ 照舊只列、只恢復生效的那筆（一家最多一筆）。
  */
 function handleStaffReinstate_(token, payload) {
   var a = clkNeedHq_(token);
@@ -1015,21 +1016,24 @@ function handleStaffReinstate_(token, payload) {
   var s = clkStaffByEmp_(payload.emp_no);
   if (!s) return clkErr_('not_found', CLK_MSG.NOT_FOUND);
   if (clkStaffStatus_(s) !== 'disabled') return clkErr_('not_disabled', CLK_MSG.NOT_DISABLED);
-  var maps = clkOwnMapsOf_(clkMaps_(), clkJobs_(), s.emp);
+  var byAcct = Array.isArray(payload.accounts);
+  var maps = byAcct ? clkOwnMapsOf_(clkMaps_(), clkJobs_(), s.emp) : clkConfirmedOf_(clkMaps_(), s.emp);
   var org = stfReadOrg_();
   var past = maps.map(function (m) {
     var st = clkStoreByCode_(m.store_code);
-    return { store_code: m.store_code, store_name: st ? st.store_name : '', emp_id: m.emp_id, role: m.role, roster_active: m.roster_active === 'TRUE',
+    return { store_code: m.store_code, store_name: st ? st.store_name : '', emp_id: m.emp_id, role: m.role, state: m.state, roster_active: m.roster_active === 'TRUE',
       cross_brand: !!clkCrossBrandMsg_(clkUnitBrand_(clkStaffUnit_(s), org), clkStoreBrand_(st, org), org) };
   });
   if (payload.preview === true) return { ok: true, data: { emp_no: s.emp, preview: true, maps: past } };
 
-  var pick = Array.isArray(payload.stores) ? payload.stores.map(clkCode_) : [];
-  var bad = pick.filter(function (c) { return !maps.some(function (m) { return m.store_code === c; }); });
+  var pick = byAcct ? payload.accounts.map(function (c) { return { store: clkCode_(c && c.store_code), eid: clkEid_(c && c.emp_id) }; })
+    : (Array.isArray(payload.stores) ? payload.stores : []).map(function (c) { return { store: clkCode_(c) }; });
+  var isPick = function (c, m) { return m.store_code === c.store && (!byAcct || m.emp_id === c.eid); };
+  var bad = pick.filter(function (c) { return !maps.some(function (m) { return isPick(c, m); }); });
   if (bad.length) return clkErr_('no_map', CLK_MSG.NO_MAP);
   // 跨品牌的舊對照不准恢復（預覽照列，cross_brand 標起來讓畫面提示）
   for (var ci = 0; ci < pick.length; ci++) {
-    var cmsg = clkCrossBrandMsg_(clkUnitBrand_(clkStaffUnit_(s), org), clkStoreBrand_(clkStoreByCode_(pick[ci]), org), org);
+    var cmsg = clkCrossBrandMsg_(clkUnitBrand_(clkStaffUnit_(s), org), clkStoreBrand_(clkStoreByCode_(pick[ci].store), org), org);
     if (cmsg) return clkErr_('cross_brand', cmsg);
   }
   var d = new Date();
@@ -1040,7 +1044,7 @@ function handleStaffReinstate_(token, payload) {
   var used = clkUsedIds_(jobs);
   var made = [];
   maps.forEach(function (m) {
-    if (pick.indexOf(m.store_code) === -1 || clkOpenJob_(jobs, 'reactivate', s.emp, m.store_code, m.emp_id)) return;
+    if (!pick.some(function (c) { return isPick(c, m); }) || clkOpenJob_(jobs, 'reactivate', s.emp, m.store_code, m.emp_id)) return;
     var j = clkEnqueue_({ kind: 'reactivate', emp_no: s.emp, store_code: m.store_code, emp_id: m.emp_id,
       expect: { map: m.store_code + ':' + m.emp_id, emp_no: s.emp, state: m.state, staff: 'active', by: clkActorLabel_(a), uid: String(a.user.id) } }, d, used);
     made.push(j.job_id);
@@ -1153,6 +1157,8 @@ function handleClockMapDecide_(token, payload) {
   var by = clkActorLabel_(a);
   var emp = row ? row.emp_no : '';
 
+  // 只給總部的待確認帳號：店長按什麼、什麼時候按都是沒權限（先於下面「送出中」，不透露有單在跑）
+  if (!a.isHq && row && clkIsHeldAdd_(row, clkJobs_())) return clkErr_('no_perm', CLK_MSG.NO_PERM);
   // 這個打卡編號有送出中（running）的單時禁止改綁／退回：單送出的是舊對照，回填會蓋到新對照
   var targetEmp = (a.isHq && payload.emp_no !== undefined && payload.emp_no !== '') ? stfNormEmp_(payload.emp_no) : emp;
   // 不以對照列存在為前提（補償單沒有對照列）；lease 過期的 running 視同 pending，不擋
@@ -1163,7 +1169,7 @@ function handleClockMapDecide_(token, payload) {
     // 店長：必須是自己單位、suggested、而且不能改指給別人
     if (!row || row.state !== 'suggested') return clkErr_('dead_state', CLK_MSG.DEAD_STATE);
     // 店長只能決定「自己店」那家打卡帳號的對照（不看 DZY 單位：未認領的人單位是空的）
-    if (clkMyStoreCodes_(a).indexOf(row.store_code) === -1 || clkIsHeldAdd_(row, clkJobs_())) return clkErr_('no_perm', CLK_MSG.NO_PERM);
+    if (clkMyStoreCodes_(a).indexOf(row.store_code) === -1) return clkErr_('no_perm', CLK_MSG.NO_PERM);
     if (payload.emp_no !== undefined && stfNormEmp_(payload.emp_no) !== row.emp_no) return clkErr_('no_perm', CLK_MSG.NO_PERM);
   } else if (payload.emp_no !== undefined && payload.emp_no !== '') {
     emp = stfNormEmp_(payload.emp_no);
