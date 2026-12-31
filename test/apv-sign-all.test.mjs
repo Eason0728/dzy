@@ -3,6 +3,8 @@
 
 import { mountSign } from '../modules/approvals/views/sign.js';
 import { mountHandle } from '../modules/approvals/views/handle.js';
+import approvals from '../modules/approvals/index.js';
+import { buildAlerts } from '../modules/approvals/lib.js';
 
 let passed = 0;
 let failed = 0;
@@ -555,6 +557,25 @@ await attempt('G 沒有 cfg.peek', async () => {
   ok(s.panel.attrs['data-id'] === 'APV-A' && s.panel.attrs['data-open'] === '1', 'G 沒有 cfg.peek：重讀後面板行為同改版前（不關）', s.panel.attrs);
   s.unmount();
 });
+
+// H. 側欄待簽數字與首頁提醒只算自己的，不受「所有人待簽」影響（docs/spec.md §4.7）
+for (const [name, mine, want] of [['自己有 1 張', () => [MINE()], 1], ['自己沒有', () => [], null]]) {
+  await attempt(`H ${name}`, async () => {
+    let refreshed = 0;
+    const s = await screen({ mine, all: () => mine().concat([OTHER(), OTHER2()]) });
+    s.ctx.refreshBadges = () => { refreshed++; };
+    ok(eq(s.peekIds().sort(), ['APV-OTHER', 'APV-OTHER2']), `H ${name}：新區有別人的 2 張`, s.peekIds());
+    await s.openRow('APV-OTHER');
+    ok(refreshed === 0, `H ${name}：看別人的單不會叫側欄重算`, refreshed);
+    const lists = s.count('apvList');
+    const n = await approvals.badge(s.ctx);
+    const al = await approvals.alerts(s.ctx);
+    ok(n === want, `H ${name}：側欄數字是 ${want}`, n);
+    ok(eq(al, buildAlerts({ sign: mine(), handle: [], exception: [] })), `H ${name}：首頁提醒只看自己的待辦`, al);
+    ok(!J(al).includes('APV-OTHER') && s.count('apvList') === lists, `H ${name}：算數字與提醒時不讀所有人的清單`, s.count('apvList'));
+    s.unmount();
+  });
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
