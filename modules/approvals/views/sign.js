@@ -79,11 +79,11 @@ const OC_CSS = `
 .apv-oc{color:var(--ink)}
 .apv-oc p{margin:0}
 .apv-oc ul{margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere}
-.apv-oc-row{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:10px 0;border-bottom:1px solid var(--hairline, var(--line));cursor:pointer}
+.apv-oc-row{display:flex;align-items:flex-start;flex-wrap:wrap;gap:3px 12px;min-height:44px;padding:10px 0;border-bottom:1px solid var(--hairline, var(--line));cursor:pointer}
 .apv-oc-row input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--brand);scroll-margin:8px 0 56px}
 .apv-oc-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .apv-oc-main small{color:var(--muted);font-size:calc(13px * var(--fz))}
-.apv-oc-main .apv-oc-why{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.apv-oc-why{flex:0 0 100%;box-sizing:border-box;padding-left:34px;font-size:calc(13px * var(--fz));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .apv-oc-main b{white-space:nowrap}
 .apv-oc-amt{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;font-weight:700;box-shadow:0 4px 0 var(--card)}
@@ -95,8 +95,9 @@ export function confirmHtml(forms, skipped, esc, filtered, why = () => '—') {
     const more = [f.subject && f.subject.name ? `對象：${f.subject.name}` : '', f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).join('　');
     return `<label class="apv-oc-row" data-role="apv-oc-row" data-id="${esc(f.id)}">
       <input type="checkbox" value="${esc(f.id)}" checked>
-      <span class="apv-oc-main"><span>${typeTag(f.type, esc)} <b>${esc(f.id)}</b></span><small class="apv-oc-why">事由：<span data-role="apv-oc-why" data-id="${esc(f.id)}">${esc(why(f))}</span></small><small>${esc(who)}</small>${more ? `<small>${esc(more)}</small>` : ''}${f.warn_n > 0 ? `<span><span class="tag tag-warn">有 ${esc(f.warn_n)} 項要注意</span></span>` : ''}</span>
+      <span class="apv-oc-main"><span>${typeTag(f.type, esc)} <b>${esc(f.id)}</b></span><small>${esc(who)}</small>${more ? `<small>${esc(more)}</small>` : ''}${f.warn_n > 0 ? `<span><span class="tag tag-warn">有 ${esc(f.warn_n)} 項要注意</span></span>` : ''}</span>
       <b class="apv-oc-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</b>
+      <small class="apv-oc-why">事由：<span data-role="apv-oc-why" data-id="${esc(f.id)}">${esc(why(f))}</span></small>
     </label>`;
   }).join('');
   return `<div class="apv-oc" data-role="apv-oc-confirm"><style>${OC_CSS}</style>
