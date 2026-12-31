@@ -518,6 +518,13 @@ function clkIsHeldAdd_(m, jobs) {
     return j.kind === 'add' && j.state === 'done' && j.emp_no === m.emp_no && j.store_code === m.store_code && j.emp_id === m.emp_id;
   });
 }
+/** 這個人看得到的對照列。店長不含上面那種待確認帳號（主管 2026-12-31 決定：總部已把主店定在別家，這筆只給總部看與處理）。會把對照列或件數給店長的地方都用這支 */
+function clkMapsFor_(a) {
+  var maps = clkMaps_();
+  if (a.isHq) return maps;
+  var jobs = clkJobs_();
+  return maps.filter(function (m) { return !clkIsHeldAdd_(m, jobs); });
+}
 /** 停用／復職要一起處理的對照：生效的＋上面那種。別的地方（核定、認人、名單）仍只看生效 */
 function clkOwnMapsOf_(maps, jobs, empNo) {
   return maps.filter(function (m) { return m.emp_no === empNo && (m.state === 'confirmed' || clkIsHeldAdd_(m, jobs)); });
@@ -1081,7 +1088,7 @@ function handleClockMapList_(token) {
   if (!clkSheetsReady_()) return { ok: true, data: { suggested: [], confirmed: [], needs_hq: [], candidates: [], confirmed_count: 0, built_at: '' } };
   var stores = clkStoreIndex_(), staff = clkStaffIndex_();
   var myStoresL = clkMyStoreCodes_(a);
-  var maps = clkMaps_();
+  var maps = clkMapsFor_(a);
   var suggested = maps.filter(function (m) {
     if (m.state !== 'suggested' || !m.emp_no) return false;
     // 店長：對照列的 store_code 屬於他單位對應的店就看得到（包含單位還是空的未認領者）
@@ -1138,7 +1145,7 @@ function handleClockMapDecide_(token, payload) {
     // 店長：必須是自己單位、suggested、而且不能改指給別人
     if (!row || row.state !== 'suggested') return clkErr_('dead_state', CLK_MSG.DEAD_STATE);
     // 店長只能決定「自己店」那家打卡帳號的對照（不看 DZY 單位：未認領的人單位是空的）
-    if (clkMyStoreCodes_(a).indexOf(row.store_code) === -1) return clkErr_('no_perm', CLK_MSG.NO_PERM);
+    if (clkMyStoreCodes_(a).indexOf(row.store_code) === -1 || clkIsHeldAdd_(row, clkJobs_())) return clkErr_('no_perm', CLK_MSG.NO_PERM);
     if (payload.emp_no !== undefined && stfNormEmp_(payload.emp_no) !== row.emp_no) return clkErr_('no_perm', CLK_MSG.NO_PERM);
   } else if (payload.emp_no !== undefined && payload.emp_no !== '') {
     emp = stfNormEmp_(payload.emp_no);
@@ -2821,7 +2828,7 @@ function handleStaffUnitList_(token, payload) {
   if (!a.ok) return a;
   if (!stfSheetsReady_()) return { ok: true, data: { people: [] } };
   var unit = a.isHq ? stfStr_(payload && payload.unit) : a.scope.unit;
-  var maps = clkSheetsReady_() ? clkMaps_() : [], jobs = clkSheetsReady_() ? clkJobs_() : [], stores = clkSheetsReady_() ? clkStoreIndex_() : {};
+  var maps = clkSheetsReady_() ? clkMapsFor_(a) : [], jobs = clkSheetsReady_() ? clkJobs_() : [], stores = clkSheetsReady_() ? clkStoreIndex_() : {};
   var today = clkTodayOf_(new Date());
   var nameDiff = clkSheetsReady_() ? clkNameDiffEmps_() : {};
   var myStoreU = (!a.isHq && a.scope) ? clkStoreOfUnit_(a.scope.unit) : null;
@@ -2857,7 +2864,7 @@ function handleClockAlerts_(token) {
   var empty = { counts: {}, outbox_failed: [], unmapped: [], left_but_active: [], pending_confirm: { count: 0, items: [] }, no_home_map: [],
     name_diff: [], name_diff_items: [], no_home_map_items: [], payroll_diff: [], payroll_check_missing: [], leave_overdue: [], home_stopped: [], transfer_failed: [], transfer_ask: [], needs_hq_count: 0, candidates_count: 0, last_sync: {} };
   if (!clkSheetsReady_()) return { ok: true, data: empty };
-  var staff = clkStaffIndex_(), maps = clkMaps_(), jobs = clkJobs_(), stores = clkStores_();
+  var staff = clkStaffIndex_(), maps = clkMapsFor_(a), jobs = clkJobs_(), stores = clkStores_();
   var today = clkTodayOf_(new Date());
   var mine = function (empNo) {
     if (a.isHq) return true;

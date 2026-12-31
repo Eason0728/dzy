@@ -3031,12 +3031,14 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const z = pend();
     ok(decide(z, A, 'E09', { emp_no: z.emp, role: 'home' }).code === 'home_exists' && homes(z) === B && at(z, A) === PEND_A, 'OH ★直接指名主店 → 提示先處理原主店、什麼都沒改');
   })();
-  // 權限規則不變（api.md 2.9、3.11）：店長能決定自己店的待確認對照，但只能確認成支援，不能變主店、不能指定主店
+  // 這種待確認只給總部（主管 2026-12-31 決定）；姓名猜的那種店長照舊能決定，但只能確認成支援，不能變主店、不能指定主店
   (() => {
     const x = pend();
     const l = post(x.sb, 'clockMapList', {}, x.mgr.token).data;
-    ok(l.confirmed.length === 0 && l.suggested.length === 1 && l.suggested[0].emp_id === 'E09', 'OH A 店長：只看到自己店這筆待確認', l);
-    ok((decide(x, A, 'E09', { role: 'home' }, x.mgr.token).data || {}).role === 'support' && homes(x) === B, 'OH ★A 店長帶主店去確認 → 只會是支援、主店仍是 B', mapOf(x, x.emp));
+    ok(l.confirmed.length === 0 && l.suggested.length === 0, 'OH ★A 店長：看不到只給總部的這筆待確認', l);
+    ok(decide(x, A, 'E09', { role: 'home' }, x.mgr.token).code === 'no_perm' && homes(x) === B && at(x, A) === PEND_A, 'OH ★A 店長帶主店去確認 → no_perm、對照不變', mapOf(x, x.emp));
+    const z = setup(); hqHomeB(z); giveMap(z, z.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' });
+    ok((decide(z, A, 'E09', { role: 'home' }, z.mgr.token).data || {}).role === 'support' && homes(z) === B, 'OH ★姓名猜的：A 店長帶主店去確認 → 只會是支援、主店仍是 B', mapOf(z, z.emp));
     const y = pend();
     ok(post(y.sb, 'clockSetHome', { emp_no: y.emp, store_code: A }, y.mgr.token).code === 'no_perm' && homes(y) === B, 'OH ★A 店長不能指定主店');
   })();
@@ -3196,6 +3198,38 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     retry(x, x.a); const it2 = x.sb.clockOutboxClaim_(nowT(8)).data.jobs.find((j) => j.job_id === x.a); dup(x);
     ok(it2 && it2.adopt === true && at(x, A) === 'E77 home confirmed', 'OH 總部按重試 → 照一般單自動接上（同改動前）', { it2, maps: mapOf(x, x.emp) });
   })();
+  // 主管 2026-12-31 決定：總部已把主店定在別家、這家的建帳號單晚到而留成待確認的帳號，只給總部看與處理
+  const mgrSees = (x, st) => {   // 店長每一個看得到打卡對照的出口
+    const t = x.mgr.token, l = post(x.sb, 'clockMapList', {}, t).data, al = post(x.sb, 'clockAlerts', {}, t).data, u = post(x.sb, 'staffUnitList', {}, t).data.people;
+    return [l.suggested.some((m) => m.emp_no === x.emp) && '清單', al.pending_confirm.items.some((m) => m.emp_no === x.emp) && '待確認', al.pending_confirm.count > 0 && '件數', al.counts.pending_confirm > 0 && '首頁件數',
+      al.left_but_active.some((m) => m.emp_no === x.emp && m.store_code === (st || A)) && '離職提醒', al.counts.left_suggested > 0 && '離職件數', staffOf(x, x.emp).unit !== 'mzt-gf' && u.some((p) => p.emp_no === x.emp) && '單位名單', reviewed(x).includes('E09') && '核定名單'].filter(Boolean).join('、');
+  };
+  const mgrTry = (x) => [['對', decide(x, A, 'E09', {}, x.mgr.token)], ['對（帶編號）', decide(x, A, 'E09', { emp_no: x.emp }, x.mgr.token)], ['不對', decide(x, A, 'E09', { decision: 'reject' }, x.mgr.token)], ['設為主店', post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.mgr.token)]].filter((r) => r[1].code !== 'no_perm').map((r) => r[0] + '=' + (r[1].code || 'ok')).join();
+  const unitB = (x) => { const old = staffOf(x, x.emp).unit; setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, old, 'mzt-js', 'tester'); };
+  // 單位改到沒有打卡店的單位：同品牌（六張犁，打卡店停用）、別的品牌（一悟，本來就沒有打卡店）
+  const toUnitX = (u) => (x) => {
+    setCell(x, 'clock_stores', x.sheets.clock_stores._data.findIndex((q) => q[0] === 'mztlzl'), 'enabled', 'FALSE');
+    setStaff(x, x.emp, 'unit', u); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', u, 'tester'); x.sb.clockDailyApply_(dayT(0));
+  };
+  const reuse = () => { const x = setup(); claim(x); fail(x, x.a); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x); setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', 'mzt-js', 'tester'); x.sb.clockOutboxClaim_(nowT(3)); done(x, x.a, 'E09'); return x; };
+  [['剛回填', pend, () => {}, ''], ['R1 改到沒有打卡店的單位', pend, toUnitX('mzt-lzl'), ''], ['R1 改到別品牌、沒有打卡店', pend, toUnitX('yiwu-js'), '跨品牌'], ['R3 停用後調 B', pend, (x) => { active(x); unitB(x); }, '停用'], ['單位空白', pend, (x) => setStaff(x, x.emp, 'unit', ''), ''],
+    ['離職日已過', pend, leave, '停用'], ['沿用失敗原單、又調回 B', reuse, () => {}, '']].forEach(([label, mk, go, off]) => {
+    const x = mk(); go(x);
+    ok(at(x, A) === PEND_A && mgrSees(x) === '', 'OH ★只給總部 × ' + label + ' → A 店長哪裡都看不到、件數 0', { sees: mgrSees(x), maps: mapOf(x, x.emp) });
+    const before = JSON.stringify(mapOf(x, x.emp)); let e = mgrTry(x);
+    ok(e === '' && JSON.stringify(mapOf(x, x.emp)) === before, 'OH ★只給總部 × ' + label + ' → A 店長直接呼叫「對」「不對」「設為主店」都是 no_perm、對照不變', e);
+    ok(seen(x, A, 'E09') && (off !== '停用' || post(x.sb, 'clockAlerts', {}, x.tok).data.left_but_active.some((m) => m.emp_id === 'E09' && m.suggested)), 'OH 只給總部 × ' + label + ' → 總部清單與首頁都看得到');
+    if (off === '跨品牌') ok(decide(x, A, 'E09').code === 'cross_brand', 'OH 只給總部 × ' + label + ' → 總部按「對」照主線的跨品牌規則擋下');
+    if (off) return;
+    ok((decide(x, A, 'E09').data || {}).role === 'support' && homes(x) === B && reviewed(x).includes('E09'), 'OH ★只給總部 × ' + label + ' → 總部按「對」後，A 店長才看得到、核得到', reviewed(x));
+    const y = mk(); go(y);
+    ok(decide(y, A, 'E09', { decision: 'reject' }).ok && at(y, A) === 'E09 support rejected' && mgrSees(y) === '', 'OH 只給總部 × ' + label + ' → 總部按「不對」照舊、店長仍看不到');
+  });
+  // 姓名猜的待確認：店長照舊
+  (() => {
+    const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' }); setStaff(x, x.emp, 'unit', '');
+    ok(mgrSees(x) === '清單、待確認、件數、首頁件數、單位名單' && decide(x, A, 'E09', { decision: 'reject' }, x.mgr.token).ok, 'OH 姓名猜的待確認 → 店長照舊看得到、按得了', mgrSees(x));
+  })();
   // 復職沒勾 A（A 的打卡帳號停用中）→ 不能直接接成主店，走建新帳號
   [['按「在主店建打卡帳號」', addA], ['調到 A 店', moveA]].forEach(([label, go]) => {
     const x = pend(); active(x); finish(x, (offJobs(x)[0] || {}).job_id);
@@ -3268,12 +3302,15 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     link: (x, w) => { const r = svcAdd(w, B, 'sched'); if (r.ok) x.sb.clkHireLink_({ store: B, emp_id: r.emp_id, name: NAME, by: '' }, new Date()); },
     guess, roster,
     yes: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id))),
+    mgrYes: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, {}, x.mgr.token))),
+    mgrNo: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }, x.mgr.token))),
     no: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }))),
     setA: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok), setB: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok),
     off: active, leave: (x) => { setStaff(x, x.emp, 'last_day', dayT(-1)); }, daily: (x) => x.sb.clockDailyApply_(dayT(0)),
     back: (x) => post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: [] }, x.tok),
     backAll: (x) => { const p = post(x.sb, 'staffReinstate', { emp_no: x.emp, preview: true }, x.tok); if (p.ok) post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: p.data.maps.map((m) => m.store_code) }, x.tok); }
   };
+  const heldNow = (x) => { const js = jobs(x); return mapOf(x, x.emp).filter((m) => m.state === 'suggested' && m.source === 'created' && js.some((j) => j.kind === 'add' && j.state === 'done' && j.emp_id === m.emp_id && j.store_code === m.store_code)).map((m) => m.emp_id); };
   const check = (x, prev, k) => {
     const all = mapOf(x, x.emp), h = homes(x), out = [];
     if (h.split(',').length > 1) out.push('兩個主店');
@@ -3281,6 +3318,10 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const pj = prev.jobs; jobs(x).slice(pj).forEach((j) => { if (j.kind === 'deactivate' && all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id && m.state === 'rejected')) out.push('停到按過不對的'); });
     const hm = all.find((m) => m.state === 'confirmed' && m.role === 'home'), was = hm && prev.maps.find((m) => m.store_code === hm.store_code && m.emp_id === hm.emp_id);
     if ((k === 'toA' || k === 'toB' || k === 'addHome') && hm && was && was.state !== 'confirmed' && hm.roster_active === 'FALSE') out.push('主店指到停用帳號');
+    // 只給總部的待確認帳號：店長哪裡都看不到，也動不了
+    const heldRows = prev.maps.filter((m) => prev.held.includes(m.emp_id));
+    if ((k === 'mgrYes' || k === 'mgrNo') && heldRows.some((m) => !all.some((q) => q.emp_id === m.emp_id && q.state === 'suggested'))) out.push('店長動了只給總部的');
+    if (k.indexOf('mgr') !== 0 && heldNow(x).some((id) => post(x.sb, 'clockMapList', {}, x.mgr.token).data.suggested.concat(post(x.sb, 'clockAlerts', {}, x.mgr.token).data.pending_confirm.items).some((m) => m.emp_id === id))) out.push('店長看到只給總部的');
     // 帳號不遺失：做完的 add 單，帳號一定有對照列
     jobs(x).forEach((j) => { if (j.kind === 'add' && j.state === 'done' && !all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id)) out.push('帳號遺失'); });
     return out;
@@ -3288,7 +3329,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   const world = (seq) => {
     restore(base, snap0); const w = { t: 0 }, x = base;
     for (let i = 0; i < seq.length; i++) {
-      const prev = { home: homes(x), jobs: jobs(x).length, maps: mapOf(x, x.emp) };
+      const prev = { home: homes(x), jobs: jobs(x).length, maps: mapOf(x, x.emp), held: heldNow(x) };
       WORLD[seq[i]](x, w);
       const e = check(x, prev, seq[i]);
       if (e.length) return e[0] + '：' + seq.slice(0, i + 1).join('>');
