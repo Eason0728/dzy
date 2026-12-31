@@ -525,7 +525,7 @@ function clkMapsFor_(a) {
   var jobs = clkJobs_();
   return maps.filter(function (m) { return !clkIsHeldAdd_(m, jobs); });
 }
-/** 停用／復職要一起處理的對照：生效的＋上面那種。別的地方（核定、認人、名單）仍只看生效 */
+/** 本人名下的帳號：生效的＋上面那種。停用／復職一起處理；也用來判斷「這家店已有他的帳號」（建立打卡對照、店長按「對」）。別的地方（核定、認人、名單）仍只看生效 */
 function clkOwnMapsOf_(maps, jobs, empNo) {
   return maps.filter(function (m) { return m.emp_no === empNo && (m.state === 'confirmed' || clkIsHeldAdd_(m, jobs)); });
 }
@@ -1182,7 +1182,7 @@ function handleClockMapDecide_(token, payload) {
     if (xMsg) return clkErr_('cross_brand', xMsg);
   }
   // 同人同店只一個 confirmed
-  var clash = maps.filter(function (m) { return m.emp_no === emp && m.store_code === store && m.state === 'confirmed' && m.emp_id !== eid; });
+  var clash = (a.isHq ? clkConfirmedOf_(maps, emp) : clkOwnMapsOf_(maps, clkJobs_(), emp)).filter(function (m) { return m.store_code === store && m.emp_id !== eid; });   // 店長：只給總部的待確認帳號也算已有（總部可以直接改認另一個編號）
   if (clash.length) return clkErr_('dup_confirmed', CLK_MSG.DUP_CONFIRMED);
   // 一個打卡編號只能對一個人：已經 confirmed 給別人的，不能被店長改；總部可以（記 log）
   if (row && row.state === 'confirmed' && row.emp_no !== emp && !a.isHq) return clkErr_('emp_id_taken', CLK_MSG.EMP_ID_TAKEN);
@@ -2413,7 +2413,7 @@ function clockMapBuildApply_(rostersByStore, now) {
       var m0 = e0 ? clkMapFind_(maps, e0.store_code, clkEid_(e0.emp_id)) : null;
       if (m0 && m0.state === 'rejected') needs.push(n);
     });
-    var staffByNorm = {}, deadByNorm = {}, todayB = clkTodayOf_(d);
+    var staffByNorm = {}, deadByNorm = {}, todayB = clkTodayOf_(d), jobsB = clkJobs_();
     staffAll.forEach(function (s) {
       var n = clkNormName_(clkStaffName_(s));
       if (!n) return;
@@ -2455,7 +2455,7 @@ function clockMapBuildApply_(rostersByStore, now) {
           } else { res.kept++; }
           return;
         }
-        var other = maps.filter(function (m) { return m.emp_no === s.emp && m.store_code === e.store && m.state === 'confirmed'; });
+        var other = clkOwnMapsOf_(maps, jobsB, s.emp).filter(function (m) { return m.store_code === e.store; });   // 含只給總部的待確認帳號：不再替他在這家另建一列（店長會看得到），一樣交總部
         if (other.length) {
           needs.push({ kind: 'conflict', name: name, entries: [{ store_code: e.store, emp_id: e.eid }], emp_nos: [s.emp] });
           return;

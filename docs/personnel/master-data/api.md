@@ -243,7 +243,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - 每一組：
   - 同店有兩個以上編號 → `needs_hq` `dup_in_store`。
   - 比對**全部** DZY（含停用、不限單位）：0 個 → 候選新人（`candidates`，不建 staff；組內全部已有對照的略過）；多個 → `needs_hq` `ambiguous`；剛好 1 個 → 各店寫 `suggested／name_match`（**例外·自動確認 2026-10-19**：該同仁 status 為 active／unclaimed、全部 DZY（含停用）同名只有他一位、已有至少一筆 confirmed 對照、且這家不是主店（把新列算進去後仍不是）→ 直接寫 `confirmed／support／auto_support_map`、`confirmed_by=系統自動（已確認身分的跨店支援）`、staff_log `auto_support_map`〔只記店:編號〕；輸出多 `auto_confirmed` 筆數。source 刻意不用 `auto_support`：該值被退回時 `clockDailyApply_` 會發停用單，而這種帳號是店端本來就有的。前端「全部對照」顯示中文標籤，總部仍可按「不對」），`home`＝該 DZY 單位對應的店、其他 `support`（DZY 單位沒打卡＝全 support）。
-  - 已存在的對照列不動（confirmed 保留；rejected → `needs_hq` `rejected`；此人此店已有別的 confirmed → `needs_hq` `conflict`）。
+  - 已存在的對照列不動（confirmed 保留；rejected → `needs_hq` `rejected`；此人此店已有別的 confirmed，或已有只給總部的待確認帳號（2026-12-31）→ `needs_hq` `conflict`，不建列）。
 - `CLOCK_MAP_STATE` 整份重寫（`excluded` 保留、店長轉來未處理的 `escalated` 保留）。可重跑、不重複建列。
 - 輸出：`{ok:true, data:{suggested, kept, candidates, needs_hq}}`（筆數）。
 
@@ -286,7 +286,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
   - `clockSetHome`、`clkAfterConfirm_`：同一次把別家降支援。`clockCandidateCreate`：新編號、只有一家給主店。
   - **降別家之前先問 `clkCanMoveHome_`**（目標店已有本人的 `confirmed`，或別家本來就沒有生效主店）：`clkRecomputeRoles_`、`clkAfterConfirm_` 認領、`clkPromoteHome_`（調店、`add` 單、接上待確認）共用；不成立就都不動，不會讓人變成沒有生效主店。
   - `clkRecomputeRoles_`（每日、建對照、清除釘選）：推斷出來的那家還只是 `suggested`、別家已有生效主店時不動（不讓待確認的把生效主店擠掉）；確認後才照推斷換。
-  - 待確認的那筆怎麼處理：首頁「n 筆打卡對照等你確認」→ 打卡對照「全部對照」那一列（等確認、支援）。按「對」＝成為支援；要改成主店，先按「對」再按「設為主店」（原主店自動降支援）；「不對」＝退回（打卡端帳號不會自動停，首頁繼續提醒）。待確認期間不算生效對照：這家店的考勤核定、LINE 認人、佈告欄名單都不含這一筆；薪資對照（`payrollXmap`）本來就含待確認，不受影響。**只給總部看與處理（主管 2026-12-31 決定）**：這家店的店長看不到——`clockMapList.suggested`、`clockAlerts`（`pending_confirm`、`left_but_active` 與件數）、`staffUnitList` 都用 `clkMapsFor_` 濾掉；直接呼叫 `clockMapDecide` 按「對」「不對」回 `no_perm`（`clockSetHome` 本來就只有總部）。總部按「對」成為支援後，照一般支援給店長看、可核定。系統用姓名猜的待確認不受影響，店長照 2.9 處理。
+  - 待確認的那筆怎麼處理：首頁「n 筆打卡對照等你確認」→ 打卡對照「全部對照」那一列（等確認、支援）。按「對」＝成為支援；要改成主店，先按「對」再按「設為主店」（原主店自動降支援）；「不對」＝退回（打卡端帳號不會自動停，首頁繼續提醒）。待確認期間不算生效對照：這家店的考勤核定、LINE 認人、佈告欄名單都不含這一筆；薪資對照（`payrollXmap`）本來就含待確認，不受影響。**只給總部看與處理（主管 2026-12-31 決定）**：這家店的店長看不到——`clockMapList.suggested`、`clockAlerts`（`pending_confirm`、`left_but_active` 與件數）、`staffUnitList` 都用 `clkMapsFor_` 濾掉；直接呼叫 `clockMapDecide` 按「對」「不對」回 `no_perm`（`clockSetHome` 本來就只有總部）。總部按「對」成為支援後，照一般支援給店長看、可核定。系統用姓名猜的待確認不受影響，店長照 2.9 處理；但同一人同一店已有這種帳號時，「建立打卡對照」不再替他在這家建一般待確認列（`needs_hq` `conflict`），店長對他在這家的別筆按「對」回 `dup_confirmed`（都同 2026-12-31 前）。總部要改用那家的新帳號：打卡對照 → 需總部處理 → 那一筆指定給本人（支援），舊的那筆按「不對」。店長因此比以前多看得到的人只有：總部確認的主店所在店、總部按「對」後的支援店、那家本來就已生效而以前因兩個主店沒人核得到的、首次支援帳號當了主店後被店端停用而仍保留的（下次名冊同步時若主店已改到別家就轉退回）。
   - **確定是本人的待確認帳號**（`clkIsHeldAdd_`：`suggested`、`source=created`，而且有同人、同店、同打卡編號、已 `done` 的 `add` 單）比照生效對照處理下面兩件事。系統用姓名猜的待確認、被退回的都不算，維持原本做法（猜的不自動停，首頁「離職卻還在職」`suggested:true` 提醒）。
     - 停用、離職、復職：`staffSetActive(false)`、`clockDailyApply_`（連動與對帳）照樣發停用單；`staffReinstate` 列得出來、可勾選恢復。`expect.state` 記當下狀態；開單後待確認變成生效也照送（`clkStateHolds_`），變成退回或換人則取消。
     - 主店決定改到這家（`clkAfterConfirm_` 調店、`clockAddHome`；認領不算）而且 `roster_active` 不是 FALSE、沒有送出中的停用／恢復單：直接接上（`clkTakeHeldHome_`）＝這列改生效主店、別家降支援並進 `transfer_ask`、staff_log `map_confirm`，不再開 `add` 單去撞同名。`clockAddHome` 這時回 `{job_id:'', state:'done'}`。打卡帳號停用中（例：復職沒勾這家）→ 照舊開 `add` 單建新帳號。

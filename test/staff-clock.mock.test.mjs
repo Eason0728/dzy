@@ -3225,6 +3225,25 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const y = mk(); go(y);
     ok(decide(y, A, 'E09', { decision: 'reject' }).ok && at(y, A) === 'E09 support rejected' && mgrSees(y) === '', 'OH 只給總部 × ' + label + ' → 總部按「不對」照舊、店長仍看不到');
   });
+  // 旁路：held 帳號停用、同店出現同名新帳號 X9 → 「建立打卡對照」不替他在這家另建一般待確認列（同改動前：這家已有對照 → 需總部處理 conflict）
+  [['單位在 A', () => {}], ['單位改到沒有打卡店的單位', toUnitX('mzt-lzl')], ['單位空白', (x) => setStaff(x, x.emp, 'unit', '')]].forEach(([label, go]) => {
+    const x = pend(); go(x); setMap(x, A, 'E09', 'roster_active', 'FALSE');
+    const rs = { [A]: [rosterRow('E01', '獨店長'), rosterRow('E09', '獨主甲', { active: false }), rosterRow('X9', '獨主甲')], [B]: [rosterRow('J09', '獨主甲')] };
+    const before = JSON.stringify(mapOf(x, x.emp)), b = x.sb.clockMapBuildApply_(rs, nowT(4));
+    [A, B].forEach((st) => x.sb.clockRosterApply_(st, rs[st], null, nowT(5))); x.sb.clockDailyApply_(dayT(0));
+    ok(b.ok && b.data.suggested === 0 && b.data.auto_confirmed === 0 && mapOf(x, x.emp).length === JSON.parse(before).length && mgrSees(x) === '', 'OH ★旁路 × ' + label + ' → 建立打卡對照不新增列、A 店長看不到、件數 0', { b, sees: mgrSees(x), maps: mapOf(x, x.emp) });
+    ok(decide(x, A, 'X9', {}, x.mgr.token).ok === false && decide(x, A, 'X9', { emp_no: x.emp }, x.mgr.token).ok === false && mgrTry(x) === '' && !reviewed(x).includes('X9'), 'OH ★旁路 × ' + label + ' → A 店長直接呼叫 X9、E09 都被擋');
+    const l = post(x.sb, 'clockMapList', {}, x.tok).data;
+    ok(l.needs_hq.some((n) => n.kind === 'conflict' && n.entries[0].emp_id === 'X9' && n.options.some((o) => o.emp_no === x.emp)), 'OH 旁路 × ' + label + ' → 總部「需總部處理」列出 X9、可指定給本人', l.needs_hq);
+    // 總部接上 X9：先把舊的 E09 按「不對」，再把 X9 指定給本人（支援）
+    ok(decide(x, A, 'E09', { decision: 'reject' }).ok && (decide(x, A, 'X9', { emp_no: x.emp, role: 'support' }).data || {}).state === 'confirmed' && homes(x) === B && reviewed(x).includes('X9'), 'OH 旁路 × ' + label + ' → 總部：E09 按「不對」、X9 指定給本人 → 支援，店長這時才看得到', mapOf(x, x.emp));
+  });
+  // 同一個旁路反過來：X9 的姓名猜測列先在，held 後到 → 店長照改動前被「同店已有帳號」擋下
+  (() => {
+    const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'X9', 'support', { state: 'suggested', source: 'name_match', roster_active: 'FALSE' }); done(x, x.a, 'E09');
+    ok(at(x, A) === 'X9 support suggested、' + PEND_A && decide(x, A, 'X9', {}, x.mgr.token).code === 'dup_confirmed' && at(x, A) === 'X9 support suggested、' + PEND_A && !reviewed(x).includes('X9'), 'OH ★X9 猜測列先在、held 後到 → 店長按「對」dup_confirmed（同改動前）、對照不變', mapOf(x, x.emp));
+    ok((decide(x, A, 'X9').data || {}).role === 'support', 'OH 同上 → 總部按 X9「對」照樣可以');
+  })();
   // 姓名猜的待確認：店長照舊
   (() => {
     const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' }); setStaff(x, x.emp, 'unit', '');
@@ -3301,6 +3320,8 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     addHome: (x) => post(x.sb, 'clockAddHome', { emp_no: x.emp }, x.tok),
     link: (x, w) => { const r = svcAdd(w, B, 'sched'); if (r.ok) x.sb.clkHireLink_({ store: B, emp_id: r.emp_id, name: NAME, by: '' }, new Date()); },
     guess, roster,
+    build: (x, w) => x.sb.clockMapBuildApply_(Object.fromEntries([A, B].map((st) => [st, (w[st] || []).map((q) => rosterRow(q.id, NAME, { active: q.on }))])), nowT(w.t)),
+    swapA: (x, w) => { (w[A] || []).forEach((q) => { q.on = false; }); svcAdd(w, A, 'swap' + (w[A] || []).length); roster(x, w); },
     yes: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id))),
     mgrYes: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, {}, x.mgr.token))),
     mgrNo: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }, x.mgr.token))),
@@ -3322,6 +3343,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const heldRows = prev.maps.filter((m) => prev.held.includes(m.emp_id));
     if ((k === 'mgrYes' || k === 'mgrNo') && heldRows.some((m) => !all.some((q) => q.emp_id === m.emp_id && q.state === 'suggested'))) out.push('店長動了只給總部的');
     if (k.indexOf('mgr') !== 0 && heldNow(x).some((id) => post(x.sb, 'clockMapList', {}, x.mgr.token).data.suggested.concat(post(x.sb, 'clockAlerts', {}, x.mgr.token).data.pending_confirm.items).some((m) => m.emp_id === id))) out.push('店長看到只給總部的');
+    if (k === 'build' && all.some((m) => m.state !== 'rejected' && !prev.maps.some((q) => q.store_code === m.store_code && q.emp_id === m.emp_id) && heldRows.some((q) => q.store_code === m.store_code))) out.push('替已有只給總部帳號的人又建一列');
     // 帳號不遺失：做完的 add 單，帳號一定有對照列
     jobs(x).forEach((j) => { if (j.kind === 'add' && j.state === 'done' && !all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id)) out.push('帳號遺失'); });
     return out;
