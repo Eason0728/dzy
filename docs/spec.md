@@ -230,7 +230,8 @@ ctx = {
   fmt:    { date, datetime, roc, esc, money },
   nav:    (viewId, params) => void,             // 模組內換分頁
   viewId: 'overview',                           // 目前分頁 id；見下方說明
-  params: { }                                   // 由路由 query 帶入
+  params: { },                                  // 由路由 query 帶入
+  refreshBadges: () => void                     // 模組在自己做完會改變待辦數字的動作後呼叫；會重讀全部模組的數字
 }
 ```
 

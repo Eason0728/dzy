@@ -135,6 +135,9 @@ let lastShellPage = 'home';
 const alertCache = {};
 /** 每個模組最新一輪的首頁讀取：moduleId → 那一輪的物件。超過時限的舊一輪遲到時，靠它知道自己被取代了 */
 const homeEntryLoads = {};
+/** 每個模組已寫上畫面的那一輪序號：ctx.refreshBadges 可能前一輪還沒回來就又開一輪，較舊的晚到不可以把數字寫回去 */
+const homeApplied = {};
+let homeLoadSeq = 0;
 /** 首頁「再讀一次」正在確認能不能重新整理的功能：moduleId → 當時那一輪讀取（homeEntryLoads） */
 const homeReloads = {};
 
@@ -326,6 +329,8 @@ function buildCtx(manifest, viewId, params) {
     },
     viewId,
     params: params || {},
+    // 模組做完會改變待辦數字的動作後呼叫（docs/spec.md §4.7）
+    refreshBadges: () => refreshAlerts(),
     // 動態分頁（2026-10-20）：只有 manifest.dynamicTabs 的模組才有，回傳 true＝已更新
     ...(manifest.dynamicTabs ? { tabs: (list) => setModuleTabs(manifest.id, list) } : {}),
     // 提醒開關（2026-11-17，docs/alert-prefs/spec.md）：只有 manifest.alertSettings 的模組（我的資料 → 設定）拿得到
@@ -734,8 +739,9 @@ function showHomeUnread(manifest, isStale) {
  * （spec §4.6）。badge 數字寫進卡片與側邊欄；alerts 畫成提醒列。
  */
 async function loadHomeGroup(manifest, isStale, onSlow) {
-  const load = { late: false };
+  const load = { late: false, seq: ++homeLoadSeq };
   homeEntryLoads[manifest.id] = load;
+  const overtaken = () => homeApplied[manifest.id] > load.seq;
   const replaced = () => homeEntryLoads[manifest.id] !== load;
   // 超過時限的這一輪，若已經有較新的一輪或已登出：遲到的結果整個丟掉（時限內回來的照舊處理）
   const dropped = () => load.late && (replaced() || !auth.getUser());
@@ -790,6 +796,7 @@ async function loadHomeGroup(manifest, isStale, onSlow) {
     const keepRaw = manifest.alertsKeep && typeof body.alerts === 'function' ? await run('alerts') : [];
     const kept = cleanAlerts(alertPrefs.keepOnly(keepRaw)) || [];
     if (dropped() || !auth.getUser() || !alertPrefs.isMuted(manifest.id)) return;
+    homeApplied[manifest.id] = load.seq;
     alertCache[manifest.id] = { items: kept, badge: null, failed: false, muted: true };
     if (homeFastOn()) clearFastBadge(manifest.id);
     setNavBadge(manifest.id, 0);
@@ -807,13 +814,16 @@ async function loadHomeGroup(manifest, isStale, onSlow) {
   const value = typeof badgeRaw === 'number' && Number.isFinite(badgeRaw) ? badgeRaw : null;
   // 手機首頁與「待處理」讀這份（不論使用者是否已切走，結果都留著）
   const cleaned = hasAlerts ? cleanAlerts(alertsRaw) : null;
-  if (auth.getUser()) {
+  // 較新的一輪已寫過：這一輪不寫數字與提醒（舊外觀首頁那組照畫，免得停在「讀取中…」）
+  const stale = overtaken();
+  if (!stale) homeApplied[manifest.id] = load.seq;
+  if (auth.getUser() && !stale) {
     alertCache[manifest.id] = cacheEntry({ hasAlerts, cleaned, badgeFailed, value });   // badgeFailed：只靠 badge() 的功能讀不到＝新外觀首頁放「暫時讀不到」；新舊外觀的空清單那句都不寫「沒有事」（collectTodos）
     if (homeFastOn()) { if (value === null && !badgeFailed && typeof body.badge === 'function') clearFastBadge(manifest.id); else settleFastBadge(manifest.id, value); }
     onAlertsChanged();
   }
   // 側邊欄數字不管使用者還在不在首頁都要更新（2026-11-16 Eason：側邊欄沒數字——算好前已點去別的功能，數字被丟掉）
-  if (value !== null && auth.getUser()) setNavBadge(manifest.id, value);
+  if (value !== null && auth.getUser() && !stale) setNavBadge(manifest.id, value);
   if (isStale()) return;
   if (homeFastOn() && value === null && badgeFailed) markStaleOff(manifest.id);
   if (value !== null) {

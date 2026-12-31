@@ -1220,6 +1220,64 @@ await at('缺陷②：模組有實作 onRoute(ctx) → 換分頁時被呼叫一�
 });
 
 // ============================================================
+// ctx.refreshBadges（2026-12-31）：模組做完會改變待辦數字的動作後呼叫 → 殼重讀數字；較舊的一輪晚到不可以蓋掉新的
+// ============================================================
+
+await at('ctx.refreshBadges：模組頁上呼叫 → 側邊欄數字重算；前一輪晚到不蓋掉新的', async () => {
+  await resetGlobalState();
+
+  let capturedCtx = null;
+  let answer = () => 3;
+  let badgeCalls = 0;
+  const manifest = makeManifest({
+    id: 'demo-rb',
+    ns: 'demorb',
+    requires: ['demorb.read'],
+    views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: {
+      mount: async (mountEl, ctx) => { capturedCtx = ctx; },
+      badge: async () => { badgeCalls++; return answer(); }
+    }
+  });
+  MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
+  seedSession({ id: 'u204', name: '測試員', role: 'manager', node: '' }, ['demorb.read']);
+
+  await freshShellImport();
+  await flush();
+
+  const appEl = getAppEl();
+  const navNum = () => {
+    const item = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-nav') === 'demo-rb');
+    const b = item && findDescendant(item, (n) => n.className === 'badge');
+    return b ? b.textContent : '';
+  };
+  dispatchClick(findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-module') === 'demo-rb' && n.getAttribute('data-role') === 'module-card'));
+  await flush();
+  assert.equal(navNum(), '3');
+  assert.equal(typeof capturedCtx.refreshBadges, 'function', 'ctx 有 refreshBadges');
+
+  const before = badgeCalls;
+  answer = () => 2;
+  capturedCtx.refreshBadges();
+  await flush();
+  assert.equal(badgeCalls, before + 1, '呼叫一次＝重算一次');
+  assert.equal(navNum(), '2', '人還在模組頁，側邊欄數字就換了');
+
+  // 連叫兩次，第一次的回應比第二次晚到
+  let releaseOld;
+  answer = () => new Promise((res) => { releaseOld = res; });
+  capturedCtx.refreshBadges();
+  await flush();
+  answer = () => 1;
+  capturedCtx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '1');
+  releaseOld(9);
+  await flush();
+  assert.equal(navNum(), '1', '舊的一輪晚到：數字不倒退');
+});
+
+// ============================================================
 // 測試 12：缺陷②——模組沒有實作 onRoute → 切分頁不會拋錯（向後相容）
 // ============================================================
 

@@ -12,7 +12,7 @@ import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
 import { typeTag } from '../cards.js';
 import { domOf } from '../widgets.js';
-import { money, errText, visibleActions, costText } from '../lib.js';
+import { money, errText, visibleActions, costText, refreshBadges } from '../lib.js';
 
 const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0);
 
@@ -181,6 +181,7 @@ async function oneClick(ctx, forms, env) {
   box.close(null);
   if (env.isAlive()) env.refresh();   // 跟單張核准一樣重讀清單（不等它讀完，摘要先出來）
   if (res.dryrun) { ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
+  refreshBadges(ctx);   // 成功、部分失敗、中途停下都重算一次；放在清單重讀送出之後，清單不會被併批拖住
   await ctx.ui.dialog({ title: '一鍵核定結果', body: domOf(`<style>${OC_CSS}</style>${summaryHtml(res, esc)}`), actions: [{ label: '知道了', value: null, variant: 'primary' }] });
 }
 

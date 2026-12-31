@@ -297,5 +297,50 @@ ok(eq(pickItems(both, new Set(['B1', 'B2'])).map((x) => x.id), ['B2']), '有親�
   unmount();
 }
 
+// 做完會改變待簽數字的動作 → 叫一次 ctx.refreshBadges（舊殼沒有這個方法也照常）
+{
+  async function once(decide, refresh, act) {
+    const sent = [], titles = [];
+    let calls = 0;
+    const forms = ['R1', 'R2'].map((id) => form(id, { decide: true }));
+    const ctx = { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+      api: { call: async (_m, action, p) => {
+        if (action === 'apvTodo') return { ok: true, data: { sign: forms, handle: [], exception: [] } };
+        if (action === 'apvDecide') { sent.push(p.id); return decide(p.id); }
+        return { ok: false, error: 'x' };
+      } },
+      ui: { toast() {}, loading() {}, confirm: async () => true, dialog: (o) => { titles.push(o.title); const a = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } };
+    if (refresh !== 'none') ctx.refreshBadges = () => { calls++; if (refresh === 'throw') throw new Error('boom'); };
+    const el = node();
+    const unmount = mountSign(el, ctx);
+    await tick();
+    let error = null;
+    try {
+      if (act) {
+        await el.querySelector('.apl-root').on.click({ target: { closest: (sel) => (sel === '[data-act]' ? { disabled: false, getAttribute: () => act, closest: () => ({ getAttribute: () => 'R1' }) } : null) } });
+      } else await el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+    } catch (e) { error = String(e); }
+    unmount();
+    return { calls, sent, titles, error };
+  }
+  const good = () => ({ ok: true, data: {} });
+  let r = await once(good);
+  ok(r.calls === 1 && r.sent.length === 2, '一鍵核定全部成功：重算待簽數字一次', r);
+  r = await once((id) => (id === 'R1' ? { ok: false, error: 'conflict' } : good()));
+  ok(r.calls === 1 && r.sent.length === 2, '一鍵核定部分失敗：一次', r);
+  r = await once(() => ({ ok: false, error: 'Failed to fetch' }));
+  ok(r.calls === 1 && r.sent.length === 1, '一鍵核定中途停下：一次', r);
+  r = await once(good, 'none');
+  ok(!r.error && r.titles.includes('一鍵核定結果'), '舊殼沒有 refreshBadges：不出錯、摘要照出', r);
+  r = await once(good, 'throw');
+  ok(!r.error && r.titles.includes('一鍵核定結果'), 'refreshBadges 丟例外也不影響摘要', r);
+  r = await once(good, 'ok', 'approve');
+  ok(r.calls === 1 && eq(r.sent, ['R1']), '單張核准成功：一次', r);
+  r = await once(() => ({ ok: false, error: 'forbidden' }), 'ok', 'approve');
+  ok(r.calls === 0 && r.sent.length === 1, '單張核准沒成功（清單不重讀）：不叫', r);
+  r = await once(good, 'none', 'approve');
+  ok(!r.error && eq(r.sent, ['R1']), '舊殼單張核准：不出錯', r);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

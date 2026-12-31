@@ -406,6 +406,47 @@ def main():
             shot(m, 'confirm-reason-320-xl')
             ctx.close()
 
+            # ── ⑪ 人還在待我簽，側欄待簽數字就跟著變（一鍵核定、單張核准） ──
+            class BadgeMock(OneClickMock):
+                """數字只看待簽：假後端會把核准過的單也列進管理者的待我辦，拿掉"""
+                def apv_action(self, action, payload, token=''):
+                    r = super().apv_action(action, payload, token)
+                    if action == 'apvTodo' and r.get('ok'):
+                        r['data']['handle'] = []
+                    return r
+
+            mock = BadgeMock(base, four())
+            mock.conflict.add('APV-261230-911')
+            ctx, page = new_page(browser, mock, 1280, 900, ext)
+            open_sign(page, base)
+
+            def badge_is(n):
+                try:
+                    page.wait_for_function("(n) => { const b = document.querySelector('[data-nav=\"approvals\"] .badge'); return !!b && b.textContent === n; }", arg=str(n), timeout=8000)
+                    return True
+                except Exception:
+                    return False
+
+            check(badge_is(5), '側欄一開始是 5（待簽 5 張）')
+            page.click(BTN)
+            page.wait_for_selector(ROWS, timeout=8000)
+            dlg(page, '確認核定 4 張')
+            page.wait_for_selector(RESULT, timeout=10000)
+            left = page.locator('[data-role="apv-card"]')
+            check(badge_is(2) and left.count() == 2, '★一鍵核定（3 張成功、1 張沒核成）後側欄＝剩下 2 張')
+            shot(page, 'badge-after-batch-1280')
+            dlg(page, '知道了')
+            page.wait_for_selector('.dialog', state='detached')
+            mock.conflict.clear()
+            page.click('[data-role="apv-card"][data-id="APV-261230-911"]')
+            page.click('[data-role="apv-panel"] [data-act="approve"]')
+            page.wait_for_selector('.dialog', timeout=5000)
+            page.locator('.dialog-actions .btn-primary').click()
+            page.wait_for_selector('[data-role="apv-card"][data-id="APV-261230-911"]', state='detached', timeout=8000)
+            check(badge_is(1), '★單張核准後側欄＝剩下 1 張')
+            check(page.evaluate('location.hash') == '#/approvals/sign', '全程沒離開待我簽')
+            ctx.close()
+
             check(ext == [], '沒有外網請求（只准 127.0.0.1）：%s' % ext)
             check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
             browser.close()
