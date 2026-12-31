@@ -250,7 +250,7 @@ export function passPick(f, sel, unitOf, monthOf, skip) {
  *   statusTags?: [[status, 標籤字]]（帶數字的狀態標籤；點標籤＝改用該狀態重讀，請求同改版前的狀態下拉；數字取自沒篩狀態的那份清單）, bar?: {html():string（搜尋後面接的欄位）, right?():string, bind(root, reload)},
  *   unitOf?: (f)=>string（單位下拉用哪個單位；沒給＝送件人單位）, monthOf?: (f)=>'YYYY-MM'（給了就多一個月份下拉，手機也顯示月份與單位下拉）,
  *   byMonth?: {cap: 到 200 張上限的提示字, units?: true（月份標題下列各單位）, total?: ()=>bool（清單最後要不要合計列）}（給了就依月份分段、每段小計）,
- *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), loadReasons(forms, onProgress), printReason(f)}（匯出用）,
+ *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), unsure(), missNote(), loadReasons(getList, onProgress), printReason(f)}（匯出用）,
  *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void,
  *   top?: (slot, shownForms)=>void（清單最上面的插槽；載入、篩選、搜尋後都會重呼叫，拿到的是當下顯示的那一批） }
  * @returns {() => void} unmount
@@ -268,6 +268,7 @@ export function mountCardList(el, ctx, cfg) {
   const state = { q: '', type: '', unit: '', month: '', status: '', sel: '' };
   const unitOf = cfg.unitOf || senderUnit;
   let ready = false;             // 目前的清單讀成功了（匯出只在這時候做）
+  let loading = null;            // 清單正在讀＝那個 promise
   const reasons = new Map();     // id → {rev, text, miss?}（miss＝讀失敗，畫面先拿單號頂著）
   const pinned = new Map();      // id → 讀完要叫的函式（匯出在等這幾張：不可因為捲出畫面就從佇列拿掉）
   const sought = new Set();      // 這次搜尋要補齊事由的單（進度的分母）
@@ -346,18 +347,28 @@ export function mountCardList(el, ctx, cfg) {
     const text = waiting ? `事由讀取中（${sought.size - waiting}／${sought.size}），搜尋結果與小計稍後更新` : `部分單據的事由還沒讀到（${left.length} 張），搜尋結果與小計可能不完整`;
     return `<p class="apl-cap" data-role="apv-q-note">${text}</p>`;
   }
-  /** 匯出用：把這幾張還沒讀到的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開 */
-  function loadReasons(list, onProgress) {
-    const need = list.filter((f) => !gotReason(f));
-    let done = 0;
-    onProgress(0, need.length);
-    const all = need.map((f) => new Promise((res) => {
-      const prev = pinned.get(f.id);   // 兩個匯出同時在等同一張：都要叫到
-      pinned.set(f.id, () => { if (prev) prev(); pinned.delete(f.id); onProgress(++done, need.length); res(); });
-      enqueue(f);
-    }));
-    pump();
-    return Promise.all(all).then(() => alive);
+  /**
+   * 匯出用：把 getList() 這批的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開。
+   * 完成＝目前清單上每張的「目前版次」都讀到了，或這次試過確定讀不到。等的途中清單重讀、版次變了：舊版次的回應不算，接著讀新的
+   */
+  async function loadReasons(getList, onProgress) {
+    const asked = new Set();   // 這次等過的 id#rev
+    for (;;) {
+      while (loading) await loading;   // 清單正在重讀：等新的那批回來再算
+      if (!alive) return false;
+      const need = getList().filter((f) => !gotReason(f) && !(asked.has(`${f.id}#${f.rev}`) && triedReason(f)));
+      let done = 0;
+      onProgress(0, need.length);
+      if (!need.length) return true;
+      const all = need.map((f) => new Promise((res) => {
+        asked.add(`${f.id}#${f.rev}`);
+        const prev = pinned.get(f.id);   // 兩個匯出同時在等同一張：都要叫到
+        pinned.set(f.id, () => { if (prev) prev(); pinned.delete(f.id); onProgress(++done, need.length); res(); });
+        enqueue(f);
+      }));
+      pump();
+      await Promise.all(all);
+    }
   }
   const shownSecs = () => secs.map((s) => ({ title: s.title, forms: s.forms.filter((f) => matches(f) && (!state.status || f.status === state.status)) }));
   const shownForms = () => shownSecs().reduce((a, s) => a.concat(s.forms), []);
@@ -486,14 +497,14 @@ export function mountCardList(el, ctx, cfg) {
       const id = hydrateQ.shift();
       hydrateRun++;
       inflight.add(id);
-      const rev = (forms.get(id) || {}).rev;
-      fetchReason(id).catch(() => {}).then(() => {
+      const at = forms.get(id);   // 開始讀時的那一版
+      fetchReason(id).catch(() => { if (at) setReason(at, id, true); }).catch(() => {}).then(() => {   // 讀的程式自己出錯：當讀不到，不可卡在「讀取中」
         hydrateRun--;
         inflight.delete(id);
         const cb = pinned.get(id);
         if (cb) cb();
         const f = forms.get(id);
-        if (f && f.rev !== rev && sought.has(id) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
+        if (f && at && f.rev !== at.rev && sought.has(id) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
         pump();
       });
     }
@@ -549,7 +560,12 @@ export function mountCardList(el, ctx, cfg) {
   }
 
   // ── 載入 ──
-  async function reload() {
+  function reload() {
+    const p = fetchList().finally(() => { if (loading === p) loading = null; });
+    loading = p;
+    return p;
+  }
+  async function fetchList() {
     if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
     ready = false;
     redrawn();   // 重讀失敗也要清
@@ -798,6 +814,7 @@ export function mountCardList(el, ctx, cfg) {
   return () => {
     alive = false;
     hydrateQ.length = 0;
+    Array.from(pinned.values()).forEach((cb) => cb());   // 有匯出在等：讓它結束（alive＝false，不出檔）
     closeMenu();
     dropDocListeners();
     if (io) { io.disconnect(); io = null; }

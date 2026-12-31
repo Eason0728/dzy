@@ -65,16 +65,17 @@ export function exportList(ctx, view, build) {
 }
 
 /**
- * 匯出前補讀事由（兩個分頁共用）：按鈕鎖住顯示進度。回 false＝不要匯出（頁面離開了，或等的時候篩選、清單變了）。
- * label＝按鈕原本的字
+ * 匯出前補讀事由（兩個分頁共用）：按鈕鎖住顯示進度。回 false＝不要匯出（頁面離開了，或等的時候換了篩選、切走了）。
+ * 清單內容或版次變了不算：loadReasons 會接著讀新的那批，匯出的就是當下畫面上的。
+ * getList()＝要讀事由的那批（每次重算）；label＝按鈕原本的字；extra()＝分頁自己另外的篩選欄位
  */
-export async function readBeforeExport(ctx, view, btn, list, label) {
-  const sig = () => { const f = view.filters(); return JSON.stringify([f.q, f.type, f.unit, f.month, f.status, view.loaded().map((x) => x.id)]); };
+export async function readBeforeExport(ctx, view, btn, getList, label, extra) {
+  const sig = () => { const f = view.filters(); return JSON.stringify([f.q, f.type, f.unit, f.month, f.status, extra && extra(), typeof location === 'undefined' ? '' : location.hash]); };
   const before = sig();
   btn.disabled = true;
   try {
-    if (!(await view.loadReasons(list, (done, n) => { if (n) btn.textContent = `讀取事由 ${done}／${n}`; }))) return false;
-    // 不要匯出跟當初按的不一樣的內容
+    if (!(await view.loadReasons(() => (sig() === before ? getList() : []), (done, n) => { if (n) btn.textContent = `讀取事由 ${done}／${n}`; }))) return false;
+    // 不要匯出跟當初按的不一樣的篩選；清單重讀失敗也不出
     if (!view.ready() || sig() !== before) { ctx.ui.toast(`清單剛剛有變動，請再按一次${label}`, 'warn'); return false; }
     return true;
   } finally {
@@ -192,9 +193,9 @@ export function mountAll(el, ctx) {
         pdfBtn.addEventListener('click', async () => {
           if (pdfBtn.disabled) return;
           // 有搜尋字且事由沒讀齊：畫面上的清單還不完整，要讀的是通過其他篩選的單
-          const waiting = view.ready() ? view.unsure() : [];
-          const first = waiting.length ? waiting : exportList(ctx, view);
-          if (!first || !(await readBeforeExport(ctx, view, pdfBtn, first, '匯出 PDF'))) return;
+          if (!(view.ready() && view.unsure().length) && !exportList(ctx, view)) return;
+          const need = () => (view.filters().q ? view.unsure() : view.shown());
+          if (!(await readBeforeExport(ctx, view, pdfBtn, need, '匯出 PDF', () => [q.month, q.type]))) return;
           exportList(ctx, view, (shown) => {
             const f = view.filters();
             return allPrintHtml(shown, view.loaded(), { month: q.month, type: q.type, status: f.status, q: f.q, note: view.missNote(), name: (ctx.user && ctx.user.name) || '', now: Date.now() }, view.printReason, esc);

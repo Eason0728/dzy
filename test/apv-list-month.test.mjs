@@ -470,6 +470,104 @@ const paperDesc = (forms) => (id) => (id === forms[5].id ? '別的東西' : '測
   m.unmount();
 }
 
+// ── 匯出在等事由時清單重讀、單號不變但版次加一：要等新版次讀完，三條匯出路都一樣 ──
+const eight = () => Array.from({ length: 8 }, (_, i) => form(Date.now() - i * 1000, 100));
+const bump = (forms) => forms.map((f) => ({ ...f, rev: f.rev + 1 }));
+/** 匯出結果 → [產生幾份, 幾張, 合計金額, 有沒有「讀不到」註記] */
+async function result(s, btn) {
+  if (btn === 'apv-mine-csv') {
+    const rows = await s.csv();
+    return [s.blobs.length, rows.filter((r) => r[2]).length - (rows.length ? 1 : 0), (rows.find((r) => r[0] === '合計') || [])[5], rows.some((r) => r[0].includes('讀不到'))];
+  }
+  const h = s.printed[0] || '';
+  return [s.printed.length, (h.match(/data-role="print-item"/g) || []).length, (/合計 \d+ 張・共 ([\d,]+) 元/.exec(h) || [])[1], h.includes('讀不到')];
+}
+for (const [who, mount, btn] of [['我的單 CSV', mountMine, 'apv-mine-csv'], ['我的單 PDF', mountMine, 'apv-mine-pdf'], ['全部單據 PDF', mountAll, 'apv-all-pdf']]) {
+  for (const [when, readFirst] of [['讀到一部分', 5], ['全部都還在讀', 0]]) {
+    const forms = eight();
+    const l = lazy(forms, () => '測試紙杯');
+    const m = mountWith(mount, forms, { api: l.api });
+    await m.tick();
+    const s = stubFiles();
+    m.search('測試紙杯');
+    await l.drain(readFirst);
+    const press = m.pick(`[data-role="${btn}"]`).on.click();
+    l.replace(bump(forms));
+    await m.chip('');   // 再點同一個狀態標籤＝重讀清單
+    await l.drain(); await press;
+    eq(await result(s, btn), [1, 8, '800', false], `${who}：${when}時清單重讀、版次加一 → 等新版次讀完才出檔`);
+    eq([m.pick(`[data-role="${btn}"]`).disabled, m.heads()[0].includes('8 張・小計 800 元')], [false, true], `${who}：${when}：跟畫面一致、按鈕恢復`);
+    s.restore();
+    m.unmount();
+  }
+}
+{
+  // 重讀清單本身比舊版次的事由慢回來：舊事由到齊了也不能先出檔
+  const forms = eight();
+  const l = lazy(forms, () => '測試紙杯');
+  let held = null, hold = false;
+  const api = { call: (mod, action, p) => (action === 'apvMine' && hold ? new Promise((res) => { held = () => res(l.api.call(mod, action, p)); }) : l.api.call(mod, action, p)) };
+  const m = mountWith(mountMine, forms, { api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  l.replace(bump(forms)); hold = true;
+  await m.chip('');
+  await l.drain();
+  eq(s.blobs.length, 0, '清單還在重讀：舊版次事由讀完也不出檔');
+  held(); await l.tick(); await l.drain(); await press;
+  eq(await result(s, 'apv-mine-csv'), [1, 8, '800', false], '清單讀回來後接著讀新版次，再出檔');
+  s.restore();
+  m.unmount();
+}
+{
+  // 等待中離開：元件卸載、或切到別的功能（畫面只是收起來），都要結束、不出檔
+  const forms = eight();
+  const l = lazy(forms, () => '測試紙杯');
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  m.unmount();
+  const ended = await Promise.race([Promise.resolve(press).then(() => true), l.tick().then(() => false)]);
+  eq([ended, s.blobs.length], [true, 0], '等待中元件卸載：等待結束、不出檔');
+  s.restore();
+  const l2 = lazy(forms, () => '測試紙杯');
+  const m2 = mountWith(mountMine, forms, { api: l2.api });
+  await m2.tick();
+  const s2 = stubFiles();
+  globalThis.location = { hash: '#/approvals/mine' };
+  m2.search('測試紙杯');
+  const press2 = m2.pick('[data-role="apv-mine-pdf"]').on.click();
+  globalThis.location.hash = '#/home';
+  await l2.drain(); await press2;
+  eq(s2.printed.length, 0, '等待中切到別的功能：不叫列印');
+  delete globalThis.location;
+  s2.restore();
+  m2.unmount();
+}
+{
+  // 讀事由的程式自己出錯（回應格式怪）：當讀不到、註明張數，不可一直重讀
+  const forms = [form(Date.now(), 100, 'rejected')];
+  let n = 0;
+  const api = { call: async (_m, action) => {
+    if (action === 'apvList') return { ok: true, data: { forms } };
+    n++;
+    return { ok: true, data: { form: { body: { desc: '測試紙杯' } }, events: n < 20 ? 'x' : [] } };   // 前 19 次都丟例外（第 20 次放行，免得舊寫法讓測試跑不完）
+  } };
+  const m = mountWith(mountAll, forms, { api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('APV-');
+  await m.tick();
+  await m.pick('[data-role="apv-all-pdf"]').on.click();
+  ok(n <= 3 && s.printed.length === 1 && s.printed[0].includes('有 1 張事由讀不到，搜尋結果可能不完整') && noteOf(m) === missing(1), '讀事由出錯：算讀不到、照樣出檔並註明、不一直重讀', { n, note: noteOf(m) });
+  s.restore();
+  m.unmount();
+}
+
 // ── 費用歸屬單位算出來是空的 → 退回送件人單位（清單、CSV、列印、月份彙整同一支） ──
 {
   const f = form(at(2026, 12, 3), 100, 'done', { cost_unit: {} });

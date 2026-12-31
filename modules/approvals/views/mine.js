@@ -73,9 +73,8 @@ export function mountMine(el, ctx) {
       const btn = root.querySelector(`[data-role="${role}"]`);
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;
-        const waiting = view.ready() ? view.unsure() : [];
         // 沒有要等的就不 await：列印視窗要在使用者按下的當下叫
-        if (waiting.length && !(await readBeforeExport(ctx, view, btn, waiting, label))) return;
+        if (view.ready() && view.unsure().length && !(await readBeforeExport(ctx, view, btn, view.unsure, label))) return;
         make();
       });
     };
