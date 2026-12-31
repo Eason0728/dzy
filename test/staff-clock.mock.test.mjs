@@ -3273,6 +3273,32 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   });
   // 已填離職日的人：名冊同步本來就不標退回（復職要用），換主店也一樣
   (() => { const x = autoHome('auto_support', false); setStaff(x, x.emp, 'last_day', dayT(3)); MOVES['總部指定主店'](x); ok(homes(x) === B && rowA(x) === 'support confirmed', 'OH 對照組 × 已填離職日 → 照舊轉支援', mapOf(x, x.emp)); })();
+  // 同一家有生效 X9＋待確認 E09：重算或認領之後，照提示把舊的按「不對」、再把新的按「對」→ 要是主店（不可卡在支援、變成沒有主店）
+  const RECALC = { '每日重算': (x) => { setStaff(x, x.emp, 'unit', ''); x.sb.clockDailyApply_(dayT(0)); }, '認領': (x) => { setStaff(x, x.emp, 'unit', 'mzt-gf'); x.sb.clkAfterConfirm_(x.emp, '', 'mzt-gf', 'tester'); } };
+  Object.keys(RECALC).forEach((k) => ['', '每日重算', '認領'].forEach((again) => {
+    const x = setup(); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match', roster_active: 'TRUE' }); giveMap(x, x.emp, A, 'X9', 'support', { roster_active: 'TRUE' });
+    RECALC[k](x); const before = homes(x); decide(x, A, 'X9', { decision: 'reject' }); if (again) RECALC[again](x);
+    const r = decide(x, A, 'E09');
+    ok(before === A && r.ok && r.data.role === 'home' && homes(x) === A, 'OH ★' + k + ' → 舊的按「不對」' + (again ? ' → ' + again : '') + ' → 新的按「對」＝主店', { r, maps: mapOf(x, x.emp) });
+  }));
+  // 總部定 B 主店、單位沒有打卡店 → A 店出現同名帳號，重算推斷主店在 A：生效主店不動；猜的那筆標主店（同改動前），店長按「對」回 home_exists、交總部
+  const nameAtA = () => { const x = setup(); hqHomeB(x); toUnitX('mzt-lzl')(x); x.sb.clockMapBuildApply_({ [A]: [rosterRow('E11', '獨主甲', { last_punch: dayT(0) })], [B]: [] }, nowT(1)); return x; };
+  [['', []], ['每日重算', [(x) => x.sb.clockDailyApply_(dayT(0))]]].forEach(([label, more]) => {
+    const x = nameAtA(); more.forEach((f) => f(x));
+    const moved = homes(x) === B; setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-lzl', 'mzt-js', 'tester');
+    const n = JSON.stringify(mapOf(x, x.emp)), r = decide(x, A, 'E11', {}, x.mgr.token);
+    ok(moved && r.code === 'home_exists' && JSON.stringify(mapOf(x, x.emp)) === n && !reviewed(x).includes('E11'), 'OH ★推斷主店在 A、別家已有主店' + (label ? '（' + label + '）' : '') + ' → A 店長按「對」home_exists、對照不變、核定名單沒有這筆', { r, maps: mapOf(x, x.emp) });
+    ok((decide(x, A, 'E11').data || {}).role === 'support' && homes(x) === B, 'OH 同上 → 總部按「對」＝支援、主店仍是 B', mapOf(x, x.emp));
+  });
+  // 認領那條路一樣：認領 A（只有猜的待確認）→ 又調回 B → A 店長按「對」home_exists
+  (() => {
+    const x = setup(); hqHomeB(x); setStaff(x, x.emp, 'unit', ''); giveMap(x, x.emp, A, 'E11', 'support', { state: 'suggested', source: 'name_match', roster_active: 'TRUE' });
+    setStaff(x, x.emp, 'unit', 'mzt-gf'); x.sb.clkAfterConfirm_(x.emp, '', 'mzt-gf', 'tester'); const kept = homes(x) === B;
+    setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', 'mzt-js', 'tester'); const r = decide(x, A, 'E11', {}, x.mgr.token);
+    ok(kept && r.code === 'home_exists' && homes(x) === B && !reviewed(x).includes('E11'), 'OH ★認領 A（只有猜的）→ 調回 B → A 店長按「對」home_exists、主店仍是 B', { r, maps: mapOf(x, x.emp) });
+    ok((decide(x, A, 'E11').data || {}).role === 'support' && homes(x) === B, 'OH 同上 → 總部按「對」＝支援', mapOf(x, x.emp));
+  })();
+  (() => { const x = setup(); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); giveMap(x, x.emp, A, 'E11', 'support', { state: 'suggested', source: 'name_match', roster_active: 'TRUE', last_punch: dayT(0) }); x.sb.clockDailyApply_(dayT(0)); const r = decide(x, A, 'E11', {}, x.mgr.token); ok(r.ok && r.data.role === 'support' && homes(x) === B, 'OH 對照組 × 單位就在 B 店（正常支援）→ A 店長按「對」照樣成為支援', { r, maps: mapOf(x, x.emp) }); })();
   // 姓名猜的待確認：店長照舊
   (() => {
     const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' }); setStaff(x, x.emp, 'unit', '');

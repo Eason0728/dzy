@@ -474,13 +474,7 @@ function clkRecomputeRoles_(empNo, d, why) {
   if (unitStore && mine.some(function (m) { return m.state === 'confirmed' && m.role === 'home'; })) return 0;
   var h = clkHomeStoreFor_(s, maps);
   if (!h.store || !mine.some(function (m) { return m.store_code === h.store; })) return 0;
-  // 推斷出來的那家還只是待確認：不能把別家已生效的主店擠掉（會變成沒有生效主店），等確認之後再換
-  if (!clkCanMoveHome_(mine, s.emp, h.store)) return 0;
-  var n = 0;
-  mine.forEach(function (m) {
-    var want = m.store_code === h.store ? 'home' : 'support';
-    if (m.role !== want) { clkSetRole_(m, want, d); n++; }
-  });
+  var n = clkMarkHome_(mine, s.emp, h.store, d);
   if (n) stfLog_(s.emp, 'role_recalc', 'sync', (why || '') + ' ' + h.store + ' ' + h.by);
   return n;
 }
@@ -546,6 +540,20 @@ function clkTakeHeldHome_(empNo, store, by, d) {
   clkAddTransferAsk_(empNo, clkPromoteHome_(clkMaps_(), empNo, store, d));
   stfLog_(empNo, 'map_confirm', by || 'system', store + ':' + m.emp_id + ' home held');
   return m;
+}
+/**
+ * 主店定在 store：把這個人的對照（mine，不含退回的）標成主店／支援，回改了幾筆。每日重算與認領共用。
+ * 那家還只是待確認、別家已有生效主店（clkCanMoveHome_ 不成立）→ 不能把別家擠掉（會變成沒有生效主店）：生效的、只給總部的待確認都不動，等確認之後再換；
+ * 用姓名猜的待確認照樣標（那家＝主店）：店長按「對」會是 home_exists、交總部決定，不會自己把人變成那家的支援。
+ */
+function clkMarkHome_(mine, empNo, store, d) {
+  var move = clkCanMoveHome_(mine, empNo, store), jobs = move ? [] : clkJobs_(), n = 0;
+  mine.forEach(function (m) {
+    if (!move && (m.state === 'confirmed' || clkIsHeldAdd_(m, jobs))) return;
+    var want = m.store_code === store ? 'home' : 'support';
+    if (m.role !== want) { clkSetRole_(m, want, d); n++; }
+  });
+  return n;
 }
 /** 首次支援的帳號被店端停用、人還在職 → 這筆要標退回，之後不再自動加回。還是主店的不算（退回會變成沒有主店），由首頁「主店打卡被停」提醒 */
 function clkAutoDropped_(m, s) {
@@ -2685,15 +2693,9 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
     if (!oldUnit) {
       // 認領後單位從空變有值（不是調店，不發單）：新單位的店已有這個人的對照 → 那筆改 home、其他改 support；
       // 沒有對照 → 不開 add 單，他會出現在 no_home_map 異常讓總部處理
-      var atStore = maps.filter(function (m) { return m.emp_no === emp && m.state !== 'rejected' && m.store_code === store.store_code; });
-      if (atStore.length && clkCanMoveHome_(maps, emp, store.store_code)) {   // 目標店只有待確認、別家已有生效主店 → 都不動，待確認那筆由總部決定
-        var dd = new Date(), flips = 0;
-        maps.forEach(function (m) {
-          if (m.emp_no !== emp || m.state === 'rejected') return;
-          var want = m.store_code === store.store_code ? 'home' : 'support';
-          if (m.role !== want) { clkSetRole_(m, want, dd); flips++; }
-        });
-        if (flips) stfLog_(emp, 'role_recalc', 'system', 'claim ' + store.store_code + ' unit');
+      var mineC = maps.filter(function (m) { return m.emp_no === emp && m.state !== 'rejected'; });
+      if (mineC.some(function (m) { return m.store_code === store.store_code; }) && clkMarkHome_(mineC, emp, store.store_code, new Date())) {
+        stfLog_(emp, 'role_recalc', 'system', 'claim ' + store.store_code + ' unit');
       }
       return { mode: 'claim' };
     }
