@@ -251,5 +251,51 @@ ok(eq(pickItems(both, new Set(['B1', 'B2'])).map((x) => x.id), ['B2']), '有親�
   unmount();
 }
 
+// 確認框列出每張單的事由（清單不帶事由 → 開框時用清單那套 loadReasons 補讀）
+{
+  const h = confirmHtml([F[0]], 0, esc, false, () => '<script>alert(1)</script>');
+  ok(h.includes('data-role="apv-oc-why"') && !h.includes('<script>') && h.includes('&lt;script&gt;'), '確認清單有事由、有跳脫', h);
+}
+{
+  const sent = [], dialogs = [], waiting = new Map();
+  let press = null, whys = null;
+  const forms = ['W1', 'W2', 'W3'].map((id) => form(id, { decide: true }));
+  const make = globalThis.document.createElement;
+  globalThis.document.createElement = () => {
+    const d = make();
+    const plain = d.querySelectorAll;
+    d.querySelectorAll = (sel) => {
+      if (sel !== '[data-role="apv-oc-why"]') return plain(sel);
+      if (!whys) whys = [...d.innerHTML.matchAll(/data-role="apv-oc-why" data-id="([^"]*)">([^<]*)</g)].map((m) => ({ id: m[1], textContent: m[2], getAttribute: () => m[1] }));
+      return whys;
+    };
+    return d;
+  };
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: (_m, action, p) => {
+      if (action === 'apvTodo') return Promise.resolve({ ok: true, data: { sign: forms, handle: [], exception: [] } });
+      if (action === 'apvGet') return new Promise((res) => waiting.set(p.id, res));
+      sent.push(p.id);
+      return Promise.resolve({ ok: true, data: {} });
+    } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = o.title === '一鍵核定' ? new Promise((res) => { press = res; }) : Promise.resolve(null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  const clicking = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+  const texts = () => (whys || []).map((x) => x.textContent);
+  ok(dialogs.length === 1 && (dialogs[0].body.innerHTML.match(/讀取中…/g) || []).length === 3, '補讀中：確認框先出來、每張顯示「讀取中…」');
+  ok(eq([...waiting.keys()], ['W1', 'W2', 'W3']), '開確認框時補讀清單裡還沒讀到的單', [...waiting.keys()]);
+  waiting.get('W2')({ ok: false, error: 'Failed to fetch' }); await tick();
+  ok(eq(texts(), ['讀取中…', '—', '讀取中…']), '讀不到的那張顯示「—」，其他還在讀', texts());
+  waiting.get('W1')({ ok: true, data: { form: { body: { desc: '<script>x</script>測試紙杯' } }, events: [] } }); await tick();
+  ok(texts()[0] === '<script>x</script>測試紙杯', '讀到就填上（用 textContent 填，不當 HTML）', texts());
+  waiting.get('W3')({ ok: true, data: { form: { body: {} }, events: [] } }); await tick();
+  ok(texts()[2] === '—', '單子沒寫事由：顯示「—」（不重複印單號）', texts());
+  press('ok'); await clicking;
+  ok(eq(sent, ['W1', 'W2', 'W3']), '事由晚到、讀不到，都不改變送出的單', sent);
+  globalThis.document.createElement = make;
+  unmount();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
