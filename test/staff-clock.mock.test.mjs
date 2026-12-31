@@ -3409,6 +3409,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   [['只給總部的待確認', pend], ['回填時維持退回', kept]].forEach(([label, go]) => {
     const x = go(), mb = claimApprove(x, '獨副店', 'mgr-ohb-pw-01', MZT_JS('sm')); giveMap(x, mb.emp, B, 'J01', 'home');
     sug(x, B, 'J20', 'home'); sug(x, B, 'J21', 'support'); decide(x, B, 'J09', { decision: 'reject' });
+    setStaff(x, x.emp, 'unit', 'mzt-gf'); x.sb.clkRecomputeRoles_(x.emp, new Date(), 'test');   // 每日重算：不可把「猜成主店」改標支援，不然 B 店長就按得成
     const r = decide(x, B, 'J20', {}, mb.token); ok(r.code === 'home_exists' && homes(x) === '', 'OH ★A 有' + label + '的帳號 → B 店長不能把猜成主店的按成主店', { r, maps: mapOf(x, x.emp) });
     const r2 = decide(x, B, 'J21', {}, mb.token); ok(r2.ok && r2.data.role === 'support', 'OH 同上 → 猜成支援的照舊按得成', r2);
     decide(x, B, 'J21', { decision: 'reject' }); ok((decide(x, B, 'J20').data || {}).role === 'home' && homes(x) === B, 'OH 同上 → 總部按得成主店', mapOf(x, x.emp));

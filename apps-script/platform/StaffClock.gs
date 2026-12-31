@@ -474,6 +474,13 @@ function clkRecomputeRoles_(empNo, d, why) {
   if (unitStore && mine.some(function (m) { return m.state === 'confirmed' && m.role === 'home'; })) return 0;
   var h = clkHomeStoreFor_(s, maps);
   if (!h.store || !mine.some(function (m) { return m.store_code === h.store; })) return 0;
+  // 別店還有不生效的帳號（clkQuietMapsOf_；以前是生效主店，所以整個人不重算）→ 猜成主店的不改標支援，不然那家店長就按得成「對」。先看有沒有這種列再讀單子
+  var keep = unitStore ? mine.filter(function (m) { return m.state === 'suggested' && m.role === 'home' && m.store_code !== h.store; }) : [];
+  if (keep.length) {
+    var quiet = clkQuietMapsOf_(maps, clkJobs_(), s.emp);
+    keep = keep.filter(function (m) { return quiet.indexOf(m) < 0 && quiet.some(function (q) { return q.store_code !== m.store_code; }); });
+    mine = mine.filter(function (m) { return keep.indexOf(m) < 0; });
+  }
   var n = clkMarkHome_(mine, s.emp, h.store, d);
   if (n) stfLog_(s.emp, 'role_recalc', 'sync', (why || '') + ' ' + h.store + ' ' + h.by);
   return n;
