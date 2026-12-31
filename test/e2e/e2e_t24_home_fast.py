@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """e2e ㉔：首頁少等（2026-11-10）。全程 mock 後端（platform/proxy 都是 Playwright 攔截），零真實資料。
 
-① 開關關閉（預設）：首頁每個白名單讀取各發一筆（記基準請求數）、沒有 batchRead、localStorage 沒有 home_badges、sessionStorage 空。
+① 開關關閉（預設）：首頁每個白名單讀取各發一筆（記基準請求數）、沒有 batchRead、localStorage 沒有 home_badges、sessionStorage 只記 dzy.homefast=0（eng.owner 另計）。
 ② ?homefast=1：同一輪的讀取併成 batchRead（記併後請求數）；卡片數字與提醒文字跟關閉時逐字相同；
-   localStorage 的 home_badges 只有數字，提醒文字與姓名一個字都沒存；sessionStorage 只多一個 dzy.homefast。
+   localStorage 的 home_badges 只有數字，提醒文字與姓名一個字都沒存；sessionStorage 只多一個 dzy.homefast（eng.owner 另計）。
 ③ 本機 8862 埠不帶參數也自動開。
 ④ 上次件數：重新整理後、最新結果回來之前，卡片先顯示上次件數（灰色 stale）；回來就換成最新、灰色拿掉、localStorage 更新。
 ⑤ 手機 375：功能磚也先顯示上次件數。
@@ -77,6 +77,15 @@ def storage_dump(page):
                                      session: Object.fromEntries(Object.keys(sessionStorage).map(k => [k, sessionStorage.getItem(k)])) })""")
 
 
+ADMIN_ID = USERS['admin']['user']['id']
+
+
+def without_eng_owner(session):
+    """平台殼每次進 app 會記 eng.owner＝目前使用者（工程表單草稿換人就清，platform/auth.js purgeEngDrafts），
+    不屬於首頁加速；只拿掉這一個鍵，其餘照樣整個比對，值另外驗。"""
+    return {k: v for k, v in session.items() if k != 'eng.owner'}
+
+
 def run_home(browser, base, query='', mut=None):
     ctx = browser.new_context(viewport={'width': 1280, 'height': 800})
     page = ctx.new_page()
@@ -119,7 +128,8 @@ def main():
             check(len(reads_off) >= 10, '①關閉：白名單讀取各自一筆（基準 %d 筆：%s）' % (len(reads_off), dict(collections.Counter(reads_off))))
             st = storage_dump(page)
             check(not any('home_badges' in k for k in st['local']), '①關閉：localStorage 沒有 home_badges')
-            check(st['session'] == {'dzy.homefast': '0'}, '①關閉（?homefast=0）：sessionStorage 只記這個分頁關：%s' % st['session'])
+            check(without_eng_owner(st['session']) == {'dzy.homefast': '0'}, '①關閉（?homefast=0）：sessionStorage 只記這個分頁關：%s' % st['session'])
+            check(st['session'].get('eng.owner', ADMIN_ID) == ADMIN_ID, '①關閉：eng.owner 若有，只記登入者編號：%s' % st['session'].get('eng.owner'))
             check(errs == [], '①關閉：無 pageerror：%s' % errs)
             print('基準 platform 請求（含 login、ssoTicket）：%d；白名單讀取 %d；proxy %d；合計首頁後端請求 %d'
                   % (len(plat), len(reads_off), len(proxy_off), len(plat) - 1 + len(proxy_off)))
@@ -149,7 +159,8 @@ def main():
             hit = [ln for ln in alert_lines if ln in dumped]
             check(alert_lines and not hit, '②開啟：%d 行提醒文字，沒有任何一行出現在 localStorage：%s' % (len(alert_lines), hit))
             check(d['n'].get('audit-stock') == 5, '②開啟：盤點抽查件數 5 有記下來')
-            check(st['session'] == {'dzy.homefast': '1'}, '②開啟：sessionStorage 只多 dzy.homefast=1：%s' % st['session'])
+            check(without_eng_owner(st['session']) == {'dzy.homefast': '1'}, '②開啟：sessionStorage 只多 dzy.homefast=1：%s' % st['session'])
+            check(st['session'].get('eng.owner', ADMIN_ID) == ADMIN_ID, '②開啟：eng.owner 若有，只記登入者編號：%s' % st['session'].get('eng.owner'))
             check(errs == [], '②開啟：無 pageerror：%s' % errs)
 
             # ---------- ④ 上次件數（重新整理，最新結果延遲 1.5 秒） ----------
