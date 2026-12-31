@@ -1445,13 +1445,13 @@ await at('ctx.refreshBadges：提醒關掉的功能，較舊的靜音輪晚到�
 /** 一個功能（badge／alerts 的答案隨時可換）開好機；o.fast＝首頁加速的上次件數 */
 async function rbBoot(o) {
   await resetGlobalState();
-  const t = { badge: () => 3, alerts: () => rbItems('甲事', '乙事', '丙事'), other: () => 5, ctx: null };
-  const add = (id, ns, body) => MODULES.push({ load: () => Promise.resolve({ default: makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async () => undefined, ...body } }) }) });
+  const t = { badge: () => 3, alerts: () => rbItems('甲事', '乙事', '丙事'), other: () => 5, ctx: null, otherCalls: 0 };
+  const add = (id, ns, body) => MODULES.push({ load: () => Promise.resolve({ default: makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (e, c) => { t.ctx = c; }, ...body } }) }) });
   add('demo-rx', 'demorx', { badge: async (c) => { t.ctx = c; return t.badge(); }, alerts: async () => t.alerts() });
-  add('demo-ry', 'demory', { badge: async () => t.other(), alerts: async () => [] });
+  add('demo-ry', 'demory', { badge: async () => { t.otherCalls++; return t.other(); }, alerts: async () => { t.otherCalls++; return []; } });
   seedSession({ id: 'u210', name: '測試員', role: 'manager', node: '' }, ['demorx.read', 'demory.read']);
   if (o && o.fast) localStorage.setItem('dzy.u.u210.home_badges', JSON.stringify({ v: 1, at: Date.now(), n: { 'demo-rx': o.fast } }));
-  makePhone('');
+  makePhone((o && o.start) || '');
   fakeWindow.localStorage = localStorage;
   if (o && o.first) Object.assign(t, o.first);
   await freshShellImport();
@@ -1521,6 +1521,50 @@ await at('首頁讀取還沒回來就被重算：重算成功後，首頁那一�
     await flush(30);
     assert.equal(t.nav() + '／' + rbTabNum(), asked ? '1／1' : '3／');
   }
+});
+
+await at('ctx.refreshBadges：只重讀叫的那個模組，別的模組 badge()／alerts() 一次都不叫、數字不動', async () => {
+  const t = await rbBoot();
+  const before = t.otherCalls;
+  assert.ok(before >= 2, '開機那輪有讀過別的模組');
+  t.other = () => 0;   // 有的模組讀不到就回 0：不可以因為這裡重算被清掉
+  await t.again(() => 1, () => rbItems('甲事'));
+  assert.equal(t.otherCalls, before);
+  assert.equal(t.nav() + '／' + t.nav('demo-ry') + '／' + rbTabNum(), '1／5／1');
+});
+
+await at('一開就在模組頁、背景補算（2.5 秒後）之前先重算自己 → 補算照跑，別的模組照樣有數字', async () => {
+  const realSet = globalThis.setTimeout;
+  let later = null;
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms === 2500 ? (later = fn, 0) : realSet(fn, ms, ...rest));
+  try {
+    const t = await rbBoot({ start: '#/demo-rx/main' });
+    assert.equal(t.otherCalls, 0);
+    await t.again(() => 2, () => rbItems('甲事', '乙事'));
+    assert.equal(t.nav() + '／' + t.nav('demo-ry'), '2／');
+    later();
+    await flush(30);
+    assert.equal(t.nav() + '／' + t.nav('demo-ry'), '2／5');
+  } finally { globalThis.setTimeout = realSet; }
+});
+
+await at('首頁讀取→重算（還沒回）→又回首頁讀到「做完了」（null＋提醒空）→ 最舊那輪才回：數字、清單、記下來的件數都是做完了', async () => {
+  const t = await rbBoot();
+  let relB, relA;
+  const loc = fakeWindow.location;
+  t.badge = () => new Promise((r) => { relB = r; });
+  t.alerts = () => new Promise((r) => { relA = r; });
+  loc.hash = '#/demo-rx/main'; await flush(30);
+  loc.hash = '#/home'; await flush(30);
+  const old = [relB, relA];
+  loc.hash = '#/demo-rx/main'; await flush(30);
+  await t.again();
+  t.badge = () => null; t.alerts = () => [];
+  loc.hash = '#/home'; await flush(30);
+  old[0](7); old[1](rbItems('甲事'));
+  await flush(30);
+  assert.equal(t.nav() + '／' + rbTabNum(), '／');
+  assert.equal(JSON.parse(localStorage.getItem('dzy.u.u210.home_badges')).n['demo-rx'], 0);
 });
 
 // ============================================================
