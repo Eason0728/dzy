@@ -17,7 +17,7 @@ import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
 import { domOf, hydrateImages, showBig } from '../../approvals/widgets.js';
-import { GROUP_BY, groupRows, groupSumText } from '../lib.js';
+import { GROUP_BY, groupRows, groupSumText, unitSummary } from '../lib.js';
 
 export function mountList(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -165,22 +165,36 @@ export function mountList(el, ctx) {
     return truncated() ? '<p class="rmx-warnbar" data-role="truncated">資料超過 500 筆，僅顯示前 500 筆</p>' : '';
   }
 
-  /** 目前畫面上的列：選的單位 → 目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋 */
-  function rowsNow() {
+  /** 單位以外的篩選：目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋。「各單位」小計用它 */
+  function rowsAllUnits() {
     const inTab = ((data && data.rows) || []).filter((r) => state === 'all' || r.state === state);
-    return visibleRows(rowsOfUnit(inTab, unit), mineOnly).filter((r) => matchRow(r, q));
+    return visibleRows(inTab, mineOnly).filter((r) => matchRow(r, q));
+  }
+  /** 目前畫面上的列：上面那批裡、下拉選的那個單位 */
+  function rowsNow() { return rowsOfUnit(rowsAllUnits(), unit); }
+
+  /** 切換單位（下拉與「各單位」小計列共用）：記住選的、重畫 */
+  function setUnit(u) { unit = u; writeSaved(unit); render(); }
+
+  /** 彙整方式＝單位：清單上方列各單位小計，點一列＝把下拉切到那個單位 */
+  function unitSumHtml() {
+    if (groupBy !== 'unit') return '';
+    const list = unitSummary(rowsAllUnits(), unitsOf((data && data.rows) || [], known), unit);
+    if (!list.length) return '';
+    const line = (g) => `<button type="button" class="rmx-usum-row" data-usum="${esc(g.key)}" aria-pressed="${g.key === unit}">${esc(g.label)}・${esc(groupSumText(g))}${g.nAmt ? `（${esc(needAmountNote(g.nAmt))}）` : ''}</button>`;
+    return `<div class="rmx-card" data-role="unit-summary"><div class="rmx-usum-h">各單位${truncated() ? '（僅前 500 筆）' : ''}</div>${list.map(line).join('')}</div>`;
   }
 
   function render() {
     const rows = rowsNow();
-    const segs = groupRows(rows, groupBy, { today: todayNow() });
+    const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = rows.some((r) => r.state === 'paid');
     const body = rows.length
       ? `<div class="rmx-card"><div class="rmx-scroll"><table class="rmx-tbl${showSt ? '' : ' no-st'}" data-role="remit-table"><thead><tr><th>付款日</th><th>收款對象</th><th class="c-src">來源</th><th class="num">金額</th><th class="c-st">狀態</th><th></th></tr></thead>
          <tbody>${segs.map((g) => segHtml(g) + g.rows.map(rowHtml).join('')).join('')}</tbody></table></div>
          <p class="rmx-note">「⋯」裡面是這一列其餘的動作：明細、修改、本月跳過、刪除、取消已匯款。</p></div>`
       : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
-    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${acctsHtml()}${body}</div>`;
+    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${unitSumHtml()}${acctsHtml()}${body}</div>`;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
     const parts = [];
@@ -338,6 +352,13 @@ export function mountList(el, ctx) {
     if (!b) {
       const g = t.closest('[data-group]');
       if (g) { groupBy = g.getAttribute('data-group'); render(); return; }   // 彙整方式：只重畫、不重讀
+      const us = t.closest('[data-usum]');
+      if (us) {
+        setUnit(us.getAttribute('data-usum'));
+        const now = el.querySelector('[data-usum][aria-pressed="true"]');   // 整塊重畫後把焦點放回去（鍵盤操作）
+        if (now && now.focus) now.focus({ preventScroll: true });
+        return;
+      }
       // 手機：點一列（不是點在按鈕、選單、輸入框上）開面板
       if (!isMobile() || t.closest('.rmx-dw, button, a, input, select, label')) return;
       const tr = t.closest('[data-role="remit-row"]');
@@ -368,7 +389,7 @@ export function mountList(el, ctx) {
   function onChange(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
-    if (t.getAttribute('data-role') === 'unit') { unit = t.value; writeSaved(unit); render(); }
+    if (t.getAttribute('data-role') === 'unit') setUnit(t.value);
     else if (t.getAttribute('data-role') === 'month') { month = t.value; load(); }
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); }
   }

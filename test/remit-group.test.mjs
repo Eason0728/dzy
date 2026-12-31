@@ -2,7 +2,7 @@
 // 重點：每一列剛好落在一段（筆數、金額加總＝輸入合計）；待出帳與已匯款分開計；沒填的排最後；「付款日」跟 segmentRows 完全相同。
 'use strict';
 
-import { groupRows, groupSumText, segmentRows, totalOf, unitsOf, GROUP_BY } from '../modules/remit/lib.js';
+import { groupRows, groupSumText, unitSummary, segmentRows, totalOf, unitsOf, visibleRows, matchRow, GROUP_BY } from '../modules/remit/lib.js';
 
 let passed = 0, failed = 0;
 function ok(c, label, extra) { if (c) { passed++; console.log('PASS: ' + label); } else { failed++; console.error('FAIL: ' + label + (extra !== undefined ? '\n  ' + JSON.stringify(extra) : '')); } }
@@ -63,6 +63,19 @@ ok(groupSumText({ pending: { count: 2, total: 1500 }, paid: { count: 0, total: 0
 ok(groupSumText({ pending: { count: 0, total: 0 }, paid: { count: 1, total: 900 } }) === '1 筆・共 900 元', '小計：只有已匯款寫一個數字');
 ok(groupSumText({ pending: { count: 2, total: 1500 }, paid: { count: 1, total: 900 } }) === '待出帳 2 筆 1,500 元・已匯款 1 筆 900 元', '小計：兩種都有就分開寫');
 
+// 各單位小計（不套單位下拉、套其他條件）
+const UNITS = unitsOf(ROWS);
+const line = (l) => l.map((g) => g.key + ':' + groupSumText(g)).join('|');
+let sm = unitSummary(ROWS, UNITS, 'u-a');
+ok(line(sm) === 'u-b:待出帳 2 筆 100 元・已匯款 1 筆 1,000 元|u-a:待出帳 2 筆 200 元・已匯款 1 筆 2,000 元|u-a2:1 筆・共 0 元|:1 筆・共 40 元', '各單位：順序同下拉、同名不同代號不併、沒填的排最後', line(sm));
+ok(sm.reduce((t, g) => t + g.pending.count + g.paid.count, 0) === ROWS.length && sm.reduce((t, g) => t + g.pending.total + g.paid.total, 0) === TOTAL, '各單位：守恆（加總＝該批全部列）');
+const pendOnly = visibleRows(ROWS.filter((x) => x.state === 'pending'), false).filter((x) => matchRow(x, '王小明'));
+sm = unitSummary(pendOnly, UNITS, 'u-b');
+ok(line(sm) === 'u-b:0 筆・共 0 元|u-a:1 筆・共 200 元', '各單位：套分頁＋搜尋後只剩有列的單位；選到的單位 0 筆仍在', line(sm));
+ok(sm[0].label === '乙店' && sm[0].rows.length === 0, '各單位：0 筆那列的名稱照下拉');
+ok(line(unitSummary([], UNITS, '')) === ':0 筆・共 0 元' && unitSummary([], UNITS, '')[0].label === '未填單位', '各單位：選到「沒有單位」那項且 0 筆');
+ok(unitSummary([], [], '').length === 0 && unitSummary(ROWS, null, 'u-a').length === 0, '各單位：下拉沒有單位就不列（不會多出看不到的單位）');
+
 // ── 假 DOM 掛載：切換只重畫不重讀、段名有跳脫、合計文字與匯出不受影響 ──
 globalThis.window = { localStorage: { getItem: () => null, setItem() {} } };
 const { mountList } = await import('../modules/remit/views/list.js');
@@ -94,6 +107,29 @@ ok(segs().map((s) => s.text).join('|') === '2026 年 12 月・2 筆・共 150 �
 click('date');
 ok(el.innerHTML === before, '切回付款日：畫面跟一開始完全相同');
 unmount();
+
+// ── 掛載：單位彙整 ──
+const saved = {};
+globalThis.window.localStorage = { getItem: (k) => saved[k] || null, setItem: (k, v) => { saved[k] = v; } };
+const two = [r('Y1', 'u-a', '甲店', '王小明', '2026-12-20', 100), r('Y2', 'u-a', '甲店', '甲水電行', '2026-12-28', 200), r('Y3', 'u-b', '<b>乙', '乙廠', '2026-12-21', 900)];
+const off = mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
+  api: { call: async () => ({ ok: true, data: { rows: two, summary: { pending: 3, paid: 0 }, can_add: false, today: TODAY } }) } });
+await tick();
+const onDom = (sel, value) => listeners.click({ target: { closest: (q) => (q === sel ? { getAttribute: () => value } : null) } });
+const sums = () => [...el.innerHTML.matchAll(/<button type="button" class="rmx-usum-row"[^>]*aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((m) => (m[1] === 'true' ? '*' : '') + m[2]);
+const ids = () => [...el.innerHTML.matchAll(/data-role="remit-row" data-id="([^"]+)"/g)].map((m) => m[1]).join();
+ok(sums().length === 0, '付款日：沒有「各單位」區');
+const kpiOf = () => (/data-role="kpis">[\s\S]*?<div class="rmx-sumbar">/.exec(el.innerHTML.replace(/<div class="rmx-card" data-role="unit-summary">[\s\S]*?<\/button><\/div>/, '')) || [''])[0];
+listeners.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit' : null), value: 'u-a' } });
+const kpiA = kpiOf(), segA = segs(), idsA = ids(), sumA = el.sum;
+onDom('[data-group]', 'unit');
+ok(sums().slice().sort().join('|') === ['&lt;b&gt;乙・1 筆・共 900 元', '*甲店・2 筆・共 300 元'].sort().join('|'), '單位：各單位都列、選到的有標示、單位名有跳脫', sums());
+ok(ids() === idsA && JSON.stringify(segs()) === JSON.stringify(segA) && el.sum === sumA && kpiOf() === kpiA, '單位：下面清單、付款日分段、合計、四格都只算選到的單位（跟付款日相同）', { ids: ids(), sum: el.sum });
+onDom('[data-usum]', 'u-b');
+ok(ids() === 'Y3' && /待出帳 1 筆，合計 900 元/.test(el.sum) && saved['dzy.remit.unit'] === 'u-b' && /<option value="u-b" selected>/.test(el.innerHTML), '點另一個單位：下拉、清單、合計跟著換，且記住', { ids: ids(), sum: el.sum, saved });
+listeners.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'q' : null), value: '王小明', selectionStart: 3 } });
+ok(sums().join('|') === '*&lt;b&gt;乙・0 筆・共 0 元|甲店・1 筆・共 100 元' || sums().join('|') === '甲店・1 筆・共 100 元|*&lt;b&gt;乙・0 筆・共 0 元', '搜尋後小計跟著變；選到的單位 0 筆仍列', sums());
+off();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -2,12 +2,13 @@
 # -*- coding: utf-8 -*-
 """e2e：匯款清單「彙整方式」（付款日／單位／對象／月份，2026-12-31）。全部假名、全程 mock、零真實網路。
 
-1280 與 390 各跑一次：預設付款日分段不變 → 切單位／對象／月份的段頭與小計 → 搭配搜尋、單位下拉 → 「全部」分頁把待出帳與已匯款分開寫
-→ 切換不重讀、摘要四格不變 → 沒有橫向捲軸。
-截圖存 REMIT_GROUP_SHOTS。
+1280 與 390 各跑一次：預設付款日分段不變 → 「單位」出現各單位小計區、點另一個單位下拉與清單跟著換 → 切對象／月份的段頭與小計
+→ 搭配搜尋、單位下拉 → 「全部」分頁把待出帳與已匯款分開寫 → 切換不重讀、摘要四格不變 → 沒有橫向捲軸。
+截圖存 REMIT_GROUP_SHOTS（預設系統暫存資料夾的 remitgrp-shots，不進 repo）。
 """
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import MockBackend, check, finish, login, start_server
@@ -15,7 +16,7 @@ from common import MockBackend, check, finish, login, start_server
 from playwright.sync_api import sync_playwright
 
 PORT = 8837
-SHOT_DIR = os.environ.get('REMIT_GROUP_SHOTS') or '/private/tmp/claude-501/s/179745833070/scratchpad/remitgrp-shots'
+SHOT_DIR = os.environ.get('REMIT_GROUP_SHOTS') or os.path.join(tempfile.gettempdir(), 'remitgrp-shots')
 LONG = '丙地區非常非常長的範例冷凍食品原物料供應股份有限公司測試分公司'
 
 
@@ -55,6 +56,14 @@ def segs(page):
 
 def want(*texts):
     return [''.join(t.split()) for t in texts]
+
+
+def sums(page):
+    return [''.join(t.split()) for t in page.locator('[data-role="unit-summary"] [data-usum]').all_text_contents()]
+
+
+def ids(page):
+    return page.locator('[data-role="remit-row"]').evaluate_all('els => els.map(e => e.dataset.id)')
 
 
 def group(page, key):
@@ -97,9 +106,33 @@ def run(browser, base, width, height):
     shot(page, tag + '-date')
 
     group(page, 'unit')
-    check(segs(page) == want('測試甲店・3 筆・共 6,000 元'), '%s：單位彙整（下拉選甲店）：%s' % (tag, segs(page)))
+    both = want('測試乙店・1 筆・共 9,000 元', '測試甲店・3 筆・共 6,000 元')   # 順序同下拉（筆畫：乙在甲前）
+    check(sums(page) == both, '%s：各單位小計（不套單位下拉）：%s' % (tag, sums(page)))
+    check(page.locator('[data-usum="u-a"]').get_attribute('aria-pressed') == 'true' and page.locator('[data-usum="u-b"]').get_attribute('aria-pressed') == 'false', tag + '：目前選的單位有標示')
+    check(segs(page) == default and ids(page) == ['A1', 'A3', 'A2'], '%s：下面清單仍只列選到的單位、付款日分段：%s' % (tag, ids(page)))
+    check(kpis(page) == before and '待出帳 3 筆，合計 6,000 元' in page.inner_text('[data-role="sum"]'), tag + '：四格與合計仍只算選到的單位')
+    no_hscroll(page, tag + '：各單位小計')
+    shot(page, tag + '-unit')
+    page.click('[data-usum="u-b"]')
+    check(page.input_value('#remit-unit') == 'u-b' and ids(page) == ['B1'], '%s：點乙店那列，下拉與清單跟著換：%s' % (tag, ids(page)))
+    check('待出帳 1 筆，合計 9,000 元' in page.inner_text('[data-role="sum"]') and kpis(page) != before, tag + '：合計與四格跟著換')
+    check(sums(page) == both and page.locator('[data-usum="u-b"]').get_attribute('aria-pressed') == 'true', tag + '：小計區不變、標示移到乙店')
+    check(page.evaluate("localStorage.getItem('dzy.remit.unit')") == 'u-b', tag + '：選的單位有記住（同下拉）')
+    page.fill('#remit-q', '水電')
+    check(sums(page) == want('測試乙店・0 筆・共 0 元', '測試甲店・2 筆・共 5,000 元'), '%s：搜尋後小計跟著變、選到的單位 0 筆仍列：%s' % (tag, sums(page)))
+    page.fill('#remit-q', '')
+    page.focus('[data-usum="u-a"]')
+    page.keyboard.press('Enter')
+    check(page.input_value('#remit-unit') == 'u-a' and page.evaluate("document.activeElement.dataset.usum") == 'u-a', tag + '：鍵盤 Enter 切得過去、焦點留在那一列')
+    check(mock.list_calls == calls, '%s：切「單位」與點小計列都不重新讀資料（%d → %d）' % (tag, calls, mock.list_calls))
+    page.click('.rmx-segb[data-state="all"]')
+    page.wait_for_selector('[data-role="remit-row"][data-state="paid"]')
+    check(sums(page) == want('測試乙店・1 筆・共 9,000 元', '測試甲店・待出帳 3 筆 6,000 元・已匯款 2 筆 1,200 元'), '%s：「全部」分頁各單位小計分開寫：%s' % (tag, sums(page)))
+    page.click('.rmx-segb[data-state="pending"]')
+    page.wait_for_selector('[data-role="remit-row"][data-state="paid"]', state='detached')
+    page.wait_for_timeout(800)   # 切分頁本來就會重讀，等它讀完再記次數
+    calls = mock.list_calls
     page.select_option('#remit-unit', 'u-b')
-    check(segs(page) == want('測試乙店・1 筆・共 9,000 元'), '%s：單位下拉換乙店，小計跟著變、彙整方式保留：%s' % (tag, segs(page)))
     group(page, 'payee')
     check(segs(page) == want(LONG + '・1 筆・共 9,000 元'), '%s：很長的對象名當段名' % tag)
     no_hscroll(page, tag + '：長段名')

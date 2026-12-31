@@ -66,6 +66,11 @@ const NEW_CSS = `
 .rmx-segb:hover{background:rgba(255,255,255,.5)}
 .rmx-segb[aria-pressed="true"]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .rmx-grp{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rmx-usum-h{padding:10px 14px;font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600}
+.rmx-usum-row{appearance:none;-webkit-appearance:none;display:block;width:100%;min-height:44px;padding:10px 14px;border:0;border-top:1px solid ${H};background:none;color:var(--ink);font:inherit;font-size:calc(14.5px * var(--fz));font-variant-numeric:tabular-nums;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.rmx-usum-row:hover{background:var(--bg)}
+.rmx-usum-row[aria-pressed="true"]{background:var(--bg);box-shadow:inset 4px 0 0 var(--brand);font-weight:700}
+.rmx-usum-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .rmx-end{display:flex;align-items:center;gap:10px;margin-left:auto}
 .rmx-sumbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .rmx-tbl td .tag{white-space:nowrap}
