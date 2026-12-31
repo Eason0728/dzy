@@ -287,7 +287,13 @@ def run(browser, base, width):
     SIGN = '.apl-root[data-scope="sign"]'
     page.goto(base + '/index.html?ui=new#/approvals/sign')
     page.wait_for_selector('%s [data-role="apv-oneclick"]' % SIGN, state='visible', timeout=15000)
-    check(page.locator('%s [data-role="apv-card"]' % SIGN).count() == 2, '%s 待我簽：兩張待簽、一鍵核定按鈕出現' % width)
+    # 自己的清單仍是剛好兩張；管理員另有「所有人待簽的單」（只能看），兩區分開數、不可重複
+    page.wait_for_selector('%s [data-role="apv-peek"] [data-role="apv-card"]' % SIGN, timeout=10000)
+    mine = page.locator('%s [data-role="apv-list"] [data-role="apv-card"]' % SIGN).evaluate_all('els => els.map(e => e.dataset.id)')
+    peek = page.locator('%s [data-role="apv-peek"] [data-role="apv-card"]' % SIGN).evaluate_all('els => els.map(e => e.dataset.id)')
+    check(sorted(mine) == ['APV-261121-102', 'APV-261221-101'], '%s 待我簽：兩張待簽、一鍵核定按鈕出現 %s' % (width, mine))
+    want = sorted(f['id'] for f in mock.apv_state['forms'] if f['status'] == 'signing' and f['id'] not in mine)
+    check(sorted(peek) == want, '%s 所有人待簽的單：剛好是別人待簽的那幾張 %s' % (width, peek))
     stray = page.locator('#apl-month, [data-role="apv-month-sec"], [data-role="apv-month-total"], [data-role="apv-mine-csv"], [data-role="apv-mine-pdf"], [data-role="apv-all-pdf"]').count()
     check(stray == 0, '%s 待我簽：沒有月份下拉、月份分段、匯出按鈕（多出 %s 個）' % (width, stray))
     check(page.inner_text('%s [data-role="apv-summary"]' % SIGN) == '2 張等你簽・共 340 元', '%s 待我簽：上方摘要照舊' % width)
