@@ -531,19 +531,25 @@ function clkOwnMapsOf_(maps, jobs, empNo) {
   return maps.filter(function (m) { return m.emp_no === empNo && (m.state === 'confirmed' || clkIsHeldAdd_(m, jobs)); });
 }
 /**
- * 不生效、但那家店已有他的帳號，要不要再認一個由總部決定：只給總部的待確認，加上兩種退回——
- *   ① 建帳號單回填時維持退回的（單子記 kept；之後有人再決定過就不算）② 換主店當下標退回、那家名冊還沒同步的首次支援帳號（clkSetRole_）。
+ * 不生效、但那家店已有他的帳號，要不要再認一個由總部決定：只給總部的待確認，加上建帳號單回填時維持退回的（單子記 kept；之後有人再決定過就清掉，clkForgetKept_）。
  * 2026-12-31 前這些都是生效對照，會擋住店長再認別的編號。只用來擋店長按「對」、建立打卡對照、排班頁新增；停用、復職、名單都不看退回的。
  */
 function clkQuietMapsOf_(maps, jobs, empNo) {
   return maps.filter(function (m) {
     if (m.emp_no !== empNo || m.state === 'confirmed') return false;
     if (m.state !== 'rejected') return clkIsHeldAdd_(m, jobs);
-    if (m.source === 'auto_support' && m.roster_active === 'FALSE' && stfStr_(m.updated_at) > stfStr_(clkSyncState_(m.store_code).at)) return true;
     return jobs.some(function (j) {
       return j.kind === 'add' && j.state === 'done' && j.emp_no === empNo && j.store_code === m.store_code && j.emp_id === m.emp_id &&
-        clkJson_(j.expect_json, {}).kept && stfStr_(m.confirmed_at) <= stfStr_(j.done_at);
+        clkJson_(j.expect_json, {}).kept;
     });
+  });
+}
+/** 有人（回填之後）對這個打卡編號按過「對」「不對」→ 上面的 kept 不再算 */
+function clkForgetKept_(store, eid) {
+  clkJobs_().forEach(function (j) {
+    if (j.kind !== 'add' || j.store_code !== store || j.emp_id !== eid) return;
+    var ex = clkJson_(j.expect_json, {});
+    if (ex.kept) { delete ex.kept; j.expect_json = JSON.stringify(ex); clkSave_(CLK_SHEET_OUTBOX, CLK_OUTBOX_HEADERS, j); }
   });
 }
 /** 開單時記的對照狀態還成立：一樣，或原本待確認、後來確認了（同一個人，由呼叫端比對） */
@@ -580,14 +586,22 @@ function clkMarkHome_(mine, empNo, store, d) {
   });
   return n;
 }
-/** 首次支援的帳號被店端停用、人還在職 → 這筆要標退回，之後不再自動加回。還是主店的不算（退回會變成沒有主店），由首頁「主店打卡被停」提醒 */
+/**
+ * 首次支援的帳號被店端停用、人還在職 → 這筆要標退回，之後不再自動加回。只在名冊同步時判斷（打卡端的實際狀態）；還是主店的先不退回（會變成沒有主店），
+ * 記進那家的同步結果 kept_home，由首頁「主店打卡被停」提醒。復職恢復單還沒做完的不算：那是停用時留下的狀態，總部已經勾選要恢復。
+ */
 function clkAutoDropped_(m, s) {
-  return m.state === 'confirmed' && m.source === 'auto_support' && m.role !== 'home' && m.roster_active === 'FALSE' && !!s && clkStaffStatus_(s) !== 'disabled' && !s.last;
+  return m.state === 'confirmed' && m.source === 'auto_support' && m.roster_active === 'FALSE' && !!s && clkStaffStatus_(s) !== 'disabled' && !s.last &&
+    !clkOpenJob_(clkJobs_(), 'reactivate', m.emp_no, m.store_code, m.emp_id);
 }
-/** 換主店時改一筆對照的主店／支援（會把別家降支援的地方都用這支）。上面那種因為是主店才留著的，降支援當下就標退回，不等下次名冊同步 */
+/**
+ * 換主店時改一筆對照的主店／支援（會把別家降支援的地方都用這支）。同步時因為是主店才留著的（kept_home），降支援當下就標退回。
+ * 其他原因停用的（本人停用、復職沒做完、停用舊主店的單）不在當下退回，照舊等下次名冊同步看實際狀態。
+ */
 function clkSetRole_(m, role, d) {
   m.role = role;
-  if (role === 'support' && m.source === 'auto_support' && m.roster_active === 'FALSE' && clkAutoDropped_(m, clkStaffByEmp_(m.emp_no))) m.state = 'rejected';
+  if (role === 'support' && m.source === 'auto_support' && m.roster_active === 'FALSE' &&
+      (clkSyncState_(m.store_code).kept_home || []).indexOf(m.emp_id) !== -1 && clkAutoDropped_(m, clkStaffByEmp_(m.emp_no))) m.state = 'rejected';
   return clkMapSave_(m, d);
 }
 function clkMapSave_(m, d) { m.updated_at = clkNowText_(d); return clkSave_(CLK_SHEET_MAP, CLK_MAP_HEADERS, m); }
@@ -1205,6 +1219,7 @@ function handleClockMapDecide_(token, payload) {
     var wasOwner = row.emp_no;
     row.state = 'rejected'; row.confirmed_by = by; row.confirmed_at = clkNowText_(d);
     clkMapSave_(row, d);
+    clkForgetKept_(store, eid);
     if (!a.isHq) {   // 店長按「不對」→ 轉總部
       var ms = clkGetState_(CLK_PROP_MAP_STATE, { built_at: '', candidates: [], needs_hq: [], excluded: [] });
       var who = clkStaffByEmp_(wasOwner);
@@ -1254,6 +1269,7 @@ function handleClockMapDecide_(token, payload) {
     row.emp_no = emp; row.role = role; row.state = 'confirmed'; row.confirmed_by = by; row.confirmed_at = clkNowText_(d);
     clkMapSave_(row, d);
   }
+  clkForgetKept_(store, eid);
   stfLog_(emp, 'map_confirm', a.user.id, store + ':' + eid + ' ' + role);
   return { ok: true, data: { emp_no: emp, store_code: store, emp_id: eid, role: role, state: 'confirmed' } };
 }
@@ -1980,7 +1996,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
     var staff = clkStaffIndex_();
     var inRoster = {};
     var summary = { updated: 0, created: 0, rejected: 0, unmapped: 0, name_diff: 0, payroll_diff: 0, conflicts: 0, compensated: 0 };
-    var unmapped = [], nameDiff = [], by = 'roster-sync';
+    var unmapped = [], nameDiff = [], keptHome = [], by = 'roster-sync';
     var jobs = null;
     rows.forEach(function (r) {
       var eid = clkEid_(r && r.emp_id);
@@ -1998,7 +2014,8 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
         if (clkApplyLineCols_(m, r)) changed = true;
         // 首次支援被 B 店主管移除：DZY 仍在職 → rejected，之後不再自動加回
         if (clkAutoDropped_(m, s)) {
-          m.state = 'rejected'; changed = true; summary.rejected++;
+          if (m.role === 'home') keptHome.push(eid);
+          else { m.state = 'rejected'; changed = true; summary.rejected++; }
         }
         if (changed) { clkMapSave_(m, d); summary.updated++; }
         if (active && m.state === 'confirmed' && s && clkNormName_(clkStaffName_(s)) !== clkNormName_(r.name)) {
@@ -2050,7 +2067,9 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
       payState = 'unavailable';
       payAt = stfStr_(prevSync.pay_at);
     }
-    clkSetSyncState_(CLK_PROP_SYNC_PREFIX + store, { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt });
+    var sync = { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt };
+    if (keptHome.length) sync.kept_home = keptHome;   // 沒有就不寫這個鍵，內容跟以前一樣
+    clkSetSyncState_(CLK_PROP_SYNC_PREFIX + store, sync);
     summary.unmapped = unmapped.length; summary.name_diff = nameDiff.length; summary.payroll_diff = payrollDiff.length;
     return { ok: true, data: summary };
   });

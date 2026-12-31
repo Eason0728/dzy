@@ -3396,9 +3396,9 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     ok((decide(x, A, 'E20', { emp_no: x.emp, role: 'support' }).data || {}).role === 'support', 'OH 同上 → 總部指定得了');
   })();
   (() => {   // 有人在回填之後又決定過 → 不再擋
-    const x = kept((q) => sug(q, A, 'E20')), late = () => { x.sheets.staff_clock._data.forEach((r, i, all) => { if (r[2] === 'E09') r[all[0].indexOf('confirmed_at')] = nowT(9); }); };
+    const x = kept((q) => sug(q, A, 'E20'));   // 按「不對」的時間早於或等於回填都一樣：看有沒有再決定過，不比時間（外部審查第三輪 S2）
     ok(decide(x, A, 'E20', {}, x.mgr.token).code === 'dup_confirmed', 'OH 前置：回填維持退回 → 擋');
-    decide(x, A, 'E09', { decision: 'reject' }); late();
+    decide(x, A, 'E09', { decision: 'reject' });
     ok(decide(x, A, 'E20', {}, x.mgr.token).ok, 'OH ★回填之後總部又按過「不對」 → 店長照舊可以按另一筆', mapOf(x, x.emp));
   })();
   [['猜的、按過不對（沒有建帳號單）', () => { const x = setup(); fail(x, x.a); hqHomeB(x); sug(x, A, 'E09'); decide(x, A, 'E09', { decision: 'reject' }); return x; }], ['只給總部的帳號、回填之後才按不對', () => { const x = pend(); decide(x, A, 'E09', { decision: 'reject' }); return x; }]].forEach(([label, go]) => {
@@ -3414,15 +3414,47 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const r2 = decide(x, B, 'J21', {}, mb.token); ok(r2.ok && r2.data.role === 'support', 'OH 同上 → 猜成支援的照舊按得成', r2);
     decide(x, B, 'J21', { decision: 'reject' }); ok((decide(x, B, 'J20').data || {}).role === 'home' && homes(x) === B, 'OH 同上 → 總部按得成主店', mapOf(x, x.emp));
   });
-  // 首次支援的主店帳號停用中、總部改主店 → 當下就標退回；那家名冊同步前，店長按同店另一筆跟以前一樣被擋，同步後照舊可以
+  // 「降支援當下退回」只認名冊同步看到的店端停用（kept_home）。其他原因的 FALSE → 照舊等下次同步；那之前店長按同店另一筆照舊被擋，同步後照舊可以
+  const offA = (x) => x.sheets.staff_clock._data.forEach((r, i, all) => { if (r[2] === 'E30') r[all[0].indexOf('roster_active')] = 'FALSE'; });
+  const auto2 = () => { const x = setup(); fail(x, x.a); hqHomeB(x); giveMap(x, x.emp, A, 'E30', 'support', { source: 'auto_support', roster_active: 'TRUE' }); setHomeTo(x, A); return x; };
+  const setHomeTo = (x, st) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: st }, x.tok);
+  const syncA = (x, on, n) => x.sb.clockRosterApply_(A, [rosterRow('E30', '獨主甲', { active: on }), rosterRow('E31', '獨主甲'), rosterRow('E01', '獨店長')], null, nowT(n || 3));
+  const kh = (x) => JSON.parse(x.props['CLOCK_SYNC_' + A] || '{}').kept_home;
   (() => {
-    const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E30', 'support', { source: 'auto_support', roster_active: 'TRUE' }); post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok);
-    x.sheets.staff_clock._data.forEach((r, i, all) => { if (r[2] === 'E30') r[all[0].indexOf('roster_active')] = 'FALSE'; }); sug(x, A, 'E31');
-    post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok);
-    const r = decide(x, A, 'E31', {}, x.mgr.token), was = at(x, A);
-    x.sb.clockRosterApply_(A, [rosterRow('E30', '獨主甲', { active: false }), rosterRow('E31', '獨主甲'), rosterRow('E01', '獨店長')], null, nowT(3));
-    const r2 = decide(x, A, 'E31', {}, x.mgr.token);
-    ok(was.includes('E30 support rejected') && r.code === 'dup_confirmed' && r2.ok, 'OH ★首次支援帳號換主店當下標退回 → 名冊同步前店長按另一筆 dup_confirmed、同步後照舊可以', { was, r, r2 });
+    const x = auto2(); offA(x); sug(x, A, 'E31'); setHomeTo(x, B);
+    const was = at(x, A), r = decide(x, A, 'E31', {}, x.mgr.token); syncA(x, false); const r2 = decide(x, A, 'E31', {}, x.mgr.token);
+    ok(was.includes('E30 support confirmed') && r.code === 'dup_confirmed' && at(x, A).includes('E30 support rejected') && r2.ok, 'OH ★不是同步看到的停用 → 換主店當下不退回；下次同步才退回，前後店長按另一筆跟以前一樣', { was, r, r2 });
+    const y = auto2(); syncA(y, false); const k1 = kh(y); syncA(y, true, 4);
+    ok(JSON.stringify(k1) === '["E30"]' && kh(y) === undefined, 'OH 同步結果記下「是主店才留著的」；店端恢復後下次同步就沒有這個鍵', { k1, after: kh(y) });
+    // 總部親自按「不對」（外部審查第三輪 S1）：不等下次同步，店長就能按另一筆
+    const z = auto2(); syncA(z, false); sug(z, A, 'E31'); decide(z, B, 'J09', { decision: 'confirm', role: 'home' }); decide(z, A, 'E30', { decision: 'reject' });
+    ok(decide(z, A, 'E31', {}, z.mgr.token).ok, 'OH ★總部親自退回首次支援帳號 → 店長不必等同步就能按另一筆', mapOf(z, z.emp));
+  })();
+  // 復職恢復單還沒做完，總部就改主店（外部審查第三輪擋項）：恢復後不可被退回、隔日對帳不可再開停用單
+  const MOVE3 = { '總部指定主店': (x) => setHomeTo(x, B), '調店': (x) => { setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', 'mzt-js', 'tester'); },
+    '每日重算': (x) => { setStaff(x, x.emp, 'unit', ''); x.sheets.staff_clock._data.forEach((r, i, all) => { if (r[2] === 'J09') r[all[0].indexOf('last_punch')] = dayT(0); }); x.sb.clkRecomputeRoles_(x.emp, new Date(), 'daily'); }, '沒改主店': () => {} };
+  Object.keys(MOVE3).forEach((k) => ['pending', 'running', '恢復失敗'].forEach((st) => [false, true].forEach((mid) => {
+    const x = auto2(); active(x); claim(x); jobs(x).filter((j) => j.kind === 'deactivate').forEach((j) => finish(x, j.job_id));
+    post(x.sb, 'staffReinstate', { emp_no: x.emp, accounts: [{ store_code: A, emp_id: 'E30' }, { store_code: B, emp_id: 'J09' }] }, x.tok);
+    const back = jobs(x).filter((j) => j.kind === 'reactivate'), ja = (back.find((j) => j.store_code === A) || {}).job_id, jb = (back.find((j) => j.store_code === B) || {}).job_id;
+    const sent = st === 'pending' ? [] : claim(x).data.jobs.map((j) => j.job_id); if (sent.length) finish(x, jb);
+    if (st === '恢復失敗') fail(x, ja);
+    MOVE3[k](x); if (mid) syncA(x, false, 3);
+    const label = 'OH ★復職 A、B × 恢復單 ' + st + ' × ' + k + (mid ? ' × 中途名冊同步' : '');
+    const offs = () => jobs(x).filter((j) => j.kind === 'deactivate' && j.emp_id === 'E30' && j.state !== 'done').length;
+    if (st === '恢復失敗') {   // 不卡著：下次同步照實際狀態處理（主店留著提醒，不是主店就退回），也不會再開停用單
+      syncA(x, false, 4); x.sb.clockDailyApply_(dayT(1));
+      ok(at(x, A).includes(k === '沒改主店' ? 'E30 home confirmed' : 'E30 support rejected') && !offs(), label + ' → 之後同步照店端實際狀態處理、不開停用單', mapOf(x, x.emp)); return;
+    }
+    const still = at(x, A); if (st === 'pending') x.sb.clockOutboxClaim_(nowT(5)); finish(x, ja);
+    syncA(x, true, 6); const d1 = x.sb.clockDailyApply_(dayT(1)); const sentOff = x.sb.clockOutboxClaim_(nowT(3000)).data.jobs.filter((j) => j.kind === 'deactivate'); x.sb.clockDailyApply_(dayT(2));
+    const m = mapOf(x, x.emp, A).find((q) => q.emp_id === 'E30');
+    ok(back.length === 2 && jobById(x, ja).state === 'done' && still.includes('confirmed') && m.state === 'confirmed' && m.roster_active === 'TRUE' && !d1.data.rejected_jobs.length && !sentOff.length && !offs() && (k === '每日重算' ? homes(x).length === A.length : homes(x) === (k === '沒改主店' ? A : B)), label + ' → 仍生效、在職，隔日對帳不開停用單', { still, maps: mapOf(x, x.emp), d1: d1.data });
+  })));
+  (() => {   // 恢復單取消 → 不永遠卡著
+    const x = auto2(); active(x); claim(x); jobs(x).filter((j) => j.kind === 'deactivate').forEach((j) => finish(x, j.job_id)); post(x.sb, 'staffReinstate', { emp_no: x.emp, accounts: [{ store_code: A, emp_id: 'E30' }] }, x.tok);
+    const ja = lastJob(x, 'reactivate').job_id; claim(x); fail(x, ja); setHomeTo(x, B); post(x.sb, 'clockOutboxCancel', { job_id: ja }, x.tok); syncA(x, false, 4);
+    ok(jobById(x, ja).state === 'cancelled' && at(x, A).includes('E30 support rejected'), 'OH 恢復單失敗後總部取消 → 下次同步照舊退回', mapOf(x, x.emp));
   })();
   // 排班頁新增（店裡的人按的）：退回過的帳號晚回填 → 不自動接成主店；一般退回照舊接
   (() => {
@@ -3523,7 +3555,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     if (k.indexOf('mgr') !== 0 && heldNow(x).some((id) => post(x.sb, 'clockMapList', {}, x.mgr.token).data.suggested.concat(post(x.sb, 'clockAlerts', {}, x.mgr.token).data.pending_confirm.items).some((m) => m.emp_id === id))) out.push('店長看到只給總部的');
     if (k === 'build' && all.some((m) => m.state !== 'rejected' && !prev.maps.some((q) => q.store_code === m.store_code && q.emp_id === m.emp_id) && heldRows.some((q) => q.store_code === m.store_code))) out.push('替已有只給總部帳號的人又建一列');
     const pf = staffOf(x, x.emp);
-    if (hm && pf.status !== 'disabled' && !pf.last_day && all.some((m) => m.state === 'confirmed' && m.source === 'auto_support' && m.role === 'support' && m.roster_active === 'FALSE' && prev.maps.some((q) => q.emp_id === m.emp_id && q.store_code === m.store_code && q.role === 'home'))) out.push('停用的首次支援帳號降支援沒轉退回');
+    if (hm && pf.status !== 'disabled' && !pf.last_day && all.some((m) => m.state === 'confirmed' && m.source === 'auto_support' && m.role === 'support' && m.roster_active === 'FALSE' && (JSON.parse(x.props['CLOCK_SYNC_' + m.store_code] || '{}').kept_home || []).includes(m.emp_id) && prev.maps.some((q) => q.emp_id === m.emp_id && q.store_code === m.store_code && q.role === 'home'))) out.push('停用的首次支援帳號降支援沒轉退回');
     // 帳號不遺失：做完的 add 單，帳號一定有對照列
     jobs(x).forEach((j) => { if (j.kind === 'add' && j.state === 'done' && !all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id)) out.push('帳號遺失'); });
     return out;
