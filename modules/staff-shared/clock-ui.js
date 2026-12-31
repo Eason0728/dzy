@@ -86,7 +86,7 @@ async function openAddHome(env, p) {
   const r = await callBusy(ctx, mod, 'clockAddHome', { emp_no: p.emp_no });
   if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '建立失敗，請稍後再試', 'danger'); return false; }
   if (isDryRunResult(r)) { ctx.ui.toast('試跑模式，未寫入', 'warn'); return false; }
-  ctx.ui.toast('已送出，打卡建檔中…', 'ok');
+  ctx.ui.toast(r.data && r.data.state === 'done' ? '這家店的打卡帳號本來就建好了，已設為主店' : '已送出，打卡建檔中…', 'ok');
   await env.reload();
   return true;
 }
@@ -202,20 +202,26 @@ async function openRename(env, p) {
 
 async function openReinstate(env, p) {
   const { ctx, mod } = env;
-  const pv = await callBusy(ctx, mod, 'staffReinstate', { emp_no: p.emp_no, preview: true });
+  const pv = await callBusy(ctx, mod, 'staffReinstate', { emp_no: p.emp_no, preview: true, accounts: [] });
   if (!pv || !pv.ok) { ctx.ui.toast((pv && pv.error) || '無法復職', 'danger'); return false; }
   const maps = pv.data.maps || [];
   // cross_brand：小辛辣與墨竹亭不能互相支援（2026-11-06），那家不給勾
-  const rows = maps.map((m, i) => `<div class="checkbox-row"><input type="checkbox" id="rs-${i}" data-store="${esc(m.store_code)}"${m.cross_brand ? ' disabled' : ' checked'}>
-      <label for="rs-${i}">${esc(m.store_name || m.store_code)}　${esc(m.emp_id)}（${m.role === 'home' ? '主店' : '支援'}${m.roster_active === false ? '・打卡已停' : ''}${m.cross_brand ? '・跨品牌，不能恢復' : ''}）</label></div>`).join('');
+  // 同一家店可能有兩個帳號（已生效＋等確認）：每筆標打卡編號與狀態；這家已有生效帳號時，等確認的那筆預設不勾
+  const waiting = (m) => m.state === 'suggested';
+  const twin = (m) => maps.some((x) => x !== m && x.store_code === m.store_code);
+  const rows = maps.map((m, i) => `<div class="checkbox-row"><input type="checkbox" id="rs-${i}" data-i="${i}"${m.cross_brand ? ' disabled' : waiting(m) && twin(m) ? '' : ' checked'}>
+      <label for="rs-${i}">${esc(m.store_name || m.store_code)}　${esc(m.emp_id)}（${m.role === 'home' ? '主店' : '支援'}${waiting(m) ? '・對照等確認' : twin(m) ? '・已生效' : ''}${m.roster_active === false ? '・打卡已停' : ''}${m.cross_brand ? '・跨品牌，不能恢復' : ''}）</label></div>`).join('');
   const body = domOf(`<p>要恢復 ${esc(p.emp_no)} ${esc(p.name)} 的帳號。勾選要一起恢復打卡的店：</p>
+    ${maps.some(twin) ? '<p class="text-muted" data-role="rs-twin">同一家店有兩個打卡帳號，請看打卡編號，只勾要用的那個。</p>' : ''}
     ${rows || '<p class="text-muted">他沒有已確認的打卡對照，只會恢復帳號。</p>'}`);
   const v = await ctx.ui.dialog({ title: `復職 ${p.emp_no}`, body, actions: [CANCEL, { label: '復職', value: 'ok', variant: 'primary' }] });
   if (v !== 'ok') return false;
-  const stores = Array.from(body.querySelectorAll('input[type=checkbox]')).filter((c) => c.checked).map((c) => c.getAttribute('data-store'));
-  const r = await callBusy(ctx, mod, 'staffReinstate', { emp_no: p.emp_no, stores });
+  const picked = Array.from(body.querySelectorAll('input[type=checkbox]')).filter((c) => c.checked).map((c) => maps[Number(c.getAttribute('data-i'))]);
+  const accounts = picked.map((m) => ({ store_code: m.store_code, emp_id: m.emp_id }));
+  // 後端以 accounts（店＋打卡編號）為準；stores 只給還沒更新的後端用
+  const r = await callBusy(ctx, mod, 'staffReinstate', { emp_no: p.emp_no, accounts, stores: accounts.map((m) => m.store_code) });
   if (!r || !r.ok) { ctx.ui.toast((r && r.error) || '復職失敗', 'danger'); return false; }
-  ctx.ui.toast(stores.length ? `已復職，${stores.length} 家打卡恢復中` : '已復職', 'ok');
+  ctx.ui.toast(accounts.length ? `已復職，${accounts.length} 個打卡帳號恢復中` : '已復職', 'ok');
   await env.reload();
   return true;
 }
@@ -343,7 +349,7 @@ async function showAddResult(env, data, name) {
 // ============================================================
 
 const KIND_TEXT = {
-  ambiguous: '同名多人', dup_in_store: '同店兩個編號', conflict: '同人同店已有生效編號',
+  ambiguous: '同名多人', dup_in_store: '同店兩個編號', conflict: '同人同店已有打卡帳號，請確認使用哪一筆',
   rejected: '對照被退回，需重指定', escalated: '店長說不對，轉總部'
 };
 const ROLE_TEXT = { home: '主店', support: '支援' };
