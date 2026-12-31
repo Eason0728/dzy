@@ -236,6 +236,7 @@ export const APL_CSS = `
 
 const SEARCH_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const HYDRATE_PARALLEL = 3;
+const PEEK_PARALLEL = 2;   // 只能看的那一區另外的名額，不佔自己清單的
 const HYDRATE_FALLBACK = 40;   // 沒有 IntersectionObserver 的環境：只先讀最前面這幾張的事由
 
 const senderUnit = (f) => (f.sender && f.sender.unit_name) || '';
@@ -268,7 +269,7 @@ export function mountCardList(el, ctx, cfg) {
   let statusBase = [];           // 沒篩狀態的那份清單（狀態標籤上的數字用）
   let loaded = false;
   let panelToken = 0;
-  let typeCounts = { counts: {}, total: 0 };
+  let typeCounts = { counts: {}, more: [], total: 0 };
   const state = { q: '', type: '', unit: '', month: '', status: '', sel: '' };
   const unitOf = cfg.unitOf || senderUnit;
   let ready = false;             // 目前的清單讀成功了（匯出只在這時候做）
@@ -279,9 +280,13 @@ export function mountCardList(el, ctx, cfg) {
   const inflight = new Set();
   const notes = new Map();       // id → {note, by}（退回原因：列表沒帶時由 mine.js 補）
   const hydrateQ = [];
+  const peekQ = [];              // 只能看的那一區的事由佇列（沒有 cfg.peek 時永遠是空的）
+  const peekSought = new Set();  // 這次搜尋那一區要補齊事由的單
+  let peekRun = 0;
   const hydrateSeen = new Set();
   let hydrateRun = 0;
   let io = null;
+  let panelPeek = false;         // 面板上這張是從只能看的那一區開的（上一張／下一張只在那一區裡走）
   let owner = null;              // 面板現在屬於誰：null＝一般單據；monthly.js 掛進來的清單有自己的 onClick
   const extraInfo = { n: 0, busy: false };
   let menuEl = null;
@@ -334,14 +339,15 @@ export function mountCardList(el, ctx, cfg) {
   const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
   const gotReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev && !r.miss; };
   const triedReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev; };   // 讀過了（含讀失敗）
-  const enqueue = (f) => { if (!inflight.has(f.id) && hydrateQ.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); hydrateQ.push(f.id); } };
+  const queueOf = (id) => (cfg.peek && !forms.has(id) ? peekQ : hydrateQ);
+  const enqueue = (f) => { const list = queueOf(f.id); if (!inflight.has(f.id) && list.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); list.push(f.id); } };
   // ── 打字搜尋要比對事由，但清單不帶 body：通過其他篩選（月份、單位、種類、狀態）的單，事由全部補讀回來，搜尋結果與小計才完整 ──
   const inScope = (f) => passPick(f, state, unitOf, cfg.monthOf) && (!state.status || f.status === state.status);
-  const unsure = () => (state.q ? allForms().concat(peers()).filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
+  const unsure = () => (state.q ? allForms().filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
   /** 把還沒讀過的排進佇列（讀失敗的不重排）。清掉搜尋字或換篩選，排隊中而不再需要的拿掉 */
   function seekReasons() {
     if (!ready) return;   // 清單這次沒讀成功（讀取中、讀失敗）：不對上一批排新的讀取
-    const want = state.q ? allForms().concat(peers()).filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
+    const want = state.q ? allForms().filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
     const ids = new Set(want.map((f) => f.id));
     sought.forEach((id) => { if (!ids.has(id)) { sought.delete(id); dropReason(id); } });
     want.forEach((f) => { sought.add(f.id); if (!triedReason(f)) enqueue(f); });
@@ -381,7 +387,7 @@ export function mountCardList(el, ctx, cfg) {
   const shownForms = () => shownSecs().reduce((a, s) => a.concat(s.forms), []);
 
   function drawBar() {
-    const forms0 = allForms().concat(peers());   // 種類、單位下拉連只能看的那一區一起算
+    const forms0 = allForms();
     // 有月份下拉的清單（我的單）：下拉選項連沒篩狀態的那份一起看，切狀態標籤時選好的月份、單位、種類不會被清掉
     const pool = cfg.monthOf ? statusBase.concat(forms0) : forms0;
     const msel = cfg.monthOf ? q('#apl-month') : null;
@@ -398,15 +404,17 @@ export function mountCardList(el, ctx, cfg) {
       forms0.forEach((f) => { if (matches(f, 'type')) counts[f.type] = (counts[f.type] || 0) + 1; });
       // 打字搜尋中（事由還在補讀、暫時 0 張）也不清掉選好的種類
       if ((cfg.monthOf || state.q) && state.type && !counts[state.type] && pool.some((f) => f.type === state.type)) counts[state.type] = 0;
-      typeCounts = { counts, total: Object.keys(counts).reduce((a, k) => a + counts[k], 0) };
-      tsel.innerHTML = `<option value="">全部種類</option>${Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${counts[k]}</option>`).join('')}`;
+      // 只在「只能看的那一區」出現的種類：可以選，但不給數字（數字只算自己的單）
+      const more = Array.from(new Set(peers().filter((f) => !(f.type in counts) && (matches(f, 'type') || f.type === state.type)).map((f) => f.type)));
+      typeCounts = { counts, more, total: Object.keys(counts).reduce((a, k) => a + counts[k], 0) };
+      tsel.innerHTML = `<option value="">全部種類</option>${Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${counts[k]}</option>`).join('')}${more.map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)}</option>`).join('')}`;
       tsel.value = state.type;
       if (tsel.value !== state.type) { state.type = ''; tsel.value = ''; }
     }
     const usel = q('#apl-unit');
     if (usel) {
       const units = [];
-      pool.forEach((f) => { const u = unitOf(f); if (u && units.indexOf(u) === -1) units.push(u); });
+      pool.concat(peers()).forEach((f) => { const u = unitOf(f); if (u && units.indexOf(u) === -1) units.push(u); });
       units.sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant'));
       usel.innerHTML = `<option value="">全部單位</option>${units.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}`;
       usel.value = state.unit;
@@ -432,7 +440,9 @@ export function mountCardList(el, ctx, cfg) {
     }
     if (!cfg.noType) {
       const keys = Object.keys(typeCounts.counts);
-      if (keys.length > 1 || ((cfg.monthOf || state.q) && state.type)) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
+      const more = typeCounts.more;
+      // 選著只在那一區的種類時，籤一定要在（手機沒有種類下拉，不然切不回全部）
+      if (keys.length + more.length > 1 || ((cfg.monthOf || state.q || more.indexOf(state.type) !== -1) && state.type)) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}${more.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)}</button>`).join('')}</div>`);
     }
     return parts.join('');
   }
@@ -471,7 +481,7 @@ export function mountCardList(el, ctx, cfg) {
   }
 
   const redrawn = () => { if (cfg.onRedraw) cfg.onRedraw(); };   // 換篩選、重讀（事由補讀的重畫不算：列印視窗開著時不可清）
-  function refreshAll() { redrawn(); drawBar(); seekReasons(); drawList(); relayout(); }
+  function refreshAll() { redrawn(); drawBar(); seekReasons(); seekPeek(); drawList(); relayout(); }
 
   // ── 只能看的附加區（cfg.peek；目前只有系統管理員的「所有人待簽的單」） ──
   // 資料另存一份，不進 secs／forms：summary（一鍵核定、張數合計）與 doAct 都拿不到這些單；面板用 scope 'peek'，沒有任何動作
@@ -483,6 +493,22 @@ export function mountCardList(el, ctx, cfg) {
   const peers = () => (peekData ? peekData.filter((f) => !forms.has(f.id)) : []);   // forms＝自己清單上的單，那些不重複列
   const shownPeers = () => peers().filter((f) => matches(f));
   const formOf = (id) => forms.get(id) || (peekData || []).find((f) => f.id === id);
+  /** 打字搜尋時補讀那一區的事由：跟自己清單分開排、分開算進度，自己清單沒讀好也不靠它 */
+  function seekPeek() {
+    if (!cfg.peek || !settled) return;
+    const want = state.q ? peers().filter((f) => inScope(f) && !f.body && (peekSought.has(f.id) || !triedReason(f))) : [];
+    const ids = new Set(want.map((f) => f.id));
+    peekSought.forEach((id) => { if (!ids.has(id)) { peekSought.delete(id); dropReason(id); } });
+    want.forEach((f) => { peekSought.add(f.id); if (!triedReason(f)) enqueue(f); });
+    pump();
+  }
+  function peekNote() {
+    const left = state.q ? peers().filter((f) => inScope(f) && !f.body && !gotReason(f)) : [];
+    if (!left.length) return '';
+    const waiting = left.filter((f) => !triedReason(f)).length;
+    const text = waiting ? `事由讀取中（${peekSought.size - waiting}／${peekSought.size}），搜尋結果稍後更新` : `部分單據的事由還沒讀到（${left.length} 張），搜尋結果可能不完整`;
+    return `<p class="apl-cap" data-role="apv-peek-q-note">${text}</p>`;
+  }
   function drawPeek() {
     if (!cfg.peek) return;
     const p = cfg.peek;
@@ -495,11 +521,11 @@ export function mountCardList(el, ctx, cfg) {
     else if (wait) body = '<p class="text-muted apl-none">讀取中…</p>';
     else if (list.length) body = `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${list.map((f) => rowHtml(f, 'peek', esc, ctx.fmt, { now, reason: reasonOf(f), notes, sel: state.sel === `f:${f.id}` })).join('')}`;
     else body = `<div class="apl-none" data-role="apv-peek-none">${esc(peers().length ? '沒有符合的單' : (peekData.length ? '除了上面列的單，沒有其他待簽的單' : p.empty))}</div>`;
-    peekSlot.innerHTML = `${head}${peekCapped && !wait && !peekError ? `<p class="apl-cap" data-role="apv-peek-cap">${esc(p.cap)}</p>` : ''}<div class="apl-list" data-role="apv-peek-results">${body}</div>`;
+    peekSlot.innerHTML = `${head}${peekCapped && !wait && !peekError ? `<p class="apl-cap" data-role="apv-peek-cap">${esc(p.cap)}</p>` : ''}${wait || peekError ? '' : peekNote()}<div class="apl-list" data-role="apv-peek-results">${body}</div>`;
   }
   /** 這一區的資料換了：自己的清單讀好了才整份重畫（下拉選項要跟著變）；還在重讀時只畫這一區，不可拿上一批去算摘要與一鍵核定 */
   function redrawPeek() {
-    if (ready) { seekReasons(); refreshList(); } else { drawPeek(); observeRows(); }
+    if (ready) { seekReasons(); seekPeek(); refreshList(); } else { seekPeek(); drawPeek(); observeRows(); }
   }
   async function loadPeek() {
     if (!cfg.peek) return;
@@ -511,6 +537,8 @@ export function mountCardList(el, ctx, cfg) {
     try { r = await cfg.peek.load(); } catch (e) { r = null; }
     if (!alive || my !== peekSeq) return;
     const good = !!(r && r.ok);
+    // 讀失敗：排隊中的事由一併拿掉記號，重試讀到後才會再讀
+    if (!good) peekQ.splice(0).forEach((id) => { const f = formOf(id); if (f) hydrateSeen.delete(`${id}#${f.rev}`); });
     peekData = good ? r.forms : null;
     peekCapped = good && !!r.capped;
     peekError = good ? '' : errText(r);
@@ -529,15 +557,16 @@ export function mountCardList(el, ctx, cfg) {
   // 背景補讀有上限也會取消：同時最多 3 個在讀；排隊的只有「現在在畫面附近的列」，列捲出畫面（dropReason）、被篩掉或重畫（pruneQueue）就從佇列拿掉，
   // 之後捲回來會再排；離開頁面（unmount）整個清空。每張單每個版次最多讀成功一次。
   function dropReason(id) {
-    const i = hydrateQ.indexOf(id);
-    if (i === -1 || pinned.has(id) || sought.has(id)) return;   // 匯出在等、或搜尋要用：捲出畫面、被篩掉都不拿掉
-    hydrateQ.splice(i, 1);
+    const list = peekQ.indexOf(id) !== -1 ? peekQ : hydrateQ;
+    const i = list.indexOf(id);
+    if (i === -1 || pinned.has(id) || sought.has(id) || peekSought.has(id)) return;   // 匯出在等、或搜尋要用：捲出畫面、被篩掉都不拿掉
+    list.splice(i, 1);
     const f = formOf(id);
     if (f) hydrateSeen.delete(`${id}#${f.rev}`);
   }
   function pruneQueue() {
     const present = new Set(Array.from(el.querySelectorAll('[data-role="apv-card"]')).map((n) => n.getAttribute('data-id')));
-    hydrateQ.slice().forEach((id) => { if (!present.has(id)) dropReason(id); });
+    hydrateQ.concat(peekQ).forEach((id) => { if (!present.has(id)) dropReason(id); });
   }
   function wantReason(id) {
     const f = formOf(id);
@@ -545,25 +574,27 @@ export function mountCardList(el, ctx, cfg) {
     const r = reasons.get(id);
     if (r && r.rev === f.rev) return;
     hydrateSeen.add(`${id}#${f.rev}`);
-    hydrateQ.push(id);
+    queueOf(id).push(id);
     pump();
   }
   function pump() {
-    while (alive && hydrateRun < HYDRATE_PARALLEL && hydrateQ.length) {
-      const id = hydrateQ.shift();
-      hydrateRun++;
-      inflight.add(id);
-      const at = formOf(id);   // 開始讀時的那一版
-      fetchReason(id).catch(() => { if (at) setReason(at, id, true); }).catch(() => {}).then(() => {   // 讀的程式自己出錯：當讀不到，不可卡在「讀取中」
-        hydrateRun--;
-        inflight.delete(id);
-        const cb = pinned.get(id);
-        if (cb) cb();
-        const f = formOf(id);
-        if (f && at && f.rev !== at.rev && sought.has(id) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
-        pump();
-      });
-    }
+    while (alive && hydrateRun < HYDRATE_PARALLEL && hydrateQ.length) read(hydrateQ.shift(), false);
+    // 只能看的那一區排後面：自己的都讀完才開始，而且用另外的名額，之後自己有要讀的不用等它
+    while (alive && peekRun < PEEK_PARALLEL && peekQ.length && !hydrateQ.length && !hydrateRun) read(peekQ.shift(), true);
+  }
+  function read(id, peek) {
+    if (peek) peekRun++; else hydrateRun++;
+    inflight.add(id);
+    const at = formOf(id);   // 開始讀時的那一版
+    fetchReason(id).catch(() => { if (at) setReason(at, id, true); }).catch(() => {}).then(() => {   // 讀的程式自己出錯：當讀不到，不可卡在「讀取中」
+      if (peek) peekRun--; else hydrateRun--;
+      inflight.delete(id);
+      const cb = pinned.get(id);
+      if (cb) cb();
+      const f = formOf(id);
+      if (f && at && f.rev !== at.rev && (sought.has(id) || peekSought.has(id)) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
+      pump();
+    });
   }
   async function fetchReason(id) {
     const f = formOf(id);
@@ -599,6 +630,7 @@ export function mountCardList(el, ctx, cfg) {
     const node = rowNode(f.id) && rowNode(f.id).querySelector('[data-role="apv-reason"]');
     if (node) { node.textContent = text; node.classList.remove('is-wait'); }
     if (state.q && ready) refreshList();   // 搜尋中：新讀到的事由可能讓這張符合；清單沒讀成功時只進快取，不可蓋掉錯誤畫面
+    else if (state.q && cfg.peek && !forms.has(f.id)) { drawPeek(); observeRows(); }
   }
   function refreshList() { drawBar(); drawList(); }
   function observeRows() {
@@ -637,6 +669,7 @@ export function mountCardList(el, ctx, cfg) {
       ready = false;   // 重讀重疊時，先回來的那次可能已經設成 true
       if (cfg.top) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
+      seekPeek();
       drawPeek();   // 自己的清單讀不到，只能看的那一區照樣畫
       observeRows();
       return;
@@ -673,6 +706,7 @@ export function mountCardList(el, ctx, cfg) {
     if (!f) return;
     const own = forms.has(id);
     const sc = own ? scope : 'peek';   // 只能看的那一區：面板沒有任何動作
+    panelPeek = !own;
     owner = null;
     const token = ++panelToken;
     setSel(`f:${id}`, id);
@@ -701,8 +735,7 @@ export function mountCardList(el, ctx, cfg) {
   }
   function focusPanel() { if (panel.focus) { try { panel.focus({ preventScroll: true }); } catch (e) { /* 舊瀏覽器沒有選項 */ } } fitPanel(); }
   function step(d) {
-    const mine = shownForms();
-    const list = mine.some((x) => `f:${x.id}` === state.sel) ? mine : shownPeers();
+    const list = panelPeek && state.sel.indexOf('f:') === 0 ? shownPeers() : shownForms();
     const idx = list.findIndex((x) => `f:${x.id}` === state.sel);
     const nx = list[idx + d];
     if (nx) openForm(nx.id);
@@ -879,6 +912,7 @@ export function mountCardList(el, ctx, cfg) {
   return () => {
     alive = false;
     hydrateQ.length = 0;
+    peekQ.length = 0;
     Array.from(pinned.values()).forEach((cb) => cb());   // 有匯出在等：讓它結束（alive＝false，不出檔）
     closeMenu();
     dropDocListeners();

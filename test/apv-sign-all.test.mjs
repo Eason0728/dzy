@@ -2,6 +2,7 @@
 'use strict';
 
 import { mountSign } from '../modules/approvals/views/sign.js';
+import { mountHandle } from '../modules/approvals/views/handle.js';
 
 let passed = 0;
 let failed = 0;
@@ -51,7 +52,8 @@ globalThis.document = {
 };
 
 /**
- * 掛一個待我簽畫面。o：role（預設 admin）、user（整個換掉）、mine()／all() 回清單、todo()／list() 整個換掉回應（可回 Promise）
+ * 掛一個待我簽畫面。o：role（預設 admin）、user（整個換掉）、mine()／all() 回清單、todo()／list() 整個換掉回應（可回 Promise）、
+ * get(id) 回 Promise＝那張的 apvGet 先扣住、mount（換成別的分頁）
  */
 async function screen(o = {}) {
   const calls = [];
@@ -67,6 +69,8 @@ async function screen(o = {}) {
       if (action === 'apvTodo') return o.todo ? o.todo() : { ok: true, data: { sign: st.mine(), handle: [], exception: [] } };
       if (action === 'apvList') return o.list ? o.list() : { ok: true, data: { forms: st.all() } };
       if (action === 'apvGet') {
+        const held = o.get && o.get(p.id);
+        if (held) await held;
         const f = st.all().concat(st.mine()).find((x) => x.id === p.id);
         return { ok: true, data: { form: Object.assign({}, f, { body: f.type === 'purchase' ? { purpose: `事由_${p.id}`, items: [] } : { desc: `事由_${p.id}`, kind: 'leave' } }), events: [] } };
       }
@@ -83,7 +87,7 @@ async function screen(o = {}) {
     if (!reasonNodes.has(id)) reasonNodes.set(id, node());
     return { getAttribute: (k) => (k === 'data-id' ? id : ''), querySelector: () => reasonNodes.get(id) };
   }) : []);
-  const unmount = mountSign(el, ctx);
+  const unmount = (o.mount || mountSign)(el, ctx);
   for (let i = 0; i < 8; i++) await tick();
   const bar = el.querySelector('[data-role="apv-toolbar"]');
   const root = el.querySelector('.apl-root');
@@ -262,6 +266,134 @@ for (const [n, capped] of [[200, true], [199, false]]) {
   release();
   for (let i = 0; i < 8; i++) await tick();
   ok(eq(s.peekIds(), ['APV-OTHER', 'APV-OTHER2']), '回來後才畫、不含自己的單', s.peekIds());
+  s.unmount();
+}
+
+// ── A：回應 ok 但 forms 不是清單 ＝ 讀取失敗，不可說「沒有人有待簽的單」 ──
+for (const [label, res] of [['data 是空物件', { ok: true, data: {} }], ['forms 是字串', { ok: true, data: { forms: 'abc' } }], ['forms 是物件', { ok: true, data: { forms: {} } }], ['沒有 data', { ok: true }], ['data 是 null', { ok: true, data: null }]]) {
+  const s = await screen({ list: () => res });
+  ok(s.peek.innerHTML.includes('data-role="apv-peek-error"') && s.peek.innerHTML.includes('data-role="apv-peek-retry"') && !s.peek.innerHTML.includes('目前沒有人有待簽的單') && eq(s.mineIds(), ['APV-MINE']), `A ${label}：顯示讀不到與重試`, s.peek.innerHTML);
+  s.unmount();
+}
+
+// ── B：上一張／下一張 ──
+const by = (id, name, more = {}) => form(id, { decide: true }, Object.assign({ sender: { emp: 'DZY901', name, unit_name: '測試一店' } }, more));
+const OWN3 = () => [by('APV-M1', '留下來'), by('APV-M2', '會被篩掉'), by('APV-M3', '留下來')];
+const PEER3 = () => [by('APV-P1', '留下來'), by('APV-P2', '會被篩掉'), by('APV-P3', '留下來')];
+const next = (s) => s.click({ '[data-role="panel-next"]': {} });
+const prev = (s) => s.click({ '[data-role="panel-prev"]': {} });
+const at = (s) => s.panel.attrs['data-id'];
+for (const [label, o] of [['非 admin 待我簽', { role: 'staff', mine: OWN3 }], ['待我辦', { role: 'staff', mount: mountHandle, todo: () => ({ ok: true, data: { sign: [], handle: OWN3(), exception: [] } }) }]]) {
+  const s = await screen(o);
+  await s.openRow('APV-M2');
+  await s.search('留下來');
+  await prev(s);
+  ok(at(s) === 'APV-M2', `B ${label}：開著的單被篩掉後按上一張不動（同改版前）`, at(s));
+  await next(s);
+  ok(at(s) === 'APV-M1', `B ${label}：按下一張跳到目前清單第一張`, at(s));
+  s.unmount();
+}
+{
+  const s = await screen({ mine: OWN3, all: () => OWN3().concat(PEER3()) });
+  await s.openRow('APV-P2');
+  await s.search('留下來');
+  await next(s);
+  ok(at(s) === 'APV-P1' && !ACTS.test(s.panel.innerHTML), 'B 新區開著的單被篩掉：下一張到新區第一張、仍沒有動作', at(s));
+  await prev(s);
+  ok(at(s) === 'APV-P1', 'B 新區第一張按上一張不會跨到自己的單', at(s));
+  await next(s);
+  await next(s);
+  ok(at(s) === 'APV-P3', 'B 新區最後一張按下一張不跨區', at(s));
+  await s.openRow('APV-M2');   // 自己的、被篩掉的那張
+  await next(s);
+  ok(at(s) === 'APV-M1', 'B 自己的單被篩掉：下一張回自己清單第一張、不跨到新區', at(s));
+  await next(s);
+  await next(s);
+  ok(at(s) === 'APV-M3', 'B 自己清單最後一張按下一張不跨區', at(s));
+  s.unmount();
+}
+{
+  // 面板開著自己的單，清單重讀後那張不見了：下一張仍只在自己的清單裡走
+  let hold = false;
+  let release = null;
+  const s = await screen({
+    todo: () => (hold ? new Promise((res) => { release = (sign) => res({ ok: true, data: { sign, handle: [], exception: [] } }); }) : { ok: true, data: { sign: [by('APV-M1', '甲'), by('APV-M2', '乙')], handle: [], exception: [] } }),
+    all: () => [by('APV-P1', '丙')]
+  });
+  hold = true;
+  await s.btn.on.click();   // 一鍵核定 → 清單重讀（扣住）
+  await s.openRow('APV-M2');
+  release([by('APV-M3', '丁')]);
+  for (let i = 0; i < 8; i++) await tick();
+  await next(s);
+  ok(at(s) === 'APV-M3', 'B 開著的自己的單重讀後消失：下一張不會跑進新區', at(s));
+  s.unmount();
+}
+
+// ── C：新區的事由另外排、進度只寫在新區 ──
+function holder(isHeld) {
+  const waiting = new Map();
+  return {
+    get: (id) => (isHeld(id) ? new Promise((res) => waiting.set(id, res)) : null),
+    ids: () => Array.from(waiting.keys()),
+    release: async (id) => { waiting.get(id)(); waiting.delete(id); for (let i = 0; i < 8; i++) await tick(); }
+  };
+}
+const many = (p, n) => Array.from({ length: n }, (_, i) => by(`APV-${p}${i + 1}`, p === 'M' ? '自己' : '別人'));
+{
+  const h = holder((id) => id.startsWith('APV-P'));
+  const s = await screen({ get: h.get, mine: () => many('M', 1), all: () => many('M', 1).concat(many('P', 5)) });
+  await s.search('事由_APV-M1');
+  ok(!s.list.innerHTML.includes('apv-q-note') && eq(s.mineIds(), ['APV-M1']) && s.btn.hidden === false, 'C 新區還在讀事由：自己清單上方沒有進度、一鍵核定可用', s.list.innerHTML.slice(0, 300));
+  ok(s.peek.innerHTML.includes('data-role="apv-peek-q-note"') && /事由讀取中（\d+／5）/.test(s.peek.innerHTML), 'C 進度寫在新區', s.peek.innerHTML);
+  s.unmount();
+}
+{
+  // 新區的讀取都卡住時，自己清單新出現的單照樣馬上讀
+  const h = holder((id) => id.startsWith('APV-P'));
+  let round = 1;
+  const s = await screen({ get: h.get, mine: () => [by(`APV-M${round}`, '自己')], all: () => many('P', 5) });
+  ok(h.ids().length === 2, 'C 新區同時最多讀 2 張（自己的名額不被佔）', h.ids());
+  round = 2;
+  await s.btn.on.click();
+  for (let i = 0; i < 8; i++) await tick();
+  ok(s.calls.some((c) => c[0] === 'apvGet' && c[1].id === 'APV-M2'), 'C 自己的新單不用等新區', s.calls.filter((c) => c[0] === 'apvGet').map((c) => c[1].id));
+  s.unmount();
+}
+{
+  const h = holder(() => true);
+  const s = await screen({ get: h.get, mine: () => many('M', 5), all: () => many('M', 5).concat(many('P', 3)) });
+  const order = () => s.calls.filter((c) => c[0] === 'apvGet').map((c) => c[1].id);
+  for (const id of ['APV-M1', 'APV-M2', 'APV-M3', 'APV-M4']) await h.release(id);
+  ok(!order().some((id) => id.startsWith('APV-P')), 'C 自己的事由沒讀完前，不讀新區的', order());
+  await h.release('APV-M5');
+  ok(eq(order().slice(5), ['APV-P1', 'APV-P2']), 'C 自己的讀完才輪到新區', order());
+  s.unmount();
+}
+{
+  const s = await screen({ todo: () => ({ ok: false, error: 'busy' }), all: () => [OTHER(), OTHER2()] });
+  await s.search('事由_APV-OTHER');
+  ok(eq(s.peekIds(), ['APV-OTHER']) && !s.peek.innerHTML.includes('apv-peek-q-note'), 'C 自己清單讀不到時，新區搜尋事由照樣可用', s.peek.innerHTML);
+  s.unmount();
+}
+
+// ── D：手機種類籤的數字只算自己的單 ──
+const chips = (html) => { const m = /data-role="apv-type-chips">([\s\S]*?)<\/div>/.exec(html); return m ? Array.from(m[1].matchAll(/data-t="[^"]*">([^<]*)</g)).map((x) => x[1]) : []; };
+const lots = () => Array.from({ length: 200 }, (_, i) => by(`APV-L${i}`, '別人', i % 2 ? { type: 'purchase' } : {}));
+{
+  const s = await screen({ all: () => [MINE()].concat(lots()) });
+  const c = chips(s.list.innerHTML);
+  ok(c.length === 3 && c[0] === '全部 1' && /^\D+ 1$/.test(c[1]) && c[2] === '請購', 'D 籤上數字只算自己的；只在新區的種類沒有數字', c);
+  const opts = s.el.querySelector('#apl-type').innerHTML;
+  ok(/value="advance">[^<]* 1</.test(opts) && opts.includes('value="purchase">請購<') && !/\d{2,}/.test(opts), 'D 下拉同樣只算自己的、只在新區的種類仍可選', opts);
+  await s.click({ '[data-t]': { getAttribute: () => 'purchase' } });
+  ok(eq(s.mineIds(), []) && s.peekIds().length === 100 && chips(s.list.innerHTML).length === 3 && s.list.innerHTML.includes('class="apl-chip is-on" data-t="purchase"'), 'D 選只在新區的種類：生效、籤還在可切回', chips(s.list.innerHTML));
+  s.unmount();
+}
+{
+  const s = await screen({ role: 'staff', mine: () => [MINE(), by('APV-M9', '甲', { type: 'purchase' })] });
+  const c = chips(s.list.innerHTML);
+  ok(c.length === 3 && c[0] === '全部 2' && /^\D+ 1$/.test(c[1]) && c[2] === '請購 1', 'D 非 admin 的種類籤不變', c);
   s.unmount();
 }
 

@@ -231,7 +231,8 @@ export function othersPeek(ctx) {
     load: async () => {
       const r = await ctx.api.call('approvals', 'apvList', { status: 'signing' });
       if (!r || !r.ok) return r || { ok: false };
-      const all = Array.isArray(r.data && r.data.forms) ? r.data.forms : [];
+      const all = r.data && r.data.forms;
+      if (!Array.isArray(all)) return { ok: false, error: '回應格式不對' };   // 不可當成「沒有人有待簽的單」
       // 後端用單上存的狀態篩，回來的可能已變成找不到簽核人（在「待我辦」）或已簽完：不算待簽
       return { ok: true, capped: all.length >= LIST_CAP, forms: all.filter((f) => f.status === 'signing') };
     }
