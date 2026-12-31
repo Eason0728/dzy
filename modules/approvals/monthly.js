@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { STATUS, money, errText, isConflict, stepWho, advStepLine, costText, unitLabel } from './lib.js';
+import { STATUS, money, errText, isConflict, stepWho, advStepLine, costText, unitLabel, refreshBadges } from './lib.js';
 import { eventsHtml } from './cards.js';
 import { send, reasonDialog } from './actions.js';
 
@@ -282,8 +282,18 @@ export function mountMonthly(slot, ctx, cfg) {
     btn.disabled = true;
     try {
       const changed = await act(list, btn.getAttribute('data-mact'));
-      if (changed && alive) { host.close(); sel = ''; if (cfg.onChanged) await cfg.onChanged(); }
+      if (changed) {
+        if (alive) { host.close(); sel = ''; }
+        await afterChange();
+      }
     } finally { btn.disabled = false; }
+  }
+
+  /** 動作有改到資料後：清單重讀先送出去，再請殼重算待簽數字（同 list-view 的 doAct） */
+  async function afterChange() {
+    const again = alive && cfg.onChanged ? cfg.onChanged() : null;
+    refreshBadges(ctx);
+    await again;
   }
 
   async function act(list, a) {
@@ -324,7 +334,7 @@ export function mountMonthly(slot, ctx, cfg) {
     btn.disabled = true;
     try {
       const changed = await act(list, a);
-      if (changed && alive && cfg.onChanged) await cfg.onChanged();
+      if (changed) await afterChange();
     } finally { btn.disabled = false; }
   }
   slot.addEventListener('click', onClick);

@@ -13,7 +13,7 @@
 import { rowHtml, tableRowHtml, panelHtml, reasonText, rejectNoteHtml } from './cards.js';
 import { runAction } from './actions.js';
 import { hydrateImages, showBig } from './widgets.js';
-import { errText, TYPE_LABEL, visibleActions, monthGroups, groupTitle, unitLine, totalLine, LIST_CAP } from './lib.js';
+import { errText, TYPE_LABEL, visibleActions, monthGroups, groupTitle, unitLine, totalLine, LIST_CAP, refreshBadges } from './lib.js';
 import { loadStationNames } from './travel-cards.js';
 import { placeMenu } from './menu-place.js';
 
@@ -828,8 +828,10 @@ export function mountCardList(el, ctx, cfg) {
     btn.disabled = true;
     try {
       const changed = await runAction(ctx, form, act);
-      if (changed && alive) {
-        await reload();
+      if (changed) {
+        const again = alive ? reload() : null;
+        refreshBadges(ctx);   // 清單重讀先送出去再重算數字，清單不會被併批拖住
+        await again;
         if (alive && state.sel === `f:${id}`) { if (forms.has(id)) openForm(id); else closePanel(); }
       }
     } finally { btn.disabled = false; }
