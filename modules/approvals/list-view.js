@@ -316,8 +316,7 @@ export function mountCardList(el, ctx, cfg) {
   const matches = (f, skip) => {
     if (!passPick(f, state, unitOf, cfg.monthOf, skip)) return false;
     if (state.q) {
-      const r = reasons.get(f.id);
-      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, r && r.rev === f.rev ? r.text : '', typeof f.amount === 'number' ? String(f.amount) : '']
+      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, reasonOf(f), typeof f.amount === 'number' ? String(f.amount) : '']
         .filter(Boolean).join('\n').toLowerCase();
       if (hay.indexOf(state.q.toLowerCase()) === -1) return false;
     }
@@ -402,7 +401,10 @@ export function mountCardList(el, ctx, cfg) {
     const by = cfg.byMonth;
     const shown = ss.reduce((a, s) => a.concat(s.forms), []);
     const groups = by ? monthGroups(shown, allForms()) : null;
-    const cap = by && allForms().length >= LIST_CAP ? `<p class="apl-cap" data-role="apv-cap">${esc(by.cap)}</p>` : '';
+    // 清單不帶 body、事由要捲到才補讀：打字搜尋時，沒讀到事由又沒被別的欄位比中的單可能其實符合（小計、匯出會少算）
+    const unsure = state.q && allForms().some((f) => !gotReason(f) && !f.body && passPick(f, state, unitOf, cfg.monthOf) && (!state.status || f.status === state.status) && !matches(f));
+    const cap = (by && allForms().length >= LIST_CAP ? `<p class="apl-cap" data-role="apv-cap">${esc(by.cap)}</p>` : '')
+      + (unsure ? '<p class="apl-cap" data-role="apv-q-partial">部分單據的事由還沒讀到，搜尋結果與小計可能不完整</p>' : '');
     const monthHead = (g) => `<div class="apl-sec apl-msec" data-role="apv-month-sec" data-month="${esc(g.month)}">${esc(groupTitle(g))}${g.partial ? '<span class="apl-part">可能不完整</span>' : ''}${by.units ? g.units.map((u) => `<span class="apl-sub" data-role="apv-month-unit">${esc(unitLine(u))}</span>`).join('') : ''}</div>`;
     const grand = by && total && by.total && by.total() ? `<div class="apl-sec apl-msec" data-role="apv-month-total">${esc(totalLine(shown))}</div>` : '';
     let body;

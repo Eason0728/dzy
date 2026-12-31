@@ -199,5 +199,27 @@ s.el.querySelector('#apl-q').on.input({ target: { value: '' } });
 ok(s.btn.hidden === false, '清掉搜尋 → 按鈕回來');
 s.unmount();
 
+// 核准與親簽同時為真（後端目前互斥，保險）：不送、算進親簽排除張數
+const both = [form('B1', { decide: true, sign: true }), form('B2', { decide: true })];
+ok(eq(approvable(both).map((x) => x.id), ['B2']) && eq(needSign(both).map((x) => x.id), ['B1']), '有親簽動作的單不列入一鍵核定、算親簽張數', { a: approvable(both).map((x) => x.id), n: needSign(both).map((x) => x.id) });
+ok(eq(pickItems(both, new Set(['B1', 'B2'])).map((x) => x.id), ['B2']), '有親簽動作的單就算被勾到也不送');
+
+// 同一單號重複出現：確認框的張數、金額、親簽張數與實際送出一致
+{
+  const dup = [form('D1', { decide: true }), form('D1', { decide: true }), form('D2', { sign: true }), form('D2', { sign: true })];
+  const sent = [], dialogs = [];
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: async (_m, action, p) => { if (action === 'apvTodo') return { ok: true, data: { sign: dup, handle: [], exception: [] } }; if (action === 'apvDecide') sent.push(p.id); return { ok: true, data: {} }; } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  await el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+  const html = dialogs[0].body.innerHTML;
+  const total = (/data-role="apv-oc-total">([^<]*)/.exec(html) || [])[1];
+  ok((html.match(/type="checkbox"/g) || []).length === 1 && total === '已選 1 張・金額合計 NT$ 100', '重複單號：確認清單只列一次、金額只算一次', total);
+  ok(dialogs[0].actions[1].label === '確認核定 1 張' && html.includes('另有 1 張需要親自簽名') && eq(sent, ['D1']), '重複單號：按鈕張數、親簽張數、實際送出一致', { label: dialogs[0].actions[1].label, sent });
+  unmount();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

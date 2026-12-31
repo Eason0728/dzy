@@ -18,12 +18,14 @@ const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.
 
 // ── 一鍵核定 ──────────────────────────────────────────
 const hasAct = (f, act) => visibleActions(f, 'sign').some((a) => a.act === act);
-export const approvable = (forms) => forms.filter((f) => hasAct(f, 'approve'));
-export const needSign = (forms) => forms.filter((f) => hasAct(f, 'sign') && !hasAct(f, 'approve'));
-/** 勾選的單 → 要送的快照（只留 id／rev／step，之後清單重讀也不影響）；同一張只留一次 */
+/** 同一單號只留第一張：確認清單的張數、金額、實際送出才會是同一份 */
+const once = (fs) => fs.filter((f, i) => fs.findIndex((x) => x.id === f.id) === i);
+/** 有「本人簽名」動作的單一律不列入一鍵核定（後端目前不會同時給核准與簽名，這是保險） */
+export const approvable = (forms) => once(forms.filter((f) => hasAct(f, 'approve') && !hasAct(f, 'sign')));
+export const needSign = (forms) => once(forms.filter((f) => hasAct(f, 'sign')));
+/** 勾選的單 → 要送的快照（只留 id／rev／step，之後清單重讀也不影響） */
 export function pickItems(forms, checked) {
-  const seen = new Set();
-  return approvable(forms).filter((f) => checked.has(f.id) && !seen.has(f.id) && seen.add(f.id)).map((f) => ({ id: f.id, rev: f.rev, step: f.step }));
+  return approvable(forms).filter((f) => checked.has(f.id)).map((f) => ({ id: f.id, rev: f.rev, step: f.step }));
 }
 export function totalText(forms) {
   const withAmt = forms.filter((f) => typeof f.amount === 'number');

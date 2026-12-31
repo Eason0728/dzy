@@ -281,5 +281,80 @@ function mountWith(mount, forms, extra) {
   delete globalThis.window; delete globalThis.document;
 }
 
+// ── 事由搜尋：清單資料帶事由、還沒進快取也要搜得到；小計、CSV、列印頁同一批 ──
+{
+  const word = (created_at, amount, status, purpose = '測試文具') => form(created_at, amount, status, { type: 'purchase', body: { purpose } });
+  const hit = [word(at(2026, 12, 9), 100, 'done'), word(at(2026, 12, 8), 900, 'signing'), word(at(2026, 12, 7), 5000, 'voided'), word(at(2026, 12, 6), 600, 'rejected'), word(at(2026, 12, 5), 70, 'withdrawn')];
+  const forms = hit.concat([word(at(2026, 12, 4), 33, 'done', '別的東西')]);
+  const blobs = [], printed = [];
+  const realUrl = [URL.createObjectURL, URL.revokeObjectURL];
+  URL.createObjectURL = (b) => { blobs.push(b); return 'blob:x'; };
+  URL.revokeObjectURL = () => {};
+  globalThis.window = { print() {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = { createElement: () => ({ click() {}, remove() {} }), getElementById: () => null, body: { appendChild: (n) => { if (n.id === 'apv-list-print') printed.push(n.innerHTML); }, removeChild() {}, classList: { add() {}, remove() {} } } };
+  const m = mountWith(mountMine, forms);
+  await m.tick();
+  m.search('測試文具'); await m.tick();
+  const want = '2026-12・2 張・小計 1,000 元（另有作廢／退回／撤回 3 張不計入）';
+  eq(m.heads(), [want], '事由搜尋（清單帶事由、未進快取）：小計找得到，作廢／退回／撤回不計入');
+  eq(m.pick('[data-role="apv-summary"]').textContent, '2 張・共 1,000 元（另有作廢／退回／撤回 3 張不計入）', '事由搜尋：上方摘要同一批');
+  ok(!m.list().includes('data-role="apv-q-partial"'), '清單帶事由：不提示「事由還沒讀到」');
+  m.pick('[data-role="apv-mine-csv"]').on.click();
+  const rows = blobs.length ? csvRows((await blobs[0].text()).replace(/^\uFEFF/, '')) : [];
+  eq(rows.filter((r) => r[2]).slice(1).map((r) => r[2]), hit.map((f) => f.id), '事由搜尋後 CSV：單號就是符合的那些');
+  eq((rows.find((r) => r[0] === '合計') || []).filter((_, i) => i === 5 || i === 9), ['1000', '3'], '事由搜尋後 CSV：合計金額與不計入張數');
+  m.pick('[data-role="apv-mine-pdf"]').on.click();
+  const h = printed[0] || '';
+  eq([(h.match(/data-role="print-item"/g) || []).length, text((/data-role="print-total">([^<]*)/.exec(h) || [])[1] || '')], [5, '合計 2 張・共 1,000 元（另有作廢／退回／撤回 3 張不計入）'], '事由搜尋後列印頁：張數與合計一致');
+  m.unmount();
+  URL.createObjectURL = realUrl[0]; URL.revokeObjectURL = realUrl[1];
+  delete globalThis.window; delete globalThis.document;
+}
+
+// ── 事由還沒讀到（正式後端的清單不帶 body）：打字搜尋時要講清楚結果可能不完整 ──
+{
+  const forms = [form(at(2026, 12, 3), 100), form(at(2026, 12, 2), 900)];
+  let broken = true;
+  const api = { call: async (_m, action, p) => (action === 'apvMine' ? { ok: true, data: { forms } }
+    : action === 'apvGet' && !(broken && p.id === forms[1].id) ? { ok: true, data: { form: { body: { desc: '測試紙杯' } }, events: [] } } : { ok: false, error: 'x' }) };
+  const m = mountWith(mountMine, forms, { api });
+  await m.tick();
+  const partial = () => m.list().includes('data-role="apv-q-partial"');
+  const open = async (f) => { m.pick('.apl-root').on.click({ target: { closest: (s) => (s === '[data-role="apv-card"]' ? { getAttribute: () => f.id } : null) } }); await m.tick(); };
+  ok(!partial(), '沒打搜尋字：不提示');
+  m.search('測試紙杯');
+  ok(partial() && m.list().includes('部分單據的事由還沒讀到，搜尋結果與小計可能不完整'), '搜尋時還有單的事由沒讀到：提示可能不完整（0 張時也要）');
+  m.search('APV-');
+  ok(!partial(), '沒讀到事由的單本來就符合（搜單號）：結果沒少，不提示');
+  m.search('測試紙杯');
+  await open(forms[0]);
+  await open(forms[1]);   // 這張讀失敗
+  ok(partial() && m.heads()[0] === '2026-12・1 張・小計 100 元', '讀到一張、另一張讀失敗：仍提示', m.heads());
+  broken = false;
+  await open(forms[1]);
+  ok(!partial() && m.heads()[0] === '2026-12・2 張・小計 1,000 元', '事由都讀到：提示消失、小計完整', m.heads());
+  m.unmount();
+}
+{
+  // 被狀態標籤以外的篩選排掉的單（這裡用月份）不算：它讀沒讀到都不影響結果
+  const forms = [form(at(2026, 12, 3), 100, 'done', { type: 'purchase', body: { purpose: '測試甲' } }), form(at(2026, 11, 3), 900)];
+  const m = mountWith(mountMine, forms);
+  await m.tick();
+  m.pick('#apl-month').value = '2026-12'; m.pick('#apl-month').on.change({ target: m.pick('#apl-month') });
+  m.search('測試甲');
+  ok(!m.list().includes('data-role="apv-q-partial"'), '沒讀到事由的單在別的月份：不提示');
+  m.unmount();
+}
+
+// ── 費用歸屬單位算出來是空的 → 退回送件人單位（清單、CSV、列印、月份彙整同一支） ──
+{
+  const f = form(at(2026, 12, 3), 100, 'done', { cost_unit: {} });
+  eq(lib.formUnit(f), '測試光復店', '歸屬單位是空物件 → 送件人單位');
+  eq(lib.monthSummary([f]).units, ['測試光復店'], '空物件：月份彙整的欄');
+  eq(csvRows(lib.mineCsv([f], [f], '').slice(1))[1][1], '測試光復店', '空物件：CSV 單位欄');
+  ok(minePrintHtml([f], [f], { month: '', unit: '', type: '', status: '', q: '', name: '', now: 1 }, esc).includes('<td class="k">測試光復店</td>'), '空物件：列印頁單位欄');
+  eq(passPick(f, { type: '', unit: '測試光復店' }, lib.formUnit), true, '空物件：用送件人單位篩得到');
+}
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);
