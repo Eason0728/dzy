@@ -1526,6 +1526,7 @@ function clkJobInvalid_(j, maps, staffByEmp, d) {
   var m = clkMapFind_(maps, j.store_code, j.emp_id);
   if (!m || m.emp_no !== j.emp_no) return '對照已被更正';
   if (!clkStateHolds_(m, ex)) return '對照已取消或改過';
+  if (ex.then === 'reject' && m.role === 'home') return '又調回這家，現在是主店';   // 調店題「停用舊主店」開單後又調回來：不停、不退回（會變成沒有主店）
   return null;
 }
 
@@ -1841,7 +1842,7 @@ function clockOutboxDone_(job_id, result, now) {
         var same = m && (ex.comp ? m.state !== 'confirmed' : (m.emp_no === j.emp_no && clkStateHolds_(m, ex)));
         if (same) {
           m.roster_active = j.kind === 'deactivate' ? 'FALSE' : 'TRUE';
-          if (j.kind === 'deactivate' && ex.then === 'reject') { m.state = 'rejected'; }
+          if (j.kind === 'deactivate' && ex.then === 'reject' && m.role !== 'home') { m.state = 'rejected'; }   // 送出途中又調回來：主店不退回，首頁「主店打卡被停」會提醒
           clkMapSave_(m, d);
         } else if (m) {
           stfLog_(j.emp_no, 'outbox_done_stale', 'sync', j.kind + ' ' + j.job_id);   // 下一次名冊同步會用真實狀態校正

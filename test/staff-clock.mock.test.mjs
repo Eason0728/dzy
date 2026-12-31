@@ -3344,6 +3344,17 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     hit('沒有單'); active(x); hit('停用單排隊中'); x.sb.clockOutboxClaim_(nowT(5)); hit('停用單送出中');
     ok(decide(x, A, 'E09', { decision: 'reject' }).code === 'job_open', 'OH 同上，總部 → 照舊 job_open（要等單做完）');
   })();
+  // 調店題按「停用舊主店」，單子還沒送完又調回來：不能把現在的主店退回（直接接上待確認帳號會讓人更快走到這裡）
+  [['還沒送出', false], ['送出途中', true]].forEach(([label, sent]) => {
+    const x = pend(); moveA(x); ok(homes(x) === A && ask(x) === B, 'OH 前置：直接接上 A、問 B 要不要停用');
+    post(x.sb, 'clockOldHomeDecide', { emp_no: x.emp, store_code: B, deactivate: true }, x.tok); const j = lastJob(x, 'deactivate');
+    if (sent) x.sb.clockOutboxClaim_(nowT(5));
+    setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', 'mzt-js', 'tester');
+    const got = sent || x.sb.clockOutboxClaim_(nowT(5)).data.jobs.some((q) => q.job_id === j.job_id); if (sent) x.sb.clockOutboxDone_(j.job_id, { ok: true, actual_active: false }, nowT(6));
+    const m = mapOf(x, x.emp, B)[0];
+    ok(homes(x) === B && m.state === 'confirmed' && (sent ? m.roster_active === 'FALSE' && post(x.sb, 'clockAlerts', {}, x.tok).data.home_stopped.some((q) => q.emp_id === 'J09') : !got && jobById(x, j.job_id).state === 'cancelled'), 'OH ★停用舊主店' + label + '又調回來 → 主店仍在' + (sent ? '、首頁列「主店打卡被停」' : '、停用單取消'), { maps: mapOf(x, x.emp), j: jobById(x, j.job_id) });
+  });
+  (() => { const x = pend(); moveA(x); post(x.sb, 'clockOldHomeDecide', { emp_no: x.emp, store_code: B, deactivate: true }, x.tok); const j = lastJob(x, 'deactivate'); x.sb.clockOutboxClaim_(nowT(5)); done(x, j.job_id); ok(at(x, B) === 'J09 support rejected' && homes(x) === A, 'OH 對照組：沒調回來 → 舊主店照舊停用並退回', mapOf(x, x.emp)); })();
   // A 單還沒完成就調到 A：原單成功就完成調店（failed 的自動重排）
   [['pending', () => {}], ['running', claim], ['failed', (x) => { claim(x); fail(x, x.a); }]].forEach(([label, prep]) => {
     const x = setup(); prep(x); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x);
@@ -3414,6 +3425,7 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     mgrNo: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }, x.mgr.token))),
     no: (x) => [A, B].forEach((st) => eachRow(x, st, 'suggested', (m) => decide(x, st, m.emp_id, { decision: 'reject' }))),
     setA: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: A }, x.tok), setB: (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok),
+    stopOld: (x) => [A, B].forEach((st) => post(x.sb, 'clockOldHomeDecide', { emp_no: x.emp, store_code: st, deactivate: true }, x.tok)),
     off: active, leave: (x) => { setStaff(x, x.emp, 'last_day', dayT(-1)); }, daily: (x) => x.sb.clockDailyApply_(dayT(0)),
     back: (x) => post(x.sb, 'staffReinstate', { emp_no: x.emp, stores: [] }, x.tok),
     backAll: (x) => reBack(x, () => true), backSome: (x) => reBack(x, () => rnd(2) === 0),
