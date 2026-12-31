@@ -285,6 +285,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
   - `clockOutboxDone_` 的 `add` 成功：`demote_old` 的單（調店、在主店建打卡帳號）照舊把別家降支援並進 `transfer_ask`；一般 `add` 單（新增同仁）成功時本人已有別家生效主店 → **保留現有主店**，這家的帳號寫成待確認（`support／created／suggested`，staff_log `map_held`），單子照樣 `done`、記下 `emp_id`、不進 `transfer_ask`。這家原本就有本人的列：`suggested` 維持待確認、改 `support` 與 `source=created`；`confirmed`（支援）維持原狀，只更新 `roster_active`。同仁已停用時照樣立刻補停用單，`expect.state` 用這一列當下的狀態。
     - 這列是 `rejected`（按「不對」在回填之前）：不管有沒有別家主店、有沒有 `demote_old`，都維持退回、不降別家、**不開停用單**（可能是別人的帳號），首頁 `unmapped` `reason:'rejected'` 提醒總部。
   - `clockMapDecide`：總部指名主店而別家已有 → `home_exists`；總部沒指名 → 支援。店長：待確認列原本就猜成主店、別家已有生效主店 → `home_exists`、什麼都不改（同 2026-12-31 前，店長不能自己把人變成本店支援，要總部處理）；猜成支援的照舊可按「對」成為支援。`clkHireLink_`／`clkAdoptDup_`：不自動接（`has_home`）。
+  - 換主店的單（`demote_old`）成功、但打卡端回的帳號已停用（`active:false`）：不換主店，照一般單處理（別家已有主店 → 這筆留成待確認、打卡停用中，由總部決定）。
   - `clockSetHome`、`clkAfterConfirm_`：同一次把別家降支援。`clockCandidateCreate`：新編號、只有一家給主店。
   - **降別家之前先問 `clkCanMoveHome_`**（目標店已有本人的 `confirmed`，或別家本來就沒有生效主店）：`clkRecomputeRoles_`、`clkAfterConfirm_` 認領、`clkPromoteHome_`（調店、`add` 單、接上待確認）共用；不成立就不動別家的生效主店，不會讓人變成沒有生效主店。
   - `clkRecomputeRoles_`（每日、建對照、清除釘選）：推斷出來的那家還只是 `suggested`、別家已有生效主店時，生效的與只給總部的待確認都不動（不讓待確認的把生效主店擠掉），確認後才照推斷換；用姓名猜的待確認照樣標（那家＝主店），店長按「對」會是 `home_exists`、交總部決定，不會自己把人變成那家的支援。與 `clkAfterConfirm_` 認領共用 `clkMarkHome_`。

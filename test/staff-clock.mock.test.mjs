@@ -3363,6 +3363,16 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     done(x, x.a, 'E09');
     ok(homes(x) === A && at(x, B) === 'J09 support confirmed' && ask(x) === B, 'OH ★A 單 ' + label + ' 時調到 A → 原單成功後主店 A、B 降支援並問調店題', mapOf(x, x.emp));
   });
+  // 帳號先前已建好、又被店端停用，換主店的單才成功（打卡端回同一編號、active:false）→ 原主店留著，這筆留給總部
+  [['沿用 failed 原單', (x) => { claim(x); fail(x, x.a); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x); return x.a; }],
+    ['沿用逾時的原單', (x) => { claim(x); x.sb.clockOutboxDone_(x.a, { ok: false, error: 'timeout' }, nowT(1)); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x); return x.a; }],
+    ['新開的調店單', (x) => { claim(x); fail(x, x.a); post(x.sb, 'clockOutboxCancel', { job_id: x.a }, x.tok); hqHomeB(x); setStaff(x, x.emp, 'unit', 'mzt-js'); moveA(x); return lastJob(x, 'add').job_id; }]].forEach(([label, go]) => {
+    const x = setup(), id = go(x); done(x, id, 'E09', { active: false });
+    const m = mapOf(x, x.emp, A)[0] || {}, al = post(x.sb, 'clockAlerts', {}, x.tok).data;
+    ok(homes(x) === B && at(x, A) === PEND_A && m.roster_active === 'FALSE' && !ask(x) && jobById(x, id).state === 'done' && al.pending_confirm.items.concat(al.no_home_map).some((q) => (q.emp_no || q) === x.emp), 'OH ★' + label + '：打卡端回已停用的帳號 → 主店仍是 B、A 留給總部確認', { maps: mapOf(x, x.emp), pend: al.pending_confirm, no: al.no_home_map });
+    addA(x); const j = lastJob(x, 'add'); done(x, j.job_id, 'E20');
+    ok(j.job_id !== id && homes(x) === A && mapOf(x, x.emp, A).find((q) => q.role === 'home').emp_id === 'E20', 'OH ' + label + '：總部再按「在主店建打卡帳號」 → 新帳號成為主店', mapOf(x, x.emp));
+  });
   // 首次支援的帳號被設成主店之後，名冊移除：不能變成沒有主店
   (() => {
     const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { source: 'auto_support' });

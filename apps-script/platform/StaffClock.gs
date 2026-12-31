@@ -1767,7 +1767,8 @@ function clockOutboxDone_(job_id, result, now) {
     var ex = clkJson_(j.expect_json, {});
     // 換主店的單（調店、在主店建帳號）送出後，這個人又調去別家 → 那次換店已過期：不再搶主店，當一般 add 單處理（別家已有主店就留待確認）
     var who = j.kind === 'add' && ex.demote_old ? clkStaffByEmp_(j.emp_no) : null, nowStore = who ? clkStoreOfUnit_(clkStaffUnit_(who)) : null;
-    var takeHome = !!ex.demote_old && !(nowStore && nowStore.store_code !== j.store_code);
+    // 打卡端回的是已停用的帳號（例：先前建好、又被店端停用）→ 也不搶：主店不能指到停用帳號，原主店留著，這筆留給總部確認
+    var takeHome = !!ex.demote_old && result.active !== false && !(nowStore && nowStore.store_code !== j.store_code);
 
     // G9：同步員回報店端實際狀態（actual_active）與目標不同＝這張單沒達成（店端另有人改過）——
     // 對照的 roster_active 照實寫，單轉 failed（conflict）進紅燈，不當成功
