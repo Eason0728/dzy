@@ -281,5 +281,352 @@ function mountWith(mount, forms, extra) {
   delete globalThis.window; delete globalThis.document;
 }
 
+// ── 事由搜尋：清單資料帶事由、還沒進快取也要搜得到；小計、CSV、列印頁同一批 ──
+{
+  const word = (created_at, amount, status, purpose = '測試文具') => form(created_at, amount, status, { type: 'purchase', body: { purpose } });
+  const hit = [word(at(2026, 12, 9), 100, 'done'), word(at(2026, 12, 8), 900, 'signing'), word(at(2026, 12, 7), 5000, 'voided'), word(at(2026, 12, 6), 600, 'rejected'), word(at(2026, 12, 5), 70, 'withdrawn')];
+  const forms = hit.concat([word(at(2026, 12, 4), 33, 'done', '別的東西')]);
+  const blobs = [], printed = [];
+  const realUrl = [URL.createObjectURL, URL.revokeObjectURL];
+  URL.createObjectURL = (b) => { blobs.push(b); return 'blob:x'; };
+  URL.revokeObjectURL = () => {};
+  globalThis.window = { print() {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = { createElement: () => ({ click() {}, remove() {} }), getElementById: () => null, body: { appendChild: (n) => { if (n.id === 'apv-list-print') printed.push(n.innerHTML); }, removeChild() {}, classList: { add() {}, remove() {} } } };
+  const m = mountWith(mountMine, forms);
+  await m.tick();
+  m.search('測試文具'); await m.tick();
+  const want = '2026-12・2 張・小計 1,000 元（另有作廢／退回／撤回 3 張不計入）';
+  eq(m.heads(), [want], '事由搜尋（清單帶事由、未進快取）：小計找得到，作廢／退回／撤回不計入');
+  eq(m.pick('[data-role="apv-summary"]').textContent, '2 張・共 1,000 元（另有作廢／退回／撤回 3 張不計入）', '事由搜尋：上方摘要同一批');
+  ok(!m.list().includes('data-role="apv-q-note"'), '清單帶事由：不補讀、不提示');
+  m.pick('[data-role="apv-mine-csv"]').on.click();
+  const rows = blobs.length ? csvRows((await blobs[0].text()).replace(/^\uFEFF/, '')) : [];
+  eq(rows.filter((r) => r[2]).slice(1).map((r) => r[2]), hit.map((f) => f.id), '事由搜尋後 CSV：單號就是符合的那些');
+  eq((rows.find((r) => r[0] === '合計') || []).filter((_, i) => i === 5 || i === 9), ['1000', '3'], '事由搜尋後 CSV：合計金額與不計入張數');
+  m.pick('[data-role="apv-mine-pdf"]').on.click();
+  const h = printed[0] || '';
+  eq([(h.match(/data-role="print-item"/g) || []).length, text((/data-role="print-total">([^<]*)/.exec(h) || [])[1] || '')], [5, '合計 2 張・共 1,000 元（另有作廢／退回／撤回 3 張不計入）'], '事由搜尋後列印頁：張數與合計一致');
+  m.unmount();
+  URL.createObjectURL = realUrl[0]; URL.revokeObjectURL = realUrl[1];
+  delete globalThis.window; delete globalThis.document;
+}
+
+// ── 搜尋時補讀事由：清單不帶 body（照真後端），apvGet 由測試決定何時回、哪幾張讀不到 ──
+function lazy(forms, desc, bad = new Set()) {
+  const asked = [], waiting = [];
+  let running = 0, peak = 0, list = forms;
+  const api = { call: (_m, action, p) => {
+    if (action === 'apvMine' || action === 'apvList') return Promise.resolve({ ok: true, data: { forms: list.filter((f) => (!p.status || f.status === p.status) && (!p.month || lib.formMonth(f) === p.month)) } });
+    if (action !== 'apvGet') return Promise.resolve({ ok: false });
+    asked.push(p.id); peak = Math.max(peak, ++running);
+    return new Promise((res) => waiting.push(() => { running--; res(bad.has(p.id) ? { ok: false, error: 'busy' } : { ok: true, data: { form: { body: { desc: desc(p.id) } }, events: [] } }); }));
+  } };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const drain = async (n = Infinity) => { while (waiting.length && n-- > 0) { waiting.shift()(); await tick(); } };
+  return { api, asked, drain, tick, peak: () => peak, replace: (v) => { list = v; } };
+}
+/** 匯出用的假 window／document／URL：記下下載的檔與列印的版面 */
+function stubFiles() {
+  const blobs = [], printed = [];
+  const realUrl = [URL.createObjectURL, URL.revokeObjectURL];
+  URL.createObjectURL = (b) => { blobs.push(b); return 'blob:x'; };
+  URL.revokeObjectURL = () => {};
+  globalThis.window = { print() {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = { createElement: () => ({ click() {}, remove() {} }), getElementById: () => null, body: { appendChild: (n) => { if (n.id === 'apv-list-print') printed.push(n.innerHTML); }, removeChild() {}, classList: { add() {}, remove() {} } } };
+  const csv = async (i = 0) => (blobs[i] ? csvRows((await blobs[i].text()).replace(/^\uFEFF/, '')) : []);
+  return { blobs, printed, csv, restore: () => { URL.createObjectURL = realUrl[0]; URL.revokeObjectURL = realUrl[1]; delete globalThis.window; delete globalThis.document; } };
+}
+const noteOf = (m) => (/data-role="apv-q-note">([^<]*)/.exec(m.list()) || [])[1] || '';
+const loading = (a, b) => `事由讀取中（${a}／${b}），搜尋結果與小計稍後更新`;
+const missing = (n) => `部分單據的事由還沒讀到（${n} 張），搜尋結果與小計可能不完整`;
+const pickMonth = (m, v) => { m.pick('#apl-month').value = v; m.pick('#apl-month').on.change({ target: m.pick('#apl-month') }); };
+const paper = () => [form(at(2026, 12, 9), 100), form(at(2026, 12, 8), 900, 'signing'), form(at(2026, 12, 7), 5000, 'voided'), form(at(2026, 12, 6), 600, 'rejected', { reject_note: { note: '測試' } }), form(at(2026, 12, 5), 70, 'withdrawn'), form(at(2026, 12, 4), 33), form(at(2026, 11, 3), 7)];
+const paperDesc = (forms) => (id) => (id === forms[5].id ? '別的東西' : '測試紙杯');
+{
+  const forms = paper();
+  const l = lazy(forms, paperDesc(forms));
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  pickMonth(m, '2026-12');
+  ok(!l.asked.length && !noteOf(m), '沒打搜尋字：不補讀、不提示');
+  m.search('測試紙');
+  eq([l.asked.length, noteOf(m)], [3, loading(0, 6)], '打搜尋字：開始補讀（同時 3 個）、顯示進度');
+  m.search('測試紙杯');
+  eq(l.asked.length, 3, '多打一個字：不另外排一輪');
+  await l.drain(2);
+  eq(noteOf(m), loading(2, 6), '進度跟著跳');
+  await l.drain();
+  eq([l.asked.length, new Set(l.asked).size, l.peak(), l.asked.includes(forms[6].id)], [6, 6, 3, false], '每張通過其他篩選的單各讀一次，別的月份不讀');
+  eq(noteOf(m), '', '全部讀到：提示消失');
+  const want = '2 張・共 1,000 元（另有作廢／退回／撤回 3 張不計入）';
+  eq(m.heads(), ['2026-12・2 張・小計 1,000 元（另有作廢／退回／撤回 3 張不計入）'], '補讀後小計完整，作廢／退回／撤回不計入');
+  eq(m.pick('[data-role="apv-summary"]').textContent, want, '補讀後上方摘要');
+  const top = m.pick('[data-role="apv-ms-body"]').innerHTML;
+  ok(text((/data-role="apv-ms-total">([\s\S]*?)<\/tr>/.exec(top) || [])[1] || '').includes('2 張 1,000 元'), '補讀後月份×單位彙整表一起重算', text(top));
+  const s = stubFiles();
+  m.pick('[data-role="apv-mine-csv"]').on.click();
+  eq(s.blobs.length, 1, '事由已讀齊：按匯出馬上出檔（不必等）');
+  const rows = await s.csv();
+  eq([rows.filter((r) => r[2]).length - 1, rows.find((r) => r[0] === '合計')[5], rows.some((r) => r[0].includes('讀不到'))], [5, '1000', false], '補讀後 CSV：張數、合計一致、沒有「讀不到」那行');
+  m.pick('[data-role="apv-mine-pdf"]').on.click();
+  eq(text((/data-role="print-total">([^<]*)/.exec(s.printed[0] || '') || [])[1] || ''), '合計 ' + want, '補讀後列印頁合計一致');
+  s.restore();
+  m.search('別的'); await m.tick();
+  eq([l.asked.length, m.heads()[0]], [6, '2026-12・1 張・小計 33 元'], '換一個字：已讀到的不重抓');
+  pickMonth(m, '');
+  eq([l.asked.length, l.asked[6]], [7, forms[6].id], '放寬月份：只補讀新進來的那張');
+  await l.drain();
+  m.unmount();
+}
+{
+  const forms = paper();
+  const bad = new Set([forms[1].id]);
+  const l = lazy(forms, paperDesc(forms), bad);
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  m.search('測試紙杯');
+  await l.drain();
+  eq([l.asked.length, noteOf(m)], [7, missing(1)], '有讀不到的：顯示帶張數的那句');
+  m.search(''); m.search('測試紙杯'); await m.tick();
+  eq(l.asked.length, 7, '讀不到的：再搜一次也不重抓');
+  const s = stubFiles();
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  eq([s.blobs.length, l.asked.length], [0, 8], '匯出時讀不到的再試一次，試完才出檔');
+  await l.drain(); await press;
+  const rows = await s.csv();
+  ok(rows.some((r) => r[0] === '有 1 張事由讀不到，搜尋結果可能不完整'), 'CSV 註明有幾張讀不到', rows);
+  const press2 = m.pick('[data-role="apv-mine-pdf"]').on.click();
+  await l.drain(); await press2;
+  ok((s.printed[0] || '').includes('<p>有 1 張事由讀不到，搜尋結果可能不完整</p>'), '列印頁註明有幾張讀不到');
+  s.restore();
+  m.unmount();
+}
+{
+  const forms = paper();
+  const l = lazy(forms, paperDesc(forms));
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  m.search('測試紙杯');
+  m.search('');
+  await l.drain();
+  eq([l.asked.length, noteOf(m)], [3, ''], '清掉搜尋字：排隊中的不再補讀');
+  const s = stubFiles();
+  m.pick('[data-role="apv-mine-csv"]').on.click();
+  eq([s.blobs.length, l.asked.length], [1, 3], '沒有搜尋字：匯出照舊、不補讀');
+  m.search('測試紙杯');
+  const csvBtn = m.pick('[data-role="apv-mine-csv"]');
+  const a = csvBtn.on.click();
+  const b = m.pick('[data-role="apv-mine-pdf"]').on.click();
+  eq([s.blobs.length, s.printed.length, csvBtn.disabled, /^讀取事由 \d+／\d+$/.test(csvBtn.textContent)], [1, 0, true, true], '補讀完成前：不出檔、按鈕鎖住顯示進度');
+  await l.drain(); await a; await b;
+  eq([l.asked.length, s.blobs.length, s.printed.length, csvBtn.disabled, csvBtn.textContent], [7, 2, 1, false, '匯出 CSV'], 'CSV、PDF 一起在等：兩個都出、按鈕恢復');
+  eq((await s.csv(1)).find((r) => r[0] === '合計')[5], '1007', '等完才產生的 CSV 數字完整');
+  s.restore();
+  m.unmount();
+}
+{
+  const forms = paper();
+  const l = lazy(forms, paperDesc(forms));
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  pickMonth(m, '2026-12');
+  await l.drain(); await press;
+  ok(s.blobs.length === 0 && m.toasts.includes('清單剛剛有變動，請再按一次匯出 CSV'), '等的時候換了篩選：不出檔、請再按一次', m.toasts);
+  s.restore();
+  m.unmount();
+}
+{
+  // 補讀途中重讀清單、單子換了版次：新版次要重新讀，不可卡在「讀取中」
+  const forms = paper().slice(0, 2);
+  const l = lazy(forms, () => '測試紙杯');
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  m.search('測試紙杯');
+  l.replace(forms.map((f) => ({ ...f, rev: 2 })));
+  await m.chip('done');
+  await l.drain();
+  eq([noteOf(m), m.heads()], ['', ['2026-12・1 張・小計 100 元']], '重讀清單後版次變了：重新補讀到完');
+  m.unmount();
+}
+{
+  // 全部單據：匯出 PDF 要等讀齊（畫面上一張都還沒有時也不能說「沒有可匯出的單」）
+  const forms = [form(Date.now(), 100), form(Date.now() - 1000, 900)];
+  const bad = new Set([forms[1].id]);
+  const l = lazy(forms, () => '測試紙杯', bad);
+  const m = mountWith(mountAll, forms, { api: l.api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-all-pdf"]').on.click();
+  eq([s.printed.length, m.toasts.length], [0, 0], '全部單據匯出 PDF：補讀完成前不印、不誤報沒有單');
+  await l.drain(1);
+  await l.drain(); await press;
+  const h = s.printed[0] || '';
+  eq([(h.match(/data-role="print-item"/g) || []).length, h.includes('<p>有 1 張事由讀不到，搜尋結果可能不完整</p>')], [1, true], '全部單據 PDF：讀齊後印、註明讀不到幾張');
+  s.restore();
+  m.unmount();
+}
+
+// ── 匯出在等事由時清單重讀、單號不變但版次加一：要等新版次讀完，三條匯出路都一樣 ──
+const eight = () => Array.from({ length: 8 }, (_, i) => form(Date.now() - i * 1000, 100));
+const bump = (forms) => forms.map((f) => ({ ...f, rev: f.rev + 1 }));
+/** 匯出結果 → [產生幾份, 幾張, 合計金額, 有沒有「讀不到」註記] */
+async function result(s, btn) {
+  if (btn === 'apv-mine-csv') {
+    const rows = await s.csv();
+    return [s.blobs.length, rows.filter((r) => r[2]).length - (rows.length ? 1 : 0), (rows.find((r) => r[0] === '合計') || [])[5], rows.some((r) => r[0].includes('讀不到'))];
+  }
+  const h = s.printed[0] || '';
+  return [s.printed.length, (h.match(/data-role="print-item"/g) || []).length, (/合計 \d+ 張・共 ([\d,]+) 元/.exec(h) || [])[1], h.includes('讀不到')];
+}
+for (const [who, mount, btn] of [['我的單 CSV', mountMine, 'apv-mine-csv'], ['我的單 PDF', mountMine, 'apv-mine-pdf'], ['全部單據 PDF', mountAll, 'apv-all-pdf']]) {
+  for (const [when, readFirst] of [['讀到一部分', 5], ['全部都還在讀', 0]]) {
+    const forms = eight();
+    const l = lazy(forms, () => '測試紙杯');
+    const m = mountWith(mount, forms, { api: l.api });
+    await m.tick();
+    const s = stubFiles();
+    m.search('測試紙杯');
+    await l.drain(readFirst);
+    const press = m.pick(`[data-role="${btn}"]`).on.click();
+    l.replace(bump(forms));
+    await m.chip('');   // 再點同一個狀態標籤＝重讀清單
+    await l.drain(); await press;
+    eq(await result(s, btn), [1, 8, '800', false], `${who}：${when}時清單重讀、版次加一 → 等新版次讀完才出檔`);
+    eq([m.pick(`[data-role="${btn}"]`).disabled, m.heads()[0].includes('8 張・小計 800 元')], [false, true], `${who}：${when}：跟畫面一致、按鈕恢復`);
+    s.restore();
+    m.unmount();
+  }
+}
+{
+  // 重讀清單本身比舊版次的事由慢回來：舊事由到齊了也不能先出檔
+  const forms = eight();
+  const l = lazy(forms, () => '測試紙杯');
+  let held = null, hold = false;
+  const api = { call: (mod, action, p) => (action === 'apvMine' && hold ? new Promise((res) => { held = () => res(l.api.call(mod, action, p)); }) : l.api.call(mod, action, p)) };
+  const m = mountWith(mountMine, forms, { api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  l.replace(bump(forms)); hold = true;
+  await m.chip('');
+  await l.drain();
+  eq(s.blobs.length, 0, '清單還在重讀：舊版次事由讀完也不出檔');
+  held(); await l.tick(); await l.drain(); await press;
+  eq(await result(s, 'apv-mine-csv'), [1, 8, '800', false], '清單讀回來後接著讀新版次，再出檔');
+  s.restore();
+  m.unmount();
+}
+{
+  // 等待中離開：元件卸載、或切到別的功能（畫面只是收起來），都要結束、不出檔
+  const forms = eight();
+  const l = lazy(forms, () => '測試紙杯');
+  const m = mountWith(mountMine, forms, { api: l.api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('測試紙杯');
+  const press = m.pick('[data-role="apv-mine-csv"]').on.click();
+  m.unmount();
+  const ended = await Promise.race([Promise.resolve(press).then(() => true), l.tick().then(() => false)]);
+  eq([ended, s.blobs.length], [true, 0], '等待中元件卸載：等待結束、不出檔');
+  s.restore();
+  const l2 = lazy(forms, () => '測試紙杯');
+  const m2 = mountWith(mountMine, forms, { api: l2.api });
+  await m2.tick();
+  const s2 = stubFiles();
+  globalThis.location = { hash: '#/approvals/mine' };
+  m2.search('測試紙杯');
+  const press2 = m2.pick('[data-role="apv-mine-pdf"]').on.click();
+  globalThis.location.hash = '#/home';
+  await l2.drain(); await press2;
+  eq(s2.printed.length, 0, '等待中切到別的功能：不叫列印');
+  delete globalThis.location;
+  s2.restore();
+  m2.unmount();
+}
+{
+  // 讀事由的程式自己出錯（回應格式怪）：當讀不到、註明張數，不可一直重讀
+  const forms = [form(Date.now(), 100, 'rejected')];
+  let n = 0;
+  const api = { call: async (_m, action) => {
+    if (action === 'apvList') return { ok: true, data: { forms } };
+    n++;
+    return { ok: true, data: { form: { body: { desc: '測試紙杯' } }, events: n < 20 ? 'x' : [] } };   // 前 19 次都丟例外（第 20 次放行，免得舊寫法讓測試跑不完）
+  } };
+  const m = mountWith(mountAll, forms, { api });
+  await m.tick();
+  const s = stubFiles();
+  m.search('APV-');
+  await m.tick();
+  await m.pick('[data-role="apv-all-pdf"]').on.click();
+  ok(n <= 3 && s.printed.length === 1 && s.printed[0].includes('有 1 張事由讀不到，搜尋結果可能不完整') && noteOf(m) === missing(1), '讀事由出錯：算讀不到、照樣出檔並註明、不一直重讀', { n, note: noteOf(m) });
+  s.restore();
+  m.unmount();
+}
+
+// ── 費用歸屬單位算出來是空的 → 退回送件人單位（清單、CSV、列印、月份彙整同一支） ──
+{
+  const f = form(at(2026, 12, 3), 100, 'done', { cost_unit: {} });
+  eq(lib.formUnit(f), '測試光復店', '歸屬單位是空物件 → 送件人單位');
+  eq(lib.monthSummary([f]).units, ['測試光復店'], '空物件：月份彙整的欄');
+  eq(csvRows(lib.mineCsv([f], [f], '').slice(1))[1][1], '測試光復店', '空物件：CSV 單位欄');
+  ok(minePrintHtml([f], [f], { month: '', unit: '', type: '', status: '', q: '', name: '', now: 1 }, esc).includes('<td class="k">測試光復店</td>'), '空物件：列印頁單位欄');
+  eq(passPick(f, { type: '', unit: '測試光復店' }, lib.formUnit), true, '空物件：用送件人單位篩得到');
+}
+
+// ── 清單重讀失敗後：背景補讀回來只進快取，不可蓋掉錯誤畫面（2026-12-31 外部審查） ──
+/** lazy() 再包一層：down.on＝清單讀取失敗（apvGet 照舊由測試決定何時回） */
+function flaky(forms) {
+  const l = lazy(forms, paperDesc(forms));
+  const down = { on: false };
+  const api = { call: (...a) => (down.on && a[1] === 'apvMine' ? Promise.resolve({ ok: false, error: 'server' }) : l.api.call(...a)) };
+  const m = mountWith(mountMine, forms, { api });
+  const screen = () => [m.list().includes('data-role="apv-error"'), m.heads(), m.pick('[data-role="apv-top"]').hidden];
+  return { l, m, down, screen };
+}
+const back = ['2026-12・2 張・小計 1,000 元（另有作廢／退回／撤回 3 張不計入）', '2026-11・1 張・小計 7 元'];
+const msTotal = (m) => text((/data-role="apv-ms-total">([\s\S]*?)<\/tr>/.exec(m.pick('[data-role="apv-ms-body"]').innerHTML) || [])[1] || '');
+{
+  const { l, m, down, screen } = flaky(paper());
+  await m.tick();
+  m.search('測試紙杯');
+  down.on = true;
+  await m.chip('');
+  eq(screen(), [true, [], true], '搜尋中清單重讀失敗：錯誤訊息、沒有小計與彙整表');
+  await l.drain();
+  eq(screen(), [true, [], true], '★重讀失敗後事由回應全部回來：錯誤訊息仍在、沒有分段小計、沒有彙整表');
+  down.on = false;
+  await m.chip('');
+  await l.drain();
+  eq([screen(), noteOf(m)], [[false, back, false], ''], '之後重讀成功：清單、小計、彙整表恢復');
+  ok(msTotal(m).includes('3 張 1,007 元'), '之後重讀成功：彙整表數字正確', msTotal(m));
+  m.unmount();
+}
+{
+  const { l, m, down } = flaky(paper());
+  await m.tick();
+  down.on = true;
+  await m.chip('');
+  m.search('測試紙杯');
+  eq([l.asked.length, noteOf(m)], [0, missing(7)], '★重讀失敗後打字：不發新的 apvGet，提示不出現「讀取中」的怪數字');
+  down.on = false;
+  await m.chip('');
+  eq([l.asked.length, noteOf(m)], [3, loading(0, 7)], '之後重讀成功：補讀照常開始');
+  await l.drain();
+  eq([l.asked.length, noteOf(m), m.heads()], [7, '', back], '補讀完成：小計正確');
+  ok(msTotal(m).includes('3 張 1,007 元'), '補讀完成：彙整表數字正確', msTotal(m));
+  m.unmount();
+}
+
+// ── CSV：滿 200 張又有事由讀不到 → 讀不到的註記在第一行 ──
+{
+  const full = Array.from({ length: lib.LIST_CAP }, () => form(at(2026, 12, 10), 1));
+  eq(csvRows(lib.mineCsv(full, full, '只載入最近 200 張', '有 1 張事由讀不到').slice(1)).slice(0, 2), [['有 1 張事由讀不到'], ['只載入最近 200 張']], 'CSV：事由讀不到在第一行、上限提示在第二行');
+}
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);

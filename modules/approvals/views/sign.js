@@ -12,18 +12,20 @@ import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
 import { typeTag } from '../cards.js';
 import { domOf } from '../widgets.js';
-import { money, errText, visibleActions, costText } from '../lib.js';
+import { money, errText, visibleActions, costText, refreshBadges } from '../lib.js';
 
 const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0);
 
 // ── 一鍵核定 ──────────────────────────────────────────
 const hasAct = (f, act) => visibleActions(f, 'sign').some((a) => a.act === act);
-export const approvable = (forms) => forms.filter((f) => hasAct(f, 'approve'));
-export const needSign = (forms) => forms.filter((f) => hasAct(f, 'sign') && !hasAct(f, 'approve'));
-/** 勾選的單 → 要送的快照（只留 id／rev／step，之後清單重讀也不影響）；同一張只留一次 */
+/** 同一單號只留第一張：確認清單的張數、金額、實際送出才會是同一份 */
+const once = (fs) => fs.filter((f, i) => fs.findIndex((x) => x.id === f.id) === i);
+/** 有「本人簽名」動作的單一律不列入一鍵核定（後端目前不會同時給核准與簽名，這是保險） */
+export const approvable = (forms) => once(forms.filter((f) => hasAct(f, 'approve') && !hasAct(f, 'sign')));
+export const needSign = (forms) => once(forms.filter((f) => hasAct(f, 'sign')));
+/** 勾選的單 → 要送的快照（只留 id／rev／step，之後清單重讀也不影響） */
 export function pickItems(forms, checked) {
-  const seen = new Set();
-  return approvable(forms).filter((f) => checked.has(f.id) && !seen.has(f.id) && seen.add(f.id)).map((f) => ({ id: f.id, rev: f.rev, step: f.step }));
+  return approvable(forms).filter((f) => checked.has(f.id)).map((f) => ({ id: f.id, rev: f.rev, step: f.step }));
 }
 export function totalText(forms) {
   const withAmt = forms.filter((f) => typeof f.amount === 'number');
@@ -74,19 +76,22 @@ export function summaryHtml(res, esc) {
 const OC_CSS = `
 .apv-oc-btn{white-space:nowrap}
 @media (max-width: 860px){.apv-oc-btn{flex:1 1 100%}}
+/* 中間寬度的明細面板固定蓋在右邊 360px（list-view.js）：面板開著時工具列讓出同樣寬度，按鈕往左排、不被蓋住 */
+@media (min-width: 861px) and (max-width: 1339px){.apl-root[data-scope="sign"][data-panel="1"] .apl-bar{padding-right:360px}}
 .apv-oc{color:var(--ink)}
 .apv-oc p{margin:0}
 .apv-oc ul{margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere}
-.apv-oc-row{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:10px 0;border-bottom:1px solid var(--hairline, var(--line));cursor:pointer}
+.apv-oc-row{display:flex;align-items:flex-start;flex-wrap:wrap;gap:3px 12px;min-height:44px;padding:10px 0;border-bottom:1px solid var(--hairline, var(--line));cursor:pointer}
 .apv-oc-row input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--brand);scroll-margin:8px 0 56px}
 .apv-oc-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .apv-oc-main small{color:var(--muted);font-size:calc(13px * var(--fz))}
+.apv-oc-why{flex:0 0 100%;box-sizing:border-box;padding-left:34px;font-size:calc(13px * var(--fz));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .apv-oc-main b{white-space:nowrap}
 .apv-oc-amt{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .apv-oc-total{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;font-weight:700;box-shadow:0 4px 0 var(--card)}
 .apv-oc-bad{color:var(--danger)}`;
 
-export function confirmHtml(forms, skipped, esc, filtered) {
+export function confirmHtml(forms, skipped, esc, filtered, why = () => '—') {
   const rows = forms.map((f) => {
     const who = f.sender ? [f.sender.name, f.sender.unit_name].filter(Boolean).join('・') : '';
     const more = [f.subject && f.subject.name ? `對象：${f.subject.name}` : '', f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).join('　');
@@ -94,6 +99,7 @@ export function confirmHtml(forms, skipped, esc, filtered) {
       <input type="checkbox" value="${esc(f.id)}" checked>
       <span class="apv-oc-main"><span>${typeTag(f.type, esc)} <b>${esc(f.id)}</b></span><small>${esc(who)}</small>${more ? `<small>${esc(more)}</small>` : ''}${f.warn_n > 0 ? `<span><span class="tag tag-warn">有 ${esc(f.warn_n)} 項要注意</span></span>` : ''}</span>
       <b class="apv-oc-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</b>
+      <small class="apv-oc-why">事由：<span data-role="apv-oc-why" data-id="${esc(f.id)}">${esc(why(f))}</span></small>
     </label>`;
   }).join('');
   return `<div class="apv-oc" data-role="apv-oc-confirm"><style>${OC_CSS}</style>
@@ -104,12 +110,14 @@ export function confirmHtml(forms, skipped, esc, filtered) {
   </div>`;
 }
 
-/** 確認清單 → 逐張送 → 重讀清單＋摘要。forms＝清單上看得到的單；env: {filtered, isAlive(), setLeave(fn), refresh()} */
+/** 確認清單 → 逐張送 → 重讀清單＋摘要。forms＝清單上看得到的單；env: {filtered, isAlive(), setLeave(fn), refresh(), view（list-view 給 bar.bind 的那組：loaded、loadReasons、printReason）} */
 async function oneClick(ctx, forms, env) {
   const esc = ctx.fmt.esc;
   const list = approvable(forms);
   if (!list.length) return;
-  const body = domOf(confirmHtml(list, needSign(forms).length, esc, env.filtered));
+  // 事由（跟清單卡片同一個取法）：讀過的直接帶，沒讀過的開框後補讀。沒寫事由時卡片拿單號頂著，這裡單號已經列了，寫「—」
+  const why = (f) => { const t = env.view.printReason(f); return t && t !== f.id ? t : ''; };
+  const body = domOf(confirmHtml(list, needSign(forms).length, esc, env.filtered, (f) => why(f) || '讀取中…'));
   const answer = ctx.ui.dialog({ title: '一鍵核定', body, actions: [
     { label: '取消', value: null, variant: 'secondary' }, { label: `確認核定 ${list.length} 張`, value: 'ok', variant: 'primary' }] });
   const okBtn = body.closest('.dialog').querySelector('.dialog-actions .btn-primary');
@@ -138,7 +146,16 @@ async function oneClick(ctx, forms, env) {
   env.setLeave(leave);
   window.addEventListener('hashchange', leave);
   window.addEventListener('keydown', onTab, true);
+  // 事由一張一張補（併發、快取走清單那套），不擋按鈕；只改畫面上的字，要送哪幾張早在 list 定好了。
+  // 只認清單現在那一版（loaded 取最後一筆）：清單中途重讀、單子不在了就停，免得一直重讀
+  let asking = true;
+  list.forEach(async (f) => {
+    await env.view.loadReasons(() => (asking ? env.view.loaded().filter((x) => x.id === f.id).slice(-1) : []), () => {});
+    const cell = Array.from(body.querySelectorAll('[data-role="apv-oc-why"]')).find((x) => x.getAttribute('data-id') === f.id);
+    if (cell) cell.textContent = why(f) || '—';
+  });
   const choice = await answer;
+  asking = false;
   window.removeEventListener('keydown', onTab, true);
   window.removeEventListener('hashchange', leave);
   env.setLeave(null);
@@ -164,6 +181,7 @@ async function oneClick(ctx, forms, env) {
   box.close(null);
   if (env.isAlive()) env.refresh();   // 跟單張核准一樣重讀清單（不等它讀完，摘要先出來）
   if (res.dryrun) { ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
+  refreshBadges(ctx);   // 成功、部分失敗、中途停下都重算一次；放在清單重讀送出之後，清單不會被併批拖住
   await ctx.ui.dialog({ title: '一鍵核定結果', body: domOf(`<style>${OC_CSS}</style>${summaryHtml(res, esc)}`), actions: [{ label: '知道了', value: null, variant: 'primary' }] });
 }
 
@@ -187,13 +205,13 @@ export function mountSign(el, ctx) {
     bar: {
       html: () => '',
       right: () => `<style>${OC_CSS}</style><button type="button" class="btn btn-primary apv-oc-btn" data-role="apv-oneclick" hidden>一鍵核定</button>`,
-      bind: (bar, reload) => {
+      bind: (bar, reload, view) => {
         btn = bar.querySelector('[data-role="apv-oneclick"]');
         btn.addEventListener('click', async () => {
           if (btn.disabled) return;
           btn.disabled = true;
           try {
-            await oneClick(ctx, shown.slice(), { filtered: shown.length < loadedCount, isAlive: () => alive, setLeave: (fn) => { closeConfirm = fn; }, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
+            await oneClick(ctx, shown.slice(), { view, filtered: shown.length < loadedCount,isAlive: () => alive, setLeave: (fn) => { closeConfirm = fn; }, refresh: () => { if (panelHost) panelHost.close(); reload(); } });
           } finally { btn.disabled = false; }
         });
       }

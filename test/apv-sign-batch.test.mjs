@@ -199,5 +199,195 @@ s.el.querySelector('#apl-q').on.input({ target: { value: '' } });
 ok(s.btn.hidden === false, '清掉搜尋 → 按鈕回來');
 s.unmount();
 
+// 核准與親簽同時為真（後端目前互斥，保險）：不送、算進親簽排除張數
+const both = [form('B1', { decide: true, sign: true }), form('B2', { decide: true })];
+ok(eq(approvable(both).map((x) => x.id), ['B2']) && eq(needSign(both).map((x) => x.id), ['B1']), '有親簽動作的單不列入一鍵核定、算親簽張數', { a: approvable(both).map((x) => x.id), n: needSign(both).map((x) => x.id) });
+ok(eq(pickItems(both, new Set(['B1', 'B2'])).map((x) => x.id), ['B2']), '有親簽動作的單就算被勾到也不送');
+
+// 同一單號重複出現：確認框的張數、金額、親簽張數與實際送出一致
+{
+  const dup = [form('D1', { decide: true }), form('D1', { decide: true }), form('D2', { sign: true }), form('D2', { sign: true })];
+  const sent = [], dialogs = [];
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: async (_m, action, p) => { if (action === 'apvTodo') return { ok: true, data: { sign: dup, handle: [], exception: [] } }; if (action === 'apvDecide') sent.push(p.id); return { ok: true, data: {} }; } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  await el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+  const html = dialogs[0].body.innerHTML;
+  const total = (/data-role="apv-oc-total">([^<]*)/.exec(html) || [])[1];
+  ok((html.match(/type="checkbox"/g) || []).length === 1 && total === '已選 1 張・金額合計 NT$ 100', '重複單號：確認清單只列一次、金額只算一次', total);
+  ok(dialogs[0].actions[1].label === '確認核定 1 張' && html.includes('另有 1 張需要親自簽名') && eq(sent, ['D1']), '重複單號：按鈕張數、親簽張數、實際送出一致', { label: dialogs[0].actions[1].label, sent });
+  unmount();
+}
+
+// 事由補讀中按一鍵核定：只列、只送按下當時畫面上的單；選好的種類不會因為暫時沒讀到而被清掉
+{
+  const sent = [], dialogs = [], asked = [], waiting = [];
+  let press = null;
+  const forms = [form('P1', { decide: true }), form('P2', { decide: true }), form('P3', { decide: true }, { type: 'unitpay' })];
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: (_m, action, p) => {
+      if (action === 'apvTodo') return Promise.resolve({ ok: true, data: { sign: forms, handle: [], exception: [] } });
+      if (action === 'apvGet') { asked.push(p.id); return new Promise((res) => waiting.push(() => res({ ok: true, data: { form: { body: { desc: '測試紙杯' } }, events: [] } }))); }
+      sent.push(p.id);
+      return Promise.resolve({ ok: true, data: {} });
+    } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = o.title === '一鍵核定' ? new Promise((res) => { press = res; }) : Promise.resolve(null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  const btn = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]');
+  el.querySelector('#apl-type').on.change({ target: { value: 'advance' } });
+  el.querySelector('#apl-q').on.input({ target: { value: '紙杯' } });
+  ok(eq(asked, ['P1', 'P2']) && btn.hidden === true, '待我簽打搜尋字：只補讀篩選範圍內的單；還沒讀到＝沒有按鈕', { asked, hidden: btn.hidden });
+  waiting.shift()(); await tick();
+  ok(btn.hidden === false, '讀到第一張 → 按鈕出現');
+  const clicking = btn.on.click();
+  waiting.shift()(); await tick();   // 確認框開著時第二張讀到
+  press('ok'); await clicking;
+  const html = dialogs[0].body.innerHTML;
+  ok(eq(sent, ['P1']) && html.includes('data-id="P1"') && !html.includes('data-id="P2"'), '補讀中按下：只送按下當時畫面上的單', sent);
+  ok(el.querySelector('#apl-type').value === 'advance' && !asked.includes('P3'), '種類篩選還在，別的種類沒被放進來', { type: el.querySelector('#apl-type').value, asked });
+  unmount();
+}
+
+// 確認框列出每張單的事由（清單不帶事由 → 開框時用清單那套 loadReasons 補讀）
+{
+  const h = confirmHtml([F[0]], 0, esc, false, () => '<script>alert(1)</script>');
+  ok(h.includes('data-role="apv-oc-why"') && !h.includes('<script>') && h.includes('&lt;script&gt;'), '確認清單有事由、有跳脫', h);
+}
+{
+  const sent = [], dialogs = [], waiting = new Map();
+  let press = null, whys = null;
+  const forms = ['W1', 'W2', 'W3'].map((id) => form(id, { decide: true }));
+  const make = globalThis.document.createElement;
+  globalThis.document.createElement = () => {
+    const d = make();
+    const plain = d.querySelectorAll;
+    d.querySelectorAll = (sel) => {
+      if (sel !== '[data-role="apv-oc-why"]') return plain(sel);
+      if (!whys) whys = [...d.innerHTML.matchAll(/data-role="apv-oc-why" data-id="([^"]*)">([^<]*)</g)].map((m) => ({ id: m[1], textContent: m[2], getAttribute: () => m[1] }));
+      return whys;
+    };
+    return d;
+  };
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: (_m, action, p) => {
+      if (action === 'apvTodo') return Promise.resolve({ ok: true, data: { sign: forms, handle: [], exception: [] } });
+      if (action === 'apvGet') return new Promise((res) => waiting.set(p.id, res));
+      sent.push(p.id);
+      return Promise.resolve({ ok: true, data: {} });
+    } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = o.title === '一鍵核定' ? new Promise((res) => { press = res; }) : Promise.resolve(null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  const clicking = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+  const texts = () => (whys || []).map((x) => x.textContent);
+  ok(dialogs.length === 1 && (dialogs[0].body.innerHTML.match(/讀取中…/g) || []).length === 3, '補讀中：確認框先出來、每張顯示「讀取中…」');
+  ok(eq([...waiting.keys()], ['W1', 'W2', 'W3']), '開確認框時補讀清單裡還沒讀到的單', [...waiting.keys()]);
+  waiting.get('W2')({ ok: false, error: 'Failed to fetch' }); await tick();
+  ok(eq(texts(), ['讀取中…', '—', '讀取中…']), '讀不到的那張顯示「—」，其他還在讀', texts());
+  waiting.get('W1')({ ok: true, data: { form: { body: { desc: '<script>x</script>測試紙杯' } }, events: [] } }); await tick();
+  ok(texts()[0] === '<script>x</script>測試紙杯', '讀到就填上（用 textContent 填，不當 HTML）', texts());
+  waiting.get('W3')({ ok: true, data: { form: { body: {} }, events: [] } }); await tick();
+  ok(texts()[2] === '—', '單子沒寫事由：顯示「—」（不重複印單號）', texts());
+  press('ok'); await clicking;
+  ok(eq(sent, ['W1', 'W2', 'W3']), '事由晚到、讀不到，都不改變送出的單', sent);
+  globalThis.document.createElement = make;
+  unmount();
+}
+
+// 做完會改變待簽數字的動作 → 叫一次 ctx.refreshBadges（舊殼沒有這個方法也照常）
+{
+  async function once(decide, refresh, act) {
+    const sent = [], titles = [];
+    let calls = 0;
+    const forms = ['R1', 'R2'].map((id) => form(id, { decide: true }));
+    const ctx = { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+      api: { call: async (_m, action, p) => {
+        if (action === 'apvTodo') return { ok: true, data: { sign: forms, handle: [], exception: [] } };
+        if (action === 'apvDecide') { sent.push(p.id); return decide(p.id); }
+        return { ok: false, error: 'x' };
+      } },
+      ui: { toast() {}, loading() {}, confirm: async () => true, dialog: (o) => { titles.push(o.title); const a = Promise.resolve(o.title === '一鍵核定' ? 'ok' : null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } };
+    if (refresh !== 'none') ctx.refreshBadges = () => { calls++; if (refresh === 'throw') throw new Error('boom'); };
+    if (act === 'reject') ctx.ui.dialog = () => Promise.resolve('ok');   // 退回原因框按「退回」
+    const el = node();
+    const unmount = mountSign(el, ctx);
+    await tick();
+    let error = null;
+    try {
+      if (act) {
+        await el.querySelector('.apl-root').on.click({ target: { closest: (sel) => (sel === '[data-act]' ? { disabled: false, getAttribute: () => act, closest: () => ({ getAttribute: () => 'R1' }) } : null) } });
+      } else await el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]').on.click();
+    } catch (e) { error = String(e); }
+    unmount();
+    return { calls, sent, titles, error };
+  }
+  const good = () => ({ ok: true, data: {} });
+  let r = await once(good);
+  ok(r.calls === 1 && r.sent.length === 2, '一鍵核定全部成功：重算待簽數字一次', r);
+  r = await once((id) => (id === 'R1' ? { ok: false, error: 'conflict' } : good()));
+  ok(r.calls === 1 && r.sent.length === 2, '一鍵核定部分失敗：一次', r);
+  r = await once(() => ({ ok: false, error: 'Failed to fetch' }));
+  ok(r.calls === 1 && r.sent.length === 1, '一鍵核定中途停下：一次', r);
+  r = await once(good, 'none');
+  ok(!r.error && r.titles.includes('一鍵核定結果'), '舊殼沒有 refreshBadges：不出錯、摘要照出', r);
+  r = await once(good, 'throw');
+  ok(!r.error && r.titles.includes('一鍵核定結果'), 'refreshBadges 丟例外也不影響摘要', r);
+  r = await once(good, 'ok', 'approve');
+  ok(r.calls === 1 && eq(r.sent, ['R1']), '單張核准成功：一次', r);
+  r = await once(() => ({ ok: false, error: 'forbidden' }), 'ok', 'approve');
+  ok(r.calls === 0 && r.sent.length === 1, '單張核准沒成功（清單不重讀）：不叫', r);
+  r = await once(good, 'none', 'approve');
+  ok(!r.error && eq(r.sent, ['R1']), '舊殼單張核准：不出錯', r);
+  r = await once(() => ({ ok: true, dryrun: true, data: { dryRun: true } }));
+  ok(r.calls === 0 && r.sent.length === 1, '一鍵核定試跑模式（沒有真的送出）：不叫', r);
+  const make = globalThis.document.createElement;
+  globalThis.document.createElement = () => { const d = make(); d.querySelector('#apv-reason').value = '測試原因'; return d; };
+  r = await once(good, 'ok', 'reject');
+  ok(r.calls === 1 && eq(r.sent, ['R1']), '單張退回成功：一次', r);
+
+  // refreshBadges 回 rejected promise：不可變成 unhandledRejection
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled++; };
+  process.on('unhandledRejection', onUnhandled);
+  const { refreshBadges } = await import('../modules/approvals/lib.js');
+  refreshBadges({ refreshBadges: () => Promise.reject(new Error('boom')) });
+  await tick(); await tick();
+  ok(unhandled === 0, 'refreshBadges 回 rejected promise：不產生 unhandledRejection', unhandled);
+  process.off('unhandledRejection', onUnhandled);
+
+  // 月底代墊彙整的核准、退回、重新送簽（待簽數字含月底彙整）
+  const { mountMonthly } = await import('../modules/approvals/monthly.js');
+  const list = { id: 'M1', month: '2026-12', count: 1, total: 100, rev: 1, step: 0, status: 'signing', can: { decide: true } };
+  async function monthly(act, withHost, answer = { ok: true, data: {} }) {
+    const order = [];
+    let panel = null;
+    const slot = node();
+    const ctx = { fmt: { esc, date: () => '2026-12-31', datetime: () => '2026-12-31 10:00' }, nav() {}, refreshBadges: () => order.push('badge'),
+      api: { call: async (_m, action) => { if (action !== 'apvAdvMonthlyGet') order.push(action); return answer; } },
+      ui: { toast() {}, loading() {}, confirm: async () => true, dialog: async () => 'ok' } };
+    const host = withHost ? { open: (_k, o) => { panel = o; }, close() {}, setExtra() {}, busy() {} } : null;
+    const mon = mountMonthly(slot, ctx, { scope: 'sign', title: '月底代墊彙整', host, onChanged: async () => { order.push('reload'); } });
+    mon.set([list], true);
+    const card = { getAttribute: () => 'M1' };
+    const btn = { disabled: false, getAttribute: () => act, closest: () => card };
+    const target = { closest: (sel) => (sel === '[data-mact]' ? btn : sel === '[data-role="apv-monthly-card"]' ? card : null) };
+    if (withHost) { await slot.on.click({ target }); await panel.onClick({ target }); } else await slot.on.click({ target });
+    mon.unmount();
+    return order;
+  }
+  for (const [act, action, name] of [['approve', 'apvAdvMonthlyDecide', '核准'], ['reject', 'apvAdvMonthlyDecide', '退回'], ['resend', 'apvAdvMonthlyResend', '重新送簽']]) {
+    for (const withHost of [true, false]) {
+      const o = await monthly(act, withHost);
+      ok(eq(o, [action, 'reload', 'badge']), `月底彙整${name}（${withHost ? '面板' : '卡片'}）：清單重讀後重算待簽數字一次`, o);
+    }
+  }
+  const o = await monthly('approve', true, { ok: false, error: 'forbidden' });
+  ok(eq(o, ['apvAdvMonthlyDecide']), '月底彙整沒成功：不叫', o);
+  globalThis.document.createElement = make;
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
