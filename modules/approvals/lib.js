@@ -521,7 +521,7 @@ export const taipeiTime = (ms) => `${taipeiDate(ms)} ${taipeiIso(ms).slice(11, 1
 /** 這張單算哪個月（送件月份 YYYY-MM，同後端 apvMonth_） */
 export const formMonth = (f) => taipeiIso(f.created_at).slice(0, 7);
 /** 這張單算哪個單位：有費用歸屬單位就用它（品牌・單位），沒有才用送件人單位 */
-export const formUnit = (f) => (f.cost_unit ? unitLabel(f.cost_unit) : (f.sender && f.sender.unit_name) || '');
+export const formUnit = (f) => unitLabel(f.cost_unit) || (f.sender && f.sender.unit_name) || '';
 
 /** 依月份分段（新到舊，日期不明排最後）。shown＝篩選後要列的單、loaded＝後端這次回的全部（判斷有沒有碰到 200 張上限） */
 export function monthGroups(shown, loaded) {
@@ -559,8 +559,9 @@ export function monthSummary(shown) {
 }
 
 /** 「我的單」匯出 CSV 的全文（UTF-8 BOM；儲存格跳脫與公式中和沿用 csvCell） */
-export function mineCsv(shown, loaded, capNote) {
-  const rows = loaded.length >= LIST_CAP ? [[capNote]] : [];
+export function mineCsv(shown, loaded, capNote, note) {
+  const rows = note ? [[note]] : [];
+  if (loaded.length >= LIST_CAP) rows.push([capNote]);
   rows.push(['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數']);
   monthGroups(shown, loaded).forEach((g) => {
     // 月份寫成「2026年12月」：寫 2026-12 的話 Excel 會自動轉成日期
@@ -653,6 +654,14 @@ export function rateToC(text) {
   if (!m) return null;
   const n = Number(m[1] + (m[2] || '').padEnd(2, '0'));
   return n >= 1 && n <= 10000 ? n : null;
+}
+
+/** 做完會改變待簽數字的動作後，請殼重算（ctx.refreshBadges）。舊殼快取沒有這個方法就算了；不等它，失敗不影響原本流程 */
+export function refreshBadges(ctx) {
+  try {
+    const p = typeof ctx.refreshBadges === 'function' ? ctx.refreshBadges() : null;
+    if (p && typeof p.then === 'function') p.then(null, () => {});
+  } catch (e) { console.error('[approvals] 重算待簽數字失敗', e); }
 }
 
 /** 送單前的一行預告：「區經理 → 營運總監（目前沒有人，略過）」。只有新規則（route.matrix）才有；steps 沒東西回空字串 */

@@ -350,6 +350,9 @@ const fmt = { datetime, esc };
   const al = await approvalsIndex.alerts(ctx);
   ok(calls[0][0] === 'approvals' && calls[0][1] === 'apvTodo' && al.length === 2 && al[0].level === 'error', 'alerts() 呼叫 apvTodo 並依卡關給紅色', al);
   ok(await approvalsIndex.badge(ctx) === 3, 'badge() = 待我簽＋待我辦');
+  const badgeOf = (r) => approvalsIndex.badge({ api: { call: async () => r } });
+  ok(await badgeOf({ ok: true, data: { sign: [], handle: [], exception: [{}] } }) === 0, '管理者簽完了、只剩「找不到簽核人」：回 0（提醒還有項目，回 null 的話側欄舊數字清不掉）');
+  ok(await badgeOf({ ok: true, data: { sign: [], handle: [], exception: [] } }) === null && await badgeOf({ ok: false, error: 'x' }) === null, '什麼都沒有、讀不到：照舊回 null');
   ok(await approvalsIndex.alerts({ api: { call: async () => ({ ok: false, error: 'x' }) } }) === null, '後端失敗 → null（首頁顯示暫時讀不到，不壞）');
 }
 
