@@ -3449,12 +3449,12 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     const still = at(x, A); if (st === 'pending') x.sb.clockOutboxClaim_(nowT(5)); finish(x, ja);
     syncA(x, true, 6); const d1 = x.sb.clockDailyApply_(dayT(1)); const sentOff = x.sb.clockOutboxClaim_(nowT(3000)).data.jobs.filter((j) => j.kind === 'deactivate'); x.sb.clockDailyApply_(dayT(2));
     const m = mapOf(x, x.emp, A).find((q) => q.emp_id === 'E30');
-    ok(back.length === 2 && jobById(x, ja).state === 'done' && still.includes('confirmed') && m.state === 'confirmed' && m.roster_active === 'TRUE' && !d1.data.rejected_jobs.length && !sentOff.length && !offs() && (k === '每日重算' ? homes(x).length === A.length : homes(x) === (k === '沒改主店' ? A : B)), label + ' → 仍生效、在職，隔日對帳不開停用單', { still, maps: mapOf(x, x.emp), d1: d1.data });
+    ok(back.length === 2 && (jobById(x, ja) || {}).state === 'done' && still.includes('confirmed') && m.state === 'confirmed' && m.roster_active === 'TRUE' && !d1.data.rejected_jobs.length && !sentOff.length && !offs() && (k === '每日重算' ? homes(x).length === A.length : homes(x) === (k === '沒改主店' ? A : B)), label + ' → 仍生效、在職，隔日對帳不開停用單', { still, maps: mapOf(x, x.emp), d1: d1.data });
   })));
   (() => {   // 恢復單取消 → 不永遠卡著
     const x = auto2(); active(x); claim(x); jobs(x).filter((j) => j.kind === 'deactivate').forEach((j) => finish(x, j.job_id)); post(x.sb, 'staffReinstate', { emp_no: x.emp, accounts: [{ store_code: A, emp_id: 'E30' }] }, x.tok);
-    const ja = lastJob(x, 'reactivate').job_id; claim(x); fail(x, ja); setHomeTo(x, B); post(x.sb, 'clockOutboxCancel', { job_id: ja }, x.tok); syncA(x, false, 4);
-    ok(jobById(x, ja).state === 'cancelled' && at(x, A).includes('E30 support rejected'), 'OH 恢復單失敗後總部取消 → 下次同步照舊退回', mapOf(x, x.emp));
+    const ja = (lastJob(x, 'reactivate') || {}).job_id; claim(x); fail(x, ja); setHomeTo(x, B); post(x.sb, 'clockOutboxCancel', { job_id: ja }, x.tok); syncA(x, false, 4);
+    ok((jobById(x, ja) || {}).state === 'cancelled' && at(x, A).includes('E30 support rejected'), 'OH 恢復單失敗後總部取消 → 下次同步照舊退回', mapOf(x, x.emp));
   })();
   // 排班頁新增（店裡的人按的）：退回過的帳號晚回填 → 不自動接成主店；一般退回照舊接
   (() => {
