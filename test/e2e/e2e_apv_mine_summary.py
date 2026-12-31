@@ -4,7 +4,7 @@
 
 ① 1280：預設展開；格子與總計對得上 mock（作廢、退回、撤回不算、台北 12/1 凌晨算 12 月、歸屬單位「品牌・單位」另一欄），
    跟下面各月分段小計同數字、同單位名稱 → 月份／單位／種類／狀態／搜尋篩選跟著變、不被收起 → 「待我簽」沒有這張表。
-② 手機 390：預設收起；點開後搜尋重畫不會又收起；欄多時框內橫向捲、整頁不撐寬（含 320／375、特大字）。
+② 手機 390：預設收起；點開後搜尋重畫不會又收起；各列等高、不計入改在表格下方一行（不用橫向捲）；欄多時框內橫向捲、整頁不撐寬（含 320／375、特大字）。
 截圖存 APV_MS_SHOTS（預設系統暫存資料夾的 shots-apv-mine-summary，不進 repo）。
 """
 import datetime
@@ -110,6 +110,8 @@ def main():
                     check(months == ['2026-12', '2026-11'], '★月份列由新到舊：%s' % months)
                     unit_total = flat(page.locator(TOTAL + ' > *').nth(head.index(BEITUN)))
                     check(unit_total == '2 張 1,500 元', '★北屯店欄合計＝2 張 1,500 元：%s' % unit_total)
+                    line = page.locator(BOX + ' [data-role="apv-ms-excluded"]')
+                    check(not line.is_visible() and page.locator(TOTAL + ' small').is_visible(), '★1280：加註在格子裡，表格下方那行不顯示')
                     shot(page, 'mine-summary-1280')
                     page.select_option('#apl-type', 'advance')
                     total = flat(page.locator(TOTAL + ' > *').last)
@@ -142,6 +144,16 @@ def main():
                     page.click(BOX + ' > summary')
                     page.fill('#apl-q', '測試主管')   # 搜送件人（事由是捲到才讀，不能拿來搜）
                     check(is_open(page), '390：點開後搜尋重畫，仍展開')
+                    shown = page.locator(BOX + ' small').evaluate_all('els => els.filter(e => e.getClientRects().length).length')
+                    check(shown == 0, '★390：格子裡的加註不顯示（還看得到 %d 個）' % shown)
+                    heights = page.locator(BOX + ' tbody tr').evaluate_all('els => els.map(e => e.getBoundingClientRect().height)')
+                    check(len(heights) == 3 and max(heights) - min(heights) <= 1, '★390：各月份列與合計列等高：%s' % heights)
+                    line = page.locator(BOX + ' [data-role="apv-ms-excluded"]')
+                    text = flat(line)
+                    check(text == '不計入：2026-12 有 2 張（作廢、退回、撤回）', '★390：表格下方列出不計入張數：%s' % text)
+                    at = line.bounding_box()
+                    inside = line.evaluate('e => !e.closest(".table-wrap")')
+                    check(inside and at['x'] >= 0 and at['x'] + at['width'] <= width, '★390：那一行在捲動框外、不用橫向捲就看得到：%s' % at)
                     wrap = page.locator(BOX + ' .table-wrap').evaluate('e => [e.scrollWidth, e.clientWidth]')
                     check(wrap[0] > wrap[1], '390：欄多時框內可橫向捲：%s' % wrap)
                     over = page.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
