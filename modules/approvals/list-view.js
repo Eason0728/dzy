@@ -313,17 +313,18 @@ export function mountCardList(el, ctx, cfg) {
   const rowNode = (id) => Array.from(el.querySelectorAll('[data-role="apv-card"]')).find((n) => n.getAttribute('data-id') === id) || null;
 
   // ── 篩選（前端對已載入的清單過濾） ──
-  const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };   // 畫面顯示與搜尋共用
   const matches = (f, skip) => {
     if (!passPick(f, state, unitOf, cfg.monthOf, skip)) return false;
     if (state.q) {
-      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, reasonOf(f), typeof f.amount === 'number' ? String(f.amount) : '']
+      const r = reasons.get(f.id);
+      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, r && r.rev === f.rev ? r.text : '', typeof f.amount === 'number' ? String(f.amount) : '']
         .filter(Boolean).join('\n').toLowerCase();
       if (hay.indexOf(state.q.toLowerCase()) === -1) return false;
     }
     return true;
   };
   const allForms = () => secs.reduce((a, s) => a.concat(s.forms), []);
+  const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
   const gotReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev && !r.miss; };
   /** 匯出用：把這幾張還沒讀到的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開 */
   function loadReasons(list, onProgress) {

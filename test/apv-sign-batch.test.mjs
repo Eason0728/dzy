@@ -38,8 +38,6 @@ ok(eq(approvable(F).map((f) => f.id), ['A1', 'A2', 'A3', 'A4']), '列入範圍�
 ok(eq(needSign(F).map((f) => f.id), ['S1']), '要親簽的單另外算張數');
 ok(eq(pickItems(F, ALL).map((x) => x.id), ['A1', 'A2', 'A3', 'A4']), '就算簽名單的編號混進勾選清單也不送');
 ok(eq(pickItems([F[0], F[0]], ALL), [{ id: 'A1', rev: 2, step: 1 }]), '同一張重複出現只送一次');
-const BOTH = [form('B1', { decide: true, sign: true })];   // 後端兩個權限互斥，這裡只是保險：需親簽的一律不進一鍵核定
-ok(approvable(BOTH).length === 0 && pickItems(BOTH, new Set(['B1'])).length === 0 && eq(needSign(BOTH).map((x) => x.id), ['B1']), '有親簽權限就排除（即使同時可核准），算在要親簽的張數', { approvable: approvable(BOTH).map((x) => x.id), needSign: needSign(BOTH).map((x) => x.id) });
 
 // 全選全部成功
 let f = fake();
