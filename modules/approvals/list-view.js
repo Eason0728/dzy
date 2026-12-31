@@ -538,7 +538,7 @@ export function mountCardList(el, ctx, cfg) {
     if (!alive || my !== peekSeq) return;
     // 先逐張試畫：有一張畫不出來（例 candidates 不是陣列）就整批當讀取失敗，壞資料進不了下拉、種類籤、搜尋與面板，不會拖垮自己的清單
     if (r && r.ok) {
-      try { r.forms.forEach((f) => rowHtml(f, 'peek', esc, ctx.fmt, { reason: reasonOf(f), notes })); } catch (e) { r = { ok: false, error: '資料格式不對' }; }
+      try { r.forms.forEach((f) => `${f.rev}` + rowHtml(f, 'peek', esc, ctx.fmt, { reason: reasonOf(f), notes })); } catch (e) { r = { ok: false, error: '資料格式不對' }; }
     }
     const good = !!(r && r.ok);
     // 讀失敗：排隊中的事由一併拿掉記號，重試讀到後才會再讀

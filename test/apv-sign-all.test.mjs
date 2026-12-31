@@ -436,7 +436,7 @@ await attempt('E 合法的其他狀態', async () => {
 
 // F：新區某張單畫不出來 ＝ 只壞新區；自己的清單、事由補讀、摘要、一鍵核定照常
 const badRoute = () => ({ steps: [{ role: 'head', label: '店長', status: 'pending', candidates: {} }] });
-for (const [label, patch] of [['candidates 是物件', { route: badRoute() }], ['candidates 裡有 null', { route: { steps: [{ role: 'head', status: 'pending', candidates: [null] }] } }], ['送件人姓名轉不成字', { sender: { emp: 'DZY903', name: { toString: 'x' }, unit_name: '測試二店' } }]]) {
+for (const [label, patch] of [['candidates 是物件', { route: badRoute() }], ['candidates 裡有 null', { route: { steps: [{ role: 'head', status: 'pending', candidates: [null] }] } }], ['送件人姓名轉不成字', { sender: { emp: 'DZY903', name: { toString: 'x' }, unit_name: '測試二店' } }], ['版次轉不成字', { rev: { toString: 1 } }]]) {
   await attempt(`F ${label}`, async () => {
     let broken = true;
     crashes.length = 0;
