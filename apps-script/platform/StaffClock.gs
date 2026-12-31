@@ -479,7 +479,7 @@ function clkRecomputeRoles_(empNo, d, why) {
   var n = 0;
   mine.forEach(function (m) {
     var want = m.store_code === h.store ? 'home' : 'support';
-    if (m.role !== want) { m.role = want; clkMapSave_(m, d); n++; }
+    if (m.role !== want) { clkSetRole_(m, want, d); n++; }
   });
   if (n) stfLog_(s.emp, 'role_recalc', 'sync', (why || '') + ' ' + h.store + ' ' + h.by);
   return n;
@@ -546,6 +546,16 @@ function clkTakeHeldHome_(empNo, store, by, d) {
   clkAddTransferAsk_(empNo, clkPromoteHome_(clkMaps_(), empNo, store, d));
   stfLog_(empNo, 'map_confirm', by || 'system', store + ':' + m.emp_id + ' home held');
   return m;
+}
+/** 首次支援的帳號被店端停用、人還在職 → 這筆要標退回，之後不再自動加回。還是主店的不算（退回會變成沒有主店），由首頁「主店打卡被停」提醒 */
+function clkAutoDropped_(m, s) {
+  return m.state === 'confirmed' && m.source === 'auto_support' && m.role !== 'home' && m.roster_active === 'FALSE' && !!s && clkStaffStatus_(s) !== 'disabled' && !s.last;
+}
+/** 換主店時改一筆對照的主店／支援（會把別家降支援的地方都用這支）。上面那種因為是主店才留著的，降支援當下就標退回，不等下次名冊同步 */
+function clkSetRole_(m, role, d) {
+  m.role = role;
+  if (role === 'support' && m.source === 'auto_support' && m.roster_active === 'FALSE' && clkAutoDropped_(m, clkStaffByEmp_(m.emp_no))) m.state = 'rejected';
+  return clkMapSave_(m, d);
 }
 function clkMapSave_(m, d) { m.updated_at = clkNowText_(d); return clkSave_(CLK_SHEET_MAP, CLK_MAP_HEADERS, m); }
 function clkNewMap_(empNo, store, empId, role, state, source, rosterActive, by, d) {
@@ -1242,7 +1252,7 @@ function handleClockSetHome_(token, payload) {
   maps.forEach(function (m) {
     if (m.emp_no !== s.emp || m.state !== 'confirmed') return;
     var want = m.store_code === store ? 'home' : 'support';
-    if (m.role !== want) { m.role = want; clkMapSave_(m, d); changed++; }
+    if (m.role !== want) { clkSetRole_(m, want, d); changed++; }
   });
   stfLog_(s.emp, 'home_pin', a.user.id, store);
   return { ok: true, data: { emp_no: s.emp, store_code: store, pinned: true, role_changes: changed } };
@@ -1591,7 +1601,8 @@ function clkPromoteHome_(maps, empNo, keepStore, d) {
   if (!clkCanMoveHome_(maps, empNo, keepStore)) return old;
   maps.forEach(function (m) {
     if (m.emp_no === empNo && m.state === 'confirmed' && m.role === 'home' && m.store_code !== keepStore) {
-      m.role = 'support'; clkMapSave_(m, d); old.push(m.store_code);
+      clkSetRole_(m, 'support', d);
+      if (m.state === 'confirmed') old.push(m.store_code);   // 已停用而標退回的不用再問要不要停用舊店
     }
   });
   return old;
@@ -1943,7 +1954,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
         if (punch && m.last_punch !== punch) { m.last_punch = punch; changed = true; }
         if (clkApplyLineCols_(m, r)) changed = true;
         // 首次支援被 B 店主管移除：DZY 仍在職 → rejected，之後不再自動加回
-        if (!active && m.state === 'confirmed' && m.source === 'auto_support' && m.role !== 'home' && s && clkStaffStatus_(s) !== 'disabled' && !s.last) {   // 已被設成主店的不退回（會變成沒有主店），由首頁「主店打卡被停」提醒
+        if (clkAutoDropped_(m, s)) {
           m.state = 'rejected'; changed = true; summary.rejected++;
         }
         if (changed) { clkMapSave_(m, d); summary.updated++; }
@@ -2680,7 +2691,7 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
         maps.forEach(function (m) {
           if (m.emp_no !== emp || m.state === 'rejected') return;
           var want = m.store_code === store.store_code ? 'home' : 'support';
-          if (m.role !== want) { m.role = want; clkMapSave_(m, dd); flips++; }
+          if (m.role !== want) { clkSetRole_(m, want, dd); flips++; }
         });
         if (flips) stfLog_(emp, 'role_recalc', 'system', 'claim ' + store.store_code + ' unit');
       }

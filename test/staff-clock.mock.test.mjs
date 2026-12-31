@@ -3244,6 +3244,35 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     ok(at(x, A) === 'X9 support suggested、' + PEND_A && decide(x, A, 'X9', {}, x.mgr.token).code === 'dup_confirmed' && at(x, A) === 'X9 support suggested、' + PEND_A && !reviewed(x).includes('X9'), 'OH ★X9 猜測列先在、held 後到 → 店長按「對」dup_confirmed（同改動前）、對照不變', mapOf(x, x.emp));
     ok((decide(x, A, 'X9').data || {}).role === 'support', 'OH 同上 → 總部按 X9「對」照樣可以');
   })();
+  // 首次支援帳號當了主店、被店端停用：仍是唯一主店就保留；主店一改到別家，當下就轉退回（同改動前），原店店長立刻看不到。四個會換主店的地方都測
+  const MOVES = {
+    '調店': (x) => { setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, 'mzt-gf', 'mzt-js', 'tester'); },
+    '總部指定主店': (x) => post(x.sb, 'clockSetHome', { emp_no: x.emp, store_code: B }, x.tok),
+    '認領': (x) => { setStaff(x, x.emp, 'unit', 'mzt-js'); x.sb.clkAfterConfirm_(x.emp, '', 'mzt-js', 'tester'); },
+    '每日重算': (x) => { setStaff(x, x.emp, 'unit', ''); x.sb.clockDailyApply_(dayT(0)); }
+  };
+  const autoHome = (source, on) => {
+    const x = setup(); giveMap(x, x.emp, A, 'E10', 'home', { source, roster_active: 'TRUE' }); giveMap(x, x.emp, B, 'J10', 'support', { source: 'auto_support', roster_active: 'TRUE' });
+    x.sb.clockRosterApply_(A, [rosterRow('E01', '獨店長'), rosterRow('E10', '獨主甲', { active: on })], null, nowT(1));
+    return x;
+  };
+  const rowA = (x) => { const m = mapOf(x, x.emp).find((q) => q.store_code === A); return m.role + ' ' + m.state; };
+  const asksA = (x) => JSON.stringify(x.props.CLOCK_TRANSFER_ASK || '').includes(A);
+  Object.keys(MOVES).forEach((k) => {
+    const x = autoHome('auto_support', false);
+    ok(rowA(x) === 'home confirmed' && homes(x) === A, 'OH 首次支援帳號是唯一主店、被店端停用 → 保留（' + k + '前）', mapOf(x, x.emp));
+    MOVES[k](x);
+    ok(homes(x) === B && rowA(x) === 'support rejected' && !reviewed(x).includes('E10') && mgrSees(x) === '' && !asksA(x), 'OH ★' + k + '改到別家 → 停用的首次支援帳號當下轉退回、A 店長核定名單與件數都沒有他、不問調店題', { maps: mapOf(x, x.emp), sees: mgrSees(x), rev: reviewed(x) });
+    const before = JSON.stringify(mapOf(x, x.emp));
+    ok(['confirm', 'reject'].every((q) => decide(x, A, 'E10', { decision: q, emp_no: x.emp }, x.mgr.token).ok === false) && JSON.stringify(mapOf(x, x.emp)) === before, 'OH ★' + k + ' → A 店長直接呼叫被擋、對照不變', mapOf(x, x.emp));
+    [['帳號仍啟用', 'auto_support', true], ['不是首次支援', 'name_match', false]].forEach(([label, src, on]) => {
+      const y = autoHome(src, on); MOVES[k](y);
+      const stay = k === '每日重算' && on;   // 帳號還啟用：依打卡推斷主店仍是 A，每日重算不換
+      ok(homes(y) === (stay ? A : B) && rowA(y) === (stay ? 'home confirmed' : 'support confirmed'), 'OH 對照組 × ' + k + ' × ' + label + (stay ? ' → 主店不動' : ' → 照舊轉支援'), mapOf(y, y.emp));
+    });
+  });
+  // 已填離職日的人：名冊同步本來就不標退回（復職要用），換主店也一樣
+  (() => { const x = autoHome('auto_support', false); setStaff(x, x.emp, 'last_day', dayT(3)); MOVES['總部指定主店'](x); ok(homes(x) === B && rowA(x) === 'support confirmed', 'OH 對照組 × 已填離職日 → 照舊轉支援', mapOf(x, x.emp)); })();
   // 姓名猜的待確認：店長照舊
   (() => {
     const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' }); setStaff(x, x.emp, 'unit', '');
@@ -3344,6 +3373,8 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
     if ((k === 'mgrYes' || k === 'mgrNo') && heldRows.some((m) => !all.some((q) => q.emp_id === m.emp_id && q.state === 'suggested'))) out.push('店長動了只給總部的');
     if (k.indexOf('mgr') !== 0 && heldNow(x).some((id) => post(x.sb, 'clockMapList', {}, x.mgr.token).data.suggested.concat(post(x.sb, 'clockAlerts', {}, x.mgr.token).data.pending_confirm.items).some((m) => m.emp_id === id))) out.push('店長看到只給總部的');
     if (k === 'build' && all.some((m) => m.state !== 'rejected' && !prev.maps.some((q) => q.store_code === m.store_code && q.emp_id === m.emp_id) && heldRows.some((q) => q.store_code === m.store_code))) out.push('替已有只給總部帳號的人又建一列');
+    const pf = staffOf(x, x.emp);
+    if (hm && pf.status !== 'disabled' && !pf.last_day && all.some((m) => m.state === 'confirmed' && m.source === 'auto_support' && m.role === 'support' && m.roster_active === 'FALSE' && prev.maps.some((q) => q.emp_id === m.emp_id && q.store_code === m.store_code && q.role === 'home'))) out.push('停用的首次支援帳號降支援沒轉退回');
     // 帳號不遺失：做完的 add 單，帳號一定有對照列
     jobs(x).forEach((j) => { if (j.kind === 'add' && j.state === 'done' && !all.some((m) => m.store_code === j.store_code && m.emp_id === j.emp_id)) out.push('帳號遺失'); });
     return out;
