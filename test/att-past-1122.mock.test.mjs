@@ -85,6 +85,7 @@ function build(prop) {
 const identRaw = (app, sub) => { app.sb.regionCtxReset_(); const r = app.who(sub); return r.ok ? r.data : r; };
 const pastOf = (app, sub) => (identRaw(app, sub).att || {}).past_people;
 const subsOf = (rows) => (rows || []).map((x) => x.sub);
+const byV = (rows) => rows.map((x) => { const c = Object.assign({}, x); const can = 'can_approve' in c; delete c.can_approve; c.by_void = true; if (can) c.can_approve = true; return c; });      // 代理列的樣子（欄位順序同平台）
 const swapSrc = (app, src) => vm.runInContext(src, app.sb, { filename: 'StoreOps.gs' });
 
 // ── (1) 開關關著：7 種身分 ident 跟改前版本逐位元組相同 ──
@@ -141,10 +142,9 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   ok(J(subsOf(ON.DZY020.att.past_people)) === J(want), '3-3 人資主管：兩家店的離職超過 7 天的人都有', subsOf(ON.DZY020.att.past_people));
   ok(J(subsOf(ON['U:a001'].att.past_people)) === J(want), '3-4 管理員（沒有同仁編號）：同人資主管', subsOf(ON['U:a001'].att.past_people));
   ok(J(subsOf(ON.DZY021.att.past_people)) === J(want), '3-5 考勤作廢持有人（人資同仁）：照人資主管那份拿到', subsOf(ON.DZY021.att.past_people));
-  const noCan = (rows) => rows.map((x) => { const c = Object.assign({}, x); delete c.can_approve; return c; });
-  ok(J(ON.DZY021.att.past_people) === J(noCan(ON.DZY020.att.past_people)), '3-6 作廢持有人的 past_people 跟人資主管逐筆相同（含 last_day），但不帶 can_approve（只能看）', ON.DZY021.att.past_people);
+  ok(J(ON.DZY021.att.past_people) === J(byV(ON.DZY020.att.past_people)), '3-6 人資考勤代理的 past_people 跟人資主管逐筆相同（含 last_day、can_approve；2026-12-30 主管「離職前的可核可審」），每筆另標 by_void', ON.DZY021.att.past_people);
   ok(ON.DZY020.att.past_people.every((x) => x.can_approve === true) && ON['U:a001'].att.past_people.every((x) => x.can_approve === true), '3-7 人資主管、管理員（apprH）每一筆都 can_approve');
-  ok(ON.DZY021.att.past_people.every((x) => !('can_approve' in x)), '3-8 作廢持有人每一筆都沒有 can_approve');
+  ok(ON.DZY021.att.past_people.length > 0 && ON.DZY021.att.past_people.every((x) => x.can_approve === true && x.sub !== 'DZY021' && x.sub !== 'DZY020'), '3-8 人資考勤代理每一筆都 can_approve，不含自己與人資主管');
 }
 // (4) 督導、總監、別店店長沒有
 {
@@ -181,8 +181,8 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
 {
   const rows = WHO.flatMap((s) => ON[s].att.past_people);
   ok(!rows.some((x) => x.sub === 'DZY072' || x.sub === 'DZY076'), '7-1 沒有打卡帳號、打卡對照被退回的停用同仁：誰的 past_people 都沒有');
-  const KEYS = J(['clock', 'emp_id', 'sub', 'name', 'last_day']), KEYS_C = J(['clock', 'emp_id', 'sub', 'name', 'last_day', 'can_approve']);
-  const bad = rows.filter((x) => (J(Object.keys(x)) !== KEYS && !(J(Object.keys(x)) === KEYS_C && x.can_approve === true)) || !/^\d{4}-\d{2}-\d{2}$/.test(x.last_day) || !(x.last_day < CUT) || !x.clock || !x.emp_id || !/^DZY\d{3,}$/.test(x.sub) || typeof x.name !== 'string');
+  const KEYS = J(['clock', 'emp_id', 'sub', 'name', 'last_day']), KEYS_C = J(['clock', 'emp_id', 'sub', 'name', 'last_day', 'can_approve']), KEYS_V = J(['clock', 'emp_id', 'sub', 'name', 'last_day', 'by_void', 'can_approve']);
+  const bad = rows.filter((x) => (J(Object.keys(x)) !== KEYS && !(J(Object.keys(x)) === KEYS_C && x.can_approve === true) && !(J(Object.keys(x)) === KEYS_V && x.can_approve === true && x.by_void === true)) || !/^\d{4}-\d{2}-\d{2}$/.test(x.last_day) || !(x.last_day < CUT) || !x.clock || !x.emp_id || !/^DZY\d{3,}$/.test(x.sub) || typeof x.name !== 'string');
   ok(rows.length > 0 && bad.length === 0, '7-2 每一筆欄位齊全、last_day 是 YYYY-MM-DD 且早於界線（' + rows.length + ' 筆）', bad);
   const sorted = WHO.every((s) => { const p = ON[s].att.past_people; return p.every((x, i) => i === 0 || (p[i - 1].clock < x.clock || (p[i - 1].clock === x.clock && p[i - 1].emp_id < x.emp_id))); });
   ok(sorted, '7-3 依 clock、emp_id 排序且不重複');
@@ -214,7 +214,9 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   WHO.forEach((s) => {
     const o = JSON.parse(J(ON[s]));
     const keys = Object.keys(o.att);
-    delete o.att.past_people; delete o.att.left_req;
+    if (s === 'DZY021') ok(o.att.by_void_on === true && keys.pop() === 'by_void_on', '8 DZY021 持有人另帶 by_void_on:true（最後一欄）');
+    else ok(!('by_void_on' in o.att) && J(o).indexOf('by_void') === -1, '8 ' + s + '：不是持有人＝沒有 by_void、by_void_on');
+    delete o.att.past_people; delete o.att.left_req; delete o.att.by_void_on;
     ok(J(o) === OFF[s] && keys[keys.length - 2] === 'past_people' && keys[keys.length - 1] === 'left_req', '8 ' + s + '：拿掉 past_people、left_req 後跟關著逐位元組相同（people／req_people／view_people／void_*／其他欄都沒變），兩欄在 att 最後');
   });
   const adm = identRaw(app, 'U:a001');
@@ -229,9 +231,27 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   ok(J(lr('DZY042')) === J(LEAVERS_GF), '8b-3 店長：本店離職計時都在（在職時計時的申請由店長審，同 req_people 有 DZY041）', lr('DZY042'));
   ok(J(lr('DZY001')) === J(['DZY079']), '8b-4 別店店長：只有他那店的離職者', lr('DZY001'));
   ok(J(lr('DZY020')) === J(LEAVERS_GF.concat(['DZY079']).sort()) && J(lr('U:a001')) === J(lr('DZY020')), '8b-5 人資主管、admin：全部離職者', [lr('DZY020'), lr('U:a001')]);
-  ok(lr('DZY021').length === 0, '8b-6 考勤作廢持有人：不給（只能看）', lr('DZY021'));
+  ok(lr('DZY021').length > 0 && J(ON.DZY021.att.left_req) === J(byV(ON.DZY020.att.left_req)), '8b-6 人資考勤代理（2026-12-30）：left_req 跟人資主管逐筆相同，每筆另標 by_void', lr('DZY021'));
   ok(lr('DZY014').length === 0 && lr('DZY016').length === 0, '8b-7 總監、督導：在職時本來就不審計時的申請 → 沒有', [lr('DZY014'), lr('DZY016')]);
   ok(WHO.every((s) => (ON[s].att.left_req || []).every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.last_day))), '8b-8 每筆都帶 last_day');
+}
+// (8c) 2026-12-30 複驗：持有人自己也有名單（兼店長、att.extra）→ 自己單位的離職同仁不標 by_void、跟沒有 att.void 時逐字相同；只因代理才拿到的（別單位）才標
+{
+  const grant = (app, emp, perm) => post(app.sb, 'permExSave', { emp_no: emp, perm, mode: 'add', until: '', note: '測試' }, app.adminTok);
+  const F2 = ['past_people', 'left_req'];
+  [['DZY042', '店長', []], ['DZY041', '有 att.extra 的計時同仁', ['att.extra']]].forEach(([emp, label, pre]) => {
+    const app = build('1'); pre.forEach((x) => grant(app, emp, x));
+    const before = identRaw(app, emp).att; grant(app, emp, 'att.void'); const after = identRaw(app, emp).att, hr = identRaw(app, 'DZY020').att;
+    ok(before.past_people.length > 0 && !('by_void_on' in before) && after.by_void_on === true, '8c-1 ' + label + '：情境有意義（本來就有自己單位的離職同仁），加了 att.void 才有 by_void_on', before.past_people);
+    F2.forEach((f) => {
+      const own = after[f].filter((x) => !('by_void' in x)), ag = after[f].filter((x) => x.by_void === true), k = (x) => x.clock + '|' + x.emp_id, had = new Set(before[f].map(k));
+      ok(J(own) === J(before[f]) && own.length + ag.length === after[f].length, '8c-2 ' + label + ' ' + f + '：沒標的＝他原本那份、逐字相同', { own, before: before[f] });
+      ok(ag.length > 0 && ag.every((x) => !had.has(k(x))), '8c-3 ' + label + ' ' + f + '：標 by_void 的都不在他原本那份', ag);
+      ok(J(after[f].map(k)) === J(hr[f].map(k)), '8c-4 ' + label + ' ' + f + '：合起來的範圍＝人資主管那份、不重複');
+    });
+    ok(J(after.people) === J(before.people) && J(after.req_people) === J(before.req_people) && J(after.view_people) === J(before.view_people), '8c-5 ' + label + '：people／req_people／view_people 不變');
+    app.props.ATT_PAST_ON = ''; ok(J(identRaw(app, emp)).indexOf('by_void') === -1, '8c-6 ' + label + '：開關關著＝沒有 by_void');
+  });
 }
 // (9) 可進入的店／管理單位不因此改變（營運系統 attStoresFor 不讀 past_people；平台這邊所有店別欄位不變）
 {
@@ -285,6 +305,8 @@ WHO.forEach((s) => { ON[s] = identRaw(app, s); });
   ok(!!fx && J(Object.keys(fx.data.att)) === J(Object.keys(ON.DZY042.att)), 'C-3 契約 ident_past.att 欄位順序同實際（past_people 在最後）', fx && Object.keys(fx.data.att));
   const row = fx && fx.data.att.past_people[0];
   ok(!!row && J(Object.keys(row)) === J(Object.keys(ON.DZY042.att.past_people[0])) && /^\d{4}-\d{2}-\d{2}$/.test(row.last_day), 'C-4 契約範例那一筆的欄位同實際（clock, emp_id, sub, name, last_day）', row);
+  const fv = FIX.responses.ident_past_void;
+  ok(!!fv && J(Object.keys(fv.data.att)) === J(Object.keys(ON.DZY021.att)) && J(Object.keys(fv.data.att.left_req[2])) === J(Object.keys(ON.DZY021.att.left_req[0])) && J(Object.keys(fv.data.att.past_people[1])) === J(Object.keys(ON.DZY021.att.past_people[0])), 'C-6 契約 ident_past_void：att 欄位、代理列欄位的順序同實際', [Object.keys(ON.DZY021.att), Object.keys(ON.DZY021.att.past_people[0])]);
   ok(J(Object.keys(ON.DZY042)) === J(Object.keys(JSON.parse(OFF.DZY042))), 'C-5 開關不改 ident 頂層欄位（只在 att 裡多一欄）');
 }
 
