@@ -133,11 +133,16 @@ def main():
             for fz in ('1', '3'):
                 mock = AllMock(base)
                 ctx, m = new_page(browser, mock, 390, 844, ext)
-                m.add_init_script("localStorage.setItem('dzy.fz', '%s')" % fz)
                 open_sign(m, base)
                 m.wait_for_selector(PEEK_ROWS, timeout=10000)
-                got = m.evaluate("document.documentElement.getAttribute('data-fz')")
-                check(got == fz, '字級 %s 已套用：%s' % (fz, got))
+                # 登入會套帳號存的字級、蓋掉本機 dzy.fz，所以登入後才切；量新區文字真的放大，不只看屬性
+                px = "parseFloat(getComputedStyle(document.querySelector('[data-role=\"apv-peek\"] .apl-peek-hd')).fontSize)"
+                std = m.evaluate(px)
+                m.evaluate("v => document.documentElement.setAttribute('data-fz', v)", fz)
+                ratio = m.evaluate(px) / std
+                want = {'1': 1.0, '3': 1.3}[fz]
+                check(abs(ratio - want) < 0.02, '字級 %s 已套用：新區文字是標準的 %.2f 倍' % (fz, ratio))
+                m.mouse.move(0, 0)   # 不讓滑鼠停在列上，截圖才沒有反白底色
                 check(overflow(m) <= 390, '★390 寬（字級 %s）清單不橫向捲動：%s' % (fz, overflow(m)))
                 wide = m.locator(PEEK + ' *').evaluate_all('els => els.filter(e => e.getBoundingClientRect().right > 390.5).map(e => e.className)')
                 check(wide == [], '這一區沒有超出畫面的元件：%s' % wide[:5])
@@ -145,6 +150,7 @@ def main():
                 open_row(m, 'APV-261230-951')
                 check(acts(m) == 0 and overflow(m) <= 390, '★手機整頁明細（字級 %s）沒有動作、不橫向捲動' % fz)
                 shot(m, 'panel-other-390-fz%s' % fz, full=False)
+                check(m.evaluate("document.documentElement.getAttribute('data-fz')") == fz, '字級 %s 到最後都沒被改掉' % fz)
                 ctx.close()
 
             # ── ④ 非 admin ──────────────────────────────────
