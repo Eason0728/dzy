@@ -658,7 +658,10 @@ export function rateToC(text) {
 
 /** 做完會改變待簽數字的動作後，請殼重算（ctx.refreshBadges）。舊殼快取沒有這個方法就算了；不等它，失敗不影響原本流程 */
 export function refreshBadges(ctx) {
-  try { if (typeof ctx.refreshBadges === 'function') ctx.refreshBadges(); } catch (e) { console.error('[approvals] 重算待簽數字失敗', e); }
+  try {
+    const p = typeof ctx.refreshBadges === 'function' ? ctx.refreshBadges() : null;
+    if (p && typeof p.then === 'function') p.then(null, () => {});
+  } catch (e) { console.error('[approvals] 重算待簽數字失敗', e); }
 }
 
 /** 送單前的一行預告：「區經理 → 營運總監（目前沒有人，略過）」。只有新規則（route.matrix）才有；steps 沒東西回空字串 */
