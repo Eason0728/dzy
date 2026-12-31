@@ -309,6 +309,47 @@ def run(browser, base, width):
     ctx.close()
 
 
+def run_search(browser, base, width):
+    """清單很長、不捲動就用事由搜尋：畫面外的單要自己補讀回來，小計才完整（2026-12-31）"""
+    def word(fid, status, amount, created, desc):
+        f = mk(fid, status, amount, created)
+        f['body']['desc'] = desc
+        return f
+    forms = [word('APV-261225-%03d' % (100 + i), 'done', 10, utc(12, 25, 0, 59 - i), '示範雜項') for i in range(30)]
+    forms += [word('APV-261203-201', 'done', 500, utc(12, 3), '示範紙杯'), word('APV-261202-202', 'signing', 60, utc(12, 2), '示範紙杯'),
+              word('APV-261202-203', 'voided', 9000, utc(12, 2, 3), '示範紙杯'), mk(NO_REASON, 'done', 8, utc(10, 5))]
+    ctx = browser.new_context(viewport={'width': width, 'height': 900})
+    page = ctx.new_page()
+    ext = []
+    page.route(S.EXTERNAL, lambda route: (ext.append(route.request.url), route.abort()))
+    mock = M(base)
+    mock.apv_state['forms'] = forms
+    mock.apv_state['events'] = {f['id']: [] for f in forms}
+    mock.install(page)
+    login(page, base, 'admin', '?ui=new')
+    page.goto(base + '/index.html?ui=new#/approvals/mine')
+    page.wait_for_selector('%s [data-role="apv-month-sec"]' % MINE, timeout=15000)
+    check(page.locator('%s [data-id="APV-261203-201"] [data-role="apv-reason"].is-wait' % MINE).count() == 1, '%s 搜尋前：畫面外那張的事由還沒讀' % width)
+
+    page.fill('#apl-q', '示範紙杯')
+    note = '%s [data-role="apv-q-note"]' % MINE
+    page.wait_for_function("(s) => (document.querySelector(s) || {textContent: ''}).textContent.startsWith('部分單據')", arg=note, timeout=20000)
+    check(page.inner_text(note) == '部分單據的事由還沒讀到（1 張），搜尋結果與小計可能不完整', '%s 有一張讀不到：提示帶張數 %s' % (width, page.inner_text(note)))
+    want = ['2026-12・2 張・小計 560 元' + NOTE % 1]
+    check(heads(page, MINE) == want and page.locator('%s [data-role="apv-card"]' % MINE).count() == 3, '%s 不捲動直接搜事由：三張都出現 %s' % (width, heads(page, MINE)))
+    narrow(page, '搜尋提示', width)
+
+    page.select_option('#apl-month', '2026-12')   # 讀不到的那張在 10 月
+    page.wait_for_selector(note, state='detached', timeout=15000)
+    check(heads(page, MINE) == want and summary(page) == '2 張・共 560 元' + NOTE % 1, '%s 提示消失後：張數與小計 %s %s' % (width, heads(page, MINE), summary(page)))
+    page.fill('#apl-q', '示範雜項')
+    page.fill('#apl-q', '示範紙杯')
+    ids = [c[1]['id'] for c in mock.apv_state['calls'] if c[0] == 'apvGet']
+    check(len(ids) == 34 and len(set(ids)) == 34, '%s 每張單只讀一次（%s 次／%s 張）' % (width, len(ids), len(set(ids))))
+    check(ext == [] and mock.leaked == [], '%s 搜尋：沒有外網請求、沒打到真後端 %s %s' % (width, ext, mock.leaked))
+    ctx.close()
+
+
 def main():
     os.makedirs(SHOT_DIR, exist_ok=True)
     httpd, base = start_server(PORT)
@@ -316,6 +357,8 @@ def main():
         browser = pw.chromium.launch()
         for width in (1280, 375):
             run(browser, base, width)
+        for width in (1280, 375):
+            run_search(browser, base, width)
         browser.close()
     httpd.shutdown()
     print('截圖／PDF／CSV：' + SHOT_DIR)
