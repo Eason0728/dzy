@@ -191,7 +191,7 @@ export function rejectNoteHtml(f, esc, notes) {
   return `<span class="apl-note" data-role="reject-note" title="${esc(txt)}">${esc(txt)}</span>`;
 }
 
-/** 一列（我的單／待我簽／待我辦）。opts: { now, reason（事由，沒有就空）, notes（Map）, sel } */
+/** 一列（我的單／待我簽／待我辦；scope 'peek'＝只能看的「所有人待簽的單」，多單號、現在在誰那裡，未滿兩天也寫等多久）。opts: { now, reason（事由，沒有就空）, notes（Map）, sel } */
 export function rowHtml(form, scope, esc, fmt, opts) {
   const f = form || {};
   const o = opts || {};
@@ -200,18 +200,20 @@ export function rowHtml(form, scope, esc, fmt, opts) {
   const notes = f.type === 'travel' ? travelFlagCount(f) : 0;
   const days = waitDays(f, o.now);
   const due = remitDueText(f);
-  const where = scope === 'mine' ? whereText(f) : '';
+  const where = scope === 'mine' || scope === 'peek' ? whereText(f) : '';
+  const since = scope === 'peek' && !days ? (f.updated_at || f.created_at || 0) : 0;
+  const short = since ? Math.floor(((typeof o.now === 'number' ? o.now : Date.now()) - since) / DAY) : 0;
   const tags = [f.stuck ? '<span class="tag tag-danger" data-role="stuck-tag">卡關</span>' : '',
     notes ? `<span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : '',
     scope === 'mine' ? statusTag(f.status, esc) : (f.status === 'exception' ? statusTag(f.status, esc) : '')].filter(Boolean).join('');
   return `<div class="apl-r${o.sel ? ' is-sel' : ''}" role="button" tabindex="0" data-role="apv-card" data-id="${esc(f.id)}" data-key="f:${esc(f.id)}" data-status="${esc(f.status)}"${f.stuck ? ' data-stuck="1"' : ''}>
     <span class="apl-c-ty">${typeTag(f.type, esc)}</span>
     <span class="apl-c-main"><b class="apl-reason${o.reason ? '' : ' is-wait'}" data-role="apv-reason">${esc(o.reason || '讀取事由中…')}</b>
-      <span class="apl-sub">${esc(who)}${esc(subj)}</span>${f.cost_unit ? `<span class="apl-sub" data-role="cost-unit">${esc(costText(f.cost_unit))}</span>` : ''}
+      <span class="apl-sub">${scope === 'peek' ? `${esc(f.id)}・` : ''}${esc(who)}${esc(subj)}</span>${f.cost_unit ? `<span class="apl-sub" data-role="cost-unit">${esc(costText(f.cost_unit))}</span>` : ''}
       ${where ? `<span class="apl-sub" data-role="apv-where">${esc(where)}</span>` : ''}
       ${rejectNoteHtml(f, esc, o.notes)}${tags ? `<span class="apl-tags">${tags}</span>` : ''}</span>
     <span class="apl-c-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</span>
-    <span class="apl-c-time">${esc(whenText(f.created_at, fmt, o.now))}${days ? `<em class="apl-wait" data-role="apv-wait">已等 ${days} 天</em>` : ''}${due ? `<em class="apl-due" data-role="apv-due">${esc(due)}</em>` : ''}</span>
+    <span class="apl-c-time">${esc(whenText(f.created_at, fmt, o.now))}${days ? `<em class="apl-wait" data-role="apv-wait">已等 ${days} 天</em>` : ''}${due ? `<em class="apl-due" data-role="apv-due">${esc(due)}</em>` : ''}${since ? `<em class="apl-due" data-role="apv-wait-short">${short >= 1 ? `已等 ${short} 天` : '未滿 1 天'}</em>` : ''}</span>
   </div>`;
 }
 

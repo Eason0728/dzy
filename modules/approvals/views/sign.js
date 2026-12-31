@@ -8,6 +8,7 @@
  */
 'use strict';
 
+import { LIST_CAP } from '../lib.js';   // 檔尾 othersPeek 用
 import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
 import { typeTag } from '../cards.js';
@@ -182,6 +183,7 @@ export function mountSign(el, ctx) {
     scope: 'sign',
     empty: '目前沒有等你簽的單',
     emptyGo: true,
+    peek: othersPeek(ctx),
     summary: (fs) => {
       setShown(fs);
       return fs.length ? `${fs.length} 張等你簽・共 ${money(sumOf(fs))} 元` : '';
@@ -217,4 +219,21 @@ export function mountSign(el, ctx) {
     }
   });
   return () => { alive = false; if (closeConfirm) closeConfirm(); unmount(); };
+}
+
+// ── 系統管理員：「所有人待簽的單」（2026-12-31），只能看、不能代簽 ──
+// 另外讀 apvList、交給 list-view 的 peek 區；不進 apvTodo.sign，所以一鍵核定、張數與金額合計都算不到它（後端回的 can 照原樣，不靠它分）。
+// 只認 role admin：人資、管理部有 platform.staff，apvList 也會回全部給他們，不可用權限碼判斷
+export function othersPeek(ctx) {
+  if (!ctx.user || ctx.user.role !== 'admin') return null;
+  return {
+    title: '所有人待簽的單', note: '只能看，不能代簽', empty: '目前沒有人有待簽的單', cap: `只載入最近 ${LIST_CAP} 張，可能不完整`,
+    load: async () => {
+      const r = await ctx.api.call('approvals', 'apvList', { status: 'signing' });
+      if (!r || !r.ok) return r || { ok: false };
+      const all = Array.isArray(r.data && r.data.forms) ? r.data.forms : [];
+      // 後端用單上存的狀態篩，回來的可能已變成找不到簽核人（在「待我辦」）或已簽完：不算待簽
+      return { ok: true, capped: all.length >= LIST_CAP, forms: all.filter((f) => f.status === 'signing') };
+    }
+  };
 }

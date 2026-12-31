@@ -91,6 +91,9 @@ export const APL_CSS = `
 .apl-root[data-empty="1"] > .apl-bar,.apl-root[data-empty="1"] > .apl-main{display:none}
 .apl-root:not([data-empty="1"]) > .apl-emptyc{display:none}
 .apl-none{padding:28px 16px;text-align:center;color:var(--muted)}
+.apl-peek-hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.apl-peek-hd small{font-size:calc(13px * var(--fz));font-weight:400;color:var(--muted)}
+.apl-peek-err .btn{margin-top:10px;min-height:44px}
 
 /* ---- 依月份分段與匯出（我的單、全部單據） ---- */
 .apl-root[data-has="0"] .apl-onlyhas{display:none !important}   /* 一張單都沒有：不放月份下拉與匯出 */
@@ -252,7 +255,8 @@ export function passPick(f, sel, unitOf, monthOf, skip) {
  *   byMonth?: {cap: 到 200 張上限的提示字, units?: true（月份標題下列各單位）, total?: ()=>bool（清單最後要不要合計列）}（給了就依月份分段、每段小計）,
  *   bar.bind 的第三個參數＝{ready(), shown(), loaded(), filters(), unsure(), missNote(), loadReasons(getList, onProgress), printReason(f)}（匯出用）,
  *   load: (status)=>Promise, extra?: (slot, reload, host)=>{unmount}, after?: (box, sections, total, host)=>void,
- *   top?: (slot, shownForms)=>void（清單最上面的插槽；載入、篩選、搜尋後都會重呼叫，拿到的是當下顯示的那一批） }
+ *   top?: (slot, shownForms)=>void（清單最上面的插槽；載入、篩選、搜尋後都會重呼叫，拿到的是當下顯示的那一批）,
+ *   peek?: {title, note, empty, cap, load():Promise<{ok, forms, capped}>}（清單下面另一區、只能看：列與面板沒有任何動作；自己讀、自己報錯，跟著清單重讀） }
  * @returns {() => void} unmount
  */
 export function mountCardList(el, ctx, cfg) {
@@ -301,6 +305,7 @@ export function mountCardList(el, ctx, cfg) {
           ${cfg.top ? '<div data-role="apv-top" hidden></div>' : ''}
           ${cfg.extra ? '<div class="apl-card" data-role="apv-extra" hidden></div>' : ''}
           <div class="apl-card" data-role="apv-list"><p class="text-muted apl-none">讀取中…</p></div>
+          ${cfg.peek ? '<div class="apl-card" data-role="apv-peek"></div>' : ''}
         </div>
         <aside class="apl-panel" data-role="apv-panel" data-open="0" tabindex="-1" aria-label="單據明細"></aside>
       </div>
@@ -311,6 +316,7 @@ export function mountCardList(el, ctx, cfg) {
   const panel = el.querySelector('[data-role="apv-panel"]');
   const extraSlot = el.querySelector('[data-role="apv-extra"]');
   const topSlot = el.querySelector('[data-role="apv-top"]');
+  const peekSlot = cfg.peek ? el.querySelector('[data-role="apv-peek"]') : null;
   const q = (s) => el.querySelector(s);
   const rowNode = (id) => Array.from(el.querySelectorAll('[data-role="apv-card"]')).find((n) => n.getAttribute('data-id') === id) || null;
 
@@ -331,11 +337,11 @@ export function mountCardList(el, ctx, cfg) {
   const enqueue = (f) => { if (!inflight.has(f.id) && hydrateQ.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); hydrateQ.push(f.id); } };
   // ── 打字搜尋要比對事由，但清單不帶 body：通過其他篩選（月份、單位、種類、狀態）的單，事由全部補讀回來，搜尋結果與小計才完整 ──
   const inScope = (f) => passPick(f, state, unitOf, cfg.monthOf) && (!state.status || f.status === state.status);
-  const unsure = () => (state.q ? allForms().filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
+  const unsure = () => (state.q ? allForms().concat(peers()).filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
   /** 把還沒讀過的排進佇列（讀失敗的不重排）。清掉搜尋字或換篩選，排隊中而不再需要的拿掉 */
   function seekReasons() {
     if (!ready) return;   // 清單這次沒讀成功（讀取中、讀失敗）：不對上一批排新的讀取
-    const want = state.q ? allForms().filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
+    const want = state.q ? allForms().concat(peers()).filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
     const ids = new Set(want.map((f) => f.id));
     sought.forEach((id) => { if (!ids.has(id)) { sought.delete(id); dropReason(id); } });
     want.forEach((f) => { sought.add(f.id); if (!triedReason(f)) enqueue(f); });
@@ -375,7 +381,7 @@ export function mountCardList(el, ctx, cfg) {
   const shownForms = () => shownSecs().reduce((a, s) => a.concat(s.forms), []);
 
   function drawBar() {
-    const forms0 = allForms();
+    const forms0 = allForms().concat(peers());   // 種類、單位下拉連只能看的那一區一起算
     // 有月份下拉的清單（我的單）：下拉選項連沒篩狀態的那份一起看，切狀態標籤時選好的月份、單位、種類不會被清掉
     const pool = cfg.monthOf ? statusBase.concat(forms0) : forms0;
     const msel = cfg.monthOf ? q('#apl-month') : null;
@@ -459,6 +465,7 @@ export function mountCardList(el, ctx, cfg) {
       body = `${tagsHtml()}${cap}<div class="apl-list" data-role="apv-results">${total ? `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${rows}` : none}</div>`;
     }
     listCard.innerHTML = body;
+    drawPeek();
     hydrateImages(listCard);
     observeRows();
   }
@@ -466,9 +473,54 @@ export function mountCardList(el, ctx, cfg) {
   const redrawn = () => { if (cfg.onRedraw) cfg.onRedraw(); };   // 換篩選、重讀（事由補讀的重畫不算：列印視窗開著時不可清）
   function refreshAll() { redrawn(); drawBar(); seekReasons(); drawList(); relayout(); }
 
+  // ── 只能看的附加區（cfg.peek；目前只有系統管理員的「所有人待簽的單」） ──
+  // 資料另存一份，不進 secs／forms：summary（一鍵核定、張數合計）與 doAct 都拿不到這些單；面板用 scope 'peek'，沒有任何動作
+  let peekData = null;           // null＝還沒讀到或讀不到
+  let peekCapped = false;
+  let peekError = '';
+  let peekSeq = 0;
+  let settled = false;           // 自己的清單回過一次了（成功或失敗）：之前不畫這一區，免得把自己的單也列進來
+  const peers = () => (peekData ? peekData.filter((f) => !forms.has(f.id)) : []);   // forms＝自己清單上的單，那些不重複列
+  const shownPeers = () => peers().filter((f) => matches(f));
+  const formOf = (id) => forms.get(id) || (peekData || []).find((f) => f.id === id);
+  function drawPeek() {
+    if (!cfg.peek) return;
+    const p = cfg.peek;
+    const wait = !peekError && (!peekData || !settled);
+    const list = wait || peekError ? [] : shownPeers();
+    const now = Date.now();
+    const head = `<div class="apl-sec apl-peek-hd"><span>${esc(p.title)}</span><small>${esc(p.note)}</small>${wait || peekError ? '' : `<small data-role="apv-peek-count">${list.length} 張</small>`}</div>`;
+    let body;
+    if (peekError) body = `<div class="apl-none apl-peek-err" data-role="apv-peek-error">讀不到${esc(p.title)}：${esc(peekError)}<br><button type="button" class="btn btn-secondary" data-role="apv-peek-retry">重試</button></div>`;
+    else if (wait) body = '<p class="text-muted apl-none">讀取中…</p>';
+    else if (list.length) body = `<div class="apl-hd"><span>種類</span><span>事由</span><span class="r">金額</span><span>送出</span></div>${list.map((f) => rowHtml(f, 'peek', esc, ctx.fmt, { now, reason: reasonOf(f), notes, sel: state.sel === `f:${f.id}` })).join('')}`;
+    else body = `<div class="apl-none" data-role="apv-peek-none">${esc(peers().length ? '沒有符合的單' : (peekData.length ? '除了上面列的單，沒有其他待簽的單' : p.empty))}</div>`;
+    peekSlot.innerHTML = `${head}${peekCapped && !wait && !peekError ? `<p class="apl-cap" data-role="apv-peek-cap">${esc(p.cap)}</p>` : ''}<div class="apl-list" data-role="apv-peek-results">${body}</div>`;
+  }
+  /** 這一區的資料換了：自己的清單讀好了才整份重畫（下拉選項要跟著變）；還在重讀時只畫這一區，不可拿上一批去算摘要與一鍵核定 */
+  function redrawPeek() {
+    if (ready) { seekReasons(); refreshList(); } else { drawPeek(); observeRows(); }
+  }
+  async function loadPeek() {
+    if (!cfg.peek) return;
+    const my = ++peekSeq;
+    // 重讀前先拿掉原本在自己清單上的單：剛核掉的那張不可用舊資料跑到這一區
+    if (peekData) peekData = peekData.filter((f) => !forms.has(f.id));
+    if (peekError || !peekData) { peekError = ''; drawPeek(); }
+    let r;
+    try { r = await cfg.peek.load(); } catch (e) { r = null; }
+    if (!alive || my !== peekSeq) return;
+    const good = !!(r && r.ok);
+    peekData = good ? r.forms : null;
+    peekCapped = good && !!r.capped;
+    peekError = good ? '' : errText(r);
+    if (state.sel.indexOf('f:') === 0 && !formOf(state.sel.slice(2))) closePanel();   // 面板上那張已經不在兩區裡
+    redrawPeek();
+  }
+
   /** 沒有任何單（含月底彙整清單）而且不是全部單據 → 整頁只放一張空狀態卡 */
   function relayout() {
-    const empty = !cfg.table && loaded && !extraInfo.busy && !state.status && allForms().length === 0 && extraInfo.n === 0;   // 選了狀態標籤的 0 張要留著工具列與標籤
+    const empty = !cfg.table && !cfg.peek && loaded && !extraInfo.busy && !state.status && allForms().length === 0 && extraInfo.n === 0;   // 選了狀態標籤的 0 張要留著工具列與標籤
     rootEl.setAttribute('data-empty', empty ? '1' : '0');
     if (empty && state.sel) closePanel();
   }
@@ -480,7 +532,7 @@ export function mountCardList(el, ctx, cfg) {
     const i = hydrateQ.indexOf(id);
     if (i === -1 || pinned.has(id) || sought.has(id)) return;   // 匯出在等、或搜尋要用：捲出畫面、被篩掉都不拿掉
     hydrateQ.splice(i, 1);
-    const f = forms.get(id);
+    const f = formOf(id);
     if (f) hydrateSeen.delete(`${id}#${f.rev}`);
   }
   function pruneQueue() {
@@ -488,7 +540,7 @@ export function mountCardList(el, ctx, cfg) {
     hydrateQ.slice().forEach((id) => { if (!present.has(id)) dropReason(id); });
   }
   function wantReason(id) {
-    const f = forms.get(id);
+    const f = formOf(id);
     if (!f || hydrateSeen.has(`${id}#${f.rev}`)) return;
     const r = reasons.get(id);
     if (r && r.rev === f.rev) return;
@@ -501,20 +553,20 @@ export function mountCardList(el, ctx, cfg) {
       const id = hydrateQ.shift();
       hydrateRun++;
       inflight.add(id);
-      const at = forms.get(id);   // 開始讀時的那一版
+      const at = formOf(id);   // 開始讀時的那一版
       fetchReason(id).catch(() => { if (at) setReason(at, id, true); }).catch(() => {}).then(() => {   // 讀的程式自己出錯：當讀不到，不可卡在「讀取中」
         hydrateRun--;
         inflight.delete(id);
         const cb = pinned.get(id);
         if (cb) cb();
-        const f = forms.get(id);
+        const f = formOf(id);
         if (f && at && f.rev !== at.rev && sought.has(id) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
         pump();
       });
     }
   }
   async function fetchReason(id) {
-    const f = forms.get(id);
+    const f = formOf(id);
     if (!f) return;
     let r = null;
     try { r = await ctx.api.call('approvals', 'apvGet', { id }); } catch (e) { r = null; }
@@ -567,6 +619,7 @@ export function mountCardList(el, ctx, cfg) {
   function reload() {
     const p = fetchList().finally(() => { if (loading === p) loading = null; });
     loading = p;
+    loadPeek();   // 這一區一起重讀；不等它
     return p;
   }
   async function fetchList() {
@@ -579,10 +632,13 @@ export function mountCardList(el, ctx, cfg) {
     if (cfg.statusTags && state.status) { try { baseRes = await cfg.load(''); } catch (e) { baseRes = null; } }
     try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
+    settled = true;
     if (!res || !res.ok) {
       ready = false;   // 重讀重疊時，先回來的那次可能已經設成 true
       if (cfg.top) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
+      drawPeek();   // 自己的清單讀不到，只能看的那一區照樣畫
+      observeRows();
       return;
     }
     forms = new Map();
@@ -613,15 +669,17 @@ export function mountCardList(el, ctx, cfg) {
     setSel('', '');
   }
   async function openForm(id) {
-    const f = forms.get(id);
+    const f = formOf(id);
     if (!f) return;
+    const own = forms.has(id);
+    const sc = own ? scope : 'peek';   // 只能看的那一區：面板沒有任何動作
     owner = null;
     const token = ++panelToken;
     setSel(`f:${id}`, id);
-    const list = shownForms();
+    const list = own ? shownForms() : shownPeers();
     const idx = list.findIndex((x) => x.id === id);
     const o = { now: Date.now(), notes, reason: reasonOf(f), nav: idx >= 0 ? { i: idx + 1, n: list.length } : null };
-    panel.innerHTML = panelHtml(f, null, scope, esc, ctx.fmt, o);
+    panel.innerHTML = panelHtml(f, null, sc, esc, ctx.fmt, o);
     focusPanel();
     let r;
     try { r = await ctx.api.call('approvals', 'apvGet', { id }); } catch (e) { r = null; }
@@ -637,13 +695,14 @@ export function mountCardList(el, ctx, cfg) {
     const text = reasonText(f, r.data.form && r.data.form.body);
     if (text) { o.reason = text; setReason(f, text); }
     learnNote(f, r.data);
-    panel.innerHTML = panelHtml(f, r.data, scope, esc, ctx.fmt, o);
+    panel.innerHTML = panelHtml(f, r.data, sc, esc, ctx.fmt, o);
     hydrateImages(panel);
     fitPanel();
   }
   function focusPanel() { if (panel.focus) { try { panel.focus({ preventScroll: true }); } catch (e) { /* 舊瀏覽器沒有選項 */ } } fitPanel(); }
   function step(d) {
-    const list = shownForms();
+    const mine = shownForms();
+    const list = mine.some((x) => `f:${x.id}` === state.sel) ? mine : shownPeers();
     const idx = list.findIndex((x) => `f:${x.id}` === state.sel);
     const nx = list[idx + d];
     if (nx) openForm(nx.id);
@@ -745,6 +804,7 @@ export function mountCardList(el, ctx, cfg) {
     if (t.closest('[data-role="panel-close"]')) { closePanel(); return; }
     if (t.closest('[data-role="panel-prev"]')) { step(-1); return; }
     if (t.closest('[data-role="panel-next"]')) { step(1); return; }
+    if (t.closest('[data-role="apv-peek-retry"]')) { loadPeek(); return; }
     const chip = t.closest('[data-s]');
     if (chip) { state.status = chip.getAttribute('data-s'); closePanel(); reload(); return; }
     const tchip = t.closest('[data-t]');

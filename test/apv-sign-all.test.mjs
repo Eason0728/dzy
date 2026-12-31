@@ -1,0 +1,269 @@
+// node test/apv-sign-all.test.mjs —— 待我簽多一區「所有人待簽的單」（只給系統管理員、只能看）。掛真的待我簽畫面＋假 DOM，全部假資料。
+'use strict';
+
+import { mountSign } from '../modules/approvals/views/sign.js';
+
+let passed = 0;
+let failed = 0;
+function ok(cond, label, extra) {
+  if (cond) { passed++; console.log('PASS: ' + label); } else { failed++; console.error('FAIL: ' + label + (extra !== undefined ? '\n  ' + String(JSON.stringify(extra)).slice(0, 600) : '')); }
+}
+const J = (x) => JSON.stringify(x);
+const eq = (a, b) => J(a) === J(b);
+const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const DAY = 24 * 3600 * 1000;
+
+const route = (who) => ({ steps: [{ role: 'head', label: '店長', status: 'pending', candidates: [{ emp: 'DZY902', name: who }] }] });
+const form = (id, can, more = {}) => Object.assign({
+  id, type: 'advance', status: 'signing', rev: 1, step: 0, amount: 100, sender: { emp: 'DZY901', name: '測試甲', unit_name: '測試一店' },
+  can, route: route('測試店長'), created_at: Date.now() - 5 * DAY, updated_at: Date.now() - 5 * DAY
+}, more);
+/** 自己要簽的那張 */
+const MINE = () => form('APV-MINE', { decide: true });
+/** 別人的單：故意帶「可核准、可改派、可作廢」，證明不靠 can 也不會被算進去 */
+const OTHER = () => form('APV-OTHER', { decide: true, sign: false, reassign: true, void: true, handle: true, resubmit: true, withdraw: true },
+  { type: 'purchase', amount: 77000, sender: { emp: 'DZY903', name: '測試乙', unit_name: '測試二店' }, route: route('測試經理') });
+const OTHER2 = () => form('APV-OTHER2', { sign: true }, { type: 'personnel', amount: null, subject: { name: '測試丙' }, updated_at: Date.now() - DAY - 1000, created_at: Date.now() - 9 * DAY });
+
+const attr = (html, role) => Array.from(String(html).matchAll(new RegExp(`data-role="${role}" data-id="([^"]*)"`, 'g'))).map((m) => m[1]);
+
+function node() {
+  const kids = new Map();
+  const n = { on: {}, hidden: true, disabled: false, textContent: '', innerHTML: '', value: '', attrs: {}, style: {},
+    classList: { toggle() {}, remove() {} },
+    addEventListener: (t, fn) => { n.on[t] = fn; }, removeEventListener() {},
+    setAttribute: (k, v) => { n.attrs[k] = String(v); }, getAttribute: (k) => (k in n.attrs ? n.attrs[k] : ''), removeAttribute: (k) => { delete n.attrs[k]; },
+    contains: () => false,
+    querySelectorAll: () => [], querySelector: (sel) => { if (!kids.has(sel)) kids.set(sel, node()); return kids.get(sel); } };
+  return n;
+}
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
+globalThis.document = {
+  addEventListener() {}, removeEventListener() {}, querySelector: () => null,
+  createElement: () => {
+    const b = node();
+    b.closest = () => node();
+    b.querySelectorAll = (sel) => (sel === 'input:checked' ? [...b.innerHTML.matchAll(/type="checkbox" value="([^"]*)" checked/g)].map((m) => ({ value: m[1] })) : []);
+    b.firstChild = node();
+    return b;
+  }
+};
+
+/**
+ * 掛一個待我簽畫面。o：role（預設 admin）、user（整個換掉）、mine()／all() 回清單、todo()／list() 整個換掉回應（可回 Promise）
+ */
+async function screen(o = {}) {
+  const calls = [];
+  const dialogs = [];
+  const st = { mine: o.mine || (() => [MINE()]), all: o.all || (() => [MINE(), OTHER(), OTHER2()]) };
+  const ctx = {
+    user: 'user' in o ? o.user : { id: 'u1', name: '測試管理員', role: o.role || 'admin', node: 'hq' },
+    can: () => true,   // 人資／管理部有 platform.staff：不可拿權限碼當管理員
+    fmt: { esc, date: () => '2026-12-31', datetime: () => '2026-12-31 10:00' },
+    nav() {},
+    api: { call: async (_m, action, p) => {
+      calls.push([action, p]);
+      if (action === 'apvTodo') return o.todo ? o.todo() : { ok: true, data: { sign: st.mine(), handle: [], exception: [] } };
+      if (action === 'apvList') return o.list ? o.list() : { ok: true, data: { forms: st.all() } };
+      if (action === 'apvGet') {
+        const f = st.all().concat(st.mine()).find((x) => x.id === p.id);
+        return { ok: true, data: { form: Object.assign({}, f, { body: f.type === 'purchase' ? { purpose: `事由_${p.id}`, items: [] } : { desc: `事由_${p.id}`, kind: 'leave' } }), events: [] } };
+      }
+      return { ok: true, data: {} };
+    } },
+    ui: { toast() {}, loading() {}, dialog: (d) => { dialogs.push(d); const a = Promise.resolve(d.title === '一鍵核定' ? 'ok' : null); a.close = () => {}; return d.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } }
+  };
+  const el = node();
+  const list = el.querySelector('[data-role="apv-list"]');
+  const peek = el.querySelector('[data-role="apv-peek"]');
+  const reasonNodes = new Map();
+  // 讓清單的事由補讀跑起來（沒有 IntersectionObserver：畫面上的列都讀）
+  el.querySelectorAll = (sel) => (sel === '[data-role="apv-card"]' ? attr(list.innerHTML, 'apv-card').concat(attr(peek.innerHTML, 'apv-card')).map((id) => {
+    if (!reasonNodes.has(id)) reasonNodes.set(id, node());
+    return { getAttribute: (k) => (k === 'data-id' ? id : ''), querySelector: () => reasonNodes.get(id) };
+  }) : []);
+  const unmount = mountSign(el, ctx);
+  for (let i = 0; i < 8; i++) await tick();
+  const bar = el.querySelector('[data-role="apv-toolbar"]');
+  const root = el.querySelector('.apl-root');
+  const click = async (map) => {
+    const target = { closest: (sel) => map[sel] || null };
+    await root.on.click({ target });
+    for (let i = 0; i < 4; i++) await tick();
+  };
+  return {
+    el, ctx, calls, dialogs, st, list, peek, root, unmount, click,
+    btn: bar.querySelector('[data-role="apv-oneclick"]'),
+    panel: el.querySelector('[data-role="apv-panel"]'),
+    summary: () => el.querySelector('[data-role="apv-summary"]').textContent,
+    mineIds: () => attr(list.innerHTML, 'apv-card'),
+    peekIds: () => attr(peek.innerHTML, 'apv-card'),
+    count: (a) => calls.filter((c) => c[0] === a).length,
+    search: async (v) => { el.querySelector('#apl-q').on.input({ target: { value: v } }); for (let i = 0; i < 6; i++) await tick(); },
+    pick: async (sel, v) => { el.querySelector(sel).on.change({ target: { value: v } }); for (let i = 0; i < 6; i++) await tick(); },
+    openRow: (id) => click({ '[data-role="apv-card"]': { getAttribute: () => id } })
+  };
+}
+const ACTS = /data-act="(approve|reject|sign|reassign|void|done|return|resubmit|withdraw|menu)"/;
+
+// ── 系統管理員：多一區、內容、不重複 ──
+{
+  const s = await screen();
+  const lists = s.calls.filter((c) => c[0] === 'apvList');
+  ok(lists.length === 1 && eq(lists[0][1], { status: 'signing' }), 'admin：讀一次 apvList {status:signing}', lists);
+  ok(s.root.on.click && s.el.innerHTML.indexOf('data-role="apv-list"') < s.el.innerHTML.indexOf('data-role="apv-peek"') && s.el.innerHTML.indexOf('data-role="apv-extra"') < s.el.innerHTML.indexOf('data-role="apv-peek"'), '這一區排在自己的清單與月底代墊彙整之後');
+  const h = s.peek.innerHTML;
+  ok(h.includes('所有人待簽的單') && h.includes('只能看，不能代簽') && h.includes('>2 張<'), '標題、只能看、張數', h);
+  ok(eq(s.peekIds(), ['APV-OTHER', 'APV-OTHER2']) && eq(s.mineIds(), ['APV-MINE']), '自己待簽區的單不重複列', { peek: s.peekIds(), mine: s.mineIds() });
+  ok(h.includes('APV-OTHER・測試乙・測試二店') && h.includes('NT$ 77,000') && h.includes('請購') && h.includes('卡在：店長（測試經理）') && h.includes('已等 5 天'), '列上：單號、單種、送件人與單位、金額、現在在誰那裡、等幾天', h);
+  ok(h.includes('已等 1 天'), '未滿兩天也寫等幾天', h);
+  ok(s.calls.some((c) => c[0] === 'apvGet' && c[1].id === 'APV-OTHER') && s.el.querySelectorAll('[data-role="apv-card"]').some((n) => n.getAttribute('data-id') === 'APV-OTHER' && n.querySelector().textContent === '事由_APV-OTHER'), '事由用 apvGet 補上');
+  ok(!ACTS.test(h) && !h.includes('<button'), '這一區沒有任何動作按鈕', h);
+
+  // ★一鍵核定、張數、金額都不含別人的單（別人那張 can.decide=true）
+  ok(s.summary() === '1 張等你簽・共 100 元', '★「N 張等你簽・共 M 元」不含這一區', s.summary());
+  ok(s.btn.hidden === false, '自己有可核的單：按鈕在');
+
+  // 點開別人的單：面板有明細與簽核進度，沒有任何動作
+  await s.openRow('APV-OTHER');
+  const p = s.panel.innerHTML;
+  ok(p.includes('APV-OTHER') && p.includes('簽核進度') && p.includes('測試經理') && p.includes('data-role="detail-body"'), '點開：看得到明細與簽核進度', p);
+  ok(!ACTS.test(p) && !p.includes('apv-foot'), '★面板（含手機整頁明細）沒有核准、退回、親簽、改派、作廢', p);
+  ok(!p.includes('data-role="panel-nav"') || p.includes('/ 2'), '上一張／下一張只在這一區裡走', p);
+  // 就算硬塞一顆核准鈕點下去，也不會送任何東西
+  const dialogsBefore = s.dialogs.length;
+  await s.click({ '[data-act]': { getAttribute: () => 'approve', disabled: false, closest: () => ({ getAttribute: () => 'APV-OTHER' }) } });
+  ok(s.count('apvDecide') === 0 && s.dialogs.length === dialogsBefore, '★對這一區的單硬點核准也不送、不跳框', s.calls.map((c) => c[0]));
+
+  // 自己的單面板照舊有按鈕
+  await s.openRow('APV-MINE');
+  ok(/data-act="approve"/.test(s.panel.innerHTML) && /data-act="reject"/.test(s.panel.innerHTML), '自己要簽的單面板照舊有核准、退回');
+
+  // 一鍵核定：確認清單與送出內容
+  const listBefore = s.count('apvList');
+  await s.btn.on.click();
+  for (let i = 0; i < 6; i++) await tick();
+  const dlg = s.dialogs.find((d) => d.title === '一鍵核定');
+  const body = dlg.body.innerHTML;
+  ok(eq(attr(body, 'apv-oc-row'), ['APV-MINE']) && !body.includes('APV-OTHER') && body.includes('已選 1 張・金額合計 NT$ 100') && !body.includes('親自簽名') && !body.includes('apv-oc-scope'), '★確認清單只有自己的單（張數、合計、親簽另計都不含這一區）', body);
+  ok(dlg.actions[1].label === '確認核定 1 張', '★按鈕張數', dlg.actions[1].label);
+  ok(eq(s.calls.filter((c) => c[0] === 'apvDecide').map((c) => c[1]), [{ id: 'APV-MINE', rev: 1, step: 0, decision: 'approve' }]), '★送出內容只有自己的單', s.calls.filter((c) => c[0] === 'apvDecide'));
+  ok(s.count('apvList') === listBefore + 1, '核准後清單重讀，這一區一起重讀');
+  s.unmount();
+}
+
+// ★自己一張都沒有、別人有「可核准」的單：沒有按鈕、摘要空白、不是整頁空狀態
+{
+  const s = await screen({ mine: () => [], all: () => [OTHER()] });
+  ok(s.btn.hidden === true && s.summary() === '', '★只有別人的單：一鍵核定不出現、沒有「N 張等你簽」', { hidden: s.btn.hidden, sum: s.summary() });
+  await s.btn.on.click();
+  ok(s.dialogs.length === 0 && s.count('apvDecide') === 0, '★就算點到按鈕也不開框、不送');
+  ok(s.root.attrs['data-empty'] === '0' && s.list.innerHTML.includes('目前沒有等你簽的單') && eq(s.peekIds(), ['APV-OTHER']), '自己沒單：仍看得到這一區', s.root.attrs);
+  s.unmount();
+}
+
+// ── 非 admin：沒有這一區、不多發 apvList ──
+for (const [label, o] of [['role staff（人資／管理部，有 platform.staff）', { role: 'staff' }], ['role manager', { role: 'manager' }], ['沒有 ctx.user', { user: undefined }]]) {
+  const s = await screen(o);
+  ok(s.count('apvList') === 0 && !s.el.innerHTML.includes('data-role="apv-peek"') && !s.list.innerHTML.includes('所有人待簽') && eq(s.mineIds(), ['APV-MINE']), `非 admin（${label}）：畫面不變、不發 apvList`, s.calls.map((c) => c[0]));
+  s.unmount();
+}
+{
+  const s = await screen({ role: 'staff', mine: () => [] });
+  ok(s.root.attrs['data-empty'] === '1', '非 admin 沒單：照舊整頁空狀態');
+  s.unmount();
+}
+
+// ── 這一區讀取失敗：只壞這一區、可重試 ──
+for (const [label, bad] of [['後端回錯', () => ({ ok: false, error: 'busy' })], ['連線丟例外', () => { throw new Error('boom'); }]]) {
+  let broken = true;
+  const s = await screen({ list: () => (broken ? bad() : { ok: true, data: { forms: [OTHER()] } }) });
+  ok(s.peek.innerHTML.includes('讀不到所有人待簽的單') && s.peek.innerHTML.includes('data-role="apv-peek-retry"'), `${label}：這一區寫讀不到、有重試`, s.peek.innerHTML);
+  ok(eq(s.mineIds(), ['APV-MINE']) && !s.list.innerHTML.includes('apv-error') && s.btn.hidden === false && s.summary() === '1 張等你簽・共 100 元', `${label}：自己的清單與一鍵核定不受影響`);
+  broken = false;
+  await s.click({ '[data-role="apv-peek-retry"]': {} });
+  ok(eq(s.peekIds(), ['APV-OTHER']) && !s.peek.innerHTML.includes('讀不到'), `${label}：按重試後讀到`, s.peek.innerHTML);
+  s.unmount();
+}
+{
+  const s = await screen({ todo: () => ({ ok: false, error: 'busy' }) });
+  ok(s.list.innerHTML.includes('apv-error') && eq(s.peekIds(), ['APV-MINE', 'APV-OTHER', 'APV-OTHER2']), '自己的清單讀不到：這一區照樣看得到', s.peek.innerHTML);
+  ok(!ACTS.test(s.peek.innerHTML) && s.btn.hidden === true, '★此時這一區仍沒有動作、一鍵核定不出現');
+  await s.openRow('APV-MINE');
+  ok(!ACTS.test(s.panel.innerHTML), '★此時連本來自己可簽的單，從這一區點開也沒有動作', s.panel.innerHTML);
+  s.unmount();
+}
+
+// ── 0 張、200 張、狀態 ──
+{
+  const s = await screen({ mine: () => [], all: () => [] });
+  ok(s.peek.innerHTML.includes('目前沒有人有待簽的單') && s.peek.innerHTML.includes('>0 張<') && s.root.attrs['data-empty'] === '0', '0 張：「目前沒有人有待簽的單」', s.peek.innerHTML);
+  s.unmount();
+}
+for (const [n, capped] of [[200, true], [199, false]]) {
+  const many = Array.from({ length: n }, (_, i) => form(`APV-C${i}`, {}));
+  const s = await screen({ all: () => many });
+  ok(s.peek.innerHTML.includes('可能不完整') === capped, `回 ${n} 張：${capped ? '' : '不'}註明可能不完整`);
+  s.unmount();
+}
+{
+  const s = await screen({ all: () => [OTHER(), form('APV-DONE', {}, { status: 'handling' }), form('APV-EXC', {}, { status: 'exception' })] });
+  ok(eq(s.peekIds(), ['APV-OTHER']), '只列還在簽核中的（已轉承辦、找不到簽核人的不列）', s.peekIds());
+  s.unmount();
+}
+
+// ── 搜尋、種類、單位：兩區一起篩 ──
+{
+  const s = await screen();
+  ok(s.el.querySelector('#apl-type').innerHTML.includes('value="purchase"') && s.el.querySelector('#apl-unit').innerHTML.includes('測試二店'), '下拉選項含這一區才有的種類與單位', s.el.querySelector('#apl-unit').innerHTML);
+  await s.search('測試乙');
+  ok(eq(s.peekIds(), ['APV-OTHER']) && eq(s.mineIds(), []) && s.btn.hidden === true, '★搜尋只符合別人的單：兩區一起篩、一鍵核定不出現', { p: s.peekIds(), m: s.mineIds(), h: s.btn.hidden });
+  await s.search('事由_APV-OTHER');
+  ok(eq(s.peekIds(), ['APV-OTHER']) && eq(s.mineIds(), []), '搜尋事由：這一區的事由會補讀後比對', s.peekIds());
+  await s.search('');
+  await s.pick('#apl-type', 'purchase');
+  ok(eq(s.peekIds(), ['APV-OTHER']) && eq(s.mineIds(), []) && s.summary() === '', '種類篩選對兩區生效', { p: s.peekIds(), m: s.mineIds() });
+  await s.pick('#apl-type', '');
+  await s.pick('#apl-unit', '測試一店');
+  ok(eq(s.peekIds(), ['APV-OTHER2']) && eq(s.mineIds(), ['APV-MINE']) && s.btn.hidden === false, '單位篩選對兩區生效', { p: s.peekIds(), m: s.mineIds() });
+  await s.search('查無此字');
+  ok(s.peek.innerHTML.includes('沒有符合的單') && !s.peek.innerHTML.includes('目前沒有人有待簽'), '篩到 0 張寫「沒有符合的單」');
+  s.unmount();
+}
+
+// ── 重讀時不冒出舊資料、晚到的回應不畫 ──
+{
+  const waiting = [];
+  let approved = false;
+  const s = await screen({
+    mine: () => (approved ? [] : [MINE()]),
+    list: () => new Promise((res) => waiting.push((forms) => res({ ok: true, data: { forms } })))
+  });
+  ok(s.peek.innerHTML.includes('讀取中') && s.btn.hidden === false, '這一區還在讀：自己的清單與一鍵核定先能用');
+  waiting.shift()([MINE(), OTHER()]);
+  for (let i = 0; i < 6; i++) await tick();
+  approved = true;
+  await s.btn.on.click();
+  for (let i = 0; i < 6; i++) await tick();
+  await s.search('');
+  ok(eq(s.mineIds(), []) && !s.peekIds().includes('APV-MINE') && s.btn.hidden === true, '★剛核掉的單不會用舊資料跑到這一區', { p: s.peekIds(), h: s.btn.hidden });
+  const before = s.peek.innerHTML;
+  s.unmount();
+  waiting.shift()([form('APV-LATE', {})]);
+  for (let i = 0; i < 6; i++) await tick();
+  ok(s.peek.innerHTML === before, '離開畫面後晚到的回應不再畫', s.peek.innerHTML);
+}
+{
+  // 這一區比自己的清單早回來：等自己的清單回來才畫，自己的單不會先閃進這一區
+  let release = null;
+  const s = await screen({ todo: () => new Promise((res) => { release = () => res({ ok: true, data: { sign: [MINE()], handle: [], exception: [] } }); }) });
+  ok(s.peek.innerHTML.includes('讀取中') && eq(s.peekIds(), []), '自己的清單還沒回來：這一區先顯示讀取中', s.peek.innerHTML);
+  release();
+  for (let i = 0; i < 8; i++) await tick();
+  ok(eq(s.peekIds(), ['APV-OTHER', 'APV-OTHER2']), '回來後才畫、不含自己的單', s.peekIds());
+  s.unmount();
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
