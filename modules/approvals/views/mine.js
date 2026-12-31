@@ -8,7 +8,7 @@
 import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
 import { money, monthSummary, excludedNote, tallyText, formMonth, formUnit, mineCsv, listPrintHtml, taipeiDate, taipeiTime, TYPE_LABEL, STATUS } from '../lib.js';
-import { downloadCsv, exportList, cleanupPrint } from './all.js';
+import { downloadCsv, exportList, readBeforeExport, cleanupPrint } from './all.js';
 
 const STATUS_TAGS = [['', '全部'], ['signing', '簽核中'], ['rejected', '退回'], ['handling', '承辦中'], ['done', '已完成'], ['voided', '作廢']];
 const CAP_NOTE = '只載入最近 200 張，較早月份可能不完整';
@@ -25,7 +25,7 @@ export function minePrintHtml(shown, loaded, info, esc) {
     { h: '金額', w: 12, amount: true, cell: (f) => (typeof f.amount === 'number' ? esc(money(f.amount)) : '') },
     { h: '送單日期', w: 15, nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }
   ];
-  return listPrintHtml({ title: '我的單', info: [`姓名：${info.name}`, `篩選條件：${filters}`, `列印時間：${taipeiTime(info.now)}`], cols, shown, loaded, capNote: CAP_NOTE, units: true }, esc);
+  return listPrintHtml({ title: '我的單', info: [`姓名：${info.name}`, `篩選條件：${filters}`, `列印時間：${taipeiTime(info.now)}`], cols, shown, loaded, capNote: CAP_NOTE, units: true, foot: info.note }, esc);
 }
 
 /** 月份彙整表（可收合區塊裡面那一段）。s＝monthSummary() 的結果。不計入的張數只在每列合計欄與最下面合計列加註 */
@@ -67,18 +67,28 @@ export function mountMine(el, ctx) {
     }
   }
 
-  /** 匯出 CSV／PDF：都是匯出目前篩選後看到的單；只讀畫面上的資料，不打後端 */
+  /** 匯出 CSV／PDF：都是匯出目前篩選後看到的單。只有「有搜尋字且事由沒讀齊」時先等補讀（apvGet），其他情況不打後端、按了馬上出 */
   function bindExport(root, reload, view) {
-    root.querySelector('[data-role="apv-mine-csv"]').addEventListener('click', () => {
+    const bind = (role, label, make) => {
+      const btn = root.querySelector(`[data-role="${role}"]`);
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        const waiting = view.ready() ? view.unsure() : [];
+        // 沒有要等的就不 await：列印視窗要在使用者按下的當下叫
+        if (waiting.length && !(await readBeforeExport(ctx, view, btn, waiting, label))) return;
+        make();
+      });
+    };
+    bind('apv-mine-csv', '匯出 CSV', () => {
       const shown = exportList(ctx, view);
       if (!shown) return;
-      downloadCsv(mineCsv(shown, view.loaded(), CAP_NOTE), `我的單-${view.filters().month || '全部'}.csv`);
+      downloadCsv(mineCsv(shown, view.loaded(), CAP_NOTE, view.missNote()), `我的單-${view.filters().month || '全部'}.csv`);
       ctx.ui.toast(`已匯出 ${shown.length} 筆`, 'ok');
     });
-    root.querySelector('[data-role="apv-mine-pdf"]').addEventListener('click', () => {
+    bind('apv-mine-pdf', '匯出 PDF', () => {
       exportList(ctx, view, (shown) => {
         const f = view.filters();
-        return minePrintHtml(shown, view.loaded(), { month: f.month, unit: f.unit, type: f.type, status: f.status, q: f.q, name: (ctx.user && ctx.user.name) || '', now: Date.now() }, ctx.fmt.esc);
+        return minePrintHtml(shown, view.loaded(), { month: f.month, unit: f.unit, type: f.type, status: f.status, q: f.q, note: view.missNote(), name: (ctx.user && ctx.user.name) || '', now: Date.now() }, ctx.fmt.esc);
       });
     });
   }

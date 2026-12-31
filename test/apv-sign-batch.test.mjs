@@ -221,5 +221,35 @@ ok(eq(pickItems(both, new Set(['B1', 'B2'])).map((x) => x.id), ['B2']), '有親�
   unmount();
 }
 
+// 事由補讀中按一鍵核定：只列、只送按下當時畫面上的單；選好的種類不會因為暫時沒讀到而被清掉
+{
+  const sent = [], dialogs = [], asked = [], waiting = [];
+  let press = null;
+  const forms = [form('P1', { decide: true }), form('P2', { decide: true }), form('P3', { decide: true }, { type: 'unitpay' })];
+  const el = node();
+  const unmount = mountSign(el, { fmt: { esc, date: () => '2026-12-30', datetime: () => '2026-12-30 10:00' }, nav() {},
+    api: { call: (_m, action, p) => {
+      if (action === 'apvTodo') return Promise.resolve({ ok: true, data: { sign: forms, handle: [], exception: [] } });
+      if (action === 'apvGet') { asked.push(p.id); return new Promise((res) => waiting.push(() => res({ ok: true, data: { form: { body: { desc: '測試紙杯' } }, events: [] } }))); }
+      sent.push(p.id);
+      return Promise.resolve({ ok: true, data: {} });
+    } },
+    ui: { toast() {}, dialog: (o) => { dialogs.push(o); const a = o.title === '一鍵核定' ? new Promise((res) => { press = res; }) : Promise.resolve(null); a.close = () => {}; return o.actions.length ? a : Object.assign(new Promise(() => {}), { close() {} }); } } });
+  await tick();
+  const btn = el.querySelector('[data-role="apv-toolbar"]').querySelector('[data-role="apv-oneclick"]');
+  el.querySelector('#apl-type').on.change({ target: { value: 'advance' } });
+  el.querySelector('#apl-q').on.input({ target: { value: '紙杯' } });
+  ok(eq(asked, ['P1', 'P2']) && btn.hidden === true, '待我簽打搜尋字：只補讀篩選範圍內的單；還沒讀到＝沒有按鈕', { asked, hidden: btn.hidden });
+  waiting.shift()(); await tick();
+  ok(btn.hidden === false, '讀到第一張 → 按鈕出現');
+  const clicking = btn.on.click();
+  waiting.shift()(); await tick();   // 確認框開著時第二張讀到
+  press('ok'); await clicking;
+  const html = dialogs[0].body.innerHTML;
+  ok(eq(sent, ['P1']) && html.includes('data-id="P1"') && !html.includes('data-id="P2"'), '補讀中按下：只送按下當時畫面上的單', sent);
+  ok(el.querySelector('#apl-type').value === 'advance' && !asked.includes('P3'), '種類篩選還在，別的種類沒被放進來', { type: el.querySelector('#apl-type').value, asked });
+  unmount();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

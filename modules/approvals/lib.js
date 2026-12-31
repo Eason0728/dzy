@@ -559,8 +559,9 @@ export function monthSummary(shown) {
 }
 
 /** 「我的單」匯出 CSV 的全文（UTF-8 BOM；儲存格跳脫與公式中和沿用 csvCell） */
-export function mineCsv(shown, loaded, capNote) {
+export function mineCsv(shown, loaded, capNote, note) {
   const rows = loaded.length >= LIST_CAP ? [[capNote]] : [];
+  if (note) rows.push([note]);
   rows.push(['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數']);
   monthGroups(shown, loaded).forEach((g) => {
     // 月份寫成「2026年12月」：寫 2026-12 的話 Excel 會自動轉成日期

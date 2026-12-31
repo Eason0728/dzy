@@ -270,6 +270,7 @@ export function mountCardList(el, ctx, cfg) {
   let ready = false;             // 目前的清單讀成功了（匯出只在這時候做）
   const reasons = new Map();     // id → {rev, text, miss?}（miss＝讀失敗，畫面先拿單號頂著）
   const pinned = new Map();      // id → 讀完要叫的函式（匯出在等這幾張：不可因為捲出畫面就從佇列拿掉）
+  const sought = new Set();      // 這次搜尋要補齊事由的單（進度的分母）
   const inflight = new Set();
   const notes = new Map();       // id → {note, by}（退回原因：列表沒帶時由 mine.js 補）
   const hydrateQ = [];
@@ -325,14 +326,35 @@ export function mountCardList(el, ctx, cfg) {
   const allForms = () => secs.reduce((a, s) => a.concat(s.forms), []);
   const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
   const gotReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev && !r.miss; };
+  const triedReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev; };   // 讀過了（含讀失敗）
+  const enqueue = (f) => { if (!inflight.has(f.id) && hydrateQ.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); hydrateQ.push(f.id); } };
+  // ── 打字搜尋要比對事由，但清單不帶 body：通過其他篩選（月份、單位、種類、狀態）的單，事由全部補讀回來，搜尋結果與小計才完整 ──
+  const inScope = (f) => passPick(f, state, unitOf, cfg.monthOf) && (!state.status || f.status === state.status);
+  const unsure = () => (state.q ? allForms().filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
+  /** 把還沒讀過的排進佇列（讀失敗的不重排）。清掉搜尋字或換篩選，排隊中而不再需要的拿掉 */
+  function seekReasons() {
+    const want = state.q ? allForms().filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
+    const ids = new Set(want.map((f) => f.id));
+    sought.forEach((id) => { if (!ids.has(id)) { sought.delete(id); dropReason(id); } });
+    want.forEach((f) => { sought.add(f.id); if (!triedReason(f)) enqueue(f); });
+    pump();
+  }
+  function searchNote() {
+    const left = unsure();
+    if (!left.length) return '';
+    const waiting = left.filter((f) => !triedReason(f)).length;
+    const text = waiting ? `事由讀取中（${sought.size - waiting}／${sought.size}），搜尋結果與小計稍後更新` : `部分單據的事由還沒讀到（${left.length} 張），搜尋結果與小計可能不完整`;
+    return `<p class="apl-cap" data-role="apv-q-note">${text}</p>`;
+  }
   /** 匯出用：把這幾張還沒讀到的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開 */
   function loadReasons(list, onProgress) {
     const need = list.filter((f) => !gotReason(f));
     let done = 0;
     onProgress(0, need.length);
     const all = need.map((f) => new Promise((res) => {
-      pinned.set(f.id, () => { pinned.delete(f.id); onProgress(++done, need.length); res(); });
-      if (!inflight.has(f.id) && hydrateQ.indexOf(f.id) === -1) { hydrateSeen.add(`${f.id}#${f.rev}`); hydrateQ.push(f.id); }
+      const prev = pinned.get(f.id);   // 兩個匯出同時在等同一張：都要叫到
+      pinned.set(f.id, () => { if (prev) prev(); pinned.delete(f.id); onProgress(++done, need.length); res(); });
+      enqueue(f);
     }));
     pump();
     return Promise.all(all).then(() => alive);
@@ -356,7 +378,8 @@ export function mountCardList(el, ctx, cfg) {
     if (tsel) {
       const counts = {};
       forms0.forEach((f) => { if (matches(f, 'type')) counts[f.type] = (counts[f.type] || 0) + 1; });
-      if (cfg.monthOf && state.type && !counts[state.type] && pool.some((f) => f.type === state.type)) counts[state.type] = 0;
+      // 打字搜尋中（事由還在補讀、暫時 0 張）也不清掉選好的種類
+      if ((cfg.monthOf || state.q) && state.type && !counts[state.type] && pool.some((f) => f.type === state.type)) counts[state.type] = 0;
       typeCounts = { counts, total: Object.keys(counts).reduce((a, k) => a + counts[k], 0) };
       tsel.innerHTML = `<option value="">全部種類</option>${Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${counts[k]}</option>`).join('')}`;
       tsel.value = state.type;
@@ -388,7 +411,7 @@ export function mountCardList(el, ctx, cfg) {
     }
     if (!cfg.noType) {
       const keys = Object.keys(typeCounts.counts);
-      if (keys.length > 1 || (cfg.monthOf && state.type)) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
+      if (keys.length > 1 || ((cfg.monthOf || state.q) && state.type)) parts.push(`<div class="apl-tagrow apl-chips-m" data-role="apv-type-chips"><button type="button" class="apl-chip${state.type ? '' : ' is-on'}" data-t="">全部 ${typeCounts.total}</button>${keys.map((k) => `<button type="button" class="apl-chip${state.type === k ? ' is-on' : ''}" data-t="${esc(k)}">${esc(TYPE_LABEL[k] || k)} ${typeCounts.counts[k]}</button>`).join('')}</div>`);
     }
     return parts.join('');
   }
@@ -401,10 +424,7 @@ export function mountCardList(el, ctx, cfg) {
     const by = cfg.byMonth;
     const shown = ss.reduce((a, s) => a.concat(s.forms), []);
     const groups = by ? monthGroups(shown, allForms()) : null;
-    // 清單不帶 body、事由要捲到才補讀：打字搜尋時，沒讀到事由又沒被別的欄位比中的單可能其實符合（小計、匯出會少算）
-    const unsure = state.q && allForms().some((f) => !gotReason(f) && !f.body && passPick(f, state, unitOf, cfg.monthOf) && (!state.status || f.status === state.status) && !matches(f));
-    const cap = (by && allForms().length >= LIST_CAP ? `<p class="apl-cap" data-role="apv-cap">${esc(by.cap)}</p>` : '')
-      + (unsure ? '<p class="apl-cap" data-role="apv-q-partial">部分單據的事由還沒讀到，搜尋結果與小計可能不完整</p>' : '');
+    const cap = (by && allForms().length >= LIST_CAP ? `<p class="apl-cap" data-role="apv-cap">${esc(by.cap)}</p>` : '') + searchNote();
     const monthHead = (g) => `<div class="apl-sec apl-msec" data-role="apv-month-sec" data-month="${esc(g.month)}">${esc(groupTitle(g))}${g.partial ? '<span class="apl-part">可能不完整</span>' : ''}${by.units ? g.units.map((u) => `<span class="apl-sub" data-role="apv-month-unit">${esc(unitLine(u))}</span>`).join('') : ''}</div>`;
     const grand = by && total && by.total && by.total() ? `<div class="apl-sec apl-msec" data-role="apv-month-total">${esc(totalLine(shown))}</div>` : '';
     let body;
@@ -429,7 +449,7 @@ export function mountCardList(el, ctx, cfg) {
   }
 
   const redrawn = () => { if (cfg.onRedraw) cfg.onRedraw(); };   // 換篩選、重讀（事由補讀的重畫不算：列印視窗開著時不可清）
-  function refreshAll() { redrawn(); drawBar(); drawList(); relayout(); }
+  function refreshAll() { redrawn(); drawBar(); seekReasons(); drawList(); relayout(); }
 
   /** 沒有任何單（含月底彙整清單）而且不是全部單據 → 整頁只放一張空狀態卡 */
   function relayout() {
@@ -443,7 +463,7 @@ export function mountCardList(el, ctx, cfg) {
   // 之後捲回來會再排；離開頁面（unmount）整個清空。每張單每個版次最多讀成功一次。
   function dropReason(id) {
     const i = hydrateQ.indexOf(id);
-    if (i === -1 || pinned.has(id)) return;
+    if (i === -1 || pinned.has(id) || sought.has(id)) return;   // 匯出在等、或搜尋要用：捲出畫面、被篩掉都不拿掉
     hydrateQ.splice(i, 1);
     const f = forms.get(id);
     if (f) hydrateSeen.delete(`${id}#${f.rev}`);
@@ -466,7 +486,16 @@ export function mountCardList(el, ctx, cfg) {
       const id = hydrateQ.shift();
       hydrateRun++;
       inflight.add(id);
-      fetchReason(id).catch(() => {}).then(() => { hydrateRun--; inflight.delete(id); const cb = pinned.get(id); if (cb) cb(); pump(); });
+      const rev = (forms.get(id) || {}).rev;
+      fetchReason(id).catch(() => {}).then(() => {
+        hydrateRun--;
+        inflight.delete(id);
+        const cb = pinned.get(id);
+        if (cb) cb();
+        const f = forms.get(id);
+        if (f && f.rev !== rev && sought.has(id) && !triedReason(f)) enqueue(f);   // 讀的途中清單重讀、版次變了：新版次再讀一次（同版次不重排）
+        pump();
+      });
     }
   }
   async function fetchReason(id) {
@@ -731,7 +760,11 @@ export function mountCardList(el, ctx, cfg) {
   if (usel) usel.addEventListener('change', (e) => { state.unit = e.target.value; refreshAll(); });
   const msel = cfg.monthOf ? q('#apl-month') : null;
   if (msel) msel.addEventListener('change', (e) => { state.month = e.target.value; refreshAll(); });
-  if (cfg.bar) cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload, { ready: () => ready, shown: shownForms, loaded: allForms, filters: () => Object.assign({}, state), loadReasons, printReason: (f) => (gotReason(f) ? reasonOf(f) : '') });
+  if (cfg.bar) {
+    // unsure＝有搜尋字時事由還沒讀到的單（匯出前要等它讀齊）；missNote＝試過仍讀不到時，檔案裡要註明的那一句
+    const missNote = () => { const n = unsure().length; return n ? `有 ${n} 張事由讀不到，搜尋結果可能不完整` : ''; };
+    cfg.bar.bind(el.querySelector('[data-role="apv-toolbar"]'), reload, { ready: () => ready, shown: shownForms, loaded: allForms, filters: () => Object.assign({}, state), unsure, missNote, loadReasons, printReason: (f) => (gotReason(f) ? reasonOf(f) : '') });
+  }
 
   // ── 給 monthly.js 這類掛進來的清單用 ──
   const host = {
