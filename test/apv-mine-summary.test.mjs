@@ -196,6 +196,29 @@ const t = (count, total, excluded = 0) => ({ count, total, excluded });
   s.state.fail = true;
   await s.chip('done');
   ok(s.slot.hidden === true, '清單讀取失敗：不留上一批的數字');
+  s.search('測試乙');
+  const afterSearch = s.slot.hidden;
+  s.search('');
+  s.pickSel('#apl-month', '2026-11');
+  const afterPick = s.slot.hidden;
+  s.pickSel('#apl-month', '');
+  eq([afterSearch, afterPick, s.slot.hidden], [true, true, true], '★讀取失敗後搜尋、換篩選：彙整表仍然藏著，不帶上一批數字出現');
+  s.state.fail = false;
+  forms.splice(0, forms.length, f(777, DEC, { id: 'A9' }));
+  await s.chip('');
+  s.search('A9');
+  ok(s.slot.hidden === false && s.table().includes('1 張 777 元') && !s.table().includes('8,600') && !s.table().includes('300'), '★失敗後重試成功：只顯示新一批的數字', s.table());
+  s.un();
+
+  // 兩次重讀重疊：先發的那次成功、後發的那次失敗 → 畫面是錯誤訊息，之後搜尋也不能畫出先那批的彙整
+  s = await screen(false, [f(8600, DEC, { id: 'C1', status: 'handling' })]);
+  const first = s.chip('');          // 沒篩狀態只打一次請求：發出當下 fail＝false → 成功
+  s.state.fail = true;
+  const failedLater = s.chip('handling');
+  await Promise.all([first, failedLater]);
+  ok(s.list().includes('data-role="apv-error"'), '重讀重疊：後一次失敗，清單是錯誤訊息', s.list());
+  s.search('C1');
+  ok(s.slot.hidden === true, '★重讀重疊、後一次失敗：搜尋後彙整表仍藏著');
   s.un();
 
   s = await screen(true, Array.from({ length: lib.LIST_CAP }, (_, i) => f(1, DEC, { id: `B${i}` })));

@@ -407,7 +407,10 @@ export function mountCardList(el, ctx, cfg) {
     }
     const sum = q('[data-role="apv-summary"]');
     if (sum) sum.textContent = loaded && cfg.summary ? cfg.summary(shownForms()) : '';
-    if (cfg.top && loaded) cfg.top(topSlot, shownForms());
+    if (cfg.top) {
+      if (ready) cfg.top(topSlot, shownForms());
+      else topSlot.hidden = true;   // 這次沒讀成功（讀取中、讀失敗）：搜尋、換篩選重畫時不可帶出上一批的數字
+    }
   }
 
   function tagsHtml() {
@@ -576,6 +579,7 @@ export function mountCardList(el, ctx, cfg) {
     try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
     if (!res || !res.ok) {
+      ready = false;   // 重讀重疊時，先回來的那次可能已經設成 true
       if (cfg.top) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
       return;
