@@ -536,6 +536,10 @@ export function mountCardList(el, ctx, cfg) {
     let r;
     try { r = await cfg.peek.load(); } catch (e) { r = null; }
     if (!alive || my !== peekSeq) return;
+    // 先逐張試畫：有一張畫不出來（例 candidates 不是陣列）就整批當讀取失敗，壞資料進不了下拉、種類籤、搜尋與面板，不會拖垮自己的清單
+    if (r && r.ok) {
+      try { r.forms.forEach((f) => rowHtml(f, 'peek', esc, ctx.fmt, { reason: reasonOf(f), notes })); } catch (e) { r = { ok: false, error: '資料格式不對' }; }
+    }
     const good = !!(r && r.ok);
     // 讀失敗：排隊中的事由一併拿掉記號，重試讀到後才會再讀
     if (!good) peekQ.splice(0).forEach((id) => { const f = formOf(id); if (f) hydrateSeen.delete(`${id}#${f.rev}`); });
@@ -678,6 +682,8 @@ export function mountCardList(el, ctx, cfg) {
     secs = (res.sections || []).map((s) => ({ title: s.title, forms: s.forms || [] }));
     secs.emptyText = res.empty;
     secs.forEach((s) => s.forms.forEach((f) => { forms.set(f.id, f); }));
+    // 重讀後面板那張換了區（自己的 ↔ 只能看的那一區）：關掉；closePanel 會換 panelToken，途中的 apvGet 回來不再畫
+    if (cfg.peek && state.sel.indexOf('f:') === 0 && panelPeek === forms.has(state.sel.slice(2))) closePanel();
     const baseSecs = baseRes && baseRes.ok ? baseRes.sections || [] : (state.status ? [] : secs);
     statusBase = baseSecs.reduce((a, s) => a.concat(s.forms || []), []);
     loaded = true;

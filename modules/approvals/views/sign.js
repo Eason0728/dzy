@@ -232,7 +232,9 @@ export function othersPeek(ctx) {
       const r = await ctx.api.call('approvals', 'apvList', { status: 'signing' });
       if (!r || !r.ok) return r || { ok: false };
       const all = r.data && r.data.forms;
-      if (!Array.isArray(all)) return { ok: false, error: '回應格式不對' };   // 不可當成「沒有人有待簽的單」
+      // 不是清單、或有一張缺單號／狀態／種類：不可被下面的篩選默默丟掉、變成「沒有人有待簽的單」
+      const text = (v) => typeof v === 'string' && v !== '';
+      if (!Array.isArray(all) || !all.every((f) => f && text(f.id) && text(f.status) && typeof f.type === 'string')) return { ok: false, error: '回應格式不對' };
       // 後端用單上存的狀態篩，回來的可能已變成找不到簽核人（在「待我辦」）或已簽完：不算待簽
       return { ok: true, capped: all.length >= LIST_CAP, forms: all.filter((f) => f.status === 'signing') };
     }

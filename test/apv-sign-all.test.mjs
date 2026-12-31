@@ -397,5 +397,161 @@ const lots = () => Array.from({ length: 200 }, (_, i) => by(`APV-L${i}`, '別人
   s.unmount();
 }
 
+// ── Codex 1231 三件 ──
+const crashes = [];
+process.on('unhandledRejection', (e) => crashes.push(String(e)));
+/** 一段測試自己爆掉＝算一項失敗，後面的照跑 */
+const attempt = async (label, fn) => { try { await fn(); } catch (e) { ok(false, `${label}：中途拋錯`, String(e)); } };
+const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
+const peekFailed = (s) => s.peek.innerHTML.includes('data-role="apv-peek-error"') && s.peek.innerHTML.includes('data-role="apv-peek-retry"') && !s.peek.innerHTML.includes('目前沒有人有待簽的單') && s.peekIds().length === 0;
+const without = (k) => { const f = OTHER(); delete f[k]; return f; };
+
+// E：陣列裡的單缺必要欄位或型別錯 ＝ 讀不到，不可篩掉後說「沒有人有待簽的單」
+for (const [label, bad] of [
+  ['只有 id（缺 status）', { id: 'APV-001' }], ['缺 status', without('status')], ['status 是數字', Object.assign(OTHER(), { status: 1 })], ['status 是空字串', Object.assign(OTHER(), { status: '' })],
+  ['缺 id', without('id')], ['id 是數字', Object.assign(OTHER(), { id: 5 })], ['id 是空字串', Object.assign(OTHER(), { id: '' })], ['缺 type', without('type')],
+  ['元素是 null', null], ['元素是字串', 'APV-001']
+]) {
+  await attempt(`E ${label}`, async () => {
+    let broken = true;
+    const s = await screen({ list: () => ({ ok: true, data: { forms: broken ? [bad] : [OTHER()] } }) });
+    ok(peekFailed(s), `E ${label}：顯示讀不到與重試`, s.peek.innerHTML);
+    ok(eq(s.mineIds(), ['APV-MINE']) && s.btn.hidden === false && s.summary() === '1 張等你簽・共 100 元', `E ${label}：自己的清單與一鍵核定不受影響`);
+    broken = false;
+    await s.click({ '[data-role="apv-peek-retry"]': {} });
+    ok(eq(s.peekIds(), ['APV-OTHER']), `E ${label}：重試讀到正常資料就顯示`, s.peek.innerHTML);
+    s.unmount();
+  });
+}
+await attempt('E 合法的其他狀態', async () => {
+  // 後端清單的正常輸出：沒金額（null）、沒 step、沒 subject／files，狀態不是 signing 的照舊濾掉
+  const legit = ['exception', 'handling', 'approved', 'done', 'rejected', 'withdrawn', 'voided'].map((st, i) => form(`APV-S${i}`, {}, { status: st, amount: null, step: null }));
+  const s = await screen({ all: () => legit.concat(form('APV-THIN', {}, { amount: null, files: [], handler_dept: '' })) });
+  ok(eq(s.peekIds(), ['APV-THIN']) && !s.peek.innerHTML.includes('apv-peek-error'), 'E 其他合法狀態只濾掉、不算格式錯', s.peek.innerHTML);
+  s.unmount();
+  const t = await screen({ all: () => legit });
+  ok(t.peek.innerHTML.includes('目前沒有人有待簽的單') && !t.peek.innerHTML.includes('apv-peek-error'), 'E 全是其他合法狀態：照舊寫沒有待簽的單', t.peek.innerHTML);
+  t.unmount();
+});
+
+// F：新區某張單畫不出來 ＝ 只壞新區；自己的清單、事由補讀、摘要、一鍵核定照常
+const badRoute = () => ({ steps: [{ role: 'head', label: '店長', status: 'pending', candidates: {} }] });
+for (const [label, patch] of [['candidates 是物件', { route: badRoute() }], ['candidates 裡有 null', { route: { steps: [{ role: 'head', status: 'pending', candidates: [null] }] } }], ['送件人姓名轉不成字', { sender: { emp: 'DZY903', name: { toString: 'x' }, unit_name: '測試二店' } }]]) {
+  await attempt(`F ${label}`, async () => {
+    let broken = true;
+    crashes.length = 0;
+    const s = await screen({ all: () => [MINE(), OTHER2(), broken ? Object.assign(OTHER(), patch) : OTHER()] });
+    ok(peekFailed(s), `F ${label}：新區顯示讀不到與重試`, s.peek.innerHTML);
+    ok(crashes.length === 0, `F ${label}：沒有未接住的錯誤`, crashes);
+    ok(eq(s.mineIds(), ['APV-MINE']) && s.summary() === '1 張等你簽・共 100 元' && s.btn.hidden === false, `F ${label}：自己的清單、摘要、一鍵核定按鈕照常`, { m: s.mineIds(), sum: s.summary(), h: s.btn.hidden });
+    const own = s.el.querySelectorAll('[data-role="apv-card"]').find((n) => n.getAttribute('data-id') === 'APV-MINE');
+    ok(s.calls.some((c) => c[0] === 'apvGet' && c[1].id === 'APV-MINE') && !!own && own.querySelector().textContent === '事由_APV-MINE', `F ${label}：自己的事由照樣補讀`, s.calls.map((c) => c[0]));
+    ok(!s.el.querySelector('#apl-type').innerHTML.includes('value="purchase"') && !s.el.querySelector('#apl-unit').innerHTML.includes('測試二店'), `F ${label}：壞資料不進下拉選項`);
+    await s.search('事由_APV-MINE');
+    ok(eq(s.mineIds(), ['APV-MINE']) && peekFailed(s), `F ${label}：搜尋時自己的清單照常、新區仍顯示錯誤`, s.peek.innerHTML);
+    await s.search('');
+    await s.openRow('APV-MINE');
+    ok(/data-act="approve"/.test(s.panel.innerHTML), `F ${label}：自己的面板照常`);
+    await s.click({ '[data-role="panel-close"]': {} });
+    await s.btn.on.click();
+    await settle();
+    ok(s.count('apvDecide') === 1 && s.dialogs.some((d) => d.title === '一鍵核定結果'), `F ${label}：一鍵核定照常送出、出摘要`, s.calls.map((c) => c[0]));
+    broken = false;
+    await s.click({ '[data-role="apv-peek-retry"]': {} });
+    await settle();
+    ok(eq(s.peekIds(), ['APV-OTHER2', 'APV-OTHER']) && !s.peek.innerHTML.includes('apv-peek-error'), `F ${label}：按重試讀到好資料就恢復`, s.peek.innerHTML);
+    s.unmount();
+  });
+}
+await attempt('F 面板開著時新區資料變壞', async () => {
+  let broken = false;
+  let approved = false;
+  let release = null;
+  crashes.length = 0;
+  const s = await screen({
+    mine: () => (approved ? [] : [MINE()]),
+    list: () => (broken ? new Promise((res) => { release = () => res({ ok: true, data: { forms: [Object.assign(OTHER(), { route: badRoute() })] } }); }) : { ok: true, data: { forms: [OTHER()] } })
+  });
+  broken = true;
+  approved = true;
+  await s.btn.on.click();
+  await settle();
+  await s.openRow('APV-OTHER');   // 重讀途中點開新區那張（還是上一份好資料）
+  release();
+  await settle();
+  ok(peekFailed(s) && s.panel.attrs['data-open'] === '0' && crashes.length === 0, 'F 重讀回壞資料：新區顯示錯誤、開著的那張面板關掉', { open: s.panel.attrs['data-open'], crashes, h: s.peek.innerHTML });
+  s.unmount();
+});
+
+// G：重讀後面板那張換了區 ＝ 關掉，途中的 apvGet 不可再畫
+const A = () => by('APV-A', '甲');
+const B = () => by('APV-B', '乙');
+const X = () => by('APV-X', '丙');
+/** 一鍵核定後扣住清單重讀，回 {s, finish()}。before／after＝重讀前後的自己清單；holdList＝新區的回應也扣住、排在自己清單之後 */
+async function moving({ before, after, all, holdGet, holdList, role }) {
+  const h = holder((id) => id === holdGet);
+  let reloading = false;
+  let releaseTodo = null;
+  let releaseList = null;
+  const todoRes = (sign) => ({ ok: true, data: { sign, handle: [], exception: [] } });
+  const s = await screen({
+    role,
+    get: h.get,
+    todo: () => (reloading ? new Promise((res) => { releaseTodo = () => res(todoRes(after())); }) : todoRes(before())),
+    all,
+    list: holdList ? () => (reloading ? new Promise((res) => { releaseList = () => res({ ok: true, data: { forms: all() } }); }) : { ok: true, data: { forms: all() } }) : undefined
+  });
+  reloading = true;
+  await s.btn.on.click();
+  await settle();
+  return { s, h, finish: async () => { releaseTodo(); await settle(); if (releaseList) { releaseList(); await settle(); } } };
+}
+const closed = (s) => s.panel.attrs['data-open'] === '0' && s.panel.innerHTML === '' && !s.panel.attrs['data-id'];
+for (const holdList of [false, true]) {
+  const order = holdList ? '自己清單先回' : '新區先回';
+  for (const holdGet of [false, true]) {
+    const when = holdGet ? 'apvGet 還沒回來' : 'apvGet 已回來';
+    await attempt(`G 自己→新區（${order}、${when}）`, async () => {
+      const { s, h, finish } = await moving({ before: () => [A(), B()], after: () => [B()], all: () => [A()], holdGet: holdGet ? 'APV-A' : null, holdList });
+      await s.openRow('APV-A');
+      ok(/data-act="approve"/.test(s.panel.innerHTML), `G（${order}、${when}）重讀途中點開自己的單：此時有核准鈕`, s.panel.innerHTML);
+      await finish();
+      ok(closed(s), `G 自己→新區（${order}、${when}）：面板關掉`, s.panel.innerHTML);
+      if (holdGet) { await h.release('APV-A'); ok(closed(s), `G 自己→新區（${order}）：晚到的 apvGet 不再畫出動作按鈕`, s.panel.innerHTML); }
+      s.unmount();
+    });
+  }
+}
+for (const holdGet of [false, true]) {
+  await attempt(`G 新區→自己（${holdGet}）`, async () => {
+    const { s, h, finish } = await moving({ before: () => [B()], after: () => [X()], all: () => [X()], holdGet: holdGet ? 'APV-X' : null });
+    await s.openRow('APV-X');
+    ok(s.panel.attrs['data-id'] === 'APV-X' && !ACTS.test(s.panel.innerHTML), 'G 重讀途中點開新區的單：唯讀', s.panel.innerHTML);
+    await finish();
+    ok(closed(s), `G 新區→自己（apvGet ${holdGet ? '還沒回來' : '已回來'}）：面板關掉`, s.panel.innerHTML);
+    if (holdGet) { await h.release('APV-X'); ok(closed(s), 'G 新區→自己：晚到的 apvGet 不再畫', s.panel.innerHTML); }
+    s.unmount();
+  });
+}
+await attempt('G 沒換區', async () => {
+  const own = await moving({ before: () => [A(), B()], after: () => [B()], all: () => [X()] });
+  await own.s.openRow('APV-B');
+  await own.finish();
+  ok(own.s.panel.attrs['data-id'] === 'APV-B' && /data-act="approve"/.test(own.s.panel.innerHTML), 'G 沒換區（自己的）：面板照舊開著、按鈕照舊', own.s.panel.innerHTML);
+  own.s.unmount();
+  const peer = await moving({ before: () => [B()], after: () => [B()], all: () => [X()] });
+  await peer.s.openRow('APV-X');
+  await peer.finish();
+  ok(peer.s.panel.attrs['data-id'] === 'APV-X' && peer.s.panel.innerHTML.includes('簽核進度') && !ACTS.test(peer.s.panel.innerHTML), 'G 沒換區（新區的）：面板照舊開著', peer.s.panel.innerHTML);
+  peer.s.unmount();
+});
+await attempt('G 沒有 cfg.peek', async () => {
+  const { s, finish } = await moving({ role: 'staff', before: () => [A(), B()], after: () => [B()], all: () => [] });
+  await s.openRow('APV-A');
+  await finish();
+  ok(s.panel.attrs['data-id'] === 'APV-A' && s.panel.attrs['data-open'] === '1', 'G 沒有 cfg.peek：重讀後面板行為同改版前（不關）', s.panel.attrs);
+  s.unmount();
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
