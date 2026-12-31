@@ -4,6 +4,7 @@
 
 1280 與 390 各跑一次：預設付款日分段不變 → 「單位」出現各單位小計區、點另一個單位下拉與清單跟著換 → 切對象／月份的段頭與小計
 → 搭配搜尋、單位下拉 → 「全部」分頁把待出帳與已匯款分開寫 → 切換不重讀、摘要四格不變 → 沒有橫向捲軸。
+另用 30 個單位各跑一次：390 的小計區不超過半個視窗、自己捲、選到的那列看得見；1280 的小計區是多欄。
 截圖存 REMIT_GROUP_SHOTS（預設系統暫存資料夾的 remitgrp-shots，不進 repo）。
 """
 import os
@@ -39,14 +40,18 @@ ROWS = [
 ]
 
 
+MANY = [mk('U%02d' % i, 'z-%02d' % i, '測試第%02d店' % i, '甲水電行', '2026-12-20', 100 + i) for i in range(1, 31)]
+
+
 class GroupMock(MockBackend):
     list_calls = 0
+    rows = ROWS
 
     def apv_action(self, action, payload, token=''):
         if action == 'apvRemitList':
             self.list_calls += 1
-            n = sum(1 for r in ROWS if r['state'] == 'pending')
-            return {'ok': True, 'data': {'rows': ROWS, 'summary': {'pending': n, 'paid': len(ROWS) - n}, 'can_add': True, 'today': '2026-12-23', 'month': '2026-12'}}
+            n = sum(1 for r in self.rows if r['state'] == 'pending')
+            return {'ok': True, 'data': {'rows': self.rows, 'summary': {'pending': n, 'paid': len(self.rows) - n}, 'can_add': True, 'today': '2026-12-23', 'month': '2026-12'}}
         return super().apv_action(action, payload, token)
 
 
@@ -174,6 +179,45 @@ def run(browser, base, width, height):
     ctx.close()
 
 
+def run_many(browser, base, width, height):
+    tag = '%d-30units' % width
+    mock = GroupMock(base)
+    mock.rows = MANY
+    ctx = browser.new_context(viewport={'width': width, 'height': height})
+    page = ctx.new_page()
+    mock.install(page)
+    login(page, base, 'admin')
+    if width <= 860:
+        page.wait_for_selector('[data-role="m-tabs"]', timeout=10000)
+    page.evaluate("location.hash = '#/remit/list'")
+    page.wait_for_selector('[data-role="remit-row"]', timeout=10000)
+    group(page, 'unit')
+    check(page.locator('[data-usum]').count() == 30, tag + '：30 個單位都列')
+
+    def picked_visible():
+        return page.evaluate('''() => { const box = document.querySelector('.rmx-usum-list'), row = box.querySelector('[aria-pressed="true"]');
+          const a = box.getBoundingClientRect(), b = row.getBoundingClientRect(); return b.top >= a.top - 1 && b.bottom <= a.bottom + 1; }''')
+
+    if width <= 860:
+        h = page.locator('[data-role="unit-summary"]').bounding_box()['height']
+        check(h <= height / 2, '%s：「各單位」區高度不超過視窗一半（%d ≤ %d）' % (tag, h, height / 2))
+        top = page.evaluate("document.querySelector('[data-role=\"remit-seg\"]').getBoundingClientRect().top + window.scrollY")
+        check(top < height * 2, '%s：清單第一段往下捲不超過一個視窗高就看得到（%d < %d）' % (tag, top, height * 2))
+        page.evaluate('window.scrollTo(0, 0)')
+        page.select_option('#remit-unit', 'z-30')
+        check(picked_visible(), tag + '：下拉選最後一個單位，小計區捲到那一列')
+        check(page.evaluate('window.scrollY') == 0, tag + '：捲的是小計區，整頁沒被捲走')
+        page.click('[data-usum="z-29"]')
+        check(picked_visible() and page.input_value('#remit-unit') == 'z-29', tag + '：點小計列重畫後，選到的那列仍看得見')
+    else:
+        tops = page.locator('[data-usum]').evaluate_all('els => els.map(e => Math.round(e.getBoundingClientRect().top))')
+        check(len(tops) > len(set(tops)), '%s：小計區是多欄（30 列只占 %d 排）' % (tag, len(set(tops))))
+    no_hscroll(page, tag)
+    shot(page, tag)
+    check(mock.leaked == [], '%s：沒有請求流到真後端 %s' % (tag, mock.leaked))
+    ctx.close()
+
+
 def main():
     httpd, base = start_server(PORT)
     try:
@@ -181,6 +225,7 @@ def main():
             browser = pw.chromium.launch()
             for width, height in ((1280, 900), (390, 844)):
                 run(browser, base, width, height)
+                run_many(browser, base, width, height)
             browser.close()
     finally:
         httpd.shutdown()

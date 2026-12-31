@@ -78,6 +78,9 @@ ok(sm[0].label === '乙店' && sm[0].rows.length === 0, '各單位：0 筆那列
 ok(line(unitSummary([], UNITS, '')) === ':0 筆・共 0 元' && unitSummary([], UNITS, '')[0].label === '未指定單位', '各單位：選到「沒有單位」那項且 0 筆');
 ok(unitSummary([], [], '').length === 0 && unitSummary(ROWS, null, 'u-a').length === 0, '各單位：下拉沒有單位就不列（不會多出看不到的單位）');
 
+const odd = groupRows([r('M1', 'u', 'n', 'p', '2026-13-40', 1), r('M2', 'u', 'n', 'p', '2026-00-10', 2), r('M3', 'u', 'n', 'p', '2026-12-01', 3)], 'month');
+ok(shape(odd) === '2026 年 12 月=M3|日期不明=M1+M2', '月份：月份不是 01～12 的歸日期不明', shape(odd));
+
 // ── 假 DOM 掛載：切換只重畫不重讀、段名有跳脫、合計文字與匯出不受影響 ──
 globalThis.window = { localStorage: { getItem: () => null, setItem() {} } };
 const { mountList } = await import('../modules/remit/views/list.js');
@@ -121,7 +124,7 @@ const onDom = (sel, value) => listeners.click({ target: { closest: (q) => (q ===
 const sums = () => [...el.innerHTML.matchAll(/<button type="button" class="rmx-usum-row"[^>]*aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((m) => (m[1] === 'true' ? '*' : '') + m[2]);
 const ids = () => [...el.innerHTML.matchAll(/data-role="remit-row" data-id="([^"]+)"/g)].map((m) => m[1]).join();
 ok(sums().length === 0, '付款日：沒有「各單位」區');
-const kpiOf = () => (/data-role="kpis">[\s\S]*?<div class="rmx-sumbar">/.exec(el.innerHTML.replace(/<div class="rmx-card" data-role="unit-summary">[\s\S]*?<\/button><\/div>/, '')) || [''])[0];
+const kpiOf = () => (/data-role="kpis">[\s\S]*?<div class="rmx-sumbar">/.exec(el.innerHTML.replace(/<div class="rmx-card" data-role="unit-summary">[\s\S]*?<\/button><\/div><\/div>/, '')) || [''])[0];
 listeners.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit' : null), value: 'u-a' } });
 const kpiA = kpiOf(), segA = segs(), idsA = ids(), sumA = el.sum;
 onDom('[data-group]', 'unit');
@@ -132,8 +135,20 @@ ok(ids() === idsA && JSON.stringify(segs()) === JSON.stringify(segA) && el.sum =
 onDom('[data-usum]', 'u-b');
 ok(ids() === 'Y3' && /待出帳 1 筆，合計 900 元/.test(el.sum) && saved['dzy.remit.unit'] === 'u-b' && /<option value="u-b" selected>/.test(el.innerHTML), '點另一個單位：下拉、清單、合計跟著換，且記住', { ids: ids(), sum: el.sum, saved });
 listeners.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'q' : null), value: '王小明', selectionStart: 3 } });
-ok(sums().join('|') === '*&lt;b&gt;乙・0 筆・共 0 元|甲店・1 筆・共 100 元' || sums().join('|') === '甲店・1 筆・共 100 元|*&lt;b&gt;乙・0 筆・共 0 元', '搜尋後小計跟著變；選到的單位 0 筆仍列', sums());
+ok(sums().join('|') === '*&lt;b&gt;乙・0 筆・共 0 元|甲店・1 筆・共 100 元', '搜尋後小計跟著變；選到的單位 0 筆仍列（順序同下拉）', sums());
 off();
+
+// ── 掛載：只看我負責的＋超過 500 筆截斷 ──
+const boss = { accountants: [{ name: '王會計' }] };
+const own = [r('Z1', 'u-a', '甲店', '王小明', '2026-12-20', 100, Object.assign({ mine: true }, boss)), r('Z2', 'u-a', '甲店', '甲水電行', '2026-12-21', 200, Object.assign({ mine: false }, boss)),
+  r('Z3', 'u-b', '乙店', '乙廠', '2026-12-21', 900, Object.assign({ mine: false }, boss))];
+const off2 = mountList(el, { params: { mine: '1' }, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
+  api: { call: async () => ({ ok: true, data: { rows: own, summary: { pending: 600, paid: 0 }, can_add: false, today: TODAY } }) } });
+await tick();
+onDom('[data-group]', 'unit');
+ok(sums().join('|') === '*甲店・1 筆・共 100 元', '只看我負責的：小計只算我負責的列，別人負責的單位不出現', sums());
+ok(el.innerHTML.indexOf('<div class="rmx-usum-h">各單位（僅前 500 筆）</div>') !== -1, '超過 500 筆被截斷：「各單位」標「僅前 500 筆」');
+off2();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

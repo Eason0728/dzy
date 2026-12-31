@@ -185,7 +185,7 @@ export function mountList(el, ctx) {
     const list = unitSummary(rowsAllUnits(), unitList(), unit);
     if (!list.length) return '';
     const line = (g) => `<button type="button" class="rmx-usum-row" data-usum="${esc(g.key)}" aria-pressed="${g.key === unit}">${esc(g.label)}・${esc(groupSumText(g))}${g.nAmt ? `（${esc(needAmountNote(g.nAmt))}）` : ''}</button>`;
-    return `<div class="rmx-card" data-role="unit-summary"><div class="rmx-usum-h">各單位${truncated() ? '（僅前 500 筆）' : ''}</div>${list.map(line).join('')}</div>`;
+    return `<div class="rmx-card" data-role="unit-summary"><div class="rmx-usum-h">各單位${truncated() ? '（僅前 500 筆）' : ''}</div><div class="rmx-usum-list">${list.map(line).join('')}</div></div>`;
   }
 
   function render() {
@@ -197,6 +197,8 @@ export function mountList(el, ctx) {
          <tbody>${segs.map((g) => segHtml(g) + g.rows.map(rowHtml).join('')).join('')}</tbody></table></div>
          <p class="rmx-note">「⋯」裡面是這一列其餘的動作：明細、修改、本月跳過、刪除、取消已匯款。</p></div>`
       : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
+    const before = el.querySelector('.rmx-usum-list');
+    const usumTop = before ? before.scrollTop : 0;   // 整塊重畫會讓小計區捲回頂端：先記住
     el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${unitSumHtml()}${acctsHtml()}${body}</div>`;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
@@ -204,6 +206,18 @@ export function mountList(el, ctx) {
     if (state !== 'paid') parts.push(`待出帳 ${pend.length} 筆，合計 ${money(totalOf(pend))} 元${needAmountN(pend) ? `（${needAmountNote(needAmountN(pend))}）` : ''}`);
     if (state !== 'pending') parts.push(`已匯款 ${paid.length} 筆，合計 ${money(totalOf(paid))} 元`);
     el.querySelector('[data-role="sum"]').textContent = parts.join('　');
+    showPicked(usumTop);
+  }
+
+  /** 手機上小計區自己捲：重畫後捲回原處，選到的那一列不在框內才挪到看得見。只動框的 scrollTop，不用 scrollIntoView（會連整頁一起捲） */
+  function showPicked(top) {
+    const box = el.querySelector('.rmx-usum-list');
+    const row = box && box.querySelector('[aria-pressed="true"]');
+    if (!row) return;
+    box.scrollTop = top;
+    const a = box.getBoundingClientRect(), b = row.getBoundingClientRect();
+    if (b.top < a.top) box.scrollTop -= a.top - b.top;
+    else if (b.bottom > a.bottom) box.scrollTop += b.bottom - a.bottom;
   }
 
   async function load() {

@@ -141,7 +141,7 @@ export function groupRows(rows, by, ctx) {
   const map = new Map();
   list.forEach((r) => {
     const raw = String((by === 'unit' ? r.unit : by === 'payee' ? r.payee : r.date) || '');
-    const key = by === 'month' ? (YMD.test(raw) ? raw.slice(0, 7) : '') : by === 'unit' || raw.trim() ? raw : '';
+    const key = by === 'month' ? (YMD.test(raw) && monthOk(raw.slice(0, 7)) ? raw.slice(0, 7) : '') : by === 'unit' || raw.trim() ? raw : '';
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(r);
   });
