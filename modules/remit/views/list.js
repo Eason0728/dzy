@@ -11,13 +11,14 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
 import { domOf, hydrateImages, showBig } from '../../approvals/widgets.js';
+import { GROUP_BY, groupRows, groupSumText, unitSummary } from '../lib.js';
 
 export function mountList(el, ctx) {
   const esc = ctx.fmt.esc;
@@ -28,6 +29,7 @@ export function mountList(el, ctx) {
   let month = /^\d{4}-\d{2}$/.test(p.month || '') ? p.month : today.slice(0, 7);
   let mineOnly = p.mine === '1';
   let q = '';             // 搜尋框（只在畫面上過濾已拿到的列）
+  let groupBy = 'date';   // 彙整方式（只換分段方式，不重讀；離開頁面再回來回到付款日）
   let stopMenus = null;
   let data = null;
   let seq = 0;
@@ -41,6 +43,9 @@ export function mountList(el, ctx) {
   /** 台北今天：優先用後端回的（跟後端算 overdue 同一個「今天」），沒有才用瀏覽器算的 */
   const todayNow = () => (data && /^\d{4}-\d{2}-\d{2}$/.test(String(data.today || '')) ? data.today : today);
 
+  /** 「單位」下拉的清單（順序、顯示名都在這裡決定）；「各單位」小計也用它，改這裡兩邊一起變 */
+  const unitList = () => sortUnits(unitsOf((data && data.rows) || [], known), (u) => u.unit).map(brandRow);
+
   /** 目前單位、勾了「只看我負責」之後的列（不分分頁、不看搜尋）：摘要四格用它 */
   function unitScopeRows() { return visibleRows(rowsOfUnit((data && data.rows) || [], unit), mineOnly); }
 
@@ -48,13 +53,15 @@ export function mountList(el, ctx) {
     const chip = (id, label) => `<button type="button" class="rmx-segb" data-state="${id}" aria-pressed="${state === id}">${esc(label)}</button>`;
     const unitRows = rowsOfUnit((data && data.rows) || [], unit);
     const pendN = unitRows.filter((r) => r.state === 'pending').length;   // 目前單位的待出帳筆數（跟清單、選單一致）
-    const unitOpts = sortUnits(unitsOf((data && data.rows) || [], known), (u) => u.unit).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(brandRow(u).unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
+    const unitOpts = unitList().map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(u.unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
+    const groups = GROUP_BY.map(([id, label]) => `<button type="button" class="rmx-segb" data-group="${id}" aria-pressed="${groupBy === id}">${esc(label)}</button>`).join('');
     return `<div class="rmx-bar" data-role="remit-bar">
         ${searchHtml(esc, 'remit-q', q, '找對象、說明、金額')}
         <span class="rmx-selw is-unit"><select class="rmx-sel is-unit" id="remit-unit" data-role="unit" aria-label="單位"${unitOpts ? '' : ' disabled'}>${unitOpts || '<option>目前沒有款項</option>'}</select></span>
         <span class="rmx-chk"><input type="checkbox" id="remit-mine" data-role="mine"${mineOnly ? ' checked' : ''}><label for="remit-mine">只看我負責的單位</label></span>
         <span class="rmx-seg">${chip('pending', `待出帳 ${pendN}`)}${chip('paid', '已匯款')}${chip('all', '全部')}</span>
+        <span class="rmx-grp" role="group" aria-label="彙整方式" data-role="group-by"><span class="rmx-lbl">彙整方式</span><span class="rmx-seg">${groups}</span></span>
         <span class="rmx-mo"${state === 'pending' ? ' hidden' : ''}><label class="rmx-lbl" for="remit-month">匯款月份</label><span class="rmx-selw"><select class="rmx-sel" id="remit-month" data-role="month"${state === 'pending' ? ' hidden' : ''}>${months}</select></span></span>
         <span class="rmx-end"><button type="button" class="btn btn-secondary" data-act="export" title="${q.trim() ? '只匯出目前搜尋到的筆數' : '匯出成 CSV 檔，Excel 可直接開'}" aria-label="匯出（Excel 可開）">匯出</button>
         ${data && data.can_add ? '<button type="button" class="btn btn-primary" data-act="add">＋ 新增匯款</button>' : ''}</span>
@@ -139,10 +146,13 @@ export function mountList(el, ctx) {
     return `<div class="rmx-sumbar"><span class="rmx-hint" data-role="sum"></span><span class="rmx-sp"></span>${first ? `<span class="rmx-hint" data-role="unit-accts">${names ? `單位會計：${esc(names)}` : '這個單位還沒設定單位會計'}</span>` : ''}</div>`;
   }
 
+  /** 分段的段頭列：付款日分段與彙整分段共用（彙整段有 pending／paid；段名可能是對象名，不能拿來判斷紅字與說明） */
   function segHtml(seg) {
+    const grouped = !!seg.pending;
     const amtNote = seg.nAmt ? `<span data-role="seg-amt-pending">（${esc(needAmountNote(seg.nAmt))}）</span>` : '';
-    const hint = seg.key === 'nodate' ? `<span class="rmx-sgh" data-role="seg-hint">${esc(NODATE_HINT)}</span>` : '';
-    return `<tr class="rmx-sg${seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${seg.key}"><td colspan="${showSt ? 6 : 5}"><span data-role="seg-label">${esc(seg.label)}</span>　${seg.n} 筆・合計 ${esc(money(seg.total))} 元${amtNote}${hint}</td></tr>`;
+    const hint = !grouped && seg.key === 'nodate' ? `<span class="rmx-sgh" data-role="seg-hint">${esc(NODATE_HINT)}</span>` : '';
+    const sum = grouped ? `・${esc(groupSumText(seg))}` : `　${seg.n} 筆・合計 ${esc(money(seg.total))} 元`;
+    return `<tr class="rmx-sg${!grouped && seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${esc(seg.key)}"><td colspan="${showSt ? 6 : 5}"><span data-role="seg-label">${esc(seg.label)}</span>${sum}${amtNote}${hint}</td></tr>`;
   }
 
   function bankHtml(b) {
@@ -159,28 +169,56 @@ export function mountList(el, ctx) {
     return truncated() ? '<p class="rmx-warnbar" data-role="truncated">資料超過 500 筆，僅顯示前 500 筆</p>' : '';
   }
 
-  /** 目前畫面上的列：選的單位 → 目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋 */
-  function rowsNow() {
+  /** 單位以外的篩選：目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋。「各單位」小計用它 */
+  function rowsAllUnits() {
     const inTab = ((data && data.rows) || []).filter((r) => state === 'all' || r.state === state);
-    return visibleRows(rowsOfUnit(inTab, unit), mineOnly).map(brandRow).filter((r) => matchRow(r, q));
+    return visibleRows(inTab, mineOnly).map(brandRow).filter((r) => matchRow(r, q));
+  }
+  /** 目前畫面上的列：上面那批裡、下拉選的那個單位 */
+  function rowsNow() { return rowsOfUnit(rowsAllUnits(), unit); }
+
+  /** 切換單位（下拉與「各單位」小計列共用）：記住選的、重畫 */
+  function setUnit(u) { unit = u; writeSaved(unit); render(); }
+
+  /** 彙整方式＝單位：清單上方列各單位小計，點一列＝把下拉切到那個單位 */
+  function unitSumHtml() {
+    if (groupBy !== 'unit') return '';
+    const list = unitSummary(rowsAllUnits(), unitList(), unit);
+    if (!list.length) return '';
+    const line = (g) => `<button type="button" class="rmx-usum-row" data-usum="${esc(g.key)}" aria-pressed="${g.key === unit}">${esc(g.label)}・${esc(groupSumText(g))}${g.nAmt ? `（${esc(needAmountNote(g.nAmt))}）` : ''}</button>`;
+    return `<div class="rmx-card" data-role="unit-summary"><div class="rmx-usum-h">各單位${truncated() ? '（僅前 500 筆）' : ''}</div><div class="rmx-usum-list">${list.map(line).join('')}</div></div>`;
   }
 
   function render() {
     const rows = rowsNow();
-    const segs = segmentRows(rows, todayNow());
+    const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = rows.some((r) => r.state === 'paid');
     const body = rows.length
       ? `<div class="rmx-card"><div class="rmx-scroll"><table class="rmx-tbl${showSt ? '' : ' no-st'}" data-role="remit-table"><thead><tr><th>付款日</th><th>收款對象</th><th class="c-src">來源</th><th class="num">金額</th><th class="c-st">狀態</th><th></th></tr></thead>
          <tbody>${segs.map((g) => segHtml(g) + g.rows.map(rowHtml).join('')).join('')}</tbody></table></div>
          <p class="rmx-note">「⋯」裡面是這一列其餘的動作：明細、修改、本月跳過、刪除、取消已匯款。</p></div>`
       : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
-    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${acctsHtml()}${body}</div>`;
+    const before = el.querySelector('.rmx-usum-list');
+    const usumTop = before ? before.scrollTop : 0;   // 整塊重畫會讓小計區捲回頂端：先記住
+    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${unitSumHtml()}${acctsHtml()}${body}</div>`;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
     const parts = [];
     if (state !== 'paid') parts.push(`待出帳 ${pend.length} 筆，合計 ${money(totalOf(pend))} 元${needAmountN(pend) ? `（${needAmountNote(needAmountN(pend))}）` : ''}`);
     if (state !== 'pending') parts.push(`已匯款 ${paid.length} 筆，合計 ${money(totalOf(paid))} 元`);
     el.querySelector('[data-role="sum"]').textContent = parts.join('　');
+    showPicked(usumTop);
+  }
+
+  /** 手機上小計區自己捲：重畫後捲回原處，選到的那一列不在框內才挪到看得見。只動框的 scrollTop，不用 scrollIntoView（會連整頁一起捲） */
+  function showPicked(top) {
+    const box = el.querySelector('.rmx-usum-list');
+    const row = box && box.querySelector('[aria-pressed="true"]');
+    if (!row) return;
+    box.scrollTop = top;
+    const a = box.getBoundingClientRect(), b = row.getBoundingClientRect();
+    if (b.top < a.top) box.scrollTop -= a.top - b.top;
+    else if (b.bottom > a.bottom) box.scrollTop += b.bottom - a.bottom;
   }
 
   async function load() {
@@ -330,6 +368,15 @@ export function mountList(el, ctx) {
     if (chip && chip.classList.contains('rmx-segb')) { state = chip.getAttribute('data-state'); render(); load(); return; }
     const b = t.closest('[data-act]');
     if (!b) {
+      const g = t.closest('[data-group]');
+      if (g) { groupBy = g.getAttribute('data-group'); render(); return; }   // 彙整方式：只重畫、不重讀
+      const us = t.closest('[data-usum]');
+      if (us) {
+        setUnit(us.getAttribute('data-usum'));
+        const now = el.querySelector('[data-usum][aria-pressed="true"]');   // 整塊重畫後把焦點放回去（鍵盤操作）
+        if (now && now.focus) now.focus({ preventScroll: true });
+        return;
+      }
       // 手機：點一列（不是點在按鈕、選單、輸入框上）開面板
       if (!isMobile() || t.closest('.rmx-dw, button, a, input, select, label')) return;
       const tr = t.closest('[data-role="remit-row"]');
@@ -360,7 +407,7 @@ export function mountList(el, ctx) {
   function onChange(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
-    if (t.getAttribute('data-role') === 'unit') { unit = t.value; writeSaved(unit); render(); }
+    if (t.getAttribute('data-role') === 'unit') setUnit(t.value);
     else if (t.getAttribute('data-role') === 'month') { month = t.value; load(); }
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); }
   }

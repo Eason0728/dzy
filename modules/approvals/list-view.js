@@ -51,6 +51,12 @@ export const APL_CSS = `
 .apl-ms tr>*+*{text-align:right}
 .apl-ms tr>:first-child{position:sticky;left:0}
 .apl-ms small{display:block;min-width:9em;white-space:normal;color:var(--muted)}
+.apl-ms p{display:none;margin:0;padding:10px 16px;border-top:1px solid ${H};font-size:calc(13px * var(--fz));color:var(--muted);overflow-wrap:anywhere}
+/* 手機：格內加註會把那一列撐高、又要往右捲才看得到，改成表格下方一行（捲動框外面） */
+@media (max-width: 860px){
+  .apl-ms small{display:none}
+  .apl-ms p{display:block}
+}
 
 /* ---- 清單卡 ---- */
 .apl-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
