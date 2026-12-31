@@ -136,6 +136,20 @@ const t = (count, total, excluded = 0) => ({ count, total, excluded });
   ok(text(voided).includes('2026-12 0 張 0 元 ' + note), '只有作廢單的月份：0 張 0 元＋加註', text(voided));
 }
 
+// ── 表格下方那一行（860px 以下看這行，格內加註藏起來） ──
+{
+  const line = (h) => (h.split('</table></div>')[1].match(/<p data-role="apv-ms-excluded">(.*?)<\/p>/) || [])[1];
+  const html = monthSummaryHtml(lib.monthSummary([
+    f(1, NOV, { status: 'withdrawn' }), f(2, DEC, { status: 'voided' }), f(4, DEC, { status: 'rejected' }), f(8, DEC),
+    f(16, Date.UTC(2026, 9, 15, 4, 0))
+  ]), esc);
+  eq(line(html), '不計入：2026-12 有 2 張、2026-11 有 1 張（作廢、退回、撤回）', '★下方那行在捲動框外面：月份新到舊、各月張數，沒有不計入的月份不列');
+  const none = monthSummaryHtml(lib.monthSummary([f(8, DEC), f(16, NOV)]), esc);
+  ok(!none.includes('apv-ms-excluded') && !none.includes('不計入'), '★沒有任何不計入：不輸出那一行', none);
+  const evil = { units: [], colSums: [], total: t(0, 0, 1), months: [{ month: '', label: '<img src=x>', cells: [], sum: t(0, 0, 1) }] };
+  eq(line(monthSummaryHtml(evil, esc)), '不計入：&lt;img src=x&gt; 有 1 張（作廢、退回、撤回）', '★下方那行的文字有跳脫');
+}
+
 // ── 掛上真的「我的單」（假 DOM）：插槽有接上、跟各種篩選走、數字同下面分段、收合區塊只建一次、手機預設收起 ──
 {
   const tick = () => new Promise((r) => setTimeout(r, 0));

@@ -28,14 +28,16 @@ export function minePrintHtml(shown, loaded, info, esc) {
   return listPrintHtml({ title: '我的單', info: [`姓名：${info.name}`, `篩選條件：${filters}`, `列印時間：${taipeiTime(info.now)}`], cols, shown, loaded, capNote: CAP_NOTE, units: true }, esc);
 }
 
-/** 月份彙整表（可收合區塊裡面那一段）。s＝monthSummary() 的結果。不計入的張數只在每列合計欄與最下面合計列加註 */
+/** 月份彙整表（可收合區塊裡面那一段）。s＝monthSummary() 的結果。不計入的張數只在每列合計欄與最下面合計列加註；
+ *  860px 以下格內加註藏起來，改看表格下方那一行（哪個顯示由 list-view.js 的 .apl-ms 樣式決定） */
 export function monthSummaryHtml(s, esc) {
   const nums = (t) => `${t.count} 張<br>${money(t.total)} 元`;
   const cells = (ts) => ts.map((t) => `<td>${t.count ? nums(t) : '—'}</td>`).join('');
   const sum = (t) => `<td>${nums(t)}${t.excluded ? `<small>${excludedNote(t.excluded)}</small>` : ''}</td>`;
   const rows = s.months.map((m) => `<tr data-month="${esc(m.month)}"><th>${esc(m.label)}</th>${cells(m.cells)}${sum(m.sum)}</tr>`).join('');
+  const out = s.months.filter((m) => m.sum.excluded).map((m) => `${m.label} 有 ${m.sum.excluded} 張`);
   return `<div class="table-wrap"><table class="table"><thead><tr><th>月份</th>${s.units.map((u) => `<th>${esc(u)}</th>`).join('')}<th>合計</th></tr></thead>
-    <tbody>${rows}<tr data-role="apv-ms-total"><th>合計</th>${cells(s.colSums)}${sum(s.total)}</tr></tbody></table></div>`;
+    <tbody>${rows}<tr data-role="apv-ms-total"><th>合計</th>${cells(s.colSums)}${sum(s.total)}</tr></tbody></table></div>${out.length ? `<p data-role="apv-ms-excluded">${esc(`不計入：${out.join('、')}（作廢、退回、撤回）`)}</p>` : ''}`;
 }
 
 /** 畫進清單上方的插槽。收合區塊只建一次、之後只換裡面的表，篩選或搜尋重畫時才不會把使用者剛點開的又收起來 */
