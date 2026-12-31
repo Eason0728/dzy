@@ -5,7 +5,8 @@
  */
 'use strict';
 
-import { checkRule, checkManual, errText, payDateOf } from '../lib.js';
+import { checkRule, checkManual, errText, payDateOf, brandRow } from '../lib.js';
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { domOf } from '../../approvals/widgets.js';
 
 /** 讀新增表單要的選項；失敗回 null（已跳提示） */
@@ -22,15 +23,15 @@ function selectHtml(esc, id, list, cur, placeholder, valKey, nameKey) {
 
 function baseFields(esc, opts, v, keepUnit) {
   // 修改既有那筆時，原單位若不在我能設的清單（不會發生，後端也擋），仍顯示出來避免選單空白
-  const units = opts.units.slice();
-  if (keepUnit && v.unit && !units.some((u) => u.unit === v.unit)) units.push({ unit: v.unit, unit_name: v.unit_name || v.unit });
+  const units = opts.units.map(brandRow);
+  if (keepUnit && v.unit && !units.some((u) => u.unit === v.unit)) units.push(brandRow({ unit: v.unit, unit_name: v.unit_name || v.unit }));
   const vendors = opts.vendors.slice();
   if (v.vendor_id && !vendors.some((x) => x.id === v.vendor_id)) vendors.push({ id: v.vendor_id, name: (v.payee || v.vendor_id) + '（已停用）' });
   return `
     <div class="field"><label class="field-label" for="xf-vendor">對象（從廠商帳戶挑）</label>${selectHtml(esc, 'xf-vendor', vendors, v.vendor_id || '', '請選廠商', 'id', 'name')}
       ${opts.vendors.length ? '' : '<p class="field-hint">還沒有廠商帳戶，請先到「廠商帳戶」新增。</p>'}</div>
     <div class="form-grid-2">
-      <div class="field"><label class="field-label" for="xf-unit">單位</label>${selectHtml(esc, 'xf-unit', units, v.unit || (units.length === 1 ? units[0].unit : ''), '請選單位', 'unit', 'unit_name')}</div>
+      <div class="field"><label class="field-label" for="xf-unit">單位</label>${selectHtml(esc, 'xf-unit', sortUnits(units, (u) => u.unit), v.unit || (units.length === 1 ? units[0].unit : ''), '請選單位', 'unit', 'unit_name')}</div>
       <div class="field"><label class="field-label" for="xf-cat">科目（推損益用）</label>${selectHtml(esc, 'xf-cat', opts.categories, v.category || '', '請選科目', 'id', 'name')}</div>
     </div>`;
 }

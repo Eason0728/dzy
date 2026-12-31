@@ -11,7 +11,8 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandNames, brandRow } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow } from '../lib.js';
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
@@ -29,14 +30,13 @@ export function mountList(el, ctx) {
   let q = '';             // 搜尋框（只在畫面上過濾已拿到的列）
   let stopMenus = null;
   let data = null;
-  let names = null;       // 同名單位帶品牌的顯示名稱（讀到組織單位後才有）
   let seq = 0;
   let unit = '';          // 目前選的單位代號（空字串＝還沒有任何單位）
   let known = [];         // 這個畫面讀過的單位（換月份時不會因為那個月沒資料就從選單消失）
   let unitChosen = false; // 使用者（或記住的值）已決定單位；第一次讀到資料前為 false
   const readSaved = () => { try { return window.localStorage.getItem(UNIT_KEY) || ''; } catch (e) { return ''; } };
   const writeSaved = (u) => { try { window.localStorage.setItem(UNIT_KEY, u); } catch (e) { /* 瀏覽器不給存就算了 */ } };
-  const unitName = () => { const u = known.find((x) => x.unit === unit); return u ? brandRow(u, names).unit_name : ''; };
+  const unitName = () => { const u = known.find((x) => x.unit === unit); return u ? brandRow(u).unit_name : ''; };
 
   /** 台北今天：優先用後端回的（跟後端算 overdue 同一個「今天」），沒有才用瀏覽器算的 */
   const todayNow = () => (data && /^\d{4}-\d{2}-\d{2}$/.test(String(data.today || '')) ? data.today : today);
@@ -48,7 +48,7 @@ export function mountList(el, ctx) {
     const chip = (id, label) => `<button type="button" class="rmx-segb" data-state="${id}" aria-pressed="${state === id}">${esc(label)}</button>`;
     const unitRows = rowsOfUnit((data && data.rows) || [], unit);
     const pendN = unitRows.filter((r) => r.state === 'pending').length;   // 目前單位的待出帳筆數（跟清單、選單一致）
-    const unitOpts = unitsOf((data && data.rows) || [], known).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(brandRow(u, names).unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
+    const unitOpts = sortUnits(unitsOf((data && data.rows) || [], known), (u) => u.unit).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(brandRow(u).unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     return `<div class="rmx-bar" data-role="remit-bar">
         ${searchHtml(esc, 'remit-q', q, '找對象、說明、金額')}
@@ -162,7 +162,7 @@ export function mountList(el, ctx) {
   /** 目前畫面上的列：選的單位 → 目前分頁（待出帳／已匯款／全部）→（勾了的話）只看我負責的 →（有打字的話）搜尋 */
   function rowsNow() {
     const inTab = ((data && data.rows) || []).filter((r) => state === 'all' || r.state === state);
-    return visibleRows(rowsOfUnit(inTab, unit), mineOnly).map((r) => brandRow(r, names)).filter((r) => matchRow(r, q));
+    return visibleRows(rowsOfUnit(inTab, unit), mineOnly).map(brandRow).filter((r) => matchRow(r, q));
   }
 
   function render() {
@@ -186,10 +186,8 @@ export function mountList(el, ctx) {
   async function load() {
     const my = ++seq;
     if (!data) el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
-    // 組織單位（含品牌）用單位會計分頁那支讀取；讀不到就照原名顯示，下次重讀再試
-    const [r, org] = await Promise.all([ctx.api.call('remit', 'apvRemitList', { state: 'all', month }), names ? null : ctx.api.call('remit', 'apvAcctGet', {})]);
+    const r = await ctx.api.call('remit', 'apvRemitList', { state: 'all', month });
     if (!alive || my !== seq) return;
-    if (org && org.ok) names = brandNames(org.data.units);
     if (!r || !r.ok) { el.innerHTML = `<div class="rmx-root"><div class="rmx-card" data-role="remit-error"><p class="rmx-empty">${esc(errText(r))}</p></div></div>`; return; }
     data = r.data;
     const list = unitsOf(data.rows, known);
@@ -202,7 +200,7 @@ export function mountList(el, ctx) {
     render();
   }
 
-  const findRow = (id) => brandRow(((data && data.rows) || []).find((x) => x.id === id), names);
+  const findRow = (id) => brandRow(((data && data.rows) || []).find((x) => x.id === id));
 
   async function onMark(r) {
     const box = domOf(`<div class="stack">
@@ -275,7 +273,6 @@ export function mountList(el, ctx) {
     let opts;
     try { opts = await loadOptions(ctx); } finally { ctx.ui.loading(false); }
     if (!opts || !alive) return;
-    opts.units = opts.units.map((u) => brandRow(u, names));   // 只影響這個分頁開的表單，例行款分頁不變
     const saved = await fn(opts);
     if (saved && alive) load();
   }

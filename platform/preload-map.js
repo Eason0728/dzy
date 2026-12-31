@@ -361,6 +361,7 @@ export const PRELOAD = {
   "modules/remit/views/list.js",
   "modules/remit/views/recur.js",
   "modules/remit/views/salary.js",
-  "modules/remit/views/vendors.js"
+  "modules/remit/views/vendors.js",
+  "modules/staff-shared/unit-order.js"
  ]
 };
