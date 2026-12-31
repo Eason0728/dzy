@@ -184,6 +184,29 @@ export function clockLinkUrl(storeCode, key) {
 const KIND_TEXT = { add: '建立打卡', deactivate: '停用打卡', reactivate: '恢復打卡', link: '取打卡連結', build: '建立打卡對照' };
 export function jobKindText(kind) { return KIND_TEXT[kind] || kind || '待辦'; }
 
+/** 不會自動重試的錯誤代碼（原樣重送也不會好），同後端 StaffClock.gs 的 CLK_PERMANENT_ERRORS（測試會比對兩份） */
+export const PERMANENT_ERRORS = ['unauthorized', 'bad_version', 'bad_input', 'duplicate_name', 'not_found', 'disabled', 'conflict'];
+
+/** 建打卡撞到本店同名帳號（last_error 是「代碼：訊息」） */
+export function isDupAdd(kind, lastError) {
+  return kind === 'add' && String(lastError || '').split('：')[0] === 'duplicate_name';
+}
+
+/** 永久性失敗的下一步；回 ''＝暫時性錯誤，畫面沿用原本「按重試」的文字 */
+export function permanentHint(kind, lastError, isHq, transfer) {
+  if (!PERMANENT_ERRORS.includes(String(lastError || '').split('：')[0])) return '';
+  if (!isDupAdd(kind, lastError)) return isHq ? '請依那一筆寫的失敗原因處理。' : '請通知總部處理；你不用重新新增。';
+  // 總部順序不能倒過來：還有 failed 的待辦單時，後端不給建立打卡對照（precheck_outbox）
+  // 調店單撞同名不會自動接上，重試沒有用
+  if (transfer) return isHq
+    ? '本店已有同名在職帳號，重試不會成功。請先把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，把這位同仁對到既有帳號並確認。'
+    : '這位同仁在本店已有同名的打卡帳號，重試不會成功。請通知總部到「打卡對照」把帳號對上，不用重新新增同仁。';
+  // 其他建打卡單：按「重試」時系統會再試著自動接上既有帳號（StaffClock.gs clkAdoptDup_），前提是同仁名單和打卡名冊對得起來
+  return isHq
+    ? '本店已有同名在職帳號。請先確認同仁名單的姓名與單位和打卡名冊一致，再按「重試」；仍失敗請把這張待辦單結案，再到「打卡對照」按「建立打卡對照」，人工確認這位同仁的既有帳號。'
+    : '這位同仁在本店已有同名的打卡帳號。請通知總部確認同仁名單的姓名與單位和打卡名冊一致後按「重試」；仍失敗由總部到「打卡對照」人工確認，不用重新新增同仁。';
+}
+
 /**
  * clockAlerts 的 data → 首頁提醒列（每一類一列；筆數 0 不出現）。
  * 回 [{key, level, text, count, view, params?, retry?}]；view 是「所在模組」的分頁 id，

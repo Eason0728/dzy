@@ -162,10 +162,81 @@ const fmt = { datetime, esc };
   const fit = await run(3, 3);
   eq([fit.out.length, fit.log, fit.sizes[0]], [3, [1, 2, 3, 'destroy'], [1131, 1600]], 'PDF 頁數剛好＝剩餘張數：全收，長邊 1600');
   ok(lib.errText({ error: 'pdf_invalid' }).startsWith('這份 PDF 打不開'), 'pdf_invalid 訊息');
+  // 三頁全部轉好才開始傳；第 2 頁上傳失敗（額度滿／斷線）整份不算
+  const Reader = globalThis.FileReader;
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,QUJD'; queueMicrotask(() => this.onload()); } };
+  for (const [label, second, want] of [['額度滿', async () => ({ json: async () => ({ ok: false, error: 'quota' }) }), 'quota'], ['斷線', async () => { throw new Error('offline'); }, 'network']]) {
+    const log = [];
+    let puts = 0;
+    const r = await photo.pickAndUpload(new Blob(['%PDF-']), {
+      room: 5, openPdf: fakePdf(3, log), createCanvas: (w, h) => ({ width: w, height: h, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 1000 }) }),
+      fetchFn: async () => { log.push('put'); return ++puts === 2 ? second() : { json: async () => ({ ok: true, data: { id: 'F' + puts, bytes: 3 } }) }; }
+    });
+    eq([log, r.ok, r.error, r.items], [[1, 2, 3, 'destroy', 'put', 'put'], false, want, undefined], `PDF 第 2 頁上傳${label}：三頁先轉完才傳第 1 頁、整份不算、不再傳第 3 頁`);
+  }
+  globalThis.FileReader = Reader;
   // 主按鈕的 accept 混進非圖片類型，部分 Android 會沒有「拍照」→ 嚴格等於 image/*
   const widgetsSrc = fs.readFileSync(path.join(ROOT, 'modules/approvals/widgets.js'), 'utf8');
   eq([...widgetsSrc.matchAll(/<input type="file" accept="([^"]*)"[^>]*data-role="([a-z-]+)"/g)].map((m) => [m[2], m[1]]),
     [['photo-file', 'image/*'], ['doc-file', 'application/pdf,.pdf,.heic,.heif']], '兩個選檔入口：主按鈕只收 image/*，PDF／HEIC 走第二個');
+  // 影片容器在任何解碼之前擋掉（Safari 會收下一格畫面）；圖片格式一個都不能被誤擋
+  const fix = (n) => new Blob([fs.readFileSync(path.join(ROOT, 'test/e2e/fixtures', n))]);
+  const ascii = (s) => new Blob([Buffer.from(s, 'latin1')]);
+  for (const [label, blob] of [
+    ['mp4（真檔）', fix('video.mp4')], ['mov（真檔）', fix('video.mov')], ['mp4 isom', ftyp('isom', 'isom', 'iso2', 'avc1', 'mp41')], ['m4v', ftyp('M4V ', 'mp42')], ['3gp', ftyp('3gp4')],
+    ['沒有 ftyp 的舊 mov', ascii('\0\0\0\x08wide\0\0\x10\0mdat')], ['舊 mov（moov 開頭）', ascii('\0\0\x10\0moov\0\0\0lmvhd')],
+    ['webm', head('1a45dfa39f4286810142f7810142f2810442f381084282847765626d')], ['mkv', head('1a45dfa3a34286810142f7810142f281044282886d6174726f736b61')],
+    ['avi', ascii('RIFF\x24\x10\0\0AVI LIST')], ['ogg', ascii('OggS\0\x02')], ['flv', ascii('FLV\x01\x05')], ['wmv', head('3026b2758e66cf11')], ['mpeg', head('000001ba44000400')]
+  ]) ok(await photo.isVideo(blob) && !(await photo.isHeic(blob)), `影片要擋：${label}`);
+  for (const [label, blob] of [
+    ['JPEG', head('ffd8ffe000104a46494600010100004800480000')], ['PNG', head('89504e470d0a1a0a0000000d49484452')], ['GIF', ascii('GIF89a\x40\0\x30\0')],
+    ['WebP', ascii('RIFF\x6e\0\0\0WEBPVP8 ')], ['BMP', ascii('BM\x36\x24\0\0\0\0\0\0')], ['TIFF', ascii('II*\0\x08\0\0\0')], ['ICO', head('0000010001003024')],
+    ['SVG', ascii('<svg xmlns="http://www.w3.org/2000/svg"/>')], ['AVIF（真檔，相容品牌含 mif1）', fix('sample.avif')], ['AVIF 序列', ftyp('avis', 'msf1', 'miaf')], ['主品牌 mif1 的 AVIF', ftyp('mif1', 'avif', 'miaf')], ['空檔', new Blob([])]
+  ]) ok(!(await photo.isVideo(blob)) && !(await photo.isHeic(blob)), `交給瀏覽器解（不擋、不轉）：${label}`);
+  ok(!(await photo.isVideo(fix('sample.heic'))), 'HEIC 不是影片');
+  // 主品牌明確就以主品牌為準：影片帶圖片相容品牌照樣擋
+  for (const major of ['isom', 'iso2', 'iso9', 'mp41', 'mp42', 'avc1', 'M4V ', 'qt  ', '3gp4', 'dash']) {
+    for (const compat of ['mif1', 'msf1', 'avif', 'heic']) ok(await photo.isVideo(ftyp(major, compat)), `影片要擋：主品牌 ${major}、相容 ${compat}`);
+  }
+  ok(await photo.isHeic(ftyp('heic', 'avif')), '主品牌 heic 就是 HEIC');
+  // 相容品牌超過 64 bytes 也要讀到
+  const filler = Array(20).fill('xxxx');
+  const late = ftyp('mif1', ...filler, 'avif');
+  ok(!(await photo.isHeic(late)) && !(await photo.isVideo(late)), '主品牌 mif1、avif 排在 64 bytes 之後：AVIF');
+  ok(await photo.isHeic(ftyp('mif1', ...filler, 'heic')), '主品牌 mif1、heic 排在 64 bytes 之後：HEIC');
+  ok(await photo.isHeic(ftyp('abcd', ...filler, 'heic')), '不認得的主品牌、heic 排在 64 bytes 之後：HEIC');
+  // size=1：真正長度在後面 8 bytes，品牌從 16 起
+  const box = (size, rest, long) => { const h = Buffer.alloc(long === undefined ? 4 : 16); h.writeUInt32BE(size, 0); if (long !== undefined) { h.write('ftyp', 4); h.writeBigUInt64BE(BigInt(long), 8); } return new Blob([h, Buffer.from(rest, 'latin1')]); };
+  ok(await photo.isHeic(box(1, 'heic\0\0\0\0mif1', 28)), 'size=1 的 HEIC');
+  ok(await photo.isVideo(box(1, 'isom\0\0\0\0mif1', 28)), 'size=1 的 MP4');
+  // 讀不出可靠品牌清單的檔：file_invalid，而且不交給瀏覽器解
+  const bitmap = globalThis.createImageBitmap;
+  let native = 0;
+  globalThis.createImageBitmap = async () => { native++; return { width: 10, height: 10, close() {} }; };
+  const create = () => ({ getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb({ size: 1000 }) });
+  const codeOf = (file) => photo.compressFile(file, create).then(() => 'accepted', (e) => e.apvError || e.message);
+  for (const [label, file] of [
+    ['size=0', box(0, 'ftypheic\0\0\0\0mif1')],
+    ['ftyp 長度過短', box(12, 'ftypheic\0\0\0\0')],
+    ['宣告長度超過檔案', box(64, 'ftypmif1\0\0\0\0avif')],
+    ['size=1 但檔案太短', box(1, 'ftyp\0\0')],
+    ['size=1 的 64 位元長度超過檔案', box(1, 'heic\0\0\0\0', 2 ** 40)],
+    ['只有幾個 bytes 的 ftyp', box(24, 'ftyphe')],
+    ['讀檔拋錯', { size: 100, slice: () => ({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) }) }]
+  ]) eq([await codeOf(file), native], ['file_invalid', 0], `${label}：file_invalid、沒走原生解碼`);
+  // 開頭註解剛好在 offset 4 出現 free 的 SVG 不是影片
+  for (const word of ['free', 'skip', 'wide', 'moov', 'mdat']) {
+    const svg = ascii(`<!--${word} comment--><svg xmlns="http://www.w3.org/2000/svg"/>`);
+    eq([await photo.isVideo(svg), await codeOf(svg), native > 0], [false, 'accepted', true], `SVG（<!--${word} 開頭）照舊交給瀏覽器`);
+    native = 0;
+  }
+  globalThis.createImageBitmap = bitmap;
+  // worker 送訊同步拋錯：worker 要關掉
+  const RealWorker = globalThis.Worker;
+  let terminated = 0;
+  globalThis.Worker = class { postMessage() { throw new Error('DataCloneError'); } terminate() { terminated++; } };
+  eq([await codeOf(fix('sample.heic')), terminated], ['DataCloneError', 1], 'postMessage 同步拋錯：worker 關掉');
+  globalThis.Worker = RealWorker;
   eq(photo.putUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-put', '上傳網址由 BACKENDS.platform 推');
   eq(photo.getUrl(), 'https://dzy-gw.dingzhaoyuan888.workers.dev/platform/svc/apv-file-get', '讀圖網址');
   // 上傳：body 形狀照 api.md（token/kind/mime/b64），錯誤碼原樣回

@@ -116,6 +116,19 @@ function sampleState() {
   ok(!('manual_km' in st.itemBody(d)), '連不上路由（沒有後端紀錄）：就算填了公里也不帶（不能跳過地圖）');
 }
 
+{
+  // 2026-12-30：開車騎車可附收據（選填）
+  const { S, d } = sampleState();
+  d.file = 'FD';
+  eq(st.itemBody(d), { k: 'drive', date: '2026-12-16', from: { text: '總部' }, to: { lm: 'LM1' }, round: true, geo_id: 'G001', file: 'FD' }, '開車附了收據：body 帶 file');
+  eq(st.filesOf(S), ['FD', 'F1', 'F2', 'F3'], '要附的照片檔號含開車收據，照明細順序');
+  eq(st.localProblems(S, TODAY), [], '開車附了收據：沒有本機問題');
+  d.file = '';
+  ok(!('file' in st.itemBody(d)) && st.localProblems(S, TODAY).length === 0, '開車沒附收據：不帶 file、也不擋送出');
+  const back = st.stateFromBody({ date_from: '2026-12-16', date_to: '2026-12-16', desc: 'x', items: [{ k: 'drive', date: '2026-12-16', from: { text: 'A' }, to: { text: 'B' }, round: true, geo_id: 'G001', file: 'FD', calc: { km10: 10 } }] }, {});
+  ok(back.items[0].file === 'FD' && st.itemBody(back.items[0]).file === 'FD', '改完再送：開車收據帶回');
+}
+
 // ── 5. 本機檢查 ───────────────────────────────────────
 {
   const { S, p, t, m, d } = sampleState();
@@ -373,12 +386,12 @@ const BODY = {
   const row = { id: 'APV-T1', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 1852, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 1512, transit: 0, park: 240, meal: 100 } };
   const csv = lib.toCsv([row, { id: 'APV-A1', rev: 1, type: 'advance', unit_name: '測試店', sender_name: '測試甲', amount: 300, category: 'misc', desc: '文具', created_at: 1 }], () => 'T');
   const lines = csv.split('\r\n');
-  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費,住宿'), 'CSV 標題：四個差旅小計欄＋最後一欄「住宿」（既有欄序不動，只加在最後）');
-  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100,'), '差旅單（沒有住宿）：類別「差旅餐費」、四小計用後端的值、住宿欄空白', lines[1]);
-  ok(lines[2].endsWith(',,,,,,') || lines[2].endsWith(',,,,,'), '其他種類差旅小計欄（含住宿）留空', lines[2]);
+  ok(lines[0].endsWith('承辦備註,開車騎車,大眾運輸,停車,餐費,住宿,費用歸屬單位'), 'CSV 標題：四個差旅小計欄＋「住宿」＋最後一欄「費用歸屬單位」（既有欄序不動，只加在最後）');
+  ok(lines[1].includes(',差旅餐費,') && lines[1].endsWith(',,1512,0,240,100,,'), '差旅單（沒有住宿）：類別「差旅餐費」、四小計用後端的值、住宿欄空白', lines[1]);
+  ok(lines[2].endsWith(',,,,,,'), '其他種類差旅小計欄（含住宿）留空', lines[2]);
   ok(lines[2].includes('個人代墊') && lines[2].includes('雜支'), '個人代墊列照舊');
   const flat = lib.toCsv([{ id: 'X', type: 'travel', travel_drive: 5, travel_meal: 7 }], () => 'T').split('\r\n')[1];
-  ok(flat.endsWith(',5,,,7,'), '也接受平的 travel_<項> 欄位');
+  ok(flat.endsWith(',5,,,7,,'), '也接受平的 travel_<項> 欄位');
 }
 
 // ── 10. 差旅設定頁的表單轉換 ────────────────────────────
@@ -473,7 +486,7 @@ const BODY = {
   ok(lib.TRAVEL_GEO_MSG.not_found.includes('縣市＋鄉鎮市區＋路名＋門牌號') && lib.TRAVEL_GEO_MSG.not_found.includes('手填公里數'), '地圖找不到的訊息：寫明完整地址格式與地點正式名稱，仍可手填');
   // B3：匯出 CSV 不加欄，差旅單無損益對照的註記加在「說明」後面
   const csv = lib.toCsv([{ id: 'APV-T9', rev: 1, type: 'travel', amount: 540, desc: '出差', pnl_note: '未入損益：測試', travel: { drive: 540, transit: 0, park: 0, meal: 0 } }, { id: 'APV-A9', rev: 1, type: 'advance', amount: 1, desc: '文具' }], () => 'T').split('\r\n');
-  ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
+  ok(csv[1].includes('出差【未入損益：測試】') && csv[2].includes(',文具,') && csv[0].split(',').length === csv[1].split(',').length && csv[0].split(',').length === lib.CSV_COLUMNS.length + 1, 'B3 表單匯出：差旅單說明後面加註、欄數不變；其他單不變');
   const remit = await import('../modules/remit/lib.js');
   const fr = remit.flatRow({ id: 'APV-T9', type: 'travel', desc: '出差', amount: 540, self_pay: true, pnl_state: 'no_store', pnl_text: '未入損益：測試' });
   const fa = remit.flatRow({ id: 'APV-A9', type: 'advance', desc: '文具', amount: 1, self_pay: true });
@@ -574,8 +587,8 @@ const BODY = {
   const rowT = { id: 'APV-T7', rev: 1, type: 'travel', unit_name: '測試店', sender_name: '測試甲', amount: 2740, category: 'travel', desc: '出差', created_at: 1, travel: { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 } };
   const csv = lib.toCsv([rowT], () => 'T').split('\r\n');
   const head = csv[0].split(','), cells = csv[1].split(',');
-  eq(head.slice(-5), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿'], '核銷匯出 CSV：標題最後是 開車騎車、大眾運輸、停車、餐費、住宿');
-  eq(cells.slice(-5), ['0', '0', '240', '100', '2400'], '核銷匯出 CSV：含住宿的單住宿欄 2400');
+  eq(head.slice(-6), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿', '費用歸屬單位'], '核銷匯出 CSV：標題最後是 開車騎車、大眾運輸、停車、餐費、住宿、費用歸屬單位');
+  eq(cells.slice(-6), ['0', '0', '240', '100', '2400', ''], '核銷匯出 CSV：含住宿的單住宿欄 2400');
   eq(lib.CSV_COLUMNS.slice(0, 13).map((c) => c[0]), ['id', 'rev', 'type', 'unit_name', 'sender_name', 'amount', 'category', 'vendor', 'desc', 'created_at', 'approved_at', 'done_at', 'handle_note'], '核銷匯出 CSV：既有欄序一個字不動');
   eq(lib.CSV_COLUMNS.slice(13).map((c) => c[0]), ['travel_drive', 'travel_transit', 'travel_park', 'travel_meal', 'travel_stay'], '核銷匯出 CSV：差旅小計欄順序（住宿在最後）');
   const rl = await import('../modules/remit/lib.js');
@@ -598,6 +611,98 @@ const BODY = {
   const form = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/travel-form.js'), 'utf8');
   ok(/每晚最多補助 \$\{money\(/.test(form) && /發票請開公司統編，超過的部分自付/.test(form) && /請寫住宿原因，以及已向哪位主管提報/.test(form), '送單頁：有「每晚最多補助…發票請開公司統編，超過的部分自付」與事由提示');
   ok(/stayOffered\(\) \? '<button[^']*data-act="add-stay"/.test(form), '送單頁：「＋ 住宿」只在開關開著（或原單本來就有住宿）時才畫');
+}
+
+// ── 照片上傳中重畫欄位（2026-12-31）：畫面顯示幾張，送出的 payload 就帶幾張 ─────
+// 假 DOM 只做到 travel-form／照片挑選器用得到的部分；上傳的 fetch 先扣住，改完欄位才放行
+{
+  class Node {
+    constructor() { this.q = new Map(); this.kids = []; this.on = {}; this.attrs = {}; this.style = {}; this.textContent = ''; this.html = ''; }
+    set innerHTML(v) { this.html = v; this.q.clear(); this.kids = []; if (this.onHtml) this.onHtml(); }
+    get innerHTML() { return this.html; }
+    set outerHTML(v) { this.q.clear(); this.kids = []; }
+    querySelector(s) { if (!this.q.has(s)) this.q.set(s, new Node()); return this.q.get(s); }
+    querySelectorAll() { return []; }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    appendChild(c) { this.kids.push(c); }
+    insertAdjacentHTML() {}
+    addEventListener(t, f) { this.on[t] = f; }
+    removeEventListener(t) { delete this.on[t]; }
+    remove() {}
+  }
+  globalThis.document = { createElement: (t) => (t === 'canvas' ? { getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb(new Blob(['x'])) } : new Node()) };
+  globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; this.onload(); } };
+  const held = [];
+  globalThis.fetch = () => new Promise((resolve) => { held.push(() => resolve({ json: async () => ({ ok: true, data: { id: 'F-' + held.length, bytes: 1 } }) })); });
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  const { mountTravelForm } = await import('../modules/approvals/views/travel-form.js');
+
+  async function scenario(tmode) {
+    held.length = 0;
+    const S = st.newState(TODAY);
+    S.date_from = S.date_to = TODAY;
+    S.desc = '測試';
+    const it = st.newItem('transit', TODAY);
+    it.tmode = tmode;
+    S.items.push(it);
+    const root = new Node();
+    root.contains = () => true;
+    let problems = [];
+    const ctx = { fmt, ui: { toast() {}, dialog() {} }, api: { call: async () => ({ ok: true, data: { calc: { items: [], days: [], totals: {} }, amount: 1, errors: [], route: {} } }) } };
+    const form = mountTravelForm(root, ctx, { state: S, today: TODAY, onState: (x) => { problems = x.problems; }, deps: { debounceMs: 0, fetchTrips: async () => ({ ok: true, data: { days: [] } }) } });
+    // 重畫整個明細清單＝每張明細都是新元素（舊的照片欄位一起丟掉）
+    root.querySelector('[data-role="items"]').onHtml = () => { [...root.q.keys()].filter((k) => k.includes('tv-item')).forEach((k) => root.q.delete(k)); };
+    const slot = () => root.querySelector(`[data-role="tv-item"][data-uid="${it.uid}"]`).querySelector('[data-role="photo-slot"]');
+    const picker = () => slot().kids[slot().kids.length - 1];
+    const fire = (type, attrs, value) => { const t = new Node(); t.attrs = attrs; t.value = value; t.closest = () => t; root.on[type]({ target: t }); };
+    await tick();
+    picker().querySelector('[data-role="photo-file"]').on.change({ target: { files: [new Blob(['x'])], value: '' } });
+    await tick();
+    return {
+      mode: (v) => fire('change', { 'data-f': 'tmode', 'data-uid': it.uid }, v),
+      dateTo: (v) => fire('change', { 'data-f': 'date_to' }, v),
+      del: () => fire('click', { 'data-act': 'del', 'data-uid': it.uid }),
+      busyShown: async () => { fire('input', { 'data-f': 'desc' }, '測試'); await tick(); return problems.includes('照片還在上傳，請稍等'); },
+      release: async () => { held.splice(0).forEach((f) => f()); await tick(); },
+      shown: () => (picker().querySelector('[data-role="photo-list"]').innerHTML.match(/<img/g) || []).length,
+      sent: () => st.filesOf(S).length,
+      destroy: () => form.destroy()
+    };
+  }
+
+  let s = await scenario('drive');
+  ok(await s.busyShown(), '上傳中：擋送出（照片還在上傳）');
+  await s.release();
+  eq([s.shown(), s.sent(), await s.busyShown()], [1, 1, false], '沒動欄位：上傳完成畫面 1 張、payload 帶 1 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.mode('tra'); s.mode('drive');
+  ok(!(await s.busyShown()), 'A 開車→台鐵→開車：舊欄位的上傳不卡送出');
+  await s.release();
+  eq([s.shown(), s.sent()], [0, 0], 'A 開車→台鐵→開車：畫面 0 張、payload 也 0 張');
+  s.destroy();
+
+  s = await scenario('hsr');
+  s.mode('drive'); s.mode('hsr');
+  await s.release();
+  eq([s.shown(), s.sent()], [0, 0], 'B 高鐵→開車→高鐵：畫面 0 張、payload 也 0 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.dateTo('2026-12-19');
+  ok(await s.busyShown(), 'C 上傳中改起訖日期：仍擋送出（照片還在上傳）');
+  await s.release();
+  eq([s.shown(), s.sent()], [1, 1], 'C 上傳中改起訖日期：畫面 1 張、payload 帶 1 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.del();
+  await s.release();
+  eq([s.sent(), await s.busyShown()], [0, false], '上傳中刪掉那一筆：payload 0 張、不卡送出');
+  s.destroy();
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

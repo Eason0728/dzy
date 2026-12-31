@@ -20,6 +20,9 @@ TESTS=(
   e2e_t13_approvals.py
   e2e_apv_travel_front.py
   e2e_apv_adv_cost_unit.py
+  e2e_apv_month_export.py
+  e2e_apv_sign_oneclick.py
+  e2e_apv_mine_summary.py
   e2e_t13_storeops.py
   e2e_t14_cashbook.py
   e2e_t15_regions.py
@@ -49,6 +52,7 @@ TESTS=(
   e2e_eng_live.py
   e2e_eng_forms.py
   e2e_eng_hv_items.py
+  e2e_eng_draft_logout.py
 )
 
 for i in "${!TESTS[@]}"; do

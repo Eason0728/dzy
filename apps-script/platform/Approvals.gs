@@ -1309,7 +1309,7 @@ function apvDupKeyTravel_(b) {
   return JSON.stringify([b.date_from, b.date_to, apvDupT_(b.desc), items]);
 }
 function apvDupTravelFiles_(b) {
-  return (Array.isArray(b.items) ? b.items : []).filter(function (it) { return it && it.k !== 'drive' && it.file; }).map(function (it) { return apvDupT_(it.file); });
+  return (Array.isArray(b.items) ? b.items : []).filter(function (it) { return it && it.file; }).map(function (it) { return apvDupT_(it.file); });
 }
 /** 檔號不看順序；檔號不同再比內容雜湊（同一張照片移除後重附，檔號會變、雜湊不變）。had 讀不到＝不比 */
 function apvDupFilesDiffer_(now, had) {
@@ -1773,11 +1773,13 @@ function apvIsMoneyType_(f) { return f.type === 'purchase' || APV_PAY_TYPES.inde
 function apvCategoryOf_(f, b) {
   return f.type === 'travel' ? APV_TYPE_NAME.travel : f.type !== 'purchase' ? (apvCatNoteOf_(f.type, b) || APV_CATEGORY_NAME[b.category] || b.category) : undefined;
 }
-/** 個人代墊替別的單位付的：「品牌・單位」（不同品牌有同名門市，一定帶品牌） */
-function apvCostUnitLabel_(c, f) {
-  var cv = apvCostUnitView_(c, apvCostUnitRaw_(f));
+/** 「品牌・單位」（不同品牌有同名門市，一定帶品牌） */
+function apvBrandUnitLabel_(c, unit) {
+  var cv = apvCostUnitView_(c, unit);
   return [cv.brand_name, cv.unit_name].filter(Boolean).join('・');
 }
+/** 個人代墊替別的單位付的那個單位 */
+function apvCostUnitLabel_(c, f) { return apvBrandUnitLabel_(c, apvCostUnitRaw_(f)); }
 
 function handleApvExport_(token, payload) {
   var c = apvEnter_(token);
@@ -1812,7 +1814,7 @@ function handleApvExport_(token, payload) {
       desc: f.type !== 'purchase' ? b.desc : b.purpose,
       created_at: f.created_at, approved_at: approvedAt[f.id + '#' + f.rev] || null, done_at: h.at, handle_note: h.note
     };
-    if (apvCostUnitRaw_(f)) xr.cost_unit_name = apvCostUnitLabel_(c, f);   // unit_name 維持送件人單位；費用算別的單位時另列
+    xr.cost_unit_name = apvBrandUnitLabel_(c, apvCostUnitOf_(f));   // unit_name 維持送件人單位；這欄＝單位當月總表分列用的單位（每列都有）
     if (f.type === 'travel') xr.travel = apvTravelPartsOf_(b);   // 四欄小計：開車騎車、大眾運輸、停車、餐費（只有差旅單有）
     if (apvTravelNoPnlStore_(f)) xr.pnl_note = APV_TRAVEL_NOPNL_TEXT;   // B3：匯出 CSV 在「說明」欄後面加註（前端 toCsv）
     done.push({ f: f, row: xr });
@@ -1826,16 +1828,18 @@ function handleApvExport_(token, payload) {
 /**
  * 單位當月總表。已處理＝匯出 CSV 的同一批；尚未處理＝同單種、還在 signing／handling／exception（退回、撤回、作廢不算）、
  * 送件日在該月、而且呼叫者在 apvList 本來就看得到的單。
- * 分列依送件人單位（同 CSV 的「單位」欄），用單位代碼分、帶品牌名（不同品牌有同名門市）；沒有任何單的單位不列。
+ * 分列依費用歸屬單位（apvCostUnitOf_：有填算歸屬單位，沒填算送件人單位），用單位代碼分、帶品牌名（不同品牌有同名門市）。
+ * 啟用中的單位全部列出（沒單＝0）；不在啟用清單但當月有單的單位照列，不漏金額。
  * 金額用整數分累加避免浮點誤差；沒有可用金額的單照 CSV 視為空白不加總，另計 no_amount 讓畫面提醒。
  */
 function apvUnitSummary_(c, month, done, forms) {
-  var byUnit = {};
+  var byUnit = Object.create(null);   // 單位代碼當鍵；用 {} 的話代碼是 constructor 這類字會拿到原型上的東西
   var blank = function () { return { done_count: 0, done_amount: 0, pending_count: 0, pending_amount: 0, no_amount: 0 }; };
   var total = blank();
+  var row = function (code) { return byUnit[code] || (byUnit[code] = Object.assign(apvCostUnitView_(c, code), blank(), { forms: [] })); };
+  c.org.list.unit.forEach(function (x) { if (x.active) row(x.code); });
   var add = function (f, doneAt) {
-    var u = byUnit[f.unit];
-    if (!u) u = byUnit[f.unit] = Object.assign(apvCostUnitView_(c, f.unit), blank(), { forms: [] });
+    var unit = apvCostUnitOf_(f), u = row(unit);
     var has = typeof f.amount === 'number' && isFinite(f.amount);
     var cents = has ? Math.round(f.amount * 100) : 0;
     var side = f.status === 'done' ? 'done' : 'pending';
@@ -1845,7 +1849,7 @@ function apvUnitSummary_(c, month, done, forms) {
       if (!has) t.no_amount++;
     });
     var item = { id: f.id, type: f.type, sender_name: apvName_(c, f.sender), amount: has ? f.amount : null, category: apvCategoryOf_(f, apvBodyOf_(f)), status: f.status, done_at: doneAt };
-    if (apvCostUnitRaw_(f)) item.cost_unit_name = apvCostUnitLabel_(c, f);
+    if (unit !== f.unit) item.sender_unit_name = apvBrandUnitLabel_(c, f.unit);
     u.forms.push(item);
   };
   done.forEach(function (x) { add(x.f, x.row.done_at); });
@@ -3740,7 +3744,7 @@ function apvTravelNormalize_(c, b, existing) {
   var bodyJson = JSON.stringify(r.calc);
   if (bodyJson.length > APV_TRAVEL_BODY_MAX) return apvFail_('bad_request', '明細太多，請拆成兩張');
   var need = [];
-  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park' || it.k === 'stay') need.push(it.file); });
+  r.calc.items.forEach(function (it) { if (it.k === 'transit' || it.k === 'park' || it.k === 'stay' || it.file) need.push(it.file); });   // it.file：開車騎車選填的收據
   var ids = apvFileIds_(need, APV_TRAVEL_FILE_MAX);
   if (ids === null || ids.length !== need.length) return apvFail_('file_invalid', '收據檔號格式不對，或同一張照片用了兩次');
   return { ok: true, body: r.calc, amount: amount, subject: null, kind: '', fileGroups: [{ ids: ids, kind: 'receipt' }], fileMax: APV_TRAVEL_FILE_MAX };

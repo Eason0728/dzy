@@ -423,6 +423,102 @@ def item(pg, n):
     return pg.locator('[data-role="tv-item"]').nth(n)
 
 
+def stale_upload(browser, base, mock):
+    """上傳請求先扣住（模擬很慢的上傳），改完欄位才放行；比對畫面張數與送出／試算 payload 的 file"""
+
+    def start(tmode, n):
+        c = browser.new_context(viewport={'width': 390, 'height': 900})
+        pg = c.new_page()
+        mock.install_travel(pg)
+        held = []
+        pg.route('**/svc/apv-file-put*', lambda r: held.append(r))   # 後註冊的優先；放行時交回原本的假後端
+        open_submit(pg, base, mock)
+        pg.wait_for_selector('[data-type="travel"]')
+        pg.click('[data-type="travel"]')
+        pg.wait_for_selector('[data-role="tv"]')
+        pg.fill('#tv-from', D1)
+        pg.fill('#tv-to', D1)
+        pg.dispatch_event('#tv-from', 'change')
+        pg.dispatch_event('#tv-to', 'change')
+        pg.wait_for_selector('[data-role="tv-day"]')
+        pg.click('[data-act="add-transit"]')
+        it = item(pg, 0)
+        if tmode == 'drive':
+            place(it, 'from', '總部')
+            place(it, 'to', '某廠商')
+            it.locator('[data-act="geo"]').click()
+            it.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+        else:
+            it.locator('[data-f="tmode"]').select_option(tmode)
+        wait_quote(pg)
+        it.locator('[data-role="photo-file"]').set_input_files({'name': 'u.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(n)})
+        for _ in range(100):
+            if held:
+                break
+            pg.wait_for_timeout(50)
+        check(len(held) == 1, '上傳請求已扣住（模擬上傳中）：%d' % len(held))
+        return c, pg, it, held
+
+    def release(pg, held):
+        for r in held:
+            r.fallback()
+        held.clear()
+        pg.wait_for_timeout(1500)   # 上傳回來＋0.5 秒防抖的重新試算
+        wait_quote(pg)
+
+    def shown(it):
+        return it.locator('[data-role="photo-picker"] img').count()
+
+    def send(pg):
+        pg.click('[data-act="send"]')
+        pg.wait_for_selector('.dialog-actions')
+        pg.locator('.dialog-actions .btn', has_text='確定送出').click()
+        pg.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+        return calls(mock, 'apvSubmit')[-1][1]
+
+    # A 開車→台鐵→開車
+    c, pg, it, held = start('drive', 51)
+    it.locator('[data-f="tmode"]').select_option('tra')
+    it.locator('[data-f="tmode"]').select_option('drive')
+    place(it, 'from', '總部')
+    place(it, 'to', '某廠商')
+    it.locator('[data-act="geo"]').click()
+    it.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+    wait_quote(pg)
+    check(pg.locator('[data-role="send-btn"]').is_enabled(), 'A 舊欄位的上傳還沒回來：不卡送出')
+    release(pg, held)
+    n = shown(it)
+    s = send(pg)
+    check(n == 0 and s['files'] == [] and not s['body']['items'][0].get('file'), '★A 開車→台鐵→開車：畫面 %d 張、payload files=%s' % (n, s['files']))
+    c.close()
+
+    # B 高鐵→開車→高鐵（大眾運輸沒照片不能送：看送單用的同一份 body＝試算 payload）
+    c, pg, it, held = start('hsr', 52)
+    it.locator('[data-f="tmode"]').select_option('drive')
+    it.locator('[data-f="tmode"]').select_option('hsr')
+    release(pg, held)
+    it.locator('[data-f="paid"]').fill('100')
+    wait_quote(pg)
+    n = shown(it)
+    f = tcalls(mock, 'apvTravelQuote')[-1][1]['body']['items'][0].get('file')
+    check(n == 0 and not f and pg.locator('[data-role="send-btn"]').is_disabled(), '★B 高鐵→開車→高鐵：畫面 %d 張、payload file=%s、沒附照片不能送' % (n, f))
+    c.close()
+
+    # C 上傳中改起訖日期
+    c, pg, it, held = start('drive', 53)
+    pg.fill('#tv-to', D2)
+    pg.dispatch_event('#tv-to', 'change')
+    pg.wait_for_function("() => document.querySelectorAll('[data-role=\"tv-day\"]').length === 2")
+    wait_quote(pg)
+    it = item(pg, 0)
+    check(pg.locator('[data-role="send-btn"]').is_disabled() and '照片還在上傳' in pg.inner_text('[data-role="send-problems"]'), '★C 上傳中改起訖日期：仍擋送出（照片還在上傳）')
+    release(pg, held)
+    n = shown(it)
+    s = send(pg)
+    check(n == 1 and len(s['files']) == 1 and s['body']['items'][0].get('file') == s['files'][0], '★C 上傳中改起訖日期：畫面 %d 張、payload files=%s' % (n, s['files']))
+    c.close()
+
+
 def main():
     httpd, base = start_server(PORT)
     mock = TravelMock(base)
@@ -1271,7 +1367,68 @@ def main():
             check(tcalls(mock, 'apvTravelCfgSave')[-1][1]['cfg']['stay_cap'] == 1500, '★apvTravelCfgSave 帶 stay_cap 1500')
             c5.close()
 
-            check(not mock.leaked, '沒有請求漏出 mock：%s' % mock.leaked)
+            # ── ⑦ 開車騎車的收據照片（選填，2026-12-30）──────────────
+            c9 = browser.new_context(viewport={'width': 390, 'height': 900})
+            p9 = c9.new_page()
+            mock.install_travel(p9)
+            open_submit(p9, base, mock)
+            p9.wait_for_selector('[data-type="travel"]')
+            p9.click('[data-type="travel"]')
+            p9.wait_for_selector('[data-role="tv"]')
+            p9.fill('#tv-from', D1)
+            p9.fill('#tv-to', D1)
+            p9.dispatch_event('#tv-from', 'change')
+            p9.dispatch_event('#tv-to', 'change')
+            p9.wait_for_selector('[data-role="tv-day"]')
+            p9.click('[data-act="add-transit"]')
+            d9 = item(p9, 0)
+            check('收據照片（選填）' in d9.inner_text() and d9.locator('[data-role="photo-picker"] [data-act="add"]').inner_text() == '拍收據／選照片'
+                  and d9.locator('[data-role="photo-picker"] [data-act="add-doc"]').is_visible(), '★開車明細看得到收據照片（選填）：拍照與選 PDF／HEIC 兩顆')
+            place(d9, 'from', '總部')
+            place(d9, 'to', '某廠商')
+            d9.locator('[data-act="geo"]').click()
+            d9.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            wait_quote(p9)
+            no_photo = total_text(p9)
+            check(p9.locator('[data-role="send-btn"]').is_enabled(), '★開車沒附照片照樣能送')
+            d9.locator('[data-role="photo-file"]').set_input_files({'name': 'd.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(41)})
+            d9.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            wait_quote(p9)
+            check(total_text(p9) == no_photo, '★附了照片合計不變：%s／%s' % (no_photo, total_text(p9)))
+            d9.locator('[data-role="photo-picker"]').evaluate('e => { e.dataset.mark = "1"; }')
+            place(d9, 'from', '台北辦公室')
+            d9 = item(p9, 0)
+            check(d9.locator('[data-role="photo-picker"][data-mark="1"] img').count() == 1 and d9.locator('[data-role="photo-picker"]').count() == 1, '★換起點重畫欄位：沿用同一個挑選器、照片還在')
+            d9.locator('[data-act="geo"]').click()
+            d9.locator('[data-role="geo-state"]:has-text("地圖找到")').wait_for(timeout=8000)
+            wait_quote(p9)
+            check(p9.locator('[data-role="send-btn"]').is_enabled() and overflow(p9) <= 390, '附了照片可送出、390 寬沒有橫向捲動')
+            shot(p9, 'drive-receipt-390')
+            p9.click('[data-act="send"]')
+            p9.wait_for_selector('.dialog-actions')
+            p9.locator('.dialog-actions .btn', has_text='確定送出').click()
+            p9.wait_for_selector('[data-role="apv-card"]', timeout=8000)
+            s9 = calls(mock, 'apvSubmit')[-1][1]
+            d0 = s9['body']['items'][0]
+            check(d0['k'] == 'drive' and d0.get('file') and s9['files'] == [d0['file']], '★送出的 payload 帶開車收據 file：%s' % json.dumps({'files': s9['files'], 'item': d0}, ensure_ascii=False))
+            # 切換種類照舊清照片（開車 → 台鐵）
+            p9.evaluate("location.hash = '#/approvals/submit'")
+            p9.wait_for_selector('[data-type="travel"]')
+            p9.click('[data-type="travel"]')
+            p9.wait_for_selector('[data-role="tv"]')
+            p9.click('[data-act="add-transit"]')
+            x9 = item(p9, p9.locator('[data-role="tv-item"]').count() - 1)
+            x9.locator('[data-role="photo-file"]').set_input_files({'name': 'e.jpg', 'mimeType': 'image/jpeg', 'buffer': photo(42)})
+            x9.locator('[data-role="photo-picker"] img').wait_for(timeout=8000)
+            x9.locator('[data-f="tmode"]').select_option('tra')
+            x9 = item(p9, p9.locator('[data-role="tv-item"]').count() - 1)
+            check(x9.locator('[data-role="photo-picker"] img').count() == 0 and x9.locator('[data-role="photo-picker"] [data-act="add"]').inner_text() == '拍票根／選照片', '切換種類（開車→台鐵）清照片、按鈕文字換回票根')
+            c9.close()
+
+            # ── ⑧ 照片上傳中重畫欄位：畫面顯示幾張，送出的 payload 就帶幾張（2026-12-31）────
+            stale_upload(browser, base, mock)
+
+            check(not mock.leaked,'沒有請求漏出 mock：%s' % mock.leaked)
             browser.close()
     finally:
         httpd.shutdown()

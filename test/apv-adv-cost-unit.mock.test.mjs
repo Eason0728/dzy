@@ -287,7 +287,11 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
     decide(app, 'DZY916', rj, 'reject', '測試退回'); out.push(resubmit(app, 'DZY902', rj, 900));
     out.push(post(app, 'DZY912', 'apvRemitList', { state: 'all' }), app.sb.apvPnlClaim_(app.now, 50));
     out.push(app.sb.apvPnlMark_(rowsOf(app, 'apv_forms')[0].id, { code: 'NETWORK' }, app.now), app.sb.apvPnlMark_(rowsOf(app, 'apv_forms')[1].id, { ok: true, month: '2026-12', row_id: 'x' }, app.now), app.sb.apvPnlStat_(app.now), rowsOf(app, 'apv_pnl'));
-    out.push(post(app, 'DZY912', 'apvExport', { month: '2026-12' }), rowsOf(app, 'apv_revisions').map((x) => x.body_json));
+    const ex = post(app, 'DZY912', 'apvExport', { month: '2026-12' });
+    // 2026-12-30 起匯出列固定多帶 cost_unit_name（上一版沒有）：這版另驗每列都有值，拿掉後其餘逐字比
+    if (!o.dir) ok(ex.data.rows.length > 0 && ex.data.rows.every((r) => r.cost_unit_name), '8 匯出每列都帶費用歸屬單位', ex.data.rows.map((r) => r.cost_unit_name));
+    ex.data.rows.forEach((r) => { delete r.cost_unit_name; });
+    out.push(ex, rowsOf(app, 'apv_revisions').map((x) => x.body_json));
     app.now = tp('2026-12-31 23:30');
     app.sb.apvAdvMonthlyRun_().created.forEach((id) => out.push(post(app, 'admin', 'apvAdvMonthlyGet', { id })));
     return out.map(norm);

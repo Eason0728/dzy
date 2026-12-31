@@ -64,14 +64,17 @@ await t('manifest：合格、backend＝ns、id／名稱／三個分頁', () => {
   assert.equal(manifest.dept, 'eng');
   assert.deepEqual(manifest.views.map((x) => x.id), ['fees', 'stmts', 'prices']);
 });
-await t('manifest：試用期只認 platform.eng-trial（工程部同仁看不到，只有管理者的「*」看得到）；程式本體不出現第一批權限碼', () => {
+await t('manifest：已開放給工程部，只認 platform.eng-edit（營、財、沒碼看不到；管理者的「*」看得到）', () => {
   const can = (perms) => (p) => perms.includes('*') || perms.includes(p);
   const visible = (m, perms) => m.requires.some(can(perms));
-  assert.deepEqual(manifest.requires, ['platform.eng-trial']);
-  manifest.views.forEach((x) => assert.deepEqual(x.requires, ['platform.eng-trial']));
-  assert.equal(visible(manifest, ['platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin']), false);
-  assert.equal(visible(manifest, ['*']), true);
-  assert.ok(!/platform\.eng-(edit|ops|fin)/.test(read('modules/eng-fees/manifest.js').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')));
+  assert.deepEqual(manifest.requires, ['platform.eng-edit']);
+  manifest.views.forEach((x) => assert.deepEqual(x.requires, ['platform.eng-edit']));
+  assert.equal(visible(manifest, ['platform.eng-edit']), true, '工程部同仁看得到卡片');
+  assert.equal(visible(manifest, ['platform.eng-ops', 'platform.eng-fin']), false, '營、財看不到');
+  assert.equal(visible(manifest, []), false, '沒碼看不到');
+  assert.equal(visible(manifest, ['*']), true, '管理者看得到');
+  manifest.views.forEach((x) => assert.ok(visible(x, ['platform.eng-edit']) && !visible(x, ['platform.eng-ops', 'platform.eng-fin']) && !visible(x, [])));
+  assert.ok(!/platform\.eng-(ops|fin|trial)/.test(read('modules/eng-fees/manifest.js').replace(/\/\*[\s\S]*?\*\//, '').replace(/\/\/.*$/gm, '')));
 });
 await t('登記：registry 只多一行、圖示三處都有（模組圖示、三個分頁圖示、圖檔）', () => {
   assert.ok(/\{ id: 'eng-fees', load: \(\) => import\('\.\.\/modules\/eng-fees\/manifest\.js'\) \}/.test(read('platform/registry.js')));

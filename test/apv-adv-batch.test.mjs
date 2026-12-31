@@ -231,12 +231,12 @@ const run = (app, es, plan, extra) => { const s = sender(app, es, plan); return 
   ok(mixed.includes('替 墨竹亭・新竹金山 代墊') && mixed.includes('墨竹亭・新竹金山：1 筆，NT$ 500'), '13 月底清單：逐筆標示＋依歸屬單位小計', mixed);
 }
 
-// ===== 14. 匯出 CSV：只有真的有替別單位代墊的列時，最後面才多一欄 =====
+// ===== 14. 匯出 CSV：簽核匯出最後一欄固定是費用歸屬單位；匯款清單只有真的有替別單位代墊的列時才多一欄 =====
 {
   const row = { id: 'APV-1', rev: 1, type: 'advance', unit_name: '墨竹亭品牌辦公室', amount: 5, category: 'misc' };
-  const a = toCsv([row]).split('\r\n'), b = toCsv([row, Object.assign({ cost_unit_name: '新竹金山' }, row)]).split('\r\n');
-  ok(a[0].split(',').length === CSV_COLUMNS.length && !a[0].includes('費用歸屬單位'), '14 簽核匯出：沒有就跟原本一樣');
-  ok(b[0] === `${a[0]},費用歸屬單位` && b[1] === `${a[1]},` && b[2].endsWith(',新竹金山'), '14 簽核匯出：有就加在最後面、既有欄序不動', b);
+  const a = toCsv([Object.assign({ cost_unit_name: '墨竹亭・墨竹亭品牌辦公室' }, row)]).split('\r\n'), b = toCsv([Object.assign({ cost_unit_name: '=墨竹亭・新竹金山' }, row)]).split('\r\n');
+  ok(a[0].split(',').length === CSV_COLUMNS.length + 1 && a[0].endsWith(',費用歸屬單位') && a[1].endsWith(',墨竹亭・墨竹亭品牌辦公室'), '14 簽核匯出：費用歸屬單位固定是最後一欄、每列有值', a);
+  ok(b[0] === a[0] && b[1].endsWith(",'=墨竹亭・新竹金山"), '14 簽核匯出：歸屬欄照樣做公式字元處理', b);
   const r = { id: 'X', date: 'd', type_name: '個人代墊', unit_name: '新竹金山', unit: 'mzt-js', amount: 5, state: 'pending', self_pay: true };
   const s = Object.assign({ sender_unit: { unit: 'mzt-hq', unit_name: '墨竹亭品牌辦公室', brand_name: '墨竹亭' }, cost_brand_name: '墨竹亭' }, r);
   const c = remit.toCsv([r]).split('\r\n'), d = remit.toCsv([r, s]).split('\r\n');

@@ -375,7 +375,7 @@ function noDirSched(id) {
   ok(hr && hr.dept === 'hr' && typeof hr.dept_name === 'string' && hr.dept_name && typeof hr.unit_name === 'string' && hr.unit_name && post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'mzt-hq' }).data.staff.every((x) => !('dept' in x) && !!x.unit_name), '2 Roster：unit_name／dept／dept_name（org 中文名）；沒部門不帶 dept', hr);
   // 分派：三支不上全域寫入鎖（自己控制鎖）；不在 dryrun READ_ACTIONS
   const mut = /MUTATING_ACTIONS = \{([\s\S]*?)\};/.exec(SRC.find(([f]) => f === 'Code.gs')[1])[1];
-  ok(!/svcStore/.test(mut), '2 三支 svcStore* 不在 MUTATING_ACTIONS（兌換自己用 LockService 包 get＋remove）');
+  ok(!/svcStore(Redeem|Who|Roster)/.test(mut) && /svcStoreHireLink: 1/.test(mut), '2 三支讀取／兌換的 svcStore* 不在 MUTATING_ACTIONS（兌換自己用 LockService 包 get＋remove）；寫入的 svcStoreHireLink 要在');
 })();
 
 // ============================================================
@@ -1887,6 +1887,107 @@ function noDirSched(id) {
 })();
 
 // ============================================================
+// 7z. 排班頁新增同仁後自動對上同仁名單（svcStoreHireLink，2026-12-30）
+// ============================================================
+(() => {
+  // 墨光店長 001、墨光計時 010（沒對照）、還沒開通 011（沒對照）；台北六張犁 020；同名兩位 030／031；同名一位在墨光一位在六張犁 040／041；
+  // 小辛辣 050；停用 060；離職日已到 061；主管職 070；已有別家主店 080；單位空白 090；等審核 091
+  const cast = [
+    ['DZY001', '墨光店長', 'mzt-gf', '', 'sm', 'active', '2026-01-01'],
+    ['DZY010', '新人甲', 'mzt-gf', '', 'pt', 'active', '2026-12-01'],
+    ['DZY011', '新人乙', 'mzt-gf', '', 'ft', 'unclaimed', '2026-12-01'],
+    ['DZY020', '新人丙', 'mzt-lzl', '', 'pt', 'active', '2026-12-01'],
+    ['DZY030', '同名丁', 'mzt-gf', '', 'pt', 'active', '2026-12-01'],
+    ['DZY031', '同名 丁', 'mzt-gf', '', 'pt', 'unclaimed', '2026-12-01'],
+    ['DZY040', '同名戊', 'mzt-gf', '', 'pt', 'active', '2026-12-01'],
+    ['DZY041', '同名戊', 'mzt-lzl', '', 'pt', 'active', '2026-12-01'],
+    ['DZY050', '辛光己', 'mala-gf', '', 'pt', 'active', '2026-12-01'],
+    ['DZY060', '停用庚', 'mzt-gf', '', 'pt', 'disabled', '2026-01-01'],
+    ['DZY061', '離職辛', 'mzt-gf', '', 'pt', 'active', '2026-01-01'],
+    ['DZY070', '新店長壬', 'mzt-gf', '', 'sm', 'active', '2026-12-01'],
+    ['DZY080', '別店癸', 'mzt-gf', '', 'pt', 'active', '2026-12-01'],
+    ['DZY090', '沒單位子', 'mzt-gf', '', 'pt', 'unclaimed', ''],
+    ['DZY091', '等審核丑', 'mzt-gf', '', 'pt', 'pending', '']
+  ];
+  const mk = () => {
+    const a = world(cast, { pilot: 'mzt-gf', admins: [['u_admin01', 'BOSS', '系統管理員']] });
+    const C = a.sheets.staff_clock._data; C.length = 1;
+    C.push(['DZY001', 'mztgf', 'E01', 'home', 'confirmed', 'created', 'TRUE', '', 'tester', '', '']);
+    C.push(['DZY080', 'mztjs', 'J80', 'home', 'confirmed', 'created', 'TRUE', '', 'tester', '', '']);
+    C.push(['DZY020', 'mztgf', 'E20', 'support', 'suggested', 'name_match', 'TRUE', '', '', '', '']);
+    const sr = a.sheets.staff._data, hd = sr[0];
+    sr.find((r) => r[0] === 'DZY090')[hd.indexOf('unit')] = '';
+    sr.find((r) => r[0] === 'DZY061')[hd.indexOf('last_day')] = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+    a.link = (eid, name, over) => post(a.sb, 'svcStoreHireLink', Object.assign({ svc_key: SVC, clock: 'mztgf', emp_id: eid, name, by: 'DZY001' }, over || {}));
+    a.maps = () => C.slice(1).map((r) => r.slice(0, 9));
+    return a;
+  };
+  const app = mk();
+  const before = JSON.stringify(app.maps());
+  ok(!has(app.subs('DZY001'), 'DZY010'), '7z 對上之前：店長的考勤名單看不到新人甲');
+  const r1 = app.link('E09', '新人甲');
+  const row = app.maps().find((m) => m[0] === 'DZY010');
+  ok(eq(r1, FIX.responses.hire_link), '7z ★單位內恰好一位在職同名、沒有對照 → linked（回應同契約 hire_link）', r1);
+  ok(row && row[1] === 'mztgf' && row[2] === 'E09' && row[3] === 'home' && row[4] === 'confirmed' && row[5] === 'name_match' && row[6] === 'TRUE' && row[8] === app.sb.CLK_AUTO_PAIR_BY, '7z ★寫成主店 confirmed 對照，來源 name_match、確認人標系統自動', row);
+  ok(app.people('DZY001').some((x) => x.sub === 'DZY010' && x.clock === 'mztgf' && x.emp_id === 'E09'), '7z ★對上之後：店長的考勤名單（可核定）有新人甲');
+  ok(app.sheets.staff_log._rows().some((r) => r[1] === 'DZY010' && r[2] === 'map_auto' && r[3] === 'DZY001'), '7z 有留紀錄 map_auto（誰新增的）');
+  const n1 = app.maps().length;
+  const r2 = app.link('E09', '新人甲');
+  ok(r2.ok && r2.data.state === 'linked' && r2.data.already === true && app.maps().length === n1, '7z ★同一組重送：不重複建立', r2);
+  ok(app.link('E10', '新人甲').data.reason === 'has_account' && app.maps().length === n1, '7z 同一人在這家店已有對照，另一個編號不自動對');
+  ok(app.link('E11', '新人 乙').data.state === 'linked' && app.maps().some((m) => m[0] === 'DZY011' && m[2] === 'E11' && m[3] === 'home'), '7z ★還沒開通的人也對得上（姓名比對去空白）');
+
+  const bad = mk();
+  const rev = (eid, name, reason, label, over) => { const r = bad.link(eid, name, over); ok(r.ok && r.data.state === 'review' && r.data.reason === reason && JSON.stringify(bad.maps()) === before, '7z ★' + label + ' → 不自動對、對照表一格都沒動', r); };
+  rev('E12', '同名丁', 'ambiguous', '同單位同名兩位');
+  rev('E12', '同名戊', 'ambiguous', '別單位還有一位同名');
+  rev('E12', '新人丙', 'other_unit', '單位不符（本人在台北六張犁）');
+  rev('E12', '辛光己', 'other_unit', '跨品牌（小辛辣的人在墨竹亭）');
+  rev('E12', '沒單位子', 'other_unit', '單位空白');
+  rev('E12', '等審核丑', 'not_active', '自己填單位、還沒審核');
+  rev('E01', '新人甲', 'account_taken', '帳號已對給別人');
+  rev('E20', '新人甲', 'account_taken', '帳號有別人的待確認對照');
+  rev('E12', '新店長壬', 'manager', '主管職');
+  rev('E12', '別店癸', 'has_home', '已有別家主店');
+  ['停用庚', '離職辛', '名單沒有的人'].forEach((n) => { const r = bad.link('E12', n); ok(eq(r, { ok: true, data: { state: 'not_found' } }) && JSON.stringify(bad.maps()) === before, '7z ★' + n + ' → not_found，不建對照', r); });
+  // 帳號被退回過（總部說不是他）→ 不再自動對回去
+  bad.sheets.staff_clock._data.push(['DZY010', 'mztgf', 'E30', 'home', 'rejected', 'name_match', 'TRUE', '', '', '', '']);
+  ok(bad.link('E30', '新人甲').data.reason === 'account_taken', '7z 被退回過的對照不自動翻案');
+  // 主店在別家、本店帳號又是本人的支援對照 → 不能回已對上、更不能變兩個主店
+  const s2 = mk(); s2.sheets.staff_clock._data.push(['DZY080', 'mztgf', 'E81', 'support', 'confirmed', 'name_match', 'TRUE', '', 'tester', '', '']);
+  const s2b = JSON.stringify(s2.maps()), s2r = s2.link('E81', '別店癸');
+  ok(s2r.ok && s2r.data.state === 'review' && s2r.data.reason === 'has_home' && JSON.stringify(s2.maps()) === s2b, '7z ★已有別家主店、本店是支援對照 → review、對照不動', s2r);
+  // 總部用「排除候選」排掉的打卡帳號 → 不自動對
+  const s3 = mk(); s3.props.CLOCK_MAP_STATE = JSON.stringify({ candidates: [], needs_hq: [], excluded: ['mztgf:E09'] });
+  const s3r = s3.link('E09', '新人甲');
+  ok(s3r.ok && s3r.data.state === 'review' && s3r.data.reason === 'excluded' && JSON.stringify(s3.maps()) === before, '7z ★被總部排除過的打卡帳號 → review、不建對照', s3r);
+  ok(s3.link('E14', '新人甲').data.state === 'linked', '7z 沒被排除的編號照常');
+  // 排除清單讀壞 → 排班那條回要人工確認、不丟例外（新增同仁不受影響）
+  ['{"excluded":["mztgf:E09"]', '["mztgf:E09"]', '[]', '5', '"x"', 'null', '  ', '{"excluded":{}}', '{"excluded":5}', '{"excluded":"mztgf:E09"}'].forEach((raw) => {
+    const s4 = mk(); s4.props.CLOCK_MAP_STATE = raw;
+    const r = s4.link('E09', '新人甲');
+    ok(r.ok && r.data.state === 'review' && r.data.reason === 'state_unreadable' && JSON.stringify(s4.maps()) === before && s4.props.CLOCK_MAP_STATE === raw, '7z ★排除清單讀壞（' + raw + '）→ review、不建對照、不改原值', r);
+  });
+  ['', '{}', '{"excluded":null}', '{"excluded":[]}'].forEach((raw) => {
+    const s5 = mk(); s5.props.CLOCK_MAP_STATE = raw;
+    ok(s5.link('E09', '新人甲').data.state === 'linked', '7z 排除清單（' + raw + '）＝沒有排除 → 照常');
+  });
+  // 停用的店、金鑰、格式
+  const x = mk(); x.sheets.clock_stores._data.find((r) => r[0] === 'mztgf')[3] = 'FALSE';
+  ok(x.link('E13', '新人甲').data.reason === 'store_disabled', '7z 停用打卡的店不對');
+  const c = mk();
+  ok(c.link('E09', '新人甲', { svc_key: 'wrong' }).code === 'unauthorized' && JSON.stringify(c.maps()) === before, '7z ★金鑰不對 → unauthorized、不寫');
+  ok(post(c.sb, 'svcStoreHireLink', { clock: 'mztgf', emp_id: 'E09', name: '新人甲', by: '' }, c.adminTok).code === 'unauthorized', '7z ★管理員登入 token 也不能直接呼叫（只認服務金鑰）');
+  ok([{ clock: '' }, { clock: 'MZTGF!' }, { emp_id: '' }, { emp_id: 'a b' }, { emp_id: { a: 1 } }, { name: '' }, { name: '名'.repeat(21) }, { by: 'x' }].every((o) => c.link('E09', '新人甲', o).code === 'bad_input') && JSON.stringify(c.maps()) === before, '7z 格式錯 → bad_input、不寫');
+  // 權限：自動對上不改變任何人的身分與新增權限
+  const p0 = mk(), idBefore = p0.ident('DZY010'), me0 = post(p0.sb, 'login', { username: 'DZY010', password: PW });
+  p0.link('E09', '新人甲');
+  const idAfter = p0.ident('DZY010');
+  ok(eq(idBefore.units_managed, idAfter.units_managed) && idAfter.att.people.length === 0 && eq(me0.ok && me0.data.perms, post(p0.sb, 'login', { username: 'DZY010', password: PW }).data.perms), '7z ★被對上的同仁沒有多出任何核定／管理權限');
+  ok(post(p0.sb, 'staffCreateByUnit', { name: '亂加的人', title: 'pt', hire_date: '2026-12-01' }, me0.data.token).ok === false, '7z ★原本不能新增同仁的人（計時）仍不能');
+})();
+
+// ============================================================
 // 8. 分派與 dryrun
 // ============================================================
 (async () => {
@@ -1894,9 +1995,9 @@ function noDirSched(id) {
   ok(/case 'svcStoreRedeem': return handleSvcStoreRedeem_\(payload\);/.test(code) && /case 'svcStoreWho': return handleSvcStoreWho_\(payload\);/.test(code) && /case 'svcStoreRoster': return handleSvcStoreRoster_\(payload\);/.test(code), '8 Code.gs 分派三支 svcStore*');
   const { READ_ACTIONS } = await import('../platform/dryrun.js');
   const plat = READ_ACTIONS.platform;
-  ok(['svcStoreRedeem', 'svcStoreWho', 'svcStoreRoster'].every((a) => plat.indexOf(a) === -1), '8 ★svcStoreRedeem／svcStoreWho／svcStoreRoster 不在 dryrun READ_ACTIONS');
+  ok(['svcStoreRedeem', 'svcStoreWho', 'svcStoreRoster', 'svcStoreHireLink'].every((a) => plat.indexOf(a) === -1), '8 ★svcStoreRedeem／svcStoreWho／svcStoreRoster／svcStoreHireLink 不在 dryrun READ_ACTIONS');
   const mini = (() => { try { return JSON.parse(fs.readFileSync(path.join(process.env.HOME, 'dzy-minikit/apps/dzy-platform/app.json'), 'utf8')); } catch (e) { return null; } })();
-  if (mini) ok(['svcStoreRedeem', 'svcStoreWho', 'svcStoreRoster'].every((a) => mini.readActions.indexOf(a) === -1), '8 ★三支不在 minikit readActions（本機有 minikit 才驗）');
+  if (mini) ok(['svcStoreRedeem', 'svcStoreWho', 'svcStoreRoster', 'svcStoreHireLink'].every((a) => mini.readActions.indexOf(a) === -1), '8 ★四支不在 minikit readActions（本機有 minikit 才驗）');
   // 沒有任何真實姓名：本檔與 StoreOps.gs 只用假名（人工把關；這裡擋明顯的格式外洩）
   const so = SRC.find(([f]) => f === 'StoreOps.gs')[1];
   ok(!/https?:\/\/|[A-Za-z0-9_-]{30,}/.test(so.replace(/\/\*[\s\S]*?\*\//g, '')), '8 StoreOps.gs 沒有網址或疑似金鑰字串');

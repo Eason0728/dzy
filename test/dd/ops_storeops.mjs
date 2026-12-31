@@ -88,6 +88,12 @@ const CLOCK = { 'mala-gf': 'gf', 'mzt-js': 'mztjs', 'mzt-gf': 'mztgf', 'mzt-lzl'
 const CLOCK_UNITS = { gf: ['mala-gf'], mztjs: ['mzt-js'], mztgf: ['mzt-gf'], mztlzl: ['mzt-lzl'], mztmc: ['mzt-mc'], hq: ['dzy-hq', 'mzt-hq', 'mala-hq', 'yiwu-hq'], cf: ['ck'] };
 const TITLES = { pt: 'store', ft: 'store', sm: 'store', am: 'store', fm: 'store', rdd: 'store', ofs: 'office', osv: 'office', odir: 'office', hs: 'hq', hm: 'hq', ceo: 'hq', gm: 'hq', chair: 'hq' };
 const DEPTS = ['fin', 'hr', 'it', 'eng', 'franchise', 'purchase', 'ops', 'training', 'marketing', 'mgmt', 'branddev'];
+// 單位、部門中文名（Staff.gs STF_DEFAULT_ORG 種子的資料；名冊 unit_name／dept_name 用）
+const UNIT_NAMES = { 'mzt-js': '新竹金山', 'mzt-gf': '新竹光復', 'mzt-lzl': '台北六張犁', 'mala-gf': '新竹光復', 'yiwu-js': '新竹金山', 'yiwu-wx': '竹北文興', ck: '中央工廠（央廚）', 'mzt-hq': '墨竹亭品牌辦公室', 'dzy-hq': '鼎兆元總部' };
+const DEPT_NAMES = { fin: '財務部', hr: '人資部', it: '資訊部', eng: '工程部', franchise: '加盟部', purchase: '採購部', ops: '營運部', training: '訓練部', marketing: '行銷部', mgmt: '管理部', branddev: '品牌發展部' };
+// 營運工具只開放的品牌（契約 rules.ops_units，2026-12-24 主管定案）與跨品牌高階職稱
+const OPS_BRANDS = ['mala', 'mzt'];
+const OPS_EXEC = ['hm', 'ceo', 'gm', 'chair'];
 const NO_ATT = ['odir', 'hm', 'ceo', 'gm', 'chair'];
 const LIST_STATUSES = ['active', 'unclaimed', 'pending', 'rejected'];
 const NOT_SUPPORT_EX = { DZY027: ['cf'] };   // 個人例外：這個編號在央廚打卡不算支援（docs/att-hr-acting/spec.md §8、契約 att_home_tag）
@@ -255,8 +261,27 @@ function expectIdent(p) {
     sched_units: schedUnitsOf(p),
     sched_hq_shift: !!p && p.status === 'active' && ['hm', 'odir'].includes(p.title),
     // 本人全部打卡帳號（2026-11-06，契約 own_clocks）：已確認、名冊在職的對照，不論哪家、不受試點限制；本測試每人最多一筆
-    own_clocks: p && p.clock && p.clock.active ? [{ clock: p.clock.store, emp_id: p.clock.eid }] : []
+    own_clocks: p && p.clock && p.clock.active ? [{ clock: p.clock.store, emp_id: p.clock.eid }] : [],
+    hr_sched: schedAll(p),
+    ops_units: opsScope(p).units,
+    ops_view_units: opsScope(p).view
   };
+}
+/** 排所有單位的班（ident.hr_sched）：在職且主要部門是人資部（2026-12-06，契約 rules.hr_sched）或管理部（2026-12-25 主管指示，dzy#300）。本測試不設兼任部門 */
+function schedAll(p) { return !!p && p.status === 'active' && ['hr', 'mgmt'].includes(p.dept); }
+/** 營運工具範圍（契約 rules.ops_units）。p＝null 是系統管理者。本測試不設兼任店長、att.extra */
+function opsScope(p) {
+  const none = { units: [], view: [] };
+  if (!pilot.length || (p && p.status !== 'active')) return none;
+  const stores = (brand) => sortU(STORE_UNITS.filter((u) => OPS_BRANDS.includes(UNITS[u].brand) && (!brand || UNITS[u].brand === brand)));
+  if (!p) return { units: stores(), view: [] };
+  if (OPS_EXEC.includes(p.title)) return { units: stores(), view: stores().filter((u) => pilot.includes(u)) };
+  const u = UNITS[p.unit];
+  if (!OPS_BRANDS.includes(u.brand)) return none;   // 央廚、總部、一悟
+  if (u.ladder === 'store') return pilot.includes(p.unit) && validOrg(p) ? { units: stores(), view: [] } : none;
+  // 品牌辦公室（不分職稱）：只看自己品牌；這個品牌還沒有試點門市就不顯示（test/storeops-brand.mock.test.mjs「先不顯示」）
+  const view = stores(u.brand).filter((s) => pilot.includes(s));
+  return view.length ? { units: stores(u.brand), view } : none;
 }
 function schedUnitsOf(p) {
   if (!p || p.status !== 'active' || p.title !== 'odir' || !validOrg(p)) return [];
@@ -268,11 +293,11 @@ function schedUnitsOf(p) {
 function expectGates(p) {
   if (!pilot.length || p.status !== 'active') return { storeops: false, att: false, sched: false };
   const hr = isHrHead(p);
-  const storeops = NO_ATT.includes(p.title) || (pilot.includes(p.unit) && validOrg(p) && UNITS[p.unit].ladder === 'store');
+  const storeops = opsScope(p).units.length > 0;   // 選單與 ident.ops_units 同一套範圍
   // 2026-11-02 Eason（docs/att-hr-acting/spec.md §8）：財務總監因職稱 hm 拿回考勤管理選單
   const att = ['sm', 'fm', 'am', 'rdd', 'osv', 'odir', 'hm', 'ceo', 'gm', 'chair'].includes(p.title) || hr;
   const dirSched = schedUnitsOf(p).length > 0 || ['hm', 'odir'].includes(p.title);   // 總監排班（#68）：不必有 hq 打卡對照
-  const sched = ['sm', 'fm', 'am'].includes(p.title) || hr || dirSched || (['hq', 'office'].includes(UNITS[p.unit].ladder) && !!(p.clock && p.clock.active && p.clock.store === 'hq'));
+  const sched = ['sm', 'fm', 'am'].includes(p.title) || schedAll(p) || dirSched || (['hq', 'office'].includes(UNITS[p.unit].ladder) && !!(p.clock && p.clock.active && p.clock.store === 'hq'));
   return { storeops, att, sched };
 }
 
@@ -288,7 +313,7 @@ for (const p of cast) {
   if (!r.ok) continue;
   const got = r.data;
   ok(eq(Object.keys(got), Object.keys(want)), `1c 欄位名與順序 ${tag}`, { got: Object.keys(got), want: Object.keys(want) });
-  for (const k of ['active', 'emp_no', 'name', 'admin', 'hr_head', 'unit', 'title', 'epoch', 'token_after', 'pilot_units', 'units_managed', 'void_units', 'self']) {
+  for (const k of ['active', 'emp_no', 'name', 'admin', 'hr_head', 'unit', 'title', 'epoch', 'token_after', 'pilot_units', 'units_managed', 'void_units', 'self', 'hr_sched', 'ops_units', 'ops_view_units']) {
     ok(eq(got[k], want[k]), `1d ${k} ${tag}`, { got: got[k], want: want[k] });
   }
   ok(eq(got.att.people, want.att.people), `1e att.people（核定工時）${tag}：${want.att.people.length} 位`, { got: got.att.people, want: want.att.people });
@@ -337,7 +362,8 @@ ok(!app.sheets.roles._rows().some((r) => /platform\.(storeops|att|sched)/.test(S
 // ============================================================
 for (const u of [...STORE_UNITS, 'mzt-hq', 'dzy-hq']) {
   const r = post(sb, 'svcStoreRoster', { svc_key: SVC, unit: u });
-  const want = cast.filter((p) => p.status === 'active' && p.unit === u).sort((a, b) => a.emp < b.emp ? -1 : 1).map((p) => ({ sub: p.emp, emp_no: p.emp, name: p.name, title: p.title, unit: u, epoch: p.hire }));
+  // unit_name、dept、dept_name：2026-12-18 起的選填欄位（契約 rules.roster_names）；部門只有總部同仁有
+  const want = cast.filter((p) => p.status === 'active' && p.unit === u).sort((a, b) => a.emp < b.emp ? -1 : 1).map((p) => Object.assign({ sub: p.emp, emp_no: p.emp, name: p.name, title: p.title, unit: u, epoch: p.hire, unit_name: UNIT_NAMES[u] }, p.dept ? { dept: p.dept, dept_name: DEPT_NAMES[p.dept] } : {}));
   ok(r.ok && eq(r.data.staff, want), `3a roster ${u}：${want.length} 位在職（依編號排序、epoch＝到職日）`, { got: r.data, want });
 }
 ok(post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'no such' }).code === 'bad_input' && eq(post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'nowhere' }).data.staff, []), '3b 名冊：單位格式錯 bad_input、不存在單位空陣列');
@@ -350,7 +376,7 @@ ok(post(sb, 'svcStoreRoster', { svc_key: SVC, unit: 'no such' }).code === 'bad_i
   const act = cast.filter((p) => p.status === 'active');
   const p = pick(act);
   const r = who(p.emp).data;
-  ok(r.active === true && eq(r.pilot_units, []) && eq(r.units_managed, []) && eq(r.void_units, []) && eq(r.att, { people: [], req_people: [], view_people: [], void_hours: [], void_req: [] }), `4a 開關空：${p.emp} 身分照發、名單與單位全空`, r);
+  ok(r.active === true && eq(r.pilot_units, []) && eq(r.units_managed, []) && eq(r.void_units, []) && eq(r.ops_units, []) && eq(r.ops_view_units, []) && eq(r.att, { people: [], req_people: [], view_people: [], void_hours: [], void_req: [] }), `4a 開關空：${p.emp} 身分照發、名單與單位全空`, r);
   ok(eq(who('U:a001').data.units_managed, []) && eq(who('U:a001').data.att.people, []), '4b 開關空：admin 也空');
   const lg = login(p);
   ok(lg.ok && !lg.data.perms.some((x) => /platform\.(storeops|att|sched)/.test(x)), `4c 開關空：${p.emp} 三個衍生權限都沒有`, lg.data && lg.data.perms);

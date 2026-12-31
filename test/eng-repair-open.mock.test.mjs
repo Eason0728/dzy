@@ -4,7 +4,7 @@
 // (b) 同一帳號在功能「還沒按開始正式使用」時看到什麼
 // (c) 沒有 eng-edit 的帳號（財務類、營運類…）：沒有卡片、每支報修 action 直呼都被拒、檔案上傳與讀取也被拒
 // (d) eng-edit 帳號按不到、直呼也擋「清除測試資料」「開始正式使用」
-// (e) 設備保養、加盟店費用的卡片仍然看不到
+// (e) 加盟店費用、設備與保養的卡片工程部也看得到（沒有 eng-edit 的帳號三張卡片都看不到，在 (c)）
 // ⚠ dzy 是公開 repo：全部假資料。
 'use strict';
 
@@ -145,16 +145,16 @@ ok(P('engExtGoLive', { feature: 'repair', confirm: '開始正式使用' }, 'admi
   ok(res.every((r) => r.ok === false && r.error === 'forbidden') && undo.error === 'forbidden' && snap() === s0, '(d) 直呼初始化／開始正式使用／清除／復原 → forbidden、沒寫（固定既有行為）', res);
 
   /* (e) */
-  ok(!card(fees) && !card(equip) && views(fees).length === 0 && views(equip).length === 0, '(e) 加盟店費用、設備與保養的卡片仍看不到（固定既有行為）');
+  ok(card(fees) && card(equip) && J(views(fees)) === J(['fees', 'stmts', 'prices']) && J(views(equip)) === J(['stores', 'due']), '(e) eng-edit 帳號：看得到「加盟店費用」「設備與保養」卡片與分頁', { fees: views(fees), equip: views(equip) });
   const me = P('engExtMe', {}, 'eng1').data.features;
-  ok(!me.fee.live && !me.equip.live && !me.fee.open && !me.equip.open, '(e) 後端的費用、設備功能對工程部仍沒開（固定既有行為）', me);
+  ok(!me.fee.live && !me.equip.live && !me.fee.open && !me.equip.open, '(e) 費用、設備還沒按「開始正式使用」時，後端對工程部仍沒開（固定既有行為）', me);
 }
 
 /* ═════ (c) 沒有 eng-edit 的帳號 ═════ */
 const firstFile = sb.engStore_().all('eng_files').find((f) => f.bound_type === 'repair');
 for (const [who, label] of [['fin', '財務類'], ['ops', '營運類'], ['both', '營運＋財務'], ['plain', '工程部人員但沒開權限'], ['other', '其他部門']]) {
   await loginAs(who);
-  ok(!card(repair) && views(repair).length === 0 && !card(fees) && !card(equip), '(c) ' + label + '：沒有「報修派工」卡片（固定既有行為）');
+  ok(!card(repair) && views(repair).length === 0 && !card(fees) && !card(equip) && views(fees).length === 0 && views(equip).length === 0, '(c) ' + label + '：沒有「報修派工」「加盟店費用」「設備與保養」卡片與分頁');
   const s0 = snap(), pay = payloads();
   const bad = REPAIR_ACTIONS.filter((a) => { const r = P(a, pay[a], who); return !(r.ok === false && r.error === 'forbidden'); });
   ok(!bad.length && snap() === s0, '(c) ' + label + '：正式使用後 20 支直呼全部 forbidden、沒寫（固定既有行為）', bad);

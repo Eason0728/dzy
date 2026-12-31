@@ -4,7 +4,7 @@
 全程假資料、只連 127.0.0.1。手機 390 寬為主。
 涵蓋：Q1 各店清單與一家店（沒設備的店「還沒登記設備」）、Q3 新增設備（草稿、連點）、Q4 設備卡（下次保養日、逾期紅、保養紀錄、報修紀錄）、
 Q5 登錄保養（下次保養日用後端回的）、作廢最新保養／報廢／恢復使用三個二次確認、Q2 保養到期、類別與提醒設定、
-報修表單的「連到設備」與報修詳情的設備連結、手機做工（不橫向捲動、可點≥44、字≥13、日期帶星期）、?dryrun=1 不寫入、試用期卡片只有管理者看得到。
+報修表單的「連到設備」與報修詳情的設備連結、手機做工（不橫向捲動、可點≥44、字≥13、日期帶星期）、?dryrun=1 不寫入、卡片工程部同仁與管理者看得到、財務與營運帳號看不到。
 跑法：python3 test/e2e/e2e_eng_equip.py（全機 e2e 一次一組，開跑前先看有沒有別組在跑）。
 現況（4G）：4C 當時只寫不跑；之後的修正包（4F、4G）也沒有用瀏覽器跑過這支——選擇器與等待時間是照第二、三批那兩支的做法寫的，
 第一次實跑有可能要微調；4G 改動的畫面（作廢保養的確認字、報修表單「連到設備」的畫法、缺漏標在欄位）要由驗收員實跑確認。"""
@@ -66,7 +66,7 @@ def main():
             ctx, page = env.new_page(browser, 390, 844)
             H.login(env, page, 'admin')
 
-            print('== 試用期：卡片只有管理者看得到 ==')
+            print('== 管理者看得到卡片 ==')
             page.goto(env.base + '/index.html#/home')
             page.wait_for_timeout(1200)
             check('管理者首頁有「設備與保養」卡片', page.locator('text=設備與保養').count() >= 1)
@@ -202,14 +202,15 @@ def main():
 
             browser.close()
 
-            print('== 非管理者（還沒開放）看不到 ==')
-            browser = p.chromium.launch()
-            ctx, page = env.new_page(browser, 390, 844)
-            H.login(env, page, 'eng1')
-            page.goto(env.base + '/index.html#/home')
-            page.wait_for_timeout(1200)
-            check('工程部同仁首頁沒有「設備與保養」卡片（試用碼）', page.locator('text=設備與保養').count() == 0)
-            browser.close()
+            print('== 工程部同仁看得到、財務與營運看不到 ==')
+            for who, label, sees in (('eng1', '工程部同仁', True), ('fin', '財務帳號', False), ('ops', '營運帳號', False)):
+                browser = p.chromium.launch()
+                ctx, page = env.new_page(browser, 390, 844)
+                H.login(env, page, who)
+                page.goto(env.base + '/index.html#/home')
+                page.wait_for_timeout(1200)
+                check(label + '首頁%s「設備與保養」卡片' % ('有' if sees else '沒有'), (page.locator('text=設備與保養').count() >= 1) == sees)
+                browser.close()
     finally:
         env.stop()
     print('\n通過 %d、失敗 %d' % (PASSES[0], len(FAILS)))
