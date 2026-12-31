@@ -23,6 +23,7 @@ TESTS=(
   e2e_apv_month_export.py
   e2e_apv_sign_oneclick.py
   e2e_apv_mine_summary.py
+  e2e_remit_group.py
   e2e_t13_storeops.py
   e2e_t14_cashbook.py
   e2e_t15_regions.py

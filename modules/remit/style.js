@@ -65,6 +65,7 @@ const NEW_CSS = `
 .rmx-segb{height:32px;padding:0 14px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;white-space:nowrap;cursor:pointer}
 .rmx-segb:hover{background:rgba(255,255,255,.5)}
 .rmx-segb[aria-pressed="true"]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.rmx-grp{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .rmx-end{display:flex;align-items:center;gap:10px;margin-left:auto}
 .rmx-sumbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .rmx-tbl td .tag{white-space:nowrap}
@@ -161,6 +162,8 @@ const NEW_CSS = `
   .rmx-end .btn{flex:1 1 0}
   .rmx-seg{width:100%}
   .rmx-segb{flex:1 1 0;padding:0 6px}
+  .rmx-grp{width:100%}
+  .rmx-grp .rmx-seg{flex:1 1 200px;width:auto}
   .rmx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rmx-kpi{padding:10px 12px}
   .rmx-kpi:nth-child(odd){border-left:0}

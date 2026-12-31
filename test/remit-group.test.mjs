@@ -1,0 +1,99 @@
+// node test/remit-group.test.mjs —— 匯款清單「彙整方式」（付款日／單位／對象／月份；2026-12-31，docs/remit/progress.md）。全部假名。
+// 重點：每一列剛好落在一段（筆數、金額加總＝輸入合計）；待出帳與已匯款分開計；沒填的排最後；「付款日」跟 segmentRows 完全相同。
+'use strict';
+
+import { groupRows, groupSumText, segmentRows, totalOf, unitsOf, GROUP_BY } from '../modules/remit/lib.js';
+
+let passed = 0, failed = 0;
+function ok(c, label, extra) { if (c) { passed++; console.log('PASS: ' + label); } else { failed++; console.error('FAIL: ' + label + (extra !== undefined ? '\n  ' + JSON.stringify(extra) : '')); } }
+
+const TODAY = '2026-12-23';
+const r = (id, unit, unit_name, payee, date, amount, extra) => Object.assign({ id, type: 'unitpay', unit, unit_name, payee, date, amount, state: 'pending' }, extra || {});
+const ROWS = [
+  r('A1', 'u-b', '乙店', '甲水電行', '2026-12-20', 100),
+  r('A2', 'u-a', '甲店', '王小明（T001）', '2026-12-25', '200'),                        // 金額是字串數字
+  r('A3', 'u-b', '乙店', '甲水電行', '2026-11-05', null, { need_amount: true }),          // 待填金額
+  r('A4', 'u-a2', '甲店', '甲水電行 ', '2027-01-03', 'abc'),                             // 同名不同代號；對象多一個空白＝另一家；金額非數字
+  r('A5', '', '', '', '', 40),                                                          // 單位、對象、日期都空
+  r('A6', 'u-a', '甲店', '   ', '2026/12/01', ''),                                       // 對象全空白、日期格式不對
+  r('P1', 'u-b', '乙店', '甲水電行', '2026-12-01', 1000, { state: 'paid' }),
+  r('P2', 'u-a', '甲店', '王小明（T001）', '2026-10-31', 2000, { state: 'paid' })
+];
+const TOTAL = totalOf(ROWS);
+ok(TOTAL === 100 + 200 + 40 + 1000 + 2000, '假資料合計（字串數字照算、空值與非數字算 0）', TOTAL);
+ok(GROUP_BY.map((g) => g.join(':')).join() === 'date:付款日,unit:單位,payee:對象,month:月份', '四個選項，付款日在第一個（預設）');
+
+const shape = (gs) => gs.map((g) => g.label + '=' + g.rows.map((x) => x.id).join('+')).join('|');
+for (const by of ['unit', 'payee', 'month']) {
+  const gs = groupRows(ROWS, by, { today: TODAY });
+  const n = gs.reduce((t, g) => t + g.pending.count + g.paid.count, 0);
+  const sum = gs.reduce((t, g) => t + g.pending.total + g.paid.total, 0);
+  ok(n === ROWS.length && gs.reduce((t, g) => t + g.rows.length, 0) === ROWS.length && new Set(gs.flatMap((g) => g.rows.map((x) => x.id))).size === ROWS.length && sum === TOTAL, by + '：守恆（每列剛好一段，筆數與金額加總＝輸入）', { n, sum });
+  ok(gs.every((g) => Number.isFinite(g.pending.total) && Number.isFinite(g.paid.total)), by + '：金額沒有 NaN');
+  ok(gs.reduce((t, g) => t + g.paid.count, 0) === 2 && gs.reduce((t, g) => t + g.paid.total, 0) === 3000 && gs.reduce((t, g) => t + g.pending.total, 0) === 340, by + '：待出帳與已匯款分開計');
+  ok(groupRows([], by).length === 0 && groupRows(null, by).length === 0, by + '：沒有列就沒有段');
+}
+
+// 單位
+let gs = groupRows(ROWS, 'unit');
+ok(gs.map((g) => g.key).join() === unitsOf(ROWS).map((u) => u.unit).filter(Boolean).concat('').join() && gs.map((g) => g.key).join() === 'u-b,u-a,u-a2,', '單位：順序同下拉（名稱筆畫→代號），沒有單位的排最後', gs.map((g) => g.key));
+ok(shape(gs) === '乙店=A1+A3+P1|甲店=A2+A6+P2|甲店=A4|未填單位=A5', '單位：同名不同代號不併段；段內照傳進來的順序', shape(gs));
+ok(gs[0].nAmt === 1 && gs[1].nAmt === 0, '單位：待填金額筆數帶在段上');
+
+// 對象
+gs = groupRows(ROWS, 'payee');
+ok(gs.length === 4 && gs[gs.length - 1].label === '未填對象' && gs[gs.length - 1].rows.map((x) => x.id).join() === 'A5,A6', '對象：空的、全空白歸「未填對象」排最後', shape(gs));
+ok(gs.find((g) => g.key === '甲水電行').rows.map((x) => x.id).join() === 'A1,A3,P1' && gs.find((g) => g.key === '甲水電行 ').rows.length === 1, '對象：字串完全相同才併（多一個空白是另一段）', shape(gs));
+const names = gs.slice(0, -1).map((g) => g.key);
+ok(names.join('|') === names.slice().sort((a, b) => a.localeCompare(b, 'zh-Hant-TW')).join('|'), '對象：依名稱排序（zh-Hant-TW）', names);
+ok(shape(groupRows(ROWS.slice().reverse(), 'payee')).split('|').map((s) => s.split('=')[0]).join() === gs.map((g) => g.label).join(), '對象：輸入順序倒過來，段的順序不變');
+
+// 月份
+gs = groupRows(ROWS, 'month');
+ok(gs.map((g) => g.label).join() === '2027 年 1 月,2026 年 12 月,2026 年 11 月,2026 年 10 月,日期不明', '月份：新的在上、日期不明排最後', gs.map((g) => g.label));
+ok(gs[4].rows.map((x) => x.id).join() === 'A5,A6', '月份：空日期、格式不對（2026/12/01）歸日期不明');
+ok(gs[1].rows.map((x) => x.id).join() === 'A1,A2,P1', '月份：依列上的日期分（不看狀態）');
+
+// 付款日＝原本的分段
+ok(JSON.stringify(groupRows(ROWS, 'date', { today: TODAY })) === JSON.stringify(segmentRows(ROWS, TODAY)), '付款日：輸出與 segmentRows 完全相同');
+ok(JSON.stringify(groupRows(ROWS, undefined, { today: TODAY })) === JSON.stringify(segmentRows(ROWS, TODAY)) && JSON.stringify(groupRows(ROWS, 'constructor', { today: TODAY })) === JSON.stringify(segmentRows(ROWS, TODAY)), '沒給或不認得的方式＝付款日');
+
+// 小計字
+ok(groupSumText({ pending: { count: 2, total: 1500 }, paid: { count: 0, total: 0 } }) === '2 筆・共 1,500 元', '小計：只有待出帳寫一個數字');
+ok(groupSumText({ pending: { count: 0, total: 0 }, paid: { count: 1, total: 900 } }) === '1 筆・共 900 元', '小計：只有已匯款寫一個數字');
+ok(groupSumText({ pending: { count: 2, total: 1500 }, paid: { count: 1, total: 900 } }) === '待出帳 2 筆 1,500 元・已匯款 1 筆 900 元', '小計：兩種都有就分開寫');
+
+// ── 假 DOM 掛載：切換只重畫不重讀、段名有跳脫、合計文字與匯出不受影響 ──
+globalThis.window = { localStorage: { getItem: () => null, setItem() {} } };
+const { mountList } = await import('../modules/remit/views/list.js');
+const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const tick = () => new Promise((res) => setTimeout(res, 5));
+const listeners = {};
+const calls = [];
+const el = { innerHTML: '', sum: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector(sel) { const self = this; return sel === '[data-role="sum"]' ? { set textContent(v) { self.sum = v; } } : null; } };
+const view = [
+  r('X1', 'u-a', '甲店', '<img src=x onerror=1>"行', '2026-12-20', 100),
+  r('X2', 'u-a', '甲店', 'overdue', '2026-11-20', 250),
+  r('X3', 'u-a', '甲店', 'nodate', '2026-12-28', 50)
+];
+const unmount = mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
+  api: { call: async (mod, action) => { calls.push(action); return { ok: true, data: { rows: view, summary: { pending: 3, paid: 0 }, can_add: false, today: TODAY } }; } } });
+await tick();
+const before = el.innerHTML, sumBefore = el.sum;
+const click = (group) => listeners.click({ target: { closest: (q) => (q === '[data-group]' ? { getAttribute: () => group } : null) } });
+const segs = () => [...el.innerHTML.matchAll(/<tr class="rmx-sg([^"]*)"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => ({ cls: m[1].trim(), text: m[2].replace(/<[^>]+>/g, '') }));
+ok(/data-group="date" aria-pressed="true"/.test(before), '掛載：預設付款日');
+click('payee');
+ok(calls.join() === 'apvRemitList', '切換彙整方式不重新讀資料', calls);
+ok(el.sum === sumBefore && /待出帳 3 筆，合計 400 元/.test(el.sum), '合計文字不變', el.sum);
+ok(el.innerHTML.indexOf('<img src=x') === -1 && el.innerHTML.indexOf('data-seg="&lt;img src=x onerror=1&gt;&quot;行"') !== -1, '對象名在段名與屬性裡都有跳脫');
+ok(segs().length === 3 && segs().every((s) => s.cls === '' && s.text.indexOf('固定排在這裡') === -1), '對象名剛好叫 overdue／nodate 不會套到付款日分段的紅字與說明', segs());
+ok(segs().some((s) => s.text === 'overdue・1 筆・共 250 元'), '段頭：段名・N 筆・共 X 元', segs());
+click('month');
+ok(segs().map((s) => s.text).join('|') === '2026 年 12 月・2 筆・共 150 元|2026 年 11 月・1 筆・共 250 元', '月份段頭', segs());
+click('date');
+ok(el.innerHTML === before, '切回付款日：畫面跟一開始完全相同');
+unmount();
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
