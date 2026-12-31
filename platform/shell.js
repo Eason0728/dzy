@@ -830,7 +830,7 @@ async function loadHomeGroup(manifest, isStale, onSlow, quiet) {
     onAlertsChanged();
   }
   // 側邊欄數字不管使用者還在不在首頁都要更新（2026-11-16 Eason：側邊欄沒數字——算好前已點去別的功能，數字被丟掉）
-  const cleared = !!quiet && value === null && !badgeFailed && !entry.failed;   // 重算到沒有待辦了（回 null、提醒也讀到了）：側邊欄舊數字要清掉
+  const cleared = !!quiet && value === null && !badgeFailed && hasAlerts && cleaned !== undefined;   // 重算到沒有待辦了（回 null、提醒也讀到了）：側邊欄舊數字要清掉
   if ((value !== null || cleared) && auth.getUser() && !stale) setNavBadge(manifest.id, value || 0);
   if (isStale()) return;
   if (homeFastOn() && value === null && badgeFailed) markStaleOff(manifest.id);

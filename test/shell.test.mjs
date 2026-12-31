@@ -1347,6 +1347,29 @@ await at('ctx.refreshBadges：全部簽完（badge 回 null、alerts 讀到了�
   assert.equal(navNum(), '', '剩 0 張：數字要清掉');
 });
 
+await at('ctx.refreshBadges：只有 badge() 的功能回 null（分不出是零還是讀不到）→ 側邊欄原數字留著', async () => {
+  await resetGlobalState();
+  let ctx = null;
+  let n = 2;
+  MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+    id: 'demo-rn', ns: 'demorn', requires: ['demorn.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: { mount: async () => undefined, badge: async (c) => { ctx = c; return n; } }
+  }) }) });
+  seedSession({ id: 'u209', name: '測試員', role: 'manager', node: '' }, ['demorn.read']);
+  await freshShellImport();
+  await flush(30);
+  const navNum = () => {
+    const item = findDescendant(getAppEl(), (x) => x.getAttribute && x.getAttribute('data-nav') === 'demo-rn');
+    const b = item && findDescendant(item, (x) => x.className === 'badge');
+    return b ? b.textContent : '';
+  };
+  assert.equal(navNum(), '2');
+  n = null;
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '2');
+});
+
 /** 手機底部「待處理」的數字（藏起來＝''） */
 const rbTabNum = () => {
   const b = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo-badge');
