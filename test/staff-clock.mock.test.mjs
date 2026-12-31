@@ -3273,6 +3273,14 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   });
   // 已填離職日的人：名冊同步本來就不標退回（復職要用），換主店也一樣
   (() => { const x = autoHome('auto_support', false); setStaff(x, x.emp, 'last_day', dayT(3)); MOVES['總部指定主店'](x); ok(homes(x) === B && rowA(x) === 'support confirmed', 'OH 對照組 × 已填離職日 → 照舊轉支援', mapOf(x, x.emp)); })();
+  // 同一家有兩筆：待確認那筆在本人已有生效帳號時一律支援，不標成第二筆主店；沒有生效的才照舊標主店
+  const RECALC = { '每日重算': (x) => { setStaff(x, x.emp, 'unit', ''); x.sb.clockDailyApply_(dayT(0)); }, '認領': (x) => { setStaff(x, x.emp, 'unit', 'mzt-gf'); x.sb.clkAfterConfirm_(x.emp, '', 'mzt-gf', 'tester'); } };
+  Object.keys(RECALC).forEach((k) => {
+    const two = (state) => { const x = setup(); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match', roster_active: 'TRUE' }); if (state) giveMap(x, x.emp, A, 'X9', 'support', { state, roster_active: 'TRUE' }); RECALC[k](x); return x; };
+    const x = two('confirmed'), y = two('');
+    ok(at(x, A) === 'E09 support suggested、X9 home confirmed' && homes(x) === A, 'OH ★' + k + ' × 同店有生效＋待確認 → 只有生效那筆標主店', mapOf(x, x.emp));
+    ok(at(y, A) === 'E09 home suggested', 'OH 對照組 × ' + k + ' × 只有待確認 → 照舊標主店', mapOf(y, y.emp));
+  });
   // 姓名猜的待確認：店長照舊
   (() => {
     const x = setup(); hqHomeB(x); giveMap(x, x.emp, A, 'E09', 'support', { state: 'suggested', source: 'name_match' }); setStaff(x, x.emp, 'unit', '');
