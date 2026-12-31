@@ -178,10 +178,14 @@ function clkSetState_(key, obj) {
 /**
  * 每店同步結果（payroll_diff 可能帶 nomaster 的 first_seen）專用的寫入關卡（2026-12-25，獨立審查 B1）。
  * 不變式：改動前寫得進去的內容，改動後一定也寫得進去，而且除了 first_seen 以外逐位元組相同。
+ * 有 kept_home（2026-12-31，clkSetRole_ 用）先帶著寫；寫不進去就丟掉它（只是改成等下次同步才退回），再照下面走。
  * 先照原樣（帶 first_seen）寫；寫入丟例外（例如屬性值超過容量）→ 把這份裡的 first_seen 全部拿掉、用與改動前完全相同的內容再寫一次並記錄；
  * 這份本來就沒有 first_seen，或第二次還是失敗 → 例外原樣往外丟（與改動前同一個行為，不多吞）。
  */
 function clkSetSyncState_(key, obj) {
+  if (obj && obj.kept_home) {
+    try { clkSetState_(key, obj); return; } catch (e) { delete obj.kept_home; console.error('[clkSetSyncState_] ' + key + ' 寫不進去，略過 kept_home：' + (e && e.message ? e.message : e)); }
+  }
   try {
     clkSetState_(key, obj);
     return;
@@ -595,13 +599,18 @@ function clkAutoDropped_(m, s) {
     !clkOpenJob_(clkJobs_(), 'reactivate', m.emp_no, m.store_code, m.emp_id);
 }
 /**
+ * kept_home 記的是「那次同步看到的這一列」。之後這列只要被動過（按對／不對、改指定、設主店、降支援、復職、單子回填…，一律會改 updated_at）就對不上＝記號過期，
+ * 等下次同步依實際狀態重記。動作本身沒有要改列的內容、但算是有人確認過的（重按設為主店、調到本來就是主店的店、復職勾選），也要存一次。
+ */
+function clkKeptMark_(m) { return [m.emp_id, m.emp_no, stfStr_(m.confirmed_at), stfStr_(m.updated_at)].join('|'); }
+/**
  * 換主店時改一筆對照的主店／支援（會把別家降支援的地方都用這支）。同步時因為是主店才留著的（kept_home），降支援當下就標退回。
  * 其他原因停用的（本人停用、復職沒做完、停用舊主店的單）不在當下退回，照舊等下次名冊同步看實際狀態。
  */
 function clkSetRole_(m, role, d) {
   m.role = role;
   if (role === 'support' && m.source === 'auto_support' && m.roster_active === 'FALSE' &&
-      (clkSyncState_(m.store_code).kept_home || []).indexOf(m.emp_id) !== -1 && clkAutoDropped_(m, clkStaffByEmp_(m.emp_no))) m.state = 'rejected';
+      (clkSyncState_(m.store_code).kept_home || []).indexOf(clkKeptMark_(m)) !== -1 && clkAutoDropped_(m, clkStaffByEmp_(m.emp_no))) m.state = 'rejected';
   return clkMapSave_(m, d);
 }
 function clkMapSave_(m, d) { m.updated_at = clkNowText_(d); return clkSave_(CLK_SHEET_MAP, CLK_MAP_HEADERS, m); }
@@ -1087,6 +1096,7 @@ function handleStaffReinstate_(token, payload) {
     var j = clkEnqueue_({ kind: 'reactivate', emp_no: s.emp, store_code: m.store_code, emp_id: m.emp_id,
       expect: { map: m.store_code + ':' + m.emp_id, emp_no: s.emp, state: m.state, staff: 'active', by: clkActorLabel_(a), uid: String(a.user.id) } }, d, used);
     made.push(j.job_id);
+    clkMapSave_(m, d);   // kept_home 記號過期：恢復失敗也等下次同步看實際狀態
   });
   stfLog_(s.emp, 'reinstate', a.user.id, '恢復打卡 ' + made.length + ' 家');
   return { ok: true, data: { emp_no: s.emp, job_ids: made } };
@@ -1309,6 +1319,7 @@ function handleClockSetHome_(token, payload) {
     if (m.emp_no !== s.emp || m.state !== 'confirmed') return;
     var want = m.store_code === store ? 'home' : 'support';
     if (m.role !== want) { clkSetRole_(m, want, d); changed++; }
+    else if (want === 'home') clkMapSave_(m, d);   // 總部又確認一次：kept_home 記號過期
   });
   stfLog_(s.emp, 'home_pin', a.user.id, store);
   return { ok: true, data: { emp_no: s.emp, store_code: store, pinned: true, role_changes: changed } };
@@ -2014,7 +2025,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
         if (clkApplyLineCols_(m, r)) changed = true;
         // 首次支援被 B 店主管移除：DZY 仍在職 → rejected，之後不再自動加回
         if (clkAutoDropped_(m, s)) {
-          if (m.role === 'home') keptHome.push(eid);
+          if (m.role === 'home') keptHome.push(m);
           else { m.state = 'rejected'; changed = true; summary.rejected++; }
         }
         if (changed) { clkMapSave_(m, d); summary.updated++; }
@@ -2068,7 +2079,7 @@ function clockRosterApply_(store_code, rows, payrollNames, now) {
       payAt = stfStr_(prevSync.pay_at);
     }
     var sync = { at: nowText, unmapped: unmapped, name_diff: nameDiff, payroll_diff: payrollDiff, pay_state: payState, pay_at: payAt };
-    if (keptHome.length) sync.kept_home = keptHome;   // 沒有就不寫這個鍵，內容跟以前一樣
+    if (keptHome.length) sync.kept_home = keptHome.map(clkKeptMark_);   // 沒有就不寫這個鍵，內容跟以前一樣
     clkSetSyncState_(CLK_PROP_SYNC_PREFIX + store, sync);
     summary.unmapped = unmapped.length; summary.name_diff = nameDiff.length; summary.payroll_diff = payrollDiff.length;
     return { ok: true, data: summary };
@@ -2761,7 +2772,7 @@ function clkAfterConfirm_(empNo, oldUnit, newUnit, byLabel) {
       if (here.role !== 'home') {
         here.role = 'home'; clkMapSave_(here, d);
         clkAddTransferAsk_(emp, clkPromoteHome_(clkMaps_(), emp, store.store_code, d));
-      }
+      } else clkMapSave_(here, d);   // kept_home 記號過期
       return { mode: 'promote' };
     }
     var jobs = clkJobs_();

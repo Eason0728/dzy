@@ -348,7 +348,7 @@ async function showAddResult(env, data, name) {
 // ============================================================
 
 const KIND_TEXT = {
-  ambiguous: '同名多人', dup_in_store: '同店兩個編號', conflict: '同人同店已有生效編號',
+  ambiguous: '同名多人', dup_in_store: '同店兩個編號', conflict: '同人同店已有打卡帳號，請確認使用哪一筆',
   rejected: '對照被退回，需重指定', escalated: '店長說不對，轉總部'
 };
 const ROLE_TEXT = { home: '主店', support: '支援' };

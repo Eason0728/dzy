@@ -110,7 +110,7 @@
   - `confirmed`＝全部已生效對照（**只有總部有值**，店長是空陣列）；前端「全部對照」＝suggested＋confirmed。
   - `suggested`：店長只有「對照的 DZY 在自己單位」的 suggested 列；總部全部。
   - `needs_hq`、`candidates`、`built_at` **只有總部有值**（店長看到空陣列）。
-  - `needs_hq[i]`：`{kind:'ambiguous'(同名多人)|'dup_in_store'(一人同店兩個編號)|'conflict'(同人同店已有生效編號)|'rejected'(對照被退回,需重指定)|'escalated'(店長按「不對」轉來), name, entries:[{store_code, emp_id}], options:[{emp_no, name, unit}]}`。
+  - `needs_hq[i]`：`{kind:'ambiguous'(同名多人)|'dup_in_store'(一人同店兩個編號)|'conflict'(同人同店已有打卡帳號，請確認使用哪一筆)|'rejected'(對照被退回,需重指定)|'escalated'(店長按「不對」轉來), name, entries:[{store_code, emp_id}], options:[{emp_no, name, unit}]}`。
   - `candidates[i]`：`{key:"store_code:emp_id"（組內排序第一筆）, name, entries:[{store_code, emp_id}]}`（DZY 找不到的人，跨店已聚成一筆；**不建 staff**）。
 
 ### 2.9 clockMapDecide — 決定一筆對照
@@ -227,7 +227,7 @@ pending/running ──claim 時重驗不過──► cancelled（不送）
 - `rows`＝該店 `svc_roster` 完整名冊：`[{emp_id, name, active, created_at, removed_at, line_bound, last_punch, src_store, src_emp_id}]`；`payrollNames`（選填，光復）＝`[{store, emp_id, name}]`。
 - 對照表有的列：更新 `roster_active`、`last_punch`；名冊完全沒有的編號 → `roster_active=FALSE`。
 - 名冊在職、對照表沒有的新列：有 `src_store/src_emp_id` 且來源對照是 confirmed → 新增 `support／auto_support／confirmed`（同人同店已有 confirmed 時不加，列為沒對照）；否則列入該店「打卡上有、沒對照」。
-- 首次支援（`source=auto_support`）的對照，名冊已停用、而 DZY 仍在職且沒登記離職 → 對照標 `rejected`（之後不會再被自動加回）；已被設成主店（`role=home`）的不標，留在主店、由 `home_stopped` 提醒，並記進這家同步結果的 `kept_home`（打卡編號陣列；沒有就沒有這個鍵）；主店之後改到別家，記在 `kept_home` 的當下就標退回，其他原因停用的（本人停用、復職沒做完、停用舊主店）等下次名冊同步再判斷。復職恢復單（`reactivate`）還沒做完的不算店端停用，不標退回（2026-12-31）。
+- 首次支援（`source=auto_support`）的對照，名冊已停用、而 DZY 仍在職且沒登記離職 → 對照標 `rejected`（之後不會再被自動加回）；已被設成主店（`role=home`）的不標，留在主店、由 `home_stopped` 提醒，並記進這家同步結果的 `kept_home`（`打卡編號|人員編號|confirmed_at|updated_at` 陣列；沒有就沒有這個鍵）；主店之後改到別家，那一列跟 `kept_home` 記的一模一樣（同步之後沒有任何人動過）才當下標退回，其他原因停用的（本人停用、復職沒做完、停用舊主店）等下次名冊同步再判斷。復職恢復單（`reactivate`）還沒做完的不算店端停用，不標退回（2026-12-31）。
 - 重算該店三份狀態並整份取代：`unmapped`、`name_diff`（confirmed 且名冊姓名≠管理系統姓名；比對去空白）、`payroll_diff`（薪資主檔對打卡名冊，見 clockAlerts 的 `payroll_diff`；`payrollNames`＝整個薪資主檔，每家店只取自己對應的薪酬店代碼，總部取 HQ／MZTHQ／SSLHQ；沒給或空陣列＝保留上次結果並記 `pay_state:'unavailable'`）；並記 `at`。
 - 輸出：`{ok:true, data:{updated, created, rejected, unmapped, name_diff, payroll_diff, conflicts}}`（皆為筆數）。錯誤：`bad_input`（店代碼不認得、rows 不是陣列）。
 
