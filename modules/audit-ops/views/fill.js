@@ -47,6 +47,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { OpsChecklist, Format } from '../../audit-shared/umd-bridge.js';
 import * as FillSubmit from './fill-submit.js';
@@ -753,7 +754,7 @@ export function mountFill(root, ctx, moduleState) {
       };
 
       while (storeSelect.firstChild) storeSelect.removeChild(storeSelect.firstChild);
-      (config.stores || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0)).forEach((s) => {
+      sortUnits((config.stores || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0)), (s) => s.code).forEach((s) => {
         storeSelect.appendChild(escEl(ctx, 'option', { value: s.code }, s.name));
       });
 

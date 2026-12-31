@@ -6,6 +6,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { errorText, unmappedStoreUnits, noPermText, PU_CSS, puTrack } from '../lib.js';
 
 export function mountStores(el, ctx) {
@@ -39,7 +40,7 @@ export function mountStores(el, ctx) {
     }
     const mapOf = {};
     (data.items || []).forEach((i) => { mapOf[i.unit] = i.audit_store; });
-    const codes = Array.from(new Set((data.items || []).map((i) => i.audit_store).filter(Boolean))).sort();
+    const codes = sortUnits(Array.from(new Set((data.items || []).map((i) => i.audit_store).filter(Boolean))).sort());
     const units = (data.units || []).filter((u) => u.ladder === 'store');
     const missing = unmappedStoreUnits(data).length;
     const rows = units.map((u) => {

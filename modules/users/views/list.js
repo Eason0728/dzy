@@ -1,3 +1,4 @@
+import { sortUnits } from '../../staff-shared/unit-order.js';
 /**
  * modules/users/views/list.js — 人員清單畫面（T1-11；2026-08-15 對抗審查後修正兩個缺陷）
  *
@@ -857,7 +858,7 @@ export function mountList(root, ctx) {
       const fromServer = res && res.data && Array.isArray(res.data.nodes)
         ? res.data.nodes.filter((o) => o && typeof o.value === 'string' && o.value && typeof o.label === 'string') : null;
       if (fromServer && fromServer.length) {
-        nodeOptions = [NODE_OPTIONS[0]].concat(fromServer);
+        nodeOptions = [NODE_OPTIONS[0]].concat(sortUnits(fromServer, (o) => o.value));
         fromServer.forEach((o) => { NODE_LABEL[o.value] = o.label; });
       }
       renderAll();

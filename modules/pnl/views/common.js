@@ -4,6 +4,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { call, errText } from '../lib/api.js';
 import { storeOptions } from '../state.js';
 import { monthPickerHtml, bindMonthPickers } from './month-picker.js';
@@ -22,7 +23,7 @@ export function monthList(cur, n) {
 
 export function storeSelectHtml(esc, options, cur, id) {
   return `<div class="field"><label class="field-label" for="${id}">門市</label>
-    <select class="input" id="${id}" data-role="pnl-store">${options.map((s) => `<option value="${esc(s.store_id)}"${s.store_id === cur ? ' selected' : ''}>${esc(s.name || s.store_id)}</option>`).join('')}</select></div>`;
+    <select class="input" id="${id}" data-role="pnl-store">${sortUnits(options, (s) => s.store_id).map((s) => `<option value="${esc(s.store_id)}"${s.store_id === cur ? ' selected' : ''}>${esc(s.name || s.store_id)}</option>`).join('')}</select></div>`;
 }
 
 /** 月份選單（年＋月兩個下拉）：可選範圍＝本月往前 24 個月；目前選的月份若不在範圍（網址帶來的）一併可選。隱藏欄位 data-role="pnl-month" 帶 'YYYY-MM'。 */

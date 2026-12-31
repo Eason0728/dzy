@@ -1,6 +1,7 @@
 // 由 tools/gen-preload.mjs 產生，不要手改。模組代號 → 該模組本體要用到、殼還沒載入的程式檔。
 export const PRELOAD = {
  "users": [
+  "modules/staff-shared/unit-order.js",
   "modules/users/index.js",
   "modules/users/views/list.js"
  ],
@@ -10,7 +11,8 @@ export const PRELOAD = {
   "modules/perms/views/audit.js",
   "modules/perms/views/ex.js",
   "modules/perms/views/map.js",
-  "modules/perms/views/stores.js"
+  "modules/perms/views/stores.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "audit-stock": [
   "modules/audit-shared/api.js",
@@ -28,7 +30,8 @@ export const PRELOAD = {
   "modules/audit-stock/views/my.js",
   "modules/audit-stock/views/overview.js",
   "modules/audit-stock/views/report.js",
-  "modules/audit-stock/views/stores.js"
+  "modules/audit-stock/views/stores.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "audit-ops": [
   "modules/audit-ops/index.js",
@@ -43,7 +46,8 @@ export const PRELOAD = {
   "modules/audit-shared/ops-checklist.js",
   "modules/audit-shared/sampling.js",
   "modules/audit-shared/umd-bridge.js",
-  "modules/audit-shared/years.js"
+  "modules/audit-shared/years.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "dorm": [
   "modules/dorm/api.js",
@@ -58,6 +62,7 @@ export const PRELOAD = {
   "modules/staff-shared/esc.js",
   "modules/staff-shared/leave-checklist.js",
   "modules/staff-shared/org-fields.js",
+  "modules/staff-shared/unit-order.js",
   "modules/staff/index.js",
   "modules/staff/views/clockmap.js",
   "modules/staff/views/import.js",
@@ -82,6 +87,7 @@ export const PRELOAD = {
   "modules/staff-shared/esc.js",
   "modules/staff-shared/leave-checklist.js",
   "modules/staff-shared/org-fields.js",
+  "modules/staff-shared/unit-order.js",
   "modules/staff-shared/viewer.js"
  ],
  "bulletin": [
@@ -118,7 +124,8 @@ export const PRELOAD = {
   "modules/approvals/widgets.js",
   "modules/staff-shared/clock-lib.js",
   "modules/staff-shared/esc.js",
-  "modules/staff-shared/leave-checklist.js"
+  "modules/staff-shared/leave-checklist.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "storeops": [
   "modules/storeops/embed.js",
@@ -276,7 +283,8 @@ export const PRELOAD = {
   "modules/eval/views/newbie.js",
   "modules/eval/views/results.js",
   "modules/eval/views/self.js",
-  "modules/eval/views/settings.js"
+  "modules/eval/views/settings.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "purchase": [
   "modules/purchase/counts.js",
@@ -303,7 +311,8 @@ export const PRELOAD = {
   "modules/cashbook/views/export.js",
   "modules/cashbook/views/lock.js",
   "modules/cashbook/views/rows.js",
-  "modules/cashbook/views/subjects.js"
+  "modules/cashbook/views/subjects.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "transfer-fin": [
   "modules/transfer-fin/bridge.js",
@@ -333,7 +342,8 @@ export const PRELOAD = {
   "modules/pnl/views/settings-lib.js",
   "modules/pnl/views/settings-ops.js",
   "modules/pnl/views/settings-tables.js",
-  "modules/pnl/views/settings.js"
+  "modules/pnl/views/settings.js",
+  "modules/staff-shared/unit-order.js"
  ],
  "remit": [
   "modules/approvals-shared/amount.js",

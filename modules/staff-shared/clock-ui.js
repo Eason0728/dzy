@@ -9,6 +9,7 @@
  */
 'use strict';
 
+import { sortUnits } from './unit-order.js';
 import { esc } from './esc.js';
 import { orgFieldsHtml, bindOrgFields, readOrgFields, titlesForUnit } from './org-fields.js';
 import { showLeaveChecklist } from './leave-checklist.js';
@@ -966,7 +967,7 @@ export function mountTeam(el, env) {
   function unitFilterHtml() {
     if (!isAll) {
       if (myUnits.length < 2) return '';
-      return `<span class="me-selw"><select class="me-sel" data-role="unit-switch" aria-label="切換門市">${myUnits.map((u) => `<option value="${esc(u.code)}"${u.code === unit ? ' selected' : ''}>${esc(u.name || u.code)}</option>`).join('')}</select></span>`;
+      return `<span class="me-selw"><select class="me-sel" data-role="unit-switch" aria-label="切換門市">${sortUnits(myUnits, (u) => u.code).map((u) => `<option value="${esc(u.code)}"${u.code === unit ? ' selected' : ''}>${esc(u.name || u.code)}</option>`).join('')}</select></span>`;
     }
     return `<span class="me-selw"><select class="me-sel" data-role="unit-filter" aria-label="單位篩選"><option value="">全部單位</option>${org.units.map((u) => `<option value="${esc(u.code)}"${u.code === filterUnit ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></span>`;
   }
