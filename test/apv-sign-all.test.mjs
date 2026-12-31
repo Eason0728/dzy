@@ -410,6 +410,9 @@ const without = (k) => { const f = OTHER(); delete f[k]; return f; };
 for (const [label, bad] of [
   ['只有 id（缺 status）', { id: 'APV-001' }], ['缺 status', without('status')], ['status 是數字', Object.assign(OTHER(), { status: 1 })], ['status 是空字串', Object.assign(OTHER(), { status: '' })],
   ['缺 id', without('id')], ['id 是數字', Object.assign(OTHER(), { id: 5 })], ['id 是空字串', Object.assign(OTHER(), { id: '' })], ['缺 type', without('type')],
+  ['status 是空白', Object.assign(OTHER(), { status: ' ' })], ['status 是不認得的字', Object.assign(OTHER(), { status: 'signign' })], ['status 是物件內建名', Object.assign(OTHER(), { status: 'constructor' })],
+  ['type 是空字串', Object.assign(OTHER(), { type: '' })], ['type 是空白', Object.assign(OTHER(), { type: ' ' })],
+  ['關卡的 candidates 是 0', Object.assign(OTHER(), { route: { steps: [{ role: 'head', status: 'pending', candidates: 0 }] } })],
   ['元素是 null', null], ['元素是字串', 'APV-001']
 ]) {
   await attempt(`E ${label}`, async () => {
@@ -425,7 +428,7 @@ for (const [label, bad] of [
 }
 await attempt('E 合法的其他狀態', async () => {
   // 後端清單的正常輸出：沒金額（null）、沒 step、沒 subject／files，狀態不是 signing 的照舊濾掉
-  const legit = ['exception', 'handling', 'approved', 'done', 'rejected', 'withdrawn', 'voided'].map((st, i) => form(`APV-S${i}`, {}, { status: st, amount: null, step: null }));
+  const legit = ['exception', 'handling', 'done', 'rejected', 'withdrawn', 'voided'].map((st, i) => form(`APV-S${i}`, {}, { status: st, amount: null, step: null }));
   const s = await screen({ all: () => legit.concat(form('APV-THIN', {}, { amount: null, files: [], handler_dept: '' })) });
   ok(eq(s.peekIds(), ['APV-THIN']) && !s.peek.innerHTML.includes('apv-peek-error'), 'E 其他合法狀態只濾掉、不算格式錯', s.peek.innerHTML);
   s.unmount();
