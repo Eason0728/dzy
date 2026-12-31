@@ -578,5 +578,55 @@ for (const [who, mount, btn] of [['我的單 CSV', mountMine, 'apv-mine-csv'], [
   eq(passPick(f, { type: '', unit: '測試光復店' }, lib.formUnit), true, '空物件：用送件人單位篩得到');
 }
 
+// ── 清單重讀失敗後：背景補讀回來只進快取，不可蓋掉錯誤畫面（2026-12-31 外部審查） ──
+/** lazy() 再包一層：down.on＝清單讀取失敗（apvGet 照舊由測試決定何時回） */
+function flaky(forms) {
+  const l = lazy(forms, paperDesc(forms));
+  const down = { on: false };
+  const api = { call: (...a) => (down.on && a[1] === 'apvMine' ? Promise.resolve({ ok: false, error: 'server' }) : l.api.call(...a)) };
+  const m = mountWith(mountMine, forms, { api });
+  const screen = () => [m.list().includes('data-role="apv-error"'), m.heads(), m.pick('[data-role="apv-top"]').hidden];
+  return { l, m, down, screen };
+}
+const back = ['2026-12・2 張・小計 1,000 元（另有作廢／退回／撤回 3 張不計入）', '2026-11・1 張・小計 7 元'];
+const msTotal = (m) => text((/data-role="apv-ms-total">([\s\S]*?)<\/tr>/.exec(m.pick('[data-role="apv-ms-body"]').innerHTML) || [])[1] || '');
+{
+  const { l, m, down, screen } = flaky(paper());
+  await m.tick();
+  m.search('測試紙杯');
+  down.on = true;
+  await m.chip('');
+  eq(screen(), [true, [], true], '搜尋中清單重讀失敗：錯誤訊息、沒有小計與彙整表');
+  await l.drain();
+  eq(screen(), [true, [], true], '★重讀失敗後事由回應全部回來：錯誤訊息仍在、沒有分段小計、沒有彙整表');
+  down.on = false;
+  await m.chip('');
+  await l.drain();
+  eq([screen(), noteOf(m)], [[false, back, false], ''], '之後重讀成功：清單、小計、彙整表恢復');
+  ok(msTotal(m).includes('3 張 1,007 元'), '之後重讀成功：彙整表數字正確', msTotal(m));
+  m.unmount();
+}
+{
+  const { l, m, down } = flaky(paper());
+  await m.tick();
+  down.on = true;
+  await m.chip('');
+  m.search('測試紙杯');
+  eq([l.asked.length, noteOf(m)], [0, missing(7)], '★重讀失敗後打字：不發新的 apvGet，提示不出現「讀取中」的怪數字');
+  down.on = false;
+  await m.chip('');
+  eq([l.asked.length, noteOf(m)], [3, loading(0, 7)], '之後重讀成功：補讀照常開始');
+  await l.drain();
+  eq([l.asked.length, noteOf(m), m.heads()], [7, '', back], '補讀完成：小計正確');
+  ok(msTotal(m).includes('3 張 1,007 元'), '補讀完成：彙整表數字正確', msTotal(m));
+  m.unmount();
+}
+
+// ── CSV：滿 200 張又有事由讀不到 → 讀不到的註記在第一行 ──
+{
+  const full = Array.from({ length: lib.LIST_CAP }, () => form(at(2026, 12, 10), 1));
+  eq(csvRows(lib.mineCsv(full, full, '只載入最近 200 張', '有 1 張事由讀不到').slice(1)).slice(0, 2), [['有 1 張事由讀不到'], ['只載入最近 200 張']], 'CSV：事由讀不到在第一行、上限提示在第二行');
+}
+
 console.log(`\n通過 ${passed}／${passed + failed}`);
 process.exit(failed ? 1 : 0);

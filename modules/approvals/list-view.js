@@ -334,6 +334,7 @@ export function mountCardList(el, ctx, cfg) {
   const unsure = () => (state.q ? allForms().filter((f) => inScope(f) && !f.body && !gotReason(f)) : []);
   /** 把還沒讀過的排進佇列（讀失敗的不重排）。清掉搜尋字或換篩選，排隊中而不再需要的拿掉 */
   function seekReasons() {
+    if (!ready) return;   // 清單這次沒讀成功（讀取中、讀失敗）：不對上一批排新的讀取
     const want = state.q ? allForms().filter((f) => inScope(f) && !f.body && (sought.has(f.id) || !triedReason(f))) : [];
     const ids = new Set(want.map((f) => f.id));
     sought.forEach((id) => { if (!ids.has(id)) { sought.delete(id); dropReason(id); } });
@@ -343,7 +344,7 @@ export function mountCardList(el, ctx, cfg) {
   function searchNote() {
     const left = unsure();
     if (!left.length) return '';
-    const waiting = left.filter((f) => !triedReason(f)).length;
+    const waiting = ready ? left.filter((f) => !triedReason(f)).length : 0;   // 沒排讀取時不說「讀取中」
     const text = waiting ? `事由讀取中（${sought.size - waiting}／${sought.size}），搜尋結果與小計稍後更新` : `部分單據的事由還沒讀到（${left.length} 張），搜尋結果與小計可能不完整`;
     return `<p class="apl-cap" data-role="apv-q-note">${text}</p>`;
   }
@@ -545,7 +546,7 @@ export function mountCardList(el, ctx, cfg) {
     reasons.set(f.id, { rev: f.rev, text, miss });
     const node = rowNode(f.id) && rowNode(f.id).querySelector('[data-role="apv-reason"]');
     if (node) { node.textContent = text; node.classList.remove('is-wait'); }
-    if (state.q) refreshList();   // 搜尋中：新讀到的事由可能讓這張符合
+    if (state.q && ready) refreshList();   // 搜尋中：新讀到的事由可能讓這張符合；清單沒讀成功時只進快取，不可蓋掉錯誤畫面
   }
   function refreshList() { drawBar(); drawList(); }
   function observeRows() {
@@ -571,6 +572,7 @@ export function mountCardList(el, ctx, cfg) {
   async function fetchList() {
     if (!loaded) listCard.innerHTML = '<p class="text-muted apl-none">讀取中…</p>';
     ready = false;
+    if (cfg.top) topSlot.hidden = true;   // 重讀中就先藏起上一批的彙整數字，讀成功由 drawBar() 畫回來
     redrawn();   // 重讀失敗也要清
     let res;
     let baseRes = null;
