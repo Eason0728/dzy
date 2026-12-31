@@ -108,6 +108,8 @@ def run(browser, base, width, height):
     group(page, 'unit')
     both = want('測試乙店・1 筆・共 9,000 元', '測試甲店・3 筆・共 6,000 元')   # 順序同下拉（筆畫：乙在甲前）
     check(sums(page) == both, '%s：各單位小計（不套單位下拉）：%s' % (tag, sums(page)))
+    opts = [t.split('｜')[0] for t in page.locator('#remit-unit option').all_inner_texts()]
+    check([t.split('・')[0] for t in page.locator('[data-usum]').all_inner_texts()] == opts, '%s：小計列的順序與名稱＝「單位」下拉：%s' % (tag, opts))
     check(page.locator('[data-usum="u-a"]').get_attribute('aria-pressed') == 'true' and page.locator('[data-usum="u-b"]').get_attribute('aria-pressed') == 'false', tag + '：目前選的單位有標示')
     check(segs(page) == default and ids(page) == ['A1', 'A3', 'A2'], '%s：下面清單仍只列選到的單位、付款日分段：%s' % (tag, ids(page)))
     check(kpis(page) == before and '待出帳 3 筆，合計 6,000 元' in page.inner_text('[data-role="sum"]'), tag + '：四格與合計仍只算選到的單位')

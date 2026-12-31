@@ -42,6 +42,9 @@ export function mountList(el, ctx) {
   /** 台北今天：優先用後端回的（跟後端算 overdue 同一個「今天」），沒有才用瀏覽器算的 */
   const todayNow = () => (data && /^\d{4}-\d{2}-\d{2}$/.test(String(data.today || '')) ? data.today : today);
 
+  /** 「單位」下拉的清單（順序、顯示名都在這裡決定）；「各單位」小計也用它，改這裡兩邊一起變 */
+  const unitList = () => unitsOf((data && data.rows) || [], known);
+
   /** 目前單位、勾了「只看我負責」之後的列（不分分頁、不看搜尋）：摘要四格用它 */
   function unitScopeRows() { return visibleRows(rowsOfUnit((data && data.rows) || [], unit), mineOnly); }
 
@@ -49,7 +52,7 @@ export function mountList(el, ctx) {
     const chip = (id, label) => `<button type="button" class="rmx-segb" data-state="${id}" aria-pressed="${state === id}">${esc(label)}</button>`;
     const unitRows = rowsOfUnit((data && data.rows) || [], unit);
     const pendN = unitRows.filter((r) => r.state === 'pending').length;   // 目前單位的待出帳筆數（跟清單、選單一致）
-    const unitOpts = unitsOf((data && data.rows) || [], known).map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(u.unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
+    const unitOpts = unitList().map((u) => `<option value="${esc(u.unit)}"${u.unit === unit ? ' selected' : ''}>${esc(u.unit_name)}｜待出帳 ${u.pending} 筆</option>`).join('');
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     const groups = GROUP_BY.map(([id, label]) => `<button type="button" class="rmx-segb" data-group="${id}" aria-pressed="${groupBy === id}">${esc(label)}</button>`).join('');
     return `<div class="rmx-bar" data-role="remit-bar">
@@ -179,7 +182,7 @@ export function mountList(el, ctx) {
   /** 彙整方式＝單位：清單上方列各單位小計，點一列＝把下拉切到那個單位 */
   function unitSumHtml() {
     if (groupBy !== 'unit') return '';
-    const list = unitSummary(rowsAllUnits(), unitsOf((data && data.rows) || [], known), unit);
+    const list = unitSummary(rowsAllUnits(), unitList(), unit);
     if (!list.length) return '';
     const line = (g) => `<button type="button" class="rmx-usum-row" data-usum="${esc(g.key)}" aria-pressed="${g.key === unit}">${esc(g.label)}・${esc(groupSumText(g))}${g.nAmt ? `（${esc(needAmountNote(g.nAmt))}）` : ''}</button>`;
     return `<div class="rmx-card" data-role="unit-summary"><div class="rmx-usum-h">各單位${truncated() ? '（僅前 500 筆）' : ''}</div>${list.map(line).join('')}</div>`;

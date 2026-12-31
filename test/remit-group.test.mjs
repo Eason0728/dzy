@@ -36,8 +36,8 @@ for (const by of ['unit', 'payee', 'month']) {
 
 // 單位
 let gs = groupRows(ROWS, 'unit');
-ok(gs.map((g) => g.key).join() === unitsOf(ROWS).map((u) => u.unit).filter(Boolean).concat('').join() && gs.map((g) => g.key).join() === 'u-b,u-a,u-a2,', '單位：順序同下拉（名稱筆畫→代號），沒有單位的排最後', gs.map((g) => g.key));
-ok(shape(gs) === '乙店=A1+A3+P1|甲店=A2+A6+P2|甲店=A4|未填單位=A5', '單位：同名不同代號不併段；段內照傳進來的順序', shape(gs));
+ok(gs.map((g) => g.key).join() === unitsOf(ROWS).map((u) => u.unit).join() && gs.map((g) => g.key).join() === 'u-b,,u-a,u-a2', '單位：順序同下拉（名稱筆畫→代號；沒有單位那項照下拉的位置）', gs.map((g) => g.key));
+ok(shape(gs) === '乙店=A1+A3+P1|未指定單位=A5|甲店=A2+A6+P2|甲店=A4', '單位：同名不同代號不併段；段內照傳進來的順序', shape(gs));
 ok(gs[0].nAmt === 1 && gs[1].nAmt === 0, '單位：待填金額筆數帶在段上');
 
 // 對象
@@ -67,13 +67,15 @@ ok(groupSumText({ pending: { count: 2, total: 1500 }, paid: { count: 1, total: 9
 const UNITS = unitsOf(ROWS);
 const line = (l) => l.map((g) => g.key + ':' + groupSumText(g)).join('|');
 let sm = unitSummary(ROWS, UNITS, 'u-a');
-ok(line(sm) === 'u-b:待出帳 2 筆 100 元・已匯款 1 筆 1,000 元|u-a:待出帳 2 筆 200 元・已匯款 1 筆 2,000 元|u-a2:1 筆・共 0 元|:1 筆・共 40 元', '各單位：順序同下拉、同名不同代號不併、沒填的排最後', line(sm));
+ok(line(sm) === 'u-b:待出帳 2 筆 100 元・已匯款 1 筆 1,000 元|:1 筆・共 40 元|u-a:待出帳 2 筆 200 元・已匯款 1 筆 2,000 元|u-a2:1 筆・共 0 元', '各單位：順序同下拉、同名不同代號不併', line(sm));
+ok(sm.map((g) => g.label).join() === UNITS.filter((u) => sm.some((g) => g.key === u.unit)).map((u) => u.unit_name).join(), '各單位：名稱＝下拉清單的名稱');
+ok(unitSummary(ROWS, UNITS.slice().reverse().map((u) => ({ unit: u.unit, unit_name: '改' + u.unit_name })), 'u-a').map((g) => g.key + '=' + g.label).join('|') === 'u-a2=改甲店|u-a=改甲店|=改未指定單位|u-b=改乙店', '各單位：下拉清單換順序、換名稱，小計跟著換');
 ok(sm.reduce((t, g) => t + g.pending.count + g.paid.count, 0) === ROWS.length && sm.reduce((t, g) => t + g.pending.total + g.paid.total, 0) === TOTAL, '各單位：守恆（加總＝該批全部列）');
 const pendOnly = visibleRows(ROWS.filter((x) => x.state === 'pending'), false).filter((x) => matchRow(x, '王小明'));
 sm = unitSummary(pendOnly, UNITS, 'u-b');
 ok(line(sm) === 'u-b:0 筆・共 0 元|u-a:1 筆・共 200 元', '各單位：套分頁＋搜尋後只剩有列的單位；選到的單位 0 筆仍在', line(sm));
 ok(sm[0].label === '乙店' && sm[0].rows.length === 0, '各單位：0 筆那列的名稱照下拉');
-ok(line(unitSummary([], UNITS, '')) === ':0 筆・共 0 元' && unitSummary([], UNITS, '')[0].label === '未填單位', '各單位：選到「沒有單位」那項且 0 筆');
+ok(line(unitSummary([], UNITS, '')) === ':0 筆・共 0 元' && unitSummary([], UNITS, '')[0].label === '未指定單位', '各單位：選到「沒有單位」那項且 0 筆');
 ok(unitSummary([], [], '').length === 0 && unitSummary(ROWS, null, 'u-a').length === 0, '各單位：下拉沒有單位就不列（不會多出看不到的單位）');
 
 // ── 假 DOM 掛載：切換只重畫不重讀、段名有跳脫、合計文字與匯出不受影響 ──
@@ -124,6 +126,8 @@ listeners.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit' : 
 const kpiA = kpiOf(), segA = segs(), idsA = ids(), sumA = el.sum;
 onDom('[data-group]', 'unit');
 ok(sums().slice().sort().join('|') === ['&lt;b&gt;乙・1 筆・共 900 元', '*甲店・2 筆・共 300 元'].sort().join('|'), '單位：各單位都列、選到的有標示、單位名有跳脫', sums());
+const optNames = () => [...el.innerHTML.matchAll(/<option value="u-[ab]"(?: selected)?>([^<｜]*)｜/g)].map((m) => m[1]);
+ok(sums().map((s) => s.replace(/^\*/, '').split('・')[0]).join() === optNames().join() && optNames().length === 2, '單位：小計列的順序與名稱＝下拉選項', { sums: sums(), opts: optNames() });
 ok(ids() === idsA && JSON.stringify(segs()) === JSON.stringify(segA) && el.sum === sumA && kpiOf() === kpiA, '單位：下面清單、付款日分段、合計、四格都只算選到的單位（跟付款日相同）', { ids: ids(), sum: el.sum });
 onDom('[data-usum]', 'u-b');
 ok(ids() === 'Y3' && /待出帳 1 筆，合計 900 元/.test(el.sum) && saved['dzy.remit.unit'] === 'u-b' && /<option value="u-b" selected>/.test(el.innerHTML), '點另一個單位：下拉、清單、合計跟著換，且記住', { ids: ids(), sum: el.sum, saved });

@@ -128,20 +128,20 @@ export function segmentRows(rows, today) {
 }
 // ── 彙整方式（2026-12-31；只把畫面篩好的列換一種分段，不送請求）──
 export const GROUP_BY = [['date', '付款日'], ['unit', '單位'], ['payee', '對象'], ['month', '月份']];
-const GROUP_NONE = { unit: '未填單位', payee: '未填對象', month: '日期不明' };
+const GROUP_NONE = { payee: '未填對象', month: '日期不明' };
 /**
  * by＝'unit'｜'payee'｜'month'；其他值＝付款日分段（segmentRows 原樣）。列的順序照傳進來的。
- * 回 [{ key, label, rows, nAmt, pending:{count,total}, paid:{count,total} }]；key 空字串＝沒填的那一段，排最後。
- * 單位：以代號分段、順序同「單位」下拉（unitsOf）；對象：payee 完全相同才併；月份：列上日期的年月，新的在上。
+ * 回 [{ key, label, rows, nAmt, pending:{count,total}, paid:{count,total} }]；key 空字串＝沒填的那一段，對象與月份排最後。
+ * 單位：以代號分段，順序與名稱同「單位」下拉（unitsOf，沒填單位的照下拉叫「未指定單位」）；對象：payee 完全相同才併；月份：列上日期的年月，新的在上。
  * 畫面選「單位」時：清單仍只列下拉選的那個單位（付款日分段），'unit' 分段只拿來算上面的「各單位」小計（unitSummary）。
  */
 export function groupRows(rows, by, ctx) {
-  if (!Object.prototype.hasOwnProperty.call(GROUP_NONE, by)) return segmentRows(rows, ctx && ctx.today);
+  if (by !== 'unit' && !Object.prototype.hasOwnProperty.call(GROUP_NONE, by)) return segmentRows(rows, ctx && ctx.today);
   const list = Array.isArray(rows) ? rows : [];
   const map = new Map();
   list.forEach((r) => {
     const raw = String((by === 'unit' ? r.unit : by === 'payee' ? r.payee : r.date) || '');
-    const key = by === 'month' ? (YMD.test(raw) ? raw.slice(0, 7) : '') : (raw.trim() ? raw : '');
+    const key = by === 'month' ? (YMD.test(raw) ? raw.slice(0, 7) : '') : by === 'unit' || raw.trim() ? raw : '';
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(r);
   });
@@ -152,22 +152,22 @@ export function groupRows(rows, by, ctx) {
     payee: (a, b) => a.localeCompare(b, 'zh-Hant-TW') || (a < b ? -1 : 1),
     month: (a, b) => (a < b ? 1 : -1)
   }[by];
-  const labelOf = (k) => (k === '' ? GROUP_NONE[by] : by === 'unit' ? units[unitAt(k)].unit_name : by === 'month' ? monthLabel(k) : k);
+  const labelOf = (k) => (by === 'unit' ? units[unitAt(k)].unit_name : k === '' ? GROUP_NONE[by] : by === 'month' ? monthLabel(k) : k);
   const sum = (a) => ({ count: a.length, total: totalOf(a) });
-  return Array.from(map.keys()).sort((a, b) => (a === '' ? 1 : b === '' ? -1 : cmp(a, b))).map((key) => {
+  return Array.from(map.keys()).sort((a, b) => (by !== 'unit' && a === '' ? 1 : by !== 'unit' && b === '' ? -1 : cmp(a, b))).map((key) => {
     const rs = map.get(key);
     return { key, label: labelOf(key), rows: rs, nAmt: needAmountN(rs), pending: sum(rs.filter((r) => r.state !== 'paid')), paid: sum(rs.filter((r) => r.state === 'paid')) };
   });
 }
 /**
- * 「各單位」小計區：rows＝套過其他篩選、「不套單位下拉」的列；units＝下拉的單位清單（順序就照它）。
- * 回 [{ key, label, rows, nAmt, pending, paid }]：有列的單位＋目前選的單位（0 筆也列）；沒填單位的排最後。
+ * 「各單位」小計區：rows＝套過其他篩選、「不套單位下拉」的列；units＝下拉的單位清單（順序與名稱就照它）。
+ * 回 [{ key, label, rows, nAmt, pending, paid }]：有列的單位＋目前選的單位（0 筆也列）。
  */
 export function unitSummary(rows, units, selected) {
   const byKey = new Map(groupRows(rows, 'unit').map((g) => [g.key, g]));
-  const out = (Array.isArray(units) ? units : []).filter((u) => byKey.has(u.unit) || u.unit === selected)
-    .map((u) => byKey.get(u.unit) || { key: u.unit, label: u.unit === '' ? GROUP_NONE.unit : u.unit_name, rows: [], nAmt: 0, pending: { count: 0, total: 0 }, paid: { count: 0, total: 0 } });
-  return out.filter((g) => g.key !== '').concat(out.filter((g) => g.key === ''));
+  const zero = { count: 0, total: 0 };
+  return (Array.isArray(units) ? units : []).filter((u) => byKey.has(u.unit) || u.unit === selected)
+    .map((u) => Object.assign({ key: u.unit, rows: [], nAmt: 0, pending: zero, paid: zero }, byKey.get(u.unit), { label: u.unit_name }));
 }
 /** 彙整段頭的小計字：待出帳與已匯款都有就分開寫，不加在一起 */
 export function groupSumText(g) {
