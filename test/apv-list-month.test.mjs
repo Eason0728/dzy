@@ -31,6 +31,7 @@ eq(lib.taipeiDate(at(2026, 12, 31, 16, 30)), '2027-01-01', '送單日期也是�
 eq(lib.formUnit(form(at(2026, 12, 1), 1)), '測試光復店', '沒有費用歸屬單位 → 送件人單位');
 eq(lib.formUnit(form(at(2026, 12, 1), 1, 'done', { cost_unit: CU })), '測試品牌甲・測試金山店', '有費用歸屬單位 → 品牌・單位');
 eq(lib.formUnit({ sender: {} }), '', '兩個都沒有 → 空字串');
+eq([{}, { unit: '', unit_name: '', brand_name: '' }].map((cost_unit) => lib.formUnit(form(at(2026, 12, 1), 1, 'done', { cost_unit }))), ['測試光復店', '測試光復店'], '費用歸屬單位是空物件／沒有可顯示的欄位＝沒填 → 送件人單位');
 
 // ── 小計 ──
 const DEC = [
@@ -140,6 +141,16 @@ function mountWith(mount, forms, extra) {
   ok(m.root().attrs['data-empty'] === '0', '切標籤：工具列還在');
   m.search('沒有這種單'); await m.tick();
   ok(m.list().includes('沒有符合的單') && m.list().includes('data-role="apv-status-tags"') && m.root().attrs['data-empty'] === '0', '搜尋到 0 張：標籤與工具列留著');
+  m.unmount();
+}
+{
+  // 搜尋事由用的來源要跟畫面同一個：列表資料本身就帶得出事由、還沒逐張補讀到快取的單，也要搜得到
+  const m = mountWith(mountMine, [100, 900].map((n) => form(at(2026, 12, 1), n, 'done', { type: 'purchase', body: { purpose: '測試文具' } })));
+  await m.tick();
+  ok(m.list().includes('>測試文具<'), '清單上看得到事由');
+  m.search('測試文具'); await m.tick();
+  eq(m.heads(), ['2026-12・2 張・小計 1,000 元'], '用清單上看得到的事由搜尋：兩張都在、小計不少算');
+  eq(m.pick('[data-role="apv-summary"]').textContent, '2 張・共 1,000 元', '用事由搜尋：上方摘要同步');
   m.unmount();
 }
 {

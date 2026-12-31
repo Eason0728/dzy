@@ -520,8 +520,8 @@ export const taipeiDate = (ms) => taipeiIso(ms).slice(0, 10);
 export const taipeiTime = (ms) => `${taipeiDate(ms)} ${taipeiIso(ms).slice(11, 16)}`;
 /** 這張單算哪個月（送件月份 YYYY-MM，同後端 apvMonth_） */
 export const formMonth = (f) => taipeiIso(f.created_at).slice(0, 7);
-/** 這張單算哪個單位：有費用歸屬單位就用它（品牌・單位），沒有才用送件人單位 */
-export const formUnit = (f) => (f.cost_unit ? unitLabel(f.cost_unit) : (f.sender && f.sender.unit_name) || '');
+/** 這張單算哪個單位：有費用歸屬單位就用它（品牌・單位），沒有（含空物件、沒有可顯示的欄位）才用送件人單位 */
+export const formUnit = (f) => unitLabel(f.cost_unit) || (f.sender && f.sender.unit_name) || '';
 
 /** 依月份分段（新到舊，日期不明排最後）。shown＝篩選後要列的單、loaded＝後端這次回的全部（判斷有沒有碰到 200 張上限） */
 export function monthGroups(shown, loaded) {

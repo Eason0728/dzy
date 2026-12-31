@@ -313,18 +313,17 @@ export function mountCardList(el, ctx, cfg) {
   const rowNode = (id) => Array.from(el.querySelectorAll('[data-role="apv-card"]')).find((n) => n.getAttribute('data-id') === id) || null;
 
   // ── 篩選（前端對已載入的清單過濾） ──
+  const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };   // 畫面顯示與搜尋共用
   const matches = (f, skip) => {
     if (!passPick(f, state, unitOf, cfg.monthOf, skip)) return false;
     if (state.q) {
-      const r = reasons.get(f.id);
-      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, r && r.rev === f.rev ? r.text : '', typeof f.amount === 'number' ? String(f.amount) : '']
+      const hay = [f.id, TYPE_LABEL[f.type], f.sender && f.sender.name, f.sender && f.sender.unit_name, f.subject && f.subject.name, reasonOf(f), typeof f.amount === 'number' ? String(f.amount) : '']
         .filter(Boolean).join('\n').toLowerCase();
       if (hay.indexOf(state.q.toLowerCase()) === -1) return false;
     }
     return true;
   };
   const allForms = () => secs.reduce((a, s) => a.concat(s.forms), []);
-  const reasonOf = (f) => { const r = reasons.get(f.id); return r && r.rev === f.rev && r.text ? r.text : reasonText(f, null); };
   const gotReason = (f) => { const r = reasons.get(f.id); return !!r && r.rev === f.rev && !r.miss; };
   /** 匯出用：把這幾張還沒讀到的事由補齊（走同一個佇列，同時最多 HYDRATE_PARALLEL 個 apvGet；上次讀失敗的再試一次）。回 false＝等的時候頁面已經離開 */
   function loadReasons(list, onProgress) {
@@ -374,7 +373,10 @@ export function mountCardList(el, ctx, cfg) {
     }
     const sum = q('[data-role="apv-summary"]');
     if (sum) sum.textContent = loaded && cfg.summary ? cfg.summary(shownForms()) : '';
-    if (cfg.top && loaded) cfg.top(topSlot, shownForms());
+    if (cfg.top) {
+      if (ready) cfg.top(topSlot, shownForms());
+      else topSlot.hidden = true;   // 這次沒讀成功（讀取中、讀失敗）：搜尋、換篩選重畫時不可帶出上一批的數字
+    }
   }
 
   function tagsHtml() {
@@ -529,6 +531,7 @@ export function mountCardList(el, ctx, cfg) {
     try { res = await cfg.load(state.status); } catch (e) { res = { ok: false, error: '讀取失敗' }; }
     if (!alive) return;
     if (!res || !res.ok) {
+      ready = false;   // 重讀重疊時，先回來的那次可能已經設成 true
       if (cfg.top) topSlot.hidden = true;   // 清單讀不到：不要留著上一批的彙整數字
       listCard.innerHTML = `<div class="apl-none" data-role="apv-error">${esc(res && res.message ? res.message : errText(res))}</div>`;
       return;

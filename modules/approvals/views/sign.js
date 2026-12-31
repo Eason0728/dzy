@@ -18,8 +18,8 @@ const sumOf = (fs) => fs.reduce((a, f) => a + (typeof f.amount === 'number' ? f.
 
 // ── 一鍵核定 ──────────────────────────────────────────
 const hasAct = (f, act) => visibleActions(f, 'sign').some((a) => a.act === act);
-export const approvable = (forms) => forms.filter((f) => hasAct(f, 'approve'));
-export const needSign = (forms) => forms.filter((f) => hasAct(f, 'sign') && !hasAct(f, 'approve'));
+export const approvable = (forms) => forms.filter((f) => hasAct(f, 'approve') && !hasAct(f, 'sign'));   // 需親簽一律不列（後端本就互斥，保險）
+export const needSign = (forms) => forms.filter((f) => hasAct(f, 'sign'));
 /** 勾選的單 → 要送的快照（只留 id／rev／step，之後清單重讀也不影響）；同一張只留一次 */
 export function pickItems(forms, checked) {
   const seen = new Set();
