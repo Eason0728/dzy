@@ -1274,26 +1274,34 @@ function storeIdent_(sub) {
     voidLists = { people: dropHr(voidLists.people), req_people: dropHr(voidLists.req_people) };
   }
   var att = { people: lists.people, req_people: lists.req_people, view_people: lists.view_people, void_hours: voidLists.people, void_req: voidLists.req_people };   // void_hours／void_req＝考勤作廢 att.void（2026-11-13；只讀＋作廢）；   // people＝核定工時；req_people＝加班單／請假單／忘刷單（2026-10-21）；view_people＝只看（督導／總監 REGIONS_ON='1'、原單位主管看支援帳號、att.view@<單位>；2026-10-25／26）
-  // 離職超過 7 天、只能看（2026-11-22 Eason 裁示；docs/org/spec.md 15.1b）：開關 ATT_PAST_ON 恰好 '1' 才多這一欄（關著＝ident 跟改前逐位元組相同）。
+  // 離職超過 7 天、已核定的只能看（2026-11-22 Eason 裁示；docs/org/spec.md 15.1b）：開關 ATT_PAST_ON 恰好 '1' 才多這一欄（關著＝ident 跟改前逐位元組相同）。
   //   誰拿到＝工時名單同一條判斷（apprH：打卡店店長／廠長／兼任店長、人資主管、admin、att.extra）＋考勤作廢持有人照 void_hours 的算法（扣人資主管本人）；
   //   申請名單、只看名單（督導、總監、原單位主管）不給。上面五份名單一筆都不因此改變；同一個 clock|emp_id 已在 people／void_hours 就不重複列。
+  // by_void（2026-12-30 複驗）：past_people／left_req 裡「只因人資考勤代理（att.void）才拿到」的列標 by_void:true；同一個 clock|emp_id 自己的名單也有＝以自己那筆為準、不標
+  //   （自己那份排在前面，storeAttPastRows_ 先到先留）。持有人的 att 另帶 by_void_on:true＝這份名單有分來源（沒標的就是他自己的）。不是持有人＝兩個都沒有，輸出逐字不變。
   if (storeAttPastOn_()) {
+    var byVoid = function (arr) { return dropHr(arr).map(function (r) { var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; }); c.by_void = true; return c; }); };
     var pastRows = [];
     var pf = storeLeftPastFill_(people, leftCut);
     if (pf.n) {
       var pastOpt = { leftCut: leftCut, pastOnly: true };
       // can_approve（2026-11-23 Eason 方案 A「可以，核到完」）：照今天的組織本來就核他工時的人（apprH）那幾筆標 true，營運系統只准他們核「離職日（含）以前、還沒核定」的日子；
-      //   作廢持有人那份（下一行）不標＝只能看。去重先到先留，所以同一帳號兩份都有時留標 true 的這筆。
-      pastRows = storeAttLists_(me, flags, pf.people, org, home, attMaps, attStoreUnits, rctx, pilot, pastOpt).people.map(function (r) {
+      //   人資考勤代理（att.void 持有人）那份也標（2026-12-30 主管「離職前的可核可審」，範圍比照人資主管、扣人資主管本人）。
+      pastRows = storeAttLists_(me, flags, pf.people, org, home, attMaps, attStoreUnits, rctx, pilot, pastOpt).people;
+      if (voidHolder) pastRows = pastRows.concat(byVoid(storeAttLists_(me, voidFlags, pf.people, org, home, attMaps, attStoreUnits, rctx, pilot, pastOpt).people));
+      pastRows = pastRows.map(function (r) {
         var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; }); c.can_approve = true; return c;
       });
-      if (voidHolder) pastRows = pastRows.concat(dropHr(storeAttLists_(me, voidFlags, pf.people, org, home, attMaps, attStoreUnits, rctx, pilot, pastOpt).people));
     }
     att.past_people = storeAttPastRows_(pastRows, [att.people, att.void_hours]);
     // att.left_req（2026-11-23 Eason「全照推薦」第 1 題）：離職同仁（7 天內與 past 都算）裡，照在職時的申請名單這個人本來就審得到加班／請假／出差單的那幾個帳號。
-    //   營運系統只拿來放行審核（核准、退回）離職日（含）以前、還在待審的申請單；忘刷單照工時那份（people 的 last_day、past_people 的 can_approve）。考勤作廢持有人那份不給。
-    var lrPeople = pf.n ? pf.people : people;
-    att.left_req = storeAttPastRows_(storeAttLists_(me, flags, lrPeople, org, home, attMaps, attStoreUnits, rctx, pilot, { leftCut: leftCut, leftReqOnly: true }).req_people, []);
+    //   營運系統只拿來放行審核（核准、退回）離職日（含）以前、還在待審的申請單；忘刷單照工時那份（people 的 last_day、past_people 的 can_approve）。
+    //   人資考勤代理（att.void 持有人）2026-12-30 起也給：照人資主管的申請名單（voidFlags）、扣人資主管本人。
+    var lrPeople = pf.n ? pf.people : people, lrOpt = { leftCut: leftCut, leftReqOnly: true };
+    var lrRows = storeAttLists_(me, flags, lrPeople, org, home, attMaps, attStoreUnits, rctx, pilot, lrOpt).req_people;
+    if (voidHolder) lrRows = lrRows.concat(byVoid(storeAttLists_(me, voidFlags, lrPeople, org, home, attMaps, attStoreUnits, rctx, pilot, lrOpt).req_people));
+    att.left_req = storeAttPastRows_(lrRows, []);
+    if (voidHolder) att.by_void_on = true;
   }
   var ops = storeOpsScope_(p, org, { admin: admin, pilot: pilot,
     acting: function () { return valid ? storeActingPilot_(p.acting_units, pilot) : []; },
