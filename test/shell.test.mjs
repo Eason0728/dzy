@@ -1442,6 +1442,87 @@ await at('ctx.refreshBadges：提醒關掉的功能，較舊的靜音輪晚到�
   assert.equal(rbTabNum(), '3', '兩個舊輪晚到都不可蓋掉最新那輪');
 });
 
+/** 一個功能（badge／alerts 的答案隨時可換）開好機；o.fast＝首頁加速的上次件數 */
+async function rbBoot(o) {
+  await resetGlobalState();
+  const t = { badge: () => 3, alerts: () => rbItems('甲事', '乙事', '丙事'), other: () => 5, ctx: null };
+  const add = (id, ns, body) => MODULES.push({ load: () => Promise.resolve({ default: makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async () => undefined, ...body } }) }) });
+  add('demo-rx', 'demorx', { badge: async (c) => { t.ctx = c; return t.badge(); }, alerts: async () => t.alerts() });
+  add('demo-ry', 'demory', { badge: async () => t.other(), alerts: async () => [] });
+  seedSession({ id: 'u210', name: '測試員', role: 'manager', node: '' }, ['demorx.read', 'demory.read']);
+  if (o && o.fast) localStorage.setItem('dzy.u.u210.home_badges', JSON.stringify({ v: 1, at: Date.now(), n: { 'demo-rx': o.fast } }));
+  makePhone('');
+  fakeWindow.localStorage = localStorage;
+  if (o && o.first) Object.assign(t, o.first);
+  await freshShellImport();
+  await flush(30);
+  t.nav = (id) => {
+    const item = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === (id || 'demo-rx'));
+    const b = item && findDescendant(item, (n) => n.className === 'badge' || n.className === 'badge stale');
+    return b ? b.textContent + (b.className === 'badge stale' ? '灰' : '') : '';
+  };
+  t.again = async (badge, alerts) => { if (badge) t.badge = badge; if (alerts) t.alerts = alerts; t.ctx.refreshBadges(); await flush(30); };
+  return t;
+}
+const rbBoom = () => { throw new Error('讀不到（測試）'); };
+
+await at('ctx.refreshBadges：badge 回 null 但提醒還有項目（有的模組讀不到就回 null）→ 側邊欄原數字留著、底部照新的提醒算', async () => {
+  const t = await rbBoot();
+  assert.equal(t.nav(), '3');
+  await t.again(() => null, () => rbItems('甲事', '乙事'));
+  assert.equal(t.nav(), '3');
+  assert.equal(rbTabNum(), '2');
+});
+
+await at('ctx.refreshBadges：只有叫重算的模組自己「回 null＋提醒空」才算做完；別的模組同樣回法不清它的數字', async () => {
+  const t = await rbBoot();
+  assert.equal(t.nav('demo-ry'), '5');
+  t.other = () => null;
+  await t.again(() => null, () => []);
+  assert.equal(t.nav(), '', '叫重算的：清掉');
+  assert.equal(t.nav('demo-ry'), '5', '別的模組：留著');
+});
+
+await at('ctx.refreshBadges（首頁加速）：灰色 8 → 讀到 2（提醒壞）→ 之後全壞，不退回灰色 8', async () => {
+  const t = await rbBoot({ fast: 8, first: { badge: rbBoom, alerts: rbBoom } });
+  assert.equal(t.nav(), '8灰');
+  await t.again(rbBoom, () => rbItems('甲事', '乙事'));
+  assert.equal(t.nav(), '8灰');
+  await t.again(() => 2, rbBoom);
+  assert.equal(t.nav(), '2');
+  assert.equal(JSON.parse(localStorage.getItem('dzy.u.u210.home_badges')).n['demo-rx'], 2, '記下來的上次件數也要換');
+  await t.again(rbBoom, rbBoom);
+  assert.equal(t.nav(), '2');
+  assert.equal(rbTabNum(), '2');
+});
+
+await at('ctx.refreshBadges：件數、提醒各自比先後——較新一輪只讀到提醒，較舊一輪晚到的件數照寫、提醒不蓋', async () => {
+  const t = await rbBoot();
+  let relB, relA;
+  await t.again(() => new Promise((r) => { relB = r; }), () => new Promise((r) => { relA = r; }));
+  await t.again(rbBoom, () => rbItems('甲事'));
+  assert.equal(t.nav() + '／' + rbTabNum(), '3／1');
+  relB(6); relA(rbItems('甲', '乙', '丙', '丁', '戊', '己'));
+  await flush(30);
+  assert.equal(t.nav() + '／' + rbTabNum(), '6／1');
+});
+
+await at('首頁讀取還沒回來就被重算：重算成功後，首頁那一輪才失敗 → 新數字留著；沒有人叫重算時照舊寫「讀不到」', async () => {
+  for (const asked of [true, false]) {
+    const t = await rbBoot();
+    let failB, failA;
+    t.badge = () => new Promise((r, j) => { failB = j; });
+    t.alerts = () => new Promise((r, j) => { failA = j; });
+    const loc = fakeWindow.location;
+    loc.hash = '#/demo-rx/main'; await flush(30);
+    loc.hash = '#/home'; await flush(30);
+    if (asked) await t.again(() => 1, () => rbItems('甲事'));
+    failB(new Error('x')); failA(new Error('x'));
+    await flush(30);
+    assert.equal(t.nav() + '／' + rbTabNum(), asked ? '1／1' : '3／');
+  }
+});
+
 // ============================================================
 // 測試 12：缺陷②——模組沒有實作 onRoute → 切分頁不會拋錯（向後相容）
 // ============================================================
