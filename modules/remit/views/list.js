@@ -11,7 +11,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, segmentRows, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
@@ -249,7 +249,7 @@ export function mountList(el, ctx) {
     try { res = await ctx.api.call('remit', 'apvGet', { id: r.id }); } finally { ctx.ui.loading(false); }
     if (!alive) return;
     if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); return; }
-    const box = domOf(`<div>${detailHtml(res.data, esc, ctx.fmt)}</div>`);
+    const box = domOf(`<div>${detailHtml(brandSender(res.data, r), esc, ctx.fmt)}</div>`);
     box.addEventListener('click', (e) => { const img = e.target && e.target.closest && e.target.closest('img[data-file]'); if (img) showBig(ctx, img.getAttribute('src')); });
     hydrateImages(box);
     await ctx.ui.dialog({ title: `${r.type_name}　${r.id}`, body: box, actions: [{ label: '關閉', value: null, variant: 'primary' }] });

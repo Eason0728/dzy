@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import manifest from '../modules/remit/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
-import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkVendor, toCsv, csvCell, flatRow, brandRow, senderUnitText, unitsOf, pickUnit } from '../modules/remit/lib.js';
+import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkVendor, toCsv, csvCell, flatRow, brandRow, brandSender, senderUnitText, unitsOf, pickUnit } from '../modules/remit/lib.js';
 import { sortUnits } from '../modules/staff-shared/unit-order.js';
 import { TYPES, TYPE_LABEL, REMIT_TYPES, ROLE_LABEL } from '../modules/approvals/lib.js';
 
@@ -70,6 +70,10 @@ ok(plain.every((r) => brandRow(r) === r), '兩家新竹金山與其他單位原�
 ok(toCsv([gfRow]).split('\r\n')[1].split(',')[2] === '小辛辣・新竹光復', 'CSV 單位欄帶品牌');
 const proxy = brandRow({ id: 'G2', unit: 'mala-gf', unit_name: '新竹光復', sender_unit: { unit: 'mzt-gf', unit_name: '新竹光復', brand_name: '墨竹亭' }, cost_brand_name: '麻的小辛辣' });
 ok(senderUnitText(proxy) === '送件人單位：墨竹亭・新竹光復（替 麻的小辛辣・新竹光復 代墊）', '代墊文字照舊，品牌不重複', senderUnitText(proxy));
+
+const det = { form: { sender: { name: '甲', unit_name: '新竹光復' }, cost_unit: { unit: 'mala-gf' } } };
+ok(brandSender(det, proxy).form.sender.unit_name === '墨竹亭・新竹光復' && brandSender(det, proxy).form.sender.name === '甲' && det.form.sender.unit_name === '新竹光復', '明細的送件人單位帶品牌、原資料不動');
+ok(brandSender(det, { unit: 'mala-gf' }) === det, '不是替別的單位代墊的單：明細原樣');
 
 // 單位選單照全系統共用順序排（用單位代碼比）；unitsOf 與預設單位不變
 const many = unitsOf([['yiwu-js', '新竹金山'], ['mala-gf', '新竹光復'], ['mzt-js', '新竹金山'], ['mzt-gf', '新竹光復'], ['ck', '中央工廠（央廚）']].map((x) => ({ unit: x[0], unit_name: x[1], state: 'pending' })));

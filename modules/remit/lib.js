@@ -75,6 +75,12 @@ export function brandRow(r) {
   return Object.assign({}, r, { unit_name: `${brand}・${name}`, org_unit_name: name });
 }
 
+/** 單據明細的「送件人單位」：代墊列（後端多給 sender_unit）用它的單位代號標品牌；其他單原樣回 */
+export function brandSender(d, row) {
+  if (!row || !row.sender_unit || !d || !d.form) return d;
+  return { ...d, form: { ...d.form, sender: { ...d.form.sender, unit_name: brandRow(row.sender_unit).unit_name } } };
+}
+
 /** 預設單位：記住的那個（還在選單裡）→ 第一個有待出帳款項的單位 → 選單第一個；沒有單位回空字串 */
 export function pickUnit(units, saved) {
   const list = Array.isArray(units) ? units : [];
