@@ -253,6 +253,15 @@ const LIST_CSS = `
 .rml-c-amt{width:calc(108px * var(--fz-tbl))}
 .rml-c-st{width:calc(108px * var(--fz-tbl))}
 .rml-c-act{width:calc(82px * var(--fz-tbl) + 56px)}
+/* 金額或小計上千萬：金額欄加寬（不然會壓到旁邊），寬度從費用日期與請款名稱讓出來 */
+.rml-tbl.is-big .rml-c-amt{width:calc(112px * var(--fz-tbl) + 22px)}
+.rml-tbl.is-big .rml-c-exp{width:calc(73px * var(--fz-tbl))}
+.rml-tbl.is-big .rml-c-desc{width:15%}
+@media (min-width:1181px) and (max-width:1320px){   /* 再加狀態欄就擠到收款對象：動作改上下排、請款名稱再收一點 */
+  .rml-tbl.is-big.has-st .rml-c-desc{width:13%}
+  .rml-tbl.is-big.has-st .rml-c-act{width:calc(82px * var(--fz-tbl) + 22px)}
+  .rml .rml-tbl.is-big.has-st .rmx-acts{flex-direction:column;align-items:flex-end}
+}
 .rml-tbl th{height:54px;padding:0 10px;color:var(--muted);font-size:calc(12.5px * var(--fz-tbl));font-weight:500;text-align:left;vertical-align:middle}
 .rml-tbl th.num,.rml-tbl td.num{text-align:right}
 .rml-tbl .rmx-r td{padding:12px 10px;border-top:1px solid ${H};background:var(--card);vertical-align:middle;overflow-wrap:anywhere}
@@ -304,6 +313,7 @@ const LIST_CSS = `
 .rml-pk{display:flex;align-items:center;justify-content:center;gap:8px;min-width:36px;min-height:40px;cursor:pointer}
 .rml-pk input{width:18px;height:18px;margin:0;accent-color:var(--brand)}
 .rml-pk-t{display:none}
+.rml-all{display:none}   /* 手機清單上方的全選列；電腦版用表頭那一格 */
 
 /* ---- 勾選後的表頭橫條 ---- */
 .rml-tbl thead.is-sel th{position:sticky;top:var(--rml-top, 0px);z-index:5;height:54px;background:var(--brand-light);color:var(--ink);font-size:calc(15px * var(--fz-tbl));font-weight:600}
@@ -368,6 +378,13 @@ const LIST_CSS = `
   .rml-mins{justify-content:space-between;margin:12px 0 0;gap:8px 12px;text-align:left}
   .rml-min .rmx-v{font-size:calc(18px * var(--fz))}
   .rml-min .rmx-s{display:none}
+  .rml-min .rmx-s:has([data-role="amt-pending"]){display:block}   /* 有待填金額的格才留這行（只剩「含 N 筆待填」） */
+  .rml-min .rml-cnt{display:none}
+  .rml-all{display:flex;align-items:center;gap:10px;width:fit-content;min-height:44px;margin-top:4px;padding:0 10px 0 4px;color:var(--muted);font-size:calc(13.5px * var(--fz));cursor:pointer}
+  .rml-all-box{display:flex;justify-content:center;width:44px}
+  .rml-all input{width:18px;height:18px;margin:0;accent-color:var(--brand)}
+  .rml-all + .rmx-scroll .rml-tbl{margin-top:0}
+  .rml-all + .rmx-scroll .rml-tbl thead + tbody tr.rmx-sg{padding-top:4px}
   .rml-bar{display:block;border-bottom:0}
   .rml-tabs{border-bottom:1px solid var(--line)}
   .rml-tools{justify-content:flex-start;gap:10px;margin:10px 0 0;padding:0}
