@@ -130,7 +130,7 @@ function page(answer) {
   const toasts = [];
   const ctx = {
     fmt, user: { id: 'u-front' }, params: {}, ui: { toast: (m) => toasts.push(m), loading: () => {} }, nav: () => {},
-    api: { call: async (_m, action, payload) => { if (action !== 'apvRoutePreview') return { ok: false, error: 'x' }; calls.push(payload); return answer(payload, calls.length); } }
+    api: { call: async (_m, action, payload) => { if (action !== 'apvRoutePreview') return { ok: false, error: action === 'apvCostUnits' ? '不支援的操作' : 'x' }; calls.push(payload); return answer(payload, calls.length); } }
   };
   const stop = mountSubmit(el, ctx);
   return {
@@ -146,6 +146,7 @@ const IDLE = '填完金額後會顯示誰要簽。';
   // 新後端、開關開
   const app = mk();
   const p = page((payload) => preview(app, 'DZY901', payload.amount));
+  await sleep(5);   // 能力旗標讀完才畫單位請款
   p.pick('unitpay');
   ok(p.text().includes(IDLE), '回應回來前維持原說明', p.text());
   await sleep(WAIT);
@@ -161,6 +162,7 @@ for (const [name, answer] of [
   ['舊後端（回 ok 但沒有 data.unitpay）', () => () => ({ ok: true, data: { steps: [{ role: 'head', status: 'pending', candidates: [{ emp: 'DZY9', name: '甲' }] }], handler: 'fin' } })]
 ]) {
   const p = page(answer(mk({ sw: null })));
+  await sleep(5);   // 能力旗標讀完才畫單位請款
   p.pick('unitpay');
   await sleep(WAIT);
   ok(p.calls.length === 1 && p.text().includes(IDLE) && !p.text().includes('暫時查不到') && !p.toasts.length, `${name}：沒填金額維持原畫面、不報錯`, [p.text(), p.toasts]);
@@ -176,6 +178,7 @@ for (const [name, answer] of [
   // 舊回應不覆蓋新回應：沒金額的試問很慢、金額查詢先回來
   const app = mk();
   const p = page(async (payload) => { if (payload.amount === undefined) { await sleep(900); return { ok: false, error: 'bad_amount' }; } return preview(app, 'DZY901', payload.amount); });
+  await sleep(5);   // 能力旗標讀完才畫單位請款
   p.pick('unitpay');
   await sleep(500);
   p.amount('8600');

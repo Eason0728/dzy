@@ -59,7 +59,7 @@ globalThis.createImageBitmap = async () => ({ width: 100, height: 100 });
 globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,AAAA'; queueMicrotask(() => this.onload()); } };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = 'c3f8acc3';
+const BASE = 'c4bd0247';   // 正式版（approvals 前後端與 c3f8acc3 相同）
 const OLD = fs.mkdtempSync(path.join(os.tmpdir(), 'apv-upfront-old-'));
 process.on('exit', () => fs.rmSync(OLD, { recursive: true, force: true }));
 execFileSync('tar', ['-x', '-C', OLD], { input: execFileSync('git', ['-C', ROOT, 'archive', BASE, 'modules', 'platform', 'apps-script/platform'], { maxBuffer: 1 << 27 }) });
@@ -192,7 +192,7 @@ const draft = () => { const v = mem.get(KEY2) || mem.get(KEY1); return v ? JSON.
 const ids = (w) => w.sent.map((x) => x.client_id);
 
 // ===== 1 =====
-await section(1, '沒有能力旗標（舊後端）：畫面與送出內容跟 c3f8acc3 逐字相同', async () => {
+await section(1, '沒有能力旗標（舊後端）：畫面與送出內容跟 c4bd0247 逐字相同', async () => {
   const run = async (front) => {
     const w = world({ dir: OLD_GS, front });
     const s = await open(w, 'unitpay');
@@ -378,12 +378,10 @@ await section(4, '時序：能力旗標晚到；送出中切走單種，回應�
     let release;
     w.api = async (m, a, p) => { if (a === 'apvCostUnits') await new Promise((r) => { release = r; }); return api(m, a, p); };
     const s = await open(w, 'unitpay');
-    await fill(s, { cat: 'misc' });
-    ok(!s.q(F.cost) && !s.q('[data-act="add-entry"]') && !s.options(F.cat).includes('＋ 新增自訂類別'), '旗標還沒到：跟舊畫面一樣');
+    ok(!!s.q('[data-role="cap-wait"]') && !s.q(F.amount) && s.q('[data-act="send"]').hasAttribute('disabled'), '旗標還沒到：只寫讀取中、沒有欄位、不能送');
     release();
     await tick();
-    ok(s.q(F.cost) && s.q('[data-act="add-entry"]') && s.options(F.cat).includes('＋ 新增自訂類別'), '旗標到了：補上歸屬單位、再加一筆、自訂類別');
-    ok(s.q(F.cat).value === 'misc' && s.q(F.vendor).value === '範例冷凍行' && s.q(F.amount).value === '1200', '已填的內容不動', s.q(F.cat).value);
+    ok(!s.q('[data-role="cap-wait"]') && s.q(F.amount) && s.q(F.cost) && s.q('[data-act="add-entry"]') && s.options(F.cat).includes('＋ 新增自訂類別') && !s.q('[data-act="send"]').hasAttribute('disabled'), '旗標到了：整張表單（含歸屬單位、再加一筆、自訂類別）');
     s.stop();
   }
   for (const many of [false, true]) {
@@ -722,62 +720,89 @@ await section(10, '舊畫面再送歸別單位的退回單：拒絕並請他重�
   }
 });
 
-await section(11, '草稿：舊畫面不認得的放新鍵，舊鍵的草稿不弄丟', async () => {
+const MARK1 = `dzy.u.${UID}.apv_unsure_unitpay`, MARK2 = `${MARK1}_v2`;
+const J1 = (k) => (mem.has(k) ? JSON.parse(mem.get(k)) : null);
+const empty = (s) => !s.rows().length && !!s.q(F.vendor) && s.q(F.vendor).value === '' && s.q(F.amount).value === '';
+await section(11, '草稿整組分開：有旗標一律用新版那組；舊分頁那組只在新版那組空的時候整組搬', async () => {
   const keep = async (o) => { const w = world(); const s = await open(w, 'unitpay'); await fill(s, Object.assign({ photo: false }, o)); await sleep(450); return { w, s }; };
+  for (const [name, o] of [['自己單位', {}], ['歸金山', { cost: 'mzt-js' }], ['自訂類別', { cat: '__new', note: '招牌清洗' }]]) {
+    const { s } = await keep(o);
+    ok(mem.has(KEY2) && !mem.has(KEY1), `有旗標，${name}：只在新版那組`, [mem.get(KEY1), mem.get(KEY2)]);
+    s.stop();
+  }
   {
     const { w, s } = await keep({ cost: 'mzt-js' });
-    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).cost_unit === 'mzt-js', '歸金山的草稿：只在新鍵', [mem.get(KEY1), mem.get(KEY2)]);
     w.mount = OLD_FRONT.mountSubmit;
     const o = await open(w, 'unitpay');
-    ok(o.q(F.vendor).value === '' && o.q(F.amount).value === '', '舊分頁重新進單位請款：看不到那份草稿，不會當成自己單位送出去', o.q(F.vendor).value);
+    ok(empty(o), '舊分頁：看不到新版那組，不會當成自己單位送出去', o.q(F.vendor).value);
     await fill(o, { vendor: '舊分頁廠商', photo: false });
     await sleep(450);
     o.stop();
-    ok(JSON.parse(mem.get(KEY1)).vendor_name === '舊分頁廠商' && JSON.parse(mem.get(KEY2)).cost_unit === 'mzt-js', '舊分頁另外存的草稿兩份都在');
     s.set(F.amount, '1300');
     await sleep(450);
-    ok(JSON.parse(mem.get(KEY1)).vendor_name === '舊分頁廠商' && JSON.parse(mem.get(KEY2)).amount === '1300', '新畫面再存：不會刪掉舊分頁那份');
+    ok(J1(KEY1).vendor_name === '舊分頁廠商' && J1(KEY2).amount === '1300', '兩組各存各的');
     await s.photo();
     await s.send();
-    ok(w.body(w.forms()[0].id).cost_unit === 'mzt-js' && !mem.has(KEY2) && mem.has(KEY1), '新畫面送出後只清自己那份');
+    ok(w.body(w.forms()[0].id).cost_unit === 'mzt-js' && !mem.has(KEY2) && mem.has(KEY1), '新版送出後只清自己那組');
     s.stop();
     w.mount = NEW_FRONT.mountSubmit;
     const n = await open(w, 'unitpay');
-    ok(n.q(F.vendor).value === '舊分頁廠商' && n.q(F.cost).value === 'mzt-hq', '新畫面讀得到舊鍵的草稿');
-    n.set(F.cost, 'mzt-js');
-    await sleep(450);
-    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).vendor_name === '舊分頁廠商', '讀進來後改歸金山：整份搬到新鍵');
-    n.set(F.cost, 'mzt-hq');
-    await sleep(450);
-    ok(mem.has(KEY1) && !mem.has(KEY2), '改回自己單位：放回原本的鍵');
-    await n.click('[data-act="clear-draft"]');
-    ok(!mem.has(KEY1) && !mem.has(KEY2), '清除草稿：都清掉');
+    ok(n.q(F.vendor).value === '舊分頁廠商' && mem.has(KEY2) && !mem.has(KEY1), '下次進來：舊分頁那份整組搬過來', [n.q(F.vendor).value, mem.get(KEY1)]);
     n.stop();
   }
   {
-    const { s } = await keep({});
-    ok(mem.has(KEY1) && !mem.has(KEY2) && !('cost_unit' in JSON.parse(mem.get(KEY1))), '自己單位的草稿：照舊放原本的鍵、沒有新欄位', mem.get(KEY1));
+    const { w, s } = await keep({});
+    mem.set(KEY1, J({ vendor_name: '舊分頁廠商' }));
+    await s.click('[data-act="clear-draft"]');
+    ok(empty(s) && mem.has(KEY1) && !mem.has(KEY2), '清除草稿：只清新版那組，不馬上帶出另一組', s.q(F.vendor).value);
+    await s.tab('advance');
+    await s.tab('unitpay');
+    ok(s.q(F.vendor).value === '舊分頁廠商' && !mem.has(KEY1), '下次進來才帶出', s.q(F.vendor).value);
     s.stop();
-    const { s: c } = await keep({ cat: '__new', note: '招牌清洗' });
-    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).category_note === '招牌清洗', '自訂類別的草稿：放新鍵');
-    c.stop();
-    const w = world(), m = await open(w, 'unitpay');
-    await m.add(); await fillRow(m, 0, { photo: false }); await fillRow(m, 1, { photo: false });
-    await sleep(450);
-    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).batch.length === 2, '一次多張的草稿：放新鍵');
-    m.stop();
+    const { purgeLogoutDrafts } = await import('../platform/auth.js');
+    mem.set(KEY1, J({ vendor_name: 'x' }));
+    purgeLogoutDrafts(localStorage, UID);
+    ok(!mem.has(KEY1) && !mem.has(KEY2), '登出時兩組草稿一起清');
   }
-  {   // 歸金山、逾時鎖住的那一筆：舊分頁也不能拿去當自己單位重送
+  {   // 結果不明的那一筆：整組（草稿＋記號＋編號）在新版那組
     const w = world();
     const s = await open(w, 'unitpay');
     await fill(s, { cost: 'mzt-js' });
     w.plan.push('drop');
     await s.send();
-    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).batch[0].cost_unit === 'mzt-js', '結果不明的那一筆（歸金山）：只在新鍵');
+    ok(!mem.has(KEY1) && !mem.has(MARK1) && J1(KEY2).batch[0].cost_unit === 'mzt-js' && J1(KEY2).batch[0].client_id === J1(MARK2).cid, '草稿與記號都在新版那組、編號一致');
     s.stop();
-    const { purgeLogoutDrafts } = await import('../platform/auth.js');
-    purgeLogoutDrafts(localStorage, UID);
-    ok(!mem.has(KEY2), '登出時新鍵一起清');
+  }
+  {   // 沒有旗標：鍵與內容跟正式版相同
+    const run = async (front) => {
+      const w = world({ dir: OLD_GS, front });
+      const s = await open(w, 'unitpay');
+      await fill(s, { photo: false });
+      await sleep(450);
+      const saved = norm(Array.from(mem.entries()));
+      await s.photo();
+      w.plan.push('drop');
+      await s.send();
+      s.stop();
+      return [saved, norm(Array.from(mem.entries())).replace(/\\?"client_id\\?":\\?"[^"\\]+\\?"/g, 'CID').replace(/[0-9a-z]{8}-[0-9a-z-]{8,}/g, 'ID').replace(/\\?"cid\\?":\\?"[^"\\]+\\?"/g, 'CID').replace(/\d{13}/g, 'AT').replace(/(AF|F)[0-9A-Za-z-]{10,}/g, 'FILE')];
+    };
+    const a = await run(OLD_FRONT.mountSubmit), b = await run(NEW_FRONT.mountSubmit);
+    ok(a[0] === b[0], '沒有旗標：草稿的鍵與內容逐字相同', [a[0], b[0]]);
+    ok(a[1] === b[1] && !mem.has(KEY2) && !mem.has(MARK2), '沒有旗標：逾時後的鍵與內容相同', [a[1], b[1]]);
+  }
+  {   // 搬的途中寫不進去、或刪之前被改過：舊的不動、不留半套
+    const lib = await import('../modules/approvals/lib.js');
+    const store = (hook) => { const m = new Map([[KEY1, J({ vendor_name: '甲' })], [MARK1, J({ cid: 'c1', fp: 'p', at: Date.now() })]]);
+      const st = { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { hook('set', k, m); m.set(k, v); }, removeItem: (k) => m.delete(k) }; return st; };
+    const ok2 = store(() => {});
+    lib.adoptUnitpayDraft(ok2, UID);
+    ok(!ok2.m.has(KEY1) && !ok2.m.has(MARK1) && ok2.m.has(KEY2) && ok2.m.has(MARK2), '整組搬（草稿＋記號）');
+    const full = store((op, k) => { if (k === MARK2) throw new Error('QuotaExceeded'); });
+    lib.adoptUnitpayDraft(full, UID);
+    ok(full.m.has(KEY1) && full.m.has(MARK1) && !full.m.has(KEY2) && !full.m.has(MARK2), '記號寫不進去：兩邊回到原樣');
+    const raced = store((op, k, m) => { if (k === MARK2) m.set(KEY1, J({ vendor_name: '乙' })); });
+    lib.adoptUnitpayDraft(raced, UID);
+    ok(JSON.parse(raced.m.get(KEY1)).vendor_name === '乙' && raced.m.has(MARK1) && !raced.m.has(KEY2) && !raced.m.has(MARK2), '刪之前發現舊的被改過：不刪、撤掉剛寫的');
   }
 });
 
@@ -819,6 +844,181 @@ await section(13, '別的單位都沒有會計：沒有「再加一筆」', asyn
   await s.send();
   ok(w.forms().length === 1 && sentOk(w).length === 1, '自己單位單張照常');
   s.stop();
+});
+
+// ===== 14 第 2 輪外部審查的兩個反例 =====
+const vendors = (w) => w.forms().map((f) => JSON.parse(f.body_json).vendor_name).sort();
+/** 把畫面上帶回來的東西送掉：重附照片、按送出。回畫面上的廠商名稱 */
+async function sendShown(s) {
+  const row = s.rows()[0];
+  const name = row ? (row.querySelector('[data-bf="vendor_name"]') ? row.querySelector('[data-bf="vendor_name"]').value : '') : s.q(F.vendor).value;
+  const picker = (row || s.el).querySelector('[data-role="photo-file"]');
+  if (picker) await s.photo(row || undefined);
+  await s.send();
+  return name;
+}
+for (const dup of ['', 'unitpay']) {
+  const tag = `重送比對${dup ? '開' : '關'}`;
+  await section(14, `反例一（${tag}）：新版草稿 A＋舊分頁逾時的 B，A 不可以沿用 B 的編號`, async () => {
+    const w = world({ dup });
+    const a = await open(w, 'unitpay');
+    await fill(a, { vendor: '甲廠商', cat: '__new', note: '清洗', photo: false });
+    await sleep(450);
+    a.stop();
+    w.mount = OLD_FRONT.mountSubmit;
+    const b = await open(w, 'unitpay');
+    await fill(b, { vendor: '乙廠商' });
+    w.plan.push('drop');
+    await b.send();
+    b.stop();
+    w.mount = NEW_FRONT.mountSubmit;
+    const a2 = await open(w, 'unitpay');
+    ok(!a2.rows().length && a2.q(F.vendor).value === '甲廠商', '重新進入：帶出甲');
+    await sendShown(a2);
+    a2.stop();
+    ok(J(vendors(w)) === J(['甲廠商']) && ids(w).length === 2 && ids(w)[1] !== ids(w)[0], '甲用自己的編號送出', [vendors(w), ids(w)]);
+    const b2 = await open(w, 'unitpay');
+    ok(b2.rows().length === 1 && b2.rows()[0].getAttribute('data-status') === 'unsure', '再進入：帶出鎖住的乙', b2.note());
+    w.toasts.length = 0;
+    await sendShown(b2);
+    if (!vendors(w).includes('乙廠商')) await sendShown(b2);   // 後端說沒附照片：重附再送
+    ok(J(vendors(w)) === J(['乙廠商', '甲廠商']), '乙真的建了單（不是沿用甲那張回「已送出」）', [vendors(w), ids(w), w.toasts]);
+    b2.stop();
+  });
+  await section(14, `反例二（${tag}）：新版跨單位草稿改回自己單位，不可以蓋掉舊分頁那份`, async () => {
+    const w = world({ dup });
+    const a = await open(w, 'unitpay');
+    await fill(a, { vendor: '甲廠商', cost: 'mzt-js', photo: false });
+    await sleep(450);
+    w.mount = OLD_FRONT.mountSubmit;
+    const b = await open(w, 'unitpay');
+    await fill(b, { vendor: '乙廠商', photo: false });
+    await sleep(450);
+    b.stop();
+    a.set(F.cost, 'mzt-hq');
+    await sleep(450);
+    ok(J1(KEY1) && J1(KEY1).vendor_name === '乙廠商' && J1(KEY2) && J1(KEY2).vendor_name === '甲廠商', '兩份都還在', [mem.get(KEY1), mem.get(KEY2)]);
+    await a.photo();
+    await a.send();
+    a.stop();
+    w.mount = NEW_FRONT.mountSubmit;
+    const n = await open(w, 'unitpay');
+    ok(n.q(F.vendor).value === '乙廠商', '甲送出後，乙帶得回來', n.q(F.vendor).value);
+    await sendShown(n);
+    ok(J(vendors(w)) === J(['乙廠商', '甲廠商']), '兩張各一', vendors(w));
+    n.stop();
+  });
+}
+
+// ===== 15 新舊分頁交錯矩陣 =====
+// A＝新版、B＝舊分頁（正式版畫面），兩個先都打開（空表單）。其中一個送出逾時（T），另一個只打字自動存（S）。
+// first：誰先動；mode：逾時那次後端有沒有收到；next：分頁還開著時誰先按送出（''＝都直接重新整理）。最後一律用新分頁把帶回來的送完。
+await section(15, '新舊分頁交錯：不假成功、不多開單、草稿不無聲弄丟', async () => {
+  let runs = 0;
+  const bad = [];
+  for (const dup of ['', 'unitpay']) for (const T of ['A', 'B']) for (const first of ['T', 'S']) for (const mode of ['lost', 'drop']) for (const next of ['', 'S', 'T', 'adoptT']) {
+    if (next === 'adoptT' && T !== 'B') continue;   // 新版先搬走舊分頁那組，舊分頁才按重送
+    const name = `${dup ? '比對開' : '比對關'} 逾時=${T} 先=${first} ${mode} next=${next || '-'}`;
+    const w = world({ dup });
+    const tabs = {};
+    tabs.A = await open(w, 'unitpay');
+    w.mount = OLD_FRONT.mountSubmit;
+    tabs.B = await open(w, 'unitpay');
+    w.mount = NEW_FRONT.mountSubmit;
+    const S = T === 'A' ? 'B' : 'A';
+    const why = [];
+    /** 按一次送出；畫面說成功就一定要真的有那張單 */
+    const press = async (s, vendor) => {
+      const n = sentOk(w).length;
+      await s.send();
+      if (sentOk(w).length > n && !vendors(w).includes(vendor)) why.push(`假成功 ${vendor}`);
+    };
+    for (const who of first === 'T' ? [T, S] : [S, T]) {
+      const s = tabs[who];
+      if (who === T) { await fill(s, { vendor: '逾時廠商' }); w.plan.push(mode); await press(s, '逾時廠商'); }
+      else { await fill(s, { vendor: '草稿廠商', amount: '2300', photo: false }); await sleep(420); }
+    }
+    if (next === 'S') { await tabs[S].photo(); await press(tabs[S], '草稿廠商'); }
+    if (next === 'T') await press(tabs[T], '逾時廠商');
+    if (next === 'adoptT') {
+      const x = await open(w, 'unitpay');   // 新版那組空的才會搬；不空就只是看一眼
+      x.stop();
+      await press(tabs[T], '逾時廠商');
+    }
+    tabs.A.stop(); tabs.B.stop();
+    for (let i = 0; i < 5; i++) {
+      const s = await open(w, 'unitpay');
+      if (empty(s)) { s.stop(); break; }
+      const row = s.rows()[0];
+      const vendor = row ? row.querySelector('[data-bf="vendor_name"]') : s.q(F.vendor);
+      const v = vendor ? vendor.value : '逾時廠商';
+      if (!row) await s.photo();
+      await press(s, v);
+      if (s.rows()[0] && s.rows()[0].getAttribute('data-status') === 'failed') { await s.photo(s.rows()[0]); await press(s, v); }
+      s.stop();
+    }
+    const got = vendors(w);
+    if (J(got) !== J(['草稿廠商', '逾時廠商'].sort())) why.push(`單據 ${J(got)}`);
+    if ([KEY1, KEY2].some((k) => mem.has(k))) why.push(`還剩草稿 ${J([mem.get(KEY1), mem.get(KEY2)])}`);
+    if (why.length) bad.push(`${name}：${why.join('；')}`);
+    runs++;
+  }
+  ok(runs === 56 && bad.length === 0, `${runs} 種交錯：兩筆各一張單、沒有假成功、沒有剩下的草稿`, bad.slice(0, 8));
+});
+
+// ===== 16 能力還沒讀到、讀取失敗 =====
+await section(16, '能力未知：不畫表單、不碰任何草稿；打到一半的字不丟', async () => {
+  const seed = () => { mem.set(KEY1, J({ vendor_name: '舊組' })); mem.set(KEY2, J({ vendor_name: '新組' })); };
+  const gate = (w, reply) => { const api = w.api; const g = { reply }; w.api = async (m, a, p) => (a === 'apvCostUnits' && g.reply ? g.reply : api(m, a, p)); return g; };
+  {
+    const w = world(), g = gate(w, TIMEOUT);
+    seed();
+    const before = J(Array.from(mem.entries()));
+    const s = await open(w, 'unitpay');
+    await tick();
+    ok(!!s.q('[data-role="cap-fail"]') && !s.q(F.vendor) && s.q('[data-act="send"]').hasAttribute('disabled') && !s.q('[data-act="clear-draft"]'), '讀取失敗：只有重試，沒有欄位、不能送、不能清');
+    await sleep(450);
+    s.stop();
+    ok(J(Array.from(mem.entries())) === before, '兩組草稿原封不動');
+    const s2 = await open(w, 'unitpay');
+    g.reply = null;
+    await s2.click('[data-act="reload-cap"]');
+    await tick();
+    ok(s2.q(F.vendor) && s2.q(F.vendor).value === '新組' && mem.has(KEY1), '重試成功：帶出新版那組', s2.q(F.vendor) && s2.q(F.vendor).value);
+    s2.stop();
+  }
+  for (const reply of [{ ok: false, error: '不支援的操作' }, { ok: false, error: 'forbidden' }]) {
+    const w = world(); gate(w, reply); seed();
+    const s = await open(w, 'unitpay');
+    ok(s.q(F.vendor) && s.q(F.vendor).value === '舊組' && !s.q(F.cost), `後端明確沒有這項（${reply.error}）：照舊畫面、用原本那組`);
+    s.stop();
+  }
+  {   // 個人代墊打到一半就切過來（還在讀）
+    const w = world();
+    const api = w.api;
+    let release;
+    w.api = async (m, a, p) => { if (a === 'apvCostUnits') await new Promise((r) => { release = r; }); return api(m, a, p); };
+    const s = await open(w, 'advance');
+    s.set('[data-field="amount"]', '777');
+    await s.tab('unitpay');
+    const d = mem.get(`dzy.u.${UID}.apv_draft_advance`);
+    ok(d && JSON.parse(d).amount === '777', '切到等待畫面前，上一頁剛打的字已存', d);
+    await sleep(450);
+    ok(!mem.has(KEY1) && !mem.has(KEY2), '等待中不寫任何單位請款草稿');
+    await s.tab('advance');
+    ok(s.q('[data-field="amount"]').value === '777', '切回個人代墊：字還在');
+    release();
+    await tick();
+    s.stop();
+  }
+  {   // 改完再送成功：不清另一筆還沒送的新單草稿
+    const { w, id } = await returned('mzt-js');
+    mem.set(KEY2, J({ vendor_name: '還沒送的新單' }));
+    const s = await open(w, 'unitpay', { resubmit: id });
+    await s.send();
+    ok(w.sent.length === 1 && sentOk(w).length === 1 && J1(KEY2) && J1(KEY2).vendor_name === '還沒送的新單', '再送成功後草稿還在', mem.get(KEY2));
+    s.stop();
+  }
 });
 
 done();

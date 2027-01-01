@@ -200,57 +200,45 @@ export function checkExpenseAmount(v) {
 export const DRAFT_TYPES = ['purchase', 'expense', 'advance', 'unitpay', 'travel'];
 export function draftKey(userId, type) { return `dzy.u.${userId}.apv_draft_${type}`; }
 /**
- * 單位請款：舊畫面（2027-01-02 以前、還開著沒重新整理的分頁）看不懂的草稿放另一個鍵，它才不會把「費用算金山」的草稿當成自己單位送出去。
- * 鍵仍是 apv_draft_ 開頭：登出時一起清。看得懂的草稿照舊放原本的鍵。
+ * 單位請款有兩組鍵，不混用（2027-01-02）：後端有 unitpay 能力旗標＝新版那組（草稿與「不確定」記號都用這個代號），沒有＝原本的 'unitpay'。
+ * 還開著的舊分頁只認得原本那組，才不會把「費用算金山」的草稿或新版那一筆的編號拿去用。鍵仍是 apv_draft_ 開頭：登出時兩組草稿一起清。
  */
-export function draftKey2(userId) { return `${draftKey(userId, 'unitpay')}_v2`; }
-const isNewCat = (e) => !!e && (!!e.category_note || (!!e.category && !CATEGORY[e.category]));
-/** 有舊畫面不認得的東西：歸別的單位、自訂類別、一次多張 */
-export function needsDraft2(d) {
-  const list = d && Array.isArray(d.batch) ? d.batch : [d];
-  return list.length > 1 || list.some((e) => !!(e && e.cost_unit) || isNewCat(e));
-}
-const ownRaw = new Map();   // 原本的鍵裡，這個畫面自己讀過或寫過的內容。搬到新鍵時只刪自己那份，不刪別的分頁後來存的
-function parseDraft(raw) {
-  try { const v = raw ? JSON.parse(raw) : null; return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
-}
-function dropOwnDraft(storage, key) {
-  if (ownRaw.has(key) && storage.getItem(key) === ownRaw.get(key)) storage.removeItem(key);
-  ownRaw.delete(key);
-}
+export const UNITPAY_V2 = 'unitpay_v2';
+const draftable = (type) => DRAFT_TYPES.indexOf(type) !== -1 || type === UNITPAY_V2;
 export function loadDraft(storage, userId, type) {
-  if (!storage || !userId || DRAFT_TYPES.indexOf(type) === -1) return null;
+  if (!storage || !userId || !draftable(type)) return null;
   try {
-    const key = draftKey(userId, type);
-    if (type === 'unitpay') {
-      const v2 = parseDraft(storage.getItem(draftKey2(userId)));
-      if (v2) return v2;
-      ownRaw.set(key, storage.getItem(key));
-    }
-    return parseDraft(storage.getItem(key));
+    const raw = storage.getItem(draftKey(userId, type));
+    const v = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' ? v : null;
   } catch (e) { return null; }
 }
 export function saveDraft(storage, userId, type, data) {
-  if (!storage || !userId || DRAFT_TYPES.indexOf(type) === -1) return false;
-  try {
-    const key = draftKey(userId, type), raw = JSON.stringify(data);
-    if (type === 'unitpay' && needsDraft2(data)) {
-      storage.setItem(draftKey2(userId), raw);   // 先寫新的再刪舊的：寫不進去就兩邊都不動
-      dropOwnDraft(storage, key);
-      return true;
-    }
-    storage.setItem(key, raw);
-    if (type === 'unitpay') { ownRaw.set(key, raw); storage.removeItem(draftKey2(userId)); }
-    return true;
-  } catch (e) { return false; }
+  if (!storage || !userId || !draftable(type)) return false;
+  try { storage.setItem(draftKey(userId, type), JSON.stringify(data)); return true; } catch (e) { return false; }
 }
 export function clearDraft(storage, userId, type) {
   if (!storage || !userId) return;
+  try { storage.removeItem(draftKey(userId, type)); } catch (e) { /* ignore */ }
+}
+/**
+ * 新版那組什麼都沒有時，把原本那組「整組」搬過來（草稿＋不確定記號；client_id 在這兩個裡面）。新版那組有任何一樣就完全不碰原本那組。
+ * 寫不進去、或刪之前發現原本那組被別的分頁改過：撤掉剛寫的、原本那組不動，下次進畫面再搬（不會只搬一半）。
+ */
+export function adoptUnitpayDraft(storage, userId) {
+  if (!storage || !userId) return;
   try {
-    const key = draftKey(userId, type);
-    if (type === 'unitpay' && storage.getItem(draftKey2(userId)) !== null) { storage.removeItem(draftKey2(userId)); dropOwnDraft(storage, key); return; }
-    storage.removeItem(key);
-  } catch (e) { /* ignore */ }
+    if (loadDraft(storage, userId, UNITPAY_V2) || loadUnsure(storage, userId, UNITPAY_V2)) return;
+    loadUnsure(storage, userId, 'unitpay');   // 過期的舊記號照原規則丟掉，不搬
+    const keys = (t) => [draftKey(userId, t), unsureKey(userId, t)];
+    const from = keys('unitpay'), to = keys(UNITPAY_V2);
+    const had = from.map((k) => storage.getItem(k));
+    if (had.every((v) => v === null)) return;
+    const undo = () => to.forEach((k) => storage.removeItem(k));
+    try { had.forEach((v, i) => { if (v !== null) storage.setItem(to[i], v); }); } catch (e) { undo(); return; }
+    if (from.some((k, i) => storage.getItem(k) !== had[i])) { undo(); return; }
+    from.forEach((k) => storage.removeItem(k));
+  } catch (e) { /* 讀寫不了就當沒有草稿 */ }
 }
 
 // ── 送出結果不明的記號（2026-12-29）─────────────────
