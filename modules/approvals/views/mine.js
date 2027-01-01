@@ -8,7 +8,7 @@
 import { mountCardList } from '../list-view.js';
 import { mountMonthly } from '../monthly.js';
 import { money, monthSummary, excludedNote, tallyText, formMonth, formUnit, mineCsv, listPrintHtml, taipeiDate, taipeiTime, TYPE_LABEL, STATUS } from '../lib.js';
-import { downloadCsv, exportList, readBeforeExport, cleanupPrint } from './all.js';
+import { downloadCsv, exportList, readBeforeExport, cleanupPrint, closePdf, touchDevice, PDF_LABEL } from './all.js';
 
 const STATUS_TAGS = [['', '全部'], ['signing', '簽核中'], ['rejected', '退回'], ['handling', '承辦中'], ['done', '已完成'], ['voided', '作廢']];
 const CAP_NOTE = '只載入最近 200 張，較早月份可能不完整';
@@ -77,7 +77,7 @@ export function mountMine(el, ctx) {
         if (btn.disabled) return;
         // 沒有要等的就不 await：列印視窗要在使用者按下的當下叫
         if (view.ready() && view.unsure().length && !(await readBeforeExport(ctx, view, btn, view.unsure, label))) return;
-        make();
+        make(btn);
       });
     };
     bind('apv-mine-csv', '匯出 CSV', () => {
@@ -86,11 +86,11 @@ export function mountMine(el, ctx) {
       downloadCsv(mineCsv(shown, view.loaded(), CAP_NOTE, view.missNote()), `我的單-${view.filters().month || '全部'}.csv`);
       ctx.ui.toast(`已匯出 ${shown.length} 筆`, 'ok');
     });
-    bind('apv-mine-pdf', '匯出 PDF', () => {
+    bind('apv-mine-pdf', PDF_LABEL, (btn) => {
       exportList(ctx, view, (shown) => {
         const f = view.filters();
         return minePrintHtml(shown, view.loaded(), { month: f.month, unit: f.unit, type: f.type, status: f.status, q: f.q, note: view.missNote(), name: (ctx.user && ctx.user.name) || '', now: Date.now() }, ctx.fmt.esc);
-      });
+      }, { btn, name: `我的單-${view.filters().month || '全部'}.pdf` });
     });
   }
 
@@ -106,7 +106,7 @@ export function mountMine(el, ctx) {
     onRedraw: cleanupPrint,
     bar: {
       html: () => '',
-      right: () => '<span class="apl-expw apl-onlyhas" data-role="apv-mine-export"><span><button type="button" class="apl-link" style="margin-right:14px" data-role="apv-mine-csv">匯出 CSV</button><button type="button" class="apl-link" data-role="apv-mine-pdf" aria-describedby="apv-mine-pdf-note">匯出 PDF</button></span><span class="apl-expn" id="apv-mine-pdf-note">PDF：在列印畫面選「儲存為 PDF」</span></span>',
+      right: () => `<span class="apl-expw apl-onlyhas" data-role="apv-mine-export"><span><button type="button" class="apl-link" style="margin-right:14px" data-role="apv-mine-csv">匯出 CSV</button><button type="button" class="apl-link" data-role="apv-mine-pdf" aria-describedby="apv-mine-pdf-note">匯出 PDF</button></span><span class="apl-expn" id="apv-mine-pdf-note">PDF：${touchDevice() ? '產生後可分享或儲存' : '在列印畫面選「儲存為 PDF」'}</span></span>`,
       bind: bindExport
     },
     // 月份彙整：吃的是清單當下顯示的那一批（跟下面各月分段小計同一批）
@@ -124,5 +124,5 @@ export function mountMine(el, ctx) {
     },
     after: (box, secs, total, host) => { fillReasons(secs, host); }
   });
-  return () => { alive = false; cleanupPrint(); un(); };
+  return () => { alive = false; cleanupPrint(); closePdf(); un(); };
 }
