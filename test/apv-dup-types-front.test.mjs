@@ -208,7 +208,7 @@ for (const on of [undefined, ALL]) {
   await p.send();
   ok(w.sent.length === 2 && w.sent[1].client_id === w.sent[0].client_id && w.sent[1].retry === true && w.forms().length === 1, `★${tag}：切單種再切回重送 → 同一個 client_id、不多一張`, [w.sent.map((s) => s.client_id), p.msg(), w.toasts]);
   if (on) ok(!sentOk(w).length && lastDialog(w).title === '上次那筆已經收到' && J(lastDialog(w).actions) === J(CARRIED), `${tag}：收據換了一張 → 衝突（切回來＝記號帶出來的）`, [w.toasts, lastDialog(w)]);
-  else ok(sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了'), `${tag}：內容沒改 → 回原單`, w.toasts);
+  else ok(!sentOk(w).length && lastDialog(w).title === '照片沒有送出' && lastDialog(w).text.includes('這次重新附的照片沒有送出'), `${tag}：收據換了一張、後端沒比 → 講明照片沒送出，不當一般成功`, [w.toasts, lastDialog(w)]);
 }
 
 // ===== 2. 改過內容再送：不管開關，絕不顯示「已送出」。人事＝同一畫面（只給「去看原單」）；差旅＝切走再切回（記號帶出來的） =====
@@ -392,8 +392,10 @@ for (const on of [ALL, undefined]) {
   ok(w.forms().length === 1 && w.sent.length === 3 && w.sent[2].retry === true, `${tag}：第三次回原單、只有一張`, [w.forms().length, w.sent.length, p.msg()]);
   if (on) ok(w.got[w.got.length - 1].data.compared === true && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') && lastDialog(w).title.startsWith('確認送出') && marker('personnel') === null,
     `★${tag}：後端比過相同 → 已送出、不跳衝突`, [w.toasts, lastDialog(w), marker('personnel')]);
-  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '這筆已用不同內容送過' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單']),
-    `★${tag}：後端沒比 → 同修前（衝突對話框）`, [w.toasts, lastDialog(w)]);
+  // 後端沒比、前端送過兩種內容：分不出原單收到哪一次（其實是 B），不可以斷定沒送出
+  else ok(w.got[w.got.length - 1].data.compared === undefined && !sentOk(w).length && lastDialog(w).title === '請先比對原單' && J(lastDialog(w).actions) === J(['留在這裡', '去看原單'])
+    && lastDialog(w).text.includes('分不出') && lastDialog(w).text.startsWith('畫面上這份可能沒有送出。') && !/(?<!能)沒有送出/.test(`${lastDialog(w).text}${p.msg()}`),
+    `★${tag}：後端沒比 → 請他比對原單（衝突對話框）`, [w.toasts, lastDialog(w), p.msg()]);
 }
 
 // ===== 差旅確定沒建單的錯誤碼：第一次就回 → 不留記號；之前就不確定 → 留著 =====
@@ -451,7 +453,9 @@ for (const type of ['unitpay', 'advance']) {
     ok(p.note().includes('不確定有沒有成功'), `A・開關${label}：重新登入後提醒`, p.note());
     await fillUnit(p);
     await p.send();
-    ok(w.forms().length === 1 && w.sent[1].client_id === w.sent[0].client_id && sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了'), `★A・開關${label}：照原樣重填再送 → 回原單、不多一張`, [w.forms().length, w.toasts, p.msg()]);
+    // 開關關：後端沒比照片，重新上傳的那張沒有掛到原單上 → 要講明；開關開：後端比過雜湊相同 → 照常已送出
+    const told = on ? sentOk(w).length === 1 && sentOk(w)[0].includes('上次就收到了') : !sentOk(w).length && lastDialog(w).title === '照片沒有送出' && lastDialog(w).text.includes('已經收到');
+    ok(w.forms().length === 1 && w.sent[1].client_id === w.sent[0].client_id && told, `★A・開關${label}：照原樣重填再送 → 回原單、不多一張`, [w.forms().length, w.toasts, lastDialog(w), p.msg()]);
   }
 }
 {

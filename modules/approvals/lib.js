@@ -218,7 +218,7 @@ export function clearDraft(storage, userId, type) {
 
 // ── 送出結果不明的記號（2026-12-29）─────────────────
 // 不放在 apv_draft_ 底下：登出、登入過期會清草稿，清掉之後再送就換了 client_id、多一張單。
-// 只存 client_id 與內容指紋（雜湊），不含任何表單內容（人事異動有薪資，spec §14.7）。
+// 只存 client_id、內容與附件的指紋（雜湊），以及「檔號 → 原始檔雜湊」，不含任何表單內容（人事異動有薪資，spec §14.7）。
 /** 原單在這兩種狀態＝沒有單在跑 */
 export const GONE_STATUS = ['withdrawn', 'voided'];
 export const goneText = (id, status) => `單號 ${id} 已經${status === 'voided' ? '作廢' : '撤回'}，這次沒有送出`;
@@ -235,12 +235,14 @@ export function loadUnsure(storage, userId, type, keepCid) {
       storage.removeItem(unsureKey(userId, type));
       return null;
     }
-    return { cid: v.cid, fp: String(v.fp || '') };
+    const k = v.k && typeof v.k === 'object' ? v.k : {};   // 檔號 → 照片識別：草稿帶回來的照片沒有重傳，重開頁後靠它認
+    const got = typeof v.got === 'string' ? v.got : undefined;   // 有值＝已經確認原單收到了（值是單號，可能是空字串）
+    return { cid: v.cid, fp: String(v.fp || ''), att: typeof v.att === 'string' ? v.att : undefined, k, got };   // att 沒有＝舊版記號，不知道那次附了哪些照片
   } catch (e) { return null; }
 }
-export function saveUnsure(storage, userId, type, cid, fp) {
+export function saveUnsure(storage, userId, type, cid, fp, att, k, got) {
   if (!storage || !userId) return;
-  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }
+  try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, att, k, got, at: Date.now() })); } catch (e) { /* ignore */ }
 }
 /** 給 cid＝只清那一筆的記號（別筆的不動）；不給＝整個清掉 */
 export function clearUnsure(storage, userId, type, cid) {
@@ -253,7 +255,30 @@ export function contentPrint(body, subject) {
   const skip = ['file', 'paper_files', 'sign_file', 'geo_id', 'geo_fail_id'];
   const b = JSON.parse(JSON.stringify(body || {}, (k, v) => (skip.indexOf(k) === -1 ? v : undefined)));
   if (Array.isArray(b.items)) b.items = b.items.map((x) => JSON.stringify(x)).sort();
-  const s = JSON.stringify([subject || '', b]);
+  return hashPrint(JSON.stringify([subject || '', b]));
+}
+/** 附件的指紋（不看順序）；沒有附件＝''。keyOf(檔號)＝那張照片的識別（photo.js attachKey）：重附同一張＝相同、換一張＝不同 */
+export const filePrint = (ids, keyOf = (id) => id) => (ids && ids.length ? hashPrint(ids.map(keyOf).sort().join()) : '');
+/**
+ * 記號的 fp、att 存的是「這個 client_id 每次送過的指紋」（a|b；舊版記號的 * ＝不知道送過什麼）。後端只收其中一次，回應不會說是哪一次。
+ * 回 'same'＝每次都跟這次一樣（原單就是這份）；'diff'＝這次的以前從沒送過（原單一定不是這份）；'unsure'＝送過不只一種，分不出來。
+ */
+export function seenPrint(saved, print) {
+  const seen = String(saved).split('|');
+  if (seen.every((x) => x === print)) return 'same';
+  return seen.indexOf(print) === -1 && seen.indexOf('*') === -1 ? 'diff' : 'unsure';
+}
+/** 每次嘗試各記一筆（重複也記）：同一筆可能有兩個請求同時在路上，撤回時只能撤自己那一筆 */
+export const addPrint = (saved, print) => `${saved}|${print}`;
+/** 撤掉一筆 print；找不到、或撤完沒有東西了（記號中途被清掉重建）回 null */
+export function dropPrint(saved, print) {
+  const seen = String(saved).split('|');
+  const i = seen.lastIndexOf(print);
+  if (i === -1 || seen.length < 2) return null;
+  seen.splice(i, 1);
+  return seen.join('|');
+}
+function hashPrint(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return `${(h >>> 0).toString(36)}-${s.length.toString(36)}`;

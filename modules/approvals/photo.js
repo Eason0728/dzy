@@ -266,6 +266,20 @@ async function toJpegs(file, deps) {
   return [c.blob];
 }
 
+// ── 附件識別 ───────────────────────────────────────────
+// 送出結果不明後重送，要認得「照片有沒有換」：檔號每次上傳都不同，所以記原始檔案位元組（壓縮、轉檔前）的 SHA-256＋第幾頁。
+// PDF 一個檔多頁，只用雜湊會認不出刪的是哪一頁。這裡只放記憶體。
+const originals = new Map();   // 檔號 → `雜湊#頁`
+async function originalSha(file) {
+  try {
+    const d = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return ''; }
+}
+/** 這次開頁上傳的照片的識別；不是（或算不出雜湊）＝'' */
+export const attachKey = (id) => originals.get(id) || '';
+export function __clearOriginals() { originals.clear(); }   // 測試模擬重開頁面用
+
 /**
  * File → 壓縮 → 上傳。deps.room＝這裡最多還能加幾張（PDF 用）。
  * 回 {ok:true, items:[{id, bytes, previewUrl}]}；任一頁沒傳成功就整份算失敗（少一頁的收據不能默默收下）。
@@ -273,12 +287,14 @@ async function toJpegs(file, deps) {
  */
 export async function pickAndUpload(file, deps = {}) {
   const items = [];
+  const sha = await originalSha(file);
   // 整份（PDF 每一頁）都轉完壓好才開始傳：轉檔出錯時一張都還沒上傳、不吃每日額度
   // shortcut: 傳到一半失敗時，已傳的頁收不回（後端沒有刪除路由），當天照算額度、24 小時後由後端清檔；常發生才需要加刪除路由
   for (const blob of await toJpegs(file, deps)) {
     const b64 = await blobToB64(blob);
     const r = await uploadB64('receipt', 'image/jpeg', b64, deps.fetchFn);
     if (!r.ok) return r;
+    if (sha) originals.set(r.id, `${sha}#${items.length + 1}`);
     items.push({ id: r.id, bytes: r.bytes, previewUrl: 'data:image/jpeg;base64,' + b64 });
   }
   return { ok: true, items };
