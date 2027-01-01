@@ -91,15 +91,15 @@ export function mountList(el, ctx) {
     if (r.state === 'pending' && r.extra) {
       if (r.need_amount) {
         if (r.can_manage) main = { act: 'fill', text: '填金額' };
-      } else main = { act: 'mark', text: '標記已匯款' };   // 沒有帳號也能標記（2026-12-09 主管）；「還沒設定帳戶」字樣照留
+      } else if (!r.marked) main = { act: 'mark', text: '標記已匯款' };   // 沒有帳號也能標記（2026-12-09 主管）；「還沒設定帳戶」字樣照留
       add('detail', '明細');
       if (r.can_manage) {
         add('edit', '修改');
         if (r.kind === 'recur') add('skip', '本月跳過'); else add('delete', '刪除', true);
       }
     } else if (r.state === 'pending') {
-      if (!r.self_pay && !r.bank) { main = { act: 'set-bank', text: '設定帳戶' }; add('mark', '標記已匯款'); }   // 沒有帳號也能標記（2026-12-09 主管）
-      else main = { act: 'mark', text: '標記已匯款' };
+      if (!r.self_pay && !r.bank) { main = { act: 'set-bank', text: '設定帳戶' }; if (!r.marked) add('mark', '標記已匯款'); }   // 沒有帳號也能標記（2026-12-09 主管）
+      else if (!r.marked) main = { act: 'mark', text: '標記已匯款' };
       add('detail', '明細');
     } else {
       add('detail', '明細');
@@ -271,6 +271,9 @@ export function mountList(el, ctx) {
 
   const findRow = (id) => brandRow(((data && data.rows) || []).find((x) => x.id === id));
 
+  /** 標記成功的列先在手上的資料記下來，不能再勾、再標：重讀成功換掉整份資料就沒了；重讀失敗就一直留著 */
+  function lockMarked(ids) { ((data && data.rows) || []).forEach((x) => { if (ids.indexOf(x.id) !== -1) x.marked = true; }); }
+
   async function onMark(r) {
     const box = domOf(`<div class="stack">
       <p>${esc(r.payee)}　NT$ ${esc(money(r.amount))}</p>
@@ -290,6 +293,8 @@ export function mountList(el, ctx) {
     if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); if (res && res.error === 'conflict') load(); return; }
     if (res.dryrun) { ctx.ui.toast('試跑模式，未真的寫入', 'info'); return; }
     ctx.ui.toast('已標記匯款，這張單結案了', 'ok');
+    lockMarked([r.id]);
+    render();
     load();
   }
 
@@ -341,6 +346,7 @@ export function mountList(el, ctx) {
     progress = '';
     if (results[0].kind === 'dry') { ctx.ui.toast('試跑模式，未真的寫入', 'info'); if (alive) render(); return; }
     picked.clear();
+    lockMarked(results.filter((x) => x.kind === 'ok').map((x) => x.row.id));
     if (alive) { render(); load(); }
     await batchResult(results);
   }
@@ -354,7 +360,7 @@ export function mountList(el, ctx) {
       .filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n} 筆`).join('、');
     const box = domOf(`<div class="stack" data-role="batch-result">
       <p>成功 ${done.length} 筆，合計 NT$ ${esc(money(totalOf(done.map((x) => x.row))))}${counts ? `；${esc(counts)}` : ''}</p>
-      ${rest.length ? `<ul class="remit-log">${rest.map((x) => `<li data-kind="${x.kind}">${esc(x.row.payee)}　NT$ ${esc(money(x.row.amount))}　${esc(why[x.kind](x))}</li>`).join('')}</ul>` : ''}</div>`);
+      ${rest.length ? `<ul class="remit-log">${rest.map((x) => `<li data-kind="${x.kind}">${esc(x.row.virtual ? x.row.desc : x.row.id)}　${esc(x.row.payee)}　NT$ ${esc(money(x.row.amount))}　${esc(why[x.kind](x))}</li>`).join('')}</ul>` : ''}</div>`);
     await ctx.ui.dialog({ title: '標記結果', body: box, actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
 
@@ -427,6 +433,8 @@ export function mountList(el, ctx) {
   /** 一個動作代號 → 做那件事（桌面按鈕、「⋯」選單、手機面板共用這一條，送出的請求與確認步驟都在各自的函式裡，跟以前一樣） */
   function runAct(a, r) {
     if (sending && a !== 'detail') { ctx.ui.toast('正在批次標記，請等結果出來', 'warn'); return; }
+    const now = findRow(r.id);   // 手機面板可能是標記成功前開的：看手上最新的那一列
+    if (a === 'mark' && now && now.marked) { ctx.ui.toast('這筆剛標記過，清單更新中', 'warn'); return; }
     if (a === 'mark') onMark(r);
     else if (a === 'unmark') onUnmark(r);
     else if (a === 'detail') onDetail(r);

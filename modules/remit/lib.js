@@ -231,17 +231,20 @@ export function checkPaidDate(date, today) {
 }
 
 // ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──
-/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填 */
-export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount; }
+/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。marked＝剛標記成功、清單還沒重讀到（畫面自己記的，重讀到新資料就沒了） */
+export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.marked; }
+// apvRemitMark 兩條路徑（Approvals.gs handleApvRemitMark_、apvExtraMark_）在寫入前擋下時回的代碼；unauthorized 另外算
+const MARK_REJECTED = ['conflict', 'forbidden', 'not_found', 'bad_request', 'need_amount', 'not_inited'];
 /**
- * 一筆標記的結果：ok｜dry（試跑）｜fail（後端明確拒絕，沒寫入）｜auth（登入失效，沒寫入）｜unknown（逾時、斷線、回應看不懂：可能寫了也可能沒寫）。
- * 後端的拒絕一律是小寫英文代碼（conflict、forbidden…）；api.js 的逾時／斷線與後端例外是整句話。
+ * 一筆標記的結果：ok｜dry（試跑）｜fail（後端明確拒絕，沒寫入）｜auth（登入失效，沒寫入）｜unknown（其他一律：可能寫了也可能沒寫）。
+ * 成功要後端明說 ok 且 status＝done；拒絕只認上面那幾個代碼，沒見過的代碼、逾時、斷線、整句錯誤都算 unknown。
  */
 export function markOutcome(res) {
-  if (res && res.ok) return res.dryrun ? 'dry' : 'ok';
+  if (res && res.dryrun) return 'dry';
+  if (res && res.ok === true) return res.data && res.data.status === 'done' ? 'ok' : 'unknown';
   const code = res && res.error;
-  if (typeof code !== 'string' || !/^[a-z_]+$/.test(code)) return 'unknown';
-  return code === 'unauthorized' ? 'auth' : 'fail';
+  if (code === 'unauthorized') return 'auth';
+  return MARK_REJECTED.indexOf(code) !== -1 ? 'fail' : 'unknown';
 }
 /**
  * 依序（不平行）逐筆送，每筆只送一次。登入失效、結果不明、試跑、或 onStep(i) 回 false（畫面已離開）→ 後面的不送（unsent）。
