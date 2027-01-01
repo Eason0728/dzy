@@ -96,7 +96,7 @@ OVERFLOW_JS = """() => {
   const bad = [];
   document.querySelectorAll('[data-role="view-content"] input, [data-role="view-content"] select, [data-role="view-content"] textarea, [data-role="view-content"] button, [data-role="view-content"] dd, [data-role="view-content"] .apv-st-t, [data-role="view-content"] .apv-st-s').forEach((e) => {
     const r = e.getBoundingClientRect();
-    if (!r.width || e.closest('[hidden]') || e.closest('.table-wrap')) return;
+    if (!r.width || e.closest('[hidden]') || e.closest('.table-wrap') || e.closest('.apl-tagrow')) return;   // .apl-tagrow＝手機版篩選列，本來就左右滑
     if (r.right > w + 1 || r.left < -1) bad.push((e.id || e.className || e.tagName) + ' ' + Math.round(r.left) + '-' + Math.round(r.right));
   });
   return { scroll: document.documentElement.scrollWidth, width: window.innerWidth, bad: bad.slice(0, 6) };
