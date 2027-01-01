@@ -96,6 +96,6 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 
 個人代墊 `apvSubmit`：同一人＋同一個 `client_id` 但內容不同 → `{ok:false, error:'duplicate_mismatch', message, id}`，不寫入；`payload.sent_files`（選填）只供這個比對。規則見 `adv-cost-unit.md` 第 7 節。
 
-單位請款比照個人代墊（2027-01-02）：`body.cost_unit`、`body.category_note`、`payload.batch`、`apvRoutePreview` 的 `cost_unit`、`apvCostUnits.data.unitpay`（能力旗標，含不可選的 `no_acct`）、錯誤 `bad_request`＋`reason:'unit_no_acct'`（歸屬單位沒有有效的單位會計）：形狀見 `unitpay-cost-unit.md` 第 4 節（正本）。
+單位請款比照個人代墊（2027-01-02）：`body.cost_unit`、`body.category_note`、`payload.batch`、`apvRoutePreview` 的 `cost_unit`、`apvCostUnits.data.unitpay`（能力旗標，含不可選的 `no_acct`）、錯誤 `bad_request`＋`reason:'unit_no_acct'`（歸屬單位沒有有效的單位會計）、`reason:'cost_unit_not_sent'`（原單歸別單位、再送沒帶）、送單與再送回應的 `charge_unit`（實際歸屬單位）：形狀見 `unitpay-cost-unit.md` 第 4 節（正本）。
 
 單位請款、人事異動、差旅餐費同樣的情形，只有開關 `APV_DUP_CHECK_TYPES` 列到的單種才擋（多帶原單 `status`）；`payload.retry: true` 回原單時多回 `data.existing: true`，而且這次內容真的跟第 1 版比過相同時（含個人代墊）再多回 `data.compared: true`。規則見 `adv-cost-unit.md` 第 13 節。
