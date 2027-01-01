@@ -33,6 +33,10 @@
  * 確認視窗與呼叫不變）、「建立合約」改成工具列藍色按鈕（開原本的建單表單，欄位與送出不變）。
  * 後端 action、payload、權限判斷全部沿用；沒有宿舍欄位可分組，所以不做宿舍下拉與分組。
  *
+ * 【到期提示】後端每日檢查會把期滿且沒標記終止的合約 term_no 改成「不定期」（月租制，不用重簽），
+ * 系統沒有「續約」這個動作。所以不定期的合約只顯示「月租制」、不看 term_end、不算 30 天內到期；
+ * 快到期的提示是「不退租就自動轉月租」（已標記終止的是提醒開點交單）。
+ *
  * 【權限】終止按鈕只有 ctx.can('dorm.write') 為真才畫出來；只有 dorm.read 的唯讀者
  * （spec §4.2：dorm.read＝看合約清單、dorm.write＝建單、發連結、點交、終止）完全看不到
  * 這顆按鈕，不是畫出來但 disabled——避免「看得到按不動」的困惑，也避免唯讀者被引導去
@@ -93,11 +97,16 @@ function statusTagClass(status) {
   return 'tag';
 }
 
+/** 不定期（月租制）：term_no 以「不定期」開頭（後端每日檢查同一判法）。index.js 共用。 */
+export function isIndefinite(termNo) {
+  return String(termNo || '').indexOf('不定期') === 0;
+}
+
 /** 期別顯示：'不定期...' 開頭顯示「不定期（月租）」，否則「第 N 期」（同 admin.html）。 */
 function termNoLabel(termNo) {
   const s = termNo === undefined || termNo === null ? '' : String(termNo);
   if (!s) return '';
-  return s.indexOf('不定期') === 0 ? '不定期（月租）' : '第 ' + s + ' 期';
+  return isIndefinite(s) ? '不定期（月租）' : '第 ' + s + ' 期';
 }
 
 /** 房間／床位顯示：優先用後端算好的 room_bed_display，沒有就自己組（同 admin.html）。 */
@@ -106,9 +115,9 @@ function roomBedLabel(c) {
   return [c.room, c.bed].filter((v) => v).join(' ');
 }
 
-/** 是否「30 日內到期」：狀態在住、term_end 是合法字串、落在今天～30 天後之間（含）。 */
+/** 是否「30 日內到期」：狀態在住、不是不定期、term_end 是合法字串、落在今天～30 天後之間（含）。 */
 function isDueSoon(c, todayStr, cutoffStr) {
-  return !!c && c.status === '在住' &&
+  return !!c && c.status === '在住' && !isIndefinite(c.term_no) &&
     typeof c.term_end === 'string' &&
     c.term_end >= todayStr && c.term_end <= cutoffStr;
 }
@@ -292,13 +301,19 @@ export function mountList(root, ctx) {
     const td = el('td', { class: 'dl-c-left' });
     if (c.status === '在住') {
       const d = daysLeft(ctx, c, todayStr);
-      if (d === null) td.appendChild(el('span', { text: '—' }));
+      if (isIndefinite(c.term_no)) {
+        td.appendChild(el('span', { class: 'tag', text: '月租制' }));
+        if (c.terminate_flag) td.appendChild(el('div', { class: 'dl-sub', text: '搬走時開點交單' }));
+      } else if (d === null) td.appendChild(el('span', { text: '—' }));
       else if (d < 0) {
-        td.appendChild(el('span', { class: 'tag tag-danger', text: '已過期 ' + (-d) + ' 天' }));
-        td.appendChild(el('div', { class: 'dl-sub', text: '請續約或辦點交' }));
+        // 沒標記終止的期滿合約，只會在後端每日檢查跑到之前短暫出現
+        td.appendChild(el('span', c.terminate_flag
+          ? { class: 'tag tag-danger', text: '已過期 ' + (-d) + ' 天' }
+          : { class: 'tag tag-warn', text: '已期滿' }));
+        td.appendChild(el('div', { class: 'dl-sub', text: c.terminate_flag ? '請開點交單' : '系統會自動轉月租' }));
       } else if (d <= 30) {
         td.appendChild(el('span', { class: 'tag tag-warn dorm-due-soon', text: d === 0 ? '今天到期' : '剩 ' + d + ' 天' }));
-        td.appendChild(el('div', { class: 'dl-sub', text: '到期前要續約或點交' }));
+        td.appendChild(el('div', { class: 'dl-sub', text: c.terminate_flag ? '到期請開點交單' : '不退租就自動轉月租' }));
       } else {
         td.appendChild(el('span', { text: '剩 ' + d + ' 天' }));
       }
