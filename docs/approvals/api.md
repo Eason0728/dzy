@@ -9,8 +9,8 @@
 Form = {
   id, type, status, rev, step, sender:{emp,name,unit_name}, subject?:{emp,name},
   amount, body, files:[FileRef], route: Route, handler_dept, created_at, updated_at,
-  stuck: boolean,            // signing/handling 超過 72h、exception 當天即 true；例外：advance 的 handling 看 remit_due（到期日當天過完還沒匯才 true）
-  remit_due?: 'YYYY-MM-DD',  // 只有 type=advance 且 status=handling 才有：匯款到期日＝這一版送出月份（台北）的次月 10 日。畫面到期前顯示「預計 M/10 匯款」
+  stuck: boolean,            // signing/handling 超過 72h、exception 當天即 true；例外：advance、unitpay 的 handling 看 remit_due（到期日當天過完還沒匯才 true；沒有 remit_due 照舊 72h）
+  remit_due?: 'YYYY-MM-DD',  // 只有 status=handling 才有：advance＝這一版送出月份（台北）的次月 10 日；unitpay（2027-01-02）＝希望付款日，空白或壞值就沒有這欄。畫面到期前顯示「預計 M/D 匯款」
   can: { decide, sign, resubmit, withdraw, handle, reassign, void }   // 伺服器算好，前端只拿來顯示按鈕
 }
 Route = { v:1, thr_ver, row:{seq,max,role}|null, steps:[Step], handler }
@@ -60,7 +60,7 @@ personnel: {kind:'leave'|'transfer'|'raise', effective, from:{unit,title,pay?}, 
             // 離職：對象已開通 → 只能本人線上簽名，帶 paper_files 回 bad_request「對象已開通帳號，請改用線上簽名」；對象未開通 → 附 1～2 張紙本簽名照
 ```
 category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、transport 交通、supplies 文具耗材、other 其他。
-個人代墊（advance）可另帶選填 `category_note`（2026-12-15）：自訂類別名稱。只有 `type=advance` 且 `category='other'` 才收；去頭尾空白、連續空白與換行併成一個空白，最多 20 字（以字元計），含控制字元、零寬或雙向控制字元、或跟內部代碼（repair、other…）同字 → `bad_request`；空字串＝沒有自訂（存成原本的「其他」）。名稱跟既有中文名相同（例「交通」）→ 後端直接把 `category` 記成 `transport`、不存 `category_note`。其他種類、其他類別帶了這欄一律忽略、不存。損益科目仍照 `category`（other→A107）。顯示名稱＝有 `category_note` 就用它，否則照上面的中文名（匯款清單、匯出、月底清單的 `category` 欄都回這個顯示名）。
+個人代墊（advance）、單位請款（unitpay，2027-01-02 起）可另帶選填 `category_note`（2026-12-15）：自訂類別名稱。只有這兩種單且 `category='other'` 才收；去頭尾空白、連續空白與換行併成一個空白，最多 20 字（以字元計），含控制字元、零寬或雙向控制字元、或跟內部代碼（repair、other…）同字 → `bad_request`；空字串＝沒有自訂（存成原本的「其他」）。名稱跟既有中文名相同（例「交通」）→ 後端直接把 `category` 記成 `transport`、不存 `category_note`。其他種類、其他類別帶了這欄一律忽略、不存。損益科目仍照 `category`（other→A107）。顯示名稱＝有 `category_note` 就用它，否則照上面的中文名（匯款清單、匯出、月底清單的 `category` 欄都回這個顯示名）。
 
 ## 照片路由（jobs.js；body ≤256 KB）
 | 路徑 | body | 回 |
@@ -95,5 +95,7 @@ category 中文：repair 設備維修、food 食材臨時採購、misc 雜支、
 個人代墊費用歸屬單位（2026-12-28，開關 `APV_ADV_COST_UNIT_ON`）：`apvCostUnits`、`body.cost_unit`、`Form.cost_unit`、匯款清單列的 `sender_unit`／`cost_brand_name`、月底清單的 `cost_unit`／`by_unit`、`apvExport` 的 `cost_unit_name`（「品牌・單位」）：形狀見 `adv-cost-unit.md` 第 5、6 節（正本）。
 
 個人代墊 `apvSubmit`：同一人＋同一個 `client_id` 但內容不同 → `{ok:false, error:'duplicate_mismatch', message, id}`，不寫入；`payload.sent_files`（選填）只供這個比對。規則見 `adv-cost-unit.md` 第 7 節。
+
+單位請款比照個人代墊（2027-01-02）：`body.cost_unit`、`body.category_note`、`payload.batch`、`apvRoutePreview` 的 `cost_unit`、`apvCostUnits.data.unitpay`（能力旗標）：形狀見 `unitpay-cost-unit.md` 第 4 節（正本）。
 
 單位請款、人事異動、差旅餐費同樣的情形，只有開關 `APV_DUP_CHECK_TYPES` 列到的單種才擋（多帶原單 `status`）；`payload.retry: true` 回原單時多回 `data.existing: true`，而且這次內容真的跟第 1 版比過相同時（含個人代墊）再多回 `data.compared: true`。規則見 `adv-cost-unit.md` 第 13 節。
