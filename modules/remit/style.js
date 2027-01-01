@@ -126,6 +126,13 @@ const NEW_CSS = `
 .rmx-tbl td.c-act{width:1%;white-space:nowrap}
 .rmx-acts{display:flex;align-items:center;justify-content:flex-end;gap:4px}
 .rmx-main{height:34px;padding:0 12px;white-space:nowrap}
+.rmx-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid ${H}}
+.rmx-pick .rmx-pick-sum{flex:1 1 auto;font-weight:700;font-variant-numeric:tabular-nums}
+.rmx-pick .btn{min-height:44px}
+.rmx-pick.is-none .rmx-pick-sum,.rmx-pick.is-none .btn{visibility:hidden}
+.rmx-tbl th.c-pick,.rmx-tbl td.c-pick{width:1%;padding-left:6px;padding-right:0}
+.rmx-pk{display:flex;align-items:center;justify-content:center;min-width:36px;min-height:40px;cursor:pointer}
+.rmx-pk input{margin:0;width:18px;height:18px}
 .rmx-note{margin:0;padding:10px 14px;font-size:calc(13px * var(--fz));color:var(--muted);border-top:1px solid ${H}}
 .rmx-empty{padding:40px 16px;text-align:center;color:var(--muted);margin:0}
 .rmx-load{padding:28px 16px;text-align:center;color:var(--muted)}
@@ -193,6 +200,10 @@ const NEW_CSS = `
   .rmx-tbl tr.rmx-r td.c-st{display:block;grid-area:st;text-align:right}
   .rmx-tbl tr.rmx-r td.c-st .rmx-dk,.rmx-tbl tr.rmx-r td.c-st .rmx-n2,.rmx-tbl tr.rmx-r td.c-st .remit-pnl{display:none}
   .rmx-tbl tr.rmx-r td.c-mpnl{display:block;grid-column:1 / -1;font-size:calc(12.5px * var(--fz-tbl))}
+  .rmx-pick .btn{flex:1 1 100%}
+  .rmx-tbl tr.rmx-r.has-pick{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"pick name amt" "pick sub st";padding-left:4px}
+  .rmx-tbl tr.rmx-r td.c-pick{display:flex;grid-area:pick;align-self:stretch;width:auto}
+  .rmx-pk{flex:1 1 0;min-width:44px;min-height:44px}
   .rmx-note{display:none}
   .rmx-mob{display:inline-block}
   .rmx-tbl tr.rmx-r td.c-st .tag{margin:0}

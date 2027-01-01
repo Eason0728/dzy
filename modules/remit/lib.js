@@ -223,6 +223,38 @@ export function checkPaidDate(date, today) {
   return '';
 }
 
+// ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──
+/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填 */
+export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount; }
+/**
+ * 一筆標記的結果：ok｜dry（試跑）｜fail（後端明確拒絕，沒寫入）｜auth（登入失效，沒寫入）｜unknown（逾時、斷線、回應看不懂：可能寫了也可能沒寫）。
+ * 後端的拒絕一律是小寫英文代碼（conflict、forbidden…）；api.js 的逾時／斷線與後端例外是整句話。
+ */
+export function markOutcome(res) {
+  if (res && res.ok) return res.dryrun ? 'dry' : 'ok';
+  const code = res && res.error;
+  if (typeof code !== 'string' || !/^[a-z_]+$/.test(code)) return 'unknown';
+  return code === 'unauthorized' ? 'auth' : 'fail';
+}
+/**
+ * 依序（不平行）逐筆送，每筆只送一次。登入失效、結果不明、試跑、或 onStep(i) 回 false（畫面已離開）→ 後面的不送（unsent）。
+ * 回 [{ row, kind, res }]，順序同 rows。
+ */
+export async function markBatch(rows, send, onStep) {
+  const out = [];
+  let stop = false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (stop || (onStep && onStep(i) === false)) { stop = true; out.push({ row, kind: 'unsent' }); continue; }
+    let res = null;
+    try { res = await send(row); } catch (e) { res = null; }
+    const kind = markOutcome(res);
+    out.push({ row, kind, res });
+    stop = kind === 'auth' || kind === 'unknown' || kind === 'dry';
+  }
+  return out;
+}
+
 /** 廠商帳戶表單檢查（與後端 Approvals.gs apvVendorClean_ 同一套規則）：回錯誤文字或 ''。只有廠商名稱必填；其他欄位沒填不檢查、有填才檢查格式 */
 export function checkVendor(v) {
   const s = (x) => String(x === undefined || x === null ? '' : x).trim();
