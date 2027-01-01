@@ -111,6 +111,8 @@ const NEW_CSS = `
 .rmx-tbl .rmx-r:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .rmx-tbl .rmx-r.is-off td{color:var(--muted)}
 .rmx-tbl .rmx-r.is-off td:not(.c-act){opacity:.62}
+.rmx-tbl td.c-desc{min-width:8em}
+.rmx-nw{white-space:nowrap}
 .rmx-n1{font-weight:700;overflow-wrap:anywhere}
 .rmx-n2{font-size:calc(13px * var(--fz-tbl));color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 .rmx-bank{font-size:calc(12.5px * var(--fz-tbl));color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
@@ -165,6 +167,43 @@ const NEW_CSS = `
   .rmx-tbl th.c-src,.rmx-tbl td.c-src{padding-left:6px;padding-right:6px;white-space:normal}
   .rmx-tbl td.c-src .rmx-srct{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;line-height:1.35;text-wrap:balance}
 }
+/* 861–1439：比改版前多兩欄，有「狀態」欄（已匯款）時會塞不下 → 欄距收窄、匯款日與損益說明可以折行 */
+@media (min-width:861px) and (max-width:1439px){
+  .rmx-tbl td,.rmx-tbl th{padding-left:8px;padding-right:8px}
+  .rmx-tbl td.c-st .tag-ok{display:inline-block;white-space:normal;text-align:center;border-radius:8px}   /* 「已匯款」與日期可分兩行；日期不拆（.rmx-nw） */
+  .rmx-tbl td.c-st .remit-pnl{max-width:9em}
+  .rmx-tbl:not(.no-st) .rmx-acts{flex-direction:column;align-items:flex-end;gap:2px}
+}
+@media (min-width:1181px){.rmx-tbl .rmx-bank b{white-space:nowrap}}
+/* 861–1180（側欄還在、表格框只剩 550～860px）：年份自己一行、「希望付款日」可折行、主按鈕與「⋯」上下排，保住金額與按鈕 */
+@media (min-width:861px) and (max-width:1180px){
+  .rmx-tbl td,.rmx-tbl th{padding-left:4px;padding-right:4px}
+  .rmx-tbl th.c-src,.rmx-tbl td.c-src{padding-left:3px;padding-right:3px}
+  .rmx-tbl th{white-space:normal;min-width:calc(2.2em + 8px)}   /* 表頭最多折成兩行，不會一字一行 */
+  .rmx-tbl th.c-pick{min-width:0}
+  .rmx-tbl th.num{white-space:nowrap}
+  .rmx-pk{min-width:28px}
+  .rmx-y{display:block;font-size:calc(12px * var(--fz-tbl));font-weight:400;color:var(--muted)}
+  .rmx-tbl td.c-pay .rmx-n2{white-space:normal;width:3.2em;font-size:calc(11px * var(--fz-tbl));line-height:1.35}
+  .rmx-tbl td.c-desc{min-width:5.5em}
+  .rmx-tbl td.c-main{min-width:8.5em}
+  .rmx-acts{flex-direction:column;align-items:flex-end;gap:2px}
+  .rmx-main{padding:0 6px;font-size:calc(13.5px * var(--fz-tbl))}
+  /* 表格框仍放不下時（特大字、看已匯款）只有表格左右捲，按鈕固定在右緣；選單打開的那格要蓋在其他列上面 */
+  .rmx-tbl .rmx-r td.c-act{position:sticky;right:0;z-index:1;background:var(--card)}
+  .rmx-tbl .rmx-r:hover td.c-act{background:var(--bg)}
+  .rmx-tbl .rmx-r td.c-act:has([aria-expanded="true"]){z-index:3}
+}
+@media (min-width:861px) and (max-width:960px){
+  .rmx-tbl{font-size:calc(13.5px * var(--fz-tbl))}
+  .rmx-tbl td.c-main{min-width:7.5em}
+  .rmx-tbl td.c-desc{min-width:5em}
+  .rmx-tbl th.c-pick,.rmx-tbl td.c-pick{padding-left:2px}
+  .rmx-tbl td.c-amt .tag,.rmx-tbl td.c-src .tag{padding-left:3px;padding-right:3px}
+  .rmx-tbl td.c-st .tag-ok{padding-left:2px;padding-right:2px}
+  .rmx-tbl td.c-st .tag-warn{padding-left:4px;padding-right:4px}
+  .rmx-tbl td.c-st{padding-left:3px;padding-right:3px}
+}
 @media (max-width:860px){
   .rmx-bar{gap:8px}
   .rmx-searchw{flex:1 1 100%;width:100%}
@@ -190,18 +229,20 @@ const NEW_CSS = `
   .rmx-tbl thead{display:none}
   .rmx-tbl tr{display:block}
   .rmx-tbl tr.rmx-sg td{display:block}
-  .rmx-tbl tr.rmx-r{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name amt" "sub st";gap:3px 10px;align-items:center;padding:11px 14px;border-top:1px solid ${H};cursor:pointer}
+  .rmx-tbl tr.rmx-r{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name amt" "desc desc" "sub st";gap:3px 10px;align-items:center;padding:11px 14px;border-top:1px solid ${H};cursor:pointer}
   .rmx-tbl tbody tr:first-child{border-top:0}
   .rmx-tbl tr.rmx-r td{display:none;padding:0;border:0}
   .rmx-tbl tr.rmx-r td.c-main{display:block;grid-area:name}
   .rmx-tbl tr.rmx-r td.c-main .rmx-dk{display:none}
+  .rmx-tbl tr.rmx-r td.c-desc{display:block;grid-area:desc;min-width:0}
+  .rmx-tbl tr.rmx-r td.c-desc .rmx-dk{display:none}
   .rmx-tbl tr.rmx-r td.c-amt{display:block;grid-area:amt;font-weight:700;text-align:right}
   .rmx-tbl tr.rmx-r td.c-msub{display:block;grid-area:sub;font-size:calc(13px * var(--fz-tbl));color:var(--muted);overflow-wrap:anywhere}
   .rmx-tbl tr.rmx-r td.c-st{display:block;grid-area:st;text-align:right}
   .rmx-tbl tr.rmx-r td.c-st .rmx-dk,.rmx-tbl tr.rmx-r td.c-st .rmx-n2,.rmx-tbl tr.rmx-r td.c-st .remit-pnl{display:none}
   .rmx-tbl tr.rmx-r td.c-mpnl{display:block;grid-column:1 / -1;font-size:calc(12.5px * var(--fz-tbl))}
   .rmx-pick .btn{flex:1 1 100%}
-  .rmx-tbl tr.rmx-r.has-pick{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"pick name amt" "pick sub st";padding-left:4px}
+  .rmx-tbl tr.rmx-r.has-pick{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"pick name amt" "pick desc desc" "pick sub st";padding-left:4px}
   .rmx-tbl tr.rmx-r td.c-pick{display:flex;grid-area:pick;align-self:stretch;width:auto}
   .rmx-pk{flex:1 1 0;min-width:44px;min-height:44px}
   .rmx-note{display:none}

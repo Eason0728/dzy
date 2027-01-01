@@ -231,7 +231,7 @@ class M(MockBackend):
             if r.get('need_amount'):
                 return {'ok': False, 'error': 'need_amount'}
             paid(r, payload.get('paid_date') or TODAY)
-            return {'ok': True, 'data': {'id': r['id']}}
+            return {'ok': True, 'data': {'status': 'done', 'id': r['id']}}
         if action == 'apvRemitUnmark':
             r = by_id.get(payload.get('id'))
             if not r:

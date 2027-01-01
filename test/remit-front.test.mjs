@@ -67,7 +67,7 @@ ok(brandRow({ unit: 'mzt-gf' }).unit_name === '墨竹亭・新竹光復', '沒�
 ok(brandRow(gfRow).unit_name === '小辛辣・新竹光復', '已帶品牌的再套一次不重複');
 const plain = [['mzt-js', '新竹金山'], ['yiwu-js', '新竹金山'], ['mzt-lzl', '台北六張犁'], ['ck', '中央工廠（央廚）']].map((x) => ({ unit: x[0], unit_name: x[1] }));
 ok(plain.every((r) => brandRow(r) === r), '兩家新竹金山與其他單位原樣不動');
-ok(toCsv([gfRow]).split('\r\n')[1].split(',')[2] === '小辛辣・新竹光復', 'CSV 單位欄帶品牌');
+ok(toCsv([gfRow]).split('\r\n')[1].split(',')[3] === '小辛辣・新竹光復', 'CSV 單位欄帶品牌');
 const proxy = brandRow({ id: 'G2', unit: 'mala-gf', unit_name: '新竹光復', sender_unit: { unit: 'mzt-gf', unit_name: '新竹光復', brand_name: '墨竹亭' }, cost_brand_name: '麻的小辛辣' });
 ok(senderUnitText(proxy) === '送件人單位：墨竹亭・新竹光復（替 麻的小辛辣・新竹光復 代墊）', '代墊文字照舊，品牌不重複', senderUnitText(proxy));
 

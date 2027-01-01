@@ -12,7 +12,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, expenseDate, payDate } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
@@ -63,7 +63,7 @@ export function mountList(el, ctx) {
     const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     const groups = GROUP_BY.map(([id, label]) => `<button type="button" class="rmx-segb" data-group="${id}" aria-pressed="${groupBy === id}">${esc(label)}</button>`).join('');
     return `<div class="rmx-bar" data-role="remit-bar">
-        ${searchHtml(esc, 'remit-q', q, '找對象、說明、金額')}
+        ${searchHtml(esc, 'remit-q', q, '找對象、請款名稱、金額')}
         <span class="rmx-selw is-unit"><select class="rmx-sel is-unit" id="remit-unit" data-role="unit" aria-label="單位"${unitOpts ? '' : ' disabled'}>${unitOpts || '<option>目前沒有款項</option>'}</select></span>
         <span class="rmx-chk"><input type="checkbox" id="remit-mine" data-role="mine"${mineOnly ? ' checked' : ''}><label for="remit-mine">只看我負責的單位</label></span>
         <span class="rmx-seg">${chip('pending', `待出帳 ${pendN}`)}${chip('paid', '已匯款')}${chip('all', '全部')}</span>
@@ -91,15 +91,15 @@ export function mountList(el, ctx) {
     if (r.state === 'pending' && r.extra) {
       if (r.need_amount) {
         if (r.can_manage) main = { act: 'fill', text: '填金額' };
-      } else main = { act: 'mark', text: '標記已匯款' };   // 沒有帳號也能標記（2026-12-09 主管）；「還沒設定帳戶」字樣照留
+      } else if (!r.marked) main = { act: 'mark', text: '標記已匯款' };   // 沒有帳號也能標記（2026-12-09 主管）；「還沒設定帳戶」字樣照留
       add('detail', '明細');
       if (r.can_manage) {
         add('edit', '修改');
         if (r.kind === 'recur') add('skip', '本月跳過'); else add('delete', '刪除', true);
       }
     } else if (r.state === 'pending') {
-      if (!r.self_pay && !r.bank) { main = { act: 'set-bank', text: '設定帳戶' }; add('mark', '標記已匯款'); }   // 沒有帳號也能標記（2026-12-09 主管）
-      else main = { act: 'mark', text: '標記已匯款' };
+      if (!r.self_pay && !r.bank) { main = { act: 'set-bank', text: '設定帳戶' }; if (!r.marked) add('mark', '標記已匯款'); }   // 沒有帳號也能標記（2026-12-09 主管）
+      else if (!r.marked) main = { act: 'mark', text: '標記已匯款' };
       add('detail', '明細');
     } else {
       add('detail', '明細');
@@ -125,19 +125,26 @@ export function mountList(el, ctx) {
     const mainBtn = main ? `<button type="button" class="btn btn-secondary rmx-main" data-act="${main.act}" ${idAttr}>${esc(main.text)}</button>` : '';
     const menu = menuHtml(esc, '更多動作', items.map((it) => ({ text: it.text, attrs: `data-act="${it.act}" ${idAttr}`, danger: it.danger })));
     const status = r.state === 'paid'
-      ? `<span class="tag tag-ok">已匯款 ${esc((r.paid && r.paid.date) || '')}</span>${r.paid && r.paid.by_name ? `<div class="rmx-n2">${esc(r.paid.by_name)}</div>` : ''}${pnlLineHtml(r, esc)}`
+      ? `<span class="tag tag-ok">已匯款 <span class="rmx-nw">${esc((r.paid && r.paid.date) || '')}</span></span>${r.paid && r.paid.by_name ? `<div class="rmx-n2">${esc(r.paid.by_name)}</div>` : ''}${pnlLineHtml(r, esc)}`
       : `<span class="tag tag-warn">待出帳</span>${od ? `<span class="rmx-pill is-bad rmx-mob">過 ${od} 天</span>` : ''}`;
     const noAcct = !r.self_pay && !r.bank ? `<span class="rmx-pill is-warn" data-role="no-acct">${r.extra && r.vendor_inactive ? '廠商帳戶已停用' : '還沒設定帳戶'}</span>` : '';
     const odPill = od ? `<span class="rmx-pill is-bad rmx-dk" data-role="overdue" title="${r.extra ? '已過付款日' : '已過希望付款日'}">過 ${od} 天</span>` : '';
-    const dateShort = r.date ? r.date.slice(5).replace('-', '/') : '';
+    const md = (d) => d.slice(5).replace('-', '/');
+    const ymd = (d) => (d ? `<span class="rmx-y">${esc(d.slice(0, 5))}</span>${esc(d.slice(5))}` : '—');   // 中寬度：年份自己一行，欄位才不會被日期撐寬
+    const ed = expenseDate(r);
+    const pd = payDate(r);
+    const dateShort = ed ? `費用 ${md(ed)}` : pd ? `付款 ${md(pd)}` : '';   // 手機只有一行：寫明是哪一種日期
+    const own = r.own ? '<span class="rmx-pill rmx-dk">本人的單</span>' : '';
     const sender = senderUnitText(r);   // 只有替別的單位代墊的列才有字
     const msub = [dateShort, r.unit_name, r.extra ? SRC_TEXT[r.kind] || '' : r.type_name, sender].filter(Boolean).join('・');
     const badPnl = r.state === 'paid' && r.pnl_text && /^(finalized|failed|no_store)$/.test(r.pnl_state || '') ? `<td class="c-mpnl"><span class="rmx-mpnl">${esc(r.pnl_text)}</span></td>` : '';
     const box = pickable(r) ? `<label class="rmx-pk"><input type="checkbox" data-role="pick" ${idAttr}${picked.has(r.id) ? ' checked' : ''}${progress ? ' disabled' : ''} aria-label="勾選 ${esc(r.payee)} ${esc(money(r.amount))} 元"></label>` : '';
     return `<tr data-role="remit-row" data-id="${esc(r.id)}" data-state="${esc(r.state)}" class="rmx-r${showPick ? ' has-pick' : ''}">
       ${showPick ? `<td class="c-pick">${box}</td>` : ''}
-      <td class="nw c-date" data-label="${esc(r.date_label)}"><span class="${od ? 'rmx-due' : ''}">${esc(r.date || '—')}</span><div class="rmx-n2">${esc(r.date_label)}${r.own ? '・本人的單' : ''}</div></td>
-      <td class="c-main" data-label="對象"><div class="rmx-n1">${esc(r.payee)}${odPill}${noAcct}</div><div class="rmx-n2 rmx-dk">${esc(r.desc)}${r.category ? `　${esc(r.category)}` : ''}</div>${sender ? `<div class="rmx-n2 rmx-dk" data-role="sender-unit">${esc(sender)}</div>` : ''}<div class="rmx-bank rmx-dk">${bankLine(r)}</div></td>
+      <td class="nw c-date c-exp" data-label="費用日期">${ymd(ed)}</td>
+      <td class="nw c-date c-pay" data-label="付款日"><span class="${od ? 'rmx-due' : ''}">${ymd(pd)}</span>${pd && r.date_label !== '付款日' ? `<div class="rmx-n2">${esc(r.date_label)}</div>` : ''}</td>
+      <td class="c-main" data-label="對象"><div class="rmx-n1">${esc(r.payee)}${odPill}${noAcct}${own}</div>${sender ? `<div class="rmx-n2 rmx-dk" data-role="sender-unit">${esc(sender)}</div>` : ''}<div class="rmx-bank rmx-dk">${bankLine(r)}</div></td>
+      <td class="c-desc" data-label="請款名稱"><div data-role="desc">${esc(r.desc || '—')}</div>${r.category ? `<div class="rmx-n2 rmx-dk">${esc(r.category)}</div>` : ''}</td>
       <td class="nw c-src" data-label="來源"><span class="rmx-srct" title="${esc(r.type_name)}">${r.extra ? `<span class="tag tag-info" data-role="kind" title="${esc(r.type_name)}">${esc(KIND_TAG[r.kind] || '')}</span>` : esc(r.type_name)}</span></td>
       <td class="num c-amt" data-label="金額" data-role="amount">${r.need_amount ? '<span class="tag tag-warn">待填金額</span>' : esc(money(r.amount))}</td>
       <td class="c-st" data-label="狀態">${status}</td>
@@ -160,7 +167,7 @@ export function mountList(el, ctx) {
     const amtNote = seg.nAmt ? `<span data-role="seg-amt-pending">（${esc(needAmountNote(seg.nAmt))}）</span>` : '';
     const hint = !grouped && seg.key === 'nodate' ? `<span class="rmx-sgh" data-role="seg-hint">${esc(NODATE_HINT)}</span>` : '';
     const sum = grouped ? `・${esc(groupSumText(seg))}` : `　${seg.n} 筆・合計 ${esc(money(seg.total))} 元`;
-    return `<tr class="rmx-sg${!grouped && seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${esc(seg.key)}"><td colspan="${(showSt ? 6 : 5) + (showPick ? 1 : 0)}"><span data-role="seg-label">${esc(seg.label)}</span>${sum}${amtNote}${hint}</td></tr>`;
+    return `<tr class="rmx-sg${!grouped && seg.key === 'overdue' ? ' is-overdue' : ''}" data-role="remit-seg" data-seg="${esc(seg.key)}"><td colspan="${(showSt ? 8 : 7) + (showPick ? 1 : 0)}"><span data-role="seg-label">${esc(seg.label)}</span>${sum}${amtNote}${hint}</td></tr>`;
   }
 
   /** 清單上方的勾選列：全選＝目前畫面上可勾的列；沒勾任何一筆時只看得到「全選」（右邊留白不跳版） */
@@ -217,7 +224,7 @@ export function mountList(el, ctx) {
     const can = rows.filter(pickable);
     showPick = can.length > 0;
     const body = rows.length
-      ? `<div class="rmx-card">${pickBarHtml(can)}<div class="rmx-scroll"><table class="rmx-tbl${showSt ? '' : ' no-st'}" data-role="remit-table"><thead><tr>${showPick ? '<th class="c-pick"></th>' : ''}<th>付款日</th><th>收款對象</th><th class="c-src">來源</th><th class="num">金額</th><th class="c-st">狀態</th><th></th></tr></thead>
+      ? `<div class="rmx-card">${pickBarHtml(can)}<div class="rmx-scroll"><table class="rmx-tbl${showSt ? '' : ' no-st'}" data-role="remit-table"><thead><tr>${showPick ? '<th class="c-pick"></th>' : ''}<th>費用日期</th><th>付款日</th><th>收款對象</th><th>請款名稱</th><th class="c-src">來源</th><th class="num">金額</th><th class="c-st">狀態</th><th></th></tr></thead>
          <tbody>${segs.map((g) => segHtml(g) + g.rows.map(rowHtml).join('')).join('')}</tbody></table></div>
          <p class="rmx-note">「⋯」裡面是這一列其餘的動作：明細、修改、本月跳過、刪除、取消已匯款。</p></div>`
       : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
@@ -264,6 +271,9 @@ export function mountList(el, ctx) {
 
   const findRow = (id) => brandRow(((data && data.rows) || []).find((x) => x.id === id));
 
+  /** 標記成功的列先在手上的資料記下來，不能再勾、再標：重讀成功換掉整份資料就沒了；重讀失敗就一直留著 */
+  function lockMarked(ids) { ((data && data.rows) || []).forEach((x) => { if (ids.indexOf(x.id) !== -1) x.marked = true; }); }
+
   async function onMark(r) {
     const box = domOf(`<div class="stack">
       <p>${esc(r.payee)}　NT$ ${esc(money(r.amount))}</p>
@@ -283,6 +293,8 @@ export function mountList(el, ctx) {
     if (!res || !res.ok) { ctx.ui.toast(errText(res), 'danger'); if (res && res.error === 'conflict') load(); return; }
     if (res.dryrun) { ctx.ui.toast('試跑模式，未真的寫入', 'info'); return; }
     ctx.ui.toast('已標記匯款，這張單結案了', 'ok');
+    lockMarked([r.id]);
+    render();
     load();
   }
 
@@ -334,6 +346,7 @@ export function mountList(el, ctx) {
     progress = '';
     if (results[0].kind === 'dry') { ctx.ui.toast('試跑模式，未真的寫入', 'info'); if (alive) render(); return; }
     picked.clear();
+    lockMarked(results.filter((x) => x.kind === 'ok').map((x) => x.row.id));
     if (alive) { render(); load(); }
     await batchResult(results);
   }
@@ -347,7 +360,7 @@ export function mountList(el, ctx) {
       .filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n} 筆`).join('、');
     const box = domOf(`<div class="stack" data-role="batch-result">
       <p>成功 ${done.length} 筆，合計 NT$ ${esc(money(totalOf(done.map((x) => x.row))))}${counts ? `；${esc(counts)}` : ''}</p>
-      ${rest.length ? `<ul class="remit-log">${rest.map((x) => `<li data-kind="${x.kind}">${esc(x.row.payee)}　NT$ ${esc(money(x.row.amount))}　${esc(why[x.kind](x))}</li>`).join('')}</ul>` : ''}</div>`);
+      ${rest.length ? `<ul class="remit-log">${rest.map((x) => `<li data-kind="${x.kind}">${esc(x.row.virtual ? x.row.desc : x.row.id)}　${esc(x.row.payee)}　NT$ ${esc(money(x.row.amount))}　${esc(why[x.kind](x))}</li>`).join('')}</ul>` : ''}</div>`);
     await ctx.ui.dialog({ title: '標記結果', body: box, actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
 
@@ -420,6 +433,8 @@ export function mountList(el, ctx) {
   /** 一個動作代號 → 做那件事（桌面按鈕、「⋯」選單、手機面板共用這一條，送出的請求與確認步驟都在各自的函式裡，跟以前一樣） */
   function runAct(a, r) {
     if (sending && a !== 'detail') { ctx.ui.toast('正在批次標記，請等結果出來', 'warn'); return; }
+    const now = findRow(r.id);   // 手機面板可能是標記成功前開的：看手上最新的那一列
+    if (a === 'mark' && now && now.marked) { ctx.ui.toast('這筆剛標記過，清單更新中', 'warn'); return; }
     if (a === 'mark') onMark(r);
     else if (a === 'unmark') onUnmark(r);
     else if (a === 'detail') onDetail(r);
@@ -440,8 +455,8 @@ export function mountList(el, ctx) {
     const stat = r.state === 'paid' ? `已匯款 ${esc((r.paid && r.paid.date) || '')}${r.paid && r.paid.by_name ? `（${esc(r.paid.by_name)}）` : ''}` : (od ? `待出帳・<span class="bad">已過 ${od} 天</span>` : '待出帳');
     const box = domOf(`<div class="rmx-pn" data-role="remit-panel">
       <div class="big">${r.need_amount ? '待填金額' : `NT$ ${esc(money(r.amount))}`}</div>
-      ${kv(r.date_label || '日期', esc(r.date || '—'))}${kv('單位', esc(r.unit_name))}${r.sender_unit ? kv('代墊', esc(senderUnitText(r))) : ''}${kv('會計', esc(accts))}
-      ${kv('來源', esc(r.extra ? SRC_TEXT[r.kind] || r.type_name : r.type_name))}${r.category ? kv('科目', esc(r.category)) : ''}${r.desc ? kv('說明', esc(r.desc)) : ''}
+      ${kv('請款名稱', esc(r.desc || '—'))}${kv('費用日期', esc(expenseDate(r) || '—'))}${kv(r.date_label === '希望付款日' ? r.date_label : '付款日', esc(payDate(r) || '—'))}${kv('單位', esc(r.unit_name))}${r.sender_unit ? kv('代墊', esc(senderUnitText(r))) : ''}${kv('會計', esc(accts))}
+      ${kv('來源', esc(r.extra ? SRC_TEXT[r.kind] || r.type_name : r.type_name))}${r.category ? kv('科目', esc(r.category)) : ''}
       ${kv('帳戶', esc(acct))}${kv('狀態', stat)}${r.state === 'paid' && r.pnl_text ? kv('損益', `<span class="${/^(finalized|failed|no_store)$/.test(r.pnl_state || '') ? 'bad' : ''}">${esc(r.pnl_text)}</span>`) : ''}</div>`);
     const actions = [];
     if (main) actions.push({ label: main.text, value: main.act, variant: 'primary' });
