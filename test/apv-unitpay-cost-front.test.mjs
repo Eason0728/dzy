@@ -936,7 +936,11 @@ await section(15, '新舊分頁交錯：不假成功、不多開單、草稿不�
     for (const who of first === 'T' ? [T, S] : [S, T]) {
       const s = tabs[who];
       if (who === T) { await fill(s, { vendor: '逾時廠商' }); w.plan.push(mode); await press(s, '逾時廠商'); }
-      else { await fill(s, { vendor: '草稿廠商', amount: '2300', photo: false }); await sleep(420); }
+      else {
+        await fill(s, { vendor: '草稿廠商', amount: '2300', photo: false });
+        if (next === 'S') await sleep(420);   // 分頁要留著：等自動存
+        else { s.stop(); delete tabs[who]; }   // 打完就關：離開畫面立刻存
+      }
     }
     if (next === 'S') { await tabs[S].photo(); await press(tabs[S], '草稿廠商'); }
     if (next === 'T') await press(tabs[T], '逾時廠商');
@@ -945,7 +949,7 @@ await section(15, '新舊分頁交錯：不假成功、不多開單、草稿不�
       x.stop();
       await press(tabs[T], '逾時廠商');
     }
-    tabs.A.stop(); tabs.B.stop();
+    Object.values(tabs).forEach((t) => t.stop());
     for (let i = 0; i < 5; i++) {
       const s = await open(w, 'unitpay');
       if (empty(s)) { s.stop(); break; }
@@ -986,6 +990,13 @@ await section(16, '能力未知：不畫表單、不碰任何草稿；打到一�
     await tick();
     ok(s2.q(F.vendor) && s2.q(F.vendor).value === '新組' && mem.has(KEY1), '重試成功：帶出新版那組', s2.q(F.vendor) && s2.q(F.vendor).value);
     s2.stop();
+  }
+  {   // 回 ok 但內容不完整（沒有 own）：不能當成「沒有旗標」
+    const w = world(); gate(w, { ok: true, data: {} }); seed();
+    const s = await open(w, 'unitpay');
+    await tick();
+    ok(!!s.q('[data-role="cap-fail"]') && !s.q(F.vendor), '回應不完整：視為還不知道，不挑組');
+    s.stop();
   }
   for (const reply of [{ ok: false, error: '不支援的操作' }, { ok: false, error: 'forbidden' }]) {
     const w = world(); gate(w, reply); seed();
