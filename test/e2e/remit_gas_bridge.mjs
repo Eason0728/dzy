@@ -64,7 +64,7 @@ PEOPLE.forEach((p) => { const row = new Array(sb.STF_COL_COUNT).fill(''); const 
 sb.setupApprovals();
 const tok = { admin: sb.issueToken_({ id: 'u001', role: 'admin', node: '' }), DZY901: sb.issueToken_({ id: 'u901', role: 'staff', node: '' }), DZY902: sb.issueToken_({ id: 'u902', role: 'staff', node: '' }),
   DZY903: sb.issueToken_({ id: 'u903', role: 'staff', node: '' }), DZY909: sb.issueToken_({ id: 'u909', role: 'remit', node: '' }), DZY912: sb.issueToken_({ id: 'u912', role: 'remit', node: '' }), DZY921: sb.issueToken_({ id: 'u921', role: 'remit', node: '' }) };
-const WHO = { admin: 'admin', remitacct: 'DZY909', remitview: 'DZY921' };
+const WHO = { admin: 'admin', remitacct: 'DZY909', remitview: 'DZY921', upsender: 'DZY901', upboss: 'DZY903', upfin: 'DZY912' };
 const post = (emp, action, payload) => JSON.parse(sb.doPost({ postData: { contents: JSON.stringify({ action, token: tok[emp], payload: payload || {} }) } }).getContent());
 // 種子：光復會計＝王會計；兩家廠商；例行款（固定、每月填）；手動一筆；單位請款一張待出帳
 const m = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7);
@@ -109,7 +109,9 @@ rl.on('line', (line) => {
   let out;
   try {
     const q = JSON.parse(line);
-    out = q.bridge === 'seedPnl' ? seedPnl() : WHO[q.who] ? post(WHO[q.who], q.action, q.payload) : { ok: false, error: 'unauthorized' };
+    // upload：照片路由在正式環境不走 Apps Script，這裡直接登記一個假檔給送單用
+    out = q.bridge === 'upload' ? (() => { const r = sb.apvFileRegister_(WHO[q.who], { kind: 'receipt', bytes: 1000, sha256: crypto.randomBytes(32).toString('hex') }); sb.apvFileCommit_(r.id); return { ok: true, data: { id: r.id, bytes: 1 } }; })() :
+      q.bridge === 'seedPnl' ? seedPnl() : WHO[q.who] ? post(WHO[q.who], q.action, q.payload) : { ok: false, error: 'unauthorized' };
   } catch (e) { out = { ok: false, error: 'bridge: ' + e.message }; }
   process.stdout.write(JSON.stringify(out) + '\n');
 });

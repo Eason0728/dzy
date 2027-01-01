@@ -7,12 +7,21 @@
 另用 30 個單位各跑一次：390 的小計區不超過半個視窗、自己捲、選到的那列看得見；1280 的小計區是多欄。
 截圖存 REMIT_GROUP_SHOTS（預設系統暫存資料夾的 remitgrp-shots，不進 repo）。
 """
+import base64
+import json
 import os
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import apv_mock
+from apv_list_helpers import open_row
 from common import MockBackend, check, finish, login, start_server
+from e2e_remit_recur import Bridge   # 匯入時一併登記 remitacct 帳號
+import common
+
+for _n, _u, _name in (('upsender', 'u901', '測試甲'), ('upboss', 'u903', '測試丙'), ('upfin', 'u912', '測試丑')):
+    common.USERS[_n] = {'password': 'e2e-' + _n, 'user': {'id': _u, 'name': _name, 'role': 'staff', 'node': ''}, 'perms': ['platform.self']}
 
 from playwright.sync_api import sync_playwright
 
@@ -218,6 +227,97 @@ def run_many(browser, base, width, height):
     ctx.close()
 
 
+def run_unitpay_date(browser, base, width, height):
+    """單位請款「費用日期」整段走一遍（2027-01-02）：送單 → 簽核明細 → 匯款清單。後端＝真的 .gs（remit_gas_bridge.mjs），資料全假。"""
+    tag = '%d-unitpay-date' % width
+    out = os.environ.get('UNITPAY_SHOTS') or SHOT_DIR
+    os.makedirs(out, exist_ok=True)
+    bridge = Bridge()
+
+    def snap(page, name):
+        page.screenshot(path=os.path.join(out, name + '.png'), full_page=True)
+
+    class FlowMock(MockBackend):
+        def apv_action(self, action, payload, token=''):
+            return bridge.call((token or '').replace('e2e-token-', ''), action, payload)
+
+        def dispatch(self, backend, body):
+            if backend == 'svc' and self.last_url.endswith('apv-file-put'):
+                bridge.p.stdin.write(json.dumps({'bridge': 'upload', 'who': 'upsender'}) + '\n')
+                bridge.p.stdin.flush()
+                return json.loads(bridge.p.stdout.readline())
+            return super().dispatch(backend, body)
+
+    def open_as(who, hash_, sel):
+        mock = FlowMock(base)
+        ctx = browser.new_context(viewport={'width': width, 'height': height})
+        page = ctx.new_page()
+        mock.install(page)
+        login(page, base, who)
+        if width <= 860:
+            page.wait_for_selector('[data-role="m-tabs"]', timeout=10000)
+        page.evaluate("location.hash = '%s'" % hash_)
+        page.wait_for_selector(sel, timeout=10000)
+        return mock, ctx, page
+
+    try:
+        mock, ctx, page = open_as('upsender', '#/approvals/submit', '[data-type="unitpay"]')
+        page.click('[data-type="unitpay"]')
+        page.wait_for_selector('#f-pdate')
+        check(page.input_value('#f-date') == '', tag + '：費用日期不預設今天')
+        a, b = page.locator('#f-date').bounding_box(), page.locator('#f-pdate').bounding_box()
+        check((a['y'], a['x']) < (b['y'], b['x']), tag + '：費用日期在希望付款日前面')
+        page.fill('#f-amount', '8600')
+        page.fill('#f-pdate', '2026-12-25')
+        page.fill('#f-vname', '範例冷凍行')
+        page.fill('#f-desc', '示範冷藏櫃維修')
+        page.set_input_files('[data-role="photo-file"]', files=[{'name': 'r.jpg', 'mimeType': 'image/jpeg', 'buffer': base64.b64decode(apv_mock.TINY_JPEG_B64)}])
+        page.wait_for_selector('[data-role="photo-list"] img', timeout=10000)
+        page.click('[data-act="send"]')
+        page.wait_for_function("document.querySelector('[data-role=\\\"send-msg\\\"]').textContent === '請選費用日期'")
+        check(not [c for c in bridge.calls if c[1] == 'apvSubmit'], tag + '：沒填費用日期，沒有送到後端')
+        page.fill('#f-date', '2026-12-03')
+        page.wait_for_timeout(700)
+        no_hscroll(page, tag + '：送單表單')
+        page.evaluate("document.querySelectorAll('[class*=\"toast\"]').forEach(x => x.remove())")
+        snap(page, tag + '-1-form')
+        page.click('[data-act="send"]')
+        page.click('.modal button:has-text("確定送出"), [role="dialog"] button:has-text("確定送出")')
+        page.wait_for_function("location.hash.indexOf('#/approvals/mine') === 0", timeout=10000)
+        mine = bridge.call('upsender', 'apvMine', {})['data']
+        fid = [f for f in (mine.get('forms') or mine.get('rows')) if f['type'] == 'unitpay' and f['amount'] == 8600 and f['status'] == 'signing'][-1]['id']
+        check(bridge.call('admin', 'apvGet', {'id': fid})['data']['form']['body']['spend_date'] == '2026-12-03', tag + '：後端存了費用日期')
+        check(mock.leaked == [], '%s：送單沒有請求流到真後端 %s' % (tag, mock.leaked))
+        ctx.close()
+
+        mock, ctx, page = open_as('upboss', '#/approvals/sign', '[data-id="%s"]' % fid)
+        pn = open_row(page, fid)
+        text = ''.join(pn.inner_text().split())
+        check('費用日期2026-12-03' in text and text.index('費用日期') < text.index('希望付款日'), tag + '：簽核明細看得到費用日期，在希望付款日前面')
+        no_hscroll(page, tag + '：簽核明細')
+        snap(page, tag + '-2-sign')
+        ctx.close()
+
+        for who in ('upboss', 'upfin'):
+            f = bridge.call('admin', 'apvGet', {'id': fid})['data']['form']
+            check(bridge.call(who, 'apvDecide', {'id': fid, 'rev': f['rev'], 'step': f['step'], 'decision': 'approve'})['ok'], '%s：%s 簽核通過' % (tag, who))
+
+        mock, ctx, page = open_as('remitacct', '#/remit/list', '[data-role="remit-row"]')
+        page.select_option('#remit-unit', 'mala-gf')
+        tr = page.locator('[data-role="remit-row"][data-id="%s"]' % fid)
+        tr.wait_for()
+        if width <= 860:
+            check('費用 12/03・付款 12/25' in tr.locator('.c-msub').inner_text(), tag + '：手機一列兩個日期都看得到：' + tr.locator('.c-msub').inner_text())
+        else:
+            check(tr.locator('.c-exp').inner_text().replace('\n', '') == '2026-12-03' and '12-25' in tr.locator('.c-pay').inner_text(), tag + '：匯款清單費用日期與付款日各在自己欄')
+        no_hscroll(page, tag + '：匯款清單')
+        tr.scroll_into_view_if_needed()
+        snap(page, tag + '-3-remit')
+        ctx.close()
+    finally:
+        bridge.close()
+
+
 def main():
     httpd, base = start_server(PORT)
     try:
@@ -226,6 +326,7 @@ def main():
             for width, height in ((1280, 900), (390, 844)):
                 run(browser, base, width, height)
                 run_many(browser, base, width, height)
+                run_unitpay_date(browser, base, width, height)
             browser.close()
     finally:
         httpd.shutdown()
