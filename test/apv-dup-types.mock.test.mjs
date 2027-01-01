@@ -136,14 +136,14 @@ function differ(app, sent, label, change) {
   ok(!r.ok && r.error === 'duplicate_mismatch' && r.id === sent.id && r.status === f.status && r.message.includes(sent.id) && snapshot(app) === before, label, r);
 }
 
-// ===== 1. 開關沒設：三種單內容不同仍回原單，回應只有 id／status／route =====
+// ===== 1. 開關沒設：三種單內容不同仍回原單，回應只有 id／status／route（單位請款另有 charge_unit）=====
 for (const value of [undefined, '', '  ', 'advance,purchase,expense']) {
   const app = make(value);
   const u = first(app, unit(app)), h = first(app, hrSend(app, 'raise')), t = first(app, travel(app, FIVE));
   for (const [name, sent, change] of [['單位請款', u, (p) => { p.body.amount = 1; }], ['人事異動', h, (p) => { p.body.to.pay = 99999; }], ['差旅', t, (p) => { p.body.desc = '改過'; }]]) {
     const before = snapshot(app);
     const r = again(app, sent, change);
-    ok(r.ok && r.data.id === sent.id && J(Object.keys(r).sort()) === J(['data', 'ok']) && J(Object.keys(r.data).sort()) === J(['id', 'route', 'status']) && snapshot(app) === before,
+    ok(r.ok && r.data.id === sent.id && J(Object.keys(r).sort()) === J(['data', 'ok']) && J(Object.keys(r.data).sort()) === J((name === '單位請款' ? ['charge_unit'] : []).concat(['id', 'route', 'status'])) && (name !== '單位請款' || r.data.charge_unit.unit === formRow(app, sent.id).unit) && snapshot(app) === before,
       `開關＝${J(value)}：${name}改了內容仍回原單（回應欄位與改版前相同、不寫任何表）`, r);
   }
 }
@@ -162,17 +162,23 @@ for (const value of [undefined, '', '  ', 'advance,purchase,expense']) {
       seq = 9000; shaSeq = 9000;
       const app = make(undefined, dir ? { dir } : {});
       const out = [];
+      // 單位請款的回應 2027-01-02 起多 charge_unit（實際歸屬單位；unitpay-cost-unit.md 第 4.2 節）：先驗值再拿掉，其餘照舊逐位元組比
+      const push = (r) => {
+        const d = r.data, isU = !!d && rowsOf(app, 'apv_forms').some((x) => x.id === d.id && x.type === 'unitpay');
+        if (!dir && isU) { if (!d.charge_unit || d.charge_unit.unit !== formRow(app, d.id).unit) throw new Error('charge_unit 不對 ' + J(r)); delete d.charge_unit; }
+        out.push(r);
+      };
       const forms = [unit(app), hrSend(app, 'raise'), hrSend(app, 'transfer', 'DZY922'), selfLeave(app, 'DZY922'), paperLeave(app), travel(app, FIVE)];
       const adv = { who: 'DZY902', p: { client_id: newCid(), type: 'advance', body: { spend_date: '2026-12-10', category: 'supplies', amount: 500, desc: '文具' }, files: [up(app, 'DZY902')] } };
       forms.push(adv);
       forms.forEach((f) => {
-        out.push(submit(app, f.who, f.p));
-        out.push(submit(app, f.who, f.p));
+        push(submit(app, f.who, f.p));
+        push(submit(app, f.who, f.p));
         const c = clone(f.p); c.body.desc = '改過'; c.body.reason = '改過'; if (c.body.amount) c.body.amount += 1;
-        out.push(submit(app, f.who, c));
-        out.push(submit(app, f.who, Object.assign(clone(f.p), { files: [] })));
+        push(submit(app, f.who, c));
+        push(submit(app, f.who, Object.assign(clone(f.p), { files: [] })));
       });
-      out.push(submit(app, 'DZY902', Object.assign(clone(forms[0].p), { type: 'advance' })));
+      push(submit(app, 'DZY902', Object.assign(clone(forms[0].p), { type: 'advance' })));
       // 檔號每次隨機：照出現順序換成流水號
       const ids = new Map();
       return J([out, rowsOf(app, 'apv_forms').length]).replace(/F[0-9A-Za-z-]{10,}/g, (m) => { if (!ids.has(m)) ids.set(m, `file${ids.size}`); return ids.get(m); });
