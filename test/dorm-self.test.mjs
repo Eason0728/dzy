@@ -30,7 +30,7 @@ async function block(ctx) {
   const slot = { innerHTML: '', get firstChild() { return this.innerHTML || null; }, addEventListener: (t, f) => on.push(f), scrollIntoView() { slot.scrolled = true; } };
   await mountDormBlock(slot, ctx, () => true);
   const btn = { disabled: false, getAttribute: () => 'D-1' };
-  return { slot, btn, state: () => (/data-state="(\w+)"/.exec(slot.innerHTML) || [])[1] || '', click: () => on[0]({ target: { closest: () => btn } }), settle: () => new Promise((r) => setTimeout(r, 20)) };
+  return { slot, btn, state: () => (/data-state="(\w+)"/.exec(slot.innerHTML) || [])[1] || '', click: () => on[0]({ target: { closest: (q) => (q.includes('dorm-renew') ? btn : null) } }), reload: () => on[0]({ target: { closest: (q) => (q.includes('dorm-reload') ? {} : null) } }), settle: () => new Promise((r) => setTimeout(r, 20)) };
 }
 
 await at('提醒文字與等級：到期、已過期、月租、終止；已確認與 30 天外不列', async () => {
@@ -186,6 +186,8 @@ await at('結果不明（斷線、非 JSON、沒有代號的錯）：只送一�
     const w = mk([ok(C()), ok(C({ checking: true }))]); let b = await block(w.ctx); b.click(); await b.settle();
     assert.deepEqual([sent.length, w.log.reads, w.log.toasts, b.state(), w.log.refreshed], [1, 2, [], 'checking', 1], '已送出、核對中：不跳成功');
     assert.ok(b.slot.innerHTML.includes('已送出，系統核對中') && !/已確認續租|data-role="dorm-renew"/.test(b.slot.innerHTML), '不寫已確認、按鈕收起');
+    const v0 = mk([ok(C({ checking: true })), ok(done)]); b = await block(v0.ctx); assert.ok(b.slot.innerHTML.includes('data-role="dorm-reload"')); b.reload(); await b.settle();
+    assert.deepEqual([b.state(), v0.log.reads], ['confirmed', 2], '按重新整理：核對完就顯示已確認');
     const k = mk([ok(C()), ok(done)]); b = await block(k.ctx); sent.length = 0; b.click(); await b.settle();
     assert.deepEqual([k.log.toasts, b.state()], [[['ok', '已確認續租']], 'confirmed'], '重讀時已核對完');
     const v = mk([ok(C()), ok(C())]); b = await block(v.ctx); b.click(); await b.settle();

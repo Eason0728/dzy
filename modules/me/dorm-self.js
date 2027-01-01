@@ -127,6 +127,9 @@ export async function mountDormBlock(slot, ctx, isAlive) {
     return s === 'due' ? '快到期，還沒確認續租' : '租約中（到期前 30 天可在這裡確認續租）';
   }
 
+  // 「我的資料」切走後會保留 30 分鐘不重載，所以核對中、讀不到要給一顆重新整理
+  const RELOAD = '<div class="me-idf me-dorm-f"><small></small><button type="button" class="btn btn-secondary" data-role="dorm-reload">重新整理</button></div>';
+
   function card(c) {
     const s = stateOf(c, ctx.fmt);
     const kv = (k, v) => `<div class="me-kvr"><dt>${k}</dt><dd>${esc(v)}</dd></div>`;
@@ -134,9 +137,9 @@ export async function mountDormBlock(slot, ctx, isAlive) {
       ${kv('房間床位', c.room)}${kv('月租', ctx.fmt.money(c.rent) + ' 元')}${kv('到期日', c.indefinite ? `不定期（首期到 ${c.term_end}）` : c.term_end)}
       <div class="me-kvr"><dt>狀態</dt><dd data-role="dorm-status">${esc(statusText(c, s))}</dd></div></dl>
       ${s === 'monthly' || s === 'due' ? `<div class="me-idf me-dorm-f"><small>不續住請盡快告知人資</small>
-        <button type="button" class="btn btn-primary" data-role="dorm-renew" data-id="${esc(c.contract_id)}">確認續租（月租）</button></div>` : ''}</div>`;
+        <button type="button" class="btn btn-primary" data-role="dorm-renew" data-id="${esc(c.contract_id)}">確認續租（月租）</button></div>` : s === 'checking' ? RELOAD : ''}</div>`;
   }
-  const note = (text) => `<div class="me-card" data-role="dorm-card" data-state="fail"><div class="me-dorm-t">我的宿舍合約</div><dl class="me-kv"><div class="me-sb">${text}</div></dl></div>`;
+  const note = (text) => `<div class="me-card" data-role="dorm-card" data-state="fail"><div class="me-dorm-t">我的宿舍合約</div><dl class="me-kv"><div class="me-sb">${text}</div></dl>${RELOAD}</div>`;
 
   function draw(html) { slot.innerHTML = html ? `<style>${CSS}</style>${html}` : ''; }
   async function load() {
@@ -177,7 +180,9 @@ export async function mountDormBlock(slot, ctx, isAlive) {
   }
   slot.addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('[data-role="dorm-renew"]') : null;
-    if (btn) renew(btn);
+    if (btn) { renew(btn); return; }
+    const again = e.target && e.target.closest ? e.target.closest('[data-role="dorm-reload"]') : null;
+    if (again && !busy) { again.disabled = true; load(); }
   });
 
   await load();
