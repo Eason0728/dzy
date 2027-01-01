@@ -140,6 +140,9 @@ const MZT = (unit, title) => ({ brand: 'mzt', unit, title });
 function scene() {
   const app = load(freshSeed());
   const { sb } = app;
+  // 績效的「今天」一律固定，不跟著跑測試那天走：每季第一個月 1～5 號是填寫期間，evBankSave 會擋（window_closed），
+  // 前置的題庫就存不進去。各段需要別的日期時再自己 setToday。
+  setToday(app, '2026-10-28');
   sb.setupStaff();
   app.sheets.staff.getRange(1, sb.STF_EXTRA_DEPTS_COL_NO).setValue('extra_depts');
   sb.__admin = adminTok(sb);

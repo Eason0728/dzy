@@ -549,6 +549,9 @@ def run(env, browser, acc):
             kw = page.evaluate("""()=>{const t=Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-tbl .mp-k')).find(e=>e.textContent.trim()==='檔期／新品');if(!t)return null;const r=document.createRange();r.selectNodeContents(t);const rr=r.getBoundingClientRect();return {sw:t.scrollWidth,cw:t.clientWidth,lines:Math.round(rr.height/parseFloat(getComputedStyle(t).lineHeight||18))}}""")
             check(kw and kw['sw'] <= kw['cw'] and kw['lines'] <= 1, '⑦ %d 寬：「檔期／新品」在項目欄裡不被切、不換行 %s' % (w, kw))
         else:
+            # 手機只列「有內容的項目」的卡，畫面預設停在本月，而假資料的聯名只放 3 的倍數月：固定看 3 月（四個項目裡要驗的三個都有內容），不跟今天是幾月走
+            m(page, '.mp-mb[data-m="3"]').click()
+            page.wait_for_selector(MOD + '.mp-pm[data-m="3"]', timeout=5000)
             h3 = page.evaluate("""()=>{const t=Array.from(document.querySelectorAll('[data-keep=mktplan] .mp-pm h3')).map(e=>e.textContent.trim());return t}""")
             check('檔期／新品' in h3 and '執行細節' in h3 and '聯名進度' in h3, '⑦ %d 寬：手機單月標題用正式名稱 %s' % (w, h3))
         # 編輯中

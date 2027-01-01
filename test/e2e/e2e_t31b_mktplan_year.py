@@ -24,18 +24,22 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import check as _check, finish
-from mktplan_harness import Env, login, go, wait_loaded, cleanup, taipei_now
+from mktplan_harness import Env, login, go, wait_loaded, cleanup
 from mktplan_shots import seed
 
 from playwright.sync_api import sync_playwright
 
-Y, M = taipei_now()
+# 固定「今天」（台北中午），不跟真的今天走：底下的假資料分別放「1 月」「12 月」「本月」，本月若是 1 或 12 月，
+# 同一格會互相蓋掉。瀏覽器用 page.clock.set_fixed_time 蓋成同一天（open_page／open_at）。
+BASE_DAY = datetime.date(2026, 10, 15)
+BASE_NOW = datetime.datetime(BASE_DAY.year, BASE_DAY.month, BASE_DAY.day, 4, 0, tzinfo=datetime.timezone.utc)
+Y, M = BASE_DAY.year, BASE_DAY.month
 PORT = int(os.environ.get('E2E_PORT', '8846'))
 BPORT = int(os.environ.get('E2E_BACKEND_PORT', '8847'))
 MOD = '[data-keep=mktplan] '
 
 # 本週（台北）：1–7、8–14、15–21、22–月底
-TODAY = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).day
+TODAY = BASE_DAY.day
 WK = min(4, (TODAY + 6) // 7)
 LAST = (datetime.date(Y + (M == 12), M % 12 + 1, 1) - datetime.timedelta(days=1)).day
 RANGE = {1: '1–7', 2: '8–14', 3: '15–21', 4: '22–%d' % LAST}
@@ -105,6 +109,7 @@ def set_font(page, fz):
 
 def open_page(env, browser, who='mkt', width=1280, height=900, **kw):
     ctx, page = env.new_page(browser, width, height, **kw)
+    page.clock.set_fixed_time(BASE_NOW)
     login(env, page, who)
     go(env, page)
     wait_loaded(page)
@@ -134,8 +139,8 @@ def main():
     env = Env(port=PORT, backend_port=BPORT).start()
     try:
         tok = env.token('mkt')
-        pid = seed(env, tok, 'mzt', plan_cells())
-        seed(env, tok, 'mala', {'1|theme|0': '（假）麻辣一月', '1|event|1': '（假）麻辣鍋底上市'})
+        pid = seed(env, tok, 'mzt', plan_cells(), year=Y)
+        seed(env, tok, 'mala', {'1|theme|0': '（假）麻辣一月', '1|event|1': '（假）麻辣鍋底上市'}, year=Y)
         seed(env, tok, 'mzt', {'3|theme|0': '（假）明年三月主軸', '%d|event|%d' % (M, WK): '（假）明年同一週'}, year=Y + 1)
         with sync_playwright() as pw:
             browser = pw.chromium.launch()

@@ -469,7 +469,16 @@ def main():
                     return False
 
             def cards(pg):
-                return [c.get_attribute('data-module') for c in pg.locator('[data-role="module-card"]').all()]
+                # 一次讀完：首頁在各功能的提醒回來時會把卡片搬到左／右欄，逐張用 nth 讀會讀到重複、漏掉別張
+                return pg.locator('[data-role="module-card"]').evaluate_all('els => els.map(e => e.dataset.module)')
+
+            def font_buttons(pg, mobile):
+                """字體「標準／大／特大」：每顆點了畫面立刻換、按下狀態跟著；最後回標準（細節由 e2e ㉙ 驗）"""
+                base_sel = '[data-m-act="fz-%s"]' if mobile else '[data-role="fz-pop"] [data-fz-set="%s"]'
+                for code in ('2', '3', '1'):
+                    cm.click(pg, base_sel % code, '字體大小 → %s' % code)
+                    check(pg.evaluate("() => document.documentElement.getAttribute('data-fz')") == code and pg.locator(base_sel % code).get_attribute('aria-pressed') == 'true',
+                          '%s字體鈕 %s：畫面字級與按下狀態跟著換' % ('手機' if mobile else '電腦', code))
 
             def user_act(pg, uid, action, verified):
                 """人員管理：某列的動作收在「⋯」選單裡——先點該列的「⋯」，再點選單項目（2026-12-23 改外觀）"""
@@ -540,6 +549,28 @@ def main():
             ids = cards(ad)
             check('users' in ids and 'perms' in ids, 'admin 首頁有人員管理、權限設定卡片')
             cm.scan(ad, 'home-admin', ['.side-user'])
+            # ── 首頁「今天要處理的事」：等各功能讀完，篩選鈕、讀不到的「再讀一次」、左下「字體」（細節由 e2e ㉚／㉙ 驗）──
+            ad.wait_for_function("() => !document.querySelector('.hn2-as-load')", timeout=15000)
+            for seg in ('overdue', 'today', 'week', 'all'):
+                cm.click(ad, '[data-hn-seg="%s"]' % seg, '首頁篩選 → %s' % seg)
+                shown = ad.locator('.hn2-list .hn2-row:visible').evaluate_all('els => els.map(e => e.dataset.g)')
+                n = ad.locator('[data-hn-seg="%s"] b' % seg).inner_text()
+                check(ad.get_attribute('[data-hn-seg="%s"]' % seg, 'aria-pressed') == 'true' and len(shown) == int(n) and (seg == 'all' or set(shown) <= {seg}),
+                      '首頁篩選 %s：按下狀態、清單行數＝鈕上件數 %s、只剩那一段' % (seg, n))
+            if ad.locator('[data-hn-retry]').count():
+                mid = ad.locator('[data-hn-retry]').first.get_attribute('data-hn-retry')
+                reread = []
+                ad.on('request', lambda req: reread.append(req.url) if req.method == 'POST' else None)
+                cm.click(ad, '[data-hn-retry="%s"]' % mid, '首頁「再讀一次」')
+                ad.wait_for_function("() => !document.querySelector('.hn2-as-load')", timeout=15000)
+                check(len(reread) > 0 and ad.locator('[data-role="module-card"][data-module="%s"]' % mid).count() == 1,
+                      '「再讀一次」：重打後端讀 %s（%d 支請求）、卡片還在' % (mid, len(reread)))
+            cm.click(ad, '[data-nav="__font__"]', '左下「字體」→ 小視窗')
+            ad.wait_for_selector('[data-role="fz-pop"]')
+            cm.scan(ad, 'font-pop', ['[data-role="fz-pop"]'])
+            font_buttons(ad, False)
+            cm.click(ad, '[data-nav="__font__"]', '再按一次「字體」收起')
+            check(ad.locator('[data-role="fz-pop"]').count() == 0, '再按一次「字體」：小視窗收起')
             # ── 人員管理 ──
             cm.click(ad, '[data-nav="users"]', '側欄 → 人員管理')
             ad.wait_for_selector('[data-role="user-row"]')
@@ -1106,6 +1137,8 @@ def main():
             cm.scan(gp, 'home-gen-375', ['.side-user'])
             # 2026-11-06 手機版：改密碼在底部「我」頁
             gp.click('[data-m-tab="account"]')
+            gp.wait_for_selector('[data-m-act="fz-1"]')
+            font_buttons(gp, True)
             gp.click('[data-m-act="password"]')
             gp.wait_for_selector('#pw-old')
             gp.fill('#pw-old', USERS[mock.acct['gen']]['password'])

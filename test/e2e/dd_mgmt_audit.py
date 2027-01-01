@@ -35,7 +35,7 @@ def check(cond, label):
     CHECKS[0] += 1
     common.check(cond, label)
 
-from dd_mgmt_dataset import (Dataset, OPS_FLAT, OPS_TOTAL, SAMPLE_SIZE, anomaly_text, jsnum, month_label,  # noqa: E402
+from dd_mgmt_dataset import (NOW, Dataset, OPS_FLAT, OPS_TOTAL, SAMPLE_SIZE, anomaly_text, jsnum, month_label,  # noqa: E402
                              ops_counts, ops_summary, pick_seed, rate, today_taipei)
 from dd_mgmt_clickmap import ClickMap  # noqa: E402
 
@@ -252,6 +252,7 @@ def new_page(browser, mock, width=1280, url_suffix=''):
     ctx = browser.new_context(viewport={'width': width, 'height': 900})
     ctx.add_init_script("window.__printed = 0; window.print = () => { window.__printed++; };")
     page = ctx.new_page()
+    page.clock.set_fixed_time(NOW)   # 跟假資料同一個「今天」（dd_mgmt_dataset.NOW）
     page.on('pageerror', lambda e: js_errors.append(str(e)))
 
     def guard(route):

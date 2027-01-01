@@ -13,6 +13,7 @@ getAll 回傳形狀（扁平）照 platform/api.js 檔頭與 ~/mala-audit/apps-s
 loadOpsRecords：{ok, config:{reasons, change_fund_std, petty_cash_std, accountant_ok, stores, all_stores},
 items, records, details, ops_records, ops_details}。
 """
+import datetime
 import os
 import random
 import time
@@ -113,15 +114,18 @@ def ops_counts(details):
     return {'total': OPS_TOTAL, 'pass': p, 'fail': f, 'pending': max(0, OPS_TOTAL - p - f), 'track': t, 'pass_rate': rate(p, OPS_TOTAL)}
 
 
+# 固定「今天」＝2026-11-20 台北中午，不跟真的今天走：本檔的假資料與 dd_mgmt_audit 的預期值都放在 YEAR 這一年
+# （畫面預設開今年，跨年後看到的會是空的另一年）。瀏覽器端由 dd_mgmt_audit.new_page 蓋成同一個時間。
+NOW = datetime.datetime(2026, 11, 20, 4, 0, tzinfo=datetime.timezone.utc)
+
+
 def current_month():
     """台北時間的年月（稽核日期規格一律台灣時間）。"""
-    t = time.gmtime(time.time() + 8 * 3600)
-    return '%04d-%02d' % (t.tm_year, t.tm_mon)
+    return today_taipei()[:7]
 
 
 def today_taipei():
-    t = time.gmtime(time.time() + 8 * 3600)
-    return '%04d-%02d-%02d' % (t.tm_year, t.tm_mon, t.tm_mday)
+    return (NOW + datetime.timedelta(hours=8)).strftime('%Y-%m-%d')
 
 
 class Dataset:
