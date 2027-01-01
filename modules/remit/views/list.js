@@ -133,7 +133,7 @@ export function mountList(el, ctx) {
     const ymd = (d) => (d ? `<span class="rmx-y">${esc(d.slice(0, 5))}</span>${esc(d.slice(5))}` : '—');   // 中寬度：年份自己一行，欄位才不會被日期撐寬
     const ed = expenseDate(r);
     const pd = payDate(r);
-    const dateShort = ed ? `費用 ${md(ed)}` : pd ? `付款 ${md(pd)}` : '';   // 手機只有一行：寫明是哪一種日期
+    const dateShort = [ed && `費用 ${md(ed)}`, pd && `付款 ${md(pd)}`].filter(Boolean).join('・');   // 手機小字：寫明是哪一種日期（單位請款兩個都有）
     const own = r.own ? '<span class="rmx-pill rmx-dk">本人的單</span>' : '';
     const sender = senderUnitText(r);   // 只有替別的單位代墊的列才有字
     const msub = [dateShort, r.unit_name, r.extra ? SRC_TEXT[r.kind] || '' : r.type_name, sender].filter(Boolean).join('・');

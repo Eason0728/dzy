@@ -1024,6 +1024,11 @@ function apvNormalize_(c, type, rawBody, rawFiles, rawSubject, forms, existing) 
     }
     rb[dKey] = b[dKey];
     if (rv) rb.vendor_name = rv;
+    // 單位請款「費用日期」（費用實際發生那天，2027-01-01）：舊畫面不帶，沒帶就不存；損益月份照舊看 pay_date
+    if (type === 'unitpay' && b.spend_date !== undefined && b.spend_date !== null && b.spend_date !== '') {
+      if (typeof b.spend_date !== 'string' || !apvDateOk_(b.spend_date)) return bad('spend_date');
+      rb.spend_date = b.spend_date;
+    }
     return { ok: true, body: rb, amount: rc0.amount, subject: null, kind: '', fileGroups: [{ ids: rfs, kind: 'receipt' }] };
   }
   if (type === 'personnel') {
@@ -1272,6 +1277,9 @@ function apvDupDiffers_(c, f, type, payload) {
     if (type === 'personnel' && (apvStr_(payload.subject) || c.me.emp).toUpperCase() !== f.subject) return true;
     if (key(b) !== key(was)) return true;
     if (type === 'unitpay') {
+      // 費用日期：兩邊都有才比（舊單、舊畫面沒有這項，比對結果不變）
+      var day = apvDupT_(b.spend_date), had = apvDupT_(was.spend_date);
+      if (day && had && day !== had) return true;
       // 重新整理後再問沒有照片可帶：改比那次送的檔號（只比對、不綁檔）；兩個都沒有就不比（同個人代墊）
       var now = Array.isArray(payload.files) && payload.files.length ? payload.files : payload.sent_files;
       return Array.isArray(now) && now.length ? apvDupFilesDiffer_(now, apvParseJson_(first.o.files_json, null)) : false;
@@ -2538,6 +2546,7 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
     mine: !!c.me && acc.indexOf(c.me.emp) !== -1,
     own: !!c.me && f.sender === c.me.emp
   };
+  if (f.type === 'unitpay' && b.spend_date) row.spend_date = apvStr_(b.spend_date);   // 費用日期；date 仍是希望付款日
   if (cost !== f.unit) {
     row.sender_unit = apvCostUnitView_(c, f.unit);   // 送件人單位（只有替別的單位代墊時才有這欄）
     row.cost_brand_name = apvCostUnitView_(c, cost).brand_name;

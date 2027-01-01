@@ -78,5 +78,20 @@ ok(expenseDate(mk('X', { date: '', date_label: '支出日' })) === '' && expense
   }
 }
 
+// ── 單位請款有費用日期（後端多回 spend_date；2027-01-01）──
+{
+  const uni = Object.assign(mk('UNI2', { type: 'unitpay', type_name: '單位請款', date: '2026-12-25', date_label: '希望付款日' }), { spend_date: '2026-11-30' });
+  ok(expenseDate(uni) === '2026-11-30' && payDate(uni) === '2026-12-25', '單位請款：費用日期＝spend_date，付款日仍是希望付款日', [expenseDate(uni), payDate(uni)]);
+  const c = toCsv([uni]).slice(1).split('\r\n')[1].split(',');
+  ok(c[0] === '2026-12-25' && c[1] === '2026-11-30', 'CSV：日期不變、費用日期有值', c.slice(0, 2));
+  mobile = false;
+  const el = { innerHTML: '', addEventListener() {}, removeEventListener() {}, querySelector: (s) => (s === '[data-role="sum"]' ? { set textContent(v) {} } : null) };
+  mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {} }, api: { call: async () => ({ ok: true, data: { rows: [uni], summary: { pending: 1, paid: 0 }, today: '2026-12-23', month: '2026-12' } }) } });
+  await tick();
+  const txt = (cls) => new RegExp(`<td class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`).exec(el.innerHTML)[1].replace(/<[^>]+>/g, '');
+  ok(txt('c-exp') === '2026-11-30' && txt('c-pay') === '2026-12-25希望付款日', '清單：兩欄各自的日期', [txt('c-exp'), txt('c-pay')]);
+  ok(txt('c-msub').indexOf('費用 11/30・付款 12/25・') === 0, '手機一列：費用與付款日期都看得到', txt('c-msub'));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

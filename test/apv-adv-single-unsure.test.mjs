@@ -127,7 +127,7 @@ async function fillAdvance(p, amount = '500', desc = '測試清潔用品') {
 }
 async function fillUnitpay(p, amount = '8600') {
   p.set('#f-amount', amount);
-  p.set('#f-pdate', '2026-12-25');
+  p.set('#f-date', '2026-12-20'); p.set('#f-pdate', '2026-12-25');
   p.set('#f-vname', '範例冷凍行');
   p.set('#f-desc', '測試維修');
   await p.photo();
@@ -232,7 +232,7 @@ for (const [type, fill] of TYPES) {
     `${type}：清除草稿＝明確放棄（先提醒到「我的單」確認）`, [w.confirms, draft(type)]);
   await p.photo();
   p.set('#f-amount', '700'); p.set('#f-desc', '新的一筆');
-  if (type === 'unitpay') { p.set('#f-pdate', '2026-12-26'); p.set('#f-vname', '範例行'); }
+  if (type === 'unitpay') { p.set('#f-date', '2026-12-21'); p.set('#f-pdate', '2026-12-26'); p.set('#f-vname', '範例行'); }
   await p.send();
   ok(w.sent[1].client_id !== w.sent[0].client_id && w.forms().length === 2, `${type}：放棄之後的下一張是新的 client_id`);
 }

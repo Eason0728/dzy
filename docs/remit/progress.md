@@ -237,3 +237,9 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 - 結果清單每筆開頭寫單號；還沒有單號的例行款寫款項說明。
 
 測試：新增 `test/remit-expense-date.test.mjs`；`test/remit-batch-front.test.mjs` 擴充；`remit-front`、`remit-nobank-front` 的 CSV 欄號各往後一格。
+
+## 單位請款加「費用日期」（2027-01-02）
+- 單位請款單多一欄 `spend_date`（費用實際發生那天）；匯款列多回同名的鍵（只有單上有值才帶），`date`／`date_label` 仍是希望付款日，排序分段不變。
+- `lib.js` 的 `expenseDate(r)`：單位請款有 `spend_date` 就顯示它；舊單、例行款、手動款仍是空（上一節「單位請款沒有這項資料」只適用舊單）。
+- 手機每列：單位請款有值時「費用 MM/DD・付款 MM/DD」兩個都寫。
+- 上線順序：後端先（舊後端收到 `spend_date` 會默默丟掉），前端後。

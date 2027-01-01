@@ -170,6 +170,7 @@ export function mountSubmit(el, ctx) {
       <p class="apv-intro">請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。</p>
       <div class="apv-row3">
         <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
+        <div class="field">${lab('f-date', '費用日期')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || '')}"><p class="field-hint">費用實際發生的那天</p></div>
         <div class="field">${lab('f-pdate', '希望付款日')}<input class="input" id="f-pdate" data-field="pay_date" type="date"${REQ} value="${esc(v.pay_date || '')}"></div>
         <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${catOptions(v)}</select></div>
       </div>
@@ -253,7 +254,7 @@ export function mountSubmit(el, ctx) {
       if (cu !== undefined) out.cost_unit = cu;   // 欄位有出現才有這個鍵
       return out;
     }
-    if (type === 'unitpay') return { pay_date: g('pay_date'), category: g('category'), amount: g('amount'), desc: g('desc'), vendor_name: g('vendor_name') };
+    if (type === 'unitpay') return { spend_date: g('spend_date'), pay_date: g('pay_date'), category: g('category'), amount: g('amount'), desc: g('desc'), vendor_name: g('vendor_name') };
     return {
       kind: g('kind'), mode: g('mode'), signMode: g('signMode'), subject: g('subject'), effective: g('effective'), reason: g('reason'),
       from: { unit: g('from_unit'), title: g('from_title'), pay: g('from_pay') },
@@ -420,7 +421,7 @@ export function mountSubmit(el, ctx) {
       const cat = resolveAdvCat(e.category, e.category_note);
       const p = pickers.get(e.client_id);
       const kv = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-      return `${open}<dl class="apv-entry-dl">${kv('金額', `NT$ ${esc(money(toNum(e.amount)))}`)}${isU ? kv('希望付款日', esc(e.pay_date)) : kv('支出日', esc(e.spend_date))}${kv('類別', esc(cat.category_note || CATEGORY[cat.category] || ''))}${isU ? kv('廠商名稱', esc(e.vendor_name)) : ''}${e.cost_unit && cost && cost.own ? kv('費用歸屬單位', esc(unitName(e.cost_unit))) : ''}${kv('說明', esc(e.desc))}${p && p.count() ? kv(isU ? '單據照片' : '收據照片', `${p.count()} 張`) : ''}</dl>
+      return `${open}<dl class="apv-entry-dl">${kv('金額', `NT$ ${esc(money(toNum(e.amount)))}`)}${isU ? kv('費用日期', esc(e.spend_date || '—')) + kv('希望付款日', esc(e.pay_date)) : kv('支出日', esc(e.spend_date))}${kv('類別', esc(cat.category_note || CATEGORY[cat.category] || ''))}${isU ? kv('廠商名稱', esc(e.vendor_name)) : ''}${e.cost_unit && cost && cost.own ? kv('費用歸屬單位', esc(unitName(e.cost_unit))) : ''}${kv('說明', esc(e.desc))}${p && p.count() ? kv(isU ? '單據照片' : '收據照片', `${p.count()} 張`) : ''}</dl>
       ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}${e.status === 'conflict' && !sending ? conflictActions(e) : ''}</section>`;
     }
     const k = e.client_id;
@@ -761,6 +762,7 @@ export function mountSubmit(el, ctx) {
     }
     if (type === 'advance' || type === 'unitpay') {
       const isU = type === 'unitpay';
+      if (isU && !v.spend_date) return warn('請選費用日期');
       if (isU ? !v.pay_date : !v.spend_date) return warn(isU ? '請選希望付款日' : '請選支出日');
       if (!checkExpenseAmount(v.amount)) return warn('金額要是 1 以上的整數元');
       if (isU && !(v.vendor_name || '').trim()) return warn('請填廠商名稱');
@@ -770,7 +772,7 @@ export function mountSubmit(el, ctx) {
       if (!isU) { cat = resolveAdvCat(v.category, v.category_note); if (cat.error) return warn(cat.error); }   // 自訂類別：category 送 other、名稱放 category_note；自訂內部值不會送到後端
       else if (!Object.prototype.hasOwnProperty.call(CATEGORY, v.category)) return warn('請選類別');
       const b = { ...cat, amount: toNum(v.amount), desc: v.desc.trim() };
-      if (isU) { b.pay_date = v.pay_date; b.vendor_name = v.vendor_name.trim().replace(/\s+/g, ' '); } else b.spend_date = v.spend_date;
+      if (isU) { b.pay_date = v.pay_date; b.vendor_name = v.vendor_name.trim().replace(/\s+/g, ' '); b.spend_date = v.spend_date; } else b.spend_date = v.spend_date;
       if (!isU) {
         const cu = costForPayload(v);
         if (cu.error) return warn(cu.error);
