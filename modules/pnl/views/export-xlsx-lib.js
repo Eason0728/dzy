@@ -95,6 +95,7 @@ function rowNote(r) {
     bits.push('上個月 ' + (l.count ? cellText(l.amount) : r.lastNote) + '，這個月 ' + (r.nowAmount === null ? r.nowNote : cellText(r.nowAmount)) + '；自動：' + (r.source || '庫存盤點'));
   } else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
   else bits.push('自動：' + (r.source || '系統帶入'));
+  if (r.sumNote && r.kind !== 'input') bits.push(r.sumNote);   // input 的已經在 r.note 裡
   if (r.miss) bits.push('還缺');
   return bits.join('；');
 }

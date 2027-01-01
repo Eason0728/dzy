@@ -3,6 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { buildSheet, itemActions, listItemRemovable, netCard, missingIds, finalizeLists, parseAmount, sourceName, showName, stockName, monthShortText, nextMonth, entryNote, supersededText, parsePay11 } from '../modules/pnl/views/month-lib.js';
+import { buildMonthAoa } from '../modules/pnl/views/export-xlsx-lib.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ' + name); };
@@ -84,7 +85,49 @@ t('公式科目待補（requires，例：總公司-包材等總公司帳單）�
   assert.ok(f.rest.includes('A024'));
   const r = rowsOf(buildSheet({ data: d, accounts: accs, month: M, thisMonth: M }));
   assert.equal(r.A023.miss, true);
-  assert.ok(!r.A024, '總公司-包材照舊不顯示（計算用）');
+  assert.ok(!r.A024, '總公司帳單沒填：總公司-包材是 0 元，不列');
+});
+// 包材：總公司帳單（整張、不進小計）＋總公司-包材（算出來、進小計）＋一般廠商
+const BILL = SHARED.concat([A('A022', '包材', '金采-包材', '手動'), A('A023', '包材', '總公司帳單', '手動', { fee: 0 }, false),
+  A('A024', '包材', '總公司-包材', '公式', { formula: 'A023 - A087 - A085', requires: ['A023'] })]);
+function billShop(bill, hq, extra) {
+  const d = shop(extra);
+  d.entries = d.entries.concat([E('A022', 500)], bill === null ? [] : [E('A023', bill)]);
+  Object.assign(d.result.accounts, { A022: 500, A023: bill || 0, A024: hq });
+  d.result.blocks['包材'] = 500 + hq;
+  return d;
+}
+/** Excel 包材大項：各列金額與說明、小計 */
+function packXlsx(sheet) {
+  const rows = buildMonthAoa(sheet, { storeName: '假店', month: M, status: '草稿' }).filter((r) => r.length === 6 && r[0].v === '包材');
+  return { items: rows.filter((r) => r[2].v !== '小計' && r[2].v !== '').map((r) => [r[2].v, r[3].v, r[5].v]), sum: rows.filter((r) => r[2].v === '小計')[0][3].v };
+}
+t('總公司-包材列出來：扣掉不計入的總公司帳單，看得到的列加起來＝包材小計，Excel 同樣', () => {
+  [[19430, 11650], [5000, -2780]].forEach(([bill, hq]) => {   // 帳單小於管理費＋POS 費＝負數，照列
+    const sheet = buildSheet({ data: billShop(bill, hq), accounts: BILL, month: M, thisMonth: M });
+    const g = sheet.groups[2], rows = g.sections.flatMap((s) => s.rows);
+    assert.deepEqual(rows.map((r) => [r.id, r.value]), [['A022', 500], ['A023', bill], ['A024', hq]]);
+    assert.equal(rows.filter((r) => !r.notInPnl).reduce((s, r) => s + r.value, 0), g.sum);
+    assert.deepEqual([rows[1].note, rows[2].kind, rows[2].source, rows[0].note], ['不計入小計', 'calc', '總公司帳單扣管理費、POS 費', '']);
+    assert.deepEqual(packXlsx(sheet), { items: [['金采', 500, ''], ['總公司帳單', bill, '不計入小計'], ['總公司-包材', hq, '自動：總公司帳單扣管理費、POS 費']], sum: 500 + hq });
+  });
+});
+t('總公司-包材 0 元不列；帳單兩筆時 Excel 仍標不計入小計；備註、自己清單的單位照舊', () => {
+  [null, 7780].forEach((bill) => {   // 沒填帳單、帳單剛好等於管理費＋POS 費
+    const r = rowsOf(buildSheet({ data: billShop(bill, 0, { prev: { accounts: { A023: 19430 } } }), accounts: BILL, month: M, thisMonth: M }));
+    assert.ok(!r.A024, String(bill));
+    assert.equal(r.A023.note, '不計入小計');
+  });
+  const two = billShop(19430, 11650);
+  two.entries.push(E('A023', 0, '手動', { row_id: 'r2' }));
+  const s2 = buildSheet({ data: two, accounts: BILL, month: M, thisMonth: M });
+  assert.equal(rowsOf(s2).A023.kind, 'multi');
+  assert.equal(packXlsx(s2).items[1][2], '2 筆；不計入小計');
+  const noted = BILL.map((a) => (a.acc_id === 'A024' ? Object.assign({}, a, { params: Object.assign({ note: '自訂說明' }, a.params) }) : a));
+  assert.equal(rowsOf(buildSheet({ data: billShop(19430, 11650), accounts: noted, month: M, thisMonth: M })).A024.source, '自訂說明');
+  const d = billShop(19430, 11650, { own_accounts: true });
+  d.accounts = BILL.map((a) => (a.acc_id === 'A023' || a.acc_id === 'A024' ? Object.assign({}, a, { params: Object.assign({ group: '雜項支出' }, a.params) }) : a));
+  assert.equal(rowsOf(buildSheet({ data: d, accounts: [], month: M, thisMonth: M })).A023.note, '', '自己清單的單位不加字');
 });
 t('第一次用的單位：手動科目全部列出來，不算還缺；填過的列不會突然消失', () => {
   const d = shop({ prefill: {}, prev: null, entries: [], result: { accounts: {}, blocks: {}, net_profit: 0, pending: ['A007', 'A008'] } });

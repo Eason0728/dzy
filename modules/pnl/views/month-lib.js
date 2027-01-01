@@ -12,8 +12,14 @@ export const SHARED_GROUPS = [['營收', '營業收入'], ['食材', '食材'], 
   ['不可控', '不可控費用'], ['營業稅', '營業稅'], ['營業外收入', '其他收入']];
 const COST_BLOCKS = ['食材', '包材', '人事', '可控', '不可控'];
 
-/** 共用科目裡只拿來計算、不用給人看的三格（營業額合計、總公司包材淨額、LINE Pay 營收） */
-const HIDDEN_SHARED = { A006: true, A024: true, A070: true };
+/** 共用科目裡只拿來計算、不用給人看的兩格（營業額合計、LINE Pay 營收）。
+ *  總公司包材淨額 A024 會進包材小計，2026-12-30 起照列，不然看得到的列加不出小計 */
+const HIDDEN_SHARED = { A006: true, A070: true };
+
+/** 沒寫備註的公式科目，「自動」後面的字（沒列在這裡的照舊寫「照營收算」） */
+const CALC_SOURCE = { A024: '總公司帳單扣管理費、POS 費' };
+/** 總公司帳單 A023 是整張帳單、不進小計（進小計的是算出來的 A024），列上講明白 */
+const BILL_NOTE = '不計入小計';
 
 /** 共用科目的顯示名稱（照原名對照；管理者改過名稱就照他改的顯示） */
 const SHORT_NAMES = {
@@ -268,6 +274,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       source: '', last: null
     };
     if (!a.in_pnl) row.notInPnl = true;   // 科目表「計入損益」沒勾：照樣列在畫面上（輸入欄要留），只是不進小計；下載的 Excel 不列這種列
+    if (!own && a.acc_id === 'A023' && !a.in_pnl) { row.sumNote = BILL_NOTE; row.note = [row.note, BILL_NOTE].filter(Boolean).join('，'); }
     if (last) {
       const l1 = lastEntries.length === 1 && isHuman(lastEntries[0].source) && !(Number(lastEntries[0].split_months) > 1) ? lastEntries[0] : null;
       row.last = { id: last.acc_id, entry: l1, count: lastEntries.length, amount: lastEntries.length ? lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null };
@@ -282,7 +289,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       }
     } else if (a.mode === '公式' || (a.mode === '固定' && !manual)) {
       row.kind = 'calc';
-      row.source = a.mode === '固定' ? '每月固定' : (p.note || '照營收算');
+      row.source = a.mode === '固定' ? '每月固定' : (p.note || CALC_SOURCE[a.acc_id] || '照營收算');
       if (p.note) row.note = '';
     } else if (one) row.kind = 'input';
     else if (entries.length && entries.every((e) => !isHuman(e.source))) {
