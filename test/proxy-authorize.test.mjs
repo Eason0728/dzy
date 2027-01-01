@@ -533,11 +533,14 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   // 月結狀態唯讀查詢（2026-11-22，mala-clock-in 待辦 10）：讀取清單（試跑也能用）、權限同 payroll_month（要 payroll.write）
   ok(READ_ACTIONS.payroll.includes('payroll_status') && sb.PROXY_READ_ACTIONS.payroll.indexOf('payroll_status') !== -1 && sb.PROXY_WRITE_ACTIONS.payroll.indexOf('payroll_status') === -1, '13g4: payroll_status 只列在讀取清單（Auth.gs＝dryrun.js）');
   { const ps = sb.proxyAuthorize_(boss, 'payroll', 'payroll_status'); ok(ps.ok === true && ps.isWrite === false && ps.secret === PAY, '13g5: 有 payroll.write 的人查月結狀態 → 放行、算讀取', ps); }
+  // 特休總覽（2026-12-30）：payroll_annual_left 只列讀取清單；權限跟其他薪酬讀取同一道
+  ok(READ_ACTIONS.payroll.includes('payroll_annual_left') && sb.PROXY_READ_ACTIONS.payroll.indexOf('payroll_annual_left') !== -1 && sb.PROXY_WRITE_ACTIONS.payroll.indexOf('payroll_annual_left') === -1, '13g6: payroll_annual_left 只列在讀取清單（Auth.gs＝dryrun.js）');
+  { const al = sb.proxyAuthorize_(boss, 'payroll', 'payroll_annual_left'); ok(al.ok === true && al.isWrite === false && al.secret === PAY && al.scope === '*', "13g7: admin 查剩餘特休 → 放行、算讀取、scope '*'", al); }
   ok(sb.proxyAuthorize_(boss, 'audit', 'getAll').operator === undefined, '13h: 其他系統不帶 operator（舊後端不認）');
 
   for (const [u, pw] of [['acc1', PW.acc], ['lead1', PW.lead], ['mgr1', PW.mgr], ['viewer1', PW.viewer]]) {
     const t = tokenOf(sb, u, pw);
-    for (const act of ['payroll_month', 'payroll_calc', 'payroll_status']) {
+    for (const act of ['payroll_month', 'payroll_calc', 'payroll_status', 'payroll_annual_left']) {
       const r = sb.proxyAuthorize_(t, 'payroll', act);
       ok(r.ok === false && r.code === 'FORBIDDEN' && !hasPay(r), '13i: 沒有 payroll.write 的 ' + u + ' ' + act + ' → FORBIDDEN、不含金鑰', r);
     }
@@ -556,6 +559,7 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   turnOn(sb);
   // 2026-12-25 主管指示：人資部、管理部（同仁＋總監，含兼任）比照財務部＝薪酬全部門市（Perms.gs PERM_PAYROLL_ALL_DEPTS）
   { const r = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*' && r.secret === PAY, "13l: 人資主管不用例外就有薪酬權限、scope '*'（主管 2026-12-25 指示）", r); }
+  { const r = sb.proxyAuthorize_(hrHead.token, 'payroll', 'payroll_annual_left'); ok(r.ok && r.scope === '*' && r.secret === PAY, "13l-al: 有 payroll.admin 的人資主管查剩餘特休 → 放行、scope '*'", r); }
   { const itHead = mkStaff(sb, boss, '資訊總監甲', { brand: 'dzy', unit: 'dzy-hq', dept: 'it', title: 'hm' }); ok(sb.proxyAuthorize_(itHead.token, 'payroll', 'payroll_month').code === 'FORBIDDEN', '13l2: 其他部門總監（資訊部）照舊 FORBIDDEN'); }
   { const mg = mkStaff(sb, boss, '管理同仁乙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'hs' }); const r = sb.proxyAuthorize_(mg.token, 'payroll', 'payroll_calc'); ok(r.ok && r.isWrite && r.scope === '*', "13l3: 管理部同仁 → 讀寫都過、scope '*'", r); }
   { const ceo = mkStaff(sb, boss, '執行長丙', { brand: 'dzy', unit: 'dzy-hq', dept: 'mgmt', title: 'ceo' }); const r = sb.proxyAuthorize_(ceo.token, 'payroll', 'payroll_month'); ok(r.ok && r.scope === '*', "13l4: 主要部門管理部的執行長 → 放行、scope '*'（主管 2026-12-25：管理部全部職稱）", r); }
@@ -579,9 +583,12 @@ const turnOn = (sb) => sb.PropertiesService.getScriptProperties().setProperty('P
   ok(exSave(boss, finStaff.emp, 'payroll.store@CF').ok && exSave(boss, finStaff.emp, 'payroll.store@MZTJS').ok, '13Sq1: admin 能設兩筆 payroll.store@');
   const f0 = sb.proxyAuthorize_(finStaff.token, 'payroll', 'payroll_month');
   ok(f0.ok === false && f0.code === 'FORBIDDEN' && !hasPay(f0), '13Sr: 有 payroll.store@ 但沒有 payroll.write → 仍 FORBIDDEN、不含金鑰', f0);
+  { const r = sb.proxyAuthorize_(finStaff.token, 'payroll', 'payroll_annual_left'); ok(r.ok === false && r.code === 'FORBIDDEN' && !hasPay(r), '13Sr-al: 沒有 payroll.write 查剩餘特休 → FORBIDDEN、不含金鑰', r); }
   sheets.perm_ex.appendRow(['X950', finStaff.emp, 'payroll.write', 'add', '', 'Eason 開', 'TRUE', '', 'u001', '', '']);
   const f1 = sb.proxyAuthorize_(finStaff.token, 'payroll', 'payroll_month');
   ok(f1.ok && JSON.stringify(f1.scope) === JSON.stringify(['CF', 'MZTJS']), '13Ss: 非財務同仁兩筆例外 → scope 深等於 [CF, MZTJS]（排序）', f1);
+  // 沒有 payroll.admin、只負責兩家店的人：拿不到 '*'，範圍由平台決定成自己那兩家（範圍外由薪資後端回 scope_forbidden，mala-clock-in tests/annual-overview.test.js）
+  { const r = sb.proxyAuthorize_(finStaff.token, 'payroll', 'payroll_annual_left'); ok(r.ok && JSON.stringify(r.scope) === JSON.stringify(['CF', 'MZTJS']), '13Ss-al: 沒有 payroll.admin 的負責門市帳號查剩餘特休 → scope 只有自己的店、不是 *', r); }
   const f1w = sb.proxyAuthorize_(finStaff.token, 'payroll', 'payroll_calc');
   ok(f1w.ok && JSON.stringify(f1w.scope) === JSON.stringify(['CF', 'MZTJS']), '13Ss2: 寫入 action 也帶 scope', f1w);
   const meF = post(sb, 'me', {}, finStaff.token);

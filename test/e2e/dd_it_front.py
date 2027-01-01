@@ -605,7 +605,9 @@ def main():
             opts = ad.locator('[data-role="user-form-overlay"] select[data-field="role"] option').all_inner_texts()
             check(opts == [r[1] for r in mock.roles], '角色下拉＝listRoles 回的中文名：%s' % opts)
             nopts = ad.locator('[data-role="user-form-overlay"] select[data-field="node"] option').all_inner_texts()
-            check(nopts == ['不限門市'] +[n['label'] for n in mock.nodes], '節點下拉＝listUsers 回的 nodes（含隨機加的門市）：%s' % nopts)
+            # 固定順序（2026-12-31）：央廚 → 墨竹亭（六張犁、光復、金山）→ 小辛辣光復 → 一悟
+            order = ['ck', 'mzt-lzl', 'mzt-gf', 'mzt-js', 'sxl-gf', 'yiwu-js']
+            check(nopts == ['不限門市'] + [n['label'] for n in sorted(mock.nodes, key=lambda n: order.index(n['value']))], '節點下拉＝listUsers 回的 nodes（含隨機加的門市）、照固定順序：%s' % nopts)
             cm.click(ad, '[data-role="user-form-overlay"] [data-role="cancel"]', '取消新增')
             check(ad.locator('[data-role="user-form-overlay"]').count() == 0, '取消關閉對話框')
             ad.click('[data-role="add-user"]')

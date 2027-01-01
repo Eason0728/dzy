@@ -990,6 +990,37 @@ await at('代轉回 401 → 登入過期：清本機、重載回登入頁、不�
   assert.ok(platformCalls.indexOf('logout') === -1, '登入過期不呼叫後端 logout（不把其他裝置一起登出）');
 });
 
+// 工程表單草稿（sessionStorage）：按登出就清；登入過期留給本人，換人進來才清
+await at('工程表單草稿：按登出清掉；過期後本人重登保留、換人登入清掉', async () => {
+  const ss = new MemoryStorage();
+  Object.defineProperty(ss, 'length', { get() { return this._map.size; } });
+  ss.key = (i) => Array.from(ss._map.keys())[i];
+  fakeWindow.sessionStorage = ss;
+  const enter = async (id) => {
+    await resetGlobalState();
+    fakeWindow.sessionStorage = ss;
+    fakeWindow.location.replace = () => {};
+    seedSession({ id, name: '測試員', role: 'storelead', node: '' }, []);
+    await freshShellImport();
+    await flush();
+  };
+  const seed = () => { ss.setItem('eng.draft:k', '{}'); ss.setItem('eng.meta:k', '{}'); ss.setItem('other', '1'); };
+  const left = () => Array.from(ss._map.keys()).filter((k) => /^eng\.(draft|meta):/.test(k)).length;
+
+  await enter('u201');
+  seed();
+  dispatchClick(findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === '__logout__'));
+  await flush();
+  assert.equal(left(), 0, '按登出後清掉');
+  assert.equal(ss.getItem('other'), '1', '其他鍵不動');
+
+  seed();   // 之後不經登出（過期、token 被清），直接再進來
+  await enter('u201');
+  assert.equal(left(), 2, '同一人重登保留');
+  await enter('u202');
+  assert.equal(left(), 0, '換人登入清掉');
+});
+
 // ============================================================
 // 測試 8：缺陷①——一次導覽只會讓模組 mount 一次
 //
@@ -1186,6 +1217,354 @@ await at('缺陷②：模組有實作 onRoute(ctx) → 換分頁時被呼叫一�
   assert.equal(onRouteCalls.length, 1, '換分頁應該讓 onRoute() 被呼叫一次');
   assert.equal(onRouteCalls[0].viewId, 'tab-b', 'onRoute() 拿到的 ctx.viewId 是新的分頁');
   assert.deepEqual(onRouteCalls[0].params, { x: '1' }, 'onRoute() 拿到的 ctx.params 是新的 query');
+});
+
+// ============================================================
+// ctx.refreshBadges（2026-12-31）：模組做完會改變待辦數字的動作後呼叫 → 殼重讀數字；較舊的一輪晚到不可以蓋掉新的
+// ============================================================
+
+await at('ctx.refreshBadges：模組頁上呼叫 → 側邊欄數字重算；前一輪晚到不蓋掉新的', async () => {
+  await resetGlobalState();
+
+  let capturedCtx = null;
+  let answer = () => 3;
+  let badgeCalls = 0;
+  const manifest = makeManifest({
+    id: 'demo-rb',
+    ns: 'demorb',
+    requires: ['demorb.read'],
+    views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: {
+      mount: async (mountEl, ctx) => { capturedCtx = ctx; },
+      badge: async () => { badgeCalls++; return answer(); }
+    }
+  });
+  MODULES.push({ load: () => Promise.resolve({ default: manifest }) });
+  seedSession({ id: 'u204', name: '測試員', role: 'manager', node: '' }, ['demorb.read']);
+
+  await freshShellImport();
+  await flush();
+
+  const appEl = getAppEl();
+  const navNum = () => {
+    const item = findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-nav') === 'demo-rb');
+    const b = item && findDescendant(item, (n) => n.className === 'badge');
+    return b ? b.textContent : '';
+  };
+  dispatchClick(findDescendant(appEl, (n) => n.getAttribute && n.getAttribute('data-module') === 'demo-rb' && n.getAttribute('data-role') === 'module-card'));
+  await flush();
+  assert.equal(navNum(), '3');
+  assert.equal(typeof capturedCtx.refreshBadges, 'function', 'ctx 有 refreshBadges');
+
+  const before = badgeCalls;
+  answer = () => 2;
+  capturedCtx.refreshBadges();
+  await flush();
+  assert.equal(badgeCalls, before + 1, '呼叫一次＝重算一次');
+  assert.equal(navNum(), '2', '人還在模組頁，側邊欄數字就換了');
+
+  // 連叫兩次，第一次的回應比第二次晚到
+  let releaseOld;
+  answer = () => new Promise((res) => { releaseOld = res; });
+  capturedCtx.refreshBadges();
+  await flush();
+  answer = () => 1;
+  capturedCtx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '1');
+  releaseOld(9);
+  await flush();
+  assert.equal(navNum(), '1', '舊的一輪晚到：數字不倒退');
+});
+
+for (const how of ['拋錯', '逾時']) {
+  await at(`ctx.refreshBadges：較新一輪先${how}、較舊一輪後成功 → 顯示較舊那輪的成功值`, async () => {
+    await resetGlobalState();
+    let ctx = null;
+    let answer = () => 4;
+    MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+      id: 'demo-rf', ns: 'demorf', requires: ['demorf.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+      body: { mount: async () => undefined, badge: async (c) => { ctx = c; return answer(); } }
+    }) }) });
+    seedSession({ id: 'u205', name: '測試員', role: 'manager', node: '' }, ['demorf.read']);
+    await freshShellImport();
+    await flush();
+    const navNum = () => {
+      const item = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === 'demo-rf');
+      const b = item && findDescendant(item, (n) => n.className === 'badge');
+      return b ? b.textContent : '';
+    };
+    assert.equal(navNum(), '4');
+    const realSet = globalThis.setTimeout;
+    const held = [];   // 殼的 5 秒讀取時限：扣住，要它到才到
+    globalThis.setTimeout = (fn, ms, ...rest) => (ms === 5000 ? (held.push(fn), 0) : realSet(fn, ms, ...rest));
+    try {
+      let releaseOld;
+      answer = () => new Promise((res) => { releaseOld = res; });
+      ctx.refreshBadges();
+      await flush();
+      const mine = held.length;
+      answer = how === '拋錯' ? () => { throw new Error('讀不到（測試）'); } : () => new Promise(() => {});
+      ctx.refreshBadges();
+      await flush();
+      if (how === '逾時') { for (const fn of held.slice(mine)) fn(); await flush(); }
+      assert.equal(navNum(), '4', '失敗的一輪不清掉原本的數字');
+      releaseOld(6);
+      await flush();
+      assert.equal(navNum(), '6', '較舊一輪的成功值要寫上去');
+    } finally { globalThis.setTimeout = realSet; }
+  });
+}
+
+await at('ctx.refreshBadges：全部簽完（badge 回 null、alerts 讀到了）→ 側邊欄數字清掉；讀不到則留著', async () => {
+  await resetGlobalState();
+  let ctx = null;
+  let data = ['甲事', '乙事'];
+  MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+    id: 'demo-rz', ns: 'demorz', requires: ['demorz.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: {
+      mount: async () => undefined,
+      badge: async (c) => { ctx = c; return data && data.length ? data.length : null; },
+      alerts: async () => data && data.map((text) => ({ level: 'warn', text }))
+    }
+  }) }) });
+  seedSession({ id: 'u208', name: '測試員', role: 'manager', node: '' }, ['demorz.read']);
+  await freshShellImport();
+  await flush(30);
+  const navNum = () => {
+    const item = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === 'demo-rz');
+    const b = item && findDescendant(item, (n) => n.className === 'badge');
+    return b ? b.textContent : '';
+  };
+  assert.equal(navNum(), '2');
+  data = null;
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '2', '讀不到：原本的數字留著');
+  data = [];
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '', '剩 0 張：數字要清掉');
+});
+
+await at('ctx.refreshBadges：只有 badge() 的功能回 null（分不出是零還是讀不到）→ 側邊欄原數字留著', async () => {
+  await resetGlobalState();
+  let ctx = null;
+  let n = 2;
+  MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+    id: 'demo-rn', ns: 'demorn', requires: ['demorn.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: { mount: async () => undefined, badge: async (c) => { ctx = c; return n; } }
+  }) }) });
+  seedSession({ id: 'u209', name: '測試員', role: 'manager', node: '' }, ['demorn.read']);
+  await freshShellImport();
+  await flush(30);
+  const navNum = () => {
+    const item = findDescendant(getAppEl(), (x) => x.getAttribute && x.getAttribute('data-nav') === 'demo-rn');
+    const b = item && findDescendant(item, (x) => x.className === 'badge');
+    return b ? b.textContent : '';
+  };
+  assert.equal(navNum(), '2');
+  n = null;
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(navNum(), '2');
+});
+
+/** 手機底部「待處理」的數字（藏起來＝''） */
+const rbTabNum = () => {
+  const b = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-role') === 'm-todo-badge');
+  return !b || b.hasAttribute('hidden') ? '' : b.textContent;
+};
+const rbItems = (...names) => names.map((text) => ({ level: 'warn', text, keep: true }));
+
+await at('ctx.refreshBadges（手機）：較新一輪讀不到（表單簽核那種回 null）→ 底部數字不清空；較舊一輪成功照寫', async () => {
+  await resetGlobalState();
+  let ctx = null;
+  let answer = () => rbItems('甲事', '乙事');
+  MODULES.push({ load: () => Promise.resolve({ default: makeManifest({
+    id: 'demo-rm', ns: 'demorm', requires: ['demorm.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: {
+      mount: async () => undefined,
+      badge: async (c) => { ctx = c; const d = await answer(); return d ? d.length : null; },
+      alerts: async () => answer()
+    }
+  }) }) });
+  seedSession({ id: 'u206', name: '測試員', role: 'manager', node: '' }, ['demorm.read']);
+  makePhone('');
+  await freshShellImport();
+  await flush(30);
+  assert.equal(rbTabNum(), '2');
+  let releaseOld;
+  const old = new Promise((res) => { releaseOld = res; });
+  answer = () => old;
+  ctx.refreshBadges();
+  await flush();
+  answer = () => null;
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(rbTabNum(), '2', '讀不到的一輪不把底部數字清掉');
+  releaseOld(rbItems('甲事', '乙事', '丙事'));
+  await flush();
+  assert.equal(rbTabNum(), '3', '較舊一輪的成功值要寫上去');
+});
+
+await at('ctx.refreshBadges：提醒關掉的功能，較舊的靜音輪晚到不寫、也不把序號往回改', async () => {
+  await resetGlobalState();
+  let ctx = null;
+  let answer = () => [];
+  MODULES.push({ load: () => Promise.resolve({ default: { ...makeManifest({
+    id: 'demo-mu', ns: 'demomu', requires: ['demomu.read'], views: [{ id: 'main', name: '主頁', requires: [] }],
+    body: { mount: async () => undefined, alerts: async (c) => { ctx = c; return answer(); } }
+  }), alertsKeep: true } }) });
+  seedSession({ id: 'u207', name: '測試員', role: 'manager', node: '' }, ['demomu.read']);
+  localStorage.setItem('dzy.u.u207.alert_off', JSON.stringify(['demo-mu']));
+  makePhone('');
+  fakeWindow.localStorage = localStorage;   // 殼從 window.localStorage 讀提醒開關
+  await freshShellImport();
+  await flush(30);
+  const pend = () => {
+    let release;
+    const p = new Promise((res) => { release = res; });
+    answer = () => p;
+    ctx.refreshBadges();
+    return release;
+  };
+  const first = pend(); await flush();
+  const second = pend(); await flush();
+  answer = () => rbItems('甲事', '乙事', '丙事');
+  ctx.refreshBadges();
+  await flush();
+  assert.equal(rbTabNum(), '3');
+  first(rbItems('甲事'));
+  await flush();
+  second(rbItems('甲事', '乙事'));
+  await flush();
+  assert.equal(rbTabNum(), '3', '兩個舊輪晚到都不可蓋掉最新那輪');
+});
+
+/** 一個功能（badge／alerts 的答案隨時可換）開好機；o.fast＝首頁加速的上次件數 */
+async function rbBoot(o) {
+  await resetGlobalState();
+  const t = { badge: () => 3, alerts: () => rbItems('甲事', '乙事', '丙事'), other: () => 5, ctx: null, otherCalls: 0 };
+  const add = (id, ns, body) => MODULES.push({ load: () => Promise.resolve({ default: makeManifest({ id, ns, requires: [`${ns}.read`], views: [{ id: 'main', name: '主頁', requires: [] }], body: { mount: async (e, c) => { t.ctx = c; }, ...body } }) }) });
+  add('demo-rx', 'demorx', { badge: async (c) => { t.ctx = c; return t.badge(); }, alerts: async () => t.alerts() });
+  add('demo-ry', 'demory', { badge: async () => { t.otherCalls++; return t.other(); }, alerts: async () => { t.otherCalls++; return []; } });
+  seedSession({ id: 'u210', name: '測試員', role: 'manager', node: '' }, ['demorx.read', 'demory.read']);
+  if (o && o.fast) localStorage.setItem('dzy.u.u210.home_badges', JSON.stringify({ v: 1, at: Date.now(), n: { 'demo-rx': o.fast } }));
+  makePhone((o && o.start) || '');
+  fakeWindow.localStorage = localStorage;
+  if (o && o.first) Object.assign(t, o.first);
+  await freshShellImport();
+  await flush(30);
+  t.nav = (id) => {
+    const item = findDescendant(getAppEl(), (n) => n.getAttribute && n.getAttribute('data-nav') === (id || 'demo-rx'));
+    const b = item && findDescendant(item, (n) => n.className === 'badge' || n.className === 'badge stale');
+    return b ? b.textContent + (b.className === 'badge stale' ? '灰' : '') : '';
+  };
+  t.again = async (badge, alerts) => { if (badge) t.badge = badge; if (alerts) t.alerts = alerts; t.ctx.refreshBadges(); await flush(30); };
+  return t;
+}
+const rbBoom = () => { throw new Error('讀不到（測試）'); };
+
+await at('ctx.refreshBadges：badge 回 null 但提醒還有項目（有的模組讀不到就回 null）→ 側邊欄原數字留著、底部照新的提醒算', async () => {
+  const t = await rbBoot();
+  assert.equal(t.nav(), '3');
+  await t.again(() => null, () => rbItems('甲事', '乙事'));
+  assert.equal(t.nav(), '3');
+  assert.equal(rbTabNum(), '2');
+});
+
+await at('ctx.refreshBadges：只有叫重算的模組自己「回 null＋提醒空」才算做完；別的模組同樣回法不清它的數字', async () => {
+  const t = await rbBoot();
+  assert.equal(t.nav('demo-ry'), '5');
+  t.other = () => null;
+  await t.again(() => null, () => []);
+  assert.equal(t.nav(), '', '叫重算的：清掉');
+  assert.equal(t.nav('demo-ry'), '5', '別的模組：留著');
+});
+
+await at('ctx.refreshBadges（首頁加速）：灰色 8 → 讀到 2（提醒壞）→ 之後全壞，不退回灰色 8', async () => {
+  const t = await rbBoot({ fast: 8, first: { badge: rbBoom, alerts: rbBoom } });
+  assert.equal(t.nav(), '8灰');
+  await t.again(rbBoom, () => rbItems('甲事', '乙事'));
+  assert.equal(t.nav(), '8灰');
+  await t.again(() => 2, rbBoom);
+  assert.equal(t.nav(), '2');
+  assert.equal(JSON.parse(localStorage.getItem('dzy.u.u210.home_badges')).n['demo-rx'], 2, '記下來的上次件數也要換');
+  await t.again(rbBoom, rbBoom);
+  assert.equal(t.nav(), '2');
+  assert.equal(rbTabNum(), '2');
+});
+
+await at('ctx.refreshBadges：件數、提醒各自比先後——較新一輪只讀到提醒，較舊一輪晚到的件數照寫、提醒不蓋', async () => {
+  const t = await rbBoot();
+  let relB, relA;
+  await t.again(() => new Promise((r) => { relB = r; }), () => new Promise((r) => { relA = r; }));
+  await t.again(rbBoom, () => rbItems('甲事'));
+  assert.equal(t.nav() + '／' + rbTabNum(), '3／1');
+  relB(6); relA(rbItems('甲', '乙', '丙', '丁', '戊', '己'));
+  await flush(30);
+  assert.equal(t.nav() + '／' + rbTabNum(), '6／1');
+});
+
+await at('首頁讀取還沒回來就被重算：重算成功後，首頁那一輪才失敗 → 新數字留著；沒有人叫重算時照舊寫「讀不到」', async () => {
+  for (const asked of [true, false]) {
+    const t = await rbBoot();
+    let failB, failA;
+    t.badge = () => new Promise((r, j) => { failB = j; });
+    t.alerts = () => new Promise((r, j) => { failA = j; });
+    const loc = fakeWindow.location;
+    loc.hash = '#/demo-rx/main'; await flush(30);
+    loc.hash = '#/home'; await flush(30);
+    if (asked) await t.again(() => 1, () => rbItems('甲事'));
+    failB(new Error('x')); failA(new Error('x'));
+    await flush(30);
+    assert.equal(t.nav() + '／' + rbTabNum(), asked ? '1／1' : '3／');
+  }
+});
+
+await at('ctx.refreshBadges：只重讀叫的那個模組，別的模組 badge()／alerts() 一次都不叫、數字不動', async () => {
+  const t = await rbBoot();
+  const before = t.otherCalls;
+  assert.ok(before >= 2, '開機那輪有讀過別的模組');
+  t.other = () => 0;   // 有的模組讀不到就回 0：不可以因為這裡重算被清掉
+  await t.again(() => 1, () => rbItems('甲事'));
+  assert.equal(t.otherCalls, before);
+  assert.equal(t.nav() + '／' + t.nav('demo-ry') + '／' + rbTabNum(), '1／5／1');
+});
+
+await at('一開就在模組頁、背景補算（2.5 秒後）之前先重算自己 → 補算照跑，別的模組照樣有數字', async () => {
+  const realSet = globalThis.setTimeout;
+  let later = null;
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms === 2500 ? (later = fn, 0) : realSet(fn, ms, ...rest));
+  try {
+    const t = await rbBoot({ start: '#/demo-rx/main' });
+    assert.equal(t.otherCalls, 0);
+    await t.again(() => 2, () => rbItems('甲事', '乙事'));
+    assert.equal(t.nav() + '／' + t.nav('demo-ry'), '2／');
+    later();
+    await flush(30);
+    assert.equal(t.nav() + '／' + t.nav('demo-ry'), '2／5');
+  } finally { globalThis.setTimeout = realSet; }
+});
+
+await at('首頁讀取→重算（還沒回）→又回首頁讀到「做完了」（null＋提醒空）→ 最舊那輪才回：數字、清單、記下來的件數都是做完了', async () => {
+  const t = await rbBoot();
+  let relB, relA;
+  const loc = fakeWindow.location;
+  t.badge = () => new Promise((r) => { relB = r; });
+  t.alerts = () => new Promise((r) => { relA = r; });
+  loc.hash = '#/demo-rx/main'; await flush(30);
+  loc.hash = '#/home'; await flush(30);
+  const old = [relB, relA];
+  loc.hash = '#/demo-rx/main'; await flush(30);
+  await t.again();
+  t.badge = () => null; t.alerts = () => [];
+  loc.hash = '#/home'; await flush(30);
+  old[0](7); old[1](rbItems('甲事'));
+  await flush(30);
+  assert.equal(t.nav() + '／' + rbTabNum(), '／');
+  assert.equal(JSON.parse(localStorage.getItem('dzy.u.u210.home_badges')).n['demo-rx'], 0);
 });
 
 // ============================================================
@@ -3170,7 +3549,7 @@ await atR('「再讀一次」確認清單裡的每個檔；清單列了不存在
   const net = useNet('ok');
   net.down = ['modules/users/views/list.js'];
   await ftRetry(appEl, 'users');
-  assert.deepEqual(net.names(), ['/', 'modules/users/index.js', 'modules/users/views/list.js']);
+  assert.deepEqual(net.names(), ['/', 'modules/staff-shared/unit-order.js', 'modules/users/index.js', 'modules/users/views/list.js']);
   assert.equal(net.reloads, 0);
   net.down = [];
   net.status['modules/users/views/list.js'] = 404;

@@ -524,7 +524,9 @@ def main():
             names = [x.replace('\n', '') for x in pg.locator('[data-role="view-nav"] .nav-item').all_inner_texts()]
             check(names == ['收支明細', '月結鎖定', '匯出 Excel', '會計科目'], '四個分頁：%s' % names)
             opts = pg.locator(KEEP + ' [data-role="cb-store"] option').all_inner_texts()
-            check(opts == [s['name'] for s in ds['stores']], '店別選單＝現金帳回的店（%s）' % opts)
+            # 選單照固定順序（2026-12-31）：央廚在前，不認得的店碼照原順序排最後
+            exp = sorted(ds['stores'], key=lambda x: {'ck': 0}.get(x['code'], 1))
+            check(opts == [s['name'] for s in exp], '店別選單＝現金帳回的店、照固定順序（%s）' % opts)
             check(pg.locator(KEEP + ' [data-role="cb-month"]').input_value() == ds['cur'], '假日期 %d 號（>10）：預設月份＝當月 %s' % (ds['day_b'], ds['cur']))
             mopts = pg.locator(KEEP + ' [data-role="cb-month"] option').all_inner_texts()
             exp_m = [ym(*shift_month(ds['y'], ds['m'], -k)) for k in range(24)]

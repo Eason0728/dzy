@@ -613,5 +613,97 @@ const BODY = {
   ok(/stayOffered\(\) \? '<button[^']*data-act="add-stay"/.test(form), '送單頁：「＋ 住宿」只在開關開著（或原單本來就有住宿）時才畫');
 }
 
+// ── 照片上傳中重畫欄位（2026-12-31）：畫面顯示幾張，送出的 payload 就帶幾張 ─────
+// 假 DOM 只做到 travel-form／照片挑選器用得到的部分；上傳的 fetch 先扣住，改完欄位才放行
+{
+  class Node {
+    constructor() { this.q = new Map(); this.kids = []; this.on = {}; this.attrs = {}; this.style = {}; this.textContent = ''; this.html = ''; }
+    set innerHTML(v) { this.html = v; this.q.clear(); this.kids = []; if (this.onHtml) this.onHtml(); }
+    get innerHTML() { return this.html; }
+    set outerHTML(v) { this.q.clear(); this.kids = []; }
+    querySelector(s) { if (!this.q.has(s)) this.q.set(s, new Node()); return this.q.get(s); }
+    querySelectorAll() { return []; }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    appendChild(c) { this.kids.push(c); }
+    insertAdjacentHTML() {}
+    addEventListener(t, f) { this.on[t] = f; }
+    removeEventListener(t) { delete this.on[t]; }
+    remove() {}
+  }
+  globalThis.document = { createElement: (t) => (t === 'canvas' ? { getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb(new Blob(['x'])) } : new Node()) };
+  globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; this.onload(); } };
+  const held = [];
+  globalThis.fetch = () => new Promise((resolve) => { held.push(() => resolve({ json: async () => ({ ok: true, data: { id: 'F-' + held.length, bytes: 1 } }) })); });
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  const { mountTravelForm } = await import('../modules/approvals/views/travel-form.js');
+
+  async function scenario(tmode) {
+    held.length = 0;
+    const S = st.newState(TODAY);
+    S.date_from = S.date_to = TODAY;
+    S.desc = '測試';
+    const it = st.newItem('transit', TODAY);
+    it.tmode = tmode;
+    S.items.push(it);
+    const root = new Node();
+    root.contains = () => true;
+    let problems = [];
+    const ctx = { fmt, ui: { toast() {}, dialog() {} }, api: { call: async () => ({ ok: true, data: { calc: { items: [], days: [], totals: {} }, amount: 1, errors: [], route: {} } }) } };
+    const form = mountTravelForm(root, ctx, { state: S, today: TODAY, onState: (x) => { problems = x.problems; }, deps: { debounceMs: 0, fetchTrips: async () => ({ ok: true, data: { days: [] } }) } });
+    // 重畫整個明細清單＝每張明細都是新元素（舊的照片欄位一起丟掉）
+    root.querySelector('[data-role="items"]').onHtml = () => { [...root.q.keys()].filter((k) => k.includes('tv-item')).forEach((k) => root.q.delete(k)); };
+    const slot = () => root.querySelector(`[data-role="tv-item"][data-uid="${it.uid}"]`).querySelector('[data-role="photo-slot"]');
+    const picker = () => slot().kids[slot().kids.length - 1];
+    const fire = (type, attrs, value) => { const t = new Node(); t.attrs = attrs; t.value = value; t.closest = () => t; root.on[type]({ target: t }); };
+    await tick();
+    picker().querySelector('[data-role="photo-file"]').on.change({ target: { files: [new Blob(['x'])], value: '' } });
+    await tick();
+    return {
+      mode: (v) => fire('change', { 'data-f': 'tmode', 'data-uid': it.uid }, v),
+      dateTo: (v) => fire('change', { 'data-f': 'date_to' }, v),
+      del: () => fire('click', { 'data-act': 'del', 'data-uid': it.uid }),
+      busyShown: async () => { fire('input', { 'data-f': 'desc' }, '測試'); await tick(); return problems.includes('照片還在上傳，請稍等'); },
+      release: async () => { held.splice(0).forEach((f) => f()); await tick(); },
+      shown: () => (picker().querySelector('[data-role="photo-list"]').innerHTML.match(/<img/g) || []).length,
+      sent: () => st.filesOf(S).length,
+      destroy: () => form.destroy()
+    };
+  }
+
+  let s = await scenario('drive');
+  ok(await s.busyShown(), '上傳中：擋送出（照片還在上傳）');
+  await s.release();
+  eq([s.shown(), s.sent(), await s.busyShown()], [1, 1, false], '沒動欄位：上傳完成畫面 1 張、payload 帶 1 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.mode('tra'); s.mode('drive');
+  ok(!(await s.busyShown()), 'A 開車→台鐵→開車：舊欄位的上傳不卡送出');
+  await s.release();
+  eq([s.shown(), s.sent()], [0, 0], 'A 開車→台鐵→開車：畫面 0 張、payload 也 0 張');
+  s.destroy();
+
+  s = await scenario('hsr');
+  s.mode('drive'); s.mode('hsr');
+  await s.release();
+  eq([s.shown(), s.sent()], [0, 0], 'B 高鐵→開車→高鐵：畫面 0 張、payload 也 0 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.dateTo('2026-12-19');
+  ok(await s.busyShown(), 'C 上傳中改起訖日期：仍擋送出（照片還在上傳）');
+  await s.release();
+  eq([s.shown(), s.sent()], [1, 1], 'C 上傳中改起訖日期：畫面 1 張、payload 帶 1 張');
+  s.destroy();
+
+  s = await scenario('drive');
+  s.del();
+  await s.release();
+  eq([s.sent(), await s.busyShown()], [0, false], '上傳中刪掉那一筆：payload 0 張、不卡送出');
+  s.destroy();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

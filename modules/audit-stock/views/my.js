@@ -41,6 +41,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import * as sharedApi from '../../audit-shared/api.js';
 import { auFormStyleText } from '../../audit-shared/api.js';
 
@@ -232,7 +233,7 @@ export function mountMy(root, ctx) {
       headerCard.appendChild(storeSelectWrap);
     }
     while (storeSelectEl.firstChild) storeSelectEl.removeChild(storeSelectEl.firstChild);
-    myStores.forEach((code) => {
+    sortUnits(myStores).forEach((code) => {
       const info = stores.find((x) => x.code === code);
       storeSelectEl.appendChild(el('option', { value: code, text: info ? info.name : code }));
     });

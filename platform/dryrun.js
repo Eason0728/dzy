@@ -81,6 +81,7 @@ export const READ_ACTIONS = {
     'payroll_master_get', 'payroll_store_get', 'payroll_leave_type_get', 'payroll_leave_event_get', 'payroll_leave_options',
     'payroll_attendance_export', 'payroll_attach_get', 'payroll_audit_get', 'payroll_xmap_get',
     'payroll_status',
+    'payroll_annual_left',
     'payroll_net_list', 'payroll_bank_reveal', 'payroll_bank_get'],   // 2026-12-09 匯款清單「薪資」分頁（bank_reveal 照實記一筆操作紀錄＝誰看了全碼）、員工設定讀帳戶
     // payroll_status（2026-11-22）：月結狀態唯讀查詢；payroll_attach_get（2026-10-30）：出勤紀錄表上已核准申請的證明，純讀取
   // 考勤管理首頁待辦（2026-10-24，營運系統 spec §17.5）：必須與 Auth.gs PROXY_READ_ACTIONS.attendance 一致；只回件數的純讀取

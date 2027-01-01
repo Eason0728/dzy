@@ -9,6 +9,7 @@
  */
 'use strict';
 
+import { unitRank } from '../../staff-shared/unit-order.js';
 import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/org-fields.js';
 import { personFilter, ymd, leaveLabel } from '../../staff-shared/clock-lib.js';
 import { clockTagsHtml, clockButtonsHtml, isClockAct, handleClockAct, openAddFlow } from '../../staff-shared/clock-ui.js';
@@ -90,7 +91,7 @@ export function unitOptions(staff) {
   const times = {};
   rows.forEach((r) => { times[r.name] = (times[r.name] || 0) + 1; });
   return rows.map((r) => [r.code, times[r.name] > 1 && r.brand ? `${r.brand} ${r.name}` : r.name])
-    .sort((a, b) => a[1].localeCompare(b[1], 'zh-Hant'));
+    .sort((a, b) => unitRank(a[0]) - unitRank(b[0]) || a[1].localeCompare(b[1], 'zh-Hant'));
 }
 
 export function mountList(el, ctx) {

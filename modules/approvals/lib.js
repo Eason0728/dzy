@@ -497,6 +497,98 @@ export function newClientId() {
   return 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 export function money(n) { return typeof n === 'number' && isFinite(n) ? n.toLocaleString('en-US') : ''; }
+
+// ── 清單依月份分段、小計、匯出（我的單、全部單據共用；畫面、CSV、列印都用這幾支，數字才會一致）──
+// shortcut: 後端一次最多 200 張（APV_LIST_MAX），單量超過時要改後端加月份參數
+export const LIST_CAP = 200;
+const EXCLUDED_STATUS = ['voided', 'rejected', 'withdrawn'];
+const isCounted = (f) => EXCLUDED_STATUS.indexOf(f.status) === -1;
+/**
+ * 唯一的加總規則（2026-12-30 Eason 指示）：作廢、退回、撤回的單不計入張數與金額（清單照常顯示）；
+ * 其他狀態都計入，金額是數字才加（沒有金額的單算張數、不加錢）。excluded＝被排除的張數
+ */
+export function tally(fs) {
+  const kept = fs.filter(isCounted);
+  return { count: kept.length, total: kept.reduce((a, f) => a + (typeof f.amount === 'number' ? f.amount : 0), 0), excluded: fs.length - kept.length };
+}
+export const excludedNote = (n) => (n ? `（另有作廢／退回／撤回 ${n} 張不計入）` : '');
+/** 「N 張・共 X 元」＋被排除的加註（上方摘要與合計列共用） */
+export const tallyText = (fs) => { const t = tally(fs); return `${t.count} 張・共 ${money(t.total)} 元${excludedNote(t.excluded)}`; };
+/** 毫秒時間 → 台北（固定 UTC+8，不看瀏覽器時區；同後端 apvTaipei_）的 ISO 字串；沒有時間回 '' */
+const taipeiIso = (ms) => (typeof ms === 'number' && ms > 0 && ms < 8e15 ? new Date(ms + 8 * 3600 * 1000).toISOString() : '');
+export const taipeiDate = (ms) => taipeiIso(ms).slice(0, 10);
+export const taipeiTime = (ms) => `${taipeiDate(ms)} ${taipeiIso(ms).slice(11, 16)}`;
+/** 這張單算哪個月（送件月份 YYYY-MM，同後端 apvMonth_） */
+export const formMonth = (f) => taipeiIso(f.created_at).slice(0, 7);
+/** 這張單算哪個單位：有費用歸屬單位就用它（品牌・單位），沒有才用送件人單位 */
+export const formUnit = (f) => unitLabel(f.cost_unit) || (f.sender && f.sender.unit_name) || '';
+
+/** 依月份分段（新到舊，日期不明排最後）。shown＝篩選後要列的單、loaded＝後端這次回的全部（判斷有沒有碰到 200 張上限） */
+export function monthGroups(shown, loaded) {
+  const oldest = loaded.length >= LIST_CAP ? loaded.map(formMonth).filter(Boolean).sort()[0] : '';
+  const by = (list, key) => list.reduce((m, f) => m.set(key(f), (m.get(key(f)) || []).concat([f])), new Map());
+  const months = by(shown, formMonth);
+  return Array.from(months.keys()).sort().reverse().map((month) => {
+    const forms = months.get(month);
+    const units = by(forms, (f) => formUnit(f) || '未設單位');
+    return {
+      month, label: month || '日期不明', forms, ...tally(forms), partial: !!oldest && month === oldest,
+      units: units.size > 1 ? Array.from(units.keys()).sort((a, b) => a.localeCompare(b, 'zh-Hant')).map((name) => ({ name, ...tally(units.get(name)) })) : []
+    };
+  });
+}
+export const groupTitle = (g) => `${g.label}・${g.count} 張・小計 ${money(g.total)} 元${excludedNote(g.excluded)}`;
+export const unitLine = (u) => `${u.name} ${u.count} 張 ${money(u.total)} 元`;
+export const totalLine = (fs) => `合計 ${tallyText(fs)}`;
+
+/**
+ * 「我的單」月份彙整表（月份×單位，2026-12-31）。分月、單位名稱、加總規則全部沿用上面的 monthGroups／formUnit／tally，
+ * 跟下面各月分段小計才會一致。欄只列至少有一張計入的單位。每格與合計都是 tally() 的結果。
+ * shortcut: 只統計已載入的單（上限 LIST_CAP 張），要完整統計需後端提供彙整。
+ */
+export function monthSummary(shown) {
+  const unit = (f) => formUnit(f) || '未設單位';
+  const units = Array.from(new Set(shown.filter(isCounted).map(unit))).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const cells = (fs) => units.map((u) => tally(fs.filter((f) => unit(f) === u)));
+  return {
+    units,
+    months: monthGroups(shown, []).map((g) => ({ month: g.month, label: g.label, cells: cells(g.forms), sum: tally(g.forms) })),
+    colSums: cells(shown),
+    total: tally(shown)
+  };
+}
+
+/** 「我的單」匯出 CSV 的全文（UTF-8 BOM；儲存格跳脫與公式中和沿用 csvCell） */
+export function mineCsv(shown, loaded, capNote, note) {
+  const rows = note ? [[note]] : [];
+  if (loaded.length >= LIST_CAP) rows.push([capNote]);
+  rows.push(['月份', '單位', '單號', '種類', '狀態', '金額', '計入小計', '送單日期', '送件人', '不計入張數']);
+  monthGroups(shown, loaded).forEach((g) => {
+    // 月份寫成「2026年12月」：寫 2026-12 的話 Excel 會自動轉成日期
+    const month = g.month ? `${g.month.slice(0, 4)}年${g.month.slice(5)}月` : g.label;
+    g.forms.forEach((f) => rows.push([month, formUnit(f), f.id, TYPE_LABEL[f.type] || f.type, (STATUS[f.status] || [f.status])[0], typeof f.amount === 'number' ? f.amount : '', isCounted(f) ? '是' : '否', taipeiDate(f.created_at), (f.sender && f.sender.name) || '', '']));
+    rows.push([`${month} 小計`, '', '', '', '', g.total, '', '', '', g.excluded]);
+  });
+  const all = tally(shown);
+  rows.push(['合計', '', '', '', '', all.total, '', '', '', all.excluded]);
+  return '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
+
+/**
+ * 清單的列印版面（A4 直式）。o＝{title, info:[一行一句], cols:[{h, w（欄寬 %）, cell(f)→已跳脫的 HTML, amount?, nowrap?, keep?（中文詞不拆字，只在空白與標點換行）}], shown, loaded, capNote, units?（月份標題下列各單位）, foot?（合計後的附註）}
+ * 欄寬固定（colgroup），各月的表格才會對齊。月份標題放在 thead：跨頁時跟欄名一起重複；小計放 tbody 最後一列（tfoot 會每頁重複）。
+ */
+export function listPrintHtml(o, esc) {
+  const at = o.cols.findIndex((c) => c.amount);
+  const cls = (c) => (c.amount ? ' class="r"' : c.nowrap ? ' class="n"' : c.keep ? ' class="k"' : '');
+  const colgroup = `<colgroup>${o.cols.map((c) => `<col style="width:${c.w}%">`).join('')}</colgroup>`;
+  const table = (g) => `<table>${colgroup}<thead><tr><th colspan="${o.cols.length}">${esc(groupTitle(g))}${g.partial ? '（可能不完整）' : ''}${o.units ? g.units.map((u) => `<div class="u">${esc(unitLine(u))}</div>`).join('') : ''}</th></tr>
+    <tr>${o.cols.map((c) => `<th${cls(c)}>${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${g.forms.map((f) => `<tr data-role="print-item">${o.cols.map((c) => `<td${cls(c)}>${c.cell(f)}</td>`).join('')}</tr>`).join('')}
+    <tr data-role="print-subtotal"><th colspan="${at}">${esc(`${g.label} 小計${excludedNote(g.excluded)}`)}</th><th class="r">${esc(money(g.total))}</th><th colspan="${o.cols.length - at - 1}"></th></tr></tbody></table>`;
+  return `<h1>${esc(o.title)}</h1><p>${o.info.map(esc).join('<br>')}</p>
+    ${o.loaded.length >= LIST_CAP ? `<p><b>${esc(o.capNote)}</b></p>` : ''}${monthGroups(o.shown, o.loaded).map(table).join('')}
+    <p class="t" data-role="print-total">${esc(totalLine(o.shown))}</p>${o.foot ? `<p>${esc(o.foot)}</p>` : ''}`;
+}
 /** 首頁提醒用：待我簽／待我辦／卡關（卡關用紅色，exception 另列） */
 export function buildAlerts(data) {
   const d = data || {};
@@ -562,6 +654,14 @@ export function rateToC(text) {
   if (!m) return null;
   const n = Number(m[1] + (m[2] || '').padEnd(2, '0'));
   return n >= 1 && n <= 10000 ? n : null;
+}
+
+/** 做完會改變待簽數字的動作後，請殼重算（ctx.refreshBadges）。舊殼快取沒有這個方法就算了；不等它，失敗不影響原本流程 */
+export function refreshBadges(ctx) {
+  try {
+    const p = typeof ctx.refreshBadges === 'function' ? ctx.refreshBadges() : null;
+    if (p && typeof p.then === 'function') p.then(null, () => {});
+  } catch (e) { console.error('[approvals] 重算待簽數字失敗', e); }
 }
 
 /** 送單前的一行預告：「區經理 → 營運總監（目前沒有人，略過）」。只有新規則（route.matrix）才有；steps 沒東西回空字串 */

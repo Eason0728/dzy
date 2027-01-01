@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { ruleAmountText, periodText, THIS_MONTH_TEXT, LOG_ZH, errText } from '../lib.js';
+import { ruleAmountText, periodText, THIS_MONTH_TEXT, LOG_ZH, errText, brandRow } from '../lib.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openRuleForm, openReasonAction } from './extra-form.js';
 import { domOf } from '../../approvals/widgets.js';
@@ -77,7 +77,7 @@ export function mountRecur(el, ctx) {
     const r = await ctx.api.call('remit', 'apvRecurList', {});
     if (!alive) return;
     if (!r || !r.ok) { el.innerHTML = `<div class="rmx-root"><div class="rmx-card" data-role="remit-error"><p class="rmx-empty">${esc(errText(r))}</p></div></div>`; return; }
-    data = r.data;
+    data = Object.assign({}, r.data, { rules: (r.data.rules || []).map(brandRow) });   // 兩家光復帶品牌（只改顯示名稱）
     render();
   }
 

@@ -8,6 +8,7 @@
  */
 'use strict';
 
+import { sortUnits } from '../../staff-shared/unit-order.js';
 import { call, errText } from '../lib/api.js';
 import { loadXlsx } from '../lib/load-xlsx.js';
 import { getSettings, storeOptions, settle, sel } from '../state.js';
@@ -372,7 +373,7 @@ export function mountInventory(el, ctx) {
     if (!list.length) { el.innerHTML = noticeHtml(esc, '目前沒有你可以看的單位', 'pnl-nostore'); return; }
     settle(list, ctx.params);
     el.innerHTML = `<style data-pnl="inventory">${STYLE}</style><div class="pv" data-role="pv-root"><div class="pv-pick">
-      <select aria-label="單位" data-role="pnl-store">${list.map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
+      <select aria-label="單位" data-role="pnl-store">${sortUnits(list, (x) => x.store_id).map((x) => `<option value="${esc(x.store_id)}"${x.store_id === sel.store ? ' selected' : ''}>${esc(x.name || x.store_id)}</option>`).join('')}</select>
       ${monthPickerHtml(esc, { value: sel.month, max: currentMonth(), role: 'pnl-month', cls: '' })}</div>
       <div data-role="pv-body"></div></div>`;
     await load();

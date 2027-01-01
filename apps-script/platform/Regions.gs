@@ -248,7 +248,7 @@ function regionDirectory_(values, org, staffRows, idx) {
   };
   var storeObj = function (s) { return { unit: s, unit_name: org.unit[s] ? org.unit[s].name : '', people: people(s) }; };
   var order = function (s) { return org.unit[s] ? org.unit[s].order : 0; };
-  var byOrder = function (a, b) { return order(a) - order(b); };
+  var byOrder = function (a, b) { return stfUnitRank_(a) - stfUnitRank_(b) || order(a) - order(b); };
   var codes;
   if (title === 'osv' || storeHead) {
     codes = (idx.bySupervisor[emp] || []).filter(function (c) { return idx.byRegion[c] && idx.byRegion[c].brand === brand; });

@@ -346,7 +346,11 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   const openUnits = (app) => app.sb.stfReadOrg_().list.unit.filter((u) => u.active).map((u) => u.code);   // 依 org 的排序
   const allBut = (app, own) => openUnits(app).filter((u) => u !== own);
   const answers = (app) => EMPS.map((e) => [e, J(post(app, e, 'apvCostUnits'))]);
-  const before = answers(make({ cost: '1', dir: PREV }));
+  // 2026-12-31 起單位清單照固定順序列出：舊版結果只把 units 依這裡寫死的順序重排（沒列到的排最後、照舊版先後），再逐字比；其他欄位不動
+  const ORDER = ['dzy-hq', 'mzt-hq', 'mala-hq', 'yiwu-hq', 'ck', 'mzt-rg', 'mzt-xtg', 'mzt-lzl', 'mzt-gf', 'mzt-js', 'mzt-wx', 'mzt-mc', 'mala-gf', 'mala-mc', 'mala-nc', 'yiwu-wx', 'yiwu-js'];
+  const at = (u) => (ORDER.includes(u.unit) ? ORDER.indexOf(u.unit) : ORDER.length);
+  const reorder = (s) => { const x = JSON.parse(s); if (x.data && x.data.units) x.data.units.sort((a, b) => at(a) - at(b)); return J(x); };
+  const before = answers(make({ cost: '1', dir: PREV })).map(([e, x]) => [e, reorder(x)]);
   ok(before.length >= 30 && typeof make({ dir: PREV }).sb.apvCostAllUnitEmp_ === 'undefined', '10 確認比對基準是加名單之前的程式');
   const changed = (app) => answers(app).filter(([, x], i) => x !== before[i][1]).map(([e]) => e);
 
