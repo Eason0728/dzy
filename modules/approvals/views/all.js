@@ -63,7 +63,9 @@ export function printList(html) {
 }
 /** 手機、平板（主要用手指）：iPhone「加入主畫面」的網頁 App 裡 window.print() 沒反應也不丟錯，所以改成直接產生 PDF 檔 */
 export function touchDevice() {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !!(window.matchMedia('(pointer: coarse)') || {}).matches;
+  if (typeof window === 'undefined') return false;
+  if ((window.navigator || {}).standalone === true) return true;   // iPad 接鍵盤／觸控板時不算 coarse，但主畫面 App 一樣叫不出列印
+  return typeof window.matchMedia === 'function' && !!(window.matchMedia('(pointer: coarse)') || {}).matches;
 }
 export const PDF_LABEL = '匯出 PDF';
 let pdfSeq = 0, pdfPanel = null;

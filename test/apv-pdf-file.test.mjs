@@ -111,5 +111,11 @@ for (const [name, coarse] of [['電腦', false], ['手機', true]]) {
   delete globalThis.window; delete globalThis.document;
 }
 
+globalThis.window = { navigator: { standalone: true }, matchMedia: () => ({ matches: false }) };
+eq(touchDevice(), true, 'iPad 接鍵盤、從主畫面 App 開：一樣產生檔案');
+globalThis.window = { navigator: { standalone: false }, matchMedia: () => ({ matches: false }) };
+eq(touchDevice(), false, 'standalone 是 false 的電腦：照舊列印');
+delete globalThis.window;
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
