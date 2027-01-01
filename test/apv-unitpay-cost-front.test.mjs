@@ -411,7 +411,7 @@ await section(5, '一次送多張：batch:{n,i}、第 11 張擋、中途逾時�
     await fillRow(s, 2, { cost_unit: 'mzt-lzl' });
     w.plan.push('ok', 'lost', 'lost');
     await s.send();
-    ok(/第 1 筆｜.*金山｜範例廠商1｜NT\$ 1,000/.test(dlg(w).text) && /金山 單位會計/.test(dlg(w).text) && /六張犁 單位會計（費用歸屬單位沒有設定單位會計/.test(dlg(w).text), '確認清單逐筆列歸屬單位、廠商、第 2 關', dlg(w).text);
+    ok(/第 1 筆｜.*金山｜範例廠商1｜NT\$ 1,000/.test(dlg(w).text) && /金山 單位會計/.test(dlg(w).text) && /六張犁 單位會計（測試箕）/.test(dlg(w).text), '確認清單逐筆列歸屬單位、廠商、第 2 關', dlg(w).text);
     ok(eq(w.sent.map((x) => x.batch), [{ n: 3, i: 1 }, { n: 3, i: 2 }, { n: 3, i: 2 }]), '每張帶 batch；逾時自動用同一 client_id 再問一次', w.sent.map((x) => x.batch));
     ok(ids(w)[1] === ids(w)[2] && w.forms().length === 2, '停在第 2 張；後端收了 2 張', w.forms().length);
     ok(s.rows()[1].getAttribute('data-status') === 'unsure' && !s.rows()[1].querySelector('[data-bf="amount"]') && /招牌清洗/.test(s.rows()[1].textContent), '不確定那張鎖住、顯示自訂類別名稱');
