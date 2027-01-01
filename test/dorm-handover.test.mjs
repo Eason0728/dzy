@@ -416,8 +416,14 @@ await at('缺少 contract_id 與 token：顯示提示訊息，不呼叫後端', 
 
   assert.equal(state.apiCalls.length, 0, '缺少參數就不該呼叫後端');
   const container = byId(root, 'dorm-handover-container');
-  assert.ok(findDescendant(container, (n) => (n.textContent || '').includes('缺少合約編號')),
-    '應該顯示缺少合約編號的提示');
+  assert.ok(findDescendant(container, (n) => (n.textContent || '').includes('請先選一份合約')),
+    '應該顯示先選合約的提示');
+  const back = findDescendant(container, (n) => n.getAttribute && n.getAttribute('data-role') === 'handover-to-list');
+  assert.ok(back, '有「到合約清單」鈕');
+  const went = [];
+  ctx.nav = (v) => went.push(v);
+  back.dispatchEvent(makeEvent('click', { target: back }));
+  assert.deepEqual(went, ['list']);
   unmount();
 });
 

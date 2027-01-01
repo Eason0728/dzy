@@ -76,6 +76,13 @@ function permAcStaffNameMap_() {
   return map;
 }
 
+/** 帳號代碼（u001…）→ 帳號顯示名稱；紀錄裡的「誰改的／誰建立的」存的是帳號代碼 */
+function permAcUserNameMap_() {
+  var map = {};
+  readUsersRows_().forEach(function (r) { map[String(r[AUTH_USERS_COL.id])] = permStr_(r[AUTH_USERS_COL.name]); });
+  return map;
+}
+
 /** 用某個假設的 rules／exs，對一列 staff 算 permCompute_ 權限 */
 function permAcPerms_(tables, org, today, values, extra, rules, exs) {
   var ctx = { org: org, rules: rules, exs: exs, storeMap: tables.storeMap, today: today };
@@ -343,6 +350,7 @@ function handlePermExList_(token, payload) {
   var want = permStr_(payload && payload.emp_no).toUpperCase();
   var today = permTodayTaipei_();
   var names = permAcStaffNameMap_();
+  var userNames = permAcUserNameMap_();
   var items = [];
   permReadTable_(ss, PERM_SHEET_EX, PERM_EX_HEADERS).rows.forEach(function (r) {
     var emp = permStr_(r[1]).toUpperCase();
@@ -354,7 +362,7 @@ function handlePermExList_(token, payload) {
       ex_id: permStr_(r[0]), emp_no: emp, name: names[emp] || '', perm: permStr_(r[2]), mode: permStr_(r[3]).toLowerCase(),
       until: until, note: permStr_(r[5]), active: active,
       status: !active ? 'revoked' : ((permStr_(r[4]) !== '' && (until === '' ? false : until < today)) ? 'expired' : 'active'),
-      created_at: permStr_(r[7]), created_by: permStr_(r[8]), revoked_at: permStr_(r[9]), revoked_by: permStr_(r[10])
+      created_at: permStr_(r[7]), created_by: permStr_(r[8]), created_by_name: userNames[permStr_(r[8])] || '', revoked_at: permStr_(r[9]), revoked_by: permStr_(r[10])
     });
   });
   var data = { inited: true, items: items };
@@ -592,6 +600,7 @@ function handlePermAuditList_(token, payload) {
   var limit = Number(payload.limit) > 0 ? Math.min(Math.floor(Number(payload.limit)), PERM_AC_AUDIT_LIST_MAX) : 200;
   var unseenOnly = payload.unseen_only === true;
   var names = permAcStaffNameMap_();
+  var userNames = permAcUserNameMap_();
   var unseen = 0;
   var items = [];
   t.rows.forEach(function (r, i) {
@@ -599,7 +608,7 @@ function handlePermAuditList_(token, payload) {
     if (!seen) unseen++;
     var emp = permStr_(r[2]).toUpperCase();
     var cause = permStr_(r[5]);
-    var o = { row: i + 2, at: permStr_(r[0]), by: permStr_(r[1]), emp_no: emp, name: names[emp] || '', added: permStr_(r[3]), removed: permStr_(r[4]), cause: cause, seen: seen };
+    var o = { row: i + 2, at: permStr_(r[0]), by: permStr_(r[1]), by_name: userNames[permStr_(r[1])] || '', emp_no: emp, name: names[emp] || '', added: permStr_(r[3]), removed: permStr_(r[4]), cause: cause, seen: seen };
     if (cause === 'perm_map') {
       try { o.detail = JSON.parse(permStr_(r[3])); } catch (e) { o.detail = null; }
       if (o.detail && Array.isArray(o.detail.people)) {

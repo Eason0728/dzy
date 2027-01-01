@@ -131,5 +131,14 @@ ok(/openManualForm\(ctx, opts, row, defaultUnit\)/.test(formSrc) && /opts\.units
 const listSrc = fs.readFileSync(path.join(__dirname, '..', 'modules', 'remit', 'views', 'list.js'), 'utf8');
 ok(/openManualForm\(ctx, opts, null, unit\)/.test(listSrc), '清單的「＋ 新增匯款」把目前單位帶進表單');
 
+// 2026-12-30 驗收 13：首頁寫全部單位的件數、清單一次只列一個單位 → 別的單位還有待出帳時寫一行說明
+{
+  const { otherUnitsNote } = await import('../modules/remit/lib.js');
+  const rows = [{ unit: 'a', state: 'pending', mine: true, accountants: [{}] }, { unit: 'b', state: 'pending', mine: false, accountants: [{}] }, { unit: 'b', state: 'pending', mine: false, accountants: [{}] }, { unit: 'c', state: 'paid' }];
+  ok(otherUnitsNote(rows, false, 'a', '甲') === '全部待出帳 3 筆，分在 2 個單位；這裡只列「甲」，其他的用上面「單位」切換。', '別的單位還有待出帳 → 說明總數與單位數');
+  ok(otherUnitsNote(rows, true, 'a', '甲') === '' && otherUnitsNote(rows.filter((r) => r.unit === 'a'), false, 'a', '甲') === '' && otherUnitsNote([], false, '', '') === '', '待出帳都在目前單位（含只看我負責的）→ 不寫');
+  ok(/otherUnitsNote\(/.test(listSrc) && /data-role="other-units"/.test(listSrc) && /state === 'paid' \? ''/.test(listSrc), '清單有接上，已匯款分頁不寫');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

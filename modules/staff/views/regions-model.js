@@ -127,7 +127,19 @@ export function checkItems(chk, brands) {
     { key: 'pending_moves', title: '目前還沒審的認領，打開後會從督導清單移走', lines: (c.pending_moves || []).map((m) => `${m.unit_name || '已停用的門市'}：${m.count} 位`) }
   ];
   items.forEach((it) => { it.bad = it.lines.length > 0; });
+  // 標籤上的件數要和首頁同一個單位：門市類的一行是一個品牌（裡面好幾家店），要數店、不是數行
+  const sum = (arr, f) => (arr || []).reduce((t, x) => t + f(x), 0);
+  const stores = (arr) => `${sum(arr, (g) => (g.stores || []).length)} 家`;
+  items[0].tag = stores(c.stores_no_region);
+  items[1].tag = `${(c.regions_no_supervisor || []).length} 區`;
+  items[2].tag = stores(c.no_director);
+  items[3].tag = `${sum(c.pending_moves, (m) => Number(m.count) || 0)} 位`;
   return { items, note: c.att_pending_note || '', warn: !!c.warn, on: c.on === true };
+}
+
+/** 「依區域審核」按鈕旁的紅字：開著＝現在就審不到；關著＝打開後會審不到 */
+export function switchWarnText(on) {
+  return on ? '還有門市沒劃區或區域沒有督導，這些店的督導目前審不到' : '還有門市沒劃區或區域沒有督導，打開後這些店的督導審不到';
 }
 
 /** 開始依區域審核前的確認文字（規格第 7 節；文案由任務指定） */

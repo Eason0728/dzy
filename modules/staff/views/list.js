@@ -83,6 +83,17 @@ export function agoText(s, nowMs) {
 /** 手機號碼預設遮住：0912••••31 */
 export const maskPhone = (ph) => { const s = String(ph || ''); return s.length < 6 ? (s ? '••••' : '') : s.slice(0, 4) + '••••' + s.slice(-2); };
 
+/** 單位下拉的選項 [[代碼, 顯示名稱]]；不同品牌有同名單位（例：兩個「新竹光復」）時前面加品牌名 */
+export function unitOptions(staff) {
+  const byCode = new Map();
+  (staff || []).forEach((p) => { if (p.unit && !byCode.has(p.unit)) byCode.set(p.unit, p); });
+  const rows = Array.from(byCode, ([code, p]) => ({ code, name: String(p.unit_name || code), brand: p.brand_name || '' }));
+  const times = {};
+  rows.forEach((r) => { times[r.name] = (times[r.name] || 0) + 1; });
+  return rows.map((r) => [r.code, times[r.name] > 1 && r.brand ? `${r.brand} ${r.name}` : r.name])
+    .sort((a, b) => unitRank(a[0]) - unitRank(b[0]) || a[1].localeCompare(b[1], 'zh-Hant'));
+}
+
 export function mountList(el, ctx) {
   const esc = ctx.fmt.esc;
   let alive = true;
@@ -344,9 +355,7 @@ export function mountList(el, ctx) {
   function drawShell() {
     const orgTools = showOrgTools();
     const brandOpts = org.brands.map((b) => `<option value="${esc(b.code)}"${b.code === state.brand ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
-    const seen = {};
-    const unitOpts = staff.filter((p) => p.unit && !seen[p.unit] && (seen[p.unit] = 1)).map((p) => [p.unit, p.unit_name || p.unit])
-      .sort((a, b) => unitRank(a[0]) - unitRank(b[0]) || String(a[1]).localeCompare(String(b[1]), 'zh-Hant'))
+    const unitOpts = unitOptions(staff)
       .map(([c, n]) => `<option value="${esc(c)}"${c === state.unit ? ' selected' : ''}>${esc(n)}</option>`).join('');
     el.innerHTML = `<style>${STAFF_CSS}</style>
       <div class="stf-root" data-panel="${state.sel ? 1 : 0}">

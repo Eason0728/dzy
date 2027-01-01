@@ -8,7 +8,8 @@ import { freshApp, PEOPLE, J, eq, counter, post, rowsOf, tp } from './fixtures/a
 
 const T = counter();
 const ok = T.ok;
-// 多一位有 staff 列的系統管理者（by_name 要查得到姓名）；u001 是沒有 staff 列的系統管理者（by_name＝原編號）
+// 多一位有 staff 列的系統管理者（by_name 要查得到姓名）；u001 是沒有 staff 列的系統管理者（by_name＝帳號顯示名稱，2026-12-30 起）
+const ADMIN_NAME = '系統管理者';
 const PPL = PEOPLE.concat([['DZY940', '測試管', 'admin', 'dzy-hq', 'mgmt', 'hs']]);
 const mk = (o) => freshApp(Object.assign({ people: PPL }, o || {}));
 const LOGH = ['at', 'actor', 'form_type', 'before_json', 'after_json'];
@@ -89,7 +90,7 @@ const snapSheets = (app) => J(Object.keys(app.sheets).sort().map((k) => [k, app.
   ok(snapSheets(app) === before, '讀修改紀錄不寫任何分頁');
   const L = g.data.log;
   ok(g.ok && L.length === 2 && g.data.log_total === 2, 'log 兩筆、log_total＝2', g.data);
-  ok(J(L[0]) === J({ at: t2, by: 'u001', by_name: 'u001', before: view(TA), after: view(TB) }), '第 1 筆＝最新那次（沒有 staff 列的管理者：by_name＝原編號；before＝上一版、after＝這次存的）', L[0]);
+  ok(J(L[0]) === J({ at: t2, by: 'u001', by_name: ADMIN_NAME, before: view(TA), after: view(TB) }), '第 1 筆＝最新那次（沒有 staff 列的管理者：by_name＝帳號顯示名稱，不再是帳號代碼；before＝上一版、after＝這次存的）', L[0]);
   ok(J(L[1]) === J({ at: t1, by: 'DZY940', by_name: '測試管', before: D, after: view(TA) }), '第 2 筆＝第一次（有 staff 列：by_name＝姓名；before＝預設表）', L[1]);
   ok(L.every((e) => eq(Object.keys(e), ['at', 'by', 'by_name', 'before', 'after'])) && L.every((e) => e.before.concat(e.after).every((r) => eq(Object.keys(r), ['seq', 'max', 'store_role', 'hq_role']))),
     '每筆只有 at、by、by_name、before、after；每列只有 seq、max、store_role、hq_role');

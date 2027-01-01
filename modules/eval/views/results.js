@@ -21,19 +21,29 @@ function quarterList(cur, n) {
 }
 
 
-/** 這一季的填寫期（每季第一個月 1～5 號）與「還有幾天」；用台北時間算，季度字串不合格就回 null（那一格不畫） */
-function fillWindow(quarter) {
+/**
+ * 某一季的填寫期與「還有幾天」：**下一季第一個月** 1～5 號填上一季（docs/eval/spec.md；後端 evQuarterNow_：1／4／7／10 月算的是剛結束那季）。
+ * 例：第 3 季在 10/1～10/5 填、第 4 季在隔年 1/1～1/5 填。用台北時間算，季度字串不合格就回 null（那一格不畫）
+ */
+export function fillWindow(quarter, nowMs) {
   const m = /^(\d{4})-Q([1-4])$/.exec(String(quarter || ''));
   if (!m) return null;
-  const y = Number(m[1]); const sm = (Number(m[2]) - 1) * 3 + 1;
-  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const q = Number(m[2]);
+  const y = Number(m[1]) + (q === 4 ? 1 : 0); const sm = q === 4 ? 1 : q * 3 + 1;
+  const now = new Date((nowMs === undefined ? Date.now() : nowMs) + 8 * 3600 * 1000);
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const start = Date.UTC(y, sm - 1, 1); const end = Date.UTC(y, sm - 1, 5);
   const day = 86400000;
   let left = '已結束';
   if (today < start) left = `還有 ${Math.round((start - today) / day)} 天開放`;
   else if (today <= end) left = today === end ? '今天截止' : `還有 ${Math.round((end - today) / day)} 天截止`;
-  return { range: `${sm}/1～${sm}/5`, left };
+  return { range: `${sm}/1～${sm}/5`, left, ended: today > end };
+}
+
+/** 總覽上方藍字（長、短兩版）：填寫期已過就不再寫「還沒到也可以先…」 */
+export function fillNotes(win) {
+  if (win && win.ended) return { long: '填寫期已結束；KPI、回饋在定稿前仍可修改，定稿後就不能改。', short: '填寫期已結束，定稿前可改 KPI、回饋' };
+  return { long: '填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，定稿後就不能改。', short: `${win ? win.range + ' 開放填寫，' : ''}可先打 KPI、寫回饋` };
 }
 
 export function mountResults(el, ctx) {
@@ -113,7 +123,7 @@ export function mountResults(el, ctx) {
         ${d.canFinalize ? `<button type="button" class="btn ${d.finalized ? 'btn-secondary' : 'btn-primary'}" data-role="finalize">${d.finalized ? '重新定稿' : '定稿本季'}</button>${d.finalized ? '<button type="button" class="btn btn-secondary" data-role="unfinalize">解除定稿</button>' : ''}` : ''}
       </div>
       <div class="evr-sum">${cells}</div>
-      <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">填寫期還沒到也可以先幫同仁打 KPI、寫回饋；10 號公布成績，定稿後就不能改。</span><span class="evr-short">${win ? esc(win.range) + ' 開放填寫，' : ''}可先打 KPI、寫回饋</span></div>
+      <div class="evr-info ev-noprint"><span class="evr-i" aria-hidden="true">i</span><span class="evr-long">${esc(fillNotes(win).long)}</span><span class="evr-short">${esc(fillNotes(win).short)}</span></div>
       ${d.windowOpen ? `<div class="card ev-noprint"><div class="card-title">本季填寫進度</div>
         <p>互評還沒送：${notPeer.length ? esc(notPeer.join('、')) : '全部送出 ✓'}</p><p>自評還沒送：${notSelf.length ? esc(notSelf.join('、')) : '全部送出 ✓'}</p></div>` : ''}
       <div class="evr-card"><div class="evr-title-row">${esc(d.unitName)}　${esc(qLabel(d.quarter))}　總覽</div>

@@ -551,7 +551,7 @@ def main():
             check(len(rows) == len(exp_users), '人員清單筆數＝mock %d' % len(exp_users))
             role_zh = {r[0]: r[1] for r in mock.roles}
             node_zh = {n['value']: n['label'] for n in mock.nodes}
-            node_zh[''] = '不限節點'
+            node_zh[''] = '不限門市'
             # 2026-12-23：九欄剩四欄（姓名＋帳號小字、角色、看得到的範圍、最後登入）；ID、建立時間、狀態進明細面板、停用只標在列上
             check(ad.locator('[data-role="rows"] tr:first-child td').count() == 5 and ad.locator('thead th').all_inner_texts()[:4] == ['姓名', '角色', '看得到的範圍', '最後登入'], '清單表頭四欄＋動作欄：%s' % ad.locator('thead th').all_inner_texts())
             got = [[r.get_attribute('data-id'), r.locator('.usr-un').inner_text(), r.locator('.usr-nm').inner_text(), r.locator('td.c-role').inner_text(), r.locator('td.c-scope').inner_text(),
@@ -607,7 +607,7 @@ def main():
             nopts = ad.locator('[data-role="user-form-overlay"] select[data-field="node"] option').all_inner_texts()
             # 固定順序（2026-12-31）：央廚 → 墨竹亭（六張犁、光復、金山）→ 小辛辣光復 → 一悟
             order = ['ck', 'mzt-lzl', 'mzt-gf', 'mzt-js', 'sxl-gf', 'yiwu-js']
-            check(nopts == ['不限節點'] + [n['label'] for n in sorted(mock.nodes, key=lambda n: order.index(n['value']))], '節點下拉＝listUsers 回的 nodes（含隨機加的門市）、照固定順序：%s' % nopts)
+            check(nopts == ['不限門市'] + [n['label'] for n in sorted(mock.nodes, key=lambda n: order.index(n['value']))], '節點下拉＝listUsers 回的 nodes（含隨機加的門市）、照固定順序：%s' % nopts)
             cm.click(ad, '[data-role="user-form-overlay"] [data-role="cancel"]', '取消新增')
             check(ad.locator('[data-role="user-form-overlay"]').count() == 0, '取消關閉對話框')
             ad.click('[data-role="add-user"]')

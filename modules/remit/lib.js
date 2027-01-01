@@ -94,6 +94,17 @@ export function rowsOfUnit(rows, unit) {
   return (Array.isArray(rows) ? rows : []).filter((r) => (r.unit || '') === unit);
 }
 
+/**
+ * 一次只看一個單位（主管指定），首頁與選單上的件數是全部單位合計 → 別的單位還有待出帳時寫一行說明，沒有就回空字串。
+ * rows＝後端回的全部列；mineOnly 同畫面的「只看我負責的」
+ */
+export function otherUnitsNote(rows, mineOnly, unit, unitName) {
+  const pend = visibleRows(rows, mineOnly).filter((r) => r.state === 'pending');
+  if (!pend.some((r) => (r.unit || '') !== unit)) return '';
+  const units = new Set(pend.map((r) => r.unit || '')).size;
+  return `${mineOnly ? '我負責的' : '全部'}待出帳 ${pend.length} 筆，分在 ${units} 個單位；這裡只列「${unitName}」，其他的用上面「單位」切換。`;
+}
+
 export function totalOf(rows) {
   return (rows || []).reduce((t, r) => t + (Number(r.amount) || 0), 0);
 }

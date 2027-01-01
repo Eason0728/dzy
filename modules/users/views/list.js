@@ -53,7 +53,7 @@ import { sortUnits } from '../../staff-shared/unit-order.js';
 // ── §4.4 節點代號 → 中文：原本 5 家＋空字串（後端還沒回 nodes 時的退路）──
 // 2026-10-26 審查 A-14：listUsers 會回 data.nodes＝原本 5 家＋店別對照裡啟用中門市的稽核店代碼，有就用後端的
 const NODE_OPTIONS = [
-  { value: '', label: '不限節點' },
+  { value: '', label: '不限門市' },
   { value: 'sxl-gf', label: '麻的小辛辣 光復店' },
   { value: 'ck', label: '中央廚房' },
   { value: 'mzt-gf', label: '墨竹亭 光復店' },
@@ -164,7 +164,7 @@ function makeSelectField(container, { label, options, value, name }) {
  * @param {object|null} existingUser 修改時傳現有使用者物件；新增傳 null
  * @param {Array<{value:string,label:string}>} roleOptions 目前的角色選項（來自 listRoles，
  *   可能是空陣列——例如 listRoles 還沒回來或失敗，這時下拉會沒有選項可選，但不會拋錯）
- * @param {Array<{value,label}>} [nodeOpts] 節點下拉（含「不限節點」）；沒給用原本 5 家（A-14）
+ * @param {Array<{value,label}>} [nodeOpts] 節點下拉（含「不限門市」）；沒給用原本 5 家（A-14）
  * @param {object} [handle] 呼叫端（mountList 的 unmount）用來強制關閉這個彈窗的把手，
  *   會被設成 handle.close = close（見檔頭「為什麼還是模組自己刻」的說明）
  * @returns {Promise<{username, name, role, node, password?}|null>} 取消或被強制關閉回 null
@@ -201,12 +201,12 @@ function openUserFormDialog(existingUser, roleOptions, nodeOpts, handle) {
       label: '角色', options: formRoleOptions, name: 'role',
       value: isEdit ? existingUser.role : (formRoleOptions[0] ? formRoleOptions[0].value : '')
     });
-    // 編輯時目前的節點若已不在清單（門市停用、對照拿掉）仍要顯示，不然下拉會悄悄跳回「不限節點」
+    // 編輯時目前的節點若已不在清單（門市停用、對照拿掉）仍要顯示，不然下拉會悄悄跳回「不限門市」
     const curNode = isEdit ? (existingUser.node || '') : '';
     const baseNodes = Array.isArray(nodeOpts) && nodeOpts.length ? nodeOpts : NODE_OPTIONS;
     const formNodeOptions = baseNodes.some((o) => o.value === curNode) ? baseNodes : baseNodes.concat([{ value: curNode, label: nodeLabel(curNode) + '（已不在店別對照）' }]);
     const nodeSelect = makeSelectField(bodyEl, {
-      label: '所屬節點', options: formNodeOptions, name: 'node',
+      label: '所屬門市', options: formNodeOptions, name: 'node',
       value: isEdit ? (existingUser.node || '') : ''
     });
     bodyEl.appendChild(errorEl);

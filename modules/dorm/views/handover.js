@@ -342,7 +342,10 @@ export function mountHandover(root, ctx) {
   function renderMissingParam() {
     clearContainer();
     container.appendChild(el('div', { class: 'card-title', text: '退宿點交' }));
-    container.appendChild(el('p', { class: 'field-hint', text: '缺少合約編號，請從「合約清單」點選「開點交單」進入這個畫面。' }));
+    container.appendChild(el('p', { class: 'field-hint', text: '請先選一份合約：到「合約清單」，按那份合約的「開點交單」。' }));
+    const back = el('button', { class: 'btn btn-primary', type: 'button', text: '到合約清單', 'data-role': 'handover-to-list' });
+    back.addEventListener('click', () => ctx.nav('list'));
+    container.appendChild(back);
   }
 
   function renderLoadError(msg) {

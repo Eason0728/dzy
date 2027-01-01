@@ -2931,7 +2931,7 @@ function handleStaffUnitList_(token, payload) {
 
 /**
  * 首頁「待辦與異常」資料。總部看全部；店長只看自己單位的人相關項目。
- * data：{ counts:{…}, outbox_failed[], unmapped[], left_but_active[], pending_confirm{count,items[]},
+ * data：{ counts:{…}, outbox_failed[], unmapped[]（不含按過「排除」的帳號）, unmapped_excluded（因排除而沒列的帳號數；非總部＝0）, left_but_active[], pending_confirm{count,items[]},
  *         no_home_map[], name_diff[], payroll_diff[], payroll_check_missing[], transfer_ask[], needs_hq_count, candidates_count, last_sync{store:at} }
  *   payroll_diff[i]：{ store_code, store_name, emp_id, emp_no, last_punch, kind:'missing'|'name'|'dup'|'nomaster', pay_store, roster_name, payroll_name, roster_active, master_active, hint_emp_ids[], pay_stores? }
  *   payroll_check_missing[i]：{ store_code, store_name, at }＝這家店最近一次同步沒拿到薪資主檔（payroll_diff 顯示的是上次的結果）
@@ -2939,7 +2939,7 @@ function handleStaffUnitList_(token, payload) {
 function handleClockAlerts_(token) {
   var a = clkNeedActor_(token);
   if (!a.ok) return a;
-  var empty = { counts: {}, outbox_failed: [], unmapped: [], left_but_active: [], pending_confirm: { count: 0, items: [] }, no_home_map: [],
+  var empty = { counts: {}, outbox_failed: [], unmapped: [], unmapped_excluded: 0, left_but_active: [], pending_confirm: { count: 0, items: [] }, no_home_map: [],
     name_diff: [], name_diff_items: [], no_home_map_items: [], payroll_diff: [], payroll_check_missing: [], leave_overdue: [], home_stopped: [], transfer_failed: [], transfer_ask: [], needs_hq_count: 0, candidates_count: 0, last_sync: {} };
   if (!clkSheetsReady_()) return { ok: true, data: empty };
   var staff = clkStaffIndex_(), maps = clkMapsFor_(a), jobs = clkJobs_(), stores = clkStores_();
@@ -3040,6 +3040,16 @@ function handleClockAlerts_(token) {
     var ms = clkGetState_(CLK_PROP_MAP_STATE, { candidates: [], needs_hq: [] });
     out.needs_hq_count = (ms.needs_hq || []).length;
     out.candidates_count = (ms.candidates || []).length;
+    // 「沒有對照到同仁」扣掉按過「排除」的帳號（同建對照用的 excluded：店代碼:打卡編號）；扣掉幾個另回，畫面註明
+    var excluded = {}, hidden = {};
+    (Array.isArray(ms.excluded) ? ms.excluded : []).forEach(function (k) { excluded[k] = true; });   // 屬性壞掉（不是陣列）＝沒有排除，首頁提醒照常回
+    out.unmapped = out.unmapped.filter(function (u) {
+      var k = u.store_code + ':' + clkEid_(u.emp_id);
+      if (!excluded[k]) return true;
+      hidden[k] = true;
+      return false;
+    });
+    out.unmapped_excluded = Object.keys(hidden).length;
   }
   out.counts = {
     outbox_failed: out.outbox_failed.length, unmapped: out.unmapped.length, left_but_active: out.left_but_active.length,

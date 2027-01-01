@@ -12,7 +12,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender } from '../lib.js';
+import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, KIND_TAG, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, otherUnitsNote } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
 import { openVendorForm } from './vendors.js';
@@ -178,6 +178,11 @@ export function mountList(el, ctx) {
     return [esc([b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' ')), b.acct_name ? `戶名 ${esc(b.acct_name)}` : '', `<b class="remit-no">${esc(b.acct_no)}</b>`].filter(Boolean).join('｜');
   }
 
+  function otherUnitsHtml() {
+    const note = state === 'paid' ? '' : otherUnitsNote((data && data.rows) || [], mineOnly, unit, unitName());
+    return note ? `<p class="rmx-hint" data-role="other-units" style="margin:0 0 8px">${esc(note)}</p>` : '';
+  }
+
   /** 後端單次最多回 500 列：summary 的待出帳＋已匯款比拿到的列多，就是資料沒有全部顯示 */
   function truncated() {
     const sm = (data && data.summary) || {};
@@ -223,7 +228,7 @@ export function mountList(el, ctx) {
       : `<div class="rmx-card"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
     const before = el.querySelector('.rmx-usum-list');
     const usumTop = before ? before.scrollTop : 0;   // 整塊重畫會讓小計區捲回頂端：先記住
-    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${unitSumHtml()}${acctsHtml()}${body}</div>`;
+    el.innerHTML = `<div class="rmx-root" data-role="remit-root">${toolbar()}${truncatedHtml()}${kpisHtml()}${otherUnitsHtml()}${unitSumHtml()}${acctsHtml()}${body}</div>`;
     const pend = rows.filter((r) => r.state === 'pending');
     const paid = rows.filter((r) => r.state === 'paid');
     const parts = [];

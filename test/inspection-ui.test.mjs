@@ -2,7 +2,7 @@
 // 畫面與送出的請求由 test/e2e/e2e_t19_inspection.py、dd_ops_inspection.py、insp_req_compare.py 驗。全部假資料。
 'use strict';
 import { dateLabel, listSummary } from '../modules/inspection/views/list.js';
-import { typeText, weightSum, bonusPossible } from '../modules/inspection/views/bank.js';
+import { typeText, weightSum, bonusPossible, verText } from '../modules/inspection/views/bank.js';
 
 let passed = 0, failed = 0;
 const eq = (a, b, l) => { if (JSON.stringify(a) === JSON.stringify(b)) { passed++; console.log('PASS: ' + l); } else { failed++; console.error('FAIL: ' + l + '\n  got ' + JSON.stringify(a) + '\n  want ' + JSON.stringify(b)); } };
@@ -27,6 +27,8 @@ eq(weightSum(f([0.2, 0.4, 0.15, 0.25])), 100, '權重合計 100');
 eq(weightSum(f([0.2, 0.4])), 60, '權重合計 60（不是 100%）');
 eq(weightSum({ categories: [{ role: 'bonus', items: [] }] }), null, '沒有評分分類＝null');
 eq(bonusPossible({ categories: [{ role: 'bonus', items: [{ type: 'bonus', points: 2 }, { type: 'bonus_free', points: 2, max: 3 }] }] }), 8, '加分題合計可拿 2＋2×3＝8');
+
+eq([verText('', 0), verText('', 42), verText('v3', 0)], ['尚未存過，這個品牌還沒有題目', '尚未存過（顯示的是預設）', '目前版本 v3'], '2026-12-30 驗收 C2：沒存過又 0 題不寫「顯示的是預設」');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

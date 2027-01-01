@@ -2,7 +2,7 @@
 // 篩選分段計數、一個功能的結果→卡片狀態、依部門分段、sub／tags 清洗、日期字串。畫面（DOM）在 e2e_t30_home_today.py。
 'use strict';
 import assert from 'node:assert/strict';
-import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, emptyState, segCounts, rowShown, homeSections, homeDateText, homeWhoText, nameRoleText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
+import { cleanSub, cleanTags, cleanSubTags, cacheEntry, doneBarText, cardState, emptyState, segCounts, segNote, rowShown, homeSections,homeDateText, homeWhoText, nameRoleText, HOME_SEGS, SUB_MAX, TAGS_MAX, TAG_MAX_CHARS } from '../platform/home-today.js';
 import { groupOf } from '../platform/todo.js';
 
 let n = 0;
@@ -109,6 +109,11 @@ t('篩選分段計數：全部＝所有行（含提醒）；已逾期／今天�
   assert.deepEqual(segCounts(rows), { all: 7, overdue: 2, today: 1, week: 3 });
   assert.deepEqual(segCounts([]), { all: 0, overdue: 0, today: 0, week: 0 });
   assert.deepEqual(HOME_SEGS.map((s) => s.name), ['全部', '已逾期', '今天', '這週']);
+});
+t('2026-12-30 驗收 23：三段加起來不等於「全部」時寫明差的是提醒；沒差不寫', () => {
+  assert.equal(segNote({ all: 19, overdue: 1, today: 2, week: 14 }), '「全部」另含提醒 2 件');
+  assert.equal(segNote({ all: 3, overdue: 1, today: 1, week: 1 }), '');
+  assert.equal(segNote({ all: 0, overdue: 0, today: 0, week: 0 }), '');
 });
 t('篩選顯示：全部看得到全部（含提醒）；其他只看那一段（提醒只在全部）', () => {
   for (const grp of ['overdue', 'today', 'week', 'info']) assert.equal(rowShown(grp, 'all'), true);

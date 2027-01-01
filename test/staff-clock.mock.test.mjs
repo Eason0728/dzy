@@ -1007,6 +1007,37 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   ok(post(app2.sb, 'clockAlerts', {}, p1.token).ok === false, 'B8 一般同仁看不到 alerts');
 })();
 
+// 2026-12-30 主管定案：「沒有對照到同仁」的件數與清單都扣掉按過「排除」的帳號；首頁件數＝分頁筆數
+await (async () => {
+  const L = await import('../modules/staff-shared/clock-lib.js');
+  const app = fresh();
+  const mgr = claimApprove(app, '排店長', 'mgr-x-pw-01', MZT_GF('sm'));
+  const crew = claimApprove(app, '排同仁', 'crew-x-pw-01', MZT_GF('pt'));
+  giveMap(app, crew.emp, 'mztjs', 'RJ1', 'support', { state: 'rejected', roster_active: 'TRUE' });   // 另一個來源：對照被退回
+  app.sb.clockRosterApply_('mztgf', [rosterRow('X1', '不明甲'), rosterRow('X2', '不明乙')], undefined, nowT(1));
+  const see = (token) => post(app.sb, 'clockAlerts', {}, token || app.tok).data;
+  const exclude = (keys) => { app.props.CLOCK_MAP_STATE = JSON.stringify({ candidates: [], needs_hq: [], excluded: keys }); };
+  const homeCount = (d) => { const r = L.alertRows(d, { isHq: true }).find((x) => x.key === 'unmapped'); return r ? r.count : 0; };
+  const same = (d, n, hidden) => d.unmapped.length === n && d.counts.unmapped === n && homeCount(d) === n && L.unmappedView(d).rows.length === n && d.unmapped_excluded === hidden;
+  let d = see();
+  ok(same(d, 3, 0) && L.unmappedView(d).note === '', '排除·沒有排除：件數＝清單＝3，沒有小字', d.unmapped);
+  exclude(['mztgf:X1', 'gf:X2', 'mztjs:NOPE']);
+  d = see();
+  ok(same(d, 2, 1) && d.unmapped.every((u) => u.emp_id !== 'X1') && d.unmapped.some((u) => u.emp_id === 'X2'), '排除·部分：只扣「同一家店＋同一編號」的（別店同號、不在清單的不算）', d.unmapped);
+  ok(L.unmappedView(d).note === '另有 1 個已排除的帳號沒列在這裡', '排除·部分：小字寫 1 個');
+  exclude(['mztgf:X1', 'mztgf:X2', 'mztjs:RJ1']);
+  d = see();
+  ok(same(d, 0, 3) && L.unmappedView(d).emptyText === '沒有要處理的帳號' && L.unmappedView(d).note === '另有 3 個已排除的帳號沒列在這裡', '排除·全部（含退回那一類）：首頁不列、分頁 0 筆、小字寫 3 個', d.unmapped);
+  const m = see(mgr.token);
+  ok(m.unmapped.length === 0 && !m.unmapped_excluded, '排除·店長看不到清單，也拿不到排除的個數', m.unmapped_excluded);
+  // 屬性壞掉（excluded 不是陣列）：首頁提醒照常回，當成沒有排除。連字串裡剛好寫著帳號也不扣
+  [['字串', 'mztgf:X1'], ['物件', { 'mztgf:X1': true }], ['數字', 5], ['true', true], ['null', null]].forEach(([label, bad]) => {
+    exclude(bad);
+    let r; try { r = post(app.sb, 'clockAlerts', {}, app.tok); } catch (e) { r = { ok: false, thrown: String(e) }; }
+    ok(r.ok && same(r.data, 3, 0), '排除·excluded 是' + label + '：照常回、件數＝清單＝3、扣掉 0 個', r.ok ? r.data.unmapped_excluded : r);
+  });
+})();
+
 // ============================================================
 // B10 改名、調店、復職（spec §4.8）
 // ============================================================

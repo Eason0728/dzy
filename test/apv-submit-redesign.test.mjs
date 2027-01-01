@@ -121,5 +121,37 @@ const mroute = (steps) => ({ steps, handler: 'fin', matrix });
   ok(!/\b(2000|5000|10000|9000|8000|3000)\b/.test(fe), 'route-card.js 沒有內建級距數字');
 }
 
+// 送單頁的「送出」與帳號提示。登入者照 Auth.gs login／me 實際回的形狀：只有 id／name／role／node、沒有 username，
+// 分不出系統帳號與 DZY 編號的主管 → 一律不停用，提示只寫「如果」、不斷定對方用的是系統帳號
+{
+  const { mountSubmit } = await import('../modules/approvals/views/submit.js');
+  const fmt = await import('../platform/fmt.js');
+  const render = (user) => {
+    const formBox = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+    const el = { innerHTML: '', querySelector: (s) => (s === '[data-role="form"]' ? formBox : null), addEventListener: () => {}, removeEventListener: () => {} };
+    const stop = mountSubmit(el, { fmt, user, params: {}, ui: { toast: () => {}, loading: () => {} }, nav: () => {}, api: { call: async () => ({ ok: false, error: 'x' }) } });
+    const html = el.innerHTML;
+    stop();
+    return {
+      btn: (html.match(/<button[^>]*data-role="send-btn"[^>]*>/) || [''])[0],
+      note: text((html.match(/<p[^>]*data-role="sys-acct-note"[^>]*>.*?<\/p>/) || [''])[0])
+    };
+  };
+  const loginUser = (role, id) => ({ id, name: '測試人員', role, node: '' });
+  const canPress = (r) => r.btn !== '' && !/\bdisabled\b/.test(r.btn);
+  // 非同仁角色：本人可能是 DZY 編號的主管、會計，也可能是系統帳號
+  for (const role of ['admin', 'manager', 'accountant', 'lead']) {
+    const r = render(loginUser(role, 'u007'));
+    ok(canPress(r), `非同仁角色（${role}）＋DZY 編號：「送出」按得下去`, r.btn);
+    ok(r.note.includes('如果你現在用的是系統帳號') && r.note.includes('DZY') && !r.note.includes('不是同仁帳號'), `${role}：提示只寫「如果」，不斷定是系統帳號`, r.note);
+  }
+  const staff = render(loginUser('staff', 'u008'));
+  ok(canPress(staff) && staff.note === '', '同仁角色：可送、沒有提示', staff);
+  for (const [name, user] of [['沒帶角色', { id: 'u009', name: '測試人員' }], ['拿不到登入者', null]]) {
+    const r = render(user);
+    ok(canPress(r) && r.note === '', `判斷不出來（${name}）：不停用、沒有提示`, r);
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -162,7 +162,7 @@
 - 權限：店長（只看自己單位的人相關項目）、總部（全部）。
 - 輸出 `data`：
   - `outbox_failed:[{job_id,kind,emp_no,store_code,state,tries,last_error,transfer?}]`：打卡未建／停用失敗（state=failed，或 pending 且 tries≥3）。`transfer:true`＝調店開的 `add` 單。
-  - `unmapped:[{store_code,emp_id,name}]`：打卡上在職但沒對照（總部才有）。
+  - `unmapped:[{store_code,emp_id,name}]`：打卡上在職但沒對照（總部才有）。不含在「候選新人」按過「排除」的帳號（2026-12-30；同建對照的 `excluded`），因此沒列的帳號數另回 `unmapped_excluded`（非總部＝0）。
   - `left_but_active:[{emp_no,store_code,emp_id}]`：DZY 已離職但某家打卡仍在職。
   - `pending_confirm:{count, items:[{emp_no,store_code,emp_id}]}`：待確認（suggested）對照。
   - `no_home_map:[emp_no]`：打卡單位在職者沒有 home 對照、也沒有進行中的 add 單。

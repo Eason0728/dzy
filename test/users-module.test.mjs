@@ -439,7 +439,7 @@ await at('角色與節點顯示中文（不是原始代號）', async () => {
   assert.equal(row1[1].innerHTML, '店長', '角色欄應顯示中文，不是 storelead');
   assert.equal(row1[2].innerHTML, '墨竹亭 光復店', '看得到的範圍欄應顯示中文，不是 mzt-gf');
   assert.equal(row2[1].innerHTML, '會計');
-  assert.equal(row2[2].innerHTML, '不限節點', '空節點代號要顯示「不限節點」');
+  assert.equal(row2[2].innerHTML, '不限門市', '空節點代號要顯示「不限門市」');
 
   unmount();
 });
@@ -566,7 +566,7 @@ await at('節點下拉用後端給的清單（2026-10-26 A-14：原本 5 家＋�
   const overlay = byRole(fakeDocument.body, 'user-form-overlay');
   try {
     const opts = byField(overlay, 'node').children.map((o) => [o.getAttribute('value') !== null && o.getAttribute('value') !== undefined ? o.getAttribute('value') : o.value, o.textContent]);
-    assert.deepEqual(opts.map((o) => o[0]), ['', 'sxl-gf', 'st-01'], '不限節點＋後端給的清單：' + JSON.stringify(opts));
+    assert.deepEqual(opts.map((o) => o[0]), ['', 'sxl-gf', 'st-01'], '不限門市＋後端給的清單：' + JSON.stringify(opts));
     assert.equal(opts[2][1], '一悟燒肉 竹北店');
   } finally {
     unmount();   // unmount 會強制關掉彈窗，失敗時也不會把開著的彈窗留給下一個測試

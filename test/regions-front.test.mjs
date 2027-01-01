@@ -129,6 +129,14 @@ ok(ci.items[2].bad === false && eq(ci.items[3].lines, ['小辛甲店：2 位']) 
 ok(ci.note === chk.att_pending_note && ci.warn === true && ci.on === false, '2 att_pending_note 原文、warn、開關狀態');
 ok(M.checkItems({}, []).items.every((x) => !x.bad) && M.checkItems({}, []).warn === false, '2 空資料不壞');
 ok(M.SWITCH_ON_TEXT.indexOf('督導只審得到自己區的店長申請與認領') >= 0 && M.SWITCH_ON_TEXT.indexOf('沒劃區的店只剩總監、人資能審') >= 0, '2 開始依區域審核的確認文字');
+// 2026-12-30 驗收 11：標籤件數要數「店」，和首頁「N 家門市還沒劃進區域」同一個單位
+{
+  const two = M.checkItems({ stores_no_region: [{ brand: 'mzt', stores: [{ unit: 'a' }, { unit: 'b' }] }, { brand: 'mala', stores: [{ unit: 'c' }] }], regions_no_supervisor: [{ name: '中區' }], pending_moves: [{ count: 2 }, { count: 1 }] }, org.brands);
+  ok(eq(two.items.map((x) => x.tag), ['3 家', '1 區', '0 家', '3 位']) && two.items[0].lines.length === 2, '2 兩個品牌共 3 家店：標籤寫 3 家（不是 2 筆）', two.items.map((x) => x.tag));
+  ok(M.switchWarnText(false).indexOf('打開後') !== -1 && M.switchWarnText(true).indexOf('目前審不到') !== -1 && M.switchWarnText(true).indexOf('打開後') === -1, '2 已經開著時紅字寫「目前審不到」，沒開才寫「打開後」');
+  const rv = fs.readFileSync(path.join(ROOT, 'modules/staff/views/regions.js'), 'utf8');
+  ok(/esc\(it\.tag\)/.test(rv) && /`<span class="tag tag-danger" data-role="switch-warn">\$\{switchWarnText\(on\)\}<\/span>`/.test(rv), '2 畫面用這兩個');
+}
 
 // ============ 3. 首頁提醒 ============
 ok(eq(M.regionAlertRows(list), [{ level: 'warn', text: '1 個區域沒有督導', view: 'regions', count: 1 }, { level: 'warn', text: '1 個區域裡有停用的門市', view: 'regions', count: 1 }]), '3 開關關：沒督導、有停用門市提醒；沒劃區不提醒');

@@ -132,7 +132,7 @@ export function mountMy(root, ctx) {
   root.appendChild(historyCard);
 
   function renderEmptyState(message) {
-    storeLabelEl.textContent = node ? ('目前登入節點：' + node) : '未設定所屬節點，無法判斷要看哪一家店。';
+    storeLabelEl.textContent = node ? ('目前登入門市：' + node) : '未設定所屬門市，無法判斷要看哪一家店。';
     rateEl.textContent = message;
     while (issuesListEl.firstChild) issuesListEl.removeChild(issuesListEl.firstChild);
     while (trackListEl.firstChild) trackListEl.removeChild(trackListEl.firstChild);
@@ -235,10 +235,10 @@ export function mountMy(root, ctx) {
     const storeInfo = stores.find((s) => s.code === node);
     storeLabelEl.textContent = storeInfo
       ? ('目前門市：' + storeInfo.name)
-      : (node ? ('目前登入節點：' + node) : '未設定所屬節點，無法判斷要看哪一家店。');
+      : (node ? ('目前登入門市：' + node) : '未設定所屬門市，無法判斷要看哪一家店。');
 
     if (!node) {
-      renderEmptyState('未設定所屬節點，無法顯示稽核資料。');
+      renderEmptyState('未設定所屬門市，無法顯示稽核資料。');
       return;
     }
 

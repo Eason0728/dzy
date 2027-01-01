@@ -357,6 +357,15 @@ export function removeAuditReadHint(perm, mode) {
     : '';
 }
 
+/** 稽核店別代碼 → 畫面上的字「目前對到它的單位名（代碼）」；沒有單位名就只寫代碼。選項的值仍是代碼 */
+export function storeCodeLabel(storeData, code) {
+  const d = storeData || {};
+  const unitName = {};
+  (d.units || []).forEach((u) => { unitName[u.code] = u.name; });
+  const names = (d.items || []).filter((i) => i.audit_store === code).map((i) => unitName[i.unit] || i.unit_name).filter(Boolean);
+  return names.length ? `${names.join('、')}（${code}）` : String(code || '');
+}
+
 /** 沒對照到稽核店的門市單位 */
 export function unmappedStoreUnits(storeData) {
   const d = storeData || {};

@@ -48,4 +48,25 @@ t('★errText：平台 api.js 把 {error:code, message} 壓成 error＝code、me
   assert.equal(errText(null), '連不上伺服器，請稍後再試');
   assert.equal(errText({ ok: false }), '發生錯誤');
 });
+// 2026-12-30 驗收 12：填寫期是「下一季第一個月」1～5 號（以前算成本季第一個月：第 3 季寫 7/1～7/5）
+const { fillWindow, fillNotes } = await import('../modules/eval/views/results.js');
+const tpe = (s) => Date.parse(s + 'T12:00:00+08:00');
+t('填寫期：各季落在下一季第一個月，第 4 季跨年', () => {
+  assert.deepEqual([1, 2, 3, 4].map((q) => fillWindow(`2026-Q${q}`, tpe('2026-12-30')).range), ['4/1～4/5', '7/1～7/5', '10/1～10/5', '1/1～1/5']);
+  assert.deepEqual(fillWindow('2026-Q3', tpe('2026-12-30')), { range: '10/1～10/5', left: '已結束', ended: true });
+  assert.equal(fillWindow('2026-Q4', tpe('2026-12-30')).left, '還有 2 天開放');
+});
+t('填寫期邊界：1 號、5 號在期內，6 號結束；壞字串回 null', () => {
+  assert.equal(fillWindow('2026-Q4', tpe('2027-01-01')).left, '還有 4 天截止');
+  assert.equal(fillWindow('2026-Q4', tpe('2027-01-05')).left, '今天截止');
+  assert.equal(fillWindow('2026-Q4', tpe('2027-01-05')).ended, false);
+  assert.equal(fillWindow('2026-Q4', tpe('2027-01-06')).ended, true);
+  assert.equal(fillWindow('2026Q4'), null);
+});
+t('填寫期過了，藍字不再寫「還沒到」', () => {
+  assert.ok(!fillNotes({ ended: true, range: '10/1～10/5' }).long.includes('還沒到'));
+  assert.ok(fillNotes({ ended: false, range: '1/1～1/5' }).long.includes('填寫期還沒到'));
+  assert.equal(fillNotes({ ended: false, range: '1/1～1/5' }).short, '1/1～1/5 開放填寫，可先打 KPI、寫回饋');
+  assert.ok(fillNotes(null).long.includes('定稿'));
+});
 console.log(`\n通過 ${n}／${n}`);

@@ -55,7 +55,9 @@ export function mountSubmit(el, ctx) {
   let type = 'advance';
   let vendorNames = null;   // 單位請款的廠商名稱建議（apvVendorNames，只讀一次）
   // 送單、上傳收據都要同仁帳號（後端 c.me.opened）；系統帳號（admin 等）先講清楚，免得收據上傳被當成登入過期（2026-11-02）
-  const sysAcct = !!(ctx.user && ctx.user.role && ctx.user.role !== 'staff');
+  // 登入資料只有 id／name／role／node，分不出非同仁角色是系統帳號還是本人（DZY 編號的主管、會計）：
+  // 只寫「如果」的提示、不停用「送出」，能不能送由後端判斷
+  const maybeSys = !!(ctx.user && ctx.user.role && ctx.user.role !== 'staff');
   let resub = null;       // {id, rev, step, files:[...]} 改完再送
   let clientId = newClientId();
   let carriedId = '';     // 從記號帶出來的 client_id（換單種、重新整理、重登之後）：衝突時手上填的可能是另一筆
@@ -655,7 +657,7 @@ export function mountSubmit(el, ctx) {
         : `<div class="apv-tabs" data-role="type-tabs" role="group" aria-label="單種">${tabsHtml()}</div>`}
       <div class="apv-grid">
         <section class="apv-card apv-formcard" aria-label="${esc(TYPE_LABEL[type] || '送單')}表單">
-          ${sysAcct ? '<p class="apv-sys" data-role="sys-acct-note">你現在用的是系統帳號，不是同仁帳號：不能送單，也不能上傳收據。要送單請改用 DZY 開頭的同仁帳號登入。</p>' : ''}
+          ${maybeSys ? '<p class="apv-sys" data-role="sys-acct-note">送單、上傳收據要用同仁帳號（DZY 開頭）。如果你現在用的是系統帳號，請改用同仁帳號登入。</p>' : ''}
           <div class="apv-form" data-role="form"></div>
         </section>
         <aside class="apv-card apv-route" data-role="route-card" aria-labelledby="apv-route-h"><div class="apv-route-in">

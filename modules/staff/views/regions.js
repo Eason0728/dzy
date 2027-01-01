@@ -8,7 +8,7 @@
  */
 'use strict';
 
-import { buildBlocks, storeOptions, supervisorOptions, diffLines, isConflict, CONFLICT_TEXT, checkItems, SWITCH_ON_TEXT, SWITCH_OFF_TEXT } from './regions-model.js';
+import { buildBlocks, storeOptions, supervisorOptions, diffLines, isConflict, CONFLICT_TEXT, checkItems, SWITCH_ON_TEXT, SWITCH_OFF_TEXT, switchWarnText } from './regions-model.js';
 import { clearRegionAlerts } from './regions-alerts.js';
 
 const CANCEL = { label: '取消', value: null, variant: 'secondary' };
@@ -48,7 +48,7 @@ export function mountRegions(el, ctx) {
     } else {
       const c = checkItems(chk, org.brands);
       body = c.items.map((it) => `<div class="stack" data-role="check-item" data-key="${it.key}">
-          <div><b>${esc(it.title)}</b>　${it.bad ? `<span class="tag tag-warn">${it.lines.length} 筆</span>` : '<span class="tag tag-ok">沒有</span>'}</div>
+          <div><b>${esc(it.title)}</b>　${it.bad ? `<span class="tag tag-warn">${esc(it.tag)}</span>` : '<span class="tag tag-ok">沒有</span>'}</div>
           ${it.lines.map((l) => `<div class="text-muted">${esc(l)}</div>`).join('')}
         </div>`).join('') +
         (c.note ? `<p class="text-muted" data-role="att-note">${esc(c.note)}</p>` : '');
@@ -56,7 +56,7 @@ export function mountRegions(el, ctx) {
         const btn = on
           ? '<button type="button" class="btn btn-danger" data-act="switch-off">停止依區域審核</button>'
           : '<button type="button" class="btn btn-primary" data-act="switch-on">開始依區域審核</button>';
-        const warn = c.warn ? '<span class="tag tag-danger" data-role="switch-warn">還有門市沒劃區或區域沒有督導，打開後這些店的督導審不到</span>' : '';
+        const warn = c.warn ? `<span class="tag tag-danger" data-role="switch-warn">${switchWarnText(on)}</span>` : '';
         body += `<div class="btn-row">${btn}${warn}</div>`;
       }
     }
