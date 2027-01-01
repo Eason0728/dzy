@@ -39,8 +39,8 @@ export function bankText(row) {
 
 /** 這一列的日期是「實際發生費用日期」嗎：個人代墊（支出日）、差旅（出差日；後端只給起日 date_from）。其他種類的 date 是付款日 */
 const isExpenseRow = (r) => !!r && (r.date_label === '支出日' || r.date_label === '出差日');
-/** 費用日期：單位請款、例行款、手動款的單子上沒有這項資料 → 空字串（不拿付款日或送單日代替） */
-export function expenseDate(r) { return isExpenseRow(r) ? String(r.date || '') : ''; }
+/** 費用日期：單位請款看後端另給的 spend_date；舊單、例行款、手動款沒有這項資料 → 空字串（不拿付款日或送單日代替） */
+export function expenseDate(r) { return isExpenseRow(r) ? String(r.date || '') : String((r && r.spend_date) || ''); }
 /** 付款日：上面那兩種沒有付款日 → 空字串 */
 export function payDate(r) { return r && !isExpenseRow(r) ? String(r.date || '') : ''; }
 
@@ -231,8 +231,8 @@ export function checkPaidDate(date, today) {
 }
 
 // ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──
-/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。marked＝剛標記成功、清單還沒重讀到（畫面自己記的，重讀到新資料就沒了） */
-export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.marked; }
+/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。unsure＝送過標記但結果不明、清單還沒重讀到（畫面自己掛的） */
+export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.unsure; }
 // apvRemitMark 兩條路徑（Approvals.gs handleApvRemitMark_、apvExtraMark_）在寫入前擋下時回的代碼；unauthorized 另外算
 const MARK_REJECTED = ['conflict', 'forbidden', 'not_found', 'bad_request', 'need_amount', 'not_inited'];
 /**

@@ -77,7 +77,7 @@ export function bodyHtml(form, esc) {
     return isMatrixRoute(form.route) ? `<div class="table-wrap">${t}</div>` : t;
   }
   if (form.type === 'unitpay') {
-    return `<table class="table"><tbody>${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
+    return `<table class="table"><tbody>${b.spend_date ? row('費用日期', esc(b.spend_date), esc) : ''}${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
   }
   if (form.type === 'travel') return travelBodyHtml(form, esc);
   if (form.type === 'personnel') {
@@ -298,6 +298,7 @@ export function bodyFields(form, esc) {
     descRow('說明', b.desc);
     rows.push(['付款對象', '還代墊的同仁（送件人）']);
   } else if (f.type === 'unitpay') {
+    if (b.spend_date) rows.push(['費用日期', esc(b.spend_date)]);   // 舊單沒有這項就不列（同「對應請購單」）
     rows.push(['希望付款日', esc(b.pay_date)], ['類別', esc(CATEGORY[b.category] || b.category)]);
     if (amtDiffers(b.amount)) rows.push(['金額', `NT$ ${esc(money(b.amount))}`]);
     rows.push(['廠商', esc(b.vendor_name || '')]);

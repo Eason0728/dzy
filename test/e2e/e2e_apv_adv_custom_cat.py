@@ -228,6 +228,7 @@ def main():
             ld.click('[data-type="unitpay"]')
             ld.wait_for_selector('#f-pdate')
             check(options(ld) == CATS and ld.locator('#f-catnote').count() == 0, '★單位請款：下拉只有六項、沒有自訂選項、沒有名稱框：%s' % options(ld))
+            ld.fill('#f-date', '2026-12-20')
             ld.fill('#f-pdate', '2026-12-25')
             ld.fill('#f-vname', '範例行')
             fill_common(ld, '800', '單位請款')

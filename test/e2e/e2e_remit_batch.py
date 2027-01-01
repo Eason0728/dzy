@@ -5,6 +5,7 @@
 1280 與 390 各跑一次：勾選欄（待填金額沒有）→ 全選與合計 → 換單位清空 → 確認框（筆數、金額、沒帳戶、不會轉帳）→ 未來日期被擋
 → 送出時一筆 conflict，其他照成功、結果列出、清單重讀。另跑：中途斷線（真的走 platform/api.js）停止且不重送、?dryrun=1 不送出也不顯示成功、
 360／400／900 寬沒有橫向捲軸。截圖存 REMIT_BATCH_SHOTS（預設系統暫存資料夾的 remitbatch-shots，不進 repo）。
+2027-01-02 加：防重複付款（1280 與 390）——標記成功但重讀還沒回來／失敗、結果不明，匯出都拿不到那一筆。
 """
 import json
 import os
@@ -57,9 +58,22 @@ class BatchMock(MockBackend):
         self.marks = []
         self.conflict = set(conflict)
         self.drop = set(drop)   # 這些單號的請求直接斷線（不回應）
+        self.busy = set()       # 這些單號回 BUSY（結果不明）
+        self.hold_list = False  # 清單重讀先扣著不回
+        self.held_list = []
+        self.fail_list = False  # 清單重讀回失敗
+
+    def release_list(self):
+        self.hold_list = False
+        for route in self.held_list:
+            super()._route(route)
+        self.held_list = []
 
     def _route(self, route):
         body = route.request.post_data or ''
+        if self.hold_list and '"apvRemitList"' in body:
+            self.held_list.append(route)
+            return
         if '"apvRemitMark"' in body:
             payload = json.loads(body).get('payload') or {}
             if payload.get('id') in self.drop:
@@ -79,10 +93,14 @@ class BatchMock(MockBackend):
 
     def apv_action(self, action, payload, token=''):
         if action == 'apvRemitList':
-            n = sum(1 for r in self.rows if r['state'] == 'pending')
+            if self.fail_list:
+                return {'ok': False, 'error': '請求逾時，請稍後再試', 'data': None}
+            n =sum(1 for r in self.rows if r['state'] == 'pending')
             return {'ok': True, 'data': {'rows': self.rows, 'summary': {'pending': n, 'paid': len(self.rows) - n}, 'can_add': True, 'today': '2026-12-23', 'month': '2026-12'}}
         if action == 'apvRemitMark':
             self.marks.append(payload)
+            if payload['id'] in self.busy:
+                return {'ok': False, 'error': 'BUSY', 'data': None}
             if payload['id'] in self.conflict:
                 return {'ok': False, 'error': 'conflict', 'message': '', 'data': None}
             for r in self.rows:
@@ -201,6 +219,94 @@ def run(browser, base, width, height):
     ctx.close()
 
 
+BLOCKED = '有款項不確定有沒有標記成功，先不能匯出。請先按「重新載入清單」'
+
+
+def export_csv(page):
+    with page.expect_download(timeout=5000) as dl:
+        page.click('[data-act="export"]')
+    with open(dl.value.path(), encoding='utf-8-sig') as f:
+        return f.read()
+
+
+def mark_one(page, id_):
+    page.check('input[data-role="pick"][data-id="%s"]' % id_)
+    open_confirm(page)
+    confirm(page)
+    page.wait_for_selector('[data-role="batch-result"]', timeout=10000)
+    page.wait_for_timeout(500)   # 手機寬度有防連點：剛按過「確定」的 400 毫秒內，同一位置的下一下會被吃掉
+    page.click('.dialog-actions .btn-primary')
+    page.wait_for_selector('.dialog', state='detached')
+
+
+def view_shot(page, name, sel):
+    """只截一個畫面高，先捲到要看的那一塊"""
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    page.locator(sel).first.scroll_into_view_if_needed()
+    page.wait_for_timeout(500)
+    page.screenshot(path=os.path.join(SHOT_DIR, name + '.png'))
+
+
+def run_export_gap(browser, base, width, height):
+    """防重複付款：標記之後、清單重讀確認之前，匯出拿不到那一筆"""
+    # 一、標記成功，但重讀還沒回來、之後失敗
+    tag = '%d：成功但重讀失敗' % width
+    mock = BatchMock(base)
+    ctx, page = open_list(browser, base, mock, width, height)
+    check('假款項A1' in export_csv(page), tag + '：標記前匯出含 A1')
+    mock.hold_list = True
+    mark_one(page, 'A1')
+    check(page.locator('[data-role="remit-row"][data-id="A1"]').count() == 0, tag + '：重讀還沒回來，A1 已移出待出帳')
+    csv = export_csv(page)
+    check('假款項A1' not in csv and '假款項A2' in csv, tag + '：重讀還沒回來，匯出不含 A1')
+    view_shot(page, '%d-6-marked-reloading' % width, '[data-role="remit-table"]')
+    mock.fail_list = True
+    mock.release_list()
+    page.wait_for_selector('[data-role="remit-error"] [data-act="reload"]', timeout=10000)
+    check(page.locator('[data-act="export"]').count() == 0, tag + '：錯誤畫面沒有匯出鈕')
+    no_hscroll(page, tag + '：錯誤畫面')
+    view_shot(page, '%d-7-marked-reload-failed' % width, '[data-role="remit-error"]')
+    mock.fail_list = False
+    page.click('[data-act="reload"]')
+    page.wait_for_selector('[data-role="remit-row"]', timeout=10000)
+    check('假款項A1' not in export_csv(page), tag + '：重新載入成功後匯出仍不含 A1')
+    check(mock.leaked == [], '%s：沒有請求流到真後端 %s' % (tag, mock.leaked))
+    ctx.close()
+
+    # 二、結果不明
+    tag = '%d：結果不明' % width
+    mock = BatchMock(base)
+    mock.busy = {'A2'}
+    ctx, page = open_list(browser, base, mock, width, height)
+    downloads = []
+    page.on('download', lambda d: downloads.append(d))
+    mock.hold_list = True
+    mark_one(page, 'A2')
+    bar = page.locator('[data-role="unsure-bar"]')
+    check(bar.is_visible() and bar.locator('[data-act="reload"]').is_visible(), tag + '：提示列與「重新載入清單」鈕出現')
+    row = page.locator('[data-role="remit-row"][data-id="A2"]')
+    check(row.locator('[data-role="unsure"]').is_visible() and page.locator('input[data-role="pick"][data-id="A2"]').count() == 0 and row.locator('[data-act="mark"]').count() == 0,
+          tag + '：那列標結果不明、不能勾不能標')
+    page.click('[data-act="export"]')
+    page.wait_for_selector('text=' + BLOCKED, timeout=5000)
+    page.wait_for_timeout(800)
+    check(downloads == [], tag + '：匯出被擋、沒有下載任何檔案')
+    no_hscroll(page, tag + '：提示列')
+    view_shot(page, '%d-8-unsure' % width, '[data-role="unsure-bar"]')
+    mock.fail_list = True
+    mock.release_list()
+    page.wait_for_selector('[data-role="remit-error"] [data-act="reload"]', timeout=10000)
+    check(page.locator('[data-act="export"]').count() == 0, tag + '：重讀失敗後沒有匯出鈕、有重新載入鈕')
+    view_shot(page, '%d-9-unsure-reload-failed' % width, '[data-role="remit-error"]')
+    mock.fail_list = False
+    page.click('[data-act="reload"]')
+    page.wait_for_selector('input[data-role="pick"][data-id="A2"]', timeout=10000)
+    check(page.locator('[data-role="unsure-bar"]').count() == 0 and '假款項A2' in export_csv(page), tag + '：重讀成功後以後端為準、可以匯出')
+    check([m['id'] for m in mock.marks] == ['A2'], '%s：只送一次：%s' % (tag, [m['id'] for m in mock.marks]))
+    check(mock.leaked == [], '%s：沒有請求流到真後端 %s' % (tag, mock.leaked))
+    ctx.close()
+
+
 def run_drop(browser, base):
     mock = BatchMock(base, drop={'A2'})
     ctx, page = open_list(browser, base, mock, 390, 844)
@@ -278,6 +384,7 @@ def main():
             browser = pw.chromium.launch()
             for width, height in ((1280, 900), (390, 844)):
                 run(browser, base, width, height)
+                run_export_gap(browser, base, width, height)
             run_drop(browser, base)
             run_sending(browser, base)
             run_dryrun(browser, base)

@@ -432,7 +432,7 @@ for (const on of [undefined, ALL]) {
   Object.keys(t.p.body).forEach((k) => { if (['v', 'date_from', 'date_to', 'desc', 'items'].indexOf(k) === -1) unknown.push(k); });
   const src = fs.readFileSync(path.join(HERE, '..', 'modules', 'approvals', 'views', 'submit.js'), 'utf8');
   const uKeys = /if \(isU\) \{ ([^}]*) \}/.exec(src);
-  ok(!unknown.length && uKeys && J((uKeys[1].match(/b\.\w+/g) || []).sort()) === J(['b.pay_date', 'b.vendor_name']), '差旅、單位請款送出的欄位都在比／不比清單裡', [unknown, uKeys && uKeys[1]]);
+  ok(!unknown.length && uKeys && J((uKeys[1].match(/b\.\w+/g) || []).sort()) === J(['b.pay_date', 'b.spend_date', 'b.vendor_name']), '差旅、單位請款送出的欄位都在比／不比清單裡', [unknown, uKeys && uKeys[1]]);
   const person = /const b = \{ kind, effective: v\.effective, from: \{\}, to: \{\}, reason: v\.reason\.trim\(\) \};/.test(src);
   const sides = Array.from(new Set(src.match(/b\.(from|to)\.\w+/g))).sort();
   ok(person && J(sides) === J(['b.from.pay', 'b.from.title', 'b.from.unit', 'b.to.pay', 'b.to.title', 'b.to.unit']), '人事異動送出的欄位都在比／不比清單裡', sides);

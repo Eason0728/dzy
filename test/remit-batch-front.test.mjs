@@ -252,7 +252,9 @@ for (const [name, later] of [['重讀延遲', held], ['重讀失敗', broken]]) 
   s1.act('mark', 'APV-U'); await s1.wait();
   s1.act('mark', 'APV-U'); await s1.wait();
   s1.search('範例'); s1.search('');
-  ok(s1.marks().length === 1 && !s1.boxes().includes('APV-U') && s1.toasts.includes('這筆剛標記過，清單更新中'), `${name}（單筆）：同一筆不能再勾、再標`, [s1.marks(), s1.boxes()]);
+  const kpi = /data-role="kpi-pending">.*?rmx-v[^"]*">([^<]*)<\/div><div class="rmx-s">(\d+) 筆/.exec(s1.el.innerHTML);
+  ok(s1.marks().length === 1 && !s1.boxes().includes('APV-U') && !/data-id="APV-U"/.test(s1.el.innerHTML), `${name}（單筆）：同一筆整列移出，不能再勾、再標`, [s1.marks(), s1.boxes()]);
+  ok(!!kpi && kpi[1] === '900' && kpi[2] === '4', `${name}（單筆）：也不在待出帳合計裡`, kpi && kpi.slice(1));
   s1.pickAll(); s1.go(); await s1.wait();
   ok(s1.marks().filter((p) => p.id === 'APV-U').length === 1, `${name}（單筆）：一鍵標記也不會帶到它`, s1.marks().map((p) => p.id));
   s1.unmount();

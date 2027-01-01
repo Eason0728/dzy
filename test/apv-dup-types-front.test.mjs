@@ -96,10 +96,10 @@ function world(opts = {}) {
   };
   return w;
 }
-async function open(w, type) {
+async function open(w, type, params = {}) {
   const el = new El('div');
   const ctx = {
-    fmt, user: { id: UID }, params: {}, nav: (v) => w.navs.push(v), api: { call: w.api },
+    fmt, user: { id: UID }, params, nav: (v) => w.navs.push(v), api: { call: w.api },
     ui: {
       loading: () => {}, toast: (t) => w.toasts.push(t),
       signaturePad: () => { w.pads++; let empty = false; return { isEmpty: () => empty, toDataURL: () => 'data:image/png;base64,AAAA', clear: () => { empty = true; } }; },
@@ -139,7 +139,7 @@ const lastDialog = (w) => w.dialogs[w.dialogs.length - 1];
 const sentOk = (w) => w.toasts.filter((t) => /^已送出/.test(t));
 
 async function fillUnit(p, amount = '8600') {
-  p.set('#f-amount', amount); p.set('#f-pdate', '2026-12-25'); p.set('#f-vname', '範例冷凍行'); p.set('#f-desc', '測試維修'); await p.photo();
+  p.set('#f-amount', amount); p.set('#f-date', '2026-12-20'); p.set('#f-pdate', '2026-12-25'); p.set('#f-vname', '範例冷凍行'); p.set('#f-desc', '測試維修'); await p.photo();
 }
 async function fillAdv(p, amount = '500') { p.set('#f-amount', amount); p.set('#f-date', '2026-12-10'); p.set('#f-desc', '測試清潔用品'); await p.photo(); }
 function fillLeave(p, reason = '測試原因') { p.set('#f-eff', '2026-12-31'); p.set('#f-reason', reason); }
@@ -614,6 +614,103 @@ for (const type of ['advance', 'unitpay', 'personnel']) {
   await p.send();
   const p2 = await p.reload();
   ok(p2.note().includes('沒送完的那一筆') && p2.text().includes('這一筆') && !p2.text().includes('第 1 筆'), 'C：個人代墊重新整理後也不寫「第 1 筆」', p2.note());
+}
+
+// ── 費用日期（spend_date，2027-01-01）：必填、不預設今天、放在希望付款日前面；舊草稿、舊快照、舊單 ──
+const DATE_ERR = '請選費用日期';
+{
+  const w = world({ on: ALL });
+  let p = await open(w, 'unitpay');
+  const ids = p.all('input').map((x) => x.getAttribute('id'));
+  ok(p.q('#f-date').value === '' && p.text().includes('費用日期') && p.text().includes('費用實際發生的那天') && ids.indexOf('f-date') !== -1 && ids.indexOf('f-date') < ids.indexOf('f-pdate'),
+    '費用日期：空白（不帶今天）、有說明、在希望付款日前面', [p.q('#f-date').value, ids]);
+  p.set('#f-amount', '8600'); p.set('#f-pdate', '2026-12-25'); p.set('#f-vname', '範例冷凍行'); p.set('#f-desc', '測試維修'); await p.photo();
+  await p.send();
+  ok(p.msg() === DATE_ERR && w.sent.length === 0, '沒填費用日期 → 擋在前端', [p.msg(), w.sent.length]);
+  p.set('#f-date', '2027-03-04');   // 未來日期也可以
+  p = await p.reload('unitpay');
+  ok(p.q('#f-date').value === '2027-03-04', '草稿帶回費用日期', draft('unitpay'));
+  await p.photo();
+  await p.send();
+  ok(w.sent.length === 1 && w.sent[0].body.spend_date === '2027-03-04' && w.sent[0].body.pay_date === '2026-12-25' && JSON.parse(w.forms()[0].body_json).spend_date === '2027-03-04', '送出帶 spend_date、後端存下', w.sent);
+  p.stop();
+}
+{
+  const w = world({ on: ALL });
+  mem.set(`dzy.u.${UID}.apv_draft_unitpay`, J({ pay_date: '2026-12-25', category: 'repair', amount: '8600', desc: '測試維修', vendor_name: '範例冷凍行' }));
+  const p = await open(w, 'unitpay');
+  ok(p.q('#f-date').value === '' && p.q('#f-amount').value === '8600', '舊版存的草稿：其他欄位帶回、費用日期空白要補', p.q('#f-date').value);
+  await p.photo();
+  await p.send();
+  ok(p.msg() === DATE_ERR && w.sent.length === 0, '補填前不能送', p.msg());
+  p.stop();
+}
+{
+  // 舊畫面送到一半（結果不明）就重新整理換成新畫面：鎖住那筆沒有費用日期，仍要能再問
+  const w = world({ on: ALL });
+  let p = await open(w, 'unitpay');
+  await fillUnit(p);
+  w.plan = ['lost'];
+  await p.send();
+  const d = draft('unitpay');
+  delete d.batch[0].spend_date;
+  mem.set(`dzy.u.${UID}.apv_draft_unitpay`, J(d));
+  p.stop();
+  p = await open(w, 'unitpay');
+  ok(p.text().includes('費用日期—') && !p.q('#f-date'), '鎖住畫面：舊快照的費用日期顯示「—」', p.text().slice(0, 200));
+  await p.send();
+  const last = w.sent[w.sent.length - 1];
+  ok(!Object.prototype.hasOwnProperty.call(last.body, 'spend_date') && last.client_id === w.sent[0].client_id && w.forms().length === 1 && w.navs[w.navs.length - 1] === 'mine',
+    '不要求補填、用原 client_id 問到原單、不多開', [last, p.msg(), w.navs]);
+  p.stop();
+}
+for (const on of ['', ALL]) {
+  // 記號帶出來的同一個 client_id，只改費用日期：開關開＝後端比、關＝前端指紋認出來；都不能當成已送出
+  const w = world({ on });
+  let p = await open(w, 'unitpay');
+  await fillUnit(p);
+  w.plan = ['lost'];
+  await p.send();
+  purgeLogoutDrafts(localStorage, UID);
+  p.stop();
+  p = await open(w, 'unitpay');
+  await fillUnit(p);
+  p.set('#f-date', '2026-12-21');
+  w.answers = ['ok', null];   // 確認送出 → 衝突對話框按「留在這裡」
+  await p.send();
+  ok(w.dialogs.length && J(lastDialog(w).actions) === J(CARRIED) && lastDialog(w).text.includes('沒有送出') && sentOk(w).length === 0 && w.forms().length === 1,
+    `只改費用日期（開關${on ? '開' : '關'}）→ 衝突對話框、不靜默當成功`, [lastDialog(w), w.toasts]);
+  p.stop();
+}
+{
+  // 改完再送：舊單空白要補；有日期的帶出來
+  const w = world({ on: ALL });
+  const id = 'APV-990101-001';
+  const form = (b) => ({ ok: true, data: { form: { id, type: 'unitpay', rev: 1, step: null, status: 'rejected', can: { resubmit: true }, files: [], body: b } } });
+  const b = { pay_date: '2026-12-25', category: 'repair', amount: 8600, desc: '測試維修', vendor_name: '範例冷凍行' };
+  const api = w.api;
+  let reply = form(b);
+  w.api = async (m, action, payload) => (action === 'apvGet' ? reply : api(m, action, payload));
+  let p = await open(w, null, { resubmit: id });
+  ok(p.q('#f-date') && p.q('#f-date').value === '', '舊單改完再送：費用日期空白', p.text().slice(0, 100));
+  await p.photo();
+  await p.click('[data-act="send"]');
+  ok(p.msg() === DATE_ERR, '舊單要補填才能送', p.msg());
+  p.stop();
+  reply = form(Object.assign({ spend_date: '2026-12-02' }, b));
+  p = await open(w, null, { resubmit: id });
+  ok(p.q('#f-date').value === '2026-12-02', '有費用日期的單改完再送：帶出來', p.q('#f-date').value);
+  p.stop();
+}
+{
+  const cards = await import('../modules/approvals/cards.js');
+  const f = (extra) => ({ id: 'APV-990101-002', type: 'unitpay', status: 'signing', rev: 1, step: 0, amount: 8600, sender: { emp: 'DZY902', name: '測試甲' }, files: [], route: { steps: [] },
+    body: Object.assign({ pay_date: '2026-12-25', category: 'repair', amount: 8600, desc: '測試維修', vendor_name: '範例冷凍行' }, extra) });
+  for (const [name, html] of [['明細', (x) => cards.detailHtml({ form: x, events: [] }, esc, fmt)], ['面板', (x) => cards.panelHtml(x, { form: x, events: [] }, 'sign', esc, fmt, {})]]) {
+    const a = html(f({ spend_date: '2026-12-03' })), b = html(f({}));
+    ok(a.includes('費用日期') && a.includes('2026-12-03') && a.indexOf('費用日期') < a.indexOf('希望付款日'), `${name}：費用日期在希望付款日前面`, a.slice(0, 400));
+    ok(!b.includes('費用日期') && b.includes('希望付款日'), `${name}：舊單不列費用日期`);
+  }
 }
 
 done();
