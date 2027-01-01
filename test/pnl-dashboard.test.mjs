@@ -141,11 +141,13 @@ t('threeLinesHtml：沒帶資料不顯示；三行逐行輸出且跳脫；草稿
   assert.equal(L.threeLinesHtml(esc, undefined), '');
   assert.equal(L.threeLinesHtml(esc, null), '');
   assert.equal(L.threeLinesHtml(esc, { lines: [] }), '');
-  const draft = L.threeLinesHtml(esc, { draft: true, pending_count: 2, lines: ['一<b>', '二', '三'] });
+  // 草稿標示的數字＝呼叫端傳的「還缺」數（跟本月損益同一支 missingIds），不是後端的 pending_count
+  const draft = L.threeLinesHtml(esc, { draft: true, pending_count: 9, lines: ['一<b>', '二', '三'] }, 2);
   assert.equal((draft.match(/data-role="pnl-three-line"/g) || []).length, 3);
   assert.ok(draft.includes('一&lt;b>') && !draft.includes('<b>'));
-  assert.match(draft, /data-role="pnl-three-draft">草稿（還有 2 項待補，數字會變動）/);
-  assert.match(L.threeLinesHtml(esc, { draft: true, pending_count: 0, lines: ['一'] }), /data-role="pnl-three-draft">草稿</);
-  assert.ok(!L.threeLinesHtml(esc, { draft: false, pending_count: 0, lines: ['一'] }).includes('草稿'));
+  assert.match(draft, /data-role="pnl-three-draft">草稿（還缺 2 項，數字會變動）/);
+  assert.match(L.threeLinesHtml(esc, { draft: true, pending_count: 9, lines: ['一'] }, 0), /data-role="pnl-three-draft">草稿</);
+  assert.ok(!L.threeLinesHtml(esc, { draft: false, pending_count: 0, lines: ['一'] }, 3).includes('草稿'));
+  assert.match(draft, /data-role="pnl-three-def">營業淨利率是扣營業稅、加其他收入之前的比率.*百分比可能不一樣。</);
 });
 console.log('\n' + n + ' 項通過');

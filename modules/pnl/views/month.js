@@ -12,7 +12,7 @@ import { getSettings, storeOptions, settle, sel, canWrite, isAdmin } from '../st
 import { currentMonth } from '../bridge.js';
 import { monthPickerHtml, bindMonthPickers, loadingHtml, noticeHtml, errorHtml, downloadEntriesCsv } from './common.js';
 import { fmtInt, prefillEntry, prefillBlocked, payrollFedHint, addResultToast, validateAdd, splitHint, attachFileId, attachKind, base64ToObjectUrl, prepareUpload } from './entry-lib.js';
-import { buildSheet, itemActions, netCard, finalizeLists, parseAmount, cellText, monthText, monthShortText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
+import { buildSheet, itemActions, netCard, prefillLabel, prefillSplitNote, finalizeLists, openingBlocks, staleCarries, estimateApplied, parseAmount, cellText, monthText, nextMonth, showName, sourceName, entryNote, supersededText } from './month-lib.js';
 
 const STYLE = `
 .pm{container-type:inline-size;font-size:calc(16px*var(--fz));line-height:1.55;--pm-hair:var(--hairline,var(--line))}
@@ -53,6 +53,7 @@ const STYLE = `
 .pm-r .in.bad{border:1.5px solid var(--danger)}
 .pm .in:focus-visible,.pm button:focus-visible,.pm select:focus-visible,.pm a:focus-visible{outline:3px solid #7ab4f0;outline-offset:1px}
 .pm .btn{min-height:44px;white-space:nowrap;border-radius:10px}.pm .btn.wide{width:100%}.pm .btn.soft{background:var(--card);border:1px solid var(--line);color:var(--brand)}.pm .btn.soft:hover{background:var(--bg)}.pm .btn.red{color:var(--danger)}
+.pm-split{display:block;font-size:calc(13px*var(--fz));font-weight:400;line-height:1.3}
 .pm-prev{color:var(--muted);font-size:calc(15px*var(--fz));white-space:nowrap;font-variant-numeric:tabular-nums}
 .pm-last{display:flex;align-items:center;gap:8px}.pm-last .in{width:110px;grid-column:auto}
 .pm-more{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;padding:4px 20px;border-top:1px solid var(--pm-hair)}
@@ -117,6 +118,27 @@ export function mountMonth(el, ctx) {
     return ids.indexOf(savedId) !== -1 ? '<span class="msg" data-role="pm-saved">已存</span>' : '';
   }
 
+  /** 庫存兩格的「估計值」小字與標記按鈕；格子裡有還沒存好的數字時先不給按 */
+  function estHtml(r) {
+    const marks = editable ? (r.marks || []).filter((m) => !drafts[key(m.id)]) : [];
+    return (r.estNote ? `<small data-role="pm-est-note">${esc(r.estNote)}</small>` : '') +
+      marks.map((m) => `<button type="button" class="pm-link" data-act="estimate" data-acc="${esc(m.id)}" data-to="${m.to ? '1' : '0'}">${esc(m.which + (m.to ? '標成估計值' : '改成實際盤點'))}</button>`).join('');
+  }
+
+  /** 標成估計值／改成實際盤點：金額不變，只改那一筆的註記 */
+  async function markEstimate(btn) {
+    const id = btn.dataset.acc, to = btn.dataset.to === '1', r = findRow(id);
+    const e = r && (r.id === id ? r.entry : r.last && r.last.entry);
+    if (!e || btn.disabled) return;
+    btn.disabled = true;
+    const before = data, store = sel.store, month = sel.month;
+    const done = await run('replaceEntry', { store_id: store, month, acc_id: id, row_id: e.row_id, amount: Number(e.amount), estimate: to, client_id: newClientId() });
+    if (!done) { btn.disabled = false; return; }
+    if (!alive || !here(store, month) || data === before) return;   // 切走了，或重讀失敗（load 已經提示）：不說成功
+    if (estimateApplied(data, id, to)) ctx.ui.toast(to ? '已標成估計值' : '已改成實際盤點', 'ok');
+    else ctx.ui.toast(to ? '沒有標成估計值，請重新整理再試一次' : '沒有改成實際盤點，請重新整理再試一次', 'danger');
+  }
+
   function rowHtml(r) {
     const open = r.kind !== 'calc' && (editable || r.count > 0);
     const name = open ? `<button type="button" class="pm-nm" data-act="open" data-acc="${esc(r.id)}" aria-expanded="${slot && slot.id === r.id && slot.kind === 'panel'}">${esc(r.name)}</button>` : esc(r.name);
@@ -124,7 +146,7 @@ export function mountMonth(el, ctx) {
     if (r.kind === 'inv') {
       const l = r.last;
       return `<div class="pm-r au" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="inv">
-        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small></span>
+        <span class="nm"><button type="button" class="pm-nm" data-act="inv">${esc(r.name)}</button><small>上個月 ${esc(l.count ? cellText(l.amount) : r.lastNote)}</small>${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}${estHtml(r)}</span>
         <span class="pm-prev"><span class="pm-auto">自動</span>${esc(r.source)}</span>
         <span class="v">${r.nowAmount === null ? `<small>${esc(r.nowNote)}</small>` : esc(cellText(r.nowAmount))}</span></div>`;
     }
@@ -137,7 +159,7 @@ export function mountMonth(el, ctx) {
     } else if (r.kind === 'input') {
       const s = r.suggest, p = r.prefill;
       if (s && editable) { mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">使用 ${esc(cellText(s.amount))}</button>`; note = storeName(s.from) + '已經填了這筆'; }
-      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}">沿用 ${esc(monthShortText(p.month, sel.month))} ${esc(cellText(p.amount))}</button>`;
+      else if (p && editable) mid = `<button type="button" class="btn soft" data-act="use" data-acc="${esc(r.id)}"><span>${esc(prefillLabel(p, sel.month))}${prefillSplitNote(p) ? `<small class="pm-split">${esc(prefillSplitNote(p))}</small>` : ''}</span></button>`;
       if (r.estimated) note = (note ? note + '，' : '') + '先估 ' + fmtInt(r.value) + '，填了就換掉';
       val = cellHtml(r.id, r.entry, r.amount, r.name, r.miss ? '還沒填' : '沒有就不用填');
     } else if (r.kind === 'multi') {
@@ -149,7 +171,7 @@ export function mountMonth(el, ctx) {
       val = `<span class="v">${wait ? '<small>還沒帶入</small>' : esc(fmtInt(r.value))}</span>`;
     }
     return `<div class="pm-r${r.miss && editable ? ' miss' : ''}${auto ? ' au' : ''}" id="pm-${esc(r.id)}" data-role="pm-row" data-acc="${esc(r.id)}" data-kind="${r.kind}">
-      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
+      <span class="nm">${name}${note ? `<small>${esc(note)}</small>` : ''}${r.pairNote ? `<small data-role="pm-pair-note">${esc(r.pairNote)}</small>` : ''}${estHtml(r)}</span>${mid}${val}${msgHtml(r.ids)}</div>`;
   }
 
   const addBtn = (g, s) => `<button type="button" class="pm-link" data-act="add-item" data-group="${esc(g.key)}" data-sub="${esc(s.key)}">＋新增項目</button>`;
@@ -592,9 +614,18 @@ export function mountMonth(el, ctx) {
   async function doFinalize() {
     const bad = Object.keys(drafts).some((k) => k.indexOf(sel.store + '|' + sel.month + '|') === 0);
     if (bad || waiting) { ctx.ui.toast('還有數字沒存好，先處理再定稿', 'warn'); return; }
+    const gaps = openingBlocks(data);
+    if (gaps.length) {   // 庫存兩格只有一邊有實際金額：不給勾 0，先講怎麼補
+      const why = document.createElement('div');
+      why.innerHTML = gaps.map((x) => `<p data-role="pnl-opening-block">${esc(x.message)}</p>`).join('');
+      const toInv = gaps.some((x) => x.driven);
+      const go = await ctx.ui.dialog({ title: '還不能定稿', body: why, actions: [{ label: '關閉', value: null, variant: 'secondary' }].concat(toInv ? [{ label: '到庫存盤點', value: 'inv', variant: 'primary' }] : []) });
+      if (go === 'inv' && alive) ctx.nav('inventory', { store: sel.store, month: sel.month });
+      return;
+    }
     const fl = finalizeLists(data, accounts), box = document.createElement('div');
     const name = (id) => { const r = findRow(id); const a = accOf(id); return r ? r.name + (r.last ? (r.last.id === id ? '（上個月）' : '（這個月）') : '') : a ? showName(a.name) : id; };
-    box.innerHTML = (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
+    box.innerHTML = staleCarries(data).map((x) => `<p data-role="pnl-carry-stale">${esc(x.message)}</p>`).join('') + (fl.ask.length ? '<p>這些還沒有金額，這個月真的是 0 才勾：</p>'
       + '<label style="display:flex;gap:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--line)"><input type="checkbox" data-role="pnl-zero-all"> <b>全選</b><span data-role="pnl-zero-count" aria-live="polite" style="margin-left:auto"></span></label>'
       + fl.ask.map((id) => `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" data-role="pnl-zero-cb" value="${esc(id)}"> ${esc(name(id))}</label>`).join('') : '<p>都填好了，可以定稿。</p>')
       + (fl.rest.length ? `<p class="text-muted">另外 ${fl.rest.length} 項從來沒有用過，會當成 0。</p>` : '');
@@ -640,6 +671,7 @@ export function mountMonth(el, ctx) {
     else if (!editable) return;
     else if (a === 'jump') focusRow(t.dataset.acc);
     else if (a === 'use') useValue(t);
+    else if (a === 'estimate') markEstimate(t);
     else if (a === 'retry') { const k = key(t.dataset.acc); if (drafts[k] && !drafts[k].busy) enqueue(k); }
     else if (a === 'void') doVoid(t);
     else if (a === 'add-item' || a === 'add-sub') openAdd(t);

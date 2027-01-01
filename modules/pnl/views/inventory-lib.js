@@ -44,8 +44,17 @@ export function diffInfo(cat) {
 
 /** 一組的上月格：金額或說明（上月尚未定稿、第一次使用…） */
 export function lastText(g) {
-  if (typeof g.last_amount === 'number') return cellText(g.last_amount) + (g.last_source === '期初' ? '（期初）' : '');
+  if (typeof g.last_amount === 'number') return cellText(g.last_amount) + (g.last_estimate ? '（估計值）' : g.last_source === '期初' ? '（期初）' : '');
   return g.last_note || '—';
+}
+
+/** 後端收得了估計值（舊版沒有 can_estimate，填了會存不進去或沒標上）→ 才畫估計值的欄位 */
+export function canEstimate(s) { return !!(s && s.can_estimate === true); }
+
+/** 估計值存檔後，回來的這一組真的有標上才算成功；沒標上回要顯示的話。field＝last_estimate（上月格）｜now_estimate（本月格） */
+export function estimateMissing(s, nowId, field) {
+  const g = ((s && s.groups) || []).filter((x) => x.now_id === nowId)[0];
+  return g && g[field] ? '' : '金額可能存了，但沒有標成估計值，請重新整理再試一次';
 }
 
 /** 頁首狀態一句話 */
@@ -84,7 +93,8 @@ export function exportRows(s, unitName) {
   }
   out.push([]);
   out.push(['損益科目', '上月庫存盤點', '本月庫存盤點']);
-  (s.groups || []).forEach((g) => out.push([g.name, typeof g.last_amount === 'number' ? g.last_amount : lastText(g), g.counted ? g.now_amount : '']));
+  (s.groups || []).forEach((g) => out.push([g.name, typeof g.last_amount === 'number' ? g.last_amount : lastText(g), g.counted ? g.now_amount : typeof g.now_estimate === 'number' ? g.now_estimate : '',
+    ...(g.last_estimate || typeof g.now_estimate === 'number' ? [(g.last_estimate ? '上月' : '') + (g.last_estimate && typeof g.now_estimate === 'number' ? '、' : '') + (typeof g.now_estimate === 'number' ? '本月' : '') + '是估計值'] : [])]));
   if (typeof s.total === 'number') out.push(['合計', '', s.total]);
   return out;
 }

@@ -12,8 +12,14 @@ export const SHARED_GROUPS = [['營收', '營業收入'], ['食材', '食材'], 
   ['不可控', '不可控費用'], ['營業稅', '營業稅'], ['營業外收入', '其他收入']];
 const COST_BLOCKS = ['食材', '包材', '人事', '可控', '不可控'];
 
-/** 共用科目裡只拿來計算、不用給人看的三格（營業額合計、總公司包材淨額、LINE Pay 營收） */
-const HIDDEN_SHARED = { A006: true, A024: true, A070: true };
+/** 共用科目裡只拿來計算、不用給人看的兩格（營業額合計、LINE Pay 營收）。
+ *  總公司包材淨額 A024 會進包材小計，2026-12-30 起照列，不然看得到的列加不出小計 */
+const HIDDEN_SHARED = { A006: true, A070: true };
+
+/** 沒寫備註的公式科目，「自動」後面的字（沒列在這裡的照舊寫「照營收算」） */
+const CALC_SOURCE = { A024: '總公司帳單扣管理費、POS 費' };
+/** 總公司帳單 A023 是整張帳單、不進小計（進小計的是算出來的 A024），列上講明白 */
+const BILL_NOTE = '不計入小計';
 
 /** 共用科目的顯示名稱（照原名對照；管理者改過名稱就照他改的顯示） */
 const SHORT_NAMES = {
@@ -169,7 +175,7 @@ function applyPaySplit(groups, split) {
 
 /**
  * 還缺的科目：後端算的待補，去掉「這個單位從來沒用過」和「本月系統還會自動帶入」的。
- * 首頁提醒、畫面上的「還缺 N 項」都用這一個。
+ * 首頁提醒用這一個；本月損益、比較走勢的「還缺 N 項」照畫面的列數，用 missingCount。
  */
 export function missingIds(data, accounts, month, thisMonth) {
   const res = (data && data.result) || {};
@@ -268,6 +274,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       source: '', last: null
     };
     if (!a.in_pnl) row.notInPnl = true;   // 科目表「計入損益」沒勾：照樣列在畫面上（輸入欄要留），只是不進小計；下載的 Excel 不列這種列
+    if (!own && a.acc_id === 'A023' && !a.in_pnl) { row.sumNote = BILL_NOTE; row.note = [row.note, BILL_NOTE].filter(Boolean).join('，'); }
     if (last) {
       const l1 = lastEntries.length === 1 && isHuman(lastEntries[0].source) && !(Number(lastEntries[0].split_months) > 1) ? lastEntries[0] : null;
       row.last = { id: last.acc_id, entry: l1, count: lastEntries.length, amount: lastEntries.length ? lastEntries.reduce((t, e) => t + (Number(e.amount) || 0) / (Number(e.split_months) > 1 ? Number(e.split_months) : 1), 0) : null };
@@ -282,7 +289,7 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
       }
     } else if (a.mode === '公式' || (a.mode === '固定' && !manual)) {
       row.kind = 'calc';
-      row.source = a.mode === '固定' ? '每月固定' : (p.note || '照營收算');
+      row.source = a.mode === '固定' ? '每月固定' : (p.note || CALC_SOURCE[a.acc_id] || '照營收算');
       if (p.note) row.note = '';
     } else if (one) row.kind = 'input';
     else if (entries.length && entries.every((e) => !isHuman(e.source))) {
@@ -294,6 +301,31 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
     else {
       row.kind = 'wait';
       row.source = a.block === '人事' ? '薪酬計算' : '';
+    }
+    // 成對的庫存兩格（盤點帶入、或科目有 params.pair）只有一格有明細時，引擎兩格都當 0：列上的數字不在小計裡，要講出來
+    if (last && (row.kind === 'inv' || p.pair) && (entries.length > 0) !== (lastEntries.length > 0)) {
+      row.pairNote = '上個月、這個月兩格都有金額才會算，' + (entries.length ? '這個月的金額' : '上個月的金額') + '目前沒算進去';
+    }
+    // 庫存兩格只有一邊有實際金額：後端判斷不能定稿的那幾組（opening_missing），列上也講；上面那句還在就接在後面，兩句都看得到。
+    // 這個月還沒過完、本來就還沒盤點的不講（按定稿時才講）。
+    const gap = last ? openingBlocks(data).filter((x) => x.now_id === a.acc_id)[0] : null;
+    if (gap && gap.outdated) row.pairNote = (row.pairNote ? row.pairNote + '；' : '') + '「上個月」還是之前的估計值，上個月現在的盤點是 ' + cellText(gap.outdated.to) + '，換掉才能定稿';
+    else if (gap && (gap.has_zero || month < thisMonth || (gap.reason !== 'NOW_MISSING' && gap.now_blank !== true))) {
+      const now = gap.reason === 'NOW_MISSING', which = now ? '這個月的盤點' : '上個月的庫存';
+      const why = which + (gap.has_zero ? '是 0、不是實際盤點金額' : '還沒有金額');
+      row.pairNote = row.pairNote ? row.pairNote + '；' + why + '，補好才能定稿' : why + '，淨利會' + (now && gap.uncalc !== true ? '少' : '多') + '算，補好才能定稿';
+    }
+    // 估計值（那個月沒有實際盤點）：列上小字；自己填的格子可以標成估計值／改成實際盤點。上個月有盤點（盤出 0 也算）時，上個月那格不給標（該由上月定稿帶過來）。
+    // 後端沒回 inventory_estimates＝舊版，標了也不會記，不畫按鈕
+    if (last) {
+      const isEst = (id) => (data.inventory_estimates || []).some((x) => x.acc_id === id);
+      const canMark = (e) => Array.isArray(data.inventory_estimates) && row.kind === 'stock' && !!e && e.source === '手動' && Number(e.amount) > 0;
+      const prevCounted = (data.inventory_prev_counted || []).indexOf(a.acc_id) !== -1 || !!num(prev[a.acc_id]);
+      row.estNow = isEst(a.acc_id); row.estLast = isEst(last.acc_id);
+      const bits = (row.estLast ? ['上個月'] : []).concat(row.estNow ? ['這個月'] : []);
+      if (bits.length) row.estNote = bits.join('、') + '是估計值，沒有實際盤點';
+      row.marks = (canMark(row.last.entry) && !prevCounted ? [{ id: last.acc_id, to: !row.estLast, which: '上個月' }] : [])
+        .concat(canMark(row.entry) ? [{ id: a.acc_id, to: !row.estNow, which: '這個月' }] : []);
     }
     if (row.kind === 'input' && !entries.length) {
       row.suggest = suggest[a.acc_id] || null;
@@ -327,7 +359,14 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
   const net = num(res.net_profit);
   const missing = [];
   groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { if (r.miss) missing.push({ id: r.id, name: r.name }); })));
-  const out = { own, groups, missing, estimated: Object.keys(estBlocks).length > 0, income: rev };
+  // 還缺、而且沒有任何估算代打的列數（「淨利」卡片要講有幾項沒算進去）。食材／包材的區塊估算涵蓋 basis.acc_ids；
+  // 不計入小計的列（總公司帳單）就算在涵蓋清單裡，估的金額也不含它。
+  const covered = {};
+  Object.keys(est).forEach((id) => { covered[id] = true; });
+  Object.keys(res.block_estimates || {}).forEach((b) => { ((res.block_estimates[b] || {}).acc_ids || []).forEach((id) => { covered[id] = true; }); });
+  let unpriced = 0;
+  groups.forEach((g) => g.sections.forEach((s) => s.rows.forEach((r) => { if (r.miss && (r.notInPnl || !r.ids.some((id) => covered[id]))) unpriced++; })));
+  const out = { own, groups, missing, unpriced, estimated: Object.keys(estBlocks).length > 0, income: rev };
   if (own) {
     const plain = net + stockUsed;
     out.income = rev + num(blocks['營業外收入']);   // 換清單前自己加的其他收入，也列在「營業收入」這個大項
@@ -347,9 +386,43 @@ export function buildSheet({ data, accounts, month, thisMonth, shown }) {
  * 沒庫存資料：維持原樣，標題「淨利」、大字＝sheet.net，小字是原本的說明。只換呈現，不改任何計算。
  */
 export function netCard(sheet, fmt) {
-  const est = (t) => t + (sheet.estimated ? (t ? '，' : '') + '含估算' : '');
+  const n = sheet.unpriced || 0;
+  const left = n ? (n === sheet.missing.length ? '還缺的 ' + n + ' 項沒算進去' : '還缺的項目有 ' + n + ' 項沒算進去') : '';
+  const est = (t) => [t, sheet.estimated ? '含估算' : '', left].filter(Boolean).join('，');
   if (sheet.real === null) return { title: '淨利', big: fmt(sheet.net), small: est(sheet.own ? '' : '已扣營業稅、加其他收入'), neg: sheet.net < 0 };
   return { title: '耗用淨利', big: fmt(sheet.real), small: est('淨利 ' + fmt(sheet.net)), neg: sheet.real < 0 };
+}
+
+/**
+ * 畫面上的「還缺 N 項」（本月損益、比較走勢共用）：照本月損益頁的列算，庫存上個月、這個月合成一列，兩格都缺也只算 1 項；
+ * 畫面不顯示的科目不算。args 同 buildSheet。
+ */
+export function missingCount(args) { return buildSheet(args).missing.length; }
+
+/** 「沿用」按鈕上的字。金額是那一筆的整筆金額 */
+export function prefillLabel(p, month) {
+  return '沿用 ' + monthShortText(p.month, month) + ' ' + cellText(p.amount);
+}
+
+/** 分幾個月算的要在按鈕上另起一行寫出來（當月只認列其中一份）；一個月的回 '' */
+export function prefillSplitNote(p) {
+  return p.split_months > 1 ? '（分 ' + p.split_months + ' 個月算）' : '';
+}
+
+/** 庫存兩格只有一邊有實際金額、現在不能定稿的那幾組（後端 getMonth 的 opening_missing；舊後端沒有這欄＝空的，由定稿那一步擋） */
+export function openingBlocks(data) {
+  return data && data.status !== '定稿' && Array.isArray(data.opening_missing) ? data.opening_missing : [];
+}
+
+/** 標成估計值／改成實際盤點送出、重讀之後：後端的清單裡真的有（沒有）這一格才算成功 */
+export function estimateApplied(data, accId, want) {
+  if (!data || !Array.isArray(data.inventory_estimates)) return false;
+  return data.inventory_estimates.some((x) => x.acc_id === accId) === want;
+}
+
+/** 上個月重新定稿後金額變了、這裡還是舊的（後端 carry_stale）：定稿前提醒，不擋 */
+export function staleCarries(data) {
+  return data && data.status !== '定稿' && Array.isArray(data.carry_stale) ? data.carry_stale : [];
 }
 
 /** 定稿時還沒有金額的科目：ask＝要一項一項勾的；rest＝從來沒填過，一次確認 */

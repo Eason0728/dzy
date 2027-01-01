@@ -8,7 +8,7 @@
 // 後端的科目金額（result.accounts／blocks／net_profit）在另一個 repo 算，這裡由本檔照上面公式造出來餵給畫面，不測後端引擎。
 // ⚠ 店名、廠商名一律假名（dzy 是 public repo）。不打任何網路。
 //
-// 證明抓得到錯：E2E_MUTATE=drop_cost_block｜pay_row｜hide_negative｜daily_tax（只改記憶體裡的原始碼，預期變紅）。
+// 證明抓得到錯：E2E_MUTATE=hide_hq_pack｜bill_note｜drop_cost_block｜pay_row｜hide_negative｜daily_tax（只改記憶體裡的原始碼，預期變紅）。
 
 'use strict';
 
@@ -19,6 +19,8 @@ import { seeded, checker, sourceReader } from './dd1230_lib.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const VIEWS = path.join(ROOT, 'modules', 'pnl', 'views');
 const read = sourceReader({
+  hide_hq_pack: { file: 'month-lib.js', from: 'const HIDDEN_SHARED = { A006: true, A070: true };', to: 'const HIDDEN_SHARED = { A006: true, A024: true, A070: true };' },
+  bill_note: { file: 'export-xlsx-lib.js', from: "if (r.sumNote && r.kind !== 'input') bits.push(r.sumNote);", to: '' },
   drop_cost_block: { file: 'month-lib.js', from: "const COST_BLOCKS = ['食材', '包材', '人事', '可控', '不可控'];", to: "const COST_BLOCKS = ['食材', '包材', '人事', '可控'];" },
   pay_row: { file: 'month-lib.js', from: "['jk', '街口', ['jkp', 'jko']]", to: "['jk', '街口', ['jkp']]" },
   hide_negative: { file: 'month-lib.js', from: 'lastEntries.length > 0 || value !== 0 ||', to: 'lastEntries.length > 0 || value > 0 ||' },
@@ -151,7 +153,7 @@ const rowCents = (r, vals) => (r.acc ? cents(r.value) : r.ids.reduce((t, id) => 
 const allRows = (g) => g.sections.flatMap((s) => s.rows);
 
 // ---- 這個月的周邊資料：還缺清單的來源、上月用過什麼、庫存盤點帶入 ----
-const HIDDEN = ['A006', 'A024', 'A070'];
+const HIDDEN = ['A006', 'A070'];
 const liveByAcc = (entries) => entries.reduce((m, e) => { if (e.void !== true) (m[e.acc_id] = m[e.acc_id] || []).push(e); return m; }, {});
 /** 庫存兩格：{這個月那格: 上個月那格}（上個月那格的 carry_from 指向 sign:-1 的這個月那格） */
 function pairsOf(list) {
@@ -224,6 +226,9 @@ function checkRows(sheet, data, accounts, vals, own, label, dump) {
       C.eq([r.last && r.last.id, r.last && r.last.count, r.last && r.last.entry ? r.last.entry.row_id : null], [lastId, ll.length, l1 ? l1.row_id : null], label + ' 列 ' + r.id + ' 上個月那格', dump);
       C.ok(!!r.last && sameNum(r.last.amount, x.lastAmount), label + ' 列 ' + r.id + ' 上個月金額（分攤只算一個月）', { got: r.last && r.last.amount, want: x.lastAmount, entries: ll, dump });
       if (ll.some((e) => e.split_months > 1)) hit('last_split');
+      // 盤點帶入或科目帶 pair 的兩格只有一格有明細＝引擎不算，列上要講
+      if ((drivenBy || a.params.pair) && (l.length > 0) !== (ll.length > 0)) x.pairNote = '上個月、這個月兩格都有金額才會算，' + (l.length ? '這個月的金額' : '上個月的金額') + '目前沒算進去';
+      C.eq(r.pairNote, x.pairNote, label + ' 列 ' + r.id + ' 只有一格的說明', dump);
       if (drivenBy) {
         x.kind = 'inv';
         x.source = drivenBy;
@@ -282,6 +287,7 @@ function checkXlsx(sheet, aoa, data, accounts, vals, own, den, groupTitles, chec
       let note = null;
       if (x.kind === 'stock') note = '上個月 ' + (x.lastAmount === null ? '—' : fmt2(x.lastAmount)) + '，這個月 ' + (x.amount === null ? '—' : fmt2(x.amount));
       if (x.kind === 'inv') note = '上個月 ' + (x.lastCount ? fmt2(x.lastAmount) : x.lastNote) + '，這個月 ' + (x.nowAmount === null ? x.nowNote : fmt2(x.nowAmount)) + '；自動：' + x.source;
+      if (note !== null && x.pairNote) note += '；' + x.pairNote;
       if (note !== null) { C.eq(row[5].v, note + (x.miss ? '；還缺' : ''), label + ' Excel ' + r.id + ' 說明欄', dump); hit('note_' + x.kind); }
     });
     g.sections.filter((s) => s.key && s.rows.some((r) => !(own && r.notInPnl))).forEach((s) => {
@@ -368,10 +374,13 @@ for (let n = 0; n < SHARED_N; n++) {
     // 畫面上看得到的列加起來要等於小計
     const shown = allRows(g).filter((r) => !r.notInPnl || (b === '營收' && (/^A001-/.test(r.id) || /^A00[1-5]$/.test(r.id))));
     const shownSum = shown.reduce((t, r) => t + rowCents(r, vals), 0);
+    C.ok(shownSum === blocks[b], '一般 #' + n + ' ' + b + ' 看得到的列加起來＝小計', { shownSum, block: blocks[b], rows: shown.map((r) => [r.id, r.value]), dump });
     if (b === '包材') {
-      C.ok(shownSum + vals.A024 === blocks[b], '一般 #' + n + ' 包材：看得到的列＋A024＝小計', { shownSum, a024: vals.A024, block: blocks[b], dump });
-      if (vals.A024 !== 0) hit('a024_hidden_nonzero');
-    } else C.ok(shownSum === blocks[b], '一般 #' + n + ' ' + b + ' 看得到的列加起來＝小計', { shownSum, block: blocks[b], rows: shown.map((r) => [r.id, r.value]), dump });
+      // 總公司帳單不進小計（列上要講）；總公司-包材有金額就要列、0 元不列
+      C.eq(allRows(g).filter((r) => r.id === 'A023').map((r) => r.note), allRows(g).some((r) => r.id === 'A023') ? ['不計入小計'] : [], '一般 #' + n + ' 總公司帳單標不計入小計', dump);
+      C.eq(allRows(g).filter((r) => r.id === 'A024').map((r) => cents(r.value)), vals.A024 !== 0 ? [vals.A024] : [], '一般 #' + n + ' 總公司-包材列', dump);
+      if (vals.A024 > 0) hit('a024_shown'); if (vals.A024 < 0) hit('a024_negative'); if (vals.A024 === 0) hit('a024_zero');
+    }
     // 每一列顯示的值＝該科目金額
     allRows(g).filter((r) => !r.acc).forEach((r) => C.ok(near(r.value, (vals[r.id] || 0) / 100), '一般 #' + n + ' 列 ' + r.id + ' 金額', { got: r.value, want: (vals[r.id] || 0) / 100, dump }));
     const wantPct = COSTS.includes(b) && rev > 0 ? Math.round((blocks[b] / 100) / (rev / 100) * 100) : null;
@@ -409,6 +418,12 @@ for (let n = 0; n < SHARED_N; n++) {
     C.ok(!!total && val(total[3]) === blocks[b], '一般 #' + n + ' Excel ' + b + ' 小計', { got: total && total[3], want: blocks[b] / 100, dump });
     const uiRows = allRows(sheet.groups[BLOCKS.indexOf(b)]);
     C.eq(items.map((r) => val(r[3])), uiRows.map((r) => (r.kind === 'wait' && !r.value ? 0 : rowCents(r, vals))), '一般 #' + n + ' Excel ' + b + ' 各列金額＝畫面', dump);
+    if (b === '包材') {
+      // Excel 上扣掉標了不計入的總公司帳單、不計入費用的自加項目，其餘列加起來＝小計
+      const counted = items.filter((r, i) => !uiRows[i].notInPnl);
+      C.ok(counted.reduce((t, r) => t + val(r[3]), 0) === blocks[b], '一般 #' + n + ' Excel 包材列加起來＝小計', { got: counted.map((r) => val(r[3])), block: blocks[b], dump });
+      items.forEach((r, i) => { if (uiRows[i].id === 'A023') C.ok(String(r[5].v).includes('不計入小計'), '一般 #' + n + ' Excel 總公司帳單說明欄', { note: r[5].v, kind: uiRows[i].kind, dump }); });
+    }
   });
   C.eq(aoa.filter((r) => r.length === 6 && r[0].v === '總計').map((r) => [r[2].v, val(r[3])]), wantLines.map((l) => [l[0], l[1] || 0]), '一般 #' + n + ' Excel 總計列', dump);
   checkXlsx(sheet, aoa, data, accounts, vals, false, den, BLOCKS.map((b) => TITLE[b]), checked, '一般 #' + n, dump);
@@ -439,7 +454,8 @@ for (let n = 0; n < HQ_N; n++) {
     '總部 #' + n + ' 收入／支出／淨利／耗用淨利', { got: [sheet.income, sheet.expense, sheet.net, sheet.real], want: [income, income - plain, plain, plain - used], dump });
   C.eq(sheet.lines.map((l) => [l[0], cents(l[1]) || 0]), [['收入', income], ['支出', -(income - plain)], ['淨利', plain], ['這個月用掉的庫存', -used], ['實際耗用淨利', plain - used]].map((l) => [l[0], l[1] || 0]), '總部 #' + n + ' 總計列', dump);
   const card = netCard(sheet, fmtInt);
-  C.eq([card.title, card.big, card.neg, card.small], ['耗用淨利', fmtInt((plain - used) / 100), plain - used < 0, '淨利 ' + fmtInt(sheet.net)], '總部 #' + n + ' 淨利卡', dump);
+  const left = checked.missingRows.length ? '還缺的 ' + checked.missingRows.length + ' 項沒算進去' : '';   // 這組資料沒有估算，還缺的全部沒算進去
+  C.eq([card.title, card.big, card.neg, card.small], ['耗用淨利', fmtInt((plain - used) / 100), plain - used < 0, ['淨利 ' + fmtInt(sheet.net), left].filter(Boolean).join('，')], '總部 #' + n + ' 淨利卡', dump);
   sheet.groups.forEach((g) => {
     const want = { 營業收入: income, 雜項支出: misc, 人事: people, 庫存盤點: used }[g.title];
     const shown = allRows(g).filter((r) => !r.notInPnl);
@@ -513,9 +529,10 @@ for (let n = 0; n < DAILY_N; n++) {
   const sheet = buildSheet({ data: { entries, result: { accounts: floatMap(vals), blocks: floatMap(blocks), net_profit: netOf(blocks) / 100, pending: [] } }, accounts, month: MONTH, thisMonth: MONTH });
   const pack = sheet.groups[2];
   const counted = allRows(pack).filter((r) => !r.notInPnl).reduce((t, r) => t + cents(r.value), 0);
-  C.known(cents(pack.sum) === 1165000 && counted === 0 && !allRows(pack).some((r) => r.id === 'A024') && allRows(pack).some((r) => r.id === 'A023' && r.value === 19430),
-    '包材小計 11,650 裡沒有任何一列看得到（畫面只有「總公司帳單 19,430」且不計入），Excel 同樣（modules/pnl/views/month-lib.js:16 HIDDEN_SHARED 藏 A024）',
-    '程式註解寫明 A024 是「只拿來計算、不用給人看」；看畫面的人無法用看得到的列加出包材小計。是否要顯示由主管決定。');
+  C.eq([cents(pack.sum), counted], [1165000, 1165000], '固定案例：包材小計 11,650＝看得到且計入的列');
+  C.eq(allRows(pack).filter((r) => r.value !== 0).map((r) => [r.id, r.value, r.note || r.source]), [['A023', 19430, '不計入小計'], ['A024', 11650, '總公司帳單扣管理費、POS 費']], '固定案例：有金額的只有總公司帳單、總公司-包材兩列');
+  const items = buildMonthAoa(sheet, { storeName: '假店', month: MONTH, status: '草稿', values: floatMap(vals) }).filter((r) => r.length === 6 && r[0].v === '包材' && r[2].v !== '' && r[3].v !== 0);
+  C.eq(items.map((r) => [r[2].v, r[3].v, r[5].v]), [['科目A023', 19430, '不計入小計'], ['科目A024', 11650, '自動：總公司帳單扣管理費、POS 費'], ['小計', 11650, '']], '固定案例：Excel 包材');
 }
 
 {
@@ -532,7 +549,7 @@ for (let n = 0; n < DAILY_N; n++) {
     '程式註解說明是刻意的（分列會把那一列拿掉，人工 0 元就看不到、作廢不了）；是 PR 說明沒寫到，金額不受影響。');
 }
 
-const MUST = ['formula_negative', 'sub_section_stock', 'sub_section_custom', 'entry_negative', 'sign_minus_nonzero', 'custom_item', 'custom_not_in_pnl', 'net_negative', 'rev_zero_or_negative', 'a024_hidden_nonzero', 'split_applied',
+const MUST = ['formula_negative', 'sub_section_stock', 'sub_section_custom', 'entry_negative', 'sign_minus_nonzero', 'custom_item', 'custom_not_in_pnl', 'net_negative', 'rev_zero_or_negative', 'a024_shown', 'a024_negative', 'a024_zero', 'split_applied',
   'pay_none', 'pay_ok', 'pay_off_by_cent', 'pay_bad_order', 'pay_missing_key', 'pay_two_segments', 'pay_v2', 'pay_manual_nonzero', 'pay_manual_zero_a001', 'pay_manual_zero_a002', 'pay_two_machine', 'pay_voided_manual',
   'hq_disabled_item', 'hq_stock_used', 'hq_net_negative', 'daily_open', 'daily_finalized', 'daily_loss',
   'cell_amount', 'last_split', 'inv_row', 'inv_split', 'inv_now_empty', 'inv_last_empty_草稿', 'inv_last_empty_定稿', 'missing_some', 'pct_number', 'pct_blank', 'note_stock', 'note_inv', 'past_month', 'current_month'];

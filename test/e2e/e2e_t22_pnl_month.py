@@ -569,6 +569,10 @@ def run():
                 small = mb.locator(K + '.pm button, ' + K + '.pm select, ' + K + '.pm input').evaluate_all("els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => e.textContent || e.dataset.cell).slice(0,5)")
                 check(not small, '手機 %s：按鈕與格子都夠高：%s' % (nm, small))
                 shot(mb, '2%d-%s-手機' % (0 if s == 'S30' else 1, nm))
+                if s == 'S01':   # 包材：總公司帳單標不計入小計、總公司-包材照列，兩列的字不撐破版面
+                    check('不計入小計' in mb.locator(row('A023')).inner_text() and '總公司帳單扣管理費、POS 費' in mb.locator(row('A024')).inner_text(), '手機光復：總公司帳單、總公司-包材兩列的字')
+                    over = mb.locator(row('A023') + ', ' + row('A024')).evaluate_all("els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.id)")
+                    check(not over, '手機光復：這兩列沒有撐破：%s' % over)
             go(mb, 'S30')
             mb.tap(group('雜項支出') + '[data-act="add-item"]')
             mb.wait_for_selector(K + '[data-role="pm-new-name"]')
