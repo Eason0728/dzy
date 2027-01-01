@@ -22,10 +22,10 @@ export const REMIT_TYPES = ['advance', 'unitpay', 'travel'];
 export const KIND_LABEL = { leave: '離職', transfer: '調職', raise: '調薪' };
 export const CATEGORY = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-/** 類別顯示名：個人代墊選了自訂類別（category=other＋category_note）就顯示自訂名稱，否則照舊查名稱表；只認自己的鍵（constructor 這類字不會查到 Object 原型） */
+/** 類別顯示名：個人代墊、單位請款選了自訂類別（category=other＋category_note）就顯示自訂名稱，否則照舊查名稱表；只認自己的鍵（constructor 這類字不會查到 Object 原型） */
 export function catLabel(type, b) {
   const x = b || {};
-  if (type === 'advance' && x.category === 'other' && typeof x.category_note === 'string' && x.category_note.trim()) return x.category_note.trim();
+  if ((type === 'advance' || type === 'unitpay') && x.category === 'other' && typeof x.category_note === 'string' && x.category_note.trim()) return x.category_note.trim();
   return hasOwn(CATEGORY, x.category) ? CATEGORY[x.category] : x.category;
 }
 
@@ -274,16 +274,22 @@ export function stepWho(step) {
 }
 
 // ── 單位請款固定三關（2026-12-23，docs/approvals/spec.md 第 18 節）：路線帶 unitpay、第 1、2 關帶 gate；舊路線、舊後端兩者都沒有 ──
+/** 費用算別的單位時的第 2 關名稱「品牌・單位 單位會計」。只有送單預告帶得到單位名稱（route.unitpay.cost_unit 是物件）；沒有就回空字串 */
+export function unitpayGateTitle(step, route) {
+  const cu = route && route.unitpay && route.unitpay.cost_unit;
+  return step && step.gate === 'unit_acct' && cu && typeof cu === 'object' ? `${unitLabel(cu)} 單位會計` : '';
+}
 /** 固定三關的路線上，這一關要另外說明的事（不含括號）；沒有就回空字串（其他路線一律空字串＝畫面照舊）。
  * own＝看畫面的人就是送件人（送單預告、「我的單」）；live＝還沒簽完（送單預告、簽核中）。只照後端給的欄位寫，不推算誰簽 */
 export function unitpayNote(step, route, own, live) {
   const s = step || {};
   if (!route || !route.unitpay) return '';
   if (s.gate === 'unit_acct') {
-    if (s.self) return own ? '你就是單位會計，自動通過' : '送件人本人就是單位會計，自動通過';
+    const cost = route.unitpay.cost_unit ? '費用歸屬單位' : '';   // 費用算別的單位：講明看的是哪一邊的會計
+    if (s.self) return own ? `你就是${cost ? `${cost}的會計` : '單位會計'}，自動通過` : `送件人本人就是${cost ? `${cost}的會計` : '單位會計'}，自動通過`;
     if (s.self_skip) return '送件人本人，略過';
     // 改派的人不能簽而換回原規則（略過且帶 override）不是「沒有會計」
-    if ((live && s.vacant_skip) || (s.status === 'skipped' && !s.override)) return '沒有設定單位會計，直接到財務部主管';
+    if ((live && s.vacant_skip) || (s.status === 'skipped' && !s.override)) return `${cost}沒有設定單位會計，直接到財務部主管`;
   }
   return s.dup ? '同一人一併完成' : '';
 }
@@ -354,8 +360,11 @@ export function whereText(form) {
 // ── 個人代墊費用歸屬單位（2026-12-28；docs/approvals/adv-cost-unit.md）──
 /** 「品牌・單位」：不同品牌有同名門市，一定要帶品牌 */
 export function unitLabel(u) { return u ? [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・') : ''; }
-/** 單上有歸屬單位（跟送件人單位不同）→「替 品牌・單位 代墊」；沒有回 '' */
-export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
+/** 單上有歸屬單位（跟送件人單位不同）→ 個人代墊「替 品牌・單位 代墊」、單位請款「費用歸屬 品牌・單位」（付給廠商，不是代墊）；沒有回 '' */
+export function costText(cu, type) {
+  if (!cu) return '';
+  return type === 'unitpay' ? `費用歸屬 ${unitLabel(cu)}` : `替 ${unitLabel(cu)} 代墊`;
+}
 
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [

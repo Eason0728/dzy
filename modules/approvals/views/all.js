@@ -141,7 +141,7 @@ export function allPrintHtml(shown, loaded, info, reasonOf, esc) {
     { h: '單號', w: 17, nowrap: true, cell: (f) => esc(f.id) },
     { h: '種類', w: 9, nowrap: true, cell: (f) => esc(TYPE_LABEL[f.type] || f.type) },
     { h: '事由', w: 25, cell: (f) => { const t = reasonOf(f); if (!t) blank++; return esc(t || '—'); } },
-    { h: '送件人', w: 13, keep: true, cell: (f) => [f.sender && f.sender.name, f.sender && f.sender.unit_name, f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).map((s) => esc(s).replace(/・/g, '・<wbr>')).join('<br>') },
+    { h: '送件人', w: 13, keep: true, cell: (f) => [f.sender && f.sender.name, f.sender && f.sender.unit_name, f.cost_unit ? costText(f.cost_unit, f.type) : ''].filter(Boolean).map((s) => esc(s).replace(/・/g, '・<wbr>')).join('<br>') },
     { h: '金額', w: 11, amount: true, cell: (f) => (typeof f.amount === 'number' ? esc(money(f.amount)) : '') },
     { h: '現在在誰那裡', w: 13, keep: true, cell: (f) => nowHtml(f, esc, waitDays(f, info.now)) },
     { h: '送件日期', w: 12, nowrap: true, cell: (f) => esc(taipeiDate(f.created_at)) }

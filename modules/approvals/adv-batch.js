@@ -1,5 +1,5 @@
 /**
- * modules/approvals/adv-batch.js — 個人代墊「一次送多張」的純邏輯（docs/approvals/adv-cost-unit.md 第 7 節）
+ * modules/approvals/adv-batch.js — 個人代墊、單位請款「一次送多張」的純邏輯（docs/approvals/adv-cost-unit.md 第 7 節、unitpay-cost-unit.md 第 4 節）
  * 單張送出（個人代墊、單位請款）結果不明時也用同一套狀態與快照（第 7 節「單張送出結果不明」）：那一張就是只有 1 筆的 batch。
  * 不碰 DOM、不碰網路：逐張呼叫傳進來的 send()，每筆有自己的 client_id（後端同一人＋同一個 client_id 回原單，重送不會多一張）。
  *
@@ -41,7 +41,7 @@ export function newEntry(clientId, v = {}) {
   };
 }
 
-/** 單位請款的一筆（只用在單張送出結果不明時留快照；單位請款沒有「一次送多張」） */
+/** 單位請款的一筆（一次送多張，以及單張送出結果不明時留的快照） */
 export function unitEntry(clientId, v = {}) {
   return Object.assign(newEntry(clientId, v), { pay_date: v.pay_date || '', vendor_name: v.vendor_name || '' });
 }
@@ -73,9 +73,13 @@ export function entryBody(e, opts = {}) {
   const cat = resolveAdvCat(e.category, e.category_note);
   if (cat.error) return { error: cat.error };
   const body = { ...cat, amount: toNum(e.amount), desc: String(e.desc).trim(), spend_date: e.spend_date };
+  withCostUnit(body, e, opts);
+  return { body };
+}
+
+function withCostUnit(body, e, opts) {
   if (opts.withCost) body.cost_unit = e.cost_unit || opts.own;
   else if (e.status === 'unsure' && e.cost_unit) body.cost_unit = e.cost_unit;   // 再問要問「當初送的那一份」，欄位現在沒顯示也照帶
-  return { body };
 }
 
 function unitBody(e, opts) {
@@ -87,8 +91,11 @@ function unitBody(e, opts) {
   if (!vendor) return { error: '請填廠商名稱' };
   if (!String(e.desc || '').trim()) return { error: '請填說明' };
   if (e.status !== 'unsure' && !opts.fileCount) return { error: '單位請款至少要附一張單據照片' };
-  const body = { category: e.category, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor };
+  const cat = resolveAdvCat(e.category, e.category_note);
+  if (cat.error) return { error: cat.error };
+  const body = { ...cat, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor };
   if (e.spend_date) body.spend_date = e.spend_date;   // 鍵的順序跟 views/submit.js 的 build() 一樣（內容指紋看順序）
+  withCostUnit(body, e, opts);
   return { body };
 }
 

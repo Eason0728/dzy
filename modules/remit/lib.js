@@ -294,10 +294,11 @@ export const CSV_COLUMNS = [
 export const CSV_SENDER_COLUMN = ['sender_unit_name', '送件人單位'];
 /** 「品牌・單位」 */
 const unitLabel = (u) => [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・');
-/** 替別的單位代墊的匯款列（後端多給 sender_unit）：「送件人單位：…（替 … 代墊）」；其他列回 '' */
+/** 費用算別的單位的匯款列（後端多給 sender_unit）：個人代墊「送件人單位：…（替 … 代墊）」、單位請款「送件人單位：…（費用歸屬 …）」；其他列回 '' */
 export function senderUnitText(r) {
   if (!r || !r.sender_unit) return '';
-  return `送件人單位：${unitLabel(r.sender_unit)}（替 ${unitLabel({ brand_name: r.cost_brand_name, unit_name: r.org_unit_name || r.unit_name, unit: r.unit })} 代墊）`;
+  const to = unitLabel({ brand_name: r.cost_brand_name, unit_name: r.org_unit_name || r.unit_name, unit: r.unit });
+  return `送件人單位：${unitLabel(r.sender_unit)}（${r.type === 'unitpay' ? `費用歸屬 ${to}` : `替 ${to} 代墊`}）`;
 }
 export function csvCell(v) {
   if (v === null || v === undefined) return '';

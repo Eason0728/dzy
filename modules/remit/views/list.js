@@ -558,7 +558,7 @@ export function mountList(el, ctx) {
     const stat = r.state === 'paid' ? `已匯款 ${esc((r.paid && r.paid.date) || '')}${r.paid && r.paid.by_name ? `（${esc(r.paid.by_name)}）` : ''}` : (od ? `待出帳・<span class="bad">已過 ${od} 天</span>` : '待出帳') + (r.unsure ? '・<span class="bad">結果不明，請先重新載入清單</span>' : '');
     const box = domOf(`<div class="rmx-pn" data-role="remit-panel">
       <div class="big">${r.need_amount ? '待填金額' : `NT$ ${esc(money(r.amount))}`}</div>
-      ${kv('請款名稱', esc(r.desc || '—'))}${kv('費用日期', esc(expenseDate(r) || '—'))}${kv(r.date_label === '希望付款日' ? r.date_label : '付款日', esc(payDate(r) || '—'))}${kv('單位', esc(r.unit_name))}${r.sender_unit ? kv('代墊', esc(senderUnitText(r))) : ''}${kv('會計', esc(accts))}
+      ${kv('請款名稱', esc(r.desc || '—'))}${kv('費用日期', esc(expenseDate(r) || '—'))}${kv(r.date_label === '希望付款日' ? r.date_label : '付款日', esc(payDate(r) || '—'))}${kv('單位', esc(r.unit_name))}${r.sender_unit ? kv(r.type === 'unitpay' ? '費用歸屬' : '代墊', esc(senderUnitText(r))) : ''}${kv('會計', esc(accts))}
       ${kv('來源', esc(r.extra ? SRC_TEXT[r.kind] || r.type_name : r.type_name))}${r.category ? kv('科目', esc(r.category)) : ''}
       ${kv('帳戶', esc(acct))}${kv('狀態', stat)}${r.state === 'paid' && r.pnl_text ? kv('損益', `<span class="${/^(finalized|failed|no_store)$/.test(r.pnl_state || '') ? 'bad' : ''}">${esc(r.pnl_text)}</span>`) : ''}</div>`);
     const actions = [];
