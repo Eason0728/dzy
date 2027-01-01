@@ -179,7 +179,8 @@ const NEW_CSS = `
 @media (min-width:861px) and (max-width:1180px){
   .rmx-tbl td,.rmx-tbl th{padding-left:4px;padding-right:4px}
   .rmx-tbl th.c-src,.rmx-tbl td.c-src{padding-left:3px;padding-right:3px}
-  .rmx-tbl th{white-space:normal}
+  .rmx-tbl th{white-space:normal;min-width:calc(2.2em + 8px)}   /* 表頭最多折成兩行，不會一字一行 */
+  .rmx-tbl th.c-pick{min-width:0}
   .rmx-tbl th.num{white-space:nowrap}
   .rmx-pk{min-width:28px}
   .rmx-y{display:block;font-size:calc(12px * var(--fz-tbl));font-weight:400;color:var(--muted)}
