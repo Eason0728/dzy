@@ -87,12 +87,12 @@ function rowNote(r) {
   const bits = [];
   if (r.kind === 'stock') {
     const l = r.last || {};
-    bits.push('上個月 ' + (l.amount === null || l.amount === undefined ? '—' : cellText(l.amount)) + '，這個月 ' + (r.amount === null || r.amount === undefined ? '—' : cellText(r.amount)));
+    bits.push('上個月 ' + (l.amount === null || l.amount === undefined ? '—' : cellText(l.amount)) + '，這個月 ' + (r.amount === null || r.amount === undefined ? '—' : cellText(r.amount)) + (r.pairNote ? '；' + r.pairNote : ''));
   } else if (r.kind === 'multi') bits.push(r.count + ' 筆');
   else if (r.kind === 'input') { if (r.note) bits.push(r.note); if (r.estimated) bits.push('先估 ' + Math.round(r.value).toLocaleString('en-US') + '，填了就換掉'); }
   else if (r.kind === 'inv') {   // 庫存盤點帶入：兩格都只能看，到庫存盤點頁改（畫面同款文字）
     const l = r.last || {};
-    bits.push('上個月 ' + (l.count ? cellText(l.amount) : r.lastNote) + '，這個月 ' + (r.nowAmount === null ? r.nowNote : cellText(r.nowAmount)) + '；自動：' + (r.source || '庫存盤點'));
+    bits.push('上個月 ' + (l.count ? cellText(l.amount) : r.lastNote) + '，這個月 ' + (r.nowAmount === null ? r.nowNote : cellText(r.nowAmount)) + '；自動：' + (r.source || '庫存盤點') + (r.pairNote ? '；' + r.pairNote : ''));
   } else if (r.kind === 'wait') bits.push(r.value ? '自動：' + (r.source || '系統帶入') + '（先估）' : '還沒帶入');
   else bits.push('自動：' + (r.source || '系統帶入'));
   if (r.miss) bits.push('還缺');
