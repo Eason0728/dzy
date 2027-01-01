@@ -10,6 +10,7 @@
 
 import { orgFieldsHtml, bindOrgFields, readOrgFields } from '../../staff-shared/org-fields.js';
 import { mountPermBlock } from '../perm-block.js';
+import { mountDormBlock } from '../dorm-self.js';
 import { ME_CSS } from '../../staff-shared/clock-ui.js';
 
 const STATUS_TEXT = {
@@ -30,7 +31,9 @@ export function mountProfile(el, ctx) {
     if (!alive) return;
     if (!res.ok) { el.innerHTML = `<div class="card"><p>${esc(res.error || '讀不到資料')}</p></div>`; return; }
     if (res.data.none) {
-      el.innerHTML = '<div class="card"><div class="card-title">這是系統帳號</div><p class="text-muted">系統帳號（例如 BOSS、會計）沒有個人資料。同仁請用自己的 DZY 編號登入。</p></div>';
+      el.innerHTML = '<div class="card"><div class="card-title">這是系統帳號</div><p class="text-muted">系統帳號（例如 BOSS、會計）沒有個人資料。同仁請用自己的 DZY 編號登入。</p></div>'
+        + `<style>${ME_CSS}</style><div class="me-root"><div class="me-slot" data-role="dorm-slot"></div></div>`;
+      mountDormBlock(el.querySelector('[data-role="dorm-slot"]'), ctx, () => alive);   // 系統帳號也可能住宿舍（首頁提醒會帶到這頁）
       return;
     }
     draw(res.data, org.ok ? org.data : { brands: [], units: [], depts: [], titles: [] });
@@ -90,10 +93,12 @@ export function mountProfile(el, ctx) {
             <button class="btn btn-secondary" type="button" data-act="cancel-edit" data-role="cancel-edit">取消</button>
           </div>
         </form>
+        <div class="me-slot" data-role="dorm-slot"></div>
       </div>
       <div class="me-slot" data-role="perm-slot"></div>
     </div></div>`;
     bindOrgFields(el, 'me', org, initial);
+    mountDormBlock(el.querySelector('[data-role="dorm-slot"]'), ctx, () => alive);   // 我的宿舍合約（沒有合約、開關沒開時整塊不出現）
     mountPermBlock(el.querySelector('[data-role="perm-slot"]'), ctx, p, () => alive); // 右邊：我能用的功能（myPerms enabled:false 時不顯示）
     const form = el.querySelector('[data-role="form"]');
     const box = el.querySelector('[data-role="error"]');

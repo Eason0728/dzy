@@ -73,6 +73,7 @@ export const PRELOAD = {
   "modules/staff/views/regions.js"
  ],
  "me": [
+  "modules/me/dorm-self.js",
   "modules/me/index.js",
   "modules/me/perm-block.js",
   "modules/me/views/applies.js",
