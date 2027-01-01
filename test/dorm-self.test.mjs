@@ -80,6 +80,45 @@ await at('我的宿舍合約：內容、按鈕出現的時機', async () => {
   assert.ok(!y.slot.innerHTML.includes('<img')); assert.equal(y.slot.scrolled, true, '從首頁提醒點進來捲到這一塊');
 });
 
+await at('宿舍慢、不回應、丟錯：「我的資料」原有提醒照時出現，宿舍那列不列', async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rejected = { ok: true, data: { status: 'rejected', reject_reason: '電話' } };
+  const pend = { ok: true, data: { people: [1, 2], applies: [1] } };
+  for (const [name, dormMine] of [['慢 5.3 秒', async () => { await wait(5300); return ok(C()); }], ['永不回應', () => new Promise(() => {})], ['丟錯', async () => { throw new Error('boom'); }], ['同步丟錯', () => { throw new Error('boom'); }]]) {
+    const { ctx, log } = mk(null, 'slow-' + name);
+    ctx.can = (p) => p === 'platform.review';
+    ctx.api.call = (m, a) => (a === 'dormMine' ? dormMine() : wait(300).then(() => (a === 'myProfile' ? rejected : a === 'unitPending' ? pend : { ok: false })));
+    const t0 = Date.now();
+    const rows = (await me.alerts(ctx)).map((r) => r.text);
+    const ms = Date.now() - t0;
+    assert.deepEqual(rows, ['有 2 位同仁等你審核', '有 1 位新進同仁申請等你審核', '資料被退回：電話'], name);
+    assert.ok(ms < 900, `${name}：花了 ${ms} 毫秒（原有讀取本身 600）`);
+    if (name.startsWith('慢')) { await wait(5300); assert.equal(log.refreshed, 0, '超過 4 秒才回來：這次不列、不重畫'); }
+  }
+});
+
+await at('宿舍只晚一點：先出原有提醒，回來後請殼重畫一次、直接用那份結果；沒有合約的人不重畫', async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const [reply, want] of [[ok(C({ indefinite: true })), 1], [ok(), 0], [{ ok: true, data: { enabled: false } }, 0]]) {
+    const { ctx, log } = mk(null, 'late-' + want + Math.random());
+    ctx.api.call = async (m, a) => { if (a !== 'dormMine') return { ok: true, data: { status: 'active' } }; log.reads++; await wait(80); return reply; };
+    assert.deepEqual(await me.alerts(ctx), []);
+    await wait(150);
+    assert.equal(log.refreshed, want);
+    if (want) assert.deepEqual((await me.alerts(ctx)).map((r) => r.text), ['你的宿舍合約已轉為月租，請確認續租']);
+    assert.equal(log.reads, 1, '重畫那次不再讀一次');
+  }
+});
+
+await at('同一批回應（併批）：宿舍列跟其他提醒一起出現，不用重畫', async () => {
+  const { ctx, log } = mk(null);
+  let go; const gate = new Promise((r) => { go = r; });
+  ctx.api.call = async (m, a) => { await gate; return a === 'dormMine' ? ok(C({ indefinite: true })) : { ok: true, data: { status: 'pending' } }; };
+  const p = me.alerts(ctx); setTimeout(go, 20);
+  assert.deepEqual((await p).map((r) => r.text), ['你的宿舍合約已轉為月租，請確認續租', '資料已送出，等後台確認']);
+  assert.equal(log.refreshed, 0);
+});
+
 const sent = [];
 let answer;
 globalThis.fetch = async (url, o) => { sent.push([url, JSON.parse(o.body)]); return answer(); };
@@ -104,7 +143,7 @@ await at('確認：問的是後端給的全文；取消不送；成功顯示日�
 });
 
 await at('結果不明（斷線、非 JSON、沒有代號的錯）：只送一次、重讀狀態', async () => {
-  for (const a of [async () => { throw new TypeError('x'); }, async () => ({ status: 502, json: async () => { throw new Error('html'); } }), json({ ok: false, error: 'INTERNAL' })]) {
+  for (const a of [async () => { throw new TypeError('x'); }, async () => ({ status: 502, json: async () => { throw new Error('html'); } }), json({ ok: false, error: 'INTERNAL' }), json({ ok: false, code: 'UNKNOWN', error: '已收到' })]) {
     sent.length = 0; answer = a;
     const w = mk([ok(C()), ok(done)]); let b = await block(w.ctx); b.click(); await b.settle();
     assert.deepEqual([sent.length, w.log.reads, w.log.toasts[0][1], b.state()], [1, 2, '已確認續租', 'confirmed'], '其實有寫入');

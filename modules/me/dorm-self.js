@@ -12,7 +12,8 @@ import { routeUrl } from '../../platform/route.js';
 import { isDryRun, notifyDryRun } from '../../platform/dryrun.js';
 
 const SOON_DAYS = 30;
-const RENEW_TIMEOUT_MS = 60000;   // 後端最久＝排隊＋重讀宿舍後端 30 秒；等久一點，少一點「結果不明」
+const LATE_MS = 4000;             // 首頁每個模組只等 5 秒：宿舍這列超過 4 秒才回來就這次不列
+const RENEW_TIMEOUT_MS = 75000;   // 後端最久＝寫入前後各重讀宿舍後端一次（各 30 秒）＋排隊；等久一點，少一點「結果不明」
 
 let seenUid = '';   // 這次開頁讀到過合約的帳號
 const uidOf = (ctx) => String((ctx.user && ctx.user.id) || '');
@@ -57,6 +58,28 @@ export async function dormAlerts(ctx) {
   }).filter(Boolean);
 }
 
+let late = null;   // {uid, at, rows}：比其他提醒晚回來的宿舍列，補畫那一次直接用，不重讀
+
+/**
+ * 首頁用：開始讀，回一個「現在拿得到的宿舍列」函式。它不等宿舍（只讓同一批回應處理完）；
+ * 還沒回來就先給空的，LATE_MS 內回來而且有東西才請殼重畫這個模組一次。
+ */
+export function startDormAlerts(ctx) {
+  const t0 = Date.now();
+  const held = late;
+  late = null;
+  if (held && held.uid === uidOf(ctx) && t0 - held.at < LATE_MS) return async () => held.rows;
+  let rows = null;
+  let taken = false;
+  dormAlerts(ctx).then((r) => {
+    if (!taken) { rows = r; return; }
+    if (!r.length || Date.now() - t0 > LATE_MS || typeof ctx.refreshBadges !== 'function') return;
+    late = { uid: uidOf(ctx), at: Date.now(), rows: r };
+    ctx.refreshBadges();
+  }).catch((e) => console.warn('[me] 宿舍提醒算不出來', e));
+  return async () => { await new Promise((r) => setTimeout(r, 0)); taken = true; return rows || []; };
+}
+
 /** 送出確認。回 {ok:true, contract}｜{ok:false, error}（後端明確說沒寫入）｜null（結果不明：不可自動重送，要重讀狀態） */
 export async function postRenew(contractId, textVer, fetchFn) {
   const url = routeUrl(BACKENDS.platform || '').replace(/\/api$/, '/svc/dorm-renew');
@@ -67,7 +90,8 @@ export async function postRenew(contractId, textVer, fetchFn) {
       body: JSON.stringify({ token: getToken() || '', contract_id: contractId, text_ver: textVer }) });
     const j = await res.json();
     if (j && j.ok === true && j.data && j.data.contract) return { ok: true, contract: j.data.contract };
-    if (j && j.ok === false && typeof j.code === 'string') return { ok: false, error: j.error || '還沒有確認，請稍後再試' };
+    // code UNKNOWN＝寫入了但沒能核對，當結果不明
+    if (j && j.ok === false && typeof j.code === 'string' && j.code !== 'UNKNOWN') return { ok: false, error: j.error || '還沒有確認，請稍後再試' };
     return null;
   } catch (e) { return null; } finally { clearTimeout(timer); }
 }

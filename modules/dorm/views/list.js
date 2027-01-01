@@ -298,13 +298,13 @@ export function mountList(root, ctx) {
     return td;
   }
 
-  /** 同仁有沒有按過「確認續租」：確認過的寫日期；30 天內到期或已轉月租、沒標記終止的寫未確認；姓名對不到帳號的另外標（他收不到提醒） */
+  /** 同仁有沒有按過「確認續租」：確認過的寫日期；30 天內到期或已轉月租的寫未確認；已標記終止的都不寫（終止優先）；姓名對不到帳號的另外標（他收不到提醒） */
   function renewNotes(c, todayStr) {
     const out = [];
     const at = String(renew.confirmed[c.contract_id] || '');
     const d = daysLeft(ctx, c, todayStr);
-    if (at) out.push(`已確認續租 ${Number(at.slice(5, 7))}/${Number(at.slice(8, 10))}`);
-    else if (!c.terminate_flag && (isIndefinite(c.term_no) || (d !== null && d <= 30))) out.push('同仁未確認');
+    if (c.terminate_flag) { /* 終止優先 */ } else if (at) out.push(`已確認續租 ${Number(at.slice(5, 7))}/${Number(at.slice(8, 10))}`);
+    else if (isIndefinite(c.term_no) || (d !== null && d <= 30)) out.push('同仁未確認');
     if (renew.unmatched.includes(String(c.contract_id))) out.push('對不到同仁帳號');
     return out;
   }
@@ -457,13 +457,15 @@ export function mountList(root, ctx) {
     } catch { /* 讀不到房間就不顯示空床 */ }
   }
 
+  let renewSeq = 0;   // 連續重讀時只認最後一次，先送的晚回來不蓋掉新的
   async function loadRenew() {
+    const seq = ++renewSeq;
     let d = null;
     try {
       const r = await ctx.api.call('platform', 'dormRenewStatus', {});
       if (r && r.ok === true && r.data && r.data.enabled === true) d = { confirmed: r.data.confirmed || {}, unmatched: r.data.unmatched || [] };
     } catch { /* 讀不到就不顯示確認狀態，清單照舊 */ }
-    if (destroyed || (!d && !renew)) return;
+    if (destroyed || seq !== renewSeq || (!d && !renew)) return;
     renew = d;
     if (!openMenu) renderRows();
   }

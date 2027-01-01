@@ -12,7 +12,7 @@ import { mountClockView } from './views/clock.js';
 import { mountSettings } from './views/settings.js';
 import { alertRows } from '../staff-shared/clock-lib.js';
 import { viewerOf } from '../staff-shared/viewer.js';
-import { dormAlerts } from './dorm-self.js';
+import { startDormAlerts } from './dorm-self.js';
 
 const VIEW_MOUNTERS = { profile: mountProfile, unit: mountUnit, review: mountReview, team: mountTeamView, clock: mountClockView, settings: mountSettings };
 let currentEl = null;
@@ -52,13 +52,13 @@ export default {
     const reviewer = ctx.can('platform.review') && !ctx.can('platform.staff');
     // 2026-11-06 新進同仁申請（docs/self-apply）：「可新增同仁」例外也要看到申請數（人資／admin 照舊不在首頁提醒，到「待審核」看）
     const unitOnly = ctx.can('platform.unitstaff') && !ctx.can('platform.review') && !ctx.can('platform.staff');
-    const [res, pend, dorm] = await Promise.all([
+    const dorm = startDormAlerts(ctx);   // 同時讀，但下面不等它：宿舍慢或壞掉，不可以讓其他提醒跟著超過首頁 5 秒期限
+    const [res, pend] = await Promise.all([
       ctx.api.call('me', 'myProfile', {}),
-      (reviewer || unitOnly) ? ctx.api.call('me', 'unitPending', {}) : Promise.resolve(null),
-      dormAlerts(ctx)
+      (reviewer || unitOnly) ? ctx.api.call('me', 'unitPending', {}) : Promise.resolve(null)
     ]);
     if (!res || !res.ok) return null;
-    const out = [...dorm];
+    const out = [];
     if (reviewer && pend && pend.ok && pend.data && Array.isArray(pend.data.people) && pend.data.people.length) {
       out.push({ level: 'warn', text: `有 ${pend.data.people.length} 位同仁等你審核`, view: 'review' });
     }
@@ -72,11 +72,11 @@ export default {
       } catch (e) { /* 算不出來就不顯示，不影響其他提醒 */ }
     }
     const p = res.data || {};
-    if (p.none) return out;
+    if (p.none) return [...await dorm(), ...out];
     // keep:true＝固定開啟（2026-11-17 提醒開關：使用者把「我的資料」提醒關掉時，自己帳號的狀態仍照常顯示）
     if (p.status === 'rejected') out.push({ level: 'error', text: `資料被退回：${p.reject_reason || '請重新確認'}`, view: 'profile', keep: true });
     else if (p.status === 'pending') out.push({ level: 'warn', text: '資料已送出，等後台確認', view: 'profile', keep: true });
     else if (p.has_pending_change) out.push({ level: 'info', text: '你改的品牌／單位／職稱等後台確認', view: 'profile', keep: true });
-    return out;
+    return [...await dorm(), ...out];
   }
 };

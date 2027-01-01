@@ -902,11 +902,29 @@ async function mountWithStatus(status) {
   return { notes, ask, unmount };
 }
 
-await at('確認狀態：確認過寫日期；30 天內或月租制、沒終止的寫未確認；對不到帳號另標', async () => {
-  const { notes, ask, unmount } = await mountWithStatus({ ok: true, data: { enabled: true, confirmed: { M3: '2027-01-05 09:10:11', S0: '2027-01-06 08:00:00' }, unmatched: ['S1', 'F1'] } });
+await at('確認狀態：確認過寫日期；30 天內或月租制、沒終止的寫未確認；已標終止的不寫已確認（M2、S2）；對不到帳號另標', async () => {
+  const { notes, ask, unmount } = await mountWithStatus({ ok: true, data: { enabled: true, confirmed: { M2: '2027-01-04 09:10:11', S2: '2027-01-04 09:10:11', M3: '2027-01-05 09:10:11', S0: '2027-01-06 08:00:00' }, unmatched: ['S1', 'F1'] } });
   const got = Object.fromEntries(['M1', 'M2', 'M3', 'E1', 'E2', 'S0', 'S1', 'S2', 'F1'].map((id) => [id, notes(id)]));
   assert.deepEqual(got, { M1: ['同仁未確認'], M2: [], M3: ['已確認續租 1/5'], E1: ['同仁未確認'], E2: [], S0: ['已確認續租 1/6'], S1: ['同仁未確認', '對不到同仁帳號'], S2: [], F1: ['對不到同仁帳號'] });
   assert.equal(await ask('S1'), '確定要標記終止「快到」的合約嗎？同仁登入管理系統會看到提醒，仍請自行告知。');
+  unmount();
+});
+
+await at('確認狀態：連續重讀時，先送的晚回來不蓋掉新的', async () => {
+  const root = new FakeElement('div');
+  const { ctx } = makeFakeCtx({ canWrite: true, nextConfirm: true, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+  const base = ctx.api.call;
+  const waits = [];
+  ctx.api.call = (b, a, p) => (a === 'dormRenewStatus' ? new Promise((r) => waits.push(r)) : base(b, a, p));
+  const unmount = mountList(root, ctx);
+  await flush();
+  fireClick(allByDataAttr(root, 'data-action', 'toggle-terminate').find((b) => b.getAttribute('data-id') === 'F1'));   // 寫入後會重讀
+  await flush();
+  assert.equal(waits.length, 2);
+  const st = (confirmed) => ({ ok: true, data: { enabled: true, confirmed, unmatched: [] } });
+  waits[1](st({})); await flush();
+  waits[0](st({ S1: '2027-01-05 09:00:00' })); await flush();
+  assert.deepEqual(allByDataAttr(allByDataAttr(root, 'data-id', 'S1')[0], 'data-role', 'renew-note').map(textOf), ['同仁未確認']);
   unmount();
 });
 
