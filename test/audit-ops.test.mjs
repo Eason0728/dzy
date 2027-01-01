@@ -841,7 +841,12 @@ await at('篩選：切到「未完成」只顯示判定為未完成的項目', a
 // K. overview.js：已稽核格子可點、導到報告頁並帶正確 store/month；輪休格子不可點
 // ============================================================
 
-await at('overview：已稽核的格子可點，點下去 ctx.nav 導到 report 並帶正確 store/month', async () => {
+// 總覽的年份下拉預設是「今年」（台北時間），下面兩條看的是 2026 年的格子 → 把「現在」固定在 2026 年。
+// 固定在 12 月：要看的 2026-08／2026-01 不能是「本月」——手機版清單的本月那一列帶同樣的
+// data-store／data-month、又排在表格前面，gridCell 會先抓到它。
+const OPS_OVERVIEW_NOW = '2026-12-15T04:00:00Z';
+
+await at('overview：已稽核的格子可點，點下去 ctx.nav 導到 report 並帶正確 store/month', () => withFakeNowOps(OPS_OVERVIEW_NOW, async () => {
   resetAll();
   const root = new FakeElement('div');
   const { ctx, state } = makeFakeCtx();
@@ -864,9 +869,9 @@ await at('overview：已稽核的格子可點，點下去 ctx.nav 導到 report 
   assert.deepEqual(state.navCalls[state.navCalls.length - 1], { viewId: 'report', params: { store: 'sxl-gf', month: '2026-08' } });
 
   unmount();
-});
+}));
 
-await at('overview：輪休的格子顯示「本月不稽核」、不可點；沒有紀錄顯示「—」', async () => {
+await at('overview：輪休的格子顯示「本月不稽核」、不可點；沒有紀錄顯示「—」', () => withFakeNowOps(OPS_OVERVIEW_NOW, async () => {
   resetAll();
   const root = new FakeElement('div');
   const { ctx, state } = makeFakeCtx();
@@ -886,7 +891,7 @@ await at('overview：輪休的格子顯示「本月不稽核」、不可點；�
   assert.equal(emptyCell.textContent, '—', '同一家店沒紀錄的其他月份應顯示 —');
 
   unmount();
-});
+}));
 
 await at('overview：點「開始稽核」導到 fill 分頁', async () => {
   resetAll();
