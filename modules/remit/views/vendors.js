@@ -26,7 +26,7 @@ export async function openVendorForm(ctx, v) {
     </div>
     <div class="field"><label class="field-label" for="vd-no">帳號（選填）</label><input class="input" id="vd-no" inputmode="numeric" maxlength="24" value="${val('acct_no')}"></div>
     <div class="field"><label class="field-label" for="vd-note">備註（選填，例：月結、統編）</label><input class="input" id="vd-note" maxlength="100" value="${val('note')}"></div>
-    <p class="field-hint">只有廠商名稱一定要填，帳戶可以之後再補。設定好帳號後，同名廠商的單位請款會自動帶出這個帳戶；還沒填帳號的，單位請款會顯示「還沒設定帳戶」、不能標記已匯款。每次修改都會留紀錄。</p></div>`);
+    <p class="field-hint">只有廠商名稱一定要填，帳戶可以之後再補。設定好帳號後，同名廠商的單位請款會自動帶出這個帳戶；還沒填帳號的，單位請款會顯示「還沒設定帳戶」，一樣可以標記已匯款。每次修改都會留紀錄。</p></div>`);
   for (;;) {
     const go = await ctx.ui.dialog({ title: isEdit ? `修改 ${v.name} 的帳戶` : '設定廠商銀行帳戶', body: box,
       actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '儲存', value: 'ok', variant: 'primary' }] });
@@ -98,7 +98,7 @@ export function mountVendors(el, ctx) {
 
   async function onToggle(v) {
     const go = await ctx.ui.dialog({ title: v.active ? `停用 ${v.name}？` : `重新啟用 ${v.name}？`,
-      body: domOf(`<p>${v.active ? '停用後，這家廠商的單位請款會顯示「還沒設定帳戶」，要重新啟用或另設帳戶才能標記匯款。' : '重新啟用後，同名廠商的單位請款會帶出這個帳戶。'}</p>`),
+      body: domOf(`<p>${v.active ? '停用後，這家廠商的單位請款會顯示「還沒設定帳戶」，不會帶出帳號，但一樣可以標記已匯款。' : '重新啟用後，同名廠商的單位請款會帶出這個帳戶。'}</p>`),
       actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: v.active ? '停用' : '重新啟用', value: 'ok', variant: v.active ? 'danger' : 'primary' }] });
     if (go !== 'ok' || !alive) return;
     const r = await ctx.api.call('remit', 'apvVendorToggle', { id: v.id, active: !v.active, expected_updated_at: v.updated_at });
