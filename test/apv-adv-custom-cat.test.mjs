@@ -68,9 +68,9 @@ const SMALL = 1500;   // 店長 1,500 只要區經理（DZY916）
   const t2 = adv(app, 'DZY902', 'supplies', '一'.repeat(40) + '\u0007');
   ok(t2.ok && !('category_note' in body(app, t2.data.id)), '類別不是 other 時，壞名稱也不擋單');
   const u = send(app, 'DZY902', 800, { type: 'unitpay', body: { pay_date: '2026-12-25', category: 'other', category_note: '外送費', amount: 800, desc: 'x', vendor_name: '範例行' } });
-  ok(u.ok && !('category_note' in body(app, u.data.id)) && body(app, u.data.id).category === 'other', '單位請款：category_note 忽略、不存');
+  ok(u.ok && body(app, u.data.id).category_note === '外送費' && body(app, u.data.id).category === 'other', '單位請款：2027-01-02 起也收自訂類別，category 仍是 other');
   const u2 = send(app, 'DZY902', 800, { type: 'unitpay', body: { pay_date: '2026-12-25', category: 'other', category_note: '一'.repeat(40), amount: 800, desc: 'x', vendor_name: '範例行' } });
-  ok(u2.ok, '單位請款帶了超長名稱也不擋（行為不變）');
+  ok(u2.error === 'bad_request', '單位請款帶了超長名稱：跟個人代墊一樣擋下', u2);
   const e = app.sb.apvNormalize_({ me: { unit: 'mala-gf', emp: 'DZY902' } }, 'expense', { spend_date: '2026-12-10', category: 'other', category_note: '外送費', amount: 500, desc: 'x', payee: 'self' }, [upload(app, 'DZY902')], null, [], null);
   ok(e.ok === true && e.body.category === 'other' && !('category_note' in e.body), '舊費用請款（退回再送才會走到）：不收 category_note', e);
   const bad = send(app, 'DZY902', SMALL, { b: { category: 'oops', category_note: '外送費' } });

@@ -91,9 +91,10 @@ const check = (app, id, when, stuck, label) => {
 // ── 4. 其他情況不變 ──
 {
   const { app, id } = handlingForm('2026-12-22 10:00', null, 'unitpay');
-  ok(view(app, id).remit_due === undefined, '單位請款沒有 remit_due');
-  check(app, id, '2026-12-25 09:59', false, '單位請款 handling 未滿 72 小時不卡關');
-  check(app, id, '2026-12-25 10:00', true, '單位請款 handling 滿 72 小時仍卡關');
+  // 2027-01-02 主管決定：單位請款過了希望付款日（這裡 2027-01-05）還沒匯才算卡關；完整邊界見 test/apv-unitpay-cost-unit.mock.test.mjs
+  ok(view(app, id).remit_due === '2027-01-05', '單位請款：到期日＝希望付款日', view(app, id).remit_due);
+  check(app, id, '2026-12-25 10:00', false, '單位請款 handling 滿 72 小時、還沒到希望付款日：不卡關');
+  check(app, id, '2027-01-06 00:00', true, '單位請款過了希望付款日還沒匯：卡關');
 }
 {
   const app = freshApp({ now: tp('2026-12-22 10:00') });

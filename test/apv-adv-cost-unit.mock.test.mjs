@@ -131,9 +131,9 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   const d = sendTo(app, 'DZY930', 500, 'mzt-js');
   const fr = formRow(app, d.data.id);
   ok(d.ok && d.data.cost_unit === 'mzt-js' && fr.unit === 'mzt-hq' && JSON.parse(fr.body_json).cost_unit === 'mzt-js', '2 選負責的店：單上同時有送件人單位（unit）與歸屬單位（cost_unit），回應帶回 cost_unit', [d, fr.unit]);
-  // 單位請款帶了也不看
+  // 單位請款：2027-01-02 起也可以選（test/apv-unitpay-cost-unit.mock.test.mjs）；這個假環境固定三關沒開 → 明確拒絕，不默默改成自己單位
   const u = send(app, 'DZY930', 0, { type: 'unitpay', body: { pay_date: '2026-12-20', category: 'misc', amount: 500, desc: 'x', vendor_name: '測試廠商', cost_unit: 'mzt-js' } });
-  ok(u.ok && !/cost_unit/.test(formRow(app, u.data.id).body_json), '2 單位請款不受影響', u);
+  ok(u.error === 'bad_request' && /自己的單位/.test(u.message || J(u)), '2 單位請款（固定三關沒開）：帶別的單位就拒絕', u);
   // 重送同一個 client_id 回原單、不多一張
   const pay = { client_id: 'same-client-id-1', type: 'advance', body: advBody(700, { cost_unit: 'mzt-lzl' }), files: [upload(app, 'DZY930')] };
   const s1 = post(app, 'DZY930', 'apvSubmit', pay), n1 = rowsOf(app, 'apv_forms').length, s2 = post(app, 'DZY930', 'apvSubmit', pay);
@@ -345,7 +345,8 @@ const claimIds = (app, at) => app.sb.apvPnlClaim_(at || app.now, 50).map((x) => 
   const listed = (list, o) => { const app = make(Object.assign({ cost: '1' }, o)); if (list !== undefined) app.props.APV_COST_ALL_UNIT_EMPS = list; return app; };
   const openUnits = (app) => app.sb.stfReadOrg_().list.unit.filter((u) => u.active).map((u) => u.code);   // 依 org 的排序
   const allBut = (app, own) => openUnits(app).filter((u) => u !== own);
-  const answers = (app) => EMPS.map((e) => [e, J(post(app, e, 'apvCostUnits'))]);
+  // 2027-01-02 起多一個 unitpay 鍵（單位請款的能力旗標，另有測試）；這裡只比個人代墊用的那幾欄
+  const answers = (app) => EMPS.map((e) => { const r = post(app, e, 'apvCostUnits'); if (r.data) delete r.data.unitpay; return [e, J(r)]; });
   // 2026-12-31 起單位清單照固定順序列出：舊版結果只把 units 依這裡寫死的順序重排（沒列到的排最後、照舊版先後），再逐字比；其他欄位不動
   const ORDER = ['dzy-hq', 'mzt-hq', 'mala-hq', 'yiwu-hq', 'ck', 'mzt-rg', 'mzt-xtg', 'mzt-lzl', 'mzt-gf', 'mzt-js', 'mzt-wx', 'mzt-mc', 'mala-gf', 'mala-mc', 'mala-nc', 'yiwu-wx', 'yiwu-js'];
   const at = (u) => (ORDER.includes(u.unit) ? ORDER.indexOf(u.unit) : ORDER.length);
