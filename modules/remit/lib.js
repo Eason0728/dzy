@@ -37,6 +37,13 @@ export function bankText(row) {
   return [[b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' '), b.acct_name ? `戶名 ${b.acct_name}` : '', b.acct_no].filter(Boolean).join('｜');
 }
 
+/** 這一列的日期是「實際發生費用日期」嗎：個人代墊（支出日）、差旅（出差日；後端只給起日 date_from）。其他種類的 date 是付款日 */
+const isExpenseRow = (r) => !!r && (r.date_label === '支出日' || r.date_label === '出差日');
+/** 費用日期：單位請款、例行款、手動款的單子上沒有這項資料 → 空字串（不拿付款日或送單日代替） */
+export function expenseDate(r) { return isExpenseRow(r) ? String(r.date || '') : ''; }
+/** 付款日：上面那兩種沒有付款日 → 空字串 */
+export function payDate(r) { return r && !isExpenseRow(r) ? String(r.date || '') : ''; }
+
 /** 看得到的列：mineOnly＝只留我負責的單位（我是該單位會計）；沒設定會計的單位也列（誰都能出帳） */
 export function visibleRows(rows, mineOnly) {
   const list = Array.isArray(rows) ? rows : [];
@@ -272,7 +279,7 @@ export function checkVendor(v) {
 
 // ── 匯出（CSV，Excel 直接開；以 = + - @ 開頭的格前面加 ' 防公式注入）──
 export const CSV_COLUMNS = [
-  ['date', '日期'], ['type_name', '種類'], ['unit_name', '單位'], ['payee', '對象'], ['desc', '說明'], ['category', '類別'], ['amount', '金額'],
+  ['date', '日期'], ['expense_date', '費用日期'], ['type_name', '種類'], ['unit_name', '單位'], ['payee', '對象'], ['desc', '請款名稱'], ['category', '類別'], ['amount', '金額'],
   ['bank_code', '銀行代碼'], ['bank_name', '銀行'], ['branch', '分行'], ['acct_name', '戶名'], ['acct_no', '帳號'],
   ['state', '狀態'], ['paid_date', '匯款日'], ['id', '單號'],
   // 差旅餐費（2026-12-13）：後端在匯款列多回 travel:{drive, transit, park, meal}（已算好的小計）；其他種類這四欄留空
@@ -305,7 +312,7 @@ function travelPart(r, part) {
 export function flatRow(r) {
   const b = r.bank || {};
   return {
-    date: r.date, type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, category: r.category,
+    date: r.date, expense_date: expenseDate(r), type_name: r.type_name, unit_name: r.unit_name, payee: r.payee, category: r.category,
     desc: r.pnl_state === 'no_store' && r.pnl_text ? `${r.desc || ''}【${r.pnl_text}】` : r.desc,   // 差旅單單位沒有損益對照（2026-12-14 審查 B3）：不加欄，加在說明後面
     amount: r.need_amount ? '待填金額' : (Number(r.amount) || 0),
     bank_code: r.self_pay ? '' : (b.bank_code || ''), bank_name: r.self_pay ? '同仁代墊' : (b.bank_name || ''), branch: b.branch || '',
