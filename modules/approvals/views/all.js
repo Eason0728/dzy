@@ -16,24 +16,30 @@ const ALL_CAP_NOTE = '只載入最近 200 張，小計可能不完整';
 
 // ── 列印（我的單、全部單據共用；寫法照 modules/eng-fees/print.js：列印當下放一個節點到 body，其他全部藏起來） ──
 const PRINT_ID = 'apv-list-print';
+// 版面樣式：列印（scope＝列印節點）與手機產 PDF 的畫面外版面（pdf-file.js）共用。
+// 紙張上的字級固定、不跟著字體大小設定變（tools/fz-scan.mjs 把 @media print 裡的算列印專用）；加 screen 是讓畫面外版面也吃得到。
+export const sheetCss = (s) => `@media print, screen{
+  ${s}{color:#000;font-size:10pt;line-height:1.45}
+  ${s} h1{font-size:16pt;margin:0 0 2mm}
+  ${s} table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 5mm}
+  ${s} thead{display:table-header-group}
+  ${s} tr{break-inside:avoid;page-break-inside:avoid}
+  ${s} tbody tr:last-child{break-before:avoid;page-break-before:avoid}
+  ${s} th,${s} td{border:1px solid #999;padding:1.2mm 1.6mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;color:#000;background:#fff;font-size:9pt}
+  ${s} .r{text-align:right;white-space:nowrap}
+  ${s} .n{white-space:nowrap}
+  ${s} .k{word-break:keep-all}
+  ${s} .u{font-weight:400}
+  ${s} .t{font-size:12pt;font-weight:700;text-align:right;break-inside:avoid}
+}`;
 const PRINT_CSS = `@page{size:A4 portrait;margin:14mm}
 #${PRINT_ID}{display:none}
 @media print{
   html,body{height:auto !important;overflow:visible !important;background:#fff !important}
   body.apv-printing{display:block !important;margin:0 !important;padding:0 !important}
   body.apv-printing > *:not(#${PRINT_ID}){display:none !important}
-  body.apv-printing #${PRINT_ID}{display:block !important;color:#000;font-size:10pt;line-height:1.45}
-  #${PRINT_ID} h1{font-size:16pt;margin:0 0 2mm}
-  #${PRINT_ID} table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 5mm}
-  #${PRINT_ID} thead{display:table-header-group}
-  #${PRINT_ID} tr{break-inside:avoid;page-break-inside:avoid}
-  #${PRINT_ID} tbody tr:last-child{break-before:avoid;page-break-before:avoid}
-  #${PRINT_ID} th,#${PRINT_ID} td{border:1px solid #999;padding:1.2mm 1.6mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;color:#000;background:#fff;font-size:9pt}
-  #${PRINT_ID} .r{text-align:right;white-space:nowrap}
-  #${PRINT_ID} .n{white-space:nowrap}
-  #${PRINT_ID} .k{word-break:keep-all}
-  #${PRINT_ID} .u{font-weight:400}
-  #${PRINT_ID} .t{font-size:12pt;font-weight:700;text-align:right;break-inside:avoid}
+  body.apv-printing #${PRINT_ID}{display:block !important}
+${sheetCss(`#${PRINT_ID}`)}
 }`;
 export function cleanupPrint() {
   if (typeof document === 'undefined') return;
@@ -55,12 +61,52 @@ export function printList(html) {
   try { window.print(); } catch (e) { done(); return false; }
   return true;
 }
-/** 「匯出 PDF」兩個分頁共用的前置與收尾：清單沒讀好或 0 張就擋下；build(shown) 回版面 HTML */
-export function exportList(ctx, view, build) {
+/** 手機、平板（主要用手指）：iPhone「加入主畫面」的網頁 App 裡 window.print() 沒反應也不丟錯，所以改成直接產生 PDF 檔 */
+export function touchDevice() {
+  if (typeof window === 'undefined') return false;
+  if ((window.navigator || {}).standalone === true) return true;   // iPad 接鍵盤／觸控板時不算 coarse，但主畫面 App 一樣叫不出列印
+  return typeof window.matchMedia === 'function' && !!(window.matchMedia('(pointer: coarse)') || {}).matches;
+}
+export const PDF_LABEL = '匯出 PDF';
+let pdfSeq = 0, pdfPanel = null;
+/** 離開這一頁：產到一半的丟掉，開著的面板關掉 */
+export function closePdf() {
+  pdfSeq += 1;
+  if (pdfPanel) pdfPanel.close();
+  pdfPanel = null;
+}
+async function makePdf(ctx, html, { btn, name }) {
+  closePdf();
+  const my = pdfSeq;
+  const hash = () => (typeof location === 'undefined' ? '' : location.hash);
+  const at = hash();
+  const gone = () => my !== pdfSeq || hash() !== at;
+  btn.disabled = true;
+  btn.textContent = '產生中…';
+  try {
+    const m = await import('../pdf-file.js');
+    const pdf = await m.renderPdf(html, sheetCss('.sheet'));
+    if (!gone()) pdfPanel = m.showPdfPanel(ctx, pdf, name);
+  } catch (e) {
+    console.error(e);
+    if (!gone()) ctx.ui.toast('PDF 產生失敗，請重新整理後再試一次', 'danger');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = PDF_LABEL;
+  }
+}
+
+/**
+ * 「匯出 PDF」兩個分頁共用的前置與收尾：清單沒讀好或 0 張就擋下；build(shown) 回版面 HTML。
+ * pdf＝{btn, name（檔名）}：手機、平板產生 PDF 檔用；電腦照舊叫列印。
+ */
+export function exportList(ctx, view, build, pdf) {
   if (!view.ready()) { ctx.ui.toast('清單還沒讀好，請稍候再匯出', 'warn'); return null; }
   const shown = view.shown();
   if (!shown.length) { ctx.ui.toast('沒有可匯出的單', 'warn'); return null; }
-  if (build && !printList(build(shown))) ctx.ui.toast('這個瀏覽器叫不出列印畫面，請改用 Safari 或 Chrome 開啟', 'warn');
+  if (!build) return shown;
+  if (pdf && touchDevice()) makePdf(ctx, build(shown), pdf);
+  else if (!printList(build(shown))) ctx.ui.toast('這個瀏覽器叫不出列印畫面，請改用 Safari 或 Chrome 開啟', 'warn');
   return shown;
 }
 
@@ -187,7 +233,7 @@ export function mountAll(el, ctx) {
     bar: {
       html: () => `<label class="apl-sr" for="apv-all-month">月份</label><input class="apl-month" type="month" id="apv-all-month" value="${esc(q.month)}">
         <label class="apl-selw"><span class="apl-sr">種類</span><select class="apl-sel" id="apv-all-type">${typeOpts}</select></label>`,
-      right: () => '<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-all-pdf" aria-describedby="apv-all-pdf-note">匯出 PDF</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-all-pdf-note">PDF＝畫面上的清單（依送件月份）；<span style="white-space:nowrap">在列印畫面選「儲存為 PDF」</span></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>',
+      right: () => `<span class="apl-expw"><span><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-unitsum" aria-expanded="false">單位當月總表</button><button type="button" class="apl-link" style="min-height:36px;margin-right:14px" data-role="apv-all-pdf" aria-describedby="apv-all-pdf-note">匯出 PDF</button><button type="button" class="apl-link" data-role="apv-export" aria-describedby="apv-export-note">匯出 CSV</button></span><span class="apl-expn" id="apv-all-pdf-note">PDF＝畫面上的清單（依送件月份）；<span style="white-space:nowrap">${touchDevice() ? '產生後可分享或儲存' : '在列印畫面選「儲存為 PDF」'}</span></span><span class="apl-expn" id="apv-export-note" data-role="apv-export-note">匯出是依「已處理」日期所在月份的費用請款明細；「單位」欄是送件人單位，最後一欄「費用歸屬單位」是費用算哪個單位（沒填歸屬就是送件人單位）。單位當月總表的「已處理」同匯出：依處理日歸月，只算已處理的費用請款與請購。</span></span>`,
       bind: (root, reload, view) => {
         const pdfBtn = root.querySelector('[data-role="apv-all-pdf"]');
         pdfBtn.addEventListener('click', async () => {
@@ -195,11 +241,11 @@ export function mountAll(el, ctx) {
           // 有搜尋字且事由沒讀齊：畫面上的清單還不完整，要讀的是通過其他篩選的單
           if (!(view.ready() && view.unsure().length) && !exportList(ctx, view)) return;
           const need = () => (view.filters().q ? view.unsure() : view.shown());
-          if (!(await readBeforeExport(ctx, view, pdfBtn, need, '匯出 PDF', () => [q.month, q.type]))) return;
+          if (!(await readBeforeExport(ctx, view, pdfBtn, need, PDF_LABEL, () => [q.month, q.type]))) return;
           exportList(ctx, view, (shown) => {
             const f = view.filters();
             return allPrintHtml(shown, view.loaded(), { month: q.month, type: q.type, status: f.status, q: f.q, note: view.missNote(), name: (ctx.user && ctx.user.name) || '', now: Date.now() }, view.printReason, esc);
-          });
+          }, { btn: pdfBtn, name: `表單簽核-${q.month || '全部'}.pdf` });
         });
         const sumBtn = root.querySelector('[data-role="apv-unitsum"]');
         sumBtn.addEventListener('click', () => { on = !on; sumBtn.setAttribute('aria-expanded', String(on)); loadSum(); });
@@ -245,5 +291,5 @@ export function mountAll(el, ctx) {
       return { ok: true, sections: [{ forms: Array.isArray(r.data && r.data.forms) ? r.data.forms : [] }] };
     }
   });
-  return () => { cleanupPrint(); un(); };
+  return () => { cleanupPrint(); closePdf(); un(); };
 }
