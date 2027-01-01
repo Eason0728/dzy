@@ -7,7 +7,7 @@
 'use strict';
 
 import { STYLE } from '../eng-shared/style.js';
-import { EXT_STYLE } from '../eng-shared/ext-style.js';
+import { EXT_STYLE, TEST_BAR_STYLE } from '../eng-shared/ext-style.js';
 import * as U from '../eng-shared/ui.js';
 import * as C from '../eng-shared/calc.js';
 import * as F from '../eng-shared/files.js';
@@ -33,7 +33,7 @@ function runCleanup() {
   cleanup.forEach((fn) => { try { fn(); } catch (_) { /* 關不掉就算了 */ } });
   cleanup = [];
 }
-const STYLES = [STYLE, EXT_STYLE, FEES_STYLE].join('\n');
+const STYLES = [STYLE, EXT_STYLE, FEES_STYLE, TEST_BAR_STYLE].join('\n');
 
 /** 二次確認用的字（確認對帳單）。給 ctx.ui.confirm 的是純文字，平台會自己跳脫 */
 export const confirmText = (s) => `確認「${s.store}・${monthLabel(s.month)}對帳單」嗎？總金額 ${amtText(s.total)}（${Number(s.feeN)} 筆費用）。確認之後金額就鎖定，不能再改，只能作廢重開。`;

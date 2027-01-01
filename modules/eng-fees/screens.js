@@ -89,13 +89,15 @@ export function feesPage(v, data, st) {
   const dupName = (n) => (v.sites || []).filter((x) => x.name === n).length > 1;
   const sites = (v.sites || []).map((s) => [s.site, dupName(s.name) && s.brand ? `${s.name}（${s.brand}）` : s.name]);   // 不同品牌同店名時帶品牌
   const pills = FILTERS.map(([k, t]) => ({ v: k, text: t, n: k === 'draft' || k === 'signed' || k === 'billed' ? Number(c[k]) || 0 : undefined }));
+  // 「還沒有費用」那塊自己有新增鈕：這時不再放底部那一顆
+  const emptyAll = !(data.rows || []).length && (st.filter || 'all') === 'all';
   return [
     U.pageTitle('加盟店費用'),
     U.pills(pills, st.filter || 'all', 'fe-filter'),
     `<div class="eng-fil">${selectBox('fe-site', '只看哪一家店', [['', '全部店']].concat(sites), st.site || '')}${selectBox('fe-month', '只看哪個月', monthOptions(v.today), st.month || '')}</div>`,
     U.searchBox('找店名或項目', 'fe-q', st.q || ''),
     `<div class="eng-rl">${feeList(data.rows, st)}</div>`
-  ].join('') + U.footerBar('', U.btn(`${U.icon.plus}<span>新增費用</span>`, 'fe-new', { kind: 'primary' }));
+  ].join('') + (emptyAll ? '' : U.footerBar('', U.btn(`${U.icon.plus}<span>新增費用</span>`, 'fe-new', { kind: 'primary' })));
 }
 
 /* ───────────────────────── F3 費用詳情 ───────────────────────── */
@@ -196,10 +198,11 @@ export function stmtsPage(v, data, st) {
     { k: '逾期', v: String(Number(sum.overdueN) || 0), unit: '張', act: 'st-kpi', attrs: { 'data-v': 'overdue', 'aria-pressed': filter === 'overdue' ? 'true' : 'false' }, s: Number(sum.overdueN) ? '超過付款期限' : '', bad: Number(sum.overdueN) > 0 }
   ];
   const foot = `${monthShort(month)}合計 ${amt(sum.total)}・還沒收到 ${amt(sum.unpaid)}`;
+  const anyStmt = [sum.draftN, sum.confirmedN, sum.paidN].some((n) => Number(n) > 0);   // 這個月一張都沒有（不含作廢）就不催確認期限
   let rows;
   if (!(data.rows || []).length) {
     rows = filter === 'all'
-      ? U.empty(`${E(monthShort(month))}還沒有對帳單`, '要先有「已簽回」的費用，按下面的「產生對帳單」才會產生', U.btn(genLabel(month, v.today), 'st-gen', { kind: 'primary' }))
+      ? U.empty(`${E(monthShort(month))}還沒有對帳單`, `要先有「已簽回」的費用，按下面的「${genLabel(month, v.today)}」才會產生`, U.btn(genLabel(month, v.today), 'st-gen', { kind: 'primary' }))
       : U.card(U.none(filter === 'void' ? '這個月沒有作廢的對帳單' : '這一類目前沒有對帳單'));
   } else rows = U.card(data.rows.map(stmtRow).join(''));
   const voidLink = Number(sum.voidN) > 0 || filter === 'void'
@@ -207,7 +210,7 @@ export function stmtsPage(v, data, st) {
   return [
     U.pageTitle('對帳單'),
     `<div class="eng-mnav"><button type="button" class="eng-mnav-b" data-act="st-month" data-v="${E(addMonth(month, -1))}" aria-label="上一個月">${U.icon.back}</button>`
-    + `<div class="eng-mnav-t"><b>${E(monthLabel(month))}</b><span>${data.deadline ? `請在 ${E(dw(data.deadline))} 前確認` : ''}</span></div>`
+    + `<div class="eng-mnav-t"><b>${E(monthLabel(month))}</b><span>${data.deadline && anyStmt ? `請在 ${E(dw(data.deadline))} 前確認` : ''}</span></div>`
     + `<button type="button" class="eng-mnav-b" data-act="st-month" data-v="${E(addMonth(month, 1))}" aria-label="下一個月"${month >= last ? ' disabled' : ''}>${U.icon.chevron}</button></div>`,
     st.result ? generateResult(st.result) : '',
     U.kpis(cells, foot),
@@ -249,7 +252,7 @@ export function actionsOfStmt(state) {
 export function stmtSteps(v, s) {
   const made = taipeiDate(s.createdAt);
   const late = s.state === 'draft' && s.deadline && v.today > s.deadline;
-  const list = [{ text: '產生', state: 'done', date: made ? dw(made) : '', sub: s.genBy === 'auto' ? '系統每月自動產生' : '工程部按「產生對帳單」' }];
+  const list = [{ text: '產生', state: 'done', date: made ? dw(made) : '', sub: s.genBy === 'auto' ? '系統每月自動產生' : `工程部按「${genLabel(s.month, v.today)}」` }];
   if (s.state === 'draft') list.push({ text: '確認', state: 'now', date: s.deadline ? `請在 ${C.d(s.deadline)} 前` : '', sub: late ? '已經過了確認期限' : '確認後金額就鎖定，才能列印給加盟主', bad: !!late });
   else if (s.confirmedOn) list.push({ text: '確認', state: 'done', date: dw(s.confirmedOn), sub: s.confirmedBy ? E(s.confirmedBy) : '' });
   else list.push({ text: '確認', state: 'todo', date: '', sub: '' });
@@ -272,7 +275,7 @@ export function notSignedBlock(hits) {
 export function siteChangedBlock(hits) {
   const list = Array.isArray(hits) ? hits : [];
   return U.card(U.cardHead('這幾筆費用現在不屬於這家店，不能確認') + list.map((h) => U.row({ title: E(h.title), sub: h.store ? `現在歸到：${E(h.store)}` : '', chevron: !!h.id, act: h.id ? 'go' : '', attrs: h.id ? GO({ id: h.id, _view: 'fees' }) : '' })).join('')
-    + `<div class="eng-pad"><p class="eng-meta">請先作廢這張對帳單，再回到對帳單清單按「產生」，費用會重新列到正確的店。</p></div>`);
+    + `<div class="eng-pad"><p class="eng-meta">請先作廢這張對帳單，再回到對帳單清單按產生對帳單的那顆鈕，費用會重新列到正確的店。</p></div>`);
 }
 
 /** d：engStmtGet 的 data（{ id, ver, stmt }）；st：{ err }（上一個動作失敗的資訊：code＋hits，例如 not_signed、site_changed） */
@@ -326,6 +329,8 @@ export function priceList(items, st) {
 /** data：engPriceList 的 data；st：{ q, cat } */
 export function pricesPage(v, data, st) {
   const cats = data.cats || [];
+  // 整份單價表是空的：沒有東西可找可篩，只留空白說明（含新增鈕一顆）
+  if (!(data.items || []).length) return U.pageTitle('單價表', U.link('付款期限設定', 'fee-settings')) + `<div class="eng-pl">${priceList([], {})}</div>`;
   return [
     U.pageTitle('單價表', U.link('付款期限設定', 'fee-settings')),
     U.searchBox('找品項或分類', 'pr-q', st.q || ''),

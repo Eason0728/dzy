@@ -104,6 +104,8 @@ export async function write(action, payload, reqId) {
 // epoch：每次 forget 加 1。boot 讀 engExtMe 時若中途被 forget（例如剛按完「開始正式使用」），讀回來的舊資料不准寫進快取（開放前修正 F4）
 let epoch = 0;
 export const forget = () => { ME = null; meAt = 0; epoch += 1; };
+/** 功能狀態變了幾次（清除測試資料、復原、開始正式使用…）：模組自己記的東西用它判斷要不要重讀 */
+export const epochOf = () => epoch;
 export const me = () => ME;
 export const sitesOf = () => (ME && Array.isArray(ME.sites) ? ME.sites : []);
 export const skillsOf = (opts) => ((ME && Array.isArray(ME.skills)) ? ME.skills : []).filter((s) => (opts && opts.all) || !s.off);

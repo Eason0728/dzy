@@ -11,13 +11,14 @@ import * as U from '../eng-shared/ui.js';
 import * as C from '../eng-shared/calc.js';
 import * as Pick from '../eng-shared/ext-pick.js';
 import * as Api from '../eng-shared/ext-api.js';
-import { makeFormPage, guard, markField, rules } from '../eng-shared/ext-form.js';
+import { makeFormPage, guard, markField, rules, rulesAll } from '../eng-shared/ext-form.js';
 import * as D from './data.js';
 import { dwFull } from './fmt.js';
 
 export { guard, markField };
 const E = U.esc;
 const opt = (txt) => ` <span class="eng-muted">${txt}</span>`;
+const REQ = ' <span class="eng-req">必填</span>';
 const wd = (name, more) => `<span data-wd="${E(name)}"></span>${more ? (more.startsWith('　') ? '' : '　') + more : ''}`;
 const dateIn = (name, o) => U.input(name, { type: 'date', attrs: Object.assign({}, o && o.max ? { max: o.max } : {}, o && o.min ? { min: o.min } : {}) });
 const dw = (d) => (d ? dwFull(d) : '');   // 表單、確認字、toast 的日期一律寫出年份（設備的日期常跨年）
@@ -70,9 +71,9 @@ const vendorChips = (vendors, picked, keepName) => {
 function equipFields(v, o) {
   const cycleChips = U.chips([{ v: '', text: '不定期' }, { v: '3', text: '每 3 個月' }, { v: '6', text: '每 6 個月' }, { v: '12', text: '每 12 個月' }, { v: 'custom', text: '自己填' }], { name: 'cycle' });
   return U.card(
-    U.field('哪一家店', Pick.sitePick(v.sites, o.site || '', 'site'), '設備放在哪一家店；還沒對應門市的新店，點有「新店」標記的')
-    + U.field('設備類別', Pick.skillChips(catsOf(v), { name: 'cat', picked: o.cat || '' }), '先有消防、濾水兩類；要增加類別，在清冊頁右上角「類別與提醒」')
-    + U.field('品項', U.input('name', { placeholder: '例：滅火器', attrs: { maxlength: '40' } }))
+    U.field(`哪一家店${REQ}`, Pick.sitePick(v.sites, o.site || '', 'site'), (v.sites || []).some((s) => s.kind === 'project') ? '設備放在哪一家店；還沒對應門市的新店，點有「新店」標記的' : '設備放在哪一家店')
+    + U.field(`設備類別${REQ}`, Pick.skillChips(catsOf(v), { name: 'cat', picked: o.cat || '' }), '先有消防、濾水兩類；要增加類別，在清冊頁右上角「類別與提醒」')
+    + U.field(`品項${REQ}`, U.input('name', { placeholder: '例：滅火器', attrs: { maxlength: '40' } }))
     + U.field(`廠牌型號${opt('可不填')}`, U.input('brand_model', { placeholder: '例：示範型號 X', attrs: { maxlength: '60' } }))
     + U.field(`裝設日${opt('可不填')}`, dateIn('installed_on', { max: v.today }), wd('installed_on', '不能晚於今天'))
     + U.field('保養週期', cycleChips, '多久保養一次；沒有固定週期就選「不定期」（不會提醒）')
@@ -86,15 +87,16 @@ function equipFields(v, o) {
 }
 
 /** 必填檢查寫成 rules：[白話, 欄位名]（欄位名＝畫面上那一格；缺漏標在欄位上：紅框＋欄位下訊息＋捲到那一格）。白話字與改版前相同 */
-const equipRules = rules((v, d, up, box, env) => {
-  if (!v.site) return ['還沒選是哪一家店', 'site'];
-  if (!v.cat) return ['還沒選設備類別', 'cat'];
-  if (!v.name) return ['還沒寫品項', 'name'];
-  if (v.installed_on && env && env.v && env.v.today && v.installed_on > env.v.today) return ['裝設日不能晚於今天', 'installed_on'];
-  if (v.cycle === 'custom' && Number.isNaN(parseCycle(v.cycle_custom))) return ['保養週期要填 1～60 個月的整數', 'cycle_custom'];
-  if (v.cycle && !v.next_due) return ['有保養週期就要填下次保養日', 'next_due'];
-  if ((v.pkeep || []).length + (up ? up.ok : 0) > PHOTOS_MAX) return [`照片最多 ${PHOTOS_MAX} 張`, 'photos'];
-  return null;
+const equipRules = rulesAll((v, d, up, box, env) => {
+  const out = [];
+  if (!v.site) out.push(['還沒選是哪一家店', 'site', '哪一家店']);
+  if (!v.cat) out.push(['還沒選設備類別', 'cat', '設備類別']);
+  if (!v.name) out.push(['還沒寫品項', 'name', '品項']);
+  if (v.installed_on && env && env.v && env.v.today && v.installed_on > env.v.today) out.push(['裝設日不能晚於今天', 'installed_on', '裝設日']);
+  if (v.cycle === 'custom' && Number.isNaN(parseCycle(v.cycle_custom))) out.push(['保養週期要填 1～60 個月的整數', 'cycle_custom', '每幾個月保養一次']);
+  if (v.cycle && !v.next_due) out.push(['有保養週期就要填下次保養日', 'next_due', '下次保養日']);
+  if ((v.pkeep || []).length + (up ? up.ok : 0) > PHOTOS_MAX) out.push([`照片最多 ${PHOTOS_MAX} 張`, 'photos', '照片']);
+  return out;
 });
 
 function equipForm(edit) {
@@ -156,7 +158,7 @@ const MT_ADD = {
   back: (env) => ({ params: { id: env.params.id }, view: 'stores' }), backText: (env, d) => E(d.equip.name),
   reloadOn: ['vendor_off'],
   html: (env, d) => leadOf(d.equip) + U.card(
-    U.field('保養日', dateIn('on', { max: env.v.today }), wd('on', '不能晚於今天；補登比最近一次更早的保養，只會記進歷史，不會改下次保養日'))
+    U.field(`保養日${REQ}`, dateIn('on', { max: env.v.today }), wd('on', '不能晚於今天；補登比最近一次更早的保養，只會記進歷史，不會改下次保養日'))
     + (d.vendors ? U.field(`哪一家保養的${opt('可不指定')}`, vendorChips(d.vendors, maintVendorDefault(d), ''), '預設是這台設備的負責廠商；它已停用、被清掉或是測試資料時，預設「不指定」') : '')
     + U.field(`保養內容${opt('可不寫')}`, U.textarea('note', { rows: 3, placeholder: '例：檢查壓力、更換封條', attrs: { maxlength: '500' } }))
     + U.field(`照片${opt('可不傳')}`, U.uploadBox('拍照或選照片', `保養單、現場，最多 ${PHOTOS_MAX} 張`, 'photos', { kind: 'photo', camera: true }))
@@ -165,15 +167,17 @@ const MT_ADD = {
     + U.field('指定的下次保養日', dateIn('next_due', {}), wd('next_due', '要晚於這次保養日'), { when: 'own_next=1' }), 'eng-form'),
   initial: (env, d) => ({ on: env.v.today, vendor_id: maintVendorDefault(d), note: '', own_next: '', next_due: '' }),
   fieldName,
-  ...rules((v, d, up, box, env) => {
-    if (!v.on) return ['還沒選保養日', 'on'];
-    if (env && env.v && v.on > env.v.today) return ['保養日不能晚於今天', 'on'];
+  ...rulesAll((v, d, up, box, env) => {
+    const out = [];
+    if (!v.on) out.push(['還沒選保養日', 'on', '保養日']);
+    else if (env && env.v && v.on > env.v.today) out.push(['保養日不能晚於今天', 'on', '保養日']);
     if (v.own_next === '1') {
-      if (!v.next_due) return ['還沒選下次保養日', 'next_due'];
-      if (v.next_due <= v.on) return ['下次保養日要晚於這次保養日', 'next_due'];
-      if (d.equip.lastMaintOn && v.on < d.equip.lastMaintOn) return ['補登較早的保養只記歷史，不能指定下次保養日', 'next_due'];
+      if (!v.next_due) out.push(['還沒選下次保養日', 'next_due', '指定的下次保養日']);
+      else if (v.next_due <= v.on) out.push(['下次保養日要晚於這次保養日', 'next_due', '指定的下次保養日']);
+      else if (v.on && d.equip.lastMaintOn && v.on < d.equip.lastMaintOn) out.push(['補登較早的保養只記歷史，不能指定下次保養日', 'next_due', '指定的下次保養日']);
     }
-    return up && up.ok > PHOTOS_MAX ? [`照片最多 ${PHOTOS_MAX} 張`, 'photos'] : null;
+    if (up && up.ok > PHOTOS_MAX) out.push([`照片最多 ${PHOTOS_MAX} 張`, 'photos', '照片']);
+    return out;
   }),
   submit: (v, env, d, up, h) => D.addMaint({
     id: h.id('EN'), equip_id: d.equip.id, on: v.on, vendor_id: v.vendor_id !== undefined ? v.vendor_id : '', note: v.note, photos: up.ids,
@@ -204,7 +208,7 @@ const MT_VOID = {
   ask: (env, d) => voidMaintAsk(d.equip, d.m),
   html: (env, d) => U.lead(E(d.equip.store), `${E(d.equip.name)}・${E(dw(d.m.on))} 的保養`) + U.card(
     U.note('只能作廢「最近一次」保養。作廢之後，下次保養日會改成剩下最新一筆保養再加一個週期（沒有其他保養，就回到這次保養之前）。', 'warn')
-    + U.field('為什麼要作廢', U.textarea('reason', { rows: 3, placeholder: '例：日期登錄錯了', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
+    + U.field(`為什麼要作廢${REQ}`, U.textarea('reason', { rows: 3, placeholder: '例：日期登錄錯了', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
   initial: () => ({}),
   ...rules((v) => (!v.reason ? ['還沒寫作廢的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.voidMaint(d.m.id, d.m.ver, v.reason, h.reqId),
@@ -224,7 +228,7 @@ const EQ_RETIRE = {
   ask: (env, d) => retireAsk(d.equip),
   html: (env, d) => leadOf(d.equip) + U.card(
     U.note('例如：設備壞了不用了、換新機。報廢之後不再提醒保養；之後還能按「恢復使用」。', 'warn')
-    + U.field('為什麼要報廢', U.textarea('reason', { rows: 3, placeholder: '例：壞了，已換新機', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
+    + U.field(`為什麼要報廢${REQ}`, U.textarea('reason', { rows: 3, placeholder: '例：壞了，已換新機', attrs: { maxlength: '200' } }), '一定要寫原因，會留下紀錄'), 'eng-form'),
   initial: () => ({}),
   ...rules((v) => (!v.reason ? ['還沒寫報廢的原因', 'reason'] : null)),
   submit: (v, env, d, up, h) => D.retireEquip(d.equip.id, d.equip.ver, v.reason, h.reqId),

@@ -13,6 +13,7 @@
  *   選用：ask（二次確認的字；可以是字串，或 (env,data,vals)=>字串）、reloadOn[錯誤碼]、restore(box,values,data,env)（還原草稿前先把動態列補齊）、
  *   wire(box,{env,data,change,say})（接上動態行為；可回傳清理函式）、fieldName(field,res)→畫面上欄位名、
  *   missingAt(vals,data,up,box,env)→'要標紅框的欄位名'或''（前端必填檢查標在欄位上；用 rules() 一次產出 missing＋missingAt；沒給就只在底部講）。
+ *   missingAll(同上)→全部缺的清單（用 rulesAll() 產出；缺兩項以上時一次列完、每一格都標）。
  */
 'use strict';
 
@@ -25,10 +26,12 @@ import * as Api from './ext-api.js';
 
 const E = U.esc;
 
-/** 把後端回的錯誤標在對應欄位：找得到回 true（欄位紅框＋一行白話＋游標），找不到回 false（只在底部那句講） */
-export function markField(box, name, message) {
-  box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
-  box.querySelectorAll('.eng-field-e').forEach((p) => p.remove());
+/** 把後端回的錯誤標在對應欄位：找得到回 true（欄位紅框＋一行白話＋游標），找不到回 false（只在底部那句講）。keep＝保留已經標好的（一次標多格用） */
+export function markField(box, name, message, keep) {
+  if (!keep) {
+    box.querySelectorAll('.eng-field.is-err').forEach((f) => f.classList.remove('is-err'));
+    box.querySelectorAll('.eng-field-e').forEach((p) => p.remove());
+  }
   if (!name) return false;
   const sel = `[name="${name}"], .eng-chips[data-name="${name}"], .eng-up[data-name="${name}"], [data-field="${name}"]`;
   let el = null;
@@ -53,6 +56,13 @@ export const rules = (fn) => ({
   missing: (...a) => { const r = fn(...a); return r ? r[0] : ''; },
   missingAt: (...a) => { const r = fn(...a); return r && r[1] ? r[1] : ''; }
 });
+/**
+ * 跟 rules 一樣，但規則回「全部缺的」[[白話, 欄位名, 短名], …]（沒缺＝空陣列）。第一項就是 missing／missingAt 講的那一個；
+ * 缺兩項以上時，外殼在底部一次列出短名，按存檔時每一格都標紅框。
+ */
+export const rulesAll = (fn) => Object.assign(rules((...a) => fn(...a)[0] || null), { missingAll: (...a) => fn(...a) });
+/** 底部那一句：一次列出缺的全部（短名） */
+export const gapText = (list) => `還有 ${list.length} 項沒填好：${list.map((x) => x[2] || x[0]).join('、')}`;
 
 /** 一次只送一個：busy 期間再按不會再送。run(fn) 回 fn 的結果；送出中再呼叫回 { ok:false, busy:true }；fn 丟錯當成斷線 */
 export function guard() {
@@ -116,13 +126,21 @@ export function makeFormPage(FORMS, prefix) {
       const label = okBtn.textContent;
       const vals = () => U.read(box);
       const miss = () => { const up = Up.status(box); return upMessage(up) || def.missing(vals(), data, up, box, env) || ''; };
+      /** 缺兩項以上才回清單（上傳中／上傳失敗時只講上傳的事，跟以前一樣） */
+      const gaps = () => {
+        const up = Up.status(box);
+        if (upMessage(up) || !def.missingAll) return [];
+        const list = def.missingAll(vals(), data, up, box, env);
+        return list.length > 1 ? list : [];
+      };
       const say = (text, bad) => { note.textContent = text; note.classList.toggle('is-bad', bad !== false); };
       const wds = () => box.querySelectorAll('[data-wd]').forEach((p) => { const i = box.querySelector(`[name="${p.getAttribute('data-wd')}"]`); p.textContent = i && i.value ? C.dw(i.value) : ''; });
       const refresh = () => {
         if (closed) return;
         const m = miss();
+        const list = m ? gaps() : [];
         note.classList.remove('is-bad');
-        note.textContent = m || '';
+        note.textContent = list.length ? gapText(list) : (m || '');
         okBtn.classList.toggle('btn-primary', !m);
         okBtn.classList.toggle('btn-secondary', !!m);
         wds();
@@ -165,6 +183,12 @@ export function makeFormPage(FORMS, prefix) {
         if (sendG.busy) return;                       // 送出中：再按沒有用（也不動按鈕的樣子）
         const m = miss();
         if (m) {   // 前端自己的必填檢查：跟後端回錯同一條路——def.missingAt 給得出欄位就紅框＋欄位下一行白話＋捲到那一格；沒有 missingAt（舊的表單）或對不到才只講底部那一句
+          const list = gaps();
+          if (list.length) {   // 缺好幾項：每一格都標，倒著標讓畫面最後停在第一個缺的那一格
+            say(gapText(list));
+            for (let i = list.length - 1; i >= 0; i -= 1) markField(box, list[i][1], list[i][0], i !== list.length - 1);
+            return;
+          }
           say(m);
           const at = !upMessage(Up.status(box)) && def.missingAt ? def.missingAt(vals(), data, Up.status(box), box, env) : '';
           if (at) markField(box, at, m);
@@ -216,7 +240,9 @@ export function makeFormPage(FORMS, prefix) {
         } else if (act === 'form-discard') {
           e.preventDefault();
           if (sendG.busy) return;
-          if (!(await env.confirm('不存了嗎？剛填的會全部清掉。'))) return;
+          // 什麼都沒改、也沒附檔：直接返回，不問
+          const touched = JSON.stringify(vals()) !== baseline || Draft.hasContent({ values: {}, uploads: Up.snapshot(box) });
+          if (touched && !(await env.confirm('不存了嗎？剛填的會全部清掉。'))) return;
           closed = true;
           Draft.clear(key);
           leave(b);

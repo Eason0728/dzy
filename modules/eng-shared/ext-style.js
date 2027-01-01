@@ -10,6 +10,11 @@ const H = 'var(--hairline, var(--line))';
 const SOFT = 'var(--ma-soft, var(--hairline, var(--line)))';
 const PRESS = 'color-mix(in srgb, var(--ink) 6%, transparent)';
 
+/** 試用期「測試中」提示條的加強版（加盟店費用、設備與保養用）：黏在頂端、往下捲也看得到、框線清楚。--eng-top 由 ui.js fitFooter 在電腦版量分頁列高度 */
+export const TEST_BAR_STYLE = `
+.eng-root p.eng-test{position:sticky;top:var(--eng-top, calc(var(--m-bar-h, 0px) + var(--m-nav-h, 0px)));z-index:3;padding:10px 14px;border:1.5px solid var(--warn);background:var(--warn-light);color:var(--ink);font-weight:700}
+`;
+
 export const EXT_STYLE = `
 /* ───────── 五站進度條（報修單）：五小段，走過的綠、現在這站主色、還沒到灰 ───────── */
 .eng-stbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:2px 0}
@@ -46,6 +51,21 @@ export const EXT_STYLE = `
 .eng-pick-fall[hidden]{display:none}
 /* 一般 p 的 padding 被 style.js 的「.eng-root :is(h2,h3,p…){padding:0}」壓掉了：空狀態那行字貼著卡片邊，這裡補回來（只在第二批以後的模組有效） */
 .eng-root p.eng-none{padding:20px 16px}
+
+/* ───────── 必填標示 ───────── */
+.eng-req{margin-left:6px;font-size:${f(13)};font-weight:600;color:var(--danger)}
+
+/* ───────── 選店格子裡的品牌標題獨立一整列（不佔按鈕格，不然同店名會認錯品牌） ───────── */
+.eng-pickg .eng-pick-b{grid-column:1 / -1}
+
+/* ───────── 上線準備：預設收合，標題那一列就是開關 ───────── */
+.eng-launch-d > summary{display:block;list-style:none;min-height:44px;cursor:pointer}
+.eng-launch-d > summary::-webkit-details-marker{display:none}
+.eng-launch-d > summary h3{display:flex;align-items:center;gap:6px}
+.eng-launch-chev{display:inline-flex}
+.eng-launch-chev .eng-ic{width:18px;height:18px}
+.eng-launch-d[open] .eng-launch-chev{transform:rotate(90deg)}
+.eng-root .eng-launch p.eng-scope{margin-top:8px;font-size:${f(14)}}
 
 /* ───────── 欄位錯誤：紅框＋一行白話 ───────── */
 .eng-field-e{margin:6px 0 0;font-size:${f(14)};font-weight:600;color:var(--danger);line-height:1.45}
