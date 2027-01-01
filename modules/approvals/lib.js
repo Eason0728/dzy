@@ -263,6 +263,14 @@ export function loadUnsure(storage, userId, type, keepCid) {
     return { cid: v.cid, fp: String(v.fp || '') };
   } catch (e) { return null; }
 }
+/** 只看不動（過期的也不刪）：這組有沒有 24 小時內的「不確定」記號 */
+export function hasUnsure(storage, userId, type) {
+  if (!storage || !userId) return false;
+  try {
+    const v = JSON.parse(storage.getItem(unsureKey(userId, type)));
+    return !!(v && typeof v.cid === 'string' && v.cid && Date.now() - v.at < UNSURE_TTL_MS);
+  } catch (e) { return false; }
+}
 export function saveUnsure(storage, userId, type, cid, fp) {
   if (!storage || !userId) return;
   try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }

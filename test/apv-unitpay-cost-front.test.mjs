@@ -1032,4 +1032,119 @@ await section(16, '能力未知：不畫表單、不碰任何草稿；打到一�
   }
 });
 
+// ===== 17 舊分頁那組有「不確定」記號時的提醒；18 能力讀太久 =====
+const SAY = '另有一筆請款不確定有沒有送出，請先到『我的單』確認，避免同一筆送兩次。';
+const banner = (s) => s.q('[data-role="old-unsure"]');
+const oldMark = () => mem.set(MARK1, J({ cid: 'old-1', fp: 'x', at: Date.now() }));
+const asked = (w) => dlg(w).text.includes(SAY);
+await section(17, '舊分頁那組有逾時未確認記號：送出鈕上方與確認框提醒；清掉就消失', async () => {
+  {   // 真的舊分頁逾時
+    const w = world();
+    const a = await open(w, 'unitpay');
+    await fill(a, { vendor: '甲廠商', photo: false });
+    await sleep(420);
+    a.stop();
+    w.mount = OLD_FRONT.mountSubmit;
+    const b = await open(w, 'unitpay');
+    await fill(b, { vendor: '乙廠商' });
+    w.plan.push('drop');
+    await b.send();
+    b.stop();
+    w.mount = NEW_FRONT.mountSubmit;
+    const old = J([mem.get(KEY1), mem.get(MARK1)]);
+    const s = await open(w, 'unitpay');
+    // 迷你 DOM 的 textContent 把子元素排在後面：連結與其餘文字分開比
+    const link = s.q('[data-act="see-mine"]');
+    ok(banner(s) && link && link.textContent === '『我的單』' && banner(s).textContent.replace('『我的單』', '') === SAY.replace('『我的單』', ''), '進畫面就提醒', banner(s) && banner(s).textContent);
+    if (banner(s)) await s.click('[data-act="see-mine"]');
+    ok(w.navs[w.navs.length - 1] === 'mine' && J([mem.get(KEY1), mem.get(MARK1)]) === old, '『我的單』可點去；舊組原封不動');
+    await s.photo();
+    w.answers = [null];
+    await s.send();
+    ok(asked(w), '確認框有同一句', dlg(w).text);
+    mem.delete(MARK1);
+    w.answers = [null];
+    await s.send();
+    ok(!banner(s) && !asked(w), '舊組清掉後：提醒與確認框那句都消失');
+    oldMark();
+    w.answers = [null];
+    await s.send();
+    ok(banner(s) && asked(w) && s.q('[data-act="see-mine"]'), '畫面開著時舊分頁才逾時：按送出前重讀就出現');
+    await s.tab('advance');
+    ok(!banner(s), '個人代墊不顯示');
+    s.stop();
+  }
+  {   // 一次多張的確認框
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await s.add(); await fillRow(s, 0); await fillRow(s, 1);
+    oldMark();
+    w.answers = [null];
+    await s.send();
+    ok(asked(w) && banner(s), '多張確認框也有', dlg(w).text.slice(0, 80));
+    s.stop();
+  }
+  {   // 搬不過來（儲存失敗撤回）
+    const w = world();
+    mem.set(KEY1, J({ vendor_name: '舊組' }));
+    oldMark();
+    const set = localStorage.setItem;
+    localStorage.setItem = (k, v) => { if (k === MARK2) throw new Error('QuotaExceeded'); set(k, v); };
+    const s = await open(w, 'unitpay');
+    localStorage.setItem = set;
+    ok(banner(s) && mem.has(KEY1) && !mem.has(KEY2), '搬移撤回時也提醒、舊組還在');
+    s.stop();
+  }
+  {   // 沒有旗標
+    const w = world({ dir: OLD_GS });
+    oldMark();
+    const s = await open(w, 'unitpay');
+    await fill(s);
+    w.answers = [null];
+    await s.send();
+    ok(!banner(s) && !asked(w), '舊後端：不提醒');
+    s.stop();
+  }
+});
+
+await section(18, '能力讀超過 8 秒：改口並給重試；晚回的舊結果不算數', async () => {
+  const realTimer = globalThis.setTimeout;
+  let slow = 0;
+  globalThis.setTimeout = (f, ms, ...a) => { if (ms === 8000) { slow++; return realTimer(f, 250, ...a); } return realTimer(f, ms, ...a); };
+  try {
+    for (const late of [{ ok: false, error: '請求逾時，請稍後再試' }, { ok: false, error: '不支援的操作' }]) {
+      const w = world();
+      const api = w.api;
+      const held = [];
+      w.api = (m, a, p) => (a === 'apvCostUnits' ? new Promise((res) => held.push(res)) : api(m, a, p));
+      const real = () => api('approvals', 'apvCostUnits', {});
+      const s = await open(w, 'unitpay');
+      ok(s.q('[data-role="cap-wait"]') && !s.q('[data-act="reload-cap"]'), '8 秒內：讀取中');
+      await sleep(300);
+      const text = s.q('[data-role="cap-slow"]');
+      ok(slow >= 1 && text && text.textContent === '讀取比較慢，請稍候，或按重試' && s.q('[data-act="reload-cap"]'), '超過 8 秒：改口＋重試鈕');
+      if (text) {
+        await s.click('[data-act="reload-cap"]');
+        ok(held.length === 2 && s.q('[data-role="cap-wait"]'), '重試：再讀一次', held.length);
+        held[0](late);
+        await tick();
+        ok(s.q('[data-role="cap-wait"]') && !s.q(F.vendor), '舊的先回：不算數');
+        held[1](await real());
+        await tick();
+        ok(s.q(F.vendor) && s.q(F.cost), '新的回來：整張表單');
+        s.stop();
+        const s2 = await open(w, 'unitpay');
+        await sleep(300);
+        await s2.click('[data-act="reload-cap"]');
+        held[held.length - 1](await real());
+        await tick();
+        held[held.length - 2](late);
+        await tick();
+        ok(s2.q(F.vendor) && s2.q(F.cost), `舊的晚回（${late.error}）：不蓋掉`);
+        s2.stop();
+      } else s.stop();
+    }
+  } finally { globalThis.setTimeout = realTimer; }
+});
+
 done();

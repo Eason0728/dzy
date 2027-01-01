@@ -25,7 +25,7 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, adoptUnitpayDraft, UNITPAY_V2, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
+  loadDraft, saveDraft, clearDraft, adoptUnitpayDraft, UNITPAY_V2, hasUnsure, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel,
   GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint
 } from '../lib.js';
@@ -45,6 +45,8 @@ import { stateFromDraft, stateFromBody } from '../travel-state.js';
 const KEEP_TYPES = ['advance', 'unitpay'];
 /** apvCostUnits 回這些＝後端明確表示這個人沒有這項（很舊的後端、系統帳號），照舊畫面做；其他錯誤＝還不知道 */
 const NO_CAPS = ['不支援的操作', 'forbidden'];
+/** apvCostUnits 超過這麼久沒回來：等待畫面改口並給重試鈕 */
+const SLOW_MS = 8000;
 /** 後端回這些＝確定沒建單（差旅的試算錯誤等）；之前就不確定的那一次不靠這張表解除 */
 const NEVER_SENT = ['conflict', 'dup_item', 'meal_dup', 'trip_stale', 'cfg_bad', 'trip_refresh', 'trip_unavailable'];
 /** 衝突或原單撤回後「另送一張」要重做哪些事 */
@@ -75,6 +77,8 @@ export function mountSubmit(el, ctx) {
   // ── 費用歸屬單位與一次送多張（個人代墊、單位請款）──
   let cost = null;        // apvCostUnits：{state:'loading'|'ok'|'fail', on, own, units, unitpay（能力旗標；舊後端＝null）}
   let waiting = false;    // 單位請款：還不知道後端有沒有 unitpay 能力旗標（不知道該用哪一組草稿），先不畫表單
+  let costSeq = 0;        // 第幾次讀 apvCostUnits：重試後，晚回的舊結果不算數
+  let slowTimer = null;
   let costDropped = false; // 單位請款：草稿帶回的歸屬單位現在不能選了（確認框也要講）
   let pendingCost = '';   // 草稿／舊單帶回的歸屬單位，欄位還沒出現前先記著
   let priorCost = null;   // 改完再送：原單的 cost_unit（{unit, unit_name, brand_name}）
@@ -343,8 +347,21 @@ export function mountSubmit(el, ctx) {
     if (!box) return;
     box.innerHTML = cost && cost.state === 'fail'
       ? '<p class="text-muted" data-role="cap-fail">讀不到送單設定，請按「重試」。上次沒送完的內容還在。</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="reload-cap">重試</button></div>'
-      : '<p class="text-muted" data-role="cap-wait">讀取中…</p>';
+      : cost && cost.slow
+        ? '<p class="text-muted" data-role="cap-slow">讀取比較慢，請稍候，或按重試</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="reload-cap">重試</button></div>'
+        : '<p class="text-muted" data-role="cap-wait">讀取中…</p>';
   }
+  /** 舊分頁用的那一組還有逾時未確認的記號（含搬不過來的）：提醒先去查。只看不動那一組 */
+  const oldUnsureHtml = (link) => `另有一筆請款不確定有沒有送出，請先到${link}確認，避免同一筆送兩次。`;
+  /** 重新讀一次、照結果放上或拿掉送出鈕上方的提醒；回有沒有 */
+  function paintOld() {
+    const had = el.querySelector('[data-role="old-unsure"]');
+    if (had) had.remove();
+    const on = type === 'unitpay' && !resub && !waiting && keyType(type) === UNITPAY_V2 && hasUnsure(store(), userId, 'unitpay');
+    if (on) el.querySelector('.apv-foot-in').insertAdjacentHTML('beforebegin', `<p class="apv-sys apv-old" data-role="old-unsure" role="status">${oldUnsureHtml('<button type="button" class="apv-link" data-act="see-mine">『我的單』</button>')}</p>`);
+    return on;
+  }
+  const oldConfirmLine = () => (paintOld() ? `<p data-role="confirm-old"><strong>${oldUnsureHtml('『我的單』')}</strong></p>` : '');
   const unitCanPick = () => !!(unitCaps() && unitCaps().cost_unit === true);
   const customOk = () => type === 'advance' || !!(unitCaps() && unitCaps().custom_category === true);
   const customWhy = () => (cost && cost.state === 'ok' ? '目前不能用自訂類別，請重新選類別'
@@ -422,14 +439,18 @@ export function mountSubmit(el, ctx) {
     }
     if (canAddEntry() && !root.querySelector('[data-role="add-entry-row"]')) root.insertAdjacentHTML('beforeend', addBtnHtml());
   }
-  async function loadCost() {
-    if (cost && cost.state !== 'fail') return;   // 誰能選由後端決定（系統帳號後端回 forbidden → 當成沒得選）
+  async function loadCost(again) {
+    if (!again && cost && cost.state !== 'fail') return;   // 誰能選由後端決定（系統帳號後端回 forbidden → 當成沒得選）
     const wasSure = !!(cost && cost.sure);
     cost = { state: 'loading', sure: wasSure };
+    const seq = ++costSeq;
     paintWait();
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => { if (alive && seq === costSeq) { cost.slow = true; paintWait(); } }, SLOW_MS);
     let r;
     try { r = await ctx.api.call('approvals', 'apvCostUnits', {}); } catch (e) { r = null; }
-    if (!alive) return;
+    if (!alive || seq !== costSeq) return;
+    clearTimeout(slowTimer);
     const d = r && r.ok && !r.dryrun && r.data && !r.data.dryRun ? r.data : null;
     cost = d && d.own ? { state: 'ok', on: d.on === true, own: d.own, units: Array.isArray(d.units) ? d.units : [], unitpay: d.unitpay && typeof d.unitpay === 'object' ? d.unitpay : null }
       : { state: 'fail', sure: wasSure || !!(r && (r.dryrun || (r.data && r.data.dryRun) || NO_CAPS.indexOf(r.error) !== -1)) };
@@ -840,6 +861,7 @@ export function mountSubmit(el, ctx) {
     if (type === 'personnel') note.textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
     if (mark && !batch) note.insertAdjacentHTML('beforeend', '<span data-role="unsure-note"> 上次有一筆送出後不確定有沒有成功，送出前請先到「我的單」確認。<button type="button" class="apv-link" data-act="forget-unsure">我查過了，這是新的一筆</button></span>');
     renderForm(v, false);
+    paintOld();
   }
   const dropUnsureNote = () => { const x = el.querySelector('[data-role="unsure-note"]'); if (x) x.remove(); };
 
@@ -1158,7 +1180,7 @@ export function mountSubmit(el, ctx) {
       if (!alive || batch !== my) return;
       if (r.cid) { showPlanError(r); return; }
       if (r.error) { msg.textContent = r.error; ctx.ui.toast(r.error, 'danger'); return; }
-      const go = await ctx.ui.dialog({ title: my.length === 1 ? `確認送出${TYPE_LABEL[myType]}？` : `確認送出 ${plan.items.length} 筆${TYPE_LABEL[myType]}？`, body: domOf(r.html),
+      const go = await ctx.ui.dialog({ title: my.length === 1 ? `確認送出${TYPE_LABEL[myType]}？` : `確認送出 ${plan.items.length} 筆${TYPE_LABEL[myType]}？`, body: domOf(oldConfirmLine() + r.html),
         actions: [{ label: '再檢查', value: null, variant: 'secondary' }, { label: '確定送出', value: 'ok', variant: 'primary' }] });
       if (go !== 'ok' || !alive || batch !== my) return;
       clearTimeout(saveTimer);
@@ -1286,6 +1308,7 @@ export function mountSubmit(el, ctx) {
 
   async function onSend() {
     if (sending || waiting) return;
+    paintOld();
     if (batch) { sendBatch(); return; }
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = '';
@@ -1305,7 +1328,7 @@ export function mountSubmit(el, ctx) {
       const other = type === 'advance' ? otherUnit(b.payload.body.cost_unit) : b.cost || '';
       const costLine = other ? `<p data-role="confirm-cost">費用歸屬單位：${esc(unitName(other))}</p>`
         : type === 'unitpay' && costDropped ? '<p data-role="confirm-off">目前單位請款只能算在自己的單位，這張算在你自己的單位。</p>' : '';
-      const go = await ctx.ui.dialog({ title: `確認送出${TYPE_LABEL[type]}？`, body: domOf(`${amountLine}${costLine}${blind ? `<p data-role="confirm-noroute">目前查不到簽核路線（${esc(errText(pv))}）。這張維持原單的費用歸屬單位。</p>` : routeText(pv.data)}`),
+      const go = await ctx.ui.dialog({ title: `確認送出${TYPE_LABEL[type]}？`, body: domOf(`${oldConfirmLine()}${amountLine}${costLine}${blind ? `<p data-role="confirm-noroute">目前查不到簽核路線（${esc(errText(pv))}）。這張維持原單的費用歸屬單位。</p>` : routeText(pv.data)}`),
         actions: [{ label: '再檢查', value: null, variant: 'secondary' }, { label: '確定送出', value: 'ok', variant: 'primary' }] });
       if (go !== 'ok' || !alive || type !== sentType || clientId !== sentId) return;
       const body = b.payload.body;
@@ -1462,7 +1485,8 @@ export function mountSubmit(el, ctx) {
     else if (a === 'see-entry') { if (!sending) { writeDraft(); ctx.nav('mine', {}); } }
     else if (a === 'forget-unsure') { if (!sending) { clearUnsure(store(), userId, keyType(type)); clientId = newClientId(); dropUnsureNote(); } }
     else if (a === 'clear-draft') onClearDraft();
-    else if (a === 'reload-cap') loadCost();
+    else if (a === 'reload-cap') loadCost(true);
+    else if (a === 'see-mine') { if (!sending) ctx.nav('mine', {}); }   // 不另外存草稿：空表單存了會擋住另一組搬過來
     else if (a === 'rm-cat') {
       const cur = fieldVal(formEl(), 'category') || '';
       if (cur.indexOf(CAT_SAVED) !== 0) return;
@@ -1581,6 +1605,7 @@ export function mountSubmit(el, ctx) {
     alive = false;
     clearTimeout(saveTimer);
     clearTimeout(routeTimer);
+    clearTimeout(slowTimer);
     routeSeq++;
     if (dirty && !resub && DRAFT_TYPES.indexOf(type) !== -1) writeDraft();   // 離開前把最後幾秒的修改存下來
     el.removeEventListener('click', onClick);
