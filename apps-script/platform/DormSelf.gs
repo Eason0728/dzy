@@ -10,7 +10,8 @@
  *   快取超過 1 小時沒更新＝回 DORM_UNAVAILABLE（不是「沒有合約」）；那份舊資料若顯示他有合約，另帶 maybe:true，前端才顯示「暫時讀不到」。
  * 確認續租走 Mac mini 路由 svc/dorm-renew：當場重讀宿舍後端再呼叫 dormSelfConfirm_（不信快取、不信瀏覽器）。
  *
- * 身分：只認 token。合約姓名與本人姓名去頭尾空白後完全相同，且這個姓名在啟用中帳號恰好一筆才算本人的；兩筆以上一律當沒有（寧可不顯示）。
+ * 身分：只認 token。合約姓名與本人姓名去頭尾空白後完全相同，且這個姓名在啟用中帳號恰好一筆、在住合約也恰好一份，才算本人的；
+ *   任一邊兩筆以上就分不出是誰的（同名同姓），一律當對不到：本人讀不到、不能確認，管理端標「對不到同仁帳號」。
  *
  * 分頁 dorm_renew_confirms（第一次確認時自動建、進每日備份）：只增，不改不刪；一份合約一列。
  * ⚠ 結尾底線的 dormSelf*_ 給 Mac mini 直接呼叫（其中 dormSelfSource_ 會回通行碼），刻意不在 Code.gs 白名單，也不可加進去。
@@ -42,20 +43,19 @@ function dormSelfCached_() {
   } catch (e) { return null; }
 }
 
-/** 啟用中帳號的姓名 → 筆數 */
-function dormSelfNameCounts_() {
-  var n = Object.create(null);
-  readUsersRows_().forEach(function (r) {
-    var name = stfStr_(r[AUTH_USERS_COL.name]);
-    if (name && isActiveValue_(r[AUTH_USERS_COL.active])) n[name] = (n[name] || 0) + 1;
-  });
-  return n;
+/** 對得到人的在住合約：姓名在啟用中帳號恰好一筆，而且在住合約也恰好一份（讀取、確認、管理端標示都用這一份判斷） */
+function dormSelfMatched_(rows) {
+  var users = Object.create(null), living = Object.create(null);
+  function add(m, name) { if (name) m[name] = (m[name] || 0) + 1; }
+  readUsersRows_().forEach(function (r) { if (isActiveValue_(r[AUTH_USERS_COL.active])) add(users, stfStr_(r[AUTH_USERS_COL.name])); });
+  rows = rows.filter(function (c) { return c && stfStr_(c.status) === '在住'; });
+  rows.forEach(function (c) { add(living, stfStr_(c.name)); });
+  return rows.filter(function (c) { var n = stfStr_(c.name); return users[n] === 1 && living[n] === 1; });
 }
 
 function dormSelfMine_(user, rows) {
   var name = stfStr_(user.name);
-  if (!name || dormSelfNameCounts_()[name] !== 1) return [];
-  return rows.filter(function (c) { return c && stfStr_(c.status) === '在住' && stfStr_(c.name) === name; });
+  return dormSelfMatched_(rows).filter(function (c) { return stfStr_(c.name) === name; });
 }
 
 /** 合約編號 → 確認時間（同一份理論上只有一列；萬一多列取最早） */
@@ -97,16 +97,16 @@ function handleDormMine_(token) {
     confirm: { ver: DORM_SELF_TEXT_VER, text: DORM_SELF_TEXT } } };
 }
 
-/** dormRenewStatus：管理端合約清單用（要 dorm.read 或 dorm.write）。unmatched＝姓名對不到「恰好一筆啟用中帳號」的在住合約；快取讀不到＝null（不知道） */
+/** dormRenewStatus：管理端合約清單用（要 dorm.read 或 dorm.write）。unmatched＝對不到人的在住合約（見 dormSelfMatched_）；快取讀不到＝null（不知道） */
 function handleDormRenewStatus_(token) {
   var sess = authResolveSession_(token);
   if (!sess.ok) return { ok: false, error: sess.error };
   if (!hasPerm_(sess.perms, 'dorm.read') && !hasPerm_(sess.perms, 'dorm.write')) return { ok: false, error: '沒有權限' };
   if (!dormSelfOn_()) return { ok: true, data: { enabled: false } };
   var snap = dormSelfCached_();
-  var counts = dormSelfNameCounts_();
+  var matched = snap ? dormSelfMatched_(snap.rows) : [];
   return { ok: true, data: { enabled: true, confirmed: dormSelfConfirms_(),
-    unmatched: snap && snap.fresh ? snap.rows.filter(function (c) { return counts[stfStr_(c.name)] !== 1; }).map(function (c) { return stfStr_(c.contract_id); }) : null } };
+    unmatched: snap && snap.fresh ? snap.rows.filter(function (c) { return matched.indexOf(c) < 0; }).map(function (c) { return stfStr_(c.contract_id); }) : null } };
 }
 
 // ============================================================

@@ -919,7 +919,7 @@ await at('確認狀態：開關關、舊後端、讀取失敗 → 清單照舊�
   }
 });
 
-await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿舍；兼人資、有 dorm.write、其他職稱、讀不到職稱照收', async () => {
+await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿舍（兼人資、有 dorm.write 也一樣）；其他職稱、讀不到職稱照收', async () => {
   const run = async (profile, canWrite) => {
     const { ctx } = makeFakeCtx({ canWrite: !!canWrite, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
     const base = ctx.api.call;
@@ -929,11 +929,11 @@ await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿�
   const p = (title, dept, extra) => ({ ok: true, data: { title, dept, extra_depts: extra || [] } });
   for (const t of ['ceo', 'gm', 'chair']) {
     assert.deepEqual(await run(p(t, '')), [0, 0], t);
-    assert.deepEqual(await run(p(t, 'mgmt', ['hr'])), [3, 6], t + ' 兼人資部照收');
-    assert.deepEqual(await run(p(t, 'hr')), [3, 6], t + ' 主要部門是人資部照收');
-    assert.deepEqual(await run(p(t, ''), true), [3, 6], t + ' 有 dorm.write 照收');
+    assert.deepEqual(await run(p(t, 'mgmt', ['hr'])), [0, 0], t + ' 兼人資部');
+    assert.deepEqual(await run(p(t, ''), true), [0, 0], t + ' 有 dorm.write');
   }
-  assert.deepEqual(await run(p('hm', 'fin')), [3, 6], '其他職稱照收');
+  assert.deepEqual(await run(p('hm', 'fin'), true), [3, 6], '其他職稱照收');
+  assert.deepEqual(await run(p('hs', 'hr'), true), [3, 6], '人資照收');
   for (const bad of [{ ok: false, error: 'x' }, null, { ok: true, data: { none: true } }, new Error('boom')]) assert.deepEqual(await run(bad), [3, 6], '讀不到職稱維持原本顯示');
 });
 

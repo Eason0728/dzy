@@ -41,7 +41,7 @@ def contract(cid, name, bed, end, no=1, flag=''):
 
 
 USERS['DZY901'] = {'password': 'e2e-901', 'perms': ['platform.self'], 'user': {'id': 'u901', 'name': '示範甲', 'role': 'staff', 'node': ''}}
-USERS['DZY909'] = {'password': 'e2e-909', 'perms': ['platform.self', 'dorm.read', 'audit.read'], 'user': {'id': 'u909', 'name': '示範執行長', 'role': 'staff', 'node': ''}}
+USERS['DZY909'] = {'password': 'e2e-909', 'perms': ['platform.self', 'dorm.read', 'dorm.write', 'audit.read'], 'user': {'id': 'u909', 'name': '示範執行長', 'role': 'staff', 'node': ''}}
 
 
 class Mock(MockBackend):

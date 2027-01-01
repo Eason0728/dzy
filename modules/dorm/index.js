@@ -46,7 +46,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DUE_SOON_DAYS = 30;
 
 /**
- * 執行長、總經理、董事長不收宿舍到期提醒（2027-01-01 Eason；看合約清單照舊）。有 dorm.write 或在人資部（含兼任）的人是處理的人，照收。
+ * 執行長、總經理、董事長不收宿舍到期提醒（2027-01-01 Eason；看合約清單照舊）。只看主要職稱：三位都有 dorm.write、兩位兼人資部，不能拿這兩項當例外。
  * 職稱、部門讀不到或太慢 → 當成不是（維持原本顯示）。
  */
 const NO_ALERT_TITLES = ['ceo', 'gm', 'chair'];
@@ -54,10 +54,9 @@ const TITLE_TIMEOUT_MS = 3500;   // 首頁每個模組只等 5 秒，留時間�
 async function skipAlerts(ctx) {
   let timer;
   try {
-    if (ctx.can('dorm.write')) return false;
     const r = await Promise.race([ctx.api.call('platform', 'myProfile', {}), new Promise((res) => { timer = setTimeout(res, TITLE_TIMEOUT_MS, null); })]);
     const p = r && r.ok === true && r.data;
-    return !!p && NO_ALERT_TITLES.includes(p.title) && p.dept !== 'hr' && !(p.extra_depts || []).includes('hr');
+    return !!p && NO_ALERT_TITLES.includes(p.title);
   } catch (e) { return false; } finally { clearTimeout(timer); }
 }
 
