@@ -28,6 +28,8 @@ import { mountFill } from './views/fill.js';
 import { mountReport } from './views/report.js';
 import { mountMy } from './views/my.js';
 import * as sharedApi from '../audit-shared/api.js';
+import { Format } from '../audit-shared/umd-bridge.js';
+import { currentMonth } from './views/fill-submit.js';
 
 const VIEW_MOUNTERS = {
   overview: mountOverview,
@@ -157,7 +159,7 @@ export default {
     if (!r) return null;
     return r.filter((x) => x.count > 0).map((x) => ({
       level: 'warn',
-      text: `${x.name}：追蹤清單還有 ${x.count} 項未完成（${Number(x.month.slice(5))} 月稽核）`,
+      text: `${x.name}：追蹤清單還有 ${x.count} 項未完成（${Format.monthText(x.month, currentMonth())}稽核）`,
       view: 'report',
       params: { store: x.store, month: x.month }
     }));

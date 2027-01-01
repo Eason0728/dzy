@@ -385,10 +385,10 @@ export function mountFill(root, ctx, moduleState) {
     noticeEl.hidden = !submitted && !resting;
     while (noticeEl.firstChild) noticeEl.removeChild(noticeEl.firstChild);
     if (submitted) {
-      noticeEl.appendChild(escEl(ctx, 'b', {}, '這家店 ' + Number(String(month).slice(5)) + ' 月已經送出過'));
+      noticeEl.appendChild(escEl(ctx, 'b', {}, '這家店 ' + Format.monthText(month, FillSubmit.currentMonth()) + '已經送出過'));
       noticeEl.appendChild(el('span', { text: '現在是修改模式。再送出一次，會整筆蓋掉原本送出的內容。' }));
     } else if (resting) {
-      noticeEl.appendChild(escEl(ctx, 'b', {}, '這家店 ' + Number(String(month).slice(5)) + ' 月標記為本月不稽核'));
+      noticeEl.appendChild(escEl(ctx, 'b', {}, '這家店 ' + Format.monthText(month, FillSubmit.currentMonth()) + '標記為本月不稽核'));
       noticeEl.appendChild(el('span', { text: '照常填寫送出的話，會改成已稽核。' }));
     }
   }
