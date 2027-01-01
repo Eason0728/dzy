@@ -147,7 +147,7 @@ const SMALL = 1500;   // 店長 1,500 只要區經理（DZY916）
 {
   const { catLabel, resolveAdvCat, advCatState, normCatName, loadAdvCats, rememberAdvCat, forgetAdvCat, CAT_NEW, CAT_SAVED, toCsv, CATEGORY } = lib;
   ok(catLabel('advance', { category: 'other', category_note: '外送費' }) === '外送費' && catLabel('advance', { category: 'other' }) === '其他' && catLabel('advance', { category: 'supplies' }) === '文具耗材', 'catLabel：有 note 用 note，否則照舊');
-  ok(catLabel('unitpay', { category: 'other', category_note: '外送費' }) === '其他' && catLabel('advance', { category: 'transport', category_note: 'x' }) === '交通', 'catLabel：單位請款、非 other 不看 note');
+  ok(catLabel('unitpay', { category: 'other', category_note: '外送費' }) === '外送費' && catLabel('expense', { category: 'other', category_note: '外送費' }) === '其他' && catLabel('advance', { category: 'transport', category_note: 'x' }) === '交通', 'catLabel：單位請款也用 note；舊費用請款、非 other 不看 note');
   ok(catLabel('advance', { category: 'constructor' }) === 'constructor' && catLabel('advance', {}) === undefined && catLabel('advance', null) === undefined, 'catLabel：原型鍵、空資料不出錯');
 
   ok(eq(resolveAdvCat('supplies', ''), { category: 'supplies' }), 'resolve：一般類別照舊');
@@ -206,7 +206,7 @@ const SMALL = 1500;   // 店長 1,500 只要區經理（DZY916）
   const old = html({ category: 'other', category_note: '外送費' }, { matrix: { v: 1 }, steps: [] });
   ok(old.includes('table-wrap') && old.includes('外送費'), '新規則的單（matrix）：包 table-wrap 且顯示自訂名稱');
   const up = cards.bodyHtml({ type: 'unitpay', body: { pay_date: '2026-12-25', category: 'other', category_note: '外送費', amount: 1, vendor_name: 'v', desc: 'd' } }, esc);
-  ok(/<th>類別<\/th><td>其他<\/td>/.test(up), '單位請款：類別行為不變（不看 category_note）');
+  ok(/<th>類別<\/th><td>外送費<\/td>/.test(up), '單位請款：顯示自訂名稱（2027-01-02 起）');
 }
 
 // ===== 9. 真前端 payload → 真後端 =====
@@ -232,12 +232,12 @@ const SMALL = 1500;   // 店長 1,500 只要區經理（DZY916）
   ok(re.ok && body(app, a.data.id).category_note === '外送 費', '退回再送原樣送回：名稱保留');
 }
 
-// ===== 10. 原始碼：說明文字、單位請款沒有自訂選項 =====
+// ===== 10. 原始碼：說明文字、單位請款的自訂選項看能力旗標 =====
 {
   const src = fs.readFileSync(path.join(ROOT, 'modules/approvals/views/submit.js'), 'utf8');
   ok(src.includes('你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。') && !src.includes('簽完後財務部會匯到你的帳戶'), '個人代墊說明文字已改');
   const un = src.slice(src.indexOf('function unitpayHtml'), src.indexOf('async function loadVendorNames'));
-  ok(un.includes('catOptions(v)') && !un.includes('advCatField') && !un.includes('CAT_NEW'), '單位請款的類別下拉不含自訂選項');
+  ok(src.includes('if (customOk()) return [advCatField(v), advCatNewField(v)];') && un.includes('unitCatFields(v)'), '單位請款的自訂類別跟個人代墊同一個元件、看 custom_category 旗標');
   const seed = fs.readFileSync(path.join(ROOT, 'apps-script/platform/AiHelpSeed.gs'), 'utf8').split('\n').filter((l) => l.includes('個人代墊') && l.includes('"question"'));
   const kb = seed.map((l) => JSON.parse(l.trim().replace(/,$/, '')));
   const q = kb.find((x) => x.question.includes('什麼時候會拿到錢')), q2 = kb.find((x) => x.question.includes('怎麼送個人代墊'));

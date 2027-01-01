@@ -283,6 +283,47 @@ await section(4, '回應的 cost_unit 跟選的不一樣：明確警告附單號
   ok(w.got[0].ok === true && !!d && d.text.includes(w.got[0].data.id) && sentOk(w).length === 0, '畫面開著、後端退版默默忽略 cost_unit：警告', [w.got[0], d]);
 });
 
+// ===== 4b =====
+await section(4, '時序：能力旗標晚到；送出中切走單種，回應不符也要講', async () => {
+  {
+    const w = world();
+    const api = w.api;
+    let release;
+    w.api = async (m, a, p) => { if (a === 'apvCostUnits') await new Promise((r) => { release = r; }); return api(m, a, p); };
+    const s = await open(w, 'unitpay');
+    await fill(s, { cat: 'misc' });
+    ok(!s.q(F.cost) && !s.q('[data-act="add-entry"]') && !s.options(F.cat).includes('＋ 新增自訂類別'), '旗標還沒到：跟舊畫面一樣');
+    release();
+    await tick();
+    ok(s.q(F.cost) && s.q('[data-act="add-entry"]') && s.options(F.cat).includes('＋ 新增自訂類別'), '旗標到了：補上歸屬單位、再加一筆、自訂類別');
+    ok(s.q(F.cat).value === 'misc' && s.q(F.vendor).value === '範例冷凍行' && s.q(F.amount).value === '1200', '已填的內容不動', s.q(F.cat).value);
+    s.stop();
+  }
+  for (const many of [false, true]) {
+    const w = world();
+    const s = await open(w, 'unitpay');
+    if (many) { await s.add(); await fillRow(s, 0, { cost_unit: 'mzt-js' }); await fillRow(s, 1); }
+    else await fill(s, { cost: 'mzt-js' });
+    let release;
+    w.plan.push((real) => new Promise((resolve) => { release = () => { const r = JSON.parse(J(real())); delete r.data.cost_unit; resolve(r); }; }));
+    await s.send();
+    if (!many) {
+      await s.tab('advance');
+      release();
+      await tick(); await tick();
+      const id = w.got[0].data.id;
+      ok(w.toasts.some((t) => t.includes(id) && /撤回重送/.test(t)) && sentOk(w).length === 0, '單張切走後回應不符：警告附單號、不顯示已送出', w.toasts);
+    } else {
+      s.stop();   // 整個送單畫面離開
+      release();
+      await tick(); await tick();
+      const id = w.got[0].data.id;
+      ok(w.toasts.some((t) => t.includes(id) && /撤回重送/.test(t)) && sentOk(w).length === 0 && w.sent.length === 1, '多張離開畫面後回應不符：警告附單號、不再往下送', w.toasts);
+    }
+    s.stop();
+  }
+});
+
 // ===== 5 =====
 await section(5, '一次送多張：batch:{n,i}、第 11 張擋、中途逾時重送不多開單', async () => {
   {
