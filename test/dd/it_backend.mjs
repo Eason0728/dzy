@@ -132,11 +132,18 @@ function post(sb, action, payload, token, clientIp) {
 
 // ── 契約常數（照 spec，不從 Perms.gs 讀）────────────────────
 const GRANTABLE = ['audit.read.own', 'audit.read.brand', 'audit.read', 'audit.write', 'dorm.read', 'dorm.write', 'platform.staff', 'platform.users', 'platform.permmap',
-  'store.void', 'att.extra', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase', 'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write',
+  'store.void', 'att.extra', 'att.void', 'payroll.write', 'cashbook.write', 'platform.bulletin', 'platform.purchase', 'pnl.read', 'pnl.write', 'pnl.admin', 'transfer.write',
   'platform.eval-manage', 'platform.eval-brand', 'platform.eval-all', 'platform.eval-admin',
-  'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank', 'platform.insp-void', 'platform.remit']; // 2026-11-18 匯款清單 platform.remit
-const LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin'];
-const HR_EX = ['store.void', 'att.extra', 'platform.bulletin'];
+  'platform.insp-do', 'platform.insp-own', 'platform.insp-brand', 'platform.insp-all', 'platform.insp-bank', 'platform.insp-void', 'platform.remit', // 2026-11-18 匯款清單 platform.remit
+  'platform.mktplan-view', 'platform.mktplan-edit', 'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin', 'platform.aihelp'];
+const LOCKED = ['platform.users', 'platform.permmap', 'audit.write', 'platform.staff', 'payroll.write', 'pnl.admin', 'platform.aihelp',
+  'platform.eng-edit', 'platform.eng-ops', 'platform.eng-fin'];   // ＝Perms.gs PERM_LOCKED（順序一致）
+// 規則表上非 admin 不能調的碼＝PERM_LOCKED 加年度計畫兩碼（dzy#354），順序照 GRANTABLE
+const RULE_LOCKED = GRANTABLE.filter((p) => LOCKED.indexOf(p) !== -1 || /^platform\.mktplan-/.test(p));
+const HR_EX = ['store.void', 'att.extra', 'att.void', 'platform.bulletin'];   // 人資主管可設的個別例外（2026-11-13 加 att.void）
+// 非 admin 調動被擋時訊息裡的功能名稱（只列同仁組織欄會牽動到的鎖碼）
+const LOCKED_NAME = { 'platform.users': '系統管理', 'platform.permmap': '系統管理', 'audit.write': '稽核填單', 'platform.staff': '同仁名單', 'payroll.write': '薪酬計算', 'pnl.admin': '損益試算定稿與設定',
+  'platform.aihelp': 'AI 小幫手管理', 'platform.eng-edit': '新店工程（工程部）', 'platform.eng-ops': '新店工程（只看進度與待辦）', 'platform.eng-fin': '新店工程（只看預算與變更單）' };
 const DEFAULT_RULES = (() => {
   const out = [];
   const add = (l, d, t, ps) => ps.forEach((p) => out.push({ ladder: l, dept: d, title: t, perm: p }));
@@ -246,8 +253,8 @@ function expectPerms(staff, rules, exs, storeMap, pilot) {
     else if (mode === 'remove') removes[x.perm] = true;
   });
   let perms = Object.keys(P).filter((p) => !removes[p]);
-  // 2026-11-17 財務部身分（主要或兼任、總部階梯）＝薪酬全部門市：payroll.write＋payroll.admin，remove 例外拿不掉
-  if (ids.some((id) => id.ladder === 'hq' && id.dept === 'fin')) ['payroll.write', 'payroll.admin'].forEach((p) => { if (perms.indexOf(p) === -1) perms.push(p); });
+  // 2026-11-17 財務部、2026-12-25 加人資部與管理部：身分（主要或兼任、總部階梯）＝薪酬全部門市 payroll.write＋payroll.admin，remove 例外拿不掉
+  if (ids.some((id) => id.ladder === 'hq' && ['fin', 'hr', 'mgmt'].indexOf(id.dept) !== -1)) ['payroll.write', 'payroll.admin'].forEach((p) => { if (perms.indexOf(p) === -1) perms.push(p); });
   // 兼任店長（§13 2026-10-29）：active add store.sm@U、U 是啟用門市非 ck、U≠本人單位、U 在試點、沒過期
   const acting = [];
   exs.forEach((x) => {
@@ -262,10 +269,14 @@ function expectPerms(staff, rules, exs, storeMap, pilot) {
     if (acting.indexOf(m[1]) === -1) acting.push(m[1]);
   });
   acting.sort();
-  if (perms.indexOf('audit.write') !== -1 && perms.indexOf('audit.read') === -1) perms.push('audit.read');
   let scope = 'none';
   const has = (p) => perms.indexOf(p) !== -1;
-  if (has('audit.read') || has('audit.write')) scope = 'all';
+  // 2026-12-25：主要身分是區經理／區督導／品牌總監、填寫權不是兼任身分的規則給的、沒有「看全部店」但有本品牌／本店查看 → 範圍收窄、不補 audit.read
+  const writeByExtra = rules.some((r) => r.perm === 'audit.write' && ids.slice(1).some((id) => r.ladder === id.ladder && (r.title === '*' || r.title === id.title) && (r.dept === '' || r.dept === id.dept)));
+  const scoped = ['store:am', 'office:osv', 'office:odir'].indexOf(u.ladder + ':' + staff.title) !== -1 && !writeByExtra
+    && has('audit.write') && !has('audit.read') && (has('audit.read.brand') || has('audit.read.own'));
+  if (has('audit.write') && !has('audit.read') && !scoped) perms.push('audit.read');
+  if (!scoped && (has('audit.read') || has('audit.write'))) scope = 'all';
   else if (has('audit.read.brand')) {
     scope = Object.keys(UNITS).filter((c) => UNITS[c].brand === u.brand && storeMap[c]).map((c) => storeMap[c]);
     scope = Array.from(new Set(scope)).sort();
@@ -395,7 +406,8 @@ function build() {
     staff.push(s);
   }
   // 一兩位停用（非 active 不該拿到任何權限；也登不進來）
-  shuffle(staff.filter((s) => !(s.dept === 'hr' && s.title === 'hm'))).slice(0, 1 + ri(2)).forEach((s) => {
+  // 人資主管與人資同仁是後面攻擊型檢查的操作者，不能抽到停用
+  shuffle(staff.filter((s) => !(s.dept === 'hr' && (s.title === 'hm' || s.title === 'hs')))).slice(0, 1 + ri(2)).forEach((s) => {
     const r = post(sb, 'staffSetActive', { emp_no: s.emp, active: false }, A);
     if (!r.ok) throw new Error('staffSetActive ' + J(r));
     s.status = 'disabled';
@@ -526,7 +538,7 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
     ok(!!same, 'permWho ' + s.emp + ' 與獨立算法一致（核心碼）', { expCore, got });
   }
   const mg = post(sb, 'permMapGet', {}, A);
-  ok(mg.ok && mg.data.inited && eq(mg.data.locked, LOCKED) && eq(mg.data.grantable, GRANTABLE), 'permMapGet：locked／grantable 與契約一致');
+  ok(mg.ok && mg.data.inited && eq(mg.data.locked, RULE_LOCKED) && eq(mg.data.grantable, GRANTABLE), 'permMapGet：locked／grantable 與契約一致');
   const gotRules = mg.data.rules.map((r) => [r.rule_id, r.ladder, r.dept, r.title, r.perm].join('|')).sort();
   const expRules = rules.map((r) => [r.rule_id, r.ladder, r.dept, r.title, r.perm].join('|')).sort();
   ok(eq(gotRules, expRules), 'permMapGet：規則集＝預設 − 刪除 ＋ 新增（逐條）', { missing: expRules.filter((x) => gotRules.indexOf(x) === -1), extra: gotRules.filter((x) => expRules.indexOf(x) === -1) });
@@ -571,11 +583,12 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   // 鎖碼：非 admin 新增／刪除含鎖碼的規則，不論 preview
   for (const lk of shuffle(LOCKED).slice(0, 3)) {
     const target = { ladder: 'store', dept: '', title: pick(['pt', 'ft']), perm: lk };
+    const rows0 = J(sheets.perm_map._rows());   // admin 隨機規則可能本來就有同一條，所以比整張表前後一字不差
     const r1 = post(sb, 'permMapSave', { add: [target] }, H);
     const r2 = post(sb, 'permMapSave', { add: [target], preview: true }, H);
     const expCode = hrHasMap ? 'perm_locked' : 'no_perm';
     ok(r1.ok === false && r1.code === expCode && r2.ok === false && r2.code === expCode, '人資主管新增鎖碼 ' + lk + ' → ' + expCode + '（preview 也一樣）', [r1, r2]);
-    ok(!sheets.perm_map._rows().some((row) => row[1] === 'store' && row[3] === target.title && row[4] === lk && row[5] === 'TRUE'), '鎖碼規則沒被寫進 perm_map');
+    ok(J(sheets.perm_map._rows()) === rows0, '鎖碼規則沒被寫進 perm_map');
   }
   const lockedRule = rules.find((r) => LOCKED.indexOf(r.perm) !== -1);
   if (lockedRule) {
@@ -584,12 +597,15 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   }
   // 混批：一條合法＋一條鎖碼 → 整批拒絕，合法那條也不寫
   if (hrHasMap) {
-    const okRule = { ladder: 'office', dept: '', title: 'ofs', perm: 'dorm.read' };
+    // 合法那條要挑表上還沒有的，不然先回 dup_rule、驗不到鎖碼
+    const okRule = { ladder: 'office', dept: '', title: 'ofs', perm: GRANTABLE.find((p) => RULE_LOCKED.indexOf(p) === -1 && !rules.some((x) => x.ladder === 'office' && x.dept === '' && x.title === 'ofs' && x.perm === p)) };
     const before = sheets.perm_map._rows().length;
     const r = post(sb, 'permMapSave', { add: [okRule, { ladder: 'office', dept: '', title: 'ofs', perm: 'platform.users' }] }, H);
     ok(r.ok === false && r.code === 'perm_locked' && sheets.perm_map._rows().length === before, '混批（合法＋鎖碼）整批拒絕、一條都不寫', r);
     // perm_self：人資主管加一條會命中自己的規則
-    const selfRule = { ladder: 'hq', dept: 'hr', title: 'hm', perm: pick(GRANTABLE.filter((p) => LOCKED.indexOf(p) === -1 && !rules.some((x) => x.ladder === 'hq' && (x.dept === 'hr' || x.dept === '') && (x.title === '*' || x.title === 'hm') && x.perm === p))) };
+    // 要挑「加了真的會改到他」的碼：他已經經由例外或連帶（audit.write 連帶 audit.read）拿到、或被 remove 例外拿掉的，加規則不算改自己
+    const headPerms = (rs_) => expectPerms(hrHead, rs_, activeExs, storeMap, pilot).perms;
+    const selfRule = { ladder: 'hq', dept: 'hr', title: 'hm', perm: pick(GRANTABLE.filter((p) => RULE_LOCKED.indexOf(p) === -1 && !eq(headPerms(rules.concat([{ ladder: 'hq', dept: 'hr', title: 'hm', perm: p }])), headPerms(rules)))) };
     const rs = post(sb, 'permMapSave', { add: [selfRule] }, H);
     ok(rs.ok === false && rs.code === 'perm_self', '人資主管加會命中自己的規則 → perm_self', rs);
     const rs2 = post(sb, 'permMapSave', { add: [{ ladder: 'hq', dept: '', title: '*', perm: selfRule.perm }] }, H);
@@ -620,15 +636,41 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
     const r = post(sb, a, p, SM);
     ok(r.ok === false && r.code === 'no_perm', '一般同仁 ' + sm.emp + ' ' + a + ' → no_perm', r);
   }
-  // 人資主管的個別例外：只能動三碼＋store.sm@、不能對自己；admin 專屬碼擋
+  // 人資主管的個別例外：只能動 HR_EX＋store.sm@、不能對自己；admin 專屬碼擋
   const victim = staff.find((s) => s.status === 'active' && s.emp !== hrHead.emp && UNITS[s.unit].ladder === 'store' && s.unit !== 'ck');
+  // 2026-10-30 起個別例外也要 platform.permmap：隨機世界拿掉它時，先驗人資主管被擋，再由 admin 補一筆 add 例外讓下面照跑
+  if (!hrHasMap) {
+    const w = post(sb, 'permExSave', { emp_no: victim.emp, perm: 'att.extra', mode: 'add', note: 'x' }, H);
+    const l = post(sb, 'permExList', {}, H);
+    ok(w.code === 'no_perm' && l.code === 'no_perm', '人資主管沒有 platform.permmap → permExSave／permExList 都 no_perm', [w, l]);
+    const fix = post(sb, 'permExSave', { emp_no: hrHead.emp, perm: 'platform.permmap', mode: 'add', note: '測試補回權限設定' }, A);
+    if (!fix.ok) throw new Error('補 platform.permmap 失敗 ' + J(fix));
+    exs.filter((x) => x.emp_no === hrHead.emp && x.perm === 'platform.permmap' && x.mode === 'remove').forEach((x) => { post(sb, 'permExRevoke', { ex_id: x.ex_id }, A); x.active = false; });
+    exs.push({ ex_id: fix.data.ex_id, emp_no: hrHead.emp, perm: 'platform.permmap', mode: 'add', until: '', active: true });
+    refreshExs();
+  }
+  // 年度計畫兩碼（dzy#354）：不在 PERM_LOCKED，但對照表規則只有 admin 能開。走到這裡人資主管一定有 platform.permmap（沒有的上面已補）
+  for (const mp of ['platform.mktplan-view', 'platform.mktplan-edit']) {
+    // 挑表上還沒有的門市職稱（不會命中人資主管自己，擋下的原因才不會是 perm_self／dup_rule）
+    const target = ['pt', 'ft', 'sm', 'am', 'fm', 'rdd', '*'].map((title) => ({ ladder: 'store', dept: '', title, perm: mp }))
+      .find((c) => !rules.some((x) => x.ladder === c.ladder && x.dept === c.dept && x.title === c.title && x.perm === c.perm));
+    const n0 = sheets.perm_map._rows().length;
+    const rows0 = J(sheets.perm_map._rows());
+    const r1 = post(sb, 'permMapSave', { add: [target] }, H);
+    const r2 = post(sb, 'permMapSave', { add: [target], preview: true }, H);
+    ok(r1.ok === false && r1.code === 'perm_locked' && r2.ok === false && r2.code === 'perm_locked', '人資主管開啟 ' + mp + ' → perm_locked（preview 也一樣）', [r1, r2]);
+    ok(J(sheets.perm_map._rows()) === rows0, '人資主管被擋後 perm_map 一字不差（' + mp + '）');
+    const w = post(sb, 'permMapSave', { add: [target] }, A);
+    ok(w.ok === true && sheets.perm_map._rows().some((row) => row[0] === w.data.added[0] && row[4] === mp && row[5] === 'TRUE'), 'admin 做同一個新增 ' + mp + ' → 成功寫入', w);
+    sheets.perm_map._data.length = n0;   // 還原整張表，後面的步驟看不到這條
+  }
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'platform.users', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 platform.users → no_perm');
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'payroll.store@CF', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 payroll.store@ → no_perm');
   ok(post(sb, 'permExSave', { emp_no: victim.emp, perm: 'att.view@mala-gf', mode: 'add', note: 'x' }, H).code === 'no_perm', '人資主管例外給 att.view@ → no_perm');
   ok(post(sb, 'permExSave', { emp_no: hrHead.emp, perm: 'store.void', mode: 'add', note: 'x' }, H).code === 'perm_self', '人資主管對自己設例外 → perm_self');
   const hrExPerm = pick(HR_EX);
   const hrEx = post(sb, 'permExSave', { emp_no: victim.emp, perm: hrExPerm, mode: 'add', until: '', note: '人資可設' }, H);
-  ok(hrEx.ok, '人資主管設三碼之一的例外（' + hrExPerm + '）→ ok', hrEx);
+  ok(hrEx.ok, '人資主管設 HR_EX 之一的例外（' + hrExPerm + '）→ ok', hrEx);
   if (hrEx.ok) exs.push({ ex_id: hrEx.data.ex_id, emp_no: victim.emp, perm: hrExPerm, mode: 'add', until: '', active: true });
   const otherStore = pick(Object.keys(UNITS).filter((c) => UNITS[c].ladder === 'store' && c !== 'ck' && c !== victim.unit));
   const act = post(sb, 'permExSave', { emp_no: victim.emp, perm: 'store.sm@' + otherStore, mode: 'remove', note: 'x' }, H);
@@ -650,14 +692,15 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   ok(post(sb, 'permExSave', { emp_no: 'DZY999', perm: 'dorm.read', mode: 'add', note: 'x' }, A).code === 'no_staff', '不存在的同仁 → no_staff');
   // 人資主管 permExList 只看得到三碼＋兼任
   const hl = post(sb, 'permExList', {}, H);
-  ok(hl.ok && hl.data.items.every((i) => HR_EX.indexOf(i.perm) !== -1 || /^store\.sm@/.test(i.perm)) && !('att_view_units' in hl.data), '人資主管 permExList 只回三碼＋兼任店長、沒有 att_view_units', hl.ok ? hl.data.items.map((i) => i.perm) : hl);
+  ok(hl.ok && hl.data.items.every((i) => HR_EX.indexOf(i.perm) !== -1 || /^store\.sm@/.test(i.perm)) && !('att_view_units' in hl.data), '人資主管 permExList 只回 HR_EX＋兼任店長、沒有 att_view_units', hl.ok ? hl.data.items.map((i) => i.perm) : hl);
   // 人資主管撤銷 admin 設的別碼例外 → no_perm
   const adminEx = exs.find((x) => x.active && HR_EX.indexOf(x.perm) === -1 && !/^store\.sm@/.test(x.perm) && GRANTABLE.indexOf(x.perm) !== -1);
   if (adminEx) ok(post(sb, 'permExRevoke', { ex_id: adminEx.ex_id }, H).code === 'no_perm', '人資主管撤銷 admin 設的 ' + adminEx.perm + ' 例外 → no_perm');
   // 例外立即生效：對 victim 加 dorm.read 後 me 立刻有、撤銷後立刻沒
   const V = tokenOf[victim.emp];
   const before = post(sb, 'me', {}, V).data.perms;
-  const addP = pick(GRANTABLE.filter((p) => before.indexOf(p) === -1 && LOCKED.indexOf(p) === -1));
+  // remove 例外優先於 add：本人身上有 remove 的碼拿來測「多給」不會生效
+  const addP = pick(GRANTABLE.filter((p) => before.indexOf(p) === -1 && LOCKED.indexOf(p) === -1 && !exs.some((x) => x.active && x.emp_no === victim.emp && x.mode === 'remove' && x.perm === p)));
   const ex1 = post(sb, 'permExSave', { emp_no: victim.emp, perm: addP, mode: 'add', until: TODAY, note: '今天到期' }, A);
   ok(ex1.ok && post(sb, 'me', {}, V).data.perms.indexOf(addP) !== -1, '例外「多給 ' + addP + '」到期日＝今天 → 立刻生效（當天仍有效）');
   const rv = post(sb, 'permExRevoke', { ex_id: ex1.data.ex_id }, A);
@@ -671,12 +714,12 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
     ok(rr.ok && me2.ok && me2.data.perms.indexOf('audit.read.own') === -1, 'remove 例外優先於規則：' + smWithOwn.emp + ' 立刻失去 audit.read.own', me2.data);
     post(sb, 'permExRevoke', { ex_id: rr.data.ex_id }, A);
   }
-  // 觀察：個別例外的「人資主管」資格認的是組織（人資部＋總監），不是 platform.permmap。admin 用例外拿掉人資主管的 permmap 後，他仍能設三碼例外
+  // admin 用例外拿掉人資主管的 permmap 後：對照表與個別例外都不能再動（2026-10-30 起兩邊一致認 platform.permmap）
   {
     const rmv = post(sb, 'permExSave', { emp_no: hrHead.emp, perm: 'platform.permmap', mode: 'remove', note: '觀察用' }, A);
     const stillCan = post(sb, 'permExSave', { emp_no: victim.emp, perm: 'att.extra', mode: 'add', note: '觀察用' }, H);
     const mapNow = post(sb, 'permMapSave', { add: [{ ladder: 'office', dept: '', title: 'ofs', perm: 'pnl.read' }], preview: true }, H);
-    console.log('觀察：人資主管被拿掉 platform.permmap 後 → permMapSave ' + (mapNow.code || 'ok') + '、permExSave(三碼) ' + (stillCan.ok ? 'ok（仍可設，資格認組織不認權限碼）' : stillCan.code));
+    ok(rmv.ok && stillCan.ok === false && stillCan.code === 'no_perm', '人資主管被拿掉 platform.permmap 後 permExSave → no_perm', stillCan);
     if (rmv.ok) { post(sb, 'permExRevoke', { ex_id: rmv.data.ex_id }, A); }
     if (stillCan.ok) { post(sb, 'permExRevoke', { ex_id: stillCan.data.ex_id }, A); }
     ok(mapNow.ok === false && mapNow.code === 'no_perm', '人資主管被拿掉 platform.permmap 後 permMapSave → no_perm（對照表權限認權限碼）', mapNow);
@@ -714,14 +757,23 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   }
   console.log('人資調動檢查 ' + staffEditChecks + ' 次');
   // 人資把人調進人資部總監（→ platform.permmap）一定擋
-  const t2 = movable.find((s) => s.status === 'active' && !(s.unit === 'dzy-hq' && s.dept === 'hr' && s.title === 'hm'));
+  // 挑原本沒有 payroll.write 的人（進人資部一定衍生它，不受隨機規則影響）
+  const lacks = (s, p) => lockedSet(s).indexOf(p) === -1;
+  const t2 = movable.find((s) => s.status === 'active' && lacks(s, 'payroll.write') && lacks(s, 'platform.permmap'));
+  const b2 = lockedSet(t2);
+  const a2 = lockedSet(Object.assign({}, t2, { unit: 'dzy-hq', dept: 'hr', title: 'hm', extra: t2.extra.filter((d) => d !== 'hr') }));
+  const changed = LOCKED.filter((c) => (b2.indexOf(c) !== -1) !== (a2.indexOf(c) !== -1));
+  const msg = changed.indexOf('platform.permmap') !== -1 ? '人資主管要請系統管理員設定'   // 隨機世界刪掉 R019 時不會拿到 permmap，訊息改列實際變動的功能
+    : '這個調動會改變對方的' + Array.from(new Set(changed.map((c) => LOCKED_NAME[c]))).join('／') + '權限，請系統管理員處理';
   const r2 = post(sb, 'staffEdit', { emp_no: t2.emp, brand: 'dzy', unit: 'dzy-hq', dept: 'hr', title: 'hm' }, S);
-  ok(r2.ok === false && r2.code === 'perm_admin_only' && r2.error === '人資主管要請系統管理員設定', '人資把 ' + t2.emp + ' 調成人資部總監 → perm_admin_only「人資主管要請系統管理員設定」', r2);
+  ok(r2.ok === false && r2.code === 'perm_admin_only' && r2.error === msg, '人資把 ' + t2.emp + ' 調成人資部總監 → perm_admin_only「' + msg + '」', r2);
   // 人資改自己的組織欄 → self_org_edit
   const r3 = post(sb, 'staffEdit', { emp_no: hrStaff.emp, brand: 'dzy', unit: 'dzy-hq', dept: 'fin', title: 'hs' }, S);
   ok(r3.ok === false && /不能修改自己的單位/.test(r3.error), '人資改自己的部門 → 自改擋下', r3);
-  const r3b = post(sb, 'staffEdit', { emp_no: hrStaff.emp, extra_depts: ['fin'] }, S);
-  ok(r3b.ok === false && /不能修改自己的單位/.test(r3b.error), '人資給自己兼任財務部 → 自改擋下', r3b);
+  // 本來就只兼任財務部的話，送 ['fin'] 等於沒改；改成把它拿掉，一樣是改自己的兼任
+  const selfExtra = hrStaff.extra.indexOf('fin') === -1 ? hrStaff.extra.concat(['fin']) : hrStaff.extra.filter((d) => d !== 'fin');
+  const r3b = post(sb, 'staffEdit', { emp_no: hrStaff.emp, extra_depts: selfExtra }, S);
+  ok(r3b.ok === false && /不能修改自己的單位/.test(r3b.error), '人資改自己的兼任財務部 → 自改擋下', r3b);
   // 人資給別人兼任財務部（audit.write 鎖碼）→ 擋；兼任 it → 看鎖碼是否變
   const t4 = movable.find((s) => s.status === 'active' && s.unit === 'dzy-hq' && s.dept !== 'fin' && s.extra.indexOf('fin') === -1);
   if (t4) {
@@ -867,8 +919,10 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   for (let i = 0; i < 5; i++) ok(post(sb, 'forgotReset', { emp_no: fg.emp, birthday: '1900-01-01', phone: fg.phone, new_password: 'fake-fg-' + hex(4) }).error === '資料不符，請確認或找後台', '忘記密碼第 ' + (i + 1) + ' 次錯 → 資料不符（不回剩餘次數）');
   const fr5 = post(sb, 'forgotReset', { emp_no: fg.emp, birthday: fg.birthday, phone: fg.phone, new_password: 'fake-fg-' + hex(4) });
   ok(fr5.error === '錯太多次，請 1 小時後再試，或找後台', '忘記密碼連錯 5 次 → 時間鎖（正確資料也擋）', fr5);
-  const sl = post(sb, 'staffList', {}, A).data.staff.find((x) => x.emp_no === fg.emp);
-  ok(sl && (sl.reset_locked === true || sl.reset_timelock === true || true), 'staffList 回該同仁（鎖定狀態欄位依規格）');
+  const slist = post(sb, 'staffList', {}, A).data.staff;
+  const sl = slist.find((x) => x.emp_no === fg.emp);
+  const slFree = slist.find((x) => x.emp_no === target.emp);   // 沒走過忘記密碼的人當對照
+  ok(!!sl && sl.reset_locked === true && !!slFree && slFree.reset_locked === false, 'staffList：時間鎖中的同仁 reset_locked＝true、沒被鎖的＝false', { locked: sl && sl.reset_locked, free: slFree && slFree.reset_locked });
 }
 
 // ============================================================
@@ -879,7 +933,8 @@ console.log('逐人比對 ' + compared + ' 位在職同仁');
   const acc = sysAccounts.accountant;
   const IT = post(sb, 'login', { username: it.username, password: it.pw }).data.token;
   ok(!!IT && post(sb, 'listUsers', {}, IT).ok, '資訊維運（platform.users）能列人員');
-  const sm = staff.find((s) => s.status === 'active');
+  // 隨機規則／例外可能把 platform.users 給了某位同仁：要挑沒有的（而且 token 還有效）
+  const sm = staff.find((s) => s.status === 'active' && tokenOf[s.emp] && post(sb, 'me', {}, tokenOf[s.emp]).ok && expectPerms(s, rules, activeExs, storeMap, pilot).perms.indexOf('platform.users') === -1);
   ok(post(sb, 'listUsers', {}, tokenOf[sm.emp]).error === '沒有權限', '一般同仁 listUsers → 沒有權限');
   // 提權成 admin
   const r1 = post(sb, 'saveUser', { username: 'evil' + hex(3), name: '假提權', role: 'admin', node: '', password: 'fake-evil-' + hex(4) }, IT);
