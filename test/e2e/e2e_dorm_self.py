@@ -207,6 +207,23 @@ def main():
                 page.click('[data-action="toggle-terminate"][data-id="D-2"]')
                 check(page.locator('text=系統不會通知同仁，請自行告知').count() == 1, '⑤%s 標記終止的說明（開關關）' % mode)
                 ctx.close()
+            # ⑥ 宿舍那筆單獨變慢（不併批）：其他提醒照時出現；晚一點回來補畫，超過期限不列
+            for ms, late in ((1500, True), (5300, False)):
+                mock = Mock(base)
+                mock.staff[0]['p_title'] = 'hm'   # 「你改的品牌／單位／職稱等後台確認」
+                page = browser.new_context(viewport={'width': 1280, 'height': 800}).new_page()
+                page.on('pageerror', lambda e: errors.append(str(e)))
+                page.add_init_script("(() => { const f = window.fetch.bind(window); window.fetch = (u, o) => /dormMine/.test((o && o.body) || '') ? new Promise((r) => setTimeout(r, %d)).then(() => f(u, o)) : f(u, o); })();" % ms)
+                mock.install(page)
+                mocks.append(mock)
+                login(page, base, 'DZY901', '?homefast=0')
+                page.wait_for_selector('[data-role="alert-row"]:has-text("等後台確認")', timeout=1400 if late else 3000)
+                mine = page.locator('[data-role="alert-row"]', has_text='你的宿舍合約')
+                check(mine.count() == 0, '⑥宿舍慢 %d 毫秒：原有提醒先出現' % ms)
+                page.wait_for_timeout(ms + 1200)
+                check(mine.count() == (1 if late else 0) and page.locator('[data-role="alert-row"]', has_text='等後台確認').count() == 1, '⑥宿舍慢 %d 毫秒：%s，原有提醒還在' % (ms, '回來後補上' if late else '這次不列'))
+                check(mock.calls.count(('platform', 'dormMine')) == 1, '⑥宿舍慢 %d 毫秒：dormMine 只送一次' % ms)
+                page.context.close()
             browser.close()
         check(not errors, '沒有 JS 錯誤：%s' % errors)
         check(not [u for m in mocks for u in m.leaked], '沒有請求流出：%s' % [u for m in mocks for u in m.leaked][:5])
