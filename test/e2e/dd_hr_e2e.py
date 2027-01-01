@@ -1436,7 +1436,7 @@ def main():
                 c = next(x for x in D['contracts'] if x['name'] in t)
                 room = next(r for r in D['rooms'] if r['room'] == c['room'])
                 exp_rent = D['share_single'] if (room['type'] == '單人房' and c['occupancy'] == '合租') else fee_table[room['type']]
-                check(money(exp_rent) in t and c['term_start'] in t and term_end(c['term_start']) in t and ('剩' in t or '已過期' in t or '今天到期' in t), '⑧ 清單列 %s 租金／租期／剩下天數：%s' % (c['name'], t.replace('\t', ' ')[:80]))
+                check(money(exp_rent) in t and c['term_start'] in t and term_end(c['term_start']) in t and ('剩' in t or '已過期' in t or '今天到期' in t or '已期滿' in t), '⑧ 清單列 %s 租金／租期／剩下天數：%s' % (c['name'], t.replace('\t', ' ')[:80]))
             first = rows_c.first
             CM.click(page, first.locator('[data-action="more"]'), '⋯ 更多')
             CM.click(page, first.locator('[data-action="toggle-terminate"]'), '標記終止')

@@ -20,6 +20,7 @@
  * mountList 也沒有副作用（JS 忽略多餘參數，同 audit-stock 的 overview.js／my.js 現況）。
  *
  * 【badge()：30 天內到期的「在住」合約數】
+ * 不定期（月租制）的合約不看 term_end，一律不算。
  * 資料來源是已驗收、唯讀的 api.js（listContracts），不自己呼叫 ctx.api.call、不重刻一份
  * 資料層。算不出來（後端失敗、格式不符、fmt 算不出日期字串）一律回 null，絕不讓首頁壞掉
  * （spec §4.6）；逾時上限由平台殼負責（5 秒），這裡不必自己加計時器。
@@ -30,7 +31,7 @@
  */
 'use strict';
 
-import { mountList } from './views/list.js';
+import { mountList, isIndefinite } from './views/list.js';
 import { mountCreate } from './views/create.js';
 import { mountHandover } from './views/handover.js';
 import { listContracts } from './api.js';
@@ -90,7 +91,7 @@ function renderView(el, ctx) {
   currentViewUnmount = typeof maybeUnmount === 'function' ? maybeUnmount : null;
 }
 
-/** 30 天內到期、狀態為「在住」的合約數；任何一步算不出來都回 null，不拋錯。 */
+/** 30 天內到期、狀態為「在住」、不是不定期的合約數；任何一步算不出來都回 null，不拋錯。 */
 async function computeDueSoonBadge(ctx) {
   try {
     const res = await listContracts(ctx);
@@ -105,7 +106,7 @@ async function computeDueSoonBadge(ctx) {
     if (!todayStr || !cutoffStr) return null;
 
     return contracts.filter((c) => (
-      c && c.status === '在住' &&
+      c && c.status === '在住' && !isIndefinite(c.term_no) &&
       typeof c.term_end === 'string' &&
       c.term_end >= todayStr &&
       c.term_end <= cutoffStr
@@ -118,8 +119,10 @@ async function computeDueSoonBadge(ctx) {
 
 /**
  * 首頁「待辦與異常」（spec §4.6 alerts）：
- *   - 已過合約到期日、狀態仍是「在住」→ error（要續約或辦退宿點交）
- *   - 30 天內到期的「在住」合約 → warn（與 badge() 同一個判準）
+ * 只看「在住」的合約：
+ *   - 不定期（月租制）：有標記終止 → warn（搬走時開點交單）；沒有 → 不列
+ *   - 已過到期日：有標記終止 → error（開點交單）；沒有 → warn（系統每日檢查會自動轉月租）
+ *   - 30 天內到期 → warn（與 badge() 同一個判準）；不退租就自動轉月租，已標記終止的到期開點交單
  * 一份合約一列，依到期日排序；算不出來回 null。
  */
 async function computeAlerts(ctx) {
@@ -136,11 +139,21 @@ async function computeAlerts(ctx) {
     const who = (c) => [c.name, c.room_bed_display].filter(Boolean).join('（') + (c.room_bed_display && c.name ? '）' : '');
     const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
     return contracts
-      .filter((c) => c && c.status === '在住' && typeof c.term_end === 'string' && c.term_end && c.term_end <= cutoffStr)
+      .filter((c) => c && c.status === '在住' && (isIndefinite(c.term_no)
+        ? Boolean(c.terminate_flag)
+        : typeof c.term_end === 'string' && c.term_end && c.term_end <= cutoffStr))
       .sort((x, y) => (x.term_end < y.term_end ? -1 : 1))
-      .map((c) => (c.term_end < todayStr
-        ? { level: 'error', text: `${who(c)}：合約 ${md(c.term_end)} 已到期，還是在住`, view: 'list' }
-        : { level: 'warn', text: `${who(c)}：合約 ${md(c.term_end)} 到期`, view: 'list' }));
+      .map((c) => {
+        const row = (level, msg) => ({ level, text: `${who(c)}：${msg}`, view: 'list' });
+        if (isIndefinite(c.term_no)) return row('warn', '已通知終止，搬走時開點交單');
+        const end = `合約 ${md(c.term_end)}`;
+        if (c.term_end < todayStr) {
+          return c.terminate_flag
+            ? row('error', `${end} 已到期，請開點交單`)
+            : row('warn', `${end} 已期滿，系統會自動轉月租`);
+        }
+        return row('warn', `${end} 到期，${c.terminate_flag ? '到期請開點交單' : '不退租就自動轉月租'}`);
+      });
   } catch (err) {
     console.error('[dorm] alerts() 算不出來，回 null', err);
     return null;
