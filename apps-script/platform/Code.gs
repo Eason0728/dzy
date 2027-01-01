@@ -120,14 +120,17 @@ var CODE_ALLOWED_ACTIONS = ['login', 'me', 'listUsers', 'saveUser', 'setActive',
   // 2026-11-10：首頁少等。一次讀多筆白名單內的純讀取（見下方 CODE_BATCH_READ_ACTIONS）；純讀取，不上鎖
   'batchRead',
   // 2026-11-17：我的資料 → 設定（Prefs.gs；docs/alert-prefs/spec.md）。myPrefsGet 讀取、myPrefsSave 寫入（上鎖）；都只碰自己的
-  'myPrefsGet', 'myPrefsSave'];
+  'myPrefsGet', 'myPrefsSave',
+  // 2027-01-01：住宿同仁自己的宿舍合約（DormSelf.gs）。兩支都是純讀取：dormMine 只回本人、dormRenewStatus 要 dorm.read／dorm.write。
+  // 確認續租（寫入）要當場重讀宿舍後端，走 Mac mini 路由 svc/dorm-renew，不在這裡；⚠ 結尾底線的 dormSelf*_ 也不可加進來（其中一支會回通行碼）
+  'dormMine', 'dormRenewStatus'];
 
 // batchRead 的白名單（2026-11-10，首頁少等）。必須與前端 platform/dryrun.js BATCH_READ_ACTIONS 逐字一致（test/batch-read.mock.test.mjs 比對）。
 // 進來的條件，三條缺一不可：① 純讀取（不寫試算表、不在 dispatch_ 的 MUTATING_ACTIONS 內）② 首頁 badge()／alerts() 會用到
 // ③ 內部（含它呼叫到的所有函式）完全不呼叫 UrlFetchApp——會去問 Google 或外部的慢請求不准進來，免得拖住同一批的其他筆。
 // 不收：寫入、ssoTicket／svc* 這類有副作用或給機器用的、batchRead 自己（不准巢狀）。
 var CODE_BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts', 'dormMine'];
 var CODE_BATCH_MAX = 20;
 var CODE_BATCH_MSG_TOO_MANY = '一次最多讀取 20 筆';
 var CODE_MSG_BAD_REQUEST = '請求格式錯誤';
@@ -323,6 +326,8 @@ function dispatchAction_(action, token, payload, ipHash) {
     case 'myPerms': return handleMyPerms_(token);
     case 'myPrefsGet': return handleMyPrefsGet_(token);
     case 'myPrefsSave': return handleMyPrefsSave_(token, payload);
+    case 'dormMine': return handleDormMine_(token);
+    case 'dormRenewStatus': return handleDormRenewStatus_(token);
     case 'permAuditList': return handlePermAuditList_(token, payload);
     case 'permAuditSeen': return handlePermAuditSeen_(token, payload);
     case 'permWho': return handlePermWho_(token, payload);

@@ -12,6 +12,7 @@ import { mountClockView } from './views/clock.js';
 import { mountSettings } from './views/settings.js';
 import { alertRows } from '../staff-shared/clock-lib.js';
 import { viewerOf } from '../staff-shared/viewer.js';
+import { dormAlerts } from './dorm-self.js';
 
 const VIEW_MOUNTERS = { profile: mountProfile, unit: mountUnit, review: mountReview, team: mountTeamView, clock: mountClockView, settings: mountSettings };
 let currentEl = null;
@@ -44,18 +45,20 @@ export default {
    * - 單位主管（platform.review）有人等審核 → 「有 N 位同仁等你審核」（黃）。人資／admin（platform.staff）
    *   不在這裡提醒——「同仁名單」模組已經有「N 位同仁待確認開通」，避免同一件事出現兩列。
    * - 新進同仁申請（2026-11-06）：單位主管、「可新增同仁」例外提醒「有 N 位新進同仁申請等你審核」（人資同上，不在首頁提醒）。
+   * - 住宿同仁自己的宿舍合約（2027-01-01，dorm-self.js）：請確認續租／已標記終止；沒有合約、開關沒開 → 沒有這列。
    * - 自己的資料：被退回（紅）、等確認（黃）、改了組織欄等確認（藍）；系統帳號沒有個人資料 → 空。
    */
   async alerts(ctx) {
     const reviewer = ctx.can('platform.review') && !ctx.can('platform.staff');
     // 2026-11-06 新進同仁申請（docs/self-apply）：「可新增同仁」例外也要看到申請數（人資／admin 照舊不在首頁提醒，到「待審核」看）
     const unitOnly = ctx.can('platform.unitstaff') && !ctx.can('platform.review') && !ctx.can('platform.staff');
-    const [res, pend] = await Promise.all([
+    const [res, pend, dorm] = await Promise.all([
       ctx.api.call('me', 'myProfile', {}),
-      (reviewer || unitOnly) ? ctx.api.call('me', 'unitPending', {}) : Promise.resolve(null)
+      (reviewer || unitOnly) ? ctx.api.call('me', 'unitPending', {}) : Promise.resolve(null),
+      dormAlerts(ctx)
     ]);
     if (!res || !res.ok) return null;
-    const out = [];
+    const out = [...dorm];
     if (reviewer && pend && pend.ok && pend.data && Array.isArray(pend.data.people) && pend.data.people.length) {
       out.push({ level: 'warn', text: `有 ${pend.data.people.length} 位同仁等你審核`, view: 'review' });
     }

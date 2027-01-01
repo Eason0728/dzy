@@ -359,7 +359,7 @@ await at('清單渲染：多筆合約都畫出來，欄位內容正確（編號�
   assert.ok(findByText(rows[1], '1,500'), '第二筆租金也要千分位');
 
   assert.equal(state.apiCalls.filter((c) => c.action === 'list').length, 1, '掛載時應該只打一次 list');
-  assert.deepEqual(state.apiCalls.map((c) => c.action).sort(), ['list', 'rooms'], '只多讀一次 rooms（算空床用，讀取類），沒有任何寫入');
+  assert.deepEqual(state.apiCalls.map((c) => c.action).sort(), ['dormRenewStatus', 'list', 'rooms'], '只多讀一次 rooms（算空床用）與同仁確認狀態，都是讀取類，沒有任何寫入');
 
   unmount();
 });
@@ -882,6 +882,59 @@ await at('alerts：各分支的等級與文字；不定期沒終止的不列、�
     row('warn', '快到終止', '合約 ' + md(20) + ' 到期，到期請開點交單')
   ]);
   assert.ok(!rows.some((r) => /續約|還是在住/.test(r.text)));
+});
+
+// ============================================================
+// L. 同仁確認續租狀態、標記終止的說明文字、執行長／總經理／董事長不收提醒（2027-01-01）
+// ============================================================
+
+async function mountWithStatus(status) {
+  const root = new FakeElement('div');
+  const asked = [];
+  const { ctx } = makeFakeCtx({ canWrite: true, nextConfirm: false, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+  const base = ctx.api.call;
+  ctx.api.call = async (b, a, p) => (a === 'dormRenewStatus' ? status : base(b, a, p));
+  ctx.ui.confirm = async (m) => { asked.push(m); return false; };
+  const unmount = mountList(root, ctx);
+  await flush();
+  const notes = (id) => allByDataAttr(allByDataAttr(root, 'data-id', id)[0], 'data-role', 'renew-note').map(textOf);
+  const ask = async (id) => { fireClick(allByDataAttr(root, 'data-action', 'toggle-terminate').find((b) => b.getAttribute('data-id') === id)); await flush(); return asked.pop(); };
+  return { notes, ask, unmount };
+}
+
+await at('確認狀態：確認過寫日期；30 天內或月租制、沒終止的寫未確認；對不到帳號另標', async () => {
+  const { notes, ask, unmount } = await mountWithStatus({ ok: true, data: { enabled: true, confirmed: { M3: '2027-01-05 09:10:11', S0: '2027-01-06 08:00:00' }, unmatched: ['S1', 'F1'] } });
+  const got = Object.fromEntries(['M1', 'M2', 'M3', 'E1', 'E2', 'S0', 'S1', 'S2', 'F1'].map((id) => [id, notes(id)]));
+  assert.deepEqual(got, { M1: ['同仁未確認'], M2: [], M3: ['已確認續租 1/5'], E1: ['同仁未確認'], E2: [], S0: ['已確認續租 1/6'], S1: ['同仁未確認', '對不到同仁帳號'], S2: [], F1: ['對不到同仁帳號'] });
+  assert.equal(await ask('S1'), '確定要標記終止「快到」的合約嗎？同仁登入管理系統會看到提醒，仍請自行告知。');
+  unmount();
+});
+
+await at('確認狀態：開關關、舊後端、讀取失敗 → 清單照舊不顯示，標記終止寫「系統不會通知同仁」', async () => {
+  for (const st of [{ ok: true, data: { enabled: false } }, { ok: false, error: '不支援的操作' }, { ok: false, error: '請求逾時，請稍後再試' }, null]) {
+    const { notes, ask, unmount } = await mountWithStatus(st);
+    for (const id of ['M1', 'S0', 'S1', 'F1']) assert.deepEqual(notes(id), [], JSON.stringify(st));
+    assert.equal(await ask('S1'), '確定要標記終止「快到」的合約嗎？系統不會通知同仁，請自行告知。');
+    unmount();
+  }
+});
+
+await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿舍；兼人資、有 dorm.write、其他職稱、讀不到職稱照收', async () => {
+  const run = async (profile, canWrite) => {
+    const { ctx } = makeFakeCtx({ canWrite: !!canWrite, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+    const base = ctx.api.call;
+    ctx.api.call = async (b, a, p) => { if (a !== 'myProfile') return base(b, a, p); if (profile instanceof Error) throw profile; return profile; };
+    return [await dormIndex.badge(ctx), (await dormIndex.alerts(ctx)).length];
+  };
+  const p = (title, dept, extra) => ({ ok: true, data: { title, dept, extra_depts: extra || [] } });
+  for (const t of ['ceo', 'gm', 'chair']) {
+    assert.deepEqual(await run(p(t, '')), [0, 0], t);
+    assert.deepEqual(await run(p(t, 'mgmt', ['hr'])), [3, 6], t + ' 兼人資部照收');
+    assert.deepEqual(await run(p(t, 'hr')), [3, 6], t + ' 主要部門是人資部照收');
+    assert.deepEqual(await run(p(t, ''), true), [3, 6], t + ' 有 dorm.write 照收');
+  }
+  assert.deepEqual(await run(p('hm', 'fin')), [3, 6], '其他職稱照收');
+  for (const bad of [{ ok: false, error: 'x' }, null, { ok: true, data: { none: true } }, new Error('boom')]) assert.deepEqual(await run(bad), [3, 6], '讀不到職稱維持原本顯示');
 });
 
 // ============================================================

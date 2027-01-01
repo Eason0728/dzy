@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""e2e：住宿同仁自己確認續租（2027-01-01）。全程 mock 後端，人名全是虛構。
+
+① 同仁（1280、390）：首頁看到提醒 → 點進「我的宿舍合約」→ 取消不送 → 確認後顯示日期、只送一次 → 首頁不再提醒。
+② 結果不明（送出後斷線、其實已寫入）：只送一次，重讀後顯示已確認。
+③ 管理端（有 dorm.write）：清單看得到已確認／未確認／對不到帳號；標記終止的說明換成「同仁會看到提醒」。
+④ 執行長：首頁待辦與側欄紅字沒有宿舍，合約清單照看。
+⑤ 開關關、舊後端（不認得 dormMine）、沒有合約：同仁端沒有宿舍字樣；管理端不顯示確認狀態、說明是「系統不會通知同仁」。
+截圖：環境變數 SHOTS=<資料夾> 才存。
+"""
+import datetime
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import USERS, MockBackend, check, finish, login, start_server
+
+from playwright.sync_api import sync_playwright
+
+PORT = 8899
+SHOTS = os.environ.get('SHOTS', '')
+TEXT = '期滿後繼續承租，改以月為單位，租金與條件不變。之後要退租，請提前一個月通知。確定要續租嗎？'
+NOW = datetime.date.today().isoformat() + ' 10:20:30'
+SELF = '[data-role="dorm-card"]'
+
+
+def d(n):
+    return (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+
+
+def md(n):
+    x = datetime.date.today() + datetime.timedelta(days=n)
+    return '%d/%d' % (x.month, x.day)
+
+
+def contract(cid, name, bed, end, no=1, flag=''):
+    return {'contract_id': cid, 'name': name, 'room': '二樓四人房', 'bed': bed, 'room_bed_display': '二樓四人房 ' + bed, 'rent': 1500,
+            'term_start': d(-170), 'term_end': d(end), 'term_no': no, 'status': '在住', 'terminate_flag': flag, 'signed_at': d(-170) + ' 10:00', 'md': ''}
+
+
+USERS['DZY901'] = {'password': 'e2e-901', 'perms': ['platform.self'], 'user': {'id': 'u901', 'name': '示範甲', 'role': 'staff', 'node': ''}}
+USERS['DZY909'] = {'password': 'e2e-909', 'perms': ['platform.self', 'dorm.read', 'audit.read'], 'user': {'id': 'u909', 'name': '示範執行長', 'role': 'staff', 'node': ''}}
+
+
+class Mock(MockBackend):
+    """平台後端加上 DormSelf.gs 的三件事（形狀照 apps-script/platform/DormSelf.gs）。mode：on｜off｜old（舊後端不認得）"""
+
+    def __init__(self, base, mode='on', residents=True):
+        super().__init__(base)
+        self.mode, self.confirmed, self.posts, self.lose = mode, {}, [], False
+        self.staff = [{'emp_no': 'DZY901', 'name': '示範甲', 'status': 'active', 'title': 'hs', 'unit': '', 'phone': '', 'birthday': ''},
+                      {'emp_no': 'DZY909', 'name': '示範執行長', 'status': 'active', 'title': 'ceo', 'unit': '', 'phone': '', 'birthday': ''}]
+        rows = [contract('D-1', '示範甲', '1號床位', 12), contract('D-2', '示範乙', '2號床位', -20, '不定期'), contract('D-3', '示範丙', '3號床位', 200),
+                contract('D-4', '示範丁', '4號床位', 9, flag='已標記終止')]
+        self.contracts = {c['contract_id']: c for c in (rows if residents else rows[1:])}
+
+    def view(self, c):
+        return {'contract_id': c['contract_id'], 'room': c['room_bed_display'], 'rent': c['rent'], 'term_start': c['term_start'], 'term_end': c['term_end'],
+                'indefinite': c['term_no'] == '不定期', 'terminated': bool(c['terminate_flag']), 'confirmed_at': self.confirmed.get(c['contract_id'], '')}
+
+    def platform_action(self, action, body):
+        if action in ('dormMine', 'dormRenewStatus'):
+            if self.mode != 'on':
+                return {'ok': True, 'data': {'enabled': False}} if self.mode == 'off' else {'ok': False, 'error': '不支援的操作'}
+            if action == 'dormRenewStatus':
+                return {'ok': True, 'data': {'enabled': True, 'confirmed': self.confirmed, 'unmatched': ['D-3']}}
+            name = USERS[(body.get('token') or '').replace('e2e-token-', '')]['user']['name']
+            return {'ok': True, 'data': {'enabled': True, 'contracts': [self.view(c) for c in self.contracts.values() if c['name'] == name],
+                                         'confirm': {'ver': '2027-01-01', 'text': TEXT}}}
+        return super().platform_action(action, body)
+
+    def install(self, page):
+        super().install(page)
+        page.route('**/platform/svc/dorm-renew', self.renew)   # 後登記的優先
+
+    def renew(self, route):
+        b = json.loads(route.request.post_data or '{}')
+        self.posts.append(b)
+        self.confirmed.setdefault(b['contract_id'], NOW)
+        if self.lose:
+            route.abort()
+            return
+        route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*'}, content_type='application/json',
+                      body=json.dumps({'ok': True, 'data': {'contract': self.view(self.contracts[b['contract_id']])}}))
+
+
+def main():
+    httpd, base = start_server(PORT)
+    errors = []
+    mocks = []
+
+    def session(browser, mock, who, width):
+        ctx = browser.new_context(viewport={'width': width, 'height': 844 if width < 800 else 800})
+        page = ctx.new_page()
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        mock.install(page)
+        mocks.append(mock)
+        login(page, base, who)
+        page.wait_for_timeout(1500)
+        return ctx, page
+
+    def shot(page, name, width, full=False):
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            page.wait_for_timeout(400)
+            page.screenshot(path=os.path.join(SHOTS, '%s_%d.png' % (name, width)), full_page=full)
+
+    def no_hscroll(page):
+        return page.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth')
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for w in (1280, 390):
+                mock = Mock(base)
+                ctx, page = session(browser, mock, 'DZY901', w)
+                row = page.locator('[data-role="alert-row"]:visible', has_text='你的宿舍合約 %s 到期，請確認是否續租' % md(12))
+                row.first.wait_for(timeout=8000)
+                check(row.count() == 1, '①%d 首頁有一列提醒' % w)
+                shot(page, '1_首頁', w)
+                row.first.click()
+                page.wait_for_selector(SELF, timeout=8000)
+                txt = page.locator(SELF).inner_text()
+                check(all(t in txt for t in ('二樓四人房 1號床位', '1,500 元', d(12), '不續住請盡快告知人資')) and '示範乙' not in page.content(), '①%d 我的宿舍合約內容正確、沒有別人' % w)
+                btn = page.locator('[data-role="dorm-renew"]')
+                box = btn.bounding_box()
+                vis = page.evaluate("() => { const r = document.querySelector('[data-role=\"dorm-renew\"]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }")
+                check(box['height'] >= 44 and vis and no_hscroll(page), '①%d 按鈕高 %d、在畫面內、沒有橫向捲動' % (w, box['height']))
+                shot(page, '2_我的宿舍合約_未確認', w)
+                btn.click()
+                page.wait_for_selector('text=' + TEXT)
+                shot(page, '3_二次確認', w)
+                page.click('button:has-text("取消"):visible')
+                page.wait_for_timeout(300)
+                check(mock.posts == [] and btn.is_enabled(), '①%d 取消：沒有送出、按鈕可再按' % w)
+                btn.click()
+                page.wait_for_selector('text=' + TEXT)
+                page.get_by_role('button', name='確定', exact=True).click()
+                page.wait_for_selector('text=已確認續租 ' + NOW[:10], timeout=8000)
+                check(len(mock.posts) == 1 and mock.posts[0]['contract_id'] == 'D-1' and sorted(mock.posts[0]) == ['contract_id', 'text_ver', 'token'], '①%d 只送一次，只帶合約編號與文字版本' % w)
+                check(btn.count() == 0, '①%d 確認後沒有按鈕' % w)
+                page.wait_for_timeout(3500)   # 等提示條消失再拍
+                shot(page, '4_我的宿舍合約_已確認', w)
+                page.evaluate("() => { location.hash = '#/home'; }")
+                page.wait_for_timeout(1800)
+                check(page.locator('[data-role="alert-row"]:visible', has_text='宿舍').count() == 0, '①%d 確認後首頁不再提醒' % w)
+                ctx.close()
+
+            mock = Mock(base)
+            mock.lose = True
+            ctx, page = session(browser, mock, 'DZY901', 390)
+            page.evaluate("() => { location.hash = '#/me/profile'; }")
+            page.click('[data-role="dorm-renew"]')
+            page.get_by_role('button', name='確定', exact=True).click()
+            page.wait_for_selector('text=已確認續租 ' + NOW[:10], timeout=8000)
+            check(len(mock.posts) == 1, '②斷線但已寫入：只送一次、重讀後顯示已確認')
+            ctx.close()
+
+            for w in (1280, 390):
+                mock = Mock(base)
+                mock.confirmed = {'D-1': NOW}
+                ctx, page = session(browser, mock, 'mgr', w)
+                page.evaluate("() => { location.hash = '#/dorm/list'; }")
+                page.wait_for_selector('[data-role="renew-note"]', timeout=8000)
+                note = lambda cid: page.locator('[data-role="contract-row"][data-id="%s"] [data-role="renew-note"]' % cid).all_inner_texts()
+                got = {c: note(c) for c in mock.contracts}
+                check(got == {'D-1': ['已確認續租 ' + md(0)], 'D-2': ['同仁未確認'], 'D-3': ['對不到同仁帳號'], 'D-4': []}, '③%d 清單的確認狀態：%s' % (w, got))
+                check(no_hscroll(page), '③%d 沒有橫向捲動' % w)
+                shot(page, '5_管理端清單', w, True)
+                page.click('[data-role="contract-row"][data-id="D-2"] [data-action="more"]')
+                page.click('[data-action="toggle-terminate"][data-id="D-2"]')
+                check(page.locator('text=同仁登入管理系統會看到提醒，仍請自行告知').count() == 1, '③%d 標記終止的說明（開關開）' % w)
+                shot(page, '6_標記終止確認', w)
+                ctx.close()
+
+            mock = Mock(base)
+            ctx, page = session(browser, mock, 'DZY909', 1280)
+            page.wait_for_timeout(1500)
+            check(page.locator('[data-role="alert-row"]', has_text='示範').count() == 0 and page.locator('[data-role="alert-row"]', has_text='宿舍').count() == 0, '④執行長首頁沒有宿舍到期')
+            check(page.locator('[data-nav="dorm"] .badge:visible').count() == 0, '④側欄宿舍沒有紅字')
+            shot(page, '7_執行長首頁', 1280)
+            page.evaluate("() => { location.hash = '#/dorm/list'; }")
+            page.wait_for_selector('[data-role="contract-row"]', timeout=8000)
+            check(page.locator('[data-role="contract-row"]').count() == 4, '④合約清單照看')
+            ctx.close()
+
+            for mode, residents in (('off', True), ('old', True), ('on', False)):
+                mock = Mock(base, mode, residents)
+                ctx, page = session(browser, mock, 'DZY901', 390)
+                check(page.locator('[data-role="alert-row"]', has_text='宿舍').count() == 0, '⑤%s/%s 首頁沒有宿舍' % (mode, residents))
+                page.evaluate("() => { location.hash = '#/me/profile'; }")
+                page.wait_for_selector('[data-role="form"]', state='attached', timeout=8000)
+                page.wait_for_timeout(600)
+                check(page.locator(SELF).count() == 0 and '宿舍合約' not in page.locator('[data-role="view-content"]').inner_text(), '⑤%s/%s 我的資料沒有宿舍區塊' % (mode, residents))
+                ctx.close()
+            for mode in ('off', 'old'):
+                mock = Mock(base, mode)
+                ctx, page = session(browser, mock, 'mgr', 1280)
+                page.evaluate("() => { location.hash = '#/dorm/list'; }")
+                page.wait_for_selector('[data-role="contract-row"]', timeout=8000)
+                page.wait_for_timeout(500)
+                check(page.locator('[data-role="renew-note"]').count() == 0, '⑤%s 管理端不顯示確認狀態' % mode)
+                page.click('[data-role="contract-row"][data-id="D-2"] [data-action="more"]')
+                page.click('[data-action="toggle-terminate"][data-id="D-2"]')
+                check(page.locator('text=系統不會通知同仁，請自行告知').count() == 1, '⑤%s 標記終止的說明（開關關）' % mode)
+                ctx.close()
+            browser.close()
+        check(not errors, '沒有 JS 錯誤：%s' % errors)
+        check(not [u for m in mocks for u in m.leaked], '沒有請求流出：%s' % [u for m in mocks for u in m.leaked][:5])
+    finally:
+        httpd.shutdown()
+    finish()
+
+
+if __name__ == '__main__':
+    main()

@@ -45,6 +45,22 @@ const VIEW_MOUNTERS = {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DUE_SOON_DAYS = 30;
 
+/**
+ * 執行長、總經理、董事長不收宿舍到期提醒（2027-01-01 Eason；看合約清單照舊）。有 dorm.write 或在人資部（含兼任）的人是處理的人，照收。
+ * 職稱、部門讀不到或太慢 → 當成不是（維持原本顯示）。
+ */
+const NO_ALERT_TITLES = ['ceo', 'gm', 'chair'];
+const TITLE_TIMEOUT_MS = 3500;   // 首頁每個模組只等 5 秒，留時間給清單
+async function skipAlerts(ctx) {
+  let timer;
+  try {
+    if (ctx.can('dorm.write')) return false;
+    const r = await Promise.race([ctx.api.call('platform', 'myProfile', {}), new Promise((res) => { timer = setTimeout(res, TITLE_TIMEOUT_MS, null); })]);
+    const p = r && r.ok === true && r.data;
+    return !!p && NO_ALERT_TITLES.includes(p.title) && p.dept !== 'hr' && !(p.extra_depts || []).includes('hr');
+  } catch (e) { return false; } finally { clearTimeout(timer); }
+}
+
 let currentEl = null;
 let currentViewUnmount = null;
 
@@ -94,7 +110,8 @@ function renderView(el, ctx) {
 /** 30 天內到期、狀態為「在住」、不是不定期的合約數；任何一步算不出來都回 null，不拋錯。 */
 async function computeDueSoonBadge(ctx) {
   try {
-    const res = await listContracts(ctx);
+    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    if (skip) return 0;
     if (!res || res.ok !== true) return null;
 
     const contracts = res.data && res.data.contracts;
@@ -123,11 +140,12 @@ async function computeDueSoonBadge(ctx) {
  *   - 不定期（月租制）：有標記終止 → warn（搬走時開點交單）；沒有 → 不列
  *   - 已過到期日：有標記終止 → error（開點交單）；沒有 → warn（系統每日檢查會自動轉月租）
  *   - 30 天內到期 → warn（與 badge() 同一個判準）；不退租就自動轉月租，已標記終止的到期開點交單
- * 一份合約一列，依到期日排序；算不出來回 null。
+ * 一份合約一列，依到期日排序；算不出來回 null。執行長、總經理、董事長一律空的（見 skipAlerts）。
  */
 async function computeAlerts(ctx) {
   try {
-    const res = await listContracts(ctx);
+    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    if (skip) return [];
     if (!res || res.ok !== true) return null;
     const contracts = res.data && res.data.contracts;
     if (!Array.isArray(contracts)) return null;
