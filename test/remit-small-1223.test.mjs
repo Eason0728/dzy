@@ -43,11 +43,9 @@ const style = read('modules/remit/style.js');
 ok(/data-role="seg-amt-pending"/.test(list) && /data-role="amt-pending"/.test(list) && /needAmountNote\(seg\.nAmt\)/.test(list) && /needAmountNote\(c\.nAmt\)/.test(list), '摘要格與段落標題都用 needAmountNote 加註');
 // 2. 沒有付款日那一段才有說明
 ok(/seg\.key === 'nodate' \? `<span class="rmx-sgh" data-role="seg-hint">/.test(list) && /個人代墊、差旅沒有付款日，固定排在這裡/.test(list), '「沒有付款日」段標題旁有說明（只在 nodate 段）');
-// 3. 861–1100 不再隱藏來源欄
-const m1100 = /@media \(max-width:1100px\)\{([\s\S]*?)\n\}/.exec(style);
-ok(m1100 && !/c-src\{display:none\}/.test(m1100[1]) && /c-src/.test(m1100[1]), '≤1100px：不再隱藏來源欄（改成可折行）');
-ok(/td\.c-src \.rmx-srct\{[^}]*-webkit-line-clamp:2[^}]*overflow:hidden/.test(style) && /<span class="rmx-srct" title="\$\{esc\(r\.type_name\)\}">/.test(list), '來源欄最多兩行、太長截掉並有 title');
-ok(!/\.rmx-tbl \.c-src\{display:none\}/.test(style), '整份樣式沒有任何地方隱藏 .c-src（手機版由列版面自己收）');
+// 3. 來源不能因為版面窄就不見：2027-01-02 重新設計拿掉來源欄，改寫在請款名稱下面（類別・來源），每個寬度都跟著請款名稱走
+ok(/data-role="source">/.test(list) && !/c-src/.test(list) && !/c-src|rmx-srct/.test(style), '來源併在請款名稱下面，沒有單獨的來源欄');
+ok(!/data-role="source"\]?[^{}]*\{[^}]*display:none/.test(style) && !/\.rml-tbl \.c-desc\{display:none\}/.test(style), '整份樣式沒有任何地方把來源那一行藏起來（手機版由 c-msub 寫來源）');
 // 4. 搜尋後匯出提示
 ok(/if \(q\.trim\(\)\) ctx\.ui\.toast\(`只匯出目前搜尋到的 \$\{rows\.length\} 筆/.test(list), '搜尋框有字時匯出會提示「只匯出目前搜尋到的 N 筆」，沒字不提示');
 const exp = list.slice(list.indexOf('function onExport'));

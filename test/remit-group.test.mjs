@@ -88,7 +88,11 @@ const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"
 const tick = () => new Promise((res) => setTimeout(res, 5));
 const listeners = {};
 const calls = [];
-const el = { innerHTML: '', sum: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector(sel) { const self = this; return sel === '[data-role="sum"]' ? { set textContent(v) { self.sum = v; } } : null; } };
+const el = { innerHTML: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector() { return null; } };
+// 2027-01-02 重新設計：待出帳分頁（沒搜尋、沒只看我負責）的合計＝上面的大字；彙整方式改成下拉（data-role="group"）
+const hero = () => { const m = /data-role="kpi-pending">.*?rmx-v[^"]*">([^<]*)<\/div><div class="rmx-s">(\d+) 筆/.exec(el.innerHTML); return m ? `${m[2]}/${m[1]}` : ''; };
+const sumLine = () => (/data-role="sum">([^<]*)</.exec(el.innerHTML) || [])[1] || '';
+const pickGroup = (value) => listeners.change({ target: { value, getAttribute: (k) => (k === 'data-role' ? 'group' : null) } });
 const view = [
   r('X1', 'u-a', '甲店', '<img src=x onerror=1>"行', '2026-12-20', 100),
   r('X2', 'u-a', '甲店', 'overdue', '2026-11-20', 250),
@@ -97,19 +101,18 @@ const view = [
 const unmount = mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
   api: { call: async (mod, action) => { calls.push(action); return { ok: true, data: { rows: view, summary: { pending: 3, paid: 0 }, can_add: false, today: TODAY } }; } } });
 await tick();
-const before = el.innerHTML, sumBefore = el.sum;
-const click = (group) => listeners.click({ target: { closest: (q) => (q === '[data-group]' ? { getAttribute: () => group } : null) } });
+const before = el.innerHTML, sumBefore = hero();
 const segs = () => [...el.innerHTML.matchAll(/<tr class="rmx-sg([^"]*)"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => ({ cls: m[1].trim(), text: m[2].replace(/<[^>]+>/g, '') }));
-ok(/data-group="date" aria-pressed="true"/.test(before), '掛載：預設付款日');
-click('payee');
+ok(/<option value="date" selected>依付款日<\/option>/.test(before), '掛載：預設付款日');
+pickGroup('payee');
 ok(calls.join() === 'apvRemitList', '切換彙整方式不重新讀資料', calls);
-ok(el.sum === sumBefore && /待出帳 3 筆，合計 400 元/.test(el.sum), '合計文字不變', el.sum);
+ok(hero() === sumBefore && hero() === '3/400' && sumLine() === '', '合計不變', [hero(), sumLine()]);
 ok(el.innerHTML.indexOf('<img src=x') === -1 && el.innerHTML.indexOf('data-seg="&lt;img src=x onerror=1&gt;&quot;行"') !== -1, '對象名在段名與屬性裡都有跳脫');
 ok(segs().length === 3 && segs().every((s) => s.cls === '' && s.text.indexOf('固定排在這裡') === -1), '對象名剛好叫 overdue／nodate 不會套到付款日分段的紅字與說明', segs());
-ok(segs().some((s) => s.text === 'overdue・1 筆・共 250 元'), '段頭：段名・N 筆・共 X 元', segs());
-click('month');
-ok(segs().map((s) => s.text).join('|') === '2026 年 12 月・2 筆・共 150 元|2026 年 11 月・1 筆・共 250 元', '月份段頭', segs());
-click('date');
+ok(segs().some((s) => s.text === 'overdue1 筆250'), '段頭：段名＋N 筆＋小計', segs());
+pickGroup('month');
+ok(segs().map((s) => s.text).join('|') === '2026 年 12 月2 筆150|2026 年 11 月1 筆250', '月份段頭', segs());
+pickGroup('date');
 ok(el.innerHTML === before, '切回付款日：畫面跟一開始完全相同');
 unmount();
 
@@ -124,16 +127,16 @@ const onDom = (sel, value) => listeners.click({ target: { closest: (q) => (q ===
 const sums = () => [...el.innerHTML.matchAll(/<button type="button" class="rmx-usum-row"[^>]*aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((m) => (m[1] === 'true' ? '*' : '') + m[2]);
 const ids = () => [...el.innerHTML.matchAll(/data-role="remit-row" data-id="([^"]+)"/g)].map((m) => m[1]).join();
 ok(sums().length === 0, '付款日：沒有「各單位」區');
-const kpiOf = () => (/data-role="kpis">[\s\S]*?<div class="rmx-sumbar">/.exec(el.innerHTML.replace(/<div class="rmx-card" data-role="unit-summary">[\s\S]*?<\/button><\/div><\/div>/, '')) || [''])[0];
+const kpiOf = () => (/data-role="kpis">[\s\S]*?<div class="rml-bar"/.exec(el.innerHTML) || [''])[0];
 listeners.change({ target: { getAttribute: (k) => (k === 'data-role' ? 'unit' : null), value: 'u-a' } });
-const kpiA = kpiOf(), segA = segs(), idsA = ids(), sumA = el.sum;
-onDom('[data-group]', 'unit');
+const kpiA = kpiOf(), segA = segs(), idsA = ids(), sumA = hero();
+pickGroup('unit');
 ok(sums().slice().sort().join('|') === ['&lt;b&gt;乙・1 筆・共 900 元', '*甲店・2 筆・共 300 元'].sort().join('|'), '單位：各單位都列、選到的有標示、單位名有跳脫', sums());
 const optNames = () => [...el.innerHTML.matchAll(/<option value="u-[ab]"(?: selected)?>([^<｜]*)｜/g)].map((m) => m[1]);
 ok(sums().map((s) => s.replace(/^\*/, '').split('・')[0]).join() === optNames().join() && optNames().length === 2, '單位：小計列的順序與名稱＝下拉選項', { sums: sums(), opts: optNames() });
-ok(ids() === idsA && JSON.stringify(segs()) === JSON.stringify(segA) && el.sum === sumA && kpiOf() === kpiA, '單位：下面清單、付款日分段、合計、四格都只算選到的單位（跟付款日相同）', { ids: ids(), sum: el.sum });
+ok(ids() === idsA && JSON.stringify(segs()) === JSON.stringify(segA) && hero() === sumA && kpiA !== '' && kpiOf() === kpiA, '單位：下面清單、付款日分段、合計、四格都只算選到的單位（跟付款日相同）', { ids: ids(), sum: hero() });
 onDom('[data-usum]', 'u-b');
-ok(ids() === 'Y3' && /待出帳 1 筆，合計 900 元/.test(el.sum) && saved['dzy.remit.unit'] === 'u-b' && /<option value="u-b" selected>/.test(el.innerHTML), '點另一個單位：下拉、清單、合計跟著換，且記住', { ids: ids(), sum: el.sum, saved });
+ok(ids() === 'Y3' && hero() === '1/900' && saved['dzy.remit.unit'] === 'u-b' && /<option value="u-b" selected>/.test(el.innerHTML), '點另一個單位：下拉、清單、合計跟著換，且記住', { ids: ids(), sum: hero(), saved });
 listeners.input({ target: { getAttribute: (k) => (k === 'data-role' ? 'q' : null), value: '王小明', selectionStart: 3 } });
 ok(sums().join('|') === '*&lt;b&gt;乙・0 筆・共 0 元|甲店・1 筆・共 100 元', '搜尋後小計跟著變；選到的單位 0 筆仍列（順序同下拉）', sums());
 off();
@@ -145,8 +148,8 @@ const own = [r('Z1', 'u-a', '甲店', '王小明', '2026-12-20', 100, Object.ass
 const off2 = mountList(el, { params: { mine: '1' }, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
   api: { call: async () => ({ ok: true, data: { rows: own, summary: { pending: 600, paid: 0 }, can_add: false, today: TODAY } }) } });
 await tick();
-onDom('[data-group]', 'unit');
-ok(sums().join('|') === '*甲店・1 筆・共 100 元', '只看我負責的：小計只算我負責的列，別人負責的單位不出現', sums());
+pickGroup('unit');
+ok(sums().join('|') === '*甲店・1 筆・共 100 元','只看我負責的：小計只算我負責的列，別人負責的單位不出現', sums());
 ok(el.innerHTML.indexOf('<div class="rmx-usum-h">各單位（僅前 500 筆）</div>') !== -1, '超過 500 筆被截斷：「各單位」標「僅前 500 筆」');
 off2();
 
@@ -155,8 +158,8 @@ const gf = [r('G1', 'mala-gf', '新竹光復', '甲', '2026-12-20', 300), r('G2'
 const off3 = mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {}, dialog: async () => null },
   api: { call: async () => ({ ok: true, data: { rows: gf, summary: { pending: 4, paid: 0 }, can_add: false, today: TODAY } }) } });
 await tick();
-onDom('[data-group]', 'unit');
-ok(sums().map((x) => x.replace('*', '')).join('|') === '中央工廠（央廚）・1 筆・共 50 元|墨竹亭・新竹光復・1 筆・共 200 元|新竹金山・1 筆・共 100 元|小辛辣・新竹光復・1 筆・共 300 元', '「各單位」小計：固定順序、兩家光復帶品牌、金額各自對', sums());
+pickGroup('unit');
+ok(sums().map((x) => x.replace('*', '')).join('|') ==='中央工廠（央廚）・1 筆・共 50 元|墨竹亭・新竹光復・1 筆・共 200 元|新竹金山・1 筆・共 100 元|小辛辣・新竹光復・1 筆・共 300 元', '「各單位」小計：固定順序、兩家光復帶品牌、金額各自對', sums());
 const gfNames = [...el.innerHTML.matchAll(/<option value="(ck|mzt-gf|mzt-js|mala-gf)"[^>]*>([^<]*)｜/g)].map((m) => m[2]);
 ok(gfNames.join('|') === sums().map((x) => x.replace('*', '').replace(/・1 筆.*$/, '')).join('|'), '下拉與小計的順序、名稱一致', gfNames);
 off3();

@@ -141,6 +141,20 @@ def open_list(browser, base, mock, width, height, query=''):
     return ctx, page
 
 
+def pick_all(page):
+    """全選＝表頭第一格的框（2027-01-02 重新設計）。手機沒有表頭：先勾一筆，底部橫條出現後才有「全選」"""
+    if not page.locator('[data-role="pick-all"]').is_visible():
+        page.locator('input[data-role="pick"]').first.check()
+    page.check('[data-role="pick-all"]')
+
+
+def group(page, key):
+    """彙整方式是下拉；手機收在「篩選」裡"""
+    if not page.is_visible('#remit-group'):
+        page.click('[data-role="filter-toggle"]')
+    page.select_option('#remit-group', key)
+
+
 def open_confirm(page):
     page.click('[data-batch="go"]')
     page.wait_for_selector('#remit-batch-pd')
@@ -160,25 +174,38 @@ def run(browser, base, width, height):
     y0 = row_y()
     page.check('input[data-role="pick"][data-id="A1"]')
     check(row_y() == y0, '%s：勾第一筆清單不跳版（%s → %s）' % (tag, y0, row_y()))
-    check(page.inner_text('[data-role="pick-sum"]') == '已勾 1 筆・合計 1,000 元', tag + '：勾一筆的合計')
+    check(page.inner_text('[data-role="pick-sum"]') == '已勾 1 筆・1,000 元', tag + '：勾一筆的合計')
     check(page.locator('.dialog').count() == 0, tag + '：點勾選框不會打開那一列的面板')
-    page.check('[data-role="pick-all"]')
-    check(page.inner_text('[data-role="pick-sum"]') == '已勾 4 筆・合計 1,263,567 元', '%s：全選的合計：%s' % (tag, page.inner_text('[data-role="pick-sum"]')))
+    pick_all(page)
+    check(page.inner_text('[data-role="pick-sum"]') == '已勾 4 筆・1,263,567 元', '%s：全選的合計：%s' % (tag, page.inner_text('[data-role="pick-sum"]')))
+    page.click('[data-pick="none"]')
+    check(page.locator('input[data-role="pick"]:checked').count() == 0 and not page.locator('[data-batch="go"]').is_visible(), tag + '：「取消勾選」全部清掉、橫條收起')
+    check(row_y() == y0, '%s：取消後清單回到原位' % tag)
+    pick_all(page)
     page.select_option('#remit-unit', 'u-b')
     page.select_option('#remit-unit', 'u-a')
     check(page.locator('input[data-role="pick"]:checked').count() == 0, tag + '：換單位後勾選清空')
     for key in ('unit', 'payee', 'month', 'date'):
-        page.click('[data-group="%s"]' % key)
+        group(page, key)
         check(boxes(page) == PICKABLE, '%s：彙整方式 %s 也能勾' % (tag, key))
         no_hscroll(page, '%s：%s' % (tag, key))
-    page.check('[data-role="pick-all"]')
+    pick_all(page)
     btn = page.locator('[data-batch="go"]')
     b = btn.bounding_box()
     check(b['height'] >= 44 and b['x'] >= 0 and b['x'] + b['width'] <= width, '%s：批次鈕夠大、沒超出畫面（%d×%d）' % (tag, b['width'], b['height']))
+    page.wait_for_selector('.toast', state='detached', timeout=10000)   # 手機的提示訊息浮在底部、跟固定橫條同一帶，等它消失再量
     check(page.evaluate("(() => { const b = document.querySelector('[data-batch]'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; })()"), tag + '：批次鈕沒被蓋住')
     if width <= 860:
-        h = page.locator('.rmx-pk').first.bounding_box()
-        check(h['width'] >= 40 and h['height'] >= 40, '%s：手機勾選框好按（%d×%d）' % (tag, h['width'], h['height']))
+        h = page.locator('[data-role="remit-row"] .rml-pk').first.bounding_box()
+        check(h['width'] >= 44 and h['height'] >= 44, '%s：手機勾選框好按（%d×%d）' % (tag, h['width'], h['height']))
+        small = page.evaluate("Array.from(document.querySelectorAll('[data-role=\"pick-bar\"] button, [data-role=\"pick-bar\"] label')).map(e => e.getBoundingClientRect()).filter(r => r.height < 44).length")
+        check(small == 0, tag + '：底部橫條的全選、取消、一鍵標記都至少 44px 高')
+        # 橫條固定在底部分頁列上方，捲到底時不蓋住最後一筆
+        page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+        page.wait_for_timeout(300)
+        gap = page.evaluate("(() => { const bar = document.querySelector('[data-role=\"remit-table\"] thead').getBoundingClientRect(), tabs = document.querySelector('[data-role=\"m-tabs\"]').getBoundingClientRect();"
+                            " const rows = document.querySelectorAll('[data-role=\"remit-row\"]'), last = rows[rows.length - 1].getBoundingClientRect(); return [last.bottom, bar.top, bar.bottom, tabs.top]; })()")
+        check(gap[0] <= gap[1] + 1 and gap[2] <= gap[3] + 1, '%s：捲到底最後一筆在橫條上面、橫條在分頁列上面 %s' % (tag, gap))
     no_hscroll(page, tag + '：勾選後')
     if width <= 860:
         # 手機只截一個畫面高：整頁截圖會把固定在底部的分頁列印在清單中間，看起來像蓋住內容
@@ -310,7 +337,7 @@ def run_export_gap(browser, base, width, height):
 def run_drop(browser, base):
     mock = BatchMock(base, drop={'A2'})
     ctx, page = open_list(browser, base, mock, 390, 844)
-    page.check('[data-role="pick-all"]')
+    pick_all(page)
     open_confirm(page)
     confirm(page)
     page.wait_for_selector('[data-role="batch-result"]', timeout=20000)
@@ -329,7 +356,7 @@ def run_drop(browser, base):
 def run_sending(browser, base):
     mock = BatchMock(base, hold={'A1'})
     ctx, page = open_list(browser, base, mock, 390, 844)
-    page.check('[data-role="pick-all"]')
+    pick_all(page)
     open_confirm(page)
     confirm(page)
     page.wait_for_selector('[data-role="batch-progress"]', timeout=10000)
@@ -355,7 +382,7 @@ def run_sending(browser, base):
 def run_dryrun(browser, base):
     mock = BatchMock(base)
     ctx, page = open_list(browser, base, mock, 1280, 900, '?dryrun=1')
-    page.check('[data-role="pick-all"]')
+    pick_all(page)
     open_confirm(page)
     confirm(page)
     page.wait_for_selector('text=試跑模式，未真的寫入', timeout=10000)
@@ -370,7 +397,7 @@ def run_widths(browser, base):
     for width in (360, 400, 900):
         mock = BatchMock(base)
         ctx, page = open_list(browser, base, mock, width, 800)
-        page.check('[data-role="pick-all"]')
+        pick_all(page)
         no_hscroll(page, '%d 寬勾選後' % width)
         open_confirm(page)
         no_hscroll(page, '%d 寬確認框' % width)

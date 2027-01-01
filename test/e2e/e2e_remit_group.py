@@ -10,6 +10,7 @@
 import base64
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -81,8 +82,16 @@ def ids(page):
 
 
 def group(page, key):
-    page.click('[data-role="group-by"] [data-group="%s"]' % key)
-    page.wait_for_selector('[data-group="%s"][aria-pressed="true"]' % key)
+    # 2027-01-02 重新設計：彙整方式是下拉；手機收在「篩選」裡
+    if not page.is_visible('#remit-group'):
+        page.click('[data-role="filter-toggle"]')
+    page.select_option('#remit-group', key)
+    check(page.input_value('#remit-group') == key, '彙整方式下拉停在 ' + key)
+
+
+def hero(page):
+    """待出帳分頁（沒搜尋）的合計＝上面的大字"""
+    return page.inner_text('[data-role="kpi-pending"] .rmx-v') + '/' + page.inner_text('[data-role="kpi-pending"] .rmx-s').split('筆')[0].strip()
 
 
 def kpis(page):
@@ -113,9 +122,9 @@ def run(browser, base, width, height):
     page.select_option('#remit-unit', 'u-a')
 
     # 預設＝付款日分段（跟改版前一樣）
-    check(page.locator('[data-group="date"]').get_attribute('aria-pressed') == 'true', tag + '：預設彙整方式是付款日')
+    check(page.input_value('#remit-group') == 'date', tag + '：預設彙整方式是付款日')
     default = segs(page)
-    check(default == want('已過付款日 2 筆・合計 4,000 元', '本週 1 筆・合計 2,000 元'), '%s：預設仍是付款日分段：%s' % (tag, default))
+    check(default == want('已過付款日 2 筆 4,000', '本週 1 筆 2,000'), '%s：預設仍是付款日分段：%s' % (tag, default))
     before, calls = kpis(page), mock.list_calls
     shot(page, tag + '-date')
 
@@ -126,12 +135,12 @@ def run(browser, base, width, height):
     check([t.split('・')[0] for t in page.locator('[data-usum]').all_inner_texts()] == opts, '%s：小計列的順序與名稱＝「單位」下拉：%s' % (tag, opts))
     check(page.locator('[data-usum="u-a"]').get_attribute('aria-pressed') == 'true' and page.locator('[data-usum="u-b"]').get_attribute('aria-pressed') == 'false', tag + '：目前選的單位有標示')
     check(segs(page) == default and ids(page) == ['A1', 'A3', 'A2'], '%s：下面清單仍只列選到的單位、付款日分段：%s' % (tag, ids(page)))
-    check(kpis(page) == before and '待出帳 3 筆，合計 6,000 元' in page.inner_text('[data-role="sum"]'), tag + '：四格與合計仍只算選到的單位')
+    check(kpis(page) == before and hero(page) == '6,000/3' and page.locator('[data-role="sum"]').count() == 0, tag + '：四格與合計仍只算選到的單位')
     no_hscroll(page, tag + '：各單位小計')
     shot(page, tag + '-unit')
     page.click('[data-usum="u-b"]')
     check(page.input_value('#remit-unit') == 'u-b' and ids(page) == ['B1'], '%s：點乙店那列，下拉與清單跟著換：%s' % (tag, ids(page)))
-    check('待出帳 1 筆，合計 9,000 元' in page.inner_text('[data-role="sum"]') and kpis(page) != before, tag + '：合計與四格跟著換')
+    check(hero(page) == '9,000/1' and kpis(page) != before, tag + '：合計與四格跟著換')
     check(sums(page) == both and page.locator('[data-usum="u-b"]').get_attribute('aria-pressed') == 'true', tag + '：小計區不變、標示移到乙店')
     check(page.evaluate("localStorage.getItem('dzy.remit.unit')") == 'u-b', tag + '：選的單位有記住（同下拉）')
     page.fill('#remit-q', '水電')
@@ -150,32 +159,32 @@ def run(browser, base, width, height):
     calls = mock.list_calls
     page.select_option('#remit-unit', 'u-b')
     group(page, 'payee')
-    check(segs(page) == want(LONG + '・1 筆・共 9,000 元'), '%s：很長的對象名當段名' % tag)
+    check(segs(page) == want(LONG + ' 1 筆 9,000'), '%s：很長的對象名當段名' % tag)
     no_hscroll(page, tag + '：長段名')
     page.select_option('#remit-unit', 'u-a')
-    check(segs(page) == want('王小明・1 筆・共 1,000 元', '甲水電行・2 筆・共 5,000 元'), '%s：對象彙整（依名稱排序）：%s' % (tag, segs(page)))
+    check(segs(page) == want('王小明 1 筆 1,000', '甲水電行 2 筆 5,000'), '%s：對象彙整（依名稱排序）：%s' % (tag, segs(page)))
     check(page.locator('[data-role="remit-row"]').evaluate_all('els => els.map(e => e.dataset.id)') == ['A1', 'A2', 'A3'], tag + '：段內順序沿用原本的')
     shot(page, tag + '-payee')
 
     group(page, 'month')
-    check(segs(page) == want('2026 年 12 月・2 筆・共 3,000 元', '2026 年 11 月・1 筆・共 3,000 元'), '%s：月份彙整（新的在上）：%s' % (tag, segs(page)))
-    check('待出帳 3 筆，合計 6,000 元' in page.inner_text('[data-role="sum"]'), tag + '：合計文字不變，各段加總＝合計')
+    check(segs(page) == want('2026 年 12 月 2 筆 3,000', '2026 年 11 月 1 筆 3,000'), '%s：月份彙整（新的在上）：%s' % (tag, segs(page)))
+    check(hero(page) == '6,000/3', tag + '：合計不變，各段加總＝合計')
     check(kpis(page) == before, tag + '：摘要四格不變')
     check(mock.list_calls == calls, '%s：切換彙整方式不重新讀資料（%d → %d）' % (tag, calls, mock.list_calls))
 
     page.fill('#remit-q', '水電')
-    check(segs(page) == want('2026 年 12 月・1 筆・共 2,000 元', '2026 年 11 月・1 筆・共 3,000 元'), '%s：搭配搜尋：%s' % (tag, segs(page)))
-    check('待出帳 2 筆，合計 5,000 元' in page.inner_text('[data-role="sum"]'), tag + '：搜尋後合計跟段落一致')
+    check(segs(page) == want('2026 年 12 月 1 筆 2,000', '2026 年 11 月 1 筆 3,000'), '%s：搭配搜尋：%s' % (tag, segs(page)))
+    check(page.inner_text('[data-role="sum"]') == '目前列出 2 筆，合計 5,000 元', tag + '：搜尋後寫目前列出的筆數合計')
     page.fill('#remit-q', '')
 
     page.click('.rmx-segb[data-state="all"]')
     page.wait_for_selector('[data-role="remit-row"][data-state="paid"]')
     group(page, 'payee')
-    check(segs(page) == want('王小明・待出帳 1 筆 1,000 元・已匯款 1 筆 700 元', '甲水電行・待出帳 2 筆 5,000 元・已匯款 1 筆 500 元'),
+    check(segs(page) == want('王小明 待出帳 1 筆 1,000 元・已匯款 1 筆 700 元', '甲水電行 待出帳 2 筆 5,000 元・已匯款 1 筆 500 元'),
           '%s：「全部」分頁待出帳與已匯款分開寫：%s' % (tag, segs(page)))
     shot(page, tag + '-all-payee')
     group(page, 'month')
-    check(segs(page)[-1] == want('2026 年 10 月・1 筆・共 700 元')[0], '%s：整段都是已匯款只寫一個數字：%s' % (tag, segs(page)))
+    check(segs(page)[-1] == want('2026 年 10 月 1 筆 700')[0], '%s：整段都是已匯款只寫一個數字：%s' % (tag, segs(page)))
 
     for key in ('date', 'unit', 'payee', 'month'):
         group(page, key)
@@ -307,9 +316,11 @@ def run_unitpay_date(browser, base, width, height):
         tr = page.locator('[data-role="remit-row"][data-id="%s"]' % fid)
         tr.wait_for()
         if width <= 860:
-            check('費用 12/03・付款 12/25' in tr.locator('.c-msub').inner_text(), tag + '：手機一列兩個日期都看得到：' + tr.locator('.c-msub').inner_text())
+            # 假資料是 2026 年；用真的今天跑，跨年後日期會帶年份
+            check(re.search(r'費用 (2026/)?12/03・付款 (2026/)?12/25', tr.locator('.c-msub').inner_text()), tag + '：手機一列兩個日期都看得到：' + tr.locator('.c-msub').inner_text())
         else:
-            check(tr.locator('.c-exp').inner_text().replace('\n', '') == '2026-12-03' and '12-25' in tr.locator('.c-pay').inner_text(), tag + '：匯款清單費用日期與付款日各在自己欄')
+            check(tr.locator('.c-exp [title]').get_attribute('title') == '2026-12-03' and '12/03' in tr.locator('.c-exp').inner_text()
+                  and tr.locator('.c-pay [title]').get_attribute('title') == '2026-12-25' and '12/25' in tr.locator('.c-pay').inner_text(), tag + '：匯款清單費用日期與付款日各在自己欄')
         no_hscroll(page, tag + '：匯款清單')
         tr.scroll_into_view_if_needed()
         snap(page, tag + '-3-remit')

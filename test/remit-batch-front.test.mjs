@@ -65,7 +65,9 @@ async function mount({ reply, confirm = 'ok', list, single } = {}) {
     mine: (v) => change({ 'data-role': 'mine' }, { checked: v }),
     search: (v) => listeners.input({ target: node({ 'data-role': 'q' }, { value: v, selectionStart: v.length }) }),
     tab: (s) => listeners.click(on('[data-state]', { classList: { contains: () => true }, getAttribute: () => s })),
-    group: (g) => listeners.click(on('[data-group]', node({ 'data-group': g }))),
+    group: (g) => change({ 'data-role': 'group' }, { value: g }),
+    clear: () => listeners.click(on('[data-pick]', {})),
+    headAll: () => (/data-role="pick-all"[^>]*>/.exec(el.innerHTML) || [''])[0],
     go: () => listeners.click(on('[data-batch]', {})),
     act: (a, id) => listeners.click(on('[data-act]', node({ 'data-act': a, 'data-id': id }))),
     boxes: () => [...el.innerHTML.matchAll(/data-role="pick" data-id="([^"]+)"/g)].map((m) => m[1]),
@@ -83,13 +85,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 {
   const h = await mount();
   ok(same(h.boxes().sort(), [...IDS].sort()), '勾選框只出現在可勾的列（待填金額沒有、別單位不在畫面上）', h.boxes());
-  ok(/is-none/.test(h.el.innerHTML) && /data-batch="go" disabled/.test(h.el.innerHTML), '沒勾任何一筆：批次鈕不可按');
+  ok(!/data-batch|pick-bar|is-sel/.test(h.el.innerHTML) && /aria-label="全選 4 筆"/.test(h.headAll()) && !/ checked/.test(h.headAll()), '沒勾任何一筆：沒有批次鈕與橫條，表頭第一格是全選（4 筆）', h.headAll());
   h.pick('APV-U'); h.pick('APV-M');
-  ok(h.sum() === '已勾 2 筆・合計 500 元' && !/data-batch="go" disabled/.test(h.el.innerHTML), '勾兩筆：筆數與合計正確、按鈕可按', h.sum());
+  ok(h.sum() === '已勾 2 筆・500 元' && /data-batch="go">一鍵標記已匯款</.test(h.el.innerHTML) && !/ checked/.test(h.headAll()), '勾兩筆：表頭換成橫條，筆數與合計正確、按鈕可按', h.sum());
   h.pick('APV-U', false);
-  ok(h.sum() === '已勾 1 筆・合計 400 元' && same(h.checked(), ['APV-M']), '取消勾選：合計跟著變');
+  ok(h.sum() === '已勾 1 筆・400 元' && same(h.checked(), ['APV-M']), '取消勾選：合計跟著變');
   h.pickAll();
-  ok(same(h.checked().sort(), [...IDS].sort()) && h.sum() === '已勾 4 筆・合計 1,000 元', '全選＝只含畫面上可勾的列，合計正確', [h.checked(), h.sum()]);
+  ok(same(h.checked().sort(), [...IDS].sort()) && h.sum() === '已勾 4 筆・1,000 元' && / checked/.test(h.headAll()), '全選＝只含畫面上可勾的列，合計正確', [h.checked(), h.sum()]);
+  h.clear();
+  ok(h.checked().length === 0 && !/pick-bar|data-batch/.test(h.el.innerHTML), '按「取消勾選」：全部清掉、橫條收起', h.checked());
+  h.pickAll();
   h.group('unit'); h.group('payee'); h.group('month');
   ok(h.checked().length === 4, '換彙整方式（同一批列）：勾選留著，勾選框都在', h.checked());
   h.pickAll(false);

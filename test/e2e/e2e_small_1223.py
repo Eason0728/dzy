@@ -40,11 +40,11 @@ def set_fz(page, code):
 
 SCROLL_JS = """() => {
   const sc = document.querySelector('[data-keep=remit] .rmx-scroll');
-  const th = document.querySelector('[data-keep=remit] th.c-src');
+  const src = [...document.querySelectorAll('[data-keep=remit] [data-role=remit-row] [data-role=source]')];
   const tb = document.querySelector('[data-keep=remit] [data-role=remit-table]');
   return { docW: document.documentElement.scrollWidth, winW: window.innerWidth,
     boxScroll: sc ? sc.scrollWidth : -1, boxClient: sc ? sc.clientWidth : -1,
-    srcShown: th ? getComputedStyle(th).display !== 'none' && th.getBoundingClientRect().width > 0 : null,
+    srcShown: src.length ? src.every((e) => e.getBoundingClientRect().width > 0 && e.textContent.trim()) : null,
     tblW: tb ? Math.round(tb.getBoundingClientRect().width) : -1 };
 }"""
 
@@ -78,29 +78,27 @@ def remit():
                         check(m['boxScroll'] <= m['boxClient'], '%s：表格外框沒有內部橫捲' % tag, 'scrollWidth=%d clientWidth=%d 表格寬=%d' % (m['boxScroll'], m['boxClient'], m['tblW']))
                     else:   # 特大字、861 寬（側邊欄佔掉一半）：基準樹本來就會在外框內左右捲（整頁不會），這裡只記量到的數字
                         check(True, '%s：（參考）表格外框內部橫捲量' % tag, 'scrollWidth=%d clientWidth=%d' % (m['boxScroll'], m['boxClient']))
-                    check(m['srcShown'] is True, '%s：來源欄有顯示' % tag)
+                    check(m['srcShown'] is True, '%s：每一列的請款名稱下面都看得到「類別・來源」' % tag)
                     if w <= 1100 and fz == 1:
-                        ti = page.evaluate("() => [...document.querySelectorAll('[data-keep=remit] td.c-src .rmx-srct')].map((e) => [e.getAttribute('title') || '', e.textContent.trim()])")
-                        check(len(ti) > 0 and all(t[0] for t in ti), '%s：每一列的來源欄都有 title（滑鼠移上去看到完整文字）' % tag, ti[:3])
                         lg = page.evaluate("""() => {
-                          const e = document.querySelector('[data-keep=remit] td.c-src .rmx-srct');
+                          const e = document.querySelector('[data-keep=remit] [data-role=remit-row] [data-role=source]');
+                          const was = e.innerHTML;
                           e.textContent = '示範很長很長很長很長的來源名稱很長很長很長很長';
-                          const cs = getComputedStyle(e);
-                          return { clipped: e.scrollHeight > e.clientHeight + 1, ov: cs.overflow, lines: Math.round(e.clientHeight / parseFloat(cs.lineHeight)), doc: document.documentElement.scrollWidth, win: window.innerWidth };
+                          const r = { clipped: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, doc: document.documentElement.scrollWidth, win: window.innerWidth };
+                          e.innerHTML = was;
+                          return r;
                         }""")
-                        check(lg['clipped'] and lg['ov'] == 'hidden' and lg['lines'] <= 2 and lg['doc'] <= lg['win'], '%s：來源名稱太長 → 最多兩行、超出的截掉（有「…」）、整頁不橫捲' % tag, lg)
-                        page.screenshot(path=os.path.join(OUT, '3_匯款清單_來源欄過長_%d.png' % w))
-                        page.evaluate("() => { document.querySelector('[data-keep=remit] td.c-src .rmx-srct').textContent = '單位請款'; }")
+                        check(not lg['clipped'] and lg['doc'] <= lg['win'], '%s：來源名稱太長 → 換行不截掉、整頁不橫捲' % tag, lg)
                 if w == 1384 and fz == 1:
                     # 1. 待填金額加註
                     k_pend = page.locator(SC + ' [data-role=kpi-pending] .rmx-s').inner_text()
                     k_over = page.locator(SC + ' [data-role=kpi-overdue] .rmx-s').inner_text()
                     k_week = page.locator(SC + ' [data-role=kpi-week] .rmx-s').inner_text()
                     k_paid = page.locator(SC + ' [data-role=kpi-paid] .rmx-s').inner_text()
-                    check('含 1 筆待填金額' in k_pend and '含 1 筆待填金額' in k_week, '摘要格：待出帳、本週要付各加註「含 1 筆待填金額」', [k_pend, k_week])
+                    check('其中 1 筆待填金額' in k_pend and '含 1 筆待填金額' in k_week, '摘要：待出帳大字寫「其中 1 筆待填金額」、本週要付加註「含 1 筆待填金額」', [k_pend, k_week])
                     check('待填' not in k_over and '待填' not in k_paid, '摘要格：已過付款日、已匯款（N＝0）不顯示加註', [k_over, k_paid])
                     segs = {s.get_attribute('data-seg'): s.inner_text().replace('\n', ' ') for s in page.locator(SC + ' [data-role=remit-seg]').all()}
-                    check('含 1 筆待填金額' in segs['week'] and '合計 14,128 元' in segs['week'], '段小計：本週加註「含 1 筆待填金額」，合計仍照舊算（待填金額算 0）', segs['week'])
+                    check('含 1 筆待填金額' in segs['week'] and '14,128' in segs['week'],'段小計：本週加註「含 1 筆待填金額」，合計仍照舊算（待填金額算 0）', segs['week'])
                     check(all('待填金額' not in segs[k] for k in segs if k != 'week'), '段小計：其他段（N＝0）不顯示加註', segs)
                     sumtxt = page.locator(SC + ' [data-role=sum]').inner_text()
                     check('含 1 筆待填金額' in sumtxt, '上方合計文字也加註', sumtxt)
@@ -152,7 +150,7 @@ def remit():
                     page.evaluate('() => window.scrollTo(0, 0)')
                     page.screenshot(path=os.path.join(OUT, '1234_匯款清單_%d.png' % w), full_page=True)
                 if fz == 1 and w in (861, 1100):
-                    page.screenshot(path=os.path.join(OUT, '3_匯款清單_來源欄不隱藏_%d.png' % w), full_page=True)
+                    page.screenshot(path=os.path.join(OUT, '3_匯款清單_來源併請款名稱_%d.png' % w), full_page=True)
                 if fz == 3 and w in (1024, 861):
                     page.screenshot(path=os.path.join(OUT, '3_匯款清單_字體特大_%d.png' % w), full_page=True)
                 if blocked or mock.leaked:

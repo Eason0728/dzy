@@ -51,7 +51,7 @@ async function mount({ reply, list, mobile = false } = {}) {
   const calls = [], toasts = [], dialogs = [], listeners = {};
   const panel = { value: null };
   let lists = 0;
-  const el = { innerHTML: '', sumText: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector(sel) { return sel === '[data-role="sum"]' ? { set textContent(v) { el.sumText = v; } } : null; } };
+  const el = { innerHTML: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector() { return null; } };
   const fresh = (rows) => ({ ok: true, data: { rows: (rows || ROWS).map((r) => ({ ...r })), summary: { pending: 4, paid: 1 }, can_add: true, today: TODAY, month: MONTH } });
   const ctx = { params: {}, fmt: { esc, datetime: String },
     ui: { toast: (m) => toasts.push(m), loading() {}, dialog: (o) => {
@@ -77,7 +77,8 @@ async function mount({ reply, list, mobile = false } = {}) {
     unit: (u) => change({ 'data-role': 'unit' }, { value: u }),
     search: (v) => listeners.input({ target: node({ 'data-role': 'q' }, { value: v, selectionStart: v.length }) }),
     tab: (s) => listeners.click(on('[data-state]', { classList: { contains: () => true }, getAttribute: () => s })),
-    group: (g) => listeners.click(on('[data-group]', node({ 'data-group': g }))),
+    group: (g) => change({ 'data-role': 'group' }, { value: g }),
+    line: () => (/data-role="sum">([^<]*)</.exec(el.innerHTML) || [])[1] || '',
     go: () => listeners.click(on('[data-batch]', {})),
     act: (a, id) => listeners.click(on('[data-act]', node({ 'data-act': a, 'data-id': id }))),
     /** 按「匯出」：有產生檔案回檔案內容，被擋回 null */
@@ -88,7 +89,7 @@ async function mount({ reply, list, mobile = false } = {}) {
     boxes: () => [...el.innerHTML.matchAll(/data-role="pick" data-id="([^"]+)"/g)].map((m) => m[1]),
     has: (a, id) => el.innerHTML.indexOf(`data-act="${a}" data-id="${id}"`) !== -1,
     kpi: (role) => { const m = new RegExp(`data-role="${role}">.*?rmx-v[^"]*">([^<]*)</div><div class="rmx-s">(\\d+) 筆`).exec(el.innerHTML); return m ? `${m[2]}/${m[1]}` : ''; },
-    tabN: () => { const m = />待出帳 (\d+)</.exec(el.innerHTML); return m ? Number(m[1]) : -1; },
+    tabN: () => { const m = />待出帳 <span class="rml-tabn">(\d+)</.exec(el.innerHTML); return m ? Number(m[1]) : -1; },
     unitOpt: () => { const m = /示範甲店｜待出帳 (\d+) 筆/.exec(el.innerHTML); return m ? Number(m[1]) : -1; },
     usum: () => { const m = /data-usum="ua"[^>]*>([^<]*)</.exec(el.innerHTML); return m ? m[1] : ''; },
     marks: () => calls.filter((c) => c[0] === 'apvRemitMark').map((c) => c[1].id)
@@ -106,9 +107,11 @@ for (const [name, later] of [['重讀未完成', held], ['重讀失敗', broken]
     ok(same(idsIn(h.exp()), ['APV-1', 'APV-2', 'APV-3']) && h.kpi('kpi-pending') === '3/777', `${tag}：標記前匯出三筆`, h.kpi('kpi-pending'));
     if (path === '整批') { h.pick('APV-1'); h.pick('APV-2'); h.go(); } else { h.act('mark', 'APV-1'); await wait(); h.act('mark', 'APV-2'); }
     await wait();
-    h.search('範例'); h.search('');   // 用手上的資料重畫（重讀失敗時畫面是錯誤卡）
+    h.search('範例');
+    const searched = h.line();   // 搜尋中才有「目前列出…」那一行，也要扣掉已標記的
+    h.search('');   // 用手上的資料重畫（重讀失敗時畫面是錯誤卡）
     ok(same(h.rows(), ['APV-3:pending']), `${tag}：待出帳清單只剩沒標的`, h.rows());
-    ok(h.kpi('kpi-pending') === '1/444' && h.el.sumText === '待出帳 1 筆，合計 444 元', `${tag}：摘要與合計同步`, [h.kpi('kpi-pending'), h.el.sumText]);
+    ok(h.kpi('kpi-pending') === '1/444' && searched === '目前列出 1 筆，合計 444 元' && h.line() === '', `${tag}：摘要與合計同步`, [h.kpi('kpi-pending'), searched]);
     ok(h.tabN() === 1 && h.unitOpt() === 1, `${tag}：分頁籤與單位選單的筆數同步`, [h.tabN(), h.unitOpt()]);
     ok(same(idsIn(h.exp()), ['APV-3']), `${tag}：匯出不含已標記成功的`, idsIn(csvs[csvs.length - 1]));
     h.group('unit');

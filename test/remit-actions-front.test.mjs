@@ -43,7 +43,7 @@ listeners.click({ target: { closest: (q) => (q === '[data-state]' ? { classList:
 await tick();
 
 const rowHtml = (id) => { const m = new RegExp('<tr data-role="remit-row" data-id="' + id + '"[\\s\\S]*?</tr>').exec(el.innerHTML); return m ? m[0] : ''; };
-const mainOf = (id) => { const m = /<button[^>]*class="btn btn-secondary rmx-main" data-act="([a-z-]+)"/.exec(rowHtml(id)); return m ? m[1] : ''; };
+const mainOf = (id) => { const m = /<button[^>]*class="rml-act rmx-main(?: is-warn)?" data-act="([a-z-]+)"/.exec(rowHtml(id)); return m ? m[1] : ''; };
 const menuOf = (id) => { const m = /<div class="rmx-menu"[\s\S]*?<\/div>/.exec(rowHtml(id)); return m ? [...m[0].matchAll(/data-act="([a-z-]+)"/g)].map((x) => x[1]).join() : ''; };
 const nBtn = (id) => (rowHtml(id).match(/rmx-main/g) || []).length;
 
