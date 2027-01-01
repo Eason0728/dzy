@@ -493,6 +493,7 @@ var APV_COST_TITLES = ['am', 'osv', 'odir', 'rdd', 'hm', 'ceo', 'gm', 'chair'];
 var APV_COST_ALL_UNIT_TITLES = ['hm', 'rdd'];
 var APV_COST_NOPNL_TEXT = '未入損益：歸屬單位沒有損益表對照，代墊款不會自動進損益，請會計手動入帳';
 var APV_COST_NOPNL_TEXT_UNITPAY = '未入損益：歸屬單位沒有損益表對照，這筆請款不會自動進損益，請會計手動入帳';
+var APV_COST_NO_ACCT = 'unit_no_acct';   // 單位請款：選的歸屬單位沒有有效的單位會計（錯誤回應的 reason）
 var APV_BATCH_MAX = 10;   // 單位請款「一次送多張」的上限（同個人代墊畫面的 10 筆）
 
 /** 開關開著、而且推損益的分頁在（沒有它就沒地方放保留列，見 apvPnlHold_） */
@@ -547,6 +548,8 @@ function apvCostUnitsOf_(c, p) {
  * - 再送時沒帶這個欄位（舊畫面還開著）＝沿用原本的，不默默改回自己單位；沿用也要重驗範圍。
  * - 選別的單位：開關要開（沿用原本的不看開關），而且要在 apvCostUnitsOf_ 裡。
  * - 單位請款另外要固定三關開著（沿用原本的也要）：關了之後再送走舊路線、沒有單位會計那一關，不能收一張「歸屬單位會計簽不到」的單。
+ * - 單位請款的歸屬單位此刻要有有效的單位會計（沿用原本的也要；跟第 2 關「沒人就略過」看同一支 apvUnitAcctsNow_）：不然會計關略過、只剩兩關。
+ *   回 error:'bad_request'＋reason:'unit_no_acct'（沿用 bad_request，畫面才知道「確定沒收到」）。送出之後會計才停用、離職的不在這裡管，照略過的規則走。
  */
 function apvCostUnitCheck_(c, raw, existing, type) {
   var prior = existing ? apvCostUnitRaw_(existing) : '';
@@ -560,6 +563,9 @@ function apvCostUnitCheck_(c, raw, existing, type) {
   if (apvCostUnitsOf_(c, c.me).indexOf(unit) === -1) {
     var u = c.org.unit.hasOwnProperty(unit) ? c.org.unit[unit] : null;
     return apvFail_('bad_request', (u ? '「' + u.name + '」' : '選的單位') + '不在你負責的範圍，請重新選費用歸屬單位');
+  }
+  if (type === 'unitpay' && !apvUnitAcctsNow_(c, unit).length) {
+    return Object.assign(apvFail_('bad_request', apvBrandUnitLabel_(c, unit) + '還沒設單位會計，不能把費用算在這個單位。請改選單位，或先到匯款清單的單位會計設定。'), { reason: APV_COST_NO_ACCT, unit: unit });
   }
   return { ok: true, unit: unit };
 }
@@ -588,7 +594,7 @@ function apvBatchCheck_(c, batch) {
 /**
  * action apvCostUnits：送單畫面用（純讀取）。{on, own, units:[{unit, unit_name, brand_name, pnl}], unitpay}；units 不含自己單位，空＝畫面不出現這個欄位。pnl:false＝那個單位沒有損益表。
  * unitpay＝單位請款的能力旗標（2027-01-02）；舊後端沒有這個鍵，畫面沒看到就整組不顯示，不會把歸屬單位送給不認得的後端：
- *   cost_unit：這個人現在送單位請款可以選 units 裡的單位；batch_max：一次最多幾張（1＝不能一次送多張）；custom_category：收自訂類別；
+ *   cost_unit：這個人現在送單位請款可以選 units 裡的單位（no_acct 列到的除外）；no_acct：units 裡目前沒有有效單位會計、不能選的代碼；batch_max：一次最多幾張（1＝不能一次送多張）；custom_category：收自訂類別；
  *   dup_check：「同一個 client_id、內容不同」會擋（APV_DUP_CHECK_TYPES 有列 unitpay）。只有 true，逾時後的表單才可以放寬成繼續改。
  */
 function handleApvCostUnits_(token) {
@@ -601,7 +607,7 @@ function handleApvCostUnits_(token) {
   var units = on ? apvCostUnitsOf_(c, c.me).map(view) : [];
   var upCost = units.length > 0 && apvUnitpayCostOn_();
   return { ok: true, data: { on: on, own: view(c.me.unit), units: units,
-    unitpay: { cost_unit: upCost, batch_max: upCost ? APV_BATCH_MAX : 1, custom_category: true, dup_check: apvDupOn_('unitpay') } } };
+    unitpay: { cost_unit: upCost, no_acct: upCost ? units.map(function (u) { return u.unit; }).filter(function (u) { return !apvUnitAcctsNow_(c, u).length; }) : [], batch_max: upCost ? APV_BATCH_MAX : 1, custom_category: true, dup_check: apvDupOn_('unitpay') } } };
 }
 
 /** 月底清單明細用：各版次凍結的歸屬單位 {'單號#版次': 單位代碼}（只有帶歸屬單位的版次） */
