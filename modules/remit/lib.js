@@ -231,8 +231,8 @@ export function checkPaidDate(date, today) {
 }
 
 // ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──
-/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。marked＝剛標記成功、清單還沒重讀到（畫面自己記的，重讀到新資料就沒了） */
-export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.marked; }
+/** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。unsure＝送過標記但結果不明、清單還沒重讀到（畫面自己掛的） */
+export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.unsure; }
 // apvRemitMark 兩條路徑（Approvals.gs handleApvRemitMark_、apvExtraMark_）在寫入前擋下時回的代碼；unauthorized 另外算
 const MARK_REJECTED = ['conflict', 'forbidden', 'not_found', 'bad_request', 'need_amount', 'not_inited'];
 /**
