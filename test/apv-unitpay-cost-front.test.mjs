@@ -320,6 +320,25 @@ await section(3, '沒設單位會計的別單位不能選；後端以此拒絕�
   }
 });
 
+// ===== 3c =====
+await section(3, '逾時（沒到後端）後重送才被拒：解鎖、內容保留、可改選', async () => {
+  const w = world();
+  const s = await open(w, 'unitpay');
+  await fill(s, { cost: 'mzt-lzl', cat: '__new', note: '招牌清洗' });
+  w.plan.push('drop');
+  await s.send();
+  ok(!s.q(F.amount) && s.rows()[0].getAttribute('data-status') === 'unsure', '結果不明：鎖住');
+  w.setAcct('mzt-lzl', []);
+  await s.send();
+  ok(w.got[0].error === 'bad_request' && w.got[0].data.reason === 'unit_no_acct' && w.forms().length === 0, '後端明確拒絕、沒有留單', w.got[0]);
+  ok(!!s.q(F.amount) && s.q(F.amount).value === '1200' && s.q(F.note).value === '招牌清洗' && /還沒設單位會計/.test(s.msg()), '回一般表單、內容保留、原文顯示', s.msg());
+  s.set(F.cost, 'mzt-js');
+  await s.photo();
+  await s.send();
+  ok(w.forms().length === 1 && w.body(w.forms()[0].id).cost_unit === 'mzt-js', '改選後送出一張', w.forms().length);
+  s.stop();
+});
+
 // ===== 4 =====
 await section(4, '回應的 cost_unit 跟選的不一樣：明確警告附單號，不顯示已送出', async () => {
   for (const [name, patch] of [['沒回', (d) => { delete d.cost_unit; }], ['回別的單位', (d) => { d.cost_unit = 'mzt-lzl'; }]]) {
@@ -559,6 +578,24 @@ await section(7, '退回再送：原歸屬單位已經沒會計，能改選或�
   r.set(F.cost, 'mzt-hq');
   await r.send();
   ok(w.sent.length === 1 && w.sent[0].body.cost_unit === 'mzt-hq' && !w.body(id).cost_unit && sentOk(w).length === 1, '改回自己單位送出', w.sent[0]);
+});
+
+// ===== 7c =====
+await section(7, '退回再送：換裝置（本機沒記過自訂類別）也把原單的名稱帶回並送出', async () => {
+  const w = world();
+  const s = await open(w, 'unitpay');
+  await fill(s, { cat: '__new', note: '招牌清洗' });
+  await s.send();
+  s.stop();
+  const id = w.got[0].data.id;
+  ok(decide(w.app, 'DZY924', id, 'reject', '測試退回').ok, '退回');
+  mem.clear();
+  w.sent.length = 0; w.toasts.length = 0;
+  const r = await open(w, 'unitpay', { resubmit: id });
+  ok(r.q(F.cat).value === '__new' && r.q(F.note).value === '招牌清洗' && !r.q('[data-role="cat-new"]').hidden, '表單帶回自訂名稱', [r.q(F.cat).value]);
+  r.set(F.amount, '1300');
+  await r.send();
+  ok(w.sent[0].body.category === 'other' && w.sent[0].body.category_note === '招牌清洗' && w.body(id).category_note === '招牌清洗' && sentOk(w).length === 1, '送出帶 category_note、後端沒洗掉', w.sent[0] && w.sent[0].body);
 });
 
 // ===== 8 =====

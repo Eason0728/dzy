@@ -115,6 +115,7 @@ export function classify(res, wasUnsure) {
   const status = res && res.status;
   if (code === 'unauthorized' || status === 401) return 'auth';
   if (code === DUP_CODE) return 'conflict';
+  if (res && (res.reason || (res.data && res.data.reason)) === 'unit_no_acct') return 'failed';   // 明確拒絕、沒有留單：結果不明的那筆也解鎖、可改選單位
   if (NOT_RECEIVED.indexOf(code) !== -1) return 'failed';
   if (code === 'busy' || code === 'forbidden' || REFUSED_STATUS.indexOf(status) !== -1) return wasUnsure ? 'unsure' : 'failed';
   return 'unsure';
