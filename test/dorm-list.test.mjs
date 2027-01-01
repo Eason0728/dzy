@@ -416,7 +416,7 @@ await at('摘要與篩選：在住人數、30 天內到期、本月租金合計�
   assert.ok(sum.includes('2<small>人</small>') && sum.includes('1<small>份</small>') && sum.includes('$5,000'), '摘要：' + sum);
   assert.ok(sum.includes('30 天內到期') && !sum.includes('空床'), 'rooms 讀不到就不顯示空床：' + sum);
   assert.ok(findDescendant(allByDataAttr(root, 'data-id', 'C0001')[0], (n) => n.classList && n.classList.contains('dorm-due-soon')), '10 天後到期要有黃色標籤');
-  assert.ok(findByText(allByDataAttr(root, 'data-id', 'C0001')[0], '到期前要續約或點交'));
+  assert.ok(findByText(allByDataAttr(root, 'data-id', 'C0001')[0], '不退租就自動轉月租'));
 
   const input = findDescendant(root, (n) => n.tagName === 'INPUT');
   input.value = '3樓1號房'.replace('3樓', '三樓');
@@ -802,6 +802,86 @@ await at('index.js：onRoute 切分頁——同一次 mount 內從 list 切到 c
   assert.ok(findByText(root, '建立合約單'), '切到 create 後應該顯示建單畫面');
 
   unmount();
+});
+
+// ============================================================
+// K. 到期提示：月租制（不定期）、已期滿、快到期，清單／alerts／badge／摘要同一套規則
+// ============================================================
+
+const FLAG = '已通知終止 2026-08-10';
+
+function expiryContracts() {
+  const mk = (id, name, days, extra) => makeContract(Object.assign(
+    { contract_id: id, name, term_end: farFutureDateStr(days) }, extra));
+  return [
+    mk('M1', '月租', -40, { term_no: '不定期' }),
+    mk('M2', '月租終止', -50, { term_no: '不定期', terminate_flag: FLAG }),
+    mk('M3', '月租未來', 10, { term_no: '不定期（月租）' }),
+    mk('E1', '期滿', -3),
+    mk('E2', '過期終止', -5, { terminate_flag: FLAG }),
+    mk('S0', '今天', 0),
+    mk('S1', '快到', 12),
+    mk('S2', '快到終止', 20, { terminate_flag: FLAG }),
+    mk('F1', '還久', 100),
+    mk('R1', '退宿', -10, { status: '已退宿', terminate_flag: FLAG })
+  ];
+}
+
+async function mountExpiry() {
+  const root = new FakeElement('div');
+  const contracts = expiryContracts();
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const unmount = mountList(root, ctx);
+  await flush();
+  const row = (id) => allByDataAttr(root, 'data-id', id)[0];
+  const left = (id) => allByClass(row(id), 'dl-c-left')[0];
+  const parts = (id) => left(id).children.map((n) => [n.className, textOf(n)]);
+  return { root, unmount, row, left, parts };
+}
+
+await at('清單「剩下」欄：月租制只顯示中性標籤，不出現已過期／續約；有終止旗標提醒開點交單並保留原文', async () => {
+  const { unmount, parts, left } = await mountExpiry();
+  assert.deepEqual(parts('M1'), [['tag', '月租制']]);
+  assert.deepEqual(parts('M2'), [['tag', '月租制'], ['dl-sub', '搬走時開點交單'], ['dl-sub', FLAG]]);
+  assert.deepEqual(parts('M3'), [['tag', '月租制']], 'term_end 落在未來的不定期也一樣');
+  for (const id of ['M1', 'M2', 'M3']) assert.ok(!/已過期|續約|剩 /.test(textOf(left(id))), id + '：' + textOf(left(id)));
+  unmount();
+});
+
+await at('清單「剩下」欄：非不定期的已期滿／已過期／快到期／還久', async () => {
+  const { unmount, parts } = await mountExpiry();
+  assert.deepEqual(parts('E1'), [['tag tag-warn', '已期滿'], ['dl-sub', '系統會自動轉月租']]);
+  assert.deepEqual(parts('E2'), [['tag tag-danger', '已過期 5 天'], ['dl-sub', '請開點交單'], ['dl-sub', FLAG]]);
+  assert.deepEqual(parts('S0'), [['tag tag-warn dorm-due-soon', '今天到期'], ['dl-sub', '不退租就自動轉月租']]);
+  assert.deepEqual(parts('S1'), [['tag tag-warn dorm-due-soon', '剩 12 天'], ['dl-sub', '不退租就自動轉月租']]);
+  assert.deepEqual(parts('S2'), [['tag tag-warn dorm-due-soon', '剩 20 天'], ['dl-sub', '到期請開點交單'], ['dl-sub', FLAG]]);
+  assert.deepEqual(parts('F1'), [['', '剩 100 天']]);
+  unmount();
+});
+
+await at('摘要與 badge：30 天內到期不算不定期的合約', async () => {
+  const { root, unmount } = await mountExpiry();
+  const sum = textOf(allByDataAttr(root, 'data-role', 'dorm-summary')[0]);
+  assert.ok(sum.includes('30 天內到期3<small>份</small>'), 'S0／S1／S2 共 3 份：' + sum);
+  unmount();
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+  assert.equal(await dormIndex.badge(ctx), 3);
+});
+
+await at('alerts：各分支的等級與文字；不定期沒終止的不列、不出現續約', async () => {
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+  const rows = await dormIndex.alerts(ctx);
+  const md = (days) => { const d = farFutureDateStr(days); return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); };
+  const row = (level, name, msg) => ({ level, text: name + '（二樓單人房）：' + msg, view: 'list' });
+  assert.deepEqual(rows, [
+    row('warn', '月租終止', '已通知終止，搬走時開點交單'),
+    row('error', '過期終止', '合約 ' + md(-5) + ' 已到期，請開點交單'),
+    row('warn', '期滿', '合約 ' + md(-3) + ' 已期滿，系統會自動轉月租'),
+    row('warn', '今天', '合約 ' + md(0) + ' 到期，不退租就自動轉月租'),
+    row('warn', '快到', '合約 ' + md(12) + ' 到期，不退租就自動轉月租'),
+    row('warn', '快到終止', '合約 ' + md(20) + ' 到期，到期請開點交單')
+  ]);
+  assert.ok(!rows.some((r) => /續約|還是在住/.test(r.text)));
 });
 
 // ============================================================
