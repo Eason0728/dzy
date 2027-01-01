@@ -79,13 +79,17 @@ export function entryBody(e, opts = {}) {
 }
 
 function unitBody(e, opts) {
+  // 費用日期：結果不明的那筆內容鎖住改不了，舊畫面存的快照沒有這項也要能再問
+  if (e.status !== 'unsure' && !e.spend_date) return { error: '請選費用日期' };
   if (!e.pay_date) return { error: '請選希望付款日' };
   if (!checkExpenseAmount(e.amount)) return { error: '金額要是 1 以上的整數元' };
   const vendor = String(e.vendor_name || '').trim().replace(/\s+/g, ' ');
   if (!vendor) return { error: '請填廠商名稱' };
   if (!String(e.desc || '').trim()) return { error: '請填說明' };
   if (e.status !== 'unsure' && !opts.fileCount) return { error: '單位請款至少要附一張單據照片' };
-  return { body: { category: e.category, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor } };
+  const body = { category: e.category, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor };
+  if (e.spend_date) body.spend_date = e.spend_date;   // 鍵的順序跟 views/submit.js 的 build() 一樣（內容指紋看順序）
+  return { body };
 }
 
 /** 一筆的 apvSubmit 內容。沒有照片可帶（重新整理後再問）時，附上那次送的檔號給後端比對 */

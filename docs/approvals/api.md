@@ -54,6 +54,7 @@ ThrRow = { seq, max:number|null, store_role, hq_role }
 purchase:  {items:[{name,qty,unit,price}], vendor?, purpose, need_date:'YYYY-MM-DD'}
 expense:   {spend_date, category:'repair'|'food'|'misc'|'transport'|'supplies'|'other', amount, desc,
             payee:'self'|'vendor', vendor_name?, purchase_id?}
+unitpay:   {pay_date, spend_date?, category, amount, desc, vendor_name}   // spend_date＝費用日期（2027-01-01）；畫面必填、後端選填；沒帶就不存
 personnel: {kind:'leave'|'transfer'|'raise', effective, from:{unit,title,pay?}, to:{unit?,title?,pay?}, reason,
             sign_file?, paper_files?:[id]}
             // 離職：對象已開通 → 只能本人線上簽名，帶 paper_files 回 bad_request「對象已開通帳號，請改用線上簽名」；對象未開通 → 附 1～2 張紙本簽名照

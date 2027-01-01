@@ -133,6 +133,7 @@ function archiveMain() {
     for (const type of ['advance', 'unitpay', 'expense', 'purchase', 'personnel']) {
       for (const status of ['signing', 'handling', 'exception', 'rejected', 'done']) {
         const f = base(type, status, status === 'rejected' ? { reject_note: '收據不清楚' } : {});
+        if (type === 'unitpay') delete f.body.spend_date;   // 舊的單位請款沒有費用日期（後端當時不收）；有這欄的是 2027-01-01 之後的單
         for (const scope of ['sign', 'handle', 'mine', 'all']) { m++; if (oc.cardHtml(f, scope, esc, fmt) === cards.cardHtml(f, scope, esc, fmt)) n++; }
         // 2026-12-15：離職單的日期欄標「最後上班日」（其餘逐字相同）→ 舊版 HTML 的離職單把「生效日」換成「最後上班日」再比
         const oldDetail = oc.detailHtml({ form: f, events: [{ at: 1, actor: { name: '甲' }, action: 'approve', note: 'n' }] }, esc, fmt);
