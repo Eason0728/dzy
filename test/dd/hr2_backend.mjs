@@ -761,6 +761,8 @@ function run() {
     // 2026-11-04：在門市／央廚打卡一律由打卡單位店長核（不管本人職稱）；總部打卡（沒有 store 單位）照原身分，那邊沒人是規格
     const store = x.clock; const units = O.storeUnits[store] || [];
     if (!units.length) return;
+    // 例外（docs/att-support/spec.md §7）：打卡店單位不在試點時，非支援帳號照原身分核，不走打卡店店長（支援帳號此時不在任何人的名單，含 admin）
+    if (!inter(units, W.pilot)) return;
     // 非支援帳號：只有「本人單位」的在職店長／廠長（身分有效）或兼任本單位的人；支援帳號：打卡店任一單位的店長／兼任者
     const support = units.length && units.indexOf(t.unit) === -1;
     const headUnits = support ? units : [t.unit];
@@ -920,7 +922,9 @@ function run() {
       g.att.view_people.forEach((x) => {
         const units = O.storeUnits[x.clock] || [];
         const owner = byEmp[x.sub];
-        const okRow = inter(units, myUnits) || inter(units, exV) || (owner && myUnits.indexOf(owner.unit) !== -1) || (owner && O.approver(p, Object.assign({}, owner, { duty_units: O.dutyOf(owner) }), 'req'))
+        // att.extra 例外（docs/org/spec.md §15.1：本單位要考勤的人、不含自己；docs/att-support/spec.md §1：被核者單位＝我的單位）
+        const viaExtra = !!owner && perms.indexOf('att.extra') !== -1 && !!p.unit && !!O.eff(owner) && O.eff(owner).unit === p.unit;
+        const okRow = viaExtra || inter(units, myUnits) || inter(units, exV) || (owner && myUnits.indexOf(owner.unit) !== -1) || (owner && O.approver(p, Object.assign({}, owner, { duty_units: O.dutyOf(owner) }), 'req'))
           || (owner && O.actingOf(p).indexOf(owner.unit) !== -1);   // 兼任店長＝原單位主管：對支援帳號只看
         ok(okRow, `${p.emp}（督導）看到非負責區的帳號 ${x.clock}:${x.sub}`, { x, myUnits });
       });
