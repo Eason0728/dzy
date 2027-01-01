@@ -475,8 +475,7 @@ export function mountList(el, ctx) {
   /** 一個動作代號 → 做那件事（桌面按鈕、「⋯」選單、手機面板共用這一條，送出的請求與確認步驟都在各自的函式裡，跟以前一樣） */
   function runAct(a, r) {
     if (sending && a !== 'detail') { ctx.ui.toast('正在批次標記，請等結果出來', 'warn'); return; }
-    const now = findRow(r.id);   // 手機面板可能是標記成功前開的：看手上最新的那一列
-    const seen = a === 'mark' && local.get(r.id);
+    const seen = a === 'mark' && local.get(r.id);   // 手機面板可能是標記前開的（手上是舊的那一列）：看本地記的結果
     if (seen) { ctx.ui.toast(seen.kind === 'ok' ? '這筆剛標記過，清單更新中' : '這筆不確定有沒有標記成功，請先重新載入清單', 'warn'); return; }
     if (a === 'mark') onMark(r);
     else if (a === 'unmark') onUnmark(r);
