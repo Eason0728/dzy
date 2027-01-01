@@ -83,12 +83,12 @@ const routeWait = () => sleep(520);   // 路線預告有 450ms 延遲
 const TIMEOUT = { ok: false, error: '請求逾時，請稍後再試' };
 const UID = 'u-upf';
 
-// ── 假的組織：DZY930 墨竹亭區督導（自己單位 mzt-hq，可選金山、六張犁）；金山會計 DZY928，六張犁沒設會計 ──
+// ── 假的組織：DZY930 墨竹亭區督導（自己單位 mzt-hq，可選金山、六張犁）；金山會計 DZY928、六張犁會計 DZY929（world({noLzl}) 不設）──
 const ADD = [
   ['DZY928', '測試尾', 'remit', 'dzy-hq', 'fin', 'hs'], ['DZY929', '測試箕', 'remit', 'dzy-hq', 'fin', 'hs'],
   ['DZY930', '測試斗', 'staff', 'mzt-hq', '', 'osv'], ['DZY937', '測試奎', 'staff', 'mzt-js', '', 'sm']
 ];
-const ACCTS = { 'mzt-hq': ['DZY909'], 'mzt-js': ['DZY928'], 'dzy-hq': ['DZY909'], 'mala-gf': ['DZY929'] };
+const ACCTS = { 'mzt-hq': ['DZY909'], 'mzt-js': ['DZY928'], 'mzt-lzl': ['DZY929'], 'dzy-hq': ['DZY909'], 'mala-gf': ['DZY929'] };
 const MANAGER = 'DZY930';
 
 /** 一個「瀏覽器」。plan 每一項對應一次 apvSubmit：'ok'｜'lost'（後端收下、回應丟掉）｜'drop'（沒到後端）｜函式（改回應）｜直接給回應物件 */
@@ -99,10 +99,11 @@ function world(opts = {}) {
   app.props.APV_ADV_COST_UNIT_ON = '1';
   app.props.APV_UNITPAY_V2_ON = '1';
   if (opts.dup) app.props.APV_DUP_CHECK_TYPES = opts.dup;
-  Object.keys(ACCTS).forEach((u) => { app.now += 1000; const r = post(app, 'admin', 'apvAcctSave', { unit: u, emps: ACCTS[u], expected_updated_at: 0 }); if (!r.ok) throw new Error(J(r)); });
+  Object.keys(ACCTS).filter((u) => !(opts.noLzl && u === 'mzt-lzl') && !(opts.noOwn && u === 'mzt-hq')).forEach((u) => { app.now += 1000; const r = post(app, 'admin', 'apvAcctSave', { unit: u, emps: ACCTS[u], expected_updated_at: 0 }); if (!r.ok) throw new Error(J(r)); });
   const who = opts.who || MANAGER;
   const w = { app, who, mount: opts.front || NEW_FRONT.mountSubmit, plan: [], sent: [], got: [], previews: [], toasts: [], navs: [], dialogs: [], answers: [] };
   w.forms = () => rowsOf(app, 'apv_forms');
+  w.setAcct = (unit, emps) => { const cur = rowsOf(app, 'apv_accountants').find((r) => r.unit === unit); app.now += 1000; const r = post(app, 'admin', 'apvAcctSave', { unit, emps, expected_updated_at: cur ? Number(cur.updated_at) : 0 }); if (!r.ok) throw new Error(J(r)); };
   w.body = (id) => JSON.parse(w.forms().find((f) => f.id === id).body_json);
   let n = 0;
   globalThis.fetch = async (url, init) => ({ json: async () => {
@@ -242,15 +243,81 @@ await section(3, '選別的單位：預告寫出第 2 關是哪個單位的會�
   await routeWait();
   ok(/金山 單位會計/.test(s.route()) && /測試尾/.test(s.route()), '選金山：預告寫「金山 單位會計」與會計姓名', s.route());
   ok(w.previews[w.previews.length - 1].cost_unit === 'mzt-js', '預告帶 cost_unit');
-  s.set(F.cost, 'mzt-lzl');
-  await routeWait();
-  ok(/六張犁 單位會計/.test(s.route()) && /費用歸屬單位沒有設定單位會計，直接到財務部主管/.test(s.route()), '沒設會計的單位：講明略過', s.route());
-  s.set(F.cost, 'mzt-js');
-  await routeWait();
   await s.send();
   ok(/費用歸屬單位：墨竹亭.*金山/.test(dlg(w).text) && /金山 單位會計/.test(dlg(w).text), '確認框寫歸屬單位與第 2 關', dlg(w).text);
   ok(w.sent[0].body.cost_unit === 'mzt-js' && !('batch' in w.sent[0]), '單張：帶 cost_unit、不帶 batch', w.sent[0]);
   ok(w.got[0].data.cost_unit === 'mzt-js' && sentOk(w).length === 1 && !w.dialogs.some((d) => d.title === '要請你處理'), '回應相符：顯示已送出');
+});
+
+// ===== 3b =====
+await section(3, '沒設單位會計的別單位不能選；後端以此拒絕時原文顯示、內容保留、可改選', async () => {
+  const LZL = /台北六張犁還沒設單位會計，不能把費用算在這個單位/;
+  const opt = (s, v) => s.q(F.cost).querySelectorAll('option').find((o) => o.getAttribute('value') === v);
+  {
+    const w = world({ noLzl: true, noOwn: true });
+    const s = await open(w, 'unitpay');
+    ok(opt(s, 'mzt-lzl').hasAttribute('disabled') && /還沒設單位會計/.test(opt(s, 'mzt-lzl').textContent), '六張犁列出但不能選、旁邊寫原因');
+    ok(!opt(s, 'mzt-js').hasAttribute('disabled') && !opt(s, 'mzt-hq').hasAttribute('disabled'), '有會計的、自己單位照常可選');
+    await fill(s);
+    await routeWait();
+    ok(/沒有設定單位會計，直接到財務部主管/.test(s.route()) && !/費用歸屬單位沒有/.test(s.route()), '自己單位沒會計：照舊提示略過', s.route());
+    s.stop();
+    await s.tab('advance');
+    const a = await open(w, 'advance');
+    await tick();
+    ok(a.q('[data-field="cost_unit"]') && !a.q('[data-field="cost_unit"]').querySelectorAll('option').some((o) => o.hasAttribute('disabled')), '個人代墊的選單不受影響');
+    a.stop();
+  }
+  {   // 畫面開著時會計被拿掉：預告、送出都原文顯示，內容保留，改選可送
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await fill(s);
+    w.setAcct('mzt-lzl', []);
+    s.set(F.cost, 'mzt-lzl');
+    await routeWait();
+    ok(LZL.test(s.route()), '預告被拒：路線卡顯示後端原文', s.route());
+    await s.send();
+    ok(LZL.test(s.msg()) && w.sent.length === 0 && s.q(F.vendor).value === '範例冷凍行' && s.q(F.amount).value === '1200', '按送出：原文顯示、內容保留、沒送單', s.msg());
+    s.set(F.cost, 'mzt-js');
+    await s.send();
+    ok(w.forms().length === 1 && w.body(w.forms()[0].id).cost_unit === 'mzt-js' && sentOk(w).length === 1, '改選後送出成功');
+    s.stop();
+  }
+  {   // 預告過了、送出才被拒
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await fill(s, { cost: 'mzt-lzl' });
+    w.plan.push((real) => { w.setAcct('mzt-lzl', []); return real(); });
+    await s.send();
+    ok(w.got[0].error === 'bad_request' && LZL.test(s.msg()) && !!s.q(F.amount) && s.q(F.amount).value === '1200' && w.forms().length === 0, '送出被拒：原文顯示、表單仍可改（不鎖住）', [w.got[0], s.msg()]);
+    s.set(F.cost, 'mzt-js');
+    await s.send();
+    ok(w.forms().length === 1 && sentOk(w).length === 1, '改選後送出成功');
+    s.stop();
+  }
+  {   // 多張：其中一張被拒，其他照送
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await s.add(); await s.add();
+    await fillRow(s, 0, { cost_unit: 'mzt-js' }); await fillRow(s, 1, { cost_unit: 'mzt-lzl' }); await fillRow(s, 2);
+    w.plan.push('ok', (real) => { w.setAcct('mzt-lzl', []); return real(); });
+    await s.send();
+    ok(w.forms().length === 2 && s.rows()[1].getAttribute('data-status') === 'failed' && LZL.test(s.rows()[1].textContent) && !!s.rows()[1].querySelector('[data-bf="cost_unit"]'), '只有第 2 張沒送出、原文顯示、可改', s.rows()[1].textContent);
+    s.set(s.rows()[1].querySelector('[data-bf="cost_unit"]'), 'mzt-js');
+    await s.send();
+    ok(w.forms().length === 3 && eq(w.sent[w.sent.length - 1].batch, { n: 3, i: 2 }), '改選後只補第 2 張', w.forms().length);
+    s.stop();
+  }
+  {   // 送出前預告就被拒（會計在確認前被拿掉）：指出第幾張、一張都不送
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await s.add();
+    await fillRow(s, 0, { cost_unit: 'mzt-js' }); await fillRow(s, 1, { cost_unit: 'mzt-lzl' });
+    w.setAcct('mzt-lzl', []);
+    await s.send();
+    ok(w.sent.length === 0 && /^第 2 筆：/.test(s.msg()) && LZL.test(s.msg()) && s.rows()[1].querySelector('[data-bf="amount"]').value === '1001', '指出第 2 筆、內容保留', s.msg());
+    s.stop();
+  }
 });
 
 // ===== 4 =====
@@ -470,6 +537,28 @@ await section(7, '退回再送：歸屬單位四種情況、欄位填回', async
     await s.send();
     ok(w.sent[w.sent.length - 1].body.cost_unit === 'mzt-hq' && !w.body(id).cost_unit && sentOk(w).length === 1, '改回自己單位送出成功');
   }
+});
+
+// ===== 7b =====
+await section(7, '退回再送：原歸屬單位已經沒會計，能改選或改回自己', async () => {
+  const w = world();
+  const s = await open(w, 'unitpay');
+  await fill(s, { cost: 'mzt-lzl' });
+  await s.send();
+  s.stop();
+  const id = w.got[0].data.id;
+  ok(decide(w.app, 'DZY924', id, 'reject', '測試退回').ok, '退回');
+  w.setAcct('mzt-lzl', []);
+  w.sent.length = 0; w.toasts.length = 0; w.dialogs.length = 0;
+  const r = await open(w, 'unitpay', { resubmit: id });
+  await routeWait();
+  const cur = r.q(F.cost).querySelectorAll('option').find((o) => o.getAttribute('value') === 'mzt-lzl');
+  ok(r.q(F.cost).value === 'mzt-lzl' && cur.hasAttribute('disabled') && /還沒設單位會計/.test(cur.textContent), '原單的單位填回並標明', cur.textContent);
+  await r.send();
+  ok(/台北六張犁還沒設單位會計/.test(r.msg()) && w.sent.length === 0 && sentOk(w).length === 0 && r.q(F.amount).value === '1200', '沒改就送：原文顯示、內容保留', r.msg());
+  r.set(F.cost, 'mzt-hq');
+  await r.send();
+  ok(w.sent.length === 1 && w.sent[0].body.cost_unit === 'mzt-hq' && !w.body(id).cost_unit && sentOk(w).length === 1, '改回自己單位送出', w.sent[0]);
 });
 
 // ===== 8 =====

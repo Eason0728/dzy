@@ -1240,7 +1240,7 @@ export function mountSubmit(el, ctx) {
       const pv = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);   // 差旅單的路線跟著試算一起回來
       if (!alive) return;
       // 單位請款退回再送、沿用原單的歸屬單位：預告不收（例如開關關了）不代表不能再送，照送、收不收由後端決定
-      const blind = type === 'unitpay' && !!resub && !!b.cost && !('cost_unit' in b.payload.body) && !noAcct(b.cost) && !!pv && !pv.ok && pv.error === 'bad_request';
+      const blind = type === 'unitpay' && !!resub && !!b.cost && !('cost_unit' in b.payload.body) && !noAcct(b.cost) && !!pv && !pv.ok && pv.error === 'bad_request' && !(pv.data && pv.data.reason === 'unit_no_acct');
       if (!blind && (!pv || !pv.ok)) { msg.textContent = errText(pv); ctx.ui.toast(errText(pv), 'danger'); return; }
       const amountLine = b.amount !== undefined ? `<p>金額 NT$ ${esc(money(b.amount))}</p>` : '';
       const other = type === 'advance' ? otherUnit(b.payload.body.cost_unit) : b.cost || '';
