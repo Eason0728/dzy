@@ -3060,6 +3060,7 @@ function handleSvcDirectory_(payload) {
   var got = payload && typeof payload.svc_key === 'string' ? payload.svc_key : '';
   if (!want || !got || !authSafeEqual_(got, want)) return clkErr_('unauthorized', CLK_MSG.UNAUTHORIZED);
   if (!stfSheetsReady_()) return { ok: true, data: [], total: 0, generated_at: clkNowText_(new Date()) };
+  var today = clkTodayOf_(new Date());
   var org = stfReadOrg_();
   var maps = clkSheetsReady_() ? clkMaps_().filter(function (m) { return m.state === 'confirmed'; }) : [];
   var data = clkStaffAll_().map(function (s) {
@@ -3067,7 +3068,7 @@ function handleSvcDirectory_(payload) {
     return {
       emp_no: s.emp, name: clkStaffName_(s), unit: unit, unit_name: org.unit[unit] ? org.unit[unit].name : '',
       title: stfStr_(s.values[STF_COL.title]),   // 職稱代碼（2026-10-25）：佈告欄依職稱決定總監級以上看得到全部品牌
-      active: clkStaffStatus_(s) !== 'disabled',
+      active: clkStaffStatus_(s) !== 'disabled' && !(s.last && s.last <= today),   // 離職日 ≤ 今天視同停用（同 clkLeaveBlocks_），不等每晚 00:10 停用
       clocks: maps.filter(function (m) { return m.emp_no === s.emp; }).map(function (m) { return { store_code: m.store_code, emp_id: m.emp_id, role: m.role }; })
     };
   });

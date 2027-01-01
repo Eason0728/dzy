@@ -979,6 +979,11 @@ const FAKE_LINK_KEY = 'FAKELINKKEY-0000-ZZZ';
   ok(px.title === 'pt' && dir.data.find((p) => p.emp_no === mgrGF.emp).title === 'sm', 'B8 ★回職稱代碼 title（佈告欄依職稱決定看得到哪些品牌，2026-10-25）', px);
   const dirText = JSON.stringify(dir);
   ok(dirText.indexOf('0911222333') === -1 && dirText.indexOf('1995-05-05') === -1 && dirText.indexOf('測試路') === -1 && !/phone|birthday|address|password|hash|salt/.test(dirText), 'B8 ★svcDirectory 無手機、生日、地址（欄位與值都沒有）');
+  const dirAct = () => dirReq({ svc_key: 'fake-bulletin-key-0001' }).data.find((p) => p.emp_no === x.emp).active;
+  [[1, true], [0, false], [-3, false]].forEach(([n, want]) => {
+    const lv = post(sb, 'staffLeave', { emp_no: x.emp, last_day: dayT(n) }, tok);
+    ok(lv.ok && dirAct() === want, 'B8 ★登記離職日（今天 ' + n + ' 天）、每晚停用還沒跑 → svcDirectory active＝' + want, lv);
+  });
   post(sb, 'staffSetActive', { emp_no: x.emp, active: false }, tok);
   ok(dirReq({ svc_key: 'fake-bulletin-key-0001' }).data.find((p) => p.emp_no === x.emp).active === false, 'B8 停用的人 active＝false');
   ok(post(sb, 'svcDirectory', { svc_key: ['fake-bulletin-key-0001'] }).code === 'unauthorized', 'B8 金鑰型別不對也拒');
