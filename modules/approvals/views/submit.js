@@ -47,11 +47,6 @@ const AGAIN_HINT = { advance: '照片要重新附', unitpay: '單據要重新附
 
 function store() { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } }
 
-/** 這個帳號一定送不了單（不是同仁角色、帳號也不是 DZY 編號）→「送出」停用；能不能送仍由後端判斷 */
-export function cannotSend(user) {
-  return !!(user && user.role && user.role !== 'staff' && !/^DZY\d+$/i.test(String(user.username || '')));
-}
-
 export function mountSubmit(el, ctx) {
   ensureSubmitStyle();
   const esc = ctx.fmt.esc;
@@ -60,9 +55,9 @@ export function mountSubmit(el, ctx) {
   let type = 'advance';
   let vendorNames = null;   // 單位請款的廠商名稱建議（apvVendorNames，只讀一次）
   // 送單、上傳收據都要同仁帳號（後端 c.me.opened）；系統帳號（admin 等）先講清楚，免得收據上傳被當成登入過期（2026-11-02）
-  const sysAcct = !!(ctx.user && ctx.user.role && ctx.user.role !== 'staff');
-  // 系統帳號的「送出」直接停用（2026-12-30）；帳號是 DZY 編號的管理角色本人仍是同仁、送得出去，不停用
-  const noSend = cannotSend(ctx.user);
+  // 登入資料只有 id／name／role／node，分不出非同仁角色是系統帳號還是本人（DZY 編號的主管、會計）：
+  // 只寫「如果」的提示、不停用「送出」，能不能送由後端判斷
+  const maybeSys = !!(ctx.user && ctx.user.role && ctx.user.role !== 'staff');
   let resub = null;       // {id, rev, step, files:[...]} 改完再送
   let clientId = newClientId();
   let carriedId = '';     // 從記號帶出來的 client_id（換單種、重新整理、重登之後）：衝突時手上填的可能是另一筆
@@ -610,7 +605,7 @@ export function mountSubmit(el, ctx) {
   function setSendState(st) {
     const btn = el.querySelector('[data-role="send-btn"]');
     if (!btn) return;
-    btn.disabled = noSend || !(st && st.canSend);
+    btn.disabled = !(st && st.canSend);
     const pv = el.querySelector('[data-act="preview"]');
     if (pv) pv.disabled = !(st && st.canSend);
   }
@@ -662,7 +657,7 @@ export function mountSubmit(el, ctx) {
         : `<div class="apv-tabs" data-role="type-tabs" role="group" aria-label="單種">${tabsHtml()}</div>`}
       <div class="apv-grid">
         <section class="apv-card apv-formcard" aria-label="${esc(TYPE_LABEL[type] || '送單')}表單">
-          ${sysAcct ? '<p class="apv-sys" data-role="sys-acct-note">你現在用的是系統帳號，不是同仁帳號：不能送單，也不能上傳收據。要送單請改用 DZY 開頭的同仁帳號登入。</p>' : ''}
+          ${maybeSys ? '<p class="apv-sys" data-role="sys-acct-note">送單、上傳收據要用同仁帳號（DZY 開頭）。如果你現在用的是系統帳號，請改用同仁帳號登入。</p>' : ''}
           <div class="apv-form" data-role="form"></div>
         </section>
         <aside class="apv-card apv-route" data-role="route-card" aria-labelledby="apv-route-h"><div class="apv-route-in">
@@ -673,7 +668,7 @@ export function mountSubmit(el, ctx) {
         <div class="apv-card apv-foot"><div class="apv-foot-in">
           <div class="apv-foot-l"><p data-role="draft-note"></p>${!locked && DRAFT_TYPES.indexOf(type) !== -1 ? '<button type="button" class="apv-link" data-act="clear-draft">清除草稿</button>' : ''}</div>
           <div class="apv-foot-r"><p class="apv-msg" data-role="send-msg" role="alert"></p>
-            <button type="button" class="btn btn-primary apv-send" data-act="send" data-role="send-btn"${noSend ? ' disabled title="系統帳號不能送單"' : ''}>${resub ? '再送出' : '送出'}</button></div>
+            <button type="button" class="btn btn-primary apv-send" data-act="send" data-role="send-btn">${resub ? '再送出' : '送出'}</button></div>
         </div></div>
       </div></div>`;
     paintRoute();
