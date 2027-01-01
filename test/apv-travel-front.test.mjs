@@ -595,8 +595,8 @@ const BODY = {
   const rc = rl.toCsv([{ id: 'T1', date: '2026-12-16', type_name: '差旅餐費', unit_name: 'u', payee: 'p', desc: '出差', category: '差旅餐費', amount: 2740, state: 'pending', self_pay: true, travel: { drive: 0, transit: 0, park: 240, meal: 100, stay: 2400 } }]).split('\r\n');
   eq(rc[0].split(',').slice(-5), ['開車騎車', '大眾運輸', '停車', '餐費', '住宿'], '匯款清單 CSV：標題最後五欄');
   eq(rc[1].split(',').slice(-5), ['0', '0', '240', '100', '2400'], '匯款清單 CSV：含住宿的單住宿欄 2400');
-  eq(rl.CSV_COLUMNS.slice(0, 15).map((c) => c[0]), ['date', 'type_name', 'unit_name', 'payee', 'desc', 'category', 'amount', 'bank_code', 'bank_name', 'branch', 'acct_name', 'acct_no', 'state', 'paid_date', 'id'], '匯款清單 CSV：既有欄序一個字不動');
-  ok(rl.CSV_COLUMNS.length === 20 && rl.CSV_COLUMNS[19][0] === 'travel_stay', '匯款清單 CSV：共 20 欄、最後一欄是住宿');
+  eq(rl.CSV_COLUMNS.slice(0, 16).map((c) => c[0]), ['date', 'expense_date', 'type_name', 'unit_name', 'payee', 'desc', 'category', 'amount', 'bank_code', 'bank_name', 'branch', 'acct_name', 'acct_no', 'state', 'paid_date', 'id'], '匯款清單 CSV：日期後面多費用日期，其他欄序不動');
+  ok(rl.CSV_COLUMNS.length === 21 && rl.CSV_COLUMNS[20][0] === 'travel_stay', '匯款清單 CSV：共 21 欄、最後一欄是住宿');
 
   // 設定頁：住宿每晚上限
   const cf = tcfg.cfgToForm({ rate_c: 450, park_cap: 240, stay_cap: 1200, meal_amt: 100, meal_min_h: 6, deadline_days: 30, nomeal_keys: [], landmarks: [] });

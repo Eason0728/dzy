@@ -9,7 +9,7 @@ const store = {};
 const form = { date: '2026-12-23', note: '' };   // 假確認框裡填的值
 const progressLine = { textContent: '' };
 globalThis.window = { localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } };
-globalThis.document = { createElement: () => ({ innerHTML: '', querySelector: (s) => (s === '#remit-batch-pd' ? { value: form.date } : s === '#remit-batch-note' ? { value: form.note } : progressLine) }) };
+globalThis.document = { createElement: () => ({ innerHTML: '', querySelector: (s) => (s === '#remit-batch-pd' || s === '#remit-pd' ? { value: form.date } : s === '#remit-batch-note' || s === '#remit-note' ? { value: form.note } : progressLine) }) };
 
 const { mountList } = await import('../modules/remit/views/list.js');
 const { pickable, markOutcome, markBatch } = await import('../modules/remit/lib.js');
@@ -33,16 +33,19 @@ const ROWS = [
 const IDS = ['APV-U', 'APV-A', 'RC0001@2026-12', 'APV-M'];
 
 /** 掛一個清單。reply(id, payload)＝apvRemitMark 的回應；confirm＝確認框回什麼 */
-async function mount({ reply, confirm = 'ok' } = {}) {
+async function mount({ reply, confirm = 'ok', list, single } = {}) {
   store['dzy.remit.unit'] = 'ua';   // 固定從甲店開始（記住的單位）
   const calls = [], toasts = [], dialogs = [], listeners = {};
   let live = 0, maxLive = 0;
+  let lists = 0;
   const el = { innerHTML: '', addEventListener(t, f) { listeners[t] = f; }, removeEventListener() {}, querySelector(sel) { return sel === '[data-role="sum"]' ? { set textContent(v) {} } : null; } };
   const ctx = { params: {}, fmt: { esc, datetime: String },
-    ui: { toast: (m) => toasts.push(m), loading() {}, dialog: (o) => { dialogs.push(o); const pr = Promise.resolve(o.title === '一鍵標記已匯款' ? confirm : null); pr.close = () => { o.closed = true; }; return pr; } },
+    ui: { toast: (m) => toasts.push(m), loading() {}, dialog: (o) => { dialogs.push(o); const pr = Promise.resolve(o.title === '一鍵標記已匯款' ? confirm : o.title === '標記已匯款' && single ? 'ok' : null); pr.close = () => { o.closed = true; }; return pr; } },
     api: { call: async (mod, action, payload) => {
       calls.push([action, payload]);
-      if (action !== 'apvRemitMark') return { ok: true, data: { rows: ROWS, summary: { pending: 6, paid: 1 }, can_add: true, today: '2026-12-23', month: '2026-12' } };
+      // 每次回一份新的列（真的後端也是新的 JSON）；list(第幾次)＝自訂那一次的重讀（延遲、失敗）
+      const fresh = { ok: true, data: { rows: ROWS.map((r) => ({ ...r })), summary: { pending: 6, paid: 1 }, can_add: true, today: '2026-12-23', month: '2026-12' } };
+      if (action !== 'apvRemitMark') return (list && list(++lists, fresh)) || fresh;
       live++; maxLive = Math.max(maxLive, live);
       await tick();
       live--;
@@ -137,7 +140,7 @@ for (const [name, change] of [
 
 // ── 中間一筆 conflict：其他照成功 ──
 {
-  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error: 'conflict', data: { message: '這張單剛被別人處理過，請重新整理' } } : { ok: true, data: {} }) });
+  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error: 'conflict', data: { message: '這張單剛被別人處理過，請重新整理' } } : { ok: true, data: { status: 'done' } }) });
   h.pickAll(); h.go(); await h.wait();
   ok(h.marks().length === 4, '一筆 conflict 不影響後面的', h.marks().map((p) => p.id));
   ok(/成功 3 筆，合計 NT\$ 800；失敗 1 筆/.test(h.result()) && /範例APV-A　NT\$ 200　失敗：這張單剛被別人處理過，請重新整理/.test(h.result()), '結果列出失敗哪一筆與原因', h.result());
@@ -146,7 +149,7 @@ for (const [name, change] of [
 
 // ── 逾時／斷線：結果不明、不重送、後面不送 ──
 for (const error of ['請求逾時，請稍後再試', 'Failed to fetch', 'Load failed', '伺服器回應格式錯誤', '系統忙碌中，請稍後再試']) {
-  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error } : { ok: true, data: {} }) });
+  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error } : { ok: true, data: { status: 'done' } }) });
   h.pickAll(); h.go(); await h.wait();
   ok(same(h.marks().map((p) => p.id), ['APV-U', 'APV-A']), `「${error}」：那筆只送一次、後面的不送`, h.marks().map((p) => p.id));
   ok(/成功 1 筆，合計 NT\$ 100；結果不明 1 筆、未送出 2 筆/.test(h.result()) && /範例APV-A　NT\$ 200　結果不明，請看重新載入後的狀態/.test(h.result()) && (h.result().match(/未送出<\/li>/g) || []).length === 2, `「${error}」：結果標「結果不明」與「未送出」`, h.result());
@@ -155,7 +158,7 @@ for (const error of ['請求逾時，請稍後再試', 'Failed to fetch', 'Load 
 
 // ── 登入失效：停止 ──
 {
-  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error: 'unauthorized' } : { ok: true, data: {} }) });
+  const h = await mount({ reply: (id) => (id === 'APV-A' ? { ok: false, error: 'unauthorized' } : { ok: true, data: { status: 'done' } }) });
   h.pickAll(); h.go(); await h.wait();
   ok(h.marks().length === 2, '登入失效後停止送', h.marks().map((p) => p.id));
   ok(/失敗 1 筆、未送出 2 筆/.test(h.result()) && /失敗：登入已過期，請重新登入/.test(h.result()), '結果：登入失效那筆失敗、後面未送出', h.result());
@@ -213,11 +216,61 @@ for (const [date, msg] of [['2999-01-01', '匯款日不能是未來的日子'], 
 
 // ── 純函式 ──
 ok(pickable(ROWS[0]) && !pickable(ROWS[4]) && !pickable(ROWS[5]), 'pickable：待出帳可勾；待填金額、已匯款不可');
-ok(['ok', 'dry', 'fail', 'auth', 'unknown', 'unknown'].join() === [{ ok: true }, { ok: true, dryrun: true }, { ok: false, error: 'need_amount' }, { ok: false, error: 'unauthorized' }, { ok: false, error: 'Failed to fetch' }, null].map(markOutcome).join(), 'markOutcome 分類');
+ok(['ok', 'dry', 'fail', 'auth', 'unknown', 'unknown'].join() === [{ ok: true, data: { status: 'done' } }, { ok: true, dryrun: true }, { ok: false, error: 'need_amount' }, { ok: false, error: 'unauthorized' }, { ok: false, error: 'Failed to fetch' }, null].map(markOutcome).join(), 'markOutcome 分類');
 {
   let n = 0;
   const out = await markBatch([1, 2, 3], async () => { n++; throw new Error('x'); });
   ok(n === 1 && out.map((x) => x.kind).join() === 'unknown,unsent,unsent', 'markBatch：送出丟例外＝結果不明、不重送、後面不送');
+}
+
+// ── 拒絕代碼白名單、成功要 status＝done ──
+for (const error of ['conflict', 'forbidden', 'not_found', 'bad_request', 'need_amount', 'not_inited']) ok(markOutcome({ ok: false, error }) === 'fail', `markOutcome：${error}＝失敗（照送後面的）`);
+for (const res of [{ ok: false, error: 'busy' }, { ok: false, error: 'server_error' }, { ok: false, error: 'no_account' }, { ok: false, error: 'GATEWAY' }, { ok: true }, { ok: true, data: {} }, { ok: true, data: { status: 'handling' } }, { ok: 'true', data: { status: 'done' } }])
+  ok(markOutcome(res) === 'unknown', `markOutcome：${JSON.stringify(res)}＝結果不明`);
+for (const [name, bad] of [['白名單外的代碼', { ok: false, error: 'busy' }], ['ok 但 status 不是 done', { ok: true, data: { status: 'handling' } }]]) {
+  const h = await mount({ reply: (id) => (id === 'APV-A' ? bad : { ok: true, data: { status: 'done' } }) });
+  h.pickAll(); h.go(); await h.wait();
+  ok(same(h.marks().map((p) => p.id), ['APV-U', 'APV-A']) && /結果不明 1 筆、未送出 2 筆/.test(h.result()), `${name}：停下來、後面不送`, [h.marks().map((p) => p.id), h.result()]);
+  h.unmount();
+}
+
+// ── 標記成功、清單重讀還沒回來（或失敗）：成功的列不能再勾、再標 ──
+const held = () => new Promise(() => {});   // 重讀一直沒回來
+const broken = () => Promise.resolve({ ok: false, error: '請求逾時，請稍後再試' });
+for (const [name, later] of [['重讀延遲', held], ['重讀失敗', broken]]) {
+  // 批次：A 那筆 conflict，其他三筆成功
+  const h = await mount({ single: true, list: (n) => (n > 1 ? later() : null), reply: (id) => (id === 'APV-A' ? { ok: false, error: 'conflict' } : { ok: true, data: { status: 'done' } }) });
+  h.pickAll(); h.go(); await h.wait();
+  if (later === held) ok(same(h.boxes(), ['APV-A']) && same([...h.el.innerHTML.matchAll(/data-act="mark" data-id="([^"]+)"/g)].map((m) => m[1]).filter((v, i, a) => a.indexOf(v) === i), ['APV-A']), `${name}（批次）：只有沒成功的那筆還有勾選框與「標記已匯款」`, h.boxes());
+  h.act('mark', 'APV-U'); h.act('mark', 'RC0001@2026-12'); await h.wait();
+  h.search('範例'); h.search('');   // 用手上的舊資料重畫
+  h.pickAll(); h.go(); await h.wait();
+  ok(same(h.marks().map((p) => p.id), [...IDS, 'APV-A']), `${name}（批次）：成功的不會再送，沒成功的那筆仍可再標`, h.marks().map((p) => p.id));
+  h.unmount();
+  // 單筆
+  const s1 = await mount({ single: true, list: (n) => (n > 1 ? later() : null) });
+  s1.act('mark', 'APV-U'); await s1.wait();
+  s1.act('mark', 'APV-U'); await s1.wait();
+  s1.search('範例'); s1.search('');
+  ok(s1.marks().length === 1 && !s1.boxes().includes('APV-U') && s1.toasts.includes('這筆剛標記過，清單更新中'), `${name}（單筆）：同一筆不能再勾、再標`, [s1.marks(), s1.boxes()]);
+  s1.pickAll(); s1.go(); await s1.wait();
+  ok(s1.marks().filter((p) => p.id === 'APV-U').length === 1, `${name}（單筆）：一鍵標記也不會帶到它`, s1.marks().map((p) => p.id));
+  s1.unmount();
+}
+{
+  const h = await mount({ single: true });
+  h.act('mark', 'APV-U'); await h.wait();
+  ok(h.boxes().includes('APV-U'), '重讀成功後以後端資料為準（這個假後端仍回待出帳，就能再勾）');
+  h.unmount();
+}
+
+// ── 結果清單帶單號；還沒有單號的例行款寫款項說明 ──
+{
+  const h = await mount({ reply: () => ({ ok: false, error: 'conflict' }) });
+  h.pickAll(); h.go(); await h.wait();
+  const li = [...h.result().matchAll(/<li[^>]*>([^<]*)</g)].map((m) => m[1].split('　')[0]);
+  ok(same(li, ['APV-U', 'APV-A', 'd', 'APV-M']), '結果每筆開頭是單號，虛擬例行款寫款項說明', li);
+  h.unmount();
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

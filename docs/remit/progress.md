@@ -215,3 +215,25 @@ Eason 11-18：「2,一樣依照核決權限，會計不簽核只負責出帳作�
 程式：`modules/remit/lib.js`（`pickable`、`markOutcome`、`markBatch`）、`views/list.js`、`style.js`（`.rmx-pick`、`.rmx-pk`）。
 測試：`test/remit-batch-front.test.mjs`、`test/e2e/e2e_remit_batch.py`。
 
+
+---
+
+# 匯款清單總單「費用日期」「請款名稱」＋一鍵標記小修（2027-01-01，分支 feat/remit-expense-date；只動前端）
+
+主管要在總單（清單列表與匯出的 CSV）看得到：①實際發生費用日期 ②請款名稱。
+
+兩個欄位
+- 費用日期＝`lib.js` 的 `expenseDate(r)`：只有個人代墊（支出日）、差旅（出差日）有。單位請款、例行款、手動款的單子上沒有這項資料，留空（畫面「—」、CSV 空白），不拿付款日或送單日代替。
+- 差旅只顯示起日：後端匯款列只給 `date_from`，沒有結束日；要顯示起訖得改 `Approvals.gs` 的 `apvRemitRow_`。
+- 電腦版欄位：費用日期｜付款日｜收款對象｜請款名稱｜來源｜金額｜（狀態）｜動作。代墊、差旅的付款日「—」；單位請款的付款日下面留「希望付款日」。類別小字在請款名稱下面；「本人的單」移到收款對象。
+- 手機：每列有請款名稱、「費用 MM/DD」或「付款 MM/DD」；面板有請款名稱、費用日期、付款日。
+- CSV：「日期」後面插入「費用日期」，「說明」改叫「請款名稱」。**欄位往後移一格**，拿固定欄號讀這個檔的地方要跟著改。
+- 排序、分段、彙整、搜尋、合計、匯款月份沒動。搜尋框提示字改成「找對象、請款名稱、金額」。
+- 版面（`style.js`）：861～1439 欄距收窄、狀態欄可折行；861～1180 年份自己一行、主按鈕與「⋯」上下排、動作欄固定在右緣。900 以上實測不用左右捲（標準字）；861 寬看「已匯款／全部」、或特大字較窄時，表格框內仍要左右捲（改版前也是）。「來源」欄照舊不隱藏。
+
+一鍵標記小修（Codex 審查找到）
+- 成功要 `ok===true` 且 `data.status==='done'`；明確拒絕改白名單（conflict、forbidden、not_found、bad_request、need_amount、not_inited＝失敗照送；unauthorized＝停；其他一律結果不明、停）。
+- 標記成功的列在清單重讀完成前不能再勾、再標（單筆與批次；重讀失敗也一樣）：在手上的資料記 `marked`，重讀到新資料就沒了。
+- 結果清單每筆開頭寫單號；還沒有單號的例行款寫款項說明。
+
+測試：新增 `test/remit-expense-date.test.mjs`；`test/remit-batch-front.test.mjs` 擴充；`remit-front`、`remit-nobank-front` 的 CSV 欄號各往後一格。
