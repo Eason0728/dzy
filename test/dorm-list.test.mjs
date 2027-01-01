@@ -932,6 +932,9 @@ await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿�
     assert.deepEqual(await run(p(t, 'mgmt', ['hr'])), [0, 0], t + ' 兼人資部');
     assert.deepEqual(await run(p(t, ''), true), [0, 0], t + ' 有 dorm.write');
   }
+  const quiet = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts: [] } }) });
+  assert.deepEqual([await dormIndex.badge(quiet.ctx), await dormIndex.alerts(quiet.ctx)], [0, []]);
+  assert.ok(!quiet.state.apiCalls.some((c) => c.action === 'myProfile'), '沒有要提醒的合約就不多問職稱');
   assert.deepEqual(await run(p('hm', 'fin'), true), [3, 6], '其他職稱照收');
   assert.deepEqual(await run(p('hs', 'hr'), true), [3, 6], '人資照收');
   for (const bad of [{ ok: false, error: 'x' }, null, { ok: true, data: { none: true } }, new Error('boom')]) assert.deepEqual(await run(bad), [3, 6], '讀不到職稱維持原本顯示');
