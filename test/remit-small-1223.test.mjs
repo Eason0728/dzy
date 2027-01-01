@@ -43,11 +43,30 @@ const style = read('modules/remit/style.js');
 ok(/data-role="seg-amt-pending"/.test(list) && /data-role="amt-pending"/.test(list) && /needAmountNote\(seg\.nAmt\)/.test(list) && /needAmountNote\(c\.nAmt\)/.test(list), '摘要格與段落標題都用 needAmountNote 加註');
 // 2. 沒有付款日那一段才有說明
 ok(/seg\.key === 'nodate' \? `<span class="rmx-sgh" data-role="seg-hint">/.test(list) && /個人代墊、差旅沒有付款日，固定排在這裡/.test(list), '「沒有付款日」段標題旁有說明（只在 nodate 段）');
-// 3. 861–1100 不再隱藏來源欄
-const m1100 = /@media \(max-width:1100px\)\{([\s\S]*?)\n\}/.exec(style);
-ok(m1100 && !/c-src\{display:none\}/.test(m1100[1]) && /c-src/.test(m1100[1]), '≤1100px：不再隱藏來源欄（改成可折行）');
-ok(/td\.c-src \.rmx-srct\{[^}]*-webkit-line-clamp:2[^}]*overflow:hidden/.test(style) && /<span class="rmx-srct" title="\$\{esc\(r\.type_name\)\}">/.test(list), '來源欄最多兩行、太長截掉並有 title');
-ok(!/\.rmx-tbl \.c-src\{display:none\}/.test(style), '整份樣式沒有任何地方隱藏 .c-src（手機版由列版面自己收）');
+// 3. 來源不能因為版面窄就不見：2027-01-02 重新設計拿掉來源欄，改寫在請款名稱下面（類別・來源）；手機版寫在那一筆的小字
+ok(!/c-src/.test(list) && !/c-src|rmx-srct/.test(style), '沒有單獨的來源欄');
+{
+  // 真的畫出清單，看每一列輸出什麼（假 DOM，只接 innerHTML）
+  globalThis.window = { localStorage: { getItem: () => null, setItem() {} } };
+  const { mountList } = await import('../modules/remit/views/list.js');
+  const rows = [
+    r('U1', 'unitpay', '2026-12-26', 100, { type_name: '單位請款', category: '維修', payee: '範例甲', desc: '冷氣', mine: true }),
+    r('R1', 'recur', '2026-12-26', 200, { extra: true, kind: 'recur', type_name: '例行款', category: '水費', payee: '範例乙', desc: '水費', mine: true })
+  ];
+  const el = { innerHTML: '', addEventListener() {}, removeEventListener() {}, querySelector: () => null };
+  mountList(el, { params: {}, fmt: { esc: (s) => String(s === undefined || s === null ? '' : s), datetime: String }, ui: { toast() {}, loading() {}, dialog() {} },
+    api: { call: async () => ({ ok: true, data: { rows, summary: { pending: 2, paid: 0 }, today: TODAY, month: '2026-12' } }) } });
+  await new Promise((res) => setTimeout(res, 10));
+  const row = (id) => (new RegExp(`<tr data-role="remit-row" data-id="${id}"[\\s\\S]*?</tr>`).exec(el.innerHTML) || [''])[0];
+  const text = (id, cls) => ((new RegExp(`<td class="${cls}"[^>]*>([\\s\\S]*?)</td>`).exec(row(id)) || ['', ''])[1]).replace(/<[^>]*>/g, ' ');
+  for (const [id, src] of [['U1', '單位請款'], ['R1', '例行款']]) {
+    ok(text(id, 'c-desc').indexOf(src) !== -1, `電腦版：${id} 請款名稱下面寫出來源「${src}」`, text(id, 'c-desc'));
+    ok(text(id, 'c-msub').indexOf(src) !== -1, `手機版：${id} 小字寫出來源「${src}」`, text(id, 'c-msub'));
+  }
+}
+// 上面兩處的樣式不能整格藏掉：電腦版看 c-desc，手機版看 c-msub
+const mobile = style.slice(style.lastIndexOf('@media (max-width:860px)'));
+ok(/\.rmx-r td\.c-desc\{display:block/.test(mobile) && /\.rmx-r td\.c-msub\{display:block/.test(mobile) && !/data-role="source"[^{}]*\{[^}]*display:none/.test(style), '手機版的請款名稱格與小字格都是顯示的，來源那一行沒有被另外藏起來');
 // 4. 搜尋後匯出提示
 ok(/if \(q\.trim\(\)\) ctx\.ui\.toast\(`只匯出目前搜尋到的 \$\{rows\.length\} 筆/.test(list), '搜尋框有字時匯出會提示「只匯出目前搜尋到的 N 筆」，沒字不提示');
 const exp = list.slice(list.indexOf('function onExport'));

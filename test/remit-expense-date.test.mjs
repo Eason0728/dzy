@@ -52,19 +52,25 @@ ok(expenseDate(mk('X', { date: '', date_label: '支出日' })) === '' && expense
   await tick();
   const html = el.innerHTML;
   const heads = [...html.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
-  ok(heads.join('|') === '|費用日期|付款日|收款對象|請款名稱|來源|金額|狀態|', '表頭順序（第一格是勾選欄）', heads);
+  // 2027-01-02 重新設計：第一格是全選框；付款日在前；來源併到請款名稱下面；待出帳分頁沒有狀態欄
+  ok(/<tr class="rml-hd"><th class="c-pick"><label class="rml-pk"><input type="checkbox" data-role="pick-all" aria-label="全選 5 筆"/.test(html), '表頭第一格是全選框');
+  ok(heads.join('|') === '付款日|費用日期|收款對象與帳戶|請款名稱|金額|', '表頭順序（全選框之後）', heads);
   const rowOf = (id) => new RegExp(`<tr data-role="remit-row" data-id="${id}"[\\s\\S]*?</tr>`).exec(html)[0];
-  const cell = (id, cls) => new RegExp(`<td class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`).exec(rowOf(id))[1].replace(/<span class="rmx-y">([^<]*)<\/span>/g, '$1').replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
+  const cell = (id, cls) => new RegExp(`<td class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`).exec(rowOf(id))[1].replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
+  const md = (s) => s.slice(5).replace('-', '/');
+  const SRC = { REC: '例行款', MAN: '手動新增' };
   for (const r of ROWS) {
-    ok(cell(r.id, 'c-exp').join() === (EXP[r.id] || '—'), `清單 ${r.type_name}：費用日期欄`, cell(r.id, 'c-exp'));
-    const want = !EXP[r.id] ? (r.id === 'UNI' ? [r.date, '希望付款日'] : [r.date]) : ['—'];
+    ok(cell(r.id, 'c-exp').join() === (EXP[r.id] ? md(EXP[r.id]) : '—'), `清單 ${r.type_name}：費用日期欄`, cell(r.id, 'c-exp'));
+    const want = !EXP[r.id] ? (r.id === 'UNI' ? [md(r.date), '希望付款日'] : [md(r.date)]) : ['—'];
     ok(cell(r.id, 'c-pay').join() === want.join(), `清單 ${r.type_name}：付款日欄`, cell(r.id, 'c-pay'));
-    ok(cell(r.id, 'c-desc').join() === [r.desc, r.category].join() && cell(r.id, 'c-main').join().indexOf(r.desc) === -1, `清單 ${r.type_name}：請款名稱＋類別在自己那欄，收款對象欄不重複`, [cell(r.id, 'c-desc'), cell(r.id, 'c-main')]);
+    const d = cell(r.id, 'c-desc');
+    ok(d[0] === r.desc && d.slice(1).join('') === `${r.category}・${SRC[r.id] || r.type_name}` && cell(r.id, 'c-main').join().indexOf(r.desc) === -1, `清單 ${r.type_name}：請款名稱下面是「類別・來源」，收款對象欄不重複`, [d, cell(r.id, 'c-main')]);
     const msub = cell(r.id, 'c-msub').join();
     ok(msub.indexOf(EXP[r.id] ? `費用 ${EXP[r.id].slice(5).replace('-', '/')}` : `付款 ${r.date.slice(5).replace('-', '/')}`) === 0, `手機一列 ${r.type_name}：寫明是費用或付款日期`, msub);
   }
   ok(cell('ADV', 'c-main').join().indexOf('本人的單') !== -1 && rowOf('ADV').split('本人的單').length === 2, '「本人的單」移到收款對象欄、只出現一次');
-  ok((html.match(/colspan="\d+"/g) || []).every((x) => x === 'colspan="8"'), '段頭橫跨看得到的 8 欄（勾選欄＋7；沒有已匯款時狀態欄隱藏）', html.match(/colspan="\d+"/g));
+  const spans = html.match(/colspan="\d+"/g) || [];
+  ok((html.match(/<th[ >]/g) || []).length === 7 && spans.length > 0 && spans.every((x, i) => x === (i % 2 ? 'colspan="1"' : 'colspan="5"')), '段頭：段名占前 5 欄、小計在金額欄、後面 1 欄（共 7 欄）', spans);
 
   mobile = true;
   for (const r of ROWS) {
@@ -89,7 +95,7 @@ ok(expenseDate(mk('X', { date: '', date_label: '支出日' })) === '' && expense
   mountList(el, { params: {}, fmt: { esc, datetime: String }, ui: { toast() {}, loading() {} }, api: { call: async () => ({ ok: true, data: { rows: [uni], summary: { pending: 1, paid: 0 }, today: '2026-12-23', month: '2026-12' } }) } });
   await tick();
   const txt = (cls) => new RegExp(`<td class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`).exec(el.innerHTML)[1].replace(/<[^>]+>/g, '');
-  ok(txt('c-exp') === '2026-11-30' && txt('c-pay') === '2026-12-25希望付款日', '清單：兩欄各自的日期', [txt('c-exp'), txt('c-pay')]);
+  ok(txt('c-exp') === '11/30' && txt('c-pay') === '12/25希望付款日' && /title="2026-11-30"/.test(el.innerHTML) && /title="2026-12-25"/.test(el.innerHTML), '清單：兩欄各自的日期（畫面 MM/DD、完整日期在 title）', [txt('c-exp'), txt('c-pay')]);
   ok(txt('c-msub').indexOf('費用 11/30・付款 12/25・') === 0, '手機一列：費用與付款日期都看得到', txt('c-msub'));
 }
 
