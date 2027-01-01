@@ -88,7 +88,7 @@ async function mount({ reply, list, mobile = false } = {}) {
     rows: () => [...el.innerHTML.matchAll(/data-role="remit-row" data-id="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`),
     boxes: () => [...el.innerHTML.matchAll(/data-role="pick" data-id="([^"]+)"/g)].map((m) => m[1]),
     has: (a, id) => el.innerHTML.indexOf(`data-act="${a}" data-id="${id}"`) !== -1,
-    kpi: (role) => { const m = new RegExp(`data-role="${role}">.*?rmx-v[^"]*">([^<]*)</div><div class="rmx-s">(\\d+) 筆`).exec(el.innerHTML); return m ? `${m[2]}/${m[1]}` : ''; },
+    kpi: (role) => { const m = new RegExp(`data-role="${role}">.*?rmx-v[^"]*">([^<]*)</div><div class="rmx-s">(?:<span class="rml-cnt">)?(\\d+) 筆`).exec(el.innerHTML); return m ? `${m[2]}/${m[1]}` : ''; },
     tabN: () => { const m = />待出帳 <span class="rml-tabn">(\d+)</.exec(el.innerHTML); return m ? Number(m[1]) : -1; },
     unitOpt: () => { const m = /示範甲店｜待出帳 (\d+) 筆/.exec(el.innerHTML); return m ? Number(m[1]) : -1; },
     usum: () => { const m = /data-usum="ua"[^>]*>([^<]*)</.exec(el.innerHTML); return m ? m[1] : ''; },

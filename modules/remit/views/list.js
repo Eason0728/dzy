@@ -97,14 +97,15 @@ export function mountList(el, ctx) {
       </div>`;
   }
 
-  /** 摘要：待出帳大字＋已過付款日（有金額才紅）、本週要付、已匯款（那個月）。只用前端已拿到的列、範圍同清單（目前單位；勾了「只看我負責」也一樣），不看分頁與搜尋 */
+  /** 摘要：待出帳大字＋已過付款日（有單就紅，含只有待填金額的）、本週要付、已匯款（那個月）。只用前端已拿到的列、範圍同清單（目前單位；勾了「只看我負責」也一樣），不看分頁與搜尋 */
   function kpisHtml() {
     const k = remitKpis(unitScopeRows(), todayNow());
     const cut = truncated() ? '・僅前 500 筆' : '';
-    const cell = (label, c, bad, role, cls, sub) => `<div class="${cls}" data-role="${role}"><div class="rmx-k">${esc(label)}</div><div class="rmx-v${bad && c.total > 0 ? ' is-bad' : ''}">${esc(money(c.total))}</div><div class="rmx-s">${c.n} 筆${cut}${sub}</div></div>`;
-    const heroNote = (c) => (c.nAmt ? `，其中 <span data-role="amt-pending">${c.nAmt} 筆待填金額</span>` : '');
-    const note = (c) => (c.nAmt ? `・<span data-role="amt-pending">${esc(needAmountNote(c.nAmt))}</span>` : '');
-    const small = (label, c, bad, role) => cell(label, c, bad, role, 'rml-min', note(c));
+    const cell = (label, c, bad, role, cls, sub) => `<div class="${cls}" data-role="${role}"><div class="rmx-k">${esc(label)}</div><div class="rmx-v${bad && c.n > 0 ? ' is-bad' : ''}">${esc(money(c.total))}</div><div class="rmx-s">${sub}</div></div>`;
+    const heroNote = (c) => `${c.n} 筆${cut}${c.nAmt ? `，其中 <span data-role="amt-pending">${c.nAmt} 筆待填金額</span>` : ''}`;
+    // 手機的小數字下只寫「含 N 筆待填」（筆數與「金額」兩字由樣式收掉）；沒有待填金額的格整行不顯示
+    const note = (c) => (c.nAmt ? `<span class="rml-cnt">・</span><span data-role="amt-pending">${esc(needAmountNote(c.nAmt)).replace(/金額$/, '<span class="rml-lg">金額</span>')}</span>` : '');
+    const small = (label, c, bad, role) => cell(label, c, bad, role, 'rml-min', `<span class="rml-cnt">${c.n} 筆${cut}</span>${note(c)}`);
     const thisMonth = month === today.slice(0, 7);
     return `<div class="rml-kpis" data-role="kpis">${cell('待出帳', k.pending, false, 'kpi-pending', 'rml-hero', heroNote(k.pending))}<div class="rml-mins">${small('已過付款日', k.overdue, true, 'kpi-overdue')}${small('本週要付', k.week, false, 'kpi-week')}${small(thisMonth ? '本月已匯' : `${Number(month.slice(5, 7))} 月已匯`, k.paid, false, 'kpi-paid')}</div></div>`;
   }
@@ -250,6 +251,13 @@ export function mountList(el, ctx) {
     return `<thead><tr class="rml-hd">${showPick ? `<th class="c-pick">${box}</th>` : ''}<th class="c-pay">付款日</th><th class="c-exp">費用日期</th><th class="c-main">收款對象與帳戶</th><th class="c-desc">請款名稱</th><th class="num c-amt">金額</th>${showSt ? '<th class="c-st">狀態</th>' : ''}<th class="c-act"></th></tr></thead>`;
   }
 
+  /** 手機清單上方的「全選 N 筆」：表頭在手機只有勾了才出現（固定在底部），沒勾時靠這一列全選；兩個框狀態一致。電腦版由樣式藏起來 */
+  function allRowHtml(can) {
+    if (!showPick) return '';
+    const n = can.filter((r) => picked.has(r.id)).length;
+    return `<label class="rml-all" data-role="all-row"><span class="rml-all-box"><input type="checkbox" data-role="pick-all-top"${n && n === can.length ? ' checked' : ''}${progress ? ' disabled' : ''}></span>全選 ${can.length} 筆</label>`;
+  }
+
   /** 收款帳戶：銀行代碼 銀行 分行・戶名＋帳號（等寬粗體）。放不下就換行，不截斷 */
   function bankHtml(b) {
     const who = [[b.bank_code, b.bank_name, b.branch].filter(Boolean).join(' '), b.acct_name].filter(Boolean).join('・');
@@ -302,7 +310,7 @@ export function mountList(el, ctx) {
     showPick = can.length > 0;
     const cols = `<colgroup>${showPick ? '<col class="rml-c-pick">' : ''}<col class="rml-c-pay"><col class="rml-c-exp"><col><col class="rml-c-desc"><col class="rml-c-amt">${showSt ? '<col class="rml-c-st">' : ''}<col class="rml-c-act"></colgroup>`;
     const body = rows.length
-      ? `<div class="rmx-scroll"><table class="rml-tbl${showPick ? ' has-pick' : ''}${showSt ? ' has-st' : ''}" data-role="remit-table">${cols}${theadHtml(can)}${segs.map((g) => `<tbody>${segHtml(g)}${g.rows.map(rowHtml).join('')}</tbody>`).join('')}</table></div>`
+      ? `${allRowHtml(can)}<div class="rmx-scroll"><table class="rml-tbl${totalOf(rows) >= 10000000 ? ' is-big' : ''}${showPick ? ' has-pick' : ''}${showSt ? ' has-st' : ''}" data-role="remit-table">${cols}${theadHtml(can)}${segs.map((g) => `<tbody>${segHtml(g)}${g.rows.map(rowHtml).join('')}</tbody>`).join('')}</table></div>`
       : `<div class="rmx-card rml-emptyc"><p class="rmx-empty" data-role="empty">${q.trim() ? `${esc(unitName())}沒有符合「${esc(q.trim())}」的款項。` : state === 'pending' ? `${esc(unitName())}目前沒有待出帳的單。個人代墊、單位請款簽核完成後、例行款每月 1 號，會自動出現在這裡。` : `${esc(unitName())} ${esc(monthLabel(month))}沒有已匯款的紀錄。`}</p></div>`;
     const before = el.querySelector('.rmx-usum-list');
     const usumTop = before ? before.scrollTop : 0;   // 整塊重畫會讓小計區捲回頂端：先記住
@@ -316,8 +324,8 @@ export function mountList(el, ctx) {
     const root = el.querySelector('[data-role="remit-root"]');
     if (!root || !root.style) return;
     const bar = root.querySelector('thead.is-sel');
-    const all = bar && bar.querySelector('[data-role="pick-all"]');
-    if (all) all.indeterminate = !all.checked && !!root.querySelector('[data-role="pick"]:checked');
+    const some = !!root.querySelector('[data-role="pick"]:checked');
+    [bar && bar.querySelector('[data-role="pick-all"]'), root.querySelector('[data-role="pick-all-top"]')].forEach((all) => { if (all) all.indeterminate = !all.checked && some; });
     root.classList.toggle('has-sel', !!bar);
     root.style.setProperty('--rml-top', `${stickyTop()}px`);
     root.style.setProperty('--rml-tabs', `${bottomInset()}px`);
@@ -577,7 +585,7 @@ export function mountList(el, ctx) {
     const b = t.closest('[data-act]');
     if (!b) {
       if (t.closest('[data-batch]')) { onMarkPicked(); return; }   // 清單層的批次鈕，不是單列動作
-      if (t.closest('[data-pick]')) { picked.clear(); render(); refocus('[data-role="pick-all"]'); return; }   // 取消勾選
+      if (t.closest('[data-pick]')) { picked.clear(); render(); refocus(isMobile() ? '[data-role="pick-all-top"]' : '[data-role="pick-all"]'); return; }   // 取消勾選
       if (t.closest('[data-role="filter-toggle"]')) { filterOpen = !filterOpen; render(); refocus('[data-role="filter-toggle"]'); return; }
       const us = t.closest('[data-usum]');
       if (us) {
@@ -619,14 +627,14 @@ export function mountList(el, ctx) {
     const ids = role === 'pick' ? [id] : rowsNow().filter(pickable).map((r) => r.id);
     ids.forEach((x) => { if (t.checked) picked.add(x); else picked.delete(x); });
     render();
-    const again = el.querySelector(role === 'pick' ? `[data-role="pick"][data-id="${id}"]` : '[data-role="pick-all"]');   // 整塊重畫後把焦點放回去
+    const again = el.querySelector(role === 'pick' ? `[data-role="pick"][data-id="${id}"]` : `[data-role="${role}"]`);   // 整塊重畫後把焦點放回去
     if (again && again.focus) again.focus({ preventScroll: true });
   }
   function onChange(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
     const role = t.getAttribute('data-role');
-    if (role === 'pick' || role === 'pick-all') { onPick(t, role); return; }
+    if (role === 'pick' || role === 'pick-all' || role === 'pick-all-top') { onPick(t, role); return; }
     if (t.getAttribute('data-role') === 'unit') { setUnit(t.value); refocus('#remit-unit'); }
     else if (t.getAttribute('data-role') === 'month') { month = t.value; load(); }
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); refocus('#remit-mine'); }

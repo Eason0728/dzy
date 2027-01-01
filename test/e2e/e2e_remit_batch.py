@@ -142,10 +142,11 @@ def open_list(browser, base, mock, width, height, query=''):
 
 
 def pick_all(page):
-    """全選＝表頭第一格的框（2027-01-02 重新設計）。手機沒有表頭：先勾一筆，底部橫條出現後才有「全選」"""
-    if not page.locator('[data-role="pick-all"]').is_visible():
-        page.locator('input[data-role="pick"]').first.check()
-    page.check('[data-role="pick-all"]')
+    """全選＝電腦版表頭第一格的框；手機沒勾時是清單上方那一列「全選 N 筆」，勾了之後底部橫條也有（2027-01-02 重新設計）"""
+    if page.locator('[data-role="pick-all"]').is_visible():
+        page.check('[data-role="pick-all"]')
+    else:
+        page.check('[data-role="pick-all-top"]')
 
 
 def group(page, key):
@@ -181,6 +182,15 @@ def run(browser, base, width, height):
     page.click('[data-pick="none"]')
     check(page.locator('input[data-role="pick"]:checked').count() == 0 and not page.locator('[data-batch="go"]').is_visible(), tag + '：「取消勾選」全部清掉、橫條收起')
     check(row_y() == y0, '%s：取消後清單回到原位' % tag)
+    top = page.locator('[data-role="all-row"]')
+    if width <= 860:
+        check(top.is_visible() and top.bounding_box()['height'] >= 44 and top.inner_text().strip() == '全選 4 筆', tag + '：手機沒勾時清單上方就有「全選 4 筆」，好按')
+        page.check('[data-role="pick-all-top"]')
+        check(page.locator('input[data-role="pick"]:checked').count() == 4 and page.is_checked('[data-role="pick-all"]') and page.is_checked('[data-role="pick-all-top"]'), tag + '：按上方全選 → 全勾，底部橫條的框同步')
+        page.uncheck('[data-role="pick-all"]')
+        check(page.locator('input[data-role="pick"]:checked').count() == 0 and not page.is_checked('[data-role="pick-all-top"]'), tag + '：從底部取消全選 → 上方的框同步')
+    else:
+        check(not top.is_visible(), tag + '：電腦版沒有另外那一列（用表頭第一格）')
     pick_all(page)
     page.select_option('#remit-unit', 'u-b')
     page.select_option('#remit-unit', 'u-a')
