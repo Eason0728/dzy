@@ -65,6 +65,8 @@ G.saveDb();
 const TODAY = BE.today_();
 const day = (n) => new Date(new Date(TODAY + "T00:00:00+08:00").getTime() + n * 86400000 + 8 * 3600000).toISOString().slice(0, 10);
 const first = TODAY.slice(0, 8) + "01";
+// 月報只算當月（調撥日期）：要出現在矩陣裡的單不能因為「今天減幾天」掉到上個月（每月 1～3 號會掉）
+const inMonth = (n) => (day(n) < first ? first : day(n));
 const prev = new Date(new Date(first + "T00:00:00+08:00").getTime() - 86400000 + 8 * 3600000).toISOString().slice(0, 8) + "15";
 const N = { ck: "中央廚房", gf: "墨竹亭新竹光復店", js: "墨竹亭新竹金山店", mc: "墨竹亭台中美村店", sx: "小辛辣光復店" };
 const tk = {}; Object.values(N).forEach((n) => { tk[n] = G.call("login", { node: n, pin: "0000" }).data.token; });
@@ -74,9 +76,9 @@ const ship = (no, from) => { const r = G.call("ship", { "單號": no, "操作人
 const recv = (no, to, lines) => { const r = G.call("receive", { "單號": no, "簽收人": "阿德", token: tk[to], lines }); if (!r.ok) throw new Error(JSON.stringify(r)); };
 const p1 = mk(N.ck, N.gf, prev, prev, [it("雞湯底", 480, 6), it("手套", 45, 10, "包材")]);
 ship(p1, N.ck); recv(p1, N.gf, [{ "列序": "01", "實收數量": 6 }, { "列序": "02", "實收數量": 10 }]);
-const c1 = mk(N.ck, N.sx, day(-3), day(-1), [it("麻辣鍋底", 520, 8), it("免洗筷", 55, 12, "雜貨")]);
+const c1 = mk(N.ck, N.sx, inMonth(-3), inMonth(-1), [it("麻辣鍋底", 520, 8), it("免洗筷", 55, 12, "雜貨")]);
 ship(c1, N.ck); recv(c1, N.sx, [{ "列序": "01", "實收數量": 8 }, { "列序": "02", "實收數量": 12 }]);
-const c2 = mk(N.js, N.mc, day(-2), day(1), [it("青江菜", 180, 3)]);
+const c2 = mk(N.js, N.mc, inMonth(-2), day(1), [it("青江菜", 180, 3)]);
 ship(c2, N.js); recv(c2, N.mc, [{ "列序": "01", "實收數量": 3 }]);
 const od = mk(N.ck, N.gf, day(-9), day(-4), [it("辣椒粉", 120, 5)]); ship(od, N.ck);     // 逾期
 const sh = mk(N.ck, N.js, day(-1), day(2), [it("豆干", 60, 40)]); ship(sh, N.ck);       // 已出貨未簽收

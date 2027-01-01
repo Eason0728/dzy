@@ -19,6 +19,10 @@ _KEY_LOGIC = """
   if (ds.view) return '[data-view=' + ds.view + ']';
   if (ds.action) return '[data-action=' + ds.action + ']';
   if (ds.role) return e.tagName.toLowerCase() + '[data-role=' + ds.role + ']';
+  // 首頁篩選鈕的文字帶件數、字體鈕電腦與手機各一組：用屬性當 key，不跟著件數變
+  if (ds.hnSeg) return '[data-hn-seg=' + ds.hnSeg + ']';
+  if (ds.hnRetry) return '[data-hn-retry]';
+  if (ds.fzSet) return '[data-fz-set=' + ds.fzSet + (ds.mAct ? ' 手機' : '') + ']';
   const cls = (typeof e.className === 'string' && e.className.trim())
     ? '.' + e.className.trim().split(/\\s+/)[0] : '';
   if (e.tagName === 'SELECT' || e.tagName === 'INPUT') return e.tagName.toLowerCase() + cls;
