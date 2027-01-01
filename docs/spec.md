@@ -231,6 +231,7 @@ ctx = {
   nav:    (viewId, params) => void,             // 模組內換分頁
   viewId: 'overview',                           // 目前分頁 id；見下方說明
   params: { },                                  // 由路由 query 帶入
+  titleCode: () => Promise<string>,             // 登入者主要職稱代碼（例 'ceo'），共用側邊欄那一次 myProfile、不多發請求；系統帳號或讀不到＝''。舊殼快取可能沒有，呼叫前先檢查（2027-01-02）
   refreshBadges: () => void                     // 模組在自己做完會改變待辦數字的動作後呼叫；只重讀自己的數字與提醒，見下方說明
 }
 ```

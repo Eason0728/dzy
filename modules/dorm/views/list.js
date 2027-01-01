@@ -469,7 +469,7 @@ export function mountList(root, ctx) {
   async function onToggleTerminate(c) {
     const msg = c.terminate_flag
       ? `確定要取消「${c.name}」的終止標記嗎？`
-      : `確定要標記終止「${c.name}」的合約嗎？此動作會通知同仁合約即將終止。`;
+      : `確定要標記終止「${c.name}」的合約嗎？系統不會通知同仁，請自行告知。`;
     const confirmed = await ctx.ui.confirm(msg);
     if (!confirmed) return; // 取消：完全不呼叫後端
 
