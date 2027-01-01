@@ -900,13 +900,18 @@ function run() {
         ok(viaHead || viaExtra || viaStore, `${p.emp} 核到財務部同仁 ${x.sub}（${x.clock}）：只有人資主管／財務部總監／att.extra／支援店工時才可以`, x);
       }
     });
-    // 值班主管本人的申請：同店也是值班主管的人不核
+    // 值班主管本人的申請（docs/req-upper/contract.md C2）：只有申請人原單位的上層能核（或同單位的 att.extra 例外；人資主管、admin 上面已略過）。
+    // 拿申請人本人單位主管鑰匙的人（平行的值班主管）不核。打卡店的主管鑰匙不算理由也不算障礙：
+    // 不是原單位上層、只因為持有打卡店鑰匙 → 不可以出現；是原單位上層、剛好也持有打卡店鑰匙 → 可以（2027-01-01 主管決定維持現況）。
     g.att.req_people.forEach((x) => {
       const owner = byEmp[x.sub];
       if (!owner || !O.dutyOf(owner).length) return;
-      const units = O.storeUnits[x.clock] || [];
+      const t = O.eff(owner);   // 單位空白、靠主店推算的人用推算後的單位
       const myDuty = O.dutyOf(p);
-      if (inter(myDuty, [owner.unit]) || inter(myDuty, units)) ok(false, `${p.emp}（同店值班主管）核到值班主管 ${x.sub} 的申請（req-upper）`, { x, myDuty });
+      const sameUnitKey = !!t && inter(myDuty, [t.unit]);
+      const viaExtra = !!t && perms.indexOf('att.extra') !== -1 && !!p.unit && p.unit === t.unit;
+      const upper = !!t && (O.approver(p, t, 'req') || viaExtra);
+      if (sameUnitKey || !upper) ok(false, `${p.emp} 核到值班主管 ${x.sub} 的申請：${sameUnitKey ? '拿本人單位主管鑰匙的值班主管' : '不是本人原單位的上層'}（req-upper）`, { x, myDuty, sameUnitKey, upper });
     });
     // 督導只看：view_people 裡的門市帳號只能在自己負責區（REGIONS_ON）或 att.view@ 指定店、或原單位主管的支援帳號
     if (p.title === 'osv' && W.regionsOn) {
