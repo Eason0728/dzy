@@ -26,7 +26,8 @@
 - 新全域函式 `clockUpperEmps_()`（**不進 Code.gs 分派表**；給 mini jobs 用）：找出「有任一 state=confirmed 且 roster_active!=='FALSE' 且 duty_mgr=TRUE 對照」的 DZY 同仁，回 `{ok:true, stores:{<store_code>:[emp_id…]}}`＝這些人在每一店所有 confirmed 對照的 emp_id；六店代碼都要有 key（沒有＝空陣列）。
 - StoreOps.gs（只影響 mode 'req'）：
   - 人物件多 `duty_units`：該人 duty_mgr=TRUE 的對照所在打卡店 → clock_stores.unit_code 的單位清單。
-  - target 是值班主管（duty_units 非空）時：need.kind 'unit'（計時／正職兼值班）改成同店長的鏈 `{kind:'head', unit, brand}`；**且 approver 的 duty_units 含 need.unit 的一律不算**（同店也拿主管鑰匙的人，含區經理）。支援帳號（打卡店≠原單位）照現有支援規則算核准人，同樣排除該打卡店單位的值班主管。
+  - target 是值班主管（duty_units 非空）時：need.kind 'unit'（計時／正職兼值班）改成同店長的鏈 `{kind:'head', unit, brand}`；**且 approver 的 duty_units 含 need.unit 的一律不算**（同店也拿主管鑰匙的人，含區經理）。支援帳號（打卡店≠原單位）的加班單、假單、出差單一律照本人原單位的上層算核准人，不看在哪裡打卡（2026-11-04 起，att-support spec §7；忘刷單跟工時走打卡單位）：原單位上層即使持有打卡店單位的主管鑰匙也可審核；只持有打卡店鑰匙、不是原單位上層的人不可審核。
+  - 2027-01-01 主管決定：維持現況（原單位上層即使持有打卡店鑰匙也可審核）。
   - 人資主管、admin 照舊全可核。
 - 找不到上層提醒：新讀取 action `attUpperGaps`（要 platform.att 且是人資主管或 admin，否則回空）→ `{items:[{emp, name, unit_name}]}`＝值班主管且依表找不到任何在職核准人（不計人資主管／admin）；加 dryrun.js READ_ACTIONS、minikit app.json readActions。`modules/attendance` alerts() 有項目時加一行 warn「N 位值班主管的申請找不到上層，由人資主管審」，view 指 request。
 - minikit jobs.js：每日同步跑完六店 clockRosterApply_ 後，`gas('clockUpperEmps_')`，CLOCK_WRITE==='1' 時逐店 `svc(c,'svc_set_upper',{emp_ids})`；單店失敗只記 log／health 不擋其他店。minikit gas/ 只套自己改的 .gs（不要從 dzy main 整包 sync-gas），更新 SOURCE.sha256 那幾行。
