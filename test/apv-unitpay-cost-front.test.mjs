@@ -187,7 +187,8 @@ const ser = (n) => J([n.tag, Array.from(n.attrs).filter(([k]) => k !== 'data-fil
 const norm = (x) => J(x).replace(/"client_id":"[^"]+"/g, '"client_id":"CID"').replace(/"[0-9a-f]{64}"/g, '"SHA"').replace(/"(AF|F)[0-9A-Za-z-]{10,}"/g, '"FILE"').replace(/"files":\[[^\]]*\]/g, '"files":"FILES"');
 const dlg = (w) => w.dialogs[w.dialogs.length - 1];
 const sentOk = (w) => w.toasts.filter((t) => /^已送出/.test(t));
-const draft = () => { const v = mem.get(`dzy.u.${UID}.apv_draft_unitpay`); return v ? JSON.parse(v) : null; };
+const KEY1 = `dzy.u.${UID}.apv_draft_unitpay`, KEY2 = `${KEY1}_v2`;
+const draft = () => { const v = mem.get(KEY2) || mem.get(KEY1); return v ? JSON.parse(v) : null; };
 const ids = (w) => w.sent.map((x) => x.client_id);
 
 // ===== 1 =====
@@ -227,7 +228,7 @@ await section(2, '有旗標但沒資格：只有自訂類別，沒有歸屬單�
   ok(w.sent.length === 0 && /請填自訂類別名稱/.test(s.msg()), '沒填名稱擋下', s.msg());
   s.set(F.note, '招牌清洗');
   await s.send();
-  ok(w.sent[0].body.category === 'other' && w.sent[0].body.category_note === '招牌清洗' && !('cost_unit' in w.sent[0].body), '送 other＋category_note、不帶 cost_unit', w.sent[0].body);
+  ok(w.sent[0].body.category === 'other' && w.sent[0].body.category_note === '招牌清洗' && w.sent[0].body.cost_unit === 'mala-gf', '送 other＋category_note；沒有欄位可選也講明算自己單位', w.sent[0].body);
   ok(w.forms().length === 1 && w.body(w.forms()[0].id).category_note === '招牌清洗' && sentOk(w).length === 1, '後端收到自訂名稱');
 });
 
@@ -528,8 +529,8 @@ await section(7, '退回再送：歸屬單位四種情況、欄位填回', async
     return { w, id, s: await open(w, 'unitpay', { resubmit: id }) };
   };
   const cases = [
-    ['原本自己單位、不改', '', null, undefined, ''],
-    ['原本金山、不改', 'mzt-js', null, undefined, 'mzt-js'],
+    ['原本自己單位、不改', '', null, 'mzt-hq', ''],
+    ['原本金山、不改', 'mzt-js', null, 'mzt-js', 'mzt-js'],
     ['金山改回自己', 'mzt-js', 'mzt-hq', 'mzt-hq', ''],
     ['金山改六張犁', 'mzt-js', 'mzt-lzl', 'mzt-lzl', 'mzt-lzl']
   ];
@@ -539,14 +540,14 @@ await section(7, '退回再送：歸屬單位四種情況、欄位填回', async
     if (pick) s.set(F.cost, pick);
     await s.send();
     const p = w.sent[0];
-    ok(!!p && p.body.cost_unit === want && ('cost_unit' in p.body) === (want !== undefined) && !('batch' in p), `${name}：送出的 cost_unit＝${want === undefined ? '不帶' : want}`, p && p.body);
+    ok(!!p && p.body.cost_unit === want && !('batch' in p), `${name}：送出明帶 cost_unit＝${want}`, p && p.body);
     ok((w.body(id).cost_unit || '') === stored && w.body(id).category_note === '招牌清洗' && sentOk(w).length === 1 && !w.dialogs.some((d) => d.title === '要請你處理'), `${name}：後端存 ${stored || '自己單位'}、沒有誤警告`, w.body(id));
   }
   {   // 歸屬單位開關關掉：沿用原單的仍可再送
     const { w, id, s } = await make('mzt-js', (x) => { x.app.props.APV_ADV_COST_UNIT_ON = '0'; });
     ok(s.q(F.cost) && s.q(F.cost).value === 'mzt-js' && eq(s.q(F.cost).querySelectorAll('option').map((o) => o.getAttribute('value')), ['mzt-hq', 'mzt-js']), '開關關：只列自己單位與原單的');
     await s.send();
-    ok(w.sent.length === 1 && !('cost_unit' in w.sent[0].body) && w.body(id).cost_unit === 'mzt-js' && sentOk(w).length === 1, '沒改就不帶、後端沿用', w.sent);
+    ok(w.sent.length === 1 && w.sent[0].body.cost_unit === 'mzt-js' && w.body(id).cost_unit === 'mzt-js' && sentOk(w).length === 1, '沒改就明帶原單的、後端照收', w.sent);
   }
   {   // 固定三關關掉：後端拒絕，畫面顯示原因；改回自己單位可以送
     const { w, id, s } = await make('mzt-js', (x) => { x.app.props.APV_UNITPAY_V2_ON = '0'; });
@@ -574,7 +575,7 @@ await section(7, '退回再送：原歸屬單位已經沒會計，能改選或�
   const cur = r.q(F.cost).querySelectorAll('option').find((o) => o.getAttribute('value') === 'mzt-lzl');
   ok(r.q(F.cost).value === 'mzt-lzl' && cur.hasAttribute('disabled') && /還沒設單位會計/.test(cur.textContent), '原單的單位填回並標明', cur.textContent);
   await r.send();
-  ok(/台北六張犁還沒設單位會計/.test(r.msg()) && w.sent.length === 0 && sentOk(w).length === 0 && r.q(F.amount).value === '1200', '沒改就送：原文顯示、內容保留', r.msg());
+  ok(/台北六張犁」還沒設單位會計/.test(r.msg()) && w.sent.length === 0 && sentOk(w).length === 0 && r.q(F.amount).value === '1200', '沒改就送：講明原因、內容保留', r.msg());
   r.set(F.cost, 'mzt-hq');
   await r.send();
   ok(w.sent.length === 1 && w.sent[0].body.cost_unit === 'mzt-hq' && !w.body(id).cost_unit && sentOk(w).length === 1, '改回自己單位送出', w.sent[0]);
@@ -612,7 +613,212 @@ await section(8, '草稿、登出入：自訂類別與歸屬單位不弄丟；�
   ok(!s3.q(F.cost) && /只能算在自己的單位/.test(s3.note()), '資格沒了：頁尾講明算自己單位', s3.note());
   await s3.photo();
   await s3.send();
-  ok(/只能算在自己的單位/.test(dlg(w).text) && !('cost_unit' in w.sent[0].body), '確認框也講、送出不帶 cost_unit', dlg(w).text);
+  ok(/只能算在自己的單位/.test(dlg(w).text) && w.sent[0].body.cost_unit === 'mzt-hq', '確認框也講、送出講明算自己單位', dlg(w).text);
+});
+
+// ===== 9 外部審查（2027-01-02）的反例 =====
+const move = (w, unit) => { w.app.sheets.staff._data.find((x) => x[w.app.sb.STF_COL.emp_no] === w.who)[w.app.sb.STF_COL.unit] = unit; };
+const warned = (w) => w.dialogs.find((d) => d.title === '要請你處理');
+async function returned(cost, front) {
+  const w = world();
+  const s = await open(w, 'unitpay');
+  await fill(s, cost ? { cost } : {});
+  await s.send();
+  s.stop();
+  const id = w.got[0].data.id;
+  if (!decide(w.app, 'DZY924', id, 'reject', '測試退回').ok) throw new Error('退回失敗');
+  w.sent.length = 0; w.dialogs.length = 0; w.toasts.length = 0; w.previews.length = 0;
+  if (front) w.mount = front;
+  return { w, id, rev: () => Number(w.forms().find((f) => f.id === id).rev) };
+}
+await section(9, '畫面開著時調職：實存一定等於畫面所選，不然就不送', async () => {
+  {
+    const { w, id, rev } = await returned('');
+    const s = await open(w, 'unitpay', { resubmit: id });
+    ok(s.q(F.cost).value === 'mzt-hq', '再送畫面選的是自己單位（品牌辦公室）');
+    move(w, 'mzt-js');
+    await s.send();
+    ok(rev() === 1 && sentOk(w).length === 0 && /不在你負責的範圍/.test(s.msg()) && /重新整理/.test(s.msg()), '調到金山後按送出：不送、講原因並請他重新整理，不會記到金山', [s.msg(), w.body(id)]);
+    s.stop();
+    const s2 = await open(w, 'unitpay', { resubmit: id });
+    await s2.send();
+    ok(rev() === 2 && w.sent[w.sent.length - 1].body.cost_unit === 'mzt-js' && sentOk(w).length === 1, '重新整理後畫面是新單位，照送');
+    s2.stop();
+  }
+  {   // 預告之後、送出當下才調職
+    const { w, id, rev } = await returned('');
+    const api = w.api;
+    w.api = async (m, a, p) => { if (a === 'apvResubmit') move(w, 'mzt-js'); return api(m, a, p); };
+    const s = await open(w, 'unitpay', { resubmit: id });
+    await s.send();
+    ok(w.sent[0].body.cost_unit === 'mzt-hq' && rev() === 1 && sentOk(w).length === 0, '確認後才調職：後端照畫面所選驗，拒絕', [s.msg(), w.body(id)]);
+    s.stop();
+  }
+  {   // 新送：同一件事；一般同仁沒有欄位也一樣
+    for (const who of [MANAGER, 'DZY902']) {
+      const w = world({ who });
+      const s = await open(w, 'unitpay');
+      await fill(s);
+      move(w, 'mzt-js');
+      await s.send();
+      ok(w.forms().length === 0 && sentOk(w).length === 0 && /重新整理/.test(s.msg()), `${who} 新送時調職：不送、請他重新整理`, s.msg());
+      s.stop();
+    }
+  }
+  {   // 有資格的人（指定名單）：照畫面所選存
+    const w = world();
+    w.app.props.APV_COST_ALL_UNIT_EMPS = MANAGER;
+    const s = await open(w, 'unitpay');
+    await fill(s);
+    move(w, 'mala-hq');
+    await s.send();
+    ok(w.forms().length === 1 && w.body(w.forms()[0].id).cost_unit === 'mzt-hq' && /單位會計（測試壬）/.test(dlg(w).text) && sentOk(w).length === 1, '可選全部單位的人調職：存畫面上的原單位，預告的會計也是那個單位的', [s.msg(), w.dialogs]);
+    s.stop();
+  }
+  {   // 後端實存跟所選不同（不管怎麼發生）：警告附單號
+    for (const many of [false, true]) {
+      const w = world();
+      const s = await open(w, 'unitpay');
+      if (many) { await s.add(); await fillRow(s, 0); await fillRow(s, 1); } else await fill(s);
+      w.plan.push((real) => { const r = JSON.parse(J(real())); r.data.charge_unit = { unit: 'mzt-js', unit_name: '新竹金山', brand_name: '墨竹亭' }; return r; });
+      await s.send();
+      const id = w.got[0].data.id;
+      ok(sentOk(w).length === 0 && (many ? s.msg().includes(id) && w.sent.length === 1 : warned(w) && warned(w).text.includes(id)), `${many ? '多張' : '單張'}選自己單位、回應說記在金山：警告附單號`, [s.msg(), w.toasts]);
+      s.stop();
+    }
+  }
+});
+
+await section(10, '舊畫面再送歸別單位的退回單：拒絕並請他重新整理；自己單位的不受影響', async () => {
+  {
+    const { w, id, rev } = await returned('mzt-js', OLD_FRONT.mountSubmit);
+    const s = await open(w, 'unitpay', { resubmit: id });
+    await s.send();
+    ok(w.sent.length === 1 && !('cost_unit' in w.sent[0].body), '舊畫面送出不帶歸屬單位');
+    ok(rev() === 1 && sentOk(w).length === 0 && /請重新整理畫面後再送/.test(s.msg()), '後端拒絕、舊畫面顯示原因、沒有「已送出」', s.msg());
+    s.stop();
+    w.mount = NEW_FRONT.mountSubmit;
+    const n = await open(w, 'unitpay', { resubmit: id });
+    await n.send();
+    ok(rev() === 2 && w.body(id).cost_unit === 'mzt-js' && /金山 單位會計/.test(dlg(w).text) && sentOk(w).length === 1, '重新整理成新畫面：預告與實存都是金山');
+    n.stop();
+  }
+  {
+    const { w, id, rev } = await returned('', OLD_FRONT.mountSubmit);
+    const s = await open(w, 'unitpay', { resubmit: id });
+    await s.send();
+    ok(rev() === 2 && !w.body(id).cost_unit && sentOk(w).length === 1 && !warned(w), '自己單位的退回單：舊畫面照常再送、沒有警告');
+    s.stop();
+  }
+  {   // 舊畫面新送、逾時後鎖住再問：回應多了 charge_unit 也不會誤警告
+    const w = world({ front: OLD_FRONT.mountSubmit });
+    const s = await open(w, 'unitpay');
+    await fill(s);
+    w.plan.push('lost');
+    await s.send();
+    await s.send();
+    ok(w.forms().length === 1 && sentOk(w).length === 1 && !warned(w), '舊畫面逾時後再問：一張單、沒有誤警告', w.toasts);
+    s.stop();
+  }
+});
+
+await section(11, '草稿：舊畫面不認得的放新鍵，舊鍵的草稿不弄丟', async () => {
+  const keep = async (o) => { const w = world(); const s = await open(w, 'unitpay'); await fill(s, Object.assign({ photo: false }, o)); await sleep(450); return { w, s }; };
+  {
+    const { w, s } = await keep({ cost: 'mzt-js' });
+    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).cost_unit === 'mzt-js', '歸金山的草稿：只在新鍵', [mem.get(KEY1), mem.get(KEY2)]);
+    w.mount = OLD_FRONT.mountSubmit;
+    const o = await open(w, 'unitpay');
+    ok(o.q(F.vendor).value === '' && o.q(F.amount).value === '', '舊分頁重新進單位請款：看不到那份草稿，不會當成自己單位送出去', o.q(F.vendor).value);
+    await fill(o, { vendor: '舊分頁廠商', photo: false });
+    await sleep(450);
+    o.stop();
+    ok(JSON.parse(mem.get(KEY1)).vendor_name === '舊分頁廠商' && JSON.parse(mem.get(KEY2)).cost_unit === 'mzt-js', '舊分頁另外存的草稿兩份都在');
+    s.set(F.amount, '1300');
+    await sleep(450);
+    ok(JSON.parse(mem.get(KEY1)).vendor_name === '舊分頁廠商' && JSON.parse(mem.get(KEY2)).amount === '1300', '新畫面再存：不會刪掉舊分頁那份');
+    await s.photo();
+    await s.send();
+    ok(w.body(w.forms()[0].id).cost_unit === 'mzt-js' && !mem.has(KEY2) && mem.has(KEY1), '新畫面送出後只清自己那份');
+    s.stop();
+    w.mount = NEW_FRONT.mountSubmit;
+    const n = await open(w, 'unitpay');
+    ok(n.q(F.vendor).value === '舊分頁廠商' && n.q(F.cost).value === 'mzt-hq', '新畫面讀得到舊鍵的草稿');
+    n.set(F.cost, 'mzt-js');
+    await sleep(450);
+    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).vendor_name === '舊分頁廠商', '讀進來後改歸金山：整份搬到新鍵');
+    n.set(F.cost, 'mzt-hq');
+    await sleep(450);
+    ok(mem.has(KEY1) && !mem.has(KEY2), '改回自己單位：放回原本的鍵');
+    await n.click('[data-act="clear-draft"]');
+    ok(!mem.has(KEY1) && !mem.has(KEY2), '清除草稿：都清掉');
+    n.stop();
+  }
+  {
+    const { s } = await keep({});
+    ok(mem.has(KEY1) && !mem.has(KEY2) && !('cost_unit' in JSON.parse(mem.get(KEY1))), '自己單位的草稿：照舊放原本的鍵、沒有新欄位', mem.get(KEY1));
+    s.stop();
+    const { s: c } = await keep({ cat: '__new', note: '招牌清洗' });
+    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).category_note === '招牌清洗', '自訂類別的草稿：放新鍵');
+    c.stop();
+    const w = world(), m = await open(w, 'unitpay');
+    await m.add(); await fillRow(m, 0, { photo: false }); await fillRow(m, 1, { photo: false });
+    await sleep(450);
+    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).batch.length === 2, '一次多張的草稿：放新鍵');
+    m.stop();
+  }
+  {   // 歸金山、逾時鎖住的那一筆：舊分頁也不能拿去當自己單位重送
+    const w = world();
+    const s = await open(w, 'unitpay');
+    await fill(s, { cost: 'mzt-js' });
+    w.plan.push('drop');
+    await s.send();
+    ok(!mem.has(KEY1) && JSON.parse(mem.get(KEY2)).batch[0].cost_unit === 'mzt-js', '結果不明的那一筆（歸金山）：只在新鍵');
+    s.stop();
+    const { purgeLogoutDrafts } = await import('../platform/auth.js');
+    purgeLogoutDrafts(localStorage, UID);
+    ok(!mem.has(KEY2), '登出時新鍵一起清');
+  }
+});
+
+await section(12, '升級當天：改版前留下的「不確定」記號與快照，不會被當成改過內容', async () => {
+  const w = world({ front: OLD_FRONT.mountSubmit });
+  const s = await open(w, 'unitpay');
+  await fill(s);
+  w.plan.push('lost');
+  await s.send();
+  s.stop();
+  w.mount = NEW_FRONT.mountSubmit;
+  const n = await open(w, 'unitpay');
+  ok(n.rows().length === 1, '新畫面帶回舊畫面留下的那一筆');
+  await n.send();
+  ok(w.forms().length === 1 && sentOk(w).length === 1 && !warned(w) && !/不同內容/.test(n.msg()), '原樣再問：已送出、沒有多開、沒有誤警告', [n.msg(), w.toasts]);
+  n.stop();
+  // 沒有草稿、只剩記號（登出過）：原樣重填
+  const w2 = world({ front: OLD_FRONT.mountSubmit });
+  const a = await open(w2, 'unitpay');
+  await fill(a);
+  w2.plan.push('lost');
+  await a.send();
+  a.stop();
+  mem.delete(KEY1);
+  w2.mount = NEW_FRONT.mountSubmit;
+  const b = await open(w2, 'unitpay');
+  await fill(b);
+  await b.send();
+  ok(w2.forms().length === 1 && sentOk(w2).length === 1 && !w2.dialogs.some((d) => /不同內容|已經收到/.test(d.title)), '只剩記號、原樣重填：沒有說內容不同', w2.dialogs.map((d) => d.title));
+  b.stop();
+});
+
+await section(13, '別的單位都沒有會計：沒有「再加一筆」', async () => {
+  const w = world();
+  ['mzt-js', 'mzt-lzl'].forEach((u) => w.setAcct(u, []));
+  const s = await open(w, 'unitpay');
+  ok(s.q(F.cost) && s.q(F.cost).querySelectorAll('option').filter((o) => o.hasAttribute('disabled')).length === 2 && !s.q('[data-act="add-entry"]'), '單位列出但都不能選、不能一次多張');
+  await fill(s);
+  await s.send();
+  ok(w.forms().length === 1 && sentOk(w).length === 1, '自己單位單張照常');
+  s.stop();
 });
 
 done();

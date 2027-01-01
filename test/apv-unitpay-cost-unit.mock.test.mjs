@@ -2,6 +2,7 @@
 //   1 沒選別單位＝與上一版逐欄相同　2 選別單位的矩陣（第 2 關、略過、改派、匯款、損益）　3 沒資格硬送　4 越權（誰看得到、誰簽得了）
 //   5 一次送多張　6 卡關　7 重送比對　8 自訂類別　9 能力旗標　10 退回上一版再升回來　11 換會計、調動、退回再送
 //   12 歸屬單位沒有有效的單位會計＝不可選（2027-01-02 收緊）
+//   13 外部審查（2027-01-02）：開關途中切換、調職、舊畫面再送、沒有可選單位就不能一次多張、回應的實際歸屬
 // 全部經 doPost（跟正式站同一條路）。1、2、10 拿真的上一版程式（git BASE）當對照：取不到＝測試失敗，不略過。
 // 對照組（證明抓得到）：APV_GS_DIR=<上一版 .gs 資料夾> node test/apv-unitpay-cost-unit.mock.test.mjs 要紅。
 // 只跑某幾節：node test/apv-unitpay-cost-unit.mock.test.mjs 2 4
@@ -96,13 +97,15 @@ section(1, () => {
   const COMBO = [[1, '2026-12-20'], [5000, '2026-12-14'], [5001, '2027-02-28'], [30001, '2026-12-15'], [999999, '2026-12-16']];
   // 卡關是這次改的規則，另在第 6 節驗；這裡拿掉「待出帳那段」的 stuck、remit_due，其餘逐字比
   const noDue = (r) => { const x = JSON.parse(J(r)); const f = x.data && x.data.form; if (f && f.status === 'handling') { delete f.stuck; delete f.remit_due; } return x; };
+  /** 回應多的 charge_unit（實際歸屬，這裡一定是自己單位）先驗再拿掉，其餘逐字比 */
+  const noCharge = (r, unit, old) => { const x = JSON.parse(J(r)), c = x.data.charge_unit; delete x.data.charge_unit; return (old ? c === undefined : !!c && c.unit === unit) ? x : { 實際歸屬不對: c }; };
   const run = (o, emp, own) => {
     const app = make(o), out = [];
     COMBO.forEach(([amt, pay]) => {
       const x = Object.assign({ pay_date: pay }, own === undefined ? {} : { cost_unit: own });
       const pv = post(app, emp, 'apvRoutePreview', { type: 'unitpay', amount: amt });
       const r = sendUp(app, emp, amt, undefined, x), id = r.data.id;
-      out.push(['預告', pv], ['送出', r], ['看得到（簽核中）', seers(app, id)], ['單', noDue(post(app, 'admin', 'apvGet', { id }))]);
+      out.push(['預告', pv], ['送出', noCharge(r, formRow(app, id).unit, o.dir === OLD)], ['看得到（簽核中）', seers(app, id)], ['單', noDue(post(app, 'admin', 'apvGet', { id }))]);
       const who = signAll(app, id);
       out.push(['誰簽', who], ['看得到（待出帳）', seers(app, id)], ['單2', noDue(post(app, emp, 'apvGet', { id }))], ['匯款列', ['DZY909', 'DZY928', 'DZY912'].map((w) => remitRow(app, w, id))]);
       out.push(['標記', mark(app, id)], ['匯款列2', remitRow(app, 'DZY912', id)], ['事件', eventsOf(app, id)], ['列', formRow(app, id)], ['損益列', pnlRow(app, id) || null]);
@@ -490,15 +493,18 @@ section(11, () => {
   // 退回再送
   const c = make(), i3 = sendUp(c, 'DZY930', 800, 'mzt-js').data.id;
   const acct = () => form(c, i3).route.steps.find((s) => s.gate === 'unit_acct').scope;
-  reject(c, i3); need(resub(c, 'DZY930', i3, 900));
-  ok(acct() === 'mzt-js' && bodyOf(c, i3).cost_unit === 'mzt-js' && pnlRow(c, i3).amount === 900, '11 再送沒帶欄位（舊畫面）：沿用原本的歸屬單位，不默默改回自己', bodyOf(c, i3));
+  reject(c, i3);
+  const old = resub(c, 'DZY930', i3, 900);
+  ok(old.error === 'bad_request' && old.reason === 'cost_unit_not_sent' && /請重新整理畫面/.test(old.message) && formRow(c, i3).status === 'rejected' && pnlRow(c, i3).amount === 800, '11 再送沒帶欄位（舊畫面）：拒絕，不默默沿用也不默默改回自己', old);
+  need(resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-js' }));
+  ok(acct() === 'mzt-js' && bodyOf(c, i3).cost_unit === 'mzt-js' && pnlRow(c, i3).amount === 900, '11 再送明帶原本的歸屬單位：照收', bodyOf(c, i3));
   setAcct(c, 'mzt-lzl', ['DZY929']);
   reject(c, i3); need(resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-lzl' }));
   ok(acct() === 'mzt-lzl' && pnlRow(c, i3).store_id === 'S23', '11 再送改選另一家：第 2 關、保留列一起換');
   reject(c, i3); c.props.APV_ADV_COST_UNIT_ON = '0';
   ok(resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-js' }).error === 'bad_request' && resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-lzl' }).ok, '11 歸屬單位開關關掉後再送：不能換別家，可以沿用原本的（同個人代墊）');
   reject(c, i3); c.props.APV_UNITPAY_V2_ON = '0';
-  const r0 = resub(c, 'DZY930', i3, 900);
+  const r0 = resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-lzl' });
   ok(r0.error === 'bad_request' && /自己的單位/.test(r0.message) && formRow(c, i3).status === 'rejected', '11 固定三關關掉後再送：沒有單位會計那一關，不收別的單位（講明要改成自己單位）', r0);
   need(resub(c, 'DZY930', i3, 900, { cost_unit: 'mzt-hq' }));
   ok(!('cost_unit' in bodyOf(c, i3)) && form(c, i3).route.unitpay === undefined && pnlRow(c, i3).state === 'pending' && pnlRow(c, i3).last_code === '', '11 改回自己單位：欄位拿掉、走舊路線、保留列還原成一般待推', pnlRow(c, i3));
@@ -544,7 +550,7 @@ section(12, () => {
     });
     // 退回再送：沿用（不帶欄位）與明帶都拒絕；單子停在退回，可以改選別的單位或改回自己
     const r1 = resub(app, 'DZY924', back, 800), r2 = resub(app, 'DZY924', back, 800, { cost_unit: 'mzt-js' });
-    ok(isNo(r1, 'mzt-js', GOLD) && isNo(r2, 'mzt-js', GOLD) && snap(app) === was && formRow(app, back).status === 'rejected', `12 ${name}：退回再送，沿用原本的也拒絕、單子不動`, [r1, r2]);
+    ok(r1.reason === 'cost_unit_not_sent' && isNo(r2, 'mzt-js', GOLD) && snap(app) === was && formRow(app, back).status === 'rejected', `12 ${name}：退回再送，沿用原本的也拒絕、單子不動`, [r1, r2]);
     const alt = need(resub(app, 'DZY924', back, 800, { cost_unit: 'mzt-gf' }));
     ok(alt.cost_unit === 'mzt-gf' && form(app, back).route.steps.find((s) => s.gate === 'unit_acct').scope === 'mzt-gf', `12 ${name}：退回再送改選有會計的單位可以`);
     reject(app, back);
@@ -587,6 +593,88 @@ section(12, () => {
   reject(w, up); reject(w, av);
   need(resub(w, 'DZY930', up, 500, { category: 'other' })); need(post(w, 'DZY930', 'apvResubmit', { id: av, rev: 1, step: null, body: advBody(500, { category: 'other' }), files: [upload(w, 'DZY930')] }));
   ok([up, av].every((id) => bodyOf(w, id).category === 'other' && !('category_note' in bodyOf(w, id))), '12 退回再送沒帶 category_note：單位請款與個人代墊一樣，名稱不保留');
+});
+
+// ===== 13. 外部審查（2027-01-02）的反例 =====
+section(13, () => {
+  const snap = (app) => J(['apv_forms', 'apv_events', 'apv_pnl', 'apv_revisions'].map((k) => rowsOf(app, k)));
+  const charge = (r) => (r.data && r.data.charge_unit || {}).unit;
+  /** 同一次請求裡，某個開關讀過一次之後就被關掉（＝驗證完、建路線前有人切開關） */
+  const flip = (app, key, run) => {
+    const real = app.sb.PropertiesService;
+    let n = 0;
+    app.sb.PropertiesService = { getScriptProperties: () => { const p = real.getScriptProperties(); return Object.assign(Object.create(p), { getProperty: (k) => (k === key && ++n > 1 ? '0' : p.getProperty(k)) }); } };
+    try { return run(); } finally { app.sb.PropertiesService = real; }
+  };
+  const acctOf = (app, id) => JSON.parse(formRow(app, id).route_json).steps.find((s) => s.gate === 'unit_acct');
+  // 1 開關途中切換
+  ['APV_UNITPAY_V2_ON', 'APV_ADV_COST_UNIT_ON'].forEach((key) => {
+    const app = make(), name = key === 'APV_UNITPAY_V2_ON' ? '固定三關' : '歸屬單位';
+    const r = flip(app, key, () => sendUp(app, 'DZY930', 500, 'mzt-js'));
+    ok(r.ok ? (acctOf(app, r.data.id) || {}).scope === 'mzt-js' : rowsOf(app, 'apv_forms').length === 0, `13 送單途中關掉${name}開關：要嘛有金山的會計關、要嘛不留單，不會漏簽`, r.ok ? JSON.parse(formRow(app, r.data.id).route_json) : r);
+    const id = sendUp(app, 'DZY930', 500, 'mzt-js').data.id; reject(app, id);
+    const s = flip(app, key, () => resub(app, 'DZY930', id, 600, { cost_unit: 'mzt-js' }));
+    ok(s.ok ? (acctOf(app, id) || {}).scope === 'mzt-js' : formRow(app, id).status === 'rejected', `13 退回再送途中關掉${name}開關：一樣`, s);
+    const p = flip(app, key, () => post(app, 'DZY930', 'apvRoutePreview', { type: 'unitpay', amount: 500, cost_unit: 'mzt-js' }));
+    ok(!p.ok || p.data.steps.some((x) => x.gate === 'unit_acct' && x.scope === 'mzt-js'), `13 預告途中關掉${name}開關：一樣`, p);
+  });
+  // 不變式本身：就算路線算錯（拿掉會計關、換成別的單位、標成略過），也不留單
+  [['少了會計關', (st) => st.filter((x) => x.gate !== 'unit_acct')], ['會計關是別的單位', (st) => st.map((x) => (x.gate === 'unit_acct' ? Object.assign(x, { scope: 'mzt-hq' }) : x))], ['會計關已略過', (st) => st.map((x) => (x.gate === 'unit_acct' ? Object.assign(x, { status: 'skipped' }) : x))]].forEach(([name, bend]) => {
+    const app = make({ listed: 'DZY928' });
+    const id = sendUp(app, 'DZY930', 500, 'mzt-js').data.id; reject(app, id);
+    const real = app.sb.apvBuildRoute_;
+    app.sb.apvBuildRoute_ = (x) => { const b = real(x); b.route.steps = bend(b.route.steps); return b; };
+    const was = snap(app), a = sendUp(app, 'DZY930', 500, 'mzt-js'), b = resub(app, 'DZY930', id, 600, { cost_unit: 'mzt-js' });
+    ok([a, b].every((r) => r.error === 'bad_request' && r.reason === 'cost_route_bad') && snap(app) === was, `13 路線${name}：送單與再送都拒絕、什麼都沒寫`, [a, b]);
+    ok(sendUp(app, 'DZY930', 500).ok, `13 路線${name}：算自己單位的不受這道檢查影響`);
+  });
+  const self = make({ listed: 'DZY928' });
+  ok(sendUp(self, 'DZY928', 500, 'mzt-js').ok, '13 送件人自己就是歸屬單位會計（那一關已自動通過）：不誤擋');
+  // 2 畫面開著時調職：明帶的代碼照別單位驗
+  {
+    const app = make(), id = sendUp(app, 'DZY930', 500).data.id; reject(app, id);
+    staffSet(app, 'DZY930', 'unit', 'mzt-js');
+    const was = snap(app), r = resub(app, 'DZY930', id, 500, { cost_unit: 'mzt-hq' }), s = sendUp(app, 'DZY930', 500, 'mzt-hq');
+    ok([r, s].every((x) => x.error === 'bad_request' && /不在你負責的範圍/.test(x.message) && /重新整理/.test(x.message)) && snap(app) === was, '13 調職後帶原本的自己單位、沒資格：再送與送單都拒絕並提醒重新整理，不會記到新單位', [r, s]);
+    const k = resub(app, 'DZY930', id, 500);
+    ok(k.ok && charge(k) === 'mzt-js' && !('cost_unit' in k.data), '13 原單算自己單位、舊畫面沒帶：維持現行（算現在的自己單位），回應講實際單位', k.data);
+  }
+  {
+    const app = make({ listed: 'DZY930' }), id = sendUp(app, 'DZY930', 500).data.id; reject(app, id);
+    staffSet(app, 'DZY930', 'unit', 'mala-hq');
+    const r = need(resub(app, 'DZY930', id, 500, { cost_unit: 'mzt-hq' }));
+    ok(r.cost_unit === 'mzt-hq' && r.charge_unit.unit === 'mzt-hq' && bodyOf(app, id).cost_unit === 'mzt-hq' && acctOf(app, id).scope === 'mzt-hq', '13 調職後帶原本的自己單位、有資格：照畫面所選存，會計也是那個單位的', r);
+  }
+  // 3 舊畫面再送（沒帶）
+  {
+    const app = make(), id = sendUp(app, 'DZY930', 500, 'mzt-js').data.id; reject(app, id);
+    const was = snap(app);
+    [undefined, null].forEach((v) => { const r = resub(app, 'DZY930', id, 500, v === null ? { cost_unit: null } : {}); ok(r.error === 'bad_request' && r.reason === 'cost_unit_not_sent' && r.message === '這張單的費用歸屬別的單位，請重新整理畫面後再送。' && snap(app) === was, `13 原單歸金山、再送${v === null ? '帶 null' : '沒帶'}：拒絕，單子停在退回`, r); });
+    staffSet(app, 'DZY930', 'unit', 'mzt-js');
+    ok(resub(app, 'DZY930', id, 500).reason === 'cost_unit_not_sent' && resub(app, 'DZY930', id, 500, { cost_unit: 'mzt-js' }).ok, '13 調職調進金山：沒帶照樣拒絕，明帶就可以');
+    const ad = make(), a = send(ad, 'DZY930', 500, { b: { cost_unit: 'mzt-js' } }).data.id; reject(ad, a);
+    const k = post(ad, 'DZY930', 'apvResubmit', { id: a, rev: 1, step: null, body: advBody(600), files: [upload(ad, 'DZY930')] });
+    ok(k.ok && k.data.cost_unit === 'mzt-js' && !('charge_unit' in k.data), '13 個人代墊不動：沒帶照舊沿用原本的，回應沒有新欄位', k.data || k);
+  }
+  // 回應的實際歸屬；舊畫面看得到的 cost_unit 不變
+  {
+    const app = make(), pay = { client_id: 'client-charge-1-x', type: 'unitpay', body: upBody(500), files: [upload(app, 'DZY930')] };
+    const own = post(app, 'DZY930', 'apvSubmit', pay), js = sendUp(app, 'DZY930', 500, 'mzt-js');
+    ok(eq(own.data.charge_unit, { unit: 'mzt-hq', unit_name: '墨竹亭品牌辦公室', brand_name: '墨竹亭' }) && !('cost_unit' in own.data) && charge(js) === 'mzt-js' && js.data.cost_unit === 'mzt-js', '13 送單回應一律有 charge_unit；算自己單位時照舊沒有 cost_unit（舊畫面不會誤警告）', [own.data, js.data]);
+    staffSet(app, 'DZY930', 'unit', 'mzt-js');
+    const again = post(app, 'DZY930', 'apvSubmit', Object.assign({ retry: true }, pay));
+    ok(again.ok && again.data.id === own.data.id && charge(again) === 'mzt-hq', '13 調職後用同一個 client_id 再問：回原單，實際歸屬是原單的', again.data);
+  }
+  // 4 別的單位都沒有會計
+  {
+    const app = make({ accts: { 'mzt-hq': ['DZY909'] } }), f = need(post(app, 'DZY930', 'apvCostUnits')).unitpay;
+    ok(eq(f.no_acct.slice().sort(), ['mzt-js', 'mzt-lzl']) && f.batch_max === 1, '13 可選的別單位全都沒會計：batch_max＝1', f);
+    const go = (n, i) => post(app, 'DZY930', 'apvSubmit', { client_id: `client-nopick-${n}-${i}-x`, type: 'unitpay', body: upBody(100 + i), files: [upload(app, 'DZY930')], batch: { n, i } });
+    const r = [go(2, 1), go(2, 2)];
+    ok(r.every((x) => x.error === 'bad_request') && rowsOf(app, 'apv_forms').length === 0 && go(1, 1).ok, '13 這時申報兩張：擋下、不留單；單張照常', r);
+    setAcct(app, 'mzt-js', ['DZY928']);
+    ok(need(post(app, 'DZY930', 'apvCostUnits')).unitpay.batch_max === 10 && go(3, 1).ok, '13 有一個別單位補設會計：馬上可以一次多張');
+  }
 });
 
 done();

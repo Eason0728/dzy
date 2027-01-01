@@ -13,7 +13,8 @@
  * - 個人代墊「費用歸屬單位」與一次送多張（2026-12-28；docs/approvals/adv-cost-unit.md）：背景讀 apvCostUnits，有得選的人才多欄位與「再加一筆」（插進畫面，
  *   其他人的 HTML 與 payload 不變）；多張的狀態與逐張送在 ../adv-batch.js，這裡只接畫面。
  * - 單位請款同一套（2027-01-02；docs/approvals/unitpay-cost-unit.md 第 4 節）：看 apvCostUnits 回的 unitpay 能力旗標（舊後端沒有＝整組不顯示、payload 不變）：
- *   cost_unit 歸屬單位、batch_max 一次多張（每張帶 batch:{n,i}）、custom_category 自訂類別。退回再送：歸屬單位沒改就不帶 cost_unit。
+ *   cost_unit 歸屬單位、batch_max 一次多張（每張帶 batch:{n,i}）、custom_category 自訂類別。
+ *   有旗標時預告、送出、再送一律帶畫面上的歸屬單位代碼（自己單位也帶）：畫面開著時調職，後端才知道他選的是哪個單位；回應的 charge_unit 一律核對。
  * - 單張送出結果不明（個人代墊、單位請款；第 7 節）：送出當下就把 client_id 與內容快照存進草稿（adv-batch.js 的一筆），重新整理、切單種、
  *   離開畫面回來都鎖住那一筆、用原 client_id 再問，直到確定收下、確定沒收到、或按「清除草稿」放棄。同一畫面裡：個人代墊表單照舊可改
  *   （後端會比內容，不同回衝突）；單位請款當場鎖住（後端不比內容，改了也不會生效）。
@@ -422,10 +423,10 @@ export function mountSubmit(el, ctx) {
   function costForPayload(v) {
     if (v.cost_unit !== undefined) {
       if (isStaleCost(v.cost_unit)) return { error: '費用歸屬單位目前不在你負責的範圍，請重選' };
-      // 單位請款退回再送：沒改就不帶（後端沿用原單的）；改回自己單位要帶自己單位代碼
-      if (type === 'unitpay' && resub && v.cost_unit === (priorCost ? priorCost.unit : cost.own.unit)) return {};
       return { value: v.cost_unit };
     }
+    if (type === 'unitpay' && unitCaps()) return { value: cost.own.unit };   // 沒有欄位可選＝自己單位，照樣講明是哪個單位
+    if (type === 'unitpay' && resub && priorCost) return { error: costWaitText() };   // 原單歸別的單位，不帶的話後端不收
     if (pendingCost && !resub && !(cost && cost.state === 'ok')) return { error: costWaitText() };
     return {};
   }
@@ -437,6 +438,26 @@ export function mountSubmit(el, ctx) {
     if (v.cost_unit !== undefined) return otherUnit(v.cost_unit);
     const held = pendingCost || (resub && priorCost ? priorCost.unit : '');
     return held && !(cost && cost.own && held === cost.own.unit) ? held : '';
+  }
+  /** 單位請款預告要帶的歸屬單位，跟送出帶的是同一個代碼（不然預告的會計跟實際的可能不同）；沒有旗標＝不帶 */
+  function unitCostExtra(v) {
+    const code = unitCost(v) || (unitCaps() ? cost.own.unit : '');
+    return code ? { cost_unit: code } : {};
+  }
+  /** 單位請款：回應記的歸屬單位跟這次送的（sent＝body.cost_unit）不同就回 {echo}，相同回 null。charge_unit＝後端實際存的；沒有（舊後端）就看 cost_unit */
+  function unitCostWrong(sent, r) {
+    const d = (r && r.data) || {};
+    const real = d.charge_unit && d.charge_unit.unit;
+    if (sent && real && real !== sent) return { echo: real };
+    const echo = d.cost_unit || '';
+    return otherUnit(echo) === otherUnit(sent) ? null : { echo };
+  }
+  /** 內容指紋：單位請款的自己單位代碼不算（改版前存的記號沒有這個鍵，不能因此當成改過內容） */
+  function printOf(t, body, subject) {
+    if (t !== 'unitpay' || !body.cost_unit || otherUnit(body.cost_unit)) return contentPrint(body, subject);
+    const b = { ...body };
+    delete b.cost_unit;
+    return contentPrint(b, subject);
   }
   const unitName = (code) => {
     const prior = priorCost && priorCost.unit === code ? unitLabel(priorCost) : '';
@@ -857,7 +878,7 @@ export function mountSubmit(el, ctx) {
       if (noAcct(cu.value)) return warn(noAcctText(cu.value));
       if (cu.value !== undefined) b.cost_unit = cu.value;
       const other = isU ? unitCost(v) : '';
-      return { amount: b.amount, cost: other, payload: { body: b, files }, previewExtra: { amount: b.amount, ...(other ? { cost_unit: other } : {}) } };
+      return { amount: b.amount, cost: other, payload: { body: b, files }, previewExtra: { amount: b.amount, ...(isU ? unitCostExtra(v) : {}) } };
     }
     // personnel
     const kind = v.kind || 'leave';
@@ -920,8 +941,7 @@ export function mountSubmit(el, ctx) {
     const v = collect();
     if (type === 'advance' || type === 'unitpay' || type === 'expense') {
       const amount = toNum(v.amount);
-      const other = type === 'unitpay' ? unitCost(v) : '';
-      const cu = other ? { cost_unit: other } : {};   // 單位請款選了別的單位：第 2 關是那個單位的會計
+      const cu = type === 'unitpay' ? unitCostExtra(v) : {};   // 單位請款：第 2 關是這個單位的會計
       if (Number.isInteger(amount) && amount >= 1) return { amount, ...cu };
       return type === 'unitpay' && !routeNoAmountOff ? cu : null;   // 不帶金額問固定三關
     }
@@ -994,6 +1014,7 @@ export function mountSubmit(el, ctx) {
   function planBatch() {
     syncBatch();
     const items = [];
+    const withCost = type === 'unitpay' ? !!unitCaps() : costShown();   // 單位請款有旗標就一律講明歸屬單位
     for (let i = 0; i < batch.length; i++) {
       const e = batch[i];
       if (e.status === 'sent' || e.status === 'warn' || e.status === 'conflict') continue;
@@ -1005,7 +1026,7 @@ export function mountSubmit(el, ctx) {
       if (isEditable(e) && costShown() && noAcct(e.cost_unit)) return bad(noAcctText(e.cost_unit));
       if (type === 'unitpay' && isEditable(e) && isCustomSel(e.category) && !customOk()) return bad(customWhy());
       const files = p ? p.ids() : [];
-      const r = entryBody(e, { type, fileCount: files.length, withCost: costShown(), own: costShown() ? cost.own.unit : '' });
+      const r = entryBody(e, { type, fileCount: files.length, withCost, own: withCost ? cost.own.unit : '' });
       if (r.error) return bad(r.error);
       items.push({ e, body: r.body, files, no: i + 1 });
     }
@@ -1028,7 +1049,7 @@ export function mountSubmit(el, ctx) {
     const isU = type === 'unitpay';
     for (const it of items) {
       const amount = it.body.amount;
-      const other = isU ? otherUnit(it.body.cost_unit) : '';
+      const other = (isU && it.body.cost_unit) || '';
       const key = `${amount}|${other}`;
       let pv = cache.get(key);
       if (!pv) { pv = await previewRoute({ amount, ...(other ? { cost_unit: other } : {}) }); cache.set(key, pv); }
@@ -1039,7 +1060,7 @@ export function mountSubmit(el, ctx) {
       if (!blind && (!pv || !pv.ok || !pv.data)) return isU && items.length > 1 ? { error: `第 ${it.no} 筆：${errText(pv)}`, cid: it.e.client_id } : { error: errText(pv) };
       const who = blind ? [] : ((pv.data.steps) || []).filter((s) => stepView(s, pv.data).cls !== 'is-skip' || s.gate === 'unit_acct')
         .map((s) => stepView(s, pv.data)).map((s) => `${s.title}${s.note ? `（${s.note}）` : ''}`);
-      const unit = costShown() || (isU && it.body.cost_unit) ? unitName(it.body.cost_unit) : '';
+      const unit = costShown() || (isU && otherUnit(it.body.cost_unit)) ? unitName(it.body.cost_unit) : '';
       const vendor = isU ? `${esc(it.body.vendor_name)}｜` : '';
       lines.push(`<li data-role="confirm-entry"><b>${batch && batch.length === 1 ? '' : `第 ${it.no} 筆｜`}${unit ? `${esc(unit)}｜` : ''}${vendor}NT$ ${esc(money(amount))}</b><br>簽核：${esc(blind ? '目前查不到簽核路線' : who.concat(['財務部匯款']).join(' → '))}${it.e.status === 'unsure' ? '<br><span class="field-hint">上次不確定有沒有送出，這次先確認有沒有收到。</span>' : ''}</li>`);
     }
@@ -1110,13 +1131,14 @@ export function mountSubmit(el, ctx) {
       btn.disabled = true;
       stop = (await runBatch(my, {
         send: (e) => {
-          markSending(myType, e.client_id, contentPrint(by.get(e).body));
+          markSending(myType, e.client_id, printOf(myType, by.get(e).body));
           // 單位請款一次多張：每張申報這次共幾張、這是第幾張（照清單位置，重送不變）
           const many = myType === 'unitpay' && my.length > 1 ? { batch: { n: my.length, i: my.indexOf(e) + 1 } } : {};
           return ctx.api.call('approvals', 'apvSubmit', { ...payloadOf(e, by.get(e).body, by.get(e).files, myType), ...many });
         },
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
         echoOf: (code) => (cost && cost.own && code === cost.own.unit ? '' : code),
+        ...(myType === 'unitpay' ? { costWrong: (e, r) => unitCostWrong(by.get(e).body.cost_unit, r) } : {}),
         filesOf: (e) => by.get(e).files,
         onChange: (e) => onEntryChange(my, e, myType),
         isAlive: () => alive && batch === my && type === myType
@@ -1240,7 +1262,7 @@ export function mountSubmit(el, ctx) {
       const pv = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);   // 差旅單的路線跟著試算一起回來
       if (!alive) return;
       // 單位請款退回再送、沿用原單的歸屬單位：預告不收（例如開關關了）不代表不能再送，照送、收不收由後端決定
-      const blind = type === 'unitpay' && !!resub && !!b.cost && !('cost_unit' in b.payload.body) && !noAcct(b.cost) && !!pv && !pv.ok && pv.error === 'bad_request' && !(pv.data && pv.data.reason === 'unit_no_acct');
+      const blind = type === 'unitpay' && !!resub && !!b.cost && !!priorCost && b.payload.body.cost_unit === priorCost.unit && !noAcct(b.cost) && !!pv && !pv.ok && pv.error === 'bad_request' && !(pv.data && pv.data.reason === 'unit_no_acct');
       if (!blind && (!pv || !pv.ok)) { msg.textContent = errText(pv); ctx.ui.toast(errText(pv), 'danger'); return; }
       const amountLine = b.amount !== undefined ? `<p>金額 NT$ ${esc(money(b.amount))}</p>` : '';
       const other = type === 'advance' ? otherUnit(b.payload.body.cost_unit) : b.cost || '';
@@ -1260,7 +1282,7 @@ export function mountSubmit(el, ctx) {
         files = files.concat([up.id]);
       }
       const wasUnsure = singleUnsure;
-      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, contentPrint(body, b.payload.subject));
+      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, printOf(sentType, body, b.payload.subject));
       let sent = null;
       if (keep) {   // 送出前就記下 client_id 與快照：等回應時頁面被關掉、切走，回來仍是「不確定」
         sent = pendingEntry(sentType, sentId, sentForm, files, singlePrevId);
@@ -1280,7 +1302,7 @@ export function mountSubmit(el, ctx) {
         r = { ok: false, error: (e && e.message) || '網路連線失敗' };
       } finally { ctx.ui.loading(false); }
       // sending 要先放掉：切走再切回的鎖住畫面在收尾時重畫，衝突的按鈕只在沒有送出中時出現
-      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked); return; }
+      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked, body.cost_unit); return; }
       if (!alive) return;   // 他沒看到結果：記號留著，下次用同一個 client_id 問
       const data = (r && r.data) || {};
       const saved = !resub && r && r.ok && !r.dryrun;
@@ -1320,11 +1342,11 @@ export function mountSubmit(el, ctx) {
       singleUnsure = false;
       singlePrevId = '';
       dropUnsureNote();
-      let echo = (r.data && r.data.cost_unit) || '';
-      if (type === 'unitpay' && cost && cost.own && echo === cost.own.unit) echo = '';
-      const verify = 'cost_unit' in body || (type === 'unitpay' && !!resub && !!priorCost);   // 單位請款沿用原單的也核對
-      if (KEEP_TYPES.indexOf(type) !== -1 && verify && echo !== other) {   // 含「改回自己、回應卻記別家」
-        await warnNoCost((r.data && r.data.id) || (resub && resub.id), echo);
+      const echo = (r.data && r.data.cost_unit) || '';
+      // 單位請款一律核對；個人代墊照舊（含「改回自己、回應卻記別家」）
+      const wrong = type === 'unitpay' ? unitCostWrong(body.cost_unit, r) : type === 'advance' && 'cost_unit' in body && echo !== other ? { echo } : null;
+      if (wrong) {
+        await warnNoCost((r.data && r.data.id) || (resub && resub.id), wrong.echo);
         if (!alive) return;
       } else ctx.ui.toast(`已送出${r.data && r.data.id ? `，單號 ${r.data.id}` : ''}${data.existing && sentType !== 'advance' ? '（上次就收到了，沒有多開一張）' : ''}`, 'ok');   // 個人代墊提示照舊
       ctx.nav('mine', {});
@@ -1346,7 +1368,7 @@ export function mountSubmit(el, ctx) {
     ctx.ui.toast(text, 'danger');
   }
   /** 單張的回應回來時，畫面已經離開或換了單種：只照結果改那一單種的草稿；正停在那一單種就重新帶入 */
-  function settleAway(t, sent, r, wasUnsure, marked) {
+  function settleAway(t, sent, r, wasUnsure, marked, sentCost) {
     const list = fromDraft(loadDraft(store(), userId, t));
     if (!list || !list.some((x) => x.client_id === sent.client_id)) return;   // 已經放棄、另有結果、或登出清掉了草稿（記號留著）
     const was = (r && r.data && r.data.status) || '';
@@ -1357,11 +1379,10 @@ export function mountSubmit(el, ctx) {
     const id = (r && r.data && r.data.id) || '';
     let status = kind === 'auth' ? 'failed' : kind;
     // 單位請款：回應記的歸屬單位跟送出當下選的不一樣 → 不能只顯示已送出
-    const echo = (r && r.data && r.data.cost_unit) || '';
-    const wrongCost = t === 'unitpay' && status === 'sent' && (cost && cost.own && echo === cost.own.unit ? '' : echo) !== (sent.cost_unit || '');
+    const wrongCost = t === 'unitpay' && status === 'sent' ? unitCostWrong(sentCost, r) : null;
     if (wrongCost) status = 'warn';
     if (status === 'conflict' && was) sent.was = was;
-    patchStored(t, Object.assign(sent, { status, id, msg: gone ? goneText(id, was) : status === 'conflict' ? conflictText(id) : status === 'failed' ? errText(r) : wrongCost ? warnText(id, echo) : '' }));
+    patchStored(t, Object.assign(sent, { status, id, msg: gone ? goneText(id, was) : status === 'conflict' ? conflictText(id) : status === 'failed' ? errText(r) : wrongCost ? warnText(id, wrongCost.echo) : '' }));
     if ((status === 'sent' || status === 'warn') && sent.category === CAT_NEW) rememberAdvCat(store(), userId, resolveAdvCat(sent.category, sent.category_note).category_note);
     if (wrongCost) ctx.ui.toast(sent.msg, 'danger');   // 整個送單畫面離開了也要講
     if (!alive) return;

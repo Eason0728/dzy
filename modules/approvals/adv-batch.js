@@ -126,6 +126,7 @@ export function classify(res, wasUnsure) {
  * opts: {
  *   send(entry) → Promise<後端回應>（丟例外＝斷線）
  *   chosenOf(entry) → 這次送的「別的單位」代碼；沒有＝''
+ *   costWrong(entry, res) → 選填（單位請款）：回應記的歸屬單位跟這次送的不同就回 {echo}，相同回 null；有給就不用 chosenOf／echoOf
  *   echoOf(code) → 回應的歸屬單位換成跟 chosenOf 同一套說法（自己單位＝''；調職調進原單歸屬單位後再問會用到）
  *   filesOf(entry) → 這次帶的照片檔號（記進草稿的 sent_files；空的就保留上次記的）
  *   onChange(entry)：狀態一變就呼叫（畫面與草稿在這裡更新）
@@ -165,7 +166,8 @@ export async function runBatch(entries, opts) {
       const want = opts.chosenOf ? opts.chosenOf(e) : '';
       const echo = res.data.cost_unit || '';
       e.id = res.data.id;
-      if ((opts.echoOf ? opts.echoOf(echo) : echo) !== want) { e.status = 'warn'; e.msg = warnText(e.id, echo); stop = 'warn'; }
+      const wrong = opts.costWrong ? opts.costWrong(e, res) : (opts.echoOf ? opts.echoOf(echo) : echo) !== want ? { echo } : null;
+      if (wrong) { e.status = 'warn'; e.msg = warnText(e.id, wrong.echo); stop = 'warn'; }
       else { e.status = 'sent'; e.msg = ''; }
     } else if (kind === 'conflict') {
       e.status = 'conflict';

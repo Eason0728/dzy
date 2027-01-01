@@ -494,6 +494,9 @@ var APV_COST_ALL_UNIT_TITLES = ['hm', 'rdd'];
 var APV_COST_NOPNL_TEXT = '未入損益：歸屬單位沒有損益表對照，代墊款不會自動進損益，請會計手動入帳';
 var APV_COST_NOPNL_TEXT_UNITPAY = '未入損益：歸屬單位沒有損益表對照，這筆請款不會自動進損益，請會計手動入帳';
 var APV_COST_NO_ACCT = 'unit_no_acct';   // 單位請款：選的歸屬單位沒有有效的單位會計（錯誤回應的 reason）
+var APV_COST_NOT_SENT = 'cost_unit_not_sent';   // 單位請款退回再送：原單歸別的單位、這次沒帶歸屬單位（舊畫面）
+var APV_COST_ROUTE_BAD = 'cost_route_bad';      // 單位請款：算出來的路線沒有歸屬單位的會計關
+var APV_COST_MOVED_HINT = '；剛調過單位的話，請重新整理畫面';   // 新畫面一律帶所選的代碼，調職前開著的畫面帶的「自己單位」會被當成別的單位
 var APV_BATCH_MAX = 10;   // 單位請款「一次送多張」的上限（同個人代墊畫面的 10 筆）
 
 /** 開關開著、而且推損益的分頁在（沒有它就沒地方放保留列，見 apvPnlHold_） */
@@ -545,7 +548,8 @@ function apvCostUnitsOf_(c, p) {
 /**
  * 驗送件人選的歸屬單位。raw＝payload.body.cost_unit；existing＝再送時原本那張單。回 {ok:true, unit}（''＝歸自己單位）或 {ok:false,...}。
  * - 空字串或自己的單位＝歸自己，任何人、任何時候都可以。
- * - 再送時沒帶這個欄位（舊畫面還開著）＝沿用原本的，不默默改回自己單位；沿用也要重驗範圍。
+ * - 再送時沒帶這個欄位（舊畫面還開著）：個人代墊＝沿用原本的，不默默改回自己單位；沿用也要重驗範圍。
+ *   單位請款的原單歸別的單位＝拒絕（reason:'cost_unit_not_sent'）：舊畫面預告的是自己單位的會計，沿用的話他確認的簽核人跟實際的不同。
  * - 選別的單位：開關要開（沿用原本的不看開關），而且要在 apvCostUnitsOf_ 裡。
  * - 單位請款另外要固定三關開著（沿用原本的也要）：關了之後再送走舊路線、沒有單位會計那一關，不能收一張「歸屬單位會計簽不到」的單。
  * - 單位請款的歸屬單位此刻要有有效的單位會計（沿用原本的也要；跟第 2 關「沒人就略過」看同一支 apvUnitAcctsNow_）：不然會計關略過、只剩兩關。
@@ -555,14 +559,18 @@ function apvCostUnitCheck_(c, raw, existing, type) {
   var prior = existing ? apvCostUnitRaw_(existing) : '';
   var bad = apvCostUnitTypeErr_(raw);
   if (bad) return bad;
+  if (type === 'unitpay' && prior && (raw === undefined || raw === null)) {
+    return Object.assign(apvFail_('bad_request', '這張單的費用歸屬別的單位，請重新整理畫面後再送。'), { reason: APV_COST_NOT_SENT });
+  }
+  var sw = apvCostSw_(c);
   var unit = apvStr_(raw === undefined || raw === null ? prior : raw);
   if (unit === '' || unit === c.me.unit) return { ok: true, unit: '' };
-  if ((unit !== prior && !apvCostUnitOn_()) || (type === 'unitpay' && !apvUnitpayV2On_())) {
-    return apvFail_('bad_request', type === 'unitpay' ? '單位請款目前只能算在自己的單位，請把費用歸屬單位改成自己的單位再送' : '目前不能替別的單位代墊，請重新整理畫面再送');
+  if ((unit !== prior && !sw.cost) || (type === 'unitpay' && !sw.v2)) {
+    return apvFail_('bad_request', type === 'unitpay' ? '單位請款目前只能算在自己的單位，請把費用歸屬單位改成自己的單位再送' + APV_COST_MOVED_HINT : '目前不能替別的單位代墊，請重新整理畫面再送');
   }
   if (apvCostUnitsOf_(c, c.me).indexOf(unit) === -1) {
     var u = c.org.unit.hasOwnProperty(unit) ? c.org.unit[unit] : null;
-    return apvFail_('bad_request', (u ? '「' + u.name + '」' : '選的單位') + '不在你負責的範圍，請重新選費用歸屬單位');
+    return apvFail_('bad_request', (u ? '「' + u.name + '」' : '選的單位') + '不在你負責的範圍，請重新選費用歸屬單位' + (type === 'unitpay' ? APV_COST_MOVED_HINT : ''));
   }
   if (type === 'unitpay' && !apvUnitAcctsNow_(c, unit).length) {
     return Object.assign(apvFail_('bad_request', apvBrandUnitLabel_(c, unit) + '還沒設單位會計，不能把費用算在這個單位。請改選單位，或先到匯款清單的單位會計設定。'), { reason: APV_COST_NO_ACCT, unit: unit });
@@ -574,12 +582,30 @@ function apvCostUnitTypeErr_(raw) {
   return raw === undefined || raw === null || typeof raw === 'string' ? null : apvFail_('bad_request', '欄位「費用歸屬單位」格式錯誤');
 }
 
-/** 單位請款現在能不能選別的單位（不看是誰）：歸屬單位開關＋固定三關都開著 */
-function apvUnitpayCostOn_() { return apvCostUnitOn_() && apvUnitpayV2On_(); }
+/** 歸屬單位要看的兩個開關。同一次請求只讀一次：驗證跟建路線看到的一定是同一份，中途切開關不會存出「歸別單位、卻沒有單位會計關」的單 */
+function apvCostSw_(c) {
+  if (!c.costSw) c.costSw = { cost: apvCostUnitOn_(), v2: apvUnitpayV2On_() };
+  return c.costSw;
+}
+/** 單位請款這個人現在真的能選的別單位：開關都開、在負責範圍內、而且有有效的單位會計。能力旗標與「一次送多張」的資格共用 */
+function apvUnitpayPicks_(c) {
+  var sw = apvCostSw_(c);
+  return sw.cost && sw.v2 ? apvCostUnitsOf_(c, c.me).filter(function (u) { return apvUnitAcctsNow_(c, u).length > 0; }) : [];
+}
+/**
+ * 不變式（寫單前最後一道，不靠前面的驗證）：費用歸別單位的單位請款，路線一定要有「那個單位」的會計關。回 null＝可以。
+ * 送件人自己就是那個單位的會計＝那一關在、已自動通過，照收。
+ */
+function apvCostRouteErr_(f, costUnit, route) {
+  if (f.type !== 'unitpay' || !costUnit) return null;
+  var up = route.unitpay;
+  var has = !!up && up.cost_unit === costUnit && (route.steps || []).some(function (s) { return s.gate === 'unit_acct' && s.scope === costUnit && s.status !== 'skipped'; });
+  return has ? null : Object.assign(apvFail_('bad_request', '簽核路線裡沒有費用歸屬單位的會計，這張沒有送出。請重新整理畫面再送'), { reason: APV_COST_ROUTE_BAD });
+}
 
 /**
  * 單位請款「一次送多張」的申報（payload.batch＝{n:這次共幾張, i:這是第幾張，從 1 起}）。沒帶＝單張，照舊。回 null＝可以，或 {ok:false,...}。
- * 每張仍是獨立的 apvSubmit（同個人代墊），後端分不出「一張一張送」與「一次送多張」，所以靠畫面申報；申報了就要合格：最多 10 張、而且是可以選別的單位的人。
+ * 每張仍是獨立的 apvSubmit（同個人代墊），後端分不出「一張一張送」與「一次送多張」，所以靠畫面申報；申報了就要合格：最多 10 張、而且至少有一個別的單位真的能選（apvUnitpayPicks_；全部沒有會計＝不能一次多張）。
  */
 function apvBatchCheck_(c, batch) {
   if (batch === undefined || batch === null) return null;
@@ -587,7 +613,7 @@ function apvBatchCheck_(c, batch) {
   if (typeof batch !== 'object' || Array.isArray(batch) || !whole(batch.n) || !whole(batch.i)) return apvFail_('bad_request', '欄位「batch」格式錯誤');
   if (batch.n > APV_BATCH_MAX || batch.i > APV_BATCH_MAX) return apvFail_('bad_request', '一次最多送 ' + APV_BATCH_MAX + ' 張');
   if (batch.i > batch.n) return apvFail_('bad_request', '欄位「batch」格式錯誤');
-  if (batch.n > 1 && !(apvUnitpayCostOn_() && apvCostUnitsOf_(c, c.me).length)) return apvFail_('bad_request', '只有可以選費用歸屬單位的主管能一次送多張，請一張一張送');
+  if (batch.n > 1 && !apvUnitpayPicks_(c).length) return apvFail_('bad_request', '只有可以選費用歸屬單位的主管能一次送多張，請一張一張送');
   return null;
 }
 
@@ -602,12 +628,13 @@ function handleApvCostUnits_(token) {
   if (!c.ok) return c;
   if (!apvReady_()) return apvNotInited_();
   if (!c.me || !c.me.opened) return apvForbidden_('只有已開通帳號的同仁可以送單');
-  var on = apvCostUnitOn_();
+  var sw = apvCostSw_(c), on = sw.cost;
   var view = function (code) { return Object.assign(apvCostUnitView_(c, code), { pnl: APV_PNL_UNIT_STORE.hasOwnProperty(code) }); };
   var units = on ? apvCostUnitsOf_(c, c.me).map(view) : [];
-  var upCost = units.length > 0 && apvUnitpayCostOn_();
+  var upCost = units.length > 0 && sw.v2;
+  var picks = upCost ? apvUnitpayPicks_(c) : [];
   return { ok: true, data: { on: on, own: view(c.me.unit), units: units,
-    unitpay: { cost_unit: upCost, no_acct: upCost ? units.map(function (u) { return u.unit; }).filter(function (u) { return !apvUnitAcctsNow_(c, u).length; }) : [], batch_max: upCost ? APV_BATCH_MAX : 1, custom_category: true, dup_check: apvDupOn_('unitpay') } } };
+    unitpay: { cost_unit: upCost, no_acct: upCost ? units.map(function (u) { return u.unit; }).filter(function (u) { return picks.indexOf(u) === -1; }) : [], batch_max: picks.length ? APV_BATCH_MAX : 1, custom_category: true, dup_check: apvDupOn_('unitpay') } } };
 }
 
 /** 月底清單明細用：各版次凍結的歸屬單位 {'單號#版次': 單位代碼}（只有帶歸屬單位的版次） */
@@ -1137,10 +1164,11 @@ function apvRouteFor_(c, f, kind, amount, subject, table, signedAtSubmit, costUn
   var input = { type: f.type, kind: kind, amount: amount, sender: c.byEmp[f.sender], subject: subject, table: table, ctx: rctx, now: c.now, signedAtSubmit: signedAtSubmit,
     advMatrix: f.type === 'advance' && (v2 || apvAdvMatrixOn_()), travelMatrix: f.type === 'travel' && v2 };
   if (v2) input.matrixVer = 2;
-  if (f.type === 'unitpay' && apvUnitpayV2On_()) { input.unitpayV2 = true; if (costUnit) input.costUnit = costUnit; }
+  if (f.type === 'unitpay' && apvCostSw_(c).v2) { input.unitpayV2 = true; if (costUnit) input.costUnit = costUnit; }
   var built = apvBuildRoute_(input);
   if (!built.ok) return apvFail_(built.error, built.error === 'not_inited' ? '核決權限表還沒建立' : '路線建立失敗');
-  return { ok: true, route: built.route, eff: apvAdvance_(built.route, rctx) };
+  var eff = apvAdvance_(built.route, rctx);
+  return apvCostRouteErr_(f, costUnit, eff.route) || { ok: true, route: built.route, eff: eff };
 }
 
 function apvCheckGroups_(groups, owner, formId, maxFiles) {
@@ -1226,7 +1254,7 @@ function handleApvSubmit_(token, payload) {
       // existing：畫面說「這個 client_id 是上次沒問到結果的」才回，告訴它這不是新開的單（開關沒開時，它靠這個才不會把改過的內容當成已送出）
       // compared：同樣只在 retry 時回；有它，畫面就不再用自己的指紋猜「改的沒生效」
       var again = payload.retry === true ? Object.assign({ existing: true }, compared ? { compared: true } : {}) : {};
-      return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(forms[i].f), again) };
+      return { ok: true, data: Object.assign({ id: forms[i].f.id, status: forms[i].f.status, route: forms[i].f.route }, apvCostUnitEcho_(c, forms[i].f), again) };
     }
   }
   // 差旅餐費「新送」看開關（spec 1.5）；放在 client_id 回原單之後：已送成功的單重複送出仍回原單。退回再送（apvResubmit）不看開關
@@ -1248,10 +1276,16 @@ function handleApvSubmit_(token, payload) {
   var chk = apvCheckGroups_(norm.fileGroups, c.me.emp, '', norm.fileMax);
   if (!chk.ok) return chk;
   apvWriteVersion_(c, { row: 0, f: f }, true, norm, rt.eff, chk.items, signed, '');
-  return { ok: true, data: Object.assign({ id: f.id, status: f.status, route: f.route }, apvCostUnitEcho_(f)) };
+  return { ok: true, data: Object.assign({ id: f.id, status: f.status, route: f.route }, apvCostUnitEcho_(c, f)) };
 }
 /** 送出、再送的回應：帶歸屬單位的單多回 cost_unit，前端拿來確認後端真的收下了（舊後端不會回） */
-function apvCostUnitEcho_(f) { var u = apvCostUnitRaw_(f); return u ? { cost_unit: u } : {}; }
+// 單位請款另外一律回 charge_unit＝這張單實際算在哪個單位（含自己單位），畫面拿來跟所選的核對。
+// 不把自己單位放進 cost_unit：舊畫面看到 cost_unit 就當成「歸到別的單位」，會誤警告要他撤回重送。
+function apvCostUnitEcho_(c, f) {
+  var u = apvCostUnitRaw_(f), o = u ? { cost_unit: u } : {};
+  if (f.type === 'unitpay') o.charge_unit = apvCostUnitView_(c, apvCostUnitOf_(f));
+  return o;
+}
 
 /**
  * 個人代墊：同一人＋同一個 client_id 再送一次，內容跟「當初用這個 client_id 送的那一版（第 1 版）」是不是同一件事（docs/approvals/adv-cost-unit.md 第 7 節）。
@@ -1406,7 +1440,7 @@ function handleApvResubmit_(token, payload) {
   var chk = apvCheckGroups_(norm.fileGroups, c.me.emp, f.id, norm.fileMax);
   if (!chk.ok) return chk;
   apvWriteVersion_(c, fr, false, norm, rt.eff, chk.items, signed, '修改再送');
-  return { ok: true, data: Object.assign({ id: f.id, rev: f.rev, status: f.status, route: f.route }, apvCostUnitEcho_(f)) };
+  return { ok: true, data: Object.assign({ id: f.id, rev: f.rev, status: f.status, route: f.route }, apvCostUnitEcho_(c, f)) };
 }
 
 function handleApvWithdraw_(token, payload) {
@@ -1436,7 +1470,7 @@ function handleApvRoutePreview_(token, payload) {
   if (APV_TYPES.indexOf(type) === -1) return apvFail_('bad_request', 'type 不合法');
   var f = { type: type, sender: c.me.emp, subject: '' };
   var amount = null, subject = null, kind = '', signed = false;
-  if (type === 'unitpay' && apvUnitpayV2On_() && (payload.amount === undefined || payload.amount === null || payload.amount === '')) {
+  if (type === 'unitpay' && apvCostSw_(c).v2 && (payload.amount === undefined || payload.amount === null || payload.amount === '')) {
     amount = null;   // 固定三關不分金額：還沒填金額也能預告（有填就照舊檢查）
   } else if (type === 'purchase' || APV_PAY_TYPES.indexOf(type) !== -1) {
     var calc = apvCalcAmount_('expense', { amount: payload.amount });
