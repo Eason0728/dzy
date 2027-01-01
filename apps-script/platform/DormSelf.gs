@@ -13,15 +13,18 @@
  * 身分：只認 token。合約只有姓名，所以放進快取時就先綁好帳號編號（規則見 dormSelfBind_），讀取、確認都用編號比對；
  *   分不出是誰的（同名同姓、帳號比合約晚建）一律當對不到：本人讀不到、不能確認，管理端標「對不到同仁帳號」，由人資處理。
  *
- * 分頁 dorm_renew_confirms（第一次確認時自動建、進每日備份）：只增，不改不刪；每份合約看最後一列。
- *   kind confirm＝同仁確認；void＝之後讀到這份合約已標記終止，前面的確認不算數（終止優先；取消終止後要重新確認，再加一列 confirm）。
- *   目前有效的確認最多一筆：已經有效就不再加，重複按回原本的時間。
+ * 分頁 dorm_renew_confirms（第一次確認時自動建、進每日備份）：只增，不改不刪；每份合約照列的順序看最後狀態（dormSelfStates_）：
+ *   kind confirm＝同仁按了確認，核對中（還不算數）。
+ *   kind ok＝核對通過，生效。核對＝「寫入 confirm 之後才開始」的正本讀取，讀到沒終止、帳號也還對得上。確認時間一律用 confirm 那一列（他按下的時間）。
+ *   kind void＝讀到已標記終止，或帳號對不上，前面的確認不算數；之後要重新確認（再加一列 confirm）。已生效的之後被標終止也一樣作廢（終止優先）。
+ *   核對由 dormSelfSettle_ 做，每次放進新的正本資料都會跑：確認當下、背景每 15 分鐘、重啟後第一次讀取，所以核對讀取失敗或中途重啟只會停在核對中，不會漏掉。
+ *   核對中或生效時再按，不再加一列。
  * ⚠ 結尾底線的 dormSelf*_ 給 Mac mini 直接呼叫（其中 dormSelfSource_ 會回通行碼），刻意不在 Code.gs 白名單，也不可加進去。
  */
 'use strict';
 
 var DORM_SELF_SHEET = 'dorm_renew_confirms';
-var DORM_SELF_HEADERS = ['at', 'contract_id', 'user_id', 'name', 'term_end', 'text_ver', 'text', 'kind'];
+var DORM_SELF_HEADERS = ['at', 'contract_id', 'user_id', 'name', 'term_end', 'text_ver', 'text', 'kind', 'ms'];
 var DORM_SELF_CACHE_KEY = 'dormSelf:living';
 var DORM_SELF_CACHE_SEC = 21600;           // 快取保留 6 小時（只為了 maybe）；超過 FRESH 就不當現況用
 var DORM_SELF_FRESH_MS = 3600 * 1000;
@@ -80,26 +83,27 @@ function dormSelfMine_(user, rows) {
   return dormSelfMatched_(rows).filter(function (c) { return c.uid === uid; });
 }
 
-/** 合約編號 → 目前有效的確認時間（照列的順序：confirm 生效、void 作廢） */
-function dormSelfConfirms_() {
+/** 合約編號 → {at 按下確認的時間, uid, ms 寫入的毫秒, ok 核對通過了沒}；沒確認過或已作廢的沒有 */
+function dormSelfStates_() {
   var m = {};
   stfReadRows_(DORM_SELF_SHEET, DORM_SELF_HEADERS.length).forEach(function (r) {
-    var id = stfStr_(r[1]);
-    if (stfStr_(r[7]) === 'void') delete m[id];
-    else if (id && !m[id]) m[id] = stfStr_(r[0]);
+    var id = stfStr_(r[1]), kind = stfStr_(r[7]);
+    if (kind === 'confirm') m[id] = m[id] || { at: stfStr_(r[0]), uid: stfStr_(r[2]), ms: Number(r[8]), ok: false };
+    else if (kind === 'ok' && m[id]) m[id].ok = true;
+    else if (kind === 'void') delete m[id];
   });
   return m;
 }
 
 function dormSelfIndefinite_(c) { return stfStr_(c.term_no).indexOf('不定期') === 0; }
 
-/** 回給本人的欄位白名單；不含 token、電話、身分證、簽名、PDF。已標記終止就不回確認時間（終止優先） */
-function dormSelfView_(c, confirms) {
-  var id = stfStr_(c.contract_id), ended = !!stfStr_(c.terminate_flag);
+/** 回給本人的欄位白名單；不含 token、電話、身分證、簽名、PDF。已標記終止就不回確認狀態（終止優先）；核對中只回 checking，不回確認時間 */
+function dormSelfView_(c, states) {
+  var id = stfStr_(c.contract_id), ended = !!stfStr_(c.terminate_flag), s = ended ? null : states[id];
   return {
     contract_id: id, room: stfStr_(c.room), rent: c.rent === undefined || c.rent === null ? '' : c.rent,
     term_start: stfStr_(c.term_start), term_end: stfStr_(c.term_end),
-    indefinite: dormSelfIndefinite_(c), terminated: ended, confirmed_at: ended ? '' : confirms[id] || ''
+    indefinite: dormSelfIndefinite_(c), terminated: ended, confirmed_at: s && s.ok ? s.at : '', checking: !!s && !s.ok
   };
 }
 
@@ -115,12 +119,12 @@ function handleDormMine_(token) {
     if (mine.length) fail.maybe = true;
     return fail;
   }
-  var confirms = mine.length ? dormSelfConfirms_() : {};
-  return { ok: true, data: { enabled: true, contracts: mine.map(function (c) { return dormSelfView_(c, confirms); }),
+  var states = mine.length ? dormSelfStates_() : {};
+  return { ok: true, data: { enabled: true, contracts: mine.map(function (c) { return dormSelfView_(c, states); }),
     confirm: { ver: DORM_SELF_TEXT_VER, text: DORM_SELF_TEXT } } };
 }
 
-/** dormRenewStatus：管理端合約清單用（要 dorm.read 或 dorm.write）。unmatched＝對不到人的在住合約（見 dormSelfMatched_）；快取讀不到＝null（不知道） */
+/** dormRenewStatus：管理端合約清單用（要 dorm.read 或 dorm.write）。confirmed＝{合約編號:確認時間}；checking＝已送出、核對中的合約編號；unmatched＝對不到人的在住合約（見 dormSelfMatched_）；快取讀不到＝null（不知道） */
 function handleDormRenewStatus_(token) {
   var sess = authResolveSession_(token);
   if (!sess.ok) return { ok: false, error: sess.error };
@@ -128,7 +132,9 @@ function handleDormRenewStatus_(token) {
   if (!dormSelfOn_()) return { ok: true, data: { enabled: false } };
   var snap = dormSelfCached_();
   var matched = snap ? dormSelfMatched_(snap.rows) : [];
-  return { ok: true, data: { enabled: true, confirmed: dormSelfConfirms_(),
+  var states = dormSelfStates_(), confirmed = {}, checking = [];
+  Object.keys(states).forEach(function (id) { if (states[id].ok) confirmed[id] = states[id].at; else checking.push(id); });
+  return { ok: true, data: { enabled: true, confirmed: confirmed, checking: checking,
     unmatched: snap && snap.fresh ? snap.rows.filter(function (c) { return matched.indexOf(c) < 0; }).map(function (c) { return stfStr_(c.contract_id); }) : null } };
 }
 
@@ -145,7 +151,7 @@ function dormSelfSource_() {
 
 /**
  * 放進快取。at＝這次讀取「開始」的時間（Mac mini 給，只增不重複）：較早開始的讀取晚回來時，不蓋掉較新的。
- * 回 rows＝目前最新的那一份（已綁帳號），確認續租就用它判斷。已標記終止的合約若有生效中的確認，順便加一列作廢（void）。快取時間比現在還晚（時鐘被調過）就不理它，直接蓋掉。
+ * 回 rows＝目前最新的那一份（已綁帳號），確認續租就用它判斷。放進新的之後順便核對確認紀錄（dormSelfSettle_）。快取時間比現在還晚（時鐘被調過）就不理它，直接蓋掉。
  */
 function dormSelfPut_(rows, at) {
   if (!dormSelfOn_() || !Array.isArray(rows)) return { ok: false, code: 'OFF' };
@@ -153,20 +159,29 @@ function dormSelfPut_(rows, at) {
   if (cur && cur.at > at && cur.at <= Date.now()) return { ok: true, rows: cur.rows };
   dormSelfBind_(rows).forEach(function (uid, i) { rows[i].uid = uid; });
   CacheService.getScriptCache().put(DORM_SELF_CACHE_KEY, JSON.stringify({ at: at, rows: rows }), DORM_SELF_CACHE_SEC);
-  dormSelfVoid_(rows);
+  dormSelfSettle_(rows, at);
   return { ok: true, rows: rows };
 }
 
-function dormSelfVoid_(rows) {
-  var ended = rows.filter(function (c) { return stfStr_(c.terminate_flag); });
-  var confirms = ended.length ? dormSelfConfirms_() : {};
-  ended.forEach(function (c) {
-    var id = stfStr_(c.contract_id);
-    if (!confirms[id]) return;
-    stfAppendRow_(DORM_SELF_SHEET, [stfNowText_(), id, '', stfStr_(c.name), stfStr_(c.term_end), '', '合約已標記終止，' + confirms[id] + ' 的確認不算數', 'void'], DORM_SELF_HEADERS.length);
-    stfLog_('system', 'dorm_renew_void', 'system', '宿舍合約 ' + id + ' 已標記終止，' + confirms[id] + ' 的續租確認不算數');
-    delete confirms[id];
+/** 用剛放進快取的正本資料核對確認紀錄。at＝這次讀取開始的時間：比 confirm 寫入早就開始的，不能拿來讓它生效 */
+function dormSelfSettle_(rows, at) {
+  var states = rows.length ? dormSelfStates_() : {};
+  rows.forEach(function (c) {
+    var id = stfStr_(c.contract_id), s = states[id];
+    if (!s) return;
+    var ended = !!stfStr_(c.terminate_flag), after = at > s.ms;
+    // 生效後帳號停用等對不上的（uid 空白）不追究；已經換成別人才作廢
+    var wrong = c.uid !== s.uid && (!s.ok || !!c.uid);
+    if (ended || (after && wrong)) dormSelfAppend_('void', c, s, at, ended ? '已標記終止' : '對不到原本確認的同仁');
+    else if (after && !s.ok) dormSelfAppend_('ok', c, s, at, '');
   });
+}
+
+function dormSelfAppend_(kind, c, s, at, why) {
+  var id = stfStr_(c.contract_id), bad = kind === 'void';
+  var text = s.at + ' 的續租確認' + (bad ? '不算數（' + why + '）' : '核對通過、生效');
+  stfAppendRow_(DORM_SELF_SHEET, [stfNowText_(), id, s.uid, stfStr_(c.name), stfStr_(c.term_end), '', text, kind, at], DORM_SELF_HEADERS.length);
+  stfLog_('system', bad ? 'dorm_renew_void' : 'dorm_renew_ok', 'system', '宿舍合約 ' + id + ' ' + text);
 }
 
 /** 確認前先擋：沒登入、開關關、快取裡沒有他這份合約、確認文字不是現行版本的請求，不會讓 Mac mini 去打宿舍後端 */
@@ -183,10 +198,10 @@ function dormSelfPre_(token, contractId, textVer) {
 }
 
 /**
- * 寫入確認。rows＝Mac mini 在他按下確認「之後」才開始讀的在住合約（不是瀏覽器給的），at＝那次讀取開始的時間。
- * 執行器一次只跑一個請求，「查有沒有→寫一列」中間不會被插隊；重複按回原本那一筆的時間。
+ * 寫入確認。rows＝Mac mini 在他按下確認「之後」才開始讀的在住合約（不是瀏覽器給的），at＝那次讀取開始的時間，mark＝到目前為止最後一次讀取開始的時間。
+ * 執行器一次只跑一個請求，「查有沒有→寫一列」中間不會被插隊；核對中或生效中再按不會多一列。寫入後是核對中，要再讀一次正本（dormSelfVerify_）才生效。
  */
-function dormSelfConfirm_(token, contractId, textVer, rows, at) {
+function dormSelfConfirm_(token, contractId, textVer, rows, at, mark) {
   var put = dormSelfPut_(rows, at);
   if (!put.ok) return dormSelfFail_('OFF', '這個功能目前沒有開放');
   var pre = dormSelfPre_(token, contractId, textVer);   // 快取剛換成最新的，登入、對人、文字版本再驗一次
@@ -195,30 +210,29 @@ function dormSelfConfirm_(token, contractId, textVer, rows, at) {
   var c = dormSelfMine_(user, put.rows).filter(function (r) { return stfStr_(r.contract_id) === id; })[0];
   if (!c) return dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND);
   if (stfStr_(c.terminate_flag)) return dormSelfFail_('TERMINATED', '這份合約已標記終止，不能確認續租；有疑問請洽人資');
-  var confirms = dormSelfConfirms_();
-  if (!confirms[id]) {
+  var states = dormSelfStates_();
+  if (!states[id]) {
     var end = stfStr_(c.term_end);
     var limit = usrFormatTaipeiDatetime_(new Date(Date.now() + DORM_SELF_SOON_DAYS * 86400000)).slice(0, 10);
     if (!dormSelfIndefinite_(c) && !(/^\d{4}-\d{2}-\d{2}$/.test(end) && end <= limit)) return dormSelfFail_('TOO_EARLY', '到期前 30 天才能確認續租');
-    var now = stfNowText_();
+    var now = stfNowText_(), ms = Math.max(Date.now(), Number(mark) || 0);   // 已經開始的讀取都不算「之後」
     stfEnsureSheet_(SpreadsheetApp.getActive(), DORM_SELF_SHEET, DORM_SELF_HEADERS, []);
-    stfAppendRow_(DORM_SELF_SHEET, [now, id, String(user.id), stfStr_(user.name), end, DORM_SELF_TEXT_VER, DORM_SELF_TEXT, 'confirm'], DORM_SELF_HEADERS.length);
+    stfAppendRow_(DORM_SELF_SHEET, [now, id, String(user.id), stfStr_(user.name), end, DORM_SELF_TEXT_VER, DORM_SELF_TEXT, 'confirm', ms], DORM_SELF_HEADERS.length);
     stfLog_(stfStr_(user.username), 'dorm_renew_confirm', stfStr_(user.username), '宿舍合約 ' + id + ' 確認續租（月租）');
-    confirms[id] = now;
+    states[id] = { at: now, uid: stfStr_(user.id), ms: ms, ok: false };
   }
-  return { ok: true, data: { contract: dormSelfView_(c, confirms) } };
+  // ms 只給 Mac mini 用：核對那次讀取的開始時間要排在它後面
+  return { ok: true, ms: states[id].ms, data: { contract: dormSelfView_(c, states) } };
 }
 
-/**
- * 寫入後、回覆前的核對：rows＝寫入之後才開始讀的那一份。正本在外部不能一起鎖，所以寫入那一瞬間剛好被標終止的，在這裡抓出來
- * （dormSelfPut_ 已加一列 void）；再晚才標的，由之後的背景讀取作廢。
- */
-function dormSelfVerify_(contractId, rows, at) {
-  var put = dormSelfPut_(rows, at);
-  if (!put.ok) return put;
-  var id = stfStr_(contractId);
-  var c = put.rows.filter(function (r) { return stfStr_(r.contract_id) === id; })[0];
-  if (!c) return dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND);
-  if (stfStr_(c.terminate_flag)) return dormSelfFail_('TERMINATED', '這份合約剛剛被標記終止，這次的確認不算數；有疑問請洽人資');
-  return { ok: true, data: { contract: dormSelfView_(c, dormSelfConfirms_()) } };
+/** 寫入後、回覆前的核對：rows＝寫入之後才開始讀的那一份；真正的判斷在 dormSelfSettle_，這裡只把結果回給同仁 */
+function dormSelfVerify_(token, contractId, rows, at) {
+  var put = dormSelfPut_(rows, at), sess = authResolveSession_(token);
+  if (!put.ok || !sess.ok) return { ok: false };
+  var id = stfStr_(contractId), states = dormSelfStates_();
+  function same(r) { return stfStr_(r.contract_id) === id; }
+  var c = put.rows.filter(same)[0];
+  if (c && stfStr_(c.terminate_flag)) return dormSelfFail_('TERMINATED', '這份合約剛剛被標記終止，這次的確認不算數；有疑問請洽人資');
+  if (!c || !states[id] || !dormSelfMine_(sess.user, put.rows).some(same)) return dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND);
+  return states[id].ok ? { ok: true, data: { contract: dormSelfView_(c, states) } } : { ok: false };
 }

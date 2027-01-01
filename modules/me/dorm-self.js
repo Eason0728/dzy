@@ -34,10 +34,11 @@ export async function fetchMine(ctx) {
   return { state: 'fail', show: d.maybe === true || (!!seenUid && seenUid === uidOf(ctx)) };
 }
 
-/** 'terminated'｜'confirmed'｜'monthly'（已轉月租、還沒確認）｜'due'（30 天內到期或剛過期）｜'later' */
+/** 'terminated'｜'confirmed'（核對通過才算）｜'checking'（已送出、核對中）｜'monthly'（已轉月租、還沒確認）｜'due'（30 天內到期或剛過期）｜'later' */
 export function stateOf(c, fmt) {
   if (c.terminated) return 'terminated';
   if (c.confirmed_at) return 'confirmed';
+  if (c.checking) return 'checking';
   if (c.indefinite) return 'monthly';
   return c.term_end && c.term_end <= fmt.date(new Date(Date.now() + SOON_DAYS * 86400000)) ? 'due' : 'later';
 }
@@ -58,26 +59,34 @@ export async function dormAlerts(ctx) {
   }).filter(Boolean);
 }
 
-let late = null;   // {uid, at, rows}：比其他提醒晚回來的宿舍列，補畫那一次直接用，不重讀
+let askSeq = 0;      // 首頁宿舍讀取的序號：只認最後一次開始的；送出確認也加一，讓送出前就開始的讀取作廢
+let newest = null;   // {token, rows}：最後一次讀取的結果（還沒回來＝null）
+let redraw = null;   // {token, at, rows}：比其他提醒晚回來的宿舍列，補畫那一次直接用，不重讀
+
+/** 送出確認前後呼叫：之前還沒回來的首頁讀取全部不要（裡面還寫著「請確認續租」） */
+function dropDormAlerts() { askSeq++; newest = null; redraw = null; }
 
 /**
  * 首頁用：開始讀，回一個「現在拿得到的宿舍列」函式。它不等宿舍（只讓同一批回應處理完）；
- * 還沒回來就先給空的，LATE_MS 內回來而且有東西才請殼重畫這個模組一次。
+ * 還沒回來就先給空的，LATE_MS 內回來而且有東西才請殼重畫這個模組一次。換帳號（token 不同）、有更新的讀取 → 晚到的丟掉。
  */
 export function startDormAlerts(ctx) {
   const t0 = Date.now();
-  const held = late;
-  late = null;
-  if (held && held.uid === uidOf(ctx) && t0 - held.at < LATE_MS) return async () => held.rows;
-  let rows = null;
+  const token = getToken();
+  const held = redraw;
+  redraw = null;
+  if (held && held.token === token && t0 - held.at < LATE_MS) return async () => held.rows;
+  const my = ++askSeq;
+  newest = null;
   let taken = false;
-  dormAlerts(ctx).then((r) => {
-    if (!taken) { rows = r; return; }
-    if (!r.length || Date.now() - t0 > LATE_MS || typeof ctx.refreshBadges !== 'function') return;
-    late = { uid: uidOf(ctx), at: Date.now(), rows: r };
+  dormAlerts(ctx).then((rows) => {
+    if (my !== askSeq || token !== getToken()) return;
+    newest = { token, rows };
+    if (!taken || !rows.length || Date.now() - t0 > LATE_MS || typeof ctx.refreshBadges !== 'function') return;
+    redraw = { token, at: Date.now(), rows };
     ctx.refreshBadges();
   }).catch((e) => console.warn('[me] 宿舍提醒算不出來', e));
-  return async () => { await new Promise((r) => setTimeout(r, 0)); taken = true; return rows || []; };
+  return async () => { await new Promise((r) => setTimeout(r, 0)); taken = true; return newest && newest.token === token ? newest.rows : []; };
 }
 
 /** 送出確認。回 {ok:true, contract}｜{ok:false, error}（後端明確說沒寫入）｜null（結果不明：不可自動重送，要重讀狀態） */
@@ -90,7 +99,7 @@ export async function postRenew(contractId, textVer, fetchFn) {
       body: JSON.stringify({ token: getToken() || '', contract_id: contractId, text_ver: textVer }) });
     const j = await res.json();
     if (j && j.ok === true && j.data && j.data.contract) return { ok: true, contract: j.data.contract };
-    // code UNKNOWN＝寫入了但沒能核對，當結果不明
+    // code UNKNOWN＝已送出但還沒核對完，要重讀狀態
     if (j && j.ok === false && typeof j.code === 'string' && j.code !== 'UNKNOWN') return { ok: false, error: j.error || '還沒有確認，請稍後再試' };
     return null;
   } catch (e) { return null; } finally { clearTimeout(timer); }
@@ -113,6 +122,7 @@ export async function mountDormBlock(slot, ctx, isAlive) {
   function statusText(c, s) {
     if (s === 'terminated') return '已標記終止，搬走時請配合點交';
     if (s === 'confirmed') return `已確認續租 ${c.confirmed_at.slice(0, 10)}`;
+    if (s === 'checking') return '已送出，系統核對中';
     if (s === 'monthly') return '已轉為月租，還沒確認續租';
     return s === 'due' ? '快到期，還沒確認續租' : '租約中（到期前 30 天可在這裡確認續租）';
   }
@@ -146,17 +156,19 @@ export async function mountDormBlock(slot, ctx, isAlive) {
       if (!(await ctx.ui.confirm(mine.confirm.text))) return;
       if (isDryRun()) { notifyDryRun('platform', 'dorm-renew'); return; }
       ctx.ui.loading(true);
+      dropDormAlerts();
       let r;
       let again = null;
       try {
         r = await postRenew(id, mine.confirm.ver);
         if (!(r && r.ok)) again = await load();   // 沒成功或結果不明：重讀狀態，不重送
       } finally { ctx.ui.loading(false); }
+      dropDormAlerts();
       if (!isAlive()) return;
       const now = r && r.ok ? r.contract : again.state === 'ok' ? again.contracts.find((c) => c.contract_id === id) : null;
       if (r && r.ok) { mine.contracts = mine.contracts.map((c) => (c.contract_id === id ? now : c)); draw(mine.contracts.map(card).join('')); }
-      if (now && now.confirmed_at) {
-        ctx.ui.toast('已確認續租', 'ok');
+      if (now && (now.confirmed_at || now.checking)) {
+        if (now.confirmed_at) ctx.ui.toast('已確認續租', 'ok');   // 核對中：卡片已寫「已送出，系統核對中」，不跳成功
         if (typeof ctx.refreshBadges === 'function') ctx.refreshBadges();
       } else if (r) ctx.ui.toast(r.error, 'danger');
       else if (again.state === 'ok') ctx.ui.toast('剛才沒有收到結果，重新讀取後還沒有確認紀錄，請再按一次', 'warn');

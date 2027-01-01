@@ -243,7 +243,7 @@ export function mountList(root, ctx) {
   let destroyed = false;
   let contracts = [];
   let rooms = null;
-  let renew = null;   // 同仁確認續租狀態 {confirmed:{編號:時間}, unmatched:[編號]}；開關關、舊後端、讀不到＝null（不顯示）
+  let renew = null;   // 同仁確認續租狀態 {confirmed:{編號:時間}, checking:[編號], unmatched:[編號]}；開關關、舊後端、讀不到＝null（不顯示）
   let segment = 'active';
   let keyword = '';
   let openMenu = null;
@@ -304,6 +304,7 @@ export function mountList(root, ctx) {
     const at = String(renew.confirmed[c.contract_id] || '');
     const d = daysLeft(ctx, c, todayStr);
     if (c.terminate_flag) { /* 終止優先 */ } else if (at) out.push(`已確認續租 ${Number(at.slice(5, 7))}/${Number(at.slice(8, 10))}`);
+    else if (renew.checking.includes(String(c.contract_id))) out.push('同仁已送出，核對中');
     else if (isIndefinite(c.term_no) || (d !== null && d <= 30)) out.push('同仁未確認');
     if (renew.unmatched.includes(String(c.contract_id))) out.push('對不到同仁帳號');
     return out;
@@ -463,7 +464,7 @@ export function mountList(root, ctx) {
     let d = null;
     try {
       const r = await ctx.api.call('platform', 'dormRenewStatus', {});
-      if (r && r.ok === true && r.data && r.data.enabled === true) d = { confirmed: r.data.confirmed || {}, unmatched: r.data.unmatched || [] };
+      if (r && r.ok === true && r.data && r.data.enabled === true) d = { confirmed: r.data.confirmed || {}, checking: r.data.checking || [], unmatched: r.data.unmatched || [] };
     } catch { /* 讀不到就不顯示確認狀態，清單照舊 */ }
     if (destroyed || seq !== renewSeq || (!d && !renew)) return;
     renew = d;

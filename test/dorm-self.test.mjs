@@ -5,12 +5,13 @@ import { esc, date, money } from '../platform/fmt.js';
 import { __setDryRun } from '../platform/dryrun.js';
 import { dormAlerts, mountDormBlock, fetchMine } from '../modules/me/dorm-self.js';
 import me from '../modules/me/index.js';
+import { login, __setTransport } from '../platform/auth.js';
 
 let n = 0;
 const at = async (name, fn) => { try { await fn(); n++; } catch (e) { console.error('FAIL: ' + name + '\n  ' + e.stack); process.exitCode = 1; } };
 const day = (k) => date(new Date(Date.now() + k * 86400000));
 const md = (k) => { const d = day(k); return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); };
-const C = (over) => Object.assign({ contract_id: 'D-1', room: '二樓四人房 1號床位', rent: 1500, term_start: day(-170), term_end: day(10), indefinite: false, terminated: false, confirmed_at: '' }, over);
+const C = (over) => Object.assign({ contract_id: 'D-1', room: '二樓四人房 1號床位', rent: 1500, term_start: day(-170), term_end: day(10), indefinite: false, terminated: false, confirmed_at: '', checking: false }, over);
 const TEXT = '期滿後繼續承租，改以月為單位，租金與條件不變。之後要退租，請提前一個月通知。確定要續租嗎？';
 const ok = (...contracts) => ({ ok: true, data: { enabled: true, contracts, confirm: { ver: 'v1', text: TEXT } } });
 const DOWN = { ok: false, error: '宿舍資料暫時讀不到，請稍後再試', data: { code: 'DORM_UNAVAILABLE' } };
@@ -40,6 +41,7 @@ await at('提醒文字與等級：到期、已過期、月租、終止；已確�
   assert.deepEqual(await text({ term_end: day(31) }), []);
   assert.deepEqual(await text({ indefinite: true, term_end: day(-90) }), [['warn', '你的宿舍合約已轉為月租，請確認續租']]);
   for (const c of [{}, { indefinite: true }]) assert.deepEqual(await text({ ...c, confirmed_at: '2027-01-02 10:00:00' }), [], '已確認不列');
+  for (const c of [{}, { indefinite: true }]) assert.deepEqual(await text({ ...c, checking: true }), [], '核對中不再要求確認');
   for (const c of [{}, { indefinite: true }, { confirmed_at: '2027-01-02 10:00:00' }]) assert.deepEqual(await text({ ...c, terminated: true }), [['warn', '你的宿舍合約已標記終止，搬走時請配合點交']]);
   const [r] = await dormAlerts(mk(ok(C())).ctx);
   assert.deepEqual([r.view, r.params, r.keep], ['profile', { dorm: 1 }, true]);
@@ -122,6 +124,42 @@ await at('同一批回應（併批）：宿舍列跟其他提醒一起出現，�
 const sent = [];
 let answer;
 globalThis.fetch = async (url, o) => { sent.push([url, JSON.parse(o.body)]); return answer(); };
+const json0 = (j) => async () => ({ status: 200, json: async () => j });
+await at('(e) 首頁較早開始的讀取晚到：不蓋較新的結果（有更新的讀取、送出了確認、換帳號）', async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const slow = (reply, ms) => { const x = mk(null, 'race'); const base = x.ctx.api.call; x.ctx.api.call = async (m, a) => (a === 'dormMine' ? (x.log.reads++, await wait(ms), reply) : base(m, a)); return x; };
+  const due = ok(C({ indefinite: true })), none = ok(C({ checking: true }));
+  // 一、較新的讀取（已送出，沒有提醒）先回來
+  let old = slow(due, 120), fresh = slow(none, 10);
+  assert.deepEqual(await me.alerts(old.ctx), []);
+  await me.alerts(fresh.ctx);
+  await wait(200);
+  assert.deepEqual([old.log.refreshed, fresh.log.refreshed], [0, 0], '舊的晚到不重畫');
+  const next = mk(none, 'race');
+  assert.deepEqual([await me.alerts(next.ctx), next.log.reads], [[], 1], '之後的讀取也不會拿到舊的那份');
+  // 二、舊讀取還沒回來時送出確認
+  old = slow(due, 150);
+  await me.alerts(old.ctx);
+  const b = await block(mk([ok(C()), ok(C({ checking: true }))]).ctx);
+  answer = json0({ ok: false, code: 'UNKNOWN', error: '核對中' });
+  b.click(); await wait(250);
+  assert.equal(old.log.refreshed, 0, '送出確認之後，先前的讀取作廢');
+  // 三、換帳號
+  old = slow(due, 80);
+  await me.alerts(old.ctx);
+  __setTransport(async () => ({ ok: true, data: { token: 'tok-b', user: { id: 'u900', name: '乙', role: 'staff', node: '' }, perms: [] } }));
+  await login('b', 'x');
+  await wait(150);
+  assert.equal(old.log.refreshed, 0, '換帳號後，前一位的結果作廢');
+  // 四、兩輪重疊、較新的先回來：較早那輪結束時給的是較新的內容，不會把提醒弄丟
+  const gate = slow(none, 5); const base = gate.ctx.api.call;
+  gate.ctx.api.call = async (m, a) => { if (a === 'myProfile') await wait(100); return base(m, a); };
+  const p1 = me.alerts(gate.ctx);
+  assert.equal((await me.alerts(slow(due, 0).ctx)).length, 1);
+  assert.equal((await p1).length, 1);
+  sent.length = 0;
+});
+
 const json = (j) => async () => ({ status: 200, json: async () => j });
 const done = C({ confirmed_at: '2027-01-02 10:00:00' });
 
@@ -145,8 +183,11 @@ await at('確認：問的是後端給的全文；取消不送；成功顯示日�
 await at('結果不明（斷線、非 JSON、沒有代號的錯）：只送一次、重讀狀態', async () => {
   for (const a of [async () => { throw new TypeError('x'); }, async () => ({ status: 502, json: async () => { throw new Error('html'); } }), json({ ok: false, error: 'INTERNAL' }), json({ ok: false, code: 'UNKNOWN', error: '已收到' })]) {
     sent.length = 0; answer = a;
-    const w = mk([ok(C()), ok(done)]); let b = await block(w.ctx); b.click(); await b.settle();
-    assert.deepEqual([sent.length, w.log.reads, w.log.toasts[0][1], b.state()], [1, 2, '已確認續租', 'confirmed'], '其實有寫入');
+    const w = mk([ok(C()), ok(C({ checking: true }))]); let b = await block(w.ctx); b.click(); await b.settle();
+    assert.deepEqual([sent.length, w.log.reads, w.log.toasts, b.state(), w.log.refreshed], [1, 2, [], 'checking', 1], '已送出、核對中：不跳成功');
+    assert.ok(b.slot.innerHTML.includes('已送出，系統核對中') && !/已確認續租|data-role="dorm-renew"/.test(b.slot.innerHTML), '不寫已確認、按鈕收起');
+    const k = mk([ok(C()), ok(done)]); b = await block(k.ctx); sent.length = 0; b.click(); await b.settle();
+    assert.deepEqual([k.log.toasts, b.state()], [[['ok', '已確認續租']], 'confirmed'], '重讀時已核對完');
     const v = mk([ok(C()), ok(C())]); b = await block(v.ctx); b.click(); await b.settle();
     assert.deepEqual([sent.length, v.log.toasts[0][0], b.state()], [2, 'warn', 'due'], '其實沒寫入：請他再按，不自動重送');
     const z = mk([ok(C()), DOWN]); b = await block(z.ctx); b.click(); await b.settle();
@@ -155,6 +196,9 @@ await at('結果不明（斷線、非 JSON、沒有代號的錯）：只送一�
 });
 
 await at('後端明確拒絕：顯示原因、重讀、不重送；試跑模式不送', async () => {
+  sent.length = 0; answer = json({ ok: false, code: 'IN_PROGRESS', error: '處理中，請稍候幾秒再看' });
+  const q = mk([ok(C()), ok(C({ checking: true }))]); const qb = await block(q.ctx); qb.click(); await qb.settle();
+  assert.deepEqual([sent.length, q.log.toasts, qb.state()], [1, [], 'checking'], '另一個分頁正在處理：看到核對中');
   sent.length = 0; answer = json({ ok: false, code: 'TERMINATED', error: '這份合約已標記終止' });
   const w = mk([ok(C()), ok(C({ terminated: true }))]); let b = await block(w.ctx); b.click(); await b.settle();
   assert.deepEqual([sent.length, w.log.toasts, b.state()], [1, [['danger', '這份合約已標記終止']], 'terminated']);

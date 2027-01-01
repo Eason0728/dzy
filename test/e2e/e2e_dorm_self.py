@@ -3,7 +3,7 @@
 """e2e：住宿同仁自己確認續租（2027-01-01）。全程 mock 後端，人名全是虛構。
 
 ① 同仁（1280、390）：首頁看到提醒 → 點進「我的宿舍合約」→ 取消不送 → 確認後顯示日期、只送一次 → 首頁不再提醒。
-② 結果不明（送出後斷線、其實已寫入）：只送一次，重讀後顯示已確認。
+② 送出後斷線、後端還沒核對完：只送一次，顯示「已送出，系統核對中」、按鈕收起、不跳成功、首頁不再提醒；下次進頁已核對完才顯示已確認。
 ③ 管理端（有 dorm.write）：清單看得到已確認／未確認／對不到帳號；標記終止的說明換成「同仁會看到提醒」。
 ④ 執行長：首頁待辦與側欄紅字沒有宿舍，合約清單照看。
 ⑤ 開關關、舊後端（不認得 dormMine）、沒有合約：同仁端沒有宿舍字樣；管理端不顯示確認狀態、說明是「系統不會通知同仁」。
@@ -49,7 +49,7 @@ class Mock(MockBackend):
 
     def __init__(self, base, mode='on', residents=True):
         super().__init__(base)
-        self.mode, self.confirmed, self.posts, self.lose = mode, {}, [], False
+        self.mode, self.confirmed, self.posts, self.lose, self.checking = mode, {}, [], False, []
         self.staff = [{'emp_no': 'DZY901', 'name': '示範甲', 'status': 'active', 'title': 'hs', 'unit': '', 'phone': '', 'birthday': ''},
                       {'emp_no': 'DZY909', 'name': '示範執行長', 'status': 'active', 'title': 'ceo', 'unit': '', 'phone': '', 'birthday': ''}]
         rows = [contract('D-1', '示範甲', '1號床位', 12), contract('D-2', '示範乙', '2號床位', -20, '不定期'), contract('D-3', '示範丙', '3號床位', 200),
@@ -58,14 +58,14 @@ class Mock(MockBackend):
 
     def view(self, c):
         return {'contract_id': c['contract_id'], 'room': c['room_bed_display'], 'rent': c['rent'], 'term_start': c['term_start'], 'term_end': c['term_end'],
-                'indefinite': c['term_no'] == '不定期', 'terminated': bool(c['terminate_flag']), 'confirmed_at': self.confirmed.get(c['contract_id'], '')}
+                'indefinite': c['term_no'] == '不定期', 'terminated': bool(c['terminate_flag']), 'confirmed_at': self.confirmed.get(c['contract_id'], ''), 'checking': c['contract_id'] in self.checking}
 
     def platform_action(self, action, body):
         if action in ('dormMine', 'dormRenewStatus'):
             if self.mode != 'on':
                 return {'ok': True, 'data': {'enabled': False}} if self.mode == 'off' else {'ok': False, 'error': '不支援的操作'}
             if action == 'dormRenewStatus':
-                return {'ok': True, 'data': {'enabled': True, 'confirmed': self.confirmed, 'unmatched': ['D-3']}}
+                return {'ok': True, 'data': {'enabled': True, 'confirmed': self.confirmed, 'checking': self.checking, 'unmatched': ['D-3']}}
             name = USERS[(body.get('token') or '').replace('e2e-token-', '')]['user']['name']
             return {'ok': True, 'data': {'enabled': True, 'contracts': [self.view(c) for c in self.contracts.values() if c['name'] == name],
                                          'confirm': {'ver': '2027-01-01', 'text': TEXT}}}
@@ -78,10 +78,11 @@ class Mock(MockBackend):
     def renew(self, route):
         b = json.loads(route.request.post_data or '{}')
         self.posts.append(b)
-        self.confirmed.setdefault(b['contract_id'], NOW)
         if self.lose:
+            self.checking.append(b['contract_id'])
             route.abort()
             return
+        self.confirmed.setdefault(b['contract_id'], NOW)
         route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*'}, content_type='application/json',
                       body=json.dumps({'ok': True, 'data': {'contract': self.view(self.contracts[b['contract_id']])}}))
 
@@ -148,25 +149,38 @@ def main():
                 check(page.locator('[data-role="alert-row"]:visible', has_text='宿舍').count() == 0, '①%d 確認後首頁不再提醒' % w)
                 ctx.close()
 
-            mock = Mock(base)
-            mock.lose = True
-            ctx, page = session(browser, mock, 'DZY901', 390)
-            page.evaluate("() => { location.hash = '#/me/profile'; }")
-            page.click('[data-role="dorm-renew"]')
-            page.get_by_role('button', name='確定', exact=True).click()
-            page.wait_for_selector('text=已確認續租 ' + NOW[:10], timeout=8000)
-            check(len(mock.posts) == 1, '②斷線但已寫入：只送一次、重讀後顯示已確認')
-            ctx.close()
+            for w in (1280, 390):
+                mock = Mock(base)
+                mock.lose = True
+                ctx, page = session(browser, mock, 'DZY901', w)
+                page.wait_for_timeout(2500)   # 等登入提示條消失再看有沒有成功提示
+                page.evaluate("() => { location.hash = '#/me/profile'; }")
+                page.click('[data-role="dorm-renew"]')
+                page.get_by_role('button', name='確定', exact=True).click()
+                page.wait_for_selector('text=已送出，系統核對中', timeout=8000)
+                body = page.locator('body').inner_text()
+                check(len(mock.posts) == 1 and '已確認續租' not in body and page.locator('[data-role="dorm-renew"]').count() == 0, '②%d 斷線、核對中：只送一次、不寫已確認、按鈕收起' % w)
+                shot(page, '8_我的宿舍合約_核對中', w)
+                page.evaluate("() => { location.hash = '#/home'; }")
+                page.wait_for_timeout(1800)
+                check(page.locator('[data-role="alert-row"]:visible', has_text='宿舍').count() == 0, '②%d 核對中首頁不再要求確認' % w)
+                mock.checking, mock.confirmed = [], {'D-1': NOW}   # 後端背景核對完
+                page.evaluate("() => { location.hash = '#/me/profile'; }")
+                page.wait_for_selector('text=已確認續租 ' + NOW[:10], timeout=8000)
+                check(True, '②%d 下次進頁：核對完才顯示已確認' % w)
+                ctx.close()
 
             for w in (1280, 390):
                 mock = Mock(base)
                 mock.confirmed = {'D-1': NOW}
+                mock.contracts['D-5'] = contract('D-5', '示範戊', '1號床位', 20)
+                mock.checking = ['D-5']
                 ctx, page = session(browser, mock, 'mgr', w)
                 page.evaluate("() => { location.hash = '#/dorm/list'; }")
                 page.wait_for_selector('[data-role="renew-note"]', timeout=8000)
                 note = lambda cid: page.locator('[data-role="contract-row"][data-id="%s"] [data-role="renew-note"]' % cid).all_inner_texts()
                 got = {c: note(c) for c in mock.contracts}
-                check(got == {'D-1': ['已確認續租 ' + md(0)], 'D-2': ['同仁未確認'], 'D-3': ['對不到同仁帳號'], 'D-4': []}, '③%d 清單的確認狀態：%s' % (w, got))
+                check(got == {'D-1': ['已確認續租 ' + md(0)], 'D-2': ['同仁未確認'], 'D-3': ['對不到同仁帳號'], 'D-4': [], 'D-5': ['同仁已送出，核對中']}, '③%d 清單的確認狀態：%s' % (w, got))
                 check(no_hscroll(page), '③%d 沒有橫向捲動' % w)
                 shot(page, '5_管理端清單', w, True)
                 page.click('[data-role="contract-row"][data-id="D-2"] [data-action="more"]')
