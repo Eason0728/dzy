@@ -28,6 +28,8 @@ export const READ_ACTIONS = {
     'permMapGet', 'permExList', 'permStoreGet', 'myPerms', 'permAuditList', 'permWho',
     // 我的資料 → 設定（2026-11-17，docs/alert-prefs/spec.md）：讀自己的提醒開關；myPrefsSave 不列（寫入，試跑會攔）
     'myPrefsGet',
+    // 住宿同仁自己的宿舍合約（2027-01-01，DormSelf.gs）：純讀取；確認續租走 svc/dorm-renew（modules/me/dorm-self.js 自己攔試跑）
+    'dormMine', 'dormRenewStatus',
     // 第三期表單簽核（2026-10-18）：純讀取；apvSubmit／apvResubmit／apvWithdraw／apvDecide／apvSign／apvHandle／apvReassign／apvVoid／apvThresholdSave 不列（寫入，試跑會攔）
     'apvThresholdGet', 'apvRoutePreview', 'apvMine', 'apvTodo', 'apvGet', 'apvList', 'apvExport', 'apvFileMeta',
     // 2026-11-18 匯款清單：純讀取（apvRemitMark／apvRemitUnmark／apvVendorSave／apvVendorToggle／apvAcctSave 是寫入，不列）
@@ -103,7 +105,7 @@ export const READ_ACTIONS = {
  * ssoTicket／clockJobStatus 這類有副作用的、apvMine 這類首頁不用的，一律不收。
  */
 export const BATCH_READ_ACTIONS = ['clockAlerts', 'regionList', 'apvTodo', 'permMapGet', 'permAuditList', 'permStoreGet',
-  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts'];   // engAlerts（2026-12-25）：工程部門首頁提醒與 badge 共用同一次呼叫；engExtAlerts（2026-12-26）：第二～四批三個模組的提醒合成一次
+  'staffList', 'myProfile', 'unitPending', 'attUpperGaps', 'evMe', 'evNewbieList', 'aihPendingList', 'engAlerts', 'engExtAlerts', 'dormMine'];   // engAlerts（2026-12-25）：工程部門首頁提醒與 badge 共用同一次呼叫；engExtAlerts（2026-12-26）：第二～四批三個模組的提醒合成一次
 
 /**
  * audit／dorm 代轉的「寫入」action 白名單（必須與 apps-script/platform/Auth.gs PROXY_WRITE_ACTIONS 一致，

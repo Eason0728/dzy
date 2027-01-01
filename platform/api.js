@@ -476,7 +476,8 @@ async function flushBatch_(tok) {
   }
   await Promise.all(items.map(async (it, i) => {
     const r = results[i];
-    if (r && r.ok === false && r.error === BATCH_UNKNOWN_ACTION) { await single(it); return; }
+    // dormMine 跟它的併批白名單同一版後端才有：併批不認得＝後端還沒更新，單筆再問也一樣，不多送一次（2027-01-02）
+    if (r && r.ok === false && r.error === BATCH_UNKNOWN_ACTION && it.action !== 'dormMine') { await single(it); return; }
     settleItem_(it, transformResponse_('platform', r));
   }));
 }
