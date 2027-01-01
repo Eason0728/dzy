@@ -885,7 +885,7 @@ await at('alerts：各分支的等級與文字；不定期沒終止的不列、�
 });
 
 // ============================================================
-// L. 同仁確認續租狀態、標記終止的說明文字、執行長／總經理／董事長不收提醒（2027-01-01）
+// L. 同仁確認續租狀態、標記終止的說明文字（2027-01-01）
 // ============================================================
 
 async function mountWithStatus(status) {
@@ -919,25 +919,43 @@ await at('確認狀態：開關關、舊後端、讀取失敗 → 清單照舊�
   }
 });
 
-await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿舍（兼人資、有 dorm.write 也一樣）；其他職稱、讀不到職稱照收', async () => {
-  const run = async (profile, canWrite) => {
-    const { ctx } = makeFakeCtx({ canWrite: !!canWrite, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
-    const base = ctx.api.call;
-    ctx.api.call = async (b, a, p) => { if (a !== 'myProfile') return base(b, a, p); if (profile instanceof Error) throw profile; return profile; };
-    return [await dormIndex.badge(ctx), (await dormIndex.alerts(ctx)).length];
+// ============================================================
+// M. 執行長／總經理／董事長不收宿舍到期提醒、標記終止的說明文字（2027-01-02）
+// ============================================================
+
+await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿舍（有 dorm.write 也一樣）；其他職稱、讀不到職稱、舊殼照收；不自己發請求', async () => {
+  const run = async (titleCode) => {
+    const { ctx, state } = makeFakeCtx({ canWrite: true, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
+    if (titleCode) ctx.titleCode = titleCode;
+    const out = [await dormIndex.badge(ctx), (await dormIndex.alerts(ctx)).length];
+    assert.deepEqual([...new Set(state.apiCalls.map((c) => c.action))], ['list'], '職稱共用殼的那一次，模組不另外讀');
+    return out;
   };
-  const p = (title, dept, extra) => ({ ok: true, data: { title, dept, extra_depts: extra || [] } });
-  for (const t of ['ceo', 'gm', 'chair']) {
-    assert.deepEqual(await run(p(t, '')), [0, 0], t);
-    assert.deepEqual(await run(p(t, 'mgmt', ['hr'])), [0, 0], t + ' 兼人資部');
-    assert.deepEqual(await run(p(t, ''), true), [0, 0], t + ' 有 dorm.write');
-  }
-  const quiet = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts: [] } }) });
-  assert.deepEqual([await dormIndex.badge(quiet.ctx), await dormIndex.alerts(quiet.ctx)], [0, []]);
-  assert.ok(!quiet.state.apiCalls.some((c) => c.action === 'myProfile'), '沒有要提醒的合約就不多問職稱');
-  assert.deepEqual(await run(p('hm', 'fin'), true), [3, 6], '其他職稱照收');
-  assert.deepEqual(await run(p('hs', 'hr'), true), [3, 6], '人資照收');
-  for (const bad of [{ ok: false, error: 'x' }, null, { ok: true, data: { none: true } }, new Error('boom')]) assert.deepEqual(await run(bad), [3, 6], '讀不到職稱維持原本顯示');
+  for (const t of ['ceo', 'gm', 'chair']) assert.deepEqual(await run(async () => t), [0, 0], t);
+  for (const t of ['hm', 'hs', 'odir', '']) assert.deepEqual(await run(async () => t), [3, 6], t || '讀不到');
+  assert.deepEqual(await run(async () => { throw new Error('boom'); }), [3, 6]);
+  assert.deepEqual(await run(null), [3, 6], '舊殼沒有 titleCode');
+});
+
+await at('清單慢＋職稱慢：兩邊同時等，提醒仍在首頁 5 秒期限內出來', async () => {
+  const wait = (ms, v) => new Promise((r) => setTimeout(r, ms, v));
+  const { ctx } = makeFakeCtx({ listHandler: () => wait(3000, { ok: true, data: { contracts: expiryContracts() } }) });
+  ctx.titleCode = () => wait(8000, 'hm');
+  const t0 = Date.now();
+  const [n, rows] = await Promise.all([dormIndex.badge(ctx), dormIndex.alerts(ctx)]);
+  assert.deepEqual([n, rows.length], [3, 6]);
+  assert.ok(Date.now() - t0 < 4500, '花了 ' + (Date.now() - t0) + ' 毫秒');
+});
+
+await at('標記終止的說明：系統不會通知同仁', async () => {
+  const root = new FakeElement('div');
+  const { ctx, state } = makeFakeCtx({ nextConfirm: false, listHandler: () => ({ ok: true, data: { contracts: [makeContract({ contract_id: 'C0001', name: '王小明', status: '在住' })] } }) });
+  const unmount = mountList(root, ctx);
+  await flush();
+  fireClick(allByDataAttr(root, 'data-action', 'toggle-terminate')[0]);
+  await flush();
+  assert.deepEqual(state.confirmCalls, ['確定要標記終止「王小明」的合約嗎？系統不會通知同仁，請自行告知。']);
+  unmount();
 });
 
 // ============================================================

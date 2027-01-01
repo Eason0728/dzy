@@ -331,6 +331,8 @@ function buildCtx(manifest, viewId, params) {
     },
     viewId,
     params: params || {},
+    // 登入者主要職稱代碼（例 'ceo'）；共用側邊欄那一次 myProfile，不另外發請求。系統帳號、還沒讀、讀不到＝空字串（docs/spec.md §4.7）
+    titleCode: () => { const u = auth.getUser(); return (u && navTitle.uid === u.id && navTitle.code) || Promise.resolve(''); },
     refreshBadges: () => runHomeLoads(() => true, manifest.id),   // 做完會改變待辦數字的動作後呼叫，只重讀自己（docs/spec.md §4.7）
     // 動態分頁（2026-10-20）：只有 manifest.dynamicTabs 的模組才有，回傳 true＝已更新
     ...(manifest.dynamicTabs ? { tabs: (list) => setModuleTabs(manifest.id, list) } : {}),
@@ -945,7 +947,7 @@ const ROLE_ZH = { admin: '系統管理者', manager: '總監', accountant: '會�
  * 名字下方的身分文字（2026-10-26 Eason：顯示職稱）：同仁帳號（role staff）顯示「品牌（總部人員＝部門）＋職稱」，
  * 由 myProfile 的 brand_name／dept_name／title_name 取得（每次載入頁面只問一次，回來再補畫）；系統帳號、還沒拿到、沒有職稱 → 照舊顯示角色。
  */
-const navTitle = { uid: null, text: '' };
+const navTitle = { uid: null, text: '', code: null };   // code＝職稱代碼的 Promise（讀不到＝空字串），給 ctx.titleCode 共用同一次讀取
 function roleLabel(user) {
   if (user.role === 'staff' && navTitle.uid === user.id && navTitle.text) return navTitle.text;
   return ROLE_ZH[user.role] || user.role || '';
@@ -956,7 +958,9 @@ function loadNavTitle(user) {
   navTitle.text = '';
   // 取不到（斷網、忙碌）就把 uid 清掉，下一次重畫側邊欄（切頁）再試一次
   const retryLater = () => { if (navTitle.uid === user.id && !navTitle.text) navTitle.uid = null; };
-  backendCall('platform', 'myProfile', {}).then((res) => {
+  const req = backendCall('platform', 'myProfile', {});
+  navTitle.code = req.then((res) => String((res && res.ok && res.data && res.data.title) || ''), () => '');
+  req.then((res) => {
     const d = (res && res.ok && res.data) || {};
     const now = auth.getUser() || {};
     if (!res || !res.ok) { retryLater(); return; }

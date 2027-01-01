@@ -47,16 +47,15 @@ const DUE_SOON_DAYS = 30;
 
 /**
  * 執行長、總經理、董事長不收宿舍到期提醒（2027-01-01 Eason；看合約清單照舊）。只看主要職稱：三位都有 dorm.write、兩位兼人資部，不能拿這兩項當例外。
- * 職稱讀不到或太慢 → 當成不是（維持原本顯示）。清單有東西要顯示時才問職稱：平常開首頁不多一次讀取、不打亂 batchRead 的併批。
+ * 職稱讀不到或太慢 → 照舊顯示（寧可多顯示，不可讓處理的人漏看）。跟清單同時讀：接在清單後面讀，加起來會超過首頁每個模組 5 秒的期限。
  */
 const NO_ALERT_TITLES = ['ceo', 'gm', 'chair'];
-const TITLE_TIMEOUT_MS = 2500;   // 首頁每個模組只等 5 秒，前面已經用掉讀清單的時間
+const TITLE_TIMEOUT_MS = 3500;
 async function skipAlerts(ctx) {
+  if (typeof ctx.titleCode !== 'function') return false;   // 舊殼快取
   let timer;
   try {
-    const r = await Promise.race([ctx.api.call('platform', 'myProfile', {}), new Promise((res) => { timer = setTimeout(res, TITLE_TIMEOUT_MS, null); })]);
-    const p = r && r.ok === true && r.data;
-    return !!p && NO_ALERT_TITLES.includes(p.title);
+    return NO_ALERT_TITLES.includes(await Promise.race([ctx.titleCode(), new Promise((res) => { timer = setTimeout(res, TITLE_TIMEOUT_MS, ''); })]));
   } catch (e) { return false; } finally { clearTimeout(timer); }
 }
 
@@ -109,7 +108,8 @@ function renderView(el, ctx) {
 /** 30 天內到期、狀態為「在住」、不是不定期的合約數；任何一步算不出來都回 null，不拋錯。 */
 async function computeDueSoonBadge(ctx) {
   try {
-    const res = await listContracts(ctx);
+    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    if (skip) return 0;
     if (!res || res.ok !== true) return null;
 
     const contracts = res.data && res.data.contracts;
@@ -120,13 +120,12 @@ async function computeDueSoonBadge(ctx) {
     const cutoffStr = ctx.fmt.date(new Date(Date.now() + DUE_SOON_DAYS * MS_PER_DAY));
     if (!todayStr || !cutoffStr) return null;
 
-    const n = contracts.filter((c) => (
+    return contracts.filter((c) => (
       c && c.status === '在住' && !isIndefinite(c.term_no) &&
       typeof c.term_end === 'string' &&
       c.term_end >= todayStr &&
       c.term_end <= cutoffStr
     )).length;
-    return n && (await skipAlerts(ctx)) ? 0 : n;
   } catch (err) {
     console.error('[dorm] badge() 算不出來，回 null', err);
     return null;
@@ -143,7 +142,8 @@ async function computeDueSoonBadge(ctx) {
  */
 async function computeAlerts(ctx) {
   try {
-    const res = await listContracts(ctx);
+    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    if (skip) return [];
     if (!res || res.ok !== true) return null;
     const contracts = res.data && res.data.contracts;
     if (!Array.isArray(contracts)) return null;
@@ -154,7 +154,7 @@ async function computeAlerts(ctx) {
 
     const who = (c) => [c.name, c.room_bed_display].filter(Boolean).join('（') + (c.room_bed_display && c.name ? '）' : '');
     const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-    const rows = contracts
+    return contracts
       .filter((c) => c && c.status === '在住' && (isIndefinite(c.term_no)
         ? Boolean(c.terminate_flag)
         : typeof c.term_end === 'string' && c.term_end && c.term_end <= cutoffStr))
@@ -170,7 +170,6 @@ async function computeAlerts(ctx) {
         }
         return row('warn', `${end} 到期，${c.terminate_flag ? '到期請開點交單' : '不退租就自動轉月租'}`);
       });
-    return rows.length && (await skipAlerts(ctx)) ? [] : rows;
   } catch (err) {
     console.error('[dorm] alerts() 算不出來，回 null', err);
     return null;
