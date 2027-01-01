@@ -10,8 +10,8 @@
  *   快取超過 1 小時沒更新＝回 DORM_UNAVAILABLE（不是「沒有合約」）；那份舊資料若顯示他有合約，另帶 maybe:true，前端才顯示「暫時讀不到」。
  * 確認續租走 Mac mini 路由 svc/dorm-renew：當場重讀宿舍後端再呼叫 dormSelfConfirm_（不信快取、不信瀏覽器）。
  *
- * 身分：只認 token。合約姓名與本人姓名去頭尾空白後完全相同，且這個姓名在啟用中帳號恰好一筆、在住合約也恰好一份，才算本人的；
- *   任一邊兩筆以上就分不出是誰的（同名同姓），一律當對不到：本人讀不到、不能確認，管理端標「對不到同仁帳號」。
+ * 身分：只認 token。合約只有姓名，所以放進快取時就先綁好帳號編號（規則見 dormSelfBind_），讀取、確認都用編號比對；
+ *   分不出是誰的（同名同姓、帳號比合約晚建）一律當對不到：本人讀不到、不能確認，管理端標「對不到同仁帳號」，由人資處理。
  *
  * 分頁 dorm_renew_confirms（第一次確認時自動建、進每日備份）：只增，不改不刪；一份合約一列。
  * ⚠ 結尾底線的 dormSelf*_ 給 Mac mini 直接呼叫（其中 dormSelfSource_ 會回通行碼），刻意不在 Code.gs 白名單，也不可加進去。
@@ -24,38 +24,58 @@ var DORM_SELF_CACHE_KEY = 'dormSelf:living';
 var DORM_SELF_CACHE_SEC = 21600;           // 快取保留 6 小時（只為了 maybe）；超過 FRESH 就不當現況用
 var DORM_SELF_FRESH_MS = 3600 * 1000;
 var DORM_SELF_SOON_DAYS = 30;
+var DORM_SELF_LAUNCH_DAY = '2026-10-11';  // 系統開通、舊同仁整批建帳號的日子（見 dormSelfBind_）
 /** 確認文字：同仁按下前看到的全文（前端顯示這一份）。改字一定要換版本號，舊畫面送來的舊版本會被擋下重讀 */
 var DORM_SELF_TEXT_VER = '2027-01-01';
+var DORM_SELF_MSG_NOT_FOUND = '找不到你的這份在住合約，請重新整理後再看';
 var DORM_SELF_TEXT = '期滿後繼續承租，改以月為單位，租金與條件不變。之後要退租，請提前一個月通知。確定要續租嗎？';
 
 function dormSelfOn_() {
-  return String(PropertiesService.getScriptProperties().getProperty('DORM_SELF_ON') || '').trim() === '1';
+  return PropertiesService.getScriptProperties().getProperty('DORM_SELF_ON') === '1';
 }
 
 function dormSelfFail_(code, error) { return { ok: false, code: code, error: error }; }
 
-/** 快取裡的在住合約：{rows, fresh}；沒有或壞掉＝null */
+/** 快取裡的在住合約（每份在放進來時就綁好 uid）：{rows, at, fresh}；沒有或壞掉＝null */
 function dormSelfCached_() {
   try {
     var j = JSON.parse(CacheService.getScriptCache().get(DORM_SELF_CACHE_KEY) || 'null');
     if (!j || !Array.isArray(j.rows)) return null;
-    return { rows: j.rows, fresh: Date.now() - Number(j.at) < DORM_SELF_FRESH_MS };
+    return { rows: j.rows, at: Number(j.at), fresh: Date.now() - Number(j.at) < DORM_SELF_FRESH_MS };
   } catch (e) { return null; }
 }
 
-/** 對得到人的在住合約：姓名在啟用中帳號恰好一筆，而且在住合約也恰好一份（讀取、確認、管理端標示都用這一份判斷） */
+/**
+ * 每份合約現在該綁給哪個帳號（跟 rows 同順序，綁不到＝''）。綁得到要全部成立：
+ *   1. 姓名在啟用中帳號恰好一筆、在住合約也恰好一份。
+ *   2. 同名帳號（停用的也算）裡「可能是簽約人」的恰好一個，而且就是啟用中那個。不然可能是簽約的人離職停用、換成同名的另一位。
+ *      可能是簽約人＝帳號在簽署當天（含）以前建立，或在 DORM_SELF_LAUNCH_DAY（系統開通、舊同仁整批建帳號，一定晚於舊合約）建立。
+ */
+function dormSelfBind_(rows) {
+  var byName = Object.create(null), living = Object.create(null), isDay = /^\d{4}-\d{2}-\d{2}$/;
+  readUsersRows_().forEach(function (r) {
+    var n = stfStr_(r[AUTH_USERS_COL.name]);
+    if (n) (byName[n] = byName[n] || []).push({ id: stfStr_(r[AUTH_USERS_COL.id]), on: isActiveValue_(r[AUTH_USERS_COL.active]), made: stfDate_(r[AUTH_USERS_COL.created_at]).slice(0, 10) });
+  });
+  rows.forEach(function (c) { var n = stfStr_(c.name); living[n] = (living[n] || 0) + 1; });
+  return rows.map(function (c) {
+    var n = stfStr_(c.name), users = byName[n] || [], signed = stfStr_(c.signed_at).slice(0, 10);
+    if (stfStr_(c.status) !== '在住' || living[n] !== 1 || !isDay.test(signed)) return '';
+    // 建立日讀不出來的帳號也算「可能」：寧可對不到
+    var maybe = users.filter(function (u) { return !isDay.test(u.made) || u.made <= signed || u.made === DORM_SELF_LAUNCH_DAY; });
+    return maybe.length === 1 && maybe[0].on && users.filter(function (u) { return u.on; }).length === 1 ? maybe[0].id : '';
+  });
+}
+
+/** 快取裡對得到人的合約：當初綁的帳號，現在重算還是同一個才算（帳號停用、改名、多了同名都會對不上） */
 function dormSelfMatched_(rows) {
-  var users = Object.create(null), living = Object.create(null);
-  function add(m, name) { if (name) m[name] = (m[name] || 0) + 1; }
-  readUsersRows_().forEach(function (r) { if (isActiveValue_(r[AUTH_USERS_COL.active])) add(users, stfStr_(r[AUTH_USERS_COL.name])); });
-  rows = rows.filter(function (c) { return c && stfStr_(c.status) === '在住'; });
-  rows.forEach(function (c) { add(living, stfStr_(c.name)); });
-  return rows.filter(function (c) { var n = stfStr_(c.name); return users[n] === 1 && living[n] === 1; });
+  var now = dormSelfBind_(rows);
+  return rows.filter(function (c, i) { return c.uid && c.uid === now[i]; });
 }
 
 function dormSelfMine_(user, rows) {
-  var name = stfStr_(user.name);
-  return dormSelfMatched_(rows).filter(function (c) { return stfStr_(c.name) === name; });
+  var uid = stfStr_(user.id);
+  return dormSelfMatched_(rows).filter(function (c) { return c.uid === uid; });
 }
 
 /** 合約編號 → 確認時間（同一份理論上只有一列；萬一多列取最早） */
@@ -120,39 +140,50 @@ function dormSelfSource_() {
   return secret ? { ok: true, secret: secret } : { ok: false, code: 'NO_SECRET' };
 }
 
-function dormSelfPut_(rows) {
+/**
+ * 放進快取。at＝這次讀取「開始」的時間（Mac mini 給，只增不重複）：較早開始的讀取晚回來時，不蓋掉較新的。
+ * 回 rows＝目前最新的那一份（已綁帳號），確認續租就用它判斷。快取時間比現在還晚（時鐘被調過）就不理它，直接蓋掉。
+ */
+function dormSelfPut_(rows, at) {
   if (!dormSelfOn_() || !Array.isArray(rows)) return { ok: false, code: 'OFF' };
-  CacheService.getScriptCache().put(DORM_SELF_CACHE_KEY, JSON.stringify({ at: Date.now(), rows: rows }), DORM_SELF_CACHE_SEC);
-  return { ok: true };
+  var cur = dormSelfCached_();
+  if (cur && cur.at > at && cur.at <= Date.now()) return { ok: true, rows: cur.rows };
+  dormSelfBind_(rows).forEach(function (uid, i) { rows[i].uid = uid; });
+  CacheService.getScriptCache().put(DORM_SELF_CACHE_KEY, JSON.stringify({ at: at, rows: rows }), DORM_SELF_CACHE_SEC);
+  return { ok: true, rows: rows };
 }
 
-/** 確認前先擋：沒登入、開關關的請求不會讓 Mac mini 去打宿舍後端 */
-function dormSelfPre_(token) {
+/** 確認前先擋：沒登入、開關關、快取裡沒有他這份合約、確認文字不是現行版本的請求，不會讓 Mac mini 去打宿舍後端 */
+function dormSelfPre_(token, contractId, textVer) {
   var sess = authResolveSession_(token);
   if (!sess.ok) return dormSelfFail_('UNAUTHORIZED', sess.error);
   if (!dormSelfOn_()) return dormSelfFail_('OFF', '這個功能目前沒有開放');
+  var snap = dormSelfCached_(), id = stfStr_(contractId);
+  if (!snap || !dormSelfMine_(sess.user, snap.rows).some(function (c) { return stfStr_(c.contract_id) === id; })) {
+    return snap && snap.fresh ? dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND) : dormSelfFail_('DORM_UNAVAILABLE', '宿舍資料暫時讀不到，還沒有確認，請稍後再試');
+  }
+  if (stfStr_(textVer) !== DORM_SELF_TEXT_VER) return dormSelfFail_('TEXT_CHANGED', '確認內容已更新，請重新整理後再看一次');
   return { ok: true, user: { id: sess.user.id, username: sess.user.username, name: sess.user.name } };
 }
 
 /**
- * 寫入確認。rows＝Mac mini 剛從宿舍後端讀回的在住合約（不是瀏覽器給的）。
+ * 寫入確認。rows＝Mac mini 在他按下確認「之後」才開始讀的在住合約（不是瀏覽器給的），at＝那次讀取開始的時間。
  * 執行器一次只跑一個請求，「查有沒有→寫一列」中間不會被插隊；重複按回原本那一筆的時間。
  */
-function dormSelfConfirm_(token, contractId, textVer, rows) {
-  var pre = dormSelfPre_(token);
+function dormSelfConfirm_(token, contractId, textVer, rows, at) {
+  var put = dormSelfPut_(rows, at);
+  if (!put.ok) return dormSelfFail_('OFF', '這個功能目前沒有開放');
+  var pre = dormSelfPre_(token, contractId, textVer);   // 快取剛換成最新的，登入、對人、文字版本再驗一次
   if (!pre.ok) return pre;
-  var user = pre.user;
-  dormSelfPut_(rows);
-  var id = stfStr_(contractId);
-  var c = dormSelfMine_(user, rows).filter(function (r) { return id && stfStr_(r.contract_id) === id; })[0];
-  if (!c) return dormSelfFail_('NOT_FOUND', '找不到你的這份在住合約，請重新整理後再看');
+  var user = pre.user, id = stfStr_(contractId);
+  var c = dormSelfMine_(user, put.rows).filter(function (r) { return stfStr_(r.contract_id) === id; })[0];
+  if (!c) return dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND);
   if (stfStr_(c.terminate_flag)) return dormSelfFail_('TERMINATED', '這份合約已標記終止，不能確認續租；有疑問請洽人資');
   var confirms = dormSelfConfirms_();
   if (!confirms[id]) {
     var end = stfStr_(c.term_end);
     var limit = usrFormatTaipeiDatetime_(new Date(Date.now() + DORM_SELF_SOON_DAYS * 86400000)).slice(0, 10);
     if (!dormSelfIndefinite_(c) && !(/^\d{4}-\d{2}-\d{2}$/.test(end) && end <= limit)) return dormSelfFail_('TOO_EARLY', '到期前 30 天才能確認續租');
-    if (stfStr_(textVer) !== DORM_SELF_TEXT_VER) return dormSelfFail_('TEXT_CHANGED', '確認內容已更新，請重新整理後再看一次');
     var now = stfNowText_();
     stfEnsureSheet_(SpreadsheetApp.getActive(), DORM_SELF_SHEET, DORM_SELF_HEADERS, []);
     stfAppendRow_(DORM_SELF_SHEET, [now, id, String(user.id), stfStr_(user.name), end, DORM_SELF_TEXT_VER, DORM_SELF_TEXT], DORM_SELF_HEADERS.length);

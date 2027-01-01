@@ -190,6 +190,7 @@ def main():
                 mock = Mock(base, mode, residents)
                 ctx, page = session(browser, mock, 'DZY901', 390)
                 check(page.locator('[data-role="alert-row"]', has_text='宿舍').count() == 0, '⑤%s/%s 首頁沒有宿舍' % (mode, residents))
+                check(mock.calls.count(('platform', 'dormMine')) == 0 and sum(b.count('dormMine') for b in mock.batch_calls) == 1, '⑤%s/%s 首頁只在併批裡問一次，沒有另外單筆再送' % (mode, residents))
                 page.evaluate("() => { location.hash = '#/me/profile'; }")
                 page.wait_for_selector('[data-role="form"]', state='attached', timeout=8000)
                 page.wait_for_timeout(600)
