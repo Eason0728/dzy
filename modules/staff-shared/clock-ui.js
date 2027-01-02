@@ -903,6 +903,64 @@ export function clockMenuItemsHtml(p, viewer) {
 //   狀態只標不正常的，改名、登記離職等動作收進每列「⋯」。後端範圍、欄位、每個動作送出的請求都沒動。
 // ============================================================
 
+/**
+ * 「我的單位」搜尋框打字。做法照抄 modules/remit/style.js 的 bindSearch（只留這一頁需要的；模組之間不互相引用）。
+ * draw() 整塊重畫會換掉輸入框，注音組字中不能畫。選完字：字立刻記下，重畫排到下一輪——組字常是「點別的地方」
+ * 結束的，當場重畫會換掉正被按住的元素，那一下就沒了；所以按著滑鼠／手指、剛按開下拉時都先不畫。
+ * busy()：draw() 開頭用。組字中回 true（選完字那次一起補畫）；回 false＝這次就畫了，排著的那次取消。
+ */
+function bindTeamSearch(el, set, draw) {
+  const doc = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null;
+  const boxNow = () => el.querySelector('[data-role="team-search"]');
+  let box = null;    // 正在組字的輸入框
+  let due = false;   // 有一次重畫排著
+  let timer = 0;
+  let down = false;  // 滑鼠／手指／筆按著
+  let sel = null;    // 剛按開的下拉：重畫會把它關掉
+  const composing = () => !!box && boxNow() === box;   // 輸入框已經不在畫面上就不算
+  const later = () => { if (due) { clearTimeout(timer); timer = setTimeout(flush, 0); } };
+  function flush() {
+    if (!due || down || sel || composing()) return;
+    due = false;
+    if (!boxNow()) return;   // 畫面已經換成「讀取中」或錯誤訊息
+    // 焦點已經移到別的控制項（Tab）：重畫後留在原本那個
+    const a = doc && doc.activeElement;
+    const key = a && el.contains && el.contains(a) && ['data-seg', 'data-emp', 'data-role'].find((n) => a.hasAttribute(n));
+    draw();
+    if (key && a.getAttribute(key) !== 'team-search') {
+      const same = el.querySelector(`${a.tagName.toLowerCase()}[${key}="${a.getAttribute(key)}"]`);
+      if (same) same.focus({ preventScroll: true });
+    }
+  }
+  const typed = (e) => {
+    const t = e.target;
+    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'team-search') return;
+    if (e.type === 'compositionstart') { box = t; return; }
+    if (e.type === 'input' && (e.isComposing || box === t)) return;
+    box = null;
+    set(t.value || '');
+    if (e.type === 'compositionend') { due = true; later(); return; }
+    if (!due) draw();   // 剛選完字、重畫還排著：交給它
+  };
+  const other = (e) => {
+    if (e.type === 'mousedown') { down = true; sel = (e.target && e.target.closest && e.target.closest('select')) || null; return; }
+    if (e.type === 'change' || e.type === 'focusout') { if (e.target !== sel) return; sel = null; } else down = false;
+    later();
+  };
+  const types = ['input', 'compositionstart', 'compositionend'];
+  const docTypes = ['mousedown', 'mouseup', 'pointerup', 'pointercancel', 'dragend', 'contextmenu', 'keydown', 'change', 'focusout'];
+  types.forEach((n) => el.addEventListener(n, typed));
+  if (doc) docTypes.forEach((n) => doc.addEventListener(n, other, true));
+  return {
+    busy: () => { if (composing()) return true; due = false; return false; },
+    stop: () => {
+      clearTimeout(timer);
+      types.forEach((n) => el.removeEventListener(n, typed));
+      if (doc) docTypes.forEach((n) => doc.removeEventListener(n, other, true));
+    }
+  };
+}
+
 /** env = { ctx, mod, viewer }；店長版名單，含新增、離職、打卡連結 */
 export function mountTeam(el, env) {
   const { ctx, mod, viewer } = env;
@@ -1072,10 +1130,12 @@ export function mountTeam(el, env) {
   }
 
   function draw() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     const c = counts();
     if (seg === 'unopened' && !c.unopened) seg = 'work'; // 全開通了（或換單位後沒有）→ 自動回在職，不留空畫面
     const list = visible();
     const hadFocus = searchFocused();
+    const caret = hadFocus ? document.activeElement.selectionStart : null;
     // 每筆的下一步可能不同：全部相同就在卡片底下寫一次，不同才逐筆寫
     const hints = failed.map((x) => permanentHint(x.kind, x.last_error, false, x.transfer) || '請通知總部按「重試」；你不用重新新增。');
     const oneHint = hints.every((h) => h === hints[0]);
@@ -1101,7 +1161,7 @@ export function mountTeam(el, env) {
     </div>`;
     if (hadFocus && typeof el.querySelector === 'function') {
       const s = el.querySelector('[data-role="team-search"]');
-      if (s && typeof s.focus === 'function') { s.focus(); try { s.setSelectionRange(q.length, q.length); } catch (e) { /* 不影響 */ } }
+      if (s && typeof s.focus === 'function') { const at = typeof caret === 'number' ? caret : q.length; s.focus(); try { s.setSelectionRange(at, at); } catch (e) { /* 不影響 */ } }
     }
     placeMenu();
   }
@@ -1120,14 +1180,6 @@ export function mountTeam(el, env) {
       if (menuEmp) { menuEmp = ''; draw(); }
       await handleClockAct(a, p, envOf());
     }
-  }
-
-  function onInput(e) {
-    const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'team-search') return;
-    q = t.value || '';
-    menuEmp = '';
-    draw();
   }
 
   function onChange(e) {
@@ -1157,13 +1209,13 @@ export function mountTeam(el, env) {
 
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
-  el.addEventListener('input', onInput);
+  const search = bindTeamSearch(el, (v) => { q = v; menuEmp = ''; }, draw);
   if (typeof document !== 'undefined' && document.addEventListener) { document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey); }
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', onResize);
   load();
   return () => {
     alive = false;
-    el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); el.removeEventListener('input', onInput);
+    el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); search.stop();
     if (typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onKey); }
     if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', onResize);
   };
