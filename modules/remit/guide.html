@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<!-- 這是站內複本。正本：dzy-mini-playbook 的 docs/guides/remit-guide.html（Eason0728/dzy-mini-playbook）；改了正本要同步複製到這裡。 -->
+<title>匯款清單操作說明</title>
+<meta name="claude:search" content="鼎兆元管理系統「匯款清單」的會計操作說明。開頭用三格圖說明找到款項、去銀行匯款、回來標記，下面點自己要做的事看步驟，最後可查系統跳出的提示字。黃色開場、白底大字的圖解手冊。也可稱為出帳教學、會計使用手冊。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161512);--ink:light-dark(#1c1a16,#f4f1ea);--mut:light-dark(#635e54,#b3ada0);--line:light-dark(#e2ded5,#3a372f);--hero:light-dark(#ffd54a,#f0c437);--card:light-dark(#fff,#211f1a);--soft:light-dark(#f6f3ec,#211f1a);--btn:#0b63ce;--blue:light-dark(#0b5bbf,#82b8ff);--red:light-dark(#c8201c,#ff8f86)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+.band{padding:clamp(32px,5vw,60px) max(5vw,18px)}
+.in{max-width:1080px;margin:auto}
+a{color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+h1{font-size:clamp(34px,6vw,52px);line-height:1.15;font-weight:900;margin:0 0 12px;text-wrap:balance}
+h2{font-size:clamp(26px,4vw,34px);line-height:1.25;font-weight:900;margin:0 0 20px}
+p{margin:0 0 12px}
+.hero{background:var(--hero);color:#1c1a16}
+.hero p{font-size:18px;max-width:34em}.hero a{color:inherit;font-weight:700}
+.k{display:inline-block;background:var(--btn);color:#fff;border-radius:7px;padding:1px 10px;font-weight:700;font-size:.92em;white-space:nowrap}
+
+/* 三格圖 */
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;list-style:none;margin:28px 0 0;padding:0}
+.three li{background:var(--card);color:var(--ink);border-radius:18px;padding:20px;display:flex;flex-direction:column}
+.three h3{font-size:22px;line-height:1.35;margin:16px 0 4px;font-weight:900}
+.three p{font-size:16px;margin:0}
+.pic{height:176px;border-radius:12px;background:var(--soft);display:grid;place-items:center;padding:14px;position:relative;overflow:hidden}
+.pic svg{width:100%;height:100%}
+.slip{width:100%;max-width:236px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;line-height:1.5;font-size:14px;box-shadow:0 3px 0 var(--line)}
+.slip b{display:block;font-size:16px}.slip .amt{font-size:25px;font-weight:900;line-height:1.35}
+.slip span{color:var(--mut)}
+.slip .k{display:block;text-align:center;color:#fff;font-size:15px;padding:6px;margin-top:10px}
+.stamp{position:absolute;right:16px;top:16px;border:3px solid var(--red);color:var(--red);border-radius:8px;padding:0 9px;font-weight:900;font-size:20px;transform:rotate(-9deg);background:var(--card)}
+
+/* 三個提醒 */
+.care{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin:0;padding:0;list-style:none}
+.care b{display:block;font-size:20px;line-height:1.4;color:var(--red);margin-bottom:6px}
+
+/* 展開列 */
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 20px;margin-bottom:12px}.head h2{margin:0}
+button{font:inherit;font-size:16px;font-weight:700;color:var(--blue);background:none;border:0;min-height:44px;padding:0 4px;cursor:pointer}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:64px;padding:12px 4px;font-size:20px;font-weight:700;line-height:1.4;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;width:11px;height:11px;border:solid var(--mut);border-width:0 3px 3px 0;transform:translateY(-3px) rotate(45deg);margin-right:8px}
+[open]>summary::after{transform:translateY(3px) rotate(225deg)}
+summary:hover{color:var(--blue)}
+.body{padding:2px 4px 26px;max-width:46em}
+.body ol{list-style:none;counter-reset:n;margin:0 0 14px;padding:0}
+.body ol li{counter-increment:n;display:block;position:relative;padding:3px 0 9px 46px}
+.body ol li::before{content:counter(n);position:absolute;left:0;top:3px;width:30px;height:30px;border-radius:50%;background:var(--hero);color:#1c1a16;display:grid;place-items:center;font-weight:900;font-size:16px}
+.body ul{margin:0 0 14px;padding-left:1.2em}.body li{margin:0}.body ul li{margin-bottom:6px}
+.body h3{font-size:18px;margin:20px 0 6px}
+.warn{background:var(--soft);border-radius:12px;padding:12px 16px;margin:0 0 12px}.warn b{color:var(--red)}
+dl{margin:0;display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr)}
+dt,dd{margin:0;padding:11px 0;border-top:1px solid var(--line)}dt{font-weight:700;padding-right:20px}
+dl>dt:first-child,dl>dt:first-child+dd{border:0}
+.wide{max-width:none}
+footer{color:var(--mut);font-size:15px;background:var(--soft)}
+@media(max-width:820px){.three{grid-template-columns:minmax(0,1fr);gap:12px}.three li{display:grid;grid-template-columns:minmax(0,45%) minmax(0,1fr);column-gap:18px;align-content:center;padding:14px}.three .pic{grid-row:1/3;height:168px;padding:8px}.three h3{align-self:end;margin:0 0 4px}.care{grid-template-columns:minmax(0,1fr);gap:20px}}
+@media(max-width:560px){.three li{display:flex}.three h3{align-self:start;margin-top:12px}.three .pic{width:100%}dl{grid-template-columns:minmax(0,1fr)}dt{padding-bottom:0}dd{border:0;padding-top:2px}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<h1>先去銀行匯款，再回來標記</h1>
+<p>「匯款清單」不會幫你轉帳，它只記錄哪一筆已經付了。打開 <a href="https://dzy.mozhuting.com/#/remit">dzy.mozhuting.com</a>，點「財務部門」裡的「匯款清單」。</p>
+<ol class="three">
+<li><div class="pic"><div class="slip"><b>示範食品行</b><span>000-000-000000</span><div class="amt">48,200</div><span>付款日 01/08</span></div></div>
+<h3>1. 找到要付的那筆</h3><p>先選對左上角的單位，再核對對象、金額、帳號。</p></li>
+<li><div class="pic"><svg viewBox="0 0 220 150" role="img" aria-label="銀行"><path d="M30 56 110 14l80 42z" fill="#0b63ce"/><path d="M110 14l80 42h-80z" fill="#084c9f"/><circle cx="110" cy="40" r="9" fill="#ffd54a"/><path d="M36 56h148v10H36z" fill="#fff" stroke="#1c1a16" stroke-opacity=".15"/><g fill="#fff" stroke="#1c1a16" stroke-opacity=".15"><path d="M46 66h18v52H46zM82 66h18v52H82zM120 66h18v52h-18zM156 66h18v52h-18z"/></g><path d="M36 118h148v9H36z" fill="#0b63ce"/><path d="M24 127h172v10H24z" fill="#084c9f"/></svg></div>
+<h3>2. 去銀行匯款</h3><p>網銀現在匯，或設好預約匯款，都可以。</p></li>
+<li><div class="pic"><div class="slip"><b>示範食品行</b><div class="amt">48,200</div><div class="k">標記已匯款</div></div><span class="stamp">已匯款</span></div>
+<h3>3. 回來按標記</h3><p>填匯款日，按「確定已匯款」。這筆就離開待出帳。</p></li>
+</ol>
+</div></header>
+
+<main>
+<section class="band"><div class="in">
+<h2>只要記住三件事</h2>
+<ul class="care">
+<li><b>還沒匯、沒預約，不要先標記</b>標記後會結案並送進損益。之後取消，損益不會自動改回來。</li>
+<li><b>每月 10 號前，看最下面那一段</b>個人代墊沒有付款日，排在清單最後，系統不會提醒你。</li>
+<li><b>「結果不明」時，不要再匯一次</b>先按「重新載入清單」，看那筆在待出帳還是已匯款。</li>
+</ul>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in" id="tasks">
+<div class="head"><h2>你現在要做什麼？</h2><button id="all" type="button">全部展開</button></div>
+
+<details id="batch" open><summary>一次匯了很多筆</summary><div class="body"><ol>
+<li>在「待出帳」勾選已經匯好的。全部都匯好了，就勾最上面的全選。</li>
+<li>核對「已勾幾筆」和合計金額，按 <span class="k">一鍵標記已匯款</span>。</li>
+<li>填匯款日，按 <span class="k">確定已匯款</span>。匯款日不同的，分批做。</li>
+<li>等「標記結果」跳出來再關網頁。沒成功的會列出原因。</li>
+</ol><p>還沒填金額的不能勾。換單位、換分頁或搜尋，勾選會清空。</p></div></details>
+
+<details id="future"><summary>設了預約匯款，日期怎麼填</summary><div class="body"><ol>
+<li>先在網銀把預約設好。</li>
+<li>按 <span class="k">標記已匯款</span>，匯款日選預約那天，最遠 90 天內。</li>
+<li>之後要查，到「已匯款」，匯款月份選預約的那個月。</li>
+</ol><p>清單上一樣寫「已匯款」，不會另外標「預約」。</p>
+<p class="warn"><b>預約後來取消或沒匯成：</b>系統不會知道，要自己回來按「取消已匯款」。</p></div></details>
+
+<details id="undo"><summary>標錯了，想取消</summary><div class="body"><ol>
+<li>按「已匯款」，選對匯款月份，找到那筆。</li>
+<li>按「⋯」→ <span class="k">取消已匯款</span>。</li>
+<li>填原因，按 <span class="k">確定取消</span>。這筆會回到待出帳。</li>
+</ol><p>只是日期填錯，也是先取消，再用正確日期標記一次。</p>
+<p class="warn"><b>損益不會跟著改：</b>已經送進損益的金額不會撤回，重新標記也不會再送。金額或單位有錯，要到損益手動調整。</p>
+<p>例行款、手動匯款已經入損益的，取消後不能再修改、跳過或刪除，只能照原樣重新標記。</p></div></details>
+
+<details id="person"><summary>看某位同仁的總額</summary><div class="body"><ol>
+<li>選單位，再從「全部同仁」選人。清單上方會寫筆數和總額。</li>
+<li>看已經匯的：按「已匯款」，選匯款月份。</li>
+<li>看還沒匯的：按「待出帳」，彙整方式選「依月份」，這裡照費用日期分月。</li>
+</ol><p>只算個人代墊和差旅。一次看一個單位，跨單位的要自己相加。</p>
+<p>也可以用搜尋框找，注音選完字（Mac 按 Enter）清單才會變。</p></div></details>
+
+<details id="staff"><summary>付個人代墊、差旅餐費</summary><div class="body"><ul>
+<li>錢匯給送單的同仁。清單<b>不會顯示同仁帳號</b>，請先問財務部主管用哪份帳戶資料。</li>
+<li>個人代墊：送單的次月 10 號付。</li>
+<li>差旅餐費：系統沒有訂付款日，請問財務部主管。</li>
+<li>寫「替某單位代墊」的，錢一樣匯給本人，費用算那個單位的。</li>
+</ul></div></details>
+
+<details id="vendor"><summary>廠商沒有帳戶，或換了帳號</summary><div class="body"><ol>
+<li>按清單上的 <span class="k">設定帳戶</span>，或到「廠商帳戶」分頁新增；要改就點那一列。</li>
+<li>廠商名稱要和請款單<b>一字不差</b>，不然對不上。</li>
+<li>填銀行、戶名、帳號，對照存摺影本再存檔。</li>
+</ol>
+<p class="warn"><b>收到換帳號通知：</b>先打原本留存的電話確認，不要只憑 email 或訊息就改。</p>
+<ul><li>付現、不需要帳號的：按「⋯」→「標記已匯款」。</li>
+<li>不再往來的：按「⋯」→「停用」。</li>
+<li>改帳號只影響還沒標記的款項。</li>
+<li>例行款、手動匯款就算沒有帳戶，也會出現「標記已匯款」，匯款前請先補好帳號。</li></ul></div></details>
+
+<details id="recur"><summary>房租、電費這種每月固定要付的</summary><div class="body"><ol>
+<li>先到「廠商帳戶」建好對象。</li>
+<li>到「例行款」按 <span class="k">＋ 新增例行款</span>，選對象、單位、科目。</li>
+<li>每月一樣的選「固定金額」；電費這種選「每月填金額」。</li>
+<li>填每月幾號付、從哪個月開始，按「儲存」。以後每月 1 號自動出現。</li>
+</ol>
+<ul><li><b>每月填金額的：</b>收到帳單後按 <span class="k">填金額</span>，才能標記。</li>
+<li><b>這個月不付：</b>按「⋯」→「本月跳過」。跳過後不能復原，又要付就用「新增匯款」。</li>
+<li><b>以後都不付：</b>到「例行款」按「⋯」→「停用」。本月那筆還在，要另外跳過。</li>
+<li><b>只改這個月：</b>在「匯款清單」那一列按「⋯」→「修改」。</li>
+<li><b>以後都要改：</b>在「例行款」點那一列修改，已經出現在清單的不會變。</li>
+<li><b>設 31 號：</b>小月會自動排在最後一天。</li></ul></div></details>
+
+<details id="add"><summary>臨時要付一筆，清單上沒有</summary><div class="body"><ol>
+<li>先看清單上有沒有同一筆請款單，避免付兩次。</li>
+<li>按右上角 <span class="k">新增匯款</span>，填對象、單位、科目、金額、付款日。</li>
+<li>存檔後馬上出現在待出帳，不用簽核。</li>
+</ol><p>還沒標記前可以從「⋯」修改或刪除，刪掉不能復原。</p></div></details>
+
+<details id="salary"><summary>匯薪資</summary><div class="body"><ol>
+<li>按「薪資」分頁，確認月份。薪資鎖定後才會出現。</li>
+<li>按 <span class="k">看帳號全碼</span> →「顯示全碼」。每按一次都會留下紀錄。</li>
+<li>到銀行匯完，勾選已匯的同仁。</li>
+<li>按 <span class="k">勾選的標記已匯款</span>，核對人數與合計，填匯款日後確定。</li>
+</ol>
+<p class="warn"><b>薪資不能填未來日期：</b>等實際匯出那天再標記。</p>
+<p>標錯了，按那位同仁的「取消已匯款」。在這裡標記薪資，不會送進損益。</p></div></details>
+
+<details id="export"><summary>匯出 Excel</summary><div class="body"><ol>
+<li>確認單位和分頁。要整份，就清空搜尋框、選回「全部同仁」、取消「只看我負責的」。</li>
+<li>按右上角「匯出」。一次匯出一個單位，打勾的方框不影響內容。</li>
+</ol>
+<p class="warn"><b>不要從檔案複製帳號到網銀：</b>帳號前面有看不見的字元，可能被判定錯誤。請看清單畫面上的帳號。</p>
+<p>薪資的匯出檔帳號會遮住中間。檔案有帳號和金額，不要傳到群組。</p></div></details>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in" id="words">
+<h2>看到這些字，怎麼辦？</h2>
+
+<details><summary>清單上的字</summary><div class="body wide"><dl>
+<dt>過 N 天（紅字）</dt><dd>已超過付款日，最先處理。</dd>
+<dt>結果不明</dt><dd>按「重新載入清單」。還在待出帳就再標記一次，在已匯款就不用動。確認前不能匯出。</dd>
+<dt>正在標記中</dt><dd>等標記做完再匯出。</dd>
+<dt>未送出</dt><dd>清單重新載入後還在待出帳的，再標記一次。</dd>
+<dt>剛被別人處理過</dt><dd>重新整理，看是不是已經標記了。</dd>
+<dt>最多只能選 90 天內</dt><dd>匯款日改成 90 天內。</dd>
+<dt>廠商帳戶已停用</dt><dd>到「廠商帳戶」重新啟用，或確認是否換廠商。</dd>
+<dt>已經有同名的廠商</dt><dd>搜尋原本那筆，直接修改。</dd>
+<dt>超過 500 筆</dt><dd>清單和合計都不完整，請通知資訊部。</dd>
+<dt>登入已過期</dt><dd>重新登入，先看那筆標記成功沒有。</dd>
+</dl></div></details>
+
+<details><summary>薪資的字</summary><div class="body wide"><dl>
+<dt>還沒鎖定</dt><dd>等薪資負責人鎖定。</dd>
+<dt>部分已鎖定、部分還沒</dt><dd>先不要匯，等整家店都鎖定。</dd>
+<dt>還沒設定帳戶</dt><dd>到薪資的「員工設定」補。領現金的可以直接標記。</dd>
+<dt>帳戶資料對不準</dt><dd>先不要匯。員工編號重複了，到「員工設定」整理。</dd>
+<dt>實付為負數</dt><dd>不用匯，找薪資負責人確認。</dd>
+<dt>金額已變動</dt><dd>標記後薪資又重算過。找薪資負責人確認要補匯還是追回。</dd>
+<dt>不能是未來的日子</dt><dd>填今天或實際匯款日。</dd>
+</dl></div></details>
+
+<details id="pnl"><summary>損益的字</summary><div class="body wide">
+<p>標記後，系統每 15 分鐘把金額送進損益，不用再手動記。記在哪個月和匯款日無關：</p>
+<ul><li>單位請款看希望付款日；手動匯款看付款日。</li><li>代墊看支出日；差旅看出差第一天；例行款看所屬月份。</li></ul>
+<p class="warn"><b>這些單位要自己入帳：</b>麻的小辛辣台中美村、員林南昌，以及一悟各店與一悟品牌辦公室。畫面不一定會提醒。</p>
+<dl>
+<dt>等待入損益／已入損益</dt><dd>不用做。</dd>
+<dt>到某年某月才記入損益</dt><dd>不用做，到那個月會自動送。</dd>
+<dt>沒有重複入帳</dt><dd>損益裡已經有一筆，確認兩邊金額一樣。</dd>
+<dt>未入損益，請手動入帳</dt><dd>這個單位沒有損益表，請自行入帳。</dd>
+<dt>損益已定稿</dt><dd>問財務部主管選哪一種：解除定稿讓系統補，或手動記到本月並通知系統管理者。<b>兩種都做會重複。</b></dd>
+<dt>資料送不進損益</dt><dd>已通知管理者，不要重複標記。</dd>
+<dt>損益記的是送出當時的</dt><dd>金額和現在不同，到損益手動改。</dd>
+<dt>正在送進損益</dt><dd>等 15 分鐘再取消。一直不行就找系統管理者。</dd>
+<dt>已推進損益，不能再改</dt><dd>照原樣重新標記，差額到損益調整。</dd>
+</dl>
+<p style="margin-top:14px">單位請款和一般代墊多半不會顯示結果，要到損益裡核對。</p></div></details>
+
+<details><summary>找不到按鈕，或用手機看</summary><div class="body">
+<h3>先看是不是權限</h3>
+<ul><li>有「匯款清單」權限：可以看、標記、取消，也能管廠商帳戶。系統不會擋你標記別人負責的單位，按之前看清楚。</li>
+<li>新增、填金額、修改、跳過、刪除、例行款：財務部主管、系統管理者，或該單位的會計。</li>
+<li>設定誰負責哪個單位：財務部主管、系統管理者。每個單位最多 5 位，他們也簽單位請款的第二關。</li>
+<li>薪資分頁：還要有「薪資門市」權限。</li>
+<li>清單是空的：看看是不是勾了「只看我負責的」。</li></ul>
+<h3>手機的位置不一樣</h3>
+<ul><li>點那一筆，按鈕才會出現。</li><li>同仁、月份、彙整方式收在「篩選」裡。</li><li>勾選後，「一鍵標記已匯款」在畫面最下面。</li></ul></div></details>
+</div></section>
+</main>
+<footer class="band" style="padding-block:24px"><div class="in">圖中的廠商與金額是範例。依 2027 年 1 月 2 日的系統畫面整理，若和畫面不同，請以系統為準並告訴資訊部。</div></footer>
+<script>
+{
+const all=document.getElementById('all'),list=[...document.querySelectorAll('details')];
+const sync=()=>{all.textContent=list.every(d=>d.open)?'全部收合':'全部展開'};
+all.addEventListener('click',()=>{const o=!list.every(d=>d.open);list.forEach(d=>{d.open=o});sync()});
+list.forEach(d=>d.addEventListener('toggle',sync));
+const go=()=>{const d=document.getElementById(location.hash.slice(1));if(d&&d.tagName==='DETAILS'){d.open=true;d.scrollIntoView()}};
+addEventListener('hashchange',go);go();
+}
+</script>
+</body>
+</html>
