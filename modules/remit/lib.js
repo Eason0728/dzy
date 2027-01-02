@@ -151,6 +151,23 @@ export function segmentRows(rows, today) {
   (Array.isArray(rows) ? rows : []).forEach((r) => { (map[segmentOf(r, today)] = map[segmentOf(r, today)] || []).push(r); });
   return SEG_ORDER.filter((k) => map[k] && map[k].length).map((k) => ({ key: k, label: SEG_LABEL[k], rows: map[k], n: map[k].length, total: totalOf(map[k]), nAmt: needAmountN(map[k]) }));
 }
+// ── 同仁下拉（2027-01-02 主管：看某個同仁的款項總額）──
+/** 這一列是不是同仁自己的款項（個人代墊、差旅）；單位請款也帶送件人，但錢是給廠商的，不算；例行款、手動款沒有 sender */
+const personOf = (r) => (r && r.self_pay && r.sender && r.sender.emp ? r.sender.emp : '');
+/** 這批列裡有款項的同仁：[{ emp, label:'姓名（員編）' }]，照姓名排（同名再照員編） */
+export function peopleOf(rows) {
+  const map = new Map();
+  (Array.isArray(rows) ? rows : []).forEach((r) => { const emp = personOf(r); if (emp && !map.has(emp)) map.set(emp, String(r.sender.name || emp)); });
+  return Array.from(map, ([emp, name]) => ({ emp, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant-TW') || (a.emp < b.emp ? -1 : 1))
+    .map((p) => ({ emp: p.emp, label: `${p.name}（${p.emp}）` }));
+}
+/** 只留這位同仁的列（比員編，不比姓名字串）；emp 空字串＝全部 */
+export function rowsOfPerson(rows, emp) {
+  const list = Array.isArray(rows) ? rows : [];
+  return emp ? list.filter((r) => personOf(r) === emp) : list;
+}
+
 // ── 彙整方式（2026-12-31；只把畫面篩好的列換一種分段，不送請求）──
 export const GROUP_BY = [['date', '付款日'], ['unit', '單位'], ['payee', '對象'], ['month', '月份']];
 const GROUP_NONE = { payee: '未填對象', month: '日期不明' };
