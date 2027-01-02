@@ -19,7 +19,7 @@
  *   kind void＝讀到已標記終止，或帳號對不上，前面的確認不算數；之後要重新確認（再加一列 confirm）。已生效的之後被標終止也一樣作廢（終止優先）。
  *   核對由 dormSelfSettle_ 做，每次放進新的正本資料都會跑：確認當下、背景每 15 分鐘、重啟後第一次讀取，所以核對讀取失敗或中途重啟只會停在核對中，不會漏掉。
  *   核對中或生效時再按，不再加一列。
- * 看合約全文走 Mac mini 路由 svc/dorm-pdf（2027-01-02 Eason 同意本人可看自己那份）：PDF 取自這台主機每晚的宿舍備份。身分與綁定同上，另外合約與人員主檔的手機要對得上
+ * 看合約全文走 Mac mini 路由 svc/dorm-pdf（2027-01-02 Eason 同意本人可看自己那份）：PDF 取自這台主機每晚的宿舍備份。身分與綁定同上，另外合約與人員主檔的手機要完全相同
  *   （dormSelfPdfPhoneOk_）——PDF 有身分證字號，光靠姓名綁定不夠。每看一次記一筆 staff_log 的 dorm_pdf_view（帳號、時間、合約編號）；記不成就不給檔。
  * ⚠ 結尾底線的 dormSelf*_ 給 Mac mini 直接呼叫（其中 dormSelfSource_ 會回通行碼），刻意不在 Code.gs 白名單，也不可加進去。
  */
@@ -214,21 +214,19 @@ function dormSelfPdfPre_(token, contractId) {
 }
 
 /**
- * 備份裡這份合約的手機（簽約人自己填的）要跟這個帳號在人員主檔的手機對得上。擋的是「簽約人沒建過帳號、剛好有更早的同名帳號」。
- * 容許差一碼：兩邊都是手打的，1/2 在住的合約就有一份打錯一碼；同名的兩個人號碼只差一碼幾乎不可能。任一邊沒有合格的手機＝對不上（不給看，由人資處理）。
+ * 備份裡這份合約的手機（簽約人自己填的）要跟這個帳號在人員主檔的手機完全相同（只忽略空白、連字號）。擋的是「簽約人沒建過帳號、剛好有更早的同名帳號」。
+ * 任一邊沒有合格的手機＝對不上（不給看）；號碼不符或缺號碼由人資更正資料。
  */
 function dormSelfPdfPhoneOk_(userId, phone) {
-  var hit = stfFindByUserId_(userId), a = stfPhone_(phone), b = hit ? stfPhone_(hit.values[STF_COL.phone]) : '', diff = 0;
-  if (!/^09[0-9]{8}$/.test(a) || !/^09[0-9]{8}$/.test(b)) return false;
-  for (var i = 0; i < a.length; i++) if (a.charAt(i) !== b.charAt(i)) diff++;
-  return diff <= 1;
+  var hit = stfFindByUserId_(userId), a = stfPhone_(phone), b = hit ? stfPhone_(hit.values[STF_COL.phone]) : '';
+  return /^09[0-9]{8}$/.test(a) && a === b;
 }
 
 /** 看合約全文第二關，給檔前最後一步：再驗一次本人、對手機、留稽核紀錄 */
 function dormSelfPdfLog_(token, contractId, phone) {
   var pre = dormSelfPdfPre_(token, contractId);
   if (!pre.ok) return pre;
-  if (!dormSelfPdfPhoneOk_(pre.user.id, phone)) return dormSelfFail_('PHONE_MISMATCH', '合約上的手機和「我的資料」登記的手機對不上，為了保護個資先不開放，請洽人資');
+  if (!dormSelfPdfPhoneOk_(pre.user.id, phone)) return dormSelfFail_('PHONE_MISMATCH', '合約上的手機和「我的資料」登記的手機不一致，或有一邊沒有登記，為了保護個資先不開放。請人資核對手機號碼');
   if (!stfSheet_(STF_SHEET_LOG)) return { ok: false, code: 'NO_LOG_SHEET' };   // stfLog_ 沒有分頁時不會出聲
   stfLog_(stfStr_(pre.user.username), 'dorm_pdf_view', stfStr_(pre.user.username), '看宿舍合約 ' + stfStr_(contractId) + ' 全文');
   return { ok: true };
