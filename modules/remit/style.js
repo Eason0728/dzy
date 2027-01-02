@@ -564,6 +564,71 @@ export function restoreSearch(el, id, pos) {
   const inp = el.querySelector('#' + id);
   if (inp && typeof inp.focus === 'function') { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) { /* 有些輸入類型不支援，略過 */ } }
 }
+
+/**
+ * 接搜尋框打字（匯款清單、例行款、廠商帳戶共用）。set(字) 只記下搜尋詞，draw() 才重畫。
+ * 注音組字中不能重畫（會換掉輸入框、打斷組字）。選完字：字立刻記下，重畫排到下一輪——組字常常是「點別的地方」結束的，
+ * 當場重畫會換掉正被按住的元素，那一下就沒了；所以按著滑鼠／手指、剛按開下拉、「⋯」開著時都先不畫。
+ * busy()：render() 開頭用。組字中回 true（選完字那次一起補畫）；回 false＝這次就畫了，排著的那次取消。
+ */
+export function bindSearch(el, id, set, draw) {
+  const doc = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null;
+  let box = null;    // 正在組字的輸入框
+  let due = false;   // 有一次重畫排著
+  let timer = 0;
+  let down = false;  // 滑鼠／手指／筆按著（觸控與筆也會發 mousedown、mouseup）
+  let sel = null;    // 剛按開的下拉：重畫會把它關掉
+  const composing = () => !!box && el.querySelector('#' + id) === box;   // 輸入框已經不在畫面上就不算
+  const later = () => { if (due) { clearTimeout(timer); timer = setTimeout(flush, 0); } };
+  /** 重畫後焦點留在原本那個控制項（點擊、Tab 移過去的不搶回搜尋框）；那個控制項被濾掉了就給搜尋框後面第一個 */
+  function flush() {
+    if (!due || down || sel || composing() || el.querySelector('.rmx-menu:not([hidden])')) return;
+    due = false;
+    const inp = el.querySelector('#' + id);
+    if (!inp) return;   // 畫面已經換成別的（讀取失敗…）
+    const a = typeof document !== 'undefined' ? document.activeElement : null;
+    if (a === inp) { const pos = a.selectionStart; draw(); restoreSearch(el, id, pos); return; }
+    if (!a || !el.contains || !el.contains(a)) { draw(); return; }
+    const key = a.id ? '#' + a.id : a.tagName.toLowerCase() + ['data-role', 'data-act', 'data-state', 'data-id', 'data-usum', 'data-pick', 'data-batch', 'data-tab']
+      .map((n) => (a.hasAttribute(n) ? `[${n}="${a.getAttribute(n)}"]` : '')).join('');
+    const nth = Array.from(el.querySelectorAll(key)).indexOf(a);
+    draw();
+    const same = el.querySelectorAll(key)[nth];
+    if (same) { same.focus({ preventScroll: true }); return; }
+    const all = Array.from(el.querySelectorAll('button,input,select,a[href],[tabindex]'));
+    all.slice(all.indexOf(el.querySelector('#' + id)) + 1).some((x) => { x.focus({ preventScroll: true }); return document.activeElement === x; });
+  }
+  const typed = (e) => {
+    const t = e.target;
+    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q') return;
+    if (e.type === 'compositionstart') { box = t; return; }
+    if (e.type === 'input' && (e.isComposing || box === t)) return;
+    box = null;
+    set(t.value);
+    if (e.type === 'compositionend') { due = true; later(); return; }
+    if (due) return;   // 剛選完字、重畫還排著：交給它
+    const pos = t.selectionStart;
+    draw();
+    restoreSearch(el, id, pos);
+  };
+  const other = (e) => {
+    if (e.type === 'mousedown') { down = true; sel = (e.target && e.target.closest && e.target.closest('select')) || null; return; }
+    if (e.type === 'change' || e.type === 'focusout') { if (e.target !== sel) return; sel = null; } else down = false;
+    later();
+  };
+  const types = ['input', 'compositionstart', 'compositionend'];
+  const docTypes = ['mousedown', 'mouseup', 'pointerup', 'pointercancel', 'dragend', 'contextmenu', 'keydown', 'change', 'focusout'];
+  types.forEach((n) => el.addEventListener(n, typed));
+  if (doc) docTypes.forEach((n) => doc.addEventListener(n, other, true));
+  return {
+    busy: () => { if (composing()) return true; due = false; return false; },
+    stop: () => {
+      clearTimeout(timer);
+      types.forEach((n) => el.removeEventListener(n, typed));
+      if (doc) docTypes.forEach((n) => doc.removeEventListener(n, other, true));
+    }
+  };
+}
 export function ensureStyle() {
   if (typeof document === 'undefined' || document.getElementById('remit-style')) return;
   const st = document.createElement('style');

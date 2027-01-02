@@ -151,6 +151,27 @@ export function segmentRows(rows, today) {
   (Array.isArray(rows) ? rows : []).forEach((r) => { (map[segmentOf(r, today)] = map[segmentOf(r, today)] || []).push(r); });
   return SEG_ORDER.filter((k) => map[k] && map[k].length).map((k) => ({ key: k, label: SEG_LABEL[k], rows: map[k], n: map[k].length, total: totalOf(map[k]), nAmt: needAmountN(map[k]) }));
 }
+// ── 同仁下拉（2027-01-02 主管：看某個同仁的款項總額）──
+/** 這一列是不是同仁自己的款項（個人代墊、差旅）；單位請款也帶送件人，但錢是給廠商的，不算；例行款、手動款沒有 sender */
+const personOf = (r) => (r && r.self_pay && r.sender && r.sender.emp ? r.sender.emp : '');
+/**
+ * 這批列裡有款項的同仁：[{ emp, name, label:'姓名（員編）' }]，照姓名排（同名再照員編）。
+ * keep＝目前選的人 { emp, name }：這批列裡沒有他也照樣補進名單（換月份時不能自己跳回「全部同仁」）。
+ */
+export function peopleOf(rows, keep) {
+  const map = new Map();
+  (Array.isArray(rows) ? rows : []).forEach((r) => { const emp = personOf(r); if (emp && !map.has(emp)) map.set(emp, String(r.sender.name || emp)); });
+  if (keep && keep.emp && !map.has(keep.emp)) map.set(keep.emp, String(keep.name || keep.emp));
+  return Array.from(map, ([emp, name]) => ({ emp, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant-TW') || (a.emp < b.emp ? -1 : 1))
+    .map((p) => ({ emp: p.emp, name: p.name, label: `${p.name}（${p.emp}）` }));
+}
+/** 只留這位同仁的列（比員編，不比姓名字串）；emp 空字串＝全部 */
+export function rowsOfPerson(rows, emp) {
+  const list = Array.isArray(rows) ? rows : [];
+  return emp ? list.filter((r) => personOf(r) === emp) : list;
+}
+
 // ── 彙整方式（2026-12-31；只把畫面篩好的列換一種分段，不送請求）──
 export const GROUP_BY = [['date', '付款日'], ['unit', '單位'], ['payee', '對象'], ['month', '月份']];
 const GROUP_NONE = { payee: '未填對象', month: '日期不明' };
@@ -228,6 +249,29 @@ export function checkPaidDate(date, today) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '請選匯款日';
   if (date > today) return '匯款日不能是未來的日子';
   return '';
+}
+
+// ── 匯款清單的匯款日可以選未來（2027-01-02 主管：會計在網銀預約匯款）。薪資分頁仍用上面的 checkPaidDate（不能選未來）──
+/** 跟後端 Approvals.gs APV_PAID_AHEAD_DAYS 同一個數字 */
+export const PAID_AHEAD_DAYS = 90;
+/** 匯款日最晚可選哪天：today 起第 90 天（含） */
+export function maxPaidDate(today) { return new Date(Date.parse(`${today}T00:00:00Z`) + PAID_AHEAD_DAYS * 86400000).toISOString().slice(0, 10); }
+/** 匯款清單標記前的檢查：回錯誤文字或 '' */
+export function checkRemitPaidDate(date, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '請選匯款日';
+  if (date > maxPaidDate(today)) return `匯款日最多只能選 ${PAID_AHEAD_DAYS} 天內`;
+  return '';
+}
+/** 匯款月份選單：最晚可選匯款日所在的月份往回，到本月起算的前 12 個月（新的在前） */
+export function remitMonths(today) {
+  const cur = today.slice(0, 7);
+  const ahead = monthsBack(maxPaidDate(today).slice(0, 7), 12).filter((m) => m > cur);
+  return ahead.concat(monthsBack(cur, 13));
+}
+/** 標記成功後，匯款日不在目前看的月份時補的一句（清單照匯款日的月份列）；同月份或選單裡沒有那個月回 '' */
+export function paidMonthHint(date, viewMonth, today) {
+  const m = String(date || '').slice(0, 7);
+  return m !== viewMonth && remitMonths(today).indexOf(m) !== -1 ? `可在「已匯款」分頁選 ${monthLabel(m)}看到` : '';
 }
 
 // ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──

@@ -99,6 +99,8 @@ section(1, () => {
   const noDue = (r) => { const x = JSON.parse(J(r)); const f = x.data && x.data.form; if (f && f.status === 'handling') { delete f.stuck; delete f.remit_due; } return x; };
   /** 回應多的 charge_unit（實際歸屬，這裡一定是自己單位）先驗再拿掉，其餘逐字比 */
   const noCharge = (r, unit, old) => { const x = JSON.parse(J(r)), c = x.data.charge_unit; delete x.data.charge_unit; return (old ? c === undefined : !!c && c.unit === unit) ? x : { 實際歸屬不對: c }; };
+  /** 付款日在未來月份（這裡只有 2027-02）、單位有損益表對照的已匯款列，2027-01-02「匯款日可選未來」起多寫「到那個月才記入損益」：先驗值再拿掉，其餘逐字比 */
+  const noWait = (app, r, pay, old) => { if (pay.slice(0, 7) !== '2027-02' || !app.sb.APV_PNL_UNIT_STORE.hasOwnProperty(r.unit)) return r; const { pnl_state: st, pnl_text: tx, ...x } = r; return (old ? st === undefined && tx === undefined : st === 'wait' && tx === '到 2027 年 2 月才記入損益') ? x : { 損益字樣不對: r }; };
   const run = (o, emp, own) => {
     const app = make(o), out = [];
     COMBO.forEach(([amt, pay]) => {
@@ -108,7 +110,7 @@ section(1, () => {
       out.push(['預告', pv], ['送出', noCharge(r, formRow(app, id).unit, o.dir === OLD)], ['看得到（簽核中）', seers(app, id)], ['單', noDue(post(app, 'admin', 'apvGet', { id }))]);
       const who = signAll(app, id);
       out.push(['誰簽', who], ['看得到（待出帳）', seers(app, id)], ['單2', noDue(post(app, emp, 'apvGet', { id }))], ['匯款列', ['DZY909', 'DZY928', 'DZY912'].map((w) => remitRow(app, w, id))]);
-      out.push(['標記', mark(app, id)], ['匯款列2', remitRow(app, 'DZY912', id)], ['事件', eventsOf(app, id)], ['列', formRow(app, id)], ['損益列', pnlRow(app, id) || null]);
+      out.push(['標記', mark(app, id)], ['匯款列2', noWait(app, remitRow(app, 'DZY912', id), pay, o.dir === OLD)], ['事件', eventsOf(app, id)], ['列', formRow(app, id)], ['損益列', pnlRow(app, id) || null]);
     });
     out.push(['摘要', post(app, 'DZY909', 'apvRemitSummary')], ['推損益', app.sb.apvPnlClaim_(app.now + 90 * 86400000, 50)], ['匯出', post(app, 'DZY912', 'apvExport', { month: '2026-12' })],
       ['總表', post(app, 'DZY912', 'apvExport', { month: '2026-12', summary: true })], ['版次', rowsOf(app, 'apv_revisions').map((x) => [x.form_id, x.body_json, x.route_json])]);

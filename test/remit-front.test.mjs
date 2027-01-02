@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import manifest from '../modules/remit/manifest.js';
 import { validateManifest } from '../platform/manifest-check.js';
-import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkVendor, toCsv, csvCell, flatRow, brandRow, brandSender, senderUnitText, unitsOf, pickUnit } from '../modules/remit/lib.js';
+import { money, monthsBack, bankText, visibleRows, totalOf, checkPaidDate, checkRemitPaidDate, maxPaidDate, remitMonths, paidMonthHint, PAID_AHEAD_DAYS, checkVendor, toCsv, csvCell, flatRow, brandRow, brandSender, senderUnitText, unitsOf, pickUnit } from '../modules/remit/lib.js';
 import { sortUnits } from '../modules/staff-shared/unit-order.js';
 import { TYPES, TYPE_LABEL, REMIT_TYPES, ROLE_LABEL } from '../modules/approvals/lib.js';
 
@@ -36,7 +36,15 @@ ok(bankText({ bank: { bank_code: '004', bank_name: '臺灣銀行', branch: '', a
 const rows = [{ id: 'a', mine: true, accountants: [{}], amount: 100 }, { id: 'b', mine: false, accountants: [{}], amount: 50 }, { id: 'c', mine: false, accountants: [], amount: 7 }];
 ok(visibleRows(rows, true).map((r) => r.id).join() === 'a,c' && visibleRows(rows, false).length === 3, '只看我負責：我的＋沒設定會計的');
 ok(totalOf(rows) === 157, '合計');
-ok(checkPaidDate('2026-11-18', '2026-11-18') === '' && checkPaidDate('2026-11-19', '2026-11-18') !== '' && checkPaidDate('', '2026-11-18') !== '', '匯款日：今天可、未來不行、空的不行');
+ok(checkPaidDate('2026-11-18', '2026-11-18') === '' && checkPaidDate('2026-11-19', '2026-11-18') !== '' && checkPaidDate('', '2026-11-18') !== '', '匯款日（薪資分頁用）：今天可、未來不行、空的不行');
+// 匯款清單的匯款日可以選未來 90 天（2027-01-02）
+ok(PAID_AHEAD_DAYS === 90 && maxPaidDate('2026-12-08') === '2027-03-08' && maxPaidDate('2027-01-02') === '2027-04-02', 'maxPaidDate：今天起第 90 天、跨年');
+ok(['2026-12-08', '2026-12-09', '2027-01-01', '2027-03-08', '2026-11-01'].every((d) => checkRemitPaidDate(d, '2026-12-08') === ''), '匯款清單匯款日：過去、今天、明天、跨年、第 90 天都可');
+ok(checkRemitPaidDate('2027-03-09', '2026-12-08') === '匯款日最多只能選 90 天內' && checkRemitPaidDate('', '2026-12-08') === '請選匯款日', '匯款清單匯款日：第 91 天不行、空的不行');
+ok(remitMonths('2026-12-08').slice(0, 5).join() === '2027-03,2027-02,2027-01,2026-12,2026-11' && remitMonths('2026-12-08').length === 16 && remitMonths('2026-12-08')[15] === '2025-12', '匯款月份選單：多出未來到第 90 天的月份、本月往前仍是 13 個月', remitMonths('2026-12-08'));
+ok(remitMonths('2027-01-01')[0] === '2027-04' && remitMonths('2027-04-01')[0] === '2027-06', '匯款月份選單：最新的月份＝第 90 天所在月份', [remitMonths('2027-01-01')[0], remitMonths('2027-04-01')[0]]);
+ok(paidMonthHint('2027-03-08', '2026-12', '2026-12-08') === '可在「已匯款」分頁選 2027 年 3 月看到' && paidMonthHint('2026-11-30', '2026-12', '2026-12-08') === '可在「已匯款」分頁選 2026 年 11 月看到', '不在目前看的月份：提示選哪個月份');
+ok(paidMonthHint('2026-12-31', '2026-12', '2026-12-08') === '' && paidMonthHint('2020-01-01', '2026-12', '2026-12-08') === '', '同月份、或選單裡沒有那個月：不提示');
 const V = { name: '甲', bank_code: '004', bank_name: '臺銀', acct_name: '甲', acct_no: '012-345678' };
 ok(checkVendor(V) === '', '廠商帳戶合法');
 ok(checkVendor({ ...V, bank_code: '04' }) !== '' && checkVendor({ ...V, acct_no: '12345' }) !== '' && checkVendor({ ...V, acct_no: '1--2345678' }) !== '', '廠商帳戶：有填的代碼、帳號仍檢查');
