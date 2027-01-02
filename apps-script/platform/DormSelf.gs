@@ -206,6 +206,7 @@ function dormSelfPre_(token, contractId, textVer) {
   return { ok: true, user: { id: own.user.id, username: own.user.username, name: own.user.name } };
 }
 
+// 在住就能看，含已標記終止；退宿後才擋（退宿的不在在住清單裡）
 /** 看合約全文第一關：本人的在住合約，而且快取夠新（太舊可能已退宿）。回簽署時間，讓 Mac mini 分得出「剛簽、還沒備份到」 */
 function dormSelfPdfPre_(token, contractId) {
   var own = dormSelfOwn_(token, contractId);
@@ -213,13 +214,20 @@ function dormSelfPdfPre_(token, contractId) {
   return own.ok ? { ok: true, user: own.user, signed_at: stfStr_(own.c.signed_at) } : own;
 }
 
+/** 看全文專用的手機正規化（不用 stfPhone_：它會把小數四捨五入成合格手機）。數字只收 9 開頭 9 碼的整數（被吃掉開頭 0），文字只忽略空白、連字號；其他一律 ''（沒有） */
+function dormSelfPdfPhone_(v) {
+  if (typeof v === 'number') return Number.isSafeInteger(v) && /^9[0-9]{8}$/.test(String(v)) ? '0' + v : '';
+  var s = typeof v === 'string' ? v.replace(/[\s-]/g, '') : '';
+  return /^09[0-9]{8}$/.test(s) ? s : '';
+}
+
 /**
  * 備份裡這份合約的手機（簽約人自己填的）要跟這個帳號在人員主檔的手機完全相同（只忽略空白、連字號）。擋的是「簽約人沒建過帳號、剛好有更早的同名帳號」。
  * 任一邊沒有合格的手機＝對不上（不給看）；號碼不符或缺號碼由人資更正資料。
  */
 function dormSelfPdfPhoneOk_(userId, phone) {
-  var hit = stfFindByUserId_(userId), a = stfPhone_(phone), b = hit ? stfPhone_(hit.values[STF_COL.phone]) : '';
-  return /^09[0-9]{8}$/.test(a) && a === b;
+  var hit = stfFindByUserId_(userId), a = dormSelfPdfPhone_(phone), b = hit ? dormSelfPdfPhone_(hit.values[STF_COL.phone]) : '';
+  return a !== '' && a === b;
 }
 
 /** 看合約全文第二關，給檔前最後一步：再驗一次本人、對手機、留稽核紀錄 */
