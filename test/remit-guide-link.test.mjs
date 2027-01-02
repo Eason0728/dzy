@@ -55,7 +55,7 @@ ok(styles.length > 0 && /\.remit-guide-link\{[^}]*min-width:44px;min-height:44px
 
 const href = attr(linksOf(el)[0] || '', 'href') || '';
 ok(!/^(\/|#|[a-z]+:)/i.test(href), 'href 是相對路徑（根網址與子路徑都解析得到）', href);
-ok(new URL(href, 'https://dzy.mozhuting.com/#/remit').href === 'https://dzy.mozhuting.com/modules/remit/guide.html', '在 hash 路由下解析到 https://dzy.mozhuting.com/modules/remit/guide.html', href);
+ok(new URL(href, 'https://dzy.mozhuting.com/#/remit').href === 'https://dzy.mozhuting.com/assets/guides/remit-guide.html', '在 hash 路由下解析到 https://dzy.mozhuting.com/assets/guides/remit-guide.html', href);
 ok(!!href && fs.existsSync(path.join(ROOT, href)), 'href 指到的檔案存在', href);
 ok(/<title>匯款清單操作說明<\/title>/.test(fs.readFileSync(path.join(ROOT, href), 'utf8')), '該檔是匯款清單操作說明');
 unmount();

@@ -13,8 +13,9 @@ import { mountSalary } from './views/salary.js';
 import { ensureStyle } from './style.js';
 import { svgOf } from '../../platform/line-icons.js';
 
-// 操作說明（靜態頁 modules/remit/guide.html）。相對網址：在根網址＋hash 路由下會解析到站內這一份。五個分頁共用這一個，各分頁不另外放。
-export const GUIDE_URL = 'modules/remit/guide.html';
+// 操作說明（靜態頁 assets/guides/remit-guide.html）。五個分頁共用這一個連結，各分頁不另外放。
+// 不放 modules/：那是字級掃描的畫面範圍，這頁是定稿的獨立文件。相對網址，在根網址＋hash 路由下會解析到站內這一份。
+export const GUIDE_URL = 'assets/guides/remit-guide.html';
 const guideHtml = () => `<a class="remit-guide-link" data-role="remit-guide" href="${GUIDE_URL}" target="_blank" rel="noopener" aria-label="操作說明">${svgOf('question')}<span>操作說明</span></a>`;
 
 const VIEW_MOUNTERS = { list: mountList, recur: mountRecur, salary: mountSalary, vendors: mountVendors, accts: mountAccts };
