@@ -201,7 +201,8 @@ export const DRAFT_TYPES = ['purchase', 'expense', 'advance', 'unitpay', 'travel
 export function draftKey(userId, type) { return `dzy.u.${userId}.apv_draft_${type}`; }
 /**
  * 單位請款有兩組鍵，不混用（2027-01-02）：後端有 unitpay 能力旗標＝新版那組（草稿與「不確定」記號都用這個代號），沒有＝原本的 'unitpay'。
- * 還開著的舊分頁只認得原本那組，才不會把「費用算金山」的草稿或新版那一筆的編號拿去用。鍵仍是 apv_draft_ 開頭：登出時兩組草稿一起清。
+ * 有旗標時原本那組只讀來提醒，不寫、不刪、不帶進表單：還開著的舊分頁隨時可能把內容寫回去，接手它就可能讓同一筆送兩次。
+ * 草稿鍵仍是 apv_draft_ 開頭：登出時兩組草稿一起清。
  */
 export const UNITPAY_V2 = 'unitpay_v2';
 const draftable = (type) => DRAFT_TYPES.indexOf(type) !== -1 || type === UNITPAY_V2;
@@ -221,26 +222,6 @@ export function clearDraft(storage, userId, type) {
   if (!storage || !userId) return;
   try { storage.removeItem(draftKey(userId, type)); } catch (e) { /* ignore */ }
 }
-/**
- * 新版那組什麼都沒有時，把原本那組「整組」搬過來（草稿＋不確定記號；client_id 在這兩個裡面）。新版那組有任何一樣就完全不碰原本那組。
- * 寫不進去、或刪之前發現原本那組被別的分頁改過：撤掉剛寫的、原本那組不動，下次進畫面再搬（不會只搬一半）。
- */
-export function adoptUnitpayDraft(storage, userId) {
-  if (!storage || !userId) return;
-  try {
-    if (loadDraft(storage, userId, UNITPAY_V2) || loadUnsure(storage, userId, UNITPAY_V2)) return;
-    loadUnsure(storage, userId, 'unitpay');   // 過期的舊記號照原規則丟掉，不搬
-    const keys = (t) => [draftKey(userId, t), unsureKey(userId, t)];
-    const from = keys('unitpay'), to = keys(UNITPAY_V2);
-    const had = from.map((k) => storage.getItem(k));
-    if (had.every((v) => v === null)) return;
-    const undo = () => to.forEach((k) => storage.removeItem(k));
-    try { had.forEach((v, i) => { if (v !== null) storage.setItem(to[i], v); }); } catch (e) { undo(); return; }
-    if (from.some((k, i) => storage.getItem(k) !== had[i])) { undo(); return; }
-    from.forEach((k) => storage.removeItem(k));
-  } catch (e) { /* 讀寫不了就當沒有草稿 */ }
-}
-
 // ── 送出結果不明的記號（2026-12-29）─────────────────
 // 不放在 apv_draft_ 底下：登出、登入過期會清草稿，清掉之後再送就換了 client_id、多一張單。
 // 只存 client_id 與內容指紋（雜湊），不含任何表單內容（人事異動有薪資，spec §14.7）。
@@ -271,6 +252,12 @@ export function hasUnsure(storage, userId, type) {
     return !!(v && typeof v.cid === 'string' && v.cid && Date.now() - v.at < UNSURE_TTL_MS);
   } catch (e) { return false; }
 }
+/** 一組（草稿＋不確定記號）現在內容的雜湊：認「這份舊內容看過了沒」用，不含內容本身 */
+export function groupPrint(storage, userId, type) {
+  try { return contentPrint([storage.getItem(draftKey(userId, type)), storage.getItem(unsureKey(userId, type))]); } catch (e) { return ''; }
+}
+/** 看過的舊內容雜湊放這裡（不是 apv_draft_ 開頭：登出不清，清了只會把同一份再提醒一次） */
+export const seenOldKey = (userId) => `dzy.u.${userId}.apv_seen_old_unitpay`;
 export function saveUnsure(storage, userId, type, cid, fp) {
   if (!storage || !userId) return;
   try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }

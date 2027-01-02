@@ -25,7 +25,7 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, adoptUnitpayDraft, UNITPAY_V2, hasUnsure, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
+  loadDraft, saveDraft, clearDraft, UNITPAY_V2, hasUnsure, groupPrint, seenOldKey, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel,
   GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint
 } from '../lib.js';
@@ -47,6 +47,10 @@ const KEEP_TYPES = ['advance', 'unitpay'];
 const NO_CAPS = ['不支援的操作', 'forbidden'];
 /** apvCostUnits 超過這麼久沒回來：等待畫面改口並給重試鈕 */
 const SLOW_MS = 8000;
+const OLD_TEXT = {
+  unsure: (mine) => `另有一筆請款不確定有沒有送出，請先到${mine}確認，避免同一筆送兩次。`,
+  draft: (mine) => `換新版前有一份沒送完的請款，沒有帶過來。請先到${mine}確認沒有送過，再重新填寫。`
+};
 /** 後端回這些＝確定沒建單（差旅的試算錯誤等）；之前就不確定的那一次不靠這張表解除 */
 const NEVER_SENT = ['conflict', 'dup_item', 'meal_dup', 'trip_stale', 'cfg_bad', 'trip_refresh', 'trip_unavailable'];
 /** 衝突或原單撤回後「另送一張」要重做哪些事 */
@@ -351,17 +355,36 @@ export function mountSubmit(el, ctx) {
         ? '<p class="text-muted" data-role="cap-slow">讀取比較慢，請稍候，或按重試</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="reload-cap">重試</button></div>'
         : '<p class="text-muted" data-role="cap-wait">讀取中…</p>';
   }
-  /** 舊分頁用的那一組還有逾時未確認的記號（含搬不過來的）：提醒先去查。只看不動那一組 */
-  const oldUnsureHtml = (link) => `另有一筆請款不確定有沒有送出，請先到${link}確認，避免同一筆送兩次。`;
-  /** 重新讀一次、照結果放上或拿掉送出鈕上方的提醒；回有沒有 */
+  // ── 舊分頁那一組（只讀）：有旗標時不接手它的任何內容，只提醒先到「我的單」核對 ──
+  let seenHere = '';   // 按過「知道了」的舊內容雜湊（寫不進儲存空間時，至少這個畫面不再跳）
+  function oldState() {
+    const s = store();
+    if (!s || type !== 'unitpay' || resub || waiting || keyType(type) !== UNITPAY_V2) return { kind: '' };
+    const marked = hasUnsure(s, userId, 'unitpay');
+    const draft = loadDraft(s, userId, 'unitpay');
+    // 可能已送出＝24 小時內的逾時記號，或鎖住的快照；其他＝沒按過送出、或已被明確拒絕的草稿
+    const kind = marked || (fromDraft(draft) || []).some((e) => !isEditable(e)) ? 'unsure' : draft ? 'draft' : '';
+    return kind ? { kind, marked, print: groupPrint(s, userId, 'unitpay') } : { kind: '' };
+  }
+  function seenOld(print) {
+    if (print === seenHere) return true;
+    try { return store().getItem(seenOldKey(userId)) === print; } catch (e) { return false; }
+  }
+  /** 重新讀一次、照結果放上或拿掉送出鈕上方的提醒 */
   function paintOld() {
     const had = el.querySelector('[data-role="old-unsure"]');
     if (had) had.remove();
-    const on = type === 'unitpay' && !resub && !waiting && keyType(type) === UNITPAY_V2 && hasUnsure(store(), userId, 'unitpay');
-    if (on) el.querySelector('.apv-foot-in').insertAdjacentHTML('beforebegin', `<p class="apv-sys apv-old" data-role="old-unsure" role="status">${oldUnsureHtml('<button type="button" class="apv-link" data-act="see-mine">『我的單』</button>')}</p>`);
-    return on;
+    const st = oldState();
+    if (st.kind && !seenOld(st.print)) {
+      el.querySelector('.apv-foot-in').insertAdjacentHTML('beforebegin', `<div class="apv-sys apv-old" data-role="old-unsure" data-print="${esc(st.print)}" role="status"><p>${OLD_TEXT[st.kind]('<button type="button" class="apv-link" data-act="see-mine">『我的單』</button>')}</p><button type="button" class="apv-link" data-act="seen-old">知道了</button></div>`);
+    }
+    return st;
   }
-  const oldConfirmLine = () => (paintOld() ? `<p data-role="confirm-old"><strong>${oldUnsureHtml('『我的單』')}</strong></p>` : '');
+  /** 確認框那一句：逾時記號還有效時，按過「知道了」也照樣提醒 */
+  function oldConfirmLine() {
+    const st = paintOld();
+    return st.kind && (st.marked || !seenOld(st.print)) ? `<p data-role="confirm-old"><strong>${OLD_TEXT[st.kind]('『我的單』')}</strong></p>` : '';
+  }
   const unitCanPick = () => !!(unitCaps() && unitCaps().cost_unit === true);
   const customOk = () => type === 'advance' || !!(unitCaps() && unitCaps().custom_category === true);
   const customWhy = () => (cost && cost.state === 'ok' ? '目前不能用自訂類別，請重新選類別'
@@ -750,6 +773,7 @@ export function mountSubmit(el, ctx) {
   }
   const PHOTO_HINT = { expense: '至少 1 張', advance: '至少 1 張', unitpay: '至少 1 張', personnel: '至少 1 張' };   // 張數上限由照片挑選器自己寫
   function renderForm(v, keepPhotos) {
+    paintOld();   // 每一種表單畫面都經過這裡（含草稿恢復成單張、多張）
     const keep = keepPhotos && picker ? picker.ids().map((id) => ({ id })) : (v.__files || []);
     teardownWidgets();
     const root = formEl();
@@ -812,8 +836,7 @@ export function mountSubmit(el, ctx) {
       </div></div>`;
     paintRoute();
   }
-  /** adopt:false＝剛按「清除草稿」，不要馬上把另一組的草稿帶出來（下次進來才帶） */
-  function showType(newType, adopt = true) {
+  function showType(newType) {
     const wait = newType === 'unitpay' && !resub && !capKnown();
     if (wait) {   // 換到等待畫面前，上一個單種最後幾秒打的字先存起來
       if (dirty && DRAFT_TYPES.indexOf(type) !== -1) writeDraft();
@@ -839,7 +862,6 @@ export function mountSubmit(el, ctx) {
       paintWait();
       return;
     }
-    if (adopt && !resub && keyType(type) === UNITPAY_V2) adoptUnitpayDraft(store(), userId);
     // 上一次沒問到結果的那一筆：沿用它的 client_id（後端收過就回原單，沒收過照常建單）
     const mark = resub ? null : loadUnsure(store(), userId, keyType(type));
     if (mark) clientId = mark.cid;
@@ -861,7 +883,6 @@ export function mountSubmit(el, ctx) {
     if (type === 'personnel') note.textContent = '人事異動含個資，不存草稿，離開畫面會清空。';
     if (mark && !batch) note.insertAdjacentHTML('beforeend', '<span data-role="unsure-note"> 上次有一筆送出後不確定有沒有成功，送出前請先到「我的單」確認。<button type="button" class="apv-link" data-act="forget-unsure">我查過了，這是新的一筆</button></span>');
     renderForm(v, false);
-    paintOld();
   }
   const dropUnsureNote = () => { const x = el.querySelector('[data-role="unsure-note"]'); if (x) x.remove(); };
 
@@ -1486,7 +1507,12 @@ export function mountSubmit(el, ctx) {
     else if (a === 'forget-unsure') { if (!sending) { clearUnsure(store(), userId, keyType(type)); clientId = newClientId(); dropUnsureNote(); } }
     else if (a === 'clear-draft') onClearDraft();
     else if (a === 'reload-cap') loadCost(true);
-    else if (a === 'see-mine') { if (!sending) ctx.nav('mine', {}); }   // 不另外存草稿：空表單存了會擋住另一組搬過來
+    else if (a === 'see-mine') { if (!sending) ctx.nav('mine', {}); }
+    else if (a === 'seen-old') {   // 記畫面上那一份的雜湊：按下之前舊分頁又改過，下次照樣提醒
+      seenHere = b.closest('[data-role="old-unsure"]').getAttribute('data-print');
+      try { store().setItem(seenOldKey(userId), seenHere); } catch (err) { /* 寫不進去：下次進來再提醒 */ }
+      paintOld();
+    }
     else if (a === 'rm-cat') {
       const cur = fieldVal(formEl(), 'category') || '';
       if (cur.indexOf(CAT_SAVED) !== 0) return;
@@ -1512,7 +1538,7 @@ export function mountSubmit(el, ctx) {
     clearUnsure(store(), userId, keyType(type));
     const btn = el.querySelector('[data-role="send-btn"]');
     if (btn) btn.textContent = '送出';
-    showType(type, false);
+    showType(type);
     ctx.ui.toast('草稿已清除', 'ok');
   }
   function onInput(e) {

@@ -66,7 +66,8 @@ const CSS = `
 .apv-sub .apv-pad-bar{margin-top:var(--space-2)}
 
 /* ── 小字連結（清除草稿、預覽簽核路線） ── */
-.apv-sub .apv-old{margin:0 0 var(--space-4)}
+.apv-sub .apv-old{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--space-3);margin:0 0 var(--space-4)}
+.apv-sub .apv-old p{margin:0}
 .apv-sub .apv-link{display:inline-flex;align-items:center;min-height:32px;padding:0 2px;border:0;background:none;color:var(--brand);font:inherit;font-size:var(--fs-sm);text-decoration:underline;cursor:pointer}
 .apv-sub .apv-link:disabled{color:var(--muted);text-decoration:none;cursor:not-allowed}
 .apv-sub .apv-link:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:var(--radius-sm)}

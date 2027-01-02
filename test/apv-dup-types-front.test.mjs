@@ -639,8 +639,14 @@ const DATE_ERR = '請選費用日期';
 }
 {
   const w = world({ on: ALL });
-  mem.set(`dzy.u.${UID}.apv_draft_unitpay`, J({ pay_date: '2026-12-25', category: 'repair', amount: '8600', desc: '測試維修', vendor_name: '範例冷凍行' }));
-  const p = await open(w, 'unitpay');
+  const legacy = J({ pay_date: '2026-12-25', category: 'repair', amount: '8600', desc: '測試維修', vendor_name: '範例冷凍行' });
+  mem.set(`dzy.u.${UID}.apv_draft_unitpay`, legacy);
+  let p = await open(w, 'unitpay');
+  ok(p.q('#f-amount').value === '' && p.q('[data-role="old-unsure"]') && mem.get(`dzy.u.${UID}.apv_draft_unitpay`) === legacy, '舊畫面那組的草稿：不接手、只提醒、原封不動', p.q('#f-amount').value);
+  p.stop();
+  // 舊格式（沒有費用日期）本身仍讀得了
+  mem.set(`dzy.u.${UID}.apv_draft_unitpay_v2`, legacy);
+  p = await open(w, 'unitpay');
   ok(p.q('#f-date').value === '' && p.q('#f-amount').value === '8600', '舊版存的草稿：其他欄位帶回、費用日期空白要補', p.q('#f-date').value);
   await p.photo();
   await p.send();
@@ -657,11 +663,20 @@ const DATE_ERR = '請選費用日期';
   const d = draft('unitpay');
   delete d.batch[0].spend_date;
   // 舊畫面只寫得出原本那組鍵：草稿與記號整組放回去
-  const mark = marker('unitpay');
+  const mark = marker('unitpay'), v2 = [mem.get(`dzy.u.${UID}.apv_draft_unitpay_v2`), mem.get(`dzy.u.${UID}.apv_unsure_unitpay_v2`)];
   ['draft', 'unsure'].forEach((k) => mem.delete(`dzy.u.${UID}.apv_${k}_unitpay_v2`));
   mem.set(`dzy.u.${UID}.apv_draft_unitpay`, J(d));
   mem.set(`dzy.u.${UID}.apv_unsure_unitpay`, J(mark));
   p.stop();
+  const old = J([mem.get(`dzy.u.${UID}.apv_draft_unitpay`), mem.get(`dzy.u.${UID}.apv_unsure_unitpay`)]);
+  p = await open(w, 'unitpay');
+  ok(!p.text().includes('費用日期—') && p.q('#f-date') && p.q('#f-amount').value === '' && p.q('[data-role="old-unsure"]') && w.sent.length === 1
+    && J([mem.get(`dzy.u.${UID}.apv_draft_unitpay`), mem.get(`dzy.u.${UID}.apv_unsure_unitpay`)]) === old, '舊畫面送到一半：新畫面不接手、只提醒、舊組原封不動', p.text().slice(0, 200));
+  p.stop();
+  // 缺費用日期的鎖定快照本身仍能再問（放在新版那組）
+  mem.delete(`dzy.u.${UID}.apv_draft_unitpay`); mem.delete(`dzy.u.${UID}.apv_unsure_unitpay`);
+  mem.set(`dzy.u.${UID}.apv_draft_unitpay_v2`, J(d));
+  mem.set(`dzy.u.${UID}.apv_unsure_unitpay_v2`, v2[1]);
   p = await open(w, 'unitpay');
   ok(p.text().includes('費用日期—') && !p.q('#f-date'), '鎖住畫面：舊快照的費用日期顯示「—」', p.text().slice(0, 200));
   await p.send();
