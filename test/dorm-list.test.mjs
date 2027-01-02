@@ -946,7 +946,7 @@ await at('執行長／總經理／董事長：首頁提醒與紅字都沒有宿�
     const { ctx, state } = makeFakeCtx({ canWrite: true, listHandler: () => ({ ok: true, data: { contracts: expiryContracts() } }) });
     if (titleCode) ctx.titleCode = titleCode;
     const out = [await dormIndex.badge(ctx), (await dormIndex.alerts(ctx)).length];
-    assert.deepEqual([...new Set(state.apiCalls.map((c) => c.action))], ['list'], '職稱共用殼的那一次，模組不另外讀');
+    assert.deepEqual([...new Set(state.apiCalls.map((c) => c.action))].sort(), ['dormRenewStatus', 'list'], '職稱共用殼的那一次，模組不另外讀');
     return out;
   };
   for (const t of ['ceo', 'gm', 'chair']) assert.deepEqual(await run(async () => t), [0, 0], t);
@@ -974,6 +974,67 @@ await at('標記終止的說明：系統不會通知同仁', async () => {
   await flush();
   assert.deepEqual(state.confirmCalls, ['確定要標記終止「王小明」的合約嗎？系統不會通知同仁，請自行告知。']);
   unmount();
+});
+
+// ============================================================
+// N. 同仁確認續租的不算進紅字與首頁提醒（2027-01-02）
+// ============================================================
+
+const dueFive = () => [1, 2, 3, 4, 5].map((i) => makeContract({ contract_id: 'D' + i, name: '同仁' + i, status: '在住', term_end: farFutureDateStr(i * 5) }));
+const renewOk = (confirmed, checking = []) => ({ ok: true, data: { enabled: true, confirmed, checking, unmatched: [] } });
+const AT = '2027-01-02 12:00:00';
+
+async function homeNumbers(contracts, status) {
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts } }) });
+  const base = ctx.api.call;
+  ctx.api.call = async (b, a, p) => {
+    if (a !== 'dormRenewStatus') return base(b, a, p);
+    assert.equal(b, 'platform');
+    return typeof status === 'function' ? status() : status;
+  };
+  const [n, rows] = await Promise.all([dormIndex.badge(ctx), dormIndex.alerts(ctx)]);
+  return { n, names: rows.map((r) => r.text.split('（')[0]) };
+}
+
+await at('確認續租：5 份 30 天內到期、3 份已確認 → 紅字 2、提醒只剩 2 列；清單的「已確認續租」是同一批', async () => {
+  const status = renewOk({ D1: AT, D2: AT, D3: AT });
+  assert.deepEqual(await homeNumbers(dueFive(), status), { n: 2, names: ['同仁4', '同仁5'] });
+  const root = new FakeElement('div');
+  const { ctx } = makeFakeCtx({ listHandler: () => ({ ok: true, data: { contracts: dueFive() } }) });
+  const base = ctx.api.call;
+  ctx.api.call = async (b, a, p) => (a === 'dormRenewStatus' ? status : base(b, a, p));
+  const unmount = mountList(root, ctx);
+  await flush();
+  const shown = ['D1', 'D2', 'D3', 'D4', 'D5'].filter((id) => allByDataAttr(allByDataAttr(root, 'data-id', id)[0], 'data-role', 'renew-note').some((x) => textOf(x).startsWith('已確認續租')));
+  assert.deepEqual(shown, ['D1', 'D2', 'D3']);
+  unmount();
+});
+
+await at('確認續租：確認後被標記終止的仍算；核對中的仍算', async () => {
+  const contracts = dueFive();
+  contracts[0].terminate_flag = '已通知終止';
+  assert.deepEqual(await homeNumbers(contracts, renewOk({ D1: AT, D2: AT }, ['D3'])), { n: 4, names: ['同仁1', '同仁3', '同仁4', '同仁5'] });
+});
+
+await at('確認續租：讀取失敗、拋錯、沒權限、開關關、格式不符 → 5 份全算（不是 0、不是 null）', async () => {
+  const all = { n: 5, names: ['同仁1', '同仁2', '同仁3', '同仁4', '同仁5'] };
+  const cases = [{ ok: false, error: '請求逾時，請稍後再試' }, { ok: false, error: '沒有權限' }, { ok: true, data: { enabled: false } }, null, () => { throw new Error('boom'); }];
+  for (const st of cases) assert.deepEqual(await homeNumbers(dueFive(), st), all, String(JSON.stringify(st)));
+});
+
+await at('確認續租：讀取一直沒回 → 首頁 5 秒期限內照 5 份算', async () => {
+  const t0 = Date.now();
+  const got = await homeNumbers(dueFive(), () => new Promise(() => {}));
+  assert.equal(got.n, 5);
+  assert.equal(got.names.length, 5);
+  assert.ok(Date.now() - t0 < 4500, '花了 ' + (Date.now() - t0) + ' 毫秒');
+});
+
+await at('確認續租：不定期（月租制）照舊不計，不管有沒有確認過', async () => {
+  const contracts = dueFive();
+  contracts[3].term_no = '不定期';
+  contracts[4].term_no = '不定期';
+  assert.deepEqual(await homeNumbers(contracts, renewOk({ D1: AT, D4: AT })), { n: 2, names: ['同仁2', '同仁3'] });
 });
 
 // ============================================================
