@@ -230,6 +230,29 @@ export function checkPaidDate(date, today) {
   return '';
 }
 
+// ── 匯款清單的匯款日可以選未來（2027-01-02 主管：會計在網銀預約匯款）。薪資分頁仍用上面的 checkPaidDate（不能選未來）──
+/** 跟後端 Approvals.gs APV_PAID_AHEAD_DAYS 同一個數字 */
+export const PAID_AHEAD_DAYS = 90;
+/** 匯款日最晚可選哪天：today 起第 90 天（含） */
+export function maxPaidDate(today) { return new Date(Date.parse(`${today}T00:00:00Z`) + PAID_AHEAD_DAYS * 86400000).toISOString().slice(0, 10); }
+/** 匯款清單標記前的檢查：回錯誤文字或 '' */
+export function checkRemitPaidDate(date, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '請選匯款日';
+  if (date > maxPaidDate(today)) return `匯款日最多只能選 ${PAID_AHEAD_DAYS} 天內`;
+  return '';
+}
+/** 匯款月份選單：最晚可選匯款日所在的月份往回，到本月起算的前 12 個月（新的在前） */
+export function remitMonths(today) {
+  const cur = today.slice(0, 7);
+  const ahead = monthsBack(maxPaidDate(today).slice(0, 7), 12).filter((m) => m > cur);
+  return ahead.concat(monthsBack(cur, 13));
+}
+/** 標記成功後，匯款日不在目前看的月份時補的一句（清單照匯款日的月份列）；同月份或選單裡沒有那個月回 '' */
+export function paidMonthHint(date, viewMonth, today) {
+  const m = String(date || '').slice(0, 7);
+  return m !== viewMonth && remitMonths(today).indexOf(m) !== -1 ? `可在「已匯款」分頁選 ${monthLabel(m)}看到` : '';
+}
+
 // ── 勾選多筆一次標記已匯款（2027-01-01；逐筆送既有的 apvRemitMark，只記錄狀態、不轉錢）──
 /** 能勾的列＝有「標記已匯款」可按的列：待出帳且金額已填。unsure＝送過標記但結果不明、清單還沒重讀到（畫面自己掛的） */
 export function pickable(r) { return !!r && r.state === 'pending' && !r.need_amount && !r.unsure; }

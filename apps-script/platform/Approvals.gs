@@ -2519,6 +2519,11 @@ function apvTodayYmd_(ms) { var t = apvTaipei_(ms); return t.y + '-' + t.m + '-'
 
 function apvCmp_(x, y) { return x === y ? 0 : (x < y ? -1 : 1); }
 
+/** 匯款日最多可選到今天起第幾天（含當天）：會計在網銀預約匯款，可以記未來日期（2027-01-02 主管）。薪資（RemitSalary.gs）不適用，仍不能選未來。前端同規則：modules/remit/lib.js */
+var APV_PAID_AHEAD_DAYS = 90;
+var APV_PAID_TOO_FAR_TEXT = '匯款日最多只能選 ' + APV_PAID_AHEAD_DAYS + ' 天內';
+function apvPaidTooFar_(pd, now) { return apvCmp_(pd, apvTodayYmd_(now + APV_PAID_AHEAD_DAYS * 86400000)) > 0; }
+
 /** 匯款清單一列（給畫面與匯出）。bankIdx＝廠商索引；rm＝apv_remit 那筆（沒有就 null） */
 function apvRemitRow_(c, f, rm, bankIdx, accts) {
   var b = apvBodyOf_(f);
@@ -2655,7 +2660,7 @@ function handleApvRemitMark_(token, payload) {
   if (f.status !== 'handling') return apvFail_('conflict', '這張單已經標記匯款了');
   var pd = apvStr_(payload.paid_date);
   if (!apvDateOk_(pd)) return apvFail_('bad_request', '請填匯款日');
-  if (apvCmp_(pd, apvTodayYmd_(c.now)) > 0) return apvFail_('bad_request', '匯款日不能是未來的日子');
+  if (apvPaidTooFar_(pd, c.now)) return apvFail_('bad_request', APV_PAID_TOO_FAR_TEXT);
   var note = apvStr_(payload.note);
   if (note.length > APV_NOTE_MAX) return apvFail_('bad_request', '備註最多 200 字');
   var bank = null;
@@ -3450,7 +3455,7 @@ function apvExtraMark_(token, payload) {
   if (x.o.amount === null || x.o.amount === '' || !(Number(x.o.amount) >= 1)) return apvFail_('need_amount', '這筆是「每月填金額」，請先填金額再標記已匯款');
   var pd = apvStr_(payload.paid_date);
   if (!apvDateOk_(pd)) return apvFail_('bad_request', '請填匯款日');
-  if (apvCmp_(pd, apvTodayYmd_(c.now)) > 0) return apvFail_('bad_request', '匯款日不能是未來的日子');
+  if (apvPaidTooFar_(pd, c.now)) return apvFail_('bad_request', APV_PAID_TOO_FAR_TEXT);
   // 推損益只收 12 個月內（apvPnlCutoffMonth_）：太舊的標了也推不出去 → 不讓標（2026-12-08 Codex BLOCKER 2；單位請款規則不變）
   var old = apvExtraTooOld_(Object.assign({}, x.o, { paid_date: pd }), c.now, '不能標記已匯款。' + (x.o.kind === 'recur' ? '請按「本月跳過」' : '請刪除這筆') + '；');
   if (old) return old;

@@ -335,6 +335,21 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   ok(remitList(app, 'DZY912').data.rows[0].accountants.length === 0, 'R5 會計調出財務部 → 那個單位視同沒設定');
 }
 
+// ---- R6b 匯款日可以選未來 90 天內（網銀預約匯款，2027-01-02）：簽核單這條路 ----
+const dayFromToday = (n) => new Date(Date.parse(TODAY + 'T00:00:00Z') + n * 24 * HOUR).toISOString().slice(0, 10);
+for (const n of [1, 90]) {
+  const app = freshApp();
+  const a = send(app, 'DZY901', 'advance', advBody({ category: 'repair', amount: 1200 }));
+  const id = a.data.id, day = dayFromToday(n);
+  decide(app, 'DZY902', id, 'approve'); decide(app, 'DZY912', id, 'approve');
+  const m = post(app, 'DZY909', 'apvRemitMark', { id, rev: 1, paid_date: day });
+  ok(m.ok && m.data.paid_date === day && formOf(app, id).status === 'done', `R6b 匯款日第 ${n} 天 → 可以標記`, m);
+  const pr = rowOf(app, 'DZY909', id, { state: 'paid', month: day.slice(0, 7) });
+  ok(pr && pr.paid.date === day, `R6b 第 ${n} 天：列在匯款日那個月的已匯款`, pr);
+  const claim = app.sb.apvPnlClaim_(Date.now(), 20);
+  ok(claim.length === 1 && claim[0].spend_month === '2026-11', `R6b 第 ${n} 天：損益仍記支出月，不看匯款日`, claim);
+}
+
 // ---- R6 標記已匯款／取消、推損益不重推 ----
 {
   const app = freshApp();
@@ -342,7 +357,9 @@ const setExtra = (app, emp, v) => { app.sheets.staff._data[0][26] = 'extra_depts
   const id = a.data.id;
   decide(app, 'DZY902', id, 'approve'); decide(app, 'DZY912', id, 'approve');
   const mark = (p) => post(app, 'DZY909', 'apvRemitMark', Object.assign({ id, rev: 1, paid_date: TODAY }, p || {}));
-  ok(mark({ paid_date: '2099-01-01' }).error === 'bad_request', 'R6 未來日期 → bad_request');
+  ok(mark({ paid_date: '2099-01-01' }).error === 'bad_request', 'R6 超過 90 天 → bad_request');
+  const over = mark({ paid_date: dayFromToday(91) });
+  ok(over.error === 'bad_request' && over.message === '匯款日最多只能選 90 天內', 'R6 第 91 天 → bad_request、說明最多 90 天', over);
   ok(mark({ paid_date: '' }).error === 'bad_request', 'R6 沒匯款日 → bad_request');
   ok(mark({ rev: 2 }).error === 'conflict', 'R6 rev 不符 → conflict');
   ok(post(app, 'DZY909', 'apvRemitMark', { id: 'APV-000000-999', rev: 1, paid_date: TODAY }).error === 'not_found', 'R6 不存在的單 → not_found');

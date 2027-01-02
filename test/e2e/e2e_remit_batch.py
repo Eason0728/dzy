@@ -7,6 +7,7 @@
 360／400／900 寬沒有橫向捲軸。截圖存 REMIT_BATCH_SHOTS（預設系統暫存資料夾的 remitbatch-shots，不進 repo）。
 2027-01-02 加：防重複付款（1280 與 390）——標記成功但重讀還沒回來／失敗、結果不明，匯出都拿不到那一筆。
 """
+import datetime
 import json
 import os
 import sys
@@ -228,15 +229,16 @@ def run(browser, base, width, height):
 
     open_confirm(page)
     text = page.inner_text('.dialog')
-    check('共 4 筆，合計 NT$ 1,263,567' in text and '其中 1 筆沒有收款帳戶' in text and '請先在網銀完成匯款；這裡只做記錄，系統不會轉帳。' in text, tag + '：確認框內容')
+    check('共 4 筆，合計 NT$ 1,263,567' in text and '其中 1 筆沒有收款帳戶' in text and '請先在網銀完成匯款或預約匯款；這裡只做記錄，系統不會轉帳。' in text, tag + '：確認框內容')
     today = page.input_value('#remit-batch-pd')
-    check(page.get_attribute('#remit-batch-pd', 'max') == today, tag + '：匯款日預設今天、上限今天')
+    latest = (datetime.date.fromisoformat(today) + datetime.timedelta(days=90)).isoformat()
+    check(page.get_attribute('#remit-batch-pd', 'max') == latest, tag + '：匯款日預設今天、上限第 90 天')
     no_hscroll(page, tag + '：確認框')
     shot(page, tag + '-2-confirm')
     page.fill('#remit-batch-pd', '2999-01-01')
     confirm(page)
     page.wait_for_timeout(500)
-    check(mock.marks == [], tag + '：未來日期被擋、沒有送出')
+    check(mock.marks == [], tag + '：超過 90 天被擋、沒有送出')
 
     open_confirm(page)
     page.fill('#remit-batch-note', '假備註')

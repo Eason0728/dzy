@@ -606,7 +606,8 @@ function app0() { if (!app0.v) app0.v = freshApp(); return app0.v; }
   ok(post(app, 'DZY909', 'apvRemitItemEdit', { id: m.data.id, rev: 1 }).error === 'bad_request', 'X14 沒有要改的欄位 → bad_request');
   ok(post(app, 'DZY909', 'apvRemitItemEdit', { id: m.data.id, rev: 7, amount: 5 }).error === 'conflict', 'X14 rev 不符 → conflict');
   ok(post(app, 'DZY909', 'apvRemitItemEdit', { id: m.data.id, rev: 1, pay_date: '2026-02-30' }).error === 'bad_request' && post(app, 'DZY909', 'apvRemitItemEdit', { id: m.data.id, rev: 1, desc: 'x'.repeat(61) }).error === 'bad_request', 'X14 改付款日亂填、說明超過 60 字 → bad_request');
-  ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-09' }).error === 'bad_request', 'X14 匯款日不能是未來');
+  const over = post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2027-03-09' });
+  ok(over.error === 'bad_request' && over.message === '匯款日最多只能選 90 天內', 'X14 匯款日第 91 天（今天 2026-12-08）→ bad_request', over);
   ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '2026-12-08', note: 'n'.repeat(201) }).error === 'bad_request', 'X14 備註超過 200 字 → bad_request');
   ok(post(app, 'DZY909', 'apvRemitMark', { id: m.data.id, rev: 1, paid_date: '' }).error === 'bad_request', 'X14 沒填匯款日 → bad_request');
   // 廠商帳戶停用 → 不能標
@@ -954,6 +955,24 @@ const PNLROWS = (app) => rowsOf(app, 'apv_pnl', PNL_H);
   ok(accOf(rcx.id) === 'A108' && accOf(mp.data.id) === 'A108' && accOf(mw.data.id) === 'A065', 'X21 推損益科目：包材＝A108、水費仍 A065', claim);
   ok(J(claim.find((c) => c.form_id === mp.data.id)) === J({ form_id: mp.data.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A108', amount: 1800, desc: '手動包材', origin: 'manual', paid_date: '2026-12-09' }), 'X21 推送內容格式同其他匯款（A108、origin、paid_date）', claim);
   ok(app.sb.APV_PNL_EXTRA_ACC.pack === 'A108' && Object.keys(app.sb.APV_PNL_CATEGORY_ACC).join() === 'repair,food,misc,transport,supplies,other', 'X21 單位請款六類對照表沒變、extra 多 pack');
+}
+
+// ---- X22 例行款／手動款的匯款日可以選未來 90 天內（2027-01-02）：推損益的月份與內容不變 ----
+{
+  const app = setup('2026-12-08');
+  saveRule(app, 'DZY909', { desc: '光復租金' });
+  const m1 = post(app, 'DZY909', 'apvRemitAdd', manual(app, { desc: '明天付' }));
+  const m2 = post(app, 'DZY909', 'apvRemitAdd', manual(app, { desc: '今天付' }));
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: 'RC0001@2026-12', rev: 0, paid_date: '2027-03-08' }).ok, 'X22 例行款匯款日第 90 天（跨年）可以標記');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: m1.data.id, rev: 1, paid_date: '2026-12-09' }).ok, 'X22 手動款匯款日明天可以標記');
+  ok(post(app, 'DZY909', 'apvRemitMark', { id: m2.data.id, rev: 1, paid_date: '2026-12-08' }).ok, 'X22 今天照舊可以');
+  const rc = EXTRAS(app).find((x) => x.recur_id === 'RC0001');
+  const claim = app.sb.apvPnlClaim_(app.sb.apvNow_(), 20);
+  const ri = claim.find((c) => c.form_id === rc.id), mi = claim.find((c) => c.form_id === m1.data.id);
+  ok(J(ri) === J({ form_id: rc.id, store_id: 'S01', spend_month: '2026-12', acc_id: 'A107', amount: 85000, desc: '12 月光復租金', origin: 'recur', paid_date: '2027-03-08' }), 'X22 例行款推損益：仍記所屬月份 2026-12，只有匯款日是未來', claim);
+  ok(!!mi && mi.spend_month === '2026-12' && mi.paid_date === '2026-12-09', 'X22 手動款仍記付款日的月份', mi);
+  ok(extraRows(app, 'DZY909', { state: 'paid', month: '2027-03' }).some((r) => r.id === rc.id && r.paid.date === '2027-03-08'), 'X22 列在 2027-03 的已匯款');
+  ok(!extraRows(app, 'DZY909', { state: 'paid', month: '2026-12' }).some((r) => r.id === rc.id), 'X22 本月的已匯款不列那筆');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

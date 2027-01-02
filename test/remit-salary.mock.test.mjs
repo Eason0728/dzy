@@ -222,6 +222,7 @@ const logOf = (app) => (app.sheets.apv_salary_paid_log ? app.sheets.apv_salary_p
     [{ ym: '2026-11', paid_date: today, items: [it('SSLGF', 'GF01', 100.5)] }, 'bad_request', '金額有小數'],
     [{ ym: '2026-11', paid_date: today, items: [it('SSLGF', 'GF01', '100')] }, 'bad_request', '金額是字串'],
     [{ ym: '2026-11', paid_date: '2999-01-01', items: [it('SSLGF', 'GF01', 100)] }, 'bad_request', '匯款日在未來'],
+    [{ ym: '2026-11', paid_date: app.sb.apvTodayYmd_(Date.now() + 86400000), items: [it('SSLGF', 'GF01', 100)] }, 'bad_request', '匯款日是明天（薪資仍不能選未來，匯款清單的 90 天不適用）'],
     [{ ym: '2026-11', paid_date: '', items: [it('SSLGF', 'GF01', 100)] }, 'bad_request', '沒有匯款日'],
     [{ ym: '2026-11', paid_date: today, items: [] }, 'bad_request', '沒有勾人'],
     [{ ym: '2026-11', paid_date: today, items: [it('SSLGF', 'GF01', 100), it('SSLGF', 'GF01', 100)] }, 'bad_request', '同一人兩次'],

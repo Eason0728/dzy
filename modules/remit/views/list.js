@@ -16,7 +16,7 @@
  */
 'use strict';
 
-import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, expenseDate, payDate } from '../lib.js';
+import { money, taipeiToday, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkRemitPaidDate, maxPaidDate, remitMonths, paidMonthHint, toCsv, errText, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, expenseDate, payDate } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
 import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch, stickyTop, bottomInset } from '../style.js';
 import { openVendorForm } from './vendors.js';
@@ -114,7 +114,7 @@ export function mountList(el, ctx) {
   function barHtml() {
     const chip = (id, label) => `<button type="button" class="rmx-segb" data-state="${id}" aria-pressed="${state === id}">${label}</button>`;
     const pendN = rowsOfUnit(rowsAll(), unit).filter((r) => r.state === 'pending').length;   // 目前單位的待出帳筆數（跟清單、選單一致）
-    const months = monthsBack(today.slice(0, 7), 13).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
+    const months = remitMonths(today).map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('');
     const groups = GROUP_BY.map(([id, label]) => `<option value="${id}"${groupBy === id ? ' selected' : ''}>依${esc(label)}</option>`).join('');
     const nFilter = (mineOnly ? 1 : 0) + (groupBy !== 'date' ? 1 : 0) + (state !== 'pending' && month !== today.slice(0, 7) ? 1 : 0);   // 套用中的非預設條件
     const off = state === 'pending' ? ' hidden' : '';
@@ -377,13 +377,13 @@ export function mountList(el, ctx) {
     const box = domOf(`<div class="stack">
       <p>${esc(r.payee)}　NT$ ${esc(money(r.amount))}</p>
       ${r.self_pay ? '<p class="text-muted">個人代墊：匯到送件同仁的帳戶。</p>' : bankText(r) ? `<p class="remit-bank">${esc(bankText(r))}</p>` : '<p class="text-muted">這家廠商還沒設定帳戶，也可以先標記已匯款。</p>'}
-      <div class="field"><label class="field-label" for="remit-pd">匯款日</label><input class="input" id="remit-pd" type="date" max="${today}" value="${today}"></div>
+      <div class="field"><label class="field-label" for="remit-pd">匯款日</label><input class="input" id="remit-pd" type="date" max="${maxPaidDate(today)}" value="${today}"></div>
       <div class="field"><label class="field-label" for="remit-note">備註（選填）</label><input class="input" id="remit-note" maxlength="200"></div>
       <p class="field-hint" data-role="dlg-msg"></p></div>`);
     const v = await ctx.ui.dialog({ title: '標記已匯款', body: box, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '確定已匯款', value: 'ok', variant: 'primary' }] });
     if (v !== 'ok' || !alive) return;
     const pd = box.querySelector('#remit-pd').value;
-    const bad = checkPaidDate(pd, today);
+    const bad = checkRemitPaidDate(pd, today);
     if (bad) { ctx.ui.toast(bad, 'warn'); return; }
     ctx.ui.loading(true);
     let res;
@@ -394,7 +394,8 @@ export function mountList(el, ctx) {
     if (kind === 'dry') { ctx.ui.toast('試跑模式，未真的寫入', 'info'); return; }
     if (kind === 'fail' || kind === 'auth') { ctx.ui.toast(errText(res), 'danger'); if (res.error === 'conflict') load(); return; }
     remember(r.id, kind, pd);
-    if (kind === 'ok') ctx.ui.toast('已標記匯款，這張單結案了', 'ok');
+    const hint = paidMonthHint(pd, month, today);
+    if (kind === 'ok') ctx.ui.toast(`已標記匯款，這張單結案了${hint ? `。${hint}` : ''}`, 'ok');
     else ctx.ui.toast('結果不明，請看重新載入後的狀態', 'warn');
     render();
     load();
@@ -418,13 +419,13 @@ export function mountList(el, ctx) {
     const box = domOf(`<div class="stack">
       <p>共 ${rows.length} 筆，合計 NT$ ${esc(money(totalOf(rows)))}</p>
       ${noBank ? `<p class="remit-due">其中 ${noBank} 筆沒有收款帳戶（照樣可以標記）。</p>` : ''}
-      <p class="text-muted">請先在網銀完成匯款；這裡只做記錄，系統不會轉帳。</p>
-      <div class="field"><label class="field-label" for="remit-batch-pd">匯款日</label><input class="input" id="remit-batch-pd" type="date" max="${today}" value="${today}"></div>
+      <p class="text-muted">請先在網銀完成匯款或預約匯款；這裡只做記錄，系統不會轉帳。</p>
+      <div class="field"><label class="field-label" for="remit-batch-pd">匯款日</label><input class="input" id="remit-batch-pd" type="date" max="${maxPaidDate(today)}" value="${today}"></div>
       <div class="field"><label class="field-label" for="remit-batch-note">備註（選填，套用到每一筆）</label><input class="input" id="remit-batch-note" maxlength="200"></div></div>`);
     const v = await ctx.ui.dialog({ title: '一鍵標記已匯款', body: box, actions: [{ label: '取消', value: null, variant: 'secondary' }, { label: '確定已匯款', value: 'ok', variant: 'primary' }] });
     if (v !== 'ok' || !alive) return;
     const pd = box.querySelector('#remit-batch-pd').value;
-    const bad = checkPaidDate(pd, today);
+    const bad = checkRemitPaidDate(pd, today);
     if (bad) { ctx.ui.toast(bad, 'warn'); return; }
     if (data !== seen) { ctx.ui.toast('清單剛重新讀取過，請重新勾選', 'warn'); return; }
     const note = box.querySelector('#remit-batch-note').value.trim();
@@ -456,10 +457,10 @@ export function mountList(el, ctx) {
     if (results[0].kind === 'dry') { ctx.ui.toast('試跑模式，未真的寫入', 'info'); if (alive) render(); return; }
     picked.clear();
     if (alive) { render(); load(); }
-    await batchResult(results);
+    await batchResult(results, paidMonthHint(pd, month, today));
   }
 
-  async function batchResult(results) {
+  async function batchResult(results, hint) {
     const of = (kind) => results.filter((x) => x.kind === kind);
     const done = of('ok');
     const why = { fail: (x) => `失敗：${errText(x.res)}`, auth: (x) => `失敗：${errText(x.res)}`, unknown: () => '結果不明，請看重新載入後的狀態', unsent: () => '未送出' };
@@ -468,6 +469,7 @@ export function mountList(el, ctx) {
       .filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n} 筆`).join('、');
     const box = domOf(`<div class="stack" data-role="batch-result">
       <p>成功 ${done.length} 筆，合計 NT$ ${esc(money(totalOf(done.map((x) => x.row))))}${counts ? `；${esc(counts)}` : ''}</p>
+      ${hint && done.length ? `<p data-role="month-hint">${esc(hint)}</p>` : ''}
       ${rest.length ? `<ul class="remit-log">${rest.map((x) => `<li data-kind="${x.kind}">${esc(x.row.virtual ? x.row.desc : x.row.id)}　${esc(x.row.payee)}　NT$ ${esc(money(x.row.amount))}　${esc(why[x.kind](x))}</li>`).join('')}</ul>` : ''}</div>`);
     await ctx.ui.dialog({ title: '標記結果', body: box, actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
