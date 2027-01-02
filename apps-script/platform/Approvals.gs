@@ -2184,6 +2184,9 @@ function apvPnlCutoffMonth_(ms) {
   return Math.floor(idx / 12) + '-' + (m < 10 ? '0' : '') + m;
 }
 
+/** 'YYYY-MM' 台北當月 1 日 00:00 的毫秒時間 */
+function apvPnlMonthStart_(ym) { return Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1) - 8 * 60 * 60 * 1000; }
+
 /** 這張單該推的內容；不是 expense、單位或類別沒對照、日期或金額壞 → null。金額取「目前這一版」的 rev 金額（沒有就用單上金額） */
 function apvPnlItemOf_(f, revAmount) {
   if (APV_PAY_TYPES.indexOf(f.type) === -1 || f.status !== 'done') return null;
@@ -2221,6 +2224,7 @@ function apvPnlClaimIn_(nowMs, limit) {
   apvRows_(APV_SHEET_REVS, APV_REV_HEADERS).forEach(function (r) { revAmt[apvStr_(r.o.form_id) + '#' + Number(r.o.rev)] = r.o.amount; });
   var list = [], badMonth = [];
   var cutoff = apvPnlCutoffMonth_(now);
+  var curMonth = apvMonth_(now);
   apvReadForms_().forEach(function (fr) {
     var f = fr.f;
     if (APV_PAY_TYPES.indexOf(f.type) === -1 || f.status !== 'done') return;
@@ -2229,12 +2233,12 @@ function apvPnlClaimIn_(nowMs, limit) {
     var item = apvPnlItemOf_(f, revAmt[f.id + '#' + f.rev]);
     if (!item) return;
     if (item.spend_month < cutoff) { badMonth.push(f.id); return; }       // 不送損益，直接 failed（走 failed 通知）
+    if (item.spend_month > curMonth) return;                              // 單位請款付款日在未來月份：同下面例行款，到那個月才推（2027-01-02）
     if (p && (Number(p.next_at) || 0) > now) return;
     list.push({ at: Number(f.updated_at) || 0, item: item });
   });
   // 例行款、手動款（第 12 節）：已匯款那筆，同一張 apv_pnl、同一套欄位；付款日在未來月份的先不推（損益不收未來月份），到那個月才推
   // 12 個月上限以「標記已匯款那一刻」算（apvExtraMark_ 同一條線擋）：標得起來的就推得出去，不會因為隔天跨月變 BAD_MONTH
-  var curMonth = apvMonth_(now);
   apvReadExtra_().forEach(function (x) {
     var item = apvPnlExtraItemOf_(x.o);
     if (!item) return;
@@ -2369,6 +2373,7 @@ function apvPnlStat_(nowMs) {
   var pnl = {};
   pr.forEach(function (r) { pnl[apvStr_(r.o.form_id)] = r.o; });
   var out = [], pending = 0, noStore = 0;
+  var curMonth = apvMonth_(now);
   apvReadForms_().forEach(function (fr) {
     var f = fr.f;
     if (APV_PAY_TYPES.indexOf(f.type) === -1 || f.status !== 'done') return;
@@ -2382,14 +2387,15 @@ function apvPnlStat_(nowMs) {
     }
     var p = pnl[f.id], st = apvPnlStateOf_(p);
     if (st === 'done') return;
-    if (!apvPnlItemOf_(f, undefined)) return;
+    var item = apvPnlItemOf_(f, undefined);
+    if (!item) return;
     var tries = p ? Number(p.tries) || 0 : 0;
     if (st === 'failed') { out.push({ form_id: f.id, state: 'failed', tries: tries, last_code: apvStr_(p.last_code), aged: false }); return; }
+    if (item.spend_month > curMonth) return;   // 付款日在未來月份的還不該推，不算（同下面例行款）；已經失敗過的舊單照舊列在上面
     pending++;
-    var aged = now - (Number(f.updated_at) || now) > APV_PNL_AGED_MS;
+    var aged = now - Math.max(Number(f.updated_at) || now, apvPnlMonthStart_(item.spend_month)) > APV_PNL_AGED_MS;
     if (tries >= APV_PNL_ALERT_TRIES || aged) out.push({ form_id: f.id, state: 'pending', tries: tries, last_code: apvPnlCodeOf_(p), aged: aged });
   });
-  var curMonth = apvMonth_(now);
   apvReadExtra_().forEach(function (x) {   // 例行款、手動款（第 12 節）；付款日在未來月份的還不該推，不算
     var item = apvPnlExtraItemOf_(x.o);
     if (!item || item.spend_month > curMonth) return;
@@ -2525,7 +2531,7 @@ var APV_PAID_TOO_FAR_TEXT = '匯款日最多只能選 ' + APV_PAID_AHEAD_DAYS + 
 function apvPaidTooFar_(pd, now) { return apvCmp_(pd, apvTodayYmd_(now + APV_PAID_AHEAD_DAYS * 86400000)) > 0; }
 
 /** 匯款清單一列（給畫面與匯出）。bankIdx＝廠商索引；rm＝apv_remit 那筆（沒有就 null） */
-function apvRemitRow_(c, f, rm, bankIdx, accts) {
+function apvRemitRow_(c, f, rm, bankIdx, accts, pnlById) {
   var b = apvBodyOf_(f);
   var paid = f.status === 'done';
   var date = f.type === 'unitpay' ? apvStr_(b.pay_date) : f.type === 'travel' ? apvStr_(b.date_from) : apvStr_(b.spend_date);
@@ -2561,6 +2567,12 @@ function apvRemitRow_(c, f, rm, bankIdx, accts) {
   if (apvTravelNoPnlStore_(f)) { row.pnl_state = 'no_store'; row.pnl_text = APV_TRAVEL_NOPNL_TEXT; }   // B3：差旅單單位沒有損益對照，清單與匯出看得到
   if (paid) {
     row.paid = rm && rm.o.state === 'paid' ? { date: rm.o.paid_date, by: rm.o.by, by_name: apvName_(c, rm.o.by), at: rm.o.at, note: rm.o.note } : { date: '', by: '', by_name: '', at: f.updated_at, note: '' };
+    // 付款日在未來月份、還沒推也沒失敗的單：寫明到那個月才記（不是失敗）
+    var item = apvPnlItemOf_(f, undefined);
+    if (item && item.spend_month > apvMonth_(c.now) && apvPnlStateOf_(pnlById[f.id]) === 'pending') {
+      row.pnl_state = 'wait';
+      row.pnl_text = '到 ' + Number(item.spend_month.slice(0, 4)) + ' 年 ' + Number(item.spend_month.slice(5, 7)) + ' 月才記入損益';
+    }
   }
   return row;
 }
@@ -2586,8 +2598,8 @@ function apvRemitSummaryOf_(rows) {
 }
 
 function apvRemitAllRows_(c) {
-  var rm = apvReadRemit_(), idx = apvVendorIndex_(apvReadVendors_()), accts = apvReadAccts_();
-  return apvRemitForms_().map(function (fr) { return apvRemitRow_(c, fr.f, rm[fr.f.id] || null, idx, accts); })
+  var rm = apvReadRemit_(), idx = apvVendorIndex_(apvReadVendors_()), accts = apvReadAccts_(), pnlById = apvPnlById_();
+  return apvRemitForms_().map(function (fr) { return apvRemitRow_(c, fr.f, rm[fr.f.id] || null, idx, accts, pnlById); })
     .concat(apvExtraAllRows_(c, accts));   // 例行款、手動款（第 12 節；沒建分頁＝沒有）
 }
 
