@@ -53,7 +53,7 @@ t('模組程式裡沒有任何金鑰樣子的字串', () => {
     assert.ok(!/AKfycb/.test(src), f + ' 不寫後端網址');
   }
 });
-t('分頁：manifest views＝PAYROLL_PAGES（順序、名稱），集團總覽只認 payroll.admin，其餘 12 個認（2026-11-17 加操作手冊） payroll.write', () => {
+t('分頁：manifest views＝PAYROLL_PAGES（順序、名稱），集團總覽只認 payroll.admin，其餘 12 個認（2026-11-17 加操作說明） payroll.write', () => {
   assert.deepEqual(manifest.views.map((v) => [v.id, v.name]), PAYROLL_PAGES);
   for (const v of manifest.views) assert.deepEqual(v.requires, v.id === 'group' ? ['payroll.admin'] : ['payroll.write']);
   assert.equal(manifest.views.filter((v) => v.requires[0] === 'payroll.write').length, 12);
