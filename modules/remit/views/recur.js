@@ -138,7 +138,7 @@ export function mountRecur(el, ctx) {
       if (t.closest('.rmx-dw, button, a, input, select, label')) return;
       const tr = t.closest('[data-role="recur-row"]');
       const row = tr && (data.rules || []).find((x) => x.id === tr.getAttribute('data-id'));
-      if (!row) return;
+      if (!row || !matchRule(row)) return;   // 剛選完字還沒重畫：被濾掉的列點了不生效
       if (isMobile()) openPanel(row);
       else runAct(row.can_manage ? 'edit' : 'log', row);
       return;
@@ -146,7 +146,7 @@ export function mountRecur(el, ctx) {
     const a = b.getAttribute('data-act');
     if (a === 'add') { openRuleForm(ctx, data, null).then((ok) => { if (ok && alive) load(); }); return; }
     const r = (data.rules || []).find((x) => x.id === b.getAttribute('data-id'));
-    if (!r) return;
+    if (!r || !matchRule(r)) return;
     runAct(a, r);
   }
   function onKey(e) {
@@ -154,7 +154,7 @@ export function mountRecur(el, ctx) {
     onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
-  const search = bindSearch(el, 'recur-q', (v) => { q = v; render(); });
+  const search = bindSearch(el, 'recur-q', (v) => { q = v; }, render);
   el.addEventListener('keydown', onKey);
   stopMenus = trackMenus(el);
   el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';

@@ -300,13 +300,18 @@ export function mountList(el, ctx) {
     return n ? `<p class="rmx-warnbar" data-role="unsure-bar">有 ${n} 筆不確定有沒有標記成功，重新載入清單確認前不能匯出。 <button type="button" class="btn btn-secondary" data-act="reload">重新載入清單</button></p>` : '';
   }
 
+  /** 換單位、搜尋、篩選、月份、分頁：清掉勾選，不會標到看不見的單 */
+  function syncPicked() {
+    const view = JSON.stringify([state, unit, q, mineOnly, month]);
+    if (view !== pickedView) { picked.clear(); pickedView = view; }
+  }
+
   function render() {
     if (search.busy()) return;   // 注音組字中：選完字再畫
     const rows = rowsNow();
     const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = state !== 'pending';
-    const view = JSON.stringify([state, unit, q, mineOnly, month]);
-    if (view !== pickedView) { picked.clear(); pickedView = view; }   // 換單位、搜尋、篩選、月份、分頁：清掉，不會標到看不見的單
+    syncPicked();
     const can = rows.filter(pickable);
     showPick = can.length > 0;
     const cols = `<colgroup>${showPick ? '<col class="rml-c-pick">' : ''}<col class="rml-c-pay"><col class="rml-c-exp"><col><col class="rml-c-desc"><col class="rml-c-amt">${showSt ? '<col class="rml-c-st">' : ''}<col class="rml-c-act"></colgroup>`;
@@ -372,7 +377,8 @@ export function mountList(el, ctx) {
     render();
   }
 
-  const findRow = (id) => brandRow(rowsAll().find((x) => x.id === id));
+  /** 點擊只認過濾後看得到的列（剛選完字、畫面還沒重畫時，點到被濾掉的列不生效） */
+  const findRow = (id) => rowsNow().find((x) => x.id === id);
 
   async function onMark(r) {
     const box = domOf(`<div class="stack">
@@ -625,7 +631,7 @@ export function mountList(el, ctx) {
   }
   function onPick(t, role) {
     const id = role === 'pick' ? t.getAttribute('data-id') : '';
-    const ids = role === 'pick' ? [id] : rowsNow().filter(pickable).map((r) => r.id);
+    const ids = rowsNow().filter(pickable).map((r) => r.id).filter((x) => !id || x === id);
     ids.forEach((x) => { if (t.checked) picked.add(x); else picked.delete(x); });
     render();
     const again = el.querySelector(role === 'pick' ? `[data-role="pick"][data-id="${id}"]` : `[data-role="${role}"]`);   // 整塊重畫後把焦點放回去
@@ -644,7 +650,7 @@ export function mountList(el, ctx) {
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
   /** 搜尋：每打一個字（注音選完字）就重畫清單與合計（只過濾已拿到的列、不送請求） */
-  const search = bindSearch(el, 'remit-q', (v) => { q = v; render(); });
+  const search = bindSearch(el, 'remit-q', (v) => { q = v; syncPicked(); }, render);
   stopMenus = trackMenus(el);
   const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   if (hasWin) window.addEventListener('resize', layout);
