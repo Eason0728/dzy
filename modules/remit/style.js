@@ -564,6 +564,30 @@ export function restoreSearch(el, id, pos) {
   const inp = el.querySelector('#' + id);
   if (inp && typeof inp.focus === 'function') { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) { /* 有些輸入類型不支援，略過 */ } }
 }
+
+/**
+ * 接搜尋框打字（匯款清單、例行款、廠商帳戶共用）。注音組字中不能重畫（會換掉輸入框、打斷組字）：選完字才把字交給 apply。
+ * compositionend 跟最後一個 input 誰先誰後都可以。busy()：render() 開頭用，組字中因別的原因要重畫（資料剛讀回來…）先不畫，選完字那次一起補上。
+ */
+export function bindSearch(el, id, apply) {
+  let box = null;   // 正在組字的輸入框
+  const types = ['input', 'compositionstart', 'compositionend'];
+  const fire = (e) => {
+    const t = e.target;
+    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q') return;
+    if (e.type === 'compositionstart') { box = t; return; }
+    if (e.type === 'input' && (e.isComposing || box === t)) return;
+    box = null;
+    const pos = t.selectionStart;
+    apply(t.value);
+    restoreSearch(el, id, pos);
+  };
+  types.forEach((n) => el.addEventListener(n, fire));
+  return {
+    busy: () => !!box && el.querySelector('#' + id) === box,   // 輸入框已經不在畫面上就不算
+    stop: () => types.forEach((n) => el.removeEventListener(n, fire))
+  };
+}
 export function ensureStyle() {
   if (typeof document === 'undefined' || document.getElementById('remit-style')) return;
   const st = document.createElement('style');

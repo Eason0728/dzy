@@ -7,7 +7,7 @@
 'use strict';
 
 import { ruleAmountText, periodText, THIS_MONTH_TEXT, LOG_ZH, errText, brandRow } from '../lib.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch } from '../style.js';
 import { openRuleForm, openReasonAction } from './extra-form.js';
 import { domOf } from '../../approvals/widgets.js';
 
@@ -36,6 +36,7 @@ export function mountRecur(el, ctx) {
   };
 
   function render() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     const all = data.rules || [];
     const act = all.filter((r) => r.active);
     const rows = (tab === 'active' ? act : all.filter((r) => !r.active)).filter(matchRule);
@@ -148,23 +149,15 @@ export function mountRecur(el, ctx) {
     if (!r) return;
     runAct(a, r);
   }
-  function onInput(e) {
-    const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q' || !data) return;
-    q = t.value;
-    const pos = t.selectionStart;
-    render();
-    restoreSearch(el, 'recur-q', pos);
-  }
   function onKey(e) {
     if (e.key !== 'Enter' || !e.target || !e.target.matches || !e.target.matches('tr[data-role="recur-row"]')) return;
     onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
-  el.addEventListener('input', onInput);
+  const search = bindSearch(el, 'recur-q', (v) => { q = v; render(); });
   el.addEventListener('keydown', onKey);
   stopMenus = trackMenus(el);
   el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
+  return () => { alive = false; el.removeEventListener('click', onClick); search.stop(); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
 }

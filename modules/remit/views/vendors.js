@@ -6,7 +6,7 @@
 'use strict';
 
 import { checkVendor, errText } from '../lib.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch } from '../style.js';
 import { domOf } from '../../approvals/widgets.js';
 
 const ACTION_ZH = { add: '新增', edit: '修改', enable: '重新啟用', disable: '停用' };
@@ -60,6 +60,7 @@ export function mountVendors(el, ctx) {
   }
 
   function render() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     const kw = q.trim().toLowerCase();
     const rows = list.filter((v) => !kw || v.name.toLowerCase().indexOf(kw) !== -1);
     el.innerHTML = `<div class="rmx-root" data-role="vendors-root"><div class="rmx-bar">
@@ -145,23 +146,15 @@ export function mountVendors(el, ctx) {
     if (!v) return;
     runAct(a, v);
   }
-  function onInput(e) {
-    if (e.target && e.target.getAttribute && e.target.getAttribute('data-role') === 'q') {
-      q = e.target.value;
-      const pos = e.target.selectionStart;
-      render();
-      restoreSearch(el, 'vd-q', pos);
-    }
-  }
   function onKey(e) {
     if (e.key !== 'Enter' || !e.target || !e.target.matches || !e.target.matches('tr[data-role="vendor-row"]')) return;
     onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
-  el.addEventListener('input', onInput);
+  const search = bindSearch(el, 'vd-q', (v) => { q = v; render(); });
   el.addEventListener('keydown', onKey);
   stopMenus = trackMenus(el);
   el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
+  return () => { alive = false; el.removeEventListener('click', onClick); search.stop(); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
 }

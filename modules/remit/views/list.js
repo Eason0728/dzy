@@ -18,7 +18,7 @@
 
 import { money, taipeiToday, monthsBack, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkPaidDate, toCsv, errText, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, expenseDate, payDate } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch, stickyTop, bottomInset } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch, stickyTop, bottomInset } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
@@ -301,6 +301,7 @@ export function mountList(el, ctx) {
   }
 
   function render() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     const rows = rowsNow();
     const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = state !== 'pending';
@@ -640,18 +641,10 @@ export function mountList(el, ctx) {
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); refocus('#remit-mine'); }
     else if (t.getAttribute('data-role') === 'group') { groupBy = t.value; render(); refocus('#remit-group'); }   // 彙整方式：只重畫、不重讀
   }
-  /** 搜尋：每打一個字就重畫清單與合計（只過濾已拿到的列、不送請求），重畫後把游標放回去 */
-  function onInput(e) {
-    const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q') return;
-    q = t.value;
-    const pos = t.selectionStart;
-    render();
-    restoreSearch(el, 'remit-q', pos);
-  }
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
-  el.addEventListener('input', onInput);
+  /** 搜尋：每打一個字（注音選完字）就重畫清單與合計（只過濾已拿到的列、不送請求） */
+  const search = bindSearch(el, 'remit-q', (v) => { q = v; render(); });
   stopMenus = trackMenus(el);
   const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   if (hasWin) window.addEventListener('resize', layout);
@@ -662,7 +655,7 @@ export function mountList(el, ctx) {
     if (hasWin) window.removeEventListener('resize', layout);
     el.removeEventListener('click', onClick);
     el.removeEventListener('change', onChange);
-    el.removeEventListener('input', onInput);
+    search.stop();
     if (stopMenus) stopMenus();
   };
 }
