@@ -11,6 +11,12 @@ import { mountVendors } from './views/vendors.js';
 import { mountAccts } from './views/accts.js';
 import { mountSalary } from './views/salary.js';
 import { ensureStyle } from './style.js';
+import { svgOf } from '../../platform/line-icons.js';
+
+// 操作說明（靜態頁 assets/guides/remit-guide.html）。五個分頁共用這一個連結，各分頁不另外放。
+// 不放 modules/：那是字級掃描的畫面範圍，這頁是定稿的獨立文件。相對網址，在根網址＋hash 路由下會解析到站內這一份。
+export const GUIDE_URL = 'assets/guides/remit-guide.html';
+const guideHtml = () => `<a class="remit-guide-link" data-role="remit-guide" href="${GUIDE_URL}" target="_blank" rel="noopener" aria-label="操作說明">${svgOf('question')}<span>操作說明</span></a>`;
 
 const VIEW_MOUNTERS = { list: mountList, recur: mountRecur, salary: mountSalary, vendors: mountVendors, accts: mountAccts };
 
@@ -22,7 +28,14 @@ function renderView(el, ctx) {
   viewUnmount = null;
   while (el.firstChild) el.removeChild(el.firstChild);
   ensureStyle();
-  const r = (VIEW_MOUNTERS[ctx.viewId] || mountList)(el, ctx);
+  // 上面一列放操作說明，分頁畫在下面自己的容器（各分頁整塊重畫 innerHTML，不會蓋掉連結）
+  const top = el.ownerDocument.createElement('div');
+  top.className = 'remit-guide';
+  top.innerHTML = guideHtml();
+  const body = el.ownerDocument.createElement('div');
+  el.appendChild(top);
+  el.appendChild(body);
+  const r = (VIEW_MOUNTERS[ctx.viewId] || mountList)(body, ctx);
   viewUnmount = typeof r === 'function' ? r : null;
 }
 

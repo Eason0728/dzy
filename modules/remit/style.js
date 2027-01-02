@@ -629,10 +629,19 @@ export function bindSearch(el, id, set, draw) {
     }
   };
 }
+/* ============ 五個分頁共用的「操作說明」連結（index.js 畫在分頁內容上面、靠右；點擊區至少 44×44） ============ */
+const GUIDE_CSS = `
+.remit-guide{display:flex;justify-content:flex-end;margin:-6px 0 4px}
+.remit-guide-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:0 8px;border-radius:10px;color:var(--brand);font-size:calc(14px * var(--fz));font-weight:600;line-height:1.4;text-decoration:none;white-space:nowrap}
+.remit-guide-link svg{width:20px;height:20px;flex:0 0 auto}
+.remit-guide-link:hover{background:color-mix(in srgb, var(--brand) 10%, transparent);text-decoration:none}
+.remit-guide-link:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+`;
+
 export function ensureStyle() {
   if (typeof document === 'undefined' || document.getElementById('remit-style')) return;
   const st = document.createElement('style');
   st.id = 'remit-style';
-  st.textContent = OLD_CSS + NEW_CSS + LIST_CSS;
+  st.textContent = OLD_CSS + NEW_CSS + LIST_CSS + GUIDE_CSS;
   document.head.appendChild(st);
 }
