@@ -172,7 +172,7 @@ ask／feedback／draft 順序改為：Origin → body 大小 → **驗 token** �
 3. 「待我處理件數」：推薦**第一期拿掉**（只能由網頁自報，可被偽造；要做得另外寫後端計數）。
 
 ### 12.10 Eason 決定（2026-11-02「照推薦」，取代 §12.9 的問句）
-1. **沒教過的頁面不叫 AI**：本人可見的知識庫中，沒有任何一題的 m 等於目前頁面的 m、且問題也不是帳號狀況類 → 直接回 `kind:'unknown'`、`answer:'這頁還沒教過我，已經記下來了'`，記 pending，不扣費、不扣題數（仍扣每人每日的「問題數」上限 20，防刷）。帳號狀況類判斷：問題含「看不到／沒有／不能／權限／為什麼我」任一詞時視為帳號類，照常叫 AI。
+1. **沒教過的頁面不叫 AI**（2027-01-02 Eason 改定「通用題在任何頁都算數」，取代原條文與 2026-11-03「維持 A」）：本人可見的知識庫中，沒有任何一題的 m 等於目前頁面的 m、**也沒有任何通用題（m 為空字串）**、且問題也不是帳號狀況類 → 直接回 `kind:'unknown'`、`answer:'這頁還沒教過我，已經記下來了'`，記 pending，不扣費、不扣題數（仍扣每人每日的「問題數」上限 20，防刷）。帳號狀況類判斷：問題含「看不到／沒有／不能／權限／為什麼我」任一詞時視為帳號類，照常叫 AI。只要本人看得到的知識庫裡有通用題，就照常叫 AI 從知識庫找答案；AI 找不到依據仍回 `unknown`（「這題我還不會…」）並記 pending，這種情況會計費。
 2. **知識有效期 180 天**：`expires_at = verified_at + 180 天`；到期前 14 天的題目列入每日彙整；到期當天 `aihPurge_` 一併把 status 改 off 並寫 aih_kb_hist（by='system'）。
 3. **「待我處理件數」第一期拿掉**：requirements §0 第 3 題範圍縮為帳號狀態、單位部門職稱、權限與來源、兼任等個別例外。
 
@@ -191,7 +191,7 @@ ask／feedback／draft 順序改為：Origin → body 大小 → **驗 token** �
 - `page` 後端驗存在且本人可見，否則正規化為通用頁；👎 由 `aihFeedback_` 回傳原題寫 pending，回應 `noted` 只有 pending 寫成功才為 true。
 - 月額度不持久化「已撞頂」旗標，一律即時以「已結算＋有效預扣」判斷。rid 結果寫狀態檔保留 10 分鐘（含已扣款的失敗）；前端失敗後的「重試」沿用同一 rid。
 - AI 錯誤回 `fallback`：本人可見、未過期的知識題原文最多 3 題（目前頁優先）。
-- **已決**：問題自由文字中的在職同仁完整姓名遮成 [同仁]（Eason 2026-11-03 選 A）；§12.10-1 維持（Eason 選 A）。姓名名單由 `aihStaffNames_` 提供（status active、長度 2～6、無空白），node 快取 10 分鐘、長名優先字串替換；取名單失敗照常回答但不遮姓名，只記錯誤碼。知識庫內容不遮。
+- **已決**：問題自由文字中的在職同仁完整姓名遮成 [同仁]（Eason 2026-11-03 選 A）；§12.10-1 當時維持（Eason 選 A）；**2027-01-02 Eason 改定：有通用題就照常叫 AI，見 §12.10-1**。姓名名單由 `aihStaffNames_` 提供（status active、長度 2～6、無空白），node 快取 10 分鐘、長名優先字串替換；取名單失敗照常回答但不遮姓名，只記錯誤碼。知識庫內容不遮。
 
 ### 12.13 用量頁「問答紀錄」（2026-11-05 Eason；本節優先於前文的 action 支數）
 - 新增讀取 action `aihLogList {month, limit?, before?}`（管理 action 變 **10 支**：讀 aihKbList、aihKbHist、aihPendingList、aihUsage、aihLogList）。權限同 aihUsage（`aihEnter_`，platform.aihelp）；列在 Code.gs 白名單＋分派、`platform/dryrun.js` READ_ACTIONS、minikit `app.json` readActions。
