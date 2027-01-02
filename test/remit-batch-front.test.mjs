@@ -12,7 +12,7 @@ globalThis.window = { localStorage: { getItem: (k) => (k in store ? store[k] : n
 globalThis.document = { createElement: () => ({ innerHTML: '', querySelector: (s) => (s === '#remit-batch-pd' || s === '#remit-pd' ? { value: form.date } : s === '#remit-batch-note' || s === '#remit-note' ? { value: form.note } : progressLine) }) };
 
 const { mountList } = await import('../modules/remit/views/list.js');
-const { pickable, markOutcome, markBatch } = await import('../modules/remit/lib.js');
+const { pickable, markOutcome, markBatch, taipeiToday, maxPaidDate, monthLabel } = await import('../modules/remit/lib.js');
 const { __setDryRun, isReadAction } = await import('../platform/dryrun.js');
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -134,8 +134,8 @@ for (const [name, change] of [
   ok(h.maxLive() === 1, '一次只送一筆（不平行）', h.maxLive());
   ok(h.calls.filter((c) => c[0] !== 'apvRemitList').every((c) => c[0] === 'apvRemitMark'), '沒有用到其他寫入 action');
   const dlg = h.dialogs[0].body.innerHTML;
-  ok(/共 4 筆，合計 NT\$ 1,000/.test(dlg) && /其中 1 筆沒有收款帳戶/.test(dlg) && /請先在網銀完成匯款；這裡只做記錄，系統不會轉帳/.test(dlg), '確認框：筆數、總金額、沒帳戶 1 筆（代墊不算）、不會轉帳', dlg);
-  ok(/max="\d{4}-\d{2}-\d{2}" value="\d{4}-\d{2}-\d{2}"/.test(dlg), '確認框匯款日預設今天、不能選未來（同單筆框）');
+  ok(/共 4 筆，合計 NT\$ 1,000/.test(dlg) && /其中 1 筆沒有收款帳戶/.test(dlg) && /請先在網銀完成匯款或預約匯款；這裡只做記錄，系統不會轉帳/.test(dlg), '確認框：筆數、總金額、沒帳戶 1 筆（代墊不算）、不會轉帳', dlg);
+  ok(dlg.includes(`max="${maxPaidDate(taipeiToday())}" value="${taipeiToday()}"`), '確認框匯款日預設今天、最晚第 90 天（同單筆框）', dlg);
   ok(/成功 4 筆，合計 NT\$ 1,000<\/p>/.test(h.result()) && !/data-kind/.test(h.result()), '結果：成功 4 筆', h.result());
   ok(h.calls.filter((c) => c[0] === 'apvRemitList').length === 2 && h.checked().length === 0, '送完重新讀清單、勾選清空');
   ok(h.dialogs.find((d) => d.title === '標記中…').closed === true, '進度框有關掉');
@@ -171,7 +171,8 @@ for (const error of ['請求逾時，請稍後再試', 'Failed to fetch', 'Load 
 }
 
 // ── 未來日期、沒填日期、按取消 ──
-for (const [date, msg] of [['2999-01-01', '匯款日不能是未來的日子'], ['', '請選匯款日']]) {
+const plus = (n) => new Date(Date.parse(`${taipeiToday()}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+for (const [date, msg] of [['2999-01-01', '匯款日最多只能選 90 天內'], [plus(91), '匯款日最多只能選 90 天內'], ['', '請選匯款日']]) {
   const h = await mount();
   form.date = date;
   h.pickAll(); h.go(); await h.wait();
@@ -217,6 +218,51 @@ for (const [date, msg] of [['2999-01-01', '匯款日不能是未來的日子'], 
   ok(!isReadAction('platform', 'apvRemitMark', {}), 'apvRemitMark 在平台試跑模式是會被攔的寫入');
   __setDryRun(null);
   h.unmount();
+}
+
+// ── 匯款日選未來（2027-01-02）：今天、明天、第 90 天可以送；月份選單有未來月份；不在目前看的月份要提示 ──
+{
+  const TODAY = taipeiToday();
+  const hintOf = (d) => `可在「已匯款」分頁選 ${monthLabel(d.slice(0, 7))}看到`;
+  const other = (d) => d.slice(0, 7) !== TODAY.slice(0, 7);
+  for (const [name, date] of [['今天', TODAY], ['明天', plus(1)], ['第 90 天', plus(90)]]) {
+    form.date = date;
+    const b = await mount();
+    b.pickAll(); b.go(); await b.wait();
+    ok(b.marks().length === 4 && b.marks().every((p) => p.paid_date === date), `整批匯款日選${name}：照送`, b.marks());
+    ok(b.result().includes('data-role="month-hint"') === other(date) && (!other(date) || b.result().includes(hintOf(date))), `整批匯款日選${name}：結果框${other(date) ? '提示選哪個月份' : '不提示'}`, b.result());
+    b.unmount();
+    const s = await mount({ single: true });
+    s.act('mark', 'APV-U'); await s.wait();
+    const dlg = s.dialogs[0].body.innerHTML;
+    ok(dlg.includes(`max="${maxPaidDate(TODAY)}" value="${TODAY}"`), '單筆確認框：預設今天、最晚第 90 天', dlg);
+    const toast = '已標記匯款，這張單結案了' + (other(date) ? `。${hintOf(date)}` : '');
+    ok(s.marks().length === 1 && s.marks()[0].paid_date === date && s.toasts.includes(toast), `單筆匯款日選${name}：照送、提示字正確`, [s.marks(), s.toasts]);
+    s.unmount();
+  }
+  for (const date of [plus(91), '']) {
+    form.date = date;
+    const s = await mount({ single: true });
+    s.act('mark', 'APV-U'); await s.wait();
+    ok(s.marks().length === 0 && s.toasts.includes(date ? '匯款日最多只能選 90 天內' : '請選匯款日'), `單筆匯款日「${date}」被擋`, s.toasts);
+    s.unmount();
+  }
+  // 全部失敗：不提示月份
+  form.date = plus(90);
+  const f = await mount({ reply: () => ({ ok: false, error: 'conflict' }) });
+  f.pickAll(); f.go(); await f.wait();
+  ok(f.result() !== '' && !f.result().includes('month-hint'), '一筆都沒成功：不提示月份', f.result());
+  f.unmount();
+  form.date = '2026-12-23';
+  // 月份選單：含未來月份、預設本月
+  const m = await mount();
+  m.tab('paid'); await tick();
+  const sel = /data-role="month"[^>]*>(.*?)<\/select>/.exec(m.el.innerHTML)[1];
+  const opts = [...sel.matchAll(/value="(\d{4}-\d{2})"/g)].map((x) => x[1]);
+  ok(opts[0] === maxPaidDate(TODAY).slice(0, 7) && opts.includes(TODAY.slice(0, 7)) && new RegExp(`value="${TODAY.slice(0, 7)}" selected`).test(sel), '匯款月份選單：最上面是第 90 天那個月、預設本月', opts);
+  m.month(opts[0]); await tick();
+  ok(m.calls.filter((c) => c[0] === 'apvRemitList').pop()[1].month === opts[0], '選未來月份：照那個月重讀清單', opts[0]);
+  m.unmount();
 }
 
 // ── 純函式 ──
