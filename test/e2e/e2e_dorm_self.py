@@ -7,8 +7,10 @@
 ③ 管理端（有 dorm.write）：清單看得到已確認／未確認／對不到帳號；標記終止的說明換成「同仁會看到提醒」。
 ④ 執行長：首頁待辦與側欄紅字沒有宿舍，合約清單照看。
 ⑤ 開關關、舊後端（不認得 dormMine）、沒有合約：同仁端沒有宿舍字樣；管理端不顯示確認狀態、說明是「系統不會通知同仁」。
+⑦ 看合約全文：電腦直接下載；手機抓好後按「打開或存檔」叫出分享、分享不行改按「直接下載」；LINE 裡有用瀏覽器開啟的說明；後端說不行、舊後端沒有路由、斷線都有文字，可再按、不影響確認續租。
 截圖：環境變數 SHOTS=<資料夾> 才存。
 """
+import base64
 import datetime
 import json
 import os
@@ -24,6 +26,12 @@ SHOTS = os.environ.get('SHOTS', '')
 TEXT = '期滿後繼續承租，改以月為單位，租金與條件不變。之後要退租，請提前一個月通知。確定要續租嗎？'
 NOW = datetime.date.today().isoformat() + ' 10:20:30'
 SELF = '[data-role="dorm-card"]'
+PDF = b'%PDF-1.4\nfake contract\n%%EOF'
+PDF_BTN = '[data-role="dorm-pdf"]'
+SHARE = '''(() => { window.__shared = []; navigator.canShare = (d) => !!(d && d.files && d.files.length);
+  navigator.share = (d) => { const f = d.files[0]; window.__shared.push([f.name, f.type, f.size, navigator.userActivation.isActive]);
+    return %s ? Promise.resolve() : Promise.reject(Object.assign(new Error('stub'), { name: 'NotAllowedError' })); }; })();'''
+LINE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.0.0'
 
 
 def d(n):
@@ -50,6 +58,7 @@ class Mock(MockBackend):
     def __init__(self, base, mode='on', residents=True):
         super().__init__(base)
         self.mode, self.confirmed, self.posts, self.lose, self.checking = mode, {}, [], False, []
+        self.pdf, self.pdf_posts = 'ok', []   # ok｜notyet｜old（沒有這條路由）｜down
         self.staff = [{'emp_no': 'DZY901', 'name': '示範甲', 'status': 'active', 'title': 'hs', 'unit': '', 'phone': '', 'birthday': ''},
                       {'emp_no': 'DZY909', 'name': '示範執行長', 'status': 'active', 'title': 'ceo', 'unit': '', 'phone': '', 'birthday': ''}]
         rows = [contract('D-1', '示範甲', '1號床位', 12), contract('D-2', '示範乙', '2號床位', -20, '不定期'), contract('D-3', '示範丙', '3號床位', 200),
@@ -74,6 +83,17 @@ class Mock(MockBackend):
     def install(self, page):
         super().install(page)
         page.route('**/platform/svc/dorm-renew', self.renew)   # 後登記的優先
+        page.route('**/platform/svc/dorm-pdf', self.give_pdf)
+
+    def give_pdf(self, route):
+        self.pdf_posts.append(json.loads(route.request.post_data or '{}'))
+        if self.pdf == 'down':
+            route.abort()
+            return
+        status, j = {'ok': (200, {'ok': True, 'data': {'name': '宿舍合約_D-1.pdf', 'pdf_b64': base64.b64encode(PDF).decode()}}),
+                     'notyet': (200, {'ok': False, 'code': 'NOT_YET', 'error': '這份合約剛簽好，檔案還在整理，明天早上之後可以看'}),
+                     'old': (404, {'ok': False, 'error': 'NOT_FOUND'})}[self.pdf]
+        route.fulfill(status=status, headers={'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'}, content_type='application/json', body=json.dumps(j))
 
     def renew(self, route):
         b = json.loads(route.request.post_data or '{}')
@@ -239,6 +259,85 @@ def main():
                 check(mine.count() == (1 if late else 0) and page.locator('[data-role="alert-row"]', has_text='等後台確認').count() == 1, '⑥宿舍慢 %d 毫秒：%s，原有提醒還在' % (ms, '回來後補上' if late else '這次不列'))
                 check(mock.calls.count(('platform', 'dormMine')) == 1, '⑥宿舍慢 %d 毫秒：dormMine 只送一次' % ms)
                 page.context.close()
+            # ⑦ 看合約全文
+            def profile(mock, width, **kw):
+                share = kw.pop('share', None)
+                ctx = browser.new_context(viewport={'width': width, 'height': 844 if width < 800 else 800}, accept_downloads=True, **kw)
+                if share is not None:
+                    ctx.add_init_script(SHARE % share)
+                page = ctx.new_page()
+                page.on('pageerror', lambda e: errors.append(str(e)))
+                mock.install(page)
+                mocks.append(mock)
+                login(page, base, 'DZY901')
+                page.wait_for_timeout(2500)
+                page.evaluate("() => { location.hash = '#/me/profile'; }")
+                page.wait_for_selector(PDF_BTN, timeout=8000)
+                page.wait_for_timeout(800)
+                return ctx, page
+
+            def saved(page, act):
+                with page.expect_download(timeout=8000) as dl:
+                    act()
+                return dl.value.suggested_filename == '宿舍合約_D-1.pdf' and open(dl.value.path(), 'rb').read() == PDF
+
+            def readable(page):   # 說明文字整塊在畫面內、沒被底部選單蓋住
+                page.wait_for_timeout(400)
+                return page.evaluate('''() => { const el = document.querySelector('[data-role="dorm-card"] small[role="status"]'), r = el.getBoundingClientRect();
+                  return r.top >= 0 && [r.top + 3, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 5, y))); }''')
+
+            phone = {'has_touch': True, 'is_mobile': True}
+            mock = Mock(base)
+            ctx, page = profile(mock, 1280)
+            check(mock.pdf_posts == [], '⑦電腦 沒按之前不抓檔')
+            check(saved(page, lambda: page.click(PDF_BTN)) and page.locator('text=已下載，請到這台的').count() == 1, '⑦電腦 按一次就下載，內容相同')
+            check(len(mock.pdf_posts) == 1 and sorted(mock.pdf_posts[0]) == ['contract_id', 'token'] and mock.pdf_posts[0]['contract_id'] == 'D-1', '⑦電腦 只送一次，只帶合約編號')
+            check(page.locator(PDF_BTN).is_enabled() and page.locator('[data-role="dorm-renew"]').is_enabled(), '⑦電腦 可再按、確認續租還在')
+            shot(page, '9_看合約全文_已下載', 1280)
+            ctx.close()
+
+            for good in ('true', 'false'):
+                mock = Mock(base)
+                ctx, page = profile(mock, 390, share=good, **phone)
+                box = page.locator(PDF_BTN).bounding_box()
+                check(box['height'] >= 44 and no_hscroll(page), '⑦手機 按鈕高 %d、沒有橫向捲動' % box['height'])
+                if good == 'true':
+                    page.locator(SELF).scroll_into_view_if_needed()
+                    shot(page, '10_看合約全文_按鈕', 390)
+                page.tap(PDF_BTN)
+                page.wait_for_selector('button:has-text("打開或存檔")', timeout=8000)
+                check(page.evaluate('() => window.__shared.length') == 0 and page.locator(PDF_BTN).count() == 0 and no_hscroll(page) and readable(page), '⑦手機 抓好先等人按，不自己跳分享，說明看得到')
+                if good == 'true':
+                    shot(page, '11_看合約全文_準備好', 390)
+                page.tap('button:has-text("打開或存檔")')
+                page.wait_for_timeout(300)
+                check(page.evaluate('() => window.__shared') == [['宿舍合約_D-1.pdf', 'application/pdf', len(PDF), True]], '⑦手機 按下當下叫出分享')
+                check(page.locator('text=請按「直接下載」').count() == (0 if good == 'true' else 1), '⑦手機 分享%s' % ('成功' if good == 'true' else '不行：有說明'))
+                check(saved(page, lambda: page.tap('button:has-text("直接下載")')) and len(mock.pdf_posts) == 1, '⑦手機 直接下載，不重抓')
+                ctx.close()
+
+            mock = Mock(base)
+            ctx, page = profile(mock, 390, user_agent=LINE_UA, **phone)
+            page.tap(PDF_BTN)
+            page.wait_for_selector('text=用瀏覽器開啟', timeout=8000)
+            check(page.locator('button:has-text("下載合約")').count() == 1 and no_hscroll(page) and readable(page), '⑦LINE 有下載鈕與用瀏覽器開啟的說明')
+            shot(page, '12_看合約全文_LINE', 390)
+            ctx.close()
+
+            for mode, text in (('notyet', '明天早上之後可以看'), ('old', '合約全文暫時讀不到，請稍後再試。'), ('down', '合約全文暫時讀不到，請稍後再試。')):
+                mock = Mock(base)
+                mock.pdf = mode
+                ctx, page = profile(mock, 390, **phone)
+                page.tap(PDF_BTN)
+                page.wait_for_selector('text=' + text, timeout=8000)
+                check(page.locator(PDF_BTN).is_enabled() and page.locator(PDF_BTN).inner_text() == '看合約全文' and '沒有合約' not in page.locator(SELF).inner_text() and no_hscroll(page) and readable(page), '⑦%s 有說明、可再按' % mode)
+                shot(page, '13_看合約全文_' + mode, 390)
+                if mode == 'old':
+                    page.tap('[data-role="dorm-renew"]')
+                    page.get_by_role('button', name='確定', exact=True).click()
+                    page.wait_for_selector('text=已確認續租 ' + NOW[:10], timeout=8000)
+                    check(len(mock.posts) == 1, '⑦讀不到全文不影響確認續租')
+                ctx.close()
             browser.close()
         check(not errors, '沒有 JS 錯誤：%s' % errors)
         check(not [u for m in mocks for u in m.leaked], '沒有請求流出：%s' % [u for m in mocks for u in m.leaked][:5])

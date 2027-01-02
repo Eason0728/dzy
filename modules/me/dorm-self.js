@@ -1,7 +1,8 @@
 /**
- * modules/me/dorm-self.js — 住宿同仁自己的宿舍合約：首頁提醒、「我的資料」裡的「我的宿舍合約」、確認續租（2027-01-01 Eason）
+ * modules/me/dorm-self.js — 住宿同仁自己的宿舍合約：首頁提醒、「我的資料」裡的「我的宿舍合約」、確認續租（2027-01-01 Eason）、看合約全文（2027-01-02 Eason）
  * 後端規則與開關見 apps-script/platform/DormSelf.gs（開關關、舊後端、沒有合約的人：這裡什麼都不畫）。
  * 讀＝平台 action dormMine；寫＝Mac mini 路由 svc/dorm-renew（要當場重讀宿舍後端，走法同 modules/approvals/travel-net.js）。
+ * 看全文＝Mac mini 路由 svc/dorm-pdf，只回本人那一份。按了才抓（每抓一次後端記一筆「看過」）；手機抓好後要再按一次才打開，因為 iOS 只准在按下的當下跳分享選單。
  * 讀不到不等於沒有合約：後端說他有（maybe），或這次登入讀到過，才顯示「暫時讀不到」；其他人不顯示，免得沒住宿的人看到宿舍字樣。
  */
 'use strict';
@@ -13,6 +14,8 @@ import { isDryRun, notifyDryRun } from '../../platform/dryrun.js';
 
 const SOON_DAYS = 30;
 const LATE_MS = 4000;             // 首頁每個模組只等 5 秒：宿舍這列超過 4 秒才回來就這次不列
+const PDF_TIMEOUT_MS = 30000;
+const PDF_DOWN = '合約全文暫時讀不到，請稍後再試。';
 const RENEW_TIMEOUT_MS = 75000;   // 後端最久＝寫入前後各重讀宿舍後端一次（各 30 秒）＋排隊；等久一點，少一點「結果不明」
 
 let seenUid = '';   // 這次開頁讀到過合約的帳號
@@ -89,26 +92,43 @@ export function startDormAlerts(ctx) {
   return async () => { await new Promise((r) => setTimeout(r, 0)); taken = true; return newest && newest.token === token ? newest.rows : []; };
 }
 
+/** 打 Mac mini 路由 svc/<name>，回 JSON；逾時、斷線、不是 JSON 丟例外 */
+async function postSvc(name, body, timeoutMs, fetchFn) {
+  const url = routeUrl(BACKENDS.platform || '').replace(/\/api$/, '/svc/' + name);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await (fetchFn || fetch)(url, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'text/plain' }, signal: ctrl.signal,
+      body: JSON.stringify({ token: getToken() || '', ...body }) });
+    return await res.json();
+  } finally { clearTimeout(timer); }
+}
+
+/** 抓合約全文。回 {ok:true, blob, name}｜{ok:false, error}（舊後端沒有這條路由、斷線、內容不是 PDF 都算讀不到，不說沒有合約） */
+export async function fetchPdf(contractId, lib, fetchFn) {
+  let j = null;
+  try { j = await postSvc('dorm-pdf', { contract_id: contractId }, PDF_TIMEOUT_MS, fetchFn); } catch (e) { j = null; }
+  const d = (j && j.ok === true && j.data) || {};
+  const bytes = lib.b64ToBytes(d.pdf_b64);
+  if (lib.isPdfBytes(bytes)) return { ok: true, blob: new Blob([bytes], { type: 'application/pdf' }), name: lib.safePdfName(d.name || '宿舍合約.pdf') };
+  return { ok: false, error: (j && j.ok === false && typeof j.code === 'string' && j.error) || PDF_DOWN };
+}
+
 /** 送出確認。回 {ok:true, contract}｜{ok:false, error}（後端明確說沒寫入）｜null（結果不明：不可自動重送，要重讀狀態） */
 export async function postRenew(contractId, textVer, fetchFn) {
-  const url = routeUrl(BACKENDS.platform || '').replace(/\/api$/, '/svc/dorm-renew');
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), RENEW_TIMEOUT_MS);
   try {
-    const res = await (fetchFn || fetch)(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, signal: ctrl.signal,
-      body: JSON.stringify({ token: getToken() || '', contract_id: contractId, text_ver: textVer }) });
-    const j = await res.json();
+    const j = await postSvc('dorm-renew', { contract_id: contractId, text_ver: textVer }, RENEW_TIMEOUT_MS, fetchFn);
     if (j && j.ok === true && j.data && j.data.contract) return { ok: true, contract: j.data.contract };
     // code UNKNOWN＝已送出但還沒核對完，要重讀狀態
     if (j && j.ok === false && typeof j.code === 'string' && j.code !== 'UNKNOWN') return { ok: false, error: j.error || '還沒有確認，請稍後再試' };
     return null;
-  } catch (e) { return null; } finally { clearTimeout(timer); }
+  } catch (e) { return null; }
 }
 
 const CSS = `
 .me-dorm-t{padding:16px 22px 4px;font-weight:700;font-size:calc(17px * var(--fz))}
 .me-dorm-f{align-items:center;justify-content:space-between}
-.me-dorm-f small{flex:1 1 9em;color:var(--muted);font-size:calc(13px * var(--fz))}
+.me-dorm-f small{flex:1 1 9em;color:var(--muted);font-size:calc(13px * var(--fz));scroll-margin-bottom:96px}
 .me-dorm-f .btn{min-height:44px}
 @media (max-width:860px){.me-dorm-t{padding:14px 16px 2px}.me-dorm-f .btn{flex:1 1 100%;order:-1}}
 `;
@@ -137,7 +157,9 @@ export async function mountDormBlock(slot, ctx, isAlive) {
       ${kv('房間床位', c.room)}${kv('月租', ctx.fmt.money(c.rent) + ' 元')}${kv('到期日', c.indefinite ? `不定期（首期到 ${c.term_end}）` : c.term_end)}
       <div class="me-kvr"><dt>狀態</dt><dd data-role="dorm-status">${esc(statusText(c, s))}</dd></div></dl>
       ${s === 'monthly' || s === 'due' ? `<div class="me-idf me-dorm-f"><small>不續住請盡快告知人資</small>
-        <button type="button" class="btn btn-primary" data-role="dorm-renew" data-id="${esc(c.contract_id)}">確認續租（月租）</button></div>` : s === 'checking' ? RELOAD : ''}</div>`;
+        <button type="button" class="btn btn-primary" data-role="dorm-renew" data-id="${esc(c.contract_id)}">確認續租（月租）</button></div>` : s === 'checking' ? RELOAD : ''}
+      <div class="me-idf me-dorm-f"><small role="status">你簽署存檔的合約（PDF）</small>
+        <button type="button" class="btn btn-secondary" data-role="dorm-pdf" data-id="${esc(c.contract_id)}">看合約全文</button></div></div>`;
   }
   const note = (text) => `<div class="me-card" data-role="dorm-card" data-state="fail"><div class="me-dorm-t">我的宿舍合約</div><dl class="me-kv"><div class="me-sb">${text}</div></dl>${RELOAD}</div>`;
 
@@ -178,7 +200,58 @@ export async function mountDormBlock(slot, ctx, isAlive) {
       else draw(note('不確定剛才有沒有送出，請過一會兒重新整理再看。'));
     } finally { busy = false; btn.disabled = false; }
   }
+  /**
+   * 看合約全文。電腦：抓好直接下載。手機：抓好把按鈕換成「打開或存檔」（分享選單）＋「直接下載」，做法同 modules/dorm/views/handover.js appendGiveCopyButton。
+   * 卡片重畫（確認續租、重新整理）或離開這頁，抓好的檔就丟掉，要再按一次。
+   */
+  async function showPdf(btn) {
+    if (isDryRun()) { notifyDryRun('platform', 'dorm-pdf'); return; }
+    const hint = btn.parentNode.querySelector('small');
+    const say = (text) => { hint.textContent = text; hint.scrollIntoView({ block: 'nearest' }); };   // 手機上說明在按鈕下面，可能被底部選單蓋住
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '讀取中…';
+    say('正在讀取合約，請稍候');
+    let lib = null;
+    let r = { ok: false, error: PDF_DOWN };
+    try {
+      lib = await import('../dorm/views/handover.js');
+      r = await fetchPdf(btn.getAttribute('data-id'), lib);
+    } catch (e) { console.warn('[me] 合約全文讀不到', e); }
+    if (!isAlive() || !btn.isConnected) return;
+    btn.disabled = false;
+    btn.textContent = label;
+    if (!r.ok) { say(r.error); return; }
+    const inLine = lib.isLineInApp(navigator.userAgent) ? '合約準備好了。你在 LINE 裡開這個頁面，可能打不開檔案：請點右上角「⋯」→「用瀏覽器開啟」再看一次。' : '';
+    const save = () => { lib.downloadBlob(r.blob, r.name); say(inLine || '已下載，請到這台的「下載」或「檔案」打開。'); };
+    const mm = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+    if (mm && !mm('(pointer: coarse)').matches) { save(); return; }   // 電腦
+
+    const swap = (text, kind, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn ' + kind;
+      b.textContent = text;
+      b.addEventListener('click', fn);
+      btn.before(b);
+      return b;
+    };
+    const share = lib.preferShare(navigator, mm) && new File([r.blob], r.name, { type: 'application/pdf' });
+    const canShare = !!share && navigator.canShare({ files: [share] });
+    const main = canShare ? swap('打開或存檔', 'btn-primary', () => {
+      navigator.share({ files: [share], title: r.name }).catch((e) => {
+        if (!e || e.name !== 'AbortError') say('這台沒辦法用分享打開，請按「直接下載」。');   // AbortError＝自己關掉選單
+      });
+    }) : null;
+    const dl = swap(canShare ? '直接下載' : '下載合約', canShare ? 'btn-secondary' : 'btn-primary', save);
+    btn.remove();
+    (main || dl).focus();
+    say(inLine || (canShare ? '合約準備好了。按「打開或存檔」可以存到「檔案」或傳到自己的 LINE。' : '合約準備好了，按「下載合約」。'));
+  }
+
   slot.addEventListener('click', (e) => {
+    const pdf = e.target && e.target.closest ? e.target.closest('[data-role="dorm-pdf"]') : null;
+    if (pdf) { showPdf(pdf); return; }
     const btn = e.target && e.target.closest ? e.target.closest('[data-role="dorm-renew"]') : null;
     if (btn) { renew(btn); return; }
     const again = e.target && e.target.closest ? e.target.closest('[data-role="dorm-reload"]') : null;
