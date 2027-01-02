@@ -95,7 +95,7 @@ const OC_CSS = `
 export function confirmHtml(forms, skipped, esc, filtered, why = () => '—') {
   const rows = forms.map((f) => {
     const who = f.sender ? [f.sender.name, f.sender.unit_name].filter(Boolean).join('・') : '';
-    const more = [f.subject && f.subject.name ? `對象：${f.subject.name}` : '', f.cost_unit ? costText(f.cost_unit) : ''].filter(Boolean).join('　');
+    const more = [f.subject && f.subject.name ? `對象：${f.subject.name}` : '', f.cost_unit ? costText(f.cost_unit, f.type) : ''].filter(Boolean).join('　');
     return `<label class="apv-oc-row" data-role="apv-oc-row" data-id="${esc(f.id)}">
       <input type="checkbox" value="${esc(f.id)}" checked>
       <span class="apv-oc-main"><span>${typeTag(f.type, esc)} <b>${esc(f.id)}</b></span><small>${esc(who)}</small>${more ? `<small>${esc(more)}</small>` : ''}${f.warn_n > 0 ? `<span><span class="tag tag-warn">有 ${esc(f.warn_n)} 項要注意</span></span>` : ''}</span>

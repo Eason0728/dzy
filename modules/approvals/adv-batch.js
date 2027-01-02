@@ -1,5 +1,5 @@
 /**
- * modules/approvals/adv-batch.js — 個人代墊「一次送多張」的純邏輯（docs/approvals/adv-cost-unit.md 第 7 節）
+ * modules/approvals/adv-batch.js — 個人代墊、單位請款「一次送多張」的純邏輯（docs/approvals/adv-cost-unit.md 第 7 節、unitpay-cost-unit.md 第 4 節）
  * 單張送出（個人代墊、單位請款）結果不明時也用同一套狀態與快照（第 7 節「單張送出結果不明」）：那一張就是只有 1 筆的 batch。
  * 不碰 DOM、不碰網路：逐張呼叫傳進來的 send()，每筆有自己的 client_id（後端同一人＋同一個 client_id 回原單，重送不會多一張）。
  *
@@ -41,7 +41,7 @@ export function newEntry(clientId, v = {}) {
   };
 }
 
-/** 單位請款的一筆（只用在單張送出結果不明時留快照；單位請款沒有「一次送多張」） */
+/** 單位請款的一筆（一次送多張，以及單張送出結果不明時留的快照） */
 export function unitEntry(clientId, v = {}) {
   return Object.assign(newEntry(clientId, v), { pay_date: v.pay_date || '', vendor_name: v.vendor_name || '' });
 }
@@ -73,9 +73,13 @@ export function entryBody(e, opts = {}) {
   const cat = resolveAdvCat(e.category, e.category_note);
   if (cat.error) return { error: cat.error };
   const body = { ...cat, amount: toNum(e.amount), desc: String(e.desc).trim(), spend_date: e.spend_date };
+  withCostUnit(body, e, opts);
+  return { body };
+}
+
+function withCostUnit(body, e, opts) {
   if (opts.withCost) body.cost_unit = e.cost_unit || opts.own;
   else if (e.status === 'unsure' && e.cost_unit) body.cost_unit = e.cost_unit;   // 再問要問「當初送的那一份」，欄位現在沒顯示也照帶
-  return { body };
 }
 
 function unitBody(e, opts) {
@@ -87,8 +91,11 @@ function unitBody(e, opts) {
   if (!vendor) return { error: '請填廠商名稱' };
   if (!String(e.desc || '').trim()) return { error: '請填說明' };
   if (e.status !== 'unsure' && !opts.fileCount) return { error: '單位請款至少要附一張單據照片' };
-  const body = { category: e.category, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor };
+  const cat = resolveAdvCat(e.category, e.category_note);
+  if (cat.error) return { error: cat.error };
+  const body = { ...cat, amount: toNum(e.amount), desc: String(e.desc).trim(), pay_date: e.pay_date, vendor_name: vendor };
   if (e.spend_date) body.spend_date = e.spend_date;   // 鍵的順序跟 views/submit.js 的 build() 一樣（內容指紋看順序）
+  withCostUnit(body, e, opts);
   return { body };
 }
 
@@ -108,6 +115,7 @@ export function classify(res, wasUnsure) {
   const status = res && res.status;
   if (code === 'unauthorized' || status === 401) return 'auth';
   if (code === DUP_CODE) return 'conflict';
+  if (res && (res.reason || (res.data && res.data.reason)) === 'unit_no_acct') return 'failed';   // 明確拒絕、沒有留單：結果不明的那筆也解鎖、可改選單位
   if (NOT_RECEIVED.indexOf(code) !== -1) return 'failed';
   if (code === 'busy' || code === 'forbidden' || REFUSED_STATUS.indexOf(status) !== -1) return wasUnsure ? 'unsure' : 'failed';
   return 'unsure';
@@ -118,6 +126,7 @@ export function classify(res, wasUnsure) {
  * opts: {
  *   send(entry) → Promise<後端回應>（丟例外＝斷線）
  *   chosenOf(entry) → 這次送的「別的單位」代碼；沒有＝''
+ *   costWrong(entry, res) → 選填（單位請款）：回應記的歸屬單位跟這次送的不同就回 {echo}，相同回 null；有給就不用 chosenOf／echoOf
  *   echoOf(code) → 回應的歸屬單位換成跟 chosenOf 同一套說法（自己單位＝''；調職調進原單歸屬單位後再問會用到）
  *   filesOf(entry) → 這次帶的照片檔號（記進草稿的 sent_files；空的就保留上次記的）
  *   onChange(entry)：狀態一變就呼叫（畫面與草稿在這裡更新）
@@ -157,7 +166,8 @@ export async function runBatch(entries, opts) {
       const want = opts.chosenOf ? opts.chosenOf(e) : '';
       const echo = res.data.cost_unit || '';
       e.id = res.data.id;
-      if ((opts.echoOf ? opts.echoOf(echo) : echo) !== want) { e.status = 'warn'; e.msg = warnText(e.id, echo); stop = 'warn'; }
+      const wrong = opts.costWrong ? opts.costWrong(e, res) : (opts.echoOf ? opts.echoOf(echo) : echo) !== want ? { echo } : null;
+      if (wrong) { e.status = 'warn'; e.msg = warnText(e.id, wrong.echo); stop = 'warn'; }
       else { e.status = 'sent'; e.msg = ''; }
     } else if (kind === 'conflict') {
       e.status = 'conflict';

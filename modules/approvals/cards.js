@@ -4,7 +4,7 @@
  */
 'use strict';
 
-import { TYPE_LABEL, KIND_LABEL, CATEGORY, catLabel, STATUS, DEPT_LABEL, REMIT_TYPES, whereText, stepWho, visibleActions, money, isMatrixRoute, advStepLine, stepLabel, unitpayNote, costText } from './lib.js';
+import { TYPE_LABEL, KIND_LABEL, CATEGORY, catLabel, STATUS, DEPT_LABEL, REMIT_TYPES, whereText, stepWho, visibleActions, money, isMatrixRoute, advStepLine, stepLabel, unitpayNote, costText, unitLabel } from './lib.js';
 import { travelBodyHtml, travelFlagCount } from './travel-cards.js';
 
 export const ACTION_LABEL = {
@@ -43,7 +43,7 @@ export function cardHtml(form, scope, esc, fmt) {
       <div class="card-title">${esc(f.id)}　${esc(TYPE_LABEL[f.type] || f.type)}</div>
       <div class="btn-row">${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${notes ? `<span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : ''}${statusTag(f.status, esc)}</div>
     </div>
-    <p class="text-muted">${esc(who)}${esc(subj)}${typeof f.amount === 'number' ? `｜NT$ ${esc(money(f.amount))}` : ''}${f.created_at ? `｜${esc(fmt.datetime(f.created_at))}` : ''}</p>${f.cost_unit ? `<p data-role="cost-unit">${esc(costText(f.cost_unit))}</p>` : ''}
+    <p class="text-muted">${esc(who)}${esc(subj)}${typeof f.amount === 'number' ? `｜NT$ ${esc(money(f.amount))}` : ''}${f.created_at ? `｜${esc(fmt.datetime(f.created_at))}` : ''}</p>${f.cost_unit ? `<p data-role="cost-unit">${esc(costText(f.cost_unit, f.type))}</p>` : ''}
     ${where ? `<p>${esc(where)}</p>` : ''}
     ${rejected}
     ${thumbsHtml(f.files, esc)}
@@ -77,7 +77,7 @@ export function bodyHtml(form, esc) {
     return isMatrixRoute(form.route) ? `<div class="table-wrap">${t}</div>` : t;
   }
   if (form.type === 'unitpay') {
-    return `<table class="table"><tbody>${b.spend_date ? row('費用日期', esc(b.spend_date), esc) : ''}${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(CATEGORY[b.category] || b.category), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
+    return `<table class="table"><tbody>${b.spend_date ? row('費用日期', esc(b.spend_date), esc) : ''}${row('希望付款日', esc(b.pay_date), esc)}${row('類別', esc(catLabel('unitpay', b)), esc)}${row('金額', `NT$ ${esc(money(b.amount))}`, esc)}${row('廠商', esc(b.vendor_name || ''), esc)}${row('說明', esc(b.desc), esc)}</tbody></table>`;
   }
   if (form.type === 'travel') return travelBodyHtml(form, esc);
   if (form.type === 'personnel') {
@@ -108,7 +108,7 @@ export function detailHtml(data, esc, fmt) {
     const names = (s.candidates || []).map((c) => c.name).join('、');
     return `<li>${esc(mark)} ${esc(stepLabel(s))}${s.self ? '（送件人本人核准）' : names ? `（${esc(names)}）` : ''}</li>`;
   }).join('');
-  const cost = form.cost_unit ? `<p data-role="cost-unit">送件人單位：${esc((form.sender && form.sender.unit_name) || '')}｜${esc(costText(form.cost_unit))}</p>` : '';   // 只有替別的單位代墊才多這一行
+  const cost = form.cost_unit ? `<p data-role="cost-unit">送件人單位：${esc((form.sender && form.sender.unit_name) || '')}｜${esc(costText(form.cost_unit, form.type))}</p>` : '';   // 只有費用算別的單位才多這一行
   return `<div class="stack" data-role="detail-body">${cost}
     ${bodyHtml(form, esc)}
     ${imgs ? `<div class="btn-row">${imgs}</div>` : ''}
@@ -209,7 +209,7 @@ export function rowHtml(form, scope, esc, fmt, opts) {
   return `<div class="apl-r${o.sel ? ' is-sel' : ''}" role="button" tabindex="0" data-role="apv-card" data-id="${esc(f.id)}" data-key="f:${esc(f.id)}" data-status="${esc(f.status)}"${f.stuck ? ' data-stuck="1"' : ''}>
     <span class="apl-c-ty">${typeTag(f.type, esc)}</span>
     <span class="apl-c-main"><b class="apl-reason${o.reason ? '' : ' is-wait'}" data-role="apv-reason">${esc(o.reason || '讀取事由中…')}</b>
-      <span class="apl-sub">${scope === 'peek' ? `${esc(f.id)}・` : ''}${esc(who)}${esc(subj)}</span>${f.cost_unit ? `<span class="apl-sub" data-role="cost-unit">${esc(costText(f.cost_unit))}</span>` : ''}
+      <span class="apl-sub">${scope === 'peek' ? `${esc(f.id)}・` : ''}${esc(who)}${esc(subj)}</span>${f.cost_unit ? `<span class="apl-sub" data-role="cost-unit">${esc(costText(f.cost_unit, f.type))}</span>` : ''}
       ${where ? `<span class="apl-sub" data-role="apv-where">${esc(where)}</span>` : ''}
       ${rejectNoteHtml(f, esc, o.notes)}${tags ? `<span class="apl-tags">${tags}</span>` : ''}</span>
     <span class="apl-c-amt">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</span>
@@ -247,7 +247,7 @@ export function tableRowHtml(form, esc, fmt, opts) {
     <td class="c-id">${esc(f.id)}</td>
     <td class="c-ty">${esc(TYPE_LABEL[f.type] || f.type || '')}</td>
     <td class="c-re"><b class="apl-reason${o.reason ? '' : ' is-wait'}" data-role="apv-reason">${esc(o.reason || '讀取事由中…')}</b>${notes ? ` <span class="tag tag-warn" data-role="travel-notes-tag">有 ${notes} 項要注意</span>` : ''}${rejectNoteHtml(f, esc, o.notes)}</td>
-    <td class="c-se">${esc(who)}${unit ? `<span class="apl-sub apl-unit">${esc(unit)}</span>` : ''}${f.cost_unit ? `<span class="apl-sub apl-unit" data-role="cost-unit">${esc(costText(f.cost_unit))}</span>` : ''}</td>
+    <td class="c-se">${esc(who)}${unit ? `<span class="apl-sub apl-unit">${esc(unit)}</span>` : ''}${f.cost_unit ? `<span class="apl-sub apl-unit" data-role="cost-unit">${esc(costText(f.cost_unit, f.type))}</span>` : ''}</td>
     <td class="c-am">${typeof f.amount === 'number' ? `NT$ ${esc(money(f.amount))}` : ''}</td>
     <td class="c-no">${nowHtml(f, esc, waitDays(f, o.now))}${f.stuck ? ' <span class="tag tag-danger apl-stk" data-role="stuck-tag">卡關</span>' : ''}</td>
     <td class="c-mn">${o.menu ? '<button type="button" class="apl-dots" data-act="menu" aria-label="更多動作">⋯</button>' : ''}</td></tr>`;
@@ -299,7 +299,7 @@ export function bodyFields(form, esc) {
     rows.push(['付款對象', '還代墊的同仁（送件人）']);
   } else if (f.type === 'unitpay') {
     if (b.spend_date) rows.push(['費用日期', esc(b.spend_date)]);   // 舊單沒有這項就不列（同「對應請購單」）
-    rows.push(['希望付款日', esc(b.pay_date)], ['類別', esc(CATEGORY[b.category] || b.category)]);
+    rows.push(['希望付款日', esc(b.pay_date)], ['類別', esc(catLabel('unitpay', b))]);
     if (amtDiffers(b.amount)) rows.push(['金額', `NT$ ${esc(money(b.amount))}`]);
     rows.push(['廠商', esc(b.vendor_name || '')]);
     descRow('說明', b.desc);
@@ -368,7 +368,7 @@ export function panelHtml(form, data, scope, esc, fmt, opts) {
       <div class="apl-ptags">${statusTag(f.status, esc)}${f.stuck ? '<span class="tag tag-danger">卡關</span>' : ''}${days ? `<span class="apl-wait" data-role="apv-wait">已等 ${days} 天</span>` : ''}${due ? `<span class="apl-due" data-role="apv-due">${esc(due)}</span>` : ''}</div></div>
     <div class="apl-pscroll">
       ${rej ? `<p class="apl-note apl-note-box" data-role="reject-note">退回原因：${esc(rej.note)}${rej.by ? `（${esc(rej.by)}）` : ''}</p>` : ''}
-      <dl class="apl-dl">${kv('送件人', esc(sender || '—'))}${cost ? `<div class="apl-kv" data-role="cost-unit"><dt>費用歸屬</dt><dd>${esc(costText(cost))}</dd></div>` : ''}${f.subject && f.subject.name && f.type !== 'personnel' ? kv('對象', esc(f.subject.name)) : (f.type === 'personnel' && f.subject && f.subject.name ? kv('對象', esc(f.subject.name)) : '')}${f.created_at ? kv('送出', esc(fmt.datetime(f.created_at))) : ''}${where ? kv('現在', esc(where)) : ''}</dl>
+      <dl class="apl-dl">${kv('送件人', esc(sender || '—'))}${cost ? `<div class="apl-kv" data-role="cost-unit"><dt>費用歸屬</dt><dd>${esc(f.type === 'unitpay' ? unitLabel(cost) : costText(cost))}</dd></div>` : ''}${f.subject && f.subject.name && f.type !== 'personnel' ? kv('對象', esc(f.subject.name)) : (f.type === 'personnel' && f.subject && f.subject.name ? kv('對象', esc(f.subject.name)) : '')}${f.created_at ? kv('送出', esc(fmt.datetime(f.created_at))) : ''}${where ? kv('現在', esc(where)) : ''}</dl>
       ${data ? detailPanelHtml(data, esc, fmt, scope === 'mine') : '<p class="text-muted apl-loading" data-role="detail-loading">讀取中…</p>'}
     </div>
     ${footHtml(f, scope, esc)}`;

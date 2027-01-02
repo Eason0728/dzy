@@ -12,6 +12,9 @@
  * - 改完再送：?resubmit=<單號> → apvGet 帶入內容 → apvResubmit {id, rev, body, files}。
  * - 個人代墊「費用歸屬單位」與一次送多張（2026-12-28；docs/approvals/adv-cost-unit.md）：背景讀 apvCostUnits，有得選的人才多欄位與「再加一筆」（插進畫面，
  *   其他人的 HTML 與 payload 不變）；多張的狀態與逐張送在 ../adv-batch.js，這裡只接畫面。
+ * - 單位請款同一套（2027-01-02；docs/approvals/unitpay-cost-unit.md 第 4 節）：看 apvCostUnits 回的 unitpay 能力旗標（舊後端沒有＝整組不顯示、payload 不變）：
+ *   cost_unit 歸屬單位、batch_max 一次多張（每張帶 batch:{n,i}）、custom_category 自訂類別。
+ *   有旗標時預告、送出、再送一律帶畫面上的歸屬單位代碼（自己單位也帶）：畫面開著時調職，後端才知道他選的是哪個單位；回應的 charge_unit 一律核對。
  * - 單張送出結果不明（個人代墊、單位請款；第 7 節）：送出當下就把 client_id 與內容快照存進草稿（adv-batch.js 的一筆），重新整理、切單種、
  *   離開畫面回來都鎖住那一筆、用原 client_id 再問，直到確定收下、確定沒收到、或按「清除草稿」放棄。同一畫面裡：個人代墊表單照舊可改
  *   （後端會比內容，不同回衝突）；單位請款當場鎖住（後端不比內容，改了也不會生效）。
@@ -22,7 +25,7 @@
 
 import {
   TYPES, TYPE_LABEL, REMIT_TYPES, PAY_TYPES, CATEGORY, KIND_LABEL, ROLE_LABEL, DEPT_LABEL, calcPurchase, checkExpenseAmount, toNum, money,
-  loadDraft, saveDraft, clearDraft, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
+  loadDraft, saveDraft, clearDraft, UNITPAY_V2, hasUnsure, groupPrint, seenOldKey, newClientId, errText, isConflict, DRAFT_TYPES, isMatrixRoute,
   CAT_NEW, CAT_SAVED, CAT_NOTE_MAX, advCatState, resolveAdvCat, loadAdvCats, rememberAdvCat, forgetAdvCat, unitLabel,
   GONE_STATUS, goneText, loadUnsure, saveUnsure, clearUnsure, contentPrint
 } from '../lib.js';
@@ -40,6 +43,14 @@ import { stateFromDraft, stateFromBody } from '../travel-state.js';
 
 /** 單張送出結果不明時要留 client_id 與快照的單種（差旅、人事異動不在內） */
 const KEEP_TYPES = ['advance', 'unitpay'];
+/** apvCostUnits 回這些＝後端明確表示這個人沒有這項（很舊的後端、系統帳號），照舊畫面做；其他錯誤＝還不知道 */
+const NO_CAPS = ['不支援的操作', 'forbidden'];
+/** apvCostUnits 超過這麼久沒回來：等待畫面改口並給重試鈕 */
+const SLOW_MS = 8000;
+const OLD_TEXT = {
+  unsure: (mine) => `另有一筆請款不確定有沒有送出，請先到${mine}確認，避免同一筆送兩次。`,
+  draft: (mine) => `換新版前有一份沒送完的請款，沒有帶過來。請先到${mine}確認沒有送過，再重新填寫。`
+};
 /** 後端回這些＝確定沒建單（差旅的試算錯誤等）；之前就不確定的那一次不靠這張表解除 */
 const NEVER_SENT = ['conflict', 'dup_item', 'meal_dup', 'trip_stale', 'cfg_bad', 'trip_refresh', 'trip_unavailable'];
 /** 衝突或原單撤回後「另送一張」要重做哪些事 */
@@ -67,8 +78,12 @@ export function mountSubmit(el, ctx) {
   let dirty = false;      // 有還沒寫進草稿的修改
   let travelCfg = null;   // apvTravelCfgGet 的 data（站名、地標、費率快照、開關 on）；null＝還沒讀到或讀不到
   let tform = null;       // 差旅餐費表單（travel-form.js）
-  // ── 費用歸屬單位與一次送多張（只用在個人代墊）──
-  let cost = null;        // apvCostUnits：{state:'loading'|'ok'|'fail', on, own, units}
+  // ── 費用歸屬單位與一次送多張（個人代墊、單位請款）──
+  let cost = null;        // apvCostUnits：{state:'loading'|'ok'|'fail', on, own, units, unitpay（能力旗標；舊後端＝null）}
+  let waiting = false;    // 單位請款：還不知道後端有沒有 unitpay 能力旗標（不知道該用哪一組草稿），先不畫表單
+  let costSeq = 0;        // 第幾次讀 apvCostUnits：重試後，晚回的舊結果不算數
+  let slowTimer = null;
+  let costDropped = false; // 單位請款：草稿帶回的歸屬單位現在不能選了（確認框也要講）
   let pendingCost = '';   // 草稿／舊單帶回的歸屬單位，欄位還沒出現前先記著
   let priorCost = null;   // 改完再送：原單的 cost_unit（{unit, unit_name, brand_name}）
   let batch = null;       // 一次多張、或從草稿帶回的不確定那一筆（adv-batch.js）；null＝單筆表單
@@ -157,23 +172,33 @@ export function mountSubmit(el, ctx) {
   /** 選到「新增自訂類別」才顯示名稱框；選到本機記住的項目才顯示「從選單移除」 */
   function syncCat() {
     const root = formEl();
-    if (!root || type !== 'advance') return;
+    if (!root || KEEP_TYPES.indexOf(type) === -1) return;
     const sel = fieldVal(root, 'category') || '';
     const nw = root.querySelector('[data-role="cat-new"]');
     const rm = root.querySelector('[data-role="cat-rm"]');
     if (nw) nw.hidden = sel !== CAT_NEW;
     if (rm) rm.hidden = sel.indexOf(CAT_SAVED) !== 0;
   }
+  const isCustomSel = (sel) => sel === CAT_NEW || String(sel).indexOf(CAT_SAVED) === 0;
+  /** 單位請款的類別欄與自訂名稱欄。後端收自訂類別＝跟個人代墊同一套；不收（舊後端、還沒讀到）＝原本的下拉，
+   *  手上已經是自訂類別（草稿、退回再送）就留著那一項與名稱，不默默變成別的類別 */
+  function unitCatFields(v) {
+    if (customOk()) return [advCatField(v), advCatNewField(v)];
+    const st = advCatState(v, []);
+    const held = st.sel === CAT_NEW ? `<option value="${CAT_NEW}" selected>${esc(st.note || '自訂類別')}</option>` : '';
+    return [`<div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${catOptions(held ? {} : v)}${held}</select></div>`, held ? advCatNewField(v) : ''];
+  }
   function unitpayHtml(v) {
     const opts = (vendorNames || []).map((n) => `<option value="${esc(n)}"></option>`).join('');
+    const [catField, catNew] = unitCatFields(v);
     return `
       <p class="apv-intro">請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。</p>
       <div class="apv-row3">
         <div class="field">${lab('f-amount', '金額（元）')}<input class="input" id="f-amount" data-field="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(v.amount === undefined ? '' : v.amount)}"></div>
         <div class="field">${lab('f-date', '費用日期')}<input class="input" id="f-date" data-field="spend_date" type="date"${REQ} value="${esc(v.spend_date || '')}"><p class="field-hint">費用實際發生的那天</p></div>
         <div class="field">${lab('f-pdate', '希望付款日')}<input class="input" id="f-pdate" data-field="pay_date" type="date"${REQ} value="${esc(v.pay_date || '')}"></div>
-        <div class="field">${lab('f-cat', '類別')}<select class="input" id="f-cat" data-field="category"${REQ}>${catOptions(v)}</select></div>
-      </div>
+        ${catField}
+      </div>${catNew ? `\n      ${catNew}` : ''}
       <div class="field">${lab('f-vname', '付款對象：廠商名稱')}<input class="input" id="f-vname" data-field="vendor_name" maxlength="60" list="f-vname-list" autocomplete="off"${REQ} value="${esc(v.vendor_name || '')}"><datalist id="f-vname-list" data-role="vendor-list">${opts}</datalist>
         <p class="field-hint">打字會出現財務部已設定帳戶的廠商；新廠商直接打全名，財務部匯款前會補帳戶。</p></div>
       <div class="field">${lab('f-desc', '說明')}<textarea class="input" id="f-desc" data-field="desc" rows="2" maxlength="200"${REQ}>${esc(v.desc || '')}</textarea></div>
@@ -254,7 +279,13 @@ export function mountSubmit(el, ctx) {
       if (cu !== undefined) out.cost_unit = cu;   // 欄位有出現才有這個鍵
       return out;
     }
-    if (type === 'unitpay') return { spend_date: g('spend_date'), pay_date: g('pay_date'), category: g('category'), amount: g('amount'), desc: g('desc'), vendor_name: g('vendor_name') };
+    if (type === 'unitpay') {
+      const out = { spend_date: g('spend_date'), pay_date: g('pay_date'), category: g('category'), amount: g('amount'), desc: g('desc'), vendor_name: g('vendor_name') };
+      if (out.category === CAT_NEW) out.category_note = g('category_note') || '';
+      const cu = g('cost_unit');
+      if (cu !== undefined) out.cost_unit = cu;
+      return out;
+    }
     return {
       kind: g('kind'), mode: g('mode'), signMode: g('signMode'), subject: g('subject'), effective: g('effective'), reason: g('reason'),
       from: { unit: g('from_unit'), title: g('from_title'), pay: g('from_pay') },
@@ -285,39 +316,109 @@ export function mountSubmit(el, ctx) {
   }
   /** 現在畫面上的內容寫進草稿。歸屬單位只記「別的單位」（自己單位＝預設，不存） */
   function writeDraft() {
+    if (waiting) return;
     if (batch) {
       syncBatch();
-      if (openOf(batch).length) saveDraft(store(), userId, type, draftOf(batch));
-      else clearDraft(store(), userId, type);
+      if (openOf(batch).length) saveDraft(store(), userId, keyType(type), draftOf(batch));
+      else clearDraft(store(), userId, keyType(type));
       return;
     }
-    if (held) { saveDraft(store(), userId, type, draftOf([held])); return; }
+    if (held) { saveDraft(store(), userId, keyType(type), draftOf([held])); return; }
     const v = collect();
-    if (type === 'advance') {
+    if (KEEP_TYPES.indexOf(type) !== -1) {
       if (v.cost_unit !== undefined) { if (cost && cost.own && v.cost_unit === cost.own.unit) delete v.cost_unit; }
       else if (pendingCost) v.cost_unit = pendingCost;   // 可選單位還沒讀到：不要把草稿裡原本選的弄丟
-      if (singlePrevId) v.prev_id = singlePrevId;   // 「另送一張」的原單號：重新整理後照樣提示重附照片（舊草稿沒這欄＝不提示）
+      if (type === 'advance' && singlePrevId) v.prev_id = singlePrevId;   // 「另送一張」的原單號：重新整理後照樣提示重附照片（舊草稿沒這欄＝不提示）
     }
-    saveDraft(store(), userId, type, v);
+    saveDraft(store(), userId, keyType(type), v);
   }
   /** 單張送出當下的快照（狀態＝不確定；畫面上之後改的內容不算） */
   function pendingEntry(t, cid, v, files, prevId) {
-    const e = t === 'unitpay' ? unitEntry(cid, v) : newEntry(cid, { ...v, cost_unit: otherUnit(v.cost_unit) });
+    const e = (t === 'unitpay' ? unitEntry : newEntry)(cid, { ...v, cost_unit: otherUnit(v.cost_unit) });
     return Object.assign(e, { status: 'unsure', msg: UNSURE_TEXT, sent_files: files.slice(), prev_id: prevId || '' });
   }
 
   // ── 費用歸屬單位 ────────────────────────────────────
-  /** 欄位要不要出現：開關開著、而且有別的單位可選（或改完再送的舊單本來就歸別的單位） */
-  const costShown = () => !!(type === 'advance' && cost && cost.state === 'ok' && cost.on && (cost.units.length || (resub && priorCost)));
-  const canAddEntry = () => costShown() && !resub && cost.units.length > 0;
-  const isStaleCost = (code) => !!(code && cost && cost.own && code !== cost.own.unit && !cost.units.some((u) => u.unit === code));
+  /** 單位請款的能力旗標；舊後端、還沒讀到、讀不到都是 null（＝不顯示任何新選項、不送新欄位） */
+  const unitCaps = () => (cost && cost.state === 'ok' && cost.unitpay) || null;
+  /** 知不知道後端有沒有能力旗標：讀到了，或後端明確表示沒有這件事（sure）。逾時、斷線＝還不知道 */
+  const capKnown = () => !!cost && (cost.state === 'ok' || cost.sure === true);
+  /** 草稿、不確定記號用哪一組（lib.js UNITPAY_V2） */
+  const keyType = (t) => (t === 'unitpay' && unitCaps() ? UNITPAY_V2 : t);
+  /** 能力還不知道時單位請款那一頁只有這一段：沒有輸入欄，就不會有打到一半的字、也不會讀寫任何一組草稿 */
+  function paintWait() {
+    const box = waiting && formEl();
+    if (!box) return;
+    box.innerHTML = cost && cost.state === 'fail'
+      ? '<p class="text-muted" data-role="cap-fail">讀不到送單設定，請按「重試」。上次沒送完的內容還在。</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="reload-cap">重試</button></div>'
+      : cost && cost.slow
+        ? '<p class="text-muted" data-role="cap-slow">讀取比較慢，請稍候，或按重試</p><div class="btn-row"><button type="button" class="btn btn-secondary" data-act="reload-cap">重試</button></div>'
+        : '<p class="text-muted" data-role="cap-wait">讀取中…</p>';
+  }
+  // ── 舊分頁那一組（只讀）：有旗標時不接手它的任何內容，只提醒先到「我的單」核對 ──
+  let seenHere = '';   // 按過「知道了」的舊內容雜湊（寫不進儲存空間時，至少這個畫面不再跳）
+  function oldState() {
+    const s = store();
+    if (!s || type !== 'unitpay' || resub || waiting || keyType(type) !== UNITPAY_V2) return { kind: '' };
+    const marked = hasUnsure(s, userId, 'unitpay');
+    const draft = loadDraft(s, userId, 'unitpay');
+    // 可能已送出＝24 小時內的逾時記號，或鎖住的快照；其他＝沒按過送出、或已被明確拒絕的草稿
+    const kind = marked || (fromDraft(draft) || []).some((e) => !isEditable(e)) ? 'unsure' : draft ? 'draft' : '';
+    return kind ? { kind, marked, print: groupPrint(s, userId, 'unitpay') } : { kind: '' };
+  }
+  function seenOld(print) {
+    if (print === seenHere) return true;
+    try { return store().getItem(seenOldKey(userId)) === print; } catch (e) { return false; }
+  }
+  /** 重新讀一次、照結果放上或拿掉送出鈕上方的提醒 */
+  function paintOld() {
+    const had = el.querySelector('[data-role="old-unsure"]');
+    if (had) had.remove();
+    const st = oldState();
+    if (st.kind && !seenOld(st.print)) {
+      el.querySelector('.apv-foot-in').insertAdjacentHTML('beforebegin', `<div class="apv-sys apv-old" data-role="old-unsure" data-print="${esc(st.print)}" role="status"><p>${OLD_TEXT[st.kind]('<button type="button" class="apv-link" data-act="see-mine">『我的單』</button>')}</p><button type="button" class="apv-link" data-act="seen-old">知道了</button></div>`);
+    }
+    return st;
+  }
+  /** 確認框那一句：逾時記號還有效時，按過「知道了」也照樣提醒 */
+  function oldConfirmLine() {
+    const st = paintOld();
+    return st.kind && (st.marked || !seenOld(st.print)) ? `<p data-role="confirm-old"><strong>${OLD_TEXT[st.kind]('『我的單』')}</strong></p>` : '';
+  }
+  const unitCanPick = () => !!(unitCaps() && unitCaps().cost_unit === true);
+  const customOk = () => type === 'advance' || !!(unitCaps() && unitCaps().custom_category === true);
+  const customWhy = () => (cost && cost.state === 'ok' ? '目前不能用自訂類別，請重新選類別'
+    : cost && cost.state === 'loading' ? '正在讀取可用的類別，請稍等一下再送' : '讀不到可用的類別，請重新整理後再送（或重新選類別）');
+  /** 一次最多幾張（單位請款看後端給的 batch_max，沒有旗標＝1） */
+  const batchMax = () => (type === 'advance' ? MAX_ENTRIES : Math.min(MAX_ENTRIES, (unitCaps() && unitCaps().batch_max) || 1));
+  /** 下拉裡自己單位以外可以選的 */
+  const pickUnits = () => (type === 'unitpay' && !unitCanPick() ? [] : cost.units);
+  /** 欄位要不要出現：有別的單位可選（或改完再送的舊單本來就歸別的單位） */
+  function costShown() {
+    if (!cost || cost.state !== 'ok') return false;
+    if (type === 'advance') return !!(cost.on && (cost.units.length || (resub && priorCost)));
+    if (type === 'unitpay') return !!(cost.unitpay && ((unitCanPick() && cost.units.length) || (resub && priorCost)));
+    return false;
+  }
+  const canAddEntry = () => !resub && (type === 'unitpay' ? batchMax() > 1 : costShown() && cost.units.length > 0);
+  /** 單位請款退回再送、現在不能改選別的單位：原單的歸屬照舊可以留著（收不收由後端決定，沒改就不帶） */
+  const keptPrior = (code) => type === 'unitpay' && !!resub && !!priorCost && priorCost.unit === code && !unitCanPick();
+  /** 單位請款：還沒設單位會計的「別的單位」不能選（清單由後端給，沒給＝空）；自己單位、個人代墊不受影響 */
+  const noAcct = (code) => {
+    const list = type === 'unitpay' && unitCaps() && unitCaps().no_acct;
+    return Array.isArray(list) && !!code && list.indexOf(code) !== -1 && !(cost.own && code === cost.own.unit);
+  };
+  const noAcctText = (code) => `「${unitName(code)}」還沒設單位會計，請改選別的單位`;
+  const isStaleCost = (code) => !!(code && cost && cost.own && code !== cost.own.unit && !pickUnits().some((u) => u.unit === code) && !keptPrior(code));
   function costFieldHtml(sel, id, attr) {
     const own = cost.own;
-    const list = [[own.unit, `${unitLabel(own)}（我的單位）`]].concat(cost.units.map((u) => [u.unit, unitLabel(u)]));
+    const list = [[own.unit, `${unitLabel(own)}（我的單位）`]].concat(pickUnits().map((u) => [u.unit, unitLabel(u)]));
     if (isStaleCost(sel)) list.push([sel, `${priorCost && priorCost.unit === sel ? unitLabel(priorCost) : '先前選的單位'}（目前不在你負責的範圍，請重選）`]);
+    else if (sel && keptPrior(sel) && sel !== own.unit) list.push([sel, `${unitLabel(priorCost)}（原單的單位）`]);
     const cur = sel || own.unit;
-    return `<div class="field" data-role="cost-unit">${lab(id, '費用歸屬單位')}<select class="input" id="${id}" ${attr}>${list.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
-      <p class="field-hint">替別的單位先墊的錢選那個單位；款項一樣匯給你。</p>
+    const hint = type === 'unitpay' ? '選別的單位時，由那個單位的會計簽核與匯款；錢一樣付給廠商。' : '替別的單位先墊的錢選那個單位；款項一樣匯給你。';
+    return `<div class="field" data-role="cost-unit">${lab(id, '費用歸屬單位')}<select class="input" id="${id}" ${attr}>${list.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}${noAcct(v) ? ' disabled' : ''}>${esc(t)}${noAcct(v) ? '（還沒設單位會計）' : ''}</option>`).join('')}</select>
+      <p class="field-hint">${hint}</p>
       <p class="field-hint apv-cost-pnl" data-role="cost-pnl"${noPnl(cur) ? '' : ' hidden'}>這個單位沒有損益表，不會自動進損益</p></div>`;
   }
   function noPnl(code) {
@@ -329,36 +430,58 @@ export function mountSubmit(el, ctx) {
     const p = box && box.querySelector('[data-role="cost-pnl"]');
     if (p) p.hidden = !noPnl(sel.value);
   }
-  const addBtnHtml = () => `<div class="btn-row" data-role="add-entry-row"><button type="button" class="btn btn-secondary" data-act="add-entry">＋ 再加一筆</button><span class="field-hint">最多 ${MAX_ENTRIES} 筆，每筆拆成一張單</span></div>`;
+  const addBtnHtml = () => `<div class="btn-row" data-role="add-entry-row"><button type="button" class="btn btn-secondary" data-act="add-entry">＋ 再加一筆</button><span class="field-hint">最多 ${batchMax()} 筆，每筆拆成一張單</span></div>`;
+  /** 單位請款：能力旗標晚到時，把原本的類別下拉換成含自訂類別的那一套（跟個人代墊同一個元件） */
+  function applyCustomCat(root) {
+    if (!customOk() || root.querySelector('[data-role="cat-rm"]')) return;
+    const sel = root.querySelector('[data-field="category"]');
+    if (!sel) return;
+    const v = collect();
+    const held = root.querySelector('[data-role="cat-new"]');
+    if (held) held.remove();
+    sel.closest('.field').outerHTML = advCatField(v);
+    root.querySelector('[data-field="vendor_name"]').closest('.field').insertAdjacentHTML('beforebegin', advCatNewField(v));
+  }
   /** 可選單位讀到之後把欄位插進單筆表單（不重畫整張表單：照片、游標都留著）。沒得選＝一個字都不加 */
   function applyCost() {
     const root = formEl();
-    if (!root || type !== 'advance' || batch) return;
+    if (!root || KEEP_TYPES.indexOf(type) === -1 || batch) return;
+    if (type === 'unitpay') applyCustomCat(root);
     if (!costShown()) {
       if (pendingCost && cost && cost.state === 'ok' && !resub) {
         const note = el.querySelector('[data-role="draft-note"]');
-        if (note) note.textContent = '目前不能替別的單位代墊，這張會算在你自己的單位。';
+        if (note) note.textContent = type === 'unitpay' ? '目前單位請款只能算在自己的單位，這張會算在你自己的單位。' : '目前不能替別的單位代墊，這張會算在你自己的單位。';
         pendingCost = '';
+        costDropped = type === 'unitpay';
       }
-      return;
+    } else if (!root.querySelector('[data-role="cost-unit"]')) {
+      const desc = root.querySelector('[data-field="desc"]');
+      if (!desc) return;
+      desc.closest('.field').insertAdjacentHTML('beforebegin', costFieldHtml(pendingCost, 'f-cost', 'data-field="cost_unit"'));
+      pendingCost = '';
     }
-    if (root.querySelector('[data-role="cost-unit"]')) return;
-    const desc = root.querySelector('#f-desc');
-    if (!desc) return;
-    desc.closest('.field').insertAdjacentHTML('beforebegin', costFieldHtml(pendingCost, 'f-cost', 'data-field="cost_unit"'));
-    pendingCost = '';
-    if (canAddEntry()) root.insertAdjacentHTML('beforeend', addBtnHtml());
+    if (canAddEntry() && !root.querySelector('[data-role="add-entry-row"]')) root.insertAdjacentHTML('beforeend', addBtnHtml());
   }
-  async function loadCost() {
-    if (cost && cost.state !== 'fail') return;   // 誰能選由後端決定（系統帳號後端回 forbidden → 當成沒得選）
-    cost = { state: 'loading' };
+  async function loadCost(again) {
+    if (!again && cost && cost.state !== 'fail') return;   // 誰能選由後端決定（系統帳號後端回 forbidden → 當成沒得選）
+    const wasSure = !!(cost && cost.sure);
+    cost = { state: 'loading', sure: wasSure };
+    const seq = ++costSeq;
+    paintWait();
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => { if (alive && seq === costSeq) { cost.slow = true; paintWait(); } }, SLOW_MS);
     let r;
     try { r = await ctx.api.call('approvals', 'apvCostUnits', {}); } catch (e) { r = null; }
-    if (!alive) return;
+    if (!alive || seq !== costSeq) return;
+    clearTimeout(slowTimer);
     const d = r && r.ok && !r.dryrun && r.data && !r.data.dryRun ? r.data : null;
-    cost = d && d.own ? { state: 'ok', on: d.on === true, own: d.own, units: Array.isArray(d.units) ? d.units : [] } : { state: 'fail' };
-    if (type !== 'advance' || !formEl()) return;
-    if (batch) { syncBatch(); renderBatch(); } else applyCost();
+    cost = d && d.own ? { state: 'ok', on: d.on === true, own: d.own, units: Array.isArray(d.units) ? d.units : [], unitpay: d.unitpay && typeof d.unitpay === 'object' ? d.unitpay : null }
+      : { state: 'fail', sure: wasSure || !!(r && (r.dryrun || (r.data && r.data.dryRun) || NO_CAPS.indexOf(r.error) !== -1)) };
+    if (waiting) { if (capKnown()) showType(type); else paintWait(); return; }
+    if (KEEP_TYPES.indexOf(type) === -1 || !formEl()) return;
+    if (batch) { syncBatch(); renderBatch(); return; }
+    applyCost();
+    if (type === 'unitpay') scheduleRoute();   // 歸屬單位這時才定得下來，預告要跟著看那個單位的會計
   }
   /** 送出用的 cost_unit：欄位沒出現＝undefined（payload 不帶這個鍵）；有問題回 {error} */
   function costForPayload(v) {
@@ -366,22 +489,51 @@ export function mountSubmit(el, ctx) {
       if (isStaleCost(v.cost_unit)) return { error: '費用歸屬單位目前不在你負責的範圍，請重選' };
       return { value: v.cost_unit };
     }
+    if (type === 'unitpay' && unitCaps()) return { value: cost.own.unit };   // 沒有欄位可選＝自己單位，照樣講明是哪個單位
+    if (type === 'unitpay' && resub && priorCost) return { error: costWaitText() };   // 原單歸別的單位，不帶的話後端不收
     if (pendingCost && !resub && !(cost && cost.state === 'ok')) return { error: costWaitText() };
     return {};
   }
   const costWaitText = () => (cost && cost.state === 'loading' ? '正在讀取可選的費用歸屬單位，請稍等一下再送' : '讀不到可選的費用歸屬單位，請重新整理後再送（或清除草稿改算自己的單位）');
   /** 這次送的「別的單位」代碼；歸自己＝'' */
   const otherUnit = (code) => (code && cost && cost.own && code !== cost.own.unit ? code : '');
+  /** 單位請款這張實際算哪個「別的單位」（預告、確認框、核對回應都用它）：欄位選的；欄位還沒出現＝草稿帶回的或原單的 */
+  function unitCost(v) {
+    if (v.cost_unit !== undefined) return otherUnit(v.cost_unit);
+    const held = pendingCost || (resub && priorCost ? priorCost.unit : '');
+    return held && !(cost && cost.own && held === cost.own.unit) ? held : '';
+  }
+  /** 單位請款預告要帶的歸屬單位，跟送出帶的是同一個代碼（不然預告的會計跟實際的可能不同）；沒有旗標＝不帶 */
+  function unitCostExtra(v) {
+    const code = unitCost(v) || (unitCaps() ? cost.own.unit : '');
+    return code ? { cost_unit: code } : {};
+  }
+  /** 單位請款：回應記的歸屬單位跟這次送的（sent＝body.cost_unit）不同就回 {echo}，相同回 null。charge_unit＝後端實際存的；沒有（舊後端）就看 cost_unit */
+  function unitCostWrong(sent, r) {
+    const d = (r && r.data) || {};
+    const real = d.charge_unit && d.charge_unit.unit;
+    if (sent && real && real !== sent) return { echo: real };
+    const echo = d.cost_unit || '';
+    return otherUnit(echo) === otherUnit(sent) ? null : { echo };
+  }
+  /** 內容指紋：單位請款的自己單位代碼不算（改版前存的記號沒有這個鍵，不能因此當成改過內容） */
+  function printOf(t, body, subject) {
+    if (t !== 'unitpay' || !body.cost_unit || otherUnit(body.cost_unit)) return contentPrint(body, subject);
+    const b = { ...body };
+    delete b.cost_unit;
+    return contentPrint(b, subject);
+  }
   const unitName = (code) => {
-    if (!cost || !cost.own) return '';
+    const prior = priorCost && priorCost.unit === code ? unitLabel(priorCost) : '';
+    if (!cost || !cost.own) return prior;
     if (!code || code === cost.own.unit) return unitLabel(cost.own);
-    return unitLabel(cost.units.find((u) => u.unit === code)) || (priorCost && priorCost.unit === code ? unitLabel(priorCost) : code);
+    return unitLabel(cost.units.find((u) => u.unit === code)) || prior || code;
   };
 
   // ── 一次送多張：畫面 ────────────────────────────────
   function newPicker(cid) {
     let p = pickers.get(cid);
-    if (!p) { p = createPhotoPicker(ctx, { label: '拍收據／選照片', hint: PHOTO_HINT.advance, onChange: () => onPhotos(p) }); pickers.set(cid, p); }
+    if (!p) { p = createPhotoPicker(ctx, { label: type === 'unitpay' ? '拍單據／選照片' : '拍收據／選照片', hint: PHOTO_HINT[type], onChange: () => onPhotos(p) }); pickers.set(cid, p); }
     return p;
   }
   /** 補了欄位或照片：清掉「第 N 筆沒填好」的提示（只清還沒送過的那筆；後端退回的原因留著） */
@@ -425,19 +577,26 @@ export function mountSubmit(el, ctx) {
       ${e.status === 'unsure' && !e.sending ? '<p class="field-hint">內容不能改：重送時會先問系統上次有沒有收到，收到了不會多一張。</p>' : ''}${e.status === 'conflict' && !sending ? conflictActions(e) : ''}</section>`;
     }
     const k = e.client_id;
+    const isU = type === 'unitpay';
+    const full = customOk();   // 單位請款的後端不收自訂類別時：只有原本的類別，手上已是自訂的那一項照留
     const { saved, st } = advCatState_({ category: e.category, category_note: e.category_note });
-    const opt = (val, label) => `<option value="${esc(val)}"${st.sel === val ? ' selected' : ''}>${esc(label)}</option>`;
-    const cats = Object.keys(CATEGORY).map((c) => opt(c, CATEGORY[c])).concat(saved.map((n) => opt(CAT_SAVED + n, n)), [opt(CAT_NEW, '＋ 新增自訂類別')]).join('');
+    const opt = (val, label) => `<option value="${esc(val)}"${st.sel === val || (!full && val === CAT_NEW && isCustomSel(st.sel)) ? ' selected' : ''}>${esc(label)}</option>`;
+    const extra = full ? saved.map((n) => opt(CAT_SAVED + n, n)).concat([opt(CAT_NEW, '＋ 新增自訂類別')]) : isCustomSel(st.sel) ? [opt(CAT_NEW, st.note || '自訂類別')] : [];
+    const cats = Object.keys(CATEGORY).map((c) => opt(c, CATEGORY[c])).concat(extra).join('');
+    const showNote = st.sel === CAT_NEW || (!full && isCustomSel(st.sel));
+    const date = (name, id, label, val) => `<div class="field">${lab(`${id}-${k}`, label)}<input class="input" id="${id}-${esc(k)}" data-bf="${name}" type="date"${REQ} value="${esc(val)}"></div>`;
     return `${open}
       <div class="apv-row3">
         <div class="field">${lab(`e-amt-${k}`, '金額（元）')}<input class="input" id="e-amt-${esc(k)}" data-bf="amount" type="number" inputmode="numeric" step="1" min="1"${REQ} value="${esc(e.amount)}"></div>
-        <div class="field">${lab(`e-date-${k}`, '支出日')}<input class="input" id="e-date-${esc(k)}" data-bf="spend_date" type="date"${REQ} value="${esc(e.spend_date)}"></div>
+        ${date('spend_date', 'e-date', isU ? '費用日期' : '支出日', e.spend_date)}
+        ${isU ? date('pay_date', 'e-pdate', '希望付款日', e.pay_date) : ''}
         <div class="field">${lab(`e-cat-${k}`, '類別')}<select class="input" id="e-cat-${esc(k)}" data-bf="category"${REQ}>${cats}</select></div>
       </div>
-      <div class="field" data-bf-role="cat-new"${st.sel === CAT_NEW ? '' : ' hidden'}>${lab(`e-note-${k}`, `自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）`)}<input class="input" id="e-note-${esc(k)}" data-bf="category_note" autocomplete="off" value="${esc(st.note)}"></div>
+      <div class="field" data-bf-role="cat-new"${showNote ? '' : ' hidden'}>${lab(`e-note-${k}`, `自訂類別名稱（最多 ${CAT_NOTE_MAX} 字）`)}<input class="input" id="e-note-${esc(k)}" data-bf="category_note" autocomplete="off" value="${esc(st.note)}"></div>
+      ${isU ? `<div class="field">${lab(`e-vname-${k}`, '付款對象：廠商名稱')}<input class="input" id="e-vname-${esc(k)}" data-bf="vendor_name" maxlength="60" list="f-vname-list" autocomplete="off"${REQ} value="${esc(e.vendor_name || '')}"></div>` : ''}
       ${costShown() ? costFieldHtml(e.cost_unit, `e-cost-${esc(k)}`, 'data-bf="cost_unit"') : ''}
       <div class="field">${lab(`e-desc-${k}`, '說明')}<textarea class="input" id="e-desc-${esc(k)}" data-bf="desc" rows="2" maxlength="200"${REQ}>${esc(e.desc)}</textarea></div>
-      <div class="field">${grp('收據照片')}${e.prev_id ? photoAgainHtml(e.prev_id, !!(pickers.get(k) && pickers.get(k).count())) : ''}<div data-role="entry-photo"></div></div></section>`;
+      <div class="field">${grp(isU ? '單據照片' : '收據照片')}${e.prev_id ? photoAgainHtml(e.prev_id, !!(pickers.get(k) && pickers.get(k).count())) : ''}<div data-role="entry-photo"></div></div></section>`;
   }
   /** 把畫面上的欄位收回 batch（鎖住的那幾筆沒有欄位，不動） */
   function syncBatch() {
@@ -449,6 +608,7 @@ export function mountSubmit(el, ctx) {
       const g = (n) => { const x = row.querySelector(`[data-bf="${n}"]`); return x ? x.value : undefined; };
       e.amount = g('amount'); e.spend_date = g('spend_date'); e.category = g('category'); e.desc = g('desc');
       e.category_note = e.category === CAT_NEW ? (g('category_note') || '') : '';
+      if (type === 'unitpay') { e.pay_date = g('pay_date'); e.vendor_name = g('vendor_name'); }
       const cu = g('cost_unit');
       if (cu !== undefined) e.cost_unit = cost && cost.own && cu === cost.own.unit ? '' : cu;
     });
@@ -479,9 +639,12 @@ export function mountSubmit(el, ctx) {
   function renderBatch() {
     const root = formEl();
     if (!root || !batch) return;
-    root.innerHTML = `<p class="apv-intro">${type === 'unitpay' ? '請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。' : '你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。每一筆拆成一張單，各自簽核。'}</p>
+    const intro = type === 'unitpay' ? `請公司直接付錢給廠商。簽完後財務部依廠商帳戶匯款。${batch.length > 1 ? '每一筆拆成一張單，各自簽核。' : ''}` : '你先墊了錢，請公司還給你。下個月 10 號會將代墊款項撥款到個人帳戶。每一筆拆成一張單，各自簽核。';
+    const vendors = type === 'unitpay' ? `<datalist id="f-vname-list" data-role="vendor-list">${(vendorNames || []).map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>` : '';
+    root.innerHTML = `<p class="apv-intro">${intro}</p>${vendors}
       <div class="stack" data-role="entries">${batch.map(entryHtml).join('')}</div>
-      ${canAddEntry() && batch.length < MAX_ENTRIES && !sending && pendingOf(batch).length ? addBtnHtml() : ''}`;
+      ${canAddEntry() && batch.length < batchMax() && !sending && pendingOf(batch).length ? addBtnHtml() : ''}`;
+    if (vendors) loadVendorNames();
     batch.forEach((e) => {
       const slot = root.querySelector(`[data-role="adv-entry"][data-cid="${e.client_id}"] [data-role="entry-photo"]`);
       if (slot) slot.appendChild(newPicker(e.client_id).el);
@@ -498,7 +661,7 @@ export function mountSubmit(el, ctx) {
       held = null;   // 快照改由 batch 保管
       const kept = singleUnsure ? singleSentForm : null;   // 未確認的那筆鎖住時保留送出當時的內容與照片
       const v = kept || collect();
-      const first = newEntry(clientId, { ...v, cost_unit: otherUnit(v.cost_unit) });
+      const first = (type === 'unitpay' ? unitEntry : newEntry)(clientId, { ...v, cost_unit: otherUnit(v.cost_unit) });
       if (singleUnsure) {
         first.status = 'unsure';
         first.msg = `不確定有沒有送出（連線逾時或中斷）${kept && JSON.stringify(collect()) !== JSON.stringify(kept) ? '；這一筆保留當時送出的內容' : ''}`;
@@ -512,8 +675,8 @@ export function mountSubmit(el, ctx) {
       const msg = el.querySelector('[data-role="send-msg"]');
       if (msg) msg.textContent = '';
     } else syncBatch();
-    if (batch.length >= MAX_ENTRIES) return;
-    const e = newEntry(newClientId(), { spend_date: today() });
+    if (batch.length >= batchMax()) return;
+    const e = type === 'unitpay' ? unitEntry(newClientId(), {}) : newEntry(newClientId(), { spend_date: today() });
     batch.push(e);
     resetRoute();
     renderBatch();
@@ -539,7 +702,7 @@ export function mountSubmit(el, ctx) {
     syncBatch();
     const e = batch.find((x) => x.client_id === cid && x.status === 'conflict');
     if (!e) return;
-    clearUnsure(store(), userId, type, cid);
+    clearUnsure(store(), userId, keyType(type), cid);
     renewEntry(e, newClientId());
     const p = pickers.get(cid);
     if (p) { p.destroy(); pickers.delete(cid); }   // 原照片已綁在原單，不能沿用
@@ -553,11 +716,11 @@ export function mountSubmit(el, ctx) {
     const i = my.indexOf(e);
     if (!alive || batch !== my || i === -1) return;
     syncBatch();
-    clearUnsure(store(), userId, type, cid);
+    clearUnsure(store(), userId, keyType(type), cid);
     my.splice(i, 1);
     const p = pickers.get(cid);
     if (p) { p.destroy(); pickers.delete(cid); }
-    if (!my.length) { clearDraft(store(), userId, type); showType(type); return; }
+    if (!my.length) { clearDraft(store(), userId, keyType(type)); showType(type); return; }
     afterResolve();
   }
   /** 衝突處理完：只剩一筆可改的回單筆畫面；沒有還沒了結的就清草稿 */
@@ -610,6 +773,7 @@ export function mountSubmit(el, ctx) {
   }
   const PHOTO_HINT = { expense: '至少 1 張', advance: '至少 1 張', unitpay: '至少 1 張', personnel: '至少 1 張' };   // 張數上限由照片挑選器自己寫
   function renderForm(v, keepPhotos) {
+    paintOld();   // 每一種表單畫面都經過這裡（含草稿恢復成單張、多張）
     const keep = keepPhotos && picker ? picker.ids().map((id) => ({ id })) : (v.__files || []);
     teardownWidgets();
     const root = formEl();
@@ -633,7 +797,7 @@ export function mountSubmit(el, ctx) {
     }
     const cv = root.querySelector('[data-role="sign-pad"]');
     if (cv) pad = ctx.ui.signaturePad(cv);
-    if (type === 'advance') { pendingCost = v.cost_unit || ''; applyCost(); }
+    if (KEEP_TYPES.indexOf(type) !== -1) { pendingCost = v.cost_unit || ''; applyCost(); }
     updateTotals();
     scheduleRoute();   // 草稿帶回來的金額、人事異動預設的種類也要預告誰要簽
   }
@@ -673,24 +837,40 @@ export function mountSubmit(el, ctx) {
     paintRoute();
   }
   function showType(newType) {
+    const wait = newType === 'unitpay' && !resub && !capKnown();
+    if (wait) {   // 換到等待畫面前，上一個單種最後幾秒打的字先存起來
+      if (dirty && DRAFT_TYPES.indexOf(type) !== -1) writeDraft();
+      clearTimeout(saveTimer);
+      dirty = false;
+    }
+    waiting = wait;
     type = newType;
     screen++;
     clientId = newClientId();
-    // 上一次沒問到結果的那一筆：沿用它的 client_id（後端收過就回原單，沒收過照常建單）
-    const mark = resub ? null : loadUnsure(store(), userId, type);
-    if (mark) clientId = mark.cid;
-    carriedId = mark ? mark.cid : '';
+    carriedId = '';
     batch = null;
     held = null;
     pendingCost = '';
+    costDropped = false;
     singleUnsure = false;
     singlePrevId = '';
     resetRoute();
+    if (waiting) {
+      draw();
+      ['[data-act="send"]', '[data-act="preview"]'].forEach((x) => el.querySelector(x).setAttribute('disabled', ''));
+      el.querySelector('[data-act="clear-draft"]').remove();
+      paintWait();
+      return;
+    }
+    // 上一次沒問到結果的那一筆：沿用它的 client_id（後端收過就回原單，沒收過照常建單）
+    const mark = resub ? null : loadUnsure(store(), userId, keyType(type));
+    if (mark) clientId = mark.cid;
+    carriedId = mark ? mark.cid : '';
     draw();
     let v = {};
     const note = el.querySelector('[data-role="draft-note"]');
     if (!resub && DRAFT_TYPES.indexOf(type) !== -1) {
-      const d = loadDraft(store(), userId, type);
+      const d = loadDraft(store(), userId, keyType(type));
       const many = KEEP_TYPES.indexOf(type) !== -1 ? fromDraft(d) : null;
       if (many) {
         batch = many;
@@ -709,16 +889,16 @@ export function mountSubmit(el, ctx) {
   // ── 結果不明的記號 ──────────────────────────────────
   /** 送出前記下「這個 client_id 在等結果」。回 {marked: 之前就在等, changed: 這次內容跟那次不同} */
   function markSending(t, cid, print) {
-    const m = loadUnsure(store(), userId, t, cid);
+    const m = loadUnsure(store(), userId, keyType(t), cid);
     const marked = !!(m && m.cid === cid);
     const changed = marked && m.fp !== print;
-    saveUnsure(store(), userId, t, cid, changed ? '*' : print);
+    saveUnsure(store(), userId, keyType(t), cid, changed ? '*' : print);
     return { marked, changed };
   }
   /** 使用者看得到結果時才呼叫：確定送出、確定沒收到才清記號；衝突、不確定留著 */
   function settleMark(t, cid, r, marked) {
     const k = classify(r, marked);
-    if (k === 'sent' || k === 'failed' || (!marked && (k === 'auth' || k === 'dryrun' || NEVER_SENT.indexOf(r && r.error) !== -1))) clearUnsure(store(), userId, t, cid);
+    if (k === 'sent' || k === 'failed' || (!marked && (k === 'auth' || k === 'dryrun' || NEVER_SENT.indexOf(r && r.error) !== -1))) clearUnsure(store(), userId, keyType(t), cid);
   }
 
   // ── 驗證與組 payload ────────────────────────────────
@@ -768,17 +948,17 @@ export function mountSubmit(el, ctx) {
       if (isU && !(v.vendor_name || '').trim()) return warn('請填廠商名稱');
       if (!v.desc.trim()) return warn('請填說明');
       if (!files.length) return warn(isU ? '單位請款至少要附一張單據照片' : '個人代墊至少要附一張收據照片');
-      let cat = { category: v.category };
-      if (!isU) { cat = resolveAdvCat(v.category, v.category_note); if (cat.error) return warn(cat.error); }   // 自訂類別：category 送 other、名稱放 category_note；自訂內部值不會送到後端
-      else if (!Object.prototype.hasOwnProperty.call(CATEGORY, v.category)) return warn('請選類別');
+      if (isU && isCustomSel(v.category) && !customOk()) return warn(customWhy());
+      const cat = resolveAdvCat(v.category, v.category_note);   // 自訂類別：category 送 other、名稱放 category_note；自訂內部值不會送到後端
+      if (cat.error) return warn(cat.error);
       const b = { ...cat, amount: toNum(v.amount), desc: v.desc.trim() };
       if (isU) { b.pay_date = v.pay_date; b.vendor_name = v.vendor_name.trim().replace(/\s+/g, ' '); b.spend_date = v.spend_date; } else b.spend_date = v.spend_date;
-      if (!isU) {
-        const cu = costForPayload(v);
-        if (cu.error) return warn(cu.error);
-        if (cu.value !== undefined) b.cost_unit = cu.value;
-      }
-      return { amount: b.amount, payload: { body: b, files }, previewExtra: { amount: b.amount } };
+      const cu = costForPayload(v);
+      if (cu.error) return warn(cu.error);
+      if (noAcct(cu.value)) return warn(noAcctText(cu.value));
+      if (cu.value !== undefined) b.cost_unit = cu.value;
+      const other = isU ? unitCost(v) : '';
+      return { amount: b.amount, cost: other, payload: { body: b, files }, previewExtra: { amount: b.amount, ...(isU ? unitCostExtra(v) : {}) } };
     }
     // personnel
     const kind = v.kind || 'leave';
@@ -827,7 +1007,7 @@ export function mountSubmit(el, ctx) {
     const box = el.querySelector('[data-role="route-body"]');
     if (!box) return;
     if (batch) {
-      box.innerHTML = `<p class="apv-route-note" data-role="route-note">${type === 'unitpay' ? '按送出後會列出誰要簽。' : '每一筆拆成一張單，各自依金額簽核；按送出後會逐筆列出誰要簽。'}</p>`;
+      box.innerHTML = `<p class="apv-route-note" data-role="route-note">${type !== 'unitpay' ? '每一筆拆成一張單，各自依金額簽核；按送出後會逐筆列出誰要簽。' : batch.length > 1 ? '每一筆拆成一張單，各自簽核；按送出後會逐筆列出誰要簽。' : '按送出後會列出誰要簽。'}</p>`;
       return;
     }
     const html = routeBodyHtml(type, route, esc);
@@ -841,8 +1021,9 @@ export function mountSubmit(el, ctx) {
     const v = collect();
     if (type === 'advance' || type === 'unitpay' || type === 'expense') {
       const amount = toNum(v.amount);
-      if (Number.isInteger(amount) && amount >= 1) return { amount };
-      return type === 'unitpay' && !routeNoAmountOff ? {} : null;   // {}＝不帶金額問固定三關
+      const cu = type === 'unitpay' ? unitCostExtra(v) : {};   // 單位請款：第 2 關是這個單位的會計
+      if (Number.isInteger(amount) && amount >= 1) return { amount, ...cu };
+      return type === 'unitpay' && !routeNoAmountOff ? cu : null;   // 不帶金額問固定三關
     }
     if (type === 'purchase') {
       const items = v.items.filter((it) => it.name || it.qty !== '' || it.price !== '' || it.unit);
@@ -883,7 +1064,8 @@ export function mountSubmit(el, ctx) {
       const got = !!(r && r.ok && r.data && !r.dryrun);
       const fixed = got && !!r.data.unitpay;
       if ((got && !fixed) || (probe && r && !r.ok && r.error === 'bad_amount')) routeNoAmountOff = true;
-      if (probe && !fixed) { route = { kind: 'idle' }; paintRoute(); return; }
+      const refused = !!(extra.cost_unit && r && !r.ok && r.error === 'bad_request');   // 選的歸屬單位不收：原因要看得到
+      if (probe && !fixed && !refused) { route = { kind: 'idle' }; paintRoute(); return; }
     }
     if (!r || !r.ok || !r.data || r.dryrun) { route = { kind: 'error', msg: r && !r.dryrun && !r.ok ? errText(r) : '' }; paintRoute(); return; }
     if (myType === 'advance' && !isMatrixRoute(r.data)) { routeMatrixOff = true; route = { kind: 'off' }; paintRoute(); return; }
@@ -912,6 +1094,7 @@ export function mountSubmit(el, ctx) {
   function planBatch() {
     syncBatch();
     const items = [];
+    const withCost = type === 'unitpay' ? !!unitCaps() : costShown();   // 單位請款有旗標就一律講明歸屬單位
     for (let i = 0; i < batch.length; i++) {
       const e = batch[i];
       if (e.status === 'sent' || e.status === 'warn' || e.status === 'conflict') continue;
@@ -920,8 +1103,10 @@ export function mountSubmit(el, ctx) {
       if (p && p.busy()) return bad('照片還在上傳，請稍等');
       if (e.cost_unit && !(cost && cost.state === 'ok')) return bad(costWaitText());
       if (isEditable(e) && costShown() && isStaleCost(e.cost_unit)) return bad('費用歸屬單位目前不在你負責的範圍，請重選');
+      if (isEditable(e) && costShown() && noAcct(e.cost_unit)) return bad(noAcctText(e.cost_unit));
+      if (type === 'unitpay' && isEditable(e) && isCustomSel(e.category) && !customOk()) return bad(customWhy());
       const files = p ? p.ids() : [];
-      const r = entryBody(e, { type, fileCount: files.length, withCost: costShown(), own: costShown() ? cost.own.unit : '' });
+      const r = entryBody(e, { type, fileCount: files.length, withCost, own: withCost ? cost.own.unit : '' });
       if (r.error) return bad(r.error);
       items.push({ e, body: r.body, files, no: i + 1 });
     }
@@ -941,17 +1126,25 @@ export function mountSubmit(el, ctx) {
   async function batchRouteHtml(items) {
     const cache = new Map();
     const lines = [];
+    const isU = type === 'unitpay';
     for (const it of items) {
       const amount = it.body.amount;
-      let pv = cache.get(amount);
-      if (!pv) { pv = await previewRoute({ amount }); cache.set(amount, pv); }
+      const other = (isU && it.body.cost_unit) || '';
+      const key = `${amount}|${other}`;
+      let pv = cache.get(key);
+      if (!pv) { pv = await previewRoute({ amount, ...(other ? { cost_unit: other } : {}) }); cache.set(key, pv); }
       if (!alive) return {};
-      if (!pv || !pv.ok || !pv.data) return { error: errText(pv) };
-      const who = ((pv.data.steps) || []).map((s) => stepView(s, pv.data)).filter((s) => s.cls !== 'is-skip').map((s) => `${s.title}${s.note ? `（${s.note}）` : ''}`);
-      const unit = costShown() ? unitName(it.body.cost_unit) : '';
-      lines.push(`<li data-role="confirm-entry"><b>${batch && batch.length === 1 ? '' : `第 ${it.no} 筆｜`}${unit ? `${esc(unit)}｜` : ''}NT$ ${esc(money(amount))}</b><br>簽核：${esc(who.concat(['財務部匯款']).join(' → '))}${it.e.status === 'unsure' ? '<br><span class="field-hint">上次不確定有沒有送出，這次先確認有沒有收到。</span>' : ''}</li>`);
+      // 單位請款結果不明的那筆：歸屬單位現在查不了路線（開關關了）也要能用原 client_id 再問
+      const blind = isU && it.e.status === 'unsure' && pv && !pv.ok && pv.error === 'bad_request';
+      // 單位請款的預告被拒（例如歸屬單位剛好沒了會計）：指出是哪一張、後端訊息原文
+      if (!blind && (!pv || !pv.ok || !pv.data)) return isU && items.length > 1 ? { error: `第 ${it.no} 筆：${errText(pv)}`, cid: it.e.client_id } : { error: errText(pv) };
+      const who = blind ? [] : ((pv.data.steps) || []).filter((s) => stepView(s, pv.data).cls !== 'is-skip' || s.gate === 'unit_acct')
+        .map((s) => stepView(s, pv.data)).map((s) => `${s.title}${s.note ? `（${s.note}）` : ''}`);
+      const unit = costShown() || (isU && otherUnit(it.body.cost_unit)) ? unitName(it.body.cost_unit) : '';
+      const vendor = isU ? `${esc(it.body.vendor_name)}｜` : '';
+      lines.push(`<li data-role="confirm-entry"><b>${batch && batch.length === 1 ? '' : `第 ${it.no} 筆｜`}${unit ? `${esc(unit)}｜` : ''}${vendor}NT$ ${esc(money(amount))}</b><br>簽核：${esc(blind ? '目前查不到簽核路線' : who.concat(['財務部匯款']).join(' → '))}${it.e.status === 'unsure' ? '<br><span class="field-hint">上次不確定有沒有送出，這次先確認有沒有收到。</span>' : ''}</li>`);
     }
-    const off = !costShown() && items.some((it) => it.e.cost_unit && it.e.status !== 'unsure') ? '<p data-role="confirm-off">目前不能替別的單位代墊，這幾張都算在你自己的單位。</p>' : '';
+    const off = !costShown() && items.some((it) => it.e.cost_unit && it.e.status !== 'unsure') ? `<p data-role="confirm-off">${isU ? '目前單位請款只能算在自己的單位' : '目前不能替別的單位代墊'}，這幾張都算在你自己的單位。</p>` : '';
     const split = batch && batch.length === 1 ? '' : `<p data-role="confirm-split">會拆成 ${items.length} 張單，各自簽核。</p>`;
     return { html: `${split}${off}<ul class="apv-confirm-list">${lines.join('')}</ul>` };
   }
@@ -961,28 +1154,32 @@ export function mountSubmit(el, ctx) {
     if (plan.error) { showPlanError(plan); return; }
     const r = await batchRouteHtml(plan.items);
     if (!alive || (!r.html && !r.error)) return;
+    if (r.cid) { showPlanError(r); return; }
     if (r.error) { ctx.ui.toast(r.error, 'danger'); return; }
     await ctx.ui.dialog({ title: '簽核路線', body: domOf(r.html), actions: [{ label: '知道了', value: null, variant: 'primary' }] });
   }
   /** 狀態一變就存草稿、重畫；畫面已經離開（或換了單種）就只改草稿裡那一筆 */
   function onEntryChange(my, e, myType) {
     if (alive && batch === my && type === myType) {
-      if (openOf(my).length) saveDraft(store(), userId, myType, draftOf(my));
-      else clearDraft(store(), userId, myType);
+      if (openOf(my).length) saveDraft(store(), userId, keyType(myType), draftOf(my));
+      else clearDraft(store(), userId, keyType(myType));
       renderBatch();
       const btn = el.querySelector('[data-role="send-btn"]');
       if (btn && sending) btn.textContent = my.length === 1 ? '送出中…' : `送出中 ${my.filter((x) => x.status === 'sent' || x.status === 'warn').length}／${my.length}…`;
-      if (!e.sending && (e.status === 'sent' || e.status === 'warn' || e.status === 'failed')) clearUnsure(store(), userId, myType, e.client_id);
-    } else if (patchStored(myType, e) && !e.sending && (e.status === 'sent' || e.status === 'warn' || e.status === 'failed')) clearUnsure(store(), userId, myType, e.client_id);
+      if (!e.sending && (e.status === 'sent' || e.status === 'warn' || e.status === 'failed')) clearUnsure(store(), userId, keyType(myType), e.client_id);
+    } else {
+      if (patchStored(myType, e) && !e.sending && (e.status === 'sent' || e.status === 'warn' || e.status === 'failed')) clearUnsure(store(), userId, keyType(myType), e.client_id);
+      if (myType === 'unitpay' && e.status === 'warn' && !e.sending) ctx.ui.toast(e.msg, 'danger');   // 人已經離開畫面：歸屬單位記錯還是要講
+    }
     if ((e.status === 'sent' || e.status === 'warn') && e.category === CAT_NEW) rememberAdvCat(store(), userId, resolveAdvCat(e.category, e.category_note).category_note);
   }
   /** 畫面已經不是送出當時那一張：只改草稿裡那一筆。回「草稿裡原本有沒有這一筆」（登出清過草稿就沒有，記號要留著） */
   function patchStored(t, e) {
-    const d = loadDraft(store(), userId, t);
+    const d = loadDraft(store(), userId, keyType(t));
     const had = (fromDraft(d) || []).some((x) => x.client_id === e.client_id);
     const next = patchDraft(d, e);
-    if (next) saveDraft(store(), userId, t, next);
-    else clearDraft(store(), userId, t);
+    if (next) saveDraft(store(), userId, keyType(t), next);
+    else clearDraft(store(), userId, keyType(t));
     return had;
   }
   async function sendBatch() {
@@ -1002,8 +1199,9 @@ export function mountSubmit(el, ctx) {
     try {
       const r = await batchRouteHtml(plan.items);
       if (!alive || batch !== my) return;
+      if (r.cid) { showPlanError(r); return; }
       if (r.error) { msg.textContent = r.error; ctx.ui.toast(r.error, 'danger'); return; }
-      const go = await ctx.ui.dialog({ title: my.length === 1 ? `確認送出${TYPE_LABEL[myType]}？` : `確認送出 ${plan.items.length} 筆${TYPE_LABEL[myType]}？`, body: domOf(r.html),
+      const go = await ctx.ui.dialog({ title: my.length === 1 ? `確認送出${TYPE_LABEL[myType]}？` : `確認送出 ${plan.items.length} 筆${TYPE_LABEL[myType]}？`, body: domOf(oldConfirmLine() + r.html),
         actions: [{ label: '再檢查', value: null, variant: 'secondary' }, { label: '確定送出', value: 'ok', variant: 'primary' }] });
       if (go !== 'ok' || !alive || batch !== my) return;
       clearTimeout(saveTimer);
@@ -1012,9 +1210,15 @@ export function mountSubmit(el, ctx) {
       const btn = el.querySelector('[data-role="send-btn"]');
       btn.disabled = true;
       stop = (await runBatch(my, {
-        send: (e) => { markSending(myType, e.client_id, contentPrint(by.get(e).body)); return ctx.api.call('approvals', 'apvSubmit', payloadOf(e, by.get(e).body, by.get(e).files, myType)); },
+        send: (e) => {
+          markSending(myType, e.client_id, printOf(myType, by.get(e).body));
+          // 單位請款一次多張：每張申報這次共幾張、這是第幾張（照清單位置，重送不變）
+          const many = myType === 'unitpay' && my.length > 1 ? { batch: { n: my.length, i: my.indexOf(e) + 1 } } : {};
+          return ctx.api.call('approvals', 'apvSubmit', { ...payloadOf(e, by.get(e).body, by.get(e).files, myType), ...many });
+        },
         chosenOf: (e) => otherUnit(by.get(e).body.cost_unit),
         echoOf: (code) => (cost && cost.own && code === cost.own.unit ? '' : code),
+        ...(myType === 'unitpay' ? { costWrong: (e, r) => unitCostWrong(by.get(e).body.cost_unit, r) } : {}),
         filesOf: (e) => by.get(e).files,
         onChange: (e) => onEntryChange(my, e, myType),
         isAlive: () => alive && batch === my && type === myType
@@ -1034,13 +1238,13 @@ export function mountSubmit(el, ctx) {
       }
     }
     if (!alive || batch !== my) return;
-    if (stop === 'dryrun') { my.forEach((e) => { if (e.status === 'new') clearUnsure(store(), userId, myType, e.client_id); }); ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
+    if (stop === 'dryrun') { my.forEach((e) => { if (e.status === 'new') clearUnsure(store(), userId, keyType(myType), e.client_id); }); ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
     const left = pendingOf(my).length;
     const warns = my.filter((e) => e.status === 'warn');
     const clashes = my.filter((e) => e.status === 'conflict').length;
     const gones = my.filter((e) => e.status === 'conflict' && GONE_STATUS.indexOf(e.was) !== -1);
     if (!left && !warns.length && !clashes) {
-      clearDraft(store(), userId, myType);
+      clearDraft(store(), userId, keyType(myType));
       ctx.ui.toast(`已送出 ${my.length} 張單`, 'ok');
       ctx.nav('mine', {});
       return;
@@ -1099,12 +1303,12 @@ export function mountSubmit(el, ctx) {
     const pick = await ctx.ui.dialog(conflictDialog(id, status, carriedId === clientId));
     if (!alive) return;
     if (pick === 'see') {   // 他已經知道原單在哪：下一次是新的一筆。個人代墊、單位請款的草稿留著那一筆
-      clearUnsure(store(), userId, type, clientId);
+      clearUnsure(store(), userId, keyType(type), clientId);
       ctx.nav('mine', {});
       return;
     }
     if (pick !== 'new' && pick !== 'drop') return;
-    clearUnsure(store(), userId, type, clientId);
+    clearUnsure(store(), userId, keyType(type), clientId);
     dropUnsureNote();
     held = null;
     clientId = newClientId();
@@ -1119,12 +1323,13 @@ export function mountSubmit(el, ctx) {
     }
     clearTimeout(saveTimer);
     dirty = false;
-    clearDraft(store(), userId, type);
+    clearDraft(store(), userId, keyType(type));
     ctx.nav('mine', {});
   }
 
   async function onSend() {
-    if (sending) return;
+    if (sending || waiting) return;
+    paintOld();
     if (batch) { sendBatch(); return; }
     const msg = el.querySelector('[data-role="send-msg"]');
     msg.textContent = '';
@@ -1137,11 +1342,14 @@ export function mountSubmit(el, ctx) {
     try {
       const pv = b.route ? { ok: true, data: b.route } : await previewRoute(b.previewExtra);   // 差旅單的路線跟著試算一起回來
       if (!alive) return;
-      if (!pv || !pv.ok) { msg.textContent = errText(pv); ctx.ui.toast(errText(pv), 'danger'); return; }
+      // 單位請款退回再送、沿用原單的歸屬單位：預告不收（例如開關關了）不代表不能再送，照送、收不收由後端決定
+      const blind = type === 'unitpay' && !!resub && !!b.cost && !!priorCost && b.payload.body.cost_unit === priorCost.unit && !noAcct(b.cost) && !!pv && !pv.ok && pv.error === 'bad_request' && !(pv.data && pv.data.reason === 'unit_no_acct');
+      if (!blind && (!pv || !pv.ok)) { msg.textContent = errText(pv); ctx.ui.toast(errText(pv), 'danger'); return; }
       const amountLine = b.amount !== undefined ? `<p>金額 NT$ ${esc(money(b.amount))}</p>` : '';
-      const other = type === 'advance' ? otherUnit(b.payload.body.cost_unit) : '';
-      const costLine = other ? `<p data-role="confirm-cost">費用歸屬單位：${esc(unitName(other))}</p>` : '';
-      const go = await ctx.ui.dialog({ title: `確認送出${TYPE_LABEL[type]}？`, body: domOf(`${amountLine}${costLine}${routeText(pv.data)}`),
+      const other = type === 'advance' ? otherUnit(b.payload.body.cost_unit) : b.cost || '';
+      const costLine = other ? `<p data-role="confirm-cost">費用歸屬單位：${esc(unitName(other))}</p>`
+        : type === 'unitpay' && costDropped ? '<p data-role="confirm-off">目前單位請款只能算在自己的單位，這張算在你自己的單位。</p>' : '';
+      const go = await ctx.ui.dialog({ title: `確認送出${TYPE_LABEL[type]}？`, body: domOf(`${oldConfirmLine()}${amountLine}${costLine}${blind ? `<p data-role="confirm-noroute">目前查不到簽核路線（${esc(errText(pv))}）。這張維持原單的費用歸屬單位。</p>` : routeText(pv.data)}`),
         actions: [{ label: '再檢查', value: null, variant: 'secondary' }, { label: '確定送出', value: 'ok', variant: 'primary' }] });
       if (go !== 'ok' || !alive || type !== sentType || clientId !== sentId) return;
       const body = b.payload.body;
@@ -1155,14 +1363,14 @@ export function mountSubmit(el, ctx) {
         files = files.concat([up.id]);
       }
       const wasUnsure = singleUnsure;
-      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, contentPrint(body, b.payload.subject));
+      const mark = resub ? { marked: false, changed: false } : markSending(sentType, sentId, printOf(sentType, body, b.payload.subject));
       let sent = null;
       if (keep) {   // 送出前就記下 client_id 與快照：等回應時頁面被關掉、切走，回來仍是「不確定」
         sent = pendingEntry(sentType, sentId, sentForm, files, singlePrevId);
         if (!wasUnsure || !held) held = sent;   // 之前就不確定的：問到結果前留著原本那份
         clearTimeout(saveTimer);
         dirty = false;
-        saveDraft(store(), userId, sentType, draftOf([held]));
+        saveDraft(store(), userId, keyType(sentType), draftOf([held]));
       }
       ctx.ui.loading(true);
       let r;
@@ -1175,7 +1383,7 @@ export function mountSubmit(el, ctx) {
         r = { ok: false, error: (e && e.message) || '網路連線失敗' };
       } finally { ctx.ui.loading(false); }
       // sending 要先放掉：切走再切回的鎖住畫面在收尾時重畫，衝突的按鈕只在沒有送出中時出現
-      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked); return; }
+      if (keep && !(alive && type === sentType && clientId === sentId && !batch)) { sending = false; settleAway(sentType, sent, r, wasUnsure, mark.marked, body.cost_unit); return; }
       if (!alive) return;   // 他沒看到結果：記號留著，下次用同一個 client_id 問
       const data = (r && r.data) || {};
       const saved = !resub && r && r.ok && !r.dryrun;
@@ -1209,15 +1417,18 @@ export function mountSubmit(el, ctx) {
       if (r.dryrun) { if (keep) writeDraft(); ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
       clearTimeout(saveTimer);
       dirty = false;      // 送成功了：不要讓還沒到期的存草稿計時器或離開時的補存把草稿寫回去
-      clearDraft(store(), userId, sentType);
-      if (type === 'advance' && body.category_note) rememberAdvCat(store(), userId, body.category_note);   // 下次直接列在下拉；寫不進去也不影響送單
+      // 單位請款「改完再送」成功：有能力旗標（或還不知道）時不清草稿，那是另一筆還沒送的新單
+      if (!(resub && sentType === 'unitpay' && (unitCaps() || !capKnown()))) clearDraft(store(), userId, keyType(sentType));
+      if (KEEP_TYPES.indexOf(type) !== -1 && body.category_note) rememberAdvCat(store(), userId, body.category_note);   // 下次直接列在下拉；寫不進去也不影響送單
       clientId = newClientId();
       singleUnsure = false;
       singlePrevId = '';
       dropUnsureNote();
       const echo = (r.data && r.data.cost_unit) || '';
-      if (type === 'advance' && 'cost_unit' in body && echo !== other) {   // 含「改回自己、回應卻記別家」
-        await warnNoCost((r.data && r.data.id) || (resub && resub.id), echo);
+      // 單位請款一律核對；個人代墊照舊（含「改回自己、回應卻記別家」）
+      const wrong = type === 'unitpay' ? unitCostWrong(body.cost_unit, r) : type === 'advance' && 'cost_unit' in body && echo !== other ? { echo } : null;
+      if (wrong) {
+        await warnNoCost((r.data && r.data.id) || (resub && resub.id), wrong.echo);
         if (!alive) return;
       } else ctx.ui.toast(`已送出${r.data && r.data.id ? `，單號 ${r.data.id}` : ''}${data.existing && sentType !== 'advance' ? '（上次就收到了，沒有多開一張）' : ''}`, 'ok');   // 個人代墊提示照舊
       ctx.nav('mine', {});
@@ -1229,7 +1440,7 @@ export function mountSubmit(el, ctx) {
     if (r && r.ok && !unsent) {
       settleMark(t, cid, r, marked);
       if (r.dryrun) { ctx.ui.toast('試跑模式，未真的送出', 'info'); return; }
-      clearDraft(store(), userId, t);
+      clearDraft(store(), userId, keyType(t));
       ctx.ui.toast(`已送出${data.id ? `，單號 ${data.id}` : ''}`, 'ok');
       if (type === t && clientId === cid) showType(t);   // 切走又切回、畫面還掛著那個 client_id：重新帶入（同 settleAway）
       return;
@@ -1239,8 +1450,8 @@ export function mountSubmit(el, ctx) {
     ctx.ui.toast(text, 'danger');
   }
   /** 單張的回應回來時，畫面已經離開或換了單種：只照結果改那一單種的草稿；正停在那一單種就重新帶入 */
-  function settleAway(t, sent, r, wasUnsure, marked) {
-    const list = fromDraft(loadDraft(store(), userId, t));
+  function settleAway(t, sent, r, wasUnsure, marked, sentCost) {
+    const list = fromDraft(loadDraft(store(), userId, keyType(t)));
     if (!list || !list.some((x) => x.client_id === sent.client_id)) return;   // 已經放棄、另有結果、或登出清掉了草稿（記號留著）
     const was = (r && r.data && r.data.status) || '';
     const gone = !!(r && r.ok && !r.dryrun) && GONE_STATUS.indexOf(was) !== -1;
@@ -1248,11 +1459,16 @@ export function mountSubmit(el, ctx) {
     if (!gone) settleMark(t, sent.client_id, r, marked);
     if (kind === 'unsure' || (kind === 'auth' && wasUnsure)) return;   // 草稿本來就是「不確定」
     const id = (r && r.data && r.data.id) || '';
-    const status = kind === 'auth' ? 'failed' : kind;
+    let status = kind === 'auth' ? 'failed' : kind;
+    // 單位請款：回應記的歸屬單位跟送出當下選的不一樣 → 不能只顯示已送出
+    const wrongCost = t === 'unitpay' && status === 'sent' ? unitCostWrong(sentCost, r) : null;
+    if (wrongCost) status = 'warn';
     if (status === 'conflict' && was) sent.was = was;
-    patchStored(t, Object.assign(sent, { status, id, msg: gone ? goneText(id, was) : status === 'conflict' ? conflictText(id) : status === 'failed' ? errText(r) : '' }));
-    if (status === 'sent' && t === 'advance' && sent.category === CAT_NEW) rememberAdvCat(store(), userId, resolveAdvCat(sent.category, sent.category_note).category_note);
+    patchStored(t, Object.assign(sent, { status, id, msg: gone ? goneText(id, was) : status === 'conflict' ? conflictText(id) : status === 'failed' ? errText(r) : wrongCost ? warnText(id, wrongCost.echo) : '' }));
+    if ((status === 'sent' || status === 'warn') && sent.category === CAT_NEW) rememberAdvCat(store(), userId, resolveAdvCat(sent.category, sent.category_note).category_note);
+    if (wrongCost) ctx.ui.toast(sent.msg, 'danger');   // 整個送單畫面離開了也要講
     if (!alive) return;
+    if (wrongCost) { if (type === t) showType(t); return; }
     if (status === 'sent') ctx.ui.toast(`已送出${id ? `，單號 ${id}` : ''}`, 'ok');
     else ctx.ui.toast(sent.msg || errText(r), 'danger');
     if (type === t) showType(t);
@@ -1265,7 +1481,7 @@ export function mountSubmit(el, ctx) {
     const tb = t.closest('[data-type]');
     if (tb && sending && batch) { ctx.ui.toast('送出中，請稍等', 'warn'); return; }
     if (tb && !resub) {
-      if (tb.getAttribute('data-type') !== type) { showType(tb.getAttribute('data-type')); if (type === 'advance') loadCost(); }
+      if (tb.getAttribute('data-type') !== type) { showType(tb.getAttribute('data-type')); if (KEEP_TYPES.indexOf(type) !== -1) loadCost(); }
       return;
     }
     const b = t.closest('[data-act]');
@@ -1288,8 +1504,15 @@ export function mountSubmit(el, ctx) {
     else if (a === 'renew-entry') renewConflict(b.getAttribute('data-cid'));
     else if (a === 'drop-entry') dropConflict(b.getAttribute('data-cid'));
     else if (a === 'see-entry') { if (!sending) { writeDraft(); ctx.nav('mine', {}); } }
-    else if (a === 'forget-unsure') { if (!sending) { clearUnsure(store(), userId, type); clientId = newClientId(); dropUnsureNote(); } }
+    else if (a === 'forget-unsure') { if (!sending) { clearUnsure(store(), userId, keyType(type)); clientId = newClientId(); dropUnsureNote(); } }
     else if (a === 'clear-draft') onClearDraft();
+    else if (a === 'reload-cap') loadCost(true);
+    else if (a === 'see-mine') { if (!sending) ctx.nav('mine', {}); }
+    else if (a === 'seen-old') {   // 記畫面上那一份的雜湊：按下之前舊分頁又改過，下次照樣提醒
+      seenHere = b.closest('[data-role="old-unsure"]').getAttribute('data-print');
+      try { store().setItem(seenOldKey(userId), seenHere); } catch (err) { /* 寫不進去：下次進來再提醒 */ }
+      paintOld();
+    }
     else if (a === 'rm-cat') {
       const cur = fieldVal(formEl(), 'category') || '';
       if (cur.indexOf(CAT_SAVED) !== 0) return;
@@ -1303,7 +1526,7 @@ export function mountSubmit(el, ctx) {
   }
   async function onClearDraft() {
     if (sending) return;
-    const unsure = batch ? batch.filter((x) => x.status === 'unsure').length : singleUnsure || loadUnsure(store(), userId, type) ? 1 : 0;
+    const unsure = batch ? batch.filter((x) => x.status === 'unsure').length : singleUnsure || loadUnsure(store(), userId, keyType(type)) ? 1 : 0;
     if (unsure) {
       const head = !batch || batch.length === 1 ? '這一筆' : `有 ${unsure} 筆`;
       if (!(await ctx.ui.confirm(`${head}不確定有沒有送出。清除前請先到「我的單」確認，免得重複送。確定清除？`))) return;
@@ -1311,8 +1534,8 @@ export function mountSubmit(el, ctx) {
     }
     clearTimeout(saveTimer);
     dirty = false;
-    clearDraft(store(), userId, type);
-    clearUnsure(store(), userId, type);
+    clearDraft(store(), userId, keyType(type));
+    clearUnsure(store(), userId, keyType(type));
     const btn = el.querySelector('[data-role="send-btn"]');
     if (btn) btn.textContent = '送出';
     showType(type);
@@ -1330,7 +1553,10 @@ export function mountSubmit(el, ctx) {
       scheduleSave();
       return;
     }
-    if (t && t.getAttribute && t.getAttribute('data-field') === 'cost_unit') syncCostHint(t);
+    if (t && t.getAttribute && t.getAttribute('data-field') === 'cost_unit') {
+      syncCostHint(t);
+      if (type === 'unitpay') { resetRoute(); scheduleRoute(); }   // 舊預告是別的單位的會計，直接換掉
+    }
     if (t && t.getAttribute && t.getAttribute('data-field') === 'payee') {
       const vn = el.querySelector('[data-role="vendor-name"]');
       if (vn) vn.hidden = fieldVal(formEl(), 'payee') !== 'vendor';
@@ -1378,7 +1604,7 @@ export function mountSubmit(el, ctx) {
     }
     resub = { id: f.id, rev: f.rev, step: f.step };
     type = f.type;
-    if (type === 'advance') priorCost = f.cost_unit || null;
+    if (KEEP_TYPES.indexOf(type) !== -1) priorCost = f.cost_unit || null;
     if (type === 'travel') {
       el.innerHTML = '<div class="card"><p class="text-muted">讀取中…</p></div>';
       if (!(await loadTravelCfg())) { if (alive) el.innerHTML = '<div class="card" data-role="apv-error"><p class="text-muted">讀不到差旅設定（站名、地標），請稍後再試</p></div>'; return; }
@@ -1397,7 +1623,7 @@ export function mountSubmit(el, ctx) {
       v = { ...b, __files: (f.files || []).filter((x) => x.kind === 'receipt').map((x) => ({ id: x.id })) };
     }
     renderForm(v, false);
-    if (type === 'advance') loadCost();
+    if (KEEP_TYPES.indexOf(type) !== -1) loadCost();
   }
   start();
 
@@ -1405,6 +1631,7 @@ export function mountSubmit(el, ctx) {
     alive = false;
     clearTimeout(saveTimer);
     clearTimeout(routeTimer);
+    clearTimeout(slowTimer);
     routeSeq++;
     if (dirty && !resub && DRAFT_TYPES.indexOf(type) !== -1) writeDraft();   // 離開前把最後幾秒的修改存下來
     el.removeEventListener('click', onClick);

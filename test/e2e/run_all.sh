@@ -20,6 +20,7 @@ TESTS=(
   e2e_t13_approvals.py
   e2e_apv_travel_front.py
   e2e_apv_adv_cost_unit.py
+  e2e_apv_unitpay_cost_unit.py
   e2e_apv_month_export.py
   e2e_apv_sign_oneclick.py
   e2e_apv_sign_all.py

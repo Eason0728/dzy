@@ -132,7 +132,8 @@ async function fillUnitpay(p, amount = '8600') {
   p.set('#f-desc', '測試維修');
   await p.photo();
 }
-const draft = (type) => { const v = mem.get(`dzy.u.u-single.apv_draft_${type}`); return v ? JSON.parse(v) : null; };
+// 單位請款：後端有能力旗標時草稿在 _v2 那組（lib.js UNITPAY_V2）
+const draft = (type) => { const k = `dzy.u.u-single.apv_draft_${type}`; const v = mem.get(type === 'unitpay' && mem.has(`${k}_v2`) ? `${k}_v2` : k); return v ? JSON.parse(v) : null; };
 
 const TYPES = [['advance', fillAdvance, '500', '測試清潔用品'], ['unitpay', fillUnitpay, '8,600', '測試維修']];
 const AWAY = {

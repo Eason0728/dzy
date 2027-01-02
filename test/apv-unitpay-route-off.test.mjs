@@ -72,6 +72,8 @@ function flow(app, pick) {
   pick.forEach((type) => ['DZY901', 'DZY902', 'DZY904', 'DZY906', 'DZY909', 'DZY912', 'DZY907', 'DZY916'].forEach((emp) => [800, 8600, 42000].forEach((amt) => {
     const body = type === 'unitpay' ? { pay_date: '2026-12-25', category: 'repair', amount: amt, desc: '測試', vendor_name: '範例行' } : advBody(amt);
     const s = type === 'travel' ? travelSend(app, emp, amt) : send(app, emp, amt, { type, body });
+    // 單位請款的回應 2027-01-02 起多 charge_unit（實際歸屬單位；unitpay-cost-unit.md 第 4.2 節）：先驗是送件人單位再拿掉，其餘照舊逐字比
+    if (s.ok && type === 'unitpay' && s.data.charge_unit) { if (s.data.charge_unit.unit !== PPL.find((p) => p[0] === emp)[3]) throw new Error('charge_unit 不對 ' + J(s)); delete s.data.charge_unit; }
     log.push(s.ok ? s.data : s.error, s.ok ? post(app, emp, 'apvGet', { id: s.data.id }).data.form.can : null);
     for (let n = 0; s.ok && n < 6; n++) {
       const g = post(app, 'admin', 'apvGet', { id: s.data.id }).data.form;

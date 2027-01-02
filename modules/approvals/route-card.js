@@ -8,7 +8,7 @@
  */
 'use strict';
 
-import { stepLabel, isMatrixRoute, ADV_WARN_TEXT, DEPT_LABEL, unitpayNote } from './lib.js';
+import { stepLabel, isMatrixRoute, ADV_WARN_TEXT, DEPT_LABEL, unitpayNote, unitpayGateTitle } from './lib.js';
 
 /** 簽完之後的最後一步 */
 export function finalStepText(type, route) {
@@ -31,7 +31,7 @@ export function emptyNote(type, why) {
 /** 一關 → {title, note, cls}：note 一律含全形括號，和 title 接在同一行（innerText 連在一起：「營運總監（目前沒有人，略過）」） */
 export function stepView(s, route) {
   const st = s || {};
-  const title = (st.override && st.override.to) ? `指派 ${st.override.to}` : stepLabel(st);
+  const title = (st.override && st.override.to) ? `指派 ${st.override.to}` : unitpayGateTitle(st, route) || stepLabel(st);
   const names = (st.candidates || []).map((c) => c && c.name).filter(Boolean).join('、');
   const up = unitpayNote(st, route, true, true);   // 單位請款固定三關（2026-12-23）；這張卡只用在送單頁，看的人就是送件人
   if (up) return { title, note: up, cls: st.self ? 'is-self' : st.dup ? 'is-done' : 'is-skip' };

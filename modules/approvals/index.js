@@ -52,7 +52,7 @@ export default {
     // 沒有要他簽、辦的，但提醒還有「找不到簽核人」（只有管理者有這欄）：明確回 0，剛簽完的舊數字才清得掉（ctx.refreshBadges，docs/spec.md §4.7）
     return n > 0 || (Array.isArray(d.exception) && d.exception.length) ? n : null;
   },
-  /** 首頁「待辦與異常」：待我簽 N、待我辦 N；卡關（≥72 小時）與找不到簽核人用紅色 */
+  /** 首頁「待辦與異常」：待我簽 N、待我辦 N；卡關（後端判定，見 Approvals.gs apvIsStuck_）與找不到簽核人用紅色 */
   async alerts(ctx) {
     const d = await todo(ctx);
     return d ? buildAlerts(d) : null;

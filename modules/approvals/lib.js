@@ -22,10 +22,10 @@ export const REMIT_TYPES = ['advance', 'unitpay', 'travel'];
 export const KIND_LABEL = { leave: '離職', transfer: '調職', raise: '調薪' };
 export const CATEGORY = { repair: '設備維修', food: '食材臨時採購', misc: '雜支', transport: '交通', supplies: '文具耗材', other: '其他' };
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-/** 類別顯示名：個人代墊選了自訂類別（category=other＋category_note）就顯示自訂名稱，否則照舊查名稱表；只認自己的鍵（constructor 這類字不會查到 Object 原型） */
+/** 類別顯示名：個人代墊、單位請款選了自訂類別（category=other＋category_note）就顯示自訂名稱，否則照舊查名稱表；只認自己的鍵（constructor 這類字不會查到 Object 原型） */
 export function catLabel(type, b) {
   const x = b || {};
-  if (type === 'advance' && x.category === 'other' && typeof x.category_note === 'string' && x.category_note.trim()) return x.category_note.trim();
+  if ((type === 'advance' || type === 'unitpay') && x.category === 'other' && typeof x.category_note === 'string' && x.category_note.trim()) return x.category_note.trim();
   return hasOwn(CATEGORY, x.category) ? CATEGORY[x.category] : x.category;
 }
 
@@ -199,8 +199,15 @@ export function checkExpenseAmount(v) {
 // ── 草稿（請購／請款存 localStorage；人事單不存，spec §14.7）──────
 export const DRAFT_TYPES = ['purchase', 'expense', 'advance', 'unitpay', 'travel'];
 export function draftKey(userId, type) { return `dzy.u.${userId}.apv_draft_${type}`; }
+/**
+ * 單位請款有兩組鍵，不混用（2027-01-02）：後端有 unitpay 能力旗標＝新版那組（草稿與「不確定」記號都用這個代號），沒有＝原本的 'unitpay'。
+ * 有旗標時原本那組只讀來提醒，不寫、不刪、不帶進表單：還開著的舊分頁隨時可能把內容寫回去，接手它就可能讓同一筆送兩次。
+ * 草稿鍵仍是 apv_draft_ 開頭：登出時兩組草稿一起清。
+ */
+export const UNITPAY_V2 = 'unitpay_v2';
+const draftable = (type) => DRAFT_TYPES.indexOf(type) !== -1 || type === UNITPAY_V2;
 export function loadDraft(storage, userId, type) {
-  if (!storage || !userId || DRAFT_TYPES.indexOf(type) === -1) return null;
+  if (!storage || !userId || !draftable(type)) return null;
   try {
     const raw = storage.getItem(draftKey(userId, type));
     const v = raw ? JSON.parse(raw) : null;
@@ -208,14 +215,13 @@ export function loadDraft(storage, userId, type) {
   } catch (e) { return null; }
 }
 export function saveDraft(storage, userId, type, data) {
-  if (!storage || !userId || DRAFT_TYPES.indexOf(type) === -1) return false;
+  if (!storage || !userId || !draftable(type)) return false;
   try { storage.setItem(draftKey(userId, type), JSON.stringify(data)); return true; } catch (e) { return false; }
 }
 export function clearDraft(storage, userId, type) {
   if (!storage || !userId) return;
   try { storage.removeItem(draftKey(userId, type)); } catch (e) { /* ignore */ }
 }
-
 // ── 送出結果不明的記號（2026-12-29）─────────────────
 // 不放在 apv_draft_ 底下：登出、登入過期會清草稿，清掉之後再送就換了 client_id、多一張單。
 // 只存 client_id 與內容指紋（雜湊），不含任何表單內容（人事異動有薪資，spec §14.7）。
@@ -238,6 +244,20 @@ export function loadUnsure(storage, userId, type, keepCid) {
     return { cid: v.cid, fp: String(v.fp || '') };
   } catch (e) { return null; }
 }
+/** 只看不動（過期的也不刪）：這組有沒有 24 小時內的「不確定」記號 */
+export function hasUnsure(storage, userId, type) {
+  if (!storage || !userId) return false;
+  try {
+    const v = JSON.parse(storage.getItem(unsureKey(userId, type)));
+    return !!(v && typeof v.cid === 'string' && v.cid && Date.now() - v.at < UNSURE_TTL_MS);
+  } catch (e) { return false; }
+}
+/** 一組（草稿＋不確定記號）現在內容的雜湊：認「這份舊內容看過了沒」用，不含內容本身 */
+export function groupPrint(storage, userId, type) {
+  try { return contentPrint([storage.getItem(draftKey(userId, type)), storage.getItem(unsureKey(userId, type))]); } catch (e) { return ''; }
+}
+/** 看過的舊內容雜湊放這裡（不是 apv_draft_ 開頭：登出不清，清了只會把同一份再提醒一次） */
+export const seenOldKey = (userId) => `dzy.u.${userId}.apv_seen_old_unitpay`;
 export function saveUnsure(storage, userId, type, cid, fp) {
   if (!storage || !userId) return;
   try { storage.setItem(unsureKey(userId, type), JSON.stringify({ cid, fp, at: Date.now() })); } catch (e) { /* ignore */ }
@@ -274,16 +294,22 @@ export function stepWho(step) {
 }
 
 // ── 單位請款固定三關（2026-12-23，docs/approvals/spec.md 第 18 節）：路線帶 unitpay、第 1、2 關帶 gate；舊路線、舊後端兩者都沒有 ──
+/** 費用算別的單位時的第 2 關名稱「品牌・單位 單位會計」。只有送單預告帶得到單位名稱（route.unitpay.cost_unit 是物件）；沒有就回空字串 */
+export function unitpayGateTitle(step, route) {
+  const cu = route && route.unitpay && route.unitpay.cost_unit;
+  return step && step.gate === 'unit_acct' && cu && typeof cu === 'object' ? `${unitLabel(cu)} 單位會計` : '';
+}
 /** 固定三關的路線上，這一關要另外說明的事（不含括號）；沒有就回空字串（其他路線一律空字串＝畫面照舊）。
  * own＝看畫面的人就是送件人（送單預告、「我的單」）；live＝還沒簽完（送單預告、簽核中）。只照後端給的欄位寫，不推算誰簽 */
 export function unitpayNote(step, route, own, live) {
   const s = step || {};
   if (!route || !route.unitpay) return '';
   if (s.gate === 'unit_acct') {
-    if (s.self) return own ? '你就是單位會計，自動通過' : '送件人本人就是單位會計，自動通過';
+    const cost = route.unitpay.cost_unit ? '費用歸屬單位' : '';   // 費用算別的單位：講明看的是哪一邊的會計
+    if (s.self) return own ? `你就是${cost ? `${cost}的會計` : '單位會計'}，自動通過` : `送件人本人就是${cost ? `${cost}的會計` : '單位會計'}，自動通過`;
     if (s.self_skip) return '送件人本人，略過';
     // 改派的人不能簽而換回原規則（略過且帶 override）不是「沒有會計」
-    if ((live && s.vacant_skip) || (s.status === 'skipped' && !s.override)) return '沒有設定單位會計，直接到財務部主管';
+    if ((live && s.vacant_skip) || (s.status === 'skipped' && !s.override)) return `${cost}沒有設定單位會計，直接到財務部主管`;
   }
   return s.dup ? '同一人一併完成' : '';
 }
@@ -354,8 +380,11 @@ export function whereText(form) {
 // ── 個人代墊費用歸屬單位（2026-12-28；docs/approvals/adv-cost-unit.md）──
 /** 「品牌・單位」：不同品牌有同名門市，一定要帶品牌 */
 export function unitLabel(u) { return u ? [u.brand_name, u.unit_name || u.unit].filter(Boolean).join('・') : ''; }
-/** 單上有歸屬單位（跟送件人單位不同）→「替 品牌・單位 代墊」；沒有回 '' */
-export function costText(cu) { return cu ? `替 ${unitLabel(cu)} 代墊` : ''; }
+/** 單上有歸屬單位（跟送件人單位不同）→ 個人代墊「替 品牌・單位 代墊」、單位請款「費用歸屬 品牌・單位」（付給廠商，不是代墊）；沒有回 '' */
+export function costText(cu, type) {
+  if (!cu) return '';
+  return type === 'unitpay' ? `費用歸屬 ${unitLabel(cu)}` : `替 ${unitLabel(cu)} 代墊`;
+}
 
 // ── CSV（spec §14.12）──────────────────────────────────
 export const CSV_COLUMNS = [

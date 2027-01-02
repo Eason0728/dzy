@@ -947,7 +947,12 @@ function apvAdvInfo_(ctx0, ver) {
 //   辨識方式：route.unitpay（整條路線）、step.gate（這一關用本節的規則找人）。已送出的單看快照、不看開關。
 //   第 1 關只看主要單位／主要職稱（借用第 6 節 adv_ops、adv_ck、ceo、gm、chair 的找人規則），店長、區督導、部門總監與任何兼任都不算。
 //   第 2 關的人由 ctx.unitAccts(單位) 即時查（Approvals.gs apvRCtx_ 給；＝匯款清單「單位會計」目前有效的人）。
+//   費用算在別的單位（2027-01-02；docs/approvals/unitpay-cost-unit.md）：只有第 2 關改看歸屬單位，第 1、3 關不變。
+//   歸屬單位凍結在 route.unitpay.cost_unit 與第 2 關的 scope；沒選別的單位＝沒有這個鍵，路線與改版前逐字相同。
 // ============================================================
+
+/** 第 2 關看哪個單位的會計：有歸屬單位看歸屬單位，沒有看送件人單位（up＝route.unitpay） */
+function apvUnitpayAcctUnit_(up) { return up.cost_unit || up.unit; }
 
 /** 第 1 關從誰開始找：總部→執行長；央廚→廚藝總監；門市、品牌辦公室→同品牌營運總監。本人就是總監這一級→執行長；執行長→總經理；總經理、董事長→執行長 */
 function apvUnitpayHeadRole_(sender) {
@@ -980,12 +985,14 @@ function apvUnitpayBuild_(input) {
   var self = function (st) { st.status = 'done'; st.by = sender.emp; st.at = now; st.self = true; return st; };
   var first = apvUnitpayHeadRole_(sender);
   var top = ['ceo', 'gm', 'chair'];
-  // chain：第 1 關由誰開始、空缺依序往上找誰（送出當時凍結）；unit：送出當時的單位（第 1 關找總監、第 2 關找會計都用它，送件人後來調動不變）
+  // chain：第 1 關由誰開始、空缺依序往上找誰（送出當時凍結）；unit：送出當時的單位（第 1 關找總監用它；第 2 關找會計也用它，除非有 cost_unit），送件人後來調動不變
   var route = { v: 1, thr_ver: 0, row: null, steps: [], handler: APV_HANDLER_DEPT.unitpay,
     unitpay: { v: 2, unit: sender.unit, chain: top.indexOf(first) === -1 ? [first].concat(top) : top.slice(top.indexOf(first)) } };
+  if (input.costUnit && input.costUnit !== sender.unit) route.unitpay.cost_unit = input.costUnit;   // 費用歸屬單位（呼叫端已驗過範圍）
+  var acctUnit = apvUnitpayAcctUnit_(route.unitpay);
   route.steps.push(apvUnitpayStep_('unit_head', first, sender.unit, sender, ctx));
-  var acct = apvUnitpayStep_('unit_acct', 'unit_acct', sender.unit, sender, ctx);
-  route.steps.push(ctx.unitAccts(sender.unit).indexOf(sender.emp) !== -1 ? self(acct) : acct);   // 送件人就是這個單位的會計 → 送出即通過
+  var acct = apvUnitpayStep_('unit_acct', 'unit_acct', acctUnit, sender, ctx);
+  route.steps.push(ctx.unitAccts(acctUnit).indexOf(sender.emp) !== -1 ? self(acct) : acct);   // 送件人就是這一關那個單位的會計 → 送出即通過；只是自己單位的會計、費用算別的單位 → 不算
   var fh = apvNewStep_('fin_head', sender, ctx);
   route.steps.push(apvIsFinHead_(sender) ? self(fh) : fh);   // 財務部主管本人送單＝視同核准（同第 5 節）
   return { ok: true, route: route };
@@ -1033,12 +1040,13 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
     if (step.override) {
       var back = step.gate === 'unit_head' ? up.chain[0] : step.gate ? step.role : 'fin_head';
       skips.push({ role: step.role, next: back, lost: true });
-      steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, back, up.unit, of, ctx) : apvNewStep_(back, of, ctx));
+      steps.splice(i + 1, 0, step.gate ? apvUnitpayStep_(step.gate, back, step.gate === 'unit_acct' ? apvUnitpayAcctUnit_(up) : up.unit, of, ctx) : apvNewStep_(back, of, ctx));
       lapsedAt = i + 1;
       continue;
     }
     var sk = { role: step.role, next: null };
     if (step.gate && apvUnitpayMembers_(step, of, Object.assign({}, ctx, { exclude: [] })).some(function (p) { return p.emp === step.of; })) { step.self_skip = true; sk.self = true; }
+    if (step.gate === 'unit_acct' && up.cost_unit) sk.cost = true;   // 事件文字用：講明是歸屬單位沒有會計
     skips.push(sk);
     if (step.gate === 'unit_acct') continue;
     sk.next = step.gate ? (up.chain[up.chain.indexOf(step.role) + 1] || null) : apvNextRole_(step.role);
@@ -1048,7 +1056,7 @@ function apvUnitpayAdvance_(route0, ctx, signed) {
   return out('exception', Math.max(0, steps.length - 1), []);
 }
 
-/** 改派的合格人選。第 1 關＝這一關或更高一級（exception＝整串）；第 2 關＝這個單位目前有效的會計＋財務部主管。送件人除外；第 3 關不進來（現行做法） */
+/** 改派的合格人選。第 1 關＝這一關或更高一級（exception＝整串）；第 2 關＝這一關 scope 那個單位（有歸屬單位＝歸屬單位）目前有效的會計＋財務部主管。送件人除外；第 3 關不進來（現行做法） */
 function apvUnitpayReassign_(route, step, status, ctx) {
   var of = apvFindPerson_(ctx, step.of);
   var list = [];
