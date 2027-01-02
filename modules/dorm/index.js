@@ -20,7 +20,7 @@
  * mountList 也沒有副作用（JS 忽略多餘參數，同 audit-stock 的 overview.js／my.js 現況）。
  *
  * 【badge()：30 天內到期的「在住」合約數】
- * 不定期（月租制）的合約不看 term_end，一律不算。
+ * 不定期（月租制）的合約不看 term_end，一律不算；同仁已確認續租（且沒標記終止）的也不算，alerts() 同樣不列。
  * 資料來源是已驗收、唯讀的 api.js（listContracts），不自己呼叫 ctx.api.call、不重刻一份
  * 資料層。算不出來（後端失敗、格式不符、fmt 算不出日期字串）一律回 null，絕不讓首頁壞掉
  * （spec §4.6）；逾時上限由平台殼負責（5 秒），這裡不必自己加計時器。
@@ -31,7 +31,7 @@
  */
 'use strict';
 
-import { mountList, isIndefinite } from './views/list.js';
+import { mountList, isIndefinite, readRenewStatus, renewConfirmedAt } from './views/list.js';
 import { mountCreate } from './views/create.js';
 import { mountHandover } from './views/handover.js';
 import { listContracts } from './api.js';
@@ -50,13 +50,21 @@ const DUE_SOON_DAYS = 30;
  * 職稱讀不到或太慢 → 照舊顯示（寧可多顯示，不可讓處理的人漏看）。跟清單同時讀：接在清單後面讀，加起來會超過首頁每個模組 5 秒的期限。
  */
 const NO_ALERT_TITLES = ['ceo', 'gm', 'chair'];
-const TITLE_TIMEOUT_MS = 3500;
-async function skipAlerts(ctx) {
-  if (typeof ctx.titleCode !== 'function') return false;   // 舊殼快取
+const SIDE_READ_TIMEOUT_MS = 3500;   // 清單以外的附帶讀取（職稱、確認續租）等多久就放棄
+
+/** 等不到就給 fallback：附帶讀取不能拖掉首頁每個模組 5 秒的期限。 */
+async function within(promise, fallback) {
   let timer;
   try {
-    return NO_ALERT_TITLES.includes(await Promise.race([ctx.titleCode(), new Promise((res) => { timer = setTimeout(res, TITLE_TIMEOUT_MS, ''); })]));
-  } catch (e) { return false; } finally { clearTimeout(timer); }
+    return await Promise.race([promise, new Promise((res) => { timer = setTimeout(res, SIDE_READ_TIMEOUT_MS, fallback); })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function skipAlerts(ctx) {
+  if (typeof ctx.titleCode !== 'function') return false;   // 舊殼快取
+  try {
+    return NO_ALERT_TITLES.includes(await within(ctx.titleCode(), ''));
+  } catch (e) { return false; }
 }
 
 let currentEl = null;
@@ -105,10 +113,10 @@ function renderView(el, ctx) {
   currentViewUnmount = typeof maybeUnmount === 'function' ? maybeUnmount : null;
 }
 
-/** 30 天內到期、狀態為「在住」、不是不定期的合約數；任何一步算不出來都回 null，不拋錯。 */
+/** 30 天內到期、狀態為「在住」、不是不定期、同仁沒有確認續租（或已標記終止）的合約數；任何一步算不出來都回 null，不拋錯。 */
 async function computeDueSoonBadge(ctx) {
   try {
-    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    const [res, skip, renew] = await Promise.all([listContracts(ctx), skipAlerts(ctx), within(readRenewStatus(ctx), null)]);
     if (skip) return 0;
     if (!res || res.ok !== true) return null;
 
@@ -124,7 +132,8 @@ async function computeDueSoonBadge(ctx) {
       c && c.status === '在住' && !isIndefinite(c.term_no) &&
       typeof c.term_end === 'string' &&
       c.term_end >= todayStr &&
-      c.term_end <= cutoffStr
+      c.term_end <= cutoffStr &&
+      !renewConfirmedAt(c, renew)
     )).length;
   } catch (err) {
     console.error('[dorm] badge() 算不出來，回 null', err);
@@ -134,7 +143,7 @@ async function computeDueSoonBadge(ctx) {
 
 /**
  * 首頁「待辦與異常」（spec §4.6 alerts）：
- * 只看「在住」的合約：
+ * 只看「在住」的合約（同仁已確認續租、且沒標記終止的不列）：
  *   - 不定期（月租制）：有標記終止 → warn（搬走時開點交單）；沒有 → 不列
  *   - 已過到期日：有標記終止 → error（開點交單）；沒有 → warn（系統每日檢查會自動轉月租）
  *   - 30 天內到期 → warn（與 badge() 同一個判準）；不退租就自動轉月租，已標記終止的到期開點交單
@@ -142,7 +151,7 @@ async function computeDueSoonBadge(ctx) {
  */
 async function computeAlerts(ctx) {
   try {
-    const [res, skip] = await Promise.all([listContracts(ctx), skipAlerts(ctx)]);
+    const [res, skip, renew] = await Promise.all([listContracts(ctx), skipAlerts(ctx), within(readRenewStatus(ctx), null)]);
     if (skip) return [];
     if (!res || res.ok !== true) return null;
     const contracts = res.data && res.data.contracts;
@@ -157,7 +166,7 @@ async function computeAlerts(ctx) {
     return contracts
       .filter((c) => c && c.status === '在住' && (isIndefinite(c.term_no)
         ? Boolean(c.terminate_flag)
-        : typeof c.term_end === 'string' && c.term_end && c.term_end <= cutoffStr))
+        : typeof c.term_end === 'string' && c.term_end && c.term_end <= cutoffStr && !renewConfirmedAt(c, renew)))
       .sort((x, y) => (x.term_end < y.term_end ? -1 : 1))
       .map((c) => {
         const row = (level, msg) => ({ level, text: `${who(c)}：${msg}`, view: 'list' });

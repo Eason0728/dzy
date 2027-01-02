@@ -102,6 +102,20 @@ export function isIndefinite(termNo) {
   return String(termNo || '').indexOf('不定期') === 0;
 }
 
+/** 同仁確認續租狀態（管理端，要 dorm.read／dorm.write）。開關關、舊後端、沒權限、讀不到回 null。index.js 共用。 */
+export async function readRenewStatus(ctx) {
+  try {
+    const r = await ctx.api.call('platform', 'dormRenewStatus', {});
+    if (r && r.ok === true && r.data && r.data.enabled === true) return { confirmed: r.data.confirmed || {}, checking: r.data.checking || [], unmatched: r.data.unmatched || [] };
+  } catch { /* 讀不到當沒有 */ }
+  return null;
+}
+
+/** 確認續租生效的時間，沒生效回 ''：已標記終止的不算（終止優先），核對中的不在 confirmed 裡。清單的「已確認續租」與首頁提醒、紅字都用這一套。 */
+export function renewConfirmedAt(c, renew) {
+  return renew && !c.terminate_flag ? String(renew.confirmed[c.contract_id] || '') : '';
+}
+
 /** 期別顯示：'不定期...' 開頭顯示「不定期（月租）」，否則「第 N 期」（同 admin.html）。 */
 function termNoLabel(termNo) {
   const s = termNo === undefined || termNo === null ? '' : String(termNo);
@@ -301,7 +315,7 @@ export function mountList(root, ctx) {
   /** 同仁有沒有按過「確認續租」：確認過的寫日期；30 天內到期或已轉月租的寫未確認；已標記終止的都不寫（終止優先）；姓名對不到帳號的另外標（他收不到提醒） */
   function renewNotes(c, todayStr) {
     const out = [];
-    const at = String(renew.confirmed[c.contract_id] || '');
+    const at = renewConfirmedAt(c, renew);
     const d = daysLeft(ctx, c, todayStr);
     if (c.terminate_flag) { /* 終止優先 */ } else if (at) out.push(`已確認續租 ${Number(at.slice(5, 7))}/${Number(at.slice(8, 10))}`);
     else if (renew.checking.includes(String(c.contract_id))) out.push('同仁已送出，核對中');
@@ -461,11 +475,7 @@ export function mountList(root, ctx) {
   let renewSeq = 0;   // 連續重讀時只認最後一次，先送的晚回來不蓋掉新的
   async function loadRenew() {
     const seq = ++renewSeq;
-    let d = null;
-    try {
-      const r = await ctx.api.call('platform', 'dormRenewStatus', {});
-      if (r && r.ok === true && r.data && r.data.enabled === true) d = { confirmed: r.data.confirmed || {}, checking: r.data.checking || [], unmatched: r.data.unmatched || [] };
-    } catch { /* 讀不到就不顯示確認狀態，清單照舊 */ }
+    const d = await readRenewStatus(ctx);   // 讀不到就不顯示確認狀態，清單照舊
     if (destroyed || seq !== renewSeq || (!d && !renew)) return;
     renew = d;
     if (!openMenu) renderRows();
