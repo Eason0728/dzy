@@ -20,7 +20,7 @@
 
 import { money, taipeiToday, monthLabel, bankText, visibleRows, totalOf, unitsOf, pickUnit, rowsOfUnit, UNIT_KEY, checkRemitPaidDate, maxPaidDate, remitMonths, paidMonthHint, toCsv, errText, LOG_ZH, pnlLineHtml, remitKpis, matchRow, overdueDays, isOverdue, needAmountN, needAmountNote, senderUnitText, brandRow, brandSender, expenseDate, payDate } from '../lib.js';
 import { sortUnits } from '../../staff-shared/unit-order.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch, stickyTop, bottomInset } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch, stickyTop, bottomInset } from '../style.js';
 import { openVendorForm } from './vendors.js';
 import { loadOptions, openManualForm, openFillAmount, openReasonAction } from './extra-form.js';
 import { detailHtml } from '../../approvals/cards.js';
@@ -319,6 +319,12 @@ export function mountList(el, ctx) {
     return n ? `<p class="rmx-warnbar" data-role="unsure-bar">有 ${n} 筆不確定有沒有標記成功，重新載入清單確認前不能匯出。 <button type="button" class="btn btn-secondary" data-act="reload">重新載入清單</button></p>` : '';
   }
 
+  /** 換單位、搜尋、篩選、同仁、月份、分頁：清掉勾選，不會標到看不見的單 */
+  function syncPicked() {
+    const view = JSON.stringify([state, unit, q, mineOnly, month, who]);
+    if (view !== pickedView) { picked.clear(); pickedView = view; }
+  }
+
   /** 沒有任何一列時的說明（有打字搜尋、有選同仁、各分頁） */
   function emptyText() {
     const name = whoLabel();
@@ -328,12 +334,12 @@ export function mountList(el, ctx) {
   }
 
   function render() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     people = unitPeople(unit, who ? { emp: who, name: whoName } : null);
     const rows = rowsNow();
     const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = state !== 'pending';
-    const view = JSON.stringify([state, unit, q, mineOnly, month, who]);
-    if (view !== pickedView) { picked.clear(); pickedView = view; }   // 換單位、搜尋、篩選、月份、分頁：清掉，不會標到看不見的單
+    syncPicked();
     const can = rows.filter(pickable);
     showPick = can.length > 0;
     const cols = `<colgroup>${showPick ? '<col class="rml-c-pick">' : ''}<col class="rml-c-pay"><col class="rml-c-exp"><col><col class="rml-c-desc"><col class="rml-c-amt">${showSt ? '<col class="rml-c-st">' : ''}<col class="rml-c-act"></colgroup>`;
@@ -399,7 +405,8 @@ export function mountList(el, ctx) {
     render();
   }
 
-  const findRow = (id) => brandRow(rowsAll().find((x) => x.id === id));
+  /** 點擊只認過濾後看得到的列（剛選完字、畫面還沒重畫時，點到被濾掉的列不生效） */
+  const findRow = (id) => rowsNow().find((x) => x.id === id);
 
   async function onMark(r) {
     const box = domOf(`<div class="stack">
@@ -656,7 +663,7 @@ export function mountList(el, ctx) {
   }
   function onPick(t, role) {
     const id = role === 'pick' ? t.getAttribute('data-id') : '';
-    const ids = role === 'pick' ? [id] : rowsNow().filter(pickable).map((r) => r.id);
+    const ids = rowsNow().filter(pickable).map((r) => r.id).filter((x) => !id || x === id);
     ids.forEach((x) => { if (t.checked) picked.add(x); else picked.delete(x); });
     render();
     const again = el.querySelector(role === 'pick' ? `[data-role="pick"][data-id="${id}"]` : `[data-role="${role}"]`);   // 整塊重畫後把焦點放回去
@@ -673,18 +680,10 @@ export function mountList(el, ctx) {
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); refocus('#remit-mine'); }
     else if (t.getAttribute('data-role') === 'group') { groupBy = t.value; render(); refocus('#remit-group'); }   // 彙整方式：只重畫、不重讀
   }
-  /** 搜尋：每打一個字就重畫清單與合計（只過濾已拿到的列、不送請求），重畫後把游標放回去 */
-  function onInput(e) {
-    const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q') return;
-    q = t.value;
-    const pos = t.selectionStart;
-    render();
-    restoreSearch(el, 'remit-q', pos);
-  }
   el.addEventListener('click', onClick);
   el.addEventListener('change', onChange);
-  el.addEventListener('input', onInput);
+  /** 搜尋：每打一個字（注音選完字）就重畫清單與合計（只過濾已拿到的列、不送請求） */
+  const search = bindSearch(el, 'remit-q', (v) => { q = v; syncPicked(); }, render);
   stopMenus = trackMenus(el);
   const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   if (hasWin) window.addEventListener('resize', layout);
@@ -695,7 +694,7 @@ export function mountList(el, ctx) {
     if (hasWin) window.removeEventListener('resize', layout);
     el.removeEventListener('click', onClick);
     el.removeEventListener('change', onChange);
-    el.removeEventListener('input', onInput);
+    search.stop();
     if (stopMenus) stopMenus();
   };
 }

@@ -6,7 +6,7 @@
 'use strict';
 
 import { checkVendor, errText } from '../lib.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch } from '../style.js';
 import { domOf } from '../../approvals/widgets.js';
 
 const ACTION_ZH = { add: '新增', edit: '修改', enable: '重新啟用', disable: '停用' };
@@ -59,9 +59,11 @@ export function mountVendors(el, ctx) {
     return t || '—';
   }
 
+  const match = (v) => { const kw = q.trim().toLowerCase(); return !kw || v.name.toLowerCase().indexOf(kw) !== -1; };
+
   function render() {
-    const kw = q.trim().toLowerCase();
-    const rows = list.filter((v) => !kw || v.name.toLowerCase().indexOf(kw) !== -1);
+    if (search.busy()) return;   // 注音組字中：選完字再畫
+    const rows = list.filter(match);
     el.innerHTML = `<div class="rmx-root" data-role="vendors-root"><div class="rmx-bar">
         ${searchHtml(esc, 'vd-q', q, '找廠商名稱')}
         <span class="rmx-hint">共 ${list.filter((v) => v.active).length} 家啟用</span>
@@ -135,33 +137,25 @@ export function mountVendors(el, ctx) {
       if (!t || !t.closest || t.closest('.rmx-dw, button, a, input, select, label')) return;
       const tr = t.closest('[data-role="vendor-row"]');
       const row = tr && list.find((x) => x.id === tr.getAttribute('data-id'));
-      if (!row) return;
+      if (!row || !match(row)) return;   // 剛選完字還沒重畫：被濾掉的列點了不生效
       if (isMobile()) openPanel(row); else runAct('edit', row);
       return;
     }
     const a = b.getAttribute('data-act');
     if (a === 'add') { openVendorForm(ctx, {}).then((ok) => { if (ok && alive) load(); }); return; }
     const v = list.find((x) => x.id === b.getAttribute('data-id'));
-    if (!v) return;
+    if (!v || !match(v)) return;
     runAct(a, v);
-  }
-  function onInput(e) {
-    if (e.target && e.target.getAttribute && e.target.getAttribute('data-role') === 'q') {
-      q = e.target.value;
-      const pos = e.target.selectionStart;
-      render();
-      restoreSearch(el, 'vd-q', pos);
-    }
   }
   function onKey(e) {
     if (e.key !== 'Enter' || !e.target || !e.target.matches || !e.target.matches('tr[data-role="vendor-row"]')) return;
     onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
-  el.addEventListener('input', onInput);
+  const search = bindSearch(el, 'vd-q', (v) => { q = v; }, render);
   el.addEventListener('keydown', onKey);
   stopMenus = trackMenus(el);
   el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
+  return () => { alive = false; el.removeEventListener('click', onClick); search.stop(); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
 }

@@ -7,7 +7,7 @@
 'use strict';
 
 import { ruleAmountText, periodText, THIS_MONTH_TEXT, LOG_ZH, errText, brandRow } from '../lib.js';
-import { menuHtml, trackMenus, isMobile, searchHtml, restoreSearch } from '../style.js';
+import { menuHtml, trackMenus, isMobile, searchHtml, bindSearch } from '../style.js';
 import { openRuleForm, openReasonAction } from './extra-form.js';
 import { domOf } from '../../approvals/widgets.js';
 
@@ -36,6 +36,7 @@ export function mountRecur(el, ctx) {
   };
 
   function render() {
+    if (search.busy()) return;   // 注音組字中：選完字再畫
     const all = data.rules || [];
     const act = all.filter((r) => r.active);
     const rows = (tab === 'active' ? act : all.filter((r) => !r.active)).filter(matchRule);
@@ -137,7 +138,7 @@ export function mountRecur(el, ctx) {
       if (t.closest('.rmx-dw, button, a, input, select, label')) return;
       const tr = t.closest('[data-role="recur-row"]');
       const row = tr && (data.rules || []).find((x) => x.id === tr.getAttribute('data-id'));
-      if (!row) return;
+      if (!row || !matchRule(row)) return;   // 剛選完字還沒重畫：被濾掉的列點了不生效
       if (isMobile()) openPanel(row);
       else runAct(row.can_manage ? 'edit' : 'log', row);
       return;
@@ -145,26 +146,18 @@ export function mountRecur(el, ctx) {
     const a = b.getAttribute('data-act');
     if (a === 'add') { openRuleForm(ctx, data, null).then((ok) => { if (ok && alive) load(); }); return; }
     const r = (data.rules || []).find((x) => x.id === b.getAttribute('data-id'));
-    if (!r) return;
+    if (!r || !matchRule(r)) return;
     runAct(a, r);
-  }
-  function onInput(e) {
-    const t = e.target;
-    if (!t || !t.getAttribute || t.getAttribute('data-role') !== 'q' || !data) return;
-    q = t.value;
-    const pos = t.selectionStart;
-    render();
-    restoreSearch(el, 'recur-q', pos);
   }
   function onKey(e) {
     if (e.key !== 'Enter' || !e.target || !e.target.matches || !e.target.matches('tr[data-role="recur-row"]')) return;
     onClick({ target: e.target });
   }
   el.addEventListener('click', onClick);
-  el.addEventListener('input', onInput);
+  const search = bindSearch(el, 'recur-q', (v) => { q = v; }, render);
   el.addEventListener('keydown', onKey);
   stopMenus = trackMenus(el);
   el.innerHTML = '<div class="rmx-root"><div class="rmx-card"><p class="rmx-load">讀取中…</p></div></div>';
   load();
-  return () => { alive = false; el.removeEventListener('click', onClick); el.removeEventListener('input', onInput); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
+  return () => { alive = false; el.removeEventListener('click', onClick); search.stop(); el.removeEventListener('keydown', onKey); if (stopMenus) stopMenus(); };
 }
