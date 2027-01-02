@@ -26,6 +26,8 @@ from common import USERS, MockBackend, check, finish, start_server
 from playwright.sync_api import sync_playwright
 
 PORT = 8860   # 8861 保留給需要另開假後端程序時用；這支的假後端是 Playwright 攔截，不佔埠
+# 知識庫的「有效到」要相對今天算（台北），寫死的話日子一到就變「已過期」；180 天＝後端預設效期
+EXPIRES = ((datetime.utcnow() + timedelta(hours=8)).date() + timedelta(days=180)).isoformat()
 EVIL = '<img src=x onerror="window.__pwned=1"> javascript:alert(1)'
 PAGES = {('me', 'profile'), ('me', 'unit'), ('users', 'list'), ('ai-help', 'pending')}
 
@@ -40,7 +42,7 @@ class Mock21(MockBackend):
         self.paused = False
         self.left = 20
         self.kb = [{'id': 'kb0001', 'm': '', 'v': '', 'question': '怎麼改密碼', 'answer': '到右上角「改密碼」。', 'who': '', 'go_m': 'me', 'go_v': 'profile',
-                    'status': 'live', 'source': '員工手冊', 'verified_at': '2026-11-01', 'expires_at': '2027-04-30', 'updated_at': '2026-11-01T00:00:00.000Z', 'updated_by': 'admin'}]
+                    'status': 'live', 'source': '員工手冊', 'verified_at': '2026-11-01', 'expires_at': EXPIRES, 'updated_at': '2026-11-01T00:00:00.000Z', 'updated_by': 'admin'}]
         self.hist = [{'hist_id': 'kh0001', 'kb_id': 'kb0001', 'action': 'create', 'snapshot': dict(self.kb[0], answer='舊版：打電話給資訊部。'), 'by': 'admin', 'at': '2026-10-30T00:00:00.000Z'},
                      {'hist_id': 'kh0002', 'kb_id': 'kb0001', 'action': 'publish', 'snapshot': dict(self.kb[0]), 'by': 'admin', 'at': '2026-11-01T00:00:00.000Z'}]
         self.pending = [{'id': 'aip_20261101100000_0001', 'log_id': 'aih_x', 'ts': '2026-11-01T10:00:00.000Z', 'q': '薪酬管理要找誰開權限', 'm': 'users', 'v': 'list', 'reason': 'unknown', 'status': 'open', 'kb_id': ''}]
@@ -209,7 +211,7 @@ class Mock21(MockBackend):
                 return {'ok': False, 'error': 'conflict', 'message': '這一題已經被別人改過，請重新整理再改'}
             self.n += 1
             new = dict(k) if k else {'id': 'kb%04d' % (self.kbn + 1), 'm': '', 'v': '', 'who': '', 'go_m': '', 'go_v': '', 'source': '', 'status': 'draft',
-                                     'verified_at': '2026-11-02', 'expires_at': '2027-05-01'}
+                                     'verified_at': '2026-11-02', 'expires_at': EXPIRES}
             if not k:
                 self.kbn += 1
             for f in ('m', 'v', 'question', 'answer', 'who', 'go_m', 'go_v', 'status', 'source', 'verified_at'):

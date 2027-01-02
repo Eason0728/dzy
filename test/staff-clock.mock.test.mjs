@@ -21,6 +21,16 @@ function ok(cond, label, extra) {
   if (cond) { passed++; console.log('PASS: ' + label); } else { failed++; console.error('FAIL: ' + label + (extra !== undefined ? '\n  ' + JSON.stringify(extra) : '')); }
 }
 
+// ── 時鐘：整支測試（含 vm 裡的後端）固定從「台北今天中午」起走 ──
+// 照真實時間跑的話，午夜前十幾分鐘 nowT(+分鐘) 會跨到隔天、跟 dayT(0) 不同天，B7、NM5 會紅。
+const RealDate = Date;
+const SKEW = (() => { const t = RealDate.now() + 8 * 3600 * 1000; return Math.floor(t / 86400000) * 86400000 + 12 * 3600 * 1000 - t; })();
+class NoonDate extends RealDate {
+  constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + SKEW); }
+  static now() { return RealDate.now() + SKEW; }
+}
+globalThis.Date = NoonDate;
+
 // ── GAS 假物件（同 staff.mock.test.mjs）──────────────────────
 function makeSheet(rows) {
   const data = (rows || []).map((r) => r.slice());
@@ -104,6 +114,7 @@ function load(seed) {
     ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }
   };
+  sandbox.Date = NoonDate;
   vm.createContext(sandbox);
   SRC.forEach(([f, code]) => vm.runInContext(code, sandbox, { filename: f }));
   return { sb: sandbox, sheets, cache, props };

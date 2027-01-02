@@ -6,6 +6,7 @@
 再用營運部、財務部、營運兼財務、沒權限、管理者各看一輪：每頁文字與「每一個網路回應」都掃不該有的東西。
 最後管理者走上線準備：清除測試資料→復原→再清除→開始正式使用→再清除被擋。
 全部假資料、只連 127.0.0.1。用法：python3 test/e2e/e2e_eng_live.py"""
+import datetime
 import json
 import os
 import re
@@ -92,7 +93,7 @@ def run_engineer(env, browser, st):
     # 新增專案
     page.locator('[data-act="new-project"]').click()
     page.wait_for_selector('[name="store"]')
-    fill(page, store='示範竹北店', budget='2800000', openDate='2027-04-30', ownerName='示範加盟主甲', ownerPhone='0900-000-001')
+    fill(page, store='示範竹北店', budget='2800000', openDate=(datetime.date.today() + datetime.timedelta(days=120)).isoformat(), ownerName='示範加盟主甲', ownerPhone='0900-000-001')
     # 負責工程師：點選（名單來自後端 engMe.staff），不用打字
     pm_chips = page.locator('.eng-chips[data-name="pm"] .eng-chip').all_inner_texts()
     check('負責工程師是膠囊點選：有「先不選」與工程部同仁（甲、乙、己），沒有營運、財務同仁', '先不選' in pm_chips and all(n in pm_chips for n in ['示範工程師甲', '示範工程師乙', '示範工程己']) and not any('營運' in n or '財務' in n for n in pm_chips), pm_chips)
@@ -111,8 +112,7 @@ def run_engineer(env, browser, st):
 
     # 改預計日：沒寫原因被擋
     H.open_view(env, page, NS + '?id=%s&tab=progress&form=prog-edit&i=2' % pid)
-    nxt = '2027-%s' % ('0' + str(int(plan3[5:7]) + 1) if int(plan3[5:7]) < 9 else str(int(plan3[5:7]) + 1))
-    nd = plan3[:5] + ('%02d' % (int(plan3[5:7]) + 1)) + plan3[7:] if int(plan3[5:7]) < 12 else plan3
+    nd = (datetime.date.fromisoformat(plan3) + datetime.timedelta(days=30)).isoformat()   # 往後延 30 天（用日期加，跨年、月底都成立）
     n0 = len([c for c in env.calls if c == 'engStationPlan'])
     fill(page, date=nd)
     page.wait_for_timeout(300)

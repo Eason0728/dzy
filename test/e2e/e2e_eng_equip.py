@@ -8,6 +8,7 @@ Q5 登錄保養（下次保養日用後端回的）、作廢最新保養／報�
 跑法：python3 test/e2e/e2e_eng_equip.py（全機 e2e 一次一組，開跑前先看有沒有別組在跑）。
 現況（4G）：4C 當時只寫不跑；之後的修正包（4F、4G）也沒有用瀏覽器跑過這支——選擇器與等待時間是照第二、三批那兩支的做法寫的，
 第一次實跑有可能要微調；4G 改動的畫面（作廢保養的確認字、報修表單「連到設備」的畫法、缺漏標在欄位）要由驗收員實跑確認。"""
+import datetime
 import os
 import re
 import sys
@@ -23,6 +24,7 @@ NS = 'eng-equip/stores'
 DUE = 'eng-equip/due'
 RS = 'eng-repair/tickets'
 CONFIRM = '.eng-modal, [role="dialog"], .pf-confirm'
+FAKE_TODAY = datetime.date(2027, 1, 12)   # 後端假時鐘的「今天」；畫面的今天也由後端給，跟電腦實際日期無關
 
 
 def check(name, ok, extra=''):
@@ -58,7 +60,7 @@ def seed(env):
 def main():
     env = ExtEnv(port=int(os.environ.get('ENG_E2E_PORT', '8787')), backend_port=int(os.environ.get('EXT_PORT', '8857'))).start()
     try:
-        env.set_today('2027-01-12')          # 假時鐘：示範逾期滅火器的下次保養日 1/8 → 逾期 4 天
+        env.set_today(FAKE_TODAY.isoformat())          # 假時鐘：示範逾期滅火器的下次保養日 1/8 → 逾期 4 天
         site_a, site_b, eq_late, eq_none = seed(env)
         t = env.token('admin')
         with sync_playwright() as p:
@@ -102,7 +104,7 @@ def main():
             page.locator('.eng-root [data-name="cat"] .eng-chip').first.click()
             page.locator('.eng-root [data-name="cycle"] .eng-chip', has_text='每 6 個月').click()
             check('Q3 有週期沒填下次保養日：提示', '下次保養日' in page.inner_text('.eng-foot-n'))
-            page.locator('[name="next_due"]').fill('2027-07-12')
+            page.locator('[name="next_due"]').fill((FAKE_TODAY + datetime.timedelta(days=181)).isoformat())   # 半年後（相對假的今天）
             before = len(env.bodies)
             page.locator('[data-act="form-ok"]').dblclick()
             page.wait_for_selector('text=設備登記好了', timeout=10000)
