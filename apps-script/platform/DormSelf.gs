@@ -19,6 +19,8 @@
  *   kind void＝讀到已標記終止，或帳號對不上，前面的確認不算數；之後要重新確認（再加一列 confirm）。已生效的之後被標終止也一樣作廢（終止優先）。
  *   核對由 dormSelfSettle_ 做，每次放進新的正本資料都會跑：確認當下、背景每 15 分鐘、重啟後第一次讀取，所以核對讀取失敗或中途重啟只會停在核對中，不會漏掉。
  *   核對中或生效時再按，不再加一列。
+ * 看合約全文走 Mac mini 路由 svc/dorm-pdf（2027-01-02 Eason 同意本人可看自己那份）：PDF 取自這台主機每晚的宿舍備份。身分與綁定同上，另外合約與人員主檔的手機要對得上
+ *   （dormSelfPdfPhoneOk_）——PDF 有身分證字號，光靠姓名綁定不夠。每看一次記一筆 staff_log 的 dorm_pdf_view（帳號、時間、合約編號）；記不成就不給檔。
  * ⚠ 結尾底線的 dormSelf*_ 給 Mac mini 直接呼叫（其中 dormSelfSource_ 會回通行碼），刻意不在 Code.gs 白名單，也不可加進去。
  */
 'use strict';
@@ -33,6 +35,7 @@ var DORM_SELF_LAUNCH_DAY = '2026-10-11';  // 系統開通、舊同仁整批建�
 /** 確認文字：同仁按下前看到的全文（前端顯示這一份）。改字一定要換版本號，舊畫面送來的舊版本會被擋下重讀 */
 var DORM_SELF_TEXT_VER = '2027-01-01';
 var DORM_SELF_MSG_NOT_FOUND = '找不到你的這份在住合約，請重新整理後再看';
+var DORM_SELF_MSG_UNAVAILABLE = '宿舍資料暫時讀不到，請稍後再試';
 var DORM_SELF_TEXT = '期滿後繼續承租，改以月為單位，租金與條件不變。之後要退租，請提前一個月通知。確定要續租嗎？';
 
 function dormSelfOn_() {
@@ -115,7 +118,7 @@ function handleDormMine_(token) {
   var snap = dormSelfCached_();
   var mine = snap ? dormSelfMine_(sess.user, snap.rows) : [];
   if (!snap || !snap.fresh) {
-    var fail = dormSelfFail_('DORM_UNAVAILABLE', '宿舍資料暫時讀不到，請稍後再試');
+    var fail = dormSelfFail_('DORM_UNAVAILABLE', DORM_SELF_MSG_UNAVAILABLE);
     if (mine.length) fail.maybe = true;
     return fail;
   }
@@ -184,17 +187,51 @@ function dormSelfAppend_(kind, c, s, at, why) {
   stfLog_('system', bad ? 'dorm_renew_void' : 'dorm_renew_ok', 'system', '宿舍合約 ' + id + ' ' + text);
 }
 
-/** 確認前先擋：沒登入、開關關、快取裡沒有他這份合約、確認文字不是現行版本的請求，不會讓 Mac mini 去打宿舍後端 */
-function dormSelfPre_(token, contractId, textVer) {
+/** 登入的人是不是這份在住合約的本人（只看 token 與快取裡綁好的帳號）。別人的與不存在的編號回同一個錯誤。回 {ok, user, c, fresh} */
+function dormSelfOwn_(token, contractId) {
   var sess = authResolveSession_(token);
   if (!sess.ok) return dormSelfFail_('UNAUTHORIZED', sess.error);
   if (!dormSelfOn_()) return dormSelfFail_('OFF', '這個功能目前沒有開放');
   var snap = dormSelfCached_(), id = stfStr_(contractId);
-  if (!snap || !dormSelfMine_(sess.user, snap.rows).some(function (c) { return stfStr_(c.contract_id) === id; })) {
-    return snap && snap.fresh ? dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND) : dormSelfFail_('DORM_UNAVAILABLE', '宿舍資料暫時讀不到，還沒有確認，請稍後再試');
-  }
+  var c = snap ? dormSelfMine_(sess.user, snap.rows).filter(function (r) { return stfStr_(r.contract_id) === id; })[0] : null;
+  if (c) return { ok: true, user: sess.user, c: c, fresh: snap.fresh };
+  return snap && snap.fresh ? dormSelfFail_('NOT_FOUND', DORM_SELF_MSG_NOT_FOUND) : dormSelfFail_('DORM_UNAVAILABLE', DORM_SELF_MSG_UNAVAILABLE);
+}
+
+/** 確認前先擋：沒登入、開關關、快取裡沒有他這份合約、確認文字不是現行版本的請求，不會讓 Mac mini 去打宿舍後端 */
+function dormSelfPre_(token, contractId, textVer) {
+  var own = dormSelfOwn_(token, contractId);
+  if (!own.ok) return own.code === 'DORM_UNAVAILABLE' ? dormSelfFail_(own.code, '宿舍資料暫時讀不到，還沒有確認，請稍後再試') : own;
   if (stfStr_(textVer) !== DORM_SELF_TEXT_VER) return dormSelfFail_('TEXT_CHANGED', '確認內容已更新，請重新整理後再看一次');
-  return { ok: true, user: { id: sess.user.id, username: sess.user.username, name: sess.user.name } };
+  return { ok: true, user: { id: own.user.id, username: own.user.username, name: own.user.name } };
+}
+
+/** 看合約全文第一關：本人的在住合約，而且快取夠新（太舊可能已退宿）。回簽署時間，讓 Mac mini 分得出「剛簽、還沒備份到」 */
+function dormSelfPdfPre_(token, contractId) {
+  var own = dormSelfOwn_(token, contractId);
+  if (own.ok && !own.fresh) return dormSelfFail_('DORM_UNAVAILABLE', DORM_SELF_MSG_UNAVAILABLE);
+  return own.ok ? { ok: true, user: own.user, signed_at: stfStr_(own.c.signed_at) } : own;
+}
+
+/**
+ * 備份裡這份合約的手機（簽約人自己填的）要跟這個帳號在人員主檔的手機對得上。擋的是「簽約人沒建過帳號、剛好有更早的同名帳號」。
+ * 容許差一碼：兩邊都是手打的，1/2 在住的合約就有一份打錯一碼；同名的兩個人號碼只差一碼幾乎不可能。任一邊沒有合格的手機＝對不上（不給看，由人資處理）。
+ */
+function dormSelfPdfPhoneOk_(userId, phone) {
+  var hit = stfFindByUserId_(userId), a = stfPhone_(phone), b = hit ? stfPhone_(hit.values[STF_COL.phone]) : '', diff = 0;
+  if (!/^09[0-9]{8}$/.test(a) || !/^09[0-9]{8}$/.test(b)) return false;
+  for (var i = 0; i < a.length; i++) if (a.charAt(i) !== b.charAt(i)) diff++;
+  return diff <= 1;
+}
+
+/** 看合約全文第二關，給檔前最後一步：再驗一次本人、對手機、留稽核紀錄 */
+function dormSelfPdfLog_(token, contractId, phone) {
+  var pre = dormSelfPdfPre_(token, contractId);
+  if (!pre.ok) return pre;
+  if (!dormSelfPdfPhoneOk_(pre.user.id, phone)) return dormSelfFail_('PHONE_MISMATCH', '合約上的手機和「我的資料」登記的手機對不上，為了保護個資先不開放，請洽人資');
+  if (!stfSheet_(STF_SHEET_LOG)) return { ok: false, code: 'NO_LOG_SHEET' };   // stfLog_ 沒有分頁時不會出聲
+  stfLog_(stfStr_(pre.user.username), 'dorm_pdf_view', stfStr_(pre.user.username), '看宿舍合約 ' + stfStr_(contractId) + ' 全文');
+  return { ok: true };
 }
 
 /**

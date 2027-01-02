@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { esc, date, money } from '../platform/fmt.js';
 import { __setDryRun } from '../platform/dryrun.js';
-import { dormAlerts, mountDormBlock, fetchMine } from '../modules/me/dorm-self.js';
+import { dormAlerts, mountDormBlock, fetchMine, fetchPdf } from '../modules/me/dorm-self.js';
+import * as give from '../modules/dorm/views/handover.js';
 import me from '../modules/me/index.js';
 import { login, __setTransport } from '../platform/auth.js';
 
@@ -208,6 +209,29 @@ await at('後端明確拒絕：顯示原因、重讀、不重送；試跑模式�
   const v = mk(ok(C())); b = await block(v.ctx); b.click(); await b.settle();
   assert.equal(sent.length, 1, '試跑不送'); assert.equal(b.btn.disabled, false);
   __setDryRun(null);
+});
+
+await at('看合約全文：每種狀態的卡片都有按鈕；成功拿到同樣的位元組，只送 token 與合約編號', async () => {
+  for (const c of [{}, { term_end: day(99) }, { indefinite: true }, { terminated: true }, { checking: true }, { confirmed_at: '2027-01-02 10:00:00' }]) {
+    const h = (await block(mk(ok(C(c))).ctx)).slot.innerHTML;
+    assert.ok(/data-role="dorm-pdf" data-id="D-1">看合約全文</.test(h), JSON.stringify(c));
+  }
+  const pdf = Buffer.from('%PDF-1.4\nfake');
+  let req;
+  const r = await fetchPdf('D-1', give, async (url, o) => { req = [url, o]; return { json: async () => ({ ok: true, data: { name: '宿舍合約_D-1.pdf', pdf_b64: pdf.toString('base64') } }) }; });
+  assert.ok(Buffer.from(await r.blob.arrayBuffer()).equals(pdf));
+  assert.deepEqual([r.ok, r.name, r.blob.type], [true, '宿舍合約_D-1.pdf', 'application/pdf']);
+  assert.match(req[0], /\/platform\/svc\/dorm-pdf$/);
+  assert.deepEqual([Object.keys(JSON.parse(req[1].body)).sort(), req[1].cache], [['contract_id', 'token'], 'no-store']);
+});
+
+await at('看合約全文失敗：有代碼的照後端說明；舊後端、斷線、不是 JSON、不是 PDF 都講暫時讀不到，不說沒有合約', async () => {
+  const get = async (j) => { const r = await fetchPdf('D-1', give, async () => ({ json: async () => { if (j instanceof Error) throw j; return j; } })); assert.equal(r.ok, false); assert.ok(!r.blob && !/沒有合約/.test(r.error)); return r.error; };
+  assert.equal(await get({ ok: false, code: 'NOT_YET', error: '這份合約剛簽好，檔案還在整理，明天早上之後可以看' }), '這份合約剛簽好，檔案還在整理，明天早上之後可以看');
+  const down = '合約全文暫時讀不到，請稍後再試。';
+  for (const j of [{ ok: false, error: 'NOT_FOUND' }, { ok: false, error: 'RATE_LIMIT' }, { ok: false, code: 'BUSY' }, new Error('html'), null, { ok: true }, { ok: true, data: { pdf_b64: '' } }, { ok: true, data: { pdf_b64: Buffer.from('<html>').toString('base64') } }, { ok: true, data: { pdf_b64: '*' } }]) assert.equal(await get(j), down, String(JSON.stringify(j)));
+  const r = await fetchPdf('D-1', give, async () => { throw new TypeError('Load failed'); });
+  assert.deepEqual(r, { ok: false, error: down });
 });
 
 if (!process.exitCode) console.log('全部通過，共 ' + n + ' 項');
