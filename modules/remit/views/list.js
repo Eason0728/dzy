@@ -12,6 +12,7 @@
  * 2027-01-02：防重複付款——確定標記成功的列不等重讀就移出待出帳（清單、筆數、合計、匯出都走 rowsAll() 這一份）；
  *   結果不明的列不能再標、有任何一筆結果不明就不能匯出；之後才發出且讀成功的那次重讀，才以後端資料為準。單筆標記送出中也不能匯出。
  * 2027-01-02 同仁下拉：只看某位同仁的代墊、差旅（比員編），清單、全選、匯出、各單位小計都跟著篩；摘要四格仍是整個單位。不記進 localStorage。
+ *   換月份、重讀都保留選的人（沒款項就顯示 0 筆），免得把所有人的總額看成他的；只有換到沒有他的單位才回「全部同仁」。
  * 2027-01-02 重新設計版面（只改畫面）：單位名稱當標題 → 待出帳大字＋三個小數字 → 分頁籤與篩選 → 每段一塊白底的表格。
  *   新樣式都掛在 .rml 底下（style.js），例行款等其他分頁共用的 .rmx-* 外觀不動。手機的全選與一鍵標記是固定在底部分頁列上方的同一列表頭。
  */
@@ -36,7 +37,8 @@ export function mountList(el, ctx) {
   let mineOnly = p.mine === '1';
   let q = '';             // 搜尋框（只在畫面上過濾已拿到的列）
   let who = '';           // 「同仁」下拉選的員編（空字串＝全部同仁）
-  let people = [];        // 目前單位有款項的同仁（render 時從後端回的列算，不隨分頁、搜尋變）
+  let whoName = '';       // 選的人的姓名：這個月沒有他的列時，名單照樣列得出他
+  let people = [];        // 目前單位有款項的同仁（render 時從後端回的列算，不隨分頁、搜尋變）＋目前選的人
   let groupBy = 'date';   // 彙整方式（只換分段方式，不重讀；離開頁面再回來回到付款日）
   let stopMenus = null;
   let data = null;
@@ -293,8 +295,14 @@ export function mountList(el, ctx) {
   /** 目前畫面上的列：上面那批裡、下拉選的那個單位 */
   function rowsNow() { return rowsOfUnit(rowsAllUnits(), unit); }
 
-  /** 切換單位（下拉與「各單位」小計列共用）：記住選的、重畫 */
-  function setUnit(u) { unit = u; writeSaved(unit); render(); }
+  /** 這個單位有款項的同仁：用後端回的原始列（不是本地剛移出的） */
+  const unitPeople = (u, keep) => peopleOf(rowsOfUnit((data && data.rows) || [], u), keep);
+
+  /** 切換單位（下拉與「各單位」小計列共用）：記住選的、重畫；新單位沒有選的那位同仁才回「全部同仁」 */
+  function setUnit(u) {
+    if (who && !unitPeople(u).some((x) => x.emp === who)) who = '';
+    unit = u; writeSaved(unit); render();
+  }
 
   /** 彙整方式＝單位：清單上方列各單位小計，點一列＝把下拉切到那個單位 */
   function unitSumHtml() {
@@ -320,9 +328,7 @@ export function mountList(el, ctx) {
   }
 
   function render() {
-    // 名單用後端回的原始列（不是本地剛移出的）：換單位或重讀後，選的人不在名單裡才回到「全部同仁」
-    people = peopleOf(rowsOfUnit((data && data.rows) || [], unit));
-    if (who && !people.some((x) => x.emp === who)) who = '';
+    people = unitPeople(unit, who ? { emp: who, name: whoName } : null);
     const rows = rowsNow();
     const segs = groupRows(rows, groupBy === 'unit' ? 'date' : groupBy, { today: todayNow() });   // 單位：清單仍是付款日分段，小計另列在上面
     showSt = state !== 'pending';
@@ -663,7 +669,7 @@ export function mountList(el, ctx) {
     if (role === 'pick' || role === 'pick-all' || role === 'pick-all-top') { onPick(t, role); return; }
     if (t.getAttribute('data-role') === 'unit') { setUnit(t.value); refocus('#remit-unit'); }
     else if (t.getAttribute('data-role') === 'month') { month = t.value; load(); }
-    else if (t.getAttribute('data-role') === 'person') { who = t.value; render(); refocus('#remit-person'); }   // 同仁：只重畫、不重讀
+    else if (t.getAttribute('data-role') === 'person') { who = t.value; whoName = (people.find((x) => x.emp === who) || {}).name || ''; render(); refocus('#remit-person'); }   // 同仁：只重畫、不重讀
     else if (t.getAttribute('data-role') === 'mine') { mineOnly = !!t.checked; render(); refocus('#remit-mine'); }
     else if (t.getAttribute('data-role') === 'group') { groupBy = t.value; render(); refocus('#remit-group'); }   // 彙整方式：只重畫、不重讀
   }

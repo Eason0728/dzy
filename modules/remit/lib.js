@@ -154,13 +154,17 @@ export function segmentRows(rows, today) {
 // ── 同仁下拉（2027-01-02 主管：看某個同仁的款項總額）──
 /** 這一列是不是同仁自己的款項（個人代墊、差旅）；單位請款也帶送件人，但錢是給廠商的，不算；例行款、手動款沒有 sender */
 const personOf = (r) => (r && r.self_pay && r.sender && r.sender.emp ? r.sender.emp : '');
-/** 這批列裡有款項的同仁：[{ emp, label:'姓名（員編）' }]，照姓名排（同名再照員編） */
-export function peopleOf(rows) {
+/**
+ * 這批列裡有款項的同仁：[{ emp, name, label:'姓名（員編）' }]，照姓名排（同名再照員編）。
+ * keep＝目前選的人 { emp, name }：這批列裡沒有他也照樣補進名單（換月份時不能自己跳回「全部同仁」）。
+ */
+export function peopleOf(rows, keep) {
   const map = new Map();
   (Array.isArray(rows) ? rows : []).forEach((r) => { const emp = personOf(r); if (emp && !map.has(emp)) map.set(emp, String(r.sender.name || emp)); });
+  if (keep && keep.emp && !map.has(keep.emp)) map.set(keep.emp, String(keep.name || keep.emp));
   return Array.from(map, ([emp, name]) => ({ emp, name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant-TW') || (a.emp < b.emp ? -1 : 1))
-    .map((p) => ({ emp: p.emp, label: `${p.name}（${p.emp}）` }));
+    .map((p) => ({ emp: p.emp, name: p.name, label: `${p.name}（${p.emp}）` }));
 }
 /** 只留這位同仁的列（比員編，不比姓名字串）；emp 空字串＝全部 */
 export function rowsOfPerson(rows, emp) {

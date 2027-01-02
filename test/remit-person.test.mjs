@@ -120,7 +120,7 @@ async function mount({ rows = ALL } = {}) {
   h.unmount();
 }
 
-// ── 換單位、重讀後重設；換人清勾選；一鍵標記只含篩到的列 ──
+// ── 換單位才重設；換人清勾選；一鍵標記只含篩到的列 ──
 {
   const h = await mount();
   h.person('DZY001');
@@ -141,13 +141,26 @@ async function mount({ rows = ALL } = {}) {
   h.unmount();
 }
 {
-  // 這個月只有「已匯款」列的人：換到別的月份、名單沒有他 → 回到全部
-  const h = await mount({ rows: [mine('L1', A, 444, paid(LAST)), mine('P4', B, 70)] });
+  // 逐月看同一個人：那個月沒有他的款項也保留，不能跳回全部（否則所有人的總額會被看成他的）
+  const h = await mount({ rows: [mine('L1', A, 444, paid(LAST)), mine('P4', B, 70), mine('X3', B, 33, paid(THIS)), mine('Q2', A, 666, { unit: 'ub', unit_name: '示範乙店' }), mine('Q3', B, 1, { unit: 'uc', unit_name: '示範丙店' })] });
   await h.tab('paid'); await h.month(LAST);
   h.person('DZY001');
-  ok(same(h.rows(), ['L1']), '準備：只在上個月有紀錄', h.rows());
+  ok(same(h.rows(), ['L1']) && h.line() === '王小明（DZY001）：1 筆・共 444 元', '準備：只在上個月有紀錄', [h.rows(), h.line()]);
   await h.month(THIS);
-  ok(h.line() === '' && !h.options().some((o) => o[0] === 'DZY001'), '重讀後不在名單：回到全部同仁', h.options());
+  const sel = () => h.options().filter((o) => o[2]).map((o) => o[0]);
+  ok(same(sel(), ['DZY001']) && h.options().some((o) => o[1] === '王小明（DZY001）'), '換到沒有他款項的月份：下拉仍選他', h.options());
+  ok(h.rows().length === 0 && h.line() === '王小明（DZY001）：0 筆・共 0 元' && h.empty() === `示範甲店 王小明（DZY001） ${Number(THIS.slice(0, 4))} 年 ${Number(THIS.slice(5))} 月沒有已匯款的紀錄。`, '顯示 0 筆・0 元與空白說明，不列別人的款項', [h.rows(), h.line(), h.empty()]);
+  ok((await h.exp()) === null && h.toasts.includes('沒有資料可以匯出'), '這時匯出不會匯出別人的', h.toasts);
+  await h.tab('all');   // 同一單位重讀
+  ok(same(sel(), ['DZY001']) && h.rows().length === 0, '同一單位重讀後也保留', [sel(), h.rows()]);
+  h.search('x'); h.search(''); h.group('unit'); h.group('date');
+  ok(same(sel(), ['DZY001']), '搜尋、換彙整後仍保留');
+  await h.tab('paid'); await h.month(LAST);
+  ok(same(h.rows(), ['L1']) && h.line() === '王小明（DZY001）：1 筆・共 444 元', '換回有款項的月份：看得到他那個月的', [h.rows(), h.line()]);
+  h.unit('ub');
+  ok(same(sel(), ['DZY001']), '換到有他的單位：保留', h.options());
+  h.unit('uc');
+  ok(sel().length === 0 && h.line() === '' && !h.options().some((o) => o[0] === 'DZY001'), '換到沒有他的單位：回到全部同仁', h.options());
   h.unmount();
 }
 
@@ -166,7 +179,8 @@ async function mount({ rows = ALL } = {}) {
 
 // ── 純函式：缺 sender 不報錯 ──
 ok(same(peopleOf([null, {}, { self_pay: true }, { self_pay: true, sender: null }, { self_pay: true, sender: {} }, { self_pay: false, sender: A }]), []) && same(peopleOf(undefined), []), 'peopleOf：缺欄位、非代墊的列都略過');
-ok(same(peopleOf([{ self_pay: true, sender: { emp: 'DZY009' } }]), [{ emp: 'DZY009', label: 'DZY009（DZY009）' }]), 'peopleOf：沒有姓名用員編');
+ok(same(peopleOf([{ self_pay: true, sender: { emp: 'DZY009' } }]), [{ emp: 'DZY009', name: 'DZY009', label: 'DZY009（DZY009）' }]), 'peopleOf：沒有姓名用員編');
+ok(same(peopleOf([], { emp: 'DZY001', name: '王小明' }).map((p) => p.label), ['王小明（DZY001）']) && peopleOf([{ self_pay: true, sender: A }], { emp: 'DZY001', name: '王小明' }).length === 1 && peopleOf([], null).length === 0, 'peopleOf：目前選的人沒有列也補進名單、不重複');
 ok(rowsOfPerson([null, {}, { self_pay: true, sender: null }], 'DZY001').length === 0 && rowsOfPerson([{}], '').length === 1 && rowsOfPerson(undefined, 'x').length === 0, 'rowsOfPerson：缺欄位不報錯、沒選人回全部');
 
 console.log(`\n${passed} passed, ${failed} failed`);
